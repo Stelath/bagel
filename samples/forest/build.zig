@@ -2,22 +2,90 @@ const std = @import("std");
 const bagel = @import("bagel");
 
 pub fn build(b: *std.Build) void {
-    // The test tree, generated on the build machine. A fixed mode: its bytes differ between Debug and release.
-    const tree = b.addRunArtifact(b.addExecutable(.{ .name = "tree", .root_module = b.createModule(.{
-        .root_source_file = b.path("tools/tree.zig"),
-        .target = b.graph.host,
-        .optimize = .ReleaseFast,
-    }) }));
-    const tree_dir = tree.addOutputDirectoryArg("tree");
-    const world = worldBake(b);
+    // The stand-in meshes, generated on the build machine. A fixed mode: their bytes differ between Debug and release.
+    const stand_ins = b.createModule(.{ .root_source_file = b.path("tools/stand_ins.zig"), .target = b.graph.host, .optimize = .ReleaseFast });
+    const generated = b.addRunArtifact(b.addExecutable(.{ .name = "stand-ins", .root_module = stand_ins })).addOutputDirectoryArg("stand-ins");
+    const tests = b.step("test", "Run the world tool's and the stand-in generator's tests");
+    tests.dependOn(&b.addRunArtifact(b.addTest(.{
+        .name = "stand-ins-test",
+        .root_module = b.createModule(.{ .root_source_file = b.path("tools/stand_ins.zig"), .target = b.graph.host }),
+    })).step);
+    const world = worldBake(b, tests);
+    // The tree first: the self-test draws the game's first mesh.
+    const stand_in_meshes = [_]bagel.MeshSource{
+        .{ .name = "tree", .source = generated.path(b, "tree.gltf") },
+        .{ .name = "conifer", .source = generated.path(b, "conifer.gltf") },
+        .{ .name = "shrub", .source = generated.path(b, "shrub.gltf") },
+        .{ .name = "rock", .source = generated.path(b, "rock.gltf") },
+    };
+    const assets = b.option([]const u8, "assets", "A folder holding polyhaven/, whose models replace the stand-in meshes (see README.md)");
     bagel.addGame(b, .{
         .name = "forest",
         .root = b.path("src/game.zig"),
-        .meshes = &.{.{ .name = "tree", .source = tree_dir.path(b, "tree.gltf") }},
+        .meshes = if (assets) |root| localMeshes(b, root, generated) else &stand_in_meshes,
         .world = world.generate(b, 8192)[1],
         // The browser holds its whole world in memory.
         .web_world = world.generate(b, 2048)[1],
     });
+}
+
+/// The meshes of `-Dassets`: Poly Haven models from a folder on this machine in place of the stand-ins, under
+/// the same names, so the game is the same. The bake reads them into the build cache; nothing of them
+/// enters the repo. Every file is looked for first, so a missing or wrong folder stops the build saying
+/// what it expected under the folder.
+fn localMeshes(b: *std.Build, root: []const u8, generated: std.Build.LazyPath) []const bagel.MeshSource {
+    const fir = "polyhaven/models/fir_tree_01/";
+    const shrub = "polyhaven/models/shrub_02/";
+    const files = [_][]const u8{
+        fir ++ "fir_tree_01_2k.gltf",
+        fir ++ "textures/fir_tree_01_twig_alpha_2k.png",
+        shrub ++ "shrub_02_2k.gltf",
+        shrub ++ "textures/shrub_02_alpha_2k.png",
+        "polyhaven/models/rock_moss_set_02/rock_moss_set_02_2k.gltf",
+        "polyhaven/textures/bark_brown_02/bark_brown_02_diff_2k.png",
+    };
+    var paths: [files.len]std.Build.LazyPath = undefined;
+    for (files, &paths) |file, *path| {
+        const full = b.pathJoin(&.{ root, file });
+        std.Io.Dir.cwd().access(b.graph.io, full, .{}) catch {
+            std.log.err(
+                \\-Dassets: {s} has no {s}. The folder must hold Poly Haven's 2k glTF downloads of fir_tree_01,
+                \\shrub_02 and rock_moss_set_02 as polyhaven/models/<name>/<name>_2k.gltf, with the separate alpha PNGs of
+                \\the first two in their textures/ folders, and the 2k PNG texture set bark_brown_02 in polyhaven/textures/.
+            , .{ root, file });
+            std.process.exit(1);
+        };
+        path.* = .{ .cwd_relative = full };
+    }
+    // The generated broadleaf with bark_brown_02's colour as its bark: its glTF reads bark.png from beside it.
+    // The Poly Haven broadleaf trees are a third of the height a forest needs.
+    const tree = b.addWriteFiles();
+    for ([_][]const u8{ "tree.gltf", "tree.bin", "leaf.png" }) |f| _ = tree.addCopyFile(generated.path(b, f), f);
+    _ = tree.addCopyFile(paths[5], "bark.png");
+    const mask = bagel.MeshSource.AlphaMask;
+    // Textures at the renderer's default layer size; the downloads are 2048.
+    return b.allocator.dupe(bagel.MeshSource, &.{
+        .{ .name = "tree", .source = tree.getDirectory().path(b, "tree.gltf"), .max_texture_size = 1024 },
+        // Variant a, 19 m; c cannot bake (its trunk has no texture coordinates). 4.2 million triangles are
+        // simplified to 1 million, keeping 76% of the leaf area; 2 million keep 91% at 1.8 times the size and
+        // look the same from 30 m out.
+        .{
+            .name = "conifer",
+            .source = paths[0],
+            .node = "fir_tree_01_a_LOD0",
+            .alpha_masks = b.allocator.dupe(mask, &.{.{ .material = "fir_tree_01_twig", .image = paths[1] }}) catch @panic("OOM"),
+            .max_texture_size = 1024,
+            .triangle_budget = 1_000_000,
+        },
+        .{
+            .name = "shrub",
+            .source = paths[2],
+            .node = "shrub_02_a",
+            .alpha_masks = b.allocator.dupe(mask, &.{.{ .material = "shrub_02", .image = paths[3] }}) catch @panic("OOM"),
+            .max_texture_size = 1024,
+        },
+        .{ .name = "rock", .source = paths[4], .node = "rock_moss_set_02_rock10", .max_texture_size = 1024 },
+    }) catch @panic("OOM");
 }
 
 /// The world bake (tools/world), which writes its files with the engine's own writers. `zig build world`
@@ -25,7 +93,7 @@ pub fn build(b: *std.Build) void {
 /// tool or its options change; the game gets the 8 km world on desktop and the 2 km one in the browser,
 /// both of that seed. `zig build test` runs the tool's tests in Debug and ReleaseFast, and
 /// `zig build world-pictures -- <folder> [--seed N] [--size metres]` draws trial pictures.
-fn worldBake(b: *std.Build) WorldBake {
+fn worldBake(b: *std.Build, tests: *std.Build.Step) WorldBake {
     const seed = b.option(u32, "world-seed", "Seed of the generated world (default 1)") orelse 1;
     const size = b.option(u32, "world-size", "Side of `zig build world`'s world in metres (default 8192)") orelse 8192;
     const format = bagel.worldFormatModule(b);
@@ -38,7 +106,6 @@ fn worldBake(b: *std.Build) WorldBake {
     }) }) };
     b.step("world", "Generate the world").dependOn(&bake.generate(b, size)[0].step);
 
-    const tests = b.step("test", "Run the world tool's tests");
     for ([_]std.builtin.OptimizeMode{ .Debug, .ReleaseFast }) |mode| {
         tests.dependOn(&b.addRunArtifact(b.addTest(.{ .name = b.fmt("world-test-{t}", .{mode}), .root_module = b.createModule(.{
             .root_source_file = b.path("tools/world/main.zig"),

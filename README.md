@@ -28,6 +28,9 @@ From `samples/forest`:
 | `zig build web` | Builds the browser version into `zig-out/web`; serve that folder over HTTP. Add `?smoke` to the URL for the self-test. |
 | `zig build -Dtarget=x86_64-windows-gnu` | Cross-compiles. `x86_64-linux-gnu` works the same way. |
 | `zig build run -Dgpu=vulkan` | Forces Vulkan on macOS (see below). |
+| `zig build run -Dassets=<folder>` | Bakes [Poly Haven](https://polyhaven.com) models from a folder on your machine in place of the stand-in meshes (below). |
+
+The forest's four meshes (a broadleaf tree, a fir, a shrub and a boulder) are stand-ins that `tools/stand_ins.zig` generates at build time, textures included, so the repository holds no models and the build downloads none. `-Dassets` replaces them with CC0 models from Poly Haven that you download yourself; the folder must hold their 2k glTF downloads as `polyhaven/models/<name>/<name>_2k.gltf` for `fir_tree_01`, `shrub_02` and `rock_moss_set_02` (with the separate alpha PNGs of the first two in their `textures/` folders), and the 2k PNG texture set `bark_brown_02` in `polyhaven/textures/`, whose colour goes on the generated broadleaf's bark. The fir's bake takes about 10 s and 2.3 GB of memory, and the four meshes take about 260 MB beside the executable. The browser build embeds every mesh in `game.wasm`, so build it without `-Dassets`.
 
 Only Metal draws the current renderer: the Vulkan and browser builds compile, but stop at the first frame with a message naming what their backend does not do yet.
 
