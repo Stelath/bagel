@@ -19,8 +19,8 @@ const png = @import("png.zig");
 /// coarsest level whose voxel is at most the larger of one pixel and a sixteenth of the object's size on
 /// screen, so it never asks for a voxel smaller than a sixteenth of the object; no size it can measure an
 /// object by (its bounding sphere's diameter) is smaller than the box's longest side.
-pub const finest_side = 16;
-pub const level_count = std.math.log2_int(u32, finest_side) + 1;
+const finest_side = 16;
+const level_count = std.math.log2_int(u32, finest_side) + 1;
 /// Sub-cells along a voxel's side at the finest level, in which coverage is counted.
 const mask_side = 16;
 /// Sub-cells along the grid's side.
@@ -449,7 +449,7 @@ test "a two-sided alpha-tested leaf: coverage only where the alpha test passes, 
 }
 
 /// Wyhash of a voxel form's levels, bricks and records.
-pub fn hashVoxels(levels: []align(1) const baked.VoxelLevel, bricks: []align(1) const baked.Brick, voxels: []align(1) const baked.Voxel) u64 {
+fn hashVoxels(levels: []align(1) const baked.VoxelLevel, bricks: []align(1) const baked.Brick, voxels: []align(1) const baked.Voxel) u64 {
     var hash: std.hash.Wyhash = .init(0);
     hash.update(std.mem.sliceAsBytes(levels));
     hash.update(std.mem.sliceAsBytes(bricks));
@@ -461,7 +461,7 @@ test "the same bytes every time, on every machine" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const gpa = arena.allocator();
-    // The hashes were taken on arm64 and checked there and on x86-64, in Debug and ReleaseFast.
+    // Taken on arm64, and the same on x86-64 with and without FMA, in Debug and ReleaseFast.
     for ([_]bake.Input{ try box(gpa), try leaf(gpa) }, [_]u64{ 0x8d9ad35fe383de64, 0xd5611a3925512a7c }) |input, want| {
         const blob = (try bake.bake(gpa, input)).blob;
         try testing.expectEqualSlices(u8, blob, (try bake.bake(gpa, input)).blob);
