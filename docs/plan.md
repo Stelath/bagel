@@ -522,6 +522,72 @@ Measured on Metal in a scratch copy, at 1920x1080 and 3024x1964:
 
 Out of scope for part 1: the lighting model, the sky, anti-aliasing, texture compression, and loading by region (milestone 6).
 
+## Milestone 6 plan: large worlds
+
+Done when: an 8 km by 8 km terrain with one million placed trees, rocks and shrubs is generated at build time, drawn from the ground and from the air, and its placement data is loaded and released by region as the camera moves, with the checks below passing. Trees beyond the range that clusters can carry are not drawn yet; they arrive with milestones 7 and 8.
+
+### Design
+
+| Topic | Choice |
+|---|---|
+| Where the world comes from | A world bake tool, run by the project's build, writes everything ahead of time; nothing is generated while the game runs. The engine this project follows worked the same way with an external terrain tool: precomputed height, colour and density maps, and placement points saved in a simple binary format. |
+| Interface | The tool's input is a set of maps (height, and one density map per kind of object) plus placement rules. The sample's generator is one producer of those maps; an external tool or real elevation data is another. |
+| Sample terrain | Layered noise shaped into rolling hills, then eroded by simulated water, at 2 m a sample (4096 by 4096, 16 bits). Water flow gives a stream valley, kept for milestone 13, and a moisture map. |
+| Sample placement | Density maps from slope, height, moisture and noise: forest on the hills, open meadow with single trees, nothing on steep ground or in the stream. Points are drawn from the density with a minimum spacing per kind, then given scale and rotation. One million trees in total. |
+| Regions | A square grid (256 m to a side, so 1,024 regions). Each region is one file: its instances grouped by mesh, and its bounds. |
+| Streaming | Regions within a radius of the camera are loaded on a worker thread and uploaded into fixed-size slots of one instance buffer; regions that fall outside are released. The radius is the range clusters are drawn at. |
+| Selection | Unchanged from milestone 3: one pass over the loaded instances. Culling whole regions before their instances is added if measurement shows the pass over loaded instances costs enough to matter. |
+| Terrain drawing | A quadtree of square patches chosen by distance, all drawn as instances of one grid mesh whose heights come from the height texture, with vertices blended between levels so no cracks or pops appear (Strugar 2009, "Continuous Distance-Dependent Level of Detail for Rendering Heightmaps"). The trial compares this against baking terrain tiles into clusters like any other mesh. |
+| Terrain material | Ground textures from milestone 5 blended by slope, height and the masks. |
+| Height on the CPU | The height map stays in memory so the camera and anything else can ask for the ground height. |
+| Browser | A smaller world (2 km by 2 km), embedded, with the same code. |
+
+### Checks
+
+1. In `zig build test`: the generator gives identical bytes for the same seed; no instance stands on ground steeper than its rule allows or in the stream; the instance count is one million; a region file survives a round trip; the CPU height query matches the map.
+2. Terrain: from fixed cameras, with only terrain drawn, no pixel below the horizon is left at the clear depth (no cracks or holes), and the triangles drawn stay under a stated bound.
+3. Instances stand on the ground: each instance's height matches the terrain under it.
+4. Streaming, on a scripted flight across the world: loaded regions and memory stay under stated bounds, every region inside the radius is loaded within a stated number of frames, and no frame exceeds a stated time because of loading.
+5. The GPU pair counts still equal the CPU reference on the loaded set.
+6. `--bench --size` at both target sizes from the ground and from the air, on Metal and Vulkan.
+7. Frames from the ground, from a hilltop and from the air are read back and looked at.
+
+### Trial
+
+- The generator, run on the CPU alone: time to build, and shaded images of the height map, each density map and the placement, to judge whether it reads as hills, meadow, forest and a stream.
+- Terrain drawing on Metal at both target sizes: patch quadtree against baked clusters.
+- How long loading and uploading one region takes, to size the per-frame budget.
+
+Out of scope: drawing the far forest (milestones 7 and 8), grass (11), water (13), cliffs and overhangs, editing the world at run time.
+
+## Milestone 4 plan: occlusion culling
+
+Built after milestone 6, so it is tested where it matters: at ground level inside a forest on hilly terrain.
+
+Done when: instances and clusters hidden behind nearer geometry and behind hills are skipped, the image is unchanged, and GPU time in a ground-level forest view drops by a measured amount.
+
+### Design
+
+| Topic | Choice |
+|---|---|
+| Method | Two passes, as in Haar and Aaltonen 2015 and Nanite. Pass one draws what was visible last frame. A depth pyramid is built from that depth. Pass two tests everything else against the pyramid and draws what passes. Nothing visible is ever missed, because the test in pass two uses this frame's depth. |
+| Depth pyramid | Each level keeps the farthest depth of the four texels below it (the smallest value, since depth is reversed). Built in a compute pass per level. |
+| What is tested | An instance's bounding sphere first, then each selected cluster's sphere, each against the pyramid level where the sphere covers about two by two texels. |
+| Visible last frame | One bit per instance and per cluster pair, written by this frame's selection and read by the next. |
+| Terrain | Drawn in pass one always, so hills hide the forest behind them from the first frame. Terrain patches are themselves tested in pass two only if measurement shows a gain. |
+| Per-cluster rejection | Frustum test per cluster, and a normal-cone back-face test for clusters of one-sided materials. |
+| Browser | The same passes if they fit WebGPU's limits; otherwise the browser keeps frustum culling only. |
+
+### Checks
+
+1. For fixed cameras, the frame with occlusion culling on equals the frame with it off, pixel for pixel, on the first frame after a camera cut and on later frames.
+2. A CPU reference: every cluster pair the reference marks as visible, by rasterising bounding spheres against the read-back depth, is in the GPU's drawn set.
+3. Drawn triangles and GPU time, with culling on and off, from the ground inside the forest, from a hilltop and from the air, at both target sizes.
+4. A camera that turns quickly and one that passes through a trunk show no missing geometry in read-back frames.
+5. The old checks still pass.
+
+Out of scope: occlusion from the voxel far field and proxies (their milestones add themselves to pass one), and software occluders.
+
 ## Techniques to adopt
 
 Ideas from shipped engines and published work, filed under the milestone that would use them. Each is a candidate to test in that milestone's trial run, not a commitment. What the browser cannot do is listed last. The Unreal 5.7, Unity 6 and two Neyret entries were checked against their sources on 14 December 2026; the other citations were written from memory, so check a title before relying on it.
@@ -576,7 +642,6 @@ Geometry selection and culling have no learned candidate: the classical methods 
 
 ## Open questions
 
-- Where terrain and placement data come from: an external tool such as Houdini, or generation inside the engine. Needed by milestone 6.
 - Which machine verifies the Vulkan backend against real AMD or NVIDIA drivers. This Mac can only run it through MoltenVK.
 - Which formats the bake tool must read for downloaded assets (they rarely ship as OBJ), and how a sample names a local asset folder without the path being in the repo. Needed by milestone 5.
 - The scene and entity API a game uses. To be shaped by what the forest sample needs.

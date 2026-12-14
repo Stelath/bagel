@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Archives and checksums from https://ziglang.org/download/index.json
+          - os: ubuntu-latest
+            zig: zig-x86_64-linux-0.17.1
+            ext: tar.xz
+            sha256: 3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
+          - os: windows-latest
+            zig: zig-x86_64-windows-0.17.1
+            ext: zip
+            sha256: b03f477a1943673e02aca0f570e8030dffd536ce1f45cbc4d3326ec31159562e
+          - os: macos-latest
+            zig: zig-aarch64-macos-0.17.1
+            ext: tar.xz
+            sha256: 75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7 # v6.0.3 and later can check out SHA-256 repositories
+
+      - name: Install Zig 0.17.1
+        env:
+          ZIG: ${{ matrix.zig }}
+          EXT: ${{ matrix.ext }}
+          SHA256: ${{ matrix.sha256 }}
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o "zig.$EXT" "https://ziglang.org/download/0.17.1/$ZIG.$EXT"
+          sum=$(sha256sum "zig.$EXT" 2>/dev/null || shasum -a 256 "zig.$EXT")
+          [ "${sum%% *}" = "$SHA256" ] || { echo "SHA-256 mismatch: $sum"; exit 1; }
+          if [ "$EXT" = zip ]; then 7z x -bd "zig.$EXT" > /dev/null; else tar -xJf "zig.$EXT"; fi
+          echo "$RUNNER_TEMP/$ZIG" >> "$GITHUB_PATH"
+          # One cache location on every OS, so the cache step below can name it.
+          echo "ZIG_GLOBAL_CACHE_DIR=$RUNNER_TEMP/zig-cache" >> "$GITHUB_ENV"
+
+      - uses: actions/cache@v4
+        with:
+          # p/ holds the downloaded package archives.
+          path: ${{ runner.temp }}/zig-cache/p
+          key: zig-pkg-${{ runner.os }}-${{ hashFiles('**/build.zig.zon') }}
+
+      - name: Engine tests and shader compile
+        run: zig build test --summary all
+
+      - name: Forest sample, native build
+        working-directory: samples/forest
+        run: zig build
+
+      - name: Forest sample, web build
+        working-directory: samples/forest
+        run: zig build web
