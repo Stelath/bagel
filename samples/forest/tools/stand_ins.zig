@@ -3,13 +3,19 @@
 //! read (bark.png, leaf.png, needles.png, rock.png), all generated in code. Right-handed, Y up, metres, at
 //! natural size, standing on y = 0 with the trunk or centre at the origin: a broadleaf tree 12 m tall, a fir
 //! 21 m tall, a shrub 2 m tall and a boulder 2 m across sunk 0.2 m into the ground. Wood is closed tubes with
-//! shared vertices, except along the bark texture's seam, in a one-sided material; each leaf or spray of
-//! needles is one flat card in a two-sided, alpha-tested material; the rock is one closed, one-sided surface.
+//! shared vertices, except along the bark texture's seam, in a one-sided material, and under a third of each
+//! plant's triangles; each leaf, at least 25 cm long, or spray of needles is one flat card in a two-sided,
+//! alpha-tested material (the bake drops the leaves' test, which their outline already makes); the rock is one
+//! closed, one-sided surface.
 
 const std = @import("std");
 
 const max_levels = 5;
 const max_rings = 512;
+/// Rings along a branch are this many of its starting radii apart, and no closer than `min_ring_spacing`:
+/// a thick trunk is a smooth cylinder over long segments, and a twig's bend needs only a few.
+const ring_spacing = 4;
+const min_ring_spacing = 0.2;
 /// Metres of branch to one repeat of the needle texture's strip half.
 const spray_period = 0.3;
 
@@ -30,7 +36,6 @@ const Species = struct {
     whorl: u32 = 1,
     first_child: [max_levels]f32,
     sides: [max_levels]u32,
-    segment_length: [max_levels]f32,
     tip_radius: [max_levels]f32, // end radius as a fraction of the start
     length_ratio: [max_levels]f32, // of the parent's length; the trunk's branches use the crown
     radius_ratio: [max_levels]f32,
@@ -80,17 +85,16 @@ const broadleaf: Species = .{
     .trunk_radius = 0.28,
     .root_flare = 0.7,
     .crown = .{ .centre = 7.6, .half_width = 5.0, .half_height = 4.3 },
-    .children = .{ 12, 8, 7, 5, 0 },
+    .children = .{ 12, 6, 4, 3, 0 },
     .first_child = .{ 0.36, 0.15, 0.1, 0.1, 0 },
-    .sides = .{ 24, 14, 8, 5, 4 },
-    .segment_length = .{ 0.05, 0.06, 0.07, 0.07, 0.05 },
+    .sides = .{ 10, 6, 4, 3, 3 },
     .tip_radius = .{ 0.1, 0.2, 0.25, 0.3, 0.4 },
     .length_ratio = .{ 1, 0, 0.55, 0.5, 0.55 },
     .radius_ratio = .{ 1, 0.5, 0.55, 0.6, 0.6 },
     .branch_angle = .{ 0, 1.0, 0.75, 0.8, 0.85 },
     .tropism = .{ 0, 0.12, 0.05, -0.15, -0.6 },
     .wobble = .{ 0.05, 0.25, 0.5, 0.9, 2.0 },
-    .leaf = .{ .per_twig = 22, .length = 0.13, .width = 0.065, .shape = &leaf_shape, .triangles = &leaf_triangles, .grid = .{ 2, 2 }, .variants = 4 },
+    .leaf = .{ .per_twig = 20, .length = 0.28, .width = 0.14, .shape = &leaf_shape, .triangles = &leaf_triangles, .grid = .{ 2, 2 }, .variants = 4 },
 };
 
 /// A fir: a straight trunk with whorls of branches that droop low down and rise near the top, shortening
@@ -105,8 +109,7 @@ const conifer: Species = .{
     .children = .{ 240, 24, 0, 0, 0 },
     .whorl = 5,
     .first_child = .{ 0.12, 0.06, 0, 0, 0 },
-    .sides = .{ 20, 6, 0, 0, 0 },
-    .segment_length = .{ 0.08, 0.1, 0.1, 0, 0 },
+    .sides = .{ 10, 3, 0, 0, 0 },
     .tip_radius = .{ 0.03, 0.15, 0.3, 0, 0 },
     .length_ratio = .{ 1, 0, 0.3, 0, 0 },
     .radius_ratio = .{ 1, 0.18, 0.4, 0, 0 },
@@ -119,26 +122,27 @@ const conifer: Species = .{
     .spray = 0.3,
 };
 
-/// A shrub: several leaning stems from one root, branching into a rounded crown of small leaves.
+/// A shrub: several leaning stems from one root, branching into a rounded crown of leaves.
 const shrub: Species = .{
     .seed = 20261216,
-    .levels = 4,
+    .levels = 3,
     .stems = 7,
     .stem_lean = 0.45,
     .trunk_length = 1.4,
     .trunk_radius = 0.025,
-    .crown = .{ .centre = 1.0, .half_width = 1.0, .half_height = 0.85 },
-    .children = .{ 7, 5, 4, 0, 0 },
+    .crown = .{ .centre = 0.95, .half_width = 0.85, .half_height = 0.75 },
+    .children = .{ 7, 4, 0, 0, 0 },
     .first_child = .{ 0.15, 0.15, 0.1, 0, 0 },
-    .sides = .{ 6, 5, 4, 3, 0 },
-    .segment_length = .{ 0.08, 0.08, 0.08, 0.08, 0 },
+    .sides = .{ 5, 3, 3, 3, 0 },
     .tip_radius = .{ 0.3, 0.3, 0.4, 0.4, 0 },
     .length_ratio = .{ 1, 0, 0.55, 0.5, 0 },
     .radius_ratio = .{ 1, 0.6, 0.6, 0.6, 0 },
     .branch_angle = .{ 0, 0.8, 0.8, 0.8, 0 },
     .tropism = .{ 0, 0.1, 0, -0.3, 0 },
     .wobble = .{ 0.4, 0.6, 1.0, 1.5, 0 },
-    .leaf = .{ .per_twig = 14, .length = 0.08, .width = 0.045, .shape = &leaf_shape, .triangles = &leaf_triangles, .grid = .{ 2, 2 }, .variants = 4 },
+    // Hidden among its leaves, and a third of its triangles at most.
+    .twig_wood = false,
+    .leaf = .{ .per_twig = 9, .length = 0.25, .width = 0.13, .shape = &leaf_shape, .triangles = &leaf_triangles, .grid = .{ 2, 2 }, .variants = 4 },
 };
 
 const V = @Vector(3, f32);
@@ -193,7 +197,7 @@ const Plant = struct {
     /// Grows one branch from `start` along `dir`, then its children or, on the last level, its leaves.
     fn branch(t: *Plant, level: usize, start: V, dir: V, length: f32, r0: f32) !void {
         const sp = t.sp;
-        const segs: usize = std.math.clamp(@as(usize, @intFromFloat(@ceil(length / sp.segment_length[level]))), 3, max_rings - 1);
+        const segs: usize = std.math.clamp(@as(usize, @intFromFloat(@ceil(length / @max(ring_spacing * r0, min_ring_spacing)))), 2, max_rings - 1);
         const ds = length / @as(f32, @floatFromInt(segs));
         var rings: [max_rings]Ring = undefined;
 
@@ -236,7 +240,7 @@ const Plant = struct {
         for (0..n) |j| {
             const at = @as(f32, @floatFromInt(j / whorl)) + if (whorl == 1) t.rand(0.1, 0.9) else t.rand(0.45, 0.55);
             const x = sp.first_child[level] + (1 - sp.first_child[level]) * at / @as(f32, @floatFromInt(whorls));
-            const ring = rings[@intFromFloat(x * @as(f32, @floatFromInt(segs)))];
+            const ring = ringAt(rings[0 .. segs + 1], x);
             const az = if (whorl == 1)
                 @as(f32, @floatFromInt(j)) * 2.39996 + t.rand(-0.3, 0.3) // golden angle
             else
@@ -329,7 +333,7 @@ const Plant = struct {
         const fit = if (kind.fit) std.math.clamp(@sqrt(dot(twig, twig)) / (2 * kind.length), 0.4, 1) else 1;
         for (0..kind.per_twig) |j| {
             const x = 0.2 + 0.8 * @as(f32, @floatFromInt(j)) / @as(f32, @floatFromInt(kind.per_twig - 1));
-            const ring = rings[@intFromFloat(x * @as(f32, @floatFromInt(rings.len - 1)))];
+            const ring = ringAt(rings, x);
             const az = @as(f32, @floatFromInt(j)) * 2.39996 + t.rand(-0.4, 0.4);
             const out = ring.u * s(@cos(az)) + cross(ring.d, ring.u) * s(@sin(az));
             const spread = kind.spread * if (j == kind.per_twig - 1) 0.1 else t.rand(0.6, 1.1);
@@ -359,6 +363,18 @@ const Plant = struct {
         for (kind.triangles) |tri| try t.leaves.triangle(t.gpa, first + tri[0], first + tri[1], first + tri[2]);
     }
 };
+
+/// The branch a fraction `x` of the way along `rings`, between the rings either side, which are far apart.
+fn ringAt(rings: []const Ring, x: f32) Ring {
+    const f = x * @as(f32, @floatFromInt(rings.len - 1));
+    const i: usize = @min(@as(usize, @intFromFloat(f)), rings.len - 2);
+    const a = rings[i];
+    const b = rings[i + 1];
+    const w = f - @as(f32, @floatFromInt(i));
+    const d = normalize(a.d * s(1 - w) + b.d * s(w));
+    const u = a.u * s(1 - w) + b.u * s(w);
+    return .{ .c = a.c * s(1 - w) + b.c * s(w), .d = d, .u = normalize(u - d * s(dot(u, d))), .r = std.math.lerp(a.r, b.r, w) };
+}
 
 /// A leaf texture holds the leaf upright: stalk at the bottom, tip at the top (v grows downwards), variant
 /// `cell` in its own cell of a grid of `grid[0]` columns and `grid[1]` rows.
