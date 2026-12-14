@@ -8,7 +8,7 @@
 //! Every backend must export:
 //!
 //! Types (handles are cheap to copy and passed by value):
-//!   Device          the GPU, its queue and the window surface.
+//!   Device          the GPU, its queue and the window surface, or an offscreen colour texture (see `init`).
 //!   Buffer          GPU memory created with a `BufferUsage`.
 //!   Texture         a 2D texture or 2D texture array with a mip chain, sampled by shaders or drawn into as depth.
 //!   Sampler         how a shader filters and wraps a texture.
@@ -18,10 +18,16 @@
 //!   BindGroup       an ordered list of buffers, textures and samplers, bound at indices 0..n in Slang declaration order.
 //!   Frame           one frame's commands, from `Device.beginFrame` to `Frame.present`.
 //!   ComputePass     a compute pass inside a frame.
-//!   RenderPass      the render pass of a frame, drawing into the window surface.
+//!   RenderPass      the render pass of a frame, drawing into the surface image.
 //!
 //! Device:
-//!   init(window: *sdl.SDL_Window) !Device on desktop, init() !Device in the browser.
+//!   init(window: ?*sdl.SDL_Window) !Device on desktop, init() !Device in the browser.
+//!       With a window, the surface is the window's: frames are drawn into its drawable or swapchain image and
+//!       `present` shows them. With null (desktop only) the device is offscreen: it needs no window and no display,
+//!       never acquires a drawable or swapchain image and shows nothing; the surface is a colour texture the device
+//!       owns, `offscreen_size` pixels until `resize`, and `present` only submits. Everything else here holds for
+//!       both, readbacks, `gpuTime` and `resize` included, and `beginFrame` never returns null. Offscreen Vulkan
+//!       needs SDL's video subsystem initialised, on any driver, to load the Vulkan library.
 //!   deinit(*Device) void   destroys the device and every object created from it; only textures are ever destroyed one by one.
 //!   size(*const Device) [2]u32   the surface size in pixels: the window's at `init`, then as last set by `resize`.
 //!   resize(*Device, width: u32, height: u32) void
@@ -52,6 +58,7 @@
 //!       kind that binding names: `.buffer` for `.uniform` and `.storage`, `.texture` for `.texture`, `.sampler` for
 //!       `.sampler`. Each buffer is bound whole, each texture with all its levels and layers.
 //!   beginFrame(*Device) !?Frame   null when there is no surface image to draw to (window hidden); skip the frame.
+//!       Windowed, it may also wait for the window system to free a drawable or swapchain image.
 //!       Waits for the GPU as needed so at most a backend-chosen number of frames are in flight.
 //!   readback(*Device) ?[]const u8
 //!       the result of the last `Frame.readBuffer` or `Frame.readPixels` once the GPU has produced it, else null.
@@ -70,7 +77,7 @@
 //!   readPixels(*Frame) void
 //!       after this frame's passes, copies the surface image for `Device.readback`: width * height
 //!       4-byte pixels in `colorFormat`, rows top to bottom, no padding.
-//!   present(*Frame) void   submits the frame's commands and shows the image. The Frame is unusable afterwards.
+//!   present(*Frame) void   submits the frame's commands and shows the image, if windowed. The Frame is unusable afterwards.
 //!
 //! ComputePass:
 //!   setPipeline(*ComputePass, ComputePipeline) void
@@ -107,6 +114,8 @@ pub const backend = checked(switch (@import("build_options").gpu) {
 });
 
 pub const Device = backend.Device;
+/// The surface size of an offscreen device until `resize`.
+pub const offscreen_size: [2]u32 = .{ 1280, 720 };
 pub const Buffer = backend.Buffer;
 pub const Texture = backend.Texture;
 pub const ShaderModule = backend.ShaderModule;

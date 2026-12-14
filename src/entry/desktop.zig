@@ -7,14 +7,23 @@ const game = @import("game");
 const Window = bagel.platform.Window;
 
 const bench_frames = 300;
+const watchdog_seconds = 20;
+
+/// Frames the self-test or the benchmark has finished, for `watchdog`.
+var finished = std.atomic.Value(u32).init(0);
 
 pub fn main(init: std.process.Init) !u8 {
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     var mode: []const u8 = "";
     // With `--size WIDTHxHEIGHT` the drawable is exactly that many pixels, whatever the window and screen.
     var fixed_size: ?[2]u32 = null;
+    var windowed = false;
     var i: usize = 1;
     while (i < args.len) : (i += 1) {
+        if (std.mem.eql(u8, args[i], "--window")) {
+            windowed = true;
+            continue;
+        }
         if (!std.mem.eql(u8, args[i], "--size")) {
             mode = args[i];
             continue;
@@ -27,8 +36,14 @@ pub fn main(init: std.process.Init) !u8 {
         }
     }
 
+    const smoke = std.mem.eql(u8, mode, "--smoke");
+    const bench = std.mem.eql(u8, mode, "--bench");
+    // The self-test and the benchmark draw offscreen unless `--window` is given, so nothing on screen can slow
+    // or stop them and no window pops up.
+    const offscreen = (smoke or bench) and !windowed;
+    if (smoke or bench) (try std.Thread.spawn(.{}, watchdog, .{mode})).detach();
     // 1280 wide with the drawable's shape, so a `--size` frame shows unstretched.
-    var window = try Window.open(bagel.name, if (fixed_size) |s| .{ 1280, @max(1, 1280 * s[1] / s[0]) } else .{ 1280, 720 });
+    var window = try Window.open(bagel.name, if (offscreen) null else if (fixed_size) |s| .{ 1280, @max(1, 1280 * s[1] / s[0]) } else .{ 1280, 720 });
     defer window.close();
     var device = try bagel.gpu.Device.init(window.handle);
     defer device.deinit();
@@ -36,18 +51,18 @@ pub fn main(init: std.process.Init) !u8 {
     // The self-test and the benchmark take no input.
     var ignored: bagel.Input = .{};
 
-    if (std.mem.eql(u8, mode, "--smoke")) {
+    if (smoke) {
         var selftest = try bagel.SelfTest.init(init.gpa, &device);
         defer selftest.deinit();
         for (0..1000) |_| {
             _ = window.pump(&ignored);
             if (try selftest.frame()) |passed| return if (passed) 0 else 1;
+            _ = finished.fetchAdd(1, .monotonic);
         }
         std.debug.print("self-test did not finish within 1000 frames\n", .{});
         return 1;
     }
 
-    const bench = std.mem.eql(u8, mode, "--bench");
     var app = try bagel.App.init(init.gpa, &device);
     defer app.deinit();
     try game.init(&app);
@@ -58,7 +73,7 @@ pub fn main(init: std.process.Init) !u8 {
     var gpu_seconds: f64 = 0;
     var gpu_frames: u32 = 0;
     while (window.pump(if (bench) &ignored else &app.input) and !app.quit and !(bench and frames == bench_frames)) : (frames += 1) {
-        if (fixed_size == null) {
+        if (fixed_size == null and window.handle != null) {
             const s = window.pixelSize();
             if (s[0] > 0 and s[1] > 0 and !std.meta.eql(s, device.size())) device.resize(s[0], s[1]);
         }
@@ -72,10 +87,12 @@ pub fn main(init: std.process.Init) !u8 {
             gpu_seconds += t;
             gpu_frames += 1;
         }
+        _ = finished.fetchAdd(1, .monotonic);
     }
     if (bench) {
         const ms = @as(f64, @floatFromInt(bagel.platform.now() - start)) / std.time.ns_per_ms / @as(f64, @floatFromInt(@max(frames, 1)));
-        std.debug.print("bench at {d}x{d}: {d} frames, {d:.2} ms per frame on average, ", .{ device.size()[0], device.size()[1], frames, ms });
+        const pacing = if (offscreen) "offscreen: not paced by the display, so this is how fast frames are produced, one in flight" else "in a window, paced by the display";
+        std.debug.print("bench at {d}x{d} {s}: {d} frames, {d:.2} ms per frame on average, ", .{ device.size()[0], device.size()[1], pacing, frames, ms });
         if (gpu_frames == 0)
             std.debug.print("GPU time unavailable, ", .{})
         else
@@ -84,6 +101,7 @@ pub fn main(init: std.process.Init) !u8 {
         app.requestDrawStats();
         const stats = for (0..100) |_| {
             try app.render();
+            _ = finished.fetchAdd(1, .monotonic);
             if (app.drawStats()) |s| break s;
         } else return error.NoReadback;
         std.debug.print("in the last frame {d} instances of plain meshes visible, {d} cluster pairs drawn with {d} triangles, draw list {s}\n", .{
@@ -91,6 +109,23 @@ pub fn main(init: std.process.Init) !u8 {
         });
     }
     return 0;
+}
+
+/// Ends the program once no frame has finished for `watchdog_seconds`, so an automated run fails instead of hanging.
+fn watchdog(mode: []const u8) void {
+    var seen = finished.load(.monotonic);
+    var since = bagel.platform.now();
+    while (true) {
+        bagel.platform.sdl.SDL_Delay(1000);
+        const n = finished.load(.monotonic);
+        if (n != seen) {
+            seen = n;
+            since = bagel.platform.now();
+        } else if (bagel.platform.now() - since > watchdog_seconds * std.time.ns_per_s) {
+            std.debug.print("{s}: no frame finished in {d} s, after {d} frames; most likely the frame is waiting in Device.beginFrame for the GPU to finish the last one (or, with --window, for the window system to hand out a drawable or swapchain image). Giving up.\n", .{ mode, watchdog_seconds, n });
+            std.process.exit(1);
+        }
+    }
 }
 
 fn parseSize(text: []const u8) ?[2]u32 {

@@ -144,6 +144,7 @@ const Staging = struct { buffer: vk.VkBuffer = null, memory: vk.VkDeviceMemory =
 
 pub const Device = struct {
     instance: vk.VkInstance,
+    /// Null on an offscreen device, which draws every frame into `offscreen` and has no swapchain.
     surface: vk.VkSurfaceKHR,
     physical: vk.VkPhysicalDevice,
     memory: vk.VkPhysicalDeviceMemoryProperties,
@@ -194,15 +195,18 @@ pub const Device = struct {
     time: ?f64 = null,
 
     // No errdefer cleanup: a failed init ends the program.
-    pub fn init(window: *sdl.SDL_Window) !Device {
-        // The window's VULKAN flag already made SDL load the library.
+    pub fn init(window: ?*sdl.SDL_Window) !Device {
+        // A window's VULKAN flag already made SDL load the library.
+        if (window == null and !sdl.SDL_Vulkan_LoadLibrary(null)) return fail("SDL_Vulkan_LoadLibrary");
         const gipa: Pfn("vkGetInstanceProcAddr") = @ptrCast(sdl.SDL_Vulkan_GetVkGetInstanceProcAddr() orelse return fail("SDL_Vulkan_GetVkGetInstanceProcAddr"));
         load(gipa, null);
 
         var ext_names: [32][*:0]const u8 = undefined;
         var ext_count: u32 = 0;
-        const sdl_exts = sdl.SDL_Vulkan_GetInstanceExtensions(&ext_count) orelse return fail("SDL_Vulkan_GetInstanceExtensions");
-        for (sdl_exts[0..ext_count], 0..) |name, i| ext_names[i] = name;
+        if (window != null) {
+            const sdl_exts = sdl.SDL_Vulkan_GetInstanceExtensions(&ext_count) orelse return fail("SDL_Vulkan_GetInstanceExtensions");
+            for (sdl_exts[0..ext_count], 0..) |name, i| ext_names[i] = name;
+        }
         var available: [256]vk.VkExtensionProperties = undefined;
         var available_count: u32 = available.len;
         try check(fns.vkEnumerateInstanceExtensionProperties(null, &available_count, &available));
@@ -225,7 +229,7 @@ pub const Device = struct {
         load(gipa, instance);
 
         var surface: vk.VkSurfaceKHR = null;
-        if (!sdl.SDL_Vulkan_CreateSurface(window, @ptrCast(instance), null, @ptrCast(&surface))) return fail("SDL_Vulkan_CreateSurface");
+        if (window) |w| if (!sdl.SDL_Vulkan_CreateSurface(w, @ptrCast(instance), null, @ptrCast(&surface))) return fail("SDL_Vulkan_CreateSurface");
 
         // shortcut: takes the first GPU that can draw to the window, prefer discrete ones when multi-GPU machines matter.
         var gpus: [16]vk.VkPhysicalDevice = undefined;
@@ -237,20 +241,20 @@ pub const Device = struct {
             var family_count: u32 = families.len;
             fns.vkGetPhysicalDeviceQueueFamilyProperties(physical, &family_count, &families);
             for (families[0..family_count], 0..) |props, i| {
-                var present: vk.VkBool32 = vk.VK_FALSE;
-                try check(fns.vkGetPhysicalDeviceSurfaceSupportKHR(physical, @intCast(i), surface, &present));
+                var present: vk.VkBool32 = vk.VK_TRUE;
+                if (surface != null) try check(fns.vkGetPhysicalDeviceSurfaceSupportKHR(physical, @intCast(i), surface, &present));
                 if (props.queueFlags & queue_flags == queue_flags and present == vk.VK_TRUE) break :pick .{ physical, @as(u32, @intCast(i)), props.timestampValidBits };
             }
         } else return error.NoVulkanDevice;
 
         var dev_exts: [2][*:0]const u8 = .{ vk.VK_KHR_SWAPCHAIN_EXTENSION_NAME, undefined };
-        var dev_ext_count: u32 = 1;
+        var dev_ext_count: u32 = @intFromBool(surface != null);
         available_count = available.len;
         try check(fns.vkEnumerateDeviceExtensionProperties(physical, null, &available_count, &available));
         // Required whenever the driver (MoltenVK) offers it; spelled out because vulkan.h files it under beta.
         if (has(available[0..available_count], "VK_KHR_portability_subset")) {
-            dev_exts[1] = "VK_KHR_portability_subset";
-            dev_ext_count = 2;
+            dev_exts[dev_ext_count] = "VK_KHR_portability_subset";
+            dev_ext_count += 1;
         }
         var features: vk.VkPhysicalDeviceFeatures = undefined;
         fns.vkGetPhysicalDeviceFeatures(physical, &features);
@@ -272,17 +276,21 @@ pub const Device = struct {
         var queue: vk.VkQueue = null;
         fns.vkGetDeviceQueue(device, family, 0, &queue);
 
-        // UNORM, not sRGB, so read-back pixels match the other backends.
-        var formats: [64]vk.VkSurfaceFormatKHR = undefined;
-        var format_count: u32 = formats.len;
-        try check(fns.vkGetPhysicalDeviceSurfaceFormatsKHR(physical, surface, &format_count, &formats));
-        const format = for (formats[0..format_count]) |f| {
-            if (f.colorSpace == vk.VK_COLOR_SPACE_SRGB_NONLINEAR_KHR and
-                (f.format == vk.VK_FORMAT_B8G8R8A8_UNORM or f.format == vk.VK_FORMAT_R8G8B8A8_UNORM)) break f.format;
-        } else return error.NoUnormSurfaceFormat;
-        var w: c_int = 0;
-        var h: c_int = 0;
-        if (!sdl.SDL_GetWindowSizeInPixels(window, &w, &h)) return fail("SDL_GetWindowSizeInPixels");
+        // UNORM, not sRGB, so read-back pixels match the other backends. Offscreen, B8G8R8A8 as on Metal;
+        // every device can draw to it and copy from it.
+        var format: vk.VkFormat = vk.VK_FORMAT_B8G8R8A8_UNORM;
+        var w: c_int = @intCast(gpu.offscreen_size[0]);
+        var h: c_int = @intCast(gpu.offscreen_size[1]);
+        if (window) |win| {
+            var formats: [64]vk.VkSurfaceFormatKHR = undefined;
+            var format_count: u32 = formats.len;
+            try check(fns.vkGetPhysicalDeviceSurfaceFormatsKHR(physical, surface, &format_count, &formats));
+            format = for (formats[0..format_count]) |f| {
+                if (f.colorSpace == vk.VK_COLOR_SPACE_SRGB_NONLINEAR_KHR and
+                    (f.format == vk.VK_FORMAT_B8G8R8A8_UNORM or f.format == vk.VK_FORMAT_R8G8B8A8_UNORM)) break f.format;
+            } else return error.NoUnormSurfaceFormat;
+            if (!sdl.SDL_GetWindowSizeInPixels(win, &w, &h)) return fail("SDL_GetWindowSizeInPixels");
+        }
 
         var self: Device = .{
             .instance = instance,
@@ -338,10 +346,12 @@ pub const Device = struct {
         fns.vkDestroySemaphore(dev, self.acquired, null);
         for (self.rendered) |sem| fns.vkDestroySemaphore(dev, sem, null);
         self.destroySwapchainImages();
-        fns.vkDestroySwapchainKHR(dev, self.swapchain, null);
+        // The swapchain and surface functions exist only with their extensions, so only with a surface.
+        if (self.surface != null) fns.vkDestroySwapchainKHR(dev, self.swapchain, null);
         fns.vkDestroyDevice(dev, null);
-        fns.vkDestroySurfaceKHR(self.instance, self.surface, null);
+        if (self.surface != null) fns.vkDestroySurfaceKHR(self.instance, self.surface, null);
         fns.vkDestroyInstance(self.instance, null);
+        if (self.surface == null) sdl.SDL_Vulkan_UnloadLibrary();
     }
 
     pub fn size(self: *const Device) [2]u32 {
@@ -625,13 +635,15 @@ pub const Device = struct {
         }
         if (self.stale and !try self.buildSwapchain()) return null; // window minimised
         var index: u32 = 0;
-        const acquired = fns.vkAcquireNextImageKHR(dev, self.swapchain, forever, self.acquired, null, &index);
-        if (acquired == vk.VK_ERROR_OUT_OF_DATE_KHR) {
-            self.stale = true;
-            return null;
+        if (self.surface != null) {
+            const acquired = fns.vkAcquireNextImageKHR(dev, self.swapchain, forever, self.acquired, null, &index);
+            if (acquired == vk.VK_ERROR_OUT_OF_DATE_KHR) {
+                self.stale = true;
+                return null;
+            }
+            if (acquired == vk.VK_SUBOPTIMAL_KHR) self.suboptimal();
+            try check(acquired);
         }
-        if (acquired == vk.VK_SUBOPTIMAL_KHR) self.suboptimal();
-        try check(acquired);
         const cmd = self.cmd;
         try check(fns.vkBeginCommandBuffer(cmd, &.{ .sType = vk.VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = vk.VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT }));
         if (self.timestamps != null) {
@@ -776,9 +788,16 @@ pub const Device = struct {
         try check(fns.vkQueueWaitIdle(self.queue));
     }
 
-    /// Rebuilds the swapchain for `extent`. False when the surface has no pixels (window minimised).
+    /// Rebuilds the swapchain, or offscreen only `offscreen`, for `extent`. False when the surface has no pixels (window minimised).
     fn buildSwapchain(self: *Device) !bool {
         const dev = self.device;
+        if (self.surface == null) {
+            try check(fns.vkDeviceWaitIdle(dev));
+            self.destroySwapchainImages();
+            try self.createOffscreen();
+            self.stale = false;
+            return true;
+        }
         var caps: vk.VkSurfaceCapabilitiesKHR = undefined;
         try check(fns.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(self.physical, self.surface, &caps));
         // Surfaces that scale any image size to the window (MoltenVK, Wayland) take `extent` as it is; surfaces
@@ -816,10 +835,13 @@ pub const Device = struct {
         self.image_count = max_images;
         if (try result(fns.vkGetSwapchainImagesKHR(dev, self.swapchain, &self.image_count, &self.images)) == vk.VK_INCOMPLETE) return error.TooManySwapchainImages;
         for (self.images[0..self.image_count], self.views[0..self.image_count]) |image, *view| view.* = try imageView(dev, image, vk.VK_IMAGE_VIEW_TYPE_2D, self.format, vk.VK_IMAGE_ASPECT_COLOR_BIT);
-        if (!std.meta.eql(extent, self.extent))
-            self.offscreen = try self.createImage(self.extent.width, self.extent.height, 1, 1, self.format, vk.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | vk.VK_IMAGE_USAGE_TRANSFER_SRC_BIT, vk.VK_IMAGE_VIEW_TYPE_2D, vk.VK_IMAGE_ASPECT_COLOR_BIT);
+        if (!std.meta.eql(extent, self.extent)) try self.createOffscreen();
         self.stale = false;
         return true;
+    }
+
+    fn createOffscreen(self: *Device) !void {
+        self.offscreen = try self.createImage(self.extent.width, self.extent.height, 1, 1, self.format, vk.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | vk.VK_IMAGE_USAGE_TRANSFER_SRC_BIT, vk.VK_IMAGE_VIEW_TYPE_2D, vk.VK_IMAGE_ASPECT_COLOR_BIT);
     }
 
     /// Suboptimal images still present correctly. MoltenVK reports every image whose size differs from the
@@ -840,7 +862,7 @@ pub const Device = struct {
 
 pub const Frame = struct {
     device: *Device,
-    /// The swapchain image this frame presents.
+    /// The swapchain image this frame presents; unused offscreen.
     index: u32,
     /// The image this frame draws to: the swapchain image, or `Device.offscreen`.
     image: vk.VkImage,
@@ -934,8 +956,11 @@ pub const Frame = struct {
             }, 0, null, 0, null);
             d.read = .in_flight;
         }
-        const swap_image = d.images[self.index];
-        if (d.offscreen != null) {
+        const presenting = d.surface != null;
+        const swap_image = if (presenting) d.images[self.index] else null;
+        if (!presenting) {
+            // Nothing to present: the next frame's barrier takes the image from whatever layout it is in.
+        } else if (d.offscreen != null) {
             if (!read_image)
                 barrier(cmd, self.image, color, vk.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, vk.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, vk.VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, vk.VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, vk.VK_PIPELINE_STAGE_TRANSFER_BIT, vk.VK_ACCESS_TRANSFER_READ_BIT);
             // From the acquire semaphore's stage, which the blit's transfer stage follows.
@@ -958,15 +983,16 @@ pub const Frame = struct {
         check(fns.vkResetFences(d.device, 1, &d.frame_done)) catch return;
         check(fns.vkQueueSubmit(d.queue, 1, &.{
             .sType = vk.VK_STRUCTURE_TYPE_SUBMIT_INFO,
-            .waitSemaphoreCount = 1,
+            .waitSemaphoreCount = @intFromBool(presenting),
             .pWaitSemaphores = &d.acquired,
             .pWaitDstStageMask = &@as(vk.VkPipelineStageFlags, vk.VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT),
             .commandBufferCount = 1,
             .pCommandBuffers = &cmd,
-            .signalSemaphoreCount = 1,
+            .signalSemaphoreCount = @intFromBool(presenting),
             .pSignalSemaphores = &d.rendered[self.index],
         }, d.frame_done)) catch return;
         d.timed = d.timestamps != null;
+        if (!presenting) return;
         const presented = fns.vkQueuePresentKHR(d.queue, &.{
             .sType = vk.VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
             .waitSemaphoreCount = 1,
