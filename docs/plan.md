@@ -487,7 +487,7 @@ The milestone lands in three parts, each with its own checks and a checkpoint co
 | 2. Shading path and lighting | The shading path chosen by the trial, then the material model, sun, sky with atmospheric scattering, haze, light through leaves, exposure and tone mapping, all read from one environment state. |
 | 3. Anti-aliasing and compression | Temporal anti-aliasing, stable alpha-tested edges, compressed textures. |
 
-### Trial (running during part 1)
+### Trial
 
 Measured on Metal in a scratch copy, at 1920x1080 and 3024x1964:
 
@@ -495,6 +495,37 @@ Measured on Metal in a scratch copy, at 1920x1080 and 3024x1964:
 2. Three shading paths on the tree scene with a material shader of realistic cost (several texture reads per pixel): forward; forward after a depth-only pass; a visibility buffer shaded once per pixel. Triangles are already 3 to 6 per covered pixel, which is where forward shading wastes the most work.
 3. Which compressed texture formats Metal on this Mac and Chrome's WebGPU offer.
 4. Which Metal features outside WebGPU are available and likely to pay here (mesh shaders, 64-bit atomics for a compute rasteriser).
+
+### Trial results (Metal, M1 Pro, 14 December 2026)
+
+From the trial's report; its frames and numbers were not rerun. Two cameras: (a) the bench view, trees on 10% of the frame; (b) at eye height inside the ring of trees, trees on 50% of the frame and about six layers deep. Each number is the median of three runs with no other GPU work, display sync off. The material shader was the same in every path: five texture reads from 2048 by 2048 arrays, normal mapping, one sun and a sky term.
+
+GPU time in ms:
+
+| Camera, size | Triangles | Now (flat shading) | Forward | Depth first, then forward | Visibility buffer | Scene without trees |
+|---|---|---|---|---|---|---|
+| a, 1920x1080 | 1.2 M | 5.9 | 6.9 | 7.6 | 5.9 | 2.7 |
+| a, 3024x1964 | 3.5 M | 12.0 | 13.0 | 16.2 | 12.0 | 3.2 |
+| b, 1920x1080 | 3.0 M | 13.1 | 15.5 | 18.0 | 13.8 | 2.2 |
+| b, 3024x1964 | 5.9 M | 16.7 | 22.2 | 26.2 | 19.3 | 2.3 |
+
+- **The visibility buffer is chosen for part 2.** It was the cheapest path everywhere, its image matched forward (no pixel differing by more than 24 of 255), and alpha-tested leaves cost it the least at native size (0.3 and 1.7 ms against 1.1 and 2.2 for forward). Depth first was the worst everywhere, because the geometry is drawn twice.
+- **The shading path is not the limit; rasterising the clusters is.** Trees with flat shading cost 11 ms at 1920x1080 and 14 ms at native size from camera b. The choice of path moves 2 to 4 ms. Camera b misses the target of D5 on any path (19 ms against 16.7, and 14 ms against 7 to 8) before sky, shadows, anti-aliasing or grass.
+- Why the geometry costs so much: the selection draws 3 to 5 triangles per covered pixel, because leaves are many small separate pieces the simplifier cannot merge within one pixel of error; every pair runs 384 vertex shader invocations with no vertex reuse (3.9 per triangle); and nothing hidden behind nearer trees is skipped.
+- Forward shading suffers less from overdraw here than expected: Apple's GPU removes hidden surfaces before shading.
+- Compressed formats: Metal on this Mac and Chrome's WebGPU both offer BC, ETC2 and ASTC.
+- Metal features outside WebGPU on this Mac: mesh shaders, framebuffer fetch, hardware barycentrics and 32-bit texture atomics are available. 64-bit atomics are not (they need a newer GPU), so a compute rasteriser in Nanite's style would need another packing.
+
+What this changes:
+
+| Lever on the geometry cost | Where it lands |
+|---|---|
+| Skip what is hidden | Milestone 4, as planned; camera b is its test case. |
+| Replace distant trees, whose leaves cannot simplify, with voxels and proxies | Milestones 7 and 8, as planned. This is the reason the engine this project follows has them. |
+| Transform each vertex once per cluster instead of once per triangle corner | New work in milestone 4: mesh shaders on Metal and on Vulkan where the device has them, compared against indexed draws per cluster. The browser keeps the present path. |
+| An error threshold that does not shrink with pixel size on dense screens | Measured in milestone 5 part 3 with temporal anti-aliasing on: at 3024x1964 one pixel is finer than the eye resolves in motion. |
+
+The performance target is judged again after milestone 8, when all four are in. Until then each milestone records camera a and camera b at both sizes.
 
 ### Design of part 1
 
