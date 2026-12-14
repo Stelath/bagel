@@ -69,6 +69,29 @@ pub const DrawStats = struct {
     triangles: u64 = 0,
     /// Whether a pair list was offered more pairs than it holds, so some were not drawn.
     overflow: bool = false,
+    /// The world's terrain patches drawn, and their triangles.
+    terrain_patches: u64 = 0,
+    terrain_triangles: u64 = 0,
+    /// The world's instances in loaded regions, drawn or not.
+    world_instances: u64 = 0,
+};
+
+/// How `App.drawWorld` draws one kind of object of the world.
+pub const WorldKind = struct {
+    /// As the world's index names it.
+    kind: []const u8,
+    /// A baked mesh, as `.meshes` of `addGame` names it.
+    mesh: []const u8,
+    /// Multiplies every instance's scale.
+    scale: f32 = 1,
+};
+
+pub const WorldDrawing = struct {
+    /// Kinds not listed are not drawn.
+    kinds: []const WorldKind,
+    /// The world's maps (as its index names them) that colour the ground: grass cover, flowers, moisture and
+    /// rock, each 0 to 1.
+    ground: [4][]const u8,
 };
 
 /// Engine state handed to the game's `init` and `update`. An entry point runs
@@ -135,6 +158,52 @@ pub const App = struct {
         return &self.world.?;
     }
 
+    /// Draws the world `openWorld` opened, from the next `render` on: its terrain, and its kinds of object with
+    /// baked meshes, as their regions stream in. From then on `render` calls `World.update` with the camera's
+    /// position, so the game no longer does. A failure logs which name and why.
+    pub fn drawWorld(self: *App, d: WorldDrawing) !void {
+        const w = if (self.world) |*w| w else return error.NoWorldOpen;
+        const kinds = try self.allocator.alloc(@import("render/streamed.zig").Kind, w.index.kinds.count);
+        defer self.allocator.free(kinds);
+        @memset(kinds, .{ .mesh = null });
+        // Each mesh is loaded once, however many kinds share it.
+        var loaded: std.StringArrayHashMapUnmanaged(MeshId) = .empty;
+        defer loaded.deinit(self.allocator);
+        for (d.kinds) |k| {
+            const i = for (0..w.index.kinds.count) |i| {
+                if (std.mem.eql(u8, w.index.kinds.get(i), k.kind)) break i;
+            } else {
+                std.log.err("drawWorld: the world has no kind '{s}'", .{k.kind});
+                return error.UnknownKind;
+            };
+            const entry = try loaded.getOrPut(self.allocator, k.mesh);
+            if (!entry.found_existing) entry.value_ptr.* = try self.addBakedMesh(k.mesh);
+            kinds[i] = .{ .mesh = self.renderer.meshes.items[entry.value_ptr.*].baked, .scale = k.scale };
+        }
+        var maps: [4][]u8 = undefined;
+        var read: usize = 0;
+        defer for (maps[0..read]) |m| self.allocator.free(m);
+        for (&maps, d.ground) |*m, map| {
+            m.* = try w.readMap(self.allocator, map);
+            read += 1;
+        }
+        try self.renderer.drawWorld(self.allocator, w, kinds, maps);
+    }
+
+    /// Updates the world until every region within its radius of the camera is loaded and on the GPU. For
+    /// benchmarks and loading screens; `render` otherwise loads a few regions a frame without waiting.
+    pub fn loadWorld(self: *App) !void {
+        const w = if (self.world) |*w| w else return;
+        // Two updates in a row with nothing to show, after waiting for the reads, mean nothing is missing.
+        var quiet: u32 = 0;
+        while (quiet < 2) {
+            const changes = try w.update(self.camera.position);
+            self.renderer.applyWorld(changes);
+            w.wait();
+            quiet = if (changes.len == 0) quiet + 1 else 0;
+        }
+    }
+
     /// Copies `instances` to the GPU, to be drawn with `m` every frame from now on.
     pub fn addInstances(self: *App, m: MeshId, instances: []const Instance) !void {
         if (m >= self.renderer.meshes.items.len) return error.InvalidMesh;
@@ -145,6 +214,7 @@ pub const App = struct {
     pub fn render(self: *App) !void {
         const r = &self.renderer;
         const device = r.device;
+        if (r.streamed != null) r.applyWorld(try self.world.?.update(self.camera.position));
         var frame = try device.beginFrame() orelse return;
         const sets = r.sets.items;
         if (self.stats_set) |*i| if (i.* <= sets.len) {
@@ -183,6 +253,11 @@ pub const App = struct {
         const i = self.stats_set orelse return null;
         if (i <= self.renderer.sets.items.len) return null;
         self.stats_set = null;
+        if (self.renderer.terrain) |*t| {
+            self.stats.terrain_patches = t.selection.patches.items.len;
+            self.stats.terrain_triangles = t.selection.triangles();
+        }
+        if (self.renderer.streamed) |*s| self.stats.world_instances = s.loaded();
         return self.stats;
     }
 

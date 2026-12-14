@@ -72,8 +72,8 @@ pub fn main(init: std.process.Init) !u8 {
     defer app.deinit();
     try game.init(&app);
 
-    // The benchmark measures both of `App.bench_view`'s views, one after the other.
-    if (bench) app.bench_view = 0;
+    // The benchmark measures both of `App.bench_view`'s views, one after the other, each once its world is loaded.
+    if (bench) try startBenchView(&app, 0);
     var start = bagel.platform.now();
     var last = start;
     var frames: u32 = 0;
@@ -83,7 +83,7 @@ pub fn main(init: std.process.Init) !u8 {
         if (bench and frames == bench_frames) {
             try printBench(&app, &device, offscreen, start, frames, gpu_seconds, gpu_frames);
             if (app.bench_view == 1) break;
-            app.bench_view = 1;
+            try startBenchView(&app, 1);
             start = bagel.platform.now();
             frames = 0;
             gpu_seconds = 0;
@@ -107,6 +107,13 @@ pub fn main(init: std.process.Init) !u8 {
         _ = finished.fetchAdd(1, .monotonic);
     }
     return 0;
+}
+
+/// Places the camera for bench view `v` and loads the world around it, so every run times the same scene.
+fn startBenchView(app: *bagel.App, v: u32) !void {
+    app.bench_view = v;
+    try game.update(app, 0);
+    try app.loadWorld();
 }
 
 /// Ends the program once no frame has finished for `watchdog_seconds`, so an automated run fails instead of hanging.
@@ -142,8 +149,8 @@ fn printBench(app: *bagel.App, device: *bagel.gpu.Device, offscreen: bool, start
         _ = finished.fetchAdd(1, .monotonic);
         if (app.drawStats()) |s| break s;
     } else return error.NoReadback;
-    std.debug.print("in the last frame {d} instances of plain meshes visible, {d} cluster pairs drawn with {d} triangles, draw list {s}\n", .{
-        stats.instances, stats.pairs, stats.triangles, if (stats.overflow) "OVERFLOWED" else "did not overflow",
+    std.debug.print("in the last frame {d} instances of plain meshes visible, {d} cluster pairs drawn with {d} triangles, draw list {s}, {d} terrain patches with {d} triangles, {d} world instances loaded\n", .{
+        stats.instances, stats.pairs, stats.triangles, if (stats.overflow) "OVERFLOWED" else "did not overflow", stats.terrain_patches, stats.terrain_triangles, stats.world_instances,
     });
 }
 

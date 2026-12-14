@@ -95,6 +95,20 @@ const ground = world.ground.height(x, z);
 
 Desktop builds install the world beside the executable (`zig-out/bin/world/`); the browser build embeds `web_world`, or `world` if that is not set.
 
+To draw the world, map each kind of the world's index to a baked mesh and name the maps that colour the ground (grass cover, flowers, moisture, rock). From then on `app.render` draws the terrain and streams the instances in, updating the world itself, so the game stops calling `world.update`; `app.loadWorld()` waits until everything in range is loaded:
+
+```zig
+try app.drawWorld(.{
+    .kinds = &.{
+        .{ .kind = "broadleaf", .mesh = "tree" },
+        .{ .kind = "shrub", .mesh = "tree", .scale = 0.25 }, // optional: scales every instance of the kind
+    },
+    .ground = .{ "density_grass", "density_flowers", "moisture", "density_rock" },
+});
+```
+
+Kinds left out are not drawn.
+
 `zig build test` at the repo root runs the engine's CPU tests.
 
 ## Docs

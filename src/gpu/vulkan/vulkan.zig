@@ -417,7 +417,7 @@ pub const Device = struct {
     pub fn writeTexture(self: *Device, texture: Texture, level: u32, layer: u32, data: []const u8) void {
         const w = @max(1, texture.width >> @intCast(level));
         const h = @max(1, texture.height >> @intCast(level));
-        std.debug.assert(data.len == @as(usize, w) * h * 4);
+        std.debug.assert(data.len == @as(usize, w) * h * gpu.texelSize(texture.format));
         const staging = self.grow(&self.upload, data.len) catch |err| return std.log.err("vulkan: writeTexture staging: {t}", .{err});
         @memcpy(self.upload.mapped[0..data.len], data);
         const cmd = self.beginUpload() catch return;
@@ -1195,6 +1195,7 @@ fn vkFormat(format: gpu.TextureFormat) vk.VkFormat {
         .rgba8_unorm_srgb => vk.VK_FORMAT_R8G8B8A8_SRGB,
         .rgba16_float => vk.VK_FORMAT_R16G16B16A16_SFLOAT,
         .r32_uint => vk.VK_FORMAT_R32_UINT,
+        .r16_uint => vk.VK_FORMAT_R16_UINT,
         .depth32_float => vk.VK_FORMAT_D32_SFLOAT,
     };
 }

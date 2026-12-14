@@ -44,9 +44,9 @@
 //!       one pass draws into and a later pass reads is `.{ ..., .usage = .{ .render_target = true, .sampled = true } }`.
 //!   writeTexture(*Device, Texture, level: u32, layer: u32, data: []const u8) void
 //!       copies `data` now into all of mip level `level` of layer `layer` (0 for `.@"2d"`); every frame presented
-//!       after the call sees it. `data` is max(1, width >> level) * max(1, height >> level) texels of 4 bytes in the
-//!       texture's format, rows top to bottom, no padding. The texture needs `copy_dst` and a 4-byte colour format.
-//!       May wait for earlier frames to finish.
+//!       after the call sees it. `data` is max(1, width >> level) * max(1, height >> level) texels of
+//!       `texelSize(format)` bytes in the texture's format, rows top to bottom, no padding. The texture needs
+//!       `copy_dst` and a colour format. May wait for earlier frames to finish.
 //!   destroyTexture(*Device, Texture) void   frees the texture now; frames already submitted may still use it. For
 //!       textures rebuilt at run time, such as a depth texture that follows the surface size.
 //!   createSampler(*Device, SamplerDesc) !Sampler
@@ -83,7 +83,7 @@
 //!   readTexture(*Frame, Texture) void
 //!       after this frame's passes, copies level 0 of layer 0 of a texture the caller made, as `readPixels` does the
 //!       surface: width * height texels in its format (8 bytes for `rgba16_float`, else 4). The texture needs
-//!       `copy_src` and a colour format.
+//!       `copy_src` and a colour format other than `r16_uint`.
 //!   present(*Frame) void   submits the frame's commands and shows the image, if windowed. The Frame is unusable afterwards.
 //!
 //! ComputePass:
@@ -110,7 +110,7 @@
 //!   Texture2DArray, a SamplerState and a StructuredBuffer has bindings 0, 1, 2 and 3, as in its WGSL and SPIR-V.
 //!   (Slang's Metal output numbers buffers, textures and samplers separately, each in that order; the Metal backend
 //!   counts them apart.) A `.@"2d"` texture binds to a Texture2D, a `.@"2d_array"` one to a Texture2DArray; an
-//!   `r32_uint` texture binds to a Texture2D<uint> and is read with `Load`, never sampled.
+//!   `r32_uint` or `r16_uint` texture binds to a Texture2D<uint> and is read with `Load`, never sampled.
 //!   A render pass's viewport is its colour target: the surface, or the chosen level of the texture.
 //!   Clear values of an `r32_uint` target are converted to integers, so 4294967295 clears to 0xffffffff.
 //!   Texture coordinates have (0, 0) at the top left of the first row `writeTexture` wrote.
@@ -155,7 +155,18 @@ pub const BufferDesc = struct {
 };
 
 /// `rgba16_float` is sampled with filtering; `r32_uint` only read with `Load`. Both can be render targets.
-pub const TextureFormat = enum { bgra8_unorm, rgba8_unorm, rgba8_unorm_srgb, rgba16_float, r32_uint, depth32_float };
+/// `r16_uint` is only filled by `writeTexture` and read with `Load`: 16-bit data such as a height map, in a
+/// format WebGPU has without optional features (its `r16unorm` needs `texture-formats-tier1`).
+pub const TextureFormat = enum { bgra8_unorm, rgba8_unorm, rgba8_unorm_srgb, rgba16_float, r32_uint, r16_uint, depth32_float };
+
+/// Bytes per texel of a colour format.
+pub fn texelSize(format: TextureFormat) u32 {
+    return switch (format) {
+        .rgba16_float => 8,
+        .r16_uint => 2,
+        else => 4,
+    };
+}
 
 pub const TextureDimension = enum { @"2d", @"2d_array" };
 

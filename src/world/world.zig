@@ -51,6 +51,8 @@ pub const Memory = struct {
     height: []const u8,
     /// Region (x, z) is `regions[z * region_side + x]`.
     regions: []const []const u8,
+    /// Map i of the index is `maps[i]`.
+    maps: []const []const u8,
 };
 
 /// One slot whose contents changed in an `update`.
@@ -130,6 +132,7 @@ pub const World = struct {
             .memory => |m| {
                 w.index = format.readIndex(m.index) catch |err| return logged("index.bin", err);
                 if (m.regions.len != @as(usize, w.index.region_side) * w.index.region_side) return logged("regions", error.RegionDoesNotMatchIndex);
+                if (m.maps.len != w.index.maps.count) return logged("maps", error.MapNotInIndex);
                 w.ground = format.Ground.read(gpa, w.index, m.height) catch |err| return logged("height.r16", err);
                 w.memory = m;
             },
@@ -177,14 +180,14 @@ pub const World = struct {
     }
 
     pub fn deinit(w: *World) void {
-        if (w.worker) |wk| {
+        if (!builtin.single_threaded) if (w.worker) |wk| {
             wk.mutex.lockUncancelable(w.io);
             wk.quit = true;
             wk.cond.broadcast(w.io);
             wk.mutex.unlock(w.io);
             wk.thread.join();
             wk.dir.close(w.io);
-        }
+        };
         const gpa = w.arena.child_allocator;
         gpa.free(w.instances);
         w.ground.deinit(gpa);
@@ -263,6 +266,20 @@ pub const World = struct {
             n += 1;
         };
         return w.changes[0..n];
+    }
+
+    /// Map `name` of the index (`<name>.r8`, see `format.readMap`), copied into memory the caller frees.
+    /// Read from the disk on the calling thread, so meant for setting up. A failure logs which file and why.
+    pub fn readMap(w: *World, gpa: std.mem.Allocator, name: []const u8) ![]u8 {
+        var buffer: [256 + 3]u8 = undefined;
+        const file = std.fmt.bufPrint(&buffer, "{s}.r8", .{name}) catch return logged(name, error.NameTooLong);
+        const i = for (0..w.index.maps.count) |i| {
+            if (std.mem.eql(u8, w.index.maps.get(i), name)) break i;
+        } else return logged(file, error.MapNotInIndex);
+        const bytes = if (w.memory) |m| try gpa.dupe(u8, m.maps[i]) else w.worker.?.dir.readFileAlloc(w.io, file, gpa, .unlimited) catch |err| return logged(file, err);
+        errdefer gpa.free(bytes);
+        _ = format.readMap(w.index, bytes) catch |err| return logged(file, err);
+        return bytes;
     }
 
     /// Blocks until the worker has read every region asked for so far, so the next `update` shows them.
@@ -468,7 +485,7 @@ const TestWorld = struct {
     }
 
     fn memory(t: TestWorld) Memory {
-        return .{ .index = t.index, .height = t.height, .regions = @ptrCast(t.regions) };
+        return .{ .index = t.index, .height = t.height, .regions = @ptrCast(t.regions), .maps = &.{} };
     }
 };
 

@@ -56,7 +56,7 @@ async function main() {
       const t = get(texture);
       const width = Math.max(1, t.width >> level);
       const height = Math.max(1, t.height >> level);
-      get(device).queue.writeTexture({ texture: t, mipLevel: level, origin: [0, 0, layer] }, new Uint8Array(memory.buffer, data, len), { bytesPerRow: width * 4 }, [width, height]);
+      get(device).queue.writeTexture({ texture: t, mipLevel: level, origin: [0, 0, layer] }, new Uint8Array(memory.buffer, data, len), { bytesPerRow: len / height }, [width, height]);
     },
     destroyTexture: (texture, view) => (get(texture).destroy(), handles.delete(texture), handles.delete(view)),
     createSampler: (device, desc, descLen) => add(get(device).createSampler(JSON.parse(str(desc, descLen)))),

@@ -8,5 +8,6 @@ test {
     _ = @import("render/lod.zig");
     _ = @import("render/mesh.zig");
     _ = @import("render/shared.zig");
+    _ = @import("render/terrain.zig");
     _ = @import("world/world.zig");
 }
