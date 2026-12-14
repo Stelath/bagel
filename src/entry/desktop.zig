@@ -18,6 +18,7 @@ pub fn main(init: std.process.Init) !u8 {
     // With `--size WIDTHxHEIGHT` the drawable is exactly that many pixels, whatever the window and screen.
     var fixed_size: ?[2]u32 = null;
     var windowed = false;
+    var shot: Shot = .{};
     var i: usize = 1;
     while (i < args.len) : (i += 1) {
         if (std.mem.eql(u8, args[i], "--window")) {
@@ -28,24 +29,39 @@ pub fn main(init: std.process.Init) !u8 {
             mode = args[i];
             continue;
         }
-        if (!std.mem.eql(u8, args[i], "--size")) {
+        const value: ?[]const u8 = if (i + 1 < args.len) args[i + 1] else null;
+        if (std.mem.eql(u8, args[i], "--frame")) {
+            shot.path = value orelse return usage();
+        } else if (std.mem.eql(u8, args[i], "--view")) {
+            shot.view = std.fmt.parseInt(u32, value orelse return usage(), 10) catch return usage();
+        } else if (std.mem.eql(u8, args[i], "--time")) {
+            shot.time = std.fmt.parseFloat(f32, value orelse return usage()) catch return usage();
+        } else if (std.mem.eql(u8, args[i], "--look")) {
+            var parts = std.mem.splitScalar(u8, value orelse return usage(), ',');
+            var look: [6]f32 = undefined;
+            for (&look) |*v| v.* = std.fmt.parseFloat(f32, parts.next() orelse return usage()) catch return usage();
+            shot.look = look;
+        } else if (!std.mem.eql(u8, args[i], "--size")) {
             // A mistyped option must not turn a self-test into an ordinary windowed run.
-            std.debug.print("unknown argument '{s}'; the options are --smoke, --bench, --window and --size WIDTHxHEIGHT\n", .{args[i]});
-            return 2;
+            return usage();
+        } else {
+            i += 1;
+            fixed_size = if (i < args.len) parseSize(args[i]) else null;
+            if (fixed_size == null) {
+                std.debug.print("--size wants WIDTHxHEIGHT in pixels, such as 1920x1080\n", .{});
+                return 2;
+            }
+            continue;
         }
         i += 1;
-        fixed_size = if (i < args.len) parseSize(args[i]) else null;
-        if (fixed_size == null) {
-            std.debug.print("--size wants WIDTHxHEIGHT in pixels, such as 1920x1080\n", .{});
-            return 2;
-        }
+        continue;
     }
 
     const smoke = std.mem.eql(u8, mode, "--smoke");
     const bench = std.mem.eql(u8, mode, "--bench");
     // The self-test and the benchmark draw offscreen unless `--window` is given, so nothing on screen can slow
     // or stop them and no window pops up.
-    const offscreen = (smoke or bench) and !windowed;
+    const offscreen = (smoke or bench or shot.path != null) and !windowed;
     if (smoke or bench) (try std.Thread.spawn(.{}, watchdog, .{mode})).detach();
     // 1280 wide with the drawable's shape, so a `--size` frame shows unstretched.
     var window = try Window.open(bagel.name, if (offscreen) null else if (fixed_size) |s| .{ 1280, @max(1, 1280 * s[1] / s[0]) } else .{ 1280, 720 });
@@ -72,8 +88,9 @@ pub fn main(init: std.process.Init) !u8 {
     defer app.deinit();
     try game.init(&app);
 
-    // The benchmark measures both of `App.bench_view`'s views, one after the other.
-    if (bench) app.bench_view = 0;
+    if (shot.path) |path| return writeFrame(&app, &device, init.io, path, shot);
+    // The benchmark measures both of `App.bench_view`'s views, one after the other, each once its world is loaded.
+    if (bench) try startBenchView(&app, 0);
     var start = bagel.platform.now();
     var last = start;
     var frames: u32 = 0;
@@ -83,7 +100,7 @@ pub fn main(init: std.process.Init) !u8 {
         if (bench and frames == bench_frames) {
             try printBench(&app, &device, offscreen, start, frames, gpu_seconds, gpu_frames);
             if (app.bench_view == 1) break;
-            app.bench_view = 1;
+            try startBenchView(&app, 1);
             start = bagel.platform.now();
             frames = 0;
             gpu_seconds = 0;
@@ -107,6 +124,57 @@ pub fn main(init: std.process.Init) !u8 {
         _ = finished.fetchAdd(1, .monotonic);
     }
     return 0;
+}
+
+/// What `--frame FILE` draws: the game's first view, or bench view `--view N`, or `--look` from x,y,z towards
+/// x,y,z; at the game's time of day or `--time HOURS` with the exposure metered for it.
+const Shot = struct { path: ?[]const u8 = null, view: ?u32 = null, time: ?f32 = null, look: ?[6]f32 = null };
+
+fn usage() u8 {
+    std.debug.print("the options are --smoke, --bench, --window, --size WIDTHxHEIGHT, and --frame FILE.ppm with --view N, --look X,Y,Z,X,Y,Z and --time HOURS\n", .{});
+    return 2;
+}
+
+/// Draws one view with its world loaded and writes the finished frame, read back from the GPU, as a PPM file.
+fn writeFrame(app: *bagel.App, device: *bagel.gpu.Device, io: std.Io, path: []const u8, shot: Shot) !u8 {
+    app.bench_view = shot.view;
+    try game.update(app, 0);
+    if (shot.look) |l| {
+        app.camera.position = l[0..3].*;
+        app.camera.target = l[3..6].*;
+    }
+    if (shot.time) |t| {
+        app.environment.time_of_day = t;
+        app.environment.exposure = app.environment.meteredExposure();
+    }
+    try app.loadWorld();
+    // A few frames first: the sky's tables and the world's uploads settle.
+    for (0..4) |_| try app.render();
+    app.capture = true;
+    const bytes = for (0..100) |_| {
+        try app.render();
+        if (device.readback()) |b| break b;
+    } else return error.NoReadback;
+    const size = device.size();
+    const file = try std.Io.Dir.cwd().createFile(io, path, .{});
+    defer file.close(io);
+    var buffer: [1 << 16]u8 = undefined;
+    var writer = file.writer(io, &buffer);
+    try writer.interface.print("P6\n{d} {d}\n255\n", .{ size[0], size[1] });
+    const blue_first = device.colorFormat() == .bgra8_unorm;
+    for (0..size[0] * size[1]) |p| {
+        const c = bytes[p * 4 ..][0..3].*;
+        try writer.interface.writeAll(&(if (blue_first) [3]u8{ c[2], c[1], c[0] } else c));
+    }
+    try writer.interface.flush();
+    return 0;
+}
+
+/// Places the camera for bench view `v` and loads the world around it, so every run times the same scene.
+fn startBenchView(app: *bagel.App, v: u32) !void {
+    app.bench_view = v;
+    try game.update(app, 0);
+    try app.loadWorld();
 }
 
 /// Ends the program once no frame has finished for `watchdog_seconds`, so an automated run fails instead of hanging.
@@ -142,8 +210,8 @@ fn printBench(app: *bagel.App, device: *bagel.gpu.Device, offscreen: bool, start
         _ = finished.fetchAdd(1, .monotonic);
         if (app.drawStats()) |s| break s;
     } else return error.NoReadback;
-    std.debug.print("in the last frame {d} instances of plain meshes visible, {d} cluster pairs drawn with {d} triangles, draw list {s}\n", .{
-        stats.instances, stats.pairs, stats.triangles, if (stats.overflow) "OVERFLOWED" else "did not overflow",
+    std.debug.print("in the last frame {d} instances of plain meshes visible, {d} cluster pairs drawn with {d} triangles, draw list {s}, {d} terrain patches with {d} triangles, {d} world instances loaded\n", .{
+        stats.instances, stats.pairs, stats.triangles, if (stats.overflow) "OVERFLOWED" else "did not overflow", stats.terrain_patches, stats.terrain_triangles, stats.world_instances,
     });
 }
 

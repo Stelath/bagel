@@ -1,0 +1,479 @@
+//! The self-test's checks of a baked world, run on the game's world after selftest.zig's own when the game has a
+//! world and a baked mesh. Every kind but the last is drawn with the game's first baked mesh, kind 0 at half its
+//! scale; the last kind is left unmapped, so it must never draw. Cameras are placed from the world itself: on the
+//! ground at its centre, on its highest hill, and 600 m above it.
+//!
+//! (w1) Ground height: the GPU's height query (shaders/heightfield.slang) equals `Ground.height` to the bit on
+//! height samples and within `height_tolerance` between them. (w2) Instances stand on the ground: every loaded
+//! instance's stored height equals `Ground.height` to the bit, and the GPU's ground under a sample of them is
+//! within `height_tolerance`. (w3) Holes: with only terrain drawn, no pixel whose ray dips clearly below the CPU's
+//! ground is left at the clear depth, and the triangles drawn stay under `max_triangles`. (w4) From the cameras
+//! on the ground, the drawn height recovered from depth, nearer than level 0's morph, matches `Ground.height`
+//! within `depth_tolerance` plus the bilinear quad's twist. (w5) No pops: along a walk in `walk_step` steps, the
+//! CPU mirror of the vertex morph never moves the drawn surface at a fixed point by more than `max_pop_px` pixels
+//! from one step to the next. (w6) Streaming: on a flight across the world, with no frustum culling so that every
+//! loaded instance and every released one would draw, the GPU's pair count equals the CPU reference over the
+//! loaded instances at every step, within `pair_tolerance`, and after every release no pair names an instance
+//! outside a loaded slot's drawn kinds.
+
+const std = @import("std");
+const baked = @import("baked");
+const gpu = @import("../gpu.zig");
+const math = @import("../math/math.zig");
+const lod = @import("lod.zig");
+const shared = @import("shared.zig");
+const render = @import("renderer.zig");
+const terrain = @import("terrain.zig");
+const World = @import("../world/world.zig").World;
+const world_files = @import("../world/files.zig");
+const Environment = @import("environment.zig").Environment;
+
+const environment: Environment = .{};
+const radius = 512;
+/// Metres; the CPU computes the same arithmetic, but a GPU may fuse a multiply and an add.
+const height_tolerance = 0.001;
+const depth_tolerance = 0.01;
+/// Most triangles the terrain may draw, at 1080 pixels tall; the ranges grow with the projection, so the bound with them.
+const max_triangles = 3_000_000;
+const walk_step = 2;
+const walk_steps = 250;
+const max_pop_px = 0.25;
+/// Points of the probe, a whole number of workgroups of 64: samples, between samples, then under instances.
+const probe_count = 4096;
+const probe_samples = 1024;
+const probe_between = 1024;
+/// Steps of the flight, end to end across the middle 80% of the world.
+const flight_steps = 30;
+/// Of the pairs, at most this share may differ from the CPU's: GPU and CPU round the distance and error of a
+/// cluster at a threshold differently now and then, and the world puts instances kilometres from the origin.
+const pair_tolerance = 1e-4;
+
+const Step = enum { probe, holes, flight, flight_pairs, done };
+
+pub const WorldTest = struct {
+    allocator: std.mem.Allocator,
+    device: *gpu.Device,
+    world: *World,
+    renderer: render.Renderer,
+    cameras: [3]Camera,
+    probe: struct { pipeline: gpu.ComputePipeline, group: gpu.BindGroup, points: gpu.Buffer, results: gpu.Buffer },
+    points: [probe_count][2]f32 = undefined,
+    depth: struct { pipeline: gpu.RenderPipeline, group: gpu.BindGroup, ids: ?gpu.Texture = null, target: ?gpu.Texture = null, size: [2]u32 = .{ 0, 0 } },
+    step: Step = .probe,
+    index: usize = 0,
+    pending: bool = false,
+    failed: bool = false,
+    /// The flight step's: whether it released a slot.
+    released: bool = false,
+    flight_args: [render.list_count]shared.ClusterArgs = undefined,
+
+    const Camera = struct { eye: math.Vec3, target: math.Vec3 };
+
+    /// Null when the game has no world.
+    pub fn init(allocator: std.mem.Allocator, io: std.Io, device: *gpu.Device, mesh: baked.Mesh) !?WorldTest {
+        if (!@import("world_files").present) return null;
+        const w = try allocator.create(World);
+        errdefer allocator.destroy(w);
+        w.* = try World.open(allocator, io, try world_files.source(io), radius);
+        errdefer w.deinit();
+        var r = try render.Renderer.init(device);
+        errdefer r.deinit(allocator);
+        r.texture_size = 16;
+        const id = try r.addBakedMesh(allocator, mesh);
+        const kinds = try allocator.alloc(@import("streamed.zig").Kind, w.index.kinds.count);
+        defer allocator.free(kinds);
+        for (kinds, 0..) |*k, i| k.* = .{ .mesh = if (i + 1 < kinds.len) r.meshes.items[id].baked else null, .scale = if (i == 0) 0.5 else 1 };
+        var maps: [4][]u8 = undefined;
+        for (&maps) |*m| {
+            m.* = try allocator.alloc(u8, @as(usize, w.index.texels) * w.index.texels);
+            @memset(m.*, 128);
+        }
+        defer for (maps) |m| allocator.free(m);
+        try r.drawWorld(allocator, w, kinds, maps);
+        const t = &r.terrain.?;
+
+        const g = w.ground;
+        const half = w.index.size / 2;
+        var top: math.Vec3 = .{ 0, -std.math.inf(f32), 0 };
+        var z = -half * 0.7;
+        while (z < half * 0.7) : (z += 8) {
+            var x = -half * 0.7;
+            while (x < half * 0.7) : (x += 8) if (g.height(x, z) > top[1]) {
+                top = .{ x, g.height(x, z), z };
+            };
+        }
+        const toward_centre = if (@abs(top[0]) + @abs(top[2]) > 1) math.normalize(.{ -top[0], 0, -top[2] }) else math.Vec3{ 0, 0, -1 };
+        const centre: math.Vec3 = .{ 0, g.height(0, 0), 0 };
+        const air: math.Vec3 = .{ 0, g.height(0, half * 0.5) + 600, half * 0.5 };
+
+        const probe_pipeline = try device.createComputePipeline(.{
+            .module = try device.createShaderModule(@embedFile("shaders/heightprobe")),
+            .entry = "cs_main",
+            .workgroup_size = 64,
+            .bindings = &.{ .uniform, .texture, .storage, .storage },
+        });
+        const points = try device.createBuffer(.{ .size = probe_count * 8, .usage = .{ .storage = true, .copy_dst = true } });
+        const results = try device.createBuffer(.{ .size = probe_count * 4, .usage = .{ .storage = true, .copy_src = true } });
+        const depth_pipeline = try device.createRenderPipeline(.{
+            .module = try device.createShaderModule(@embedFile("shaders/terrain")),
+            .vertex_entry = "vs_main",
+            .fragment_entry = "fs_depth",
+            .color_format = .r32_uint,
+            .depth = .{ .compare = .greater, .write = true },
+            .cull_mode = .back,
+            .bindings = terrain.Terrain.bindings[0..4],
+        });
+        return .{
+            .allocator = allocator,
+            .device = device,
+            .world = w,
+            .renderer = r,
+            .cameras = .{
+                .{ .eye = centre + math.Vec3{ 0, 1.7, 0 }, .target = centre + math.Vec3{ 0, 1.6, -1 } },
+                .{ .eye = top + math.Vec3{ 0, 2, 0 }, .target = top + math.Vec3{ 0, 1.9, 0 } + toward_centre },
+                .{ .eye = air, .target = air + math.Vec3{ 0, -0.35, -1 } },
+            },
+            .probe = .{
+                .pipeline = probe_pipeline,
+                .group = try device.createBindGroup(probe_pipeline, &.{ .{ .buffer = t.uniform_buffer }, .{ .texture = t.heights }, .{ .buffer = points }, .{ .buffer = results } }),
+                .points = points,
+                .results = results,
+            },
+            .depth = .{
+                .pipeline = depth_pipeline,
+                .group = try device.createBindGroup(depth_pipeline, &.{ .{ .buffer = t.view_buffer }, .{ .buffer = t.uniform_buffer }, .{ .buffer = t.patch_buffer }, .{ .texture = t.heights } }),
+            },
+        };
+    }
+
+    pub fn deinit(self: *WorldTest) void {
+        self.renderer.deinit(self.allocator);
+        self.world.deinit();
+        self.allocator.destroy(self.world);
+    }
+
+    /// One frame. Null while checks remain, then whether all passed.
+    pub fn frame(self: *WorldTest) !?bool {
+        const d = self.device;
+        var f = try d.beginFrame() orelse return null;
+        defer f.present();
+        if (self.pending) if (d.readback()) |bytes| {
+            self.pending = false;
+            try self.check(bytes);
+        };
+        if (self.step == .done) return !self.failed;
+        if (self.pending) return null;
+        self.pending = true;
+        switch (self.step) {
+            .probe => {
+                try self.placeProbes();
+                d.writeBuffer(self.probe.points, 0, std.mem.sliceAsBytes(&self.points));
+                const t = &self.renderer.terrain.?;
+                t.selection.setRanges(self.view().lod.proj_px);
+                d.writeBuffer(t.uniform_buffer, 0, std.mem.asBytes(&t.selection.uniform));
+                var pass = f.beginComputePass();
+                pass.setPipeline(self.probe.pipeline);
+                pass.setBindGroup(self.probe.group);
+                pass.dispatch(probe_count / 64);
+                pass.end();
+                f.readBuffer(self.probe.results, 0, probe_count * 4);
+            },
+            .holes => {
+                const size = d.size();
+                if (!std.meta.eql(self.depth.size, size)) {
+                    if (self.depth.ids) |t| d.destroyTexture(t);
+                    if (self.depth.target) |t| d.destroyTexture(t);
+                    self.depth.ids = try d.createTexture(.{ .width = size[0], .height = size[1], .format = .r32_uint, .usage = .{ .render_target = true, .copy_src = true } });
+                    self.depth.target = try d.createTexture(.{ .width = size[0], .height = size[1], .format = .depth32_float, .usage = .{ .render_target = true } });
+                    self.depth.size = size;
+                }
+                const v = self.view();
+                const t = &self.renderer.terrain.?;
+                t.prepare(d, v.view_proj, v.lod, size);
+                var pass = f.beginRenderPass(.{ .color = .{ .texture = self.depth.ids, .clear = @splat(render.no_id) }, .depth = .{ .texture = self.depth.target.? } });
+                t.draw(&pass, self.depth.pipeline, self.depth.group);
+                pass.end();
+                f.readTexture(self.depth.ids.?);
+            },
+            .flight, .flight_pairs => {
+                const r = &self.renderer;
+                if (self.step == .flight) {
+                    // Two updates with a wait between, so each step both shows regions and asks for more.
+                    self.released = false;
+                    for (0..2) |_| {
+                        const changes = try self.world.update(self.view().lod.eye);
+                        for (changes) |c| self.released = self.released or c.region == null;
+                        r.applyWorld(changes);
+                        self.world.wait();
+                    }
+                }
+                try r.render(self.allocator, &f, self.view(), environment);
+                if (self.step == .flight) {
+                    f.readBuffer(r.stream.?.args, 0, render.list_count * @sizeOf(shared.ClusterArgs));
+                    // The next frame keeps these lists, for the pairs.
+                    r.freeze = true;
+                } else f.readBuffer(r.stream.?.draws, 0, render.list_count * render.pair_capacity * @sizeOf(shared.Pair));
+            },
+            .done => unreachable,
+        }
+        return null;
+    }
+
+    fn view(self: *const WorldTest) render.View {
+        const c: Camera = switch (self.step) {
+            .flight, .flight_pairs => flight: {
+                const half = self.world.index.size / 2 * 0.8;
+                const t = @as(f32, @floatFromInt(self.index)) / (flight_steps - 1);
+                const x = -half + 2 * half * t;
+                const z = -half + 2 * half * t * 0.7;
+                const eye: math.Vec3 = .{ x, self.world.ground.height(x, z) + 60, z };
+                break :flight .{ .eye = eye, .target = eye + math.Vec3{ 1, -0.4, 0.7 } };
+            },
+            else => self.cameras[@min(self.index, 2)],
+        };
+        var v: render.View = .init(self.device.size(), c.eye, c.target, std.math.pi / 3.0, 0.1);
+        // The flight keeps everything, behind the camera too, where the regions it releases are, at the detail
+        // a 720-pixel-tall frame would draw at any size, so the pair lists do not overflow.
+        if (self.step == .flight or self.step == .flight_pairs) {
+            v.lod.planes = @splat(.{ 0, 0, 0, 1 });
+            v.lod.threshold_px = v.lod.proj_px / (720.0 / (2.0 * @tan(std.math.pi / 6.0)));
+        }
+        return v;
+    }
+
+    /// Samples, points between them, then the instances loaded around the world's centre.
+    fn placeProbes(self: *WorldTest) !void {
+        const g = self.world.ground;
+        var prng: std.Random.DefaultPrng = .init(11);
+        const random = prng.random();
+        for (self.points[0..probe_samples]) |*p| {
+            const i: f32 = @floatFromInt(random.uintLessThan(usize, g.n));
+            const k: f32 = @floatFromInt(random.uintLessThan(usize, g.n));
+            p.* = .{ g.origin + i * g.spacing, g.origin + k * g.spacing };
+        }
+        const size = self.world.index.size;
+        for (self.points[probe_samples..][0..probe_between]) |*p| p.* = .{ g.origin + random.float(f32) * size, g.origin + random.float(f32) * size };
+        const w = self.world;
+        const r = &self.renderer;
+        r.applyWorld(try w.update(.{ 0, 0, 0 }));
+        var quiet: u32 = 0;
+        while (quiet < 2) {
+            w.wait();
+            const changes = try w.update(.{ 0, 0, 0 });
+            r.applyWorld(changes);
+            quiet = if (changes.len == 0) quiet + 1 else 0;
+        }
+        // Every loaded instance on the CPU; a spread of them on the GPU.
+        const s = &r.streamed.?;
+        var loaded: usize = 0;
+        var exact: usize = 0;
+        var first_wrong: ?shared.Instance = null;
+        for (0..w.slot_count) |slot| {
+            const st = s.slotStarts(slot);
+            for (w.instances[st[0]..st[st.len - 1]]) |inst| {
+                loaded += 1;
+                if (g.height(inst.position[0], inst.position[2]) == inst.position[1]) exact += 1 else if (first_wrong == null) first_wrong = inst;
+            }
+        }
+        self.report(loaded > 0 and exact == loaded, "instances stand on the ground: {d} of {d} loaded instances' stored heights equal Ground.height to the bit (first other {any})", .{ exact, loaded, first_wrong });
+        const under = self.points[probe_samples + probe_between ..];
+        var n: usize = 0;
+        for (0..w.slot_count) |slot| {
+            const st = s.slotStarts(slot);
+            for (w.instances[st[0]..st[st.len - 1]]) |inst| {
+                under[n % under.len] = .{ inst.position[0], inst.position[2] };
+                n += 1;
+            }
+        }
+        if (n < under.len) for (under[n..], 0..) |*p, i| {
+            p.* = under[i % @max(n, 1)];
+        };
+    }
+
+    fn check(self: *WorldTest, bytes: []const u8) !void {
+        switch (self.step) {
+            .probe => {
+                const got = std.mem.bytesAsSlice(f32, bytes);
+                const g = self.world.ground;
+                var same: usize = 0;
+                for (self.points[0..probe_samples], got[0..probe_samples]) |p, h| same += @intFromBool(g.height(p[0], p[1]) == h);
+                self.report(same == probe_samples, "ground height on the GPU: {d} of {d} height samples equal Ground.height to the bit", .{ same, probe_samples });
+                var worst: f32 = 0;
+                for (self.points[probe_samples..][0..probe_between], got[probe_samples..][0..probe_between]) |p, h| worst = @max(worst, @abs(g.height(p[0], p[1]) - h));
+                self.report(worst <= height_tolerance, "ground height on the GPU between samples: {d} points, at most {d:.6} m from Ground.height (at most {d} m allowed)", .{ probe_between, worst, height_tolerance });
+                worst = 0;
+                const under = self.points[probe_samples + probe_between ..];
+                for (under, got[probe_samples + probe_between ..]) |p, h| worst = @max(worst, @abs(g.height(p[0], p[1]) - h));
+                self.report(worst <= height_tolerance, "instances stand on the ground: under {d} of them the GPU's ground is at most {d:.6} m from their stored height (at most {d} m allowed)", .{ under.len, worst, height_tolerance });
+                self.step = .holes;
+                self.index = 0;
+            },
+            .holes => {
+                self.checkHoles(std.mem.bytesAsSlice(u32, bytes));
+                self.index += 1;
+                if (self.index == self.cameras.len) {
+                    self.checkPops();
+                    self.step = .flight;
+                    self.index = 0;
+                }
+            },
+            .flight => {
+                self.flight_args = std.mem.bytesToValue([render.list_count]shared.ClusterArgs, bytes);
+                var pairs: u32 = 0;
+                var kept: u32 = 0;
+                var triangles: u32 = 0;
+                for (self.flight_args) |a| {
+                    pairs += a.pairs;
+                    kept += a.draw.instance_count;
+                    triangles += a.triangles;
+                }
+                const v = self.view();
+                const r = &self.renderer;
+                const s = &r.streamed.?;
+                var want: u32 = 0;
+                var drawn: usize = 0;
+                var scratch: [1]shared.Instance = undefined;
+                for (0..s.instances.len) |i| if (s.drawn(i)) |e| {
+                    scratch[0] = e[0];
+                    want += lod.countPairs(v.lod, r.baked.items[e[1]], &scratch);
+                    drawn += 1;
+                };
+                const apart = @as(f32, @floatFromInt(@max(pairs, want) - @min(pairs, want)));
+                self.report(apart <= pair_tolerance * @as(f32, @floatFromInt(want)) and kept == pairs, "world flight step {d}: pairs: GPU {d} ({d} kept, {d} triangles), CPU {d} (at most {d}% apart), over {d} loaded instances of drawn kinds", .{ self.index, pairs, kept, triangles, want, pair_tolerance * 100, drawn });
+                if (self.released) {
+                    self.step = .flight_pairs;
+                } else self.nextFlightStep();
+            },
+            .flight_pairs => {
+                const pairs = std.mem.bytesAsSlice(shared.Pair, bytes);
+                const s = &self.renderer.streamed.?;
+                const base = self.renderer.baked_instances.items.len;
+                var outside: usize = 0;
+                var checked: usize = 0;
+                for (self.flight_args, 0..) |a, l| for (pairs[l * render.pair_capacity ..][0..a.draw.instance_count]) |p| {
+                    checked += 1;
+                    outside += @intFromBool(p.instance < base or s.drawn(p.instance - base) == null);
+                };
+                self.report(outside == 0, "world flight step {d}, after a release: {d} of {d} pairs name an instance outside the loaded slots' drawn kinds", .{ self.index, outside, checked });
+                self.nextFlightStep();
+            },
+            .done => unreachable,
+        }
+    }
+
+    fn nextFlightStep(self: *WorldTest) void {
+        self.renderer.freeze = false;
+        self.index += 1;
+        self.step = if (self.index < flight_steps) .flight else .done;
+    }
+
+    /// Checks (w3) and (w4) on one camera's terrain-only frame of depth bits.
+    fn checkHoles(self: *WorldTest, depth: []align(1) const u32) void {
+        const v = self.view();
+        const size = self.device.size();
+        const t = &self.renderer.terrain.?.selection;
+        const g = self.world.ground;
+        const eye = v.lod.eye;
+        var required: usize = 0;
+        var holes: usize = 0;
+        var first_hole: ?[2]usize = null;
+        var compared: usize = 0;
+        var worst: f32 = 0;
+        for (0..size[1]) |y| {
+            for (0..size[0]) |x| {
+                const ndc: [2]f32 = .{ (@as(f32, @floatFromInt(x)) + 0.5) / @as(f32, @floatFromInt(size[0])) * 2 - 1, 1 - (@as(f32, @floatFromInt(y)) + 0.5) / @as(f32, @floatFromInt(size[1])) * 2 };
+                const ray = v.ray[2] + v.ray[0] * @as(math.Vec3, @splat(ndc[0])) + v.ray[1] * @as(math.Vec3, @splat(ndc[1]));
+                const bits = depth[y * size[0] + x];
+                if (bits == render.no_id) {
+                    if (self.dipsBelowGround(eye, math.normalize(ray))) {
+                        required += 1;
+                        holes += 1;
+                        if (first_hole == null) first_hole = .{ x, y };
+                    }
+                    continue;
+                }
+                required += 1;
+                // The ray's forward component is 1, and reversed infinite depth is near / distance along it.
+                const p = eye + ray * @as(math.Vec3, @splat(v.lod.near / @as(f32, @bitCast(bits))));
+                // Nearer than this, the terrain is drawn at level 0, unmorphed: on the height samples.
+                if (math.length(p - eye) > t.uniform.morph[0][0]) continue;
+                compared += 1;
+                worst = @max(worst, @abs(p[1] - g.height(p[0], p[2])) - twist(g, p[0], p[2]) / 4);
+            }
+        }
+        const i = self.index;
+        self.report(holes == 0 and required > 0, "terrain camera {d}: {d} of {d} checked pixels whose ray dips clearly below the ground are left at the clear depth (first at {any})", .{ i, holes, required, first_hole });
+        const bound = @as(f32, max_triangles) * std.math.pow(f32, v.lod.proj_px / terrain.reference_proj_px, 2);
+        self.report(@as(f32, @floatFromInt(t.triangles())) <= bound and t.dropped == 0, "terrain camera {d}: {d} patches, {d} triangles (at most {d:.0} allowed at this size), {d} dropped", .{ i, t.patches.items.len, t.triangles(), bound, t.dropped });
+        // The camera in the air sees no ground near enough.
+        if (i < 2) self.report(compared > 0 and worst <= depth_tolerance, "terrain camera {d}: height from depth at {d} pixels within {d:.0} m: at most {d:.4} m from Ground.height beyond the bilinear quad's twist / 4 (at most {d} m allowed)", .{ i, compared, t.uniform.morph[0][0], worst, depth_tolerance });
+    }
+
+    /// Whether the ray from `eye` along unit `dir` goes clearly below the ground somewhere in the world: by 1 m
+    /// plus 1% of the distance, more than the terrain's level of detail moves the surface, so the drawn terrain
+    /// must cover the pixel.
+    fn dipsBelowGround(self: *const WorldTest, eye: math.Vec3, dir: math.Vec3) bool {
+        const g = self.world.ground;
+        const end = g.origin + self.world.index.size;
+        var t: f32 = 1;
+        while (t < 30_000) : (t += @max(1, t * 0.01)) {
+            const p = eye + dir * @as(math.Vec3, @splat(t));
+            if (p[0] < g.origin or p[2] < g.origin or p[0] > end or p[2] > end) return false;
+            if (p[1] > self.world.index.high and dir[1] >= 0) return false;
+            if (p[1] < g.height(p[0], p[2]) - 1 - 0.01 * t) return true;
+        }
+        return false;
+    }
+
+    /// Check (w5): the CPU mirror of the vertex shader, walking.
+    fn checkPops(self: *WorldTest) void {
+        const g = self.world.ground;
+        const t = &self.renderer.terrain.?.selection;
+        const size = self.device.size();
+        const proj_px = @as(f32, @floatFromInt(size[1])) / (2 * @tan(std.math.pi / 6.0));
+        const everything: [6]math.Vec4 = @splat(.{ 0, 0, 0, 1 });
+        // Points ahead of the walk, from 50 m to 4 km out, on a polar grid around its start.
+        const start: math.Vec3 = .{ 0, 0, 0 };
+        var points: [40 * 25][2]f32 = undefined;
+        for (0..40) |di| for (0..25) |ai| {
+            const dist = 50 * std.math.pow(f32, 80, @as(f32, @floatFromInt(di)) / 39);
+            const a = -0.6 + 1.2 * @as(f32, @floatFromInt(ai)) / 24 - std.math.pi / 2.0;
+            points[di * 25 + ai] = .{ start[0] + @cos(a) * dist, start[2] + @sin(a) * dist };
+        };
+        var last: [points.len]?f32 = @splat(null);
+        var worst: f32 = 0;
+        var worst_at: [2]f32 = .{ 0, 0 };
+        for (0..walk_steps) |s| {
+            const z = start[2] - @as(f32, @floatFromInt(s)) * walk_step;
+            const eye: math.Vec3 = .{ start[0], g.height(start[0], z) + 2, z };
+            t.select(.{ .planes = everything, .eye = eye, .proj_px = proj_px, .threshold_px = 1, .near = 0.1 });
+            for (points, &last) |p, *l| {
+                const h = t.drawnHeight(eye, p[0], p[1]) orelse continue;
+                if (l.*) |before| {
+                    const px = @abs(h - before) * proj_px / math.length(math.Vec3{ p[0], h, p[1] } - eye);
+                    if (px > worst) {
+                        worst = px;
+                        worst_at = p;
+                    }
+                }
+                l.* = h;
+            }
+        }
+        self.report(worst <= max_pop_px, "no pops: walking {d} m in {d} m steps, the drawn terrain at {d} fixed points moves at most {d:.3} pixels in one step (at ({d:.0}, {d:.0}); at most {d} allowed)", .{ walk_steps * walk_step, walk_step, points.len, worst, worst_at[0], worst_at[1], max_pop_px });
+    }
+
+    fn report(self: *WorldTest, pass: bool, comptime fmt: []const u8, args: anytype) void {
+        std.log.info("self-test " ++ fmt ++ ": {s}", args ++ .{if (pass) "pass" else "FAIL"});
+        if (!pass) self.failed = true;
+    }
+};
+
+/// |a - b - c + d| of the height samples around (x, z): how far the bilinear quad there is from a plane, 4 times
+/// the most its two triangles can differ from it.
+fn twist(g: anytype, x: f32, z: f32) f32 {
+    const last: f32 = @floatFromInt(g.n - 1);
+    const fx = std.math.clamp((x - g.origin) / g.spacing, 0, last);
+    const fz = std.math.clamp((z - g.origin) / g.spacing, 0, last);
+    const i = @min(@as(usize, @intFromFloat(fz)), g.n - 2) * g.n + @min(@as(usize, @intFromFloat(fx)), g.n - 2);
+    return @abs(g.h[i] - g.h[i + 1] - g.h[i + g.n] + g.h[i + g.n + 1]);
+}

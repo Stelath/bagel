@@ -22,6 +22,9 @@ const lod = @import("lod.zig");
 const Environment = @import("environment.zig").Environment;
 const Sky = @import("sky.zig").Sky;
 const sky_bindings = @import("sky.zig").bindings;
+const Terrain = @import("terrain.zig").Terrain;
+const streamed = @import("streamed.zig");
+const world = @import("../world/world.zig");
 
 pub const Instance = shared.Instance;
 
@@ -154,6 +157,9 @@ pub const Renderer = struct {
     /// Shades the pair lists forward, as each fragment is rasterised, instead of through the visibility buffer;
     /// the self-test's reference for the resolve.
     reference: bool = false,
+    /// A baked world's ground and streamed instances, from `drawWorld` on.
+    terrain: ?Terrain = null,
+    streamed: ?streamed.Streamed = null,
 
     const GpuMesh = union(enum) {
         plain: struct { vertices: gpu.Buffer, indices: gpu.Buffer, index_count: u32, bounds: math.Vec4 },
@@ -312,6 +318,28 @@ pub const Renderer = struct {
         self.instance_meshes.deinit(allocator);
         self.meshes.deinit(allocator);
         self.sets.deinit(allocator);
+        if (self.terrain) |*t| t.deinit(allocator);
+        if (self.streamed) |*s| s.deinit(allocator);
+    }
+
+    /// Draws `w`'s terrain, coloured by four of its maps (see shaders/terrain.slang), and its streamed instances
+    /// with a baked mesh per kind, from the next frame on. `w` must outlive the renderer; its changes reach the
+    /// GPU through `applyWorld`.
+    pub fn drawWorld(self: *Renderer, allocator: std.mem.Allocator, w: *const world.World, world_kinds: []const streamed.Kind, maps: [4][]const u8) !void {
+        self.terrain = try .init(self.device, allocator, w.index, w.ground, maps, sky_bindings, self.sky.resources());
+        self.streamed = try .init(allocator, w, world_kinds);
+        self.stale = true;
+    }
+
+    /// Uploads what one `World.update` changed, before the frame that should show it.
+    pub fn applyWorld(self: *Renderer, changes: []const world.Change) void {
+        const s = if (self.streamed) |*s| s else return;
+        s.apply(self.device, if (self.stale) null else self.worldTarget(), changes);
+    }
+
+    fn worldTarget(self: *const Renderer) streamed.Target {
+        const st = self.stream.?;
+        return .{ .instances = st.instances, .instance_meshes = st.instance_meshes, .base = @intCast(self.baked_instances.items.len), .empty = @intCast(self.baked.items.len) };
     }
 
     pub fn addMesh(self: *Renderer, allocator: std.mem.Allocator, mesh: Mesh) !MeshId {
@@ -400,6 +428,7 @@ pub const Renderer = struct {
             .stride = pair_capacity,
         }));
         d.writeBuffer(self.tone_buffer, 0, std.mem.asBytes(&shared.Tone{ .exposure = environment.exposureScale() * light_unit, .curve = @backingInt(environment.tone_curve) }));
+        if (self.terrain) |*t| t.prepare(d, view.view_proj, v, size);
         for (self.sets.items) |set| {
             const plain = self.meshes.items[set.mesh].plain;
             d.writeBuffer(set.camera, 0, std.mem.asBytes(&shared.Camera{
@@ -469,6 +498,7 @@ pub const Renderer = struct {
             pass.setIndexBuffer(plain.indices);
             pass.drawIndexedIndirect(set.args, 0);
         }
+        if (self.terrain) |*t| t.draw(&pass, t.pipeline, t.group);
         pass.end();
 
         pass = frame.beginRenderPass(.{});
@@ -513,9 +543,10 @@ pub const Renderer = struct {
         const vertices = try d.createBuffer(.{ .size = @max(1, totals[0]) * @sizeOf(baked.Vertex), .usage = storage });
         const indices = try d.createBuffer(.{ .size = @max(1, totals[1]) * 4, .usage = storage });
         const clusters = try d.createBuffer(.{ .size = @max(1, totals[2]) * @sizeOf(baked.Cluster), .usage = storage });
-        const meshes = try allocator.alloc(shared.BakedMesh, @max(1, self.baked.items.len));
+        // One more, with no clusters, for the world's entries that draw nothing (see `worldTarget`).
+        const meshes = try allocator.alloc(shared.BakedMesh, self.baked.items.len + 1);
         defer allocator.free(meshes);
-        meshes[0] = .{ .bounds = @splat(0), .cluster_base = 0, .cluster_count = 0 };
+        meshes[self.baked.items.len] = .{ .bounds = @splat(0), .cluster_base = 0, .cluster_count = 0 };
         // Where each mesh starts in the vertices, indices, clusters and materials.
         var base: @Vector(4, u32) = @splat(0);
         for (self.baked.items, meshes[0..self.baked.items.len]) |m, *gpu_mesh| {
@@ -536,10 +567,12 @@ pub const Renderer = struct {
             base += @Vector(4, u32){ @intCast(m.vertices.len), @intCast(m.indices.len), @intCast(m.clusters.len), @intCast(m.materials.len) };
         }
         const materials = try self.buildMaterials(allocator);
-        const count: u32 = @intCast(self.baked_instances.items.len);
+        const own: u32 = @intCast(self.baked_instances.items.len);
+        // The world's slots follow the renderer's own instances.
+        const count = own + if (self.streamed) |w| w.capacity() else 0;
         const instances = try d.createBuffer(.{ .size = @max(1, count) * @sizeOf(Instance), .usage = storage });
         const instance_meshes = try d.createBuffer(.{ .size = @max(1, count) * 4, .usage = storage });
-        if (count > 0) {
+        if (own > 0) {
             d.writeBuffer(instances, 0, std.mem.sliceAsBytes(self.baked_instances.items));
             d.writeBuffer(instance_meshes, 0, std.mem.sliceAsBytes(self.instance_meshes.items));
         }
@@ -578,6 +611,7 @@ pub const Renderer = struct {
         }
         self.stream = s;
         self.stale = false;
+        if (self.streamed) |*w| w.uploadAll(d, self.worldTarget());
     }
 
     /// The material buffer and the texture arrays of every baked mesh, materials in mesh order.

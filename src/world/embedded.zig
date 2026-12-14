@@ -11,7 +11,15 @@ pub const embedded = true;
 pub const index = @embedFile("world/index.bin");
 pub const height = @embedFile("world/height.r16");
 
-const side = (format.readIndex(index) catch |err| @compileError("world/index.bin: " ++ @errorName(err))).region_side;
+const read = format.readIndex(index) catch |err| @compileError("world/index.bin: " ++ @errorName(err));
+const side = read.region_side;
+
+/// Map i of the index, `world/<name>.r8`.
+pub const maps: [read.maps.count][]const u8 = blk: {
+    var list: [read.maps.count][]const u8 = undefined;
+    for (&list, 0..) |*m, i| m.* = @embedFile("world/" ++ read.maps.get(i) ++ ".r8");
+    break :blk list;
+};
 
 /// Region (x, z) is `regions[z * side + x]`.
 pub const regions: [side * side][]const u8 = blk: {

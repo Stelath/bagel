@@ -1,25 +1,12 @@
-//! Stand-in for the forest: one million boxes over a 4 km square, seen from a camera on a scripted loop,
-//! and a few thousand generated trees, drawn with clustered LOD, along the camera's path. The first key
-//! or mouse button hands the camera to the player: hold the right button to look, WASD to move, Q and E
-//! for down and up, Shift to go faster; the ground of the baked world, not drawn yet, keeps the free
-//! camera at eye height or above. The world's regions stream in around the camera. The left and right
-//! arrows move the time of day back and forward.
+//! The forest: the baked world (8 km a side on desktop, 2 km in the browser) with its terrain and its trees,
+//! shrubs and rocks streamed in around the camera. Until real meshes arrive every kind is the generated tree,
+//! shrubs and rocks scaled down. Hold the right mouse button to look, WASD to move, Q and E for down and up,
+//! Shift to go faster; the camera stays at eye height or above the ground. The left and right arrows move the
+//! time of day back and forward.
 
 const std = @import("std");
 const bagel = @import("bagel");
 const math = bagel.math;
-
-const count = 1_000_000;
-const half_extent = 2000;
-/// Chosen by measurement to keep the scene within a 120 Hz frame on Metal.
-const tree_count = 3000;
-/// Trees stand in a ring this far either side of the camera's 1 km circle.
-const tree_band = 150;
-
-/// Bench view 1: at eye height on the ring of trees, in a clearing of the box field so it sees trees
-/// rather than the inside of a box.
-const bench_eye: math.Vec3 = .{ 1000, 1.7, 0 };
-const clearing_radius = 150;
 
 /// Metres per second, and with Shift held.
 const fly_speed = 30;
@@ -29,80 +16,66 @@ const look_speed = 0.003;
 /// Hours of the day per second while an arrow key is held.
 const hours_per_second = 2;
 
-/// Regions of the baked world nearer than this to the camera stay loaded.
+/// Regions of the baked world nearer than this to the camera stay loaded, which is also how far trees draw.
 const world_radius = 512;
-/// The free camera's eye stays at least this far above the ground.
+/// The camera's eye stays at least this far above the ground.
 const eye_height = 1.7;
-var world: *bagel.World = undefined;
 
-var time: f32 = 0;
-/// Set once the player takes over; null while the scripted loop flies.
-var free: ?struct { yaw: f32, pitch: f32 } = null;
+/// A camera placed in one world: where it stands and which way it looks.
+const View = struct { eye: math.Vec3, yaw: f32, pitch: f32 };
+
+/// Picked from the placement of the worlds of seed 1 (`zig build world`), by world size. `start` shows forest,
+/// meadow and hills; the bench views are `App.bench_view`'s 0 (about 150 m above the ground, across forest and
+/// meadow to the horizon) and 1 (at eye height in dense forest, looking down the slope).
+const Views = struct { start: View, bench: [2]View };
+const desktop_views: Views = .{
+    .start = .{ .eye = .{ -2867, 200, -2739 }, .yaw = 0.39, .pitch = -0.12 },
+    .bench = .{
+        .{ .eye = .{ -2867, 144 + 150, -2739 }, .yaw = 0.39, .pitch = -0.1 },
+        .{ .eye = .{ -1514.8, 187.7 + eye_height, 2184.7 }, .yaw = std.math.atan2(@as(f32, -0.882), -0.472), .pitch = 0 },
+    },
+};
+const web_views: Views = .{
+    .start = .{ .eye = .{ 35, 330, -760 }, .yaw = std.math.pi / 2.0, .pitch = -0.15 },
+    .bench = .{
+        .{ .eye = .{ 35, 450, -760 }, .yaw = std.math.pi / 2.0, .pitch = -0.2 },
+        .{ .eye = .{ -360, 210 + eye_height, 664 }, .yaw = std.math.atan2(@as(f32, -0.985), -0.171), .pitch = 0 },
+    },
+};
+
+var world: *bagel.World = undefined;
+var views: Views = undefined;
+var yaw: f32 = 0;
+var pitch: f32 = 0;
 
 pub fn init(app: *bagel.App) !void {
     world = try app.openWorld(world_radius);
-    const box = try app.addMesh(bagel.shapes.box);
-    const instances = try app.allocator.alloc(bagel.Instance, count);
-    defer app.allocator.free(instances);
-    var prng: std.Random.DefaultPrng = .init(7);
-    const random = prng.random();
-    for (instances) |*inst| {
-        const scale = 1 + random.float(f32) * random.float(f32) * 7;
-        // Any turn about a near-vertical axis: mostly upright, each one leaning a little.
-        const axis = math.normalize(.{ (random.float(f32) - 0.5) * 0.4, 1, (random.float(f32) - 0.5) * 0.4 });
-        inst.* = .{
-            .position = .{ (random.float(f32) * 2 - 1) * half_extent, scale * 0.5, (random.float(f32) * 2 - 1) * half_extent },
-            .scale = scale,
-            .rotation = math.axisAngle(axis, random.float(f32) * std.math.tau),
-        };
-        // A box in the clearing stands at the opposite point of the square instead.
-        const p = inst.position;
-        if (math.length(.{ p[0] - bench_eye[0], 0, p[2] - bench_eye[2] }) < clearing_radius) inst.position = .{ -p[0], p[1], -p[2] };
-    }
-    try app.addInstances(box, instances);
-
-    const tree = try app.addBakedMesh("tree");
-    const trees = try app.allocator.alloc(bagel.Instance, tree_count);
-    defer app.allocator.free(trees);
-    for (trees) |*inst| {
-        const a = random.float(f32) * std.math.tau;
-        const r = 1000 + (random.float(f32) * 2 - 1) * tree_band;
-        inst.* = .{
-            .position = .{ @cos(a) * r, 0, @sin(a) * r },
-            .scale = 0.7 + random.float(f32) * 0.6,
-            .rotation = math.axisAngle(.{ 0, 1, 0 }, random.float(f32) * std.math.tau),
-        };
-    }
-    try app.addInstances(tree, trees);
+    try app.drawWorld(.{
+        .kinds = &.{
+            .{ .kind = "broadleaf", .mesh = "tree" },
+            .{ .kind = "conifer", .mesh = "conifer" },
+            .{ .kind = "shrub", .mesh = "shrub" },
+            .{ .kind = "rock", .mesh = "rock" },
+        },
+        .ground = .{ "density_grass", "density_flowers", "moisture", "density_rock" },
+    });
+    views = if (world.index.size > 4096) desktop_views else web_views;
+    place(app, views.start);
 }
 
 pub fn update(app: *bagel.App, dt: f32) !void {
-    // Last frame's camera; nothing draws the streamed instances yet.
-    _ = try world.update(app.camera.position);
     const in = &app.input;
     // The benchmark keeps the engine's fixed environment.
-    if (app.bench_view == null) {
-        const e = &app.environment;
-        if (in.held(.right)) e.time_of_day = @mod(e.time_of_day + hours_per_second * dt, 24);
-        if (in.held(.left)) e.time_of_day = @mod(e.time_of_day - hours_per_second * dt, 24);
-        e.exposure = e.meteredExposure();
-    }
-    if (app.bench_view == 1) {
-        // Looking along the ring and a little up.
-        app.camera.position = bench_eye;
-        app.camera.target = bench_eye + math.Vec3{ 0, 0.2, 1 };
-        return;
-    }
-    if (free == null and (in.keys.count() > 0 or in.buttons.count() > 0)) {
-        const d = math.normalize(app.camera.target - app.camera.position);
-        free = .{ .yaw = std.math.atan2(d[2], d[0]), .pitch = std.math.asin(d[1]) };
-    }
-    const f = if (free) |*f| f else return circle(app, dt);
+    if (app.bench_view) |v| return place(app, views.bench[v]);
+    const e = &app.environment;
+    if (in.held(.right)) e.time_of_day = @mod(e.time_of_day + hours_per_second * dt, 24);
+    if (in.held(.left)) e.time_of_day = @mod(e.time_of_day - hours_per_second * dt, 24);
+    e.exposure = e.meteredExposure();
     if (in.buttonHeld(.right)) {
-        f.yaw += in.mouse_delta[0] * look_speed;
-        f.pitch = std.math.clamp(f.pitch - in.mouse_delta[1] * look_speed, -1.5, 1.5);
+        yaw += in.mouse_delta[0] * look_speed;
+        pitch = std.math.clamp(pitch - in.mouse_delta[1] * look_speed, -1.5, 1.5);
     }
-    const forward: math.Vec3 = .{ @cos(f.pitch) * @cos(f.yaw), @sin(f.pitch), @cos(f.pitch) * @sin(f.yaw) };
+    const forward = direction(yaw, pitch);
     const right = math.normalize(math.cross(forward, .{ 0, 1, 0 }));
     const up: math.Vec3 = .{ 0, 1, 0 };
     var move: math.Vec3 = @splat(0);
@@ -119,11 +92,14 @@ pub fn update(app: *bagel.App, dt: f32) !void {
     app.camera.target = app.camera.position + forward;
 }
 
-/// Circles the square at 1 km radius, bobbing between 20 and 60 m, looking ahead and down.
-fn circle(app: *bagel.App, dt: f32) void {
-    time += dt;
-    const a = time * 0.04;
-    const ahead = a + 0.15;
-    app.camera.position = .{ @cos(a) * 1000, 40 + 20 * @sin(time * 0.3), @sin(a) * 1000 };
-    app.camera.target = .{ @cos(ahead) * 1000, 0, @sin(ahead) * 1000 };
+fn place(app: *bagel.App, v: View) void {
+    yaw = v.yaw;
+    pitch = v.pitch;
+    app.camera.position = v.eye;
+    app.camera.target = v.eye + direction(v.yaw, v.pitch);
+}
+
+/// Yaw 0 looks east (+x), turning towards south (+z).
+fn direction(y: f32, p: f32) math.Vec3 {
+    return .{ @cos(p) * @cos(y), @sin(p), @cos(p) * @sin(y) };
 }

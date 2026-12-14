@@ -38,6 +38,7 @@ const pixel_rgba8_unorm: usize = 70;
 const pixel_rgba8_unorm_srgb: usize = 71;
 const pixel_rgba16_float: usize = 115;
 const pixel_r32_uint: usize = 53;
+const pixel_r16_uint: usize = 23;
 const pixel_depth32_float: usize = 252;
 const load_load: usize = 1;
 const load_clear: usize = 2;
@@ -183,9 +184,10 @@ pub const Device = struct {
         self.wait();
         const w = @max(1, msg(usize, texture, "width", .{}) >> @intCast(level));
         const h = @max(1, msg(usize, texture, "height", .{}) >> @intCast(level));
-        std.debug.assert(data.len == w * h * 4);
+        const row = data.len / h;
+        std.debug.assert(data.len == h * row and row % w == 0);
         const region: MTLRegion = .{ .origin = .{ .x = 0, .y = 0, .z = 0 }, .size = .{ .w = w, .h = h, .d = 1 } };
-        msg(void, texture, "replaceRegion:mipmapLevel:slice:withBytes:bytesPerRow:bytesPerImage:", .{ region, @as(usize, level), @as(usize, layer), data.ptr, w * 4, @as(usize, 0) });
+        msg(void, texture, "replaceRegion:mipmapLevel:slice:withBytes:bytesPerRow:bytesPerImage:", .{ region, @as(usize, level), @as(usize, layer), data.ptr, row, @as(usize, 0) });
     }
 
     /// Command buffers retain what they use, so a frame in flight keeps the texture alive.
@@ -535,6 +537,7 @@ fn pixelFormat(format: gpu.TextureFormat) usize {
         .rgba8_unorm_srgb => pixel_rgba8_unorm_srgb,
         .rgba16_float => pixel_rgba16_float,
         .r32_uint => pixel_r32_uint,
+        .r16_uint => pixel_r16_uint,
         .depth32_float => pixel_depth32_float,
     };
 }

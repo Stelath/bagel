@@ -28,6 +28,8 @@
 //! sized to pick each level, and every quad must come back in the colour of its level and layer; and (h), on a
 //! small baked mesh of two quads in two materials, each with a texture of four coloured quadrants, every
 //! quadrant must come back in the colours of its own material's texture, factor and alpha test.
+//!
+//! Then, when the game has a world and a baked mesh, worldtest.zig's checks of the world.
 
 const std = @import("std");
 const baked = @import("baked");
@@ -42,6 +44,7 @@ const files = @import("files.zig");
 const Environment = @import("environment.zig").Environment;
 const skyIlluminance = @import("environment.zig").skyIlluminance;
 const sky = @import("sky.zig");
+const WorldTest = @import("worldtest.zig").WorldTest;
 
 /// Noon at midsummer, 45 degrees north, exposed for full sun.
 const environment: Environment = .{};
@@ -344,6 +347,8 @@ pub const SelfTest = struct {
     failed: bool = false,
     /// Check (g).
     quads: struct { pipeline: gpu.RenderPipeline, group: gpu.BindGroup, screen: gpu.Buffer, indices: gpu.Buffer, args: gpu.Buffer },
+    /// The checks of the game's world, after these; null when the game has no world or no baked mesh.
+    world_test: ?WorldTest = null,
     /// Check (4)'s furnace: a compute pipeline writing 256 albedos.
     furnace: struct { pipeline: gpu.ComputePipeline, group: gpu.BindGroup, albedo: gpu.Buffer },
     /// The sky's checks: `probe_count` `shared.Probe`s answered into a row of `target`, through `probe_renderer`'s sky.
@@ -479,10 +484,12 @@ pub const SelfTest = struct {
         self.opaque_renderer = opaque_renderer;
         self.lod_blob = blob;
         self.lod_instances = trees;
+        self.world_test = try WorldTest.init(allocator, io, device, self.lod_mesh);
         return self;
     }
 
     pub fn deinit(self: *SelfTest) void {
+        if (self.world_test) |*w| w.deinit();
         self.allocator.free(self.first_pixels);
         self.allocator.free(self.frozen_pairs);
         self.allocator.free(self.instances);
@@ -498,6 +505,7 @@ pub const SelfTest = struct {
 
     /// Renders one frame. Returns null while checks remain, then whether all of them passed.
     pub fn frame(self: *SelfTest) !?bool {
+        if (self.step == .done) if (self.world_test) |*w| return if (try w.frame()) |passed| passed and !self.failed else null;
         var f = try self.device.beginFrame() orelse return null;
         if (self.pending) if (self.device.readback()) |bytes| {
             self.pending = false;
@@ -545,7 +553,7 @@ pub const SelfTest = struct {
             if (s == .id_args) r.freeze = true;
         }
         f.present();
-        return if (s == .done) !self.failed else null;
+        return if (s == .done and self.world_test == null) !self.failed else null;
     }
 
     fn readOf(s: Step) Read {

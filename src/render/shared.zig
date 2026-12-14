@@ -177,6 +177,12 @@ test "layouts match slangc's reflection" {
         const tone = try parse("tone", format);
         defer tone.deinit();
         try expectLayout(Tone, tone.value, "tone");
+        const terrain = try parse("terrain", format);
+        defer terrain.deinit();
+        const t = @import("terrain.zig");
+        try expectLayout(View, terrain.value, "view");
+        try expectLayout(t.Uniform, terrain.value, "terrain");
+        try expectLayout(t.Patch, terrain.value, "patches");
     }
 }
 

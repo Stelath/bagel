@@ -446,6 +446,7 @@ fn formatName(format: gpu.TextureFormat) []const u8 {
         .rgba8_unorm_srgb => "rgba8unorm-srgb",
         .rgba16_float => "rgba16float",
         .r32_uint => "r32uint",
+        .r16_uint => "r16uint",
         .depth32_float => "depth32float",
     };
 }

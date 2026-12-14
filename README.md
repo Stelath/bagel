@@ -25,6 +25,7 @@ From `samples/forest`:
 | `zig build run` | Runs with the platform's backend: Metal on macOS, Vulkan elsewhere. The left and right arrows move the time of day. |
 | `zig build run -- --smoke` | Runs the engine self-test (GPU culling, cluster selection and shading against CPU and forward references) and exits 0 if it passes. |
 | `zig build run -Doptimize=ReleaseFast -- --bench` | Runs 300 frames from each of two views (the game's usual camera, then eye height inside the trees) and prints one line per view: average frame time, GPU time, and what was drawn. |
+| `zig build run -- --frame out.ppm` | Draws one frame offscreen, read back from the GPU, and writes it as a PPM image. `--view N` picks a bench view, `--look X,Y,Z,X,Y,Z` an eye and a target, `--time HOURS` the time of day, `--size WIDTHxHEIGHT` the size. |
 | `zig build web` | Builds the browser version into `zig-out/web`; serve that folder over HTTP. Add `?smoke` to the URL for the self-test. |
 | `zig build -Dtarget=x86_64-windows-gnu` | Cross-compiles. `x86_64-linux-gnu` works the same way. |
 | `zig build run -Dgpu=vulkan` | Forces Vulkan on macOS (see below). |
@@ -97,6 +98,20 @@ const ground = world.ground.height(x, z);
 ```
 
 Desktop builds install the world beside the executable (`zig-out/bin/world/`); the browser build embeds `web_world`, or `world` if that is not set.
+
+To draw the world, map each kind of the world's index to a baked mesh and name the maps that colour the ground (grass cover, flowers, moisture, rock). From then on `app.render` draws the terrain and streams the instances in, updating the world itself, so the game stops calling `world.update`; `app.loadWorld()` waits until everything in range is loaded:
+
+```zig
+try app.drawWorld(.{
+    .kinds = &.{
+        .{ .kind = "broadleaf", .mesh = "tree" },
+        .{ .kind = "shrub", .mesh = "tree", .scale = 0.25 }, // optional: scales every instance of the kind
+    },
+    .ground = .{ "density_grass", "density_flowers", "moisture", "density_rock" },
+});
+```
+
+Kinds left out are not drawn.
 
 `zig build test` at the repo root runs the engine's CPU tests.
 
