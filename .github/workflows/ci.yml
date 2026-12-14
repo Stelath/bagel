@@ -37,7 +37,7 @@ jobs:
             sha256: 75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7 # v6.0.3 and later can check out SHA-256 repositories
 
       - name: Install Zig 0.17.1
         env:
