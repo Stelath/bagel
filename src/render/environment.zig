@@ -18,7 +18,7 @@ pub const Atmosphere = struct {
     mie_scattering: f32 = 3.996e-6,
     mie_absorption: f32 = 4.4e-6,
     mie_scale_height: f32 = 1_200,
-    /// Henyey-Greenstein g of the haze particles.
+    /// Cornette-Shanks g of the haze particles, as in Hillaire 2020.
     mie_anisotropy: f32 = 0.8,
     ozone_absorption: Vec3 = .{ 0.650e-6, 1.881e-6, 0.085e-6 },
     /// Ozone density is a tent: 1 at this height, 0 at `ozone_half_width` above and below.
@@ -102,7 +102,41 @@ pub const Environment = struct {
     pub fn exposureScale(e: Environment) f32 {
         return 1 / (1.2 * @exp2(e.exposure));
     }
+
+    /// An exposure value for `exposure` that follows the light: an incident meter's for the sun and sky on level
+    /// ground (log2 of lux over 2.5), taken a quarter of the way back to full sun's 15 so that dusk and night look
+    /// darker than day, as eyes see them, and kept from 5 (night stays dark) to 16.
+    pub fn meteredExposure(e: Environment) f32 {
+        const sun = e.sunDirection()[1];
+        const lux = luminance(e.sunLight(0)) * @max(sun, 0) + e.sun_illuminance * skyIlluminance(sun);
+        const metered = @log2(lux / 2.5);
+        return std.math.clamp(15 + 0.75 * (metered - 15), 5, 16);
+    }
 };
+
+/// The sky's illuminance on level ground per unit of the sun's outside the air, in luminance, for the sun's
+/// direction's height `sun_y`: from a CPU port of Hillaire's reference model with `Atmosphere`'s defaults, by sun
+/// elevation in degrees.
+/// shortcut: fixed to the default atmosphere and ground albedo, so a changed one meters a little off; read back the
+/// sky's irradiance table when games change the air.
+pub fn skyIlluminance(sun_y: f32) f32 {
+    const table = [_][2]f32{
+        .{ -10, 9.06e-7 }, .{ -8, 1.016e-5 }, .{ -6, 5.72e-5 },  .{ -4, 5.84e-4 },  .{ -3, 1.296e-3 }, .{ -2, 2.580e-3 }, .{ -1, 4.94e-3 },
+        .{ 0, 8.06e-3 },   .{ 1, 1.151e-2 },  .{ 2, 1.498e-2 },  .{ 3, 1.841e-2 },  .{ 5, 2.451e-2 },  .{ 7, 2.950e-2 },  .{ 10, 3.543e-2 },
+        .{ 15, 4.258e-2 }, .{ 20, 4.786e-2 }, .{ 30, 5.568e-2 }, .{ 45, 6.403e-2 }, .{ 60, 6.985e-2 }, .{ 75, 7.344e-2 }, .{ 90, 7.401e-2 },
+    };
+    const elevation = std.math.clamp(std.math.asin(std.math.clamp(sun_y, -1, 1)) * std.math.deg_per_rad, table[0][0], 90);
+    var k: usize = 1;
+    while (table[k][0] < elevation) k += 1;
+    const a = table[k - 1];
+    const b = table[k];
+    const t = (elevation - a[0]) / (b[0] - a[0]);
+    return a[1] * std.math.pow(f32, b[1] / a[1], t);
+}
+
+fn luminance(c: Vec3) f32 {
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+}
 
 fn splat(x: f32) Vec3 {
     return @splat(x);
@@ -167,4 +201,16 @@ test "the sun reddens and dims towards the horizon and is gone below it" {
     try std.testing.expect(dusk.sunDirection()[1] > 0 and dusk.sunDirection()[1] < 0.05);
     try std.testing.expect(high[2] / high[0] > 0.75);
     try std.testing.expect(low[2] / low[0] < 0.05);
+}
+
+test "the meter follows the sun from night to noon" {
+    var e: Environment = .{ .time_of_day = 0 };
+    try std.testing.expectEqual(5, e.meteredExposure());
+    var last: f32 = 5;
+    while (e.time_of_day < 12) : (e.time_of_day += 0.01) {
+        const ev = e.meteredExposure();
+        try std.testing.expect(ev >= last and ev - last < 0.2);
+        last = ev;
+    }
+    try std.testing.expectApproxEqAbs(15.3, last, 0.1);
 }

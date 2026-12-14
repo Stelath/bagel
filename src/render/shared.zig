@@ -60,16 +60,58 @@ pub const List = extern struct {
     _pad: [3]u32 = @splat(0),
 };
 
-/// What shaders/sky.slang gets: lux, and lux per steradian.
+/// What shaders/sky.slang gets: lux, and lux per steradian, in `light_unit`s.
 pub const Sky = extern struct {
+    /// Column-major, as `math.Mat4`: the frame's, which the haze volume follows.
+    view_proj: [4][4]f32,
+    /// xyz, w unused.
+    eye: [4]f32,
     /// xyz: unit vector towards the sun.
     sun_direction: [4]f32,
-    /// rgb: on a surface facing the sun.
+    /// rgb: on a surface facing the sun, at the camera.
     sun_illuminance: [4]f32,
-    /// rgb: the whole sky's on a surface facing up.
-    sky_irradiance: [4]f32,
-    /// rgb: the lit ground's on a surface facing down.
-    ground_irradiance: [4]f32,
+    /// rgb.
+    ground_albedo: [4]f32,
+    /// The sun's outside the atmosphere, which the tables are per unit of.
+    top_illuminance: f32,
+    /// km.
+    ground_radius: f32,
+    /// km, as the sky-view table was built for.
+    camera_radius: f32,
+    _pad: u32 = 0,
+};
+
+/// What the passes building the sky's tables get (shaders/air.slang): the atmosphere in km and per km.
+pub const Air = extern struct {
+    rayleigh_scattering: [4]f32,
+    ozone_absorption: [4]f32,
+    ground_albedo: [4]f32,
+    sun_direction: [4]f32,
+    /// The view's rays, as in `View`.
+    ray_x: [4]f32,
+    ray_y: [4]f32,
+    ray_z: [4]f32,
+    mie_scattering: f32,
+    mie_absorption: f32,
+    rayleigh_scale_height: f32,
+    mie_scale_height: f32,
+    mie_anisotropy: f32,
+    ozone_center: f32,
+    ozone_half_width: f32,
+    ground_radius: f32,
+    top_radius: f32,
+    camera_radius: f32,
+    _pad: [2]u32 = @splat(0),
+};
+
+/// One question for the self-test's sky probe (shaders/skyprobe.slang).
+pub const Probe = extern struct {
+    at: [4]f32,
+    colour: [4]f32 = @splat(0),
+    kind: Kind,
+    _pad: [3]u32 = @splat(0),
+
+    pub const Kind = enum(u32) { transmittance, radiance, irradiance, haze };
 };
 
 /// What the tone pass gets.
@@ -126,6 +168,12 @@ test "layouts match slangc's reflection" {
         const resolve = try parse("resolve", format);
         defer resolve.deinit();
         try expectLayout(Sky, resolve.value, "sky");
+        const atmosphere = try parse("atmosphere", format);
+        defer atmosphere.deinit();
+        try expectLayout(Air, atmosphere.value, "params");
+        const probe = try parse("skyprobe", format);
+        defer probe.deinit();
+        try expectLayout(Probe, probe.value, "probes");
         const tone = try parse("tone", format);
         defer tone.deinit();
         try expectLayout(Tone, tone.value, "tone");

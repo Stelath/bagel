@@ -28,8 +28,6 @@ const fast_speed = 150;
 const look_speed = 0.003;
 /// Hours of the day per second while an arrow key is held.
 const hours_per_second = 2;
-/// Exposure never goes below this, so twilight stays dim rather than turning as bright as day.
-const min_exposure = 9;
 
 /// Regions of the baked world nearer than this to the camera stay loaded.
 const world_radius = 512;
@@ -87,7 +85,7 @@ pub fn update(app: *bagel.App, dt: f32) !void {
         const e = &app.environment;
         if (in.held(.right)) e.time_of_day = @mod(e.time_of_day + hours_per_second * dt, 24);
         if (in.held(.left)) e.time_of_day = @mod(e.time_of_day - hours_per_second * dt, 24);
-        e.exposure = meteredExposure(e.*);
+        e.exposure = e.meteredExposure();
     }
     if (app.bench_view == 1) {
         // Looking along the ring and a little up.
@@ -128,12 +126,4 @@ fn circle(app: *bagel.App, dt: f32) void {
     const ahead = a + 0.15;
     app.camera.position = .{ @cos(a) * 1000, 40 + 20 * @sin(time * 0.3), @sin(a) * 1000 };
     app.camera.target = .{ @cos(ahead) * 1000, 0, @sin(ahead) * 1000 };
-}
-
-/// The exposure value an incident-light meter would pick for sunlight on the ground: log2 of lux over 2.5.
-/// shortcut: meters the sun alone, not the sky; meter the frame itself once the sky is drawn from the atmosphere.
-fn meteredExposure(e: bagel.Environment) f32 {
-    const sun = e.sunLight(0) * @as(math.Vec3, @splat(@max(e.sunDirection()[1], 0)));
-    const lux = math.dot(sun, .{ 0.2126, 0.7152, 0.0722 });
-    return @max(@log2(@max(lux, 1) / 2.5), min_exposure);
 }
