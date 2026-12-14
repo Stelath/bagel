@@ -616,6 +616,53 @@ Checks:
 
 Out of scope for part 2: shadows, global illumination, clouds, automatic exposure, anti-aliasing (part 3).
 
+### Results of part 2 (14 December 2026, Apple Silicon Mac)
+
+Rerun at integration on the merged branch unless marked as from a writer's report.
+
+| Check | Result |
+|---|---|
+| Engine tests | `zig build test` passes (21 tests). |
+| Self-test | 43 of 43 lines pass on Metal and Vulkan at 1280x720, 1920x1080 and 3024x1964 (5 runs each) and in headless Chrome (3 runs, no WebGPU warning). The Khronos validation layer reports nothing over a Vulkan self-test. |
+| 1. Resolve against forward shading | 16 to 23 of 0.57 to 1.14 million pixels differ by more than 8 of 255; the limit is 0.1%. |
+| 2. Visibility ids | Every id decodes to an existing pair and triangle; the CPU rasteriser gets the same id at every pixel away from edges. |
+| 3. Sky | Transmittance table within 0.29% of the CPU integration (1% allowed). Sky at noon within 1.1% and at sunset within 3.5% of a 64-bit CPU port of the paper's reference model (2000 steps a ray). Sun at noon (0.933, 0.856, 0.745) of its colour above the air, at 1.9 degrees up (0.284, 0.071, 0.005). |
+| 4. Energy | White quad within 1% of the expected value; furnace test peaks at 1.000044 (limit 1.001). |
+| 5. Haze | Black at 0.1 to 30 km rises in every channel and stays under the horizon's colour; at 0 m it adds nothing; within 2.2% of the CPU port at 1 and 10 km. |
+| 6. Light through leaves | From behind 21949, an opaque card 5002, from the front 24528. |
+| Sky irradiance | The sky gives level ground 0.089 of the sun's light at noon (the port: 0.090); at most 0.24% apart across the table's seams. |
+| Deliberate breaks | From the writers' reports: 7 in the shading path and 6 in the sky (phase sign, table axes flipped, haze layers reversed, tables not rebuilt when the sun moves, texels off-centre) each fail at least one line. |
+
+`--bench`, offscreen, GPU time per frame, median of 3, other work using the GPU. Pair and triangle counts equal part 1's.
+
+| | View 0, 1920x1080 | View 1, 1920x1080 | View 0, 3024x1964 | View 1, 3024x1964 |
+|---|---|---|---|---|
+| Metal, part 1 | 7.87 ms | 14.85 ms | 15.09 ms | 20.29 ms |
+| Metal, part 2 without the sky | 6.88 ms | 13.01 ms | 13.57 ms | 18.64 ms |
+| Metal, part 2 | 7.07 ms | 13.11 ms | 14.67 ms | 18.88 ms |
+| Vulkan, part 2 | 7.35 ms | 13.86 ms | 14.59 ms | 19.79 ms |
+
+The sky's own cost, from the writer's report: nothing on a frame where nothing moved, 0.34 ms when the camera moved (the haze), 0.9 ms when the sun moved, 2 ms when the air itself changed.
+
+What was built, where it differs from the design:
+
+- **Four pair lists, not two.** Alpha-tested and two-sided are separate pipeline states, so the selection pass writes four lists into one buffer. Bindings only alpha-tested materials need come last in the visibility shader, so the opaque pipelines bind a prefix; WebGPU's automatic layouts drop unused bindings.
+- **Scene light is stored in units of 1024 lux** so a 16-bit float target holds noon sun and dusk alike.
+- **The haze is one 2D texture of 32 layers side by side**, not a texture array: one pass per layer cost 2.5 to 3.9 ms, one pass for all costs 0.34 ms. Layer k reaches 32 km times ((k+1)/32) squared.
+- **Sky tables**: transmittance 256x64, multiple scattering 32x32, sky view 192x108, irradiance 32x32, all 16-bit float, drawn by full-screen passes through the ordinary interface. Ray marching samples the middle of each step; the reference's 0.3 left the sky 7% off its own model.
+- **A surface facing down gets more sky light than one facing up at noon**, because sunlit ground of albedo 0.3 returns about 34,700 lux against 9,400 from the sky. The check is on sun plus sky instead.
+- **Exposure** is `Environment.meteredExposure()`: EV = clamp(15 + 0.75 (log2(E / 2.5) - 15), 5, 16) with E the sun and sky on level ground, continuous in time. shortcut: its sky term is a table fitted to the default atmosphere.
+- **Vulkan** keeps each texture in one resting layout chosen by its usage and moves it only for the pass that draws or copies it. shortcut: a drawn texture is made visible to later fragment and compute stages, not vertex stages, which saves 0.9 ms through MoltenVK.
+- **The culling-on-versus-off check allows one pixel in a million.** One pixel differed once in 5 Vulkan runs at 3024x1964 and in 3 of 100 in part 1; the cause is not found.
+
+What the frames show: blue sky paling to the horizon at noon, a warm band and pink light at sunset, a purple dusk with the Earth's shadow opposite the sun, a white sun disc with a glow. Open flaws:
+
+- Night is black: no moon, stars or sky glow.
+- No shadows, so every leaf inside a crown is in full sun and glints; the pale flecks in the canopy are the sun's specular exceeding the dark diffuse, which shadows (milestone 9) remove.
+- Clear air removes 2.5% of the light per kilometre, so a scene 1 km across shows almost no haze; depth in the forest will come from weather (milestone 12).
+- Sky gradients step one 8-bit code every 4 to 14 rows; the tone pass does not dither yet (part 3).
+- Not checked: any of it with a keyboard and mouse, other GPUs, a browser other than Chrome.
+
 ## Milestone 6 plan: large worlds
 
 Done when: an 8 km by 8 km terrain with one million placed trees, rocks and shrubs is generated at build time, drawn from the ground and from the air, and its placement data is loaded and released by region as the camera moves, with the checks below passing. Trees beyond the range that clusters can carry are not drawn yet; they arrive with milestones 7 and 8.
