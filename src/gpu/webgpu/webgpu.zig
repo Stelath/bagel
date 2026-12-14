@@ -37,12 +37,14 @@ const wgpu = struct {
     extern "webgpu" fn createCommandEncoder(device: Handle) Handle;
     /// `query_set` 0 leaves the pass untimed; a negative `begin` writes only the pass's end.
     extern "webgpu" fn beginComputePass(encoder: Handle, query_set: Handle, begin: i32, end: i32) Handle;
-    extern "webgpu" fn beginRenderPass(encoder: Handle, view: Handle, r: f64, g: f64, b: f64, a: f64, depth: Handle, clear_depth: f32, query_set: Handle, begin: i32, end: i32) Handle;
+    /// Draws into level `level` of layer `layer` of `texture`, and into the view `depth` unless it is 0.
+    extern "webgpu" fn beginRenderPass(encoder: Handle, texture: Handle, level: u32, layer: u32, load: bool, r: f64, g: f64, b: f64, a: f64, depth: Handle, depth_load: bool, clear_depth: f32, query_set: Handle, begin: i32, end: i32) Handle;
     extern "webgpu" fn setPipeline(pass: Handle, pipeline: Handle) void;
     extern "webgpu" fn setBindGroup(pass: Handle, index: u32, group: Handle) void;
     extern "webgpu" fn dispatchWorkgroups(pass: Handle, x: u32) void;
     extern "webgpu" fn setVertexBuffer(pass: Handle, slot: u32, buffer: Handle) void;
     extern "webgpu" fn setIndexBuffer(pass: Handle, buffer: Handle, format: [*]const u8, format_len: usize) void;
+    extern "webgpu" fn draw(pass: Handle, vertex_count: u32, instance_count: u32) void;
     extern "webgpu" fn drawIndexedIndirect(pass: Handle, buffer: Handle, offset: u32) void;
     extern "webgpu" fn end(pass: Handle) void;
     extern "webgpu" fn copyBufferToBuffer(encoder: Handle, src: Handle, src_offset: u32, dst: Handle, size: u32) void;
@@ -83,8 +85,8 @@ const row_alignment = 256;
 const color_format: gpu.TextureFormat = .bgra8_unorm;
 
 pub const Buffer = Handle;
-/// The texture and the one view of it that shaders and render passes use.
-pub const Texture = struct { texture: Handle, view: Handle };
+/// The texture, the one view of it that shaders and depth attachments use, and what a readback needs.
+pub const Texture = struct { texture: Handle, view: Handle, width: u32, height: u32, format: gpu.TextureFormat };
 pub const Sampler = Handle;
 pub const ShaderModule = Handle;
 pub const RenderPipeline = Handle;
@@ -99,10 +101,10 @@ pub const Device = struct {
     /// The buffer being mapped for the pending readback, or 0.
     staging: Handle = 0,
     staging_len: usize = 0,
-    /// Padded bytes per row of a pending pixel readback, 0 for a buffer readback.
+    /// Padded bytes per row of a pending texture readback, 0 for a buffer readback.
     staging_row: usize = 0,
-    /// Pixels per row of a pending pixel readback.
-    staging_width: usize = 0,
+    /// Unpadded bytes per row of a pending texture readback.
+    staging_tight: usize = 0,
     /// Wasm memory the last readback was copied to.
     result: []u8 = &.{},
     /// Two timestamps, the frame's start and end, resolved to `resolved` and copied to `times`
@@ -175,6 +177,7 @@ pub const Device = struct {
         if (desc.usage.sampled) usage |= texture_binding;
         if (desc.usage.render_target) usage |= texture_render_attachment;
         if (desc.usage.copy_dst) usage |= texture_copy_dst;
+        if (desc.usage.copy_src) usage |= texture_copy_src;
         const name = formatName(desc.format);
         const texture = wgpu.createTexture(self.device, desc.width, desc.height, desc.layers, desc.mip_levels, name.ptr, name.len, usage);
         // An array needs a "2d-array" view even with one layer, or it binds as a Texture2D.
@@ -182,7 +185,7 @@ pub const Device = struct {
             .@"2d" => "2d",
             .@"2d_array" => "2d-array",
         };
-        return .{ .texture = texture, .view = wgpu.createView(texture, dimension.ptr, dimension.len) };
+        return .{ .texture = texture, .view = wgpu.createView(texture, dimension.ptr, dimension.len), .width = desc.width, .height = desc.height, .format = desc.format };
     }
 
     pub fn writeTexture(self: *Device, texture: Texture, level: u32, layer: u32, data: []const u8) void {
@@ -220,23 +223,30 @@ pub const Device = struct {
     }
 
     pub fn createRenderPipeline(self: *Device, desc: gpu.RenderPipelineDesc) !RenderPipeline {
-        // stub (milestone 5 part 2): pipelines without a vertex buffer or depth state are not implemented on WebGPU yet.
-        const vertex = desc.vertex orelse return error.Unimplemented;
-        const depth = desc.depth orelse return error.Unimplemented;
-        var attributes: [8]struct { format: gpu.VertexFormat, offset: u32, shaderLocation: u32 } = undefined;
-        if (vertex.attributes.len > attributes.len) return error.TooManyVertexAttributes;
-        for (vertex.attributes, attributes[0..vertex.attributes.len]) |a, *out|
-            out.* = .{ .format = a.format, .offset = a.offset, .shaderLocation = a.location };
+        const Attribute = struct { format: gpu.VertexFormat, offset: u32, shaderLocation: u32 };
+        const VertexBuffer = struct { arrayStride: u32, attributes: []const Attribute };
+        var attributes: [8]Attribute = undefined;
+        var buffers: [1]VertexBuffer = undefined;
+        var buffer_count: usize = 0;
+        if (desc.vertex) |vertex| {
+            if (vertex.attributes.len > attributes.len) return error.TooManyVertexAttributes;
+            for (vertex.attributes, attributes[0..vertex.attributes.len]) |a, *out|
+                out.* = .{ .format = a.format, .offset = a.offset, .shaderLocation = a.location };
+            buffers[0] = .{ .arrayStride = vertex.stride, .attributes = attributes[0..vertex.attributes.len] };
+            buffer_count = 1;
+        }
+        const DepthStencil = struct { format: []const u8, depthWriteEnabled: bool, depthCompare: gpu.CompareFunction };
+        const depth: ?DepthStencil = if (desc.depth) |d| .{ .format = formatName(d.format), .depthWriteEnabled = d.write, .depthCompare = d.compare } else null;
         // Bindings come from the shader through the "auto" layout, so `desc.bindings` is not needed here.
         const json = .{
             .layout = "auto",
-            .vertex = .{ .entryPoint = desc.vertex_entry, .buffers = .{.{ .arrayStride = vertex.stride, .attributes = attributes[0..vertex.attributes.len] }} },
+            .vertex = .{ .entryPoint = desc.vertex_entry, .buffers = buffers[0..buffer_count] },
             .fragment = .{ .entryPoint = desc.fragment_entry, .targets = .{.{ .format = formatName(desc.color_format) }} },
             .primitive = .{ .topology = "triangle-list", .frontFace = "ccw", .cullMode = desc.cull_mode },
-            .depthStencil = .{ .format = formatName(depth.format), .depthWriteEnabled = depth.write, .depthCompare = depth.compare },
+            .depthStencil = depth,
         };
         var buf: [2048]u8 = undefined;
-        const text = try std.fmt.bufPrint(&buf, "{f}", .{std.json.fmt(json, .{})});
+        const text = try std.fmt.bufPrint(&buf, "{f}", .{std.json.fmt(json, .{ .emit_null_optional_fields = false })});
         return wgpu.createRenderPipeline(self.device, desc.module, text.ptr, text.len);
     }
 
@@ -258,13 +268,10 @@ pub const Device = struct {
 
     /// The browser paces frames itself, so there is nothing to wait for.
     pub fn beginFrame(self: *Device) !?Frame {
-        const texture = wgpu.currentTexture(self.context, self.width, self.height);
-        const dimension = "2d";
         return .{
             .device = self,
             .encoder = wgpu.createCommandEncoder(self.device),
-            .texture = texture,
-            .view = wgpu.createView(texture, dimension, dimension.len),
+            .texture = wgpu.currentTexture(self.context, self.width, self.height),
             .width = self.width,
             .height = self.height,
             .query_set = if (self.timing) 0 else self.query_set,
@@ -280,7 +287,7 @@ pub const Device = struct {
         self.staging = 0;
         if (self.staging_row == 0) return self.result[0..self.staging_len];
         // Strip the row padding in place; each tight row starts at or before its padded source.
-        const row = self.staging_width * 4;
+        const row = self.staging_tight;
         const height = self.staging_len / self.staging_row;
         for (0..height) |y| std.mem.copyForwards(u8, self.result[y * row ..][0..row], self.result[y * self.staging_row ..][0..row]);
         return self.result[0 .. row * height];
@@ -298,11 +305,10 @@ pub const Frame = struct {
     device: *Device,
     encoder: Handle,
     texture: Handle,
-    view: Handle,
     /// The size of `texture`, which a `resize` during the frame does not change.
     width: u32,
     height: u32,
-    read: union(enum) { none, pixels, buffer: struct { buffer: Buffer, offset: u32, size: u32 } } = .none,
+    read: union(enum) { none, pixels, texture: Texture, buffer: struct { buffer: Buffer, offset: u32, size: u32 } } = .none,
     /// The device's query set if this frame is timed, else 0.
     query_set: Handle,
     passes: u32 = 0,
@@ -312,12 +318,13 @@ pub const Frame = struct {
     }
 
     pub fn beginRenderPass(self: *Frame, desc: gpu.RenderPassDesc) RenderPass {
-        // stub (milestone 5 part 2): only the old single pass, into the surface with a cleared depth texture.
-        if (desc.color.texture != null or desc.color.load != .clear or desc.depth == null or desc.depth.?.load != .clear)
-            @panic("webgpu: render passes into textures, loaded targets or without depth are not implemented yet");
-        const c = desc.color.clear;
-        const depth = desc.depth.?;
-        return .{ .pass = wgpu.beginRenderPass(self.encoder, self.view, c[0], c[1], c[2], c[3], depth.texture.view, depth.clear, self.query_set, self.beginIndex(), 1) };
+        const color = desc.color;
+        const c = color.clear;
+        const texture = if (color.texture) |t| t.texture else self.texture;
+        const depth = if (desc.depth) |d| d.texture.view else 0;
+        const depth_load = if (desc.depth) |d| d.load == .load else false;
+        const clear_depth = if (desc.depth) |d| d.clear else 0;
+        return .{ .pass = wgpu.beginRenderPass(self.encoder, texture, color.level, color.layer, color.load == .load, c[0], c[1], c[2], c[3], depth, depth_load, clear_depth, self.query_set, self.beginIndex(), 1) };
     }
 
     /// The first pass writes the frame's start to query 0; every pass writes its end to query 1, so the last one wins.
@@ -335,8 +342,7 @@ pub const Frame = struct {
     }
 
     pub fn readTexture(self: *Frame, texture: Texture) void {
-        _ = .{ self, texture };
-        @panic("webgpu: Frame.readTexture is not implemented yet (milestone 5 part 2)");
+        self.read = .{ .texture = texture };
     }
 
     pub fn present(self: *Frame) void {
@@ -352,12 +358,13 @@ pub const Frame = struct {
                     d.staging = wgpu.createBuffer(d.device, r.size, buffer_map_read | buffer_copy_dst);
                     wgpu.copyBufferToBuffer(self.encoder, r.buffer, r.offset, d.staging, r.size);
                 },
-                .pixels => {
-                    d.staging_width = self.width;
-                    d.staging_row = std.mem.alignForward(usize, self.width * 4, row_alignment);
-                    d.staging_len = d.staging_row * self.height;
+                .pixels, .texture => {
+                    const t: Texture = if (self.read == .texture) self.read.texture else .{ .texture = self.texture, .view = 0, .width = self.width, .height = self.height, .format = color_format };
+                    d.staging_tight = t.width * @as(usize, if (t.format == .rgba16_float) 8 else 4);
+                    d.staging_row = std.mem.alignForward(usize, d.staging_tight, row_alignment);
+                    d.staging_len = d.staging_row * t.height;
                     d.staging = wgpu.createBuffer(d.device, @intCast(d.staging_len), buffer_map_read | buffer_copy_dst);
-                    wgpu.copyTextureToBuffer(self.encoder, self.texture, d.staging, @intCast(d.staging_row), self.width, self.height);
+                    wgpu.copyTextureToBuffer(self.encoder, t.texture, d.staging, @intCast(d.staging_row), t.width, t.height);
                 },
             }
         }
@@ -373,7 +380,7 @@ pub const Frame = struct {
             d.timing = true;
         }
         // The browser shows the canvas image when the frame callback returns.
-        for ([_]Handle{ self.encoder, self.view, self.texture }) |h| wgpu.release(h);
+        for ([_]Handle{ self.encoder, self.texture }) |h| wgpu.release(h);
     }
 };
 
@@ -419,8 +426,7 @@ pub const RenderPass = struct {
     }
 
     pub fn draw(self: *RenderPass, vertex_count: u32, instance_count: u32) void {
-        _ = .{ self, vertex_count, instance_count };
-        @panic("webgpu: RenderPass.draw is not implemented yet (milestone 5 part 2)");
+        wgpu.draw(self.pass, vertex_count, instance_count);
     }
 
     pub fn drawIndexedIndirect(self: *RenderPass, args: Buffer, offset: u64) void {
