@@ -70,3 +70,7 @@ jobs:
       - name: Forest sample, web build
         working-directory: samples/forest
         run: zig build web
+
+      - name: Forest sample, world tool tests
+        working-directory: samples/forest
+        run: zig build test --summary all
