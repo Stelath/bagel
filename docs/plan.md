@@ -65,7 +65,7 @@ Each one ends with something that runs in `samples/forest`.
 
 | # | Milestone | Done when |
 |---|---|---|
-| 0 | Window and a triangle | The forest sample draws a triangle through the engine on Metal, then Vulkan, then in a browser. |
+| 0 | Window and a triangle (done) | The forest sample draws a triangle through the engine on Metal, then Vulkan, then in a browser. Vulkan has only run through MoltenVK so far; the Linux and Windows builds compile and link but have not been run. |
 | 1 | Slang in the build | The build compiles one `.slang` file into all three formats and the triangle uses it. |
 | 2 | GPU-driven core | A compute pass culls one million instanced boxes against the view and draws the survivors with indirect draws, on all three backends. |
 | 3 | Clustered LOD | The bake tool turns any high-polygon mesh into a cluster hierarchy. At run time the triangle count follows the mesh's size on screen with no visible popping. Tested with a tree. |
@@ -76,6 +76,53 @@ Each one ends with something that runs in `samples/forest`.
 | 8 | Weather | Fog, cloud cover and wetness driven from one weather state that lighting and tone mapping also read. |
 
 Milestones 0 to 2 are the engine's foundation. From 3 on, each adds one representation, nearest first.
+
+## Milestone 1 plan: Slang in the build
+
+Done when: every backend's triangle shader comes from `shaders/triangle.slang`, no backend contains hand-written shader text, and the three smoke checks still read centre pixel 127, 64, 64.
+
+### Design
+
+| Topic | Choice |
+|---|---|
+| Where shaders live | `shaders/*.slang` in the engine. A project's own `shaders/` folder is wired in at milestone 2, when a game first has an API to use one. |
+| When they compile | At build time, by `slangc` running on the build machine. Its output does not depend on the target CPU, so cross-compiling keeps working. |
+| What each build compiles | Only the format its backend needs: SPIR-V for Vulkan, Metal shading language for Metal, WGSL for WebGPU. |
+| How a backend gets it | The build embeds the output into the engine module under one name per shader. Every backend reads `@embedFile("shaders/triangle")` and gets its own format. |
+| Entry point names | `vs_main` and `fs_main` in every format. |
+| Metal | Still compiles shader text when the app starts. Precompiling to a Metal library needs full Xcode, so it waits until start-up time is measured. |
+| Platform differences | Handled in the backend, not the shader. Example: Vulkan's flipped Y is fixed with the viewport. |
+| Shader errors | A Slang compile error fails `zig build` with slangc's message. |
+
+### Getting slangc
+
+The build downloads the official Slang release for the build machine, pinned by version and hash in `build.zig.zon`, the first time shaders are compiled. A game project needs no manual install. The download is about 60 to 85 MB per platform, once. (Homebrew has no Slang formula.)
+
+### Steps
+
+1. Trial run outside the repo: get slangc and compile a triangle to all three formats. Done; see the results below.
+2. Add a shader step to `addGame` in `build.zig` that runs slangc for the active backend and embeds the result.
+3. Switch the Metal, WebGPU and Vulkan backends to the embedded output and delete their hand-written shaders.
+4. Check: the three smoke checks pass, a search finds no shader source in `src/gpu/`, and a deliberately broken shader fails the build with a readable error.
+
+### Left for milestone 2
+
+- Binding layouts read from Slang's reflection output, needed once shaders use buffers and textures.
+- Per-backend shader variants, needed once Vulkan or Metal gets a faster path.
+- Game-project shaders.
+
+### Trial run results (Slang v2026.24, macOS on Apple Silicon)
+
+Step 1 is done. A triangle shader was compiled outside the repo with a slangc fetched by `zig fetch`:
+
+- `zig fetch` keeps slangc executable, and it runs with no security prompt.
+- Each format comes out as one file holding both entry points, named `vs_main` and `fs_main` in all three, SPIR-V included.
+- Apple's Metal compiler accepts the generated Metal text, and the browser's WebGPU accepts the generated WGSL and builds a pipeline from it with no messages.
+- The SPIR-V passes `spirv-val`, with two things the Vulkan backend must match:
+  - Slang emits SPIR-V 1.5 by default, which needs Vulkan 1.2. Passing `-profile spirv_1_3` makes it valid for Vulkan 1.1.
+  - Using `SV_VertexID` adds the DrawParameters capability, so the device must enable the `shaderDrawParameters` feature.
+
+Still unverified: fetching and running slangc on Linux and Windows build machines.
 
 ## Open questions
 

@@ -40,7 +40,8 @@ fn addDesktop(
     // SDL3 built from source, so cross-compiling needs no system install.
     const sdl = engine.builder.dependency("sdl", .{ .target = target, .optimize = optimize });
     const sdl_c = b.addTranslateC(.{
-        .root_source_file = sdl.path("include/SDL3/SDL.h"),
+        // SDL.h leaves out SDL_vulkan.h.
+        .root_source_file = b.addWriteFiles().add("sdl.h", "#include <SDL3/SDL.h>\n#include <SDL3/SDL_vulkan.h>\n"),
         .target = target,
         .optimize = optimize,
     });
@@ -52,6 +53,23 @@ fn addDesktop(
         bagel.linkFramework("Metal", .{});
         bagel.linkFramework("QuartzCore", .{});
         bagel.linkSystemLibrary("objc", .{});
+    }
+    if (gpu == .vulkan) {
+        // SDL ships the Vulkan headers; no prototypes, so nothing links against a loader.
+        const vk_c = b.addTranslateC(.{
+            .root_source_file = sdl.path("src/video/khronos/vulkan/vulkan.h"),
+            .target = target,
+            .optimize = optimize,
+        });
+        vk_c.addIncludePath(sdl.path("src/video/khronos"));
+        vk_c.defineCMacro("VK_NO_PROTOTYPES", null);
+        bagel.addImport("vk", vk_c.createModule());
+        for ([_][2][]const u8{ .{ "vert", "-DVERTEX" }, .{ "frag", "-DFRAGMENT" } }) |stage| {
+            const glsl = b.addSystemCommand(&.{ "glslangValidator", "--quiet", "-V", "-S", stage[0], stage[1], "-o" });
+            const spv = glsl.addOutputFileArg(b.fmt("triangle.{s}.spv", .{stage[0]}));
+            glsl.addFileArg(engine.path("shaders/triangle.glsl"));
+            bagel.addAnonymousImport(b.fmt("triangle.{s}.spv", .{stage[0]}), .{ .root_source_file = spv });
+        }
     }
 
     const run = b.addRunArtifact(exe);

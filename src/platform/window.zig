@@ -13,6 +13,7 @@ pub const Window = struct {
         errdefer sdl.SDL_Quit();
         const flags: sdl.SDL_WindowFlags = switch (@import("build_options").gpu) {
             .metal => sdl.SDL_WINDOW_METAL,
+            .vulkan => sdl.SDL_WINDOW_VULKAN,
             else => 0,
         };
         const handle = sdl.SDL_CreateWindow(title_c, 1280, 720, flags) orelse return fail("SDL_CreateWindow");
