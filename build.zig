@@ -13,9 +13,19 @@ pub const Game = struct {
 pub const MeshSource = struct {
     /// What the game passes to `@embedFile` to get the baked blob.
     name: []const u8,
-    /// A glTF file (`.gltf` or `.glb`) with its materials and PNG textures, or an OBJ file, often the
-    /// output of a generator the project runs at build time. The extension picks the reader.
+    /// A glTF file (`.gltf` or `.glb`) with its materials and PNG or JPEG textures, or an OBJ file, often
+    /// the output of a generator the project runs at build time. The extension picks the reader.
     source: std.Build.LazyPath,
+    /// glTF only: bake just the node of this name and its children, standing at the origin (`--node`).
+    node: ?[]const u8 = null,
+    /// glTF only: greyscale images that become the alpha of a material's base colour texture (`--alpha`).
+    alpha_masks: []const AlphaMask = &.{},
+    /// Textures larger than this are halved until they fit (`--max-texture-size`).
+    max_texture_size: ?u32 = null,
+    /// A mesh of more triangles is simplified to about this many before its hierarchy is built (`--triangle-budget`).
+    triangle_budget: ?u32 = null,
+
+    pub const AlphaMask = struct { material: []const u8, image: std.Build.LazyPath };
 };
 
 // A project calls `addGame`; the engine itself only has `zig build test`.
@@ -72,6 +82,13 @@ fn bakeMeshes(b: *std.Build, engine: *std.Build, meshes: []const MeshSource) []c
     const blobs = b.allocator.alloc(std.Build.LazyPath, meshes.len) catch @panic("OOM");
     for (meshes, blobs) |mesh, *blob| {
         const run = b.addRunArtifact(tool);
+        if (mesh.node) |n| run.addArgs(&.{ "--node", n });
+        for (mesh.alpha_masks) |m| {
+            run.addArg("--alpha");
+            run.addPrefixedFileArg(b.fmt("{s}=", .{m.material}), m.image);
+        }
+        if (mesh.max_texture_size) |n| run.addArgs(&.{ "--max-texture-size", b.fmt("{d}", .{n}) });
+        if (mesh.triangle_budget) |n| run.addArgs(&.{ "--triangle-budget", b.fmt("{d}", .{n}) });
         run.addFileArg(mesh.source);
         blob.* = run.addOutputFileArg(mesh.name);
         // Lists the files a glTF refers to, so changing one bakes again.

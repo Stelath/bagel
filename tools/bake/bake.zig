@@ -22,12 +22,27 @@ pub const Input = struct {
     /// Texture indices refer to `textures`.
     materials: []const baked.Material = &.{.{}},
     textures: []const Texture = &.{},
+    /// Textures wider or taller than this are halved with the mip chain's filter until they fit.
+    max_texture_size: u32 = baked.max_texture_size,
+    /// A mesh with more triangles is simplified to about this many before its hierarchy is built; see `simplify`.
+    triangle_budget: ?usize = null,
 };
 
 pub const Result = struct {
     blob: []u8,
     /// Levels of simplification in the deepest material's hierarchy, the original geometry included.
     levels: u32,
+    /// Triangles the hierarchy was built from: the input's, or what the budget left.
+    triangles: usize,
+    /// Set when the budget simplified the mesh.
+    budget: ?Budget = null,
+};
+
+pub const Budget = struct {
+    /// The largest simplification error of any material, in mesh units.
+    @"error": f32,
+    /// Area kept by the materials whose borders dilate (leaves), as a fraction of their area before; null without any.
+    leaf_area: ?f32,
 };
 
 /// Whether a material's simplified clusters grow their open borders to keep their area, which thin open
@@ -38,28 +53,23 @@ pub fn dilates(m: baked.Material) bool {
 
 /// Bakes `input` into a blob that `baked.read` accepts. Deterministic: the same input gives the same bytes.
 /// The caller owns `blob`.
-pub fn bake(gpa: std.mem.Allocator, input: Input) !Result {
-    const vertices = input.vertices;
-    const indices = input.indices;
-    const triangles = indices.len / 3;
-    if (indices.len == 0 or indices.len % 3 != 0 or vertices.len >= std.math.maxInt(u32)) return error.InvalidMesh;
-    for (indices) |i| if (i >= vertices.len) return error.InvalidMesh;
-    for (vertices) |v| for (v.position ++ v.normal ++ [2]f32{ v.u, v.v }) |x| if (!std.math.isFinite(x)) return error.InvalidMesh;
-    if (input.triangle_materials.len != 0 and input.triangle_materials.len != triangles) return error.InvalidMesh;
-    if (input.materials.len == 0 or input.materials.len > 1 << 24) return error.InvalidMesh;
-    for (input.triangle_materials) |m| if (m >= input.materials.len) return error.InvalidMesh;
-    for (input.materials) |m| for ([_]u32{ m.base_color_texture, m.normal_texture, m.metallic_roughness_texture }) |t| {
-        if (t != baked.no_texture and t >= input.textures.len) return error.InvalidMesh;
-    };
-    for (input.textures) |t| {
-        const i = t.image;
-        if (i.width == 0 or i.height == 0 or i.width > baked.max_texture_size or i.height > baked.max_texture_size) return error.InvalidTexture;
-        if (i.pixels.len != @as(usize, i.width) * i.height * 4) return error.InvalidTexture;
-    }
-
+pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
+    try validate(source);
     var config = meshopt.clodDefaultConfig(baked.max_triangles);
     // Leaves share no vertices: 64 quads need 256 vertices, twice the default, to fill a cluster.
     config.max_vertices = meshopt.max_vertices_limit;
+    var budget: ?Simplified = null;
+    defer if (budget) |b| b.deinit(gpa);
+    var input = source;
+    if (source.triangle_budget) |limit| if (source.indices.len / 3 > limit) {
+        budget = try simplify(gpa, source, config, limit);
+        input.vertices = budget.?.vertices;
+        input.indices = budget.?.indices;
+        input.triangle_materials = budget.?.triangle_materials;
+    };
+    const vertices = input.vertices;
+    const triangles = input.indices.len / 3;
+
     // Dilation moves positions in place as it goes, so clodBuild gets a copy, fresh for each material.
     const work = try gpa.alloc(baked.Vertex, vertices.len);
     defer gpa.free(work);
@@ -72,30 +82,13 @@ pub fn bake(gpa: std.mem.Allocator, input: Input) !Result {
     var subset: std.ArrayList(u32) = .empty;
     defer subset.deinit(gpa);
     for (input.materials, 0..) |material, m| {
-        subset.clearRetainingCapacity();
-        for (0..triangles) |t| if (materialOf(input, t) == m) try subset.appendSlice(gpa, indices[t * 3 ..][0..3]);
+        try materialTriangles(gpa, input, m, &subset);
         if (subset.items.len == 0) continue;
         @memcpy(work, vertices);
         config.simplify_dilate_borders = dilates(material);
-        // Normals as simplification attributes, with the weight meshoptimizer's README and demo use. Texture
-        // coordinates, where there are any, join them: [u, normal, v] are consecutive floats in a vertex.
-        const uv = uvWeight(vertices, subset.items);
-        const weights = [5]f32{ uv, 0.5, 0.5, 0.5, uv };
+        const weights = attributeWeights(vertices, subset.items);
         out.material = @intCast(m);
-        meshopt.clodBuild(config, .{
-            .indices = subset.items.ptr,
-            .index_count = subset.items.len,
-            .vertex_count = vertices.len,
-            .vertex_positions = &work[0].position,
-            .vertex_positions_stride = @sizeOf(baked.Vertex),
-            .vertex_attributes = if (uv > 0) @ptrCast(&work[0].u) else &work[0].normal,
-            .vertex_attributes_stride = @sizeOf(baked.Vertex),
-            .vertex_lock = locks.ptr,
-            .attribute_weights = if (uv > 0) &weights else weights[1..4],
-            .attribute_count = if (uv > 0) 5 else 3,
-            // Keeps UV seams: by default clodBuild simplifies across attribute discontinuities.
-            .attribute_protect_mask = if (uv > 0) 0b10001 else 0,
-        }, &out, Output.callback);
+        meshopt.clodBuild(config, clodMesh(work, subset.items, locks, &weights), &out, Output.callback);
         if (out.failed) return error.OutOfMemory;
     }
 
@@ -134,9 +127,10 @@ pub fn bake(gpa: std.mem.Allocator, input: Input) !Result {
     var texels: std.ArrayList(u8) = .empty;
     defer texels.deinit(gpa);
     for (input.textures) |t| {
-        const i = t.image;
+        const i = try reduce(gpa, t, input.max_texture_size);
+        defer if (i.pixels.ptr != t.image.pixels.ptr) gpa.free(i.pixels);
         try textures.append(gpa, .{ .width = i.width, .height = i.height, .mip_count = baked.mipCount(i.width, i.height), .format = if (t.srgb) .rgba8_srgb else .rgba8_unorm, .offset = texels.items.len });
-        try mipChain(gpa, &texels, t);
+        try mipChain(gpa, &texels, .{ .image = i, .srgb = t.srgb });
     }
 
     var levels: u32 = 0;
@@ -149,11 +143,148 @@ pub fn bake(gpa: std.mem.Allocator, input: Input) !Result {
         .materials = input.materials,
         .textures = textures.items,
         .texture_data = texels.items,
-    }), .levels = levels };
+    }), .levels = levels, .triangles = triangles, .budget = if (budget) |b| b.budget else null };
+}
+
+fn validate(input: Input) !void {
+    const vertices = input.vertices;
+    const indices = input.indices;
+    const triangles = indices.len / 3;
+    if (indices.len == 0 or indices.len % 3 != 0 or vertices.len >= std.math.maxInt(u32)) return error.InvalidMesh;
+    for (indices) |i| if (i >= vertices.len) return error.InvalidMesh;
+    for (vertices) |v| for (v.position ++ v.normal ++ [2]f32{ v.u, v.v }) |x| if (!std.math.isFinite(x)) return error.InvalidMesh;
+    if (input.triangle_materials.len != 0 and input.triangle_materials.len != triangles) return error.InvalidMesh;
+    if (input.materials.len == 0 or input.materials.len > 1 << 24) return error.InvalidMesh;
+    for (input.triangle_materials) |m| if (m >= input.materials.len) return error.InvalidMesh;
+    for (input.materials) |m| for ([_]u32{ m.base_color_texture, m.normal_texture, m.metallic_roughness_texture }) |t| {
+        if (t != baked.no_texture and t >= input.textures.len) return error.InvalidMesh;
+    };
+    for (input.textures) |t| {
+        const i = t.image;
+        if (i.width == 0 or i.height == 0 or i.width > baked.max_texture_size or i.height > baked.max_texture_size) return error.InvalidTexture;
+        if (i.pixels.len != @as(usize, i.width) * i.height * 4) return error.InvalidTexture;
+    }
+    if (input.max_texture_size == 0 or input.triangle_budget == 0) return error.InvalidMesh;
 }
 
 fn materialOf(input: Input, triangle: usize) u32 {
     return if (input.triangle_materials.len == 0) 0 else input.triangle_materials[triangle];
+}
+
+/// The indices of material `m`'s triangles, into `subset`.
+fn materialTriangles(gpa: std.mem.Allocator, input: Input, m: usize, subset: *std.ArrayList(u32)) !void {
+    subset.clearRetainingCapacity();
+    for (0..input.indices.len / 3) |t| if (materialOf(input, t) == m) try subset.appendSlice(gpa, input.indices[t * 3 ..][0..3]);
+}
+
+/// Normals as simplification attributes, with the weight meshoptimizer's README and demo use. Texture
+/// coordinates, where there are any, join them: [u, normal, v] are consecutive floats in a vertex.
+fn attributeWeights(vertices: []const baked.Vertex, indices: []const u32) [5]f32 {
+    const uv = uvWeight(vertices, indices);
+    return .{ uv, 0.5, 0.5, 0.5, uv };
+}
+
+/// One material's triangles `subset` as clodBuild and clodSimplify take them, with positions from `work`.
+fn clodMesh(work: []const baked.Vertex, subset: []const u32, locks: []const u8, weights: *const [5]f32) meshopt.Mesh {
+    const uv = weights[0] > 0;
+    return .{
+        .indices = subset.ptr,
+        .index_count = subset.len,
+        .vertex_count = work.len,
+        .vertex_positions = &work[0].position,
+        .vertex_positions_stride = @sizeOf(baked.Vertex),
+        .vertex_attributes = if (uv) @ptrCast(&work[0].u) else &work[0].normal,
+        .vertex_attributes_stride = @sizeOf(baked.Vertex),
+        .vertex_lock = locks.ptr,
+        .attribute_weights = if (uv) weights else weights[1..4],
+        .attribute_count = if (uv) 5 else 3,
+        // Keeps UV seams: by default clodBuild simplifies across attribute discontinuities.
+        .attribute_protect_mask = if (uv) 0b10001 else 0,
+    };
+}
+
+const Simplified = struct {
+    vertices: []baked.Vertex,
+    indices: []u32,
+    triangle_materials: []u32,
+    budget: Budget,
+
+    fn deinit(s: Simplified, gpa: std.mem.Allocator) void {
+        gpa.free(s.vertices);
+        gpa.free(s.indices);
+        gpa.free(s.triangle_materials);
+    }
+};
+
+/// `input` simplified to about `limit` triangles, each material to its share by triangle count, as one of the
+/// hierarchy's own steps would: the same settings, attribute weights, seam locks and protection, and border
+/// dilation for the materials that get it. Vertices no triangle uses any more are dropped.
+fn simplify(gpa: std.mem.Allocator, input: Input, config: meshopt.Config, limit: usize) !Simplified {
+    const triangles = input.indices.len / 3;
+    const work = try gpa.dupe(baked.Vertex, input.vertices);
+    defer gpa.free(work);
+    const locks = try seamLocks(gpa, input);
+    defer gpa.free(locks);
+    var indices: std.ArrayList(u32) = .empty;
+    defer indices.deinit(gpa);
+    var materials: std.ArrayList(u32) = .empty;
+    defer materials.deinit(gpa);
+    var subset: std.ArrayList(u32) = .empty;
+    defer subset.deinit(gpa);
+    var budget: Budget = .{ .@"error" = 0, .leaf_area = null };
+    var leaf_area: [2]f64 = .{ 0, 0 };
+    for (input.materials, 0..) |material, m| {
+        try materialTriangles(gpa, input, m, &subset);
+        if (subset.items.len == 0) continue;
+        var c = config;
+        c.simplify_dilate_borders = dilates(material);
+        const weights = attributeWeights(input.vertices, subset.items);
+        const target = @max(1, limit * (subset.items.len / 3) / triangles) * 3;
+        const start = indices.items.len;
+        try indices.resize(gpa, start + subset.items.len);
+        var err: f32 = 0;
+        const count = meshopt.clodSimplify(c, clodMesh(work, subset.items, locks, &weights), target, indices.items[start..].ptr, &err);
+        indices.shrinkRetainingCapacity(start + count);
+        try materials.appendNTimes(gpa, @intCast(m), count / 3);
+        budget.@"error" = @max(budget.@"error", err);
+        if (c.simplify_dilate_borders) {
+            leaf_area[0] += surfaceArea(input.vertices, subset.items);
+            leaf_area[1] += surfaceArea(work, indices.items[start..]);
+        }
+    }
+    if (leaf_area[0] > 0) budget.leaf_area = @floatCast(leaf_area[1] / leaf_area[0]);
+
+    const remap = try gpa.alloc(u32, work.len);
+    defer gpa.free(remap);
+    @memset(remap, std.math.maxInt(u32));
+    var vertices: std.ArrayList(baked.Vertex) = .empty;
+    defer vertices.deinit(gpa);
+    for (indices.items) |*i| {
+        if (remap[i.*] == std.math.maxInt(u32)) {
+            remap[i.*] = @intCast(vertices.items.len);
+            try vertices.append(gpa, work[i.*]);
+        }
+        i.* = remap[i.*];
+    }
+    const kept = try vertices.toOwnedSlice(gpa);
+    errdefer gpa.free(kept);
+    const kept_indices = try indices.toOwnedSlice(gpa);
+    errdefer gpa.free(kept_indices);
+    return .{ .vertices = kept, .indices = kept_indices, .triangle_materials = try materials.toOwnedSlice(gpa), .budget = budget };
+}
+
+fn surfaceArea(vertices: []align(1) const baked.Vertex, indices: []align(1) const u32) f64 {
+    const V = @Vector(3, f32);
+    var sum: f64 = 0;
+    for (0..indices.len / 3) |t| {
+        const a: V = vertices[indices[t * 3]].position;
+        const b: V = vertices[indices[t * 3 + 1]].position;
+        const c: V = vertices[indices[t * 3 + 2]].position;
+        const e = b - a;
+        const f = c - a;
+        sum += length(.{ e[1] * f[2] - e[2] * f[1], e[2] * f[0] - e[0] * f[2], e[0] * f[1] - e[1] * f[0] }) / 2;
+    }
+    return sum;
 }
 
 /// Locks every vertex whose position triangles of two materials share, so each material's hierarchy keeps
@@ -193,26 +324,44 @@ fn mipChain(gpa: std.mem.Allocator, texels: *std.ArrayList(u8), t: Texture) !voi
     var start = texels.items.len;
     try texels.appendSlice(gpa, t.image.pixels);
     for (1..baked.mipCount(w, h)) |_| {
-        const nw = @max(1, w / 2);
-        const nh = @max(1, h / 2);
         const next = texels.items.len;
-        try texels.resize(gpa, next + @as(usize, nw) * nh * 4);
-        const src = texels.items[start..next];
-        const dst = texels.items[next..];
-        for (0..nh) |y| for (0..nw) |x| for (0..4) |c| {
-            var sum: f32 = 0;
-            for ([_][2]usize{ .{ 0, 0 }, .{ 1, 0 }, .{ 0, 1 }, .{ 1, 1 } }) |d| {
-                const sx = @min(2 * x + d[0], w - 1);
-                const sy = @min(2 * y + d[1], h - 1);
-                const s = src[(sy * w + sx) * 4 + c];
-                sum += if (t.srgb and c < 3) srgb_to_linear[s] else @as(f32, @floatFromInt(s)) / 255;
-            }
-            dst[(y * nw + x) * 4 + c] = if (t.srgb and c < 3) linearToSrgb(sum / 4) else @intFromFloat(@round(sum / 4 * 255));
-        };
+        try texels.resize(gpa, next + @as(usize, @max(1, w / 2)) * @max(1, h / 2) * 4);
+        halve(texels.items[start..next], w, h, texels.items[next..], t.srgb);
         start = next;
-        w = nw;
-        h = nh;
+        w = @max(1, w / 2);
+        h = @max(1, h / 2);
     }
+}
+
+/// `t`'s image halved with the mip chain's filter until it is no wider or taller than `max`. The caller
+/// owns the pixels when they are not `t`'s own.
+fn reduce(gpa: std.mem.Allocator, t: Texture, max: u32) !png.Image {
+    var image = t.image;
+    while (@max(image.width, image.height) > max) {
+        const w = @max(1, image.width / 2);
+        const h = @max(1, image.height / 2);
+        const smaller: png.Image = .{ .width = w, .height = h, .pixels = try gpa.alloc(u8, @as(usize, w) * h * 4) };
+        halve(image.pixels, image.width, image.height, smaller.pixels, t.srgb);
+        if (image.pixels.ptr != t.image.pixels.ptr) gpa.free(image.pixels);
+        image = smaller;
+    }
+    return image;
+}
+
+/// The next level down from `src`, `w` by `h`, into `dst`.
+fn halve(src: []const u8, w: u32, h: u32, dst: []u8, srgb: bool) void {
+    const nw = @max(1, w / 2);
+    const nh = @max(1, h / 2);
+    for (0..nh) |y| for (0..nw) |x| for (0..4) |c| {
+        var sum: f32 = 0;
+        for ([_][2]usize{ .{ 0, 0 }, .{ 1, 0 }, .{ 0, 1 }, .{ 1, 1 } }) |d| {
+            const sx = @min(2 * x + d[0], w - 1);
+            const sy = @min(2 * y + d[1], h - 1);
+            const s = src[(sy * w + sx) * 4 + c];
+            sum += if (srgb and c < 3) srgb_to_linear[s] else @as(f32, @floatFromInt(s)) / 255;
+        }
+        dst[(y * nw + x) * 4 + c] = if (srgb and c < 3) linearToSrgb(sum / 4) else @intFromFloat(@round(sum / 4 * 255));
+    };
 }
 
 const srgb_to_linear = blk: {
@@ -426,4 +575,105 @@ test "texture coordinates survive simplification" {
         };
         try testing.expect(worst <= if (k == 0) 0.004 else 0.6 * threshold);
     }
+}
+
+test "the texture size limit halves larger textures with the mip chain's own filter" {
+    const gpa = testing.allocator;
+    var pixels: [8 * 4 * 4]u8 = undefined;
+    for (&pixels, 0..) |*p, i| p.* = @intCast(i * 37 % 256);
+    const triangle = [_]baked.Vertex{ .{ .position = .{ 0, 0, 0 }, .normal = .{ 0, 0, 1 } }, .{ .position = .{ 1, 0, 0 }, .normal = .{ 0, 0, 1 } }, .{ .position = .{ 0, 1, 0 }, .normal = .{ 0, 0, 1 } } };
+    var input: Input = .{ .vertices = &triangle, .indices = &.{ 0, 1, 2 }, .materials = &.{.{ .base_color_texture = 0 }}, .textures = &.{.{ .image = .{ .width = 8, .height = 4, .pixels = &pixels }, .srgb = true }} };
+    const full = try bake(gpa, input);
+    defer gpa.free(full.blob);
+    input.max_texture_size = 3;
+    const small = try bake(gpa, input);
+    defer gpa.free(small.blob);
+    // 8x4 halves twice to 2x1: the same texels as levels 2 and on of the full chain.
+    const a = try baked.read(full.blob);
+    const b = try baked.read(small.blob);
+    try testing.expectEqual([2]u32{ 2, 1 }, [2]u32{ b.textures[0].width, b.textures[0].height });
+    try testing.expectEqualSlices(u8, a.texture_data[(8 * 4 + 4 * 2) * 4 ..], b.texture_data);
+}
+
+test "a triangle budget simplifies each material to its share, and leaves keep their area" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    // 1,500 round leaves, each a fan of 24 triangles, cupped a little, turned every way in a 4 m box; and a
+    // closed bumpy torus of 18,432 triangles as a second, opaque material.
+    const leaves = 1500;
+    const rim = 24;
+    var vertices: std.ArrayList(baked.Vertex) = .empty;
+    var indices: std.ArrayList(u32) = .empty;
+    var materials: std.ArrayList(u32) = .empty;
+    var rng: std.Random.DefaultPrng = .init(5);
+    const random = rng.random();
+    const V = @Vector(3, f32);
+    for (0..leaves) |_| {
+        const centre: V = .{ random.float(f32) * 4, random.float(f32) * 4, random.float(f32) * 4 };
+        var n: V = .{ random.float(f32) - 0.5, random.float(f32) - 0.5, random.float(f32) - 0.5 };
+        n /= @splat(length(n));
+        const t0: V = if (@abs(n[1]) < 0.9) .{ 0, 1, 0 } else .{ 1, 0, 0 };
+        var u: V = .{ n[1] * t0[2] - n[2] * t0[1], n[2] * t0[0] - n[0] * t0[2], n[0] * t0[1] - n[1] * t0[0] };
+        u /= @splat(length(u));
+        const w: V = .{ n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0] };
+        const first: u32 = @intCast(vertices.items.len);
+        try vertices.append(gpa, .{ .position = centre, .normal = n, .u = 0.5, .v = 0.5 });
+        for (0..rim) |k| {
+            const a = @as(f32, @floatFromInt(k)) * 2 * std.math.pi / rim;
+            const p = centre + u * @as(V, @splat(0.05 * @cos(a))) + w * @as(V, @splat(0.05 * @sin(a))) + n * @as(V, @splat(0.01));
+            try vertices.append(gpa, .{ .position = p, .normal = n, .u = 0.5 + 0.5 * @cos(a), .v = 0.5 + 0.5 * @sin(a) });
+        }
+        for (0..rim) |k| try indices.appendSlice(gpa, &.{ first, first + 1 + @as(u32, @intCast(k)), first + 1 + @as(u32, @intCast((k + 1) % rim)) });
+        try materials.appendNTimes(gpa, 0, rim);
+    }
+    const leaf_triangles = indices.items.len / 3;
+    const ring = 96;
+    const first: u32 = @intCast(vertices.items.len);
+    for (0..ring) |i| for (0..ring / 2) |j| {
+        const a = 2 * std.math.pi * @as(f32, @floatFromInt(i)) / ring;
+        const b = 2 * std.math.pi * @as(f32, @floatFromInt(j)) / (ring / 2);
+        const r = 0.5 + 0.05 * @sin(7 * a) * @cos(5 * b);
+        try vertices.append(gpa, .{ .position = .{ 8 + (2 + r * @cos(b)) * @cos(a), r * @sin(b), (2 + r * @cos(b)) * @sin(a) }, .normal = .{ @cos(b) * @cos(a), @sin(b), @cos(b) * @sin(a) } });
+    };
+    for (0..ring) |i| for (0..ring / 2) |j| {
+        const at = struct {
+            fn f(x: usize, y: usize) u32 {
+                return @intCast(x % ring * (ring / 2) + y % (ring / 2));
+            }
+        }.f;
+        try indices.appendSlice(gpa, &.{ first + at(i, j), first + at(i, j + 1), first + at(i + 1, j + 1), first + at(i, j), first + at(i + 1, j + 1), first + at(i + 1, j) });
+        try materials.appendNTimes(gpa, 1, 2);
+    };
+    const triangles = indices.items.len / 3;
+    var input: Input = .{
+        .vertices = vertices.items,
+        .indices = indices.items,
+        .triangle_materials = materials.items,
+        .materials = &.{ .{ .two_sided = 1, .alpha_cutoff = 0.5 }, .{} },
+        .triangle_budget = triangles / 4,
+    };
+    const area_before = surfaceArea(vertices.items, indices.items[0 .. leaf_triangles * 3]);
+    // Twice: as leaves, and one-sided so their borders do not dilate. Measured: the leaves keep 101% of their
+    // area with dilation, 81% without.
+    var kept: [2]f64 = undefined;
+    for ([_]baked.Material{ .{ .two_sided = 1, .alpha_cutoff = 0.5 }, .{} }, &kept) |leaf, *k| {
+        input.materials = &.{ leaf, .{} };
+        const result = try bake(gpa, input);
+        const mesh = try baked.read(result.blob);
+        // The hierarchy's full detail is the budget's simplified mesh: at most the budget, each material near its share.
+        var finest: [2]usize = .{ 0, 0 };
+        var finest_leaf_area: f64 = 0;
+        for (mesh.clusters) |c| if (c.self_error == 0) {
+            finest[c.material()] += c.triangleCount();
+            if (c.material() == 0) finest_leaf_area += surfaceArea(mesh.vertices, mesh.indices[c.index_offset..][0 .. c.triangleCount() * 3]);
+        };
+        try testing.expectEqual(result.triangles, finest[0] + finest[1]);
+        try testing.expect(result.triangles <= triangles / 4);
+        try testing.expect(finest[0] * 4 > leaf_triangles * 9 / 10 and finest[0] * 4 <= leaf_triangles);
+        try testing.expect(finest[1] * 4 > (triangles - leaf_triangles) * 9 / 10);
+        k.* = finest_leaf_area / area_before;
+        if (dilates(leaf)) try testing.expectApproxEqAbs(result.budget.?.leaf_area.?, @as(f32, @floatCast(k.*)), 1e-4) else try testing.expect(result.budget.?.leaf_area == null);
+    }
+    try testing.expect(kept[0] > 0.95 and kept[0] < 1.05 and kept[1] < 0.9);
 }
