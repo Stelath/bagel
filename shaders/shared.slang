@@ -44,14 +44,18 @@ struct Cluster {
     float self_error;
     float parent_error; // FLT_MAX when nothing replaces the cluster's group
     uint index_offset;
-    uint triangle_count;
+    uint triangle_count_material; // triangles in the low 8 bits, the material index in the high 24
 };
+
+uint triangleCount(Cluster c) {
+    return c.triangle_count_material & 0xff;
+}
 
 struct Vertex {
     float3 position;
-    float _pad0;
+    float u; // texture coordinates, (0, 0) at the top left of the image
     float3 normal;
-    float _pad1;
+    float v;
 };
 
 /// One cluster of one instance, drawn as one instance of the cluster draw.

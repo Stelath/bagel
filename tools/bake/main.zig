@@ -29,7 +29,7 @@ pub fn main(init: std.process.Init) !u8 {
     defer gpa.free(mesh.vertices);
     defer gpa.free(mesh.indices);
 
-    const result = try bake.bake(gpa, mesh.vertices, mesh.indices);
+    const result = try bake.bake(gpa, .{ .vertices = mesh.vertices, .indices = mesh.indices });
     defer gpa.free(result.blob);
     try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = args[2], .data = result.blob });
 
@@ -38,7 +38,7 @@ pub fn main(init: std.process.Init) !u8 {
     var coarsest_triangles: usize = 0;
     for (m.clusters) |c| if (c.parent_error == std.math.floatMax(f32)) {
         coarsest_clusters += 1;
-        coarsest_triangles += c.triangle_count;
+        coarsest_triangles += c.triangleCount();
     };
     const seconds = @as(f64, @floatFromInt(start.untilNow(io, .awake).toNanoseconds())) / 1e9;
     // To stdout, which a build keeps quiet; stderr output makes zig build report the step as a failed command.
@@ -54,4 +54,5 @@ pub fn main(init: std.process.Init) !u8 {
 test {
     _ = bake;
     _ = obj;
+    _ = @import("png.zig");
 }

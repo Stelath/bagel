@@ -73,6 +73,9 @@ pub const Output = *const fn (context: ?*anyopaque, group: Group, clusters: [*]c
 pub extern fn clodDefaultConfig(max_triangles: usize) Config;
 pub extern fn clodBuild(config: Config, mesh: Mesh, context: ?*anyopaque, output: Output) void;
 
+/// meshopt_SimplifyVertex_Lock, for `Mesh.vertex_lock`: the simplifier never moves the vertex.
+pub const vertex_lock = 1;
+
 /// meshopt_buildMeshlets* asserts max_vertices <= 256 (src/clusterizer.cpp).
 pub const max_vertices_limit = 256;
 
