@@ -7,7 +7,7 @@ const vk = @import("vk");
 const gpu = @import("../../gpu.zig");
 
 const max_images = 8;
-const max_bindings = 8;
+const max_bindings = 16;
 const forever = std.math.maxInt(u64);
 const gpa = std.heap.page_allocator;
 
@@ -28,6 +28,7 @@ const Fns = struct {
     vkGetPhysicalDeviceSurfaceFormatsKHR: Pfn("vkGetPhysicalDeviceSurfaceFormatsKHR"),
     vkGetPhysicalDeviceMemoryProperties: Pfn("vkGetPhysicalDeviceMemoryProperties"),
     vkGetPhysicalDeviceProperties: Pfn("vkGetPhysicalDeviceProperties"),
+    vkGetPhysicalDeviceFeatures: Pfn("vkGetPhysicalDeviceFeatures"),
     vkEnumerateDeviceExtensionProperties: Pfn("vkEnumerateDeviceExtensionProperties"),
     vkCreateDevice: Pfn("vkCreateDevice"),
     vkDestroyDevice: Pfn("vkDestroyDevice"),
@@ -44,6 +45,8 @@ const Fns = struct {
     vkBindImageMemory: Pfn("vkBindImageMemory"),
     vkCreateImageView: Pfn("vkCreateImageView"),
     vkDestroyImageView: Pfn("vkDestroyImageView"),
+    vkCreateSampler: Pfn("vkCreateSampler"),
+    vkDestroySampler: Pfn("vkDestroySampler"),
     vkCreateShaderModule: Pfn("vkCreateShaderModule"),
     vkDestroyShaderModule: Pfn("vkDestroyShaderModule"),
     vkCreateDescriptorSetLayout: Pfn("vkCreateDescriptorSetLayout"),
@@ -92,7 +95,12 @@ const Fns = struct {
     vkCmdDispatch: Pfn("vkCmdDispatch"),
     vkCmdCopyBuffer: Pfn("vkCmdCopyBuffer"),
     vkCmdCopyImageToBuffer: Pfn("vkCmdCopyImageToBuffer"),
+    vkCmdCopyBufferToImage: Pfn("vkCmdCopyBufferToImage"),
+    vkCmdBlitImage: Pfn("vkCmdBlitImage"),
+    vkCmdSetViewport: Pfn("vkCmdSetViewport"),
+    vkCmdSetScissor: Pfn("vkCmdSetScissor"),
     vkQueueSubmit: Pfn("vkQueueSubmit"),
+    vkQueueWaitIdle: Pfn("vkQueueWaitIdle"),
 };
 var fns: Fns = undefined;
 
@@ -104,7 +112,8 @@ fn load(gipa: Pfn("vkGetInstanceProcAddr"), instance: vk.VkInstance) void {
 }
 
 pub const Buffer = struct { handle: vk.VkBuffer, mapped: [*]u8 };
-pub const Texture = struct { image: vk.VkImage, view: vk.VkImageView };
+pub const Texture = struct { image: vk.VkImage, view: vk.VkImageView, memory: vk.VkDeviceMemory, width: u32, height: u32 };
+pub const Sampler = vk.VkSampler;
 pub const ShaderModule = vk.VkShaderModule;
 pub const RenderPipeline = struct { handle: vk.VkPipeline, layout: Layout };
 pub const ComputePipeline = struct { handle: vk.VkPipeline, layout: Layout };
@@ -122,8 +131,8 @@ const Layout = struct {
 const Owned = union(enum) {
     memory: vk.VkDeviceMemory,
     buffer: vk.VkBuffer,
-    image: vk.VkImage,
-    view: vk.VkImageView,
+    texture: Texture,
+    sampler: vk.VkSampler,
     module: vk.VkShaderModule,
     set_layout: vk.VkDescriptorSetLayout,
     pipeline_layout: vk.VkPipelineLayout,
@@ -136,27 +145,43 @@ const Staging = struct { buffer: vk.VkBuffer = null, memory: vk.VkDeviceMemory =
 pub const Device = struct {
     instance: vk.VkInstance,
     surface: vk.VkSurfaceKHR,
+    physical: vk.VkPhysicalDevice,
     memory: vk.VkPhysicalDeviceMemoryProperties,
     device: vk.VkDevice,
     queue: vk.VkQueue,
-    // shortcut: fixed-size swapchain, no recreation on resize or when out of date; add it with window resizing.
-    swapchain: vk.VkSwapchainKHR,
+    swapchain: vk.VkSwapchainKHR = null,
     format: vk.VkFormat,
+    /// The surface size frames are drawn at, from `resize`.
     extent: vk.VkExtent2D,
-    image_count: u32,
-    images: [max_images]vk.VkImage,
-    views: [max_images]vk.VkImageView,
-    /// One per image: the presentation engine may still wait on an image's semaphore.
-    rendered: [max_images]vk.VkSemaphore,
-    acquired: vk.VkSemaphore,
+    /// The swapchain images' size: `extent` unless the surface cannot take it.
+    swap_extent: vk.VkExtent2D = .{},
+    /// The surface's own size when the swapchain was built.
+    surface_extent: vk.VkExtent2D = .{},
+    /// When `swap_extent` differs from `extent`, frames are drawn here at `extent` and scaled into the swapchain image.
+    offscreen: ?Texture = null,
+    /// `beginFrame` rebuilds the swapchain: `extent` changed, or the surface reported it out of date or suboptimal.
+    stale: bool = true,
+    image_count: u32 = 0,
+    images: [max_images]vk.VkImage = undefined,
+    views: [max_images]vk.VkImageView = undefined,
+    /// One per image: the presentation engine may still wait on an image's semaphore. Made for every possible
+    /// image so a rebuilt swapchain with more images needs no new ones.
+    rendered: [max_images]vk.VkSemaphore = undefined,
+    acquired: vk.VkSemaphore = null,
     // shortcut: one frame in flight, so writeBuffer and readbacks need no ring of copies; allow more when CPU time matters.
     /// Reset only just before a submit, so waiting on it never deadlocks.
-    frame_done: vk.VkFence,
-    pool: vk.VkCommandPool,
-    cmd: vk.VkCommandBuffer,
+    frame_done: vk.VkFence = null,
+    pool: vk.VkCommandPool = null,
+    cmd: vk.VkCommandBuffer = null,
+    /// For copies that run outside frames, such as `writeTexture`.
+    upload_cmd: vk.VkCommandBuffer = null,
+    /// 1 when the device cannot filter anisotropically.
+    max_anisotropy: f32 = 1,
     owned: std.ArrayList(Owned) = .empty,
     /// Host-visible copy target for readbacks.
     staging: Staging = .{},
+    /// Host-visible copy source for `writeTexture`.
+    upload: Staging = .{},
     read: enum { none, in_flight, ready } = .none,
     read_len: usize = 0,
     /// Two timestamps around each frame's commands; null when the queue cannot write timestamps.
@@ -227,6 +252,8 @@ pub const Device = struct {
             dev_exts[1] = "VK_KHR_portability_subset";
             dev_ext_count = 2;
         }
+        var features: vk.VkPhysicalDeviceFeatures = undefined;
+        fns.vkGetPhysicalDeviceFeatures(physical, &features);
         var device: vk.VkDevice = null;
         try check(fns.vkCreateDevice(physical, &.{
             .sType = vk.VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
@@ -240,6 +267,7 @@ pub const Device = struct {
             .pQueueCreateInfos = &.{ .sType = vk.VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueFamilyIndex = family, .queueCount = 1, .pQueuePriorities = &@as(f32, 1) },
             .enabledExtensionCount = dev_ext_count,
             .ppEnabledExtensionNames = &dev_exts,
+            .pEnabledFeatures = &.{ .samplerAnisotropy = features.samplerAnisotropy },
         }, null, &device));
         var queue: vk.VkQueue = null;
         fns.vkGetDeviceQueue(device, family, 0, &queue);
@@ -252,66 +280,31 @@ pub const Device = struct {
             if (f.colorSpace == vk.VK_COLOR_SPACE_SRGB_NONLINEAR_KHR and
                 (f.format == vk.VK_FORMAT_B8G8R8A8_UNORM or f.format == vk.VK_FORMAT_R8G8B8A8_UNORM)) break f.format;
         } else return error.NoUnormSurfaceFormat;
-        var caps: vk.VkSurfaceCapabilitiesKHR = undefined;
-        try check(fns.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical, surface, &caps));
-        var extent = caps.currentExtent;
-        if (extent.width == std.math.maxInt(u32)) {
-            var w: c_int = 0;
-            var h: c_int = 0;
-            _ = sdl.SDL_GetWindowSizeInPixels(window, &w, &h);
-            extent = .{ .width = @intCast(w), .height = @intCast(h) };
-        }
-        var swapchain: vk.VkSwapchainKHR = null;
-        try check(fns.vkCreateSwapchainKHR(device, &.{
-            .sType = vk.VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
-            .surface = surface,
-            .minImageCount = caps.minImageCount,
-            .imageFormat = format,
-            .imageColorSpace = vk.VK_COLOR_SPACE_SRGB_NONLINEAR_KHR,
-            .imageExtent = extent,
-            .imageArrayLayers = 1,
-            // TRANSFER_SRC so readPixels can copy from it.
-            .imageUsage = vk.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | vk.VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
-            .imageSharingMode = vk.VK_SHARING_MODE_EXCLUSIVE,
-            .preTransform = caps.currentTransform,
-            // The lowest supported bit, which is OPAQUE whenever that is offered.
-            .compositeAlpha = caps.supportedCompositeAlpha & (~caps.supportedCompositeAlpha +% 1),
-            .presentMode = vk.VK_PRESENT_MODE_FIFO_KHR,
-            .clipped = vk.VK_TRUE,
-        }, null, &swapchain));
+        var w: c_int = 0;
+        var h: c_int = 0;
+        if (!sdl.SDL_GetWindowSizeInPixels(window, &w, &h)) return fail("SDL_GetWindowSizeInPixels");
 
         var self: Device = .{
             .instance = instance,
             .surface = surface,
+            .physical = physical,
             .memory = undefined,
             .device = device,
             .queue = queue,
-            .swapchain = swapchain,
             .format = format,
-            .extent = extent,
-            .image_count = max_images,
-            .images = undefined,
-            .views = undefined,
-            .rendered = undefined,
-            .acquired = null,
-            .frame_done = null,
-            .pool = null,
-            .cmd = null,
+            .extent = .{ .width = @intCast(@max(w, 1)), .height = @intCast(@max(h, 1)) },
         };
         fns.vkGetPhysicalDeviceMemoryProperties(physical, &self.memory);
+        var props: vk.VkPhysicalDeviceProperties = undefined;
+        fns.vkGetPhysicalDeviceProperties(physical, &props);
+        if (features.samplerAnisotropy == vk.VK_TRUE) self.max_anisotropy = props.limits.maxSamplerAnisotropy;
         if (timestamp_bits > 0) {
-            var props: vk.VkPhysicalDeviceProperties = undefined;
-            fns.vkGetPhysicalDeviceProperties(physical, &props);
             self.tick_ns = props.limits.timestampPeriod;
             self.tick_mask = std.math.shr(u64, std.math.maxInt(u64), 64 - timestamp_bits);
             try check(fns.vkCreateQueryPool(device, &.{ .sType = vk.VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, .queryType = vk.VK_QUERY_TYPE_TIMESTAMP, .queryCount = 2 }, null, &self.timestamps));
         }
-        if (try result(fns.vkGetSwapchainImagesKHR(device, swapchain, &self.image_count, &self.images)) == vk.VK_INCOMPLETE) return error.TooManySwapchainImages;
         const semaphore_info: vk.VkSemaphoreCreateInfo = .{ .sType = vk.VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
-        for (self.images[0..self.image_count], 0..) |image, i| {
-            self.views[i] = try imageView(device, image, format, vk.VK_IMAGE_ASPECT_COLOR_BIT);
-            try check(fns.vkCreateSemaphore(device, &semaphore_info, null, &self.rendered[i]));
-        }
+        for (&self.rendered) |*sem| try check(fns.vkCreateSemaphore(device, &semaphore_info, null, sem));
         try check(fns.vkCreateSemaphore(device, &semaphore_info, null, &self.acquired));
         try check(fns.vkCreateFence(device, &.{ .sType = vk.VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, .flags = vk.VK_FENCE_CREATE_SIGNALED_BIT }, null, &self.frame_done));
         try check(fns.vkCreateCommandPool(device, &.{
@@ -319,12 +312,14 @@ pub const Device = struct {
             .flags = vk.VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
             .queueFamilyIndex = family,
         }, null, &self.pool));
+        var cmds: [2]vk.VkCommandBuffer = undefined;
         try check(fns.vkAllocateCommandBuffers(device, &.{
             .sType = vk.VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
             .commandPool = self.pool,
             .level = vk.VK_COMMAND_BUFFER_LEVEL_PRIMARY,
-            .commandBufferCount = 1,
-        }, &self.cmd));
+            .commandBufferCount = cmds.len,
+        }, &cmds));
+        self.cmd, self.upload_cmd = cmds;
         return self;
     }
 
@@ -333,16 +328,16 @@ pub const Device = struct {
         _ = fns.vkDeviceWaitIdle(dev);
         while (self.owned.pop()) |obj| destroy(dev, obj);
         self.owned.deinit(gpa);
-        fns.vkDestroyBuffer(dev, self.staging.buffer, null);
-        fns.vkFreeMemory(dev, self.staging.memory, null);
+        for ([_]Staging{ self.staging, self.upload }) |s| {
+            fns.vkDestroyBuffer(dev, s.buffer, null);
+            fns.vkFreeMemory(dev, s.memory, null);
+        }
         fns.vkDestroyCommandPool(dev, self.pool, null);
         fns.vkDestroyFence(dev, self.frame_done, null);
         fns.vkDestroyQueryPool(dev, self.timestamps, null);
         fns.vkDestroySemaphore(dev, self.acquired, null);
-        for (self.views[0..self.image_count], self.rendered[0..self.image_count]) |view, sem| {
-            fns.vkDestroyImageView(dev, view, null);
-            fns.vkDestroySemaphore(dev, sem, null);
-        }
+        for (self.rendered) |sem| fns.vkDestroySemaphore(dev, sem, null);
+        self.destroySwapchainImages();
         fns.vkDestroySwapchainKHR(dev, self.swapchain, null);
         fns.vkDestroyDevice(dev, null);
         fns.vkDestroySurfaceKHR(self.instance, self.surface, null);
@@ -351,6 +346,12 @@ pub const Device = struct {
 
     pub fn size(self: *const Device) [2]u32 {
         return .{ self.extent.width, self.extent.height };
+    }
+
+    pub fn resize(self: *Device, width: u32, height: u32) void {
+        if (width == self.extent.width and height == self.extent.height) return;
+        self.extent = .{ .width = width, .height = height };
+        self.stale = true;
     }
 
     pub fn colorFormat(self: *const Device) gpu.TextureFormat {
@@ -380,31 +381,78 @@ pub const Device = struct {
         @memcpy(buffer.mapped[@intCast(offset)..][0..data.len], data);
     }
 
-    pub fn createDepthTexture(self: *Device, width: u32, height: u32) !Texture {
-        const dev = self.device;
-        var image: vk.VkImage = null;
-        try check(fns.vkCreateImage(dev, &.{
-            .sType = vk.VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
-            .imageType = vk.VK_IMAGE_TYPE_2D,
-            .format = vk.VK_FORMAT_D32_SFLOAT,
-            .extent = .{ .width = width, .height = height, .depth = 1 },
-            .mipLevels = 1,
-            .arrayLayers = 1,
-            .samples = vk.VK_SAMPLE_COUNT_1_BIT,
-            .tiling = vk.VK_IMAGE_TILING_OPTIMAL,
-            .usage = vk.VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
-            .sharingMode = vk.VK_SHARING_MODE_EXCLUSIVE,
-            .initialLayout = vk.VK_IMAGE_LAYOUT_UNDEFINED,
-        }, null, &image));
-        try self.own(.{ .image = image });
-        var needs: vk.VkMemoryRequirements = undefined;
-        fns.vkGetImageMemoryRequirements(dev, image, &needs);
-        const memory = try self.allocate(needs, vk.VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-        try self.own(.{ .memory = memory });
-        try check(fns.vkBindImageMemory(dev, image, memory, 0));
-        const view = try imageView(dev, image, vk.VK_FORMAT_D32_SFLOAT, vk.VK_IMAGE_ASPECT_DEPTH_BIT);
-        try self.own(.{ .view = view });
-        return .{ .image = image, .view = view };
+    pub fn createTexture(self: *Device, desc: gpu.TextureDesc) !Texture {
+        if (desc.dimension == .@"2d" and desc.layers != 1) return error.InvalidTexture;
+        const depth = desc.format == .depth32_float;
+        const aspect: vk.VkImageAspectFlags = if (depth) vk.VK_IMAGE_ASPECT_DEPTH_BIT else vk.VK_IMAGE_ASPECT_COLOR_BIT;
+        var usage: vk.VkImageUsageFlags = 0;
+        if (desc.usage.sampled) usage |= vk.VK_IMAGE_USAGE_SAMPLED_BIT;
+        if (desc.usage.render_target) usage |= if (depth) vk.VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT else vk.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        if (desc.usage.copy_dst) usage |= vk.VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        const texture = try self.createImage(desc.width, desc.height, desc.mip_levels, desc.layers, vkFormat(desc.format), usage, switch (desc.dimension) {
+            .@"2d" => vk.VK_IMAGE_VIEW_TYPE_2D,
+            .@"2d_array" => vk.VK_IMAGE_VIEW_TYPE_2D_ARRAY,
+        }, aspect);
+        try self.own(.{ .texture = texture });
+        // A sampled texture is always in the layout its bind groups name; writeTexture puts it back there.
+        if (desc.usage.sampled) {
+            const cmd = try self.beginUpload();
+            barrier(cmd, texture.image, all(aspect), vk.VK_IMAGE_LAYOUT_UNDEFINED, vk.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, vk.VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0, shader_stages, vk.VK_ACCESS_SHADER_READ_BIT);
+            try self.endUpload();
+        }
+        return texture;
+    }
+
+    pub fn writeTexture(self: *Device, texture: Texture, level: u32, layer: u32, data: []const u8) void {
+        const w = @max(1, texture.width >> @intCast(level));
+        const h = @max(1, texture.height >> @intCast(level));
+        std.debug.assert(data.len == @as(usize, w) * h * 4);
+        const staging = self.grow(&self.upload, data.len) catch |err| return std.log.err("vulkan: writeTexture staging: {t}", .{err});
+        @memcpy(self.upload.mapped[0..data.len], data);
+        const cmd = self.beginUpload() catch return;
+        const range: vk.VkImageSubresourceRange = .{ .aspectMask = vk.VK_IMAGE_ASPECT_COLOR_BIT, .baseMipLevel = level, .levelCount = 1, .baseArrayLayer = layer, .layerCount = 1 };
+        // From UNDEFINED, since the copy replaces all of it; earlier frames' reads must finish first.
+        barrier(cmd, texture.image, range, vk.VK_IMAGE_LAYOUT_UNDEFINED, vk.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, shader_stages, 0, vk.VK_PIPELINE_STAGE_TRANSFER_BIT, vk.VK_ACCESS_TRANSFER_WRITE_BIT);
+        fns.vkCmdCopyBufferToImage(cmd, staging, texture.image, vk.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &.{
+            .imageSubresource = .{ .aspectMask = vk.VK_IMAGE_ASPECT_COLOR_BIT, .mipLevel = level, .baseArrayLayer = layer, .layerCount = 1 },
+            .imageExtent = .{ .width = w, .height = h, .depth = 1 },
+        });
+        barrier(cmd, texture.image, range, vk.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, vk.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, vk.VK_PIPELINE_STAGE_TRANSFER_BIT, vk.VK_ACCESS_TRANSFER_WRITE_BIT, shader_stages, vk.VK_ACCESS_SHADER_READ_BIT);
+        self.endUpload() catch {};
+    }
+
+    pub fn destroyTexture(self: *Device, texture: Texture) void {
+        // The submitted frame may still use it.
+        check(fns.vkWaitForFences(self.device, 1, &self.frame_done, vk.VK_TRUE, forever)) catch {};
+        for (self.owned.items, 0..) |obj, i| if (obj == .texture and obj.texture.image == texture.image) {
+            destroy(self.device, self.owned.orderedRemove(i));
+            return;
+        };
+    }
+
+    pub fn createSampler(self: *Device, desc: gpu.SamplerDesc) !Sampler {
+        const address: vk.VkSamplerAddressMode = switch (desc.address_mode) {
+            .repeat => vk.VK_SAMPLER_ADDRESS_MODE_REPEAT,
+            .mirror_repeat => vk.VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT,
+            .clamp_to_edge => vk.VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+        };
+        const anisotropy = @min(@as(f32, @floatFromInt(desc.max_anisotropy)), self.max_anisotropy);
+        var sampler: vk.VkSampler = null;
+        try check(fns.vkCreateSampler(self.device, &.{
+            .sType = vk.VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+            .magFilter = filter(desc.mag_filter),
+            .minFilter = filter(desc.min_filter),
+            .mipmapMode = if (desc.mip_filter == .linear) vk.VK_SAMPLER_MIPMAP_MODE_LINEAR else vk.VK_SAMPLER_MIPMAP_MODE_NEAREST,
+            .addressModeU = address,
+            .addressModeV = address,
+            .addressModeW = address,
+            .anisotropyEnable = @intFromBool(anisotropy > 1),
+            .maxAnisotropy = anisotropy,
+            // A max of 0 would keep every lookup on level 0.
+            .maxLod = vk.VK_LOD_CLAMP_NONE,
+        }, null, &sampler));
+        try self.own(.{ .sampler = sampler });
+        return sampler;
     }
 
     /// `code` is SPIR-V, copied because @embedFile bytes need not be 4-byte aligned.
@@ -439,8 +487,7 @@ pub const Device = struct {
             .offset = a.offset,
         };
         const color_format = vkFormat(desc.color_format);
-        const w: f32 = @floatFromInt(self.extent.width);
-        const h: f32 = @floatFromInt(self.extent.height);
+        const dynamic = [_]vk.VkDynamicState{ vk.VK_DYNAMIC_STATE_VIEWPORT, vk.VK_DYNAMIC_STATE_SCISSOR };
         var pipeline: vk.VkPipeline = null;
         try check(fns.vkCreateGraphicsPipelines(self.device, null, 1, &.{
             .sType = vk.VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
@@ -460,15 +507,9 @@ pub const Device = struct {
                 .pVertexAttributeDescriptions = &attributes,
             },
             .pInputAssemblyState = &.{ .sType = vk.VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO, .topology = vk.VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST },
-            .pViewportState = &.{
-                .sType = vk.VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
-                .viewportCount = 1,
-                // Negative height flips Vulkan's downward clip-space Y to match Metal and WebGPU. It also
-                // mirrors the framebuffer, so counter-clockwise in clip space stays counter-clockwise below.
-                .pViewports = &.{ .x = 0, .y = h, .width = w, .height = -h, .minDepth = 0, .maxDepth = 1 },
-                .scissorCount = 1,
-                .pScissors = &.{ .offset = .{ .x = 0, .y = 0 }, .extent = self.extent },
-            },
+            // Set in beginRenderPass, so pipelines outlive a change of surface size.
+            .pViewportState = &.{ .sType = vk.VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, .viewportCount = 1, .scissorCount = 1 },
+            .pDynamicState = &.{ .sType = vk.VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, .dynamicStateCount = dynamic.len, .pDynamicStates = &dynamic },
             .pRasterizationState = &.{
                 .sType = vk.VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
                 .polygonMode = vk.VK_POLYGON_MODE_FILL,
@@ -515,22 +556,18 @@ pub const Device = struct {
     }
 
     /// One descriptor pool per group, sized exactly, so there is no pool limit to run into.
-    pub fn createBindGroup(self: *Device, pipeline: anytype, buffers: []const Buffer) !BindGroup {
+    pub fn createBindGroup(self: *Device, pipeline: anytype, resources: []const gpu.Resource) !BindGroup {
         const layout: Layout = pipeline.layout;
-        if (buffers.len != layout.len) return error.BindingCountMismatch;
-        var sizes: [2]vk.VkDescriptorPoolSize = .{
-            .{ .type = vk.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .descriptorCount = 0 },
-            .{ .type = vk.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 0 },
-        };
-        for (layout.bindings[0..layout.len]) |b| sizes[@backingInt(b)].descriptorCount += 1;
-        // Pool sizes must not be zero, so an unused type is dropped.
-        const used = if (sizes[0].descriptorCount == 0) sizes[1..] else if (sizes[1].descriptorCount == 0) sizes[0..1] else sizes[0..];
+        if (resources.len != layout.len) return error.BindingCountMismatch;
+        // One entry per binding: the pool adds up entries of the same type.
+        var sizes: [max_bindings]vk.VkDescriptorPoolSize = undefined;
+        for (layout.bindings[0..layout.len], sizes[0..layout.len]) |kind, *s| s.* = .{ .type = descriptorType(kind), .descriptorCount = 1 };
         var pool: vk.VkDescriptorPool = null;
         try check(fns.vkCreateDescriptorPool(self.device, &.{
             .sType = vk.VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
             .maxSets = 1,
-            .poolSizeCount = @intCast(used.len),
-            .pPoolSizes = used.ptr,
+            .poolSizeCount = @intCast(layout.len),
+            .pPoolSizes = &sizes,
         }, null, &pool));
         try self.own(.{ .pool = pool });
         var set: vk.VkDescriptorSet = null;
@@ -540,20 +577,39 @@ pub const Device = struct {
             .descriptorSetCount = 1,
             .pSetLayouts = &layout.set,
         }, &set));
-        var infos: [max_bindings]vk.VkDescriptorBufferInfo = undefined;
+        var buffers: [max_bindings]vk.VkDescriptorBufferInfo = undefined;
+        var images: [max_bindings]vk.VkDescriptorImageInfo = undefined;
         var writes: [max_bindings]vk.VkWriteDescriptorSet = undefined;
-        for (buffers, layout.bindings[0..layout.len], 0..) |buffer, kind, i| {
-            infos[i] = .{ .buffer = buffer.handle, .offset = 0, .range = vk.VK_WHOLE_SIZE };
+        for (resources, layout.bindings[0..layout.len], 0..) |resource, kind, i| {
+            const wanted: std.meta.Tag(gpu.Resource) = switch (kind) {
+                .uniform, .storage => .buffer,
+                .texture => .texture,
+                .sampler => .sampler,
+            };
+            if (resource != wanted) return error.BindingKindMismatch;
             writes[i] = .{
                 .sType = vk.VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
                 .dstSet = set,
                 .dstBinding = @intCast(i),
                 .descriptorCount = 1,
                 .descriptorType = descriptorType(kind),
-                .pBufferInfo = &infos[i],
             };
+            switch (resource) {
+                .buffer => |b| {
+                    buffers[i] = .{ .buffer = b.handle, .offset = 0, .range = vk.VK_WHOLE_SIZE };
+                    writes[i].pBufferInfo = &buffers[i];
+                },
+                .texture => |t| {
+                    images[i] = .{ .imageView = t.view, .imageLayout = vk.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+                    writes[i].pImageInfo = &images[i];
+                },
+                .sampler => |x| {
+                    images[i] = .{ .sampler = x };
+                    writes[i].pImageInfo = &images[i];
+                },
+            }
         }
-        fns.vkUpdateDescriptorSets(self.device, @intCast(buffers.len), &writes, 0, null);
+        fns.vkUpdateDescriptorSets(self.device, @intCast(resources.len), &writes, 0, null);
         return .{ .set = set, .layout = layout.pipeline };
     }
 
@@ -567,9 +623,14 @@ pub const Device = struct {
                 self.time = @as(f64, @floatFromInt((ticks[1] -% ticks[0]) & self.tick_mask)) * self.tick_ns / std.time.ns_per_s;
             self.timed = false;
         }
+        if (self.stale and !try self.buildSwapchain()) return null; // window minimised
         var index: u32 = 0;
         const acquired = fns.vkAcquireNextImageKHR(dev, self.swapchain, forever, self.acquired, null, &index);
-        if (acquired == vk.VK_ERROR_OUT_OF_DATE_KHR) return null; // window hidden or minimised
+        if (acquired == vk.VK_ERROR_OUT_OF_DATE_KHR) {
+            self.stale = true;
+            return null;
+        }
+        if (acquired == vk.VK_SUBOPTIMAL_KHR) self.suboptimal();
         try check(acquired);
         const cmd = self.cmd;
         try check(fns.vkBeginCommandBuffer(cmd, &.{ .sType = vk.VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = vk.VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT }));
@@ -577,9 +638,10 @@ pub const Device = struct {
             fns.vkCmdResetQueryPool(cmd, self.timestamps, 0, 2);
             fns.vkCmdWriteTimestamp(cmd, vk.VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, self.timestamps, 0);
         }
+        const image, const view = if (self.offscreen) |o| .{ o.image, o.view } else .{ self.images[index], self.views[index] };
         // Waits only on the acquire semaphore's stage, so compute passes before the render pass run freely.
-        barrier(cmd, self.images[index], vk.VK_IMAGE_ASPECT_COLOR_BIT, vk.VK_IMAGE_LAYOUT_UNDEFINED, vk.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, vk.VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, vk.VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, vk.VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
-        return .{ .device = self, .index = index };
+        barrier(cmd, image, all(vk.VK_IMAGE_ASPECT_COLOR_BIT), vk.VK_IMAGE_LAYOUT_UNDEFINED, vk.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, vk.VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, vk.VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, vk.VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+        return .{ .device = self, .index = index, .image = image, .view = view };
     }
 
     pub fn readback(self: *Device) ?[]const u8 {
@@ -662,23 +724,127 @@ pub const Device = struct {
         return layout;
     }
 
-    /// Returns the staging buffer, grown to at least `len` bytes. Only called after `beginFrame`
-    /// waited, so the GPU no longer uses the old one.
-    fn stagingFor(self: *Device, len: u64) !vk.VkBuffer {
-        if (self.staging.size < len) {
-            const grown = try self.hostBuffer(len, vk.VK_BUFFER_USAGE_TRANSFER_DST_BIT);
-            fns.vkDestroyBuffer(self.device, self.staging.buffer, null);
-            fns.vkFreeMemory(self.device, self.staging.memory, null);
-            self.staging = grown;
+    /// Returns `staging`'s buffer, grown to at least `len` bytes. Only called once the GPU is done with it:
+    /// readbacks after `beginFrame` waited, uploads after the last upload waited.
+    fn grow(self: *Device, staging: *Staging, len: u64) !vk.VkBuffer {
+        if (staging.size < len) {
+            const grown = try self.hostBuffer(len, vk.VK_BUFFER_USAGE_TRANSFER_SRC_BIT | vk.VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+            fns.vkDestroyBuffer(self.device, staging.buffer, null);
+            fns.vkFreeMemory(self.device, staging.memory, null);
+            staging.* = grown;
         }
-        return self.staging.buffer;
+        return staging.buffer;
+    }
+
+    /// A device-local image with a view of all its levels and layers, not yet owned.
+    fn createImage(self: *Device, width: u32, height: u32, levels: u32, layers: u32, format: vk.VkFormat, usage: vk.VkImageUsageFlags, view_type: vk.VkImageViewType, aspect: vk.VkImageAspectFlags) !Texture {
+        const dev = self.device;
+        var image: vk.VkImage = null;
+        try check(fns.vkCreateImage(dev, &.{
+            .sType = vk.VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+            .imageType = vk.VK_IMAGE_TYPE_2D,
+            .format = format,
+            .extent = .{ .width = width, .height = height, .depth = 1 },
+            .mipLevels = levels,
+            .arrayLayers = layers,
+            .samples = vk.VK_SAMPLE_COUNT_1_BIT,
+            .tiling = vk.VK_IMAGE_TILING_OPTIMAL,
+            .usage = usage,
+            .sharingMode = vk.VK_SHARING_MODE_EXCLUSIVE,
+            .initialLayout = vk.VK_IMAGE_LAYOUT_UNDEFINED,
+        }, null, &image));
+        errdefer fns.vkDestroyImage(dev, image, null);
+        var needs: vk.VkMemoryRequirements = undefined;
+        fns.vkGetImageMemoryRequirements(dev, image, &needs);
+        const memory = try self.allocate(needs, vk.VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        errdefer fns.vkFreeMemory(dev, memory, null);
+        try check(fns.vkBindImageMemory(dev, image, memory, 0));
+        const view = try imageView(dev, image, view_type, format, aspect);
+        return .{ .image = image, .view = view, .memory = memory, .width = width, .height = height };
+    }
+
+    /// Starts commands that `endUpload` runs to completion at once, so they may be recorded mid-frame.
+    fn beginUpload(self: *Device) !vk.VkCommandBuffer {
+        try check(fns.vkBeginCommandBuffer(self.upload_cmd, &.{ .sType = vk.VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = vk.VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT }));
+        return self.upload_cmd;
+    }
+
+    // shortcut: every upload waits for the queue to go idle, frames in flight included; batch uploads when loading many textures is slow.
+    fn endUpload(self: *Device) !void {
+        try check(fns.vkEndCommandBuffer(self.upload_cmd));
+        try check(fns.vkQueueSubmit(self.queue, 1, &.{ .sType = vk.VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &self.upload_cmd }, null));
+        try check(fns.vkQueueWaitIdle(self.queue));
+    }
+
+    /// Rebuilds the swapchain for `extent`. False when the surface has no pixels (window minimised).
+    fn buildSwapchain(self: *Device) !bool {
+        const dev = self.device;
+        var caps: vk.VkSurfaceCapabilitiesKHR = undefined;
+        try check(fns.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(self.physical, self.surface, &caps));
+        // Surfaces that scale any image size to the window (MoltenVK, Wayland) take `extent` as it is; surfaces
+        // fixed to the window's size (Windows, X11) get frames drawn at `extent` offscreen and scaled in at present.
+        const extent: vk.VkExtent2D = .{
+            .width = std.math.clamp(self.extent.width, caps.minImageExtent.width, caps.maxImageExtent.width),
+            .height = std.math.clamp(self.extent.height, caps.minImageExtent.height, caps.maxImageExtent.height),
+        };
+        if (extent.width == 0 or extent.height == 0) return false;
+        // The last frame's present may still use the old images.
+        try check(fns.vkDeviceWaitIdle(dev));
+        self.destroySwapchainImages();
+        const old = self.swapchain;
+        try check(fns.vkCreateSwapchainKHR(dev, &.{
+            .sType = vk.VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
+            .surface = self.surface,
+            .minImageCount = caps.minImageCount,
+            .imageFormat = self.format,
+            .imageColorSpace = vk.VK_COLOR_SPACE_SRGB_NONLINEAR_KHR,
+            .imageExtent = extent,
+            .imageArrayLayers = 1,
+            // TRANSFER_SRC so readPixels can copy from it, TRANSFER_DST so an offscreen frame can be scaled into it.
+            .imageUsage = vk.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | vk.VK_IMAGE_USAGE_TRANSFER_SRC_BIT | vk.VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+            .imageSharingMode = vk.VK_SHARING_MODE_EXCLUSIVE,
+            .preTransform = caps.currentTransform,
+            // The lowest supported bit, which is OPAQUE whenever that is offered.
+            .compositeAlpha = caps.supportedCompositeAlpha & (~caps.supportedCompositeAlpha +% 1),
+            .presentMode = vk.VK_PRESENT_MODE_FIFO_KHR,
+            .clipped = vk.VK_TRUE,
+            .oldSwapchain = old,
+        }, null, &self.swapchain));
+        fns.vkDestroySwapchainKHR(dev, old, null);
+        self.swap_extent = extent;
+        self.surface_extent = caps.currentExtent;
+        self.image_count = max_images;
+        if (try result(fns.vkGetSwapchainImagesKHR(dev, self.swapchain, &self.image_count, &self.images)) == vk.VK_INCOMPLETE) return error.TooManySwapchainImages;
+        for (self.images[0..self.image_count], self.views[0..self.image_count]) |image, *view| view.* = try imageView(dev, image, vk.VK_IMAGE_VIEW_TYPE_2D, self.format, vk.VK_IMAGE_ASPECT_COLOR_BIT);
+        if (!std.meta.eql(extent, self.extent))
+            self.offscreen = try self.createImage(self.extent.width, self.extent.height, 1, 1, self.format, vk.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | vk.VK_IMAGE_USAGE_TRANSFER_SRC_BIT, vk.VK_IMAGE_VIEW_TYPE_2D, vk.VK_IMAGE_ASPECT_COLOR_BIT);
+        self.stale = false;
+        return true;
+    }
+
+    /// Suboptimal images still present correctly. MoltenVK reports every image whose size differs from the
+    /// window's as suboptimal, as `resize` may ask for, so that alone is no reason to rebuild.
+    fn suboptimal(self: *Device) void {
+        var caps: vk.VkSurfaceCapabilitiesKHR = undefined;
+        if (fns.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(self.physical, self.surface, &caps) != vk.VK_SUCCESS or
+            !std.meta.eql(caps.currentExtent, self.surface_extent)) self.stale = true;
+    }
+
+    fn destroySwapchainImages(self: *Device) void {
+        for (self.views[0..self.image_count]) |view| fns.vkDestroyImageView(self.device, view, null);
+        self.image_count = 0;
+        if (self.offscreen) |o| destroy(self.device, .{ .texture = o });
+        self.offscreen = null;
     }
 };
 
 pub const Frame = struct {
     device: *Device,
-    /// The swapchain image this frame draws to.
+    /// The swapchain image this frame presents.
     index: u32,
+    /// The image this frame draws to: the swapchain image, or `Device.offscreen`.
+    image: vk.VkImage,
+    view: vk.VkImageView,
     read: union(enum) { none, pixels, buffer: struct { buffer: vk.VkBuffer, offset: u64, size: u64 } } = .none,
 
     pub fn beginComputePass(self: *Frame) ComputePass {
@@ -689,7 +855,7 @@ pub const Frame = struct {
         const d = self.device;
         const cmd = d.cmd;
         // The last frame's depth tests must finish before the clear overwrites the image.
-        barrier(cmd, desc.depth.image, vk.VK_IMAGE_ASPECT_DEPTH_BIT, vk.VK_IMAGE_LAYOUT_UNDEFINED, vk.VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, depth_stages, vk.VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, depth_stages, vk.VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | vk.VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+        barrier(cmd, desc.depth.image, all(vk.VK_IMAGE_ASPECT_DEPTH_BIT), vk.VK_IMAGE_LAYOUT_UNDEFINED, vk.VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, depth_stages, vk.VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, depth_stages, vk.VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | vk.VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
         const c = desc.clear_color;
         fns.vkCmdBeginRendering(cmd, &.{
             .sType = vk.VK_STRUCTURE_TYPE_RENDERING_INFO,
@@ -698,7 +864,7 @@ pub const Frame = struct {
             .colorAttachmentCount = 1,
             .pColorAttachments = &.{
                 .sType = vk.VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
-                .imageView = d.views[self.index],
+                .imageView = self.view,
                 .imageLayout = vk.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                 .loadOp = vk.VK_ATTACHMENT_LOAD_OP_CLEAR,
                 .storeOp = vk.VK_ATTACHMENT_STORE_OP_STORE,
@@ -713,6 +879,12 @@ pub const Frame = struct {
                 .clearValue = .{ .depthStencil = .{ .depth = desc.clear_depth, .stencil = 0 } },
             },
         });
+        const w: f32 = @floatFromInt(d.extent.width);
+        const h: f32 = @floatFromInt(d.extent.height);
+        // Negative height flips Vulkan's downward clip-space Y to match Metal and WebGPU. It also
+        // mirrors the framebuffer, so counter-clockwise in clip space stays counter-clockwise below.
+        fns.vkCmdSetViewport(cmd, 0, 1, &.{ .x = 0, .y = h, .width = w, .height = -h, .minDepth = 0, .maxDepth = 1 });
+        fns.vkCmdSetScissor(cmd, 0, 1, &.{ .offset = .{ .x = 0, .y = 0 }, .extent = d.extent });
         return .{ .cmd = cmd };
     }
 
@@ -727,7 +899,7 @@ pub const Frame = struct {
     pub fn present(self: *Frame) void {
         const d = self.device;
         const cmd = d.cmd;
-        const image = d.images[self.index];
+        const color = all(vk.VK_IMAGE_ASPECT_COLOR_BIT);
         const w = d.extent.width;
         const h = d.extent.height;
         const len: u64 = switch (self.read) {
@@ -735,7 +907,7 @@ pub const Frame = struct {
             .buffer => |r| r.size,
             .pixels => @as(u64, w) * h * 4,
         };
-        const staging: vk.VkBuffer = if (len == 0) null else d.stagingFor(len) catch |err| blk: {
+        const staging: vk.VkBuffer = if (len == 0) null else d.grow(&d.staging, len) catch |err| blk: {
             std.log.err("vulkan: readback staging: {t}", .{err});
             break :blk null;
         };
@@ -745,9 +917,9 @@ pub const Frame = struct {
                 .none => unreachable,
                 .buffer => |r| fns.vkCmdCopyBuffer(cmd, r.buffer, staging, 1, &.{ .srcOffset = r.offset, .dstOffset = 0, .size = r.size }),
                 .pixels => {
-                    barrier(cmd, image, vk.VK_IMAGE_ASPECT_COLOR_BIT, vk.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, vk.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, vk.VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, vk.VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, vk.VK_PIPELINE_STAGE_TRANSFER_BIT, vk.VK_ACCESS_TRANSFER_READ_BIT);
+                    barrier(cmd, self.image, color, vk.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, vk.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, vk.VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, vk.VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, vk.VK_PIPELINE_STAGE_TRANSFER_BIT, vk.VK_ACCESS_TRANSFER_READ_BIT);
                     // Row length 0 packs rows tightly; the flipped viewport already put row 0 at the top.
-                    fns.vkCmdCopyImageToBuffer(cmd, image, vk.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, staging, 1, &.{
+                    fns.vkCmdCopyImageToBuffer(cmd, self.image, vk.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, staging, 1, &.{
                         .imageSubresource = .{ .aspectMask = vk.VK_IMAGE_ASPECT_COLOR_BIT, .layerCount = 1 },
                         .imageExtent = .{ .width = w, .height = h, .depth = 1 },
                     });
@@ -762,10 +934,25 @@ pub const Frame = struct {
             }, 0, null, 0, null);
             d.read = .in_flight;
         }
-        if (read_image)
-            barrier(cmd, image, vk.VK_IMAGE_ASPECT_COLOR_BIT, vk.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, vk.VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, vk.VK_PIPELINE_STAGE_TRANSFER_BIT, 0, vk.VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0)
+        const swap_image = d.images[self.index];
+        if (d.offscreen != null) {
+            if (!read_image)
+                barrier(cmd, self.image, color, vk.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, vk.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, vk.VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, vk.VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, vk.VK_PIPELINE_STAGE_TRANSFER_BIT, vk.VK_ACCESS_TRANSFER_READ_BIT);
+            // From the acquire semaphore's stage, which the blit's transfer stage follows.
+            barrier(cmd, swap_image, color, vk.VK_IMAGE_LAYOUT_UNDEFINED, vk.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, vk.VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, vk.VK_PIPELINE_STAGE_TRANSFER_BIT, vk.VK_ACCESS_TRANSFER_WRITE_BIT);
+            const layers: vk.VkImageSubresourceLayers = .{ .aspectMask = vk.VK_IMAGE_ASPECT_COLOR_BIT, .layerCount = 1 };
+            const s = d.swap_extent;
+            fns.vkCmdBlitImage(cmd, self.image, vk.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, swap_image, vk.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &.{
+                .srcSubresource = layers,
+                .srcOffsets = .{ .{}, .{ .x = @intCast(w), .y = @intCast(h), .z = 1 } },
+                .dstSubresource = layers,
+                .dstOffsets = .{ .{}, .{ .x = @intCast(s.width), .y = @intCast(s.height), .z = 1 } },
+            }, vk.VK_FILTER_LINEAR);
+            barrier(cmd, swap_image, color, vk.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, vk.VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, vk.VK_PIPELINE_STAGE_TRANSFER_BIT, vk.VK_ACCESS_TRANSFER_WRITE_BIT, vk.VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0);
+        } else if (read_image)
+            barrier(cmd, swap_image, color, vk.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, vk.VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, vk.VK_PIPELINE_STAGE_TRANSFER_BIT, 0, vk.VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0)
         else
-            barrier(cmd, image, vk.VK_IMAGE_ASPECT_COLOR_BIT, vk.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, vk.VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, vk.VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, vk.VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, vk.VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0);
+            barrier(cmd, swap_image, color, vk.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, vk.VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, vk.VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, vk.VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, vk.VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0);
         if (d.timestamps != null) fns.vkCmdWriteTimestamp(cmd, vk.VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, d.timestamps, 1);
         check(fns.vkEndCommandBuffer(cmd)) catch return;
         check(fns.vkResetFences(d.device, 1, &d.frame_done)) catch return;
@@ -780,8 +967,7 @@ pub const Frame = struct {
             .pSignalSemaphores = &d.rendered[self.index],
         }, d.frame_done)) catch return;
         d.timed = d.timestamps != null;
-        // Out of date or suboptimal is ignored: the swapchain is never recreated (see Device.swapchain).
-        _ = fns.vkQueuePresentKHR(d.queue, &.{
+        const presented = fns.vkQueuePresentKHR(d.queue, &.{
             .sType = vk.VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
             .waitSemaphoreCount = 1,
             .pWaitSemaphores = &d.rendered[self.index],
@@ -789,6 +975,11 @@ pub const Frame = struct {
             .pSwapchains = &d.swapchain,
             .pImageIndices = &self.index,
         });
+        switch (presented) {
+            vk.VK_ERROR_OUT_OF_DATE_KHR => d.stale = true,
+            vk.VK_SUBOPTIMAL_KHR => d.suboptimal(),
+            else => check(presented) catch {},
+        }
     }
 };
 
@@ -858,11 +1049,13 @@ pub const RenderPass = struct {
 
 const api_1_3: u32 = (1 << 22) | (3 << 12);
 const depth_stages = vk.VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | vk.VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+const shader_stages = vk.VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | vk.VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | vk.VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
 
 fn vkFormat(format: gpu.TextureFormat) vk.VkFormat {
     return switch (format) {
         .bgra8_unorm => vk.VK_FORMAT_B8G8R8A8_UNORM,
         .rgba8_unorm => vk.VK_FORMAT_R8G8B8A8_UNORM,
+        .rgba8_unorm_srgb => vk.VK_FORMAT_R8G8B8A8_SRGB,
         .depth32_float => vk.VK_FORMAT_D32_SFLOAT,
     };
 }
@@ -871,17 +1064,30 @@ fn descriptorType(kind: gpu.Binding) vk.VkDescriptorType {
     return switch (kind) {
         .uniform => vk.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
         .storage => vk.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+        .texture => vk.VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+        .sampler => vk.VK_DESCRIPTOR_TYPE_SAMPLER,
     };
 }
 
-fn imageView(device: vk.VkDevice, image: vk.VkImage, format: vk.VkFormat, aspect: vk.VkImageAspectFlags) !vk.VkImageView {
+fn filter(mode: gpu.FilterMode) vk.VkFilter {
+    return switch (mode) {
+        .nearest => vk.VK_FILTER_NEAREST,
+        .linear => vk.VK_FILTER_LINEAR,
+    };
+}
+
+fn all(aspect: vk.VkImageAspectFlags) vk.VkImageSubresourceRange {
+    return .{ .aspectMask = aspect, .levelCount = vk.VK_REMAINING_MIP_LEVELS, .layerCount = vk.VK_REMAINING_ARRAY_LAYERS };
+}
+
+fn imageView(device: vk.VkDevice, image: vk.VkImage, view_type: vk.VkImageViewType, format: vk.VkFormat, aspect: vk.VkImageAspectFlags) !vk.VkImageView {
     var view: vk.VkImageView = null;
     try check(fns.vkCreateImageView(device, &.{
         .sType = vk.VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
         .image = image,
-        .viewType = vk.VK_IMAGE_VIEW_TYPE_2D,
+        .viewType = view_type,
         .format = format,
-        .subresourceRange = .{ .aspectMask = aspect, .levelCount = 1, .layerCount = 1 },
+        .subresourceRange = all(aspect),
     }, null, &view));
     return view;
 }
@@ -889,7 +1095,7 @@ fn imageView(device: vk.VkDevice, image: vk.VkImage, format: vk.VkFormat, aspect
 fn barrier(
     cmd: vk.VkCommandBuffer,
     image: vk.VkImage,
-    aspect: vk.VkImageAspectFlags,
+    range: vk.VkImageSubresourceRange,
     old: vk.VkImageLayout,
     new: vk.VkImageLayout,
     src_stage: vk.VkPipelineStageFlags,
@@ -906,7 +1112,7 @@ fn barrier(
         .srcQueueFamilyIndex = vk.VK_QUEUE_FAMILY_IGNORED,
         .dstQueueFamilyIndex = vk.VK_QUEUE_FAMILY_IGNORED,
         .image = image,
-        .subresourceRange = .{ .aspectMask = aspect, .levelCount = 1, .layerCount = 1 },
+        .subresourceRange = range,
     });
 }
 
@@ -914,8 +1120,12 @@ fn destroy(dev: vk.VkDevice, obj: Owned) void {
     switch (obj) {
         .memory => |o| fns.vkFreeMemory(dev, o, null),
         .buffer => |o| fns.vkDestroyBuffer(dev, o, null),
-        .image => |o| fns.vkDestroyImage(dev, o, null),
-        .view => |o| fns.vkDestroyImageView(dev, o, null),
+        .texture => |o| {
+            fns.vkDestroyImageView(dev, o.view, null);
+            fns.vkDestroyImage(dev, o.image, null);
+            fns.vkFreeMemory(dev, o.memory, null);
+        },
+        .sampler => |o| fns.vkDestroySampler(dev, o, null),
         .module => |o| fns.vkDestroyShaderModule(dev, o, null),
         .set_layout => |o| fns.vkDestroyDescriptorSetLayout(dev, o, null),
         .pipeline_layout => |o| fns.vkDestroyPipelineLayout(dev, o, null),
