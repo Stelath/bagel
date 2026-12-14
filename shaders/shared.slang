@@ -43,18 +43,22 @@ struct BakedMesh {
     uint _pad0, _pad1;
 };
 
-/// Which of the four pair lists a draw reads: alpha-tested in bit 1, two-sided in bit 0.
+/// Which of the four pair lists a draw reads: alpha-tested in bit 1, two-sided in bit 0. Pass one fills each list
+/// from its start, pass two from its end down (`top` 1), so the two share the list's room and pair indices.
 struct List {
     uint index;
-    uint _pad0, _pad1, _pad2;
+    uint top;
+    uint _pad0, _pad1;
 };
 
 static const uint ALPHA_TESTED_LIST = 2;
 static const uint TWO_SIDED_LIST = 1;
 
 /// A visibility-buffer pixel: the pair (its index in the pair list) in the upper 25 bits, the triangle in its
-/// cluster in the lower 7; NO_ID where nothing was drawn.
+/// cluster in the lower 7; NO_ID where nothing was drawn, TERRAIN_ID where the terrain is nearest, which the
+/// forward pass shades.
 static const uint NO_ID = 0xffffffff;
+static const uint TERRAIN_ID = 0xfffffffe;
 
 
 /// Laid out as every API's indexed indirect draw arguments.
@@ -72,6 +76,48 @@ struct ClusterArgs {
     Atomic<uint> pairs; // selected, kept or not: more than `capacity` means some were dropped
     Atomic<uint> triangles; // in the pairs kept
 };
+
+/// What selection counts in a frame: pass one's four lists, then pass two's; and what pass one left for pass
+/// two to test against this frame's depth.
+struct Counts {
+    ClusterArgs lists[8];
+    Atomic<uint> retest_instances;
+    Atomic<uint> retest_pairs;
+    uint _pad0, _pad1;
+};
+
+/// The parts of culling switched on, in `Occlusion.flags`.
+static const uint CULL_INSTANCES = 1; // instance spheres against the depth pyramid
+static const uint CULL_CLUSTERS = 2; // cluster spheres against the depth pyramid
+static const uint CULL_FRUSTUM = 4; // cluster spheres against the frustum
+static const uint CULL_CONES = 8; // clusters of one-sided materials facing away as a whole
+
+/// One view's depth pyramid. Level k is ceil(size / 2^(k+1)) texels, each the farthest (smallest, since depth is
+/// reversed) depth of the pixels it covers, so pixel p falls in texel p >> (k+1).
+struct Occlusion {
+    float4x4 view_proj;
+    float2 size; // pixels of the depth it was built from
+    float2 scale; // the projection's: clip x is scale.x times view-space x, clip y scale.y times y
+    float near;
+    uint valid; // 0 before a pyramid exists: everything counts as hidden, so pass one leaves it to pass two
+    uint flags; // CULL_*
+    uint levels;
+    uint4 level[16]; // width, height, first texel in the pyramid buffer, unused
+};
+
+/// One compute pass of the pyramid's build: level `dst` from `src`, the depth itself for level 0.
+struct PyramidLevel {
+    uint2 src_size;
+    uint2 dst_size;
+    uint src_offset;
+    uint dst_offset;
+    uint _pad0, _pad1;
+};
+
+/// Threads of selection's pass two, which walk its lists in strides of this many.
+static const uint RETEST_THREADS = 65536;
+/// Threads that share the walk of one instance's clusters in selection.
+static const uint WALK_LANES = 32;
 
 /// The layouts of src/render/baked.zig.
 struct Cluster {
@@ -112,6 +158,19 @@ struct Vertex {
     float u; // texture coordinates, (0, 0) at the top left of the image
     float3 normal;
     float v;
+};
+
+/// What selection reads of one cluster: the baked cluster's level-of-detail fields, then what the renderer computes
+/// from its triangles and material when the stream is built (`lod.Bounds`).
+struct Selectable {
+    float4 self_sphere;
+    float4 parent_sphere;
+    float self_error;
+    float parent_error;
+    uint triangles;
+    uint list; // the pair list its material draws in, as `listOf`
+    float4 sphere; // around the cluster's own triangles, mesh space
+    float4 cone; // xyz unit axis of its triangles' normals, w the sine of their spread; w >= 1 when it never faces away whole
 };
 
 /// One cluster of one instance, drawn as one instance of the cluster draw.

@@ -235,8 +235,11 @@ pub const Device = struct {
             buffers[0] = .{ .arrayStride = vertex.stride, .attributes = attributes[0..vertex.attributes.len] };
             buffer_count = 1;
         }
-        const DepthStencil = struct { format: []const u8, depthWriteEnabled: bool, depthCompare: gpu.CompareFunction };
-        const depth: ?DepthStencil = if (desc.depth) |d| .{ .format = formatName(d.format), .depthWriteEnabled = d.write, .depthCompare = d.compare } else null;
+        const DepthStencil = struct { format: []const u8, depthWriteEnabled: bool, depthCompare: []const u8 };
+        const depth: ?DepthStencil = if (desc.depth) |d| .{ .format = formatName(d.format), .depthWriteEnabled = d.write, .depthCompare = switch (d.compare) {
+            .greater_equal => "greater-equal",
+            inline else => |c| @tagName(c),
+        } } else null;
         // Bindings come from the shader through the "auto" layout, so `desc.bindings` is not needed here.
         const json = .{
             .layout = "auto",
@@ -291,6 +294,17 @@ pub const Device = struct {
         const height = self.staging_len / self.staging_row;
         for (0..height) |y| std.mem.copyForwards(u8, self.result[y * row ..][0..row], self.result[y * self.staging_row ..][0..row]);
         return self.result[0 .. row * height];
+    }
+
+    /// shortcut: passes are not timed one by one; give each pass its own timestamp writes when a browser breakdown
+    /// is wanted.
+    pub fn timePasses(self: *Device, on: bool) void {
+        _ = .{ self, on };
+    }
+
+    pub fn passTimes(self: *Device) ?[]const f64 {
+        _ = self;
+        return null;
     }
 
     pub fn gpuTime(self: *Device) ?f64 {
