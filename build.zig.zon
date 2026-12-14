@@ -1,0 +1,13 @@
+.{
+    .name = .bagel,
+    .version = "0.0.1",
+    .dependencies = .{
+        .sdl = .{
+            .url = "git+https://github.com/castholm/SDL.git?ref=v0.6.2+3.4.22#90c9a9dcfa4fb086d5d0f671dfc71d9bf2650352",
+            .hash = "sdl-0.6.2+3.4.22-SDL--knSqQHM1d7ZCdXNMmiDwu60a6WPrVQsdOg7CStx",
+        },
+    },
+    .minimum_zig_version = "0.17.1",
+    .paths = .{""},
+    .fingerprint = 0xb75c2c62112560d0,
+}
