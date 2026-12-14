@@ -34,22 +34,7 @@ const format = "bgra8unorm";
 
 const vs = "vs_main";
 const fs = "fs_main";
-const shader =
-    \\struct Out {
-    \\    @builtin(position) position: vec4f,
-    \\    @location(0) color: vec3f,
-    \\};
-    \\
-    \\@vertex fn vs_main(@builtin(vertex_index) i: u32) -> Out {
-    \\    var positions = array(vec2f(0.0, 0.5), vec2f(-0.5, -0.5), vec2f(0.5, -0.5));
-    \\    var colors = array(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), vec3f(0.0, 0.0, 1.0));
-    \\    return Out(vec4f(positions[i], 0.0, 1.0), colors[i]);
-    \\}
-    \\
-    \\@fragment fn fs_main(in: Out) -> @location(0) vec4f {
-    \\    return vec4f(in.color, 1.0);
-    \\}
-;
+const shader = @embedFile("shaders/triangle");
 
 pub const Gpu = struct {
     device: Handle,

@@ -36,15 +36,7 @@ const store_store: usize = 1;
 const primitive_triangle: usize = 3;
 const storage_shared: usize = 0;
 
-const shader =
-    \\#include <metal_stdlib>
-    \\using namespace metal;
-    \\struct Out { float4 pos [[position]]; float4 color; };
-    \\constant float2 positions[3] = { float2(0.0, 0.5), float2(-0.5, -0.5), float2(0.5, -0.5) };
-    \\constant float3 colors[3] = { float3(1, 0, 0), float3(0, 1, 0), float3(0, 0, 1) };
-    \\vertex Out vs(uint i [[vertex_id]]) { return { float4(positions[i], 0, 1), float4(colors[i], 1) }; }
-    \\fragment float4 fs(Out in [[stage_in]]) { return in.color; }
-;
+const shader = @embedFile("shaders/triangle");
 
 pub const Gpu = struct {
     view: sdl.SDL_MetalView,
@@ -73,9 +65,9 @@ pub const Gpu = struct {
         const source = msg(Id, class("NSString"), "stringWithUTF8String:", .{@as([*:0]const u8, shader)});
         const library = try check(msg(Id, device, "newLibraryWithSource:options:error:", .{ source, @as(Id, null), &err }), err);
         defer release(library);
-        const vs = msg(Id, library, "newFunctionWithName:", .{msg(Id, class("NSString"), "stringWithUTF8String:", .{@as([*:0]const u8, "vs")})});
+        const vs = msg(Id, library, "newFunctionWithName:", .{msg(Id, class("NSString"), "stringWithUTF8String:", .{@as([*:0]const u8, "vs_main")})});
         defer release(vs);
-        const fs = msg(Id, library, "newFunctionWithName:", .{msg(Id, class("NSString"), "stringWithUTF8String:", .{@as([*:0]const u8, "fs")})});
+        const fs = msg(Id, library, "newFunctionWithName:", .{msg(Id, class("NSString"), "stringWithUTF8String:", .{@as([*:0]const u8, "fs_main")})});
         defer release(fs);
 
         const desc = msg(Id, msg(Id, class("MTLRenderPipelineDescriptor"), "alloc", .{}), "init", .{});

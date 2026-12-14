@@ -64,12 +64,6 @@ fn addDesktop(
         vk_c.addIncludePath(sdl.path("src/video/khronos"));
         vk_c.defineCMacro("VK_NO_PROTOTYPES", null);
         bagel.addImport("vk", vk_c.createModule());
-        for ([_][2][]const u8{ .{ "vert", "-DVERTEX" }, .{ "frag", "-DFRAGMENT" } }) |stage| {
-            const glsl = b.addSystemCommand(&.{ "glslangValidator", "--quiet", "-V", "-S", stage[0], stage[1], "-o" });
-            const spv = glsl.addOutputFileArg(b.fmt("triangle.{s}.spv", .{stage[0]}));
-            glsl.addFileArg(engine.path("shaders/triangle.glsl"));
-            bagel.addAnonymousImport(b.fmt("triangle.{s}.spv", .{stage[0]}), .{ .root_source_file = spv });
-        }
     }
 
     const run = b.addRunArtifact(exe);
@@ -97,6 +91,24 @@ fn addWeb(
     web.dependOn(&b.addInstallDirectory(.{ .source_dir = engine.path("web"), .install_dir = .{ .custom = "web" }, .install_subdir = "" }).step);
 }
 
+/// Compiles shaders/triangle.slang for `gpu` with the build machine's slangc and embeds it as "shaders/triangle".
+fn addShader(b: *std.Build, engine: *std.Build.Dependency, bagel: *std.Build.Module, gpu: Gpu) void {
+    const host = b.graph.host.result;
+    // Null until the build runner has fetched it; it then reruns this script.
+    const slang = engine.builder.lazyDependency(b.fmt("slang_{t}_{t}", .{ host.os.tag, host.cpu.arch }), .{}) orelse return;
+    const target, const ext = switch (gpu) {
+        .vulkan => .{ "spirv", "spv" },
+        .metal => .{ "metal", "metal" },
+        .webgpu => .{ "wgsl", "wgsl" },
+    };
+    const slangc = std.Build.Step.Run.create(b, "slangc triangle");
+    slangc.addFileArg(slang.path(b.fmt("bin/slangc{s}", .{host.exeFileExt()})));
+    slangc.addFileArg(engine.path("shaders/triangle.slang"));
+    slangc.addArgs(&.{ "-target", target, "-o" });
+    const out = slangc.addOutputFileArg(b.fmt("triangle.{s}", .{ext}));
+    bagel.addAnonymousImport("shaders/triangle", .{ .root_source_file = out });
+}
+
 /// The engine entry point at `entry`, with the engine and the game wired in.
 fn entryModule(
     b: *std.Build,
@@ -117,6 +129,7 @@ fn entryModule(
         .optimize = optimize,
     });
     bagel.addOptions("build_options", options);
+    addShader(b, engine, bagel, gpu);
 
     const game_module = b.createModule(.{
         .root_source_file = game.root,

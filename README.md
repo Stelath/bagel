@@ -28,7 +28,7 @@ From `samples/forest`:
 | `zig build -Dtarget=x86_64-windows-gnu` | Cross-compiles. `x86_64-linux-gnu` works the same way. |
 | `zig build run -Dgpu=vulkan` | Forces Vulkan on macOS (see below). |
 
-Vulkan builds need `glslangValidator` on PATH until the Slang step lands (`brew install glslang`).
+The first build downloads the official Slang shader compiler for the build machine (60 to 85 MB, once). Nothing else needs installing to build. Build machines can be macOS, Linux or Windows on x86_64 or aarch64; only macOS on Apple Silicon has been run so far.
 
 To run Vulkan on macOS, install MoltenVK and point SDL at the loader:
 

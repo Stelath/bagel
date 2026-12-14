@@ -66,7 +66,7 @@ Each one ends with something that runs in `samples/forest`.
 | # | Milestone | Done when |
 |---|---|---|
 | 0 | Window and a triangle (done) | The forest sample draws a triangle through the engine on Metal, then Vulkan, then in a browser. Vulkan has only run through MoltenVK so far; the Linux and Windows builds compile and link but have not been run. |
-| 1 | Slang in the build | The build compiles one `.slang` file into all three formats and the triangle uses it. |
+| 1 | Slang in the build (done) | The build compiles one `.slang` file into all three formats and the triangle uses it. slangc has only run on macOS on Apple Silicon; the packages for other build machines are pinned but have not been run. |
 | 2 | GPU-driven core | A compute pass culls one million instanced boxes against the view and draws the survivors with indirect draws, on all three backends. |
 | 3 | Clustered LOD | The bake tool turns any high-polygon mesh into a cluster hierarchy. At run time the triangle count follows the mesh's size on screen with no visible popping. Tested with a tree. |
 | 4 | Large worlds | Terrain plus placement data for one million instances, loaded and released by region as the camera moves. Tested with a forest. |
@@ -105,11 +105,10 @@ The build downloads the official Slang release for the build machine, pinned by 
 3. Switch the Metal, WebGPU and Vulkan backends to the embedded output and delete their hand-written shaders.
 4. Check: the three smoke checks pass, a search finds no shader source in `src/gpu/`, and a deliberately broken shader fails the build with a readable error.
 
-### Left for milestone 2
+### Left for later
 
-- Binding layouts read from Slang's reflection output, needed once shaders use buffers and textures.
 - Per-backend shader variants, needed once Vulkan or Metal gets a faster path.
-- Game-project shaders.
+- Game-project shaders, needed once the engine has materials.
 
 ### Trial run results (Slang v2026.24, macOS on Apple Silicon)
 
@@ -122,7 +121,77 @@ Step 1 is done. A triangle shader was compiled outside the repo with a slangc fe
   - Slang emits SPIR-V 1.5 by default, which needs Vulkan 1.2. Passing `-profile spirv_1_3` makes it valid for Vulkan 1.1.
   - Using `SV_VertexID` adds the DrawParameters capability, so the device must enable the `shaderDrawParameters` feature.
 
-Still unverified: fetching and running slangc on Linux and Windows build machines.
+Steps 2 to 4 are done as well. A build from `samples/forest` with an empty package cache fetched only the Slang package for this machine, and a deliberately broken shader failed the build with slangc's own message.
+
+Still unverified: running slangc on Linux and Windows build machines, including whether the Linux binary finds its bundled libraries.
+
+## Milestone 2 plan: GPU-driven core
+
+Done when: the forest sample hands the engine one box mesh and one million instances, a compute pass culls them against the camera, and the survivors are drawn with one indirect draw, on Metal, Vulkan and WebGPU, with the checks below passing.
+
+### What a game writes (sketch, not final names)
+
+```zig
+pub fn init(app: *bagel.App) !void {
+    const box = try app.meshes.add(bagel.shapes.box);   // any mesh: vertices and indices
+    _ = try app.scene.addInstances(box, transforms);     // position, scale, rotation each
+    app.camera = .{ .position = .{ 0, 40, -120 }, .target = .{ 0, 0, 0 } };
+}
+```
+
+The game never sees passes, buffers or culling. **Instances are the open interface**: a mesh plus a list of transforms. Culling works on any mesh's bounds, and later milestones (clusters, voxels, proxies) become other ways the renderer draws the same instance list.
+
+### Design
+
+| Topic | Choice |
+|---|---|
+| Layers | `src/gpu/` is a thin, backend-specific GPU interface. `src/render/` is written once on top of it and owns culling and drawing. `src/math/` holds vectors, matrices and frustum planes. |
+| GPU interface shape | Modelled on WebGPU's objects: buffer, texture, shader, render pipeline, compute pipeline, bind group, and a frame with compute and render passes. WebGPU maps onto it directly; Metal and Vulkan implement the same names. A compile-time check in `gpu.zig` fails the build if a backend is missing one. |
+| Culling | One compute pass per mesh: test each instance's bounding sphere against six frustum planes, append survivors to a visible list with an atomic counter. |
+| Drawing | The atomic counter is the instance-count field of the indirect draw arguments, so the count never comes back to the CPU. One indexed indirect draw per mesh. |
+| Instance format | 32 bytes: position, uniform scale, rotation quaternion. One million instances is 32 MB. |
+| Bindings | By declaration order in the Slang file, the same index on all three backends. No reflection step. |
+| Shared structs | Declared once in Slang and mirrored as Zig `extern struct`. A test compares the Zig offsets with Slang's reflection output. |
+| Depth | 32-bit float, reversed (near is 1, far is 0), no far plane. Chosen now because 15 km scenes need it and changing later touches everything. |
+| World conventions | Right-handed, Y up, metres. |
+| Camera in the sample | Moves on a scripted path. No input API in this milestone. |
+
+### Checks
+
+1. Count: for three fixed cameras, the GPU's visible count matches a CPU reference of the same test, within 0.1 percent.
+2. Image: for the same camera, a frame with culling on is pixel-identical to a frame with culling off.
+3. Speed: `--bench` prints average frame time and visible count over 300 frames at 1280x720. Numbers are recorded here for Metal, Vulkan through MoltenVK, and the browser. Target, to be confirmed by measurement: 60 frames per second on this Mac with Metal.
+4. The smoke check still exits 0 on all three.
+
+### Work split
+
+1. Contract, one writer: the GPU interface and its compile-time check, `src/math/`, the two Slang shaders, the shared structs, the CPU reference culling with its tests, the culling and drawing core in `src/render/`, and a self-test that runs the count and image checks. The same writer ports Metal to the interface, so the contract is proven by a real backend before anyone else builds on it.
+2. Three writers in parallel on separate files: Vulkan and WebGPU each implement the interface and must pass the self-test; the third adds the public API, the sample scene and `--bench` on Metal.
+3. One writer: integrate, run the checks on all three backends, record the numbers.
+
+Readbacks in the interface are asynchronous (request, then poll on a later frame), because a browser cannot block waiting for the GPU.
+
+### Out of scope
+
+Occlusion culling, LOD, materials and textures, game-owned shaders, input, window resizing, lighting beyond one fixed directional term, and batching many meshes into one draw (that arrives with clusters in milestone 3).
+
+### Trial run results (Slang v2026.24)
+
+A culling shader and an instanced mesh shader were written in Slang and compiled outside the repo:
+
+- Both compile to all three formats. Apple's Metal compiler and `spirv-val` accept them.
+- In the browser, the generated WGSL culled one million instances against a plane that keeps exactly half; the draw arguments read back as 500,000 instances, with no validation messages.
+- Buffer binding indices come out identical on all three formats, in declaration order.
+- The atomic counter maps to each format's native atomic add.
+- Struct field offsets from Slang's reflection output agree between Metal and WGSL for these structs.
+
+Rules this produced:
+
+- A shader cannot ask a buffer for its length (not available on Metal). Counts are passed in a uniform.
+- Always pass `-fvk-use-entrypoint-name`; without it a file with one entry point is renamed to `main` in SPIR-V only.
+- The browser allows 128 MB per storage buffer binding, so about four million instances per buffer. Larger scenes split by region, which milestone 4 does anyway.
+
+Still unverified: matrix memory order between Zig and Slang (settle with the image check), compute plus indirect draws through MoltenVK, and per-frame cost in the browser.
 
 ## Open questions
 

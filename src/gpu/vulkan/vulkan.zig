@@ -4,8 +4,8 @@ const std = @import("std");
 const sdl = @import("sdl");
 const vk = @import("vk");
 
-const vert_spv align(4) = @embedFile("triangle.vert.spv").*;
-const frag_spv align(4) = @embedFile("triangle.frag.spv").*;
+// vkCreateShaderModule reads SPIR-V as u32 words.
+const triangle_spv align(4) = @embedFile("shaders/triangle").*;
 
 const max_images = 8;
 const forever = std.math.maxInt(u64);
@@ -167,7 +167,12 @@ pub const Gpu = struct {
         var device: vk.VkDevice = null;
         try check(fns.vkCreateDevice(physical, &.{
             .sType = vk.VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
-            .pNext = &vk.VkPhysicalDeviceVulkan13Features{ .sType = vk.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES, .dynamicRendering = vk.VK_TRUE },
+            .pNext = &vk.VkPhysicalDeviceVulkan13Features{
+                .sType = vk.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
+                // Slang's SPIR-V for SV_VertexID declares the DrawParameters capability.
+                .pNext = @constCast(&vk.VkPhysicalDeviceVulkan11Features{ .sType = vk.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES, .shaderDrawParameters = vk.VK_TRUE }),
+                .dynamicRendering = vk.VK_TRUE,
+            },
             .queueCreateInfoCount = 1,
             .pQueueCreateInfos = &.{ .sType = vk.VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueFamilyIndex = family, .queueCount = 1, .pQueuePriorities = &@as(f32, 1) },
             .enabledExtensionCount = dev_ext_count,
@@ -285,13 +290,11 @@ pub const Gpu = struct {
         self.readback_bytes = @ptrCast(mapped);
 
         try check(fns.vkCreatePipelineLayout(device, &.{ .sType = vk.VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO }, null, &self.layout));
-        const vs = try shaderModule(device, &vert_spv);
-        defer fns.vkDestroyShaderModule(device, vs, null);
-        const fs = try shaderModule(device, &frag_spv);
-        defer fns.vkDestroyShaderModule(device, fs, null);
+        const module = try shaderModule(device, &triangle_spv);
+        defer fns.vkDestroyShaderModule(device, module, null);
         const stages = [_]vk.VkPipelineShaderStageCreateInfo{
-            .{ .sType = vk.VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = vk.VK_SHADER_STAGE_VERTEX_BIT, .module = vs, .pName = "main" },
-            .{ .sType = vk.VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = vk.VK_SHADER_STAGE_FRAGMENT_BIT, .module = fs, .pName = "main" },
+            .{ .sType = vk.VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = vk.VK_SHADER_STAGE_VERTEX_BIT, .module = module, .pName = "vs_main" },
+            .{ .sType = vk.VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = vk.VK_SHADER_STAGE_FRAGMENT_BIT, .module = module, .pName = "fs_main" },
         };
         const w: f32 = @floatFromInt(extent.width);
         const h: f32 = @floatFromInt(extent.height);
