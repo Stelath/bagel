@@ -1,5 +1,7 @@
 //! Browser entry point. The page cannot run a blocking loop, so it calls `bagel_init` once and
 //! then, from requestAnimationFrame, `bagel_frame` for the normal run or `bagel_smoke` for `?smoke`.
+//! Between frames the page reports input through the `bagel_key` family and size changes through
+//! `bagel_resize`, in the normal run only.
 //! The game supplies `init` and `update`, as on desktop.
 
 const std = @import("std");
@@ -35,6 +37,7 @@ export fn bagel_init(smoke: bool) bool {
 /// One frame of the game, `dt` in seconds. Returns false on error.
 export fn bagel_frame(dt: f32) bool {
     game.update(&app, dt) catch |err| return failed("game update", err);
+    app.input.nextFrame();
     app.render() catch |err| return failed("render", err);
     if (device.gpuTime()) |t| {
         gpu_seconds += t;
@@ -53,6 +56,35 @@ export fn bagel_frame(dt: f32) bool {
         frames, s.instances, s.pairs, s.triangles, if (s.overflow) "OVERFLOWED" else "did not overflow",
     });
     return true;
+}
+
+/// The canvas's displayed size in device pixels changed; the page calls it before `bagel_frame`, in the normal run only.
+export fn bagel_resize(width: u32, height: u32) void {
+    device.resize(width, height);
+}
+
+/// `code` is a USB HID usage ID, which the page maps from `KeyboardEvent.code`.
+export fn bagel_key(code: u32, down: bool) void {
+    app.input.setKey(code, down);
+}
+
+/// `button` as in `MouseEvent.button`: 0 left, 1 middle, 2 right.
+export fn bagel_mouse_button(button: u32, down: bool) void {
+    if (button < 3) app.input.setButton(@fromBackingInt(@intCast(button)), down);
+}
+
+export fn bagel_mouse_move(dx: f32, dy: f32) void {
+    app.input.moveMouse(dx, dy);
+}
+
+/// `steps` positive away from the user.
+export fn bagel_wheel(steps: f32) void {
+    app.input.scroll(steps);
+}
+
+/// The page lost focus, so key and button releases would be missed: let go of everything.
+export fn bagel_blur() void {
+    app.input = .{};
 }
 
 /// One self-test frame: 0 while checks remain, 1 when all passed, 2 when one failed.

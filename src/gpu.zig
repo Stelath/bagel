@@ -10,32 +10,47 @@
 //! Types (handles are cheap to copy and passed by value):
 //!   Device          the GPU, its queue and the window surface.
 //!   Buffer          GPU memory created with a `BufferUsage`.
-//!   Texture         a depth texture (the only kind this milestone uses).
+//!   Texture         a 2D texture or 2D texture array with a mip chain, sampled by shaders or drawn into as depth.
+//!   Sampler         how a shader filters and wraps a texture.
 //!   ShaderModule    one compiled Slang file.
 //!   RenderPipeline  vertex and fragment entry points plus fixed state.
 //!   ComputePipeline one compute entry point.
-//!   BindGroup       an ordered list of buffers, bound at indices 0..n in Slang declaration order.
+//!   BindGroup       an ordered list of buffers, textures and samplers, bound at indices 0..n in Slang declaration order.
 //!   Frame           one frame's commands, from `Device.beginFrame` to `Frame.present`.
 //!   ComputePass     a compute pass inside a frame.
 //!   RenderPass      the render pass of a frame, drawing into the window surface.
 //!
 //! Device:
 //!   init(window: *sdl.SDL_Window) !Device on desktop, init() !Device in the browser.
-//!   deinit(*Device) void   destroys the device and every object created from it; objects are never destroyed one by one.
-//!   size(*const Device) [2]u32   the surface size in pixels, fixed for the device's lifetime.
+//!   deinit(*Device) void   destroys the device and every object created from it; only textures are ever destroyed one by one.
+//!   size(*const Device) [2]u32   the surface size in pixels: the window's at `init`, then as last set by `resize`.
+//!   resize(*Device, width: u32, height: u32) void
+//!       the surface is `width` x `height` pixels from the next `beginFrame` on, whatever the window's size and the
+//!       screen's pixel density; `size` returns it at once. The entry point calls it when the window's drawable size
+//!       changes, or once for `--size`. Both are at least 1. Textures the caller made at the old size are its own to rebuild.
 //!   colorFormat(*const Device) TextureFormat   the surface's format, for `RenderPipelineDesc.color_format` and `readPixels`.
 //!   createBuffer(*Device, BufferDesc) !Buffer   contents start undefined.
 //!   writeBuffer(*Device, Buffer, offset: u64, data: []const u8) void
 //!       copies `data` now; every frame presented after the call sees it. May wait for earlier frames to finish.
 //!       Offset and length are multiples of 4. The buffer needs `copy_dst`.
-//!   createDepthTexture(*Device, width: u32, height: u32) !Texture   format `depth32_float`.
+//!   createTexture(*Device, TextureDesc) !Texture   contents start undefined. A depth texture is
+//!       `.{ .width, .height, .format = .depth32_float, .usage = .{ .render_target = true } }`.
+//!   writeTexture(*Device, Texture, level: u32, layer: u32, data: []const u8) void
+//!       copies `data` now into all of mip level `level` of layer `layer` (0 for `.@"2d"`); every frame presented
+//!       after the call sees it. `data` is max(1, width >> level) * max(1, height >> level) texels of 4 bytes in the
+//!       texture's format, rows top to bottom, no padding. The texture needs `copy_dst` and a colour format.
+//!       May wait for earlier frames to finish.
+//!   destroyTexture(*Device, Texture) void   frees the texture now; frames already submitted may still use it. For
+//!       textures rebuilt at run time, such as a depth texture that follows the surface size.
+//!   createSampler(*Device, SamplerDesc) !Sampler
 //!   createShaderModule(*Device, code: []const u8) !ShaderModule
 //!       `code` is `@embedFile("shaders/<name>")`: Metal source, SPIR-V words or WGSL, per backend.
 //!   createRenderPipeline(*Device, RenderPipelineDesc) !RenderPipeline
 //!   createComputePipeline(*Device, ComputePipelineDesc) !ComputePipeline
-//!   createBindGroup(*Device, pipeline: anytype, buffers: []const Buffer) !BindGroup
-//!       `pipeline` is a RenderPipeline or ComputePipeline; buffers[i] is binding i of its `bindings`.
-//!       Each buffer is bound whole.
+//!   createBindGroup(*Device, pipeline: anytype, resources: []const Resource) !BindGroup
+//!       `pipeline` is a RenderPipeline or ComputePipeline; resources[i] is binding i of its `bindings` and of the
+//!       kind that binding names: `.buffer` for `.uniform` and `.storage`, `.texture` for `.texture`, `.sampler` for
+//!       `.sampler`. Each buffer is bound whole, each texture with all its levels and layers.
 //!   beginFrame(*Device) !?Frame   null when there is no surface image to draw to (window hidden); skip the frame.
 //!       Waits for the GPU as needed so at most a backend-chosen number of frames are in flight.
 //!   readback(*Device) ?[]const u8
@@ -66,7 +81,7 @@
 //!
 //! RenderPass:
 //!   setPipeline(*RenderPass, RenderPipeline) void
-//!   setBindGroup(*RenderPass, BindGroup) void   visible to the vertex and fragment stages.
+//!   setBindGroup(*RenderPass, BindGroup) void   visible to the vertex and fragment stages, textures and samplers included.
 //!   setVertexBuffer(*RenderPass, Buffer) void   vertex buffer slot 0, described by `RenderPipelineDesc.vertex`.
 //!   setIndexBuffer(*RenderPass, Buffer) void   32-bit indices.
 //!   drawIndexedIndirect(*RenderPass, args: Buffer, offset: u64) void   reads a `DrawArgs` from `args` at `offset`.
@@ -76,6 +91,12 @@
 //!   Clip space is right-handed with Y up and depth 0..1, as in WebGPU; Vulkan flips Y with its viewport.
 //!   Front faces wind counter-clockwise in that clip space.
 //!   Indirect draw arguments are five u32s: index count, instance count, first index, base vertex (i32), first instance.
+//!   Binding indices count every kind together, in Slang declaration order: a shader declaring a ConstantBuffer, a
+//!   Texture2DArray, a SamplerState and a StructuredBuffer has bindings 0, 1, 2 and 3, as in its WGSL and SPIR-V.
+//!   (Slang's Metal output numbers buffers, textures and samplers separately, each in that order; the Metal backend
+//!   counts them apart.) A `.@"2d"` texture binds to a Texture2D, a `.@"2d_array"` one to a Texture2DArray.
+//!   Texture coordinates have (0, 0) at the top left of the first row `writeTexture` wrote.
+//!   An `_srgb` texture is decoded to linear values when sampled.
 
 const std = @import("std");
 
@@ -95,6 +116,7 @@ pub const BindGroup = backend.BindGroup;
 pub const Frame = backend.Frame;
 pub const ComputePass = backend.ComputePass;
 pub const RenderPass = backend.RenderPass;
+pub const Sampler = backend.Sampler;
 
 pub const BufferUsage = packed struct(u32) {
     vertex: bool = false,
@@ -112,7 +134,49 @@ pub const BufferDesc = struct {
     usage: BufferUsage,
 };
 
-pub const TextureFormat = enum { bgra8_unorm, rgba8_unorm, depth32_float };
+pub const TextureFormat = enum { bgra8_unorm, rgba8_unorm, rgba8_unorm_srgb, depth32_float };
+
+pub const TextureDimension = enum { @"2d", @"2d_array" };
+
+pub const TextureUsage = packed struct(u32) {
+    /// Bound as a `.texture` binding.
+    sampled: bool = false,
+    /// Drawn into by a render pass, as `RenderPassDesc.depth`.
+    render_target: bool = false,
+    /// Filled by `Device.writeTexture`.
+    copy_dst: bool = false,
+    _: u29 = 0,
+};
+
+pub const TextureDesc = struct {
+    width: u32,
+    height: u32,
+    dimension: TextureDimension = .@"2d",
+    /// 1 for `.@"2d"`; at least 1 for `.@"2d_array"`.
+    layers: u32 = 1,
+    /// Level i is max(1, width >> i) by max(1, height >> i); at most 1 + log2(max(width, height)).
+    mip_levels: u32 = 1,
+    format: TextureFormat,
+    usage: TextureUsage,
+};
+
+pub const FilterMode = enum { nearest, linear };
+
+pub const AddressMode = enum { repeat, mirror_repeat, clamp_to_edge };
+
+pub const SamplerDesc = struct {
+    mag_filter: FilterMode = .linear,
+    min_filter: FilterMode = .linear,
+    /// Between mip levels: the nearest level, or a blend of the two nearest.
+    mip_filter: FilterMode = .linear,
+    /// For both texture coordinates. An array's layer is never filtered or wrapped.
+    address_mode: AddressMode = .repeat,
+    /// 1 to 16; 1 turns anisotropic filtering off. Above 1 every filter must be `.linear`, as WebGPU requires.
+    max_anisotropy: u16 = 1,
+};
+
+/// One entry of `Device.createBindGroup`, of the kind the pipeline's `bindings` names at its index.
+pub const Resource = union(enum) { buffer: Buffer, texture: Texture, sampler: Sampler };
 
 pub const VertexFormat = enum { float32x3 };
 
@@ -134,7 +198,8 @@ pub const CompareFunction = enum { greater, less, always };
 pub const CullMode = enum { none, front, back };
 
 /// What a binding index holds, so backends that need layouts (Vulkan) can build them without reflection.
-pub const Binding = enum { uniform, storage };
+/// `.texture` is a sampled texture (Texture2D or Texture2DArray of float4), `.sampler` a SamplerState.
+pub const Binding = enum { uniform, storage, texture, sampler };
 
 pub const DepthState = struct {
     format: TextureFormat = .depth32_float,
@@ -150,7 +215,7 @@ pub const RenderPipelineDesc = struct {
     color_format: TextureFormat,
     depth: DepthState,
     cull_mode: CullMode,
-    /// The shader's buffers in declaration order; binding i is `bindings[i]`.
+    /// The shader's buffers, textures and samplers in declaration order; binding i is `bindings[i]`.
     bindings: []const Binding,
 };
 
@@ -169,9 +234,10 @@ pub const RenderPassDesc = struct {
 };
 
 const required = .{
-    .{ "Device", .{ "init", "deinit", "size", "colorFormat", "createBuffer", "writeBuffer", "createDepthTexture", "createShaderModule", "createRenderPipeline", "createComputePipeline", "createBindGroup", "beginFrame", "readback", "gpuTime" } },
+    .{ "Device", .{ "init", "deinit", "size", "colorFormat", "resize", "createBuffer", "writeBuffer", "createTexture", "writeTexture", "destroyTexture", "createSampler", "createShaderModule", "createRenderPipeline", "createComputePipeline", "createBindGroup", "beginFrame", "readback", "gpuTime" } },
     .{ "Buffer", .{} },
     .{ "Texture", .{} },
+    .{ "Sampler", .{} },
     .{ "ShaderModule", .{} },
     .{ "RenderPipeline", .{} },
     .{ "ComputePipeline", .{} },

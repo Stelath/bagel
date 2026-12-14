@@ -5,8 +5,10 @@
 //! fixed cameras, (c) the GPU's pair count equals the CPU reference and (d) a frame at one pixel of
 //! error loses at most `max_coverage_loss` of the pixels a frame at full detail covers; (e) a draw
 //! list of tiny capacity keeps exactly that many pairs and reports the rest dropped; and (f) as the
-//! camera backs away from a lone instance, drawn triangles never rise. It advances one frame per
-//! `frame` call and only polls readbacks, so the browser can drive it from its frame callback.
+//! camera backs away from a lone instance, drawn triangles never rise. Last, (g) a texture array whose every
+//! mip level and layer is a different flat colour is drawn on quads sized to pick each level, and every
+//! quad must come back in the colour of its level and layer. It advances one frame per `frame` call and
+//! only polls readbacks, so the browser can drive it from its frame callback.
 
 const std = @import("std");
 const baked = @import("baked");
@@ -52,6 +54,34 @@ const tiny_capacity = 100;
 /// test tree: 0.3 to 8.9% lost at 1280x720 (Metal, Vulkan), 0.6 to 16.2% at 640x480 (WebGPU).
 const max_coverage_loss = 0.2;
 
+/// Check (g): a square sRGB texture array of `texture_size` texels with a full mip chain.
+const texture_size: usize = 64;
+const texture_levels = std.math.log2_int(usize, texture_size) + 1;
+const texture_layers = 3;
+/// Per channel, for the sRGB decode and the surface's rounding.
+const color_tolerance = 2;
+
+const Quad = extern struct { rect: [4]f32, layer: u32, unused: [3]u32 = @splat(0) };
+
+/// The colour of one level and layer as stored, sRGB-encoded. Decoded, red steps at least 12 apart per level
+/// and green 48 per layer; blue decodes to about half, so a texture read without the sRGB decode fails.
+fn texel(level: usize, layer: usize) [4]u8 {
+    return .{ @intCast(255 - level * 36), @intCast(layer * 120), 188, 255 };
+}
+
+/// Pixel rectangle of the quad of `level` and `layer`: one texel per pixel at that level, so the GPU picks it.
+fn quadRect(level: usize, layer: usize) [4]f32 {
+    var x: f32 = 8;
+    for (0..level) |l| x += @floatFromInt((texture_size >> @intCast(l)) + 8);
+    const side: f32 = @floatFromInt(texture_size >> @intCast(level));
+    return .{ x, @floatFromInt(8 + layer * (texture_size + 8)), side, side };
+}
+
+fn srgbToLinear(c: u8) f32 {
+    const v = @as(f32, @floatFromInt(c)) / 255;
+    return if (v <= 0.04045) v / 12.92 else std.math.pow(f32, (v + 0.055) / 1.055, 2.4);
+}
+
 pub const SelfTest = struct {
     allocator: std.mem.Allocator,
     device: *gpu.Device,
@@ -72,8 +102,10 @@ pub const SelfTest = struct {
     last_triangles: u32 = std.math.maxInt(u32),
     first_triangles: u32 = 0,
     failed: bool = false,
+    /// Check (g).
+    quads: struct { pipeline: gpu.RenderPipeline, group: gpu.BindGroup, screen: gpu.Buffer, indices: gpu.Buffer, args: gpu.Buffer },
 
-    const Step = enum { count, culled_image, unculled_image, pairs, detail_image, lod_image, overflow, distance_count, distance_image, done };
+    const Step = enum { count, culled_image, unculled_image, pairs, detail_image, lod_image, overflow, distance_count, distance_image, texture, done };
 
     pub fn init(allocator: std.mem.Allocator, device: *gpu.Device) !SelfTest {
         var renderer = try render.Renderer.init(device);
@@ -92,7 +124,7 @@ pub const SelfTest = struct {
             };
         }
         _ = try renderer.addInstances(allocator, box, instances);
-        var self: SelfTest = .{ .allocator = allocator, .device = device, .renderer = renderer, .instances = instances };
+        var self: SelfTest = .{ .allocator = allocator, .device = device, .renderer = renderer, .instances = instances, .quads = try initQuads(device) };
 
         const blob = lod_blob orelse {
             std.log.info("self-test clustered LOD: skipped: the game has no baked mesh", .{});
@@ -137,14 +169,16 @@ pub const SelfTest = struct {
         };
         const s = self.step;
         const on_lod = switch (s) {
-            .count, .culled_image, .unculled_image, .done => false,
+            .count, .culled_image, .unculled_image, .texture, .done => false,
             else => true,
         };
-        if (on_lod) {
+        if (s == .texture) {
+            self.drawQuads(&f);
+        } else if (on_lod) {
             const r = &self.lod_renderer.?;
             r.sets.items[0].capacity = if (s == .overflow) tiny_capacity else render.pair_capacity;
-            r.render(&f, self.view());
-        } else self.renderer.render(&f, self.view());
+            try r.render(&f, self.view());
+        } else try self.renderer.render(&f, self.view());
         if (s != .done and !self.pending) {
             self.pending = true;
             switch (s) {
@@ -165,7 +199,7 @@ pub const SelfTest = struct {
             .pairs, .detail_image, .lod_image => lod_cameras[i],
             .overflow => lod_cameras[2],
             .distance_count, .distance_image => .{ .eye = lone + math.Vec3{ 0, 7, distance(i) }, .target = lone + math.Vec3{ 0, 7, 0 } },
-            .done => cameras[2],
+            .texture, .done => cameras[2],
         };
         var v: render.View = .init(self.device.size(), c.eye, c.target, std.math.pi / 3.0, 0.1);
         // A plane of (0, 0, 0, 1) keeps everything, so culling off runs the same passes.
@@ -211,7 +245,7 @@ pub const SelfTest = struct {
                 self.index += 1;
                 if (self.step == .unculled_image) {
                     self.report(same_size and differ == 0 and drawn > 0, "camera {d}: culling on vs off: {d} of {d} pixels differ, {d} pixels drawn", .{ i, differ, pixels, drawn });
-                    self.step = if (self.index < cameras.len) .count else if (self.lod_renderer == null) .done else .pairs;
+                    self.step = if (self.index < cameras.len) .count else if (self.lod_renderer == null) .texture else .pairs;
                     if (self.step == .pairs) self.index = 0;
                 } else {
                     const loss = 1 - @as(f64, @floatFromInt(covered)) / @as(f64, @floatFromInt(@max(first_covered, 1)));
@@ -251,10 +285,104 @@ pub const SelfTest = struct {
                 self.report(pass, "lone instance at {d} m: {d} triangles, {d} pixels covered, {d:.1} triangles per pixel", .{ distance(i), triangles, covered, per_pixel });
                 self.last_triangles = triangles;
                 self.index += 1;
-                self.step = if (self.index < distance_steps) .distance_count else .done;
+                self.step = if (self.index < distance_steps) .distance_count else .texture;
+            },
+            .texture => {
+                const width = self.device.size()[0];
+                const bgra = self.device.colorFormat() == .bgra8_unorm;
+                var right: usize = 0;
+                // The first quad that came back wrong, and what it held.
+                var wrong: ?struct { level: usize, layer: usize, got: [3]u8, want: [3]u8 } = null;
+                for (0..texture_levels) |level| for (0..texture_layers) |layer| {
+                    const r = quadRect(level, layer);
+                    const x: usize = @intFromFloat(r[0] + r[2] / 2);
+                    const y: usize = @intFromFloat(r[1] + r[3] / 2);
+                    const p = bytes[(y * width + x) * 4 ..][0..4];
+                    const got: [3]u8 = if (bgra) .{ p[2], p[1], p[0] } else p[0..3].*;
+                    const stored = texel(level, layer);
+                    var want: [3]u8 = undefined;
+                    var ok = true;
+                    for (&want, stored[0..3], got) |*w, c, g| {
+                        w.* = @intFromFloat(@round(srgbToLinear(c) * 255));
+                        ok = ok and @abs(@as(i32, w.*) - g) <= color_tolerance;
+                    }
+                    if (ok) right += 1 else if (wrong == null) wrong = .{ .level = level, .layer = layer, .got = got, .want = want };
+                };
+                const total = texture_levels * texture_layers;
+                if (wrong) |w|
+                    self.report(false, "texture array of {d} levels and {d} layers: {d} of {d} quads came back in the colour of their level and layer; level {d} layer {d} read {any}, wanted {any}", .{ texture_levels, texture_layers, right, total, w.level, w.layer, w.got, w.want })
+                else
+                    self.report(true, "texture array of {d} levels and {d} layers: {d} of {d} quads came back in the colour of their level and layer", .{ texture_levels, texture_layers, right, total });
+                self.step = .done;
             },
             .done => unreachable,
         }
+    }
+
+    fn initQuads(device: *gpu.Device) !@FieldType(SelfTest, "quads") {
+        const texture = try device.createTexture(.{
+            .width = texture_size,
+            .height = texture_size,
+            .dimension = .@"2d_array",
+            .layers = texture_layers,
+            .mip_levels = texture_levels,
+            .format = .rgba8_unorm_srgb,
+            .usage = .{ .sampled = true, .copy_dst = true },
+        });
+        var pixels: [texture_size * texture_size][4]u8 = undefined;
+        for (0..texture_levels) |level| for (0..texture_layers) |layer| {
+            const side = texture_size >> @intCast(level);
+            const level_pixels = pixels[0 .. side * side];
+            @memset(level_pixels, texel(level, layer));
+            device.writeTexture(texture, @intCast(level), @intCast(layer), std.mem.sliceAsBytes(level_pixels));
+        };
+        // Nearest level, so a quad's level is picked even if the GPU's level of detail is a little off.
+        const sampler = try device.createSampler(.{ .mip_filter = .nearest, .address_mode = .clamp_to_edge });
+
+        var quads: [texture_levels * texture_layers]Quad = undefined;
+        for (0..texture_levels) |level| for (0..texture_layers) |layer| {
+            quads[level * texture_layers + layer] = .{ .rect = quadRect(level, layer), .layer = @intCast(layer) };
+        };
+        const quad_buffer = try device.createBuffer(.{ .size = @sizeOf(@TypeOf(quads)), .usage = .{ .storage = true, .copy_dst = true } });
+        device.writeBuffer(quad_buffer, 0, std.mem.asBytes(&quads));
+        const indices = try device.createBuffer(.{ .size = 6 * 4, .usage = .{ .index = true, .vertex = true, .copy_dst = true } });
+        device.writeBuffer(indices, 0, std.mem.asBytes(&[6]u32{ 0, 1, 2, 3, 4, 5 }));
+        const args = try device.createBuffer(.{ .size = @sizeOf(shared.DrawArgs), .usage = .{ .indirect = true, .copy_dst = true } });
+        device.writeBuffer(args, 0, std.mem.asBytes(&shared.DrawArgs{ .index_count = 6, .instance_count = quads.len }));
+        const screen = try device.createBuffer(.{ .size = 16, .usage = .{ .uniform = true, .copy_dst = true } });
+
+        const pipeline = try device.createRenderPipeline(.{
+            .module = try device.createShaderModule(@embedFile("shaders/sampling")),
+            .vertex_entry = "vs_main",
+            .fragment_entry = "fs_main",
+            // No attributes: corners come from the vertex index. WebGPU still wants a buffer in slot 0.
+            .vertex = .{ .stride = 4, .attributes = &.{} },
+            .color_format = device.colorFormat(),
+            .depth = .{ .compare = .always, .write = false },
+            .cull_mode = .none,
+            .bindings = &.{ .uniform, .texture, .sampler, .storage },
+        });
+        return .{
+            .pipeline = pipeline,
+            .group = try device.createBindGroup(pipeline, &.{ .{ .buffer = screen }, .{ .texture = texture }, .{ .sampler = sampler }, .{ .buffer = quad_buffer } }),
+            .screen = screen,
+            .indices = indices,
+            .args = args,
+        };
+    }
+
+    fn drawQuads(self: *SelfTest, f: *gpu.Frame) void {
+        const q = self.quads;
+        const size = self.device.size();
+        self.device.writeBuffer(q.screen, 0, std.mem.asBytes(&[4]f32{ @floatFromInt(size[0]), @floatFromInt(size[1]), 0, 0 }));
+        // The box renderer's depth texture, which its earlier frames sized to the surface.
+        var pass = f.beginRenderPass(.{ .clear_color = render.clear_color, .depth = self.renderer.depth, .clear_depth = 0 });
+        pass.setPipeline(q.pipeline);
+        pass.setBindGroup(q.group);
+        pass.setVertexBuffer(q.indices);
+        pass.setIndexBuffer(q.indices);
+        pass.drawIndexedIndirect(q.args, 0);
+        pass.end();
     }
 
     fn report(self: *SelfTest, pass: bool, comptime fmt: []const u8, args: anytype) void {
