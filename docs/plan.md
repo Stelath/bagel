@@ -553,6 +553,36 @@ The performance target is judged again after milestone 8, when all four are in. 
 
 Out of scope for part 1: the lighting model, the sky, anti-aliasing, texture compression, and loading by region (milestone 6).
 
+### Results of part 1 (14 December 2026, Apple Silicon Mac)
+
+Rerun at integration on merged `main` unless marked as from a writer's report.
+
+| Check | Result |
+|---|---|
+| 1. `zig build test` | Passes here and in CI on Linux, Windows and macOS (PNG, JPEG and glTF readers, version 2 round trip, texture coordinates through simplification). |
+| 2. Self-test | 25 of 25 lines pass on Metal and Vulkan at 1280x720, 1920x1080 and 3024x1964 (5 runs each) and in headless Chrome. The texture-level check reads 21 of 21 quads in the colour of their level and layer; the two-material check reads 16 of 16 quadrants in their material's texture, factor and alpha test. From the writers' reports: swapping materials, swapping u and v, or removing the discard each makes the two-material check fail. |
+| 3. Old checks | GPU pair counts equal the CPU reference; coverage lost between -4.7% and 1.4%. |
+| 4. Bench | Below. |
+| 5. Frames | Looked at, near and far: bark follows trunk and branches, leaves are cut out by alpha at 14 m and 30 m, the crown stays filled at 120 m and 400 m. Everything is dark until part 2 adds light and a tone curve. Not judged: shimmer in motion. |
+
+`--bench`, offscreen, GPU time per frame, the stand-in tree with textures. View 0 is the old high view; view 1 stands at eye height among the trees, which cover about a quarter of the frame. Other work was using the GPU during these runs; a writer's runs with the machine quiet were within 0.3 ms on Metal.
+
+| | View 0, 1920x1080 | View 1, 1920x1080 | View 0, 3024x1964 | View 1, 3024x1964 |
+|---|---|---|---|---|
+| Metal | 7.87 ms | 14.85 ms | 15.09 ms | 20.29 ms |
+| Vulkan | 7.73 ms | 15.12 ms | 15.09 ms | 21.06 ms |
+| Triangles | 1.78 M | 3.29 M | 5.05 M | 7.28 M |
+
+What was learned:
+
+- **Offscreen self-test and bench.** `--smoke` and `--bench` now create no window and present nothing unless `--window` is given, so the numbers measure how fast frames are produced and nothing on screen affects them. A watchdog ends a run after 20 s without a frame.
+- **The "stalls" were a script error.** A shell variable holding `--size 1920x1080` reached the program as one argument, replaced the mode and started an ordinary windowed run. Unknown arguments are now refused.
+- **Baked files load from disk on desktop** (installed beside the executable) and are embedded in the browser build; the game's call is the same. The executable went from 63 MB to 4 MB.
+- **Textures cost about 0.7 ms at 1920x1080 and 1.4 ms at 3024x1964** over flat shading, because every pixel of every triangle samples and tests alpha, bark included. Part 2's visibility pass pays that only for alpha-tested materials.
+- **View 1 is the hard case**: 14.9 ms at 1920x1080 against a 7 to 8 ms target. It is the number parts 2 and 3 and milestone 4 are judged by.
+- Shortcuts left in place, each marked in the code: one texture size for all layers (default 1024), arrays rebuilt on every `addBakedMesh`, everything still drawn two-sided.
+- Open: on Vulkan at 3024x1964 a writer saw the culling-on-versus-off check differ by one pixel in 3 of 100 runs; not seen in 10 runs at integration.
+
 ### Design of part 2: shading path and lighting
 
 Done when: the textured tree and plain meshes are lit by a sun and a sky that follow one environment state with a time of day, seen through haze, on all three backends, with the checks below passing.
