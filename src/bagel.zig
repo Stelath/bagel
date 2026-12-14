@@ -6,6 +6,7 @@ const Renderer = @import("render/renderer.zig").Renderer;
 const View = @import("render/renderer.zig").View;
 const mesh = @import("render/mesh.zig");
 const shared = @import("render/shared.zig");
+const files = @import("render/files.zig");
 
 pub const gpu = @import("gpu.zig");
 /// Run by the entry points for `--smoke`.
@@ -67,8 +68,14 @@ pub const App = struct {
     camera: Camera = .{},
     /// Updated by the entry point before each `update`. Stays empty in `--bench`.
     input: Input = .{},
+    /// Set by `--bench` for the view it measures, null otherwise: 0 for the game's usual camera, 1 for eye
+    /// height inside the scene, looking through as many layers of it as the game can. `update` places the
+    /// camera for it.
+    bench_view: ?u32 = null,
     /// The engine's allocator, also for the game's own use.
     allocator: std.mem.Allocator,
+    /// The engine's I/O; in the browser every call fails.
+    io: std.Io,
     /// Engine-owned; games use the methods below.
     renderer: Renderer,
     /// While `requestDrawStats` is reading back: the sum so far, the set being read and whether its read is in flight.
@@ -77,8 +84,8 @@ pub const App = struct {
     stats_pending: bool = false,
 
     /// Called by the entry point; `device` must outlive the App.
-    pub fn init(allocator: std.mem.Allocator, device: *gpu.Device) !App {
-        return .{ .allocator = allocator, .renderer = try .init(device) };
+    pub fn init(allocator: std.mem.Allocator, io: std.Io, device: *gpu.Device) !App {
+        return .{ .allocator = allocator, .io = io, .renderer = try .init(device) };
     }
 
     /// Called by the entry point. GPU memory goes with the device.
@@ -92,10 +99,14 @@ pub const App = struct {
         return self.renderer.addMesh(self.allocator, .{ .vertices = m.vertices, .indices = m.indices, .bounds = mesh.boundingSphere(m.vertices) });
     }
 
-    /// Copies a mesh baked by the build (`.meshes` in `addGame`, then `@embedFile(name)`) to the GPU.
-    /// Its instances are drawn with clustered LOD: triangles follow each instance's size on screen.
-    pub fn addBakedMesh(self: *App, blob: []const u8) !MeshId {
-        return self.renderer.addBakedMesh(self.allocator, try baked.read(blob));
+    /// Copies the mesh baked by the build as `mesh_name` (in `.meshes` of `addGame`) to the GPU, with its materials
+    /// and textures. Desktop builds read it from `<mesh_name>.bglm` beside the executable; a failure logs which file
+    /// and why. Its instances are drawn with clustered LOD: triangles follow each instance's size on screen.
+    /// Material textures are drawn at `renderer.texture_size` texels square.
+    pub fn addBakedMesh(self: *App, mesh_name: []const u8) !MeshId {
+        const blob = try files.load(self.io, self.allocator, mesh_name);
+        defer files.free(self.allocator, blob);
+        return self.renderer.addBakedMesh(self.allocator, baked.read(blob) catch unreachable);
     }
 
     /// Copies `instances` to the GPU, to be drawn with `m` every frame from now on.

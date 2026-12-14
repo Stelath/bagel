@@ -14,6 +14,11 @@ const tree_count = 3000;
 /// Trees stand in a ring this far either side of the camera's 1 km circle.
 const tree_band = 150;
 
+/// Bench view 1: at eye height on the ring of trees, in a clearing of the box field so it sees trees
+/// rather than the inside of a box.
+const bench_eye: math.Vec3 = .{ 1000, 1.7, 0 };
+const clearing_radius = 150;
+
 /// Metres per second, and with Shift held.
 const fly_speed = 30;
 const fast_speed = 150;
@@ -39,10 +44,13 @@ pub fn init(app: *bagel.App) !void {
             .scale = scale,
             .rotation = math.axisAngle(axis, random.float(f32) * std.math.tau),
         };
+        // A box in the clearing stands at the opposite point of the square instead.
+        const p = inst.position;
+        if (math.length(.{ p[0] - bench_eye[0], 0, p[2] - bench_eye[2] }) < clearing_radius) inst.position = .{ -p[0], p[1], -p[2] };
     }
     try app.addInstances(box, instances);
 
-    const tree = try app.addBakedMesh(@embedFile("tree"));
+    const tree = try app.addBakedMesh("tree");
     const trees = try app.allocator.alloc(bagel.Instance, tree_count);
     defer app.allocator.free(trees);
     for (trees) |*inst| {
@@ -58,6 +66,12 @@ pub fn init(app: *bagel.App) !void {
 }
 
 pub fn update(app: *bagel.App, dt: f32) !void {
+    if (app.bench_view == 1) {
+        // Looking along the ring and a little up.
+        app.camera.position = bench_eye;
+        app.camera.target = bench_eye + math.Vec3{ 0, 0.2, 1 };
+        return;
+    }
     const in = &app.input;
     if (free == null and (in.keys.count() > 0 or in.buttons.count() > 0)) {
         const d = math.normalize(app.camera.target - app.camera.position);

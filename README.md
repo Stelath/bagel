@@ -24,7 +24,7 @@ From `samples/forest`:
 |---|---|
 | `zig build run` | Runs with the platform's backend: Metal on macOS, Vulkan elsewhere. |
 | `zig build run -- --smoke` | Runs the engine self-test (GPU culling and cluster selection against a CPU reference) and exits 0 if it passes. |
-| `zig build run -Doptimize=ReleaseFast -- --bench` | Runs 300 frames and prints the average frame time, GPU time, and what was drawn. |
+| `zig build run -Doptimize=ReleaseFast -- --bench` | Runs 300 frames from each of two views (the game's usual camera, then eye height inside the trees) and prints one line per view: average frame time, GPU time, and what was drawn. |
 | `zig build web` | Builds the browser version into `zig-out/web`; serve that folder over HTTP. Add `?smoke` to the URL for the self-test. |
 | `zig build -Dtarget=x86_64-windows-gnu` | Cross-compiles. `x86_64-linux-gnu` works the same way. |
 | `zig build run -Dgpu=vulkan` | Forces Vulkan on macOS (see below). |
@@ -58,20 +58,22 @@ pub fn update(app: *bagel.App, dt: f32) !void {
 }
 ```
 
-A high-polygon mesh is baked into a cluster hierarchy at build time, so the triangles drawn follow its size on screen. Name the OBJ file in `build.zig` and add it in the game:
+A high-polygon mesh is baked into a cluster hierarchy at build time, with its materials and textures, so the triangles drawn follow its size on screen. Name the glTF (or OBJ) file in `build.zig` and add the mesh by name in the game:
 
 ```zig
 // build.zig
 bagel.addGame(b, .{
     .name = "forest",
     .root = b.path("src/game.zig"),
-    .meshes = &.{.{ .name = "tree", .source = b.path("assets/tree.obj") }},
+    .meshes = &.{.{ .name = "tree", .source = b.path("assets/tree.gltf") }},
 });
 
 // game.zig
-const tree = try app.addBakedMesh(@embedFile("tree"));
+const tree = try app.addBakedMesh("tree");
 try app.addInstances(tree, instances);
 ```
+
+Desktop builds install each baked mesh beside the executable (`zig-out/bin/tree.bglm`) and read it at run time, so keep the two together; the browser build embeds it in `game.wasm`. Material textures must be square with a power-of-two side; they are drawn at `app.renderer.texture_size` texels square (1024 unless the game sets it before adding meshes).
 
 A project that bakes a mesh also downloads and compiles meshoptimizer for the bake tool, on the build machine only.
 
