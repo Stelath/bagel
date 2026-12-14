@@ -198,8 +198,9 @@ fn slangCompile(b: *std.Build, engine: *std.Build, name: []const u8, gpu: Gpu) ?
     slangc.addFileArg(slang.path(b.fmt("bin/slangc{s}", .{host.exeFileExt()})));
     slangc.addFileArg(engine.path(b.fmt("shaders/{s}.slang", .{name})));
     // Without it SPIR-V renames a file's only entry point to `main`.
-    slangc.addArgs(&.{ "-fvk-use-entrypoint-name", "-target", shader_formats.get(gpu)[0], "-depfile" });
-    _ = slangc.addDepFileOutputArg(b.fmt("{s}.d", .{name}));
+    slangc.addArgs(&.{ "-fvk-use-entrypoint-name", "-target", shader_formats.get(gpu)[0] });
+    // shortcut: the one imported file is listed by hand, because Zig cannot read the dep files slangc writes on Windows; use -depfile again once it can.
+    slangc.addFileInput(engine.path("shaders/shared.slang"));
     slangc.addArg("-o");
     return .{ slangc, slangc.addOutputFileArg(b.fmt("{s}.{s}", .{ name, shader_formats.get(gpu)[1] })) };
 }
