@@ -290,3 +290,182 @@ fn cross(a: V, b: V) V {
 fn length(v: V) f32 {
     return @sqrt(@reduce(.Add, v * v));
 }
+
+const testing = std.testing;
+
+/// The record of voxel `at` of level `level`, or null when it has none.
+fn lookup(mesh: baked.Mesh, level: usize, at: [3]u32) ?baked.Voxel {
+    const l = mesh.voxel_levels[level];
+    const bd = l.brickDims();
+    const brick = mesh.bricks[l.first_brick + (at[2] / 4 * bd[1] + at[1] / 4) * bd[0] + at[0] / 4];
+    const bit: u6 = @intCast(at[0] % 4 + at[1] % 4 * 4 + at[2] % 4 * 16);
+    const mask = brick.bits();
+    if (mask >> bit & 1 == 0) return null;
+    return mesh.voxels[brick.base + @popCount(mask & ((@as(u64, 1) << bit) - 1))];
+}
+
+/// The one record in column (x, y, all z) of `level`; fails unless there is exactly one.
+fn only(mesh: baked.Mesh, level: usize, x: u32, y: u32) !baked.Voxel {
+    var found: ?baked.Voxel = null;
+    for (0..mesh.voxel_levels[level].dims[2]) |z| if (lookup(mesh, level, .{ x, y, @intCast(z) })) |v| {
+        if (found != null) return error.TestUnexpectedResult;
+        found = v;
+    };
+    return found orelse error.TestUnexpectedResult;
+}
+
+fn expectNear(want: anytype, got: @TypeOf(want), tolerance: u8) !void {
+    for (want, got) |a, b| if (@abs(@as(i16, a) - b) > tolerance) {
+        std.debug.print("want {any}, got {any}, tolerance {d}\n", .{ want, got, tolerance });
+        return error.TestExpectedApproxEqAbs;
+    };
+}
+
+/// Appends a quad of corners `c` with normal `n`, texture coordinates from x and y over [-1, 1], and material `m`.
+fn quad(gpa: std.mem.Allocator, vertices: *std.ArrayList(baked.Vertex), indices: *std.ArrayList(u32), materials: *std.ArrayList(u32), c: [4]V, n: V, m: u32) !void {
+    const first: u32 = @intCast(vertices.items.len);
+    for (c) |p| try vertices.append(gpa, .{ .position = p, .normal = n, .u = (p[0] + 1) / 2, .v = (p[1] + 1) / 2 });
+    try indices.appendSlice(gpa, &.{ first, first + 1, first + 2, first, first + 2, first + 3 });
+    try materials.appendNTimes(gpa, m, 2);
+}
+
+/// A closed box 2 x 0.9 x 0.9 m about the origin, flat-shaded: its two ends material 0, the rest material 1.
+fn box(gpa: std.mem.Allocator) !bake.Input {
+    var vertices: std.ArrayList(baked.Vertex) = .empty;
+    var indices: std.ArrayList(u32) = .empty;
+    var materials: std.ArrayList(u32) = .empty;
+    const h: V = .{ 1, 0.45, 0.45 };
+    inline for (0..3) |axis| for ([_]f32{ -1, 1 }) |sign| {
+        const u = (axis + 1) % 3;
+        const v = (axis + 2) % 3;
+        var corners: [4]V = undefined;
+        for (&corners, [4][2]f32{ .{ -1, -1 }, .{ 1, -1 }, .{ 1, 1 }, .{ -1, 1 } }) |*p, k| {
+            p.* = @splat(0);
+            p[axis] = sign * h[axis];
+            p[u] = k[0] * h[u];
+            p[v] = k[1] * h[v];
+        }
+        var n: V = @splat(0);
+        n[axis] = sign;
+        try quad(gpa, &vertices, &indices, &materials, corners, n, @intFromBool(axis != 0));
+    };
+    return .{
+        .vertices = vertices.items,
+        .indices = indices.items,
+        .triangle_materials = materials.items,
+        .materials = &.{ .{ .base_color_factor = .{ 0.8, 0.1, 0.1, 1 }, .roughness_factor = 0.3 }, .{ .base_color_factor = .{ 0.1, 0.5, 0.2, 1 }, .roughness_factor = 0.9 } },
+    };
+}
+
+/// A leaf: the square [-1, 1]^2 at z = 0.03, two-sided and alpha-tested, its texture opaque on its left half only.
+fn leaf(gpa: std.mem.Allocator) !bake.Input {
+    var vertices: std.ArrayList(baked.Vertex) = .empty;
+    var indices: std.ArrayList(u32) = .empty;
+    var materials: std.ArrayList(u32) = .empty;
+    try quad(gpa, &vertices, &indices, &materials, .{ .{ -1, -1, 0.03 }, .{ 1, -1, 0.03 }, .{ 1, 1, 0.03 }, .{ -1, 1, 0.03 } }, .{ 0, 0, 1 }, 0);
+    const pixels = try gpa.dupe(u8, &.{ 200, 100, 50, 255, 10, 20, 30, 0 });
+    return .{
+        .vertices = vertices.items,
+        .indices = indices.items,
+        .materials = &.{.{ .base_color_texture = 0, .alpha_cutoff = 0.5, .two_sided = 1, .roughness_factor = 0.6 }},
+        .textures = try gpa.dupe(bake.Texture, &.{.{ .image = .{ .width = 2, .height = 1, .pixels = pixels }, .srgb = true }}),
+    };
+}
+
+test "an opaque box: coverage, normals and moments at two levels, and the coarsest voxel's means" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const input = try box(gpa);
+    const mesh = try baked.readDetailed((try bake.bake(gpa, input)).blob);
+    // A cube of 16 voxels of 0.125 m along the longest side, centred on the box, halving down to one.
+    try testing.expectEqual(level_count, mesh.voxel_levels.len);
+    for (mesh.voxel_levels, 0..) |l, k| {
+        try testing.expectEqual([3]f32{ -1, -1, -1 }, l.origin);
+        try testing.expectEqual(0.125 * @as(f32, @floatFromInt(@as(u32, 1) << @intCast(k))), l.voxel_size);
+        try testing.expectEqual(@as([3]u32, @splat(@as(u32, finest_side) >> @intCast(k))), l.dims);
+    }
+    const a = input.materials[0].base_color_factor;
+    const b = input.materials[1].base_color_factor;
+    const side: [3]u8 = .{ srgb8(b[0]), srgb8(b[1]), srgb8(b[2]) };
+    // Tolerances: 1 for coverage (sub-cells hit by samples), moments and normals (rounding of each sample's share).
+    for ([_]u32{ 0, 1 }) |k| {
+        // At level 0 the face y = 0.45 lies in voxel layer 11 and the face y = -0.45 in layer 4; at level 1 in 5 and 2.
+        const s: u32 = @as(u32, 8) >> @intCast(k);
+        const top = lookup(mesh, k, .{ s, if (k == 0) 11 else 5, s }).?;
+        const bottom = lookup(mesh, k, .{ s, if (k == 0) 4 else 2, s }).?;
+        // The face covers the voxel seen along y, and one row of sub-cells, a sixteenth then a 32nd, along x and z.
+        const row: u8 = if (k == 0) 16 else 8;
+        for ([_]baked.Voxel{ top, bottom }, [_]i8{ 127, -127 }) |v, ny| {
+            try testing.expectEqual(side, v.albedo);
+            try expectNear([3]u8{ row, 255, row }, v.coverage, 1);
+            try expectNear([3]u8{ 0, 128, 0 }, v.moment_diagonal, 1);
+            try testing.expectEqual([3]i8{ 0, 0, 0 }, v.moment_off_diagonal);
+            try expectNear([3]i8{ 0, ny, 0 }, v.mean_normal, 1);
+            try testing.expectEqual(unorm8(0.9), v.roughness);
+        }
+        // The box is hollow.
+        try testing.expect(lookup(mesh, k, .{ s, s, s }) == null);
+    }
+    // The last level is one voxel holding the area-weighted means: 1.62 m^2 of ends and 7.2 of sides.
+    const last = mesh.voxel_levels[level_count - 1];
+    try testing.expectEqual(@as(usize, 1), mesh.voxels.len - last.first_voxel);
+    const all = lookup(mesh, level_count - 1, .{ 0, 0, 0 }).?;
+    var albedo: [3]u8 = undefined;
+    for (&albedo, 0..) |*c, i| c.* = srgb8((1.62 * a[i] + 7.2 * b[i]) / 8.82);
+    try expectNear(albedo, all.albedo, 1);
+    // Seen along x the box covers 0.81 of 4 m^2, along y and z 1.8 of 4; 2 for the sub-cells at its border.
+    try expectNear([3]u8{ unorm8(0.81 / 4.0), unorm8(1.8 / 4.0), unorm8(1.8 / 4.0) }, all.coverage, 2);
+    try expectNear([3]u8{ unorm8(0.5 * 1.62 / 8.82), unorm8(0.5 * 3.6 / 8.82), unorm8(0.5 * 3.6 / 8.82) }, all.moment_diagonal, 1);
+    try expectNear([3]i8{ 0, 0, 0 }, all.mean_normal, 1);
+    try expectNear([1]u8{unorm8((1.62 * 0.3 + 7.2 * 0.9) / 8.82)}, .{all.roughness}, 1);
+}
+
+test "a two-sided alpha-tested leaf: coverage only where the alpha test passes, and no opaque normal" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const mesh = try baked.readDetailed((try bake.bake(gpa, try leaf(gpa))).blob);
+    try testing.expectEqual(level_count, mesh.voxel_levels.len);
+    for ([_]u32{ 0, 1 }) |k| {
+        const n = @as(u32, finest_side) >> @intCast(k);
+        // x below 0, where the texture is opaque: one voxel layer covered along z.
+        const v = try only(mesh, k, n / 4, n / 2);
+        try testing.expectEqual([3]u8{ 200, 100, 50 }, v.albedo);
+        const row: u8 = if (k == 0) 16 else 8;
+        try expectNear([3]u8{ row, row, 255 }, v.coverage, 1);
+        // Foliage weighs 1, so the moment of normals along z is 1, and it adds nothing to the opaque mean normal.
+        try testing.expectEqual([3]u8{ 0, 0, 255 }, v.moment_diagonal);
+        try testing.expectEqual([3]i8{ 0, 0, 0 }, v.moment_off_diagonal);
+        try testing.expectEqual([3]i8{ 0, 0, 0 }, v.mean_normal);
+        try testing.expectEqual(unorm8(0.6), v.roughness);
+        // x above 0, where alpha is 0: nothing.
+        for (0..n) |z| try testing.expect(lookup(mesh, k, .{ n * 3 / 4, n / 2, @intCast(z) }) == null);
+    }
+    // One voxel, half of it covered seen along z, a line of sub-cells along x, under half a byte along y.
+    const all = lookup(mesh, level_count - 1, .{ 0, 0, 0 }).?;
+    try testing.expectEqual([3]u8{ 200, 100, 50 }, all.albedo);
+    try expectNear([3]u8{ 1, 0, 128 }, all.coverage, 1);
+}
+
+/// Wyhash of a voxel form's levels, bricks and records.
+pub fn hashVoxels(levels: []align(1) const baked.VoxelLevel, bricks: []align(1) const baked.Brick, voxels: []align(1) const baked.Voxel) u64 {
+    var hash: std.hash.Wyhash = .init(0);
+    hash.update(std.mem.sliceAsBytes(levels));
+    hash.update(std.mem.sliceAsBytes(bricks));
+    hash.update(std.mem.sliceAsBytes(voxels));
+    return hash.final();
+}
+
+test "the same bytes every time, on every machine" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    // The hashes were taken on arm64 and checked there and on x86-64, in Debug and ReleaseFast.
+    for ([_]bake.Input{ try box(gpa), try leaf(gpa) }, [_]u64{ 0x8d9ad35fe383de64, 0xd5611a3925512a7c }) |input, want| {
+        const blob = (try bake.bake(gpa, input)).blob;
+        try testing.expectEqualSlices(u8, blob, (try bake.bake(gpa, input)).blob);
+        const mesh = try baked.readDetailed(blob);
+        try testing.expectEqual(want, hashVoxels(mesh.voxel_levels, mesh.bricks, mesh.voxels));
+    }
+}
