@@ -1,12 +1,15 @@
 //! A glTF 2.0 reader for the bake: `.gltf` with external files, and `.glb`. Triangle primitives with
-//! positions, normals, the first set of texture coordinates and any type of indices; the default scene's
-//! node hierarchy flattened into one mesh in world space; metallic-roughness materials with their PNG
-//! textures. Anything else that would change what the mesh looks like is an error naming it, never skipped.
+//! positions, normals, the set of texture coordinates their material reads and any type of indices; the default scene's
+//! node hierarchy flattened into one mesh in world space, or one node of it; metallic-roughness materials
+//! with their PNG and JPEG textures, and KHR_texture_transform. Anything else that would change what the
+//! mesh looks like is an error naming it, never skipped; what is accepted but not drawn is listed in
+//! `Model.notes`.
 
 const std = @import("std");
 const baked = @import("baked");
 const bake = @import("bake.zig");
 const png = @import("png.zig");
+const jpeg = @import("jpeg.zig");
 
 pub const Error = error{
     MalformedGltf,
@@ -18,7 +21,6 @@ pub const Error = error{
     Ktx2Unsupported,
     /// Any other extension; `detail` names it.
     GltfExtensionUnsupported,
-    JpegUnsupported,
     /// An image neither PNG, JPEG nor KTX2.
     UnsupportedImageFormat,
     DataUriUnsupported,
@@ -26,32 +28,59 @@ pub const Error = error{
     SkinsUnsupported,
     MorphTargetsUnsupported,
     AnimationsUnsupported,
-    /// COLOR_0.
-    VertexColorsUnsupported,
+    /// A vertex attribute glTF does not define; `detail` names it.
+    GltfAttributeUnsupported,
     /// Points, lines, strips or fans.
     PrimitiveModeUnsupported,
     MissingNormals,
-    /// A textured material on a primitive without TEXCOORD_0.
+    /// A textured material on a primitive without the TEXCOORD_n it reads.
     MissingTexCoords,
-    /// A texture that reads a set of texture coordinates other than the first.
-    TexCoordSetUnsupported,
+    /// Textures of one material that read different sets of texture coordinates; a vertex has one.
+    TexCoordSetsDiffer,
+    /// Textures of one material with different KHR_texture_transforms; they share one set of coordinates.
+    TextureTransformsDiffer,
     /// A sampler that clamps or mirrors; every baked texture repeats.
     SamplerWrapUnsupported,
     OcclusionTextureUnsupported,
     EmissiveUnsupported,
-    /// alphaMode BLEND; the engine draws no transparency.
-    AlphaBlendUnsupported,
-} || png.Error || std.Io.Dir.ReadFileAllocError || std.mem.Allocator.Error;
+    /// `Options.node` names no node, or more than one; `detail` is the name.
+    NodeNotFound,
+    AmbiguousNodeName,
+    /// An alpha mask's material is not in the file, or more than one material has its name.
+    MaterialNotFound,
+    AmbiguousMaterialName,
+    /// The material has no base colour texture to put the mask in.
+    AlphaMaskWithoutTexture,
+    /// The mask is not the size of the base colour texture.
+    AlphaMaskSizeMismatch,
+    /// The mask has colour or transparency; it must be opaque grey.
+    AlphaMaskNotGrey,
+} || png.Error || jpeg.Error || std.Io.Dir.ReadFileAllocError || std.mem.Allocator.Error;
+
+pub const Options = struct {
+    /// Bake only the node of this name and its children, in its own frame: its world transform with the
+    /// horizontal part of its translation dropped, so its pivot stands at x = z = 0 at the height, turn and
+    /// scale it has in the file. Every node of the default scene otherwise, as placed.
+    node: ?[]const u8 = null,
+    alpha_masks: []const AlphaMask = &.{},
+};
+
+/// A greyscale image, PNG or JPEG, that becomes the alpha of a material's base colour texture, for
+/// assets that keep it in a file of its own. It goes into the texture, so every material sharing that
+/// texture gets it; an opaque material becomes alpha-tested at 0.5.
+pub const AlphaMask = struct { material: []const u8, path: []const u8 };
 
 pub const Model = struct {
     input: bake.Input,
     /// Every file read, the glTF or GLB first.
     files: []const []const u8,
+    /// What was accepted but is not drawn as the file asks, one line each, starting "ignored:", "changed:", "moved:" or "warning:".
+    notes: []const []const u8,
 };
 
 /// Reads the `.gltf` or `.glb` file at `path` in `dir` and the files it refers to. Everything is allocated
 /// in `arena`. On failure `detail` names the extension, file or JSON path at fault, when there is one.
-pub fn load(arena: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, path: []const u8, detail: *[]const u8) Error!Model {
+pub fn load(arena: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, path: []const u8, options: Options, detail: *[]const u8) Error!Model {
     detail.* = path;
     var r: Reader = .{ .arena = arena, .io = io, .dir = dir, .base = std.fs.path.dirname(path), .detail = detail, .doc = undefined };
     const bytes = try r.readFile(path);
@@ -63,6 +92,11 @@ pub fn load(arena: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, path: []const
     if (!std.mem.startsWith(u8, doc.asset.version, "2.")) return error.UnsupportedGltfVersion;
     for ([_][]const []const u8{ doc.extensionsRequired, doc.extensionsUsed }) |list| for (list) |name| {
         detail.* = name;
+        if (std.mem.eql(u8, name, "KHR_texture_transform")) continue;
+        if (std.mem.eql(u8, name, "KHR_materials_specular") or std.mem.eql(u8, name, "KHR_materials_ior")) {
+            try r.note("ignored: {s} (the material model has no specular or index of refraction terms)", .{name});
+            continue;
+        }
         if (std.mem.eql(u8, name, "KHR_draco_mesh_compression")) return error.DracoCompressionUnsupported;
         if (std.mem.eql(u8, name, "EXT_meshopt_compression") or std.mem.eql(u8, name, "KHR_meshopt_compression")) return error.MeshoptCompressionUnsupported;
         if (std.mem.eql(u8, name, "KHR_texture_basisu")) return error.Ktx2Unsupported;
@@ -78,24 +112,44 @@ pub fn load(arena: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, path: []const
     }
     r.images = try arena.alloc(?png.Image, doc.images.len);
     @memset(r.images, null);
-    const materials = try arena.alloc(baked.Material, doc.materials.len);
-    for (doc.materials, materials, 0..) |m, *out, i| {
-        detail.* = try std.fmt.allocPrint(arena, "materials[{d}]", .{i});
-        out.* = try r.material(m);
-    }
-    r.materials = .fromOwnedSlice(materials);
+    r.material_of = try arena.alloc(?u32, doc.materials.len);
+    @memset(r.material_of, null);
 
     detail.* = path;
     if ((doc.scene orelse 0) >= doc.scenes.len) return error.GltfHasNoScene;
     const scene = doc.scenes[doc.scene orelse 0];
     r.visited = try arena.alloc(bool, doc.nodes.len);
     @memset(r.visited, false);
-    for (scene.nodes) |n| try r.node(n, identity);
+    if (options.node) |name| {
+        const index = try r.findNode(name);
+        const parent = try r.parentWorld(index);
+        const world = mul(parent, local(doc.nodes[index]));
+        if (world[12] != 0 or world[14] != 0) try r.note("moved: node {s} by ({d:.3}, 0, {d:.3}) to stand at the origin", .{ name, 0 - world[12], 0 - world[14] });
+        try r.node(index, mul(trs(.{ -world[12], 0, -world[14] }, .{ 0, 0, 0, 1 }, .{ 1, 1, 1 }), parent));
+    } else for (scene.nodes) |n| try r.node(n, identity);
     if (r.indices.items.len == 0) return error.MalformedGltf;
+    for (options.alpha_masks) |mask| try r.alphaMask(mask);
+    for (r.materials.items, r.names.items) |m, name| if (m.alpha_cutoff > 0 and m.base_color_factor[3] == 1 and allOpaque(r.textureImage(m.base_color_texture))) {
+        try r.note("warning: {s} is alpha-tested, but its base colour is opaque everywhere (give it an alpha mask)", .{name});
+    };
     return .{
         .input = .{ .vertices = r.vertices.items, .indices = r.indices.items, .triangle_materials = r.triangle_materials.items, .materials = r.materials.items, .textures = r.textures.items },
         .files = r.files.items,
+        .notes = r.notes.keys(),
     };
+}
+
+fn allOpaque(image: ?png.Image) bool {
+    const i = image orelse return true;
+    for (0..i.pixels.len / 4) |p| if (i.pixels[p * 4 + 3] != 255) return false;
+    return true;
+}
+
+/// Decodes a PNG or JPEG file, told apart by their first bytes.
+fn decodeImage(arena: std.mem.Allocator, bytes: []const u8) Error!png.Image {
+    if (std.mem.startsWith(u8, bytes, "\xabKTX 20\xbb")) return error.Ktx2Unsupported;
+    if (std.mem.startsWith(u8, bytes, "\xff\xd8")) return jpeg.decode(arena, bytes);
+    return png.decode(arena, bytes) catch |err| return if (err == error.NotPng) error.UnsupportedImageFormat else err;
 }
 
 /// The JSON chunk and the binary chunk, if any, of a GLB file.
@@ -130,10 +184,17 @@ const Reader = struct {
     /// Images as the bake's textures; an image used both as colour and as data appears twice.
     textures: std.ArrayList(bake.Texture) = .empty,
     texture_of: std.AutoHashMapUnmanaged(struct { u32, bool }, u32) = .empty,
+    /// The bake's materials, read when a primitive first uses them, so unused ones and their textures are left out.
     materials: std.ArrayList(baked.Material) = .empty,
+    /// For each of the bake's materials: its name, and the texture coordinates its textures read.
+    names: std.ArrayList([]const u8) = .empty,
+    uv_maps: std.ArrayList(UvMap) = .empty,
+    /// The bake's index of each of the file's materials, once read.
+    material_of: []?u32 = &.{},
     /// For primitives with no material, glTF's default; added when first needed.
     default_material: ?u32 = null,
     files: std.ArrayList([]const u8) = .empty,
+    notes: std.StringArrayHashMapUnmanaged(void) = .empty,
     visited: []bool = &.{},
     vertices: std.ArrayList(baked.Vertex) = .empty,
     indices: std.ArrayList(u32) = .empty,
@@ -153,11 +214,48 @@ const Reader = struct {
         return r.readFile(if (r.base) |b| try std.fs.path.join(r.arena, &.{ b, decoded }) else decoded);
     }
 
-    fn material(r: *Reader, m: Material) Error!baked.Material {
+    /// Adds a line to `Model.notes`, once however often it comes up.
+    fn note(r: *Reader, comptime format: []const u8, args: anytype) Error!void {
+        try r.notes.put(r.arena, try std.fmt.allocPrint(r.arena, format, args), {});
+    }
+
+    /// The bake's index of the file's material `index`, reading it on first use.
+    fn useMaterial(r: *Reader, index: ?u32) Error!u32 {
+        const i = index orelse {
+            if (r.default_material == null) {
+                r.default_material = @intCast(r.materials.items.len);
+                try r.addMaterial(.{}, "(default)", .{});
+            }
+            return r.default_material.?;
+        };
+        if (i >= r.doc.materials.len) return error.MalformedGltf;
+        if (r.material_of[i]) |m| return m;
+        const saved = r.detail.*;
+        r.detail.* = try std.fmt.allocPrint(r.arena, "materials[{d}]", .{i});
+        const m = r.doc.materials[i];
+        const name = m.name orelse r.detail.*;
+        r.material_of[i] = @intCast(r.materials.items.len);
+        const pbr = m.pbrMetallicRoughness;
+        const normal: ?TextureInfo = if (m.normalTexture) |n| .{ .index = n.index, .texCoord = n.texCoord, .extensions = n.extensions } else null;
+        // The transform first, so a material it refuses decodes no image.
+        const uv = try uvMap(&.{ pbr.baseColorTexture, pbr.metallicRoughnessTexture, normal });
+        try r.addMaterial(try r.material(m, name), name, uv);
+        r.detail.* = saved;
+        return r.material_of[i].?;
+    }
+
+    fn addMaterial(r: *Reader, m: baked.Material, name: []const u8, uv: UvMap) Error!void {
+        try r.materials.append(r.arena, m);
+        try r.names.append(r.arena, name);
+        try r.uv_maps.append(r.arena, uv);
+    }
+
+    fn material(r: *Reader, m: Material, name: []const u8) Error!baked.Material {
         if (m.occlusionTexture != null) return error.OcclusionTextureUnsupported;
         if (m.emissiveTexture != null or !std.mem.eql(f32, &m.emissiveFactor, &.{ 0, 0, 0 })) return error.EmissiveUnsupported;
-        if (m.alphaMode == .BLEND) return error.AlphaBlendUnsupported;
         if (!(m.alphaCutoff >= 0 and m.alphaCutoff <= 1)) return error.MalformedGltf;
+        // Cut-out foliage is often marked BLEND; the engine draws no transparency, so it is alpha-tested at glTF's default cutoff.
+        if (m.alphaMode == .BLEND) try r.note("changed: {s}: alphaMode BLEND baked as alpha test at cutoff 0.5", .{name});
         const pbr = m.pbrMetallicRoughness;
         return .{
             .base_color_factor = pbr.baseColorFactor,
@@ -167,7 +265,11 @@ const Reader = struct {
             .normal_scale = if (m.normalTexture) |n| n.scale else 1,
             .metallic_factor = pbr.metallicFactor,
             .roughness_factor = pbr.roughnessFactor,
-            .alpha_cutoff = if (m.alphaMode == .MASK) m.alphaCutoff else 0,
+            .alpha_cutoff = switch (m.alphaMode) {
+                .OPAQUE => 0,
+                .MASK => m.alphaCutoff,
+                .BLEND => 0.5,
+            },
             .two_sided = @intFromBool(m.doubleSided),
         };
     }
@@ -175,7 +277,6 @@ const Reader = struct {
     /// The bake's texture index for a material's texture, or `baked.no_texture`.
     fn texture(r: *Reader, info: ?TextureInfo, srgb: bool) Error!u32 {
         const i = info orelse return baked.no_texture;
-        if (i.texCoord != 0) return error.TexCoordSetUnsupported;
         if (i.index >= r.doc.textures.len) return error.MalformedGltf;
         const t = r.doc.textures[i.index];
         if (t.sampler) |s| {
@@ -192,17 +293,48 @@ const Reader = struct {
         return entry.value_ptr.*;
     }
 
+    fn textureImage(r: *Reader, index: u32) ?png.Image {
+        return if (index == baked.no_texture) null else r.textures.items[index].image;
+    }
+
     fn image(r: *Reader, index: u32) Error!png.Image {
         if (r.images[index]) |i| return i;
         const img = r.doc.images[index];
         r.detail.* = try std.fmt.allocPrint(r.arena, "images[{d}]", .{index});
         const bytes = if (img.uri) |uri| try r.readUri(uri) else if (img.bufferView) |v| try r.view(v) else return error.MalformedGltf;
-        const mime = img.mimeType orelse "";
-        if (std.mem.eql(u8, mime, "image/jpeg") or std.mem.startsWith(u8, bytes, "\xff\xd8\xff")) return error.JpegUnsupported;
-        if (std.mem.eql(u8, mime, "image/ktx2") or std.mem.startsWith(u8, bytes, "\xabKTX 20\xbb")) return error.Ktx2Unsupported;
-        const decoded = png.decode(r.arena, bytes) catch |err| return if (err == error.NotPng) error.UnsupportedImageFormat else err;
+        if (std.mem.eql(u8, img.mimeType orelse "", "image/ktx2")) return error.Ktx2Unsupported;
+        const decoded = try decodeImage(r.arena, bytes);
         r.images[index] = decoded;
         return decoded;
+    }
+
+    /// Puts `mask` into the alpha of its material's base colour texture.
+    fn alphaMask(r: *Reader, mask: AlphaMask) Error!void {
+        r.detail.* = mask.material;
+        var found: ?usize = null;
+        for (r.doc.materials, 0..) |m, i| if (std.mem.eql(u8, m.name orelse "", mask.material)) {
+            if (found != null) return error.AmbiguousMaterialName;
+            found = i;
+        };
+        const m = r.material_of[found orelse return error.MaterialNotFound] orelse
+            return r.note("ignored: the alpha mask of {s} (no baked primitive has the material)", .{mask.material});
+        const mat = &r.materials.items[m];
+        if (mat.base_color_texture == baked.no_texture) return error.AlphaMaskWithoutTexture;
+        const t = &r.textures.items[mat.base_color_texture].image;
+        const alpha = try decodeImage(r.arena, try r.readFile(mask.path));
+        r.detail.* = mask.path;
+        if (alpha.width != t.width or alpha.height != t.height) return error.AlphaMaskSizeMismatch;
+        // A copy: the image may also be another texture's, read as data.
+        t.pixels = try r.arena.dupe(u8, t.pixels);
+        for (0..t.pixels.len / 4) |p| {
+            const a = alpha.pixels[p * 4 ..][0..4];
+            if (a[0] != a[1] or a[0] != a[2] or a[3] != 255) return error.AlphaMaskNotGrey;
+            t.pixels[p * 4 + 3] = a[0];
+        }
+        if (mat.alpha_cutoff == 0) {
+            mat.alpha_cutoff = 0.5;
+            try r.note("changed: {s}: opaque, made alpha-tested at cutoff 0.5 by its alpha mask", .{mask.material});
+        }
     }
 
     fn view(r: *Reader, index: u32) Error![]const u8 {
@@ -210,6 +342,32 @@ const Reader = struct {
         const v = r.doc.bufferViews[index];
         if (v.buffer >= r.buffers.len or @as(u64, v.byteOffset) + v.byteLength > r.buffers[v.buffer].len) return error.MalformedGltf;
         return r.buffers[v.buffer][v.byteOffset..][0..v.byteLength];
+    }
+
+    /// The one node named `name`.
+    fn findNode(r: *Reader, name: []const u8) Error!u32 {
+        r.detail.* = name;
+        var found: ?u32 = null;
+        for (r.doc.nodes, 0..) |n, i| if (std.mem.eql(u8, n.name orelse "", name)) {
+            if (found != null) return error.AmbiguousNodeName;
+            found = @intCast(i);
+        };
+        return found orelse error.NodeNotFound;
+    }
+
+    /// The world transform of node `index`'s parent, identity for a root.
+    fn parentWorld(r: *Reader, index: u32) Error!Mat4 {
+        var world = identity;
+        var at = index;
+        // At most one step per node, or the parents form a cycle.
+        for (0..r.doc.nodes.len + 1) |_| {
+            const parent = for (r.doc.nodes, 0..) |n, i| {
+                if (std.mem.indexOfScalar(u32, n.children, at) != null) break @as(u32, @intCast(i));
+            } else return world;
+            world = mul(local(r.doc.nodes[parent]), world);
+            at = parent;
+        }
+        return error.MalformedGltf;
     }
 
     fn node(r: *Reader, index: u32, parent: Mat4) Error!void {
@@ -220,7 +378,7 @@ const Reader = struct {
         r.detail.* = try std.fmt.allocPrint(r.arena, "nodes[{d}]", .{index});
         if (n.skin != null) return error.SkinsUnsupported;
         if (n.weights != null) return error.MorphTargetsUnsupported;
-        const world = mul(parent, n.matrix orelse trs(n.translation, n.rotation, n.scale));
+        const world = mul(parent, local(n));
         if (n.mesh) |m| {
             if (m >= r.doc.meshes.len) return error.MalformedGltf;
             if (r.doc.meshes[m].weights != null) return error.MorphTargetsUnsupported;
@@ -235,23 +393,32 @@ const Reader = struct {
     fn primitive(r: *Reader, p: Primitive, world: Mat4) Error!void {
         if (p.mode != 4) return error.PrimitiveModeUnsupported;
         if (p.targets != null) return error.MorphTargetsUnsupported;
-        const a = p.attributes;
-        if (a.COLOR_0 != null) return error.VertexColorsUnsupported;
-        if (a.JOINTS_0 != null or a.WEIGHTS_0 != null) return error.SkinsUnsupported;
-        const m = if (p.material) |i| blk: {
-            if (i >= r.doc.materials.len) return error.MalformedGltf;
-            break :blk i;
-        } else r.default_material orelse blk: {
-            r.default_material = @intCast(r.materials.items.len);
-            try r.materials.append(r.arena, .{});
-            break :blk r.default_material.?;
-        };
+        const m = try r.useMaterial(p.material);
+        const a = p.attributes.map;
+        const x = r.uv_maps.items[m];
+        const texcoord = try std.fmt.allocPrint(r.arena, "TEXCOORD_{d}", .{x.set});
+        for (a.keys()) |name| {
+            if (std.mem.eql(u8, name, "POSITION") or std.mem.eql(u8, name, "NORMAL") or std.mem.eql(u8, name, texcoord)) continue;
+            if (std.mem.startsWith(u8, name, "JOINTS_") or std.mem.startsWith(u8, name, "WEIGHTS_")) return error.SkinsUnsupported;
+            if (std.mem.startsWith(u8, name, "COLOR_")) {
+                try r.note("ignored: {s} (vertex colours are not drawn)", .{name});
+            } else if (std.mem.startsWith(u8, name, "TEXCOORD_")) {
+                try r.note("ignored: {s} (no texture reads it)", .{name});
+            } else if (std.mem.eql(u8, name, "TANGENT")) {
+                try r.note("ignored: TANGENT (normal maps take their frame from screen-space derivatives)", .{});
+            } else if (name[0] == '_') {
+                try r.note("ignored: {s} (an application's own attribute)", .{name});
+            } else {
+                r.detail.* = name;
+                return error.GltfAttributeUnsupported;
+            }
+        }
         const mat = r.materials.items[m];
         const textured = mat.base_color_texture != baked.no_texture or mat.normal_texture != baked.no_texture or mat.metallic_roughness_texture != baked.no_texture;
 
-        const positions = try r.accessor(a.POSITION orelse return error.MalformedGltf, 3, &.{.float});
-        const normals = try r.accessor(a.NORMAL orelse return error.MissingNormals, 3, &.{.float});
-        const uvs = if (a.TEXCOORD_0) |t| try r.accessor(t, 2, &.{ .float, .unsigned_byte, .unsigned_short }) else if (textured) return error.MissingTexCoords else null;
+        const positions = try r.accessor(a.get("POSITION") orelse return error.MalformedGltf, 3, &.{.float});
+        const normals = try r.accessor(a.get("NORMAL") orelse return error.MissingNormals, 3, &.{.float});
+        const uvs = if (a.get(texcoord)) |t| try r.accessor(t, 2, &.{ .float, .unsigned_byte, .unsigned_short }) else if (textured) return error.MissingTexCoords else null;
         if (normals.count != positions.count or (uvs != null and uvs.?.count != positions.count)) return error.MalformedGltf;
 
         const first: u32 = @intCast(r.vertices.items.len);
@@ -260,7 +427,12 @@ const Reader = struct {
         for (0..positions.count) |i| {
             const uv = if (uvs) |u| u.get(i) else [4]f32{ 0, 0, 0, 0 };
             const n = transformNormal(normal_matrix, mirrored, normals.get(i)[0..3].*);
-            try r.vertices.append(r.arena, .{ .position = transformPoint(world, positions.get(i)[0..3].*), .normal = n, .u = uv[0], .v = uv[1] });
+            try r.vertices.append(r.arena, .{
+                .position = transformPoint(world, positions.get(i)[0..3].*),
+                .normal = n,
+                .u = x.map[0] * uv[0] + x.map[2] * uv[1] + x.map[4],
+                .v = x.map[1] * uv[0] + x.map[3] * uv[1] + x.map[5],
+            });
         }
         const indices = if (p.indices) |i| try r.accessor(i, 1, &.{ .unsigned_byte, .unsigned_short, .unsigned_int }) else null;
         const count = if (indices) |i| i.count else positions.count;
@@ -268,7 +440,7 @@ const Reader = struct {
         for (0..count / 3) |t| {
             var tri: [3]u32 = undefined;
             for (&tri, 0..) |*v, k| {
-                const i: u32 = if (indices) |x| x.index(t * 3 + k) else @intCast(t * 3 + k);
+                const i: u32 = if (indices) |ix| ix.index(t * 3 + k) else @intCast(t * 3 + k);
                 if (i >= positions.count) return error.MalformedGltf;
                 v.* = first + i;
             }
@@ -375,6 +547,7 @@ const Document = struct {
 };
 
 const Node = struct {
+    name: ?[]const u8 = null,
     children: []const u32 = &.{},
     mesh: ?u32 = null,
     matrix: ?Mat4 = null,
@@ -386,14 +559,8 @@ const Node = struct {
 };
 
 const Primitive = struct {
-    attributes: struct {
-        POSITION: ?u32 = null,
-        NORMAL: ?u32 = null,
-        TEXCOORD_0: ?u32 = null,
-        COLOR_0: ?u32 = null,
-        JOINTS_0: ?u32 = null,
-        WEIGHTS_0: ?u32 = null,
-    },
+    /// By name, so that every attribute is seen and either read, noted or refused.
+    attributes: std.json.ArrayHashMap(u32),
     indices: ?u32 = null,
     material: ?u32 = null,
     mode: u32 = 4,
@@ -410,9 +577,14 @@ const Accessor = struct {
     sparse: ?std.json.Value = null,
 };
 
-const TextureInfo = struct { index: u32, texCoord: u32 = 0 };
+const TextureInfo = struct { index: u32, texCoord: u32 = 0, extensions: TextureExtensions = .{} };
+
+const TextureExtensions = struct {
+    KHR_texture_transform: ?struct { offset: [2]f32 = .{ 0, 0 }, rotation: f32 = 0, scale: [2]f32 = .{ 1, 1 }, texCoord: ?u32 = null } = null,
+};
 
 const Material = struct {
+    name: ?[]const u8 = null,
     pbrMetallicRoughness: struct {
         baseColorFactor: [4]f32 = .{ 1, 1, 1, 1 },
         baseColorTexture: ?TextureInfo = null,
@@ -420,7 +592,7 @@ const Material = struct {
         roughnessFactor: f32 = 1,
         metallicRoughnessTexture: ?TextureInfo = null,
     } = .{},
-    normalTexture: ?struct { index: u32, texCoord: u32 = 0, scale: f32 = 1 } = null,
+    normalTexture: ?struct { index: u32, texCoord: u32 = 0, scale: f32 = 1, extensions: TextureExtensions = .{} } = null,
     occlusionTexture: ?std.json.Value = null,
     emissiveTexture: ?std.json.Value = null,
     emissiveFactor: [3]f32 = .{ 0, 0, 0 },
@@ -429,9 +601,37 @@ const Material = struct {
     doubleSided: bool = false,
 };
 
+/// A material's texture coordinates: set `set`, with (u, v) mapped to (a u + c v + e, b u + d v + f) for `map` [a, b, c, d, e, f].
+const UvMap = struct { set: u32 = 0, map: [6]f32 = .{ 1, 0, 0, 1, 0, 0 } };
+
+/// The one set of texture coordinates and texture transform of a material's `textures` (none: set 0, the identity).
+fn uvMap(textures: []const ?TextureInfo) Error!UvMap {
+    var result: ?UvMap = null;
+    for (textures) |info| {
+        const i = info orelse continue;
+        var m: UvMap = .{ .set = i.texCoord };
+        if (i.extensions.KHR_texture_transform) |t| {
+            // KHR_texture_transform's translation, times rotation (counter-clockwise as the image is seen, v down), times scale.
+            const c = @cos(t.rotation);
+            const s = @sin(t.rotation);
+            m = .{ .set = t.texCoord orelse i.texCoord, .map = .{ c * t.scale[0], -s * t.scale[0], s * t.scale[1], c * t.scale[1], t.offset[0], t.offset[1] } };
+        }
+        if (result) |r| {
+            if (r.set != m.set) return error.TexCoordSetsDiffer;
+            if (!std.mem.eql(f32, &r.map, &m.map)) return error.TextureTransformsDiffer;
+        }
+        result = m;
+    }
+    return result orelse .{};
+}
+
 /// Column-major, as glTF stores it.
 const Mat4 = [16]f32;
 const identity: Mat4 = .{ 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+
+fn local(n: Node) Mat4 {
+    return n.matrix orelse trs(n.translation, n.rotation, n.scale);
+}
 
 fn mul(a: Mat4, b: Mat4) Mat4 {
     var m: Mat4 = undefined;
@@ -573,15 +773,16 @@ test "a scene as .gltf with external files and as .glb, flattened into world spa
     try tmp.dir.writeFile(io, .{ .sub_path = "model/scene.glb", .data = try glb(gpa, try sceneJson(gpa, "", grey.len, bin.bytes.len), bin.bytes) });
 
     var detail: []const u8 = "";
-    const text = try load(gpa, io, tmp.dir, "model/scene.gltf", &detail);
-    const binary = try load(gpa, io, tmp.dir, "model/scene.glb", &detail);
+    const text = try load(gpa, io, tmp.dir, "model/scene.gltf", .{}, &detail);
+    const binary = try load(gpa, io, tmp.dir, "model/scene.glb", .{}, &detail);
     try testing.expectEqual(@as(usize, 3), text.files.len);
     try testing.expectEqual(@as(usize, 2), binary.files.len);
     for ([_]bake.Input{ text.input, binary.input }) |m| {
         try testing.expectEqual(@as(usize, 9), m.vertices.len);
         // Byte indices, then short indices wound the other way, then the mirrored child's ints, flipped back.
         try testing.expectEqualSlices(u32, &.{ 0, 1, 2, 3, 5, 4, 6, 8, 7 }, m.indices);
-        try testing.expectEqualSlices(u32, &.{ 0, 2, 1 }, m.triangle_materials);
+        // Materials in the order primitives first use them: the first, glTF's default, the second.
+        try testing.expectEqualSlices(u32, &.{ 0, 1, 2 }, m.triangle_materials);
         try expectClose(&.{ 11, 0, 0 }, &m.vertices[1].position);
         try expectClose(&.{ 0, 0, 1 }, &m.vertices[1].normal);
         try testing.expectEqual(@as(f32, 1), m.vertices[2].v);
@@ -599,14 +800,14 @@ test "a scene as .gltf with external files and as .glb, flattened into world spa
         try testing.expectEqual(@as(f32, 0.5), a.normal_scale);
         try testing.expectEqual(@as(f32, 0.3), a.alpha_cutoff);
         try testing.expectEqual(@as(u32, 1), a.two_sided);
-        const b = m.materials[1];
+        try testing.expectEqual(baked.Material{}, m.materials[1]);
+        const b = m.materials[2];
         try testing.expectEqual(@as(u32, 1), b.metallic_roughness_texture);
         try testing.expectEqual(@as(u32, baked.no_texture), b.base_color_texture);
         try testing.expectEqual(@as(f32, 0), b.metallic_factor);
         try testing.expectEqual(@as(f32, 0.75), b.roughness_factor);
         try testing.expectEqual(@as(f32, 0), b.alpha_cutoff);
         try testing.expectEqual(@as(u32, 0), b.two_sided);
-        try testing.expectEqual(baked.Material{}, m.materials[2]);
         // The PNG file as colour, and the PNG in the buffer as data, once though two materials use it.
         try testing.expectEqual(@as(usize, 2), m.textures.len);
         try testing.expect(m.textures[0].srgb and !m.textures[1].srgb);
@@ -639,24 +840,159 @@ test "what the reader does not support is an error naming it" {
     @memcpy(bin[72..], "\xff\xd8\xff\xe0"); // the start of a JPEG
     try tmp.dir.writeFile(io, .{ .sub_path = "t.bin", .data = &bin });
     const plain = "\"meshes\": [{\"primitives\": [{\"attributes\": {\"POSITION\": 0, \"NORMAL\": 1}}]}]";
+    // Materials are read when a primitive uses them.
+    const used = "\"meshes\": [{\"primitives\": [{\"attributes\": {\"POSITION\": 0, \"NORMAL\": 1}, \"material\": 0}]}], ";
+    const textures = "\"textures\": [{\"source\": 0}], \"images\": [{\"bufferView\": 1}]";
     const cases = [_]struct { []const u8, Error, []const u8 }{
         .{ "\"extensionsUsed\": [\"KHR_draco_mesh_compression\"], " ++ plain, error.DracoCompressionUnsupported, "KHR_draco_mesh_compression" },
         .{ "\"extensionsRequired\": [\"EXT_meshopt_compression\"], " ++ plain, error.MeshoptCompressionUnsupported, "EXT_meshopt_compression" },
         .{ "\"extensionsUsed\": [\"KHR_texture_basisu\"], " ++ plain, error.Ktx2Unsupported, "KHR_texture_basisu" },
-        .{ "\"extensionsUsed\": [\"KHR_texture_transform\"], " ++ plain, error.GltfExtensionUnsupported, "KHR_texture_transform" },
+        .{ "\"extensionsUsed\": [\"KHR_texture_transform\", \"KHR_materials_clearcoat\"], " ++ plain, error.GltfExtensionUnsupported, "KHR_materials_clearcoat" },
         .{ "\"skins\": [{\"joints\": [0]}], " ++ plain, error.SkinsUnsupported, "t.gltf" },
         .{ "\"meshes\": [{\"primitives\": [{\"attributes\": {\"POSITION\": 0, \"NORMAL\": 1}, \"targets\": [{\"POSITION\": 1}]}]}]", error.MorphTargetsUnsupported, "meshes[0].primitives[0]" },
         .{ "\"meshes\": [{\"primitives\": [{\"attributes\": {\"POSITION\": 0, \"NORMAL\": 1}, \"mode\": 5}]}]", error.PrimitiveModeUnsupported, "meshes[0].primitives[0]" },
         .{ "\"meshes\": [{\"primitives\": [{\"attributes\": {\"POSITION\": 0}}]}]", error.MissingNormals, "meshes[0].primitives[0]" },
         .{ "\"meshes\": [{\"primitives\": [{\"attributes\": {\"POSITION\": 0, \"NORMAL\": 2}}]}]", error.SparseAccessorsUnsupported, "meshes[0].primitives[0]" },
-        .{ "\"materials\": [{\"pbrMetallicRoughness\": {\"baseColorTexture\": {\"index\": 0}}}], \"textures\": [{\"source\": 0}], \"images\": [{\"bufferView\": 1, \"mimeType\": \"image/jpeg\"}], " ++ plain, error.JpegUnsupported, "images[0]" },
-        .{ "\"materials\": [{\"alphaMode\": \"BLEND\"}], " ++ plain, error.AlphaBlendUnsupported, "materials[0]" },
-        .{ "\"materials\": [{\"occlusionTexture\": {\"index\": 0}}], " ++ plain, error.OcclusionTextureUnsupported, "materials[0]" },
+        .{ "\"meshes\": [{\"primitives\": [{\"attributes\": {\"POSITION\": 0, \"NORMAL\": 1, \"JOINTS_0\": 0}}]}]", error.SkinsUnsupported, "meshes[0].primitives[0]" },
+        .{ "\"meshes\": [{\"primitives\": [{\"attributes\": {\"POSITION\": 0, \"NORMAL\": 1, \"COLOUR_0\": 0}}]}]", error.GltfAttributeUnsupported, "COLOUR_0" },
+        .{ used ++ "\"materials\": [{\"pbrMetallicRoughness\": {\"baseColorTexture\": {\"index\": 0}}}], " ++ textures, error.MalformedJpeg, "images[0]" },
+        .{ used ++ "\"materials\": [{\"occlusionTexture\": {\"index\": 0}}]", error.OcclusionTextureUnsupported, "materials[0]" },
+        .{ used ++ "\"materials\": [{\"pbrMetallicRoughness\": {\"baseColorTexture\": {\"index\": 0}}, \"normalTexture\": {\"index\": 0, \"texCoord\": 1}}], " ++ textures, error.TexCoordSetsDiffer, "materials[0]" },
+        .{ used ++ "\"materials\": [{\"pbrMetallicRoughness\": {\"baseColorTexture\": {\"index\": 0}}, \"normalTexture\": {\"index\": 0, \"extensions\": {\"KHR_texture_transform\": {\"texCoord\": 1}}}}], " ++ textures, error.TexCoordSetsDiffer, "materials[0]" },
+        .{ used ++ "\"materials\": [{\"pbrMetallicRoughness\": {\"baseColorTexture\": {\"index\": 0, \"extensions\": {\"KHR_texture_transform\": {\"scale\": [2, 2]}}}}, \"normalTexture\": {\"index\": 0}}], " ++ textures, error.TextureTransformsDiffer, "materials[0]" },
     };
     for (cases) |c| {
         try tmp.dir.writeFile(io, .{ .sub_path = "t.gltf", .data = try std.mem.concat(gpa, u8, &.{ "{\"asset\": {\"version\": \"2.0\"}, ", triangle, ", ", c[0], "}" }) });
         var detail: []const u8 = "";
-        try testing.expectError(c[1], load(gpa, io, tmp.dir, "t.gltf", &detail));
+        try testing.expectError(c[1], load(gpa, io, tmp.dir, "t.gltf", .{}, &detail));
+        try testing.expectEqualStrings(c[2], detail);
+    }
+}
+
+/// Writes t.gltf, with `body` after one triangle's accessors (0 positions, 1 normals, 2 texture coordinates,
+/// 3 indices) and buffer views (2 is `image`), and t.bin.
+fn writeTriangle(gpa: std.mem.Allocator, dir: std.Io.Dir, image: []const u8, body: []const u8) !void {
+    const io = testing.io;
+    const bin = try Bin.make(gpa, image);
+    try dir.writeFile(io, .{ .sub_path = "t.bin", .data = bin.bytes });
+    try dir.writeFile(io, .{ .sub_path = "t.gltf", .data = try std.fmt.allocPrint(gpa,
+        \\{{"asset": {{"version": "2.0"}},
+        \\ "accessors": [{{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"}},
+        \\               {{"bufferView": 0, "byteOffset": 36, "componentType": 5126, "count": 3, "type": "VEC3"}},
+        \\               {{"bufferView": 0, "byteOffset": 72, "componentType": 5126, "count": 3, "type": "VEC2"}},
+        \\               {{"bufferView": 1, "componentType": 5121, "count": 3, "type": "SCALAR"}}],
+        \\ "bufferViews": [{{"buffer": 0, "byteLength": 96}}, {{"buffer": 0, "byteOffset": 96, "byteLength": 40}},
+        \\                 {{"buffer": 0, "byteOffset": 136, "byteLength": {d}}}],
+        \\ "buffers": [{{"uri": "t.bin", "byteLength": {d}}}], {s}}}
+    , .{ image.len, bin.bytes.len, body }) });
+}
+
+const textured_triangle = "{\"attributes\": {\"POSITION\": 0, \"NORMAL\": 1, \"TEXCOORD_0\": 2}, \"indices\": 3";
+
+test "accepted but not drawn: listed, never silent; BLEND alpha-tested; texture coordinates as the material reads them" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    // The second material would be refused, but no primitive uses it, so it is never read.
+    try writeTriangle(gpa, tmp.dir, @embedFile("testdata/grey8.png"),
+        \\"extensionsUsed": ["KHR_texture_transform", "KHR_materials_specular"], "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}],
+        \\"meshes": [{"primitives": [{"attributes": {"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 1, "TEXCOORD_1": 2, "COLOR_0": 1, "_WIND": 1}, "indices": 3, "material": 0}]}],
+        \\"materials": [{"name": "leaves", "alphaMode": "BLEND", "doubleSided": true, "extensions": {"KHR_materials_specular": {}},
+        \\               "pbrMetallicRoughness": {"baseColorTexture": {"index": 0, "texCoord": 1, "extensions": {"KHR_texture_transform": {"offset": [0.5, 0.25], "rotation": 1.5707963268, "scale": [2, 3]}}}}},
+        \\              {"name": "unused", "occlusionTexture": {"index": 0}}],
+        \\"textures": [{"source": 0}], "images": [{"bufferView": 2}]
+    );
+    var detail: []const u8 = "";
+    const model = try load(gpa, testing.io, tmp.dir, "t.gltf", .{}, &detail);
+    const want = [_][]const u8{
+        "ignored: KHR_materials_specular (the material model has no specular or index of refraction terms)",
+        "changed: leaves: alphaMode BLEND baked as alpha test at cutoff 0.5",
+        "ignored: TEXCOORD_0 (no texture reads it)",
+        "ignored: COLOR_0 (vertex colours are not drawn)",
+        "ignored: _WIND (an application's own attribute)",
+        "warning: leaves is alpha-tested, but its base colour is opaque everywhere (give it an alpha mask)",
+    };
+    try testing.expectEqual(want.len, model.notes.len);
+    for (want, model.notes) |w, n| try testing.expectEqualStrings(w, n);
+    try testing.expectEqual(@as(usize, 1), model.input.materials.len);
+    try testing.expectEqual(@as(f32, 0.5), model.input.materials[0].alpha_cutoff);
+    try testing.expect(bake.dilates(model.input.materials[0]));
+    // Scaled by (2, 3), turned a quarter (u to -v, v to u), moved by (0.5, 0.25): (u, v) to (3 v + 0.5, 0.25 - 2 u).
+    const v = model.input.vertices;
+    try expectClose(&.{ 0.5, 0.25, 0.5, -1.75, 3.5, 0.25 }, &.{ v[0].u, v[0].v, v[1].u, v[1].v, v[2].u, v[2].v });
+}
+
+test "one node, in its own frame" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try writeTriangle(gpa, tmp.dir, "",
+        \\"scenes": [{"nodes": [0, 2]}],
+        \\"nodes": [{"name": "row", "translation": [10, 2, 5], "children": [1]},
+        \\          {"name": "plant", "translation": [3, 1, 4], "rotation": [0, 0.70710678, 0, 0.70710678], "mesh": 0},
+        \\          {"name": "other", "translation": [-7, 0, 0], "mesh": 0}, {"name": "twin"}, {"name": "twin"}],
+        \\"meshes": [{"primitives": [{"attributes": {"POSITION": 0, "NORMAL": 1}, "indices": 3}]}]
+    );
+    var detail: []const u8 = "";
+    const io = testing.io;
+    const whole = try load(gpa, io, tmp.dir, "t.gltf", .{}, &detail);
+    try testing.expectEqual(@as(usize, 6), whole.input.vertices.len);
+    // Turned a quarter about y and lifted 3 with its parent, but moved back over the origin.
+    const plant = try load(gpa, io, tmp.dir, "t.gltf", .{ .node = "plant" }, &detail);
+    const v = plant.input.vertices;
+    try testing.expectEqual(@as(usize, 3), v.len);
+    try expectClose(&.{ 0, 3, 0, 0, 3, -1, 0, 4, 0 }, &(v[0].position ++ v[1].position ++ v[2].position));
+    try expectClose(&.{ 1, 0, 0 }, &v[0].normal);
+    try testing.expectEqualStrings("moved: node plant by (-13.000, 0, -9.000) to stand at the origin", plant.notes[0]);
+    try testing.expectError(error.NodeNotFound, load(gpa, io, tmp.dir, "t.gltf", .{ .node = "tree" }, &detail));
+    try testing.expectEqualStrings("tree", detail);
+    try testing.expectError(error.AmbiguousNodeName, load(gpa, io, tmp.dir, "t.gltf", .{ .node = "twin" }, &detail));
+}
+
+test "an alpha mask becomes the alpha of a material's base colour" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const io = testing.io;
+    try tmp.dir.writeFile(io, .{ .sub_path = "grey.png", .data = @embedFile("testdata/grey8.png") });
+    try tmp.dir.writeFile(io, .{ .sub_path = "colour.png", .data = @embedFile("testdata/rgb8.png") });
+    try tmp.dir.writeFile(io, .{ .sub_path = "small.jpg", .data = @embedFile("testdata/jpeg_grey.jpg") });
+    // "leaf" reads the same 5x5 image as base colour and as normals; "plain" has no texture; "spare" is unused.
+    try writeTriangle(gpa, tmp.dir, @embedFile("testdata/rgb8.png"), "\"scenes\": [{\"nodes\": [0]}], \"nodes\": [{\"mesh\": 0}], " ++
+        "\"meshes\": [{\"primitives\": [" ++ textured_triangle ++ ", \"material\": 0}, " ++ textured_triangle ++ ", \"material\": 1}]}], " ++
+        \\"materials": [{"name": "leaf", "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}, "normalTexture": {"index": 0}},
+        \\              {"name": "plain"}, {"name": "spare"}, {"name": "twin"}, {"name": "twin"}],
+        \\"textures": [{"source": 0}], "images": [{"bufferView": 2}]
+    );
+    var detail: []const u8 = "";
+    const mask: AlphaMask = .{ .material = "leaf", .path = "grey.png" };
+    const model = try load(gpa, io, tmp.dir, "t.gltf", .{ .alpha_masks = &.{ mask, .{ .material = "spare", .path = "grey.png" } } }, &detail);
+    const leaf = model.input.materials[0];
+    try testing.expectEqual(@as(f32, 0.5), leaf.alpha_cutoff);
+    const grey = try png.decode(gpa, @embedFile("testdata/grey8.png"));
+    for (0..25) |p| {
+        try testing.expectEqual(grey.pixels[p * 4], model.input.textures[leaf.base_color_texture].image.pixels[p * 4 + 3]);
+        try testing.expectEqual(@as(u8, 255), model.input.textures[leaf.normal_texture].image.pixels[p * 4 + 3]);
+    }
+    try testing.expectEqualStrings("changed: leaf: opaque, made alpha-tested at cutoff 0.5 by its alpha mask", model.notes[0]);
+    try testing.expectEqualStrings("ignored: the alpha mask of spare (no baked primitive has the material)", model.notes[1]);
+    try testing.expectEqualStrings("grey.png", model.files[model.files.len - 1]);
+
+    const cases = [_]struct { AlphaMask, Error, []const u8 }{
+        .{ .{ .material = "bark", .path = "grey.png" }, error.MaterialNotFound, "bark" },
+        .{ .{ .material = "twin", .path = "grey.png" }, error.AmbiguousMaterialName, "twin" },
+        .{ .{ .material = "plain", .path = "grey.png" }, error.AlphaMaskWithoutTexture, "plain" },
+        .{ .{ .material = "leaf", .path = "colour.png" }, error.AlphaMaskNotGrey, "colour.png" },
+        .{ .{ .material = "leaf", .path = "small.jpg" }, error.AlphaMaskSizeMismatch, "small.jpg" },
+    };
+    for (cases) |c| {
+        try testing.expectError(c[1], load(gpa, io, tmp.dir, "t.gltf", .{ .alpha_masks = &.{c[0]} }, &detail));
         try testing.expectEqualStrings(c[2], detail);
     }
 }

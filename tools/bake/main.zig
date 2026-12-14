@@ -1,7 +1,13 @@
-//! `bake <input> <output> [depfile]`: bakes a mesh into the engine's clustered LOD format
-//! (src/render/baked.zig). The input is glTF 2.0 (`.gltf` or `.glb`) with its materials and PNG
+//! `bake [options] <input> <output> [depfile]`: bakes a mesh into the engine's clustered LOD format
+//! (src/render/baked.zig). The input is glTF 2.0 (`.gltf` or `.glb`) with its materials and PNG or JPEG
 //! textures, or OBJ as one untextured material. Runs on the build machine, called by a project's build;
 //! the depfile lists every file read, so the build bakes again when any of them changes.
+//!
+//! Options, each before the input:
+//!   --node NAME              glTF: only this node and its children, standing at the origin (see gltf.Options.node)
+//!   --alpha MATERIAL=IMAGE   glTF: a greyscale PNG or JPEG becomes the alpha of the material's base colour; repeatable
+//!   --max-texture-size N     textures larger than N are halved until they fit
+//!   --triangle-budget N      a mesh of more triangles is simplified to about N before its hierarchy is built
 
 const std = @import("std");
 const baked = @import("baked");
@@ -9,22 +15,60 @@ const bake = @import("bake.zig");
 const gltf = @import("gltf.zig");
 const obj = @import("obj.zig");
 
+const usage = "usage: bake [--node NAME] [--alpha MATERIAL=IMAGE]... [--max-texture-size N] [--triangle-budget N] <input.gltf|input.glb|input.obj> <output> [depfile]\n";
+
 pub fn main(init: std.process.Init) !u8 {
     const arena = init.arena.allocator();
-    const args = try init.minimal.args.toSlice(arena);
-    if (args.len != 3 and args.len != 4) {
-        std.debug.print("usage: bake <input.gltf|input.glb|input.obj> <output> [depfile]\n", .{});
+    const all = try init.minimal.args.toSlice(arena);
+    var options: gltf.Options = .{};
+    var masks: std.ArrayList(gltf.AlphaMask) = .empty;
+    var max_texture_size: u32 = baked.max_texture_size;
+    var triangle_budget: ?usize = null;
+    var at: usize = 1;
+    while (at + 1 < all.len and std.mem.startsWith(u8, all[at], "--")) : (at += 2) {
+        const name = all[at];
+        const value = all[at + 1];
+        if (std.mem.eql(u8, name, "--node")) {
+            options.node = value;
+        } else if (std.mem.eql(u8, name, "--alpha")) {
+            // The first '=' splits, so the image's path may hold one.
+            const split = std.mem.indexOfScalar(u8, value, '=') orelse {
+                std.debug.print("bake: --alpha {s}: not MATERIAL=IMAGE\n", .{value});
+                return 2;
+            };
+            try masks.append(arena, .{ .material = value[0..split], .path = value[split + 1 ..] });
+        } else if (std.mem.eql(u8, name, "--max-texture-size") or std.mem.eql(u8, name, "--triangle-budget")) {
+            const n = std.fmt.parseInt(u32, value, 10) catch 0;
+            if (n == 0) {
+                std.debug.print("bake: {s} {s}: not a whole number above 0\n", .{ name, value });
+                return 2;
+            }
+            if (std.mem.eql(u8, name, "--max-texture-size")) max_texture_size = n else triangle_budget = n;
+        } else {
+            std.debug.print("bake: unknown option {s}\n" ++ usage, .{name});
+            return 2;
+        }
+    }
+    options.alpha_masks = masks.items;
+    const args = all[at..];
+    if (args.len != 2 and args.len != 3) {
+        std.debug.print(usage, .{});
         return 2;
     }
     const io = init.io;
     const gpa = init.gpa;
     const start = std.Io.Timestamp.now(io, .awake);
-    const path = args[1];
+    const path = args[0];
     const cwd = std.Io.Dir.cwd();
 
     const extension = std.fs.path.extension(path);
     var files: []const []const u8 = &.{path};
-    const input: bake.Input = if (std.ascii.eqlIgnoreCase(extension, ".obj")) blk: {
+    var notes: []const []const u8 = &.{};
+    var input: bake.Input = if (std.ascii.eqlIgnoreCase(extension, ".obj")) blk: {
+        if (options.node != null or options.alpha_masks.len > 0) {
+            std.debug.print("bake: {s}: --node and --alpha are for glTF only\n", .{path});
+            return 2;
+        }
         const text = cwd.readFileAlloc(io, path, arena, .unlimited) catch |err| {
             std.debug.print("bake: cannot read {s}: {t}\n", .{ path, err });
             return 1;
@@ -37,26 +81,29 @@ pub fn main(init: std.process.Init) !u8 {
         break :blk .{ .vertices = mesh.vertices, .indices = mesh.indices };
     } else if (std.ascii.eqlIgnoreCase(extension, ".gltf") or std.ascii.eqlIgnoreCase(extension, ".glb")) blk: {
         var detail: []const u8 = "";
-        const model = gltf.load(arena, io, cwd, path, &detail) catch |err| {
+        const model = gltf.load(arena, io, cwd, path, options, &detail) catch |err| {
             std.debug.print("{s}: {s}: {t}\n", .{ path, detail, err });
             return 1;
         };
         files = model.files;
+        notes = model.notes;
         break :blk model.input;
     } else {
         std.debug.print("bake: {s}: not .gltf, .glb or .obj\n", .{path});
         return 1;
     };
+    input.max_texture_size = max_texture_size;
+    input.triangle_budget = triangle_budget;
 
     const result = try bake.bake(gpa, input);
     defer gpa.free(result.blob);
-    try cwd.writeFile(io, .{ .sub_path = args[2], .data = result.blob });
-    if (args.len == 4) {
+    try cwd.writeFile(io, .{ .sub_path = args[1], .data = result.blob });
+    if (args.len == 3) {
         var depfile: std.Io.Writer.Allocating = .init(arena);
-        try depfile.writer.print("{s}:", .{escape(arena, args[2])});
+        try depfile.writer.print("{s}:", .{escape(arena, args[1])});
         for (files) |f| try depfile.writer.print(" {s}", .{escape(arena, f)});
         try depfile.writer.writeByte('\n');
-        try cwd.writeFile(io, .{ .sub_path = args[3], .data = depfile.written() });
+        try cwd.writeFile(io, .{ .sub_path = args[2], .data = depfile.written() });
     }
 
     const m = try baked.read(result.blob);
@@ -66,16 +113,26 @@ pub fn main(init: std.process.Init) !u8 {
         coarsest_clusters += 1;
         coarsest_triangles += c.triangleCount();
     };
+    var largest: u32 = 0;
+    for (m.textures) |t| largest = @max(largest, t.width, t.height);
     const seconds = @as(f64, @floatFromInt(start.untilNow(io, .awake).toNanoseconds())) / 1e9;
     const textures = m.texture_data.len + m.textures.len * @sizeOf(baked.Texture);
     // To stdout, which a build keeps quiet; stderr output makes zig build report the step as a failed command.
-    var buffer: [512]u8 = undefined;
+    var buffer: [1024]u8 = undefined;
     var stdout = std.Io.File.stdout().writerStreaming(io, &buffer);
-    try stdout.interface.print("bake {s}: {d} triangles in, {d} materials, {d} clusters, {d} levels, coarsest form {d} clusters with {d} triangles, {d} bytes ({d} geometry, {d} textures), {d:.2} s\n", .{
-        std.fs.path.basename(path), input.indices.len / 3,          m.materials.len, m.clusters.len, result.levels, coarsest_clusters, coarsest_triangles,
-        result.blob.len,            result.blob.len - textures, textures,        seconds,
+    const w = &stdout.interface;
+    try w.print("bake {s}{s}{s}: {d} triangles in", .{ std.fs.path.basename(path), if (options.node != null) " node " else "", options.node orelse "", input.indices.len / 3 });
+    if (result.budget) |b| {
+        try w.print(", {d} after the budget (error {e:.2}", .{ result.triangles, b.@"error" });
+        if (b.leaf_area) |a| try w.print(", leaf area kept {d:.0}%", .{a * 100});
+        try w.writeAll(")");
+    }
+    try w.print(", {d} materials, {d} textures up to {d}, {d} clusters, {d} levels, coarsest form {d} clusters with {d} triangles, {d} bytes ({d} geometry, {d} textures), {d:.2} s\n", .{
+        m.materials.len, m.textures.len,             largest,  m.clusters.len, result.levels, coarsest_clusters, coarsest_triangles,
+        result.blob.len, result.blob.len - textures, textures, seconds,
     });
-    try stdout.interface.flush();
+    for (notes) |n| try w.print("  {s}\n", .{n});
+    try w.flush();
     return 0;
 }
 
@@ -89,4 +146,5 @@ test {
     _ = obj;
     _ = gltf;
     _ = @import("png.zig");
+    _ = @import("jpeg.zig");
 }
