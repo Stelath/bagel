@@ -94,6 +94,7 @@ pub fn main(init: std.process.Init) !u8 {
     };
     input.max_texture_size = max_texture_size;
     input.triangle_budget = triangle_budget;
+    input.io = io;
 
     const result = try bake.bake(gpa, input);
     defer gpa.free(result.blob);
@@ -106,7 +107,7 @@ pub fn main(init: std.process.Init) !u8 {
         try cwd.writeFile(io, .{ .sub_path = args[2], .data = depfile.written() });
     }
 
-    const m = try baked.read(result.blob);
+    const m = try baked.readDetailed(result.blob);
     var coarsest_clusters: usize = 0;
     var coarsest_triangles: usize = 0;
     for (m.clusters) |c| if (c.parent_error == std.math.floatMax(f32)) {
@@ -117,6 +118,7 @@ pub fn main(init: std.process.Init) !u8 {
     for (m.textures) |t| largest = @max(largest, t.width, t.height);
     const seconds = @as(f64, @floatFromInt(start.untilNow(io, .awake).toNanoseconds())) / 1e9;
     const textures = m.texture_data.len + m.textures.len * @sizeOf(baked.Texture);
+    const voxel_bytes = m.voxel_levels.len * @sizeOf(baked.VoxelLevel) + m.bricks.len * @sizeOf(baked.Brick) + m.voxels.len * @sizeOf(baked.Voxel);
     // To stdout, which a build keeps quiet; stderr output makes zig build report the step as a failed command.
     var buffer: [1024]u8 = undefined;
     var stdout = std.Io.File.stdout().writerStreaming(io, &buffer);
@@ -127,9 +129,17 @@ pub fn main(init: std.process.Init) !u8 {
         if (b.leaf_area) |a| try w.print(", leaf area kept {d:.0}%", .{a * 100});
         try w.writeAll(")");
     }
-    try w.print(", {d} materials, {d} textures up to {d}, {d} clusters, {d} levels, coarsest form {d} clusters with {d} triangles, {d} bytes ({d} geometry, {d} textures), {d:.2} s\n", .{
-        m.materials.len, m.textures.len,             largest,  m.clusters.len, result.levels, coarsest_clusters, coarsest_triangles,
-        result.blob.len, result.blob.len - textures, textures, seconds,
+    try w.print(", {d} materials, {d} textures up to {d}, {d} clusters, {d} levels, coarsest form {d} clusters with {d} triangles, {d} bytes ({d} geometry, {d} textures, {d} voxels), {d:.2} s\n", .{
+        m.materials.len, m.textures.len,                           largest,  m.clusters.len, result.levels, coarsest_clusters, coarsest_triangles,
+        result.blob.len, result.blob.len - textures - voxel_bytes, textures, voxel_bytes,    seconds,
+    });
+    try w.print("  voxels: {d} levels of", .{m.voxel_levels.len});
+    for (m.voxel_levels, 0..) |l, k| {
+        const end = if (k + 1 < m.voxel_levels.len) m.voxel_levels[k + 1].first_voxel else m.voxels.len;
+        try w.print("{s} {d}", .{ if (k == 0) "" else ",", end - l.first_voxel });
+    }
+    try w.print(" voxels, finest {d:.3} m, {d} records, {d} bricks, {d} bytes, {d:.3} s\n", .{
+        if (m.voxel_levels.len > 0) m.voxel_levels[0].voxel_size else 0, m.voxels.len, m.bricks.len, voxel_bytes, result.voxel_seconds,
     });
     for (notes) |n| try w.print("  {s}\n", .{n});
     try w.flush();
@@ -147,4 +157,5 @@ test {
     _ = gltf;
     _ = @import("png.zig");
     _ = @import("jpeg.zig");
+    _ = @import("voxel.zig");
 }

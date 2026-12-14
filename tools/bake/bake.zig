@@ -1,11 +1,12 @@
 //! Turns a triangle mesh with materials into the baked format (src/render/baked.zig): one cluster
 //! hierarchy per material, built by meshoptimizer's clodBuild, merged and sorted for the selection walk,
-//! and every texture with its mip chain.
+//! every texture with its mip chain, and the voxel form (voxel.zig).
 
 const std = @import("std");
 const baked = @import("baked");
 const meshopt = @import("meshopt.zig");
 const png = @import("png.zig");
+const voxel = @import("voxel.zig");
 
 pub const Texture = struct {
     image: png.Image,
@@ -26,6 +27,8 @@ pub const Input = struct {
     max_texture_size: u32 = baked.max_texture_size,
     /// A mesh with more triangles is simplified to about this many before its hierarchy is built; see `simplify`.
     triangle_budget: ?usize = null,
+    /// Only to time the voxel form for `Result.voxel_seconds`.
+    io: ?std.Io = null,
 };
 
 pub const Result = struct {
@@ -36,6 +39,8 @@ pub const Result = struct {
     triangles: usize,
     /// Set when the budget simplified the mesh.
     budget: ?Budget = null,
+    /// Time spent building the voxel form; 0 without `Input.io`.
+    voxel_seconds: f64 = 0,
 };
 
 pub const Budget = struct {
@@ -69,6 +74,13 @@ pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
     };
     const vertices = input.vertices;
     const triangles = input.indices.len / 3;
+
+    // From the triangles the hierarchy starts from, the budget's if there is one: what the clusters show
+    // nearest, before dilation moves any vertex.
+    const voxel_start = if (input.io) |io| std.Io.Timestamp.now(io, .awake) else null;
+    const voxels = try voxel.build(gpa, input);
+    defer voxels.deinit(gpa);
+    const voxel_seconds = if (voxel_start) |s| @as(f64, @floatFromInt(s.untilNow(input.io.?, .awake).toNanoseconds())) / 1e9 else 0;
 
     // Dilation moves positions in place as it goes, so clodBuild gets a copy, fresh for each material.
     const work = try gpa.alloc(baked.Vertex, vertices.len);
@@ -143,7 +155,10 @@ pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
         .materials = input.materials,
         .textures = textures.items,
         .texture_data = texels.items,
-    }), .levels = levels, .triangles = triangles, .budget = if (budget) |b| b.budget else null };
+        .voxel_levels = voxels.levels,
+        .bricks = voxels.bricks,
+        .voxels = voxels.voxels,
+    }), .levels = levels, .triangles = triangles, .budget = if (budget) |b| b.budget else null, .voxel_seconds = voxel_seconds };
 }
 
 fn validate(input: Input) !void {
@@ -364,7 +379,7 @@ fn halve(src: []const u8, w: u32, h: u32, dst: []u8, srgb: bool) void {
     };
 }
 
-const srgb_to_linear = blk: {
+pub const srgb_to_linear = blk: {
     @setEvalBranchQuota(1_000_000);
     var table: [256]f32 = undefined;
     for (&table, 0..) |*l, i| {
