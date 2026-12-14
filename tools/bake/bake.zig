@@ -90,13 +90,12 @@ pub const Budget = struct {
     leaf_area: ?f32,
 };
 
-/// Whether a material is foliage: two-sided, alpha-tested or not, so leaves baked opaque stay foliage. Its
-/// simplified clusters grow their open borders to keep their area, which thin open surfaces such as leaves need
-/// and other meshes must not get, and the voxel form treats it as thin.
-/// shortcut: a two-sided material that is not foliage (cloth, a flag) is treated as foliage; give the material a
-/// flag when such an asset arrives.
+/// Whether a material is foliage: two-sided and alpha-tested, as the file has it (scanned assets mark bark and
+/// rock two-sided too). Its simplified clusters grow their open borders to keep their area, which thin open
+/// surfaces such as leaves need and other meshes must not get, and the voxel form treats it as thin. A leaf whose
+/// alpha test the bake drops keeps its cutoff negated until it is written, so it stays foliage.
 pub fn dilates(m: baked.Material) bool {
-    return m.two_sided == 1;
+    return m.two_sided == 1 and m.alpha_cutoff != 0;
 }
 
 /// An alpha-tested material whose alpha test passes over at least this share of its full-detail area is baked
@@ -136,7 +135,8 @@ pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
         if (subset.items.len == 0) continue;
         const area = keptArea(vertices, subset.items, m.*, input.textures);
         share.* = @floatCast(area[1] / area[0]);
-        if (area[1] >= opaque_share * area[0]) m.alpha_cutoff = 0;
+        // Negated rather than 0: nothing tests alpha below 0, and `dilates` still knows it for foliage.
+        if (area[1] >= opaque_share * area[0]) m.alpha_cutoff = -m.alpha_cutoff;
     }
     input.materials = materials;
 
@@ -231,6 +231,7 @@ pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
 
     var levels: u32 = 0;
     for (out.groups.items) |g| levels = @max(levels, @as(u32, @intCast(g.depth)) + 1);
+    for (materials) |*m| m.alpha_cutoff = @max(m.alpha_cutoff, 0);
     return .{ .blob = try baked.write(gpa, .{
         .bounds = bounds(out.vertices.items, clusters),
         .vertices = out.vertices.items,
@@ -319,6 +320,7 @@ fn validate(input: Input) !void {
     if (input.triangle_materials.len != 0 and input.triangle_materials.len != triangles) return error.InvalidMesh;
     if (input.materials.len == 0 or input.materials.len > 1 << 24) return error.InvalidMesh;
     for (input.triangle_materials) |m| if (m >= input.materials.len) return error.InvalidMesh;
+    for (input.materials) |m| if (!(m.alpha_cutoff >= 0 and m.alpha_cutoff <= 1)) return error.InvalidMesh;
     for (input.materials) |m| for ([_]u32{ m.base_color_texture, m.normal_texture, m.metallic_roughness_texture }, 0..) |t, k| {
         if (t != baked.no_texture and t >= input.textures.len) return error.InvalidMesh;
         // Base colour is sRGB, normal maps and metallic-roughness linear.
@@ -1050,9 +1052,16 @@ test "an alpha test that passes over a material's whole area is dropped; a real 
     try testing.expectEqual(@as(f32, 0), mesh.materials[0].alpha_cutoff);
     try testing.expectEqual(@as(u32, 1), mesh.materials[0].two_sided);
     try testing.expectEqual(@as(f32, 0.5), mesh.materials[1].alpha_cutoff);
-    // Everything, the voxel form included, is as if the file had asked for an opaque material.
-    input.materials = &.{ .{ .base_color_texture = 0, .two_sided = 1 }, input.materials[1] };
-    try testing.expectEqualSlices(u8, (try bake(gpa, input)).blob, result.blob);
+    // It stays foliage: its voxels are thin, unlike those of a two-sided material the file asked to be opaque.
+    const as_opaque = input.materials[1..];
+    input.materials = &.{ .{ .base_color_texture = 0, .two_sided = 1 }, as_opaque[0] };
+    try testing.expect(!std.mem.eql(u8, (try bake(gpa, input)).blob, result.blob));
+    // One-sided, everything, the voxel form included, is as if the file had asked for an opaque material.
+    input.materials = &.{ .{ .base_color_texture = 0, .alpha_cutoff = 0.5 }, as_opaque[0] };
+    const one_sided = try bake(gpa, input);
+    try testing.expectEqual(@as(?f32, 1), one_sided.alpha_shares[0]);
+    input.materials = &.{ .{ .base_color_texture = 0 }, as_opaque[0] };
+    try testing.expectEqualSlices(u8, (try bake(gpa, input)).blob, one_sided.blob);
 }
 
 /// 300 leaves and a torus (`leavesAndTorus`), the leaves two-sided and alpha-tested with a texture clear on its
@@ -1159,10 +1168,11 @@ test "covered area by level: a flat square half cut out, and dilated leaves" {
     // at 64 points each.
     try testing.expect(square.coverage.len >= 5);
     for (square.coverage) |c| try testing.expect(c.share > 0.95 and c.share < 1.1);
-    // 300 leaves two-sided and opaque, which dilate, beside a torus, which is neither alpha-tested nor foliage and so
-    // has no entries. Measured: 100.1%, 100.5%, 101.1%, 104%, 112%, 123%, 137% and 154% at levels 1 to 8.
+    // 300 leaves, two-sided and alpha-tested with nothing to cut, so foliage baked opaque, which dilates, beside a torus,
+    // which is neither and so has no entries. Measured: 100.1%, 100.5%, 101.1%, 104%, 112%, 123%, 137% and 154%.
     const leaves = try leavesAndTorus(gpa, 300);
-    const cloud = try bake(gpa, .{ .vertices = leaves.vertices, .indices = leaves.indices, .triangle_materials = leaves.materials, .materials = &.{ .{ .two_sided = 1 }, .{} } });
+    const cloud = try bake(gpa, .{ .vertices = leaves.vertices, .indices = leaves.indices, .triangle_materials = leaves.materials, .materials = &.{ .{ .two_sided = 1, .alpha_cutoff = 0.5 }, .{} } });
+    try testing.expectEqual(@as(f32, 0), (try baked.read(cloud.blob)).materials[0].alpha_cutoff);
     try testing.expect(cloud.coverage.len >= 6);
     for (cloud.coverage) |c| try testing.expect(c.material == 0 and c.share > 0.99);
     // The same leaves one-sided and cut out by half: they neither dilate nor stay. Measured: 99%, 81%, 72%, 50%, 29%,

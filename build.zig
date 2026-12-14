@@ -32,7 +32,7 @@ pub const MeshSource = struct {
     max_texture_size: ?u32 = null,
     /// A mesh of more triangles is simplified to about this many before its hierarchy is built (`--triangle-budget`).
     triangle_budget: ?u32 = null,
-    /// Foliage (two-sided materials) is drawn at this many times the error of the rest of the mesh, so its
+    /// Foliage (two-sided alpha-tested materials) is drawn at this many times the error of the rest of the mesh, so its
     /// clusters switch to coarser levels sooner (`--foliage-error`, 1.5 by default; 1 for no difference).
     foliage_error: ?f32 = null,
 
