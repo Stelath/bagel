@@ -6,12 +6,13 @@ pub const Game = struct {
     name: []const u8,
     /// The file that declares the game's `init` and `update`.
     root: std.Build.LazyPath,
-    /// Meshes baked on the build machine for clustered LOD. The game reads each with `@embedFile(name)`.
+    /// Meshes baked on the build machine for clustered LOD. The game adds each with `app.addBakedMesh(name)`.
     meshes: []const MeshSource = &.{},
 };
 
 pub const MeshSource = struct {
-    /// What the game passes to `@embedFile` to get the baked blob.
+    /// What the game passes to `App.addBakedMesh`. Desktop builds install the baked file beside the
+    /// executable as `<name>.bglm` and read it at run time; the browser build embeds it.
     name: []const u8,
     /// A glTF file (`.gltf` or `.glb`) with its materials and PNG or JPEG textures, or an OBJ file, often
     /// the output of a generator the project runs at build time. The extension picks the reader.
@@ -136,6 +137,8 @@ fn addDesktop(
         .root_module = entryModule(b, engine, game, meshes, "src/entry/desktop.zig", target, optimize, gpu),
     });
     b.installArtifact(exe);
+    for (meshes, game.meshes[0..meshes.len]) |blob, mesh|
+        b.getInstallStep().dependOn(&b.addInstallFileWithDir(blob, .bin, b.fmt("{s}.bglm", .{mesh.name})).step);
 
     // SDL3 built from source, so cross-compiling needs no system install.
     const sdl = engine.builder.dependency("sdl", .{ .target = target, .optimize = optimize });
@@ -166,7 +169,10 @@ fn addDesktop(
         bagel.addImport("vk", vk_c.createModule());
     }
 
-    const run = b.addRunArtifact(exe);
+    // The installed executable, which finds the baked meshes beside it.
+    const run = std.Build.Step.Run.create(b, "run the game");
+    run.addFileArg(.{ .relative = .{ .base = .install_bin, .sub_path = exe.out_filename } });
+    run.step.dependOn(b.getInstallStep());
     run.addPassthruArgs();
     b.step("run", "Run the game").dependOn(&run.step);
 }
@@ -225,7 +231,8 @@ fn slangCompile(b: *std.Build, engine: *std.Build, name: []const u8, gpu: Gpu) ?
     return .{ slangc, slangc.addOutputFileArg(b.fmt("{s}.{s}", .{ name, shader_formats.get(gpu)[1] })) };
 }
 
-/// The engine entry point at `entry`, with the engine and the game wired in, and the game's baked `meshes` embeddable by name.
+/// The engine entry point at `entry`, with the engine and the game wired in, and the names of the game's
+/// baked `meshes` known to the engine, which embeds the blobs too in the browser.
 fn entryModule(
     b: *std.Build,
     engine: *std.Build.Dependency,
@@ -239,7 +246,6 @@ fn entryModule(
     const options = b.addOptions();
     options.addOption(Gpu, "gpu", gpu);
     options.addOption([]const u8, "name", game.name);
-    options.addOption(bool, "selftest_mesh", meshes.len > 0);
 
     const bagel = b.createModule(.{
         .root_source_file = engine.path("src/bagel.zig"),
@@ -250,18 +256,24 @@ fn entryModule(
     bagel.addImport("baked", bakedModule(b, engine.builder));
     addShaders(b, engine, bagel, gpu);
 
+    const embedded = gpu == .webgpu;
+    var list: std.Io.Writer.Allocating = .init(b.allocator);
+    const w = &list.writer;
+    w.print("pub const embedded = {};\npub const names: []const []const u8 = &.{{", .{embedded}) catch @panic("OOM");
+    for (game.meshes[0..meshes.len]) |mesh| w.print(" \"{f}\",", .{std.zig.fmtString(mesh.name)}) catch @panic("OOM");
+    w.writeAll(" };\npub const blobs: []const []const u8 = &.{") catch @panic("OOM");
+    if (embedded) for (game.meshes[0..meshes.len]) |mesh| w.print(" @embedFile(\"{f}\"),", .{std.zig.fmtString(mesh.name)}) catch @panic("OOM");
+    w.writeAll(" };\n") catch @panic("OOM");
+    const baked_meshes = b.createModule(.{ .root_source_file = b.addWriteFiles().add("baked_meshes.zig", list.written()) });
+    if (embedded) for (meshes, game.meshes[0..meshes.len]) |blob, mesh| baked_meshes.addImport(mesh.name, b.createModule(.{ .root_source_file = blob }));
+    bagel.addImport("baked_meshes", baked_meshes);
+
     const game_module = b.createModule(.{
         .root_source_file = game.root,
         .target = target,
         .optimize = optimize,
         .imports = &.{.{ .name = "bagel", .module = bagel }},
     });
-    for (meshes, game.meshes[0..meshes.len], 0..) |blob, mesh, i| {
-        const embed = b.createModule(.{ .root_source_file = blob });
-        game_module.addImport(mesh.name, embed);
-        // The self-test runs its clustered LOD checks on the first; one module, so the blob is embedded once.
-        if (i == 0) bagel.addImport("selftest_mesh", embed);
-    }
 
     return b.createModule(.{
         .root_source_file = engine.path(entry),

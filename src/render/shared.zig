@@ -28,7 +28,9 @@ pub const Camera = extern struct {
     cluster_count: u32 = 0,
     /// Pairs the draw list holds.
     capacity: u32 = 0,
-    _pad: [2]u32 = .{ 0, 0 },
+    /// Where the mesh's materials start in the renderer's material buffer.
+    material_base: u32 = 0,
+    _pad: u32 = 0,
 };
 
 pub const DrawArgs = extern struct {
@@ -71,6 +73,7 @@ test "layouts match slangc's reflection" {
         const cluster = try parse("cluster", format);
         defer cluster.deinit();
         try expectLayout(baked.Vertex, cluster.value, "vertices");
+        try expectLayout(baked.Material, cluster.value, "materials");
     }
 }
 

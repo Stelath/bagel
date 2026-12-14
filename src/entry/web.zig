@@ -26,10 +26,10 @@ var seconds: f64 = 0;
 export fn bagel_init(smoke: bool) bool {
     device = bagel.gpu.Device.init() catch |err| return failed("device", err);
     if (smoke) {
-        selftest = bagel.SelfTest.init(std.heap.wasm_allocator, &device) catch |err| return failed("self-test init", err);
+        selftest = bagel.SelfTest.init(std.heap.wasm_allocator, .failing, &device) catch |err| return failed("self-test init", err);
         return true;
     }
-    app = bagel.App.init(std.heap.wasm_allocator, &device) catch |err| return failed("app init", err);
+    app = bagel.App.init(std.heap.wasm_allocator, .failing, &device) catch |err| return failed("app init", err);
     game.init(&app) catch |err| return failed("game init", err);
     return true;
 }

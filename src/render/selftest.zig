@@ -1,14 +1,16 @@
 //! The engine self-test, run by `--smoke`. Over 1,000,000 boxes and three fixed cameras it checks
 //! (a) the GPU's visible count against the CPU reference, within 0.1 percent, and (b) that a frame
 //! with culling on is pixel-identical to one with culling off. Then, on the game's first baked mesh,
-//! which the build hands the engine, the clustered LOD checks: over a small forest of it and three
+//! loaded as the game would load it, the clustered LOD checks: over a small forest of it and three
 //! fixed cameras, (c) the GPU's pair count equals the CPU reference and (d) a frame at one pixel of
 //! error loses at most `max_coverage_loss` of the pixels a frame at full detail covers; (e) a draw
 //! list of tiny capacity keeps exactly that many pairs and reports the rest dropped; and (f) as the
 //! camera backs away from a lone instance, drawn triangles never rise. Last, (g) a texture array whose every
 //! mip level and layer is a different flat colour is drawn on quads sized to pick each level, and every
-//! quad must come back in the colour of its level and layer. It advances one frame per `frame` call and
-//! only polls readbacks, so the browser can drive it from its frame callback.
+//! quad must come back in the colour of its level and layer. And (h), on a small baked mesh of two quads
+//! in two materials, each with a texture of four coloured quadrants, every quadrant must come back in the
+//! colours of its own material's texture, factor and alpha test. It advances one frame per `frame` call
+//! and only polls readbacks, so the browser can drive it from its frame callback.
 
 const std = @import("std");
 const baked = @import("baked");
@@ -19,9 +21,7 @@ const lod = @import("lod.zig");
 const shared = @import("shared.zig");
 const render = @import("renderer.zig");
 const mesh = @import("mesh.zig");
-
-/// The game's first baked mesh, if it has one.
-const lod_blob: ?[]const u8 = if (@import("build_options").selftest_mesh) @embedFile("selftest_mesh") else null;
+const files = @import("files.zig");
 
 const instance_count = 1_000_000;
 
@@ -50,8 +50,8 @@ const distance_steps = 10;
 const first_distance = 12;
 /// Pairs the draw list holds in check (e).
 const tiny_capacity = 100;
-/// Most of the pixels covered at full detail that may go uncovered at one pixel of error. Measured on the
-/// test tree: 0.3 to 8.9% lost at 1280x720 (Metal, Vulkan), 0.6 to 16.2% at 640x480 (WebGPU).
+/// Most of the pixels covered at full detail that may go uncovered at one pixel of error. The losses
+/// measured on the test tree are recorded in docs/plan.md.
 const max_coverage_loss = 0.2;
 
 /// Check (g): a square sRGB texture array of `texture_size` texels with a full mip chain.
@@ -77,6 +77,81 @@ fn quadRect(level: usize, layer: usize) [4]f32 {
     return .{ x, @floatFromInt(8 + layer * (texture_size + 8)), side, side };
 }
 
+/// Check (h): stored sRGB texels of each material's texture, per quadrant: top left, top right, bottom left,
+/// bottom right. The second material's texture is clear in two quadrants, where its alpha test must discard.
+const quadrant_texels = [2][4][4]u8{
+    .{ .{ 255, 0, 0, 255 }, .{ 0, 255, 0, 255 }, .{ 0, 0, 255, 255 }, .{ 255, 255, 0, 255 } },
+    .{ .{ 255, 255, 255, 0 }, .{ 0, 255, 255, 255 }, .{ 255, 255, 255, 255 }, .{ 255, 255, 255, 0 } },
+};
+/// Which of red, green and blue (bits 2, 1, 0) each quadrant comes back with, after the second material's
+/// factor of (1, 0, 1, 1) and its alpha test; none where the background shows.
+const quadrant_channels = [2][4]u3{ .{ 0b100, 0b010, 0b001, 0b110 }, .{ 0b000, 0b001, 0b101, 0b000 } };
+/// A channel above this, of 255, counts as present: lit texels read about 116, the background at most 20.
+const channel_present = 40;
+/// Texture sides: the arrays' layers, then each material's texture, one larger and one smaller than a layer.
+const material_layer_size = 16;
+const material_texture_sides = [2]u32{ 32, 8 };
+/// The two quads, each `quad_side` square at z = 0, with their centres at these x.
+const quad_x = [2]f32{ -0.55, 0.55 };
+const quad_side: f32 = 0.9;
+/// The mesh is placed twice, once from each `MaterialMesh` order.
+const material_instances = [2]math.Vec3{ .{ 0, 0.55, 0 }, .{ 0, -0.55, 0 } };
+const material_camera: Camera = .{ .eye = .{ 0, 0, 3.2 }, .target = .{ 0, 0, 0 } };
+
+/// Check (h)'s mesh: quad 0 is one cluster in an opaque one-sided material, quad 1 another in a two-sided
+/// material alpha-tested at 0.5, each material with its texture. `reversed` stores the materials and
+/// textures in the opposite order and points the clusters at them, which must draw the same.
+const MaterialMesh = struct {
+    vertices: [8]baked.Vertex,
+    indices: [12]u32,
+    clusters: [2]baked.Cluster,
+    materials: [2]baked.Material,
+    textures: [2]baked.Texture,
+    texels: [texelCount(material_texture_sides[0]) + texelCount(material_texture_sides[1])][4]u8,
+
+    fn texelCount(side: u32) usize {
+        var n: usize = 0;
+        for (0..baked.mipCount(side, side)) |l| n += (side >> @intCast(l)) * (side >> @intCast(l));
+        return n;
+    }
+
+    fn init(reversed: bool) MaterialMesh {
+        var m: MaterialMesh = undefined;
+        const h = quad_side / 2;
+        var offset: usize = 0;
+        for (0..2) |i| {
+            // Where material and texture `i` are stored.
+            const at = if (reversed) 1 - i else i;
+            const x = quad_x[i];
+            const corners = [4][2]f32{ .{ x - h, h }, .{ x + h, h }, .{ x - h, -h }, .{ x + h, -h } };
+            for (corners, 0..) |c, k| m.vertices[i * 4 + k] = .{ .position = .{ c[0], c[1], 0 }, .normal = .{ 0, 0, 1 }, .u = @floatFromInt(k % 2), .v = @floatFromInt(k / 2) };
+            const v: u32 = @intCast(i * 4);
+            // Counter-clockwise seen from +z.
+            m.indices[i * 6 ..][0..6].* = .{ v, v + 2, v + 3, v, v + 3, v + 1 };
+            const sphere: [4]f32 = .{ x, 0, 0, h * std.math.sqrt2 };
+            m.clusters[i] = .{ .self_sphere = sphere, .parent_sphere = sphere, .self_error = 0, .parent_error = std.math.floatMax(f32), .index_offset = @intCast(i * 6), .triangle_count_material = baked.Cluster.pack(2, @intCast(at)) };
+            m.materials[at] = if (i == 0) .{ .base_color_texture = @intCast(at) } else .{ .base_color_factor = .{ 1, 0, 1, 1 }, .base_color_texture = @intCast(at), .alpha_cutoff = 0.5, .two_sided = 1 };
+        }
+        for (0..2) |at| {
+            const i = if (reversed) 1 - at else at;
+            const side = material_texture_sides[i];
+            m.textures[at] = .{ .width = side, .height = side, .mip_count = baked.mipCount(side, side), .format = .rgba8_srgb, .offset = offset * 4 };
+            for (0..m.textures[at].mip_count) |l| {
+                const s = side >> @intCast(l);
+                for (0..s) |y| for (0..s) |x| {
+                    m.texels[offset] = quadrant_texels[i][@as(usize, @intFromBool(x * 2 >= s and s > 1)) + 2 * @as(usize, @intFromBool(y * 2 >= s and s > 1))];
+                    offset += 1;
+                };
+            }
+        }
+        return m;
+    }
+
+    fn mesh(m: *const MaterialMesh) baked.Mesh {
+        return .{ .bounds = .{ 0, 0, 0, 1.2 }, .vertices = &m.vertices, .indices = &m.indices, .clusters = &m.clusters, .materials = &m.materials, .textures = &m.textures, .texture_data = std.mem.sliceAsBytes(&m.texels) };
+    }
+};
+
 fn srgbToLinear(c: u8) f32 {
     const v = @as(f32, @floatFromInt(c)) / 255;
     return if (v <= 0.04045) v / 12.92 else std.math.pow(f32, (v + 0.055) / 1.055, 2.4);
@@ -87,8 +162,11 @@ pub const SelfTest = struct {
     device: *gpu.Device,
     renderer: render.Renderer,
     instances: []render.Instance,
+    /// Draws the two placements of check (h)'s mesh.
+    material_renderer: render.Renderer,
     /// Draws only the forest and the lone instance; null when the game has no baked mesh.
     lod_renderer: ?render.Renderer = null,
+    lod_blob: []const u8 = &.{},
     lod_mesh: baked.Mesh = undefined,
     lod_instances: []render.Instance = &.{},
     /// A camera for the box and forest steps, a distance for the backing-away steps.
@@ -105,9 +183,9 @@ pub const SelfTest = struct {
     /// Check (g).
     quads: struct { pipeline: gpu.RenderPipeline, group: gpu.BindGroup, screen: gpu.Buffer, indices: gpu.Buffer, args: gpu.Buffer },
 
-    const Step = enum { count, culled_image, unculled_image, pairs, detail_image, lod_image, overflow, distance_count, distance_image, texture, done };
+    const Step = enum { count, culled_image, unculled_image, pairs, detail_image, lod_image, overflow, distance_count, distance_image, texture, materials, done };
 
-    pub fn init(allocator: std.mem.Allocator, device: *gpu.Device) !SelfTest {
+    pub fn init(allocator: std.mem.Allocator, io: std.Io, device: *gpu.Device) !SelfTest {
         var renderer = try render.Renderer.init(device);
         errdefer renderer.deinit(allocator);
         const box = try renderer.addMesh(allocator, .{ .vertices = mesh.box.vertices, .indices = mesh.box.indices, .bounds = box_bounds });
@@ -124,13 +202,26 @@ pub const SelfTest = struct {
             };
         }
         _ = try renderer.addInstances(allocator, box, instances);
-        var self: SelfTest = .{ .allocator = allocator, .device = device, .renderer = renderer, .instances = instances, .quads = try initQuads(device) };
 
-        const blob = lod_blob orelse {
+        var material_renderer = try render.Renderer.init(device);
+        errdefer material_renderer.deinit(allocator);
+        material_renderer.texture_size = material_layer_size;
+        // The reversed mesh first, so the other's materials and layers start past it, and the second
+        // mesh builds the arrays again under the first one's instance set.
+        for ([_]bool{ true, false }, material_instances) |reversed, position| {
+            const m: MaterialMesh = .init(reversed);
+            const id = try material_renderer.addBakedMesh(allocator, m.mesh());
+            _ = try material_renderer.addInstances(allocator, id, &.{.{ .position = position, .scale = 1, .rotation = .{ 0, 0, 0, 1 } }});
+        }
+        var self: SelfTest = .{ .allocator = allocator, .device = device, .renderer = renderer, .instances = instances, .material_renderer = material_renderer, .quads = try initQuads(device) };
+
+        if (files.names.len == 0) {
             std.log.info("self-test clustered LOD: skipped: the game has no baked mesh", .{});
             return self;
-        };
-        self.lod_mesh = try baked.read(blob);
+        }
+        const blob = try files.load(io, allocator, files.names[0]);
+        errdefer files.free(allocator, blob);
+        self.lod_mesh = baked.read(blob) catch unreachable; // checked by `load`
         var lod_renderer = try render.Renderer.init(device);
         errdefer lod_renderer.deinit(allocator);
         const tree = try lod_renderer.addBakedMesh(allocator, self.lod_mesh);
@@ -148,6 +239,7 @@ pub const SelfTest = struct {
         trees[trees.len - 1] = .{ .position = lone, .scale = 1, .rotation = .{ 0, 0, 0, 1 } };
         _ = try lod_renderer.addInstances(allocator, tree, trees);
         self.lod_renderer = lod_renderer;
+        self.lod_blob = blob;
         self.lod_instances = trees;
         return self;
     }
@@ -157,6 +249,8 @@ pub const SelfTest = struct {
         self.allocator.free(self.instances);
         self.allocator.free(self.lod_instances);
         if (self.lod_renderer) |*r| r.deinit(self.allocator);
+        files.free(self.allocator, self.lod_blob);
+        self.material_renderer.deinit(self.allocator);
         self.renderer.deinit(self.allocator);
     }
 
@@ -169,11 +263,13 @@ pub const SelfTest = struct {
         };
         const s = self.step;
         const on_lod = switch (s) {
-            .count, .culled_image, .unculled_image, .texture, .done => false,
+            .count, .culled_image, .unculled_image, .texture, .materials, .done => false,
             else => true,
         };
         if (s == .texture) {
             self.drawQuads(&f);
+        } else if (s == .materials) {
+            try self.material_renderer.render(&f, self.view());
         } else if (on_lod) {
             const r = &self.lod_renderer.?;
             r.sets.items[0].capacity = if (s == .overflow) tiny_capacity else render.pair_capacity;
@@ -199,6 +295,7 @@ pub const SelfTest = struct {
             .pairs, .detail_image, .lod_image => lod_cameras[i],
             .overflow => lod_cameras[2],
             .distance_count, .distance_image => .{ .eye = lone + math.Vec3{ 0, 7, distance(i) }, .target = lone + math.Vec3{ 0, 7, 0 } },
+            .materials => material_camera,
             .texture, .done => cameras[2],
         };
         var v: render.View = .init(self.device.size(), c.eye, c.target, std.math.pi / 3.0, 0.1);
@@ -313,6 +410,31 @@ pub const SelfTest = struct {
                     self.report(false, "texture array of {d} levels and {d} layers: {d} of {d} quads came back in the colour of their level and layer; level {d} layer {d} read {any}, wanted {any}", .{ texture_levels, texture_layers, right, total, w.level, w.layer, w.got, w.want })
                 else
                     self.report(true, "texture array of {d} levels and {d} layers: {d} of {d} quads came back in the colour of their level and layer", .{ texture_levels, texture_layers, right, total });
+                self.step = .materials;
+            },
+            .materials => {
+                const size = self.device.size();
+                const bgra = self.device.colorFormat() == .bgra8_unorm;
+                var right: usize = 0;
+                var wrong: ?struct { placement: usize, quad: usize, quadrant: usize, got: [3]u8, want: u3 } = null;
+                const h = quad_side / 4;
+                for (material_instances, 0..) |position, placement| for (quad_x, 0..) |x, quad| for (0..4) |quadrant| {
+                    const offset: math.Vec3 = .{ if (quadrant % 2 == 0) -h else h, if (quadrant < 2) h else -h, 0 };
+                    const clip = math.mulVec(v.view_proj, math.Vec4{ position[0] + x + offset[0], position[1] + offset[1], 0, 1 });
+                    const px: usize = @intFromFloat((clip[0] / clip[3] + 1) / 2 * @as(f32, @floatFromInt(size[0])));
+                    const py: usize = @intFromFloat((1 - clip[1] / clip[3]) / 2 * @as(f32, @floatFromInt(size[1])));
+                    const p = bytes[(py * size[0] + px) * 4 ..][0..4];
+                    const got: [3]u8 = if (bgra) .{ p[2], p[1], p[0] } else p[0..3].*;
+                    var channels: u3 = 0;
+                    for (got) |c| channels = channels << 1 | @intFromBool(c > channel_present);
+                    const want = quadrant_channels[quad][quadrant];
+                    if (channels == want) right += 1 else if (wrong == null) wrong = .{ .placement = placement, .quad = quad, .quadrant = quadrant, .got = got, .want = want };
+                };
+                const total = material_instances.len * quad_x.len * 4;
+                if (wrong) |w|
+                    self.report(false, "two materials: {d} of {d} quadrants came back in their material's texture, factor and alpha test; placement {d} quad {d} quadrant {d} read {any}, wanted channels {b:0>3}", .{ right, total, w.placement, w.quad, w.quadrant, w.got, w.want })
+                else
+                    self.report(true, "two materials: {d} of {d} quadrants came back in their material's texture, factor and alpha test", .{ right, total });
                 self.step = .done;
             },
             .done => unreachable,

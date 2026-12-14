@@ -19,6 +19,7 @@ struct Camera {
     uint instance_total;
     uint cluster_count; // baked meshes only, as are the fields above
     uint capacity; // pairs the draw list holds
+    uint material_base; // where the mesh's materials start in the cluster shader's `materials`
 };
 
 /// Laid out as every API's indexed indirect draw arguments.
@@ -50,6 +51,24 @@ struct Cluster {
 uint triangleCount(Cluster c) {
     return c.triangle_count_material & 0xff;
 }
+
+/// Into the mesh's own material table.
+uint materialIndex(Cluster c) {
+    return c.triangle_count_material >> 8;
+}
+
+/// `baked.Material` as the renderer uploads it: each texture is a layer of its kind's texture array, 0 for none.
+struct Material {
+    float4 base_color_factor;
+    uint base_color_texture;
+    uint normal_texture;
+    uint metallic_roughness_texture;
+    float normal_scale;
+    float metallic_factor;
+    float roughness_factor;
+    float alpha_cutoff; // below it a pixel is discarded; 0 for opaque
+    uint two_sided;
+};
 
 struct Vertex {
     float3 position;
