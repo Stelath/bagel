@@ -57,13 +57,22 @@ pub const Result = struct {
     /// Per material, the share of its full-detail area where its alpha test passes; null for a material with no
     /// alpha test or no triangles. At `opaque_share` or more it was baked opaque.
     alpha_shares: []?f32 = &.{},
+    /// Per alpha-tested or foliage material, per level of its hierarchy after full detail, the area it covers
+    /// there where its alpha test passes, against what full detail covers.
+    coverage: []Coverage = &.{},
 
     pub fn deinit(r: Result, gpa: std.mem.Allocator) void {
         gpa.free(r.blob);
         gpa.free(r.texture_psnr);
         gpa.free(r.alpha_shares);
+        gpa.free(r.coverage);
     }
 };
+
+/// Level `level` of a material's hierarchy is the clusters of its groups of that depth, with those of shallower
+/// groups nothing replaces: one whole cut through it, as clodBuild simplifies it.
+/// shortcut: area, not what a view sees: triangles that overlap count twice; rasterise views when a mesh needs it.
+pub const Coverage = struct { material: u32, level: u32, share: f32 };
 
 /// In dB, infinite where nothing was lost.
 pub const Psnr = struct {
@@ -217,6 +226,9 @@ pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
         p.* = .{ .colour = decibels(colour / (n * channels)), .alpha = if (read[3]) decibels(@as(f64, @floatFromInt(sse[3])) / n) else null };
     }
 
+    const coverage = try coverageByLevel(gpa, input, &out);
+    errdefer gpa.free(coverage);
+
     var levels: u32 = 0;
     for (out.groups.items) |g| levels = @max(levels, @as(u32, @intCast(g.depth)) + 1);
     return .{ .blob = try baked.write(gpa, .{
@@ -230,7 +242,36 @@ pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
         .voxel_levels = voxels.levels,
         .bricks = voxels.bricks,
         .voxels = voxels.voxels,
-    }), .levels = levels, .triangles = triangles, .budget = if (budget) |b| b.budget else null, .voxel_seconds = voxel_seconds, .texture_psnr = psnr, .alpha_shares = alpha_shares };
+    }), .levels = levels, .triangles = triangles, .budget = if (budget) |b| b.budget else null, .voxel_seconds = voxel_seconds, .texture_psnr = psnr, .alpha_shares = alpha_shares, .coverage = coverage };
+}
+
+/// `Result.coverage`, from the hierarchies in `out`.
+fn coverageByLevel(gpa: std.mem.Allocator, input: Input, out: *const Output) ![]Coverage {
+    const kept = try gpa.alloc(f64, out.clusters.items.len);
+    defer gpa.free(kept);
+    for (out.clusters.items, kept) |p, *k| {
+        k.* = keptArea(out.vertices.items, out.indices.items[p.index_offset..][0 .. p.triangle_count * 3], input.materials[p.material], input.textures)[1];
+    }
+    var coverage: std.ArrayList(Coverage) = .empty;
+    errdefer coverage.deinit(gpa);
+    for (input.materials, 0..) |m, i| {
+        if (m.alpha_cutoff == 0 and !dilates(m)) continue;
+        var deepest: ?u32 = null;
+        for (out.clusters.items) |p| if (p.material == i) {
+            const depth: u32 = @intCast(out.groups.items[p.group].depth);
+            deepest = @max(deepest orelse 0, depth);
+        };
+        var full: f64 = 0;
+        for (0..(deepest orelse continue) + 1) |level| {
+            var area: f64 = 0;
+            for (out.clusters.items, kept) |p, k| if (p.material == i) {
+                const g = out.groups.items[p.group];
+                if (g.depth == level or (g.depth < level and g.simplified.@"error" == std.math.floatMax(f32))) area += k;
+            };
+            if (level == 0) full = area else try coverage.append(gpa, .{ .material = @intCast(i), .level = @intCast(level), .share = @floatCast(if (full > 0) area / full else 0) });
+        }
+    }
+    return coverage.toOwnedSlice(gpa);
 }
 
 fn decibels(mse: f64) f64 {
@@ -1089,4 +1130,44 @@ test "foliage error scales exactly the foliage clusters' errors, and keeps the h
         foliage += @intFromBool(x.material == 0 and x.errors[0] > 0);
     }
     try testing.expect(foliage > 100);
+}
+
+test "covered area by level: a flat square half cut out, and dilated leaves" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    // A 64 m square of 64 x 64 quads, textured once over by a texture clear on its right half, one-sided.
+    const n = 64;
+    var vertices: [(n + 1) * (n + 1)]baked.Vertex = undefined;
+    for (0..n + 1) |y| for (0..n + 1) |x| {
+        const u = @as(f32, @floatFromInt(x)) / n;
+        const v = @as(f32, @floatFromInt(y)) / n;
+        vertices[y * (n + 1) + x] = .{ .position = .{ @floatFromInt(x), @floatFromInt(y), 0 }, .normal = .{ 0, 0, 1 }, .u = u, .v = v };
+    };
+    var indices: [n * n * 6]u32 = undefined;
+    for (0..n) |y| for (0..n) |x| {
+        const a: u32 = @intCast(y * (n + 1) + x);
+        @memcpy(indices[(y * n + x) * 6 ..][0..6], &[_]u32{ a, a + 1, a + n + 2, a, a + n + 2, a + n + 1 });
+    };
+    const pixels = try gpa.dupe(u8, &.{ 90, 140, 40, 255, 90, 140, 40, 0 });
+    const textures: []const Texture = &.{.{ .image = .{ .width = 2, .height = 1, .pixels = pixels }, .srgb = true }};
+    const material: baked.Material = .{ .base_color_texture = 0, .alpha_cutoff = 0.5 };
+    // The alpha test keeps exactly the left half: bilinear alpha passes 0.5 at u = 0.5.
+    try testing.expectEqual([2]f64{ n * n, n * n / 2 }, keptArea(&vertices, &indices, material, textures));
+    const square = try bake(gpa, .{ .vertices = &vertices, .indices = &indices, .materials = &.{material}, .textures = textures });
+    // Measured: 100.4%, 100.6%, 100.7%, 99.6%, 97.8% and 107.3% at levels 1 to 6; the last is two triangles, sampled
+    // at 64 points each.
+    try testing.expect(square.coverage.len >= 5);
+    for (square.coverage) |c| try testing.expect(c.share > 0.95 and c.share < 1.1);
+    // 300 leaves two-sided and opaque, which dilate, beside a torus, which is neither alpha-tested nor foliage and so
+    // has no entries. Measured: 100.1%, 100.5%, 101.1%, 104%, 112%, 123%, 137% and 154% at levels 1 to 8.
+    const leaves = try leavesAndTorus(gpa, 300);
+    const cloud = try bake(gpa, .{ .vertices = leaves.vertices, .indices = leaves.indices, .triangle_materials = leaves.materials, .materials = &.{ .{ .two_sided = 1 }, .{} } });
+    try testing.expect(cloud.coverage.len >= 6);
+    for (cloud.coverage) |c| try testing.expect(c.material == 0 and c.share > 0.99);
+    // The same leaves one-sided and cut out by half: they neither dilate nor stay. Measured: 99%, 81%, 72%, 50%, 29%,
+    // 16%, 8% and 4%.
+    const thin = try bake(gpa, .{ .vertices = leaves.vertices, .indices = leaves.indices, .triangle_materials = leaves.materials, .materials = &.{ material, .{} }, .textures = textures });
+    const c = thin.coverage;
+    try testing.expect(c.len >= 6 and c[0].share > 0.95 and c[1].share < 0.85 and c[c.len - 1].share < 0.1);
 }

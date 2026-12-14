@@ -162,6 +162,17 @@ pub fn main(init: std.process.Init) !u8 {
             i, if (i < material_names.len) material_names[i] else "", a * 100, if (m.materials[i].alpha_cutoff == 0) "baked opaque" else "kept",
         });
     };
+    for (result.coverage, 0..) |c, k| {
+        const name = if (c.material < material_names.len) material_names[c.material] else "";
+        if (k == 0 or result.coverage[k - 1].material != c.material) try w.print("  material {d} {s}: area covered by level against full detail:", .{ c.material, name });
+        try w.print(" {d:.0}%", .{c.share * 100});
+        if (k + 1 == result.coverage.len or result.coverage[k + 1].material != c.material) try w.writeByte('\n');
+    }
+    // Warnings go to stdout too: a build reports any stderr output as a failed command.
+    for (result.coverage) |c| if (c.share < 0.85) try w.print("  warning: {s}{s}{s} material {d} {s} level {d} covers {d:.0}% of the area its full detail covers\n", .{
+        std.fs.path.basename(path),                                              if (options.node != null) " node " else "", options.node orelse "", c.material,
+        if (c.material < material_names.len) material_names[c.material] else "", c.level,                                    c.share * 100,
+    });
     for (notes) |n| try w.print("  {s}\n", .{n});
     try w.flush();
     return 0;
