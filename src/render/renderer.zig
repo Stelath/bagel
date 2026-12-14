@@ -229,7 +229,7 @@ pub const Renderer = struct {
         instances: gpu.Buffer,
         instance_meshes: gpu.Buffer,
         instance_count: u32,
-        /// `baked.Material`s, each mesh's in turn, with texture indices turned into layers.
+        /// `baked.Material`s, each mesh's in turn, with texture indices turned into size classes and layers.
         materials: gpu.Buffer,
         /// One per size class of each entry of `kinds`; a class no texture is in gets a 1x1 array.
         arrays: [kinds.len][size_classes]gpu.Texture,
@@ -804,8 +804,8 @@ pub const Renderer = struct {
             .visibility_groups = undefined,
             .reference_groups = undefined,
         };
+        const material = self.materialResources(s);
         for (&s.visibility_groups, &s.reference_groups, self.list_buffers, 0..) |*visibility, *reference, list, i| {
-            const material = self.materialResources(s);
             const all = [_]gpu.Resource{
                 .{ .buffer = self.view_buffer }, .{ .buffer = list },    .{ .buffer = instances }, .{ .buffer = clusters },
                 .{ .buffer = draws },            .{ .buffer = indices }, .{ .buffer = vertices },  .{ .buffer = s.materials },
