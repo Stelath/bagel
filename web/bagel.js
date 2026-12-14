@@ -1,7 +1,10 @@
 // Thin call bridge between the game's wasm and WebGPU. WebGPU objects live in a
 // handle table; the Zig backend (src/gpu/webgpu) makes every rendering decision.
+// With `?smoke` in the URL the page runs the engine self-test and records the outcome
+// in document.body.dataset: `bagel` is "ok" or "error: <message>", `log` holds the log lines.
 
 const canvas = document.getElementById("bagel");
+const smoke = new URLSearchParams(location.search).has("smoke");
 const handles = new Map();
 let nextHandle = 1;
 const add = (object) => (handles.set(nextHandle, object), nextHandle++);
@@ -20,79 +23,123 @@ async function main() {
   if (!navigator.gpu) return fail("WebGPU is not available in this browser.");
   const adapter = await navigator.gpu.requestAdapter();
   if (!adapter) return fail("WebGPU is not available: no adapter.");
-  const device = await adapter.requestDevice();
+  // The Zig backend checks for the feature and times frames only if it is there.
+  const requiredFeatures = adapter.features.has("timestamp-query") ? ["timestamp-query"] : [];
+  const device = await adapter.requestDevice({ requiredFeatures });
   let gpuError = null;
-  device.addEventListener("uncapturederror", (event) => (gpuError ??= event.error.message));
+  device.addEventListener("uncapturederror", (event) => {
+    gpuError ??= event.error.message;
+    fail(event.error.message);
+  });
+  let context;
+  const timestampWrites = (querySet, begin, end) =>
+    querySet ? { querySet: get(querySet), beginningOfPassWriteIndex: begin < 0 ? undefined : begin, endOfPassWriteIndex: end } : undefined;
 
   const webgpu = {
     device: () => add(device),
-    configureCanvas(device, format, formatLen) {
-      const context = canvas.getContext("webgpu");
-      context.configure({ device: get(device), format: str(format, formatLen), alphaMode: "opaque" });
+    destroyDevice: (device) => get(device).destroy(),
+    hasFeature: (device, name, nameLen) => get(device).features.has(str(name, nameLen)),
+    createQuerySet: (device, count) => add(get(device).createQuerySet({ type: "timestamp", count })),
+    canvasWidth: () => canvas.width,
+    canvasHeight: () => canvas.height,
+    configureCanvas(device, format, formatLen, usage) {
+      context = canvas.getContext("webgpu");
+      context.configure({ device: get(device), format: str(format, formatLen), usage, alphaMode: "opaque" });
       return add(context);
     },
+    createBuffer: (device, size, usage) => add(get(device).createBuffer({ size, usage })),
+    writeBuffer: (device, buffer, offset, data, len) => get(device).queue.writeBuffer(get(buffer), offset, memory.buffer, data, len),
+    createTexture: (device, width, height, format, formatLen, usage) =>
+      add(get(device).createTexture({ size: [width, height], format: str(format, formatLen), usage })),
+    createView: (texture) => add(get(texture).createView()),
     createShaderModule: (device, code, codeLen) => add(get(device).createShaderModule({ code: str(code, codeLen) })),
-    createRenderPipeline: (device, module, vs, vsLen, fs, fsLen, format, formatLen) =>
-      add(get(device).createRenderPipeline({
-        layout: "auto",
-        vertex: { module: get(module), entryPoint: str(vs, vsLen) },
-        fragment: { module: get(module), entryPoint: str(fs, fsLen), targets: [{ format: str(format, formatLen) }] },
+    createRenderPipeline(device, module, desc, descLen) {
+      const d = JSON.parse(str(desc, descLen));
+      d.vertex.module = d.fragment.module = get(module);
+      return add(get(device).createRenderPipeline(d));
+    },
+    createComputePipeline: (device, module, entry, entryLen) =>
+      add(get(device).createComputePipeline({ layout: "auto", compute: { module: get(module), entryPoint: str(entry, entryLen) } })),
+    createBindGroup: (device, pipeline, buffers, count) =>
+      add(get(device).createBindGroup({
+        layout: get(pipeline).getBindGroupLayout(0),
+        entries: [...new Uint32Array(memory.buffer, buffers, count)].map((b, i) => ({ binding: i, resource: { buffer: get(b) } })),
       })),
-    currentTextureView: (context) => add(get(context).getCurrentTexture().createView()),
+    currentTexture: (context) => add(get(context).getCurrentTexture()),
     createCommandEncoder: (device) => add(get(device).createCommandEncoder()),
-    beginRenderPass: (encoder, view, r, g, b, a) =>
+    beginComputePass: (encoder, querySet, begin, end) =>
+      add(get(encoder).beginComputePass({ timestampWrites: timestampWrites(querySet, begin, end) })),
+    beginRenderPass: (encoder, view, r, g, b, a, depth, clearDepth, querySet, begin, end) =>
       add(get(encoder).beginRenderPass({
         colorAttachments: [{ view: get(view), clearValue: { r, g, b, a }, loadOp: "clear", storeOp: "store" }],
+        depthStencilAttachment: { view: get(depth), depthClearValue: clearDepth, depthLoadOp: "clear", depthStoreOp: "discard" },
+        timestampWrites: timestampWrites(querySet, begin, end),
       })),
     setPipeline: (pass, pipeline) => get(pass).setPipeline(get(pipeline)),
-    draw: (pass, vertexCount, instanceCount, firstVertex, firstInstance) =>
-      get(pass).draw(vertexCount, instanceCount, firstVertex, firstInstance),
+    setBindGroup: (pass, index, group) => get(pass).setBindGroup(index, get(group)),
+    dispatchWorkgroups: (pass, x) => get(pass).dispatchWorkgroups(x),
+    setVertexBuffer: (pass, slot, buffer) => get(pass).setVertexBuffer(slot, get(buffer)),
+    setIndexBuffer: (pass, buffer, format, formatLen) => get(pass).setIndexBuffer(get(buffer), str(format, formatLen)),
+    drawIndexedIndirect: (pass, buffer, offset) => get(pass).drawIndexedIndirect(get(buffer), offset),
     end: (pass) => get(pass).end(),
-    finish: (encoder) => add(get(encoder).finish()),
-    submit: (device, commands) => get(device).queue.submit([get(commands)]),
+    copyBufferToBuffer: (encoder, src, srcOffset, dst, size) => get(encoder).copyBufferToBuffer(get(src), srcOffset, get(dst), 0, size),
+    resolveQuerySet: (encoder, querySet, count, dst) => get(encoder).resolveQuerySet(get(querySet), 0, count, get(dst), 0),
+    copyTextureToBuffer: (encoder, texture, buffer, bytesPerRow, width, height) =>
+      get(encoder).copyTextureToBuffer({ texture: get(texture) }, { buffer: get(buffer), bytesPerRow }, [width, height]),
+    submit: (device, encoder) => get(device).queue.submit([get(encoder).finish()]),
+    // A destroyed buffer rejects its mapping; Zig stops polling it.
+    mapRead: (buffer) => get(buffer).mapAsync(GPUMapMode.READ).catch(() => {}),
+    readMapped(buffer, dst, len) {
+      const b = get(buffer);
+      if (b.mapState !== "mapped") return false;
+      new Uint8Array(memory.buffer, dst, len).set(new Uint8Array(b.getMappedRange(0, len)));
+      b.unmap();
+      return true;
+    },
+    destroyBuffer: (buffer) => (get(buffer).destroy(), handles.delete(buffer)),
     release: (handle) => handles.delete(handle),
   };
 
-  const { instance } = await WebAssembly.instantiateStreaming(fetch("game.wasm"), { webgpu });
-  memory = instance.exports.memory;
-  const { bagel_init, bagel_frame } = instance.exports;
+  const log = [];
+  const bagel = {
+    print(level, text, len) {
+      const line = str(text, len);
+      log.push(line);
+      document.body.dataset.log = log.join("\n");
+      console[["error", "warn", "info", "debug"][level]](line);
+    },
+  };
 
-  device.pushErrorScope("validation");
-  if (!bagel_init()) return fail("bagel_init failed");
+  const { instance } = await WebAssembly.instantiateStreaming(fetch("game.wasm"), { webgpu, bagel });
+  memory = instance.exports.memory;
+  const { bagel_init, bagel_frame, bagel_smoke } = instance.exports;
+
+  // In the self-test every WebGPU error lands in these scopes, popped once it finishes.
+  const scopes = ["validation", "out-of-memory", "internal"];
+  if (smoke) for (const scope of scopes) device.pushErrorScope(scope);
+  if (!bagel_init(smoke)) return fail("bagel_init failed");
 
   let last = performance.now();
-  let first = true;
+  async function finish(passed) {
+    const errors = [];
+    for (const _ of scopes) errors.push(await device.popErrorScope());
+    const message = errors.find((e) => e)?.message ?? gpuError ?? (passed ? null : "self-test failed");
+    if (message) fail(message);
+    else document.body.dataset.bagel = "ok";
+  }
   function frame(now) {
-    let ok;
     try {
-      ok = bagel_frame((now - last) / 1000);
+      if (smoke) {
+        const result = bagel_smoke();
+        if (result) return finish(result === 1);
+      } else if (!bagel_frame((now - last) / 1000)) return fail("bagel_frame failed");
     } catch (error) {
       return fail(error.message);
     }
     last = now;
-    if (!ok) return fail("bagel_frame failed");
-    if (first) {
-      first = false;
-      smokeCheck(device, () => gpuError);
-    }
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
-}
-
-// Test hook: records whether the first frame rendered cleanly and its centre pixel.
-function smokeCheck(device, uncaptured) {
-  // Read the canvas in the same task as the frame, before the browser presents it.
-  const probe = document.createElement("canvas");
-  probe.width = probe.height = 1;
-  const ctx = probe.getContext("2d", { willReadFrequently: true });
-  ctx.drawImage(canvas, canvas.width / 2, canvas.height / 2, 1, 1, 0, 0, 1, 1);
-  document.body.dataset.pixel = ctx.getImageData(0, 0, 1, 1).data.join(",");
-  device.popErrorScope().then(async (error) => {
-    await device.queue.onSubmittedWorkDone();
-    const message = error?.message ?? uncaptured();
-    document.body.dataset.bagel = message ? `error: ${message}` : "ok";
-  });
 }
 
 main().catch((error) => fail(error.message));

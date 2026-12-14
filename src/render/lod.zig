@@ -1,0 +1,235 @@
+//! CPU reference for clustered LOD selection: the same rule, in the same arithmetic order, as the
+//! selection compute shader. Each instance that passes the frustum test walks its mesh's clusters,
+//! sorted by parent error, and draws a cluster when its parent group's error on screen is over the
+//! threshold and its own is not. The walk stops at the first cluster whose parent error could not be
+//! over the threshold even at the nearest point of the mesh's bounding sphere.
+
+const std = @import("std");
+const math = @import("../math/math.zig");
+const baked = @import("baked");
+const cull = @import("cull.zig");
+const Instance = @import("shared.zig").Instance;
+
+/// What selection needs to know about the camera.
+pub const View = struct {
+    /// As `math.frustumPlanes` gives them.
+    planes: [6]math.Vec4,
+    eye: math.Vec3,
+    /// Screen height in pixels / (2 tan(fov_y / 2)): turns error / distance into pixels.
+    proj_px: f32,
+    /// Most error, in pixels, a drawn cluster may show.
+    threshold_px: f32,
+    /// Distances are clamped to at least this, the near plane's distance.
+    near: f32,
+};
+
+/// `err` (mesh units) projected to pixels at the nearest point of `sphere` (mesh space) on `instance`.
+pub fn pixels(view: View, instance: Instance, sphere: [4]f32, err: f32) f32 {
+    const centre = @as(math.Vec3, instance.position) + math.rotate(instance.rotation, sphere[0..3].*) * @as(math.Vec3, @splat(instance.scale));
+    const d = @max(math.length(centre - view.eye) - sphere[3] * instance.scale, view.near);
+    return err * instance.scale * view.proj_px / d;
+}
+
+/// Whether `cluster` is drawn for `instance`, ignoring the frustum and the early stop.
+pub fn drawn(view: View, instance: Instance, cluster: baked.Cluster) bool {
+    // Negated like the shader's `continue` tests, so a NaN decides the same way.
+    return !(pixels(view, instance, cluster.parent_sphere, cluster.parent_error) <= view.threshold_px) and
+        !(pixels(view, instance, cluster.self_sphere, cluster.self_error) > view.threshold_px);
+}
+
+/// The number of (instance, cluster) pairs the selection pass appends for one mesh's instances.
+pub fn countPairs(view: View, mesh: baked.Mesh, instances: []const Instance) u32 {
+    var pairs: u32 = 0;
+    for (instances) |instance| {
+        if (!cull.visible(view.planes, mesh.bounds, instance)) continue;
+        const centre = @as(math.Vec3, instance.position) + math.rotate(instance.rotation, mesh.bounds[0..3].*) * @as(math.Vec3, @splat(instance.scale));
+        // No cluster of this instance is nearer than this, so it bounds every projected error from above.
+        const nearest = @max(math.length(centre - view.eye) - mesh.bounds[3] * instance.scale, view.near);
+        for (mesh.clusters) |c| {
+            if (c.parent_error * instance.scale * view.proj_px / nearest <= view.threshold_px) break;
+            pairs += @intFromBool(drawn(view, instance, c));
+        }
+    }
+    return pairs;
+}
+
+// Check 1 of milestone 3: the bake and this rule on a closed test mesh. Uses the bake tool's library,
+// which only the test build provides.
+
+const testing = std.testing;
+const identity: Instance = .{ .position = .{ 0, 0, 0 }, .scale = 1, .rotation = .{ 0, 0, 0, 1 } };
+/// 720 pixels tall, 60 degree field of view.
+const proj_px: f32 = 720.0 / (2.0 * @tan(std.math.pi / 6.0));
+
+/// A closed bumpy torus on an n x n grid, like the bake trial's, with 2 n^2 triangles.
+fn torus(gpa: std.mem.Allocator, n: u32) !struct { []baked.Vertex, []u32 } {
+    const vertices = try gpa.alloc(baked.Vertex, n * n);
+    const indices = try gpa.alloc(u32, n * n * 6);
+    for (0..n) |i| for (0..n) |j| {
+        const u = 2 * std.math.pi * @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(n));
+        const v = 2 * std.math.pi * @as(f32, @floatFromInt(j)) / @as(f32, @floatFromInt(n));
+        const r = 1.5 + 0.15 * @sin(9 * u) * @cos(7 * v) + 0.05 * @sin(40 * v + 13 * u);
+        vertices[i * n + j] = .{
+            .position = .{ (4 + r * @cos(v)) * @cos(u), r * @sin(v), (4 + r * @cos(v)) * @sin(u) },
+            .normal = .{ @cos(v) * @cos(u), @sin(v), @cos(v) * @sin(u) }, // of the smooth torus; close enough to shade
+        };
+    };
+    for (0..n) |i| for (0..n) |j| {
+        const a: u32 = @intCast(i * n + j);
+        const b: u32 = @intCast((i + 1) % n * n + j);
+        const c: u32 = @intCast((i + 1) % n * n + (j + 1) % n);
+        const d: u32 = @intCast(i * n + (j + 1) % n);
+        @memcpy(indices[(i * n + j) * 6 ..][0..6], &[_]u32{ a, b, c, a, c, d });
+    };
+    return .{ vertices, indices };
+}
+
+/// Triangles of the clusters `pick` selects, in `canonical` form.
+fn selection(gpa: std.mem.Allocator, mesh: baked.Mesh, context: anytype, comptime pick: fn (@TypeOf(context), baked.Cluster) bool) ![][3]u32 {
+    var tris: std.ArrayList([3]u32) = .empty;
+    for (mesh.clusters) |c| if (pick(context, c)) for (0..c.triangle_count) |t| {
+        try tris.append(gpa, mesh.indices[c.index_offset + t * 3 ..][0..3].*);
+    };
+    return canonical(try tris.toOwnedSlice(gpa));
+}
+
+/// Each triangle rotated to start at its smallest index, keeping its winding; then sorted.
+fn canonical(tris: [][3]u32) [][3]u32 {
+    for (tris) |*t| {
+        const i = t.*;
+        const k: usize = if (i[0] < i[1] and i[0] < i[2]) 0 else if (i[1] < i[2]) 1 else 2;
+        t.* = .{ i[k], i[(k + 1) % 3], i[(k + 2) % 3] };
+    }
+    std.mem.sort([3]u32, tris, {}, lessTriangle);
+    return tris;
+}
+
+fn lessTriangle(_: void, a: [3]u32, b: [3]u32) bool {
+    return std.mem.order(u32, &a, &b) == .lt;
+}
+
+/// Fails unless no triangle is drawn twice and every edge is used exactly twice, once each pair of a
+/// triangle and its reverse is set aside: the simplifier sometimes leaves such a zero-volume fold, which
+/// keeps the surface closed but uses three edges twice more.
+fn expectClosed(gpa: std.mem.Allocator, tris: []const [3]u32) !void {
+    var faces: std.AutoHashMapUnmanaged([3]u32, u32) = .empty;
+    defer faces.deinit(gpa);
+    for (tris) |t| {
+        const e = try faces.getOrPutValue(gpa, t, 0);
+        e.value_ptr.* += 1;
+        try testing.expectEqual(@as(u32, 1), e.value_ptr.*);
+    }
+    var edges: std.AutoHashMapUnmanaged([2]u32, u32) = .empty;
+    defer edges.deinit(gpa);
+    for (tris) |t| {
+        if (faces.contains(.{ t[0], t[2], t[1] })) continue; // canonical, so the reverse also starts at t[0]
+        for (0..3) |k| {
+            const a = t[k];
+            const b = t[(k + 1) % 3];
+            const e = try edges.getOrPutValue(gpa, .{ @min(a, b), @max(a, b) }, 0);
+            e.value_ptr.* += 1;
+        }
+    }
+    var it = edges.valueIterator();
+    while (it.next()) |n| try testing.expectEqual(@as(u32, 2), n.*);
+}
+
+fn uniform(t: f32, c: baked.Cluster) bool {
+    return c.parent_error > t and c.self_error <= t;
+}
+
+fn fromEye(view: View, c: baked.Cluster) bool {
+    return drawn(view, identity, c);
+}
+
+fn distance(a: [4]f32, b: [4]f32) f32 {
+    return math.length(@as(math.Vec3, a[0..3].*) - @as(math.Vec3, b[0..3].*));
+}
+
+test "baked hierarchy of a closed mesh" {
+    const bake = @import("bake");
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const vertices, const indices = try torus(gpa, 128);
+
+    const result = try bake.bake(gpa, vertices, indices);
+    try testing.expectEqualSlices(u8, result.blob, (try bake.bake(gpa, vertices, indices)).blob);
+    const mesh = try baked.read(result.blob);
+    try testing.expect(result.levels > 4);
+    var max_error: f32 = 0;
+    for (mesh.clusters) |c| {
+        try testing.expect(c.triangle_count <= baked.max_triangles);
+        try testing.expect(c.parent_error >= c.self_error);
+        try testing.expect(distance(c.self_sphere, c.parent_sphere) + c.self_sphere[3] <= c.parent_sphere[3] * 1.0001);
+        for ([_][4]f32{ c.self_sphere, c.parent_sphere }) |s| try testing.expect(distance(s, mesh.bounds) + s[3] <= mesh.bounds[3]);
+        if (c.parent_error < std.math.floatMax(f32)) max_error = @max(max_error, c.parent_error);
+    }
+    for (mesh.vertices) |v| try testing.expect(distance(v.position ++ [1]f32{0}, mesh.bounds) <= mesh.bounds[3]);
+
+    // Threshold 0 selects exactly the original triangles.
+    const original = try gpa.alloc([3]u32, indices.len / 3);
+    for (original, 0..) |*t, i| t.* = indices[i * 3 ..][0..3].*;
+    const cut0 = try selection(gpa, mesh, @as(f32, 0), uniform);
+    try testing.expectEqualSlices([3]u32, canonical(original), cut0);
+
+    // Uniform thresholds at group errors, from finest to coarsest, and just below each: every cut is a
+    // closed surface, and a larger threshold never selects more triangles.
+    var last = cut0.len;
+    for (0..9) |k| {
+        const e = mesh.clusters[(mesh.clusters.len - 1) * (8 - k) / 8].parent_error;
+        const t = if (e < max_error) e else 2 * max_error;
+        for ([_]f32{ std.math.nextAfter(f32, t, 0), t }) |threshold| {
+            const cut = try selection(gpa, mesh, threshold, uniform);
+            try expectClosed(gpa, cut);
+            try testing.expect(cut.len <= last);
+            last = cut.len;
+        }
+    }
+    try testing.expect(last < original.len);
+
+    // From three cameras at one pixel: closed, and between full detail and the coarsest form.
+    for ([_]math.Vec3{ .{ 15, 3, 0 }, .{ 40, 5, 10 }, .{ 300, 20, 0 } }) |eye| {
+        const view: View = .{ .planes = undefined, .eye = eye, .proj_px = proj_px, .threshold_px = 1, .near = 0.1 };
+        const cut = try selection(gpa, mesh, view, fromEye);
+        try expectClosed(gpa, cut);
+        try testing.expect(cut.len < original.len and cut.len >= last);
+    }
+}
+
+test "early stop gives the same pairs as the full walk" {
+    const bake = @import("bake");
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const vertices, const indices = try torus(gpa, 64);
+    const mesh = try baked.read((try bake.bake(gpa, vertices, indices)).blob);
+
+    // A field of instances from 2 m to 2 km, scaled and turned, some behind the camera.
+    var instances: std.ArrayList(Instance) = .empty;
+    var rng: std.Random.DefaultPrng = .init(1);
+    const random = rng.random();
+    for (0..2000) |_| {
+        const d = 2 * std.math.pow(f32, 1000, random.float(f32));
+        const a = random.float(f32) * 2 * std.math.pi;
+        try instances.append(gpa, .{
+            .position = .{ d * @cos(a), random.float(f32) * 10 - 5, d * @sin(a) },
+            .scale = 0.25 + random.float(f32) * 2,
+            .rotation = math.axisAngle(math.normalize(.{ random.float(f32) - 0.5, 1, random.float(f32) - 0.5 }), random.float(f32) * 6),
+        });
+    }
+    const eye: math.Vec3 = .{ 0, 2, 0 };
+    const vp = math.mul(math.perspective(std.math.pi / 3.0, 16.0 / 9.0, 0.1), math.lookAt(eye, .{ 1, 1, 0.3 }, .{ 0, 1, 0 }));
+    for ([_]f32{ 0.5, 1, 4, 30 }) |threshold| {
+        const view: View = .{ .planes = math.frustumPlanes(vp), .eye = eye, .proj_px = proj_px, .threshold_px = threshold, .near = 0.1 };
+        var full: u32 = 0;
+        var visible: u32 = 0;
+        for (instances.items) |inst| if (cull.visible(view.planes, mesh.bounds, inst)) {
+            visible += 1;
+            for (mesh.clusters) |c| full += @intFromBool(drawn(view, inst, c));
+        };
+        try testing.expect(visible > 100 and visible < instances.items.len);
+        try testing.expect(full > visible);
+        try testing.expectEqual(full, countPairs(view, mesh, instances.items));
+    }
+}

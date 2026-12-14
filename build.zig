@@ -6,19 +6,98 @@ pub const Game = struct {
     name: []const u8,
     /// The file that declares the game's `init` and `update`.
     root: std.Build.LazyPath,
+    /// Meshes baked on the build machine for clustered LOD. The game reads each with `@embedFile(name)`.
+    meshes: []const MeshSource = &.{},
 };
 
-// The engine builds nothing on its own; a project calls `addGame`.
+pub const MeshSource = struct {
+    /// What the game passes to `@embedFile` to get the baked blob.
+    name: []const u8,
+    /// An OBJ file, often the output of a generator the project runs at build time.
+    source: std.Build.LazyPath,
+};
+
+// A project calls `addGame`; the engine itself only has `zig build test`.
 pub fn build(b: *std.Build) void {
-    _ = b;
+    // As a project's dependency, ask for nothing: a lazy package requested here would be fetched for every game.
+    if (!b.isRoot()) return;
+    const tests =b.createModule(.{ .root_source_file = b.path("src/tests.zig"), .target = b.graph.host });
+    const baked = bakedModule(b, b);
+    tests.addImport("baked", baked);
+    const meshoptimizer_lib = meshoptimizer(b, b); // before the loop, so both packages are fetched in one pass
+    // The shared-struct test compares Zig layouts with slangc's reflection for every format.
+    for ([_]Gpu{ .metal, .vulkan, .webgpu }) |gpu| {
+        const slangc, _ = slangCompile(b, b, "cull", gpu) orelse return;
+        slangc.addArg("-reflection-json");
+        const json = slangc.addOutputFileArg("cull.json");
+        tests.addAnonymousImport(b.fmt("reflection/{s}", .{shader_formats.get(gpu)[0]}), .{ .root_source_file = json });
+    }
+    // The baked-mesh tests in src/ call the bake library; the bake tool has tests of its own.
+    const bake = b.createModule(.{ .root_source_file = b.path("tools/bake/bake.zig"), .target = b.graph.host, .imports = &.{.{ .name = "baked", .module = baked }} });
+    const tool = b.createModule(.{ .root_source_file = b.path("tools/bake/main.zig"), .target = b.graph.host, .imports = &.{.{ .name = "baked", .module = baked }} });
+    const lib = meshoptimizer_lib orelse return;
+    bake.linkLibrary(lib);
+    tool.linkLibrary(lib);
+    tests.addImport("bake", bake);
+    const step = b.step("test", "Run the engine's CPU tests");
+    step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = tests })).step);
+    step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "bake-test", .root_module = tool })).step);
+    // Tests in an imported module do not run, so the format's own get a build of their own.
+    const format = b.createModule(.{ .root_source_file = b.path("src/render/baked.zig"), .target = b.graph.host });
+    step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "baked-test", .root_module = format })).step);
 }
 
 /// Call from a project's build.zig. Adds `zig build run` and `zig build web`.
 pub fn addGame(b: *std.Build, game: Game) void {
     const engine = b.dependencyFromBuildZig(@This(), .{});
     const optimize = b.standardOptimizeOption(.{});
-    addDesktop(b, engine, game, optimize);
-    addWeb(b, engine, game, optimize);
+    const meshes = bakeMeshes(b, engine.builder, game.meshes);
+    addDesktop(b, engine, game, optimize, meshes);
+    addWeb(b, engine, game, optimize, meshes);
+}
+
+/// Runs the bake tool on each of `meshes`; returns the blobs in the same order, none while meshoptimizer is being fetched.
+fn bakeMeshes(b: *std.Build, engine: *std.Build, meshes: []const MeshSource) []const std.Build.LazyPath {
+    if (meshes.len == 0) return &.{}; // so a project that bakes nothing never fetches meshoptimizer
+    const lib = meshoptimizer(b, engine) orelse return &.{};
+    // For the build machine whatever the game's target, and optimised.
+    const tool = b.addExecutable(.{ .name = "bake", .root_module = b.createModule(.{
+        .root_source_file = engine.path("tools/bake/main.zig"),
+        .target = b.graph.host,
+        .optimize = .ReleaseSafe,
+        .imports = &.{.{ .name = "baked", .module = bakedModule(b, engine) }},
+    }) });
+    tool.root_module.linkLibrary(lib);
+    const blobs = b.allocator.alloc(std.Build.LazyPath, meshes.len) catch @panic("OOM");
+    for (meshes, blobs) |mesh, *blob| {
+        const run = b.addRunArtifact(tool);
+        run.addFileArg(mesh.source);
+        blob.* = run.addOutputFileArg(mesh.name);
+    }
+    return blobs;
+}
+
+/// meshoptimizer's cluster LOD builder, as a static library for the build machine. Always optimised: a debug simplifier is far too slow.
+fn meshoptimizer(b: *std.Build, engine: *std.Build) ?*std.Build.Step.Compile {
+    const source = engine.lazyDependency("meshoptimizer", .{}) orelse return null;
+    const lib = b.addLibrary(.{ .name = "meshoptimizer", .root_module = b.createModule(.{
+        .target = b.graph.host,
+        .optimize = .ReleaseFast,
+        .link_libcpp = true,
+    }) });
+    lib.root_module.addIncludePath(source.path("src"));
+    lib.root_module.addIncludePath(source.path("demo"));
+    lib.root_module.addCSourceFiles(.{
+        .root = source.path("src"),
+        .files = &.{ "allocator.cpp", "clusterizer.cpp", "indexgenerator.cpp", "meshletutils.cpp", "partition.cpp", "simplifier.cpp", "spatialorder.cpp" },
+    });
+    lib.root_module.addCSourceFile(.{ .file = engine.path("tools/bake/clusterlod.cpp") });
+    return lib;
+}
+
+/// The baked mesh format, a module of its own so the engine and the bake tool share one file.
+fn bakedModule(b: *std.Build, engine: *std.Build) *std.Build.Module {
+    return b.createModule(.{ .root_source_file = engine.path("src/render/baked.zig") });
 }
 
 fn addDesktop(
@@ -26,6 +105,7 @@ fn addDesktop(
     engine: *std.Build.Dependency,
     game: Game,
     optimize: std.builtin.OptimizeMode,
+    meshes: []const std.Build.LazyPath,
 ) void {
     const target = b.standardTargetOptions(.{});
     const gpu = b.option(Gpu, "gpu", "Desktop GPU backend (default: metal on macOS, vulkan elsewhere)") orelse
@@ -33,7 +113,7 @@ fn addDesktop(
 
     const exe = b.addExecutable(.{
         .name = game.name,
-        .root_module = entryModule(b, engine, game, "src/entry/desktop.zig", target, optimize, gpu),
+        .root_module = entryModule(b, engine, game, meshes, "src/entry/desktop.zig", target, optimize, gpu),
     });
     b.installArtifact(exe);
 
@@ -76,11 +156,12 @@ fn addWeb(
     engine: *std.Build.Dependency,
     game: Game,
     optimize: std.builtin.OptimizeMode,
+    meshes: []const std.Build.LazyPath,
 ) void {
     const target = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .freestanding });
     const wasm = b.addExecutable(.{
         .name = game.name,
-        .root_module = entryModule(b, engine, game, "src/entry/web.zig", target, optimize, .webgpu),
+        .root_module = entryModule(b, engine, game, meshes, "src/entry/web.zig", target, optimize, .webgpu),
     });
     wasm.entry = .disabled; // the page calls the exports; there is no main
     wasm.rdynamic = true;
@@ -91,29 +172,44 @@ fn addWeb(
     web.dependOn(&b.addInstallDirectory(.{ .source_dir = engine.path("web"), .install_dir = .{ .custom = "web" }, .install_subdir = "" }).step);
 }
 
-/// Compiles shaders/triangle.slang for `gpu` with the build machine's slangc and embeds it as "shaders/triangle".
-fn addShader(b: *std.Build, engine: *std.Build.Dependency, bagel: *std.Build.Module, gpu: Gpu) void {
-    const host = b.graph.host.result;
-    // Null until the build runner has fetched it; it then reruns this script.
-    const slang = engine.builder.lazyDependency(b.fmt("slang_{t}_{t}", .{ host.os.tag, host.cpu.arch }), .{}) orelse return;
-    const target, const ext = switch (gpu) {
-        .vulkan => .{ "spirv", "spv" },
-        .metal => .{ "metal", "metal" },
-        .webgpu => .{ "wgsl", "wgsl" },
-    };
-    const slangc = std.Build.Step.Run.create(b, "slangc triangle");
-    slangc.addFileArg(slang.path(b.fmt("bin/slangc{s}", .{host.exeFileExt()})));
-    slangc.addFileArg(engine.path("shaders/triangle.slang"));
-    slangc.addArgs(&.{ "-target", target, "-o" });
-    const out = slangc.addOutputFileArg(b.fmt("triangle.{s}", .{ext}));
-    bagel.addAnonymousImport("shaders/triangle", .{ .root_source_file = out });
+/// The engine's shaders, each embedded as "shaders/<name>" in the active backend's format.
+const shaders = [_][]const u8{ "cull", "mesh" };
+
+/// slangc's target name and the output extension for each backend.
+const shader_formats = std.EnumArray(Gpu, [2][]const u8).init(.{
+    .metal = .{ "metal", "metal" },
+    .vulkan = .{ "spirv", "spv" },
+    .webgpu = .{ "wgsl", "wgsl" },
+});
+
+fn addShaders(b: *std.Build, engine: *std.Build.Dependency, bagel: *std.Build.Module, gpu: Gpu) void {
+    for (shaders) |name| {
+        _, const out = slangCompile(b, engine.builder, name, gpu) orelse return;
+        bagel.addAnonymousImport(b.fmt("shaders/{s}", .{name}), .{ .root_source_file = out });
+    }
 }
 
-/// The engine entry point at `entry`, with the engine and the game wired in.
+/// Runs the build machine's slangc on `engine`'s shaders/<name>.slang for `gpu`; returns the step and its output.
+fn slangCompile(b: *std.Build, engine: *std.Build, name: []const u8, gpu: Gpu) ?struct { *std.Build.Step.Run, std.Build.LazyPath } {
+    const host = b.graph.host.result;
+    // Null until the build runner has fetched it; it then reruns this script.
+    const slang = engine.lazyDependency(b.fmt("slang_{t}_{t}", .{ host.os.tag, host.cpu.arch }), .{}) orelse return null;
+    const slangc = std.Build.Step.Run.create(b, b.fmt("slangc {s} {t}", .{ name, gpu }));
+    slangc.addFileArg(slang.path(b.fmt("bin/slangc{s}", .{host.exeFileExt()})));
+    slangc.addFileArg(engine.path(b.fmt("shaders/{s}.slang", .{name})));
+    // Without it SPIR-V renames a file's only entry point to `main`.
+    slangc.addArgs(&.{ "-fvk-use-entrypoint-name", "-target", shader_formats.get(gpu)[0], "-depfile" });
+    _ = slangc.addDepFileOutputArg(b.fmt("{s}.d", .{name}));
+    slangc.addArg("-o");
+    return .{ slangc, slangc.addOutputFileArg(b.fmt("{s}.{s}", .{ name, shader_formats.get(gpu)[1] })) };
+}
+
+/// The engine entry point at `entry`, with the engine and the game wired in, and the game's baked `meshes` embeddable by name.
 fn entryModule(
     b: *std.Build,
     engine: *std.Build.Dependency,
     game: Game,
+    meshes: []const std.Build.LazyPath,
     entry: []const u8,
     target: std.Build.ResolvedTarget,
     optimize: std.builtin.OptimizeMode,
@@ -129,7 +225,8 @@ fn entryModule(
         .optimize = optimize,
     });
     bagel.addOptions("build_options", options);
-    addShader(b, engine, bagel, gpu);
+    bagel.addImport("baked", bakedModule(b, engine.builder));
+    addShaders(b, engine, bagel, gpu);
 
     const game_module = b.createModule(.{
         .root_source_file = game.root,
@@ -137,6 +234,7 @@ fn entryModule(
         .optimize = optimize,
         .imports = &.{.{ .name = "bagel", .module = bagel }},
     });
+    for (meshes, game.meshes[0..meshes.len]) |blob, mesh| game_module.addAnonymousImport(mesh.name, .{ .root_source_file = blob });
 
     return b.createModule(.{
         .root_source_file = engine.path(entry),

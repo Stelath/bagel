@@ -6,35 +6,58 @@ const game = @import("game");
 
 const Window = bagel.platform.Window;
 
-/// The clear colour (0.05, 0.05, 0.08, 1.0) as RGBA8.
-const clear_rgba = [4]u8{ 13, 13, 20, 255 };
+const bench_frames = 300;
 
 pub fn main(init: std.process.Init) !u8 {
     const args = try init.minimal.args.toSlice(init.arena.allocator());
-    const smoke = args.len > 1 and std.mem.eql(u8, args[1], "--smoke");
+    const mode: []const u8 = if (args.len > 1) args[1] else "";
 
     var window = try Window.open(bagel.name);
     defer window.close();
-    var gpu = try bagel.gpu.backend.Gpu.init(window.handle);
-    defer gpu.deinit();
+    var device = try bagel.gpu.Device.init(window.handle);
+    defer device.deinit();
 
-    var app: bagel.App = .{};
-    try game.init(&app);
-
-    if (smoke) {
-        for (0..3) |_| try gpu.draw();
-        const pixel = try gpu.centerPixel();
-        std.debug.print("centre pixel: {any}\n", .{pixel});
-        return if (std.mem.eql(u8, &pixel, &clear_rgba)) 1 else 0;
+    if (std.mem.eql(u8, mode, "--smoke")) {
+        var selftest = try bagel.SelfTest.init(init.gpa, &device);
+        defer selftest.deinit();
+        for (0..1000) |_| {
+            _ = window.pump();
+            if (try selftest.frame()) |passed| return if (passed) 0 else 1;
+        }
+        std.debug.print("self-test did not finish within 1000 frames\n", .{});
+        return 1;
     }
 
-    var last = bagel.platform.now();
-    while (window.pump() and !app.quit) {
+    const bench = std.mem.eql(u8, mode, "--bench");
+    var app = try bagel.App.init(init.gpa, &device);
+    defer app.deinit();
+    try game.init(&app);
+
+    const start = bagel.platform.now();
+    var last = start;
+    var frames: u32 = 0;
+    var gpu_seconds: f64 = 0;
+    var gpu_frames: u32 = 0;
+    while (window.pump() and !app.quit and !(bench and frames == bench_frames)) : (frames += 1) {
         const now = bagel.platform.now();
-        const dt: f32 = @floatCast(@as(f64, @floatFromInt(now - last)) / std.time.ns_per_s);
+        // A fixed step in the benchmark so every run sees the same camera path.
+        const dt: f32 = if (bench) 1.0 / 60.0 else @floatCast(@as(f64, @floatFromInt(now - last)) / std.time.ns_per_s);
         last = now;
         try game.update(&app, dt);
-        try gpu.draw();
+        try app.render();
+        if (device.gpuTime()) |t| {
+            gpu_seconds += t;
+            gpu_frames += 1;
+        }
+    }
+    if (bench) {
+        const ms = @as(f64, @floatFromInt(bagel.platform.now() - start)) / std.time.ns_per_ms / @as(f64, @floatFromInt(@max(frames, 1)));
+        std.debug.print("bench: {d} frames, {d:.2} ms per frame on average, ", .{ frames, ms });
+        if (gpu_frames == 0)
+            std.debug.print("GPU time unavailable, ", .{})
+        else
+            std.debug.print("{d:.2} ms of GPU time per frame on average over {d} timed frames, ", .{ gpu_seconds * std.time.ms_per_s / @as(f64, @floatFromInt(gpu_frames)), gpu_frames });
+        std.debug.print("{d} instances visible in the last frame\n", .{try app.visibleCount()});
     }
     return 0;
 }

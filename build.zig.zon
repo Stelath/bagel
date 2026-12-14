@@ -36,6 +36,12 @@
             .hash = "N-V-__8AAHlSiAXcB9p65D7V24tiEoUNT1SGjIyLxIRu7CTU",
             .lazy = true,
         },
+        // Compiled into the bake tool only, never into a game.
+        .meshoptimizer = .{
+            .url = "https://github.com/zeux/meshoptimizer/archive/refs/tags/v1.3.tar.gz",
+            .hash = "N-V-__8AAMexJQB791CEydy9LrMMkHO21qTqFvwU2Lx4R5Oj",
+            .lazy = true,
+        },
     },
     .minimum_zig_version = "0.17.1",
     .paths = .{""},

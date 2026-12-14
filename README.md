@@ -23,8 +23,9 @@ From `samples/forest`:
 | Command | What it does |
 |---|---|
 | `zig build run` | Runs with the platform's backend: Metal on macOS, Vulkan elsewhere. |
-| `zig build run -- --smoke` | Draws three frames, checks the centre pixel and exits. |
-| `zig build web` | Builds the browser version into `zig-out/web`; serve that folder over HTTP. |
+| `zig build run -- --smoke` | Runs the engine self-test (GPU culling against a CPU reference) and exits 0 if it passes. |
+| `zig build run -Doptimize=ReleaseFast -- --bench` | Runs 300 frames and prints the average frame time and visible instance count. |
+| `zig build web` | Builds the browser version into `zig-out/web`; serve that folder over HTTP. Add `?smoke` to the URL for the self-test. |
 | `zig build -Dtarget=x86_64-windows-gnu` | Cross-compiles. `x86_64-linux-gnu` works the same way. |
 | `zig build run -Dgpu=vulkan` | Forces Vulkan on macOS (see below). |
 
@@ -39,6 +40,25 @@ brew install molten-vk vulkan-loader
 ```bash
 SDL_VULKAN_LIBRARY=/opt/homebrew/lib/libvulkan.1.dylib zig build run -Dgpu=vulkan
 ```
+
+## Write a game
+
+A game supplies two functions; the engine owns the window, the frame and the GPU. This draws a million boxes, culled on the GPU:
+
+```zig
+const bagel = @import("bagel");
+
+pub fn init(app: *bagel.App) !void {
+    const box = try app.addMesh(bagel.shapes.box); // or your own vertices and indices
+    try app.addInstances(box, instances);           // position, scale, rotation each
+}
+
+pub fn update(app: *bagel.App, dt: f32) !void {
+    app.camera.position = .{ 0, 40, -120 };
+}
+```
+
+`zig build test` at the repo root runs the engine's CPU tests.
 
 ## Docs
 
