@@ -18,7 +18,7 @@ Bagel is a game engine: a library plus build tooling that separate game projects
 ## Rules
 
 - **Engine features are general.** Culling, clustered LOD, voxels, proxies and GI are open interfaces that work on any mesh and any scene. The forest is only the test case. Anything specific to trees or terrain content lives in `samples/forest`, not in `src/`.
-- **Baseline first, then per-backend speedups.** The baseline render path uses only what WebGPU has: compute shaders, storage buffers, indirect draws and 32-bit atomics. Every backend runs it. Vulkan and Metal then add faster paths, such as mesh shaders, where measurement shows a gain.
+- **Desktop first; the browser runs what it can.** Metal and Vulkan get the fastest and best-looking path available, including features WebGPU lacks (mesh shaders, 64-bit atomics, multi-draw indirect, compressed formats the browser does not offer). The browser build runs the subset WebGPU supports and may look plainer or draw less. Through milestone 3 every feature happens to run on all three; from milestone 5 on, a feature may be desktop-only when that makes the desktop better, and its plan says what the browser does instead.
 - **Only `src/gpu/` touches a graphics API.** Everything above it is written once.
 - **Order of authority for a design choice.** First what the forest engine this project is modelled on is known to do. Then shipped engines and well-cited published work, recent work included. Then our own invention.
 - **Classical first.** Every feature is built and measured with conventional techniques before a learned (neural) version is considered. Learned techniques are listed under "Learned techniques, for later".
@@ -110,7 +110,7 @@ From milestone 4 on, the milestones are worked in a loop without waiting for a g
 
 ### One pass of the loop
 
-1. **Plan and trial.** Write the milestone's plan section (design table, numbered checks, out of scope) and prove the risky part in a scratch folder outside the repo, in the browser first because WebGPU is the tightest target. This runs while the previous milestone is still being built, since it touches no repo file.
+1. **Plan and trial.** Write the milestone's plan section (design table, numbered checks, out of scope) and prove the risky part in a scratch folder outside the repo, on Metal first because desktop is the target that sets the design. This runs while the previous milestone is still being built, since it touches no repo file.
 2. **First writer.** One writer adds whatever the GPU interface needs, implements it on Metal, builds the engine feature and its self-test check on Metal.
 3. **Parallel writers**, at most three, each owning files nobody else touches:
    - the Vulkan port (`src/gpu/vulkan/`);
@@ -120,35 +120,34 @@ From milestone 4 on, the milestones are worked in a loop without waiting for a g
 4. **Integration.** Rerun every check on Metal, Vulkan and WebGPU, read frames back from the engine and look at them, record the numbers in this file.
 5. **Commit and push** to `main`, one commit per milestone, plus a checkpoint commit when a milestone lands in parts.
 
-A milestone is done only when its checks pass on all three backends and the old checks still pass. Work the checks cannot judge (does it look right) is judged from frames read back through the engine.
+A milestone is done only when its checks pass on Metal and Vulkan, the browser passes the checks for the subset it runs, and the old checks still pass. Work the checks cannot judge (does it look right) is judged from frames read back through the engine.
 
 ### What stops the loop
 
-- A decision in the table below that has no answer yet when its milestone starts.
 - A download, a sign-in or a purchase.
 - A new third-party dependency.
 - A milestone whose checks still fail after two attempts at a fix, or a finding that changes the plan for later milestones.
 
 ### Decisions
 
-Each has a default. An unanswered decision uses its default once its milestone starts, except the ones marked "stops the loop".
+Answered on 14 December 2026. The loop is running.
 
-| # | Decision | Needed by | Default |
-|---|---|---|---|
-| D1 | Order of the remaining milestones | Now | Materials (5), terrain (6), then 4, 7, 8, 9, 10, 11, 12, 13: everything later depends on materials and terrain, and the far field is the largest technical risk, so it comes before the cosmetic milestones. The alternative is the look first: 5, 6, 9, 11, then 4, 7, 8, 10, 12, 13, accepting that shadows are revisited when the far field lands. |
-| D2 | Who makes technical choices inside a milestone (visibility buffer or forward shading, anti-aliasing method, data layouts) | Now | The trial run decides by measurement, and the choice and its numbers are recorded here. |
-| D3 | How finished milestones are reviewed | Now | Frames are sent at each milestone and the loop continues; a review can reopen a milestone. |
-| D4 | What the browser build must run | 5 | Every engine feature, on the generated stand-in scene. The scene made of downloaded assets is desktop-only, because of its size and because the assets may not be redistributed. |
-| D5 | Performance target | 5 | 60 frames a second at 1920x1080 on the development Mac for the full scene; the stand-in scene at 60 in the browser. A discrete-GPU target is set when such a machine is available. |
-| D6 | Which downloaded assets, and whether any are bought | 5, stops the loop | Start with Poly Haven only, which needs no account. One list with sources and sizes is approved before anything is downloaded. Fab and Poliigon follow in one sitting, free items only unless a purchase is approved. |
-| D7 | Asset formats the bake tool reads | 5 | glTF 2.0, with a hand-written reader. Assets offered only as FBX are skipped. |
-| D8 | Image decoding in the bake tool | 5 | A hand-written PNG decoder; assets are downloaded as PNG where offered and converted once on the build machine otherwise. The alternative is one build-time C file (stb_image), which also reads JPEG. |
-| D9 | Where terrain and placement come from | 6 | Generated in code from noise and erosion, behind an interface that also accepts height and density maps from an external tool or real elevation data. |
-| D10 | World size | 6 | 8 km by 8 km of terrain with one million trees, drawn to the horizon. |
-| D11 | Time of day | 5 | The sun moves; nothing in lighting is precomputed. |
-| D12 | Running on Linux and Windows | 4 | A GitHub Actions workflow builds and runs the CPU tests on Linux, Windows and macOS. Vulkan on real AMD or NVIDIA drivers stays unverified until a machine is available. |
-| D13 | Where the loop ends | 13 | After milestone 13. Cloth, physics, audio, characters and a scene API are planned afterwards. |
-| D14 | Branching | Now | Commits go straight to `main`, as so far. |
+| # | Decision | Answer |
+|---|---|---|
+| D1 | Order of the remaining milestones | Materials (5), terrain (6), then 4, 7, 8, 9, 10, 11, 12, 13: everything later depends on materials and terrain, and the far field is the largest technical risk, so it comes before the cosmetic milestones. |
+| D2 | Who makes technical choices inside a milestone (visibility buffer or forward shading, anti-aliasing method, data layouts) | The trial run decides by measurement, and the choice and its numbers are recorded here. |
+| D3 | How finished milestones are reviewed | Frames are sent at each milestone and the loop continues; a review can reopen a milestone. |
+| D4 | What the browser build must run | Whatever subset it can. The desktop build is never held back to what the browser supports; see "Desktop first" under Rules. The scene made of downloaded assets is desktop-only. |
+| D5 | Performance target | On the development Mac (M1 Pro, 16 GB, 3024x1964 display at 120 Hz): the full scene at 60 frames a second at the display's native 3024x1964, and at 120 to 140 at 1920x1080. That is 16.7 ms a frame at native resolution and about 7 to 8 ms at 1080p. A discrete-GPU target is set when such a machine is available. |
+| D6 | Which downloaded assets, and whether any are bought | Start with Poly Haven only, which needs no account. One list with sources and sizes is approved before anything is downloaded. Fab and Poliigon follow in one sitting, free items only unless a purchase is approved. This stops the loop. |
+| D7 | Asset formats the bake tool reads | glTF 2.0, with a hand-written reader. Assets offered only as FBX are skipped. |
+| D8 | Image decoding and what assets are converted to | A hand-written PNG decoder reads sources; anything else is converted once on the build machine. The bake converts every asset to whatever form runs fastest: compressed textures with mip chains, quantised and packed geometry. Baked files are the only thing the engine loads. |
+| D9 | Where terrain and placement come from | Generated in code from noise and erosion, behind an interface that also accepts height and density maps from an external tool or real elevation data. |
+| D10 | World size | 8 km by 8 km of terrain with one million trees, drawn to the horizon. |
+| D11 | Time of day | The sun moves; nothing in lighting is precomputed. |
+| D12 | Running on Linux and Windows | A GitHub Actions workflow builds and runs the CPU tests on Linux, Windows and macOS. Vulkan on real AMD or NVIDIA drivers stays unverified until a machine is available. |
+| D13 | Where the loop ends | After milestone 13. Cloth, physics, audio, characters and a scene API are planned afterwards. |
+| D14 | Branching | Commits go straight to `main`. |
 
 Gaps the loop fills without a decision: a free-fly camera with keyboard and mouse input (milestone 5, needed to judge anything by eye), wind on trees and grass (milestones 11 and 12), and texture compression (measured in milestone 5; uncompressed textures at reduced size until then).
 
@@ -476,6 +475,53 @@ A test program outside the repo built hierarchies with `clodBuild` at 128 triang
 
 Not covered by either trial: a whole tree rather than a torus and a leaf cloud, and how the thinning of leaves looks to the eye. Leaves simplify by disappearing, and the library's `simplify_dilate_borders` option exists to hide that; whether it is needed is decided by looking at the tree in step 3.
 
+## Milestone 5 plan: materials and shading
+
+Done when: a mesh with several textured materials, baked from a glTF file, is drawn lit by a sun and a sky, with haze over distance, alpha-tested two-sided leaves that let light through, anti-aliasing and tone mapping, at the performance target of D5; and a free camera lets the result be judged in motion.
+
+The milestone lands in three parts, each with its own checks and a checkpoint commit.
+
+| Part | Contents |
+|---|---|
+| 1. Textures and materials | Textures in the GPU interface, the glTF and PNG readers, baked format version 2, materials on clusters, baked files loaded from disk, a resizable window, keyboard and mouse input, a free camera. Shading stays as plain as it is now, with base colour from a texture. |
+| 2. Shading path and lighting | The shading path chosen by the trial, then the material model, sun, sky with atmospheric scattering, haze, light through leaves, exposure and tone mapping, all read from one environment state. |
+| 3. Anti-aliasing and compression | Temporal anti-aliasing, stable alpha-tested edges, compressed textures. |
+
+### Trial (running during part 1)
+
+Measured on Metal in a scratch copy, at 1920x1080 and 3024x1964:
+
+1. The current path's GPU time at both sizes, as the baseline.
+2. Three shading paths on the tree scene with a material shader of realistic cost (several texture reads per pixel): forward; forward after a depth-only pass; a visibility buffer shaded once per pixel. Triangles are already 3 to 6 per covered pixel, which is where forward shading wastes the most work.
+3. Which compressed texture formats Metal on this Mac and Chrome's WebGPU offer.
+4. Which Metal features outside WebGPU are available and likely to pay here (mesh shaders, 64-bit atomics for a compute rasteriser).
+
+### Design of part 1
+
+| Topic | Choice |
+|---|---|
+| GPU interface | Adds 2D textures and texture arrays with mip chains, samplers, and bind groups that take textures and samplers as well as buffers. The drawable can change size; the swapchain and depth texture are rebuilt. |
+| Baked format version 2 | Texture coordinates go in the two unused floats of each vertex, which stays 32 bytes. A cluster's material index goes in the unused bits of its triangle count. The file gains a material table and the baked textures. |
+| Tangents | None stored. The normal map's frame is computed per pixel from screen-space derivatives. |
+| Bake inputs | glTF 2.0 (`.gltf` with `.bin`, and `.glb`) and PNG, read by hand-written code. OBJ stays for meshes without materials. |
+| Simplification | Texture coordinates join normals as attributes the simplifier preserves. Clusters never mix materials. |
+| Material | Base colour, normal, roughness, opacity for alpha testing, and a two-sided flag, which replaces drawing every baked mesh two-sided. Lighting terms arrive in part 2. |
+| Textures on the GPU | Baked with full mip chains, uncompressed in part 1. Grouped into texture arrays by size, so one draw can reach every material without binding per material. |
+| Where baked data lives | Desktop loads baked files from a folder at run time; the browser build keeps embedding the stand-in. Real assets are hundreds of megabytes and cannot live in the executable. |
+| Window | Resizable, with `--size WIDTHxHEIGHT` for `--bench`. |
+| Input | Key and mouse state on the app; the sample turns it into a free camera. `--bench` and `--smoke` keep their scripted cameras. |
+| Stand-in asset | The tree generator writes texture coordinates, and the build generates small bark and leaf textures in code, so the repo's sample still needs no download. One downloaded tree is added locally once its list is approved (D6). |
+
+### Checks for part 1
+
+1. In `zig build test`: the PNG decoder against small images embedded in the test (each colour type and bit depth it supports, interlaced rejected with a clear error); the glTF reader against a small embedded file; a version 2 round trip; and texture coordinates surviving simplification within a stated error.
+2. In the self-test, on each backend: a texture with a different colour in every mip level is sampled at known sizes and the expected level comes back; a mesh with two materials draws each cluster with its own texture.
+3. The old checks still pass.
+4. `--bench --size` at 1920x1080 and 3024x1964 is recorded for Metal and Vulkan.
+5. Frames of the textured stand-in tree, near and far, are read back and looked at.
+
+Out of scope for part 1: the lighting model, the sky, anti-aliasing, texture compression, and loading by region (milestone 6).
+
 ## Techniques to adopt
 
 Ideas from shipped engines and published work, filed under the milestone that would use them. Each is a candidate to test in that milestone's trial run, not a commitment. What the browser cannot do is listed last. The Unreal 5.7, Unity 6 and two Neyret entries were checked against their sources on 14 December 2026; the other citations were written from memory, so check a title before relying on it.
@@ -508,7 +554,7 @@ Beyond the milestones:
 |---|---|---|---|
 | Cloth and soft bodies | Vertex block descent: solve each vertex locally, in parallel on the GPU, stable at large time steps | Chen et al., SIGGRAPH 2024, "Vertex Block Descent" (arXiv 2403.06321) | Fits a compute pass and the WebGPU baseline. A 2025 study (arXiv 2507.11794) runs real-time cloth in WebGPU compute. |
 
-Not available in the WebGPU baseline, so desktop-only options at most:
+Not available in WebGPU, so desktop-only. Under the desktop-first rule these are candidates wherever they make the desktop faster:
 
 - Mesh shaders.
 - A compute rasteriser for sub-pixel triangles as in Nanite: it needs 64-bit atomics.
@@ -535,4 +581,4 @@ Geometry selection and culling have no learned candidate: the classical methods 
 - Which formats the bake tool must read for downloaded assets (they rarely ship as OBJ), and how a sample names a local asset folder without the path being in the repo. Needed by milestone 5.
 - The scene and entity API a game uses. To be shaped by what the forest sample needs.
 - Cliffs and overhangs, which a height-map terrain cannot represent. Not in any milestone yet.
-- A performance target on a discrete GPU. Every number so far is from one Apple Silicon Mac.
+- A performance target on a discrete GPU. Every number so far is from one M1 Pro Mac.
