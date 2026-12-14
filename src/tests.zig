@@ -4,6 +4,7 @@ test {
     _ = @import("math/math.zig");
     _ = @import("platform/input.zig");
     _ = @import("render/cull.zig");
+    _ = @import("render/environment.zig");
     _ = @import("render/lod.zig");
     _ = @import("render/mesh.zig");
     _ = @import("render/shared.zig");
