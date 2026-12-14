@@ -32,10 +32,11 @@ convert() {
 
 poly_leaves="$root/polyhaven/models/tree_small_02/textures"
 convert tree_english_oak_forest_01_usd/Tree_English_Oak_Forest_01_B.usd broadleaf.glb \
-    "$(pick '*oak_bark*' "$root/polyhaven/textures/bark_brown_02")" "$(pick '*oak_leaves*' "$poly_leaves")"
+    "$(pick '*oak_bark*' "$root/polyhaven/textures/bark_brown_02")" "$(pick '*oak_leaves*' "$poly_leaves")" \
+    --triangles 600000
 beech=$(pick '*beech_bark*')
 tint=
 [ -n "$beech" ] || tint="--bark-tint #b8b0a8"
 convert tree_common_hazel_01_usd/Tree_Common_Hazel_01_A.usd shrub.glb \
     "${beech:-$root/polyhaven/textures/bark_brown_02}" "$(pick '*hazel_leaves*' "$poly_leaves")" \
-    --height 3 --triangles 400000 $tint
+    --height 3 --triangles 250000 $tint
