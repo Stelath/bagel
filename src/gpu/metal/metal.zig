@@ -68,8 +68,11 @@ pub const ComputePipeline = struct { state: Id, workgroup_size: usize };
 pub const BindGroup = struct { resources: [max_bindings]gpu.Resource, len: usize };
 
 pub const Device = struct {
+    /// Both null on an offscreen device.
     view: sdl.SDL_MetalView,
     layer: Id,
+    /// Offscreen, the texture frames are drawn into, rebuilt by `beginFrame` when the size changes.
+    target: Texture = null,
     device: Id,
     queue: Id,
     /// An NSMutableArray holding the one reference to every object created through the interface.
@@ -87,37 +90,41 @@ pub const Device = struct {
     /// GPU seconds of a finished frame not yet returned by `gpuTime`.
     time: ?f64 = null,
 
-    pub fn init(window: *sdl.SDL_Window) !Device {
+    // No errdefer cleanup: a failed init ends the program.
+    pub fn init(window: ?*sdl.SDL_Window) !Device {
         const pool = objc_autoreleasePoolPush();
         defer objc_autoreleasePoolPop(pool);
 
-        const view = sdl.SDL_Metal_CreateView(window) orelse return error.MetalView;
-        errdefer sdl.SDL_Metal_DestroyView(view);
-        const layer: Id = sdl.SDL_Metal_GetLayer(view);
         const device = MTLCreateSystemDefaultDevice() orelse return error.NoMetalDevice;
-        var w: c_int = 0;
-        var h: c_int = 0;
-        _ = sdl.SDL_GetWindowSizeInPixels(window, &w, &h);
-        msg(void, layer, "setDevice:", .{device});
-        msg(void, layer, "setPixelFormat:", .{pixel_bgra8_unorm});
-        msg(void, layer, "setDrawableSize:", .{CGSize{ .w = @floatFromInt(w), .h = @floatFromInt(h) }});
-        // The drawable must allow blits so readPixels can copy it.
-        msg(void, layer, "setFramebufferOnly:", .{false});
-        return .{
-            .view = view,
-            .layer = layer,
+        var self: Device = .{
+            .view = null,
+            .layer = null,
             .device = device,
             .queue = msg(Id, device, "newCommandQueue", .{}),
             .owned = msg(Id, class("NSMutableArray"), "new", .{}),
-            .width = @intCast(w),
-            .height = @intCast(h),
+            .width = gpu.offscreen_size[0],
+            .height = gpu.offscreen_size[1],
         };
+        const win = window orelse return self;
+        self.view = sdl.SDL_Metal_CreateView(win) orelse return error.MetalView;
+        self.layer = sdl.SDL_Metal_GetLayer(self.view);
+        var w: c_int = 0;
+        var h: c_int = 0;
+        _ = sdl.SDL_GetWindowSizeInPixels(win, &w, &h);
+        msg(void, self.layer, "setDevice:", .{device});
+        msg(void, self.layer, "setPixelFormat:", .{pixel_bgra8_unorm});
+        msg(void, self.layer, "setDrawableSize:", .{CGSize{ .w = @floatFromInt(w), .h = @floatFromInt(h) }});
+        // The drawable must allow blits so readPixels can copy it.
+        msg(void, self.layer, "setFramebufferOnly:", .{false});
+        self.width = @intCast(w);
+        self.height = @intCast(h);
+        return self;
     }
 
     pub fn deinit(self: *Device) void {
         self.wait();
         for ([_]Id{ self.last, self.pending, self.staging, self.owned, self.queue, self.device }) |obj| release(obj);
-        sdl.SDL_Metal_DestroyView(self.view);
+        if (self.view != null) sdl.SDL_Metal_DestroyView(self.view);
     }
 
     pub fn size(self: *const Device) [2]u32 {
@@ -282,6 +289,14 @@ pub const Device = struct {
     pub fn beginFrame(self: *Device) !?Frame {
         // shortcut: one frame in flight, so writeBuffer and readbacks need no ring of copies; allow more when CPU time matters.
         self.wait();
+        if (self.layer == null) {
+            if (self.target == null or msg(usize, self.target, "width", .{}) != self.width or msg(usize, self.target, "height", .{}) != self.height) {
+                if (self.target != null) self.destroyTexture(self.target);
+                self.target = try self.createTexture(.{ .width = self.width, .height = self.height, .format = .bgra8_unorm, .usage = .{ .render_target = true } });
+            }
+            const pool = objc_autoreleasePoolPush();
+            return .{ .device = self, .pool = pool, .drawable = null, .texture = self.target, .cmd = msg(Id, self.queue, "commandBuffer", .{}) };
+        }
         const pool = objc_autoreleasePoolPush();
         const drawable_size = msg(CGSize, self.layer, "drawableSize", .{});
         if (drawable_size.w != @as(f64, @floatFromInt(self.width)) or drawable_size.h != @as(f64, @floatFromInt(self.height)))
@@ -290,7 +305,7 @@ pub const Device = struct {
             objc_autoreleasePoolPop(pool);
             return null; // window hidden or minimised
         };
-        return .{ .device = self, .pool = pool, .drawable = drawable, .cmd = msg(Id, self.queue, "commandBuffer", .{}) };
+        return .{ .device = self, .pool = pool, .drawable = drawable, .texture = msg(Id, drawable, "texture", .{}), .cmd = msg(Id, self.queue, "commandBuffer", .{}) };
     }
 
     pub fn readback(self: *Device) ?[]const u8 {
@@ -330,7 +345,10 @@ pub const Device = struct {
 pub const Frame = struct {
     device: *Device,
     pool: Id,
+    /// Null on an offscreen device.
     drawable: Id,
+    /// The image this frame draws to: the drawable's texture, or `Device.target`.
+    texture: Id,
     cmd: Id,
     read: union(enum) { none, pixels, buffer: struct { buffer: Buffer, offset: usize, size: usize } } = .none,
 
@@ -341,7 +359,7 @@ pub const Frame = struct {
     pub fn beginRenderPass(self: *Frame, desc: gpu.RenderPassDesc) RenderPass {
         const pass = msg(Id, class("MTLRenderPassDescriptor"), "renderPassDescriptor", .{});
         const color = colorAttachment0(pass);
-        msg(void, color, "setTexture:", .{msg(Id, self.drawable, "texture", .{})});
+        msg(void, color, "setTexture:", .{self.texture});
         msg(void, color, "setLoadAction:", .{load_clear});
         msg(void, color, "setStoreAction:", .{store_store});
         const c = desc.clear_color;
@@ -375,7 +393,7 @@ pub const Frame = struct {
                     break :len r.size;
                 },
                 .pixels => len: {
-                    const texture = msg(Id, self.drawable, "texture", .{});
+                    const texture = self.texture;
                     const w = msg(usize, texture, "width", .{});
                     const h = msg(usize, texture, "height", .{});
                     msg(void, blit, "copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toBuffer:destinationOffset:destinationBytesPerRow:destinationBytesPerImage:", .{
@@ -388,7 +406,7 @@ pub const Frame = struct {
             release(d.pending);
             d.pending = msg(Id, self.cmd, "retain", .{});
         }
-        msg(void, self.cmd, "presentDrawable:", .{self.drawable});
+        if (self.drawable != null) msg(void, self.cmd, "presentDrawable:", .{self.drawable});
         msg(void, self.cmd, "commit", .{});
         // beginFrame waited for the last frame, so its GPU times are final.
         if (d.last != null and msg(usize, d.last, "status", .{}) == status_completed)

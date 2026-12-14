@@ -5,25 +5,30 @@ pub const sdl = @import("sdl");
 const Input = @import("input.zig").Input;
 
 pub const Window = struct {
-    handle: *sdl.SDL_Window,
+    /// Null without a window.
+    handle: ?*sdl.SDL_Window,
 
-    /// `size` is in window coordinates (points on macOS), not pixels.
-    pub fn open(title: []const u8, size: [2]u32) !Window {
+    /// `size` is in window coordinates (points on macOS), not pixels. With a null `size` no window is made and
+    /// SDL runs its offscreen video driver, so nothing reaches the screen or the window system and `pump`
+    /// sees no events; for an offscreen `gpu.Device`.
+    pub fn open(title: []const u8, size: ?[2]u32) !Window {
         var title_z: [256]u8 = undefined;
         const title_c = try std.fmt.bufPrintSentinel(&title_z, "{s}", .{title}, 0);
+        if (size == null and !sdl.SDL_SetHint(sdl.SDL_HINT_VIDEO_DRIVER, "offscreen")) return fail("SDL_SetHint");
         if (!sdl.SDL_Init(sdl.SDL_INIT_VIDEO)) return fail("SDL_Init");
         errdefer sdl.SDL_Quit();
+        const s = size orelse return .{ .handle = null };
         const flags: sdl.SDL_WindowFlags = sdl.SDL_WINDOW_RESIZABLE | switch (@import("build_options").gpu) {
             .metal => sdl.SDL_WINDOW_METAL,
             .vulkan => sdl.SDL_WINDOW_VULKAN,
             else => 0,
         };
-        const handle = sdl.SDL_CreateWindow(title_c, @intCast(size[0]), @intCast(size[1]), flags) orelse return fail("SDL_CreateWindow");
+        const handle = sdl.SDL_CreateWindow(title_c, @intCast(s[0]), @intCast(s[1]), flags) orelse return fail("SDL_CreateWindow");
         return .{ .handle = handle };
     }
 
     pub fn close(self: *Window) void {
-        sdl.SDL_DestroyWindow(self.handle);
+        if (self.handle) |h| sdl.SDL_DestroyWindow(h);
         sdl.SDL_Quit();
     }
 
