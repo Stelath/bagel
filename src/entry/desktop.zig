@@ -24,9 +24,14 @@ pub fn main(init: std.process.Init) !u8 {
             windowed = true;
             continue;
         }
-        if (!std.mem.eql(u8, args[i], "--size")) {
+        if (std.mem.eql(u8, args[i], "--smoke") or std.mem.eql(u8, args[i], "--bench")) {
             mode = args[i];
             continue;
+        }
+        if (!std.mem.eql(u8, args[i], "--size")) {
+            // A mistyped option must not turn a self-test into an ordinary windowed run.
+            std.debug.print("unknown argument '{s}'; the options are --smoke, --bench, --window and --size WIDTHxHEIGHT\n", .{args[i]});
+            return 2;
         }
         i += 1;
         fixed_size = if (i < args.len) parseSize(args[i]) else null;
