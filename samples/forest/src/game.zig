@@ -1,7 +1,8 @@
 //! Stand-in for the forest: one million boxes over a 4 km square, seen from a camera on a scripted loop,
 //! and a few thousand generated trees, drawn with clustered LOD, along the camera's path. The first key
 //! or mouse button hands the camera to the player: hold the right button to look, WASD to move, Q and E
-//! for down and up, Shift to go faster.
+//! for down and up, Shift to go faster; the ground of the baked world, not drawn yet, keeps the free
+//! camera at eye height or above. The world's regions stream in around the camera.
 
 const std = @import("std");
 const bagel = @import("bagel");
@@ -25,11 +26,18 @@ const fast_speed = 150;
 /// Radians per window coordinate of mouse movement.
 const look_speed = 0.003;
 
+/// Regions of the baked world nearer than this to the camera stay loaded.
+const world_radius = 512;
+/// The free camera's eye stays at least this far above the ground.
+const eye_height = 1.7;
+var world: *bagel.World = undefined;
+
 var time: f32 = 0;
 /// Set once the player takes over; null while the scripted loop flies.
 var free: ?struct { yaw: f32, pitch: f32 } = null;
 
 pub fn init(app: *bagel.App) !void {
+    world = try app.openWorld(world_radius);
     const box = try app.addMesh(bagel.shapes.box);
     const instances = try app.allocator.alloc(bagel.Instance, count);
     defer app.allocator.free(instances);
@@ -66,6 +74,8 @@ pub fn init(app: *bagel.App) !void {
 }
 
 pub fn update(app: *bagel.App, dt: f32) !void {
+    // Last frame's camera; nothing draws the streamed instances yet.
+    _ = try world.update(app.camera.position);
     if (app.bench_view == 1) {
         // Looking along the ring and a little up.
         app.camera.position = bench_eye;
@@ -94,6 +104,8 @@ pub fn update(app: *bagel.App, dt: f32) !void {
     if (in.held(.q)) move -= up;
     const speed: f32 = if (in.held(.left_shift) or in.held(.right_shift)) fast_speed else fly_speed;
     if (math.length(move) > 0) app.camera.position += math.normalize(move) * @as(math.Vec3, @splat(speed * dt));
+    const p = app.camera.position;
+    app.camera.position[1] = @max(p[1], world.ground.height(p[0], p[2]) + eye_height);
     app.camera.target = app.camera.position + forward;
 }
 

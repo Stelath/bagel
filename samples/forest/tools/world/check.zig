@@ -12,10 +12,10 @@ pub fn verify(w: World) !void {
     var trees: usize = 0;
     for (w.placed.instances, w.placed.kinds) |inst, k| {
         trees += @intFromBool(k == .broadleaf or k == .conifer);
-        if (inst.pos[1] != w.ground.height(inst.pos[0], inst.pos[2])) return error.InstanceOffGround;
+        if (inst.position[1] != w.ground.height(inst.position[0], inst.position[2])) return error.InstanceOffGround;
         const rule = placement.rules.get(k);
-        if (w.ground.slope(inst.pos[0], inst.pos[2]) > rule.max_slope) return error.InstanceTooSteep;
-        if (w.water.edge(inst.pos[0], inst.pos[2]) < rule.water) return error.InstanceInWater;
+        if (w.ground.slope(inst.position[0], inst.position[2]) > rule.max_slope) return error.InstanceTooSteep;
+        if (w.water.edge(inst.position[0], inst.position[2]) < rule.water) return error.InstanceInWater;
     }
     if (trees != placement.treeCount(w.size)) return error.WrongTreeCount;
 }

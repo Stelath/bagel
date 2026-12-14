@@ -1,19 +1,18 @@
 //! The stream: picked from drainage area, smoothed, given a falling bed, and carved into the terrain.
 //!
-//! `stream.bin`, little-endian: "BGST", version u32 (1), line count u32, then for each line its point
-//! count u32 and its points, each four f32: x, z (world metres, the world's centre at 0), bed height
-//! (metres, on the height map's scale) and half width (metres from the centre line to the water's
-//! edge). Points are about half a metre apart. Each line runs from its source down to its mouth and its
-//! bed never rises on the way; the first line is the main stream, which leaves the world, and every
-//! other line is a tributary whose last point lies on the main stream. The height map is already
-//! carved: inside the half width the ground lies between the bed and 0.25 m above it, and the
-//! water's surface is left to the renderer.
+//! `stream.bin` is written by the engine's writer (`Stream` in src/world/format.zig): each line from
+//! its source down to its mouth, its bed never rising, points about half a metre apart; the first line
+//! is the main stream, which leaves the world, and every other line is a tributary whose last point
+//! lies on the main stream. The height map is already carved: inside the half width the ground lies
+//! between the bed and 0.25 m above it.
 
 const std = @import("std");
 const flow = @import("flow.zig");
 const noise = @import("noise.zig");
+const format = @import("world_format");
 
-pub const Point = extern struct { x: f32, z: f32, bed: f32, half_width: f32 };
+/// Here x and z are metres from the north-west corner; `encode` moves them to world coordinates.
+pub const Point = format.StreamPoint;
 
 pub const Params = struct {
     /// Where a stream starts: drainage area in square metres.
@@ -174,22 +173,19 @@ fn smoothLine(gpa: std.mem.Allocator, h: []const f32, n: usize, spacing: f32, ce
     return pts.toOwnedSlice(gpa);
 }
 
-pub const magic = "BGST";
-pub const version = 1;
-
 /// The file's bytes; `origin` is the world position of the north-west corner.
 pub fn encode(gpa: std.mem.Allocator, s: Stream, origin: f32) ![]u8 {
-    var bytes: std.Io.Writer.Allocating = .init(gpa);
-    errdefer bytes.deinit();
-    const w = &bytes.writer;
-    try w.writeAll(magic);
-    try w.writeInt(u32, version, .little);
-    try w.writeInt(u32, @intCast(s.lines.len), .little);
-    for (s.lines) |line| {
-        try w.writeInt(u32, @intCast(line.len), .little);
-        for (line) |p| for ([4]f32{ p.x + origin, p.z + origin, p.bed, p.half_width }) |v| try w.writeInt(u32, @bitCast(v), .little);
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const lines = try arena.allocator().alloc([]Point, s.lines.len);
+    for (lines, s.lines) |*out, line| {
+        out.* = try arena.allocator().dupe(Point, line);
+        for (out.*) |*p| {
+            p.x += origin;
+            p.z += origin;
+        }
     }
-    return bytes.toOwnedSlice();
+    return format.writeStream(gpa, lines);
 }
 
 /// Bilinear height at a point in metres from the north-west corner.

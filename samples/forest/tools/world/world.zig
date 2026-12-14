@@ -1,5 +1,6 @@
 //! The world bake: from a seed and a size, a height map, density maps, a stream and placed
-//! instances, and then the files the engine reads. `index.bin` (index.zig) lists the rest.
+//! instances, and then the files the engine reads, laid out and written as src/world/format.zig
+//! defines them; `index.bin` lists the rest.
 //!
 //! The result depends only on the seed and the size: not on the build mode or the thread count.
 //! Only +, -, *, /, sqrt, floor and round reach the outputs, random values are hashes of the seed
@@ -16,7 +17,7 @@ const Ground = ground_.Ground;
 const density = @import("density.zig");
 const placement = @import("placement.zig");
 const regions = @import("regions.zig");
-const index = @import("index.zig");
+const format = @import("world_format");
 
 pub const spacing: f32 = 2.0;
 pub const region_size: f32 = 256;
@@ -199,7 +200,7 @@ pub fn generate(gpa: std.mem.Allocator, io: std.Io, p: Params) !World {
     }
     errdefer s.deinit(gpa);
     errdefer gpa.free(out.samples);
-    out.ground = try Ground.fromSamples(gpa, out.samples, n, spacing, -p.size / 2);
+    out.ground = try Ground.fromSamples(gpa, out.samples, n, spacing, -p.size / 2, ground_.scale, ground_.offset);
     errdefer out.ground.deinit(gpa);
     out.stream = s;
     out.water = try stream.Index.init(gpa, s, p.size, -p.size / 2);
@@ -268,7 +269,10 @@ pub fn write(gpa: std.mem.Allocator, io: std.Io, w: World, dir: std.Io.Dir) !Wri
         for (std.enums.values(placement.Kind), 0..) |k, i| names[i] = @tagName(k);
         break :blk names;
     };
-    const index_bytes = try index.encode(gpa, .{
+    var densest: u32 = 0;
+    const k = placement.kind_count;
+    for (0..w.grid.side * w.grid.side) |i| densest = @max(densest, w.grid.starts[(i + 1) * k] - w.grid.starts[i * k]);
+    const index_bytes = try format.writeIndex(gpa, .{
         .seed = w.seed,
         .size = w.size,
         .samples = @intCast(w.n),
@@ -279,10 +283,11 @@ pub fn write(gpa: std.mem.Allocator, io: std.Io, w: World, dir: std.Io.Dir) !Wri
         .high = hi,
         .texels = @intCast(w.m),
         .map_spacing = spacing * map_factor,
-        .maps = &map_names,
+        .maps = .of(&map_names),
         .region_side = @intCast(w.regionSide()),
         .region_size = region_size,
-        .kinds = &kind_names,
+        .densest = densest,
+        .kinds = .of(&kind_names),
         .kind_totals = &totals,
     });
     defer gpa.free(index_bytes);
@@ -303,10 +308,10 @@ pub fn write(gpa: std.mem.Allocator, io: std.Io, w: World, dir: std.Io.Dir) !Wri
     const side = w.regionSide();
     for (0..side * side) |i| {
         var counts: [placement.kind_count]u32 = undefined;
-        const bytes = try regions.encode(gpa, w.grid.region(w.ground, i, &counts));
+        const bytes = try format.writeRegion(gpa, w.grid.region(w.ground, i, &counts));
         defer gpa.free(bytes);
         var buffer: [32]u8 = undefined;
-        result.regions += try Out.file(&sha, io, region_dir, try regions.fileName(&buffer, i % side, i / side), bytes);
+        result.regions += try Out.file(&sha, io, region_dir, try format.regionFileName(&buffer, i % side, i / side), bytes);
     }
     result.digest = sha.finalResult();
     return result;

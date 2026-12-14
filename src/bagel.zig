@@ -7,6 +7,7 @@ const View = @import("render/renderer.zig").View;
 const mesh = @import("render/mesh.zig");
 const shared = @import("render/shared.zig");
 const files = @import("render/files.zig");
+const world_files = @import("world/files.zig");
 
 pub const gpu = @import("gpu.zig");
 /// Run by the entry points for `--smoke`.
@@ -31,6 +32,11 @@ pub const Mesh = mesh.Mesh;
 pub const Instance = shared.Instance;
 /// A mesh added with `App.addMesh` or `App.addBakedMesh`.
 pub const MeshId = @import("render/renderer.zig").MeshId;
+
+/// A baked world: its index, the ground height on the CPU, and its regions streamed around the camera.
+pub const World = @import("world/world.zig").World;
+/// The files a baked world consists of, as the engine reads them and a world generator writes them.
+pub const world_format = @import("world_format");
 
 /// Ready-made meshes.
 pub const shapes = struct {
@@ -82,6 +88,8 @@ pub const App = struct {
     stats: DrawStats = .{},
     stats_set: ?usize = null,
     stats_pending: bool = false,
+    /// Opened by `openWorld`.
+    world: ?World = null,
 
     /// Called by the entry point; `device` must outlive the App.
     pub fn init(allocator: std.mem.Allocator, io: std.Io, device: *gpu.Device) !App {
@@ -90,6 +98,7 @@ pub const App = struct {
 
     /// Called by the entry point. GPU memory goes with the device.
     pub fn deinit(self: *App) void {
+        if (self.world) |*w| w.deinit();
         self.renderer.deinit(self.allocator);
     }
 
@@ -107,6 +116,15 @@ pub const App = struct {
         const blob = try files.load(self.io, self.allocator, mesh_name);
         defer files.free(self.allocator, blob);
         return self.renderer.addBakedMesh(self.allocator, baked.read(blob) catch unreachable);
+    }
+
+    /// Opens the world named in `.world` of `addGame`, which then keeps the regions within `radius` metres
+    /// of the camera position given to `World.update` loaded. Desktop builds read it from `world/` beside
+    /// the executable; a failure logs which file and why.
+    pub fn openWorld(self: *App, radius: f32) !*World {
+        if (self.world != null) return error.WorldAlreadyOpen;
+        self.world = try World.open(self.allocator, self.io, try world_files.source(self.io), radius);
+        return &self.world.?;
     }
 
     /// Copies `instances` to the GPU, to be drawn with `m` every frame from now on.

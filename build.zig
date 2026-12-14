@@ -8,6 +8,12 @@ pub const Game = struct {
     root: std.Build.LazyPath,
     /// Meshes baked on the build machine for clustered LOD. The game adds each with `app.addBakedMesh(name)`.
     meshes: []const MeshSource = &.{},
+    /// A baked world's folder (`index.bin` and the files it lists; see src/world/format.zig), often the
+    /// output of a generator the project runs at build time. The game opens it with `app.openWorld`.
+    /// Desktop builds install it beside the executable as `world/`; the browser build embeds it.
+    world: ?std.Build.LazyPath = null,
+    /// The world the browser build embeds instead of `world`, usually a smaller one.
+    web_world: ?std.Build.LazyPath = null,
 };
 
 pub const MeshSource = struct {
@@ -36,6 +42,7 @@ pub fn build(b: *std.Build) void {
     const tests = b.createModule(.{ .root_source_file = b.path("src/tests.zig"), .target = b.graph.host });
     const baked = bakedModule(b, b);
     tests.addImport("baked", baked);
+    tests.addImport("world_format", worldFormat(b, b));
     const meshoptimizer_lib = meshoptimizer(b, b); // before the loop, so both packages are fetched in one pass
     // The shared-struct test compares Zig layouts with slangc's reflection for every format.
     for ([_][]const u8{ "cull", "select", "cluster" }) |name| for ([_]Gpu{ .metal, .vulkan, .webgpu }) |gpu| {
@@ -57,6 +64,8 @@ pub fn build(b: *std.Build) void {
     // Tests in an imported module do not run, so the format's own get a build of their own.
     const format = b.createModule(.{ .root_source_file = b.path("src/render/baked.zig"), .target = b.graph.host });
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "baked-test", .root_module = format })).step);
+    const world_format = b.createModule(.{ .root_source_file = b.path("src/world/format.zig"), .target = b.graph.host });
+    step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "world-format-test", .root_module = world_format })).step);
 }
 
 /// Call from a project's build.zig. Adds `zig build run` and `zig build web`.
@@ -116,6 +125,28 @@ fn meshoptimizer(b: *std.Build, engine: *std.Build) ?*std.Build.Step.Compile {
     return lib;
 }
 
+/// The world file formats (src/world/format.zig), for a project's own world generator to import as
+/// `@import("world_format")`, so the generator and the engine share one definition.
+pub fn worldFormatModule(b: *std.Build) *std.Build.Module {
+    return worldFormat(b, b.dependencyFromBuildZig(@This(), .{}).builder);
+}
+
+fn worldFormat(b: *std.Build, engine: *std.Build) *std.Build.Module {
+    return b.createModule(.{ .root_source_file = engine.path("src/world/format.zig") });
+}
+
+/// What `App.openWorld` opens, as the module "world_files": nothing, the folder installed beside the
+/// executable, or in the browser `world` embedded by a copy of src/world/embedded.zig placed beside a copy of it.
+fn worldFiles(b: *std.Build, engine: *std.Build, format: *std.Build.Module, world: ?std.Build.LazyPath, embedded: bool) *std.Build.Module {
+    const files = b.addWriteFiles();
+    const dir = world orelse return b.createModule(.{ .root_source_file = files.add("world_files.zig", "pub const present = false;\n") });
+    if (!embedded) return b.createModule(.{ .root_source_file = files.add("world_files.zig", "pub const present = true;\npub const embedded = false;\n") });
+    _ = files.addCopyDirectory(dir, "world", .{});
+    const module = b.createModule(.{ .root_source_file = files.addCopyFile(engine.path("src/world/embedded.zig"), "world_files.zig") });
+    module.addImport("world_format", format);
+    return module;
+}
+
 /// The baked mesh format, a module of its own so the engine and the bake tool share one file.
 fn bakedModule(b: *std.Build, engine: *std.Build) *std.Build.Module {
     return b.createModule(.{ .root_source_file = engine.path("src/render/baked.zig") });
@@ -139,6 +170,7 @@ fn addDesktop(
     b.installArtifact(exe);
     for (meshes, game.meshes[0..meshes.len]) |blob, mesh|
         b.getInstallStep().dependOn(&b.addInstallFileWithDir(blob, .bin, b.fmt("{s}.bglm", .{mesh.name})).step);
+    if (game.world) |dir| b.installDirectory(.{ .source_dir = dir, .install_dir = .bin, .install_subdir = "world" });
 
     // SDL3 built from source, so cross-compiling needs no system install.
     const sdl = engine.builder.dependency("sdl", .{ .target = target, .optimize = optimize });
@@ -257,6 +289,9 @@ fn entryModule(
     addShaders(b, engine, bagel, gpu);
 
     const embedded = gpu == .webgpu;
+    const format = worldFormat(b, engine.builder);
+    bagel.addImport("world_format", format);
+    bagel.addImport("world_files", worldFiles(b, engine.builder, format, if (embedded) game.web_world orelse game.world else game.world, embedded));
     var list: std.Io.Writer.Allocating = .init(b.allocator);
     const w = &list.writer;
     w.print("pub const embedded = {};\npub const names: []const []const u8 = &.{{", .{embedded}) catch @panic("OOM");
