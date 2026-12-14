@@ -1,4 +1,5 @@
-//! Culling, clustered LOD selection and shading, written once on the GPU interface. A frame is four passes:
+//! Culling, clustered LOD selection and shading, written once on the GPU interface. A frame is the sky's tables
+//! that have gone stale (src/render/sky.zig), then four passes:
 //!
 //! 1. Compute. Each plain mesh's instance set is culled into its own indexed indirect draw. Every baked mesh
 //!    shares one geometry stream (vertices, indices, clusters, materials and three texture arrays), and one
@@ -19,6 +20,8 @@ const shared = @import("shared.zig");
 const baked = @import("baked");
 const lod = @import("lod.zig");
 const Environment = @import("environment.zig").Environment;
+const Sky = @import("sky.zig").Sky;
+const sky_bindings = @import("sky.zig").bindings;
 
 pub const Instance = shared.Instance;
 
@@ -93,23 +96,6 @@ pub const View = struct {
 /// 40 and the scene's 16-bit float target holds highlights a thousand times brighter before it overflows.
 pub const light_unit = 1024;
 
-/// The flat sky of shaders/sky.slang, from the environment, in `light_unit`s: a blue of luminance 1 whose irradiance on the ground
-/// follows the sun's height, from 15% of the sun's light outside the air at noon to nothing when the sun is 6
-/// degrees below the horizon; the ground reflects sun and sky by its albedo.
-/// shortcut: a flat sky; the atmosphere of Hillaire 2020 replaces it, with this function, in the next writer's part.
-pub fn skyUniform(e: Environment) shared.Sky {
-    const sun = e.sunDirection();
-    const light = e.sunLight(0);
-    const blue: math.Vec3 = .{ 0.76, 1.03, 1.38 };
-    const sky = blue * splat(std.math.clamp(sun[1] + 0.1, 0, 1.1) * 0.15 * e.sun_illuminance);
-    const ground = e.ground_albedo * (sky + light * splat(@max(sun[1], 0)));
-    const unit = splat(1.0 / @as(f32, light_unit));
-    return .{ .sun_direction = vec4(sun), .sun_illuminance = vec4(light * unit), .sky_irradiance = vec4(sky * unit), .ground_irradiance = vec4(ground * unit) };
-}
-
-/// The bindings of shaders/sky.slang, which come last in every pipeline that imports it, and what fills them.
-const sky_bindings = [_]gpu.Binding{.uniform};
-
 /// The material fields that name a texture, one texture array each, with that array's format and the
 /// texel of its default layer 0, which materials without such a texture sample.
 const kinds = .{
@@ -139,11 +125,11 @@ pub const Renderer = struct {
     cluster_indices: gpu.Buffer,
     /// Trilinear, repeating, anisotropic: for every material texture.
     sampler: gpu.Sampler,
-    /// `shared.View`, `shared.Sky` and `shared.Tone`, rewritten each frame; one `shared.List` per list.
+    /// `shared.View` and `shared.Tone`, rewritten each frame; one `shared.List` per list.
     view_buffer: gpu.Buffer,
-    sky_buffer: gpu.Buffer,
     tone_buffer: gpu.Buffer,
     list_buffers: [list_count]gpu.Buffer,
+    sky: Sky,
     /// Null until the first frame, then rebuilt whenever the surface changes size.
     targets: ?Targets = null,
     meshes: std.ArrayList(GpuMesh) = .empty,
@@ -283,9 +269,9 @@ pub const Renderer = struct {
             .cluster_indices = indices,
             .sampler = try d.createSampler(.{ .max_anisotropy = 8 }),
             .view_buffer = try d.createBuffer(.{ .size = @sizeOf(shared.View), .usage = .{ .uniform = true, .copy_dst = true } }),
-            .sky_buffer = try d.createBuffer(.{ .size = @sizeOf(shared.Sky), .usage = .{ .uniform = true, .copy_dst = true } }),
             .tone_buffer = try d.createBuffer(.{ .size = @sizeOf(shared.Tone), .usage = .{ .uniform = true, .copy_dst = true } }),
             .list_buffers = undefined,
+            .sky = try .init(d),
         };
         for (&self.visibility_pipelines, &self.list_buffers, 0..) |*pipeline, *buffer, i| {
             const alpha_tested = i & 2 != 0;
@@ -380,7 +366,7 @@ pub const Renderer = struct {
             .list = list,
             .args = args,
             .cull_group = try d.createBindGroup(self.cull_pipeline, &.{ .{ .buffer = camera }, .{ .buffer = stored }, .{ .buffer = list }, .{ .buffer = args } }),
-            .draw_group = try d.createBindGroup(self.forward_pipeline, &.{ .{ .buffer = camera }, .{ .buffer = stored }, .{ .buffer = list }, .{ .buffer = self.sky_buffer } }),
+            .draw_group = try d.createBindGroup(self.forward_pipeline, &([_]gpu.Resource{ .{ .buffer = camera }, .{ .buffer = stored }, .{ .buffer = list } } ++ self.sky.resources())),
         });
     }
 
@@ -413,7 +399,6 @@ pub const Renderer = struct {
             .capacity = @min(self.capacity, pair_capacity),
             .stride = pair_capacity,
         }));
-        d.writeBuffer(self.sky_buffer, 0, std.mem.asBytes(&skyUniform(environment)));
         d.writeBuffer(self.tone_buffer, 0, std.mem.asBytes(&shared.Tone{ .exposure = environment.exposureScale() * light_unit, .curve = @backingInt(environment.tone_curve) }));
         for (self.sets.items) |set| {
             const plain = self.meshes.items[set.mesh].plain;
@@ -432,6 +417,7 @@ pub const Renderer = struct {
             d.writeBuffer(stream.args, 0, std.mem.asBytes(&args));
         }
 
+        self.sky.update(frame, environment, view);
         var compute = frame.beginComputePass();
         for (self.sets.items) |set| {
             compute.setPipeline(self.cull_pipeline);
@@ -510,12 +496,11 @@ pub const Renderer = struct {
 
     fn resolveGroup(self: *Renderer, ids: gpu.Texture) !gpu.BindGroup {
         const s = self.stream.?;
-        return self.device.createBindGroup(self.resolve_pipeline, &.{
+        return self.device.createBindGroup(self.resolve_pipeline, &([_]gpu.Resource{
             .{ .buffer = self.view_buffer }, .{ .texture = ids },         .{ .buffer = s.instances },  .{ .buffer = s.clusters },
             .{ .buffer = s.draws },          .{ .buffer = s.indices },    .{ .buffer = s.vertices },   .{ .buffer = s.materials },
             .{ .texture = s.arrays[0] },     .{ .texture = s.arrays[1] }, .{ .texture = s.arrays[2] }, .{ .sampler = self.sampler },
-            .{ .buffer = self.sky_buffer },
-        });
+        } ++ self.sky.resources()));
     }
 
     /// Builds the geometry stream, its pair lists and their bind groups from every baked mesh and instance,
@@ -586,8 +571,7 @@ pub const Renderer = struct {
                 .{ .buffer = self.view_buffer }, .{ .buffer = list },         .{ .buffer = instances },    .{ .buffer = clusters },
                 .{ .buffer = draws },            .{ .buffer = indices },      .{ .buffer = vertices },     .{ .buffer = s.materials },
                 .{ .texture = s.arrays[0] },     .{ .texture = s.arrays[1] }, .{ .texture = s.arrays[2] }, .{ .sampler = self.sampler },
-                .{ .buffer = self.sky_buffer },
-            };
+            } ++ self.sky.resources();
             const alpha = [_]gpu.Resource{ .{ .texture = s.arrays[0] }, .{ .sampler = self.sampler } };
             visibility.* = try d.createBindGroup(self.visibility_pipelines[i], if (i & 2 != 0) &(all[0..8].* ++ alpha) else all[0..visibility_opaque_bindings]);
             reference.* = try d.createBindGroup(self.reference_pipelines[i & 1], &all);

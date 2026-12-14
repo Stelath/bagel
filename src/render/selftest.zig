@@ -13,7 +13,12 @@
 //! The shading path, milestone 5 part 2's checks by their numbers there: (1) the resolve matches a forward
 //! reference drawing the same pairs, on the forest with its alpha-tested leaves and on a copy whose materials
 //! are all opaque; (2) every id the visibility pass writes names a pair and triangle that exist, and a CPU
-//! rasteriser of one small mesh gives the same id at every pixel away from its edges; (4) a white rough
+//! rasteriser of one small mesh gives the same id at every pixel away from its edges; (3) through a probe of the
+//! sky's own functions at noon and sunset, the transmittance table matches the CPU's, the sun's colour comes out
+//! white at noon and red low down, and the sky's radiance is within range of a CPU port of the reference
+//! implementation; (5) black seen through more and more air rises towards the horizon behind it and haze at 0 m
+//! changes nothing; the irradiance table holds the reference's sky-to-sun ratio, its ground bounce and no seams,
+//! and agrees with the exposure meter's sky; (4) a white rough
 //! surface facing the noon sun reads the light the sun and sky give it, and comes out of the tone curve at
 //! the value the CPU expects, and a white furnace of the specular lobe stays at or under 1; (6) a leaf lit from
 //! behind is brighter than an opaque card in its place, no brighter than the same leaf lit from the front and at
@@ -35,6 +40,8 @@ const render = @import("renderer.zig");
 const mesh = @import("mesh.zig");
 const files = @import("files.zig");
 const Environment = @import("environment.zig").Environment;
+const skyIlluminance = @import("environment.zig").skyIlluminance;
+const sky = @import("sky.zig");
 
 /// Noon at midsummer, 45 degrees north, exposed for full sun.
 const environment: Environment = .{};
@@ -248,8 +255,54 @@ fn facing(n: math.Vec3) math.Quat {
     return math.axisAngle(math.normalize(math.cross(z, n)), std.math.acos(math.dot(z, n)));
 }
 
+/// The sky's checks look from here, level and away from the sun.
+const sky_eye: math.Vec3 = .{ 0, 1.7, 0 };
+/// Sunset: the sun 1.9 degrees up.
+const sunset: Environment = .{ .time_of_day = 19.5 };
+/// Check (3)'s references, radiance per unit of sun illuminance at the top of the air, from a CPU port of the
+/// reference implementation's model (Hillaire 2020, sebh/UnrealEngineSkyAtmosphere) in f64, with its parameters,
+/// 2000 steps a ray and a 32x32 multiple-scattering table from 256 directions: at the zenith, 5 degrees up towards
+/// the sun and away from it, and level away from it. Noon is `environment`'s sun, 68.44 degrees up.
+const sky_reference = struct {
+    const noon = [4]math.Vec3{ .{ 0.009472, 0.017917, 0.038748 }, .{ 0.043205, 0.074435, 0.109604 }, .{ 0.040043, 0.069760, 0.104000 }, .{ 0.065561, 0.084613, 0.099843 } };
+    const sunset = [4]math.Vec3{ .{ 0.0017785, 0.0022254, 0.0038599 }, .{ 0.090423, 0.039432, 0.014216 }, .{ 0.021617, 0.015655, 0.0082518 }, .{ 0.018006, 0.0072147, 0.0030541 } };
+    /// Light scattered into a level ray away from the noon sun over 1 km and 10 km, in lux per steradian.
+    const haze = [2]math.Vec3{ .{ 112.60, 225.85, 514.11 }, .{ 1056.4, 2048.9, 4294.2 } };
+    /// The sky's illuminance on level ground at noon over the sun's, in luminance.
+    const sky_to_sun = 0.0899;
+};
+/// Off the horizon; level rays cross 1000 km of air at sunset in the sky view's 32 steps, so they get twice it.
+const sky_tolerance = 0.05;
+const haze_tolerance = 0.1;
+/// Check (3): transmittance from the table at these heights (m) and cosines, against `Atmosphere.transmittance`.
+const transmittance_probes = [_][2]f32{ .{ 0, 1 }, .{ 0, 0.5 }, .{ 0, 0 }, .{ 2000, 1 }, .{ 2000, 0.5 }, .{ 2000, 0 } };
+/// Check (5): a black object straight ahead at these distances, in m.
+const haze_distances = [_]f32{ 0, 100, 300, 1000, 3000, 10_000, 30_000 };
+/// What shading's haze must leave unchanged at the eye.
+const haze_colour: [4]f32 = .{ 0.25, 0.5, 1, 0 };
+/// The irradiance table's seams, each sampled by two normals `seam_step` apart: on and beside the sun's azimuth and
+/// the opposite one, level and 45 degrees up, then across the poles straight up and straight down.
+const seam_step = 0.25 * std.math.rad_per_deg;
+/// Probes in the order `skyProbes` lists them.
+const probe_count = 64;
+const Probes = struct {
+    const transmittance = 0;
+    const sun = transmittance + transmittance_probes.len;
+    const zenith = sun + 1;
+    const towards_sun = zenith + 1;
+    const away_from_sun = towards_sun + 1;
+    const horizon = away_from_sun + 1;
+    const up = horizon + 1;
+    const down = up + 1;
+    const facing_sun = down + 1;
+    const haze = facing_sun + 1;
+    const haze_at_eye = haze + haze_distances.len;
+    const seams = haze_at_eye + 1;
+    const end = seams + 12;
+};
+
 /// What a step reads back.
-const Read = enum { none, buffer, pixels, ids, scene };
+const Read = enum { none, buffer, pixels, ids, scene, probes };
 
 pub const SelfTest = struct {
     allocator: std.mem.Allocator,
@@ -293,6 +346,10 @@ pub const SelfTest = struct {
     quads: struct { pipeline: gpu.RenderPipeline, group: gpu.BindGroup, screen: gpu.Buffer, indices: gpu.Buffer, args: gpu.Buffer },
     /// Check (4)'s furnace: a compute pipeline writing 256 albedos.
     furnace: struct { pipeline: gpu.ComputePipeline, group: gpu.BindGroup, albedo: gpu.Buffer },
+    /// The sky's checks: `probe_count` `shared.Probe`s answered into a row of `target`, through `probe_renderer`'s sky.
+    probe: struct { pipeline: gpu.RenderPipeline, group: gpu.BindGroup, probes: gpu.Buffer, target: gpu.Texture },
+    /// Check (4): the sky's irradiance on the white quad, as `skyIrradiance` gives it.
+    sky_irradiance: math.Vec3 = @splat(0),
 
     const Step = enum {
         count,
@@ -314,6 +371,8 @@ pub const SelfTest = struct {
         material_ids,
         materials,
         raster,
+        sky_sunset,
+        sky_noon,
         energy_scene,
         energy_output,
         furnace,
@@ -377,7 +436,9 @@ pub const SelfTest = struct {
             .probe_renderer = probe_renderer,
             .quads = try initQuads(device),
             .furnace = try initFurnace(device),
+            .probe = undefined,
         };
+        self.probe = try initProbe(device, &self.probe_renderer.sky);
 
         if (files.names.len == 0) {
             std.log.info("self-test clustered LOD: skipped: the game has no baked mesh", .{});
@@ -446,6 +507,10 @@ pub const SelfTest = struct {
         const r = self.target();
         switch (s) {
             .texture => self.drawQuads(&f),
+            .sky_sunset, .sky_noon => {
+                try r.render(self.allocator, &f, self.view(), if (s == .sky_sunset) sunset else environment);
+                self.drawProbes(&f);
+            },
             .furnace => {
                 var pass = f.beginComputePass();
                 pass.setPipeline(self.furnace.pipeline);
@@ -474,6 +539,7 @@ pub const SelfTest = struct {
                 .pixels => f.readPixels(),
                 .ids => f.readTexture(t.?.ids),
                 .scene => f.readTexture(t.?.scene),
+                .probes => f.readTexture(self.probe.target),
             }
             // Selection fills the lists in no fixed order, so the next frames keep this one's for check (2a).
             if (s == .id_args) r.freeze = true;
@@ -488,6 +554,7 @@ pub const SelfTest = struct {
             .culled_image, .unculled_image, .resolve_image, .reference_image, .texture, .energy_output => .pixels,
             .detail_image, .lod_image, .distance_image, .id_image, .reference_ids, .material_ids, .raster => .ids,
             .materials, .energy_scene, .leaf_back, .card_back, .leaf_front => .scene,
+            .sky_sunset, .sky_noon => .probes,
             .done => .none,
         };
     }
@@ -498,7 +565,7 @@ pub const SelfTest = struct {
             .count, .culled_image, .unculled_image, .texture, .furnace, .done => &self.renderer,
             .material_ids, .materials => &self.material_renderer,
             .raster => &self.raster_renderer,
-            .energy_scene, .energy_output, .leaf_back, .card_back, .leaf_front => &self.probe_renderer,
+            .sky_sunset, .sky_noon, .energy_scene, .energy_output, .leaf_back, .card_back, .leaf_front => &self.probe_renderer,
             .reference_ids, .resolve_image, .reference_image => if (self.index < reference_cameras.len) &self.lod_renderer.? else &self.opaque_renderer.?,
             else => &self.lod_renderer.?,
         };
@@ -517,6 +584,7 @@ pub const SelfTest = struct {
             .distance_count, .distance_image => .{ .eye = lone + math.Vec3{ 0, 7, distance(i) }, .target = lone + math.Vec3{ 0, 7, 0 } },
             .material_ids, .materials => material_camera,
             .raster => grid_camera,
+            .sky_sunset, .sky_noon => .{ .eye = sky_eye, .target = sky_eye + awayFromSun(if (self.step == .sky_sunset) sunset else environment) },
             .energy_scene, .energy_output => .{ .eye = probePosition(0) + away, .target = probePosition(0) },
             .leaf_back => .{ .eye = probePosition(1) - away, .target = probePosition(1) },
             .card_back => .{ .eye = probePosition(2) - away, .target = probePosition(2) },
@@ -713,7 +781,13 @@ pub const SelfTest = struct {
             },
             .raster => {
                 self.checkRaster(v, size, std.mem.bytesAsSlice(u32, bytes));
-                self.step = .energy_scene;
+                self.step = .sky_sunset;
+            },
+            .sky_sunset, .sky_noon => {
+                var got: [probe_count]math.Vec3 = undefined;
+                for (&got, 0..) |*g, k| g.* = scenePixel(bytes, k);
+                self.checkSky(got, self.step == .sky_noon);
+                self.step = if (self.step == .sky_sunset) .sky_noon else .energy_scene;
             },
             .energy_scene => {
                 self.energy = scenePixel(bytes, centre(size));
@@ -827,15 +901,12 @@ pub const SelfTest = struct {
 
     /// Check (4): the white quad faces the sun, seen from the sun's side straight on, so n.l = n.v = n.h = 1. At
     /// roughness 1, GGX's D is 1 / pi and the visibility term 1 / 4, so with F0 = 0.04 the sun gives (1 + 0.01) / pi
-    /// of its light; the sky gives (1 + the lobe's albedo) / pi of its irradiance, by shaders/sky.slang's
-    /// skyIrradiance, mirrored here.
+    /// of its light, as the CPU's transmittance gives it at the camera; the sky gives (1 + the lobe's albedo) / pi of
+    /// its irradiance, as shaders/sky.slang's skyIrradiance gives it, read by the probe at noon.
     fn checkEnergy(self: *SelfTest, output: [4]u8) void {
-        const sky = render.skyUniform(environment);
-        const n = environment.sunDirection();
         const unit: f32 = render.light_unit;
-        const sun = math.xyz(sky.sun_illuminance) * @as(math.Vec3, @splat(unit));
-        const t = n[1] * 0.5 + 0.5;
-        const irradiance = (math.xyz(sky.ground_irradiance) * @as(math.Vec3, @splat(1 - t)) + math.xyz(sky.sky_irradiance) * @as(math.Vec3, @splat(t))) * @as(math.Vec3, @splat(unit));
+        const sun = environment.sunLight(self.view().lod.eye[1]);
+        const irradiance = self.sky_irradiance * @as(math.Vec3, @splat(unit));
         // specularAlbedo of shaders/lighting.slang at roughness 1 and n.v 1: 0.04 * 0.45237 - 0.00237.
         const albedo: f32 = 0.04 * (0.468 - 1.04 * 0.015) + (1.04 * 0.015 - 0.018);
         const want = (sun * @as(math.Vec3, @splat(1.01)) + irradiance * @as(math.Vec3, @splat(1 + albedo))) / @as(math.Vec3, @splat(std.math.pi));
@@ -853,6 +924,126 @@ pub const SelfTest = struct {
             output_ok = output_ok and @abs(@as(i32, e.*) - rgb[c]) <= output_tolerance;
         }
         self.report(light_ok and output_ok, "white rough quad facing the noon sun: reads {d:.0} lux per steradian, CPU {d:.0} (within {d}%); exposed {d:.3}, comes out of AgX as {any}, CPU {any} (within {d})", .{ got, want, energy_tolerance * 100, exposed, rgb, expect, output_tolerance });
+    }
+
+    /// Checks (3) and (5) and the irradiance table, from the probes of `skyProbes`, at sunset or noon.
+    fn checkSky(self: *SelfTest, got: [probe_count]math.Vec3, noon: bool) void {
+        const e = if (noon) environment else sunset;
+        const name = if (noon) "noon" else "sunset";
+        const unit: math.Vec3 = @splat(render.light_unit);
+        const top: math.Vec3 = @splat(e.sun_illuminance);
+        if (!noon) {
+            var worst: f32 = 0;
+            for (transmittance_probes, got[Probes.transmittance..][0..transmittance_probes.len]) |p, g|
+                worst = @max(worst, relative(g, e.atmosphere.transmittance(p[0], p[1])));
+            self.report(worst <= 0.01, "atmosphere transmittance table at 0 m and 2 km, up, 60 degrees off and level, against the CPU's: at most {d:.2}% apart, 1% allowed", .{worst * 100});
+        }
+        const sun = got[Probes.sun];
+        const sun_cpu = e.sunLight(sky_eye[1]) / top;
+        const sun_colour = if (noon) sun[2] / sun[0] > 0.7 and sun[1] / sun[0] > 0.85 else sun[2] / sun[0] < 0.1 and sun[1] / sun[0] < 0.5;
+        self.report(relative(sun, sun_cpu) <= 0.03 and sun_colour, "sun at {s} through the table {any}, the CPU's {any} (3% allowed); {s}", .{ name, sun, sun_cpu, if (noon) "near white: blue at least 0.7 of red" else "red: blue under 0.1 of red, green under 0.5" });
+        const want = if (noon) sky_reference.noon else sky_reference.sunset;
+        var worst: f32 = 0;
+        for (want, got[Probes.zenith..][0..4], 0..) |w, g, k| worst = @max(worst, relative(g * unit / top, w) / @as(f32, if (k == 3) 2 else 1));
+        const shape = if (noon) got[Probes.zenith][2] > got[Probes.zenith][0] and luminance(got[Probes.horizon]) > luminance(got[Probes.zenith]) else got[Probes.towards_sun][0] > got[Probes.away_from_sun][0] and got[Probes.towards_sun][0] > got[Probes.towards_sun][2];
+        self.report(worst <= sky_tolerance and shape, "sky at {s}: zenith {any}, 5 degrees up towards the sun {any} and away {any}, level away {any} per unit of sun, at most {d:.1}% from the reference port, {d}% allowed, twice it level; {s}", .{
+            name,                                                                                                                   got[Probes.zenith] * unit / top, got[Probes.towards_sun] * unit / top, got[Probes.away_from_sun] * unit / top, got[Probes.horizon] * unit / top, worst * 100, sky_tolerance * 100,
+            if (noon) "the zenith bluer than red, the horizon brighter than the zenith" else "redder and brighter towards the sun",
+        });
+
+        // Check (5): black seen through more and more air approaches the horizon behind it.
+        const hazes = got[Probes.haze..][0..haze_distances.len];
+        var closer = hazes[0][0] == 0 and hazes[0][1] == 0 and hazes[0][2] == 0;
+        for (hazes[0 .. hazes.len - 1], hazes[1..]) |near, far| inline for (0..3) |c| {
+            closer = closer and far[c] > near[c] and far[c] < got[Probes.horizon][c];
+        };
+        const at_eye = relative(got[Probes.haze_at_eye], math.xyz(haze_colour)) <= 0.002;
+        const haze_ref = if (noon) @max(relative(hazes[3] * unit, sky_reference.haze[0]), relative(hazes[5] * unit, sky_reference.haze[1])) else 0;
+        self.report(closer and at_eye and haze_ref <= haze_tolerance, "haze at {s}: black at 0, 0.1, 0.3, 1, 3, 10 and 30 km reads {any} of the horizon's {any}, rising towards it{s}; at 0 m nothing changes", .{
+            name, hazes[6] * unit, got[Probes.horizon] * unit, if (noon) std.fmt.comptimePrint("; at 1 and 10 km within {d}% of the reference port", .{haze_tolerance * 100}) else "",
+        });
+        if (noon) std.log.info("haze at noon: 1 km {any}, 10 km {any} lux per steradian; reference {any}, {any}; {d:.1}% apart", .{ hazes[3] * unit, hazes[5] * unit, sky_reference.haze[0], sky_reference.haze[1], haze_ref * 100 });
+
+        // The irradiance table: its level of light against the sun's, its ground bounce, and its seams.
+        const up = got[Probes.up];
+        const down = got[Probes.down];
+        const level_sun = sun_cpu * top / unit * @as(math.Vec3, @splat(@max(e.sunDirection()[1], 0)));
+        const bounce = e.ground_albedo * (level_sun + up);
+        var seam: f32 = 0;
+        for (0..6) |k| seam = @max(seam, relative(got[Probes.seams + 2 * k], got[Probes.seams + 2 * k + 1]));
+        // The exposure meter's sky, on the CPU, against the table's.
+        const meter = @abs(e.sun_illuminance * skyIlluminance(e.sunDirection()[1]) / render.light_unit / luminance(up) - 1);
+        if (noon) {
+            const ratio = luminance(up) / luminance(level_sun);
+            self.report(@abs(ratio / sky_reference.sky_to_sun - 1) <= 0.1 and luminance(up + level_sun) > luminance(down) and relative(down, bounce) <= 0.05 and seam <= 0.01 and meter <= 0.05, "sky irradiance at noon: level ground gets {any} lux from the sky, {d:.4} of the sun's (reference port {d}, 10% allowed); facing down {any}, the ground's albedo times sun and sky (5% allowed) and less than up's sun and sky; across its seams at most {d:.2}% apart, 1% allowed; the exposure meter's sky {d:.1}% off it, 5% allowed", .{ up * unit, ratio, sky_reference.sky_to_sun, down * unit, seam * 100, meter * 100 });
+            self.sky_irradiance = got[Probes.facing_sun];
+        } else self.report(luminance(up) > luminance(down) and relative(down, bounce) <= 0.05 and seam <= 0.01 and meter <= 0.05, "sky irradiance at sunset: up {any} lux, more than down {any}, the ground's albedo times sun and sky (5% allowed); across its seams at most {d:.2}% apart, 1% allowed; the exposure meter's sky {d:.1}% off it, 5% allowed", .{ up * unit, down * unit, seam * 100, meter * 100 });
+    }
+
+    /// The probes `checkSky` reads, for environment `e` seen from `sky_eye`.
+    fn skyProbes(e: Environment) [probe_count]shared.Probe {
+        var p: [probe_count]shared.Probe = @splat(.{ .at = @splat(0), .kind = .radiance });
+        const a = e.atmosphere;
+        for (transmittance_probes, p[Probes.transmittance..][0..transmittance_probes.len]) |t, *q|
+            q.* = .{ .kind = .transmittance, .at = .{ (a.ground_radius + t[0]) / 1000, t[1], a.ground_radius / 1000, a.top_radius / 1000 } };
+        const sun = e.sunDirection();
+        p[Probes.sun] = .{ .kind = .transmittance, .at = .{ (a.ground_radius + sky_eye[1]) / 1000, sun[1], a.ground_radius / 1000, a.top_radius / 1000 } };
+        // The sun's azimuth, in radians from +x towards +z.
+        const azimuth = std.math.atan2(sun[2], sun[0]);
+        const low = 5 * std.math.rad_per_deg;
+        p[Probes.zenith].at = .{ 0, 1, 0, 0 };
+        p[Probes.towards_sun].at = direction(azimuth, low);
+        p[Probes.away_from_sun].at = direction(azimuth + std.math.pi, low);
+        p[Probes.horizon].at = vec4(awayFromSun(e));
+        p[Probes.up] = .{ .kind = .irradiance, .at = .{ 0, 1, 0, 0 } };
+        p[Probes.down] = .{ .kind = .irradiance, .at = .{ 0, -1, 0, 0 } };
+        p[Probes.facing_sun] = .{ .kind = .irradiance, .at = vec4(sun) };
+        for (haze_distances, p[Probes.haze..][0..haze_distances.len]) |d, *q| q.* = .{ .kind = .haze, .at = vec4(sky_eye + awayFromSun(e) * @as(math.Vec3, @splat(d))) };
+        p[Probes.haze_at_eye] = .{ .kind = .haze, .at = vec4(sky_eye), .colour = haze_colour };
+        // The table folds azimuth about the sun's, so its seams are the fold's two edges and the poles.
+        const h: f32 = seam_step / 2.0;
+        const pole = std.math.pi / 2.0 - h;
+        const across = [6][2][2]f32{
+            .{ .{ azimuth, 0 }, .{ azimuth + seam_step, 0 } },
+            .{ .{ azimuth, std.math.pi / 4.0 }, .{ azimuth + seam_step, std.math.pi / 4.0 } },
+            .{ .{ azimuth + std.math.pi, 0 }, .{ azimuth + std.math.pi + seam_step, 0 } },
+            .{ .{ azimuth + std.math.pi, std.math.pi / 4.0 }, .{ azimuth + std.math.pi + seam_step, std.math.pi / 4.0 } },
+            .{ .{ azimuth, pole }, .{ azimuth + std.math.pi, pole } },
+            .{ .{ azimuth, -pole }, .{ azimuth + std.math.pi, -pole } },
+        };
+        for (across, 0..) |pair, k| for (pair, 0..) |n, j| {
+            p[Probes.seams + 2 * k + j] = .{ .kind = .irradiance, .at = direction(n[0], n[1]) };
+        };
+        return p;
+    }
+
+    fn initProbe(device: *gpu.Device, s: *const sky.Sky) !@FieldType(SelfTest, "probe") {
+        const pipeline = try device.createRenderPipeline(.{
+            .module = try device.createShaderModule(@embedFile("shaders/skyprobe")),
+            .vertex_entry = "vs_main",
+            .fragment_entry = "fs_main",
+            .color_format = .rgba16_float,
+            .cull_mode = .none,
+            .bindings = &([_]gpu.Binding{ .storage, .texture } ++ sky.bindings),
+        });
+        const probes = try device.createBuffer(.{ .size = probe_count * @sizeOf(shared.Probe), .usage = .{ .storage = true, .copy_dst = true } });
+        return .{
+            .pipeline = pipeline,
+            .group = try device.createBindGroup(pipeline, &([_]gpu.Resource{ .{ .buffer = probes }, .{ .texture = s.transmittance } } ++ s.resources())),
+            .probes = probes,
+            .target = try device.createTexture(.{ .width = probe_count, .height = 1, .format = .rgba16_float, .usage = .{ .render_target = true, .copy_src = true } }),
+        };
+    }
+
+    /// After the sky's tables are drawn for the step's environment.
+    fn drawProbes(self: *SelfTest, f: *gpu.Frame) void {
+        const p = skyProbes(if (self.step == .sky_sunset) sunset else environment);
+        self.device.writeBuffer(self.probe.probes, 0, std.mem.sliceAsBytes(&p));
+        var pass = f.beginRenderPass(.{ .color = .{ .texture = self.probe.target } });
+        pass.setPipeline(self.probe.pipeline);
+        pass.setBindGroup(self.probe.group);
+        pass.draw(3, 1);
+        pass.end();
     }
 
     fn initQuads(device: *gpu.Device) !@FieldType(SelfTest, "quads") {
@@ -1023,4 +1214,24 @@ fn agx(c: math.Vec3) math.Vec3 {
 /// The row vector `v` times the matrix of rows `m`, as Slang's mul(v, m).
 fn rowTimes(v: math.Vec3, m: [3]math.Vec3) math.Vec3 {
     return m[0] * @as(math.Vec3, @splat(v[0])) + m[1] * @as(math.Vec3, @splat(v[1])) + m[2] * @as(math.Vec3, @splat(v[2]));
+}
+
+/// The unit vector `elevation` radians above the ground at `azimuth` radians from +x towards +z, as a probe's `at`.
+fn direction(azimuth: f32, elevation: f32) [4]f32 {
+    return .{ @cos(elevation) * @cos(azimuth), @sin(elevation), @cos(elevation) * @sin(azimuth), 0 };
+}
+
+fn vec4(v: math.Vec3) [4]f32 {
+    return .{ v[0], v[1], v[2], 0 };
+}
+
+/// Level and away from `e`'s sun.
+fn awayFromSun(e: Environment) math.Vec3 {
+    const sun = e.sunDirection();
+    return math.normalize(math.Vec3{ -sun[0], 0, -sun[2] });
+}
+
+/// The largest difference between `a` and `b` over a channel, relative to `b`'s.
+fn relative(a: math.Vec3, b: math.Vec3) f32 {
+    return @reduce(.Max, @abs(a - b) / b);
 }
