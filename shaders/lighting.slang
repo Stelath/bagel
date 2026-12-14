@@ -102,3 +102,97 @@ float3 shade(Surface s, float3 eye) {
     if (s.foliage) ambient += diffuse * skyIrradiance(-n) / PI;
     return applyHaze(direct + ambient, s.position);
 }
+
+float unorm8(uint x, uint shift) {
+    return float((x >> shift) & 0xff) / 255.0;
+}
+
+float snorm8(uint x, uint shift) {
+    int v = int((x >> shift) & 0xff);
+    if (v > 127) v -= 256;
+    return max(float(v) / 127.0, -1.0);
+}
+
+float4 conjugate(float4 q) {
+    return float4(-q.xyz, q.w);
+}
+
+/// The area, in voxel faces, that voxel record `r`'s surfaces block along unit mesh-space direction `v`.
+float blockedArea(uint4 r, float3 v) {
+    return dot(abs(v), float3(unorm8(r.x, 24), unorm8(r.y, 0), unorm8(r.y, 8)));
+}
+
+/// The (1 / 4 pi) integral of |n.v| |n.l| (1 + 7.5 n.B.n), by coefficients fitted to the exact integrals.
+float absCosines(float3x3 b, float3 v, float3 l) {
+    float c = dot(v, l);
+    if (c < 0) {
+        l = -l;
+        c = -c;
+    }
+    c = min(c, 1);
+    float g0 = (2 / (3 * PI)) * (sqrt(1 - c * c) + (PI / 2 - acos(c)) * c);
+    float bc = 0.04211 + 0.007576 * c - 0.03568 * c * c;
+    float dc = 0.04121 * c + 0.01364 * c * c * c;
+    return g0 + 7.5 * (bc * (dot(v, mul(b, v)) + dot(l, mul(b, l))) + 2 * dc * dot(v, mul(b, l)));
+}
+
+/// The sun's cosine as the viewer sees the voxel: two-sided leaves (share f) weighted by |n.v| and lit by |n.l|,
+/// opaque surfaces (share o, mean normal `o_sum` = o times theirs) weighted by max(n.v, 0) and lit by max(n.l, 0),
+/// under the normal density (1 + 3 a.n + 7.5 n.B.n) / 4 pi, with tr = f + o / 2 as the bake stores it.
+float visibleSun(float3x3 b, float tr, float3 o_sum, float3 v, float3 l) {
+    float o = saturate(2 * (1 - tr));
+    float f = 1 - o;
+    float g = absCosines(b, v, l);
+    float vl = dot(v, l);
+    float num = f * g + 0.25 * o * (g + vl / 3 + dot(v, mul(b, l))) + (3.0 / 32) * (1 + vl) * (dot(o_sum, l) + dot(o_sum, v));
+    float den = tr * (0.5 + 0.9375 * dot(v, mul(b, v))) + 0.5 * dot(o_sum, v);
+    return max(num, 0) / max(den, 0.05);
+}
+
+/// Radiance leaving voxel record `r` (`baked.Voxel`) of an instance turned by `q`, at `world`, towards `eye`, through
+/// the haze.
+/// The normals inside are a second-order density, p(n) = (1 + 7.5 n.B.n) / 4 pi with B = M / tr(M) - I / 3; the
+/// sky is six irradiance samples along the instance's axes; the specular is a microflake lobe over the normals
+/// that face the viewer, and that lobe's reflectance of the sky.
+float3 shadeVoxel(uint4 r, float4 q, float3 world, float3 eye) {
+    float3 albedo = float3(unorm8(r.x, 0), unorm8(r.x, 8), unorm8(r.x, 16));
+    albedo = select(albedo <= 0.04045, albedo / 12.92, pow((albedo + 0.055) / 1.055, 2.4));
+    float3 md = float3(unorm8(r.y, 16), unorm8(r.y, 24), unorm8(r.z, 0));
+    float3 mo = 0.5 * float3(snorm8(r.z, 8), snorm8(r.z, 16), snorm8(r.z, 24)); // xy, xz, yz
+    float3 o = float3(snorm8(r.w, 0), snorm8(r.w, 8), snorm8(r.w, 16));
+    float roughness = max(unorm8(r.w, 24), 0.045);
+    float4 qc = conjugate(q);
+    float3 l = rotate(qc, sky.sun_direction.xyz);
+    float3 v = rotate(qc, normalize(eye - world));
+    float3x3 m = float3x3(md.x, mo.x, mo.y, mo.x, md.y, mo.z, mo.y, mo.z, md.z);
+    float tr = max(md.x + md.y + md.z, 1e-3);
+    float3x3 b = m / tr - float3x3(1.0 / 3, 0, 0, 0, 1.0 / 3, 0, 0, 0, 1.0 / 3);
+    float3 sun = sky.sun_illuminance.rgb;
+    float3 colour = albedo / PI * sun * max(visibleSun(b, tr, o, v, l), 0);
+    float3 ambient = 0;
+    float3 ambient_front = 0;
+    // The mean normal of the sides facing the viewer.
+    float3 nf = mul(m, v) * rsqrt(max(tr * dot(v, mul(m, v)), 1e-6));
+    for (int i = 0; i < 3; i++) {
+        float3 axis = rotate(q, float3(i == 0 ? 1 : 0, i == 1 ? 1 : 0, i == 2 ? 1 : 0));
+        float3 ep = skyIrradiance(axis);
+        float3 em = skyIrradiance(-axis);
+        ambient += (ep + em) * md[i] + 0.5 * (ep - em) * o[i];
+        ambient_front += 0.5 * (ep + em) * md[i] / tr + 0.5 * (ep - em) * nf[i];
+    }
+    colour += albedo * ambient / PI;
+    // D(h) F G / (4 sigma(v)), with the facing normals' density 2 p(h).
+    float sigma = max(0.5 + 0.9375 * dot(v, mul(b, v)), 0.05);
+    float3 hv = v + l;
+    float hl = length(hv);
+    if (hl > 1e-4 && dot(v, l) > -0.999) {
+        float3 hn = hv / hl;
+        float ph = max(1 + 7.5 * dot(hn, mul(b, hn)), 0) / (4 * PI);
+        float a = roughness * roughness;
+        float vh = saturate(dot(v, hn));
+        float g2 = visibilitySmithGGX(vh, vh, a) * 4 * vh * vh;
+        colour += sun * fresnelSchlick(vh, float3(0.04)) * g2 * 2 * ph / (4 * sigma) * saturate(dot(hn, l) * 4);
+    }
+    colour += specularAlbedo(float3(0.04), roughness, saturate(sigma)) * ambient_front / PI;
+    return applyHaze(colour, world);
+}

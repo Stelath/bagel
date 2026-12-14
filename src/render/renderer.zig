@@ -71,9 +71,10 @@ comptime {
     std.debug.assert(list_count * pair_capacity <= 1 << 25);
 }
 
-/// What a pixel of the id target holds where nothing was drawn, and where a voxel splat was.
+/// What a pixel of the id target holds where nothing was drawn; from `voxel_base` up to the terrain's, a voxel splat.
 pub const no_id = 0xffff_ffff;
-pub const voxel_id = 0xffff_fffd;
+pub const voxel_base = 1 << 29;
+pub const terrain_id = 0xffff_fffe;
 
 /// Instances in the stream at most: their indices share a word with flags in selection's lists.
 pub const max_instances = 1 << 25;
@@ -148,8 +149,8 @@ pub const Renderer = struct {
     select_pipelines: [3]gpu.ComputePipeline,
     /// Sorts each pass's far entries into the far list.
     far_pipeline: gpu.ComputePipeline,
-    /// Splats of the visibility passes, then of the forward pass; each outside the band, then in it.
-    voxel_pipelines: [4]gpu.RenderPipeline,
+    /// Splats of the visibility passes, outside the band, then in it.
+    voxel_pipelines: [2]gpu.RenderPipeline,
     /// The depth pyramid's first level, from the depth, then each further level.
     pyramid_pipelines: [2]gpu.ComputePipeline,
     /// One per pair list.
@@ -260,10 +261,10 @@ pub const Renderer = struct {
         /// `instance_count` words each: the instances pass one left for pass two, its walk list and the far
         /// entries; then the pairs pass one left for pass two, at most `list_count * pair_capacity`.
         retest: gpu.Buffer,
-        /// `shared.FarLevel` per voxel level of every mesh drawn as voxels; their records, and each record's voxel.
-        far_levels: gpu.Buffer,
+        /// A `shared.FarLevel` per voxel level of every mesh drawn as voxels, then their records, then each
+        /// record's voxel, four to a 16-byte word from `far_positions`.
         voxels: gpu.Buffer,
-        positions: gpu.Buffer,
+        far_positions: u32,
         /// Far instances sorted by voxel draw, after `shared.far_header` words saying where each draw starts.
         far_list: gpu.Buffer,
         /// Index buffer of every voxel draw: two triangles per record.
@@ -273,7 +274,7 @@ pub const Renderer = struct {
         far_level_count: u32,
         /// The far list's sort for each pass, and the voxel pipelines'.
         far_groups: [2]gpu.BindGroup,
-        voxel_groups: [4]gpu.BindGroup,
+        voxel_groups: [2]gpu.BindGroup,
         /// Pass one's lists, then pass two's.
         visibility_groups: [2 * list_count]gpu.BindGroup,
         reference_groups: [2 * list_count]gpu.BindGroup,
@@ -375,15 +376,14 @@ pub const Renderer = struct {
             // Pass one reads neither clusters nor pairs.
             .bindings = if (i == 0) select_bindings[0..8] else &select_bindings,
         });
-        for (&self.voxel_pipelines, [_][:0]const u8{ "fs_id", "fs_id_band", "fs_shade", "fs_shade_band" }, 0..) |*pipeline, entry, i| pipeline.* = try d.createRenderPipeline(.{
+        for (&self.voxel_pipelines, [_][:0]const u8{ "fs_id", "fs_id_band" }) |*pipeline, entry| pipeline.* = try d.createRenderPipeline(.{
             .module = voxel,
             .vertex_entry = "vs_main",
             .fragment_entry = entry,
-            .color_format = if (i < 2) .r32_uint else .rgba16_float,
-            // The forward pass shades only the splats that won their pixels in the visibility passes.
-            .depth = if (i < 2) depth else .{ .compare = .greater_equal, .write = false },
+            .color_format = .r32_uint,
+            .depth = depth,
             .cull_mode = .none,
-            .bindings = if (i < 2) voxel_bindings[0..6] else &voxel_bindings,
+            .bindings = &.{ .uniform, .storage, .storage, .storage },
         });
         for (&self.pyramid_pipelines, [_][:0]const u8{ "cs_first", "cs_down" }, [_][]const gpu.Binding{ &.{ .uniform, .storage, .texture }, &.{ .uniform, .storage } }) |*pipeline, entry, bindings|
             pipeline.* = try d.createComputePipeline(.{ .module = pyramid, .entry = entry, .workgroup_size = workgroup_size, .bindings = bindings });
@@ -418,10 +418,8 @@ pub const Renderer = struct {
     /// Bindings of shaders/visibility.slang; the opaque lists' pipelines take only the first ones.
     const visibility_alpha_bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .storage, .storage, .storage, .storage, .storage, .texture, .sampler };
     const visibility_opaque_bindings = 7;
-    const resolve_bindings = [_]gpu.Binding{ .uniform, .texture, .storage, .storage, .storage, .storage, .storage, .storage, .texture, .texture, .texture, .sampler };
+    const resolve_bindings = [_]gpu.Binding{ .uniform, .texture, .storage, .storage, .storage, .storage, .storage, .storage, .storage, .storage, .texture, .texture, .texture, .sampler };
     const reference_bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .storage, .storage, .storage, .storage, .storage, .texture, .texture, .texture, .sampler };
-    /// shaders/voxel.slang's; the visibility pipelines take the first six.
-    const voxel_bindings = [_]gpu.Binding{ .uniform, .storage, .storage, .storage, .storage, .storage } ++ sky_bindings;
 
     /// GPU objects belong to the device and go with `Device.deinit`.
     pub fn deinit(self: *Renderer, allocator: std.mem.Allocator) void {
@@ -575,6 +573,7 @@ pub const Renderer = struct {
             .stride = pair_capacity,
             .band = self.far.band,
             .switch_px = self.far.switch_px,
+            .far_positions = stream.far_positions,
             .walk_threads = walkThreads(stream.instance_count),
         }));
         d.writeBuffer(self.tone_buffer, 0, std.mem.asBytes(&shared.Tone{ .exposure = environment.exposureScale() * light_unit, .curve = @backingInt(environment.tone_curve) }));
@@ -631,6 +630,8 @@ pub const Renderer = struct {
             compute.dispatch(walkThreads(stream.instance_count) / workgroup_size);
             compute.end();
             self.sortFar(frame, 0);
+            // Pass two's voxel draws start after pass one's, which the resolve needs whether or not it runs.
+            if (!occluding) self.sortFar(frame, 1);
         }
 
         var pass = frame.beginRenderPass(.{
@@ -641,7 +642,7 @@ pub const Renderer = struct {
         if (self.terrain) |*t| t.draw(&pass, t.id_pipeline, t.id_group);
         // Without pass two its lists are empty, or frozen; either way they draw here.
         self.drawLists(&pass, 0, if (occluding) list_count else 2 * list_count);
-        self.drawFar(&pass, 0, if (occluding) 1 else 2, false);
+        self.drawFar(&pass, 0, if (occluding) 1 else 2);
         pass.end();
 
         if (occluding) {
@@ -666,7 +667,7 @@ pub const Renderer = struct {
             });
             self.label("visibility 2");
             self.drawLists(&pass, list_count, 2 * list_count);
-            self.drawFar(&pass, 1, 2, false);
+            self.drawFar(&pass, 1, 2);
             pass.end();
             self.history = current;
         }
@@ -696,7 +697,6 @@ pub const Renderer = struct {
             pass.drawIndexedIndirect(set.args, 0);
         }
         if (self.terrain) |*t| t.draw(&pass, t.pipeline, t.group);
-        self.drawFar(&pass, 0, 2, true);
         pass.end();
 
         pass = frame.beginRenderPass(.{});
@@ -743,16 +743,14 @@ pub const Renderer = struct {
         compute.end();
     }
 
-    /// Voxel draws of selection's passes `from` to `to`, for the visibility passes or, `shade`, the forward pass:
-    /// those outside the band, then those in it.
-    fn drawFar(self: *Renderer, pass: *gpu.RenderPass, from: usize, to: usize, shade: bool) void {
+    /// Voxel draws of selection's passes `from` to `to`: those outside the band, then those in it.
+    fn drawFar(self: *Renderer, pass: *gpu.RenderPass, from: usize, to: usize) void {
         const stream = self.stream.?;
         if (stream.instance_count == 0 or stream.far_level_count == 0) return;
         pass.setIndexBuffer(stream.quads);
         for (0..2) |band| {
-            const k = 2 * @as(usize, @intFromBool(shade)) + band;
-            pass.setPipeline(self.voxel_pipelines[k]);
-            pass.setBindGroup(stream.voxel_groups[k]);
+            pass.setPipeline(self.voxel_pipelines[band]);
+            pass.setBindGroup(stream.voxel_groups[band]);
             for (from..to) |p| for (0..stream.far_level_count) |level|
                 pass.drawIndexedIndirect(stream.args, @offsetOf(shared.Counts, "far") + (p * shared.far_slots + 2 * level + band) * @sizeOf(shared.FarArgs));
         }
@@ -840,9 +838,10 @@ pub const Renderer = struct {
     fn resolveGroup(self: *Renderer, ids: gpu.Texture) !gpu.BindGroup {
         const s = self.stream.?;
         return self.device.createBindGroup(self.resolve_pipeline, &([_]gpu.Resource{
-            .{ .buffer = self.view_buffer }, .{ .texture = ids },         .{ .buffer = s.instances },  .{ .buffer = s.clusters },
-            .{ .buffer = s.draws },          .{ .buffer = s.indices },    .{ .buffer = s.vertices },   .{ .buffer = s.materials },
-            .{ .texture = s.arrays[0] },     .{ .texture = s.arrays[1] }, .{ .texture = s.arrays[2] }, .{ .sampler = self.sampler },
+            .{ .buffer = self.view_buffer }, .{ .texture = ids },          .{ .buffer = s.instances },  .{ .buffer = s.clusters },
+            .{ .buffer = s.draws },          .{ .buffer = s.indices },     .{ .buffer = s.vertices },   .{ .buffer = s.materials },
+            .{ .buffer = s.far_list },       .{ .buffer = s.voxels },      .{ .texture = s.arrays[0] }, .{ .texture = s.arrays[1] },
+            .{ .texture = s.arrays[2] },     .{ .sampler = self.sampler },
         } ++ self.sky.resources()));
     }
 
@@ -947,11 +946,14 @@ pub const Renderer = struct {
         const quads = try allocator.alloc(u32, @max(1, most_records) * 6);
         defer allocator.free(quads);
         for (0..@max(1, most_records)) |r| quads[r * 6 ..][0..6].* = [_]u32{ 0, 1, 2, 2, 1, 3 } + @as(@Vector(6, u32), @splat(@intCast(4 * r)));
-        if (far_levels.items.len == 0) {
-            try far_levels.append(allocator, std.mem.zeroes(shared.FarLevel));
-            try records.append(allocator, std.mem.zeroes(baked.Voxel));
-            try positions.append(allocator, 0);
-        }
+        // The voxel buffer: far levels, records, then positions four to a record's 16 bytes.
+        const voxel_bytes = try allocator.alloc(u8, (shared.far_records + records.items.len + (positions.items.len + 3) / 4) * 16);
+        defer allocator.free(voxel_bytes);
+        @memset(voxel_bytes, 0);
+        @memcpy(voxel_bytes[0 .. far_levels.items.len * @sizeOf(shared.FarLevel)], std.mem.sliceAsBytes(far_levels.items));
+        @memcpy(voxel_bytes[shared.far_records * 16 ..][0 .. records.items.len * 16], std.mem.sliceAsBytes(records.items));
+        const far_positions: u32 = @intCast(shared.far_records + records.items.len);
+        @memcpy(voxel_bytes[far_positions * 16 ..][0 .. positions.items.len * 4], std.mem.sliceAsBytes(positions.items));
 
         const materials = try self.buildMaterials(allocator);
         const own: u32 = @intCast(self.baked_instances.items.len);
@@ -981,9 +983,8 @@ pub const Renderer = struct {
             .draws = draws,
             .args = args,
             .retest = try d.createBuffer(.{ .size = (3 * @as(u64, count) + 2 * list_count * pair_capacity) * 4, .usage = .{ .storage = true } }),
-            .far_levels = try self.upload(std.mem.sliceAsBytes(far_levels.items), storage),
-            .voxels = try self.upload(std.mem.sliceAsBytes(records.items), storage),
-            .positions = try self.upload(std.mem.sliceAsBytes(positions.items), storage),
+            .voxels = try self.upload(voxel_bytes, storage),
+            .far_positions = far_positions,
             .far_list = try d.createBuffer(.{ .size = (shared.far_header + @as(u64, count)) * 4, .usage = .{ .storage = true } }),
             .quads = try self.upload(std.mem.sliceAsBytes(quads), .{ .index = true, .copy_dst = true }),
             .far_records = far_records,
@@ -996,10 +997,8 @@ pub const Renderer = struct {
         for (&s.far_groups, [_]gpu.Buffer{ self.list_buffers[0], self.list_buffers[list_count] }) |*g, p| g.* = try d.createBindGroup(self.far_pipeline, &.{
             .{ .buffer = self.view_buffer }, .{ .buffer = p }, .{ .buffer = args }, .{ .buffer = s.retest }, .{ .buffer = s.far_list },
         });
-        for (&s.voxel_groups, self.voxel_pipelines, 0..) |*g, pipeline, k| {
-            const all = [_]gpu.Resource{ .{ .buffer = self.view_buffer }, .{ .buffer = instances }, .{ .buffer = s.far_levels }, .{ .buffer = s.far_list }, .{ .buffer = s.voxels }, .{ .buffer = s.positions } } ++ self.sky.resources();
-            g.* = try d.createBindGroup(pipeline, if (k < 2) all[0..6] else &all);
-        }
+        for (&s.voxel_groups, self.voxel_pipelines) |*g, pipeline|
+            g.* = try d.createBindGroup(pipeline, &.{ .{ .buffer = self.view_buffer }, .{ .buffer = instances }, .{ .buffer = s.far_list }, .{ .buffer = s.voxels } });
         for (&s.visibility_groups, &s.reference_groups, self.list_buffers, 0..) |*visibility, *reference, list, i| {
             const all = [_]gpu.Resource{
                 .{ .buffer = self.view_buffer }, .{ .buffer = list },         .{ .buffer = instances },    .{ .buffer = clusters },

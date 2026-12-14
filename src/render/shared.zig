@@ -50,7 +50,8 @@ pub const View = extern struct {
     walk_threads: u32 = 0,
     /// The switch of meshes without their own; 0 for clusters at every distance.
     switch_px: f32 = 0,
-    _pad: u32 = 0,
+    /// Where the voxel records' positions start in the voxel buffer.
+    far_positions: u32 = 0,
 };
 
 /// A baked mesh in the geometry stream.
@@ -69,7 +70,7 @@ pub const BakedMesh = extern struct {
     _pad: u32 = 0,
 };
 
-/// One voxel level of one baked mesh, with what its splats need of the mesh.
+/// One voxel level of one baked mesh, with what its splats need of the mesh: three words of the voxel buffer.
 pub const FarLevel = extern struct {
     /// xyz the mesh-space corner of voxel (0, 0, 0), w the voxel's side.
     origin: [4]f32,
@@ -83,8 +84,9 @@ pub const FarLevel = extern struct {
 
 /// shaders/shared.slang's FAR_SLOTS: voxel draws per pass, two per far level.
 pub const far_slots = 128;
-/// shaders/shared.slang's FAR_HEADER.
-pub const far_header = 2 * far_slots;
+/// shaders/shared.slang's FAR_HEADER and FAR_RECORDS.
+pub const far_header = 4 * far_slots;
+pub const far_records = 3 * (far_slots / 2);
 /// shaders/shared.slang's CLUSTER_MASK: `Pair.cluster` holds its instance's dither above it.
 pub const cluster_mask = (1 << 28) - 1;
 
@@ -285,7 +287,6 @@ test "layouts match slangc's reflection" {
         try expectLayout(PyramidLevel, pyramid.value, "level");
         const voxel = try parse("voxel", format);
         defer voxel.deinit();
-        try expectLayout(FarLevel, voxel.value, "far_levels");
         try expectLayout(View, voxel.value, "view");
         const resolve = try parse("resolve", format);
         defer resolve.deinit();

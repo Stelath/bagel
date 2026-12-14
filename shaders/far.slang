@@ -1,13 +1,15 @@
 // Sorts one pass's far entries from shaders/select.slang into the far list by voxel draw: a counting sort, the
 // counts already made by selection. Each workgroup sums the counts itself, so the pass needs no pass of its own
-// before it; the first writes where each draw starts into the list's header for shaders/voxel.slang.
+// before it; the first writes where each draw's instances and splats start into the list's header, for
+// shaders/voxel.slang and the resolve. Pass two's start after pass one's, so this runs for pass two in every
+// frame that selects, with occlusion or without.
 import shared;
 
 ConstantBuffer<View> view;
 ConstantBuffer<List> pass; // `top` is the pass: 0 for one, 1 for two
 RWStructuredBuffer<Counts> counts;
 StructuredBuffer<uint> retest; // as shaders/select.slang's
-RWStructuredBuffer<uint> far_list; // FAR_HEADER words, then instance indices
+RWStructuredBuffer<uint> far_list; // see FAR_HEADER
 
 groupshared uint starts[FAR_SLOTS];
 
@@ -19,14 +21,22 @@ void cs_main(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
     uint base = p == 0 ? 0 : first;
     uint n = p == 0 ? first : counts[0].far_second.load();
     if (lane == 0) {
-        uint sum = base;
-        for (uint s = 0; s < FAR_SLOTS; s++) {
-            starts[s] = sum;
-            sum += counts[0].far[p * FAR_SLOTS + s].draw.instance_count.load();
+        uint sum = 0;
+        uint splats = 0;
+        for (uint s = 0; s < (p + 1) * FAR_SLOTS; s++) {
+            uint n = counts[0].far[s].draw.instance_count.load();
+            if (s >= p * FAR_SLOTS) {
+                starts[s % FAR_SLOTS] = sum;
+                if (id.x == 0) {
+                    far_list[s] = sum;
+                    far_list[2 * FAR_SLOTS + s] = splats;
+                }
+            }
+            sum += n;
+            splats += n * (counts[0].far[s].draw.index_count / 6);
         }
     }
     GroupMemoryBarrierWithGroupSync();
-    if (id.x < FAR_SLOTS) far_list[p * FAR_SLOTS + id.x] = starts[id.x];
     for (uint i = id.x; i < n; i += RETEST_THREADS) {
         uint entry = retest[2 * view.instance_total + base + i];
         uint slot = entry >> 25;

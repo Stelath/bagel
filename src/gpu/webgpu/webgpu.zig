@@ -76,7 +76,7 @@ const texture_copy_dst = 0x2;
 const texture_binding = 0x4;
 const texture_render_attachment = 0x10;
 
-const max_bindings = 16;
+const max_bindings = 20;
 
 /// texture-to-buffer copies need rows padded to this many bytes.
 const row_alignment = 256;

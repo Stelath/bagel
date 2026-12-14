@@ -7,7 +7,7 @@ const vk = @import("vk");
 const gpu = @import("../../gpu.zig");
 
 const max_images = 8;
-const max_bindings = 16;
+const max_bindings = 20;
 const forever = std.math.maxInt(u64);
 const gpa = std.heap.page_allocator;
 

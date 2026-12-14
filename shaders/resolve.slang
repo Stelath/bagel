@@ -2,7 +2,8 @@
 // pixel's triangle from its id, recomputes the barycentric coordinates and their screen derivatives from the
 // triangle's projected corners (Burns and Hunt 2013, "The Visibility Buffer: A Cache-Friendly Approach to
 // Deferred Shading"; as in The Forge's visibility buffer), interpolates, reads the material with explicit
-// gradients and lights the pixel. Pixels with no id get the sky; the terrain's are left to its forward draw.
+// gradients and lights the pixel. Voxel splats are shaded from their record (`shadeVoxel`), found from their id
+// through the far list. Pixels with no id get the sky; the terrain's are left to its forward draw.
 import shared;
 import lighting;
 import sky;
@@ -15,6 +16,8 @@ StructuredBuffer<Pair> draws;
 StructuredBuffer<uint> indices;
 StructuredBuffer<Vertex> vertices;
 StructuredBuffer<Material> materials;
+StructuredBuffer<uint> far_list; // shaders/far.slang's
+StructuredBuffer<uint4> voxels; // see FAR_RECORDS
 Texture2DArray<float4> base_colors; // sRGB
 Texture2DArray<float4> normals;
 Texture2DArray<float4> metallic_roughness;
@@ -58,6 +61,24 @@ Barycentrics barycentrics(float4 c0, float4 c1, float4 c2, float2 ndc, float2 si
     return o;
 }
 
+/// The splat numbered `splat` in the order of the far list's splat starts: the last voxel draw starting at or before
+/// it, then its instance and record there.
+float3 voxel(uint splat) {
+    uint lo = 0;
+    uint hi = 2 * FAR_SLOTS - 1;
+    while (lo < hi) {
+        uint mid = (lo + hi + 1) / 2;
+        if (far_list[2 * FAR_SLOTS + mid] <= splat) lo = mid;
+        else hi = mid - 1;
+    }
+    FarLevel l = farLevel(voxels, (lo % FAR_SLOTS) / 2);
+    uint local = splat - far_list[2 * FAR_SLOTS + lo];
+    Instance inst = instances[far_list[FAR_HEADER + far_list[lo] + local / l.count]];
+    uint record = l.first + local % l.count;
+    float3 world = voxelCentre(l, inst, voxels[view.far_positions + record / 4][record % 4]);
+    return shadeVoxel(voxels[FAR_RECORDS + record], inst.rotation, world, view.eye.xyz);
+}
+
 [shader("vertex")]
 float4 vs_main(uint vid : SV_VertexID) : SV_Position {
     return fullScreen(vid);
@@ -67,7 +88,8 @@ float4 vs_main(uint vid : SV_VertexID) : SV_Position {
 float4 fs_main(float4 position : SV_Position) : SV_Target {
     uint id = ids.Load(int3(int2(position.xy), 0));
     if (id == NO_ID) return float4(skyRadiance(viewRay(view, position.xy)), 1);
-    if (id == TERRAIN_ID || id == VOXEL_ID) discard; // their own passes shade them
+    if (id == TERRAIN_ID) discard; // the terrain's own pass shades it
+    if (id >= VOXEL_BASE) return float4(voxel(id - VOXEL_BASE), 1);
     Pair p = draws[id >> 7];
     Cluster cl = clusters[p.cluster & CLUSTER_MASK];
     Instance inst = instances[p.instance];

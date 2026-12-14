@@ -36,7 +36,7 @@ struct View {
     float band; // metres past the switch over which clusters and voxels share pixels (see `farClass`)
     uint walk_threads; // threads of selection's walk, which strides its list by this many
     float switch_px; // the switch of meshes without their own (see `farClass`); 0 for clusters at every distance
-    uint _pad0;
+    uint far_positions; // where each voxel record's position starts in the voxel buffer (see `FAR_RECORDS`)
 };
 
 /// A baked mesh in the geometry stream.
@@ -52,7 +52,7 @@ struct BakedMesh {
     uint _pad0;
 };
 
-/// One voxel level of one baked mesh, with what its splats need of the mesh.
+/// One voxel level of one baked mesh, with what its splats need of the mesh: three words of the voxel buffer.
 struct FarLevel {
     float4 origin; // xyz the mesh-space corner of voxel (0, 0, 0), w the voxel's side
     float4 bounds; // the mesh's bounding sphere
@@ -64,8 +64,24 @@ struct FarLevel {
 
 /// Voxel draws per pass: two per far level, outside the band and in it, at most this many far levels.
 static const uint FAR_SLOTS = 128;
-/// The far list: where each pass's slots start in it, then instance indices sorted by slot.
-static const uint FAR_HEADER = 2 * FAR_SLOTS;
+/// The far list: where each voxel draw's instances start in it, then where its splats start in the order of
+/// their ids (pass one's draws then pass two's), then instance indices sorted by draw.
+static const uint FAR_HEADER = 4 * FAR_SLOTS;
+/// The voxel buffer: a `FarLevel` per far level, then from here the voxel records of every level, then their
+/// positions, four to a word, from `View.far_positions`.
+static const uint FAR_RECORDS = 3 * (FAR_SLOTS / 2);
+
+FarLevel farLevel(StructuredBuffer<uint4> voxels, uint i) {
+    uint4 c = voxels[3 * i + 2];
+    FarLevel l = { asfloat(voxels[3 * i]), asfloat(voxels[3 * i + 1]), c.x, c.y, asfloat(c.z), asfloat(c.w) };
+    return l;
+}
+
+/// World space, the centre of the voxel at `position` (x | y << 10 | z << 20) of level `l` of `inst`.
+float3 voxelCentre(FarLevel l, Instance inst, uint position) {
+    float3 local = l.origin.xyz + (float3(position & 1023, (position >> 10) & 1023, position >> 20) + 0.5) * l.origin.w;
+    return inst.position + rotate(inst.rotation, local) * inst.scale;
+}
 /// Instance indices fit below the flag bits of selection's lists: the dither in bits 28 up, a slot in bits 25 up.
 static const uint INSTANCE_MASK = (1u << 25) - 1;
 /// `Pair.cluster` holds the cluster below this, its instance's dither (see `farClass`) above.
@@ -136,7 +152,8 @@ static const uint TWO_SIDED_LIST = 1;
 /// forward pass shades.
 static const uint NO_ID = 0xffffffff;
 static const uint TERRAIN_ID = 0xfffffffe;
-static const uint VOXEL_ID = 0xfffffffd; // a voxel splat, which the forward pass shades
+// From here up to TERRAIN_ID, a voxel splat: its index in the order of the far list's splat starts. Pair ids stay below.
+static const uint VOXEL_BASE = 1u << 29;
 
 
 /// Laid out as every API's indexed indirect draw arguments.

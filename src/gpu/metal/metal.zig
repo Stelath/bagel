@@ -58,7 +58,7 @@ const utf8: usize = 4;
 
 /// Shader buffers take indices 0..n, so the vertex buffer sits at the top of Metal's 31 slots.
 const vertex_buffer_index = 30;
-const max_bindings = 16;
+const max_bindings = 20;
 /// Passes a frame is timed by, one command buffer each; the rest share the last one.
 const max_timed_passes = 64;
 
