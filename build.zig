@@ -13,7 +13,8 @@ pub const Game = struct {
 pub const MeshSource = struct {
     /// What the game passes to `@embedFile` to get the baked blob.
     name: []const u8,
-    /// An OBJ file, often the output of a generator the project runs at build time.
+    /// A glTF file (`.gltf` or `.glb`) with its materials and PNG textures, or an OBJ file, often the
+    /// output of a generator the project runs at build time. The extension picks the reader.
     source: std.Build.LazyPath,
 };
 
@@ -73,6 +74,8 @@ fn bakeMeshes(b: *std.Build, engine: *std.Build, meshes: []const MeshSource) []c
         const run = b.addRunArtifact(tool);
         run.addFileArg(mesh.source);
         blob.* = run.addOutputFileArg(mesh.name);
+        // Lists the files a glTF refers to, so changing one bakes again.
+        _ = run.addDepFileOutputArg(b.fmt("{s}.d", .{mesh.name}));
     }
     return blobs;
 }

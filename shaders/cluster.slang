@@ -22,7 +22,7 @@ VsOut vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     Pair pair = draws[iid];
     Cluster cl = clusters[pair.cluster];
     // Every pair draws the most indices a cluster can have; the unused tail collapses to one point.
-    if (vid >= cl.triangle_count * 3) return o;
+    if (vid >= triangleCount(cl) * 3) return o;
     Instance inst = instances[pair.instance];
     Vertex v = vertices[indices[cl.index_offset + vid]];
     o.position = mul(camera.view_proj, float4(inst.position + rotate(inst.rotation, v.position) * inst.scale, 1.0));

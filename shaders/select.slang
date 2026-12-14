@@ -32,6 +32,6 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
         draws[slot].instance = id.x;
         draws[slot].cluster = c;
         args[0].draw.instance_count.add(1);
-        args[0].triangles.add(cl.triangle_count);
+        args[0].triangles.add(triangleCount(cl));
     }
 }

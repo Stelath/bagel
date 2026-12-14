@@ -93,7 +93,7 @@ fn torus(gpa: std.mem.Allocator, n: u32) !struct { []baked.Vertex, []u32 } {
 /// Triangles of the clusters `pick` selects, in `canonical` form.
 fn selection(gpa: std.mem.Allocator, mesh: baked.Mesh, context: anytype, comptime pick: fn (@TypeOf(context), baked.Cluster) bool) ![][3]u32 {
     var tris: std.ArrayList([3]u32) = .empty;
-    for (mesh.clusters) |c| if (pick(context, c)) for (0..c.triangle_count) |t| {
+    for (mesh.clusters) |c| if (pick(context, c)) for (0..c.triangleCount()) |t| {
         try tris.append(gpa, mesh.indices[c.index_offset + t * 3 ..][0..3].*);
     };
     return canonical(try tris.toOwnedSlice(gpa));
@@ -159,13 +159,13 @@ test "baked hierarchy of a closed mesh" {
     const gpa = arena.allocator();
     const vertices, const indices = try torus(gpa, 128);
 
-    const result = try bake.bake(gpa, vertices, indices);
-    try testing.expectEqualSlices(u8, result.blob, (try bake.bake(gpa, vertices, indices)).blob);
+    const result = try bake.bake(gpa, .{ .vertices = vertices, .indices = indices });
+    try testing.expectEqualSlices(u8, result.blob, (try bake.bake(gpa, .{ .vertices = vertices, .indices = indices })).blob);
     const mesh = try baked.read(result.blob);
     try testing.expect(result.levels > 4);
     var max_error: f32 = 0;
     for (mesh.clusters) |c| {
-        try testing.expect(c.triangle_count <= baked.max_triangles);
+        try testing.expect(c.triangleCount() <= baked.max_triangles);
         try testing.expect(c.parent_error >= c.self_error);
         try testing.expect(distance(c.self_sphere, c.parent_sphere) + c.self_sphere[3] <= c.parent_sphere[3] * 1.0001);
         for ([_][4]f32{ c.self_sphere, c.parent_sphere }) |s| try testing.expect(distance(s, mesh.bounds) + s[3] <= mesh.bounds[3]);
@@ -209,7 +209,7 @@ test "early stop gives the same pairs as the full walk" {
     defer arena.deinit();
     const gpa = arena.allocator();
     const vertices, const indices = try torus(gpa, 64);
-    const mesh = try baked.read((try bake.bake(gpa, vertices, indices)).blob);
+    const mesh = try baked.read((try bake.bake(gpa, .{ .vertices = vertices, .indices = indices })).blob);
 
     // A field of instances from 2 m to 2 km, scaled and turned, some behind the camera.
     var instances: std.ArrayList(Instance) = .empty;
@@ -262,7 +262,9 @@ test "open leaves keep their area as they simplify" {
         const b: u32 = @intCast(q * 4);
         @memcpy(indices[q * 6 ..][0..6], &[_]u32{ b, b + 1, b + 2, b, b + 2, b + 3 });
     }
-    const mesh = try baked.read((try bake.bake(gpa, vertices, indices)).blob);
+    // Two-sided and alpha-tested, as leaves are, so the bake dilates their borders.
+    const leaf: baked.Material = .{ .two_sided = 1, .alpha_cutoff = 0.5 };
+    const mesh = try baked.read((try bake.bake(gpa, .{ .vertices = vertices, .indices = indices, .materials = &.{leaf} })).blob);
 
     // Threshold 0 still selects exactly the original triangles, by index.
     const original = try gpa.alloc([3]u32, n * 2);
