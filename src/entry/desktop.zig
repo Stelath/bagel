@@ -57,7 +57,15 @@ pub fn main(init: std.process.Init) !u8 {
             std.debug.print("GPU time unavailable, ", .{})
         else
             std.debug.print("{d:.2} ms of GPU time per frame on average over {d} timed frames, ", .{ gpu_seconds * std.time.ms_per_s / @as(f64, @floatFromInt(gpu_frames)), gpu_frames });
-        std.debug.print("{d} instances visible in the last frame\n", .{try app.visibleCount()});
+        // Read back over a few more frames from the last camera.
+        app.requestDrawStats();
+        const stats = for (0..100) |_| {
+            try app.render();
+            if (app.drawStats()) |s| break s;
+        } else return error.NoReadback;
+        std.debug.print("in the last frame {d} instances of plain meshes visible, {d} cluster pairs drawn with {d} triangles, draw list {s}\n", .{
+            stats.instances, stats.pairs, stats.triangles, if (stats.overflow) "OVERFLOWED" else "did not overflow",
+        });
     }
     return 0;
 }

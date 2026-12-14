@@ -18,6 +18,7 @@ var smoke_frames: u32 = 0;
 var frames: u32 = 0;
 var gpu_seconds: f64 = 0;
 var gpu_frames: u32 = 0;
+var seconds: f64 = 0;
 
 /// Starts the self-test if `smoke`, else the game. Returns false if that failed.
 export fn bagel_init(smoke: bool) bool {
@@ -40,12 +41,17 @@ export fn bagel_frame(dt: f32) bool {
         gpu_frames += 1;
     }
     frames += 1;
+    seconds += dt;
     if (frames == 300) {
         if (gpu_frames == 0)
-            std.log.info("GPU time unavailable", .{})
+            std.log.info("{d:.2} ms per frame on average over {d} frames, GPU time unavailable", .{ seconds * std.time.ms_per_s / @as(f64, @floatFromInt(frames)), frames })
         else
-            std.log.info("{d:.2} ms of GPU time per frame on average over {d} timed frames of {d}", .{ gpu_seconds * std.time.ms_per_s / @as(f64, @floatFromInt(gpu_frames)), gpu_frames, frames });
+            std.log.info("{d:.2} ms per frame on average over {d} frames, {d:.2} ms of GPU time per frame over {d} timed frames", .{ seconds * std.time.ms_per_s / @as(f64, @floatFromInt(frames)), frames, gpu_seconds * std.time.ms_per_s / @as(f64, @floatFromInt(gpu_frames)), gpu_frames });
+        app.requestDrawStats();
     }
+    if (app.drawStats()) |s| std.log.info("frame {d}: {d} instances of plain meshes visible, {d} cluster pairs drawn with {d} triangles, draw list {s}", .{
+        frames, s.instances, s.pairs, s.triangles, if (s.overflow) "OVERFLOWED" else "did not overflow",
+    });
     return true;
 }
 

@@ -1,4 +1,5 @@
-//! Stand-in for the forest: one million boxes over a 4 km square, seen from a camera on a scripted loop.
+//! Stand-in for the forest: one million boxes over a 4 km square, seen from a camera on a scripted loop,
+//! and a few thousand generated trees, drawn with clustered LOD, along the camera's path.
 
 const std = @import("std");
 const bagel = @import("bagel");
@@ -6,6 +7,10 @@ const math = bagel.math;
 
 const count = 1_000_000;
 const half_extent = 2000;
+/// Chosen by measurement to keep the scene within a 120 Hz frame on Metal.
+const tree_count = 3000;
+/// Trees stand in a ring this far either side of the camera's 1 km circle.
+const tree_band = 150;
 
 var time: f32 = 0;
 
@@ -26,6 +31,20 @@ pub fn init(app: *bagel.App) !void {
         };
     }
     try app.addInstances(box, instances);
+
+    const tree = try app.addBakedMesh(@embedFile("tree"));
+    const trees = try app.allocator.alloc(bagel.Instance, tree_count);
+    defer app.allocator.free(trees);
+    for (trees) |*inst| {
+        const a = random.float(f32) * std.math.tau;
+        const r = 1000 + (random.float(f32) * 2 - 1) * tree_band;
+        inst.* = .{
+            .position = .{ @cos(a) * r, 0, @sin(a) * r },
+            .scale = 0.7 + random.float(f32) * 0.6,
+            .rotation = math.axisAngle(.{ 0, 1, 0 }, random.float(f32) * std.math.tau),
+        };
+    }
+    try app.addInstances(tree, trees);
 }
 
 /// Circles the square at 1 km radius, bobbing between 20 and 60 m, looking ahead and down.

@@ -259,7 +259,8 @@ pub fn main(init: std.process.Init) !u8 {
     const wood = tree.wood.triangles.items.len;
     const leaves = tree.leaves.triangles.items.len;
     var line: [256]u8 = undefined;
-    var sw = std.Io.File.stdout().writer(io, &line);
+    // Streaming, so it appends when redirected; stdout, because a build reports any stderr output as a failed command.
+    var sw = std.Io.File.stdout().writerStreaming(io, &line);
     try sw.interface.print("tree: {d} vertices, {d} triangles ({d} wood, {d} leaves), bounds ({d:.2} {d:.2} {d:.2}) to ({d:.2} {d:.2} {d:.2})\n", .{
         vertices, wood + leaves, wood, leaves, lo[0], lo[1], lo[2], hi[0], hi[1], hi[2],
     });

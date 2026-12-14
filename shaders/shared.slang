@@ -12,7 +12,13 @@ struct Camera {
     float4x4 view_proj;
     float4 planes[6]; // inside where dot(xyz, p) + w >= 0, xyz normalised
     float4 bounds; // the mesh's bounding sphere: xyz centre, w radius
+    float4 eye; // xyz; a float3 here would be 16 bytes in Metal and 12 elsewhere
+    float proj_px; // screen height in pixels / (2 tan(fov_y / 2))
+    float threshold_px; // most error a drawn cluster may show, in pixels
+    float near;
     uint instance_total;
+    uint cluster_count; // baked meshes only, as are the fields above
+    uint capacity; // pairs the draw list holds
 };
 
 /// Laid out as every API's indexed indirect draw arguments.
@@ -24,6 +30,46 @@ struct DrawArgs {
     uint first_instance;
 };
 
+/// A baked mesh's draw arguments, whose instance count is the pairs kept, then what selection counted.
+struct ClusterArgs {
+    DrawArgs draw;
+    Atomic<uint> pairs; // selected, kept or not: more than `capacity` means some were dropped
+    Atomic<uint> triangles; // in the pairs kept
+};
+
+/// The layouts of src/render/baked.zig.
+struct Cluster {
+    float4 self_sphere;
+    float4 parent_sphere;
+    float self_error;
+    float parent_error; // FLT_MAX when nothing replaces the cluster's group
+    uint index_offset;
+    uint triangle_count;
+};
+
+struct Vertex {
+    float3 position;
+    float _pad0;
+    float3 normal;
+    float _pad1;
+};
+
+/// One cluster of one instance, drawn as one instance of the cluster draw.
+struct Pair {
+    uint instance;
+    uint cluster;
+};
+
+static const float FLT_MAX = 3.402823466e+38;
+
 float3 rotate(float4 q, float3 v) {
     return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
+}
+
+/// `error` (mesh units) projected to pixels at the nearest point of `sphere` (mesh space) on `inst`.
+/// Same arithmetic order as `lod.pixels` in src/render/lod.zig.
+float pixels(Camera camera, Instance inst, float4 sphere, float error) {
+    float3 centre = inst.position + rotate(inst.rotation, sphere.xyz) * inst.scale;
+    float d = max(length(centre - camera.eye.xyz) - sphere.w * inst.scale, camera.near);
+    return error * inst.scale * camera.proj_px / d;
 }

@@ -30,10 +30,16 @@ pub fn pixels(view: View, instance: Instance, sphere: [4]f32, err: f32) f32 {
     return err * instance.scale * view.proj_px / d;
 }
 
+/// Whether nothing replaces `cluster`'s group. Tested apart, as in the shader: `floatMax` times anything
+/// overflows, and WGSL lets implementations assume no infinities.
+pub fn terminal(cluster: baked.Cluster) bool {
+    return cluster.parent_error >= std.math.floatMax(f32);
+}
+
 /// Whether `cluster` is drawn for `instance`, ignoring the frustum and the early stop.
 pub fn drawn(view: View, instance: Instance, cluster: baked.Cluster) bool {
     // Negated like the shader's `continue` tests, so a NaN decides the same way.
-    return !(pixels(view, instance, cluster.parent_sphere, cluster.parent_error) <= view.threshold_px) and
+    return (terminal(cluster) or !(pixels(view, instance, cluster.parent_sphere, cluster.parent_error) <= view.threshold_px)) and
         !(pixels(view, instance, cluster.self_sphere, cluster.self_error) > view.threshold_px);
 }
 
@@ -46,7 +52,7 @@ pub fn countPairs(view: View, mesh: baked.Mesh, instances: []const Instance) u32
         // No cluster of this instance is nearer than this, so it bounds every projected error from above.
         const nearest = @max(math.length(centre - view.eye) - mesh.bounds[3] * instance.scale, view.near);
         for (mesh.clusters) |c| {
-            if (c.parent_error * instance.scale * view.proj_px / nearest <= view.threshold_px) break;
+            if (!terminal(c) and c.parent_error * instance.scale * view.proj_px / nearest <= view.threshold_px) break;
             pairs += @intFromBool(drawn(view, instance, c));
         }
     }

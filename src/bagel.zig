@@ -1,7 +1,9 @@
 //! The public API a game imports as `@import("bagel")`.
 
 const std = @import("std");
+const baked = @import("baked");
 const Renderer = @import("render/renderer.zig").Renderer;
+const View = @import("render/renderer.zig").View;
 const mesh = @import("render/mesh.zig");
 const shared = @import("render/shared.zig");
 
@@ -20,7 +22,7 @@ pub const Vertex = mesh.Vertex;
 pub const Mesh = mesh.Mesh;
 /// One placed copy of a mesh: position, uniform scale, rotation quaternion.
 pub const Instance = shared.Instance;
-/// A mesh added with `App.addMesh`.
+/// A mesh added with `App.addMesh` or `App.addBakedMesh`.
 pub const MeshId = @import("render/renderer.zig").MeshId;
 
 /// Ready-made meshes.
@@ -39,6 +41,18 @@ pub const Camera = struct {
     near: f32 = 0.1,
 };
 
+/// What the GPU drew in one frame, summed over every instance set.
+pub const DrawStats = struct {
+    /// Instances of plain meshes that survived culling.
+    instances: u64 = 0,
+    /// (instance, cluster) pairs of baked meshes drawn.
+    pairs: u64 = 0,
+    /// Triangles in those pairs.
+    triangles: u64 = 0,
+    /// Whether a baked set selected more pairs than its draw list holds, so some were not drawn.
+    overflow: bool = false,
+};
+
 /// Engine state handed to the game's `init` and `update`. An entry point runs
 /// `App.init`, `game.init` once, then `game.update` and `App.render` each frame.
 pub const App = struct {
@@ -49,6 +63,10 @@ pub const App = struct {
     allocator: std.mem.Allocator,
     /// Engine-owned; games use the methods below.
     renderer: Renderer,
+    /// While `requestDrawStats` is reading back: the sum so far, the set being read and whether its read is in flight.
+    stats: DrawStats = .{},
+    stats_set: ?usize = null,
+    stats_pending: bool = false,
 
     /// Called by the entry point; `device` must outlive the App.
     pub fn init(allocator: std.mem.Allocator, device: *gpu.Device) !App {
@@ -66,6 +84,12 @@ pub const App = struct {
         return self.renderer.addMesh(self.allocator, .{ .vertices = m.vertices, .indices = m.indices, .bounds = mesh.boundingSphere(m.vertices) });
     }
 
+    /// Copies a mesh baked by the build (`.meshes` in `addGame`, then `@embedFile(name)`) to the GPU.
+    /// Its instances are drawn with clustered LOD: triangles follow each instance's size on screen.
+    pub fn addBakedMesh(self: *App, blob: []const u8) !MeshId {
+        return self.renderer.addBakedMesh(self.allocator, try baked.read(blob));
+    }
+
     /// Copies `instances` to the GPU, to be drawn with `m` every frame from now on.
     pub fn addInstances(self: *App, m: MeshId, instances: []const Instance) !void {
         if (m >= self.renderer.meshes.items.len) return error.InvalidMesh;
@@ -74,37 +98,50 @@ pub const App = struct {
 
     /// Draws one frame of the scene from `camera`, with culling.
     pub fn render(self: *App) !void {
-        var frame = try self.renderer.device.beginFrame() orelse return;
-        self.renderer.render(&frame, self.viewProj(), true);
+        const device = self.renderer.device;
+        var frame = try device.beginFrame() orelse return;
+        const sets = self.renderer.sets.items;
+        if (self.stats_set) |*i| if (i.* < sets.len) {
+            if (self.stats_pending) if (device.readback()) |bytes| {
+                const n = std.mem.bytesAsSlice(u32, bytes); // DrawArgs or ClusterArgs, from `instance_count` on
+                if (sets[i.*].capacity == 0) {
+                    self.stats.instances += n[0];
+                } else {
+                    self.stats.pairs += n[0];
+                    self.stats.triangles += n[5];
+                    self.stats.overflow = self.stats.overflow or n[4] > sets[i.*].capacity;
+                }
+                self.stats_pending = false;
+                i.* += 1;
+            };
+        };
+        self.renderer.render(&frame, self.view());
+        if (self.stats_set) |i| if (i < sets.len and !self.stats_pending) {
+            const size: u64 = if (sets[i].capacity == 0) @sizeOf(shared.DrawArgs) else @sizeOf(shared.ClusterArgs);
+            const offset = @offsetOf(shared.DrawArgs, "instance_count");
+            frame.readBuffer(sets[i].args, offset, size - offset);
+            self.stats_pending = true;
+        };
         frame.present();
     }
 
-    /// The number of instances the GPU kept for the current camera, summed over every set.
-    /// Renders more frames until each count is read back, so only for a desktop benchmark.
-    pub fn visibleCount(self: *App) !u64 {
-        const device = self.renderer.device;
-        var total: u64 = 0;
-        for (self.renderer.sets.items) |set| {
-            var requested = false;
-            for (0..100) |_| {
-                if (requested) if (device.readback()) |bytes| {
-                    total += std.mem.readInt(u32, bytes[0..4], .little);
-                    break;
-                };
-                var frame = try device.beginFrame() orelse continue;
-                self.renderer.render(&frame, self.viewProj(), true);
-                if (!requested) frame.readBuffer(set.args, @offsetOf(shared.DrawArgs, "instance_count"), 4);
-                requested = true;
-                frame.present();
-            } else return error.NoReadback;
-        }
-        return total;
+    /// Starts reading back what the GPU draws, one instance set per frame from the next `render` on.
+    pub fn requestDrawStats(self: *App) void {
+        self.stats = .{};
+        self.stats_set = 0;
+        self.stats_pending = false;
     }
 
-    fn viewProj(self: *const App) math.Mat4 {
-        const size = self.renderer.device.size();
-        const aspect = @as(f32, @floatFromInt(size[0])) / @as(f32, @floatFromInt(size[1]));
+    /// The sum `requestDrawStats` started, once every set is read back; null until then.
+    pub fn drawStats(self: *App) ?DrawStats {
+        const i = self.stats_set orelse return null;
+        if (i < self.renderer.sets.items.len) return null;
+        self.stats_set = null;
+        return self.stats;
+    }
+
+    fn view(self: *const App) View {
         const c = self.camera;
-        return math.mul(math.perspective(c.fov_y, aspect, c.near), math.lookAt(c.position, c.target, .{ 0, 1, 0 }));
+        return .init(self.renderer.device.size(), c.position, c.target, c.fov_y, c.near);
     }
 };

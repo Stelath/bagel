@@ -21,17 +21,17 @@ pub const MeshSource = struct {
 pub fn build(b: *std.Build) void {
     // As a project's dependency, ask for nothing: a lazy package requested here would be fetched for every game.
     if (!b.isRoot()) return;
-    const tests =b.createModule(.{ .root_source_file = b.path("src/tests.zig"), .target = b.graph.host });
+    const tests = b.createModule(.{ .root_source_file = b.path("src/tests.zig"), .target = b.graph.host });
     const baked = bakedModule(b, b);
     tests.addImport("baked", baked);
     const meshoptimizer_lib = meshoptimizer(b, b); // before the loop, so both packages are fetched in one pass
     // The shared-struct test compares Zig layouts with slangc's reflection for every format.
-    for ([_]Gpu{ .metal, .vulkan, .webgpu }) |gpu| {
-        const slangc, _ = slangCompile(b, b, "cull", gpu) orelse return;
+    for ([_][]const u8{ "cull", "select", "cluster" }) |name| for ([_]Gpu{ .metal, .vulkan, .webgpu }) |gpu| {
+        const slangc, _ = slangCompile(b, b, name, gpu) orelse return;
         slangc.addArg("-reflection-json");
-        const json = slangc.addOutputFileArg("cull.json");
-        tests.addAnonymousImport(b.fmt("reflection/{s}", .{shader_formats.get(gpu)[0]}), .{ .root_source_file = json });
-    }
+        const json = slangc.addOutputFileArg(b.fmt("{s}.json", .{name}));
+        tests.addAnonymousImport(b.fmt("reflection/{s}/{s}", .{ name, shader_formats.get(gpu)[0] }), .{ .root_source_file = json });
+    };
     // The baked-mesh tests in src/ call the bake library; the bake tool has tests of its own.
     const bake = b.createModule(.{ .root_source_file = b.path("tools/bake/bake.zig"), .target = b.graph.host, .imports = &.{.{ .name = "baked", .module = baked }} });
     const tool = b.createModule(.{ .root_source_file = b.path("tools/bake/main.zig"), .target = b.graph.host, .imports = &.{.{ .name = "baked", .module = baked }} });
@@ -173,7 +173,7 @@ fn addWeb(
 }
 
 /// The engine's shaders, each embedded as "shaders/<name>" in the active backend's format.
-const shaders = [_][]const u8{ "cull", "mesh" };
+const shaders = [_][]const u8{ "cull", "mesh", "select", "cluster" };
 
 /// slangc's target name and the output extension for each backend.
 const shader_formats = std.EnumArray(Gpu, [2][]const u8).init(.{
@@ -218,6 +218,7 @@ fn entryModule(
     const options = b.addOptions();
     options.addOption(Gpu, "gpu", gpu);
     options.addOption([]const u8, "name", game.name);
+    options.addOption(bool, "selftest_mesh", meshes.len > 0);
 
     const bagel = b.createModule(.{
         .root_source_file = engine.path("src/bagel.zig"),
@@ -234,7 +235,12 @@ fn entryModule(
         .optimize = optimize,
         .imports = &.{.{ .name = "bagel", .module = bagel }},
     });
-    for (meshes, game.meshes[0..meshes.len]) |blob, mesh| game_module.addAnonymousImport(mesh.name, .{ .root_source_file = blob });
+    for (meshes, game.meshes[0..meshes.len], 0..) |blob, mesh, i| {
+        const embed = b.createModule(.{ .root_source_file = blob });
+        game_module.addImport(mesh.name, embed);
+        // The self-test runs its clustered LOD checks on the first; one module, so the blob is embedded once.
+        if (i == 0) bagel.addImport("selftest_mesh", embed);
+    }
 
     return b.createModule(.{
         .root_source_file = engine.path(entry),

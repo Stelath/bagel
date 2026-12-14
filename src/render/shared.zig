@@ -16,8 +16,19 @@ pub const Camera = extern struct {
     planes: [6][4]f32,
     /// The mesh's bounding sphere in its own space: xyz centre, w radius.
     bounds: [4]f32,
+    // The fields from here to `capacity` serve baked meshes only.
+    /// xyz, w unused.
+    eye: [4]f32 = .{ 0, 0, 0, 0 },
+    /// Screen height in pixels / (2 tan(fov_y / 2)).
+    proj_px: f32 = 0,
+    /// Most error a drawn cluster may show, in pixels.
+    threshold_px: f32 = 0,
+    near: f32 = 0,
     instance_total: u32,
-    _pad: [3]u32 = .{ 0, 0, 0 },
+    cluster_count: u32 = 0,
+    /// Pairs the draw list holds.
+    capacity: u32 = 0,
+    _pad: [2]u32 = .{ 0, 0 },
 };
 
 pub const DrawArgs = extern struct {
@@ -28,14 +39,43 @@ pub const DrawArgs = extern struct {
     first_instance: u32 = 0,
 };
 
+/// A baked mesh's draw arguments; `draw.instance_count` is the pairs kept, at most the draw list's capacity.
+pub const ClusterArgs = extern struct {
+    draw: DrawArgs,
+    /// Pairs selected, kept or not: more than the capacity means some were dropped.
+    pairs: u32 = 0,
+    /// Triangles in the pairs kept.
+    triangles: u32 = 0,
+};
+
+/// One cluster of one instance in the draw list.
+pub const Pair = extern struct {
+    instance: u32,
+    cluster: u32,
+};
+
 test "layouts match slangc's reflection" {
+    const baked = @import("baked");
     inline for (.{ "metal", "spirv", "wgsl" }) |format| {
-        const parsed = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, @embedFile("reflection/" ++ format), .{});
-        defer parsed.deinit();
-        try expectLayout(Camera, parsed.value, "camera");
-        try expectLayout(Instance, parsed.value, "instances");
-        try expectLayout(DrawArgs, parsed.value, "args");
+        const cull = try parse("cull", format);
+        defer cull.deinit();
+        try expectLayout(Camera, cull.value, "camera");
+        try expectLayout(Instance, cull.value, "instances");
+        try expectLayout(DrawArgs, cull.value, "args");
+        const select = try parse("select", format);
+        defer select.deinit();
+        try expectLayout(Camera, select.value, "camera");
+        try expectLayout(baked.Cluster, select.value, "clusters");
+        try expectLayout(Pair, select.value, "draws");
+        try expectLayout(ClusterArgs, select.value, "args");
+        const cluster = try parse("cluster", format);
+        defer cluster.deinit();
+        try expectLayout(baked.Vertex, cluster.value, "vertices");
     }
+}
+
+fn parse(comptime shader: []const u8, comptime format: []const u8) !std.json.Parsed(std.json.Value) {
+    return std.json.parseFromSlice(std.json.Value, std.testing.allocator, @embedFile("reflection/" ++ shader ++ "/" ++ format), .{});
 }
 
 fn expectLayout(comptime T: type, reflection: std.json.Value, parameter: []const u8) !void {
@@ -46,6 +86,9 @@ fn expectLayout(comptime T: type, reflection: std.json.Value, parameter: []const
     } else return error.ParameterNotInReflection;
     try std.testing.expectEqual(@as(i64, @sizeOf(T)), s.get("sizes").?.array.items[0].object.get("value").?.integer);
     const fields = s.get("fields").?.array.items;
+    // Padding is named with a leading underscore on both sides and not compared.
+    var padding: usize = 0;
+    for (fields) |f| padding += @intFromBool(f.object.get("name").?.string[0] == '_');
     var checked: usize = 0;
     inline for (@typeInfo(T).@"struct".field_names) |name| {
         if (name[0] == '_') continue;
@@ -56,5 +99,5 @@ fn expectLayout(comptime T: type, reflection: std.json.Value, parameter: []const
         try std.testing.expectEqual(@as(i64, @sizeOf(@FieldType(T, name))), field.get("size").?.integer);
         checked += 1;
     }
-    try std.testing.expectEqual(fields.len, checked);
+    try std.testing.expectEqual(fields.len, checked + padding);
 }
