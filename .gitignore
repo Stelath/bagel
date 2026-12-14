@@ -4,3 +4,5 @@ zig-pkg/
 .DS_Store
 # Private research notes: kept locally, never committed.
 docs/research/
+# Worktrees of agents working in parallel.
+.claude/worktrees/
