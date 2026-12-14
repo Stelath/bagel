@@ -560,6 +560,34 @@ Done when: an 8 km by 8 km terrain with one million placed trees, rocks and shru
 
 Out of scope: drawing the far forest (milestones 7 and 8), grass (11), water (13), cliffs and overhangs, editing the world at run time.
 
+## Milestone 4 plan: occlusion culling
+
+Built after milestone 6, so it is tested where it matters: at ground level inside a forest on hilly terrain.
+
+Done when: instances and clusters hidden behind nearer geometry and behind hills are skipped, the image is unchanged, and GPU time in a ground-level forest view drops by a measured amount.
+
+### Design
+
+| Topic | Choice |
+|---|---|
+| Method | Two passes, as in Haar and Aaltonen 2015 and Nanite. Pass one draws what was visible last frame. A depth pyramid is built from that depth. Pass two tests everything else against the pyramid and draws what passes. Nothing visible is ever missed, because the test in pass two uses this frame's depth. |
+| Depth pyramid | Each level keeps the farthest depth of the four texels below it (the smallest value, since depth is reversed). Built in a compute pass per level. |
+| What is tested | An instance's bounding sphere first, then each selected cluster's sphere, each against the pyramid level where the sphere covers about two by two texels. |
+| Visible last frame | One bit per instance and per cluster pair, written by this frame's selection and read by the next. |
+| Terrain | Drawn in pass one always, so hills hide the forest behind them from the first frame. Terrain patches are themselves tested in pass two only if measurement shows a gain. |
+| Per-cluster rejection | Frustum test per cluster, and a normal-cone back-face test for clusters of one-sided materials. |
+| Browser | The same passes if they fit WebGPU's limits; otherwise the browser keeps frustum culling only. |
+
+### Checks
+
+1. For fixed cameras, the frame with occlusion culling on equals the frame with it off, pixel for pixel, on the first frame after a camera cut and on later frames.
+2. A CPU reference: every cluster pair the reference marks as visible, by rasterising bounding spheres against the read-back depth, is in the GPU's drawn set.
+3. Drawn triangles and GPU time, with culling on and off, from the ground inside the forest, from a hilltop and from the air, at both target sizes.
+4. A camera that turns quickly and one that passes through a trunk show no missing geometry in read-back frames.
+5. The old checks still pass.
+
+Out of scope: occlusion from the voxel far field and proxies (their milestones add themselves to pass one), and software occluders.
+
 ## Techniques to adopt
 
 Ideas from shipped engines and published work, filed under the milestone that would use them. Each is a candidate to test in that milestone's trial run, not a commitment. What the browser cannot do is listed last. The Unreal 5.7, Unity 6 and two Neyret entries were checked against their sources on 14 December 2026; the other citations were written from memory, so check a title before relying on it.
