@@ -1,6 +1,7 @@
 //! Browser entry point. The page cannot run a blocking loop, so it calls `bagel_init` once and
 //! then, from requestAnimationFrame, `bagel_frame` for the normal run or `bagel_smoke` for `?smoke`.
-//! Between frames the page reports input through the `bagel_key` family, in the normal run only.
+//! Between frames the page reports input through the `bagel_key` family and size changes through
+//! `bagel_resize`, in the normal run only.
 //! The game supplies `init` and `update`, as on desktop.
 
 const std = @import("std");
@@ -55,6 +56,11 @@ export fn bagel_frame(dt: f32) bool {
         frames, s.instances, s.pairs, s.triangles, if (s.overflow) "OVERFLOWED" else "did not overflow",
     });
     return true;
+}
+
+/// The canvas's displayed size in device pixels changed; the page calls it before `bagel_frame`, in the normal run only.
+export fn bagel_resize(width: u32, height: u32) void {
+    device.resize(width, height);
 }
 
 /// `code` is a USB HID usage ID, which the page maps from `KeyboardEvent.code`.

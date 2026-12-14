@@ -49,9 +49,17 @@ async function main() {
     },
     createBuffer: (device, size, usage) => add(get(device).createBuffer({ size, usage })),
     writeBuffer: (device, buffer, offset, data, len) => get(device).queue.writeBuffer(get(buffer), offset, memory.buffer, data, len),
-    createTexture: (device, width, height, format, formatLen, usage) =>
-      add(get(device).createTexture({ size: [width, height], format: str(format, formatLen), usage })),
-    createView: (texture) => add(get(texture).createView()),
+    createTexture: (device, width, height, layers, mipLevelCount, format, formatLen, usage) =>
+      add(get(device).createTexture({ size: [width, height, layers], mipLevelCount, format: str(format, formatLen), usage })),
+    createView: (texture, dimension, dimensionLen) => add(get(texture).createView({ dimension: str(dimension, dimensionLen) })),
+    writeTexture(device, texture, level, layer, data, len) {
+      const t = get(texture);
+      const width = Math.max(1, t.width >> level);
+      const height = Math.max(1, t.height >> level);
+      get(device).queue.writeTexture({ texture: t, mipLevel: level, origin: [0, 0, layer] }, new Uint8Array(memory.buffer, data, len), { bytesPerRow: width * 4 }, [width, height]);
+    },
+    destroyTexture: (texture, view) => (get(texture).destroy(), handles.delete(texture), handles.delete(view)),
+    createSampler: (device, desc, descLen) => add(get(device).createSampler(JSON.parse(str(desc, descLen)))),
     createShaderModule: (device, code, codeLen) => add(get(device).createShaderModule({ code: str(code, codeLen) })),
     createRenderPipeline(device, module, desc, descLen) {
       const d = JSON.parse(str(desc, descLen));
@@ -60,12 +68,17 @@ async function main() {
     },
     createComputePipeline: (device, module, entry, entryLen) =>
       add(get(device).createComputePipeline({ layout: "auto", compute: { module: get(module), entryPoint: str(entry, entryLen) } })),
-    createBindGroup: (device, pipeline, buffers, count) =>
+    createBindGroup: (device, pipeline, resources, count) =>
       add(get(device).createBindGroup({
         layout: get(pipeline).getBindGroupLayout(0),
-        entries: [...new Uint32Array(memory.buffer, buffers, count)].map((b, i) => ({ binding: i, resource: { buffer: get(b) } })),
+        entries: [...new Uint32Array(memory.buffer, resources, count)].map(get).map((r, i) => ({ binding: i, resource: r instanceof GPUBuffer ? { buffer: r } : r })),
       })),
-    currentTexture: (context) => add(get(context).getCurrentTexture()),
+    currentTexture(context, width, height) {
+      // Assigning a canvas dimension replaces its image even when the value is the same.
+      if (canvas.width !== width) canvas.width = width;
+      if (canvas.height !== height) canvas.height = height;
+      return add(get(context).getCurrentTexture());
+    },
     createCommandEncoder: (device) => add(get(device).createCommandEncoder()),
     beginComputePass: (encoder, querySet, begin, end) =>
       add(get(encoder).beginComputePass({ timestampWrites: timestampWrites(querySet, begin, end) })),
@@ -112,7 +125,7 @@ async function main() {
 
   const { instance } = await WebAssembly.instantiateStreaming(fetch("game.wasm"), { webgpu, bagel });
   memory = instance.exports.memory;
-  const { bagel_init, bagel_frame, bagel_smoke } = instance.exports;
+  const { bagel_init, bagel_frame, bagel_smoke, bagel_resize } = instance.exports;
 
   // In the self-test every WebGPU error lands in these scopes, popped once it finishes.
   const scopes = ["validation", "out-of-memory", "internal"];
@@ -133,7 +146,13 @@ async function main() {
       if (smoke) {
         const result = bagel_smoke();
         if (result) return finish(result === 1);
-      } else if (!bagel_frame((now - last) / 1000)) return fail("bagel_frame failed");
+      } else {
+        // The surface follows the canvas's displayed size in device pixels, as the desktop drawable follows the window.
+        const width = Math.max(1, Math.round(canvas.clientWidth * devicePixelRatio));
+        const height = Math.max(1, Math.round(canvas.clientHeight * devicePixelRatio));
+        if (width !== canvas.width || height !== canvas.height) bagel_resize(width, height);
+        if (!bagel_frame((now - last) / 1000)) return fail("bagel_frame failed");
+      }
     } catch (error) {
       return fail(error.message);
     }
