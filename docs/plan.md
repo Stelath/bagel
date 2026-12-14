@@ -560,6 +560,25 @@ Done when: an 8 km by 8 km terrain with one million placed trees, rocks and shru
 
 Out of scope: drawing the far forest (milestones 7 and 8), grass (11), water (13), cliffs and overhangs, editing the world at run time.
 
+### Trial results: the generator
+
+A CPU-only prototype, outside the repo, of everything the world bake tool writes. From its report; the images were looked at, the numbers were not rerun.
+
+| Question | Result |
+|---|---|
+| Erosion method | Uplift against stream-power erosion with hillslope diffusion (Braun and Willett 2013; Cordonnier et al. 2016), on a 16 m grid with a margin outside the world, upsampled to 2 m with a cubic B-spline plus small detail noise. The noise is the uplift, not the terrain. Eroding a noise terrain directly gave flat lake plains and straight streams; droplet erosion was skipped because it streaks and is hard to make deterministic in parallel. |
+| Determinism | Debug, ReleaseSafe and ReleaseFast give the same SHA-256 over all outputs. Only +, -, *, /, sqrt, floor and round reach the outputs; random values are hashes of seed and cell; threads write disjoint rows. Not checked: other thread counts, other seeds, x86. |
+| Time and memory | 9 s in ReleaseFast on 10 cores (erosion 3.9 s, flow 1.9 s, placement 2.3 s), 63 s in Debug, 1.07 GB peak. The build runs it in a release mode. |
+| Terrain | 110 to 383 m; 70% of the ground under 10 degrees, the rest under 25. |
+| Stream | The largest drainage path and its three largest tributaries, smoothed, with a bed that never rises downstream, a carved channel 1 to 4.4 m wide and a flattened valley floor; saved as polylines for milestone 13. |
+| Density maps | Six (broadleaf, conifer, shrub, rock, grass, flowers), 2048 by 2048 at 4 m, 8 bits. |
+| Placement | One blue-noise layer of tree candidates at 3.6 m spacing; each gets the key u / density and the million smallest keys are kept, which hits the count exactly. 596,113 broadleaf, 403,887 conifer, 835,006 shrubs, 13,369 rocks. Mean nearest trunk inside forest 4.0 m. 44% of the world is forest. |
+| Regions | 1,024 files of 256 m, a 48-byte header and 32-byte instances grouped by kind; median 2,220 instances, densest 4,036; 59 MB in total. |
+
+Software-rendered views read as the target: forested hills fading into haze, a meadow valley with single trees, a stream with shrubs and rocks along it.
+
+To fix when it moves into the sample: forest edges follow slope contours too closely and clearings are round blobs (add valley distance, aspect and a coarser warped noise); nothing is steeper than 25 degrees, so add some outcrops for rocks and conifers; conifers and broadleaf mix grain by grain where they should form stands; flatten the floors of all larger valleys; free the flow arrays before placement to cut peak memory. Density of instances per region sets the streaming budget: about 4,000 instances, 128 KB, for the densest region.
+
 ## Milestone 4 plan: occlusion culling
 
 Built after milestone 6, so it is tested where it matters: at ground level inside a forest on hilly terrain.
