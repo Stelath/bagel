@@ -10,7 +10,7 @@
 //! and cluster sphere are not wholly behind the frame's own depth, read back at full resolution, was drawn:
 //! the GPU's pyramid only ever holds depth from farther away and over more pixels, so it hides less. The same for
 //! instances drawn as voxels, which are in the depth as occluders themselves; and over all the shots, culling drops
-//! some of the far instances whenever the CPU reference finds any wholly behind the depth.
+//! at least half as many far instances as the CPU reference finds wholly behind the depth.
 
 const std = @import("std");
 const gpu = @import("../gpu.zig");
@@ -116,7 +116,7 @@ pub const OcclusionTest = struct {
             if (self.starting()) return null;
         };
         if (self.index == self.shots.len) {
-            self.report(self.far_on <= self.far_off and (self.far_hidden == 0 or self.far_on < self.far_off), "occlusion, {s}: far instances drawn over every shot: {d} with all culling off, {d} with it on, where the CPU reference finds {d} wholly behind the depth", .{ self.scene, self.far_off, self.far_on, self.far_hidden });
+            self.report(self.far_on <= self.far_off and 2 * (self.far_off - self.far_on) >= self.far_hidden, "occlusion, {s}: far instances drawn over every shot: {d} with all culling off, {d} with it on, where the CPU reference finds {d} wholly behind the depth (at least half of them culled)", .{ self.scene, self.far_off, self.far_on, self.far_hidden });
             r.freeze = false;
             r.culling = .{};
             return !self.failed;

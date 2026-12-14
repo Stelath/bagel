@@ -16,8 +16,9 @@ const look_speed = 0.003;
 /// Hours of the day per second while an arrow key is held.
 const hours_per_second = 2;
 
-/// Regions of the baked world nearer than this to the camera stay loaded, which is also how far trees draw.
-const world_radius = 2048;
+/// Regions of the baked world nearer than this to the camera stay loaded, which is also how far trees draw: past
+/// about 440 m as voxels, which cost too much beyond 1 km, where regional proxies are to take over.
+const world_radius = 1024;
 /// The camera's eye stays at least this far above the ground.
 const eye_height = 1.7;
 
