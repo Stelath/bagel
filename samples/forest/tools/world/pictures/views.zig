@@ -162,8 +162,8 @@ fn placementImage(gpa: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, in: Input
     const px = @as(f32, @floatFromInt(big)) / in.size;
     for ([_]placement.Kind{ .shrub, .rock, .broadleaf, .conifer }) |want| {
         for (in.placed.instances, in.placed.kinds) |inst, k| if (k == want) {
-            const x: usize = @intFromFloat((inst.pos[0] + half) * px);
-            const y: usize = @intFromFloat((inst.pos[2] + half) * px);
+            const x: usize = @intFromFloat((inst.position[0] + half) * px);
+            const y: usize = @intFromFloat((inst.position[2] + half) * px);
             img.set(@min(x, big - 1), @min(y, big - 1), image.scale(kind_colours[@backingInt(k)], 0.6 + 0.5 * shade[@min(y, big - 1) * big + @min(x, big - 1)]));
         };
     }
@@ -228,8 +228,8 @@ fn cropImage(gpa: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, in: Input) !vo
     const radius = [_]f32{ 2.6, 1.8, 0.9, 0.6 };
     for ([_]placement.Kind{ .rock, .shrub, .broadleaf, .conifer }) |want| {
         for (in.placed.instances, in.placed.kinds) |inst, kk| if (kk == want) {
-            const x = inst.pos[0] + half;
-            const z = inst.pos[2] + half;
+            const x = inst.position[0] + half;
+            const z = inst.position[2] + half;
             if (x < x0 - 5 or z < z0 - 5 or x > x0 + extent + 5 or z > z0 + extent + 5) continue;
             disc(img, x0, z0, mpp, x, z, radius[@backingInt(kk)] * inst.scale, kind_colours[@backingInt(kk)]);
         };

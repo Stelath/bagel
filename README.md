@@ -77,6 +77,20 @@ Desktop builds install each baked mesh beside the executable (`zig-out/bin/tree.
 
 A project that bakes a mesh also downloads and compiles meshoptimizer for the bake tool, on the build machine only.
 
+A large world is baked ahead of time into a folder of files: a height map, density maps, and the placed instances split into square regions (the formats are in `src/world/format.zig`; a project's own generator imports them with `bagel.worldFormatModule(b)`). Name the folder in `build.zig`, open it in the game, and tell it where the camera is each frame; regions near the camera are loaded on a worker thread and the far ones released:
+
+```zig
+// build.zig
+bagel.addGame(b, .{ .name = "forest", .root = b.path("src/game.zig"), .world = world_dir, .web_world = small_world_dir });
+
+// game.zig
+const world = try app.openWorld(512); // keep regions within 512 m loaded
+const changes = try world.update(app.camera.position); // each frame: the slots of world.instances that changed
+const ground = world.ground.height(x, z);
+```
+
+Desktop builds install the world beside the executable (`zig-out/bin/world/`); the browser build embeds `web_world`, or `world` if that is not set.
+
 `zig build test` at the repo root runs the engine's CPU tests.
 
 ## Docs

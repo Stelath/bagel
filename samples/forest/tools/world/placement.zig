@@ -7,12 +7,12 @@ const poisson = @import("poisson.zig");
 const Ground = @import("ground.zig").Ground;
 const density = @import("density.zig");
 
-/// The kinds this generator places. Files name them (see index.zig) instead of numbering a shared enum.
+/// The kinds this generator places. Files name them (the index file's kind list) instead of numbering a shared enum.
 pub const Kind = enum(u8) { broadleaf, conifer, shrub, rock };
 pub const kind_count = std.enums.values(Kind).len;
 
-/// 32 bytes, the region file's record; see regions.zig.
-pub const Instance = extern struct { pos: [3]f32, scale: f32, rot: [4]f32 };
+/// 32 bytes, the region file's record (src/world/format.zig).
+pub const Instance = @import("world_format").Instance;
 
 pub const Rule = struct {
     /// Minimum distance to another instance of the same layer, in metres.
@@ -200,5 +200,5 @@ fn instance(w: World, p: [2]f32, index: usize, base: f32, spread: f32, salt: u32
         r2 = a * a + b * b;
     }
     const len = @sqrt(r2);
-    return .{ .pos = .{ p[0], w.ground.height(p[0], p[1]), p[1] }, .scale = scale, .rot = .{ 0, b / len, 0, a / len } };
+    return .{ .position = .{ p[0], w.ground.height(p[0], p[1]), p[1] }, .scale = scale, .rotation = .{ 0, b / len, 0, a / len } };
 }

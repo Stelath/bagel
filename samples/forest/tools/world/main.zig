@@ -1,5 +1,5 @@
 //! `world <output folder> [--seed N] [--size metres] [--threads N]`: generates the forest sample's
-//! world and writes the files the engine reads into the folder (see world.zig and index.zig). The full
+//! world and writes the files the engine reads into the folder (see world.zig and src/world/format.zig in the engine). The full
 //! world is 8192 m; the browser's is 2048 m. Threads default to one per core and never change the bytes.
 
 const std = @import("std");

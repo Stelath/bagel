@@ -186,7 +186,7 @@ fn splat(in: Input, cam: Camera, f: Frame, inst: placement.Instance, kind: place
         .shrub => .{ .centre = 0.6 * s, .rx = 1.1 * s, .ry = 0.8 * s, .cone = false, .colour = .{ 0.3, 0.38, 0.14 } },
         .rock => .{ .centre = 0, .rx = 0.7 * s, .ry = 0.55 * s, .cone = false, .colour = .{ 0.5, 0.49, 0.46 } },
     };
-    const centre = add(inst.pos, .{ 0, shape.centre, 0 });
+    const centre = add(inst.position, .{ 0, shape.centre, 0 });
     const d = sub(centre, cam.eye);
     const zc = dot(d, cam.fwd);
     if (zc < 2 or zc > 9000) return;

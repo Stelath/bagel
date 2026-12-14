@@ -1,9 +1,8 @@
 //! Moisture and the per-kind density maps, from slope, height, drainage, valleys, the stream and noise.
 //!
-//! Each map is `<name>.r8`: m by m unsigned bytes, no header, row by row from north (-z) to south, each
-//! row from west to east. Texel (i, k) stands at world (origin + i * spacing, origin + k * spacing),
-//! on height sample (2i, 2k); origin is -size / 2. Density = value / 255, in [0, 1]. m, spacing and the
-//! names of the maps are in the index file (index.zig). The names written today:
+//! Each map is the file `<name>.r8`, laid out as the engine reads it (`readMap` in
+//! src/world/format.zig): m by m bytes at 4 m, texel (i, k) on height sample (2i, 2k), density = value
+//! / 255. The names written today:
 //! - `density_broadleaf`, `density_conifer`, `density_shrub`, `density_rock`: how likely an instance of
 //!   that kind is to be kept where a candidate falls; for trees, also how full the forest is.
 //! - `density_grass`, `density_flowers`: ground cover for the grass milestone to scatter, not placed here.

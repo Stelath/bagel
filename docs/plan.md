@@ -713,6 +713,21 @@ Loading one region file and copying it into a GPU buffer takes 0.02 ms warm and 
 
 The frames showed the generator's crags as parallel terraces from the air. Their levels now come mostly from noise instead of height, which breaks them into irregular clusters of short faces; judged from the relief image only, to be looked at again once the engine draws the terrain.
 
+### Results: world formats, ground height and region loading (14 December 2026)
+
+The CPU side of this milestone is in `src/world/`. Tests, both builds, the self-test on Metal, Vulkan and in headless Chrome, and the bench (draw counts unchanged) were rerun at integration; timings are from the writer's report.
+
+| Item | Result |
+|---|---|
+| Formats | The engine owns them (`src/world/format.zig`, a module the generator imports): strict readers with named errors and the writers. `index.bin` is version 2: it gained the instance count of the densest region, so slots can be sized without opening every region file. |
+| A game writes | `.world` and `.web_world` folders in `addGame`; `app.openWorld(radius)`; `world.update(camera)` each frame; `world.ground.height(x, z)`. Desktop installs the folder beside the executable; the browser build embeds the index, heights and regions. |
+| Ground | Heights decoded to 32-bit floats (64 MB for the 8 km world), bilinear and clamped; the generator uses the same code, so instances sit on it to the bit. |
+| Loading | One worker thread reads and checks region files into fixed slots of one instance array (40 slots of 4,928 instances, 6.2 MB, at a 512 m radius); the main thread never reads the disk. 32 m of hysteresis; nearest first; at most 4 regions made visible per update. Each update reports the slots that changed, for the renderer to upload. |
+| Checks | Readers round-trip and reject every corruption tried with its named error. On a scripted flight (3,336 updates, from files and from memory) every region in range loaded within 6 updates, nothing stayed loaded out of range, slots never exceeded the bound, loaded instances equalled the files, and sitting on a border caused no changes. 50 runs under the thread sanitizer and 200 in ReleaseSafe were clean. |
+| Timings | One region read, checked and copied: 21 microseconds warm, 179 at first read (worst 1.8 ms). `update` with nothing to do: 0.08 microseconds; when showing regions: under 12. A fresh view at 512 m fills in 5 updates. |
+
+Left for the next step of this milestone: the renderer's instance buffer mirroring the slots, kinds mapped to baked meshes, and terrain drawing. Not checked: truly cold disk reads; the browser path beyond loading and drawing without errors.
+
 ## Milestone 4 plan: occlusion culling
 
 Built after milestone 6, so it is tested where it matters: at ground level inside a forest on hilly terrain.

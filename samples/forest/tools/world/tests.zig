@@ -6,7 +6,7 @@ const world = @import("world.zig");
 const check = @import("check.zig");
 const pool = @import("pool.zig");
 const regions = @import("regions.zig");
-const index = @import("index.zig");
+const format = @import("world_format");
 const placement = @import("placement.zig");
 const ground = @import("ground.zig");
 
@@ -18,7 +18,6 @@ test {
     _ = ground;
     _ = @import("poisson.zig");
     _ = regions;
-    _ = index;
     _ = @import("density.zig");
 }
 
@@ -27,7 +26,7 @@ const size = 1024;
 /// SHA-256 over every output of the 1024 m world for seed 1 (see world.Written). Both Debug and
 /// ReleaseFast run this test, so a match here means every mode and thread count writes the same bytes.
 /// It changes whenever the generator does: print the new one with `zig build world -Dworld-size=1024`.
-const expected = "fcc92dc618190f9c09ea6aaa864b4eaba32c3fc998df929ba27b3e7e60d57474";
+const expected = "fbc5c04e72724de07c40b18b5177c5ed5cdae28ae3d07b699e0292aeb236d60c";
 
 test "same seed, same bytes, for 1, 3 and 10 threads" {
     const gpa = testing.allocator;
@@ -66,22 +65,25 @@ test "a world's instances, height map, region and index files" {
     const a = arena.allocator();
 
     // The index describes the files beside it.
-    const x = try index.decode(a, try tmp.dir.readFileAlloc(io, "index.bin", a, .unlimited));
+    const x = try format.readIndex(try tmp.dir.readFileAlloc(io, "index.bin", a, .unlimited));
     try testing.expectEqual(@as(f32, size), x.size);
     try testing.expectEqual(@as(u32, @intCast(w.n)), x.samples);
     try testing.expectEqual(@as(u32, size / 256), x.region_side);
-    try testing.expectEqualStrings("broadleaf", x.kinds[0]);
+    try testing.expectEqualStrings("broadleaf", x.kinds.get(0));
     var total: usize = 0;
     for (x.kind_totals) |t| total += t;
     try testing.expectEqual(w.placed.instances.len, total);
-    for (x.maps) |name| {
-        const map = try tmp.dir.readFileAlloc(io, try std.fmt.allocPrint(a, "{s}.r8", .{name}), a, .unlimited);
-        try testing.expectEqual(@as(usize, x.texels) * x.texels, map.len);
+    for (0..x.maps.count) |i| {
+        _ = try format.readMap(x, try tmp.dir.readFileAlloc(io, try std.fmt.allocPrint(a, "{s}.r8", .{x.maps.get(i)}), a, .unlimited));
     }
+    var lines = (try format.readStream(try tmp.dir.readFileAlloc(io, "stream.bin", a, .unlimited))).lines();
+    for (w.stream.lines) |line| try testing.expectEqual(line.len, lines.next().?.len);
 
-    // The height query matches the stored map: exact on samples, bilinear between them.
+    // The height query matches the stored map: exact on samples, bilinear between them; and the
+    // engine reads the same heights back from the file.
     const bytes = try tmp.dir.readFileAlloc(io, "height.r16", a, .unlimited);
-    try testing.expectEqual(@as(usize, x.samples) * x.samples * 2, bytes.len);
+    const read = try ground.Ground.read(a, x, bytes);
+    try testing.expectEqualSlices(f32, w.ground.h, read.h);
     const origin = -x.size / 2;
     var k: usize = 0;
     while (k < x.samples) : (k += 37) {
@@ -104,21 +106,24 @@ test "a world's instances, height map, region and index files" {
 
     // Every region file reads back to what was grouped, and the regions hold every instance.
     var seen: usize = 0;
+    var densest: usize = 0;
     for (0..x.region_side) |rz| for (0..x.region_side) |rx| {
         var name: [32]u8 = undefined;
-        const path = try std.fmt.allocPrint(a, "regions/{s}", .{try regions.fileName(&name, rx, rz)});
-        const r = try regions.decode(a, try tmp.dir.readFileAlloc(io, path, a, .unlimited));
+        const path = try std.fmt.allocPrint(a, "regions/{s}", .{try format.regionFileName(&name, rx, rz)});
+        const r = try format.readRegion(try tmp.dir.readFileAlloc(io, path, a, .unlimited));
         var counts: [placement.kind_count]u32 = undefined;
         const expect = w.grid.region(w.ground, rz * x.region_side + rx, &counts);
         try testing.expectEqual(@as(u32, @intCast(rx)), r.x);
         try testing.expectEqual(@as(u32, @intCast(rz)), r.z);
-        try testing.expectEqualSlices(u32, &counts, r.counts);
+        try testing.expectEqualSlices(u8, std.mem.sliceAsBytes(&counts), std.mem.sliceAsBytes(r.counts));
         try testing.expectEqualSlices(u8, std.mem.sliceAsBytes(expect.instances), std.mem.sliceAsBytes(r.instances));
         for (r.instances) |inst| {
-            try testing.expect(inst.pos[0] >= r.min[0] and inst.pos[0] < r.max[0] and inst.pos[2] >= r.min[2] and inst.pos[2] < r.max[2]);
-            try testing.expect(inst.pos[1] >= r.min[1] and inst.pos[1] <= r.max[1]);
+            try testing.expect(inst.position[0] >= r.min[0] and inst.position[0] < r.max[0] and inst.position[2] >= r.min[2] and inst.position[2] < r.max[2]);
+            try testing.expect(inst.position[1] >= r.min[1] and inst.position[1] <= r.max[1]);
         }
         seen += r.instances.len;
+        densest = @max(densest, r.instances.len);
     };
     try testing.expectEqual(w.placed.instances.len, seen);
+    try testing.expectEqual(@as(usize, x.densest), densest);
 }
