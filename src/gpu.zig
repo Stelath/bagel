@@ -35,6 +35,8 @@
 //!       screen's pixel density; `size` returns it at once. The entry point calls it when the window's drawable size
 //!       changes, or once for `--size`. Both are at least 1. Textures the caller made at the old size are its own to rebuild.
 //!   colorFormat(*const Device) TextureFormat   the surface's format, for `RenderPipelineDesc.color_format` and `readPixels`.
+//!   supports(*const Device, TextureFormat) bool   whether textures of the format can be made and sampled: every
+//!       format but the block-compressed ones always.
 //!   createBuffer(*Device, BufferDesc) !Buffer   contents start undefined.
 //!   writeBuffer(*Device, Buffer, offset: u64, data: []const u8) void
 //!       copies `data` now; every frame presented after the call sees it. May wait for earlier frames to finish.
@@ -45,8 +47,8 @@
 //!       `.{ ..., .usage = .{ .render_target = true, .sampled = true } }`.
 //!   writeTexture(*Device, Texture, level: u32, layer: u32, data: []const u8) void
 //!       copies `data` now into all of mip level `level` of layer `layer` (0 for `.@"2d"`); every frame presented
-//!       after the call sees it. `data` is max(1, width >> level) * max(1, height >> level) texels of
-//!       `texelSize(format)` bytes in the texture's format, rows top to bottom, no padding. The texture needs
+//!       after the call sees it. `data` is `dataSize(format, max(1, width >> level), max(1, height >> level))` bytes
+//!       in the texture's format, rows of texels (or of 4x4 blocks) top to bottom, no padding. The texture needs
 //!       `copy_dst` and a colour format. May wait for earlier frames to finish.
 //!   destroyTexture(*Device, Texture) void   frees the texture now; frames already submitted may still use it. For
 //!       textures rebuilt at run time, such as a depth texture that follows the surface size.
@@ -165,15 +167,26 @@ pub const BufferDesc = struct {
 /// `rgba16_float` is sampled with filtering; `r32_uint` only read with `Load`. Both can be render targets.
 /// `r16_uint` is only filled by `writeTexture` and read with `Load`: 16-bit data such as a height map, in a
 /// format WebGPU has without optional features (its `r16unorm` needs `texture-formats-tier1`).
-pub const TextureFormat = enum { bgra8_unorm, rgba8_unorm, rgba8_unorm_srgb, rgba16_float, r32_uint, r16_uint, depth32_float };
+/// The BC formats are 4x4 blocks of 16 bytes, filled by `writeTexture` and sampled, where `Device.supports` them;
+/// their textures are a multiple of 4 wide and high. BC5 samples as red and green, blue 0 and alpha 1.
+pub const TextureFormat = enum { bgra8_unorm, rgba8_unorm, rgba8_unorm_srgb, rgba16_float, r32_uint, r16_uint, depth32_float, bc7_rgba_unorm, bc7_rgba_unorm_srgb, bc5_rg_unorm };
 
-/// Bytes per texel of a colour format.
-pub fn texelSize(format: TextureFormat) u32 {
+pub fn compressed(format: TextureFormat) bool {
     return switch (format) {
+        .bc7_rgba_unorm, .bc7_rgba_unorm_srgb, .bc5_rg_unorm => true,
+        else => false,
+    };
+}
+
+/// Bytes of a `width` x `height` image in a colour format: 16 per 4x4 block, a part block counted whole.
+pub fn dataSize(format: TextureFormat, width: u32, height: u32) usize {
+    if (compressed(format)) return @as(usize, (width + 3) / 4) * ((height + 3) / 4) * 16;
+    const texel: usize = switch (format) {
         .rgba16_float => 8,
         .r16_uint => 2,
         else => 4,
     };
+    return texel * width * height;
 }
 
 pub const TextureDimension = enum { @"2d", @"2d_array" };
@@ -300,7 +313,7 @@ pub const DepthTarget = struct {
 };
 
 const required = .{
-    .{ "Device", .{ "init", "deinit", "size", "colorFormat", "resize", "createBuffer", "writeBuffer", "createTexture", "writeTexture", "destroyTexture", "createSampler", "createShaderModule", "createRenderPipeline", "createComputePipeline", "createBindGroup", "beginFrame", "readback", "gpuTime", "timePasses", "passTimes" } },
+    .{ "Device", .{ "init", "deinit", "size", "colorFormat", "supports", "resize", "createBuffer", "writeBuffer", "createTexture", "writeTexture", "destroyTexture", "createSampler", "createShaderModule", "createRenderPipeline", "createComputePipeline", "createBindGroup", "beginFrame", "readback", "gpuTime", "timePasses", "passTimes" } },
     .{ "Buffer", .{} },
     .{ "Texture", .{} },
     .{ "Sampler", .{} },

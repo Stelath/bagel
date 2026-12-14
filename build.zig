@@ -27,13 +27,18 @@ pub const MeshSource = struct {
     node: ?[]const u8 = null,
     /// glTF only: greyscale images that become the alpha of a material's base colour texture (`--alpha`).
     alpha_masks: []const AlphaMask = &.{},
-    /// Textures larger than this are halved until they fit (`--max-texture-size`).
+    /// Textures larger than this are halved until they fit (`--max-texture-size`, 4096 by default). The browser
+    /// build bakes them again at most `web_max_texture_size`.
     max_texture_size: ?u32 = null,
     /// A mesh of more triangles is simplified to about this many before its hierarchy is built (`--triangle-budget`).
     triangle_budget: ?u32 = null,
 
     pub const AlphaMask = struct { material: []const u8, image: std.Build.LazyPath };
 };
+
+/// The browser build's texture limit: game.wasm embeds the meshes, and a browser without BC textures holds them
+/// uncompressed, four times larger than BC7.
+pub const web_max_texture_size = 1024;
 
 // A project calls `addGame`; the engine itself only has `zig build test`.
 pub fn build(b: *std.Build) void {
@@ -73,14 +78,17 @@ pub fn addGame(b: *std.Build, game: Game) void {
     const engine = b.dependencyFromBuildZig(@This(), .{});
     const optimize = b.standardOptimizeOption(.{});
     const meshes = bakeMeshes(b, engine.builder, game.meshes);
-    addDesktop(b, engine, game, optimize, meshes);
-    addWeb(b, engine, game, optimize, meshes);
+    addDesktop(b, engine, game, optimize, meshes.desktop);
+    addWeb(b, engine, game, optimize, meshes.web);
 }
 
-/// Runs the bake tool on each of `meshes`; returns the blobs in the same order, none while meshoptimizer is being fetched.
-fn bakeMeshes(b: *std.Build, engine: *std.Build, meshes: []const MeshSource) []const std.Build.LazyPath {
-    if (meshes.len == 0) return &.{}; // so a project that bakes nothing never fetches meshoptimizer
-    const lib = meshoptimizer(b, engine) orelse return &.{};
+const Blobs = struct { desktop: []const std.Build.LazyPath = &.{}, web: []const std.Build.LazyPath = &.{} };
+
+/// Runs the bake tool on each of `meshes`; returns the blobs in the same order, for the desktop and the browser
+/// (the same blob where the browser's texture limit changes nothing), none while meshoptimizer is being fetched.
+fn bakeMeshes(b: *std.Build, engine: *std.Build, meshes: []const MeshSource) Blobs {
+    if (meshes.len == 0) return .{}; // so a project that bakes nothing never fetches meshoptimizer
+    const lib = meshoptimizer(b, engine) orelse return .{};
     // For the build machine whatever the game's target, and optimised.
     const tool = b.addExecutable(.{ .name = "bake", .root_module = b.createModule(.{
         .root_source_file = engine.path("tools/bake/main.zig"),
@@ -89,22 +97,31 @@ fn bakeMeshes(b: *std.Build, engine: *std.Build, meshes: []const MeshSource) []c
         .imports = &.{.{ .name = "baked", .module = bakedModule(b, engine) }},
     }) });
     tool.root_module.linkLibrary(lib);
-    const blobs = b.allocator.alloc(std.Build.LazyPath, meshes.len) catch @panic("OOM");
-    for (meshes, blobs) |mesh, *blob| {
-        const run = b.addRunArtifact(tool);
-        if (mesh.node) |n| run.addArgs(&.{ "--node", n });
-        for (mesh.alpha_masks) |m| {
-            run.addArg("--alpha");
-            run.addPrefixedFileArg(b.fmt("{s}=", .{m.material}), m.image);
-        }
-        if (mesh.max_texture_size) |n| run.addArgs(&.{ "--max-texture-size", b.fmt("{d}", .{n}) });
-        if (mesh.triangle_budget) |n| run.addArgs(&.{ "--triangle-budget", b.fmt("{d}", .{n}) });
-        run.addFileArg(mesh.source);
-        blob.* = run.addOutputFileArg(mesh.name);
-        // Lists the files a glTF refers to, so changing one bakes again.
-        _ = run.addDepFileOutputArg(b.fmt("{s}.d", .{mesh.name}));
+    const desktop = b.allocator.alloc(std.Build.LazyPath, meshes.len) catch @panic("OOM");
+    const web = b.allocator.alloc(std.Build.LazyPath, meshes.len) catch @panic("OOM");
+    for (meshes, desktop, web) |mesh, *blob, *web_blob| {
+        blob.* = bakeRun(b, tool, mesh, mesh.max_texture_size);
+        // The tool's own default when the mesh sets none.
+        const limit = mesh.max_texture_size orelse 4096;
+        web_blob.* = if (limit <= web_max_texture_size) blob.* else bakeRun(b, tool, mesh, web_max_texture_size);
     }
-    return blobs;
+    return .{ .desktop = desktop, .web = web };
+}
+
+fn bakeRun(b: *std.Build, tool: *std.Build.Step.Compile, mesh: MeshSource, max_texture_size: ?u32) std.Build.LazyPath {
+    const run = b.addRunArtifact(tool);
+    if (mesh.node) |n| run.addArgs(&.{ "--node", n });
+    for (mesh.alpha_masks) |m| {
+        run.addArg("--alpha");
+        run.addPrefixedFileArg(b.fmt("{s}=", .{m.material}), m.image);
+    }
+    if (max_texture_size) |n| run.addArgs(&.{ "--max-texture-size", b.fmt("{d}", .{n}) });
+    if (mesh.triangle_budget) |n| run.addArgs(&.{ "--triangle-budget", b.fmt("{d}", .{n}) });
+    run.addFileArg(mesh.source);
+    const blob = run.addOutputFileArg(mesh.name);
+    // Lists the files a glTF refers to, so changing one bakes again.
+    _ = run.addDepFileOutputArg(b.fmt("{s}.d", .{mesh.name}));
+    return blob;
 }
 
 /// meshoptimizer's cluster LOD builder, as a static library for the build machine. Always optimised: a debug simplifier is far too slow.

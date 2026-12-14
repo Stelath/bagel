@@ -50,13 +50,17 @@ float3 specularAlbedo(float3 f0, float roughness, float n_dot_v) {
 /// the texture coordinates and the world position, which pick mip levels and build the normal map's frame
 /// (Schüler 2013, "Normal Mapping Without Precomputed Tangents"). `back` is true on a back face, which only
 /// two-sided materials draw; their normal then turns to face the viewer.
+/// `b`, `n` and `r` are each kind's arrays, base colours (sRGB), normal maps and metallic-roughness, by size class.
 Surface materialSurface(Material m, float3 position, float3 normal, bool back, float2 uv, float2 uv_dx, float2 uv_dy, float3 p_dx, float3 p_dy,
-                        Texture2DArray<float4> base_colors, Texture2DArray<float4> normals, Texture2DArray<float4> metallic_roughness, SamplerState s) {
+                        Texture2DArray<float4> b0, Texture2DArray<float4> b1, Texture2DArray<float4> b2, Texture2DArray<float4> b3,
+                        Texture2DArray<float4> n0, Texture2DArray<float4> n1, Texture2DArray<float4> n2, Texture2DArray<float4> n3,
+                        Texture2DArray<float4> r0, Texture2DArray<float4> r1, Texture2DArray<float4> r2, Texture2DArray<float4> r3, SamplerState s) {
     Surface o;
     float3 n = normalize(normal) * (back ? -1.0 : 1.0);
     if (m.normal_texture != 0) {
-        float3 t = normals.SampleGrad(s, float3(uv, m.normal_texture), uv_dx, uv_dy).xyz * 2 - 1;
-        t.xy *= m.normal_scale;
+        // Normal maps keep x and y (BC5 has no third channel); z is what makes the normal unit length.
+        float2 xy = materialTexel(m.normal_texture, 0, n0, n1, n2, n3, s, uv, uv_dx, uv_dy).xy * 2 - 1;
+        float3 t = float3(xy * m.normal_scale, sqrt(saturate(1 - dot(xy, xy))));
         float3 dp_dy_perp = cross(p_dy, n);
         float3 dp_dx_perp = cross(n, p_dx);
         float3 tangent = dp_dy_perp * uv_dx.x + dp_dx_perp * uv_dy.x;
@@ -65,8 +69,9 @@ Surface materialSurface(Material m, float3 position, float3 normal, bool back, f
         // glTF's v runs down the image and its normal maps' green runs up it.
         n = normalize((tangent * t.x - bitangent * t.y) * scale + n * t.z);
     }
-    float4 base = base_colors.SampleGrad(s, float3(uv, m.base_color_texture), uv_dx, uv_dy) * m.base_color_factor;
-    float4 mr = metallic_roughness.SampleGrad(s, float3(uv, m.metallic_roughness_texture), uv_dx, uv_dy);
+    float4 base = materialTexel(m.base_color_texture, 1, b0, b1, b2, b3, s, uv, uv_dx, uv_dy) * m.base_color_factor;
+    // Without a texture, roughness and metallic are their factors.
+    float4 mr = materialTexel(m.metallic_roughness_texture, 1, r0, r1, r2, r3, s, uv, uv_dx, uv_dy);
     o.position = position;
     o.normal = n;
     o.base_color = base.rgb;

@@ -63,9 +63,9 @@ fn localMeshes(b: *std.Build, root: []const u8, generated: std.Build.LazyPath) [
     for ([_][]const u8{ "tree.gltf", "tree.bin", "leaf.png" }) |f| _ = tree.addCopyFile(generated.path(b, f), f);
     _ = tree.addCopyFile(paths[5], "bark.png");
     const mask = bagel.MeshSource.AlphaMask;
-    // Textures at the renderer's default layer size; the downloads are 2048.
+    // Textures as downloaded, 2048; the browser build bakes them again at its lower limit.
     return b.allocator.dupe(bagel.MeshSource, &.{
-        .{ .name = "tree", .source = tree.getDirectory().path(b, "tree.gltf"), .max_texture_size = 1024 },
+        .{ .name = "tree", .source = tree.getDirectory().path(b, "tree.gltf") },
         // Variant a, 19 m; c cannot bake (its trunk has no texture coordinates). 4.2 million triangles are
         // simplified to 1 million, keeping 76% of the leaf area; 2 million keep 91% at 1.8 times the size and
         // look the same from 30 m out.
@@ -74,7 +74,6 @@ fn localMeshes(b: *std.Build, root: []const u8, generated: std.Build.LazyPath) [
             .source = paths[0],
             .node = "fir_tree_01_a_LOD0",
             .alpha_masks = b.allocator.dupe(mask, &.{.{ .material = "fir_tree_01_twig", .image = paths[1] }}) catch @panic("OOM"),
-            .max_texture_size = 1024,
             .triangle_budget = 1_000_000,
         },
         .{
@@ -82,9 +81,8 @@ fn localMeshes(b: *std.Build, root: []const u8, generated: std.Build.LazyPath) [
             .source = paths[2],
             .node = "shrub_02_a",
             .alpha_masks = b.allocator.dupe(mask, &.{.{ .material = "shrub_02", .image = paths[3] }}) catch @panic("OOM"),
-            .max_texture_size = 1024,
         },
-        .{ .name = "rock", .source = paths[4], .node = "rock_moss_set_02_rock10", .max_texture_size = 1024 },
+        .{ .name = "rock", .source = paths[4], .node = "rock_moss_set_02_rock10" },
     }) catch @panic("OOM");
 }
 

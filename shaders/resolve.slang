@@ -15,9 +15,10 @@ StructuredBuffer<Pair> draws;
 StructuredBuffer<uint> indices;
 StructuredBuffer<Vertex> vertices;
 StructuredBuffer<Material> materials;
-Texture2DArray<float4> base_colors; // sRGB
-Texture2DArray<float4> normals;
-Texture2DArray<float4> metallic_roughness;
+// Each kind's arrays by size class: base colours (sRGB), normal maps, metallic-roughness.
+Texture2DArray<float4> b0, b1, b2, b3;
+Texture2DArray<float4> n0, n1, n2, n3;
+Texture2DArray<float4> r0, r1, r2, r3;
 SamplerState material_sampler;
 
 /// Perspective-correct barycentric coordinates at one pixel, and how they change one pixel right and one down.
@@ -93,6 +94,6 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     // Counter-clockwise faces are front faces; seen from behind, the face's normal points away from the eye.
     bool back = dot(cross(w[1] - w[0], w[2] - w[0]), view.eye.xyz - world) < 0;
     Material m = materials[materialIndex(cl)];
-    Surface s = materialSurface(m, world, normal, back, uv_at, uv_dx, uv_dy, p_dx, p_dy, base_colors, normals, metallic_roughness, material_sampler);
+    Surface s = materialSurface(m, world, normal, back, uv_at, uv_dx, uv_dy, p_dx, p_dy, b0, b1, b2, b3, n0, n1, n2, n3, r0, r1, r2, r3, material_sampler);
     return float4(shade(s, view.eye.xyz), 1);
 }

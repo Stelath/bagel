@@ -12,7 +12,8 @@ StructuredBuffer<uint> indices;
 StructuredBuffer<Vertex> vertices;
 // Last, because only fs_alpha reads them: the opaque pipelines bind the bindings above alone.
 StructuredBuffer<Material> materials;
-Texture2DArray<float4> base_colors; // sRGB
+// The base colours' arrays by size class (sRGB).
+Texture2DArray<float4> b0, b1, b2, b3;
 SamplerState material_sampler;
 
 struct VsOut {
@@ -49,6 +50,7 @@ uint fs_opaque(VsOut input) : SV_Target {
 [shader("fragment")]
 uint fs_alpha(VsOut input) : SV_Target {
     Material m = materials[input.material];
-    if (base_colors.Sample(material_sampler, float3(input.uv, m.base_color_texture)).a * m.base_color_factor.a < m.alpha_cutoff) discard;
+    float4 base = materialTexel(m.base_color_texture, 1, b0, b1, b2, b3, material_sampler, input.uv, ddx(input.uv), ddy(input.uv));
+    if (base.a * m.base_color_factor.a < m.alpha_cutoff) discard;
     return input.id;
 }

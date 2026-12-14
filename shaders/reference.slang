@@ -12,9 +12,10 @@ StructuredBuffer<Pair> draws;
 StructuredBuffer<uint> indices;
 StructuredBuffer<Vertex> vertices;
 StructuredBuffer<Material> materials;
-Texture2DArray<float4> base_colors; // sRGB
-Texture2DArray<float4> normals;
-Texture2DArray<float4> metallic_roughness;
+// Each kind's arrays by size class: base colours (sRGB), normal maps, metallic-roughness.
+Texture2DArray<float4> b0, b1, b2, b3;
+Texture2DArray<float4> n0, n1, n2, n3;
+Texture2DArray<float4> r0, r1, r2, r3;
 SamplerState material_sampler;
 
 struct VsOut {
@@ -48,9 +49,11 @@ VsOut vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
 [shader("fragment")]
 float4 fs_main(VsOut input, bool front : SV_IsFrontFace) : SV_Target {
     Material m = materials[input.material];
-    if (base_colors.Sample(material_sampler, float3(input.uv, m.base_color_texture)).a * m.base_color_factor.a < m.alpha_cutoff) discard;
-    Surface s = materialSurface(m, input.world, input.normal, !front, input.uv, ddx(input.uv), ddy(input.uv), ddx(input.world), ddy(input.world),
-                                base_colors, normals, metallic_roughness, material_sampler);
+    float2 uv_dx = ddx(input.uv);
+    float2 uv_dy = ddy(input.uv);
+    if (materialTexel(m.base_color_texture, 1, b0, b1, b2, b3, material_sampler, input.uv, uv_dx, uv_dy).a * m.base_color_factor.a < m.alpha_cutoff) discard;
+    Surface s = materialSurface(m, input.world, input.normal, !front, input.uv, uv_dx, uv_dy, ddx(input.world), ddy(input.world),
+                                b0, b1, b2, b3, n0, n1, n2, n3, r0, r1, r2, r3, material_sampler);
     return float4(shade(s, view.eye.xyz), 1);
 }
 

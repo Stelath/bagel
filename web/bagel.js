@@ -23,8 +23,8 @@ async function main() {
   if (!navigator.gpu) return fail("WebGPU is not available in this browser.");
   const adapter = await navigator.gpu.requestAdapter();
   if (!adapter) return fail("WebGPU is not available: no adapter.");
-  // The Zig backend checks for the feature and times frames only if it is there.
-  const requiredFeatures = adapter.features.has("timestamp-query") ? ["timestamp-query"] : [];
+  // The Zig backend checks for each feature: it times frames, and uploads BC textures, only if it is there.
+  const requiredFeatures = ["timestamp-query", "texture-compression-bc"].filter((f) => adapter.features.has(f));
   const device = await adapter.requestDevice({ requiredFeatures });
   let gpuError = null;
   device.addEventListener("uncapturederror", (event) => {
@@ -56,7 +56,11 @@ async function main() {
       const t = get(texture);
       const width = Math.max(1, t.width >> level);
       const height = Math.max(1, t.height >> level);
-      get(device).queue.writeTexture({ texture: t, mipLevel: level, origin: [0, 0, layer] }, new Uint8Array(memory.buffer, data, len), { bytesPerRow: len / height }, [width, height]);
+      // A BC level is copied in whole 4x4 blocks, a row of blocks at a time.
+      const block = t.format.startsWith("bc") ? 4 : 1;
+      const rows = Math.ceil(height / block);
+      const size = [Math.ceil(width / block) * block, rows * block];
+      get(device).queue.writeTexture({ texture: t, mipLevel: level, origin: [0, 0, layer] }, new Uint8Array(memory.buffer, data, len), { bytesPerRow: len / rows }, size);
     },
     destroyTexture: (texture, view) => (get(texture).destroy(), handles.delete(texture), handles.delete(view)),
     createSampler: (device, desc, descLen) => add(get(device).createSampler(JSON.parse(str(desc, descLen)))),

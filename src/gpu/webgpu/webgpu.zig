@@ -76,7 +76,7 @@ const texture_copy_dst = 0x2;
 const texture_binding = 0x4;
 const texture_render_attachment = 0x10;
 
-const max_bindings = 16;
+const max_bindings = 32;
 
 /// texture-to-buffer copies need rows padded to this many bytes.
 const row_alignment = 256;
@@ -114,6 +114,8 @@ pub const Device = struct {
     times: Handle = 0,
     /// `times` is being mapped, so frames go untimed until `gpuTime` reads it.
     timing: bool = false,
+    /// The device has `texture-compression-bc`.
+    bc: bool = false,
 
     /// The page has already requested the device; `bagel.js` hands it over.
     pub fn init() !Device {
@@ -131,6 +133,8 @@ pub const Device = struct {
             self.resolved = wgpu.createBuffer(device, 16, buffer_query_resolve | buffer_copy_src);
             self.times = wgpu.createBuffer(device, 16, buffer_map_read | buffer_copy_dst);
         }
+        const bc = "texture-compression-bc";
+        self.bc = wgpu.hasFeature(device, bc, bc.len);
         return self;
     }
 
@@ -152,6 +156,10 @@ pub const Device = struct {
     pub fn colorFormat(self: *const Device) gpu.TextureFormat {
         _ = self;
         return color_format;
+    }
+
+    pub fn supports(self: *const Device, format: gpu.TextureFormat) bool {
+        return !gpu.compressed(format) or self.bc;
     }
 
     pub fn createBuffer(self: *Device, desc: gpu.BufferDesc) !Buffer {
@@ -462,5 +470,8 @@ fn formatName(format: gpu.TextureFormat) []const u8 {
         .r32_uint => "r32uint",
         .r16_uint => "r16uint",
         .depth32_float => "depth32float",
+        .bc7_rgba_unorm => "bc7-rgba-unorm",
+        .bc7_rgba_unorm_srgb => "bc7-rgba-unorm-srgb",
+        .bc5_rg_unorm => "bc5-rg-unorm",
     };
 }
