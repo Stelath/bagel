@@ -593,6 +593,11 @@ test "the texture size limit halves larger textures with the mip chain's own fil
     const b = try baked.read(small.blob);
     try testing.expectEqual([2]u32{ 2, 1 }, [2]u32{ b.textures[0].width, b.textures[0].height });
     try testing.expectEqualSlices(u8, a.texture_data[(8 * 4 + 4 * 2) * 4 ..], b.texture_data);
+    input.max_texture_size = 0;
+    try testing.expectError(error.InvalidMesh, bake(gpa, input));
+    input.max_texture_size = 3;
+    input.triangle_budget = 0;
+    try testing.expectError(error.InvalidMesh, bake(gpa, input));
 }
 
 test "a triangle budget simplifies each material to its share, and leaves keep their area" {
