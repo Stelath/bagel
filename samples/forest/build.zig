@@ -8,10 +8,10 @@ pub fn build(b: *std.Build) void {
         .target = b.graph.host,
         .optimize = .ReleaseFast,
     }) }));
-    const tree_obj = tree.addOutputFileArg("tree.obj");
+    const tree_dir = tree.addOutputDirectoryArg("tree");
     bagel.addGame(b, .{
         .name = "forest",
         .root = b.path("src/game.zig"),
-        .meshes = &.{.{ .name = "tree", .source = tree_obj }},
+        .meshes = &.{.{ .name = "tree", .source = tree_dir.path(b, "tree.gltf") }},
     });
 }
