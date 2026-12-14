@@ -77,6 +77,9 @@ pub const DrawStats = struct {
     terrain_triangles: u64 = 0,
     /// The world's instances in loaded regions, drawn or not.
     world_instances: u64 = 0,
+    /// Instances drawn from their voxel form, and the voxels they drew.
+    far_instances: u64 = 0,
+    splats: u64 = 0,
 };
 
 /// How `App.drawWorld` draws one kind of object of the world.
@@ -87,6 +90,8 @@ pub const WorldKind = struct {
     mesh: []const u8,
     /// Multiplies every instance's scale.
     scale: f32 = 1,
+    /// The mesh's own `Renderer.far.switch_px`: drawn from its voxel form below this many pixels tall.
+    switch_px: ?f32 = null,
 };
 
 pub const WorldDrawing = struct {
@@ -108,8 +113,8 @@ pub const App = struct {
     /// Updated by the entry point before each `update`. Stays empty in `--bench`.
     input: Input = .{},
     /// Set by `--bench` for the view it measures, null otherwise: 0 for the game's usual camera, 1 for eye
-    /// height inside the scene, looking through as many layers of it as the game can. `update` places the
-    /// camera for it.
+    /// height inside the scene, looking through as many layers of it as the game can, 2 for a hilltop looking
+    /// across the world. `update` places the camera for it.
     bench_view: ?u32 = null,
     /// Set to have the next `render` read its finished frame back, for `Device.readback`.
     capture: bool = false,
@@ -185,6 +190,7 @@ pub const App = struct {
             };
             const entry = try loaded.getOrPut(self.allocator, k.mesh);
             if (!entry.found_existing) entry.value_ptr.* = try self.addBakedMesh(k.mesh);
+            if (k.switch_px) |px| self.renderer.setSwitch(entry.value_ptr.*, px);
             kinds[i] = .{ .mesh = self.renderer.meshes.items[entry.value_ptr.*].baked, .scale = k.scale };
         }
         var maps: [4][]u8 = undefined;
@@ -229,7 +235,12 @@ pub const App = struct {
                 if (i.* < sets.len) {
                     self.stats.instances += std.mem.bytesToValue(shared.DrawArgs, bytes).instance_count;
                 } else {
-                    const args = std.mem.bytesAsSlice(shared.ClusterArgs, bytes);
+                    const counts = std.mem.bytesToValue(shared.Counts, bytes);
+                    const args = &counts.lists;
+                    for (counts.far) |a| {
+                        self.stats.far_instances += a.draw.instance_count;
+                        self.stats.splats += @as(u64, a.draw.instance_count) * (a.draw.index_count / 6);
+                    }
                     for (args, 0..) |a, l| {
                         self.stats.pairs += a.draw.instance_count;
                         if (l >= list_count) self.stats.second_pairs += a.draw.instance_count;
@@ -247,7 +258,7 @@ pub const App = struct {
             if (i < sets.len)
                 frame.readBuffer(sets[i].args, 0, @sizeOf(shared.DrawArgs))
             else
-                frame.readBuffer(r.stream.?.args, 0, @sizeOf(shared.ClusterArgs) * 2 * list_count);
+                frame.readBuffer(r.stream.?.args, 0, @sizeOf(shared.Counts));
             self.stats_pending = true;
         };
         if (self.capture) frame.readPixels();

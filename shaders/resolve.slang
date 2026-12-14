@@ -67,9 +67,9 @@ float4 vs_main(uint vid : SV_VertexID) : SV_Position {
 float4 fs_main(float4 position : SV_Position) : SV_Target {
     uint id = ids.Load(int3(int2(position.xy), 0));
     if (id == NO_ID) return float4(skyRadiance(viewRay(view, position.xy)), 1);
-    if (id == TERRAIN_ID) discard; // the terrain's own pass shades it
+    if (id == TERRAIN_ID || id == VOXEL_ID) discard; // their own passes shade them
     Pair p = draws[id >> 7];
-    Cluster cl = clusters[p.cluster];
+    Cluster cl = clusters[p.cluster & CLUSTER_MASK];
     Instance inst = instances[p.instance];
     uint first = cl.index_offset + (id & 127) * 3;
     Vertex v[3];

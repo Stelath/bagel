@@ -114,7 +114,7 @@ pub fn main(init: std.process.Init) !u8 {
     if (passes) device.timePasses(true);
 
     if (shot.path) |path| return writeFrame(&app, &device, init.io, path, shot);
-    // The benchmark measures both of `App.bench_view`'s views, one after the other, each once its world is loaded.
+    // The benchmark measures each of `App.bench_view`'s views, one after the other, each once its world is loaded.
     if (bench) try startBenchView(&app, 0);
     var start = bagel.platform.now();
     var last = start;
@@ -126,8 +126,8 @@ pub fn main(init: std.process.Init) !u8 {
         if (bench and frames == bench_frames) {
             try printBench(&app, &device, offscreen, start, frames, gpu_seconds, gpu_frames);
             if (passes) breakdown.print();
-            if (app.bench_view == 1) break;
-            try startBenchView(&app, 1);
+            if (app.bench_view == 2) break;
+            try startBenchView(&app, app.bench_view.? + 1);
             start = bagel.platform.now();
             frames = 0;
             gpu_seconds = 0;
@@ -269,8 +269,9 @@ fn printBench(app: *bagel.App, device: *bagel.gpu.Device, offscreen: bool, start
         _ = finished.fetchAdd(1, .monotonic);
         if (app.drawStats()) |s| break s;
     } else return error.NoReadback;
-    std.debug.print("in the last frame {d} instances of plain meshes visible, {d} cluster pairs drawn ({d} by occlusion's pass two) with {d} triangles, draw list {s}, {d} terrain patches with {d} triangles, {d} world instances loaded\n", .{
-        stats.instances, stats.pairs, stats.second_pairs, stats.triangles, if (stats.overflow) "OVERFLOWED" else "did not overflow", stats.terrain_patches, stats.terrain_triangles, stats.world_instances,
+    std.debug.print("in the last frame {d} instances of plain meshes visible, {d} cluster pairs drawn ({d} by occlusion's pass two) with {d} triangles, draw list {s}, {d} terrain patches with {d} triangles, {d} world instances loaded, {d} drawn as voxels with {d} splats\n", .{
+        stats.instances,         stats.pairs,           stats.second_pairs,  stats.triangles, if (stats.overflow) "OVERFLOWED" else "did not overflow", stats.terrain_patches,
+        stats.terrain_triangles, stats.world_instances, stats.far_instances, stats.splats,
     });
 }
 

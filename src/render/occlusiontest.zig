@@ -8,7 +8,9 @@
 //! the same frame with all of it off; for shots marked `again`, the next frame as well, once the pyramid is the
 //! shot's own. (o2) For shots marked `reference`, every pair the CPU reference selects whose instance sphere
 //! and cluster sphere are not wholly behind the frame's own depth, read back at full resolution, was drawn:
-//! the GPU's pyramid only ever holds depth from farther away and over more pixels, so it hides less.
+//! the GPU's pyramid only ever holds depth from farther away and over more pixels, so it hides less. The same for
+//! instances drawn as voxels, which are in the depth as occluders themselves; and over all the shots, culling drops
+//! some of the far instances whenever the CPU reference finds any wholly behind the depth.
 
 const std = @import("std");
 const gpu = @import("../gpu.zig");
@@ -56,13 +58,20 @@ pub const OcclusionTest = struct {
     note: []const u8 = "",
     off_pixels: []u8 = &.{},
     off_args: [2 * render.list_count]shared.ClusterArgs = undefined,
+    /// Far instances drawn with all culling off and with it on, summed over the shots so far.
+    far_off: u64 = 0,
+    far_on: u64 = 0,
+    /// Far instances the CPU reference finds wholly behind the depth, over the shots so far.
+    far_hidden: u64 = 0,
+    /// The far list read back for (o2).
+    far_list: []u32 = &.{},
     on_args: [2 * render.list_count]shared.ClusterArgs = undefined,
     on_counts: shared.Counts = undefined,
     pairs: []shared.Pair = &.{},
     /// Copies the depth into `buffer` for (o2).
     copy: struct { pipeline: gpu.ComputePipeline, level: gpu.Buffer, buffer: ?gpu.Buffer = null, group: ?gpu.BindGroup = null, depth: ?gpu.Texture = null },
 
-    const Phase = enum { off, off_args, on, on_args, draws, depth, again };
+    const Phase = enum { off, off_args, on, on_args, draws, far, depth, again };
 
     pub fn init(allocator: std.mem.Allocator, device: *gpu.Device, renderer: *render.Renderer, scene: []const u8, shots: []const Shot) !OcclusionTest {
         return .{
@@ -86,6 +95,7 @@ pub const OcclusionTest = struct {
     pub fn deinit(self: *OcclusionTest) void {
         self.allocator.free(self.off_pixels);
         self.allocator.free(self.pairs);
+        self.allocator.free(self.far_list);
     }
 
     /// Whether the next frame starts a shot, so that its owner may move the world first.
@@ -106,6 +116,7 @@ pub const OcclusionTest = struct {
             if (self.starting()) return null;
         };
         if (self.index == self.shots.len) {
+            self.report(self.far_on <= self.far_off and (self.far_hidden == 0 or self.far_on < self.far_off), "occlusion, {s}: far instances drawn over every shot: {d} with all culling off, {d} with it on, where the CPU reference finds {d} wholly behind the depth", .{ self.scene, self.far_off, self.far_on, self.far_hidden });
             r.freeze = false;
             r.culling = .{};
             return !self.failed;
@@ -119,7 +130,7 @@ pub const OcclusionTest = struct {
         // in selection always runs, so that is everything the view can show.
         r.culling = if (self.phase == .off or self.phase == .off_args) all_off else .{};
         r.freeze = switch (self.phase) {
-            .off_args, .on_args, .draws, .depth => true,
+            .off_args, .on_args, .draws, .far, .depth => true,
             .off, .on, .again => false,
         };
         try r.render(self.allocator, &f, v, self.environment);
@@ -127,6 +138,7 @@ pub const OcclusionTest = struct {
             .off, .on, .again => f.readPixels(),
             .off_args, .on_args => f.readBuffer(r.stream.?.args, 0, @sizeOf(shared.Counts)),
             .draws => f.readBuffer(r.stream.?.draws, 0, render.list_count * render.pair_capacity * @sizeOf(shared.Pair)),
+            .far => f.readBuffer(r.stream.?.far_list, 0, (shared.far_header + @as(u64, r.stream.?.instance_count)) * 4),
             .depth => {
                 const t = r.targets.?;
                 if (self.copy.depth == null or !std.meta.eql(self.copy.depth.?, t.depth)) try self.copyGroup(t.depth, size);
@@ -160,7 +172,9 @@ pub const OcclusionTest = struct {
                 self.phase = .off_args;
             },
             .off_args => {
-                self.off_args = std.mem.bytesToValue(shared.Counts, bytes).lists;
+                const counts = std.mem.bytesToValue(shared.Counts, bytes);
+                self.off_args = counts.lists;
+                self.far_off += farTotal(counts);
                 self.phase = .on;
             },
             .on => {
@@ -170,6 +184,7 @@ pub const OcclusionTest = struct {
             .on_args => {
                 self.on_counts = std.mem.bytesToValue(shared.Counts, bytes);
                 self.on_args = self.on_counts.lists;
+                self.far_on += farTotal(self.on_counts);
                 const off = totals(self.off_args, self.renderer.capacity);
                 const on = totals(self.on_args, self.renderer.capacity);
                 self.report(!off.overflow and !on.overflow, "occlusion, {s}, {s}{s}: pairs with all culling off {d}, on {d} ({d} by pass two, which tested {d} instances and {d} pairs); triangles {d} and {d}; {s}", .{ self.scene, shot.name, self.note, off.pairs, on.pairs, on.second, self.on_counts.retest_instances, self.on_counts.retest_pairs, off.triangles, on.triangles, if (off.overflow or on.overflow) "a list OVERFLOWED" else "no list overflowed" });
@@ -179,6 +194,11 @@ pub const OcclusionTest = struct {
             .draws => {
                 self.allocator.free(self.pairs);
                 self.pairs = try self.allocator.dupe(shared.Pair, @alignCast(std.mem.bytesAsSlice(shared.Pair, bytes)));
+                self.phase = .far;
+            },
+            .far => {
+                self.allocator.free(self.far_list);
+                self.far_list = try self.allocator.dupe(u32, @alignCast(std.mem.bytesAsSlice(u32, bytes)));
                 self.phase = .depth;
             },
             .depth => {
@@ -227,8 +247,14 @@ pub const OcclusionTest = struct {
             const list = self.pairs[l * cap ..][0..cap];
             const first = list[0..self.on_args[l].draw.instance_count];
             const second = list[cap - self.on_args[render.list_count + l].draw.instance_count ..];
-            for ([_][]const shared.Pair{ first, second }) |part| for (part) |p| try drawn.put(self.allocator, @as(u64, p.instance) << 32 | p.cluster, {});
+            for ([_][]const shared.Pair{ first, second }) |part| for (part) |p| try drawn.put(self.allocator, @as(u64, p.instance) << 32 | (p.cluster & shared.cluster_mask), {});
         }
+        // The far instances drawn, each voxel draw's from where the far list's header says it starts.
+        var far_drawn: std.AutoHashMapUnmanaged(u32, void) = .empty;
+        defer far_drawn.deinit(self.allocator);
+        for (self.on_counts.far, 0..) |a, slot| if (a.draw.instance_count > 0) for (self.far_list[shared.far_header + self.far_list[slot] ..][0..a.draw.instance_count]) |i| try far_drawn.put(self.allocator, i, {});
+        var far_visible: usize = 0;
+        var far_missing: usize = 0;
         // Each mesh's first cluster in the stream, as `buildStream` lays them out.
         var bases: std.ArrayList(u32) = .empty;
         defer bases.deinit(self.allocator);
@@ -247,7 +273,16 @@ pub const OcclusionTest = struct {
             if (!cull.visible(v.lod.planes, mesh.bounds, inst)) continue;
             const s = @as(math.Vec3, @splat(inst.scale));
             const centre = @as(math.Vec3, inst.position) + math.rotate(inst.rotation, mesh.bounds[0..3].*) * s;
-            if (hidden(v, size, depth, centre, mesh.bounds[3] * inst.scale)) continue;
+            const f = lod.farClass(v.lod, mesh, r.farOf(m), inst);
+            if (hidden(v, size, depth, centre, mesh.bounds[3] * inst.scale)) {
+                self.far_hidden += @intFromBool(f.voxels);
+                continue;
+            }
+            if (f.voxels) {
+                far_visible += 1;
+                far_missing += @intFromBool(!far_drawn.contains(@intCast(i)));
+            }
+            if (!f.clusters) continue;
             // As `lod.countPairs` walks them.
             const nearest = @max(math.length(centre - v.lod.eye) - mesh.bounds[3] * inst.scale, v.lod.near);
             for (mesh.clusters, r.bounds.items[m], 0..) |c, b, k| {
@@ -264,7 +299,17 @@ pub const OcclusionTest = struct {
             }
         }
         const allowed = pair_tolerance * @as(f32, @floatFromInt(visible));
-        self.report(visible > 0 and @as(f32, @floatFromInt(missing)) <= allowed, "occlusion, {s}, {s}{s}: of {d} pairs the CPU reference finds not wholly behind the frame's depth, {d} were not drawn (at most {d:.0} allowed; first {any}), of {d} drawn", .{ self.scene, shot.name, self.note, visible, missing, allowed, first_missing, drawn.count() });
+        self.report(visible + far_visible > 0 and @as(f32, @floatFromInt(missing)) <= allowed, "occlusion, {s}, {s}{s}: of {d} pairs the CPU reference finds not wholly behind the frame's depth, {d} were not drawn (at most {d:.0} allowed; first {any}), of {d} drawn", .{ self.scene, shot.name, self.note, visible, missing, allowed, first_missing, drawn.count() });
+        if (far_visible > 0 or far_drawn.count() > 0) {
+            const far_allowed = pair_tolerance * @as(f32, @floatFromInt(far_visible));
+            self.report(@as(f32, @floatFromInt(far_missing)) <= far_allowed, "occlusion, {s}, {s}{s}: of {d} far instances the CPU reference finds not wholly behind the frame's depth, {d} were not drawn as voxels (at most {d:.0} allowed), of {d} drawn", .{ self.scene, shot.name, self.note, far_visible, far_missing, far_allowed, far_drawn.count() });
+        }
+    }
+
+    fn farTotal(counts: shared.Counts) u64 {
+        var n: u64 = 0;
+        for (counts.far) |a| n += a.draw.instance_count;
+        return n;
     }
 
     fn report(self: *OcclusionTest, pass: bool, comptime fmt: []const u8, args: anytype) void {

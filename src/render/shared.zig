@@ -44,6 +44,13 @@ pub const View = extern struct {
     capacity: u32,
     /// List l's pairs start at l * stride in the pair list.
     stride: u32,
+    /// Metres past the switch over which clusters and voxels share pixels.
+    band: f32 = 0,
+    /// Threads of selection's walk.
+    walk_threads: u32 = 0,
+    /// The switch of meshes without their own; 0 for clusters at every distance.
+    switch_px: f32 = 0,
+    _pad: u32 = 0,
 };
 
 /// A baked mesh in the geometry stream.
@@ -51,8 +58,35 @@ pub const BakedMesh = extern struct {
     bounds: [4]f32,
     cluster_base: u32,
     cluster_count: u32,
-    _pad: [2]u32 = @splat(0),
+    /// Its voxel levels in the far levels, finest first; none without a voxel form or with the switch off.
+    far_base: u32 = 0,
+    far_levels: u32 = 0,
+    /// Side of its voxel form's cube and of its finest voxel, mesh units.
+    size: f32 = 0,
+    voxel: f32 = 0,
+    /// Its own switch, or 0 for the view's.
+    switch_px: f32 = 0,
+    _pad: u32 = 0,
 };
+
+/// One voxel level of one baked mesh, with what its splats need of the mesh.
+pub const FarLevel = extern struct {
+    /// xyz the mesh-space corner of voxel (0, 0, 0), w the voxel's side.
+    origin: [4]f32,
+    bounds: [4]f32,
+    /// Its records in the voxel and position buffers.
+    first: u32,
+    count: u32,
+    size: f32,
+    switch_px: f32,
+};
+
+/// shaders/shared.slang's FAR_SLOTS: voxel draws per pass, two per far level.
+pub const far_slots = 128;
+/// shaders/shared.slang's FAR_HEADER.
+pub const far_header = 2 * far_slots;
+/// shaders/shared.slang's CLUSTER_MASK: `Pair.cluster` holds its instance's dither above it.
+pub const cluster_mask = (1 << 28) - 1;
 
 /// Which pair list a draw reads, and from which end: pass one fills a list from its start, pass two (`top` 1)
 /// from its end down.
@@ -202,6 +236,19 @@ pub const Counts = extern struct {
     lists: [8]ClusterArgs,
     retest_instances: u32 = 0,
     retest_pairs: u32 = 0,
+    walk_instances: u32 = 0,
+    /// Far entries of pass one, then of pass two.
+    far_first: u32 = 0,
+    far_second: u32 = 0,
+    _pad: [3]u32 = @splat(0),
+    /// Voxel draws, pass one's `far_slots` then pass two's.
+    far: [2 * far_slots]FarArgs,
+};
+
+/// One voxel draw, whose instance count is its instances, and how many of them the far list's sort has placed.
+pub const FarArgs = extern struct {
+    draw: DrawArgs,
+    cursor: u32 = 0,
     _pad: [2]u32 = @splat(0),
 };
 
@@ -236,6 +283,10 @@ test "layouts match slangc's reflection" {
         const pyramid = try parse("pyramid", format);
         defer pyramid.deinit();
         try expectLayout(PyramidLevel, pyramid.value, "level");
+        const voxel = try parse("voxel", format);
+        defer voxel.deinit();
+        try expectLayout(FarLevel, voxel.value, "far_levels");
+        try expectLayout(View, voxel.value, "view");
         const resolve = try parse("resolve", format);
         defer resolve.deinit();
         try expectLayout(Sky, resolve.value, "sky");
