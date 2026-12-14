@@ -10,27 +10,74 @@ pub const Instance = extern struct {
     rotation: [4]f32,
 };
 
+/// Per instance set of a plain mesh.
 pub const Camera = extern struct {
     /// Column-major, as `math.Mat4`.
     view_proj: [4][4]f32,
     planes: [6][4]f32,
     /// The mesh's bounding sphere in its own space: xyz centre, w radius.
     bounds: [4]f32,
-    // The fields from here to `capacity` serve baked meshes only.
     /// xyz, w unused.
-    eye: [4]f32 = .{ 0, 0, 0, 0 },
-    /// Screen height in pixels / (2 tan(fov_y / 2)).
-    proj_px: f32 = 0,
-    /// Most error a drawn cluster may show, in pixels.
-    threshold_px: f32 = 0,
-    near: f32 = 0,
+    eye: [4]f32,
     instance_total: u32,
-    cluster_count: u32 = 0,
-    /// Pairs the draw list holds.
-    capacity: u32 = 0,
-    /// Where the mesh's materials start in the renderer's material buffer.
-    material_base: u32 = 0,
-    _pad: u32 = 0,
+    _pad: [3]u32 = @splat(0),
+};
+
+/// The frame's view, for the geometry stream of baked meshes and the resolve.
+pub const View = extern struct {
+    view_proj: [4][4]f32,
+    planes: [6][4]f32,
+    eye: [4]f32,
+    /// The view ray through normalised device coordinates (x, y) is ray_z + x ray_x + y ray_y.
+    ray_x: [4]f32,
+    ray_y: [4]f32,
+    ray_z: [4]f32,
+    /// The surface in pixels.
+    size: [2]f32,
+    /// Screen height in pixels / (2 tan(fov_y / 2)).
+    proj_px: f32,
+    /// Most error a drawn cluster may show, in pixels.
+    threshold_px: f32,
+    near: f32,
+    instance_total: u32,
+    /// Pairs each list keeps.
+    capacity: u32,
+    /// List l's pairs start at l * stride in the pair list.
+    stride: u32,
+};
+
+/// A baked mesh in the geometry stream.
+pub const BakedMesh = extern struct {
+    bounds: [4]f32,
+    cluster_base: u32,
+    cluster_count: u32,
+    _pad: [2]u32 = @splat(0),
+};
+
+/// Which pair list a draw reads.
+pub const List = extern struct {
+    index: u32,
+    _pad: [3]u32 = @splat(0),
+};
+
+/// What shaders/sky.slang gets: lux, and lux per steradian.
+pub const Sky = extern struct {
+    /// xyz: unit vector towards the sun.
+    sun_direction: [4]f32,
+    /// rgb: on a surface facing the sun.
+    sun_illuminance: [4]f32,
+    /// rgb: the whole sky's on a surface facing up.
+    sky_irradiance: [4]f32,
+    /// rgb: the lit ground's on a surface facing down.
+    ground_irradiance: [4]f32,
+};
+
+/// What the tone pass gets.
+pub const Tone = extern struct {
+    exposure: f32,
+    /// `ToneCurve` as an integer.
+    curve: u32,
+    _pad: [2]u32 = @splat(0),
 };
 
 pub const DrawArgs = extern struct {
@@ -50,7 +97,7 @@ pub const ClusterArgs = extern struct {
     triangles: u32 = 0,
 };
 
-/// One cluster of one instance in the draw list.
+/// One cluster of one instance in a pair list.
 pub const Pair = extern struct {
     instance: u32,
     cluster: u32,
@@ -66,14 +113,22 @@ test "layouts match slangc's reflection" {
         try expectLayout(DrawArgs, cull.value, "args");
         const select = try parse("select", format);
         defer select.deinit();
-        try expectLayout(Camera, select.value, "camera");
+        try expectLayout(View, select.value, "view");
+        try expectLayout(BakedMesh, select.value, "meshes");
         try expectLayout(baked.Cluster, select.value, "clusters");
+        try expectLayout(baked.Material, select.value, "materials");
         try expectLayout(Pair, select.value, "draws");
         try expectLayout(ClusterArgs, select.value, "args");
-        const cluster = try parse("cluster", format);
-        defer cluster.deinit();
-        try expectLayout(baked.Vertex, cluster.value, "vertices");
-        try expectLayout(baked.Material, cluster.value, "materials");
+        const visibility = try parse("visibility", format);
+        defer visibility.deinit();
+        try expectLayout(List, visibility.value, "list");
+        try expectLayout(baked.Vertex, visibility.value, "vertices");
+        const resolve = try parse("resolve", format);
+        defer resolve.deinit();
+        try expectLayout(Sky, resolve.value, "sky");
+        const tone = try parse("tone", format);
+        defer tone.deinit();
+        try expectLayout(Tone, tone.value, "tone");
     }
 }
 

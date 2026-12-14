@@ -10,7 +10,7 @@
 //! Types (handles are cheap to copy and passed by value):
 //!   Device          the GPU, its queue and the window surface, or an offscreen colour texture (see `init`).
 //!   Buffer          GPU memory created with a `BufferUsage`.
-//!   Texture         a 2D texture or 2D texture array with a mip chain, sampled by shaders or drawn into as depth.
+//!   Texture         a 2D texture or 2D texture array with a mip chain, sampled or read by shaders, drawn into, or read back.
 //!   Sampler         how a shader filters and wraps a texture.
 //!   ShaderModule    one compiled Slang file.
 //!   RenderPipeline  vertex and fragment entry points plus fixed state.
@@ -18,7 +18,7 @@
 //!   BindGroup       an ordered list of buffers, textures and samplers, bound at indices 0..n in Slang declaration order.
 //!   Frame           one frame's commands, from `Device.beginFrame` to `Frame.present`.
 //!   ComputePass     a compute pass inside a frame.
-//!   RenderPass      the render pass of a frame, drawing into the surface image.
+//!   RenderPass      a render pass inside a frame, drawing into the targets its `RenderPassDesc` names.
 //!
 //! Device:
 //!   init(window: ?*sdl.SDL_Window) !Device on desktop, init() !Device in the browser.
@@ -40,11 +40,12 @@
 //!       copies `data` now; every frame presented after the call sees it. May wait for earlier frames to finish.
 //!       Offset and length are multiples of 4. The buffer needs `copy_dst`.
 //!   createTexture(*Device, TextureDesc) !Texture   contents start undefined. A depth texture is
-//!       `.{ .width, .height, .format = .depth32_float, .usage = .{ .render_target = true } }`.
+//!       `.{ .width, .height, .format = .depth32_float, .usage = .{ .render_target = true } }`; a colour texture that
+//!       one pass draws into and a later pass reads is `.{ ..., .usage = .{ .render_target = true, .sampled = true } }`.
 //!   writeTexture(*Device, Texture, level: u32, layer: u32, data: []const u8) void
 //!       copies `data` now into all of mip level `level` of layer `layer` (0 for `.@"2d"`); every frame presented
 //!       after the call sees it. `data` is max(1, width >> level) * max(1, height >> level) texels of 4 bytes in the
-//!       texture's format, rows top to bottom, no padding. The texture needs `copy_dst` and a colour format.
+//!       texture's format, rows top to bottom, no padding. The texture needs `copy_dst` and a 4-byte colour format.
 //!       May wait for earlier frames to finish.
 //!   destroyTexture(*Device, Texture) void   frees the texture now; frames already submitted may still use it. For
 //!       textures rebuilt at run time, such as a depth texture that follows the surface size.
@@ -61,7 +62,7 @@
 //!       Windowed, it may also wait for the window system to free a drawable or swapchain image.
 //!       Waits for the GPU as needed so at most a backend-chosen number of frames are in flight.
 //!   readback(*Device) ?[]const u8
-//!       the result of the last `Frame.readBuffer` or `Frame.readPixels` once the GPU has produced it, else null.
+//!       the result of the last `Frame.readBuffer`, `readPixels` or `readTexture` once the GPU has produced it, else null.
 //!       Never blocks. Returns the result once; the slice stays valid until the next request or `beginFrame`.
 //!   gpuTime(*Device) ?f64
 //!       seconds the GPU spent on a recently finished frame, from the start of its first pass to the end of its last.
@@ -69,14 +70,20 @@
 //!       or the backend cannot time frames.
 //!
 //! Frame:
-//!   beginComputePass(*Frame) ComputePass   any number per frame, all before the render pass.
-//!   beginRenderPass(*Frame, RenderPassDesc) RenderPass   at most one per frame, into the surface image.
+//!   beginComputePass(*Frame) ComputePass
+//!   beginRenderPass(*Frame, RenderPassDesc) RenderPass
+//!       Any number of each per frame, one open at a time. Passes run in the order they were begun, and each sees
+//!       what earlier passes of the frame wrote: storage buffers, indirect arguments and render targets alike.
 //!   readBuffer(*Frame, Buffer, offset: u64, size: u64) void
 //!       after this frame's passes, copies the range for `Device.readback`. The buffer needs `copy_src`.
-//!       Offset and size are multiples of 4. A new request (buffer or pixels) replaces a pending one.
+//!       Offset and size are multiples of 4. A new request (buffer, pixels or texture) replaces a pending one.
 //!   readPixels(*Frame) void
 //!       after this frame's passes, copies the surface image for `Device.readback`: width * height
 //!       4-byte pixels in `colorFormat`, rows top to bottom, no padding.
+//!   readTexture(*Frame, Texture) void
+//!       after this frame's passes, copies level 0 of layer 0 of a texture the caller made, as `readPixels` does the
+//!       surface: width * height texels in its format (8 bytes for `rgba16_float`, else 4). The texture needs
+//!       `copy_src` and a colour format.
 //!   present(*Frame) void   submits the frame's commands and shows the image, if windowed. The Frame is unusable afterwards.
 //!
 //! ComputePass:
@@ -91,6 +98,7 @@
 //!   setBindGroup(*RenderPass, BindGroup) void   visible to the vertex and fragment stages, textures and samplers included.
 //!   setVertexBuffer(*RenderPass, Buffer) void   vertex buffer slot 0, described by `RenderPipelineDesc.vertex`.
 //!   setIndexBuffer(*RenderPass, Buffer) void   32-bit indices.
+//!   draw(*RenderPass, vertex_count: u32, instance_count: u32) void   no index buffer, vertices and instances from 0.
 //!   drawIndexedIndirect(*RenderPass, args: Buffer, offset: u64) void   reads a `DrawArgs` from `args` at `offset`.
 //!   end(*RenderPass) void
 //!
@@ -101,7 +109,10 @@
 //!   Binding indices count every kind together, in Slang declaration order: a shader declaring a ConstantBuffer, a
 //!   Texture2DArray, a SamplerState and a StructuredBuffer has bindings 0, 1, 2 and 3, as in its WGSL and SPIR-V.
 //!   (Slang's Metal output numbers buffers, textures and samplers separately, each in that order; the Metal backend
-//!   counts them apart.) A `.@"2d"` texture binds to a Texture2D, a `.@"2d_array"` one to a Texture2DArray.
+//!   counts them apart.) A `.@"2d"` texture binds to a Texture2D, a `.@"2d_array"` one to a Texture2DArray; an
+//!   `r32_uint` texture binds to a Texture2D<uint> and is read with `Load`, never sampled.
+//!   A render pass's viewport is its colour target: the surface, or the chosen level of the texture.
+//!   Clear values of an `r32_uint` target are converted to integers, so 4294967295 clears to 0xffffffff.
 //!   Texture coordinates have (0, 0) at the top left of the first row `writeTexture` wrote.
 //!   An `_srgb` texture is decoded to linear values when sampled.
 
@@ -143,18 +154,21 @@ pub const BufferDesc = struct {
     usage: BufferUsage,
 };
 
-pub const TextureFormat = enum { bgra8_unorm, rgba8_unorm, rgba8_unorm_srgb, depth32_float };
+/// `rgba16_float` is sampled with filtering; `r32_uint` only read with `Load`. Both can be render targets.
+pub const TextureFormat = enum { bgra8_unorm, rgba8_unorm, rgba8_unorm_srgb, rgba16_float, r32_uint, depth32_float };
 
 pub const TextureDimension = enum { @"2d", @"2d_array" };
 
 pub const TextureUsage = packed struct(u32) {
     /// Bound as a `.texture` binding.
     sampled: bool = false,
-    /// Drawn into by a render pass, as `RenderPassDesc.depth`.
+    /// Drawn into by a render pass, as its colour or depth target.
     render_target: bool = false,
     /// Filled by `Device.writeTexture`.
     copy_dst: bool = false,
-    _: u29 = 0,
+    /// Read back by `Frame.readTexture`.
+    copy_src: bool = false,
+    _: u28 = 0,
 };
 
 pub const TextureDesc = struct {
@@ -207,7 +221,8 @@ pub const CompareFunction = enum { greater, less, always };
 pub const CullMode = enum { none, front, back };
 
 /// What a binding index holds, so backends that need layouts (Vulkan) can build them without reflection.
-/// `.texture` is a sampled texture (Texture2D or Texture2DArray of float4), `.sampler` a SamplerState.
+/// `.texture` is a texture a shader samples or loads (Texture2D or Texture2DArray of float4, or Texture2D<uint>),
+/// `.sampler` a SamplerState.
 pub const Binding = enum { uniform, storage, texture, sampler };
 
 pub const DepthState = struct {
@@ -220,9 +235,11 @@ pub const RenderPipelineDesc = struct {
     module: ShaderModule,
     vertex_entry: [:0]const u8,
     fragment_entry: [:0]const u8,
-    vertex: VertexLayout,
+    /// Null when the shader reads no vertex buffer (it pulls from storage or uses the vertex index), so none is bound.
+    vertex: ?VertexLayout = null,
     color_format: TextureFormat,
-    depth: DepthState,
+    /// Null for a pipeline drawn in passes with no depth target.
+    depth: ?DepthState = null,
     cull_mode: CullMode,
     /// The shader's buffers, textures and samplers in declaration order; binding i is `bindings[i]`.
     bindings: []const Binding,
@@ -236,10 +253,28 @@ pub const ComputePipelineDesc = struct {
     bindings: []const Binding,
 };
 
+pub const LoadOp = enum { clear, load };
+
+/// What a render pass draws into. Every target keeps what the pass drew, for later passes and readbacks.
 pub const RenderPassDesc = struct {
-    clear_color: [4]f64,
-    depth: Texture,
-    clear_depth: f32,
+    color: ColorTarget = .{},
+    depth: ?DepthTarget = null,
+};
+
+pub const ColorTarget = struct {
+    /// Null for the surface image; else a texture made with `render_target`, at one level of one layer.
+    texture: ?Texture = null,
+    level: u32 = 0,
+    layer: u32 = 0,
+    load: LoadOp = .clear,
+    clear: [4]f64 = .{ 0, 0, 0, 1 },
+};
+
+/// The same size as the colour target.
+pub const DepthTarget = struct {
+    texture: Texture,
+    load: LoadOp = .clear,
+    clear: f32 = 0,
 };
 
 const required = .{
@@ -251,9 +286,9 @@ const required = .{
     .{ "RenderPipeline", .{} },
     .{ "ComputePipeline", .{} },
     .{ "BindGroup", .{} },
-    .{ "Frame", .{ "beginComputePass", "beginRenderPass", "readBuffer", "readPixels", "present" } },
+    .{ "Frame", .{ "beginComputePass", "beginRenderPass", "readBuffer", "readPixels", "readTexture", "present" } },
     .{ "ComputePass", .{ "setPipeline", "setBindGroup", "dispatch", "end" } },
-    .{ "RenderPass", .{ "setPipeline", "setBindGroup", "setVertexBuffer", "setIndexBuffer", "drawIndexedIndirect", "end" } },
+    .{ "RenderPass", .{ "setPipeline", "setBindGroup", "setVertexBuffer", "setIndexBuffer", "draw", "drawIndexedIndirect", "end" } },
 };
 
 fn checked(comptime B: type) type {

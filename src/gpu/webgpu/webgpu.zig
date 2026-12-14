@@ -220,17 +220,20 @@ pub const Device = struct {
     }
 
     pub fn createRenderPipeline(self: *Device, desc: gpu.RenderPipelineDesc) !RenderPipeline {
+        // stub (milestone 5 part 2): pipelines without a vertex buffer or depth state are not implemented on WebGPU yet.
+        const vertex = desc.vertex orelse return error.Unimplemented;
+        const depth = desc.depth orelse return error.Unimplemented;
         var attributes: [8]struct { format: gpu.VertexFormat, offset: u32, shaderLocation: u32 } = undefined;
-        if (desc.vertex.attributes.len > attributes.len) return error.TooManyVertexAttributes;
-        for (desc.vertex.attributes, attributes[0..desc.vertex.attributes.len]) |a, *out|
+        if (vertex.attributes.len > attributes.len) return error.TooManyVertexAttributes;
+        for (vertex.attributes, attributes[0..vertex.attributes.len]) |a, *out|
             out.* = .{ .format = a.format, .offset = a.offset, .shaderLocation = a.location };
         // Bindings come from the shader through the "auto" layout, so `desc.bindings` is not needed here.
         const json = .{
             .layout = "auto",
-            .vertex = .{ .entryPoint = desc.vertex_entry, .buffers = .{.{ .arrayStride = desc.vertex.stride, .attributes = attributes[0..desc.vertex.attributes.len] }} },
+            .vertex = .{ .entryPoint = desc.vertex_entry, .buffers = .{.{ .arrayStride = vertex.stride, .attributes = attributes[0..vertex.attributes.len] }} },
             .fragment = .{ .entryPoint = desc.fragment_entry, .targets = .{.{ .format = formatName(desc.color_format) }} },
             .primitive = .{ .topology = "triangle-list", .frontFace = "ccw", .cullMode = desc.cull_mode },
-            .depthStencil = .{ .format = formatName(desc.depth.format), .depthWriteEnabled = desc.depth.write, .depthCompare = desc.depth.compare },
+            .depthStencil = .{ .format = formatName(depth.format), .depthWriteEnabled = depth.write, .depthCompare = depth.compare },
         };
         var buf: [2048]u8 = undefined;
         const text = try std.fmt.bufPrint(&buf, "{f}", .{std.json.fmt(json, .{})});
@@ -309,8 +312,12 @@ pub const Frame = struct {
     }
 
     pub fn beginRenderPass(self: *Frame, desc: gpu.RenderPassDesc) RenderPass {
-        const c = desc.clear_color;
-        return .{ .pass = wgpu.beginRenderPass(self.encoder, self.view, c[0], c[1], c[2], c[3], desc.depth.view, desc.clear_depth, self.query_set, self.beginIndex(), 1) };
+        // stub (milestone 5 part 2): only the old single pass, into the surface with a cleared depth texture.
+        if (desc.color.texture != null or desc.color.load != .clear or desc.depth == null or desc.depth.?.load != .clear)
+            @panic("webgpu: render passes into textures, loaded targets or without depth are not implemented yet");
+        const c = desc.color.clear;
+        const depth = desc.depth.?;
+        return .{ .pass = wgpu.beginRenderPass(self.encoder, self.view, c[0], c[1], c[2], c[3], depth.texture.view, depth.clear, self.query_set, self.beginIndex(), 1) };
     }
 
     /// The first pass writes the frame's start to query 0; every pass writes its end to query 1, so the last one wins.
@@ -325,6 +332,11 @@ pub const Frame = struct {
 
     pub fn readPixels(self: *Frame) void {
         self.read = .pixels;
+    }
+
+    pub fn readTexture(self: *Frame, texture: Texture) void {
+        _ = .{ self, texture };
+        @panic("webgpu: Frame.readTexture is not implemented yet (milestone 5 part 2)");
     }
 
     pub fn present(self: *Frame) void {
@@ -406,6 +418,11 @@ pub const RenderPass = struct {
         wgpu.setIndexBuffer(self.pass, buffer, format, format.len);
     }
 
+    pub fn draw(self: *RenderPass, vertex_count: u32, instance_count: u32) void {
+        _ = .{ self, vertex_count, instance_count };
+        @panic("webgpu: RenderPass.draw is not implemented yet (milestone 5 part 2)");
+    }
+
     pub fn drawIndexedIndirect(self: *RenderPass, args: Buffer, offset: u64) void {
         wgpu.drawIndexedIndirect(self.pass, args, @intCast(offset));
     }
@@ -421,6 +438,8 @@ fn formatName(format: gpu.TextureFormat) []const u8 {
         .bgra8_unorm => "bgra8unorm",
         .rgba8_unorm => "rgba8unorm",
         .rgba8_unorm_srgb => "rgba8unorm-srgb",
+        .rgba16_float => "rgba16float",
+        .r32_uint => "r32uint",
         .depth32_float => "depth32float",
     };
 }

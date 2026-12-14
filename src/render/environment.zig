@@ -56,6 +56,13 @@ pub const Atmosphere = struct {
     }
 };
 
+pub const ToneCurve = enum(u32) {
+    /// Sobotka's AgX, the common minimal fit: keeps the hue of bright saturated colours.
+    agx,
+    /// The ACES reference and output transforms for sRGB, as fitted by Hill.
+    aces,
+};
+
 pub const Environment = struct {
     /// Hours of local solar time, 0 to 24; the sun is highest at 12.
     time_of_day: f32 = 12,
@@ -70,6 +77,8 @@ pub const Environment = struct {
     sun_illuminance: f32 = 128_000,
     /// Exposure value at ISO 100: 15 suits full sun, lower values brighten the picture.
     exposure: f32 = 15,
+    /// The curve from exposed scene values to the display.
+    tone_curve: ToneCurve = .agx,
 
     /// Unit vector from the ground towards the sun.
     pub fn sunDirection(e: Environment) Vec3 {

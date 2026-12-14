@@ -2,7 +2,8 @@
 //! and a few thousand generated trees, drawn with clustered LOD, along the camera's path. The first key
 //! or mouse button hands the camera to the player: hold the right button to look, WASD to move, Q and E
 //! for down and up, Shift to go faster; the ground of the baked world, not drawn yet, keeps the free
-//! camera at eye height or above. The world's regions stream in around the camera.
+//! camera at eye height or above. The world's regions stream in around the camera. The left and right
+//! arrows move the time of day back and forward.
 
 const std = @import("std");
 const bagel = @import("bagel");
@@ -25,6 +26,10 @@ const fly_speed = 30;
 const fast_speed = 150;
 /// Radians per window coordinate of mouse movement.
 const look_speed = 0.003;
+/// Hours of the day per second while an arrow key is held.
+const hours_per_second = 2;
+/// Exposure never goes below this, so twilight stays dim rather than turning as bright as day.
+const min_exposure = 9;
 
 /// Regions of the baked world nearer than this to the camera stay loaded.
 const world_radius = 512;
@@ -76,13 +81,20 @@ pub fn init(app: *bagel.App) !void {
 pub fn update(app: *bagel.App, dt: f32) !void {
     // Last frame's camera; nothing draws the streamed instances yet.
     _ = try world.update(app.camera.position);
+    const in = &app.input;
+    // The benchmark keeps the engine's fixed environment.
+    if (app.bench_view == null) {
+        const e = &app.environment;
+        if (in.held(.right)) e.time_of_day = @mod(e.time_of_day + hours_per_second * dt, 24);
+        if (in.held(.left)) e.time_of_day = @mod(e.time_of_day - hours_per_second * dt, 24);
+        e.exposure = meteredExposure(e.*);
+    }
     if (app.bench_view == 1) {
         // Looking along the ring and a little up.
         app.camera.position = bench_eye;
         app.camera.target = bench_eye + math.Vec3{ 0, 0.2, 1 };
         return;
     }
-    const in = &app.input;
     if (free == null and (in.keys.count() > 0 or in.buttons.count() > 0)) {
         const d = math.normalize(app.camera.target - app.camera.position);
         free = .{ .yaw = std.math.atan2(d[2], d[0]), .pitch = std.math.asin(d[1]) };
@@ -116,4 +128,12 @@ fn circle(app: *bagel.App, dt: f32) void {
     const ahead = a + 0.15;
     app.camera.position = .{ @cos(a) * 1000, 40 + 20 * @sin(time * 0.3), @sin(a) * 1000 };
     app.camera.target = .{ @cos(ahead) * 1000, 0, @sin(ahead) * 1000 };
+}
+
+/// The exposure value an incident-light meter would pick for sunlight on the ground: log2 of lux over 2.5.
+/// shortcut: meters the sun alone, not the sky; meter the frame itself once the sky is drawn from the atmosphere.
+fn meteredExposure(e: bagel.Environment) f32 {
+    const sun = e.sunLight(0) * @as(math.Vec3, @splat(@max(e.sunDirection()[1], 0)));
+    const lux = math.dot(sun, .{ 0.2126, 0.7152, 0.0722 });
+    return @max(@log2(@max(lux, 1) / 2.5), min_exposure);
 }

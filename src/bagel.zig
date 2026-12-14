@@ -4,10 +4,12 @@ const std = @import("std");
 const baked = @import("baked");
 const Renderer = @import("render/renderer.zig").Renderer;
 const View = @import("render/renderer.zig").View;
+const list_count = @import("render/renderer.zig").list_count;
 const mesh = @import("render/mesh.zig");
 const shared = @import("render/shared.zig");
 const files = @import("render/files.zig");
 const world_files = @import("world/files.zig");
+const environment = @import("render/environment.zig");
 
 pub const gpu = @import("gpu.zig");
 /// Run by the entry points for `--smoke`.
@@ -32,6 +34,9 @@ pub const Mesh = mesh.Mesh;
 pub const Instance = shared.Instance;
 /// A mesh added with `App.addMesh` or `App.addBakedMesh`.
 pub const MeshId = @import("render/renderer.zig").MeshId;
+/// The sun, the air, exposure and the tone curve, as `App.environment` holds them.
+pub const Environment = environment.Environment;
+pub const ToneCurve = environment.ToneCurve;
 
 /// A baked world: its index, the ground height on the CPU, and its regions streamed around the camera.
 pub const World = @import("world/world.zig").World;
@@ -62,7 +67,7 @@ pub const DrawStats = struct {
     pairs: u64 = 0,
     /// Triangles in those pairs.
     triangles: u64 = 0,
-    /// Whether a baked set selected more pairs than its draw list holds, so some were not drawn.
+    /// Whether a pair list was offered more pairs than it holds, so some were not drawn.
     overflow: bool = false,
 };
 
@@ -72,6 +77,8 @@ pub const App = struct {
     /// Set to end the run after this frame.
     quit: bool = false,
     camera: Camera = .{},
+    /// What the scene is lit by and how it is exposed; read by every `render`.
+    environment: Environment = .{},
     /// Updated by the entry point before each `update`. Stays empty in `--bench`.
     input: Input = .{},
     /// Set by `--bench` for the view it measures, null otherwise: 0 for the game's usual camera, 1 for eye
@@ -84,7 +91,8 @@ pub const App = struct {
     io: std.Io,
     /// Engine-owned; games use the methods below.
     renderer: Renderer,
-    /// While `requestDrawStats` is reading back: the sum so far, the set being read and whether its read is in flight.
+    /// While `requestDrawStats` is reading back: the sum so far, the set being read (one past the plain meshes'
+    /// sets for the pair lists of baked meshes) and whether its read is in flight.
     stats: DrawStats = .{},
     stats_set: ?usize = null,
     stats_pending: bool = false,
@@ -130,33 +138,34 @@ pub const App = struct {
     /// Copies `instances` to the GPU, to be drawn with `m` every frame from now on.
     pub fn addInstances(self: *App, m: MeshId, instances: []const Instance) !void {
         if (m >= self.renderer.meshes.items.len) return error.InvalidMesh;
-        _ = try self.renderer.addInstances(self.allocator, m, instances);
+        try self.renderer.addInstances(self.allocator, m, instances);
     }
 
-    /// Draws one frame of the scene from `camera`, with culling.
+    /// Draws one frame of the scene from `camera`, lit by `environment`, with culling.
     pub fn render(self: *App) !void {
-        const device = self.renderer.device;
+        const r = &self.renderer;
+        const device = r.device;
         var frame = try device.beginFrame() orelse return;
-        const sets = self.renderer.sets.items;
-        if (self.stats_set) |*i| if (i.* < sets.len) {
+        const sets = r.sets.items;
+        if (self.stats_set) |*i| if (i.* <= sets.len) {
             if (self.stats_pending) if (device.readback()) |bytes| {
-                const n = std.mem.bytesAsSlice(u32, bytes); // DrawArgs or ClusterArgs, from `instance_count` on
-                if (sets[i.*].capacity == 0) {
-                    self.stats.instances += n[0];
-                } else {
-                    self.stats.pairs += n[0];
-                    self.stats.triangles += n[5];
-                    self.stats.overflow = self.stats.overflow or n[4] > sets[i.*].capacity;
+                if (i.* < sets.len) {
+                    self.stats.instances += std.mem.bytesToValue(shared.DrawArgs, bytes).instance_count;
+                } else for (std.mem.bytesAsSlice(shared.ClusterArgs, bytes)) |a| {
+                    self.stats.pairs += a.draw.instance_count;
+                    self.stats.triangles += a.triangles;
+                    self.stats.overflow = self.stats.overflow or a.pairs > r.capacity;
                 }
                 self.stats_pending = false;
                 i.* += 1;
             };
         };
-        try self.renderer.render(&frame, self.view());
-        if (self.stats_set) |i| if (i < sets.len and !self.stats_pending) {
-            const size: u64 = if (sets[i].capacity == 0) @sizeOf(shared.DrawArgs) else @sizeOf(shared.ClusterArgs);
-            const offset = @offsetOf(shared.DrawArgs, "instance_count");
-            frame.readBuffer(sets[i].args, offset, size - offset);
+        try r.render(self.allocator, &frame, self.view(), self.environment);
+        if (self.stats_set) |i| if (i <= sets.len and !self.stats_pending) {
+            if (i < sets.len)
+                frame.readBuffer(sets[i].args, 0, @sizeOf(shared.DrawArgs))
+            else
+                frame.readBuffer(r.stream.?.args, 0, @sizeOf(shared.ClusterArgs) * list_count);
             self.stats_pending = true;
         };
         frame.present();
@@ -172,7 +181,7 @@ pub const App = struct {
     /// The sum `requestDrawStats` started, once every set is read back; null until then.
     pub fn drawStats(self: *App) ?DrawStats {
         const i = self.stats_set orelse return null;
-        if (i < self.renderer.sets.items.len) return null;
+        if (i <= self.renderer.sets.items.len) return null;
         self.stats_set = null;
         return self.stats;
     }

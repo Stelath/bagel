@@ -1,16 +1,28 @@
-//! The engine self-test, run by `--smoke`. Over 1,000,000 boxes and three fixed cameras it checks
-//! (a) the GPU's visible count against the CPU reference, within 0.1 percent, and (b) that a frame
-//! with culling on is pixel-identical to one with culling off. Then, on the game's first baked mesh,
-//! loaded as the game would load it, the clustered LOD checks: over a small forest of it and three
-//! fixed cameras, (c) the GPU's pair count equals the CPU reference and (d) a frame at one pixel of
-//! error loses at most `max_coverage_loss` of the pixels a frame at full detail covers; (e) a draw
-//! list of tiny capacity keeps exactly that many pairs and reports the rest dropped; and (f) as the
-//! camera backs away from a lone instance, drawn triangles never rise. Last, (g) a texture array whose every
-//! mip level and layer is a different flat colour is drawn on quads sized to pick each level, and every
-//! quad must come back in the colour of its level and layer. And (h), on a small baked mesh of two quads
-//! in two materials, each with a texture of four coloured quadrants, every quadrant must come back in the
-//! colours of its own material's texture, factor and alpha test. It advances one frame per `frame` call
-//! and only polls readbacks, so the browser can drive it from its frame callback.
+//! The engine self-test, run by `--smoke`. It advances one frame per `frame` call and only polls readbacks,
+//! so the browser can drive it from its frame callback. Every line it prints ends in pass or FAIL.
+//!
+//! Culling, over 1,000,000 boxes and three fixed cameras: (a) the GPU's visible count against the CPU
+//! reference, within 0.1 percent, and (b) a frame with culling on is pixel-identical to one with culling off.
+//!
+//! Clustered LOD, on the game's first baked mesh, loaded as the game would load it, over a small forest of it
+//! and three fixed cameras: (c) the GPU's pair count equals the CPU reference; (d) a frame at one pixel of
+//! error loses at most `max_coverage_loss` of the pixels a frame at full detail covers; (e) pair lists of tiny
+//! capacity keep exactly that many pairs and report the rest dropped; (f) as the camera backs away from a lone
+//! instance, drawn triangles never rise.
+//!
+//! The shading path, milestone 5 part 2's checks by their numbers there: (1) the resolve matches a forward
+//! reference drawing the same pairs, on the forest with its alpha-tested leaves and on a copy whose materials
+//! are all opaque; (2) every id the visibility pass writes names a pair and triangle that exist, and a CPU
+//! rasteriser of one small mesh gives the same id at every pixel away from its edges; (4) a white rough
+//! surface facing the noon sun reads the light the sun and sky give it, and comes out of the tone curve at
+//! the value the CPU expects, and a white furnace of the specular lobe stays at or under 1; (6) a leaf lit from
+//! behind is brighter than an opaque card in its place, no brighter than the same leaf lit from the front and at
+//! least half as bright.
+//!
+//! Textures: (g) a texture array whose every mip level and layer is a different flat colour is drawn on quads
+//! sized to pick each level, and every quad must come back in the colour of its level and layer; and (h), on a
+//! small baked mesh of two quads in two materials, each with a texture of four coloured quadrants, every
+//! quadrant must come back in the colours of its own material's texture, factor and alpha test.
 
 const std = @import("std");
 const baked = @import("baked");
@@ -22,6 +34,10 @@ const shared = @import("shared.zig");
 const render = @import("renderer.zig");
 const mesh = @import("mesh.zig");
 const files = @import("files.zig");
+const Environment = @import("environment.zig").Environment;
+
+/// Noon at midsummer, 45 degrees north, exposed for full sun.
+const environment: Environment = .{};
 
 const instance_count = 1_000_000;
 
@@ -48,11 +64,45 @@ const lone: math.Vec3 = .{ 0, 0, -10_000 };
 /// Camera distances from the lone instance for check (f), doubling each step.
 const distance_steps = 10;
 const first_distance = 12;
-/// Pairs the draw list holds in check (e).
+/// Pairs each list holds in check (e).
 const tiny_capacity = 100;
 /// Most of the pixels covered at full detail that may go uncovered at one pixel of error. The losses
 /// measured on the test tree are recorded in docs/plan.md.
 const max_coverage_loss = 0.2;
+
+/// Check (1): the forest with leaves, then the copy without alpha tests, each from these of `lod_cameras`.
+const reference_cameras = [_]usize{ 0, 2 };
+/// A pixel differs when a channel of the resolve's frame and the reference's is further apart than this, of
+/// 255; at most `max_differing` of the pixels the forest covers may. Measured: under 0.01% differ, all on
+/// edges, where the two rasterise a triangle's coverage a little differently.
+const differ_by = 8;
+const max_differing = 0.001;
+
+/// Check (2b): a grid of `grid_side` by `grid_side` quads, one cluster, tilted towards the camera.
+const grid_side = 4;
+const grid_camera: Camera = .{ .eye = .{ 0.3, 0.6, 2.2 }, .target = .{ 0, 0, 0 } };
+/// Pixels whose centre is nearer than this to an edge of the grid's triangles, in pixels, are not compared.
+const edge_margin = 1;
+
+/// Checks (4) and (6): quads of `probe_side` metres, each its own baked mesh, `probe_spacing` apart, seen from
+/// `probe_distance` along their normal: the white one facing the sun, then the leaf and the opaque card
+/// facing away from it.
+const probe_side = 1;
+const probe_spacing = 1000;
+const probe_distance = 3;
+const white_material: baked.Material = .{ .metallic_factor = 0, .roughness_factor = 1 };
+const leaf_color = [4]f32{ 0.2, 0.5, 0.1, 1 };
+const leaf_material: baked.Material = .{ .base_color_factor = leaf_color, .metallic_factor = 0, .roughness_factor = 0.6, .alpha_cutoff = 0.5, .two_sided = 1 };
+const card_material: baked.Material = .{ .base_color_factor = leaf_color, .metallic_factor = 0, .roughness_factor = 0.6 };
+/// How far the white quad's light may be from the CPU's, as a share of it; and its output, of 255.
+const energy_tolerance = 0.01;
+/// Most a furnace albedo may read: 1, and float rounding, which is about 1e-5 at the smoothest lobe, where each
+/// sample's weight is a ratio of two nearly equal tiny numbers.
+const furnace_limit = 1.001;
+const output_tolerance = 2;
+/// A thin leaf passes on about as much light as it reflects, so lit from behind it reads at least this share of
+/// itself lit from the front.
+const min_transmitted = 0.5;
 
 /// Check (g): a square sRGB texture array of `texture_size` texels with a full mip chain.
 const texture_size: usize = 64;
@@ -60,6 +110,8 @@ const texture_levels = std.math.log2_int(usize, texture_size) + 1;
 const texture_layers = 3;
 /// Per channel, for the sRGB decode and the surface's rounding.
 const color_tolerance = 2;
+/// What check (g) clears the surface to.
+const quads_clear: [4]f64 = .{ 0.05, 0.05, 0.08, 1 };
 
 const Quad = extern struct { rect: [4]f32, layer: u32, unused: [3]u32 = @splat(0) };
 
@@ -84,10 +136,10 @@ const quadrant_texels = [2][4][4]u8{
     .{ .{ 255, 255, 255, 0 }, .{ 0, 255, 255, 255 }, .{ 255, 255, 255, 255 }, .{ 255, 255, 255, 0 } },
 };
 /// Which of red, green and blue (bits 2, 1, 0) each quadrant comes back with, after the second material's
-/// factor of (1, 0, 1, 1) and its alpha test; none where the background shows.
+/// factor of (1, 0, 1, 1) and its alpha test; none where nothing was drawn.
 const quadrant_channels = [2][4]u3{ .{ 0b100, 0b010, 0b001, 0b110 }, .{ 0b000, 0b001, 0b101, 0b000 } };
-/// A channel above this, of 255, counts as present: lit texels read about 116, the background at most 20.
-const channel_present = 40;
+/// A channel of the lit colour counts as present above this share of the pixel's brightest channel.
+const channel_present = 0.25;
 /// Texture sides: the arrays' layers, then each material's texture, one larger and one smaller than a layer.
 const material_layer_size = 16;
 const material_texture_sides = [2]u32{ 32, 8 };
@@ -152,10 +204,52 @@ const MaterialMesh = struct {
     }
 };
 
+/// A mesh of `quads` side by side quads, `size` metres each, in the plane z = 0 facing +z, as one cluster of
+/// one material, with no textures. Quad i spans x and y from -size/2 to size/2 in a grid `side` quads wide.
+fn GridMesh(comptime side: usize) type {
+    return struct {
+        vertices: [side * side * 4]baked.Vertex,
+        indices: [side * side * 6]u32,
+        clusters: [1]baked.Cluster,
+        materials: [1]baked.Material,
+
+        fn init(size: f32, material: baked.Material) @This() {
+            var m: @This() = undefined;
+            const step = size / side;
+            for (0..side) |row| for (0..side) |col| {
+                const q = row * side + col;
+                const x = -size / 2 + @as(f32, @floatFromInt(col)) * step;
+                const y = size / 2 - @as(f32, @floatFromInt(row)) * step;
+                const corners = [4][2]f32{ .{ x, y }, .{ x + step, y }, .{ x, y - step }, .{ x + step, y - step } };
+                for (corners, 0..) |c, k| m.vertices[q * 4 + k] = .{ .position = .{ c[0], c[1], 0 }, .normal = .{ 0, 0, 1 }, .u = @floatFromInt(k % 2), .v = @floatFromInt(k / 2) };
+                const v: u32 = @intCast(q * 4);
+                m.indices[q * 6 ..][0..6].* = .{ v, v + 2, v + 3, v, v + 3, v + 1 };
+            };
+            const sphere: [4]f32 = .{ 0, 0, 0, size };
+            m.clusters[0] = .{ .self_sphere = sphere, .parent_sphere = sphere, .self_error = 0, .parent_error = std.math.floatMax(f32), .index_offset = 0, .triangle_count_material = baked.Cluster.pack(side * side * 2, 0) };
+            m.materials[0] = material;
+            return m;
+        }
+
+        fn mesh(m: *const @This()) baked.Mesh {
+            return .{ .bounds = m.clusters[0].self_sphere, .vertices = &m.vertices, .indices = &m.indices, .clusters = &m.clusters, .materials = &m.materials, .textures = &.{}, .texture_data = &.{} };
+        }
+    };
+}
+
 fn srgbToLinear(c: u8) f32 {
     const v = @as(f32, @floatFromInt(c)) / 255;
     return if (v <= 0.04045) v / 12.92 else std.math.pow(f32, (v + 0.055) / 1.055, 2.4);
 }
+
+/// The rotation that turns +z to the unit vector `n`.
+fn facing(n: math.Vec3) math.Quat {
+    const z: math.Vec3 = .{ 0, 0, 1 };
+    return math.axisAngle(math.normalize(math.cross(z, n)), std.math.acos(math.dot(z, n)));
+}
+
+/// What a step reads back.
+const Read = enum { none, buffer, pixels, ids, scene };
 
 pub const SelfTest = struct {
     allocator: std.mem.Allocator,
@@ -164,8 +258,14 @@ pub const SelfTest = struct {
     instances: []render.Instance,
     /// Draws the two placements of check (h)'s mesh.
     material_renderer: render.Renderer,
-    /// Draws only the forest and the lone instance; null when the game has no baked mesh.
+    /// The grid of check (2b).
+    raster_renderer: render.Renderer,
+    /// The white quad, the leaf and the card of checks (4) and (6), in that order.
+    probe_renderer: render.Renderer,
+    /// Draw only the forest and the lone instance, of the game's mesh and of its copy with every material
+    /// opaque; null when the game has no baked mesh.
     lod_renderer: ?render.Renderer = null,
+    opaque_renderer: ?render.Renderer = null,
     lod_blob: []const u8 = &.{},
     lod_mesh: baked.Mesh = undefined,
     lod_instances: []render.Instance = &.{},
@@ -179,11 +279,49 @@ pub const SelfTest = struct {
     triangles: u32 = 0,
     last_triangles: u32 = std.math.maxInt(u32),
     first_triangles: u32 = 0,
+    /// Check (2a): the frozen pair lists' arguments and pairs.
+    frozen_args: [render.list_count]shared.ClusterArgs = undefined,
+    frozen_pairs: []shared.Pair = &.{},
+    /// Check (4): the white quad's light; check (6): the luminance of the leaf from behind and of the card.
+    energy: math.Vec3 = @splat(0),
+    leaf_back: f32 = 0,
+    /// Check (1): pixels the forest covers.
+    covered: usize = 0,
+    card_back: f32 = 0,
     failed: bool = false,
     /// Check (g).
     quads: struct { pipeline: gpu.RenderPipeline, group: gpu.BindGroup, screen: gpu.Buffer, indices: gpu.Buffer, args: gpu.Buffer },
+    /// Check (4)'s furnace: a compute pipeline writing 256 albedos.
+    furnace: struct { pipeline: gpu.ComputePipeline, group: gpu.BindGroup, albedo: gpu.Buffer },
 
-    const Step = enum { count, culled_image, unculled_image, pairs, detail_image, lod_image, overflow, distance_count, distance_image, texture, materials, done };
+    const Step = enum {
+        count,
+        culled_image,
+        unculled_image,
+        pairs,
+        detail_image,
+        lod_image,
+        overflow,
+        distance_count,
+        distance_image,
+        id_args,
+        id_pairs,
+        id_image,
+        reference_ids,
+        resolve_image,
+        reference_image,
+        texture,
+        material_ids,
+        materials,
+        raster,
+        energy_scene,
+        energy_output,
+        furnace,
+        leaf_back,
+        card_back,
+        leaf_front,
+        done,
+    };
 
     pub fn init(allocator: std.mem.Allocator, io: std.Io, device: *gpu.Device) !SelfTest {
         var renderer = try render.Renderer.init(device);
@@ -201,19 +339,45 @@ pub const SelfTest = struct {
                 .rotation = math.axisAngle(axis, random.float(f32) * std.math.tau),
             };
         }
-        _ = try renderer.addInstances(allocator, box, instances);
+        try renderer.addInstances(allocator, box, instances);
 
         var material_renderer = try render.Renderer.init(device);
         errdefer material_renderer.deinit(allocator);
         material_renderer.texture_size = material_layer_size;
-        // The reversed mesh first, so the other's materials and layers start past it, and the second
-        // mesh builds the arrays again under the first one's instance set.
+        // The reversed mesh first, so the other's materials and layers start past it in the stream.
         for ([_]bool{ true, false }, material_instances) |reversed, position| {
             const m: MaterialMesh = .init(reversed);
             const id = try material_renderer.addBakedMesh(allocator, m.mesh());
-            _ = try material_renderer.addInstances(allocator, id, &.{.{ .position = position, .scale = 1, .rotation = .{ 0, 0, 0, 1 } }});
+            try material_renderer.addInstances(allocator, id, &.{.{ .position = position, .scale = 1, .rotation = .{ 0, 0, 0, 1 } }});
         }
-        var self: SelfTest = .{ .allocator = allocator, .device = device, .renderer = renderer, .instances = instances, .material_renderer = material_renderer, .quads = try initQuads(device) };
+
+        var raster_renderer = try render.Renderer.init(device);
+        errdefer raster_renderer.deinit(allocator);
+        const grid: GridMesh(grid_side) = .init(2, white_material);
+        _ = try raster_renderer.addBakedMesh(allocator, grid.mesh());
+        try raster_renderer.addInstances(allocator, 0, &.{.{ .position = .{ 0, 0, 0 }, .scale = 1, .rotation = math.axisAngle(.{ 0.6, 0.8, 0 }, 0.5) }});
+
+        var probe_renderer = try render.Renderer.init(device);
+        errdefer probe_renderer.deinit(allocator);
+        const sun = environment.sunDirection();
+        for ([_]baked.Material{ white_material, leaf_material, card_material }, 0..) |material, i| {
+            const quad: GridMesh(1) = .init(probe_side, material);
+            const id = try probe_renderer.addBakedMesh(allocator, quad.mesh());
+            const normal = if (i == 0) sun else -sun;
+            try probe_renderer.addInstances(allocator, id, &.{.{ .position = probePosition(i), .scale = 1, .rotation = facing(normal) }});
+        }
+
+        var self: SelfTest = .{
+            .allocator = allocator,
+            .device = device,
+            .renderer = renderer,
+            .instances = instances,
+            .material_renderer = material_renderer,
+            .raster_renderer = raster_renderer,
+            .probe_renderer = probe_renderer,
+            .quads = try initQuads(device),
+            .furnace = try initFurnace(device),
+        };
 
         if (files.names.len == 0) {
             std.log.info("self-test clustered LOD: skipped: the game has no baked mesh", .{});
@@ -222,9 +386,6 @@ pub const SelfTest = struct {
         const blob = try files.load(io, allocator, files.names[0]);
         errdefer files.free(allocator, blob);
         self.lod_mesh = baked.read(blob) catch unreachable; // checked by `load`
-        var lod_renderer = try render.Renderer.init(device);
-        errdefer lod_renderer.deinit(allocator);
-        const tree = try lod_renderer.addBakedMesh(allocator, self.lod_mesh);
         const trees = try allocator.alloc(render.Instance, forest_side * forest_side + 1);
         errdefer allocator.free(trees);
         for (trees[0 .. trees.len - 1], 0..) |*inst, i| {
@@ -237,8 +398,24 @@ pub const SelfTest = struct {
             };
         }
         trees[trees.len - 1] = .{ .position = lone, .scale = 1, .rotation = .{ 0, 0, 0, 1 } };
-        _ = try lod_renderer.addInstances(allocator, tree, trees);
+        var lod_renderer = try render.Renderer.init(device);
+        errdefer lod_renderer.deinit(allocator);
+        _ = try lod_renderer.addBakedMesh(allocator, self.lod_mesh);
+        try lod_renderer.addInstances(allocator, 0, trees);
+        var opaque_renderer = try render.Renderer.init(device);
+        errdefer opaque_renderer.deinit(allocator);
+        const materials = try allocator.alloc(baked.Material, self.lod_mesh.materials.len);
+        defer allocator.free(materials);
+        for (materials, self.lod_mesh.materials) |*to, from| {
+            to.* = from;
+            to.alpha_cutoff = 0;
+        }
+        var opaque_mesh = self.lod_mesh;
+        opaque_mesh.materials = materials;
+        _ = try opaque_renderer.addBakedMesh(allocator, opaque_mesh);
+        try opaque_renderer.addInstances(allocator, 0, trees);
         self.lod_renderer = lod_renderer;
+        self.opaque_renderer = opaque_renderer;
         self.lod_blob = blob;
         self.lod_instances = trees;
         return self;
@@ -246,10 +423,14 @@ pub const SelfTest = struct {
 
     pub fn deinit(self: *SelfTest) void {
         self.allocator.free(self.first_pixels);
+        self.allocator.free(self.frozen_pairs);
         self.allocator.free(self.instances);
         self.allocator.free(self.lod_instances);
         if (self.lod_renderer) |*r| r.deinit(self.allocator);
+        if (self.opaque_renderer) |*r| r.deinit(self.allocator);
         files.free(self.allocator, self.lod_blob);
+        self.probe_renderer.deinit(self.allocator);
+        self.raster_renderer.deinit(self.allocator);
         self.material_renderer.deinit(self.allocator);
         self.renderer.deinit(self.allocator);
     }
@@ -262,41 +443,85 @@ pub const SelfTest = struct {
             try self.check(bytes);
         };
         const s = self.step;
-        const on_lod = switch (s) {
-            .count, .culled_image, .unculled_image, .texture, .materials, .done => false,
-            else => true,
-        };
-        if (s == .texture) {
-            self.drawQuads(&f);
-        } else if (s == .materials) {
-            try self.material_renderer.render(&f, self.view());
-        } else if (on_lod) {
-            const r = &self.lod_renderer.?;
-            r.sets.items[0].capacity = if (s == .overflow) tiny_capacity else render.pair_capacity;
-            try r.render(&f, self.view());
-        } else try self.renderer.render(&f, self.view());
+        const r = self.target();
+        switch (s) {
+            .texture => self.drawQuads(&f),
+            .furnace => {
+                var pass = f.beginComputePass();
+                pass.setPipeline(self.furnace.pipeline);
+                pass.setBindGroup(self.furnace.group);
+                pass.dispatch(4);
+                pass.end();
+            },
+            .done => {},
+            else => {
+                r.capacity = if (s == .overflow) tiny_capacity else render.pair_capacity;
+                r.reference = s == .reference_image;
+                try r.render(self.allocator, &f, self.view(), environment);
+            },
+        }
         if (s != .done and !self.pending) {
             self.pending = true;
-            switch (s) {
-                .count => f.readBuffer(self.renderer.sets.items[0].args, @offsetOf(shared.DrawArgs, "instance_count"), 4),
-                .pairs, .overflow, .distance_count => f.readBuffer(self.lod_renderer.?.sets.items[0].args, 0, @sizeOf(shared.ClusterArgs)),
-                else => f.readPixels(),
+            const t = r.targets;
+            switch (readOf(s)) {
+                .none => unreachable,
+                .buffer => switch (s) {
+                    .count => f.readBuffer(self.renderer.sets.items[0].args, @offsetOf(shared.DrawArgs, "instance_count"), 4),
+                    .id_pairs => f.readBuffer(r.stream.?.draws, 0, render.list_count * render.pair_capacity * @sizeOf(shared.Pair)),
+                    .furnace => f.readBuffer(self.furnace.albedo, 0, 256 * 4),
+                    else => f.readBuffer(r.stream.?.args, 0, render.list_count * @sizeOf(shared.ClusterArgs)),
+                },
+                .pixels => f.readPixels(),
+                .ids => f.readTexture(t.?.ids),
+                .scene => f.readTexture(t.?.scene),
             }
+            // Selection fills the lists in no fixed order, so the next frames keep this one's for check (2a).
+            if (s == .id_args) r.freeze = true;
         }
         f.present();
         return if (s == .done) !self.failed else null;
     }
 
+    fn readOf(s: Step) Read {
+        return switch (s) {
+            .count, .pairs, .overflow, .distance_count, .id_args, .id_pairs, .furnace => .buffer,
+            .culled_image, .unculled_image, .resolve_image, .reference_image, .texture, .energy_output => .pixels,
+            .detail_image, .lod_image, .distance_image, .id_image, .reference_ids, .material_ids, .raster => .ids,
+            .materials, .energy_scene, .leaf_back, .card_back, .leaf_front => .scene,
+            .done => .none,
+        };
+    }
+
+    /// The renderer the current step draws with.
+    fn target(self: *SelfTest) *render.Renderer {
+        return switch (self.step) {
+            .count, .culled_image, .unculled_image, .texture, .furnace, .done => &self.renderer,
+            .material_ids, .materials => &self.material_renderer,
+            .raster => &self.raster_renderer,
+            .energy_scene, .energy_output, .leaf_back, .card_back, .leaf_front => &self.probe_renderer,
+            .reference_ids, .resolve_image, .reference_image => if (self.index < reference_cameras.len) &self.lod_renderer.? else &self.opaque_renderer.?,
+            else => &self.lod_renderer.?,
+        };
+    }
+
     /// The view the current step draws and checks.
     fn view(self: *SelfTest) render.View {
         const i = self.index;
+        const sun = environment.sunDirection();
+        const away = sun * @as(math.Vec3, @splat(probe_distance));
         const c: Camera = switch (self.step) {
             .count, .culled_image, .unculled_image => cameras[i],
             .pairs, .detail_image, .lod_image => lod_cameras[i],
-            .overflow => lod_cameras[2],
+            .overflow, .id_args, .id_pairs, .id_image => lod_cameras[2],
+            .reference_ids, .resolve_image, .reference_image => lod_cameras[reference_cameras[i % reference_cameras.len]],
             .distance_count, .distance_image => .{ .eye = lone + math.Vec3{ 0, 7, distance(i) }, .target = lone + math.Vec3{ 0, 7, 0 } },
-            .materials => material_camera,
-            .texture, .done => cameras[2],
+            .material_ids, .materials => material_camera,
+            .raster => grid_camera,
+            .energy_scene, .energy_output => .{ .eye = probePosition(0) + away, .target = probePosition(0) },
+            .leaf_back => .{ .eye = probePosition(1) - away, .target = probePosition(1) },
+            .card_back => .{ .eye = probePosition(2) - away, .target = probePosition(2) },
+            .leaf_front => .{ .eye = probePosition(1) + away, .target = probePosition(1) },
+            .texture, .furnace, .done => cameras[2],
         };
         var v: render.View = .init(self.device.size(), c.eye, c.target, std.math.pi / 3.0, 0.1);
         // A plane of (0, 0, 0, 1) keeps everything, so culling off runs the same passes.
@@ -308,6 +533,7 @@ pub const SelfTest = struct {
     fn check(self: *SelfTest, bytes: []const u8) !void {
         const v = self.view();
         const i = self.index;
+        const size = self.device.size();
         switch (self.step) {
             .count => {
                 const got = std.mem.readInt(u32, bytes[0..4], .little);
@@ -316,65 +542,72 @@ pub const SelfTest = struct {
                 self.report(diff <= 0.001, "camera {d}: visible count: GPU {d}, CPU {d} ({d:.4}% apart)", .{ i, got, want, diff * 100 });
                 self.step = .culled_image;
             },
-            .culled_image, .detail_image => {
+            .culled_image, .detail_image, .resolve_image => {
                 self.first_pixels = try self.allocator.dupe(u8, bytes);
-                self.step = if (self.step == .culled_image) .unculled_image else .lod_image;
+                self.step = switch (self.step) {
+                    .culled_image => .unculled_image,
+                    .detail_image => .lod_image,
+                    else => .reference_image,
+                };
             },
-            .unculled_image, .lod_image => {
-                const clear = clearPixel(self.device.colorFormat());
+            .unculled_image => {
                 var differ: usize = 0;
-                var drawn: usize = 0;
-                // Covered in the first frame, and in this one.
+                const pixels = bytes.len / 4;
+                for (0..pixels) |p| differ += @intFromBool(!std.mem.eql(u8, bytes[p * 4 ..][0..4], self.first_pixels[p * 4 ..][0..4]));
+                const same_size = bytes.len == self.first_pixels.len;
+                self.freeFirst();
+                // The boxes cover much of every camera's frame, and the sky is one colour.
+                const drawn = pixels - countEqual(bytes, bytes[0..4]);
+                self.index += 1;
+                self.report(same_size and differ == 0 and drawn > 0, "camera {d}: culling on vs off: {d} of {d} pixels differ, {d} pixels unlike the top left one", .{ i, differ, pixels, drawn });
+                self.step = if (self.index < cameras.len) .count else if (self.lod_renderer == null) .texture else .pairs;
+                if (self.step == .pairs) self.index = 0;
+            },
+            .lod_image => {
+                const a = std.mem.bytesAsSlice(u32, self.first_pixels);
+                const b = std.mem.bytesAsSlice(u32, bytes);
                 var first_covered: usize = 0;
                 var covered: usize = 0;
-                const pixels = bytes.len / 4;
-                for (0..pixels) |p| {
-                    const a = bytes[p * 4 ..][0..4];
-                    const b = self.first_pixels[p * 4 ..][0..4];
-                    differ += @intFromBool(!std.mem.eql(u8, a, b));
-                    drawn += @intFromBool(!std.mem.eql(u8, a, &clear) or !std.mem.eql(u8, b, &clear));
-                    first_covered += @intFromBool(!std.mem.eql(u8, b, &clear));
-                    covered += @intFromBool(!std.mem.eql(u8, a, &clear));
+                var differ: usize = 0;
+                for (a, b) |x, y| {
+                    first_covered += @intFromBool(x != render.no_id);
+                    covered += @intFromBool(y != render.no_id);
+                    differ += @intFromBool((x != render.no_id) != (y != render.no_id));
                 }
-                const same_size = bytes.len == self.first_pixels.len;
-                self.allocator.free(self.first_pixels);
-                self.first_pixels = &.{};
+                const same_size = a.len == b.len;
+                self.freeFirst();
                 self.index += 1;
-                if (self.step == .unculled_image) {
-                    self.report(same_size and differ == 0 and drawn > 0, "camera {d}: culling on vs off: {d} of {d} pixels differ, {d} pixels drawn", .{ i, differ, pixels, drawn });
-                    self.step = if (self.index < cameras.len) .count else if (self.lod_renderer == null) .texture else .pairs;
-                    if (self.step == .pairs) self.index = 0;
-                } else {
-                    const loss = 1 - @as(f64, @floatFromInt(covered)) / @as(f64, @floatFromInt(@max(first_covered, 1)));
-                    self.report(same_size and first_covered > 0 and loss <= max_coverage_loss, "lod camera {d}: one pixel of error vs full detail: covers {d} pixels of {d} ({d:.1}% lost, at most {d}% allowed); {d} of {d} pixels covered in either differ", .{ i, covered, first_covered, loss * 100, max_coverage_loss * 100, differ, drawn });
-                    self.step = if (self.index < lod_cameras.len) .pairs else .overflow;
-                }
+                const loss = 1 - @as(f64, @floatFromInt(covered)) / @as(f64, @floatFromInt(@max(first_covered, 1)));
+                self.report(same_size and first_covered > 0 and loss <= max_coverage_loss, "lod camera {d}: one pixel of error vs full detail: covers {d} pixels of {d} ({d:.1}% lost, at most {d}% allowed); {d} pixels covered in one only", .{ i, covered, first_covered, loss * 100, max_coverage_loss * 100, differ });
+                self.step = if (self.index < lod_cameras.len) .pairs else .overflow;
             },
             .pairs => {
-                const got = std.mem.bytesToValue(shared.ClusterArgs, bytes);
+                const got = sum(bytes);
                 const want = lod.countPairs(v.lod, self.lod_mesh, self.lod_instances);
-                const kept = got.draw.instance_count;
-                self.report(got.pairs == want and kept == @min(want, render.pair_capacity), "lod camera {d}: pairs: GPU {d} ({d} kept, {d} triangles), CPU {d}", .{ i, got.pairs, kept, got.triangles, want });
+                self.report(got.pairs == want and got.kept == got.pairs, "lod camera {d}: pairs: GPU {d} ({d} kept, {d} triangles), CPU {d}", .{ i, got.pairs, got.kept, got.triangles, want });
                 self.step = .detail_image;
             },
             .overflow => {
-                const got = std.mem.bytesToValue(shared.ClusterArgs, bytes);
                 const want = lod.countPairs(v.lod, self.lod_mesh, self.lod_instances);
-                const kept = got.draw.instance_count;
-                self.report(want > tiny_capacity and kept == tiny_capacity and got.pairs == want, "draw list of {d} pairs: {d} kept, {d} selected (CPU {d}), overflow {s}", .{ tiny_capacity, kept, got.pairs, want, if (got.pairs > tiny_capacity) "reported" else "missed" });
+                var exact = true;
+                var overflowed = false;
+                for (std.mem.bytesAsSlice(shared.ClusterArgs, bytes)) |a| {
+                    exact = exact and a.draw.instance_count == @min(a.pairs, tiny_capacity);
+                    overflowed = overflowed or a.pairs > tiny_capacity;
+                }
+                const got = sum(bytes);
+                self.report(exact and overflowed and got.pairs == want, "pair lists of {d} pairs: {d} kept, {d} selected (CPU {d}), every list keeping at most its capacity: {}, overflow {s}", .{ tiny_capacity, got.kept, got.pairs, want, exact, if (overflowed) "reported" else "missed" });
                 self.step = .distance_count;
                 self.index = 0;
             },
             .distance_count => {
-                const got = std.mem.bytesToValue(shared.ClusterArgs, bytes);
+                const got = sum(bytes);
                 self.triangles = got.triangles;
                 if (i == 0) self.first_triangles = got.triangles;
                 self.step = .distance_image;
             },
             .distance_image => {
-                const clear = clearPixel(self.device.colorFormat());
-                var covered: usize = 0;
-                for (0..bytes.len / 4) |p| covered += @intFromBool(!std.mem.eql(u8, bytes[p * 4 ..][0..4], &clear));
+                const covered = std.mem.bytesAsSlice(u32, bytes).len - countEqual(bytes, std.mem.asBytes(&@as(u32, render.no_id)));
                 const triangles = self.triangles;
                 const per_pixel = @as(f64, @floatFromInt(triangles)) / @as(f64, @floatFromInt(@max(covered, 1)));
                 // Never rises, and has fallen by the last step.
@@ -382,10 +615,44 @@ pub const SelfTest = struct {
                 self.report(pass, "lone instance at {d} m: {d} triangles, {d} pixels covered, {d:.1} triangles per pixel", .{ distance(i), triangles, covered, per_pixel });
                 self.last_triangles = triangles;
                 self.index += 1;
-                self.step = if (self.index < distance_steps) .distance_count else .texture;
+                self.step = if (self.index < distance_steps) .distance_count else .id_args;
+            },
+            .id_args => {
+                self.frozen_args = std.mem.bytesToValue([render.list_count]shared.ClusterArgs, bytes);
+                self.step = .id_pairs;
+            },
+            .id_pairs => {
+                self.frozen_pairs = try self.allocator.dupe(shared.Pair, @alignCast(std.mem.bytesAsSlice(shared.Pair, bytes)));
+                self.step = .id_image;
+            },
+            .id_image => {
+                self.checkIds(std.mem.bytesAsSlice(u32, bytes));
+                self.lod_renderer.?.freeze = false;
+                self.allocator.free(self.frozen_pairs);
+                self.frozen_pairs = &.{};
+                self.step = .reference_ids;
+                self.index = 0;
+            },
+            .reference_image => {
+                var differ: usize = 0;
+                var worst: u8 = 0;
+                const pixels = bytes.len / 4;
+                for (0..pixels) |p| {
+                    var most: u8 = 0;
+                    for (bytes[p * 4 ..][0..3], self.first_pixels[p * 4 ..][0..3]) |x, y| most = @max(most, @max(x, y) - @min(x, y));
+                    differ += @intFromBool(most > differ_by);
+                    worst = @max(worst, most);
+                }
+                const same_size = bytes.len == self.first_pixels.len;
+                self.freeFirst();
+                const share = @as(f64, @floatFromInt(differ)) / @as(f64, @floatFromInt(@max(self.covered, 1)));
+                const scene = if (i < reference_cameras.len) "with alpha-tested leaves" else "all opaque";
+                self.report(same_size and self.covered > 0 and share <= max_differing, "resolve vs forward reference, forest {s}, lod camera {d}: {d} of the {d} pixels it covers ({d:.3}%, at most {d:.1}% allowed) differ by more than {d} of 255, most {d}", .{ scene, reference_cameras[i % reference_cameras.len], differ, self.covered, share * 100, max_differing * 100, differ_by, worst });
+                self.index += 1;
+                self.step = if (self.index < 2 * reference_cameras.len) .reference_ids else .texture;
             },
             .texture => {
-                const width = self.device.size()[0];
+                const width = size[0];
                 const bgra = self.device.colorFormat() == .bgra8_unorm;
                 var right: usize = 0;
                 // The first quad that came back wrong, and what it held.
@@ -410,35 +677,182 @@ pub const SelfTest = struct {
                     self.report(false, "texture array of {d} levels and {d} layers: {d} of {d} quads came back in the colour of their level and layer; level {d} layer {d} read {any}, wanted {any}", .{ texture_levels, texture_layers, right, total, w.level, w.layer, w.got, w.want })
                 else
                     self.report(true, "texture array of {d} levels and {d} layers: {d} of {d} quads came back in the colour of their level and layer", .{ texture_levels, texture_layers, right, total });
+                self.step = .material_ids;
+            },
+            .reference_ids => {
+                self.covered = std.mem.bytesAsSlice(u32, bytes).len - countEqual(bytes, std.mem.asBytes(&@as(u32, render.no_id)));
+                self.step = .resolve_image;
+            },
+            .material_ids => {
+                self.first_pixels = try self.allocator.dupe(u8, bytes);
                 self.step = .materials;
             },
             .materials => {
-                const size = self.device.size();
-                const bgra = self.device.colorFormat() == .bgra8_unorm;
+                const ids = std.mem.bytesAsSlice(u32, self.first_pixels);
                 var right: usize = 0;
-                var wrong: ?struct { placement: usize, quad: usize, quadrant: usize, got: [3]u8, want: u3 } = null;
+                var wrong: ?struct { placement: usize, quad: usize, quadrant: usize, got: math.Vec3, want: u3 } = null;
                 const h = quad_side / 4;
                 for (material_instances, 0..) |position, placement| for (quad_x, 0..) |x, quad| for (0..4) |quadrant| {
                     const offset: math.Vec3 = .{ if (quadrant % 2 == 0) -h else h, if (quadrant < 2) h else -h, 0 };
-                    const clip = math.mulVec(v.view_proj, math.Vec4{ position[0] + x + offset[0], position[1] + offset[1], 0, 1 });
-                    const px: usize = @intFromFloat((clip[0] / clip[3] + 1) / 2 * @as(f32, @floatFromInt(size[0])));
-                    const py: usize = @intFromFloat((1 - clip[1] / clip[3]) / 2 * @as(f32, @floatFromInt(size[1])));
-                    const p = bytes[(py * size[0] + px) * 4 ..][0..4];
-                    const got: [3]u8 = if (bgra) .{ p[2], p[1], p[0] } else p[0..3].*;
+                    const p = pixelOf(v, size, .{ position[0] + x + offset[0], position[1] + offset[1], 0 });
+                    const got = scenePixel(bytes, p);
                     var channels: u3 = 0;
-                    for (got) |c| channels = channels << 1 | @intFromBool(c > channel_present);
+                    if (ids[p] != render.no_id) inline for (0..3) |c| {
+                        channels = channels << 1 | @intFromBool(got[c] > channel_present * @reduce(.Max, got));
+                    };
                     const want = quadrant_channels[quad][quadrant];
                     if (channels == want) right += 1 else if (wrong == null) wrong = .{ .placement = placement, .quad = quad, .quadrant = quadrant, .got = got, .want = want };
                 };
+                self.freeFirst();
                 const total = material_instances.len * quad_x.len * 4;
                 if (wrong) |w|
                     self.report(false, "two materials: {d} of {d} quadrants came back in their material's texture, factor and alpha test; placement {d} quad {d} quadrant {d} read {any}, wanted channels {b:0>3}", .{ right, total, w.placement, w.quad, w.quadrant, w.got, w.want })
                 else
                     self.report(true, "two materials: {d} of {d} quadrants came back in their material's texture, factor and alpha test", .{ right, total });
+                self.step = .raster;
+            },
+            .raster => {
+                self.checkRaster(v, size, std.mem.bytesAsSlice(u32, bytes));
+                self.step = .energy_scene;
+            },
+            .energy_scene => {
+                self.energy = scenePixel(bytes, centre(size));
+                self.step = .energy_output;
+            },
+            .energy_output => {
+                self.checkEnergy(bytes[centre(size) * 4 ..][0..4].*);
+                self.step = .furnace;
+            },
+            .furnace => {
+                const albedo = std.mem.bytesAsSlice(f32, bytes);
+                var most: f32 = 0;
+                var least: f32 = 1;
+                var at: usize = 0;
+                for (albedo, 0..) |a, k| {
+                    if (a > most) at = k;
+                    most = @max(most, a);
+                    least = @min(least, a);
+                }
+                // Albedo i is roughness (i / 16 + 1) / 16 at n.v (i % 16 + 0.5) / 16.
+                self.report(most <= furnace_limit and least > 0, "white furnace of the specular lobe over 16 roughnesses and 16 view angles: albedo from {d:.3} to {d:.6} (at roughness {d:.3}, n.v {d:.3}), at most {d} allowed", .{ least, most, @as(f32, @floatFromInt(at / 16 + 1)) / 16, (@as(f32, @floatFromInt(at % 16)) + 0.5) / 16, furnace_limit });
+                self.step = .leaf_back;
+            },
+            .leaf_back, .card_back => {
+                const l = luminance(scenePixel(bytes, centre(size)));
+                if (self.step == .leaf_back) self.leaf_back = l else self.card_back = l;
+                self.step = if (self.step == .leaf_back) .card_back else .leaf_front;
+            },
+            .leaf_front => {
+                const front = luminance(scenePixel(bytes, centre(size)));
+                const unit: f32 = render.light_unit;
+                self.report(self.leaf_back > self.card_back and self.leaf_back <= front and self.leaf_back >= min_transmitted * front, "light through leaves: a leaf lit from behind reads {d:.0} lux per steradian, an opaque card in its place {d:.0}, the leaf lit from the front {d:.0} (from behind at least {d:.0}% of it)", .{ self.leaf_back * unit, self.card_back * unit, front * unit, min_transmitted * 100 });
                 self.step = .done;
             },
             .done => unreachable,
         }
+    }
+
+    /// Check (2a): every id of the frozen lists' frame names a kept pair, of an instance and cluster that
+    /// exist, in the list its material belongs to, and a triangle of that cluster.
+    fn checkIds(self: *SelfTest, ids: []align(1) const u32) void {
+        var drawn: usize = 0;
+        var bad: usize = 0;
+        var first_bad: ?u32 = null;
+        for (ids) |id| {
+            if (id == render.no_id) continue;
+            drawn += 1;
+            const pair = id >> 7;
+            const list = pair / render.pair_capacity;
+            const ok = ok: {
+                if (list >= render.list_count or pair % render.pair_capacity >= self.frozen_args[list].draw.instance_count) break :ok false;
+                const p = self.frozen_pairs[pair];
+                if (p.instance >= self.lod_instances.len or p.cluster >= self.lod_mesh.clusters.len) break :ok false;
+                const c = self.lod_mesh.clusters[p.cluster];
+                const m = self.lod_mesh.materials[c.material()];
+                const want_list = @as(u32, if (m.alpha_cutoff > 0) 2 else 0) + m.two_sided;
+                break :ok id & 127 < c.triangleCount() and list == want_list;
+            };
+            if (!ok) {
+                bad += 1;
+                if (first_bad == null) first_bad = id;
+            }
+        }
+        var kept: u32 = 0;
+        for (self.frozen_args) |a| kept += a.draw.instance_count;
+        self.report(drawn > 0 and bad == 0, "visibility ids, lod camera 2: {d} pixels drawn from {d} pairs in {d} lists, {d} name no kept pair and triangle (first {?x})", .{ drawn, kept, render.list_count, bad, first_bad });
+    }
+
+    /// Check (2b): a CPU rasteriser of the grid gives the same id as the GPU at every pixel at least
+    /// `edge_margin` from any triangle edge: the triangle's own inside one, and none outside all of them.
+    fn checkRaster(self: *SelfTest, v: render.View, size: [2]u32, ids: []align(1) const u32) void {
+        const grid: GridMesh(grid_side) = .init(2, white_material);
+        const inst = self.raster_renderer.baked_instances.items[0];
+        // Screen positions of the corners of each triangle.
+        var tris: [grid_side * grid_side * 2][3][2]f32 = undefined;
+        for (&tris, 0..) |*t, k| for (t, 0..) |*corner, j| {
+            const p: math.Vec3 = grid.vertices[grid.indices[k * 3 + j]].position;
+            const world = @as(math.Vec3, inst.position) + math.rotate(inst.rotation, p) * @as(math.Vec3, @splat(inst.scale));
+            const clip = math.mulVec(v.view_proj, .{ world[0], world[1], world[2], 1 });
+            corner.* = .{ (clip[0] / clip[3] + 1) / 2 * @as(f32, @floatFromInt(size[0])), (1 - clip[1] / clip[3]) / 2 * @as(f32, @floatFromInt(size[1])) };
+        };
+        var inside: usize = 0;
+        var outside: usize = 0;
+        var wrong: usize = 0;
+        var first_wrong: ?struct { x: usize, y: usize, got: u32, want: u32 } = null;
+        for (0..size[1]) |y| for (0..size[0]) |x| {
+            const p: [2]f32 = .{ @as(f32, @floatFromInt(x)) + 0.5, @as(f32, @floatFromInt(y)) + 0.5 };
+            // The triangle whose inside the pixel is in, by the margin; or whether it is outside all by the margin.
+            var want: ?u32 = null;
+            var clear = true;
+            for (tris, 0..) |t, k| {
+                const d = edgeDistance(t, p);
+                if (d > edge_margin) want = @intCast(k);
+                clear = clear and d < -edge_margin;
+            }
+            if (want == null and !clear) continue;
+            // The grid is the only pair, so it is pair 0 of list 0: its id is the triangle's index.
+            const expect = want orelse render.no_id;
+            if (want != null) inside += 1 else outside += 1;
+            const got = ids[y * size[0] + x];
+            if (got != expect) {
+                wrong += 1;
+                if (first_wrong == null) first_wrong = .{ .x = x, .y = y, .got = got, .want = expect };
+            }
+        };
+        if (first_wrong) |w|
+            self.report(false, "CPU rasteriser of a {d}-triangle grid: {d} of {d} pixels inside triangles and {d} outside away from edges disagree; at ({d}, {d}) GPU {x}, CPU {x}", .{ tris.len, wrong, inside, outside, w.x, w.y, w.got, w.want })
+        else
+            self.report(inside > 1000 and outside > 1000, "CPU rasteriser of a {d}-triangle grid: the GPU's id matches at all {d} pixels inside triangles and {d} outside, away from edges", .{ tris.len, inside, outside });
+    }
+
+    /// Check (4): the white quad faces the sun, seen from the sun's side straight on, so n.l = n.v = n.h = 1. At
+    /// roughness 1, GGX's D is 1 / pi and the visibility term 1 / 4, so with F0 = 0.04 the sun gives (1 + 0.01) / pi
+    /// of its light; the sky gives (1 + the lobe's albedo) / pi of its irradiance, by shaders/sky.slang's
+    /// skyIrradiance, mirrored here.
+    fn checkEnergy(self: *SelfTest, output: [4]u8) void {
+        const sky = render.skyUniform(environment);
+        const n = environment.sunDirection();
+        const unit: f32 = render.light_unit;
+        const sun = math.xyz(sky.sun_illuminance) * @as(math.Vec3, @splat(unit));
+        const t = n[1] * 0.5 + 0.5;
+        const irradiance = (math.xyz(sky.ground_irradiance) * @as(math.Vec3, @splat(1 - t)) + math.xyz(sky.sky_irradiance) * @as(math.Vec3, @splat(t))) * @as(math.Vec3, @splat(unit));
+        // specularAlbedo of shaders/lighting.slang at roughness 1 and n.v 1: 0.04 * 0.45237 - 0.00237.
+        const albedo: f32 = 0.04 * (0.468 - 1.04 * 0.015) + (1.04 * 0.015 - 0.018);
+        const want = (sun * @as(math.Vec3, @splat(1.01)) + irradiance * @as(math.Vec3, @splat(1 + albedo))) / @as(math.Vec3, @splat(std.math.pi));
+        const got = self.energy * @as(math.Vec3, @splat(unit));
+        var light_ok = true;
+        inline for (0..3) |c| light_ok = light_ok and @abs(got[c] - want[c]) <= energy_tolerance * want[c];
+        const exposed = got * @as(math.Vec3, @splat(environment.exposureScale()));
+        const curve = agx(exposed);
+        const bgra = self.device.colorFormat() == .bgra8_unorm;
+        const rgb: [3]u8 = if (bgra) .{ output[2], output[1], output[0] } else output[0..3].*;
+        var expect: [3]u8 = undefined;
+        var output_ok = true;
+        inline for (&expect, 0..) |*e, c| {
+            e.* = @intFromFloat(@round(curve[c] * 255));
+            output_ok = output_ok and @abs(@as(i32, e.*) - rgb[c]) <= output_tolerance;
+        }
+        self.report(light_ok and output_ok, "white rough quad facing the noon sun: reads {d:.0} lux per steradian, CPU {d:.0} (within {d}%); exposed {d:.3}, comes out of AgX as {any}, CPU {any} (within {d})", .{ got, want, energy_tolerance * 100, exposed, rgb, expect, output_tolerance });
     }
 
     fn initQuads(device: *gpu.Device) !@FieldType(SelfTest, "quads") {
@@ -477,10 +891,7 @@ pub const SelfTest = struct {
             .module = try device.createShaderModule(@embedFile("shaders/sampling")),
             .vertex_entry = "vs_main",
             .fragment_entry = "fs_main",
-            // No attributes: corners come from the vertex index. WebGPU still wants a buffer in slot 0.
-            .vertex = .{ .stride = 4, .attributes = &.{} },
             .color_format = device.colorFormat(),
-            .depth = .{ .compare = .always, .write = false },
             .cull_mode = .none,
             .bindings = &.{ .uniform, .texture, .sampler, .storage },
         });
@@ -497,14 +908,28 @@ pub const SelfTest = struct {
         const q = self.quads;
         const size = self.device.size();
         self.device.writeBuffer(q.screen, 0, std.mem.asBytes(&[4]f32{ @floatFromInt(size[0]), @floatFromInt(size[1]), 0, 0 }));
-        // The box renderer's depth texture, which its earlier frames sized to the surface.
-        var pass = f.beginRenderPass(.{ .clear_color = render.clear_color, .depth = self.renderer.depth, .clear_depth = 0 });
+        var pass = f.beginRenderPass(.{ .color = .{ .clear = quads_clear } });
         pass.setPipeline(q.pipeline);
         pass.setBindGroup(q.group);
-        pass.setVertexBuffer(q.indices);
         pass.setIndexBuffer(q.indices);
         pass.drawIndexedIndirect(q.args, 0);
         pass.end();
+    }
+
+    fn initFurnace(device: *gpu.Device) !@FieldType(SelfTest, "furnace") {
+        const pipeline = try device.createComputePipeline(.{
+            .module = try device.createShaderModule(@embedFile("shaders/furnace")),
+            .entry = "cs_main",
+            .workgroup_size = 64,
+            .bindings = &.{.storage},
+        });
+        const albedo = try device.createBuffer(.{ .size = 256 * 4, .usage = .{ .storage = true, .copy_src = true } });
+        return .{ .pipeline = pipeline, .group = try device.createBindGroup(pipeline, &.{.{ .buffer = albedo }}), .albedo = albedo };
+    }
+
+    fn freeFirst(self: *SelfTest) void {
+        self.allocator.free(self.first_pixels);
+        self.first_pixels = &.{};
     }
 
     fn report(self: *SelfTest, pass: bool, comptime fmt: []const u8, args: anytype) void {
@@ -518,8 +943,84 @@ fn distance(step: usize) f32 {
     return first_distance * std.math.pow(f32, 2, @floatFromInt(step));
 }
 
-fn clearPixel(format: gpu.TextureFormat) [4]u8 {
-    var rgba: [4]u8 = undefined;
-    for (render.clear_color, &rgba) |c, *b| b.* = @intFromFloat(@round(c * 255));
-    return if (format == .bgra8_unorm) .{ rgba[2], rgba[1], rgba[0], rgba[3] } else rgba;
+fn probePosition(i: usize) math.Vec3 {
+    return .{ @as(f32, @floatFromInt(i)) * probe_spacing, 0, 0 };
+}
+
+/// The pair lists' arguments, summed.
+fn sum(bytes: []const u8) struct { pairs: u32, kept: u32, triangles: u32 } {
+    var s: @typeInfo(@TypeOf(sum)).@"fn".return_type.? = .{ .pairs = 0, .kept = 0, .triangles = 0 };
+    for (std.mem.bytesAsSlice(shared.ClusterArgs, bytes)) |a| {
+        s.pairs += a.pairs;
+        s.kept += a.draw.instance_count;
+        s.triangles += a.triangles;
+    }
+    return s;
+}
+
+/// How many 4-byte pixels of `bytes` equal `pixel`.
+fn countEqual(bytes: []const u8, pixel: []const u8) usize {
+    var n: usize = 0;
+    for (0..bytes.len / 4) |p| n += @intFromBool(std.mem.eql(u8, bytes[p * 4 ..][0..4], pixel));
+    return n;
+}
+
+fn centre(size: [2]u32) usize {
+    return size[1] / 2 * size[0] + size[0] / 2;
+}
+
+/// The index of the pixel `world` lands in.
+fn pixelOf(v: render.View, size: [2]u32, world: math.Vec3) usize {
+    const clip = math.mulVec(v.view_proj, .{ world[0], world[1], world[2], 1 });
+    const x: usize = @intFromFloat((clip[0] / clip[3] + 1) / 2 * @as(f32, @floatFromInt(size[0])));
+    const y: usize = @intFromFloat((1 - clip[1] / clip[3]) / 2 * @as(f32, @floatFromInt(size[1])));
+    return y * size[0] + x;
+}
+
+/// Pixel `p` of a readback of the scene target, in `render.light_unit`s.
+fn scenePixel(bytes: []const u8, p: usize) math.Vec3 {
+    const h = std.mem.bytesAsSlice(f16, bytes[p * 8 ..][0..8]);
+    return .{ h[0], h[1], h[2] };
+}
+
+fn luminance(c: math.Vec3) f32 {
+    return math.dot(c, .{ 0.2126, 0.7152, 0.0722 });
+}
+
+/// The least distance in pixels from `p` to the edges of the front-facing triangle `t`, positive inside;
+/// negative infinity for a back face.
+fn edgeDistance(t: [3][2]f32, p: [2]f32) f32 {
+    // Pixel y runs down, so a counter-clockwise triangle in clip space has a negative area here.
+    const area = (t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[1][1] - t[0][1]) * (t[2][0] - t[0][0]);
+    if (area >= 0) return -std.math.inf(f32);
+    var least = std.math.inf(f32);
+    for (0..3) |k| {
+        const a = t[k];
+        const b = t[(k + 1) % 3];
+        const e: [2]f32 = .{ b[0] - a[0], b[1] - a[1] };
+        least = @min(least, ((p[0] - a[0]) * e[1] - (p[1] - a[1]) * e[0]) / @sqrt(e[0] * e[0] + e[1] * e[1]));
+    }
+    return least;
+}
+
+/// shaders/tone.slang's AgX, mirrored for check (4).
+fn agx(c: math.Vec3) math.Vec3 {
+    const inset = [3]math.Vec3{ .{ 0.842479062253094, 0.0423282422610123, 0.0423756549057051 }, .{ 0.0784335999999992, 0.878468636469772, 0.0784336 }, .{ 0.0792237451477643, 0.0791661274605434, 0.879142973793104 } };
+    const outset = [3]math.Vec3{ .{ 1.19687900512017, -0.0528968517574562, -0.0529716355144438 }, .{ -0.0980208811401368, 1.15190312990417, -0.0980434501171241 }, .{ -0.0990297440797205, -0.0989611768448433, 1.15107367264116 } };
+    const min_ev = -12.47393;
+    const max_ev = 4.026069;
+    var x = rowTimes(c, inset);
+    inline for (0..3) |k| {
+        const e = std.math.clamp(@log2(@max(x[k], 1e-10)), min_ev, max_ev);
+        const t = (e - min_ev) / (max_ev - min_ev);
+        const t2 = t * t;
+        const t4 = t2 * t2;
+        x[k] = 15.5 * t4 * t2 - 40.14 * t4 * t + 31.96 * t4 - 6.868 * t2 * t + 0.4298 * t2 + 0.1191 * t - 0.00232;
+    }
+    return std.math.clamp(rowTimes(x, outset), @as(math.Vec3, @splat(0)), @as(math.Vec3, @splat(1)));
+}
+
+/// The row vector `v` times the matrix of rows `m`, as Slang's mul(v, m).
+fn rowTimes(v: math.Vec3, m: [3]math.Vec3) math.Vec3 {
+    return m[0] * @as(math.Vec3, @splat(v[0])) + m[1] * @as(math.Vec3, @splat(v[1])) + m[2] * @as(math.Vec3, @splat(v[2]));
 }

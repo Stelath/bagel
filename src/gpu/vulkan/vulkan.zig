@@ -487,8 +487,11 @@ pub const Device = struct {
             .{ .sType = vk.VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = vk.VK_SHADER_STAGE_FRAGMENT_BIT, .module = desc.module, .pName = desc.fragment_entry },
         };
         var attributes: [max_bindings]vk.VkVertexInputAttributeDescription = undefined;
-        if (desc.vertex.attributes.len > attributes.len) return error.TooManyVertexAttributes;
-        for (desc.vertex.attributes, attributes[0..desc.vertex.attributes.len]) |a, *out| out.* = .{
+        if (desc.vertex != null and desc.vertex.?.attributes.len > attributes.len) return error.TooManyVertexAttributes;
+        // stub (milestone 5 part 2): pipelines without a vertex buffer or depth state are not implemented on Vulkan yet.
+        const vertex = desc.vertex orelse return error.Unimplemented;
+        const depth = desc.depth orelse return error.Unimplemented;
+        for (vertex.attributes, attributes[0..vertex.attributes.len]) |a, *out| out.* = .{
             .location = a.location,
             .binding = 0,
             .format = switch (a.format) {
@@ -505,15 +508,15 @@ pub const Device = struct {
                 .sType = vk.VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
                 .colorAttachmentCount = 1,
                 .pColorAttachmentFormats = &color_format,
-                .depthAttachmentFormat = vkFormat(desc.depth.format),
+                .depthAttachmentFormat = vkFormat(depth.format),
             },
             .stageCount = stages.len,
             .pStages = &stages,
             .pVertexInputState = &.{
                 .sType = vk.VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
                 .vertexBindingDescriptionCount = 1,
-                .pVertexBindingDescriptions = &.{ .binding = 0, .stride = desc.vertex.stride, .inputRate = vk.VK_VERTEX_INPUT_RATE_VERTEX },
-                .vertexAttributeDescriptionCount = @intCast(desc.vertex.attributes.len),
+                .pVertexBindingDescriptions = &.{ .binding = 0, .stride = vertex.stride, .inputRate = vk.VK_VERTEX_INPUT_RATE_VERTEX },
+                .vertexAttributeDescriptionCount = @intCast(vertex.attributes.len),
                 .pVertexAttributeDescriptions = &attributes,
             },
             .pInputAssemblyState = &.{ .sType = vk.VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO, .topology = vk.VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST },
@@ -535,8 +538,8 @@ pub const Device = struct {
             .pDepthStencilState = &.{
                 .sType = vk.VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
                 .depthTestEnable = vk.VK_TRUE,
-                .depthWriteEnable = @intFromBool(desc.depth.write),
-                .depthCompareOp = switch (desc.depth.compare) {
+                .depthWriteEnable = @intFromBool(depth.write),
+                .depthCompareOp = switch (depth.compare) {
                     .greater => vk.VK_COMPARE_OP_GREATER,
                     .less => vk.VK_COMPARE_OP_LESS,
                     .always => vk.VK_COMPARE_OP_ALWAYS,
@@ -873,7 +876,11 @@ pub const Frame = struct {
         return .{ .cmd = self.device.cmd };
     }
 
-    pub fn beginRenderPass(self: *Frame, desc: gpu.RenderPassDesc) RenderPass {
+    pub fn beginRenderPass(self: *Frame, desc_: gpu.RenderPassDesc) RenderPass {
+        // stub (milestone 5 part 2): only the old single pass, into the surface with a cleared depth texture.
+        if (desc_.color.texture != null or desc_.color.load != .clear or desc_.depth == null or desc_.depth.?.load != .clear)
+            @panic("vulkan: render passes into textures, loaded targets or without depth are not implemented yet");
+        const desc = .{ .clear_color = desc_.color.clear, .depth = desc_.depth.?.texture, .clear_depth = desc_.depth.?.clear };
         const d = self.device;
         const cmd = d.cmd;
         // The last frame's depth tests must finish before the clear overwrites the image.
@@ -916,6 +923,11 @@ pub const Frame = struct {
 
     pub fn readPixels(self: *Frame) void {
         self.read = .pixels;
+    }
+
+    pub fn readTexture(self: *Frame, texture: Texture) void {
+        _ = .{ self, texture };
+        @panic("vulkan: Frame.readTexture is not implemented yet (milestone 5 part 2)");
     }
 
     pub fn present(self: *Frame) void {
@@ -1064,6 +1076,11 @@ pub const RenderPass = struct {
         fns.vkCmdBindIndexBuffer(self.cmd, buffer.handle, 0, vk.VK_INDEX_TYPE_UINT32);
     }
 
+    pub fn draw(self: *RenderPass, vertex_count: u32, instance_count: u32) void {
+        _ = .{ self, vertex_count, instance_count };
+        @panic("vulkan: RenderPass.draw is not implemented yet (milestone 5 part 2)");
+    }
+
     pub fn drawIndexedIndirect(self: *RenderPass, args: Buffer, offset: u64) void {
         fns.vkCmdDrawIndexedIndirect(self.cmd, args.handle, offset, 1, 20);
     }
@@ -1082,6 +1099,8 @@ fn vkFormat(format: gpu.TextureFormat) vk.VkFormat {
         .bgra8_unorm => vk.VK_FORMAT_B8G8R8A8_UNORM,
         .rgba8_unorm => vk.VK_FORMAT_R8G8B8A8_UNORM,
         .rgba8_unorm_srgb => vk.VK_FORMAT_R8G8B8A8_SRGB,
+        .rgba16_float => vk.VK_FORMAT_R16G16B16A16_SFLOAT,
+        .r32_uint => vk.VK_FORMAT_R32_UINT,
         .depth32_float => vk.VK_FORMAT_D32_SFLOAT,
     };
 }
