@@ -33,6 +33,10 @@ struct View {
     uint instance_total; // baked instances
     uint capacity; // pairs each list keeps
     uint stride; // list l's pairs start at l * stride in the pair list
+    float band; // metres past the switch over which clusters and voxels share pixels (see `farClass`)
+    uint walk_threads; // threads of selection's walk, which strides its list by this many
+    float switch_px; // the switch of meshes without their own (see `farClass`); 0 for clusters at every distance
+    uint far_positions; // where each voxel record's position starts in the voxel buffer (see `FAR_RECORDS`)
 };
 
 /// A baked mesh in the geometry stream.
@@ -40,8 +44,97 @@ struct BakedMesh {
     float4 bounds; // bounding sphere in the mesh's own space: xyz centre, w radius
     uint cluster_base; // its clusters, sorted by parent_error largest first
     uint cluster_count;
-    uint _pad0, _pad1;
+    uint far_base; // its voxel levels, finest first, are far levels far_base to far_base + far_levels - 1
+    uint far_levels; // 0 without a voxel form, or with the switch off: clusters at every distance
+    float size; // side of its voxel form's cube, mesh units: the size the switch measures
+    float voxel; // side of its finest voxel, mesh units
+    float switch_px; // its own switch, or 0 for the view's
+    uint _pad0;
 };
+
+/// One voxel level of one baked mesh, with what its splats need of the mesh: three words of the voxel buffer.
+struct FarLevel {
+    float4 origin; // xyz the mesh-space corner of voxel (0, 0, 0), w the voxel's side
+    float4 bounds; // the mesh's bounding sphere
+    uint first; // its voxel records and positions
+    uint count;
+    float size; // the mesh's `BakedMesh.size` and `switch_px`
+    float switch_px;
+};
+
+/// Voxel draws per pass: two per far level, outside the band and in it, at most this many far levels.
+static const uint FAR_SLOTS = 128;
+/// The far list: where each voxel draw's instances start in it, then where its splats start in the order of
+/// their ids (pass one's draws then pass two's), then instance indices sorted by draw.
+static const uint FAR_HEADER = 4 * FAR_SLOTS;
+/// The voxel buffer: a `FarLevel` per far level, then from here the voxel records of every level, then their
+/// positions, four to a word, from `View.far_positions`.
+static const uint FAR_RECORDS = 3 * (FAR_SLOTS / 2);
+
+FarLevel farLevel(StructuredBuffer<uint4> voxels, uint i) {
+    uint4 c = voxels[3 * i + 2];
+    FarLevel l = { asfloat(voxels[3 * i]), asfloat(voxels[3 * i + 1]), c.x, c.y, asfloat(c.z), asfloat(c.w) };
+    return l;
+}
+
+/// World space, the centre of the voxel at `position` (x | y << 10 | z << 20) of level `l` of `inst`.
+float3 voxelCentre(FarLevel l, Instance inst, uint position) {
+    float3 local = l.origin.xyz + (float3(position & 1023, (position >> 10) & 1023, position >> 20) + 0.5) * l.origin.w;
+    return inst.position + rotate(inst.rotation, local) * inst.scale;
+}
+/// Instance indices fit below the flag bits of selection's lists: the dither in bits 28 up, a slot in bits 25 up.
+static const uint INSTANCE_MASK = (1u << 25) - 1;
+/// `Pair.cluster` holds the cluster below this, its instance's dither (see `farClass`) above.
+static const uint CLUSTER_MASK = (1u << 28) - 1;
+
+/// How an instance is drawn this frame.
+struct FarClass {
+    bool clusters;
+    bool voxels;
+    uint level; // of its voxel form
+    uint dither; // 0 outside the band; else 1 to 15: voxels keep the pixels whose `bayer` is below it, clusters the rest
+};
+
+/// A mesh's switch: its own, or else the view's.
+float switchOf(View view, float own) {
+    return own > 0 && view.switch_px > 0 ? own : view.switch_px;
+}
+
+/// Distance from the eye at which an instance at `scale` of a mesh of voxel cube `size` turns to voxels.
+float switchDistance(View view, float size, float switch_px, float scale) {
+    return size * scale * view.proj_px / switch_px;
+}
+
+/// The band's dither at distance `d`, `into` metres past the switch, `into` under `view.band`.
+uint ditherOf(View view, float into) {
+    return 1 + uint(into / view.band * 15);
+}
+
+/// The instance of `m` at `scale` whose sphere centre is `d` from the eye: clusters nearer than the switch, where
+/// its voxel form's cube is `switchOf` pixels tall, voxels beyond it, both over the band. The level is the coarsest whose voxel is at most the larger of one pixel and the
+/// finest voxel, a sixteenth of the object for the default bake. Same arithmetic order as `lod.farClass`.
+FarClass farClass(View view, BakedMesh m, float scale, float d) {
+    FarClass f = { true, false, 0, 0 };
+    float px = switchOf(view, m.switch_px);
+    if (m.far_levels == 0 || !(px > 0)) return f;
+    float into = d - switchDistance(view, m.size, px, scale);
+    if (into < 0) return f;
+    f.voxels = true;
+    if (view.band > 0 && into < view.band) f.dither = ditherOf(view, into);
+    else f.clusters = false;
+    float voxel_px = m.voxel * scale * view.proj_px / d;
+    while (f.level + 1 < m.far_levels && voxel_px * 2 <= 1) {
+        voxel_px *= 2;
+        f.level++;
+    }
+    return f;
+}
+
+/// A 4x4 ordered-dither value from 0 to 15 for pixel `p`.
+uint bayer(uint2 p) {
+    static const uint m[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
+    return m[(p.y & 3) * 4 + (p.x & 3)];
+}
 
 /// Which of the four pair lists a draw reads: alpha-tested in bit 1, two-sided in bit 0. Pass one fills each list
 /// from its start, pass two from its end down (`top` 1), so the two share the list's room and pair indices.
@@ -59,6 +152,8 @@ static const uint TWO_SIDED_LIST = 1;
 /// forward pass shades.
 static const uint NO_ID = 0xffffffff;
 static const uint TERRAIN_ID = 0xfffffffe;
+// From here up to TERRAIN_ID, a voxel splat: its index in the order of the far list's splat starts. Pair ids stay below.
+static const uint VOXEL_BASE = 1u << 29;
 
 
 /// Laid out as every API's indexed indirect draw arguments.
@@ -77,13 +172,25 @@ struct ClusterArgs {
     Atomic<uint> triangles; // in the pairs kept
 };
 
-/// What selection counts in a frame: pass one's four lists, then pass two's; and what pass one left for pass
-/// two to test against this frame's depth.
+/// One voxel draw: instances of one far level, in the band or not, and where the far list's scatter has got to.
+struct FarArgs {
+    DrawArgs draw;
+    Atomic<uint> cursor;
+    uint _pad0, _pad1;
+};
+
+/// What selection counts in a frame: pass one's four lists, then pass two's; what pass one left for pass two to
+/// test against this frame's depth; pass one's instances to walk; each pass's far entries; and the voxel draws,
+/// pass one's FAR_SLOTS then pass two's.
 struct Counts {
     ClusterArgs lists[8];
     Atomic<uint> retest_instances;
     Atomic<uint> retest_pairs;
-    uint _pad0, _pad1;
+    Atomic<uint> walk_instances;
+    Atomic<uint> far_first;
+    Atomic<uint> far_second;
+    uint _pad0, _pad1, _pad2;
+    FarArgs far[2 * FAR_SLOTS];
 };
 
 /// The parts of culling switched on, in `Occlusion.flags`.

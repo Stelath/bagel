@@ -20,10 +20,12 @@ pub fn main(init: std.process.Init) !u8 {
     var windowed = false;
     var shot: Shot = .{};
     // Diagnostics: `--passes` times the benchmark pass by pass, `--without PART` switches a part of culling off,
-    // `--error PX` draws clusters at that many pixels of error instead of one.
+    // `--error PX` draws clusters at that many pixels of error instead of one, `--switch PX` draws meshes from their
+    // voxel form below that many pixels (0: never).
     var passes = false;
     var culling: bagel.Culling = .{};
     var error_px: f32 = 1;
+    var switch_px: ?f32 = null;
     var i: usize = 1;
     while (i < args.len) : (i += 1) {
         if (std.mem.eql(u8, args[i], "--window")) {
@@ -56,6 +58,8 @@ pub fn main(init: std.process.Init) !u8 {
             }
         } else if (std.mem.eql(u8, args[i], "--error")) {
             error_px = std.fmt.parseFloat(f32, value orelse return usage()) catch return usage();
+        } else if (std.mem.eql(u8, args[i], "--switch")) {
+            switch_px = std.fmt.parseFloat(f32, value orelse return usage()) catch return usage();
         } else if (std.mem.eql(u8, args[i], "--time")) {
             shot.time = std.fmt.parseFloat(f32, value orelse return usage()) catch return usage();
         } else if (std.mem.eql(u8, args[i], "--look")) {
@@ -111,10 +115,11 @@ pub fn main(init: std.process.Init) !u8 {
     try game.init(&app);
     app.renderer.culling = culling;
     app.error_px = error_px;
+    if (switch_px) |px| app.renderer.far.switch_px = px;
     if (passes) device.timePasses(true);
 
     if (shot.path) |path| return writeFrame(&app, &device, init.io, path, shot);
-    // The benchmark measures both of `App.bench_view`'s views, one after the other, each once its world is loaded.
+    // The benchmark measures each of `App.bench_view`'s views, one after the other, each once its world is loaded.
     if (bench) try startBenchView(&app, 0);
     var start = bagel.platform.now();
     var last = start;
@@ -126,8 +131,8 @@ pub fn main(init: std.process.Init) !u8 {
         if (bench and frames == bench_frames) {
             try printBench(&app, &device, offscreen, start, frames, gpu_seconds, gpu_frames);
             if (passes) breakdown.print();
-            if (app.bench_view == 1) break;
-            try startBenchView(&app, 1);
+            if (app.bench_view == 2) break;
+            try startBenchView(&app, app.bench_view.? + 1);
             start = bagel.platform.now();
             frames = 0;
             gpu_seconds = 0;
@@ -190,7 +195,7 @@ const Breakdown = struct {
 const Shot = struct { path: ?[]const u8 = null, view: ?u32 = null, time: ?f32 = null, look: ?[6]f32 = null };
 
 fn usage() u8 {
-    std.debug.print("the options are --smoke, --bench, --window, --size WIDTHxHEIGHT, and --frame FILE.ppm with --view N, --look X,Y,Z,X,Y,Z and --time HOURS; for diagnostics --passes, --without occlusion|instances|clusters|frustum|cones and --error PIXELS\n", .{});
+    std.debug.print("the options are --smoke, --bench, --window, --size WIDTHxHEIGHT, and --frame FILE.ppm with --view N, --look X,Y,Z,X,Y,Z and --time HOURS; for diagnostics --passes, --without occlusion|instances|clusters|frustum|cones, --error PIXELS and --switch PIXELS\n", .{});
     return 2;
 }
 
@@ -269,8 +274,9 @@ fn printBench(app: *bagel.App, device: *bagel.gpu.Device, offscreen: bool, start
         _ = finished.fetchAdd(1, .monotonic);
         if (app.drawStats()) |s| break s;
     } else return error.NoReadback;
-    std.debug.print("in the last frame {d} instances of plain meshes visible, {d} cluster pairs drawn ({d} by occlusion's pass two) with {d} triangles, draw list {s}, {d} terrain patches with {d} triangles, {d} world instances loaded\n", .{
-        stats.instances, stats.pairs, stats.second_pairs, stats.triangles, if (stats.overflow) "OVERFLOWED" else "did not overflow", stats.terrain_patches, stats.terrain_triangles, stats.world_instances,
+    std.debug.print("in the last frame {d} instances of plain meshes visible, {d} cluster pairs drawn ({d} by occlusion's pass two) with {d} triangles, draw list {s}, {d} terrain patches with {d} triangles, {d} world instances loaded, {d} drawn as voxels with {d} splats\n", .{
+        stats.instances,         stats.pairs,           stats.second_pairs,  stats.triangles, if (stats.overflow) "OVERFLOWED" else "did not overflow", stats.terrain_patches,
+        stats.terrain_triangles, stats.world_instances, stats.far_instances, stats.splats,
     });
 }
 

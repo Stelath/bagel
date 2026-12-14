@@ -3,20 +3,25 @@
 //!
 //! 1. Compute. Each plain mesh's instance set is culled into its own indexed indirect draw. Every baked mesh
 //!    shares one geometry stream (vertices, indices, clusters, materials and three texture arrays), and one
-//!    dispatch selects (instance, cluster) pairs for every baked instance, appending each to one of four pair
-//!    lists by its material: alpha-tested or not, two-sided or not. Counts go straight into the draw arguments
-//!    and never return to the CPU. This is pass one of two-pass occlusion culling (Haar and Aaltonen 2015;
-//!    Nanite): what last frame's depth pyramid, seen from last frame's camera, hides is left for pass two.
+//!    dispatch sorts every baked instance by its size on screen: near ones are walked by a second dispatch,
+//!    which selects (instance, cluster) pairs and appends each to one of four pair lists by its material:
+//!    alpha-tested or not, two-sided or not. Far ones, under `far.switch_px` tall, are drawn from their mesh's
+//!    voxel form: a third dispatch sorts them into one voxel draw per voxel level. Counts go straight into the
+//!    draw arguments and never return to the CPU. This is pass one of two-pass occlusion culling (Haar and
+//!    Aaltonen 2015; Nanite): what last frame's depth pyramid, seen from last frame's camera, hides is left for
+//!    pass two.
 //! 2. Visibility. The terrain's depth and id, then one indexed indirect draw per list writes depth and a 32-bit
 //!    id per pixel: the pair in the upper 25 bits, the triangle in its cluster in the lower 7. One-sided lists
-//!    are back-face culled, and only the alpha-tested lists read a texture and discard.
+//!    are back-face culled, and only the alpha-tested lists read a texture and discard. Voxel splats write depth
+//!    too, so they hide what is behind them in the pyramid. Over `far.band` metres past the switch an instance
+//!    draws both ways, its clusters and its voxels keeping complementary pixels of an ordered dither.
 //! 3. Occlusion, while any of it is on: a compute pass per level builds the depth pyramid from that depth; pass
 //!    two of selection tests what pass one left against it and appends what it does not hide to the far end of
 //!    the same lists; a second visibility pass draws those. Pass two's pyramid is the next frame's pass one's.
 //!    Nothing visible is missed: whatever pass one did not draw is tested against this frame's own depth.
 //! 4. Shading, into a 16-bit float target in linear scene-referred light: the resolve shades every pixel once
-//!    from its id, or gives it the sky; then plain meshes and the terrain draw forward into the same colour and
-//!    depth targets.
+//!    from its id, or gives it the sky; then plain meshes, the terrain and the splats draw forward into the same
+//!    colour and depth targets, the last two shading only the pixels they won in the visibility passes.
 //! 5. Tone: exposure and the tone curve, into the surface.
 
 const std = @import("std");
@@ -66,8 +71,19 @@ comptime {
     std.debug.assert(list_count * pair_capacity <= 1 << 25);
 }
 
-/// What a pixel of the id target holds where nothing was drawn.
+/// What a pixel of the id target holds where nothing was drawn; from `voxel_base` up to the terrain's, a voxel splat.
 pub const no_id = 0xffff_ffff;
+pub const voxel_base = 1 << 29;
+pub const terrain_id = 0xffff_fffe;
+
+/// Instances in the stream at most: their indices share a word with flags in selection's lists.
+pub const max_instances = 1 << 25;
+/// Far levels at most, two voxel draws each per pass.
+const max_far_levels = shared.far_slots / 2;
+/// Records in one voxel level at most: a splat's vertex index keeps 20 bits for its record and corner.
+const max_level_records = 1 << 18;
+
+pub const Far = lod.Far;
 
 /// Every pair draws this many indices, counting from 0; the visibility shader collapses those past its triangles.
 const cluster_indices = blk: {
@@ -133,8 +149,12 @@ pub const Renderer = struct {
     device: *gpu.Device,
     cull_pipeline: gpu.ComputePipeline,
     forward_pipeline: gpu.RenderPipeline,
-    /// Selection's pass one, then pass two.
-    select_pipelines: [2]gpu.ComputePipeline,
+    /// Selection's pass one, its walk, then pass two.
+    select_pipelines: [3]gpu.ComputePipeline,
+    /// Sorts each pass's far entries into the far list.
+    far_pipeline: gpu.ComputePipeline,
+    /// Splats of the visibility passes, outside the band, then in it.
+    voxel_pipelines: [2]gpu.RenderPipeline,
     /// The depth pyramid's first level, from the depth, then each further level.
     pyramid_pipelines: [2]gpu.ComputePipeline,
     /// One per pair list.
@@ -162,6 +182,9 @@ pub const Renderer = struct {
     history: ?shared.Occlusion = null,
     /// The parts of culling switched on.
     culling: shared.Culling = .{},
+    far: Far = .{},
+    /// Per mesh in `baked`: its own `Far.switch_px`, or 0 for `far`'s.
+    switch_px: std.ArrayList(f32) = .empty,
     /// What each pass of the last frame did, after the sky's, for `Device.passTimes`.
     pass_labels: [64][]const u8 = undefined,
     pass_count: usize = 0,
@@ -238,8 +261,25 @@ pub const Renderer = struct {
         /// One `shared.Counts`: a `shared.ClusterArgs` per list, pass one's then pass two's, readable with
         /// `Frame.readBuffer`, then what pass one left for pass two.
         args: gpu.Buffer,
-        /// What pass one left for pass two: `instance_count` instances, then `list_count * pair_capacity` pairs.
+        /// `instance_count` words each: the instances pass one left for pass two, its walk list and the far
+        /// entries; then the pairs pass one left for pass two, at most `list_count * pair_capacity`.
         retest: gpu.Buffer,
+        /// A `shared.FarLevel` per voxel level of every mesh drawn as voxels, then their records, then each
+        /// record's voxel, four to a 16-byte word from `far_positions`.
+        voxels: gpu.Buffer,
+        far_positions: u32,
+        /// Far instances sorted by voxel draw, after `shared.far_header` words saying where each draw starts.
+        far_list: gpu.Buffer,
+        /// Index buffer of every voxel draw: two triangles per record.
+        quads: gpu.Buffer,
+        /// Records of each far level.
+        far_records: [max_far_levels]u32,
+        /// Where each voxel draw's indices start in `quads`.
+        far_first: [2 * shared.far_slots]u32,
+        far_level_count: u32,
+        /// The far list's sort for each pass, and the voxel pipelines'.
+        far_groups: [2]gpu.BindGroup,
+        voxel_groups: [2]gpu.BindGroup,
         /// Pass one's lists, then pass two's.
         visibility_groups: [2 * list_count]gpu.BindGroup,
         reference_groups: [2 * list_count]gpu.BindGroup,
@@ -255,8 +295,8 @@ pub const Renderer = struct {
         scene: gpu.Texture,
         resolve_group: gpu.BindGroup,
         tone_group: gpu.BindGroup,
-        /// Selection's pass one and pass two, which read the stream and the pyramid.
-        select_groups: [2]gpu.BindGroup,
+        /// Selection's pass one, its walk and pass two, which read the stream and the pyramid.
+        select_groups: [3]gpu.BindGroup,
         /// The pyramid's levels at this size: what each level's pass gets, and its pass's group.
         levels: [max_levels]shared.PyramidLevel,
         level_count: usize,
@@ -271,6 +311,7 @@ pub const Renderer = struct {
         const reference = try d.createShaderModule(@embedFile("shaders/reference"));
         const select = try d.createShaderModule(@embedFile("shaders/select"));
         const pyramid = try d.createShaderModule(@embedFile("shaders/pyramid"));
+        const voxel = try d.createShaderModule(@embedFile("shaders/voxel"));
         // Reversed depth: near is 1, so nearer means greater.
         const depth: gpu.DepthState = .{ .compare = .greater, .write = true };
         var self: Renderer = .{
@@ -295,6 +336,13 @@ pub const Renderer = struct {
                 .bindings = &([_]gpu.Binding{ .uniform, .storage, .storage } ++ sky_bindings),
             }),
             .select_pipelines = undefined,
+            .far_pipeline = try d.createComputePipeline(.{
+                .module = try d.createShaderModule(@embedFile("shaders/far")),
+                .entry = "cs_main",
+                .workgroup_size = workgroup_size,
+                .bindings = &.{ .uniform, .uniform, .storage, .storage, .storage },
+            }),
+            .voxel_pipelines = undefined,
             .pyramid_pipelines = undefined,
             .visibility_pipelines = undefined,
             .resolve_pipeline = try d.createRenderPipeline(.{
@@ -325,11 +373,22 @@ pub const Renderer = struct {
             .level_buffers = undefined,
             .sky = try .init(d),
         };
-        for (&self.select_pipelines, [_][:0]const u8{ "cs_first", "cs_second" }) |*pipeline, entry| pipeline.* = try d.createComputePipeline(.{
+        const select_bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .storage, .storage, .storage, .storage, .storage, .storage, .storage };
+        for (&self.select_pipelines, [_][:0]const u8{ "cs_first", "cs_walk", "cs_second" }, 0..) |*pipeline, entry, i| pipeline.* = try d.createComputePipeline(.{
             .module = select,
             .entry = entry,
             .workgroup_size = workgroup_size,
-            .bindings = &.{ .uniform, .uniform, .storage, .storage, .storage, .storage, .storage, .storage, .storage, .storage },
+            // Pass one reads neither clusters nor pairs.
+            .bindings = if (i == 0) select_bindings[0..8] else &select_bindings,
+        });
+        for (&self.voxel_pipelines, [_][:0]const u8{ "fs_id", "fs_id_band" }) |*pipeline, entry| pipeline.* = try d.createRenderPipeline(.{
+            .module = voxel,
+            .vertex_entry = "vs_main",
+            .fragment_entry = entry,
+            .color_format = .r32_uint,
+            .depth = depth,
+            .cull_mode = .none,
+            .bindings = &.{ .uniform, .storage, .storage, .storage },
         });
         for (&self.pyramid_pipelines, [_][:0]const u8{ "cs_first", "cs_down" }, [_][]const gpu.Binding{ &.{ .uniform, .storage, .texture }, &.{ .uniform, .storage } }) |*pipeline, entry, bindings|
             pipeline.* = try d.createComputePipeline(.{ .module = pyramid, .entry = entry, .workgroup_size = workgroup_size, .bindings = bindings });
@@ -365,13 +424,14 @@ pub const Renderer = struct {
     const visibility_alpha_bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .storage, .storage, .storage, .storage, .storage } ++ @as([size_classes]gpu.Binding, @splat(.texture)) ++ [_]gpu.Binding{.sampler};
     const visibility_opaque_bindings = 7;
     const material_bindings = @as([kinds.len * size_classes]gpu.Binding, @splat(.texture)) ++ [_]gpu.Binding{.sampler};
-    const resolve_bindings = [_]gpu.Binding{ .uniform, .texture, .storage, .storage, .storage, .storage, .storage, .storage } ++ material_bindings;
+    const resolve_bindings = [_]gpu.Binding{ .uniform, .texture, .storage, .storage, .storage, .storage, .storage, .storage, .storage, .storage } ++ material_bindings;
     const reference_bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .storage, .storage, .storage, .storage, .storage } ++ material_bindings;
 
     /// GPU objects belong to the device and go with `Device.deinit`.
     pub fn deinit(self: *Renderer, allocator: std.mem.Allocator) void {
         for (self.baked.items) |m| freeMesh(allocator, m);
         self.baked.deinit(allocator);
+        self.switch_px.deinit(allocator);
         for (self.bounds.items) |b| allocator.free(b);
         self.bounds.deinit(allocator);
         self.baked_instances.deinit(allocator);
@@ -416,7 +476,7 @@ pub const Renderer = struct {
     /// meshes while running or memory matters.
     pub fn addBakedMesh(self: *Renderer, allocator: std.mem.Allocator, mesh: baked.Mesh) !MeshId {
         if (unsupportedTexture(mesh) != null) return error.TextureNotSquarePowerOfTwo;
-        var copy: baked.Mesh = .{ .bounds = mesh.bounds, .vertices = &.{}, .indices = &.{}, .clusters = &.{}, .materials = &.{}, .textures = &.{}, .texture_data = &.{} };
+        var copy: baked.Mesh = .{ .bounds = mesh.bounds, .vertices = &.{}, .indices = &.{}, .clusters = &.{}, .materials = &.{}, .textures = &.{}, .texture_data = &.{}, .voxel_levels = &.{}, .bricks = &.{}, .voxels = &.{} };
         errdefer freeMesh(allocator, copy);
         copy.vertices = try dupe(allocator, baked.Vertex, mesh.vertices);
         copy.indices = try dupe(allocator, u32, mesh.indices);
@@ -424,15 +484,38 @@ pub const Renderer = struct {
         copy.materials = try dupe(allocator, baked.Material, mesh.materials);
         copy.textures = try dupe(allocator, baked.Texture, mesh.textures);
         copy.texture_data = try dupe(allocator, u8, mesh.texture_data);
+        copy.voxel_levels = try dupe(allocator, baked.VoxelLevel, mesh.voxel_levels);
+        copy.bricks = try dupe(allocator, baked.Brick, mesh.bricks);
+        copy.voxels = try dupe(allocator, baked.Voxel, mesh.voxels);
         try self.meshes.ensureUnusedCapacity(allocator, 1);
+        try self.switch_px.ensureUnusedCapacity(allocator, 1);
         try self.bounds.ensureUnusedCapacity(allocator, 1);
         const bounds = try lod.clusterBounds(allocator, mesh);
         errdefer allocator.free(bounds);
         try self.baked.append(allocator, copy);
         self.bounds.appendAssumeCapacity(bounds);
+        self.switch_px.appendAssumeCapacity(0);
         self.meshes.appendAssumeCapacity(.{ .baked = @intCast(self.baked.items.len - 1) });
         self.stale = true;
         return @intCast(self.meshes.items.len - 1);
+    }
+
+    /// Draws the instances of baked mesh `mesh` from voxels below `px` pixels instead of `far.switch_px`, from
+    /// when the stream is next built; 0 for `far.switch_px` again.
+    pub fn setSwitch(self: *Renderer, mesh: MeshId, px: f32) void {
+        self.switch_px.items[self.meshes.items[mesh].baked] = px;
+        self.stale = true;
+    }
+
+    /// The rule by which the stream draws baked mesh `i` (into `baked`) as voxels, for the CPU references.
+    pub fn farOf(self: *const Renderer, i: usize) lod.Far {
+        var levels: usize = 0;
+        for (self.baked.items[0..i]) |m| {
+            if (m.voxel_levels.len > 0 and levels + m.voxel_levels.len <= max_far_levels) levels += m.voxel_levels.len;
+        }
+        const own = self.switch_px.items[i];
+        const fits = levels + self.baked.items[i].voxel_levels.len <= max_far_levels;
+        return .{ .switch_px = if (!fits or !(self.far.switch_px > 0)) 0 else if (own > 0) own else self.far.switch_px, .band = self.far.band };
     }
 
     /// Copies `instances` to the GPU, to be drawn with `mesh` every frame from the next one on.
@@ -494,6 +577,10 @@ pub const Renderer = struct {
             .instance_total = stream.instance_count,
             .capacity = @min(self.capacity, pair_capacity),
             .stride = pair_capacity,
+            .band = self.far.band,
+            .switch_px = self.far.switch_px,
+            .far_positions = stream.far_positions,
+            .walk_threads = walkThreads(stream.instance_count),
         }));
         d.writeBuffer(self.tone_buffer, 0, std.mem.asBytes(&shared.Tone{ .exposure = environment.exposureScale() * light_unit, .curve = @backingInt(environment.tone_curve) }));
         if (self.terrain) |*t| t.prepare(d, view.view_proj, v, size);
@@ -518,7 +605,12 @@ pub const Renderer = struct {
         d.writeBuffer(self.occlusion_buffers[0], 0, std.mem.asBytes(&last));
         d.writeBuffer(self.occlusion_buffers[1], 0, std.mem.asBytes(&current));
         if (select) {
-            const args: shared.Counts = .{ .lists = @splat(.{ .draw = .{ .index_count = cluster_indices.len, .instance_count = 0 } }) };
+            var args: shared.Counts = .{ .lists = @splat(.{ .draw = .{ .index_count = cluster_indices.len, .instance_count = 0 } }), .far = undefined };
+            for (&args.far, 0..) |*a, slot| a.* = .{ .draw = .{
+                .index_count = 6 * stream.far_records[slot % shared.far_slots / 2],
+                .instance_count = 0,
+                .first_index = stream.far_first[slot],
+            } };
             d.writeBuffer(stream.args, 0, std.mem.asBytes(&args));
         }
 
@@ -533,9 +625,20 @@ pub const Renderer = struct {
         if (select) {
             compute.setPipeline(self.select_pipelines[0]);
             compute.setBindGroup(targets.select_groups[0]);
-            compute.dispatch(std.math.divCeil(u32, stream.instance_count * walk_lanes, workgroup_size) catch unreachable);
+            compute.dispatch(std.math.divCeil(u32, stream.instance_count, workgroup_size) catch unreachable);
         }
         compute.end();
+        if (select) {
+            compute = frame.beginComputePass();
+            self.label("walk");
+            compute.setPipeline(self.select_pipelines[1]);
+            compute.setBindGroup(targets.select_groups[1]);
+            compute.dispatch(walkThreads(stream.instance_count) / workgroup_size);
+            compute.end();
+            self.sortFar(frame, 0);
+            // Pass two's voxel draws start after pass one's, which the resolve needs whether or not it runs.
+            if (!occluding) self.sortFar(frame, 1);
+        }
 
         var pass = frame.beginRenderPass(.{
             .color = .{ .texture = targets.ids, .clear = @splat(no_id) },
@@ -545,6 +648,7 @@ pub const Renderer = struct {
         if (self.terrain) |*t| t.draw(&pass, t.id_pipeline, t.id_group);
         // Without pass two its lists are empty, or frozen; either way they draw here.
         self.drawLists(&pass, 0, if (occluding) list_count else 2 * list_count);
+        self.drawFar(&pass, 0, if (occluding) 1 else 2);
         pass.end();
 
         if (occluding) {
@@ -558,16 +662,18 @@ pub const Renderer = struct {
             }
             compute = frame.beginComputePass();
             self.label("select 2");
-            compute.setPipeline(self.select_pipelines[1]);
-            compute.setBindGroup(targets.select_groups[1]);
+            compute.setPipeline(self.select_pipelines[2]);
+            compute.setBindGroup(targets.select_groups[2]);
             compute.dispatch(retest_threads / workgroup_size);
             compute.end();
+            self.sortFar(frame, 1);
             pass = frame.beginRenderPass(.{
                 .color = .{ .texture = targets.ids, .load = .load },
                 .depth = .{ .texture = targets.depth, .load = .load },
             });
             self.label("visibility 2");
             self.drawLists(&pass, list_count, 2 * list_count);
+            self.drawFar(&pass, 1, 2);
             pass.end();
             self.history = current;
         }
@@ -628,6 +734,31 @@ pub const Renderer = struct {
             pass.setPipeline(self.visibility_pipelines[i % list_count]);
             pass.setBindGroup(stream.visibility_groups[i]);
             pass.drawIndexedIndirect(stream.args, i * @sizeOf(shared.ClusterArgs));
+        }
+    }
+
+    /// The far list's sort for selection's pass `p`, in a pass of its own after it.
+    fn sortFar(self: *Renderer, frame: *gpu.Frame, p: usize) void {
+        const stream = self.stream.?;
+        if (stream.far_level_count == 0) return;
+        var compute = frame.beginComputePass();
+        self.label(if (p == 0) "far sort 1" else "far sort 2");
+        compute.setPipeline(self.far_pipeline);
+        compute.setBindGroup(stream.far_groups[p]);
+        compute.dispatch(retest_threads / workgroup_size);
+        compute.end();
+    }
+
+    /// Voxel draws of selection's passes `from` to `to`: those outside the band, then those in it.
+    fn drawFar(self: *Renderer, pass: *gpu.RenderPass, from: usize, to: usize) void {
+        const stream = self.stream.?;
+        if (stream.instance_count == 0 or stream.far_level_count == 0) return;
+        pass.setIndexBuffer(stream.quads);
+        for (0..2) |band| {
+            pass.setPipeline(self.voxel_pipelines[band]);
+            pass.setBindGroup(stream.voxel_groups[band]);
+            for (from..to) |p| for (0..stream.far_level_count) |level|
+                pass.drawIndexedIndirect(stream.args, @offsetOf(shared.Counts, "far") + (p * shared.far_slots + 2 * level + band) * @sizeOf(shared.FarArgs));
         }
     }
 
@@ -695,15 +826,18 @@ pub const Renderer = struct {
         self.targets = t;
     }
 
-    /// Selection's pass one and pass two, which differ in the pyramid they test against. Needs the pyramid.
-    fn selectGroups(self: *Renderer) ![2]gpu.BindGroup {
+    /// Selection's pass one, its walk and pass two, which differ in the pyramid they test against. Needs the pyramid.
+    fn selectGroups(self: *Renderer) ![3]gpu.BindGroup {
         const s = self.stream.?;
-        var groups: [2]gpu.BindGroup = undefined;
+        var groups: [3]gpu.BindGroup = undefined;
         const pyramid = self.pyramid.?;
-        for (&groups, self.select_pipelines, self.occlusion_buffers) |*g, pipeline, occlusion| g.* = try self.device.createBindGroup(pipeline, &.{
-            .{ .buffer = self.view_buffer }, .{ .buffer = occlusion }, .{ .buffer = s.instances }, .{ .buffer = s.instance_meshes }, .{ .buffer = s.meshes },
-            .{ .buffer = s.selectables },    .{ .buffer = s.draws },   .{ .buffer = s.args },      .{ .buffer = pyramid },           .{ .buffer = s.retest },
-        });
+        for (&groups, self.select_pipelines, [_]gpu.Buffer{ self.occlusion_buffers[0], self.occlusion_buffers[0], self.occlusion_buffers[1] }, 0..) |*g, pipeline, occlusion, i| {
+            const all = [_]gpu.Resource{
+                .{ .buffer = self.view_buffer }, .{ .buffer = occlusion }, .{ .buffer = s.instances }, .{ .buffer = s.instance_meshes }, .{ .buffer = s.meshes },
+                .{ .buffer = s.args },           .{ .buffer = pyramid },   .{ .buffer = s.retest },    .{ .buffer = s.selectables },     .{ .buffer = s.draws },
+            };
+            g.* = try self.device.createBindGroup(pipeline, if (i == 0) all[0..8] else &all);
+        }
         return groups;
     }
 
@@ -712,6 +846,7 @@ pub const Renderer = struct {
         return self.device.createBindGroup(self.resolve_pipeline, &([_]gpu.Resource{
             .{ .buffer = self.view_buffer }, .{ .texture = ids },      .{ .buffer = s.instances }, .{ .buffer = s.clusters },
             .{ .buffer = s.draws },          .{ .buffer = s.indices }, .{ .buffer = s.vertices },  .{ .buffer = s.materials },
+            .{ .buffer = s.far_list },       .{ .buffer = s.voxels },
         } ++ self.materialResources(s) ++ self.sky.resources()));
     }
 
@@ -774,10 +909,79 @@ pub const Renderer = struct {
             gpu_mesh.* = .{ .bounds = m.bounds, .cluster_base = base[2], .cluster_count = @intCast(m.clusters.len) };
             base += @Vector(4, u32){ @intCast(m.vertices.len), @intCast(m.indices.len), @intCast(m.clusters.len), @intCast(m.materials.len) };
         }
+        // Every voxel level of the meshes drawn as voxels, their records, and each record's voxel.
+        var far_levels: std.ArrayList(shared.FarLevel) = .empty;
+        defer far_levels.deinit(allocator);
+        var records: std.ArrayList(baked.Voxel) = .empty;
+        defer records.deinit(allocator);
+        var positions: std.ArrayList(u32) = .empty;
+        defer positions.deinit(allocator);
+        var far_records: [max_far_levels]u32 = @splat(0);
+        for (self.baked.items, self.switch_px.items, meshes[0..self.baked.items.len]) |m, px, *gpu_mesh| {
+            const levels = m.voxel_levels;
+            // shortcut: meshes past `max_far_levels` levels keep clusters at every distance; raise FAR_SLOTS when games need more.
+            if (levels.len == 0 or far_levels.items.len + levels.len > max_far_levels) continue;
+            const l0 = levels[0];
+            gpu_mesh.far_base = @intCast(far_levels.items.len);
+            gpu_mesh.far_levels = @intCast(levels.len);
+            gpu_mesh.voxel = l0.voxel_size;
+            gpu_mesh.size = l0.voxel_size * @as(f32, @floatFromInt(@max(l0.dims[0], l0.dims[1], l0.dims[2])));
+            gpu_mesh.switch_px = px;
+            const first: u32 = @intCast(records.items.len);
+            for (levels, 0..) |l, k| {
+                const end = if (k + 1 < levels.len) levels[k + 1].first_voxel else m.voxels.len;
+                const count: u32 = @intCast(end - l.first_voxel);
+                if (count > max_level_records) return error.TooManyVoxels;
+                far_records[far_levels.items.len] = count;
+                try far_levels.append(allocator, .{
+                    .origin = .{ l.origin[0], l.origin[1], l.origin[2], l.voxel_size },
+                    .bounds = m.bounds,
+                    .first = first + l.first_voxel,
+                    .count = count,
+                    .size = gpu_mesh.size,
+                    .switch_px = px,
+                });
+                // Records follow their bricks, and each brick's its mask's bits, in order.
+                const b = l.brickDims();
+                for (m.bricks[l.first_brick..][0 .. b[0] * b[1] * b[2]], 0..) |brick, i| {
+                    var bits = brick.bits();
+                    while (bits != 0) : (bits &= bits - 1) {
+                        const bit: u32 = @ctz(bits);
+                        const at: u32 = @intCast(i);
+                        try positions.append(allocator, (at % b[0] * 4 + bit % 4) | (at / b[0] % b[1] * 4 + bit / 4 % 4) << 10 | (at / (b[0] * b[1]) * 4 + bit / 16) << 20);
+                    }
+                }
+            }
+            try records.appendSlice(allocator, @as([]const baked.Voxel, @alignCast(m.voxels)));
+            std.debug.assert(positions.items.len == records.items.len);
+        }
+        const most_records = std.mem.max(u32, &far_records);
+        // Each voxel draw's own indices carry its slot (slot << 20), since a shader cannot read the base vertex the
+        // same way on every backend, nor the first instance in core WebGPU.
+        // shortcut: 96 bytes of indices a voxel record; one draw's would do with the slot in a uniform, if records grow large.
+        var quads: std.ArrayList(u32) = .empty;
+        defer quads.deinit(allocator);
+        var far_first: [2 * shared.far_slots]u32 = @splat(0);
+        for (&far_first, 0..) |*first, slot| {
+            first.* = @intCast(quads.items.len);
+            for (0..far_records[slot % shared.far_slots / 2]) |r|
+                try quads.appendSlice(allocator, &@as([6]u32, [_]u32{ 0, 1, 2, 2, 1, 3 } + @as(@Vector(6, u32), @splat(@intCast(slot << 20 | 4 * r)))));
+        }
+        if (quads.items.len == 0) try quads.append(allocator, 0);
+        // The voxel buffer: far levels, records, then positions four to a record's 16 bytes.
+        const voxel_bytes = try allocator.alloc(u8, (shared.far_records + records.items.len + (positions.items.len + 3) / 4) * 16);
+        defer allocator.free(voxel_bytes);
+        @memset(voxel_bytes, 0);
+        @memcpy(voxel_bytes[0 .. far_levels.items.len * @sizeOf(shared.FarLevel)], std.mem.sliceAsBytes(far_levels.items));
+        @memcpy(voxel_bytes[shared.far_records * 16 ..][0 .. records.items.len * 16], std.mem.sliceAsBytes(records.items));
+        const far_positions: u32 = @intCast(shared.far_records + records.items.len);
+        @memcpy(voxel_bytes[far_positions * 16 ..][0 .. positions.items.len * 4], std.mem.sliceAsBytes(positions.items));
+
         const materials = try self.buildMaterials(allocator);
         const own: u32 = @intCast(self.baked_instances.items.len);
         // The world's slots follow the renderer's own instances.
         const count = own + if (self.streamed) |w| w.capacity() else 0;
+        if (count > max_instances) return error.TooManyInstances;
         const instances = try d.createBuffer(.{ .size = @max(1, count) * @sizeOf(Instance), .usage = storage });
         const instance_meshes = try d.createBuffer(.{ .size = @max(1, count) * 4, .usage = storage });
         if (own > 0) {
@@ -800,11 +1004,25 @@ pub const Renderer = struct {
             .arrays = materials.arrays,
             .draws = draws,
             .args = args,
-            .retest = try d.createBuffer(.{ .size = (@as(u64, count) + list_count * pair_capacity) * @sizeOf(shared.Pair), .usage = .{ .storage = true } }),
+            .retest = try d.createBuffer(.{ .size = (3 * @as(u64, count) + 2 * list_count * pair_capacity) * 4, .usage = .{ .storage = true } }),
+            .voxels = try self.upload(voxel_bytes, .{ .storage = true, .copy_src = true, .copy_dst = true }),
+            .far_positions = far_positions,
+            .far_list = try d.createBuffer(.{ .size = (shared.far_header + @as(u64, count)) * 4, .usage = .{ .storage = true, .copy_src = true } }),
+            .quads = try self.upload(std.mem.sliceAsBytes(quads.items), .{ .index = true, .copy_dst = true }),
+            .far_records = far_records,
+            .far_first = far_first,
+            .far_level_count = if (most_records > 0) @intCast(far_levels.items.len) else 0,
             .visibility_groups = undefined,
             .reference_groups = undefined,
+            .far_groups = undefined,
+            .voxel_groups = undefined,
         };
         const material = self.materialResources(s);
+        for (&s.far_groups, [_]gpu.Buffer{ self.list_buffers[0], self.list_buffers[list_count] }) |*g, p| g.* = try d.createBindGroup(self.far_pipeline, &.{
+            .{ .buffer = self.view_buffer }, .{ .buffer = p }, .{ .buffer = args }, .{ .buffer = s.retest }, .{ .buffer = s.far_list },
+        });
+        for (&s.voxel_groups, self.voxel_pipelines) |*g, pipeline|
+            g.* = try d.createBindGroup(pipeline, &.{ .{ .buffer = self.view_buffer }, .{ .buffer = instances }, .{ .buffer = s.far_list }, .{ .buffer = s.voxels } });
         for (&s.visibility_groups, &s.reference_groups, self.list_buffers, 0..) |*visibility, *reference, list, i| {
             const all = [_]gpu.Resource{
                 .{ .buffer = self.view_buffer }, .{ .buffer = list },    .{ .buffer = instances }, .{ .buffer = clusters },
@@ -924,6 +1142,9 @@ pub const Renderer = struct {
         allocator.free(@as([]const baked.Material, @alignCast(m.materials)));
         allocator.free(@as([]const baked.Texture, @alignCast(m.textures)));
         allocator.free(m.texture_data);
+        allocator.free(@as([]const baked.VoxelLevel, @alignCast(m.voxel_levels)));
+        allocator.free(@as([]const baked.Brick, @alignCast(m.bricks)));
+        allocator.free(@as([]const baked.Voxel, @alignCast(m.voxels)));
     }
 
     fn upload(self: *Renderer, bytes: []const u8, usage: gpu.BufferUsage) !gpu.Buffer {
@@ -932,6 +1153,11 @@ pub const Renderer = struct {
         return buffer;
     }
 };
+
+/// Threads of selection's walk: enough to keep the GPU busy, and few enough that a frame with little to walk costs little.
+fn walkThreads(instances: u32) u32 {
+    return std.mem.alignForward(u32, std.math.clamp(instances * walk_lanes, workgroup_size, 1 << 21), workgroup_size);
+}
 
 fn splat(x: f32) math.Vec3 {
     return @splat(x);

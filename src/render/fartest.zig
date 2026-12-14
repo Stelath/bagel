@@ -1,0 +1,387 @@
+//! The self-test's checks of the far field (src/render/renderer.zig), after the occlusion checks on the forest, on
+//! one instance of each of the game's baked meshes, each 1000 m above the one before so no camera sees two.
+//!
+//! (v0) The voxel records and their positions on the GPU are the ones a walk of each level's bricks finds, in
+//! the place its far level says. (v1) As the camera backs away from the first, doubling its distance from 12 m, every voxel draw holds the
+//! instances the CPU's rule (`lod.farClass`) gives it, and the pairs are the CPU reference's. (v2) In the band,
+//! every pixel the clusters keep and every pixel the voxels keep is on its own side of the ordered dither. (v3) At
+//! 32 pixels the voxel form covers within `max_cover` of the pixels the mesh does.
+//!
+//! Then it measures each mesh with its voxel cube `sizes` pixels tall under three suns:
+//! blurred as an eye would (Gaussian of 1.5 pixels), how far the mesh at one sample a pixel and the voxel form are
+//! from the mesh at up to 8 by 8 samples, and the voxel form's brightness against the mesh's, each over its own
+//! pixels. The plan's bar, at 32 pixels: no worse than the mesh by more than 0.5 of 255, and within 10% (20% at the
+//! low sun ahead).
+
+const std = @import("std");
+const baked = @import("baked");
+const gpu = @import("../gpu.zig");
+const math = @import("../math/math.zig");
+const lod = @import("lod.zig");
+const shared = @import("shared.zig");
+const render = @import("renderer.zig");
+const files = @import("files.zig");
+const Environment = @import("environment.zig").Environment;
+
+const distance_steps = 10;
+const first_distance = 12;
+const sizes = [_]f32{ 8, 32, 48, 64, 96 };
+const max_cover = 0.5;
+const spacing = 1000;
+/// The dither of the band check: the middle of its step, so the CPU and GPU agree.
+const band_dither = 8;
+
+/// The three suns, by time of day, and the camera's place turned from the sun's azimuth.
+const suns = [_]struct { name: []const u8, hours: f32, turn: f32 }{
+    .{ .name = "noon, side light", .hours = 12, .turn = std.math.pi / 2.0 },
+    .{ .name = "low sun 30 degrees off ahead", .hours = 6.6, .turn = 150 * std.math.rad_per_deg },
+    .{ .name = "low sun behind the camera", .hours = 6.6, .turn = 0 },
+};
+
+pub const FarTest = struct {
+    allocator: std.mem.Allocator,
+    device: *gpu.Device,
+    renderer: render.Renderer,
+    meshes: []baked.Mesh,
+    blobs: [][]const u8,
+    instances: []shared.Instance,
+    step: Step = .data,
+    index: usize = 0,
+    pending: bool = false,
+    failed: bool = false,
+    /// Of the current measurement: the background, the mesh at one sample and the voxels, each a window around
+    /// the centre of `window` pixels a side, in display-encoded 8-bit RGB.
+    images: [3][]u8 = .{ &.{}, &.{}, &.{} },
+    window: usize = 0,
+
+    const Step = enum { data, distance, band, background, mesh, voxels, reference, done };
+
+    /// Null when the game has no baked mesh.
+    pub fn init(allocator: std.mem.Allocator, io: std.Io, device: *gpu.Device) !?FarTest {
+        if (files.names.len == 0) return null;
+        var r = try render.Renderer.init(device);
+        errdefer r.deinit(allocator);
+        const blobs = try allocator.alloc([]const u8, files.names.len);
+        errdefer allocator.free(blobs);
+        const meshes = try allocator.alloc(baked.Mesh, files.names.len);
+        errdefer allocator.free(meshes);
+        const instances = try allocator.alloc(shared.Instance, files.names.len);
+        errdefer allocator.free(instances);
+        for (files.names, blobs, meshes, instances, 0..) |name, *blob, *m, *inst, k| {
+            blob.* = try files.load(io, allocator, name);
+            m.* = baked.read(blob.*) catch unreachable; // checked by `load`
+            inst.* = .{ .position = .{ 0, @floatFromInt(k * spacing), 0 }, .scale = 1, .rotation = .{ 0, 0, 0, 1 } };
+            const id = try r.addBakedMesh(allocator, m.*);
+            try r.addInstances(allocator, id, inst[0..1]);
+        }
+        r.culling = .{ .instances = false, .clusters = false };
+        return .{ .allocator = allocator, .device = device, .renderer = r, .meshes = meshes, .blobs = blobs, .instances = instances };
+    }
+
+    pub fn deinit(self: *FarTest) void {
+        for (self.images) |i| self.allocator.free(i);
+        for (self.blobs) |b| files.free(self.allocator, b);
+        self.allocator.free(self.blobs);
+        self.allocator.free(self.meshes);
+        self.allocator.free(self.instances);
+        self.renderer.deinit(self.allocator);
+    }
+
+    /// One frame. Null while checks remain, then whether all passed.
+    pub fn frame(self: *FarTest) !?bool {
+        const d = self.device;
+        var f = try d.beginFrame() orelse return null;
+        defer f.present();
+        if (self.pending) if (d.readback()) |bytes| {
+            self.pending = false;
+            try self.check(bytes);
+        };
+        if (self.step == .done) return !self.failed;
+        if (self.pending) return null;
+        self.pending = true;
+        const r = &self.renderer;
+        const image = self.step != .data and self.step != .distance and self.step != .band;
+        r.far = switch (self.step) {
+            .data, .distance, .band => .{},
+            .voxels => .{ .switch_px = 2 * self.pixels(), .band = 0 },
+            else => .{ .switch_px = 0 },
+        };
+        r.capacity = if (self.step == .background) 0 else render.pair_capacity;
+        try r.render(self.allocator, &f, self.view(), self.environment());
+        switch (self.step) {
+            .data => {
+                var records: usize = 0;
+                for (self.meshes) |m| records += m.voxels.len;
+                f.readBuffer(r.stream.?.voxels, 0, r.stream.?.far_positions * 16 + records * 4);
+            },
+            .distance => f.readBuffer(r.stream.?.args, 0, @sizeOf(shared.Counts)),
+            .band => f.readTexture(r.targets.?.ids),
+            else => {},
+        }
+        if (image) f.readPixels();
+        return null;
+    }
+
+    fn environment(self: *const FarTest) Environment {
+        if (self.step == .data or self.step == .distance or self.step == .band) return .{};
+        var e: Environment = .{ .time_of_day = suns[self.index % suns.len].hours };
+        e.exposure = e.meteredExposure();
+        return e;
+    }
+
+    /// The mesh of the current measurement, and its voxel cube's size on screen.
+    fn kind(self: *const FarTest) usize {
+        return if (self.step == .data or self.step == .distance or self.step == .band) 0 else self.index / suns.len / sizes.len;
+    }
+
+    fn pixels(self: *const FarTest) f32 {
+        return sizes[self.index / suns.len % sizes.len];
+    }
+
+    /// The reference's samples a pixel along each axis, as many as fit the frame up to 8.
+    fn supersample(self: *const FarTest) usize {
+        const s = self.device.size();
+        return std.math.clamp(@min(s[0], s[1]) / self.window, 1, 8);
+    }
+
+    fn centreOf(self: *const FarTest, k: usize) math.Vec3 {
+        return @as(math.Vec3, self.instances[k].position) + @as(math.Vec3, self.meshes[k].bounds[0..3].*);
+    }
+
+    /// Side of the voxel cube of mesh `k`, the size its switch measures.
+    fn sizeOf(self: *const FarTest, k: usize) f32 {
+        const l = self.meshes[k].voxel_levels[0];
+        return l.voxel_size * @as(f32, @floatFromInt(@max(l.dims[0], l.dims[1], l.dims[2])));
+    }
+
+    fn view(self: *const FarTest) render.View {
+        const size = self.device.size();
+        const k = self.kind();
+        const c = self.centreOf(k);
+        const native: render.View = .init(size, c + math.Vec3{ 0, 0, 1 }, c, std.math.pi / 3.0, 0.1);
+        const proj = native.lod.proj_px;
+        const dist: f32 = switch (self.step) {
+            .data, .distance => first_distance * std.math.pow(f32, 2, @floatFromInt(self.index)),
+            .band => band: {
+                const far: lod.Far = .{};
+                const switch_d = self.sizeOf(0) * proj / far.switch_px;
+                break :band switch_d + far.band * (band_dither - 1 + 0.5) / 15;
+            },
+            else => self.sizeOf(k) * proj / self.pixels(),
+        };
+        const sun = self.environment().sunDirection();
+        const turn = if (self.step == .data or self.step == .distance or self.step == .band) 0 else suns[self.index % suns.len].turn;
+        const azimuth = std.math.atan2(sun[2], sun[0]) + turn;
+        const dir: math.Vec3 = .{ @cos(azimuth), 0, @sin(azimuth) };
+        const fov: f32 = if (self.step == .reference) 2 * std.math.atan(@tan(std.math.pi / 6.0) / @as(f32, @floatFromInt(self.supersample()))) else std.math.pi / 3.0;
+        return .init(size, c + dir * @as(math.Vec3, @splat(dist)), c, fov, 0.1);
+    }
+
+    fn check(self: *FarTest, bytes: []const u8) !void {
+        switch (self.step) {
+            .data => {
+                self.checkData(bytes);
+                self.step = .distance;
+            },
+            .distance => {
+                self.checkDistance(std.mem.bytesToValue(shared.Counts, bytes));
+                self.index += 1;
+                if (self.index == distance_steps) self.step = .band;
+            },
+            .band => {
+                self.checkBand(std.mem.bytesAsSlice(u32, bytes));
+                self.step = .background;
+                self.index = 0;
+            },
+            .background, .mesh, .voxels => {
+                const at = @backingInt(self.step) - @backingInt(Step.background);
+                const k = self.kind();
+                const r_px = self.meshes[k].bounds[3] * self.pixels() / self.sizeOf(k);
+                self.window = 2 * (@as(usize, @intFromFloat(@ceil(r_px))) + 4);
+                self.allocator.free(self.images[at]);
+                self.images[at] = try self.crop(bytes, 1);
+                self.step = @fromBackingInt(@intCast(@backingInt(self.step) + 1));
+            },
+            .reference => {
+                const ref = try self.crop(bytes, self.supersample());
+                defer self.allocator.free(ref);
+                self.measure(ref);
+                self.index += 1;
+                self.step = if (self.index == self.meshes.len * sizes.len * suns.len) .done else .background;
+            },
+            .done => unreachable,
+        }
+    }
+
+    /// (v0) Each voxel of each level, found from its brick's mask and base, has its record and position where its
+    /// far level puts it.
+    fn checkData(self: *FarTest, bytes: []const u8) void {
+        const positions = self.renderer.stream.?.far_positions * 16;
+        var level: usize = 0;
+        var checked: usize = 0;
+        var wrong: usize = 0;
+        for (self.meshes) |m| for (m.voxel_levels) |l| {
+            const far = std.mem.bytesToValue(shared.FarLevel, bytes[level * @sizeOf(shared.FarLevel) ..][0..@sizeOf(shared.FarLevel)]);
+            level += 1;
+            const b = l.brickDims();
+            for (0..l.dims[2]) |z| for (0..l.dims[1]) |y| for (0..l.dims[0]) |x| {
+                const brick = m.bricks[l.first_brick + (z / 4 * b[1] + y / 4) * b[0] + x / 4];
+                const bit: u6 = @intCast(x % 4 + y % 4 * 4 + z % 4 * 16);
+                const mask = brick.bits();
+                if (mask >> bit & 1 == 0) continue;
+                const record = brick.base + @popCount(mask & ((@as(u64, 1) << bit) - 1));
+                const at = far.first + (record - l.first_voxel);
+                checked += 1;
+                const position = std.mem.readInt(u32, bytes[positions + at * 4 ..][0..4], .little);
+                const same = std.mem.eql(u8, bytes[(shared.far_records + at) * 16 ..][0..16], std.mem.asBytes(&m.voxels[record]));
+                wrong += @intFromBool(!same or position != x | y << 10 | z << 20);
+            };
+        };
+        self.report(checked > 0 and wrong == 0, "far field: voxel records and positions on the GPU against a walk of every level's bricks: {d} voxels, {d} wrong", .{ checked, wrong });
+    }
+
+    /// (v1) Every voxel draw's instances and the pairs against the CPU's.
+    fn checkDistance(self: *FarTest, counts: shared.Counts) void {
+        const r = &self.renderer;
+        const v = self.view();
+        var want: [shared.far_slots]u32 = @splat(0);
+        var want_pairs: u32 = 0;
+        var base: u32 = 0;
+        for (self.meshes, self.instances, 0..) |m, inst, k| {
+            const far = r.farOf(k);
+            want_pairs += lod.countPairs(v.lod, m, far, r.bounds.items[k], &.{inst});
+            const f = lod.farClass(v.lod, m, far, inst);
+            if (f.voxels and @import("cull.zig").visible(v.lod.planes, m.bounds, inst)) want[2 * (base + f.level) + @intFromBool(f.dither != 0)] += 1;
+            if (far.switch_px > 0) base += @intCast(m.voxel_levels.len);
+        }
+        var got: [shared.far_slots]u32 = undefined;
+        for (&got, counts.far[0..shared.far_slots], counts.far[shared.far_slots..]) |*g, a, b| g.* = a.draw.instance_count + b.draw.instance_count;
+        var pairs: u32 = 0;
+        for (counts.lists) |a| pairs += a.pairs;
+        const level = for (got, 0..) |g, s| {
+            if (g > 0) break @as(?usize, s);
+        } else null;
+        self.report(std.mem.eql(u32, &got, &want) and pairs == want_pairs, "far field, lone instance at {d} m: voxel draw {?d} (level {?d}, {s}), {d} pairs; CPU the same draws: {}, {d} pairs", .{
+            first_distance * std.math.pow(f32, 2, @floatFromInt(self.index)), level, if (level) |s| s / 2 else null, if (level) |s| if (s % 2 == 1) "in the band" else "past it" else "none", pairs, std.mem.eql(u32, &got, &want), want_pairs,
+        });
+    }
+
+    /// (v2) Cluster pixels where the dither is at or over the band's, voxel pixels under it.
+    fn checkBand(self: *FarTest, ids: []align(1) const u32) void {
+        const width = self.device.size()[0];
+        const bayer = [16]u32{ 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
+        var clusters: usize = 0;
+        var voxels: usize = 0;
+        var wrong: usize = 0;
+        for (ids, 0..) |id, p| {
+            if (id == render.no_id or id == render.terrain_id) continue;
+            const b = bayer[(p / width % 4) * 4 + p % width % 4];
+            if (id >= render.voxel_base) {
+                voxels += 1;
+                wrong += @intFromBool(b >= band_dither);
+            } else {
+                clusters += 1;
+                wrong += @intFromBool(b < band_dither);
+            }
+        }
+        self.report(clusters > 0 and voxels > 0 and wrong == 0, "far field, band at dither {d} of 16: {d} pixels from clusters, {d} from voxels, {d} on the other's side of the dither", .{ band_dither, clusters, voxels, wrong });
+    }
+
+    /// The window of `self.window` pixels a side around the centre of `bytes`, a frame `scale` times as zoomed, box
+    /// filtered down in linear light, display-encoded RGB.
+    fn crop(self: *FarTest, bytes: []const u8, scale: usize) ![]u8 {
+        const size = self.device.size();
+        const n = self.window;
+        const out = try self.allocator.alloc(u8, n * n * 3);
+        const bgra = self.device.colorFormat() == .bgra8_unorm;
+        for (0..n) |y| for (0..n) |x| {
+            var sum: [3]f32 = @splat(0);
+            for (0..scale) |j| for (0..scale) |i| {
+                const px = size[0] / 2 - n / 2 * scale + x * scale + i;
+                const py = size[1] / 2 - n / 2 * scale + y * scale + j;
+                const p = bytes[(py * size[0] + px) * 4 ..][0..4];
+                const rgb: [3]u8 = if (bgra) .{ p[2], p[1], p[0] } else p[0..3].*;
+                for (0..3) |c| sum[c] += srgbToLinear(rgb[c]);
+            };
+            for (0..3) |c| out[(y * n + x) * 3 + c] = linearToSrgb(sum[c] / @as(f32, @floatFromInt(scale * scale)));
+        };
+        return out;
+    }
+
+    /// The blurred difference of the mesh and the voxels from the reference, and their brightness.
+    fn measure(self: *FarTest, ref: []const u8) void {
+        const n = self.window;
+        const a = self.allocator;
+        const blurred = [_]?[]f32{ blur(a, self.images[1], n), blur(a, self.images[2], n), blur(a, ref, n) };
+        defer for (blurred) |b| if (b) |x| a.free(x);
+        if (blurred[0] == null or blurred[1] == null or blurred[2] == null) return self.report(false, "far field measurement: out of memory", .{});
+        var errors: [2]f32 = undefined;
+        for (&errors, blurred[0..2]) |*e, b| {
+            var sum: f64 = 0;
+            for (b.?, blurred[2].?) |x, y| sum += (x - y) * (x - y);
+            e.* = @floatCast(@sqrt(sum / @as(f64, @floatFromInt(b.?.len))));
+        }
+        // Brightness of each form's own pixels: those 2 of 255 or more from the background.
+        var light: [2]f64 = @splat(0);
+        var covered: [2]usize = @splat(0);
+        for (&light, &covered, self.images[1..3]) |*l, *c, img| for (0..n * n) |p| {
+            var most: u8 = 0;
+            for (img[p * 3 ..][0..3], self.images[0][p * 3 ..][0..3]) |x, y| most = @max(most, @max(x, y) - @min(x, y));
+            if (most < 2) continue;
+            c.* += 1;
+            l.* += luminance(img[p * 3 ..][0..3].*);
+        };
+        const off = if (covered[0] > 0 and covered[1] > 0) (light[1] / @as(f64, @floatFromInt(covered[1]))) / (light[0] / @as(f64, @floatFromInt(covered[0]))) - 1 else 1;
+        const ss = self.supersample();
+        const fmt = "far field, {s} at {d} pixels, {s}: blurred difference from {d}x{d} samples a pixel: mesh {d:.2}, voxels {d:.2} of 255; brightness of the voxels' {d} pixels against the mesh's {d}: {d:.1}%";
+        const args = .{ files.names[self.kind()], self.pixels(), suns[self.index % suns.len].name, ss, ss, errors[0], errors[1], covered[1], covered[0], off * 100 };
+        const cover = @as(f32, @floatFromInt(covered[1])) / @as(f32, @floatFromInt(@max(covered[0], 1))) - 1;
+        if (self.pixels() == 32) {
+            self.report(covered[0] > 0 and @abs(cover) <= max_cover, fmt ++ "; cover within {d:.0}%", args ++ .{max_cover * 100});
+        } else std.log.info(fmt, args);
+    }
+
+    fn report(self: *FarTest, pass: bool, comptime fmt: []const u8, args: anytype) void {
+        std.log.info("self-test " ++ fmt ++ ": {s}", args ++ .{if (pass) "pass" else "FAIL"});
+        if (!pass) self.failed = true;
+    }
+};
+
+/// A Gaussian blur of sigma 1.5 pixels, out to 4, of an `n`-pixel-square RGB image, edges clamped; null when out of memory.
+fn blur(allocator: std.mem.Allocator, image: []const u8, n: usize) ?[]f32 {
+    var weights: [9]f32 = undefined;
+    var total: f32 = 0;
+    for (&weights, 0..) |*w, i| {
+        const x = @as(f32, @floatFromInt(i)) - 4;
+        w.* = @exp(-x * x / (2 * 1.5 * 1.5));
+        total += w.*;
+    }
+    const across = allocator.alloc(f32, n * n * 3) catch return null;
+    defer allocator.free(across);
+    const out = allocator.alloc(f32, n * n * 3) catch return null;
+    for (0..n) |y| for (0..n) |x| for (0..3) |c| {
+        var sum: f32 = 0;
+        for (weights, 0..) |w, i| sum += w * @as(f32, @floatFromInt(image[(y * n + std.math.clamp(x + i, 4, n + 3) - 4) * 3 + c]));
+        across[(y * n + x) * 3 + c] = sum / total;
+    };
+    for (0..n) |y| for (0..n) |x| for (0..3) |c| {
+        var sum: f32 = 0;
+        for (weights, 0..) |w, i| sum += w * across[((std.math.clamp(y + i, 4, n + 3) - 4) * n + x) * 3 + c];
+        out[(y * n + x) * 3 + c] = sum / total;
+    };
+    return out;
+}
+
+fn srgbToLinear(c: u8) f32 {
+    const x = @as(f32, @floatFromInt(c)) / 255;
+    return if (x <= 0.04045) x / 12.92 else std.math.pow(f32, (x + 0.055) / 1.055, 2.4);
+}
+
+fn linearToSrgb(x: f32) u8 {
+    const s = if (x <= 0.0031308) x * 12.92 else 1.055 * std.math.pow(f32, x, 1.0 / 2.4) - 0.055;
+    return @intFromFloat(@round(std.math.clamp(s, 0, 1) * 255));
+}
+
+fn luminance(rgb: [3]u8) f64 {
+    return 0.2126 * srgbToLinear(rgb[0]) + 0.7152 * srgbToLinear(rgb[1]) + 0.0722 * srgbToLinear(rgb[2]);
+}

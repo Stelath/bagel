@@ -32,6 +32,8 @@
 //! Occlusion culling: occlusiontest.zig's checks, on the forest from `lod_cameras`, turning a quarter each frame
 //! inside it and stepping through a trunk.
 //!
+//! The far field: fartest.zig's checks, on each of the game's baked meshes.
+//!
 //! Then, when the game has a world and a baked mesh, worldtest.zig's checks of the world.
 
 const std = @import("std");
@@ -49,6 +51,7 @@ const skyIlluminance = @import("environment.zig").skyIlluminance;
 const sky = @import("sky.zig");
 const WorldTest = @import("worldtest.zig").WorldTest;
 const occlusion_test = @import("occlusiontest.zig");
+const FarTest = @import("fartest.zig").FarTest;
 
 /// Noon at midsummer, 45 degrees north, exposed for full sun.
 const environment: Environment = .{};
@@ -359,6 +362,8 @@ pub const SelfTest = struct {
     /// The occlusion checks on the forest, before the world's; null when the game has no baked mesh.
     occlusion: ?occlusion_test.OcclusionTest = null,
     occlusion_shots: []occlusion_test.Shot = &.{},
+    /// The far field's checks, after the occlusion checks; null when the game has no baked mesh.
+    far_test: ?FarTest = null,
     /// Check (4)'s furnace: a compute pipeline writing 256 albedos.
     furnace: struct { pipeline: gpu.ComputePipeline, group: gpu.BindGroup, albedo: gpu.Buffer },
     /// The sky's checks: `probe_count` `shared.Probe`s answered into a row of `target`, through `probe_renderer`'s sky.
@@ -478,6 +483,8 @@ pub const SelfTest = struct {
         errdefer lod_renderer.deinit(allocator);
         _ = try lod_renderer.addBakedMesh(allocator, self.lod_mesh);
         try lod_renderer.addInstances(allocator, 0, trees);
+        // Clusters at every distance for the checks of clustered LOD and shading; the far field's have their own.
+        lod_renderer.far.switch_px = 0;
         var opaque_renderer = try render.Renderer.init(device);
         errdefer opaque_renderer.deinit(allocator);
         const materials = try allocator.alloc(baked.Material, self.lod_mesh.materials.len);
@@ -490,17 +497,20 @@ pub const SelfTest = struct {
         opaque_mesh.materials = materials;
         _ = try opaque_renderer.addBakedMesh(allocator, opaque_mesh);
         try opaque_renderer.addInstances(allocator, 0, trees);
+        opaque_renderer.far.switch_px = 0;
         self.lod_renderer = lod_renderer;
         self.opaque_renderer = opaque_renderer;
         self.lod_blob = blob;
         self.lod_instances = trees;
         self.occlusion_shots = try forestShots(allocator, trees[forest_side * forest_side / 2]);
+        self.far_test = try FarTest.init(allocator, io, device);
         self.world_test = try WorldTest.init(allocator, io, device, self.lod_mesh);
         return self;
     }
 
     pub fn deinit(self: *SelfTest) void {
         if (self.world_test) |*w| w.deinit();
+        if (self.far_test) |*t| t.deinit();
         if (self.occlusion) |*o| o.deinit();
         self.allocator.free(self.occlusion_shots);
         self.allocator.free(self.first_pixels);
@@ -519,13 +529,23 @@ pub const SelfTest = struct {
     /// Renders one frame. Returns null while checks remain, then whether all of them passed.
     pub fn frame(self: *SelfTest) !?bool {
         if (self.step == .done and self.occlusion_shots.len > 0) {
-            if (self.occlusion == null) self.occlusion = try .init(self.allocator, self.device, &self.lod_renderer.?, "forest", self.occlusion_shots);
+            if (self.occlusion == null) {
+                self.lod_renderer.?.far = .{};
+                self.occlusion = try .init(self.allocator, self.device, &self.lod_renderer.?, "forest", self.occlusion_shots);
+            }
             const passed = try self.occlusion.?.frame() orelse return null;
             self.failed = self.failed or !passed;
             self.allocator.free(self.occlusion_shots);
             self.occlusion_shots = &.{};
             return null;
         }
+        if (self.step == .done) if (self.far_test) |*t| {
+            const passed = try t.frame() orelse return null;
+            self.failed = self.failed or !passed;
+            t.deinit();
+            self.far_test = null;
+            return null;
+        };
         if (self.step == .done) if (self.world_test) |*w| return if (try w.frame()) |passed| passed and !self.failed else null;
         var f = try self.device.beginFrame() orelse return null;
         if (self.pending) if (self.device.readback()) |bytes| {
@@ -569,7 +589,7 @@ pub const SelfTest = struct {
                     .count => f.readBuffer(self.renderer.sets.items[0].args, @offsetOf(shared.DrawArgs, "instance_count"), 4),
                     .id_pairs => f.readBuffer(r.stream.?.draws, 0, render.list_count * render.pair_capacity * @sizeOf(shared.Pair)),
                     .furnace => f.readBuffer(self.furnace.albedo, 0, 256 * 4),
-                    else => f.readBuffer(r.stream.?.args, 0, 2 * render.list_count * @sizeOf(shared.ClusterArgs)),
+                    else => f.readBuffer(r.stream.?.args, 0, @sizeOf(shared.Counts)),
                 },
                 .pixels => f.readPixels(),
                 .ids => f.readTexture(t.?.ids),
@@ -687,15 +707,15 @@ pub const SelfTest = struct {
             },
             .pairs => {
                 const got = sum(bytes);
-                const want = lod.countPairs(v.lod, self.lod_mesh, self.lodBounds(), self.lod_instances);
+                const want = lod.countPairs(v.lod, self.lod_mesh, self.lod_renderer.?.farOf(0), self.lodBounds(), self.lod_instances);
                 self.report(got.pairs == want and got.kept == got.pairs, "lod camera {d}: pairs: GPU {d} ({d} kept, {d} triangles), CPU {d}", .{ i, got.pairs, got.kept, got.triangles, want });
                 self.step = .detail_image;
             },
             .overflow => {
-                const want = lod.countPairs(v.lod, self.lod_mesh, self.lodBounds(), self.lod_instances);
+                const want = lod.countPairs(v.lod, self.lod_mesh, self.lod_renderer.?.farOf(0), self.lodBounds(), self.lod_instances);
                 var exact = true;
                 var overflowed = false;
-                for (std.mem.bytesAsSlice(shared.ClusterArgs, bytes)) |a| {
+                for (std.mem.bytesAsSlice(shared.ClusterArgs, bytes[0 .. 2 * render.list_count * @sizeOf(shared.ClusterArgs)])) |a| {
                     exact = exact and a.draw.instance_count == @min(a.pairs, tiny_capacity);
                     overflowed = overflowed or a.pairs > tiny_capacity;
                 }
@@ -880,7 +900,7 @@ pub const SelfTest = struct {
                 if (at >= self.frozen_args[list].draw.instance_count and at < render.pair_capacity - self.frozen_args[render.list_count + list].draw.instance_count) break :ok false;
                 const p = self.frozen_pairs[pair];
                 if (p.instance >= self.lod_instances.len or p.cluster >= self.lod_mesh.clusters.len) break :ok false;
-                const c = self.lod_mesh.clusters[p.cluster];
+                const c = self.lod_mesh.clusters[p.cluster & shared.cluster_mask];
                 const m = self.lod_mesh.materials[c.material()];
                 const want_list = @as(u32, if (m.alpha_cutoff > 0) 2 else 0) + m.two_sided;
                 break :ok id & 127 < c.triangleCount() and list == want_list;
@@ -1211,7 +1231,7 @@ fn probePosition(i: usize) math.Vec3 {
 /// The pair lists' arguments, summed.
 fn sum(bytes: []const u8) struct { pairs: u32, kept: u32, triangles: u32 } {
     var s: @typeInfo(@TypeOf(sum)).@"fn".return_type.? = .{ .pairs = 0, .kept = 0, .triangles = 0 };
-    for (std.mem.bytesAsSlice(shared.ClusterArgs, bytes)) |a| {
+    for (std.mem.bytesAsSlice(shared.ClusterArgs, bytes[0 .. 2 * render.list_count * @sizeOf(shared.ClusterArgs)])) |a| {
         s.pairs += a.pairs;
         s.kept += a.draw.instance_count;
         s.triangles += a.triangles;

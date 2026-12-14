@@ -24,6 +24,7 @@ struct VsOut {
     float3 normal : NORMAL;
     float2 uv : TEXCOORD;
     nointerpolation uint material : MATERIAL;
+    nointerpolation uint dither : DITHER;
 };
 
 [shader("vertex")]
@@ -34,8 +35,9 @@ VsOut vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     o.normal = float3(0, 1, 0);
     o.uv = 0;
     Pair p = draws[list.index * view.stride + (list.top != 0 ? view.stride - 1 - iid : iid)];
-    Cluster cl = clusters[p.cluster];
+    Cluster cl = clusters[p.cluster & CLUSTER_MASK];
     o.material = materialIndex(cl);
+    o.dither = p.cluster >> 28;
     if (vid >= triangleCount(cl) * 3) return o;
     Instance inst = instances[p.instance];
     Vertex v = vertices[indices[cl.index_offset + vid]];
@@ -48,6 +50,7 @@ VsOut vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
 
 [shader("fragment")]
 float4 fs_main(VsOut input, bool front : SV_IsFrontFace) : SV_Target {
+    if (bayer(uint2(input.position.xy)) < input.dither) discard;
     Material m = materials[input.material];
     float2 uv_dx = ddx(input.uv);
     float2 uv_dy = ddy(input.uv);
