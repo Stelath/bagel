@@ -70,6 +70,8 @@ pub const Renderer = struct {
     /// `cluster_indices`, the index buffer of every cluster draw.
     cluster_indices: gpu.Buffer,
     depth: gpu.Texture,
+    /// The surface size `depth` was made for.
+    depth_size: [2]u32,
     meshes: std.ArrayList(GpuMesh) = .empty,
     sets: std.ArrayList(Set) = .empty,
 
@@ -145,7 +147,8 @@ pub const Renderer = struct {
                 .bindings = &.{ .uniform, .storage, .storage, .storage, .storage, .storage },
             }),
             .cluster_indices = indices,
-            .depth = try device.createDepthTexture(size[0], size[1]),
+            .depth = try createDepth(device, size),
+            .depth_size = size,
         };
     }
 
@@ -199,19 +202,25 @@ pub const Renderer = struct {
             .camera = camera,
             .args = args,
             .cull_group = if (m.clusters) |clusters|
-                try d.createBindGroup(self.select_pipeline, &.{ camera, stored, clusters, list, args })
+                try d.createBindGroup(self.select_pipeline, &.{ .{ .buffer = camera }, .{ .buffer = stored }, .{ .buffer = clusters }, .{ .buffer = list }, .{ .buffer = args } })
             else
-                try d.createBindGroup(self.cull_pipeline, &.{ camera, stored, list, args }),
+                try d.createBindGroup(self.cull_pipeline, &.{ .{ .buffer = camera }, .{ .buffer = stored }, .{ .buffer = list }, .{ .buffer = args } }),
             .draw_group = if (m.clusters) |clusters|
-                try d.createBindGroup(self.cluster_pipeline, &.{ camera, stored, clusters, list, m.indices, m.vertices })
+                try d.createBindGroup(self.cluster_pipeline, &.{ .{ .buffer = camera }, .{ .buffer = stored }, .{ .buffer = clusters }, .{ .buffer = list }, .{ .buffer = m.indices }, .{ .buffer = m.vertices } })
             else
-                try d.createBindGroup(self.draw_pipeline, &.{ camera, stored, list }),
+                try d.createBindGroup(self.draw_pipeline, &.{ .{ .buffer = camera }, .{ .buffer = stored }, .{ .buffer = list } }),
         });
         return @intCast(self.sets.items.len - 1);
     }
 
-    /// Culls, selects and draws every set into `frame`.
-    pub fn render(self: *Renderer, frame: *gpu.Frame, view: View) void {
+    /// Culls, selects and draws every set into `frame`, first rebuilding the depth texture if the surface changed size.
+    pub fn render(self: *Renderer, frame: *gpu.Frame, view: View) !void {
+        const size = self.device.size();
+        if (!std.meta.eql(size, self.depth_size)) {
+            self.device.destroyTexture(self.depth);
+            self.depth = try createDepth(self.device, size);
+            self.depth_size = size;
+        }
         for (self.sets.items) |set| {
             const mesh = self.meshes.items[set.mesh];
             const v = view.lod;
@@ -253,6 +262,10 @@ pub const Renderer = struct {
             pass.drawIndexedIndirect(set.args, 0);
         }
         pass.end();
+    }
+
+    fn createDepth(device: *gpu.Device, size: [2]u32) !gpu.Texture {
+        return device.createTexture(.{ .width = size[0], .height = size[1], .format = .depth32_float, .usage = .{ .render_target = true } });
     }
 
     fn upload(self: *Renderer, bytes: []const u8, usage: gpu.BufferUsage) !gpu.Buffer {

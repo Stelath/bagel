@@ -1,5 +1,7 @@
 //! Stand-in for the forest: one million boxes over a 4 km square, seen from a camera on a scripted loop,
-//! and a few thousand generated trees, drawn with clustered LOD, along the camera's path.
+//! and a few thousand generated trees, drawn with clustered LOD, along the camera's path. The first key
+//! or mouse button hands the camera to the player: hold the right button to look, WASD to move, Q and E
+//! for down and up, Shift to go faster.
 
 const std = @import("std");
 const bagel = @import("bagel");
@@ -12,7 +14,15 @@ const tree_count = 3000;
 /// Trees stand in a ring this far either side of the camera's 1 km circle.
 const tree_band = 150;
 
+/// Metres per second, and with Shift held.
+const fly_speed = 30;
+const fast_speed = 150;
+/// Radians per window coordinate of mouse movement.
+const look_speed = 0.003;
+
 var time: f32 = 0;
+/// Set once the player takes over; null while the scripted loop flies.
+var free: ?struct { yaw: f32, pitch: f32 } = null;
 
 pub fn init(app: *bagel.App) !void {
     const box = try app.addMesh(bagel.shapes.box);
@@ -47,8 +57,34 @@ pub fn init(app: *bagel.App) !void {
     try app.addInstances(tree, trees);
 }
 
-/// Circles the square at 1 km radius, bobbing between 20 and 60 m, looking ahead and down.
 pub fn update(app: *bagel.App, dt: f32) !void {
+    const in = &app.input;
+    if (free == null and (in.keys.count() > 0 or in.buttons.count() > 0)) {
+        const d = math.normalize(app.camera.target - app.camera.position);
+        free = .{ .yaw = std.math.atan2(d[2], d[0]), .pitch = std.math.asin(d[1]) };
+    }
+    const f = if (free) |*f| f else return circle(app, dt);
+    if (in.buttonHeld(.right)) {
+        f.yaw += in.mouse_delta[0] * look_speed;
+        f.pitch = std.math.clamp(f.pitch - in.mouse_delta[1] * look_speed, -1.5, 1.5);
+    }
+    const forward: math.Vec3 = .{ @cos(f.pitch) * @cos(f.yaw), @sin(f.pitch), @cos(f.pitch) * @sin(f.yaw) };
+    const right = math.normalize(math.cross(forward, .{ 0, 1, 0 }));
+    const up: math.Vec3 = .{ 0, 1, 0 };
+    var move: math.Vec3 = @splat(0);
+    if (in.held(.w)) move += forward;
+    if (in.held(.s)) move -= forward;
+    if (in.held(.d)) move += right;
+    if (in.held(.a)) move -= right;
+    if (in.held(.e)) move += up;
+    if (in.held(.q)) move -= up;
+    const speed: f32 = if (in.held(.left_shift) or in.held(.right_shift)) fast_speed else fly_speed;
+    if (math.length(move) > 0) app.camera.position += math.normalize(move) * @as(math.Vec3, @splat(speed * dt));
+    app.camera.target = app.camera.position + forward;
+}
+
+/// Circles the square at 1 km radius, bobbing between 20 and 60 m, looking ahead and down.
+fn circle(app: *bagel.App, dt: f32) void {
     time += dt;
     const a = time * 0.04;
     const ahead = a + 0.15;

@@ -30,10 +30,12 @@ fn class(name: [*:0]const u8) Id {
 const MTLClearColor = extern struct { r: f64, g: f64, b: f64, a: f64 };
 const MTLOrigin = extern struct { x: usize, y: usize, z: usize };
 const MTLSize = extern struct { w: usize, h: usize, d: usize };
+const MTLRegion = extern struct { origin: MTLOrigin, size: MTLSize };
 const CGSize = extern struct { w: f64, h: f64 };
 
 const pixel_bgra8_unorm: usize = 80;
 const pixel_rgba8_unorm: usize = 70;
+const pixel_rgba8_unorm_srgb: usize = 71;
 const pixel_depth32_float: usize = 252;
 const load_clear: usize = 2;
 const store_store: usize = 1;
@@ -42,7 +44,10 @@ const primitive_triangle: usize = 3;
 const index_uint32: usize = 1;
 const storage_shared: usize = 0;
 const storage_private: usize = 2;
+const texture_usage_shader_read: usize = 1;
 const texture_usage_render_target: usize = 4;
+const texture_type_2d: usize = 2;
+const texture_type_2d_array: usize = 3;
 const vertex_float3: usize = 30;
 const winding_counter_clockwise: usize = 1;
 const status_completed: usize = 4;
@@ -50,15 +55,17 @@ const utf8: usize = 4;
 
 /// Shader buffers take indices 0..n, so the vertex buffer sits at the top of Metal's 31 slots.
 const vertex_buffer_index = 30;
-const max_bindings = 8;
+const max_bindings = 16;
 
 pub const Buffer = Id;
 pub const Texture = Id;
+/// An MTLSamplerState.
+pub const Sampler = Id;
 /// An MTLLibrary.
 pub const ShaderModule = Id;
 pub const RenderPipeline = struct { state: Id, depth: Id, cull: usize };
 pub const ComputePipeline = struct { state: Id, workgroup_size: usize };
-pub const BindGroup = struct { buffers: [max_bindings]Id, len: usize };
+pub const BindGroup = struct { resources: [max_bindings]gpu.Resource, len: usize };
 
 pub const Device = struct {
     view: sdl.SDL_MetalView,
@@ -117,6 +124,12 @@ pub const Device = struct {
         return .{ self.width, self.height };
     }
 
+    /// The layer takes the size in `beginFrame`, which also restores it whenever SDL resets the layer to the window's size.
+    pub fn resize(self: *Device, width: u32, height: u32) void {
+        self.width = width;
+        self.height = height;
+    }
+
     pub fn colorFormat(self: *const Device) gpu.TextureFormat {
         _ = self;
         return .bgra8_unorm;
@@ -134,13 +147,58 @@ pub const Device = struct {
         @memcpy(contents[@intCast(offset)..][0..data.len], data);
     }
 
-    pub fn createDepthTexture(self: *Device, width: u32, height: u32) !Texture {
-        const pool = objc_autoreleasePoolPush();
-        defer objc_autoreleasePoolPop(pool);
-        const desc = msg(Id, class("MTLTextureDescriptor"), "texture2DDescriptorWithPixelFormat:width:height:mipmapped:", .{ pixel_depth32_float, @as(usize, width), @as(usize, height), false });
-        msg(void, desc, "setUsage:", .{texture_usage_render_target});
-        msg(void, desc, "setStorageMode:", .{storage_private});
-        return self.own(msg(Id, self.device, "newTextureWithDescriptor:", .{desc}) orelse return error.MetalTexture);
+    pub fn createTexture(self: *Device, desc: gpu.TextureDesc) !Texture {
+        if (desc.dimension == .@"2d" and desc.layers != 1) return error.InvalidTexture;
+        const d = msg(Id, class("MTLTextureDescriptor"), "new", .{});
+        defer release(d);
+        msg(void, d, "setTextureType:", .{switch (desc.dimension) {
+            .@"2d" => texture_type_2d,
+            .@"2d_array" => texture_type_2d_array,
+        }});
+        msg(void, d, "setPixelFormat:", .{pixelFormat(desc.format)});
+        msg(void, d, "setWidth:", .{@as(usize, desc.width)});
+        msg(void, d, "setHeight:", .{@as(usize, desc.height)});
+        msg(void, d, "setArrayLength:", .{@as(usize, desc.layers)});
+        msg(void, d, "setMipmapLevelCount:", .{@as(usize, desc.mip_levels)});
+        var usage: usize = 0;
+        if (desc.usage.sampled) usage |= texture_usage_shader_read;
+        if (desc.usage.render_target) usage |= texture_usage_render_target;
+        msg(void, d, "setUsage:", .{usage});
+        // shortcut: textures written from the CPU live in shared memory so writeTexture can copy straight in; blit into private textures (which Metal can compress) if sampling cost shows it matters.
+        msg(void, d, "setStorageMode:", .{if (desc.usage.copy_dst) storage_shared else storage_private});
+        return self.own(msg(Id, self.device, "newTextureWithDescriptor:", .{d}) orelse return error.MetalTexture);
+    }
+
+    pub fn writeTexture(self: *Device, texture: Texture, level: u32, layer: u32, data: []const u8) void {
+        self.wait();
+        const w = @max(1, msg(usize, texture, "width", .{}) >> @intCast(level));
+        const h = @max(1, msg(usize, texture, "height", .{}) >> @intCast(level));
+        std.debug.assert(data.len == w * h * 4);
+        const region: MTLRegion = .{ .origin = .{ .x = 0, .y = 0, .z = 0 }, .size = .{ .w = w, .h = h, .d = 1 } };
+        msg(void, texture, "replaceRegion:mipmapLevel:slice:withBytes:bytesPerRow:bytesPerImage:", .{ region, @as(usize, level), @as(usize, layer), data.ptr, w * 4, @as(usize, 0) });
+    }
+
+    /// Command buffers retain what they use, so a frame in flight keeps the texture alive.
+    pub fn destroyTexture(self: *Device, texture: Texture) void {
+        msg(void, self.owned, "removeObjectIdenticalTo:", .{texture});
+    }
+
+    pub fn createSampler(self: *Device, desc: gpu.SamplerDesc) !Sampler {
+        const d = msg(Id, class("MTLSamplerDescriptor"), "new", .{});
+        defer release(d);
+        msg(void, d, "setMinFilter:", .{filter(desc.min_filter)});
+        msg(void, d, "setMagFilter:", .{filter(desc.mag_filter)});
+        // MTLSamplerMipFilter: 1 nearest, 2 linear (0 would ignore the mip chain).
+        msg(void, d, "setMipFilter:", .{filter(desc.mip_filter) + 1});
+        const address: usize = switch (desc.address_mode) {
+            .clamp_to_edge => 0,
+            .repeat => 2,
+            .mirror_repeat => 3,
+        };
+        msg(void, d, "setSAddressMode:", .{address});
+        msg(void, d, "setTAddressMode:", .{address});
+        msg(void, d, "setMaxAnisotropy:", .{@as(usize, desc.max_anisotropy)});
+        return self.own(msg(Id, self.device, "newSamplerStateWithDescriptor:", .{d}) orelse return error.MetalSampler);
     }
 
     /// `code` is Metal shading language source, compiled here because precompiling needs full Xcode.
@@ -212,12 +270,12 @@ pub const Device = struct {
         return .{ .state = self.own(state), .workgroup_size = desc.workgroup_size };
     }
 
-    /// Metal binds buffers straight to indices, so a bind group is only the list.
-    pub fn createBindGroup(self: *Device, pipeline: anytype, buffers: []const Buffer) !BindGroup {
+    /// Metal binds resources straight to indices, so a bind group is only the list.
+    pub fn createBindGroup(self: *Device, pipeline: anytype, resources: []const gpu.Resource) !BindGroup {
         _ = .{ self, pipeline };
-        if (buffers.len > max_bindings) return error.TooManyBindings;
-        var group: BindGroup = .{ .buffers = undefined, .len = buffers.len };
-        @memcpy(group.buffers[0..buffers.len], buffers);
+        if (resources.len > max_bindings) return error.TooManyBindings;
+        var group: BindGroup = .{ .resources = undefined, .len = resources.len };
+        @memcpy(group.resources[0..resources.len], resources);
         return group;
     }
 
@@ -225,6 +283,9 @@ pub const Device = struct {
         // shortcut: one frame in flight, so writeBuffer and readbacks need no ring of copies; allow more when CPU time matters.
         self.wait();
         const pool = objc_autoreleasePoolPush();
+        const drawable_size = msg(CGSize, self.layer, "drawableSize", .{});
+        if (drawable_size.w != @as(f64, @floatFromInt(self.width)) or drawable_size.h != @as(f64, @floatFromInt(self.height)))
+            msg(void, self.layer, "setDrawableSize:", .{CGSize{ .w = @floatFromInt(self.width), .h = @floatFromInt(self.height) }});
         const drawable = msg(Id, self.layer, "nextDrawable", .{}) orelse {
             objc_autoreleasePoolPop(pool);
             return null; // window hidden or minimised
@@ -348,7 +409,7 @@ pub const ComputePass = struct {
     }
 
     pub fn setBindGroup(self: *ComputePass, group: BindGroup) void {
-        for (group.buffers[0..group.len], 0..) |buffer, i| msg(void, self.enc, "setBuffer:offset:atIndex:", .{ buffer, @as(usize, 0), i });
+        bind(self.enc, group, &.{.{ "setBuffer:offset:atIndex:", "setTexture:atIndex:", "setSamplerState:atIndex:" }});
     }
 
     pub fn dispatch(self: *ComputePass, groups: u32) void {
@@ -371,11 +432,11 @@ pub const RenderPass = struct {
     }
 
     pub fn setBindGroup(self: *RenderPass, group: BindGroup) void {
-        // Slang's Metal output declares the buffers on the fragment function too.
-        for (group.buffers[0..group.len], 0..) |buffer, i| {
-            msg(void, self.enc, "setVertexBuffer:offset:atIndex:", .{ buffer, @as(usize, 0), i });
-            msg(void, self.enc, "setFragmentBuffer:offset:atIndex:", .{ buffer, @as(usize, 0), i });
-        }
+        // Slang's Metal output declares the resources on the fragment function too.
+        bind(self.enc, group, &.{
+            .{ "setVertexBuffer:offset:atIndex:", "setVertexTexture:atIndex:", "setVertexSamplerState:atIndex:" },
+            .{ "setFragmentBuffer:offset:atIndex:", "setFragmentTexture:atIndex:", "setFragmentSamplerState:atIndex:" },
+        });
     }
 
     pub fn setVertexBuffer(self: *RenderPass, buffer: Buffer) void {
@@ -406,10 +467,34 @@ fn function(library: Id, name: [:0]const u8) !Id {
     return f;
 }
 
+/// Slang's Metal output numbers buffers, textures and samplers separately, each in declaration order.
+/// `stages` holds, per shader stage, the selectors that bind a buffer, a texture and a sampler.
+fn bind(enc: Id, group: BindGroup, comptime stages: []const [3][*:0]const u8) void {
+    var slots: [3]usize = @splat(0);
+    for (group.resources[0..group.len]) |resource| {
+        const kind = @backingInt(resource);
+        inline for (stages) |s| switch (resource) {
+            .buffer => |b| msg(void, enc, s[0], .{ b, @as(usize, 0), slots[kind] }),
+            .texture => |t| msg(void, enc, s[1], .{ t, slots[kind] }),
+            .sampler => |x| msg(void, enc, s[2], .{ x, slots[kind] }),
+        };
+        slots[kind] += 1;
+    }
+}
+
+/// MTLSamplerMinMagFilter.
+fn filter(mode: gpu.FilterMode) usize {
+    return switch (mode) {
+        .nearest => 0,
+        .linear => 1,
+    };
+}
+
 fn pixelFormat(format: gpu.TextureFormat) usize {
     return switch (format) {
         .bgra8_unorm => pixel_bgra8_unorm,
         .rgba8_unorm => pixel_rgba8_unorm,
+        .rgba8_unorm_srgb => pixel_rgba8_unorm_srgb,
         .depth32_float => pixel_depth32_float,
     };
 }

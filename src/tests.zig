@@ -2,6 +2,7 @@
 
 test {
     _ = @import("math/math.zig");
+    _ = @import("platform/input.zig");
     _ = @import("render/cull.zig");
     _ = @import("render/lod.zig");
     _ = @import("render/mesh.zig");

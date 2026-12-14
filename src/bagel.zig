@@ -12,6 +12,12 @@ pub const gpu = @import("gpu.zig");
 pub const SelfTest = @import("render/selftest.zig").SelfTest;
 /// Desktop only; the browser build never references it.
 pub const platform = @import("platform/window.zig");
+const input = @import("platform/input.zig");
+/// Keys held, mouse buttons, mouse movement and wheel, as `App.input` holds them.
+pub const Input = input.Input;
+/// A key by its position on the keyboard (USB HID usage ID).
+pub const Key = input.Key;
+pub const MouseButton = input.MouseButton;
 pub const name: []const u8 = @import("build_options").name;
 
 /// Vectors, quaternions and matrices. Right-handed, Y up, metres.
@@ -59,6 +65,8 @@ pub const App = struct {
     /// Set to end the run after this frame.
     quit: bool = false,
     camera: Camera = .{},
+    /// Updated by the entry point before each `update`. Stays empty in `--bench`.
+    input: Input = .{},
     /// The engine's allocator, also for the game's own use.
     allocator: std.mem.Allocator,
     /// Engine-owned; games use the methods below.
@@ -115,7 +123,7 @@ pub const App = struct {
                 i.* += 1;
             };
         };
-        self.renderer.render(&frame, self.view());
+        try self.renderer.render(&frame, self.view());
         if (self.stats_set) |i| if (i < sets.len and !self.stats_pending) {
             const size: u64 = if (sets[i].capacity == 0) @sizeOf(shared.DrawArgs) else @sizeOf(shared.ClusterArgs);
             const offset = @offsetOf(shared.DrawArgs, "instance_count");

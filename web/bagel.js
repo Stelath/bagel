@@ -118,6 +118,7 @@ async function main() {
   const scopes = ["validation", "out-of-memory", "internal"];
   if (smoke) for (const scope of scopes) device.pushErrorScope(scope);
   if (!bagel_init(smoke)) return fail("bagel_init failed");
+  if (!smoke) listenForInput(instance.exports);
 
   let last = performance.now();
   async function finish(passed) {
@@ -140,6 +141,35 @@ async function main() {
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
+}
+
+// KeyboardEvent.code to USB HID usage ID, the key numbering the engine uses.
+const keyCodes = {
+  Enter: 40, Escape: 41, Backspace: 42, Tab: 43, Space: 44, ArrowRight: 79, ArrowLeft: 80, ArrowDown: 81, ArrowUp: 82,
+  ControlLeft: 224, ShiftLeft: 225, AltLeft: 226, MetaLeft: 227, ControlRight: 228, ShiftRight: 229, AltRight: 230, MetaRight: 231,
+};
+for (let i = 0; i < 26; i++) keyCodes[`Key${String.fromCharCode(65 + i)}`] = 4 + i;
+for (let i = 1; i <= 10; i++) keyCodes[`Digit${i % 10}`] = 29 + i;
+
+function listenForInput({ bagel_key, bagel_mouse_button, bagel_mouse_move, bagel_wheel, bagel_blur }) {
+  const key = (down) => (event) => {
+    const code = keyCodes[event.code];
+    if (code === undefined) return;
+    bagel_key(code, down);
+    event.preventDefault();
+  };
+  addEventListener("keydown", key(true));
+  addEventListener("keyup", key(false));
+  addEventListener("blur", bagel_blur);
+  canvas.addEventListener("mousedown", (event) => bagel_mouse_button(event.button, true));
+  addEventListener("mouseup", (event) => bagel_mouse_button(event.button, false));
+  addEventListener("mousemove", (event) => bagel_mouse_move(event.movementX, event.movementY));
+  canvas.addEventListener("contextmenu", (event) => event.preventDefault()); // the right button looks around
+  // shortcut: a pixel-mode wheel notch taken as 100 pixels, a line-mode one as 3 lines; measure per browser if wheel input matters.
+  canvas.addEventListener("wheel", (event) => {
+    bagel_wheel(-event.deltaY / (event.deltaMode === 0 ? 100 : 3));
+    event.preventDefault();
+  }, { passive: false });
 }
 
 main().catch((error) => fail(error.message));

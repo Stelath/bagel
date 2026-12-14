@@ -10,18 +10,37 @@ const bench_frames = 300;
 
 pub fn main(init: std.process.Init) !u8 {
     const args = try init.minimal.args.toSlice(init.arena.allocator());
-    const mode: []const u8 = if (args.len > 1) args[1] else "";
+    var mode: []const u8 = "";
+    // With `--size WIDTHxHEIGHT` the drawable is exactly that many pixels, whatever the window and screen.
+    var fixed_size: ?[2]u32 = null;
+    var i: usize = 1;
+    while (i < args.len) : (i += 1) {
+        if (!std.mem.eql(u8, args[i], "--size")) {
+            mode = args[i];
+            continue;
+        }
+        i += 1;
+        fixed_size = if (i < args.len) parseSize(args[i]) else null;
+        if (fixed_size == null) {
+            std.debug.print("--size wants WIDTHxHEIGHT in pixels, such as 1920x1080\n", .{});
+            return 2;
+        }
+    }
 
-    var window = try Window.open(bagel.name);
+    // 1280 wide with the drawable's shape, so a `--size` frame shows unstretched.
+    var window = try Window.open(bagel.name, if (fixed_size) |s| .{ 1280, @max(1, 1280 * s[1] / s[0]) } else .{ 1280, 720 });
     defer window.close();
     var device = try bagel.gpu.Device.init(window.handle);
     defer device.deinit();
+    if (fixed_size) |s| device.resize(s[0], s[1]);
+    // The self-test and the benchmark take no input.
+    var ignored: bagel.Input = .{};
 
     if (std.mem.eql(u8, mode, "--smoke")) {
         var selftest = try bagel.SelfTest.init(init.gpa, &device);
         defer selftest.deinit();
         for (0..1000) |_| {
-            _ = window.pump();
+            _ = window.pump(&ignored);
             if (try selftest.frame()) |passed| return if (passed) 0 else 1;
         }
         std.debug.print("self-test did not finish within 1000 frames\n", .{});
@@ -38,7 +57,11 @@ pub fn main(init: std.process.Init) !u8 {
     var frames: u32 = 0;
     var gpu_seconds: f64 = 0;
     var gpu_frames: u32 = 0;
-    while (window.pump() and !app.quit and !(bench and frames == bench_frames)) : (frames += 1) {
+    while (window.pump(if (bench) &ignored else &app.input) and !app.quit and !(bench and frames == bench_frames)) : (frames += 1) {
+        if (fixed_size == null) {
+            const s = window.pixelSize();
+            if (s[0] > 0 and s[1] > 0 and !std.meta.eql(s, device.size())) device.resize(s[0], s[1]);
+        }
         const now = bagel.platform.now();
         // A fixed step in the benchmark so every run sees the same camera path.
         const dt: f32 = if (bench) 1.0 / 60.0 else @floatCast(@as(f64, @floatFromInt(now - last)) / std.time.ns_per_s);
@@ -52,7 +75,7 @@ pub fn main(init: std.process.Init) !u8 {
     }
     if (bench) {
         const ms = @as(f64, @floatFromInt(bagel.platform.now() - start)) / std.time.ns_per_ms / @as(f64, @floatFromInt(@max(frames, 1)));
-        std.debug.print("bench: {d} frames, {d:.2} ms per frame on average, ", .{ frames, ms });
+        std.debug.print("bench at {d}x{d}: {d} frames, {d:.2} ms per frame on average, ", .{ device.size()[0], device.size()[1], frames, ms });
         if (gpu_frames == 0)
             std.debug.print("GPU time unavailable, ", .{})
         else
@@ -68,4 +91,11 @@ pub fn main(init: std.process.Init) !u8 {
         });
     }
     return 0;
+}
+
+fn parseSize(text: []const u8) ?[2]u32 {
+    var parts = std.mem.splitScalar(u8, text, 'x');
+    const w = std.fmt.parseInt(u32, parts.next().?, 10) catch return null;
+    const h = std.fmt.parseInt(u32, parts.next() orelse return null, 10) catch return null;
+    return if (w > 0 and h > 0 and parts.next() == null) .{ w, h } else null;
 }
