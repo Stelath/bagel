@@ -690,6 +690,29 @@ Still artificial, to revisit when the engine draws it: crag faces in a patch run
 
 For the engine side: steep crag faces need a rock blend in the terrain material; the streaming budget is sized for 4,900 instances a region; the height map's last row and column sit one sample short of the far edge, so queries clamp as `Ground.height` does.
 
+### Trial results: terrain drawing (Metal, M1 Pro, 14 December 2026)
+
+Throwaway code outside the repo, on the generated 8 km world, from three cameras (ground, hilltop, air). From the trial's report; the frames were looked at, the numbers were not rerun. Other work shared the GPU, so trust the ranking more than the milliseconds.
+
+| | Patch quadtree, 32 by 32 quads, first range 900 m | Baked clusters, 256 m tiles, 1 pixel |
+|---|---|---|
+| GPU time, 1920x1080 | 1.0 to 1.5 ms | 1.9 to 2.6 ms, of which selection is about 1.1 ms |
+| GPU time, 3024x1964 | 1.4 to 2.1 ms | 2.2 to 3.1 ms |
+| Triangles | 0.96 to 1.2 million, one instanced draw of 450 to 590 patches | 0.26 to 0.61 million |
+| CPU selection | 0.15 to 0.2 ms | none (on the GPU) |
+| Error at 1920x1080 | 99.9% of samples under 0.95 pixels; worst 2.7 pixels, at crags | worst 1.4 pixels |
+| Moving 500 m | largest change of any vertex per step 0.02 pixels: morphing, no pops | pops of up to 0.8 pixels |
+| Memory and disk | 32 MB height texture, no bake, nothing new on disk | 1.37 GB on disk and about 1.4 GB on the GPU |
+| Holes | none | none with tile borders locked; real cracks without |
+
+**The patch quadtree is chosen**, as planned: seven levels, ranges doubling from 900 m, morphing over the last third of each range, level-0 quads of 2 m, normals by central differences of the height texture in the fragment shader (no normal map, and lighting does not change as geometry morphs). Patches of 64 by 64 quads gave the same error and were 15 to 50% slower. A first range of 2000 m brings the worst error under 1.4 pixels for 2.5 to 4.4 ms, which is not worth it. At 3024x1964 the same ranges give about 1.8 times the error in pixels; the range scales with the projection if that shows.
+
+What the engine needs: an `r16_unorm` texture format on all three backends; a shared terrain shader file (height and normal lookups that match the CPU height query); per-frame patch selection on the CPU over a min/max height pyramid built at load, writing 16 bytes a patch; one instanced draw with no vertex buffer.
+
+Loading one region file and copying it into a GPU buffer takes 0.02 ms warm and 0.1 to 0.2 ms cold at the median, with a worst case near 10 ms cold, so reading belongs on a worker thread and the upload itself needs no budget.
+
+The frames showed the generator's crags as parallel terraces from the air. Their levels now come mostly from noise instead of height, which breaks them into irregular clusters of short faces; judged from the relief image only, to be looked at again once the engine draws the terrain.
+
 ## Milestone 4 plan: occlusion culling
 
 Built after milestone 6, so it is tested where it matters: at ground level inside a forest on hilly terrain.

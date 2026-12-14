@@ -27,8 +27,8 @@ pub fn detail(x: f32, z: f32, seed: u32) f32 {
 
 /// Rock bands and outcrops the 16 m erosion grid is too coarse to make. In patches of hillside, height
 /// is pulled towards terraces a few metres tall, which leaves short steep risers (crags) between
-/// gentler treads; the terrace levels wander with noise so the risers do not trace contours. Elsewhere,
-/// sparse knobs a few metres high stand out of the ground with steep sides. `scratch` is overwritten.
+/// gentler treads; the terrace levels come mostly from noise, so the risers wander and do not stack along
+/// the contours. Elsewhere, sparse knobs a few metres high stand out of the ground with steep sides. `scratch` is overwritten.
 pub fn crags(h: []f32, scratch: []f32, n: usize, spacing: f32, seed: u32) void {
     @memcpy(scratch, h);
     const Ctx = struct { h: []f32, s: []const f32, n: usize, spacing: f32, seed: u32 };
@@ -52,8 +52,9 @@ pub fn crags(h: []f32, scratch: []f32, n: usize, spacing: f32, seed: u32) void {
                 const band = noise.smoothstep(-0.1, 0.25, noise.warped(wx * (1.0 / 1300.0), wz * (1.0 / 1300.0), c.seed +% 707, 3, 0.9)) *
                     noise.smoothstep(0.08, 0.18, slope) * noise.smoothstep(-0.15, 0.2, noise.fbm(wx * (1.0 / 140.0), wz * (1.0 / 140.0), c.seed +% 710, 2, 0.5));
                 if (band > 0) {
-                    const step = 14 + 4 * noise.fbm(wx * (1.0 / 500.0), wz * (1.0 / 500.0), c.seed +% 708, 2, 0.5);
-                    const level = v + 5 * noise.fbm(wx * (1.0 / 260.0), wz * (1.0 / 260.0), c.seed +% 709, 2, 0.5);
+                    const step = 11 + 5 * noise.fbm(wx * (1.0 / 500.0), wz * (1.0 / 500.0), c.seed +% 708, 2, 0.5);
+                    // Mostly noise, a little height: risers wander and close on themselves instead of stacking along the contours.
+                    const level = 0.4 * v + 26 * noise.warped(wx * (1.0 / 180.0), wz * (1.0 / 180.0), c.seed +% 709, 3, 0.8);
                     const t = level / step;
                     const f = t - @floor(t);
                     out += 0.85 * band * step * (noise.smoothstep(0.78, 1, f) - f);
