@@ -2,9 +2,9 @@
 // draw (shaders/far.slang). Its side is the voxel's times the root of the area its surfaces block towards the eye, so
 // a splat covers a pixel centre about as often as what it replaces; one under a pixel grows to a pixel and is kept
 // with probability its area, by a hash fixed per instance and voxel, since rows of smaller ones fall between pixel
-// centres in step, and each sits somewhere in its voxel's square. The visibility passes draw them, writing depth and the splat's id (VOXEL_BASE on), from which the
-// resolve shades them. The draw's slot comes in through its base vertex (slot << 20), since core WebGPU has no
-// first instance.
+// centres in step, and each sits somewhere in its voxel's square. The visibility passes draw them, writing depth
+// and the splat's id (VOXEL_BASE on), from which the resolve shades them. The draw's slot comes in through its own
+// indices (slot << 20).
 import shared;
 import lighting;
 

@@ -271,6 +271,8 @@ pub const Renderer = struct {
         quads: gpu.Buffer,
         /// Records of each far level.
         far_records: [max_far_levels]u32,
+        /// Where each voxel draw's indices start in `quads`.
+        far_first: [2 * shared.far_slots]u32,
         far_level_count: u32,
         /// The far list's sort for each pass, and the voxel pipelines'.
         far_groups: [2]gpu.BindGroup,
@@ -603,7 +605,7 @@ pub const Renderer = struct {
             for (&args.far, 0..) |*a, slot| a.* = .{ .draw = .{
                 .index_count = 6 * stream.far_records[slot % shared.far_slots / 2],
                 .instance_count = 0,
-                .base_vertex = @intCast(slot << 20),
+                .first_index = stream.far_first[slot],
             } };
             d.writeBuffer(stream.args, 0, std.mem.asBytes(&args));
         }
@@ -943,9 +945,18 @@ pub const Renderer = struct {
             std.debug.assert(positions.items.len == records.items.len);
         }
         const most_records = std.mem.max(u32, &far_records);
-        const quads = try allocator.alloc(u32, @max(1, most_records) * 6);
-        defer allocator.free(quads);
-        for (0..@max(1, most_records)) |r| quads[r * 6 ..][0..6].* = [_]u32{ 0, 1, 2, 2, 1, 3 } + @as(@Vector(6, u32), @splat(@intCast(4 * r)));
+        // Each voxel draw's own indices carry its slot (slot << 20), since a shader cannot read the base vertex the
+        // same way on every backend, nor the first instance in core WebGPU.
+        // shortcut: 96 bytes of indices a voxel record; one draw's would do with the slot in a uniform, if records grow large.
+        var quads: std.ArrayList(u32) = .empty;
+        defer quads.deinit(allocator);
+        var far_first: [2 * shared.far_slots]u32 = @splat(0);
+        for (&far_first, 0..) |*first, slot| {
+            first.* = @intCast(quads.items.len);
+            for (0..far_records[slot % shared.far_slots / 2]) |r|
+                try quads.appendSlice(allocator, &@as([6]u32, [_]u32{ 0, 1, 2, 2, 1, 3 } + @as(@Vector(6, u32), @splat(@intCast(slot << 20 | 4 * r)))));
+        }
+        if (quads.items.len == 0) try quads.append(allocator, 0);
         // The voxel buffer: far levels, records, then positions four to a record's 16 bytes.
         const voxel_bytes = try allocator.alloc(u8, (shared.far_records + records.items.len + (positions.items.len + 3) / 4) * 16);
         defer allocator.free(voxel_bytes);
@@ -983,11 +994,12 @@ pub const Renderer = struct {
             .draws = draws,
             .args = args,
             .retest = try d.createBuffer(.{ .size = (3 * @as(u64, count) + 2 * list_count * pair_capacity) * 4, .usage = .{ .storage = true } }),
-            .voxels = try self.upload(voxel_bytes, storage),
+            .voxels = try self.upload(voxel_bytes, .{ .storage = true, .copy_src = true, .copy_dst = true }),
             .far_positions = far_positions,
-            .far_list = try d.createBuffer(.{ .size = (shared.far_header + @as(u64, count)) * 4, .usage = .{ .storage = true } }),
-            .quads = try self.upload(std.mem.sliceAsBytes(quads), .{ .index = true, .copy_dst = true }),
+            .far_list = try d.createBuffer(.{ .size = (shared.far_header + @as(u64, count)) * 4, .usage = .{ .storage = true, .copy_src = true } }),
+            .quads = try self.upload(std.mem.sliceAsBytes(quads.items), .{ .index = true, .copy_dst = true }),
             .far_records = far_records,
+            .far_first = far_first,
             .far_level_count = if (most_records > 0) @intCast(far_levels.items.len) else 0,
             .visibility_groups = undefined,
             .reference_groups = undefined,
