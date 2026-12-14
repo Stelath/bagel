@@ -31,6 +31,8 @@ pub const MeshSource = struct {
     max_texture_size: ?u32 = null,
     /// A mesh of more triangles is simplified to about this many before its hierarchy is built (`--triangle-budget`).
     triangle_budget: ?u32 = null,
+    /// The voxel form's finest level, in voxels a side: 16 (the default), 32 or 64 (`--voxel-side`).
+    voxel_side: ?u32 = null,
 
     pub const AlphaMask = struct { material: []const u8, image: std.Build.LazyPath };
 };
@@ -99,6 +101,7 @@ fn bakeMeshes(b: *std.Build, engine: *std.Build, meshes: []const MeshSource) []c
         }
         if (mesh.max_texture_size) |n| run.addArgs(&.{ "--max-texture-size", b.fmt("{d}", .{n}) });
         if (mesh.triangle_budget) |n| run.addArgs(&.{ "--triangle-budget", b.fmt("{d}", .{n}) });
+        if (mesh.voxel_side) |n| run.addArgs(&.{ "--voxel-side", b.fmt("{d}", .{n}) });
         run.addFileArg(mesh.source);
         blob.* = run.addOutputFileArg(mesh.name);
         // Lists the files a glTF refers to, so changing one bakes again.

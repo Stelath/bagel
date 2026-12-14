@@ -26,8 +26,8 @@ pub const View = struct {
 
 /// When instances of a baked mesh with a voxel form turn from clusters to voxels.
 pub const Far = struct {
-    /// An instance whose voxel form's cube projects to fewer pixels than this is drawn from it; 0 for clusters at
-    /// every distance.
+    /// An instance whose voxel form's cube projects to fewer pixels than this is drawn from it, unless its mesh has a
+    /// switch of its own; 0 for clusters at every distance, whatever a mesh's own.
     switch_px: f32 = 32,
     /// Metres past the switch over which both are drawn, each keeping its share of an ordered dither.
     band: f32 = 30,

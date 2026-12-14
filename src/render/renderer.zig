@@ -509,7 +509,7 @@ pub const Renderer = struct {
         }
         const own = self.switch_px.items[i];
         const fits = levels + self.baked.items[i].voxel_levels.len <= max_far_levels;
-        return .{ .switch_px = if (!fits) 0 else if (own > 0) own else self.far.switch_px, .band = self.far.band };
+        return .{ .switch_px = if (!fits or !(self.far.switch_px > 0)) 0 else if (own > 0) own else self.far.switch_px, .band = self.far.band };
     }
 
     /// Copies `instances` to the GPU, to be drawn with `mesh` every frame from the next one on.

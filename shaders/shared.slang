@@ -97,7 +97,7 @@ struct FarClass {
 
 /// A mesh's switch: its own, or else the view's.
 float switchOf(View view, float own) {
-    return own > 0 ? own : view.switch_px;
+    return own > 0 && view.switch_px > 0 ? own : view.switch_px;
 }
 
 /// Distance from the eye at which an instance at `scale` of a mesh of voxel cube `size` turns to voxels.

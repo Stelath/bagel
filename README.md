@@ -23,8 +23,8 @@ From `samples/forest`:
 | Command | What it does |
 |---|---|
 | `zig build run` | Runs with the platform's backend: Metal on macOS, Vulkan elsewhere. The left and right arrows move the time of day. |
-| `zig build run -- --smoke` | Runs the engine self-test (GPU culling, cluster selection, occlusion culling and shading against CPU and forward references) and exits 0 if it passes. |
-| `zig build run -Doptimize=ReleaseFast -- --bench` | Runs 300 frames from each of two views (the game's usual camera, then eye height inside the trees) and prints one line per view: average frame time, GPU time, and what was drawn. `--passes` adds the GPU time of each pass, `--without occlusion`, `instances`, `clusters`, `frustum` or `cones` switches that part of culling off, and `--error PIXELS` draws clusters at that much error instead of one pixel. |
+| `zig build run -- --smoke` | Runs the engine self-test (GPU culling, cluster selection, occlusion culling, the far field and shading against CPU and forward references) and exits 0 if it passes. |
+| `zig build run -Doptimize=ReleaseFast -- --bench` | Runs 300 frames from each of three views (the game's usual camera, eye height inside the trees, then eye height on the highest hill) and prints one line per view: average frame time, GPU time, and what was drawn. `--passes` adds the GPU time of each pass, `--without occlusion`, `instances`, `clusters`, `frustum` or `cones` switches that part of culling off, and `--error PIXELS` draws clusters at that much error instead of one pixel. |
 | `zig build run -- --frame out.ppm` | Draws one frame offscreen, read back from the GPU, and writes it as a PPM image. `--view N` picks a bench view, `--look X,Y,Z,X,Y,Z` an eye and a target, `--time HOURS` the time of day, `--size WIDTHxHEIGHT` the size. |
 | `zig build web` | Builds the browser version into `zig-out/web`; serve that folder over HTTP. Add `?smoke` to the URL for the self-test. |
 | `zig build -Dtarget=x86_64-windows-gnu` | Cross-compiles. `x86_64-linux-gnu` works the same way. |
@@ -112,6 +112,8 @@ try app.drawWorld(.{
 ```
 
 Kinds left out are not drawn.
+
+Far away, a baked mesh is drawn from a voxel form baked beside its clusters, which costs far less than its triangles. It switches over when the mesh's voxel cube is `app.renderer.far.switch_px` pixels tall (32 by default; 0 keeps clusters at every distance), cross-fading over `app.renderer.far.band` metres (30). A kind can switch at its own size with `.switch_px` in `drawWorld`, as the sample's rocks do at 8, since solid shapes lose more as voxels than foliage does. The view's range is `openWorld`'s radius: everything loaded is drawn, as voxels beyond the switch.
 
 `zig build test` at the repo root runs the engine's CPU tests.
 

@@ -20,10 +20,12 @@ pub fn main(init: std.process.Init) !u8 {
     var windowed = false;
     var shot: Shot = .{};
     // Diagnostics: `--passes` times the benchmark pass by pass, `--without PART` switches a part of culling off,
-    // `--error PX` draws clusters at that many pixels of error instead of one.
+    // `--error PX` draws clusters at that many pixels of error instead of one, `--switch PX` draws meshes from their
+    // voxel form below that many pixels (0: never).
     var passes = false;
     var culling: bagel.Culling = .{};
     var error_px: f32 = 1;
+    var switch_px: ?f32 = null;
     var i: usize = 1;
     while (i < args.len) : (i += 1) {
         if (std.mem.eql(u8, args[i], "--window")) {
@@ -56,6 +58,8 @@ pub fn main(init: std.process.Init) !u8 {
             }
         } else if (std.mem.eql(u8, args[i], "--error")) {
             error_px = std.fmt.parseFloat(f32, value orelse return usage()) catch return usage();
+        } else if (std.mem.eql(u8, args[i], "--switch")) {
+            switch_px = std.fmt.parseFloat(f32, value orelse return usage()) catch return usage();
         } else if (std.mem.eql(u8, args[i], "--time")) {
             shot.time = std.fmt.parseFloat(f32, value orelse return usage()) catch return usage();
         } else if (std.mem.eql(u8, args[i], "--look")) {
@@ -111,6 +115,7 @@ pub fn main(init: std.process.Init) !u8 {
     try game.init(&app);
     app.renderer.culling = culling;
     app.error_px = error_px;
+    if (switch_px) |px| app.renderer.far.switch_px = px;
     if (passes) device.timePasses(true);
 
     if (shot.path) |path| return writeFrame(&app, &device, init.io, path, shot);
@@ -190,7 +195,7 @@ const Breakdown = struct {
 const Shot = struct { path: ?[]const u8 = null, view: ?u32 = null, time: ?f32 = null, look: ?[6]f32 = null };
 
 fn usage() u8 {
-    std.debug.print("the options are --smoke, --bench, --window, --size WIDTHxHEIGHT, and --frame FILE.ppm with --view N, --look X,Y,Z,X,Y,Z and --time HOURS; for diagnostics --passes, --without occlusion|instances|clusters|frustum|cones and --error PIXELS\n", .{});
+    std.debug.print("the options are --smoke, --bench, --window, --size WIDTHxHEIGHT, and --frame FILE.ppm with --view N, --look X,Y,Z,X,Y,Z and --time HOURS; for diagnostics --passes, --without occlusion|instances|clusters|frustum|cones, --error PIXELS and --switch PIXELS\n", .{});
     return 2;
 }
 

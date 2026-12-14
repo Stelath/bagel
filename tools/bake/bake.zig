@@ -27,6 +27,10 @@ pub const Input = struct {
     max_texture_size: u32 = baked.max_texture_size,
     /// A mesh with more triangles is simplified to about this many before its hierarchy is built; see `simplify`.
     triangle_budget: ?usize = null,
+    /// Voxels along the longest side of the triangles' bounding box at the voxel form's finest level, a cube this
+    /// many a side centred on the box; each level after it halves that, down to one voxel. 16, 32 or 64. The far
+    /// field draws the finest level once a voxel of it is a pixel, so a finer one keeps detail at a later switch.
+    voxel_side: u32 = 16,
     /// Only to time the voxel form for `Result.voxel_seconds`.
     io: ?std.Io = null,
 };
@@ -180,6 +184,7 @@ fn validate(input: Input) !void {
         if (i.pixels.len != @as(usize, i.width) * i.height * 4) return error.InvalidTexture;
     }
     if (input.max_texture_size == 0 or input.triangle_budget == 0) return error.InvalidMesh;
+    if (input.voxel_side != 16 and input.voxel_side != 32 and input.voxel_side != 64) return error.InvalidMesh;
 }
 
 fn materialOf(input: Input, triangle: usize) u32 {
