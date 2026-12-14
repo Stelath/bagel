@@ -884,6 +884,26 @@ GPU ms per frame in the forest sample, before and after, median of 3 from the wr
 - Rerun on the merged tree: engine and sample tests pass; 239 of 239 lines on Metal and Vulkan, 2 runs each at three sizes; Vulkan under the validation layer exits 0 with 239 lines and no message; the browser self-test passes twice. Vulkan at 1920x1080: 24.7 and 25.5 ms with the same pair counts to within 0.2%.
 - Not checked: motion; any Linux, Windows or discrete GPU run beyond CI; the browser's frame rate.
 
+### Trial: the cost of near and mid foliage (Metal, M1 Pro, 14 December 2026; from the trial's report)
+
+Measured with fragment and triangle counters in a scratch copy, the GPU shared with other work throughout (smallest of 3 interleaved runs; the 3024x1964 timings are unreliable).
+
+- **Both bench views are bound by triangles**, at about 1.0 to 1.2 ms a million at 1920x1080. In the dense forest 19.2 M triangles are drawn and 2.1% reach a pixel: 12.8 triangles per visible mesh pixel, half of them under a pixel, and the 16 to 64 m bands hold 64% of them. From above, the 256 to 512 m band holds 10.6 M of 14.6 M triangles for trees 22 to 44 pixels tall. Canopies have gaps, so they never fill the depth pyramid.
+- **The alpha test costs 4 to 6 ms at 1920x1080** and discards only 0.7 to 2.2% of what it shades: the generated broadleaf's and shrub's leaf alpha matches their leaf polygons exactly.
+- **Simplification does work on leaf cards**, but only through border dilation (without it covered area falls to 14 to 27% below 256 pixels). The scanned fir keeps only 30 to 45% of its covered area at 64 to 128 pixels.
+
+| Change | Dense forest, 1920x1080 | Above ground, 1920x1080 | Image difference of 255 | Needs |
+|---|---|---|---|---|
+| As merged | 27.2 ms | 27.0 ms | | |
+| A material whose alpha passes over at least 99.5% of its triangle area is baked opaque | 22.8 | 20.8 | 0.07 to 0.14 | Bake only |
+| and leaf clusters drawn at 1.5 pixels of error | 17.4 | 12.4 | 1.4 and 4.8 | Bake only (scale leaf-material cluster errors) |
+| and 2 pixels | 13.3 | 9.1 | 2.8 and 5.8 | Temporal anti-aliasing to hide it |
+
+- **Rejected by measurement**: a depth-only pass before the ids (+15 ms), reordering the lists, front-to-back buckets in selection, alpha test at a low mip, meshoptimizer's prune and sloppy options, a whole-tree triangle budget (near leaves turn into triangles), hash-based card thinning.
+- **What a cheap tree is**: leaves as opaque leaf-shaped polygons at least about 25 cm long, alpha cards only where the alpha really cuts; wood under a third of the triangles (8 to 12 sides on the trunk, 3 on twigs, ring spacing scaled with radius); coverage-preserving alpha mips for needles. The generated broadleaf spends 362 k of its 658 k triangles on wood, with a trunk ring every 5 cm.
+- **Not reached**: about 4 ms for the near and mid field needs about 3 M foliage triangles a frame; no bake setting tried gets there without visible loss. Temporal anti-aliasing is needed regardless: at 1 pixel the canopy is already pixel-level noise.
+- Checks for the bake change: drawn triangles and time fall as in the table with a mean difference under 0.2 of 255; every material that keeps its alpha test discards at least 1% of what it shades; at 1.5 pixels the near-leaf close-ups are unchanged; the bake reports covered area per level and warns under 85%.
+
 ## Milestone 7 plan: voxel far field
 
 Done when: every tree, shrub and rock between the range clusters carry and the range regional proxies take over (milestone 8) is drawn from a voxel form baked beside its clusters, lit by the same sun and sky, with no visible switch, and the checks below pass.
