@@ -643,6 +643,23 @@ Software-rendered views read as the target: forested hills fading into haze, a m
 
 To fix when it moves into the sample: forest edges follow slope contours too closely and clearings are round blobs (add valley distance, aspect and a coarser warped noise); nothing is steeper than 25 degrees, so add some outcrops for rocks and conifers; conifers and broadleaf mix grain by grain where they should form stands; flatten the floors of all larger valleys; free the flow arrays before placement to cut peak memory. Density of instances per region sets the streaming budget: about 4,000 instances, 128 KB, for the densest region.
 
+### Results: the world bake tool (14 December 2026, Apple Silicon Mac)
+
+The generator is in the sample as `samples/forest/tools/world/` (standard library only). `zig build world` runs it into the build cache with `-Dworld-seed` and `-Dworld-size`; `zig build test` in the sample runs its tests in Debug and ReleaseFast. Tests and the full-size run through the build were rerun at integration and the images looked at; the other numbers are from the writer's report.
+
+| Item | Result |
+|---|---|
+| Files | `index.bin` (seed, sizes, map names, kind names, totals; readers take names and sizes from it), `height.r16` (4096 by 4096 at 2 m, 16-bit, 0.01 m steps), seven 8-bit maps at 4 m (six densities and moisture), `stream.bin` (polylines with bed height and half width), `regions/rZZ_XX.bin` (version 2: header, per-kind counts, 32-byte instances grouped by kind). Each layout is written at the top of the file that reads and writes it. 128 MB in total for the 8 km world. |
+| Counts, seed 1 | 1,000,000 trees exactly (745,645 broadleaf, 254,355 conifer), 777,283 shrubs, 230,095 rocks. Densest region 4,883 instances. |
+| Time and memory | 11.8 s in ReleaseFast on 10 cores, 693 MB peak (was 1.07 GB). |
+| Determinism | The same hash over every output in Debug, ReleaseSafe and ReleaseFast, and at 1, 3 and 10 threads. A stored hash of a 1 km world is tested in both modes, which CI runs on Linux and Windows. |
+| Fixed from the trial | Forest edges cross the contours and clearings are lobed (forest share calibrated to 42%); conifers stand in patches on higher, steeper, north-facing ground at 25% of trees; crags, outcrops and harder rock give ground over 40 degrees; valley floors are flattened along every larger channel; flower drifts reach 150 m and more. |
+| Browser world | `-Dworld-size=2048`: 1.0 s, 45 MB, reads as hills, forest, meadow and one stream. |
+
+Still artificial, to revisit when the engine draws it: crag faces in a patch run parallel and look like combs from above; flattened valley floors cut narrow treeless lanes through forest; ground over 25 degrees is only about 2% of the world; shrubs scatter evenly over meadows.
+
+For the engine side: steep crag faces need a rock blend in the terrain material; the streaming budget is sized for 4,900 instances a region; the height map's last row and column sit one sample short of the far edge, so queries clamp as `Ground.height` does.
+
 ## Milestone 4 plan: occlusion culling
 
 Built after milestone 6, so it is tested where it matters: at ground level inside a forest on hilly terrain.
