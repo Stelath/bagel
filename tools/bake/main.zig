@@ -64,6 +64,7 @@ pub fn main(init: std.process.Init) !u8 {
     const extension = std.fs.path.extension(path);
     var files: []const []const u8 = &.{path};
     var notes: []const []const u8 = &.{};
+    var material_names: []const []const u8 = &.{};
     var input: bake.Input = if (std.ascii.eqlIgnoreCase(extension, ".obj")) blk: {
         if (options.node != null or options.alpha_masks.len > 0) {
             std.debug.print("bake: {s}: --node and --alpha are for glTF only\n", .{path});
@@ -87,6 +88,7 @@ pub fn main(init: std.process.Init) !u8 {
         };
         files = model.files;
         notes = model.notes;
+        material_names = model.material_names;
         break :blk model.input;
     } else {
         std.debug.print("bake: {s}: not .gltf, .glb or .obj\n", .{path});
@@ -146,6 +148,11 @@ pub fn main(init: std.process.Init) !u8 {
         if (p.alpha) |a| try w.print(", {d:.1} dB alpha", .{a});
         try w.writeByte('\n');
     }
+    for (result.alpha_shares, 0..) |share, i| if (share) |a| {
+        try w.print("  material {d} {s}: its alpha test passes over {d:.2}% of its area, {s}\n", .{
+            i, if (i < material_names.len) material_names[i] else "", a * 100, if (m.materials[i].alpha_cutoff == 0) "baked opaque" else "kept",
+        });
+    };
     for (notes) |n| try w.print("  {s}\n", .{n});
     try w.flush();
     return 0;
