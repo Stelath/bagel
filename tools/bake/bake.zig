@@ -1,9 +1,10 @@
 //! Turns a triangle mesh with materials into the baked format (src/render/baked.zig): one cluster
 //! hierarchy per material, built by meshoptimizer's clodBuild, merged and sorted for the selection walk,
-//! every texture with its mip chain, and the voxel form (voxel.zig).
+//! every texture with its mip chain, block-compressed (bc.zig), and the voxel form (voxel.zig).
 
 const std = @import("std");
 const baked = @import("baked");
+const bc = @import("bc.zig");
 const meshopt = @import("meshopt.zig");
 const png = @import("png.zig");
 const voxel = @import("voxel.zig");
@@ -13,6 +14,9 @@ pub const Texture = struct {
     /// Colour data, filtered in linear light and marked sRGB; otherwise filtered as stored and marked linear.
     srgb: bool,
 };
+
+/// What `Input.max_texture_size` is unless a game sets it.
+pub const default_max_texture_size = 4096;
 
 pub const Input = struct {
     /// Counter-clockwise seen from outside, unit normals.
@@ -24,7 +28,7 @@ pub const Input = struct {
     materials: []const baked.Material = &.{.{}},
     textures: []const Texture = &.{},
     /// Textures wider or taller than this are halved with the mip chain's filter until they fit.
-    max_texture_size: u32 = baked.max_texture_size,
+    max_texture_size: u32 = default_max_texture_size,
     /// A mesh with more triangles is simplified to about this many before its hierarchy is built; see `simplify`.
     triangle_budget: ?usize = null,
     /// Only to time the voxel form for `Result.voxel_seconds`.
@@ -41,6 +45,22 @@ pub const Result = struct {
     budget: ?Budget = null,
     /// Time spent building the voxel form; 0 without `Input.io`.
     voxel_seconds: f64 = 0,
+    /// Per texture, the peak signal-to-noise ratio of its level 0 after compression.
+    texture_psnr: []Psnr = &.{},
+
+    pub fn deinit(r: Result, gpa: std.mem.Allocator) void {
+        gpa.free(r.blob);
+        gpa.free(r.texture_psnr);
+    }
+};
+
+/// In dB, infinite where nothing was lost.
+pub const Psnr = struct {
+    /// Of the colour channels a shader reads together: red, green and blue of a base colour, red and green of
+    /// a normal map, green and blue of metallic-roughness.
+    colour: f64,
+    /// Null when no alpha test reads it.
+    alpha: ?f64,
 };
 
 pub const Budget = struct {
@@ -57,7 +77,7 @@ pub fn dilates(m: baked.Material) bool {
 }
 
 /// Bakes `input` into a blob that `baked.read` accepts. Deterministic: the same input gives the same bytes.
-/// The caller owns `blob`.
+/// The caller frees the result with `Result.deinit`.
 pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
     try validate(source);
     var config = meshopt.clodDefaultConfig(baked.max_triangles);
@@ -138,11 +158,26 @@ pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
     defer textures.deinit(gpa);
     var texels: std.ArrayList(u8) = .empty;
     defer texels.deinit(gpa);
-    for (input.textures) |t| {
+    const psnr = try gpa.alloc(Psnr, input.textures.len);
+    errdefer gpa.free(psnr);
+    const uses = try textureUses(gpa, input);
+    defer gpa.free(uses);
+    for (input.textures, uses, psnr) |t, use, *p| {
         const i = try reduce(gpa, t, input.max_texture_size);
         defer if (i.pixels.ptr != t.image.pixels.ptr) gpa.free(i.pixels);
-        try textures.append(gpa, .{ .width = i.width, .height = i.height, .mip_count = baked.mipCount(i.width, i.height), .format = if (t.srgb) .rgba8_srgb else .rgba8_unorm, .offset = texels.items.len });
-        try mipChain(gpa, &texels, .{ .image = i, .srgb = t.srgb });
+        // Blocks need a whole number of them in level 0.
+        const format = if (i.width % 4 == 0 and i.height % 4 == 0) use.format else if (t.srgb) baked.Format.rgba8_srgb else .rgba8_unorm;
+        try textures.append(gpa, .{ .width = i.width, .height = i.height, .mip_count = baked.mipCount(i.width, i.height), .format = format, .offset = texels.items.len });
+        const sse = try mipChain(gpa, &texels, i, t.srgb, format, use.encoding);
+        const n: f64 = @floatFromInt(@as(u64, i.width) * i.height);
+        const read: [4]bool = if (format == .bc5_unorm) .{ true, true, false, false } else use.encoding.channels;
+        var colour: f64 = 0;
+        var channels: f64 = 0;
+        for (sse[0..3], read[0..3]) |e, r| if (r) {
+            colour += @floatFromInt(e);
+            channels += 1;
+        };
+        p.* = .{ .colour = decibels(colour / (n * channels)), .alpha = if (read[3]) decibels(@as(f64, @floatFromInt(sse[3])) / n) else null };
     }
 
     var levels: u32 = 0;
@@ -158,7 +193,42 @@ pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
         .voxel_levels = voxels.levels,
         .bricks = voxels.bricks,
         .voxels = voxels.voxels,
-    }), .levels = levels, .triangles = triangles, .budget = if (budget) |b| b.budget else null, .voxel_seconds = voxel_seconds };
+    }), .levels = levels, .triangles = triangles, .budget = if (budget) |b| b.budget else null, .voxel_seconds = voxel_seconds, .texture_psnr = psnr };
+}
+
+fn decibels(mse: f64) f64 {
+    return 10 * std.math.log10(255 * 255 / mse);
+}
+
+/// How a texture is stored, from what the materials read it as.
+const Use = struct { format: baked.Format, encoding: bc.Use = .{} };
+
+/// Each texture's `Use`. A base colour is sRGB BC7, its alpha read only by an alpha test; a normal map BC5 (x
+/// and y); metallic-roughness linear BC7 of green and blue; a texture no material reads BC7 of its colour space.
+fn textureUses(gpa: std.mem.Allocator, input: Input) ![]Use {
+    const uses = try gpa.alloc(Use, input.textures.len);
+    errdefer gpa.free(uses);
+    const read = try gpa.alloc(bool, input.textures.len);
+    defer gpa.free(read);
+    @memset(read, false);
+    for (uses, input.textures) |*u, t| u.* = .{ .format = if (t.srgb) .bc7_srgb else .bc7_unorm };
+    for (input.materials) |m| {
+        const fields = [_]struct { u32, baked.Format }{ .{ m.base_color_texture, .bc7_srgb }, .{ m.normal_texture, .bc5_unorm }, .{ m.metallic_roughness_texture, .bc7_unorm } };
+        for (fields, 0..) |f, k| if (f[0] != baked.no_texture) {
+            // validate checked the colour space; one image read as both normal and metallic-roughness cannot be both.
+            const u = &uses[f[0]];
+            if (!read[f[0]]) u.* = .{ .format = f[1], .encoding = .{ .channels = if (k == 2) .{ false, true, true, false } else .{ true, true, true, false } } };
+            if (read[f[0]] and u.format != f[1]) return error.InvalidTexture;
+            read[f[0]] = true;
+            if (k == 0 and m.alpha_cutoff > 0 and u.encoding.alpha_threshold == null) {
+                // The shader discards where alpha times the factor's alpha is below the cutoff.
+                const t = if (m.base_color_factor[3] > 0) m.alpha_cutoff / m.base_color_factor[3] else 1;
+                u.encoding.alpha_threshold = @intFromFloat(std.math.clamp(@ceil(t * 255), 1, 255));
+                u.encoding.channels[3] = true;
+            }
+        };
+    }
+    return uses;
 }
 
 fn validate(input: Input) !void {
@@ -171,8 +241,10 @@ fn validate(input: Input) !void {
     if (input.triangle_materials.len != 0 and input.triangle_materials.len != triangles) return error.InvalidMesh;
     if (input.materials.len == 0 or input.materials.len > 1 << 24) return error.InvalidMesh;
     for (input.triangle_materials) |m| if (m >= input.materials.len) return error.InvalidMesh;
-    for (input.materials) |m| for ([_]u32{ m.base_color_texture, m.normal_texture, m.metallic_roughness_texture }) |t| {
+    for (input.materials) |m| for ([_]u32{ m.base_color_texture, m.normal_texture, m.metallic_roughness_texture }, 0..) |t, k| {
         if (t != baked.no_texture and t >= input.textures.len) return error.InvalidMesh;
+        // Base colour is sRGB, normal maps and metallic-roughness linear.
+        if (t != baked.no_texture and input.textures[t].srgb != (k == 0)) return error.InvalidTexture;
     };
     for (input.textures) |t| {
         const i = t.image;
@@ -332,20 +404,70 @@ fn uvWeight(vertices: []const baked.Vertex, indices: []const u32) f32 {
     return @floatCast(1 / @sqrt(area / @as(f64, @floatFromInt(indices.len / 3))));
 }
 
-/// Appends every level of `t`, each a 2x2 box filter of the one before (the last row or column of an odd size dropped).
-fn mipChain(gpa: std.mem.Allocator, texels: *std.ArrayList(u8), t: Texture) !void {
-    var w = t.image.width;
-    var h = t.image.height;
-    var start = texels.items.len;
-    try texels.appendSlice(gpa, t.image.pixels);
-    for (1..baked.mipCount(w, h)) |_| {
-        const next = texels.items.len;
-        try texels.resize(gpa, next + @as(usize, @max(1, w / 2)) * @max(1, h / 2) * 4);
-        halve(texels.items[start..next], w, h, texels.items[next..], t.srgb);
-        start = next;
-        w = @max(1, w / 2);
-        h = @max(1, h / 2);
+/// Appends every level of `image` in `format`, each a 2x2 box filter of the one before (the last row or column of
+/// an odd size dropped). With an alpha threshold, each level's alpha is scaled so as many of its texels pass the
+/// alpha test as do in level 0 (Castaño 2010, "Computing Alpha Mipmaps"); the next level is filtered from the
+/// unscaled one. Returns level 0's squared error per channel, all 0 when it is stored uncompressed.
+fn mipChain(gpa: std.mem.Allocator, texels: *std.ArrayList(u8), image: png.Image, srgb: bool, format: baked.Format, use: bc.Use) ![4]u64 {
+    const alpha_threshold = use.alpha_threshold;
+    var w = image.width;
+    var h = image.height;
+    var level = image.pixels;
+    defer if (level.ptr != image.pixels.ptr) gpa.free(level);
+    const out = try gpa.alloc(u8, level.len);
+    defer gpa.free(out);
+    var sse: [4]u64 = @splat(0);
+    const passing = if (alpha_threshold) |t| countPassing(level, t, 255) else 0;
+    for (0..baked.mipCount(w, h)) |k| {
+        if (k > 0) {
+            const next = try gpa.alloc(u8, @as(usize, @max(1, w / 2)) * @max(1, h / 2) * 4);
+            halve(level, w, h, next, srgb);
+            if (level.ptr != image.pixels.ptr) gpa.free(level);
+            level = next;
+            w = @max(1, w / 2);
+            h = @max(1, h / 2);
+        }
+        const texture = out[0..level.len];
+        @memcpy(texture, level);
+        if (alpha_threshold) |t| if (k > 0) scaleAlpha(texture, t, passing, image.pixels.len / 4);
+        if (!format.compressed()) {
+            try texels.appendSlice(gpa, texture);
+            continue;
+        }
+        const start = texels.items.len;
+        try texels.resize(gpa, start + @as(usize, (w + 3) / 4) * ((h + 3) / 4) * 16);
+        const e = bc.encodeLevel(format, texture, w, h, texels.items[start..], use);
+        if (k == 0) sse = e;
     }
+    return sse;
+}
+
+/// Texels of `pixels` whose alpha, scaled by `scale` / 255, reaches `threshold`.
+fn countPassing(pixels: []const u8, threshold: u8, scale: u32) usize {
+    var n: usize = 0;
+    for (0..pixels.len / 4) |i| n += @intFromBool(scaled(pixels[i * 4 + 3], scale) >= threshold);
+    return n;
+}
+
+fn scaled(alpha: u8, scale: u32) u8 {
+    return @intCast(@min(255, (@as(u32, alpha) * scale + 127) / 255));
+}
+
+/// Scales the alpha of `pixels` by the factor out of 255 (up to 16 times) whose share of texels passing
+/// `threshold` comes closest to `passing` of `total` at level 0.
+fn scaleAlpha(pixels: []u8, threshold: u8, passing: usize, total: usize) void {
+    const n = pixels.len / 4;
+    const want = (passing * n + total / 2) / total;
+    // The smallest scale that passes at least `want`; passing only grows with the scale.
+    var lo: u32 = 0;
+    var hi: u32 = 255 * 16;
+    while (lo < hi) {
+        const mid = (lo + hi) / 2;
+        if (countPassing(pixels, threshold, mid) >= want) hi = mid else lo = mid + 1;
+    }
+    var scale = lo;
+    if (lo > 0 and want - countPassing(pixels, threshold, lo - 1) < countPassing(pixels, threshold, lo) - want) scale = lo - 1;
+    for (0..n) |i| pixels[i * 4 + 3] = scaled(pixels[i * 4 + 3], scale);
 }
 
 /// `t`'s image halved with the mip chain's filter until it is no wider or taller than `max`. The caller
@@ -505,7 +627,7 @@ test "materials never share a cluster, and their seam stays closed" {
         @memset(materials[(y * n + x) * 2 ..][0..2], @intFromBool(x >= n / 2));
     };
     const result = try bake(gpa, .{ .vertices = &vertices, .indices = &indices, .triangle_materials = &materials, .materials = &.{ .{}, .{ .two_sided = 1 } } });
-    defer gpa.free(result.blob);
+    defer result.deinit(gpa);
     const mesh = try baked.read(result.blob);
     for (mesh.clusters) |c| for (mesh.indices[c.index_offset..][0 .. c.triangleCount() * 3]) |i| {
         // Every triangle of material 0 lies left of the seam at x = 32, every one of material 1 right of it.
@@ -527,7 +649,7 @@ test "mip chains: box filtered, sRGB in linear light" {
     var pixels = [_]u8{ 0, 0, 0, 0, 255, 255, 255, 255, 9, 9, 9, 9, 255, 255, 255, 255, 0, 0, 0, 0, 9, 9, 9, 9 };
     var texels: std.ArrayList(u8) = .empty;
     defer texels.deinit(gpa);
-    for ([_]bool{ false, true }) |srgb| try mipChain(gpa, &texels, .{ .image = .{ .width = 3, .height = 2, .pixels = &pixels }, .srgb = srgb });
+    for ([_]bool{ false, true }) |srgb| _ = try mipChain(gpa, &texels, .{ .width = 3, .height = 2, .pixels = &pixels }, srgb, if (srgb) .rgba8_srgb else .rgba8_unorm, .{});
     try testing.expectEqual(@as(usize, 2 * (24 + 4)), texels.items.len);
     try testing.expectEqualSlices(u8, &pixels, texels.items[0..24]);
     try testing.expectEqualSlices(u8, &.{ 128, 128, 128, 128 }, texels.items[24..28]);
@@ -594,27 +716,76 @@ test "texture coordinates survive simplification" {
     }
 }
 
+const test_triangle = [_]baked.Vertex{ .{ .position = .{ 0, 0, 0 }, .normal = .{ 0, 0, 1 } }, .{ .position = .{ 1, 0, 0 }, .normal = .{ 0, 0, 1 } }, .{ .position = .{ 0, 1, 0 }, .normal = .{ 0, 0, 1 } } };
+
 test "the texture size limit halves larger textures with the mip chain's own filter" {
     const gpa = testing.allocator;
-    var pixels: [8 * 4 * 4]u8 = undefined;
+    var pixels: [32 * 16 * 4]u8 = undefined;
     for (&pixels, 0..) |*p, i| p.* = @intCast(i * 37 % 256);
-    const triangle = [_]baked.Vertex{ .{ .position = .{ 0, 0, 0 }, .normal = .{ 0, 0, 1 } }, .{ .position = .{ 1, 0, 0 }, .normal = .{ 0, 0, 1 } }, .{ .position = .{ 0, 1, 0 }, .normal = .{ 0, 0, 1 } } };
-    var input: Input = .{ .vertices = &triangle, .indices = &.{ 0, 1, 2 }, .materials = &.{.{ .base_color_texture = 0 }}, .textures = &.{.{ .image = .{ .width = 8, .height = 4, .pixels = &pixels }, .srgb = true }} };
+    var input: Input = .{ .vertices = &test_triangle, .indices = &.{ 0, 1, 2 }, .materials = &.{.{ .base_color_texture = 0 }}, .textures = &.{.{ .image = .{ .width = 32, .height = 16, .pixels = &pixels }, .srgb = true }} };
     const full = try bake(gpa, input);
-    defer gpa.free(full.blob);
-    input.max_texture_size = 3;
+    defer full.deinit(gpa);
+    input.max_texture_size = 15;
     const small = try bake(gpa, input);
-    defer gpa.free(small.blob);
-    // 8x4 halves twice to 2x1: the same texels as levels 2 and on of the full chain.
+    defer small.deinit(gpa);
+    // 32x16 halves twice to 8x4: the same blocks as levels 2 and on of the full chain.
     const a = try baked.read(full.blob);
     const b = try baked.read(small.blob);
-    try testing.expectEqual([2]u32{ 2, 1 }, [2]u32{ b.textures[0].width, b.textures[0].height });
-    try testing.expectEqualSlices(u8, a.texture_data[(8 * 4 + 4 * 2) * 4 ..], b.texture_data);
+    try testing.expectEqual(baked.Format.bc7_srgb, b.textures[0].format);
+    try testing.expectEqual([2]u32{ 8, 4 }, [2]u32{ b.textures[0].width, b.textures[0].height });
+    try testing.expectEqualSlices(u8, a.texture_data[a.texture_data.len - b.texture_data.len ..], b.texture_data);
+    // 2x1 is less than a block: stored uncompressed.
+    input.max_texture_size = 3;
+    const tiny = try bake(gpa, input);
+    defer tiny.deinit(gpa);
+    try testing.expectEqual(baked.Format.rgba8_srgb, (try baked.read(tiny.blob)).textures[0].format);
     input.max_texture_size = 0;
     try testing.expectError(error.InvalidMesh, bake(gpa, input));
     input.max_texture_size = 3;
     input.triangle_budget = 0;
     try testing.expectError(error.InvalidMesh, bake(gpa, input));
+}
+
+test "textures are stored by their use, and alpha-tested ones keep their coverage in every level" {
+    const gpa = testing.allocator;
+    // Rings a few texels wide with soft edges, about a quarter of the area, as thin twigs are: box filtering alone
+    // turns them into a grey haze that an alpha test at 0.5 thins out level by level.
+    const side = 64;
+    var pixels: [side * side * 4]u8 = undefined;
+    for (0..side * side) |i| {
+        const dx = @as(i32, @intCast(i % side * 2)) - (side - 1);
+        const dy = @as(i32, @intCast(i / side * 2)) - (side - 1);
+        const t = @mod(dx * dx + dy * dy, 1200);
+        pixels[i * 4 ..][0..4].* = .{ 90, 140, 40, @intCast(std.math.clamp(510 - @divTrunc(t * 255, 150), 0, 255)) };
+    }
+    const opaque_share = @as(f64, @floatFromInt(countPassing(&pixels, 128, 255))) / (side * side);
+    const leaf: baked.Material = .{ .base_color_texture = 0, .normal_texture = 1, .metallic_roughness_texture = 2, .alpha_cutoff = 0.5, .two_sided = 1 };
+    const result = try bake(gpa, .{
+        .vertices = &test_triangle,
+        .indices = &.{ 0, 1, 2 },
+        .materials = &.{leaf},
+        .textures = &.{ .{ .image = .{ .width = side, .height = side, .pixels = &pixels }, .srgb = true }, .{ .image = .{ .width = side, .height = side, .pixels = &pixels }, .srgb = false }, .{ .image = .{ .width = side, .height = side, .pixels = &pixels }, .srgb = false } },
+    });
+    defer result.deinit(gpa);
+    const mesh = try baked.read(result.blob);
+    try testing.expectEqual([3]baked.Format{ .bc7_srgb, .bc5_unorm, .bc7_unorm }, [3]baked.Format{ mesh.textures[0].format, mesh.textures[1].format, mesh.textures[2].format });
+    // Texels passing the test, decoded, in every level down to 16x16, within 2% of the share in the source
+    // (5 texels at 16x16). Measured: 21.1% in the source, then 21.1%, 21.5% and 20.3%; without the scaling
+    // 21.1%, 20.7% and 4.7%.
+    var decoded: [side * side * 4]u8 = undefined;
+    for (0..3) |level| {
+        const s = mesh.textures[0].levelSize(@intCast(level));
+        baked.decodeLevel(.bc7_srgb, mesh.textureLevel(0, @intCast(level)), s[0], s[1], &decoded);
+        const n = s[0] * s[1];
+        const share = @as(f64, @floatFromInt(countPassing(decoded[0 .. n * 4], 128, 255))) / @as(f64, @floatFromInt(n));
+        if (@abs(share - opaque_share) > 0.02) {
+            std.debug.print("level {d}: {d:.3} pass the alpha test, against {d:.3} in the source\n", .{ level, share, opaque_share });
+            return error.TestUnexpectedResult;
+        }
+    }
+    // Colour and alpha came through BC7 nearly unchanged; the normal map's red and green through BC5.
+    const p = result.texture_psnr;
+    try testing.expect(p[0].colour > 40 and p[0].alpha.? > 40 and p[1].colour > 40 and p[1].alpha == null and p[2].colour > 40);
 }
 
 test "a triangle budget simplifies each material to its share, and leaves keep their area" {

@@ -7,7 +7,7 @@ const vk = @import("vk");
 const gpu = @import("../../gpu.zig");
 
 const max_images = 8;
-const max_bindings = 16;
+const max_bindings = 32;
 const forever = std.math.maxInt(u64);
 const gpa = std.heap.page_allocator;
 
@@ -191,6 +191,8 @@ pub const Device = struct {
     upload_cmd: vk.VkCommandBuffer = null,
     /// 1 when the device cannot filter anisotropically.
     max_anisotropy: f32 = 1,
+    /// Whether the device samples BC textures.
+    bc: bool = false,
     owned: std.ArrayList(Owned) = .empty,
     /// Host-visible copy target for readbacks.
     staging: Staging = .{},
@@ -284,7 +286,7 @@ pub const Device = struct {
             .pQueueCreateInfos = &.{ .sType = vk.VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueFamilyIndex = family, .queueCount = 1, .pQueuePriorities = &@as(f32, 1) },
             .enabledExtensionCount = dev_ext_count,
             .ppEnabledExtensionNames = &dev_exts,
-            .pEnabledFeatures = &.{ .samplerAnisotropy = features.samplerAnisotropy },
+            .pEnabledFeatures = &.{ .samplerAnisotropy = features.samplerAnisotropy, .textureCompressionBC = features.textureCompressionBC },
         }, null, &device));
         var queue: vk.VkQueue = null;
         fns.vkGetDeviceQueue(device, family, 0, &queue);
@@ -319,6 +321,7 @@ pub const Device = struct {
         var props: vk.VkPhysicalDeviceProperties = undefined;
         fns.vkGetPhysicalDeviceProperties(physical, &props);
         if (features.samplerAnisotropy == vk.VK_TRUE) self.max_anisotropy = props.limits.maxSamplerAnisotropy;
+        self.bc = features.textureCompressionBC == vk.VK_TRUE;
         if (timestamp_bits > 0) {
             self.tick_ns = props.limits.timestampPeriod;
             self.tick_mask = std.math.shr(u64, std.math.maxInt(u64), 64 - timestamp_bits);
@@ -381,6 +384,10 @@ pub const Device = struct {
         return if (self.format == vk.VK_FORMAT_B8G8R8A8_UNORM) .bgra8_unorm else .rgba8_unorm;
     }
 
+    pub fn supports(self: *const Device, format: gpu.TextureFormat) bool {
+        return !gpu.compressed(format) or self.bc;
+    }
+
     pub fn createBuffer(self: *Device, desc: gpu.BufferDesc) !Buffer {
         const u = desc.usage;
         var usage: vk.VkBufferUsageFlags = 0;
@@ -417,7 +424,7 @@ pub const Device = struct {
     pub fn writeTexture(self: *Device, texture: Texture, level: u32, layer: u32, data: []const u8) void {
         const w = @max(1, texture.width >> @intCast(level));
         const h = @max(1, texture.height >> @intCast(level));
-        std.debug.assert(data.len == @as(usize, w) * h * gpu.texelSize(texture.format));
+        std.debug.assert(data.len == gpu.dataSize(texture.format, w, h));
         const staging = self.grow(&self.upload, data.len) catch |err| return std.log.err("vulkan: writeTexture staging: {t}", .{err});
         @memcpy(self.upload.mapped[0..data.len], data);
         const cmd = self.beginUpload() catch return;
@@ -1209,6 +1216,9 @@ fn vkFormat(format: gpu.TextureFormat) vk.VkFormat {
         .r32_uint => vk.VK_FORMAT_R32_UINT,
         .r16_uint => vk.VK_FORMAT_R16_UINT,
         .depth32_float => vk.VK_FORMAT_D32_SFLOAT,
+        .bc7_rgba_unorm => vk.VK_FORMAT_BC7_UNORM_BLOCK,
+        .bc7_rgba_unorm_srgb => vk.VK_FORMAT_BC7_SRGB_BLOCK,
+        .bc5_rg_unorm => vk.VK_FORMAT_BC5_UNORM_BLOCK,
     };
 }
 

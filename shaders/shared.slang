@@ -140,7 +140,8 @@ uint materialIndex(Cluster c) {
     return c.triangle_count_material >> 8;
 }
 
-/// `baked.Material` as the renderer uploads it: each texture is a layer of its kind's texture array, 0 for none.
+/// `baked.Material` as the renderer uploads it: each texture is 0 for none, else ((layer << 2) | class) + 1, a
+/// layer of one of its kind's four texture arrays, one per size class.
 struct Material {
     float4 base_color_factor;
     uint base_color_texture;
@@ -152,6 +153,20 @@ struct Material {
     float alpha_cutoff; // below it a pixel is discarded; 0 for opaque
     uint two_sided;
 };
+
+/// The texel of material texture `texture` at `uv`, from its class's array; `none` without a texture. The gradients
+/// are explicit since the class varies from pixel to pixel.
+float4 materialTexel(uint texture, float4 none, Texture2DArray<float4> c0, Texture2DArray<float4> c1, Texture2DArray<float4> c2,
+                     Texture2DArray<float4> c3, SamplerState s, float2 uv, float2 uv_dx, float2 uv_dy) {
+    if (texture == 0) return none;
+    float3 at = float3(uv, (texture - 1) >> 2);
+    switch ((texture - 1) & 3) {
+    case 0: return c0.SampleGrad(s, at, uv_dx, uv_dy);
+    case 1: return c1.SampleGrad(s, at, uv_dx, uv_dy);
+    case 2: return c2.SampleGrad(s, at, uv_dx, uv_dy);
+    default: return c3.SampleGrad(s, at, uv_dx, uv_dy);
+    }
+}
 
 struct Vertex {
     float3 position;

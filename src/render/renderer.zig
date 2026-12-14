@@ -111,13 +111,17 @@ pub const View = struct {
 /// 40 and the scene's 16-bit float target holds highlights a thousand times brighter before it overflows.
 pub const light_unit = 1024;
 
-/// The material fields that name a texture, one texture array each, with that array's format and the
-/// texel of its default layer 0, which materials without such a texture sample.
+/// The material fields that name a texture, each with its arrays' format uncompressed, and its compressed format
+/// on the GPU and as baked; arrays are compressed where the device samples it and every texture in them is.
 const kinds = .{
-    .{ "base_color_texture", gpu.TextureFormat.rgba8_unorm_srgb, [4]u8{ 255, 255, 255, 255 } },
-    .{ "normal_texture", gpu.TextureFormat.rgba8_unorm, [4]u8{ 128, 128, 255, 255 } }, // flat
-    .{ "metallic_roughness_texture", gpu.TextureFormat.rgba8_unorm, [4]u8{ 255, 255, 255, 255 } }, // roughness 1, metallic as its factor
+    .{ "base_color_texture", gpu.TextureFormat.rgba8_unorm_srgb, gpu.TextureFormat.bc7_rgba_unorm_srgb, baked.Format.bc7_srgb },
+    .{ "normal_texture", gpu.TextureFormat.rgba8_unorm, gpu.TextureFormat.bc5_rg_unorm, baked.Format.bc5_unorm },
+    .{ "metallic_roughness_texture", gpu.TextureFormat.rgba8_unorm, gpu.TextureFormat.bc7_rgba_unorm, baked.Format.bc7_unorm },
 };
+
+/// Texture arrays per kind, one per size class, so a texture keeps its own size without padding to the largest.
+/// Four, since WebGPU lets a stage sample 16 textures: the resolve's ids, 3 kinds of 4 and the sky's 2.
+const size_classes = 4;
 
 /// The first texture of `mesh` the material arrays cannot hold, if any.
 pub fn unsupportedTexture(mesh: baked.Mesh) ?u32 {
@@ -176,10 +180,9 @@ pub const Renderer = struct {
     /// Built before the first frame and again before the frame after any baked mesh or instance is added.
     stream: ?Stream = null,
     stale: bool = true,
-    /// Side in texels of every layer of the material texture arrays, a power of two; read when the stream is built.
-    /// shortcut: one size for every material texture, so larger ones lose their finest levels and smaller ones
-    /// are scaled up; bucket the arrays by size when a material needs more.
-    texture_size: u32 = 1024,
+    /// The largest side in texels a material texture is drawn at, a power of two; larger ones lose their finest
+    /// levels. Read when the stream is built.
+    texture_size: u32 = 4096,
     /// Pairs each list keeps this frame, at most `pair_capacity`.
     capacity: u32 = pair_capacity,
     /// Keeps the pair lists of the last frame instead of selecting again, so frames read back one after the
@@ -226,10 +229,10 @@ pub const Renderer = struct {
         instances: gpu.Buffer,
         instance_meshes: gpu.Buffer,
         instance_count: u32,
-        /// `baked.Material`s, each mesh's in turn, with texture indices turned into layers.
+        /// `baked.Material`s, each mesh's in turn, with texture indices turned into size classes and layers.
         materials: gpu.Buffer,
-        /// One per entry of `kinds`.
-        arrays: [kinds.len]gpu.Texture,
+        /// One per size class of each entry of `kinds`; a class no texture is in gets a 1x1 array.
+        arrays: [kinds.len][size_classes]gpu.Texture,
         /// The four lists, `pair_capacity` pairs apart.
         draws: gpu.Buffer,
         /// One `shared.Counts`: a `shared.ClusterArgs` per list, pass one's then pass two's, readable with
@@ -359,10 +362,11 @@ pub const Renderer = struct {
     }
 
     /// Bindings of shaders/visibility.slang; the opaque lists' pipelines take only the first ones.
-    const visibility_alpha_bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .storage, .storage, .storage, .storage, .storage, .texture, .sampler };
+    const visibility_alpha_bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .storage, .storage, .storage, .storage, .storage } ++ @as([size_classes]gpu.Binding, @splat(.texture)) ++ [_]gpu.Binding{.sampler};
     const visibility_opaque_bindings = 7;
-    const resolve_bindings = [_]gpu.Binding{ .uniform, .texture, .storage, .storage, .storage, .storage, .storage, .storage, .texture, .texture, .texture, .sampler };
-    const reference_bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .storage, .storage, .storage, .storage, .storage, .texture, .texture, .texture, .sampler };
+    const material_bindings = @as([kinds.len * size_classes]gpu.Binding, @splat(.texture)) ++ [_]gpu.Binding{.sampler};
+    const resolve_bindings = [_]gpu.Binding{ .uniform, .texture, .storage, .storage, .storage, .storage, .storage, .storage } ++ material_bindings;
+    const reference_bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .storage, .storage, .storage, .storage, .storage } ++ material_bindings;
 
     /// GPU objects belong to the device and go with `Device.deinit`.
     pub fn deinit(self: *Renderer, allocator: std.mem.Allocator) void {
@@ -706,10 +710,17 @@ pub const Renderer = struct {
     fn resolveGroup(self: *Renderer, ids: gpu.Texture) !gpu.BindGroup {
         const s = self.stream.?;
         return self.device.createBindGroup(self.resolve_pipeline, &([_]gpu.Resource{
-            .{ .buffer = self.view_buffer }, .{ .texture = ids },         .{ .buffer = s.instances },  .{ .buffer = s.clusters },
-            .{ .buffer = s.draws },          .{ .buffer = s.indices },    .{ .buffer = s.vertices },   .{ .buffer = s.materials },
-            .{ .texture = s.arrays[0] },     .{ .texture = s.arrays[1] }, .{ .texture = s.arrays[2] }, .{ .sampler = self.sampler },
-        } ++ self.sky.resources()));
+            .{ .buffer = self.view_buffer }, .{ .texture = ids },      .{ .buffer = s.instances }, .{ .buffer = s.clusters },
+            .{ .buffer = s.draws },          .{ .buffer = s.indices }, .{ .buffer = s.vertices },  .{ .buffer = s.materials },
+        } ++ self.materialResources(s) ++ self.sky.resources()));
+    }
+
+    /// Every material texture array, kind by kind, and the sampler: `material_bindings`.
+    fn materialResources(self: *const Renderer, s: Stream) [kinds.len * size_classes + 1]gpu.Resource {
+        var r: [kinds.len * size_classes + 1]gpu.Resource = undefined;
+        for (0..kinds.len * size_classes) |i| r[i] = .{ .texture = s.arrays[i / size_classes][i % size_classes] };
+        r[r.len - 1] = .{ .sampler = self.sampler };
+        return r;
     }
 
     /// Builds the geometry stream, its pair lists and their bind groups from every baked mesh and instance,
@@ -775,7 +786,7 @@ pub const Renderer = struct {
         }
         const draws = try d.createBuffer(.{ .size = list_count * pair_capacity * @sizeOf(shared.Pair), .usage = .{ .storage = true, .copy_src = true } });
         const args = try d.createBuffer(.{ .size = @sizeOf(shared.Counts), .usage = .{ .storage = true, .indirect = true, .copy_src = true, .copy_dst = true } });
-        if (self.stream) |old| for (old.arrays) |a| d.destroyTexture(a);
+        if (self.stream) |old| for (old.arrays) |kind| for (kind) |a| d.destroyTexture(a);
         var s: Stream = .{
             .vertices = vertices,
             .indices = indices,
@@ -793,13 +804,14 @@ pub const Renderer = struct {
             .visibility_groups = undefined,
             .reference_groups = undefined,
         };
+        const material = self.materialResources(s);
         for (&s.visibility_groups, &s.reference_groups, self.list_buffers, 0..) |*visibility, *reference, list, i| {
             const all = [_]gpu.Resource{
-                .{ .buffer = self.view_buffer }, .{ .buffer = list },         .{ .buffer = instances },    .{ .buffer = clusters },
-                .{ .buffer = draws },            .{ .buffer = indices },      .{ .buffer = vertices },     .{ .buffer = s.materials },
-                .{ .texture = s.arrays[0] },     .{ .texture = s.arrays[1] }, .{ .texture = s.arrays[2] }, .{ .sampler = self.sampler },
-            } ++ self.sky.resources();
-            const alpha = [_]gpu.Resource{ .{ .texture = s.arrays[0] }, .{ .sampler = self.sampler } };
+                .{ .buffer = self.view_buffer }, .{ .buffer = list },    .{ .buffer = instances }, .{ .buffer = clusters },
+                .{ .buffer = draws },            .{ .buffer = indices }, .{ .buffer = vertices },  .{ .buffer = s.materials },
+            } ++ material ++ self.sky.resources();
+            // The base colour arrays and the sampler.
+            const alpha = material[0..size_classes].* ++ [_]gpu.Resource{.{ .sampler = self.sampler }};
             visibility.* = try d.createBindGroup(self.visibility_pipelines[i % list_count], if (i & 2 != 0) &(all[0..8].* ++ alpha) else all[0..visibility_opaque_bindings]);
             reference.* = try d.createBindGroup(self.reference_pipelines[i & 1], &all);
         }
@@ -808,91 +820,93 @@ pub const Renderer = struct {
         if (self.streamed) |*w| w.uploadAll(d, self.worldTarget());
     }
 
-    /// The material buffer and the texture arrays of every baked mesh, materials in mesh order.
-    fn buildMaterials(self: *Renderer, allocator: std.mem.Allocator) !struct { buffer: gpu.Buffer, arrays: [kinds.len]gpu.Texture } {
+    /// The material buffer and the texture arrays of every baked mesh, materials in mesh order. Each kind's
+    /// textures go into size classes by their side, at most `texture_size`; a material names its texture as
+    /// ((layer << 2) | class) + 1, or 0 for none, as shaders/shared.slang's `materialTexel` reads it.
+    fn buildMaterials(self: *Renderer, allocator: std.mem.Allocator) !struct { buffer: gpu.Buffer, arrays: [kinds.len][size_classes]gpu.Texture } {
         const d = self.device;
-        const size = self.texture_size;
-        if (!std.math.isPowerOfTwo(size)) return error.InvalidTextureSize;
-        const levels = baked.mipCount(size, size);
+        const cap = self.texture_size;
+        if (!std.math.isPowerOfTwo(cap)) return error.InvalidTextureSize;
         var materials: std.ArrayList(baked.Material) = .empty;
         defer materials.deinit(allocator);
         for (self.baked.items) |m| try materials.appendSlice(allocator, @alignCast(m.materials));
         if (materials.items.len == 0) try materials.append(allocator, .{}); // no empty buffers
-        const scratch = try allocator.alloc([4]u8, size * size);
-        defer allocator.free(scratch);
 
-        var arrays: [kinds.len]gpu.Texture = undefined;
-        inline for (kinds, &arrays) |kind, *array| {
+        var arrays: [kinds.len][size_classes]gpu.Texture = undefined;
+        inline for (kinds, &arrays) |kind, *class_arrays| {
             const field = kind[0];
-            // Layer 0 is the default; then each mesh's textures of this kind, in order, each once.
-            var layers: u32 = 1;
+            // Each power-of-two side a texture of this kind is drawn at, as a bit.
+            var sides: u32 = 0;
+            for (self.baked.items) |m| for (m.textures, 0..) |t, i| if (usedAs(m, field, i)) {
+                sides |= @min(t.width, cap);
+            };
+            // Largest first, 0 for none. shortcut: past four sides, the classes are the largest three and the
+            // smallest, and a texture between loses its finest levels to the class below; add classes if a game
+            // mixes more sizes.
+            var class_sides: [size_classes]u32 = @splat(0);
+            for (&class_sides, 0..) |*side, c| {
+                if (sides == 0) break;
+                side.* = if (c + 1 < size_classes) std.math.floorPowerOfTwo(u32, sides) else sides & (~sides + 1);
+                sides &= side.* - 1;
+            }
+            // Each class's layers, and whether every texture in it is baked compressed for the device to sample.
+            var layers: [size_classes]u32 = @splat(0);
+            var compressed: [size_classes]bool = @splat(d.supports(kind[2]));
             var material_base: usize = 0;
             for (self.baked.items) |m| {
-                for (0..m.textures.len) |t| {
-                    var used = false;
+                for (m.textures, 0..) |t, i| if (usedAs(m, field, i)) {
+                    const c = classOf(class_sides, @min(t.width, cap));
                     for (m.materials, materials.items[material_base..][0..m.materials.len]) |source, *gpu_material| {
-                        if (@field(source, field) != t) continue;
-                        @field(gpu_material, field) = layers;
-                        used = true;
+                        if (@field(source, field) == i) @field(gpu_material, field) = (layers[c] << 2 | c) + 1;
                     }
-                    layers += @intFromBool(used);
-                }
+                    layers[c] += 1;
+                    if (t.format != kind[3] or class_sides[c] < 4) compressed[c] = false;
+                };
                 material_base += m.materials.len;
             }
             for (materials.items) |*m| if (@field(m, field) == baked.no_texture) {
                 @field(m, field) = 0;
             };
-            array.* = try d.createTexture(.{ .width = size, .height = size, .dimension = .@"2d_array", .layers = layers, .mip_levels = levels, .format = kind[1], .usage = .{ .sampled = true, .copy_dst = true } });
-            @memset(scratch, kind[2]);
-            for (0..levels) |level| d.writeTexture(array.*, @intCast(level), 0, std.mem.sliceAsBytes(scratch[0 .. (size >> @intCast(level)) * (size >> @intCast(level))]));
-            var layer: u32 = 1;
-            for (self.baked.items) |m| for (m.textures, 0..) |t, i| {
-                for (m.materials) |source| {
-                    if (@field(source, field) == i) break;
-                } else continue;
-                const texture: u32 = @intCast(i);
-                for (0..levels) |level| {
-                    const side = size >> @intCast(level);
-                    if (side <= t.width) {
-                        // Square with a power-of-two side, so this baked level is exactly `side` wide.
-                        d.writeTexture(array.*, @intCast(level), layer, m.textureLevel(texture, std.math.log2_int(u32, t.width / side)));
-                    } else {
-                        upscale(m.textureLevel(texture, 0), t.width, scratch[0 .. side * side], side);
-                        d.writeTexture(array.*, @intCast(level), layer, std.mem.sliceAsBytes(scratch[0 .. side * side]));
-                    }
+            var largest_decoded: u32 = 0;
+            for (class_arrays, class_sides, layers, compressed) |*array, side, n, bc| {
+                if (n > 0 and !bc) largest_decoded = @max(largest_decoded, side);
+                array.* = try d.createTexture(if (n == 0)
+                    .{ .width = 1, .height = 1, .dimension = .@"2d_array", .format = kind[1], .usage = .{ .sampled = true } }
+                else
+                    .{ .width = side, .height = side, .dimension = .@"2d_array", .layers = n, .mip_levels = baked.mipCount(side, side), .format = if (bc) kind[2] else kind[1], .usage = .{ .sampled = true, .copy_dst = true } });
+            }
+            // For compressed textures in uncompressed arrays: where the device has no BC, as WebGPU may not.
+            const scratch = try allocator.alloc(u8, @as(usize, largest_decoded) * largest_decoded * 4);
+            defer allocator.free(scratch);
+            var next: [size_classes]u32 = @splat(0);
+            for (self.baked.items) |m| for (m.textures, 0..) |t, i| if (usedAs(m, field, i)) {
+                const c = classOf(class_sides, @min(t.width, cap));
+                const side = class_sides[c];
+                const skipped = std.math.log2_int(u32, t.width / side);
+                for (0..baked.mipCount(side, side)) |level| {
+                    const data = m.textureLevel(@intCast(i), @intCast(level + skipped));
+                    const s = side >> @intCast(level);
+                    if (t.format.compressed() and !compressed[c]) {
+                        baked.decodeLevel(t.format, data, s, s, scratch[0 .. s * s * 4]);
+                        d.writeTexture(class_arrays[c], @intCast(level), next[c], scratch[0 .. s * s * 4]);
+                    } else d.writeTexture(class_arrays[c], @intCast(level), next[c], data);
                 }
-                layer += 1;
+                next[c] += 1;
             };
         }
         return .{ .buffer = try self.upload(std.mem.sliceAsBytes(materials.items), .{ .storage = true, .copy_dst = true }), .arrays = arrays };
     }
 
-    /// `src`, `n` texels square, scaled up to `dst`, `side` texels square, bilinearly between texel centres
-    /// and wrapping as the sampler's repeat does. Filters the stored values, sRGB or not, not linear light.
-    fn upscale(src: []const u8, n: u32, dst: [][4]u8, side: u32) void {
-        const scale = @as(f32, @floatFromInt(n)) / @as(f32, @floatFromInt(side));
-        for (0..side) |y| for (0..side) |x| {
-            const fx = (@as(f32, @floatFromInt(x)) + 0.5) * scale - 0.5;
-            const fy = (@as(f32, @floatFromInt(y)) + 0.5) * scale - 0.5;
-            const x0 = @floor(fx);
-            const y0 = @floor(fy);
-            const tx = fx - x0;
-            const ty = fy - y0;
-            const ix: i64 = @intFromFloat(x0);
-            const iy: i64 = @intFromFloat(y0);
-            // Texel offsets of the four neighbours: left and right columns, top and bottom rows.
-            const left: usize = @intCast(@mod(ix, n) * 4);
-            const right: usize = @intCast(@mod(ix + 1, n) * 4);
-            const top: usize = @intCast(@mod(iy, n) * n * 4);
-            const bottom: usize = @intCast(@mod(iy + 1, n) * n * 4);
-            for (&dst[y * side + x], 0..) |*c, k| {
-                const tl: f32 = @floatFromInt(src[top + left + k]);
-                const tr: f32 = @floatFromInt(src[top + right + k]);
-                const bl: f32 = @floatFromInt(src[bottom + left + k]);
-                const br: f32 = @floatFromInt(src[bottom + right + k]);
-                c.* = @intFromFloat(@round(std.math.lerp(std.math.lerp(tl, tr, tx), std.math.lerp(bl, br, tx), ty)));
-            }
-        };
+    /// Whether a material of `m` reads texture `i` as `field`.
+    fn usedAs(m: baked.Mesh, comptime field: []const u8, i: usize) bool {
+        for (m.materials) |source| if (@field(source, field) == i) return true;
+        return false;
+    }
+
+    /// The class of a texture drawn at `side`: the largest no larger.
+    fn classOf(class_sides: [size_classes]u32, side: u32) u32 {
+        for (class_sides, 0..) |s, c| if (s <= side) return @intCast(c);
+        unreachable; // the smallest side is a class
     }
 
     /// `allocator.dupe` for the unaligned views of a baked blob.

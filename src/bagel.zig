@@ -149,7 +149,7 @@ pub const App = struct {
     /// Copies the mesh baked by the build as `mesh_name` (in `.meshes` of `addGame`) to the GPU, with its materials
     /// and textures. Desktop builds read it from `<mesh_name>.bglm` beside the executable; a failure logs which file
     /// and why. Its instances are drawn with clustered LOD: triangles follow each instance's size on screen.
-    /// Material textures are drawn at `renderer.texture_size` texels square.
+    /// Material textures are drawn at their own size, at most `renderer.texture_size` texels square.
     pub fn addBakedMesh(self: *App, mesh_name: []const u8) !MeshId {
         const blob = try files.load(self.io, self.allocator, mesh_name);
         defer files.free(self.allocator, blob);

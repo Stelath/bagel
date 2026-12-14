@@ -181,9 +181,9 @@ const Reader = struct {
     buffers: [][]const u8 = &.{},
     /// Decoded on first use.
     images: []?png.Image = &.{},
-    /// Images as the bake's textures; an image used both as colour and as data appears twice.
+    /// Images as the bake's textures, once for each use, which picks how the bake stores them.
     textures: std.ArrayList(bake.Texture) = .empty,
-    texture_of: std.AutoHashMapUnmanaged(struct { u32, bool }, u32) = .empty,
+    texture_of: std.AutoHashMapUnmanaged(struct { u32, TextureUse }, u32) = .empty,
     /// The bake's materials, read when a primitive first uses them, so unused ones and their textures are left out.
     materials: std.ArrayList(baked.Material) = .empty,
     /// For each of the bake's materials: its name, and the texture coordinates its textures read.
@@ -259,9 +259,9 @@ const Reader = struct {
         const pbr = m.pbrMetallicRoughness;
         return .{
             .base_color_factor = pbr.baseColorFactor,
-            .base_color_texture = try r.texture(pbr.baseColorTexture, true),
-            .normal_texture = try r.texture(if (m.normalTexture) |n| .{ .index = n.index, .texCoord = n.texCoord } else null, false),
-            .metallic_roughness_texture = try r.texture(pbr.metallicRoughnessTexture, false),
+            .base_color_texture = try r.texture(pbr.baseColorTexture, .color),
+            .normal_texture = try r.texture(if (m.normalTexture) |n| .{ .index = n.index, .texCoord = n.texCoord } else null, .normal),
+            .metallic_roughness_texture = try r.texture(pbr.metallicRoughnessTexture, .data),
             .normal_scale = if (m.normalTexture) |n| n.scale else 1,
             .metallic_factor = pbr.metallicFactor,
             .roughness_factor = pbr.roughnessFactor,
@@ -275,7 +275,7 @@ const Reader = struct {
     }
 
     /// The bake's texture index for a material's texture, or `baked.no_texture`.
-    fn texture(r: *Reader, info: ?TextureInfo, srgb: bool) Error!u32 {
+    fn texture(r: *Reader, info: ?TextureInfo, use: TextureUse) Error!u32 {
         const i = info orelse return baked.no_texture;
         if (i.index >= r.doc.textures.len) return error.MalformedGltf;
         const t = r.doc.textures[i.index];
@@ -285,10 +285,10 @@ const Reader = struct {
         }
         const source = t.source orelse return error.MalformedGltf;
         if (source >= r.doc.images.len) return error.MalformedGltf;
-        const entry = try r.texture_of.getOrPut(r.arena, .{ source, srgb });
+        const entry = try r.texture_of.getOrPut(r.arena, .{ source, use });
         if (!entry.found_existing) {
             entry.value_ptr.* = @intCast(r.textures.items.len);
-            try r.textures.append(r.arena, .{ .image = try r.image(source), .srgb = srgb });
+            try r.textures.append(r.arena, .{ .image = try r.image(source), .srgb = use == .color });
         }
         return entry.value_ptr.*;
     }
@@ -577,6 +577,8 @@ const Accessor = struct {
     sparse: ?std.json.Value = null,
 };
 
+const TextureUse = enum { color, normal, data };
+
 const TextureInfo = struct { index: u32, texCoord: u32 = 0, extensions: TextureExtensions = .{} };
 
 const TextureExtensions = struct {
@@ -802,22 +804,24 @@ test "a scene as .gltf with external files and as .glb, flattened into world spa
         try testing.expectEqual(@as(u32, 1), a.two_sided);
         try testing.expectEqual(baked.Material{}, m.materials[1]);
         const b = m.materials[2];
-        try testing.expectEqual(@as(u32, 1), b.metallic_roughness_texture);
+        try testing.expectEqual(@as(u32, 2), b.metallic_roughness_texture);
         try testing.expectEqual(@as(u32, baked.no_texture), b.base_color_texture);
         try testing.expectEqual(@as(f32, 0), b.metallic_factor);
         try testing.expectEqual(@as(f32, 0.75), b.roughness_factor);
         try testing.expectEqual(@as(f32, 0), b.alpha_cutoff);
         try testing.expectEqual(@as(u32, 0), b.two_sided);
-        // The PNG file as colour, and the PNG in the buffer as data, once though two materials use it.
-        try testing.expectEqual(@as(usize, 2), m.textures.len);
-        try testing.expect(m.textures[0].srgb and !m.textures[1].srgb);
+        // The PNG file as colour, and the PNG in the buffer as a normal map and as metallic-roughness: once for
+        // each use, since each is stored in its own format.
+        try testing.expectEqual(@as(usize, 3), m.textures.len);
+        try testing.expect(m.textures[0].srgb and !m.textures[1].srgb and !m.textures[2].srgb);
         try testing.expectEqual(@as(u32, 5), m.textures[1].image.width);
+        try testing.expectEqual(m.textures[1].image.pixels.ptr, m.textures[2].image.pixels.ptr);
     }
-    // And it bakes: three materials, two textures.
+    // And it bakes: three materials, three textures.
     const result = try bake.bake(gpa, text.input);
     const mesh = try baked.read(result.blob);
     try testing.expectEqual(@as(usize, 3), mesh.materials.len);
-    try testing.expectEqual(@as(usize, 2), mesh.textures.len);
+    try testing.expectEqual(@as(usize, 3), mesh.textures.len);
 }
 
 test "what the reader does not support is an error naming it" {

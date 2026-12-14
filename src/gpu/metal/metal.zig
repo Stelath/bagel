@@ -40,6 +40,9 @@ const pixel_rgba16_float: usize = 115;
 const pixel_r32_uint: usize = 53;
 const pixel_r16_uint: usize = 23;
 const pixel_depth32_float: usize = 252;
+const pixel_bc5_rg_unorm: usize = 142;
+const pixel_bc7_rgba_unorm: usize = 152;
+const pixel_bc7_rgba_unorm_srgb: usize = 153;
 const load_load: usize = 1;
 const load_clear: usize = 2;
 const store_store: usize = 1;
@@ -58,7 +61,7 @@ const utf8: usize = 4;
 
 /// Shader buffers take indices 0..n, so the vertex buffer sits at the top of Metal's 31 slots.
 const vertex_buffer_index = 30;
-const max_bindings = 16;
+const max_bindings = 32;
 /// Passes a frame is timed by, one command buffer each; the rest share the last one.
 const max_timed_passes = 64;
 
@@ -155,6 +158,10 @@ pub const Device = struct {
         return .bgra8_unorm;
     }
 
+    pub fn supports(self: *const Device, format: gpu.TextureFormat) bool {
+        return !gpu.compressed(format) or msg(bool, self.device, "supportsBCTextureCompression", .{});
+    }
+
     pub fn createBuffer(self: *Device, desc: gpu.BufferDesc) !Buffer {
         // shortcut: every buffer is shared CPU/GPU memory, fine on Apple Silicon; use private buffers and staging copies if Intel Macs matter.
         return self.own(msg(Id, self.device, "newBufferWithLength:options:", .{ @as(usize, @intCast(desc.size)), storage_shared }) orelse return error.MetalBuffer);
@@ -193,8 +200,11 @@ pub const Device = struct {
         self.wait();
         const w = @max(1, msg(usize, texture, "width", .{}) >> @intCast(level));
         const h = @max(1, msg(usize, texture, "height", .{}) >> @intCast(level));
-        const row = data.len / h;
-        std.debug.assert(data.len == h * row and row % w == 0);
+        const format = msg(usize, texture, "pixelFormat", .{});
+        // A compressed level is copied a row of 4x4 blocks at a time.
+        const rows = if (format >= pixel_bc5_rg_unorm and format <= pixel_bc7_rgba_unorm_srgb) (h + 3) / 4 else h;
+        const row = data.len / rows;
+        std.debug.assert(data.len == rows * row and row % ((w + 3) / 4) == 0);
         const region: MTLRegion = .{ .origin = .{ .x = 0, .y = 0, .z = 0 }, .size = .{ .w = w, .h = h, .d = 1 } };
         msg(void, texture, "replaceRegion:mipmapLevel:slice:withBytes:bytesPerRow:bytesPerImage:", .{ region, @as(usize, level), @as(usize, layer), data.ptr, row, @as(usize, 0) });
     }
@@ -599,6 +609,9 @@ fn pixelFormat(format: gpu.TextureFormat) usize {
         .r32_uint => pixel_r32_uint,
         .r16_uint => pixel_r16_uint,
         .depth32_float => pixel_depth32_float,
+        .bc7_rgba_unorm => pixel_bc7_rgba_unorm,
+        .bc7_rgba_unorm_srgb => pixel_bc7_rgba_unorm_srgb,
+        .bc5_rg_unorm => pixel_bc5_rg_unorm,
     };
 }
 

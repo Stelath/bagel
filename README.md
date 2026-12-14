@@ -31,7 +31,7 @@ From `samples/forest`:
 | `zig build run -Dgpu=vulkan` | Forces Vulkan on macOS (see below). |
 | `zig build run -Dassets=<folder>` | Bakes [Poly Haven](https://polyhaven.com) models from a folder on your machine in place of the stand-in meshes (below). |
 
-The forest's four meshes (a broadleaf tree, a fir, a shrub and a boulder) are stand-ins that `tools/stand_ins.zig` generates at build time, textures included, so the repository holds no models and the build downloads none. `-Dassets` replaces them with CC0 models from Poly Haven that you download yourself; the folder must hold their 2k glTF downloads as `polyhaven/models/<name>/<name>_2k.gltf` for `fir_tree_01`, `shrub_02` and `rock_moss_set_02` (with the separate alpha PNGs of the first two in their `textures/` folders), and the 2k PNG texture set `bark_brown_02` in `polyhaven/textures/`, whose colour goes on the generated broadleaf's bark. The fir's bake takes about 10 s and 2.3 GB of memory, and the four meshes take about 260 MB beside the executable. The browser build embeds every mesh in `game.wasm`, so build it without `-Dassets`.
+The forest's four meshes (a broadleaf tree, a fir, a shrub and a boulder) are stand-ins that `tools/stand_ins.zig` generates at build time, textures included, so the repository holds no models and the build downloads none. `-Dassets` replaces them with CC0 models from Poly Haven that you download yourself; the folder must hold their 2k glTF downloads as `polyhaven/models/<name>/<name>_2k.gltf` for `fir_tree_01`, `shrub_02` and `rock_moss_set_02` (with the separate alpha PNGs of the first two in their `textures/` folders), and the 2k PNG texture set `bark_brown_02` in `polyhaven/textures/`, whose colour goes on the generated broadleaf's bark. The fir's bake takes about 13 s and 2.2 GB of memory, and the four meshes take about 260 MB beside the executable. The browser build embeds every mesh in `game.wasm`, so build it without `-Dassets`.
 
 Only Metal draws the current renderer: the Vulkan and browser builds compile, but stop at the first frame with a message naming what their backend does not do yet.
 
@@ -79,7 +79,7 @@ const tree = try app.addBakedMesh("tree");
 try app.addInstances(tree, instances);
 ```
 
-Desktop builds install each baked mesh beside the executable (`zig-out/bin/tree.bglm`) and read it at run time, so keep the two together; the browser build embeds it in `game.wasm`. Material textures must be square with a power-of-two side; they are drawn at `app.renderer.texture_size` texels square (1024 unless the game sets it before the first frame).
+Desktop builds install each baked mesh beside the executable (`zig-out/bin/tree.bglm`) and read it at run time, so keep the two together; the browser build embeds it in `game.wasm`. Material textures must be square with a power-of-two side. The bake halves any larger than 4096 texels (set `.max_texture_size` on the mesh for a lower limit; the browser build bakes again at most 1024) and stores them block-compressed: base colour and metallic-roughness as BC7, normal maps as BC5. Each texture is drawn at its own size, up to `app.renderer.texture_size` texels (4096 unless the game sets it before the first frame); a browser without BC textures gets them decoded at load.
 
 `app.environment` is what the scene is lit by, read every frame: the time of day, date and latitude place the sun, `exposure` is the exposure value (15 for full sun; `environment.meteredExposure()` gives one that follows the sun and sky), and `tone_curve` picks AgX (the default) or ACES.
 

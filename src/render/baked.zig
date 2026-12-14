@@ -20,7 +20,7 @@ comptime {
 }
 
 pub const magic = "BGLM".*;
-pub const version: u32 = 3;
+pub const version: u32 = 4;
 /// Most triangles in one cluster.
 pub const max_triangles = 128;
 /// Largest texture width or height.
@@ -102,40 +102,124 @@ pub const Material = extern struct {
     two_sided: u32 = 0,
 };
 
+/// How a texture's texels are stored. Which a material may use for each of its textures: base colour
+/// `rgba8_srgb` or `bc7_srgb`, normal `rgba8_unorm` or `bc5_unorm`, metallic-roughness `rgba8_unorm` or `bc7_unorm`.
 pub const Format = enum(u32) {
+    /// 4 bytes per texel, red first.
     rgba8_unorm = 0,
     rgba8_srgb = 1,
+    /// Blocks of 4x4 texels in 16 bytes, every one in BC7's mode 6 (`decodeBc7`).
+    bc7_unorm = 2,
+    bc7_srgb = 3,
+    /// Blocks of 4x4 texels in 16 bytes, BC4 of red then BC4 of green (`decodeBc5`). For normal maps: x and y,
+    /// with z rebuilt as sqrt(1 - x^2 - y^2).
+    bc5_unorm = 4,
     _,
+
+    pub fn compressed(f: Format) bool {
+        return f == .bc7_unorm or f == .bc7_srgb or f == .bc5_unorm;
+    }
 };
 
 /// 24 bytes. Every texture has a full mip chain, each level half the size of the one before, rounded down.
 pub const Texture = extern struct {
+    /// Multiples of 4 for a compressed format.
     width: u32,
     height: u32,
     /// floor(log2(max(width, height))) + 1.
     mip_count: u32,
     format: Format,
-    /// Where level 0 starts in the texture data. Levels follow it, largest first, 4 bytes per texel,
-    /// rows top to bottom, no padding. Textures are packed in order.
+    /// Where level 0 starts in the texture data. Levels follow it, largest first, rows top to bottom, no
+    /// padding: 4 bytes per texel, or for a compressed format 16 bytes per block of 4x4 texels, a level smaller
+    /// than a block taking one. Textures are packed in order.
     offset: u64,
 
     pub fn levelSize(t: Texture, level: u32) [2]u32 {
         return .{ @max(1, t.width >> @intCast(level)), @max(1, t.height >> @intCast(level)) };
     }
 
+    pub fn levelBytes(t: Texture, level: u32) u64 {
+        const s = t.levelSize(level);
+        if (t.format.compressed()) return @as(u64, (s[0] + 3) / 4) * ((s[1] + 3) / 4) * 16;
+        return @as(u64, s[0]) * s[1] * 4;
+    }
+
     /// Bytes of level 0 through `level - 1`.
-    fn levelOffset(t: Texture, level: u32) u64 {
+    pub fn levelOffset(t: Texture, level: u32) u64 {
         var sum: u64 = 0;
-        for (0..level) |l| {
-            const s = t.levelSize(@intCast(l));
-            sum += @as(u64, s[0]) * s[1] * 4;
-        }
+        for (0..level) |l| sum += t.levelBytes(@intCast(l));
         return sum;
     }
 };
 
 pub fn mipCount(width: u32, height: u32) u32 {
     return std.math.log2_int(u32, @max(width, height)) + 1;
+}
+
+/// BC7's interpolation weights out of 64 for 4-bit indices.
+pub const bc7_weights = [16]u32{ 0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64 };
+
+/// The 16 RGBA texels, row by row, of a BC7 block in mode 6: endpoints of 7 bits per channel and a shared
+/// low bit each, 4-bit indices, the first texel's index with its top bit left out (always 0).
+pub fn decodeBc7(block: *const [16]u8) [16][4]u8 {
+    const bits = std.mem.readInt(u128, block, .little);
+    var ends: [2][4]u32 = undefined;
+    for (0..2) |k| for (0..4) |c| {
+        const high: u32 = @truncate(bits >> @intCast(7 + c * 14 + k * 7) & 0x7f);
+        ends[k][c] = high << 1 | @as(u32, @truncate(bits >> @intCast(63 + k) & 1));
+    };
+    var out: [16][4]u8 = undefined;
+    for (&out, 0..) |*texel, i| {
+        const index: usize = @truncate(if (i == 0) bits >> 65 & 7 else bits >> @intCast(64 + i * 4) & 15);
+        const w = bc7_weights[index];
+        for (texel, ends[0], ends[1]) |*t, e0, e1| t.* = @intCast(((64 - w) * e0 + w * e1 + 32) >> 6);
+    }
+    return out;
+}
+
+/// The 8 values a BC4 block's 3-bit indices choose from.
+pub fn bc4Palette(r0: u8, r1: u8) [8]u8 {
+    const a: u32 = r0;
+    const b: u32 = r1;
+    var p: [8]u8 = .{ r0, r1, 0, 0, 0, 0, 0, 255 };
+    if (r0 > r1) {
+        for (2..8) |i| p[i] = @intCast(((8 - i) * a + (i - 1) * b + 3) / 7);
+    } else {
+        for (2..6) |i| p[i] = @intCast(((6 - i) * a + (i - 1) * b + 2) / 5);
+    }
+    return p;
+}
+
+/// The 16 values, row by row, of a BC4 block: two endpoints, then a 3-bit index per value from the lowest bits.
+pub fn decodeBc4(block: *const [8]u8) [16]u8 {
+    const p = bc4Palette(block[0], block[1]);
+    const bits = std.mem.readInt(u48, block[2..8], .little);
+    var out: [16]u8 = undefined;
+    for (&out, 0..) |*v, i| v.* = p[@truncate(bits >> @intCast(i * 3) & 7)];
+    return out;
+}
+
+/// The 16 texels of a BC5 block: red and green from its two BC4 halves, blue 0 and alpha 255.
+pub fn decodeBc5(block: *const [16]u8) [16][4]u8 {
+    const r = decodeBc4(block[0..8]);
+    const g = decodeBc4(block[8..16]);
+    var out: [16][4]u8 = undefined;
+    for (&out, r, g) |*t, x, y| t.* = .{ x, y, 0, 255 };
+    return out;
+}
+
+/// `data`, one level `width` x `height` in compressed format `format`, decoded into `out`, 4 bytes a texel.
+pub fn decodeLevel(format: Format, data: []const u8, width: u32, height: u32, out: []u8) void {
+    const blocks_wide = (width + 3) / 4;
+    for (0..(height + 3) / 4) |by| for (0..blocks_wide) |bx| {
+        const block = data[(by * blocks_wide + bx) * 16 ..][0..16];
+        const texels = if (format == .bc5_unorm) decodeBc5(block) else decodeBc7(block);
+        for (texels, 0..) |t, i| {
+            const x = bx * 4 + i % 4;
+            const y = by * 4 + i / 4;
+            if (x < width and y < height) out[(y * width + x) * 4 ..][0..4].* = t;
+        }
+    };
 }
 
 /// 48 bytes. One level of a mesh's voxel form: a grid of `dims` voxels, cut into bricks of 4x4x4 voxels.
@@ -209,19 +293,31 @@ pub const Mesh = struct {
     /// Every level's, in brick order, and within a brick by bit.
     voxels: []align(1) const Voxel = &.{},
 
-    /// The texels of one level of one texture.
+    /// The texels or blocks of one level of one texture.
     pub fn textureLevel(m: Mesh, texture: u32, level: u32) []const u8 {
         const t = m.textures[texture];
-        const s = t.levelSize(level);
-        return m.texture_data[@intCast(t.offset + t.levelOffset(level))..][0 .. @as(usize, s[0]) * s[1] * 4];
+        return m.texture_data[@intCast(t.offset + t.levelOffset(level))..][0..@intCast(t.levelBytes(level))];
     }
 };
 
-/// What `readDetailed` can fail with: `InvalidBakedMesh` for anything wrong before the voxel data, a named
-/// error for each way the voxel data can be wrong.
+/// What `readDetailed` can fail with: `InvalidBakedMesh` for anything wrong in the geometry or materials, a
+/// named error for each way the textures or the voxel data can be wrong.
 pub const Error = error{
     InvalidBakedMesh,
     UnsupportedBakedVersion,
+    TextureFormatUnknown,
+    /// Width or height 0 or above `max_texture_size`, or not a multiple of 4 in a compressed format.
+    TextureSizeInvalid,
+    /// Not the full chain `mipCount` gives.
+    TextureMipCountWrong,
+    /// A texture's offset is not the size of the textures before it.
+    TextureOffsetWrong,
+    /// The texture data reaches past the end of the blob.
+    TextureDataPastEnd,
+    /// A BC7 block in a mode other than 6.
+    TextureBlockNotMode6,
+    /// A material reads a texture whose format is not one its use allows (see `Format`).
+    TextureFormatWrongForUse,
     /// The voxel level, brick or record counts reach past the end of the blob.
     VoxelCountsPastEnd,
     /// A level's first brick is not the sum of the bricks its dims give the levels before it, or all levels'
@@ -260,13 +356,15 @@ pub fn readDetailed(blob: []const u8) Error!Mesh {
     const textures = std.mem.bytesAsSlice(Texture, blob[@intCast(material_end)..@intCast(texture_end)]);
     var data_size: u64 = 0;
     for (textures) |t| {
-        if (t.format != .rgba8_unorm and t.format != .rgba8_srgb) return error.InvalidBakedMesh;
-        if (t.width == 0 or t.height == 0 or t.width > max_texture_size or t.height > max_texture_size) return error.InvalidBakedMesh;
-        if (t.mip_count != mipCount(t.width, t.height) or t.offset != data_size) return error.InvalidBakedMesh;
+        if (std.enums.tagName(Format, t.format) == null) return error.TextureFormatUnknown;
+        if (t.width == 0 or t.height == 0 or t.width > max_texture_size or t.height > max_texture_size) return error.TextureSizeInvalid;
+        if (t.format.compressed() and (t.width % 4 != 0 or t.height % 4 != 0)) return error.TextureSizeInvalid;
+        if (t.mip_count != mipCount(t.width, t.height)) return error.TextureMipCountWrong;
+        if (t.offset != data_size) return error.TextureOffsetWrong;
         data_size += t.levelOffset(t.mip_count);
     }
     const data_end = texture_end + data_size;
-    if (data_end > blob.len) return error.InvalidBakedMesh;
+    if (data_end > blob.len) return error.TextureDataPastEnd;
     const level_end = data_end + @as(u64, h.voxel_level_count) * @sizeOf(VoxelLevel);
     const brick_end = level_end + @as(u64, h.brick_count) * @sizeOf(Brick);
     const voxel_end = brick_end + @as(u64, h.voxel_count) * @sizeOf(Voxel);
@@ -286,10 +384,23 @@ pub fn readDetailed(blob: []const u8) Error!Mesh {
         .voxels = std.mem.bytesAsSlice(Voxel, blob[@intCast(brick_end)..@intCast(voxel_end)]),
     };
     for (mesh.materials) |m| {
-        for ([_]u32{ m.base_color_texture, m.normal_texture, m.metallic_roughness_texture }) |t|
-            if (t != no_texture and t >= h.texture_count) return error.InvalidBakedMesh;
+        const uses = [_]struct { u32, [2]Format }{
+            .{ m.base_color_texture, .{ .rgba8_srgb, .bc7_srgb } },
+            .{ m.normal_texture, .{ .rgba8_unorm, .bc5_unorm } },
+            .{ m.metallic_roughness_texture, .{ .rgba8_unorm, .bc7_unorm } },
+        };
+        for (uses) |u| if (u[0] != no_texture) {
+            if (u[0] >= h.texture_count) return error.InvalidBakedMesh;
+            if (std.mem.indexOfScalar(Format, &u[1], textures[u[0]].format) == null) return error.TextureFormatWrongForUse;
+        };
         if (m.two_sided > 1 or !(m.alpha_cutoff >= 0 and m.alpha_cutoff <= 1)) return error.InvalidBakedMesh;
     }
+    for (textures) |t| if (t.format == .bc7_unorm or t.format == .bc7_srgb) {
+        const data = mesh.texture_data[@intCast(t.offset)..][0..@intCast(t.levelOffset(t.mip_count))];
+        var at: usize = 0;
+        // Mode 6 is the low 7 bits 1000000; `decodeBc7` decodes no other mode.
+        while (at < data.len) : (at += 16) if (data[at] & 0x7f != 0x40) return error.TextureBlockNotMode6;
+    };
     for (mesh.indices) |i| if (i >= h.vertex_count) return error.InvalidBakedMesh;
     for (mesh.clusters, 0..) |c, n| {
         const triangles = c.triangleCount();
@@ -378,6 +489,19 @@ pub fn write(gpa: std.mem.Allocator, mesh: Mesh) ![]u8 {
     return std.mem.concat(gpa, u8, &parts);
 }
 
+/// A BC7 mode 6 block for the tests: red, green and blue from 0 to 255, alpha 0 to 255, both shared bits 1,
+/// so the endpoints are black and white; every texel's index `index`.
+fn bc7Test(index: u4) [16]u8 {
+    var bits: u128 = 1 << 6;
+    for (0..4) |c| bits |= @as(u128, 0x7f) << @intCast(7 + c * 14 + 7);
+    bits |= 1 << 64; // p1; p0 stays 0, so endpoint 0 is 0
+    bits |= @as(u128, index & 7) << 65;
+    for (1..16) |i| bits |= @as(u128, index) << @intCast(64 + i * 4);
+    var block: [16]u8 = undefined;
+    std.mem.writeInt(u128, &block, bits, .little);
+    return block;
+}
+
 /// Two levels of voxels for the tests: 2x1x1 voxels of 0.5, then one of 1, a brick each, three records.
 const test_levels = [_]VoxelLevel{
     .{ .origin = .{ -1, -1, -1 }, .voxel_size = 0.5, .dims = .{ 2, 1, 1 }, .first_brick = 0, .first_voxel = 0 },
@@ -400,13 +524,16 @@ test "round trip, and read rejects truncated and corrupt blobs" {
         .{ .self_sphere = sphere, .parent_sphere = sphere, .self_error = 0.1, .parent_error = std.math.floatMax(f32), .index_offset = 3, .triangle_count_material = Cluster.pack(1, 1) },
         .{ .self_sphere = sphere, .parent_sphere = sphere, .self_error = 0, .parent_error = 0.1, .index_offset = 0, .triangle_count_material = Cluster.pack(1, 0) },
     };
-    const materials = [_]Material{ .{}, .{ .base_color_texture = 1, .normal_texture = 0, .alpha_cutoff = 0.5, .two_sided = 1 } };
-    // A 2x1 linear texture (levels 2x1 and 1x1) and a 1x1 sRGB one.
+    const materials = [_]Material{ .{}, .{ .base_color_texture = 1, .normal_texture = 0, .metallic_roughness_texture = 2, .alpha_cutoff = 0.5, .two_sided = 1 } };
+    // A 2x1 linear texture (levels 2x1 and 1x1), a 1x1 sRGB one, and a 4x4 BC7 one (levels 4x4, 2x2 and 1x1, a block each).
     const textures = [_]Texture{
         .{ .width = 2, .height = 1, .mip_count = 2, .format = .rgba8_unorm, .offset = 0 },
         .{ .width = 1, .height = 1, .mip_count = 1, .format = .rgba8_srgb, .offset = 12 },
+        .{ .width = 4, .height = 4, .mip_count = 3, .format = .bc7_unorm, .offset = 16 },
     };
-    const texels = [_]u8{ 1, 2, 3, 4, 5, 6, 7, 8, 3, 4, 5, 6, 9, 9, 9, 9 };
+    // Mode 6 blocks: endpoints black and white, every index 0, 15, then 7.
+    const bc7_blocks = [3][16]u8{ bc7Test(0), bc7Test(15), bc7Test(7) };
+    const texels = [_]u8{ 1, 2, 3, 4, 5, 6, 7, 8, 3, 4, 5, 6, 9, 9, 9, 9 } ++ bc7_blocks[0] ++ bc7_blocks[1] ++ bc7_blocks[2];
     const original: Mesh = .{
         .bounds = sphere,
         .vertices = &vertices,
@@ -425,7 +552,8 @@ test "round trip, and read rejects truncated and corrupt blobs" {
     const clusters_start = vertices_end + 6 * 4;
     const materials_start = clusters_start + 2 * 48;
     const textures_start = materials_start + 2 * 48;
-    const levels_start = textures_start + 2 * 24 + 16;
+    const data_start = textures_start + 3 * 24;
+    const levels_start = data_start + 16 + 3 * 16;
     const bricks_start = levels_start + 2 * 48;
     try std.testing.expectEqual(@as(usize, bricks_start + 2 * 16 + 3 * 16), blob.len);
 
@@ -438,6 +566,9 @@ test "round trip, and read rejects truncated and corrupt blobs" {
     try std.testing.expectEqual(@as(u32, 1), mesh.clusters[0].triangleCount());
     try std.testing.expectEqualSlices(u8, &.{ 3, 4, 5, 6 }, mesh.textureLevel(0, 1));
     try std.testing.expectEqualSlices(u8, &.{ 9, 9, 9, 9 }, mesh.textureLevel(1, 0));
+    try std.testing.expectEqualSlices(u8, &bc7_blocks[1], mesh.textureLevel(2, 1));
+    try std.testing.expectEqual([4]u8{ 255, 255, 255, 255 }, decodeBc7(&bc7_blocks[1])[5]);
+    try std.testing.expectEqual([4]u8{ 0, 0, 0, 0 }, decodeBc7(&bc7_blocks[0])[0]);
     try std.testing.expectEqual(test_levels[1], mesh.voxel_levels[1]);
     try std.testing.expectEqual(@as(u64, 1), mesh.bricks[1].bits());
     try std.testing.expectEqual(test_voxels[2], mesh.voxels[2]);
@@ -454,6 +585,11 @@ test "round trip, and read rejects truncated and corrupt blobs" {
     const plain_blob = try write(gpa, plain);
     defer gpa.free(plain_blob);
     try std.testing.expectEqual(@as(usize, 0), (try read(plain_blob)).voxels.len);
+    // Its texture data cut short, with nothing after it.
+    plain.texture_data = texels[0 .. texels.len - 1];
+    const short = try write(gpa, plain);
+    defer gpa.free(short);
+    try std.testing.expectError(error.TextureDataPastEnd, readDetailed(short));
 
     for (0..blob.len) |len| if (read(blob[0..len])) |_| return error.TestUnexpectedResult else |_| {};
     try std.testing.expectError(error.InvalidBakedMesh, read(shifted)); // one byte too many, and shifted
@@ -464,8 +600,8 @@ test "round trip, and read rejects truncated and corrupt blobs" {
     const nan: u32 = @bitCast(std.math.nan(f32));
     const corruptions = [_]Corruption{
         .{ .offset = 0, .value = 0x4d4c4742 + 1 }, // magic
-        .{ .offset = 4, .value = 2, .err = error.UnsupportedBakedVersion },
-        .{ .offset = 8, .value = 4 }, // vertex count, so lengths no longer add up
+        .{ .offset = 4, .value = 3, .err = error.UnsupportedBakedVersion }, // the version before compressed textures
+        .{ .offset = 8, .value = 4, .err = error.TextureMipCountWrong }, // vertex count, so the texture records read shifted
         .{ .offset = 12, .value = 5 }, // index count not a multiple of three
         .{ .offset = 16, .value = 0xffff_ffff }, // cluster count overflowing 32 bits of length
         .{ .offset = 24, .value = 0xffff_ffff }, // texture count
@@ -477,16 +613,23 @@ test "round trip, and read rejects truncated and corrupt blobs" {
         .{ .offset = clusters_start + 44, .value = Cluster.pack(1, 2) }, // material past the table
         .{ .offset = clusters_start + 36, .value = @bitCast(@as(f32, 0.05)) }, // clusters no longer sorted
         .{ .offset = clusters_start + 48 + 36, .value = nan },
-        .{ .offset = materials_start + 48 + 16, .value = 2 }, // base colour texture past the table
+        .{ .offset = materials_start + 48 + 16, .value = 3 }, // base colour texture past the table
         .{ .offset = materials_start + 48 + 20, .value = 7 }, // normal texture past the table
         .{ .offset = materials_start + 48 + 44, .value = 2 }, // two-sided flag not 0 or 1
         .{ .offset = materials_start + 48 + 40, .value = nan }, // alpha cutoff
-        .{ .offset = textures_start, .value = 4 }, // width, so the data no longer adds up
-        .{ .offset = textures_start, .value = 0 },
-        .{ .offset = textures_start, .value = max_texture_size * 2 },
-        .{ .offset = textures_start + 8, .value = 1 }, // mip chain cut short
-        .{ .offset = textures_start + 12, .value = 2 }, // unknown format
-        .{ .offset = textures_start + 24 + 16, .value = 8 }, // second texture overlapping the first
+        .{ .offset = textures_start, .value = 4, .err = error.TextureMipCountWrong }, // width, so the chain is one level short
+        .{ .offset = textures_start, .value = 0, .err = error.TextureSizeInvalid },
+        .{ .offset = textures_start, .value = max_texture_size * 2, .err = error.TextureSizeInvalid },
+        .{ .offset = textures_start + 8, .value = 1, .err = error.TextureMipCountWrong }, // mip chain cut short
+        .{ .offset = textures_start + 12, .value = 9, .err = error.TextureFormatUnknown },
+        .{ .offset = textures_start + 12, .value = @backingInt(Format.bc7_unorm), .err = error.TextureSizeInvalid }, // 2x1 blocks
+        .{ .offset = textures_start + 24 + 16, .value = 8, .err = error.TextureOffsetWrong }, // second texture overlapping the first
+        .{ .offset = textures_start + 2 * 24 + 16, .value = 32, .err = error.TextureOffsetWrong }, // a gap before the third
+        .{ .offset = textures_start + 2 * 24 + 4, .value = 6, .err = error.TextureSizeInvalid }, // not a whole number of blocks
+        .{ .offset = textures_start + 24 + 12, .value = @backingInt(Format.rgba8_unorm), .err = error.TextureFormatWrongForUse }, // base colour not sRGB
+        .{ .offset = textures_start + 12, .value = @backingInt(Format.rgba8_srgb), .err = error.TextureFormatWrongForUse }, // normal map sRGB
+        .{ .offset = textures_start + 2 * 24 + 12, .value = @backingInt(Format.bc5_unorm), .err = error.TextureFormatWrongForUse }, // metallic-roughness in BC5
+        .{ .offset = data_start + 16 + 16, .value = 1, .err = error.TextureBlockNotMode6 }, // the second level's block in mode 0
         .{ .offset = 28, .value = 0xffff_ffff, .err = error.VoxelCountsPastEnd }, // levels
         .{ .offset = 32, .value = 3, .err = error.VoxelCountsPastEnd }, // bricks
         .{ .offset = 36, .value = 4, .err = error.VoxelCountsPastEnd }, // records
