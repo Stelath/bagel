@@ -1,0 +1,97 @@
+// The resolve: one full-screen pass that shades every pixel of the visibility buffer once. It finds the
+// pixel's triangle from its id, recomputes the barycentric coordinates and their screen derivatives from the
+// triangle's projected corners (Burns and Hunt 2013, "The Visibility Buffer: A Cache-Friendly Approach to
+// Deferred Shading"; as in The Forge's visibility buffer), interpolates, reads the material with explicit
+// gradients and lights the pixel. Pixels with no id get the sky.
+import shared;
+import lighting;
+import sky;
+
+ConstantBuffer<View> view;
+Texture2D<uint> ids;
+StructuredBuffer<Instance> instances;
+StructuredBuffer<Cluster> clusters;
+StructuredBuffer<Pair> draws;
+StructuredBuffer<uint> indices;
+StructuredBuffer<Vertex> vertices;
+StructuredBuffer<Material> materials;
+Texture2DArray<float4> base_colors; // sRGB
+Texture2DArray<float4> normals;
+Texture2DArray<float4> metallic_roughness;
+SamplerState material_sampler;
+
+/// Perspective-correct barycentric coordinates at one pixel, and how they change one pixel right and one down.
+struct Barycentrics {
+    float3 at;
+    float3 dx;
+    float3 dy;
+};
+
+/// `c0`, `c1`, `c2` are the triangle's corners in clip space, `ndc` the pixel centre in normalised device
+/// coordinates, `size` the surface in pixels.
+Barycentrics barycentrics(float4 c0, float4 c1, float4 c2, float2 ndc, float2 size) {
+    float3 inv_w = 1 / float3(c0.w, c1.w, c2.w);
+    float2 p0 = c0.xy * inv_w.x;
+    float2 p1 = c1.xy * inv_w.y;
+    float2 p2 = c2.xy * inv_w.z;
+    float2 a = p2 - p1;
+    float2 b = p0 - p1;
+    float inv_det = 1 / (a.x * b.y - a.y * b.x);
+    // Each corner's weight divided by its w is linear in screen space; these are its slopes per NDC unit.
+    float3 ddx = float3(p1.y - p2.y, p2.y - p0.y, p0.y - p1.y) * inv_det * inv_w;
+    float3 ddy = float3(p2.x - p1.x, p0.x - p2.x, p1.x - p0.x) * inv_det * inv_w;
+    float ddx_sum = ddx.x + ddx.y + ddx.z;
+    float ddy_sum = ddy.x + ddy.y + ddy.z;
+    float2 d = ndc - p0;
+    float interp_inv_w = inv_w.x + d.x * ddx_sum + d.y * ddy_sum;
+    float interp_w = 1 / interp_inv_w;
+    Barycentrics o;
+    o.at = interp_w * (float3(inv_w.x, 0, 0) + d.x * ddx + d.y * ddy);
+    // One pixel is 2 / size NDC units, and NDC y runs up while pixels run down.
+    float2 pixel = float2(2, -2) / size;
+    ddx *= pixel.x;
+    ddy *= pixel.y;
+    ddx_sum *= pixel.x;
+    ddy_sum *= pixel.y;
+    o.dx = (o.at * interp_inv_w + ddx) / (interp_inv_w + ddx_sum) - o.at;
+    o.dy = (o.at * interp_inv_w + ddy) / (interp_inv_w + ddy_sum) - o.at;
+    return o;
+}
+
+[shader("vertex")]
+float4 vs_main(uint vid : SV_VertexID) : SV_Position {
+    return fullScreen(vid);
+}
+
+[shader("fragment")]
+float4 fs_main(float4 position : SV_Position) : SV_Target {
+    uint id = ids.Load(int3(int2(position.xy), 0));
+    if (id == NO_ID) return float4(skyRadiance(viewRay(view, position.xy)), 1);
+    Pair p = draws[id >> 7];
+    Cluster cl = clusters[p.cluster];
+    Instance inst = instances[p.instance];
+    uint first = cl.index_offset + (id & 127) * 3;
+    Vertex v[3];
+    float3 w[3];
+    float4 c[3];
+    for (int k = 0; k < 3; k++) {
+        v[k] = vertices[indices[first + k]];
+        w[k] = inst.position + rotate(inst.rotation, v[k].position) * inst.scale;
+        c[k] = mul(view.view_proj, float4(w[k], 1));
+    }
+    float2 ndc = float2(position.x / view.size.x * 2 - 1, 1 - position.y / view.size.y * 2);
+    Barycentrics b = barycentrics(c[0], c[1], c[2], ndc, view.size);
+    float3 world = b.at.x * w[0] + b.at.y * w[1] + b.at.z * w[2];
+    float3 p_dx = b.dx.x * w[0] + b.dx.y * w[1] + b.dx.z * w[2];
+    float3 p_dy = b.dy.x * w[0] + b.dy.y * w[1] + b.dy.z * w[2];
+    float2 uv[3] = { float2(v[0].u, v[0].v), float2(v[1].u, v[1].v), float2(v[2].u, v[2].v) };
+    float2 uv_at = b.at.x * uv[0] + b.at.y * uv[1] + b.at.z * uv[2];
+    float2 uv_dx = b.dx.x * uv[0] + b.dx.y * uv[1] + b.dx.z * uv[2];
+    float2 uv_dy = b.dy.x * uv[0] + b.dy.y * uv[1] + b.dy.z * uv[2];
+    float3 normal = rotate(inst.rotation, b.at.x * v[0].normal + b.at.y * v[1].normal + b.at.z * v[2].normal);
+    // Counter-clockwise faces are front faces; seen from behind, the face's normal points away from the eye.
+    bool back = dot(cross(w[1] - w[0], w[2] - w[0]), view.eye.xyz - world) < 0;
+    Material m = materials[materialIndex(cl)];
+    Surface s = materialSurface(m, world, normal, back, uv_at, uv_dx, uv_dy, p_dx, p_dy, base_colors, normals, metallic_roughness, material_sampler);
+    return float4(shade(s, view.eye.xyz), 1);
+}

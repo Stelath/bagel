@@ -36,10 +36,12 @@ const CGSize = extern struct { w: f64, h: f64 };
 const pixel_bgra8_unorm: usize = 80;
 const pixel_rgba8_unorm: usize = 70;
 const pixel_rgba8_unorm_srgb: usize = 71;
+const pixel_rgba16_float: usize = 115;
+const pixel_r32_uint: usize = 53;
 const pixel_depth32_float: usize = 252;
+const load_load: usize = 1;
 const load_clear: usize = 2;
 const store_store: usize = 1;
-const store_dont_care: usize = 0;
 const primitive_triangle: usize = 3;
 const index_uint32: usize = 1;
 const storage_shared: usize = 0;
@@ -63,6 +65,7 @@ pub const Texture = Id;
 pub const Sampler = Id;
 /// An MTLLibrary.
 pub const ShaderModule = Id;
+/// `depth` always tests and writes nothing for a pipeline without depth state.
 pub const RenderPipeline = struct { state: Id, depth: Id, cull: usize };
 pub const ComputePipeline = struct { state: Id, workgroup_size: usize };
 pub const BindGroup = struct { resources: [max_bindings]gpu.Resource, len: usize };
@@ -226,36 +229,38 @@ pub const Device = struct {
         const fs = try function(desc.module, desc.fragment_entry);
         defer release(fs);
 
-        const vertex = msg(Id, class("MTLVertexDescriptor"), "vertexDescriptor", .{});
-        for (desc.vertex.attributes) |a| {
-            const attribute = msg(Id, msg(Id, vertex, "attributes", .{}), "objectAtIndexedSubscript:", .{@as(usize, a.location)});
-            msg(void, attribute, "setFormat:", .{switch (a.format) {
-                .float32x3 => vertex_float3,
-            }});
-            msg(void, attribute, "setOffset:", .{@as(usize, a.offset)});
-            msg(void, attribute, "setBufferIndex:", .{@as(usize, vertex_buffer_index)});
-        }
-        const layout = msg(Id, msg(Id, vertex, "layouts", .{}), "objectAtIndexedSubscript:", .{@as(usize, vertex_buffer_index)});
-        msg(void, layout, "setStride:", .{@as(usize, desc.vertex.stride)});
-
         const pipeline = msg(Id, msg(Id, class("MTLRenderPipelineDescriptor"), "alloc", .{}), "init", .{});
         defer release(pipeline);
         msg(void, pipeline, "setVertexFunction:", .{vs});
         msg(void, pipeline, "setFragmentFunction:", .{fs});
-        msg(void, pipeline, "setVertexDescriptor:", .{vertex});
+        if (desc.vertex) |v| {
+            const vertex = msg(Id, class("MTLVertexDescriptor"), "vertexDescriptor", .{});
+            for (v.attributes) |a| {
+                const attribute = msg(Id, msg(Id, vertex, "attributes", .{}), "objectAtIndexedSubscript:", .{@as(usize, a.location)});
+                msg(void, attribute, "setFormat:", .{switch (a.format) {
+                    .float32x3 => vertex_float3,
+                }});
+                msg(void, attribute, "setOffset:", .{@as(usize, a.offset)});
+                msg(void, attribute, "setBufferIndex:", .{@as(usize, vertex_buffer_index)});
+            }
+            const layout = msg(Id, msg(Id, vertex, "layouts", .{}), "objectAtIndexedSubscript:", .{@as(usize, vertex_buffer_index)});
+            msg(void, layout, "setStride:", .{@as(usize, v.stride)});
+            msg(void, pipeline, "setVertexDescriptor:", .{vertex});
+        }
         msg(void, colorAttachment0(pipeline), "setPixelFormat:", .{pixelFormat(desc.color_format)});
-        msg(void, pipeline, "setDepthAttachmentPixelFormat:", .{pixelFormat(desc.depth.format)});
+        if (desc.depth) |d| msg(void, pipeline, "setDepthAttachmentPixelFormat:", .{pixelFormat(d.format)});
         var err: Id = null;
         const state = try check(msg(Id, self.device, "newRenderPipelineStateWithDescriptor:error:", .{ pipeline, &err }), err);
 
+        const d = desc.depth orelse gpu.DepthState{ .compare = .always, .write = false };
         const depth = msg(Id, msg(Id, class("MTLDepthStencilDescriptor"), "alloc", .{}), "init", .{});
         defer release(depth);
-        msg(void, depth, "setDepthCompareFunction:", .{@as(usize, switch (desc.depth.compare) {
+        msg(void, depth, "setDepthCompareFunction:", .{@as(usize, switch (d.compare) {
             .less => 1,
             .greater => 4,
             .always => 7,
         })});
-        msg(void, depth, "setDepthWriteEnabled:", .{desc.depth.write});
+        msg(void, depth, "setDepthWriteEnabled:", .{d.write});
         return .{
             .state = self.own(state),
             .depth = self.own(msg(Id, self.device, "newDepthStencilStateWithDescriptor:", .{depth})),
@@ -350,25 +355,31 @@ pub const Frame = struct {
     /// The image this frame draws to: the drawable's texture, or `Device.target`.
     texture: Id,
     cmd: Id,
-    read: union(enum) { none, pixels, buffer: struct { buffer: Buffer, offset: usize, size: usize } } = .none,
+    read: union(enum) { none, pixels, texture: Texture, buffer: struct { buffer: Buffer, offset: usize, size: usize } } = .none,
 
     pub fn beginComputePass(self: *Frame) ComputePass {
         return .{ .enc = msg(Id, self.cmd, "computeCommandEncoder", .{}) };
     }
 
+    /// Metal orders passes of one command buffer and tracks the textures and buffers they share.
     pub fn beginRenderPass(self: *Frame, desc: gpu.RenderPassDesc) RenderPass {
         const pass = msg(Id, class("MTLRenderPassDescriptor"), "renderPassDescriptor", .{});
         const color = colorAttachment0(pass);
-        msg(void, color, "setTexture:", .{self.texture});
-        msg(void, color, "setLoadAction:", .{load_clear});
+        const target = desc.color;
+        msg(void, color, "setTexture:", .{target.texture orelse self.texture});
+        msg(void, color, "setLevel:", .{@as(usize, target.level)});
+        msg(void, color, "setSlice:", .{@as(usize, target.layer)});
+        msg(void, color, "setLoadAction:", .{loadAction(target.load)});
         msg(void, color, "setStoreAction:", .{store_store});
-        const c = desc.clear_color;
+        const c = target.clear;
         msg(void, color, "setClearColor:", .{MTLClearColor{ .r = c[0], .g = c[1], .b = c[2], .a = c[3] }});
-        const depth = msg(Id, pass, "depthAttachment", .{});
-        msg(void, depth, "setTexture:", .{desc.depth});
-        msg(void, depth, "setLoadAction:", .{load_clear});
-        msg(void, depth, "setStoreAction:", .{store_dont_care});
-        msg(void, depth, "setClearDepth:", .{@as(f64, desc.clear_depth)});
+        if (desc.depth) |d| {
+            const depth = msg(Id, pass, "depthAttachment", .{});
+            msg(void, depth, "setTexture:", .{d.texture});
+            msg(void, depth, "setLoadAction:", .{loadAction(d.load)});
+            msg(void, depth, "setStoreAction:", .{store_store});
+            msg(void, depth, "setClearDepth:", .{@as(f64, d.clear)});
+        }
         const enc = msg(Id, self.cmd, "renderCommandEncoderWithDescriptor:", .{pass});
         msg(void, enc, "setFrontFacingWinding:", .{winding_counter_clockwise});
         return .{ .enc = enc };
@@ -382,6 +393,10 @@ pub const Frame = struct {
         self.read = .pixels;
     }
 
+    pub fn readTexture(self: *Frame, texture: Texture) void {
+        self.read = .{ .texture = texture };
+    }
+
     pub fn present(self: *Frame) void {
         const d = self.device;
         if (self.read != .none) {
@@ -392,14 +407,15 @@ pub const Frame = struct {
                     msg(void, blit, "copyFromBuffer:sourceOffset:toBuffer:destinationOffset:size:", .{ r.buffer, r.offset, d.stagingFor(r.size), @as(usize, 0), r.size });
                     break :len r.size;
                 },
-                .pixels => len: {
-                    const texture = self.texture;
+                .pixels, .texture => len: {
+                    const texture = if (self.read == .texture) self.read.texture else self.texture;
                     const w = msg(usize, texture, "width", .{});
                     const h = msg(usize, texture, "height", .{});
+                    const texel: usize = if (msg(usize, texture, "pixelFormat", .{}) == pixel_rgba16_float) 8 else 4;
                     msg(void, blit, "copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toBuffer:destinationOffset:destinationBytesPerRow:destinationBytesPerImage:", .{
-                        texture, @as(usize, 0), @as(usize, 0), MTLOrigin{ .x = 0, .y = 0, .z = 0 }, MTLSize{ .w = w, .h = h, .d = 1 }, d.stagingFor(w * h * 4), @as(usize, 0), w * 4, w * h * 4,
+                        texture, @as(usize, 0), @as(usize, 0), MTLOrigin{ .x = 0, .y = 0, .z = 0 }, MTLSize{ .w = w, .h = h, .d = 1 }, d.stagingFor(w * h * texel), @as(usize, 0), w * texel, w * h * texel,
                     });
-                    break :len w * h * 4;
+                    break :len w * h * texel;
                 },
             };
             msg(void, blit, "endEncoding", .{});
@@ -465,6 +481,10 @@ pub const RenderPass = struct {
         self.index_buffer = buffer;
     }
 
+    pub fn draw(self: *RenderPass, vertex_count: u32, instance_count: u32) void {
+        msg(void, self.enc, "drawPrimitives:vertexStart:vertexCount:instanceCount:", .{ primitive_triangle, @as(usize, 0), @as(usize, vertex_count), @as(usize, instance_count) });
+    }
+
     pub fn drawIndexedIndirect(self: *RenderPass, args: Buffer, offset: u64) void {
         msg(void, self.enc, "drawIndexedPrimitives:indexType:indexBuffer:indexBufferOffset:indirectBuffer:indirectBufferOffset:", .{
             primitive_triangle, index_uint32, self.index_buffer, @as(usize, 0), args, @as(usize, @intCast(offset)),
@@ -513,7 +533,16 @@ fn pixelFormat(format: gpu.TextureFormat) usize {
         .bgra8_unorm => pixel_bgra8_unorm,
         .rgba8_unorm => pixel_rgba8_unorm,
         .rgba8_unorm_srgb => pixel_rgba8_unorm_srgb,
+        .rgba16_float => pixel_rgba16_float,
+        .r32_uint => pixel_r32_uint,
         .depth32_float => pixel_depth32_float,
+    };
+}
+
+fn loadAction(op: gpu.LoadOp) usize {
+    return switch (op) {
+        .clear => load_clear,
+        .load => load_load,
     };
 }
 

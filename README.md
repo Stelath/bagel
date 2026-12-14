@@ -22,12 +22,14 @@ From `samples/forest`:
 
 | Command | What it does |
 |---|---|
-| `zig build run` | Runs with the platform's backend: Metal on macOS, Vulkan elsewhere. |
-| `zig build run -- --smoke` | Runs the engine self-test (GPU culling and cluster selection against a CPU reference) and exits 0 if it passes. |
+| `zig build run` | Runs with the platform's backend: Metal on macOS, Vulkan elsewhere. The left and right arrows move the time of day. |
+| `zig build run -- --smoke` | Runs the engine self-test (GPU culling, cluster selection and shading against CPU and forward references) and exits 0 if it passes. |
 | `zig build run -Doptimize=ReleaseFast -- --bench` | Runs 300 frames from each of two views (the game's usual camera, then eye height inside the trees) and prints one line per view: average frame time, GPU time, and what was drawn. |
 | `zig build web` | Builds the browser version into `zig-out/web`; serve that folder over HTTP. Add `?smoke` to the URL for the self-test. |
 | `zig build -Dtarget=x86_64-windows-gnu` | Cross-compiles. `x86_64-linux-gnu` works the same way. |
 | `zig build run -Dgpu=vulkan` | Forces Vulkan on macOS (see below). |
+
+Only Metal draws the current renderer: the Vulkan and browser builds compile, but stop at the first frame with a message naming what their backend does not do yet.
 
 The first build downloads the official Slang shader compiler for the build machine (60 to 85 MB, once). Nothing else needs installing to build. Build machines can be macOS, Linux or Windows on x86_64 or aarch64; only macOS on Apple Silicon has been run so far.
 
@@ -73,7 +75,9 @@ const tree = try app.addBakedMesh("tree");
 try app.addInstances(tree, instances);
 ```
 
-Desktop builds install each baked mesh beside the executable (`zig-out/bin/tree.bglm`) and read it at run time, so keep the two together; the browser build embeds it in `game.wasm`. Material textures must be square with a power-of-two side; they are drawn at `app.renderer.texture_size` texels square (1024 unless the game sets it before adding meshes).
+Desktop builds install each baked mesh beside the executable (`zig-out/bin/tree.bglm`) and read it at run time, so keep the two together; the browser build embeds it in `game.wasm`. Material textures must be square with a power-of-two side; they are drawn at `app.renderer.texture_size` texels square (1024 unless the game sets it before the first frame).
+
+`app.environment` is what the scene is lit by, read every frame: the time of day, date and latitude place the sun, `exposure` is the exposure value (15 for full sun), and `tone_curve` picks AgX (the default) or ACES.
 
 A project that bakes a mesh also downloads and compiles meshoptimizer for the bake tool, on the build machine only.
 
