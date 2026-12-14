@@ -3,6 +3,7 @@
 //! every texture with its mip chain, block-compressed (bc.zig), and the voxel form (voxel.zig).
 
 const std = @import("std");
+const builtin = @import("builtin");
 const baked = @import("baked");
 const bc = @import("bc.zig");
 const meshopt = @import("meshopt.zig");
@@ -17,6 +18,8 @@ pub const Texture = struct {
 
 /// What `Input.max_texture_size` is unless a game sets it.
 pub const default_max_texture_size = 4096;
+/// What `Input.foliage_error` is unless a game sets it.
+pub const default_foliage_error = 1.5;
 
 pub const Input = struct {
     /// Counter-clockwise seen from outside, unit normals.
@@ -31,6 +34,10 @@ pub const Input = struct {
     max_texture_size: u32 = default_max_texture_size,
     /// A mesh with more triangles is simplified to about this many before its hierarchy is built; see `simplify`.
     triangle_budget: ?usize = null,
+    /// The errors stored for clusters of foliage (`dilates`) are their own divided by this, so foliage switches to
+    /// coarser levels sooner than the rest of the mesh: at 1.5, foliage drawn at one pixel of error shows up to 1.5.
+    /// 1 bakes foliage like everything else.
+    foliage_error: f32 = default_foliage_error,
     /// Only to time the voxel form for `Result.voxel_seconds`.
     io: ?std.Io = null,
 };
@@ -156,11 +163,14 @@ pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
     for (out.clusters.items, clusters) |p, *c| {
         const parent = out.groups.items[p.group].simplified;
         const self = if (p.refined >= 0) out.groups.items[@intCast(p.refined)].simplified else p.bounds;
+        // A material's clusters are all of its own hierarchy, so scaling every error of one keeps a parent's at
+        // least its children's and each group's error the same where it is a parent and where it is replaced.
+        const scale = if (dilates(input.materials[p.material])) input.foliage_error else 1;
         c.* = .{
             .self_sphere = sphere(self),
             .parent_sphere = sphere(parent),
-            .self_error = if (p.refined >= 0) self.@"error" else 0,
-            .parent_error = parent.@"error",
+            .self_error = if (p.refined >= 0) self.@"error" / scale else 0,
+            .parent_error = if (parent.@"error" == std.math.floatMax(f32)) parent.@"error" else parent.@"error" / scale,
             .index_offset = p.index_offset, // into `out.indices` until the indices are reordered below
             .triangle_count_material = baked.Cluster.pack(p.triangle_count, p.material),
         };
@@ -278,7 +288,7 @@ fn validate(input: Input) !void {
         if (i.width == 0 or i.height == 0 or i.width > baked.max_texture_size or i.height > baked.max_texture_size) return error.InvalidTexture;
         if (i.pixels.len != @as(usize, i.width) * i.height * 4) return error.InvalidTexture;
     }
-    if (input.max_texture_size == 0 or input.triangle_budget == 0) return error.InvalidMesh;
+    if (input.max_texture_size == 0 or input.triangle_budget == 0 or !(input.foliage_error > 0 and std.math.isFinite(input.foliage_error))) return error.InvalidMesh;
 }
 
 fn materialOf(input: Input, triangle: usize) u32 {
@@ -1002,4 +1012,81 @@ test "an alpha test that passes over a material's whole area is dropped; a real 
     // Everything, the voxel form included, is as if the file had asked for an opaque material.
     input.materials = &.{ .{ .base_color_texture = 0, .two_sided = 1 }, input.materials[1] };
     try testing.expectEqualSlices(u8, (try bake(gpa, input)).blob, result.blob);
+}
+
+/// 300 leaves and a torus (`leavesAndTorus`), the leaves two-sided and alpha-tested with a texture clear on its
+/// right half, so the alpha test stays; the torus one-sided and opaque.
+fn foliageTestInput(gpa: std.mem.Allocator, foliage_error: f32) !Input {
+    const m = try leavesAndTorus(gpa, 300);
+    const pixels = try gpa.dupe(u8, &.{ 90, 140, 40, 255, 90, 140, 40, 0 });
+    return .{
+        .vertices = m.vertices,
+        .indices = m.indices,
+        .triangle_materials = m.materials,
+        .materials = &.{ .{ .base_color_texture = 0, .two_sided = 1, .alpha_cutoff = 0.5 }, .{} },
+        .textures = try gpa.dupe(Texture, &.{.{ .image = .{ .width = 2, .height = 1, .pixels = pixels }, .srgb = true }}),
+        .foliage_error = foliage_error,
+    };
+}
+
+test "foliage error 1 bakes the same bytes as before it existed" {
+    // Taken on arm64 at the commit before foliage errors; the simplifier rounds differently on x86-64.
+    if (builtin.cpu.arch != .aarch64) return error.SkipZigTest;
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const result = try bake(gpa, try foliageTestInput(gpa, 1));
+    try testing.expectEqual(@as(u64, 0x7b4fe3a50cf52b31), std.hash.Wyhash.hash(0, result.blob));
+}
+
+/// A cluster by material and spheres, which name the groups it comes from and is in, with its errors.
+const ClusterRecord = struct {
+    material: u32,
+    spheres: [8]f32,
+    errors: [2]f32,
+
+    /// `mesh`'s clusters, sorted by material, spheres and errors.
+    fn of(gpa: std.mem.Allocator, mesh: baked.Mesh) ![]ClusterRecord {
+        const records = try gpa.alloc(ClusterRecord, mesh.clusters.len);
+        for (records, mesh.clusters) |*r, c| r.* = .{ .material = c.material(), .spheres = c.self_sphere ++ c.parent_sphere, .errors = .{ c.self_error, c.parent_error } };
+        std.mem.sort(ClusterRecord, records, {}, less);
+        return records;
+    }
+
+    fn less(_: void, x: ClusterRecord, y: ClusterRecord) bool {
+        if (x.material != y.material) return x.material < y.material;
+        const spheres = std.mem.order(u8, std.mem.asBytes(&x.spheres), std.mem.asBytes(&y.spheres));
+        // Groups of one cluster share their sphere with the group before them; dividing keeps the errors' order.
+        return if (spheres != .eq) spheres == .lt else x.errors[0] < y.errors[0] or (x.errors[0] == y.errors[0] and x.errors[1] < y.errors[1]);
+    }
+};
+
+test "foliage error scales exactly the foliage clusters' errors, and keeps the hierarchy whole" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const one = try baked.read((try bake(gpa, try foliageTestInput(gpa, 1))).blob);
+    const coarser = try baked.read((try bake(gpa, try foliageTestInput(gpa, 1.5))).blob);
+    // Every cluster's parent error is at least its own, and the group a cluster was simplified from carries the same
+    // error where its clusters are drawn: so a uniform cut neither leaves a hole nor draws a part twice.
+    // A group is known by its sphere and error; a group of one cluster can have the sphere of the one before it.
+    var groups: std.AutoHashMapUnmanaged([5]u32, void) = .empty;
+    for (coarser.clusters) |c| try groups.put(gpa, @bitCast(c.parent_sphere ++ [1]f32{c.parent_error}), {});
+    for (coarser.clusters) |c| {
+        try testing.expect(c.parent_error >= c.self_error);
+        if (c.self_error > 0) try testing.expect(groups.contains(@bitCast(c.self_sphere ++ [1]f32{c.self_error})));
+    }
+    const a = try ClusterRecord.of(gpa, one);
+    const b = try ClusterRecord.of(gpa, coarser);
+    try testing.expectEqual(a.len, b.len);
+    var foliage: usize = 0;
+    for (a, b) |x, y| {
+        try testing.expectEqual(x.material, y.material);
+        try testing.expectEqual(x.spheres, y.spheres);
+        // Leaves (material 0) divided by 1.5, a terminal group's error kept as the mark it is; the torus untouched.
+        const want: [2]f32 = if (x.material == 1) x.errors else .{ x.errors[0] / 1.5, if (x.errors[1] == std.math.floatMax(f32)) x.errors[1] else x.errors[1] / 1.5 };
+        try testing.expectEqual(want, y.errors);
+        foliage += @intFromBool(x.material == 0 and x.errors[0] > 0);
+    }
+    try testing.expect(foliage > 100);
 }

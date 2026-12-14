@@ -8,6 +8,7 @@
 //!   --alpha MATERIAL=IMAGE   glTF: a greyscale PNG or JPEG becomes the alpha of the material's base colour; repeatable
 //!   --max-texture-size N     textures larger than N are halved until they fit (default 4096)
 //!   --triangle-budget N      a mesh of more triangles is simplified to about N before its hierarchy is built
+//!   --foliage-error X        foliage clusters' errors are divided by X, so they draw coarser sooner (default 1.5)
 
 const std = @import("std");
 const baked = @import("baked");
@@ -15,7 +16,7 @@ const bake = @import("bake.zig");
 const gltf = @import("gltf.zig");
 const obj = @import("obj.zig");
 
-const usage = "usage: bake [--node NAME] [--alpha MATERIAL=IMAGE]... [--max-texture-size N] [--triangle-budget N] <input.gltf|input.glb|input.obj> <output> [depfile]\n";
+const usage = "usage: bake [--node NAME] [--alpha MATERIAL=IMAGE]... [--max-texture-size N] [--triangle-budget N] [--foliage-error X] <input.gltf|input.glb|input.obj> <output> [depfile]\n";
 
 pub fn main(init: std.process.Init) !u8 {
     const arena = init.arena.allocator();
@@ -24,6 +25,7 @@ pub fn main(init: std.process.Init) !u8 {
     var masks: std.ArrayList(gltf.AlphaMask) = .empty;
     var max_texture_size: u32 = bake.default_max_texture_size;
     var triangle_budget: ?usize = null;
+    var foliage_error: f32 = bake.default_foliage_error;
     var at: usize = 1;
     while (at + 1 < all.len and std.mem.startsWith(u8, all[at], "--")) : (at += 2) {
         const name = all[at];
@@ -37,6 +39,12 @@ pub fn main(init: std.process.Init) !u8 {
                 return 2;
             };
             try masks.append(arena, .{ .material = value[0..split], .path = value[split + 1 ..] });
+        } else if (std.mem.eql(u8, name, "--foliage-error")) {
+            foliage_error = std.fmt.parseFloat(f32, value) catch 0;
+            if (!(foliage_error > 0 and std.math.isFinite(foliage_error))) {
+                std.debug.print("bake: --foliage-error {s}: not a number above 0\n", .{value});
+                return 2;
+            }
         } else if (std.mem.eql(u8, name, "--max-texture-size") or std.mem.eql(u8, name, "--triangle-budget")) {
             const n = std.fmt.parseInt(u32, value, 10) catch 0;
             if (n == 0) {
@@ -96,6 +104,7 @@ pub fn main(init: std.process.Init) !u8 {
     };
     input.max_texture_size = max_texture_size;
     input.triangle_budget = triangle_budget;
+    input.foliage_error = foliage_error;
     input.io = io;
 
     const result = try bake.bake(gpa, input);
