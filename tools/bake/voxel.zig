@@ -14,11 +14,17 @@ const baked = @import("baked");
 const bake = @import("bake.zig");
 const png = @import("png.zig");
 
-/// `bake.Input.voxel_side`'s default, and its levels.
+/// Voxels along the longest side of the triangles' bounding box at the finest level, a cube this many voxels
+/// a side centred on the box; each level after it halves that, down to one voxel. The far field picks the
+/// coarsest level whose voxel is at most the larger of one pixel and a sixteenth of the object's size on
+/// screen, so it never asks for a voxel smaller than a sixteenth of the object; no size it can measure an
+/// object by (its bounding sphere's diameter) is smaller than the box's longest side.
 const finest_side = 16;
 const level_count = std.math.log2_int(u32, finest_side) + 1;
 /// Sub-cells along a voxel's side at the finest level, in which coverage is counted.
 const mask_side = 16;
+/// Sub-cells along the grid's side.
+const cells = finest_side * mask_side;
 /// Samples along a triangle's longest edge per sub-cell.
 const samples_per_cell = 1.25;
 
@@ -26,6 +32,9 @@ const samples_per_cell = 1.25;
 /// times linear albedo (rgb), second moment (xx, yy, zz, xy, xz, yz), opaque normal (xyz) and roughness.
 const Sum = [14]i64;
 const fixed_one = 1 << 32;
+/// Coverage bitmaps: along each axis, for each finest voxel along it, which sub-cells of the face across
+/// the grid its samples cover; rows are the face's second axis, bits its first.
+const Plane = [cells][cells / 64]u64;
 
 pub const Voxels = struct {
     levels: []baked.VoxelLevel = &.{},
@@ -52,23 +61,19 @@ pub fn build(gpa: std.mem.Allocator, input: bake.Input) !Voxels {
     }
     const longest = @reduce(.Max, hi - lo);
     if (!(longest > 0)) return .{};
-    const finest = input.voxel_side;
-    const voxel = longest / @as(f32, @floatFromInt(finest));
-    const cells = finest * mask_side;
+    const voxel = longest / finest_side;
     var s: Sampler = .{
         .input = input,
-        .origin = (lo + hi) * @as(V, @splat(0.5)) - @as(V, @splat(voxel * @as(f32, @floatFromInt(finest)) / 2)),
+        .origin = (lo + hi) * @as(V, @splat(0.5)) - @as(V, @splat(voxel * finest_side / 2)),
         .cell = voxel / mask_side,
         .scale = fixed_one / (voxel * voxel),
-        .finest = finest,
-        .cells = cells,
-        .sums = try gpa.alloc(Sum, @as(usize, finest) * finest * finest),
-        .planes = try gpa.alloc(u64, 3 * @as(usize, finest) * cells * (cells / 64)),
+        .sums = try gpa.alloc(Sum, finest_side * finest_side * finest_side),
+        .planes = try gpa.alloc(Plane, 3 * finest_side),
     };
     defer gpa.free(s.planes);
     defer gpa.free(s.sums);
     @memset(s.sums, @splat(0));
-    @memset(s.planes, 0);
+    @memset(s.planes, std.mem.zeroes(Plane));
     for (0..input.indices.len / 3) |t| s.triangle(t);
 
     var levels: std.ArrayList(baked.VoxelLevel) = .empty;
@@ -79,8 +84,8 @@ pub fn build(gpa: std.mem.Allocator, input: bake.Input) !Voxels {
     defer voxels.deinit(gpa);
     var sums = s.sums;
     errdefer if (sums.ptr != s.sums.ptr) gpa.free(sums);
-    var side: u32 = finest;
-    for (0..std.math.log2_int(u32, finest) + 1) |k| {
+    var side: u32 = finest_side;
+    for (0..level_count) |k| {
         const level: baked.VoxelLevel = .{
             .origin = s.origin,
             .voxel_size = voxel * @as(f32, @floatFromInt(@as(u32, 1) << @intCast(k))),
@@ -100,7 +105,7 @@ pub fn build(gpa: std.mem.Allocator, input: bake.Input) !Voxels {
                 if (x >= side or y >= side or z >= side) continue;
                 const sum = sums[(z * side + y) * side + x];
                 if (sum[0] == 0) continue;
-                const cover = s.coverage(k, .{ x, y, z });
+                const cover = coverage(s.planes, k, .{ x, y, z });
                 if (std.mem.allEqual(u8, &cover, 0)) continue; // nothing to draw
                 mask |= @as(u64, 1) << @intCast(bit);
                 try voxels.append(gpa, record(sum, cover));
@@ -119,7 +124,10 @@ pub fn build(gpa: std.mem.Allocator, input: bake.Input) !Voxels {
         if (sums.ptr != s.sums.ptr) gpa.free(sums);
         sums = parents;
         for (0..3) |axis| for (0..next) |i| {
-            for (s.plane(axis * finest + i), s.plane(axis * finest + 2 * i), s.plane(axis * finest + 2 * i + 1)) |*w, a, b| w.* = a | b;
+            const planes = s.planes[axis * finest_side ..];
+            for (&planes[i], planes[2 * i], planes[2 * i + 1]) |*row, a, b| for (row, a, b) |*w, wa, wb| {
+                w.* = wa | wb;
+            };
         };
         side = next;
     }
@@ -138,18 +146,9 @@ const Sampler = struct {
     cell: f32,
     /// Fixed-point units per mesh unit of area.
     scale: f32,
-    /// Voxels along the grid's side at the finest level, and sub-cells.
-    finest: u32,
-    cells: u32,
     sums: []Sum,
-    /// Coverage bitmaps: along each axis, for each finest voxel along it, which sub-cells of the face across the
-    /// grid its samples cover, `cells` rows of the face's second axis, each `cells` bits of its first.
-    planes: []u64,
-
-    fn plane(s: *const Sampler, p: usize) []u64 {
-        const words = s.cells / 64 * s.cells;
-        return s.planes[p * words ..][0..words];
-    }
+    /// Three axes of `finest_side` planes; see `Plane`.
+    planes: []Plane,
 
     /// Samples triangle `t` at the centres of the n^2 equal triangles that cutting each edge in n makes,
     /// n chosen so they are under a sub-cell apart.
@@ -198,7 +197,7 @@ const Sampler = struct {
 
         const f: [3]f32 = @as(V, @floor((p - s.origin) / @as(V, @splat(s.cell))));
         var q: [3]u32 = undefined;
-        for (&q, f) |*c, x| c.* = @intFromFloat(std.math.clamp(x, 0, @as(f32, @floatFromInt(s.cells - 1))));
+        for (&q, f) |*c, x| c.* = @intFromFloat(std.math.clamp(x, 0, cells - 1));
         const foliage = bake.dilates(m);
         const w: f32 = if (foliage) 1 else 0.5;
         const o: f32 = if (foliage) 0 else 1;
@@ -206,36 +205,12 @@ const Sampler = struct {
         const y = normal[1];
         const z = normal[2];
         const values = [14]f32{ 1, albedo[0], albedo[1], albedo[2], w * x * x, w * y * y, w * z * z, w * x * y, w * x * z, w * y * z, o * x, o * y, o * z, roughness };
-        const sum = &s.sums[((q[2] / mask_side) * s.finest + q[1] / mask_side) * s.finest + q[0] / mask_side];
+        const sum = &s.sums[((q[2] / mask_side) * finest_side + q[1] / mask_side) * finest_side + q[0] / mask_side];
         for (sum, values) |*total, value| total.* += @intFromFloat(@round(weight * value));
         // Along x the face is (y, z), along y (x, z), along z (x, y).
         for ([3][3]u32{ .{ q[0], q[2], q[1] }, .{ q[1], q[2], q[0] }, .{ q[2], q[1], q[0] } }, 0..) |c, axis| {
-            s.plane(axis * s.finest + c[0] / mask_side)[c[1] * (s.cells / 64) + c[2] / 64] |= @as(u64, 1) << @intCast(c[2] % 64);
+            s.planes[axis * finest_side + c[0] / mask_side][c[1]][c[2] / 64] |= @as(u64, 1) << @intCast(c[2] % 64);
         }
-    }
-
-    /// Unorm coverage of voxel `at` of level `k` along x, y and z: the share of its face's sub-cells, at the
-    /// finest level's size, that a sample behind them covers. The planes hold level `k`'s unions.
-    fn coverage(s: *const Sampler, k: usize, at: [3]usize) [3]u8 {
-        const side = @as(usize, mask_side) << @intCast(k);
-        const words = s.cells / 64;
-        var out: [3]u8 = undefined;
-        for ([3][3]usize{ .{ at[0], at[2], at[1] }, .{ at[1], at[2], at[0] }, .{ at[2], at[1], at[0] } }, 0..) |c, axis| {
-            const faces = s.plane(axis * s.finest + c[0]);
-            var count: u64 = 0;
-            for (0..side) |r| {
-                const row = faces[(c[1] * side + r) * words ..][0..words];
-                const first = c[2] * side;
-                if (side >= 64) {
-                    for (row[first / 64 ..][0 .. side / 64]) |word| count += @popCount(word);
-                } else {
-                    const bits = (@as(u64, 1) << @intCast(side)) - 1;
-                    count += @popCount(row[first / 64] >> @intCast(first % 64) & bits);
-                }
-            }
-            out[axis] = @intCast((count * 510 + side * side) / (2 * side * side)); // rounded to nearest
-        }
-        return out;
     }
 };
 
@@ -244,6 +219,28 @@ fn fetch(image: png.Image, u: f32, v: f32) [4]u8 {
     const x: usize = @min(image.width - 1, @as(usize, @intFromFloat((u - @floor(u)) * @as(f32, @floatFromInt(image.width)))));
     const y: usize = @min(image.height - 1, @as(usize, @intFromFloat((v - @floor(v)) * @as(f32, @floatFromInt(image.height)))));
     return image.pixels[(y * image.width + x) * 4 ..][0..4].*;
+}
+
+/// Unorm coverage of voxel `at` of level `k` along x, y and z: the share of its face's sub-cells, at the
+/// finest level's size, that a sample behind them covers. `planes` hold level `k`'s unions.
+fn coverage(planes: []const Plane, k: usize, at: [3]usize) [3]u8 {
+    const side = @as(usize, mask_side) << @intCast(k);
+    var out: [3]u8 = undefined;
+    for ([3][3]usize{ .{ at[0], at[2], at[1] }, .{ at[1], at[2], at[0] }, .{ at[2], at[1], at[0] } }, 0..) |c, axis| {
+        const plane = &planes[axis * finest_side + c[0]];
+        var count: u64 = 0;
+        for (plane[c[1] * side ..][0..side]) |row| {
+            const first = c[2] * side;
+            if (side >= 64) {
+                for (row[first / 64 ..][0 .. side / 64]) |word| count += @popCount(word);
+            } else {
+                const bits = (@as(u64, 1) << @intCast(side)) - 1;
+                count += @popCount(row[first / 64] >> @intCast(first % 64) & bits);
+            }
+        }
+        out[axis] = @intCast((count * 510 + side * side) / (2 * side * side)); // rounded to nearest
+    }
+    return out;
 }
 
 fn record(sum: Sum, cover: [3]u8) baked.Voxel {
@@ -458,19 +455,6 @@ fn hashVoxels(levels: []align(1) const baked.VoxelLevel, bricks: []align(1) cons
     hash.update(std.mem.sliceAsBytes(bricks));
     hash.update(std.mem.sliceAsBytes(voxels));
     return hash.final();
-}
-
-test "a finer bake: 32 voxels a side, down to one, and a face covering its layer" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const gpa = arena.allocator();
-    var input = try box(gpa);
-    input.voxel_side = 32;
-    const mesh = try baked.readDetailed((try bake.bake(gpa, input)).blob);
-    try testing.expectEqual(6, mesh.voxel_levels.len);
-    for (mesh.voxel_levels, 0..) |l, k| try testing.expectEqual(@as([3]u32, @splat(@as(u32, 32) >> @intCast(k))), l.dims);
-    // The face y = 0.45 lies in layer 23 of voxels of 0.0625 m from -1.
-    try expectNear([3]u8{ 16, 255, 16 }, lookup(mesh, 0, .{ 16, 23, 16 }).?.coverage, 1);
 }
 
 test "the same bytes every time, on every machine" {

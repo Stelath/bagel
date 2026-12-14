@@ -8,7 +8,6 @@
 //!   --alpha MATERIAL=IMAGE   glTF: a greyscale PNG or JPEG becomes the alpha of the material's base colour; repeatable
 //!   --max-texture-size N     textures larger than N are halved until they fit
 //!   --triangle-budget N      a mesh of more triangles is simplified to about N before its hierarchy is built
-//!   --voxel-side N           the voxel form's finest level is N voxels a side: 16 (the default), 32 or 64
 
 const std = @import("std");
 const baked = @import("baked");
@@ -16,7 +15,7 @@ const bake = @import("bake.zig");
 const gltf = @import("gltf.zig");
 const obj = @import("obj.zig");
 
-const usage = "usage: bake [--node NAME] [--alpha MATERIAL=IMAGE]... [--max-texture-size N] [--triangle-budget N] [--voxel-side N] <input.gltf|input.glb|input.obj> <output> [depfile]\n";
+const usage = "usage: bake [--node NAME] [--alpha MATERIAL=IMAGE]... [--max-texture-size N] [--triangle-budget N] <input.gltf|input.glb|input.obj> <output> [depfile]\n";
 
 pub fn main(init: std.process.Init) !u8 {
     const arena = init.arena.allocator();
@@ -25,7 +24,6 @@ pub fn main(init: std.process.Init) !u8 {
     var masks: std.ArrayList(gltf.AlphaMask) = .empty;
     var max_texture_size: u32 = baked.max_texture_size;
     var triangle_budget: ?usize = null;
-    var voxel_side: u32 = 16;
     var at: usize = 1;
     while (at + 1 < all.len and std.mem.startsWith(u8, all[at], "--")) : (at += 2) {
         const name = all[at];
@@ -39,12 +37,6 @@ pub fn main(init: std.process.Init) !u8 {
                 return 2;
             };
             try masks.append(arena, .{ .material = value[0..split], .path = value[split + 1 ..] });
-        } else if (std.mem.eql(u8, name, "--voxel-side")) {
-            voxel_side = std.fmt.parseInt(u32, value, 10) catch 0;
-            if (voxel_side != 16 and voxel_side != 32 and voxel_side != 64) {
-                std.debug.print("bake: --voxel-side {s}: not 16, 32 or 64\n", .{value});
-                return 2;
-            }
         } else if (std.mem.eql(u8, name, "--max-texture-size") or std.mem.eql(u8, name, "--triangle-budget")) {
             const n = std.fmt.parseInt(u32, value, 10) catch 0;
             if (n == 0) {
@@ -102,7 +94,6 @@ pub fn main(init: std.process.Init) !u8 {
     };
     input.max_texture_size = max_texture_size;
     input.triangle_budget = triangle_budget;
-    input.voxel_side = voxel_side;
     input.io = io;
 
     const result = try bake.bake(gpa, input);
