@@ -27,7 +27,7 @@ VsOut vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     VsOut o;
     o.position = float4(0, 0, 0, 1);
     o.uv = float2(0, 0);
-    uint pair = list.index * view.stride + iid;
+    uint pair = list.index * view.stride + (list.top != 0 ? view.stride - 1 - iid : iid);
     o.id = pair << 7 | vid / 3;
     Pair p = draws[pair];
     Cluster cl = clusters[p.cluster];

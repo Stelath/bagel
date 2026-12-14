@@ -29,6 +29,9 @@
 //! small baked mesh of two quads in two materials, each with a texture of four coloured quadrants, every
 //! quadrant must come back in the colours of its own material's texture, factor and alpha test.
 //!
+//! Occlusion culling: occlusiontest.zig's checks, on the forest from `lod_cameras`, turning a quarter each frame
+//! inside it and stepping through a trunk.
+//!
 //! Then, when the game has a world and a baked mesh, worldtest.zig's checks of the world.
 
 const std = @import("std");
@@ -45,6 +48,7 @@ const Environment = @import("environment.zig").Environment;
 const skyIlluminance = @import("environment.zig").skyIlluminance;
 const sky = @import("sky.zig");
 const WorldTest = @import("worldtest.zig").WorldTest;
+const occlusion_test = @import("occlusiontest.zig");
 
 /// Noon at midsummer, 45 degrees north, exposed for full sun.
 const environment: Environment = .{};
@@ -304,6 +308,9 @@ const Probes = struct {
     const end = seams + 12;
 };
 
+/// Culling without its occlusion tests, for checks against the CPU reference.
+const no_occlusion: shared.Culling = .{ .instances = false, .clusters = false };
+
 /// What a step reads back.
 const Read = enum { none, buffer, pixels, ids, scene, probes };
 
@@ -336,7 +343,7 @@ pub const SelfTest = struct {
     last_triangles: u32 = std.math.maxInt(u32),
     first_triangles: u32 = 0,
     /// Check (2a): the frozen pair lists' arguments and pairs.
-    frozen_args: [render.list_count]shared.ClusterArgs = undefined,
+    frozen_args: [2 * render.list_count]shared.ClusterArgs = undefined,
     frozen_pairs: []shared.Pair = &.{},
     /// Check (4): the white quad's light; check (6): the luminance of the leaf from behind and of the card.
     energy: math.Vec3 = @splat(0),
@@ -349,6 +356,9 @@ pub const SelfTest = struct {
     quads: struct { pipeline: gpu.RenderPipeline, group: gpu.BindGroup, screen: gpu.Buffer, indices: gpu.Buffer, args: gpu.Buffer },
     /// The checks of the game's world, after these; null when the game has no world or no baked mesh.
     world_test: ?WorldTest = null,
+    /// The occlusion checks on the forest, before the world's; null when the game has no baked mesh.
+    occlusion: ?occlusion_test.OcclusionTest = null,
+    occlusion_shots: []occlusion_test.Shot = &.{},
     /// Check (4)'s furnace: a compute pipeline writing 256 albedos.
     furnace: struct { pipeline: gpu.ComputePipeline, group: gpu.BindGroup, albedo: gpu.Buffer },
     /// The sky's checks: `probe_count` `shared.Probe`s answered into a row of `target`, through `probe_renderer`'s sky.
@@ -484,12 +494,15 @@ pub const SelfTest = struct {
         self.opaque_renderer = opaque_renderer;
         self.lod_blob = blob;
         self.lod_instances = trees;
+        self.occlusion_shots = try forestShots(allocator, trees[forest_side * forest_side / 2]);
         self.world_test = try WorldTest.init(allocator, io, device, self.lod_mesh);
         return self;
     }
 
     pub fn deinit(self: *SelfTest) void {
         if (self.world_test) |*w| w.deinit();
+        if (self.occlusion) |*o| o.deinit();
+        self.allocator.free(self.occlusion_shots);
         self.allocator.free(self.first_pixels);
         self.allocator.free(self.frozen_pairs);
         self.allocator.free(self.instances);
@@ -505,6 +518,14 @@ pub const SelfTest = struct {
 
     /// Renders one frame. Returns null while checks remain, then whether all of them passed.
     pub fn frame(self: *SelfTest) !?bool {
+        if (self.step == .done and self.occlusion_shots.len > 0) {
+            if (self.occlusion == null) self.occlusion = try .init(self.allocator, self.device, &self.lod_renderer.?, "forest", self.occlusion_shots);
+            const passed = try self.occlusion.?.frame() orelse return null;
+            self.failed = self.failed or !passed;
+            self.allocator.free(self.occlusion_shots);
+            self.occlusion_shots = &.{};
+            return null;
+        }
         if (self.step == .done) if (self.world_test) |*w| return if (try w.frame()) |passed| passed and !self.failed else null;
         var f = try self.device.beginFrame() orelse return null;
         if (self.pending) if (self.device.readback()) |bytes| {
@@ -530,6 +551,12 @@ pub const SelfTest = struct {
             else => {
                 r.capacity = if (s == .overflow) tiny_capacity else render.pair_capacity;
                 r.reference = s == .reference_image;
+                // Counts against the CPU reference, which has no occlusion, and the grid's ids, which pass two would
+                // put at the far end of its list.
+                r.culling = switch (s) {
+                    .pairs, .detail_image, .lod_image, .overflow, .distance_count, .distance_image, .raster => no_occlusion,
+                    else => .{},
+                };
                 try r.render(self.allocator, &f, self.view(), environment);
             },
         }
@@ -542,7 +569,7 @@ pub const SelfTest = struct {
                     .count => f.readBuffer(self.renderer.sets.items[0].args, @offsetOf(shared.DrawArgs, "instance_count"), 4),
                     .id_pairs => f.readBuffer(r.stream.?.draws, 0, render.list_count * render.pair_capacity * @sizeOf(shared.Pair)),
                     .furnace => f.readBuffer(self.furnace.albedo, 0, 256 * 4),
-                    else => f.readBuffer(r.stream.?.args, 0, render.list_count * @sizeOf(shared.ClusterArgs)),
+                    else => f.readBuffer(r.stream.?.args, 0, 2 * render.list_count * @sizeOf(shared.ClusterArgs)),
                 },
                 .pixels => f.readPixels(),
                 .ids => f.readTexture(t.?.ids),
@@ -660,12 +687,12 @@ pub const SelfTest = struct {
             },
             .pairs => {
                 const got = sum(bytes);
-                const want = lod.countPairs(v.lod, self.lod_mesh, self.lod_instances);
+                const want = lod.countPairs(v.lod, self.lod_mesh, self.lodBounds(), self.lod_instances);
                 self.report(got.pairs == want and got.kept == got.pairs, "lod camera {d}: pairs: GPU {d} ({d} kept, {d} triangles), CPU {d}", .{ i, got.pairs, got.kept, got.triangles, want });
                 self.step = .detail_image;
             },
             .overflow => {
-                const want = lod.countPairs(v.lod, self.lod_mesh, self.lod_instances);
+                const want = lod.countPairs(v.lod, self.lod_mesh, self.lodBounds(), self.lod_instances);
                 var exact = true;
                 var overflowed = false;
                 for (std.mem.bytesAsSlice(shared.ClusterArgs, bytes)) |a| {
@@ -695,7 +722,7 @@ pub const SelfTest = struct {
                 self.step = if (self.index < distance_steps) .distance_count else .id_args;
             },
             .id_args => {
-                self.frozen_args = std.mem.bytesToValue([render.list_count]shared.ClusterArgs, bytes);
+                self.frozen_args = std.mem.bytesToValue([2 * render.list_count]shared.ClusterArgs, bytes);
                 self.step = .id_pairs;
             },
             .id_pairs => {
@@ -847,7 +874,10 @@ pub const SelfTest = struct {
             const pair = id >> 7;
             const list = pair / render.pair_capacity;
             const ok = ok: {
-                if (list >= render.list_count or pair % render.pair_capacity >= self.frozen_args[list].draw.instance_count) break :ok false;
+                if (list >= render.list_count) break :ok false;
+                // Pass one's from the list's start, pass two's from its end.
+                const at = pair % render.pair_capacity;
+                if (at >= self.frozen_args[list].draw.instance_count and at < render.pair_capacity - self.frozen_args[render.list_count + list].draw.instance_count) break :ok false;
                 const p = self.frozen_pairs[pair];
                 if (p.instance >= self.lod_instances.len or p.cluster >= self.lod_mesh.clusters.len) break :ok false;
                 const c = self.lod_mesh.clusters[p.cluster];
@@ -1127,6 +1157,10 @@ pub const SelfTest = struct {
         return .{ .pipeline = pipeline, .group = try device.createBindGroup(pipeline, &.{.{ .buffer = albedo }}), .albedo = albedo };
     }
 
+    fn lodBounds(self: *const SelfTest) []const lod.Bounds {
+        return self.lod_renderer.?.bounds.items[0];
+    }
+
     fn freeFirst(self: *SelfTest) void {
         self.allocator.free(self.first_pixels);
         self.first_pixels = &.{};
@@ -1138,6 +1172,33 @@ pub const SelfTest = struct {
         if (!pass) self.failed = true;
     }
 };
+
+/// The occlusion checks' shots of the forest: a cut to each of `lod_cameras`, turning inside it, and walking
+/// through the trunk of `tree`.
+fn forestShots(allocator: std.mem.Allocator, tree: render.Instance) ![]occlusion_test.Shot {
+    var shots: std.ArrayList(occlusion_test.Shot) = .empty;
+    errdefer shots.deinit(allocator);
+    for (lod_cameras, [_][]const u8{ "cut to the forest's edge", "cut to above the forest", "cut to inside the forest" }) |c, name| try shots.append(allocator, .{ .eye = c.eye, .target = c.target, .name = name, .again = true, .reference = true });
+    try turnShots(allocator, &shots, lod_cameras[2].eye);
+    try trunkShots(allocator, &shots, tree);
+    return shots.toOwnedSlice(allocator);
+}
+
+/// Eight quarter turns at `eye`, one a frame.
+pub fn turnShots(allocator: std.mem.Allocator, shots: *std.ArrayList(occlusion_test.Shot), eye: math.Vec3) !void {
+    inline for (1..9) |k| {
+        const a = @as(f32, @floatFromInt(k)) * std.math.pi / 2.0;
+        try shots.append(allocator, .{ .eye = eye, .target = eye + math.Vec3{ @cos(a), -0.05, @sin(a) }, .name = std.fmt.comptimePrint("turned {d} degrees", .{k * 90}), .reference = k == 4 });
+    }
+}
+
+/// Walking through the trunk of `tree` 1.5 m up, a step a frame, so the eye is inside it for some.
+pub fn trunkShots(allocator: std.mem.Allocator, shots: *std.ArrayList(occlusion_test.Shot), tree: render.Instance) !void {
+    inline for (.{ -2, -1, -0.5, -0.2, -0.1, 0, 0.1, 0.2, 0.5, 1, 2 }) |z| {
+        const eye = @as(math.Vec3, tree.position) + math.Vec3{ 0, 1.5 * tree.scale, z * tree.scale };
+        try shots.append(allocator, .{ .eye = eye, .target = eye + math.Vec3{ 0.05, 0, 1 }, .name = std.fmt.comptimePrint("{d} m from a trunk's axis times its scale", .{z}), .reference = z == 0 or z == -0.2 });
+    }
+}
 
 fn distance(step: usize) f32 {
     return first_distance * std.math.pow(f32, 2, @floatFromInt(step));

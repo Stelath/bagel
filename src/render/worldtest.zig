@@ -14,7 +14,9 @@
 //! from one step to the next. (w6) Streaming: on a flight across the world, with no frustum culling so that every
 //! loaded instance and every released one would draw, the GPU's pair count equals the CPU reference over the
 //! loaded instances at every step, within `pair_tolerance`, and after every release no pair names an instance
-//! outside a loaded slot's drawn kinds.
+//! outside a loaded slot's drawn kinds. (w7) Occlusion: occlusiontest.zig's checks, cutting between the three
+//! cameras, turning a quarter each frame on the ground, stepping through a trunk, and flying across the world,
+//! streaming in and out of reused slots between frames.
 
 const std = @import("std");
 const baked = @import("baked");
@@ -27,6 +29,8 @@ const terrain = @import("terrain.zig");
 const World = @import("../world/world.zig").World;
 const world_files = @import("../world/files.zig");
 const Environment = @import("environment.zig").Environment;
+const occlusion_test = @import("occlusiontest.zig");
+const selftest = @import("selftest.zig");
 
 const environment: Environment = .{};
 const radius = 512;
@@ -48,7 +52,9 @@ const flight_steps = 30;
 /// cluster at a threshold differently now and then, and the world puts instances kilometres from the origin.
 const pair_tolerance = 1e-4;
 
-const Step = enum { probe, holes, flight, flight_pairs, done };
+const Step = enum { probe, holes, flight, flight_pairs, occlusion, done };
+/// Of the occlusion checks' shots, the flight's, after the others.
+const occlusion_flight_steps = 8;
 
 pub const WorldTest = struct {
     allocator: std.mem.Allocator,
@@ -65,7 +71,11 @@ pub const WorldTest = struct {
     failed: bool = false,
     /// The flight step's: whether it released a slot.
     released: bool = false,
-    flight_args: [render.list_count]shared.ClusterArgs = undefined,
+    flight_args: [2 * render.list_count]shared.ClusterArgs = undefined,
+    occlusion: ?occlusion_test.OcclusionTest = null,
+    occlusion_shots: std.ArrayList(occlusion_test.Shot) = .empty,
+    /// The first of `occlusion_shots` that flies.
+    first_flight_shot: usize = 0,
 
     const Camera = struct { eye: math.Vec3, target: math.Vec3 };
 
@@ -79,6 +89,8 @@ pub const WorldTest = struct {
         var r = try render.Renderer.init(device);
         errdefer r.deinit(allocator);
         r.texture_size = 16;
+        // The flight's pair counts are against the CPU reference, which has no occlusion.
+        r.culling = .{ .instances = false, .clusters = false };
         const id = try r.addBakedMesh(allocator, mesh);
         const kinds = try allocator.alloc(@import("streamed.zig").Kind, w.index.kinds.count);
         defer allocator.free(kinds);
@@ -147,6 +159,8 @@ pub const WorldTest = struct {
     }
 
     pub fn deinit(self: *WorldTest) void {
+        if (self.occlusion) |*o| o.deinit();
+        self.occlusion_shots.deinit(self.allocator);
         self.renderer.deinit(self.allocator);
         self.world.deinit();
         self.allocator.destroy(self.world);
@@ -155,6 +169,25 @@ pub const WorldTest = struct {
     /// One frame. Null while checks remain, then whether all passed.
     pub fn frame(self: *WorldTest) !?bool {
         const d = self.device;
+        if (self.step == .occlusion) {
+            const o = &self.occlusion.?;
+            if (o.starting() and o.index >= self.first_flight_shot) {
+                var released = false;
+                var quiet: u32 = 0;
+                while (quiet < 2) {
+                    const changes = try self.world.update(o.shots[o.index].eye);
+                    for (changes) |c| released = released or c.region == null;
+                    self.renderer.applyWorld(changes);
+                    self.world.wait();
+                    quiet = if (changes.len == 0) quiet + 1 else 0;
+                }
+                o.note = if (released) " after a release" else "";
+            }
+            const passed = try o.frame() orelse return null;
+            self.failed = self.failed or !passed;
+            self.step = .done;
+            return null;
+        }
         var f = try d.beginFrame() orelse return null;
         defer f.present();
         if (self.pending) if (d.readback()) |bytes| {
@@ -162,7 +195,7 @@ pub const WorldTest = struct {
             try self.check(bytes);
         };
         if (self.step == .done) return !self.failed;
-        if (self.pending) return null;
+        if (self.pending or self.step == .occlusion) return null;
         self.pending = true;
         switch (self.step) {
             .probe => {
@@ -209,12 +242,12 @@ pub const WorldTest = struct {
                 }
                 try r.render(self.allocator, &f, self.view(), environment);
                 if (self.step == .flight) {
-                    f.readBuffer(r.stream.?.args, 0, render.list_count * @sizeOf(shared.ClusterArgs));
+                    f.readBuffer(r.stream.?.args, 0, 2 * render.list_count * @sizeOf(shared.ClusterArgs));
                     // The next frame keeps these lists, for the pairs.
                     r.freeze = true;
                 } else f.readBuffer(r.stream.?.draws, 0, render.list_count * render.pair_capacity * @sizeOf(shared.Pair));
             },
-            .done => unreachable,
+            .occlusion, .done => unreachable,
         }
         return null;
     }
@@ -318,7 +351,7 @@ pub const WorldTest = struct {
                 }
             },
             .flight => {
-                self.flight_args = std.mem.bytesToValue([render.list_count]shared.ClusterArgs, bytes);
+                self.flight_args = std.mem.bytesToValue([2 * render.list_count]shared.ClusterArgs, bytes);
                 var pairs: u32 = 0;
                 var kept: u32 = 0;
                 var triangles: u32 = 0;
@@ -335,14 +368,14 @@ pub const WorldTest = struct {
                 var scratch: [1]shared.Instance = undefined;
                 for (0..s.instances.len) |i| if (s.drawn(i)) |e| {
                     scratch[0] = e[0];
-                    want += lod.countPairs(v.lod, r.baked.items[e[1]], &scratch);
+                    want += lod.countPairs(v.lod, r.baked.items[e[1]], r.bounds.items[e[1]], &scratch);
                     drawn += 1;
                 };
                 const apart = @as(f32, @floatFromInt(@max(pairs, want) - @min(pairs, want)));
                 self.report(apart <= pair_tolerance * @as(f32, @floatFromInt(want)) and kept == pairs, "world flight step {d}: pairs: GPU {d} ({d} kept, {d} triangles), CPU {d} (at most {d}% apart), over {d} loaded instances of drawn kinds", .{ self.index, pairs, kept, triangles, want, pair_tolerance * 100, drawn });
                 if (self.released) {
                     self.step = .flight_pairs;
-                } else self.nextFlightStep();
+                } else try self.nextFlightStep();
             },
             .flight_pairs => {
                 const pairs = std.mem.bytesAsSlice(shared.Pair, bytes);
@@ -355,16 +388,56 @@ pub const WorldTest = struct {
                     outside += @intFromBool(p.instance < base or s.drawn(p.instance - base) == null);
                 };
                 self.report(outside == 0, "world flight step {d}, after a release: {d} of {d} pairs name an instance outside the loaded slots' drawn kinds", .{ self.index, outside, checked });
-                self.nextFlightStep();
+                try self.nextFlightStep();
             },
-            .done => unreachable,
+            .occlusion, .done => unreachable,
         }
     }
 
-    fn nextFlightStep(self: *WorldTest) void {
+    fn nextFlightStep(self: *WorldTest) !void {
         self.renderer.freeze = false;
         self.index += 1;
-        self.step = if (self.index < flight_steps) .flight else .done;
+        self.step = .flight;
+        if (self.index < flight_steps) return;
+        try self.startOcclusion();
+        self.step = .occlusion;
+    }
+
+    /// Loads the world around its centre, then lays out the occlusion checks' shots.
+    fn startOcclusion(self: *WorldTest) !void {
+        const w = self.world;
+        const r = &self.renderer;
+        const centre = self.cameras[0].eye;
+        var quiet: u32 = 0;
+        while (quiet < 2) {
+            const changes = try w.update(centre);
+            r.applyWorld(changes);
+            w.wait();
+            quiet = if (changes.len == 0) quiet + 1 else 0;
+        }
+        const a = self.allocator;
+        const shots = &self.occlusion_shots;
+        for (self.cameras, [_][]const u8{ "cut to the ground", "cut to a hilltop", "cut to the air" }) |c, name|
+            try shots.append(a, .{ .eye = c.eye, .target = c.target, .name = name, .again = true, .reference = true });
+        try selftest.turnShots(a, shots, centre);
+        // The drawn instance nearest the camera on the ground.
+        const s = &r.streamed.?;
+        var nearest: ?shared.Instance = null;
+        for (0..s.instances.len) |i| if (s.drawn(i)) |e| {
+            if (nearest == null or math.length(e[0].position - centre) < math.length(nearest.?.position - centre)) nearest = e[0];
+        };
+        if (nearest) |tree| try selftest.trunkShots(a, shots, tree);
+        self.first_flight_shot = shots.items.len;
+        const half = w.index.size / 2 * 0.8;
+        inline for (0..occlusion_flight_steps) |k| {
+            const t = @as(f32, @floatFromInt(k)) / (occlusion_flight_steps - 1);
+            const x = -half + 2 * half * t;
+            const z = half - 2 * half * t * 0.7;
+            const eye: math.Vec3 = .{ x, w.ground.height(x, z) + 30, z };
+            try shots.append(a, .{ .eye = eye, .target = eye + math.Vec3{ 1, -0.3, -0.7 }, .name = std.fmt.comptimePrint("flight step {d}", .{k}), .reference = k % 3 == 2 });
+        }
+        self.occlusion = try .init(a, self.device, r, "world", shots.items);
+        r.culling = .{};
     }
 
     /// Checks (w3) and (w4) on one camera's terrain-only frame of depth bits.

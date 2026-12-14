@@ -3,8 +3,9 @@
 //! no vertex buffer (Strugar 2009, "Continuous Distance-Dependent Level of Detail for Rendering Heightmaps"; the
 //! terrain trial in docs/plan.md). The vertex shader places every grid vertex on the world's height field and
 //! morphs it into the next level's grid over the last third of each level's range (shaders/heightfield.slang);
-//! `vertex` and `surface` here are the same arithmetic on the CPU, for checks. Drawn in the forward pass and lit
-//! like everything else (shaders/terrain.slang).
+//! `vertex` and `surface` here are the same arithmetic on the CPU, for checks. Drawn in the visibility pass, where
+//! its depth hides what stands behind hills, and again in the forward pass, lit like everything else, over the
+//! pixels it won (shaders/terrain.slang).
 
 const std = @import("std");
 const gpu = @import("../gpu.zig");
@@ -267,8 +268,11 @@ pub const Terrain = struct {
     indices: gpu.Buffer,
     pipeline: gpu.RenderPipeline,
     group: gpu.BindGroup,
+    /// The visibility pass's: depth, and the terrain's id.
+    id_pipeline: gpu.RenderPipeline,
+    id_group: gpu.BindGroup,
 
-    /// The bindings of shaders/terrain.slang before the sky's; the self-test's depth pipeline takes the first four.
+    /// The bindings of shaders/terrain.slang before the sky's; the id and the self-test's depth pipelines take the first four.
     pub const bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .texture, .texture, .sampler };
 
     /// `maps` are four of the world's maps, `index.texels` square: grass, flowers, moisture and rock, the channels
@@ -287,6 +291,8 @@ pub const Terrain = struct {
             .indices = undefined,
             .pipeline = undefined,
             .group = undefined,
+            .id_pipeline = undefined,
+            .id_group = undefined,
         };
         errdefer t.selection.deinit(allocator);
 
@@ -319,18 +325,30 @@ pub const Terrain = struct {
         t.indices = try d.createBuffer(.{ .size = @sizeOf(@TypeOf(indices)), .usage = .{ .index = true, .copy_dst = true } });
         d.writeBuffer(t.indices, 0, std.mem.asBytes(&indices));
 
+        const module = try d.createShaderModule(@embedFile("shaders/terrain"));
         t.pipeline = try d.createRenderPipeline(.{
-            .module = try d.createShaderModule(@embedFile("shaders/terrain")),
+            .module = module,
             .vertex_entry = "vs_main",
             .fragment_entry = "fs_main",
             .color_format = .rgba16_float,
-            .depth = .{ .compare = .greater, .write = true },
+            // Over the depth the id pipeline left, from the same vertex shader.
+            .depth = .{ .compare = .greater_equal, .write = false },
             .cull_mode = .back,
             .bindings = &(bindings ++ sky),
+        });
+        t.id_pipeline = try d.createRenderPipeline(.{
+            .module = module,
+            .vertex_entry = "vs_main",
+            .fragment_entry = "fs_id",
+            .color_format = .r32_uint,
+            .depth = .{ .compare = .greater, .write = true },
+            .cull_mode = .back,
+            .bindings = bindings[0..4],
         });
         const sampler = try d.createSampler(.{ .address_mode = .clamp_to_edge, .max_anisotropy = 8 });
         const own = [_]gpu.Resource{ .{ .buffer = t.view_buffer }, .{ .buffer = t.uniform_buffer }, .{ .buffer = t.patch_buffer }, .{ .texture = t.heights }, .{ .texture = t.maps }, .{ .sampler = sampler } };
         t.group = try d.createBindGroup(t.pipeline, &(own ++ sky_resources));
+        t.id_group = try d.createBindGroup(t.id_pipeline, own[0..4]);
         return t;
     }
 

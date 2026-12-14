@@ -32,7 +32,7 @@ VsOut vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     o.world = 0;
     o.normal = float3(0, 1, 0);
     o.uv = 0;
-    Pair p = draws[list.index * view.stride + iid];
+    Pair p = draws[list.index * view.stride + (list.top != 0 ? view.stride - 1 - iid : iid)];
     Cluster cl = clusters[p.cluster];
     o.material = materialIndex(cl);
     if (vid >= triangleCount(cl) * 3) return o;

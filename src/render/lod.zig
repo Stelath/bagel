@@ -1,7 +1,8 @@
 //! CPU reference for clustered LOD selection: the same rule, in the same arithmetic order, as the
-//! selection compute shader. Each instance that passes the frustum test walks its mesh's clusters,
-//! sorted by parent error, and draws a cluster when its parent group's error on screen is over the
-//! threshold and its own is not. The walk stops at the first cluster whose parent error could not be
+//! selection compute shader without its occlusion tests. Each instance that passes the frustum test walks its
+//! mesh's clusters, sorted by parent error, and draws a cluster when its parent group's error on screen is over
+//! the threshold and its own is not, and the cluster's own sphere (`Bounds`) is in the frustum and its triangles
+//! do not all face away from the eye. The walk stops at the first cluster whose parent error could not be
 //! over the threshold even at the nearest point of the mesh's bounding sphere.
 
 const std = @import("std");
@@ -43,17 +44,82 @@ pub fn drawn(view: View, instance: Instance, cluster: baked.Cluster) bool {
         !(pixels(view, instance, cluster.self_sphere, cluster.self_error) > view.threshold_px);
 }
 
-/// The number of (instance, cluster) pairs the selection pass appends for one mesh's instances.
-pub fn countPairs(view: View, mesh: baked.Mesh, instances: []const Instance) u32 {
+/// What culling knows of a cluster beyond its level of detail, computed from its triangles when the renderer
+/// builds its stream; the baked format does not carry it.
+pub const Bounds = struct {
+    /// Around the cluster's own triangles, mesh space: xyz centre, w radius.
+    sphere: [4]f32,
+    /// xyz the unit axis of its triangles' normals, w the sine of the most any normal strays from it; w >= 1 when
+    /// the cluster can never face away from the eye as a whole: normals spread over a hemisphere or more, or a
+    /// two-sided material.
+    cone: [4]f32,
+};
+
+/// The `Bounds` of each of `mesh`'s clusters.
+pub fn clusterBounds(allocator: std.mem.Allocator, mesh: baked.Mesh) ![]Bounds {
+    const bounds = try allocator.alloc(Bounds, mesh.clusters.len);
+    for (mesh.clusters, bounds) |c, *b| {
+        const indices = mesh.indices[c.index_offset..][0 .. c.triangleCount() * 3];
+        var lo: math.Vec3 = @splat(std.math.inf(f32));
+        var hi: math.Vec3 = @splat(-std.math.inf(f32));
+        for (indices) |i| {
+            lo = @min(lo, @as(math.Vec3, mesh.vertices[i].position));
+            hi = @max(hi, @as(math.Vec3, mesh.vertices[i].position));
+        }
+        const centre = (lo + hi) * @as(math.Vec3, @splat(0.5));
+        var radius: f32 = 0;
+        for (indices) |i| radius = @max(radius, math.length(@as(math.Vec3, mesh.vertices[i].position) - centre));
+        // A little more, so float rounding of the distances never leaves a vertex outside.
+        b.sphere = .{ centre[0], centre[1], centre[2], radius * (1 + 1e-5) + 1e-6 };
+        b.cone = .{ 0, 0, 1, 2 };
+        if (mesh.materials[c.material()].two_sided != 0) continue;
+        var sum: math.Vec3 = @splat(0);
+        for (0..c.triangleCount()) |t| if (triangleNormal(mesh, indices[t * 3 ..][0..3].*)) |n| {
+            sum += n;
+        };
+        if (math.length(sum) < 1e-6) continue;
+        const axis = math.normalize(sum);
+        var least: f32 = 1;
+        for (0..c.triangleCount()) |t| if (triangleNormal(mesh, indices[t * 3 ..][0..3].*)) |n| {
+            least = @min(least, math.dot(n, axis));
+        };
+        // Spread over a hemisphere or more: some triangle faces the eye wherever it is. The margin absorbs rounding.
+        if (least <= 0.01) continue;
+        b.cone = .{ axis[0], axis[1], axis[2], @min(1, @sqrt(1 - least * least) + 1e-3) };
+    }
+    return bounds;
+}
+
+/// The unit normal of a counter-clockwise triangle, or null for one with no area, which draws nothing.
+fn triangleNormal(mesh: baked.Mesh, t: [3]u32) ?math.Vec3 {
+    const a: math.Vec3 = mesh.vertices[t[0]].position;
+    const n = math.cross(@as(math.Vec3, mesh.vertices[t[1]].position) - a, @as(math.Vec3, mesh.vertices[t[2]].position) - a);
+    const l = math.length(n);
+    return if (l > 0) n / @as(math.Vec3, @splat(l)) else null;
+}
+
+/// Whether a selected cluster of `instance` is drawn: its sphere is in the frustum and it does not face away whole.
+pub fn kept(view: View, instance: Instance, b: Bounds) bool {
+    const centre = @as(math.Vec3, instance.position) + math.rotate(instance.rotation, b.sphere[0..3].*) * @as(math.Vec3, @splat(instance.scale));
+    const radius = b.sphere[3] * instance.scale;
+    for (view.planes) |p| if (math.dot(math.xyz(p), centre) + p[3] < -radius) return false;
+    if (b.cone[3] >= 1) return true;
+    const d = centre - view.eye;
+    return !(math.dot(math.rotate(instance.rotation, b.cone[0..3].*), d) > math.length(d) * b.cone[3] + radius * (1 + b.cone[3]));
+}
+
+/// The number of (instance, cluster) pairs the selection pass appends for one mesh's instances, without occlusion;
+/// `bounds` is `clusterBounds` of the mesh.
+pub fn countPairs(view: View, mesh: baked.Mesh, bounds: []const Bounds, instances: []const Instance) u32 {
     var pairs: u32 = 0;
     for (instances) |instance| {
         if (!cull.visible(view.planes, mesh.bounds, instance)) continue;
         const centre = @as(math.Vec3, instance.position) + math.rotate(instance.rotation, mesh.bounds[0..3].*) * @as(math.Vec3, @splat(instance.scale));
         // No cluster of this instance is nearer than this, so it bounds every projected error from above.
         const nearest = @max(math.length(centre - view.eye) - mesh.bounds[3] * instance.scale, view.near);
-        for (mesh.clusters) |c| {
+        for (mesh.clusters, bounds) |c, b| {
             if (!terminal(c) and c.parent_error * instance.scale * view.proj_px / nearest <= view.threshold_px) break;
-            pairs += @intFromBool(drawn(view, instance, c));
+            pairs += @intFromBool(drawn(view, instance, c) and kept(view, instance, b));
         }
     }
     return pairs;
@@ -210,6 +276,7 @@ test "early stop gives the same pairs as the full walk" {
     const gpa = arena.allocator();
     const vertices, const indices = try torus(gpa, 64);
     const mesh = try baked.read((try bake.bake(gpa, .{ .vertices = vertices, .indices = indices })).blob);
+    const bounds = try clusterBounds(gpa, mesh);
 
     // A field of instances from 2 m to 2 km, scaled and turned, some behind the camera.
     var instances: std.ArrayList(Instance) = .empty;
@@ -232,12 +299,42 @@ test "early stop gives the same pairs as the full walk" {
         var visible: u32 = 0;
         for (instances.items) |inst| if (cull.visible(view.planes, mesh.bounds, inst)) {
             visible += 1;
-            for (mesh.clusters) |c| full += @intFromBool(drawn(view, inst, c));
+            for (mesh.clusters, bounds) |c, b| full += @intFromBool(drawn(view, inst, c) and kept(view, inst, b));
         };
         try testing.expect(visible > 100 and visible < instances.items.len);
         try testing.expect(full > visible);
-        try testing.expectEqual(full, countPairs(view, mesh, instances.items));
+        try testing.expectEqual(full, countPairs(view, mesh, bounds, instances.items));
     }
+}
+
+test "cluster spheres hold their vertices and cones reject only clusters facing away whole" {
+    const bake = @import("bake");
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const vertices, const indices = try torus(gpa, 64);
+    const mesh = try baked.read((try bake.bake(gpa, .{ .vertices = vertices, .indices = indices })).blob);
+    const bounds = try clusterBounds(gpa, mesh);
+    const everything: [6]math.Vec4 = @splat(.{ 0, 0, 0, 1 });
+    var rng: std.Random.DefaultPrng = .init(2);
+    const random = rng.random();
+    var rejected: usize = 0;
+    var cones: usize = 0;
+    for (mesh.clusters, bounds) |c, b| {
+        const tris = mesh.indices[c.index_offset..][0 .. c.triangleCount() * 3];
+        for (tris) |i| try testing.expect(math.length(@as(math.Vec3, mesh.vertices[i].position) - @as(math.Vec3, b.sphere[0..3].*)) <= b.sphere[3]);
+        cones += @intFromBool(b.cone[3] < 1);
+        for (0..64) |_| {
+            const dir = math.normalize(.{ random.float(f32) - 0.5, random.float(f32) - 0.5, random.float(f32) - 0.5 });
+            const eye = dir * @as(math.Vec3, @splat(2 + random.float(f32) * 50));
+            if (kept(.{ .planes = everything, .eye = eye, .proj_px = proj_px, .threshold_px = 1, .near = 0.1 }, identity, b)) continue;
+            rejected += 1;
+            for (0..c.triangleCount()) |t| if (triangleNormal(mesh, tris[t * 3 ..][0..3].*)) |n| {
+                try testing.expect(math.dot(n, @as(math.Vec3, mesh.vertices[tris[t * 3]].position) - eye) > 0);
+            };
+        }
+    }
+    try testing.expect(cones > mesh.clusters.len / 4 and rejected > 0);
 }
 
 test "open leaves keep their area as they simplify" {

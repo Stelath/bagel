@@ -54,10 +54,68 @@ pub const BakedMesh = extern struct {
     _pad: [2]u32 = @splat(0),
 };
 
-/// Which pair list a draw reads.
+/// Which pair list a draw reads, and from which end: pass one fills a list from its start, pass two (`top` 1)
+/// from its end down.
 pub const List = extern struct {
     index: u32,
-    _pad: [3]u32 = @splat(0),
+    top: u32,
+    _pad: [2]u32 = @splat(0),
+};
+
+/// What selection reads of one cluster: the baked cluster's level-of-detail fields, then `lod.Bounds` and its list.
+pub const Selectable = extern struct {
+    self_sphere: [4]f32,
+    parent_sphere: [4]f32,
+    self_error: f32,
+    parent_error: f32,
+    triangles: u32,
+    /// The pair list its material draws in.
+    list: u32,
+    sphere: [4]f32,
+    cone: [4]f32,
+};
+
+/// The parts of culling, in `Occlusion.flags`.
+pub const Culling = packed struct(u32) {
+    /// Instance spheres against the depth pyramid.
+    instances: bool = true,
+    /// Cluster spheres against the depth pyramid.
+    clusters: bool = true,
+    /// Cluster spheres against the frustum.
+    frustum: bool = true,
+    /// Clusters of one-sided materials that face away as a whole.
+    cones: bool = true,
+    _: u28 = 0,
+
+    pub fn occludes(c: Culling) bool {
+        return c.instances or c.clusters;
+    }
+};
+
+/// One view's depth pyramid, for selection's occlusion tests.
+pub const Occlusion = extern struct {
+    /// Column-major, as `math.Mat4`.
+    view_proj: [4][4]f32,
+    /// Pixels of the depth it was built from.
+    size: [2]f32,
+    /// The projection's scale: clip x is scale[0] times view-space x, clip y scale[1] times y.
+    scale: [2]f32,
+    near: f32,
+    /// 0 before a pyramid exists.
+    valid: u32,
+    flags: Culling,
+    levels: u32,
+    /// Width, height and first texel in the pyramid buffer of each level, and an unused word.
+    level: [16][4]u32,
+};
+
+/// One compute pass of the depth pyramid's build.
+pub const PyramidLevel = extern struct {
+    src_size: [2]u32,
+    dst_size: [2]u32,
+    src_offset: u32,
+    dst_offset: u32,
+    _pad: [2]u32 = @splat(0),
 };
 
 /// What shaders/sky.slang gets: lux, and lux per steradian, in `light_unit`s.
@@ -139,6 +197,14 @@ pub const ClusterArgs = extern struct {
     triangles: u32 = 0,
 };
 
+/// What selection counts in a frame: pass one's lists, then pass two's; and what pass one left for pass two.
+pub const Counts = extern struct {
+    lists: [8]ClusterArgs,
+    retest_instances: u32 = 0,
+    retest_pairs: u32 = 0,
+    _pad: [2]u32 = @splat(0),
+};
+
 /// One cluster of one instance in a pair list.
 pub const Pair = extern struct {
     instance: u32,
@@ -156,15 +222,20 @@ test "layouts match slangc's reflection" {
         const select = try parse("select", format);
         defer select.deinit();
         try expectLayout(View, select.value, "view");
+        try expectLayout(Occlusion, select.value, "occlusion");
         try expectLayout(BakedMesh, select.value, "meshes");
-        try expectLayout(baked.Cluster, select.value, "clusters");
-        try expectLayout(baked.Material, select.value, "materials");
+        try expectLayout(Selectable, select.value, "clusters");
         try expectLayout(Pair, select.value, "draws");
-        try expectLayout(ClusterArgs, select.value, "args");
+        try expectLayout(Counts, select.value, "counts");
         const visibility = try parse("visibility", format);
         defer visibility.deinit();
         try expectLayout(List, visibility.value, "list");
         try expectLayout(baked.Vertex, visibility.value, "vertices");
+        try expectLayout(baked.Cluster, visibility.value, "clusters");
+        try expectLayout(baked.Material, visibility.value, "materials");
+        const pyramid = try parse("pyramid", format);
+        defer pyramid.deinit();
+        try expectLayout(PyramidLevel, pyramid.value, "level");
         const resolve = try parse("resolve", format);
         defer resolve.deinit();
         try expectLayout(Sky, resolve.value, "sky");

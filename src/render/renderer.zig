@@ -1,17 +1,23 @@
 //! Culling, clustered LOD selection and shading, written once on the GPU interface. A frame is the sky's tables
-//! that have gone stale (src/render/sky.zig), then four passes:
+//! that have gone stale (src/render/sky.zig), then these passes:
 //!
 //! 1. Compute. Each plain mesh's instance set is culled into its own indexed indirect draw. Every baked mesh
 //!    shares one geometry stream (vertices, indices, clusters, materials and three texture arrays), and one
 //!    dispatch selects (instance, cluster) pairs for every baked instance, appending each to one of four pair
 //!    lists by its material: alpha-tested or not, two-sided or not. Counts go straight into the draw arguments
-//!    and never return to the CPU.
-//! 2. Visibility. One indexed indirect draw per list writes depth and a 32-bit id per pixel: the pair in the
-//!    upper 25 bits, the triangle in its cluster in the lower 7. One-sided lists are back-face culled, and only
-//!    the alpha-tested lists read a texture and discard.
-//! 3. Shading, into a 16-bit float target in linear scene-referred light: the resolve shades every pixel once
-//!    from its id, or gives it the sky; then plain meshes draw forward into the same colour and depth targets.
-//! 4. Tone: exposure and the tone curve, into the surface.
+//!    and never return to the CPU. This is pass one of two-pass occlusion culling (Haar and Aaltonen 2015;
+//!    Nanite): what last frame's depth pyramid, seen from last frame's camera, hides is left for pass two.
+//! 2. Visibility. The terrain's depth and id, then one indexed indirect draw per list writes depth and a 32-bit
+//!    id per pixel: the pair in the upper 25 bits, the triangle in its cluster in the lower 7. One-sided lists
+//!    are back-face culled, and only the alpha-tested lists read a texture and discard.
+//! 3. Occlusion, while any of it is on: a compute pass per level builds the depth pyramid from that depth; pass
+//!    two of selection tests what pass one left against it and appends what it does not hide to the far end of
+//!    the same lists; a second visibility pass draws those. Pass two's pyramid is the next frame's pass one's.
+//!    Nothing visible is missed: whatever pass one did not draw is tested against this frame's own depth.
+//! 4. Shading, into a 16-bit float target in linear scene-referred light: the resolve shades every pixel once
+//!    from its id, or gives it the sky; then plain meshes and the terrain draw forward into the same colour and
+//!    depth targets.
+//! 5. Tone: exposure and the tone curve, into the surface.
 
 const std = @import("std");
 const gpu = @import("../gpu.zig");
@@ -40,8 +46,14 @@ pub const Mesh = struct {
 
 pub const MeshId = u32;
 
-/// Must match [numthreads] in shaders/cull.slang and shaders/select.slang.
+/// Must match [numthreads] in shaders/cull.slang, shaders/select.slang and shaders/pyramid.slang.
 const workgroup_size = 64;
+/// shaders/shared.slang's RETEST_THREADS: selection's pass two is this many threads, whatever it has to test.
+const retest_threads = 65536;
+/// shaders/shared.slang's WALK_LANES: threads of selection's pass one per instance.
+const walk_lanes = 32;
+/// Depth pyramid levels at most: enough for a surface 65536 pixels wide.
+const max_levels = 16;
 
 /// The four pair lists, by the bits of shaders/shared.slang's `listOf`: alpha-tested 2, two-sided 1.
 pub const list_count = 4;
@@ -117,7 +129,10 @@ pub const Renderer = struct {
     device: *gpu.Device,
     cull_pipeline: gpu.ComputePipeline,
     forward_pipeline: gpu.RenderPipeline,
-    select_pipeline: gpu.ComputePipeline,
+    /// Selection's pass one, then pass two.
+    select_pipelines: [2]gpu.ComputePipeline,
+    /// The depth pyramid's first level, from the depth, then each further level.
+    pyramid_pipelines: [2]gpu.ComputePipeline,
     /// One per pair list.
     visibility_pipelines: [list_count]gpu.RenderPipeline,
     resolve_pipeline: gpu.RenderPipeline,
@@ -128,10 +143,24 @@ pub const Renderer = struct {
     cluster_indices: gpu.Buffer,
     /// Trilinear, repeating, anisotropic: for every material texture.
     sampler: gpu.Sampler,
-    /// `shared.View` and `shared.Tone`, rewritten each frame; one `shared.List` per list.
+    /// `shared.View` and `shared.Tone`, rewritten each frame; one `shared.List` per list, pass one's then pass two's.
     view_buffer: gpu.Buffer,
     tone_buffer: gpu.Buffer,
-    list_buffers: [list_count]gpu.Buffer,
+    list_buffers: [2 * list_count]gpu.Buffer,
+    /// `shared.Occlusion` for selection's pass one (last frame's pyramid) and pass two (this frame's), rewritten
+    /// each frame; one `shared.PyramidLevel` per level of the pyramid.
+    occlusion_buffers: [2]gpu.Buffer,
+    level_buffers: [max_levels]gpu.Buffer,
+    /// Every level of the depth pyramid, grown with the surface; `pyramid_texels` it holds.
+    pyramid: ?gpu.Buffer = null,
+    pyramid_texels: usize = 0,
+    /// The pyramid's view once a frame has built it, until the surface changes size; pass one tests against it.
+    history: ?shared.Occlusion = null,
+    /// The parts of culling switched on.
+    culling: shared.Culling = .{},
+    /// What each pass of the last frame did, after the sky's, for `Device.passTimes`.
+    pass_labels: [64][]const u8 = undefined,
+    pass_count: usize = 0,
     sky: Sky,
     /// Null until the first frame, then rebuilt whenever the surface changes size.
     targets: ?Targets = null,
@@ -142,6 +171,8 @@ pub const Renderer = struct {
     baked: std.ArrayList(baked.Mesh) = .empty,
     baked_instances: std.ArrayList(Instance) = .empty,
     instance_meshes: std.ArrayList(u32) = .empty,
+    /// `lod.clusterBounds` of each mesh in `baked`.
+    bounds: std.ArrayList([]lod.Bounds) = .empty,
     /// Built before the first frame and again before the frame after any baked mesh or instance is added.
     stream: ?Stream = null,
     stale: bool = true,
@@ -188,6 +219,8 @@ pub const Renderer = struct {
         indices: gpu.Buffer,
         /// Each mesh's, pointing into `indices` and at materials in `materials`.
         clusters: gpu.Buffer,
+        /// `shared.Selectable` per cluster, in the same order.
+        selectables: gpu.Buffer,
         /// `shared.BakedMesh` per baked mesh.
         meshes: gpu.Buffer,
         instances: gpu.Buffer,
@@ -199,15 +232,19 @@ pub const Renderer = struct {
         arrays: [kinds.len]gpu.Texture,
         /// The four lists, `pair_capacity` pairs apart.
         draws: gpu.Buffer,
-        /// One `shared.ClusterArgs` per list, readable with `Frame.readBuffer`.
+        /// One `shared.Counts`: a `shared.ClusterArgs` per list, pass one's then pass two's, readable with
+        /// `Frame.readBuffer`, then what pass one left for pass two.
         args: gpu.Buffer,
-        select_group: gpu.BindGroup,
-        visibility_groups: [list_count]gpu.BindGroup,
-        reference_groups: [list_count]gpu.BindGroup,
+        /// What pass one left for pass two: `instance_count` instances, then `list_count * pair_capacity` pairs.
+        retest: gpu.Buffer,
+        /// Pass one's lists, then pass two's.
+        visibility_groups: [2 * list_count]gpu.BindGroup,
+        reference_groups: [2 * list_count]gpu.BindGroup,
     };
 
     pub const Targets = struct {
         size: [2]u32,
+        /// Sampled by the pyramid's first level.
         depth: gpu.Texture,
         /// `r32_uint`: the visibility pass's ids.
         ids: gpu.Texture,
@@ -215,6 +252,12 @@ pub const Renderer = struct {
         scene: gpu.Texture,
         resolve_group: gpu.BindGroup,
         tone_group: gpu.BindGroup,
+        /// Selection's pass one and pass two, which read the stream and the pyramid.
+        select_groups: [2]gpu.BindGroup,
+        /// The pyramid's levels at this size: what each level's pass gets, and its pass's group.
+        levels: [max_levels]shared.PyramidLevel,
+        level_count: usize,
+        pyramid_groups: [max_levels]gpu.BindGroup,
     };
 
     pub fn init(device: *gpu.Device) !Renderer {
@@ -223,6 +266,8 @@ pub const Renderer = struct {
         d.writeBuffer(indices, 0, std.mem.asBytes(&cluster_indices));
         const visibility = try d.createShaderModule(@embedFile("shaders/visibility"));
         const reference = try d.createShaderModule(@embedFile("shaders/reference"));
+        const select = try d.createShaderModule(@embedFile("shaders/select"));
+        const pyramid = try d.createShaderModule(@embedFile("shaders/pyramid"));
         // Reversed depth: near is 1, so nearer means greater.
         const depth: gpu.DepthState = .{ .compare = .greater, .write = true };
         var self: Renderer = .{
@@ -246,12 +291,8 @@ pub const Renderer = struct {
                 .cull_mode = .back,
                 .bindings = &([_]gpu.Binding{ .uniform, .storage, .storage } ++ sky_bindings),
             }),
-            .select_pipeline = try d.createComputePipeline(.{
-                .module = try d.createShaderModule(@embedFile("shaders/select")),
-                .entry = "cs_main",
-                .workgroup_size = workgroup_size,
-                .bindings = &.{ .uniform, .storage, .storage, .storage, .storage, .storage, .storage, .storage },
-            }),
+            .select_pipelines = undefined,
+            .pyramid_pipelines = undefined,
             .visibility_pipelines = undefined,
             .resolve_pipeline = try d.createRenderPipeline(.{
                 .module = try d.createShaderModule(@embedFile("shaders/resolve")),
@@ -277,9 +318,21 @@ pub const Renderer = struct {
             .view_buffer = try d.createBuffer(.{ .size = @sizeOf(shared.View), .usage = .{ .uniform = true, .copy_dst = true } }),
             .tone_buffer = try d.createBuffer(.{ .size = @sizeOf(shared.Tone), .usage = .{ .uniform = true, .copy_dst = true } }),
             .list_buffers = undefined,
+            .occlusion_buffers = undefined,
+            .level_buffers = undefined,
             .sky = try .init(d),
         };
-        for (&self.visibility_pipelines, &self.list_buffers, 0..) |*pipeline, *buffer, i| {
+        for (&self.select_pipelines, [_][:0]const u8{ "cs_first", "cs_second" }) |*pipeline, entry| pipeline.* = try d.createComputePipeline(.{
+            .module = select,
+            .entry = entry,
+            .workgroup_size = workgroup_size,
+            .bindings = &.{ .uniform, .uniform, .storage, .storage, .storage, .storage, .storage, .storage, .storage, .storage },
+        });
+        for (&self.pyramid_pipelines, [_][:0]const u8{ "cs_first", "cs_down" }, [_][]const gpu.Binding{ &.{ .uniform, .storage, .texture }, &.{ .uniform, .storage } }) |*pipeline, entry, bindings|
+            pipeline.* = try d.createComputePipeline(.{ .module = pyramid, .entry = entry, .workgroup_size = workgroup_size, .bindings = bindings });
+        for (&self.occlusion_buffers) |*b| b.* = try d.createBuffer(.{ .size = @sizeOf(shared.Occlusion), .usage = .{ .uniform = true, .copy_dst = true } });
+        for (&self.level_buffers) |*b| b.* = try d.createBuffer(.{ .size = @sizeOf(shared.PyramidLevel), .usage = .{ .uniform = true, .copy_dst = true } });
+        for (&self.visibility_pipelines, 0..) |*pipeline, i| {
             const alpha_tested = i & 2 != 0;
             pipeline.* = try d.createRenderPipeline(.{
                 .module = visibility,
@@ -290,8 +343,9 @@ pub const Renderer = struct {
                 .cull_mode = if (i & 1 != 0) .none else .back,
                 .bindings = if (alpha_tested) &visibility_alpha_bindings else visibility_alpha_bindings[0..visibility_opaque_bindings],
             });
-            buffer.* = try self.upload(std.mem.asBytes(&shared.List{ .index = @intCast(i) }), .{ .uniform = true, .copy_dst = true });
         }
+        for (&self.list_buffers, 0..) |*buffer, i|
+            buffer.* = try self.upload(std.mem.asBytes(&shared.List{ .index = @intCast(i % list_count), .top = @intFromBool(i >= list_count) }), .{ .uniform = true, .copy_dst = true });
         for (&self.reference_pipelines, [_]gpu.CullMode{ .back, .none }) |*pipeline, cull| pipeline.* = try d.createRenderPipeline(.{
             .module = reference,
             .vertex_entry = "vs_main",
@@ -314,6 +368,8 @@ pub const Renderer = struct {
     pub fn deinit(self: *Renderer, allocator: std.mem.Allocator) void {
         for (self.baked.items) |m| freeMesh(allocator, m);
         self.baked.deinit(allocator);
+        for (self.bounds.items) |b| allocator.free(b);
+        self.bounds.deinit(allocator);
         self.baked_instances.deinit(allocator);
         self.instance_meshes.deinit(allocator);
         self.meshes.deinit(allocator);
@@ -365,7 +421,11 @@ pub const Renderer = struct {
         copy.textures = try dupe(allocator, baked.Texture, mesh.textures);
         copy.texture_data = try dupe(allocator, u8, mesh.texture_data);
         try self.meshes.ensureUnusedCapacity(allocator, 1);
+        try self.bounds.ensureUnusedCapacity(allocator, 1);
+        const bounds = try lod.clusterBounds(allocator, mesh);
+        errdefer allocator.free(bounds);
         try self.baked.append(allocator, copy);
+        self.bounds.appendAssumeCapacity(bounds);
         self.meshes.appendAssumeCapacity(.{ .baked = @intCast(self.baked.items.len - 1) });
         self.stale = true;
         return @intCast(self.meshes.items.len - 1);
@@ -405,11 +465,15 @@ pub const Renderer = struct {
         const size = d.size();
         if (self.stale) {
             try self.buildStream(allocator);
-            if (self.targets) |*t| t.resolve_group = try self.resolveGroup(t.ids);
+            if (self.targets) |*t| {
+                t.resolve_group = try self.resolveGroup(t.ids);
+                t.select_groups = try self.selectGroups();
+            }
         }
         if (self.targets == null or !std.meta.eql(self.targets.?.size, size)) try self.buildTargets(size);
         const stream = self.stream.?;
         const targets = self.targets.?;
+        self.pass_count = 0;
 
         const v = view.lod;
         d.writeBuffer(self.view_buffer, 0, std.mem.asBytes(&shared.View{
@@ -441,22 +505,31 @@ pub const Renderer = struct {
             d.writeBuffer(set.args, 0, std.mem.asBytes(&shared.DrawArgs{ .index_count = plain.index_count, .instance_count = 0 }));
         }
         const select = !self.freeze and stream.instance_count > 0;
+        const occluding = select and self.culling.occludes();
+        const levels = targets.levels[0..targets.level_count];
+        const current = self.occlusionOf(view, size, levels);
+        var last = self.history orelse current;
+        last.valid = @intFromBool(self.history != null);
+        last.flags = self.culling;
+        d.writeBuffer(self.occlusion_buffers[0], 0, std.mem.asBytes(&last));
+        d.writeBuffer(self.occlusion_buffers[1], 0, std.mem.asBytes(&current));
         if (select) {
-            const args: [list_count]shared.ClusterArgs = @splat(.{ .draw = .{ .index_count = cluster_indices.len, .instance_count = 0 } });
+            const args: shared.Counts = .{ .lists = @splat(.{ .draw = .{ .index_count = cluster_indices.len, .instance_count = 0 } }) };
             d.writeBuffer(stream.args, 0, std.mem.asBytes(&args));
         }
 
         self.sky.update(frame, environment, view);
         var compute = frame.beginComputePass();
+        self.label("select 1");
         for (self.sets.items) |set| {
             compute.setPipeline(self.cull_pipeline);
             compute.setBindGroup(set.cull_group);
             compute.dispatch(std.math.divCeil(u32, set.count, workgroup_size) catch unreachable);
         }
         if (select) {
-            compute.setPipeline(self.select_pipeline);
-            compute.setBindGroup(stream.select_group);
-            compute.dispatch(std.math.divCeil(u32, stream.instance_count, workgroup_size) catch unreachable);
+            compute.setPipeline(self.select_pipelines[0]);
+            compute.setBindGroup(targets.select_groups[0]);
+            compute.dispatch(std.math.divCeil(u32, stream.instance_count * walk_lanes, workgroup_size) catch unreachable);
         }
         compute.end();
 
@@ -464,21 +537,42 @@ pub const Renderer = struct {
             .color = .{ .texture = targets.ids, .clear = @splat(no_id) },
             .depth = .{ .texture = targets.depth },
         });
-        // The reference path leaves the ids empty, so the resolve below gives every pixel the sky.
-        if (!self.reference and stream.instance_count > 0) {
-            pass.setIndexBuffer(self.cluster_indices);
-            for (self.visibility_pipelines, stream.visibility_groups, 0..) |pipeline, group, i| {
-                pass.setPipeline(pipeline);
-                pass.setBindGroup(group);
-                pass.drawIndexedIndirect(stream.args, i * @sizeOf(shared.ClusterArgs));
-            }
-        }
+        self.label("visibility 1");
+        if (self.terrain) |*t| t.draw(&pass, t.id_pipeline, t.id_group);
+        // Without pass two its lists are empty, or frozen; either way they draw here.
+        self.drawLists(&pass, 0, if (occluding) list_count else 2 * list_count);
         pass.end();
+
+        if (occluding) {
+            for (levels, 0..) |level, k| {
+                compute = frame.beginComputePass();
+                self.label("pyramid");
+                compute.setPipeline(self.pyramid_pipelines[@intFromBool(k > 0)]);
+                compute.setBindGroup(targets.pyramid_groups[k]);
+                compute.dispatch(std.math.divCeil(u32, level.dst_size[0] * level.dst_size[1], workgroup_size) catch unreachable);
+                compute.end();
+            }
+            compute = frame.beginComputePass();
+            self.label("select 2");
+            compute.setPipeline(self.select_pipelines[1]);
+            compute.setBindGroup(targets.select_groups[1]);
+            compute.dispatch(retest_threads / workgroup_size);
+            compute.end();
+            pass = frame.beginRenderPass(.{
+                .color = .{ .texture = targets.ids, .load = .load },
+                .depth = .{ .texture = targets.depth, .load = .load },
+            });
+            self.label("visibility 2");
+            self.drawLists(&pass, list_count, 2 * list_count);
+            pass.end();
+            self.history = current;
+        }
 
         pass = frame.beginRenderPass(.{
             .color = .{ .texture = targets.scene },
             .depth = .{ .texture = targets.depth, .load = .load },
         });
+        self.label("resolve and forward");
         pass.setPipeline(self.resolve_pipeline);
         pass.setBindGroup(targets.resolve_group);
         pass.draw(3, 1);
@@ -502,26 +596,111 @@ pub const Renderer = struct {
         pass.end();
 
         pass = frame.beginRenderPass(.{});
+        self.label("tone");
         pass.setPipeline(self.tone_pipeline);
         pass.setBindGroup(targets.tone_group);
         pass.draw(3, 1);
         pass.end();
     }
 
+    /// Pass labels of the last `render`, one per pass it began after the sky's, for `Device.passTimes`.
+    pub fn passLabels(self: *const Renderer) []const []const u8 {
+        return self.pass_labels[0..self.pass_count];
+    }
+
+    fn label(self: *Renderer, name: []const u8) void {
+        if (self.pass_count == self.pass_labels.len) return;
+        self.pass_labels[self.pass_count] = name;
+        self.pass_count += 1;
+    }
+
+    /// Visibility draws of lists `from` to `to`, pass one's then pass two's. The reference path leaves the ids
+    /// empty, so the resolve gives those pixels the sky and the reference draws them forward instead.
+    fn drawLists(self: *Renderer, pass: *gpu.RenderPass, from: usize, to: usize) void {
+        const stream = self.stream.?;
+        if (self.reference or stream.instance_count == 0) return;
+        pass.setIndexBuffer(self.cluster_indices);
+        for (from..to) |i| {
+            pass.setPipeline(self.visibility_pipelines[i % list_count]);
+            pass.setBindGroup(stream.visibility_groups[i]);
+            pass.drawIndexedIndirect(stream.args, i * @sizeOf(shared.ClusterArgs));
+        }
+    }
+
+    /// What selection's occlusion tests need of `view`, with this frame's pyramid.
+    fn occlusionOf(self: *const Renderer, view: View, size: [2]u32, levels: []const shared.PyramidLevel) shared.Occlusion {
+        const m = view.view_proj;
+        var o: shared.Occlusion = .{
+            .view_proj = @bitCast(m),
+            .size = .{ @floatFromInt(size[0]), @floatFromInt(size[1]) },
+            .scale = .{ math.length(.{ m[0][0], m[1][0], m[2][0] }), math.length(.{ m[0][1], m[1][1], m[2][1] }) },
+            .near = view.lod.near,
+            .valid = 1,
+            .flags = self.culling,
+            .levels = @intCast(levels.len),
+            .level = @splat(@splat(0)),
+        };
+        for (levels, o.level[0..levels.len]) |l, *to| to.* = .{ l.dst_size[0], l.dst_size[1], l.dst_offset, 0 };
+        return o;
+    }
+
     fn buildTargets(self: *Renderer, size: [2]u32) !void {
         const d = self.device;
         if (self.targets) |t| for ([_]gpu.Texture{ t.depth, t.ids, t.scene }) |texture| d.destroyTexture(texture);
         self.targets = null;
+        self.history = null;
+        // Level k is ceil(size / 2^(k+1)), down to one texel.
+        var levels: [max_levels]shared.PyramidLevel = undefined;
+        var count: usize = 0;
+        var src = size;
+        var texels: u32 = 0;
+        while (true) {
+            if (count == max_levels) return error.SurfaceTooLarge;
+            const dst: [2]u32 = .{ (src[0] + 1) / 2, (src[1] + 1) / 2 };
+            levels[count] = .{ .src_size = src, .dst_size = dst, .src_offset = if (count > 0) levels[count - 1].dst_offset else 0, .dst_offset = texels };
+            texels += dst[0] * dst[1];
+            count += 1;
+            if (dst[0] == 1 and dst[1] == 1) break;
+            src = dst;
+        }
+        // shortcut: the pyramid only grows, and a larger one leaves the old buffer to the device, as the stream does.
+        if (texels > self.pyramid_texels) {
+            self.pyramid = try d.createBuffer(.{ .size = @as(u64, texels) * 4, .usage = .{ .storage = true } });
+            self.pyramid_texels = texels;
+        }
+        const depth = try d.createTexture(.{ .width = size[0], .height = size[1], .format = .depth32_float, .usage = .{ .render_target = true, .sampled = true } });
         const ids = try d.createTexture(.{ .width = size[0], .height = size[1], .format = .r32_uint, .usage = .{ .render_target = true, .sampled = true, .copy_src = true } });
         const scene = try d.createTexture(.{ .width = size[0], .height = size[1], .format = .rgba16_float, .usage = .{ .render_target = true, .sampled = true, .copy_src = true } });
-        self.targets = .{
+        var t: Targets = .{
             .size = size,
-            .depth = try d.createTexture(.{ .width = size[0], .height = size[1], .format = .depth32_float, .usage = .{ .render_target = true } }),
+            .depth = depth,
             .ids = ids,
             .scene = scene,
             .resolve_group = try self.resolveGroup(ids),
             .tone_group = try d.createBindGroup(self.tone_pipeline, &.{ .{ .buffer = self.tone_buffer }, .{ .texture = scene } }),
+            .select_groups = try self.selectGroups(),
+            .levels = levels,
+            .level_count = count,
+            .pyramid_groups = undefined,
         };
+        for (levels[0..count], 0..) |l, k| {
+            d.writeBuffer(self.level_buffers[k], 0, std.mem.asBytes(&l));
+            const own = [_]gpu.Resource{ .{ .buffer = self.level_buffers[k] }, .{ .buffer = self.pyramid.? }, .{ .texture = depth } };
+            t.pyramid_groups[k] = try d.createBindGroup(self.pyramid_pipelines[@intFromBool(k > 0)], if (k == 0) &own else own[0..2]);
+        }
+        self.targets = t;
+    }
+
+    /// Selection's pass one and pass two, which differ in the pyramid they test against. Needs the pyramid.
+    fn selectGroups(self: *Renderer) ![2]gpu.BindGroup {
+        const s = self.stream.?;
+        var groups: [2]gpu.BindGroup = undefined;
+        const pyramid = self.pyramid.?;
+        for (&groups, self.select_pipelines, self.occlusion_buffers) |*g, pipeline, occlusion| g.* = try self.device.createBindGroup(pipeline, &.{
+            .{ .buffer = self.view_buffer }, .{ .buffer = occlusion }, .{ .buffer = s.instances }, .{ .buffer = s.instance_meshes }, .{ .buffer = s.meshes },
+            .{ .buffer = s.selectables },    .{ .buffer = s.draws },   .{ .buffer = s.args },      .{ .buffer = pyramid },           .{ .buffer = s.retest },
+        });
+        return groups;
     }
 
     fn resolveGroup(self: *Renderer, ids: gpu.Texture) !gpu.BindGroup {
@@ -543,13 +722,14 @@ pub const Renderer = struct {
         const vertices = try d.createBuffer(.{ .size = @max(1, totals[0]) * @sizeOf(baked.Vertex), .usage = storage });
         const indices = try d.createBuffer(.{ .size = @max(1, totals[1]) * 4, .usage = storage });
         const clusters = try d.createBuffer(.{ .size = @max(1, totals[2]) * @sizeOf(baked.Cluster), .usage = storage });
+        const selectables = try d.createBuffer(.{ .size = @max(1, totals[2]) * @sizeOf(shared.Selectable), .usage = storage });
         // One more, with no clusters, for the world's entries that draw nothing (see `worldTarget`).
         const meshes = try allocator.alloc(shared.BakedMesh, self.baked.items.len + 1);
         defer allocator.free(meshes);
         meshes[self.baked.items.len] = .{ .bounds = @splat(0), .cluster_base = 0, .cluster_count = 0 };
         // Where each mesh starts in the vertices, indices, clusters and materials.
         var base: @Vector(4, u32) = @splat(0);
-        for (self.baked.items, meshes[0..self.baked.items.len]) |m, *gpu_mesh| {
+        for (self.baked.items, self.bounds.items, meshes[0..self.baked.items.len]) |m, bounds, *gpu_mesh| {
             if (m.vertices.len > 0) d.writeBuffer(vertices, base[0] * @sizeOf(baked.Vertex), std.mem.sliceAsBytes(m.vertices));
             const moved_indices = try allocator.alloc(u32, m.indices.len);
             defer allocator.free(moved_indices);
@@ -563,6 +743,23 @@ pub const Renderer = struct {
                 to.triangle_count_material = baked.Cluster.pack(from.triangleCount(), from.material() + base[3]);
             }
             if (m.clusters.len > 0) d.writeBuffer(clusters, base[2] * @sizeOf(baked.Cluster), std.mem.sliceAsBytes(moved_clusters));
+            const select = try allocator.alloc(shared.Selectable, m.clusters.len);
+            defer allocator.free(select);
+            for (select, m.clusters, bounds) |*to, c, b| {
+                const material = m.materials[c.material()];
+                to.* = .{
+                    .self_sphere = c.self_sphere,
+                    .parent_sphere = c.parent_sphere,
+                    .self_error = c.self_error,
+                    .parent_error = c.parent_error,
+                    .triangles = c.triangleCount(),
+                    // shaders/shared.slang's `listOf`.
+                    .list = @as(u32, if (material.alpha_cutoff > 0) 2 else 0) + @intFromBool(material.two_sided != 0),
+                    .sphere = b.sphere,
+                    .cone = b.cone,
+                };
+            }
+            if (m.clusters.len > 0) d.writeBuffer(selectables, base[2] * @sizeOf(shared.Selectable), std.mem.sliceAsBytes(select));
             gpu_mesh.* = .{ .bounds = m.bounds, .cluster_base = base[2], .cluster_count = @intCast(m.clusters.len) };
             base += @Vector(4, u32){ @intCast(m.vertices.len), @intCast(m.indices.len), @intCast(m.clusters.len), @intCast(m.materials.len) };
         }
@@ -577,12 +774,13 @@ pub const Renderer = struct {
             d.writeBuffer(instance_meshes, 0, std.mem.sliceAsBytes(self.instance_meshes.items));
         }
         const draws = try d.createBuffer(.{ .size = list_count * pair_capacity * @sizeOf(shared.Pair), .usage = .{ .storage = true, .copy_src = true } });
-        const args = try d.createBuffer(.{ .size = list_count * @sizeOf(shared.ClusterArgs), .usage = .{ .storage = true, .indirect = true, .copy_src = true, .copy_dst = true } });
+        const args = try d.createBuffer(.{ .size = @sizeOf(shared.Counts), .usage = .{ .storage = true, .indirect = true, .copy_src = true, .copy_dst = true } });
         if (self.stream) |old| for (old.arrays) |a| d.destroyTexture(a);
         var s: Stream = .{
             .vertices = vertices,
             .indices = indices,
             .clusters = clusters,
+            .selectables = selectables,
             .meshes = try self.upload(std.mem.sliceAsBytes(meshes), storage),
             .instances = instances,
             .instance_meshes = instance_meshes,
@@ -591,14 +789,10 @@ pub const Renderer = struct {
             .arrays = materials.arrays,
             .draws = draws,
             .args = args,
-            .select_group = undefined,
+            .retest = try d.createBuffer(.{ .size = (@as(u64, count) + list_count * pair_capacity) * @sizeOf(shared.Pair), .usage = .{ .storage = true } }),
             .visibility_groups = undefined,
             .reference_groups = undefined,
         };
-        s.select_group = try d.createBindGroup(self.select_pipeline, &.{
-            .{ .buffer = self.view_buffer }, .{ .buffer = instances },   .{ .buffer = instance_meshes }, .{ .buffer = s.meshes },
-            .{ .buffer = clusters },         .{ .buffer = s.materials }, .{ .buffer = draws },           .{ .buffer = args },
-        });
         for (&s.visibility_groups, &s.reference_groups, self.list_buffers, 0..) |*visibility, *reference, list, i| {
             const all = [_]gpu.Resource{
                 .{ .buffer = self.view_buffer }, .{ .buffer = list },         .{ .buffer = instances },    .{ .buffer = clusters },
@@ -606,7 +800,7 @@ pub const Renderer = struct {
                 .{ .texture = s.arrays[0] },     .{ .texture = s.arrays[1] }, .{ .texture = s.arrays[2] }, .{ .sampler = self.sampler },
             } ++ self.sky.resources();
             const alpha = [_]gpu.Resource{ .{ .texture = s.arrays[0] }, .{ .sampler = self.sampler } };
-            visibility.* = try d.createBindGroup(self.visibility_pipelines[i], if (i & 2 != 0) &(all[0..8].* ++ alpha) else all[0..visibility_opaque_bindings]);
+            visibility.* = try d.createBindGroup(self.visibility_pipelines[i % list_count], if (i & 2 != 0) &(all[0..8].* ++ alpha) else all[0..visibility_opaque_bindings]);
             reference.* = try d.createBindGroup(self.reference_pipelines[i & 1], &all);
         }
         self.stream = s;

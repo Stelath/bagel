@@ -59,6 +59,8 @@ const utf8: usize = 4;
 /// Shader buffers take indices 0..n, so the vertex buffer sits at the top of Metal's 31 slots.
 const vertex_buffer_index = 30;
 const max_bindings = 16;
+/// Passes a frame is timed by, one command buffer each; the rest share the last one.
+const max_timed_passes = 64;
 
 pub const Buffer = Id;
 pub const Texture = Id;
@@ -93,6 +95,13 @@ pub const Device = struct {
     pending_len: usize = 0,
     /// GPU seconds of a finished frame not yet returned by `gpuTime`.
     time: ?f64 = null,
+    /// While `timePasses` is on, each pass is its own command buffer: the frame in flight's, retained, and the
+    /// times of the last finished one not yet returned by `passTimes`.
+    timing: bool = false,
+    pass_cmds: [max_timed_passes]Id = undefined,
+    pass_count: usize = 0,
+    pass_times: [max_timed_passes]f64 = undefined,
+    pass_times_len: ?usize = null,
 
     // No errdefer cleanup: a failed init ends the program.
     pub fn init(window: ?*sdl.SDL_Window) !Device {
@@ -260,6 +269,7 @@ pub const Device = struct {
         msg(void, depth, "setDepthCompareFunction:", .{@as(usize, switch (d.compare) {
             .less => 1,
             .greater => 4,
+            .greater_equal => 6,
             .always => 7,
         })});
         msg(void, depth, "setDepthWriteEnabled:", .{d.write});
@@ -296,6 +306,7 @@ pub const Device = struct {
     pub fn beginFrame(self: *Device) !?Frame {
         // shortcut: one frame in flight, so writeBuffer and readbacks need no ring of copies; allow more when CPU time matters.
         self.wait();
+        self.collectPassTimes();
         if (self.layer == null) {
             if (self.target == null or msg(usize, self.target, "width", .{}) != self.width or msg(usize, self.target, "height", .{}) != self.height) {
                 if (self.target != null) self.destroyTexture(self.target);
@@ -328,6 +339,27 @@ pub const Device = struct {
         return time;
     }
 
+    pub fn timePasses(self: *Device, on: bool) void {
+        self.timing = on;
+    }
+
+    pub fn passTimes(self: *Device) ?[]const f64 {
+        const len = self.pass_times_len orelse return null;
+        self.pass_times_len = null;
+        return self.pass_times[0..len];
+    }
+
+    /// The last frame's pass times, once `wait` has seen its last command buffer finish, so all of them have.
+    fn collectPassTimes(self: *Device) void {
+        if (self.pass_count == 0) return;
+        const cmds = self.pass_cmds[0..self.pass_count];
+        for (cmds, self.pass_times[0..cmds.len]) |cmd, *t| t.* = msg(f64, cmd, "GPUEndTime", .{}) - msg(f64, cmd, "GPUStartTime", .{});
+        self.time = msg(f64, cmds[cmds.len - 1], "GPUEndTime", .{}) - msg(f64, cmds[0], "GPUStartTime", .{});
+        for (cmds) |cmd| release(cmd);
+        self.pass_times_len = cmds.len;
+        self.pass_count = 0;
+    }
+
     fn wait(self: *Device) void {
         if (self.last != null) msg(void, self.last, "waitUntilCompleted", .{});
     }
@@ -358,13 +390,36 @@ pub const Frame = struct {
     texture: Id,
     cmd: Id,
     read: union(enum) { none, pixels, texture: Texture, buffer: struct { buffer: Buffer, offset: usize, size: usize } } = .none,
+    /// Whether `cmd` holds a pass yet.
+    begun: bool = false,
 
     pub fn beginComputePass(self: *Frame) ComputePass {
+        self.split();
         return .{ .enc = msg(Id, self.cmd, "computeCommandEncoder", .{}) };
+    }
+
+    /// While the device times passes, commits the command buffer holding the last pass and starts another.
+    fn split(self: *Frame) void {
+        const d = self.device;
+        defer self.begun = true;
+        if (!d.timing or !self.begun or d.pass_count + 1 >= max_timed_passes) return;
+        self.commitTimed();
+        self.cmd = msg(Id, d.queue, "commandBuffer", .{});
+    }
+
+    fn commitTimed(self: *Frame) void {
+        const d = self.device;
+        msg(void, self.cmd, "commit", .{});
+        d.pass_cmds[d.pass_count] = msg(Id, self.cmd, "retain", .{});
+        d.pass_count += 1;
+        // So `wait`, and `writeBuffer` through it, wait for the passes already committed.
+        release(d.last);
+        d.last = msg(Id, self.cmd, "retain", .{});
     }
 
     /// Metal orders passes of one command buffer and tracks the textures and buffers they share.
     pub fn beginRenderPass(self: *Frame, desc: gpu.RenderPassDesc) RenderPass {
+        self.split();
         const pass = msg(Id, class("MTLRenderPassDescriptor"), "renderPassDescriptor", .{});
         const color = colorAttachment0(pass);
         const target = desc.color;
@@ -425,12 +480,17 @@ pub const Frame = struct {
             d.pending = msg(Id, self.cmd, "retain", .{});
         }
         if (self.drawable != null) msg(void, self.cmd, "presentDrawable:", .{self.drawable});
-        msg(void, self.cmd, "commit", .{});
-        // beginFrame waited for the last frame, so its GPU times are final.
-        if (d.last != null and msg(usize, d.last, "status", .{}) == status_completed)
-            d.time = msg(f64, d.last, "GPUEndTime", .{}) - msg(f64, d.last, "GPUStartTime", .{});
-        release(d.last);
-        d.last = msg(Id, self.cmd, "retain", .{});
+        if (d.timing) {
+            // The next beginFrame takes this frame's times, total included.
+            self.commitTimed();
+        } else {
+            msg(void, self.cmd, "commit", .{});
+            // beginFrame waited for the last frame, so its GPU times are final.
+            if (d.last != null and msg(usize, d.last, "status", .{}) == status_completed)
+                d.time = msg(f64, d.last, "GPUEndTime", .{}) - msg(f64, d.last, "GPUStartTime", .{});
+            release(d.last);
+            d.last = msg(Id, self.cmd, "retain", .{});
+        }
         objc_autoreleasePoolPop(self.pool);
     }
 };

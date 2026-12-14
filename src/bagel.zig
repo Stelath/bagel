@@ -32,6 +32,8 @@ pub const Vertex = mesh.Vertex;
 pub const Mesh = mesh.Mesh;
 /// One placed copy of a mesh: position, uniform scale, rotation quaternion.
 pub const Instance = shared.Instance;
+/// The parts of culling, as `App.renderer.culling` holds them; all on by default.
+pub const Culling = shared.Culling;
 /// A mesh added with `App.addMesh` or `App.addBakedMesh`.
 pub const MeshId = @import("render/renderer.zig").MeshId;
 /// The sun, the air, exposure and the tone curve, as `App.environment` holds them.
@@ -63,8 +65,9 @@ pub const Camera = struct {
 pub const DrawStats = struct {
     /// Instances of plain meshes that survived culling.
     instances: u64 = 0,
-    /// (instance, cluster) pairs of baked meshes drawn.
+    /// (instance, cluster) pairs of baked meshes drawn, and how many of them occlusion culling's pass two drew.
     pairs: u64 = 0,
+    second_pairs: u64 = 0,
     /// Triangles in those pairs.
     triangles: u64 = 0,
     /// Whether a pair list was offered more pairs than it holds, so some were not drawn.
@@ -110,6 +113,8 @@ pub const App = struct {
     bench_view: ?u32 = null,
     /// Set to have the next `render` read its finished frame back, for `Device.readback`.
     capture: bool = false,
+    /// Most error a drawn cluster may show, in pixels.
+    error_px: f32 = 1,
     /// The engine's allocator, also for the game's own use.
     allocator: std.mem.Allocator,
     /// The engine's I/O; in the browser every call fails.
@@ -223,10 +228,15 @@ pub const App = struct {
             if (self.stats_pending) if (device.readback()) |bytes| {
                 if (i.* < sets.len) {
                     self.stats.instances += std.mem.bytesToValue(shared.DrawArgs, bytes).instance_count;
-                } else for (std.mem.bytesAsSlice(shared.ClusterArgs, bytes)) |a| {
-                    self.stats.pairs += a.draw.instance_count;
-                    self.stats.triangles += a.triangles;
-                    self.stats.overflow = self.stats.overflow or a.pairs > r.capacity;
+                } else {
+                    const args = std.mem.bytesAsSlice(shared.ClusterArgs, bytes);
+                    for (args, 0..) |a, l| {
+                        self.stats.pairs += a.draw.instance_count;
+                        if (l >= list_count) self.stats.second_pairs += a.draw.instance_count;
+                        self.stats.triangles += a.triangles;
+                    }
+                    // Pass one and pass two share each list's room.
+                    for (args[0..list_count], args[list_count..]) |a, b| self.stats.overflow = self.stats.overflow or a.pairs + b.pairs > r.capacity;
                 }
                 self.stats_pending = false;
                 i.* += 1;
@@ -237,7 +247,7 @@ pub const App = struct {
             if (i < sets.len)
                 frame.readBuffer(sets[i].args, 0, @sizeOf(shared.DrawArgs))
             else
-                frame.readBuffer(r.stream.?.args, 0, @sizeOf(shared.ClusterArgs) * list_count);
+                frame.readBuffer(r.stream.?.args, 0, @sizeOf(shared.ClusterArgs) * 2 * list_count);
             self.stats_pending = true;
         };
         if (self.capture) frame.readPixels();
@@ -267,6 +277,8 @@ pub const App = struct {
 
     fn view(self: *const App) View {
         const c = self.camera;
-        return .init(self.renderer.device.size(), c.position, c.target, c.fov_y, c.near);
+        var v: View = .init(self.renderer.device.size(), c.position, c.target, c.fov_y, c.near);
+        v.lod.threshold_px = self.error_px;
+        return v;
     }
 };

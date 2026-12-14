@@ -1,5 +1,6 @@
-// The terrain, drawn in the forward pass after the resolve into the same colour and depth targets and lit by
-// the same code. One instanced draw of the patch grid: the CPU picks the patches (src/render/terrain.zig), the
+// The terrain, drawn twice: in the visibility pass with fs_id, so its depth is there before the depth pyramid is
+// built and hides what is behind hills, and in the forward pass after the resolve, where fs_main shades the pixels
+// whose depth it equals, lit by the same code as everything else. One instanced draw of the patch grid: the CPU picks the patches (src/render/terrain.zig), the
 // vertex shader places each grid vertex on the height field and morphs it between levels, the fragment shader
 // takes the normal by central differences and the material from slope, height and the world's maps.
 import shared;
@@ -10,7 +11,7 @@ ConstantBuffer<View> view;
 ConstantBuffer<Terrain> terrain;
 StructuredBuffer<Patch> patches;
 [format("r16ui")] Texture2D<uint> heights;
-// Last but the sky's, because only fs_main reads them: the self-test's depth pipeline binds the ones above alone.
+// Last but the sky's, because only fs_main reads them: the fs_id and fs_depth pipelines bind the ones above alone.
 Texture2D<float4> ground_maps; // the world's maps the game names in `App.drawWorld`: grass, flowers, moisture, rock
 SamplerState map_sampler;
 
@@ -63,6 +64,12 @@ float4 fs_main(VsOut input) : SV_Target {
     float2 uv = ((input.world.xz - terrain.origin) / terrain.map_spacing + 0.5) / float(terrain.map_texels);
     float4 maps = ground_maps.Sample(map_sampler, uv);
     return float4(shade(groundSurface(input.world, n, maps), view.eye.xyz), 1);
+}
+
+/// The visibility pass's: the terrain's id, so the resolve leaves its pixels to fs_main.
+[shader("fragment")]
+uint fs_id(VsOut input) : SV_Target {
+    return TERRAIN_ID;
 }
 
 /// The self-test's: the depth as its bits, into an `r32_uint` target.

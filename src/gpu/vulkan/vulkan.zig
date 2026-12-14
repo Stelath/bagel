@@ -507,6 +507,7 @@ pub const Device = struct {
             .depthWriteEnable = @intFromBool(depth.write),
             .depthCompareOp = switch (depth.compare) {
                 .greater => vk.VK_COMPARE_OP_GREATER,
+                .greater_equal => vk.VK_COMPARE_OP_GREATER_OR_EQUAL,
                 .less => vk.VK_COMPARE_OP_LESS,
                 .always => vk.VK_COMPARE_OP_ALWAYS,
             },
@@ -673,6 +674,17 @@ pub const Device = struct {
         const time = self.time;
         self.time = null;
         return time;
+    }
+
+    /// shortcut: passes are not timed one by one; write a timestamp query at each pass boundary when a Vulkan
+    /// breakdown is wanted.
+    pub fn timePasses(self: *Device, on: bool) void {
+        _ = .{ self, on };
+    }
+
+    pub fn passTimes(self: *Device) ?[]const f64 {
+        _ = self;
+        return null;
     }
 
     fn own(self: *Device, obj: Owned) !void {

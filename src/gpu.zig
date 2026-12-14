@@ -40,8 +40,9 @@
 //!       copies `data` now; every frame presented after the call sees it. May wait for earlier frames to finish.
 //!       Offset and length are multiples of 4. The buffer needs `copy_dst`.
 //!   createTexture(*Device, TextureDesc) !Texture   contents start undefined. A depth texture is
-//!       `.{ .width, .height, .format = .depth32_float, .usage = .{ .render_target = true } }`; a colour texture that
-//!       one pass draws into and a later pass reads is `.{ ..., .usage = .{ .render_target = true, .sampled = true } }`.
+//!       `.{ .width, .height, .format = .depth32_float, .usage = .{ .render_target = true } }`, with `.sampled = true`
+//!       also when a later pass reads it; a colour texture that one pass draws into and a later pass reads is
+//!       `.{ ..., .usage = .{ .render_target = true, .sampled = true } }`.
 //!   writeTexture(*Device, Texture, level: u32, layer: u32, data: []const u8) void
 //!       copies `data` now into all of mip level `level` of layer `layer` (0 for `.@"2d"`); every frame presented
 //!       after the call sees it. `data` is max(1, width >> level) * max(1, height >> level) texels of
@@ -68,6 +69,13 @@
 //!       seconds the GPU spent on a recently finished frame, from the start of its first pass to the end of its last.
 //!       Never blocks. Returns each frame's time at most once and may skip frames; null when there is no new time
 //!       or the backend cannot time frames.
+//!   timePasses(*Device, on: bool) void
+//!       for diagnostics: while on, frames are timed pass by pass for `passTimes`, which may slow them. A backend
+//!       that cannot time passes ignores it.
+//!   passTimes(*Device) ?[]const f64
+//!       seconds the GPU spent on each pass of a recently finished frame begun while `timePasses` was on, in the
+//!       order the passes were begun. Never blocks. Returns each frame's times at most once; the slice stays valid
+//!       until the next `beginFrame`. Null when there are no new times or the backend cannot time passes.
 //!
 //! Frame:
 //!   beginComputePass(*Frame) ComputePass
@@ -227,12 +235,15 @@ pub const VertexLayout = struct {
     attributes: []const VertexAttribute,
 };
 
-pub const CompareFunction = enum { greater, less, always };
+/// `greater_equal` passes a fragment at the depth already there, so a second draw of the same geometry with the same
+/// vertex shader shades exactly the pixels a first draw won.
+pub const CompareFunction = enum { greater, greater_equal, less, always };
 
 pub const CullMode = enum { none, front, back };
 
 /// What a binding index holds, so backends that need layouts (Vulkan) can build them without reflection.
-/// `.texture` is a texture a shader samples or loads (Texture2D or Texture2DArray of float4, or Texture2D<uint>),
+/// `.texture` is a texture a shader samples or loads (Texture2D or Texture2DArray of float4, Texture2D<uint>, or a
+/// depth texture as Texture2D<float>),
 /// `.sampler` a SamplerState.
 pub const Binding = enum { uniform, storage, texture, sampler };
 
@@ -289,7 +300,7 @@ pub const DepthTarget = struct {
 };
 
 const required = .{
-    .{ "Device", .{ "init", "deinit", "size", "colorFormat", "resize", "createBuffer", "writeBuffer", "createTexture", "writeTexture", "destroyTexture", "createSampler", "createShaderModule", "createRenderPipeline", "createComputePipeline", "createBindGroup", "beginFrame", "readback", "gpuTime" } },
+    .{ "Device", .{ "init", "deinit", "size", "colorFormat", "resize", "createBuffer", "writeBuffer", "createTexture", "writeTexture", "destroyTexture", "createSampler", "createShaderModule", "createRenderPipeline", "createComputePipeline", "createBindGroup", "beginFrame", "readback", "gpuTime", "timePasses", "passTimes" } },
     .{ "Buffer", .{} },
     .{ "Texture", .{} },
     .{ "Sampler", .{} },

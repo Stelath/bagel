@@ -1,42 +1,162 @@
-// Clustered LOD selection over the geometry stream: every baked instance, of every baked mesh, in one dispatch.
-// Each instance that passes the frustum test walks its mesh's clusters and appends the ones to draw to the pair
-// list of their material's kind (see `listOf`). The CPU reference is src/render/lod.zig; keep the two the same rule.
+// Clustered LOD selection over the geometry stream, with culling, in two passes (Haar and Aaltonen 2015; Nanite).
+// Pass one (cs_first), WALK_LANES threads per baked instance of every baked mesh, each walking every
+// WALK_LANES-th of its clusters, so a near instance's long walk is shared: an instance that passes the frustum test
+// and was not hidden by last frame's depth pyramid walks its mesh's clusters; each cluster its level of detail
+// picks that passes the frustum, faces the eye and was not hidden either is appended to the pair list of its
+// material's kind (see `listOf`). What last frame's pyramid hid, instances and clusters, is kept for pass two
+// (cs_second), which runs once this frame's pass-one geometry and the terrain are drawn and built into a new
+// pyramid, and draws what that one does not hide. So nothing visible is missed, whatever last frame saw.
+// The CPU reference for what is drawn without occlusion is src/render/lod.zig; keep the two the same rule.
 import shared;
 
 ConstantBuffer<View> view;
+ConstantBuffer<Occlusion> occlusion; // last frame's pyramid in pass one, this frame's in pass two
 StructuredBuffer<Instance> instances;
 StructuredBuffer<uint> instance_meshes; // the mesh of each instance
 StructuredBuffer<BakedMesh> meshes;
-StructuredBuffer<Cluster> clusters;
-StructuredBuffer<Material> materials;
+StructuredBuffer<Selectable> clusters;
 RWStructuredBuffer<Pair> draws; // four lists of `view.stride` pairs
-RWStructuredBuffer<ClusterArgs> args; // one per list
+RWStructuredBuffer<Counts> counts;
+StructuredBuffer<float> pyramid; // every level of `occlusion`'s, in turn
+// Instances left for pass two from 0 (their cluster unused), then pairs from `view.instance_total`, at most
+// four lists' worth.
+RWStructuredBuffer<Pair> retest;
 
-[shader("compute")]
-[numthreads(64, 1, 1)]
-void cs_main(uint3 id : SV_DispatchThreadID) {
-    if (id.x >= view.instance_total) return;
-    Instance inst = instances[id.x];
-    BakedMesh mesh = meshes[instance_meshes[id.x]];
-    float3 centre = inst.position + rotate(inst.rotation, mesh.bounds.xyz) * inst.scale;
-    float radius = mesh.bounds.w * inst.scale;
+/// Whether the sphere (world space) lies wholly behind the depth `occlusion` holds: tested at the pyramid level
+/// where its screen rectangle spans at most two by two texels.
+bool hidden(float3 centre, float radius) {
+    if (occlusion.valid == 0) return true;
+    float4 clip = mul(occlusion.view_proj, float4(centre, 1));
+    // Clip w is the distance along the view direction; the sphere spans w - radius to w + radius.
+    float near_w = clip.w - radius;
+    if (near_w <= occlusion.near) return false;
+    float far_w = clip.w + radius;
+    // A box around the sphere in view space, projected: its corners bound the sphere's outline.
+    float2 r = radius * occlusion.scale;
+    float2 lo = min((clip.xy - r) / near_w, (clip.xy - r) / far_w);
+    float2 hi = max((clip.xy + r) / near_w, (clip.xy + r) / far_w);
+    // Pixels, y down, clamped to the screen; off it, nothing of this view can hide or show it.
+    float2 a = max(float2(lo.x * 0.5 + 0.5, 0.5 - hi.y * 0.5) * occlusion.size, 0);
+    float2 b = min(float2(hi.x * 0.5 + 0.5, 0.5 - lo.y * 0.5) * occlusion.size, occlusion.size - 1);
+    if (a.x > b.x || a.y > b.y) return true;
+    uint2 pa = uint2(a);
+    uint2 pb = uint2(b);
+    uint extent = max(pb.x - pa.x, pb.y - pa.y) + 1;
+    // The level whose texels are 2^(k+1) pixels wide, at least `extent`, so the rectangle meets two texels a side at most.
+    uint k = min(extent <= 2 ? 0 : firstbithigh(extent - 1), occlusion.levels - 1);
+    uint4 l = occlusion.level[k];
+    uint2 ta = pa >> (k + 1);
+    uint2 tb = pb >> (k + 1);
+    float farthest = min(min(pyramid[l.z + ta.y * l.x + ta.x], pyramid[l.z + ta.y * l.x + tb.x]),
+                         min(pyramid[l.z + tb.y * l.x + ta.x], pyramid[l.z + tb.y * l.x + tb.x]));
+    // Reversed depth: the sphere's nearest point is at near / near_w, and is hidden when farther than every texel.
+    return occlusion.near / near_w < farthest;
+}
+
+/// Whether every triangle of a one-sided cluster faces away from the eye, from every point of its sphere: the eye
+/// lies more than 90 degrees from every normal in the cone, seen from anywhere in the sphere.
+bool facesAway(Instance inst, float4 cone, float3 centre, float radius) {
+    if (cone.w >= 1) return false;
+    float3 d = centre - view.eye.xyz;
+    return dot(rotate(inst.rotation, cone.xyz), d) > length(d) * cone.w + radius * (1 + cone.w);
+}
+
+bool inFrustum(float3 centre, float radius) {
     for (int i = 0; i < 6; i++)
-        if (dot(view.planes[i].xyz, centre) + view.planes[i].w < -radius) return;
-    // No cluster of this instance is nearer than this, so it bounds every projected error from above.
+        if (dot(view.planes[i].xyz, centre) + view.planes[i].w < -radius) return false;
+    return true;
+}
+
+/// Appends a pair to its list: pass one from the start, pass two from the end, together at most `capacity`.
+void emit(uint instance, uint c, Selectable cl, bool first) {
+    uint slot;
+    if (first) {
+        slot = counts[0].lists[cl.list].pairs.add(1);
+        if (slot >= view.capacity) return; // dropped; `pairs` past `capacity` reports it
+    } else {
+        uint kept = counts[0].lists[cl.list].draw.instance_count.load();
+        uint n = counts[0].lists[4 + cl.list].pairs.add(1);
+        if (kept + n >= view.capacity) return;
+        slot = view.stride - 1 - n;
+    }
+    uint args = first ? cl.list : 4 + cl.list;
+    draws[cl.list * view.stride + slot].instance = instance;
+    draws[cl.list * view.stride + slot].cluster = c;
+    counts[0].lists[args].draw.instance_count.add(1);
+    counts[0].lists[args].triangles.add(cl.triangles);
+}
+
+/// Selects `inst`'s clusters `lane`, `lane + WALK_LANES` and so on, and draws those that pass. In pass one a cluster
+/// last frame's pyramid hides is left for pass two, or drawn now if pass two has no room for it.
+void walk(uint index, uint lane, Instance inst, BakedMesh mesh, float3 centre, float radius, bool first) {
+    // No cluster of this instance is nearer than this, so it bounds every projected error from above. Clusters
+    // are sorted by parent error, every lane's share too, so a lane stops at its first cluster under the bound.
     float nearest = max(length(centre - view.eye.xyz) - radius, view.near);
-    for (uint c = mesh.cluster_base; c < mesh.cluster_base + mesh.cluster_count; c++) {
-        Cluster cl = clusters[c];
+    for (uint c = mesh.cluster_base + lane; c < mesh.cluster_base + mesh.cluster_count; c += WALK_LANES) {
+        Selectable cl = clusters[c];
         // Tested apart: FLT_MAX times anything overflows, and WGSL lets implementations assume no infinities.
         bool terminal = cl.parent_error >= FLT_MAX;
         if (!terminal && cl.parent_error * inst.scale * view.proj_px / nearest <= view.threshold_px) break;
         if (!terminal && pixels(view, inst, cl.parent_sphere, cl.parent_error) <= view.threshold_px) continue;
         if (pixels(view, inst, cl.self_sphere, cl.self_error) > view.threshold_px) continue;
-        uint list = listOf(materials[materialIndex(cl)]);
-        uint slot = args[list].pairs.add(1);
-        if (slot >= view.capacity) continue; // dropped; `pairs` past `capacity` reports it
-        draws[list * view.stride + slot].instance = id.x;
-        draws[list * view.stride + slot].cluster = c;
-        args[list].draw.instance_count.add(1);
-        args[list].triangles.add(triangleCount(cl));
+        float3 sc = inst.position + rotate(inst.rotation, cl.sphere.xyz) * inst.scale;
+        float sr = cl.sphere.w * inst.scale;
+        if ((occlusion.flags & CULL_FRUSTUM) != 0 && !inFrustum(sc, sr)) continue;
+        if ((occlusion.flags & CULL_CONES) != 0 && facesAway(inst, cl.cone, sc, sr)) continue;
+        if ((occlusion.flags & CULL_CLUSTERS) != 0 && hidden(sc, sr)) {
+            if (!first) continue;
+            uint slot = counts[0].retest_pairs.add(1);
+            if (slot < 4 * view.stride) {
+                retest[view.instance_total + slot].instance = index;
+                retest[view.instance_total + slot].cluster = c;
+                continue;
+            }
+        }
+        emit(index, c, cl, first);
+    }
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void cs_first(uint3 id : SV_DispatchThreadID) {
+    uint index = id.x / WALK_LANES;
+    uint lane = id.x % WALK_LANES;
+    if (index >= view.instance_total) return;
+    BakedMesh mesh = meshes[instance_meshes[index]];
+    if (mesh.cluster_count <= lane) return;
+    Instance inst = instances[index];
+    float3 centre = inst.position + rotate(inst.rotation, mesh.bounds.xyz) * inst.scale;
+    float radius = mesh.bounds.w * inst.scale;
+    if (!inFrustum(centre, radius)) return;
+    // Every lane tests; lane 0 keeps the instance for pass two.
+    if ((occlusion.flags & CULL_INSTANCES) != 0 && hidden(centre, radius)) {
+        if (lane != 0) return;
+        uint slot = counts[0].retest_instances.add(1);
+        retest[slot].instance = index;
+        retest[slot].cluster = 0;
+        return;
+    }
+    walk(index, lane, inst, mesh, centre, radius, true);
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void cs_second(uint3 id : SV_DispatchThreadID) {
+    uint n = counts[0].retest_instances.load() * WALK_LANES;
+    for (uint i = id.x; i < n; i += RETEST_THREADS) {
+        uint index = retest[i / WALK_LANES].instance;
+        BakedMesh mesh = meshes[instance_meshes[index]];
+        Instance inst = instances[index];
+        float3 centre = inst.position + rotate(inst.rotation, mesh.bounds.xyz) * inst.scale;
+        float radius = mesh.bounds.w * inst.scale;
+        if (!hidden(centre, radius)) walk(index, i % WALK_LANES, inst, mesh, centre, radius, false);
+    }
+    uint m = min(counts[0].retest_pairs.load(), 4 * view.stride);
+    for (uint i = id.x; i < m; i += RETEST_THREADS) {
+        Pair p = retest[view.instance_total + i];
+        Selectable cl = clusters[p.cluster];
+        Instance inst = instances[p.instance];
+        float3 sc = inst.position + rotate(inst.rotation, cl.sphere.xyz) * inst.scale;
+        if (!hidden(sc, cl.sphere.w * inst.scale)) emit(p.instance, p.cluster, cl, false);
     }
 }

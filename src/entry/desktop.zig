@@ -19,6 +19,11 @@ pub fn main(init: std.process.Init) !u8 {
     var fixed_size: ?[2]u32 = null;
     var windowed = false;
     var shot: Shot = .{};
+    // Diagnostics: `--passes` times the benchmark pass by pass, `--without PART` switches a part of culling off,
+    // `--error PX` draws clusters at that many pixels of error instead of one.
+    var passes = false;
+    var culling: bagel.Culling = .{};
+    var error_px: f32 = 1;
     var i: usize = 1;
     while (i < args.len) : (i += 1) {
         if (std.mem.eql(u8, args[i], "--window")) {
@@ -29,11 +34,28 @@ pub fn main(init: std.process.Init) !u8 {
             mode = args[i];
             continue;
         }
+        if (std.mem.eql(u8, args[i], "--passes")) {
+            passes = true;
+            continue;
+        }
         const value: ?[]const u8 = if (i + 1 < args.len) args[i + 1] else null;
         if (std.mem.eql(u8, args[i], "--frame")) {
             shot.path = value orelse return usage();
         } else if (std.mem.eql(u8, args[i], "--view")) {
             shot.view = std.fmt.parseInt(u32, value orelse return usage(), 10) catch return usage();
+        } else if (std.mem.eql(u8, args[i], "--without")) {
+            switch (std.meta.stringToEnum(enum { occlusion, instances, clusters, frustum, cones }, value orelse return usage()) orelse return usage()) {
+                .occlusion => {
+                    culling.instances = false;
+                    culling.clusters = false;
+                },
+                .instances => culling.instances = false,
+                .clusters => culling.clusters = false,
+                .frustum => culling.frustum = false,
+                .cones => culling.cones = false,
+            }
+        } else if (std.mem.eql(u8, args[i], "--error")) {
+            error_px = std.fmt.parseFloat(f32, value orelse return usage()) catch return usage();
         } else if (std.mem.eql(u8, args[i], "--time")) {
             shot.time = std.fmt.parseFloat(f32, value orelse return usage()) catch return usage();
         } else if (std.mem.eql(u8, args[i], "--look")) {
@@ -87,6 +109,9 @@ pub fn main(init: std.process.Init) !u8 {
     var app = try bagel.App.init(init.gpa, init.io, &device);
     defer app.deinit();
     try game.init(&app);
+    app.renderer.culling = culling;
+    app.error_px = error_px;
+    if (passes) device.timePasses(true);
 
     if (shot.path) |path| return writeFrame(&app, &device, init.io, path, shot);
     // The benchmark measures both of `App.bench_view`'s views, one after the other, each once its world is loaded.
@@ -96,15 +121,18 @@ pub fn main(init: std.process.Init) !u8 {
     var frames: u32 = 0;
     var gpu_seconds: f64 = 0;
     var gpu_frames: u32 = 0;
+    var breakdown: Breakdown = .{};
     while (window.pump(if (bench) &ignored else &app.input) and !app.quit) : (frames += 1) {
         if (bench and frames == bench_frames) {
             try printBench(&app, &device, offscreen, start, frames, gpu_seconds, gpu_frames);
+            if (passes) breakdown.print();
             if (app.bench_view == 1) break;
             try startBenchView(&app, 1);
             start = bagel.platform.now();
             frames = 0;
             gpu_seconds = 0;
             gpu_frames = 0;
+            breakdown = .{};
             _ = device.gpuTime(); // a time from the readback frames of view 0
         }
         if (fixed_size == null and window.handle != null) {
@@ -121,17 +149,48 @@ pub fn main(init: std.process.Init) !u8 {
             gpu_seconds += t;
             gpu_frames += 1;
         }
+        if (passes) breakdown.add(device.passTimes(), app.renderer.passLabels());
         _ = finished.fetchAdd(1, .monotonic);
     }
     return 0;
 }
+
+/// `--passes`: GPU time per kind of pass, summed over the benchmark's frames. A frame's times arrive with a later
+/// frame, whose labels are the same while the camera holds still; the sky's passes come first and are unlabelled.
+const Breakdown = struct {
+    names: [16][]const u8 = undefined,
+    seconds: [16]f64 = @splat(0),
+    count: usize = 0,
+    frames: u32 = 0,
+
+    fn add(b: *Breakdown, times: ?[]const f64, labels: []const []const u8) void {
+        const t = times orelse return;
+        if (t.len < labels.len) return;
+        const sky = t.len - labels.len;
+        for (t, 0..) |seconds, i| b.at(if (i < sky) "sky" else labels[i - sky]).* += seconds;
+        b.frames += 1;
+    }
+
+    fn at(b: *Breakdown, name: []const u8) *f64 {
+        for (b.names[0..b.count], 0..) |n, i| if (std.mem.eql(u8, n, name)) return &b.seconds[i];
+        b.names[b.count] = name;
+        b.count += 1;
+        return &b.seconds[b.count - 1];
+    }
+
+    fn print(b: *const Breakdown) void {
+        std.debug.print("passes over {d} frames, ms per frame:", .{b.frames});
+        for (b.names[0..b.count], b.seconds[0..b.count]) |n, s| std.debug.print(" {s} {d:.2};", .{ n, s * std.time.ms_per_s / @as(f64, @floatFromInt(@max(b.frames, 1))) });
+        std.debug.print("\n", .{});
+    }
+};
 
 /// What `--frame FILE` draws: the game's first view, or bench view `--view N`, or `--look` from x,y,z towards
 /// x,y,z; at the game's time of day or `--time HOURS` with the exposure metered for it.
 const Shot = struct { path: ?[]const u8 = null, view: ?u32 = null, time: ?f32 = null, look: ?[6]f32 = null };
 
 fn usage() u8 {
-    std.debug.print("the options are --smoke, --bench, --window, --size WIDTHxHEIGHT, and --frame FILE.ppm with --view N, --look X,Y,Z,X,Y,Z and --time HOURS\n", .{});
+    std.debug.print("the options are --smoke, --bench, --window, --size WIDTHxHEIGHT, and --frame FILE.ppm with --view N, --look X,Y,Z,X,Y,Z and --time HOURS; for diagnostics --passes, --without occlusion|instances|clusters|frustum|cones and --error PIXELS\n", .{});
     return 2;
 }
 
@@ -210,8 +269,8 @@ fn printBench(app: *bagel.App, device: *bagel.gpu.Device, offscreen: bool, start
         _ = finished.fetchAdd(1, .monotonic);
         if (app.drawStats()) |s| break s;
     } else return error.NoReadback;
-    std.debug.print("in the last frame {d} instances of plain meshes visible, {d} cluster pairs drawn with {d} triangles, draw list {s}, {d} terrain patches with {d} triangles, {d} world instances loaded\n", .{
-        stats.instances, stats.pairs, stats.triangles, if (stats.overflow) "OVERFLOWED" else "did not overflow", stats.terrain_patches, stats.terrain_triangles, stats.world_instances,
+    std.debug.print("in the last frame {d} instances of plain meshes visible, {d} cluster pairs drawn ({d} by occlusion's pass two) with {d} triangles, draw list {s}, {d} terrain patches with {d} triangles, {d} world instances loaded\n", .{
+        stats.instances, stats.pairs, stats.second_pairs, stats.triangles, if (stats.overflow) "OVERFLOWED" else "did not overflow", stats.terrain_patches, stats.terrain_triangles, stats.world_instances,
     });
 }
 

@@ -2,7 +2,7 @@
 // pixel's triangle from its id, recomputes the barycentric coordinates and their screen derivatives from the
 // triangle's projected corners (Burns and Hunt 2013, "The Visibility Buffer: A Cache-Friendly Approach to
 // Deferred Shading"; as in The Forge's visibility buffer), interpolates, reads the material with explicit
-// gradients and lights the pixel. Pixels with no id get the sky.
+// gradients and lights the pixel. Pixels with no id get the sky; the terrain's are left to its forward draw.
 import shared;
 import lighting;
 import sky;
@@ -67,6 +67,7 @@ float4 vs_main(uint vid : SV_VertexID) : SV_Position {
 float4 fs_main(float4 position : SV_Position) : SV_Target {
     uint id = ids.Load(int3(int2(position.xy), 0));
     if (id == NO_ID) return float4(skyRadiance(viewRay(view, position.xy)), 1);
+    if (id == TERRAIN_ID) discard; // the terrain's own pass shades it
     Pair p = draws[id >> 7];
     Cluster cl = clusters[p.cluster];
     Instance inst = instances[p.instance];
