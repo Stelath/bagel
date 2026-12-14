@@ -553,6 +553,39 @@ The performance target is judged again after milestone 8, when all four are in. 
 
 Out of scope for part 1: the lighting model, the sky, anti-aliasing, texture compression, and loading by region (milestone 6).
 
+### Design of part 2: shading path and lighting
+
+Done when: the textured tree and plain meshes are lit by a sun and a sky that follow one environment state with a time of day, seen through haze, on all three backends, with the checks below passing.
+
+| Topic | Choice |
+|---|---|
+| One geometry stream | Every baked mesh shares one vertex, index, cluster and material store, and one selection pass writes one list of pairs for all of them. A second list holds pairs whose material is alpha-tested, so only those pay for a texture read and a discard while rasterising. One mesh kind per draw does not scale to the thirty kinds the scene needs. |
+| Visibility pass | Clusters draw depth and one 32-bit id per pixel: the pair in the upper 25 bits, the triangle within its cluster in the lower 7. One-sided materials are back-face culled here, which ends the shortcut of drawing everything two-sided. |
+| Resolve | One full-screen pass. For each pixel it finds the triangle from the id, recomputes the barycentric coordinates and their screen derivatives from the camera ray (Burns and Hunt 2013; The Forge's implementation), interpolates texture coordinates and normal, reads the material and its textures with explicit gradients, and lights it. Pixels with no id get the sky. |
+| Forward pass | Plain meshes, and later terrain, water and anything transparent, draw after the resolve into the same colour and depth targets with the same lighting code. |
+| Colour target | Lighting is computed in linear light into a 16-bit float target at scene-referred units, then a last pass applies exposure and the tone curve and writes the surface. The GPU interface gains the float and integer formats this needs. |
+| Material model | Metallic-roughness: base colour, normal map in a frame built per pixel from derivatives, roughness and metallic from the texture. GGX specular with a height-correlated visibility term and Schlick's Fresnel; Lambert diffuse. |
+| Leaves | A two-sided alpha-tested material is treated as thin foliage: light arriving on the far side passes through, tinted by the leaf's colour, and the normal faces the viewer. shortcut in the format: foliage is inferred from those two flags, add a transmission colour to the material when an asset needs another value. |
+| Sun | One directional light whose colour and strength come from the atmosphere's transmittance towards it, so it reddens and dims at the horizon by itself. No shadows until milestone 9. |
+| Sky and haze | Hillaire 2020, "A Scalable and Production Ready Sky and Atmosphere Rendering Technique": a transmittance table, a multiple-scattering table and a sky-view table, recomputed when the environment changes, and a small volume of in-scattering and transmittance over distance that every shaded pixel reads, which is the haze. The volume is a stack of layers in a texture array, blended by hand, so no 3D texture type is needed. |
+| Light from the sky | A small table of sky irradiance by direction, integrated from the sky-view table when the environment changes; surfaces read it by normal. It stands in for global illumination until milestone 10. |
+| Exposure and tone curve | Exposure is a value in the environment state, set from the time of day by the sample; automatic exposure arrives with weather in milestone 12. The tone curve is AgX (Sobotka), which keeps the hue of bright saturated greens where filmic curves fitted to ACES shift them; frames with both are sent for a decision. |
+| Environment state | One structure the game owns and the renderer reads: time of day and latitude giving the sun's direction, the atmosphere's parameters, ground colour, exposure. Weather extends it in milestone 12. The sample binds keys to move the time of day. |
+| Browser | The same passes. |
+
+Checks:
+
+1. The resolve matches forward shading: in the self-test, the same scene drawn through the visibility buffer and through a forward reference path differs in fewer than a stated share of pixels by more than a stated amount, with and without alpha-tested leaves.
+2. Every id written by the visibility pass decodes to a pair and triangle that exist; a CPU reference rasterises one small mesh and gets the same id at every pixel away from edges.
+3. The sky: transmittance at the zenith and the horizon, and the sky's colour at noon and at sunset, fall inside stated ranges taken from the paper's reference values; the sun's colour at noon is near white and at the horizon is red.
+4. Energy: a white rough surface facing the sun at noon lands at the expected output value for the chosen exposure; a furnace test of the specular term stays under 1.
+5. Haze: a black object's colour approaches the sky's colour at the horizon monotonically with distance.
+6. Light through leaves: a leaf lit from behind is brighter than an opaque card in the same position and no brighter than the same leaf lit from the front.
+7. `--bench` at both sizes and both views on Metal and Vulkan, against part 1.
+8. Frames at morning, noon, sunset and dusk, near and far, read back and looked at, and sent for a look.
+
+Out of scope for part 2: shadows, global illumination, clouds, automatic exposure, anti-aliasing (part 3).
+
 ## Milestone 6 plan: large worlds
 
 Done when: an 8 km by 8 km terrain with one million placed trees, rocks and shrubs is generated at build time, drawn from the ground and from the air, and its placement data is loaded and released by region as the camera moves, with the checks below passing. Trees beyond the range that clusters can carry are not drawn yet; they arrive with milestones 7 and 8.
