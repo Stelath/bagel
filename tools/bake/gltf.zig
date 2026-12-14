@@ -41,7 +41,6 @@ pub const Error = error{
     TextureTransformsDiffer,
     /// A sampler that clamps or mirrors; every baked texture repeats.
     SamplerWrapUnsupported,
-    OcclusionTextureUnsupported,
     EmissiveUnsupported,
     /// `Options.node` names no node, or more than one; `detail` is the name.
     NodeNotFound,
@@ -251,7 +250,8 @@ const Reader = struct {
     }
 
     fn material(r: *Reader, m: Material, name: []const u8) Error!baked.Material {
-        if (m.occlusionTexture != null) return error.OcclusionTextureUnsupported;
+        // Scanned assets often pack occlusion with roughness and metallic; ambient light has no term for it.
+        if (m.occlusionTexture != null) try r.note("ignored: {s}: occlusionTexture (ambient occlusion is not drawn)", .{name});
         if (m.emissiveTexture != null or !std.mem.eql(f32, &m.emissiveFactor, &.{ 0, 0, 0 })) return error.EmissiveUnsupported;
         if (!(m.alphaCutoff >= 0 and m.alphaCutoff <= 1)) return error.MalformedGltf;
         // Cut-out foliage is often marked BLEND; the engine draws no transparency, so it is alpha-tested at glTF's default cutoff.
@@ -860,7 +860,7 @@ test "what the reader does not support is an error naming it" {
         .{ "\"meshes\": [{\"primitives\": [{\"attributes\": {\"POSITION\": 0, \"NORMAL\": 1, \"JOINTS_0\": 0}}]}]", error.SkinsUnsupported, "meshes[0].primitives[0]" },
         .{ "\"meshes\": [{\"primitives\": [{\"attributes\": {\"POSITION\": 0, \"NORMAL\": 1, \"COLOUR_0\": 0}}]}]", error.GltfAttributeUnsupported, "COLOUR_0" },
         .{ used ++ "\"materials\": [{\"pbrMetallicRoughness\": {\"baseColorTexture\": {\"index\": 0}}}], " ++ textures, error.MalformedJpeg, "images[0]" },
-        .{ used ++ "\"materials\": [{\"occlusionTexture\": {\"index\": 0}}]", error.OcclusionTextureUnsupported, "materials[0]" },
+        .{ used ++ "\"materials\": [{\"emissiveFactor\": [1, 0, 0]}]", error.EmissiveUnsupported, "materials[0]" },
         .{ used ++ "\"materials\": [{\"pbrMetallicRoughness\": {\"baseColorTexture\": {\"index\": 0}}, \"normalTexture\": {\"index\": 0, \"texCoord\": 1}}], " ++ textures, error.TexCoordSetsDiffer, "materials[0]" },
         .{ used ++ "\"materials\": [{\"pbrMetallicRoughness\": {\"baseColorTexture\": {\"index\": 0}}, \"normalTexture\": {\"index\": 0, \"extensions\": {\"KHR_texture_transform\": {\"texCoord\": 1}}}}], " ++ textures, error.TexCoordSetsDiffer, "materials[0]" },
         .{ used ++ "\"materials\": [{\"pbrMetallicRoughness\": {\"baseColorTexture\": {\"index\": 0, \"extensions\": {\"KHR_texture_transform\": {\"scale\": [2, 2]}}}}, \"normalTexture\": {\"index\": 0}}], " ++ textures, error.TextureTransformsDiffer, "materials[0]" },
@@ -893,7 +893,7 @@ fn writeTriangle(gpa: std.mem.Allocator, dir: std.Io.Dir, image: []const u8, bod
 
 const textured_triangle = "{\"attributes\": {\"POSITION\": 0, \"NORMAL\": 1, \"TEXCOORD_0\": 2}, \"indices\": 3";
 
-test "accepted but not drawn: listed, never silent; BLEND alpha-tested; texture coordinates as the material reads them" {
+test "accepted but not drawn: listed, never silent; occlusion ignored; BLEND alpha-tested; texture coordinates as the material reads them" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const gpa = arena.allocator();
@@ -903,15 +903,16 @@ test "accepted but not drawn: listed, never silent; BLEND alpha-tested; texture 
     try writeTriangle(gpa, tmp.dir, @embedFile("testdata/grey8.png"),
         \\"extensionsUsed": ["KHR_texture_transform", "KHR_materials_specular"], "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}],
         \\"meshes": [{"primitives": [{"attributes": {"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 1, "TEXCOORD_1": 2, "COLOR_0": 1, "_WIND": 1}, "indices": 3, "material": 0}]}],
-        \\"materials": [{"name": "leaves", "alphaMode": "BLEND", "doubleSided": true, "extensions": {"KHR_materials_specular": {}},
+        \\"materials": [{"name": "leaves", "alphaMode": "BLEND", "doubleSided": true, "extensions": {"KHR_materials_specular": {}}, "occlusionTexture": {"index": 0},
         \\               "pbrMetallicRoughness": {"baseColorTexture": {"index": 0, "texCoord": 1, "extensions": {"KHR_texture_transform": {"offset": [0.5, 0.25], "rotation": 1.5707963268, "scale": [2, 3]}}}}},
-        \\              {"name": "unused", "occlusionTexture": {"index": 0}}],
+        \\              {"name": "unused", "emissiveFactor": [1, 0, 0]}],
         \\"textures": [{"source": 0}], "images": [{"bufferView": 2}]
     );
     var detail: []const u8 = "";
     const model = try load(gpa, testing.io, tmp.dir, "t.gltf", .{}, &detail);
     const want = [_][]const u8{
         "ignored: KHR_materials_specular (the material model has no specular or index of refraction terms)",
+        "ignored: leaves: occlusionTexture (ambient occlusion is not drawn)",
         "changed: leaves: alphaMode BLEND baked as alpha test at cutoff 0.5",
         "ignored: TEXCOORD_0 (no texture reads it)",
         "ignored: COLOR_0 (vertex colours are not drawn)",
