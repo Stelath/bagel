@@ -849,6 +849,60 @@ Done when: instances and clusters hidden behind nearer geometry and behind hills
 
 Out of scope: occlusion from the voxel far field and proxies (their milestones add themselves to pass one), and software occluders.
 
+## Milestone 7 plan: voxel far field
+
+Done when: every tree, shrub and rock between the range clusters carry and the range regional proxies take over (milestone 8) is drawn from a voxel form baked beside its clusters, lit by the same sun and sky, with no visible switch, and the checks below pass.
+
+### Design
+
+| Topic | Choice |
+|---|---|
+| Structure | Per mesh, levels of 4x4x4 bricks, each a 64-bit occupancy mask and a base index into a compact array of voxel records; every level halves the voxel size, down to one voxel. Baked with the clusters; the baked format becomes version 3. No 3D textures. |
+| Voxel record, 16 bytes | Albedo; coverage along each axis (from alpha-tested point samples); the second moment of the normals inside, weighted for two-sided foliage; the mean normal of opaque surfaces; mean roughness. The record holds the combined appearance of what the voxel replaces, not only occupancy (Loubet and Neyret 2017; Zhou et al. 2024). |
+| Shading | Analytic, nothing precomputed for a time of day: sun from the second-order normal density weighted by what the viewer sees, sky from six irradiance samples along the instance's axes, a widened specular lobe around the mean normal, then the shared haze. |
+| Drawing | Splats through the GPU-driven path: a compute pass picks a level per instance and appends it to that level's list; one indirect draw per level draws camera-facing quads. A splat under a pixel is grown to one pixel and kept with probability equal to its area by a hash stable per instance and voxel. |
+| Level | The coarsest level whose voxel is at most the larger of one pixel and a sixteenth of the object's size on screen. |
+| Switch | When the object is about 32 pixels tall: about 440 m at 1920x1080 and 800 m at 3024x1964 for a 15 m tree. Rocks stay clusters to about 8 pixels. |
+| Transition | Clusters and voxels keep complementary pixels of a 4x4 ordered-dither mask over a band of about 30 m. |
+| Hand-over to proxies | Set by the band costs below: voxels cannot carry the world past 1 to 2 km inside the frame budget. |
+| Browser | The splat path fits core WebGPU. |
+
+### Checks
+
+1. The bake gives every kind levels down to one voxel; the reader rejects corrupt bases and counts with named errors.
+2. At 32 pixels, for every kind at noon, at a low sun and backlit, the voxel form's blurred difference from a supersampled mesh is no worse than the one-sample mesh's own plus 0.5 of 255.
+3. The object's brightness is within 10% of the mesh's at noon and backlit and within 20% at a low sun.
+4. Frames show no moire lines or stripes in crowns.
+5. The cross-fade costs under 1 ms at 1920x1080, and frames along a fly-through show no pop.
+6. Far-field time per distance band from the ground, a hilltop and the air at both sizes, with instance and voxel counts.
+7. The splat path runs in the browser without optional features.
+8. List memory is at most 8 bytes per instance.
+
+### Trial results (Metal, M1 Pro, 14 December 2026; from the trial's report)
+
+Three ways to draw the same bricks were measured on the real world's 1.99 million instances: splats, ray-marching a two-level grid, and ray-marching per brick. Far field only, GPU ms per frame, smallest of 3 where other work disturbed the runs:
+
+| View, size | Splats | Ray-march, grid | Ray-march, per brick | Clusters for everything |
+|---|---|---|---|---|
+| Ground, 1920x1080 | 35.6 | 35.2 | 34.4 | 193 |
+| Hilltop, 1920x1080 | 32.9 | 38.4 | 34.8 | 161 |
+| 300 m up, 1920x1080 | 35.1 | 56.6 | 44.5 | 119 |
+| Ground, 3024x1964 | 73.9 | 83.2 | 89.4 | 297 |
+| 300 m up, 3024x1964 | 79.5 | 138.1 | 116.9 | about 256 |
+
+Splats were chosen: never clearly slower, deterministic (the ray-marched forms pick normals stochastically and shimmer without temporal anti-aliasing), and they need no depth written from the fragment shader. Splat cost follows the voxel count, about 1.2 ns a splat.
+
+Splat cost by distance band from the ground at 1920x1080, each including a 1.2 ms floor: 300 to 500 m 2.7 ms; 0.5 to 1 km 6.0; 1 to 2 km 11.4; 2 to 4 km 16.7; beyond 4 km 5.0. At 3024x1964 the 2 to 4 km band alone is 44.6 ms.
+
+- **The budget is not met by voxels alone**: 3.4 to 5.5 times cheaper than clusters, and still 35 ms at 1920x1080. The bands beyond 2 km are 60 to 70% of that, so proxies with no per-instance cost must start at 1 to 2 km; milestone 8 is not optional polish.
+- **Occlusion matters for the far field too**: from the ground almost all of it is hidden behind near trees and terrain, and is drawn anyway. Milestone 4's pyramid must cull far instances.
+- A two-pixel voxel threshold is about three times cheaper but turns an 8-pixel tree into a blob; kept as a lever.
+- **Image difference**, blurred, of 255, mesh then voxels: broadleaf at 32 pixels 3.99 and 1.96 at noon, 3.36 and 2.80 at a low sun, 3.06 and 2.45 backlit; at 64 pixels the voxel form loses at a low sun (3.13 and 5.24), which is why the switch is at 32. Rocks are poor as voxels (0.56 and 4.01 at 32 pixels).
+- **Brightness** of the broadleaf's own pixels at 128 pixels against the mesh: +0.4% at noon, -10.5% at a low sun, -0.5% backlit; a plain diffuse model was 10 to 18% dark. At coarse levels the low-sun case is 15 to 22% dark: open.
+- **Memory**: 5.0 MB on the GPU for all four kinds (broadleaf 111 k voxels, 2.66 MB). Bake: 0.13 to 4.2 s a mesh on one thread, 273 MB peak for the broadleaf from a dense accumulation grid.
+- Seen in frames: crowns denser and more opaque than the mesh, trunks blockier; a moire line from one-pixel splats falling between pixel centres, removed by growing them to a pixel; some vertical striping left on trees of about 40 pixels; conifer tips breaking into dashes far away.
+- Not checked: popping in motion, any backend but Metal, the recommended 32-pixel switch at scale (the scale runs switched at about 48), terrain as an occluder.
+
 ## Techniques to adopt
 
 Ideas from shipped engines and published work, filed under the milestone that would use them. Each is a candidate to test in that milestone's trial run, not a commitment. What the browser cannot do is listed last. The Unreal 5.7, Unity 6 and two Neyret entries were checked against their sources on 14 December 2026; the other citations were written from memory, so check a title before relying on it.
