@@ -6,7 +6,7 @@
 //! Options, each before the input:
 //!   --node NAME              glTF: only this node and its children, standing at the origin (see gltf.Options.node)
 //!   --alpha MATERIAL=IMAGE   glTF: a greyscale PNG or JPEG becomes the alpha of the material's base colour; repeatable
-//!   --max-texture-size N     textures larger than N are halved until they fit
+//!   --max-texture-size N     textures larger than N are halved until they fit (default 4096)
 //!   --triangle-budget N      a mesh of more triangles is simplified to about N before its hierarchy is built
 
 const std = @import("std");
@@ -22,7 +22,7 @@ pub fn main(init: std.process.Init) !u8 {
     const all = try init.minimal.args.toSlice(arena);
     var options: gltf.Options = .{};
     var masks: std.ArrayList(gltf.AlphaMask) = .empty;
-    var max_texture_size: u32 = baked.max_texture_size;
+    var max_texture_size: u32 = bake.default_max_texture_size;
     var triangle_budget: ?usize = null;
     var at: usize = 1;
     while (at + 1 < all.len and std.mem.startsWith(u8, all[at], "--")) : (at += 2) {
@@ -97,7 +97,7 @@ pub fn main(init: std.process.Init) !u8 {
     input.io = io;
 
     const result = try bake.bake(gpa, input);
-    defer gpa.free(result.blob);
+    defer result.deinit(gpa);
     try cwd.writeFile(io, .{ .sub_path = args[1], .data = result.blob });
     if (args.len == 3) {
         var depfile: std.Io.Writer.Allocating = .init(arena);
@@ -141,6 +141,11 @@ pub fn main(init: std.process.Init) !u8 {
     try w.print(" voxels, finest {d:.3} m, {d} records, {d} bricks, {d} bytes, {d:.3} s\n", .{
         if (m.voxel_levels.len > 0) m.voxel_levels[0].voxel_size else 0, m.voxels.len, m.bricks.len, voxel_bytes, result.voxel_seconds,
     });
+    for (m.textures, result.texture_psnr, 0..) |t, p, i| {
+        try w.print("  texture {d}: {d}x{d} {t}, PSNR {d:.1} dB colour", .{ i, t.width, t.height, t.format, p.colour });
+        if (p.alpha) |a| try w.print(", {d:.1} dB alpha", .{a});
+        try w.writeByte('\n');
+    }
     for (notes) |n| try w.print("  {s}\n", .{n});
     try w.flush();
     return 0;
@@ -153,6 +158,7 @@ fn escape(arena: std.mem.Allocator, path: []const u8) []const u8 {
 
 test {
     _ = bake;
+    _ = @import("bc.zig");
     _ = obj;
     _ = gltf;
     _ = @import("png.zig");
