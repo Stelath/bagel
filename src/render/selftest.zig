@@ -48,9 +48,9 @@ const distance_steps = 10;
 const first_distance = 12;
 /// Pairs the draw list holds in check (e).
 const tiny_capacity = 100;
-/// Most of the pixels covered at full detail that may go uncovered at one pixel of error. Set from the
-/// first measurement, a loss of 0.75 to 0.91 over the three cameras: the test tree's leaves thin out.
-const max_coverage_loss = 0.95;
+/// Most of the pixels covered at full detail that may go uncovered at one pixel of error. Measured on the
+/// test tree: 0.3 to 8.9% lost at 1280x720 (Metal, Vulkan), 0.6 to 16.2% at 640x480 (WebGPU).
+const max_coverage_loss = 0.2;
 
 pub const SelfTest = struct {
     allocator: std.mem.Allocator,

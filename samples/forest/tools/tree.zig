@@ -1,6 +1,6 @@
 //! Writes a procedural broadleaf tree as an OBJ file: `tree <output.obj>`.
-//! The test asset for clustered LOD. Right-handed, Y up, metres, base at the origin, about one million triangles.
-//! Wood is closed tubes with shared vertices; each leaf is a flat shape emitted twice, once per side.
+//! The test asset for clustered LOD. Right-handed, Y up, metres, base at the origin, about 660,000 triangles.
+//! Wood is closed tubes with shared vertices; each leaf is one flat, one-sided shape, meant to be drawn two-sided.
 
 const std = @import("std");
 
@@ -187,17 +187,13 @@ const Tree = struct {
         }
     }
 
-    /// A pointed oval in the plane of `along` and `across`, with `across x along` along `n`; the back is the same shape reversed.
+    /// A pointed oval in the plane of `along` and `across`, facing `n` = `across x along`.
     fn leaf(t: *Tree, base: V, along: V, across: V, n: V) !void {
         const shape = [_][2]f32{ .{ 0, 0 }, .{ 0.5, 0.3 }, .{ -0.5, 0.3 }, .{ 0.4, 0.7 }, .{ -0.4, 0.7 }, .{ 0, 1 } };
         const tris = [_][3]u32{ .{ 0, 1, 2 }, .{ 2, 1, 3 }, .{ 2, 3, 4 }, .{ 4, 3, 5 } };
-        for ([_]f32{ 1, -1 }) |side| {
-            const first: u32 = @intCast(t.leaves.positions.items.len);
-            for (shape) |q| _ = try t.leaves.vertex(t.gpa, base + across * s(q[0]) + along * s(q[1]), n * s(side));
-            for (tris) |tri| {
-                if (side > 0) try t.leaves.triangle(t.gpa, first + tri[0], first + tri[1], first + tri[2]) else try t.leaves.triangle(t.gpa, first + tri[0], first + tri[2], first + tri[1]);
-            }
-        }
+        const first: u32 = @intCast(t.leaves.positions.items.len);
+        for (shape) |q| _ = try t.leaves.vertex(t.gpa, base + across * s(q[0]) + along * s(q[1]), n);
+        for (tris) |tri| try t.leaves.triangle(t.gpa, first + tri[0], first + tri[1], first + tri[2]);
     }
 };
 

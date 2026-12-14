@@ -21,22 +21,29 @@ pub fn bake(gpa: std.mem.Allocator, vertices: []const baked.Vertex, indices: []c
     var config = meshopt.clodDefaultConfig(baked.max_triangles);
     // Leaves share no vertices: 64 quads need 256 vertices, twice the default, to fill a cluster.
     config.max_vertices = meshopt.max_vertices_limit;
+    // Grows the open borders of simplified clusters so thin open surfaces, such as leaves, keep their area.
+    // shortcut: dilates every mesh's open borders, which suits foliage; make it a per-mesh option when a mesh needs its borders kept.
+    config.simplify_dilate_borders = true;
+    // Dilation moves positions in place as it goes, so clodBuild gets a copy.
+    const work = try gpa.dupe(baked.Vertex, vertices);
+    defer gpa.free(work);
     // Normals as simplification attributes, with the weight meshoptimizer's README and demo use.
     const normal_weights = [3]f32{ 0.5, 0.5, 0.5 };
     const mesh: meshopt.Mesh = .{
         .indices = indices.ptr,
         .index_count = indices.len,
         .vertex_count = vertices.len,
-        .vertex_positions = &vertices[0].position,
+        .vertex_positions = &work[0].position,
         .vertex_positions_stride = @sizeOf(baked.Vertex),
-        .vertex_attributes = &vertices[0].normal,
+        .vertex_attributes = &work[0].normal,
         .vertex_attributes_stride = @sizeOf(baked.Vertex),
         .attribute_weights = &normal_weights,
         .attribute_count = normal_weights.len,
     };
 
-    var out: Output = .{ .gpa = gpa };
+    var out: Output = .{ .gpa = gpa, .original = vertices, .work = work };
     defer out.deinit();
+    try out.vertices.appendSlice(gpa, vertices);
     meshopt.clodBuild(config, mesh, &out, Output.callback);
     if (out.failed) return error.OutOfMemory;
 
@@ -72,7 +79,7 @@ pub fn bake(gpa: std.mem.Allocator, vertices: []const baked.Vertex, indices: []c
 
     var levels: u32 = 0;
     for (out.groups.items) |g| levels = @max(levels, @as(u32, @intCast(g.depth)) + 1);
-    return .{ .blob = try baked.write(gpa, bounds(vertices, clusters), vertices, sorted_indices, clusters), .levels = levels };
+    return .{ .blob = try baked.write(gpa, bounds(out.vertices.items, clusters), out.vertices.items, sorted_indices, clusters), .levels = levels };
 }
 
 /// A sphere around every vertex and every cluster sphere, centred on the vertices' bounding box.
@@ -108,6 +115,13 @@ const Output = struct {
     groups: std.ArrayList(meshopt.Group) = .empty,
     clusters: std.ArrayList(Pending) = .empty,
     indices: std.ArrayList(u32) = .empty,
+    original: []const baked.Vertex,
+    /// What clodBuild sees; dilation moves its positions.
+    work: []const baked.Vertex,
+    /// The original vertices, then a copy of each vertex a cluster saw moved, one per cluster.
+    vertices: std.ArrayList(baked.Vertex) = .empty,
+    /// Within one cluster: original index to its copy.
+    copies: std.AutoHashMapUnmanaged(u32, u32) = .empty,
     /// An allocation failed inside the callback, which cannot return an error through C++.
     failed: bool = false,
 
@@ -117,6 +131,8 @@ const Output = struct {
         o.groups.deinit(o.gpa);
         o.clusters.deinit(o.gpa);
         o.indices.deinit(o.gpa);
+        o.vertices.deinit(o.gpa);
+        o.copies.deinit(o.gpa);
     }
 
     fn callback(context: ?*anyopaque, group: meshopt.Group, clusters: [*]const meshopt.Cluster, count: usize) callconv(.c) c_int {
@@ -138,7 +154,19 @@ const Output = struct {
                 .index_offset = @intCast(o.indices.items.len),
                 .triangle_count = @intCast(c.index_count / 3),
             });
-            try o.indices.appendSlice(o.gpa, c.indices[0..c.index_count]);
+            o.copies.clearRetainingCapacity();
+            for (c.indices[0..c.index_count]) |i| {
+                if (std.meta.eql(o.work[i].position, o.original[i].position)) {
+                    try o.indices.append(o.gpa, i);
+                    continue;
+                }
+                const copy = try o.copies.getOrPut(o.gpa, i);
+                if (!copy.found_existing) {
+                    copy.value_ptr.* = @intCast(o.vertices.items.len);
+                    try o.vertices.append(o.gpa, o.work[i]);
+                }
+                try o.indices.append(o.gpa, copy.value_ptr.*);
+            }
         }
     }
 };

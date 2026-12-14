@@ -23,8 +23,8 @@ From `samples/forest`:
 | Command | What it does |
 |---|---|
 | `zig build run` | Runs with the platform's backend: Metal on macOS, Vulkan elsewhere. |
-| `zig build run -- --smoke` | Runs the engine self-test (GPU culling against a CPU reference) and exits 0 if it passes. |
-| `zig build run -Doptimize=ReleaseFast -- --bench` | Runs 300 frames and prints the average frame time and visible instance count. |
+| `zig build run -- --smoke` | Runs the engine self-test (GPU culling and cluster selection against a CPU reference) and exits 0 if it passes. |
+| `zig build run -Doptimize=ReleaseFast -- --bench` | Runs 300 frames and prints the average frame time, GPU time, and what was drawn. |
 | `zig build web` | Builds the browser version into `zig-out/web`; serve that folder over HTTP. Add `?smoke` to the URL for the self-test. |
 | `zig build -Dtarget=x86_64-windows-gnu` | Cross-compiles. `x86_64-linux-gnu` works the same way. |
 | `zig build run -Dgpu=vulkan` | Forces Vulkan on macOS (see below). |
@@ -57,6 +57,23 @@ pub fn update(app: *bagel.App, dt: f32) !void {
     app.camera.position = .{ 0, 40, -120 };
 }
 ```
+
+A high-polygon mesh is baked into a cluster hierarchy at build time, so the triangles drawn follow its size on screen. Name the OBJ file in `build.zig` and add it in the game:
+
+```zig
+// build.zig
+bagel.addGame(b, .{
+    .name = "forest",
+    .root = b.path("src/game.zig"),
+    .meshes = &.{.{ .name = "tree", .source = b.path("assets/tree.obj") }},
+});
+
+// game.zig
+const tree = try app.addBakedMesh(@embedFile("tree"));
+try app.addInstances(tree, instances);
+```
+
+A project that bakes a mesh also downloads and compiles meshoptimizer for the bake tool, on the build machine only.
 
 `zig build test` at the repo root runs the engine's CPU tests.
 

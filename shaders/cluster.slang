@@ -30,8 +30,10 @@ VsOut vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     return o;
 }
 
+// Drawn without back-face culling, so a back face shades with its normal flipped.
 [shader("fragment")]
-float4 fs_main(VsOut input) : SV_Target {
-    float light = saturate(dot(normalize(input.normal), normalize(float3(0.4, 0.8, 0.3)))) * 0.8 + 0.2;
+float4 fs_main(VsOut input, bool front : SV_IsFrontFace) : SV_Target {
+    float3 normal = normalize(input.normal) * (front ? 1.0 : -1.0);
+    float light = saturate(dot(normal, normalize(float3(0.4, 0.8, 0.3)))) * 0.8 + 0.2;
     return float4(light, light, light, 1.0);
 }

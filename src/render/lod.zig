@@ -239,3 +239,56 @@ test "early stop gives the same pairs as the full walk" {
         try testing.expectEqual(full, countPairs(view, mesh, instances.items));
     }
 }
+
+test "open leaves keep their area as they simplify" {
+    const bake = @import("bake");
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    // 4,000 one-sided leaf quads, 10 cm across, turned every way in a 4 m box.
+    const n = 4000;
+    const vertices = try gpa.alloc(baked.Vertex, n * 4);
+    const indices = try gpa.alloc(u32, n * 6);
+    var rng: std.Random.DefaultPrng = .init(3);
+    const random = rng.random();
+    for (0..n) |q| {
+        const centre: math.Vec3 = .{ random.float(f32) * 4, random.float(f32) * 4, random.float(f32) * 4 };
+        const normal = math.normalize(.{ random.float(f32) - 0.5, random.float(f32) - 0.5, random.float(f32) - 0.5 });
+        const u = math.normalize(math.cross(normal, if (@abs(normal[1]) < 0.9) math.Vec3{ 0, 1, 0 } else .{ 1, 0, 0 }));
+        const v = math.cross(normal, u);
+        for ([_][2]f32{ .{ -1, -1 }, .{ 1, -1 }, .{ 1, 1 }, .{ -1, 1 } }, 0..) |c, k| {
+            vertices[q * 4 + k] = .{ .position = centre + (u * @as(math.Vec3, @splat(c[0] * 0.05))) + (v * @as(math.Vec3, @splat(c[1] * 0.05))), .normal = normal };
+        }
+        const b: u32 = @intCast(q * 4);
+        @memcpy(indices[q * 6 ..][0..6], &[_]u32{ b, b + 1, b + 2, b, b + 2, b + 3 });
+    }
+    const mesh = try baked.read((try bake.bake(gpa, vertices, indices)).blob);
+
+    // Threshold 0 still selects exactly the original triangles, by index.
+    const original = try gpa.alloc([3]u32, n * 2);
+    for (original, 0..) |*t, i| t.* = indices[i * 3 ..][0..3].*;
+    try testing.expectEqualSlices([3]u32, canonical(original), try selection(gpa, mesh, @as(f32, 0), uniform));
+
+    // Where the cut keeps under a fifth of the triangles, the leaves still cover most of their area
+    // (measured: 142% with dilated borders, 19% without).
+    const full = area(mesh, try selection(gpa, mesh, @as(f32, 0), uniform));
+    var k = mesh.clusters.len;
+    while (k > 0) {
+        k -= 1;
+        const cut = try selection(gpa, mesh, mesh.clusters[k].parent_error, uniform);
+        if (cut.len * 5 > original.len) continue;
+        try testing.expect(area(mesh, cut) > 0.7 * full);
+        break;
+    } else return error.NeverCoarseEnough;
+}
+
+fn area(mesh: baked.Mesh, tris: []const [3]u32) f32 {
+    var sum: f32 = 0;
+    for (tris) |t| {
+        const a: math.Vec3 = mesh.vertices[t[0]].position;
+        const b: math.Vec3 = mesh.vertices[t[1]].position;
+        const c: math.Vec3 = mesh.vertices[t[2]].position;
+        sum += math.length(math.cross(b - a, c - a)) / 2;
+    }
+    return sum;
+}

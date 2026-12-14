@@ -140,7 +140,8 @@ pub const Renderer = struct {
                 .vertex = .{ .stride = @sizeOf(baked.Vertex), .attributes = &.{} },
                 .color_format = device.colorFormat(),
                 .depth = .{ .compare = .greater, .write = true },
-                .cull_mode = .back,
+                // shortcut: every baked mesh is drawn two-sided, make it per material at milestone 5
+                .cull_mode = .none,
                 .bindings = &.{ .uniform, .storage, .storage, .storage, .storage, .storage },
             }),
             .cluster_indices = indices,

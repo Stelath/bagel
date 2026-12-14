@@ -72,7 +72,7 @@ Each one ends with something that runs in `samples/forest`.
 | 0 | Window and a triangle (done) | The forest sample draws a triangle through the engine on Metal, then Vulkan, then in a browser. Vulkan has only run through MoltenVK so far; the Linux and Windows builds compile and link but have not been run. |
 | 1 | Slang in the build (done) | The build compiles one `.slang` file into all three formats and the triangle uses it. slangc has only run on macOS on Apple Silicon; the packages for other build machines are pinned but have not been run. |
 | 2 | GPU-driven core (done) | A compute pass culls one million instanced boxes against the view and draws the survivors with indirect draws, on all three backends. Vulkan has only run through MoltenVK; no Linux or Windows machine and no discrete GPU has run it. |
-| 3 | Clustered LOD | The bake tool turns any high-polygon mesh into a cluster hierarchy. At run time the triangle count follows the mesh's size on screen with no visible popping. Tested with a tree. |
+| 3 | Clustered LOD (done) | The bake tool turns any high-polygon mesh into a cluster hierarchy. At run time the triangle count follows the mesh's size on screen. Tested with a generated tree on all three backends. Popping has been judged on still frames only, not yet with a moving camera. |
 | 4 | Occlusion culling | Instances and clusters hidden behind nearer geometry are skipped, using a depth pyramid. Drawn triangles in a ground-level forest view drop, and the image is unchanged. |
 | 5 | Materials and shading | Textures, several materials per mesh and alpha-tested leaves, with light passing through leaves. The baked format gains texture coordinates and a material per cluster. The shading path is chosen here: a visibility buffer or forward shading. Sun, a sky with atmospheric scattering, haze over distance, anti-aliasing and tone mapping read from one environment state. Tested with a textured tree. |
 | 6 | Large worlds | Terrain plus placement data for one million instances, loaded and released by region as the camera moves. Tested with a forest. |
@@ -103,6 +103,54 @@ The target is a sunlit meadow of dense grass and flowers, single trees with shad
 The models and textures themselves are art assets; see "Art assets" under Decided. Until milestone 5 the sample draws a generated tree with one flat colour for wood and one for leaves, which tests the geometry path and is not meant to look real.
 
 Milestones 0 to 2 are the engine's foundation. Milestones 3, 7 and 8 each add one representation, nearest first. The order from 4 on can change; each milestone gets its own plan and trial run before it starts.
+
+## Build loop
+
+From milestone 4 on, the milestones are worked in a loop without waiting for a go-ahead between them.
+
+### One pass of the loop
+
+1. **Plan and trial.** Write the milestone's plan section (design table, numbered checks, out of scope) and prove the risky part in a scratch folder outside the repo, in the browser first because WebGPU is the tightest target. This runs while the previous milestone is still being built, since it touches no repo file.
+2. **First writer.** One writer adds whatever the GPU interface needs, implements it on Metal, builds the engine feature and its self-test check on Metal.
+3. **Parallel writers**, at most three, each owning files nobody else touches:
+   - the Vulkan port (`src/gpu/vulkan/`);
+   - the WebGPU port (`src/gpu/webgpu/`, `web/`);
+   - tools and sample (`tools/`, `samples/`).
+   `build.zig` and `build.zig.zon` have exactly one owner at a time. Every writer builds into its own output folder.
+4. **Integration.** Rerun every check on Metal, Vulkan and WebGPU, read frames back from the engine and look at them, record the numbers in this file.
+5. **Commit and push** to `main`, one commit per milestone, plus a checkpoint commit when a milestone lands in parts.
+
+A milestone is done only when its checks pass on all three backends and the old checks still pass. Work the checks cannot judge (does it look right) is judged from frames read back through the engine.
+
+### What stops the loop
+
+- A decision in the table below that has no answer yet when its milestone starts.
+- A download, a sign-in or a purchase.
+- A new third-party dependency.
+- A milestone whose checks still fail after two attempts at a fix, or a finding that changes the plan for later milestones.
+
+### Decisions
+
+Each has a default. An unanswered decision uses its default once its milestone starts, except the ones marked "stops the loop".
+
+| # | Decision | Needed by | Default |
+|---|---|---|---|
+| D1 | Order of the remaining milestones | Now | Materials (5), terrain (6), then 4, 7, 8, 9, 10, 11, 12, 13: everything later depends on materials and terrain, and the far field is the largest technical risk, so it comes before the cosmetic milestones. The alternative is the look first: 5, 6, 9, 11, then 4, 7, 8, 10, 12, 13, accepting that shadows are revisited when the far field lands. |
+| D2 | Who makes technical choices inside a milestone (visibility buffer or forward shading, anti-aliasing method, data layouts) | Now | The trial run decides by measurement, and the choice and its numbers are recorded here. |
+| D3 | How finished milestones are reviewed | Now | Frames are sent at each milestone and the loop continues; a review can reopen a milestone. |
+| D4 | What the browser build must run | 5 | Every engine feature, on the generated stand-in scene. The scene made of downloaded assets is desktop-only, because of its size and because the assets may not be redistributed. |
+| D5 | Performance target | 5 | 60 frames a second at 1920x1080 on the development Mac for the full scene; the stand-in scene at 60 in the browser. A discrete-GPU target is set when such a machine is available. |
+| D6 | Which downloaded assets, and whether any are bought | 5, stops the loop | Start with Poly Haven only, which needs no account. One list with sources and sizes is approved before anything is downloaded. Fab and Poliigon follow in one sitting, free items only unless a purchase is approved. |
+| D7 | Asset formats the bake tool reads | 5 | glTF 2.0, with a hand-written reader. Assets offered only as FBX are skipped. |
+| D8 | Image decoding in the bake tool | 5 | A hand-written PNG decoder; assets are downloaded as PNG where offered and converted once on the build machine otherwise. The alternative is one build-time C file (stb_image), which also reads JPEG. |
+| D9 | Where terrain and placement come from | 6 | Generated in code from noise and erosion, behind an interface that also accepts height and density maps from an external tool or real elevation data. |
+| D10 | World size | 6 | 8 km by 8 km of terrain with one million trees, drawn to the horizon. |
+| D11 | Time of day | 5 | The sun moves; nothing in lighting is precomputed. |
+| D12 | Running on Linux and Windows | 4 | A GitHub Actions workflow builds and runs the CPU tests on Linux, Windows and macOS. Vulkan on real AMD or NVIDIA drivers stays unverified until a machine is available. |
+| D13 | Where the loop ends | 13 | After milestone 13. Cloth, physics, audio, characters and a scene API are planned afterwards. |
+| D14 | Branching | Now | Commits go straight to `main`, as so far. |
+
+Gaps the loop fills without a decision: a free-fly camera with keyboard and mouse input (milestone 5, needed to judge anything by eye), wind on trees and grass (milestones 11 and 12), and texture compression (measured in milestone 5; uncompressed textures at reduced size until then).
 
 ## Milestone 1 plan: Slang in the build
 
@@ -289,7 +337,7 @@ Instances stay the open interface. A baked mesh is one more kind of mesh, and pl
 | GPU interface | No new drawing calls: the draw reuses `drawIndexedIndirect` with an index buffer that counts from 0. One addition: the GPU time of the last finished frame, so `--bench` can report cost below the display rate. |
 | Draw list | Fixed capacity. Pairs past the end are dropped, and `--bench` reports when that happened. |
 | Where baked data lives | Embedded in the game binary for now. Loading by region from files is milestone 6. |
-| Test asset | A tree of about one million triangles, generated by a small program in the sample at build time (trunk and branches as tubes, leaves as small quads). No asset files in the repo. |
+| Test asset | A tree generated by a small program in the sample at build time (trunk and branches as tubes, each leaf one layer of four triangles). No asset files in the repo. |
 
 ### Dependency decision
 
@@ -325,16 +373,61 @@ Popping is finally judged by eye on the moving camera; check 3 is the measurable
    - the tree generator, the build integration and the sample scene.
 3. One writer: integrate, run the checks on all three backends, record the numbers.
 
-### Progress on 14 December 2026
+### Results (14 December 2026, Apple Silicon Mac)
 
-Step 1 and two of the three parts of step 2 are done and checked. The selection and drawing shaders, the public call, the self-test and the sample scene are in progress.
+All six checks pass on Metal, on Vulkan through MoltenVK and in Chrome. `zig build test` passes, `--smoke` exits 0 on both desktop backends, and `?smoke` reports `ok` with no console errors. Linux and Windows cross-builds succeed and were not run.
 
-- **Bake.** `zig build test` passes, including check 1 on a 32,768-triangle bumpy torus. The generated tree (953,852 triangles, a 101 MB OBJ written in 0.5 s) bakes in 4.5 s to 17,964 clusters in 14 levels, ending in one cluster of 100 triangles; the baked file is 58 MB and baking twice gives identical bytes. A project that bakes nothing does not compile meshoptimizer.
-- **Leaves fill clusters** once the vertex limit is raised to 256: 100,000 separate leaf quads need 3,784 clusters, against 6,743 in the trial.
-- **The simplifier sometimes leaves a fin**, a triangle and its exact reverse in one cluster (3 pairs in the test torus). The surface stays closed. Whether fins show is judged by eye when the tree is drawn.
-- **A mesh's bounding sphere is loose** (radius 13 for a torus that reaches 5.7), because merged group spheres grow at coarse levels and the early stop needs it that large. Frustum culling could use a tighter sphere of the vertices alone.
-- **GPU time.** `Device.gpuTime()` returns each finished frame's GPU time once, then null until the next one. `--bench` reports it. For the million-box scene of milestone 2, release build, 230,491 instances visible: 4.1 ms on Metal and 4.9 ms on Vulkan through MoltenVK, at a frame time of 8.5 and 9.5 ms set by the 120 Hz display. In Chrome about every other frame is timed; that number is not yet rechecked.
-- **Tree generator.** Its output is identical between runs of one build mode but differs in the fifth decimal between debug and release builds, so the build pins the mode.
+The test tree has 658,172 triangles (362,492 of wood, 295,680 of leaves). It bakes in about 1.5 s to 11,820 clusters in 14 levels, ending in one cluster of 74 triangles. The baked file is 67 MB; baking twice gives identical bytes.
+
+**Check 2, pair counts.** The GPU count equals the CPU reference for every camera on every backend.
+
+| Camera | Metal and Vulkan, 1280x720 | WebGPU, 640x480 |
+|---|---|---|
+| 0 | 5,421 | 2,534 |
+| 1 | 1,165 | 595 |
+| 2 | 9,799 | 5,615 |
+
+With the draw list cut to 100 pairs, 100 are kept, the rest are dropped and the overflow is reported.
+
+**Check 3, image.** Comparing pixels one by one is useless for foliage, so the check compares how many pixels the trees cover at one pixel of error against full detail. Lost coverage is 0.8%, 8.9% and 0.3% on desktop and 0.6%, 16.2% and 1.1% in the browser. The limit is fixed at 20%.
+
+**Check 4, one tree backing away** (Metal, 1280x720):
+
+| Distance | Triangles drawn | Pixels covered | Coverage lost against full detail |
+|---|---|---|---|
+| 12 m | 361,752 | 121,535 | 0.2% |
+| 24 m | 165,152 | 28,089 | 1.8% |
+| 48 m | 40,153 | 6,927 | 2.3% |
+| 96 m | 9,314 | 1,601 | 9.6% |
+| 192 m | 2,443 | 400 | 8.0% |
+| 384 m | 606 | 58 | |
+| 768 m | 303 | 10 | |
+| 1,536 m and beyond | 74 | 4 or fewer | |
+
+Triangles never rise with distance, and stay at 3 to 6 per covered pixel out to 192 m.
+
+**Check 5, speed.** The sample scene is the million boxes of milestone 2 plus 3,000 trees in a ring around the camera path. Release build, 300 frames:
+
+| Backend | Frame time | GPU time | Cluster pairs | Triangles in clusters |
+|---|---|---|---|---|
+| Metal | 8.8 ms | 6.1 ms | 6,787 | 589,044 |
+| Vulkan through MoltenVK | 8.8 ms | 6.2 ms | 6,787 | 589,044 |
+| WebGPU in Chrome, 640x480 | not reliable | 4.8 to 5.3 ms | about 3,400 | about 285,000 |
+
+Frame time on desktop is set by the 120 Hz display. GPU time varies by about 1 ms between runs. The browser pane throttles the page when it is not in front, so no browser frame time is recorded. On Metal the GPU time was 6.2 ms with 10,000 trees and 12 ms with 30,000, so the sample keeps 3,000.
+
+### What was learned
+
+- **Leaves must be one layer of geometry, drawn two-sided.** The first test tree wrote every leaf twice, front and back at the same positions. The simplifier joined them into closed shells of zero thickness and collapsed them at almost no measured error, so at one pixel of error trees lost 75 to 91% of their coverage and looked bare. Baked meshes are now drawn without back-face culling and the fragment shader flips the normal on back faces. Two-sidedness becomes a property of the material in milestone 5.
+- **Leaf area has to be kept as leaves are removed.** With one-sided leaves and nothing else, a 6.5 cm leaf survives until it is about a pixel wide, and beyond 30 m canopies thin out (70% and 91% of coverage lost for two of the cameras). The bake therefore turns on meshoptimizer's `simplify_dilate_borders`, which enlarges the leaves that remain.
+- **Dilation costs memory.** It moves vertices, so a cluster needs its own copy of each moved vertex: 960,000 of the tree's 1,593,453 baked vertices are such copies, and the baked file grew from 37 MB to 67 MB. It is on for every mesh, which would also grow the open borders of meshes that are not foliage; it becomes a per-mesh option when such a mesh arrives.
+- **Mesh bounding spheres are loose** (radius 13 for a test torus that reaches 5.7), because merged group spheres grow at coarse levels and the early stop needs the sphere that large. Frustum culling could use a tighter sphere of the vertices alone.
+- **The simplifier sometimes leaves a fin**, a triangle and its exact reverse in one cluster. None was visible in the frames.
+- **GPU time.** `Device.gpuTime()` returns each finished frame's GPU time once, then null until the next one. In Chrome about every other frame is timed.
+- **The tree generator's output** is identical between runs of one build mode but differs in the fifth decimal between debug and release builds, so the build pins the mode.
+- The largest GPU buffer is the tree's vertices at 51 MB, under the browser's 128 MB limit. The browser build's `game.wasm` is 68 MB because the baked tree is embedded in it.
+
+Not done: no Vulkan validation layer run of the cluster path, no moving-camera judgment of popping (it needs a free camera, planned for milestone 5), and no run on Linux, Windows or a discrete GPU.
 
 ### Out of scope
 
