@@ -91,6 +91,7 @@ const Fns = struct {
     vkCmdBindDescriptorSets: Pfn("vkCmdBindDescriptorSets"),
     vkCmdBindVertexBuffers: Pfn("vkCmdBindVertexBuffers"),
     vkCmdBindIndexBuffer: Pfn("vkCmdBindIndexBuffer"),
+    vkCmdDraw: Pfn("vkCmdDraw"),
     vkCmdDrawIndexedIndirect: Pfn("vkCmdDrawIndexedIndirect"),
     vkCmdDispatch: Pfn("vkCmdDispatch"),
     vkCmdCopyBuffer: Pfn("vkCmdCopyBuffer"),
@@ -112,7 +113,19 @@ fn load(gipa: Pfn("vkGetInstanceProcAddr"), instance: vk.VkInstance) void {
 }
 
 pub const Buffer = struct { handle: vk.VkBuffer, mapped: [*]u8 };
-pub const Texture = struct { image: vk.VkImage, view: vk.VkImageView, memory: vk.VkDeviceMemory, width: u32, height: u32 };
+pub const Texture = struct {
+    image: vk.VkImage,
+    /// All levels and layers, for sampling.
+    view: vk.VkImageView,
+    /// For render targets, one view per level and layer, at `level * layers + layer`; else empty.
+    attachments: []vk.VkImageView,
+    memory: vk.VkDeviceMemory,
+    width: u32,
+    height: u32,
+    layers: u32,
+    format: gpu.TextureFormat,
+    usage: gpu.TextureUsage,
+};
 pub const Sampler = vk.VkSampler;
 pub const ShaderModule = vk.VkShaderModule;
 pub const RenderPipeline = struct { handle: vk.VkPipeline, layout: Layout };
@@ -393,23 +406,11 @@ pub const Device = struct {
 
     pub fn createTexture(self: *Device, desc: gpu.TextureDesc) !Texture {
         if (desc.dimension == .@"2d" and desc.layers != 1) return error.InvalidTexture;
-        const depth = desc.format == .depth32_float;
-        const aspect: vk.VkImageAspectFlags = if (depth) vk.VK_IMAGE_ASPECT_DEPTH_BIT else vk.VK_IMAGE_ASPECT_COLOR_BIT;
-        var usage: vk.VkImageUsageFlags = 0;
-        if (desc.usage.sampled) usage |= vk.VK_IMAGE_USAGE_SAMPLED_BIT;
-        if (desc.usage.render_target) usage |= if (depth) vk.VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT else vk.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-        if (desc.usage.copy_dst) usage |= vk.VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-        const texture = try self.createImage(desc.width, desc.height, desc.mip_levels, desc.layers, vkFormat(desc.format), usage, switch (desc.dimension) {
-            .@"2d" => vk.VK_IMAGE_VIEW_TYPE_2D,
-            .@"2d_array" => vk.VK_IMAGE_VIEW_TYPE_2D_ARRAY,
-        }, aspect);
+        const texture = try self.createImage(desc);
         try self.own(.{ .texture = texture });
-        // A sampled texture is always in the layout its bind groups name; writeTexture puts it back there.
-        if (desc.usage.sampled) {
-            const cmd = try self.beginUpload();
-            barrier(cmd, texture.image, all(aspect), vk.VK_IMAGE_LAYOUT_UNDEFINED, vk.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, vk.VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0, shader_stages, vk.VK_ACCESS_SHADER_READ_BIT);
-            try self.endUpload();
-        }
+        const cmd = try self.beginUpload();
+        transition(cmd, texture.image, all(aspectOf(desc.format)), .{ .layout = vk.VK_IMAGE_LAYOUT_UNDEFINED, .stages = vk.VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, .access = 0 }, resting(texture));
+        try self.endUpload();
         return texture;
     }
 
@@ -421,13 +422,15 @@ pub const Device = struct {
         @memcpy(self.upload.mapped[0..data.len], data);
         const cmd = self.beginUpload() catch return;
         const range: vk.VkImageSubresourceRange = .{ .aspectMask = vk.VK_IMAGE_ASPECT_COLOR_BIT, .baseMipLevel = level, .levelCount = 1, .baseArrayLayer = layer, .layerCount = 1 };
-        // From UNDEFINED, since the copy replaces all of it; earlier frames' reads must finish first.
-        barrier(cmd, texture.image, range, vk.VK_IMAGE_LAYOUT_UNDEFINED, vk.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, shader_stages, 0, vk.VK_PIPELINE_STAGE_TRANSFER_BIT, vk.VK_ACCESS_TRANSFER_WRITE_BIT);
+        // From UNDEFINED, since the copy replaces all of it; earlier frames' uses must finish first.
+        var before = resting(texture);
+        before.layout = vk.VK_IMAGE_LAYOUT_UNDEFINED;
+        transition(cmd, texture.image, range, before, copy_dst);
         fns.vkCmdCopyBufferToImage(cmd, staging, texture.image, vk.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &.{
             .imageSubresource = .{ .aspectMask = vk.VK_IMAGE_ASPECT_COLOR_BIT, .mipLevel = level, .baseArrayLayer = layer, .layerCount = 1 },
             .imageExtent = .{ .width = w, .height = h, .depth = 1 },
         });
-        barrier(cmd, texture.image, range, vk.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, vk.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, vk.VK_PIPELINE_STAGE_TRANSFER_BIT, vk.VK_ACCESS_TRANSFER_WRITE_BIT, shader_stages, vk.VK_ACCESS_SHADER_READ_BIT);
+        transition(cmd, texture.image, range, copy_dst, resting(texture));
         self.endUpload() catch {};
     }
 
@@ -487,10 +490,8 @@ pub const Device = struct {
             .{ .sType = vk.VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = vk.VK_SHADER_STAGE_FRAGMENT_BIT, .module = desc.module, .pName = desc.fragment_entry },
         };
         var attributes: [max_bindings]vk.VkVertexInputAttributeDescription = undefined;
-        if (desc.vertex != null and desc.vertex.?.attributes.len > attributes.len) return error.TooManyVertexAttributes;
-        // stub (milestone 5 part 2): pipelines without a vertex buffer or depth state are not implemented on Vulkan yet.
-        const vertex = desc.vertex orelse return error.Unimplemented;
-        const depth = desc.depth orelse return error.Unimplemented;
+        const vertex = desc.vertex orelse gpu.VertexLayout{ .stride = 0, .attributes = &.{} };
+        if (vertex.attributes.len > attributes.len) return error.TooManyVertexAttributes;
         for (vertex.attributes, attributes[0..vertex.attributes.len]) |a, *out| out.* = .{
             .location = a.location,
             .binding = 0,
@@ -498,6 +499,17 @@ pub const Device = struct {
                 .float32x3 => vk.VK_FORMAT_R32G32B32_SFLOAT,
             },
             .offset = a.offset,
+        };
+        const depth = desc.depth orelse gpu.DepthState{ .compare = .always, .write = false };
+        const depth_state: vk.VkPipelineDepthStencilStateCreateInfo = .{
+            .sType = vk.VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
+            .depthTestEnable = vk.VK_TRUE,
+            .depthWriteEnable = @intFromBool(depth.write),
+            .depthCompareOp = switch (depth.compare) {
+                .greater => vk.VK_COMPARE_OP_GREATER,
+                .less => vk.VK_COMPARE_OP_LESS,
+                .always => vk.VK_COMPARE_OP_ALWAYS,
+            },
         };
         const color_format = vkFormat(desc.color_format);
         const dynamic = [_]vk.VkDynamicState{ vk.VK_DYNAMIC_STATE_VIEWPORT, vk.VK_DYNAMIC_STATE_SCISSOR };
@@ -508,13 +520,13 @@ pub const Device = struct {
                 .sType = vk.VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
                 .colorAttachmentCount = 1,
                 .pColorAttachmentFormats = &color_format,
-                .depthAttachmentFormat = vkFormat(depth.format),
+                .depthAttachmentFormat = if (desc.depth) |d| vkFormat(d.format) else vk.VK_FORMAT_UNDEFINED,
             },
             .stageCount = stages.len,
             .pStages = &stages,
             .pVertexInputState = &.{
                 .sType = vk.VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
-                .vertexBindingDescriptionCount = 1,
+                .vertexBindingDescriptionCount = @intFromBool(desc.vertex != null),
                 .pVertexBindingDescriptions = &.{ .binding = 0, .stride = vertex.stride, .inputRate = vk.VK_VERTEX_INPUT_RATE_VERTEX },
                 .vertexAttributeDescriptionCount = @intCast(vertex.attributes.len),
                 .pVertexAttributeDescriptions = &attributes,
@@ -535,16 +547,7 @@ pub const Device = struct {
                 .lineWidth = 1,
             },
             .pMultisampleState = &.{ .sType = vk.VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO, .rasterizationSamples = vk.VK_SAMPLE_COUNT_1_BIT },
-            .pDepthStencilState = &.{
-                .sType = vk.VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
-                .depthTestEnable = vk.VK_TRUE,
-                .depthWriteEnable = @intFromBool(depth.write),
-                .depthCompareOp = switch (depth.compare) {
-                    .greater => vk.VK_COMPARE_OP_GREATER,
-                    .less => vk.VK_COMPARE_OP_LESS,
-                    .always => vk.VK_COMPARE_OP_ALWAYS,
-                },
-            },
+            .pDepthStencilState = if (desc.depth != null) &depth_state else null,
             .pColorBlendState = &.{
                 .sType = vk.VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
                 .attachmentCount = 1,
@@ -655,7 +658,7 @@ pub const Device = struct {
         }
         const image, const view = if (self.offscreen) |o| .{ o.image, o.view } else .{ self.images[index], self.views[index] };
         // Waits only on the acquire semaphore's stage, so compute passes before the render pass run freely.
-        barrier(cmd, image, all(vk.VK_IMAGE_ASPECT_COLOR_BIT), vk.VK_IMAGE_LAYOUT_UNDEFINED, vk.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, vk.VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, vk.VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, vk.VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+        transition(cmd, image, all(vk.VK_IMAGE_ASPECT_COLOR_BIT), .{ .layout = vk.VK_IMAGE_LAYOUT_UNDEFINED, .stages = vk.VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, .access = 0 }, color_target);
         return .{ .device = self, .index = index, .image = image, .view = view };
     }
 
@@ -751,17 +754,24 @@ pub const Device = struct {
         return staging.buffer;
     }
 
-    /// A device-local image with a view of all its levels and layers, not yet owned.
-    fn createImage(self: *Device, width: u32, height: u32, levels: u32, layers: u32, format: vk.VkFormat, usage: vk.VkImageUsageFlags, view_type: vk.VkImageViewType, aspect: vk.VkImageAspectFlags) !Texture {
+    /// A device-local image with its views, not yet owned and in no layout yet.
+    fn createImage(self: *Device, desc: gpu.TextureDesc) !Texture {
         const dev = self.device;
+        const format = vkFormat(desc.format);
+        const aspect = aspectOf(desc.format);
+        var usage: vk.VkImageUsageFlags = 0;
+        if (desc.usage.sampled) usage |= vk.VK_IMAGE_USAGE_SAMPLED_BIT;
+        if (desc.usage.render_target) usage |= if (desc.format == .depth32_float) vk.VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT else vk.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        if (desc.usage.copy_dst) usage |= vk.VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        if (desc.usage.copy_src) usage |= vk.VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
         var image: vk.VkImage = null;
         try check(fns.vkCreateImage(dev, &.{
             .sType = vk.VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
             .imageType = vk.VK_IMAGE_TYPE_2D,
             .format = format,
-            .extent = .{ .width = width, .height = height, .depth = 1 },
-            .mipLevels = levels,
-            .arrayLayers = layers,
+            .extent = .{ .width = desc.width, .height = desc.height, .depth = 1 },
+            .mipLevels = desc.mip_levels,
+            .arrayLayers = desc.layers,
             .samples = vk.VK_SAMPLE_COUNT_1_BIT,
             .tiling = vk.VK_IMAGE_TILING_OPTIMAL,
             .usage = usage,
@@ -774,8 +784,24 @@ pub const Device = struct {
         const memory = try self.allocate(needs, vk.VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
         errdefer fns.vkFreeMemory(dev, memory, null);
         try check(fns.vkBindImageMemory(dev, image, memory, 0));
-        const view = try imageView(dev, image, view_type, format, aspect);
-        return .{ .image = image, .view = view, .memory = memory, .width = width, .height = height };
+        const view_type: vk.VkImageViewType = switch (desc.dimension) {
+            .@"2d" => vk.VK_IMAGE_VIEW_TYPE_2D,
+            .@"2d_array" => vk.VK_IMAGE_VIEW_TYPE_2D_ARRAY,
+        };
+        const view = try imageView(dev, image, view_type, format, all(aspect));
+        errdefer fns.vkDestroyImageView(dev, view, null);
+        const attachments = try gpa.alloc(vk.VkImageView, if (desc.usage.render_target) desc.mip_levels * desc.layers else 0);
+        var made: usize = 0;
+        errdefer {
+            for (attachments[0..made]) |v| fns.vkDestroyImageView(dev, v, null);
+            gpa.free(attachments);
+        }
+        // Attachment views must name a single level.
+        for (attachments, 0..) |*v, i| {
+            v.* = try imageView(dev, image, vk.VK_IMAGE_VIEW_TYPE_2D, format, .{ .aspectMask = aspect, .baseMipLevel = @intCast(i / desc.layers), .levelCount = 1, .baseArrayLayer = @intCast(i % desc.layers), .layerCount = 1 });
+            made += 1;
+        }
+        return .{ .image = image, .view = view, .attachments = attachments, .memory = memory, .width = desc.width, .height = desc.height, .layers = desc.layers, .format = desc.format, .usage = desc.usage };
     }
 
     /// Starts commands that `endUpload` runs to completion at once, so they may be recorded mid-frame.
@@ -837,14 +863,14 @@ pub const Device = struct {
         self.surface_extent = caps.currentExtent;
         self.image_count = max_images;
         if (try result(fns.vkGetSwapchainImagesKHR(dev, self.swapchain, &self.image_count, &self.images)) == vk.VK_INCOMPLETE) return error.TooManySwapchainImages;
-        for (self.images[0..self.image_count], self.views[0..self.image_count]) |image, *view| view.* = try imageView(dev, image, vk.VK_IMAGE_VIEW_TYPE_2D, self.format, vk.VK_IMAGE_ASPECT_COLOR_BIT);
+        for (self.images[0..self.image_count], self.views[0..self.image_count]) |image, *view| view.* = try imageView(dev, image, vk.VK_IMAGE_VIEW_TYPE_2D, self.format, all(vk.VK_IMAGE_ASPECT_COLOR_BIT));
         if (!std.meta.eql(extent, self.extent)) try self.createOffscreen();
         self.stale = false;
         return true;
     }
 
     fn createOffscreen(self: *Device) !void {
-        self.offscreen = try self.createImage(self.extent.width, self.extent.height, 1, 1, self.format, vk.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | vk.VK_IMAGE_USAGE_TRANSFER_SRC_BIT, vk.VK_IMAGE_VIEW_TYPE_2D, vk.VK_IMAGE_ASPECT_COLOR_BIT);
+        self.offscreen = try self.createImage(.{ .width = self.extent.width, .height = self.extent.height, .format = self.colorFormat(), .usage = .{ .render_target = true, .copy_src = true } });
     }
 
     /// Suboptimal images still present correctly. MoltenVK reports every image whose size differs from the
@@ -870,51 +896,66 @@ pub const Frame = struct {
     /// The image this frame draws to: the swapchain image, or `Device.offscreen`.
     image: vk.VkImage,
     view: vk.VkImageView,
-    read: union(enum) { none, pixels, buffer: struct { buffer: vk.VkBuffer, offset: u64, size: u64 } } = .none,
+    read: union(enum) { none, pixels, texture: Texture, buffer: struct { buffer: vk.VkBuffer, offset: u64, size: u64 } } = .none,
 
     pub fn beginComputePass(self: *Frame) ComputePass {
         return .{ .cmd = self.device.cmd };
     }
 
-    pub fn beginRenderPass(self: *Frame, desc_: gpu.RenderPassDesc) RenderPass {
-        // stub (milestone 5 part 2): only the old single pass, into the surface with a cleared depth texture.
-        if (desc_.color.texture != null or desc_.color.load != .clear or desc_.depth == null or desc_.depth.?.load != .clear)
-            @panic("vulkan: render passes into textures, loaded targets or without depth are not implemented yet");
-        const desc = .{ .clear_color = desc_.color.clear, .depth = desc_.depth.?.texture, .clear_depth = desc_.depth.?.clear };
+    pub fn beginRenderPass(self: *Frame, desc: gpu.RenderPassDesc) RenderPass {
         const d = self.device;
         const cmd = d.cmd;
-        // The last frame's depth tests must finish before the clear overwrites the image.
-        barrier(cmd, desc.depth.image, all(vk.VK_IMAGE_ASPECT_DEPTH_BIT), vk.VK_IMAGE_LAYOUT_UNDEFINED, vk.VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, depth_stages, vk.VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, depth_stages, vk.VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | vk.VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
-        const c = desc.clear_color;
+        const target = desc.color;
+        const c = target.clear;
+        var clear: vk.VkClearColorValue = .{ .float32 = .{ @floatCast(c[0]), @floatCast(c[1]), @floatCast(c[2]), @floatCast(c[3]) } };
+        var extent = d.extent;
+        var view = self.view;
+        // The surface stays a colour target from `beginFrame` to `present`.
+        var pass: RenderPass = .{ .cmd = cmd, .targets = undefined, .count = 1 };
+        pass.targets[0] = .{ .image = self.image, .range = all(vk.VK_IMAGE_ASPECT_COLOR_BIT), .resting = color_target, .use = color_target };
+        if (target.texture) |t| {
+            extent = .{ .width = @max(1, t.width >> @intCast(target.level)), .height = @max(1, t.height >> @intCast(target.level)) };
+            view = t.attachments[target.level * t.layers + target.layer];
+            if (t.format == .r32_uint) clear = .{ .uint32 = .{ @intFromFloat(c[0]), @intFromFloat(c[1]), @intFromFloat(c[2]), @intFromFloat(c[3]) } };
+            const range: vk.VkImageSubresourceRange = .{ .aspectMask = vk.VK_IMAGE_ASPECT_COLOR_BIT, .baseMipLevel = target.level, .levelCount = 1, .baseArrayLayer = target.layer, .layerCount = 1 };
+            pass.targets[0] = .{ .image = t.image, .range = range, .resting = resting(t), .use = color_target };
+        }
+        if (desc.depth) |depth| {
+            pass.targets[1] = .{ .image = depth.texture.image, .range = all(vk.VK_IMAGE_ASPECT_DEPTH_BIT), .resting = resting(depth.texture), .use = depth_target };
+            pass.count = 2;
+        }
+        // Also orders this pass after earlier passes' writes to the same targets.
+        for (pass.targets[0..pass.count]) |u| transition(cmd, u.image, u.range, u.resting, u.use);
+        const depth_attachment: vk.VkRenderingAttachmentInfo = if (desc.depth) |depth| .{
+            .sType = vk.VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+            .imageView = depth.texture.attachments[0],
+            .imageLayout = depth_target.layout,
+            .loadOp = loadOp(depth.load),
+            .storeOp = vk.VK_ATTACHMENT_STORE_OP_STORE,
+            .clearValue = .{ .depthStencil = .{ .depth = depth.clear, .stencil = 0 } },
+        } else undefined;
         fns.vkCmdBeginRendering(cmd, &.{
             .sType = vk.VK_STRUCTURE_TYPE_RENDERING_INFO,
-            .renderArea = .{ .offset = .{ .x = 0, .y = 0 }, .extent = d.extent },
+            .renderArea = .{ .offset = .{ .x = 0, .y = 0 }, .extent = extent },
             .layerCount = 1,
             .colorAttachmentCount = 1,
             .pColorAttachments = &.{
                 .sType = vk.VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
-                .imageView = self.view,
-                .imageLayout = vk.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                .loadOp = vk.VK_ATTACHMENT_LOAD_OP_CLEAR,
+                .imageView = view,
+                .imageLayout = color_target.layout,
+                .loadOp = loadOp(target.load),
                 .storeOp = vk.VK_ATTACHMENT_STORE_OP_STORE,
-                .clearValue = .{ .color = .{ .float32 = .{ @floatCast(c[0]), @floatCast(c[1]), @floatCast(c[2]), @floatCast(c[3]) } } },
+                .clearValue = .{ .color = clear },
             },
-            .pDepthAttachment = &.{
-                .sType = vk.VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
-                .imageView = desc.depth.view,
-                .imageLayout = vk.VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
-                .loadOp = vk.VK_ATTACHMENT_LOAD_OP_CLEAR,
-                .storeOp = vk.VK_ATTACHMENT_STORE_OP_DONT_CARE,
-                .clearValue = .{ .depthStencil = .{ .depth = desc.clear_depth, .stencil = 0 } },
-            },
+            .pDepthAttachment = if (desc.depth != null) &depth_attachment else null,
         });
-        const w: f32 = @floatFromInt(d.extent.width);
-        const h: f32 = @floatFromInt(d.extent.height);
+        const w: f32 = @floatFromInt(extent.width);
+        const h: f32 = @floatFromInt(extent.height);
         // Negative height flips Vulkan's downward clip-space Y to match Metal and WebGPU. It also
         // mirrors the framebuffer, so counter-clockwise in clip space stays counter-clockwise below.
         fns.vkCmdSetViewport(cmd, 0, 1, &.{ .x = 0, .y = h, .width = w, .height = -h, .minDepth = 0, .maxDepth = 1 });
-        fns.vkCmdSetScissor(cmd, 0, 1, &.{ .offset = .{ .x = 0, .y = 0 }, .extent = d.extent });
-        return .{ .cmd = cmd };
+        fns.vkCmdSetScissor(cmd, 0, 1, &.{ .offset = .{ .x = 0, .y = 0 }, .extent = extent });
+        return pass;
     }
 
     pub fn readBuffer(self: *Frame, buffer: Buffer, offset: u64, size: u64) void {
@@ -926,8 +967,7 @@ pub const Frame = struct {
     }
 
     pub fn readTexture(self: *Frame, texture: Texture) void {
-        _ = .{ self, texture };
-        @panic("vulkan: Frame.readTexture is not implemented yet (milestone 5 part 2)");
+        self.read = .{ .texture = texture };
     }
 
     pub fn present(self: *Frame) void {
@@ -940,6 +980,7 @@ pub const Frame = struct {
             .none => 0,
             .buffer => |r| r.size,
             .pixels => @as(u64, w) * h * 4,
+            .texture => |t| @as(u64, t.width) * t.height * @as(u64, if (t.format == .rgba16_float) 8 else 4),
         };
         const staging: vk.VkBuffer = if (len == 0) null else d.grow(&d.staging, len) catch |err| blk: {
             std.log.err("vulkan: readback staging: {t}", .{err});
@@ -951,12 +992,14 @@ pub const Frame = struct {
                 .none => unreachable,
                 .buffer => |r| fns.vkCmdCopyBuffer(cmd, r.buffer, staging, 1, &.{ .srcOffset = r.offset, .dstOffset = 0, .size = r.size }),
                 .pixels => {
-                    barrier(cmd, self.image, color, vk.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, vk.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, vk.VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, vk.VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, vk.VK_PIPELINE_STAGE_TRANSFER_BIT, vk.VK_ACCESS_TRANSFER_READ_BIT);
-                    // Row length 0 packs rows tightly; the flipped viewport already put row 0 at the top.
-                    fns.vkCmdCopyImageToBuffer(cmd, self.image, vk.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, staging, 1, &.{
-                        .imageSubresource = .{ .aspectMask = vk.VK_IMAGE_ASPECT_COLOR_BIT, .layerCount = 1 },
-                        .imageExtent = .{ .width = w, .height = h, .depth = 1 },
-                    });
+                    transition(cmd, self.image, color, color_target, copy_src);
+                    copyImage(cmd, self.image, staging, w, h);
+                },
+                .texture => |t| {
+                    const first: vk.VkImageSubresourceRange = .{ .aspectMask = vk.VK_IMAGE_ASPECT_COLOR_BIT, .levelCount = 1, .layerCount = 1 };
+                    transition(cmd, t.image, first, resting(t), copy_src);
+                    copyImage(cmd, t.image, staging, t.width, t.height);
+                    transition(cmd, t.image, first, copy_src, resting(t));
                 },
             }
             d.read_len = @intCast(len);
@@ -1059,6 +1102,11 @@ pub const ComputePass = struct {
 
 pub const RenderPass = struct {
     cmd: vk.VkCommandBuffer,
+    /// The colour target, then the depth target if any, to return to their resting layouts at `end`.
+    targets: [2]Target,
+    count: usize,
+
+    const Target = struct { image: vk.VkImage, range: vk.VkImageSubresourceRange, resting: Use, use: Use };
 
     pub fn setPipeline(self: *RenderPass, pipeline: RenderPipeline) void {
         fns.vkCmdBindPipeline(self.cmd, vk.VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.handle);
@@ -1077,8 +1125,7 @@ pub const RenderPass = struct {
     }
 
     pub fn draw(self: *RenderPass, vertex_count: u32, instance_count: u32) void {
-        _ = .{ self, vertex_count, instance_count };
-        @panic("vulkan: RenderPass.draw is not implemented yet (milestone 5 part 2)");
+        fns.vkCmdDraw(self.cmd, vertex_count, instance_count, 0, 0);
     }
 
     pub fn drawIndexedIndirect(self: *RenderPass, args: Buffer, offset: u64) void {
@@ -1087,12 +1134,59 @@ pub const RenderPass = struct {
 
     pub fn end(self: *RenderPass) void {
         fns.vkCmdEndRendering(self.cmd);
+        for (self.targets[0..self.count]) |t| if (t.resting.layout != t.use.layout) {
+            // shortcut: later passes see the target from their fragment and compute shaders, not vertex shaders, since a
+            // fragment-to-vertex barrier makes MoltenVK run passes one after the other (0.9 ms a frame at 1920x1080); add
+            // the vertex stage when a vertex shader reads a render target, or when bindings say which stages read them.
+            var to = t.resting;
+            to.stages &= ~@as(vk.VkPipelineStageFlags, vk.VK_PIPELINE_STAGE_VERTEX_SHADER_BIT);
+            transition(self.cmd, t.image, t.range, t.use, to);
+        };
     }
 };
 
 const api_1_3: u32 = (1 << 22) | (3 << 12);
 const depth_stages = vk.VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | vk.VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
 const shader_stages = vk.VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | vk.VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | vk.VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+
+/// A layout, and the stages and accesses that use an image in it.
+const Use = struct { layout: vk.VkImageLayout, stages: vk.VkPipelineStageFlags, access: vk.VkAccessFlags };
+const color_target: Use = .{ .layout = vk.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, .stages = vk.VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, .access = vk.VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | vk.VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT };
+const depth_target: Use = .{ .layout = vk.VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, .stages = depth_stages, .access = vk.VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | vk.VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT };
+const copy_src: Use = .{ .layout = vk.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, .stages = vk.VK_PIPELINE_STAGE_TRANSFER_BIT, .access = vk.VK_ACCESS_TRANSFER_READ_BIT };
+const copy_dst: Use = .{ .layout = vk.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, .stages = vk.VK_PIPELINE_STAGE_TRANSFER_BIT, .access = vk.VK_ACCESS_TRANSFER_WRITE_BIT };
+
+/// The layout a texture rests in between the passes and copies that use it otherwise, so layouts need no
+/// tracking: sampled textures are in the layout their bind groups name, render targets in their attachment layout.
+fn resting(t: Texture) Use {
+    if (t.usage.sampled) return .{ .layout = vk.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, .stages = shader_stages, .access = vk.VK_ACCESS_SHADER_READ_BIT };
+    if (t.usage.render_target) return if (t.format == .depth32_float) depth_target else color_target;
+    return .{ .layout = vk.VK_IMAGE_LAYOUT_GENERAL, .stages = vk.VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, .access = vk.VK_ACCESS_MEMORY_READ_BIT | vk.VK_ACCESS_MEMORY_WRITE_BIT };
+}
+
+/// Moves `range` of `image` from one use to the next, after every earlier command's `from` use of it.
+fn transition(cmd: vk.VkCommandBuffer, image: vk.VkImage, range: vk.VkImageSubresourceRange, from: Use, to: Use) void {
+    barrier(cmd, image, range, from.layout, to.layout, from.stages, from.access, to.stages, to.access);
+}
+
+/// Copies level 0 of layer 0 into `buffer`, rows tightly packed; the flipped viewport already put row 0 at the top.
+fn copyImage(cmd: vk.VkCommandBuffer, image: vk.VkImage, buffer: vk.VkBuffer, width: u32, height: u32) void {
+    fns.vkCmdCopyImageToBuffer(cmd, image, vk.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buffer, 1, &.{
+        .imageSubresource = .{ .aspectMask = vk.VK_IMAGE_ASPECT_COLOR_BIT, .layerCount = 1 },
+        .imageExtent = .{ .width = width, .height = height, .depth = 1 },
+    });
+}
+
+fn aspectOf(format: gpu.TextureFormat) vk.VkImageAspectFlags {
+    return if (format == .depth32_float) vk.VK_IMAGE_ASPECT_DEPTH_BIT else vk.VK_IMAGE_ASPECT_COLOR_BIT;
+}
+
+fn loadOp(op: gpu.LoadOp) vk.VkAttachmentLoadOp {
+    return switch (op) {
+        .clear => vk.VK_ATTACHMENT_LOAD_OP_CLEAR,
+        .load => vk.VK_ATTACHMENT_LOAD_OP_LOAD,
+    };
+}
 
 fn vkFormat(format: gpu.TextureFormat) vk.VkFormat {
     return switch (format) {
@@ -1125,14 +1219,14 @@ fn all(aspect: vk.VkImageAspectFlags) vk.VkImageSubresourceRange {
     return .{ .aspectMask = aspect, .levelCount = vk.VK_REMAINING_MIP_LEVELS, .layerCount = vk.VK_REMAINING_ARRAY_LAYERS };
 }
 
-fn imageView(device: vk.VkDevice, image: vk.VkImage, view_type: vk.VkImageViewType, format: vk.VkFormat, aspect: vk.VkImageAspectFlags) !vk.VkImageView {
+fn imageView(device: vk.VkDevice, image: vk.VkImage, view_type: vk.VkImageViewType, format: vk.VkFormat, range: vk.VkImageSubresourceRange) !vk.VkImageView {
     var view: vk.VkImageView = null;
     try check(fns.vkCreateImageView(device, &.{
         .sType = vk.VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
         .image = image,
         .viewType = view_type,
         .format = format,
-        .subresourceRange = all(aspect),
+        .subresourceRange = range,
     }, null, &view));
     return view;
 }
@@ -1166,6 +1260,8 @@ fn destroy(dev: vk.VkDevice, obj: Owned) void {
         .memory => |o| fns.vkFreeMemory(dev, o, null),
         .buffer => |o| fns.vkDestroyBuffer(dev, o, null),
         .texture => |o| {
+            for (o.attachments) |v| fns.vkDestroyImageView(dev, v, null);
+            gpa.free(o.attachments);
             fns.vkDestroyImageView(dev, o.view, null);
             fns.vkDestroyImage(dev, o.image, null);
             fns.vkFreeMemory(dev, o.memory, null);
