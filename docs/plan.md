@@ -903,6 +903,69 @@ Splat cost by distance band from the ground at 1920x1080, each including a 1.2 m
 - Seen in frames: crowns denser and more opaque than the mesh, trunks blockier; a moire line from one-pixel splats falling between pixel centres, removed by growing them to a pixel; some vertical striping left on trees of about 40 pixels; conifer tips breaking into dashes far away.
 - Not checked: popping in motion, any backend but Metal, the recommended 32-pixel switch at scale (the scale runs switched at about 48), terrain as an occluder.
 
+### Results: the voxel bake (14 December 2026, Apple Silicon Mac)
+
+The bake tool voxelises each mesh from its full-detail triangles, and the baked format is version 3 (levels, 16-byte bricks, 16-byte voxel records; the reader refuses each kind of corrupt voxel data with its own named error). Nothing draws the voxels yet.
+
+- **Finest level**: the longest side of the mesh's box divided by 16, in a centred 16-voxel cube, so every mesh has 5 levels. The level rule never asks for a voxel under a sixteenth of the object, so finer levels would never be drawn.
+- **Size**: 343 to 1,902 records a mesh, 7 to 32 KB of voxel data, against the trial's 0.07 to 2.1 MB for levels that were never drawn. At the same voxel size the counts match the trial's (broadleaf 808 against 796).
+- **Cost**: 0.02 to 0.2 s a mesh on one thread (0.4 s for a million-triangle scanned fir), under 1 MB peak for the voxel bake itself.
+- **Identical bytes** on arm64 and x86-64 in Debug and ReleaseFast: sums are fixed-point integers, coarser levels are exact sums of the same samples, and the sRGB table is built at compile time. The hashes of two test shapes are fixed in a test.
+- **Changed from the trial**: a brick's base indexes the whole record array; no stored splat positions (derived from brick and bit); coverage at coarser levels is the exact union of the finest sub-cells rather than a product, so crowns should come out less opaque.
+- Rerun on the merged tree: engine tests 44 of 44, the forest self-test 115 of 115 lines on Metal (2 runs at three sizes) and Vulkan (1 run at three sizes), the browser self-test passes. The browser's `game.wasm` grows by 83 KB.
+- Not checked: any run on Linux or Windows beyond CI; the voxel pictures of the scanned shrub against its mesh.
+
+## Milestone 8 plan: regional proxies
+
+Done when: all forest beyond the hand-over distance is drawn with no per-instance work and no per-instance data in memory, lit by the same sun and sky, inside the budget below, and the checks pass.
+
+### Design
+
+| Topic | Choice |
+|---|---|
+| Proxy | A canopy layer on the terrain. Per-instance voxels end at the hand-over. |
+| Stored | One `rgba8` world texture of 2 m texels (4096 squared for the 8 km world, 64 MB, 90 MB with mips): crown-top height times cover, cover, conifer share, shrub share; plus crown albedo. Material and structure only, nothing lit. |
+| Baked | By the world tool from the placement and each kind's voxel form, about 4 s; overlapping crowns combine as transmittance. |
+| Drawn | A second pass over the terrain's patch grid at twice the density, beyond the hand-over only, displaced up to the crown top. |
+| Lit | Gap fraction (Bruneton and Neyret 2012): the ground shows through with probability exp(-k / cos view), k = -ln(1 - cover); crowns as two-sided foliage with the voxel form's sun and sky terms; optional crown-on-crown shading with a hot spot; the shared haze. |
+| Hand-over | 1 km at both sizes, hidden by the ordered-dither mask over a band narrower than 100 m. |
+| Streaming | The texture is resident for the whole world; region instance slots are needed only within the hand-over plus the band (about 58 regions). |
+| GPU interface | Nothing new. Core WebGPU. |
+| Fallback | One voxel aggregate per region, drawn by the splat path: measured below as the accurate and expensive choice. |
+
+### Checks
+
+1. At 1920x1080, from a hilltop, 300 m up and a ridge view, the canopy pass costs at most 2 ms over a frame without it, and the dither band at most 1 ms.
+2. At 3024x1964 the canopy pass costs at most 4 ms.
+3. Forest against the sky disagrees with per-instance voxels drawn to the horizon on at most 15% of pixels in every view. Needs the largest crown-top height per texel, not the mean.
+4. Blurred difference at most 5 of 255 and brightness within 5% at noon, a low sun and backlit. Needs albedo and shading statistics per texel from the voxel bake, not constants per kind.
+5. Single trees in meadows stay visible beyond the hand-over.
+6. No bare ground under forest beyond the hand-over.
+7. The pass runs in the browser without optional features.
+8. The canopy casts and receives sun shadows once milestone 9 lands.
+
+### Trial results (Metal, M1 Pro, 14 December 2026; from the trial's report)
+
+GPU ms added to a frame that draws nothing beyond 1 km, two clean runs where given:
+
+| View, size | Frame without | Dither band, 100 m | Canopy | Aggregate, 2 px | Aggregate, 4 px | Per-instance voxels |
+|---|---|---|---|---|---|---|
+| Hilltop, 1920x1080 | 10.6 | 1.7 / 1.6 | 2.3 / 1.2 | 6.0 / 6.0 | 3.9 | 35.3 |
+| 300 m up, 1920x1080 | 17.0 | 1.6 / 2.7 | 4.1 / 1.7 | 10.2 / 8.5 | 3.2 | 33.7 |
+| Ridge, 1920x1080 | 15.9 | 1.7 / 2.3 | 0.7 / 1.1 | 5.6 / 6.3 | 2.4 | 26.7 |
+| Hilltop, 3024x1964 | 25.3 | 5.7 / 6.0 | 2.0 / 2.3 | 20.5 / 17.8 | 6.4 | 106.9 |
+| 300 m up, 3024x1964 | 33.2 | 10.9 / 12.1 | 4.8 / 4.0 | 21.9 / 22.9 | 10.8 | 112.5 |
+| Ridge, 3024x1964 | 34.5 | 3.7 / 6.2 | 0.2 / 3.0 | 12.8 / 16.6 | 4.1 | 83.0 |
+
+- **The canopy is the only candidate near the budget, and the least accurate.** Blurred difference from per-instance voxels: canopy 6.5 to 10.3 of 255 on the large views and 13 to 15 on forest edges; aggregate 1.9 to 3.9 and 4.4 to 5.3. Forest-against-sky pixels that disagree: canopy 19 to 28% (37 to 48% before a 4 m lift), aggregate 11 to 19%. Neither passes everywhere; checks 3 and 4 are the canopy's designed, untested fixes.
+- **The engine this project follows draws its farthest range from voxels**, which is the aggregate. The splat path here is bound by fill: at matching quality it costs 6 to 10 ms at 1920x1080 and 13 to 23 ms at 3024x1964, and 1.19 GB for the world (2 to 32 m levels). That is why the plan departs; if the canopy fails checks 3 and 4, the aggregate at a coarser rule beyond 2 km is next.
+- **Seen in the frames**: the canopy's broadleaf areas are flatter and more saturated, conifer belts lose their spikes, single trees become soft bumps, and the dither band shows as a checker in stills. The aggregate is nearly identical to the voxels. In the overview sheets the three read as the same landscape.
+- **Single trees**: 5,964 of a million trees stand more than 15 m from any other. Dropping them empties meadows visibly, so they stay in the proxy.
+- **The dither band is expensive**: 100 m of instances kept alive costs 1.6 to 2.7 ms at 1920x1080 and 3.7 to 12 ms at 3024x1964.
+- **Instances left in the voxel range** with the hand-over at 1 km: 8 to 15 thousand, against 0.44 to 0.84 million when voxels run to the horizon.
+- **The frame is over budget before any far forest**: 25 to 36 ms at 3024x1964 with nothing beyond 1 km. Occlusion culling and the error threshold have to pay for that, not the proxy.
+- Not checked: the fixes in checks 3 and 4, a narrower band, motion, any browser run, shadows, 4 m texels; the streaming sizes are estimates.
+
 ## Techniques to adopt
 
 Ideas from shipped engines and published work, filed under the milestone that would use them. Each is a candidate to test in that milestone's trial run, not a commitment. What the browser cannot do is listed last. The Unreal 5.7, Unity 6 and two Neyret entries were checked against their sources on 14 December 2026; the other citations were written from memory, so check a title before relying on it.
