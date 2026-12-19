@@ -57,7 +57,7 @@ pub fn farClass(view: View, mesh: baked.Mesh, far: Far, instance: Instance) FarC
     f.voxels = true;
     if (far.band > 0 and into < far.band) f.dither = 1 + @as(u32, @intFromFloat(into / far.band * 15)) else f.clusters = false;
     var voxel_px = l0.voxel_size * instance.scale * view.proj_px / d;
-    while (f.level + 1 < levels.len and voxel_px * 2 <= 1) {
+    while (f.level + 1 < levels.len and voxel_px <= 1) {
         voxel_px *= 2;
         f.level += 1;
     }

@@ -111,8 +111,9 @@ uint ditherOf(View view, float into) {
 }
 
 /// The instance of `m` at `scale` whose sphere centre is `d` from the eye: clusters nearer than the switch, where
-/// its voxel form's cube is `switchOf` pixels tall, voxels beyond it, both over the band. The level is the coarsest whose voxel is at most the larger of one pixel and the
-/// finest voxel, a sixteenth of the object for the default bake. Same arithmetic order as `lod.farClass`.
+/// its voxel form's cube is `switchOf` pixels tall, voxels beyond it, both over the band. The level is the coarsest whose voxel is at most the larger of two pixels and the
+/// finest voxel, a sixteenth of the object for the default bake: at one pixel it drew twice the splats for no measured gain at 8 and 16 pixels tall.
+/// Same arithmetic order as `lod.farClass`.
 FarClass farClass(View view, BakedMesh m, float scale, float d) {
     FarClass f = { true, false, 0, 0 };
     float px = switchOf(view, m.switch_px);
@@ -123,7 +124,7 @@ FarClass farClass(View view, BakedMesh m, float scale, float d) {
     if (view.band > 0 && into < view.band) f.dither = ditherOf(view, into);
     else f.clusters = false;
     float voxel_px = m.voxel * scale * view.proj_px / d;
-    while (f.level + 1 < m.far_levels && voxel_px * 2 <= 1) {
+    while (f.level + 1 < m.far_levels && voxel_px <= 1) {
         voxel_px *= 2;
         f.level++;
     }
