@@ -39,6 +39,7 @@ const Canopy = @import("canopy.zig").Canopy;
 const streamed = @import("streamed.zig");
 const shadow = @import("shadow.zig");
 const gi = @import("gi.zig");
+const Meter = @import("meter.zig").Meter;
 const world = @import("../world/world.zig");
 const Taa = @import("taa.zig").Taa;
 
@@ -235,6 +236,8 @@ pub const Renderer = struct {
     /// Indirect light, and the clipmap and passes that gather it.
     gi: gi.Settings = .{},
     clipmap: gi.Clipmap,
+    /// The scene's exposure meter (`Environment.follow_scene`), on by default: `meter.on`.
+    meter: Meter,
     /// Temporal anti-aliasing and render scale, on by default: `taa.on`, `taa.scale`, and `taa.cut()` when the camera jumps.
     taa: Taa,
 
@@ -315,6 +318,7 @@ pub const Renderer = struct {
         scene: gpu.Texture,
         resolve_group: gpu.BindGroup,
         tone_group: gpu.BindGroup,
+        meter_group: gpu.BindGroup,
         /// Selection's pass one, its walk and pass two, which read the stream and the pyramid.
         select_groups: [3]gpu.BindGroup,
         /// The pyramid's levels at this size: what each level's pass gets, and its pass's group.
@@ -381,7 +385,7 @@ pub const Renderer = struct {
                 .fragment_entry = "fs_main",
                 .color_format = d.colorFormat(),
                 .cull_mode = .none,
-                .bindings = &.{ .uniform, .texture },
+                .bindings = &.{ .uniform, .texture, .storage },
             }),
             .reference_pipelines = undefined,
             .cluster_indices = indices,
@@ -394,6 +398,7 @@ pub const Renderer = struct {
             .sky = try .init(d),
             .cascades = try .init(d),
             .clipmap = try .init(d),
+            .meter = try .init(d),
             .taa = try .init(d),
         };
         const select_bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .storage, .storage, .storage, .storage, .storage, .storage, .storage };
@@ -627,7 +632,13 @@ pub const Renderer = struct {
             .handover = self.far.handover,
             .handover_band = self.far.handover_band,
         }));
-        d.writeBuffer(self.tone_buffer, 0, std.mem.asBytes(&shared.Tone{ .exposure = environment.exposureScale() * light_unit, .curve = @backingInt(environment.tone_curve) }));
+        d.writeBuffer(self.tone_buffer, 0, std.mem.asBytes(&shared.Tone{
+            .exposure = environment.exposureScale() * light_unit,
+            .curve = @backingInt(environment.tone_curve),
+            .follow = if (self.meter.on) environment.follow_scene else 0,
+            // A new history, as after a cut, takes the scene's reading whole, so a still frame needs no settling.
+            .rate = if (self.taa.on and self.taa.last != null) Meter.rate else 1,
+        }));
         if (self.terrain) |*t| t.prepare(d, view.view_proj, v, view.ray, size);
         if (self.canopy) |*c| c.prepare(d, &self.terrain.?, v.eye, self.far.handover);
         for (self.sets.items) |set| {
@@ -757,10 +768,12 @@ pub const Renderer = struct {
         if (self.canopy) |*c| c.draw(&pass, c.pipeline, c.group);
         pass.end();
 
+        self.label("meter");
+        self.meter.draw(frame, targets.meter_group);
         var tone_group = targets.tone_group;
         if (self.taa.on) {
             self.label("taa");
-            tone_group = try self.taa.draw(d, frame, unjittered, targets.scene, targets.depth, environment.exposureScale() * light_unit, self.tone_pipeline, self.tone_buffer);
+            tone_group = try self.taa.draw(d, frame, unjittered, targets.scene, targets.depth, environment.exposureScale() * light_unit, self.tone_pipeline, self.tone_buffer, self.meter.adapted);
         }
         pass = frame.beginRenderPass(.{});
         self.label("tone");
@@ -869,7 +882,8 @@ pub const Renderer = struct {
             .ids = ids,
             .scene = scene,
             .resolve_group = try self.resolveGroup(ids),
-            .tone_group = try d.createBindGroup(self.tone_pipeline, &.{ .{ .buffer = self.tone_buffer }, .{ .texture = scene } }),
+            .tone_group = try d.createBindGroup(self.tone_pipeline, &.{ .{ .buffer = self.tone_buffer }, .{ .texture = scene }, .{ .buffer = self.meter.adapted } }),
+            .meter_group = try d.createBindGroup(self.meter.pipeline, &.{ .{ .buffer = self.tone_buffer }, .{ .texture = scene }, .{ .buffer = self.meter.adapted } }),
             .select_groups = try self.selectGroups(),
             .levels = levels,
             .level_count = count,

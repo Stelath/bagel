@@ -122,9 +122,9 @@ pub const Taa = struct {
     /// Blends this frame's `scene` (with its `depth`) into the history in a pass of its own, after everything that
     /// draws the scene, and returns the tone pass's group, which reads what it wrote. `view` is the frame's without
     /// jitter, `exposure` the tone pass's.
-    pub fn draw(self: *Taa, d: *gpu.Device, frame: *gpu.Frame, view: View, scene: gpu.Texture, depth: gpu.Texture, exposure: f32, tone: gpu.RenderPipeline, tone_uniform: gpu.Buffer) !gpu.BindGroup {
+    pub fn draw(self: *Taa, d: *gpu.Device, frame: *gpu.Frame, view: View, scene: gpu.Texture, depth: gpu.Texture, exposure: f32, tone: gpu.RenderPipeline, tone_uniform: gpu.Buffer, adapted: gpu.Buffer) !gpu.BindGroup {
         const out = d.size();
-        try self.prepare(d, out, scene, depth, tone, tone_uniform);
+        try self.prepare(d, out, scene, depth, tone, tone_uniform, adapted);
         const h = &self.history.?;
         const size = self.sceneSize(out);
         const write = ~h.current;
@@ -157,7 +157,7 @@ pub const Taa = struct {
     }
 
     /// The history at the surface's size, and groups for this frame's targets; a new size drops the history.
-    fn prepare(self: *Taa, d: *gpu.Device, out: [2]u32, scene: gpu.Texture, depth: gpu.Texture, tone: gpu.RenderPipeline, tone_uniform: gpu.Buffer) !void {
+    fn prepare(self: *Taa, d: *gpu.Device, out: [2]u32, scene: gpu.Texture, depth: gpu.Texture, tone: gpu.RenderPipeline, tone_uniform: gpu.Buffer, adapted: gpu.Buffer) !void {
         if (self.history) |h| {
             if (std.meta.eql(h.size, out) and std.meta.eql(h.scene, scene) and std.meta.eql(h.depth, depth)) return;
             if (!std.meta.eql(h.size, out)) {
@@ -176,7 +176,7 @@ pub const Taa = struct {
         h.depth = depth;
         for (0..2) |k| {
             h.groups[k] = try d.createBindGroup(self.pipeline, &.{ .{ .buffer = self.uniform }, .{ .texture = scene }, .{ .texture = depth }, .{ .texture = h.textures[1 - k] }, .{ .sampler = self.sampler } });
-            h.tone_groups[k] = try d.createBindGroup(tone, &.{ .{ .buffer = tone_uniform }, .{ .texture = h.textures[k] } });
+            h.tone_groups[k] = try d.createBindGroup(tone, &.{ .{ .buffer = tone_uniform }, .{ .texture = h.textures[k] }, .{ .buffer = adapted } });
         }
     }
 };

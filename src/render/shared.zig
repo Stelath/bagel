@@ -267,7 +267,8 @@ pub const Tone = extern struct {
     exposure: f32,
     /// `ToneCurve` as an integer.
     curve: u32,
-    _pad: [2]u32 = @splat(0),
+    follow: f32,
+    rate: f32,
 };
 
 pub const DrawArgs = extern struct {

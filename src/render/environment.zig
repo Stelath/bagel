@@ -77,6 +77,9 @@ pub const Environment = struct {
     sun_illuminance: f32 = 128_000,
     /// Exposure value at ISO 100: 15 suits full sun, lower values brighten the picture.
     exposure: f32 = 15,
+    /// The share the exposure follows of how far the frame's light sits below open ground's at `exposure` (up to
+    /// 3 EV), over about a second (`Meter.rate`): 0 keeps `exposure` as it is.
+    follow_scene: f32 = 0,
     /// The curve from exposed scene values to the display.
     tone_curve: ToneCurve = .agx,
 

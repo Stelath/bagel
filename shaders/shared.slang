@@ -386,6 +386,14 @@ static const int3 GI_DIM = int3(64, 32, 64);
 static const uint GI_CELLS = 64 * 32 * 64;
 
 /// The indirect light's passes' and the shading's: mirrored by `shared.Gi`.
+/// Of the tone pass (shaders/tone.slang) and the exposure meter (shaders/meter.slang).
+struct Tone {
+    float exposure; // `Environment.exposureScale()` times `light_unit`
+    uint curve; // `ToneCurve` in src/render/environment.zig: 0 AgX, 1 ACES fitted
+    float follow; // `Environment.follow_scene`, or 0 with the renderer's meter off
+    float rate; // of the meter's new reading, the share taken this frame
+};
+
 struct Gi {
     float4x4 last_view_proj; // last frame's, unjittered, for the gathered light's history
     float4 last_eye; // xyz
