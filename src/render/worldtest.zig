@@ -14,7 +14,8 @@
 //! from one step to the next. (w6) Streaming: on a flight across the world, with no frustum culling so that every
 //! loaded instance and every released one would draw, the GPU's pair count equals the CPU reference over the
 //! loaded instances at every step, within `pair_tolerance`, and after every release no pair names an instance
-//! outside a loaded slot's drawn kinds. (w7) Occlusion: occlusiontest.zig's checks, cutting between the three
+//! outside a loaded slot's drawn kinds. So do the instances drawn as voxels at each level, and no loaded instance
+//! is drawn both as clusters and as voxels outside the band where it turns from one to the other, or neither way. (w7) Occlusion: occlusiontest.zig's checks, cutting between the three
 //! cameras, turning a quarter each frame on the ground, stepping through a trunk, and flying across the world,
 //! streaming in and out of reused slots between frames.
 
@@ -52,7 +53,7 @@ const flight_steps = 30;
 /// cluster at a threshold differently now and then, and the world puts instances kilometres from the origin.
 const pair_tolerance = 1e-4;
 
-const Step = enum { probe, holes, flight, flight_pairs, occlusion, done };
+const Step = enum { probe, holes, flight, flight_pairs, flight_far, occlusion, done };
 /// Of the occlusion checks' shots, the flight's, after the others.
 const occlusion_flight_steps = 8;
 
@@ -71,7 +72,10 @@ pub const WorldTest = struct {
     failed: bool = false,
     /// The flight step's: whether it released a slot.
     released: bool = false,
-    flight_args: [2 * render.list_count]shared.ClusterArgs = undefined,
+    flight_counts: shared.Counts = undefined,
+    /// The flight step's: the CPU's far instances per level, and the instances with pairs.
+    flight_far: [shared.far_slots / 2]u32 = undefined,
+    with_pairs: std.DynamicBitSetUnmanaged = .{},
     occlusion: ?occlusion_test.OcclusionTest = null,
     occlusion_shots: std.ArrayList(occlusion_test.Shot) = .empty,
     /// The first of `occlusion_shots` that flies.
@@ -161,6 +165,7 @@ pub const WorldTest = struct {
     pub fn deinit(self: *WorldTest) void {
         if (self.occlusion) |*o| o.deinit();
         self.occlusion_shots.deinit(self.allocator);
+        self.with_pairs.deinit(self.allocator);
         self.renderer.deinit(self.allocator);
         self.world.deinit();
         self.allocator.destroy(self.world);
@@ -228,7 +233,7 @@ pub const WorldTest = struct {
                 pass.end();
                 f.readTexture(self.depth.ids.?);
             },
-            .flight, .flight_pairs => {
+            .flight, .flight_pairs, .flight_far => {
                 const r = &self.renderer;
                 if (self.step == .flight) {
                     // Two updates with a wait between, so each step both shows regions and asks for more.
@@ -241,11 +246,15 @@ pub const WorldTest = struct {
                     }
                 }
                 try r.render(self.allocator, &f, self.view(), environment);
-                if (self.step == .flight) {
-                    f.readBuffer(r.stream.?.args, 0, 2 * render.list_count * @sizeOf(shared.ClusterArgs));
-                    // The next frame keeps these lists, for the pairs.
-                    r.freeze = true;
-                } else f.readBuffer(r.stream.?.draws, 0, render.list_count * render.pair_capacity * @sizeOf(shared.Pair));
+                switch (self.step) {
+                    .flight => {
+                        f.readBuffer(r.stream.?.args, 0, @sizeOf(shared.Counts));
+                        // The next frames keep these lists, for the pairs and the far list.
+                        r.freeze = true;
+                    },
+                    .flight_pairs => f.readBuffer(r.stream.?.draws, 0, render.list_count * render.pair_capacity * @sizeOf(shared.Pair)),
+                    else => f.readBuffer(r.stream.?.far_list, 0, (shared.far_header + @as(u64, r.stream.?.instance_count)) * 4),
+                }
             },
             .occlusion, .done => unreachable,
         }
@@ -254,7 +263,7 @@ pub const WorldTest = struct {
 
     fn view(self: *const WorldTest) render.View {
         const c: Camera = switch (self.step) {
-            .flight, .flight_pairs => flight: {
+            .flight, .flight_pairs, .flight_far => flight: {
                 const half = self.world.index.size / 2 * 0.8;
                 const t = @as(f32, @floatFromInt(self.index)) / (flight_steps - 1);
                 const x = -half + 2 * half * t;
@@ -267,7 +276,7 @@ pub const WorldTest = struct {
         var v: render.View = .init(self.device.size(), c.eye, c.target, std.math.pi / 3.0, 0.1);
         // The flight keeps everything, behind the camera too, where the regions it releases are, at the detail
         // a 720-pixel-tall frame would draw at any size, so the pair lists do not overflow.
-        if (self.step == .flight or self.step == .flight_pairs) {
+        if (self.step == .flight or self.step == .flight_pairs or self.step == .flight_far) {
             v.lod.planes = @splat(.{ 0, 0, 0, 1 });
             v.lod.threshold_px = v.lod.proj_px / (720.0 / (2.0 * @tan(std.math.pi / 6.0)));
         }
@@ -351,11 +360,11 @@ pub const WorldTest = struct {
                 }
             },
             .flight => {
-                self.flight_args = std.mem.bytesToValue([2 * render.list_count]shared.ClusterArgs, bytes);
+                self.flight_counts = std.mem.bytesToValue(shared.Counts, bytes);
                 var pairs: u32 = 0;
                 var kept: u32 = 0;
                 var triangles: u32 = 0;
-                for (self.flight_args) |a| {
+                for (self.flight_counts.lists) |a| {
                     pairs += a.pairs;
                     kept += a.draw.instance_count;
                     triangles += a.triangles;
@@ -366,16 +375,18 @@ pub const WorldTest = struct {
                 var want: u32 = 0;
                 var drawn: usize = 0;
                 var scratch: [1]shared.Instance = undefined;
+                self.flight_far = @splat(0);
                 for (0..s.instances.len) |i| if (s.drawn(i)) |e| {
                     scratch[0] = e[0];
-                    want += lod.countPairs(v.lod, r.baked.items[e[1]], r.bounds.items[e[1]], &scratch);
+                    const far = r.farOf(e[1]);
+                    want += lod.countPairs(v.lod, r.baked.items[e[1]], far, r.bounds.items[e[1]], &scratch);
+                    // The test draws one mesh, so its levels are the first far levels.
+                    lod.countFar(v.lod, r.baked.items[e[1]], far, &scratch, &self.flight_far);
                     drawn += 1;
                 };
                 const apart = @as(f32, @floatFromInt(@max(pairs, want) - @min(pairs, want)));
                 self.report(apart <= pair_tolerance * @as(f32, @floatFromInt(want)) and kept == pairs, "world flight step {d}: pairs: GPU {d} ({d} kept, {d} triangles), CPU {d} (at most {d}% apart), over {d} loaded instances of drawn kinds", .{ self.index, pairs, kept, triangles, want, pair_tolerance * 100, drawn });
-                if (self.released) {
-                    self.step = .flight_pairs;
-                } else try self.nextFlightStep();
+                self.step = .flight_pairs;
             },
             .flight_pairs => {
                 const pairs = std.mem.bytesAsSlice(shared.Pair, bytes);
@@ -383,15 +394,55 @@ pub const WorldTest = struct {
                 const base = self.renderer.baked_instances.items.len;
                 var outside: usize = 0;
                 var checked: usize = 0;
-                for (self.flight_args, 0..) |a, l| for (pairs[l * render.pair_capacity ..][0..a.draw.instance_count]) |p| {
+                try self.with_pairs.resize(self.allocator, self.renderer.stream.?.instance_count, false);
+                self.with_pairs.unsetAll();
+                // Without occlusion everything is in pass one's lists.
+                for (self.flight_counts.lists[0..render.list_count], 0..) |a, l| for (pairs[l * render.pair_capacity ..][0..a.draw.instance_count]) |p| {
                     checked += 1;
                     outside += @intFromBool(p.instance < base or s.drawn(p.instance - base) == null);
+                    if (p.instance < self.with_pairs.bit_length) self.with_pairs.set(p.instance);
                 };
-                self.report(outside == 0, "world flight step {d}, after a release: {d} of {d} pairs name an instance outside the loaded slots' drawn kinds", .{ self.index, outside, checked });
-                try self.nextFlightStep();
+                if (self.released) self.report(outside == 0, "world flight step {d}, after a release: {d} of {d} pairs name an instance outside the loaded slots' drawn kinds", .{ self.index, outside, checked });
+                self.step = .flight_far;
             },
+            .flight_far => try self.checkFlightFar(std.mem.bytesAsSlice(u32, bytes)),
             .occlusion, .done => unreachable,
         }
+    }
+
+    /// The far instances of the flight step against the CPU's, and against its pairs: outside the band an instance
+    /// is drawn one way, and in it both.
+    fn checkFlightFar(self: *WorldTest, far_list: []align(1) const u32) !void {
+        const r = &self.renderer;
+        const s = &r.streamed.?;
+        const base = r.baked_instances.items.len;
+        var got: [shared.far_slots / 2]u32 = @splat(0);
+        var far: std.DynamicBitSetUnmanaged = try .initEmpty(self.allocator, self.with_pairs.bit_length);
+        defer far.deinit(self.allocator);
+        var band: std.DynamicBitSetUnmanaged = try .initEmpty(self.allocator, self.with_pairs.bit_length);
+        defer band.deinit(self.allocator);
+        for (self.flight_counts.far, 0..) |a, slot| {
+            got[slot % shared.far_slots / 2] += a.draw.instance_count;
+            if (a.draw.instance_count > 0) for (far_list[shared.far_header + far_list[slot] ..][0..a.draw.instance_count]) |i| (if (slot % 2 == 1) band else far).set(i);
+        }
+        var both: usize = 0;
+        var neither: usize = 0;
+        var in_band: usize = 0;
+        for (0..s.instances.len) |i| if (s.drawn(i) != null) {
+            const k = base + i;
+            both += @intFromBool(far.isSet(k) and self.with_pairs.isSet(k));
+            neither += @intFromBool(!far.isSet(k) and !band.isSet(k) and !self.with_pairs.isSet(k));
+            in_band += @intFromBool(band.isSet(k));
+        };
+        const levels = r.baked.items[0].voxel_levels.len;
+        var apart: u32 = 0;
+        var total: u32 = 0;
+        for (got[0..levels], self.flight_far[0..levels]) |g, w| {
+            apart += @max(g, w) - @min(g, w);
+            total += w;
+        }
+        self.report(@as(f32, @floatFromInt(apart)) <= pair_tolerance * @as(f32, @floatFromInt(total)) and total > 0 and both == 0 and neither == 0, "world flight step {d}: far instances per voxel level: GPU {any}, CPU {any}; {d} in the band; drawn both ways outside it {d}, neither way {d}", .{ self.index, got[0..levels], self.flight_far[0..levels], in_band, both, neither });
+        try self.nextFlightStep();
     }
 
     fn nextFlightStep(self: *WorldTest) !void {

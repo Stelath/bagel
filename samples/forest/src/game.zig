@@ -16,8 +16,9 @@ const look_speed = 0.003;
 /// Hours of the day per second while an arrow key is held.
 const hours_per_second = 2;
 
-/// Regions of the baked world nearer than this to the camera stay loaded, which is also how far trees draw.
-const world_radius = 512;
+/// Regions of the baked world nearer than this to the camera stay loaded, which is also how far trees draw: past
+/// about 440 m as voxels, which cost too much beyond 1 km, where regional proxies are to take over.
+const world_radius = 1024;
 /// The camera's eye stays at least this far above the ground.
 const eye_height = 1.7;
 
@@ -26,7 +27,7 @@ const View = struct { eye: math.Vec3, yaw: f32, pitch: f32 };
 
 /// Picked from the placement of the worlds of seed 1 (`zig build world`), by world size. `start` shows forest,
 /// meadow and hills; the bench views are `App.bench_view`'s 0 (about 150 m above the ground, across forest and
-/// meadow to the horizon) and 1 (at eye height in dense forest, looking down the slope).
+/// meadow to the horizon) and 1 (at eye height in dense forest, looking down the slope). View 2 is `hilltop`.
 const Views = struct { start: View, bench: [2]View };
 const desktop_views: Views = .{
     .start = .{ .eye = .{ -2867, 200, -2739 }, .yaw = 0.39, .pitch = -0.12 },
@@ -45,6 +46,8 @@ const web_views: Views = .{
 
 var world: *bagel.World = undefined;
 var views: Views = undefined;
+/// Bench view 2: at eye height on the world's highest point, looking across it towards its centre.
+var hilltop: View = undefined;
 var yaw: f32 = 0;
 var pitch: f32 = 0;
 
@@ -55,18 +58,28 @@ pub fn init(app: *bagel.App) !void {
             .{ .kind = "broadleaf", .mesh = "tree" },
             .{ .kind = "conifer", .mesh = "conifer" },
             .{ .kind = "shrub", .mesh = "shrub" },
-            .{ .kind = "rock", .mesh = "rock" },
+            // Rocks are poor as voxels, so they stay clusters until they are small.
+            .{ .kind = "rock", .mesh = "rock", .switch_px = 8 },
         },
         .ground = .{ "density_grass", "density_flowers", "moisture", "density_rock" },
     });
     views = if (world.index.size > 4096) desktop_views else web_views;
+    const half = world.index.size / 2 * 0.8;
+    var top: math.Vec3 = .{ 0, -std.math.inf(f32), 0 };
+    for (0..64) |i| for (0..64) |j| {
+        const x = -half + 2 * half * @as(f32, @floatFromInt(i)) / 63;
+        const z = -half + 2 * half * @as(f32, @floatFromInt(j)) / 63;
+        const y = world.ground.height(x, z);
+        if (y > top[1]) top = .{ x, y, z };
+    };
+    hilltop = .{ .eye = top + math.Vec3{ 0, eye_height, 0 }, .yaw = std.math.atan2(-top[2], -top[0]), .pitch = -0.05 };
     place(app, views.start);
 }
 
 pub fn update(app: *bagel.App, dt: f32) !void {
     const in = &app.input;
     // The benchmark keeps the engine's fixed environment.
-    if (app.bench_view) |v| return place(app, views.bench[v]);
+    if (app.bench_view) |v| return place(app, if (v == 2) hilltop else views.bench[v]);
     const e = &app.environment;
     if (in.held(.right)) e.time_of_day = @mod(e.time_of_day + hours_per_second * dt, 24);
     if (in.held(.left)) e.time_of_day = @mod(e.time_of_day - hours_per_second * dt, 24);

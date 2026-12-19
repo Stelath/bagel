@@ -95,8 +95,8 @@ export fn bagel_smoke() u32 {
     };
     const passed = result orelse {
         smoke_frames += 1;
-        if (smoke_frames < 1000) return 0;
-        std.log.err("self-test did not finish within 1000 frames", .{});
+        if (smoke_frames < 3000) return 0;
+        std.log.err("self-test did not finish within 3000 frames", .{});
         return 2;
     };
     return if (passed) 1 else 2;

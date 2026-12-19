@@ -24,6 +24,46 @@ pub const View = struct {
     near: f32,
 };
 
+/// When instances of a baked mesh with a voxel form turn from clusters to voxels.
+pub const Far = struct {
+    /// An instance whose voxel form's cube projects to fewer pixels than this is drawn from it, unless its mesh has a
+    /// switch of its own; 0 for clusters at every distance, whatever a mesh's own.
+    switch_px: f32 = 32,
+    /// Metres past the switch over which both are drawn, each keeping its share of an ordered dither.
+    band: f32 = 30,
+};
+
+/// How an instance is drawn: shaders/shared.slang's `FarClass`.
+pub const FarClass = struct {
+    clusters: bool = true,
+    voxels: bool = false,
+    /// Of its voxel form.
+    level: u32 = 0,
+    /// 0 outside the band, else 1 to 15.
+    dither: u32 = 0,
+};
+
+/// shaders/shared.slang's `farClass` for `instance` of `mesh`, in the same arithmetic order.
+pub fn farClass(view: View, mesh: baked.Mesh, far: Far, instance: Instance) FarClass {
+    var f: FarClass = .{};
+    const levels = mesh.voxel_levels;
+    if (levels.len == 0 or !(far.switch_px > 0)) return f;
+    const l0 = levels[0];
+    const size = l0.voxel_size * @as(f32, @floatFromInt(@max(l0.dims[0], l0.dims[1], l0.dims[2])));
+    const centre = @as(math.Vec3, instance.position) + math.rotate(instance.rotation, mesh.bounds[0..3].*) * @as(math.Vec3, @splat(instance.scale));
+    const d = math.length(centre - view.eye);
+    const into = d - size * instance.scale * view.proj_px / far.switch_px;
+    if (into < 0) return f;
+    f.voxels = true;
+    if (far.band > 0 and into < far.band) f.dither = 1 + @as(u32, @intFromFloat(into / far.band * 15)) else f.clusters = false;
+    var voxel_px = l0.voxel_size * instance.scale * view.proj_px / d;
+    while (f.level + 1 < levels.len and voxel_px * 2 <= 1) {
+        voxel_px *= 2;
+        f.level += 1;
+    }
+    return f;
+}
+
 /// `err` (mesh units) projected to pixels at the nearest point of `sphere` (mesh space) on `instance`.
 pub fn pixels(view: View, instance: Instance, sphere: [4]f32, err: f32) f32 {
     const centre = @as(math.Vec3, instance.position) + math.rotate(instance.rotation, sphere[0..3].*) * @as(math.Vec3, @splat(instance.scale));
@@ -108,12 +148,21 @@ pub fn kept(view: View, instance: Instance, b: Bounds) bool {
     return !(math.dot(math.rotate(instance.rotation, b.cone[0..3].*), d) > math.length(d) * b.cone[3] + radius * (1 + b.cone[3]));
 }
 
-/// The number of (instance, cluster) pairs the selection pass appends for one mesh's instances, without occlusion;
-/// `bounds` is `clusterBounds` of the mesh.
-pub fn countPairs(view: View, mesh: baked.Mesh, bounds: []const Bounds, instances: []const Instance) u32 {
-    var pairs: u32 = 0;
+/// Adds to `levels` the instances of `mesh` the selection pass draws as voxels at each level, without occlusion.
+pub fn countFar(view: View, mesh: baked.Mesh, far: Far, instances: []const Instance, levels: []u32) void {
     for (instances) |instance| {
         if (!cull.visible(view.planes, mesh.bounds, instance)) continue;
+        const f = farClass(view, mesh, far, instance);
+        if (f.voxels) levels[f.level] += 1;
+    }
+}
+
+/// The number of (instance, cluster) pairs the selection pass appends for one mesh's instances, without occlusion;
+/// `bounds` is `clusterBounds` of the mesh.
+pub fn countPairs(view: View, mesh: baked.Mesh, far: Far, bounds: []const Bounds, instances: []const Instance) u32 {
+    var pairs: u32 = 0;
+    for (instances) |instance| {
+        if (!cull.visible(view.planes, mesh.bounds, instance) or !farClass(view, mesh, far, instance).clusters) continue;
         const centre = @as(math.Vec3, instance.position) + math.rotate(instance.rotation, mesh.bounds[0..3].*) * @as(math.Vec3, @splat(instance.scale));
         // No cluster of this instance is nearer than this, so it bounds every projected error from above.
         const nearest = @max(math.length(centre - view.eye) - mesh.bounds[3] * instance.scale, view.near);
@@ -303,7 +352,7 @@ test "early stop gives the same pairs as the full walk" {
         };
         try testing.expect(visible > 100 and visible < instances.items.len);
         try testing.expect(full > visible);
-        try testing.expectEqual(full, countPairs(view, mesh, bounds, instances.items));
+        try testing.expectEqual(full, countPairs(view, mesh, .{}, bounds, instances.items));
     }
 }
 
