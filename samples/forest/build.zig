@@ -56,7 +56,9 @@ fn localMeshes(b: *std.Build, root: []const u8, generated: std.Build.LazyPath) [
     for (kinds) |k| {
         if (have(b, root, k.converted)) {
             std.debug.print("-Dassets: {s} from {s}\n", .{ k.name, k.converted });
-            meshes.append(b.allocator, .{ .name = k.name, .source = need(b, root, k.converted) }) catch @panic("OOM");
+            // Wood at 2 pixels of error: a scanned oak's twigs are under a pixel across and several long from 30 m
+            // out, so at 1 they were three quarters of a forest view's triangles, 26 for each pixel they won.
+            meshes.append(b.allocator, .{ .name = k.name, .source = need(b, root, k.converted), .wood_error = 2 }) catch @panic("OOM");
             continue;
         }
         std.debug.print("-Dassets: no {s} (made by tools/convert_trees.sh), so the {s} is as before\n", .{ k.converted, k.name });

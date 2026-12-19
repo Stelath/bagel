@@ -19,11 +19,13 @@ pub fn main(init: std.process.Init) !u8 {
     var fixed_size: ?[2]u32 = null;
     var windowed = false;
     var shot: Shot = .{};
-    // Diagnostics: `--passes` times the benchmark pass by pass, `--without PART` switches a part of culling, the
-    // sun's shadows or their cache, or the anti-aliasing off, `--tint-cascades` tints the sun's light by its shadow
-    // cascade, `--error PX` draws clusters at that many pixels of error instead of one, `--switch PX` draws meshes
-    // from their voxel form below that many pixels (0: never), `--scale S` draws the scene at S of the surface.
+    // Diagnostics: `--passes` times the benchmark pass by pass, `--split` says where its triangles go, `--without
+    // PART` switches a part of culling, the sun's shadows or their cache, or the anti-aliasing off, `--tint-cascades`
+    // tints the sun's light by its shadow cascade, `--error PX` draws clusters at that many pixels of error instead of
+    // one, `--switch PX` draws meshes from their voxel form below that many pixels (0: never), `--scale S` draws the
+    // scene at S of the surface.
     var passes = false;
+    var split = false;
     var culling: bagel.Culling = .{};
     var shadows: bagel.Shadows = .{};
     var antialias = true;
@@ -42,6 +44,10 @@ pub fn main(init: std.process.Init) !u8 {
         }
         if (std.mem.eql(u8, args[i], "--passes")) {
             passes = true;
+            continue;
+        }
+        if (std.mem.eql(u8, args[i], "--split")) {
+            split = true;
             continue;
         }
         if (std.mem.eql(u8, args[i], "--tint-cascades")) {
@@ -157,6 +163,7 @@ pub fn main(init: std.process.Init) !u8 {
         if (bench and frames == bench_frames) {
             try printBench(&app, &device, offscreen, start, frames, gpu_seconds, gpu_frames);
             if (passes) breakdown.print();
+            if (split) try bagel.split.print(&app, &device);
             if (app.bench_view == 2) break;
             try startBenchView(&app, app.bench_view.? + 1, shot.time);
             start = bagel.platform.now();
@@ -225,7 +232,7 @@ const Breakdown = struct {
 const Shot = struct { path: ?[]const u8 = null, view: ?u32 = null, time: ?f32 = null, look: ?[6]f32 = null, sequence: u32 = 0, move: [4]f32 = @splat(0), reference: bool = false };
 
 fn usage() u8 {
-    std.debug.print("the options are --smoke, --bench, --window, --size WIDTHxHEIGHT, --scale FRACTION, and --frame FILE.ppm with --view N, --look X,Y,Z,X,Y,Z, --time HOURS, --sequence N, --move DX,DY,DZ,TURN and --reference; for diagnostics --passes, --without occlusion|instances|clusters|frustum|cones|shadows|shadow-cache|taa, --tint-cascades, --error PIXELS and --switch PIXELS; --time HOURS also sets the benchmark's time of day\n", .{});
+    std.debug.print("the options are --smoke, --bench, --window, --size WIDTHxHEIGHT, --scale FRACTION, and --frame FILE.ppm with --view N, --look X,Y,Z,X,Y,Z, --time HOURS, --sequence N, --move DX,DY,DZ,TURN and --reference; for diagnostics --passes, --split, --without occlusion|instances|clusters|frustum|cones|shadows|shadow-cache|taa, --tint-cascades, --error PIXELS and --switch PIXELS; --time HOURS also sets the benchmark's time of day\n", .{});
     return 2;
 }
 
