@@ -30,7 +30,7 @@ pub fn build(b: *std.Build) void {
         .name = "forest",
         .root = b.path("src/game.zig"),
         .meshes = if (assets) |root| localMeshes(b, root, generated) else &stand_in_meshes,
-        .ground = if (assets) |root| localGround(b, root) else standInGround(b, ground_images),
+        .ground = if (assets) |root| localGround(b, root, ground_images) else standInGround(b, ground_images),
         .world = world.generate(b, 8192)[1],
         // The browser holds its whole world in memory.
         .web_world = world.generate(b, 2048)[1],
@@ -98,6 +98,7 @@ fn localMeshes(b: *std.Build, root: []const u8, generated: std.Build.LazyPath) [
 
 /// The stand-in ground sets, one per layer of tools/ground.zig, under the names src/game.zig gives the layers.
 fn standInGround(b: *std.Build, images: std.Build.LazyPath) []const bagel.GroundSource {
+    // In the order of tools/ground.zig's layers and localGround's scans.
     const names = [_][]const u8{ "litter", "meadow", "moss", "rock", "pebbles" };
     const sizes = [_]f32{ 2.5, 2, 1, 2, 2 };
     const sets = b.allocator.alloc(bagel.GroundSource, names.len) catch @panic("OOM");
@@ -113,8 +114,9 @@ fn standInGround(b: *std.Build, images: std.Build.LazyPath) []const bagel.Ground
 }
 
 /// The ground sets of `-Dassets`: Megascans surfaces, each as `fab/<folder>_4k/<Name>_4K_<map>.jpg`, under the
-/// stand-ins' names. Their sizes are the scans' own; their textures are baked at 2048, a texel a millimetre or so.
-fn localGround(b: *std.Build, root: []const u8) []const bagel.GroundSource {
+/// stand-ins' names, and the stand-in where the folder has no such surface. Their sizes are the scans' own; their
+/// textures are baked at 2048, a texel a millimetre or so.
+fn localGround(b: *std.Build, root: []const u8, images: std.Build.LazyPath) []const bagel.GroundSource {
     const scans = [_]struct { name: []const u8, folder: []const u8, file: []const u8, size: f32 }{
         // Brown needles and roots over grey slabs: the floor under the trees.
         .{ .name = "litter", .folder = "rocky_forest_floor_vl0gbbwo", .file = "Rocky_Forest_Floor_vl0gbbwo", .size = 2.5 },
@@ -126,8 +128,12 @@ fn localGround(b: *std.Build, root: []const u8) []const bagel.GroundSource {
         // Rounded stones: the stream's bed and banks.
         .{ .name = "pebbles", .folder = "pebble_ground_uk1medslw", .file = "Pebble_Ground_uk1medslw", .size = 2 },
     };
-    const sets = b.allocator.alloc(bagel.GroundSource, scans.len) catch @panic("OOM");
+    const sets = b.allocator.dupe(bagel.GroundSource, standInGround(b, images)) catch @panic("OOM");
     for (sets, scans) |*set, s| {
+        if (!have(b, root, b.fmt("fab/{s}_4k/{s}_4K_BaseColor.jpg", .{ s.folder, s.file }))) {
+            std.debug.print("-Dassets: no fab/{s}_4k, so the {s} ground is as before\n", .{ s.folder, s.name });
+            continue;
+        }
         const file = struct {
             fn f(bb: *std.Build, r: []const u8, scan: @TypeOf(s), map: []const u8) std.Build.LazyPath {
                 return need(bb, r, bb.fmt("fab/{s}_4k/{s}_4K_{s}.jpg", .{ scan.folder, scan.file, map }));
