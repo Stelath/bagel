@@ -9,6 +9,7 @@ const regions = @import("regions.zig");
 const format = @import("world_format");
 const placement = @import("placement.zig");
 const ground = @import("ground.zig");
+const cover = @import("cover.zig");
 
 test {
     _ = pool;
@@ -19,6 +20,7 @@ test {
     _ = @import("poisson.zig");
     _ = regions;
     _ = @import("density.zig");
+    _ = @import("cover.zig");
 }
 
 const size = 1024;
@@ -26,7 +28,7 @@ const size = 1024;
 /// SHA-256 over every output of the 1024 m world for seed 1 (see world.Written). Both Debug and
 /// ReleaseFast run this test, so a match here means every mode and thread count writes the same bytes.
 /// It changes whenever the generator does: print the new one with `zig build world -Dworld-size=1024`.
-const expected = "fbc5c04e72724de07c40b18b5177c5ed5cdae28ae3d07b699e0292aeb236d60c";
+const expected = "5e39dc2248284f01f76302d5baee0f8c1a09c3d832699e8adc57f5557a8dd6ac";
 
 test "same seed, same bytes, for 1, 3 and 10 threads" {
     const gpa = testing.allocator;
@@ -76,6 +78,18 @@ test "a world's instances, height map, region and index files" {
     for (0..x.maps.count) |i| {
         _ = try format.readMap(x, try tmp.dir.readFileAlloc(io, try std.fmt.allocPrint(a, "{s}.r8", .{x.maps.get(i)}), a, .unlimited));
     }
+    // The ground layers' weights add up to 255 at every texel, and each layer covers some of the world.
+    const first = world.map_names.len - cover.layers.len;
+    var covered: [cover.layers.len]usize = @splat(0);
+    for (0..w.m * w.m) |i| {
+        var sum: u32 = 0;
+        for (w.maps[first..], &covered) |map, *c| {
+            sum += map[i];
+            if (map[i] > 127) c.* += 1;
+        }
+        try testing.expectEqual(@as(u32, 255), sum);
+    }
+    for (covered) |c| try testing.expect(c > 0);
     var lines = (try format.readStream(try tmp.dir.readFileAlloc(io, "stream.bin", a, .unlimited))).lines();
     for (w.stream.lines) |line| try testing.expectEqual(line.len, lines.next().?.len);
 

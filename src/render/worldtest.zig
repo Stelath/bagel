@@ -32,6 +32,7 @@ const world_files = @import("../world/files.zig");
 const Environment = @import("environment.zig").Environment;
 const occlusion_test = @import("occlusiontest.zig");
 const selftest = @import("selftest.zig");
+const ground_test = @import("groundtest.zig");
 
 const environment: Environment = .{};
 const radius = 512;
@@ -99,13 +100,13 @@ pub const WorldTest = struct {
         const kinds = try allocator.alloc(@import("streamed.zig").Kind, w.index.kinds.count);
         defer allocator.free(kinds);
         for (kinds, 0..) |*k, i| k.* = .{ .mesh = if (i + 1 < kinds.len) r.meshes.items[id].baked else null, .scale = if (i == 0) 0.5 else 1 };
-        var maps: [4][]u8 = undefined;
-        for (&maps) |*m| {
-            m.* = try allocator.alloc(u8, @as(usize, w.index.texels) * w.index.texels);
-            @memset(m.*, 128);
-        }
-        defer for (maps) |m| allocator.free(m);
-        try r.drawWorld(allocator, w, kinds, maps);
+        // One flat layer: these checks are of the ground's shape; groundtest.zig's are of its layers.
+        const set = try ground_test.Set.init(allocator, .{ .colour = .{ 0.1, 0.1, 0.1 }, .pattern = 0 });
+        defer set.deinit(allocator);
+        const weights = try allocator.alloc(u8, @as(usize, w.index.texels) * w.index.texels);
+        defer allocator.free(weights);
+        @memset(weights, 255);
+        try r.drawWorld(allocator, w, kinds, &.{.{ .set = set.mesh(), .weights = weights }});
         const t = &r.terrain.?;
 
         const g = w.ground;
@@ -137,7 +138,7 @@ pub const WorldTest = struct {
             .color_format = .r32_uint,
             .depth = .{ .compare = .greater, .write = true },
             .cull_mode = .back,
-            .bindings = terrain.Terrain.bindings[0..4],
+            .bindings = terrain.Terrain.bindings[0..terrain.Terrain.height_bindings],
         });
         return .{
             .allocator = allocator,
@@ -227,7 +228,7 @@ pub const WorldTest = struct {
                 }
                 const v = self.view();
                 const t = &self.renderer.terrain.?;
-                t.prepare(d, v.view_proj, v.lod, size);
+                t.prepare(d, v.view_proj, v.lod, v.ray, size);
                 var pass = f.beginRenderPass(.{ .color = .{ .texture = self.depth.ids, .clear = @splat(render.no_id) }, .depth = .{ .texture = self.depth.target.? } });
                 t.draw(&pass, self.depth.pipeline, self.depth.group);
                 pass.end();

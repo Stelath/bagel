@@ -10,6 +10,13 @@ pub fn build(b: *std.Build) void {
         .name = "stand-ins-test",
         .root_module = b.createModule(.{ .root_source_file = b.path("tools/stand_ins.zig"), .target = b.graph.host }),
     })).step);
+    // The stand-in ground sets, generated likewise (tools/ground.zig).
+    const ground = b.createModule(.{ .root_source_file = b.path("tools/ground.zig"), .target = b.graph.host, .optimize = .ReleaseFast });
+    const ground_images = b.addRunArtifact(b.addExecutable(.{ .name = "ground", .root_module = ground })).addOutputDirectoryArg("ground");
+    tests.dependOn(&b.addRunArtifact(b.addTest(.{
+        .name = "ground-test",
+        .root_module = b.createModule(.{ .root_source_file = b.path("tools/ground.zig"), .target = b.graph.host, .optimize = .ReleaseFast }),
+    })).step);
     const world = worldBake(b, tests);
     // The tree first: the self-test draws the game's first mesh.
     const stand_in_meshes = [_]bagel.MeshSource{
@@ -23,6 +30,7 @@ pub fn build(b: *std.Build) void {
         .name = "forest",
         .root = b.path("src/game.zig"),
         .meshes = if (assets) |root| localMeshes(b, root, generated) else &stand_in_meshes,
+        .ground = if (assets) |root| localGround(b, root) else standInGround(b, ground_images),
         .world = world.generate(b, 8192)[1],
         // The browser holds its whole world in memory.
         .web_world = world.generate(b, 2048)[1],
@@ -86,6 +94,57 @@ fn localMeshes(b: *std.Build, root: []const u8, generated: std.Build.LazyPath) [
         meshes.append(b.allocator, .{ .name = "rock", .source = need(b, root, "polyhaven/models/rock_moss_set_02/rock_moss_set_02_2k.gltf"), .node = "rock_moss_set_02_rock10" }) catch @panic("OOM");
     }
     return meshes.items;
+}
+
+/// The stand-in ground sets, one per layer of tools/ground.zig, under the names src/game.zig gives the layers.
+fn standInGround(b: *std.Build, images: std.Build.LazyPath) []const bagel.GroundSource {
+    const names = [_][]const u8{ "litter", "meadow", "moss", "rock", "pebbles" };
+    const sizes = [_]f32{ 2.5, 2, 1, 2, 2 };
+    const sets = b.allocator.alloc(bagel.GroundSource, names.len) catch @panic("OOM");
+    for (sets, names, sizes) |*set, name, size| set.* = .{
+        .name = name,
+        .size = size,
+        .base_color = images.path(b, b.fmt("{s}_color.png", .{name})),
+        .normal = images.path(b, b.fmt("{s}_normal.png", .{name})),
+        .roughness = images.path(b, b.fmt("{s}_roughness.png", .{name})),
+        .height = images.path(b, b.fmt("{s}_height.png", .{name})),
+    };
+    return sets;
+}
+
+/// The ground sets of `-Dassets`: Megascans surfaces, each as `fab/<folder>_4k/<Name>_4K_<map>.jpg`, under the
+/// stand-ins' names. Their sizes are the scans' own; their textures are baked at 2048, a texel a millimetre or so.
+fn localGround(b: *std.Build, root: []const u8) []const bagel.GroundSource {
+    const scans = [_]struct { name: []const u8, folder: []const u8, file: []const u8, size: f32 }{
+        // Brown needles and roots over grey slabs: the floor under the trees.
+        .{ .name = "litter", .folder = "rocky_forest_floor_vl0gbbwo", .file = "Rocky_Forest_Floor_vl0gbbwo", .size = 2.5 },
+        // Grass, weeds and soil: the open ground.
+        .{ .name = "meadow", .folder = "forest_floor_sfjmafua", .file = "Forest_Floor_sfjmafua", .size = 2 },
+        .{ .name = "moss", .folder = "mossy_forest_floor_vfylbge", .file = "Mossy_Forest_Floor_vfylbge", .size = 1 },
+        // Broken rock: crags and scree.
+        .{ .name = "rock", .folder = "river_bank_rocks_tcnjehgs", .file = "River_Bank_Rocks_tcnjehgs", .size = 2 },
+        // Rounded stones: the stream's bed and banks.
+        .{ .name = "pebbles", .folder = "pebble_ground_uk1medslw", .file = "Pebble_Ground_uk1medslw", .size = 2 },
+    };
+    const sets = b.allocator.alloc(bagel.GroundSource, scans.len) catch @panic("OOM");
+    for (sets, scans) |*set, s| {
+        const file = struct {
+            fn f(bb: *std.Build, r: []const u8, scan: @TypeOf(s), map: []const u8) std.Build.LazyPath {
+                return need(bb, r, bb.fmt("fab/{s}_4k/{s}_4K_{s}.jpg", .{ scan.folder, scan.file, map }));
+            }
+        }.f;
+        std.debug.print("-Dassets: ground {s} from fab/{s}_4k\n", .{ s.name, s.folder });
+        set.* = .{
+            .name = s.name,
+            .size = s.size,
+            .base_color = file(b, root, s, "BaseColor"),
+            .normal = file(b, root, s, "Normal"),
+            .roughness = file(b, root, s, "Roughness"),
+            .height = file(b, root, s, "Displacement"),
+            .max_texture_size = 2048,
+        };
+    }
+    return sets;
 }
 
 fn have(b: *std.Build, root: []const u8, file: []const u8) bool {

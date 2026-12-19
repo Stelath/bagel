@@ -94,12 +94,20 @@ pub const WorldKind = struct {
     switch_px: ?f32 = null,
 };
 
+/// One layer of the ground `App.drawWorld` blends: what it looks like, and where it lies.
+pub const GroundLayer = struct {
+    /// A ground set, as `.ground` of `addGame` names it: its textures and their repeat in metres.
+    set: []const u8,
+    /// The world's map (as its index names it) of how much of the ground is this layer, 0 to 1. Where the
+    /// layers' maps do not add up to 1, the shader divides by their sum.
+    map: []const u8,
+};
+
 pub const WorldDrawing = struct {
     /// Kinds not listed are not drawn.
     kinds: []const WorldKind,
-    /// The world's maps (as its index names them) that colour the ground: grass cover, flowers, moisture and
-    /// rock, each 0 to 1.
-    ground: [4][]const u8,
+    /// The ground's layers, 1 to 8. Each pixel blends at most the three that weigh most there.
+    ground: []const GroundLayer,
 };
 
 /// Engine state handed to the game's `init` and `update`. An entry point runs
@@ -193,14 +201,24 @@ pub const App = struct {
             if (k.switch_px) |px| self.renderer.setSwitch(entry.value_ptr.*, px);
             kinds[i] = .{ .mesh = self.renderer.meshes.items[entry.value_ptr.*].baked, .scale = k.scale };
         }
-        var maps: [4][]u8 = undefined;
+        const layers = try self.allocator.alloc(@import("render/terrain.zig").Layer, d.ground.len);
+        defer self.allocator.free(layers);
+        const blobs = try self.allocator.alloc([]const u8, d.ground.len);
+        defer self.allocator.free(blobs);
         var read: usize = 0;
-        defer for (maps[0..read]) |m| self.allocator.free(m);
-        for (&maps, d.ground) |*m, map| {
-            m.* = try w.readMap(self.allocator, map);
+        defer for (layers[0..read], blobs[0..read]) |l, blob| {
+            self.allocator.free(l.weights);
+            files.free(self.allocator, blob);
+        };
+        for (layers, blobs, d.ground) |*l, *blob, g| {
+            blob.* = try files.loadGround(self.io, self.allocator, g.set);
+            l.* = .{ .set = baked.read(blob.*) catch unreachable, .weights = w.readMap(self.allocator, g.map) catch |err| {
+                files.free(self.allocator, blob.*);
+                return err;
+            } };
             read += 1;
         }
-        try self.renderer.drawWorld(self.allocator, w, kinds, maps);
+        try self.renderer.drawWorld(self.allocator, w, kinds, layers);
     }
 
     /// Updates the world until every region within its radius of the camera is loaded and on the GPU. For
