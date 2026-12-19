@@ -16,9 +16,13 @@ const look_speed = 0.003;
 /// Hours of the day per second while an arrow key is held.
 const hours_per_second = 2;
 
-/// Regions of the baked world nearer than this to the camera stay loaded, which is also how far trees draw: past
-/// about 440 m as voxels, which cost too much beyond 1 km, where regional proxies are to take over.
-const world_radius = 1024;
+/// Trees and shrubs draw from their instances nearer than this, past about 440 m as voxels, and over the engine's
+/// 100 m band after it, which the regions kept loaded reach to and no further; past it trees draw from the world's
+/// canopy maps (tools/world/canopy.zig).
+const handover = 1000;
+const world_radius = handover + 100;
+/// With `--without canopy`: every region loaded, so instances draw to the horizon.
+const horizon_radius = 12_000;
 /// The camera's eye stays at least this far above the ground.
 const eye_height = 1.7;
 
@@ -52,7 +56,7 @@ var yaw: f32 = 0;
 var pitch: f32 = 0;
 
 pub fn init(app: *bagel.App) !void {
-    world = try app.openWorld(world_radius);
+    world = try app.openWorld(if (app.canopy) world_radius else horizon_radius);
     try app.drawWorld(.{
         .kinds = &.{
             .{ .kind = "broadleaf", .mesh = "tree" },
@@ -70,6 +74,7 @@ pub fn init(app: *bagel.App) !void {
             .{ .set = "rock", .map = "ground_rock" },
             .{ .set = "pebbles", .map = "ground_pebbles" },
         },
+        .canopy = if (app.canopy) .{ .shape = "canopy_shape", .look = "canopy_look", .handover = handover } else null,
     });
     views = if (world.index.size > 4096) desktop_views else web_views;
     const half = world.index.size / 2 * 0.8;

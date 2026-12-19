@@ -18,7 +18,6 @@ pub fn build(b: *std.Build) void {
         .name = "ground-test",
         .root_module = b.createModule(.{ .root_source_file = b.path("tools/ground.zig"), .target = b.graph.host, .optimize = .ReleaseFast }),
     })).step);
-    const world = worldBake(b, tests);
     // The tree first: the self-test draws the game's first mesh. Foliage at 2 pixels of error: under temporal
     // anti-aliasing the canopy keeps its brightness and detail and draws a quarter fewer triangles (docs/plan.md).
     const stand_in_meshes = [_]bagel.MeshSource{
@@ -28,10 +27,15 @@ pub fn build(b: *std.Build) void {
         .{ .name = "rock", .source = generated.path(b, "rock.gltf") },
     };
     const assets = b.option([]const u8, "assets", "A folder of downloaded models that replace the stand-in meshes (see README.md)");
+    const meshes = if (assets) |root| localMeshes(b, root, generated) else &stand_in_meshes;
+    // Baked here, since the world bake reads the trees' and shrubs' voxel forms for the canopy.
+    const blobs = bagel.bakeMeshes(b, meshes);
+    const world = worldBake(b, tests, blobs.desktop);
     bagel.addGame(b, .{
         .name = "forest",
         .root = b.path("src/game.zig"),
-        .meshes = if (assets) |root| localMeshes(b, root, generated) else &stand_in_meshes,
+        .meshes = meshes,
+        .baked = blobs,
         .ground = if (assets) |root| localGround(b, root, ground_images) else standInGround(b, ground_images),
         .world = world.generate(b, 8192)[1],
         // The browser holds its whole world in memory.
@@ -179,14 +183,15 @@ fn need(b: *std.Build, root: []const u8, file: []const u8) std.Build.LazyPath {
 /// The world bake (tools/world), which writes its files with the engine's own writers. `zig build world`
 /// generates a world into the build cache with `-Dworld-seed` and `-Dworld-size`, rerun only when the
 /// tool or its options change; the game gets the 8 km world on desktop and the 2 km one in the browser,
-/// both of that seed. `zig build test` runs the tool's tests in Debug and ReleaseFast, and
+/// both of that seed, with canopy maps from the voxel forms of `blobs`, the meshes' in `stand_in_meshes`'s order.
+/// `zig build test` runs the tool's tests in Debug and ReleaseFast, and
 /// `zig build world-pictures -- <folder> [--seed N] [--size metres]` draws trial pictures.
-fn worldBake(b: *std.Build, tests: *std.Build.Step) WorldBake {
+fn worldBake(b: *std.Build, tests: *std.Build.Step, blobs: []const std.Build.LazyPath) WorldBake {
     const seed = b.option(u32, "world-seed", "Seed of the generated world (default 1)") orelse 1;
     const size = b.option(u32, "world-size", "Side of `zig build world`'s world in metres (default 8192)") orelse 8192;
     const format = bagel.worldFormatModule(b);
-    const imports: []const std.Build.Module.Import = &.{.{ .name = "world_format", .module = format }};
-    const bake: WorldBake = .{ .seed = seed, .tool = b.addExecutable(.{ .name = "world", .root_module = b.createModule(.{
+    const imports: []const std.Build.Module.Import = &.{ .{ .name = "world_format", .module = format }, .{ .name = "baked", .module = bagel.bakedFormatModule(b) } };
+    const bake: WorldBake = .{ .seed = seed, .blobs = blobs, .tool = b.addExecutable(.{ .name = "world", .root_module = b.createModule(.{
         .root_source_file = b.path("tools/world/main.zig"),
         .target = b.graph.host,
         .optimize = .ReleaseFast,
@@ -216,13 +221,23 @@ fn worldBake(b: *std.Build, tests: *std.Build.Step) WorldBake {
 
 const WorldBake = struct {
     seed: u32,
+    /// Empty while meshoptimizer is being fetched.
+    blobs: []const std.Build.LazyPath,
     tool: *std.Build.Step.Compile,
+
+    /// The world's kinds in its canopy, each with its mesh's index in `blobs`: not shrubs and rocks, which instances
+    /// beyond the hand-over draw at under a pixel, so in the canopy would cover meadows as forest.
+    const canopy_kinds = [_]struct { []const u8, usize }{ .{ "broadleaf", 0 }, .{ "conifer", 1 } };
 
     /// Generates a world `size` metres a side; returns the step and the folder.
     fn generate(w: WorldBake, b: *std.Build, size: u32) struct { *std.Build.Step.Run, std.Build.LazyPath } {
         const run = b.addRunArtifact(w.tool);
         const dir = run.addOutputDirectoryArg("world");
         run.addArgs(&.{ "--seed", b.fmt("{d}", .{w.seed}), "--size", b.fmt("{d}", .{size}) });
+        if (w.blobs.len > 0) for (canopy_kinds) |k| {
+            run.addArg("--voxels");
+            run.addPrefixedFileArg(b.fmt("{s}=", .{k[0]}), w.blobs[k[1]]);
+        };
         return .{ run, dir };
     }
 };

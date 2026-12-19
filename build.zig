@@ -8,6 +8,9 @@ pub const Game = struct {
     root: std.Build.LazyPath,
     /// Meshes baked on the build machine for clustered LOD. The game adds each with `app.addBakedMesh(name)`.
     meshes: []const MeshSource = &.{},
+    /// `meshes` as `bakeMeshes` already baked them, when the project needs the blobs itself, as a world generator
+    /// reading the voxel forms does; null to bake them here.
+    baked: ?Blobs = null,
     /// A baked world's folder (`index.bin` and the files it lists; see src/world/format.zig), often the
     /// output of a generator the project runs at build time. The game opens it with `app.openWorld`.
     /// Desktop builds install it beside the executable as `world/`; the browser build embeds it.
@@ -79,7 +82,7 @@ pub fn build(b: *std.Build) void {
     tests.addImport("world_format", worldFormat(b, b));
     const meshoptimizer_lib = meshoptimizer(b, b); // before the loop, so both packages are fetched in one pass
     // The shared-struct test compares Zig layouts with slangc's reflection for every format.
-    for ([_][]const u8{ "cull", "select", "visibility", "resolve", "tone", "atmosphere", "skyprobe", "terrain", "pyramid", "voxel", "terrainshadow", "taa", "gi" }) |name| for ([_]Gpu{ .metal, .vulkan, .webgpu }) |gpu| {
+    for ([_][]const u8{ "cull", "select", "visibility", "resolve", "tone", "atmosphere", "skyprobe", "terrain", "pyramid", "voxel", "terrainshadow", "taa", "canopy", "gi" }) |name| for ([_]Gpu{ .metal, .vulkan, .webgpu }) |gpu| {
         const slangc, _ = slangCompile(b, b, name, gpu) orelse return;
         slangc.addArg("-reflection-json");
         const json = slangc.addOutputFileArg(b.fmt("{s}.json", .{name}));
@@ -109,17 +112,23 @@ pub fn build(b: *std.Build) void {
 pub fn addGame(b: *std.Build, game: Game) void {
     const engine = b.dependencyFromBuildZig(@This(), .{});
     const optimize = b.standardOptimizeOption(.{});
-    const meshes = bakeMeshes(b, engine.builder, game.meshes);
+    const meshes = game.baked orelse bakeMeshesOf(b, engine.builder, game.meshes);
     const ground = bakeGround(b, engine.builder, game.ground);
     addDesktop(b, engine, game, optimize, meshes.desktop, ground.desktop);
     addWeb(b, engine, game, optimize, meshes.web, ground.web);
 }
 
-const Blobs = struct { desktop: []const std.Build.LazyPath = &.{}, web: []const std.Build.LazyPath = &.{} };
+pub const Blobs = struct { desktop: []const std.Build.LazyPath = &.{}, web: []const std.Build.LazyPath = &.{} };
 
 /// Runs the bake tool on each of `meshes`; returns the blobs in the same order, for the desktop and the browser
 /// (the same blob where the browser's texture limit changes nothing), none while meshoptimizer is being fetched.
-fn bakeMeshes(b: *std.Build, engine: *std.Build, meshes: []const MeshSource) Blobs {
+/// For a project that reads them itself (see src/render/baked.zig and `bakedFormatModule`); it then passes them
+/// to `addGame` as `Game.baked`.
+pub fn bakeMeshes(b: *std.Build, meshes: []const MeshSource) Blobs {
+    return bakeMeshesOf(b, b.dependencyFromBuildZig(@This(), .{}).builder, meshes);
+}
+
+fn bakeMeshesOf(b: *std.Build, engine: *std.Build, meshes: []const MeshSource) Blobs {
     if (meshes.len == 0) return .{}; // so a project that bakes nothing never fetches meshoptimizer
     const lib = meshoptimizer(b, engine) orelse return .{};
     // For the build machine whatever the game's target, and optimised.
@@ -229,6 +238,11 @@ fn worldFiles(b: *std.Build, engine: *std.Build, format: *std.Build.Module, worl
     return module;
 }
 
+/// The baked mesh format (src/render/baked.zig), for a project's own tools to import as `@import("baked")`.
+pub fn bakedFormatModule(b: *std.Build) *std.Build.Module {
+    return bakedModule(b, b.dependencyFromBuildZig(@This(), .{}).builder);
+}
+
 /// The baked mesh format, a module of its own so the engine and the bake tool share one file.
 fn bakedModule(b: *std.Build, engine: *std.Build) *std.Build.Module {
     return b.createModule(.{ .root_source_file = engine.path("src/render/baked.zig") });
@@ -319,7 +333,7 @@ fn addWeb(
 }
 
 /// The engine's shaders, each embedded as "shaders/<name>" in the active backend's format.
-const shaders = [_][]const u8{ "cull", "mesh", "select", "visibility", "resolve", "tone", "reference", "furnace", "sampling", "atmosphere", "skylight", "skyprobe", "terrain", "heightprobe", "pyramid", "far", "voxel", "depthprobe", "terrainshadow", "shadowlayer", "taa", "gibuild", "giinject", "gi", "giprobe" };
+const shaders = [_][]const u8{ "cull", "mesh", "select", "visibility", "resolve", "tone", "reference", "furnace", "sampling", "atmosphere", "skylight", "skyprobe", "terrain", "heightprobe", "pyramid", "far", "voxel", "depthprobe", "terrainshadow", "shadowlayer", "taa", "canopy", "gibuild", "giinject", "gi", "giprobe" };
 
 /// slangc's target name and the output extension for each backend.
 const shader_formats = std.EnumArray(Gpu, [2][]const u8).init(.{

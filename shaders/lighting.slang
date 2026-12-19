@@ -180,19 +180,10 @@ float3 visibleNormal(float3x3 s, float3 v, float u1, float u2) {
 /// shifted, it averages out over a crown's voxels, as 64 fixed points would.
 static const uint VOXEL_SAMPLES = 8;
 
-/// Radiance leaving voxel record `r` (`baked.Voxel`) of an instance turned by `q`, at `world`, towards `eye`, through
-/// the haze; `seed` shifts the samples. The surfaces' normals inside are an SGGX distribution (Heitz et al. 2015) with their second moment,
-/// thin surfaces weighed twice as both their sides face out. The mesh's own shading is
-/// averaged over the normals the viewer sees, `VOXEL_SAMPLES` of them: thin surfaces lit by |n.l| and from both
-/// sides, solid ones by max(n.l, 0) and from their own side, and each its GGX highlight where the sun is on the side
-/// the viewer sees, so the highlight is the surfaces' lobe spread by their normals and shadowed where they turn
-/// away. The sky is six irradiance samples along the instance's axes.
-float3 shadeVoxel(uint4 r, uint seed, float4 q, float3 world, float3 eye) {
-    float3 albedo = float3(unorm8(r.x, 0), unorm8(r.x, 8), unorm8(r.x, 16));
-    albedo = select(albedo <= 0.04045, albedo / 12.92, pow((albedo + 0.055) / 1.055, 2.4));
-    float3 md = float3(unorm8(r.y, 16), unorm8(r.y, 24), unorm8(r.z, 0));
-    float3 mo = 0.5 * float3(snorm8(r.z, 8), snorm8(r.z, 16), snorm8(r.z, 24)); // xy, xz, yz
-    float roughness = max(unorm8(r.w, 24), MIN_ROUGHNESS);
+/// `shadeVoxel`'s shading of surfaces of linear `albedo` and `roughness` whose normals' weighted second moment has
+/// diagonal `md` and off-diagonal `mo` (xy, xz, yz), as `baked.Voxel` holds them, in a frame turned by `q`.
+float3 shadeMoments(float3 albedo, float3 md, float3 mo, float roughness, uint seed, float4 q, float3 world, float3 eye) {
+    roughness = max(roughness, MIN_ROUGHNESS);
     float alpha = roughness * roughness;
     float4 qc = conjugate(q);
     float3 l = rotate(qc, sky.sun_direction.xyz);
@@ -253,4 +244,19 @@ float3 shadeVoxel(uint4 r, uint seed, float4 q, float3 world, float3 eye) {
         colour = (albedo / PI * sun * lit + sun * fresnel * highlight + sky_specular / PI * kept) / VOXEL_SAMPLES + albedo / PI * e * (front + seen_thin * back) / max(front + back, 1e-6);
     }
     return applyHaze(colour, world);
+}
+
+/// Radiance leaving voxel record `r` (`baked.Voxel`) of an instance turned by `q`, at `world`, towards `eye`, through
+/// the haze; `seed` shifts the samples. The surfaces' normals inside are an SGGX distribution (Heitz et al. 2015) with their second moment,
+/// thin surfaces weighed twice as both their sides face out. The mesh's own shading is
+/// averaged over the normals the viewer sees, `VOXEL_SAMPLES` of them: thin surfaces lit by |n.l| and from both
+/// sides, solid ones by max(n.l, 0) and from their own side, and each its GGX highlight where the sun is on the side
+/// the viewer sees, so the highlight is the surfaces' lobe spread by their normals and shadowed where they turn
+/// away. The sky is six irradiance samples along the instance's axes.
+float3 shadeVoxel(uint4 r, uint seed, float4 q, float3 world, float3 eye) {
+    float3 albedo = float3(unorm8(r.x, 0), unorm8(r.x, 8), unorm8(r.x, 16));
+    albedo = select(albedo <= 0.04045, albedo / 12.92, pow((albedo + 0.055) / 1.055, 2.4));
+    float3 md = float3(unorm8(r.y, 16), unorm8(r.y, 24), unorm8(r.z, 0));
+    float3 mo = 0.5 * float3(snorm8(r.z, 8), snorm8(r.z, 16), snorm8(r.z, 24)); // xy, xz, yz
+    return shadeMoments(albedo, md, mo, unorm8(r.w, 24), seed, q, world, eye);
 }

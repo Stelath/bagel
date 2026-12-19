@@ -19,17 +19,6 @@ struct VsOut {
     nointerpolation uint dither : DITHER;
 };
 
-/// A value in [0, 1) from two words and a salt.
-float hash01(uint2 p, uint salt) {
-    uint h = p.x * 0x8da6b343u ^ p.y * 0xd8163841u ^ salt * 0xcb1ab31fu;
-    h ^= h >> 16;
-    h *= 0x7feb352du;
-    h ^= h >> 15;
-    h *= 0x846ca68bu;
-    h ^= h >> 16;
-    return float(h >> 8) / 16777216.0;
-}
-
 [shader("vertex")]
 VsOut vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     uint slot = vid >> 20;
@@ -60,7 +49,10 @@ VsOut vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     o.dither = 16;
     if ((slot & 1) != 0) {
         float3 centre = inst.position + rotate(inst.rotation, l.bounds.xyz) * inst.scale;
-        o.dither = ditherOf(view, length(centre - view.eye.xyz) - switchDistance(view, l.size, switchOf(view, l.switch_px), inst.scale));
+        float d = length(centre - view.eye.xyz);
+        // The switch's share in the low byte (16 or more past its band), the hand-over's (`handOver`) above.
+        uint into = view.band > 0 ? min(ditherOf(view, d - switchDistance(view, l.size, switchOf(view, l.switch_px), inst.scale)), 16u) : 16;
+        o.dither = into | handoverOf(view, d) << 8;
     }
     return o;
 }
@@ -70,10 +62,11 @@ uint fs_id(VsOut input) : SV_Target {
     return input.id;
 }
 
-/// For the band: keeps the pixels the clusters give up.
+/// For the band: keeps the pixels the clusters give up, and of those the ones the canopy leaves.
 [shader("fragment")]
 uint fs_id_band(VsOut input) : SV_Target {
-    if ((bayer(uint2(input.position.xy)) ^ view.dither) >= input.dither) discard;
+    uint b = bayer(uint2(input.position.xy)) ^ view.dither;
+    if (b >= (input.dither & 0xff) || b < (input.dither >> 8)) discard;
     return input.id;
 }
 
@@ -83,5 +76,5 @@ void fs_shadow(VsOut input) {}
 
 [shader("fragment")]
 void fs_shadow_band(VsOut input) {
-    if (bayer(uint2(input.position.xy)) >= input.dither) discard;
+    if (bayer(uint2(input.position.xy)) >= (input.dither & 0xff)) discard;
 }
