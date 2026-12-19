@@ -46,7 +46,7 @@ VsOut vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     float voxel = l.origin.w * inst.scale;
     float side = voxel * sqrt(blockedArea(r, rotate(conjugate(inst.rotation), to_eye / dist)));
     float px = side * view.proj_px / dist;
-    if (px < 1) side = hash01(uint2(index, record), 7) < px * px ? side / max(px, 1e-6) : 0;
+    if (px < 1) side = hash01(uint2(index, record), 7 + 16 * view.frame) < px * px ? side / max(px, 1e-6) : 0;
     // Placed anywhere in the voxel's square, fixed per instance and voxel, and a pixel further: centred, voxels a
     // few pixels wide cover the pixel centres nearest theirs far more often than the rest, in stripes.
     float2 shift = (float2(hash01(uint2(index, record), 8), hash01(uint2(index, record), 9)) - 0.5) * clamp(voxel - side + dist / view.proj_px, 0, voxel);
@@ -73,7 +73,7 @@ uint fs_id(VsOut input) : SV_Target {
 /// For the band: keeps the pixels the clusters give up.
 [shader("fragment")]
 uint fs_id_band(VsOut input) : SV_Target {
-    if (bayer(uint2(input.position.xy)) >= input.dither) discard;
+    if ((bayer(uint2(input.position.xy)) ^ view.dither) >= input.dither) discard;
     return input.id;
 }
 

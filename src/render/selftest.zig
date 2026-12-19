@@ -36,6 +36,9 @@
 //!
 //! The far field: fartest.zig's checks, on each of the game's baked meshes.
 //!
+//! Then temporal anti-aliasing's: taatest.zig's checks, on a scene of its own. Every line before them draws without
+//! it, since they compare pixels and ids drawn at pixel centres, but for the occlusion checks, which draw under jitter.
+//!
 //! Then, when the game has a world and a baked mesh, worldtest.zig's checks of the world.
 
 const std = @import("std");
@@ -57,6 +60,7 @@ const FarTest = @import("fartest.zig").FarTest;
 const GroundTest = @import("groundtest.zig").GroundTest;
 const ShadowTest = @import("shadowtest.zig").ShadowTest;
 const DepthTest = @import("depthtest.zig").DepthTest;
+const TaaTest = @import("taatest.zig").TaaTest;
 
 /// Noon at midsummer, 45 degrees north, exposed for full sun.
 const environment: Environment = .{};
@@ -373,6 +377,8 @@ pub const SelfTest = struct {
     ground_test: ?GroundTest = null,
     /// The sun shadows' checks, after the ground's; null once done.
     shadow_test: ?ShadowTest = null,
+    /// Temporal anti-aliasing's checks, after the ground's; null once done.
+    taa_test: ?TaaTest = null,
     /// The checks of depth arrays, before all others; null once done.
     depth_test: ?DepthTest,
     /// Check (4)'s furnace: a compute pipeline writing 256 albedos.
@@ -414,8 +420,11 @@ pub const SelfTest = struct {
     };
 
     pub fn init(allocator: std.mem.Allocator, io: std.Io, device: *gpu.Device) !SelfTest {
+        // Every renderer here draws without temporal anti-aliasing: its lines compare pixels and ids drawn at pixel
+        // centres, one frame at a time. The occlusion checks turn it on for theirs, and taatest.zig has its own.
         var renderer = try render.Renderer.init(device);
         errdefer renderer.deinit(allocator);
+        renderer.taa.on = false;
         const box = try renderer.addMesh(allocator, .{ .vertices = mesh.box.vertices, .indices = mesh.box.indices, .bounds = box_bounds });
         const instances = try allocator.alloc(render.Instance, instance_count);
         errdefer allocator.free(instances);
@@ -433,6 +442,7 @@ pub const SelfTest = struct {
 
         var material_renderer = try render.Renderer.init(device);
         errdefer material_renderer.deinit(allocator);
+        material_renderer.taa.on = false;
         material_renderer.texture_size = material_layer_size;
         // The reversed mesh first, so the other's materials and layers start past it in the stream.
         for ([_]bool{ true, false }, material_instances) |reversed, position| {
@@ -443,12 +453,14 @@ pub const SelfTest = struct {
 
         var raster_renderer = try render.Renderer.init(device);
         errdefer raster_renderer.deinit(allocator);
+        raster_renderer.taa.on = false;
         const grid: GridMesh(grid_side) = .init(2, white_material);
         _ = try raster_renderer.addBakedMesh(allocator, grid.mesh());
         try raster_renderer.addInstances(allocator, 0, &.{.{ .position = .{ 0, 0, 0 }, .scale = 1, .rotation = math.axisAngle(.{ 0.6, 0.8, 0 }, 0.5) }});
 
         var probe_renderer = try render.Renderer.init(device);
         errdefer probe_renderer.deinit(allocator);
+        probe_renderer.taa.on = false;
         const sun = environment.sunDirection();
         for ([_]baked.Material{ white_material, leaf_material, card_material }, 0..) |material, i| {
             const quad: GridMesh(1) = .init(probe_side, material);
@@ -473,6 +485,7 @@ pub const SelfTest = struct {
         self.probe = try initProbe(device, &self.probe_renderer.sky);
         self.ground_test = try GroundTest.init(allocator, device);
         self.shadow_test = try ShadowTest.init(allocator, device);
+        self.taa_test = try TaaTest.init(allocator, device);
 
         if (files.names.len == 0) {
             std.log.info("self-test clustered LOD: skipped: the game has no baked mesh", .{});
@@ -495,12 +508,14 @@ pub const SelfTest = struct {
         trees[trees.len - 1] = .{ .position = lone, .scale = 1, .rotation = .{ 0, 0, 0, 1 } };
         var lod_renderer = try render.Renderer.init(device);
         errdefer lod_renderer.deinit(allocator);
+        lod_renderer.taa.on = false;
         _ = try lod_renderer.addBakedMesh(allocator, self.lod_mesh);
         try lod_renderer.addInstances(allocator, 0, trees);
         // Clusters at every distance for the checks of clustered LOD and shading; the far field's have their own.
         lod_renderer.far.switch_px = 0;
         var opaque_renderer = try render.Renderer.init(device);
         errdefer opaque_renderer.deinit(allocator);
+        opaque_renderer.taa.on = false;
         const materials = try allocator.alloc(baked.Material, self.lod_mesh.materials.len);
         defer allocator.free(materials);
         for (materials, self.lod_mesh.materials) |*to, from| {
@@ -529,6 +544,7 @@ pub const SelfTest = struct {
         if (self.world_test) |*w| w.deinit();
         if (self.ground_test) |*g| g.deinit();
         if (self.shadow_test) |*t| t.deinit();
+        if (self.taa_test) |*t| t.deinit();
         if (self.far_test) |*t| t.deinit();
         if (self.occlusion) |*o| o.deinit();
         self.allocator.free(self.occlusion_shots);
@@ -583,6 +599,13 @@ pub const SelfTest = struct {
             self.failed = self.failed or !passed;
             t.deinit();
             self.shadow_test = null;
+            return null;
+        };
+        if (self.step == .done) if (self.taa_test) |*t| {
+            const passed = try t.frame() orelse return null;
+            self.failed = self.failed or !passed;
+            t.deinit();
+            self.taa_test = null;
             return null;
         };
         if (self.step == .done) if (self.world_test) |*w| return if (try w.frame()) |passed| passed and !self.failed else null;

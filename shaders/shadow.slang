@@ -29,7 +29,7 @@ float sunVisibility(float3 position, float3 geo, out uint cascade) {
     float n_dot_l = dot(n, l);
     float offset = 1 + 2 * sqrt(saturate(1 - n_dot_l * n_dot_l));
     float4 s = mul(sky.view_proj, float4(position, 1));
-    float angle = 2 * PI * gradientNoise(floor((s.xy / s.w * float2(0.5, -0.5) + 0.5) * shadow.screen));
+    float angle = 2 * PI * gradientNoise(floor((s.xy / s.w * float2(0.5, -0.5) + 0.5) * shadow.screen) + 5.588238 * float(shadow.frame & 63));
     float visible = 1;
     for (uint k = 0; k < shadow.count; k++) {
         float4 c = shadow.cascade[k];

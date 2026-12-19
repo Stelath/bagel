@@ -52,6 +52,29 @@ pub const View = extern struct {
     switch_px: f32 = 0,
     /// Where the voxel records' positions start in the voxel buffer.
     far_positions: u32 = 0,
+    /// From `Taa`: xored into the band's dither value, and the salt of the alpha test's and splats' hashes; 0 without it.
+    dither: u32 = 0,
+    frame: u32 = 0,
+    _pad: [2]u32 = @splat(0),
+};
+
+/// What shaders/taa.slang gets.
+pub const Taa = extern struct {
+    /// Column-major: an output pixel's (ndc x, ndc y, reversed depth, 1) this frame to its clip position last frame, times its depth.
+    reproject: [4][4]f32,
+    /// Of each scene sample from its pixel's centre, scene pixels, x right and y down.
+    jitter: [2]f32,
+    scene_size: [2]f32,
+    size: [2]f32,
+    near: f32,
+    exposure: f32,
+    /// The current frame's weight, falling with its sample's distance from the pixel's centre by `sharpness`, but at
+    /// least `accumulate`.
+    blend: f32,
+    accumulate: f32,
+    sharpness: f32,
+    /// 0 for no history, 2 for history from the same view (the camera stood still), 1 for another.
+    valid: u32,
 };
 
 /// A baked mesh in the geometry stream.
@@ -307,6 +330,9 @@ test "layouts match slangc's reflection" {
         const tone = try parse("tone", format);
         defer tone.deinit();
         try expectLayout(Tone, tone.value, "tone");
+        const taa = try parse("taa", format);
+        defer taa.deinit();
+        try expectLayout(Taa, taa.value, "taa");
         const terrain = try parse("terrain", format);
         defer terrain.deinit();
         const t = @import("terrain.zig");

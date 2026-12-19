@@ -78,7 +78,9 @@ pub const Params = extern struct {
     count: u32 = 0,
     terrain: u32 = 0,
     tint: u32 = 0,
-    _pad: [3]u32 = @splat(0),
+    /// From `Taa`: turns the filter's disc anew each frame, so its taps resolve over time; 0 without it.
+    frame: u32 = 0,
+    _pad: [2]u32 = @splat(0),
 };
 
 /// Mirrors `Sweep` in shaders/terrainshadow.slang.
@@ -326,8 +328,8 @@ pub const Cascades = struct {
     pub fn draw(c: *Cascades, r: *render.Renderer, frame: *gpu.Frame, view: render.View, e: Environment) !void {
         const d = r.device;
         const l = e.sunDirection();
-        const size = d.size();
-        var p: Params = .{ .screen = .{ @floatFromInt(size[0]), @floatFromInt(size[1]) }, .tint = @intFromBool(r.shadows.tint) };
+        const size = r.targets.?.size;
+        var p: Params = .{ .screen = .{ @floatFromInt(size[0]), @floatFromInt(size[1]) }, .tint = @intFromBool(r.shadows.tint), .frame = r.taa.noise()[1] };
         c.redrawn = 0;
         if (r.shadows.enabled and l[1] > lowest_sun) {
             if (r.terrain) |*t| try c.drawTerrain(r, frame, t, l, &p);

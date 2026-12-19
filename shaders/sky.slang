@@ -34,11 +34,12 @@ struct ShadowParams {
     float4 cascade[4]; // x metres per texel, y metres of depth, z 1 / texels a side
     float4 ground; // the terrain's layer: xy world x and z of its corner, z metres per texel, w texels a side
     float4 ground_depth; // x the height at depth 0, y depth per metre, z metres added to a receiver's height
-    float2 screen; // the frame's pixels
+    float2 screen; // the scene's pixels
     uint count; // cascades to read, 0 without shadows
     uint terrain; // 1 when the terrain's layer is to be read
     uint tint; // 1 tints each cascade's light
-    uint _pad0, _pad1, _pad2;
+    uint frame; // with temporal anti-aliasing, changing every frame; 0 without it
+    uint _pad0, _pad1;
 };
 
 ConstantBuffer<ShadowParams> shadow;
