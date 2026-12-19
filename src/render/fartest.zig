@@ -5,7 +5,7 @@
 //! the place its far level says. (v1) As the camera backs away from the first, doubling its distance from 12 m, every voxel draw holds the
 //! instances the CPU's rule (`lod.farClass`) gives it, and the pairs are the CPU reference's. (v2) In the band,
 //! every pixel the clusters keep and every pixel the voxels keep is on its own side of the ordered dither. (v3) At
-//! 32 pixels the voxel form covers within `max_cover` of the pixels the mesh does.
+//! 32 pixels the voxel form covers within `max_cover` of the pixels the mesh does at up to 8 by 8 samples a pixel.
 //!
 //! Then it measures each mesh with its voxel cube `sizes` pixels tall under three suns:
 //! blurred as an eye would (Gaussian of 1.5 pixels), how far the mesh at one sample a pixel and the voxel form are
@@ -25,7 +25,7 @@ const Environment = @import("environment.zig").Environment;
 
 const distance_steps = 10;
 const first_distance = 12;
-const sizes = [_]f32{ 8, 32, 48, 64, 96 };
+const sizes = [_]f32{ 8, 16, 32, 48, 64, 96 };
 const max_cover = 0.5;
 const spacing = 1000;
 /// The dither of the band check: the middle of its step, so the CPU and GPU agree.
@@ -50,11 +50,12 @@ pub const FarTest = struct {
     pending: bool = false,
     failed: bool = false,
     /// Of the current measurement: the background, the mesh at one sample and the voxels, each a window around
-    /// the centre of `window` pixels a side, in display-encoded 8-bit RGB.
-    images: [3][]u8 = .{ &.{}, &.{}, &.{} },
+    /// the centre of `window` pixels a side, then the background at the reference's zoom, `window` times its
+    /// samples a pixel a side; display-encoded 8-bit RGB.
+    images: [4][]u8 = .{ &.{}, &.{}, &.{}, &.{} },
     window: usize = 0,
 
-    const Step = enum { data, distance, band, background, mesh, voxels, reference, done };
+    const Step = enum { data, distance, band, background, mesh, voxels, zoomed_background, reference, done };
 
     /// Null when the game has no baked mesh.
     pub fn init(allocator: std.mem.Allocator, io: std.Io, device: *gpu.Device) !?FarTest {
@@ -106,7 +107,7 @@ pub const FarTest = struct {
             .voxels => .{ .switch_px = 2 * self.pixels(), .band = 0 },
             else => .{ .switch_px = 0 },
         };
-        r.capacity = if (self.step == .background) 0 else render.pair_capacity;
+        r.capacity = if (self.step == .background or self.step == .zoomed_background) 0 else render.pair_capacity;
         try r.render(self.allocator, &f, self.view(), self.environment());
         switch (self.step) {
             .data => {
@@ -173,7 +174,7 @@ pub const FarTest = struct {
         const turn = if (self.step == .data or self.step == .distance or self.step == .band) 0 else suns[self.index % suns.len].turn;
         const azimuth = std.math.atan2(sun[2], sun[0]) + turn;
         const dir: math.Vec3 = .{ @cos(azimuth), 0, @sin(azimuth) };
-        const fov: f32 = if (self.step == .reference) 2 * std.math.atan(@tan(std.math.pi / 6.0) / @as(f32, @floatFromInt(self.supersample()))) else std.math.pi / 3.0;
+        const fov: f32 = if (self.step == .reference or self.step == .zoomed_background) 2 * std.math.atan(@tan(std.math.pi / 6.0) / @as(f32, @floatFromInt(self.supersample()))) else std.math.pi / 3.0;
         return .init(size, c + dir * @as(math.Vec3, @splat(dist)), c, fov, 0.1);
     }
 
@@ -199,13 +200,18 @@ pub const FarTest = struct {
                 const r_px = self.meshes[k].bounds[3] * self.pixels() / self.sizeOf(k);
                 self.window = 2 * (@as(usize, @intFromFloat(@ceil(r_px))) + 4);
                 self.allocator.free(self.images[at]);
-                self.images[at] = try self.crop(bytes, 1);
+                self.images[at] = try self.crop(bytes, 1, self.window);
                 self.step = @fromBackingInt(@intCast(@backingInt(self.step) + 1));
             },
+            .zoomed_background => {
+                self.allocator.free(self.images[3]);
+                self.images[3] = try self.crop(bytes, 1, self.window * self.supersample());
+                self.step = .reference;
+            },
             .reference => {
-                const ref = try self.crop(bytes, self.supersample());
+                const ref = try self.crop(bytes, self.supersample(), self.window);
                 defer self.allocator.free(ref);
-                self.measure(ref);
+                self.measure(ref, self.referenceSamples(bytes));
                 self.index += 1;
                 self.step = if (self.index == self.meshes.len * sizes.len * suns.len) .done else .background;
             },
@@ -287,11 +293,10 @@ pub const FarTest = struct {
         self.report(clusters > 0 and voxels > 0 and wrong == 0, "far field, band at dither {d} of 16: {d} pixels from clusters, {d} from voxels, {d} on the other's side of the dither", .{ band_dither, clusters, voxels, wrong });
     }
 
-    /// The window of `self.window` pixels a side around the centre of `bytes`, a frame `scale` times as zoomed, box
+    /// The window of `n` pixels a side around the centre of `bytes`, a frame `scale` times as zoomed, box
     /// filtered down in linear light, display-encoded RGB.
-    fn crop(self: *FarTest, bytes: []const u8, scale: usize) ![]u8 {
+    fn crop(self: *FarTest, bytes: []const u8, scale: usize, n: usize) ![]u8 {
         const size = self.device.size();
-        const n = self.window;
         const out = try self.allocator.alloc(u8, n * n * 3);
         const bgra = self.device.colorFormat() == .bgra8_unorm;
         for (0..n) |y| for (0..n) |x| {
@@ -308,8 +313,30 @@ pub const FarTest = struct {
         return out;
     }
 
-    /// The blurred difference of the mesh and the voxels from the reference, and their brightness.
-    fn measure(self: *FarTest, ref: []const u8) void {
+    /// The pixels the reference frame `bytes` covers, its samples 2 of 255 or more from the zoomed background's
+    /// over the samples a pixel, and those samples' mean luminance.
+    fn referenceSamples(self: *const FarTest, bytes: []const u8) struct { pixels: f32, light: f64 } {
+        const size = self.device.size();
+        const n = self.window;
+        const scale = self.supersample();
+        const bgra = self.device.colorFormat() == .bgra8_unorm;
+        var count: usize = 0;
+        var light: f64 = 0;
+        for (0..n * scale) |y| for (0..n * scale) |x| {
+            const p = bytes[((size[1] / 2 - n / 2 * scale + y) * size[0] + size[0] / 2 - n / 2 * scale + x) * 4 ..][0..4];
+            const rgb: [3]u8 = if (bgra) .{ p[2], p[1], p[0] } else p[0..3].*;
+            var most: u8 = 0;
+            for (rgb, self.images[3][(y * n * scale + x) * 3 ..][0..3]) |a, b| most = @max(most, @max(a, b) - @min(a, b));
+            if (most < 2) continue;
+            count += 1;
+            light += luminance(rgb);
+        };
+        return .{ .pixels = @as(f32, @floatFromInt(count)) / @as(f32, @floatFromInt(scale * scale)), .light = light / @as(f64, @floatFromInt(@max(count, 1))) };
+    }
+
+    /// The blurred difference of the mesh and the voxels from the reference, the voxels' brightness against the
+    /// mesh's at one sample and at the reference's, and the pixels they cover against the reference's.
+    fn measure(self: *FarTest, ref: []const u8, reference: @TypeOf(self.referenceSamples(&.{}))) void {
         const n = self.window;
         const a = self.allocator;
         const blurred = [_]?[]f32{ blur(a, self.images[1], n), blur(a, self.images[2], n), blur(a, ref, n) };
@@ -331,13 +358,15 @@ pub const FarTest = struct {
             c.* += 1;
             l.* += luminance(img[p * 3 ..][0..3].*);
         };
-        const off = if (covered[0] > 0 and covered[1] > 0) (light[1] / @as(f64, @floatFromInt(covered[1]))) / (light[0] / @as(f64, @floatFromInt(covered[0]))) - 1 else 1;
+        const voxel_light = light[1] / @as(f64, @floatFromInt(@max(covered[1], 1)));
+        const off = if (covered[0] > 0 and covered[1] > 0) voxel_light / (light[0] / @as(f64, @floatFromInt(covered[0]))) - 1 else 1;
+        const off_reference = if (reference.pixels > 0 and covered[1] > 0) voxel_light / reference.light - 1 else 1;
         const ss = self.supersample();
-        const fmt = "far field, {s} at {d} pixels, {s}: blurred difference from {d}x{d} samples a pixel: mesh {d:.2}, voxels {d:.2} of 255; brightness of the voxels' {d} pixels against the mesh's {d}: {d:.1}%";
-        const args = .{ files.names[self.kind()], self.pixels(), suns[self.index % suns.len].name, ss, ss, errors[0], errors[1], covered[1], covered[0], off * 100 };
-        const cover = @as(f32, @floatFromInt(covered[1])) / @as(f32, @floatFromInt(@max(covered[0], 1))) - 1;
+        const fmt = "far field, {s} at {d} pixels, {s}: blurred difference from {d}x{d} samples a pixel: mesh {d:.2}, voxels {d:.2} of 255; brightness of the voxels' {d} pixels against the mesh's {d}: {d:.1}%, against the {d}x{d} samples': {d:.1}%; the samples cover {d:.0} pixels";
+        const args = .{ files.names[self.kind()], self.pixels(), suns[self.index % suns.len].name, ss, ss, errors[0], errors[1], covered[1], covered[0], off * 100, ss, ss, off_reference * 100, reference.pixels };
+        const cover = @as(f32, @floatFromInt(covered[1])) / @max(reference.pixels, 1) - 1;
         if (self.pixels() == 32) {
-            self.report(covered[0] > 0 and @abs(cover) <= max_cover, fmt ++ "; cover within {d:.0}%", args ++ .{max_cover * 100});
+            self.report(reference.pixels > 0 and @abs(cover) <= max_cover, fmt ++ "; cover within {d:.0}%", args ++ .{max_cover * 100});
         } else std.log.info(fmt, args);
     }
 

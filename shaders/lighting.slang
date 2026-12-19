@@ -127,77 +127,104 @@ float blockedArea(uint4 r, float3 v) {
     return dot(abs(v), float3(unorm8(r.x, 24), unorm8(r.y, 0), unorm8(r.y, 8)));
 }
 
-/// The (1 / 4 pi) integral of |n.v| |n.l| (1 + 7.5 n.B.n), by coefficients fitted to the exact integrals.
-float absCosines(float3x3 b, float3 v, float3 l) {
-    float c = dot(v, l);
-    if (c < 0) {
-        l = -l;
-        c = -c;
-    }
-    c = min(c, 1);
-    float g0 = (2 / (3 * PI)) * (sqrt(1 - c * c) + (PI / 2 - acos(c)) * c);
-    float bc = 0.04211 + 0.007576 * c - 0.03568 * c * c;
-    float dc = 0.04121 * c + 0.01364 * c * c * c;
-    return g0 + 7.5 * (bc * (dot(v, mul(b, v)) + dot(l, mul(b, l))) + 2 * dc * dot(v, mul(b, l)));
+/// A visible normal of the SGGX distribution `s` seen from `v`, from a point (u1, u2) of the unit square: the
+/// SGGX paper's sampling (Heitz, Dupuy, Crassin and Dachsbacher 2015, "The SGGX Microflake Distribution").
+float3 visibleNormal(float3x3 s, float3 v, float u1, float u2) {
+    float r = sqrt(u1);
+    float phi = 2 * PI * u2;
+    float u = r * cos(phi);
+    float w = r * sin(phi);
+    float z = sqrt(max(1 - u * u - w * w, 0));
+    float3 k = normalize(cross(abs(v.x) < 0.9 ? float3(1, 0, 0) : float3(0, 1, 0), v));
+    float3 j = cross(v, k);
+    float skk = dot(k, mul(s, k));
+    float sjj = dot(j, mul(s, j));
+    float sii = dot(v, mul(s, v));
+    float skj = dot(k, mul(s, j));
+    float ski = dot(k, mul(s, v));
+    float sji = dot(j, mul(s, v));
+    float det = abs(skk * sjj * sii - skj * skj * sii - ski * ski * sjj - sji * sji * skk + 2 * skj * ski * sji);
+    float inv_sii = rsqrt(sii);
+    float t = sqrt(max(sjj * sii - sji * sji, 1e-12));
+    float3 mk = float3(sqrt(det) / t, 0, 0);
+    float3 mj = float3(-inv_sii * (ski * sji - skj * sii) / t, inv_sii * t, 0);
+    float3 mi = float3(inv_sii * ski, inv_sii * sji, inv_sii * sii);
+    float3 m = normalize(u * mk + w * mj + z * mi);
+    return m.x * k + m.y * j + m.z * v;
 }
 
-/// The sun's cosine as the viewer sees the voxel: two-sided leaves (share f) weighted by |n.v| and lit by |n.l|,
-/// opaque surfaces (share o, mean normal `o_sum` = o times theirs) weighted by max(n.v, 0) and lit by max(n.l, 0),
-/// under the normal density (1 + 3 a.n + 7.5 n.B.n) / 4 pi, with tr = f + o / 2 as the bake stores it.
-float visibleSun(float3x3 b, float tr, float3 o_sum, float3 v, float3 l) {
-    float o = saturate(2 * (1 - tr));
-    float f = 1 - o;
-    float g = absCosines(b, v, l);
-    float vl = dot(v, l);
-    float num = f * g + 0.25 * o * (g + vl / 3 + dot(v, mul(b, l))) + (3.0 / 32) * (1 + vl) * (dot(o_sum, l) + dot(o_sum, v));
-    float den = tr * (0.5 + 0.9375 * dot(v, mul(b, v))) + 0.5 * dot(o_sum, v);
-    return max(num, 0) / max(den, 0.05);
-}
+/// Visible normals averaged per voxel pixel, at fixed points of a spiral over the disc `visibleNormal` maps the unit
+/// square to: 8 are within 0.025 of the exact averages of n.l, rms, over random distributions and directions.
+static const uint VOXEL_SAMPLES = 8;
 
 /// Radiance leaving voxel record `r` (`baked.Voxel`) of an instance turned by `q`, at `world`, towards `eye`, through
-/// the haze.
-/// The normals inside are a second-order density, p(n) = (1 + 7.5 n.B.n) / 4 pi with B = M / tr(M) - I / 3; the
-/// sky is six irradiance samples along the instance's axes; the specular is a microflake lobe over the normals
-/// that face the viewer, and that lobe's reflectance of the sky.
+/// the haze. The normals inside are an SGGX microflake distribution: their second moment M (two-sided surfaces
+/// weighed twice, as both their sides face out) over its trace, widened by the surfaces' own GGX roughness a,
+/// S = (1 - a^2) M / tr(M) + a^2 I, so a flat patch is a GGX surface and a crown a spread of flakes. The sun's
+/// highlight is that distribution's lobe, D(h) F / (4 sigma(v)) with Smith's masking at the surfaces' roughness;
+/// the sun's diffuse light and the sky are averaged over the normals the viewer sees, two-sided surfaces lit by
+/// |n.l| and from both sides, one-sided ones by max(n.l, 0) and from their own side. The sky is six irradiance
+/// samples along the instance's axes.
 float3 shadeVoxel(uint4 r, float4 q, float3 world, float3 eye) {
     float3 albedo = float3(unorm8(r.x, 0), unorm8(r.x, 8), unorm8(r.x, 16));
     albedo = select(albedo <= 0.04045, albedo / 12.92, pow((albedo + 0.055) / 1.055, 2.4));
     float3 md = float3(unorm8(r.y, 16), unorm8(r.y, 24), unorm8(r.z, 0));
     float3 mo = 0.5 * float3(snorm8(r.z, 8), snorm8(r.z, 16), snorm8(r.z, 24)); // xy, xz, yz
-    float3 o = float3(snorm8(r.w, 0), snorm8(r.w, 8), snorm8(r.w, 16));
-    float roughness = max(unorm8(r.w, 24), 0.045);
+    float roughness = max(unorm8(r.w, 24), MIN_ROUGHNESS);
     float4 qc = conjugate(q);
     float3 l = rotate(qc, sky.sun_direction.xyz);
     float3 v = rotate(qc, normalize(eye - world));
-    float3x3 m = float3x3(md.x, mo.x, mo.y, mo.x, md.y, mo.z, mo.y, mo.z, md.z);
     float tr = max(md.x + md.y + md.z, 1e-3);
-    float3x3 b = m / tr - float3x3(1.0 / 3, 0, 0, 0, 1.0 / 3, 0, 0, 0, 1.0 / 3);
+    // Area shares as the bake weighs them, tr = thin + solid / 2, and their shares of what the viewer sees.
+    float thin = saturate(2 * tr - 1);
+    float seen_thin = thin / tr;
+    // shortcut: roughness under 0.3 widens to 0.3, keeping S invertible in 32-bit floats; store a sharper moment if a
+    // glossy far mesh needs it.
+    float a = max(roughness, 0.3);
+    float a2 = a * a * a * a;
+    float3x3 s = (1 - a2) / tr * float3x3(md.x, mo.x, mo.y, mo.x, md.y, mo.z, mo.y, mo.z, md.z) + float3x3(a2, 0, 0, 0, a2, 0, 0, 0, a2);
     float3 sun = sky.sun_illuminance.rgb;
-    float3 colour = albedo / PI * sun * max(visibleSun(b, tr, o, v, l), 0);
-    float3 ambient = 0;
-    float3 ambient_front = 0;
-    // The mean normal of the sides facing the viewer.
-    float3 nf = mul(m, v) * rsqrt(max(tr * dot(v, mul(m, v)), 1e-6));
+    float3 ep[3];
+    float3 em[3];
     for (int i = 0; i < 3; i++) {
         float3 axis = rotate(q, float3(i == 0 ? 1 : 0, i == 1 ? 1 : 0, i == 2 ? 1 : 0));
-        float3 ep = skyIrradiance(axis);
-        float3 em = skyIrradiance(-axis);
-        ambient += (ep + em) * md[i] + 0.5 * (ep - em) * o[i];
-        ambient_front += 0.5 * (ep + em) * md[i] / tr + 0.5 * (ep - em) * nf[i];
+        ep[i] = skyIrradiance(axis);
+        em[i] = skyIrradiance(-axis);
     }
-    colour += albedo * ambient / PI;
-    // D(h) F G / (4 sigma(v)), with the facing normals' density 2 p(h).
-    float sigma = max(0.5 + 0.9375 * dot(v, mul(b, v)), 0.05);
+    float lit = 0;
+    float3 sky_front = 0;
+    float3 sky_back = 0;
+    float3 sky_specular = 0;
+    for (uint k = 0; k < VOXEL_SAMPLES; k++) {
+        float3 m = visibleNormal(s, v, (k + 0.5) / VOXEL_SAMPLES, frac(k * 0.618034));
+        float nl = dot(m, l);
+        lit += seen_thin * abs(nl) + (1 - seen_thin) * max(nl, 0);
+        float3 m2 = m * m;
+        float3 front = 0;
+        float3 back = 0;
+        for (int i = 0; i < 3; i++) {
+            front += m2[i] * (m[i] > 0 ? ep[i] : em[i]);
+            back += m2[i] * (m[i] > 0 ? em[i] : ep[i]);
+        }
+        sky_front += front;
+        sky_back += back;
+        sky_specular += specularAlbedo(float3(0.04), roughness, saturate(dot(m, v))) * front;
+    }
+    float3 colour = albedo / PI * (sun * lit + sky_front + seen_thin * sky_back) / VOXEL_SAMPLES + sky_specular / (PI * VOXEL_SAMPLES);
     float3 hv = v + l;
     float hl = length(hv);
-    if (hl > 1e-4 && dot(v, l) > -0.999) {
-        float3 hn = hv / hl;
-        float ph = max(1 + 7.5 * dot(hn, mul(b, hn)), 0) / (4 * PI);
-        float a = roughness * roughness;
-        float vh = saturate(dot(v, hn));
-        float g2 = visibilitySmithGGX(vh, vh, a) * 4 * vh * vh;
-        colour += sun * fresnelSchlick(vh, float3(0.04)) * g2 * 2 * ph / (4 * sigma) * saturate(dot(hn, l) * 4);
+    if (hl > 1e-4) {
+        float3 h = hv / hl;
+        float vh = saturate(dot(v, h));
+        // D(h) = det(S)^1.5 / (pi (h.adj(S).h)^2), by the adjugate, so a nearly flat S needs no inverse.
+        float3x3 adj = float3x3(cross(s[1], s[2]), cross(s[2], s[0]), cross(s[0], s[1]));
+        float det = max(dot(s[0], adj[0]), 1e-12);
+        float q2 = dot(h, mul(adj, h));
+        float d = det * sqrt(det) / (PI * q2 * q2);
+        float sigma = sqrt(max(dot(v, mul(s, v)), 1e-8));
+        float alpha = roughness * roughness;
+        float masking = visibilitySmithGGX(vh, vh, alpha) * 4 * vh * vh;
+        colour += sun * fresnelSchlick(vh, float3(0.04)) * d / (4 * sigma) * masking;
     }
-    colour += specularAlbedo(float3(0.04), roughness, saturate(sigma)) * ambient_front / PI;
     return applyHaze(colour, world);
 }
