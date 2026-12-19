@@ -62,12 +62,16 @@ pub const Result = struct {
     /// Per alpha-tested or foliage material, per level of its hierarchy after full detail, the area it covers
     /// there where its alpha test passes, against what full detail covers.
     coverage: []Coverage = &.{},
+    /// Per alpha-tested texture, per mip level, the share of the area its alpha test passes over there, as the GPU
+    /// reads the level, against level 0 before compression.
+    mip_coverage: []MipCoverage = &.{},
 
     pub fn deinit(r: Result, gpa: std.mem.Allocator) void {
         gpa.free(r.blob);
         gpa.free(r.texture_psnr);
         gpa.free(r.alpha_shares);
         gpa.free(r.coverage);
+        gpa.free(r.mip_coverage);
     }
 };
 
@@ -75,6 +79,9 @@ pub const Result = struct {
 /// groups nothing replaces: one whole cut through it, as clodBuild simplifies it.
 /// shortcut: area, not what a view sees: triangles that overlap count twice; rasterise views when a mesh needs it.
 pub const Coverage = struct { material: u32, level: u32, share: f32 };
+
+/// The area is the full-detail mesh's, weighted where it reads the texture, as `mipChain` measures it.
+pub const MipCoverage = struct { texture: u32, level: u32, share: f32 };
 
 /// In dB, infinite where nothing was lost.
 pub const Psnr = struct {
@@ -168,6 +175,10 @@ pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
         meshopt.clodBuild(config, clodMesh(work, subset.items, locks, &weights), &out, Output.callback);
         if (out.failed) return error.OutOfMemory;
     }
+    // Moving triangles keeps these, so they are found once.
+    const fractions = try passingFractions(gpa, input, &out);
+    defer gpa.free(fractions);
+    try keepFoliageArea(gpa, input, &out, locks, fractions);
 
     const clusters = try gpa.alloc(baked.Cluster, out.clusters.items.len);
     defer gpa.free(clusters);
@@ -210,13 +221,25 @@ pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
     errdefer gpa.free(psnr);
     const uses = try textureUses(gpa, input);
     defer gpa.free(uses);
-    for (input.textures, uses, psnr) |t, use, *p| {
+    var mip_coverage: std.ArrayList(MipCoverage) = .empty;
+    errdefer mip_coverage.deinit(gpa);
+    for (input.textures, uses, psnr, 0..) |t, use, *p, index| {
         const i = try reduce(gpa, t, input.max_texture_size);
         defer if (i.pixels.ptr != t.image.pixels.ptr) gpa.free(i.pixels);
         // Blocks need a whole number of them in level 0.
         const format = if (i.width % 4 == 0 and i.height % 4 == 0) use.format else if (t.srgb) baked.Format.rgba8_srgb else .rgba8_unorm;
-        try textures.append(gpa, .{ .width = i.width, .height = i.height, .mip_count = baked.mipCount(i.width, i.height), .format = format, .offset = texels.items.len });
-        const sse = try mipChain(gpa, &texels, i, t.srgb, format, use.encoding);
+        const mip_count = baked.mipCount(i.width, i.height);
+        try textures.append(gpa, .{ .width = i.width, .height = i.height, .mip_count = mip_count, .format = format, .offset = texels.items.len });
+        // At a sixteenth of the texels, which is fine enough to tell an atlas's parts apart and quick to rasterise.
+        const usage_level = @min(2, mip_count - 1);
+        const usage = if (use.encoding.alpha_threshold != null) try alphaUsage(gpa, input, @intCast(index), @max(1, i.width >> usage_level), @max(1, i.height >> usage_level)) else try gpa.alloc(f32, 0);
+        defer gpa.free(usage);
+        // A texture no triangle tests is weighed evenly.
+        if (std.mem.allEqual(f32, usage, 0)) @memset(usage, 1);
+        const shares = try gpa.alloc(f32, mip_count);
+        defer gpa.free(shares);
+        const sse = try mipChain(gpa, &texels, i, t.srgb, format, use.encoding, usage, usage_level, shares);
+        if (use.encoding.alpha_threshold != null) for (shares, 0..) |s, k| try mip_coverage.append(gpa, .{ .texture = @intCast(index), .level = @intCast(k), .share = s });
         const n: f64 = @floatFromInt(@as(u64, i.width) * i.height);
         const read: [4]bool = if (format == .bc5_unorm) .{ true, true, false, false } else use.encoding.channels;
         var colour: f64 = 0;
@@ -228,8 +251,10 @@ pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
         p.* = .{ .colour = decibels(colour / (n * channels)), .alpha = if (read[3]) decibels(@as(f64, @floatFromInt(sse[3])) / n) else null };
     }
 
-    const coverage = try coverageByLevel(gpa, input, &out);
+    const coverage = try coverageByLevel(gpa, input, &out, fractions);
     errdefer gpa.free(coverage);
+    const mips = try mip_coverage.toOwnedSlice(gpa);
+    errdefer gpa.free(mips);
 
     var levels: u32 = 0;
     for (out.groups.items) |g| levels = @max(levels, @as(u32, @intCast(g.depth)) + 1);
@@ -248,16 +273,242 @@ pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
         .voxel_levels = voxels.levels,
         .bricks = voxels.bricks,
         .voxels = voxels.voxels,
-    }), .levels = levels, .triangles = triangles, .budget = if (budget) |b| b.budget else null, .voxel_seconds = voxel_seconds, .texture_psnr = psnr, .alpha_shares = alpha_shares, .coverage = coverage };
+    }), .levels = levels, .triangles = triangles, .budget = if (budget) |b| b.budget else null, .voxel_seconds = voxel_seconds, .texture_psnr = psnr, .alpha_shares = alpha_shares, .coverage = coverage, .mip_coverage = mips };
 }
 
+/// Keeps the area foliage covers as it simplifies: the clusters each group simplifies to are scaled, each connected
+/// piece about its own centre, until they cover as much area where the alpha test passes (at level 0, as
+/// `coverageByLevel` measures) as the clusters they replace. clodBuild's border dilation only restores the area of
+/// the triangles along open borders, cannot see the alpha test, and grows meshes of many small leaves level after
+/// level, so cut-out cards thinned and leaf meshes grew. Pieces scaled about their centres keep their shape, place
+/// and texture, as the tree converter keeps the area of the leaves it thins. Vertices on a seam between materials
+/// or a border between groups stay put, so nothing cracks.
+fn keepFoliageArea(gpa: std.mem.Allocator, input: Input, out: *Output, locks: []const u8, fractions: []const f64) !void {
+    const clusters = out.clusters.items;
+    const groups = out.groups.items;
+    // Cluster ids by the group they are in, and by the group they were simplified from.
+    const members = try ClusterLists.init(gpa, clusters, groups.len, false);
+    defer members.deinit(gpa);
+    const outputs = try ClusterLists.init(gpa, clusters, groups.len, true);
+    defer outputs.deinit(gpa);
+    const area = try gpa.alloc(f64, clusters.len);
+    defer gpa.free(area);
+    // Positions in the clusters of more than one group of a depth are on a border clodBuild locks; each such
+    // position with the deepest depth it is locked at. Moving one at that depth or before would open a crack where
+    // clusters of two levels meet.
+    const Key = struct { depth: c_int, position: [3]u32 };
+    const many = std.math.maxInt(u32);
+    var owners: std.AutoHashMapUnmanaged(Key, u32) = .empty;
+    defer owners.deinit(gpa);
+    for (clusters, area) |p, *a| {
+        a.* = 0;
+        if (!dilates(input.materials[p.material])) continue;
+        a.* = clusterArea(out, p, fractions);
+        for (out.indices.items[p.index_offset..][0 .. p.triangle_count * 3]) |i| {
+            const e = try owners.getOrPut(gpa, .{ .depth = groups[p.group].depth, .position = @bitCast(out.vertices.items[i].position) });
+            if (!e.found_existing) e.value_ptr.* = p.group else if (e.value_ptr.* != p.group) e.value_ptr.* = many;
+        }
+    }
+    var borders: std.AutoHashMapUnmanaged([3]u32, c_int) = .empty;
+    defer borders.deinit(gpa);
+    var entries = owners.iterator();
+    while (entries.next()) |e| if (e.value_ptr.* == many) {
+        const b = try borders.getOrPut(gpa, e.key_ptr.position);
+        b.value_ptr.* = if (b.found_existing) @max(b.value_ptr.*, e.key_ptr.depth) else e.key_ptr.depth;
+    };
+    var pieces: Pieces = .{};
+    defer pieces.deinit(gpa);
+    // Group ids grow with depth, so a group's own clusters are final before it is reached.
+    for (groups, 0..) |g, id| {
+        const replaced = members.of(id);
+        const simplified = outputs.of(id);
+        if (replaced.len == 0 or simplified.len == 0 or !dilates(input.materials[clusters[replaced[0]].material])) continue;
+        var want: f64 = 0;
+        for (replaced) |c| want += area[c];
+        // Twice, since vertices that stay put leave the first scale short.
+        for (0..2) |_| {
+            var have: f64 = 0;
+            for (simplified) |c| have += area[c];
+            if (!(have > 0) or @abs(want / have - 1) <= 0.005) break;
+            // A group that lost almost everything would blow its last pieces up instead.
+            const s: f32 = @floatCast(@sqrt(std.math.clamp(want / have, 0.25, 4)));
+            try pieces.scale(gpa, out, simplified, s, locks, borders, g.depth);
+            for (simplified) |c| area[c] = clusterArea(out, clusters[c], fractions);
+        }
+    }
+}
+
+/// `passingFraction` of every triangle of `out.indices`, the clusters shared out among threads.
+fn passingFractions(gpa: std.mem.Allocator, input: Input, out: *const Output) ![]f64 {
+    const fractions = try gpa.alloc(f64, out.indices.items.len / 3);
+    const Job = struct {
+        fn run(in: Input, o: *const Output, f: []f64, first: usize, step: usize) void {
+            var c = first;
+            while (c < o.clusters.items.len) : (c += step) {
+                const p = o.clusters.items[c];
+                const tris = o.indices.items[p.index_offset..][0 .. p.triangle_count * 3];
+                for (0..p.triangle_count) |t| f[p.index_offset / 3 + t] = passingFraction(o.vertices.items, tris[t * 3 ..][0..3], in.materials[p.material], in.textures);
+            }
+        }
+    };
+    const threads: usize = @max(1, @min(16, std.Thread.getCpuCount() catch 1));
+    var running: [16]?std.Thread = @splat(null);
+    for (0..threads) |t| {
+        if (t + 1 < threads) running[t] = std.Thread.spawn(.{}, Job.run, .{ input, out, fractions, t, threads }) catch null;
+        if (running[t] == null) Job.run(input, out, fractions, t, threads);
+    }
+    for (running[0..threads]) |r| if (r) |thread| thread.join();
+    return fractions;
+}
+
+/// The area of cluster `p` where its alpha test passes, from each triangle's fraction in `fractions`.
+fn clusterArea(out: *const Output, p: Output.Pending, fractions: []const f64) f64 {
+    var sum: f64 = 0;
+    const tris = out.indices.items[p.index_offset..][0 .. p.triangle_count * 3];
+    for (0..p.triangle_count) |t| sum += surfaceArea(out.vertices.items, tris[t * 3 ..][0..3]) * fractions[p.index_offset / 3 + t];
+    return sum;
+}
+
+/// Cluster ids listed by group, by counting sort: by the group a cluster is in, or by the one it was simplified from.
+const ClusterLists = struct {
+    ids: []u32,
+    starts: []u32,
+
+    fn init(gpa: std.mem.Allocator, clusters: []const Output.Pending, groups: usize, refined: bool) !ClusterLists {
+        const starts = try gpa.alloc(u32, groups + 2);
+        errdefer gpa.free(starts);
+        @memset(starts, 0);
+        for (clusters) |p| if (key(p, refined)) |g| {
+            starts[g + 2] += 1;
+        };
+        for (2..starts.len) |k| starts[k] += starts[k - 1];
+        const ids = try gpa.alloc(u32, starts[starts.len - 1]);
+        for (clusters, 0..) |p, c| if (key(p, refined)) |g| {
+            ids[starts[g + 1]] = @intCast(c);
+            starts[g + 1] += 1;
+        };
+        return .{ .ids = ids, .starts = starts };
+    }
+
+    fn key(p: Output.Pending, refined: bool) ?usize {
+        if (!refined) return p.group;
+        return if (p.refined >= 0) @intCast(p.refined) else null;
+    }
+
+    fn of(l: ClusterLists, group: usize) []const u32 {
+        return l.ids[l.starts[group]..l.starts[group + 1]];
+    }
+
+    fn deinit(l: ClusterLists, gpa: std.mem.Allocator) void {
+        gpa.free(l.ids);
+        gpa.free(l.starts);
+    }
+};
+
+/// The connected pieces of some clusters' triangles, joined where they share a position, for `scale`.
+const Pieces = struct {
+    /// Position to the vertex that stands for it, and each such vertex's parent in a union-find.
+    ids: std.AutoHashMapUnmanaged([3]u32, u32) = .empty,
+    parents: std.ArrayList(u32) = .empty,
+    /// Per root: area times centroid, and area.
+    centres: std.ArrayList([4]f64) = .empty,
+    /// Vertex index to the index of its scaled copy, which the clusters share.
+    moved: std.AutoHashMapUnmanaged(u32, u32) = .empty,
+
+    fn deinit(p: *Pieces, gpa: std.mem.Allocator) void {
+        p.ids.deinit(gpa);
+        p.parents.deinit(gpa);
+        p.centres.deinit(gpa);
+        p.moved.deinit(gpa);
+    }
+
+    fn root(p: *Pieces, i: u32) u32 {
+        var r = i;
+        while (p.parents.items[r] != r) r = p.parents.items[r];
+        var k = i;
+        while (p.parents.items[k] != r) {
+            const next = p.parents.items[k];
+            p.parents.items[k] = r;
+            k = next;
+        }
+        return r;
+    }
+
+    fn id(p: *Pieces, gpa: std.mem.Allocator, position: [3]f32) !u32 {
+        const e = try p.ids.getOrPut(gpa, @bitCast(position));
+        if (!e.found_existing) {
+            e.value_ptr.* = @intCast(p.parents.items.len);
+            try p.parents.append(gpa, e.value_ptr.*);
+        }
+        return e.value_ptr.*;
+    }
+
+    /// Scales each piece of `clusters`' triangles by `s` about its area-weighted centre, but for vertices `locks`
+    /// holds or `borders` has at `depth` or deeper. A vertex of the original mesh is copied first; a copy only these
+    /// clusters use moves in place.
+    fn scale(p: *Pieces, gpa: std.mem.Allocator, out: *Output, clusters: []const u32, s: f32, locks: []const u8, borders: std.AutoHashMapUnmanaged([3]u32, c_int), depth: c_int) !void {
+        p.ids.clearRetainingCapacity();
+        p.parents.clearRetainingCapacity();
+        const V = @Vector(3, f32);
+        for (clusters) |c| {
+            const q = out.clusters.items[c];
+            const tris = out.indices.items[q.index_offset..][0 .. q.triangle_count * 3];
+            for (0..tris.len / 3) |t| {
+                const a = p.root(try p.id(gpa, out.vertices.items[tris[t * 3]].position));
+                for (1..3) |k| {
+                    const b = p.root(try p.id(gpa, out.vertices.items[tris[t * 3 + k]].position));
+                    if (a != b) p.parents.items[b] = a;
+                }
+            }
+        }
+        try p.centres.resize(gpa, p.parents.items.len);
+        @memset(p.centres.items, @splat(0));
+        for (clusters) |c| {
+            const q = out.clusters.items[c];
+            const tris = out.indices.items[q.index_offset..][0 .. q.triangle_count * 3];
+            for (0..tris.len / 3) |t| {
+                const corners = [3]V{ out.vertices.items[tris[t * 3]].position, out.vertices.items[tris[t * 3 + 1]].position, out.vertices.items[tris[t * 3 + 2]].position };
+                // A sliver still counts, so a piece of slivers has a centre.
+                const area = @max(surfaceArea(out.vertices.items, tris[t * 3 ..][0..3]), 1e-12);
+                const centre = (corners[0] + corners[1] + corners[2]) / @as(V, @splat(3));
+                const r = &p.centres.items[p.root(p.ids.get(@bitCast(corners[0])).?)];
+                inline for (0..3) |k| r[k] += area * centre[k];
+                r[3] += area;
+            }
+        }
+        p.moved.clearRetainingCapacity();
+        for (clusters) |c| {
+            const q = out.clusters.items[c];
+            for (out.indices.items[q.index_offset..][0 .. q.triangle_count * 3]) |*index| {
+                const i = index.*;
+                if (p.moved.get(i)) |copy| {
+                    index.* = copy;
+                    continue;
+                }
+                const position: V = out.vertices.items[i].position;
+                const border = borders.get(@bitCast(out.vertices.items[i].position));
+                if ((i < out.original.len and locks[i] != 0) or (border != null and border.? >= depth)) {
+                    try p.moved.put(gpa, i, i);
+                    continue;
+                }
+                const r = p.centres.items[p.root(p.ids.get(@bitCast(out.vertices.items[i].position)).?)];
+                const centre: V = .{ @floatCast(r[0] / r[3]), @floatCast(r[1] / r[3]), @floatCast(r[2] / r[3]) };
+                var v = out.vertices.items[i];
+                v.position = centre + (position - centre) * @as(V, @splat(s));
+                const copy: u32 = if (i < out.original.len) @intCast(out.vertices.items.len) else i;
+                if (copy == i) out.vertices.items[i] = v else try out.vertices.append(gpa, v);
+                try p.moved.put(gpa, i, copy);
+                index.* = copy;
+            }
+        }
+    }
+};
+
 /// `Result.coverage`, from the hierarchies in `out`.
-fn coverageByLevel(gpa: std.mem.Allocator, input: Input, out: *const Output) ![]Coverage {
+fn coverageByLevel(gpa: std.mem.Allocator, input: Input, out: *const Output, fractions: []const f64) ![]Coverage {
     const kept = try gpa.alloc(f64, out.clusters.items.len);
     defer gpa.free(kept);
-    for (out.clusters.items, kept) |p, *k| {
-        k.* = keptArea(out.vertices.items, out.indices.items[p.index_offset..][0 .. p.triangle_count * 3], input.materials[p.material], input.textures)[1];
-    }
+    for (out.clusters.items, kept) |p, *k| k.* = clusterArea(out, p, fractions);
     var coverage: std.ArrayList(Coverage) = .empty;
     errdefer coverage.deinit(gpa);
     for (input.materials, 0..) |m, i| {
@@ -454,56 +705,118 @@ fn keptArea(vertices: []align(1) const baked.Vertex, indices: []align(1) const u
     for (0..indices.len / 3) |t| {
         const area = surfaceArea(vertices, indices[t * 3 ..][0..3]);
         sum[0] += area;
-        if (m.alpha_cutoff == 0) {
-            sum[1] += area;
-            continue;
-        }
-        if (m.base_color_texture == baked.no_texture) {
-            if (m.base_color_factor[3] >= m.alpha_cutoff) sum[1] += area;
-            continue;
-        }
-        const image = textures[m.base_color_texture].image;
-        const size: [2]f32 = .{ @floatFromInt(image.width), @floatFromInt(image.height) };
-        const c = [3]baked.Vertex{ vertices[indices[t * 3]], vertices[indices[t * 3 + 1]], vertices[indices[t * 3 + 2]] };
-        var longest: f32 = 0;
-        for (0..3) |k| {
-            const a = c[k];
-            const b = c[(k + 1) % 3];
-            longest = @max(longest, std.math.hypot((b.u - a.u) * size[0], (b.v - a.v) * size[1]));
-        }
-        const n: u32 = @intFromFloat(std.math.clamp(@ceil(longest / 2), 1, 8));
-        const nf: f32 = @floatFromInt(n);
-        var passing: u32 = 0;
-        // The centres of the n^2 equal triangles that cutting each edge in n makes.
-        for (0..n) |i| for (0..n - i) |j| for (0..2) |half| {
-            if (half == 1 and i + j + 1 >= n) continue;
-            const o: f32 = if (half == 0) 1.0 / 3.0 else 2.0 / 3.0;
-            const a = (@as(f32, @floatFromInt(i)) + o) / nf;
-            const b = (@as(f32, @floatFromInt(j)) + o) / nf;
-            const g = 1 - a - b;
-            const alpha = bilinearAlpha(image, g * c[0].u + a * c[1].u + b * c[2].u, g * c[0].v + a * c[1].v + b * c[2].v);
-            passing += @intFromBool(alpha * m.base_color_factor[3] >= m.alpha_cutoff);
-        };
-        sum[1] += area * @as(f64, @floatFromInt(passing)) / (nf * nf);
+        sum[1] += area * passingFraction(vertices, indices[t * 3 ..][0..3], m, textures);
     }
     return sum;
 }
 
-/// Alpha at (`u`, `v`), 0 to 1, filtered bilinearly between texel centres, repeating.
-fn bilinearAlpha(image: png.Image, u: f32, v: f32) f32 {
-    const x = u * @as(f32, @floatFromInt(image.width)) - 0.5;
-    const y = v * @as(f32, @floatFromInt(image.height)) - 0.5;
+/// The fraction of triangle `corners` that `keptArea` finds `m`'s alpha test keeps. It depends on texture
+/// coordinates alone, so moving the triangle keeps it.
+fn passingFraction(vertices: []align(1) const baked.Vertex, corners: []align(1) const u32, m: baked.Material, textures: []const Texture) f64 {
+    // A cutoff the bake negated tests nothing either.
+    if (m.alpha_cutoff <= 0) return 1;
+    if (m.base_color_texture == baked.no_texture) return @floatFromInt(@intFromBool(m.base_color_factor[3] >= m.alpha_cutoff));
+    const image = textures[m.base_color_texture].image;
+    const size: [2]f32 = .{ @floatFromInt(image.width), @floatFromInt(image.height) };
+    const c = [3]baked.Vertex{ vertices[corners[0]], vertices[corners[1]], vertices[corners[2]] };
+    var longest: f32 = 0;
+    for (0..3) |k| {
+        const a = c[k];
+        const b = c[(k + 1) % 3];
+        longest = @max(longest, std.math.hypot((b.u - a.u) * size[0], (b.v - a.v) * size[1]));
+    }
+    const n: u32 = @intFromFloat(std.math.clamp(@ceil(longest / 2), 1, 8));
+    const nf: f32 = @floatFromInt(n);
+    var passing: u32 = 0;
+    // The centres of the n^2 equal triangles that cutting each edge in n makes.
+    for (0..n) |i| for (0..n - i) |j| for (0..2) |half| {
+        if (half == 1 and i + j + 1 >= n) continue;
+        const o: f32 = if (half == 0) 1.0 / 3.0 else 2.0 / 3.0;
+        const a = (@as(f32, @floatFromInt(i)) + o) / nf;
+        const b = (@as(f32, @floatFromInt(j)) + o) / nf;
+        const g = 1 - a - b;
+        const alpha = bilinearAlpha(image.pixels, image.width, image.height, g * c[0].u + a * c[1].u + b * c[2].u, g * c[0].v + a * c[1].v + b * c[2].v, 255) / 255;
+        passing += @intFromBool(alpha * m.base_color_factor[3] >= m.alpha_cutoff);
+    };
+    return @as(f64, @floatFromInt(passing)) / (nf * nf);
+}
+
+/// Alpha of `pixels`, `w` x `h`, scaled by `scale` / 255 as `scaled` does, at (`u`, `v`): 0 to 255, filtered
+/// bilinearly between texel centres, repeating.
+fn bilinearAlpha(pixels: []const u8, w: u32, h: u32, u: f32, v: f32, scale: u32) f32 {
+    const x = u * @as(f32, @floatFromInt(w)) - 0.5;
+    const y = v * @as(f32, @floatFromInt(h)) - 0.5;
     const x0 = @floor(x);
     const y0 = @floor(y);
     var sum: f32 = 0;
     for ([_][2]f32{ .{ 0, 0 }, .{ 1, 0 }, .{ 0, 1 }, .{ 1, 1 } }) |d| {
         const wx = if (d[0] == 0) 1 - (x - x0) else x - x0;
         const wy = if (d[1] == 0) 1 - (y - y0) else y - y0;
-        const ix: usize = @intCast(@mod(@as(i64, @intFromFloat(x0 + d[0])), image.width));
-        const iy: usize = @intCast(@mod(@as(i64, @intFromFloat(y0 + d[1])), image.height));
-        sum += wx * wy * @as(f32, @floatFromInt(image.pixels[(iy * image.width + ix) * 4 + 3]));
+        const ix: usize = @intCast(@mod(@as(i64, @intFromFloat(x0 + d[0])), w));
+        const iy: usize = @intCast(@mod(@as(i64, @intFromFloat(y0 + d[1])), h));
+        sum += wx * wy * @as(f32, @floatFromInt(scaled(pixels[(iy * w + ix) * 4 + 3], scale)));
     }
-    return sum / 255;
+    return sum;
+}
+
+/// Where alpha tests read texture `texture`, as weights on a `w` x `h` level of it: the area of the full-detail
+/// triangles of the alpha-tested materials that read it, spread evenly over the texels each covers.
+fn alphaUsage(gpa: std.mem.Allocator, input: Input, texture: u32, w: u32, h: u32) ![]f32 {
+    // Cards copied across a mesh share their texture coordinates, so each triangle in texture space is rasterised
+    // once, with the area of all its copies; in the order first met, so the sums are the same every time.
+    var areas: std.AutoArrayHashMapUnmanaged([6]u32, f64) = .empty;
+    defer areas.deinit(gpa);
+    for (0..input.indices.len / 3) |t| {
+        const m = input.materials[materialOf(input, t)];
+        if (m.base_color_texture != texture or m.alpha_cutoff <= 0) continue;
+        const c = input.indices[t * 3 ..][0..3];
+        const uv: [6]f32 = .{ input.vertices[c[0]].u, input.vertices[c[0]].v, input.vertices[c[1]].u, input.vertices[c[1]].v, input.vertices[c[2]].u, input.vertices[c[2]].v };
+        const e = try areas.getOrPut(gpa, @bitCast(uv));
+        if (!e.found_existing) e.value_ptr.* = 0;
+        e.value_ptr.* += surfaceArea(input.vertices, c);
+    }
+    const usage = try gpa.alloc(f32, @as(usize, w) * h);
+    @memset(usage, 0);
+    const size: [2]f32 = .{ @floatFromInt(w), @floatFromInt(h) };
+    for (areas.keys(), areas.values()) |key, area| {
+        const uv: [6]f32 = @bitCast(key);
+        var p: [3][2]f32 = undefined;
+        for (&p, 0..) |*q, k| q.* = .{ uv[k * 2] * size[0], uv[k * 2 + 1] * size[1] };
+        const twice = (p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[2][0] - p[0][0]) * (p[1][1] - p[0][1]);
+        const lo: [2]f32 = .{ @floor(@min(p[0][0], p[1][0], p[2][0]) - 0.5), @floor(@min(p[0][1], p[1][1], p[2][1]) - 0.5) };
+        const hi: [2]f32 = .{ @ceil(@max(p[0][0], p[1][0], p[2][0]) - 0.5), @ceil(@max(p[0][1], p[1][1], p[2][1]) - 0.5) };
+        // Twice: count the texel centres inside, then give each its share; one under no centre gives its texel all.
+        var inside: f64 = 0;
+        for (0..2) |pass| {
+            var y = lo[1];
+            while (y <= hi[1]) : (y += 1) {
+                var x = lo[0];
+                while (x <= hi[0]) : (x += 1) {
+                    const q: [2]f32 = .{ x + 0.5, y + 0.5 };
+                    var in = twice != 0;
+                    for (0..3) |k| {
+                        const a = p[k];
+                        const b = p[(k + 1) % 3];
+                        in = in and ((b[0] - a[0]) * (q[1] - a[1]) - (q[0] - a[0]) * (b[1] - a[1])) * twice >= 0;
+                    }
+                    if (!in) continue;
+                    if (pass == 0) inside += 1 else usage[texelAt(x, y, w, h)] += @floatCast(area / inside);
+                }
+            }
+            if (inside == 0) {
+                usage[texelAt(@floor((p[0][0] + p[1][0] + p[2][0]) / 3), @floor((p[0][1] + p[1][1] + p[2][1]) / 3), w, h)] += @floatCast(area);
+                break;
+            }
+        }
+    }
+    return usage;
+}
+
+/// The texel (`x`, `y`) of a `w` x `h` texture that repeats, as an index.
+fn texelAt(x: f32, y: f32, w: u32, h: u32) usize {
+    const ix: usize = @intCast(@mod(@as(i64, @intFromFloat(x)), w));
+    const iy: usize = @intCast(@mod(@as(i64, @intFromFloat(y)), h));
+    return iy * w + ix;
 }
 
 fn surfaceArea(vertices: []align(1) const baked.Vertex, indices: []align(1) const u32) f64 {
@@ -551,10 +864,14 @@ fn uvWeight(vertices: []const baked.Vertex, indices: []const u32) f32 {
 }
 
 /// Appends every level of `image` in `format`, each a 2x2 box filter of the one before (the last row or column of
-/// an odd size dropped). With an alpha threshold, each level's alpha is scaled so as many of its texels pass the
-/// alpha test as do in level 0 (Castaño 2010, "Computing Alpha Mipmaps"); the next level is filtered from the
-/// unscaled one. Returns level 0's squared error per channel, all 0 when it is stored uncompressed.
-fn mipChain(gpa: std.mem.Allocator, texels: *std.ArrayList(u8), image: png.Image, srgb: bool, format: baked.Format, use: bc.Use) ![4]u64 {
+/// an odd size dropped). With an alpha threshold, each level's alpha is scaled so that its alpha test, as filtered
+/// bilinearly after compression, passes over as much of `usage` (alphaUsage) as level 0 does: Castaño 2010,
+/// "Computing Alpha Mipmaps", weighted by where the mesh reads the texture rather than per texel, since an atlas's
+/// leaves thin at different rates, and measured on what the GPU reads, since bilinear filtering and block
+/// compression both move texels across the cutoff. The next level is filtered from the unscaled one. With a
+/// threshold, `coverage` gets each level's passing share against level 0's before compression. Returns level 0's
+/// squared error per channel, all 0 when it is stored uncompressed.
+fn mipChain(gpa: std.mem.Allocator, texels: *std.ArrayList(u8), image: png.Image, srgb: bool, format: baked.Format, use: bc.Use, usage: []const f32, usage_level: u32, coverage: []f32) ![4]u64 {
     const alpha_threshold = use.alpha_threshold;
     var w = image.width;
     var h = image.height;
@@ -562,8 +879,28 @@ fn mipChain(gpa: std.mem.Allocator, texels: *std.ArrayList(u8), image: png.Image
     defer if (level.ptr != image.pixels.ptr) gpa.free(level);
     const out = try gpa.alloc(u8, level.len);
     defer gpa.free(out);
+    const decoded = try gpa.alloc(u8, level.len);
+    defer gpa.free(decoded);
+    // `usage` is level `usage_level`'s, then summed over 2x2 texels level by level.
+    var weights: std.ArrayList([]f32) = .empty;
+    defer {
+        for (weights.items[@min(1, weights.items.len)..]) |x| gpa.free(x);
+        weights.deinit(gpa);
+    }
+    if (alpha_threshold != null) {
+        try weights.append(gpa, @constCast(usage));
+        var ww = @max(1, w >> @intCast(usage_level));
+        var wh = @max(1, h >> @intCast(usage_level));
+        while (ww > 1 or wh > 1) {
+            const next = try gpa.alloc(f32, @as(usize, @max(1, ww / 2)) * @max(1, wh / 2));
+            sumHalve(weights.getLast(), ww, wh, next);
+            try weights.append(gpa, next);
+            ww = @max(1, ww / 2);
+            wh = @max(1, wh / 2);
+        }
+    }
+    var target: f64 = 0;
     var sse: [4]u64 = @splat(0);
-    const passing = if (alpha_threshold) |t| countPassing(level, t, 255) else 0;
     for (0..baked.mipCount(w, h)) |k| {
         if (k > 0) {
             const next = try gpa.alloc(u8, @as(usize, @max(1, w / 2)) * @max(1, h / 2) * 4);
@@ -574,46 +911,154 @@ fn mipChain(gpa: std.mem.Allocator, texels: *std.ArrayList(u8), image: png.Image
             h = @max(1, h / 2);
         }
         const texture = out[0..level.len];
-        @memcpy(texture, level);
-        if (alpha_threshold) |t| if (k > 0) scaleAlpha(texture, t, passing, image.pixels.len / 4);
-        if (!format.compressed()) {
-            try texels.appendSlice(gpa, texture);
-            continue;
-        }
+        // Measured at jittered points, 2 x 2 a texel, as bilinear filtering meets a level anywhere within a texel; up to
+        // 8 x 8 in levels under 128 texels wide, where few texels decide. Weighted from level j, sub x sub points a
+        // texel of it.
+        const points: u32 = std.math.clamp(256 / @max(w, h), 2, 8);
+        const log_points = std.math.log2_int(u32, points);
+        const j = @max(@as(u32, @intCast(k)) -| log_points, usage_level);
+        const sub = if (j >= k) points << @intCast(j - k) else points >> @intCast(k - j);
+        const fine = if (alpha_threshold != null) weights.items[j - usage_level] else &.{};
+        const fw = @max(1, image.width >> @intCast(j));
+        const fh = @max(1, image.height >> @intCast(j));
+        if (k == 0) if (alpha_threshold) |t| {
+            target = passingShare(fine, fw, fh, sub, level, w, h, t, 255);
+        };
+        // What the scale aims at; moved once when compression lands off target.
+        var want = target;
         const start = texels.items.len;
-        try texels.resize(gpa, start + @as(usize, (w + 3) / 4) * ((h + 3) / 4) * 16);
-        const e = bc.encodeLevel(format, texture, w, h, texels.items[start..], use);
-        if (k == 0) sse = e;
+        // The first attempt's bytes, kept in case the second lands farther off, as it can where few texels decide.
+        var first: ?struct { err: f64, share: f32, bytes: []u8 } = null;
+        defer if (first) |f| gpa.free(f.bytes);
+        for (0..2) |attempt| {
+            @memcpy(texture, level);
+            if (alpha_threshold) |t| if (k > 0) {
+                const s = alphaScale(fine, fw, fh, sub, level, w, h, t, want, target);
+                for (0..texture.len / 4) |i| texture[i * 4 + 3] = scaled(texture[i * 4 + 3], s);
+            };
+            texels.shrinkRetainingCapacity(start);
+            const read = decoded[0..level.len];
+            if (format.compressed()) {
+                try texels.resize(gpa, start + @as(usize, (w + 3) / 4) * ((h + 3) / 4) * 16);
+                const e = bc.encodeLevel(format, texture, w, h, texels.items[start..], use);
+                if (k == 0) sse = e;
+                if (alpha_threshold != null) baked.decodeLevel(format, texels.items[start..], w, h, read);
+            } else {
+                try texels.appendSlice(gpa, texture);
+                @memcpy(read, texture);
+            }
+            const t = alpha_threshold orelse break;
+            const got = passingShare(fine, fw, fh, sub, read, w, h, t, 255);
+            const err = @abs(got - target);
+            if (first) |f| if (f.err <= err) {
+                @memcpy(texels.items[start..], f.bytes);
+                coverage[k] = f.share;
+                break;
+            };
+            coverage[k] = if (target > 0) @floatCast(got / target) else 1;
+            if (k == 0 or attempt == 1 or got == 0 or err <= alpha_tolerance * target) break;
+            first = .{ .err = err, .share = coverage[k], .bytes = try gpa.dupe(u8, texels.items[start..]) };
+            want = @min(1, want * target / got);
+        }
     }
     return sse;
 }
 
-/// Texels of `pixels` whose alpha, scaled by `scale` / 255, reaches `threshold`.
-fn countPassing(pixels: []const u8, threshold: u8, scale: u32) usize {
-    var n: usize = 0;
-    for (0..pixels.len / 4) |i| n += @intFromBool(scaled(pixels[i * 4 + 3], scale) >= threshold);
-    return n;
+/// How far a level's alpha test may pass over more or less than level 0's share before its scale is searched for or
+/// moved, as a fraction of level 0's share.
+const alpha_tolerance = 0.01;
+
+/// The share of `weights`, `ww` x `wh`, where the alpha of `pixels`, `w` x `h`, scaled by `scale` / 255 and filtered
+/// bilinearly, reaches `threshold`: read at a point in each of `sub` x `sub` parts of each weighted texel.
+fn passingShare(weights: []const f32, ww: u32, wh: u32, sub: u32, pixels: []const u8, w: u32, h: u32, threshold: u8, scale: u32) f64 {
+    const job: Share = .{ .weights = weights, .ww = ww, .wh = wh, .sub = sub, .pixels = pixels, .w = w, .h = h, .threshold = threshold, .scale = scale };
+    // Fixed chunks of rows, summed in order, so the result is the same however many threads there are.
+    var sums: [Share.chunks][2]f64 = undefined;
+    const threads: usize = @min(Share.chunks, wh, 16, std.Thread.getCpuCount() catch 1);
+    var running: [16]?std.Thread = @splat(null);
+    for (0..threads) |t| {
+        if (t + 1 < threads) running[t] = std.Thread.spawn(.{}, Share.run, .{ job, t, threads, &sums }) catch null;
+        if (running[t] == null) job.run(t, threads, &sums);
+    }
+    for (running[0..threads]) |r| if (r) |thread| thread.join();
+    var total: [2]f64 = .{ 0, 0 };
+    for (sums) |x| {
+        total[0] += x[0];
+        total[1] += x[1];
+    }
+    return if (total[0] > 0) total[1] / total[0] else 0;
+}
+
+/// One `passingShare`, cut into chunks of rows of the weights.
+const Share = struct {
+    weights: []const f32,
+    ww: u32,
+    wh: u32,
+    sub: u32,
+    pixels: []const u8,
+    w: u32,
+    h: u32,
+    threshold: u8,
+    scale: u32,
+
+    const chunks = 64;
+
+    /// Chunks `first`, `first + step` and so on: their weight, and the weight that passes.
+    fn run(j: Share, first: usize, step: usize, sums: *[chunks][2]f64) void {
+        const pw: f32 = @floatFromInt(j.ww * j.sub);
+        const ph: f32 = @floatFromInt(j.wh * j.sub);
+        var c = first;
+        while (c < chunks) : (c += step) {
+            var sum: f64 = 0;
+            var passing: f64 = 0;
+            for (j.wh * c / chunks..j.wh * (c + 1) / chunks) |y| for (0..j.ww) |x| {
+                const weight = j.weights[y * j.ww + x];
+                if (weight == 0) continue;
+                sum += weight;
+                var parts: u32 = 0;
+                for (0..j.sub) |sy| for (0..j.sub) |sx| {
+                    // Each point somewhere in its part, by a hash, so regular patterns do not alias with the parts.
+                    const px = x * j.sub + sx;
+                    const py = y * j.sub + sy;
+                    const r = std.hash.int(@as(u64, py) << 32 | px);
+                    const u = (@as(f32, @floatFromInt(px)) + @as(f32, @floatFromInt(r & 0xffff)) / 65536) / pw;
+                    const v = (@as(f32, @floatFromInt(py)) + @as(f32, @floatFromInt(r >> 16 & 0xffff)) / 65536) / ph;
+                    parts += @intFromBool(bilinearAlpha(j.pixels, j.w, j.h, u, v, j.scale) >= @as(f32, @floatFromInt(j.threshold)));
+                };
+                passing += weight * @as(f64, @floatFromInt(parts)) / @as(f64, @floatFromInt(j.sub * j.sub));
+            };
+            sums[c] = .{ sum, passing };
+        }
+    }
+};
+
+/// The scale out of 255, up to 64 times, at which `level`'s alpha passes over the share of `weights` nearest `want`:
+/// 255 when that is within `alpha_tolerance` of `target` already.
+fn alphaScale(weights: []const f32, ww: u32, wh: u32, sub: u32, level: []const u8, w: u32, h: u32, threshold: u8, want: f64, target: f64) u32 {
+    if (@abs(passingShare(weights, ww, wh, sub, level, w, h, threshold, 255) - want) <= alpha_tolerance * target) return 255;
+    // The smallest scale that passes at least `want`; passing only grows with the scale.
+    var lo: u32 = 0;
+    var hi: u32 = 255 * 64;
+    while (lo < hi) {
+        const mid = (lo + hi) / 2;
+        if (passingShare(weights, ww, wh, sub, level, w, h, threshold, mid) >= want) hi = mid else lo = mid + 1;
+    }
+    if (lo > 0 and want - passingShare(weights, ww, wh, sub, level, w, h, threshold, lo - 1) < passingShare(weights, ww, wh, sub, level, w, h, threshold, lo) - want) return lo - 1;
+    return lo;
+}
+
+/// `src`, `w` x `h`, summed over each 2x2 into `dst`, as `halve` filters a level.
+fn sumHalve(src: []const f32, w: u32, h: u32, dst: []f32) void {
+    const nw = @max(1, w / 2);
+    for (0..@max(1, h / 2)) |y| for (0..nw) |x| {
+        var sum: f32 = 0;
+        for ([_][2]usize{ .{ 0, 0 }, .{ 1, 0 }, .{ 0, 1 }, .{ 1, 1 } }) |d| sum += src[@min(2 * y + d[1], h - 1) * w + @min(2 * x + d[0], w - 1)];
+        dst[y * nw + x] = sum;
+    };
 }
 
 fn scaled(alpha: u8, scale: u32) u8 {
     return @intCast(@min(255, (@as(u32, alpha) * scale + 127) / 255));
-}
-
-/// Scales the alpha of `pixels` by the factor out of 255 (up to 16 times) whose share of texels passing
-/// `threshold` comes closest to `passing` of `total` at level 0.
-fn scaleAlpha(pixels: []u8, threshold: u8, passing: usize, total: usize) void {
-    const n = pixels.len / 4;
-    const want = (passing * n + total / 2) / total;
-    // The smallest scale that passes at least `want`; passing only grows with the scale.
-    var lo: u32 = 0;
-    var hi: u32 = 255 * 16;
-    while (lo < hi) {
-        const mid = (lo + hi) / 2;
-        if (countPassing(pixels, threshold, mid) >= want) hi = mid else lo = mid + 1;
-    }
-    var scale = lo;
-    if (lo > 0 and want - countPassing(pixels, threshold, lo - 1) < countPassing(pixels, threshold, lo) - want) scale = lo - 1;
-    for (0..n) |i| pixels[i * 4 + 3] = scaled(pixels[i * 4 + 3], scale);
 }
 
 /// `t`'s image halved with the mip chain's filter until it is no wider or taller than `max`. The caller
@@ -795,7 +1240,7 @@ test "mip chains: box filtered, sRGB in linear light" {
     var pixels = [_]u8{ 0, 0, 0, 0, 255, 255, 255, 255, 9, 9, 9, 9, 255, 255, 255, 255, 0, 0, 0, 0, 9, 9, 9, 9 };
     var texels: std.ArrayList(u8) = .empty;
     defer texels.deinit(gpa);
-    for ([_]bool{ false, true }) |srgb| _ = try mipChain(gpa, &texels, .{ .width = 3, .height = 2, .pixels = &pixels }, srgb, if (srgb) .rgba8_srgb else .rgba8_unorm, .{});
+    for ([_]bool{ false, true }) |srgb| _ = try mipChain(gpa, &texels, .{ .width = 3, .height = 2, .pixels = &pixels }, srgb, if (srgb) .rgba8_srgb else .rgba8_unorm, .{}, &.{}, 0, &.{});
     try testing.expectEqual(@as(usize, 2 * (24 + 4)), texels.items.len);
     try testing.expectEqualSlices(u8, &pixels, texels.items[0..24]);
     try testing.expectEqualSlices(u8, &.{ 128, 128, 128, 128 }, texels.items[24..28]);
@@ -862,6 +1307,25 @@ test "texture coordinates survive simplification" {
     }
 }
 
+/// The share of 256 x 256 points evenly over the part of `pixels`, `w` x `h`, from texture coordinates `lo` to
+/// `lo` + `size`, where bilinear filtering gives an alpha of 128 or more.
+fn filteredShare(pixels: []const u8, w: u32, h: u32, lo: [2]f32, size: f32) f64 {
+    var passing: usize = 0;
+    for (0..256) |y| for (0..256) |x| {
+        const u = lo[0] + size * (@as(f32, @floatFromInt(x)) + 0.5) / 256;
+        const v = lo[1] + size * (@as(f32, @floatFromInt(y)) + 0.5) / 256;
+        passing += @intFromBool(bilinearAlpha(pixels, w, h, u, v, 255) >= 128);
+    };
+    return @as(f64, @floatFromInt(passing)) / (256 * 256);
+}
+
+const test_square = [_]baked.Vertex{
+    .{ .position = .{ 0, 0, 0 }, .normal = .{ 0, 0, 1 }, .u = 0, .v = 0 },
+    .{ .position = .{ 1, 0, 0 }, .normal = .{ 0, 0, 1 }, .u = 1, .v = 0 },
+    .{ .position = .{ 0, 1, 0 }, .normal = .{ 0, 0, 1 }, .u = 0, .v = 1 },
+    .{ .position = .{ 1, 1, 0 }, .normal = .{ 0, 0, 1 }, .u = 1, .v = 1 },
+};
+
 const test_triangle = [_]baked.Vertex{ .{ .position = .{ 0, 0, 0 }, .normal = .{ 0, 0, 1 } }, .{ .position = .{ 1, 0, 0 }, .normal = .{ 0, 0, 1 } }, .{ .position = .{ 0, 1, 0 }, .normal = .{ 0, 0, 1 } } };
 
 test "the texture size limit halves larger textures with the mip chain's own filter" {
@@ -904,26 +1368,27 @@ test "textures are stored by their use, and alpha-tested ones keep their coverag
         const t = @mod(dx * dx + dy * dy, 1200);
         pixels[i * 4 ..][0..4].* = .{ 90, 140, 40, @intCast(std.math.clamp(510 - @divTrunc(t * 255, 150), 0, 255)) };
     }
-    const source_share = @as(f64, @floatFromInt(countPassing(&pixels, 128, 255))) / (side * side);
+    const source_share = filteredShare(&pixels, side, side, .{ 0, 0 }, 1);
     const leaf: baked.Material = .{ .base_color_texture = 0, .normal_texture = 1, .metallic_roughness_texture = 2, .alpha_cutoff = 0.5, .two_sided = 1 };
+    // A square textured once over, so its alpha test reads every texel alike.
     const result = try bake(gpa, .{
-        .vertices = &test_triangle,
-        .indices = &.{ 0, 1, 2 },
+        .vertices = &test_square,
+        .indices = &.{ 0, 1, 3, 0, 3, 2 },
         .materials = &.{leaf},
         .textures = &.{ .{ .image = .{ .width = side, .height = side, .pixels = &pixels }, .srgb = true }, .{ .image = .{ .width = side, .height = side, .pixels = &pixels }, .srgb = false }, .{ .image = .{ .width = side, .height = side, .pixels = &pixels }, .srgb = false } },
     });
     defer result.deinit(gpa);
     const mesh = try baked.read(result.blob);
     try testing.expectEqual([3]baked.Format{ .bc7_srgb, .bc5_unorm, .bc7_unorm }, [3]baked.Format{ mesh.textures[0].format, mesh.textures[1].format, mesh.textures[2].format });
-    // Texels passing the test, decoded, in every level down to 16x16, within 2% of the share in the source
-    // (5 texels at 16x16). Measured: 21.1% in the source, then 21.1%, 21.5% and 20.3%; without the scaling
-    // 21.1%, 20.7% and 4.7%.
+    // The share of the texture where the alpha test passes, as bilinear filtering reads each level decoded, in every
+    // level down to 16x16, within 2% of the share in the source. Measured: 20.8% in the source, then 20.7%, 20.5% and
+    // 20.3%; with scales that kept the count of passing texels instead, 20.7%, 9.8% and 13.5% (21.1%, 21.5% and 20.3%
+    // of texels).
     var decoded: [side * side * 4]u8 = undefined;
     for (0..3) |level| {
         const s = mesh.textures[0].levelSize(@intCast(level));
         baked.decodeLevel(.bc7_srgb, mesh.textureLevel(0, @intCast(level)), s[0], s[1], &decoded);
-        const n = s[0] * s[1];
-        const share = @as(f64, @floatFromInt(countPassing(decoded[0 .. n * 4], 128, 255))) / @as(f64, @floatFromInt(n));
+        const share = filteredShare(decoded[0 .. s[0] * s[1] * 4], s[0], s[1], .{ 0, 0 }, 1);
         if (@abs(share - source_share) > 0.02) {
             std.debug.print("level {d}: {d:.3} pass the alpha test, against {d:.3} in the source\n", .{ level, share, source_share });
             return error.TestUnexpectedResult;
@@ -1086,14 +1551,15 @@ fn foliageTestInput(gpa: std.mem.Allocator, foliage_error: f32) !Input {
 }
 
 test "foliage error 1 bakes the same bytes as before it existed" {
-    // Taken on arm64 at the commit before foliage errors, and again when voxel coverage came from rays, which changes
-    // only the voxel records; the simplifier rounds differently on x86-64.
+    // Taken on arm64 at the commit before foliage errors, again when voxel coverage came from rays, which changes only
+    // the voxel records, and again when foliage clusters were scaled to keep their area and alpha mips their filtered
+    // coverage; the simplifier rounds differently on x86-64.
     if (builtin.cpu.arch != .aarch64) return error.SkipZigTest;
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const gpa = arena.allocator();
     const result = try bake(gpa, try foliageTestInput(gpa, 1));
-    try testing.expectEqual(@as(u64, 0x4703975f09c4846b), std.hash.Wyhash.hash(0, result.blob));
+    try testing.expectEqual(@as(u64, 0x4067ace245188fec), std.hash.Wyhash.hash(0, result.blob));
 }
 
 /// A cluster by material and spheres, which name the groups it comes from and is in, with its errors.
@@ -1176,7 +1642,8 @@ test "covered area by level: a flat square half cut out, and dilated leaves" {
     try testing.expect(square.coverage.len >= 5);
     for (square.coverage) |c| try testing.expect(c.share > 0.95 and c.share < 1.1);
     // 300 leaves, two-sided and alpha-tested with nothing to cut, so foliage baked opaque, which dilates, beside a torus,
-    // which is neither and so has no entries. Measured: 100.1%, 100.5%, 101.1%, 104%, 112%, 123%, 137% and 154%.
+    // which is neither and so has no entries. Measured: 100.1% and then 100.3% at levels 2 to 8; before foliage kept
+    // its area, 100.1%, 100.5%, 101.1%, 104%, 112%, 123%, 137% and 154%.
     const leaves = try leavesAndTorus(gpa, 300);
     const cloud = try bake(gpa, .{ .vertices = leaves.vertices, .indices = leaves.indices, .triangle_materials = leaves.materials, .materials = &.{ .{ .two_sided = 1, .alpha_cutoff = 0.5 }, .{} } });
     try testing.expectEqual(@as(f32, -0.5), (try baked.read(cloud.blob)).materials[0].alpha_cutoff);
@@ -1187,4 +1654,89 @@ test "covered area by level: a flat square half cut out, and dilated leaves" {
     const thin = try bake(gpa, .{ .vertices = leaves.vertices, .indices = leaves.indices, .triangle_materials = leaves.materials, .materials = &.{ material, .{} }, .textures = textures });
     const c = thin.coverage;
     try testing.expect(c.len >= 6 and c[0].share > 0.95 and c[1].share < 0.85 and c[c.len - 1].share < 0.1);
+}
+
+/// `cards` square cards 30 cm wide, turned every way in a 4 m box, two-sided and alpha-tested at 0.5, on a 256 x 256
+/// atlas of four cells: nine cards in ten show the top-left cell, needles 3 texels wide with soft edges, the
+/// rest the top-right one, a round leaf; the bottom cells, clear on the left and opaque on the right, no card reads.
+fn cardAtlas(gpa: std.mem.Allocator, cards: usize) !Input {
+    const side = 256;
+    const pixels = try gpa.alloc(u8, side * side * 4);
+    for (0..side) |y| for (0..side) |x| {
+        const cx: f32 = @floatFromInt(x % 128);
+        const cy: f32 = @floatFromInt(y % 128);
+        const alpha: f32 = if (y >= 128) (if (x >= 128) 255 else 0) else if (x < 128)
+            // A needle every 16 texels, slanting, 3 texels wide with soft edges.
+            255 * std.math.clamp(2 - @abs(@mod(cx + 0.5 * cy, 16) - 8), 0, 1)
+        else
+            255 * std.math.clamp(50 - @sqrt((cx - 64) * (cx - 64) + (cy - 64) * (cy - 64)), 0, 1);
+        pixels[(y * side + x) * 4 ..][0..4].* = .{ 60, 110, 40, @intFromFloat(@round(alpha)) };
+    };
+    var vertices: std.ArrayList(baked.Vertex) = .empty;
+    var indices: std.ArrayList(u32) = .empty;
+    var rng: std.Random.DefaultPrng = .init(11);
+    const random = rng.random();
+    const V = @Vector(3, f32);
+    for (0..cards) |k| {
+        const centre: V = .{ random.float(f32) * 4, random.float(f32) * 4, random.float(f32) * 4 };
+        var n: V = .{ random.float(f32) - 0.5, random.float(f32) - 0.5, random.float(f32) - 0.5 };
+        n /= @splat(length(n));
+        const t0: V = if (@abs(n[1]) < 0.9) .{ 0, 1, 0 } else .{ 1, 0, 0 };
+        var a: V = .{ n[1] * t0[2] - n[2] * t0[1], n[2] * t0[0] - n[0] * t0[2], n[0] * t0[1] - n[1] * t0[0] };
+        a /= @splat(length(a));
+        const b: V = .{ n[1] * a[2] - n[2] * a[1], n[2] * a[0] - n[0] * a[2], n[0] * a[1] - n[1] * a[0] };
+        const cell: f32 = if (k % 10 == 9) 0.5 else 0;
+        const first: u32 = @intCast(vertices.items.len);
+        for ([_][2]f32{ .{ 0, 0 }, .{ 1, 0 }, .{ 0, 1 }, .{ 1, 1 } }) |q| {
+            const p = centre + a * @as(V, @splat(0.3 * (q[0] - 0.5))) + b * @as(V, @splat(0.3 * (q[1] - 0.5)));
+            try vertices.append(gpa, .{ .position = p, .normal = n, .u = cell + 0.5 * q[0], .v = 0.5 * q[1] });
+        }
+        try indices.appendSlice(gpa, &.{ first, first + 1, first + 3, first, first + 3, first + 2 });
+    }
+    return .{
+        .vertices = vertices.items,
+        .indices = indices.items,
+        .materials = try gpa.dupe(baked.Material, &.{.{ .base_color_texture = 0, .alpha_cutoff = 0.5, .two_sided = 1 }}),
+        .textures = try gpa.dupe(Texture, &.{.{ .image = .{ .width = side, .height = side, .pixels = pixels }, .srgb = true }}),
+    };
+}
+
+test "a card atlas keeps the area its alpha test passes over in every mip level, as compressed and filtered" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const input = try cardAtlas(gpa, 2000);
+    const mesh = try baked.read((try bake(gpa, input)).blob);
+    // The cards read the needles over nine times the area they read the leaf, so that is what the alpha test passes
+    // over: each level decoded and read bilinearly, against the source. Down to 32 x 32 texels, where the needles
+    // are 2 texels apart: below that no alpha test can keep part of a texel. Measured: 100%, 101%, 98% and 100%; with
+    // scales that kept the count of passing texels over the whole atlas instead, 100%, 110%, 70% and 22%.
+    const t = mesh.textures[0];
+    const source = input.textures[0].image;
+    const want = 0.9 * filteredShare(source.pixels, source.width, source.height, .{ 0, 0 }, 0.5) + 0.1 * filteredShare(source.pixels, source.width, source.height, .{ 0.5, 0 }, 0.5);
+    for (0..t.mip_count - 5) |level| {
+        const s = t.levelSize(@intCast(level));
+        const decoded = try gpa.alloc(u8, s[0] * s[1] * 4);
+        baked.decodeLevel(t.format, mesh.textureLevel(0, @intCast(level)), s[0], s[1], decoded);
+        const share = (0.9 * filteredShare(decoded, s[0], s[1], .{ 0, 0 }, 0.5) + 0.1 * filteredShare(decoded, s[0], s[1], .{ 0.5, 0 }, 0.5)) / want;
+        if (@abs(share - 1) > 0.1) {
+            std.debug.print("mip {d}: the alpha test passes over {d:.3} of the area it does in the source\n", .{ level, share });
+            return error.TestUnexpectedResult;
+        }
+    }
+}
+
+test "alpha-tested cards keep the area they cover at every level of their hierarchy" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const result = try bake(gpa, try cardAtlas(gpa, 2000));
+    // Measured: 100% at levels 1 to 5; without keeping it, 116%, 134%, 171%, 208% and 259%.
+    try testing.expect(result.coverage.len >= 5);
+    for (result.coverage) |c| {
+        if (@abs(c.share - 1) > 0.1) {
+            std.debug.print("level {d}: the cards cover {d:.3} of the area full detail does\n", .{ c.level, c.share });
+            return error.TestUnexpectedResult;
+        }
+    }
 }
