@@ -41,6 +41,11 @@ const open_near = 35;
 const open_far = 60;
 const open_points = 16;
 const reference_points = 50;
+/// Of (i3): a point in the crown is refused when more than half of `clump_rays` rays from it meet a surface within
+/// `clump_reach` metres: inside a clump of leaves, whose sky the cones, starting past the point's own cell, never
+/// see. The line counts them.
+const clump_rays = 64;
+const clump_reach = 0.5;
 /// Of (i3): the share of the mesh's voxel form's height below which it is trunk.
 const crown_base = 0.4;
 /// Cosine-weighted rays a side the path tracer casts at each point.
@@ -79,6 +84,8 @@ pub const GiTest = struct {
     texels: []f16 = &.{},
     first: []u8 = &.{},
     flicker_on: f64 = 0,
+    /// (i3)'s points refused as inside a clump.
+    clumped: u32 = 0,
     builds: u32 = 0,
     most: u32 = 0,
 
@@ -299,7 +306,7 @@ pub const GiTest = struct {
                 const mean: f32 = @floatCast(@exp(log_sum / reference_points));
                 // The crown's points are not bound one by one: the plan's check asks it, but metre cells hold no
                 // clump smaller than themselves, and points beside one see a few times less sky than their cell.
-                self.report(mean >= reference_mean[0] and mean <= reference_mean[1] and most[0] <= reference_most, "indirect light (i3): against a path tracer under a uniform sky, at {d} points under and in the crown, the cones' irradiance {d:.3} times the reference (geometric mean; {d} to {d} allowed), the ground's {d:.3}, at most {d:.2} times off ({d} allowed), the crown's {d:.3}, at most {d:.2} times off (not bound)", .{ reference_points, mean, reference_mean[0], reference_mean[1], @exp(means[0]), most[0], reference_most, @exp(means[1]), most[1] });
+                self.report(mean >= reference_mean[0] and mean <= reference_mean[1] and most[0] <= reference_most, "indirect light (i3): against a path tracer under a uniform sky, at {d} points under and in the crown, the cones' irradiance {d:.3} times the reference (geometric mean; {d} to {d} allowed), the ground's {d:.3}, at most {d:.2} times off ({d} allowed), the crown's {d:.3}, at most {d:.2} times off (not bound), {d} points in the crown refused as inside a clump of leaves", .{ reference_points, mean, reference_mean[0], reference_mean[1], @exp(means[0]), most[0], reference_most, @exp(means[1]), most[1], self.clumped });
                 self.next();
             },
             .noise_two => {
@@ -365,7 +372,7 @@ pub const GiTest = struct {
     /// normal, that end in the sky, at radiance 1, or on a leaf, the bark or the ground, which pass on what one more
     /// ray finds of the sky, by their albedo (twice it for leaves, which pass on light from behind as `shade` lights
     /// them). Half the points are on the ground under the crown, facing up; half in the crown's air, in voxels its
-    /// leaves fill, facing anywhere. Not on the leaves: a leaf's own cluster hides most of its sky within a few
+    /// leaves fill, facing anywhere, out of the clumps (`clump_reach`). Not on the leaves: a leaf's own cluster hides most of its sky within a few
     /// centimetres, which no cell of a metre can hold.
     fn trace(self: *GiTest, mesh: baked.Mesh) !void {
         var scene = try Tracer.init(self.allocator, mesh);
@@ -385,14 +392,18 @@ pub const GiTest = struct {
                 const rad = 0.5 + random.float(f32) * (0.6 * crown - 0.5);
                 at = .{ rad * @cos(a), 0, rad * @sin(a) };
             } else {
-                const v = filled[random.uintLessThan(usize, filled.len)];
-                at = @as(math.Vec3, l.origin) + (v + math.Vec3{ random.float(f32), random.float(f32), random.float(f32) }) * @as(math.Vec3, @splat(l.voxel_size));
                 while (true) {
-                    n = .{ random.float(f32) * 2 - 1, random.float(f32) * 2 - 1, random.float(f32) * 2 - 1 };
-                    const len = @sqrt(math.dot(n, n));
-                    if (len > 0.1 and len <= 1) break;
+                    // u32, not usize: the same points in the browser, whose usize is 32 bits.
+                    const v = filled[random.uintLessThan(u32, @intCast(filled.len))];
+                    at = @as(math.Vec3, l.origin) + (v + math.Vec3{ random.float(f32), random.float(f32), random.float(f32) }) * @as(math.Vec3, @splat(l.voxel_size));
+                    var near: u32 = 0;
+                    for (0..clump_rays) |_| if (scene.hit(at, sphere(random))) |h| {
+                        near += @intFromBool(h.t < clump_reach);
+                    };
+                    if (near * 2 <= clump_rays) break;
+                    self.clumped += 1;
                 }
-                n = math.normalize(n);
+                n = sphere(random);
             }
             p.* = .{ .{ at[0], at[1], at[2], 0 }, .{ n[0], n[1], n[2], 0 } };
             const e = scene.irradiance(at, n, random);
@@ -400,6 +411,15 @@ pub const GiTest = struct {
         }
     }
 };
+
+/// A uniformly distributed unit direction.
+fn sphere(random: std.Random) math.Vec3 {
+    while (true) {
+        const v: math.Vec3 = .{ random.float(f32) * 2 - 1, random.float(f32) * 2 - 1, random.float(f32) * 2 - 1 };
+        const len = @sqrt(math.dot(v, v));
+        if (len > 0.1 and len <= 1) return v / @as(math.Vec3, @splat(len));
+    }
+}
 
 /// The finest voxels of the mesh's crown: those at least `crown_base` of its height up, as voxel coordinates.
 fn crownVoxels(allocator: std.mem.Allocator, mesh: baked.Mesh) ![]math.Vec3 {

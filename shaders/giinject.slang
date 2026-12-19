@@ -84,6 +84,9 @@ void cs_inject(uint3 id : SV_DispatchThreadID) {
     float vis_ground = ground > 0 && height < c.centre.y + 0.5 * c.side ? cascadeSun(float3(c.centre.x, height, c.centre.z), float3(0, 1, 0), c.side) : -1;
     // The sun's light alone where the cascades hold it, for cs_bounce's cones to read.
     float3 light = params.furnace.a == 1 ? params.furnace.rgb : scattered * sunLight(params) * max(vis, 0) / (4 * PI);
+    // WebGPU's automatic layouts drop what an entry point never reads: a read of the sky's tables no thread makes
+    // keeps their bindings, so this pass's group holds the seam's whole, as cs_bounce's does.
+    if (id.x == 0xffffffffu) light += skyIrradiance(float3(0, 1, 0));
     grid[params.level * GI_CELLS + c.index] = float4(sigma + ground > 0 ? light * sigma / (sigma + ground) : 0, sigma + ground);
     accum[at].store(asuint(scattered.r));
     accum[at + 1].store(asuint(scattered.g));
