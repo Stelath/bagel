@@ -20,10 +20,10 @@ const gpu = @import("../gpu.zig");
 const math = @import("../math/math.zig");
 const format = @import("world_format");
 const render = @import("renderer.zig");
-const mesh = @import("mesh.zig");
 const sky = @import("sky.zig");
 const clouds = @import("clouds.zig");
 const ground_test = @import("groundtest.zig");
+const selftest = @import("selftest.zig");
 const environment = @import("environment.zig");
 const Environment = environment.Environment;
 const Weather = environment.Weather;
@@ -122,13 +122,15 @@ pub const WeatherTest = struct {
         defer allocator.free(weights);
         @memset(weights, 255);
         r.terrain = try .init(device, allocator, index, ground, &.{.{ .set = set.mesh(), .weights = weights }}, 64, sky.bindings, r.sky.resources());
-        const ahead, const right = wetAxes();
-        var up_card: Card = .init(.{ 0, 1, 0 }, right, ahead);
-        const up = try r.addMesh(allocator, up_card.triangles());
-        var standing_card: Card = .init(-ahead, right, .{ 0, 1, 0 });
-        const standing = try r.addMesh(allocator, standing_card.triangles());
-        try r.addInstances(allocator, up, &.{.{ .position = cardAt(-1, 0.3), .scale = 1, .rotation = .{ 0, 0, 0, 1 } }});
-        try r.addInstances(allocator, standing, &.{.{ .position = cardAt(1, 0.8), .scale = 1, .rotation = .{ 0, 0, 0, 1 } }});
+        // Baked, so the shadow cascades have casters to draw.
+        const card: selftest.GridMesh(1) = .init(1, .{ .base_color_factor = .{ 0.5, 0.5, 0.5, 1 }, .metallic_factor = 0, .roughness_factor = 0.7 });
+        const id = try r.addBakedMesh(allocator, card.mesh());
+        const ahead, _ = wetAxes();
+        try r.addInstances(allocator, id, &.{
+            // +z turned up, and turned about y to face back the way the camera looks.
+            .{ .position = cardAt(-1, 0.3), .scale = 1, .rotation = math.axisAngle(.{ 1, 0, 0 }, -std.math.pi / 2.0) },
+            .{ .position = cardAt(1, 0.8), .scale = 1, .rotation = math.axisAngle(.{ 0, 1, 0 }, std.math.atan2(-ahead[0], -ahead[2])) },
+        });
 
         const map = try clouds.map(allocator);
         errdefer allocator.free(map);
@@ -462,25 +464,6 @@ fn pixelOf(v: render.View, size: [2]u32, p: math.Vec3) ?u32 {
     if (x < 4 or y < 4 or x > @as(f32, @floatFromInt(size[0])) - 4 or y > @as(f32, @floatFromInt(size[1])) - 4) return null;
     return @as(u32, @intFromFloat(y)) * size[0] + @as(u32, @intFromFloat(x));
 }
-
-/// A 1 m card facing `normal`, spanned by `a` and `b`, drawn from both sides.
-const Card = struct {
-    vertices: [4]mesh.Vertex,
-
-    const indices = [_]u32{ 0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2 };
-
-    fn init(normal: math.Vec3, a: math.Vec3, b: math.Vec3) Card {
-        var c: Card = undefined;
-        const h = splat(0.5);
-        for (&c.vertices, [_]math.Vec3{ -a * h - b * h, a * h - b * h, a * h + b * h, -a * h + b * h }) |*v, p| v.* = .{ .position = p, .normal = normal };
-        return c;
-    }
-
-    /// Uploaded by `Renderer.addMesh` at once, so the card need not outlive it.
-    fn triangles(c: *const Card) render.Mesh {
-        return .{ .vertices = &c.vertices, .indices = &indices, .bounds = mesh.boundingSphere(&c.vertices) };
-    }
-};
 
 /// Layers, eyes, directions and lengths: the presets' fog and mist and harder layers, eyes from below their bases
 /// to 2 km over them, every direction with level and straight up and down among them, lengths to 20 km and the sky's.

@@ -113,7 +113,7 @@ void wetGround(inout Surface s) {
 /// times `specular`.
 float3 shade(Surface s, float3 eye, float contact = 1, float specular = 1) {
 #ifdef WEATHER
-    if (!wetted) wet(s.base_color, s.roughness, s.metallic, s.foliage, s.geo.y);
+    if (!wetted) wet(s.base_color, s.roughness, s.metallic, s.foliage, s.normal.y);
 #endif
     float3 v = normalize(eye - s.position);
     float3 n = s.normal;
