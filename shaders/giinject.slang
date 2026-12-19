@@ -19,7 +19,7 @@ ConstantBuffer<Gi> params;
 RWStructuredBuffer<Atomic<uint>> accum;
 RWStructuredBuffer<float4> grid;
 ConstantBuffer<Terrain> terrain;
-Texture2D<uint> heights;
+[format("r16ui")] Texture2D<uint> heights;
 
 struct Cells : IGrid {
     float4 cell(uint index) {
