@@ -75,6 +75,8 @@ pub const Model = struct {
     files: []const []const u8,
     /// What was accepted but is not drawn as the file asks, one line each, starting "ignored:", "changed:", "moved:" or "warning:".
     notes: []const []const u8,
+    /// Each of `input.materials`' name in the file.
+    material_names: []const []const u8,
 };
 
 /// Reads the `.gltf` or `.glb` file at `path` in `dir` and the files it refers to. Everything is allocated
@@ -135,6 +137,7 @@ pub fn load(arena: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, path: []const
         .input = .{ .vertices = r.vertices.items, .indices = r.indices.items, .triangle_materials = r.triangle_materials.items, .materials = r.materials.items, .textures = r.textures.items },
         .files = r.files.items,
         .notes = r.notes.keys(),
+        .material_names = r.names.items,
     };
 }
 

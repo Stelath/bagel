@@ -77,7 +77,7 @@ Surface materialSurface(Material m, float3 position, float3 normal, bool back, f
     o.base_color = base.rgb;
     o.metallic = saturate(mr.b * m.metallic_factor);
     o.roughness = clamp(mr.g * m.roughness_factor, MIN_ROUGHNESS, 1);
-    o.foliage = m.two_sided != 0 && m.alpha_cutoff > 0;
+    o.foliage = m.two_sided != 0 && m.alpha_cutoff != 0;
     return o;
 }
 
