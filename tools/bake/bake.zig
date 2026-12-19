@@ -38,6 +38,9 @@ pub const Input = struct {
     /// coarser levels sooner than the rest of the mesh: at 1.5, foliage drawn at one pixel of error shows up to 1.5.
     /// 1 bakes foliage like everything else.
     foliage_error: f32 = default_foliage_error,
+    /// The same for the other materials: a plant's bark and twigs, whose twigs can be well under a pixel across and
+    /// several long, so a pixel of error keeps them. 1 bakes them as they are.
+    wood_error: f32 = 1,
     /// Only to time the voxel form for `Result.voxel_seconds`.
     io: ?std.Io = null,
     /// Keeps base colours' alpha though no alpha test reads it: a ground set's height (ground.zig).
@@ -187,7 +190,7 @@ pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
         const self = if (p.refined >= 0) out.groups.items[@intCast(p.refined)].simplified else p.bounds;
         // A material's clusters are all of its own hierarchy, so scaling every error of one keeps a parent's at
         // least its children's and each group's error the same where it is a parent and where it is replaced.
-        const scale = if (dilates(input.materials[p.material])) input.foliage_error else 1;
+        const scale = if (dilates(input.materials[p.material])) input.foliage_error else input.wood_error;
         c.* = .{
             .self_sphere = sphere(self),
             .parent_sphere = sphere(parent),
@@ -588,7 +591,7 @@ fn validate(input: Input) !void {
         if (i.width == 0 or i.height == 0 or i.width > baked.max_texture_size or i.height > baked.max_texture_size) return error.InvalidTexture;
         if (i.pixels.len != @as(usize, i.width) * i.height * 4) return error.InvalidTexture;
     }
-    if (input.max_texture_size == 0 or input.triangle_budget == 0 or !(input.foliage_error > 0 and std.math.isFinite(input.foliage_error))) return error.InvalidMesh;
+    if (input.max_texture_size == 0 or input.triangle_budget == 0 or !(input.foliage_error > 0 and std.math.isFinite(input.foliage_error)) or !(input.wood_error > 0 and std.math.isFinite(input.wood_error))) return error.InvalidMesh;
 }
 
 fn materialOf(input: Input, triangle: usize) u32 {
@@ -1612,6 +1615,29 @@ test "foliage error scales exactly the foliage clusters' errors, and keeps the h
         foliage += @intFromBool(x.material == 0 and x.errors[0] > 0);
     }
     try testing.expect(foliage > 100);
+}
+
+test "wood error scales exactly the other materials' clusters' errors" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const one = try baked.read((try bake(gpa, try foliageTestInput(gpa, 1))).blob);
+    var input = try foliageTestInput(gpa, 1);
+    input.wood_error = 2;
+    const coarser = try baked.read((try bake(gpa, input)).blob);
+    const a = try ClusterRecord.of(gpa, one);
+    const b = try ClusterRecord.of(gpa, coarser);
+    try testing.expectEqual(a.len, b.len);
+    var wood: usize = 0;
+    for (a, b) |x, y| {
+        try testing.expectEqual(x.material, y.material);
+        try testing.expectEqual(x.spheres, y.spheres);
+        // The torus (material 1) halved, a terminal group's error kept as the mark it is; the leaves untouched.
+        const want: [2]f32 = if (x.material == 0) x.errors else .{ x.errors[0] / 2, if (x.errors[1] == std.math.floatMax(f32)) x.errors[1] else x.errors[1] / 2 };
+        try testing.expectEqual(want, y.errors);
+        wood += @intFromBool(x.material == 1 and x.errors[0] > 0);
+    }
+    try testing.expect(wood > 10);
 }
 
 test "covered area by level: a flat square half cut out, and dilated leaves" {
