@@ -29,7 +29,7 @@ static const float REACH = 60;
 static const float LOOSE = 0.06;
 static const float TIGHT = 0.01;
 /// Parts a step behind the scene is split into.
-static const uint SPLIT = 4;
+static const uint SPLIT = 3;
 /// Reflection is traced only where Fresnel exceeds this; the sky stands in elsewhere.
 static const float TRACE_FRESNEL = 0.05;
 static const float IOR = 1.33;
