@@ -14,6 +14,9 @@ struct Quad {
     uint unused0, unused1, unused2;
 };
 
+/// Mirrored by `selftest.blend_alpha`.
+static const float BLEND_ALPHA = 0.25;
+
 ConstantBuffer<Screen> screen;
 Texture2DArray<float4> colors;
 SamplerState colors_sampler;
@@ -39,4 +42,10 @@ VsOut vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
 [shader("fragment")]
 float4 fs_main(VsOut input) : SV_Target {
     return colors.Sample(colors_sampler, input.uv);
+}
+
+/// For the pipeline that blends (`gpu.RenderPipelineDesc.blend`): the same colour, a quarter of it over the target.
+[shader("fragment")]
+float4 fs_blend(VsOut input) : SV_Target {
+    return float4(colors.Sample(colors_sampler, input.uv).rgb, BLEND_ALPHA);
 }

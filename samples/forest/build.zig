@@ -31,15 +31,22 @@ pub fn build(b: *std.Build) void {
     // Baked here, since the world bake reads the trees' and shrubs' voxel forms for the canopy.
     const blobs = bagel.bakeMeshes(b, meshes);
     const world = worldBake(b, tests, blobs.desktop);
+    const desktop_world = world.generate(b, 8192)[1];
+    // The browser holds its whole world in memory.
+    const web_world = world.generate(b, 2048)[1];
+    // Milestone 13's check 2 over both worlds' stream and heights.
+    const water_check = b.addRunArtifact(world.water_check);
+    water_check.addDirectoryArg(desktop_world);
+    water_check.addDirectoryArg(web_world);
+    tests.dependOn(&water_check.step);
     bagel.addGame(b, .{
         .name = "forest",
         .root = b.path("src/game.zig"),
         .meshes = meshes,
         .baked = blobs,
         .ground = if (assets) |root| localGround(b, root, ground_images) else standInGround(b, ground_images),
-        .world = world.generate(b, 8192)[1],
-        // The browser holds its whole world in memory.
-        .web_world = world.generate(b, 2048)[1],
+        .world = desktop_world,
+        .web_world = web_world,
     });
 }
 
@@ -184,7 +191,7 @@ fn need(b: *std.Build, root: []const u8, file: []const u8) std.Build.LazyPath {
 /// generates a world into the build cache with `-Dworld-seed` and `-Dworld-size`, rerun only when the
 /// tool or its options change; the game gets the 8 km world on desktop and the 2 km one in the browser,
 /// both of that seed, with canopy maps from the voxel forms of `blobs`, the meshes' in `stand_in_meshes`'s order.
-/// `zig build test` runs the tool's tests in Debug and ReleaseFast, and
+/// `zig build test` runs the tool's tests in Debug and ReleaseFast and `water_check` over the game's worlds, and
 /// `zig build world-pictures -- <folder> [--seed N] [--size metres]` draws trial pictures.
 fn worldBake(b: *std.Build, tests: *std.Build.Step, blobs: []const std.Build.LazyPath) WorldBake {
     const seed = b.option(u32, "world-seed", "Seed of the generated world (default 1)") orelse 1;
@@ -193,6 +200,11 @@ fn worldBake(b: *std.Build, tests: *std.Build.Step, blobs: []const std.Build.Laz
     const imports: []const std.Build.Module.Import = &.{ .{ .name = "world_format", .module = format }, .{ .name = "baked", .module = bagel.bakedFormatModule(b) } };
     const bake: WorldBake = .{ .seed = seed, .blobs = blobs, .tool = b.addExecutable(.{ .name = "world", .root_module = b.createModule(.{
         .root_source_file = b.path("tools/world/main.zig"),
+        .target = b.graph.host,
+        .optimize = .ReleaseFast,
+        .imports = imports,
+    }) }), .water_check = b.addExecutable(.{ .name = "watercheck", .root_module = b.createModule(.{
+        .root_source_file = b.path("tools/world/watercheck.zig"),
         .target = b.graph.host,
         .optimize = .ReleaseFast,
         .imports = imports,
@@ -224,6 +236,8 @@ const WorldBake = struct {
     /// Empty while meshoptimizer is being fetched.
     blobs: []const std.Build.LazyPath,
     tool: *std.Build.Step.Compile,
+    /// tools/world/watercheck.zig, run on world folders.
+    water_check: *std.Build.Step.Compile,
 
     /// The world's kinds in its canopy, each with its mesh's index in `blobs`: not shrubs and rocks, which instances
     /// beyond the hand-over draw at under a pixel, so in the canopy would cover meadows as forest.

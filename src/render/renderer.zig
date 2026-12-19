@@ -486,7 +486,6 @@ pub const Renderer = struct {
     pub fn drawCanopy(self: *Renderer, allocator: std.mem.Allocator, shape: []const u8, look: []const u8, handover: f32) !void {
         const t = if (self.terrain) |*t| t else return error.NoWorldDrawn;
         self.canopy = try .init(self.device, allocator, t, self.view_buffer, shape, look, sky_bindings, self.sky.resources());
-        t.selection.lift = self.canopy.?.top;
         self.far.handover = handover;
     }
 
@@ -640,7 +639,7 @@ pub const Renderer = struct {
             .rate = if (self.taa.on and self.taa.last != null) Meter.rate else 1,
         }));
         if (self.terrain) |*t| t.prepare(d, view.view_proj, v, view.ray, size);
-        if (self.canopy) |*c| c.prepare(d, &self.terrain.?, v.eye, self.far.handover);
+        if (self.canopy) |*c| c.prepare(d, &self.terrain.?.selection, v, self.far.handover);
         for (self.sets.items) |set| {
             const plain = self.meshes.items[set.mesh].plain;
             d.writeBuffer(set.camera, 0, std.mem.asBytes(&shared.Camera{

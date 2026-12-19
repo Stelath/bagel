@@ -10,6 +10,7 @@ pub const embedded = true;
 
 pub const index = @embedFile("world/index.bin");
 pub const height = @embedFile("world/height.r16");
+pub const stream = @embedFile("world/stream.bin");
 
 const read = format.readIndex(index) catch |err| @compileError("world/index.bin: " ++ @errorName(err));
 const side = read.region_side;
