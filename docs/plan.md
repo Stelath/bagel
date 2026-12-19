@@ -81,7 +81,7 @@ Each one ends with something that runs in `samples/forest`.
 | 9 | Shadows (built; two checks open, see its results) | Sun shadows from every representation, plus screen-space shadows for detail too small for a shadow map. |
 | 10 | Hybrid GI (trial done, planned below: voxel cones alone) | Screen-space GI near the camera, voxel GI beyond it, blended. |
 | 11 | Grass and ground clutter (trial done, planned below) | Dense ground cover generated on the GPU from the terrain's density maps, with no stored instances. |
-| 12 | Weather | Fog, drawn clouds that shade the ground, and wetness, driven from the environment state, so lighting and tone mapping follow the weather. |
+| 12 | Weather (trial done, planned below) | Fog, drawn clouds that shade the ground, and wetness, driven from the environment state, so lighting and tone mapping follow the weather. |
 | 13 | Water (trial done, planned below) | A stream with a rock bed runs through the terrain: a water surface that reflects and refracts from the screen, and wet banks. |
 
 ### What the target scene needs
@@ -1400,6 +1400,66 @@ Frame GPU ms in a meadow at eye height:
 
 1. Blades: `src/render/grass.zig`, `shaders/grassgen.slang`, `shaders/grass.slang`, `shaders/contact.slang`, with small edits to the shared shaders, the terrain, the renderer, the game interface and both entries. After milestone 8's canopy lands, since both touch the terrain.
 2. Clutter from scanned meshes through the same generator.
+
+## Milestone 12 plan: weather
+
+Done when: one weather value on the environment drives fog, a cloud layer with its shadow on the ground, wet surfaces and wind in the trees; clear weather costs and looks what it does today; and the checks pass.
+
+### Design
+
+| Topic | Choice |
+|---|---|
+| State | `Environment.weather`: cloud cover, cloud depth (optical thickness) and height, fog and mist density, base and falloff, wetness, wind speed and direction; `Environment.seconds` in 64 bits drives drift and wind. Presets (clear, partly, overcast, foggy morning, after rain) are plain values and a transition blends them field by field. Cover and depth change in steps of about half a second, since each change rebuilds the sky's view and irradiance tables (0.9 ms). |
+| What follows by itself | The sun under cloud is the mean transmittance over the cloud map and scales direct light in haze and fog; the sky's irradiance blends its upper directions to the cloud base; the cloud base is lit by the sun through it (two-stream diffuse transmission) and the ground below; the exposure meter counts all three. |
+| Fog | Exponential height fog and a second thin mist layer in closed form a pixel, inside the haze every pass already shares, so water and grass get it too. Lit by the sun's share with a forward lobe and an even field from sky and ground. Written with two exponents, since the plain form gives NaN looking far down onto fog from above. No froxels. (Wenzel 2006; Quilez.) |
+| Clouds | One flat layer at a height. A tiling noise map in spare rows of the sky's table texture over a 6 km tile, scrolled by an offset the CPU wraps in 64 bits and never rebuilt. Drawn in the sky's radiance: meet the plane, read the thickness, thin it towards edges, blend to the mean by 40 km. No ray march. (Unity's cloud layer; volumetric clouds are a later desktop upgrade at about 2 ms.) |
+| Cloud shadow | The sun's visibility times the cloud's transmittance read from the same map along the sun: shading only, cascades untouched, and the shadow agrees with the drawn clouds by construction. |
+| Wetness | One value in shared shading: albedo darkened by porosity taken from roughness, roughness pulled towards a water film, leaves half as much, more on faces that look up; the ground has its own rule (albedo times 0.45, roughness to 0.75). Puddles left out until there are reflections. No rain particles. (Lagarde 2013.) |
+| Wind | Displacement in the visibility pass's vertex stage and identically in the resolve's rebuild of the triangle, with no baked weights: a bend along the wind growing with height squared, a scrolling gust field of 40 m cells, a phase from the instance's position, branches bobbing with distance from the trunk's axis, flutter on leaf materials. Phases computed on the CPU in 64 bits. Fading to nothing by a distance (not trialled). (Sousa 2007; Ghost of Tsushima 2021.) |
+| Wind and bounds | Instance spheres grow by the reach at their top; cluster spheres move with the wind at their centre and grow by the bend's spread: 10% more pairs drawn at 1920x1080 and 17% at 3024x1964, against 27% for a constant growth a material. Far voxels do not move. |
+| Wind and shadows | Cached cascades stay still and the resolve looks shadows up at the rest position, so a swaying leaf keeps its light (Unreal's rigid cache behaviour). Wind in the cascades costs 6 ms more in view 1. |
+| Wind and anti-aliasing | Last frame's wind recomputed from the id in the anti-aliasing pass on top of depth reprojection; grass can reuse it. |
+| Bindings | The resolve stays at 16 textures and 8 storage buffers; anti-aliasing gains the ids and two buffers. Memory about 150 KB. |
+
+### Checks
+
+1. Clear weather with no wind: the frame bit for bit what it is today in views 0 to 2 with anti-aliasing on and off, and within 0.1 ms. This needs shader variants without weather and without wind: a uniform branch is not enough.
+2. Fog against a numeric integral within 1e-5 at known distances, and no NaN or infinity from 0 to 20 km, 0 to 2 km above the base, in every direction.
+3. Overcast noon (cover 1, depth 30): the sun's transmittance under 0.01 and the meter 1.0 to 2.5 EV down.
+4. Cloud drift equals wind times time wrapped by the tile; with a still camera the cascades are redrawn no more than the first 4 times.
+5. Wind bounds: no pixel differs between culled and unculled at 20 m/s over 4 frames in views 0 to 2.
+6. Still camera under wind: fine detail (mean of 4 times a pixel less its 4 neighbours, on luminance) at least 0.9 of the windless value, and at most 0.2% of pixels changing by more than 8 levels a frame.
+7. Moving camera under wind: no trail more than 2 pixels behind leaf edges against the sky.
+8. The browser runs all of it.
+9. Cost at 1920x1080 and 3024x1964 in views 0 to 2: fog, clouds with their shadow, and wetness at most 0.4 ms each; wind at most 0.5 ms in views 0 and 2 and 1.5 ms in view 1.
+
+### Trial results (Metal, M1 Pro, 19 December 2026; from the trial's report, other agents sharing the GPU, so the steadier 3024x1964 figures are the ones to read)
+
+GPU ms added over the trial's own build with weather at zero, views 0 / 1 / 2 at 3024x1964:
+
+| Part | Added |
+|---|---|
+| Weather at zero, over the build without it | 0.60 / 0.65 / 0.34 |
+| Fog (morning mist) | 0.31 / 0.15 / 0.14 |
+| Clouds at 0.45 cover with their shadow | 0.39 / 0.16 / 0.29 |
+| Wet 1 | 0.09 / 0.02 / 0.11 |
+| Wind 10 m/s, moved spheres | 1.0 / 3.1 / 0.5 |
+| Wind in the cascades, no cache, over the build without weather | 5.2 / 9.8 / 3.5 |
+
+- **Check 1 not met by uniform branches**: 0.6 ms at zero, and 3 pixels differ in view 1 (the source not found); a table height that is not an exact multiple shifted about a thousand pixels.
+- **Check 2 met**: 2e-8 to 9e-7 in 6 cases; the plain form gave NaN from 1060 m above a mist. **Check 3 met**: 15.34 to 13.69 EV. **Check 4 met**: 4 redraws under clouds and wind, 1224 with wind in the shadows. **Check 5 met** but for one pixel the baseline itself flips.
+- **Check 6 fails**: a still camera under wind keeps 0.76 of its fine detail in view 1, with or without wind in the reprojection (which does cut changing pixels from 0.228% to 0.152% for 0.2 ms). Sway and branches cause it, not flutter; distant canopy goes soft.
+- **Check 9**: fog, clouds and wetness are inside their bound; wind is far outside in view 1.
+- **Seen** (fog and partly cloudy from the air looked at, rerun): the morning mist is right, lying in the valley under a clear ridge with trees standing out of it. The clouds are flat hard-edged cut-outs that turn to streaks near the horizon, and need soft edges and shading of their own before they pass. The trial reports: overcast right but the forest floor too bright, since the sky's light has no occlusion until milestone 10; wet ground right only with the second rule; ground shadows staying still under swaying crowns is not distracting at 10 m/s.
+- Not checked: the browser, Vulkan, a moving camera under wind (check 7), the wind's fade distance.
+
+### Work split
+
+After milestone 10 lands, since both rewrite the sky's tables and the shared shading:
+
+1. State, presets, the meter, fog, clouds with their shadow, wetness, and the variants that keep clear weather free (checks 1 to 4, 8, 9). The clouds get soft edges and self-shading.
+2. Wind: displacement, bounds, the resolve's rest position, reprojection, the fade distance, a wind response a material (checks 5 to 7, 9). After grass, which shares the reprojection. If check 6 cannot be met, swaying pixels take less history.
+3. Left out: rain and snow particles, lightning, puddles (after water's reflections), seasons, volumetric clouds, froxel fog.
 
 ## Milestone 13 plan: water
 
