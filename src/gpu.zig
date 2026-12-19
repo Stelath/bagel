@@ -291,6 +291,9 @@ pub const RenderPipelineDesc = struct {
     /// Null for a pipeline drawn in passes with no depth target.
     depth: ?DepthState = null,
     cull_mode: CullMode,
+    /// Lays the colour over the target's by the fragment's alpha, as `alpha * colour + (1 - alpha) * target`,
+    /// leaving the target's alpha as it was.
+    blend: bool = false,
     /// The shader's buffers, textures and samplers in declaration order; binding i is `bindings[i]`.
     bindings: []const Binding,
 };

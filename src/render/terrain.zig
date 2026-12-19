@@ -110,8 +110,6 @@ pub const Selection = struct {
     /// This frame's patches, and how many did not fit in `max_patches`.
     patches: std.ArrayList(Patch),
     dropped: u32 = 0,
-    /// Metres drawn above the ground at most, which every box reaches up to: a canopy's highest crown top.
-    lift: f32 = 0,
 
     pub fn init(allocator: std.mem.Allocator, index: format.Index, ground: format.Ground) !Selection {
         const levels = std.math.log2_int_ceil(u32, @intFromFloat(@ceil(index.size / (2 * grid * first_quad)))) + 1;
@@ -198,7 +196,7 @@ pub const Selection = struct {
         const b = t.bounds[t.starts[level] + cz * t.cells[level] + cx];
         const x = t.ground.origin + @as(f32, @floatFromInt(cx)) * side;
         const z = t.ground.origin + @as(f32, @floatFromInt(cz)) * side;
-        return .{ .{ x, b[0], z }, .{ x + side, b[1] + t.lift, z + side } };
+        return .{ .{ x, b[0], z }, .{ x + side, b[1], z + side } };
     }
 
     /// This frame's ranges and morphs, from the projection, as both `select` and the vertex shader use them.
@@ -573,13 +571,13 @@ fn inTriangle(a: math.Vec3, b: math.Vec3, c: math.Vec3, x: f32, z: f32) ?f32 {
     return a[1] + (b[1] - a[1]) * u + (c[1] - a[1]) * w;
 }
 
-fn boxInSphere(b: [2]math.Vec3, centre: math.Vec3, radius: f32) bool {
+pub fn boxInSphere(b: [2]math.Vec3, centre: math.Vec3, radius: f32) bool {
     if (std.math.isInf(radius)) return true;
     const d = std.math.clamp(centre, b[0], b[1]) - centre;
     return math.dot(d, d) <= radius * radius;
 }
 
-fn boxInFrustum(b: [2]math.Vec3, planes: [6]math.Vec4) bool {
+pub fn boxInFrustum(b: [2]math.Vec3, planes: [6]math.Vec4) bool {
     for (planes) |p| {
         const corner: math.Vec3 = .{ if (p[0] >= 0) b[1][0] else b[0][0], if (p[1] >= 0) b[1][1] else b[0][1], if (p[2] >= 0) b[1][2] else b[0][2] };
         if (math.dot(math.xyz(p), corner) + p[3] < 0) return false;

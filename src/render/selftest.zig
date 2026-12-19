@@ -138,6 +138,8 @@ const texture_levels = std.math.log2_int(usize, texture_size) + 1;
 const texture_layers = 3;
 /// Per channel, for the sRGB decode and the surface's rounding.
 const color_tolerance = 2;
+/// The alpha shaders/sampling.slang's fs_blend writes.
+const blend_alpha = 0.25;
 /// What check (g) clears the surface to.
 const quads_clear: [4]f64 = .{ 0.05, 0.05, 0.08, 1 };
 
@@ -367,7 +369,7 @@ pub const SelfTest = struct {
     card_back: f32 = 0,
     failed: bool = false,
     /// Check (g).
-    quads: struct { pipeline: gpu.RenderPipeline, group: gpu.BindGroup, screen: gpu.Buffer, indices: gpu.Buffer, args: gpu.Buffer },
+    quads: struct { pipeline: gpu.RenderPipeline, group: gpu.BindGroup, blend: gpu.RenderPipeline, blend_group: gpu.BindGroup, screen: gpu.Buffer, indices: gpu.Buffer, args: gpu.Buffer },
     /// The checks of the game's world, after these; null when the game has no world or no baked mesh.
     world_test: ?WorldTest = null,
     grass_test: ?GrassTest = null,
@@ -408,6 +410,7 @@ pub const SelfTest = struct {
         resolve_image,
         reference_image,
         texture,
+        blend,
         material_ids,
         materials,
         raster,
@@ -629,7 +632,7 @@ pub const SelfTest = struct {
         const s = self.step;
         const r = self.target();
         switch (s) {
-            .texture => self.drawQuads(&f),
+            .texture, .blend => self.drawQuads(&f, s == .blend),
             .sky_sunset, .sky_noon => {
                 try r.render(self.allocator, &f, self.view(), if (s == .sky_sunset) sunset else environment);
                 self.drawProbes(&f);
@@ -680,7 +683,7 @@ pub const SelfTest = struct {
     fn readOf(s: Step) Read {
         return switch (s) {
             .count, .pairs, .overflow, .distance_count, .id_args, .id_pairs, .furnace => .buffer,
-            .culled_image, .unculled_image, .resolve_image, .reference_image, .texture, .energy_output => .pixels,
+            .culled_image, .unculled_image, .resolve_image, .reference_image, .texture, .blend, .energy_output => .pixels,
             .detail_image, .lod_image, .distance_image, .id_image, .reference_ids, .material_ids, .raster => .ids,
             .materials, .energy_scene, .leaf_back, .card_back, .leaf_front => .scene,
             .sky_sunset, .sky_noon => .probes,
@@ -691,7 +694,7 @@ pub const SelfTest = struct {
     /// The renderer the current step draws with.
     fn target(self: *SelfTest) *render.Renderer {
         return switch (self.step) {
-            .count, .culled_image, .unculled_image, .texture, .furnace, .done => &self.renderer,
+            .count, .culled_image, .unculled_image, .texture, .blend, .furnace, .done => &self.renderer,
             .material_ids, .materials => &self.material_renderer,
             .raster => &self.raster_renderer,
             .sky_sunset, .sky_noon, .energy_scene, .energy_output, .leaf_back, .card_back, .leaf_front => &self.probe_renderer,
@@ -718,7 +721,7 @@ pub const SelfTest = struct {
             .leaf_back => .{ .eye = probePosition(1) - away, .target = probePosition(1) },
             .card_back => .{ .eye = probePosition(2) - away, .target = probePosition(2) },
             .leaf_front => .{ .eye = probePosition(1) + away, .target = probePosition(1) },
-            .texture, .furnace, .done => cameras[2],
+            .texture, .blend, .furnace, .done => cameras[2],
         };
         var v: render.View = .init(self.device.size(), c.eye, c.target, std.math.pi / 3.0, 0.1);
         // A plane of (0, 0, 0, 1) keeps everything, so culling off runs the same passes.
@@ -849,7 +852,8 @@ pub const SelfTest = struct {
                 self.index += 1;
                 self.step = if (self.index < 2 * reference_cameras.len) .reference_ids else .texture;
             },
-            .texture => {
+            .texture, .blend => {
+                const blend = self.step == .blend;
                 const width = size[0];
                 const bgra = self.device.colorFormat() == .bgra8_unorm;
                 var right: usize = 0;
@@ -864,18 +868,22 @@ pub const SelfTest = struct {
                     const stored = texel(level, layer);
                     var want: [3]u8 = undefined;
                     var ok = true;
-                    for (&want, stored[0..3], got) |*w, c, g| {
-                        w.* = @intFromFloat(@round(srgbToLinear(c) * 255));
+                    for (&want, stored[0..3], got, quads_clear[0..3]) |*w, c, g, under| {
+                        const colour = srgbToLinear(c);
+                        w.* = @intFromFloat(@round(255 * if (blend) blend_alpha * colour + (1 - blend_alpha) * @as(f32, @floatCast(under)) else colour));
                         ok = ok and @abs(@as(i32, w.*) - g) <= color_tolerance;
                     }
+                    // Blending leaves the target's alpha, the clear colour's 1.
+                    if (blend) ok = ok and p[3] >= 255 - color_tolerance;
                     if (ok) right += 1 else if (wrong == null) wrong = .{ .level = level, .layer = layer, .got = got, .want = want };
                 };
                 const total = texture_levels * texture_layers;
+                const what = if (blend) "blended a quarter over the clear colour, keeping its alpha," else "came back";
                 if (wrong) |w|
-                    self.report(false, "texture array of {d} levels and {d} layers: {d} of {d} quads came back in the colour of their level and layer; level {d} layer {d} read {any}, wanted {any}", .{ texture_levels, texture_layers, right, total, w.level, w.layer, w.got, w.want })
+                    self.report(false, "texture array of {d} levels and {d} layers: {d} of {d} quads {s} in the colour of their level and layer; level {d} layer {d} read {any}, wanted {any}", .{ texture_levels, texture_layers, right, total, what, w.level, w.layer, w.got, w.want })
                 else
-                    self.report(true, "texture array of {d} levels and {d} layers: {d} of {d} quads came back in the colour of their level and layer", .{ texture_levels, texture_layers, right, total });
-                self.step = .material_ids;
+                    self.report(true, "texture array of {d} levels and {d} layers: {d} of {d} quads {s} in the colour of their level and layer", .{ texture_levels, texture_layers, right, total, what });
+                self.step = if (blend) .material_ids else .blend;
             },
             .reference_ids => {
                 self.covered = std.mem.bytesAsSlice(u32, bytes).len - countEqual(bytes, std.mem.asBytes(&@as(u32, render.no_id)));
@@ -1211,30 +1219,38 @@ pub const SelfTest = struct {
         device.writeBuffer(args, 0, std.mem.asBytes(&shared.DrawArgs{ .index_count = 6, .instance_count = quads.len }));
         const screen = try device.createBuffer(.{ .size = 16, .usage = .{ .uniform = true, .copy_dst = true } });
 
-        const pipeline = try device.createRenderPipeline(.{
+        var desc: gpu.RenderPipelineDesc = .{
             .module = try device.createShaderModule(@embedFile("shaders/sampling")),
             .vertex_entry = "vs_main",
             .fragment_entry = "fs_main",
             .color_format = device.colorFormat(),
             .cull_mode = .none,
             .bindings = &.{ .uniform, .texture, .sampler, .storage },
-        });
+        };
+        const pipeline = try device.createRenderPipeline(desc);
+        desc.fragment_entry = "fs_blend";
+        desc.blend = true;
+        const blend = try device.createRenderPipeline(desc);
+        const resources = [_]gpu.Resource{ .{ .buffer = screen }, .{ .texture = texture }, .{ .sampler = sampler }, .{ .buffer = quad_buffer } };
         return .{
             .pipeline = pipeline,
-            .group = try device.createBindGroup(pipeline, &.{ .{ .buffer = screen }, .{ .texture = texture }, .{ .sampler = sampler }, .{ .buffer = quad_buffer } }),
+            .group = try device.createBindGroup(pipeline, &resources),
+            .blend = blend,
+            .blend_group = try device.createBindGroup(blend, &resources),
             .screen = screen,
             .indices = indices,
             .args = args,
         };
     }
 
-    fn drawQuads(self: *SelfTest, f: *gpu.Frame) void {
+    /// The texture quads over the clear colour, with `blend` a quarter of each over it.
+    fn drawQuads(self: *SelfTest, f: *gpu.Frame, blend: bool) void {
         const q = self.quads;
         const size = self.device.size();
         self.device.writeBuffer(q.screen, 0, std.mem.asBytes(&[4]f32{ @floatFromInt(size[0]), @floatFromInt(size[1]), 0, 0 }));
         var pass = f.beginRenderPass(.{ .color = .{ .clear = quads_clear } });
-        pass.setPipeline(q.pipeline);
-        pass.setBindGroup(q.group);
+        pass.setPipeline(if (blend) q.blend else q.pipeline);
+        pass.setBindGroup(if (blend) q.blend_group else q.group);
         pass.setIndexBuffer(q.indices);
         pass.drawIndexedIndirect(q.args, 0);
         pass.end();

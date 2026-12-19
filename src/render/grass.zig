@@ -290,7 +290,7 @@ pub const Grass = struct {
                 const box_lo: math.Vec3 = .{ ox - lean, lo, oz - lean };
                 const box_hi: math.Vec3 = .{ ox + tile_side + lean, hi + lean, oz + tile_side + lean };
                 const dist = math.length(std.math.clamp(e, box_lo, box_hi) - e);
-                if (dist > r or !boxInFrustum(.{ box_lo, box_hi }, v.planes)) continue;
+                if (dist > r or !terrain.boxInFrustum(.{ box_lo, box_hi }, v.planes)) continue;
                 const candidates: u32 = @intFromFloat(@min(@ceil(most * near / @max(dist, near) * tile_side * tile_side), 65536));
                 var first: u32 = 0;
                 while (first < candidates) : (first += chunk) {
@@ -354,11 +354,3 @@ pub const Grass = struct {
         pass.end();
     }
 };
-
-fn boxInFrustum(b: [2]math.Vec3, planes: [6]math.Vec4) bool {
-    for (planes) |p| {
-        const corner: math.Vec3 = .{ if (p[0] >= 0) b[1][0] else b[0][0], if (p[1] >= 0) b[1][1] else b[0][1], if (p[2] >= 0) b[1][2] else b[0][2] };
-        if (math.dot(math.xyz(p), corner) + p[3] < 0) return false;
-    }
-    return true;
-}

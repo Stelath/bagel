@@ -482,7 +482,6 @@ pub const Renderer = struct {
     pub fn drawCanopy(self: *Renderer, allocator: std.mem.Allocator, shape: []const u8, look: []const u8, handover: f32) !void {
         const t = if (self.terrain) |*t| t else return error.NoWorldDrawn;
         self.canopy = try .init(self.device, allocator, t, self.view_buffer, shape, look, sky_bindings, self.sky.resources());
-        t.selection.lift = self.canopy.?.top;
         self.far.handover = handover;
     }
 
@@ -627,7 +626,7 @@ pub const Renderer = struct {
         }));
         d.writeBuffer(self.tone_buffer, 0, std.mem.asBytes(&shared.Tone{ .exposure = environment.exposureScale() * light_unit, .curve = @backingInt(environment.tone_curve) }));
         if (self.terrain) |*t| t.prepare(d, view.view_proj, v, view.ray, size);
-        if (self.canopy) |*c| c.prepare(d, &self.terrain.?, v.eye, self.far.handover);
+        if (self.canopy) |*c| c.prepare(d, &self.terrain.?.selection, v, self.far.handover);
         if (self.grass) |*g| {
             g.prepare(d, &self.terrain.?, v, environment.sunDirection());
             if (!g.drawn() and self.terrain.?.ground.contact != 0) try self.terrain.?.setContact(d, null, sky_bindings, self.sky.resources());
