@@ -347,6 +347,10 @@ test "layouts match slangc's reflection" {
         try expectLayout(View, canopy.value, "view");
         try expectLayout(t.Uniform, canopy.value, "terrain");
         try expectLayout(t.Patch, canopy.value, "patches");
+        const grassgen = try parse("grassgen", format);
+        defer grassgen.deinit();
+        try expectLayout(@import("grass.zig").Params, grassgen.value, "grass");
+        try expectLayout(@import("grass.zig").Tile, grassgen.value, "tiles");
         const terrain_shadow = try parse("terrainshadow", format);
         defer terrain_shadow.deinit();
         try expectLayout(@import("shadow.zig").Sweep, terrain_shadow.value, "sweep");

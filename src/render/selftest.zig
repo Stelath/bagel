@@ -39,7 +39,8 @@
 //! Then temporal anti-aliasing's: taatest.zig's checks, on a scene of its own. Every line before them draws without
 //! it, since they compare pixels and ids drawn at pixel centres, but for the occlusion checks, which draw under jitter.
 //!
-//! Then, when the game has a world and a baked mesh, worldtest.zig's checks of the world.
+//! Then, when the game has a world, grasstest.zig's checks of grass on its ground, and with a baked mesh too,
+//! worldtest.zig's checks of the world.
 
 const std = @import("std");
 const baked = @import("baked");
@@ -58,6 +59,7 @@ const WorldTest = @import("worldtest.zig").WorldTest;
 const occlusion_test = @import("occlusiontest.zig");
 const FarTest = @import("fartest.zig").FarTest;
 const GroundTest = @import("groundtest.zig").GroundTest;
+const GrassTest = @import("grasstest.zig").GrassTest;
 const ShadowTest = @import("shadowtest.zig").ShadowTest;
 const DepthTest = @import("depthtest.zig").DepthTest;
 const TaaTest = @import("taatest.zig").TaaTest;
@@ -368,6 +370,7 @@ pub const SelfTest = struct {
     quads: struct { pipeline: gpu.RenderPipeline, group: gpu.BindGroup, screen: gpu.Buffer, indices: gpu.Buffer, args: gpu.Buffer },
     /// The checks of the game's world, after these; null when the game has no world or no baked mesh.
     world_test: ?WorldTest = null,
+    grass_test: ?GrassTest = null,
     /// The occlusion checks on the forest, before the world's; null when the game has no baked mesh.
     occlusion: ?occlusion_test.OcclusionTest = null,
     occlusion_shots: []occlusion_test.Shot = &.{},
@@ -537,11 +540,13 @@ pub const SelfTest = struct {
         self.occlusion_shots = try forestShots(allocator, trees[forest_side * forest_side / 2]);
         self.far_test = try FarTest.init(allocator, io, device);
         self.world_test = try WorldTest.init(allocator, io, device, self.lod_mesh);
+        self.grass_test = try GrassTest.init(allocator, io, device);
         return self;
     }
 
     pub fn deinit(self: *SelfTest) void {
         if (self.world_test) |*w| w.deinit();
+        if (self.grass_test) |*g| g.deinit();
         if (self.ground_test) |*g| g.deinit();
         if (self.shadow_test) |*t| t.deinit();
         if (self.taa_test) |*t| t.deinit();
@@ -606,6 +611,13 @@ pub const SelfTest = struct {
             self.failed = self.failed or !passed;
             t.deinit();
             self.taa_test = null;
+            return null;
+        };
+        if (self.step == .done) if (self.grass_test) |*t| {
+            const passed = try t.frame() orelse return null;
+            self.failed = self.failed or !passed;
+            t.deinit();
+            self.grass_test = null;
             return null;
         };
         if (self.step == .done) if (self.world_test) |*w| return if (try w.frame()) |passed| passed and !self.failed else null;

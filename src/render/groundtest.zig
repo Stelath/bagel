@@ -298,11 +298,12 @@ pub const GroundTest = struct {
             .color_format = .rgba16_float,
             .depth = .{ .compare = .greater, .write = true },
             .cull_mode = .back,
-            .bindings = &terrain.Terrain.bindings,
+            .bindings = terrain.Terrain.bindings[0 .. terrain.Terrain.bindings.len - 1],
         });
         self.terrains[self.made] = t;
         self.pipelines[self.made] = pipeline;
-        self.groups[self.made] = try d.createBindGroup(pipeline, &t.resources());
+        const own = t.resources();
+        self.groups[self.made] = try d.createBindGroup(pipeline, own[0 .. own.len - 1]);
         self.made += 1;
     }
 

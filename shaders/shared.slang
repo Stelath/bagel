@@ -192,6 +192,8 @@ static const uint NO_ID = 0xffffffff;
 static const uint TERRAIN_ID = 0xfffffffe;
 /// Where the canopy (shaders/canopy.slang) is nearest, which its own forward pass shades too.
 static const uint CANOPY_ID = 0xfffffffd;
+/// Where a grass blade (shaders/grass.slang) is nearest, which its own forward pass shades too.
+static const uint GRASS_ID = 0xfffffffc;
 // From here up to TERRAIN_ID, a voxel splat: its index in the order of the far list's splat starts. Pair ids stay below.
 static const uint VOXEL_BASE = 1u << 29;
 
@@ -376,4 +378,36 @@ float4 fullScreen(uint vid) {
 float3 viewRay(View view, float2 pixel) {
     float2 ndc = float2(pixel.x / view.size.x * 2 - 1, 1 - pixel.y / view.size.y * 2);
     return normalize(view.ray_z.xyz + ndc.x * view.ray_x.xyz + ndc.y * view.ray_y.xyz);
+}
+
+/// What one ground layer grows (src/render/grass.zig), the same index as its ground layer.
+struct GrassLayer {
+    float4 colour; // rgb the blades' colour, linear; a their mean height, metres
+    float4 far; // rgb the ground layer's mean colour, which blades turn to where grass ends; a blades a square metre near, 0 for none
+};
+
+/// Grass, for shaders/grassgen.slang, grass.slang and contact.slang; mirrored by `grass.Params`.
+struct Grass {
+    GrassLayer layers[8];
+    float4 sun; // xyz towards the sun
+    uint4 first; // where each level's blades start in the blade buffer, then where the last level's end
+    uint layer_count; // ground layers
+    uint batch; // blades a drawn instance
+    float tile; // metres a side of a tile, one workgroup of generation
+    float near; // metres within which every layer grows its full density, and blades keep their width
+    float density; // the most blades a square metre any layer grows: what a tile's candidates are counted at
+    float radius; // where grass ends, metres from the eye, scaled by the projection
+    float lod1; // where blades turn from the first level to the second, and the second to the third, likewise
+    float lod2;
+};
+
+/// Of the grass's radius, the last share over which blades shrink to nothing, and the last share over which they
+/// take the ground layer's colour, the ground's normal and its light (no sward around them, no contact shadow): the
+/// longer, so blades look like the ground before they shrink and show it.
+static const float GRASS_SHRINK = 0.25;
+static const float GRASS_BLEND = 0.75;
+
+/// How far a blade `d` metres from the eye has turned to the ground's look, 0 to 1.
+float grassBlend(Grass g, float d) {
+    return smoothstep((1 - GRASS_BLEND) * g.radius, g.radius, d);
 }

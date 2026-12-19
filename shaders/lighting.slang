@@ -87,15 +87,16 @@ Surface materialSurface(Material m, float3 position, float3 normal, bool back, f
     return o;
 }
 
-/// Radiance leaving `s` towards `eye`, as the camera sees it.
-float3 shade(Surface s, float3 eye) {
+/// Radiance leaving `s` towards `eye`, as the camera sees it, with the sun's light times `contact` and the sky's
+/// times `occlusion`.
+float3 shade(Surface s, float3 eye, float contact = 1, float occlusion = 1) {
     float3 v = normalize(eye - s.position);
     float3 n = s.normal;
     float n_dot_v = max(dot(n, v), 1e-4);
     float3 l = sky.sun_direction.xyz;
     float n_dot_l = dot(n, l);
     uint cascade;
-    float3 sun = sky.sun_illuminance.rgb * sunVisibility(s.position, s.geo, cascade);
+    float3 sun = sky.sun_illuminance.rgb * sunVisibility(s.position, s.geo, cascade) * contact;
     sun *= cascadeTint(cascade);
     float3 diffuse = s.base_color * (1 - s.metallic);
     float3 f0 = lerp(float3(0.04), s.base_color, s.metallic);
@@ -113,7 +114,7 @@ float3 shade(Surface s, float3 eye) {
     }
     float3 ambient = (diffuse + specularAlbedo(f0, s.roughness, n_dot_v)) * skyIrradiance(n) / PI;
     if (s.foliage) ambient += diffuse * skyIrradiance(-n) / PI;
-    return applyHaze(direct + ambient, s.position);
+    return applyHaze(direct + ambient * occlusion, s.position);
 }
 
 float unorm8(uint x, uint shift) {

@@ -10,7 +10,7 @@
 //!    draw arguments and never return to the CPU. This is pass one of two-pass occlusion culling (Haar and
 //!    Aaltonen 2015; Nanite): what last frame's depth pyramid, seen from last frame's camera, hides is left for
 //!    pass two.
-//! 2. Visibility. The terrain's depth and id, then one indexed indirect draw per list writes depth and a 32-bit
+//! 2. Visibility. The terrain's depth and id, and the grass's (made just before, src/render/grass.zig), then one indexed indirect draw per list writes depth and a 32-bit
 //!    id per pixel: the pair in the upper 25 bits, the triangle in its cluster in the lower 7. One-sided lists
 //!    are back-face culled, and only the alpha-tested lists read a texture and discard. Voxel splats write depth
 //!    too, so they hide what is behind them in the pyramid. Over `far.band` metres past the switch an instance
@@ -36,6 +36,7 @@ const sky_bindings = @import("sky.zig").bindings;
 const terrain = @import("terrain.zig");
 const Terrain = terrain.Terrain;
 const Canopy = @import("canopy.zig").Canopy;
+const Grass = @import("grass.zig").Grass;
 const streamed = @import("streamed.zig");
 const shadow = @import("shadow.zig");
 const world = @import("../world/world.zig");
@@ -80,6 +81,7 @@ pub const no_id = 0xffff_ffff;
 pub const voxel_base = 1 << 29;
 pub const terrain_id = 0xffff_fffe;
 pub const canopy_id = 0xffff_fffd;
+pub const grass_id = 0xffff_fffc;
 
 /// Instances in the stream at most: their indices share a word with flags in selection's lists.
 pub const max_instances = 1 << 25;
@@ -228,6 +230,8 @@ pub const Renderer = struct {
     streamed: ?streamed.Streamed = null,
     /// The world's forest past `far.handover`, from `drawCanopy` on.
     canopy: ?Canopy = null,
+    /// The blades of the ground layers that grow them, from `drawWorld` on; `grass.?.on` to draw them.
+    grass: ?Grass = null,
     /// The sun's shadows, and the passes that draw them.
     shadows: shadow.Settings = .{},
     cascades: shadow.Cascades,
@@ -459,6 +463,7 @@ pub const Renderer = struct {
         if (self.terrain) |*t| t.deinit(allocator);
         if (self.streamed) |*s| s.deinit(allocator);
         if (self.canopy) |*c| c.deinit(allocator);
+        if (self.grass) |*g| g.deinit(allocator);
     }
 
     /// Draws `w`'s terrain, its ground blended from `layers` (see shaders/terrain.slang), and its streamed
@@ -466,6 +471,7 @@ pub const Renderer = struct {
     /// reach the GPU through `applyWorld`.
     pub fn drawWorld(self: *Renderer, allocator: std.mem.Allocator, w: *const world.World, world_kinds: []const streamed.Kind, layers: []const terrain.Layer) !void {
         self.terrain = try .init(self.device, allocator, w.index, w.ground, layers, self.texture_size, sky_bindings, self.sky.resources());
+        self.grass = try Grass.init(self.device, allocator, &self.terrain.?, layers, self.view_buffer, sky_bindings, self.sky.resources());
         self.streamed = try .init(allocator, w, world_kinds);
         self.stale = true;
     }
@@ -622,6 +628,11 @@ pub const Renderer = struct {
         d.writeBuffer(self.tone_buffer, 0, std.mem.asBytes(&shared.Tone{ .exposure = environment.exposureScale() * light_unit, .curve = @backingInt(environment.tone_curve) }));
         if (self.terrain) |*t| t.prepare(d, view.view_proj, v, view.ray, size);
         if (self.canopy) |*c| c.prepare(d, &self.terrain.?, v.eye, self.far.handover);
+        if (self.grass) |*g| {
+            g.prepare(d, &self.terrain.?, v, environment.sunDirection());
+            if (!g.drawn() and self.terrain.?.ground.contact != 0) try self.terrain.?.setContact(d, null, sky_bindings, self.sky.resources());
+        }
+        const grass = if (self.grass) |*g| if (g.drawn()) g else null else null;
         for (self.sets.items) |set| {
             const plain = self.meshes.items[set.mesh].plain;
             d.writeBuffer(set.camera, 0, std.mem.asBytes(&shared.Camera{
@@ -679,6 +690,11 @@ pub const Renderer = struct {
             if (!occluding) self.sortFar(frame, 1);
         }
 
+        if (grass) |g| {
+            self.label("grass");
+            self.label("grass counts");
+            g.generate(frame);
+        }
         var pass = frame.beginRenderPass(.{
             .color = .{ .texture = targets.ids, .clear = @splat(no_id) },
             .depth = .{ .texture = targets.depth },
@@ -686,6 +702,7 @@ pub const Renderer = struct {
         self.label("visibility 1");
         if (self.terrain) |*t| t.draw(&pass, t.id_pipeline, t.id_group);
         if (self.canopy) |*c| c.draw(&pass, c.id_pipeline, c.id_group);
+        if (grass) |g| g.draw(&pass, g.id_pipeline, g.id_group);
         // Without pass two its lists are empty, or frozen; either way they draw here.
         self.drawLists(&pass, 0, if (occluding) list_count else 2 * list_count);
         self.drawFar(&pass, 0, if (occluding) 1 else 2);
@@ -718,6 +735,10 @@ pub const Renderer = struct {
             self.history = current;
         }
 
+        if (grass) |g| {
+            self.label("contact");
+            try g.drawContact(d, frame, &self.terrain.?, targets.depth, targets.ids, size, sky_bindings, self.sky.resources());
+        }
         // Unjittered: a cascade is kept for the region the view sees, which must not shake.
         try self.cascades.draw(self, frame, unjittered, environment);
         pass = frame.beginRenderPass(.{
@@ -746,6 +767,7 @@ pub const Renderer = struct {
         }
         if (self.terrain) |*t| t.draw(&pass, t.pipeline, t.group);
         if (self.canopy) |*c| c.draw(&pass, c.pipeline, c.group);
+        if (grass) |g| g.draw(&pass, g.pipeline, g.group);
         pass.end();
 
         var tone_group = targets.tone_group;

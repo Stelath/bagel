@@ -20,7 +20,7 @@ pub fn main(init: std.process.Init) !u8 {
     var windowed = false;
     var shot: Shot = .{};
     // Diagnostics: `--passes` times the benchmark pass by pass, `--split` says where its triangles go, `--without
-    // PART` switches a part of culling, the sun's shadows or their cache, the anti-aliasing or the world's canopy off,
+    // PART` switches a part of culling, the sun's shadows or their cache, the anti-aliasing, the world's canopy or its grass off,
     // `--tint-cascades` tints the sun's light by its shadow cascade, `--error PX` draws clusters at that many pixels
     // of error instead of one, `--switch PX` draws meshes from their voxel form below that many pixels (0: never),
     // `--scale S` draws the scene at S of the surface.
@@ -30,6 +30,7 @@ pub fn main(init: std.process.Init) !u8 {
     var shadows: bagel.Shadows = .{};
     var antialias = true;
     var canopy = true;
+    var grass = true;
     var scale: ?f32 = null;
     var error_px: f32 = 1;
     var switch_px: ?f32 = null;
@@ -65,7 +66,7 @@ pub fn main(init: std.process.Init) !u8 {
         } else if (std.mem.eql(u8, args[i], "--view")) {
             shot.view = std.fmt.parseInt(u32, value orelse return usage(), 10) catch return usage();
         } else if (std.mem.eql(u8, args[i], "--without")) {
-            switch (std.meta.stringToEnum(enum { occlusion, instances, clusters, frustum, cones, shadows, @"shadow-cache", taa, canopy }, value orelse return usage()) orelse return usage()) {
+            switch (std.meta.stringToEnum(enum { occlusion, instances, clusters, frustum, cones, shadows, @"shadow-cache", taa, canopy, grass }, value orelse return usage()) orelse return usage()) {
                 .occlusion => {
                     culling.instances = false;
                     culling.clusters = false;
@@ -78,6 +79,7 @@ pub fn main(init: std.process.Init) !u8 {
                 .@"shadow-cache" => shadows.cache = false,
                 .taa => antialias = false,
                 .canopy => canopy = false,
+                .grass => grass = false,
             }
         } else if (std.mem.eql(u8, args[i], "--error")) {
             error_px = std.fmt.parseFloat(f32, value orelse return usage()) catch return usage();
@@ -152,10 +154,11 @@ pub fn main(init: std.process.Init) !u8 {
     app.error_px = error_px;
     if (switch_px) |px| app.renderer.far.switch_px = px;
     if (passes) device.timePasses(true);
+    if (app.renderer.grass) |*g| g.on = grass;
 
     if (shot.path) |path| return writeFrame(&app, &device, init.io, path, shot);
     // The benchmark measures each of `App.bench_view`'s views, one after the other, each once its world is loaded.
-    if (bench) try startBenchView(&app, 0, shot.time);
+    if (bench) try startBenchView(&app, 0, shot.time, shot.look);
     var start = bagel.platform.now();
     var last = start;
     var frames: u32 = 0;
@@ -167,8 +170,8 @@ pub fn main(init: std.process.Init) !u8 {
             try printBench(&app, &device, offscreen, start, frames, gpu_seconds, gpu_frames);
             if (passes) breakdown.print();
             if (split) try bagel.split.print(&app, &device);
-            if (app.bench_view == 2) break;
-            try startBenchView(&app, app.bench_view.? + 1, shot.time);
+            if (app.bench_view == 2 or shot.look != null) break;
+            try startBenchView(&app, app.bench_view.? + 1, shot.time, shot.look);
             start = bagel.platform.now();
             frames = 0;
             gpu_seconds = 0;
@@ -185,6 +188,7 @@ pub fn main(init: std.process.Init) !u8 {
         const dt: f32 = if (bench) 1.0 / 60.0 else @floatCast(@as(f64, @floatFromInt(now - last)) / std.time.ns_per_s);
         last = now;
         try game.update(&app, dt);
+        if (bench) if (shot.look) |l| placeCamera(&app, l);
         try app.render();
         if (device.gpuTime()) |t| {
             gpu_seconds += t;
@@ -235,7 +239,7 @@ const Breakdown = struct {
 const Shot = struct { path: ?[]const u8 = null, view: ?u32 = null, time: ?f32 = null, look: ?[6]f32 = null, sequence: u32 = 0, move: [4]f32 = @splat(0), reference: bool = false };
 
 fn usage() u8 {
-    std.debug.print("the options are --smoke, --bench, --window, --size WIDTHxHEIGHT, --scale FRACTION, and --frame FILE.ppm with --view N, --look X,Y,Z,X,Y,Z, --time HOURS, --sequence N, --move DX,DY,DZ,TURN and --reference; for diagnostics --passes, --split, --without occlusion|instances|clusters|frustum|cones|shadows|shadow-cache|taa|canopy, --tint-cascades, --error PIXELS and --switch PIXELS; --time HOURS also sets the benchmark's time of day\n", .{});
+    std.debug.print("the options are --smoke, --bench, --window, --size WIDTHxHEIGHT, --scale FRACTION, and --frame FILE.ppm with --view N, --look X,Y,Z,X,Y,Z, --time HOURS, --sequence N, --move DX,DY,DZ,TURN and --reference; for diagnostics --passes, --split, --without occlusion|instances|clusters|frustum|cones|shadows|shadow-cache|taa|canopy|grass, --tint-cascades, --error PIXELS and --switch PIXELS; --time HOURS also sets the benchmark's time of day, and --look X,Y,Z,X,Y,Z benchmarks that camera alone\n", .{});
     return 2;
 }
 
@@ -243,10 +247,7 @@ fn usage() u8 {
 fn writeFrame(app: *bagel.App, device: *bagel.gpu.Device, io: std.Io, path: []const u8, shot: Shot) !u8 {
     app.bench_view = shot.view;
     try game.update(app, 0);
-    if (shot.look) |l| {
-        app.camera.position = l[0..3].*;
-        app.camera.target = l[3..6].*;
-    }
+    if (shot.look) |l| placeCamera(app, l);
     if (shot.time) |t| {
         app.environment.time_of_day = t;
         app.environment.exposure = app.environment.meteredExposure();
@@ -320,12 +321,18 @@ fn writePpm(device: *bagel.gpu.Device, io: std.Io, path: []const u8, bytes: []co
     return 0;
 }
 
-/// Places the camera for bench view `v`, at the game's time of day or `time`, and loads the world around it, so
-/// every run times the same scene.
-fn startBenchView(app: *bagel.App, v: u32, time: ?f32) !void {
+fn placeCamera(app: *bagel.App, l: [6]f32) void {
+    app.camera.position = l[0..3].*;
+    app.camera.target = l[3..6].*;
+}
+
+/// Places the camera for bench view `v`, or at `at`, at the game's time of day or `time`, and loads the world
+/// around it, so every run times the same scene.
+fn startBenchView(app: *bagel.App, v: u32, time: ?f32, at: ?[6]f32) !void {
     app.bench_view = v;
     app.renderer.taa.cut();
     try game.update(app, 0);
+    if (at) |l| placeCamera(app, l);
     if (time) |t| {
         app.environment.time_of_day = t;
         app.environment.exposure = app.environment.meteredExposure();
@@ -375,6 +382,18 @@ fn printBench(app: *bagel.App, device: *bagel.gpu.Device, offscreen: bool, start
     for (stats.cascades, 0..) |c, k| std.debug.print("shadow cascade {d}, {d:.1} m: {d} instances, {d} cluster pairs with {d} triangles, {d} drawn as voxels with {d} splats, draw list {s}\n", .{
         k, if (app.renderer.cascades.drawn[k]) |d| d.square.radius else 0, c.instances, c.pairs, c.triangles, c.far_instances, c.splats, if (c.overflow) "OVERFLOWED" else "did not overflow",
     });
+    if (app.renderer.grass) |*g| if (g.drawn()) {
+        g.read = true;
+        const counts = for (0..100) |_| {
+            try app.render();
+            _ = finished.fetchAdd(1, .monotonic);
+            if (device.readback()) |bytes| break bagel.grass.Grass.counts(bytes);
+        } else return error.NoReadback;
+        const cap = bagel.grass.capacity;
+        std.debug.print("grass: {d} tiles, blades {d} near, {d} mid, {d} far (each list holds {d}, {d}, {d}), {d} dropped\n", .{
+            g.picked, counts[0], counts[1], counts[2], cap[0], cap[1], cap[2], (counts[0] -| cap[0]) + (counts[1] -| cap[1]) + (counts[2] -| cap[2]),
+        });
+    };
     std.debug.print("since the view began, shadow cascades redrawn {d} times, the terrain's shadow swept {d}\n", .{ app.renderer.cascades.redraws, app.renderer.cascades.sweeps });
 }
 
