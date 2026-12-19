@@ -247,8 +247,13 @@ pub const Device = struct {
         }
         const DepthStencil = struct { format: []const u8, depthWriteEnabled: bool, depthCompare: []const u8, depthBias: i32, depthBiasSlopeScale: f32 };
         const depth: ?DepthStencil = if (desc.depth) |d| .{ .format = formatName(d.format), .depthWriteEnabled = d.write, .depthCompare = compareName(d.compare), .depthBias = d.bias, .depthBiasSlopeScale = d.slope_bias } else null;
-        var targets: [1]struct { format: []const u8 } = undefined;
-        if (desc.color_format) |f| targets[0] = .{ .format = formatName(f) };
+        const Component = struct { operation: []const u8 = "add", srcFactor: []const u8, dstFactor: []const u8 };
+        const Blend = struct { color: Component, alpha: Component };
+        var targets: [1]struct { format: []const u8, blend: ?Blend } = undefined;
+        if (desc.color_format) |f| targets[0] = .{ .format = formatName(f), .blend = if (desc.blend) .{
+            .color = .{ .srcFactor = "src-alpha", .dstFactor = "one-minus-src-alpha" },
+            .alpha = .{ .srcFactor = "zero", .dstFactor = "one" },
+        } else null };
         // Bindings come from the shader through the "auto" layout, so `desc.bindings` is not needed here.
         const json = .{
             .layout = "auto",

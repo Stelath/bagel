@@ -560,7 +560,16 @@ pub const Device = struct {
             .pColorBlendState = &.{
                 .sType = vk.VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
                 .attachmentCount = color_count,
-                .pAttachments = &.{ .colorWriteMask = vk.VK_COLOR_COMPONENT_R_BIT | vk.VK_COLOR_COMPONENT_G_BIT | vk.VK_COLOR_COMPONENT_B_BIT | vk.VK_COLOR_COMPONENT_A_BIT },
+                .pAttachments = &.{
+                    .colorWriteMask = vk.VK_COLOR_COMPONENT_R_BIT | vk.VK_COLOR_COMPONENT_G_BIT | vk.VK_COLOR_COMPONENT_B_BIT | vk.VK_COLOR_COMPONENT_A_BIT,
+                    .blendEnable = @intFromBool(desc.blend),
+                    .srcColorBlendFactor = vk.VK_BLEND_FACTOR_SRC_ALPHA,
+                    .dstColorBlendFactor = vk.VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+                    .colorBlendOp = vk.VK_BLEND_OP_ADD,
+                    .srcAlphaBlendFactor = vk.VK_BLEND_FACTOR_ZERO,
+                    .dstAlphaBlendFactor = vk.VK_BLEND_FACTOR_ONE,
+                    .alphaBlendOp = vk.VK_BLEND_OP_ADD,
+                },
             },
             .layout = layout.pipeline,
         }, null, &pipeline));
