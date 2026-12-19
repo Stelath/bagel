@@ -1,5 +1,6 @@
-//! Instances drawn from the density maps: blue-noise candidates per kind, thinned by density, each
-//! given a height from the ground, a scale and a turn about the vertical.
+//! Instances drawn from the density maps: blue-noise candidates per kind with spacing that grows with
+//! their size, thinned by density, each given a height from the ground, a scale, a turn about the
+//! vertical and a small lean.
 
 const std = @import("std");
 const noise = @import("noise.zig");
@@ -15,7 +16,8 @@ pub const kind_count = std.enums.values(Kind).len;
 pub const Instance = @import("world_format").Instance;
 
 pub const Rule = struct {
-    /// Minimum distance to another instance of the same layer, in metres.
+    /// Distance kept to another instance of the same layer, in metres, when both are of scale 1; it grows
+    /// with their two scales.
     radius: f32,
     /// Steepest ground allowed, as rise over run.
     max_slope: f32,
@@ -24,8 +26,8 @@ pub const Rule = struct {
 };
 
 pub const rules = std.enums.EnumArray(Kind, Rule).init(.{
-    .broadleaf = .{ .radius = 3.6, .max_slope = 0.577, .water = 1.5 }, // 30 degrees
-    .conifer = .{ .radius = 3.6, .max_slope = 0.700, .water = 1.5 }, // 35 degrees
+    .broadleaf = .{ .radius = 3.2, .max_slope = 0.577, .water = 1.5 }, // 30 degrees
+    .conifer = .{ .radius = 3.2, .max_slope = 0.700, .water = 1.5 }, // 35 degrees
     .shrub = .{ .radius = 2.4, .max_slope = 0.700, .water = 0.6 }, // 35 degrees
     .rock = .{ .radius = 2.5, .max_slope = 1.192, .water = 0.3 }, // 50 degrees
 });
@@ -33,7 +35,6 @@ pub const rules = std.enums.EnumArray(Kind, Rule).init(.{
 /// Trees in the full 8 km world; a smaller world gets the same number per square kilometre.
 pub const full_tree_count = 1_000_000;
 pub const full_size = 8192;
-const passes = 8;
 
 pub fn treeCount(size: f32) usize {
     const share = (size / full_size) * (size / full_size);
@@ -97,6 +98,11 @@ pub const Placed = struct {
     }
 };
 
+/// Candidates a square metre, which set how full each layer is before it is thinned by density.
+const tree_candidates = 0.25;
+const shrub_candidates = 0.12;
+const rock_candidates = 0.5;
+
 pub fn place(gpa: std.mem.Allocator, w: World) !Placed {
     var kinds: std.ArrayList(Kind) = .empty;
     errdefer kinds.deinit(gpa);
@@ -104,101 +110,143 @@ pub fn place(gpa: std.mem.Allocator, w: World) !Placed {
     errdefer instances.deinit(gpa);
 
     // Trees are one layer so trunks of both kinds keep their spacing; the kind is chosen afterwards.
-    const trees = try poisson.sample(gpa, -w.size / 2, w.size, rules.get(.broadleaf).radius, w.seed +% 1, passes, w, struct {
-        fn f(c: World, x: f32, z: f32) bool {
-            return c.maps.at(.broadleaf, x, z) + c.maps.at(.conifer, x, z) > 0 and c.allowed(.conifer, x, z);
+    const trees = try poisson.sample(gpa, -w.size / 2, w.size, 7, tree_candidates, w.seed +% 1, w, struct {
+        fn f(c: World, h: u32, x: f32, z: f32) f32 {
+            if (!(c.maps.at(.broadleaf, x, z) + c.maps.at(.conifer, x, z) > 0 and c.allowed(.conifer, x, z))) return 0;
+            return rules.get(.broadleaf).radius / 2 * treeScale(c, h, x, z);
         }
     }.f);
     defer trees.deinit(gpa);
     const stats = try selectTrees(gpa, w, trees, &kinds, &instances);
 
-    const shrubs = try poisson.sample(gpa, -w.size / 2, w.size, rules.get(.shrub).radius, w.seed +% 2, passes, Avoid{ .w = w, .trees = trees }, struct {
-        fn f(c: Avoid, x: f32, z: f32) bool {
-            return c.w.maps.at(.shrub, x, z) > 0 and c.w.allowed(.shrub, x, z) and c.trees.clear(x, z, 1.5);
+    const shrubs = try poisson.sample(gpa, -w.size / 2, w.size, 4, shrub_candidates, w.seed +% 2, Avoid{ .w = w, .trees = trees }, struct {
+        fn f(c: Avoid, h: u32, x: f32, z: f32) f32 {
+            if (!(c.w.maps.at(.shrub, x, z) > 0 and c.w.allowed(.shrub, x, z) and c.trees.clear(x, z, 1.5))) return 0;
+            return rules.get(.shrub).radius / 2 * shrubScale(h);
         }
     }.f);
     defer shrubs.deinit(gpa);
-    try thin(gpa, w, shrubs, .shrub, &kinds, &instances);
+    // Shrub density stays under a half, so a layer half as full serves when each candidate counts twice.
+    try thin(gpa, w, shrubs, .shrub, 2, &kinds, &instances);
 
-    const rocks = try poisson.sample(gpa, -w.size / 2, w.size, rules.get(.rock).radius, w.seed +% 3, passes, Avoid{ .w = w, .trees = trees, .shrubs = shrubs }, struct {
-        fn f(c: Avoid, x: f32, z: f32) bool {
-            return c.w.maps.at(.rock, x, z) > 0 and c.w.allowed(.rock, x, z) and c.trees.clear(x, z, 2.0) and c.shrubs.?.clear(x, z, 1.2);
+    const rocks = try poisson.sample(gpa, -w.size / 2, w.size, 6, rock_candidates, w.seed +% 3, Avoid{ .w = w, .trees = trees, .shrubs = shrubs }, struct {
+        fn f(c: Avoid, h: u32, x: f32, z: f32) f32 {
+            if (!(c.w.maps.at(.rock, x, z) > 0 and c.w.allowed(.rock, x, z) and c.trees.clear(x, z, 2.0) and c.shrubs.?.clear(x, z, 1.2))) return 0;
+            // Boulders keep more room than stones.
+            return rules.get(.rock).radius / 2 * (0.6 + 0.4 * rockScale(h));
         }
     }.f);
     defer rocks.deinit(gpa);
-    try thin(gpa, w, rocks, .rock, &kinds, &instances);
+    try thin(gpa, w, rocks, .rock, 1, &kinds, &instances);
 
     return .{ .kinds = try kinds.toOwnedSlice(gpa), .instances = try instances.toOwnedSlice(gpa), .tree_candidates = stats[0], .tree_threshold = stats[1] };
+}
+
+/// Keeps each candidate with probability `gain` times the density at it, and empties the rest from the
+/// layer. Thinning after the spacing is set keeps the count in proportion to the density.
+fn thin(gpa: std.mem.Allocator, w: World, layer: poisson.Layer, kind: Kind, gain: f32, kinds: *std.ArrayList(Kind), list: *std.ArrayList(Instance)) !void {
+    for (layer.points, layer.hash) |*p, h| if (p[0] != poisson.empty) {
+        if (noise.unit(noise.mix(h +% 90)) >= gain * w.maps.at(if (kind == .shrub) .shrub else .rock, p[0], p[1])) {
+            p.* = .{ poisson.empty, poisson.empty };
+            continue;
+        }
+        try kinds.append(gpa, kind);
+        try list.append(gpa, if (kind == .shrub) instance(w, p.*, h, shrubScale(h), 0.07) else instance(w, p.*, h, rockScale(h), 0));
+    };
+}
+
+/// A tree's scale, which its spacing follows. Stands tens of metres across differ in age: older ones
+/// hold larger trees and so fewer, as forests thin themselves as they grow (Yoda et al. 1963). Inside a
+/// stand sizes spread from suppressed to dominant, with a few old trees much larger; trees standing
+/// alone grow broader and taller than those crowded in the forest.
+fn treeScale(w: World, h: u32, x: f32, z: f32) f32 {
+    const stand = 1 + 0.25 * noise.fbm(x / 60, z / 60, w.seed +% 500, 3, 0.5);
+    const u = noise.unit(noise.mix(h +% 81));
+    const own = if (noise.unit(noise.mix(h +% 82)) < 0.04) 1.3 + 0.25 * u else 0.8 + 0.6 * u * @sqrt(u);
+    const alone = 1 - std.math.clamp((w.maps.at(.broadleaf, x, z) + w.maps.at(.conifer, x, z)) * 3, 0, 1);
+    // Two radii must fit in the layer's 7 m cell.
+    return @min(1.9, stand * own * (1 + 0.35 * alone));
+}
+
+/// Gaps in the canopy, about 10 to 30 m across, where old trees have fallen: a few trees stand in them.
+fn canopy(w: World, x: f32, z: f32) f32 {
+    return 1 - 0.9 * noise.smoothstep(0.25, 0.45, noise.fbm(x / 35, z / 35, w.seed +% 600, 2, 0.5));
+}
+
+fn shrubScale(h: u32) f32 {
+    var g = h;
+    var sum: f32 = 0;
+    for (0..3) |_| {
+        g = noise.mix(g +% 0x9E3779B9);
+        sum += noise.unit(g);
+    }
+    // Sum of three uniforms: close to a bell curve, standard deviation about 0.15.
+    return 1 + 0.9 * (sum / 3 - 0.5);
+}
+
+/// Rocks vary far more in size than plants: a few boulders among many stones.
+fn rockScale(h: u32) f32 {
+    const u = noise.unit(noise.mix(h +% 101));
+    return 0.4 + 1.8 * u * u * u;
 }
 
 /// Keeps exactly `w.trees` candidates: each gets the key u / density for a uniform u, and the
 /// smallest keys win, which is thinning by density with the threshold chosen to hit the count.
 /// Unkept candidates are emptied from the layer so later layers only avoid real trunks.
-fn selectTrees(gpa: std.mem.Allocator, w: World, trees: poisson.Layer, kinds: *std.ArrayList(Kind), out: *std.ArrayList(Instance)) !struct { usize, f32 } {
+fn selectTrees(gpa: std.mem.Allocator, w: World, trees: poisson.Layer, kinds: *std.ArrayList(Kind), list: *std.ArrayList(Instance)) !struct { usize, f32 } {
     var keys: std.ArrayList(u64) = .empty;
     defer keys.deinit(gpa);
-    for (trees.points, 0..) |p, i| if (p[0] != poisson.empty) {
-        const d = w.maps.at(.broadleaf, p[0], p[1]) + w.maps.at(.conifer, p[0], p[1]);
-        const k: f32 = noise.unit(noise.hash3(@intCast(i), 77, w.seed)) / d;
+    for (trees.points, trees.hash, 0..) |p, h, i| if (p[0] != poisson.empty) {
+        const d = (w.maps.at(.broadleaf, p[0], p[1]) + w.maps.at(.conifer, p[0], p[1])) * canopy(w, p[0], p[1]);
+        const k: f32 = noise.unit(noise.mix(h +% 77)) / d;
         try keys.append(gpa, @as(u64, @as(u32, @bitCast(k))) << 32 | i);
     };
     if (keys.items.len < w.trees) return error.NotEnoughRoomForTrees;
     std.mem.sortUnstable(u64, keys.items, {}, std.sort.asc(u64));
     const threshold: f32 = @bitCast(@as(u32, @intCast(keys.items[w.trees - 1] >> 32)));
     for (keys.items[w.trees..]) |k| trees.points[@as(u32, @truncate(k))] = .{ poisson.empty, poisson.empty };
-    for (trees.points, 0..) |p, i| if (p[0] != poisson.empty) {
+    for (trees.points, trees.hash) |p, h| if (p[0] != poisson.empty) {
         const b = w.maps.at(.broadleaf, p[0], p[1]);
         const c = w.maps.at(.conifer, p[0], p[1]);
-        const h = noise.hash3(@intCast(i), 78, w.seed);
-        var kind: Kind = if (noise.unit(h) * (b + c) < c) .conifer else .broadleaf;
+        var kind: Kind = if (noise.unit(noise.mix(h +% 78)) * (b + c) < c) .conifer else .broadleaf;
         // Broadleaf trees give way to conifers on ground too steep for them.
         if (kind == .broadleaf and w.ground.slope(p[0], p[1]) > rules.get(.broadleaf).max_slope) kind = .conifer;
-        // Trees standing alone grow broader and taller than those crowded in the forest.
-        const alone = 1 - std.math.clamp((b + c) * 3, 0, 1);
         try kinds.append(gpa, kind);
-        try out.append(gpa, instance(w, p, i, 1 + 0.35 * alone, 0.6, 79));
+        // Conifers grow straighter.
+        try list.append(gpa, instance(w, p, h, treeScale(w, h, p[0], p[1]), if (kind == .conifer) 0.026 else 0.044));
     };
     return .{ keys.items.len, threshold };
 }
 
-/// Keeps each candidate with probability equal to the density at it.
-fn thin(gpa: std.mem.Allocator, w: World, layer: poisson.Layer, kind: Kind, kinds: *std.ArrayList(Kind), out: *std.ArrayList(Instance)) !void {
-    const dk: density.Kind = if (kind == .shrub) .shrub else .rock;
-    for (layer.points, 0..) |p, i| if (p[0] != poisson.empty) {
-        const h = noise.hash3(@intCast(i), 90 + @as(u32, @backingInt(kind)), w.seed);
-        if (noise.unit(h) >= w.maps.at(dk, p[0], p[1])) continue;
-        try kinds.append(gpa, kind);
-        // Rocks vary far more in size than plants: a few boulders among many stones.
-        const inst = if (kind == .rock) rock: {
-            var r = instance(w, p, i, 1, 0, 100);
-            const u = noise.unit(noise.hash3(@intCast(i), 101, w.seed));
-            r.scale = 0.4 + 1.8 * u * u * u;
-            break :rock r;
-        } else instance(w, p, i, 1, 0.9, 102);
-        try out.append(gpa, inst);
-    };
-}
-
-fn instance(w: World, p: [2]f32, index: usize, base: f32, spread: f32, salt: u32) Instance {
-    var h = noise.hash3(@intCast(index), salt, w.seed);
-    var sum: f32 = 0;
-    for (0..3) |_| {
-        h = noise.mix(h +% 0x9E3779B9);
-        sum += noise.unit(h);
-    }
-    // Sum of three uniforms: close to a bell curve, standard deviation about 0.17 * spread.
-    const scale = base * (1 + spread * (sum / 3 - 0.5));
-    // A turn about Y from a point in the unit disc, so no trigonometry is needed.
+/// A point in the unit circle's direction, from the unit disc, so no trigonometry is needed.
+fn direction(h: *u32) [2]f32 {
     var a: f32 = 0;
     var b: f32 = 0;
     var r2: f32 = 0;
     while (r2 < 0.01 or r2 > 1) {
-        h = noise.mix(h +% 0x9E3779B9);
-        a = noise.unit(h) * 2 - 1;
-        h = noise.mix(h +% 0x9E3779B9);
-        b = noise.unit(h) * 2 - 1;
+        h.* = noise.mix(h.* +% 0x9E3779B9);
+        a = noise.unit(h.*) * 2 - 1;
+        h.* = noise.mix(h.* +% 0x9E3779B9);
+        b = noise.unit(h.*) * 2 - 1;
         r2 = a * a + b * b;
     }
     const len = @sqrt(r2);
-    return .{ .position = .{ p[0], w.ground.height(p[0], p[1]), p[1] }, .scale = scale, .rotation = .{ 0, b / len, 0, a / len } };
+    return .{ a / len, b / len };
+}
+
+/// A turn about Y, then a lean towards a direction of its own: `lean` is the sine of half the largest
+/// lean's angle, and most leans are far smaller.
+fn instance(w: World, p: [2]f32, hash: u32, scale: f32, lean: f32) Instance {
+    var h = noise.mix(hash +% 0x7F4A7C15);
+    const turn = direction(&h);
+    const towards = direction(&h);
+    const u = noise.unit(noise.mix(h));
+    const t = lean * u * u;
+    const tw = @sqrt(1 - t * t);
+    const tx = towards[0] * t;
+    const tz = towards[1] * t;
+    // The lean's quaternion (tx, 0, tz, tw) times the turn's (0, sin, 0, cos).
+    const c = turn[0];
+    const s = turn[1];
+    return .{ .position = .{ p[0], w.ground.height(p[0], p[1]), p[1] }, .scale = scale, .rotation = .{ c * tx - tz * s, tw * s, c * tz + tx * s, tw * c } };
 }
