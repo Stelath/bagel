@@ -299,39 +299,43 @@ fn fetch(image: png.Image, u: f32, v: f32) [4]u8 {
     return image.pixels[(y * image.width + x) * 4 ..][0..4].*;
 }
 
-/// Per material, whether its surfaces are thin: two-sided and open, more than a tenth of their edges bordering
-/// one triangle, as leaves and cards are, where bark and rock close a volume even when a scan marks them
-/// two-sided. From the geometry rather than an alpha test, since geometry leaves are opaque. Corners are the
-/// same where their positions are, bit for bit, so texture seams do not open a surface.
+/// Per material, whether its surfaces are thin: two-sided and open, more than a tenth of their triangles' edges
+/// bordering no other triangle, as leaves and cards are, where bark and rock close a volume (with whatever
+/// materials) even when a scan marks them two-sided. From the geometry rather than an alpha test, since geometry
+/// leaves are opaque. Corners are the same where their positions are, bit for bit, so texture seams do not open a
+/// surface.
 fn thinMaterials(gpa: std.mem.Allocator, input: bake.Input) ![]bool {
     var corners: std.AutoHashMapUnmanaged([3]u32, u32) = .empty;
     defer corners.deinit(gpa);
-    var edges: std.AutoHashMapUnmanaged([3]u32, u32) = .empty;
+    var edges: std.AutoHashMapUnmanaged([2]u32, u32) = .empty;
     defer edges.deinit(gpa);
-    for (0..input.indices.len / 3) |t| {
-        const m = if (input.triangle_materials.len == 0) 0 else input.triangle_materials[t];
-        if (input.materials[m].two_sided == 0) continue;
-        var id: [3]u32 = undefined;
-        for (&id, input.indices[t * 3 ..][0..3]) |*c, i| {
-            const at = try corners.getOrPut(gpa, @bitCast(input.vertices[i].position));
-            if (!at.found_existing) at.value_ptr.* = corners.count() - 1;
-            c.* = at.value_ptr.*;
-        }
-        for ([3][2]u32{ .{ id[0], id[1] }, .{ id[1], id[2] }, .{ id[2], id[0] } }) |e| if (e[0] != e[1]) {
-            const count = try edges.getOrPut(gpa, .{ m, @min(e[0], e[1]), @max(e[0], e[1]) });
-            count.value_ptr.* = if (count.found_existing) count.value_ptr.* + 1 else 1;
-        };
+    const ids = try gpa.alloc(u32, input.indices.len);
+    defer gpa.free(ids);
+    for (ids, input.indices) |*c, i| {
+        const at = try corners.getOrPut(gpa, @bitCast(input.vertices[i].position));
+        if (!at.found_existing) at.value_ptr.* = corners.count() - 1;
+        c.* = at.value_ptr.*;
     }
+    // Of each material: its triangles' edges bordering no other triangle, and all of them.
     const open = try gpa.alloc([2]usize, input.materials.len);
     defer gpa.free(open);
     @memset(open, .{ 0, 0 });
-    var it = edges.iterator();
-    while (it.next()) |e| {
-        open[e.key_ptr[0]][0] += @intFromBool(e.value_ptr.* == 1);
-        open[e.key_ptr[0]][1] += 1;
-    }
+    for (0..2) |pass| for (0..input.indices.len / 3) |t| {
+        const m = if (input.triangle_materials.len == 0) 0 else input.triangle_materials[t];
+        const id = ids[t * 3 ..][0..3];
+        for ([3][2]u32{ .{ id[0], id[1] }, .{ id[1], id[2] }, .{ id[2], id[0] } }) |e| if (e[0] != e[1]) {
+            const key = [2]u32{ @min(e[0], e[1]), @max(e[0], e[1]) };
+            if (pass == 0) {
+                const count = try edges.getOrPut(gpa, key);
+                count.value_ptr.* = if (count.found_existing) count.value_ptr.* + 1 else 1;
+            } else {
+                open[m][0] += @intFromBool(edges.get(key).? == 1);
+                open[m][1] += 1;
+            }
+        };
+    };
     const thin = try gpa.alloc(bool, input.materials.len);
-    for (thin, open) |*t, o| t.* = o[1] > 0 and 10 * o[0] > o[1];
+    for (thin, open, input.materials) |*t, o, m| t.* = m.two_sided == 1 and 10 * o[0] > o[1];
     return thin;
 }
 
@@ -601,6 +605,19 @@ fn hashVoxels(levels: []align(1) const baked.VoxelLevel, bricks: []align(1) cons
     hash.update(std.mem.sliceAsBytes(bricks));
     hash.update(std.mem.sliceAsBytes(voxels));
     return hash.final();
+}
+
+test "thin surfaces: an open two-sided leaf, not a closed box, even two-sided and in two materials" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const l = try thinMaterials(gpa, try leaf(gpa));
+    try testing.expectEqualSlices(bool, &.{true}, l);
+    var b = try box(gpa);
+    const two_sided = try gpa.dupe(baked.Material, b.materials);
+    for (two_sided) |*m| m.two_sided = 1;
+    b.materials = two_sided;
+    try testing.expectEqualSlices(bool, &.{ false, false }, try thinMaterials(gpa, b));
 }
 
 test "the same bytes every time, on every machine" {
