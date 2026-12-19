@@ -38,6 +38,9 @@
 //!
 //! Then temporal anti-aliasing's: taatest.zig's checks, on a scene of its own. Every line before them draws without
 //! it, since they compare pixels and ids drawn at pixel centres, but for the occlusion checks, which draw under jitter.
+//! Every line before the indirect light's draws without it too, so their light is the open sky's they were made for.
+//!
+//! Then the indirect light's: gitest.zig's checks, on the game's first baked mesh on a ground of its own.
 //!
 //! Then, when the game has a world, grasstest.zig's checks of grass on its ground, and with a baked mesh too,
 //! worldtest.zig's checks of the world.
@@ -63,6 +66,7 @@ const GrassTest = @import("grasstest.zig").GrassTest;
 const ShadowTest = @import("shadowtest.zig").ShadowTest;
 const DepthTest = @import("depthtest.zig").DepthTest;
 const TaaTest = @import("taatest.zig").TaaTest;
+const GiTest = @import("gitest.zig").GiTest;
 
 /// Noon at midsummer, 45 degrees north, exposed for full sun.
 const environment: Environment = .{};
@@ -384,6 +388,8 @@ pub const SelfTest = struct {
     shadow_test: ?ShadowTest = null,
     /// Temporal anti-aliasing's checks, after the ground's; null once done.
     taa_test: ?TaaTest = null,
+    /// The indirect light's checks, after the anti-aliasing's; null once done, or when the game has no baked mesh.
+    gi_test: ?GiTest = null,
     /// The checks of depth arrays, before all others; null once done.
     depth_test: ?DepthTest,
     /// Check (4)'s furnace: a compute pipeline writing 256 albedos.
@@ -428,9 +434,11 @@ pub const SelfTest = struct {
     pub fn init(allocator: std.mem.Allocator, io: std.Io, device: *gpu.Device) !SelfTest {
         // Every renderer here draws without temporal anti-aliasing: its lines compare pixels and ids drawn at pixel
         // centres, one frame at a time. The occlusion checks turn it on for theirs, and taatest.zig has its own.
+        // Nor with indirect light, whose lines are gitest.zig's.
         var renderer = try render.Renderer.init(device);
         errdefer renderer.deinit(allocator);
         renderer.taa.on = false;
+        renderer.gi.enabled = false;
         const box = try renderer.addMesh(allocator, .{ .vertices = mesh.box.vertices, .indices = mesh.box.indices, .bounds = box_bounds });
         const instances = try allocator.alloc(render.Instance, instance_count);
         errdefer allocator.free(instances);
@@ -449,6 +457,7 @@ pub const SelfTest = struct {
         var material_renderer = try render.Renderer.init(device);
         errdefer material_renderer.deinit(allocator);
         material_renderer.taa.on = false;
+        material_renderer.gi.enabled = false;
         material_renderer.texture_size = material_layer_size;
         // The reversed mesh first, so the other's materials and layers start past it in the stream.
         for ([_]bool{ true, false }, material_instances) |reversed, position| {
@@ -460,6 +469,7 @@ pub const SelfTest = struct {
         var raster_renderer = try render.Renderer.init(device);
         errdefer raster_renderer.deinit(allocator);
         raster_renderer.taa.on = false;
+        raster_renderer.gi.enabled = false;
         const grid: GridMesh(grid_side) = .init(2, white_material);
         _ = try raster_renderer.addBakedMesh(allocator, grid.mesh());
         try raster_renderer.addInstances(allocator, 0, &.{.{ .position = .{ 0, 0, 0 }, .scale = 1, .rotation = math.axisAngle(.{ 0.6, 0.8, 0 }, 0.5) }});
@@ -467,6 +477,7 @@ pub const SelfTest = struct {
         var probe_renderer = try render.Renderer.init(device);
         errdefer probe_renderer.deinit(allocator);
         probe_renderer.taa.on = false;
+        probe_renderer.gi.enabled = false;
         const sun = environment.sunDirection();
         for ([_]baked.Material{ white_material, leaf_material, card_material }, 0..) |material, i| {
             const quad: GridMesh(1) = .init(probe_side, material);
@@ -515,6 +526,7 @@ pub const SelfTest = struct {
         var lod_renderer = try render.Renderer.init(device);
         errdefer lod_renderer.deinit(allocator);
         lod_renderer.taa.on = false;
+        lod_renderer.gi.enabled = false;
         _ = try lod_renderer.addBakedMesh(allocator, self.lod_mesh);
         try lod_renderer.addInstances(allocator, 0, trees);
         // Clusters at every distance for the checks of clustered LOD and shading; the far field's have their own.
@@ -522,6 +534,7 @@ pub const SelfTest = struct {
         var opaque_renderer = try render.Renderer.init(device);
         errdefer opaque_renderer.deinit(allocator);
         opaque_renderer.taa.on = false;
+        opaque_renderer.gi.enabled = false;
         const materials = try allocator.alloc(baked.Material, self.lod_mesh.materials.len);
         defer allocator.free(materials);
         for (materials, self.lod_mesh.materials) |*to, from| {
@@ -542,6 +555,7 @@ pub const SelfTest = struct {
         self.lod_instances = trees;
         self.occlusion_shots = try forestShots(allocator, trees[forest_side * forest_side / 2]);
         self.far_test = try FarTest.init(allocator, io, device);
+        self.gi_test = try GiTest.init(allocator, device, self.lod_mesh);
         self.world_test = try WorldTest.init(allocator, io, device, self.lod_mesh);
         self.grass_test = try GrassTest.init(allocator, io, device);
         return self;
@@ -553,6 +567,7 @@ pub const SelfTest = struct {
         if (self.ground_test) |*g| g.deinit();
         if (self.shadow_test) |*t| t.deinit();
         if (self.taa_test) |*t| t.deinit();
+        if (self.gi_test) |*t| t.deinit();
         if (self.far_test) |*t| t.deinit();
         if (self.occlusion) |*o| o.deinit();
         self.allocator.free(self.occlusion_shots);
@@ -621,6 +636,13 @@ pub const SelfTest = struct {
             self.failed = self.failed or !passed;
             t.deinit();
             self.grass_test = null;
+            return null;
+        };
+        if (self.step == .done) if (self.gi_test) |*t| {
+            const passed = try t.frame() orelse return null;
+            self.failed = self.failed or !passed;
+            t.deinit();
+            self.gi_test = null;
             return null;
         };
         if (self.step == .done) if (self.world_test) |*w| return if (try w.frame()) |passed| passed and !self.failed else null;

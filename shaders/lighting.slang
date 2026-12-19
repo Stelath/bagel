@@ -114,6 +114,12 @@ float3 shade(Surface s, float3 eye, float contact = 1, float occlusion = 1) {
     }
     float3 ambient = (diffuse + specularAlbedo(f0, s.roughness, n_dot_v)) * skyIrradiance(n) / PI;
     if (s.foliage) ambient += diffuse * skyIrradiance(-n) / PI;
+    if (gi.on != 0) {
+        // The gathered light in place of the open sky's; the sky's specular by the share of it the cones kept.
+        float3 open = skyIrradiance(n);
+        float3 e = giAt(s.position);
+        ambient = diffuse * e / PI + specularAlbedo(f0, s.roughness, n_dot_v) * open / PI * giKept(e, s.foliage ? open + skyIrradiance(-n) : open);
+    }
     return applyHaze(direct + ambient * occlusion, s.position);
 }
 
@@ -230,6 +236,14 @@ float3 shadeMoments(float3 albedo, float3 md, float3 mo, float roughness, uint s
     float3 sun = sky.sun_illuminance.rgb * sunVisibility(world, sky.sun_direction.xyz, cascade);
     sun *= cascadeTint(cascade);
     float3 colour = (albedo / PI * (sun * lit + sky_front + seen_thin * sky_back) + sun * fresnel * highlight + sky_specular / PI) / VOXEL_SAMPLES;
+    if (gi.on != 0) {
+        // The gather lights a splat as foliage, both sides: the gathered light shared out as the sky's was.
+        float3 e = giAt(world);
+        float front = dot(sky_front, 1);
+        float back = dot(sky_back, 1);
+        float kept = giKept(e, (sky_front + sky_back) / VOXEL_SAMPLES);
+        colour = (albedo / PI * sun * lit + sun * fresnel * highlight + sky_specular / PI * kept) / VOXEL_SAMPLES + albedo / PI * e * (front + seen_thin * back) / max(front + back, 1e-6);
+    }
     return applyHaze(colour, world);
 }
 

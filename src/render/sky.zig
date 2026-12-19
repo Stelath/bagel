@@ -7,8 +7,10 @@
 //! | Transmittance | 256 x 64 | Bruneton's distance to the top, height | the air or the ground's albedo changes |
 //! | Multiple scattering | 32 x 32 | sun's cosine, height | as transmittance |
 //! | Sky view | 192 x 108 | azimuth from the sun (square root), angle from the horizon (squared, sky above, ground below) | also the sun moves, or the camera's height by more than 10 m or a tenth |
-//! | Irradiance | 32 x 32, below the sky view in one 192 x 140 texture | normal's azimuth from the sun 0 to pi, angle from straight up | with the sky view |
-//! | Haze | 32 layers of 32 x 32, 8 across in one 256 x 128 texture | the view's pixels, distance 32 km ((k + 1) / 32)^2 | also the camera moves |
+//! | Irradiance | 32 x 32, below the sky view | normal's azimuth from the sun 0 to pi, angle from straight up | with the sky view |
+//! | Haze | 32 layers of 32 x 32, 8 across, below the irradiance | the view's pixels, distance 32 km ((k + 1) / 32)^2 | also the camera moves |
+//!
+//! The last three share one 256 x 268 texture, so that a shading pass samples one texture for the sky.
 //!
 //! Values are per unit of the sun's illuminance outside the atmosphere, so the sun's strength alone changes nothing.
 
@@ -19,12 +21,13 @@ const shared = @import("shared.zig");
 const environment = @import("environment.zig");
 const render = @import("renderer.zig");
 const shadow = @import("shadow.zig");
+const gi = @import("gi.zig");
 
 /// The seam's bindings, which come last in every pipeline that imports shaders/sky.slang: the `shared.Sky`
-/// uniform, the sky texture, the haze volume and their sampler, then the sun's shadows. A pipeline that does not
-/// shade, so reads no shadow, binds only `own_bindings`.
-pub const own_bindings = [_]gpu.Binding{ .uniform, .texture, .texture, .sampler };
-pub const bindings = own_bindings ++ shadow.bindings;
+/// uniform, the sky texture and its sampler, then the sun's shadows, then the indirect light. A pipeline that does
+/// not shade, so reads neither, binds only `own_bindings`.
+pub const own_bindings = [_]gpu.Binding{ .uniform, .texture, .sampler };
+pub const bindings = own_bindings ++ shadow.bindings ++ gi.Light.bindings;
 
 /// As in shaders/air.slang.
 const transmittance_size = .{ 256, 64 };
@@ -34,6 +37,7 @@ const irradiance_size = 32;
 /// The haze's layers side by side, not a texture array: one pass draws them all, where a pass per layer took
 /// 1.2 ms on Metal in pass overheads alone and ran the layers one after another.
 const haze_atlas = .{ 256, 128 };
+const tables_size = .{ haze_atlas[0], sky_view_size[1] + irradiance_size + haze_atlas[1] };
 
 /// The sky-view table is rebuilt when the camera's height moves further than this from the height it was built
 /// for, in km, or than `height_share` of that height.
@@ -48,13 +52,14 @@ pub const Sky = struct {
     transmittance: gpu.Texture,
     multiscattering: gpu.Texture,
     sky_view: gpu.Texture,
-    /// The seam's: the sky view above the irradiance table.
+    /// The seam's: the sky view above the irradiance table, then the haze.
     tables: gpu.Texture,
-    haze: gpu.Texture,
     /// Linear, clamped to the edges.
     sampler: gpu.Sampler,
     /// Drawn by the renderer's `shadow.Cascades`.
     shadows: shadow.Maps,
+    /// Drawn by the renderer's `gi.Clipmap`.
+    gi: gi.Light,
     pipelines: [4]gpu.RenderPipeline,
     haze_pipeline: gpu.RenderPipeline,
     /// The transmittance, multiple-scattering, sky-view, sky and haze passes'.
@@ -79,10 +84,10 @@ pub const Sky = struct {
             .transmittance = try d.createTexture(.{ .width = transmittance_size[0], .height = transmittance_size[1], .format = .rgba16_float, .usage = target }),
             .multiscattering = try d.createTexture(.{ .width = multiscattering_size, .height = multiscattering_size, .format = .rgba16_float, .usage = target }),
             .sky_view = try d.createTexture(.{ .width = sky_view_size[0], .height = sky_view_size[1], .format = .rgba16_float, .usage = target }),
-            .tables = try d.createTexture(.{ .width = sky_view_size[0], .height = sky_view_size[1] + irradiance_size, .format = .rgba16_float, .usage = target }),
-            .haze = try d.createTexture(.{ .width = haze_atlas[0], .height = haze_atlas[1], .format = .rgba16_float, .usage = target }),
+            .tables = try d.createTexture(.{ .width = tables_size[0], .height = tables_size[1], .format = .rgba16_float, .usage = target }),
             .sampler = try d.createSampler(.{ .mip_filter = .nearest, .address_mode = .clamp_to_edge }),
             .shadows = try .init(d),
+            .gi = try .init(d),
             .pipelines = undefined,
             .haze_pipeline = undefined,
             .groups = undefined,
@@ -110,7 +115,7 @@ pub const Sky = struct {
 
     /// The seam's resources, in `bindings` order.
     pub fn resources(self: *const Sky) [bindings.len]gpu.Resource {
-        return [_]gpu.Resource{ .{ .buffer = self.uniform }, .{ .texture = self.tables }, .{ .texture = self.haze }, .{ .sampler = self.sampler } } ++ self.shadows.resources();
+        return [_]gpu.Resource{ .{ .buffer = self.uniform }, .{ .texture = self.tables }, .{ .sampler = self.sampler } } ++ self.shadows.resources() ++ self.gi.resources();
     }
 
     /// Writes the seam's uniform for `e` and `view`, and draws into `frame`, before anything that shades, the
@@ -170,11 +175,12 @@ pub const Sky = struct {
             draw(frame, self.sky_view, self.pipelines[2], self.groups[2]);
             draw(frame, self.tables, self.pipelines[3], self.groups[3]);
         }
-        draw(frame, self.haze, self.haze_pipeline, self.groups[4]);
+        draw(frame, self.tables, self.haze_pipeline, self.groups[4]);
     }
 
+    /// Into `tables`, each pass keeps what it does not draw.
     fn draw(frame: *gpu.Frame, texture: gpu.Texture, pipeline: gpu.RenderPipeline, group: gpu.BindGroup) void {
-        var pass = frame.beginRenderPass(.{ .color = .{ .texture = texture } });
+        var pass = frame.beginRenderPass(.{ .color = .{ .texture = texture, .load = .load } });
         pass.setPipeline(pipeline);
         pass.setBindGroup(group);
         pass.draw(3, 1);

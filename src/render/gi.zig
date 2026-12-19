@@ -1,0 +1,312 @@
+//! Indirect light (milestone 10): light gathered through a voxel clipmap of the world in place of the open sky's, so
+//! foliage and ground see only the sky they see and sunlit surfaces light their neighbours.
+//!
+//! The clipmap is `level_count` nested levels of `dims` cells, level L's 2^L metres a side, centred on the camera and
+//! snapped to their cells, the coarsest reaching about 1 km; a cell is the light it scatters and its extinction per
+//! metre (shaders/shared.slang's `Gi`). A level is built on the GPU from the instances' baked voxel forms and the
+//! terrain (shaders/gibuild.slang, shaders/giinject.slang): when its place moves, only its new cells, kept in place
+//! by storing each cell at its world coordinates modulo `dims`; when the sun moves or the world changes, whole. At
+//! most one level is built a frame, but every level on the first, coarsest first, after which every level is built
+//! once more, one a frame, so that the bounce light each build gathers from the last reads built light.
+//!
+//! The gather (shaders/gi.slang), after the visibility passes, casts cones through the clipmap from one scene pixel in
+//! `factor` squared, blends them into a history of its own and leaves irradiance in `Light`'s texture, which shading
+//! reads through the sky's seam (`giAt` in shaders/sky.slang) in place of the sky's irradiance.
+
+const std = @import("std");
+const gpu = @import("../gpu.zig");
+const math = @import("../math/math.zig");
+const shared = @import("shared.zig");
+const render = @import("renderer.zig");
+const terrain = @import("terrain.zig");
+const Environment = @import("environment.zig").Environment;
+
+/// Mirrored by shaders/shared.slang's GI_LEVELS and GI_DIM.
+pub const level_count = 6;
+pub const dims = [3]i32{ 64, 32, 64 };
+pub const cells = 64 * 32 * 64;
+/// shaders/cones.slang's GI_ACCUM: words per cell of a build's sums.
+const accum_words = 8;
+/// shaders/gibuild.slang's LIST_CAPACITY: instances one build splats.
+const list_capacity = 1 << 18;
+const splat_threads = 65536;
+/// Of a level's cells up, those below the eye's.
+const below = 12;
+/// Cells the eye may stray from a level's centre before the level moves, so that a camera at a cell's edge does not
+/// rebuild it back and forth.
+const slack = 1;
+/// The gathered texture's texels, fixed so that every group of the sky's seam outlives a change of the surface's
+/// size: one texel per `min_factor` squared pixels of scenes up to 4096 x 2560, fewer past that.
+pub const light_size = [2]u32{ 1024, 640 };
+const min_factor = 4;
+/// Cones a side each gathered texel casts.
+const cones = 2;
+
+pub const Settings = struct {
+    enabled: bool = true,
+};
+
+/// What shading reads: the sky's (sky.zig), so it comes with its resources, as the shadow maps do.
+pub const Light = struct {
+    /// `shared.Gi`, rewritten every frame.
+    uniform: gpu.Buffer,
+    /// `rgba16_float`, `light_size`: per gathered texel rgb irradiance, a the distance from the eye it was gathered at.
+    texture: gpu.Texture,
+
+    pub const bindings = [_]gpu.Binding{ .uniform, .texture };
+
+    pub fn init(d: *gpu.Device) !Light {
+        const l: Light = .{
+            .uniform = try d.createBuffer(.{ .size = @sizeOf(shared.Gi), .usage = .{ .uniform = true, .copy_dst = true } }),
+            .texture = try d.createTexture(.{ .width = light_size[0], .height = light_size[1], .format = .rgba16_float, .usage = .{ .render_target = true, .sampled = true, .copy_src = true } }),
+        };
+        d.writeBuffer(l.uniform, 0, std.mem.asBytes(&std.mem.zeroes(shared.Gi)));
+        return l;
+    }
+
+    pub fn resources(l: *const Light) [bindings.len]gpu.Resource {
+        return .{ .{ .buffer = l.uniform }, .{ .texture = l.texture } };
+    }
+};
+
+pub const Clipmap = struct {
+    /// `level_count * cells` float4s, by level then storage index.
+    grid: gpu.Buffer,
+    /// `accum_words` per cell of the level being built.
+    accum: gpu.Buffer,
+    /// A count per level, then up to `list_capacity` instance indices: the level built last's, as each level is built
+    /// at most once a frame.
+    list: gpu.Buffer,
+    /// `shared.Gi` for each level's build: a frame may build several, each seeing the levels built before it.
+    uniforms: [level_count]gpu.Buffer,
+    /// The last frame's gathered light, `Light.texture`'s copy.
+    history: gpu.Texture,
+    list_pipeline: gpu.ComputePipeline,
+    splat_pipeline: gpu.ComputePipeline,
+    inject_pipelines: [3]gpu.ComputePipeline,
+    gather_pipeline: gpu.RenderPipeline,
+    copy_pipeline: gpu.RenderPipeline,
+    /// Bound in place of a terrain's uniform and heights without one.
+    no_terrain: struct { uniform: gpu.Buffer, heights: gpu.Texture },
+    groups: ?Groups = null,
+    /// Each level's place, its cell (0, 0, 0) in its world cells, as last built; null before.
+    built: [level_count]?[3]i32 = @splat(null),
+    /// Levels to build whole: the sun or the world changed since.
+    stale: [level_count]bool = @splat(false),
+    /// The sun the levels were built for.
+    sun: ?math.Vec3 = null,
+    /// Every level is built once more after the first frame's, one a frame.
+    resweep: bool = true,
+    /// Where the round of levels to build goes on from.
+    next: usize = 0,
+    /// The last frame's gather: its view without jitter, eye and scene size.
+    last: ?struct { view_proj: math.Mat4, eye: math.Vec3, size: [2]u32 } = null,
+    frame: u32 = 0,
+    /// Levels the last frame built, and levels built in all.
+    built_last: u32 = 0,
+    builds: u64 = 0,
+    /// The self-test's: a uniform radiance standing for the sky, with no sun, and every cell's light that too unless
+    /// `albedo`, which keeps the albedos as they are.
+    furnace: ?struct { radiance: math.Vec3, albedo: bool } = null,
+    /// The self-test's: cones a side each gathered texel casts.
+    cones: u32 = cones,
+
+    const Groups = struct {
+        instances: gpu.Buffer,
+        terrain: gpu.Buffer,
+        depth: gpu.Texture,
+        list: [level_count]gpu.BindGroup,
+        splat: [level_count]gpu.BindGroup,
+        /// cs_inject's, cs_bounce's and cs_commit's.
+        inject: [level_count][3]gpu.BindGroup,
+        gather: gpu.BindGroup,
+        copy: gpu.BindGroup,
+    };
+
+    pub fn init(d: *gpu.Device) !Clipmap {
+        const build = try d.createShaderModule(@embedFile("shaders/gibuild"));
+        const inject = try d.createShaderModule(@embedFile("shaders/giinject"));
+        const gather = try d.createShaderModule(@embedFile("shaders/gi"));
+        const storage: gpu.BufferUsage = .{ .storage = true, .copy_dst = true };
+        var c: Clipmap = .{
+            .grid = try d.createBuffer(.{ .size = level_count * cells * 16, .usage = storage }),
+            .accum = try d.createBuffer(.{ .size = cells * accum_words * 4, .usage = storage }),
+            .list = try d.createBuffer(.{ .size = (level_count + list_capacity) * 4, .usage = storage }),
+            .uniforms = undefined,
+            .history = try d.createTexture(.{ .width = light_size[0], .height = light_size[1], .format = .rgba16_float, .usage = .{ .render_target = true, .sampled = true } }),
+            .list_pipeline = try d.createComputePipeline(.{ .module = build, .entry = "cs_list", .workgroup_size = 64, .bindings = build_bindings[0..6] }),
+            .splat_pipeline = try d.createComputePipeline(.{ .module = build, .entry = "cs_splat", .workgroup_size = 64, .bindings = &build_bindings }),
+            .inject_pipelines = undefined,
+            .gather_pipeline = try d.createRenderPipeline(.{ .module = gather, .vertex_entry = "vs_main", .fragment_entry = "fs_gather", .color_format = .rgba16_float, .cull_mode = .none, .bindings = &gather_bindings }),
+            .copy_pipeline = try d.createRenderPipeline(.{ .module = gather, .vertex_entry = "vs_main", .fragment_entry = "fs_copy", .color_format = .rgba16_float, .cull_mode = .none, .bindings = gather_bindings[0..1] }),
+            .no_terrain = .{
+                .uniform = try d.createBuffer(.{ .size = @sizeOf(terrain.Uniform), .usage = .{ .uniform = true, .copy_dst = true } }),
+                .heights = try d.createTexture(.{ .width = 1, .height = 1, .format = .r16_uint, .usage = .{ .sampled = true, .copy_dst = true } }),
+            },
+        };
+        for (&c.inject_pipelines, [_][:0]const u8{ "cs_inject", "cs_bounce", "cs_commit" }, [_]usize{ inject_bindings.len, inject_bindings.len - 3, 3 }) |*p, entry, n|
+            p.* = try d.createComputePipeline(.{ .module = inject, .entry = entry, .workgroup_size = 64, .bindings = inject_bindings[0..n] });
+        for (&c.uniforms) |*u| u.* = try d.createBuffer(.{ .size = @sizeOf(shared.Gi), .usage = .{ .uniform = true, .copy_dst = true } });
+        d.writeBuffer(c.no_terrain.uniform, 0, std.mem.asBytes(&std.mem.zeroes(terrain.Uniform)));
+        d.writeTexture(c.no_terrain.heights, 0, 0, &.{ 0, 0 });
+        // The sums start at zero; each build leaves its cells' at zero.
+        const zeroes = try std.heap.page_allocator.alloc(u8, cells * accum_words * 4);
+        defer std.heap.page_allocator.free(zeroes);
+        @memset(zeroes, 0);
+        d.writeBuffer(c.accum, 0, zeroes);
+        return c;
+    }
+
+    /// shaders/gibuild.slang's; cs_list takes the first six.
+    const build_bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .storage, .storage, .storage, .storage, .storage };
+    /// shaders/giinject.slang's, then the sky's and the sun shadows'; cs_bounce takes all but the shadows', cs_commit
+    /// the first three.
+    const inject_bindings = [_]gpu.Binding{ .uniform, .storage, .storage, .uniform, .texture } ++ @import("sky.zig").own_bindings ++ @import("shadow.zig").bindings;
+    /// shaders/gi.slang's, then the sky's own; fs_copy takes the first.
+    const gather_bindings = [_]gpu.Binding{ .texture, .uniform, .uniform, .texture, .texture, .storage, .storage, .storage, .storage } ++ @import("sky.zig").own_bindings;
+
+    /// Marks every level stale, as the world's instances have changed.
+    pub fn invalidate(c: *Clipmap) void {
+        c.stale = @splat(true);
+    }
+
+    /// Builds what is stale for `view` (the frame's, with its jitter; `unjittered` without) and `e`, gathers the
+    /// light shading reads, and writes what it reads. With the renderer's `gi` off, only tells shading so.
+    pub fn draw(c: *Clipmap, r: *render.Renderer, frame: *gpu.Frame, view: render.View, unjittered: render.View, e: Environment) !void {
+        const d = r.device;
+        c.built_last = 0;
+        if (!r.gi.enabled) {
+            c.last = null;
+            d.writeBuffer(r.sky.gi.uniform, 0, std.mem.asBytes(&std.mem.zeroes(shared.Gi)));
+            return;
+        }
+        try c.bind(r);
+        const groups = c.groups.?;
+        const size = r.targets.?.size;
+        const factor = @max(min_factor, std.math.divCeil(u32, size[0], light_size[0]) catch unreachable, std.math.divCeil(u32, size[1], light_size[1]) catch unreachable);
+        const texels: [2]u32 = .{ std.math.divCeil(u32, size[0], factor) catch unreachable, std.math.divCeil(u32, size[1], factor) catch unreachable };
+        const eye = unjittered.lod.eye;
+        const sun = e.sunDirection();
+        if (c.sun == null or !std.meta.eql(c.sun.?, sun)) c.stale = @splat(true);
+        c.sun = sun;
+
+        var wanted: [level_count][3]i32 = undefined;
+        for (&wanted, c.built, 0..) |*w, built, level| {
+            const side: f32 = @floatFromInt(@as(u32, 1) << @intCast(level));
+            inline for (0..3) |k| w[k] = @as(i32, @intFromFloat(@floor(eye[k] / side))) - (if (k == 1) below else @divExact(dims[k], 2));
+            if (built) |b| if (@reduce(.And, @abs(@as(@Vector(3, i32), w.*) - @as(@Vector(3, i32), b)) <= @as(@Vector(3, u32), @splat(slack)))) {
+                w.* = b;
+            };
+        }
+        var picks: [level_count]usize = undefined;
+        var count: usize = 0;
+        if (c.built[level_count - 1] == null) {
+            // The first frame: all, coarsest first, so each level's bounce reads the coarser ones'.
+            for (&picks, 0..) |*p, i| p.* = level_count - 1 - i;
+            count = level_count;
+        } else for (0..level_count) |i| {
+            const level = (c.next + i) % level_count;
+            if (c.stale[level] or !std.meta.eql(c.built[level].?, wanted[level])) {
+                picks[0] = level;
+                count = 1;
+                c.next = level + 1;
+                break;
+            }
+        }
+
+        var g = std.mem.zeroes(shared.Gi);
+        g.planes = @bitCast(view.lod.planes);
+        g.furnace = if (c.furnace) |f| .{ f.radiance[0], f.radiance[1], f.radiance[2], if (f.albedo) 2 else 1 } else @splat(0);
+        g.bounce = 1;
+        g.ground = @intFromBool(r.terrain != null);
+        g.cones = c.cones;
+        for (picks[0..count]) |level| {
+            for (c.built, &g.origin) |b, *o| o.* = if (b) |x| .{ x[0], x[1], x[2], 1 } else @splat(0);
+            const old = c.built[level];
+            g.old_origin = if (old != null and !c.stale[level]) .{ old.?[0], old.?[1], old.?[2], 1 } else @splat(0);
+            g.origin[level] = .{ wanted[level][0], wanted[level][1], wanted[level][2], 1 };
+            g.level = @intCast(level);
+            d.writeBuffer(c.uniforms[level], 0, std.mem.asBytes(&g));
+            const instances = r.stream.?.instance_count;
+            if (instances > 0) {
+                c.dispatch(r, frame, "gi list", c.list_pipeline, groups.list[level], std.math.divCeil(u32, instances, 64) catch unreachable);
+                c.dispatch(r, frame, "gi splat", c.splat_pipeline, groups.splat[level], splat_threads / 64);
+            }
+            for (c.inject_pipelines, groups.inject[level], [_][]const u8{ "gi inject", "gi bounce", "gi commit" }) |p, group, name| c.dispatch(r, frame, name, p, group, cells / 64);
+            c.built[level] = wanted[level];
+            c.stale[level] = false;
+        }
+        if (count == level_count and c.resweep) {
+            c.resweep = false;
+            c.stale = @splat(true);
+        }
+        if (count > 0) d.writeBuffer(c.list, 0, &std.mem.zeroes([level_count * 4]u8));
+        c.built_last = @intCast(count);
+        c.builds += count;
+
+        for (c.built, &g.origin) |b, *o| o.* = if (b) |x| .{ x[0], x[1], x[2], 1 } else @splat(0);
+        g.old_origin = @splat(0);
+        g.size = .{ @floatFromInt(texels[0]), @floatFromInt(texels[1]) };
+        g.scene = .{ @floatFromInt(size[0]), @floatFromInt(size[1]) };
+        g.factor = factor;
+        g.frame = c.frame;
+        g.on = 1;
+        if (c.last) |l| if (r.taa.last != null and std.meta.eql(l.size, size)) {
+            g.history = 1;
+            g.last_view_proj = @bitCast(l.view_proj);
+            g.last_eye = .{ l.eye[0], l.eye[1], l.eye[2], 0 };
+        };
+        d.writeBuffer(r.sky.gi.uniform, 0, std.mem.asBytes(&g));
+        var pass = frame.beginRenderPass(.{ .color = .{ .texture = r.sky.gi.texture } });
+        r.label("gi gather");
+        pass.setPipeline(c.gather_pipeline);
+        pass.setBindGroup(groups.gather);
+        pass.draw(3, 1);
+        pass.end();
+        pass = frame.beginRenderPass(.{ .color = .{ .texture = c.history } });
+        r.label("gi history");
+        pass.setPipeline(c.copy_pipeline);
+        pass.setBindGroup(groups.copy);
+        pass.draw(3, 1);
+        pass.end();
+        c.last = .{ .view_proj = unjittered.view_proj, .eye = eye, .size = size };
+        c.frame +%= 1;
+    }
+
+    fn dispatch(_: *const Clipmap, r: *render.Renderer, frame: *gpu.Frame, name: []const u8, pipeline: gpu.ComputePipeline, group: gpu.BindGroup, groups: u32) void {
+        var pass = frame.beginComputePass();
+        r.label(name);
+        pass.setPipeline(pipeline);
+        pass.setBindGroup(group);
+        pass.dispatch(groups);
+        pass.end();
+    }
+
+    /// (Re)makes the groups for the renderer's stream, terrain and targets when any of them is new.
+    fn bind(c: *Clipmap, r: *render.Renderer) !void {
+        const d = r.device;
+        const st = r.stream.?;
+        const t = r.targets.?;
+        const ground = if (r.terrain) |*x| .{ x.uniform_buffer, x.heights } else .{ c.no_terrain.uniform, c.no_terrain.heights };
+        if (c.groups) |g| if (std.meta.eql(g.instances, st.instances) and std.meta.eql(g.terrain, ground[0]) and std.meta.eql(g.depth, t.depth)) return;
+        const sky = r.sky.resources();
+        var g: Groups = .{ .instances = st.instances, .terrain = ground[0], .depth = t.depth, .list = undefined, .splat = undefined, .inject = undefined, .gather = undefined, .copy = undefined };
+        for (0..level_count) |level| {
+            const u = c.uniforms[level];
+            const build = [_]gpu.Resource{
+                .{ .buffer = r.view_buffer }, .{ .buffer = u }, .{ .buffer = st.instances }, .{ .buffer = st.instance_meshes }, .{ .buffer = st.meshes },
+                .{ .buffer = c.list },        .{ .buffer = st.voxels }, .{ .buffer = c.accum },
+            };
+            g.list[level] = try d.createBindGroup(c.list_pipeline, build[0..6]);
+            g.splat[level] = try d.createBindGroup(c.splat_pipeline, &build);
+            const inject = [_]gpu.Resource{ .{ .buffer = u }, .{ .buffer = c.accum }, .{ .buffer = c.grid }, .{ .buffer = ground[0] }, .{ .texture = ground[1] } } ++ sky[0 .. inject_bindings.len - 5].*;
+            for (&g.inject[level], c.inject_pipelines, [_]usize{ inject.len, inject.len - 3, 3 }) |*group, p, n| group.* = try d.createBindGroup(p, inject[0..n]);
+        }
+        g.gather = try d.createBindGroup(c.gather_pipeline, &([_]gpu.Resource{
+            .{ .texture = c.history }, .{ .buffer = r.view_buffer }, .{ .buffer = r.sky.gi.uniform }, .{ .texture = t.depth }, .{ .texture = t.ids },
+            .{ .buffer = st.draws },   .{ .buffer = st.clusters },   .{ .buffer = st.materials },     .{ .buffer = c.grid },
+        } ++ sky[0..@import("sky.zig").own_bindings.len].*));
+        g.copy = try d.createBindGroup(c.copy_pipeline, &.{.{ .texture = r.sky.gi.texture }});
+        c.groups = g;
+    }
+};
