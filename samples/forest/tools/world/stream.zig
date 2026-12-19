@@ -1,15 +1,17 @@
-//! The stream: picked from drainage area, smoothed, given a falling bed, and carved into the terrain.
+//! The stream: picked from drainage area, smoothed, given a falling bed, carved into the terrain, and filled
+//! with water that the carve is deepened to hold.
 //!
 //! `stream.bin` is written by the engine's writer (`Stream` in src/world/format.zig): each line from
-//! its source down to its mouth, its bed never rising, points about half a metre apart; the first line
+//! its source down to its mouth, its level never rising, points about half a metre apart; the first line
 //! is the main stream, which leaves the world, and every other line is a tributary whose last point
-//! lies on the main stream. The height map is already carved: inside the half width the ground lies
-//! between the bed and 0.25 m above it.
+//! lies on the main stream. The height map is already carved: its samples inside the half width, and the
+//! four under each point, lie `water_depth` or more under the water's level.
 
 const std = @import("std");
 const flow = @import("flow.zig");
 const noise = @import("noise.zig");
 const format = @import("world_format");
+const ground = @import("ground.zig");
 
 /// Here x and z are metres from the north-west corner; `encode` moves them to world coordinates.
 pub const Point = format.StreamPoint;
@@ -33,15 +35,27 @@ pub const Params = struct {
     floor_blend: f32 = 45,
     /// Spacing of the stored points, in metres.
     step: f32 = 0.5,
+    /// The water: no deeper over the bed than `water_depth`, and `freeboard` under the lower of the banks'
+    /// crests within `max_reach - margin` of the centre; the channel lowered to `water_depth` under it. The
+    /// ribbon reaches to where the ground stands `wet_height` over the water, for the wet banks, plus
+    /// `margin`, at most `max_reach`. From the trial of milestone 13 (docs/plan.md).
+    water_depth: f32 = 0.3,
+    freeboard: f32 = 0.04,
+    wet_height: f32 = 0.25,
+    margin: f32 = 0.4,
+    max_reach: f32 = 9,
 };
 
 pub const Stream = struct {
     /// Each line runs from source to mouth; the first is the main stream, the others end on it.
     lines: [][]Point,
+    /// How far each line's ribbon reaches upstream of its first point (`format.Stream`).
+    source_reach: []f32,
 
     pub fn deinit(s: Stream, gpa: std.mem.Allocator) void {
         for (s.lines) |l| gpa.free(l);
         gpa.free(s.lines);
+        gpa.free(s.source_reach);
     }
 };
 
@@ -89,7 +103,10 @@ pub fn extract(gpa: std.mem.Allocator, h: []const f32, n: usize, spacing: f32, r
         with_join[cells.len] = rcv[start];
         try lines.append(gpa, try smoothLine(gpa, h, n, spacing, with_join, area, max_area, lines.items[0], p));
     }
-    return .{ .lines = try lines.toOwnedSlice(gpa) };
+    const source_reach = try gpa.alloc(f32, lines.items.len);
+    errdefer gpa.free(source_reach);
+    @memset(source_reach, 0);
+    return .{ .lines = try lines.toOwnedSlice(gpa), .source_reach = source_reach };
 }
 
 fn neighbour(n: usize, c: u32, o: [2]i32) ?u32 {
@@ -185,7 +202,7 @@ pub fn encode(gpa: std.mem.Allocator, s: Stream, origin: f32) ![]u8 {
             p.z += origin;
         }
     }
-    return format.writeStream(gpa, lines);
+    return format.writeStream(gpa, lines, s.source_reach);
 }
 
 /// Bilinear height at a point in metres from the north-west corner.
@@ -249,6 +266,117 @@ fn stamp(h: []f32, original: []const f32, n: usize, spacing: f32, q: Point, reac
             h[i] = @min(h[i], profile(q, p, d, top));
         }
     }
+}
+
+/// The water: for every point a level, the channel lowered under it, and the ribbon's reach to each side
+/// (`format.StreamPoint`) and upstream of the source; then `bed` is the ground under the point. Heights in
+/// `h` are as the map stores them (`ground.stored`) and stay so; the map's north-west corner is at `origin`
+/// in world coordinates.
+pub fn water(h: []f32, n: usize, spacing: f32, origin: f32, s: Stream, p: Params) void {
+    const g: format.Ground = .{ .n = n, .spacing = spacing, .origin = origin, .h = h };
+    for (s.lines) |line| for (line) |*q| {
+        q.level = std.math.inf(f32);
+    };
+    // Lowering the channel can lower a bank another point's level stands on, so again until none moves; it
+    // only ever lowers, so this ends (after 6 lowerings in the 8 km world, 3 in the 2 km one).
+    while (levels(g, origin, s, p)) for (s.lines) |line| for (line) |q| lower(h, n, spacing, q, p);
+    for (s.lines) |line| for (line, 0..) |*q, k| {
+        const c = format.across(line, k);
+        q.left = ribbonReach(g, origin, q.*, c, -1, p);
+        q.right = ribbonReach(g, origin, q.*, c, 1, p);
+        q.bed = at(g, origin, q.*, c, 0);
+    };
+    // Upstream of the source the ground rises out of the channel's rounded end.
+    for (s.lines, s.source_reach) |line, *r| {
+        const c = format.across(line, 0);
+        r.* = ribbonReach(g, origin, line[0], .{ -c[1], c[0] }, 1, p);
+    }
+}
+
+/// Lowers every level to the bed plus the depth and to the freeboard under the lower bank crest, never
+/// rising downstream; a tributary's mouth takes the main stream's level where it joins, and the main stream
+/// below the join stands no higher than the tributary does there. True when any level moved.
+fn levels(g: format.Ground, origin: f32, s: Stream, p: Params) bool {
+    var moved = false;
+    for (s.lines) |line| {
+        var last = std.math.inf(f32);
+        for (line, 0..) |*q, k| {
+            const c = format.across(line, k);
+            var crest: [2]f32 = @splat(-std.math.inf(f32));
+            for (&crest, [2]f32{ -1, 1 }) |*top, side| {
+                var i: f32 = 0;
+                while (q.half_width + i * 0.25 <= p.max_reach - p.margin) : (i += 1) top.* = @max(top.*, at(g, origin, q.*, c, side * (q.half_width + i * 0.25)));
+            }
+            last = @min(last, q.level, q.bed + p.water_depth, @min(crest[0], crest[1]) - p.freeboard);
+            moved = moved or last < q.level;
+            q.level = last;
+        }
+    }
+    const main = s.lines[0];
+    for (s.lines[1..]) |line| {
+        const mouth = &line[line.len - 1];
+        var j: usize = 0;
+        for (main, 0..) |q, k| if (distance2(q, mouth.*) < distance2(main[j], mouth.*)) {
+            j = k;
+        };
+        var last = mouth.level;
+        for (main[j..]) |*q| {
+            last = @min(last, q.level);
+            moved = moved or last < q.level;
+            q.level = last;
+        }
+        moved = moved or main[j].level < mouth.level;
+        mouth.level = main[j].level;
+    }
+    return moved;
+}
+
+/// Lowers the samples inside `q`'s half width to the depth under its level, and the four its centre's height
+/// is blended from: at half widths under the samples' diagonal, most of those four lie outside it.
+fn lower(h: []f32, n: usize, spacing: f32, q: Point, p: Params) void {
+    const low = ground.stored(q.level - p.water_depth);
+    const r: i32 = @intFromFloat(@ceil(q.half_width / spacing) + 1);
+    const cx: i32 = @intFromFloat(@floor(q.x / spacing));
+    const cz: i32 = @intFromFloat(@floor(q.z / spacing));
+    const last: i32 = @intCast(n - 1);
+    var z = @max(cz - r, 0);
+    while (z <= @min(cz + r, last)) : (z += 1) {
+        var x = @max(cx - r, 0);
+        while (x <= @min(cx + r, last)) : (x += 1) {
+            const dx = @as(f32, @floatFromInt(x)) * spacing - q.x;
+            const dz = @as(f32, @floatFromInt(z)) * spacing - q.z;
+            const i: usize = @intCast(z * @as(i32, @intCast(n)) + x);
+            const under = x - cx >= 0 and x - cx <= 1 and z - cz >= 0 and z - cz <= 1;
+            if (under or dx * dx + dz * dz <= q.half_width * q.half_width) h[i] = @min(h[i], low);
+        }
+    }
+}
+
+/// How far the ribbon reaches from `q` along `side` times `c`: past the shore to where the ground stands
+/// `wet_height` over the water, plus the margin; only the shore plus the margin when that is beyond the
+/// cap; and short of any hollow under the water beyond the shore, which the ribbon would otherwise fill.
+fn ribbonReach(g: format.Ground, origin: f32, q: Point, c: [2]f32, side: f32, p: Params) f32 {
+    const cap = p.max_reach - p.margin;
+    var i: f32 = 0;
+    while (i * 0.1 < cap and at(g, origin, q, c, side * i * 0.1) <= q.level) : (i += 1) {}
+    const shore = i * 0.1;
+    while (i * 0.1 < cap and at(g, origin, q, c, side * i * 0.1) <= q.level + p.wet_height) : (i += 1) {}
+    var out = (if (i * 0.1 < cap) i * 0.1 else shore) + p.margin;
+    var j: f32 = 0;
+    while (shore + j * 0.05 <= out) : (j += 1) if (at(g, origin, q, c, side * (shore + j * 0.05)) < q.level) {
+        out = @max(shore + 0.02, shore + j * 0.05 - 0.1);
+        break;
+    };
+    return out;
+}
+
+/// Ground `u` metres from `q` along `c`.
+fn at(g: format.Ground, origin: f32, q: Point, c: [2]f32, u: f32) f32 {
+    return g.height(q.x + origin + u * c[0], q.z + origin + u * c[1]);
+}
+
+fn distance2(a: Point, b: Point) f32 {
+    return (a.x - b.x) * (a.x - b.x) + (a.z - b.z) * (a.z - b.z);
 }
 
 /// For every cell within `reach` metres of the stream, the distance to the nearest water's edge

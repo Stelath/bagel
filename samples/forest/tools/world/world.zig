@@ -203,6 +203,9 @@ pub fn generate(gpa: std.mem.Allocator, io: std.Io, p: Params) !World {
         // The banks blend back to the terrain as it was before carving; `filled` is free to hold that copy.
         @memcpy(filled, h);
         stream.carve(h, filled, n, spacing, s, water_params);
+        // The water is levelled on the heights as the map stores them, so it holds on the ground the engine reads.
+        for (h) |*v| v.* = ground_.stored(v.*);
+        stream.water(h, n, spacing, -p.size / 2, s, water_params);
         out.samples = try gpa.alloc(u16, n * n);
         for (h, out.samples) |v, *q| q.* = ground_.encode(v);
     }
