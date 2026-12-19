@@ -360,7 +360,7 @@ fn slangCompile(b: *std.Build, engine: *std.Build, name: []const u8, gpu: Gpu) ?
     // Without it SPIR-V renames a file's only entry point to `main`.
     slangc.addArgs(&.{ "-fvk-use-entrypoint-name", "-target", shader_formats.get(gpu)[0] });
     // shortcut: the imported files are listed by hand, because Zig cannot read the dep files slangc writes on Windows; use -depfile again once it can.
-    for ([_][]const u8{ "shared", "sky", "lighting", "air", "heightfield", "shadow", "cones" }) |imported| slangc.addFileInput(engine.path(b.fmt("shaders/{s}.slang", .{imported})));
+    for ([_][]const u8{ "shared", "sky", "lighting", "air", "heightfield", "shadow", "cones", "watermedium" }) |imported| slangc.addFileInput(engine.path(b.fmt("shaders/{s}.slang", .{imported})));
     slangc.addArg("-o");
     return .{ slangc, slangc.addOutputFileArg(b.fmt("{s}.{s}", .{ name, shader_formats.get(gpu)[1] })) };
 }

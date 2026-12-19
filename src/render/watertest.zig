@@ -1,6 +1,6 @@
 //! The self-test's checks of the water (src/render/water.zig), after the indirect light's, on a world of its own: flat
 //! dark ground with a ridge across it at x -10 to 10 m, a straight stream along x from -240 to 240 m at z 0, its
-//! level 0.3 m over the bed, 3 m to each side, and a grey card tilted to the sun over it at x 90 m, with nothing but
+//! level 0.3 m over the bed, 20 m to each side, and a grey card tilted to the sun over it at x 90 m, with nothing but
 //! the sky behind it: what a screen-space march cannot see, hidden behind the card, would be the sky either way.
 //!
 //! (w1) Bindings: the water's pipeline samples 6 textures and reads 1 storage buffer, within core WebGPU's 16 and 8.
@@ -36,7 +36,7 @@ const height_offset = -16;
 const ridge = .{ -10, 10 };
 const ridge_height = 6;
 const level = 0.3;
-const reach = 3;
+const reach = 20;
 const stream_end = 240;
 const medium: water.Medium = .{ .absorption = .{ 0.9, 0.35, 0.25 }, .scattering = .{ 0.04, 0.05, 0.05 } };
 const paths = [_]f32{ 0.1, 0.3, 1 };
@@ -58,8 +58,9 @@ const still_frames = 6;
 const change_levels = 8;
 const max_frozen = 0.01;
 const max_running = 0.015;
-const still_eye: math.Vec3 = .{ 78, 1.7, 1 };
-const still_target: math.Vec3 = .{ 100, 0.3, -1 };
+/// Low over the stream, which fills the frame's lower half.
+const still_eye: math.Vec3 = .{ 60, 1.2, 0 };
+const still_target: math.Vec3 = .{ 90, 0.3, 0 };
 
 const Step = enum { probe, away, chunks, bare, mirror, frozen, running, dry, done };
 
