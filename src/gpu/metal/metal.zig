@@ -271,6 +271,15 @@ pub const Device = struct {
             msg(void, pipeline, "setVertexDescriptor:", .{vertex});
         }
         if (desc.color_format) |f| msg(void, colorAttachment0(pipeline), "setPixelFormat:", .{pixelFormat(f)});
+        if (desc.blend) {
+            const c = colorAttachment0(pipeline);
+            // MTLBlendFactor: zero 0, one 1, source alpha 4, one minus source alpha 5.
+            msg(void, c, "setBlendingEnabled:", .{true});
+            msg(void, c, "setSourceRGBBlendFactor:", .{@as(usize, 4)});
+            msg(void, c, "setDestinationRGBBlendFactor:", .{@as(usize, 5)});
+            msg(void, c, "setSourceAlphaBlendFactor:", .{@as(usize, 0)});
+            msg(void, c, "setDestinationAlphaBlendFactor:", .{@as(usize, 1)});
+        }
         if (desc.depth) |d| msg(void, pipeline, "setDepthAttachmentPixelFormat:", .{pixelFormat(d.format)});
         var err: Id = null;
         const state = try check(msg(Id, self.device, "newRenderPipelineStateWithDescriptor:error:", .{ pipeline, &err }), err);

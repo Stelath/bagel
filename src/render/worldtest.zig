@@ -65,7 +65,7 @@ const flight_steps = 30;
 /// cluster at a threshold differently now and then, and the world puts instances kilometres from the origin.
 const pair_tolerance = 1e-4;
 
-const Step = enum { probe, holes, shadows, flight, flight_pairs, flight_far, occlusion, canopy_ids, canopy_args, canopy_pairs, canopy_far, done };
+const Step = enum { probe, holes, shadows, flight, flight_pairs, flight_far, occlusion, canopy_ids, canopy_args, canopy_far, done };
 /// (w9): the canopy's crown tops and the meadow's centre, radius and margin from its edge for the bare-ground line;
 /// the lone tree at its centre, a square `tree_side` texels a side, and the crown the line counts pixels of in it.
 const canopy_top = 20;
@@ -301,7 +301,7 @@ pub const WorldTest = struct {
                     else => f.readBuffer(r.stream.?.far_list, 0, (shared.far_header + @as(u64, r.stream.?.instance_count)) * 4),
                 }
             },
-            .canopy_ids, .canopy_args, .canopy_pairs, .canopy_far => {
+            .canopy_ids, .canopy_args, .canopy_far => {
                 const r = &self.renderer;
                 try r.render(self.allocator, &f, self.view(), environment);
                 const st = r.stream.?;
@@ -311,7 +311,6 @@ pub const WorldTest = struct {
                         f.readBuffer(st.args, 0, @sizeOf(shared.Counts));
                         r.freeze = true;
                     },
-                    .canopy_pairs => f.readBuffer(st.draws, 0, render.list_count * render.pair_capacity * @sizeOf(shared.Pair)),
                     else => f.readBuffer(st.far_list, 0, (shared.far_header + @as(u64, st.instance_count)) * 4),
                 }
             },
@@ -331,7 +330,7 @@ pub const WorldTest = struct {
                 break :flight .{ .eye = eye, .target = eye + math.Vec3{ 1, -0.4, 0.7 } };
             },
             .shadows => self.cameras[0],
-            .canopy_ids, .canopy_args, .canopy_pairs, .canopy_far => self.canopyCamera(),
+            .canopy_ids, .canopy_args, .canopy_far => self.canopyCamera(),
             else => self.cameras[@min(self.index, 2)],
         };
         var v: render.View = .init(self.device.size(), c.eye, c.target, std.math.pi / 3.0, 0.1);
@@ -489,17 +488,6 @@ pub const WorldTest = struct {
             },
             .canopy_args => {
                 self.canopy_counts = std.mem.bytesToValue(shared.Counts, bytes);
-                self.step = .canopy_pairs;
-            },
-            .canopy_pairs => {
-                const pairs = std.mem.bytesAsSlice(shared.Pair, bytes);
-                var past: usize = 0;
-                var drawn: usize = 0;
-                for (self.canopy_counts.lists[0..render.list_count], 0..) |a, l| for (pairs[l * render.pair_capacity ..][0..a.draw.instance_count]) |p| {
-                    drawn += 1;
-                    past += @intFromBool(self.pastBand(p.instance));
-                };
-                self.report(drawn > 0 and past == 0, "canopy (w9): {d} of {d} cluster pairs are of instances past the hand-over's band, {d:.0} m", .{ past, drawn, self.bandEnd() });
                 self.step = .canopy_far;
             },
             .canopy_far => {

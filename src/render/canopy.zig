@@ -1,7 +1,7 @@
 //! A baked world's canopy: the forest past the hand-over, where instances give way to it (`lod.Far.handover`), drawn
 //! as a layer on the terrain from two of the world's maps (src/world/format.zig): no instance, and nothing per
 //! instance, past the hand-over's band. Patches of the terrain's quadtree, chosen as the terrain chooses its own but
-//! `range_factor` times as far for each level, and only where they reach past the hand-over and over crowns, are
+//! reaching twice as far past `skyline_from`, and only where they reach past the hand-over and over crowns, are
 //! lifted to the crown tops (shaders/canopy.slang), in the visibility pass and again in the forward pass, as the
 //! terrain is.
 
@@ -14,8 +14,9 @@ const terrain = @import("terrain.zig");
 const lod = @import("lod.zig");
 
 const grid = terrain.grid;
-/// Each level's range over the terrain's: 2 draws the terrain's quads halved, as fine as the crowns' outline wants.
-const range_factor = 2;
+/// The levels whose terrain range is beyond this, at the terrain's reference projection, reach twice as far, so the
+/// far forest that makes the skyline gets quads half as wide; nearer, seen from above, the terrain's own do.
+const skyline_from = 2 * terrain.first_range;
 
 pub const Canopy = struct {
     /// The world's maps with mip chains: the shape (`rgba8_unorm`, half the map spacing) and look (`rgba8_unorm_srgb`).
@@ -86,6 +87,7 @@ pub const Canopy = struct {
             .color_format = .rgba16_float,
             .depth = .{ .compare = .greater_equal, .write = false },
             .cull_mode = .back,
+            .blend = true,
             .bindings = &(bindings ++ sky),
         });
         c.id_pipeline = try d.createRenderPipeline(.{
@@ -111,7 +113,7 @@ pub const Canopy = struct {
     /// Chooses this frame's patches for `v` from the terrain's quadtree `sel`, as `Selection.select` does, leaving
     /// out cells with no crowns and cells wholly nearer than `handover`, and writes what the draw reads.
     pub fn prepare(c: *Canopy, d: *gpu.Device, sel: *const terrain.Selection, v: lod.View, handover: f32) void {
-        const first = terrain.first_range * range_factor * v.proj_px / terrain.reference_proj_px;
+        const scale = v.proj_px / terrain.reference_proj_px;
         var previous: f32 = 0;
         for (0..terrain.max_levels) |l| {
             if (l + 1 >= sel.levels) {
@@ -119,7 +121,8 @@ pub const Canopy = struct {
                 c.uniform.morph[l] = .{ 1e30, 0, 0, 0 };
                 continue;
             }
-            const range = first * @as(f32, @floatFromInt(@as(u32, 1) << @intCast(l)));
+            const plain = terrain.first_range * scale * @as(f32, @floatFromInt(@as(u32, 1) << @intCast(l)));
+            const range = if (plain > skyline_from * scale) 2 * plain else plain;
             const start = range - (range - previous) * terrain.morph_share;
             c.ranges[l] = range;
             c.uniform.morph[l] = .{ start, 1 / (range - start), 0, 0 };
@@ -257,4 +260,32 @@ fn mipTexture(d: *gpu.Device, allocator: std.mem.Allocator, texels: []const u8, 
         s = half;
     }
     return texture;
+}
+
+test "the cells' crown tops reach one cell past the crowns and up the quadtree" {
+    const testing = std.testing;
+    var sel: terrain.Selection = .{
+        .ground = undefined,
+        .levels = 2,
+        .root = 128,
+        .end = 128,
+        .bounds = &.{},
+        .cells = undefined,
+        .starts = undefined,
+        .uniform = undefined,
+        .patches = .empty,
+    };
+    sel.cells[0..3].* = .{ 4, 2, 1 };
+    sel.starts[0..3].* = .{ 0, 16, 20 };
+    // Shape texels a metre wide: one crown 10 m tall over texel (5, 40), in cell (0, 1).
+    sel.uniform.map_spacing = 2;
+    sel.uniform.map_texels = 64;
+    var shape: [128 * 128 * 4]u8 = @splat(0);
+    shape[(40 * 128 + 5) * 4 ..][0..2].* = .{ 40, 255 };
+    const tops = try cellTops(testing.allocator, &sel, &shape);
+    defer testing.allocator.free(tops);
+    for (0..4) |cz| for (0..4) |cx| {
+        try testing.expectEqual(@as(f32, if (cx <= 1 and cz <= 2) 10 else 0), tops[cz * 4 + cx]);
+    };
+    try testing.expectEqualSlices(f32, &.{ 10, 0, 10, 0, 10 }, tops[16..21]);
 }
