@@ -110,7 +110,13 @@ pub const GroundLayer = struct {
     /// The world's map (as its index names it) of how much of the ground is this layer, 0 to 1. Where the
     /// layers' maps do not add up to 1, the shader divides by their sum.
     map: []const u8,
+    /// Grass blades the layer grows where it has the weight, if any; `--without grass` leaves them out.
+    blades: ?Blades = null,
 };
+
+pub const Blades = @import("render/grass.zig").Blades;
+/// For the entry points' benchmark: blade counts read back.
+pub const grass = @import("render/grass.zig");
 
 /// The forest `App.drawWorld` draws past the hand-over from two of the world's maps, instead of its instances.
 pub const WorldCanopy = struct {
@@ -249,7 +255,7 @@ pub const App = struct {
         };
         for (layers, blobs, d.ground) |*l, *blob, g| {
             blob.* = try files.loadGround(self.io, self.allocator, g.set);
-            l.* = .{ .set = baked.read(blob.*) catch unreachable, .weights = w.readMap(self.allocator, g.map) catch |err| {
+            l.* = .{ .set = baked.read(blob.*) catch unreachable, .blades = g.blades, .weights = w.readMap(self.allocator, g.map) catch |err| {
                 files.free(self.allocator, blob.*);
                 return err;
             } };

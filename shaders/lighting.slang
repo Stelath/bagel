@@ -87,15 +87,16 @@ Surface materialSurface(Material m, float3 position, float3 normal, bool back, f
     return o;
 }
 
-/// Radiance leaving `s` towards `eye`, as the camera sees it.
-float3 shade(Surface s, float3 eye) {
+/// Radiance leaving `s` towards `eye`, as the camera sees it, with the sun's light times `contact` and the specular
+/// times `specular`.
+float3 shade(Surface s, float3 eye, float contact = 1, float specular = 1) {
     float3 v = normalize(eye - s.position);
     float3 n = s.normal;
     float n_dot_v = max(dot(n, v), 1e-4);
     float3 l = sky.sun_direction.xyz;
     float n_dot_l = dot(n, l);
     uint cascade;
-    float3 sun = sky.sun_illuminance.rgb * sunVisibility(s.position, s.geo, cascade);
+    float3 sun = sky.sun_illuminance.rgb * sunVisibility(s.position, s.geo, cascade) * contact;
     sun *= cascadeTint(cascade);
     float3 diffuse = s.base_color * (1 - s.metallic);
     float3 f0 = lerp(float3(0.04), s.base_color, s.metallic);
@@ -104,20 +105,20 @@ float3 shade(Surface s, float3 eye) {
     float3 direct = 0;
     if (n_dot_l > 0) {
         float3 h = normalize(v + l);
-        float3 specular = distributionGGX(saturate(dot(n, h)), alpha) * visibilitySmithGGX(n_dot_v, n_dot_l, alpha) * fresnelSchlick(saturate(dot(v, h)), f0);
-        direct = (diffuse / PI + specular) * sun * n_dot_l;
+        float3 highlight = distributionGGX(saturate(dot(n, h)), alpha) * visibilitySmithGGX(n_dot_v, n_dot_l, alpha) * fresnelSchlick(saturate(dot(v, h)), f0);
+        direct = (diffuse / PI + highlight * specular) * sun * n_dot_l;
     } else if (s.foliage) {
         // shortcut: the leaf passes on its own colour, as much as it reflects; add a transmission colour to the
         // material when an asset needs another value.
         direct = diffuse / PI * sun * -n_dot_l;
     }
-    float3 ambient = (diffuse + specularAlbedo(f0, s.roughness, n_dot_v)) * skyIrradiance(n) / PI;
+    float3 ambient = (diffuse + specularAlbedo(f0, s.roughness, n_dot_v) * specular) * skyIrradiance(n) / PI;
     if (s.foliage) ambient += diffuse * skyIrradiance(-n) / PI;
     if (gi.on != 0) {
         // The gathered light in place of the open sky's; the sky's specular by the share of it the cones kept.
         float3 open = skyIrradiance(n);
         float3 e = giAt(s.position);
-        ambient = diffuse * e / PI + specularAlbedo(f0, s.roughness, n_dot_v) * open / PI * giKept(e, s.foliage ? open + skyIrradiance(-n) : open);
+        ambient = diffuse * e / PI + specularAlbedo(f0, s.roughness, n_dot_v) * specular * open / PI * giKept(e, s.foliage ? open + skyIrradiance(-n) : open);
     }
     return applyHaze(direct + ambient, s.position);
 }

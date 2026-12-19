@@ -21,7 +21,7 @@ pub fn main(init: std.process.Init) !u8 {
     var shot: Shot = .{};
     // Diagnostics: `--passes` times the benchmark pass by pass, `--split` says where its triangles go, `--without
     // PART` switches a part of culling, the sun's shadows or their cache, the indirect light, the scene's exposure
-    // meter, the anti-aliasing, the world's canopy, its water or the water's ripples off, `--tint-cascades` tints the sun's light by its shadow
+    // meter, the anti-aliasing, the world's canopy, its water, the water's ripples or its grass off, `--tint-cascades` tints the sun's light by its shadow
     // cascade, `--error PX` draws clusters at that many pixels of error instead of one, `--switch PX` draws meshes from
     // their voxel form below that many pixels (0: never), `--scale S` draws the scene at S of the surface.
     var passes = false;
@@ -32,6 +32,7 @@ pub fn main(init: std.process.Init) !u8 {
     var meter = true;
     var antialias = true;
     var canopy = true;
+    var grass = true;
     var water = true;
     var ripples = true;
     var scale: ?f32 = null;
@@ -69,7 +70,7 @@ pub fn main(init: std.process.Init) !u8 {
         } else if (std.mem.eql(u8, args[i], "--view")) {
             shot.view = std.fmt.parseInt(u32, value orelse return usage(), 10) catch return usage();
         } else if (std.mem.eql(u8, args[i], "--without")) {
-            switch (std.meta.stringToEnum(enum { occlusion, instances, clusters, frustum, cones, shadows, @"shadow-cache", gi, meter, taa, canopy, water, ripples }, value orelse return usage()) orelse return usage()) {
+            switch (std.meta.stringToEnum(enum { occlusion, instances, clusters, frustum, cones, shadows, @"shadow-cache", gi, meter, taa, canopy, water, ripples, grass }, value orelse return usage()) orelse return usage()) {
                 .occlusion => {
                     culling.instances = false;
                     culling.clusters = false;
@@ -86,6 +87,7 @@ pub fn main(init: std.process.Init) !u8 {
                 .canopy => canopy = false,
                 .water => water = false,
                 .ripples => ripples = false,
+                .grass => grass = false,
             }
         } else if (std.mem.eql(u8, args[i], "--error")) {
             error_px = std.fmt.parseFloat(f32, value orelse return usage()) catch return usage();
@@ -168,6 +170,7 @@ pub fn main(init: std.process.Init) !u8 {
     app.error_px = error_px;
     if (switch_px) |px| app.renderer.far.switch_px = px;
     if (passes) device.timePasses(true);
+    if (app.renderer.grass) |*g| g.on = grass;
 
     if (shot.path) |path| return writeFrame(&app, &device, init.io, path, shot);
     // The benchmark measures each of `App.bench_view`'s views, one after the other, each once its world is loaded.
@@ -252,7 +255,7 @@ const Breakdown = struct {
 const Shot = struct { path: ?[]const u8 = null, view: ?u32 = null, time: ?f32 = null, look: ?[6]f32 = null, sequence: u32 = 0, move: [4]f32 = @splat(0), reference: bool = false };
 
 fn usage() u8 {
-    std.debug.print("the options are --smoke, --bench, --window, --size WIDTHxHEIGHT, --scale FRACTION, and --frame FILE.ppm with --view N, --look X,Y,Z,X,Y,Z, --time HOURS, --sequence N, --move DX,DY,DZ,TURN and --reference; for diagnostics --passes, --split, --without occlusion|instances|clusters|frustum|cones|shadows|shadow-cache|gi|meter|taa|canopy|water|ripples, --tint-cascades, --error PIXELS and --switch PIXELS; --time HOURS and --look also set the benchmark's time of day and camera\n", .{});
+    std.debug.print("the options are --smoke, --bench, --window, --size WIDTHxHEIGHT, --scale FRACTION, and --frame FILE.ppm with --view N, --look X,Y,Z,X,Y,Z, --time HOURS, --sequence N, --move DX,DY,DZ,TURN and --reference; for diagnostics --passes, --split, --without occlusion|instances|clusters|frustum|cones|shadows|shadow-cache|gi|meter|taa|canopy|water|ripples|grass, --tint-cascades, --error PIXELS and --switch PIXELS; --time HOURS and --look also set the benchmark's time of day and camera\n", .{});
     return 2;
 }
 
@@ -396,6 +399,18 @@ fn printBench(app: *bagel.App, device: *bagel.gpu.Device, offscreen: bool, start
     for (stats.cascades, 0..) |c, k| std.debug.print("shadow cascade {d}, {d:.1} m: {d} instances, {d} cluster pairs with {d} triangles, {d} drawn as voxels with {d} splats, draw list {s}\n", .{
         k, if (app.renderer.cascades.drawn[k]) |d| d.square.radius else 0, c.instances, c.pairs, c.triangles, c.far_instances, c.splats, if (c.overflow) "OVERFLOWED" else "did not overflow",
     });
+    if (app.renderer.grass) |*g| if (g.drawn()) {
+        g.read = true;
+        const counts = for (0..100) |_| {
+            try app.render();
+            _ = finished.fetchAdd(1, .monotonic);
+            if (device.readback()) |bytes| break bagel.grass.Grass.counts(bytes);
+        } else return error.NoReadback;
+        const cap = g.lists();
+        std.debug.print("grass: {d} tiles, blades {d} near, {d} mid, {d} far (each list holds {d}, {d}, {d}), {d} dropped\n", .{
+            g.picked, counts[0], counts[1], counts[2], cap[0], cap[1], cap[2], (counts[0] -| cap[0]) + (counts[1] -| cap[1]) + (counts[2] -| cap[2]),
+        });
+    };
     std.debug.print("since the view began, shadow cascades redrawn {d} times, the terrain's shadow swept {d}\n", .{ app.renderer.cascades.redraws, app.renderer.cascades.sweeps });
 }
 
