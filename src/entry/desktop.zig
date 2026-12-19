@@ -19,11 +19,13 @@ pub fn main(init: std.process.Init) !u8 {
     var fixed_size: ?[2]u32 = null;
     var windowed = false;
     var shot: Shot = .{};
-    // Diagnostics: `--passes` times the benchmark pass by pass, `--without PART` switches a part of culling off,
-    // `--error PX` draws clusters at that many pixels of error instead of one, `--switch PX` draws meshes from their
-    // voxel form below that many pixels (0: never).
+    // Diagnostics: `--passes` times the benchmark pass by pass, `--without PART` switches a part of culling or the
+    // anti-aliasing off, `--error PX` draws clusters at that many pixels of error instead of one, `--switch PX` draws
+    // meshes from their voxel form below that many pixels (0: never), `--scale S` draws the scene at S of the surface.
     var passes = false;
     var culling: bagel.Culling = .{};
+    var antialias = true;
+    var scale: ?f32 = null;
     var error_px: f32 = 1;
     var switch_px: ?f32 = null;
     var i: usize = 1;
@@ -40,13 +42,17 @@ pub fn main(init: std.process.Init) !u8 {
             passes = true;
             continue;
         }
+        if (std.mem.eql(u8, args[i], "--reference")) {
+            shot.reference = true;
+            continue;
+        }
         const value: ?[]const u8 = if (i + 1 < args.len) args[i + 1] else null;
         if (std.mem.eql(u8, args[i], "--frame")) {
             shot.path = value orelse return usage();
         } else if (std.mem.eql(u8, args[i], "--view")) {
             shot.view = std.fmt.parseInt(u32, value orelse return usage(), 10) catch return usage();
         } else if (std.mem.eql(u8, args[i], "--without")) {
-            switch (std.meta.stringToEnum(enum { occlusion, instances, clusters, frustum, cones }, value orelse return usage()) orelse return usage()) {
+            switch (std.meta.stringToEnum(enum { occlusion, instances, clusters, frustum, cones, taa }, value orelse return usage()) orelse return usage()) {
                 .occlusion => {
                     culling.instances = false;
                     culling.clusters = false;
@@ -55,9 +61,18 @@ pub fn main(init: std.process.Init) !u8 {
                 .clusters => culling.clusters = false,
                 .frustum => culling.frustum = false,
                 .cones => culling.cones = false,
+                .taa => antialias = false,
             }
         } else if (std.mem.eql(u8, args[i], "--error")) {
             error_px = std.fmt.parseFloat(f32, value orelse return usage()) catch return usage();
+        } else if (std.mem.eql(u8, args[i], "--scale")) {
+            scale = std.fmt.parseFloat(f32, value orelse return usage()) catch return usage();
+            if (!(scale.? > 0 and scale.? <= 1)) return usage();
+        } else if (std.mem.eql(u8, args[i], "--sequence")) {
+            shot.sequence = std.fmt.parseInt(u32, value orelse return usage(), 10) catch return usage();
+        } else if (std.mem.eql(u8, args[i], "--move")) {
+            var parts = std.mem.splitScalar(u8, value orelse return usage(), ',');
+            for (&shot.move) |*v| v.* = std.fmt.parseFloat(f32, parts.next() orelse return usage()) catch return usage();
         } else if (std.mem.eql(u8, args[i], "--switch")) {
             switch_px = std.fmt.parseFloat(f32, value orelse return usage()) catch return usage();
         } else if (std.mem.eql(u8, args[i], "--time")) {
@@ -114,6 +129,8 @@ pub fn main(init: std.process.Init) !u8 {
     defer app.deinit();
     try game.init(&app);
     app.renderer.culling = culling;
+    app.renderer.taa.on = antialias;
+    if (scale) |s| app.renderer.taa.scale = s;
     app.error_px = error_px;
     if (switch_px) |px| app.renderer.far.switch_px = px;
     if (passes) device.timePasses(true);
@@ -191,11 +208,15 @@ const Breakdown = struct {
 };
 
 /// What `--frame FILE` draws: the game's first view, or bench view `--view N`, or `--look` from x,y,z towards
-/// x,y,z; at the game's time of day or `--time HOURS` with the exposure metered for it.
-const Shot = struct { path: ?[]const u8 = null, view: ?u32 = null, time: ?f32 = null, look: ?[6]f32 = null };
+/// x,y,z; at the game's time of day or `--time HOURS` with the exposure metered for it. With `--sequence N`, N frames
+/// one after the other, the camera moving by `--move DX,DY,DZ,TURN` (metres and radians to the right) each frame,
+/// written as FILE with its frame's number before the extension.
+/// `--reference` draws a 4x4 supersampled reference instead: 16 frames, each alone and at one point of a 4x4 grid in
+/// the pixel, averaged as displayed.
+const Shot = struct { path: ?[]const u8 = null, view: ?u32 = null, time: ?f32 = null, look: ?[6]f32 = null, sequence: u32 = 0, move: [4]f32 = @splat(0), reference: bool = false };
 
 fn usage() u8 {
-    std.debug.print("the options are --smoke, --bench, --window, --size WIDTHxHEIGHT, and --frame FILE.ppm with --view N, --look X,Y,Z,X,Y,Z and --time HOURS; for diagnostics --passes, --without occlusion|instances|clusters|frustum|cones, --error PIXELS and --switch PIXELS\n", .{});
+    std.debug.print("the options are --smoke, --bench, --window, --size WIDTHxHEIGHT, --scale FRACTION, and --frame FILE.ppm with --view N, --look X,Y,Z,X,Y,Z, --time HOURS, --sequence N, --move DX,DY,DZ,TURN and --reference; for diagnostics --passes, --without occlusion|instances|clusters|frustum|cones|taa, --error PIXELS and --switch PIXELS\n", .{});
     return 2;
 }
 
@@ -212,13 +233,59 @@ fn writeFrame(app: *bagel.App, device: *bagel.gpu.Device, io: std.Io, path: []co
         app.environment.exposure = app.environment.meteredExposure();
     }
     try app.loadWorld();
-    // A few frames first: the sky's tables and the world's uploads settle.
+    // A few frames first: the sky's tables and the world's uploads settle. Then the anti-aliasing's history starts
+    // again and gathers 16 frames, the last read back.
     for (0..4) |_| try app.render();
+    app.renderer.taa.cut();
+    if (app.renderer.taa.on and !shot.reference) for (0..15) |_| try app.render();
+    const size = device.size();
+    const average = try app.allocator.alloc(u8, @as(usize, size[0]) * size[1] * 4);
+    defer app.allocator.free(average);
+    for (0..@max(shot.sequence, 1)) |n| {
+        const name = if (shot.sequence == 0) path else try std.fmt.allocPrint(app.allocator, "{s}_{d:0>3}{s}", .{ path[0 .. path.len - std.fs.path.extension(path).len], n, std.fs.path.extension(path) });
+        defer if (shot.sequence > 0) app.allocator.free(name);
+        _ = try writePpm(device, io, name, if (shot.reference) try supersample(app, device, average) else try capture(app, device));
+        const c = &app.camera;
+        const forward = c.target - c.position;
+        const turn = shot.move[3];
+        c.position += math.Vec3{ shot.move[0], shot.move[1], shot.move[2] };
+        c.target = c.position + math.Vec3{ forward[0] * @cos(turn) - forward[2] * @sin(turn), forward[1], forward[0] * @sin(turn) + forward[2] * @cos(turn) };
+    }
+    return 0;
+}
+
+const math = bagel.math;
+
+/// The frame as 16 frames, each alone and at one point of a 4x4 grid in the pixel, averaged as displayed, into `average`.
+fn supersample(app: *bagel.App, device: *bagel.gpu.Device, average: []u8) ![]const u8 {
+    const t = &app.renderer.taa;
+    t.on = true;
+    t.scale = 1;
+    defer t.fixed = null;
+    const sum = try app.allocator.alloc(u16, average.len);
+    defer app.allocator.free(sum);
+    @memset(sum, 0);
+    for (0..16) |k| {
+        const g: [2]f32 = .{ @floatFromInt(k % 4), @floatFromInt(k / 4) };
+        t.fixed = .{ (g[0] + 0.5) / 4 - 0.5, (g[1] + 0.5) / 4 - 0.5 };
+        for (sum, try capture(app, device)) |*s, b| s.* += b;
+    }
+    for (average, sum) |*a, s| a.* = @intCast((s + 8) / 16);
+    return average;
+}
+
+/// Draws one frame and waits for it to be read back, so a sequence draws no frame between its captures.
+fn capture(app: *bagel.App, device: *bagel.gpu.Device) ![]const u8 {
     app.capture = true;
-    const bytes = for (0..100) |_| {
-        try app.render();
-        if (device.readback()) |b| break b;
-    } else return error.NoReadback;
+    try app.render();
+    for (0..10_000) |_| {
+        if (device.readback()) |b| return b;
+        bagel.platform.sdl.SDL_Delay(1);
+    }
+    return error.NoReadback;
+}
+
+fn writePpm(device: *bagel.gpu.Device, io: std.Io, path: []const u8, bytes: []const u8) !u8 {
     const size = device.size();
     const file = try std.Io.Dir.cwd().createFile(io, path, .{});
     defer file.close(io);
@@ -237,6 +304,7 @@ fn writeFrame(app: *bagel.App, device: *bagel.gpu.Device, io: std.Io, path: []co
 /// Places the camera for bench view `v` and loads the world around it, so every run times the same scene.
 fn startBenchView(app: *bagel.App, v: u32) !void {
     app.bench_view = v;
+    app.renderer.taa.cut();
     try game.update(app, 0);
     try app.loadWorld();
 }

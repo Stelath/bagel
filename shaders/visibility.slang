@@ -45,6 +45,19 @@ VsOut vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     return o;
 }
 
+/// The alpha test's cutoff at `pixel`: the material's, or with `view.frame` set, hashed by pixel and frame within half
+/// its distance to 0 or 1 of it, so the edges of what passes resolve to coverage over frames (Wyman and McGuire 2017).
+float cutoffAt(float cutoff, uint2 pixel) {
+    if (view.frame == 0) return cutoff;
+    uint h = pixel.x * 0x8da6b343u ^ pixel.y * 0xd8163841u ^ view.frame * 0xcb1ab31fu;
+    h ^= h >> 16;
+    h *= 0x7feb352du;
+    h ^= h >> 15;
+    h *= 0x846ca68bu;
+    h ^= h >> 16;
+    return cutoff + (float(h >> 8) / 16777216.0 - 0.5) * min(cutoff, 1 - cutoff);
+}
+
 [shader("fragment")]
 uint fs_opaque(VsOut input) : SV_Target {
     return input.id;
@@ -52,9 +65,9 @@ uint fs_opaque(VsOut input) : SV_Target {
 
 [shader("fragment")]
 uint fs_alpha(VsOut input) : SV_Target {
-    if (bayer(uint2(input.position.xy)) < input.dither) discard;
+    if ((bayer(uint2(input.position.xy)) ^ view.dither) < input.dither) discard;
     Material m = materials[input.material];
     float4 base = materialTexel(m.base_color_texture, 1, b0, b1, b2, b3, material_sampler, input.uv, ddx(input.uv), ddy(input.uv));
-    if (base.a * m.base_color_factor.a < m.alpha_cutoff) discard;
+    if (base.a * m.base_color_factor.a < cutoffAt(m.alpha_cutoff, uint2(input.position.xy))) discard;
     return input.id;
 }

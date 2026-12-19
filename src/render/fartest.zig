@@ -71,6 +71,8 @@ pub const FarTest = struct {
         if (files.names.len == 0) return null;
         var r = try render.Renderer.init(device);
         errdefer r.deinit(allocator);
+        // Its lines compare single frames drawn at pixel centres.
+        r.taa.on = false;
         const blobs = try allocator.alloc([]const u8, files.names.len);
         errdefer allocator.free(blobs);
         const meshes = try allocator.alloc(baked.Mesh, files.names.len);

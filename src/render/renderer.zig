@@ -37,6 +37,7 @@ const terrain = @import("terrain.zig");
 const Terrain = terrain.Terrain;
 const streamed = @import("streamed.zig");
 const world = @import("../world/world.zig");
+const Taa = @import("taa.zig").Taa;
 
 pub const Instance = shared.Instance;
 
@@ -95,7 +96,10 @@ const cluster_indices = blk: {
 
 /// What a frame is drawn from.
 pub const View = struct {
+    /// With the jitter of temporal anti-aliasing while it is on (`Renderer.taa`), as every pass draws.
     view_proj: math.Mat4,
+    /// Without it: for whatever must not shake with it, such as shadow cascades fitted to the view.
+    unjittered: math.Mat4,
     /// Frustum planes, eye and error threshold, in the form the CPU reference takes them.
     lod: lod.View,
     /// The view ray through normalised device coordinates (x, y) is ray[2] + x ray[0] + y ray[1].
@@ -112,6 +116,7 @@ pub const View = struct {
         const t = @tan(fov_y / 2);
         return .{
             .view_proj = view_proj,
+            .unjittered = view_proj,
             .lod = .{
                 .planes = math.frustumPlanes(view_proj),
                 .eye = eye,
@@ -218,6 +223,8 @@ pub const Renderer = struct {
     /// A baked world's ground and streamed instances, from `drawWorld` on.
     terrain: ?Terrain = null,
     streamed: ?streamed.Streamed = null,
+    /// Temporal anti-aliasing and render scale, on by default: `taa.on`, `taa.scale`, and `taa.cut()` when the camera jumps.
+    taa: Taa,
 
     const GpuMesh = union(enum) {
         plain: struct { vertices: gpu.Buffer, indices: gpu.Buffer, index_count: u32, bounds: math.Vec4 },
@@ -373,6 +380,7 @@ pub const Renderer = struct {
             .occlusion_buffers = undefined,
             .level_buffers = undefined,
             .sky = try .init(d),
+            .taa = try .init(d),
         };
         const select_bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .storage, .storage, .storage, .storage, .storage, .storage, .storage };
         for (&self.select_pipelines, [_][:0]const u8{ "cs_first", "cs_walk", "cs_second" }, 0..) |*pipeline, entry, i| pipeline.* = try d.createComputePipeline(.{
@@ -548,9 +556,12 @@ pub const Renderer = struct {
 
     /// Culls, selects and draws everything into `frame`, lit by `environment`. First builds the stream if a
     /// baked mesh or instance was added, and the targets if the surface changed size.
-    pub fn render(self: *Renderer, allocator: std.mem.Allocator, frame: *gpu.Frame, view: View, environment: Environment) !void {
+    pub fn render(self: *Renderer, allocator: std.mem.Allocator, frame: *gpu.Frame, unjittered: View, environment: Environment) !void {
         const d = self.device;
-        const size = d.size();
+        if (!self.taa.on) self.taa.cut();
+        const size = self.taa.sceneSize(d.size());
+        const view = self.taa.frameView(unjittered, d.size());
+        const dither, const salt = self.taa.noise();
         if (self.stale) {
             try self.buildStream(allocator);
             if (self.targets) |*t| {
@@ -582,6 +593,8 @@ pub const Renderer = struct {
             .switch_px = self.far.switch_px,
             .far_positions = stream.far_positions,
             .walk_threads = walkThreads(stream.instance_count),
+            .dither = dither,
+            .frame = salt,
         }));
         d.writeBuffer(self.tone_buffer, 0, std.mem.asBytes(&shared.Tone{ .exposure = environment.exposureScale() * light_unit, .curve = @backingInt(environment.tone_curve) }));
         if (self.terrain) |*t| t.prepare(d, view.view_proj, v, view.ray, size);
@@ -615,7 +628,8 @@ pub const Renderer = struct {
             d.writeBuffer(stream.args, 0, std.mem.asBytes(&args));
         }
 
-        self.sky.update(frame, environment, view);
+        // Unjittered: the haze volume is rebuilt whenever the view changes.
+        self.sky.update(frame, environment, unjittered);
         var compute = frame.beginComputePass();
         self.label("select 1");
         for (self.sets.items) |set| {
@@ -706,10 +720,15 @@ pub const Renderer = struct {
         if (self.terrain) |*t| t.draw(&pass, t.pipeline, t.group);
         pass.end();
 
+        var tone_group = targets.tone_group;
+        if (self.taa.on) {
+            self.label("taa");
+            tone_group = try self.taa.draw(d, frame, unjittered, targets.scene, targets.depth, environment.exposureScale() * light_unit, self.tone_pipeline, self.tone_buffer);
+        }
         pass = frame.beginRenderPass(.{});
         self.label("tone");
         pass.setPipeline(self.tone_pipeline);
-        pass.setBindGroup(targets.tone_group);
+        pass.setBindGroup(tone_group);
         pass.draw(3, 1);
         pass.end();
     }

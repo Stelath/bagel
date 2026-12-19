@@ -19,11 +19,12 @@ pub fn build(b: *std.Build) void {
         .root_module = b.createModule(.{ .root_source_file = b.path("tools/ground.zig"), .target = b.graph.host, .optimize = .ReleaseFast }),
     })).step);
     const world = worldBake(b, tests);
-    // The tree first: the self-test draws the game's first mesh.
+    // The tree first: the self-test draws the game's first mesh. Foliage at 2 pixels of error: under temporal
+    // anti-aliasing the canopy keeps its brightness and detail and draws a quarter fewer triangles (docs/plan.md).
     const stand_in_meshes = [_]bagel.MeshSource{
-        .{ .name = "tree", .source = generated.path(b, "tree.gltf") },
-        .{ .name = "conifer", .source = generated.path(b, "conifer.gltf") },
-        .{ .name = "shrub", .source = generated.path(b, "shrub.gltf") },
+        .{ .name = "tree", .source = generated.path(b, "tree.gltf"), .foliage_error = 2 },
+        .{ .name = "conifer", .source = generated.path(b, "conifer.gltf"), .foliage_error = 2 },
+        .{ .name = "shrub", .source = generated.path(b, "shrub.gltf"), .foliage_error = 2 },
         .{ .name = "rock", .source = generated.path(b, "rock.gltf") },
     };
     const assets = b.option([]const u8, "assets", "A folder of downloaded models that replace the stand-in meshes (see README.md)");

@@ -133,6 +133,12 @@ pub const OcclusionTest = struct {
             .off_args, .on_args, .draws, .far, .depth => true,
             .off, .on, .again => false,
         };
+        // Under jitter, each frame drawn alone so frames compare: one offset for a shot's frames and the next for the
+        // next shot's, so each shot's first frame tests against a pyramid of another jitter.
+        r.taa.on = true;
+        r.taa.scale = 1;
+        r.taa.cut();
+        r.taa.index = @intCast(self.index);
         try r.render(self.allocator, &f, v, self.environment);
         switch (self.phase) {
             .off, .on, .again => f.readPixels(),
@@ -239,7 +245,8 @@ pub const OcclusionTest = struct {
         const shot = self.shots[self.index];
         const r = self.renderer;
         const size = self.device.size();
-        const v = view(shot, size);
+        r.taa.index = @intCast(self.index);
+        const v = r.taa.frameView(view(shot, size), size);
         var drawn: std.AutoHashMapUnmanaged(u64, void) = .empty;
         defer drawn.deinit(self.allocator);
         const cap = render.pair_capacity;

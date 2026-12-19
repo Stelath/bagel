@@ -37,6 +37,11 @@ struct View {
     uint walk_threads; // threads of selection's walk, which strides its list by this many
     float switch_px; // the switch of meshes without their own (see `farClass`); 0 for clusters at every distance
     uint far_positions; // where each voxel record's position starts in the voxel buffer (see `FAR_RECORDS`)
+    // With temporal anti-aliasing (src/render/taa.zig), changing every frame so the dithers resolve to coverage;
+    // both 0 without it.
+    uint dither; // xored into the band's `bayer` value
+    uint frame; // salts the hashes of the alpha test's cutoff and the splats' keep
+    uint _pad0, _pad1;
 };
 
 /// A baked mesh in the geometry stream.
