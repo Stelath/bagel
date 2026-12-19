@@ -28,7 +28,7 @@ const size = 1024;
 /// SHA-256 over every output of the 1024 m world for seed 1 (see world.Written). Both Debug and
 /// ReleaseFast run this test, so a match here means every mode and thread count writes the same bytes.
 /// It changes whenever the generator does: print the new one with `zig build world -Dworld-size=1024`.
-const expected = "45bc938242a52b787a86f4dcf781618fd8ca1d89f32bb4616ffed41a0196d70c";
+const expected = "ff958a678fa9670e8a4e8841697037f53d85c1c288b1ab81a12a52bc7460799e";
 
 test "same seed, same bytes, for 1, 3 and 10 threads" {
     const gpa = testing.allocator;
@@ -47,6 +47,89 @@ test "same seed, same bytes, for 1, 3 and 10 threads" {
             return err;
         };
     }
+}
+
+test "trees stand apart by their size, in no rows, at many sizes" {
+    const gpa = testing.allocator;
+    const w = try world.generate(gpa, testing.io, .{ .seed = 1, .size = size });
+    defer w.deinit(gpa);
+    const maps = w.densityMaps();
+    const cell = 8;
+    const cols = size / cell;
+    const Tree = struct { x: f32, z: f32, scale: f32, dense: bool };
+    var trees: std.ArrayList(Tree) = .empty;
+    defer trees.deinit(gpa);
+    for (w.placed.instances, w.placed.kinds) |inst, k| if (k == .broadleaf or k == .conifer) {
+        const x = inst.position[0];
+        const z = inst.position[2];
+        try trees.append(gpa, .{ .x = x, .z = z, .scale = inst.scale, .dense = maps.at(.broadleaf, x, z) + maps.at(.conifer, x, z) >= 0.75 });
+    };
+    // Trees by 8 m cell, for neighbour searches.
+    const starts = try gpa.alloc(u32, cols * cols + 1);
+    defer gpa.free(starts);
+    @memset(starts, 0);
+    const cellOf = struct {
+        fn f(t: Tree) usize {
+            const cx: usize = @min(cols - 1, @as(usize, @intFromFloat((t.x + size / 2) / cell)));
+            const cz: usize = @min(cols - 1, @as(usize, @intFromFloat((t.z + size / 2) / cell)));
+            return cz * cols + cx;
+        }
+    }.f;
+    for (trees.items) |t| starts[cellOf(t) + 1] += 1;
+    for (1..starts.len) |i| starts[i] += starts[i - 1];
+    const sorted = try gpa.alloc(Tree, trees.items.len);
+    defer gpa.free(sorted);
+    const cursor = try gpa.dupe(u32, starts[0 .. cols * cols]);
+    defer gpa.free(cursor);
+    for (trees.items) |t| {
+        sorted[cursor[cellOf(t)]] = t;
+        cursor[cellOf(t)] += 1;
+    }
+
+    // Every pair of trunks at least the two trees' spacings apart. Among the dense forest's pairs under
+    // 8 m, the directions within 5 degrees of the axes or diagonals, where a grid's rows lie, are their
+    // isotropic share, 5 / 22.5; and the nearest neighbour's direction is flat over 15 degree bins.
+    var closest: f32 = std.math.inf(f32);
+    var pairs: usize = 0;
+    var on_grid: usize = 0;
+    var nearest: [12]usize = @splat(0);
+    var scales: std.ArrayList(f32) = .empty;
+    defer scales.deinit(gpa);
+    for (0..cols) |cz| for (0..cols) |cx| for (sorted[starts[cz * cols + cx]..starts[cz * cols + cx + 1]]) |p| {
+        var best: f32 = std.math.inf(f32);
+        var bx: f32 = 0;
+        var bz: f32 = 0;
+        for (cz -| 1..@min(cols, cz + 2)) |jz| for (cx -| 1..@min(cols, cx + 2)) |jx| for (sorted[starts[jz * cols + jx]..starts[jz * cols + jx + 1]]) |q| {
+            const dx = q.x - p.x;
+            const dz = q.z - p.z;
+            const d = @sqrt(dx * dx + dz * dz);
+            if (d == 0) continue;
+            closest = @min(closest, d / (placement.rules.get(.broadleaf).radius / 2 * (p.scale + q.scale)));
+            if (d < best) {
+                best = d;
+                bx = dx;
+                bz = dz;
+            }
+            if (!p.dense or d >= 8) continue;
+            const angle = std.math.radiansToDegrees(std.math.atan2(dz, dx)) + 180;
+            pairs += 1;
+            on_grid += @intFromBool(@abs(angle - 45 * @round(angle / 45)) < 5);
+        };
+        // Only trees whose whole neighbourhood lies inside the world.
+        if (!p.dense or cx == 0 or cz == 0 or cx == cols - 1 or cz == cols - 1) continue;
+        try scales.append(gpa, p.scale);
+        const angle = std.math.radiansToDegrees(std.math.atan2(bz, bx)) + 180;
+        nearest[@as(usize, @intFromFloat(@mod(angle, 180) / 15)) % 12] += 1;
+    };
+    const grid_share = @as(f32, @floatFromInt(on_grid)) / @as(f32, @floatFromInt(pairs)) / (5.0 / 22.5);
+    const flat = @as(f32, @floatFromInt(std.mem.max(usize, &nearest))) / @as(f32, @floatFromInt(std.mem.min(usize, &nearest)));
+    std.mem.sortUnstable(f32, scales.items, {}, std.sort.asc(f32));
+    const s = scales.items;
+    const spread = s[s.len * 9 / 10] / s[s.len / 10];
+    testing.expect(closest > 1 - 1e-5 and grid_share > 0.95 and grid_share < 1.05 and flat < 1.25 and spread > 1.4) catch |err| {
+        std.debug.print("closest pair / spacing {d:.3}; {d} dense pairs, along grid lines {d:.3} of isotropic; nearest neighbour direction max/min {d:.3} over {any}; scale 10th to 90th percentile {d:.3}\n", .{ closest, pairs, grid_share, flat, nearest, spread });
+        return err;
+    };
 }
 
 test "a world's instances, height map, region and index files" {
