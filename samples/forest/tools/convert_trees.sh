@@ -9,6 +9,8 @@
 #     leaves fab/*oak_leaves*, else Poly Haven tree_small_02's leaves, else a generated palette;
 #   shrub, Common Hazel variant A at 3 m: bark fab/*beech_bark* (smooth and grey like hazel's), else bark_brown_02
 #     greyed; leaves fab/*hazel_leaves*, else tree_small_02's, else the palette.
+# Several sets can match (oak leaves come green, dried and as twigs): name the folder to use in OAK_LEAVES,
+# OAK_BARK, HAZEL_LEAVES or HAZEL_BARK to choose by look.
 set -eu
 root=${1:?usage: convert_trees.sh <assets folder>}
 tool=$(cd "$(dirname "$0")" && pwd)/convert_tree.py
@@ -32,11 +34,11 @@ convert() {
 
 poly_leaves="$root/polyhaven/models/tree_small_02/textures"
 convert tree_english_oak_forest_01_usd/Tree_English_Oak_Forest_01_B.usd broadleaf.glb \
-    "$(pick '*oak_bark*' "$root/polyhaven/textures/bark_brown_02")" "$(pick '*oak_leaves*' "$poly_leaves")" \
+    "${OAK_BARK:-$(pick '*oak_bark*' "$root/polyhaven/textures/bark_brown_02")}" "${OAK_LEAVES:-$(pick '*oak_leaves*' "$poly_leaves")}" \
     --triangles 600000
-beech=$(pick '*beech_bark*')
+beech=${HAZEL_BARK:-$(pick '*beech_bark*')}
 tint=
 [ -n "$beech" ] || tint="--bark-tint #b8b0a8"
 convert tree_common_hazel_01_usd/Tree_Common_Hazel_01_A.usd shrub.glb \
-    "${beech:-$root/polyhaven/textures/bark_brown_02}" "$(pick '*hazel_leaves*' "$poly_leaves")" \
+    "${beech:-$root/polyhaven/textures/bark_brown_02}" "${HAZEL_LEAVES:-$(pick '*hazel_leaves*' "$poly_leaves")}" \
     --height 3 --triangles 250000 $tint

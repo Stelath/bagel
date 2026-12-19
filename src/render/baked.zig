@@ -96,7 +96,8 @@ pub const Material = extern struct {
     normal_scale: f32 = 1,
     metallic_factor: f32 = 1,
     roughness_factor: f32 = 1,
-    /// A pixel whose alpha is below this is discarded; 0 for an opaque material.
+    /// A pixel whose alpha is below this is discarded; 0 for an opaque material. Negative, on a two-sided
+    /// material only: the bake dropped an alpha test that discarded next to nothing; it is still lit as foliage.
     alpha_cutoff: f32 = 0,
     /// 1 when both faces are drawn, else 0.
     two_sided: u32 = 0,
@@ -393,7 +394,7 @@ pub fn readDetailed(blob: []const u8) Error!Mesh {
             if (u[0] >= h.texture_count) return error.InvalidBakedMesh;
             if (std.mem.indexOfScalar(Format, &u[1], textures[u[0]].format) == null) return error.TextureFormatWrongForUse;
         };
-        if (m.two_sided > 1 or !(m.alpha_cutoff >= 0 and m.alpha_cutoff <= 1)) return error.InvalidBakedMesh;
+        if (m.two_sided > 1 or !(m.alpha_cutoff >= -1 and m.alpha_cutoff <= 1)) return error.InvalidBakedMesh;
     }
     for (textures) |t| if (t.format == .bc7_unorm or t.format == .bc7_srgb) {
         const data = mesh.texture_data[@intCast(t.offset)..][0..@intCast(t.levelOffset(t.mip_count))];

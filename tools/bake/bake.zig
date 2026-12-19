@@ -3,6 +3,7 @@
 //! every texture with its mip chain, block-compressed (bc.zig), and the voxel form (voxel.zig).
 
 const std = @import("std");
+const builtin = @import("builtin");
 const baked = @import("baked");
 const bc = @import("bc.zig");
 const meshopt = @import("meshopt.zig");
@@ -17,6 +18,8 @@ pub const Texture = struct {
 
 /// What `Input.max_texture_size` is unless a game sets it.
 pub const default_max_texture_size = 4096;
+/// What `Input.foliage_error` is unless a game sets it.
+pub const default_foliage_error = 1.5;
 
 pub const Input = struct {
     /// Counter-clockwise seen from outside, unit normals.
@@ -31,6 +34,10 @@ pub const Input = struct {
     max_texture_size: u32 = default_max_texture_size,
     /// A mesh with more triangles is simplified to about this many before its hierarchy is built; see `simplify`.
     triangle_budget: ?usize = null,
+    /// The errors stored for clusters of foliage (`dilates`) are their own divided by this, so foliage switches to
+    /// coarser levels sooner than the rest of the mesh: at 1.5, foliage drawn at one pixel of error shows up to 1.5.
+    /// 1 bakes foliage like everything else.
+    foliage_error: f32 = default_foliage_error,
     /// Only to time the voxel form for `Result.voxel_seconds`.
     io: ?std.Io = null,
 };
@@ -47,12 +54,25 @@ pub const Result = struct {
     voxel_seconds: f64 = 0,
     /// Per texture, the peak signal-to-noise ratio of its level 0 after compression.
     texture_psnr: []Psnr = &.{},
+    /// Per material, the share of its full-detail area where its alpha test passes; null for a material with no
+    /// alpha test or no triangles. At `opaque_share` or more it was baked opaque.
+    alpha_shares: []?f32 = &.{},
+    /// Per alpha-tested or foliage material, per level of its hierarchy after full detail, the area it covers
+    /// there where its alpha test passes, against what full detail covers.
+    coverage: []Coverage = &.{},
 
     pub fn deinit(r: Result, gpa: std.mem.Allocator) void {
         gpa.free(r.blob);
         gpa.free(r.texture_psnr);
+        gpa.free(r.alpha_shares);
+        gpa.free(r.coverage);
     }
 };
+
+/// Level `level` of a material's hierarchy is the clusters of its groups of that depth, with those of shallower
+/// groups nothing replaces: one whole cut through it, as clodBuild simplifies it.
+/// shortcut: area, not what a view sees: triangles that overlap count twice; rasterise views when a mesh needs it.
+pub const Coverage = struct { material: u32, level: u32, share: f32 };
 
 /// In dB, infinite where nothing was lost.
 pub const Psnr = struct {
@@ -70,11 +90,17 @@ pub const Budget = struct {
     leaf_area: ?f32,
 };
 
-/// Whether a material's simplified clusters grow their open borders to keep their area, which thin open
-/// surfaces such as leaves need and other meshes must not get: two-sided and alpha-tested.
+/// Whether a material is foliage: two-sided and alpha-tested, as the file has it (scanned assets mark bark and
+/// rock two-sided too). Its simplified clusters grow their open borders to keep their area, which thin open
+/// surfaces such as leaves need and other meshes must not get, and the voxel form treats it as thin. A leaf whose
+/// alpha test the bake drops keeps its cutoff negated until it is written, so it stays foliage.
 pub fn dilates(m: baked.Material) bool {
-    return m.two_sided == 1 and m.alpha_cutoff > 0;
+    return m.two_sided == 1 and m.alpha_cutoff != 0;
 }
+
+/// An alpha-tested material whose alpha test passes over at least this share of its full-detail area is baked
+/// opaque: the test costs every pixel it shades a texture read and a discard and would remove almost nothing.
+pub const opaque_share = 0.995;
 
 /// Bakes `input` into a blob that `baked.read` accepts. Deterministic: the same input gives the same bytes.
 /// The caller frees the result with `Result.deinit`.
@@ -95,6 +121,25 @@ pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
     const vertices = input.vertices;
     const triangles = input.indices.len / 3;
 
+    var subset: std.ArrayList(u32) = .empty;
+    defer subset.deinit(gpa);
+    // Decided before anything reads the materials, so clusters, textures and voxels agree.
+    const materials = try gpa.dupe(baked.Material, input.materials);
+    defer gpa.free(materials);
+    const alpha_shares = try gpa.alloc(?f32, materials.len);
+    errdefer gpa.free(alpha_shares);
+    for (materials, alpha_shares, 0..) |*m, *share, i| {
+        share.* = null;
+        if (m.alpha_cutoff == 0) continue;
+        try materialTriangles(gpa, input, i, &subset);
+        if (subset.items.len == 0) continue;
+        const area = keptArea(vertices, subset.items, m.*, input.textures);
+        share.* = @floatCast(area[1] / area[0]);
+        // Negated rather than 0: nothing tests alpha below 0, and `dilates` still knows it for foliage.
+        if (area[1] >= opaque_share * area[0]) m.alpha_cutoff = -m.alpha_cutoff;
+    }
+    input.materials = materials;
+
     // From the triangles the hierarchy starts from, the budget's if there is one: what the clusters show
     // nearest, before dilation moves any vertex.
     const voxel_start = if (input.io) |io| std.Io.Timestamp.now(io, .awake) else null;
@@ -111,8 +156,6 @@ pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
     var out: Output = .{ .gpa = gpa, .original = vertices, .work = work };
     defer out.deinit();
     try out.vertices.appendSlice(gpa, vertices);
-    var subset: std.ArrayList(u32) = .empty;
-    defer subset.deinit(gpa);
     for (input.materials, 0..) |material, m| {
         try materialTriangles(gpa, input, m, &subset);
         if (subset.items.len == 0) continue;
@@ -129,11 +172,14 @@ pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
     for (out.clusters.items, clusters) |p, *c| {
         const parent = out.groups.items[p.group].simplified;
         const self = if (p.refined >= 0) out.groups.items[@intCast(p.refined)].simplified else p.bounds;
+        // A material's clusters are all of its own hierarchy, so scaling every error of one keeps a parent's at
+        // least its children's and each group's error the same where it is a parent and where it is replaced.
+        const scale = if (dilates(input.materials[p.material])) input.foliage_error else 1;
         c.* = .{
             .self_sphere = sphere(self),
             .parent_sphere = sphere(parent),
-            .self_error = if (p.refined >= 0) self.@"error" else 0,
-            .parent_error = parent.@"error",
+            .self_error = if (p.refined >= 0) self.@"error" / scale else 0,
+            .parent_error = if (parent.@"error" == std.math.floatMax(f32)) parent.@"error" else parent.@"error" / scale,
             .index_offset = p.index_offset, // into `out.indices` until the indices are reordered below
             .triangle_count_material = baked.Cluster.pack(p.triangle_count, p.material),
         };
@@ -180,8 +226,15 @@ pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
         p.* = .{ .colour = decibels(colour / (n * channels)), .alpha = if (read[3]) decibels(@as(f64, @floatFromInt(sse[3])) / n) else null };
     }
 
+    const coverage = try coverageByLevel(gpa, input, &out);
+    errdefer gpa.free(coverage);
+
     var levels: u32 = 0;
     for (out.groups.items) |g| levels = @max(levels, @as(u32, @intCast(g.depth)) + 1);
+    // A leaf that lost its alpha test keeps the cutoff negated, which the lighting reads as foliage still.
+    for (materials) |*m| if (m.two_sided == 0) {
+        m.alpha_cutoff = @max(m.alpha_cutoff, 0);
+    };
     return .{ .blob = try baked.write(gpa, .{
         .bounds = bounds(out.vertices.items, clusters),
         .vertices = out.vertices.items,
@@ -193,7 +246,36 @@ pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
         .voxel_levels = voxels.levels,
         .bricks = voxels.bricks,
         .voxels = voxels.voxels,
-    }), .levels = levels, .triangles = triangles, .budget = if (budget) |b| b.budget else null, .voxel_seconds = voxel_seconds, .texture_psnr = psnr };
+    }), .levels = levels, .triangles = triangles, .budget = if (budget) |b| b.budget else null, .voxel_seconds = voxel_seconds, .texture_psnr = psnr, .alpha_shares = alpha_shares, .coverage = coverage };
+}
+
+/// `Result.coverage`, from the hierarchies in `out`.
+fn coverageByLevel(gpa: std.mem.Allocator, input: Input, out: *const Output) ![]Coverage {
+    const kept = try gpa.alloc(f64, out.clusters.items.len);
+    defer gpa.free(kept);
+    for (out.clusters.items, kept) |p, *k| {
+        k.* = keptArea(out.vertices.items, out.indices.items[p.index_offset..][0 .. p.triangle_count * 3], input.materials[p.material], input.textures)[1];
+    }
+    var coverage: std.ArrayList(Coverage) = .empty;
+    errdefer coverage.deinit(gpa);
+    for (input.materials, 0..) |m, i| {
+        if (m.alpha_cutoff == 0 and !dilates(m)) continue;
+        var deepest: ?u32 = null;
+        for (out.clusters.items) |p| if (p.material == i) {
+            const depth: u32 = @intCast(out.groups.items[p.group].depth);
+            deepest = @max(deepest orelse 0, depth);
+        };
+        var full: f64 = 0;
+        for (0..(deepest orelse continue) + 1) |level| {
+            var area: f64 = 0;
+            for (out.clusters.items, kept) |p, k| if (p.material == i) {
+                const g = out.groups.items[p.group];
+                if (g.depth == level or (g.depth < level and g.simplified.@"error" == std.math.floatMax(f32))) area += k;
+            };
+            if (level == 0) full = area else try coverage.append(gpa, .{ .material = @intCast(i), .level = @intCast(level), .share = @floatCast(if (full > 0) area / full else 0) });
+        }
+    }
+    return coverage.toOwnedSlice(gpa);
 }
 
 fn decibels(mse: f64) f64 {
@@ -241,6 +323,7 @@ fn validate(input: Input) !void {
     if (input.triangle_materials.len != 0 and input.triangle_materials.len != triangles) return error.InvalidMesh;
     if (input.materials.len == 0 or input.materials.len > 1 << 24) return error.InvalidMesh;
     for (input.triangle_materials) |m| if (m >= input.materials.len) return error.InvalidMesh;
+    for (input.materials) |m| if (!(m.alpha_cutoff >= 0 and m.alpha_cutoff <= 1)) return error.InvalidMesh;
     for (input.materials) |m| for ([_]u32{ m.base_color_texture, m.normal_texture, m.metallic_roughness_texture }, 0..) |t, k| {
         if (t != baked.no_texture and t >= input.textures.len) return error.InvalidMesh;
         // Base colour is sRGB, normal maps and metallic-roughness linear.
@@ -251,7 +334,7 @@ fn validate(input: Input) !void {
         if (i.width == 0 or i.height == 0 or i.width > baked.max_texture_size or i.height > baked.max_texture_size) return error.InvalidTexture;
         if (i.pixels.len != @as(usize, i.width) * i.height * 4) return error.InvalidTexture;
     }
-    if (input.max_texture_size == 0 or input.triangle_budget == 0) return error.InvalidMesh;
+    if (input.max_texture_size == 0 or input.triangle_budget == 0 or !(input.foliage_error > 0 and std.math.isFinite(input.foliage_error))) return error.InvalidMesh;
 }
 
 fn materialOf(input: Input, triangle: usize) u32 {
@@ -358,6 +441,66 @@ fn simplify(gpa: std.mem.Allocator, input: Input, config: meshopt.Config, limit:
     const kept_indices = try indices.toOwnedSlice(gpa);
     errdefer gpa.free(kept_indices);
     return .{ .vertices = kept, .indices = kept_indices, .triangle_materials = try materials.toOwnedSlice(gpa), .budget = budget };
+}
+
+/// The area of `indices`' triangles, and how much of it `m`'s alpha test keeps: all of it without one. Each
+/// triangle is sampled at up to 64 equal-area points, about two texels apart, as the shader reads the base colour's
+/// level 0 (bilinear, repeating, alpha times the factor's against the cutoff).
+fn keptArea(vertices: []align(1) const baked.Vertex, indices: []align(1) const u32, m: baked.Material, textures: []const Texture) [2]f64 {
+    var sum: [2]f64 = .{ 0, 0 };
+    for (0..indices.len / 3) |t| {
+        const area = surfaceArea(vertices, indices[t * 3 ..][0..3]);
+        sum[0] += area;
+        if (m.alpha_cutoff == 0) {
+            sum[1] += area;
+            continue;
+        }
+        if (m.base_color_texture == baked.no_texture) {
+            if (m.base_color_factor[3] >= m.alpha_cutoff) sum[1] += area;
+            continue;
+        }
+        const image = textures[m.base_color_texture].image;
+        const size: [2]f32 = .{ @floatFromInt(image.width), @floatFromInt(image.height) };
+        const c = [3]baked.Vertex{ vertices[indices[t * 3]], vertices[indices[t * 3 + 1]], vertices[indices[t * 3 + 2]] };
+        var longest: f32 = 0;
+        for (0..3) |k| {
+            const a = c[k];
+            const b = c[(k + 1) % 3];
+            longest = @max(longest, std.math.hypot((b.u - a.u) * size[0], (b.v - a.v) * size[1]));
+        }
+        const n: u32 = @intFromFloat(std.math.clamp(@ceil(longest / 2), 1, 8));
+        const nf: f32 = @floatFromInt(n);
+        var passing: u32 = 0;
+        // The centres of the n^2 equal triangles that cutting each edge in n makes.
+        for (0..n) |i| for (0..n - i) |j| for (0..2) |half| {
+            if (half == 1 and i + j + 1 >= n) continue;
+            const o: f32 = if (half == 0) 1.0 / 3.0 else 2.0 / 3.0;
+            const a = (@as(f32, @floatFromInt(i)) + o) / nf;
+            const b = (@as(f32, @floatFromInt(j)) + o) / nf;
+            const g = 1 - a - b;
+            const alpha = bilinearAlpha(image, g * c[0].u + a * c[1].u + b * c[2].u, g * c[0].v + a * c[1].v + b * c[2].v);
+            passing += @intFromBool(alpha * m.base_color_factor[3] >= m.alpha_cutoff);
+        };
+        sum[1] += area * @as(f64, @floatFromInt(passing)) / (nf * nf);
+    }
+    return sum;
+}
+
+/// Alpha at (`u`, `v`), 0 to 1, filtered bilinearly between texel centres, repeating.
+fn bilinearAlpha(image: png.Image, u: f32, v: f32) f32 {
+    const x = u * @as(f32, @floatFromInt(image.width)) - 0.5;
+    const y = v * @as(f32, @floatFromInt(image.height)) - 0.5;
+    const x0 = @floor(x);
+    const y0 = @floor(y);
+    var sum: f32 = 0;
+    for ([_][2]f32{ .{ 0, 0 }, .{ 1, 0 }, .{ 0, 1 }, .{ 1, 1 } }) |d| {
+        const wx = if (d[0] == 0) 1 - (x - x0) else x - x0;
+        const wy = if (d[1] == 0) 1 - (y - y0) else y - y0;
+        const ix: usize = @intCast(@mod(@as(i64, @intFromFloat(x0 + d[0])), image.width));
+        const iy: usize = @intCast(@mod(@as(i64, @intFromFloat(y0 + d[1])), image.height));
+        sum += wx * wy * @as(f32, @floatFromInt(image.pixels[(iy * image.width + ix) * 4 + 3]));
+    }
+    return sum / 255;
 }
 
 fn surfaceArea(vertices: []align(1) const baked.Vertex, indices: []align(1) const u32) f64 {
@@ -758,7 +901,7 @@ test "textures are stored by their use, and alpha-tested ones keep their coverag
         const t = @mod(dx * dx + dy * dy, 1200);
         pixels[i * 4 ..][0..4].* = .{ 90, 140, 40, @intCast(std.math.clamp(510 - @divTrunc(t * 255, 150), 0, 255)) };
     }
-    const opaque_share = @as(f64, @floatFromInt(countPassing(&pixels, 128, 255))) / (side * side);
+    const source_share = @as(f64, @floatFromInt(countPassing(&pixels, 128, 255))) / (side * side);
     const leaf: baked.Material = .{ .base_color_texture = 0, .normal_texture = 1, .metallic_roughness_texture = 2, .alpha_cutoff = 0.5, .two_sided = 1 };
     const result = try bake(gpa, .{
         .vertices = &test_triangle,
@@ -778,8 +921,8 @@ test "textures are stored by their use, and alpha-tested ones keep their coverag
         baked.decodeLevel(.bc7_srgb, mesh.textureLevel(0, @intCast(level)), s[0], s[1], &decoded);
         const n = s[0] * s[1];
         const share = @as(f64, @floatFromInt(countPassing(decoded[0 .. n * 4], 128, 255))) / @as(f64, @floatFromInt(n));
-        if (@abs(share - opaque_share) > 0.02) {
-            std.debug.print("level {d}: {d:.3} pass the alpha test, against {d:.3} in the source\n", .{ level, share, opaque_share });
+        if (@abs(share - source_share) > 0.02) {
+            std.debug.print("level {d}: {d:.3} pass the alpha test, against {d:.3} in the source\n", .{ level, share, source_share });
             return error.TestUnexpectedResult;
         }
     }
@@ -788,13 +931,11 @@ test "textures are stored by their use, and alpha-tested ones keep their coverag
     try testing.expect(p[0].colour > 40 and p[0].alpha.? > 40 and p[1].colour > 40 and p[1].alpha == null and p[2].colour > 40);
 }
 
-test "a triangle budget simplifies each material to its share, and leaves keep their area" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const gpa = arena.allocator();
-    // 1,500 round leaves, each a fan of 24 triangles, cupped a little, turned every way in a 4 m box; and a
-    // closed bumpy torus of 18,432 triangles as a second, opaque material.
-    const leaves = 1500;
+const LeavesAndTorus = struct { vertices: []baked.Vertex, indices: []u32, materials: []u32, leaf_triangles: usize };
+
+/// `leaves` round leaves, each a fan of 24 triangles, cupped a little, turned every way in a 4 m box, their
+/// texture coordinates a disc in [0, 1]^2, material 0; and a closed bumpy torus of 18,432 triangles, material 1.
+fn leavesAndTorus(gpa: std.mem.Allocator, leaves: usize) !LeavesAndTorus {
     const rim = 24;
     var vertices: std.ArrayList(baked.Vertex) = .empty;
     var indices: std.ArrayList(u32) = .empty;
@@ -838,15 +979,26 @@ test "a triangle budget simplifies each material to its share, and leaves keep t
         try indices.appendSlice(gpa, &.{ first + at(i, j), first + at(i, j + 1), first + at(i + 1, j + 1), first + at(i, j), first + at(i + 1, j + 1), first + at(i + 1, j) });
         try materials.appendNTimes(gpa, 1, 2);
     };
-    const triangles = indices.items.len / 3;
+    return .{ .vertices = vertices.items, .indices = indices.items, .materials = materials.items, .leaf_triangles = leaf_triangles };
+}
+
+test "a triangle budget simplifies each material to its share, and leaves keep their area" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const mesh_in = try leavesAndTorus(gpa, 1500);
+    const vertices = mesh_in.vertices;
+    const indices = mesh_in.indices;
+    const leaf_triangles = mesh_in.leaf_triangles;
+    const triangles = indices.len / 3;
     var input: Input = .{
-        .vertices = vertices.items,
-        .indices = indices.items,
-        .triangle_materials = materials.items,
+        .vertices = vertices,
+        .indices = indices,
+        .triangle_materials = mesh_in.materials,
         .materials = &.{ .{ .two_sided = 1, .alpha_cutoff = 0.5 }, .{} },
         .triangle_budget = triangles / 4,
     };
-    const area_before = surfaceArea(vertices.items, indices.items[0 .. leaf_triangles * 3]);
+    const area_before = surfaceArea(vertices, indices[0 .. leaf_triangles * 3]);
     // Twice: as leaves, and one-sided so their borders do not dilate. Measured: the leaves keep 101% of their
     // area with dilation, 81% without.
     var kept: [2]f64 = undefined;
@@ -869,4 +1021,166 @@ test "a triangle budget simplifies each material to its share, and leaves keep t
         if (dilates(leaf)) try testing.expectApproxEqAbs(result.budget.?.leaf_area.?, @as(f32, @floatCast(k.*)), 1e-4) else try testing.expect(result.budget.?.leaf_area == null);
     }
     try testing.expect(kept[0] > 0.95 and kept[0] < 1.05 and kept[1] < 0.9);
+}
+
+test "an alpha test that passes over a material's whole area is dropped; a real cut-out keeps it" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    // Two unit squares, a metre apart, textured once over: material 0's alpha is opaque everywhere, material 1's
+    // is opaque and clear in alternate columns of texels, so it averages out to passing everywhere at its 1x1 mip.
+    var vertices: [8]baked.Vertex = undefined;
+    for (&vertices, 0..) |*v, i| {
+        const x: f32 = @floatFromInt(i % 2);
+        const y: f32 = @floatFromInt(i / 2 % 2);
+        v.* = .{ .position = .{ x, y, @floatFromInt(i / 4) }, .normal = .{ 0, 0, 1 }, .u = x, .v = y };
+    }
+    const indices = [_]u32{ 0, 1, 3, 0, 3, 2, 4, 5, 7, 4, 7, 6 };
+    var solid: [4 * 4 * 4]u8 = undefined;
+    var stripes: [8 * 8 * 4]u8 = undefined;
+    for (0..16) |i| solid[i * 4 ..][0..4].* = .{ 90, 140, 40, 255 };
+    for (0..64) |i| stripes[i * 4 ..][0..4].* = .{ 90, 140, 40, if (i % 2 == 0) 255 else 0 };
+    var input: Input = .{
+        .vertices = &vertices,
+        .indices = &indices,
+        .triangle_materials = &.{ 0, 0, 1, 1 },
+        .materials = &.{ .{ .base_color_texture = 0, .alpha_cutoff = 0.5, .two_sided = 1 }, .{ .base_color_texture = 1, .alpha_cutoff = 0.5, .two_sided = 1 } },
+        .textures = &.{ .{ .image = .{ .width = 4, .height = 4, .pixels = &solid }, .srgb = true }, .{ .image = .{ .width = 8, .height = 8, .pixels = &stripes }, .srgb = true } },
+    };
+    const result = try bake(gpa, input);
+    const mesh = try baked.read(result.blob);
+    // Measured: 100% and 50%.
+    try testing.expectEqual(@as(?f32, 1), result.alpha_shares[0]);
+    try testing.expectApproxEqAbs(@as(f32, 0.5), result.alpha_shares[1].?, 0.02);
+    try testing.expectEqual(@as(f32, -0.5), mesh.materials[0].alpha_cutoff);
+    try testing.expectEqual(@as(u32, 1), mesh.materials[0].two_sided);
+    try testing.expectEqual(@as(f32, 0.5), mesh.materials[1].alpha_cutoff);
+    // It stays foliage: its voxels are thin, unlike those of a two-sided material the file asked to be opaque.
+    const as_opaque = input.materials[1..];
+    input.materials = &.{ .{ .base_color_texture = 0, .two_sided = 1 }, as_opaque[0] };
+    try testing.expect(!std.mem.eql(u8, (try bake(gpa, input)).blob, result.blob));
+    // One-sided, everything, the voxel form included, is as if the file had asked for an opaque material.
+    input.materials = &.{ .{ .base_color_texture = 0, .alpha_cutoff = 0.5 }, as_opaque[0] };
+    const one_sided = try bake(gpa, input);
+    try testing.expectEqual(@as(?f32, 1), one_sided.alpha_shares[0]);
+    input.materials = &.{ .{ .base_color_texture = 0 }, as_opaque[0] };
+    try testing.expectEqualSlices(u8, (try bake(gpa, input)).blob, one_sided.blob);
+}
+
+/// 300 leaves and a torus (`leavesAndTorus`), the leaves two-sided and alpha-tested with a texture clear on its
+/// right half, so the alpha test stays; the torus one-sided and opaque.
+fn foliageTestInput(gpa: std.mem.Allocator, foliage_error: f32) !Input {
+    const m = try leavesAndTorus(gpa, 300);
+    const pixels = try gpa.dupe(u8, &.{ 90, 140, 40, 255, 90, 140, 40, 0 });
+    return .{
+        .vertices = m.vertices,
+        .indices = m.indices,
+        .triangle_materials = m.materials,
+        .materials = &.{ .{ .base_color_texture = 0, .two_sided = 1, .alpha_cutoff = 0.5 }, .{} },
+        .textures = try gpa.dupe(Texture, &.{.{ .image = .{ .width = 2, .height = 1, .pixels = pixels }, .srgb = true }}),
+        .foliage_error = foliage_error,
+    };
+}
+
+test "foliage error 1 bakes the same bytes as before it existed" {
+    // Taken on arm64 at the commit before foliage errors; the simplifier rounds differently on x86-64.
+    if (builtin.cpu.arch != .aarch64) return error.SkipZigTest;
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const result = try bake(gpa, try foliageTestInput(gpa, 1));
+    try testing.expectEqual(@as(u64, 0x7b4fe3a50cf52b31), std.hash.Wyhash.hash(0, result.blob));
+}
+
+/// A cluster by material and spheres, which name the groups it comes from and is in, with its errors.
+const ClusterRecord = struct {
+    material: u32,
+    spheres: [8]f32,
+    errors: [2]f32,
+
+    /// `mesh`'s clusters, sorted by material, spheres and errors.
+    fn of(gpa: std.mem.Allocator, mesh: baked.Mesh) ![]ClusterRecord {
+        const records = try gpa.alloc(ClusterRecord, mesh.clusters.len);
+        for (records, mesh.clusters) |*r, c| r.* = .{ .material = c.material(), .spheres = c.self_sphere ++ c.parent_sphere, .errors = .{ c.self_error, c.parent_error } };
+        std.mem.sort(ClusterRecord, records, {}, less);
+        return records;
+    }
+
+    fn less(_: void, x: ClusterRecord, y: ClusterRecord) bool {
+        if (x.material != y.material) return x.material < y.material;
+        const spheres = std.mem.order(u8, std.mem.asBytes(&x.spheres), std.mem.asBytes(&y.spheres));
+        // Groups of one cluster share their sphere with the group before them; dividing keeps the errors' order.
+        return if (spheres != .eq) spheres == .lt else x.errors[0] < y.errors[0] or (x.errors[0] == y.errors[0] and x.errors[1] < y.errors[1]);
+    }
+};
+
+test "foliage error scales exactly the foliage clusters' errors, and keeps the hierarchy whole" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const one = try baked.read((try bake(gpa, try foliageTestInput(gpa, 1))).blob);
+    const coarser = try baked.read((try bake(gpa, try foliageTestInput(gpa, 1.5))).blob);
+    // Every cluster's parent error is at least its own, and the group a cluster was simplified from carries the same
+    // error where its clusters are drawn: so a uniform cut neither leaves a hole nor draws a part twice.
+    // A group is known by its sphere and error; a group of one cluster can have the sphere of the one before it.
+    var groups: std.AutoHashMapUnmanaged([5]u32, void) = .empty;
+    for (coarser.clusters) |c| try groups.put(gpa, @bitCast(c.parent_sphere ++ [1]f32{c.parent_error}), {});
+    for (coarser.clusters) |c| {
+        try testing.expect(c.parent_error >= c.self_error);
+        if (c.self_error > 0) try testing.expect(groups.contains(@bitCast(c.self_sphere ++ [1]f32{c.self_error})));
+    }
+    const a = try ClusterRecord.of(gpa, one);
+    const b = try ClusterRecord.of(gpa, coarser);
+    try testing.expectEqual(a.len, b.len);
+    var foliage: usize = 0;
+    for (a, b) |x, y| {
+        try testing.expectEqual(x.material, y.material);
+        try testing.expectEqual(x.spheres, y.spheres);
+        // Leaves (material 0) divided by 1.5, a terminal group's error kept as the mark it is; the torus untouched.
+        const want: [2]f32 = if (x.material == 1) x.errors else .{ x.errors[0] / 1.5, if (x.errors[1] == std.math.floatMax(f32)) x.errors[1] else x.errors[1] / 1.5 };
+        try testing.expectEqual(want, y.errors);
+        foliage += @intFromBool(x.material == 0 and x.errors[0] > 0);
+    }
+    try testing.expect(foliage > 100);
+}
+
+test "covered area by level: a flat square half cut out, and dilated leaves" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    // A 64 m square of 64 x 64 quads, textured once over by a texture clear on its right half, one-sided.
+    const n = 64;
+    var vertices: [(n + 1) * (n + 1)]baked.Vertex = undefined;
+    for (0..n + 1) |y| for (0..n + 1) |x| {
+        const u = @as(f32, @floatFromInt(x)) / n;
+        const v = @as(f32, @floatFromInt(y)) / n;
+        vertices[y * (n + 1) + x] = .{ .position = .{ @floatFromInt(x), @floatFromInt(y), 0 }, .normal = .{ 0, 0, 1 }, .u = u, .v = v };
+    };
+    var indices: [n * n * 6]u32 = undefined;
+    for (0..n) |y| for (0..n) |x| {
+        const a: u32 = @intCast(y * (n + 1) + x);
+        @memcpy(indices[(y * n + x) * 6 ..][0..6], &[_]u32{ a, a + 1, a + n + 2, a, a + n + 2, a + n + 1 });
+    };
+    const pixels = try gpa.dupe(u8, &.{ 90, 140, 40, 255, 90, 140, 40, 0 });
+    const textures: []const Texture = &.{.{ .image = .{ .width = 2, .height = 1, .pixels = pixels }, .srgb = true }};
+    const material: baked.Material = .{ .base_color_texture = 0, .alpha_cutoff = 0.5 };
+    // The alpha test keeps exactly the left half: bilinear alpha passes 0.5 at u = 0.5.
+    try testing.expectEqual([2]f64{ n * n, n * n / 2 }, keptArea(&vertices, &indices, material, textures));
+    const square = try bake(gpa, .{ .vertices = &vertices, .indices = &indices, .materials = &.{material}, .textures = textures });
+    // Measured: 100.4%, 100.6%, 100.7%, 99.6%, 97.8% and 107.3% at levels 1 to 6; the last is two triangles, sampled
+    // at 64 points each.
+    try testing.expect(square.coverage.len >= 5);
+    for (square.coverage) |c| try testing.expect(c.share > 0.95 and c.share < 1.1);
+    // 300 leaves, two-sided and alpha-tested with nothing to cut, so foliage baked opaque, which dilates, beside a torus,
+    // which is neither and so has no entries. Measured: 100.1%, 100.5%, 101.1%, 104%, 112%, 123%, 137% and 154%.
+    const leaves = try leavesAndTorus(gpa, 300);
+    const cloud = try bake(gpa, .{ .vertices = leaves.vertices, .indices = leaves.indices, .triangle_materials = leaves.materials, .materials = &.{ .{ .two_sided = 1, .alpha_cutoff = 0.5 }, .{} } });
+    try testing.expectEqual(@as(f32, -0.5), (try baked.read(cloud.blob)).materials[0].alpha_cutoff);
+    try testing.expect(cloud.coverage.len >= 6);
+    for (cloud.coverage) |c| try testing.expect(c.material == 0 and c.share > 0.99);
+    // The same leaves one-sided and cut out by half: they neither dilate nor stay. Measured: 99%, 81%, 72%, 50%, 29%,
+    // 16%, 8% and 4%.
+    const thin = try bake(gpa, .{ .vertices = leaves.vertices, .indices = leaves.indices, .triangle_materials = leaves.materials, .materials = &.{ material, .{} }, .textures = textures });
+    const c = thin.coverage;
+    try testing.expect(c.len >= 6 and c[0].share > 0.95 and c[1].share < 0.85 and c[c.len - 1].share < 0.1);
 }

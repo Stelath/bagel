@@ -32,6 +32,9 @@ pub const MeshSource = struct {
     max_texture_size: ?u32 = null,
     /// A mesh of more triangles is simplified to about this many before its hierarchy is built (`--triangle-budget`).
     triangle_budget: ?u32 = null,
+    /// Foliage (two-sided alpha-tested materials) is drawn at this many times the error of the rest of the mesh, so its
+    /// clusters switch to coarser levels sooner (`--foliage-error`, 1.5 by default; 1 for no difference).
+    foliage_error: ?f32 = null,
 
     pub const AlphaMask = struct { material: []const u8, image: std.Build.LazyPath };
 };
@@ -117,6 +120,7 @@ fn bakeRun(b: *std.Build, tool: *std.Build.Step.Compile, mesh: MeshSource, max_t
     }
     if (max_texture_size) |n| run.addArgs(&.{ "--max-texture-size", b.fmt("{d}", .{n}) });
     if (mesh.triangle_budget) |n| run.addArgs(&.{ "--triangle-budget", b.fmt("{d}", .{n}) });
+    if (mesh.foliage_error) |e| run.addArgs(&.{ "--foliage-error", b.fmt("{d}", .{e}) });
     run.addFileArg(mesh.source);
     const blob = run.addOutputFileArg(mesh.name);
     // Lists the files a glTF refers to, so changing one bakes again.

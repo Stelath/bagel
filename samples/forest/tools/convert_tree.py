@@ -324,6 +324,8 @@ def dilate(img, mask):
     filled = c / np.maximum(w, 1e-12)[..., None]
     for c, w in reversed(levels):
         up = np.repeat(np.repeat(filled, 2, 0), 2, 1)
+        for axis in (0, 1):  # smoothed, or the fill shows as blocks on a leaf wider than its picture
+            up = (np.roll(up, 1, axis) + 2 * up + np.roll(up, -1, axis)) / 4
         filled = np.where(w[..., None] > 0, c / np.maximum(w, 1e-12)[..., None], up)
     return filled
 
@@ -532,20 +534,38 @@ def write_glb(path, primitives, bark_maps, leaf_maps, palette_png, args):
         f.write(struct.pack("<II", len(bin_), 0x004E4942) + bin_)
 
 
-def bark_set(folder, size):
-    """The bark set's maps and the metres one repeat covers: `size`, else the Megascans `physicalSize`, else 1.5."""
+def bark_set(folder, size, out_base):
+    """The bark set's maps and the metres one repeat covers across and up: `size`, else the Megascans `physicalSize`
+    or scan area, else 1.5. The renderer takes square power-of-two textures only, so a map of any other shape is
+    stretched to the square of its longer side and written beside the output."""
     maps = find_maps(folder, ("color", "normal", "rough"))
     if maps["color"] is None:
         raise SystemExit("convert_tree: %s has no colour map (names holding %s)" % (folder, MAP_WORDS["color"]))
     print("bark: " + ", ".join("%s %s" % (r, os.path.basename(p)) for r, p in maps.items() if p))
-    if size is None:
-        size = 1.5
-        for f in os.listdir(folder):
-            if f.endswith(".json"):
-                with open(os.path.join(folder, f)) as j:
-                    found = re.match(r"([\d.]+)", str(json.load(j).get("physicalSize", "")))
-                if found:
-                    size = float(found.group(1))
+    for role, path in maps.items():
+        if path is None:
+            continue
+        img = bpy.data.images.load(path)
+        w, h = img.size
+        side = 1 << (max(w, h) - 1).bit_length()
+        if (w, h) != (side, side):
+            img.scale(side, side)
+            img.file_format = "PNG"
+            img.filepath_raw = maps[role] = "%s_bark_%s.png" % (out_base, role)
+            img.save()
+            print("bark: %s was %dx%d, written as %dx%d" % (os.path.basename(path), w, h, side, side))
+        bpy.data.images.remove(img)
+    if size is not None:
+        return maps, (size, size)
+    size = (1.5, 1.5)
+    for f in os.listdir(folder):
+        if f.endswith(".json"):
+            with open(os.path.join(folder, f)) as j:
+                info = json.load(j)
+            area = info.get("physicalSize") or next((m.get("value") for m in info.get("meta", []) if m.get("key") == "scanArea"), "")
+            found = re.match(r"([\d.]+)(?:x([\d.]+))?", str(area))
+            if found:
+                size = (float(found.group(1)), float(found.group(2) or found.group(1)))
     return maps, size
 
 
@@ -558,7 +578,7 @@ def main():
         bpy.ops.wm.read_factory_settings(use_empty=True)
         bpy.ops.wm.usd_import(filepath=clean, import_skeletons=False, import_blendshapes=False, import_cameras=False, import_lights=False)
     print("read in %.1f s; %d faces with a repeated corner mended" % (time.time() - start, fixed))
-    bark_maps, bark_size = bark_set(args.bark, args.bark_size) if args.bark else ({}, 1.5)
+    bark_maps, bark_size = bark_set(args.bark, args.bark_size, os.path.splitext(args.output)[0]) if args.bark else ({}, (1.5, 1.5))
     out_base = os.path.splitext(args.output)[0]
     boxes, leaf_maps = leaf_atlas(args.leaf_atlas, args.leaf_texture_size, out_base) if args.leaf_atlas else (None, {})
 
@@ -652,8 +672,8 @@ def main():
         surface = np.linalg.norm(np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), axis=1).sum()
         d1, d2 = t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]
         per_metre = np.sqrt(np.abs(d1[:, 0] * d2[:, 1] - d1[:, 1] * d2[:, 0]).sum() / surface)
-        out_wood["uv"] = out_wood["uv"] / (per_metre * bark_size) * [1, -1]  # USD's t runs up the image, glTF's v down
-        repeats = 1 / bark_size
+        out_wood["uv"] = out_wood["uv"] / (per_metre * np.array(bark_size)) * [1, -1]  # USD's t runs up the image, glTF's v down
+        repeats = 1 / bark_size[1]
     primitives = [(m, o["position"] * scale, o["normal"], o["uv"], o["tris"]) for m, o in ((0, out_wood), (1, out_leaf)) if len(o["tris"])]
     write_glb(args.output, primitives, bark_maps, leaf_maps, pal_png, args)
     print("wrote %s: %d triangles, %.1f m tall, %d bytes, bark repeating %.2f times a metre, %.1f s" % (
