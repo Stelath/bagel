@@ -71,8 +71,9 @@ pub const Texture = Id;
 pub const Sampler = Id;
 /// An MTLLibrary.
 pub const ShaderModule = Id;
-/// `depth` always tests and writes nothing for a pipeline without depth state.
-pub const RenderPipeline = struct { state: Id, depth: Id, cull: usize };
+/// `depth` always tests and writes nothing for a pipeline without depth state. Depth bias is encoder state, so
+/// `setPipeline` sets it.
+pub const RenderPipeline = struct { state: Id, depth: Id, cull: usize, bias: f32, slope_bias: f32 };
 pub const ComputePipeline = struct { state: Id, workgroup_size: usize };
 pub const BindGroup = struct { resources: [max_bindings]gpu.Resource, len: usize };
 
@@ -229,6 +230,7 @@ pub const Device = struct {
         msg(void, d, "setSAddressMode:", .{address});
         msg(void, d, "setTAddressMode:", .{address});
         msg(void, d, "setMaxAnisotropy:", .{@as(usize, desc.max_anisotropy)});
+        if (desc.compare) |c| msg(void, d, "setCompareFunction:", .{compareFunction(c)});
         return self.own(msg(Id, self.device, "newSamplerStateWithDescriptor:", .{d}) orelse return error.MetalSampler);
     }
 
@@ -268,7 +270,7 @@ pub const Device = struct {
             msg(void, layout, "setStride:", .{@as(usize, v.stride)});
             msg(void, pipeline, "setVertexDescriptor:", .{vertex});
         }
-        msg(void, colorAttachment0(pipeline), "setPixelFormat:", .{pixelFormat(desc.color_format)});
+        if (desc.color_format) |f| msg(void, colorAttachment0(pipeline), "setPixelFormat:", .{pixelFormat(f)});
         if (desc.depth) |d| msg(void, pipeline, "setDepthAttachmentPixelFormat:", .{pixelFormat(d.format)});
         var err: Id = null;
         const state = try check(msg(Id, self.device, "newRenderPipelineStateWithDescriptor:error:", .{ pipeline, &err }), err);
@@ -276,12 +278,7 @@ pub const Device = struct {
         const d = desc.depth orelse gpu.DepthState{ .compare = .always, .write = false };
         const depth = msg(Id, msg(Id, class("MTLDepthStencilDescriptor"), "alloc", .{}), "init", .{});
         defer release(depth);
-        msg(void, depth, "setDepthCompareFunction:", .{@as(usize, switch (d.compare) {
-            .less => 1,
-            .greater => 4,
-            .greater_equal => 6,
-            .always => 7,
-        })});
+        msg(void, depth, "setDepthCompareFunction:", .{compareFunction(d.compare)});
         msg(void, depth, "setDepthWriteEnabled:", .{d.write});
         return .{
             .state = self.own(state),
@@ -291,6 +288,8 @@ pub const Device = struct {
                 .front => 1,
                 .back => 2,
             },
+            .bias = @floatFromInt(d.bias),
+            .slope_bias = d.slope_bias,
         };
     }
 
@@ -431,18 +430,20 @@ pub const Frame = struct {
     pub fn beginRenderPass(self: *Frame, desc: gpu.RenderPassDesc) RenderPass {
         self.split();
         const pass = msg(Id, class("MTLRenderPassDescriptor"), "renderPassDescriptor", .{});
-        const color = colorAttachment0(pass);
-        const target = desc.color;
-        msg(void, color, "setTexture:", .{target.texture orelse self.texture});
-        msg(void, color, "setLevel:", .{@as(usize, target.level)});
-        msg(void, color, "setSlice:", .{@as(usize, target.layer)});
-        msg(void, color, "setLoadAction:", .{loadAction(target.load)});
-        msg(void, color, "setStoreAction:", .{store_store});
-        const c = target.clear;
-        msg(void, color, "setClearColor:", .{MTLClearColor{ .r = c[0], .g = c[1], .b = c[2], .a = c[3] }});
+        if (desc.color) |target| {
+            const color = colorAttachment0(pass);
+            msg(void, color, "setTexture:", .{target.texture orelse self.texture});
+            msg(void, color, "setLevel:", .{@as(usize, target.level)});
+            msg(void, color, "setSlice:", .{@as(usize, target.layer)});
+            msg(void, color, "setLoadAction:", .{loadAction(target.load)});
+            msg(void, color, "setStoreAction:", .{store_store});
+            const c = target.clear;
+            msg(void, color, "setClearColor:", .{MTLClearColor{ .r = c[0], .g = c[1], .b = c[2], .a = c[3] }});
+        }
         if (desc.depth) |d| {
             const depth = msg(Id, pass, "depthAttachment", .{});
             msg(void, depth, "setTexture:", .{d.texture});
+            msg(void, depth, "setSlice:", .{@as(usize, d.layer)});
             msg(void, depth, "setLoadAction:", .{loadAction(d.load)});
             msg(void, depth, "setStoreAction:", .{store_store});
             msg(void, depth, "setClearDepth:", .{@as(f64, d.clear)});
@@ -535,6 +536,7 @@ pub const RenderPass = struct {
         msg(void, self.enc, "setRenderPipelineState:", .{pipeline.state});
         msg(void, self.enc, "setDepthStencilState:", .{pipeline.depth});
         msg(void, self.enc, "setCullMode:", .{pipeline.cull});
+        msg(void, self.enc, "setDepthBias:slopeScale:clamp:", .{ pipeline.bias, pipeline.slope_bias, @as(f32, 0) });
     }
 
     pub fn setBindGroup(self: *RenderPass, group: BindGroup) void {
@@ -590,6 +592,17 @@ fn bind(enc: Id, group: BindGroup, comptime stages: []const [3][*:0]const u8) vo
         };
         slots[kind] += 1;
     }
+}
+
+/// MTLCompareFunction.
+fn compareFunction(c: gpu.CompareFunction) usize {
+    return switch (c) {
+        .less => 1,
+        .less_equal => 3,
+        .greater => 4,
+        .greater_equal => 6,
+        .always => 7,
+    };
 }
 
 /// MTLSamplerMinMagFilter.
