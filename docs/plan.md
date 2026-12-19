@@ -81,8 +81,8 @@ Each one ends with something that runs in `samples/forest`.
 | 9 | Shadows (built; two checks open, see its results) | Sun shadows from every representation, plus screen-space shadows for detail too small for a shadow map. |
 | 10 | Hybrid GI (trial done, planned below: voxel cones alone) | Screen-space GI near the camera, voxel GI beyond it, blended. |
 | 11 | Grass and ground clutter (trial done, planned below) | Dense ground cover generated on the GPU from the terrain's density maps, with no stored instances. |
-| 12 | Weather | Fog, drawn clouds that shade the ground, and wetness, driven from the environment state, so lighting and tone mapping follow the weather. |
-| 13 | Water | A stream with a rock bed runs through the terrain: a water surface that reflects and refracts from the screen, and wet banks. |
+| 12 | Weather (trial done, planned below) | Fog, drawn clouds that shade the ground, and wetness, driven from the environment state, so lighting and tone mapping follow the weather. |
+| 13 | Water (trial done, planned below) | A stream with a rock bed runs through the terrain: a water surface that reflects and refracts from the screen, and wet banks. |
 
 ### What the target scene needs
 
@@ -1400,6 +1400,121 @@ Frame GPU ms in a meadow at eye height:
 
 1. Blades: `src/render/grass.zig`, `shaders/grassgen.slang`, `shaders/grass.slang`, `shaders/contact.slang`, with small edits to the shared shaders, the terrain, the renderer, the game interface and both entries. After milestone 8's canopy lands, since both touch the terrain.
 2. Clutter from scanned meshes through the same generator.
+
+## Milestone 12 plan: weather
+
+Done when: one weather value on the environment drives fog, a cloud layer with its shadow on the ground, wet surfaces and wind in the trees; clear weather costs and looks what it does today; and the checks pass.
+
+### Design
+
+| Topic | Choice |
+|---|---|
+| State | `Environment.weather`: cloud cover, cloud depth (optical thickness) and height, fog and mist density, base and falloff, wetness, wind speed and direction; `Environment.seconds` in 64 bits drives drift and wind. Presets (clear, partly, overcast, foggy morning, after rain) are plain values and a transition blends them field by field. Cover and depth change in steps of about half a second, since each change rebuilds the sky's view and irradiance tables (0.9 ms). |
+| What follows by itself | The sun under cloud is the mean transmittance over the cloud map and scales direct light in haze and fog; the sky's irradiance blends its upper directions to the cloud base; the cloud base is lit by the sun through it (two-stream diffuse transmission) and the ground below; the exposure meter counts all three. |
+| Fog | Exponential height fog and a second thin mist layer in closed form a pixel, inside the haze every pass already shares, so water and grass get it too. Lit by the sun's share with a forward lobe and an even field from sky and ground. Written with two exponents, since the plain form gives NaN looking far down onto fog from above. No froxels. (Wenzel 2006; Quilez.) |
+| Clouds | One flat layer at a height. A tiling noise map in spare rows of the sky's table texture over a 6 km tile, scrolled by an offset the CPU wraps in 64 bits and never rebuilt. Drawn in the sky's radiance: meet the plane, read the thickness, thin it towards edges, blend to the mean by 40 km. No ray march. (Unity's cloud layer; volumetric clouds are a later desktop upgrade at about 2 ms.) |
+| Cloud shadow | The sun's visibility times the cloud's transmittance read from the same map along the sun: shading only, cascades untouched, and the shadow agrees with the drawn clouds by construction. |
+| Wetness | One value in shared shading: albedo darkened by porosity taken from roughness, roughness pulled towards a water film, leaves half as much, more on faces that look up; the ground has its own rule (albedo times 0.45, roughness to 0.75). Puddles left out until there are reflections. No rain particles. (Lagarde 2013.) |
+| Wind | Displacement in the visibility pass's vertex stage and identically in the resolve's rebuild of the triangle, with no baked weights: a bend along the wind growing with height squared, a scrolling gust field of 40 m cells, a phase from the instance's position, branches bobbing with distance from the trunk's axis, flutter on leaf materials. Phases computed on the CPU in 64 bits. Fading to nothing by a distance (not trialled). (Sousa 2007; Ghost of Tsushima 2021.) |
+| Wind and bounds | Instance spheres grow by the reach at their top; cluster spheres move with the wind at their centre and grow by the bend's spread: 10% more pairs drawn at 1920x1080 and 17% at 3024x1964, against 27% for a constant growth a material. Far voxels do not move. |
+| Wind and shadows | Cached cascades stay still and the resolve looks shadows up at the rest position, so a swaying leaf keeps its light (Unreal's rigid cache behaviour). Wind in the cascades costs 6 ms more in view 1. |
+| Wind and anti-aliasing | Last frame's wind recomputed from the id in the anti-aliasing pass on top of depth reprojection; grass can reuse it. |
+| Bindings | The resolve stays at 16 textures and 8 storage buffers; anti-aliasing gains the ids and two buffers. Memory about 150 KB. |
+
+### Checks
+
+1. Clear weather with no wind: the frame bit for bit what it is today in views 0 to 2 with anti-aliasing on and off, and within 0.1 ms. This needs shader variants without weather and without wind: a uniform branch is not enough.
+2. Fog against a numeric integral within 1e-5 at known distances, and no NaN or infinity from 0 to 20 km, 0 to 2 km above the base, in every direction.
+3. Overcast noon (cover 1, depth 30): the sun's transmittance under 0.01 and the meter 1.0 to 2.5 EV down.
+4. Cloud drift equals wind times time wrapped by the tile; with a still camera the cascades are redrawn no more than the first 4 times.
+5. Wind bounds: no pixel differs between culled and unculled at 20 m/s over 4 frames in views 0 to 2.
+6. Still camera under wind: fine detail (mean of 4 times a pixel less its 4 neighbours, on luminance) at least 0.9 of the windless value, and at most 0.2% of pixels changing by more than 8 levels a frame.
+7. Moving camera under wind: no trail more than 2 pixels behind leaf edges against the sky.
+8. The browser runs all of it.
+9. Cost at 1920x1080 and 3024x1964 in views 0 to 2: fog, clouds with their shadow, and wetness at most 0.4 ms each; wind at most 0.5 ms in views 0 and 2 and 1.5 ms in view 1.
+
+### Trial results (Metal, M1 Pro, 19 December 2026; from the trial's report, other agents sharing the GPU, so the steadier 3024x1964 figures are the ones to read)
+
+GPU ms added over the trial's own build with weather at zero, views 0 / 1 / 2 at 3024x1964:
+
+| Part | Added |
+|---|---|
+| Weather at zero, over the build without it | 0.60 / 0.65 / 0.34 |
+| Fog (morning mist) | 0.31 / 0.15 / 0.14 |
+| Clouds at 0.45 cover with their shadow | 0.39 / 0.16 / 0.29 |
+| Wet 1 | 0.09 / 0.02 / 0.11 |
+| Wind 10 m/s, moved spheres | 1.0 / 3.1 / 0.5 |
+| Wind in the cascades, no cache, over the build without weather | 5.2 / 9.8 / 3.5 |
+
+- **Check 1 not met by uniform branches**: 0.6 ms at zero, and 3 pixels differ in view 1 (the source not found); a table height that is not an exact multiple shifted about a thousand pixels.
+- **Check 2 met**: 2e-8 to 9e-7 in 6 cases; the plain form gave NaN from 1060 m above a mist. **Check 3 met**: 15.34 to 13.69 EV. **Check 4 met**: 4 redraws under clouds and wind, 1224 with wind in the shadows. **Check 5 met** but for one pixel the baseline itself flips.
+- **Check 6 fails**: a still camera under wind keeps 0.76 of its fine detail in view 1, with or without wind in the reprojection (which does cut changing pixels from 0.228% to 0.152% for 0.2 ms). Sway and branches cause it, not flutter; distant canopy goes soft.
+- **Check 9**: fog, clouds and wetness are inside their bound; wind is far outside in view 1.
+- **Seen** (fog and partly cloudy from the air looked at, rerun): the morning mist is right, lying in the valley under a clear ridge with trees standing out of it. The clouds are flat hard-edged cut-outs that turn to streaks near the horizon, and need soft edges and shading of their own before they pass. The trial reports: overcast right but the forest floor too bright, since the sky's light has no occlusion until milestone 10; wet ground right only with the second rule; ground shadows staying still under swaying crowns is not distracting at 10 m/s.
+- Not checked: the browser, Vulkan, a moving camera under wind (check 7), the wind's fade distance.
+
+### Work split
+
+After milestone 10 lands, since both rewrite the sky's tables and the shared shading:
+
+1. State, presets, the meter, fog, clouds with their shadow, wetness, and the variants that keep clear weather free (checks 1 to 4, 8, 9). The clouds get soft edges and self-shading.
+2. Wind: displacement, bounds, the resolve's rest position, reprojection, the fade distance, a wind response a material (checks 5 to 7, 9). After grass, which shares the reprojection. If check 6 cannot be met, swaying pixels take less history.
+3. Left out: rain and snow particles, lightning, puddles (after water's reflections), seasons, volumetric clouds, froxel fog.
+
+## Milestone 13 plan: water
+
+Done when: the world's streams carry water that sits level between its banks, shows the bed through it, reflects what is on screen and the sky, and wets its banks, inside the budget below, and the checks pass.
+
+### Design
+
+| Topic | Choice |
+|---|---|
+| Baked by the world tool | The stream file gains, for each point, the water level and the ribbon's reach on each side. The level is the lower bank crest within 8.6 m less 0.04 m, never rising downstream; channel cells within the half width are lowered to 0.3 m under it, banks untouched; the reach is where the ground rises 0.25 m over the level plus 0.4 m, capped at 9 m and cut short at any hollow beyond the shore. About 0.8 MB for 28 thousand points; the browser embeds it. (River splines with width and depth and a landscape carved to fit: Unreal's Water; Horizon Zero Dawn.) |
+| What a game names | `drawWorld`'s `water`: absorption and scattering in units a metre; null for none. |
+| Surface | A ribbon along each line, a section a metre of 4 vertices (edge, centre twice, edge), flat across at the level; banks clip it by depth. Chunks of 64 sections with bounds; the CPU drops chunks outside the frustum, past 1.5 km, or hidden by the height field, and the pass is skipped when none is left. 56 thousand triangles in 222 chunks for the sample's world. |
+| When | After the opaque scene is shaded, in one pass: a copy of the scene target into a second target at render scale, then the ribbon reading the scene's colour and depth and discarding itself behind nearer geometry. Water writes no depth: anti-aliasing reprojects with the bed's, under 0.3 m below. (Unreal's single layer water; Uncharted.) |
+| Ripples | A 256 squared tiling slope map made at start-up from 48 sines, at two scales, moved by two-phase flow-map advection with the baked flow (Vlachos 2010), stronger with speed, flattened in the last 6 cm of depth. |
+| Reflection | A linear screen-space march against depth: up to 16 steps at squared spacing, jittered a pixel a frame, 5 bisection steps, faded at screen edges and ray end; traced only where Fresnel exceeds 0.05, the sky's table elsewhere and on a miss (McGuire and Mara 2014). A nearest-depth pyramid for hierarchical tracing, and the voxel clipmap of milestone 10 for what is off screen, come later. |
+| Refraction | The view ray bent at 1.33 to the bed's height; the unbent pixel where the sample lands in front of the water. Transmittance from the true path to the bed; in-scatter from sun and sky; the submerged bed darkened as wet. (Sousa, GPU Gems 2; Unreal.) |
+| Shore, glint, shadows | The water fades to a wet bed over the last 6 cm of depth; a GGX sun glint shadowed at the surface; shadows on the bed show through as already shaded. |
+| Wet banks | In the water pass, within the ribbon's footprint: what stands from 0.05 m under to 0.25 m over the level within 3 m is darkened and given a sky sheen (Lagarde 2013). One place for terrain and rocks, since the resolve has no free binding. |
+| Under anti-aliasing | The water's clock steps a sixtieth of a second a rendered frame, so runs repeat. Water writes an alpha over 1 that raises the history's blend to 0.3, so ripples do not smear (Unreal's responsive flag). |
+| Bindings | 6 sampled textures and 1 storage buffer in the water shader. |
+| Memory | The second scene target 16.6 MB at 1920x1080 and 21.1 MB at 3024x1964; ribbon 2.5 MB; ripples 0.35 MB. |
+
+### Checks
+
+1. Along the stream at eye height with water over 30% of the screen: at most 1.5 ms added at 1920x1080 and 2.0 ms at 3024x1964. A view with no water: no water pass and at most 0.1 ms. View 0, the stream far off: at most 0.25 ms.
+2. Over the baked file and the carved heights: no section shallower than 0.25 m at its centre; no ribbon edge over ground more than 1 cm under the water; no ground under the level beyond the ribbon's ends.
+3. With ripples off a bright marker is reflected within 2 pixels of where its mirror point projects.
+4. A probe evaluates the water's transmittance within 0.001 of the closed form at 0.1, 0.3 and 1 m.
+5. Under canopy with water to the top of the screen: water within 5% of the screen's edge at most 1.1 times as bright as water just inside.
+6. Still camera, 6 frames: pixels changing by more than 8 levels at most 1% with the clock frozen and 2.5 times the same view without water; at most 1.5% with it running.
+7. The browser draws the stream with no validation error.
+
+### Trial results (Metal, M1 Pro, 19 December 2026; from the trial's report, medians of 3 on runs that did not overlap another agent's)
+
+Along the stream, water over 34.6% of the screen, GPU ms of the water pass:
+
+| Variant | 1920x1080 | 3024x1964 |
+|---|---|---|
+| Trace every pixel, 32 steps | 1.64 | 2.36 |
+| Trace where Fresnel exceeds 0.05, 32 steps | 1.29 | 1.77 |
+| **The same, 16 steps** | **0.98** | **1.34** |
+| No trace, sky only | 0.51 | 0.67 |
+
+- **Whole frame**: 6.03 to 7.26 ms at 1920x1080 and 8.77 to 10.46 at 3024x1964 with the gated 32-step trace. In view 0 the pass costs 0.18 and 0.20 ms, nearly all the copy; views 1 and 2 draw no water pass once chunks are tested against the height field.
+- **16 steps against 32**: 0.8% of pixels differ by more than 8 levels at noon and 1.3% at 07:00; the frames look the same.
+- **Stability**: pixels changing by more than 8 levels a frame, 0.16 to 0.34% without water, 0.45 to 0.68% with the clock frozen, 0.85 to 1.16% running.
+- **Today's stream data cannot hold water**: a level of bed plus a constant is held by both banks at only 82% of points; a ribbon built at load floats or ends over lower ground at 8.3% of its sides, by up to 1.9 m, because downstream valley floors cut below upstream banks and tributary beds are clamped to the main bed. Hence the level and the carve in the bake.
+- **Seen** (the 07:00 frame looked at, rerun): shallow clear water with the bed's stones under it, leaf shadows on the bed, trees and boulders mirrored in the far reach, boulders dark at the waterline. At noon the near water reads as wet stones more than water (Fresnel is low looking down at 0.3 m of depth), and no sun glint appeared in any view tried.
+- Not checked: the browser, Vulkan, checks 3 to 5 as numbers, a moving camera, the ribbon's build time.
+
+### Work split
+
+1. World: the level, carve and reach in the world tool's stream step, the stream file's new version with a round-trip test, check 2 as a test, the browser's embed and the engine reading the file.
+2. Drawing: `src/render/water.zig`, `shaders/water.slang`, `shaders/watercopy.slang`, a hook after the opaque pass, the responsive blend in anti-aliasing, the game interface, check 4's probe. After milestones 10 and 11 land, since all three touch the renderer.
+3. Left out: waves, wading ripples, caustics (the resolve has no binding for them), rain rings (milestone 12), foam, an underwater camera.
 
 ## Techniques to adopt
 
