@@ -1083,13 +1083,14 @@ fn foliageTestInput(gpa: std.mem.Allocator, foliage_error: f32) !Input {
 }
 
 test "foliage error 1 bakes the same bytes as before it existed" {
-    // Taken on arm64 at the commit before foliage errors; the simplifier rounds differently on x86-64.
+    // Taken on arm64 at the commit before foliage errors, and again when voxel coverage came from rays, which changes
+    // only the voxel records; the simplifier rounds differently on x86-64.
     if (builtin.cpu.arch != .aarch64) return error.SkipZigTest;
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const gpa = arena.allocator();
     const result = try bake(gpa, try foliageTestInput(gpa, 1));
-    try testing.expectEqual(@as(u64, 0x7b4fe3a50cf52b31), std.hash.Wyhash.hash(0, result.blob));
+    try testing.expectEqual(@as(u64, 0x4703975f09c4846b), std.hash.Wyhash.hash(0, result.blob));
 }
 
 /// A cluster by material and spheres, which name the groups it comes from and is in, with its errors.
