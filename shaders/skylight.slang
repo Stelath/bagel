@@ -1,7 +1,8 @@
-// Draws the seam's sky texture (air.slang's SKY_SIZE), after the sky-view table is built: a copy of that table on
-// top, and below it the irradiance table integrated from it, which shaders/sky.slang's skyIrradiance reads. The
-// two share one texture so that every shader reaching the sky uses all of the seam's bindings, as WebGPU's
-// automatic layouts need; the copy is the price of not drawing into a texture a pass reads.
+// Draws the seam's sky texture (air.slang's SKY_SIZE) but its haze rows, after the sky-view table is built: a copy
+// of that table on top, and below it the irradiance table integrated from it, which shaders/sky.slang's
+// skyIrradiance reads. They share one texture with the haze so that every shader reaching the sky uses all of the
+// seam's bindings, as WebGPU's automatic layouts need, and a shading pass samples one texture for the sky; the copy
+// is the price of not drawing into a texture a pass reads.
 import shared;
 import air;
 
@@ -21,7 +22,8 @@ float4 vs_main(uint vid : SV_VertexID) : SV_Position {
 [shader("fragment")]
 float4 fs_main(float4 position : SV_Position) : SV_Target {
     int2 p = int2(position.xy);
-    if (p.y < SKY_VIEW_SIZE.y) return sky_view.Load(int3(p, 0));
+    if (p.y >= HAZE_TOP) discard; // the haze's, drawn when the view moves
+    if (p.y < SKY_VIEW_SIZE.y) return p.x < SKY_VIEW_SIZE.x ? sky_view.Load(int3(p, 0)) : 0;
     if (p.x >= IRRADIANCE_SIZE) return 0;
     float2 angles = float2(fromTexels((p.x + 0.5) / IRRADIANCE_SIZE, IRRADIANCE_SIZE), fromTexels((p.y - SKY_VIEW_SIZE.y + 0.5) / IRRADIANCE_SIZE, IRRADIANCE_SIZE)) * PI;
     float3 n = float3(sin(angles.y) * cos(angles.x), cos(angles.y), sin(angles.y) * sin(angles.x));

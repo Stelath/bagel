@@ -91,6 +91,9 @@ pub fn init(app: *bagel.App) !void {
 
 pub fn update(app: *bagel.App, dt: f32) !void {
     const in = &app.input;
+    // Under the canopy the indirect light leaves the frame about 2 EV below open ground: the exposure follows most
+    // of that, in the benchmark too.
+    app.environment.follow_scene = 0.75;
     // The benchmark keeps the engine's fixed environment.
     if (app.bench_view) |v| return place(app, if (v == 2) hilltop else views.bench[v]);
     const e = &app.environment;

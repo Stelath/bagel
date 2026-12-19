@@ -61,6 +61,7 @@ pub const TaaTest = struct {
         var r = try render.Renderer.init(device);
         errdefer r.deinit(allocator);
         r.shadows.enabled = false; // a cascade redrawn mid-sequence would count as a change between frames
+        r.gi.enabled = false;
         const m = barMesh(device.size());
         const id = try r.addBakedMesh(allocator, m.mesh());
         try r.addInstances(allocator, id, &.{.{ .position = .{ 0, eye_height, 0 }, .scale = 1, .rotation = .{ 0, 0, 0, 1 } }});

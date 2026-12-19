@@ -39,6 +39,8 @@ pub const Instance = shared.Instance;
 pub const Culling = shared.Culling;
 /// The sun's shadows, as `App.renderer.shadows` holds them; on by default.
 pub const Shadows = shadow.Settings;
+/// Indirect light, as `App.renderer.gi` holds it; on by default.
+pub const IndirectLight = @import("render/gi.zig").Settings;
 /// A mesh added with `App.addMesh` or `App.addBakedMesh`.
 pub const MeshId = @import("render/renderer.zig").MeshId;
 /// The sun, the air, exposure and the tone curve, as `App.environment` holds them.

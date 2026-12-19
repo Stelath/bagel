@@ -177,6 +177,7 @@ pub const GroundTest = struct {
         errdefer self.deinit();
         // Its lines compare single frames drawn at pixel centres.
         self.renderer.taa.on = false;
+        self.renderer.gi.enabled = false;
         const scale = 1.0 / 1024.0;
         const offset = -16;
         const words = try allocator.alloc(u16, samples * samples);

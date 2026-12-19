@@ -3,9 +3,10 @@
 //
 // This file is the only one with global parameters among those the shading shaders import, and Slang lays
 // out imported globals after the importing file's own, so its bindings come last in every pipeline that
-// imports it (`sky.bindings` in src/render/sky.zig). skyIrradiance and applyHaze between them use the sky's four,
-// shadow.slang's sunVisibility the sun shadows' three after them, and lighting.slang's `shade` calls all three,
-// so every pipeline that shades uses every binding, as WebGPU's automatic layouts need.
+// imports it (`sky.bindings` in src/render/sky.zig). skyIrradiance and applyHaze between them use the sky's three,
+// shadow.slang's sunVisibility the sun shadows' three after them, giAt the indirect light's two after those, and
+// lighting.slang's `shade` calls all of them, so every pipeline that shades uses every binding, as WebGPU's
+// automatic layouts need.
 import shared;
 import air;
 
@@ -24,8 +25,9 @@ struct Sky {
 };
 
 ConstantBuffer<Sky> sky;
-Texture2D<float4> sky_tables; // air.slang's SKY_SIZE: the sky-view table, then the irradiance table
-Texture2D<float4> haze; // air.slang's HAZE_ATLAS: HAZE_LAYERS layers of rgb in-scattered light, a mean transmittance
+// air.slang's SKY_SIZE: the sky-view table, the irradiance table, then the haze's HAZE_LAYERS layers of rgb
+// in-scattered light, a mean transmittance
+Texture2D<float4> sky_tables;
 SamplerState sky_sampler; // linear, clamped to the edges
 
 /// The sun's shadows, mirrored by `shadow.Params` in src/render/shadow.zig and read by shadow.slang.
@@ -53,15 +55,20 @@ float3 skyIrradiance(float3 normal) {
     return sky_tables.SampleLevel(sky_sampler, at, 0).rgb * sky.top_illuminance;
 }
 
-/// Radiance arriving at the camera from the sky along `direction` (unit, world space): the sky-view table, the
-/// ground below the horizon lit by the sun and the sky, and the sun's disc.
-float3 skyRadiance(float3 direction) {
-    float dip = horizonDip(sky.ground_radius, sky.camera_radius);
+/// Radiance arriving at the camera from the sky along `direction` (unit, world space), but the sun's disc: the
+/// sky-view table, and the ground below the horizon lit by the sun and the sky.
+float3 skyDiffuse(float3 direction) {
     float l = length(direction.xz);
     float c = l > 1e-6 ? dot(direction.xz / l, sunAzimuth(sky.sun_direction.xyz)) : 1;
     float2 uv = skyViewUv(sky.ground_radius, sky.camera_radius, direction.y, c);
-    float4 t = sky_tables.SampleLevel(sky_sampler, float2(uv.x, uv.y * SKY_VIEW_SIZE.y / SKY_SIZE.y), 0);
-    float3 radiance = t.rgb * sky.top_illuminance + t.a * sky.ground_albedo.rgb / PI * skyIrradiance(float3(0, 1, 0));
+    float4 t = sky_tables.SampleLevel(sky_sampler, uv * float2(SKY_VIEW_SIZE) / float2(SKY_SIZE), 0);
+    return t.rgb * sky.top_illuminance + t.a * sky.ground_albedo.rgb / PI * skyIrradiance(float3(0, 1, 0));
+}
+
+/// skyDiffuse, and the sun's disc.
+float3 skyRadiance(float3 direction) {
+    float dip = horizonDip(sky.ground_radius, sky.camera_radius);
+    float3 radiance = skyDiffuse(direction);
     if (direction.y >= -dip && dot(direction, sky.sun_direction.xyz) > cos(SUN_RADIUS)) {
         // shortcut: a flat disc without limb darkening, scaled down to fit well inside the 16-bit float target
         // with its colour kept; darken its limb when the sun is seen through a telescope or bloom spreads it.
@@ -80,9 +87,50 @@ float3 applyHaze(float3 colour, float3 world_position) {
     // Layer k holds the haze over HAZE_KM ((k + 1) / HAZE_LAYERS)^2 km, so s is k + 1 there.
     float s = sqrt(length(world_position - sky.eye.xyz) / (HAZE_KM * 1000)) * HAZE_LAYERS;
     float k = clamp(floor(s) - 1, 0, HAZE_LAYERS - 2);
-    float4 near = haze.SampleLevel(sky_sampler, hazeUv(uv, uint(k)), 0);
-    float4 far = haze.SampleLevel(sky_sampler, hazeUv(uv, uint(k) + 1), 0);
+    float4 near = sky_tables.SampleLevel(sky_sampler, hazeUv(uv, uint(k)), 0);
+    float4 far = sky_tables.SampleLevel(sky_sampler, hazeUv(uv, uint(k) + 1), 0);
     // Short of the first layer, haze grows linearly with distance, as in the reference.
     float4 h = s < 1 ? lerp(float4(0, 0, 0, 1), near, s * s) : lerp(near, far, saturate(s - 1 - k));
     return colour * h.a + h.rgb * sky.top_illuminance;
+}
+
+ConstantBuffer<Gi> gi; // src/render/gi.zig's
+// Per gathered texel (`gi.factor` scene pixels a side), rgb the irradiance the indirect light's cones gathered, both
+// sides' for foliage; a the distance from the eye of the surface gathered for
+Texture2D<float4> gi_light;
+
+/// The share of the open sky's irradiance `open` that the gathered irradiance kept, by luminance: it scales the sky's
+/// specular, which the cones do not gather.
+float giKept(float3 gathered, float3 open) {
+    float3 w = float3(0.2126, 0.7152, 0.0722);
+    return saturate(dot(gathered, w) / max(dot(open, w), 1e-6));
+}
+
+/// The gathered irradiance at `position`, from the four texels around its place on screen, each weighed by how near
+/// its surface's distance is to `position`'s; the nearest distance's alone where none is near.
+float3 giAt(float3 position) {
+    float4 clip = mul(sky.view_proj, float4(position, 1));
+    float2 pixel = float2(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5) * gi.scene;
+    // Texel t gathered for the scene pixel t * factor + factor / 2.
+    float2 at = (pixel - 0.5 - float(gi.factor / 2)) / float(gi.factor);
+    int2 base = int2(floor(at));
+    float2 f = at - float2(base);
+    float d = length(position - sky.eye.xyz);
+    float3 sum = 0;
+    float weight = 0;
+    float3 nearest = 0;
+    float best = FLT_MAX;
+    for (uint k = 0; k < 4; k++) {
+        int2 o = int2(k & 1, k >> 1);
+        float4 t = gi_light.Load(int3(clamp(base + o, int2(0), int2(gi.size) - 1), 0));
+        float off = abs(t.a - d);
+        float w = (o.x != 0 ? f.x : 1 - f.x) * (o.y != 0 ? f.y : 1 - f.y) * saturate(1 - off / (0.1 * d));
+        sum += w * t.rgb;
+        weight += w;
+        if (off < best) {
+            best = off;
+            nearest = t.rgb;
+        }
+    }
+    return weight > 1e-3 ? sum / weight : nearest;
 }

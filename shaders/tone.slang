@@ -2,14 +2,9 @@
 // not sRGB-encoded by its format.
 import shared;
 
-struct Tone {
-    float exposure; // `Environment.exposureScale()` times `light_unit`
-    uint curve; // `ToneCurve` in src/render/environment.zig: 0 AgX, 1 ACES fitted
-    uint _pad0, _pad1;
-};
-
 ConstantBuffer<Tone> tone;
 Texture2D<float4> scene;
+StructuredBuffer<float> adapted; // shaders/meter.slang's: EV below open ground the scene's light sits, as followed
 
 /// AgX (Sobotka), the common minimal fit by Wrensch: the default look, sigmoid fitted to 6th order. Its output
 /// is already encoded for the display.
@@ -54,6 +49,6 @@ float4 vs_main(uint vid : SV_VertexID) : SV_Position {
 
 [shader("fragment")]
 float4 fs_main(float4 position : SV_Position) : SV_Target {
-    float3 c = scene.Load(int3(int2(position.xy), 0)).rgb * tone.exposure;
+    float3 c = scene.Load(int3(int2(position.xy), 0)).rgb * (tone.exposure * exp2(-adapted[0]));
     return float4(tone.curve == 0 ? agx(c) : srgbEncode(acesFitted(c)), 1);
 }
