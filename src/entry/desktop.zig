@@ -127,10 +127,12 @@ pub fn main(init: std.process.Init) !u8 {
     // The self-test and the benchmark draw offscreen unless `--window` is given, so nothing on screen can slow
     // or stop them and no window pops up.
     const offscreen = (smoke or bench or shot.path != null) and !windowed;
-    if (smoke or bench) (try std.Thread.spawn(.{}, watchdog, .{mode})).detach();
     // 1280 wide with the drawable's shape, so a `--size` frame shows unstretched.
     var window = try Window.open(bagel.name, if (offscreen) null else if (fixed_size) |s| .{ 1280, @max(1, 1280 * s[1] / s[0]) } else .{ 1280, 720 });
     defer window.close();
+    // After the window: the watchdog's clock is SDL's, and SDL set up from two threads at once leaks a copy of the
+    // environment.
+    if (smoke or bench) (try std.Thread.spawn(.{}, watchdog, .{mode})).detach();
     var device = try bagel.gpu.Device.init(window.handle);
     defer device.deinit();
     if (fixed_size) |s| device.resize(s[0], s[1]);

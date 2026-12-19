@@ -1597,6 +1597,10 @@ Along the stream, water over 34.6% of the screen, GPU ms of the water pass:
 - **Rerun on the merged tree**: engine tests 58 of 58 steps, sample tests 21 of 21; self-test on Metal and Vulkan at three sizes, 350, 350 and 349 lines, none failing, and with scanned assets 350, 349 and 348; Vulkan's validation layer loaded and silent; the browser 666 lines with and without compressed textures.
 - **Owed**: the stream view's 0.07 ms; check 5; reflections of what is off screen (the clipmap of milestone 10 is the planned fallback) and the grain up close; the straight edges and the sheet at sources.
 
+## Validation log
+
+- **19 December 2026, a leak at exit found and fixed.** `leaks --atExit` on the Metal self-test reported 85 blocks, 9 KB: SDL's copy of the process environment. The watchdog thread of the self-test and the benchmark started before the window opened, and its first reading of SDL's clock set SDL's timer up on that thread while the main thread set the offscreen video hint; both made the environment and one copy was dropped. It showed only when the race was lost (one self-test run; a frame run and a benchmark run showed none). The watchdog now starts after the window is open. Rerun: three self-test runs under `leaks`, 0 leaks each, 350 lines passing.
+
 ## Techniques to adopt
 
 Ideas from shipped engines and published work, filed under the milestone that would use them. Each is a candidate to test in that milestone's trial run, not a commitment. What the browser cannot do is listed last. The Unreal 5.7, Unity 6 and two Neyret entries were checked against their sources on 14 December 2026; the other citations were written from memory, so check a title before relying on it.
