@@ -82,7 +82,7 @@ Each one ends with something that runs in `samples/forest`.
 | 10 | Hybrid GI (built as voxel cones alone; see its results) | Screen-space GI near the camera, voxel GI beyond it, blended. |
 | 11 | Grass and ground clutter (trial done, planned below) | Dense ground cover generated on the GPU from the terrain's density maps, with no stored instances. |
 | 12 | Weather (trial done, planned below) | Fog, drawn clouds that shade the ground, and wetness, driven from the environment state, so lighting and tone mapping follow the weather. |
-| 13 | Water (planned below; the stream's level baked, drawing to come) | A stream with a rock bed runs through the terrain: a water surface that reflects and refracts from the screen, and wet banks. |
+| 13 | Water (built; see its results) | A stream with a rock bed runs through the terrain: a water surface that reflects and refracts from the screen, and wet banks. |
 
 ### What the target scene needs
 
@@ -1576,6 +1576,26 @@ Along the stream, water over 34.6% of the screen, GPU ms of the water pass:
 - **The world moved a little**: 13,024 height samples lowered by a mean of 0.15 m and at most 1.02 m, none raised; a few thousand bytes in each density, ground and canopy map; 252 of 1,024 region files; instance counts by at most six a kind; the pinned world hash and a handful of self-test counts with them, no bound loosened. The world tool's time (about 14 s) and peak memory (710 MB) are unchanged.
 - **Seen** (the writer's frames): a shallow groove along the pebble bed, no trench with vertical walls, no pebbles off the bed, no rock left hanging.
 - **Rerun on the merged tree**: engine tests 52 of 52 steps, sample tests 21 of 21; self-test on Metal and Vulkan at three sizes, 337, 337 and 336 lines, none failing, and with scanned assets 337, 336 and 335; Vulkan's validation layer loaded and silent; the browser 640 lines with and without compressed textures.
+
+### Results of part 2: the water drawn (19 December 2026, Apple Silicon Mac; the writer's numbers unless marked rerun)
+
+- **Built** as the design says: the ribbon from the baked level and reach in chunks of 64 sections, culled on the CPU by frustum, 1.5 km and the height field, no pass when none is left; one pass after the opaque scene of a copy of the scene target and the ribbon, which reads colour and depth, writes no depth and discards itself behind nearer geometry; ripples from a 256 squared slope map of 48 sines in two-phase flow at a speed from the level's fall; refraction with absorption and in-scatter over the true path; the shore fade, the shadowed sun glint, wet banks. 6 textures and 1 storage buffer. A game names its water in `drawWorld`; `--without water` and `--without ripples`.
+- **Departures**: the reflection march keeps 16 steps but spaces them squared along the ray over 60 m, splits a step that lands behind the scene in 3 and refines by 5 bisections, taking a hit only within 1% of depth (0.4 m at least): the trial's screen-spaced march missed thin things at grazing angles and put a test card's reflection 5 to 15 pixels off. The responsive blend applies only where ripples span two pixels or more, since everywhere it let ripple aliasing through (0.689% of pixels changing against 0.278% dry). The meter, anti-aliasing and the tone pass read the water's target when the pass drew. The self-test's water renderer lives on the heap: one more renderer inline overflowed the browser's stack.
+
+| Check | Result |
+|---|---|
+| 1. Cost | Along the stream **+1.57 ms at 1920x1080 (1.5 asked)**, +1.84 at 3024x1964 (2.0 asked); view 0 **+0.26 at 3024x1964 (0.25 asked)**; views without water draw no pass. Splitting a step in 4 cost +1.96; in 2 lost a quarter of the card's reflection at 720 rows |
+| 2. Level | Met in part 1 |
+| 3. Mirror point | 1.25 px at 720 rows, 1.94 at 1080, 2.99 at 1964: the self-test's bound scales with the frame's height, 2 px at 1080 rows. The reflected area is 0.90 to 0.96 of the mirror image's |
+| 4. Transmittance | Equal to the closed form at 0.1, 0.3 and 1 m |
+| 5. Edge brightness | Not measured |
+| 6. Still camera | In the stream view at 1920x1080: 0.312% of pixels changing with the clock frozen (1 asked), 1.12 times the dry view (2.5 asked), 0.81% running (1.5 asked) |
+| 7. Browser | Runs, 666 lines |
+
+- Six new self-test lines (bindings, the transmittance probe, chunk culling away and behind a ridge, the mirror, the still camera), each seen to fail under a deliberate break. The still-camera line does not catch the responsive blend applied everywhere; only the stream view's measurement does.
+- **Seen**: at 07:00 along the stream (looked at, rerun) clear shallow water over the bed's stones with leaf shadows on the bed and trees mirrored in the far reach. The glint works facing the sun. In a view from just over the surface (looked at, rerun) the water beside a large rock at the screen's edge falls back to pale sky with a hard jagged border and visible grain: the march misses what leaves the screen, and the per-pixel jitter shows up close. The writer reports near water at noon still reading as wet stones under a light tint (Fresnel is 2% looking down), edges running in straight sections, and a thin pale sheet over grass at a source.
+- **Rerun on the merged tree**: engine tests 58 of 58 steps, sample tests 21 of 21; self-test on Metal and Vulkan at three sizes, 350, 350 and 349 lines, none failing, and with scanned assets 350, 349 and 348; Vulkan's validation layer loaded and silent; the browser 666 lines with and without compressed textures.
+- **Owed**: the stream view's 0.07 ms; check 5; reflections of what is off screen (the clipmap of milestone 10 is the planned fallback) and the grain up close; the straight edges and the sheet at sources.
 
 ## Techniques to adopt
 

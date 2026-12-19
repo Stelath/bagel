@@ -115,6 +115,9 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     float3 current = 0;
     float own = 0;
     float nearest = 0;
+    // The water (shaders/water.slang) writes an alpha over 1 where it moves: at least that much of this frame, so its
+    // ripples do not smear (Unreal's responsive flag).
+    float responsive = saturate(scene.Load(int3(i, 0)).a - 1);
     for (int y = -1; y <= 1; y++) {
         for (int x = -1; x <= 1; x++) {
             int3 p = int3(clamp(i + int2(x, y), int2(0, 0), last_texel), 0);
@@ -151,7 +154,7 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
         // Disoccluded where something nearer stood there last frame.
         if (farthest <= expected * (1 + DEPTH_TOLERANCE) + 1e-7) {
             float3 h = clipToBox(ycocg(compress(catmullRom(last_px))), low, high);
-            result = lerp(h, current, max(taa.blend * exp(-taa.sharpness * dot(offset, offset)), taa.accumulate));
+            result = lerp(h, current, max(max(taa.blend, responsive) * exp(-taa.sharpness * dot(offset, offset)), taa.accumulate));
         }
     }
     return float4(expand(rgb(result)), own);
