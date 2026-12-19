@@ -18,7 +18,7 @@ pub fn build(b: *std.Build) void {
         .{ .name = "shrub", .source = generated.path(b, "shrub.gltf") },
         .{ .name = "rock", .source = generated.path(b, "rock.gltf") },
     };
-    const assets = b.option([]const u8, "assets", "A folder holding polyhaven/, whose models replace the stand-in meshes (see README.md)");
+    const assets = b.option([]const u8, "assets", "A folder of downloaded models that replace the stand-in meshes (see README.md)");
     bagel.addGame(b, .{
         .name = "forest",
         .root = b.path("src/game.zig"),
@@ -29,61 +29,81 @@ pub fn build(b: *std.Build) void {
     });
 }
 
-/// The meshes of `-Dassets`: Poly Haven models from a folder on this machine in place of the stand-ins, under
-/// the same names, so the game is the same. The bake reads them into the build cache; nothing of them
-/// enters the repo. Every file is looked for first, so a missing or wrong folder stops the build saying
-/// what it expected under the folder.
+/// The meshes of `-Dassets`: downloads from a folder on this machine in place of the stand-ins, under the same
+/// names, so the game is the same. For each kind the best the folder holds, said in the build output: a tree or
+/// shrub converted by tools/convert_trees.sh (`converted/<kind>.glb`; the build never runs Blender), else the Poly
+/// Haven model; a Megascans boulder, else Poly Haven's. The bake reads them into the build cache; nothing of them
+/// enters the repo. Every file is looked for first, so a missing or wrong folder stops the build saying what it
+/// expected under the folder.
 fn localMeshes(b: *std.Build, root: []const u8, generated: std.Build.LazyPath) []const bagel.MeshSource {
-    const fir = "polyhaven/models/fir_tree_01/";
-    const shrub = "polyhaven/models/shrub_02/";
-    const files = [_][]const u8{
-        fir ++ "fir_tree_01_2k.gltf",
-        fir ++ "textures/fir_tree_01_twig_alpha_2k.png",
-        shrub ++ "shrub_02_2k.gltf",
-        shrub ++ "textures/shrub_02_alpha_2k.png",
-        "polyhaven/models/rock_moss_set_02/rock_moss_set_02_2k.gltf",
-        "polyhaven/textures/bark_brown_02/bark_brown_02_diff_2k.png",
-    };
-    var paths: [files.len]std.Build.LazyPath = undefined;
-    for (files, &paths) |file, *path| {
-        const full = b.pathJoin(&.{ root, file });
-        std.Io.Dir.cwd().access(b.graph.io, full, .{}) catch {
-            std.log.err(
-                \\-Dassets: {s} has no {s}. The folder must hold Poly Haven's 2k glTF downloads of fir_tree_01,
-                \\shrub_02 and rock_moss_set_02 as polyhaven/models/<name>/<name>_2k.gltf, with the separate alpha PNGs of
-                \\the first two in their textures/ folders, and the 2k PNG texture set bark_brown_02 in polyhaven/textures/.
-            , .{ root, file });
-            std.process.exit(1);
-        };
-        path.* = .{ .cwd_relative = full };
-    }
-    // The generated broadleaf with bark_brown_02's colour as its bark: its glTF reads bark.png from beside it.
-    // The Poly Haven broadleaf trees are a third of the height a forest needs.
-    const tree = b.addWriteFiles();
-    for ([_][]const u8{ "tree.gltf", "tree.bin", "leaf.png" }) |f| _ = tree.addCopyFile(generated.path(b, f), f);
-    _ = tree.addCopyFile(paths[5], "bark.png");
     const mask = bagel.MeshSource.AlphaMask;
-    // Textures as downloaded, 2048; the browser build bakes them again at its lower limit.
-    return b.allocator.dupe(bagel.MeshSource, &.{
-        .{ .name = "tree", .source = tree.getDirectory().path(b, "tree.gltf") },
-        // Variant a, 19 m; c cannot bake (its trunk has no texture coordinates). 4.2 million triangles are
-        // simplified to 1 million, keeping 76% of the leaf area; 2 million keep 91% at 1.8 times the size and
-        // look the same from 30 m out.
-        .{
-            .name = "conifer",
-            .source = paths[0],
-            .node = "fir_tree_01_a_LOD0",
-            .alpha_masks = b.allocator.dupe(mask, &.{.{ .material = "fir_tree_01_twig", .image = paths[1] }}) catch @panic("OOM"),
-            .triangle_budget = 1_000_000,
-        },
-        .{
-            .name = "shrub",
-            .source = paths[2],
-            .node = "shrub_02_a",
-            .alpha_masks = b.allocator.dupe(mask, &.{.{ .material = "shrub_02", .image = paths[3] }}) catch @panic("OOM"),
-        },
-        .{ .name = "rock", .source = paths[4], .node = "rock_moss_set_02_rock10" },
-    }) catch @panic("OOM");
+    var meshes: std.ArrayList(bagel.MeshSource) = .empty;
+    const kinds = [_]struct { name: []const u8, converted: []const u8 }{
+        .{ .name = "tree", .converted = "converted/broadleaf.glb" },
+        .{ .name = "conifer", .converted = "converted/conifer.glb" },
+        .{ .name = "shrub", .converted = "converted/shrub.glb" },
+    };
+    for (kinds) |k| {
+        if (have(b, root, k.converted)) {
+            std.debug.print("-Dassets: {s} from {s}\n", .{ k.name, k.converted });
+            meshes.append(b.allocator, .{ .name = k.name, .source = need(b, root, k.converted) }) catch @panic("OOM");
+            continue;
+        }
+        std.debug.print("-Dassets: no {s} (made by tools/convert_trees.sh), so the {s} is as before\n", .{ k.converted, k.name });
+        meshes.append(b.allocator, if (std.mem.eql(u8, k.name, "tree")) tree: {
+            // The generated broadleaf with bark_brown_02's colour as its bark: its glTF reads bark.png from beside it.
+            // The Poly Haven broadleaf trees are a third of the height a forest needs.
+            const dir = b.addWriteFiles();
+            for ([_][]const u8{ "tree.gltf", "tree.bin", "leaf.png" }) |f| _ = dir.addCopyFile(generated.path(b, f), f);
+            _ = dir.addCopyFile(need(b, root, "polyhaven/textures/bark_brown_02/bark_brown_02_diff_2k.png"), "bark.png");
+            break :tree .{ .name = k.name, .source = dir.getDirectory().path(b, "tree.gltf") };
+        } else if (std.mem.eql(u8, k.name, "conifer"))
+            // Variant a, 19 m; c cannot bake (its trunk has no texture coordinates). 4.2 million triangles are
+            // simplified to 1 million, keeping 76% of the leaf area; 2 million keep 91% at 1.8 times the size and
+            // look the same from 30 m out.
+            .{
+                .name = k.name,
+                .source = need(b, root, "polyhaven/models/fir_tree_01/fir_tree_01_2k.gltf"),
+                .node = "fir_tree_01_a_LOD0",
+                .alpha_masks = b.allocator.dupe(mask, &.{.{ .material = "fir_tree_01_twig", .image = need(b, root, "polyhaven/models/fir_tree_01/textures/fir_tree_01_twig_alpha_2k.png") }}) catch @panic("OOM"),
+                .triangle_budget = 1_000_000,
+            }
+        else
+            .{
+                .name = k.name,
+                .source = need(b, root, "polyhaven/models/shrub_02/shrub_02_2k.gltf"),
+                .node = "shrub_02_a",
+                .alpha_masks = b.allocator.dupe(mask, &.{.{ .material = "shrub_02", .image = need(b, root, "polyhaven/models/shrub_02/textures/shrub_02_alpha_2k.png") }}) catch @panic("OOM"),
+            }) catch @panic("OOM");
+    }
+    // About 2 m across and 1.3 m high, like the stand-in; its 4096 textures are kept.
+    const boulder = "fab/mossy_forest_boulder_wfstcdnaw_gltf_high/Mossy_Forest_Boulder_wfstcdnaw_High.gltf";
+    if (have(b, root, boulder)) {
+        std.debug.print("-Dassets: rock from {s}\n", .{boulder});
+        meshes.append(b.allocator, .{ .name = "rock", .source = need(b, root, boulder) }) catch @panic("OOM");
+    } else {
+        std.debug.print("-Dassets: no {s}, so the rock is as before\n", .{boulder});
+        meshes.append(b.allocator, .{ .name = "rock", .source = need(b, root, "polyhaven/models/rock_moss_set_02/rock_moss_set_02_2k.gltf"), .node = "rock_moss_set_02_rock10" }) catch @panic("OOM");
+    }
+    return meshes.items;
+}
+
+fn have(b: *std.Build, root: []const u8, file: []const u8) bool {
+    std.Io.Dir.cwd().access(b.graph.io, b.pathJoin(&.{ root, file }), .{}) catch return false;
+    return true;
+}
+
+/// `file` under the -Dassets folder, or the build stops naming what the folder must hold.
+fn need(b: *std.Build, root: []const u8, file: []const u8) std.Build.LazyPath {
+    if (!have(b, root, file)) {
+        std.log.err(
+            \\-Dassets: {s} has no {s}. Without converted trees the folder must hold Poly Haven's 2k glTF downloads of
+            \\fir_tree_01, shrub_02 and rock_moss_set_02 as polyhaven/models/<name>/<name>_2k.gltf, with the separate alpha
+            \\PNGs of the first two in their textures/ folders, and the 2k PNG texture set bark_brown_02 in polyhaven/textures/.
+        , .{ root, file });
+        std.process.exit(1);
+    }
+    return .{ .cwd_relative = b.pathJoin(&.{ root, file }) };
 }
 
 /// The world bake (tools/world), which writes its files with the engine's own writers. `zig build world`

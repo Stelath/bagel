@@ -673,6 +673,25 @@ What the frames show: blue sky paling to the horizon at noon, a warm band and pi
 - Rerun on the merged tree: engine tests 48 of 48 and the sample's tests; the self-test's 239 lines on Metal (2 runs at three sizes) and Vulkan (1 run at three sizes; silent under the validation layer); the browser self-test twice with block compression and once with the feature removed; the self-test with scanned assets.
 - Not checked: a real 4096 texture (only an upscaled one; the scanned sets on hand were 2048); frame time, which other GPU work disturbed during the writer's runs (the per-pass times showed no change in the resolve); a GPU that truly lacks block compression.
 
+### Results: scanned trees through a converter (19 December 2026, Apple Silicon Mac)
+
+The scanned trees on hand come as USD: a trunk plus thousands of instanced branch, leaf and bud meshes (leaves are geometry, not cards), 13 to 240 million triangles a tree, with texture coordinates but no textures. `samples/forest/tools/convert_tree.py` (run in Blender; preparation only, never part of the build) flattens one into a `.glb` the bake reads:
+
+| Step | English oak, 15 m | Common hazel, 3 m |
+|---|---|---|
+| Source | 21.6 M triangles | 13.5 M |
+| Pieces under 2 cm dropped (buds) | 15.4 M | 13.3 M |
+| Each prototype simplified once and reused | 920 k | 253 k |
+| Leaves thinned, survivors enlarged to keep the covered area | 600 k (43% of leaves kept, 1.52 times larger) | 250 k |
+| Conversion, then bake | 27 s; 3.9 s and 623 MB | 14 s; 3.6 s and 498 MB |
+
+- **Bark**: a tiling bark set on the tree's own tiling coordinates. **Leaves**: the tree's leaf coordinates were made for a texture that is not shipped, so each leaf prototype is mapped onto one leaf of a leaf atlas, found from the atlas's opacity map, with colour spread past the leaf's edge so nothing turns black. Tested only with a 2K leaf atlas of another species; species-matched 4K sets drop in by folder name.
+- `-Dassets` uses a converted file per kind when it is there and says which it took; the conifer stays the scanned fir (a pine of 238 M triangles thins to flat blades) and the rock is a scanned boulder with 4096 textures, the first through that path.
+- The bake's glTF reader now accepts an occlusion texture and says it is not drawn.
+- **Limits found**: the oak's budget is set by the alpha-tested pair list (2^20 pairs), which overflowed in one flight of the self-test at 950 k triangles; and the engine tells foliage from wood by two-sided plus an alpha cutoff, so geometry leaves still take the alpha-tested path.
+- Rerun on the merged tree: engine and sample tests; the default build's self-test, 304 lines on Metal. **With scanned assets the self-test fails 6 lines**: the voxel form of the oak and the fir covers 66 to 210% more pixels than the mesh at 32 pixels (the line allows 50%), so from the air the far forest smears; this goes to milestone 7's fix round. Not rerun by me: Vulkan and the browser with scanned assets.
+- What the frames show: real branching and scanned bark inside the forest, thinner crowns with more sky; trees stand in visible rows (the generator's placement), on flat brown ground, without shadows.
+
 ## Milestone 6 plan: large worlds
 
 Done when: an 8 km by 8 km terrain with one million placed trees, rocks and shrubs is generated at build time, drawn from the ground and from the air, and its placement data is loaded and released by region as the camera moves, with the checks below passing. Trees beyond the range that clusters can carry are not drawn yet; they arrive with milestones 7 and 8.
