@@ -157,6 +157,11 @@ pub fn main(init: std.process.Init) !u8 {
         if (p.alpha) |a| try w.print(", {d:.1} dB alpha", .{a});
         try w.writeByte('\n');
     }
+    for (result.mip_coverage, 0..) |c, k| {
+        if (k == 0 or result.mip_coverage[k - 1].texture != c.texture) try w.print("  texture {d}: area its alpha test passes over by mip level against level 0:", .{c.texture});
+        try w.print(" {d:.0}%", .{c.share * 100});
+        if (k + 1 == result.mip_coverage.len or result.mip_coverage[k + 1].texture != c.texture) try w.writeByte('\n');
+    }
     for (result.alpha_shares, 0..) |share, i| if (share) |a| {
         try w.print("  material {d} {s}: its alpha test passes over {d:.2}% of its area, {s}\n", .{
             i, if (i < material_names.len) material_names[i] else "", a * 100, if (m.materials[i].alpha_cutoff <= 0) "baked opaque" else "kept",
