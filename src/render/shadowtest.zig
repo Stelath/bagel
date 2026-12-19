@@ -242,18 +242,22 @@ pub const ShadowTest = struct {
                 self.index += 1;
                 if (self.index < shadow.cascade_count) return;
                 var right = true;
-                for (self.stats, bands) |st, b| right = right and st.instances == b.walls and !st.overflow;
-                self.report(right, "shadows (s1): from eye height away from the noon sun, walls kept by the cascades {d} / {d} / {d} / {d}, of {d} / {d} / {d} / {d} in their bands, none of the {d} behind, no list overflowed", .{
+                var overflow = false;
+                for (self.stats, bands) |st, b| {
+                    right = right and st.instances == b.walls;
+                    overflow = overflow or st.overflow;
+                }
+                self.report(right and !overflow, "shadows (s1): from eye height away from the noon sun, walls kept by the cascades {d} / {d} / {d} / {d}, of {d} / {d} / {d} / {d} in their bands, none of the {d} behind wanted; a list overflowed: {}", .{
                     self.stats[0].instances, self.stats[1].instances, self.stats[2].instances, self.stats[3].instances,
                     bands[0].walls,          bands[1].walls,          bands[2].walls,          bands[3].walls,
-                    behind_walls,
+                    behind_walls,            overflow,
                 });
                 self.index = 0;
                 self.step = .acne;
             },
             .acne, .contact, .hill => {
                 self.lit = self.light(bytes);
-                self.step = @enumFromInt(@intFromEnum(self.step) + 1);
+                self.step = @fromBackingInt(@intCast(@backingInt(self.step) + 1));
             },
             .acne_off, .contact_off, .hill_off => {
                 const off = self.light(bytes);

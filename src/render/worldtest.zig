@@ -382,8 +382,8 @@ pub const WorldTest = struct {
                 var overflow = false;
                 for (self.shadow_stats) |s| overflow = overflow or s.overflow;
                 const st = self.shadow_stats;
-                self.report(!overflow, "world shadows (w8) at {d:.0}:00 from the ground at the centre: cluster pairs {d} / {d} / {d} / {d} and voxel instances {d} / {d} / {d} / {d} in the four cascades, no list overflowed", .{
-                    shadow_suns[self.index / shadow.cascade_count - 1], st[0].pairs, st[1].pairs, st[2].pairs, st[3].pairs, st[0].far_instances, st[1].far_instances, st[2].far_instances, st[3].far_instances,
+                self.report(!overflow, "world shadows (w8) at {d:.0}:00 from the ground at the centre: cluster pairs {d} / {d} / {d} / {d} and voxel instances {d} / {d} / {d} / {d} in the four cascades; a list overflowed: {}", .{
+                    shadow_suns[self.index / shadow.cascade_count - 1], st[0].pairs, st[1].pairs, st[2].pairs, st[3].pairs, st[0].far_instances, st[1].far_instances, st[2].far_instances, st[3].far_instances, overflow,
                 });
                 if (self.index == shadow_suns.len * shadow.cascade_count) {
                     self.step = .flight;

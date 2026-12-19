@@ -500,9 +500,9 @@ pub const Cascades = struct {
             for (&g.voxels[k], c.voxels) |*group, pipeline| group.* = try d.createBindGroup(pipeline, &.{ .{ .buffer = c.views[k] }, .{ .buffer = st.instances }, .{ .buffer = far_list }, .{ .buffer = st.voxels } });
             for (&g.lists[k], c.lists, 0..) |*group, pipeline, i| {
                 const resources = [_]gpu.Resource{
-                    .{ .buffer = c.views[k] },                .{ .buffer = r.list_buffers[i] },         .{ .buffer = st.instances },              .{ .buffer = st.clusters },
-                    .{ .buffer = draws },                     .{ .buffer = st.indices },                .{ .buffer = st.vertices },               .{ .buffer = st.materials },
-                    .{ .texture = st.arrays[0][0] },          .{ .texture = st.arrays[0][1] },          .{ .texture = st.arrays[0][2] },          .{ .texture = st.arrays[0][3] },
+                    .{ .buffer = c.views[k] },       .{ .buffer = r.list_buffers[i] }, .{ .buffer = st.instances },     .{ .buffer = st.clusters },
+                    .{ .buffer = draws },            .{ .buffer = st.indices },        .{ .buffer = st.vertices },      .{ .buffer = st.materials },
+                    .{ .texture = st.arrays[0][0] }, .{ .texture = st.arrays[0][1] },  .{ .texture = st.arrays[0][2] }, .{ .texture = st.arrays[0][3] },
                     .{ .sampler = r.sampler },
                 };
                 group.* = try d.createBindGroup(pipeline, if (i & 2 != 0) &resources else resources[0..render.Renderer.visibility_opaque_bindings]);
