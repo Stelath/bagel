@@ -70,7 +70,7 @@ const Step = enum { probe, holes, shadows, flight, flight_pairs, flight_far, occ
 /// the lone tree at its centre, a square `tree_side` texels a side, and the crown the line counts pixels of in it.
 const canopy_top = 20;
 const meadow_centre = [2]f32{ 0, -700 };
-const meadow_radius = 60;
+const meadow_radius = 150;
 const meadow_margin = 20;
 /// Metres past the band before the bare-ground line counts a pixel: there the drawn layer's quads and the line's
 /// flat layer may meet a ray a little apart, and the band's dither rightly shows the ground where no instance stands.
