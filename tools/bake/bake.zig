@@ -40,6 +40,8 @@ pub const Input = struct {
     foliage_error: f32 = default_foliage_error,
     /// Only to time the voxel form for `Result.voxel_seconds`.
     io: ?std.Io = null,
+    /// Keeps base colours' alpha though no alpha test reads it: a ground set's height (ground.zig).
+    keep_alpha: bool = false,
 };
 
 pub const Result = struct {
@@ -302,6 +304,7 @@ fn textureUses(gpa: std.mem.Allocator, input: Input) ![]Use {
             if (!read[f[0]]) u.* = .{ .format = f[1], .encoding = .{ .channels = if (k == 2) .{ false, true, true, false } else .{ true, true, true, false } } };
             if (read[f[0]] and u.format != f[1]) return error.InvalidTexture;
             read[f[0]] = true;
+            if (k == 0 and input.keep_alpha) u.encoding.channels[3] = true;
             if (k == 0 and m.alpha_cutoff > 0 and u.encoding.alpha_threshold == null) {
                 // The shader discards where alpha times the factor's alpha is below the cutoff.
                 const t = if (m.base_color_factor[3] > 0) m.alpha_cutoff / m.base_color_factor[3] else 1;

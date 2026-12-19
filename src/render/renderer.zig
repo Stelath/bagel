@@ -33,7 +33,8 @@ const lod = @import("lod.zig");
 const Environment = @import("environment.zig").Environment;
 const Sky = @import("sky.zig").Sky;
 const sky_bindings = @import("sky.zig").bindings;
-const Terrain = @import("terrain.zig").Terrain;
+const terrain = @import("terrain.zig");
+const Terrain = terrain.Terrain;
 const streamed = @import("streamed.zig");
 const world = @import("../world/world.zig");
 
@@ -442,11 +443,11 @@ pub const Renderer = struct {
         if (self.streamed) |*s| s.deinit(allocator);
     }
 
-    /// Draws `w`'s terrain, coloured by four of its maps (see shaders/terrain.slang), and its streamed instances
-    /// with a baked mesh per kind, from the next frame on. `w` must outlive the renderer; its changes reach the
-    /// GPU through `applyWorld`.
-    pub fn drawWorld(self: *Renderer, allocator: std.mem.Allocator, w: *const world.World, world_kinds: []const streamed.Kind, maps: [4][]const u8) !void {
-        self.terrain = try .init(self.device, allocator, w.index, w.ground, maps, sky_bindings, self.sky.resources());
+    /// Draws `w`'s terrain, its ground blended from `layers` (see shaders/terrain.slang), and its streamed
+    /// instances with a baked mesh per kind, from the next frame on. `w` must outlive the renderer; its changes
+    /// reach the GPU through `applyWorld`.
+    pub fn drawWorld(self: *Renderer, allocator: std.mem.Allocator, w: *const world.World, world_kinds: []const streamed.Kind, layers: []const terrain.Layer) !void {
+        self.terrain = try .init(self.device, allocator, w.index, w.ground, layers, self.texture_size, sky_bindings, self.sky.resources());
         self.streamed = try .init(allocator, w, world_kinds);
         self.stale = true;
     }
@@ -583,7 +584,7 @@ pub const Renderer = struct {
             .walk_threads = walkThreads(stream.instance_count),
         }));
         d.writeBuffer(self.tone_buffer, 0, std.mem.asBytes(&shared.Tone{ .exposure = environment.exposureScale() * light_unit, .curve = @backingInt(environment.tone_curve) }));
-        if (self.terrain) |*t| t.prepare(d, view.view_proj, v, size);
+        if (self.terrain) |*t| t.prepare(d, view.view_proj, v, view.ray, size);
         for (self.sets.items) |set| {
             const plain = self.meshes.items[set.mesh].plain;
             d.writeBuffer(set.camera, 0, std.mem.asBytes(&shared.Camera{

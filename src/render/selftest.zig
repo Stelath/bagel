@@ -52,6 +52,7 @@ const sky = @import("sky.zig");
 const WorldTest = @import("worldtest.zig").WorldTest;
 const occlusion_test = @import("occlusiontest.zig");
 const FarTest = @import("fartest.zig").FarTest;
+const GroundTest = @import("groundtest.zig").GroundTest;
 
 /// Noon at midsummer, 45 degrees north, exposed for full sun.
 const environment: Environment = .{};
@@ -364,6 +365,8 @@ pub const SelfTest = struct {
     occlusion_shots: []occlusion_test.Shot = &.{},
     /// The far field's checks, after the occlusion checks; null when the game has no baked mesh.
     far_test: ?FarTest = null,
+    /// The ground layers' checks, after the far field's; null once done.
+    ground_test: ?GroundTest = null,
     /// Check (4)'s furnace: a compute pipeline writing 256 albedos.
     furnace: struct { pipeline: gpu.ComputePipeline, group: gpu.BindGroup, albedo: gpu.Buffer },
     /// The sky's checks: `probe_count` `shared.Probe`s answered into a row of `target`, through `probe_renderer`'s sky.
@@ -459,6 +462,7 @@ pub const SelfTest = struct {
             .probe = undefined,
         };
         self.probe = try initProbe(device, &self.probe_renderer.sky);
+        self.ground_test = try GroundTest.init(allocator, device);
 
         if (files.names.len == 0) {
             std.log.info("self-test clustered LOD: skipped: the game has no baked mesh", .{});
@@ -510,6 +514,7 @@ pub const SelfTest = struct {
 
     pub fn deinit(self: *SelfTest) void {
         if (self.world_test) |*w| w.deinit();
+        if (self.ground_test) |*g| g.deinit();
         if (self.far_test) |*t| t.deinit();
         if (self.occlusion) |*o| o.deinit();
         self.allocator.free(self.occlusion_shots);
@@ -544,6 +549,13 @@ pub const SelfTest = struct {
             self.failed = self.failed or !passed;
             t.deinit();
             self.far_test = null;
+            return null;
+        };
+        if (self.step == .done) if (self.ground_test) |*g| {
+            const passed = try g.frame() orelse return null;
+            self.failed = self.failed or !passed;
+            g.deinit();
+            self.ground_test = null;
             return null;
         };
         if (self.step == .done) if (self.world_test) |*w| return if (try w.frame()) |passed| passed and !self.failed else null;
