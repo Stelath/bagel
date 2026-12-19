@@ -32,6 +32,11 @@ pub const Far = struct {
     /// Metres past the switch over which both are drawn, each keeping its share of an ordered dither. 30 cost
     /// a millisecond from the air at 1920x1080, 15 seven tenths.
     band: f32 = 15,
+    /// Past this distance instances give way to a canopy (src/render/canopy.zig) over `handover_band` metres, each
+    /// keeping its share of the dither, and are not drawn past the band; 0 for no canopy.
+    handover: f32 = 0,
+    /// The plan's trial: 100 m hid the hand-over at both sizes measured.
+    handover_band: f32 = 100,
 };
 
 /// How an instance is drawn: shaders/shared.slang's `FarClass`.
@@ -44,15 +49,25 @@ pub const FarClass = struct {
     dither: u32 = 0,
 };
 
-/// shaders/shared.slang's `farClass` for `instance` of `mesh`, in the same arithmetic order.
+/// shaders/shared.slang's `farClass` then `handOver` for `instance` of `mesh`, in the same arithmetic order.
 pub fn farClass(view: View, mesh: baked.Mesh, far: Far, instance: Instance) FarClass {
+    const centre = @as(math.Vec3, instance.position) + math.rotate(instance.rotation, mesh.bounds[0..3].*) * @as(math.Vec3, @splat(instance.scale));
+    const d = math.length(centre - view.eye);
+    var f = switchClass(view, mesh, far, instance, d);
+    if (far.handover > 0 and d > far.handover) {
+        const h = @min(1 + @as(u32, @intFromFloat((d - far.handover) / far.handover_band * 15)), 16);
+        if (h >= 16) f = .{ .clusters = false, .voxels = false, .level = f.level, .dither = f.dither };
+        f.dither = @max(f.dither, h);
+    }
+    return f;
+}
+
+fn switchClass(view: View, mesh: baked.Mesh, far: Far, instance: Instance, d: f32) FarClass {
     var f: FarClass = .{};
     const levels = mesh.voxel_levels;
     if (levels.len == 0 or !(far.switch_px > 0)) return f;
     const l0 = levels[0];
     const size = l0.voxel_size * @as(f32, @floatFromInt(@max(l0.dims[0], l0.dims[1], l0.dims[2])));
-    const centre = @as(math.Vec3, instance.position) + math.rotate(instance.rotation, mesh.bounds[0..3].*) * @as(math.Vec3, @splat(instance.scale));
-    const d = math.length(centre - view.eye);
     const into = d - size * instance.scale * view.proj_px / far.switch_px;
     if (into < 0) return f;
     f.voxels = true;

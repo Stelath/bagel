@@ -106,6 +106,8 @@ pub const Selection = struct {
     /// This frame's patches, and how many did not fit in `max_patches`.
     patches: std.ArrayList(Patch),
     dropped: u32 = 0,
+    /// Metres drawn above the ground at most, which every box reaches up to: a canopy's highest crown top.
+    lift: f32 = 0,
 
     pub fn init(allocator: std.mem.Allocator, index: format.Index, ground: format.Ground) !Selection {
         const levels = std.math.log2_int_ceil(u32, @intFromFloat(@ceil(index.size / (2 * grid * first_quad)))) + 1;
@@ -192,7 +194,7 @@ pub const Selection = struct {
         const b = t.bounds[t.starts[level] + cz * t.cells[level] + cx];
         const x = t.ground.origin + @as(f32, @floatFromInt(cx)) * side;
         const z = t.ground.origin + @as(f32, @floatFromInt(cz)) * side;
-        return .{ .{ x, b[0], z }, .{ x + side, b[1], z + side } };
+        return .{ .{ x, b[0], z }, .{ x + side, b[1] + t.lift, z + side } };
     }
 
     /// This frame's ranges and morphs, from the projection, as both `select` and the vertex shader use them.

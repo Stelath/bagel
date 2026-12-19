@@ -21,6 +21,7 @@ test {
     _ = regions;
     _ = @import("density.zig");
     _ = @import("cover.zig");
+    _ = @import("canopy.zig");
 }
 
 const size = 1024;

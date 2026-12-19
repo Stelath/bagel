@@ -41,7 +41,8 @@ struct View {
     // both 0 without it.
     uint dither; // xored into the band's `bayer` value
     uint frame; // salts the hashes of the alpha test's cutoff and the splats' keep
-    uint _pad0, _pad1;
+    float handover; // past it instances give way to the canopy over `handover_band` metres (see `handOver`); 0 for none
+    float handover_band;
 };
 
 /// A baked mesh in the geometry stream.
@@ -136,6 +137,37 @@ FarClass farClass(View view, BakedMesh m, float scale, float d) {
     return f;
 }
 
+/// The hand-over's dither at distance `d`: instances keep the pixels whose `bayer` is at least it, the canopy
+/// (shaders/canopy.slang) the rest. 0 nearer than `view.handover` or without one, 16 past the band.
+uint handoverOf(View view, float d) {
+    if (!(view.handover > 0) || d <= view.handover) return 0;
+    return min(1 + uint((d - view.handover) / view.handover_band * 15), 16u);
+}
+
+/// `f` for an instance `d` from the eye, past the hand-over too: drawn neither way past its band, its clusters
+/// keeping their share of it in it. Its voxels draw in the band's draw, which takes the hand-over's share itself.
+/// Same arithmetic as `lod.handOver`.
+FarClass handOver(View view, FarClass f, float d) {
+    uint h = handoverOf(view, d);
+    if (h >= 16) {
+        f.clusters = false;
+        f.voxels = false;
+    }
+    if (h > 0) f.dither = max(f.dither, h);
+    return f;
+}
+
+/// A value in [0, 1) from two words and a salt.
+float hash01(uint2 p, uint salt) {
+    uint h = p.x * 0x8da6b343u ^ p.y * 0xd8163841u ^ salt * 0xcb1ab31fu;
+    h ^= h >> 16;
+    h *= 0x7feb352du;
+    h ^= h >> 15;
+    h *= 0x846ca68bu;
+    h ^= h >> 16;
+    return float(h >> 8) / 16777216.0;
+}
+
 /// A 4x4 ordered-dither value from 0 to 15 for pixel `p`.
 uint bayer(uint2 p) {
     static const uint m[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
@@ -158,6 +190,8 @@ static const uint TWO_SIDED_LIST = 1;
 /// forward pass shades.
 static const uint NO_ID = 0xffffffff;
 static const uint TERRAIN_ID = 0xfffffffe;
+/// Where the canopy (shaders/canopy.slang) is nearest, which its own forward pass shades too.
+static const uint CANOPY_ID = 0xfffffffd;
 // From here up to TERRAIN_ID, a voxel splat: its index in the order of the far list's splat starts. Pair ids stay below.
 static const uint VOXEL_BASE = 1u << 29;
 

@@ -163,7 +163,8 @@ void cs_first(uint3 id : SV_DispatchThreadID) {
         retest[counts[0].retest_instances.add(1)] = index;
         return;
     }
-    FarClass f = farClass(view, mesh, inst.scale, length(centre - view.eye.xyz));
+    float d = length(centre - view.eye.xyz);
+    FarClass f = handOver(view, farClass(view, mesh, inst.scale, d), d);
     if (f.voxels) appendFar(index, mesh, f, true);
     if (f.clusters) retest[view.instance_total + counts[0].walk_instances.add(1)] = index | f.dither << 28;
 }
@@ -193,7 +194,8 @@ void cs_second(uint3 id : SV_DispatchThreadID) {
         float3 centre = inst.position + rotate(inst.rotation, mesh.bounds.xyz) * inst.scale;
         float radius = mesh.bounds.w * inst.scale;
         if (hidden(centre, radius)) continue;
-        FarClass f = farClass(view, mesh, inst.scale, length(centre - view.eye.xyz));
+        float d = length(centre - view.eye.xyz);
+        FarClass f = handOver(view, farClass(view, mesh, inst.scale, d), d);
         if (f.voxels && i % WALK_LANES == 0) appendFar(index, mesh, f, false);
         if (f.clusters) walk(index, i % WALK_LANES, inst, mesh, centre, radius, f.dither, false);
     }

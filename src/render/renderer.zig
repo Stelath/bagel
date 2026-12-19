@@ -35,6 +35,7 @@ const Sky = @import("sky.zig").Sky;
 const sky_bindings = @import("sky.zig").bindings;
 const terrain = @import("terrain.zig");
 const Terrain = terrain.Terrain;
+const Canopy = @import("canopy.zig").Canopy;
 const streamed = @import("streamed.zig");
 const shadow = @import("shadow.zig");
 const world = @import("../world/world.zig");
@@ -78,6 +79,7 @@ comptime {
 pub const no_id = 0xffff_ffff;
 pub const voxel_base = 1 << 29;
 pub const terrain_id = 0xffff_fffe;
+pub const canopy_id = 0xffff_fffd;
 
 /// Instances in the stream at most: their indices share a word with flags in selection's lists.
 pub const max_instances = 1 << 25;
@@ -224,6 +226,8 @@ pub const Renderer = struct {
     /// A baked world's ground and streamed instances, from `drawWorld` on.
     terrain: ?Terrain = null,
     streamed: ?streamed.Streamed = null,
+    /// The world's forest past `far.handover`, from `drawCanopy` on.
+    canopy: ?Canopy = null,
     /// The sun's shadows, and the passes that draw them.
     shadows: shadow.Settings = .{},
     cascades: shadow.Cascades,
@@ -454,6 +458,7 @@ pub const Renderer = struct {
         self.sets.deinit(allocator);
         if (self.terrain) |*t| t.deinit(allocator);
         if (self.streamed) |*s| s.deinit(allocator);
+        if (self.canopy) |*c| c.deinit(allocator);
     }
 
     /// Draws `w`'s terrain, its ground blended from `layers` (see shaders/terrain.slang), and its streamed
@@ -463,6 +468,16 @@ pub const Renderer = struct {
         self.terrain = try .init(self.device, allocator, w.index, w.ground, layers, self.texture_size, sky_bindings, self.sky.resources());
         self.streamed = try .init(allocator, w, world_kinds);
         self.stale = true;
+    }
+
+    /// Draws the forest of the world `drawWorld` draws past `handover` metres from the eye from the world's canopy
+    /// maps `shape` and `look` (src/world/format.zig), and its instances only nearer than that and over the
+    /// `far.handover_band` past it, from the next frame on.
+    pub fn drawCanopy(self: *Renderer, allocator: std.mem.Allocator, shape: []const u8, look: []const u8, handover: f32) !void {
+        const t = if (self.terrain) |*t| t else return error.NoWorldDrawn;
+        self.canopy = try .init(self.device, allocator, t, self.view_buffer, shape, look, sky_bindings, self.sky.resources());
+        t.selection.lift = self.canopy.?.top;
+        self.far.handover = handover;
     }
 
     /// Uploads what one `World.update` changed, before the frame that should show it.
@@ -530,7 +545,7 @@ pub const Renderer = struct {
         }
         const own = self.switch_px.items[i];
         const fits = levels + self.baked.items[i].voxel_levels.len <= max_far_levels;
-        return .{ .switch_px = if (!fits or !(self.far.switch_px > 0)) 0 else if (own > 0) own else self.far.switch_px, .band = self.far.band };
+        return .{ .switch_px = if (!fits or !(self.far.switch_px > 0)) 0 else if (own > 0) own else self.far.switch_px, .band = self.far.band, .handover = self.far.handover, .handover_band = self.far.handover_band };
     }
 
     /// Copies `instances` to the GPU, to be drawn with `mesh` every frame from the next one on.
@@ -601,9 +616,12 @@ pub const Renderer = struct {
             .walk_threads = walkThreads(stream.instance_count),
             .dither = dither,
             .frame = salt,
+            .handover = self.far.handover,
+            .handover_band = self.far.handover_band,
         }));
         d.writeBuffer(self.tone_buffer, 0, std.mem.asBytes(&shared.Tone{ .exposure = environment.exposureScale() * light_unit, .curve = @backingInt(environment.tone_curve) }));
         if (self.terrain) |*t| t.prepare(d, view.view_proj, v, view.ray, size);
+        if (self.canopy) |*c| c.prepare(d, &self.terrain.?, v.eye, self.far.handover);
         for (self.sets.items) |set| {
             const plain = self.meshes.items[set.mesh].plain;
             d.writeBuffer(set.camera, 0, std.mem.asBytes(&shared.Camera{
@@ -667,6 +685,7 @@ pub const Renderer = struct {
         });
         self.label("visibility 1");
         if (self.terrain) |*t| t.draw(&pass, t.id_pipeline, t.id_group);
+        if (self.canopy) |*c| c.draw(&pass, c.id_pipeline, c.id_group);
         // Without pass two its lists are empty, or frozen; either way they draw here.
         self.drawLists(&pass, 0, if (occluding) list_count else 2 * list_count);
         self.drawFar(&pass, 0, if (occluding) 1 else 2);
@@ -726,6 +745,7 @@ pub const Renderer = struct {
             pass.drawIndexedIndirect(set.args, 0);
         }
         if (self.terrain) |*t| t.draw(&pass, t.pipeline, t.group);
+        if (self.canopy) |*c| c.draw(&pass, c.pipeline, c.group);
         pass.end();
 
         var tone_group = targets.tone_group;

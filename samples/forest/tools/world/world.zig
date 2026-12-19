@@ -18,6 +18,7 @@ const density = @import("density.zig");
 const cover = @import("cover.zig");
 const placement = @import("placement.zig");
 const regions = @import("regions.zig");
+const canopy = @import("canopy.zig");
 const format = @import("world_format");
 
 pub const spacing: f32 = 2.0;
@@ -39,9 +40,11 @@ pub const Params = struct {
     /// Side of the world in metres: a multiple of 256 from 512 up.
     size: f32 = placement.full_size,
     targets: density.Targets = .{},
+    /// Each kind's voxel form, for the canopy maps (canopy.zig); none without any.
+    forms: [placement.kind_count]?canopy.Form = @splat(null),
 };
 
-pub const stages = [_][]const u8{ "erosion", "detail", "flow", "stream", "maps", "placement", "regions" };
+pub const stages = [_][]const u8{ "erosion", "detail", "flow", "stream", "maps", "placement", "regions", "canopy" };
 
 pub const map_names = blk: {
     var names: [density.kinds.len + 1 + cover.layers.len][]const u8 = undefined;
@@ -67,6 +70,8 @@ pub const World = struct {
     calibration: density.Calibration,
     placed: placement.Placed,
     grid: regions.Grid,
+    /// Null when no kind has a voxel form.
+    canopy: ?canopy.Maps,
     seconds: [stages.len]f64,
 
     pub fn deinit(w: World, gpa: std.mem.Allocator) void {
@@ -78,6 +83,7 @@ pub const World = struct {
         gpa.free(w.area);
         w.placed.deinit(gpa);
         w.grid.deinit(gpa);
+        if (w.canopy) |c| c.deinit(gpa);
     }
 
     /// The density maps as placement reads them, in world coordinates.
@@ -229,7 +235,16 @@ pub fn generate(gpa: std.mem.Allocator, io: std.Io, p: Params) !World {
 
     // 7. Regions.
     out.grid = try regions.group(gpa, out.placed, p.size, out.regionSide());
+    errdefer out.grid.deinit(gpa);
     Lap.lap(&out, io, &clock, 6);
+
+    // 8. The canopy, from the placement and the kinds' voxel forms.
+    out.canopy = null;
+    for (p.forms) |f| if (f != null) {
+        out.canopy = try canopy.build(gpa, out.placed, out.ground, p.forms, m, spacing * map_factor, -p.size / 2);
+        break;
+    };
+    Lap.lap(&out, io, &clock, 7);
     return out;
 }
 
@@ -240,6 +255,8 @@ pub const Written = struct {
     index: usize,
     height: usize,
     maps: [map_names.len]usize,
+    /// Both canopy maps', 0 without them.
+    canopy: usize,
     stream: usize,
     regions: usize,
 };
@@ -286,7 +303,7 @@ pub fn write(gpa: std.mem.Allocator, io: std.Io, w: World, dir: std.Io.Dir) !Wri
         .high = hi,
         .texels = @intCast(w.m),
         .map_spacing = spacing * map_factor,
-        .maps = .of(&map_names),
+        .maps = if (w.canopy == null) .of(&map_names) else .of(&(map_names ++ canopy.names)),
         .region_side = @intCast(w.regionSide()),
         .region_size = region_size,
         .densest = densest,
@@ -300,6 +317,11 @@ pub fn write(gpa: std.mem.Allocator, io: std.Io, w: World, dir: std.Io.Dir) !Wri
         var buffer: [64]u8 = undefined;
         bytes.* = try Out.file(&sha, io, dir, try std.fmt.bufPrint(&buffer, "{s}.r8", .{name}), map);
     }
+    result.canopy = 0;
+    if (w.canopy) |c| for (canopy.names, [_][]const u8{ c.shape, c.look }) |name, map| {
+        var buffer: [64]u8 = undefined;
+        result.canopy += try Out.file(&sha, io, dir, try std.fmt.bufPrint(&buffer, "{s}.r8", .{name}), map);
+    };
     const stream_bytes = try stream.encode(gpa, w.stream, -w.size / 2);
     defer gpa.free(stream_bytes);
     result.stream = try Out.file(&sha, io, dir, "stream.bin", stream_bytes);

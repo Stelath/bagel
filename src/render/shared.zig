@@ -55,7 +55,9 @@ pub const View = extern struct {
     /// From `Taa`: xored into the band's dither value, and the salt of the alpha test's and splats' hashes; 0 without it.
     dither: u32 = 0,
     frame: u32 = 0,
-    _pad: [2]u32 = @splat(0),
+    /// Past this distance instances give way to the canopy over `handover_band` metres (`lod.Far`); 0 for none.
+    handover: f32 = 0,
+    handover_band: f32 = 0,
 };
 
 /// What shaders/taa.slang gets.
@@ -340,6 +342,11 @@ test "layouts match slangc's reflection" {
         try expectLayout(t.Uniform, terrain.value, "terrain");
         try expectLayout(t.Patch, terrain.value, "patches");
         try expectLayout(t.GroundUniform, terrain.value, "ground");
+        const canopy = try parse("canopy", format);
+        defer canopy.deinit();
+        try expectLayout(View, canopy.value, "view");
+        try expectLayout(t.Uniform, canopy.value, "terrain");
+        try expectLayout(t.Patch, canopy.value, "patches");
         const terrain_shadow = try parse("terrainshadow", format);
         defer terrain_shadow.deinit();
         try expectLayout(@import("shadow.zig").Sweep, terrain_shadow.value, "sweep");

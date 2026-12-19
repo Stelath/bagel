@@ -110,11 +110,25 @@ pub const GroundLayer = struct {
     map: []const u8,
 };
 
+/// The forest `App.drawWorld` draws past the hand-over from two of the world's maps, instead of its instances.
+pub const WorldCanopy = struct {
+    /// The world's maps (as its index names them) of the canopy's shape and look (see `format.readMap`), which
+    /// a world bake writes from its placement and each kind's voxel form.
+    shape: []const u8,
+    look: []const u8,
+    /// Metres from the camera past which the world's instances give way to the canopy, over the
+    /// `Renderer.far.handover_band` metres after it, past which none are drawn. The world's radius
+    /// (`App.openWorld`) must reach the band's end, and need reach no further.
+    handover: f32,
+};
+
 pub const WorldDrawing = struct {
     /// Kinds not listed are not drawn.
     kinds: []const WorldKind,
     /// The ground's layers, 1 to 8. Each pixel blends at most the three that weigh most there.
     ground: []const GroundLayer,
+    /// Null for instances as far as the world's radius and bare ground past it.
+    canopy: ?WorldCanopy = null,
 };
 
 /// Engine state handed to the game's `init` and `update`. An entry point runs
@@ -150,6 +164,9 @@ pub const App = struct {
     stats_pending: bool = false,
     /// Opened by `openWorld`.
     world: ?World = null,
+    /// Cleared by `--without canopy`, before the game's `init`: a game then draws its world's forest from its
+    /// instances to the horizon, the canopy's reference.
+    canopy: bool = true,
 
     /// Called by the entry point; `device` must outlive the App.
     pub fn init(allocator: std.mem.Allocator, io: std.Io, device: *gpu.Device) !App {
@@ -228,6 +245,19 @@ pub const App = struct {
             read += 1;
         }
         try self.renderer.drawWorld(self.allocator, w, kinds, layers);
+        const c = d.canopy orelse return;
+        if (w.radius < c.handover + self.renderer.far.handover_band) {
+            std.log.err("drawWorld: the world's radius, {d} m, ends before the canopy's hand-over and its band, {d} m", .{ w.radius, c.handover + self.renderer.far.handover_band });
+            return error.WorldRadiusShort;
+        }
+        const shape = try w.readMap(self.allocator, c.shape);
+        defer self.allocator.free(shape);
+        const look = try w.readMap(self.allocator, c.look);
+        defer self.allocator.free(look);
+        self.renderer.drawCanopy(self.allocator, shape, look, c.handover) catch |err| {
+            std.log.err("drawWorld: canopy maps '{s}' and '{s}': {t}", .{ c.shape, c.look, err });
+            return err;
+        };
     }
 
     /// Updates the world until every region within its radius of the camera is loaded and on the GPU. For
