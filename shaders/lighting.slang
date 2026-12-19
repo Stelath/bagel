@@ -96,7 +96,8 @@ static bool wetted = false;
 void wet(inout float3 base_color, inout float roughness, float metallic, bool foliage, float up) {
     float w = sky.fog.w * (foliage ? 0.5 : 1) * lerp(0.6, 1, saturate(up));
     float porosity = saturate((roughness - 0.5) / 0.4);
-    base_color *= lerp(1, lerp(1, 0.2, porosity), w * (1 - metallic));
+    // Wholly porous, as dark as the ground's rule makes it, so grass fading into the ground matches it.
+    base_color *= lerp(1, lerp(1, 0.45, porosity), w * (1 - metallic));
     roughness = lerp(roughness, foliage ? 0.35 : 0.1, w * lerp(1, 0.5, porosity));
 }
 
@@ -108,8 +109,9 @@ void wetGround(inout Surface s) {
 }
 #endif
 
-/// Radiance leaving `s` towards `eye`, as the camera sees it.
-float3 shade(Surface s, float3 eye) {
+/// Radiance leaving `s` towards `eye`, as the camera sees it, with the sun's light times `contact` and the specular
+/// times `specular`.
+float3 shade(Surface s, float3 eye, float contact = 1, float specular = 1) {
 #ifdef WEATHER
     if (!wetted) wet(s.base_color, s.roughness, s.metallic, s.foliage, s.geo.y);
 #endif
@@ -119,7 +121,7 @@ float3 shade(Surface s, float3 eye) {
     float3 l = sky.sun_direction.xyz;
     float n_dot_l = dot(n, l);
     uint cascade;
-    float3 sun = sky.sun_illuminance.rgb * sunVisibility(s.position, s.geo, cascade);
+    float3 sun = sky.sun_illuminance.rgb * sunVisibility(s.position, s.geo, cascade) * contact;
     sun *= cascadeTint(cascade);
     float3 diffuse = s.base_color * (1 - s.metallic);
     float3 f0 = lerp(float3(0.04), s.base_color, s.metallic);
@@ -128,20 +130,20 @@ float3 shade(Surface s, float3 eye) {
     float3 direct = 0;
     if (n_dot_l > 0) {
         float3 h = normalize(v + l);
-        float3 specular = distributionGGX(saturate(dot(n, h)), alpha) * visibilitySmithGGX(n_dot_v, n_dot_l, alpha) * fresnelSchlick(saturate(dot(v, h)), f0);
-        direct = (diffuse / PI + specular) * sun * n_dot_l;
+        float3 highlight = distributionGGX(saturate(dot(n, h)), alpha) * visibilitySmithGGX(n_dot_v, n_dot_l, alpha) * fresnelSchlick(saturate(dot(v, h)), f0);
+        direct = (diffuse / PI + highlight * specular) * sun * n_dot_l;
     } else if (s.foliage) {
         // shortcut: the leaf passes on its own colour, as much as it reflects; add a transmission colour to the
         // material when an asset needs another value.
         direct = diffuse / PI * sun * -n_dot_l;
     }
-    float3 ambient = (diffuse + specularAlbedo(f0, s.roughness, n_dot_v)) * skyIrradiance(n) / PI;
+    float3 ambient = (diffuse + specularAlbedo(f0, s.roughness, n_dot_v) * specular) * skyIrradiance(n) / PI;
     if (s.foliage) ambient += diffuse * skyIrradiance(-n) / PI;
     if (gi.on != 0) {
         // The gathered light in place of the open sky's; the sky's specular by the share of it the cones kept.
         float3 open = skyIrradiance(n);
         float3 e = giAt(s.position);
-        ambient = diffuse * e / PI + specularAlbedo(f0, s.roughness, n_dot_v) * open / PI * giKept(e, s.foliage ? open + skyIrradiance(-n) : open);
+        ambient = diffuse * e / PI + specularAlbedo(f0, s.roughness, n_dot_v) * specular * open / PI * giKept(e, s.foliage ? open + skyIrradiance(-n) : open);
     }
     return applyHaze(direct + ambient, s.position);
 }

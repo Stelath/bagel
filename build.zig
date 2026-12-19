@@ -82,7 +82,7 @@ pub fn build(b: *std.Build) void {
     tests.addImport("world_format", worldFormat(b, b));
     const meshoptimizer_lib = meshoptimizer(b, b); // before the loop, so both packages are fetched in one pass
     // The shared-struct test compares Zig layouts with slangc's reflection for every format.
-    for ([_][]const u8{ "cull", "select", "visibility", "resolve", "tone", "atmosphere", "skyprobe", "terrain", "pyramid", "voxel", "terrainshadow", "taa", "canopy", "gi", "water" }) |name| for ([_]Gpu{ .metal, .vulkan, .webgpu }) |gpu| {
+    for ([_][]const u8{ "cull", "select", "visibility", "resolve", "tone", "atmosphere", "skyprobe", "terrain", "pyramid", "voxel", "terrainshadow", "taa", "canopy", "gi", "water", "grassgen" }) |name| for ([_]Gpu{ .metal, .vulkan, .webgpu }) |gpu| {
         const slangc, _ = slangCompile(b, b, name, gpu, null) orelse return;
         slangc.addArg("-reflection-json");
         const json = slangc.addOutputFileArg(b.fmt("{s}.json", .{name}));
@@ -324,7 +324,7 @@ fn addWeb(
     wasm.entry = .disabled; // the page calls the exports; there is no main
     wasm.rdynamic = true;
     // The default megabyte overflows in a Debug build: the self-test's setup keeps several large structs on the stack.
-    wasm.stack_size = 8 << 20;
+    wasm.stack_size = 9 << 20;
 
     const web = b.step("web", "Build the game for the browser into zig-out/web");
     // A fixed name so the static page in web/ can fetch it.
@@ -333,7 +333,7 @@ fn addWeb(
 }
 
 /// The engine's shaders, each embedded as "shaders/<name>" in the active backend's format.
-const shaders = [_][]const u8{ "cull", "mesh", "select", "visibility", "resolve", "tone", "reference", "furnace", "sampling", "atmosphere", "skylight", "skyprobe", "terrain", "heightprobe", "pyramid", "far", "voxel", "depthprobe", "terrainshadow", "shadowlayer", "taa", "canopy", "gibuild", "giinject", "gi", "giprobe", "meter", "water", "watercopy", "waterprobe", "weatherprobe" };
+const shaders = [_][]const u8{ "cull", "mesh", "select", "visibility", "resolve", "tone", "reference", "furnace", "sampling", "atmosphere", "skylight", "skyprobe", "terrain", "heightprobe", "pyramid", "far", "voxel", "depthprobe", "terrainshadow", "shadowlayer", "taa", "canopy", "gibuild", "giinject", "gi", "giprobe", "meter", "water", "watercopy", "waterprobe", "grassgen", "grass", "contact", "grasslight", "weatherprobe" };
 
 /// slangc's target name and the output extension for each backend.
 const shader_formats = std.EnumArray(Gpu, [2][]const u8).init(.{
@@ -347,6 +347,7 @@ const shader_formats = std.EnumArray(Gpu, [2][]const u8).init(.{
 const weather_shaders = [_][2][]const u8{
     .{ "resolve", "WEATHER" }, .{ "mesh", "WEATHER" },     .{ "terrain", "WEATHER" },      .{ "canopy", "WEATHER" },   .{ "water", "WEATHER" },
     .{ "gi", "WEATHER" },      .{ "skylight", "WEATHER" }, .{ "giinject", "MEAN_CLOUDS" }, .{ "skyprobe", "WEATHER" },
+    .{ "grass", "WEATHER" },   .{ "grasslight", "WEATHER" },
 };
 
 fn addShaders(b: *std.Build, engine: *std.Build.Dependency, bagel: *std.Build.Module, gpu: Gpu) void {
@@ -373,7 +374,7 @@ fn slangCompile(b: *std.Build, engine: *std.Build, name: []const u8, gpu: Gpu, d
     slangc.addArgs(&.{ "-fvk-use-entrypoint-name", "-target", shader_formats.get(gpu)[0] });
     if (define) |d| slangc.addArg(b.fmt("-D{s}", .{d}));
     // shortcut: the imported files are listed by hand, because Zig cannot read the dep files slangc writes on Windows; use -depfile again once it can.
-    for ([_][]const u8{ "shared", "sky", "lighting", "air", "heightfield", "shadow", "cones", "watermedium" }) |imported| slangc.addFileInput(engine.path(b.fmt("shaders/{s}.slang", .{imported})));
+    for ([_][]const u8{ "shared", "sky", "lighting", "air", "heightfield", "shadow", "cones", "watermedium", "blade" }) |imported| slangc.addFileInput(engine.path(b.fmt("shaders/{s}.slang", .{imported})));
     slangc.addArg("-o");
     return .{ slangc, slangc.addOutputFileArg(b.fmt("{s}{s}.{s}", .{ name, if (define != null) "_weather" else "", shader_formats.get(gpu)[1] })) };
 }

@@ -7,6 +7,7 @@
 import shared;
 import heightfield;
 import lighting;
+import sky;
 
 /// Mirrored by `terrain.max_layers`.
 static const uint MAX_LAYERS = 8;
@@ -18,7 +19,8 @@ struct Ground {
     float4 mean[MAX_LAYERS]; // rgb: the layer's mean base colour, linear; a: its mean height
     float4 tiling[MAX_LAYERS]; // x: repeats per metre; y: mean roughness
     uint layers;
-    uint _pad0, _pad1, _pad2;
+    uint contact; // 1 while `contact` holds the contact shadows
+    uint _pad1, _pad2;
 };
 
 ConstantBuffer<View> view;
@@ -32,6 +34,7 @@ Texture2DArray<float4> ground_color; // a layer per ground layer: sRGB base colo
 Texture2DArray<float4> ground_normal; // tangent-space x and y, green up the image
 Texture2DArray<float4> ground_roughness; // roughness in green
 SamplerState ground_sampler; // trilinear, repeating, anisotropic
+Texture2D<float4> contact; // r the sun's visibility in screen space, contact.slang's; only fs_main reads it
 
 /// The second, larger repeat of each layer: this many times the first, and turned, so the two never line up.
 static const float SECOND_REPEAT = 4.37;
@@ -259,7 +262,8 @@ Surface groundAt(float2 pixel, float3 world) {
 
 [shader("fragment")]
 float4 fs_main(VsOut input) : SV_Target {
-    return float4(shade(groundAt(input.position.xy, input.world), view.eye.xyz), 1);
+    float c = ground.contact != 0 ? contact.SampleLevel(sky_sampler, input.position.xy / view.size, 0).r : 1.0;
+    return float4(shade(groundAt(input.position.xy, input.world), view.eye.xyz, c), 1);
 }
 
 /// The visibility pass's: the terrain's id, so the resolve leaves its pixels to fs_main.

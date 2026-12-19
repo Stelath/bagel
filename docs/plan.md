@@ -80,7 +80,7 @@ Each one ends with something that runs in `samples/forest`.
 | 8 | Regional proxies (canopy built; cost met, skyline at its bound) | The farthest regions draw as one aggregate each and keep no per-instance data in memory. |
 | 9 | Shadows (built; two checks open, see its results) | Sun shadows from every representation, plus screen-space shadows for detail too small for a shadow map. |
 | 10 | Hybrid GI (built as voxel cones alone; see its results) | Screen-space GI near the camera, voxel GI beyond it, blended. |
-| 11 | Grass and ground clutter (trial done, planned below) | Dense ground cover generated on the GPU from the terrain's density maps, with no stored instances. |
+| 11 | Grass and ground clutter (blades built, see their results; clutter to come) | Dense ground cover generated on the GPU from the terrain's density maps, with no stored instances. |
 | 12 | Weather (trial done, planned below) | Fog, drawn clouds that shade the ground, and wetness, driven from the environment state, so lighting and tone mapping follow the weather. |
 | 13 | Water (built; see its results) | A stream with a rock bed runs through the terrain: a water surface that reflects and refracts from the screen, and wet banks. |
 
@@ -1441,6 +1441,30 @@ Frame GPU ms in a meadow at eye height:
 
 1. Blades: `src/render/grass.zig`, `shaders/grassgen.slang`, `shaders/grass.slang`, `shaders/contact.slang`, with small edits to the shared shaders, the terrain, the renderer, the game interface and both entries. After milestone 8's canopy lands, since both touch the terrain.
 2. Clutter from scanned meshes through the same generator.
+
+### Results of part 1: grass blades built (19 December 2026, Apple Silicon Mac; the writer's numbers unless marked rerun)
+
+- **Built** as the design says: a CPU pick of 4 m tiles in the frustum; a compute pass that makes the blades each frame from the height field and the ground weights (16 bytes a blade, three lists, blades past a list's capacity dropped and counted); quadratic Bezier strips of 15, 7 and 3 vertices switching at 6 and 18 m, 16 blades an instance, drawn as an id class of their own and shaded forward; 400 blades a square metre to 4 m, thinning with distance, out to 60 m; a screen-space contact pass of 8 steps over 0.5 m for terrain and grass near the camera. A ground layer says what it grows (`blades`: density, height, colour); the sample's meadow grows grass; `--without grass`.
+- **Second round, for the cost**: mid and far blades are lit once a blade at root and tip by a compute pass after the cascades and the gather, and the forward pass interpolates; only the near level shades a pixel. Past the mid level blades thin to 35% and widen to keep their cover. The contact pass runs at half size with a fixed offset a pixel (an offset a frame failed the still-camera line). Vertex outputs shrank, which mattered as much as the light pass.
+- **Under indirect light** grass gathers with the ground's up normal and is not splatted into the clipmap; the sward's own occlusion of the sky was dropped. Blades keep a quarter of their specular near the eye and none once they have the ground's look, which removes a white sheen on backlit grass at 07:00; they fade to the ground's look over the whole radius.
+
+| Check | Result |
+|---|---|
+| 1, 2, 10. Cost added (2.0 ms asked) | Meadow 1.62 to 1.67 ms at 1920x1080 and 1.89 to 1.94 at 3024x1964 (one run 2.0); hilltop 1.54 to 1.57 and 1.79; views 0 and 1 within noise; the browser's meadow 0.75. Lowest of 2 to 3 runs on a shared GPU. First round: 2.4 to 2.75 |
+| 3. Contact pass | 0.18 ms at 1920x1080 |
+| 4. Blades | 93,347 in the meadow at 1920x1080, none dropped; lists sized from the surface's height at creation |
+| 5. Fade | Steps between bands 4.74 and 4.22 (5 asked) |
+| 6. Still camera | Mean 0.41 to 0.52 of 255; 0.48 to 0.70% of pixels over 8 (1 asked) |
+| 7. Roots | Within 0.15 mm of the drawn terrain |
+| 8. Placement | First round: views 0 and 1 unchanged but for 8 pixels by 1; grass weight 0.1% where rock shows, none on the stream's bed. Not remeasured |
+| 9. Shadowed over lit | 0.20 (0.5 asked; 0.47 in the first round) |
+
+- **Found in the merge's rerun and fixed here**: the light pass packed its colours with `f32tof16`, for which slangc declares 16-bit float and integer types in SPIR-V; the validation layer reported 4 errors (a Vulkan device need not have them). Half floats are now packed by hand. A variable slangc warned might be read unset is set.
+- Ten new self-test lines, each seen to fail under a deliberate break but one: with blades already wearing the ground's look at the radius, nothing fails when the shrink at the far end is removed.
+- **Seen** (the meadow at noon and a stream's bank looked at, rerun): a continuous sward that passes into the ground's texture with no line; the bed bare, grass on the banks. Sparse blades stand in the water's shallow edge, where the ribbon reaches past the bare bed: generation does not know the water's level. The writer reports the contact shadows at one's feet as a fixed fine grain that will slide over the ground as the camera moves (not looked at in motion), and a fast run smearing under anti-aliasing in the middle distance.
+- **The browser's stack was raised from 8 to 9 MB**: its Debug build overflowed before the grass's test ran and the cause was not found; main alone is within about 256 KB of the old limit.
+- **Rerun on the merged tree**: engine tests 61 of 61 steps, sample tests 21 of 21; self-test on Metal and Vulkan at three sizes, 360, 360 and 359 lines, none failing, and with scanned assets 360, 359 and 358; Vulkan's validation layer loaded and silent after the fix; the browser 686 lines with and without compressed textures.
+- **Owed**: blades in the water's edge; what fills the browser's stack; lists that follow a window made taller; clean costs; wind (milestone 12); scanned clutter (part 2).
 
 ## Milestone 12 plan: weather
 
