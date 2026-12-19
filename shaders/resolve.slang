@@ -77,7 +77,7 @@ float3 voxel(uint splat) {
     Instance inst = instances[far_list[FAR_HEADER + far_list[lo] + local / l.count]];
     uint record = l.first + local % l.count;
     float3 world = voxelCentre(l, inst, voxels[view.far_positions + record / 4][record % 4]);
-    return shadeVoxel(voxels[FAR_RECORDS + record], inst.rotation, world, view.eye.xyz);
+    return shadeVoxel(voxels[FAR_RECORDS + record], splat, inst.rotation, world, view.eye.xyz);
 }
 
 [shader("vertex")]

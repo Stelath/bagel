@@ -49,7 +49,7 @@ VsOut vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     if (px < 1) side = hash01(uint2(index, record), 7) < px * px ? side / max(px, 1e-6) : 0;
     // Placed anywhere in the voxel's square, fixed per instance and voxel, and a pixel further: centred, voxels a
     // few pixels wide cover the pixel centres nearest theirs far more often than the rest, in stripes.
-    float2 shift = (float2(hash01(uint2(index, record), 8), hash01(uint2(index, record), 9)) - 0.5) * min(voxel - side + dist / view.proj_px, voxel);
+    float2 shift = (float2(hash01(uint2(index, record), 8), hash01(uint2(index, record), 9)) - 0.5) * clamp(voxel - side + dist / view.proj_px, 0, voxel);
     float2 c = float2((corner & 1) != 0 ? 0.5 : -0.5, (corner & 2) != 0 ? 0.5 : -0.5) * side + shift;
     VsOut o;
     o.position = mul(view.view_proj, float4(world + normalize(view.ray_x.xyz) * c.x + normalize(view.ray_y.xyz) * c.y, 1));
