@@ -264,13 +264,13 @@ pub const Voxel = extern struct {
     albedo: [3]u8,
     /// Unorm: the share of the voxel's face, seen along x, y and z, that its surfaces cover.
     coverage: [3]u8,
-    /// Unorm: the normals' weighted second moment, E[w n n^T], diagonal xx, yy, zz. The weight w is 1 for
-    /// two-sided alpha-tested surfaces (foliage) and 0.5 for others, so the trace is the foliage share plus
-    /// half the rest.
+    /// Unorm: the normals' weighted second moment, E[w n n^T], diagonal xx, yy, zz. The weight w is 1 for thin
+    /// surfaces (two-sided and open, as leaves are: tools/bake/voxel.zig's `thinMaterials`) and 0.5 for others, so
+    /// the trace is the thin share plus half the rest.
     moment_diagonal: [3]u8,
     /// Snorm: twice the second moment's xy, xz and yz.
     moment_off_diagonal: [3]i8,
-    /// Snorm: E[o n] with o 1 for surfaces other than foliage and 0 for foliage: their mean normal times their share.
+    /// Snorm: E[o n] with o 1 for surfaces other than thin ones and 0 for thin ones: their mean normal times their share.
     mean_normal: [3]i8,
     /// Unorm: mean roughness.
     roughness: u8,

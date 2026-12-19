@@ -271,11 +271,11 @@ pub const Renderer = struct {
         far_positions: u32,
         /// Far instances sorted by voxel draw, after `shared.far_header` words saying where each draw starts.
         far_list: gpu.Buffer,
-        /// Index buffer of every voxel draw: two triangles per record.
-        quads: gpu.Buffer,
+        /// Index buffer of every voxel draw: one triangle per record.
+        splat_indices: gpu.Buffer,
         /// Records of each far level.
         far_records: [max_far_levels]u32,
-        /// Where each voxel draw's indices start in `quads`.
+        /// Where each voxel draw's indices start in `splat_indices`.
         far_first: [2 * shared.far_slots]u32,
         far_level_count: u32,
         /// The far list's sort for each pass, and the voxel pipelines'.
@@ -608,7 +608,7 @@ pub const Renderer = struct {
         if (select) {
             var args: shared.Counts = .{ .lists = @splat(.{ .draw = .{ .index_count = cluster_indices.len, .instance_count = 0 } }), .far = undefined };
             for (&args.far, 0..) |*a, slot| a.* = .{ .draw = .{
-                .index_count = 6 * stream.far_records[slot % shared.far_slots / 2],
+                .index_count = 3 * stream.far_records[slot % shared.far_slots / 2],
                 .instance_count = 0,
                 .first_index = stream.far_first[slot],
             } };
@@ -754,7 +754,7 @@ pub const Renderer = struct {
     fn drawFar(self: *Renderer, pass: *gpu.RenderPass, from: usize, to: usize) void {
         const stream = self.stream.?;
         if (stream.instance_count == 0 or stream.far_level_count == 0) return;
-        pass.setIndexBuffer(stream.quads);
+        pass.setIndexBuffer(stream.splat_indices);
         for (0..2) |band| {
             pass.setPipeline(self.voxel_pipelines[band]);
             pass.setBindGroup(stream.voxel_groups[band]);
@@ -959,16 +959,16 @@ pub const Renderer = struct {
         const most_records = std.mem.max(u32, &far_records);
         // Each voxel draw's own indices carry its slot (slot << 20), since a shader cannot read the base vertex the
         // same way on every backend, nor the first instance in core WebGPU.
-        // shortcut: 96 bytes of indices a voxel record; one draw's would do with the slot in a uniform, if records grow large.
-        var quads: std.ArrayList(u32) = .empty;
-        defer quads.deinit(allocator);
+        // shortcut: 48 bytes of indices a voxel record; one draw's would do with the slot in a uniform, if records grow large.
+        var splat_indices: std.ArrayList(u32) = .empty;
+        defer splat_indices.deinit(allocator);
         var far_first: [2 * shared.far_slots]u32 = @splat(0);
         for (&far_first, 0..) |*first, slot| {
-            first.* = @intCast(quads.items.len);
+            first.* = @intCast(splat_indices.items.len);
             for (0..far_records[slot % shared.far_slots / 2]) |r|
-                try quads.appendSlice(allocator, &@as([6]u32, [_]u32{ 0, 1, 2, 2, 1, 3 } + @as(@Vector(6, u32), @splat(@intCast(slot << 20 | 4 * r)))));
+                try splat_indices.appendSlice(allocator, &@as([3]u32, @as(@Vector(3, u32), .{ 0, 1, 2 }) + @as(@Vector(3, u32), @splat(@intCast(slot << 20 | 4 * r)))));
         }
-        if (quads.items.len == 0) try quads.append(allocator, 0);
+        if (splat_indices.items.len == 0) try splat_indices.append(allocator, 0);
         // The voxel buffer: far levels, records, then positions four to a record's 16 bytes.
         const voxel_bytes = try allocator.alloc(u8, (shared.far_records + records.items.len + (positions.items.len + 3) / 4) * 16);
         defer allocator.free(voxel_bytes);
@@ -1009,7 +1009,7 @@ pub const Renderer = struct {
             .voxels = try self.upload(voxel_bytes, .{ .storage = true, .copy_src = true, .copy_dst = true }),
             .far_positions = far_positions,
             .far_list = try d.createBuffer(.{ .size = (shared.far_header + @as(u64, count)) * 4, .usage = .{ .storage = true, .copy_src = true } }),
-            .quads = try self.upload(std.mem.sliceAsBytes(quads.items), .{ .index = true, .copy_dst = true }),
+            .splat_indices = try self.upload(std.mem.sliceAsBytes(splat_indices.items), .{ .index = true, .copy_dst = true }),
             .far_records = far_records,
             .far_first = far_first,
             .far_level_count = if (most_records > 0) @intCast(far_levels.items.len) else 0,

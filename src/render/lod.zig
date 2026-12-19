@@ -29,8 +29,9 @@ pub const Far = struct {
     /// An instance whose voxel form's cube projects to fewer pixels than this is drawn from it, unless its mesh has a
     /// switch of its own; 0 for clusters at every distance, whatever a mesh's own.
     switch_px: f32 = 32,
-    /// Metres past the switch over which both are drawn, each keeping its share of an ordered dither.
-    band: f32 = 30,
+    /// Metres past the switch over which both are drawn, each keeping its share of an ordered dither. 30 cost
+    /// a millisecond from the air at 1920x1080, 15 seven tenths.
+    band: f32 = 15,
 };
 
 /// How an instance is drawn: shaders/shared.slang's `FarClass`.
@@ -57,7 +58,7 @@ pub fn farClass(view: View, mesh: baked.Mesh, far: Far, instance: Instance) FarC
     f.voxels = true;
     if (far.band > 0 and into < far.band) f.dither = 1 + @as(u32, @intFromFloat(into / far.band * 15)) else f.clusters = false;
     var voxel_px = l0.voxel_size * instance.scale * view.proj_px / d;
-    while (f.level + 1 < levels.len and voxel_px * 2 <= 1) {
+    while (f.level + 1 < levels.len and voxel_px <= 1) {
         voxel_px *= 2;
         f.level += 1;
     }

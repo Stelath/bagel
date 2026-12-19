@@ -257,7 +257,7 @@ pub const App = struct {
                     const args = &counts.lists;
                     for (counts.far) |a| {
                         self.stats.far_instances += a.draw.instance_count;
-                        self.stats.splats += @as(u64, a.draw.instance_count) * (a.draw.index_count / 6);
+                        self.stats.splats += @as(u64, a.draw.instance_count) * (a.draw.index_count / 3);
                     }
                     for (args, 0..) |a, l| {
                         self.stats.pairs += a.draw.instance_count;

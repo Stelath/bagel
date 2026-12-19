@@ -2,7 +2,8 @@
 //! src/render/baked.zig's `VoxelLevel`, `Brick` and `Voxel` lay them out. Built from point samples of the
 //! triangles, alpha-tested against their material's base colour, so a voxel holds what its surfaces look like
 //! from afar (Loubet and Neyret 2017): their colour, how much of each face they cover, their normals' second
-//! moment and the mean normal of the opaque ones, and their roughness.
+//! moment and the mean normal of the solid ones, and their roughness. Surfaces are thin, like leaves, or
+//! close a volume, like bark and rock, by `thinMaterials`.
 //!
 //! Deterministic on every machine: every sample's share is rounded to a fixed-point integer, so sums do not
 //! depend on the order they are taken in, and a coarser level's sums are exactly its samples' sums. Coverage is
@@ -33,7 +34,9 @@ const samples_per_cell = 1.25;
 const Sum = [14]i64;
 const fixed_one = 1 << 32;
 /// Coverage bitmaps: along each axis, for each finest voxel along it, which sub-cells of the face across
-/// the grid its samples cover; rows are the face's second axis, bits its first.
+/// the grid have their centre's ray along the axis cross a triangle inside that voxel where the alpha test
+/// passes; rows are the face's second axis, bits its first. Rays rather than marking every sub-cell a sample
+/// lands in, which counted a needle a hundredth of a sub-cell wide as covering it.
 const Plane = [cells][cells / 64]u64;
 
 pub const Voxels = struct {
@@ -69,12 +72,17 @@ pub fn build(gpa: std.mem.Allocator, input: bake.Input) !Voxels {
         .scale = fixed_one / (voxel * voxel),
         .sums = try gpa.alloc(Sum, finest_side * finest_side * finest_side),
         .planes = try gpa.alloc(Plane, 3 * finest_side),
+        .thin = try thinMaterials(gpa, input),
     };
     defer gpa.free(s.planes);
+    defer gpa.free(s.thin);
     defer gpa.free(s.sums);
     @memset(s.sums, @splat(0));
     @memset(s.planes, std.mem.zeroes(Plane));
-    for (0..input.indices.len / 3) |t| s.triangle(t);
+    for (0..input.indices.len / 3) |t| {
+        s.triangle(t);
+        s.cover(t);
+    }
 
     var levels: std.ArrayList(baked.VoxelLevel) = .empty;
     defer levels.deinit(gpa);
@@ -82,10 +90,25 @@ pub fn build(gpa: std.mem.Allocator, input: bake.Input) !Voxels {
     defer bricks.deinit(gpa);
     var voxels: std.ArrayList(baked.Voxel) = .empty;
     defer voxels.deinit(gpa);
+    // Each axis's union of its planes: what the surfaces cover seen through the whole grid.
+    var total: [3]Plane = std.mem.zeroes([3]Plane);
+    for (&total, 0..) |*t, axis| for (s.planes[axis * finest_side ..][0..finest_side]) |plane| {
+        for (t, plane) |*row, r| for (row, r) |*w, b| {
+            w.* |= b;
+        };
+    };
+    const covers = try gpa.alloc([3]f64, finest_side * finest_side * finest_side);
+    defer gpa.free(covers);
     var sums = s.sums;
     errdefer if (sums.ptr != s.sums.ptr) gpa.free(sums);
     var side: u32 = finest_side;
     for (0..level_count) |k| {
+        for (0..side) |z| for (0..side) |y| for (0..side) |x| {
+            const at = [3]usize{ x, y, z };
+            const c = &covers[(z * side + y) * side + x];
+            for (c, face_axes, 0..) |*share, f, axis| share.* = if (sums[(z * side + y) * side + x][0] == 0) 0 else shareOf(&s.planes[axis * finest_side + at[f[0]]], k, at[f[1]], at[f[2]]);
+        };
+        correct(covers[0 .. side * side * side], side, k, &total);
         const level: baked.VoxelLevel = .{
             .origin = s.origin,
             .voxel_size = voxel * @as(f32, @floatFromInt(@as(u32, 1) << @intCast(k))),
@@ -105,7 +128,8 @@ pub fn build(gpa: std.mem.Allocator, input: bake.Input) !Voxels {
                 if (x >= side or y >= side or z >= side) continue;
                 const sum = sums[(z * side + y) * side + x];
                 if (sum[0] == 0) continue;
-                const cover = coverage(s.planes, k, .{ x, y, z });
+                var cover: [3]u8 = undefined;
+                for (&cover, covers[(z * side + y) * side + x]) |*to, c| to.* = unorm8(c);
                 if (std.mem.allEqual(u8, &cover, 0)) continue; // nothing to draw
                 mask |= @as(u64, 1) << @intCast(bit);
                 try voxels.append(gpa, record(sum, cover));
@@ -149,6 +173,8 @@ const Sampler = struct {
     sums: []Sum,
     /// Three axes of `finest_side` planes; see `Plane`.
     planes: []Plane,
+    /// By material.
+    thin: []bool,
 
     /// Samples triangle `t` at the centres of the n^2 equal triangles that cutting each edge in n makes,
     /// n chosen so they are under a sub-cell apart.
@@ -163,18 +189,19 @@ const Sampler = struct {
         const n: u32 = @intFromFloat(@max(1, @ceil(longest / (s.cell / samples_per_cell))));
         const nf: f32 = @floatFromInt(n);
         const weight = double_area / 2 / (nf * nf) * s.scale;
-        const material = s.input.materials[if (s.input.triangle_materials.len == 0) 0 else s.input.triangle_materials[t]];
+        const index = if (s.input.triangle_materials.len == 0) 0 else s.input.triangle_materials[t];
+        const material = s.input.materials[index];
         const t_face = face / @as(V, @splat(double_area));
         for (0..n) |i| for (0..n - i) |j| {
             const a: f32 = @floatFromInt(i);
             const b: f32 = @floatFromInt(j);
-            s.sample(corners, material, t_face, weight, (a + 1.0 / 3.0) / nf, (b + 1.0 / 3.0) / nf);
-            if (i + j + 1 < n) s.sample(corners, material, t_face, weight, (a + 2.0 / 3.0) / nf, (b + 2.0 / 3.0) / nf);
+            s.sample(corners, material, s.thin[index], t_face, weight, (a + 1.0 / 3.0) / nf, (b + 1.0 / 3.0) / nf);
+            if (i + j + 1 < n) s.sample(corners, material, s.thin[index], t_face, weight, (a + 2.0 / 3.0) / nf, (b + 2.0 / 3.0) / nf);
         };
     }
 
     /// The point a / b of the way along the triangle's edges from corner 0 to corners 1 and 2.
-    fn sample(s: *Sampler, corners: [3]baked.Vertex, m: baked.Material, face: V, weight: f32, a: f32, b: f32) void {
+    fn sample(s: *Sampler, corners: [3]baked.Vertex, m: baked.Material, thin: bool, face: V, weight: f32, a: f32, b: f32) void {
         const g = 1 - a - b;
         const u = g * corners[0].u + a * corners[1].u + b * corners[2].u;
         const v = g * corners[0].v + a * corners[1].v + b * corners[2].v;
@@ -198,21 +225,72 @@ const Sampler = struct {
         const f: [3]f32 = @as(V, @floor((p - s.origin) / @as(V, @splat(s.cell))));
         var q: [3]u32 = undefined;
         for (&q, f) |*c, x| c.* = @intFromFloat(std.math.clamp(x, 0, cells - 1));
-        const foliage = bake.dilates(m);
-        const w: f32 = if (foliage) 1 else 0.5;
-        const o: f32 = if (foliage) 0 else 1;
+        const w: f32 = if (thin) 1 else 0.5;
+        const o: f32 = if (thin) 0 else 1;
         const x = normal[0];
         const y = normal[1];
         const z = normal[2];
         const values = [14]f32{ 1, albedo[0], albedo[1], albedo[2], w * x * x, w * y * y, w * z * z, w * x * y, w * x * z, w * y * z, o * x, o * y, o * z, roughness };
         const sum = &s.sums[((q[2] / mask_side) * finest_side + q[1] / mask_side) * finest_side + q[0] / mask_side];
         for (sum, values) |*total, value| total.* += @intFromFloat(@round(weight * value));
-        // Along x the face is (y, z), along y (x, z), along z (x, y).
-        for ([3][3]u32{ .{ q[0], q[2], q[1] }, .{ q[1], q[2], q[0] }, .{ q[2], q[1], q[0] } }, 0..) |c, axis| {
-            s.planes[axis * finest_side + c[0] / mask_side][c[1]][c[2] / 64] |= @as(u64, 1) << @intCast(c[2] % 64);
+    }
+
+    /// Marks the sub-cells whose centre's ray along each axis crosses triangle `t` where the alpha test passes.
+    fn cover(s: *Sampler, t: usize) void {
+        const m = s.input.materials[if (s.input.triangle_materials.len == 0) 0 else s.input.triangle_materials[t]];
+        var p: [3][3]f32 = undefined;
+        var uv: [3][2]f32 = undefined;
+        for (&p, &uv, 0..) |*c, *tc, k| {
+            const v = s.input.vertices[s.input.indices[t * 3 + k]];
+            c.* = (@as(V, v.position) - s.origin) / @as(V, @splat(s.cell));
+            tc.* = .{ v.u, v.v };
+        }
+        // Along x the face is (y, z), along y (x, z), along z (x, y): bits, then rows.
+        for ([3][2]usize{ .{ 1, 2 }, .{ 0, 2 }, .{ 0, 1 } }, 0..) |face, axis| {
+            const a = face[0];
+            const b = face[1];
+            const area = (p[1][a] - p[0][a]) * (p[2][b] - p[0][b]) - (p[2][a] - p[0][a]) * (p[1][b] - p[0][b]);
+            if (area == 0) continue; // edge-on: no ray along the axis meets it
+            const lo: [3]f32 = @min(@as(V, p[0]), @as(V, p[1]), @as(V, p[2]));
+            const hi: [3]f32 = @max(@as(V, p[0]), @as(V, p[1]), @as(V, p[2]));
+            const first: [2]u32 = .{ firstCentre(lo[a]), firstCentre(lo[b]) };
+            const last: [2]u32 = .{ lastCentre(hi[a]), lastCentre(hi[b]) };
+            var row = first[1];
+            while (row <= last[1] and row < cells) : (row += 1) {
+                var bit = first[0];
+                while (bit <= last[0] and bit < cells) : (bit += 1) {
+                    const x = @as(f32, @floatFromInt(bit)) + 0.5;
+                    const y = @as(f32, @floatFromInt(row)) + 0.5;
+                    // Barycentric weights of corners 1 and 2.
+                    const l1 = ((x - p[0][a]) * (p[2][b] - p[0][b]) - (p[2][a] - p[0][a]) * (y - p[0][b])) / area;
+                    const l2 = ((p[1][a] - p[0][a]) * (y - p[0][b]) - (x - p[0][a]) * (p[1][b] - p[0][b])) / area;
+                    const l0 = 1 - l1 - l2;
+                    if (l0 < 0 or l1 < 0 or l2 < 0) continue;
+                    if (m.alpha_cutoff > 0 and alphaOf(s.input, m, l0 * uv[0][0] + l1 * uv[1][0] + l2 * uv[2][0], l0 * uv[0][1] + l1 * uv[1][1] + l2 * uv[2][1]) < m.alpha_cutoff) continue;
+                    const depth = l0 * p[0][axis] + l1 * p[1][axis] + l2 * p[2][axis];
+                    const layer: u32 = @intFromFloat(std.math.clamp(@floor(depth / mask_side), 0, finest_side - 1));
+                    s.planes[axis * finest_side + layer][row][bit / 64] |= @as(u64, 1) << @intCast(bit % 64);
+                }
+            }
         }
     }
 };
+
+/// The first and last sub-cell whose centre is at or past `x`, and at or before it, in sub-cells.
+fn firstCentre(x: f32) u32 {
+    return @intFromFloat(std.math.clamp(@ceil(x - 0.5), 0, cells));
+}
+
+fn lastCentre(x: f32) u32 {
+    return if (x < 0.5) 0 else @intFromFloat(@min(@floor(x - 0.5), cells - 1));
+}
+
+/// Material `m`'s alpha at (u, v).
+fn alphaOf(input: bake.Input, m: baked.Material, u: f32, v: f32) f32 {
+    var alpha = m.base_color_factor[3];
+    if (m.base_color_texture != baked.no_texture) alpha *= @as(f32, @floatFromInt(fetch(input.textures[m.base_color_texture].image, u, v)[3])) / 255;
+    return alpha;
+}
 
 /// The texel at (u, v), nearest, repeating.
 fn fetch(image: png.Image, u: f32, v: f32) [4]u8 {
@@ -221,26 +299,100 @@ fn fetch(image: png.Image, u: f32, v: f32) [4]u8 {
     return image.pixels[(y * image.width + x) * 4 ..][0..4].*;
 }
 
-/// Unorm coverage of voxel `at` of level `k` along x, y and z: the share of its face's sub-cells, at the
-/// finest level's size, that a sample behind them covers. `planes` hold level `k`'s unions.
-fn coverage(planes: []const Plane, k: usize, at: [3]usize) [3]u8 {
-    const side = @as(usize, mask_side) << @intCast(k);
-    var out: [3]u8 = undefined;
-    for ([3][3]usize{ .{ at[0], at[2], at[1] }, .{ at[1], at[2], at[0] }, .{ at[2], at[1], at[0] } }, 0..) |c, axis| {
-        const plane = &planes[axis * finest_side + c[0]];
-        var count: u64 = 0;
-        for (plane[c[1] * side ..][0..side]) |row| {
-            const first = c[2] * side;
-            if (side >= 64) {
-                for (row[first / 64 ..][0 .. side / 64]) |word| count += @popCount(word);
-            } else {
-                const bits = (@as(u64, 1) << @intCast(side)) - 1;
-                count += @popCount(row[first / 64] >> @intCast(first % 64) & bits);
-            }
-        }
-        out[axis] = @intCast((count * 510 + side * side) / (2 * side * side)); // rounded to nearest
+/// Per material, whether its surfaces are thin: two-sided and open, more than a tenth of their triangles' edges
+/// bordering no other triangle, as leaves and cards are, where bark and rock close a volume (with whatever
+/// materials) even when a scan marks them two-sided. From the geometry rather than an alpha test, since geometry
+/// leaves are opaque. Corners are the same where their positions are, bit for bit, so texture seams do not open a
+/// surface.
+fn thinMaterials(gpa: std.mem.Allocator, input: bake.Input) ![]bool {
+    var corners: std.AutoHashMapUnmanaged([3]u32, u32) = .empty;
+    defer corners.deinit(gpa);
+    var edges: std.AutoHashMapUnmanaged([2]u32, u32) = .empty;
+    defer edges.deinit(gpa);
+    const ids = try gpa.alloc(u32, input.indices.len);
+    defer gpa.free(ids);
+    for (ids, input.indices) |*c, i| {
+        const at = try corners.getOrPut(gpa, @bitCast(input.vertices[i].position));
+        if (!at.found_existing) at.value_ptr.* = corners.count() - 1;
+        c.* = at.value_ptr.*;
     }
-    return out;
+    // Of each material: its triangles' edges bordering no other triangle, and all of them.
+    const open = try gpa.alloc([2]usize, input.materials.len);
+    defer gpa.free(open);
+    @memset(open, .{ 0, 0 });
+    for (0..2) |pass| for (0..input.indices.len / 3) |t| {
+        const m = if (input.triangle_materials.len == 0) 0 else input.triangle_materials[t];
+        const id = ids[t * 3 ..][0..3];
+        for ([3][2]u32{ .{ id[0], id[1] }, .{ id[1], id[2] }, .{ id[2], id[0] } }) |e| if (e[0] != e[1]) {
+            const key = [2]u32{ @min(e[0], e[1]), @max(e[0], e[1]) };
+            if (pass == 0) {
+                const count = try edges.getOrPut(gpa, key);
+                count.value_ptr.* = if (count.found_existing) count.value_ptr.* + 1 else 1;
+            } else {
+                open[m][0] += @intFromBool(edges.get(key).? == 1);
+                open[m][1] += 1;
+            }
+        };
+    };
+    const thin = try gpa.alloc(bool, input.materials.len);
+    for (thin, open, input.materials) |*t, o, m| t.* = m.two_sided == 1 and 10 * o[0] > o[1];
+    return thin;
+}
+
+/// Along x a voxel's face is (y, z), along y (x, z), along z (x, y): for each axis, the coordinates of a voxel
+/// that pick its plane, then the row and the bit of its face in the plane.
+const face_axes = [3][3]usize{ .{ 0, 2, 1 }, .{ 1, 2, 0 }, .{ 2, 1, 0 } };
+
+/// The share of the face of voxel (row, bit) of level `k`, `mask_side << k` sub-cells a side, that `plane` covers.
+fn shareOf(plane: *const Plane, k: usize, row: usize, bit: usize) f64 {
+    const side = @as(usize, mask_side) << @intCast(k);
+    var count: u64 = 0;
+    for (plane[row * side ..][0..side]) |r| {
+        const first = bit * side;
+        if (side >= 64) {
+            for (r[first / 64 ..][0 .. side / 64]) |word| count += @popCount(word);
+        } else {
+            const bits = (@as(u64, 1) << @intCast(side)) - 1;
+            count += @popCount(r[first / 64] >> @intCast(first % 64) & bits);
+        }
+    }
+    return @as(f64, @floatFromInt(count)) / @as(f64, @floatFromInt(side * side));
+}
+
+/// Scales the coverage of each line of voxels through the grid along each axis, all by one factor, so that as
+/// layers laid at random over each other, as the far field draws them, they cover the share of the line's face
+/// that its surfaces do together (`total`): a crown whose leaves bunch along the same lines of sight covers less
+/// than independent layers would, a slanted wall split between voxels more. Bisection, so the result is the same
+/// on every machine.
+fn correct(covers: [][3]f64, side: usize, k: usize, total: *const [3]Plane) void {
+    for (face_axes, 0..) |f, axis| for (0..side) |row| for (0..side) |bit| {
+        var at: [3]usize = undefined;
+        at[f[1]] = row;
+        at[f[2]] = bit;
+        var least: f64 = 1;
+        for (0..side) |i| {
+            at[f[0]] = i;
+            const c = covers[(at[2] * side + at[1]) * side + at[0]][axis];
+            if (c > 0) least = @min(least, c);
+        }
+        const want = shareOf(&total[axis], k, row, bit);
+        var lo: f64 = 0;
+        var hi: f64 = 1 / least;
+        for (0..40) |_| {
+            const mid = (lo + hi) / 2;
+            var clear: f64 = 1;
+            for (0..side) |i| {
+                at[f[0]] = i;
+                clear *= 1 - @min(1, mid * covers[(at[2] * side + at[1]) * side + at[0]][axis]);
+            }
+            if (1 - clear < want) lo = mid else hi = mid;
+        }
+        for (0..side) |i| {
+            at[f[0]] = i;
+            const c = &covers[(at[2] * side + at[1]) * side + at[0]][axis];
+            c.* = @min(1, hi * c.*);
+        }
+    };
 }
 
 fn record(sum: Sum, cover: [3]u8) baked.Voxel {
@@ -394,11 +546,10 @@ test "an opaque box: coverage, normals and moments at two levels, and the coarse
         const s: u32 = @as(u32, 8) >> @intCast(k);
         const top = lookup(mesh, k, .{ s, if (k == 0) 11 else 5, s }).?;
         const bottom = lookup(mesh, k, .{ s, if (k == 0) 4 else 2, s }).?;
-        // The face covers the voxel seen along y, and one row of sub-cells, a sixteenth then a 32nd, along x and z.
-        const row: u8 = if (k == 0) 16 else 8;
+        // The face covers the voxel seen along y, and nothing seen edge-on along x and z.
         for ([_]baked.Voxel{ top, bottom }, [_]i8{ 127, -127 }) |v, ny| {
             try testing.expectEqual(side, v.albedo);
-            try expectNear([3]u8{ row, 255, row }, v.coverage, 1);
+            try expectNear([3]u8{ 0, 255, 0 }, v.coverage, 1);
             try expectNear([3]u8{ 0, 128, 0 }, v.moment_diagonal, 1);
             try testing.expectEqual([3]i8{ 0, 0, 0 }, v.moment_off_diagonal);
             try expectNear([3]i8{ 0, ny, 0 }, v.mean_normal, 1);
@@ -432,8 +583,7 @@ test "a two-sided alpha-tested leaf: coverage only where the alpha test passes, 
         // x below 0, where the texture is opaque: one voxel layer covered along z.
         const v = try only(mesh, k, n / 4, n / 2);
         try testing.expectEqual([3]u8{ 200, 100, 50 }, v.albedo);
-        const row: u8 = if (k == 0) 16 else 8;
-        try expectNear([3]u8{ row, row, 255 }, v.coverage, 1);
+        try testing.expectEqual([3]u8{ 0, 0, 255 }, v.coverage);
         // Foliage weighs 1, so the moment of normals along z is 1, and it adds nothing to the opaque mean normal.
         try testing.expectEqual([3]u8{ 0, 0, 255 }, v.moment_diagonal);
         try testing.expectEqual([3]i8{ 0, 0, 0 }, v.moment_off_diagonal);
@@ -442,10 +592,10 @@ test "a two-sided alpha-tested leaf: coverage only where the alpha test passes, 
         // x above 0, where alpha is 0: nothing.
         for (0..n) |z| try testing.expect(lookup(mesh, k, .{ n * 3 / 4, n / 2, @intCast(z) }) == null);
     }
-    // One voxel, half of it covered seen along z, a line of sub-cells along x, under half a byte along y.
+    // One voxel, half of it covered seen along z, nothing edge-on.
     const all = lookup(mesh, level_count - 1, .{ 0, 0, 0 }).?;
     try testing.expectEqual([3]u8{ 200, 100, 50 }, all.albedo);
-    try expectNear([3]u8{ 1, 0, 128 }, all.coverage, 1);
+    try expectNear([3]u8{ 0, 0, 128 }, all.coverage, 1);
 }
 
 /// Wyhash of a voxel form's levels, bricks and records.
@@ -457,12 +607,25 @@ fn hashVoxels(levels: []align(1) const baked.VoxelLevel, bricks: []align(1) cons
     return hash.final();
 }
 
+test "thin surfaces: an open two-sided leaf, not a closed box, even two-sided and in two materials" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const l = try thinMaterials(gpa, try leaf(gpa));
+    try testing.expectEqualSlices(bool, &.{true}, l);
+    var b = try box(gpa);
+    const two_sided = try gpa.dupe(baked.Material, b.materials);
+    for (two_sided) |*m| m.two_sided = 1;
+    b.materials = two_sided;
+    try testing.expectEqualSlices(bool, &.{ false, false }, try thinMaterials(gpa, b));
+}
+
 test "the same bytes every time, on every machine" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const gpa = arena.allocator();
     // Taken on arm64, and the same on x86-64 with and without FMA, in Debug and ReleaseFast.
-    for ([_]bake.Input{ try box(gpa), try leaf(gpa) }, [_]u64{ 0x8d9ad35fe383de64, 0xd5611a3925512a7c }) |input, want| {
+    for ([_]bake.Input{ try box(gpa), try leaf(gpa) }, [_]u64{ 0xf85907b51669ac6a, 0x7c0c41d3ea9871f8 }) |input, want| {
         const blob = (try bake.bake(gpa, input)).blob;
         try testing.expectEqualSlices(u8, blob, (try bake.bake(gpa, input)).blob);
         const mesh = try baked.readDetailed(blob);

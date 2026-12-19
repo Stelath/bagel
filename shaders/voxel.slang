@@ -1,8 +1,8 @@
-// The far field: one camera-facing square per voxel of the level selection picked, for every instance of one voxel
-// draw (shaders/far.slang). Its side is the voxel's times the root of the area its surfaces block towards the eye, so
-// a splat covers a pixel centre about as often as what it replaces; one under a pixel grows to a pixel and is kept
-// with probability its area, by a hash fixed per instance and voxel, since rows of smaller ones fall between pixel
-// centres in step, and each sits somewhere in its voxel's square. The visibility passes draw them, writing depth
+// The far field: one camera-facing triangle, of a square's area, per voxel of the level selection picked, for every
+// instance of one voxel draw (shaders/far.slang). The square's side is the voxel's times the root of the area its
+// surfaces block towards the eye, so a splat covers a pixel centre about as often as what it replaces; one under a
+// pixel grows to a pixel and is kept with probability its area, by a hash fixed per instance and voxel, since rows of
+// smaller ones fall between pixel centres in step, and each sits somewhere in its voxel's square. The visibility passes draw them, writing depth
 // and the splat's id (VOXEL_BASE on), from which the resolve shades them. The draw's slot comes in through its own
 // indices (slot << 20).
 import shared;
@@ -49,8 +49,10 @@ VsOut vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     if (px < 1) side = hash01(uint2(index, record), 7) < px * px ? side / max(px, 1e-6) : 0;
     // Placed anywhere in the voxel's square, fixed per instance and voxel, and a pixel further: centred, voxels a
     // few pixels wide cover the pixel centres nearest theirs far more often than the rest, in stripes.
-    float2 shift = (float2(hash01(uint2(index, record), 8), hash01(uint2(index, record), 9)) - 0.5) * min(voxel - side + dist / view.proj_px, voxel);
-    float2 c = float2((corner & 1) != 0 ? 0.5 : -0.5, (corner & 2) != 0 ? 0.5 : -0.5) * side + shift;
+    float2 shift = (float2(hash01(uint2(index, record), 8), hash01(uint2(index, record), 9)) - 0.5) * clamp(voxel - side + dist / view.proj_px, 0, voxel);
+    // One triangle of the square's area about its centre: splats are about two pixels at most, where the shape
+    // barely shows and a quad's second triangle cost a tenth of the frame from the air.
+    float2 c = float2(corner == 1 ? 2.0 / 3 : -1.0 / 3, corner == 2 ? 2.0 / 3 : -1.0 / 3) * (side * 1.41421356) + shift;
     VsOut o;
     o.position = mul(view.view_proj, float4(world + normalize(view.ray_x.xyz) * c.x + normalize(view.ray_y.xyz) * c.y, 1));
     // shortcut: ids wrap past 3.7 billion splats a frame, about a hundred times the most measured; widen ids if that nears.

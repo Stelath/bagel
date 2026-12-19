@@ -58,8 +58,9 @@ pub fn init(app: *bagel.App) !void {
             .{ .kind = "broadleaf", .mesh = "tree" },
             .{ .kind = "conifer", .mesh = "conifer" },
             .{ .kind = "shrub", .mesh = "shrub" },
-            // Rocks are poor as voxels, so they stay clusters until they are small.
-            .{ .kind = "rock", .mesh = "rock", .switch_px = 8 },
+            // Rocks stay clusters at every distance: as voxels their outline blocks against the sky, and their
+            // clusters cost next to nothing far away (under a tenth of a millisecond in the measured views).
+            .{ .kind = "rock", .mesh = "rock", .switch_px = 1e-6 },
         },
         // The ground sets build.zig bakes, each over the weight map the world tool writes for it (tools/world/cover.zig).
         .ground = &.{
