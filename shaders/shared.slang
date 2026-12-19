@@ -343,3 +343,31 @@ float3 viewRay(View view, float2 pixel) {
     float2 ndc = float2(pixel.x / view.size.x * 2 - 1, 1 - pixel.y / view.size.y * 2);
     return normalize(view.ray_z.xyz + ndc.x * view.ray_x.xyz + ndc.y * view.ray_y.xyz);
 }
+
+/// The indirect light's clipmap (src/render/gi.zig): GI_LEVELS levels of GI_DIM cells, level L's 2^L metres a side,
+/// each cell a float4 of the light it scatters (rgb) and its extinction per metre (a). A cell's place in its level's
+/// storage is its world cell coordinates modulo GI_DIM, so a level that moves keeps the cells it still holds.
+static const uint GI_LEVELS = 6;
+static const int3 GI_DIM = int3(64, 32, 64);
+static const uint GI_CELLS = 64 * 32 * 64;
+
+/// The indirect light's passes' and the shading's: mirrored by `shared.Gi`.
+struct Gi {
+    float4x4 last_view_proj; // last frame's, unjittered, for the gathered light's history
+    float4 last_eye; // xyz
+    int4 origin[GI_LEVELS]; // xyz each level's cell (0, 0, 0) in its world cells, as last built; w 1 once built
+    int4 old_origin; // level `level`'s before this frame's build; w 0 when it is built whole
+    float4 planes[6]; // the frame's view, as `View.planes`: the build lights by the sun's cascades only what it sees
+    float4 furnace; // the self-test's: rgb a uniform radiance standing for the sky, with no sun; a 1 for every cell's light that too, 2 for albedos as they are, 0 off
+    float2 size; // gathered texels in use
+    float2 scene; // the scene's pixels
+    uint factor; // scene pixels per gathered texel along each axis
+    uint frame; // steps each pixel's cone rotation
+    uint level; // built this frame
+    uint history; // 1 when the gathered history is the last frame's
+    uint cones; // per side gathered
+    uint bounce; // 1 to add the light gathered at a cell to what it scatters
+    uint ground; // 1 with a terrain, which `cs_inject` reads
+    uint on; // 1 when shading reads the gathered light
+    uint _pad0, _pad1, _pad2, _pad3;
+};

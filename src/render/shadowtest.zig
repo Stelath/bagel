@@ -83,6 +83,7 @@ pub const ShadowTest = struct {
         var r = try render.Renderer.init(device);
         errdefer r.deinit(allocator);
         r.taa.on = false; // the probes read pixels drawn at their centres
+        r.gi.enabled = false;
         const words = try allocator.alloc(u16, samples * samples);
         defer allocator.free(words);
         for (0..samples) |k| for (0..samples) |i| {

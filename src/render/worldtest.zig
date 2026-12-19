@@ -101,6 +101,7 @@ pub const WorldTest = struct {
         errdefer r.deinit(allocator);
         // Its lines read depth and ids drawn at pixel centres; the occlusion checks turn the anti-aliasing on for theirs.
         r.taa.on = false;
+        r.gi.enabled = false;
         r.texture_size = 16;
         // The flight's pair counts are against the CPU reference, which has no occlusion.
         r.culling = .{ .instances = false, .clusters = false };

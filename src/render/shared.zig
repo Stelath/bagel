@@ -235,6 +235,31 @@ pub const Probe = extern struct {
     pub const Kind = enum(u32) { transmittance, radiance, irradiance, haze };
 };
 
+/// Mirrors `Gi` in shaders/shared.slang: what the indirect light's passes (src/render/gi.zig) and shading read.
+pub const Gi = extern struct {
+    /// Column-major: last frame's view without jitter.
+    last_view_proj: [4][4]f32,
+    last_eye: [4]f32,
+    /// Each level's cell (0, 0, 0) in its world cells, w 1 once built.
+    origin: [6][4]i32,
+    /// The level built: its place before, w 0 when built whole.
+    old_origin: [4]i32,
+    planes: [6][4]f32,
+    /// rgb the self-test's furnace radiance, a 1 when on.
+    furnace: [4]f32,
+    size: [2]f32,
+    scene: [2]f32,
+    factor: u32,
+    frame: u32,
+    level: u32,
+    history: u32,
+    cones: u32,
+    bounce: u32,
+    ground: u32,
+    on: u32,
+    _pad: [4]u32 = @splat(0),
+};
+
 /// What the tone pass gets.
 pub const Tone = extern struct {
     exposure: f32,
@@ -340,6 +365,9 @@ test "layouts match slangc's reflection" {
         try expectLayout(t.Uniform, terrain.value, "terrain");
         try expectLayout(t.Patch, terrain.value, "patches");
         try expectLayout(t.GroundUniform, terrain.value, "ground");
+        const gi = try parse("gi", format);
+        defer gi.deinit();
+        try expectLayout(Gi, gi.value, "params");
         const terrain_shadow = try parse("terrainshadow", format);
         defer terrain_shadow.deinit();
         try expectLayout(@import("shadow.zig").Sweep, terrain_shadow.value, "sweep");

@@ -37,6 +37,7 @@ const terrain = @import("terrain.zig");
 const Terrain = terrain.Terrain;
 const streamed = @import("streamed.zig");
 const shadow = @import("shadow.zig");
+const gi = @import("gi.zig");
 const world = @import("../world/world.zig");
 const Taa = @import("taa.zig").Taa;
 
@@ -227,6 +228,9 @@ pub const Renderer = struct {
     /// The sun's shadows, and the passes that draw them.
     shadows: shadow.Settings = .{},
     cascades: shadow.Cascades,
+    /// Indirect light, and the clipmap and passes that gather it.
+    gi: gi.Settings = .{},
+    clipmap: gi.Clipmap,
     /// Temporal anti-aliasing and render scale, on by default: `taa.on`, `taa.scale`, and `taa.cut()` when the camera jumps.
     taa: Taa,
 
@@ -385,6 +389,7 @@ pub const Renderer = struct {
             .level_buffers = undefined,
             .sky = try .init(d),
             .cascades = try .init(d),
+            .clipmap = try .init(d),
             .taa = try .init(d),
         };
         const select_bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .storage, .storage, .storage, .storage, .storage, .storage, .storage };
@@ -469,7 +474,10 @@ pub const Renderer = struct {
     pub fn applyWorld(self: *Renderer, changes: []const world.Change) void {
         const s = if (self.streamed) |*s| s else return;
         s.apply(self.device, if (self.stale) null else self.worldTarget(), changes);
-        if (changes.len > 0) self.cascades.invalidate();
+        if (changes.len > 0) {
+            self.cascades.invalidate();
+            self.clipmap.invalidate();
+        }
     }
 
     fn worldTarget(self: *const Renderer) streamed.Target {
@@ -701,6 +709,7 @@ pub const Renderer = struct {
 
         // Unjittered: a cascade is kept for the region the view sees, which must not shake.
         try self.cascades.draw(self, frame, unjittered, environment);
+        try self.clipmap.draw(self, frame, view, unjittered, environment);
         pass = frame.beginRenderPass(.{
             .color = .{ .texture = targets.scene },
             .depth = .{ .texture = targets.depth, .load = .load },

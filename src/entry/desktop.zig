@@ -20,7 +20,7 @@ pub fn main(init: std.process.Init) !u8 {
     var windowed = false;
     var shot: Shot = .{};
     // Diagnostics: `--passes` times the benchmark pass by pass, `--split` says where its triangles go, `--without
-    // PART` switches a part of culling, the sun's shadows or their cache, or the anti-aliasing off, `--tint-cascades`
+    // PART` switches a part of culling, the sun's shadows or their cache, the indirect light or the anti-aliasing off, `--tint-cascades`
     // tints the sun's light by its shadow cascade, `--error PX` draws clusters at that many pixels of error instead of
     // one, `--switch PX` draws meshes from their voxel form below that many pixels (0: never), `--scale S` draws the
     // scene at S of the surface.
@@ -28,6 +28,7 @@ pub fn main(init: std.process.Init) !u8 {
     var split = false;
     var culling: bagel.Culling = .{};
     var shadows: bagel.Shadows = .{};
+    var indirect: bagel.IndirectLight = .{};
     var antialias = true;
     var scale: ?f32 = null;
     var error_px: f32 = 1;
@@ -64,7 +65,7 @@ pub fn main(init: std.process.Init) !u8 {
         } else if (std.mem.eql(u8, args[i], "--view")) {
             shot.view = std.fmt.parseInt(u32, value orelse return usage(), 10) catch return usage();
         } else if (std.mem.eql(u8, args[i], "--without")) {
-            switch (std.meta.stringToEnum(enum { occlusion, instances, clusters, frustum, cones, shadows, @"shadow-cache", taa }, value orelse return usage()) orelse return usage()) {
+            switch (std.meta.stringToEnum(enum { occlusion, instances, clusters, frustum, cones, shadows, @"shadow-cache", gi, taa }, value orelse return usage()) orelse return usage()) {
                 .occlusion => {
                     culling.instances = false;
                     culling.clusters = false;
@@ -75,6 +76,7 @@ pub fn main(init: std.process.Init) !u8 {
                 .cones => culling.cones = false,
                 .shadows => shadows.enabled = false,
                 .@"shadow-cache" => shadows.cache = false,
+                .gi => indirect.enabled = false,
                 .taa => antialias = false,
             }
         } else if (std.mem.eql(u8, args[i], "--error")) {
@@ -144,6 +146,7 @@ pub fn main(init: std.process.Init) !u8 {
     try game.init(&app);
     app.renderer.culling = culling;
     app.renderer.shadows = shadows;
+    app.renderer.gi = indirect;
     app.renderer.taa.on = antialias;
     if (scale) |s| app.renderer.taa.scale = s;
     app.error_px = error_px;
@@ -232,7 +235,7 @@ const Breakdown = struct {
 const Shot = struct { path: ?[]const u8 = null, view: ?u32 = null, time: ?f32 = null, look: ?[6]f32 = null, sequence: u32 = 0, move: [4]f32 = @splat(0), reference: bool = false };
 
 fn usage() u8 {
-    std.debug.print("the options are --smoke, --bench, --window, --size WIDTHxHEIGHT, --scale FRACTION, and --frame FILE.ppm with --view N, --look X,Y,Z,X,Y,Z, --time HOURS, --sequence N, --move DX,DY,DZ,TURN and --reference; for diagnostics --passes, --split, --without occlusion|instances|clusters|frustum|cones|shadows|shadow-cache|taa, --tint-cascades, --error PIXELS and --switch PIXELS; --time HOURS also sets the benchmark's time of day\n", .{});
+    std.debug.print("the options are --smoke, --bench, --window, --size WIDTHxHEIGHT, --scale FRACTION, and --frame FILE.ppm with --view N, --look X,Y,Z,X,Y,Z, --time HOURS, --sequence N, --move DX,DY,DZ,TURN and --reference; for diagnostics --passes, --split, --without occlusion|instances|clusters|frustum|cones|shadows|shadow-cache|gi|taa, --tint-cascades, --error PIXELS and --switch PIXELS; --time HOURS also sets the benchmark's time of day\n", .{});
     return 2;
 }
 
