@@ -390,8 +390,9 @@ pub const SelfTest = struct {
     taa_test: ?TaaTest = null,
     /// The indirect light's checks, after the anti-aliasing's; null once done, or when the game has no baked mesh.
     gi_test: ?GiTest = null,
-    /// The water's checks, after the indirect light's; null once done.
-    water_test: ?WaterTest = null,
+    /// The water's checks, after the indirect light's; null once done. On the heap: one more renderer in this struct
+    /// overflows the browser's stack.
+    water_test: ?*WaterTest = null,
     /// The checks of depth arrays, before all others; null once done.
     depth_test: ?DepthTest,
     /// Check (4)'s furnace: a compute pipeline writing 256 albedos.
@@ -505,7 +506,10 @@ pub const SelfTest = struct {
         self.ground_test = try GroundTest.init(allocator, device);
         self.shadow_test = try ShadowTest.init(allocator, device);
         self.taa_test = try TaaTest.init(allocator, device);
-        self.water_test = try WaterTest.init(allocator, device);
+        const water_test = try allocator.create(WaterTest);
+        errdefer allocator.destroy(water_test);
+        water_test.* = try WaterTest.init(allocator, device);
+        self.water_test = water_test;
 
         if (files.names.len == 0) {
             std.log.info("self-test clustered LOD: skipped: the game has no baked mesh", .{});
@@ -569,7 +573,10 @@ pub const SelfTest = struct {
         if (self.shadow_test) |*t| t.deinit();
         if (self.taa_test) |*t| t.deinit();
         if (self.gi_test) |*t| t.deinit();
-        if (self.water_test) |*t| t.deinit();
+        if (self.water_test) |t| {
+            t.deinit();
+            self.allocator.destroy(t);
+        }
         if (self.far_test) |*t| t.deinit();
         if (self.occlusion) |*o| o.deinit();
         self.allocator.free(self.occlusion_shots);
@@ -640,10 +647,11 @@ pub const SelfTest = struct {
             self.gi_test = null;
             return null;
         };
-        if (self.step == .done) if (self.water_test) |*t| {
+        if (self.step == .done) if (self.water_test) |t| {
             const passed = try t.frame() orelse return null;
             self.failed = self.failed or !passed;
             t.deinit();
+            self.allocator.destroy(t);
             self.water_test = null;
             return null;
         };

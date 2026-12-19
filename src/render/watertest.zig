@@ -1,13 +1,16 @@
 //! The self-test's checks of the water (src/render/water.zig), after the indirect light's, on a world of its own: flat
 //! dark ground with a ridge across it at x -10 to 10 m, a straight stream along x from -240 to 240 m at z 0, its
-//! level 0.3 m over the bed, 3 m to each side, and a grey card tilted to the sun over it at x -30 m.
+//! level 0.3 m over the bed, 3 m to each side, and a grey card tilted to the sun over it at x 90 m, with nothing but
+//! the sky behind it: what a screen-space march cannot see, hidden behind the card, would be the sky either way.
 //!
 //! (w1) Bindings: the water's pipeline samples 6 textures and reads 1 storage buffer, within core WebGPU's 16 and 8.
 //! (w2) Transmittance: shaders/watermedium.slang's through 0.1, 0.3 and 1 m of water within `transmittance_tolerance`
 //! of exp(-(absorption + scattering) d). (w3) Chunks: looking away from the stream, none is kept and the pass is not
 //! drawn; looking down it from its upstream end, the ridge hides `hidden_chunks` of its 8 and none without the height
-//! field. (w4) Mirror: with the ripples off, the card's reflection's centroid within `mirror_px` of its mirror
-//! image's, projected. (w5) Still camera: with the anti-aliasing on and the camera still over `still_frames` frames,
+//! field. (w4) Mirror: with the ripples off, the centroid of what the card adds to the water within `mirror_px` of
+//! its mirror image's, projected, at 1080 rows and as many more or fewer as the frame has, and its area within
+//! `mirror_area` of that image's. The march's steps pass over the top few centimetres of the card's reflection,
+//! which pulls the centroid up by about 2 px at 1080 rows. (w5) Still camera: with the anti-aliasing on and the camera still over `still_frames` frames,
 //! the share of pixels changing by more than `change_levels` of 255 from frame to frame at most `max_frozen` with the
 //! water's clock stopped and `max_running` with it running. The plan's bound against the same view without water (2.5
 //! times) is not held here: nothing in this scene but the water moves, so the share without it is near none. The
@@ -40,22 +43,25 @@ const paths = [_]f32{ 0.1, 0.3, 1 };
 const transmittance_tolerance = 0.001;
 /// Chunks 4 to 7 lie wholly behind the ridge from the upstream end.
 const hidden_chunks = 4;
-const card: math.Vec3 = .{ -30, 1.9, 0 };
+const card: math.Vec3 = .{ 90, 1.9, 0 };
 /// Facing the camera and up towards the noon sun.
 const card_normal: math.Vec3 = .{ -0.866, 0.5, 0 };
-const mirror_eye: math.Vec3 = .{ -60, 1, 0 };
-const mirror_target: math.Vec3 = .{ -30, 0.6, 0 };
+const mirror_eye: math.Vec3 = .{ 60, 1, 0 };
+const mirror_target: math.Vec3 = .{ 90, 0.6, 0 };
 const mirror_px = 2;
+const mirror_area = .{ 0.75, 1.25 };
+/// Where the card stands while the frame without it is drawn: under the ground.
+const card_away: math.Vec3 = .{ 90, -20, 0 };
 /// Frames drawn before a frame is read, for the shadows and the indirect light to settle, or the history.
 const settle = 24;
 const still_frames = 6;
 const change_levels = 8;
 const max_frozen = 0.01;
 const max_running = 0.015;
-const still_eye: math.Vec3 = .{ -42, 1.7, 1 };
-const still_target: math.Vec3 = .{ -20, 0.3, -1 };
+const still_eye: math.Vec3 = .{ 78, 1.7, 1 };
+const still_target: math.Vec3 = .{ 100, 0.3, -1 };
 
-const Step = enum { probe, away, chunks, mirror, frozen, running, dry, done };
+const Step = enum { probe, away, chunks, bare, mirror, frozen, running, dry, done };
 
 pub const WaterTest = struct {
     allocator: std.mem.Allocator,
@@ -69,6 +75,8 @@ pub const WaterTest = struct {
     index: usize = 0,
     pending: bool = false,
     failed: bool = false,
+    /// (w4): the water's light without the card, per pixel.
+    bare: []f32 = &.{},
     /// (w5): the frame before, and the pixels changed over the frames so far, and the share with the clock stopped.
     last: []u8 = &.{},
     changed: u64 = 0,
@@ -79,6 +87,8 @@ pub const WaterTest = struct {
         var r = try render.Renderer.init(device);
         errdefer r.deinit(allocator);
         r.taa.on = false;
+        // The card moves between frames compared.
+        r.shadows.cache = false;
         const words = try allocator.alloc(u16, samples * samples);
         defer allocator.free(words);
         for (words, 0..) |*w, i| {
@@ -160,6 +170,7 @@ pub const WaterTest = struct {
 
     pub fn deinit(self: *WaterTest) void {
         self.allocator.free(self.last);
+        self.allocator.free(self.bare);
         self.renderer.deinit(self.allocator);
         self.ground.deinit(self.allocator);
         self.allocator.free(self.points);
@@ -179,7 +190,11 @@ pub const WaterTest = struct {
         const r = &self.renderer;
         const w = &r.water.?;
         if (self.index == 0) switch (self.step) {
-            .mirror => w.ripples = false,
+            .bare, .mirror => {
+                w.ripples = false;
+                const at = if (self.step == .bare) card_away else card;
+                d.writeBuffer(r.sets.items[0].instances, 0, std.mem.asBytes(&render.Instance{ .position = at, .scale = 1, .rotation = .{ 0, 0, 0, 1 } }));
+            },
             .frozen => {
                 w.ripples = true;
                 r.taa.on = true;
@@ -218,7 +233,7 @@ pub const WaterTest = struct {
                 self.report(w.chunks.len == 8 and hidden == hidden_chunks and without == w.chunks.len, "water (w3): looking down the stream past a ridge, {d} of {d} chunks hidden by the height field ({d} wanted), {d} kept without it ({d} wanted)", .{ hidden, w.chunks.len, hidden_chunks, without, w.chunks.len });
                 self.next();
             },
-            .mirror => if (self.index == settle) {
+            .bare, .mirror => if (self.index == settle) {
                 f.readTexture(r.targets.?.water.?.texture);
                 self.pending = true;
             },
@@ -241,7 +256,7 @@ pub const WaterTest = struct {
         return switch (self.step) {
             .probe, .away => .init(size, .{ -245, 1.7, 0 }, .{ -260, 1.7, 0 }, std.math.pi / 3.0, 0.1),
             .chunks => .init(size, .{ -245, 1.7, 0 }, .{ 0, 1.7, 0 }, std.math.pi / 3.0, 0.1),
-            .mirror => .init(size, mirror_eye, mirror_target, std.math.pi / 3.0, 0.1),
+            .bare, .mirror => .init(size, mirror_eye, mirror_target, std.math.pi / 3.0, 0.1),
             .frozen, .running, .dry, .done => .init(size, still_eye, still_target, std.math.pi / 3.0, 0.1),
         };
     }
@@ -267,6 +282,12 @@ pub const WaterTest = struct {
                     off = @max(off, @abs(g[c] - @exp(-(medium.absorption[c] + medium.scattering[c]) * path)));
                 };
                 self.report(off <= transmittance_tolerance, "water (w2): transmittance through 0.1, 0.3 and 1 m of water at most {d:.6} from exp(-(absorption + scattering) d) ({d} allowed)", .{ off, transmittance_tolerance });
+                self.next();
+            },
+            .bare => {
+                const texels = std.mem.bytesAsSlice([4]f16, bytes);
+                self.bare = try self.allocator.alloc(f32, texels.len);
+                for (self.bare, texels) |*b, t| b.* = luminance(t);
                 self.next();
             },
             .mirror => {
@@ -301,8 +322,8 @@ pub const WaterTest = struct {
         }
     }
 
-    /// (w4): in a window around where the card's mirror image projects, the centroid of the pixels brighter than half
-    /// the brightest, against the area centroid of the mirror image's projected corners.
+    /// (w4): in a window around where the card's mirror image projects, the centroid of the pixels the card brightens
+    /// by more than half the most it brightens one, against the area centroid of the mirror image's projected corners.
     fn checkMirror(self: *WaterTest, texels: []align(1) const [4]f16) void {
         const size = self.device.size();
         const v = self.view();
@@ -316,7 +337,7 @@ pub const WaterTest = struct {
             lo = @min(lo, c.*);
             hi = @max(hi, c.*);
         }
-        const want = centroid(corners);
+        const want, const area = centroid(corners);
         // The window reaches half the image's size past it on each side: short of the card itself above.
         const margin = (hi - lo) * @as(@Vector(2, f32), @splat(0.5));
         const x0: usize = @intFromFloat(@max(0, lo[0] - margin[0]));
@@ -325,18 +346,24 @@ pub const WaterTest = struct {
         const y1: usize = @intFromFloat(@min(@as(f32, @floatFromInt(size[1])), hi[1] + margin[1]));
         var most: f32 = 0;
         for (y0..y1) |y| for (x0..x1) |x| {
-            most = @max(most, luminance(texels[y * size[0] + x]));
+            most = @max(most, self.added(texels, y * size[0] + x));
         };
         var sum: [2]f64 = @splat(0);
         var count: f64 = 0;
-        for (y0..y1) |y| for (x0..x1) |x| if (luminance(texels[y * size[0] + x]) > most / 2) {
+        for (y0..y1) |y| for (x0..x1) |x| if (self.added(texels, y * size[0] + x) > most / 2) {
             sum[0] += @as(f64, @floatFromInt(x)) + 0.5;
             sum[1] += @as(f64, @floatFromInt(y)) + 0.5;
             count += 1;
         };
         const got: [2]f32 = .{ @floatCast(sum[0] / @max(count, 1)), @floatCast(sum[1] / @max(count, 1)) };
         const off = @sqrt((got[0] - want[0]) * (got[0] - want[0]) + (got[1] - want[1]) * (got[1] - want[1]));
-        self.report(count > 0 and off <= mirror_px, "water (w4): with the ripples off, the card's reflection's centroid at ({d:.1}, {d:.1}) over {d} pixels, {d:.2} px from its mirror image's ({d:.1}, {d:.1}) ({d} px allowed)", .{ got[0], got[1], count, off, want[0], want[1], mirror_px });
+        const allowed = mirror_px * @as(f32, @floatFromInt(size[1])) / 1080;
+        const share = count / area;
+        self.report(off <= allowed and share >= mirror_area[0] and share <= mirror_area[1], "water (w4): with the ripples off, the card's reflection's centroid at ({d:.1}, {d:.1}), {d:.2} px from its mirror image's ({d:.1}, {d:.1}) ({d:.2} px allowed: {d} at 1080 rows), over {d} pixels, {d:.2} times the image's area ({d} to {d} allowed)", .{ got[0], got[1], off, want[0], want[1], allowed, mirror_px, count, share, mirror_area[0], mirror_area[1] });
+    }
+
+    fn added(self: *const WaterTest, texels: []align(1) const [4]f16, i: usize) f32 {
+        return luminance(texels[i]) - self.bare[i];
     }
 
     fn report(self: *WaterTest, pass: bool, comptime fmt: []const u8, args: anytype) void {
@@ -365,8 +392,8 @@ fn cardMesh() render.Mesh {
     return .{ .vertices = &S.vertices, .indices = &S.indices, .bounds = mesh.boundingSphere(&S.vertices) };
 }
 
-/// The area centroid of a simple polygon.
-fn centroid(p: [4]@Vector(2, f32)) [2]f32 {
+/// The area centroid of a simple polygon, and its area.
+fn centroid(p: [4]@Vector(2, f32)) struct { [2]f32, f32 } {
     var a: f32 = 0;
     var c: [2]f32 = .{ 0, 0 };
     for (0..4) |i| {
@@ -377,7 +404,7 @@ fn centroid(p: [4]@Vector(2, f32)) [2]f32 {
         c[0] += (q[0] + r[0]) * cross;
         c[1] += (q[1] + r[1]) * cross;
     }
-    return .{ c[0] / (3 * a), c[1] / (3 * a) };
+    return .{ .{ c[0] / (3 * a), c[1] / (3 * a) }, @abs(a) / 2 };
 }
 
 fn luminance(t: [4]f16) f32 {

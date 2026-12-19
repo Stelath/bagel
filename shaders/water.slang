@@ -24,7 +24,12 @@ SamplerState ripple_sampler; // trilinear, repeating, anisotropic
 /// The screen-space march: steps at squared spacing, then bisection steps, over at most REACH metres.
 static const uint STEPS = 16;
 static const uint REFINE = 5;
-static const float REACH = 120;
+static const float REACH = 60;
+/// Of the march's thickness test: metres behind a surface a metre away for a step to be refined, and for it to hit.
+static const float LOOSE = 0.06;
+static const float TIGHT = 0.01;
+/// Parts a step behind the scene is split into.
+static const uint SPLIT = 4;
 /// Reflection is traced only where Fresnel exceeds this; the sky stands in elsewhere.
 static const float TRACE_FRESNEL = 0.05;
 static const float IOR = 1.33;
@@ -110,51 +115,58 @@ float3 rippleNormal(float3 p, float2 flow, float2 dx, float2 dy) {
     return normalize(float3(-s.x, 1, -s.y));
 }
 
-/// A march from `p` along unit `r` against the depth, linear on screen with steps at squared spacing from a start
-/// moved by `jitter` of a step, refined by bisection. True on a hit, with the scene's light there and how much it
-/// counts: less towards the screen's edges and the march's end.
+/// Whether the point at clip position `c` is behind the scene there, by less than `thickness` metres a metre away
+/// (at least 0.4 m). Reversed depth is near / w, so behind where the scene's depth is greater.
+bool behindWithin(float4 c, float thickness) {
+    float d = depth.Load(int3(int2(toPixel(c)), 0));
+    float behind = c.w - view.near / d;
+    return behind > 0 && behind < max(0.4, thickness * view.near / d);
+}
+
+/// A march from `p` along unit `r` against the depth, with steps at squared spacing along the ray from a start moved
+/// by `jitter` of a step, refined by bisection. Squared along the ray, not on screen: perspective then spaces them
+/// about evenly on screen far off, where a grazing ray meets what it reflects. True on a hit, with the scene's light
+/// there and how much it counts: less towards the screen's edges and the march's end.
 bool trace(float3 p, float3 r, float jitter, out float3 colour, out float fade) {
     colour = 0;
     fade = 0;
-    float4 c0 = mul(view.view_proj, float4(p, 1));
-    float4 c1 = mul(view.view_proj, float4(p + r * REACH, 1));
-    // Cut at the near plane, where w is the near distance.
-    if (c1.w < view.near) c1 = lerp(c0, c1, (c0.w - view.near) / (c0.w - c1.w) * 0.99);
-    float2 s0 = toPixel(c0);
-    float2 s1 = toPixel(c1);
-    float k0 = 1 / c0.w;
-    float k1 = 1 / c1.w;
-    // Where the segment leaves the screen.
-    float2 dir = s1 - s0;
-    float end = 1;
-    if (dir.x > 0) end = min(end, (view.size.x - 1 - s0.x) / dir.x);
-    if (dir.x < 0) end = min(end, -s0.x / dir.x);
-    if (dir.y > 0) end = min(end, (view.size.y - 1 - s0.y) / dir.y);
-    if (dir.y < 0) end = min(end, -s0.y / dir.y);
     float last = 0;
     for (uint i = 1; i <= STEPS; i++) {
         float u = (float(i) - jitter) / float(STEPS);
-        float t = u * u * end;
-        float scene_d = depth.Load(int3(int2(lerp(s0, s1, t)), 0));
-        // Reversed depth is near / w, so the ray at t is behind the scene where the scene's depth is greater.
-        float k = lerp(k0, k1, t);
-        if (scene_d > view.near * k) {
-            float behind = 1 / k - view.near / scene_d;
-            if (behind < max(0.4, 0.06 * view.near / scene_d)) {
-                float lo = last;
-                float hi = t;
-                [unroll] for (uint j = 0; j < REFINE; j++) {
-                    float m = 0.5 * (lo + hi);
-                    if (depth.Load(int3(int2(lerp(s0, s1, m)), 0)) > view.near * lerp(k0, k1, m)) hi = m; else lo = m;
+        float s = u * u * REACH;
+        float4 c = mul(view.view_proj, float4(p + r * s, 1));
+        if (c.w < view.near) return false;
+        float2 at = toPixel(c);
+        if (any(at < 0) || any(at >= view.size)) return false;
+        // A step lands metres past what it meets at grazing angles. Behind the scene, the step is split: the first
+        // part ending within a loose thickness of a surface is refined to where the ray went behind, and hits if
+        // within a tight one there. None: the ray passed behind an edge, and goes on.
+        if (depth.Load(int3(int2(at), 0)) > view.near / c.w) {
+            float prev = last;
+            [unroll] for (uint q = 1; q <= SPLIT; q++) {
+                float m = lerp(last, s, float(q) / SPLIT);
+                if (!behindWithin(mul(view.view_proj, float4(p + r * m, 1)), LOOSE)) {
+                    prev = m;
+                    continue;
                 }
-                float2 at = lerp(s0, s1, hi);
-                colour = scene.SampleLevel(sky_sampler, at / view.size, 0).rgb;
-                float edge = min(min(at.x, view.size.x - at.x), min(at.y, view.size.y - at.y)) / (0.05 * view.size.y);
-                fade = saturate(edge) * saturate((1 - u) / 0.15);
-                return true;
+                float lo = prev;
+                float hi = m;
+                [unroll] for (uint j = 0; j < REFINE; j++) {
+                    float mid = 0.5 * (lo + hi);
+                    if (behindWithin(mul(view.view_proj, float4(p + r * mid, 1)), LOOSE)) hi = mid; else lo = mid;
+                }
+                float4 ch = mul(view.view_proj, float4(p + r * hi, 1));
+                if (behindWithin(ch, TIGHT)) {
+                    at = toPixel(ch);
+                    colour = scene.SampleLevel(sky_sampler, at / view.size, 0).rgb;
+                    float edge = min(min(at.x, view.size.x - at.x), min(at.y, view.size.y - at.y)) / (0.05 * view.size.y);
+                    fade = saturate(edge) * saturate((1 - u) / 0.15);
+                    return true;
+                }
+                break;
             }
         }
-        last = t;
+        last = s;
     }
     return false;
 }
