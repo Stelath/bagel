@@ -33,7 +33,7 @@ void cs_main(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
                 }
             }
             sum += n;
-            splats += n * (counts[0].far[s].draw.index_count / 6);
+            splats += n * (counts[0].far[s].draw.index_count / 3);
         }
     }
     GroupMemoryBarrierWithGroupSync();
