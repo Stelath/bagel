@@ -1,0 +1,385 @@
+//! The self-test's checks of the water (src/render/water.zig), after the indirect light's, on a world of its own: flat
+//! dark ground with a ridge across it at x -10 to 10 m, a straight stream along x from -240 to 240 m at z 0, its
+//! level 0.3 m over the bed, 3 m to each side, and a grey card tilted to the sun over it at x -30 m.
+//!
+//! (w1) Bindings: the water's pipeline samples 6 textures and reads 1 storage buffer, within core WebGPU's 16 and 8.
+//! (w2) Transmittance: shaders/watermedium.slang's through 0.1, 0.3 and 1 m of water within `transmittance_tolerance`
+//! of exp(-(absorption + scattering) d). (w3) Chunks: looking away from the stream, none is kept and the pass is not
+//! drawn; looking down it from its upstream end, the ridge hides `hidden_chunks` of its 8 and none without the height
+//! field. (w4) Mirror: with the ripples off, the card's reflection's centroid within `mirror_px` of its mirror
+//! image's, projected. (w5) Still camera: with the anti-aliasing on and the camera still over `still_frames` frames,
+//! the share of pixels changing by more than `change_levels` of 255 from frame to frame at most `max_frozen` with the
+//! water's clock stopped and `max_running` with it running. The plan's bound against the same view without water (2.5
+//! times) is not held here: nothing in this scene but the water moves, so the share without it is near none. The
+//! line gives it, and the bound is measured on the game's stream instead.
+
+const std = @import("std");
+const baked = @import("baked");
+const gpu = @import("../gpu.zig");
+const math = @import("../math/math.zig");
+const format = @import("world_format");
+const render = @import("renderer.zig");
+const mesh = @import("mesh.zig");
+const sky = @import("sky.zig");
+const water = @import("water.zig");
+const ground_test = @import("groundtest.zig");
+const Environment = @import("environment.zig").Environment;
+
+const side = 512;
+const spacing = 2;
+const samples = side / spacing + 1;
+const height_scale = 1.0 / 512.0;
+const height_offset = -16;
+const ridge = .{ -10, 10 };
+const ridge_height = 6;
+const level = 0.3;
+const reach = 3;
+const stream_end = 240;
+const medium: water.Medium = .{ .absorption = .{ 0.9, 0.35, 0.25 }, .scattering = .{ 0.04, 0.05, 0.05 } };
+const paths = [_]f32{ 0.1, 0.3, 1 };
+const transmittance_tolerance = 0.001;
+/// Chunks 4 to 7 lie wholly behind the ridge from the upstream end.
+const hidden_chunks = 4;
+const card: math.Vec3 = .{ -30, 1.9, 0 };
+/// Facing the camera and up towards the noon sun.
+const card_normal: math.Vec3 = .{ -0.866, 0.5, 0 };
+const mirror_eye: math.Vec3 = .{ -60, 1, 0 };
+const mirror_target: math.Vec3 = .{ -30, 0.6, 0 };
+const mirror_px = 2;
+/// Frames drawn before a frame is read, for the shadows and the indirect light to settle, or the history.
+const settle = 24;
+const still_frames = 6;
+const change_levels = 8;
+const max_frozen = 0.01;
+const max_running = 0.015;
+const still_eye: math.Vec3 = .{ -42, 1.7, 1 };
+const still_target: math.Vec3 = .{ -20, 0.3, -1 };
+
+const Step = enum { probe, away, chunks, mirror, frozen, running, dry, done };
+
+pub const WaterTest = struct {
+    allocator: std.mem.Allocator,
+    device: *gpu.Device,
+    renderer: render.Renderer,
+    ground: format.Ground,
+    points: []format.StreamPoint,
+    line: [1]format.StreamLine,
+    probe: struct { pipeline: gpu.ComputePipeline, group: gpu.BindGroup, results: gpu.Buffer },
+    step: Step = .probe,
+    index: usize = 0,
+    pending: bool = false,
+    failed: bool = false,
+    /// (w5): the frame before, and the pixels changed over the frames so far, and the share with the clock stopped.
+    last: []u8 = &.{},
+    changed: u64 = 0,
+    frozen: f64 = 0,
+    running: f64 = 0,
+
+    pub fn init(allocator: std.mem.Allocator, device: *gpu.Device) !WaterTest {
+        var r = try render.Renderer.init(device);
+        errdefer r.deinit(allocator);
+        r.taa.on = false;
+        const words = try allocator.alloc(u16, samples * samples);
+        defer allocator.free(words);
+        for (words, 0..) |*w, i| {
+            const x: f32 = @as(f32, @floatFromInt(i % samples)) * spacing - side / 2;
+            const h: f32 = if (x >= ridge[0] and x <= ridge[1]) ridge_height else 0;
+            w.* = @intFromFloat((h - height_offset) / height_scale);
+        }
+        var ground: format.Ground = try .fromSamples(allocator, words, samples, spacing, -side / 2, height_scale, height_offset);
+        errdefer ground.deinit(allocator);
+        const index: format.Index = .{
+            .seed = 0,
+            .size = side,
+            .samples = samples,
+            .spacing = spacing,
+            .scale = height_scale,
+            .offset = height_offset,
+            .low = 0,
+            .high = ridge_height,
+            .texels = side / 4,
+            .map_spacing = 4,
+            .maps = .of(&.{}),
+            .region_side = 1,
+            .region_size = side,
+            .densest = 0,
+            .kinds = .of(&.{}),
+            .kind_totals = &.{},
+        };
+        // Dark, so the card's reflection stands out against the ridge's.
+        const set = try ground_test.Set.init(allocator, .{ .colour = .{ 0.02, 0.02, 0.02 }, .pattern = 0 });
+        defer set.deinit(allocator);
+        const weights = try allocator.alloc(u8, @as(usize, index.texels) * index.texels);
+        defer allocator.free(weights);
+        @memset(weights, 255);
+        r.terrain = try .init(device, allocator, index, ground, &.{.{ .set = set.mesh(), .weights = weights }}, 64, sky.bindings, r.sky.resources());
+        const id = try r.addMesh(allocator, cardMesh());
+        try r.addInstances(allocator, id, &.{.{ .position = card, .scale = 1, .rotation = .{ 0, 0, 0, 1 } }});
+
+        const points = try allocator.alloc(format.StreamPoint, 4 * stream_end + 1);
+        errdefer allocator.free(points);
+        for (points, 0..) |*p, i| p.* = .{ .x = @as(f32, @floatFromInt(i)) / 2 - stream_end, .z = 0, .bed = 0, .half_width = reach, .level = level, .left = reach, .right = reach };
+        var self: WaterTest = .{
+            .allocator = allocator,
+            .device = device,
+            .renderer = r,
+            .ground = ground,
+            .points = points,
+            .line = .{.{ .source_reach = 0, .points = points }},
+            .probe = undefined,
+        };
+        try self.renderer.drawWater(allocator, &self.line, ground, medium);
+
+        const pipeline = try device.createComputePipeline(.{
+            .module = try device.createShaderModule(@embedFile("shaders/waterprobe")),
+            .entry = "cs_main",
+            .workgroup_size = 64,
+            .bindings = &.{ .uniform, .storage, .storage },
+        });
+        const uniform = try device.createBuffer(.{ .size = @sizeOf(water.Uniform), .usage = .{ .uniform = true, .copy_dst = true } });
+        device.writeBuffer(uniform, 0, std.mem.asBytes(&water.Uniform{
+            .absorption = medium.absorption ++ .{0},
+            .scattering = medium.scattering ++ .{0},
+            .time = 0,
+            .ripples = 1,
+            .responsive = 0,
+        }));
+        var lengths: [64]f32 = @splat(0);
+        @memcpy(lengths[0..paths.len], &paths);
+        const lengths_buffer = try device.createBuffer(.{ .size = @sizeOf(@TypeOf(lengths)), .usage = .{ .storage = true, .copy_dst = true } });
+        device.writeBuffer(lengths_buffer, 0, std.mem.asBytes(&lengths));
+        const results = try device.createBuffer(.{ .size = 64 * 16, .usage = .{ .storage = true, .copy_src = true } });
+        self.probe = .{
+            .pipeline = pipeline,
+            .group = try device.createBindGroup(pipeline, &.{ .{ .buffer = uniform }, .{ .buffer = lengths_buffer }, .{ .buffer = results } }),
+            .results = results,
+        };
+        self.checkBindings();
+        return self;
+    }
+
+    pub fn deinit(self: *WaterTest) void {
+        self.allocator.free(self.last);
+        self.renderer.deinit(self.allocator);
+        self.ground.deinit(self.allocator);
+        self.allocator.free(self.points);
+    }
+
+    /// One frame. Null while checks remain, then whether all passed.
+    pub fn frame(self: *WaterTest) !?bool {
+        const d = self.device;
+        var f = try d.beginFrame() orelse return null;
+        defer f.present();
+        if (self.pending) if (d.readback()) |bytes| {
+            self.pending = false;
+            try self.check(bytes);
+        };
+        if (self.step == .done) return !self.failed;
+        if (self.pending) return null;
+        const r = &self.renderer;
+        const w = &r.water.?;
+        if (self.index == 0) switch (self.step) {
+            .mirror => w.ripples = false,
+            .frozen => {
+                w.ripples = true;
+                r.taa.on = true;
+                r.taa.cut();
+            },
+            .running, .dry => r.taa.cut(),
+            else => {},
+        };
+        // Stopped, the clock is set back by the step `prepare` takes.
+        if (self.step == .frozen or self.step == .dry) w.time = 0;
+        w.on = self.step != .dry;
+        const v = self.view();
+        try r.render(self.allocator, &f, v, .{});
+        self.index += 1;
+        switch (self.step) {
+            .probe => {
+                var pass = f.beginComputePass();
+                pass.setPipeline(self.probe.pipeline);
+                pass.setBindGroup(self.probe.group);
+                pass.dispatch(1);
+                pass.end();
+                f.readBuffer(self.probe.results, 0, 64 * 16);
+                self.pending = true;
+            },
+            .away => {
+                const drawn = for (r.passLabels()) |l| {
+                    if (std.mem.eql(u8, l, "water")) break true;
+                } else false;
+                self.report(w.visible_count == 0 and !drawn, "water (w3): looking away from the stream, {d} chunks kept (none allowed), the pass {s}", .{ w.visible_count, if (drawn) "drawn" else "not drawn" });
+                self.next();
+            },
+            .chunks => {
+                var all: [16]u32 = undefined;
+                const without = water.visibleChunks(w.chunks, null, v.lod, &all);
+                const hidden = w.chunks.len - w.visible_count;
+                self.report(w.chunks.len == 8 and hidden == hidden_chunks and without == w.chunks.len, "water (w3): looking down the stream past a ridge, {d} of {d} chunks hidden by the height field ({d} wanted), {d} kept without it ({d} wanted)", .{ hidden, w.chunks.len, hidden_chunks, without, w.chunks.len });
+                self.next();
+            },
+            .mirror => if (self.index == settle) {
+                f.readTexture(r.targets.?.water.?.texture);
+                self.pending = true;
+            },
+            .frozen, .running, .dry => if (self.index >= settle) {
+                f.readPixels();
+                self.pending = true;
+            },
+            .done => unreachable,
+        }
+        return null;
+    }
+
+    fn next(self: *WaterTest) void {
+        self.step = @fromBackingInt(@intCast(@backingInt(self.step) + 1));
+        self.index = 0;
+    }
+
+    fn view(self: *const WaterTest) render.View {
+        const size = self.device.size();
+        return switch (self.step) {
+            .probe, .away => .init(size, .{ -245, 1.7, 0 }, .{ -260, 1.7, 0 }, std.math.pi / 3.0, 0.1),
+            .chunks => .init(size, .{ -245, 1.7, 0 }, .{ 0, 1.7, 0 }, std.math.pi / 3.0, 0.1),
+            .mirror => .init(size, mirror_eye, mirror_target, std.math.pi / 3.0, 0.1),
+            .frozen, .running, .dry, .done => .init(size, still_eye, still_target, std.math.pi / 3.0, 0.1),
+        };
+    }
+
+    /// (w1): the water's bindings as core WebGPU counts them per stage.
+    fn checkBindings(self: *WaterTest) void {
+        var textures: u32 = 0;
+        var storage: u32 = 0;
+        for (water.own_bindings ++ sky.bindings) |b| switch (b) {
+            .texture => textures += 1,
+            .storage => storage += 1,
+            else => {},
+        };
+        self.report(textures == 6 and storage == 1, "water (w1): the water's pipeline binds {d} sampled textures (6 planned, 16 allowed) and {d} storage buffers (1 planned, 8 allowed)", .{ textures, storage });
+    }
+
+    fn check(self: *WaterTest, bytes: []const u8) !void {
+        switch (self.step) {
+            .probe => {
+                const got = std.mem.bytesAsSlice([4]f32, bytes);
+                var off: f32 = 0;
+                for (paths, got[0..paths.len]) |path, g| for (0..3) |c| {
+                    off = @max(off, @abs(g[c] - @exp(-(medium.absorption[c] + medium.scattering[c]) * path)));
+                };
+                self.report(off <= transmittance_tolerance, "water (w2): transmittance through 0.1, 0.3 and 1 m of water at most {d:.6} from exp(-(absorption + scattering) d) ({d} allowed)", .{ off, transmittance_tolerance });
+                self.next();
+            },
+            .mirror => {
+                self.checkMirror(std.mem.bytesAsSlice([4]f16, bytes));
+                self.next();
+            },
+            .frozen, .running, .dry => {
+                if (self.last.len == 0) {
+                    self.last = try self.allocator.dupe(u8, bytes);
+                    return;
+                }
+                for (0..bytes.len / 4) |p| {
+                    for (0..3) |c| if (@abs(@as(i32, self.last[p * 4 + c]) - bytes[p * 4 + c]) > change_levels) {
+                        self.changed += 1;
+                        break;
+                    };
+                }
+                @memcpy(self.last, bytes);
+                if (self.index < settle + still_frames) return;
+                const share = @as(f64, @floatFromInt(self.changed)) / @as(f64, @floatFromInt(bytes.len / 4 * still_frames));
+                self.changed = 0;
+                self.allocator.free(self.last);
+                self.last = &.{};
+                switch (self.step) {
+                    .frozen => self.frozen = share,
+                    .running => self.running = share,
+                    else => self.report(self.frozen <= max_frozen and self.running <= max_running, "water (w5): with the camera still over {d} frames, {d:.3}% of pixels change by more than {d} of 255 a frame with the water's clock stopped ({d}% allowed), {d:.3}% with it running ({d}% allowed), {d:.3}% without water", .{ still_frames, self.frozen * 100, change_levels, max_frozen * 100, self.running * 100, max_running * 100, share * 100 }),
+                }
+                self.next();
+            },
+            .away, .chunks, .done => unreachable,
+        }
+    }
+
+    /// (w4): in a window around where the card's mirror image projects, the centroid of the pixels brighter than half
+    /// the brightest, against the area centroid of the mirror image's projected corners.
+    fn checkMirror(self: *WaterTest, texels: []align(1) const [4]f16) void {
+        const size = self.device.size();
+        const v = self.view();
+        var corners: [4]@Vector(2, f32) = undefined;
+        var lo: @Vector(2, f32) = @splat(std.math.inf(f32));
+        var hi: @Vector(2, f32) = @splat(-std.math.inf(f32));
+        for (&corners, card_corners) |*c, k| {
+            const p = card + k;
+            const clip = math.mulVec(v.view_proj, .{ p[0], 2 * level - p[1], p[2], 1 });
+            c.* = .{ (clip[0] / clip[3] * 0.5 + 0.5) * @as(f32, @floatFromInt(size[0])), (0.5 - clip[1] / clip[3] * 0.5) * @as(f32, @floatFromInt(size[1])) };
+            lo = @min(lo, c.*);
+            hi = @max(hi, c.*);
+        }
+        const want = centroid(corners);
+        // The window reaches half the image's size past it on each side: short of the card itself above.
+        const margin = (hi - lo) * @as(@Vector(2, f32), @splat(0.5));
+        const x0: usize = @intFromFloat(@max(0, lo[0] - margin[0]));
+        const y0: usize = @intFromFloat(@max(0, lo[1] - margin[1]));
+        const x1: usize = @intFromFloat(@min(@as(f32, @floatFromInt(size[0])), hi[0] + margin[0]));
+        const y1: usize = @intFromFloat(@min(@as(f32, @floatFromInt(size[1])), hi[1] + margin[1]));
+        var most: f32 = 0;
+        for (y0..y1) |y| for (x0..x1) |x| {
+            most = @max(most, luminance(texels[y * size[0] + x]));
+        };
+        var sum: [2]f64 = @splat(0);
+        var count: f64 = 0;
+        for (y0..y1) |y| for (x0..x1) |x| if (luminance(texels[y * size[0] + x]) > most / 2) {
+            sum[0] += @as(f64, @floatFromInt(x)) + 0.5;
+            sum[1] += @as(f64, @floatFromInt(y)) + 0.5;
+            count += 1;
+        };
+        const got: [2]f32 = .{ @floatCast(sum[0] / @max(count, 1)), @floatCast(sum[1] / @max(count, 1)) };
+        const off = @sqrt((got[0] - want[0]) * (got[0] - want[0]) + (got[1] - want[1]) * (got[1] - want[1]));
+        self.report(count > 0 and off <= mirror_px, "water (w4): with the ripples off, the card's reflection's centroid at ({d:.1}, {d:.1}) over {d} pixels, {d:.2} px from its mirror image's ({d:.1}, {d:.1}) ({d} px allowed)", .{ got[0], got[1], count, off, want[0], want[1], mirror_px });
+    }
+
+    fn report(self: *WaterTest, pass: bool, comptime fmt: []const u8, args: anytype) void {
+        std.log.info("self-test " ++ fmt ++ ": {s}", args ++ .{if (pass) "pass" else "FAIL"});
+        if (!pass) self.failed = true;
+    }
+};
+
+/// The card's corners from its centre: 1 m square, across the stream and up its tilted face, counter-clockwise seen
+/// from in front.
+const card_corners = blk: {
+    const across: math.Vec3 = .{ 0, 0, 0.5 };
+    const up: math.Vec3 = .{ 0.5 * 0.5, 0.5 * 0.866, 0 };
+    break :blk [4]math.Vec3{ -across - up, -across + up, across + up, across - up };
+};
+
+fn cardMesh() render.Mesh {
+    const S = struct {
+        const vertices = blk: {
+            var v: [4]mesh.Vertex = undefined;
+            for (&v, card_corners) |*x, c| x.* = .{ .position = c, .normal = card_normal };
+            break :blk v;
+        };
+        const indices = [_]u32{ 0, 2, 1, 0, 3, 2 };
+    };
+    return .{ .vertices = &S.vertices, .indices = &S.indices, .bounds = mesh.boundingSphere(&S.vertices) };
+}
+
+/// The area centroid of a simple polygon.
+fn centroid(p: [4]@Vector(2, f32)) [2]f32 {
+    var a: f32 = 0;
+    var c: [2]f32 = .{ 0, 0 };
+    for (0..4) |i| {
+        const q = p[i];
+        const r = p[(i + 1) % 4];
+        const cross = q[0] * r[1] - r[0] * q[1];
+        a += cross;
+        c[0] += (q[0] + r[0]) * cross;
+        c[1] += (q[1] + r[1]) * cross;
+    }
+    return .{ c[0] / (3 * a), c[1] / (3 * a) };
+}
+
+fn luminance(t: [4]f16) f32 {
+    return 0.2126 * @as(f32, t[0]) + 0.7152 * @as(f32, t[1]) + 0.0722 * @as(f32, t[2]);
+}

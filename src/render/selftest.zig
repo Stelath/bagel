@@ -42,6 +42,8 @@
 //!
 //! Then the indirect light's: gitest.zig's checks, on the game's first baked mesh on a ground of its own.
 //!
+//! Then the water's: watertest.zig's checks, on a stream of its own.
+//!
 //! Then, when the game has a world and a baked mesh, worldtest.zig's checks of the world.
 
 const std = @import("std");
@@ -65,6 +67,7 @@ const ShadowTest = @import("shadowtest.zig").ShadowTest;
 const DepthTest = @import("depthtest.zig").DepthTest;
 const TaaTest = @import("taatest.zig").TaaTest;
 const GiTest = @import("gitest.zig").GiTest;
+const WaterTest = @import("watertest.zig").WaterTest;
 
 /// Noon at midsummer, 45 degrees north, exposed for full sun.
 const environment: Environment = .{};
@@ -387,6 +390,8 @@ pub const SelfTest = struct {
     taa_test: ?TaaTest = null,
     /// The indirect light's checks, after the anti-aliasing's; null once done, or when the game has no baked mesh.
     gi_test: ?GiTest = null,
+    /// The water's checks, after the indirect light's; null once done.
+    water_test: ?WaterTest = null,
     /// The checks of depth arrays, before all others; null once done.
     depth_test: ?DepthTest,
     /// Check (4)'s furnace: a compute pipeline writing 256 albedos.
@@ -500,6 +505,7 @@ pub const SelfTest = struct {
         self.ground_test = try GroundTest.init(allocator, device);
         self.shadow_test = try ShadowTest.init(allocator, device);
         self.taa_test = try TaaTest.init(allocator, device);
+        self.water_test = try WaterTest.init(allocator, device);
 
         if (files.names.len == 0) {
             std.log.info("self-test clustered LOD: skipped: the game has no baked mesh", .{});
@@ -563,6 +569,7 @@ pub const SelfTest = struct {
         if (self.shadow_test) |*t| t.deinit();
         if (self.taa_test) |*t| t.deinit();
         if (self.gi_test) |*t| t.deinit();
+        if (self.water_test) |*t| t.deinit();
         if (self.far_test) |*t| t.deinit();
         if (self.occlusion) |*o| o.deinit();
         self.allocator.free(self.occlusion_shots);
@@ -631,6 +638,13 @@ pub const SelfTest = struct {
             self.failed = self.failed or !passed;
             t.deinit();
             self.gi_test = null;
+            return null;
+        };
+        if (self.step == .done) if (self.water_test) |*t| {
+            const passed = try t.frame() orelse return null;
+            self.failed = self.failed or !passed;
+            t.deinit();
+            self.water_test = null;
             return null;
         };
         if (self.step == .done) if (self.world_test) |*w| return if (try w.frame()) |passed| passed and !self.failed else null;
