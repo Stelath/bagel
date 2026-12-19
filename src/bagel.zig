@@ -15,6 +15,8 @@ const environment = @import("render/environment.zig");
 pub const gpu = @import("gpu.zig");
 /// Run by the entry points for `--smoke`.
 pub const SelfTest = @import("render/selftest.zig").SelfTest;
+/// The benchmark's `--split`.
+pub const split = @import("render/split.zig");
 /// Desktop only; the browser build never references it.
 pub const platform = @import("platform/window.zig");
 const input = @import("platform/input.zig");
@@ -131,6 +133,8 @@ pub const App = struct {
     bench_view: ?u32 = null,
     /// Set to have the next `render` read its finished frame back, for `Device.readback`.
     capture: bool = false,
+    /// Set to have the next `render` read this buffer (and its size) or texture back instead, for diagnostics.
+    read: ?union(enum) { buffer: struct { gpu.Buffer, u64 }, texture: gpu.Texture } = null,
     /// Most error a drawn cluster may show, in pixels.
     error_px: f32 = 1,
     /// The engine's allocator, also for the game's own use.
@@ -290,6 +294,11 @@ pub const App = struct {
         };
         if (self.capture) frame.readPixels();
         self.capture = false;
+        if (self.read) |what| switch (what) {
+            .buffer => |b| frame.readBuffer(b[0], 0, b[1]),
+            .texture => |t| frame.readTexture(t),
+        };
+        self.read = null;
         frame.present();
     }
 
