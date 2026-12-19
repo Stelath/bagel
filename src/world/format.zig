@@ -237,10 +237,20 @@ pub const Ground = struct {
 /// A map, `<name>.r8`: m by m unsigned bytes, no header, row by row from north to south, each row from
 /// west to east. Texel (i, k) stands at world (origin + i * map spacing, origin + k * map spacing) with
 /// origin = -size / 2. A density is value / 255, in [0, 1]. Returns `bytes` once its length is right.
+///
+/// A canopy's maps (`App.drawWorld`) are four bytes a texel instead, laid out the same. Its shape is 2m by 2m at
+/// half the map spacing, texel (i, k) at origin + (i, k) * map spacing / 2: the highest crown top above the ground in
+/// `canopy_height_unit`s, the cover (what the crowns hide of the ground seen from above), and of the second moment
+/// of the crowns' normals as tools/bake/voxel.zig weighs them (`baked.Voxel.moment_diagonal`), the vertical share and
+/// the trace, unorm. Its look is m by m: the crowns' albedo (sRGB) and roughness. Texels without crowns hold their
+/// neighbours' values, so filtering never blends in another.
 pub fn readMap(x: Index, bytes: []const u8) Error![]const u8 {
-    try exactLength(bytes, @as(u64, x.texels) * x.texels);
+    const m = @as(u64, x.texels) * x.texels;
+    if (bytes.len != 4 * m and bytes.len != 16 * m) try exactLength(bytes, m);
     return bytes;
 }
+
+pub const canopy_height_unit = 0.25;
 
 // Stream -----------------------------------------------------------------------------------------
 
@@ -578,6 +588,7 @@ test "map length" {
     var x = test_index;
     x.texels = 2;
     try testing.expectEqual(@as(usize, 4), (try readMap(x, "abcd")).len);
+    try testing.expectEqual(@as(usize, 64), (try readMap(x, &(@as([64]u8, @splat(0))))).len); // a canopy's shape
     try testing.expectError(error.WorldFileTruncated, readMap(x, "abc"));
     try testing.expectError(error.WorldSizeMismatch, readMap(x, "abcde"));
 }

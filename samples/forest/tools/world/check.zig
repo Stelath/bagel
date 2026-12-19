@@ -71,6 +71,15 @@ pub fn report(gpa: std.mem.Allocator, out: *std.Io.Writer, w: World, written: wo
         written.index,                                                                                           written.height, maps, written.maps[0], written.stream, written.regions,
         @as(f64, @floatFromInt(written.index + written.height + maps + written.stream + written.regions)) / 1e6,
     });
+    if (w.canopy) |cm| {
+        var covered: usize = 0;
+        var top: u8 = 0;
+        for (0..cm.shape.len / 4) |t| {
+            covered += @intFromBool(cm.shape[4 * t + 1] >= 128);
+            top = @max(top, cm.shape[4 * t]);
+        }
+        try out.print("canopy: {d} bytes; cover at least half over {d:.1}% of the world; highest crown top {d:.2} m\n", .{ written.canopy, 100 * pct(covered, @floatFromInt(cm.shape.len / 4)), @as(f32, @floatFromInt(top)) * @import("world_format").canopy_height_unit });
+    }
     var points: usize = 0;
     for (w.stream.lines) |line| points += line.len;
     try out.print("stream: {d} lines, {d} points\n", .{ w.stream.lines.len, points });

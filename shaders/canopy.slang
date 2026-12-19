@@ -1,0 +1,119 @@
+// The canopy: a world's forest past the hand-over, as a layer over the terrain (Bruneton and Neyret 2012, "Real-time
+// Realistic Rendering and Lighting of Forests"). A second draw of the terrain's patches beyond the hand-over, at twice
+// its grid, each vertex lifted to the crown tops the world's canopy shape map holds. A pixel of it shows the ground
+// through the crowns with the gap fraction (1 - cover)^(1 / cos), cover being what the crowns hide seen from above
+// and cos the view ray's from the vertical; kept or not by a hash that changes every frame, so temporal
+// anti-aliasing resolves it to coverage. Over the hand-over's band it keeps the pixels of the ordered dither the
+// instances give up (`handoverOf`). Drawn like the terrain: in the visibility pass with fs_id, then in the forward
+// pass with fs_main over the pixels it won, shaded as the voxel form's foliage (`shadeMoments`) from the moments,
+// albedo and roughness the maps hold. Mirrored by src/render/canopy.zig.
+import shared;
+import heightfield;
+import lighting;
+
+/// Metres of crown top above the ground per unit of a shape texel's red; `format.canopy_height_unit`.
+static const float HEIGHT_UNIT = 0.25;
+
+ConstantBuffer<View> view;
+ConstantBuffer<Terrain> terrain;
+StructuredBuffer<Patch> patches;
+[format("r16ui")] Texture2D<uint> heights;
+// The world's canopy maps (src/world/format.zig): at half the map spacing, crown top above the ground in HEIGHT_UNITs,
+// cover, the normals' vertical share of their second moment and its trace; at the map spacing, albedo and roughness.
+Texture2D<float4> canopy_shape;
+SamplerState canopy_sampler; // trilinear, clamped to the edges
+// Last but the sky's, because only fs_main reads it: the fs_id pipeline binds the ones above alone.
+Texture2D<float4> canopy_look;
+
+struct VsOut {
+    float4 position : SV_Position;
+    float3 world : WORLD;
+    float lift : LIFT;
+};
+
+/// Steps a pixel's ray takes under the layer's surface looking for a crown at its own scale (`kept`).
+static const uint RELIEF_STEPS = 6;
+
+/// Into a canopy map of `texels` a side, its texel (i, k) at world (origin + (i, k) * size / texels).
+float2 mapUv(float2 xz, float texels) {
+    return (xz - terrain.origin) / (terrain.map_spacing * float(terrain.map_texels)) + 0.5 / texels;
+}
+
+[shader("vertex")]
+VsOut vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
+    Terrain t = terrain;
+    t.grid *= 2;
+    uint n = t.grid + 1;
+    float3 ground = patchVertex(heights, t, patches[iid], float2(float(vid % n), float(vid / n)), view.eye.xyz);
+    // A level continuous in distance, so patches that share a vertex lift it the same: texels about two pixels wide,
+    // as the grid's quads are. Its texels hold their area's highest crown, so the surface is an envelope `kept`
+    // carves the crowns out of.
+    float d = length(ground - view.eye.xyz);
+    float texel = terrain.map_spacing / 2;
+    float level = max(log2(2 * d / (view.proj_px * texel)), 0);
+    float top = canopy_shape.SampleLevel(canopy_sampler, mapUv(ground.xz, 2 * float(terrain.map_texels)), level).r * 255 * HEIGHT_UNIT;
+    VsOut o;
+    o.world = ground + float3(0, top, 0);
+    o.lift = top;
+    o.position = mul(view.view_proj, float4(o.world, 1.0));
+    return o;
+}
+
+/// Whether the canopy keeps the pixel at `pixel` showing `world` on the layer's surface `lift` above the ground, and its
+/// shape where the pixel's ray first meets a crown. The surface is the envelope of the crowns at two pixels a texel;
+/// the ray goes on under it, against texels one pixel wide, through crowns whose optical depth k = -ln(1 - cover) is
+/// spread evenly from their tops to the ground, until it reaches the ground or goes a few texels, past which, still
+/// under the surface, it is taken as stopped. Looking down that is the gap fraction (1 - cover)^(1 / cos); at grazing angles
+/// a lone crown or an outline against the sky lets through what its width does.
+bool kept(float2 pixel, float3 world, float lift, out float4 shape) {
+    shape = 0;
+    float3 to = world - view.eye.xyz;
+    float d = length(to);
+    if ((bayer(uint2(pixel)) ^ view.dither) >= handoverOf(view, d)) return false;
+    float3 dir = to / d;
+    float texels = 2 * float(terrain.map_texels);
+    float level = max(log2(d / (view.proj_px * terrain.map_spacing / 2)), 0);
+    float cap = 4 * terrain.map_spacing * exp2(level);
+    // The ground taken as level under the pixel.
+    float reach = min(lift / max(-dir.y, 1e-3), cap);
+    float step = reach / float(RELIEF_STEPS);
+    float depth = 0;
+    bool met = false;
+    for (uint i = 0; i < RELIEF_STEPS; i++) {
+        float t = (float(i) + 0.5) * step;
+        float4 s = canopy_shape.SampleLevel(canopy_sampler, mapUv(world.xz + dir.xz * t, texels), level);
+        float top = s.r * 255 * HEIGHT_UNIT;
+        if (lift + dir.y * t > top || s.g == 0) continue;
+        if (!met) shape = s;
+        met = true;
+        depth += -log(max(1 - s.g, 1e-4)) / max(top, 1) * step;
+    }
+    if (!met) return false;
+    // Stopped short of the ground still under the surface: what lies on is crowns the surface hides, and dropping
+    // the pixel would show the ground under them.
+    if (reach >= cap) {
+        float env = canopy_shape.SampleLevel(canopy_sampler, mapUv(world.xz + dir.xz * reach, texels), level + 1).r * 255 * HEIGHT_UNIT;
+        if (lift + dir.y * reach < env) return true;
+    }
+    return hash01(uint2(pixel), 11 + 16 * view.frame) < 1 - exp(-depth);
+}
+
+[shader("fragment")]
+uint fs_id(VsOut input) : SV_Target {
+    float4 shape;
+    if (!kept(input.position.xy, input.world, input.lift, shape)) discard;
+    return CANOPY_ID;
+}
+
+[shader("fragment")]
+float4 fs_main(VsOut input) : SV_Target {
+    float4 shape;
+    if (!kept(input.position.xy, input.world, input.lift, shape)) discard;
+    float4 look = canopy_look.Sample(canopy_sampler, mapUv(input.world.xz, float(terrain.map_texels)));
+    // Normals spread evenly about the vertical: the instances' turns about it average out over a texel.
+    float tr = shape.a;
+    float3 md = float3(0.5 * (1 - shape.b), shape.b, 0.5 * (1 - shape.b)) * tr;
+    uint2 p = uint2(input.position.xy);
+    uint seed = p.x * 7919u + p.y * 104729u + view.frame;
+    return float4(shadeMoments(look.rgb, md, 0, look.a, seed, float4(0, 0, 0, 1), input.world, view.eye.xyz), 1);
+}

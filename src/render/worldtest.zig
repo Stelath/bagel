@@ -18,7 +18,13 @@
 //! is drawn both as clusters and as voxels outside the band where it turns from one to the other, or neither way. (w7) Occlusion: occlusiontest.zig's checks, cutting between the three
 //! cameras, turning a quarter each frame on the ground, stepping through a trunk, and flying across the world,
 //! streaming in and out of reused slots between frames. (w8) Shadows: from the ground at the centre, at noon and at
-//! 07:00, no shadow cascade's pair list overflows.
+//! 07:00, no shadow cascade's pair list overflows. (w9) Canopy: with a made-up canopy of full cover 20 m tall but for
+//! a meadow with one tree in it, and the hand-over at the loaded radius less the band, from 150 m over the centre:
+//! no pixel shows the ground where its ray meets the canopy's layer past the hand-over's band (and a margin) outside
+//! the meadow;
+//! the lone tree covers at least half the pixels of its crown; every loaded instance lies within the radius and the
+//! release margin, and none is drawn past the band, as clusters or voxels; and the canopy's pipelines bind no more
+//! than core WebGPU allows a stage.
 
 const std = @import("std");
 const baked = @import("baked");
@@ -35,6 +41,9 @@ const shadow = @import("shadow.zig");
 const occlusion_test = @import("occlusiontest.zig");
 const selftest = @import("selftest.zig");
 const ground_test = @import("groundtest.zig");
+const canopy = @import("canopy.zig");
+const sky = @import("sky.zig");
+const format = @import("world_format");
 
 const environment: Environment = .{};
 const radius = 512;
@@ -56,7 +65,24 @@ const flight_steps = 30;
 /// cluster at a threshold differently now and then, and the world puts instances kilometres from the origin.
 const pair_tolerance = 1e-4;
 
-const Step = enum { probe, holes, shadows, flight, flight_pairs, flight_far, occlusion, done };
+const Step = enum { probe, holes, shadows, flight, flight_pairs, flight_far, occlusion, canopy_ids, canopy_args, canopy_pairs, canopy_far, done };
+/// (w9): the canopy's crown tops and the meadow's centre, radius and margin from its edge for the bare-ground line;
+/// the lone tree at its centre, a square `tree_side` texels a side, and the crown the line counts pixels of in it.
+const canopy_top = 20;
+const meadow_centre = [2]f32{ 0, -700 };
+const meadow_radius = 60;
+const meadow_margin = 20;
+/// Metres past the band before the bare-ground line counts a pixel: there the drawn layer's quads and the line's
+/// flat layer may meet a ray a little apart, and the band's dither rightly shows the ground where no instance stands.
+const band_margin = 10;
+const tree_side = 6;
+const tree_top = 15;
+const tree_cover = 191;
+const crown_half = 4;
+const crown_low = 3;
+const crown_high = 12;
+/// Core WebGPU's least limits per shader stage.
+const core_limits = .{ .textures = 16, .samplers = 16, .storage = 8, .uniforms = 12 };
 /// The suns of (w8).
 const shadow_suns = [_]f32{ 12, 7 };
 /// Of the occlusion checks' shots, the flight's, after the others.
@@ -87,6 +113,8 @@ pub const WorldTest = struct {
     occlusion_shots: std.ArrayList(occlusion_test.Shot) = .empty,
     /// The first of `occlusion_shots` that flies.
     first_flight_shot: usize = 0,
+    /// (w9)'s draws.
+    canopy_counts: shared.Counts = undefined,
 
     const Camera = struct { eye: math.Vec3, target: math.Vec3 };
 
@@ -201,7 +229,8 @@ pub const WorldTest = struct {
             }
             const passed = try o.frame() orelse return null;
             self.failed = self.failed or !passed;
-            self.step = .done;
+            try self.startCanopy();
+            self.step = .canopy_ids;
             return null;
         }
         var f = try d.beginFrame() orelse return null;
@@ -272,6 +301,20 @@ pub const WorldTest = struct {
                     else => f.readBuffer(r.stream.?.far_list, 0, (shared.far_header + @as(u64, r.stream.?.instance_count)) * 4),
                 }
             },
+            .canopy_ids, .canopy_args, .canopy_pairs, .canopy_far => {
+                const r = &self.renderer;
+                try r.render(self.allocator, &f, self.view(), environment);
+                const st = r.stream.?;
+                switch (self.step) {
+                    .canopy_ids => f.readTexture(r.targets.?.ids),
+                    .canopy_args => {
+                        f.readBuffer(st.args, 0, @sizeOf(shared.Counts));
+                        r.freeze = true;
+                    },
+                    .canopy_pairs => f.readBuffer(st.draws, 0, render.list_count * render.pair_capacity * @sizeOf(shared.Pair)),
+                    else => f.readBuffer(st.far_list, 0, (shared.far_header + @as(u64, st.instance_count)) * 4),
+                }
+            },
             .occlusion, .done => unreachable,
         }
         return null;
@@ -288,6 +331,7 @@ pub const WorldTest = struct {
                 break :flight .{ .eye = eye, .target = eye + math.Vec3{ 1, -0.4, 0.7 } };
             },
             .shadows => self.cameras[0],
+            .canopy_ids, .canopy_args, .canopy_pairs, .canopy_far => self.canopyCamera(),
             else => self.cameras[@min(self.index, 2)],
         };
         var v: render.View = .init(self.device.size(), c.eye, c.target, std.math.pi / 3.0, 0.1);
@@ -439,6 +483,37 @@ pub const WorldTest = struct {
                 self.step = .flight_far;
             },
             .flight_far => try self.checkFlightFar(std.mem.bytesAsSlice(u32, bytes)),
+            .canopy_ids => {
+                self.checkCanopyPixels(std.mem.bytesAsSlice(u32, bytes));
+                self.step = .canopy_args;
+            },
+            .canopy_args => {
+                self.canopy_counts = std.mem.bytesToValue(shared.Counts, bytes);
+                self.step = .canopy_pairs;
+            },
+            .canopy_pairs => {
+                const pairs = std.mem.bytesAsSlice(shared.Pair, bytes);
+                var past: usize = 0;
+                var drawn: usize = 0;
+                for (self.canopy_counts.lists[0..render.list_count], 0..) |a, l| for (pairs[l * render.pair_capacity ..][0..a.draw.instance_count]) |p| {
+                    drawn += 1;
+                    past += @intFromBool(self.pastBand(p.instance));
+                };
+                self.report(drawn > 0 and past == 0, "canopy (w9): {d} of {d} cluster pairs are of instances past the hand-over's band, {d:.0} m", .{ past, drawn, self.bandEnd() });
+                self.step = .canopy_far;
+            },
+            .canopy_far => {
+                const far_list = std.mem.bytesAsSlice(u32, bytes);
+                var past: usize = 0;
+                var drawn: usize = 0;
+                for (self.canopy_counts.far, 0..) |a, slot| if (a.draw.instance_count > 0) for (far_list[shared.far_header + far_list[slot] ..][0..a.draw.instance_count]) |i| {
+                    drawn += 1;
+                    past += @intFromBool(self.pastBand(i));
+                };
+                self.report(drawn > 0 and past == 0, "canopy (w9): {d} of {d} instances drawn as voxels are past the hand-over's band", .{ past, drawn });
+                self.renderer.freeze = false;
+                self.step = .done;
+            },
             .occlusion, .done => unreachable,
         }
     }
@@ -522,6 +597,128 @@ pub const WorldTest = struct {
         }
         self.occlusion = try .init(a, self.device, r, "world", shots.items);
         r.culling = .{};
+    }
+
+    /// (w9): loads the world around the canopy's camera, checks the canopy's bindings, draws the made-up canopy with
+    /// the hand-over at the radius less the band, then checks what is loaded.
+    fn startCanopy(self: *WorldTest) !void {
+        const w = self.world;
+        const r = &self.renderer;
+        const eye = self.canopyCamera().eye;
+        var quiet: u32 = 0;
+        while (quiet < 2) {
+            const changes = try w.update(eye);
+            r.applyWorld(changes);
+            w.wait();
+            quiet = if (changes.len == 0) quiet + 1 else 0;
+        }
+        const all = canopy.Canopy.bindings ++ sky.bindings;
+        var n: [4]u32 = @splat(0);
+        for (all) |b| n[@intFromEnum(b)] += 1;
+        const limit = [4]u32{ core_limits.uniforms, core_limits.storage, core_limits.textures, core_limits.samplers };
+        self.report(n[0] <= limit[0] and n[1] <= limit[1] and n[2] <= limit[2] and n[3] <= limit[3], "canopy (w9): its forward pipeline binds {d} uniform buffers, {d} storage buffers, {d} textures and {d} samplers (core WebGPU allows {d}, {d}, {d} and {d} a stage)", .{ n[0], n[1], n[2], n[3], limit[0], limit[1], limit[2], limit[3] });
+
+        const texels = r.terrain.?.selection.uniform.map_texels;
+        const spacing = r.terrain.?.selection.uniform.map_spacing;
+        const origin = r.terrain.?.selection.uniform.origin;
+        const a = self.allocator;
+        const side = 2 * texels;
+        const shape = try a.alloc([4]u8, side * side);
+        defer a.free(shape);
+        const look = try a.alloc([4]u8, texels * texels);
+        defer a.free(look);
+        @memset(look, .{ 60, 90, 40, 200 });
+        for (0..side) |k| for (0..side) |i| {
+            const x = origin + @as(f32, @floatFromInt(i)) * spacing / 2 - meadow_centre[0];
+            const z = origin + @as(f32, @floatFromInt(k)) * spacing / 2 - meadow_centre[1];
+            const half: f32 = tree_side * spacing / 4;
+            const top: f32, const cover: u8 = if (@abs(x) < half and @abs(z) < half) .{ tree_top, tree_cover } else if (x * x + z * z < meadow_radius * meadow_radius) .{ 0, 0 } else .{ canopy_top, 255 };
+            shape[k * side + i] = .{ @intFromFloat(top / format.canopy_height_unit), cover, 85, 200 };
+        };
+        try r.drawCanopy(a, std.mem.sliceAsBytes(shape), std.mem.sliceAsBytes(look), w.radius - r.far.handover_band);
+        const s = &r.streamed.?;
+        var loaded: usize = 0;
+        // Of the loaded instances' regions, the farthest one's nearest point on the ground plane.
+        var farthest: f32 = 0;
+        const rs = w.index.region_size;
+        for (0..s.instances.len) |i| if (s.drawn(i)) |e| {
+            loaded += 1;
+            var gap: [2]f32 = undefined;
+            for (&gap, [_]f32{ e[0].position[0], e[0].position[2] }, [_]f32{ eye[0], eye[2] }) |*g, p, c| {
+                const lo = @floor((p + w.index.size / 2) / rs) * rs - w.index.size / 2;
+                g.* = @max(lo - c, 0, c - lo - rs);
+            }
+            farthest = @max(farthest, @sqrt(gap[0] * gap[0] + gap[1] * gap[1]));
+        };
+        const reach = self.bandEnd() + @import("../world/world.zig").hysteresis;
+        self.report(loaded > 0 and farthest < reach, "canopy (w9): {d} instances loaded, in regions at most {d:.0} m from the camera on the ground (under {d:.0} m, the hand-over, its band and the release margin, asked)", .{ loaded, farthest, reach });
+
+        r.culling = .{ .instances = false, .clusters = false };
+    }
+
+    fn canopyCamera(self: *const WorldTest) Camera {
+        const g = self.world.ground;
+        const eye: math.Vec3 = .{ 0, g.height(0, 0) + 150, 0 };
+        return .{ .eye = eye, .target = .{ meadow_centre[0], g.height(meadow_centre[0], meadow_centre[1]) + 10, meadow_centre[1] } };
+    }
+
+    fn bandEnd(self: *const WorldTest) f32 {
+        return self.renderer.far.handover + self.renderer.far.handover_band;
+    }
+
+    /// Whether stream instance `index` has its bounds' centre, as lod.farClass places it, past the hand-over's band.
+    fn pastBand(self: *const WorldTest, index: u32) bool {
+        const r = &self.renderer;
+        const base = r.baked_instances.items.len;
+        if (index < base) return false;
+        const e = r.streamed.?.drawn(index - base) orelse return false;
+        const mesh = r.baked.items[e[1]];
+        const centre = @as(math.Vec3, e[0].position) + math.rotate(e[0].rotation, mesh.bounds[0..3].*) * @as(math.Vec3, @splat(e[0].scale));
+        // Half a metre for the GPU's rounding of a distance kilometres out.
+        return math.length(centre - self.canopyCamera().eye) > self.bandEnd() + 0.5;
+    }
+
+    /// (w9)'s ground and lone tree, on a frame of ids.
+    fn checkCanopyPixels(self: *WorldTest, ids: []align(1) const u32) void {
+        const r = &self.renderer;
+        const size = r.targets.?.size;
+        const v = self.view();
+        const g = self.world.ground;
+        const eye = v.lod.eye;
+        const end = self.bandEnd();
+        const tree_ground = g.height(meadow_centre[0], meadow_centre[1]);
+        var bare: usize = 0;
+        var first_bare: ?[3]f32 = null;
+        var crown: usize = 0;
+        var covered: usize = 0;
+        for (0..size[1]) |y| for (0..size[0]) |x| {
+            const ndc: [2]f32 = .{ (@as(f32, @floatFromInt(x)) + 0.5) / @as(f32, @floatFromInt(size[0])) * 2 - 1, 1 - (@as(f32, @floatFromInt(y)) + 0.5) / @as(f32, @floatFromInt(size[1])) * 2 };
+            const dir = math.normalize(v.ray[2] + v.ray[0] * @as(math.Vec3, @splat(ndc[0])) + v.ray[1] * @as(math.Vec3, @splat(ndc[1])));
+            const id = ids[y * size[0] + x];
+            if (hitsBox(eye, dir, .{ meadow_centre[0] - crown_half, tree_ground + crown_low, meadow_centre[1] - crown_half }, .{ meadow_centre[0] + crown_half, tree_ground + crown_high, meadow_centre[1] + crown_half })) {
+                crown += 1;
+                covered += @intFromBool(id == render.canopy_id);
+            }
+            if (id != render.terrain_id) continue;
+            // Where the ray enters the canopy's layer, if it does.
+            const half = self.world.index.size / 2;
+            var t: f32 = 1;
+            while (t < 30_000) : (t += @max(1, t * 0.005)) {
+                const p = eye + dir * @as(math.Vec3, @splat(t));
+                if (@abs(p[0]) > half or @abs(p[2]) > half) break;
+                if (p[1] > g.height(p[0], p[2]) + canopy_top) continue;
+                const mx = p[0] - meadow_centre[0];
+                const mz = p[2] - meadow_centre[1];
+                const reach = meadow_radius + meadow_margin;
+                if (t > end + band_margin and mx * mx + mz * mz > reach * reach) {
+                    bare += 1;
+                    if (first_bare == null) first_bare = .{ @floatFromInt(x), @floatFromInt(y), t };
+                }
+                break;
+            }
+        };
+        self.report(bare == 0, "canopy (w9): {d} pixels show the ground where their ray meets the canopy more than {d:.0} m past the hand-over's band, {d:.0} m, outside the meadow (the first at pixel and metres {any})", .{ bare, band_margin, end, first_bare });
+        self.report(crown > 0 and 2 * covered >= crown, "canopy (w9): the lone tree in the meadow {d:.0} m out covers {d} of the {d} pixels of its crown (at least half asked)", .{ math.length(math.Vec3{ meadow_centre[0], tree_ground, meadow_centre[1] } - eye), covered, crown });
     }
 
     /// Checks (w3) and (w4) on one camera's terrain-only frame of depth bits.
@@ -624,6 +821,19 @@ pub const WorldTest = struct {
         if (!pass) self.failed = true;
     }
 };
+
+/// Whether the ray from `eye` along `dir` meets the box from `lo` to `hi`.
+fn hitsBox(eye: math.Vec3, dir: math.Vec3, lo: math.Vec3, hi: math.Vec3) bool {
+    var near: f32 = 0;
+    var far: f32 = std.math.inf(f32);
+    inline for (0..3) |a| {
+        const t0 = (lo[a] - eye[a]) / dir[a];
+        const t1 = (hi[a] - eye[a]) / dir[a];
+        near = @max(near, @min(t0, t1));
+        far = @min(far, @max(t0, t1));
+    }
+    return near <= far;
+}
 
 /// |a - b - c + d| of the height samples around (x, z): how far the bilinear quad there is from a plane, 4 times
 /// the most its two triangles can differ from it.
