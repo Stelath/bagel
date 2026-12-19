@@ -23,8 +23,8 @@ struct Cells : IGrid {
     }
 };
 
-/// Of a new frame's light, the share blended into the history.
-static const float HISTORY_BLEND = 0.1;
+/// Of a new frame's light, the share blended into the history: about 16 frames'.
+static const float HISTORY_BLEND = 1.0 / 16;
 /// The distance a texel with no surface records, which f16 holds.
 static const float NO_SURFACE = 65000;
 
@@ -74,7 +74,9 @@ float4 fs_gather(float4 position : SV_Position) : SV_Target {
         if (c.w > 0 && all(at >= 0) && all(at < int2(params.size))) {
             float4 h = history.Load(int3(at, 0));
             float last = length(p - params.last_eye.xyz);
-            if (abs(h.a - last) < 0.05 * last + 0.05) e = lerp(h.rgb, e, HISTORY_BLEND);
+            // A fifth of the distance: the jitter moves a leaf texel's depth by more than the 5% first tried, which
+            // dropped its history so often that 2 cones stayed 10% from 64 at 3024x1964 (gitest.zig's (i4)).
+            if (abs(h.a - last) < 0.2 * last + 0.05) e = lerp(h.rgb, e, HISTORY_BLEND);
         }
     }
     return float4(e, dist);
