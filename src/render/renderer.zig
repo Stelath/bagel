@@ -760,6 +760,10 @@ pub const Renderer = struct {
         // Unjittered: a cascade is kept for the region the view sees, which must not shake.
         try self.cascades.draw(self, frame, unjittered, environment);
         try self.clipmap.draw(self, frame, view, unjittered, environment);
+        if (grass) |g| {
+            self.label("grass light");
+            g.lightBlades(frame);
+        }
         pass = frame.beginRenderPass(.{
             .color = .{ .texture = targets.scene },
             .depth = .{ .texture = targets.depth, .load = .load },

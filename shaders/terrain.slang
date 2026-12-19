@@ -7,6 +7,7 @@
 import shared;
 import heightfield;
 import lighting;
+import sky;
 
 /// Mirrored by `terrain.max_layers`.
 static const uint MAX_LAYERS = 8;
@@ -258,7 +259,7 @@ Surface groundAt(float2 pixel, float3 world) {
 
 [shader("fragment")]
 float4 fs_main(VsOut input) : SV_Target {
-    float c = ground.contact != 0 ? contact.Load(int3(int2(input.position.xy), 0)).r : 1.0;
+    float c = ground.contact != 0 ? contact.SampleLevel(sky_sampler, input.position.xy / view.size, 0).r : 1.0;
     return float4(shade(groundAt(input.position.xy, input.world), view.eye.xyz, c), 1);
 }
 

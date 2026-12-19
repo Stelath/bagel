@@ -112,9 +112,8 @@ pub const GrassTest = struct {
         const r = &self.renderer;
         const g = &r.grass.?;
         if (self.index == 0) switch (self.step) {
-            // On, as in a game's frame: above 4M pixels its render scale sets the projection the levels' distances
-            // scale with, and without it the near list overflows at 3024x1964.
-            .counts => r.taa.on = true,
+            // Off, so above 4M pixels no render scale shrinks the projection the lists are sized for.
+            .counts => r.taa.on = false,
             .still, .high, .bare => {
                 r.taa.on = true;
                 r.taa.cut();
@@ -157,7 +156,7 @@ pub const GrassTest = struct {
             .counts => {
                 self.counts = grass.Grass.counts(bytes);
                 const c = self.counts;
-                const cap = grass.capacity;
+                const cap = self.renderer.grass.?.lists();
                 self.report(c[0] > 0 and c[1] > 0 and c[2] > 0 and c[0] <= cap[0] and c[1] <= cap[1] and c[2] <= cap[2], "grass (g3): {d} / {d} / {d} blades near to far over {d} tiles, in lists of {d} / {d} / {d}: {d} dropped", .{
                     c[0], c[1], c[2], self.renderer.grass.?.picked, cap[0], cap[1], cap[2], (c[0] -| cap[0]) + (c[1] -| cap[1]) + (c[2] -| cap[2]),
                 });
@@ -209,14 +208,14 @@ pub const GrassTest = struct {
         const t = &self.renderer.terrain.?;
         const eye = self.view().lod.eye;
         var total: usize = 0;
-        for (0..3) |l| total += @min(self.counts[l], grass.capacity[l]);
+        for (0..3) |l| total += @min(self.counts[l], g.lists()[l]);
         const stride = @max(1, total / max_roots);
         var checked: usize = 0;
         var worst: f32 = 0;
         var undrawn: usize = 0;
         var lightest: f32 = 1;
         var seen: usize = 0;
-        for (0..3) |l| for (blades[g.params.first[l]..][0..@min(self.counts[l], grass.capacity[l])]) |b| {
+        for (0..3) |l| for (blades[g.params.first[l]..][0..@min(self.counts[l], g.lists()[l])]) |b| {
             const root: math.Vec3 = .{ @bitCast(b[0]), @bitCast(b[1]), @bitCast(b[2]) };
             lightest = @min(lightest, self.meadowWeight(root[0], root[2]));
             if (seen % stride == 0) {
@@ -307,6 +306,7 @@ pub const GrassTest = struct {
             .{ "grass's forward", grass.Grass.bindings ++ sky.bindings },
             .{ "grass's generation", grass.Grass.gen_bindings },
             .{ "grass's contact shadow", grass.Grass.contact_bindings },
+            .{ "grass's light", grass.Grass.light_bindings ++ sky.bindings },
             .{ "terrain's forward", terrain.Terrain.bindings ++ sky.bindings },
         };
         const limit = [4]u32{ core_limits.uniforms, core_limits.storage, core_limits.textures, core_limits.samplers };

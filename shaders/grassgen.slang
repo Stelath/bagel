@@ -115,12 +115,18 @@ void cs_main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
             float2 xz = t.origin + frac(u) * grass.tile;
             float3 root = float3(xz.x, meshHeight(xz), xz.y);
             float d = length(root - view.eye.xyz);
+            // Past what all layers together could grow here, or thinned out: none, whatever the weights.
+            float most = 0;
+            for (uint l = 0; l < grass.layer_count; l++) most += grass.layers[l].far.a;
+            bool live = d < grass.radius && float(i) < most * grass.near / max(d, grass.near) * area && hash01(uint2(i, seed), 15) < grassKept(grass, d);
             float q[8];
-            growth(xz, q);
             float total = 0;
-            for (uint l = 0; l < 8; l++) total += q[l];
+            if (live) {
+                growth(xz, q);
+                for (uint l = 0; l < 8; l++) total += q[l];
+            }
             float quota = total * grass.near / max(d, grass.near) * area;
-            if (d < grass.radius && float(i) < quota) {
+            if (live && float(i) < quota) {
                 // The layer it grows from, in proportion to what each grows here.
                 float pick = hash01(uint2(i, seed), 5) * total;
                 uint layer = 0;
@@ -160,7 +166,7 @@ void cs_main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
                 float2 random = float2(cos(hash01(uint2(i, seed), 10) * 2 * PI), sin(hash01(uint2(i, seed), 10) * 2 * PI));
                 float2 facing = (dot(away, away) > 1e-8 ? normalize(away) : random) * (2 * inside - 1) + random * 0.6;
                 float angle = atan2(facing.y, facing.x);
-                float width = 0.016 * max(d, grass.near) / grass.near;
+                float width = 0.016 * max(d, grass.near) / grass.near / grassKept(grass, d);
                 keep = height > 0.004 && sphereInFrustum(root + float3(0, 0.5 * height, 0), height + width);
                 float lod_at = 0.8 + 0.4 * hash01(uint2(i, seed), 11);
                 level = d < grass.lod1 * lod_at ? 0 : (d < grass.lod2 * lod_at ? 1 : 2);

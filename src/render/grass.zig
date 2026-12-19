@@ -2,8 +2,9 @@
 //! layers' weights, for the layers that grow them, and kept nowhere between frames. The CPU picks the tiles of
 //! `tile_side` metres near the eye that are in the frustum and grow anything (`prepare`); shaders/grassgen.slang
 //! makes each tile's blades into three lists by distance; shaders/grass.slang draws them into the visibility buffer
-//! with their own id and shades the pixels they won in the forward pass, as the terrain is drawn. While any tile
-//! is near, shaders/contact.slang adds contact shadows in screen space, which the terrain and the grass read.
+//! with their own id and shades the pixels they won in the forward pass, as the terrain is drawn, the second and
+//! third levels with the light shaders/grasslight.slang gave each blade. While any tile is near,
+//! shaders/contact.slang adds contact shadows in screen space, which the terrain and the grass read.
 
 const std = @import("std");
 const gpu = @import("../gpu.zig");
@@ -45,7 +46,9 @@ pub const tile_side = 4;
 pub const max_tiles = 4096;
 /// Candidates a workgroup at most, so the nearest tiles' thousands spread over many and none holds the pass up.
 const chunk = 512;
-/// Most blades each level's list holds, near to far: 16 bytes a blade, 5.2 MB in all.
+/// Most blades each level's list holds, near to far, at 1080 pixels tall; as many more as the surface is taller, as
+/// the levels' distances grow with the projection. 16 bytes a blade, and 16 more of light past the first level:
+/// 10.5 MB in all at 1080.
 pub const capacity = [3]u32{ 16 << 10, 64 << 10, 256 << 10 };
 /// Segments a blade has at each level, shaders/grass.slang's SEGMENTS.
 const segments = [3]u32{ 7, 3, 1 };
@@ -81,9 +84,12 @@ pub const Grass = struct {
     id_pipeline: gpu.RenderPipeline,
     pipeline: gpu.RenderPipeline,
     contact_pipeline: gpu.RenderPipeline,
+    light_pipeline: gpu.ComputePipeline,
     params_buffer: gpu.Buffer,
     tile_buffer: gpu.Buffer,
     blades: gpu.Buffer,
+    /// Per blade past the first level, its light at its root and tip.
+    light: gpu.Buffer,
     /// A draw a level, then each level's blades as generation counted them, those past its capacity too.
     args: gpu.Buffer,
     indices: gpu.Buffer,
@@ -91,6 +97,7 @@ pub const Grass = struct {
     clamp_group: gpu.BindGroup,
     id_group: gpu.BindGroup,
     group: gpu.BindGroup,
+    light_group: gpu.BindGroup,
     view_buffer: gpu.Buffer,
     /// The contact shadows at the scene's size, and their pass's group, made with the first frame that has tiles.
     contact: ?struct { texture: gpu.Texture, size: [2]u32, group: gpu.BindGroup } = null,
@@ -101,8 +108,10 @@ pub const Grass = struct {
     read: bool = false,
 
     /// The bindings of shaders/grass.slang before the sky's; the id pipeline takes the first `id_bindings`.
-    pub const bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .texture };
-    pub const id_bindings = 3;
+    pub const bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .storage, .texture };
+    pub const id_bindings = 4;
+    /// shaders/grasslight.slang's, before the sky's.
+    pub const light_bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .storage, .storage };
     pub const gen_bindings = [_]gpu.Binding{ .uniform, .storage, .storage, .uniform, .uniform, .storage, .texture, .texture };
     pub const contact_bindings = [_]gpu.Binding{ .uniform, .uniform, .texture, .texture };
 
@@ -111,10 +120,15 @@ pub const Grass = struct {
     pub fn init(d: *gpu.Device, allocator: std.mem.Allocator, t: *const terrain.Terrain, layers: []const terrain.Layer, view_buffer: gpu.Buffer, comptime sky: anytype, sky_resources: [sky.len]gpu.Resource) !?Grass {
         var growing: std.ArrayList(u8) = .empty;
         defer growing.deinit(allocator);
+        // shortcut: sized for the surface's height when grass is made, and a surface made taller later drops
+        // blades (counted); make the buffers again on a resize if windows ever grow.
+        const taller = @max(1, @as(f32, @floatFromInt(d.size()[1])) / 1080);
+        var first: [4]u32 = @splat(0);
+        for (capacity, 0..) |c, l| first[l + 1] = first[l] + @as(u32, @intFromFloat(@ceil(@as(f32, @floatFromInt(c)) * taller / batch))) * batch;
         var params: Params = .{
             .layers = @splat(.{ .colour = @splat(0), .far = @splat(0) }),
             .sun = @splat(0),
-            .first = .{ 0, capacity[0], capacity[0] + capacity[1], capacity[0] + capacity[1] + capacity[2] },
+            .first = first,
             .layer_count = @intCast(layers.len),
             .batch = batch,
             .tile = tile_side,
@@ -149,6 +163,7 @@ pub const Grass = struct {
         const genm = try d.createShaderModule(@embedFile("shaders/grassgen"));
         const drawm = try d.createShaderModule(@embedFile("shaders/grass"));
         const contactm = try d.createShaderModule(@embedFile("shaders/contact"));
+        const lightm = try d.createShaderModule(@embedFile("shaders/grasslight"));
         var g: Grass = .{
             .params = params,
             .growing = try allocator.dupe(u8, growing.items),
@@ -177,16 +192,19 @@ pub const Grass = struct {
                 .bindings = &(bindings ++ sky),
             }),
             .contact_pipeline = try d.createRenderPipeline(.{ .module = contactm, .vertex_entry = "vs_main", .fragment_entry = "fs_main", .color_format = .rgba8_unorm, .cull_mode = .none, .bindings = &contact_bindings }),
+            .light_pipeline = try d.createComputePipeline(.{ .module = lightm, .entry = "cs_main", .workgroup_size = 64, .bindings = &(light_bindings ++ sky) }),
             .params_buffer = try d.createBuffer(.{ .size = @sizeOf(Params), .usage = .{ .uniform = true, .copy_dst = true } }),
             .tile_buffer = try d.createBuffer(.{ .size = max_tiles * @sizeOf(Tile), .usage = .{ .storage = true, .copy_dst = true } }),
             // Copied out only by the self-test.
-            .blades = try d.createBuffer(.{ .size = @as(u64, params.first[3]) * 16, .usage = .{ .storage = true, .copy_src = true } }),
+            .blades = try d.createBuffer(.{ .size = @as(u64, first[3]) * 16, .usage = .{ .storage = true, .copy_src = true } }),
+            .light = try d.createBuffer(.{ .size = @as(u64, first[3] - first[1]) * 16, .usage = .{ .storage = true } }),
             .args = try d.createBuffer(.{ .size = 6 * @sizeOf(shared.DrawArgs), .usage = .{ .storage = true, .indirect = true, .copy_src = true, .copy_dst = true } }),
             .indices = undefined,
             .gen_group = undefined,
             .clamp_group = undefined,
             .id_group = undefined,
             .group = undefined,
+            .light_group = undefined,
             .view_buffer = view_buffer,
             .tiles = try .initCapacity(allocator, max_tiles),
         };
@@ -207,9 +225,20 @@ pub const Grass = struct {
         };
         g.gen_group = try d.createBindGroup(g.gen, &gen);
         g.clamp_group = try d.createBindGroup(g.clamp, gen[0..3]);
-        g.id_group = try d.createBindGroup(g.id_pipeline, &.{ .{ .buffer = view_buffer }, .{ .buffer = g.params_buffer }, .{ .buffer = g.blades } });
-        g.group = try d.createBindGroup(g.pipeline, &([_]gpu.Resource{ .{ .buffer = view_buffer }, .{ .buffer = g.params_buffer }, .{ .buffer = g.blades }, .{ .texture = t.contact } } ++ sky_resources));
+        g.id_group = try d.createBindGroup(g.id_pipeline, &.{ .{ .buffer = view_buffer }, .{ .buffer = g.params_buffer }, .{ .buffer = g.blades }, .{ .buffer = g.light } });
+        g.group = try g.drawGroup(d, t.contact, sky, sky_resources);
+        g.light_group = try d.createBindGroup(g.light_pipeline, &([_]gpu.Resource{ .{ .buffer = view_buffer }, .{ .buffer = g.params_buffer }, .{ .buffer = g.blades }, .{ .buffer = g.args }, .{ .buffer = g.light } } ++ sky_resources));
         return g;
+    }
+
+    fn drawGroup(g: *const Grass, d: *gpu.Device, contact: gpu.Texture, comptime sky: anytype, sky_resources: [sky.len]gpu.Resource) !gpu.BindGroup {
+        return d.createBindGroup(g.pipeline, &([_]gpu.Resource{ .{ .buffer = g.view_buffer }, .{ .buffer = g.params_buffer }, .{ .buffer = g.blades }, .{ .buffer = g.light }, .{ .texture = contact } } ++ sky_resources));
+    }
+
+    /// Most blades each level's list holds.
+    pub fn lists(g: *const Grass) [3]u32 {
+        const f = g.params.first;
+        return .{ f[1] - f[0], f[2] - f[1], f[3] - f[2] };
     }
 
     pub fn deinit(g: *Grass, allocator: std.mem.Allocator) void {
@@ -324,10 +353,19 @@ pub const Grass = struct {
         g.read = false;
     }
 
-    /// Each level's blades as generation counted them, from `args` read back; those past `capacity` were dropped.
+    /// Each level's blades as generation counted them, from `args` read back; those past `lists` were dropped.
     pub fn counts(bytes: []const u8) [3]u32 {
         const a = std.mem.bytesAsSlice(shared.DrawArgs, bytes[0 .. 6 * @sizeOf(shared.DrawArgs)]);
         return .{ a[3].instance_count, a[4].instance_count, a[5].instance_count };
+    }
+
+    /// The second and third levels' light, after the shadow cascades and the indirect light are drawn.
+    pub fn lightBlades(g: *const Grass, frame: *gpu.Frame) void {
+        var c = frame.beginComputePass();
+        c.setPipeline(g.light_pipeline);
+        c.setBindGroup(g.light_group);
+        c.dispatch((g.params.first[3] - g.params.first[1] + 63) / 64);
+        c.end();
     }
 
     pub fn draw(g: *const Grass, pass: *gpu.RenderPass, pipeline: gpu.RenderPipeline, group: gpu.BindGroup) void {
@@ -337,15 +375,15 @@ pub const Grass = struct {
         for (0..3) |l| pass.drawIndexedIndirect(g.args, l * @sizeOf(shared.DrawArgs));
     }
 
-    /// The contact shadows of the scene in `depth` and `ids`, `size` pixels, into the texture the terrain and the
-    /// grass read, which is made again, and their groups with it, when the size changes.
+    /// The contact shadows of the scene in `depth` and `ids`, `size` pixels, into the half-size texture the terrain
+    /// and the grass read, which is made again, and their groups with it, when the size changes.
     pub fn drawContact(g: *Grass, d: *gpu.Device, frame: *gpu.Frame, t: *terrain.Terrain, depth: gpu.Texture, ids: gpu.Texture, size: [2]u32, comptime sky: anytype, sky_resources: [sky.len]gpu.Resource) !void {
         if (g.contact == null or !std.meta.eql(g.contact.?.size, size)) {
             if (g.contact) |c| d.destroyTexture(c.texture);
-            const texture = try d.createTexture(.{ .width = size[0], .height = size[1], .format = .rgba8_unorm, .usage = .{ .render_target = true, .sampled = true } });
+            const texture = try d.createTexture(.{ .width = (size[0] + 1) / 2, .height = (size[1] + 1) / 2, .format = .rgba8_unorm, .usage = .{ .render_target = true, .sampled = true } });
             g.contact = .{ .texture = texture, .size = size, .group = try d.createBindGroup(g.contact_pipeline, &.{ .{ .buffer = g.view_buffer }, .{ .buffer = g.params_buffer }, .{ .texture = depth }, .{ .texture = ids } }) };
             try t.setContact(d, texture, sky, sky_resources);
-            g.group = try d.createBindGroup(g.pipeline, &([_]gpu.Resource{ .{ .buffer = g.view_buffer }, .{ .buffer = g.params_buffer }, .{ .buffer = g.blades }, .{ .texture = texture } } ++ sky_resources));
+            g.group = try g.drawGroup(d, texture, sky, sky_resources);
         } else if (t.ground.contact == 0) try t.setContact(d, g.contact.?.texture, sky, sky_resources);
         var pass = frame.beginRenderPass(.{ .color = .{ .texture = g.contact.?.texture, .clear = .{ 1, 1, 1, 1 } } });
         pass.setPipeline(g.contact_pipeline);

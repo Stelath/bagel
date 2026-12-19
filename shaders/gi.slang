@@ -57,8 +57,10 @@ float4 fs_gather(float4 position : SV_Position) : SV_Target {
     if (!(dot(n, n) > 0.5)) n = normalize(view.eye.xyz - p); // both neighbours on an axis the sky's
     if (dot(n, view.eye.xyz - p) < 0) n = -n;
     uint id = ids.Load(int3(px, 0));
+    // Grass takes the light of the ground it stands on: its blades are too thin for the depth's normal.
+    if (id == GRASS_ID) n = float3(0, 1, 0);
     // Voxel splats are lit as foliage, both sides.
-    bool foliage = id >= VOXEL_BASE && id != TERRAIN_ID;
+    bool foliage = id >= VOXEL_BASE && id != TERRAIN_ID && id != GRASS_ID;
     if (id < VOXEL_BASE) {
         Material m = materials[materialIndex(clusters[draws[id >> 7].cluster & CLUSTER_MASK])];
         foliage = m.two_sided != 0 && m.alpha_cutoff != 0;

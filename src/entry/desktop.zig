@@ -395,7 +395,7 @@ fn printBench(app: *bagel.App, device: *bagel.gpu.Device, offscreen: bool, start
             _ = finished.fetchAdd(1, .monotonic);
             if (device.readback()) |bytes| break bagel.grass.Grass.counts(bytes);
         } else return error.NoReadback;
-        const cap = bagel.grass.capacity;
+        const cap = g.lists();
         std.debug.print("grass: {d} tiles, blades {d} near, {d} mid, {d} far (each list holds {d}, {d}, {d}), {d} dropped\n", .{
             g.picked, counts[0], counts[1], counts[2], cap[0], cap[1], cap[2], (counts[0] -| cap[0]) + (counts[1] -| cap[1]) + (counts[2] -| cap[2]),
         });

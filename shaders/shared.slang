@@ -401,15 +401,21 @@ struct Grass {
     float lod2;
 };
 
-/// Of the grass's radius, the last share over which blades shrink to nothing, and the last share over which they
-/// take the ground layer's colour, the ground's normal and its light (no sward around them, no contact shadow): the
-/// longer, so blades look like the ground before they shrink and show it.
+/// Of the grass's radius, the last share over which blades shrink to nothing.
 static const float GRASS_SHRINK = 0.25;
-static const float GRASS_BLEND = 0.75;
+static const float GRASS_THIN = 0.35;
 
-/// How far a blade `d` metres from the eye has turned to the ground's look, 0 to 1.
+/// Of the blades `d` metres from the eye, the share kept past the second level's end, each the wider for those
+/// left out, so the far level draws fewer triangles for the same cover.
+float grassKept(Grass g, float d) {
+    return lerp(1, GRASS_THIN, smoothstep(g.lod2, 2 * g.lod2, d));
+}
+
+/// How far a blade `d` metres from the eye has turned to the ground's look, 0 to 1: the ground layer's colour, the
+/// ground's normal and its light (no contact shadow), over the whole radius, so blades look like the ground before
+/// they shrink and show it, and the sward darker than the ground fades in over as many rows as it can.
 float grassBlend(Grass g, float d) {
-    return smoothstep((1 - GRASS_BLEND) * g.radius, g.radius, d);
+    return smoothstep(0, g.radius, d);
 }
 
 /// The indirect light's clipmap (src/render/gi.zig): GI_LEVELS levels of GI_DIM cells, level L's 2^L metres a side,
