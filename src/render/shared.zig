@@ -306,6 +306,7 @@ test "layouts match slangc's reflection" {
         try expectLayout(View, terrain.value, "view");
         try expectLayout(t.Uniform, terrain.value, "terrain");
         try expectLayout(t.Patch, terrain.value, "patches");
+        try expectLayout(t.GroundUniform, terrain.value, "ground");
     }
 }
 

@@ -5,9 +5,11 @@
 //! morphs it into the next level's grid over the last third of each level's range (shaders/heightfield.slang);
 //! `vertex` and `surface` here are the same arithmetic on the CPU, for checks. Drawn in the visibility pass, where
 //! its depth hides what stands behind hills, and again in the forward pass, lit like everything else, over the
-//! pixels it won (shaders/terrain.slang).
+//! pixels it won (shaders/terrain.slang), from the game's ground layers: textures the build baked as ground sets,
+//! blended by how much of each layer the world's maps put where.
 
 const std = @import("std");
+const baked = @import("baked");
 const gpu = @import("../gpu.zig");
 const math = @import("../math/math.zig");
 const format = @import("world_format");
@@ -28,6 +30,8 @@ pub const morph_share = 1.0 / 3.0;
 pub const max_levels = 8;
 /// Patches drawn at most in a frame; more are dropped and counted in `dropped`.
 pub const max_patches = 8192;
+/// Ground layers at most: shaders/terrain.slang's MAX_LAYERS, two layers of four weights in the weight array.
+pub const max_layers = 8;
 
 /// Mirrors `Terrain` in shaders/heightfield.slang.
 pub const Uniform = extern struct {
@@ -44,6 +48,34 @@ pub const Uniform = extern struct {
     low: f32,
     high: f32,
     _pad: [2]u32 = @splat(0),
+};
+
+/// One layer of the ground.
+pub const Layer = struct {
+    /// A ground set, as tools/bake/ground.zig bakes one: a tile whose side is the layer's repeat in metres, and
+    /// one material whose base colour holds height in its alpha, a normal map, and roughness in green.
+    set: baked.Mesh,
+    /// One byte per map texel, `Index.texels` square, as the world's maps: how much of the ground there is this
+    /// layer. Each texel's weights are divided by their sum, so they need not add up to 255.
+    weights: []const u8,
+};
+
+/// Mirrors `Ground` in shaders/terrain.slang.
+pub const GroundUniform = extern struct {
+    /// Per layer: its mean base colour, linear, in rgb; its mean height in a.
+    mean: [max_layers][4]f32,
+    /// Per layer: repeats per metre, mean roughness.
+    tiling: [max_layers][4]f32,
+    layers: u32,
+    _pad: [3]u32 = @splat(0),
+};
+
+/// The material fields of a ground set, with each array's format uncompressed and compressed, as the baked set
+/// stores it compressed.
+const set_kinds = .{
+    .{ "base_color_texture", gpu.TextureFormat.rgba8_unorm_srgb, gpu.TextureFormat.bc7_rgba_unorm_srgb, baked.Format.bc7_srgb },
+    .{ "normal_texture", gpu.TextureFormat.rgba8_unorm, gpu.TextureFormat.bc5_rg_unorm, baked.Format.bc5_unorm },
+    .{ "metallic_roughness_texture", gpu.TextureFormat.rgba8_unorm, gpu.TextureFormat.bc7_rgba_unorm, baked.Format.bc7_unorm },
 };
 
 /// Mirrors `Patch` in shaders/heightfield.slang.
@@ -259,36 +291,50 @@ pub const Selection = struct {
 pub const Terrain = struct {
     selection: Selection,
     heights: gpu.Texture,
-    maps: gpu.Texture,
     view_buffer: gpu.Buffer,
     uniform_buffer: gpu.Buffer,
     patch_buffer: gpu.Buffer,
     /// One `shared.DrawArgs`, rewritten every frame.
     args: gpu.Buffer,
     indices: gpu.Buffer,
+    /// The layers' means and repeats, as `ground_buffer` holds them.
+    ground: GroundUniform,
+    ground_buffer: gpu.Buffer,
+    /// Four layers' weights to a layer of the array, with mip levels.
+    weights: gpu.Texture,
+    /// Each of `set_kinds`, a layer per ground layer, all of one side.
+    arrays: [set_kinds.len]gpu.Texture,
+    sampler: gpu.Sampler,
     pipeline: gpu.RenderPipeline,
     group: gpu.BindGroup,
     /// The visibility pass's: depth, and the terrain's id.
     id_pipeline: gpu.RenderPipeline,
     id_group: gpu.BindGroup,
 
-    /// The bindings of shaders/terrain.slang before the sky's; the id and the self-test's depth pipelines take the first four.
-    pub const bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .texture, .texture, .sampler };
+    /// The bindings of shaders/terrain.slang before the sky's; the id and the self-test's depth pipelines take the
+    /// first `height_bindings`, the self-test's ground pipeline all of these.
+    pub const bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .texture, .uniform, .texture, .texture, .texture, .texture, .sampler };
+    pub const height_bindings = 4;
 
-    /// `maps` are four of the world's maps, `index.texels` square: grass, flowers, moisture and rock, the channels
-    /// of shaders/terrain.slang's material. `sky` and `sky_resources` are the renderer's, which come last.
-    pub fn init(device: *gpu.Device, allocator: std.mem.Allocator, index: format.Index, ground: format.Ground, maps: [4][]const u8, comptime sky: anytype, sky_resources: [sky.len]gpu.Resource) !Terrain {
+    /// `layers` are the ground's, at least one, their weights `index.texels` square, each set's textures drawn at
+    /// most `max_side` texels square. `sky` and `sky_resources` are the renderer's, which come last.
+    pub fn init(device: *gpu.Device, allocator: std.mem.Allocator, index: format.Index, ground: format.Ground, layers: []const Layer, max_side: u32, comptime sky: anytype, sky_resources: [sky.len]gpu.Resource) !Terrain {
         const d = device;
         const n = ground.n;
+        if (layers.len == 0 or layers.len > max_layers) return error.GroundLayerCount;
         var t: Terrain = .{
             .selection = try .init(allocator, index, ground),
             .heights = undefined,
-            .maps = undefined,
             .view_buffer = undefined,
             .uniform_buffer = undefined,
             .patch_buffer = undefined,
             .args = undefined,
             .indices = undefined,
+            .ground = .{ .mean = @splat(@splat(0)), .tiling = @splat(@splat(0)), .layers = @intCast(layers.len) },
+            .ground_buffer = undefined,
+            .weights = undefined,
+            .arrays = undefined,
+            .sampler = undefined,
             .pipeline = undefined,
             .group = undefined,
             .id_pipeline = undefined,
@@ -308,7 +354,18 @@ pub const Terrain = struct {
         }
         t.heights = try d.createTexture(.{ .width = @intCast(n), .height = @intCast(n), .format = .r16_uint, .usage = .{ .sampled = true, .copy_dst = true } });
         d.writeTexture(t.heights, 0, 0, std.mem.sliceAsBytes(samples));
-        t.maps = try mapTexture(d, allocator, index.texels, maps);
+        t.weights = try weightTexture(d, allocator, index.texels, layers);
+        t.arrays = try setArrays(d, allocator, layers, max_side);
+        for (layers, 0..) |l, i| {
+            const m = l.set.materials[0];
+            var extent: f32 = 0;
+            for (l.set.vertices) |v| extent = @max(extent, v.position[0]);
+            const base = meanTexel(l.set, m.base_color_texture);
+            t.ground.mean[i] = .{ srgbToLinear(base[0]), srgbToLinear(base[1]), srgbToLinear(base[2]), @as(f32, @floatFromInt(base[3])) / 255 };
+            t.ground.tiling[i] = .{ 1 / extent, @as(f32, @floatFromInt(meanTexel(l.set, m.metallic_roughness_texture)[1])) / 255 * m.roughness_factor, 0, 0 };
+        }
+        t.ground_buffer = try d.createBuffer(.{ .size = @sizeOf(GroundUniform), .usage = .{ .uniform = true, .copy_dst = true } });
+        d.writeBuffer(t.ground_buffer, 0, std.mem.asBytes(&t.ground));
 
         t.view_buffer = try d.createBuffer(.{ .size = @sizeOf(shared.View), .usage = .{ .uniform = true, .copy_dst = true } });
         t.uniform_buffer = try d.createBuffer(.{ .size = @sizeOf(Uniform), .usage = .{ .uniform = true, .copy_dst = true } });
@@ -343,12 +400,12 @@ pub const Terrain = struct {
             .color_format = .r32_uint,
             .depth = .{ .compare = .greater, .write = true },
             .cull_mode = .back,
-            .bindings = bindings[0..4],
+            .bindings = bindings[0..height_bindings],
         });
-        const sampler = try d.createSampler(.{ .address_mode = .clamp_to_edge, .max_anisotropy = 8 });
-        const own = [_]gpu.Resource{ .{ .buffer = t.view_buffer }, .{ .buffer = t.uniform_buffer }, .{ .buffer = t.patch_buffer }, .{ .texture = t.heights }, .{ .texture = t.maps }, .{ .sampler = sampler } };
+        t.sampler = try d.createSampler(.{ .max_anisotropy = 8 });
+        const own = t.resources();
         t.group = try d.createBindGroup(t.pipeline, &(own ++ sky_resources));
-        t.id_group = try d.createBindGroup(t.id_pipeline, own[0..4]);
+        t.id_group = try d.createBindGroup(t.id_pipeline, own[0..height_bindings]);
         return t;
     }
 
@@ -356,44 +413,96 @@ pub const Terrain = struct {
         t.selection.deinit(allocator);
     }
 
-    /// The four maps as the channels of one `rgba8_unorm` texture, with a mip chain of 2x2 averages.
-    fn mapTexture(d: *gpu.Device, allocator: std.mem.Allocator, side: u32, maps: [4][]const u8) !gpu.Texture {
+    /// The resources of `bindings`, in order.
+    pub fn resources(t: *const Terrain) [bindings.len]gpu.Resource {
+        return .{
+            .{ .buffer = t.view_buffer },   .{ .buffer = t.uniform_buffer }, .{ .buffer = t.patch_buffer }, .{ .texture = t.heights },
+            .{ .buffer = t.ground_buffer }, .{ .texture = t.weights },       .{ .texture = t.arrays[0] },   .{ .texture = t.arrays[1] },
+            .{ .texture = t.arrays[2] },    .{ .sampler = t.sampler },
+        };
+    }
+
+    /// The layers' weights, four to a layer of an `rgba8_unorm` array, with a mip chain of 2x2 averages.
+    fn weightTexture(d: *gpu.Device, allocator: std.mem.Allocator, side: u32, layers: []const Layer) !gpu.Texture {
         const levels = std.math.log2_int(u32, side) + 1;
-        const texture = try d.createTexture(.{ .width = side, .height = side, .mip_levels = levels, .format = .rgba8_unorm, .usage = .{ .sampled = true, .copy_dst = true } });
+        const array_layers: u32 = @intCast((layers.len + 3) / 4);
+        const texture = try d.createTexture(.{ .width = side, .height = side, .dimension = .@"2d_array", .layers = array_layers, .mip_levels = levels, .format = .rgba8_unorm, .usage = .{ .sampled = true, .copy_dst = true } });
         var texels = try allocator.alloc([4]u8, side * side);
         defer allocator.free(texels);
-        for (texels, 0..) |*texel, i| inline for (0..4) |c| {
-            texel[c] = maps[c][i];
-        };
-        var s = side;
-        for (0..levels) |level| {
-            d.writeTexture(texture, @intCast(level), 0, std.mem.sliceAsBytes(texels[0 .. s * s]));
-            // Halved in place: each texel of the next level only reads texels at or after its own index.
-            const half = @max(1, s / 2);
-            for (0..half) |y| for (0..half) |x| {
-                var sum: [4]u32 = @splat(0);
-                for ([_]usize{ 0, 1 }) |dy| for ([_]usize{ 0, 1 }) |dx| {
-                    const src = texels[@min(2 * y + dy, s - 1) * s + @min(2 * x + dx, s - 1)];
-                    inline for (0..4) |c| sum[c] += src[c];
-                };
-                inline for (0..4) |c| texels[y * half + x][c] = @intCast((sum[c] + 2) / 4);
+        for (0..array_layers) |a| {
+            for (texels, 0..) |*texel, i| inline for (0..4) |c| {
+                texel[c] = if (a * 4 + c < layers.len) layers[a * 4 + c].weights[i] else 0;
             };
-            s = half;
+            var s = side;
+            for (0..levels) |level| {
+                d.writeTexture(texture, @intCast(level), @intCast(a), std.mem.sliceAsBytes(texels[0 .. s * s]));
+                // Halved in place: each texel of the next level only reads texels at or after its own index.
+                const half = @max(1, s / 2);
+                for (0..half) |y| for (0..half) |x| {
+                    var sum: [4]u32 = @splat(0);
+                    for ([_]usize{ 0, 1 }) |dy| for ([_]usize{ 0, 1 }) |dx| {
+                        const src = texels[@min(2 * y + dy, s - 1) * s + @min(2 * x + dx, s - 1)];
+                        inline for (0..4) |c| sum[c] += src[c];
+                    };
+                    inline for (0..4) |c| texels[y * half + x][c] = @intCast((sum[c] + 2) / 4);
+                };
+                s = half;
+            }
         }
         return texture;
     }
 
-    /// Selects for this frame and writes what the draw reads.
-    pub fn prepare(t: *Terrain, d: *gpu.Device, view_proj: math.Mat4, v: lod.View, size: [2]u32) void {
+    /// One array per entry of `set_kinds`, a layer per ground layer, at the side of the smallest set's texture and
+    /// at most `max_side`; larger textures lose their finest levels. Compressed where the device samples the
+    /// format and every set is baked in it, else decoded.
+    /// shortcut: one side for all layers; give the arrays size classes, as the material arrays have, when a game
+    /// mixes small and large sets.
+    fn setArrays(d: *gpu.Device, allocator: std.mem.Allocator, layers: []const Layer, max_side: u32) ![set_kinds.len]gpu.Texture {
+        var arrays: [set_kinds.len]gpu.Texture = undefined;
+        inline for (set_kinds, &arrays) |kind, *array| {
+            var side = max_side;
+            var compressed = d.supports(kind[2]);
+            for (layers) |l| {
+                const i = @field(l.set.materials[0], kind[0]);
+                if (l.set.materials.len == 0 or i == baked.no_texture) return error.GroundSetIncomplete;
+                const tex = l.set.textures[i];
+                side = @min(side, tex.width);
+                compressed = compressed and tex.format == kind[3];
+            }
+            if (!std.math.isPowerOfTwo(side)) return error.InvalidTextureSize;
+            compressed = compressed and side >= 4;
+            const levels = baked.mipCount(side, side);
+            array.* = try d.createTexture(.{ .width = side, .height = side, .dimension = .@"2d_array", .layers = @intCast(layers.len), .mip_levels = levels, .format = if (compressed) kind[2] else kind[1], .usage = .{ .sampled = true, .copy_dst = true } });
+            const scratch = try allocator.alloc(u8, if (compressed) 0 else @as(usize, side) * side * 4);
+            defer allocator.free(scratch);
+            for (layers, 0..) |l, layer| {
+                const i = @field(l.set.materials[0], kind[0]);
+                const tex = l.set.textures[i];
+                const skipped = std.math.log2_int(u32, tex.width / side);
+                for (0..levels) |level| {
+                    const data = l.set.textureLevel(i, @intCast(level + skipped));
+                    const s = side >> @intCast(level);
+                    if (tex.format.compressed() and !compressed) {
+                        baked.decodeLevel(tex.format, data, s, s, scratch[0 .. s * s * 4]);
+                        d.writeTexture(array.*, @intCast(level), @intCast(layer), scratch[0 .. s * s * 4]);
+                    } else d.writeTexture(array.*, @intCast(level), @intCast(layer), data);
+                }
+            }
+        }
+        return arrays;
+    }
+
+    /// Selects for this frame and writes what the draw reads. `ray` is the view's (`render.View.ray`).
+    pub fn prepare(t: *Terrain, d: *gpu.Device, view_proj: math.Mat4, v: lod.View, ray: [3]math.Vec3, size: [2]u32) void {
         const sel = &t.selection;
         sel.select(v);
         d.writeBuffer(t.view_buffer, 0, std.mem.asBytes(&shared.View{
             .view_proj = @bitCast(view_proj),
             .planes = @bitCast(v.planes),
             .eye = .{ v.eye[0], v.eye[1], v.eye[2], 0 },
-            .ray_x = @splat(0),
-            .ray_y = @splat(0),
-            .ray_z = @splat(0),
+            .ray_x = .{ ray[0][0], ray[0][1], ray[0][2], 0 },
+            .ray_y = .{ ray[1][0], ray[1][1], ray[1][2], 0 },
+            .ray_z = .{ ray[2][0], ray[2][1], ray[2][2], 0 },
             .size = .{ @floatFromInt(size[0]), @floatFromInt(size[1]) },
             .proj_px = v.proj_px,
             .threshold_px = v.threshold_px,
@@ -415,6 +524,21 @@ pub const Terrain = struct {
         pass.drawIndexedIndirect(t.args, 0);
     }
 };
+
+/// Texture `i` of `set` averaged over the whole of it: its last level, one texel, as stored (sRGB for a base colour).
+fn meanTexel(set: baked.Mesh, i: u32) [4]u8 {
+    const t = set.textures[i];
+    const data = set.textureLevel(i, t.mip_count - 1);
+    if (!t.format.compressed()) return data[0..4].*;
+    var out: [4]u8 = undefined;
+    baked.decodeLevel(t.format, data, 1, 1, &out);
+    return out;
+}
+
+pub fn srgbToLinear(c: u8) f32 {
+    const v = @as(f32, @floatFromInt(c)) / 255;
+    return if (v <= 0.04045) v / 12.92 else std.math.pow(f32, (v + 0.055) / 1.055, 2.4);
+}
 
 /// Height of triangle (a, b, c) at (x, z) if (x, z) is in its footprint, by a small margin; null if not, or if
 /// the triangle has collapsed.

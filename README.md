@@ -31,7 +31,7 @@ From `samples/forest`:
 | `zig build run -Dgpu=vulkan` | Forces Vulkan on macOS (see below). |
 | `zig build run -Dassets=<folder>` | Bakes models downloaded to a folder on your machine in place of the stand-in meshes (below). |
 
-The forest's four meshes (a broadleaf tree, a fir, a shrub and a boulder) are stand-ins that `tools/stand_ins.zig` generates at build time, textures included, so the repository holds no models and the build downloads none. `-Dassets` replaces them with models you download yourself. The folder must hold [Poly Haven](https://polyhaven.com)'s 2k glTF downloads as `polyhaven/models/<name>/<name>_2k.gltf` for `fir_tree_01`, `shrub_02` and `rock_moss_set_02` (with the separate alpha PNGs of the first two in their `textures/` folders), and the 2k PNG texture set `bark_brown_02` in `polyhaven/textures/`, whose colour goes on the generated broadleaf's bark. Where the folder also holds better ones, they are used instead, and the build output says which each kind comes from: `converted/broadleaf.glb`, `converted/conifer.glb` and `converted/shrub.glb` for the trees, and Megascans' Mossy Forest Boulder (its high glTF download unpacked as `fab/mossy_forest_boulder_wfstcdnaw_gltf_high/`) for the rock, with its 4096 textures. The browser build embeds every mesh in `game.wasm`, so build it without `-Dassets`.
+The forest's four meshes (a broadleaf tree, a fir, a shrub and a boulder) are stand-ins that `tools/stand_ins.zig` generates at build time, textures included, so the repository holds no models and the build downloads none. `-Dassets` replaces them with models you download yourself. The folder must hold [Poly Haven](https://polyhaven.com)'s 2k glTF downloads as `polyhaven/models/<name>/<name>_2k.gltf` for `fir_tree_01`, `shrub_02` and `rock_moss_set_02` (with the separate alpha PNGs of the first two in their `textures/` folders), and the 2k PNG texture set `bark_brown_02` in `polyhaven/textures/`, whose colour goes on the generated broadleaf's bark. Where the folder also holds better ones, they are used instead, and the build output says which each kind comes from: `converted/broadleaf.glb`, `converted/conifer.glb` and `converted/shrub.glb` for the trees, and Megascans' Mossy Forest Boulder (its high glTF download unpacked as `fab/mossy_forest_boulder_wfstcdnaw_gltf_high/`) for the rock, with its 4096 textures. The ground's five layers are stand-ins `tools/ground.zig` generates; with `-Dassets` they are Megascans surfaces, each its 4K JPEG download unpacked as `fab/<name>_4k/`: Rocky Forest Floor (`rocky_forest_floor_vl0gbbwo`) under the trees, Forest Floor (`forest_floor_sfjmafua`) in the open, Mossy Forest Floor (`mossy_forest_floor_vfylbge`) where it is wet, River Bank Rocks (`river_bank_rocks_tcnjehgs`) on crags and steep rocky ground, and Pebble Ground (`pebble_ground_uk1medslw`) along the stream, baked at 2048; a layer whose surface the folder lacks stays the stand-in. The browser build embeds every mesh in `game.wasm`, so build it without `-Dassets`.
 
 The converted trees come from Fab's Megaplants USD downloads, by `samples/forest/tools/convert_trees.sh <folder>`, which needs [Blender](https://www.blender.org) and `usdcat` and is only for preparing these files; the build never runs it. It takes the English Oak (`fab/tree_english_oak_forest_01_usd/`) as the broadleaf and the Common Hazel (`fab/tree_common_hazel_01_usd/`) as the shrub, each brought within a triangle budget the renderer's pair lists hold, and dresses them with the Megascans texture sets it finds under `fab/`: bark in a folder named like `*oak_bark*` or `*beech_bark*`, leaves in `*oak_leaves*` or `*hazel_leaves*`, else Poly Haven's `bark_brown_02` and the leaves of `tree_small_02`. Run it again after adding sets. `tools/convert_tree.py` does one tree and says what each reduction removes.
 
@@ -103,7 +103,7 @@ const ground = world.ground.height(x, z);
 
 Desktop builds install the world beside the executable (`zig-out/bin/world/`); the browser build embeds `web_world`, or `world` if that is not set.
 
-To draw the world, map each kind of the world's index to a baked mesh and name the maps that colour the ground (grass cover, flowers, moisture, rock). From then on `app.render` draws the terrain and streams the instances in, updating the world itself, so the game stops calling `world.update`; `app.loadWorld()` waits until everything in range is loaded:
+To draw the world, map each kind of the world's index to a baked mesh and name the ground's layers (below). From then on `app.render` draws the terrain and streams the instances in, updating the world itself, so the game stops calling `world.update`; `app.loadWorld()` waits until everything in range is loaded:
 
 ```zig
 try app.drawWorld(.{
@@ -111,11 +111,34 @@ try app.drawWorld(.{
         .{ .kind = "broadleaf", .mesh = "tree" },
         .{ .kind = "shrub", .mesh = "tree", .scale = 0.25 }, // optional: scales every instance of the kind
     },
-    .ground = .{ "density_grass", "density_flowers", "moisture", "density_rock" },
+    .ground = &.{
+        .{ .set = "litter", .map = "ground_litter" }, // a ground set, and the world's map of where it lies
+        .{ .set = "meadow", .map = "ground_meadow" },
+    },
 });
 ```
 
 Kinds left out are not drawn.
+
+The ground is blended from 1 to 8 layers. Each is a ground set, a tiling surface baked at build time from four square images of one size: base colour, normal map (green up the image, as glTF's), roughness and height, with the metres one repeat covers. The world supplies where each lies: a map per layer, 0 to 1, on the world's map grid; the sample's generator writes them from its own rules (`samples/forest/tools/world/cover.zig`). Where a texel's weights do not add up to 1 they are divided by their sum.
+
+```zig
+// build.zig
+bagel.addGame(b, .{
+    // ...
+    .ground = &.{.{
+        .name = "litter",
+        .size = 2.5, // metres
+        .base_color = b.path("ground/litter_color.png"), // PNG or JPEG
+        .normal = b.path("ground/litter_normal.png"),
+        .roughness = b.path("ground/litter_roughness.png"),
+        .height = b.path("ground/litter_height.png"),
+        .mean = .{ 0.07, 0.055, 0.032 }, // optional: the linear colour to scale the base colour to on average
+    }},
+});
+```
+
+The bake stores each as one baked mesh (`zig-out/bin/ground/litter.bglm`): height in the base colour's alpha, the textures block-compressed and limited as a mesh's are. The terrain tiles the layers in world space, from above and, on steep ground, from the side; each pixel blends the three layers that weigh most there, by height, so stones stand out of litter rather than fading into it. A second, larger and turned repeat takes over as a repeat shrinks on screen, and far away each layer gives way to its mean colour, so hills show no pattern; `.mean` sets that colour, so a world keeps its look whichever surfaces fill it. All layers are drawn at the size of the smallest.
 
 Far away, a baked mesh is drawn from a voxel form baked beside its clusters, which costs far less than its triangles. It switches over when the mesh's voxel cube is `app.renderer.far.switch_px` pixels tall (32 by default; 0 keeps clusters at every distance), cross-fading over `app.renderer.far.band` metres (30). A kind can switch at its own size with `.switch_px` in `drawWorld`, as the sample's rocks do at 8, since solid shapes lose more as voxels than foliage does. The view's range is `openWorld`'s radius: everything loaded is drawn, as voxels beyond the switch.
 

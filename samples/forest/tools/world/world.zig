@@ -15,6 +15,7 @@ const stream = @import("stream.zig");
 const ground_ = @import("ground.zig");
 const Ground = ground_.Ground;
 const density = @import("density.zig");
+const cover = @import("cover.zig");
 const placement = @import("placement.zig");
 const regions = @import("regions.zig");
 const format = @import("world_format");
@@ -43,9 +44,10 @@ pub const Params = struct {
 pub const stages = [_][]const u8{ "erosion", "detail", "flow", "stream", "maps", "placement", "regions" };
 
 pub const map_names = blk: {
-    var names: [density.kinds.len + 1][]const u8 = undefined;
+    var names: [density.kinds.len + 1 + cover.layers.len][]const u8 = undefined;
     for (density.kinds, 0..) |k, i| names[i] = "density_" ++ @tagName(k);
     names[density.kinds.len] = "moisture";
+    for (cover.layers, density.kinds.len + 1..) |l, i| names[i] = "ground_" ++ @tagName(l);
     break :blk names;
 };
 
@@ -57,7 +59,7 @@ pub const World = struct {
     ground: Ground,
     stream: stream.Stream,
     water: stream.Index,
-    /// The density maps in `map_names` order, moisture last; m by m.
+    /// The density maps in `map_names` order, then moisture, then the ground layers' weights; m by m.
     maps: [map_names.len][]u8,
     m: usize,
     /// Drainage area in square metres on the map grid, for pictures.
@@ -215,6 +217,7 @@ pub fn generate(gpa: std.mem.Allocator, io: std.Io, p: Params) !World {
         defer in.deinit(gpa);
         for (&out.maps) |*map| map.* = try gpa.alloc(u8, m * m);
         out.calibration = try density.build(gpa, in, p.targets, out.maps[density.kinds.len], out.maps[0..density.kinds.len]);
+        cover.build(in, out.maps[0..density.kinds.len], out.maps[density.kinds.len], out.maps[density.kinds.len + 1 ..]);
     }
 
     Lap.lap(&out, io, &clock, 4);

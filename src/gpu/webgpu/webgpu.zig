@@ -37,8 +37,9 @@ const wgpu = struct {
     extern "webgpu" fn createCommandEncoder(device: Handle) Handle;
     /// `query_set` 0 leaves the pass untimed; a negative `begin` writes only the pass's end.
     extern "webgpu" fn beginComputePass(encoder: Handle, query_set: Handle, begin: i32, end: i32) Handle;
-    /// Draws into level `level` of layer `layer` of `texture`, and into the view `depth` unless it is 0.
-    extern "webgpu" fn beginRenderPass(encoder: Handle, texture: Handle, level: u32, layer: u32, load: bool, r: f64, g: f64, b: f64, a: f64, depth: Handle, depth_load: bool, clear_depth: f32, query_set: Handle, begin: i32, end: i32) Handle;
+    /// Draws into level `level` of layer `layer` of `texture` unless it is 0, and into layer `depth_layer` of the
+    /// texture `depth` unless it is 0.
+    extern "webgpu" fn beginRenderPass(encoder: Handle, texture: Handle, level: u32, layer: u32, load: bool, r: f64, g: f64, b: f64, a: f64, depth: Handle, depth_layer: u32, depth_load: bool, clear_depth: f32, query_set: Handle, begin: i32, end: i32) Handle;
     extern "webgpu" fn setPipeline(pass: Handle, pipeline: Handle) void;
     extern "webgpu" fn setBindGroup(pass: Handle, index: u32, group: Handle) void;
     extern "webgpu" fn dispatchWorkgroups(pass: Handle, x: u32) void;
@@ -85,7 +86,7 @@ const row_alignment = 256;
 const color_format: gpu.TextureFormat = .bgra8_unorm;
 
 pub const Buffer = Handle;
-/// The texture, the one view of it that shaders and depth attachments use, and what a readback needs.
+/// The texture, the one view of it that shaders use, and what a readback needs.
 pub const Texture = struct { texture: Handle, view: Handle, width: u32, height: u32, format: gpu.TextureFormat };
 pub const Sampler = Handle;
 pub const ShaderModule = Handle;
@@ -219,9 +220,10 @@ pub const Device = struct {
             .addressModeU = address,
             .addressModeV = address,
             .maxAnisotropy = desc.max_anisotropy,
+            .compare = if (desc.compare) |c| compareName(c) else null,
         };
         var buf: [256]u8 = undefined;
-        const text = try std.fmt.bufPrint(&buf, "{f}", .{std.json.fmt(json, .{})});
+        const text = try std.fmt.bufPrint(&buf, "{f}", .{std.json.fmt(json, .{ .emit_null_optional_fields = false })});
         return wgpu.createSampler(self.device, text.ptr, text.len);
     }
 
@@ -243,16 +245,15 @@ pub const Device = struct {
             buffers[0] = .{ .arrayStride = vertex.stride, .attributes = attributes[0..vertex.attributes.len] };
             buffer_count = 1;
         }
-        const DepthStencil = struct { format: []const u8, depthWriteEnabled: bool, depthCompare: []const u8 };
-        const depth: ?DepthStencil = if (desc.depth) |d| .{ .format = formatName(d.format), .depthWriteEnabled = d.write, .depthCompare = switch (d.compare) {
-            .greater_equal => "greater-equal",
-            inline else => |c| @tagName(c),
-        } } else null;
+        const DepthStencil = struct { format: []const u8, depthWriteEnabled: bool, depthCompare: []const u8, depthBias: i32, depthBiasSlopeScale: f32 };
+        const depth: ?DepthStencil = if (desc.depth) |d| .{ .format = formatName(d.format), .depthWriteEnabled = d.write, .depthCompare = compareName(d.compare), .depthBias = d.bias, .depthBiasSlopeScale = d.slope_bias } else null;
+        var targets: [1]struct { format: []const u8 } = undefined;
+        if (desc.color_format) |f| targets[0] = .{ .format = formatName(f) };
         // Bindings come from the shader through the "auto" layout, so `desc.bindings` is not needed here.
         const json = .{
             .layout = "auto",
             .vertex = .{ .entryPoint = desc.vertex_entry, .buffers = buffers[0..buffer_count] },
-            .fragment = .{ .entryPoint = desc.fragment_entry, .targets = .{.{ .format = formatName(desc.color_format) }} },
+            .fragment = .{ .entryPoint = desc.fragment_entry, .targets = targets[0..@intFromBool(desc.color_format != null)] },
             .primitive = .{ .topology = "triangle-list", .frontFace = "ccw", .cullMode = desc.cull_mode },
             .depthStencil = depth,
         };
@@ -340,13 +341,12 @@ pub const Frame = struct {
     }
 
     pub fn beginRenderPass(self: *Frame, desc: gpu.RenderPassDesc) RenderPass {
-        const color = desc.color;
+        const color = desc.color orelse gpu.ColorTarget{};
         const c = color.clear;
-        const texture = if (color.texture) |t| t.texture else self.texture;
-        const depth = if (desc.depth) |d| d.texture.view else 0;
-        const depth_load = if (desc.depth) |d| d.load == .load else false;
-        const clear_depth = if (desc.depth) |d| d.clear else 0;
-        return .{ .pass = wgpu.beginRenderPass(self.encoder, texture, color.level, color.layer, color.load == .load, c[0], c[1], c[2], c[3], depth, depth_load, clear_depth, self.query_set, self.beginIndex(), 1) };
+        const texture = if (desc.color == null) 0 else if (color.texture) |t| t.texture else self.texture;
+        const depth = if (desc.depth) |d| d.texture.texture else 0;
+        const d = desc.depth orelse gpu.DepthTarget{ .texture = undefined };
+        return .{ .pass = wgpu.beginRenderPass(self.encoder, texture, color.level, color.layer, color.load == .load, c[0], c[1], c[2], c[3], depth, d.layer, d.load == .load, d.clear, self.query_set, self.beginIndex(), 1) };
     }
 
     /// The first pass writes the frame's start to query 0; every pass writes its end to query 1, so the last one wins.
@@ -460,6 +460,14 @@ pub const RenderPass = struct {
         wgpu.release(self.pass);
     }
 };
+
+fn compareName(c: gpu.CompareFunction) []const u8 {
+    return switch (c) {
+        .greater_equal => "greater-equal",
+        .less_equal => "less-equal",
+        inline else => |t| @tagName(t),
+    };
+}
 
 fn formatName(format: gpu.TextureFormat) []const u8 {
     return switch (format) {

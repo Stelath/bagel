@@ -877,6 +877,19 @@ Open flaws, each with the milestone that owns it:
 - Vulkan's frame of view 0 looks the same as Metal's: 7,129 of 2.07 million pixels differ, 1,005 by more than 8 of 255.
 - Not checked: flying with a keyboard and mouse, cold disk reads, frames from the browser.
 
+### Results: textured ground layers (19 December 2026, Apple Silicon Mac)
+
+- **Interface**: a game lists 1 to 8 ground sets in `addGame` (`.ground`: base colour, normal, roughness and height images, the metres one repeat covers, an optional mean colour the bake scales the surface to) and names each with a weight map of the world in `drawWorld`. The sample's world tool writes the five maps (litter, meadow, moss, rock, pebbles); the rules that were in the terrain shader are now in the tool, with a test.
+- **A ground set is a baked mesh holding one tile**: base colour BC7 with height in its alpha, normal BC5, roughness BC7; no new file format.
+- **Shader**: per pixel the three strongest layers, less the fourth's weight so the result does not depend on layer order; blended by height near, by plain weight far; a second projection on steep ground; a second repeat 4.37 times larger and turned takes over as the first shrinks from 128 to 24 pixels, then fades to the layer's mean. Mip levels come from the view ray and the smooth normal: hardware derivatives broke at patch edges.
+- **With `-Dassets`** five of the six 4K ground scans are used at 2048 (about 1 mm a texel; 16.8 MB and 4.6 s a set, against 67 MB at 4096), scaled to the stand-ins' mean colours so the hills keep their look from afar. The sixth scan is an atlas of grass blades, not a tile.
+- **Cost, from the writer's interleaved medians on a shared GPU**: the resolve and terrain pass at 1920x1080 goes 1.66 to 1.99 ms in view 0, 1.20 to 1.48 in view 1 and 0.82 to 1.35 on the hilltop; at 3024x1964 2.13 to 3.50 on the hilltop. Up to 48 texture fetches a pixel near, 18 far. Memory: 80 MiB of ground textures with scans (5 with stand-ins), a 42.7 MiB weights texture for the 8 km world (the old maps took 21.3).
+- **Self-test**: five new lines (a far layer against its mean, weights that do not add to one, layer order, seams at patch edges and repeats), each seen to fail under a deliberate break; one break (dropping the per-step divisions) is not caught.
+- **Found on the merged tree**: the browser trapped at start: the new self-test multiplied past 32 bits, which wasm's `usize` is; fixed.
+- **Lost**: the old meadow's dry-to-lush and flower tints; one meadow layer now.
+- Rerun on the merged tree: engine tests 43 of 43 steps, sample tests 9 of 9; self-test on Metal and Vulkan at three sizes, 309, 309 and 307 lines, none failing; the browser 584 lines with and without compressed textures; with scanned assets 4 lines fail, the far-field ones of milestone 7's fix round. In the frames the forest floor is scanned litter and roots; the meadow from the air is close to before.
+- **Vulkan's validation layer had never been loading**: the installed manifest names its library by a relative path that fails. Every earlier "validation layer silent" line in this plan checked nothing. Run with a manifest carrying the absolute path, and the loader's log confirming the load, this tree's self-test prints no validation message.
+
 ## Milestone 4 plan: occlusion culling
 
 Built after milestone 6, so it is tested where it matters: at ground level inside a forest on hilly terrain.
@@ -1155,6 +1168,13 @@ Done when: every representation (clusters, voxels, terrain) casts and receives s
 - **GPU interface** needs compare samplers, depth-only pipelines and passes, a depth target on one layer of an array, and a depth bias; all core on the three backends. In Slang the map is a `DepthTexture2DArray` (a float array fails WGSL generation).
 - Shadowed ground is near black: there is no sky occlusion or bounce light before milestone 10.
 - Not checked in the trial: Vulkan and the browser, the rasteriser's depth bias, a moving camera's cache, low sun on trunks, 4096 maps after the voxel merge. Every millisecond was taken on a shared GPU and is to be measured again.
+
+### Results: the GPU interface for shadows (19 December 2026, Apple Silicon Mac)
+
+- **Added to `gpu.zig` and all three backends**: `SamplerDesc.compare` (a comparison sampler; with reversed depth `greater_equal` means lit), a null `RenderPipelineDesc.color_format` and a null `RenderPassDesc.color` for depth-only drawing, `DepthTarget.layer` to draw into one layer of a depth array, `DepthState.bias` and `slope_bias` (negative pushes away from the eye). No new binding kind: a comparison sampler is a sampler and a depth texture a texture.
+- **Self-test**: six lines from one frame that clears layer 0 of a 2-layer 512 depth array, draws a level and a sloped quad into layer 1 with bias, and reads ten probes back: the layers hold what they should, the constant bias moved the depth by -3.815e-6 and the slope bias by -1.957e-3 as expected, compare gives 1 and 0 either side, a filtered compare a quarter texel past an edge gives 0.75. The values are the same on Metal, Vulkan and in the browser. Three deliberate breaks on Metal each failed the lines they should.
+- Rerun on the merged tree: engine tests 43 of 43 steps, sample tests 9 of 9; self-test on Metal and Vulkan at three sizes, 315, 315 and 313 lines, none failing; Vulkan with the validation layer loaded (the loader's log says so), no message; the browser 596 lines with and without compressed textures; with scanned assets the same 4 far-field lines fail.
+- Not checked: depth arrays with mip levels, a discarding fragment in a depth-only pass (alpha-tested leaves will need it), a row flip of the depth array (the test is symmetric), a Vulkan driver other than MoltenVK.
 
 ### Work split
 

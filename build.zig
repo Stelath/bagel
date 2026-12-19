@@ -14,6 +14,29 @@ pub const Game = struct {
     world: ?std.Build.LazyPath = null,
     /// The world the browser build embeds instead of `world`, usually a smaller one.
     web_world: ?std.Build.LazyPath = null,
+    /// Ground sets baked on the build machine: the textures of the layers a world's terrain blends, which the
+    /// game names in `App.drawWorld`. Desktop builds install each beside the executable as `ground/<name>.bglm`;
+    /// the browser build embeds it.
+    ground: []const GroundSource = &.{},
+};
+
+/// One layer's textures, baked by tools/bake/ground.zig with the mesh bake's encoders and limits.
+pub const GroundSource = struct {
+    /// What the game names in `App.drawWorld`.
+    name: []const u8,
+    /// Metres of ground one repeat of the images covers.
+    size: f32,
+    /// PNG or JPEG, square, all four the same size: the sRGB base colour; the tangent-space normal map, its green
+    /// up the image as glTF's; greyscale roughness; greyscale height, white highest.
+    base_color: std.Build.LazyPath,
+    normal: std.Build.LazyPath,
+    roughness: std.Build.LazyPath,
+    height: std.Build.LazyPath,
+    /// As `MeshSource.max_texture_size`.
+    max_texture_size: ?u32 = null,
+    /// A linear colour to scale the base colour to on average, each channel apart: the colour the layer's far
+    /// ground takes, so a world keeps a look it chose whichever surface it uses. Null keeps the images' own.
+    mean: ?[3]f32 = null,
 };
 
 pub const MeshSource = struct {
@@ -69,6 +92,9 @@ pub fn build(b: *std.Build) void {
     const step = b.step("test", "Run the engine's CPU tests");
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = tests })).step);
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "bake-test", .root_module = tool })).step);
+    const ground = b.createModule(.{ .root_source_file = b.path("tools/bake/ground.zig"), .target = b.graph.host, .imports = &.{.{ .name = "baked", .module = baked }} });
+    ground.linkLibrary(lib);
+    step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "bake-ground-test", .root_module = ground })).step);
     // Tests in an imported module do not run, so the format's own get a build of their own.
     const format = b.createModule(.{ .root_source_file = b.path("src/render/baked.zig"), .target = b.graph.host });
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "baked-test", .root_module = format })).step);
@@ -81,8 +107,9 @@ pub fn addGame(b: *std.Build, game: Game) void {
     const engine = b.dependencyFromBuildZig(@This(), .{});
     const optimize = b.standardOptimizeOption(.{});
     const meshes = bakeMeshes(b, engine.builder, game.meshes);
-    addDesktop(b, engine, game, optimize, meshes.desktop);
-    addWeb(b, engine, game, optimize, meshes.web);
+    const ground = bakeGround(b, engine.builder, game.ground);
+    addDesktop(b, engine, game, optimize, meshes.desktop, ground.desktop);
+    addWeb(b, engine, game, optimize, meshes.web, ground.web);
 }
 
 const Blobs = struct { desktop: []const std.Build.LazyPath = &.{}, web: []const std.Build.LazyPath = &.{} };
@@ -126,6 +153,36 @@ fn bakeRun(b: *std.Build, tool: *std.Build.Step.Compile, mesh: MeshSource, max_t
     // Lists the files a glTF refers to, so changing one bakes again.
     _ = run.addDepFileOutputArg(b.fmt("{s}.d", .{mesh.name}));
     return blob;
+}
+
+/// Runs tools/bake/ground.zig on each of `sets`, as `bakeMeshes` does the bake tool.
+fn bakeGround(b: *std.Build, engine: *std.Build, sets: []const GroundSource) Blobs {
+    if (sets.len == 0) return .{};
+    const lib = meshoptimizer(b, engine) orelse return .{};
+    const tool = b.addExecutable(.{ .name = "bake-ground", .root_module = b.createModule(.{
+        .root_source_file = engine.path("tools/bake/ground.zig"),
+        .target = b.graph.host,
+        .optimize = .ReleaseSafe,
+        .imports = &.{.{ .name = "baked", .module = bakedModule(b, engine) }},
+    }) });
+    tool.root_module.linkLibrary(lib);
+    const desktop = b.allocator.alloc(std.Build.LazyPath, sets.len) catch @panic("OOM");
+    const web = b.allocator.alloc(std.Build.LazyPath, sets.len) catch @panic("OOM");
+    for (sets, desktop, web) |set, *blob, *web_blob| {
+        blob.* = bakeGroundRun(b, tool, set, set.max_texture_size);
+        const limit = set.max_texture_size orelse 4096;
+        web_blob.* = if (limit <= web_max_texture_size) blob.* else bakeGroundRun(b, tool, set, web_max_texture_size);
+    }
+    return .{ .desktop = desktop, .web = web };
+}
+
+fn bakeGroundRun(b: *std.Build, tool: *std.Build.Step.Compile, set: GroundSource, max_texture_size: ?u32) std.Build.LazyPath {
+    const run = b.addRunArtifact(tool);
+    if (max_texture_size) |n| run.addArgs(&.{ "--max-texture-size", b.fmt("{d}", .{n}) });
+    if (set.mean) |m| run.addArgs(&.{ "--mean", b.fmt("{d},{d},{d}", .{ m[0], m[1], m[2] }) });
+    run.addArg(b.fmt("{d}", .{set.size}));
+    for ([_]std.Build.LazyPath{ set.base_color, set.normal, set.roughness, set.height }) |image| run.addFileArg(image);
+    return run.addOutputFileArg(set.name);
 }
 
 /// meshoptimizer's cluster LOD builder, as a static library for the build machine. Always optimised: a debug simplifier is far too slow.
@@ -179,6 +236,7 @@ fn addDesktop(
     game: Game,
     optimize: std.builtin.OptimizeMode,
     meshes: []const std.Build.LazyPath,
+    ground: []const std.Build.LazyPath,
 ) void {
     const target = b.standardTargetOptions(.{});
     const gpu = b.option(Gpu, "gpu", "Desktop GPU backend (default: metal on macOS, vulkan elsewhere)") orelse
@@ -186,11 +244,13 @@ fn addDesktop(
 
     const exe = b.addExecutable(.{
         .name = game.name,
-        .root_module = entryModule(b, engine, game, meshes, "src/entry/desktop.zig", target, optimize, gpu),
+        .root_module = entryModule(b, engine, game, meshes, ground, "src/entry/desktop.zig", target, optimize, gpu),
     });
     b.installArtifact(exe);
     for (meshes, game.meshes[0..meshes.len]) |blob, mesh|
         b.getInstallStep().dependOn(&b.addInstallFileWithDir(blob, .bin, b.fmt("{s}.bglm", .{mesh.name})).step);
+    for (ground, game.ground[0..ground.len]) |blob, set|
+        b.getInstallStep().dependOn(&b.addInstallFileWithDir(blob, .bin, b.fmt("ground/{s}.bglm", .{set.name})).step);
     if (game.world) |dir| b.installDirectory(.{ .source_dir = dir, .install_dir = .bin, .install_subdir = "world" });
 
     // SDL3 built from source, so cross-compiling needs no system install.
@@ -236,11 +296,12 @@ fn addWeb(
     game: Game,
     optimize: std.builtin.OptimizeMode,
     meshes: []const std.Build.LazyPath,
+    ground: []const std.Build.LazyPath,
 ) void {
     const target = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .freestanding });
     const wasm = b.addExecutable(.{
         .name = game.name,
-        .root_module = entryModule(b, engine, game, meshes, "src/entry/web.zig", target, optimize, .webgpu),
+        .root_module = entryModule(b, engine, game, meshes, ground, "src/entry/web.zig", target, optimize, .webgpu),
     });
     wasm.entry = .disabled; // the page calls the exports; there is no main
     wasm.rdynamic = true;
@@ -254,7 +315,7 @@ fn addWeb(
 }
 
 /// The engine's shaders, each embedded as "shaders/<name>" in the active backend's format.
-const shaders = [_][]const u8{ "cull", "mesh", "select", "visibility", "resolve", "tone", "reference", "furnace", "sampling", "atmosphere", "skylight", "skyprobe", "terrain", "heightprobe", "pyramid", "far", "voxel" };
+const shaders = [_][]const u8{ "cull", "mesh", "select", "visibility", "resolve", "tone", "reference", "furnace", "sampling", "atmosphere", "skylight", "skyprobe", "terrain", "heightprobe", "pyramid", "far", "voxel", "depthprobe" };
 
 /// slangc's target name and the output extension for each backend.
 const shader_formats = std.EnumArray(Gpu, [2][]const u8).init(.{
@@ -287,12 +348,13 @@ fn slangCompile(b: *std.Build, engine: *std.Build, name: []const u8, gpu: Gpu) ?
 }
 
 /// The engine entry point at `entry`, with the engine and the game wired in, and the names of the game's
-/// baked `meshes` known to the engine, which embeds the blobs too in the browser.
+/// baked `meshes` and `ground` sets known to the engine, which embeds the blobs too in the browser.
 fn entryModule(
     b: *std.Build,
     engine: *std.Build.Dependency,
     game: Game,
     meshes: []const std.Build.LazyPath,
+    ground: []const std.Build.LazyPath,
     entry: []const u8,
     target: std.Build.ResolvedTarget,
     optimize: std.builtin.OptimizeMode,
@@ -321,9 +383,14 @@ fn entryModule(
     for (game.meshes[0..meshes.len]) |mesh| w.print(" \"{f}\",", .{std.zig.fmtString(mesh.name)}) catch @panic("OOM");
     w.writeAll(" };\npub const blobs: []const []const u8 = &.{") catch @panic("OOM");
     if (embedded) for (game.meshes[0..meshes.len]) |mesh| w.print(" @embedFile(\"{f}\"),", .{std.zig.fmtString(mesh.name)}) catch @panic("OOM");
+    w.writeAll(" };\npub const ground_names: []const []const u8 = &.{") catch @panic("OOM");
+    for (game.ground[0..ground.len]) |set| w.print(" \"{f}\",", .{std.zig.fmtString(set.name)}) catch @panic("OOM");
+    w.writeAll(" };\npub const ground_blobs: []const []const u8 = &.{") catch @panic("OOM");
+    if (embedded) for (game.ground[0..ground.len]) |set| w.print(" @embedFile(\"ground/{f}\"),", .{std.zig.fmtString(set.name)}) catch @panic("OOM");
     w.writeAll(" };\n") catch @panic("OOM");
     const baked_meshes = b.createModule(.{ .root_source_file = b.addWriteFiles().add("baked_meshes.zig", list.written()) });
     if (embedded) for (meshes, game.meshes[0..meshes.len]) |blob, mesh| baked_meshes.addImport(mesh.name, b.createModule(.{ .root_source_file = blob }));
+    if (embedded) for (ground, game.ground[0..ground.len]) |blob, set| baked_meshes.addImport(b.fmt("ground/{s}", .{set.name}), b.createModule(.{ .root_source_file = blob }));
     bagel.addImport("baked_meshes", baked_meshes);
 
     const game_module = b.createModule(.{

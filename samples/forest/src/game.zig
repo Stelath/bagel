@@ -62,7 +62,14 @@ pub fn init(app: *bagel.App) !void {
             // clusters cost next to nothing far away (under a tenth of a millisecond in the measured views).
             .{ .kind = "rock", .mesh = "rock", .switch_px = 1e-6 },
         },
-        .ground = .{ "density_grass", "density_flowers", "moisture", "density_rock" },
+        // The ground sets build.zig bakes, each over the weight map the world tool writes for it (tools/world/cover.zig).
+        .ground = &.{
+            .{ .set = "litter", .map = "ground_litter" },
+            .{ .set = "meadow", .map = "ground_meadow" },
+            .{ .set = "moss", .map = "ground_moss" },
+            .{ .set = "rock", .map = "ground_rock" },
+            .{ .set = "pebbles", .map = "ground_pebbles" },
+        },
     });
     views = if (world.index.size > 4096) desktop_views else web_views;
     const half = world.index.size / 2 * 0.8;

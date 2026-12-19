@@ -44,7 +44,8 @@
 //!   createTexture(*Device, TextureDesc) !Texture   contents start undefined. A depth texture is
 //!       `.{ .width, .height, .format = .depth32_float, .usage = .{ .render_target = true } }`, with `.sampled = true`
 //!       also when a later pass reads it; a colour texture that one pass draws into and a later pass reads is
-//!       `.{ ..., .usage = .{ .render_target = true, .sampled = true } }`.
+//!       `.{ ..., .usage = .{ .render_target = true, .sampled = true } }`. A depth texture with `.dimension = .@"2d_array"`
+//!       is drawn into one layer a pass (`DepthTarget.layer`) and sampled whole.
 //!   writeTexture(*Device, Texture, level: u32, layer: u32, data: []const u8) void
 //!       copies `data` now into all of mip level `level` of layer `layer` (0 for `.@"2d"`); every frame presented
 //!       after the call sees it. `data` is `dataSize(format, max(1, width >> level), max(1, height >> level))` bytes
@@ -118,10 +119,12 @@
 //!   Indirect draw arguments are five u32s: index count, instance count, first index, base vertex (i32), first instance.
 //!   Binding indices count every kind together, in Slang declaration order: a shader declaring a ConstantBuffer, a
 //!   Texture2DArray, a SamplerState and a StructuredBuffer has bindings 0, 1, 2 and 3, as in its WGSL and SPIR-V.
+//!   A SamplerComparisonState is a `.sampler` and a DepthTexture2D or DepthTexture2DArray a `.texture`.
 //!   (Slang's Metal output numbers buffers, textures and samplers separately, each in that order; the Metal backend
 //!   counts them apart.) A `.@"2d"` texture binds to a Texture2D, a `.@"2d_array"` one to a Texture2DArray; an
 //!   `r32_uint` or `r16_uint` texture binds to a Texture2D<uint> and is read with `Load`, never sampled.
-//!   A render pass's viewport is its colour target: the surface, or the chosen level of the texture.
+//!   A render pass's viewport is its colour target: the surface, or the chosen level of the texture; in a pass with no
+//!   colour target, its depth target.
 //!   Clear values of an `r32_uint` target are converted to integers, so 4294967295 clears to 0xffffffff.
 //!   Texture coordinates have (0, 0) at the top left of the first row `writeTexture` wrote.
 //!   An `_srgb` texture is decoded to linear values when sampled.
@@ -228,6 +231,11 @@ pub const SamplerDesc = struct {
     address_mode: AddressMode = .repeat,
     /// 1 to 16; 1 turns anisotropic filtering off. Above 1 every filter must be `.linear`, as WebGPU requires.
     max_anisotropy: u16 = 1,
+    /// Non-null for a SamplerComparisonState, which only reads a depth texture (a DepthTexture2D or
+    /// DepthTexture2DArray, with SampleCmp or SampleCmpLevelZero): each texel the lookup filters counts 1 where
+    /// `reference <compare> texel` holds, else 0. With reversed depth, `greater_equal` is lit where nothing nearer
+    /// the light was drawn.
+    compare: ?CompareFunction = null,
 };
 
 /// One entry of `Device.createBindGroup`, of the kind the pipeline's `bindings` names at its index.
@@ -250,20 +258,26 @@ pub const VertexLayout = struct {
 
 /// `greater_equal` passes a fragment at the depth already there, so a second draw of the same geometry with the same
 /// vertex shader shades exactly the pixels a first draw won.
-pub const CompareFunction = enum { greater, greater_equal, less, always };
+pub const CompareFunction = enum { greater, greater_equal, less, less_equal, always };
 
 pub const CullMode = enum { none, front, back };
 
 /// What a binding index holds, so backends that need layouts (Vulkan) can build them without reflection.
 /// `.texture` is a texture a shader samples or loads (Texture2D or Texture2DArray of float4, Texture2D<uint>, or a
-/// depth texture as Texture2D<float>),
-/// `.sampler` a SamplerState.
+/// depth texture as Texture2D<float>, DepthTexture2D or DepthTexture2DArray),
+/// `.sampler` a SamplerState or SamplerComparisonState.
 pub const Binding = enum { uniform, storage, texture, sampler };
 
 pub const DepthState = struct {
     format: TextureFormat = .depth32_float,
     compare: CompareFunction,
     write: bool,
+    /// Added to each fragment's depth before the test and the write: `bias` steps of the format's precision at the
+    /// triangle's largest depth (2^(e - 23) for 32-bit float depth whose largest exponent is e), plus `slope_bias`
+    /// times the triangle's largest change of depth per pixel. Depth is reversed, so negative values move fragments
+    /// away from the eye. An integer because WebGPU's is.
+    bias: i32 = 0,
+    slope_bias: f32 = 0,
 };
 
 pub const RenderPipelineDesc = struct {
@@ -272,7 +286,8 @@ pub const RenderPipelineDesc = struct {
     fragment_entry: [:0]const u8,
     /// Null when the shader reads no vertex buffer (it pulls from storage or uses the vertex index), so none is bound.
     vertex: ?VertexLayout = null,
-    color_format: TextureFormat,
+    /// Null for a depth-only pipeline, drawn in passes with no colour target; its fragment entry returns nothing.
+    color_format: ?TextureFormat,
     /// Null for a pipeline drawn in passes with no depth target.
     depth: ?DepthState = null,
     cull_mode: CullMode,
@@ -292,7 +307,8 @@ pub const LoadOp = enum { clear, load };
 
 /// What a render pass draws into. Every target keeps what the pass drew, for later passes and readbacks.
 pub const RenderPassDesc = struct {
-    color: ColorTarget = .{},
+    /// Null for a depth-only pass, which needs a depth target.
+    color: ?ColorTarget = .{},
     depth: ?DepthTarget = null,
 };
 
@@ -305,9 +321,11 @@ pub const ColorTarget = struct {
     clear: [4]f64 = .{ 0, 0, 0, 1 },
 };
 
-/// The same size as the colour target.
+/// Level 0 of one layer of a depth texture, the same size as the colour target if there is one.
 pub const DepthTarget = struct {
     texture: Texture,
+    /// 0 for `.@"2d"`.
+    layer: u32 = 0,
     load: LoadOp = .clear,
     clear: f32 = 0,
 };
