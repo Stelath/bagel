@@ -130,6 +130,13 @@ pub const WorldCanopy = struct {
     handover: f32,
 };
 
+/// The water `App.drawWorld` lays along the world's streams, at the level and to the reach its bake gives them.
+/// What it lets through and what it scatters, per metre of water, by colour (red, green, blue).
+pub const WorldWater = struct {
+    absorption: [3]f32,
+    scattering: [3]f32,
+};
+
 pub const WorldDrawing = struct {
     /// Kinds not listed are not drawn.
     kinds: []const WorldKind,
@@ -137,6 +144,8 @@ pub const WorldDrawing = struct {
     ground: []const GroundLayer,
     /// Null for instances as far as the world's radius and bare ground past it.
     canopy: ?WorldCanopy = null,
+    /// Null for no water.
+    water: ?WorldWater = null,
 };
 
 /// Engine state handed to the game's `init` and `update`. An entry point runs
@@ -253,6 +262,7 @@ pub const App = struct {
             read += 1;
         }
         try self.renderer.drawWorld(self.allocator, w, kinds, layers);
+        if (d.water) |water| try self.renderer.drawWater(self.allocator, w.stream, w.ground, .{ .absorption = water.absorption, .scattering = water.scattering });
         const c = d.canopy orelse return;
         if (w.radius < c.handover + self.renderer.far.handover_band) {
             std.log.err("drawWorld: the world's radius, {d} m, ends before the canopy's hand-over and its band, {d} m", .{ w.radius, c.handover + self.renderer.far.handover_band });

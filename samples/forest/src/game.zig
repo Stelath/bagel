@@ -75,6 +75,8 @@ pub fn init(app: *bagel.App) !void {
             .{ .set = "pebbles", .map = "ground_pebbles" },
         },
         .canopy = if (app.canopy) .{ .shape = "canopy_shape", .look = "canopy_look", .handover = handover } else null,
+        // A clear stream stained a little by the forest: the water's trial's values (docs/plan.md, milestone 13).
+        .water = .{ .absorption = .{ 0.9, 0.35, 0.25 }, .scattering = .{ 0.04, 0.05, 0.05 } },
     });
     views = if (world.index.size > 4096) desktop_views else web_views;
     const half = world.index.size / 2 * 0.8;

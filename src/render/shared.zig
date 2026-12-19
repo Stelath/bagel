@@ -383,6 +383,10 @@ test "layouts match slangc's reflection" {
         const terrain_shadow = try parse("terrainshadow", format);
         defer terrain_shadow.deinit();
         try expectLayout(@import("shadow.zig").Sweep, terrain_shadow.value, "sweep");
+        const water = try parse("water", format);
+        defer water.deinit();
+        try expectLayout(View, water.value, "view");
+        try expectLayout(@import("water.zig").Uniform, water.value, "water");
     }
 }
 

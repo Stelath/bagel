@@ -22,7 +22,9 @@
 //! 4. Shading, into a 16-bit float target in linear scene-referred light: the resolve shades every pixel once
 //!    from its id, or gives it the sky; then plain meshes, the terrain and the splats draw forward into the same
 //!    colour and depth targets, the last two shading only the pixels they won in the visibility passes.
-//! 5. Tone: exposure and the tone curve, into the surface.
+//! 5. Water, while any of it may be seen: a copy of the scene with the water drawn over it (src/render/water.zig),
+//!    which everything after reads in the scene's place.
+//! 6. Tone: exposure and the tone curve, into the surface.
 
 const std = @import("std");
 const gpu = @import("../gpu.zig");
@@ -43,6 +45,8 @@ const gi = @import("gi.zig");
 const Meter = @import("meter.zig").Meter;
 const world = @import("../world/world.zig");
 const Taa = @import("taa.zig").Taa;
+const water = @import("water.zig");
+const world_format = @import("world_format");
 
 pub const Instance = shared.Instance;
 
@@ -244,6 +248,8 @@ pub const Renderer = struct {
     meter: Meter,
     /// Temporal anti-aliasing and render scale, on by default: `taa.on`, `taa.scale`, and `taa.cut()` when the camera jumps.
     taa: Taa,
+    /// The world's water, from `drawWater` on: `water.on`, `water.ripples`.
+    water: ?water.Water = null,
 
     const GpuMesh = union(enum) {
         plain: struct { vertices: gpu.Buffer, indices: gpu.Buffer, index_count: u32, bounds: math.Vec4 },
@@ -323,6 +329,8 @@ pub const Renderer = struct {
         resolve_group: gpu.BindGroup,
         tone_group: gpu.BindGroup,
         meter_group: gpu.BindGroup,
+        /// With water: its target and the groups that read it.
+        water: ?water.Water.Target,
         /// Selection's pass one, its walk and pass two, which read the stream and the pyramid.
         select_groups: [3]gpu.BindGroup,
         /// The pyramid's levels at this size: what each level's pass gets, and its pass's group.
@@ -473,6 +481,7 @@ pub const Renderer = struct {
         if (self.terrain) |*t| t.deinit(allocator);
         if (self.streamed) |*s| s.deinit(allocator);
         if (self.canopy) |*c| c.deinit(allocator);
+        if (self.water) |*w| w.deinit(allocator);
         if (self.grass) |*g| g.deinit(allocator);
     }
 
@@ -493,6 +502,14 @@ pub const Renderer = struct {
         const t = if (self.terrain) |*t| t else return error.NoWorldDrawn;
         self.canopy = try .init(self.device, allocator, t, self.view_buffer, shape, look, sky_bindings, self.sky.resources());
         self.far.handover = handover;
+    }
+
+    /// Draws water of `medium` along the stream `lines` (`World.stream`) of the world `drawWorld` draws, whose
+    /// `ground` hides it from the eye, from the next frame on. Both must outlive the renderer.
+    pub fn drawWater(self: *Renderer, allocator: std.mem.Allocator, lines: []const world_format.StreamLine, ground: world_format.Ground, medium: water.Medium) !void {
+        if (self.water) |*w| w.deinit(allocator);
+        self.water = try .init(self.device, allocator, lines, ground, medium, sky_bindings);
+        if (self.targets) |t| try self.buildTargets(t.size);
     }
 
     /// Uploads what one `World.update` changed, before the frame that should show it.
@@ -793,12 +810,22 @@ pub const Renderer = struct {
         if (grass) |g| g.draw(&pass, g.pipeline, g.group);
         pass.end();
 
-        self.label("meter");
-        self.meter.draw(frame, targets.meter_group);
+        var scene = targets.scene;
         var tone_group = targets.tone_group;
+        var meter_group = targets.meter_group;
+        if (self.water) |*w| if (w.prepare(d, v)) {
+            const t = targets.water.?;
+            self.label("water");
+            w.draw(frame, t);
+            scene = t.texture;
+            tone_group = t.tone_group;
+            meter_group = t.meter_group;
+        };
+        self.label("meter");
+        self.meter.draw(frame, meter_group);
         if (self.taa.on) {
             self.label("taa");
-            tone_group = try self.taa.draw(d, frame, unjittered, targets.scene, targets.depth, environment.exposureScale() * light_unit, self.tone_pipeline, self.tone_buffer, self.meter.adapted);
+            tone_group = try self.taa.draw(d, frame, unjittered, scene, targets.depth, environment.exposureScale() * light_unit, self.tone_pipeline, self.tone_buffer, self.meter.adapted);
         }
         pass = frame.beginRenderPass(.{});
         self.label("tone");
@@ -876,7 +903,10 @@ pub const Renderer = struct {
 
     fn buildTargets(self: *Renderer, size: [2]u32) !void {
         const d = self.device;
-        if (self.targets) |t| for ([_]gpu.Texture{ t.depth, t.ids, t.scene }) |texture| d.destroyTexture(texture);
+        if (self.targets) |t| {
+            for ([_]gpu.Texture{ t.depth, t.ids, t.scene }) |texture| d.destroyTexture(texture);
+            if (t.water) |w| d.destroyTexture(w.texture);
+        }
         self.targets = null;
         self.history = null;
         // Level k is ceil(size / 2^(k+1)), down to one texel.
@@ -909,6 +939,7 @@ pub const Renderer = struct {
             .resolve_group = try self.resolveGroup(ids),
             .tone_group = try d.createBindGroup(self.tone_pipeline, &.{ .{ .buffer = self.tone_buffer }, .{ .texture = scene }, .{ .buffer = self.meter.adapted } }),
             .meter_group = try d.createBindGroup(self.meter.pipeline, &.{ .{ .buffer = self.tone_buffer }, .{ .texture = scene }, .{ .buffer = self.meter.adapted } }),
+            .water = if (self.water) |*w| try w.target(d, size, scene, depth, self.view_buffer, self.sky.resources(), .{ .tone = self.tone_pipeline, .meter = self.meter.pipeline, .tone_uniform = self.tone_buffer, .adapted = self.meter.adapted }) else null,
             .select_groups = try self.selectGroups(),
             .levels = levels,
             .level_count = count,
