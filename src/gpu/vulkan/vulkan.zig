@@ -468,6 +468,8 @@ pub const Device = struct {
             .addressModeW = address,
             .anisotropyEnable = @intFromBool(anisotropy > 1),
             .maxAnisotropy = anisotropy,
+            .compareEnable = @intFromBool(desc.compare != null),
+            .compareOp = compareOp(desc.compare orelse .always),
             // A max of 0 would keep every lookup on level 0.
             .maxLod = vk.VK_LOD_CLAMP_NONE,
         }, null, &sampler));
@@ -512,21 +514,17 @@ pub const Device = struct {
             .sType = vk.VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
             .depthTestEnable = vk.VK_TRUE,
             .depthWriteEnable = @intFromBool(depth.write),
-            .depthCompareOp = switch (depth.compare) {
-                .greater => vk.VK_COMPARE_OP_GREATER,
-                .greater_equal => vk.VK_COMPARE_OP_GREATER_OR_EQUAL,
-                .less => vk.VK_COMPARE_OP_LESS,
-                .always => vk.VK_COMPARE_OP_ALWAYS,
-            },
+            .depthCompareOp = compareOp(depth.compare),
         };
-        const color_format = vkFormat(desc.color_format);
+        const color_format = if (desc.color_format) |f| vkFormat(f) else vk.VK_FORMAT_UNDEFINED;
+        const color_count: u32 = @intFromBool(desc.color_format != null);
         const dynamic = [_]vk.VkDynamicState{ vk.VK_DYNAMIC_STATE_VIEWPORT, vk.VK_DYNAMIC_STATE_SCISSOR };
         var pipeline: vk.VkPipeline = null;
         try check(fns.vkCreateGraphicsPipelines(self.device, null, 1, &.{
             .sType = vk.VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
             .pNext = &vk.VkPipelineRenderingCreateInfo{
                 .sType = vk.VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
-                .colorAttachmentCount = 1,
+                .colorAttachmentCount = color_count,
                 .pColorAttachmentFormats = &color_format,
                 .depthAttachmentFormat = if (desc.depth) |d| vkFormat(d.format) else vk.VK_FORMAT_UNDEFINED,
             },
@@ -552,13 +550,16 @@ pub const Device = struct {
                     .back => vk.VK_CULL_MODE_BACK_BIT,
                 },
                 .frontFace = vk.VK_FRONT_FACE_COUNTER_CLOCKWISE,
+                .depthBiasEnable = @intFromBool(depth.bias != 0 or depth.slope_bias != 0),
+                .depthBiasConstantFactor = @floatFromInt(depth.bias),
+                .depthBiasSlopeFactor = depth.slope_bias,
                 .lineWidth = 1,
             },
             .pMultisampleState = &.{ .sType = vk.VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO, .rasterizationSamples = vk.VK_SAMPLE_COUNT_1_BIT },
             .pDepthStencilState = if (desc.depth != null) &depth_state else null,
             .pColorBlendState = &.{
                 .sType = vk.VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
-                .attachmentCount = 1,
+                .attachmentCount = color_count,
                 .pAttachments = &.{ .colorWriteMask = vk.VK_COLOR_COMPONENT_R_BIT | vk.VK_COLOR_COMPONENT_G_BIT | vk.VK_COLOR_COMPONENT_B_BIT | vk.VK_COLOR_COMPONENT_A_BIT },
             },
             .layout = layout.pipeline,
@@ -924,30 +925,44 @@ pub const Frame = struct {
     pub fn beginRenderPass(self: *Frame, desc: gpu.RenderPassDesc) RenderPass {
         const d = self.device;
         const cmd = d.cmd;
-        const target = desc.color;
-        const c = target.clear;
-        var clear: vk.VkClearColorValue = .{ .float32 = .{ @floatCast(c[0]), @floatCast(c[1]), @floatCast(c[2]), @floatCast(c[3]) } };
         var extent = d.extent;
-        var view = self.view;
-        // The surface stays a colour target from `beginFrame` to `present`.
-        var pass: RenderPass = .{ .cmd = cmd, .targets = undefined, .count = 1 };
-        pass.targets[0] = .{ .image = self.image, .range = all(vk.VK_IMAGE_ASPECT_COLOR_BIT), .resting = color_target, .use = color_target };
-        if (target.texture) |t| {
-            extent = .{ .width = @max(1, t.width >> @intCast(target.level)), .height = @max(1, t.height >> @intCast(target.level)) };
-            view = t.attachments[target.level * t.layers + target.layer];
-            if (t.format == .r32_uint) clear = .{ .uint32 = .{ @intFromFloat(c[0]), @intFromFloat(c[1]), @intFromFloat(c[2]), @intFromFloat(c[3]) } };
-            const range: vk.VkImageSubresourceRange = .{ .aspectMask = vk.VK_IMAGE_ASPECT_COLOR_BIT, .baseMipLevel = target.level, .levelCount = 1, .baseArrayLayer = target.layer, .layerCount = 1 };
-            pass.targets[0] = .{ .image = t.image, .range = range, .resting = resting(t), .use = color_target };
+        var pass: RenderPass = .{ .cmd = cmd, .targets = undefined, .count = 0 };
+        var color_attachment: vk.VkRenderingAttachmentInfo = undefined;
+        if (desc.color) |target| {
+            const c = target.clear;
+            var clear: vk.VkClearColorValue = .{ .float32 = .{ @floatCast(c[0]), @floatCast(c[1]), @floatCast(c[2]), @floatCast(c[3]) } };
+            var view = self.view;
+            // The surface stays a colour target from `beginFrame` to `present`.
+            pass.targets[0] = .{ .image = self.image, .range = all(vk.VK_IMAGE_ASPECT_COLOR_BIT), .resting = color_target, .use = color_target };
+            if (target.texture) |t| {
+                extent = .{ .width = @max(1, t.width >> @intCast(target.level)), .height = @max(1, t.height >> @intCast(target.level)) };
+                view = t.attachments[target.level * t.layers + target.layer];
+                if (t.format == .r32_uint) clear = .{ .uint32 = .{ @intFromFloat(c[0]), @intFromFloat(c[1]), @intFromFloat(c[2]), @intFromFloat(c[3]) } };
+                const range: vk.VkImageSubresourceRange = .{ .aspectMask = vk.VK_IMAGE_ASPECT_COLOR_BIT, .baseMipLevel = target.level, .levelCount = 1, .baseArrayLayer = target.layer, .layerCount = 1 };
+                pass.targets[0] = .{ .image = t.image, .range = range, .resting = resting(t), .use = color_target };
+            }
+            pass.count = 1;
+            color_attachment = .{
+                .sType = vk.VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+                .imageView = view,
+                .imageLayout = color_target.layout,
+                .loadOp = loadOp(target.load),
+                .storeOp = vk.VK_ATTACHMENT_STORE_OP_STORE,
+                .clearValue = .{ .color = clear },
+            };
         }
         if (desc.depth) |depth| {
-            pass.targets[1] = .{ .image = depth.texture.image, .range = all(vk.VK_IMAGE_ASPECT_DEPTH_BIT), .resting = resting(depth.texture), .use = depth_target };
-            pass.count = 2;
+            const t = depth.texture;
+            if (desc.color == null) extent = .{ .width = t.width, .height = t.height };
+            const range: vk.VkImageSubresourceRange = .{ .aspectMask = vk.VK_IMAGE_ASPECT_DEPTH_BIT, .levelCount = 1, .baseArrayLayer = depth.layer, .layerCount = 1 };
+            pass.targets[pass.count] = .{ .image = t.image, .range = range, .resting = resting(t), .use = depth_target };
+            pass.count += 1;
         }
         // Also orders this pass after earlier passes' writes to the same targets.
         for (pass.targets[0..pass.count]) |u| transition(cmd, u.image, u.range, u.resting, u.use);
         const depth_attachment: vk.VkRenderingAttachmentInfo = if (desc.depth) |depth| .{
             .sType = vk.VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
-            .imageView = depth.texture.attachments[0],
+            .imageView = depth.texture.attachments[depth.layer],
             .imageLayout = depth_target.layout,
             .loadOp = loadOp(depth.load),
             .storeOp = vk.VK_ATTACHMENT_STORE_OP_STORE,
@@ -957,15 +972,8 @@ pub const Frame = struct {
             .sType = vk.VK_STRUCTURE_TYPE_RENDERING_INFO,
             .renderArea = .{ .offset = .{ .x = 0, .y = 0 }, .extent = extent },
             .layerCount = 1,
-            .colorAttachmentCount = 1,
-            .pColorAttachments = &.{
-                .sType = vk.VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
-                .imageView = view,
-                .imageLayout = color_target.layout,
-                .loadOp = loadOp(target.load),
-                .storeOp = vk.VK_ATTACHMENT_STORE_OP_STORE,
-                .clearValue = .{ .color = clear },
-            },
+            .colorAttachmentCount = @intFromBool(desc.color != null),
+            .pColorAttachments = &color_attachment,
             .pDepthAttachment = if (desc.depth != null) &depth_attachment else null,
         });
         const w: f32 = @floatFromInt(extent.width);
@@ -1121,7 +1129,7 @@ pub const ComputePass = struct {
 
 pub const RenderPass = struct {
     cmd: vk.VkCommandBuffer,
-    /// The colour target, then the depth target if any, to return to their resting layouts at `end`.
+    /// The colour target if any, then the depth target if any, to return to their resting layouts at `end`.
     targets: [2]Target,
     count: usize,
 
@@ -1219,6 +1227,16 @@ fn vkFormat(format: gpu.TextureFormat) vk.VkFormat {
         .bc7_rgba_unorm => vk.VK_FORMAT_BC7_UNORM_BLOCK,
         .bc7_rgba_unorm_srgb => vk.VK_FORMAT_BC7_SRGB_BLOCK,
         .bc5_rg_unorm => vk.VK_FORMAT_BC5_UNORM_BLOCK,
+    };
+}
+
+fn compareOp(c: gpu.CompareFunction) vk.VkCompareOp {
+    return switch (c) {
+        .greater => vk.VK_COMPARE_OP_GREATER,
+        .greater_equal => vk.VK_COMPARE_OP_GREATER_OR_EQUAL,
+        .less => vk.VK_COMPARE_OP_LESS,
+        .less_equal => vk.VK_COMPARE_OP_LESS_OR_EQUAL,
+        .always => vk.VK_COMPARE_OP_ALWAYS,
     };
 }
 

@@ -86,16 +86,21 @@ async function main() {
     createCommandEncoder: (device) => add(get(device).createCommandEncoder()),
     beginComputePass: (encoder, querySet, begin, end) =>
       add(get(encoder).beginComputePass({ timestampWrites: timestampWrites(querySet, begin, end) })),
-    beginRenderPass: (encoder, texture, level, layer, load, r, g, b, a, depth, depthLoad, clearDepth, querySet, begin, end) =>
+    beginRenderPass: (encoder, texture, level, layer, load, r, g, b, a, depth, depthLayer, depthLoad, clearDepth, querySet, begin, end) =>
       add(get(encoder).beginRenderPass({
-        colorAttachments: [{
+        colorAttachments: texture ? [{
           view: get(texture).createView({ dimension: "2d", baseMipLevel: level, mipLevelCount: 1, baseArrayLayer: layer, arrayLayerCount: 1 }),
           clearValue: { r, g, b, a },
           loadOp: load ? "load" : "clear",
           storeOp: "store",
-        }],
+        }] : [],
         depthStencilAttachment: depth
-          ? { view: get(depth), depthClearValue: clearDepth, depthLoadOp: depthLoad ? "load" : "clear", depthStoreOp: "store" }
+          ? {
+            view: get(depth).createView({ dimension: "2d", baseArrayLayer: depthLayer, arrayLayerCount: 1 }),
+            depthClearValue: clearDepth,
+            depthLoadOp: depthLoad ? "load" : "clear",
+            depthStoreOp: "store",
+          }
           : undefined,
         timestampWrites: timestampWrites(querySet, begin, end),
       })),

@@ -1169,6 +1169,13 @@ Done when: every representation (clusters, voxels, terrain) casts and receives s
 - Shadowed ground is near black: there is no sky occlusion or bounce light before milestone 10.
 - Not checked in the trial: Vulkan and the browser, the rasteriser's depth bias, a moving camera's cache, low sun on trunks, 4096 maps after the voxel merge. Every millisecond was taken on a shared GPU and is to be measured again.
 
+### Results: the GPU interface for shadows (19 December 2026, Apple Silicon Mac)
+
+- **Added to `gpu.zig` and all three backends**: `SamplerDesc.compare` (a comparison sampler; with reversed depth `greater_equal` means lit), a null `RenderPipelineDesc.color_format` and a null `RenderPassDesc.color` for depth-only drawing, `DepthTarget.layer` to draw into one layer of a depth array, `DepthState.bias` and `slope_bias` (negative pushes away from the eye). No new binding kind: a comparison sampler is a sampler and a depth texture a texture.
+- **Self-test**: six lines from one frame that clears layer 0 of a 2-layer 512 depth array, draws a level and a sloped quad into layer 1 with bias, and reads ten probes back: the layers hold what they should, the constant bias moved the depth by -3.815e-6 and the slope bias by -1.957e-3 as expected, compare gives 1 and 0 either side, a filtered compare a quarter texel past an edge gives 0.75. The values are the same on Metal, Vulkan and in the browser. Three deliberate breaks on Metal each failed the lines they should.
+- Rerun on the merged tree: engine tests 43 of 43 steps, sample tests 9 of 9; self-test on Metal and Vulkan at three sizes, 315, 315 and 313 lines, none failing; Vulkan with the validation layer loaded (the loader's log says so), no message; the browser 596 lines with and without compressed textures; with scanned assets the same 4 far-field lines fail.
+- Not checked: depth arrays with mip levels, a discarding fragment in a depth-only pass (alpha-tested leaves will need it), a row flip of the depth array (the test is symmetric), a Vulkan driver other than MoltenVK.
+
 ### Work split
 
 1. GPU interface: `src/gpu.zig` and the three backends, with self-test lines. Touches nothing the other writers hold, so it starts first.
