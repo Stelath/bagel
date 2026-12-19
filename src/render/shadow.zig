@@ -239,10 +239,10 @@ pub const Cascades = struct {
     swept: ?math.Vec3 = null,
     /// Where the round of stale cascades goes on from.
     next: usize = 0,
-    /// Cascades the last frame redrew, and whether it swept the terrain's shadow; cascades redrawn in all.
+    /// Cascades the last frame redrew; cascades redrawn and terrain shadows swept in all.
     redrawn: u32 = 0,
-    swept_now: bool = false,
     redraws: u64 = 0,
+    sweeps: u64 = 0,
 
     const Groups = struct {
         instances: gpu.Buffer,
@@ -329,7 +329,6 @@ pub const Cascades = struct {
         const size = d.size();
         var p: Params = .{ .screen = .{ @floatFromInt(size[0]), @floatFromInt(size[1]) }, .tint = @intFromBool(r.shadows.tint) };
         c.redrawn = 0;
-        c.swept_now = false;
         if (r.shadows.enabled and l[1] > lowest_sun) {
             if (r.terrain) |*t| try c.drawTerrain(r, frame, t, l, &p);
             if (r.stream.?.instance_count > 0) try c.drawCascades(r, frame, view, l, &p);
@@ -554,7 +553,7 @@ pub const Cascades = struct {
         pass.draw(3, 1);
         pass.end();
         c.swept = l;
-        c.swept_now = true;
+        c.sweeps += 1;
     }
 };
 
