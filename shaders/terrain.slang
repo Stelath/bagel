@@ -233,6 +233,7 @@ Surface groundSurface(float3 position, float3 normal, float3 p_dx, float3 p_dy) 
     s.metallic = 0;
     s.roughness = clamp(roughness, MIN_ROUGHNESS, 1);
     s.foliage = false;
+    s.geo = normal;
     return s;
 }
 

@@ -36,6 +36,7 @@ const sky_bindings = @import("sky.zig").bindings;
 const terrain = @import("terrain.zig");
 const Terrain = terrain.Terrain;
 const streamed = @import("streamed.zig");
+const shadow = @import("shadow.zig");
 const world = @import("../world/world.zig");
 
 pub const Instance = shared.Instance;
@@ -55,7 +56,7 @@ pub const MeshId = u32;
 /// Must match [numthreads] in shaders/cull.slang, shaders/select.slang and shaders/pyramid.slang.
 const workgroup_size = 64;
 /// shaders/shared.slang's RETEST_THREADS: selection's pass two is this many threads, whatever it has to test.
-const retest_threads = 65536;
+pub const retest_threads = 65536;
 /// shaders/shared.slang's WALK_LANES: threads of selection's pass one per instance.
 const walk_lanes = 32;
 /// Depth pyramid levels at most: enough for a surface 65536 pixels wide.
@@ -218,6 +219,9 @@ pub const Renderer = struct {
     /// A baked world's ground and streamed instances, from `drawWorld` on.
     terrain: ?Terrain = null,
     streamed: ?streamed.Streamed = null,
+    /// The sun's shadows, and the passes that draw them.
+    shadows: shadow.Settings = .{},
+    cascades: shadow.Cascades,
 
     const GpuMesh = union(enum) {
         plain: struct { vertices: gpu.Buffer, indices: gpu.Buffer, index_count: u32, bounds: math.Vec4 },
@@ -373,6 +377,7 @@ pub const Renderer = struct {
             .occlusion_buffers = undefined,
             .level_buffers = undefined,
             .sky = try .init(d),
+            .cascades = try .init(d),
         };
         const select_bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .storage, .storage, .storage, .storage, .storage, .storage, .storage };
         for (&self.select_pipelines, [_][:0]const u8{ "cs_first", "cs_walk", "cs_second" }, 0..) |*pipeline, entry, i| pipeline.* = try d.createComputePipeline(.{
@@ -422,11 +427,11 @@ pub const Renderer = struct {
     }
 
     /// Bindings of shaders/visibility.slang; the opaque lists' pipelines take only the first ones.
-    const visibility_alpha_bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .storage, .storage, .storage, .storage, .storage } ++ @as([size_classes]gpu.Binding, @splat(.texture)) ++ [_]gpu.Binding{.sampler};
-    const visibility_opaque_bindings = 7;
+    pub const visibility_alpha_bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .storage, .storage, .storage, .storage, .storage } ++ @as([size_classes]gpu.Binding, @splat(.texture)) ++ [_]gpu.Binding{.sampler};
+    pub const visibility_opaque_bindings = 7;
     const material_bindings = @as([kinds.len * size_classes]gpu.Binding, @splat(.texture)) ++ [_]gpu.Binding{.sampler};
-    const resolve_bindings = [_]gpu.Binding{ .uniform, .texture, .storage, .storage, .storage, .storage, .storage, .storage, .storage, .storage } ++ material_bindings;
-    const reference_bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .storage, .storage, .storage, .storage, .storage } ++ material_bindings;
+    pub const resolve_bindings = [_]gpu.Binding{ .uniform, .texture, .storage, .storage, .storage, .storage, .storage, .storage, .storage, .storage } ++ material_bindings;
+    pub const reference_bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .storage, .storage, .storage, .storage, .storage } ++ material_bindings;
 
     /// GPU objects belong to the device and go with `Device.deinit`.
     pub fn deinit(self: *Renderer, allocator: std.mem.Allocator) void {
@@ -456,6 +461,7 @@ pub const Renderer = struct {
     pub fn applyWorld(self: *Renderer, changes: []const world.Change) void {
         const s = if (self.streamed) |*s| s else return;
         s.apply(self.device, if (self.stale) null else self.worldTarget(), changes);
+        if (changes.len > 0) self.cascades.invalidate();
     }
 
     fn worldTarget(self: *const Renderer) streamed.Target {
@@ -679,6 +685,7 @@ pub const Renderer = struct {
             self.history = current;
         }
 
+        try self.cascades.draw(self, frame, view, environment);
         pass = frame.beginRenderPass(.{
             .color = .{ .texture = targets.scene },
             .depth = .{ .texture = targets.depth, .load = .load },
@@ -719,7 +726,7 @@ pub const Renderer = struct {
         return self.pass_labels[0..self.pass_count];
     }
 
-    fn label(self: *Renderer, name: []const u8) void {
+    pub fn label(self: *Renderer, name: []const u8) void {
         if (self.pass_count == self.pass_labels.len) return;
         self.pass_labels[self.pass_count] = name;
         self.pass_count += 1;
@@ -1156,7 +1163,7 @@ pub const Renderer = struct {
 };
 
 /// Threads of selection's walk: enough to keep the GPU busy, and few enough that a frame with little to walk costs little.
-fn walkThreads(instances: u32) u32 {
+pub fn walkThreads(instances: u32) u32 {
     return std.mem.alignForward(u32, std.math.clamp(instances * walk_lanes, workgroup_size, 1 << 21), workgroup_size);
 }
 

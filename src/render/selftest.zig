@@ -55,6 +55,7 @@ const WorldTest = @import("worldtest.zig").WorldTest;
 const occlusion_test = @import("occlusiontest.zig");
 const FarTest = @import("fartest.zig").FarTest;
 const GroundTest = @import("groundtest.zig").GroundTest;
+const ShadowTest = @import("shadowtest.zig").ShadowTest;
 const DepthTest = @import("depthtest.zig").DepthTest;
 
 /// Noon at midsummer, 45 degrees north, exposed for full sun.
@@ -227,14 +228,14 @@ const MaterialMesh = struct {
 
 /// A mesh of `quads` side by side quads, `size` metres each, in the plane z = 0 facing +z, as one cluster of
 /// one material, with no textures. Quad i spans x and y from -size/2 to size/2 in a grid `side` quads wide.
-fn GridMesh(comptime side: usize) type {
+pub fn GridMesh(comptime side: usize) type {
     return struct {
         vertices: [side * side * 4]baked.Vertex,
         indices: [side * side * 6]u32,
         clusters: [1]baked.Cluster,
         materials: [1]baked.Material,
 
-        fn init(size: f32, material: baked.Material) @This() {
+        pub fn init(size: f32, material: baked.Material) @This() {
             var m: @This() = undefined;
             const step = size / side;
             for (0..side) |row| for (0..side) |col| {
@@ -252,7 +253,7 @@ fn GridMesh(comptime side: usize) type {
             return m;
         }
 
-        fn mesh(m: *const @This()) baked.Mesh {
+        pub fn mesh(m: *const @This()) baked.Mesh {
             return .{ .bounds = m.clusters[0].self_sphere, .vertices = &m.vertices, .indices = &m.indices, .clusters = &m.clusters, .materials = &m.materials, .textures = &.{}, .texture_data = &.{} };
         }
     };
@@ -370,6 +371,8 @@ pub const SelfTest = struct {
     far_test: ?FarTest = null,
     /// The ground layers' checks, after the far field's; null once done.
     ground_test: ?GroundTest = null,
+    /// The sun shadows' checks, after the ground's; null once done.
+    shadow_test: ?ShadowTest = null,
     /// The checks of depth arrays, before all others; null once done.
     depth_test: ?DepthTest,
     /// Check (4)'s furnace: a compute pipeline writing 256 albedos.
@@ -469,6 +472,7 @@ pub const SelfTest = struct {
         };
         self.probe = try initProbe(device, &self.probe_renderer.sky);
         self.ground_test = try GroundTest.init(allocator, device);
+        self.shadow_test = try ShadowTest.init(allocator, device);
 
         if (files.names.len == 0) {
             std.log.info("self-test clustered LOD: skipped: the game has no baked mesh", .{});
@@ -508,6 +512,9 @@ pub const SelfTest = struct {
         _ = try opaque_renderer.addBakedMesh(allocator, opaque_mesh);
         try opaque_renderer.addInstances(allocator, 0, trees);
         opaque_renderer.far.switch_px = 0;
+        // Frames compared one with another each draw every shadow cascade for their own camera.
+        lod_renderer.shadows.cache = false;
+        opaque_renderer.shadows.cache = false;
         self.lod_renderer = lod_renderer;
         self.opaque_renderer = opaque_renderer;
         self.lod_blob = blob;
@@ -521,6 +528,7 @@ pub const SelfTest = struct {
     pub fn deinit(self: *SelfTest) void {
         if (self.world_test) |*w| w.deinit();
         if (self.ground_test) |*g| g.deinit();
+        if (self.shadow_test) |*t| t.deinit();
         if (self.far_test) |*t| t.deinit();
         if (self.occlusion) |*o| o.deinit();
         self.allocator.free(self.occlusion_shots);
@@ -568,6 +576,13 @@ pub const SelfTest = struct {
             self.failed = self.failed or !passed;
             g.deinit();
             self.ground_test = null;
+            return null;
+        };
+        if (self.step == .done) if (self.shadow_test) |*t| {
+            const passed = try t.frame() orelse return null;
+            self.failed = self.failed or !passed;
+            t.deinit();
+            self.shadow_test = null;
             return null;
         };
         if (self.step == .done) if (self.world_test) |*w| return if (try w.frame()) |passed| passed and !self.failed else null;
@@ -1107,12 +1122,12 @@ pub const SelfTest = struct {
             .fragment_entry = "fs_main",
             .color_format = .rgba16_float,
             .cull_mode = .none,
-            .bindings = &([_]gpu.Binding{ .storage, .texture } ++ sky.bindings),
+            .bindings = &([_]gpu.Binding{ .storage, .texture } ++ sky.own_bindings),
         });
         const probes = try device.createBuffer(.{ .size = probe_count * @sizeOf(shared.Probe), .usage = .{ .storage = true, .copy_dst = true } });
         return .{
             .pipeline = pipeline,
-            .group = try device.createBindGroup(pipeline, &([_]gpu.Resource{ .{ .buffer = probes }, .{ .texture = s.transmittance } } ++ s.resources())),
+            .group = try device.createBindGroup(pipeline, &([_]gpu.Resource{ .{ .buffer = probes }, .{ .texture = s.transmittance } } ++ s.resources()[0..sky.own_bindings.len].*)),
             .probes = probes,
             .target = try device.createTexture(.{ .width = probe_count, .height = 1, .format = .rgba16_float, .usage = .{ .render_target = true, .copy_src = true } }),
         };

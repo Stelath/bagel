@@ -71,6 +71,22 @@ bool inFrustum(float3 centre, float radius) {
     return true;
 }
 
+/// Whether a shadow caster can matter: its sphere, swept away from the sun, reaches the region whose receivers
+/// read this cascade, and is not wholly inside the finer cascade's square.
+bool casts(float3 centre, float radius) {
+    if (occlusion.finer.x > 0) {
+        float4 c = mul(view.view_proj, float4(centre, 1));
+        if (all(abs(c.xy) + radius * occlusion.finer.y < occlusion.finer.x)) return false;
+    }
+    if (occlusion.sweep.w <= 0) return true;
+    float3 end = centre - occlusion.sweep.xyz * occlusion.sweep.w;
+    for (int i = 0; i < 6; i++) {
+        float4 p = occlusion.region[i];
+        if (dot(p.xyz, centre) + p.w < -radius && dot(p.xyz, end) + p.w < -radius) return false;
+    }
+    return true;
+}
+
 /// Appends a pair to its list: pass one from the start, pass two from the end, together at most `capacity`. A pair
 /// of the band goes to the alpha-tested list of its kind, whose fragment shader can discard.
 void emit(uint instance, uint c, Selectable cl, uint dither, bool first) {
@@ -108,6 +124,7 @@ void walk(uint index, uint lane, Instance inst, BakedMesh mesh, float3 centre, f
         float3 sc = inst.position + rotate(inst.rotation, cl.sphere.xyz) * inst.scale;
         float sr = cl.sphere.w * inst.scale;
         if ((occlusion.flags & CULL_FRUSTUM) != 0 && !inFrustum(sc, sr)) continue;
+        if (!casts(sc, sr)) continue;
         if ((occlusion.flags & CULL_CONES) != 0 && facesAway(inst, cl.cone, sc, sr)) continue;
         if ((occlusion.flags & CULL_CLUSTERS) != 0 && hidden(sc, sr)) {
             if (!first) continue;
@@ -140,7 +157,8 @@ void cs_first(uint3 id : SV_DispatchThreadID) {
     Instance inst = instances[index];
     float3 centre = inst.position + rotate(inst.rotation, mesh.bounds.xyz) * inst.scale;
     float radius = mesh.bounds.w * inst.scale;
-    if (!inFrustum(centre, radius)) return;
+    if (!inFrustum(centre, radius) || !casts(centre, radius)) return;
+    counts[0].instances.add(1);
     if ((occlusion.flags & CULL_INSTANCES) != 0 && hidden(centre, radius)) {
         retest[counts[0].retest_instances.add(1)] = index;
         return;
