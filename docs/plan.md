@@ -82,7 +82,7 @@ Each one ends with something that runs in `samples/forest`.
 | 10 | Hybrid GI (trial done, planned below: voxel cones alone) | Screen-space GI near the camera, voxel GI beyond it, blended. |
 | 11 | Grass and ground clutter (trial done, planned below) | Dense ground cover generated on the GPU from the terrain's density maps, with no stored instances. |
 | 12 | Weather | Fog, drawn clouds that shade the ground, and wetness, driven from the environment state, so lighting and tone mapping follow the weather. |
-| 13 | Water | A stream with a rock bed runs through the terrain: a water surface that reflects and refracts from the screen, and wet banks. |
+| 13 | Water (trial done, planned below) | A stream with a rock bed runs through the terrain: a water surface that reflects and refracts from the screen, and wet banks. |
 
 ### What the target scene needs
 
@@ -1400,6 +1400,61 @@ Frame GPU ms in a meadow at eye height:
 
 1. Blades: `src/render/grass.zig`, `shaders/grassgen.slang`, `shaders/grass.slang`, `shaders/contact.slang`, with small edits to the shared shaders, the terrain, the renderer, the game interface and both entries. After milestone 8's canopy lands, since both touch the terrain.
 2. Clutter from scanned meshes through the same generator.
+
+## Milestone 13 plan: water
+
+Done when: the world's streams carry water that sits level between its banks, shows the bed through it, reflects what is on screen and the sky, and wets its banks, inside the budget below, and the checks pass.
+
+### Design
+
+| Topic | Choice |
+|---|---|
+| Baked by the world tool | The stream file gains, for each point, the water level and the ribbon's reach on each side. The level is the lower bank crest within 8.6 m less 0.04 m, never rising downstream; channel cells within the half width are lowered to 0.3 m under it, banks untouched; the reach is where the ground rises 0.25 m over the level plus 0.4 m, capped at 9 m and cut short at any hollow beyond the shore. About 0.8 MB for 28 thousand points; the browser embeds it. (River splines with width and depth and a landscape carved to fit: Unreal's Water; Horizon Zero Dawn.) |
+| What a game names | `drawWorld`'s `water`: absorption and scattering in units a metre; null for none. |
+| Surface | A ribbon along each line, a section a metre of 4 vertices (edge, centre twice, edge), flat across at the level; banks clip it by depth. Chunks of 64 sections with bounds; the CPU drops chunks outside the frustum, past 1.5 km, or hidden by the height field, and the pass is skipped when none is left. 56 thousand triangles in 222 chunks for the sample's world. |
+| When | After the opaque scene is shaded, in one pass: a copy of the scene target into a second target at render scale, then the ribbon reading the scene's colour and depth and discarding itself behind nearer geometry. Water writes no depth: anti-aliasing reprojects with the bed's, under 0.3 m below. (Unreal's single layer water; Uncharted.) |
+| Ripples | A 256 squared tiling slope map made at start-up from 48 sines, at two scales, moved by two-phase flow-map advection with the baked flow (Vlachos 2010), stronger with speed, flattened in the last 6 cm of depth. |
+| Reflection | A linear screen-space march against depth: up to 16 steps at squared spacing, jittered a pixel a frame, 5 bisection steps, faded at screen edges and ray end; traced only where Fresnel exceeds 0.05, the sky's table elsewhere and on a miss (McGuire and Mara 2014). A nearest-depth pyramid for hierarchical tracing, and the voxel clipmap of milestone 10 for what is off screen, come later. |
+| Refraction | The view ray bent at 1.33 to the bed's height; the unbent pixel where the sample lands in front of the water. Transmittance from the true path to the bed; in-scatter from sun and sky; the submerged bed darkened as wet. (Sousa, GPU Gems 2; Unreal.) |
+| Shore, glint, shadows | The water fades to a wet bed over the last 6 cm of depth; a GGX sun glint shadowed at the surface; shadows on the bed show through as already shaded. |
+| Wet banks | In the water pass, within the ribbon's footprint: what stands from 0.05 m under to 0.25 m over the level within 3 m is darkened and given a sky sheen (Lagarde 2013). One place for terrain and rocks, since the resolve has no free binding. |
+| Under anti-aliasing | The water's clock steps a sixtieth of a second a rendered frame, so runs repeat. Water writes an alpha over 1 that raises the history's blend to 0.3, so ripples do not smear (Unreal's responsive flag). |
+| Bindings | 6 sampled textures and 1 storage buffer in the water shader. |
+| Memory | The second scene target 16.6 MB at 1920x1080 and 21.1 MB at 3024x1964; ribbon 2.5 MB; ripples 0.35 MB. |
+
+### Checks
+
+1. Along the stream at eye height with water over 30% of the screen: at most 1.5 ms added at 1920x1080 and 2.0 ms at 3024x1964. A view with no water: no water pass and at most 0.1 ms. View 0, the stream far off: at most 0.25 ms.
+2. Over the baked file and the carved heights: no section shallower than 0.25 m at its centre; no ribbon edge over ground more than 1 cm under the water; no ground under the level beyond the ribbon's ends.
+3. With ripples off a bright marker is reflected within 2 pixels of where its mirror point projects.
+4. A probe evaluates the water's transmittance within 0.001 of the closed form at 0.1, 0.3 and 1 m.
+5. Under canopy with water to the top of the screen: water within 5% of the screen's edge at most 1.1 times as bright as water just inside.
+6. Still camera, 6 frames: pixels changing by more than 8 levels at most 1% with the clock frozen and 2.5 times the same view without water; at most 1.5% with it running.
+7. The browser draws the stream with no validation error.
+
+### Trial results (Metal, M1 Pro, 19 December 2026; from the trial's report, medians of 3 on runs that did not overlap another agent's)
+
+Along the stream, water over 34.6% of the screen, GPU ms of the water pass:
+
+| Variant | 1920x1080 | 3024x1964 |
+|---|---|---|
+| Trace every pixel, 32 steps | 1.64 | 2.36 |
+| Trace where Fresnel exceeds 0.05, 32 steps | 1.29 | 1.77 |
+| **The same, 16 steps** | **0.98** | **1.34** |
+| No trace, sky only | 0.51 | 0.67 |
+
+- **Whole frame**: 6.03 to 7.26 ms at 1920x1080 and 8.77 to 10.46 at 3024x1964 with the gated 32-step trace. In view 0 the pass costs 0.18 and 0.20 ms, nearly all the copy; views 1 and 2 draw no water pass once chunks are tested against the height field.
+- **16 steps against 32**: 0.8% of pixels differ by more than 8 levels at noon and 1.3% at 07:00; the frames look the same.
+- **Stability**: pixels changing by more than 8 levels a frame, 0.16 to 0.34% without water, 0.45 to 0.68% with the clock frozen, 0.85 to 1.16% running.
+- **Today's stream data cannot hold water**: a level of bed plus a constant is held by both banks at only 82% of points; a ribbon built at load floats or ends over lower ground at 8.3% of its sides, by up to 1.9 m, because downstream valley floors cut below upstream banks and tributary beds are clamped to the main bed. Hence the level and the carve in the bake.
+- **Seen** (the 07:00 frame looked at, rerun): shallow clear water with the bed's stones under it, leaf shadows on the bed, trees and boulders mirrored in the far reach, boulders dark at the waterline. At noon the near water reads as wet stones more than water (Fresnel is low looking down at 0.3 m of depth), and no sun glint appeared in any view tried.
+- Not checked: the browser, Vulkan, checks 3 to 5 as numbers, a moving camera, the ribbon's build time.
+
+### Work split
+
+1. World: the level, carve and reach in the world tool's stream step, the stream file's new version with a round-trip test, check 2 as a test, the browser's embed and the engine reading the file.
+2. Drawing: `src/render/water.zig`, `shaders/water.slang`, `shaders/watercopy.slang`, a hook after the opaque pass, the responsive blend in anti-aliasing, the game interface, check 4's probe. After milestones 10 and 11 land, since all three touch the renderer.
+3. Left out: waves, wading ripples, caustics (the resolve has no binding for them), rain rings (milestone 12), foam, an underwater camera.
 
 ## Techniques to adopt
 
