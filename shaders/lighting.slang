@@ -161,19 +161,19 @@ float3 visibleNormal(float3x3 s, float3 v, float u1, float u2) {
 }
 
 /// Visible normals averaged per voxel pixel, at points of a spiral over the disc `visibleNormal` maps the unit square
-/// to, shifted per splat. 8 fixed points are within 0.025 of the exact averages of n.l, rms, over random
+/// to, shifted per voxel. 8 fixed points are within 0.025 of the exact averages of n.l, rms, over random
 /// distributions and directions, but their error is the same in every voxel, and a sharp highlight's far larger:
 /// shifted, it averages out over a crown's voxels, as 64 fixed points would.
 static const uint VOXEL_SAMPLES = 8;
 
 /// Radiance leaving voxel record `r` (`baked.Voxel`) of an instance turned by `q`, at `world`, towards `eye`, through
-/// the haze; `splat` shifts the samples. The surfaces' normals inside are an SGGX distribution (Heitz et al. 2015) with their second moment,
+/// the haze; `seed` shifts the samples. The surfaces' normals inside are an SGGX distribution (Heitz et al. 2015) with their second moment,
 /// thin surfaces weighed twice as both their sides face out. The mesh's own shading is
 /// averaged over the normals the viewer sees, `VOXEL_SAMPLES` of them: thin surfaces lit by |n.l| and from both
 /// sides, solid ones by max(n.l, 0) and from their own side, and each its GGX highlight where the sun is on the side
 /// the viewer sees, so the highlight is the surfaces' lobe spread by their normals and shadowed where they turn
 /// away. The sky is six irradiance samples along the instance's axes.
-float3 shadeVoxel(uint4 r, uint splat, float4 q, float3 world, float3 eye) {
+float3 shadeVoxel(uint4 r, uint seed, float4 q, float3 world, float3 eye) {
     float3 albedo = float3(unorm8(r.x, 0), unorm8(r.x, 8), unorm8(r.x, 16));
     albedo = select(albedo <= 0.04045, albedo / 12.92, pow((albedo + 0.055) / 1.055, 2.4));
     float3 md = float3(unorm8(r.y, 16), unorm8(r.y, 24), unorm8(r.z, 0));
@@ -207,7 +207,7 @@ float3 shadeVoxel(uint4 r, uint splat, float4 q, float3 world, float3 eye) {
     float3 sky_back = 0;
     float3 sky_specular = 0;
     // The plastic number's 2D sequence, in fixed point.
-    float2 shift = float2(uint2(splat * 0xc13fa9a9u, splat * 0x91e10da5u) >> 8) / 16777216.0;
+    float2 shift = float2(uint2(seed * 0xc13fa9a9u, seed * 0x91e10da5u) >> 8) / 16777216.0;
     for (uint k = 0; k < VOXEL_SAMPLES; k++) {
         float3 m = visibleNormal(s, v, frac((k + 0.5) / VOXEL_SAMPLES + shift.x), frac(k * 0.618034 + shift.y));
         float nl = dot(m, l);

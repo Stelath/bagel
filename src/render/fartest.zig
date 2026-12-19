@@ -25,7 +25,8 @@ const Environment = @import("environment.zig").Environment;
 
 const distance_steps = 10;
 const first_distance = 12;
-const sizes = [_]f32{ 8, 16, 32, 48, 64, 96 };
+// About the switch: ten frames a measurement, so more sizes would not fit the desktop self-test's 1000 frames.
+const sizes = [_]f32{ 16, 32, 48, 64 };
 const max_cover = 0.5;
 const spacing = 1000;
 /// The dither of the band check: the middle of its step, so the CPU and GPU agree.

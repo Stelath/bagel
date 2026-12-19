@@ -74,10 +74,12 @@ float3 voxel(uint splat) {
     }
     FarLevel l = farLevel(voxels, (lo % FAR_SLOTS) / 2);
     uint local = splat - far_list[2 * FAR_SLOTS + lo];
-    Instance inst = instances[far_list[FAR_HEADER + far_list[lo] + local / l.count]];
+    uint index = far_list[FAR_HEADER + far_list[lo] + local / l.count];
+    Instance inst = instances[index];
     uint record = l.first + local % l.count;
     float3 world = voxelCentre(l, inst, voxels[view.far_positions + record / 4][record % 4]);
-    return shadeVoxel(voxels[FAR_RECORDS + record], splat, inst.rotation, world, view.eye.xyz);
+    // By instance and record, not by splat: culling renumbers the splats.
+    return shadeVoxel(voxels[FAR_RECORDS + record], record + index * 7919u, inst.rotation, world, view.eye.xyz);
 }
 
 [shader("vertex")]
