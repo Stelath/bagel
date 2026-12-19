@@ -1,5 +1,5 @@
-//! A baked world at run time: its index, the ground height on the CPU, and its placement regions loaded
-//! and released around the camera.
+//! A baked world at run time: its index, the ground height on the CPU, its stream lines, and its placement
+//! regions loaded and released around the camera.
 //!
 //! Loaded instances live in fixed-size slots of one flat array, sized when the world opens, so a GPU
 //! instance buffer can mirror it: each `update` reports the slots that changed, and nothing else moves.
@@ -53,6 +53,7 @@ pub const Memory = struct {
     regions: []const []const u8,
     /// Map i of the index is `maps[i]`.
     maps: []const []const u8,
+    stream: []const u8,
 };
 
 /// One slot whose contents changed in an `update`.
@@ -82,6 +83,9 @@ pub const World = struct {
     index: format.Index,
     /// The ground height on the CPU, `ground.height(x, z)`.
     ground: format.Ground,
+    /// The stream's lines with their water's level and reach, as `stream.bin` holds them (`format.Stream`),
+    /// for a renderer to build the water from.
+    stream: []const format.StreamLine,
     /// Regions nearer than this to the camera, in metres on the ground plane, are loaded.
     radius: f32,
     /// `slot_count` slots of `slot_capacity` instances each; see `Change` for what is in them.
@@ -125,6 +129,8 @@ pub const World = struct {
             .folder => |dir| {
                 const index = dir.readFileAlloc(io, "index.bin", a, .unlimited) catch |err| return logged("index.bin", err);
                 w.index = format.readIndex(index) catch |err| return logged("index.bin", err);
+                const stream = dir.readFileAlloc(io, "stream.bin", a, .unlimited) catch |err| return logged("stream.bin", err);
+                w.stream = try streamLines(a, stream);
                 const height = dir.readFileAlloc(io, "height.r16", gpa, .unlimited) catch |err| return logged("height.r16", err);
                 defer gpa.free(height);
                 w.ground = format.Ground.read(gpa, w.index, height) catch |err| return logged("height.r16", err);
@@ -133,6 +139,7 @@ pub const World = struct {
                 w.index = format.readIndex(m.index) catch |err| return logged("index.bin", err);
                 if (m.regions.len != @as(usize, w.index.region_side) * w.index.region_side) return logged("regions", error.RegionDoesNotMatchIndex);
                 if (m.maps.len != w.index.maps.count) return logged("maps", error.MapNotInIndex);
+                w.stream = try streamLines(a, m.stream);
                 w.ground = format.Ground.read(gpa, w.index, m.height) catch |err| return logged("height.r16", err);
                 w.memory = m;
             },
@@ -342,8 +349,18 @@ pub const World = struct {
 };
 
 fn logged(file: []const u8, err: anyerror) anyerror {
-    std.log.err("world: {s}: {t}", .{ file, err });
+    if (err == error.UnsupportedWorldVersion) {
+        std.log.err("world: {s}: {t}, from an older or newer world tool: bake the world again", .{ file, err });
+    } else std.log.err("world: {s}: {t}", .{ file, err });
     return err;
+}
+
+fn streamLines(a: std.mem.Allocator, bytes: []const u8) ![]const format.StreamLine {
+    const s = format.readStream(bytes) catch |err| return logged("stream.bin", err);
+    const out = try a.alloc(format.StreamLine, s.count);
+    var lines = s.lines();
+    for (out) |*l| l.* = lines.next().?;
+    return out;
 }
 
 fn regionPath(buffer: *[64]u8, region: u32, side: u32) []const u8 {
@@ -430,6 +447,7 @@ const testing = std.testing;
 const TestWorld = struct {
     index: []u8,
     height: []u8,
+    stream: []u8,
     regions: [][]u8,
 
     const side = 16;
@@ -481,11 +499,13 @@ const TestWorld = struct {
         });
         try dir.writeFile(io, .{ .sub_path = "index.bin", .data = out.index });
         try dir.writeFile(io, .{ .sub_path = "height.r16", .data = out.height });
+        out.stream = try format.writeStream(a, &.{ &.{ .{ .x = 0, .z = 0, .bed = 1, .half_width = 1, .level = 1.3, .left = 2, .right = 3 }, .{ .x = 1, .z = 0, .bed = 0.9, .half_width = 1, .level = 1.2, .left = 2, .right = 3 } }, &.{} }, &.{ 4, 0 });
+        try dir.writeFile(io, .{ .sub_path = "stream.bin", .data = out.stream });
         return out;
     }
 
     fn memory(t: TestWorld) Memory {
-        return .{ .index = t.index, .height = t.height, .regions = @ptrCast(t.regions), .maps = &.{} };
+        return .{ .index = t.index, .height = t.height, .stream = t.stream, .regions = @ptrCast(t.regions), .maps = &.{} };
     }
 };
 
@@ -581,9 +601,15 @@ fn openMirror(a: std.mem.Allocator, counting: *testing.FailingAllocator, source:
     const w = try a.create(World);
     w.* = try World.open(counting.allocator(), testing.io, source, test_radius);
     errdefer w.deinit();
-    // The slots, the height map as floats, the index file and a region file's buffer, plus 64 KB of bookkeeping.
-    const bound = @as(usize, w.slot_count) * w.slot_capacity * 32 + 64 * 64 * 4 + files.index.len + format.regionFileSize(3, TestWorld.densest) + 65536;
+    // The slots, the height map as floats, the index and stream files and a region file's buffer, plus 64 KB of
+    // bookkeeping.
+    const bound = @as(usize, w.slot_count) * w.slot_capacity * 32 + 64 * 64 * 4 + files.index.len + files.stream.len + format.regionFileSize(3, TestWorld.densest) + 65536;
     try testing.expect(counting.allocated_bytes <= bound);
+    // The stream's lines as the file holds them.
+    try testing.expectEqual(@as(usize, 2), w.stream.len);
+    try testing.expectEqual(@as(f32, 4), w.stream[0].source_reach);
+    try testing.expectEqual(@as(f32, 1.2), w.stream[0].points[1].level);
+    try testing.expectEqual(@as(usize, 0), w.stream[1].points.len);
     try testing.expectEqual(@as(u32, 1024), w.slot_capacity);
     try testing.expectEqual(@as(u32, 6 * 6 + regions_per_update), w.slot_count);
     const m: Mirror = .{ .world = w, .files = files, .slots = try a.alloc(?u32, w.slot_count), .since = try a.alloc(?usize, TestWorld.side * TestWorld.side), .held = counting.allocated_bytes, .counting = counting };

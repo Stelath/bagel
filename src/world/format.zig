@@ -254,13 +254,18 @@ pub const canopy_height_unit = 0.25;
 
 // Stream -----------------------------------------------------------------------------------------
 
-/// `stream.bin`: "BGST", version u32 (1), line count u32, then for each line its point count u32 and
-/// its points. Each line runs from its source down to its mouth and its bed never rises on the way;
-/// the first line is the main stream, and every other line is a tributary whose last point lies on an
-/// earlier line. The height map is already carved; the water's surface is left to the renderer.
+/// `stream.bin`: "BGST", version u32 (2), line count u32, then for each line its point count u32, how far
+/// its ribbon reaches upstream of its first point f32 (metres, along the line's direction there), and its
+/// points (`StreamPoint`, 28 bytes each). Each line runs from its source down to its mouth and its level
+/// never rises on the way; the first line is the main stream, which leaves the world, and every other line
+/// is a tributary whose last point lies on an earlier line, at that line's level there, so no ribbon needs
+/// to reach past a mouth. The height map is already carved to hold the water: at every point the ground
+/// under the centre lies at least 0.25 m under the level, and the ribbon's edges, `left` and `right` across
+/// the point (`across`), and its end upstream of the source stand over ground no more than 1 cm under the
+/// water. Version 1 had no level or reach.
 pub const Stream = struct {
     count: u32,
-    /// The lines, each its point count and its points.
+    /// The lines, each its point count, its reach upstream and its points.
     bytes: []const u8,
 
     pub fn lines(s: Stream) Lines {
@@ -271,33 +276,73 @@ pub const Stream = struct {
         rest: []const u8,
         left: u32,
 
-        pub fn next(it: *Lines) ?[]align(1) const StreamPoint {
+        pub fn next(it: *Lines) ?StreamLine {
             if (it.left == 0) return null;
             it.left -= 1;
             const n = std.mem.readInt(u32, it.rest[0..4], .little);
-            defer it.rest = it.rest[4 + n * @sizeOf(StreamPoint) ..];
-            return std.mem.bytesAsSlice(StreamPoint, it.rest[4..][0 .. n * @sizeOf(StreamPoint)]);
+            defer it.rest = it.rest[8 + n * @sizeOf(StreamPoint) ..];
+            return .{
+                .source_reach = @bitCast(std.mem.readInt(u32, it.rest[4..8], .little)),
+                .points = std.mem.bytesAsSlice(StreamPoint, it.rest[8..][0 .. n * @sizeOf(StreamPoint)]),
+            };
         }
     };
 };
 
-/// World x and z, bed height (metres, on the height map's scale) and half width (metres from the
-/// centre line to the water's edge).
-pub const StreamPoint = extern struct { x: f32, z: f32, bed: f32, half_width: f32 };
+pub const StreamLine = struct {
+    /// How far the ribbon reaches upstream of the first point, along the line's direction there.
+    source_reach: f32,
+    points: []align(1) const StreamPoint,
+};
+
+/// One point of a stream line, heights in metres on the height map's scale.
+pub const StreamPoint = extern struct {
+    x: f32,
+    z: f32,
+    /// The ground under the point.
+    bed: f32,
+    /// Metres from the centre line to the channel's edge.
+    half_width: f32,
+    /// The water's surface, flat across the point.
+    level: f32 = 0,
+    /// Metres from the point to the ribbon's edge on its left and on its right, looking downstream.
+    left: f32 = 0,
+    right: f32 = 0,
+};
+
+comptime {
+    std.debug.assert(@sizeOf(StreamPoint) == 28);
+}
+
+/// The unit vector (x, z) from point `k` of a line to its right looking downstream, square to the line's
+/// direction from the point 4 before it to the point 4 after, clamped to the line's ends. A ribbon's
+/// edges at point p are p - left * across and p + right * across.
+pub fn across(line: []align(1) const StreamPoint, k: usize) [2]f32 {
+    const a = line[k -| 4];
+    const b = line[@min(k + 4, line.len - 1)];
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const len = @sqrt(dx * dx + dz * dz);
+    if (len == 0) return .{ 1, 0 };
+    return .{ -dz / len, dx / len };
+}
 
 pub const stream_magic = "BGST";
-pub const stream_version = 1;
+pub const stream_version = 2;
 
-pub fn writeStream(gpa: std.mem.Allocator, lines: []const []const StreamPoint) ![]u8 {
+/// Line i reaches `source_reaches[i]` upstream of its first point.
+pub fn writeStream(gpa: std.mem.Allocator, lines: []const []const StreamPoint, source_reaches: []const f32) ![]u8 {
+    std.debug.assert(lines.len == source_reaches.len);
     var bytes: std.Io.Writer.Allocating = .init(gpa);
     errdefer bytes.deinit();
     const w = &bytes.writer;
     try w.writeAll(stream_magic);
     try w.writeInt(u32, stream_version, .little);
     try w.writeInt(u32, @intCast(lines.len), .little);
-    for (lines) |line| {
+    for (lines, source_reaches) |line, reach| {
         try w.writeInt(u32, @intCast(line.len), .little);
-        for (line) |p| for ([4]f32{ p.x, p.z, p.bed, p.half_width }) |v| try w.writeInt(u32, @bitCast(v), .little);
+        try w.writeInt(u32, @bitCast(reach), .little);
+        for (line) |p| for ([7]f32{ p.x, p.z, p.bed, p.half_width, p.level, p.left, p.right }) |v| try w.writeInt(u32, @bitCast(v), .little);
     }
     return bytes.toOwnedSlice();
 }
@@ -307,10 +352,14 @@ pub fn readStream(bytes: []const u8) Error!Stream {
     var r: Cursor = .{ .bytes = bytes };
     try r.header(stream_magic, stream_version);
     const count = try r.int();
-    // Each line takes at least its count.
-    if (@as(u64, count) * 4 > bytes.len) return error.WorldCountBeyondFile;
+    // Each line takes at least its count and reach.
+    if (@as(u64, count) * 8 > bytes.len) return error.WorldCountBeyondFile;
     const start = r.at;
-    for (0..count) |_| _ = try r.array(try r.int(), @sizeOf(StreamPoint));
+    for (0..count) |_| {
+        const n = try r.int();
+        _ = try r.float();
+        _ = try r.array(n, @sizeOf(StreamPoint));
+    }
     try r.end();
     return .{ .count = count, .bytes = bytes[start..] };
 }
@@ -594,26 +643,44 @@ test "map length" {
 }
 
 test "stream round trip and corruptions" {
-    const a = [_]StreamPoint{ .{ .x = 1, .z = 2, .bed = 3, .half_width = 0.5 }, .{ .x = 1.5, .z = 2, .bed = 2.9, .half_width = 0.6 } };
-    const b = [_]StreamPoint{.{ .x = -4, .z = 0, .bed = 5, .half_width = 1 }};
-    const bytes = try writeStream(testing.allocator, &.{ &a, &b, &.{} });
+    const a = [_]StreamPoint{ .{ .x = 1, .z = 2, .bed = 3, .half_width = 0.5, .level = 3.3, .left = 1.5, .right = 2.25 }, .{ .x = 1.5, .z = 2, .bed = 2.9, .half_width = 0.6, .level = 3.2, .left = 9, .right = 0.75 } };
+    const b = [_]StreamPoint{.{ .x = -4, .z = 0, .bed = 5, .half_width = 1, .level = 5.25, .left = 2, .right = 3 }};
+    const reaches = [_]f32{ 3.5, 0, 9 };
+    const bytes = try writeStream(testing.allocator, &.{ &a, &b, &.{} }, &reaches);
     defer testing.allocator.free(bytes);
     const s = try readStream(bytes);
-    try testing.expectEqual(@as(usize, 72), bytes.len);
+    try testing.expectEqual(@as(usize, 120), bytes.len);
     try testing.expectEqual(@as(u32, 3), s.count);
     var lines = s.lines();
-    for ([_][]const StreamPoint{ &a, &b, &.{} }) |want| try testing.expectEqualSlices(u8, std.mem.sliceAsBytes(want), std.mem.sliceAsBytes(lines.next().?));
+    for ([_][]const StreamPoint{ &a, &b, &.{} }, reaches) |want, reach| {
+        const line = lines.next().?;
+        try testing.expectEqual(reach, line.source_reach);
+        try testing.expectEqualSlices(u8, std.mem.sliceAsBytes(want), std.mem.sliceAsBytes(line.points));
+    }
     try testing.expectEqual(null, lines.next());
     try expectLengthChecks(readStream, bytes);
     try expectCorruptions(readStream, bytes, .{
         .{ 0, 0, error.BadWorldMagic },
-        .{ 4, 2, error.UnsupportedWorldVersion },
+        .{ 4, 1, error.UnsupportedWorldVersion }, // a world baked before the water
+        .{ 4, 3, error.UnsupportedWorldVersion },
         .{ 8, 0xffff_ffff, error.WorldCountBeyondFile }, // lines
         .{ 8, 4, error.WorldFileTruncated },
         .{ 8, 2, error.WorldSizeMismatch }, // bytes left over
-        .{ 68, 0x1000_0000, error.WorldCountBeyondFile }, // points of the last line
-        .{ 68, 1, error.WorldFileTruncated },
+        .{ 112, 0x1000_0000, error.WorldCountBeyondFile }, // points of the last line
+        .{ 112, 1, error.WorldFileTruncated },
     });
+}
+
+test "a stream point's section lies square to the line, to its right looking downstream" {
+    // Eastwards, then turning south: right is south (+z), then west.
+    var line: [12]StreamPoint = undefined;
+    for (&line, 0..) |*p, i| p.* = if (i < 6) .{ .x = @floatFromInt(i), .z = 0, .bed = 0, .half_width = 1 } else .{ .x = 5, .z = @floatFromInt(i - 5), .bed = 0, .half_width = 1 };
+    try testing.expectEqual([2]f32{ 0, 1 }, across(&line, 0));
+    try testing.expectEqual([2]f32{ -1, 0 }, across(&line, 11));
+    const mid = across(&line, 5);
+    try testing.expectApproxEqAbs(@as(f32, -std.math.sqrt1_2), mid[0], 1e-6);
+    try testing.expectApproxEqAbs(@as(f32, std.math.sqrt1_2), mid[1], 1e-6);
+    try testing.expectEqual([2]f32{ 1, 0 }, across(line[0..1], 0));
 }
 
 test "region round trip and corruptions" {

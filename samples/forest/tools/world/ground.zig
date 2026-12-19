@@ -14,3 +14,8 @@ pub const offset: f32 = 0;
 pub fn encode(h: f32) u16 {
     return @intFromFloat(@round(std.math.clamp(h * units_per_metre, 0, 65535)));
 }
+
+/// A height as it reads back from the map, as `Ground` decodes it.
+pub fn stored(h: f32) f32 {
+    return offset + @as(f32, @floatFromInt(encode(h))) * scale;
+}

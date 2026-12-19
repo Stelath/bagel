@@ -82,7 +82,7 @@ Each one ends with something that runs in `samples/forest`.
 | 10 | Hybrid GI (trial done, planned below: voxel cones alone) | Screen-space GI near the camera, voxel GI beyond it, blended. |
 | 11 | Grass and ground clutter (trial done, planned below) | Dense ground cover generated on the GPU from the terrain's density maps, with no stored instances. |
 | 12 | Weather (trial done, planned below) | Fog, drawn clouds that shade the ground, and wetness, driven from the environment state, so lighting and tone mapping follow the weather. |
-| 13 | Water (trial done, planned below) | A stream with a rock bed runs through the terrain: a water surface that reflects and refracts from the screen, and wet banks. |
+| 13 | Water (planned below; the stream's level baked, drawing to come) | A stream with a rock bed runs through the terrain: a water surface that reflects and refracts from the screen, and wet banks. |
 
 ### What the target scene needs
 
@@ -1515,6 +1515,26 @@ Along the stream, water over 34.6% of the screen, GPU ms of the water pass:
 1. World: the level, carve and reach in the world tool's stream step, the stream file's new version with a round-trip test, check 2 as a test, the browser's embed and the engine reading the file.
 2. Drawing: `src/render/water.zig`, `shaders/water.slang`, `shaders/watercopy.slang`, a hook after the opaque pass, the responsive blend in anti-aliasing, the game interface, check 4's probe. After milestones 10 and 11 land, since all three touch the renderer.
 3. Left out: waves, wading ripples, caustics (the resolve has no binding for them), rain rings (milestone 12), foam, an underwater camera.
+
+### Results of part 1: the stream's water baked (19 December 2026; the writer's numbers unless marked rerun)
+
+- **Built**: the world tool's stream step now ends with a water step on the carved heights. The level is the lower of the bed plus 0.3 m and the lower bank crest within 8.6 m less 0.04 m, never rising downstream; a tributary's mouth takes the main stream's level and the main stream below a join is capped at the tributary's. Samples inside the half width, and the four under each point, are lowered to 0.3 m under the level, never raised. Levels and lowering repeat until nothing moves: 6 passes on the 8 km world, 3 on the 2 km one. Each side's reach runs to where the ground stands 0.25 m over the level plus 0.4 m, capped at 9 m and cut short at a hollow.
+- **Departures**: the level is capped at bed plus 0.3 m, since the plan's literal crest rule flooded the valley floor (median depth 0.51 m, hollows behind banks from 975 to 1,540); the four samples under a point are lowered too, without which 2,156 centres stayed shallow; each line carries how far its ribbon reaches upstream of its source, since ground lay up to 3.7 m under the water there; there is no flow speed, flow is the order of the points.
+- **File**: the stream file's version 2 holds for each line its source reach and 28-byte points (position, bed, half width, level, reach left and right); the old version is refused with a message to bake again. The engine's world exposes the lines; the browser embeds the file (788 KB for the 8 km world, 140 KB for the 2 km one).
+- **Check 2 met** on both worlds, as tests in the sample's test step:
+
+| 8 km world | Before | After |
+|---|---|---|
+| Centres shallower than 0.25 m | 5,838 of 28,130 | 0 |
+| Edges over ground more than 1 cm under the water | 4,509 of 56,260, worst 1.89 m | 0 |
+| Ends with ground under the water | 4 of 8 | 0 |
+| Levels rising or mouths off level | 3 | 0 |
+| Depth at centre, m (min / median / max) | 0.012 / 0.296 / 1.762 | 0.295 / 0.337 / 0.687 |
+
+  Each test was seen to fail under a deliberate break. Reported and not checked: ground under the level behind a bank past the ribbon's edge, at 975 of 56,260 sides, worst 0.94 m, which the drawing must clip by depth.
+- **The world moved a little**: 13,024 height samples lowered by a mean of 0.15 m and at most 1.02 m, none raised; a few thousand bytes in each density, ground and canopy map; 252 of 1,024 region files; instance counts by at most six a kind; the pinned world hash and a handful of self-test counts with them, no bound loosened. The world tool's time (about 14 s) and peak memory (710 MB) are unchanged.
+- **Seen** (the writer's frames): a shallow groove along the pebble bed, no trench with vertical walls, no pebbles off the bed, no rock left hanging.
+- **Rerun on the merged tree**: engine tests 52 of 52 steps, sample tests 21 of 21; self-test on Metal and Vulkan at three sizes, 337, 337 and 336 lines, none failing, and with scanned assets 337, 336 and 335; Vulkan's validation layer loaded and silent; the browser 640 lines with and without compressed textures.
 
 ## Techniques to adopt
 

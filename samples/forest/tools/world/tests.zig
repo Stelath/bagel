@@ -29,7 +29,7 @@ const size = 1024;
 /// SHA-256 over every output of the 1024 m world for seed 1 (see world.Written). Both Debug and
 /// ReleaseFast run this test, so a match here means every mode and thread count writes the same bytes.
 /// It changes whenever the generator does: print the new one with `zig build world -Dworld-size=1024`.
-const expected = "ff958a678fa9670e8a4e8841697037f53d85c1c288b1ab81a12a52bc7460799e";
+const expected = "427300e8568991e1a28eba4db917ca56ca609989c4543d6c73f2904b1beaf026";
 
 test "same seed, same bytes, for 1, 3 and 10 threads" {
     const gpa = testing.allocator;
@@ -174,8 +174,15 @@ test "a world's instances, height map, region and index files" {
         try testing.expectEqual(@as(u32, 255), sum);
     }
     for (covered) |c| try testing.expect(c > 0);
-    var lines = (try format.readStream(try tmp.dir.readFileAlloc(io, "stream.bin", a, .unlimited))).lines();
-    for (w.stream.lines) |line| try testing.expectEqual(line.len, lines.next().?.len);
+    const s = try format.readStream(try tmp.dir.readFileAlloc(io, "stream.bin", a, .unlimited));
+    var lines = s.lines();
+    for (w.stream.lines) |line| try testing.expectEqual(line.len, lines.next().?.points.len);
+    // The stream's water, as `zig build test` checks the game's worlds.
+    var report: std.Io.Writer.Allocating = .init(a);
+    if (!try @import("watercheck.zig").check(a, &report.writer, w.ground, x.size, s)) {
+        std.debug.print("{s}", .{report.written()});
+        return error.TestUnexpectedResult;
+    }
 
     // The height query matches the stored map: exact on samples, bilinear between them; and the
     // engine reads the same heights back from the file.
