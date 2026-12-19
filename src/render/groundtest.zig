@@ -4,7 +4,7 @@
 //!
 //! (g1) Far ground: from 800 m up, where one layer has all the weight, the ground is that layer's mean colour
 //! (the linear mean of its finest level) within `mean_tolerance`. (g2) Weights sum to one: layers of one colour
-//! but different heights, with weights that do not add up to 255, draw that colour within `sum_tolerance`.
+//! but different heights and repeats, with weights that do not add up to 255, draw that colour within `sum_tolerance`.
 //! (g3) Order: the same layers and maps given in another order draw the same image within `order_tolerance`.
 //! (g4) Seams: with one layer whose mip levels are tinted apart, along rows of a frame from eye height, no two
 //! neighbouring pixels across a patch edge, nor across a repeat of the layer, differ by more than
@@ -225,7 +225,7 @@ pub const GroundTest = struct {
         try self.addTerrain(layers[0..4]);
         // (g2): one colour, three heights, weights that add up to 60 to 600.
         for (0..3) |l| {
-            const set = try self.addSet(.{ .colour = .{ 0.12, 0.09, 0.05 }, .pattern = 0, .height = .{ @intCast(40 * l), @intCast(120 + 60 * l) }, .phase = @floatFromInt(l) });
+            const set = try self.addSet(.{ .colour = .{ 0.12, 0.09, 0.05 }, .pattern = 0, .metres = 1 + 1.25 * @as(f32, @floatFromInt(l)), .height = .{ @intCast(40 * l), @intCast(120 + 60 * l) }, .phase = @floatFromInt(l) });
             layers[l] = .{ .set = set.mesh(), .weights = try self.addMap(struct {
                 fn f(i: usize, k: usize, layer: usize) u8 {
                     return @intCast(20 + (i * 7 + k * 13 + layer * 101) * 2654435761 % 181);
@@ -389,7 +389,7 @@ pub const GroundTest = struct {
                     drawn += 1;
                     for (0..3) |c| worst = @max(worst, @abs(px[c] - self.sum_colour[c]) / self.sum_colour[c]);
                 }
-                self.report(drawn > size[0] * size[1] / 4 and worst <= sum_tolerance, "ground (g2): weights adding up to 60 to 600 over three layers of one colour and different heights: {d} pixels at most {d:.3}% from it (at most {d:.0}% allowed)", .{ drawn, worst * 100, sum_tolerance * 100 });
+                self.report(drawn > size[0] * size[1] / 4 and worst <= sum_tolerance, "ground (g2): weights adding up to 60 to 600 over three layers of one colour, different heights and repeats: {d} pixels at most {d:.3}% from it (at most {d:.0}% allowed)", .{ drawn, worst * 100, sum_tolerance * 100 });
                 self.step = .order_a;
             },
             .order_a => {

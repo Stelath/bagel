@@ -1,5 +1,6 @@
 const std = @import("std");
 const bagel = @import("bagel");
+const stand_in_ground = @import("tools/ground.zig");
 
 pub fn build(b: *std.Build) void {
     // The stand-in meshes, generated on the build machine. A fixed mode: their bytes differ between Debug and release.
@@ -98,24 +99,24 @@ fn localMeshes(b: *std.Build, root: []const u8, generated: std.Build.LazyPath) [
 
 /// The stand-in ground sets, one per layer of tools/ground.zig, under the names src/game.zig gives the layers.
 fn standInGround(b: *std.Build, images: std.Build.LazyPath) []const bagel.GroundSource {
-    // In the order of tools/ground.zig's layers and localGround's scans.
-    const names = [_][]const u8{ "litter", "meadow", "moss", "rock", "pebbles" };
-    const sizes = [_]f32{ 2.5, 2, 1, 2, 2 };
-    const sets = b.allocator.alloc(bagel.GroundSource, names.len) catch @panic("OOM");
-    for (sets, names, sizes) |*set, name, size| set.* = .{
-        .name = name,
-        .size = size,
-        .base_color = images.path(b, b.fmt("{s}_color.png", .{name})),
-        .normal = images.path(b, b.fmt("{s}_normal.png", .{name})),
-        .roughness = images.path(b, b.fmt("{s}_roughness.png", .{name})),
-        .height = images.path(b, b.fmt("{s}_height.png", .{name})),
+    const sets = b.allocator.alloc(bagel.GroundSource, stand_in_ground.layers.len) catch @panic("OOM");
+    for (sets, stand_in_ground.layers) |*set, l| set.* = .{
+        .name = l.name,
+        .size = l.metres,
+        .base_color = images.path(b, b.fmt("{s}_color.png", .{l.name})),
+        .normal = images.path(b, b.fmt("{s}_normal.png", .{l.name})),
+        .roughness = images.path(b, b.fmt("{s}_roughness.png", .{l.name})),
+        .height = images.path(b, b.fmt("{s}_height.png", .{l.name})),
+        // Their own mean already; this is what -Dassets scales its surfaces to.
+        .mean = l.mean,
     };
     return sets;
 }
 
 /// The ground sets of `-Dassets`: Megascans surfaces, each as `fab/<folder>_4k/<Name>_4K_<map>.jpg`, under the
 /// stand-ins' names, and the stand-in where the folder has no such surface. Their sizes are the scans' own; their
-/// textures are baked at 2048, a texel a millimetre or so.
+/// textures are baked at 2048, a texel a millimetre or so, and scaled to the stand-ins' mean colours, so the hills
+/// keep their colours from afar.
 fn localGround(b: *std.Build, root: []const u8, images: std.Build.LazyPath) []const bagel.GroundSource {
     const scans = [_]struct { name: []const u8, folder: []const u8, file: []const u8, size: f32 }{
         // Brown needles and roots over grey slabs: the floor under the trees.
@@ -148,6 +149,7 @@ fn localGround(b: *std.Build, root: []const u8, images: std.Build.LazyPath) []co
             .roughness = file(b, root, s, "Roughness"),
             .height = file(b, root, s, "Displacement"),
             .max_texture_size = 2048,
+            .mean = set.mean,
         };
     }
     return sets;

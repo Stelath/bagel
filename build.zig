@@ -34,6 +34,9 @@ pub const GroundSource = struct {
     height: std.Build.LazyPath,
     /// As `MeshSource.max_texture_size`.
     max_texture_size: ?u32 = null,
+    /// A linear colour to scale the base colour to on average, each channel apart: the colour the layer's far
+    /// ground takes, so a world keeps a look it chose whichever surface it uses. Null keeps the images' own.
+    mean: ?[3]f32 = null,
 };
 
 pub const MeshSource = struct {
@@ -172,6 +175,7 @@ fn bakeGround(b: *std.Build, engine: *std.Build, sets: []const GroundSource) Blo
 fn bakeGroundRun(b: *std.Build, tool: *std.Build.Step.Compile, set: GroundSource, max_texture_size: ?u32) std.Build.LazyPath {
     const run = b.addRunArtifact(tool);
     if (max_texture_size) |n| run.addArgs(&.{ "--max-texture-size", b.fmt("{d}", .{n}) });
+    if (set.mean) |m| run.addArgs(&.{ "--mean", b.fmt("{d},{d},{d}", .{ m[0], m[1], m[2] }) });
     run.addArg(b.fmt("{d}", .{set.size}));
     for ([_]std.Build.LazyPath{ set.base_color, set.normal, set.roughness, set.height }) |image| run.addFileArg(image);
     return run.addOutputFileArg(set.name);
