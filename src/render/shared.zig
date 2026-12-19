@@ -202,6 +202,15 @@ pub const Sky = extern struct {
     /// km, as the sky-view table was built for.
     camera_radius: f32,
     _pad: u32 = 0,
+    /// The weather's, read only by the shaders' weather variants. x the cloud cover, y the optical depth of the
+    /// thickest cloud, z the layer's height in metres, w the sun's mean share through it.
+    cloud: [4]f32 = .{ 0, 0, 0, 1 },
+    /// xy the clouds' drift in metres, wrapped by the tile; z the share of the map covered, w the covered part's mean
+    /// optical depth.
+    cloud_drift: [4]f32 = @splat(0),
+    /// Fog and mist: extinction per metre at the base, the base's height and the falloff in metres; fog's w the wetness.
+    fog: [4]f32 = .{ 0, 0, 1, 0 },
+    mist: [4]f32 = .{ 0, 0, 1, 0 },
 };
 
 /// What the passes building the sky's tables get (shaders/air.slang): the atmosphere in km and per km.
@@ -225,6 +234,11 @@ pub const Air = extern struct {
     top_radius: f32,
     camera_radius: f32,
     _pad: [2]u32 = @splat(0),
+    /// For the sky pass's weather variant: rgb the cloud base's radiance per unit of the sun's illuminance outside the
+    /// air, a the share of the map covered.
+    cloud_base: [4]f32 = @splat(0),
+    /// x the covered part's mean optical depth, y the sun's mean share through the clouds.
+    cloud: [4]f32 = .{ 0, 1, 0, 0 },
 };
 
 /// One question for the self-test's sky probe (shaders/skyprobe.slang).

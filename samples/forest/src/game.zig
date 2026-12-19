@@ -79,6 +79,9 @@ pub fn init(app: *bagel.App) !void {
         .water = .{ .absorption = .{ 0.9, 0.35, 0.25 }, .scattering = .{ 0.04, 0.05, 0.05 } },
     });
     views = if (world.index.size > 4096) desktop_views else web_views;
+    // The weather's fog and mist lie on y 0: on this world's lowest ground instead.
+    app.environment.weather.fog_base += world.index.low;
+    app.environment.weather.mist_base += world.index.low;
     const half = world.index.size / 2 * 0.8;
     var top: math.Vec3 = .{ 0, -std.math.inf(f32), 0 };
     for (0..64) |i| for (0..64) |j| {

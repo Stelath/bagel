@@ -87,8 +87,32 @@ Surface materialSurface(Material m, float3 position, float3 normal, bool back, f
     return o;
 }
 
+#ifdef WEATHER
+/// Set by a surface that has wetted itself by its own rule, as the ground does, so `shade` leaves it.
+static bool wetted = false;
+
+/// The weather's wetness on a surface (Lagarde 2013): porous (rough) surfaces darken, and roughness is pulled towards
+/// a water film's; leaves take half as much, faces that look up more than others.
+void wet(inout float3 base_color, inout float roughness, float metallic, bool foliage, float up) {
+    float w = sky.fog.w * (foliage ? 0.5 : 1) * lerp(0.6, 1, saturate(up));
+    float porosity = saturate((roughness - 0.5) / 0.4);
+    base_color *= lerp(1, lerp(1, 0.2, porosity), w * (1 - metallic));
+    roughness = lerp(roughness, foliage ? 0.35 : 0.1, w * lerp(1, 0.5, porosity));
+}
+
+/// The ground's own rule, in place of `wet`'s: soil and litter darken by more and keep a rougher film.
+void wetGround(inout Surface s) {
+    s.base_color *= lerp(1, 0.45, sky.fog.w);
+    s.roughness = lerp(s.roughness, min(s.roughness, 0.75), sky.fog.w);
+    wetted = true;
+}
+#endif
+
 /// Radiance leaving `s` towards `eye`, as the camera sees it.
 float3 shade(Surface s, float3 eye) {
+#ifdef WEATHER
+    if (!wetted) wet(s.base_color, s.roughness, s.metallic, s.foliage, s.geo.y);
+#endif
     float3 v = normalize(eye - s.position);
     float3 n = s.normal;
     float n_dot_v = max(dot(n, v), 1e-4);
@@ -183,6 +207,10 @@ static const uint VOXEL_SAMPLES = 8;
 /// `shadeVoxel`'s shading of surfaces of linear `albedo` and `roughness` whose normals' weighted second moment has
 /// diagonal `md` and off-diagonal `mo` (xy, xz, yz), as `baked.Voxel` holds them, in a frame turned by `q`.
 float3 shadeMoments(float3 albedo, float3 md, float3 mo, float roughness, uint seed, float4 q, float3 world, float3 eye) {
+#ifdef WEATHER
+    // As leaves, which most voxels and the canopy are.
+    wet(albedo, roughness, 0, true, 1);
+#endif
     roughness = max(roughness, MIN_ROUGHNESS);
     float alpha = roughness * roughness;
     float4 qc = conjugate(q);

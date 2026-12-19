@@ -45,6 +45,8 @@ pub const IndirectLight = @import("render/gi.zig").Settings;
 pub const MeshId = @import("render/renderer.zig").MeshId;
 /// The sun, the air, exposure and the tone curve, as `App.environment` holds them.
 pub const Environment = environment.Environment;
+/// Clouds, fog and wet ground, as `Environment.weather` holds them, with presets.
+pub const Weather = environment.Weather;
 pub const ToneCurve = environment.ToneCurve;
 
 /// A baked world: its index, the ground height on the CPU, and its regions streamed around the camera.
@@ -325,6 +327,8 @@ pub const App = struct {
             };
         };
         try r.render(self.allocator, &frame, self.view(), self.environment);
+        // A fixed step a frame, as the water's clock, so benchmarks and sequences repeat.
+        self.environment.seconds += 1.0 / 60.0;
         if (self.stats_set) |i| if (i <= sets.len + shadow.cascade_count and !self.stats_pending) {
             if (i < sets.len)
                 frame.readBuffer(sets[i].args, 0, @sizeOf(shared.DrawArgs))

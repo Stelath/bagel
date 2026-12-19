@@ -29,6 +29,8 @@ struct Air {
     float top_radius; // km
     float camera_radius; // km
     uint _pad0, _pad1;
+    float4 cloud_base; // weather: rgb the cloud base's radiance per unit of the sun's outside, a the share covered
+    float4 cloud; // weather: x the covered part's mean optical depth, y the sun's mean share through the clouds
 };
 
 /// Table sizes, as the reference implementation's; mirrored in src/render/sky.zig.
@@ -46,13 +48,30 @@ static const uint2 HAZE_ATLAS = uint2(HAZE_ROW, HAZE_LAYERS / HAZE_ROW) * HAZE_S
 /// The seam's texture: the sky-view table, with the irradiance table below it at the left, then from row
 /// `HAZE_TOP` the haze's layers. One texture, so a shading pass samples one texture for all of the sky.
 static const uint HAZE_TOP = SKY_VIEW_SIZE.y + IRRADIANCE_SIZE;
-static const uint2 SKY_SIZE = uint2(max(SKY_VIEW_SIZE.x, HAZE_ATLAS.x), HAZE_TOP + HAZE_ATLAS.y);
+/// Below the haze from row CLOUD_ROW, the cloud map (src/render/clouds.zig): CLOUD_TEXELS a side and a texel of the
+/// tile's far side around it. The texture is exactly twice its height without the map, so every other coordinate in
+/// it halves exactly and the tables read as they did.
+static const uint CLOUD_ROW = HAZE_TOP + HAZE_ATLAS.y;
+static const uint CLOUD_TEXELS = 254;
+static const uint2 SKY_SIZE = uint2(max(SKY_VIEW_SIZE.x, HAZE_ATLAS.x), 2 * CLOUD_ROW);
 
 /// Where `uv` across the view falls in layer `k` of the haze, in the seam's texture, kept to the layer's texel
 /// centres so that filtering never reaches the next.
 float2 hazeUv(float2 uv, uint k) {
     float2 corner = float2(k % HAZE_ROW, k / HAZE_ROW) * HAZE_SIZE + float2(0, HAZE_TOP);
     return (corner + clamp(uv * HAZE_SIZE, 0.5, HAZE_SIZE - 0.5)) / float2(SKY_SIZE);
+}
+
+/// The optical depth of fog `f` (x extinction per metre at height y, falling by e every z metres up) over `length`
+/// metres from `eye` along unit `dir`, in closed form (Quilez, "Better fog"): each end's density in one exponent, so
+/// that looking far down onto fog from above never multiplies by an infinity, and a series where the ends nearly agree.
+/// The density is held under e^60 of its base's, so 1000 km through fog of 1 per metre stays finite in 32 bits.
+float fogDepth(float4 f, float3 eye, float3 dir, float length) {
+    float h = (eye.y - f.y) / f.z;
+    float x = length * dir.y / f.z;
+    float near = exp(-max(h, -60));
+    float mean = abs(x) < 0.1 ? near * (1 - x * (1.0 / 2 - x * (1.0 / 6 - x * (1.0 / 24 - x / 120)))) : (near - exp(-max(h + x, -60))) / x;
+    return f.x * length * mean;
 }
 
 /// The sun's angular radius, as the reference implementation's.

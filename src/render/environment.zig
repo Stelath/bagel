@@ -63,9 +63,96 @@ pub const ToneCurve = enum(u32) {
     aces,
 };
 
+/// Clouds, fog and wet ground. All zero is clear weather, which looks and costs what the renderer did without it.
+/// Heights are world y in metres; the presets' fog and mist lie on y 0, so a game whose ground lies higher lifts their
+/// bases by its ground's height.
+pub const Weather = struct {
+    /// Share of the sky the cloud layer covers, 0 to 1.
+    cloud_cover: f32 = 0,
+    /// Optical thickness straight through the layer's thickest parts; it thins towards their edges.
+    cloud_depth: f32 = 0,
+    cloud_height: f32 = 1500,
+    /// Fog: extinction per metre at `fog_base`, falling by e every `fog_falloff` metres up.
+    fog_density: f32 = 0,
+    fog_base: f32 = 0,
+    fog_falloff: f32 = 60,
+    /// Mist: a second, thinner layer near the ground, as the fog.
+    mist_density: f32 = 0,
+    mist_base: f32 = 0,
+    mist_falloff: f32 = 8,
+    /// How wet surfaces are, 0 to 1.
+    wetness: f32 = 0,
+    /// Metres a second, and the direction it blows towards in radians from +x towards +z. The clouds drift with it.
+    wind_speed: f32 = 0,
+    wind_direction: f32 = 0,
+
+    pub const clear: Weather = .{};
+    pub const partly: Weather = .{ .cloud_cover = 0.45, .cloud_depth = 40, .wind_speed = 8, .wind_direction = 0.6 };
+    pub const overcast: Weather = .{ .cloud_cover = 1, .cloud_depth = 60, .cloud_height = 1200, .fog_density = 0.00008, .fog_falloff = 400, .wind_speed = 5, .wind_direction = 0.6 };
+    pub const foggy_morning: Weather = .{ .cloud_cover = 0.2, .cloud_depth = 6, .fog_density = 0.004, .fog_base = 10, .fog_falloff = 60, .mist_density = 0.05, .mist_base = 0, .mist_falloff = 8, .wetness = 0.3, .wind_speed = 1 };
+    pub const after_rain: Weather = .{ .cloud_cover = 0.7, .cloud_depth = 18, .cloud_height = 1300, .fog_density = 0.0003, .fog_falloff = 150, .wetness = 1, .wind_speed = 6, .wind_direction = 2.2 };
+
+    /// Field by field, `a` at 0 and `b` at 1. The wind's direction takes the shorter way round.
+    pub fn blend(a: Weather, b: Weather, t: f32) Weather {
+        var w: Weather = undefined;
+        inline for (@typeInfo(Weather).@"struct".field_names) |name| @field(w, name) = std.math.lerp(@field(a, name), @field(b, name), t);
+        const turn = std.math.atan2(@sin(b.wind_direction - a.wind_direction), @cos(b.wind_direction - a.wind_direction));
+        w.wind_direction = a.wind_direction + turn * t;
+        return w;
+    }
+
+    /// Whether anything is drawn: clouds, fog or wetness.
+    pub fn on(w: Weather) bool {
+        return w.cloud_cover > 0 and w.cloud_depth > 0 or w.fog_density > 0 or w.mist_density > 0 or w.wetness > 0;
+    }
+
+    /// The share of the cloud map's thinnest values over which a cloud's edge fades in: shaders/sky.slang's CLOUD_EDGE.
+    pub const cloud_edge = 0.3;
+
+    /// The cloud at shape value `v` of the map, as shaders/sky.slang's `cloudAt`: the share of the place covered and the
+    /// optical depth straight through the covered part.
+    pub fn cloudAt(w: Weather, v: f32) struct { cover: f32, depth: f32 } {
+        const th = (1 - w.cloud_cover) * (1 + cloud_edge) - cloud_edge;
+        const x = std.math.clamp((v - th) / cloud_edge, 0, 1);
+        const body = std.math.clamp((v - th) / @max(1 - th, 1e-3), 0, 1);
+        return .{ .cover = x * x * (3 - 2 * x), .depth = w.cloud_depth * (0.05 + 0.95 * body) };
+    }
+
+    /// Two-stream diffuse transmission through optical depth `tau` of cloud (asymmetry 0.85).
+    pub fn diffuseThrough(tau: f32) f32 {
+        return 1 / (1 + 0.75 * 0.15 * tau);
+    }
+
+    /// What the clouds do over the whole map, whose shape values are each equally common (src/render/clouds.zig), for the
+    /// sun at height `sun_y`: the share covered, the mean optical depth of the covered part, the sun's share through
+    /// them, and the share of the sun's light on the layer that leaves its base diffusely.
+    pub fn cloudMean(w: Weather, sun_y: f32) struct { cover: f32, depth: f32, share: f32, diffuse: f32 } {
+        if (!(w.cloud_cover > 0 and w.cloud_depth > 0)) return .{ .cover = 0, .depth = 0, .share = 1, .diffuse = 0 };
+        const mu = @max(sun_y, 0.05);
+        const steps = 256;
+        var cover: f32 = 0;
+        var depth: f32 = 0;
+        var share: f32 = 0;
+        var diffuse: f32 = 0;
+        for (0..steps) |i| {
+            const c = w.cloudAt((@as(f32, @floatFromInt(i)) + 0.5) / steps);
+            const direct = @exp(-c.depth / mu);
+            cover += c.cover;
+            depth += c.cover * c.depth;
+            share += 1 - c.cover + c.cover * direct;
+            diffuse += c.cover * @max(diffuseThrough(c.depth) - direct, 0);
+        }
+        return .{ .cover = cover / steps, .depth = depth / @max(cover, 1e-6), .share = share / steps, .diffuse = diffuse / steps };
+    }
+};
+
 pub const Environment = struct {
     /// Hours of local solar time, 0 to 24; the sun is highest at 12.
     time_of_day: f32 = 12,
+    /// Clear by default; a game sets it, or blends two with `Weather.blend`.
+    weather: Weather = .clear,
+    /// Seconds of the weather's clock, which drifts the clouds; `App.render` steps it a 60th a frame.
+    seconds: f64 = 0,
     /// 1 to 365. 172 is the June solstice.
     day_of_year: f32 = 172,
     /// Degrees north of the equator.
@@ -111,9 +198,32 @@ pub const Environment = struct {
     /// darker than day, as eyes see them, and kept from 5 (night stays dark) to 16.
     pub fn meteredExposure(e: Environment) f32 {
         const sun = e.sunDirection()[1];
-        const lux = luminance(e.sunLight(0)) * @max(sun, 0) + e.sun_illuminance * skyIlluminance(sun);
+        const m = e.weather.cloudMean(sun);
+        // Under cloud: the sun by its share, the open sky where the clouds are not, their base where they are.
+        const base = if (m.cover > 0) luminance(e.cloudBase()) * std.math.pi else 0;
+        const lux = luminance(e.sunLight(0)) * @max(sun, 0) * m.share + e.sun_illuminance * (skyIlluminance(sun) * (1 - m.cover) + base * m.cover);
         const metered = @log2(lux / 2.5);
         return std.math.clamp(15 + 0.75 * (metered - 15), 5, 16);
+    }
+
+    /// The radiance of the cloud layer's base per unit of the sun's illuminance outside the air: the sun's light let
+    /// through diffusely, and the ground's light it reflects back down, averaged over the map.
+    pub fn cloudBase(e: Environment) Vec3 {
+        const w = e.weather;
+        const sun = e.sunDirection()[1];
+        const m = w.cloudMean(sun);
+        if (m.cover <= 0 or sun <= 0) return splat(0);
+        const through = e.atmosphere.transmittance(w.cloud_height, sun) * splat(sun * m.diffuse / m.cover);
+        const ground = e.atmosphere.transmittance(0, sun) * splat(sun * m.share) + through * splat(m.cover) + splat(skyIlluminance(sun) * (1 - m.cover));
+        const back = 1 - Weather.diffuseThrough(m.depth);
+        return (through + e.ground_albedo * ground * splat(back)) / splat(std.math.pi);
+    }
+
+    /// The clouds' drift, in metres along x and z, wrapped by `tile` metres: the wind times `seconds`, in 64 bits.
+    pub fn cloudOffset(e: Environment, tile: f64) [2]f32 {
+        const w = e.weather;
+        const along: f64 = @as(f64, w.wind_speed) * e.seconds;
+        return .{ @floatCast(@mod(along * @cos(@as(f64, w.wind_direction)), tile)), @floatCast(@mod(along * @sin(@as(f64, w.wind_direction)), tile)) };
     }
 };
 
@@ -216,4 +326,19 @@ test "the meter follows the sun from night to noon" {
         last = ev;
     }
     try std.testing.expectApproxEqAbs(15.3, last, 0.1);
+}
+
+test "weather blends field by field, and overcast hides the sun and lowers the meter" {
+    const half = Weather.blend(.clear, .overcast, 0.5);
+    try std.testing.expectEqual(0.5, half.cloud_cover);
+    try std.testing.expectEqual(30, half.cloud_depth);
+    // Halfway from 6.2 to 0.2 the short way, over 2 pi.
+    try std.testing.expectApproxEqAbs(6.3416, Weather.blend(.{ .wind_direction = 6.2 }, .{ .wind_direction = 0.2 }, 0.5).wind_direction, 1e-3);
+    try std.testing.expect(!Weather.clear.on() and Weather.partly.on());
+    const clear: Environment = .{};
+    const overcast: Environment = .{ .weather = .{ .cloud_cover = 1, .cloud_depth = 30 } };
+    try std.testing.expect(overcast.weather.cloudMean(clear.sunDirection()[1]).share < 0.01);
+    const drop = clear.meteredExposure() - overcast.meteredExposure();
+    try std.testing.expect(drop >= 1 and drop <= 2.5);
+    try std.testing.expectEqual(clear.meteredExposure(), (Environment{ .weather = .{ .cloud_cover = 0, .cloud_depth = 30 } }).meteredExposure());
 }

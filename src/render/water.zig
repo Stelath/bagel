@@ -225,6 +225,8 @@ pub const Water = struct {
     ripple_sampler: gpu.Sampler,
     uniform: gpu.Buffer,
     pipeline: gpu.RenderPipeline,
+    /// `pipeline` under weather (shaders/water.slang built with WEATHER), with the same group.
+    weather_pipeline: gpu.RenderPipeline,
     copy_pipeline: gpu.RenderPipeline,
 
     /// The water's target at the scene's size and the groups that read it, rebuilt with the renderer's targets.
@@ -253,7 +255,16 @@ pub const Water = struct {
         for (args[0..r.chunks.len], r.chunks) |*a, c| a.* = .{ c.count, 1, c.first, 0, 0 };
         const visible = try allocator.alloc(u32, r.chunks.len);
         errdefer allocator.free(visible);
-        const module = try d.createShaderModule(@embedFile("shaders/water"));
+        var shading: gpu.RenderPipelineDesc = .{
+            .module = try d.createShaderModule(@embedFile("shaders/water")),
+            .vertex_entry = "vs_main",
+            .fragment_entry = "fs_main",
+            .color_format = .rgba16_float,
+            .cull_mode = .none,
+            .bindings = &(own_bindings ++ sky),
+        };
+        const pipeline = try d.createRenderPipeline(shading);
+        shading.module = try d.createShaderModule(@embedFile("shaders/water_weather"));
         return .{
             .medium = medium,
             .ground = ground,
@@ -267,14 +278,8 @@ pub const Water = struct {
             .ripple_map = try rippleMap(d, allocator),
             .ripple_sampler = try d.createSampler(.{ .max_anisotropy = 8 }),
             .uniform = try d.createBuffer(.{ .size = @sizeOf(Uniform), .usage = .{ .uniform = true, .copy_dst = true } }),
-            .pipeline = try d.createRenderPipeline(.{
-                .module = module,
-                .vertex_entry = "vs_main",
-                .fragment_entry = "fs_main",
-                .color_format = .rgba16_float,
-                .cull_mode = .none,
-                .bindings = &(own_bindings ++ sky),
-            }),
+            .pipeline = pipeline,
+            .weather_pipeline = try d.createRenderPipeline(shading),
             .copy_pipeline = try d.createRenderPipeline(.{
                 .module = try d.createShaderModule(@embedFile("shaders/watercopy")),
                 .vertex_entry = "vs_main",
@@ -323,13 +328,14 @@ pub const Water = struct {
         return true;
     }
 
-    /// The copy of the scene and the ribbon's kept chunks over it, into `t.texture`, in one pass.
-    pub fn draw(self: *const Water, frame: *gpu.Frame, t: Target) void {
+    /// The copy of the scene and the ribbon's kept chunks over it, into `t.texture`, in one pass; with the weather
+    /// variant if `weather`.
+    pub fn draw(self: *const Water, frame: *gpu.Frame, t: Target, weather: bool) void {
         var pass = frame.beginRenderPass(.{ .color = .{ .texture = t.texture } });
         pass.setPipeline(self.copy_pipeline);
         pass.setBindGroup(t.copy_group);
         pass.draw(3, 1);
-        pass.setPipeline(self.pipeline);
+        pass.setPipeline(if (weather) self.weather_pipeline else self.pipeline);
         pass.setBindGroup(t.group);
         pass.setIndexBuffer(self.indices);
         for (self.visible[0..self.visible_count]) |c| pass.drawIndexedIndirect(self.args, @as(u64, c) * 20);

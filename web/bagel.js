@@ -11,6 +11,8 @@ const add = (object) => (handles.set(nextHandle, object), nextHandle++);
 const get = (handle) => handles.get(handle);
 
 let memory;
+// The last pipeline set, in the one pass open: the one a bind group set next is for.
+let pipelineSet;
 const decoder = new TextDecoder();
 const str = (ptr, len) => decoder.decode(new Uint8Array(memory.buffer, ptr, len));
 
@@ -72,11 +74,13 @@ async function main() {
     },
     createComputePipeline: (device, module, entry, entryLen) =>
       add(get(device).createComputePipeline({ layout: "auto", compute: { module: get(module), entryPoint: str(entry, entryLen) } })),
-    createBindGroup: (device, pipeline, resources, count) =>
-      add(get(device).createBindGroup({
-        layout: get(pipeline).getBindGroupLayout(0),
-        entries: [...new Uint32Array(memory.buffer, resources, count)].map(get).map((r, i) => ({ binding: i, resource: r instanceof GPUBuffer ? { buffer: r } : r })),
-      })),
+    createBindGroup(device, pipeline, resources, count) {
+      const entries = [...new Uint32Array(memory.buffer, resources, count)].map(get).map((r, i) => ({ binding: i, resource: r instanceof GPUBuffer ? { buffer: r } : r }));
+      const made = get(pipeline);
+      // An automatic layout fits only the pipeline that made it: for another with the same bindings (a shader's
+      // variant), setBindGroup makes the group again from the same entries, once.
+      return add({ device: get(device), entries, groups: new Map([[made, get(device).createBindGroup({ layout: made.getBindGroupLayout(0), entries })]]) });
+    },
     currentTexture(context, width, height) {
       // Assigning a canvas dimension replaces its image even when the value is the same.
       if (canvas.width !== width) canvas.width = width;
@@ -104,8 +108,13 @@ async function main() {
           : undefined,
         timestampWrites: timestampWrites(querySet, begin, end),
       })),
-    setPipeline: (pass, pipeline) => get(pass).setPipeline(get(pipeline)),
-    setBindGroup: (pass, index, group) => get(pass).setBindGroup(index, get(group)),
+    setPipeline: (pass, pipeline) => get(pass).setPipeline(pipelineSet = get(pipeline)),
+    setBindGroup(pass, index, group) {
+      const g = get(group);
+      let made = g.groups.get(pipelineSet);
+      if (!made) g.groups.set(pipelineSet, made = g.device.createBindGroup({ layout: pipelineSet.getBindGroupLayout(0), entries: g.entries }));
+      get(pass).setBindGroup(index, made);
+    },
     dispatchWorkgroups: (pass, x) => get(pass).dispatchWorkgroups(x),
     setVertexBuffer: (pass, slot, buffer) => get(pass).setVertexBuffer(slot, get(buffer)),
     setIndexBuffer: (pass, buffer, format, formatLen) => get(pass).setIndexBuffer(get(buffer), str(format, formatLen)),

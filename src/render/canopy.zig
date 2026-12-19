@@ -37,6 +37,8 @@ pub const Canopy = struct {
     args: gpu.Buffer,
     indices: gpu.Buffer,
     pipeline: gpu.RenderPipeline,
+    /// `pipeline` under weather (shaders/canopy.slang built with WEATHER), with the same group.
+    weather_pipeline: gpu.RenderPipeline,
     group: gpu.BindGroup,
     id_pipeline: gpu.RenderPipeline,
     id_group: gpu.BindGroup,
@@ -64,6 +66,7 @@ pub const Canopy = struct {
             .args = try d.createBuffer(.{ .size = @sizeOf(shared.DrawArgs), .usage = .{ .indirect = true, .copy_dst = true } }),
             .indices = undefined,
             .pipeline = undefined,
+            .weather_pipeline = undefined,
             .group = undefined,
             .id_pipeline = undefined,
             .id_group = undefined,
@@ -80,7 +83,7 @@ pub const Canopy = struct {
         c.indices = try d.createBuffer(.{ .size = indices.len * 4, .usage = .{ .index = true, .copy_dst = true } });
         d.writeBuffer(c.indices, 0, std.mem.sliceAsBytes(indices));
         const module = try d.createShaderModule(@embedFile("shaders/canopy"));
-        c.pipeline = try d.createRenderPipeline(.{
+        var shading: gpu.RenderPipelineDesc = .{
             .module = module,
             .vertex_entry = "vs_main",
             .fragment_entry = "fs_main",
@@ -89,7 +92,10 @@ pub const Canopy = struct {
             .cull_mode = .back,
             .blend = true,
             .bindings = &(bindings ++ sky),
-        });
+        };
+        c.pipeline = try d.createRenderPipeline(shading);
+        shading.module = try d.createShaderModule(@embedFile("shaders/canopy_weather"));
+        c.weather_pipeline = try d.createRenderPipeline(shading);
         c.id_pipeline = try d.createRenderPipeline(.{
             .module = module,
             .vertex_entry = "vs_main",

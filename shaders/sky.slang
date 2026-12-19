@@ -22,6 +22,11 @@ struct Sky {
     float ground_radius; // km
     float camera_radius; // km, as the sky-view table was built for
     uint _pad0;
+    // The weather's, read by the variants built with WEATHER defined, which are drawn only while there is any.
+    float4 cloud; // x the cover, y the optical depth of the thickest cloud, z the layer's height in metres, w the sun's mean share through it
+    float4 cloud_drift; // xy the clouds' drift in metres, wrapped by the tile; z the share of the map covered, w the covered part's mean optical depth
+    float4 fog; // xyz as fogDepth's, w the wetness
+    float4 mist; // xyz as fogDepth's
 };
 
 ConstantBuffer<Sky> sky;
@@ -62,7 +67,11 @@ float3 skyDiffuse(float3 direction) {
     float c = l > 1e-6 ? dot(direction.xz / l, sunAzimuth(sky.sun_direction.xyz)) : 1;
     float2 uv = skyViewUv(sky.ground_radius, sky.camera_radius, direction.y, c);
     float4 t = sky_tables.SampleLevel(sky_sampler, uv * float2(SKY_VIEW_SIZE) / float2(SKY_SIZE), 0);
+#ifdef WEATHER
+    return cloudy(t.rgb * sky.top_illuminance + t.a * sky.ground_albedo.rgb / PI * skyIrradiance(float3(0, 1, 0)), direction);
+#else
     return t.rgb * sky.top_illuminance + t.a * sky.ground_albedo.rgb / PI * skyIrradiance(float3(0, 1, 0));
+#endif
 }
 
 /// skyDiffuse, and the sun's disc.
@@ -74,8 +83,15 @@ float3 skyRadiance(float3 direction) {
         // with its colour kept; darken its limb when the sun is seen through a telescope or bloom spreads it.
         float solid_angle = 4 * PI * sin(SUN_RADIUS / 2) * sin(SUN_RADIUS / 2);
         float3 disc = sky.sun_illuminance.rgb / solid_angle;
+#ifdef WEATHER
+        float cover, tau;
+        disc *= cloudSeen(direction, cover, tau) ? 1 - cover * (1 - exp(-tau / direction.y)) : 1;
+#endif
         radiance += disc * min(1, 30000 / max(max(disc.r, disc.g), max(disc.b, 1e-6)));
     }
+#ifdef WEATHER
+    radiance = applyFog(radiance, direction, 1e6);
+#endif
     return radiance;
 }
 
@@ -91,8 +107,134 @@ float3 applyHaze(float3 colour, float3 world_position) {
     float4 far = sky_tables.SampleLevel(sky_sampler, hazeUv(uv, uint(k) + 1), 0);
     // Short of the first layer, haze grows linearly with distance, as in the reference.
     float4 h = s < 1 ? lerp(float4(0, 0, 0, 1), near, s * s) : lerp(near, far, saturate(s - 1 - k));
+#ifdef WEATHER
+    float3 to = world_position - sky.eye.xyz;
+    float d = length(to);
+    return applyFog(colour * h.a + underCloud(h.rgb * sky.top_illuminance, h.a), to / max(d, 1e-6), d);
+#else
     return colour * h.a + h.rgb * sky.top_illuminance;
+#endif
 }
+
+#ifdef WEATHER
+/// The cloud layer (src/render/clouds.zig's map), fog and mist, in the variants built with WEATHER defined.
+
+static const float CLOUD_TILE = 6000; // clouds.tile, metres
+static const float CLOUD_EDGE = 0.3; // Weather.cloud_edge
+
+/// Radiance from every direction alike that gives the sky's and the ground's irradiance on average: what lights the
+/// air under cloud and the fog.
+float3 evenField() {
+    return (skyIrradiance(float3(0, 1, 0)) + skyIrradiance(float3(0, -1, 0))) / (2 * PI);
+}
+
+/// Light the air scattered towards the camera, `inscattered` in clear weather, under the clouds: the sun's share of it,
+/// and the even field for the rest, over the air's opacity 1 - `transmittance`.
+float3 underCloud(float3 inscattered, float transmittance) {
+    return inscattered * sky.cloud.w + (1 - transmittance) * (1 - sky.cloud.w) * evenField();
+}
+
+float hgPhase(float g, float c) {
+    return (1 - g * g) / (4 * PI * pow(1 + g * g - 2 * g * c, 1.5));
+}
+
+/// `colour`, seen over `length` metres along unit `dir` from the eye through the fog and the mist, which the sun lights
+/// by its share through the clouds, half evenly and half through a forward lobe, and the even field.
+/// shortcut: the fog's sunlight is not shadowed, so it glows under trees as in the open; march the cascades when a
+/// forest's fog needs shafts.
+float3 applyFog(float3 colour, float3 dir, float length) {
+    float t = exp(-fogDepth(sky.fog, sky.eye.xyz, dir, length) - fogDepth(sky.mist, sky.eye.xyz, dir, length));
+    float3 sun = sky.sun_illuminance.rgb * sky.cloud.w * lerp(1 / (4 * PI), hgPhase(0.7, dot(dir, sky.sun_direction.xyz)), 0.5);
+    return colour * t + (1 - t) * (evenField() + sun);
+}
+
+/// The cloud map at `at` metres in the tile's frame, wrapped: r the shape, g the detail.
+float4 cloudTexel(float2 at) {
+    return sky_tables.SampleLevel(sky_sampler, (float2(1, CLOUD_ROW + 1) + frac(at / CLOUD_TILE) * CLOUD_TEXELS) / float2(SKY_SIZE), 0);
+}
+
+/// `Weather.cloudAt`: at shape value `v`, x the share covered, y the optical depth straight through the covered part.
+float2 cloudAt(float v) {
+    float th = (1 - sky.cloud.x) * (1 + CLOUD_EDGE) - CLOUD_EDGE;
+    float x = saturate((v - th) / CLOUD_EDGE);
+    return float2(x * x * (3 - 2 * x), sky.cloud.y * (0.05 + 0.95 * saturate((v - th) / max(1 - th, 1e-3))));
+}
+
+/// The sun's share through the clouds above `position`, read from the map where the sun's ray meets the layer.
+float cloudShadow(float3 position) {
+    float3 l = sky.sun_direction.xyz;
+    float mu = max(l.y, 0.05);
+    float2 c = cloudAt(cloudTexel(position.xz + l.xz / mu * (sky.cloud.z - position.y) - sky.cloud_drift.xy).r);
+    return 1 - c.x + c.x * exp(-c.y / mu);
+}
+
+/// Two-stream diffuse transmission through optical depth `tau` of cloud: `Weather.diffuseThrough`.
+float diffuseThrough(float tau) {
+    return 1 / (1 + 0.75 * 0.15 * tau);
+}
+
+/// The air's transmittance between heights `from` and `to` metres along a direction rising by `rise`, in closed form
+/// over the default atmosphere's exponential Rayleigh and Mie layers.
+/// shortcut: the default atmosphere's coefficients; read the game's when games change the air.
+float3 airThrough(float from, float to, float rise) {
+    float3 rayleigh = float3(5.802e-6, 13.558e-6, 33.1e-6) * 8000 * (exp(-from / 8000) - exp(-to / 8000));
+    float mie = (3.996e-6 + 4.4e-6) * 1200 * (exp(-from / 1200) - exp(-to / 1200));
+    return exp(-(rayleigh + mie) / rise);
+}
+
+/// How far along the layer's map gives way to its means: from 2 km, wholly by 30 km, where its texels are far below a
+/// pixel and a flat layer would draw streaks.
+float cloudFar(float t) {
+    return smoothstep(2000, 30000, t);
+}
+
+/// Where unit `dir` from the eye meets the layer, its cover and optical depth there (true): detail, read at a smaller
+/// scale, wears the edges and mottles the thickness, and both blend towards the map's means with `cloudFar`.
+/// shortcut: the layer is seen from below only; draw its top when cameras fly above it.
+bool cloudSeen(float3 dir, out float cover, out float tau) {
+    cover = 0;
+    tau = 0;
+    if (sky.cloud.x <= 0 || dir.y <= 1e-3 || sky.eye.y >= sky.cloud.z) return false;
+    float t = (sky.cloud.z - sky.eye.y) / dir.y;
+    float2 at = sky.eye.xz + t * dir.xz - sky.cloud_drift.xy;
+    // The detail's texels fall below a pixel from a few km: it fades out there.
+    float detail = lerp(cloudTexel(at * 4.7).g, 0.5, smoothstep(1500, 6000, t));
+    float2 c = cloudAt(cloudTexel(at).r + 0.25 * (detail - 0.5));
+    float far = cloudFar(t);
+    cover = lerp(c.x, sky.cloud_drift.z, far);
+    tau = lerp(c.y * (0.6 + 0.8 * detail), sky.cloud_drift.w, far);
+    return true;
+}
+
+/// `clear`, the clear sky's radiance along unit `dir`, under the clouds: the air before them lit as `underCloud` says,
+/// then the layer, its base lit by the sun through it diffusely (darker where thicker, brighter where the light enters
+/// through less), by single scattering forward through its thin parts (the silver lining) and by the ground's light it
+/// reflects, over the clear sky seen through its gaps; faded into the air towards the horizon.
+float3 cloudy(float3 clear, float3 dir) {
+    float3 air = clear * sky.cloud.w + (1 - sky.cloud.w) * evenField();
+    float cover, tau;
+    if (!cloudSeen(dir, cover, tau)) return dir.y > 0 && sky.eye.y >= sky.cloud.z ? clear : air;
+    float3 l = sky.sun_direction.xyz;
+    float ms = max(l.y, 0.05);
+    float mv = dir.y;
+    float t = (sky.cloud.z - sky.eye.y) / mv;
+    float2 at = sky.eye.xz + t * dir.xz - sky.cloud_drift.xy;
+    float2 c = cloudAt(cloudTexel(at + l.xz / max(l.y, 0.3) * 200).r);
+    float lit = lerp(0.5 * (tau + c.x * c.y), sky.cloud_drift.w, cloudFar(t));
+    float3 e = sky.sun_illuminance.rgb;
+    float3 base = e * ms * max(diffuseThrough(lit) - exp(-lit / ms), 0) / PI;
+    // Single scattering in a thin part, as through a thin blob at any angle: a slab's would vanish for a low sun, but
+    // a cloud's edges are thin every way.
+    base += e * hgPhase(0.8, dot(dir, l)) * tau * exp(-tau);
+    // The ground beneath lies in the cloud's own shadow.
+    float shadowed = 1 - cover + cover * exp(-tau / ms);
+    base += sky.ground_albedo.rgb / PI * (skyIrradiance(float3(0, 1, 0)) + e * ms * shadowed) * (1 - diffuseThrough(tau));
+    float alpha = cover * (1 - exp(-tau / mv));
+    // Towards the horizon the layer fades into the air before it, which its far side would stand in.
+    float3 through = airThrough(sky.eye.y, sky.cloud.z, mv) * smoothstep(0, 0.2, mv);
+    return (1 - through) * air + through * (alpha * base + (1 - alpha) * clear);
+}
+#endif
 
 ConstantBuffer<Gi> gi; // src/render/gi.zig's
 // Per gathered texel (`gi.factor` scene pixels a side), rgb the irradiance the indirect light's cones gathered, both

@@ -97,6 +97,7 @@ float4 fs_haze(float4 position : SV_Position) : SV_Target {
     Air a = params;
     float2 at = position.xy - float2(0, HAZE_TOP);
     if (at.y < 0 || at.x >= HAZE_ATLAS.x) discard; // the tables', drawn when the sun moves
+    if (at.y >= HAZE_ATLAS.y) discard; // the cloud map's, written once
     uint2 tile = uint2(at) / HAZE_SIZE;
     uint k = tile.y * HAZE_ROW + tile.x;
     float2 uv = (at - tile * HAZE_SIZE) / HAZE_SIZE;

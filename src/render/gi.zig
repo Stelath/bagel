@@ -85,16 +85,19 @@ pub const Clipmap = struct {
     splat_pipeline: gpu.ComputePipeline,
     inject_pipelines: [3]gpu.ComputePipeline,
     gather_pipeline: gpu.RenderPipeline,
+    /// Under weather, with the same groups: the inject with the sun's mean share through the clouds (MEAN_CLOUDS), the
+    /// gather seeing them (WEATHER).
+    weather_pipelines: struct { inject: [3]gpu.ComputePipeline, gather: gpu.RenderPipeline },
     copy_pipeline: gpu.RenderPipeline,
     /// Bound in place of a terrain's uniform and heights without one.
     no_terrain: struct { uniform: gpu.Buffer, heights: gpu.Texture },
     groups: ?Groups = null,
     /// Each level's place, its cell (0, 0, 0) in its world cells, as last built; null before.
     built: [level_count]?[3]i32 = @splat(null),
-    /// Levels to build whole: the sun or the world changed since.
+    /// Levels to build whole: the sun, the clouds' steps or the world changed since.
     stale: [level_count]bool = @splat(false),
-    /// The sun the levels were built for.
-    sun: ?math.Vec3 = null,
+    /// The sun and the clouds' cover and depth (`Sky.clouds`) the levels were built for.
+    lit: ?struct { math.Vec3, [2]f32 } = null,
     /// Every level is built once more after the first frame's, one a frame.
     resweep: bool = true,
     /// Where the round of levels to build goes on from.
@@ -138,14 +141,18 @@ pub const Clipmap = struct {
             .splat_pipeline = try d.createComputePipeline(.{ .module = build, .entry = "cs_splat", .workgroup_size = 64, .bindings = &build_bindings }),
             .inject_pipelines = undefined,
             .gather_pipeline = try d.createRenderPipeline(.{ .module = gather, .vertex_entry = "vs_main", .fragment_entry = "fs_gather", .color_format = .rgba16_float, .cull_mode = .none, .bindings = &gather_bindings }),
+            .weather_pipelines = .{ .inject = undefined, .gather = try d.createRenderPipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/gi_weather")), .vertex_entry = "vs_main", .fragment_entry = "fs_gather", .color_format = .rgba16_float, .cull_mode = .none, .bindings = &gather_bindings }) },
             .copy_pipeline = try d.createRenderPipeline(.{ .module = gather, .vertex_entry = "vs_main", .fragment_entry = "fs_copy", .color_format = .rgba16_float, .cull_mode = .none, .bindings = gather_bindings[0..1] }),
             .no_terrain = .{
                 .uniform = try d.createBuffer(.{ .size = @sizeOf(terrain.Uniform), .usage = .{ .uniform = true, .copy_dst = true } }),
                 .heights = try d.createTexture(.{ .width = 1, .height = 1, .format = .r16_uint, .usage = .{ .sampled = true, .copy_dst = true } }),
             },
         };
-        for (&c.inject_pipelines, [_][:0]const u8{ "cs_inject", "cs_bounce", "cs_commit" }, [_]usize{ inject_bindings.len, inject_bindings.len - 3, 3 }) |*p, entry, n|
+        const inject_weather = try d.createShaderModule(@embedFile("shaders/giinject_weather"));
+        for (&c.inject_pipelines, &c.weather_pipelines.inject, [_][:0]const u8{ "cs_inject", "cs_bounce", "cs_commit" }, [_]usize{ inject_bindings.len, inject_bindings.len - 3, 3 }) |*p, *w, entry, n| {
             p.* = try d.createComputePipeline(.{ .module = inject, .entry = entry, .workgroup_size = 64, .bindings = inject_bindings[0..n] });
+            w.* = try d.createComputePipeline(.{ .module = inject_weather, .entry = entry, .workgroup_size = 64, .bindings = inject_bindings[0..n] });
+        }
         for (&c.uniforms) |*u| u.* = try d.createBuffer(.{ .size = @sizeOf(shared.Gi), .usage = .{ .uniform = true, .copy_dst = true } });
         d.writeBuffer(c.no_terrain.uniform, 0, std.mem.asBytes(&std.mem.zeroes(terrain.Uniform)));
         d.writeTexture(c.no_terrain.heights, 0, 0, &.{ 0, 0 });
@@ -186,9 +193,11 @@ pub const Clipmap = struct {
         const factor = @max(min_factor, std.math.divCeil(u32, size[0], light_size[0]) catch unreachable, std.math.divCeil(u32, size[1], light_size[1]) catch unreachable);
         const texels: [2]u32 = .{ std.math.divCeil(u32, size[0], factor) catch unreachable, std.math.divCeil(u32, size[1], factor) catch unreachable };
         const eye = unjittered.lod.eye;
-        const sun = e.sunDirection();
-        if (c.sun == null or !std.meta.eql(c.sun.?, sun)) c.stale = @splat(true);
-        c.sun = sun;
+        // The light injected follows the sun, and the clouds' steps.
+        const lit: @TypeOf(c.lit.?) = .{ e.sunDirection(), r.sky.clouds };
+        if (c.lit == null or !std.meta.eql(c.lit.?, lit)) c.stale = @splat(true);
+        c.lit = lit;
+        const weather = r.sky.weather;
 
         var wanted: [level_count][3]i32 = undefined;
         for (&wanted, c.built, 0..) |*w, built, level| {
@@ -232,7 +241,7 @@ pub const Clipmap = struct {
                 c.dispatch(r, frame, "gi list", c.list_pipeline, groups.list[level], std.math.divCeil(u32, instances, 64) catch unreachable);
                 c.dispatch(r, frame, "gi splat", c.splat_pipeline, groups.splat[level], splat_threads / 64);
             }
-            for (c.inject_pipelines, groups.inject[level], [_][]const u8{ "gi inject", "gi bounce", "gi commit" }) |p, group, name| c.dispatch(r, frame, name, p, group, cells / 64);
+            for (if (weather) c.weather_pipelines.inject else c.inject_pipelines, groups.inject[level], [_][]const u8{ "gi inject", "gi bounce", "gi commit" }) |p, group, name| c.dispatch(r, frame, name, p, group, cells / 64);
             c.built[level] = wanted[level];
             c.stale[level] = false;
         }
@@ -259,7 +268,7 @@ pub const Clipmap = struct {
         d.writeBuffer(r.sky.gi.uniform, 0, std.mem.asBytes(&g));
         var pass = frame.beginRenderPass(.{ .color = .{ .texture = r.sky.gi.texture } });
         r.label("gi gather");
-        pass.setPipeline(c.gather_pipeline);
+        pass.setPipeline(if (weather) c.weather_pipelines.gather else c.gather_pipeline);
         pass.setBindGroup(groups.gather);
         pass.draw(3, 1);
         pass.end();

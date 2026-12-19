@@ -39,6 +39,11 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
             float azimuth = 2 * PI * (i + 0.5) / segments;
             float3 dir = float3(s * cos(azimuth), mu, s * sin(azimuth));
             float4 l = sky_view.SampleLevel(table_sampler, skyViewUv(params.ground_radius, params.camera_radius, mu, cos(azimuth)), 0);
+#ifdef WEATHER
+            // Under cloud: above, the cloud base where the layer covers, by its mean opacity along the direction;
+            // below, the sunlit ground and air by the sun's share through the clouds.
+            l.rgb = mu > 0 ? lerp(l.rgb, params.cloud_base.rgb, params.cloud_base.a * (1 - exp(-params.cloud.x / mu))) : l.rgb * params.cloud.y;
+#endif
             float w = max(0, dot(n, dir));
             sky += l.rgb * w;
             ground += l.a * w;

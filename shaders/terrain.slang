@@ -234,6 +234,9 @@ Surface groundSurface(float3 position, float3 normal, float3 p_dx, float3 p_dy) 
     s.roughness = clamp(roughness, MIN_ROUGHNESS, 1);
     s.foliage = false;
     s.geo = normal;
+#ifdef WEATHER
+    wetGround(s);
+#endif
     return s;
 }
 
