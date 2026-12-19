@@ -692,6 +692,32 @@ The scanned trees on hand come as USD: a trunk plus thousands of instanced branc
 - Rerun on the merged tree: engine and sample tests; the default build's self-test, 304 lines on Metal. **With scanned assets the self-test fails 6 lines**: the voxel form of the oak and the fir covers 66 to 210% more pixels than the mesh at 32 pixels (the line allows 50%), so from the air the far forest smears; this goes to milestone 7's fix round. Not rerun by me: Vulkan and the browser with scanned assets.
 - What the frames show: real branching and scanned bark inside the forest, thinner crowns with more sky; trees stand in visible rows (the generator's placement), on flat brown ground, without shadows.
 
+### Design of part 3: temporal anti-aliasing (not built yet)
+
+Why now: at one pixel of error the canopy is pixel-level noise in every frame; the voxel band's dither and the splats' stochastic keep are static patterns; and a coarser foliage error (2 pixels) and a lower render scale, the two largest remaining levers on frame time, are only acceptable with it. Standard practice throughout; the writer measures the marked choices and records them here.
+
+| Topic | Choice | Source |
+|---|---|---|
+| Jitter | The projection is offset by a Halton (2, 3) sequence of 8 samples, within a pixel, for every pass that rasterises or reconstructs a view ray (visibility, terrain, forward, resolve, sky). The depth pyramid and occlusion tests use the jittered depth as it is. | Karis 2014, "High-Quality Temporal Supersampling" |
+| Motion | The world is static, so last frame's position of a pixel comes from its depth and the two cameras; no motion-vector target. Wind and moving objects will need one (the id pass can carry it later). | Common practice |
+| History | The scene colour before tone mapping, `rgba16_float`, two targets swapped each frame. Sampled with a five-tap Catmull-Rom filter. | Jimenez 2016, "Filmic SMAA" (the five-tap bicubic) |
+| Rejection | History is clamped to the current pixel's 3x3 neighbourhood by variance clipping in YCoCg; dropped where last frame's depth disagrees (disocclusion) and on a camera cut. | Salvi 2016, "An Excursion in Temporal Supersampling" |
+| Blend | About a tenth of the current frame, weighted by inverse luminance so leaf glints do not flicker. Measured: 0.05 to 0.2. | Karis 2014 |
+| Stochastic patterns | The band's dither, the splats' keep and the alpha test's cutoff take a hash that changes with the frame, so they resolve to coverage instead of a fixed pattern. | Wyman and McGuire 2017, "Hashed Alpha Testing" |
+| Render scale | A setting: draw at a fraction of the surface (first tried at two thirds on dense screens) and let the same pass fill the full-size history. Triangle count follows the error in pixels, so this cuts triangles as well as fragments. Kept only if the measured image holds. | Karis 2014; shipped as temporal upsampling in several engines |
+| Self-test and stills | The jitter sequence is fixed and restarts, so the self-test stays reproducible; `--frame` accumulates 16 frames. | |
+| Browser | Core WebGPU only. | |
+
+Checks:
+
+1. Still camera, 16 frames: the difference from a 4x4 supersampled reference is at most half the one-sample frame's, in both bench views and a single tree against the sky.
+2. A slow pan and a walk through the forest (fixed paths): per-pixel brightness change between consecutive frames, after reprojection, falls by at least three times in the canopy against anti-aliasing off; no trails behind trunks against the sky.
+3. A camera cut: the first frame equals the unfiltered frame.
+4. Sharpness: the accumulated still keeps at least 80% of the reference's high-frequency energy.
+5. Cost: at most 0.5 ms at 1920x1080 and 1.2 ms at 3024x1964; memory stated.
+6. With it on: foliage error at 2 pixels and render scale at two thirds, each with frame time, triangles and the image difference from full quality.
+7. The self-test passes unchanged in count on all three backends, with new lines for 1 and 3.
+
 ## Milestone 6 plan: large worlds
 
 Done when: an 8 km by 8 km terrain with one million placed trees, rocks and shrubs is generated at build time, drawn from the ground and from the air, and its placement data is loaded and released by region as the camera moves, with the checks below passing. Trees beyond the range that clusters can carry are not drawn yet; they arrive with milestones 7 and 8.
