@@ -1,8 +1,9 @@
 //! A baked world's canopy: the forest past the hand-over, where instances give way to it (`lod.Far.handover`), drawn
 //! as a layer on the terrain from two of the world's maps (src/world/format.zig): no instance, and nothing per
-//! instance, past the hand-over's band. The terrain's patches that reach past the hand-over are drawn again at twice
-//! its grid, lifted to the crown tops (shaders/canopy.slang), in the visibility pass and again in the forward pass,
-//! as the terrain is.
+//! instance, past the hand-over's band. Patches of the terrain's quadtree, chosen as the terrain chooses its own but
+//! `range_factor` times as far for each level, and only where they reach past the hand-over and over crowns, are
+//! lifted to the crown tops (shaders/canopy.slang), in the visibility pass and again in the forward pass, as the
+//! terrain is.
 
 const std = @import("std");
 const gpu = @import("../gpu.zig");
@@ -10,22 +11,30 @@ const math = @import("../math/math.zig");
 const format = @import("world_format");
 const shared = @import("shared.zig");
 const terrain = @import("terrain.zig");
+const lod = @import("lod.zig");
 
-/// The canopy draws twice the terrain's quads a patch side.
-const grid = 2 * terrain.grid;
+const grid = terrain.grid;
+/// Each level's range over the terrain's: 2 draws the terrain's quads halved, as fine as the crowns' outline wants.
+const range_factor = 2;
 
 pub const Canopy = struct {
     /// The world's maps with mip chains: the shape (`rgba8_unorm`, half the map spacing) and look (`rgba8_unorm_srgb`).
     shape: gpu.Texture,
     look: gpu.Texture,
     sampler: gpu.Sampler,
-    /// The terrain's patches that reach past the hand-over, rewritten each frame.
+    /// This frame's patches, rewritten each frame, and how many did not fit in `terrain.max_patches`.
     patches: std.ArrayList(terrain.Patch),
+    dropped: u32 = 0,
     patch_buffer: gpu.Buffer,
+    /// The terrain's uniform with the canopy's ranges and morphs.
+    uniform: terrain.Uniform,
+    uniform_buffer: gpu.Buffer,
+    ranges: [terrain.max_levels]f32 = @splat(0),
+    /// Over each cell of the terrain's quadtree, laid out as `Selection.bounds`, the highest crown top above the
+    /// ground there and in the level-0 cells around it, metres; 0 where there are no crowns.
+    tops: []f32,
     args: gpu.Buffer,
     indices: gpu.Buffer,
-    /// The highest crown top above the ground, metres.
-    top: f32,
     pipeline: gpu.RenderPipeline,
     group: gpu.BindGroup,
     id_pipeline: gpu.RenderPipeline,
@@ -40,9 +49,12 @@ pub const Canopy = struct {
     pub fn init(d: *gpu.Device, allocator: std.mem.Allocator, t: *const terrain.Terrain, view_buffer: gpu.Buffer, shape: []const u8, look: []const u8, comptime sky: anytype, sky_resources: [sky.len]gpu.Resource) !Canopy {
         const texels = t.selection.uniform.map_texels;
         if (shape.len != @as(usize, 16) * texels * texels or look.len != @as(usize, 4) * texels * texels) return error.CanopyMapSize;
-        var top: u8 = 0;
-        for (0..shape.len / 4) |i| top = @max(top, shape[4 * i]);
+        const tops = try cellTops(allocator, &t.selection, shape);
+        errdefer allocator.free(tops);
         var c: Canopy = .{
+            .uniform = t.selection.uniform,
+            .uniform_buffer = try d.createBuffer(.{ .size = @sizeOf(terrain.Uniform), .usage = .{ .uniform = true, .copy_dst = true } }),
+            .tops = tops,
             .shape = try mipTexture(d, allocator, shape, 2 * texels, .rgba8_unorm, true),
             .look = try mipTexture(d, allocator, look, texels, .rgba8_unorm_srgb, false),
             .sampler = try d.createSampler(.{ .address_mode = .clamp_to_edge }),
@@ -50,7 +62,6 @@ pub const Canopy = struct {
             .patch_buffer = try d.createBuffer(.{ .size = terrain.max_patches * @sizeOf(terrain.Patch), .usage = .{ .storage = true, .copy_dst = true } }),
             .args = try d.createBuffer(.{ .size = @sizeOf(shared.DrawArgs), .usage = .{ .indirect = true, .copy_dst = true } }),
             .indices = undefined,
-            .top = @as(f32, @floatFromInt(top)) * format.canopy_height_unit,
             .pipeline = undefined,
             .group = undefined,
             .id_pipeline = undefined,
@@ -86,7 +97,7 @@ pub const Canopy = struct {
             .cull_mode = .back,
             .bindings = bindings[0..id_bindings],
         });
-        const own = [bindings.len]gpu.Resource{ .{ .buffer = view_buffer }, .{ .buffer = t.uniform_buffer }, .{ .buffer = c.patch_buffer }, .{ .texture = t.heights }, .{ .texture = c.shape }, .{ .sampler = c.sampler }, .{ .texture = c.look } };
+        const own = [bindings.len]gpu.Resource{ .{ .buffer = view_buffer }, .{ .buffer = c.uniform_buffer }, .{ .buffer = c.patch_buffer }, .{ .texture = t.heights }, .{ .texture = c.shape }, .{ .sampler = c.sampler }, .{ .texture = c.look } };
         c.group = try d.createBindGroup(c.pipeline, &(own ++ sky_resources));
         c.id_group = try d.createBindGroup(c.id_pipeline, own[0..id_bindings]);
         return c;
@@ -94,20 +105,66 @@ pub const Canopy = struct {
 
     pub fn deinit(c: *Canopy, allocator: std.mem.Allocator) void {
         c.patches.deinit(allocator);
+        allocator.free(c.tops);
     }
 
-    /// After `Terrain.prepare`: of its patches, those with a point farther than `handover` from `eye`.
-    pub fn prepare(c: *Canopy, d: *gpu.Device, t: *const terrain.Terrain, eye: math.Vec3, handover: f32) void {
-        c.patches.clearRetainingCapacity();
-        const u = t.selection.uniform;
-        const dy = @max(@abs(eye[1] - u.low), @abs(eye[1] - u.high - c.top));
-        for (t.selection.patches.items) |p| {
-            const dx = @max(@abs(eye[0] - p.origin[0]), @abs(eye[0] - p.origin[0] - p.size));
-            const dz = @max(@abs(eye[2] - p.origin[1]), @abs(eye[2] - p.origin[1] - p.size));
-            if (dx * dx + dy * dy + dz * dz > handover * handover) c.patches.appendAssumeCapacity(p);
+    /// Chooses this frame's patches for `v` from the terrain's quadtree `sel`, as `Selection.select` does, leaving
+    /// out cells with no crowns and cells wholly nearer than `handover`, and writes what the draw reads.
+    pub fn prepare(c: *Canopy, d: *gpu.Device, sel: *const terrain.Selection, v: lod.View, handover: f32) void {
+        const first = terrain.first_range * range_factor * v.proj_px / terrain.reference_proj_px;
+        var previous: f32 = 0;
+        for (0..terrain.max_levels) |l| {
+            if (l + 1 >= sel.levels) {
+                c.ranges[l] = std.math.inf(f32);
+                c.uniform.morph[l] = .{ 1e30, 0, 0, 0 };
+                continue;
+            }
+            const range = first * @as(f32, @floatFromInt(@as(u32, 1) << @intCast(l)));
+            const start = range - (range - previous) * terrain.morph_share;
+            c.ranges[l] = range;
+            c.uniform.morph[l] = .{ start, 1 / (range - start), 0, 0 };
+            previous = range;
         }
+        c.patches.clearRetainingCapacity();
+        c.dropped = 0;
+        _ = c.node(sel, v, handover, 0, 0, sel.levels - 1);
+        d.writeBuffer(c.uniform_buffer, 0, std.mem.asBytes(&c.uniform));
         if (c.patches.items.len > 0) d.writeBuffer(c.patch_buffer, 0, std.mem.sliceAsBytes(c.patches.items));
         d.writeBuffer(c.args, 0, std.mem.asBytes(&shared.DrawArgs{ .index_count = grid * grid * 6, .instance_count = @intCast(c.patches.items.len) }));
+    }
+
+    /// `Selection.node` over the canopy's boxes; also true, drawing nothing, for a cell without crowns or one wholly
+    /// within `handover` of the eye.
+    fn node(c: *Canopy, sel: *const terrain.Selection, v: lod.View, handover: f32, cx: u32, cz: u32, level: u32) bool {
+        const b = c.box(sel, level + 1, cx, cz) orelse return true;
+        if (b[0][0] >= sel.end or b[0][2] >= sel.end) return true;
+        if (!terrain.boxInSphere(b, v.eye, c.ranges[level])) return false;
+        if (!terrain.boxInFrustum(b, v.planes) or within(b, v.eye, handover)) return true;
+        const finest = level == 0 or !terrain.boxInSphere(b, v.eye, c.ranges[level - 1]);
+        for (0..4) |q| {
+            const qx = 2 * cx + @as(u32, @intCast(q % 2));
+            const qz = 2 * cz + @as(u32, @intCast(q / 2));
+            if (!finest and c.node(sel, v, handover, qx, qz, level - 1)) continue;
+            const p = c.box(sel, level, qx, qz) orelse continue;
+            if (p[0][0] >= sel.end or p[0][2] >= sel.end or !terrain.boxInFrustum(p, v.planes) or within(p, v.eye, handover)) continue;
+            if (c.patches.items.len == terrain.max_patches) {
+                c.dropped += 1;
+                continue;
+            }
+            c.patches.appendAssumeCapacity(.{ .origin = .{ p[0][0], p[0][2] }, .size = p[1][0] - p[0][0], .level = level });
+        }
+        return true;
+    }
+
+    /// Cell (cx, cz) of cell level `level` from its ground up to its crowns' tops; null without crowns.
+    fn box(c: *const Canopy, sel: *const terrain.Selection, level: usize, cx: u32, cz: u32) ?[2]math.Vec3 {
+        const at = sel.starts[level] + cz * sel.cells[level] + cx;
+        if (c.tops[at] == 0) return null;
+        const side = sel.root / @as(f32, @floatFromInt(sel.cells[level]));
+        const b = sel.bounds[at];
+        const x = sel.ground.origin + @as(f32, @floatFromInt(cx)) * side;
+        const z = sel.ground.origin + @as(f32, @floatFromInt(cz)) * side;
+        return .{ .{ x, b[0], z }, .{ x + side, b[1] + c.tops[at], z + side } };
     }
 
     pub fn draw(c: *const Canopy, pass: *gpu.RenderPass, pipeline: gpu.RenderPipeline, group: gpu.BindGroup) void {
@@ -121,6 +178,55 @@ pub const Canopy = struct {
         return @intCast(c.patches.items.len * grid * grid * 2);
     }
 };
+
+/// Whether all of box `b` is nearer than `radius` to `p`.
+fn within(b: [2]math.Vec3, p: math.Vec3, radius: f32) bool {
+    const far = @max(@abs(b[0] - p), @abs(b[1] - p));
+    return math.dot(far, far) < radius * radius;
+}
+
+/// `Canopy.tops` from the shape map: each level-0 cell's highest crown top over the shape texels whose centres lie in
+/// it or in the cells around it, for a vertex lifts by the filtered map over a cell's edge; then each cell above it
+/// the highest of its four.
+fn cellTops(allocator: std.mem.Allocator, sel: *const terrain.Selection, shape: []const u8) ![]f32 {
+    var total: usize = 0;
+    for (0..sel.levels + 1) |j| total += @as(usize, sel.cells[j]) * sel.cells[j];
+    const tops = try allocator.alloc(f32, total);
+    errdefer allocator.free(tops);
+    @memset(tops, 0);
+    const n0 = sel.cells[0];
+    const own = try allocator.alloc(f32, @as(usize, n0) * n0);
+    defer allocator.free(own);
+    @memset(own, 0);
+    const side = sel.root / @as(f32, @floatFromInt(n0));
+    const texels = 2 * sel.uniform.map_texels;
+    const h = sel.uniform.map_spacing / 2;
+    for (0..texels) |k| for (0..texels) |i| {
+        const t = shape[(k * texels + i) * 4 ..][0..4];
+        if (t[1] == 0) continue;
+        const cx: usize = @intFromFloat(@as(f32, @floatFromInt(i)) * h / side);
+        const cz: usize = @intFromFloat(@as(f32, @floatFromInt(k)) * h / side);
+        if (cx >= n0 or cz >= n0) continue;
+        const at = cz * n0 + cx;
+        own[at] = @max(own[at], @as(f32, @floatFromInt(t[0])) * format.canopy_height_unit);
+    };
+    for (0..n0) |cz| for (0..n0) |cx| {
+        var m: f32 = 0;
+        for (cz -| 1..@min(n0, cz + 2)) |z| for (cx -| 1..@min(n0, cx + 2)) |x| {
+            m = @max(m, own[z * n0 + x]);
+        };
+        tops[cz * n0 + cx] = m;
+    };
+    for (1..sel.levels + 1) |j| {
+        const n = sel.cells[j];
+        for (0..n) |cz| for (0..n) |cx| {
+            var m: f32 = 0;
+            for (0..4) |q| m = @max(m, tops[sel.starts[j - 1] + (2 * cz + q / 2) * 2 * n + 2 * cx + q % 2]);
+            tops[sel.starts[j] + cz * n + cx] = m;
+        };
+    }
+    return tops;
+}
 
 /// A square `rgba8` texture of `side` texels from `texels`, with a mip chain of 2x2 averages; with `shape`, red, the
 /// crown tops, takes the 2x2's highest instead.

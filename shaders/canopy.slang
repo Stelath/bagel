@@ -1,6 +1,7 @@
 // The canopy: a world's forest past the hand-over, as a layer over the terrain (Bruneton and Neyret 2012, "Real-time
-// Realistic Rendering and Lighting of Forests"). A second draw of the terrain's patches beyond the hand-over, at twice
-// its grid, each vertex lifted to the crown tops the world's canopy shape map holds. A pixel of it shows the ground
+// Realistic Rendering and Lighting of Forests"). Patches of the terrain's quadtree beyond the hand-over, chosen with
+// ranges of their own (`terrain` is the terrain's uniform with the canopy's morphs), each vertex lifted to the crown
+// tops the world's canopy shape map holds. A pixel of it shows the ground
 // through the crowns with the gap fraction (1 - cover)^(1 / cos), cover being what the crowns hide seen from above
 // and cos the view ray's from the vertical; kept or not by a hash that changes every frame, so temporal
 // anti-aliasing resolves it to coverage. Over the hand-over's band it keeps the pixels of the ordered dither the
@@ -41,10 +42,8 @@ float2 mapUv(float2 xz, float texels) {
 
 [shader("vertex")]
 VsOut vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
-    Terrain t = terrain;
-    t.grid *= 2;
-    uint n = t.grid + 1;
-    float3 ground = patchVertex(heights, t, patches[iid], float2(float(vid % n), float(vid / n)), view.eye.xyz);
+    uint n = terrain.grid + 1;
+    float3 ground = patchVertex(heights, terrain, patches[iid], float2(float(vid % n), float(vid / n)), view.eye.xyz);
     // A level continuous in distance, so patches that share a vertex lift it the same: texels about two pixels wide,
     // as the grid's quads are. Its texels hold their area's highest crown, so the surface is an envelope `kept`
     // carves the crowns out of.
