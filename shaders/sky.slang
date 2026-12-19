@@ -3,7 +3,7 @@
 //
 // This file is the only one with global parameters among those the shading shaders import, and Slang lays
 // out imported globals after the importing file's own, so its bindings come last in every pipeline that
-// imports it (`sky.bindings` in src/render/sky.zig). skyIrradiance and applyHaze between them use the sky's four,
+// imports it (`sky.bindings` in src/render/sky.zig). skyIrradiance and applyHaze between them use the sky's three,
 // shadow.slang's sunVisibility the sun shadows' three after them, and lighting.slang's `shade` calls all three,
 // so every pipeline that shades uses every binding, as WebGPU's automatic layouts need.
 import shared;
@@ -24,8 +24,9 @@ struct Sky {
 };
 
 ConstantBuffer<Sky> sky;
-Texture2D<float4> sky_tables; // air.slang's SKY_SIZE: the sky-view table, then the irradiance table
-Texture2D<float4> haze; // air.slang's HAZE_ATLAS: HAZE_LAYERS layers of rgb in-scattered light, a mean transmittance
+// air.slang's SKY_SIZE: the sky-view table, the irradiance table, then the haze's HAZE_LAYERS layers of rgb
+// in-scattered light, a mean transmittance
+Texture2D<float4> sky_tables;
 SamplerState sky_sampler; // linear, clamped to the edges
 
 /// The sun's shadows, mirrored by `shadow.Params` in src/render/shadow.zig and read by shadow.slang.
@@ -60,7 +61,7 @@ float3 skyRadiance(float3 direction) {
     float l = length(direction.xz);
     float c = l > 1e-6 ? dot(direction.xz / l, sunAzimuth(sky.sun_direction.xyz)) : 1;
     float2 uv = skyViewUv(sky.ground_radius, sky.camera_radius, direction.y, c);
-    float4 t = sky_tables.SampleLevel(sky_sampler, float2(uv.x, uv.y * SKY_VIEW_SIZE.y / SKY_SIZE.y), 0);
+    float4 t = sky_tables.SampleLevel(sky_sampler, uv * float2(SKY_VIEW_SIZE) / float2(SKY_SIZE), 0);
     float3 radiance = t.rgb * sky.top_illuminance + t.a * sky.ground_albedo.rgb / PI * skyIrradiance(float3(0, 1, 0));
     if (direction.y >= -dip && dot(direction, sky.sun_direction.xyz) > cos(SUN_RADIUS)) {
         // shortcut: a flat disc without limb darkening, scaled down to fit well inside the 16-bit float target
@@ -80,8 +81,8 @@ float3 applyHaze(float3 colour, float3 world_position) {
     // Layer k holds the haze over HAZE_KM ((k + 1) / HAZE_LAYERS)^2 km, so s is k + 1 there.
     float s = sqrt(length(world_position - sky.eye.xyz) / (HAZE_KM * 1000)) * HAZE_LAYERS;
     float k = clamp(floor(s) - 1, 0, HAZE_LAYERS - 2);
-    float4 near = haze.SampleLevel(sky_sampler, hazeUv(uv, uint(k)), 0);
-    float4 far = haze.SampleLevel(sky_sampler, hazeUv(uv, uint(k) + 1), 0);
+    float4 near = sky_tables.SampleLevel(sky_sampler, hazeUv(uv, uint(k)), 0);
+    float4 far = sky_tables.SampleLevel(sky_sampler, hazeUv(uv, uint(k) + 1), 0);
     // Short of the first layer, haze grows linearly with distance, as in the reference.
     float4 h = s < 1 ? lerp(float4(0, 0, 0, 1), near, s * s) : lerp(near, far, saturate(s - 1 - k));
     return colour * h.a + h.rgb * sky.top_illuminance;

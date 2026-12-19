@@ -89,15 +89,17 @@ float4 fs_sky_view(float4 position : SV_Position) : SV_Target {
     return float4(o.light, ground ? dot(o.transmittance, 1.0 / 3) : 0);
 }
 
-/// One layer of the haze volume: per texel of the view, the light scattered in along the view ray up to the
-/// layer's distance, per unit of sun illuminance outside the atmosphere, and the mean transmittance over it, as
-/// the reference's `RenderCameraVolumePS`.
+/// The haze volume's layers, into the seam's texture from row HAZE_TOP: per texel of the view, the light scattered
+/// in along the view ray up to the layer's distance, per unit of sun illuminance outside the atmosphere, and the mean
+/// transmittance over it, as the reference's `RenderCameraVolumePS`.
 [shader("fragment")]
 float4 fs_haze(float4 position : SV_Position) : SV_Target {
     Air a = params;
-    uint2 tile = uint2(position.xy) / HAZE_SIZE;
+    float2 at = position.xy - float2(0, HAZE_TOP);
+    if (at.y < 0 || at.x >= HAZE_ATLAS.x) discard; // the tables', drawn when the sun moves
+    uint2 tile = uint2(at) / HAZE_SIZE;
     uint k = tile.y * HAZE_ROW + tile.x;
-    float2 uv = (position.xy - tile * HAZE_SIZE) / HAZE_SIZE;
+    float2 uv = (at - tile * HAZE_SIZE) / HAZE_SIZE;
     float3 dir = normalize(a.ray_z.xyz + (uv.x * 2 - 1) * a.ray_x.xyz + (1 - uv.y * 2) * a.ray_y.xyz);
     float3 origin = float3(0, a.camera_radius, 0);
     float x = float(k + 1) / HAZE_LAYERS;

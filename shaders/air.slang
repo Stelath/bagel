@@ -36,21 +36,23 @@ static const uint2 TRANSMITTANCE_SIZE = uint2(256, 64);
 static const uint MULTISCATTERING_SIZE = 32;
 static const uint2 SKY_VIEW_SIZE = uint2(192, 108);
 static const uint IRRADIANCE_SIZE = 32;
-/// The seam's texture: the sky-view table, with the irradiance table below it at the left.
-static const uint2 SKY_SIZE = uint2(SKY_VIEW_SIZE.x, SKY_VIEW_SIZE.y + IRRADIANCE_SIZE);
 /// The haze volume: layers of `HAZE_SIZE` texels square across the view, layer k holding the haze over
-/// HAZE_KM ((k + 1) / HAZE_LAYERS)^2 km, side by side in one texture `HAZE_ROW` layers across.
+/// HAZE_KM ((k + 1) / HAZE_LAYERS)^2 km, side by side `HAZE_ROW` layers across.
 static const uint HAZE_SIZE = 32;
 static const uint HAZE_LAYERS = 32;
 static const float HAZE_KM = 32;
 static const uint HAZE_ROW = 8;
 static const uint2 HAZE_ATLAS = uint2(HAZE_ROW, HAZE_LAYERS / HAZE_ROW) * HAZE_SIZE;
+/// The seam's texture: the sky-view table, with the irradiance table below it at the left, then from row
+/// `HAZE_TOP` the haze's layers. One texture, so a shading pass samples one texture for all of the sky.
+static const uint HAZE_TOP = SKY_VIEW_SIZE.y + IRRADIANCE_SIZE;
+static const uint2 SKY_SIZE = uint2(max(SKY_VIEW_SIZE.x, HAZE_ATLAS.x), HAZE_TOP + HAZE_ATLAS.y);
 
-/// Where `uv` across the view falls in layer `k` of the haze texture, kept to the layer's texel centres so that
-/// filtering never reaches the next.
+/// Where `uv` across the view falls in layer `k` of the haze, in the seam's texture, kept to the layer's texel
+/// centres so that filtering never reaches the next.
 float2 hazeUv(float2 uv, uint k) {
-    float2 corner = float2(k % HAZE_ROW, k / HAZE_ROW) * HAZE_SIZE;
-    return (corner + clamp(uv * HAZE_SIZE, 0.5, HAZE_SIZE - 0.5)) / float2(HAZE_ATLAS);
+    float2 corner = float2(k % HAZE_ROW, k / HAZE_ROW) * HAZE_SIZE + float2(0, HAZE_TOP);
+    return (corner + clamp(uv * HAZE_SIZE, 0.5, HAZE_SIZE - 0.5)) / float2(SKY_SIZE);
 }
 
 /// The sun's angular radius, as the reference implementation's.
