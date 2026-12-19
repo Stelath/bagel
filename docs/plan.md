@@ -80,7 +80,7 @@ Each one ends with something that runs in `samples/forest`.
 | 8 | Regional proxies | The farthest regions draw as one aggregate each and keep no per-instance data in memory. |
 | 9 | Shadows (built; two checks open, see its results) | Sun shadows from every representation, plus screen-space shadows for detail too small for a shadow map. |
 | 10 | Hybrid GI | Screen-space GI near the camera, voxel GI beyond it, blended. |
-| 11 | Grass and ground clutter | Dense ground cover generated on the GPU from the terrain's density maps, with no stored instances. |
+| 11 | Grass and ground clutter (trial done, planned below) | Dense ground cover generated on the GPU from the terrain's density maps, with no stored instances. |
 | 12 | Weather | Fog, drawn clouds that shade the ground, and wetness, driven from the environment state, so lighting and tone mapping follow the weather. |
 | 13 | Water | A stream with a rock bed runs through the terrain: a water surface that reflects and refracts from the screen, and wet banks. |
 
@@ -1253,6 +1253,67 @@ Done when: every representation (clusters, voxels, terrain) casts and receives s
 
 1. GPU interface: `src/gpu.zig` and the three backends, with self-test lines. Touches nothing the other writers hold, so it starts first.
 2. Shadow passes, shaders and the cache on Metal, then Vulkan and the browser: after milestone 7's fix round is merged, since both change the selection and voxel shaders.
+
+## Milestone 11 plan: grass and ground clutter
+
+Done when: the ground layers a game says grow grass are covered by blades generated on the GPU each frame, with nothing stored per blade, inside the budget below, and the checks pass.
+
+### Design
+
+| Topic | Choice |
+|---|---|
+| Blade source | A compute pass each frame, one workgroup per 4 m tile. The CPU picks tiles: a grid inside the radius, each box tested against the frustum, at most 4096. The pass reads the height field and the ground weights the terrain already binds. (Sucker Punch, GDC 2021; Guerrilla, GDC 2017.) |
+| Where blades go | Each tile runs a low-discrepancy sequence with its own offset, its points jittered in their cells; a blade is kept while its index is under the tile's quota, density at that distance times area times the layer weight. Nearer, blades are only added, and each grows in over the last quarter of the quota. |
+| Clumps | A 0.9 m Voronoi grid sets a height factor and a lean away from the clump's centre, with soft borders. |
+| Blade shape | A quadratic Bezier strip with tapered width and normals rounded across the blade and towards the ground's up (Jahrmann and Wimmer 2017). 15, 7 and 3 vertices, switching at 6 and 18 m scaled by the projection; 16 blades an instance. |
+| Density | 400 blades a square metre to 4 m, then falling as 4 m over distance while width grows, so coverage holds. |
+| Far end | 60 m scaled by the projection. Over the last quarter blades shrink, their colour goes to the layer's mean, which the ground texture already fades to, and their normal to up. |
+| Target | A new id class in the visibility buffer drawn as the terrain is: ids and depth in visibility pass one, shaded in the forward pass at equal depth; the resolve discards it. Grass pipelines carry their own bindings; the terrain's forward pipeline gains one texture. |
+| Anti-aliasing | Blades are static, so reprojection from depth holds. Wind (milestone 12) enters at the blade's tip control point in the vertex shader and will need motion vectors. |
+| Shadows received | The cascades, with the offset along the ground's up; plus ambient occlusion inside the sward. |
+| Shadows cast | Not in the shadow maps. A screen-space contact pass: 8 steps over 0.5 m towards the sun, for terrain and grass pixels within 60 m. |
+| Clutter | The same generator as a second kind at low density writes position, yaw and scale into reserved instance slots of the cluster path (ferns, logs, stumps, stones). Second part; not trialled. |
+| What a game writes | A ground layer names what it grows: blades with density, height and colour, and meshes with a count per 100 square metres. |
+| Browser | The same passes; each level's start comes from a uniform, since core WebGPU has no first instance. A smaller radius and density for the web world. |
+| Memory | 16-byte blades, 256 thousand far, 64 thousand mid and 16 thousand near slots: 5.2 MB. Blades past capacity are dropped and counted. |
+
+### Checks
+
+1. A meadow at eye height: at most 2.0 ms added at 1920x1080 and at 3024x1964.
+2. Views with no grass near (bench views 0 and 1): at most 0.5 ms added; the hilltop at most 2.0 ms.
+3. The contact pass: at most 0.5 ms at either size.
+4. Blade counts printed by the benchmark: the meadow at most 200 thousand at 1920x1080, none dropped.
+5. No line where grass ends: grass less ground luminance in 20-row bands changes at most 5 of 255 between neighbours; in a moving sequence the fade band differs frame to frame no more than the near field.
+6. Still camera under anti-aliasing: frame to frame at most 1.5 of 255 on average and at most 1% of pixels off by more than 8.
+7. Blade roots on the drawn terrain triangles within 1 mm.
+8. Nothing where the maps say none: views 0 and 1 identical to grass off; at most 0.1% of grass where rock or pebbles weigh over 0.3; at most 5% where tree density is over 0.5; none in the stream.
+9. Shadows on grass: shadowed over lit luminance at most 0.5 on the hilltop.
+10. The browser draws grass inside check 1's budget at its size.
+
+### Trial results (Metal, M1 Pro, 19 December 2026; from the trial's report, on a GPU shared with other work, lowest of 5 runs)
+
+Frame GPU ms in a meadow at eye height:
+
+| Configuration | 1920x1080 | added | 3024x1964 | added |
+|---|---|---|---|---|
+| No grass | 11.59 | | 14.83 | |
+| Id class, 1 blade an instance | 13.70 | 2.12 | 16.78 | 1.92 |
+| Id class, 16 an instance | 12.72 | 1.13 | 16.00 | 1.17 |
+| Forward, 16 an instance | 12.63 | 1.04 | 15.80 | 0.97 |
+| **Id class, 16, contact shadows of 8 steps** | **13.14** | **1.55** | **16.44** | **1.61** |
+| The same at 800 blades a square metre | 14.34 | 2.75 | 17.70 | 2.87 |
+
+- **The id class is chosen over forward** though forward is 0.1 to 0.2 ms cheaper: contact shadows need grass depth before shading, the resolve has no binding room, and terrain under grass is not shaded twice.
+- **Bench views** gain 0.13 / 0.25 / 1.41 ms at 1920x1080. View 1 spends 0.18 ms generating nothing over 211 tiles and 0.17 ms in the contact pass: tiles with no weight must leave early and the contact pass be skipped when nothing is near.
+- **Generation** costs 0.36 ms for 144 thousand blades. Batching 16 blades an instance saves about 1 ms; 32 saves no more.
+- **Contact shadows are needed**: without them sunlit ground shows as pale gaps between blades.
+- **Seen in the frames**: a convincing sward to about 45 m, fading without a line (largest band step 4.3 of 255). At 200 blades or with density falling as distance squared, rows show at 30 to 50 m. Clump borders read as bare stripes close up. Grass in shadow is too bright: shadowed over lit 0.72 as patched, 0.56 with normals rounded towards up, against the bare ground's 0.23; ambient occlusion is still owed.
+- **Checks measured**: 1 (1.55 / 1.61), 2, 3 (0.32 / 0.40), 4 (144 thousand), 5's still part, 6 (1.25, 0.94%), 8 (views 0 and 1 bit-identical; 0.095% on rock; 3.4% under trees). Not checked: motion and popping at the level switches and the fade, the browser, Vulkan, clutter, streams and steep slopes, a height readback.
+
+### Work split
+
+1. Blades: `src/render/grass.zig`, `shaders/grassgen.slang`, `shaders/grass.slang`, `shaders/contact.slang`, with small edits to the shared shaders, the terrain, the renderer, the game interface and both entries. After milestone 8's canopy lands, since both touch the terrain.
+2. Clutter from scanned meshes through the same generator.
 
 ## Techniques to adopt
 
