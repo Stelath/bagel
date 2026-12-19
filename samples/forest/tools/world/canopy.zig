@@ -117,7 +117,7 @@ pub const Maps = struct {
 };
 
 /// The canopy of `placed` on maps of `m` texels a side `spacing` apart from `origin`, from `forms` by kind (null:
-/// a kind left out, as rocks are). shortcut: an instance's lean and any scale a game gives its kind are left out of
+/// a kind left out). shortcut: an instance's lean and any scale a game gives its kind are left out of
 /// its stamp; stamp the full rotation and take the game's scales once a world leans its trees far or scales a kind.
 pub fn build(gpa: std.mem.Allocator, placed: placement.Placed, ground: Ground, forms: [placement.kind_count]?Form, m: usize, spacing: f32, origin: f32) !Maps {
     const n = 2 * m;

@@ -16,9 +16,9 @@ const look_speed = 0.003;
 /// Hours of the day per second while an arrow key is held.
 const hours_per_second = 2;
 
-/// Trees and shrubs draw from their instances nearer than this, past about 440 m as voxels, and from the world's
-/// canopy maps past it (tools/world/canopy.zig), over the engine's 100 m band after it, which the regions kept loaded
-/// reach to and no further.
+/// Trees and shrubs draw from their instances nearer than this, past about 440 m as voxels, and over the engine's
+/// 100 m band after it, which the regions kept loaded reach to and no further; past it trees draw from the world's
+/// canopy maps (tools/world/canopy.zig).
 const handover = 1000;
 const world_radius = handover + 100;
 /// With `--without canopy`: every region loaded, so instances draw to the horizon.
