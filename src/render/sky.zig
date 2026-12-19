@@ -18,10 +18,13 @@ const math = @import("../math/math.zig");
 const shared = @import("shared.zig");
 const environment = @import("environment.zig");
 const render = @import("renderer.zig");
+const shadow = @import("shadow.zig");
 
 /// The seam's bindings, which come last in every pipeline that imports shaders/sky.slang: the `shared.Sky`
-/// uniform, the sky texture, the haze volume and their sampler.
-pub const bindings = [_]gpu.Binding{ .uniform, .texture, .texture, .sampler };
+/// uniform, the sky texture, the haze volume and their sampler, then the sun's shadows. A pipeline that does not
+/// shade, so reads no shadow, binds only `own_bindings`.
+pub const own_bindings = [_]gpu.Binding{ .uniform, .texture, .texture, .sampler };
+pub const bindings = own_bindings ++ shadow.bindings;
 
 /// As in shaders/air.slang.
 const transmittance_size = .{ 256, 64 };
@@ -50,6 +53,8 @@ pub const Sky = struct {
     haze: gpu.Texture,
     /// Linear, clamped to the edges.
     sampler: gpu.Sampler,
+    /// Drawn by the renderer's `shadow.Cascades`.
+    shadows: shadow.Maps,
     pipelines: [4]gpu.RenderPipeline,
     haze_pipeline: gpu.RenderPipeline,
     /// The transmittance, multiple-scattering, sky-view, sky and haze passes'.
@@ -77,6 +82,7 @@ pub const Sky = struct {
             .tables = try d.createTexture(.{ .width = sky_view_size[0], .height = sky_view_size[1] + irradiance_size, .format = .rgba16_float, .usage = target }),
             .haze = try d.createTexture(.{ .width = haze_atlas[0], .height = haze_atlas[1], .format = .rgba16_float, .usage = target }),
             .sampler = try d.createSampler(.{ .mip_filter = .nearest, .address_mode = .clamp_to_edge }),
+            .shadows = try .init(d),
             .pipelines = undefined,
             .haze_pipeline = undefined,
             .groups = undefined,
@@ -104,7 +110,7 @@ pub const Sky = struct {
 
     /// The seam's resources, in `bindings` order.
     pub fn resources(self: *const Sky) [bindings.len]gpu.Resource {
-        return .{ .{ .buffer = self.uniform }, .{ .texture = self.tables }, .{ .texture = self.haze }, .{ .sampler = self.sampler } };
+        return [_]gpu.Resource{ .{ .buffer = self.uniform }, .{ .texture = self.tables }, .{ .texture = self.haze }, .{ .sampler = self.sampler } } ++ self.shadows.resources();
     }
 
     /// Writes the seam's uniform for `e` and `view`, and draws into `frame`, before anything that shades, the

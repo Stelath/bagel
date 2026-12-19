@@ -67,3 +67,16 @@ float3 patchVertex(Texture2D<uint> heights, Terrain t, Patch p, float2 g, float3
     xz -= (g - 2 * floor(g * 0.5)) * quad * k;
     return float3(xz.x, heightAt(heights, t, xz), xz.y);
 }
+
+/// The terrain's shadow heights' grid (terrainshadow.slang, shadowlayer.slang); mirrored by `shadow.Sweep`.
+struct Sweep {
+    float2 origin; // world x and z of texel (0, 0)'s corner
+    float texel; // metres
+    uint n; // texels a side
+    float2 dir; // the sun's rays across the ground, unit
+    float fall; // metres the rays fall per metre across
+    uint lines;
+    float base; // the height at depth 0
+    float per_metre; // depth per metre of height
+    uint _pad0, _pad1;
+};

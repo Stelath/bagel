@@ -2,10 +2,12 @@
 // reference. Metallic-roughness materials; one directional sun with GGX specular, a height-correlated Smith
 // visibility term and Schlick's Fresnel, Lambert diffuse; light from the sky through sky.slang. Two-sided
 // alpha-tested materials are thin foliage: light from the far side passes through, tinted by the leaf colour.
+// The sun's light, direct and passed through, is shadowed by shadow.slang.
 // Units: radiance in `light_unit`s (src/render/renderer.zig) of lux per steradian, scene-referred; exposure and
 // the tone curve come later, in tone.slang.
 import shared;
 import sky;
+import shadow;
 
 struct Surface {
     float3 position; // world space
@@ -14,6 +16,7 @@ struct Surface {
     float metallic;
     float roughness; // perceptual, 0 to 1
     bool foliage;
+    float3 geo; // unit geometric normal, either way round, for the shadows' offset
 };
 
 /// Below this, GGX's highlight is narrower than a pixel and flickers.
@@ -78,6 +81,9 @@ Surface materialSurface(Material m, float3 position, float3 normal, bool back, f
     o.metallic = saturate(mr.b * m.metallic_factor);
     o.roughness = clamp(mr.g * m.roughness_factor, MIN_ROUGHNESS, 1);
     o.foliage = m.two_sided != 0 && m.alpha_cutoff != 0;
+    // The triangle's plane, which the position's derivatives lie in; the normal where they are parallel.
+    float3 g = cross(p_dx, p_dy);
+    o.geo = dot(g, g) > 1e-30 ? normalize(g) : n;
     return o;
 }
 
@@ -88,7 +94,9 @@ float3 shade(Surface s, float3 eye) {
     float n_dot_v = max(dot(n, v), 1e-4);
     float3 l = sky.sun_direction.xyz;
     float n_dot_l = dot(n, l);
-    float3 sun = sky.sun_illuminance.rgb;
+    uint cascade;
+    float3 sun = sky.sun_illuminance.rgb * sunVisibility(s.position, s.geo, cascade);
+    sun *= cascadeTint(cascade);
     float3 diffuse = s.base_color * (1 - s.metallic);
     float3 f0 = lerp(float3(0.04), s.base_color, s.metallic);
     float alpha = s.roughness * s.roughness;
@@ -225,7 +233,10 @@ float3 shadeVoxel(uint4 r, uint seed, float4 q, float3 world, float3 eye) {
         sky_back += back;
         sky_specular += specularAlbedo(float3(0.04), roughness, nv) * front;
     }
-    float3 sun = sky.sun_illuminance.rgb;
+    // Shadowed as seen from the voxel's centre, the light its thin surfaces pass on too.
+    uint cascade;
+    float3 sun = sky.sun_illuminance.rgb * sunVisibility(world, sky.sun_direction.xyz, cascade);
+    sun *= cascadeTint(cascade);
     float3 colour = (albedo / PI * (sun * lit + sky_front + seen_thin * sky_back) + sun * fresnel * highlight + sky_specular / PI) / VOXEL_SAMPLES;
     return applyHaze(colour, world);
 }

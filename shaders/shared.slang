@@ -190,7 +190,8 @@ struct Counts {
     Atomic<uint> walk_instances;
     Atomic<uint> far_first;
     Atomic<uint> far_second;
-    uint _pad0, _pad1, _pad2;
+    Atomic<uint> instances; // pass one's past the frustum and the shadow casters' tests
+    uint _pad1, _pad2;
     FarArgs far[2 * FAR_SLOTS];
 };
 
@@ -211,6 +212,13 @@ struct Occlusion {
     uint flags; // CULL_*
     uint levels;
     uint4 level[16]; // width, height, first texel in the pyramid buffer, unused
+    // A sun shadow cascade's (src/render/shadow.zig), nothing for the camera's: casters whose sphere, swept
+    // `sweep.w` metres away from the sun (`sweep.xyz` towards it), is outside a plane of `region` cast on nothing
+    // the camera sees (sweep.w 0: no test); nor do those wholly inside the square, `finer.x` wide either side of
+    // this view's centre in its clip space (0: none), that the finer cascade covers. finer.y: clip units per metre.
+    float4 region[6];
+    float4 sweep;
+    float4 finer;
 };
 
 /// One compute pass of the pyramid's build: level `dst` from `src`, the depth itself for level 0.

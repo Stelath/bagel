@@ -17,7 +17,8 @@
 //! outside a loaded slot's drawn kinds. So do the instances drawn as voxels at each level, and no loaded instance
 //! is drawn both as clusters and as voxels outside the band where it turns from one to the other, or neither way. (w7) Occlusion: occlusiontest.zig's checks, cutting between the three
 //! cameras, turning a quarter each frame on the ground, stepping through a trunk, and flying across the world,
-//! streaming in and out of reused slots between frames.
+//! streaming in and out of reused slots between frames. (w8) Shadows: from the ground at the centre, at noon and at
+//! 07:00, no shadow cascade's pair list overflows.
 
 const std = @import("std");
 const baked = @import("baked");
@@ -30,6 +31,7 @@ const terrain = @import("terrain.zig");
 const World = @import("../world/world.zig").World;
 const world_files = @import("../world/files.zig");
 const Environment = @import("environment.zig").Environment;
+const shadow = @import("shadow.zig");
 const occlusion_test = @import("occlusiontest.zig");
 const selftest = @import("selftest.zig");
 const ground_test = @import("groundtest.zig");
@@ -54,7 +56,9 @@ const flight_steps = 30;
 /// cluster at a threshold differently now and then, and the world puts instances kilometres from the origin.
 const pair_tolerance = 1e-4;
 
-const Step = enum { probe, holes, flight, flight_pairs, flight_far, occlusion, done };
+const Step = enum { probe, holes, shadows, flight, flight_pairs, flight_far, occlusion, done };
+/// The suns of (w8).
+const shadow_suns = [_]f32{ 12, 7 };
 /// Of the occlusion checks' shots, the flight's, after the others.
 const occlusion_flight_steps = 8;
 
@@ -74,6 +78,8 @@ pub const WorldTest = struct {
     /// The flight step's: whether it released a slot.
     released: bool = false,
     flight_counts: shared.Counts = undefined,
+    /// Of (w8): the cascades' stats under one sun.
+    shadow_stats: [shadow.cascade_count]shadow.Stats = undefined,
     /// The flight step's: the CPU's far instances per level, and the instances with pairs.
     flight_far: [shared.far_slots / 2]u32 = undefined,
     with_pairs: std.DynamicBitSetUnmanaged = .{},
@@ -96,6 +102,8 @@ pub const WorldTest = struct {
         r.texture_size = 16;
         // The flight's pair counts are against the CPU reference, which has no occlusion.
         r.culling = .{ .instances = false, .clusters = false };
+        // The occlusion checks compare frames one with another, each drawing every shadow cascade for its own camera.
+        r.shadows.cache = false;
         const id = try r.addBakedMesh(allocator, mesh);
         const kinds = try allocator.alloc(@import("streamed.zig").Kind, w.index.kinds.count);
         defer allocator.free(kinds);
@@ -234,6 +242,11 @@ pub const WorldTest = struct {
                 pass.end();
                 f.readTexture(self.depth.ids.?);
             },
+            .shadows => {
+                const r = &self.renderer;
+                try r.render(self.allocator, &f, self.view(), .{ .time_of_day = shadow_suns[self.index / shadow.cascade_count] });
+                f.readBuffer(r.cascades.counts[self.index % shadow.cascade_count], 0, @sizeOf(shared.Counts));
+            },
             .flight, .flight_pairs, .flight_far => {
                 const r = &self.renderer;
                 if (self.step == .flight) {
@@ -272,6 +285,7 @@ pub const WorldTest = struct {
                 const eye: math.Vec3 = .{ x, self.world.ground.height(x, z) + 60, z };
                 break :flight .{ .eye = eye, .target = eye + math.Vec3{ 1, -0.4, 0.7 } };
             },
+            .shadows => self.cameras[0],
             else => self.cameras[@min(self.index, 2)],
         };
         var v: render.View = .init(self.device.size(), c.eye, c.target, std.math.pi / 3.0, 0.1);
@@ -356,6 +370,22 @@ pub const WorldTest = struct {
                 self.index += 1;
                 if (self.index == self.cameras.len) {
                     self.checkPops();
+                    self.step = .shadows;
+                    self.index = 0;
+                }
+            },
+            .shadows => {
+                const k = self.index % shadow.cascade_count;
+                self.shadow_stats[k] = .of(std.mem.bytesToValue(shared.Counts, bytes));
+                self.index += 1;
+                if (k + 1 < shadow.cascade_count) return;
+                var overflow = false;
+                for (self.shadow_stats) |s| overflow = overflow or s.overflow;
+                const st = self.shadow_stats;
+                self.report(!overflow, "world shadows (w8) at {d:.0}:00 from the ground at the centre: cluster pairs {d} / {d} / {d} / {d} and voxel instances {d} / {d} / {d} / {d} in the four cascades; a list overflowed: {}", .{
+                    shadow_suns[self.index / shadow.cascade_count - 1], st[0].pairs, st[1].pairs, st[2].pairs, st[3].pairs, st[0].far_instances, st[1].far_instances, st[2].far_instances, st[3].far_instances, overflow,
+                });
+                if (self.index == shadow_suns.len * shadow.cascade_count) {
                     self.step = .flight;
                     self.index = 0;
                 }

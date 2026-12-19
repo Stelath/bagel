@@ -1,0 +1,64 @@
+// The sun's shadows as shading reads them (src/render/shadow.zig draws them; the globals are sky.slang's): the
+// first cascade whose square holds the point, filtered by 8 compare lookups on a disc turned per pixel, then the
+// terrain's shadow heights. Biases: the point moves along its geometric normal turned to the sun, one texel where it
+// faces the sun and three where it is edge-on (slope-scaled: at one texel everywhere, a wall at 68 degrees to the
+// noon sun lost 3% of its light to its own depth across the disc), and one texel nearer the sun in depth.
+import shared;
+import sky;
+
+/// Mirrored by `shadow.cascade_count`; the terrain's layer follows the cascades'.
+static const uint CASCADES = 4;
+static const uint TAPS = 8;
+/// The disc's radius, in texels.
+static const float RADIUS = 1.5;
+/// Texels a point keeps from its cascade's edge, for the disc, the lookups' own texel and the offsets; mirrored
+/// by `shadow.edge_texels`.
+static const float EDGE = 7;
+
+/// Interleaved gradient noise (Jimenez 2014): a value in [0, 1) per pixel, which neighbours spread evenly.
+float gradientNoise(float2 pixel) {
+    return frac(52.9829189 * frac(dot(pixel, float2(0.06711056, 0.00583715))));
+}
+
+/// The sun's visibility at `position`, 0 to 1, and the cascade read (CASCADES for none); `geo` is the unit
+/// geometric normal, either way round.
+float sunVisibility(float3 position, float3 geo, out uint cascade) {
+    cascade = CASCADES;
+    float3 l = sky.sun_direction.xyz;
+    float3 n = dot(geo, l) < 0 ? -geo : geo;
+    float n_dot_l = dot(n, l);
+    float offset = 1 + 2 * sqrt(saturate(1 - n_dot_l * n_dot_l));
+    float4 s = mul(sky.view_proj, float4(position, 1));
+    float angle = 2 * PI * gradientNoise(floor((s.xy / s.w * float2(0.5, -0.5) + 0.5) * shadow.screen));
+    float visible = 1;
+    for (uint k = 0; k < shadow.count; k++) {
+        float4 c = shadow.cascade[k];
+        float4 p = mul(shadow.proj[k], float4(position + n * c.x * offset, 1));
+        if (any(abs(p.xy) > 1 - 2 * EDGE * c.z)) continue;
+        float2 uv = p.xy * float2(0.5, -0.5) + 0.5;
+        float reference = p.z + c.x / c.y;
+        float sum = 0;
+        for (uint i = 0; i < TAPS; i++) {
+            // Vogel's spiral: even over the disc for any count.
+            float t = float(i) * 2.39996323 + angle;
+            float2 at = uv + sqrt((float(i) + 0.5) / TAPS) * RADIUS * c.z * float2(cos(t), sin(t));
+            sum += shadow_maps.SampleCmpLevelZero(shadow_compare, float3(at, float(k)), reference);
+        }
+        visible = sum / TAPS;
+        cascade = k;
+        break;
+    }
+    if (shadow.terrain != 0) {
+        float3 p = position + n * shadow.ground.z;
+        float2 uv = (p.xz - shadow.ground.xy) / (shadow.ground.z * shadow.ground.w);
+        float reference = (p.y + shadow.ground_depth.z - shadow.ground_depth.x) * shadow.ground_depth.y;
+        visible = min(visible, shadow_maps.SampleCmpLevelZero(shadow_compare, float3(uv, float(CASCADES)), reference));
+    }
+    return visible;
+}
+
+/// A colour per cascade, white for none, for the debugging tint.
+float3 cascadeTint(uint k) {
+    static const float3 tints[CASCADES + 1] = { float3(1, 0.35, 0.35), float3(0.35, 1, 0.35), float3(0.4, 0.55, 1), float3(1, 1, 0.3), float3(1, 1, 1) };
+    return shadow.tint != 0 ? tints[min(k, CASCADES)] : 1;
+}

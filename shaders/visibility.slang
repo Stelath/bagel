@@ -58,3 +58,15 @@ uint fs_alpha(VsOut input) : SV_Target {
     if (base.a * m.base_color_factor.a < m.alpha_cutoff) discard;
     return input.id;
 }
+
+/// The sun's shadow maps (src/render/shadow.zig): depth only.
+[shader("fragment")]
+void fs_shadow(VsOut input) {}
+
+[shader("fragment")]
+void fs_shadow_alpha(VsOut input) {
+    if (bayer(uint2(input.position.xy)) < input.dither) discard;
+    Material m = materials[input.material];
+    float4 base = materialTexel(m.base_color_texture, 1, b0, b1, b2, b3, material_sampler, input.uv, ddx(input.uv), ddy(input.uv));
+    if (base.a * m.base_color_factor.a < m.alpha_cutoff) discard;
+}

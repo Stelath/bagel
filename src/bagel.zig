@@ -7,6 +7,7 @@ const View = @import("render/renderer.zig").View;
 const list_count = @import("render/renderer.zig").list_count;
 const mesh = @import("render/mesh.zig");
 const shared = @import("render/shared.zig");
+const shadow = @import("render/shadow.zig");
 const files = @import("render/files.zig");
 const world_files = @import("world/files.zig");
 const environment = @import("render/environment.zig");
@@ -34,6 +35,8 @@ pub const Mesh = mesh.Mesh;
 pub const Instance = shared.Instance;
 /// The parts of culling, as `App.renderer.culling` holds them; all on by default.
 pub const Culling = shared.Culling;
+/// The sun's shadows, as `App.renderer.shadows` holds them; on by default.
+pub const Shadows = shadow.Settings;
 /// A mesh added with `App.addMesh` or `App.addBakedMesh`.
 pub const MeshId = @import("render/renderer.zig").MeshId;
 /// The sun, the air, exposure and the tone curve, as `App.environment` holds them.
@@ -80,6 +83,8 @@ pub const DrawStats = struct {
     /// Instances drawn from their voxel form, and the voxels they drew.
     far_instances: u64 = 0,
     splats: u64 = 0,
+    /// Each sun shadow cascade's, as it was last drawn, finest first.
+    cascades: [shadow.cascade_count]shadow.Stats = @splat(.{}),
 };
 
 /// How `App.drawWorld` draws one kind of object of the world.
@@ -248,9 +253,11 @@ pub const App = struct {
         if (r.streamed != null) r.applyWorld(try self.world.?.update(self.camera.position));
         var frame = try device.beginFrame() orelse return;
         const sets = r.sets.items;
-        if (self.stats_set) |*i| if (i.* <= sets.len) {
+        if (self.stats_set) |*i| if (i.* <= sets.len + shadow.cascade_count) {
             if (self.stats_pending) if (device.readback()) |bytes| {
-                if (i.* < sets.len) {
+                if (i.* > sets.len) {
+                    self.stats.cascades[i.* - sets.len - 1] = .of(std.mem.bytesToValue(shared.Counts, bytes));
+                } else if (i.* < sets.len) {
                     self.stats.instances += std.mem.bytesToValue(shared.DrawArgs, bytes).instance_count;
                 } else {
                     const counts = std.mem.bytesToValue(shared.Counts, bytes);
@@ -272,11 +279,13 @@ pub const App = struct {
             };
         };
         try r.render(self.allocator, &frame, self.view(), self.environment);
-        if (self.stats_set) |i| if (i <= sets.len and !self.stats_pending) {
+        if (self.stats_set) |i| if (i <= sets.len + shadow.cascade_count and !self.stats_pending) {
             if (i < sets.len)
                 frame.readBuffer(sets[i].args, 0, @sizeOf(shared.DrawArgs))
+            else if (i == sets.len)
+                frame.readBuffer(r.stream.?.args, 0, @sizeOf(shared.Counts))
             else
-                frame.readBuffer(r.stream.?.args, 0, @sizeOf(shared.Counts));
+                frame.readBuffer(r.cascades.counts[i - sets.len - 1], 0, @sizeOf(shared.Counts));
             self.stats_pending = true;
         };
         if (self.capture) frame.readPixels();
@@ -294,7 +303,7 @@ pub const App = struct {
     /// The sum `requestDrawStats` started, once every set is read back; null until then.
     pub fn drawStats(self: *App) ?DrawStats {
         const i = self.stats_set orelse return null;
-        if (i <= self.renderer.sets.items.len) return null;
+        if (i <= self.renderer.sets.items.len + shadow.cascade_count) return null;
         self.stats_set = null;
         if (self.renderer.terrain) |*t| {
             self.stats.terrain_patches = t.selection.patches.items.len;

@@ -3,9 +3,9 @@
 //
 // This file is the only one with global parameters among those the shading shaders import, and Slang lays
 // out imported globals after the importing file's own, so its bindings come last in every pipeline that
-// imports it (`sky.bindings` in src/render/sky.zig). skyIrradiance and applyHaze between them use all four, and
-// lighting.slang's `shade` calls both, so every pipeline that shades uses every binding, as WebGPU's automatic
-// layouts need.
+// imports it (`sky.bindings` in src/render/sky.zig). skyIrradiance and applyHaze between them use the sky's four,
+// shadow.slang's sunVisibility the sun shadows' three after them, and lighting.slang's `shade` calls all three,
+// so every pipeline that shades uses every binding, as WebGPU's automatic layouts need.
 import shared;
 import air;
 
@@ -27,6 +27,23 @@ ConstantBuffer<Sky> sky;
 Texture2D<float4> sky_tables; // air.slang's SKY_SIZE: the sky-view table, then the irradiance table
 Texture2D<float4> haze; // air.slang's HAZE_ATLAS: HAZE_LAYERS layers of rgb in-scattered light, a mean transmittance
 SamplerState sky_sampler; // linear, clamped to the edges
+
+/// The sun's shadows, mirrored by `shadow.Params` in src/render/shadow.zig and read by shadow.slang.
+struct ShadowParams {
+    float4x4 proj[4]; // cascade k's: x and y -1 to 1 across its square, z 1 nearest the sun
+    float4 cascade[4]; // x metres per texel, y metres of depth, z 1 / texels a side
+    float4 ground; // the terrain's layer: xy world x and z of its corner, z metres per texel, w texels a side
+    float4 ground_depth; // x the height at depth 0, y depth per metre, z metres added to a receiver's height
+    float2 screen; // the frame's pixels
+    uint count; // cascades to read, 0 without shadows
+    uint terrain; // 1 when the terrain's layer is to be read
+    uint tint; // 1 tints each cascade's light
+    uint _pad0, _pad1, _pad2;
+};
+
+ConstantBuffer<ShadowParams> shadow;
+DepthTexture2DArray shadow_maps; // a layer per cascade, then the terrain's shadow heights
+SamplerComparisonState shadow_compare; // linear, clamped to the edges, lit where the reference is greater or equal
 
 /// Irradiance from the sky and the ground, not the sun, on a surface facing `normal` (unit, world space).
 float3 skyIrradiance(float3 normal) {

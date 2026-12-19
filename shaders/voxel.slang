@@ -76,3 +76,12 @@ uint fs_id_band(VsOut input) : SV_Target {
     if (bayer(uint2(input.position.xy)) >= input.dither) discard;
     return input.id;
 }
+
+/// The sun's shadow maps (src/render/shadow.zig): depth only.
+[shader("fragment")]
+void fs_shadow(VsOut input) {}
+
+[shader("fragment")]
+void fs_shadow_band(VsOut input) {
+    if (bayer(uint2(input.position.xy)) >= input.dither) discard;
+}

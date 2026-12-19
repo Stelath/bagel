@@ -496,7 +496,7 @@ fn crosses(a: [2]f32, b: [2]f32, period: f32) bool {
 }
 
 /// The pixel `p` is drawn at, if it is on screen at least 5 pixels in.
-fn project(v: render.View, size: [2]u32, p: math.Vec3) ?[2]usize {
+pub fn project(v: render.View, size: [2]u32, p: math.Vec3) ?[2]usize {
     const c = math.mulVec(v.view_proj, .{ p[0], p[1], p[2], 1 });
     if (c[3] <= 0) return null;
     const x = (c[0] / c[3] * 0.5 + 0.5) * @as(f32, @floatFromInt(size[0]));

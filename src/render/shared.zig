@@ -143,6 +143,10 @@ pub const Occlusion = extern struct {
     levels: u32,
     /// Width, height and first texel in the pyramid buffer of each level, and an unused word.
     level: [16][4]u32,
+    /// A sun shadow cascade's caster tests, as shaders/shared.slang says; zero tests nothing.
+    region: [6][4]f32 = @splat(@splat(0)),
+    sweep: [4]f32 = @splat(0),
+    finer: [4]f32 = @splat(0),
 };
 
 /// One compute pass of the depth pyramid's build.
@@ -242,7 +246,9 @@ pub const Counts = extern struct {
     /// Far entries of pass one, then of pass two.
     far_first: u32 = 0,
     far_second: u32 = 0,
-    _pad: [3]u32 = @splat(0),
+    /// Pass one's instances past the frustum and the shadow casters' tests.
+    instances: u32 = 0,
+    _pad: [2]u32 = @splat(0),
     /// Voxel draws, pass one's `far_slots` then pass two's.
     far: [2 * far_slots]FarArgs,
 };
@@ -291,6 +297,7 @@ test "layouts match slangc's reflection" {
         const resolve = try parse("resolve", format);
         defer resolve.deinit();
         try expectLayout(Sky, resolve.value, "sky");
+        try expectLayout(@import("shadow.zig").Params, resolve.value, "shadow");
         const atmosphere = try parse("atmosphere", format);
         defer atmosphere.deinit();
         try expectLayout(Air, atmosphere.value, "params");
@@ -307,6 +314,9 @@ test "layouts match slangc's reflection" {
         try expectLayout(t.Uniform, terrain.value, "terrain");
         try expectLayout(t.Patch, terrain.value, "patches");
         try expectLayout(t.GroundUniform, terrain.value, "ground");
+        const terrain_shadow = try parse("terrainshadow", format);
+        defer terrain_shadow.deinit();
+        try expectLayout(@import("shadow.zig").Sweep, terrain_shadow.value, "sweep");
     }
 }
 
