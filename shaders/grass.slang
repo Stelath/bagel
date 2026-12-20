@@ -44,8 +44,33 @@ VsOut vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     float side = tip ? 0.0 : ((v & 1) != 0 ? 1.0 : -1.0);
     VsOut o;
     float3 face;
-    float3 p = grassAlong(k, t, face);
-    p += k.across * (side * 0.5 * k.width * (1 - t * t));
+    // Reserve the last two pairs for the head. Bend its stem only
+    // once at the tip so the head stays round even during a gust.
+    bool flower = k.variant == 2 && level < 2;
+    float along = flower ? min(1, float(v / 2) / max(1.0, float(s) - 2)) : t;
+    float3 p = grassAlong(k, along, face);
+    if (view.wind.field.y > 0) {
+        float wave = dot(k.root.xz - view.wind.flutter.zw, float2(0.41, 0.26));
+        float push = (0.24 + 0.12 * sin(wave) + 0.06 * view.wind.wave.x) * min(view.wind.field.y, 1.5);
+        p.xz += view.wind.field.xz * (push * along * along * k.height * (1 - k.fade));
+    }
+    float width = k.width * (1 - t * t);
+    float3 across = k.across;
+    if (flower) {
+        // A narrow stalk opening into a flared head at the penultimate pair of vertices.
+        float2 eye = view.eye.xz - k.root.xz;
+        if (dot(eye, eye) > 1e-6) across = normalize(float3(-eye.y, 0, eye.x));
+        float head = min(k.height * 0.12, 0.035 + 0.015 * k.hue);
+        width = 0.004;
+        if (v / 2 >= s - 2) {
+            float row = float(v / 2) - float(s - 2);
+            p.y += (row - 1) * head * 0.42;
+            width = row == 0 ? 0.004 : head;
+            // Keep the whole stalk green, including the long mid-distance triangle.
+            t = row == 0 ? 0.12 : 1;
+        } else t *= 0.38;
+    }
+    p += across * (side * 0.5 * width);
     o.position = mul(view.view_proj, float4(p, 1));
     o.world = p;
     o.t = t;
@@ -53,7 +78,7 @@ VsOut vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     o.lit = 0;
     if (level > 0) {
         uint4 l = light[index - grass.first[1]];
-        o.lit = lerp(float3(unpackHalf(l.x), unpackHalf(l.x >> 16), unpackHalf(l.y)), float3(unpackHalf(l.z), unpackHalf(l.z >> 16), unpackHalf(l.w)), t);
+        o.lit = lerp(float3(unpackHalf(l.x), unpackHalf(l.x >> 16), unpackHalf(l.y)), float3(unpackHalf(l.z), unpackHalf(l.z >> 16), unpackHalf(l.w)), k.variant == 2 && level == 2 ? t * 0.18 : t);
     }
     o.blade = index;
     return o;

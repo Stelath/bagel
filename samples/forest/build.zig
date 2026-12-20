@@ -27,13 +27,31 @@ pub fn build(b: *std.Build) void {
         .{ .name = "rock", .source = generated.path(b, "rock.gltf") },
     };
     const assets = b.option([]const u8, "assets", "A folder of downloaded models that replace the stand-in meshes (see README.md)");
-    const meshes = if (assets) |root| localMeshes(b, root, generated) else &stand_in_meshes;
+    const base = if (assets) |root| localMeshes(b, root, generated) else &stand_in_meshes;
+    const meshes = b.allocator.alloc(bagel.MeshSource, base.len + 2) catch @panic("OOM");
+    @memcpy(meshes[0..base.len], base);
+    meshes[base.len] = .{ .name = "fern", .source = generated.path(b, "shrub.gltf") };
+    meshes[base.len + 1] = .{ .name = "stump", .source = generated.path(b, "rock.gltf") };
+    if (assets) |root| {
+        const fern = "polyhaven/models/fern_02/fern_02_2k.gltf";
+        const alpha = "polyhaven/models/fern_02/textures/fern_02_alpha_2k.png";
+        if (have(b, root, fern) and have(b, root, alpha)) meshes[base.len] = .{
+            .name = "fern",
+            .source = need(b, root, fern),
+            .node = "fern_02_a",
+            .alpha_masks = b.allocator.dupe(bagel.MeshSource.AlphaMask, &.{.{ .material = "fern_02", .image = need(b, root, alpha) }}) catch @panic("OOM"),
+        };
+        const stump = "fab/mossy_tree_stump_qdyf7_gltf_high/Mossy_Tree_Stump_qdyf7_High.gltf";
+        if (have(b, root, stump)) meshes[base.len + 1] = .{ .name = "stump", .source = need(b, root, stump), .triangle_budget = 30000, .max_texture_size = 2048 };
+    }
     // Baked here, since the world bake reads the trees' and shrubs' voxel forms for the canopy.
     const blobs = bagel.bakeMeshes(b, meshes);
     const world = worldBake(b, tests, blobs.desktop);
-    const desktop_world = world.generate(b, 8192)[1];
+    const desktop_world = world.generate(b, world.size)[1];
     // The browser holds its whole world in memory.
-    const web_world = world.generate(b, 2048)[1];
+    var browser = world;
+    browser.trees = null;
+    const web_world = browser.generate(b, 2048)[1];
     // Milestone 13's check 2 over both worlds' stream and heights.
     const water_check = b.addRunArtifact(world.water_check);
     water_check.addDirectoryArg(desktop_world);
@@ -195,10 +213,10 @@ fn need(b: *std.Build, root: []const u8, file: []const u8) std.Build.LazyPath {
 /// `zig build world-pictures -- <folder> [--seed N] [--size metres]` draws trial pictures.
 fn worldBake(b: *std.Build, tests: *std.Build.Step, blobs: []const std.Build.LazyPath) WorldBake {
     const seed = b.option(u32, "world-seed", "Seed of the generated world (default 1)") orelse 1;
-    const size = b.option(u32, "world-size", "Side of `zig build world`'s world in metres (default 8192)") orelse 8192;
+    const size = b.option(u32, "world-size", "Desktop world side in metres (default 8192)") orelse 8192;
     const format = bagel.worldFormatModule(b);
     const imports: []const std.Build.Module.Import = &.{ .{ .name = "world_format", .module = format }, .{ .name = "baked", .module = bagel.bakedFormatModule(b) } };
-    const bake: WorldBake = .{ .seed = seed, .blobs = blobs, .tool = b.addExecutable(.{ .name = "world", .root_module = b.createModule(.{
+    const bake: WorldBake = .{ .size = size, .trees = b.option(u32, "trees", "Exact desktop tree count, subject to spacing"), .seed = seed, .blobs = blobs, .tool = b.addExecutable(.{ .name = "world", .root_module = b.createModule(.{
         .root_source_file = b.path("tools/world/main.zig"),
         .target = b.graph.host,
         .optimize = .ReleaseFast,
@@ -232,6 +250,8 @@ fn worldBake(b: *std.Build, tests: *std.Build.Step, blobs: []const std.Build.Laz
 }
 
 const WorldBake = struct {
+    size: u32,
+    trees: ?u32,
     seed: u32,
     /// Empty while meshoptimizer is being fetched.
     blobs: []const std.Build.LazyPath,
@@ -248,6 +268,7 @@ const WorldBake = struct {
         const run = b.addRunArtifact(w.tool);
         const dir = run.addOutputDirectoryArg("world");
         run.addArgs(&.{ "--seed", b.fmt("{d}", .{w.seed}), "--size", b.fmt("{d}", .{size}) });
+        if (w.trees) |trees| run.addArgs(&.{ "--trees", b.fmt("{d}", .{trees}) });
         if (w.blobs.len > 0) for (canopy_kinds) |k| {
             run.addArg("--voxels");
             run.addPrefixedFileArg(b.fmt("{s}=", .{k[0]}), w.blobs[k[1]]);

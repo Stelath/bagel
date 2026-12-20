@@ -207,7 +207,12 @@ bool cloudSeen(float3 dir, out float cover, out float tau) {
     float2 at = sky.eye.xz + t * dir.xz - sky.cloud_drift.xy;
     // The detail's texels fall below a pixel from a few km: it fades out there.
     float detail = lerp(cloudTexel(at * 4.7).g, 0.5, smoothstep(1500, 6000, t));
-    float2 c = cloudAt(cloudTexel(at).r + 0.25 * (detail - 0.5));
+    // Two more samples along the rising view ray give the bank an upper
+    // silhouette. Keep the layer base anchored to the shadow field.
+    float shape = cloudTexel(at).r;
+    float2 rise = dir.xz * (125 / max(dir.y, 0.22));
+    float upper = max(cloudTexel(at + rise).r - 0.10, cloudTexel(at + 2 * rise).r - 0.25);
+    float2 c = cloudAt(max(shape, upper) + 0.32 * (detail - 0.5));
     float far = cloudFar(t);
     cover = lerp(c.x, sky.cloud_drift.z, far);
     tau = lerp(c.y * (0.6 + 0.8 * detail), sky.cloud_drift.w, far);
@@ -233,7 +238,7 @@ float3 cloudy(float3 clear, float3 dir) {
     float t = (sky.cloud.z - sky.eye.y) / mv;
     float2 at = sky.eye.xz + t * dir.xz - sky.cloud_drift.xy;
     float2 c = cloudAt(cloudTexel(at + l.xz / max(l.y, 0.3) * 200).r);
-    float lit = lerp(0.5 * (tau + c.x * c.y), sky.cloud_drift.w, cloudFar(t));
+    float lit = lerp(0.35 * tau + 0.65 * c.x * c.y, sky.cloud_drift.w, cloudFar(t));
 #endif
     float3 e = sky.sun_illuminance.rgb;
     float3 base = e * ms * max(diffuseThrough(lit) - exp(-lit / ms), 0) / PI;

@@ -17,6 +17,7 @@ struct Tile {
     float2 origin; // world x and z of its corner
     uint first;
     uint end;
+    float4 bank; // x is the upper water level for this tile
 };
 
 // cs_clamp's bindings first: under WebGPU's automatic layout its group holds only those.
@@ -118,7 +119,7 @@ void cs_main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
             // Past what all layers together could grow here, or thinned out: none, whatever the weights.
             float most = 0;
             for (uint l = 0; l < grass.layer_count; l++) most += grass.layers[l].far.a;
-            bool live = d < grass.radius && float(i) < most * grass.near / max(d, grass.near) * area && hash01(uint2(i, seed), 15) < grassKept(grass, d);
+            bool live = root.y > t.bank.x && d < grass.radius && float(i) < most * grass.near / max(d, grass.near) * area && hash01(uint2(i, seed), 15) < grassKept(grass, d);
             float q[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
             float total = 0;
             if (live) {
@@ -162,6 +163,23 @@ void cs_main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
                 float grow = saturate((quota - float(i)) / max(0.25 * quota, 1));
                 float end = smoothstep(0, 1, saturate((grass.radius - d) / (GRASS_SHRINK * grass.radius)));
                 float height = grass.layers[layer].colour.a * size * (0.7 + 0.6 * hash01(uint2(i, seed), 9)) * grow * end;
+                uint variant = 0;
+                uint plane = uint(grass.layers[layer].flowers.x);
+                if (plane != 0) {
+                    // Avoid sparse, tall stalks in the transition to bare stone.
+                    grow = smoothstep(0.0, 0.42, total / grass.layers[layer].far.a);
+                    height *= grow;
+                    float form = hash01(uint2(i, seed), 81);
+                    variant = form < 0.16 ? 1 : 0;
+                    if (form < 0.10) {
+                        float2 atMap = (xz - terrain.origin) / terrain.map_spacing;
+                        int2 texel = int2(clamp(floor(atMap + 0.5), 0, float(terrain.map_texels - 1)));
+                        float field = ground_weights.Load(int4(texel, plane, 0)).r;
+                        if (form < field * 0.10) variant = 2;
+                    }
+                    if (variant == 2) height *= 1.35;
+                    if (variant == 1) height *= 0.7;
+                }
                 float2 away = xz - centre;
                 float2 random = float2(cos(hash01(uint2(i, seed), 10) * 2 * PI), sin(hash01(uint2(i, seed), 10) * 2 * PI));
                 float2 facing = (dot(away, away) > 1e-8 ? normalize(away) : random) * (2 * inside - 1) + random * 0.6;
@@ -170,7 +188,7 @@ void cs_main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
                 keep = height > 0.004 && sphereInFrustum(root + float3(0, 0.5 * height, 0), height + width);
                 float lod_at = 0.8 + 0.4 * hash01(uint2(i, seed), 11);
                 level = d < grass.lod1 * lod_at ? 0 : (d < grass.lod2 * lod_at ? 1 : 2);
-                blade = uint4(asuint(root), packBlade(height, angle, layer));
+                blade = uint4(asuint(root), packBlade(height, angle, layer) | (variant << 22));
                 if (keep) local = counts[level].add(1);
             }
         }

@@ -1,4 +1,4 @@
-//! `world <output folder> [--seed N] [--size metres] [--threads N] [--voxels KIND=FILE]...`: generates the forest
+//! `world <output folder> [--seed N] [--size metres] [--trees N] [--threads N] [--voxels KIND=FILE]...`: generates the forest
 //! sample's world and writes the files the engine reads into the folder (see world.zig and src/world/format.zig in the
 //! engine). The full world is 8192 m; the browser's is 2048 m. Threads default to one per core and never change the
 //! bytes. With each kind's baked mesh (`--voxels conifer=conifer.bglm`), it writes the canopy maps from their voxel forms.
@@ -29,6 +29,9 @@ pub fn main(init: std.process.Init) !u8 {
             params.seed = try std.fmt.parseInt(u32, value, 10);
         } else if (std.mem.eql(u8, args[i], "--size")) {
             params.size = @floatFromInt(try std.fmt.parseInt(u32, value, 10));
+        } else if (std.mem.eql(u8, args[i], "--trees")) {
+            params.trees = try std.fmt.parseInt(u32, value, 10);
+            if (params.trees.? == 0) return error.BadTreeCount;
         } else if (std.mem.eql(u8, args[i], "--threads")) {
             pool.threads = try std.fmt.parseInt(usize, value, 10);
         } else if (std.mem.eql(u8, args[i], "--voxels")) {

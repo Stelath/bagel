@@ -37,6 +37,7 @@ const start_relief = 60;
 
 pub const Params = struct {
     seed: u32 = 1,
+    trees: ?u32 = null,
     /// Side of the world in metres: a multiple of 256 from 512 up.
     size: f32 = placement.full_size,
     targets: density.Targets = .{},
@@ -55,6 +56,7 @@ pub const map_names = blk: {
 };
 
 pub const World = struct {
+    requested_trees: usize,
     seed: u32,
     size: f32,
     n: usize,
@@ -104,6 +106,7 @@ pub fn generate(gpa: std.mem.Allocator, io: std.Io, p: Params) !World {
     const seed = p.seed;
     var out: World = undefined;
     out.seed = seed;
+    out.requested_trees = p.trees orelse placement.treeCount(p.size);
     out.size = p.size;
     out.n = n;
     var clock = std.Io.Timestamp.now(io, .awake);
@@ -232,7 +235,7 @@ pub fn generate(gpa: std.mem.Allocator, io: std.Io, p: Params) !World {
     Lap.lap(&out, io, &clock, 4);
 
     // 6. Placement.
-    out.placed = try placement.place(gpa, .{ .size = p.size, .seed = seed, .ground = out.ground, .water = out.water, .maps = out.densityMaps(), .trees = placement.treeCount(p.size) });
+    out.placed = try placement.place(gpa, .{ .size = p.size, .seed = seed, .ground = out.ground, .water = out.water, .maps = out.densityMaps(), .trees = out.requested_trees });
     errdefer out.placed.deinit(gpa);
     Lap.lap(&out, io, &clock, 5);
 
@@ -294,7 +297,12 @@ pub fn write(gpa: std.mem.Allocator, io: std.Io, w: World, dir: std.Io.Dir) !Wri
     };
     var densest: u32 = 0;
     const k = placement.kind_count;
-    for (0..w.grid.side * w.grid.side) |i| densest = @max(densest, w.grid.starts[(i + 1) * k] - w.grid.starts[i * k]);
+    const sizes = try gpa.alloc(u32, w.grid.side * w.grid.side);
+    defer gpa.free(sizes);
+    for (sizes, 0..) |*size, i| {
+        size.* = w.grid.starts[(i + 1) * k] - w.grid.starts[i * k];
+        densest = @max(densest, size.*);
+    }
     const index_bytes = try format.writeIndex(gpa, .{
         .seed = w.seed,
         .size = w.size,
@@ -312,6 +320,7 @@ pub fn write(gpa: std.mem.Allocator, io: std.Io, w: World, dir: std.Io.Dir) !Wri
         .densest = densest,
         .kinds = .of(&kind_names),
         .kind_totals = &totals,
+        .region_counts = sizes,
     });
     defer gpa.free(index_bytes);
     result.index = try Out.file(&sha, io, dir, "index.bin", index_bytes);

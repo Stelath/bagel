@@ -58,6 +58,7 @@ pub const Layer = struct {
     /// One byte per map texel, `Index.texels` square, as the world's maps: how much of the ground there is this
     /// layer. Each texel's weights are divided by their sum, so they need not add up to 255.
     weights: []const u8,
+    flowers: ?[]const u8 = null,
     /// What the layer grows, if anything: src/render/grass.zig's.
     blades: ?@import("grass.zig").Blades = null,
 };
@@ -364,6 +365,8 @@ pub const Terrain = struct {
         }
         t.heights = try d.createTexture(.{ .width = @intCast(n), .height = @intCast(n), .format = .r16_uint, .usage = .{ .sampled = true, .copy_dst = true } });
         d.writeTexture(t.heights, 0, 0, std.mem.sliceAsBytes(samples));
+        // Density planes follow the normalized weights in the same texture array.
+        var plane: u32 = @intCast((layers.len + 3) / 4);
         t.weights = try weightTexture(d, allocator, index.texels, layers);
         t.arrays = try setArrays(d, allocator, layers, max_side);
         for (layers, 0..) |l, i| {
@@ -372,7 +375,8 @@ pub const Terrain = struct {
             for (l.set.vertices) |v| extent = @max(extent, v.position[0]);
             const base = meanTexel(l.set, m.base_color_texture);
             t.ground.mean[i] = .{ srgbToLinear(base[0]), srgbToLinear(base[1]), srgbToLinear(base[2]), @as(f32, @floatFromInt(base[3])) / 255 };
-            t.ground.tiling[i] = .{ 1 / extent, @as(f32, @floatFromInt(meanTexel(l.set, m.metallic_roughness_texture)[1])) / 255 * m.roughness_factor, 0, 0 };
+            t.ground.tiling[i] = .{ 1 / extent, @as(f32, @floatFromInt(meanTexel(l.set, m.metallic_roughness_texture)[1])) / 255 * m.roughness_factor, if (l.flowers != null) @floatFromInt(plane) else 0, 0 };
+            if (l.flowers != null) plane += 1;
         }
         t.ground_buffer = try d.createBuffer(.{ .size = @sizeOf(GroundUniform), .usage = .{ .uniform = true, .copy_dst = true } });
         d.writeBuffer(t.ground_buffer, 0, std.mem.asBytes(&t.ground));
@@ -433,7 +437,7 @@ pub const Terrain = struct {
         return .{
             .{ .buffer = t.view_buffer },   .{ .buffer = t.uniform_buffer }, .{ .buffer = t.patch_buffer }, .{ .texture = t.heights },
             .{ .buffer = t.ground_buffer }, .{ .texture = t.weights },       .{ .texture = t.arrays[0] },   .{ .texture = t.arrays[1] },
-            .{ .texture = t.arrays[2] },    .{ .sampler = t.sampler },     .{ .texture = t.contact },
+            .{ .texture = t.arrays[2] },    .{ .sampler = t.sampler },       .{ .texture = t.contact },
         };
     }
 
@@ -450,13 +454,21 @@ pub const Terrain = struct {
     /// The layers' weights, four to a layer of an `rgba8_unorm` array, with a mip chain of 2x2 averages.
     fn weightTexture(d: *gpu.Device, allocator: std.mem.Allocator, side: u32, layers: []const Layer) !gpu.Texture {
         const levels = std.math.log2_int(u32, side) + 1;
-        const array_layers: u32 = @intCast((layers.len + 3) / 4);
+        const weights = (layers.len + 3) / 4;
+        var planes: [max_layers][]const u8 = undefined;
+        var count: usize = 0;
+        for (layers) |l| if (l.flowers) |flowers| {
+            if (flowers.len != @as(usize, side) * side) return error.InvalidMapSize;
+            planes[count] = flowers;
+            count += 1;
+        };
+        const array_layers: u32 = @intCast(weights + count);
         const texture = try d.createTexture(.{ .width = side, .height = side, .dimension = .@"2d_array", .layers = array_layers, .mip_levels = levels, .format = .rgba8_unorm, .usage = .{ .sampled = true, .copy_dst = true } });
         var texels = try allocator.alloc([4]u8, side * side);
         defer allocator.free(texels);
         for (0..array_layers) |a| {
             for (texels, 0..) |*texel, i| inline for (0..4) |c| {
-                texel[c] = if (a * 4 + c < layers.len) layers[a * 4 + c].weights[i] else 0;
+                texel[c] = if (a >= weights) planes[a - weights][i] else if (a * 4 + c < layers.len) layers[a * 4 + c].weights[i] else 0;
             };
             var s = side;
             for (0..levels) |level| {

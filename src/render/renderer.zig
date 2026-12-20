@@ -250,6 +250,7 @@ pub const Renderer = struct {
     meter: Meter,
     /// Temporal anti-aliasing and render scale, on by default: `taa.on`, `taa.scale`, and `taa.cut()` when the camera jumps.
     taa: Taa,
+    last_wind: ?shared.Wind = null,
     /// The world's water, from `drawWater` on: `water.on`, `water.ripples`.
     water: ?water.Water = null,
 
@@ -619,12 +620,21 @@ pub const Renderer = struct {
         });
     }
 
-    /// Culls, selects and draws everything into `frame`, lit by `environment`. First builds the stream if a
-    /// baked mesh or instance was added, and the targets if the surface changed size.
+    /// Active prefix of the allocated instance buffers.
+    pub fn activeCount(self: *const Renderer) u32 {
+        // Keep a single empty entry for paths that clear indirect arguments.
+        const capacity_now = self.stream.?.instance_count;
+        const s = if (self.streamed) |*streaming| streaming else return capacity_now;
+        return @max(1, capacity_now - s.capacity() + s.activeEnd());
+    }
+
+    /// Culls, selects and draws the scene, building targets and buffers on demand.
     pub fn render(self: *Renderer, allocator: std.mem.Allocator, frame: *gpu.Frame, unjittered: View, environment: Environment) !void {
         const d = self.device;
         if (!self.taa.on) self.taa.cut();
         const size = self.taa.sceneSize(d.size());
+        const wind = windOf(environment);
+        defer self.last_wind = wind;
         const view = self.taa.frameView(unjittered, d.size());
         const dither, const salt = self.taa.noise();
         if (self.stale) {
@@ -651,17 +661,18 @@ pub const Renderer = struct {
             .proj_px = v.proj_px,
             .threshold_px = v.threshold_px,
             .near = v.near,
-            .instance_total = stream.instance_count,
+            .instance_total = self.activeCount(),
             .capacity = @min(self.capacity, pair_capacity),
             .stride = pair_capacity,
             .band = self.far.band,
             .switch_px = self.far.switch_px,
             .far_positions = stream.far_positions,
-            .walk_threads = walkThreads(stream.instance_count),
+            .walk_threads = walkThreads(self.activeCount()),
             .dither = dither,
             .frame = salt,
             .handover = self.far.handover,
             .handover_band = self.far.handover_band,
+            .wind = wind,
         }));
         d.writeBuffer(self.tone_buffer, 0, std.mem.asBytes(&shared.Tone{
             .exposure = environment.exposureScale() * light_unit,
@@ -673,7 +684,7 @@ pub const Renderer = struct {
         if (self.terrain) |*t| t.prepare(d, view.view_proj, v, view.ray, size);
         if (self.canopy) |*c| c.prepare(d, &self.terrain.?.selection, v, self.far.handover);
         if (self.grass) |*g| {
-            g.prepare(d, &self.terrain.?, v, environment.sunDirection());
+            g.prepare(d, &self.terrain.?, v, environment.sunDirection(), if (self.water) |*w| &w.levels else null);
             if (!g.drawn() and self.terrain.?.ground.contact != 0) try self.terrain.?.setContact(d, null, sky_bindings, self.sky.resources());
         }
         const grass = if (self.grass) |*g| if (g.drawn()) g else null else null;
@@ -719,7 +730,7 @@ pub const Renderer = struct {
         if (select) {
             compute.setPipeline(self.select_pipelines[0]);
             compute.setBindGroup(targets.select_groups[0]);
-            compute.dispatch(std.math.divCeil(u32, stream.instance_count, workgroup_size) catch unreachable);
+            compute.dispatch(std.math.divCeil(u32, self.activeCount(), workgroup_size) catch unreachable);
         }
         compute.end();
         if (select) {
@@ -727,7 +738,7 @@ pub const Renderer = struct {
             self.label("walk");
             compute.setPipeline(self.select_pipelines[1]);
             compute.setBindGroup(targets.select_groups[1]);
-            compute.dispatch(walkThreads(stream.instance_count) / workgroup_size);
+            compute.dispatch(walkThreads(self.activeCount()) / workgroup_size);
             compute.end();
             self.sortFar(frame, 0);
             // Pass two's voxel draws start after pass one's, which the resolve needs whether or not it runs.
@@ -835,7 +846,7 @@ pub const Renderer = struct {
         self.meter.draw(frame, meter_group);
         if (self.taa.on) {
             self.label("taa");
-            tone_group = try self.taa.draw(d, frame, unjittered, scene, targets.depth, environment.exposureScale() * light_unit, self.tone_pipeline, self.tone_buffer, self.meter.adapted);
+            tone_group = try self.taa.draw(d, frame, unjittered, scene, targets.depth, environment.exposureScale() * light_unit, self.tone_pipeline, self.tone_buffer, self.meter.adapted, .{ .ids = targets.ids, .draws = stream.draws, .instances = stream.instances, .now = wind, .last = self.last_wind orelse wind });
         }
         pass = frame.beginRenderPass(.{});
         self.label("tone");
@@ -1302,4 +1313,25 @@ fn splat(x: f32) math.Vec3 {
 
 fn vec4(v: math.Vec3) [4]f32 {
     return .{ v[0], v[1], v[2], 0 };
+}
+
+/// the wind of `e` as the shaders take it: phases and scrolls wrapped here in 64 bits, so they never lose precision.
+pub fn windOf(e: Environment) shared.Wind {
+    const w = e.weather;
+    if (w.wind_speed <= 0) return .{};
+    const strength = @min(w.wind_speed, 20) / 10;
+    const t = e.seconds;
+    const tau = std.math.tau;
+    const sway = @mod(t * 0.25, 1) * tau;
+    const branch = @mod(t * 0.9, 1) * tau;
+    const flutter = @mod(t * 3.1, 1) * tau;
+    const period = 40.0 * 64.0; // shared.slang's GUST_CELL times GUST_PERIOD
+    const dir: [2]f32 = .{ @cos(w.wind_direction), @sin(w.wind_direction) };
+    // The most windOffset moves a point at strength 1, including the branch and leaf motion.
+    const reach = 0.15 * 4 * (0.4 + 0.8 + 0.3) * 1.02 + 0.05 * 1.5 + 0.015 * 1.3 * 1.25;
+    return .{
+        .field = .{ dir[0], strength, dir[1], strength * reach },
+        .wave = .{ @floatCast(@sin(sway)), @floatCast(@cos(sway)), @floatCast(@sin(branch)), @floatCast(@cos(branch)) },
+        .flutter = .{ @floatCast(@sin(flutter)), @floatCast(@cos(flutter)), @floatCast(@mod(@as(f64, dir[0] * w.wind_speed) * t, period)), @floatCast(@mod(@as(f64, dir[1] * w.wind_speed) * t, period)) },
+    };
 }

@@ -225,6 +225,15 @@ fn treesAt(in: Inputs, i: usize, wx: f32, wz: f32, forest: f32) f32 {
     return forest + (1 - forest) * (singles + 0.1 * banks);
 }
 
+/// The seed-one trail through the open meadow to the stream. Positions are
+/// in centred world metres, shared by ground cover and instance placement.
+pub fn path(size: f32, seed: u32, x: f32, z: f32) f32 {
+    if (size != 8192 or seed != 1 or z < -2700 or z > -2434 or x < -2930 or x > -2710) return 0;
+    const t = (z + 2700) / 266;
+    const centre = -2740 - 159 * t + 10 * @sin(t * 15) + 4 * @sin(t * 31);
+    return (1 - noise.smoothstep(1, 4.5, @abs(x - centre))) * noise.smoothstep(0, 0.04, t) * noise.smoothstep(1, 0.96, t);
+}
+
 pub fn quantise(v: f32) u8 {
     return @intFromFloat(@round(std.math.clamp(v, 0, 1) * 255));
 }

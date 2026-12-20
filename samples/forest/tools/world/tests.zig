@@ -29,7 +29,7 @@ const size = 1024;
 /// SHA-256 over every output of the 1024 m world for seed 1 (see world.Written). Both Debug and
 /// ReleaseFast run this test, so a match here means every mode and thread count writes the same bytes.
 /// It changes whenever the generator does: print the new one with `zig build world -Dworld-size=1024`.
-const expected = "427300e8568991e1a28eba4db917ca56ca609989c4543d6c73f2904b1beaf026";
+const expected = "6d9c7b90683d4cf4259be98d2d2e7dc3699ed65b371e2c2def41b065c73ac512";
 
 test "same seed, same bytes, for 1, 3 and 10 threads" {
     const gpa = testing.allocator;
@@ -231,4 +231,13 @@ test "a world's instances, height map, region and index files" {
     };
     try testing.expectEqual(w.placed.instances.len, seen);
     try testing.expectEqual(@as(usize, x.densest), densest);
+}
+
+test "a four-region world carves a stream and respects a custom tree count" {
+    const w = try world.generate(testing.allocator, testing.io, .{ .size = 512, .trees = 5800 });
+    defer w.deinit(testing.allocator);
+    try testing.expectEqual(2, w.regionSide());
+    try testing.expect(w.stream.lines[0].len >= 2);
+    try check.verify(w);
+    try testing.expectEqual(5800, w.requested_trees);
 }

@@ -114,6 +114,8 @@ pub const GroundLayer = struct {
     map: []const u8,
     /// Grass blades the layer grows where it has the weight, if any; `--without grass` leaves them out.
     blades: ?Blades = null,
+    /// Optional density of flowering tips, sampled independently of ground coverage.
+    flowers: ?[]const u8 = null,
 };
 
 pub const Blades = @import("render/grass.zig").Blades;
@@ -150,9 +152,33 @@ pub const WorldDrawing = struct {
     water: ?WorldWater = null,
 };
 
+pub const Quality = enum { auto, native, balanced, fast };
+
 /// Engine state handed to the game's `init` and `update`. An entry point runs
 /// `App.init`, `game.init` once, then `game.update` and `App.render` each frame.
 pub const App = struct {
+    /// Fixed output-independent presets. Apply after opening the world.
+    pub fn setQuality(self: *App, quality: Quality) void {
+        const taa = &self.renderer.taa;
+        taa.scale = switch (quality) {
+            .auto => null,
+            .native => 1,
+            .balanced => 0.85,
+            .fast => 2.0 / 3.0,
+        };
+        self.error_px = switch (quality) {
+            .fast => 1.5,
+            .balanced => 1.15,
+            else => 1,
+        };
+        if (self.renderer.grass) |*g| g.range_scale = switch (quality) {
+            .fast => 0.75,
+            .balanced => 0.9,
+            else => 1,
+        };
+        taa.cut();
+    }
+
     /// Set to end the run after this frame.
     quit: bool = false,
     camera: Camera = .{},
@@ -170,6 +196,8 @@ pub const App = struct {
     read: ?union(enum) { buffer: struct { gpu.Buffer, u64 }, texture: gpu.Texture } = null,
     /// Most error a drawn cluster may show, in pixels.
     error_px: f32 = 1,
+    /// Actual elapsed time for interactive rendering. Captures use the fixed default.
+    frame_seconds: f64 = 1.0 / 60.0,
     /// The engine's allocator, also for the game's own use.
     allocator: std.mem.Allocator,
     /// The engine's I/O; in the browser every call fails.
@@ -253,6 +281,7 @@ pub const App = struct {
         var read: usize = 0;
         defer for (layers[0..read], blobs[0..read]) |l, blob| {
             self.allocator.free(l.weights);
+            if (l.flowers) |f| self.allocator.free(f);
             files.free(self.allocator, blob);
         };
         for (layers, blobs, d.ground) |*l, *blob, g| {
@@ -262,6 +291,7 @@ pub const App = struct {
                 return err;
             } };
             read += 1;
+            if (g.flowers) |map_name| l.flowers = try w.readMap(self.allocator, map_name);
         }
         try self.renderer.drawWorld(self.allocator, w, kinds, layers);
         if (d.water) |water| try self.renderer.drawWater(self.allocator, w.stream, w.ground, .{ .absorption = water.absorption, .scattering = water.scattering });
@@ -332,9 +362,9 @@ pub const App = struct {
                 i.* += 1;
             };
         };
+        if (r.water) |*water| water.step = @floatCast(self.frame_seconds);
         try r.render(self.allocator, &frame, self.view(), self.environment);
-        // A fixed step a frame, as the water's clock, so benchmarks and sequences repeat.
-        self.environment.seconds += 1.0 / 60.0;
+        self.environment.seconds += self.frame_seconds;
         if (self.stats_set) |i| if (i <= sets.len + shadow.cascade_count and !self.stats_pending) {
             if (i < sets.len)
                 frame.readBuffer(sets[i].args, 0, @sizeOf(shared.DrawArgs))

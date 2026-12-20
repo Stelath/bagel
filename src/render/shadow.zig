@@ -391,13 +391,13 @@ pub const Cascades = struct {
             .proj_px = sun_distance / s.texel / voxel_texels,
             .threshold_px = @as(f32, error_texels) / voxel_texels,
             .near = 0.1,
-            .instance_total = st.instance_count,
+            .instance_total = r.activeCount(),
             .capacity = pair_capacity,
             .stride = pair_capacity,
             .band = r.far.band,
             .switch_px = r.far.switch_px / voxel_texels,
             .far_positions = st.far_positions,
-            .walk_threads = render.walkThreads(st.instance_count),
+            .walk_threads = render.walkThreads(r.activeCount()),
         }));
         const back = radii[k] * snap;
         const planes = region(view, back);
@@ -436,13 +436,13 @@ pub const Cascades = struct {
         r.label(label[0]);
         compute.setPipeline(r.select_pipelines[0]);
         compute.setBindGroup(groups.select[k][0]);
-        compute.dispatch(std.math.divCeil(u32, st.instance_count, 64) catch unreachable);
+        compute.dispatch(std.math.divCeil(u32, r.activeCount(), 64) catch unreachable);
         compute.end();
         compute = frame.beginComputePass();
         r.label(label[0]);
         compute.setPipeline(r.select_pipelines[1]);
         compute.setBindGroup(groups.select[k][1]);
-        compute.dispatch(render.walkThreads(st.instance_count) / 64);
+        compute.dispatch(render.walkThreads(r.activeCount()) / 64);
         compute.end();
         if (st.far_level_count > 0) {
             compute = frame.beginComputePass();

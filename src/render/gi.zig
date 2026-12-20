@@ -70,6 +70,9 @@ pub const Light = struct {
 };
 
 pub const Clipmap = struct {
+    pub const Counts = [level_count]u32;
+    pub const max_contributors = list_capacity;
+
     /// `level_count * cells` float4s, by level then storage index.
     grid: gpu.Buffer,
     /// `accum_words` per cell of the level being built.
@@ -134,7 +137,7 @@ pub const Clipmap = struct {
         var c: Clipmap = .{
             .grid = try d.createBuffer(.{ .size = level_count * cells * 16, .usage = storage }),
             .accum = try d.createBuffer(.{ .size = cells * accum_words * 4, .usage = storage }),
-            .list = try d.createBuffer(.{ .size = (level_count + list_capacity) * 4, .usage = storage }),
+            .list = try d.createBuffer(.{ .size = (level_count + list_capacity) * 4, .usage = .{ .storage = true, .copy_dst = true, .copy_src = true } }),
             .uniforms = undefined,
             .history = try d.createTexture(.{ .width = light_size[0], .height = light_size[1], .format = .rgba16_float, .usage = .{ .render_target = true, .sampled = true } }),
             .list_pipeline = try d.createComputePipeline(.{ .module = build, .entry = "cs_list", .workgroup_size = 64, .bindings = build_bindings[0..6] }),
@@ -236,7 +239,7 @@ pub const Clipmap = struct {
             g.origin[level] = .{ wanted[level][0], wanted[level][1], wanted[level][2], 1 };
             g.level = @intCast(level);
             d.writeBuffer(c.uniforms[level], 0, std.mem.asBytes(&g));
-            const instances = r.stream.?.instance_count;
+            const instances = r.activeCount();
             if (instances > 0) {
                 c.dispatch(r, frame, "gi list", c.list_pipeline, groups.list[level], std.math.divCeil(u32, instances, 64) catch unreachable);
                 c.dispatch(r, frame, "gi splat", c.splat_pipeline, groups.splat[level], splat_threads / 64);
@@ -249,7 +252,9 @@ pub const Clipmap = struct {
             c.resweep = false;
             c.stale = @splat(true);
         }
-        if (count > 0) d.writeBuffer(c.list, 0, &std.mem.zeroes([level_count * 4]u8));
+        // Keep the previous build count on unchanged levels so the benchmark
+        // can report actual demand, including contributors above the cap.
+        if (count == level_count) d.writeBuffer(c.list, 0, &std.mem.zeroes([level_count * 4]u8)) else if (count == 1) d.writeBuffer(c.list, @as(u64, picks[0]) * 4, &std.mem.zeroes([4]u8));
         c.built_last = @intCast(count);
         c.builds += count;
 
@@ -303,7 +308,7 @@ pub const Clipmap = struct {
         for (0..level_count) |level| {
             const u = c.uniforms[level];
             const build = [_]gpu.Resource{
-                .{ .buffer = r.view_buffer }, .{ .buffer = u }, .{ .buffer = st.instances }, .{ .buffer = st.instance_meshes }, .{ .buffer = st.meshes },
+                .{ .buffer = r.view_buffer }, .{ .buffer = u },         .{ .buffer = st.instances }, .{ .buffer = st.instance_meshes }, .{ .buffer = st.meshes },
                 .{ .buffer = c.list },        .{ .buffer = st.voxels }, .{ .buffer = c.accum },
             };
             g.list[level] = try d.createBindGroup(c.list_pipeline, build[0..6]);

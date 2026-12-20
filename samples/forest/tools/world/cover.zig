@@ -37,6 +37,13 @@ pub fn cover(in: density.Inputs, i: usize, grass: f32, rock: f32, conifer: f32, 
     out[@backingInt(Layer.meadow)] = soil * open * (1 - 0.6 * wet);
     out[@backingInt(Layer.moss)] = soil * wet * (1 - 0.4 * open);
     out[@backingInt(Layer.litter)] = soil * (1 - open) * (1 - wet);
+    const size = @as(f32, @floatFromInt(in.m)) * in.spacing;
+    const worn = density.path(size, in.seed, wx - size / 2, wz - size / 2);
+    // Keep exposed stream bed and rock. Trampled organic soil grades into gravel.
+    const worn_ground = worn * (out[0] + out[1] + out[2]);
+    inline for (0..3) |k| out[k] *= 1 - worn;
+    out[@backingInt(Layer.litter)] += worn_ground * 0.55;
+    out[@backingInt(Layer.pebbles)] += worn_ground * 0.45;
     return out;
 }
 

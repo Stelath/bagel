@@ -123,6 +123,8 @@ void walk(uint index, uint lane, Instance inst, BakedMesh mesh, float3 centre, f
         if (pixels(view, inst, cl.self_sphere, cl.self_error) > view.threshold_px) continue;
         float3 sc = inst.position + rotate(inst.rotation, cl.sphere.xyz) * inst.scale;
         float sr = cl.sphere.w * inst.scale;
+        // The moving leaf clusters stay within the maximum tip displacement.
+        if (cl.list == (ALPHA_TESTED_LIST | TWO_SIDED_LIST)) sr += view.wind.field.w;
         if ((occlusion.flags & CULL_FRUSTUM) != 0 && !inFrustum(sc, sr)) continue;
         if (!casts(sc, sr)) continue;
         if ((occlusion.flags & CULL_CONES) != 0 && facesAway(inst, cl.cone, sc, sr)) continue;
@@ -157,6 +159,7 @@ void cs_first(uint3 id : SV_DispatchThreadID) {
     Instance inst = instances[index];
     float3 centre = inst.position + rotate(inst.rotation, mesh.bounds.xyz) * inst.scale;
     float radius = mesh.bounds.w * inst.scale;
+    radius += view.wind.field.w;
     if (!inFrustum(centre, radius) || !casts(centre, radius)) return;
     counts[0].instances.add(1);
     if ((occlusion.flags & CULL_INSTANCES) != 0 && hidden(centre, radius)) {
@@ -179,7 +182,8 @@ void cs_walk(uint3 id : SV_DispatchThreadID) {
         BakedMesh mesh = meshes[instance_meshes[index]];
         Instance inst = instances[index];
         float3 centre = inst.position + rotate(inst.rotation, mesh.bounds.xyz) * inst.scale;
-        walk(index, i % WALK_LANES, inst, mesh, centre, mesh.bounds.w * inst.scale, entry >> 28, true);
+        float radius = mesh.bounds.w * inst.scale;
+        walk(index, i % WALK_LANES, inst, mesh, centre, radius + view.wind.field.w, entry >> 28, true);
     }
 }
 
@@ -193,6 +197,7 @@ void cs_second(uint3 id : SV_DispatchThreadID) {
         Instance inst = instances[index];
         float3 centre = inst.position + rotate(inst.rotation, mesh.bounds.xyz) * inst.scale;
         float radius = mesh.bounds.w * inst.scale;
+        radius += view.wind.field.w;
         if (hidden(centre, radius)) continue;
         float d = length(centre - view.eye.xyz);
         FarClass f = handOver(view, farClass(view, mesh, inst.scale, d), d);
@@ -206,6 +211,8 @@ void cs_second(uint3 id : SV_DispatchThreadID) {
         Selectable cl = clusters[c & CLUSTER_MASK];
         Instance inst = instances[instance];
         float3 sc = inst.position + rotate(inst.rotation, cl.sphere.xyz) * inst.scale;
-        if (!hidden(sc, cl.sphere.w * inst.scale)) emit(instance, c & CLUSTER_MASK, cl, c >> 28, false);
+        float sr = cl.sphere.w * inst.scale;
+        if (cl.list == (ALPHA_TESTED_LIST | TWO_SIDED_LIST)) sr += view.wind.field.w;
+        if (!hidden(sc, sr)) emit(instance, c & CLUSTER_MASK, cl, c >> 28, false);
     }
 }

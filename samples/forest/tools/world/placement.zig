@@ -9,7 +9,7 @@ const Ground = @import("ground.zig").Ground;
 const density = @import("density.zig");
 
 /// The kinds this generator places. Files name them (the index file's kind list) instead of numbering a shared enum.
-pub const Kind = enum(u8) { broadleaf, conifer, shrub, rock };
+pub const Kind = enum(u8) { broadleaf, conifer, shrub, rock, fern, stump };
 pub const kind_count = std.enums.values(Kind).len;
 
 /// 32 bytes, the region file's record (src/world/format.zig).
@@ -29,6 +29,8 @@ pub const rules = std.enums.EnumArray(Kind, Rule).init(.{
     .broadleaf = .{ .radius = 3.2, .max_slope = 0.577, .water = 1.5 }, // 30 degrees
     .conifer = .{ .radius = 3.2, .max_slope = 0.700, .water = 1.5 }, // 35 degrees
     .shrub = .{ .radius = 2.4, .max_slope = 0.700, .water = 0.6 }, // 35 degrees
+    .fern = .{ .radius = 1, .max_slope = 0.7, .water = 0.6 },
+    .stump = .{ .radius = 1, .max_slope = 0.7, .water = 0.6 },
     .rock = .{ .radius = 2.5, .max_slope = 1.192, .water = 0.3 }, // 50 degrees
 });
 
@@ -79,6 +81,7 @@ pub const World = struct {
 
     fn allowed(w: World, kind: Kind, x: f32, z: f32) bool {
         const r = rules.get(kind);
+        if (density.path(w.size, w.seed, x, z) > 0.2) return false;
         return w.ground.slope(x, z) <= r.max_slope and w.water.edge(x, z) >= r.water;
     }
 };
@@ -150,6 +153,19 @@ fn thin(gpa: std.mem.Allocator, w: World, layer: poisson.Layer, kind: Kind, gain
             p.* = .{ poisson.empty, poisson.empty };
             continue;
         }
+        // Keep the existing Poisson spacing, changing only the understory mix.
+        // A fallen stump belongs under trees. Ferns prefer moist ground.
+        if (kind == .shrub) {
+            const u = noise.unit(noise.mix(h +% 91));
+            const forest = w.maps.at(.broadleaf, p[0], p[1]) + w.maps.at(.conifer, p[0], p[1]);
+            const bank = w.water.edge(p[0], p[1]) < 12;
+            const detail: Kind = if (u < 0.07 and forest > 0.2) .stump else if (u < @as(f32, if (bank) 0.65 else 0.28)) .fern else .shrub;
+            if (detail != .shrub) {
+                try kinds.append(gpa, detail);
+                try list.append(gpa, instance(w, p.*, h, 0.7 + 0.65 * noise.unit(noise.mix(h +% 92)), 0.04));
+                continue;
+            }
+        }
         try kinds.append(gpa, kind);
         try list.append(gpa, if (kind == .shrub) instance(w, p.*, h, shrubScale(h), 0.07) else instance(w, p.*, h, rockScale(h), 0));
     };
@@ -194,6 +210,7 @@ fn rockScale(h: u32) f32 {
 /// smallest keys win, which is thinning by density with the threshold chosen to hit the count.
 /// Unkept candidates are emptied from the layer so later layers only avoid real trunks.
 fn selectTrees(gpa: std.mem.Allocator, w: World, trees: poisson.Layer, kinds: *std.ArrayList(Kind), list: *std.ArrayList(Instance)) !struct { usize, f32 } {
+    if (w.trees == 0) return error.BadTreeCount;
     var keys: std.ArrayList(u64) = .empty;
     defer keys.deinit(gpa);
     for (trees.points, trees.hash, 0..) |p, h, i| if (p[0] != poisson.empty) {

@@ -58,6 +58,18 @@ pub const View = extern struct {
     /// Past this distance instances give way to the canopy over `handover_band` metres (`lod.Far`); 0 for none.
     handover: f32 = 0,
     handover_band: f32 = 0,
+    /// the wind, all zero for none (the sun's cascades draw still).
+    wind: Wind = .{},
+};
+
+/// the wind as shaders/shared.slang's `windOffset` takes it.
+pub const Wind = extern struct {
+    /// x, z: unit direction it blows towards; y: strength, 1 for 10 m/s; w: metres any point may move, for culling.
+    field: [4]f32 = @splat(0),
+    /// sin and cos of the sway's phase, then of the branches'.
+    wave: [4]f32 = @splat(0),
+    /// sin and cos of the leaves' flutter, then the gust field's scroll in metres.
+    flutter: [4]f32 = @splat(0),
 };
 
 /// What shaders/taa.slang gets.
@@ -77,6 +89,11 @@ pub const Taa = extern struct {
     sharpness: f32,
     /// 0 for no history, 2 for history from the same view (the camera stood still), 1 for another.
     valid: u32,
+    /// (ndc x, ndc y, reversed depth, 1) to the world position times the depth; last frame's view; the wind now and then.
+    from_screen: [4][4]f32 = @splat(@splat(0)),
+    last_view_proj: [4][4]f32 = @splat(@splat(0)),
+    wind: Wind = .{},
+    last_wind: Wind = .{},
 };
 
 /// A baked mesh in the geometry stream.

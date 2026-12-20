@@ -36,6 +36,7 @@ export fn bagel_init(smoke: bool) bool {
 
 /// One frame of the game, `dt` in seconds. Returns false on error.
 export fn bagel_frame(dt: f32) bool {
+    app.frame_seconds = dt;
     game.update(&app, dt) catch |err| return failed("game update", err);
     app.input.nextFrame();
     app.render() catch |err| return failed("render", err);

@@ -224,7 +224,12 @@ Surface groundSurface(float3 position, float3 normal, float3 p_dx, float3 p_dy) 
             }
         }
         float3 layer = lerp(lerp(first, second, near), normal, far);
-        base += b * colours[j].rgb;
+        float3 colour = colours[j].rgb;
+        if (ground.tiling[id].z > 0) {
+            float bloom = ground_weights.SampleGrad(ground_sampler, float3(map, ground.tiling[id].z), p_dx.xz * scale, p_dy.xz * scale).r;
+            colour += bloom * float3(0.035, 0.023, 0.004);
+        }
+        base += b * colour;
         n += b * layer;
         roughness += b * lerp(rough, ground.tiling[id].y, near);
     }

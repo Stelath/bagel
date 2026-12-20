@@ -23,6 +23,7 @@ struct GrassBlade {
     float width; // at the root, metres
     float hue;
     uint layer;
+    uint variant;
     float fade; // `grassBlend` at its root
 };
 
@@ -39,6 +40,12 @@ GrassBlade grassBlade(Grass g, uint4 b, float3 eye) {
     k.hue = hash01(b.xz, 14);
     k.layer = (b.w >> 19) & 7;
     k.fade = grassBlend(g, d);
+    k.variant = (b.w >> 22) & 3;
+    if (k.variant == 1) {
+        k.width *= lerp(3.2, 1, k.fade);
+        k.bend += 0.28;
+    }
+    if (k.variant == 2) k.bend *= 0.4;
     return k;
 }
 
@@ -47,7 +54,7 @@ GrassBlade grassBlade(Grass g, uint4 b, float3 eye) {
 float3 grassAlong(GrassBlade k, float t, out float3 face) {
     float3 up = float3(0, 1, 0);
     float3 p1 = k.root + up * k.height;
-    // Wind enters here, moving the tip's control point; a moving blade will need motion vectors for the TAA.
+    // The vertex pass applies wind to this rest curve.
     float3 p2 = k.root + up * (k.height * (1 - 0.5 * k.bend)) + k.lean * (k.height * k.bend);
     float3 tangent = normalize(2 * (1 - t) * (p1 - k.root) + 2 * t * (p2 - p1));
     face = normalize(cross(k.across, tangent));
@@ -66,6 +73,10 @@ float3 shadeGrass(Grass g, GrassBlade k, float3 p, float3 face, float3 round, fl
     s.position = p;
     s.normal = normalize(lerp(normalize(f + round + up * UP), up, k.fade));
     s.base_color = lerp(l.colour.rgb * tint * lerp(ROOT_COLOUR, 1, t), l.far.rgb, k.fade);
+    if (k.variant == 2) {
+        float3 petal = lerp(float3(1, 0.52, 0.035), float3(1, 0.94, 0.66), k.hue);
+        s.base_color = lerp(s.base_color, petal, smoothstep(0.76, 0.87, t) * (1 - k.fade));
+    }
     s.metallic = 0;
     // Rougher with the fade, as the ground.
     s.roughness = lerp(0.7, 1, saturate(2 * k.fade));

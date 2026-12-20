@@ -21,6 +21,10 @@ struct Taa {
     float accumulate; // but at least this: 1 / (frames since the cut), so a still camera's first frames weigh the same
     float sharpness;
     uint valid; // 0 for no history, 2 for history from the same view, 1 for another
+    float4x4 from_screen; // (ndc x, ndc y, reversed depth, 1) to the world position times the depth
+    float4x4 last_view_proj;
+    Wind wind; // now
+    Wind last_wind; // last frame
 };
 
 ConstantBuffer<Taa> taa;
@@ -28,6 +32,9 @@ Texture2D<float4> scene; // this frame, linear scene-referred light
 Texture2D<float> depth; // this frame's, reversed
 Texture2D<float4> history; // last frame's output: rgb linear light, a its reversed depth
 SamplerState history_sampler; // linear, clamped to the edges
+Texture2D<uint> ids; // the visibility pass's
+StructuredBuffer<Pair> draws;
+StructuredBuffer<Instance> instances;
 
 /// How far a surface's depth last frame may be from what was there, as a share: depth changes across a pixel on
 /// ground seen at a grazing angle, and the history's depth is 16-bit.
@@ -115,6 +122,7 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     float3 current = 0;
     float own = 0;
     float nearest = 0;
+    int2 near_texel = i;
     // The water (shaders/water.slang) writes an alpha over 1 where it moves: at least that much of this frame, so its
     // ripples do not smear (Unreal's responsive flag).
     float responsive = saturate(scene.Load(int3(i, 0)).a - 1);
@@ -123,6 +131,7 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
             int3 p = int3(clamp(i + int2(x, y), int2(0, 0), last_texel), 0);
             float3 c = ycocg(compress(scene.Load(p).rgb));
             float d = depth.Load(p);
+            if (d > nearest) near_texel = p.xy;
             m1 += c;
             m2 += c * c;
             low = min(low, c);
@@ -138,10 +147,32 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     float3 mean = m1 / 9;
     float3 sigma = sqrt(max(m2 / 9 - mean * mean, 0));
     float3 result = current;
-    // shortcut: motion from depth and the cameras alone holds for a static world; moving objects and wind need a
-    // motion vector per pixel (the visibility pass can write one) and must not be rejected here as disoccluded.
+    // Reproject the nearest sample, correcting for leaf deformation below.
     float4 last = mul(taa.reproject, float4(uv.x * 2 - 1, 1 - uv.y * 2, nearest, 1));
+    if (nearest > 0 && (taa.wind.field.y > 0 || taa.last_wind.field.y > 0)) {
+        // where the wind had the nearest surface last frame, recomputed from its id: its instance, and its point
+        // without wind found from where it is now by one step back.
+        uint id = ids.Load(int3(near_texel, 0));
+        if (id == GRASS_ID) responsive = max(responsive, 0.45);
+        if (id < VOXEL_BASE && (id >> 27) == (ALPHA_TESTED_LIST | TWO_SIDED_LIST)) {
+            Instance inst = instances[draws[id >> 7].instance];
+            float4 q = mul(taa.from_screen, float4(uv.x * 2 - 1, 1 - uv.y * 2, nearest, 1));
+            float3 world = q.xyz / q.w;
+            float4 qc = float4(-inst.rotation.xyz, inst.rotation.w);
+            float3 local = rotate(qc, (world - inst.position) / inst.scale);
+            float3 now = windOffset(taa.wind, inst, local, true);
+            float3 rest = local - rotate(qc, now) / inst.scale;
+            float3 moved = windOffset(taa.last_wind, inst, rest, true) - windOffset(taa.wind, inst, rest, true);
+            last += mul(taa.last_view_proj, float4(moved * q.w, 0));
+        }
+    }
     float2 last_uv = float2(last.x / last.w * 0.5 + 0.5, 0.5 - last.y / last.w * 0.5);
+    // Reduce repeated resampling blur during a pan. Stay inside the
+    // neighbourhood bounds and preserve still-camera accumulation.
+    if (taa.valid == 1 && last.w > 0) {
+        float motion = length((last_uv - uv) * taa.size);
+        responsive = max(responsive, 0.23 * smoothstep(0.5, 3, motion));
+    }
     float sigmas = taa.valid == 2 ? STILL_SIGMAS : CLIP_SIGMAS;
     low = max(low, mean - sigmas * sigma);
     high = min(high, mean + sigmas * sigma);

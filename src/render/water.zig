@@ -116,7 +116,8 @@ pub fn ribbon(allocator: std.mem.Allocator, lines: []const format.StreamLine) !R
             const left: math.Vec3 = .{ x - c[0] * p.left, p.level, z - c[1] * p.left };
             const right: math.Vec3 = .{ x + c[0] * p.right, p.level, z + c[1] * p.right };
             // The last word is metres to the ribbon's edge, so the centre is there twice, once for each side.
-            const flow4: [4]f32 = .{ flow[0], flow[1], 0, 0 };
+            // Fade reflection and wetness at the artificial upstream extension.
+            const flow4: [4]f32 = .{ flow[0], flow[1], if (n == 0 and line.source_reach > 0) 0 else 1, 0 };
             try vertices.appendSlice(allocator, &.{
                 .{ .{ left[0], p.level, left[2], 0 }, flow4 },
                 .{ .{ x, p.level, z, p.left }, flow4 },
@@ -200,12 +201,49 @@ pub fn visibleChunks(chunks: []const Chunk, ground: ?format.Ground, v: lod.View,
     return count;
 }
 
+/// Conservative upper surface per 4 m ground-cover tile. The actual ribbon includes
+/// a cap at each source and extends beyond the bed the placement maps describe.
+/// Use the highest corner of any overlapping triangle, including at confluences.
+pub const Levels = std.AutoHashMapUnmanaged([2]i32, f32);
+pub const level_side = 4;
+
+fn indexLevels(allocator: std.mem.Allocator, r: Ribbon) !Levels {
+    var result: Levels = .empty;
+    errdefer result.deinit(allocator);
+    var triangles = std.mem.window(u32, r.indices, 3, 3);
+    while (triangles.next()) |tri| {
+        var lo = [2]i32{ std.math.maxInt(i32), std.math.maxInt(i32) };
+        var hi = [2]i32{ std.math.minInt(i32), std.math.minInt(i32) };
+        var top = -std.math.inf(f32);
+        for (tri) |idx| {
+            const v = r.vertices[idx][0];
+            top = @max(top, v[1]);
+            for ([_]f32{ v[0], v[2] }, 0..) |coord, axis| {
+                const cell: i32 = @intFromFloat(@floor(coord / level_side));
+                lo[axis] = @min(lo[axis], cell);
+                hi[axis] = @max(hi[axis], cell);
+            }
+        }
+        var z = lo[1];
+        while (z <= hi[1]) : (z += 1) {
+            var x = lo[0];
+            while (x <= hi[0]) : (x += 1) {
+                const e = try result.getOrPut(allocator, .{ x, z });
+                e.value_ptr.* = if (e.found_existing) @max(e.value_ptr.*, top) else top;
+            }
+        }
+    }
+    return result;
+}
+
 pub const Water = struct {
+    levels: Levels,
     /// Off, the pass is never drawn.
     on: bool = true,
     /// Off, the water lies flat.
     ripples: bool = true,
-    /// Seconds on the water's clock, stepped `clock_step` each rendered frame.
+    /// Fixed time step for captures. The interactive loop supplies elapsed time.
+    step: f32 = clock_step,
     time: f32 = 0,
     /// Off, chunks the height field hides are drawn too.
     hills: bool = true,
@@ -249,6 +287,8 @@ pub const Water = struct {
         defer allocator.free(r.vertices);
         defer allocator.free(r.indices);
         errdefer allocator.free(r.chunks);
+        var levels = try indexLevels(allocator, r);
+        errdefer levels.deinit(allocator);
         const args = try allocator.alloc([5]u32, @max(r.chunks.len, 1));
         defer allocator.free(args);
         @memset(args, .{ 0, 0, 0, 0, 0 });
@@ -266,6 +306,7 @@ pub const Water = struct {
         const pipeline = try d.createRenderPipeline(shading);
         shading.module = try d.createShaderModule(@embedFile("shaders/water_weather"));
         return .{
+            .levels = levels,
             .medium = medium,
             .ground = ground,
             .chunks = r.chunks,
@@ -292,6 +333,7 @@ pub const Water = struct {
     }
 
     pub fn deinit(self: *Water, allocator: std.mem.Allocator) void {
+        self.levels.deinit(allocator);
         allocator.free(self.chunks);
         allocator.free(self.visible);
     }
@@ -303,8 +345,8 @@ pub const Water = struct {
             .texture = texture,
             .copy_group = try d.createBindGroup(self.copy_pipeline, &.{.{ .texture = scene }}),
             .group = try d.createBindGroup(self.pipeline, &([_]gpu.Resource{
-                .{ .buffer = view },           .{ .buffer = self.uniform }, .{ .buffer = self.vertices },
-                .{ .texture = scene },         .{ .texture = depth },       .{ .texture = self.ripple_map },
+                .{ .buffer = view },                 .{ .buffer = self.uniform }, .{ .buffer = self.vertices },
+                .{ .texture = scene },               .{ .texture = depth },       .{ .texture = self.ripple_map },
                 .{ .sampler = self.ripple_sampler },
             } ++ sky)),
             .tone_group = try d.createBindGroup(readers.tone, &.{ .{ .buffer = readers.tone_uniform }, .{ .texture = texture }, .{ .buffer = readers.adapted } }),
@@ -314,7 +356,7 @@ pub const Water = struct {
 
     /// Steps the clock and keeps the chunks `v` may see; true when the pass is to be drawn.
     pub fn prepare(self: *Water, d: *gpu.Device, v: lod.View) bool {
-        self.time += clock_step;
+        self.time += self.step;
         self.visible_count = if (self.on) visibleChunks(self.chunks, if (self.hills) self.ground else null, v, self.visible) else 0;
         if (self.visible_count == 0) return false;
         const m = self.medium;
@@ -471,4 +513,19 @@ test "chunks: dropped outside the frustum, past the range and behind the hills" 
     }
     const g: format.Ground = .{ .n = 257, .spacing = 1, .origin = -128, .h = &h };
     try testing.expectEqual(@as(usize, 2), visibleChunks(r.chunks, g, along.lod, &out));
+}
+
+test "water exclusion covers negative tile coordinates and overlapping surfaces" {
+    const a = std.testing.allocator;
+    var verts = std.mem.zeroes([4][2][4]f32);
+    verts[0][0] = .{ -1, 1, -1, 0 };
+    verts[1][0] = .{ 1, 2, 1, 0 };
+    verts[2][0] = .{ 1, 2, -1, 0 };
+    verts[3][0] = .{ 1, 3, 0, 0 };
+    var ids = [_]u32{ 0, 1, 2, 1, 2, 3 };
+    var levels = try indexLevels(a, .{ .vertices = &verts, .indices = &ids, .chunks = &.{}, .sections = 0 });
+    defer levels.deinit(a);
+    try std.testing.expectEqual(@as(f32, 2), levels.get(.{ -1, -1 }).?);
+    try std.testing.expectEqual(@as(f32, 3), levels.get(.{ 0, 0 }).?);
+    try std.testing.expect(levels.get(.{ 1, 1 }) == null);
 }

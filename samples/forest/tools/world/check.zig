@@ -17,7 +17,7 @@ pub fn verify(w: World) !void {
         if (w.ground.slope(inst.position[0], inst.position[2]) > rule.max_slope) return error.InstanceTooSteep;
         if (w.water.edge(inst.position[0], inst.position[2]) < rule.water) return error.InstanceInWater;
     }
-    if (trees != placement.treeCount(w.size)) return error.WrongTreeCount;
+    if (trees != w.requested_trees) return error.WrongTreeCount;
 }
 
 pub fn report(gpa: std.mem.Allocator, out: *std.Io.Writer, w: World, written: world_.Written) !void {
@@ -56,6 +56,7 @@ pub fn report(gpa: std.mem.Allocator, out: *std.Io.Writer, w: World, written: wo
         counts[0], counts[1], 100 * pct(counts[1], @floatFromInt(counts[0] + counts[1])), counts[2], counts[3], w.placed.tree_candidates, w.placed.tree_threshold,
     });
 
+    try out.print("understory: {d} ferns, {d} stumps\n", .{ counts[@backingInt(placement.Kind.fern)], counts[@backingInt(placement.Kind.stump)] });
     const side = w.grid.side;
     const per = try gpa.alloc(u32, side * side);
     defer gpa.free(per);

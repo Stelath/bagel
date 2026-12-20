@@ -98,11 +98,15 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     Instance inst = instances[p.instance];
     uint first = cl.index_offset + (id & 127) * 3;
     Vertex v[3];
+    Material m = materials[materialIndex(cl)];
+    float3 rest[3];
     float3 w[3];
     float4 c[3];
     for (int k = 0; k < 3; k++) {
         v[k] = vertices[indices[first + k]];
         w[k] = inst.position + rotate(inst.rotation, v[k].position) * inst.scale;
+        rest[k] = w[k];
+        if (view.wind.field.y > 0) w[k] += windOffset(view.wind, inst, v[k].position, listOf(m) == (ALPHA_TESTED_LIST | TWO_SIDED_LIST));
         c[k] = mul(view.view_proj, float4(w[k], 1));
     }
     float2 ndc = float2(position.x / view.size.x * 2 - 1, 1 - position.y / view.size.y * 2);
@@ -117,7 +121,8 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     float3 normal = rotate(inst.rotation, b.at.x * v[0].normal + b.at.y * v[1].normal + b.at.z * v[2].normal);
     // Counter-clockwise faces are front faces; seen from behind, the face's normal points away from the eye.
     bool back = dot(cross(w[1] - w[0], w[2] - w[0]), view.eye.xyz - world) < 0;
-    Material m = materials[materialIndex(cl)];
     Surface s = materialSurface(m, world, normal, back, uv_at, uv_dx, uv_dy, p_dx, p_dy, b0, b1, b2, b3, n0, n1, n2, n3, r0, r1, r2, r3, material_sampler);
+    // Cached shadow maps contain the unbent geometry.
+    if (view.wind.field.y > 0) s.position = b.at.x * rest[0] + b.at.y * rest[1] + b.at.z * rest[2];
     return float4(shade(s, view.eye.xyz), 1);
 }
