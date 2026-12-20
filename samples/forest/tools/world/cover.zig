@@ -22,8 +22,9 @@ pub fn cover(in: density.Inputs, i: usize, grass: f32, rock: f32, conifer: f32, 
     const water = in.water[i];
     const wx = @as(f32, @floatFromInt(i % in.m)) * in.spacing;
     const wz = @as(f32, @floatFromInt(i / in.m)) * in.spacing;
-    // The stream's bed and the banks within a few metres of the water.
-    const pebbles = noise.smoothstep(6, 1, water) * (0.75 + 0.25 * noise.smoothstep(-0.2, 0.3, noise.fbm(wx * (1.0 / 30.0), wz * (1.0 / 30.0), in.seed +% 41, 2, 0.5)));
+    // The stream's bed and the banks within a few metres of the water. Nothing but stones under the water: soil
+    // there grew grass in it.
+    const pebbles = @max(in.shallows[i], noise.smoothstep(6, 1, water) * (0.75 + 0.25 * noise.smoothstep(-0.2, 0.3, noise.fbm(wx * (1.0 / 30.0), wz * (1.0 / 30.0), in.seed +% 41, 2, 0.5))));
     // Crags, and the rocky ground of the rock map where it is steep enough to shed soil.
     const bare = std.math.clamp(noise.smoothstep(0.57, 0.91, steep) + noise.smoothstep(0.35, 0.8, rock) * noise.smoothstep(0.29, 0.54, steep), 0, 1);
     const open = noise.smoothstep(0.05, 0.45, grass);

@@ -400,6 +400,32 @@ pub fn edgeDistance(out: []f32, n: usize, spacing: f32, s: Stream, reach: f32, f
     };
 }
 
+/// Sets to 1 the cells of `out`, `m` a side and `to` metres apart, that hold ground of heights `h` under a point's
+/// level within its ribbon, and the cells around them: the water stands past the channel's half width in the
+/// shallows. The cells around, because the maps made from `out` are read between cells.
+pub fn submerged(out: []f32, m: usize, to: f32, h: []const f32, n: usize, spacing: f32, s: Stream) void {
+    for (s.lines) |line| for (line) |q| {
+        const reach = @max(q.left, q.right);
+        const r: i32 = @intFromFloat(@ceil(reach / spacing));
+        const cx: i32 = @intFromFloat(@round(q.x / spacing));
+        const cz: i32 = @intFromFloat(@round(q.z / spacing));
+        var z = @max(cz - r, 0);
+        while (z <= @min(cz + r, @as(i32, @intCast(n)) - 1)) : (z += 1) {
+            var x = @max(cx - r, 0);
+            while (x <= @min(cx + r, @as(i32, @intCast(n)) - 1)) : (x += 1) {
+                const dx = @as(f32, @floatFromInt(x)) * spacing - q.x;
+                const dz = @as(f32, @floatFromInt(z)) * spacing - q.z;
+                if (dx * dx + dz * dz > reach * reach or h[@intCast(z * @as(i32, @intCast(n)) + x)] > q.level) continue;
+                const k: usize = @intFromFloat(@as(f32, @floatFromInt(z)) * spacing / to);
+                const i: usize = @intFromFloat(@as(f32, @floatFromInt(x)) * spacing / to);
+                for (k -| 1..@min(k + 2, m)) |v| for (i -| 1..@min(i + 2, m)) |u| {
+                    out[v * m + u] = 1;
+                };
+            }
+        }
+    };
+}
+
 /// Stream points bucketed by 16 m cells, for the distance to the water's edge near a point.
 pub const Index = struct {
     const cell = 16;
