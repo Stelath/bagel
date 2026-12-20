@@ -1,5 +1,5 @@
 // The visibility pass: draws one pair list of shaders/select.slang, writing depth and one id per pixel (see
-// NO_ID). Each pair is one instance of 384 indices that count from 0; the vertex shader pulls the pair, its
+// NO_ID). Each pair is one instance of its list's most indices, counting from 0; the vertex shader pulls the pair, its
 // cluster, the index and the vertex from storage buffers. Only the alpha-tested lists read a texture, and keep only
 // their share of the ordered dither when the pair is in the band where the instance turns to voxels. Built again with
 // WIND, whose vertex shader moves each vertex in the wind (`windOffset`) and reads the materials for it.
@@ -38,7 +38,7 @@ VsOut vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     Cluster cl = clusters[p.cluster & CLUSTER_MASK];
     o.material = materialIndex(cl);
     o.dither = p.cluster >> 28;
-    // Every pair draws the most indices a cluster can have; the unused tail collapses to one point.
+    // Every pair draws the most indices a cluster of its list can have; the unused tail collapses to one point.
     if (vid >= triangleCount(cl) * 3) return o;
     Instance inst = instances[p.instance];
     Vertex v = vertices[indices[cl.index_offset + vid]];

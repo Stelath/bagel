@@ -905,6 +905,7 @@ pub const SelfTest = struct {
             },
             .id_pairs => {
                 self.frozen_pairs = try self.allocator.dupe(shared.Pair, @alignCast(std.mem.bytesAsSlice(shared.Pair, bytes)));
+                self.checkClasses();
                 self.step = .id_image;
             },
             .id_image => {
@@ -1045,6 +1046,37 @@ pub const SelfTest = struct {
         }
     }
 
+    /// Check (2a), size classes: every kept pair of the frozen lists is in the size class of its cluster's triangles, and each
+    /// list counts its pairs' triangles and draws its class's most indices.
+    fn checkClasses(self: *SelfTest) void {
+        var bad: usize = 0;
+        var pairs: [shared.triangle_classes]u32 = @splat(0);
+        var triangles: [shared.triangle_classes]u32 = @splat(0);
+        var kept: u32 = 0;
+        for (self.frozen_args, 0..) |a, l| {
+            const list = l % render.list_count;
+            const most = shared.classTriangles(list);
+            var counted: u32 = 0;
+            for (0..a.draw.instance_count) |k| {
+                const p = self.frozen_pairs[list * render.pair_capacity + if (l < render.list_count) k else render.pair_capacity - 1 - k];
+                if (p.cluster & shared.cluster_mask >= self.lod_mesh.clusters.len) {
+                    bad += 1;
+                    continue;
+                }
+                const t = self.lod_mesh.clusters[p.cluster & shared.cluster_mask].triangleCount();
+                counted += t;
+                bad += @intFromBool(t > most or t + shared.class_triangles <= most);
+                pairs[list / shared.material_lists] += 1;
+                triangles[list / shared.material_lists] += t;
+            }
+            bad += @intFromBool(counted != a.triangles or a.draw.index_count != 3 * most);
+            kept += a.draw.instance_count;
+        }
+        var total: u32 = 0;
+        for (pairs) |n| total += n;
+        self.report(bad == 0 and total == kept and total > 0, "size classes, lod camera 2: pairs by size class, {d} triangles a class, {any}, with {any} triangles; {d} in all of {d} kept, {d} pairs in the wrong class or lists not counting their triangles or drawing their class's indices", .{ shared.class_triangles, pairs, triangles, total, kept, bad });
+    }
+
     /// Check (2a): every id of the frozen lists' frame names a kept pair, of an instance and cluster that
     /// exist, in the list its material belongs to, and a triangle of that cluster.
     fn checkIds(self: *SelfTest, ids: []align(1) const u32) void {
@@ -1065,7 +1097,7 @@ pub const SelfTest = struct {
                 if (p.instance >= self.lod_instances.len or p.cluster >= self.lod_mesh.clusters.len) break :ok false;
                 const c = self.lod_mesh.clusters[p.cluster & shared.cluster_mask];
                 const m = self.lod_mesh.materials[c.material()];
-                const want_list = @as(u32, if (m.alpha_cutoff > 0) 2 else 0) + m.two_sided;
+                const want_list = shared.listOf(m.alpha_cutoff > 0, m.two_sided != 0, c.triangleCount());
                 break :ok id & 127 < c.triangleCount() and list == want_list;
             };
             if (!ok) {

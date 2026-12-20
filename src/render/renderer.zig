@@ -4,8 +4,8 @@
 //! 1. Compute. Each plain mesh's instance set is culled into its own indexed indirect draw. Every baked mesh
 //!    shares one geometry stream (vertices, indices, clusters, materials and three texture arrays), and one
 //!    dispatch sorts every baked instance by its size on screen: near ones are walked by a second dispatch,
-//!    which selects (instance, cluster) pairs and appends each to one of four pair lists by its material:
-//!    alpha-tested or not, two-sided or not. Far ones, under `far.switch_px` tall, are drawn from their mesh's
+//!    which selects (instance, cluster) pairs and appends each to a pair list by its material, alpha-tested or
+//!    not and two-sided or not, and by its cluster's triangles, in four size classes. Far ones, under `far.switch_px` tall, are drawn from their mesh's
 //!    voxel form: a third dispatch sorts them into one voxel draw per voxel level. Counts go straight into the
 //!    draw arguments and never return to the CPU. This is pass one of two-pass occlusion culling (Haar and
 //!    Aaltonen 2015; Nanite): what last frame's depth pyramid, seen from last frame's camera, hides is left for
@@ -72,15 +72,24 @@ const walk_lanes = 32;
 /// Depth pyramid levels at most: enough for a surface 65536 pixels wide.
 const max_levels = 16;
 
-/// The four pair lists, by the bits of shaders/shared.slang's `listOf`: alpha-tested 2, two-sided 1.
-pub const list_count = 4;
+/// The pair lists, by material and size (`shared.listOf`), each pair drawing its class's most triangles: drawing 128
+/// for every pair cost the view across the forest 0.7 ms at 1080 pixels tall, where two thirds of its pairs have 85.
+pub const list_count = shared.list_count;
 
 /// Pairs each list holds, 8 bytes each. Pairs past `Renderer.capacity` are dropped and counted. Ids keep 25
-/// bits for the pair's index in the four lists.
-pub const pair_capacity = 1 << 20;
+/// bits for the pair's index in the lists.
+pub const pair_capacity = 1 << 18;
 
 comptime {
     std.debug.assert(list_count * pair_capacity <= 1 << 25);
+    std.debug.assert(shared.triangle_classes * shared.class_triangles == baked.max_triangles);
+}
+
+/// Every list's draw arguments with no pairs, pass one's then pass two's.
+pub fn emptyLists() [2 * list_count]shared.ClusterArgs {
+    var lists: [2 * list_count]shared.ClusterArgs = undefined;
+    for (&lists, 0..) |*a, i| a.* = .{ .draw = .{ .index_count = 3 * shared.classTriangles(i % list_count), .instance_count = 0 } };
+    return lists;
 }
 
 /// What a pixel of the id target holds where nothing was drawn; from `voxel_base` up to the terrain's, a voxel splat.
@@ -99,7 +108,8 @@ const max_level_records = 1 << 18;
 
 pub const Far = lod.Far;
 
-/// Every pair draws this many indices, counting from 0; the visibility shader collapses those past its triangles.
+/// A list's pairs draw its size class's most indices of these, counting from 0; the visibility shader collapses
+/// those past a pair's triangles.
 const cluster_indices = blk: {
     var indices: [baked.max_triangles * 3]u32 = undefined;
     for (&indices, 0..) |*index, i| index.* = i;
@@ -182,7 +192,7 @@ pub const Renderer = struct {
     /// The depth pyramid's first level, from the depth, then each further level.
     pyramid_pipelines: [2]gpu.ComputePipeline,
     /// One per pair list.
-    visibility_pipelines: [list_count]gpu.RenderPipeline,
+    visibility_pipelines: [shared.material_lists]gpu.RenderPipeline,
     resolve_pipeline: gpu.RenderPipeline,
     tone_pipeline: gpu.RenderPipeline,
     /// The self-test's forward reference for the resolve: back-face culled, then not.
@@ -302,7 +312,7 @@ pub const Renderer = struct {
         materials: gpu.Buffer,
         /// One per size class of each entry of `kinds`; a class no texture is in gets a 1x1 array.
         arrays: [kinds.len][size_classes]gpu.Texture,
-        /// The four lists, `pair_capacity` pairs apart.
+        /// The lists, `pair_capacity` pairs apart.
         draws: gpu.Buffer,
         /// One `shared.Counts`: a `shared.ClusterArgs` per list, pass one's then pass two's, readable with
         /// `Frame.readBuffer`, then what pass one left for pass two.
@@ -334,7 +344,7 @@ pub const Renderer = struct {
     };
 
     /// The resolve's without and with weather.
-    const WindPipelines = struct { select: [3]gpu.ComputePipeline, visibility: [list_count]gpu.RenderPipeline, resolve: [2]gpu.RenderPipeline };
+    const WindPipelines = struct { select: [3]gpu.ComputePipeline, visibility: [shared.material_lists]gpu.RenderPipeline, resolve: [2]gpu.RenderPipeline };
 
     pub const Targets = struct {
         size: [2]u32,
@@ -481,8 +491,8 @@ pub const Renderer = struct {
         });
     }
 
-    /// A visibility pipeline per list from `module`, the opaque lists' taking the first `opaque_bindings`.
-    fn visibilityPipelines(d: *gpu.Device, module: gpu.ShaderModule, opaque_bindings: usize, to: *[list_count]gpu.RenderPipeline) !void {
+    /// A visibility pipeline per material's lists from `module`, the opaque lists' taking the first `opaque_bindings`.
+    fn visibilityPipelines(d: *gpu.Device, module: gpu.ShaderModule, opaque_bindings: usize, to: *[shared.material_lists]gpu.RenderPipeline) !void {
         for (to, 0..) |*pipeline, i| {
             const alpha_tested = i & 2 != 0;
             pipeline.* = try d.createRenderPipeline(.{
@@ -520,7 +530,7 @@ pub const Renderer = struct {
         const s = &self.stream.?;
         if (s.wind_groups == null) {
             var groups: [2 * list_count]gpu.BindGroup = undefined;
-            for (&groups, s.visibility_groups, self.list_buffers, 0..) |*g, own, list, i| g.* = if (i & 2 != 0) own else try d.createBindGroup(p.visibility[i % list_count], &.{
+            for (&groups, s.visibility_groups, self.list_buffers, 0..) |*g, own, list, i| g.* = if (i & 2 != 0) own else try d.createBindGroup(p.visibility[i % shared.material_lists], &.{
                 .{ .buffer = self.view_buffer }, .{ .buffer = list },      .{ .buffer = s.instances }, .{ .buffer = s.clusters },
                 .{ .buffer = s.draws },          .{ .buffer = s.indices }, .{ .buffer = s.vertices },  .{ .buffer = s.materials },
             });
@@ -778,7 +788,7 @@ pub const Renderer = struct {
         d.writeBuffer(self.occlusion_buffers[0], 0, std.mem.asBytes(&last));
         d.writeBuffer(self.occlusion_buffers[1], 0, std.mem.asBytes(&current));
         if (select) {
-            var args: shared.Counts = .{ .lists = @splat(.{ .draw = .{ .index_count = cluster_indices.len, .instance_count = 0 } }), .far = undefined };
+            var args: shared.Counts = .{ .lists = emptyLists(), .far = undefined };
             for (&args.far, 0..) |*a, slot| a.* = .{ .draw = .{
                 .index_count = 3 * stream.far_records[slot % shared.far_slots / 2],
                 .instance_count = 0,
@@ -947,7 +957,7 @@ pub const Renderer = struct {
         pass.setIndexBuffer(self.cluster_indices);
         const windy = wind.on(self.wind_now);
         for (from..to) |i| {
-            pass.setPipeline(if (windy) self.wind_pipelines.?.visibility[i % list_count] else self.visibility_pipelines[i % list_count]);
+            pass.setPipeline(if (windy) self.wind_pipelines.?.visibility[i % shared.material_lists] else self.visibility_pipelines[i % shared.material_lists]);
             pass.setBindGroup(if (windy) stream.wind_groups.?[i] else stream.visibility_groups[i]);
             pass.drawIndexedIndirect(stream.args, i * @sizeOf(shared.ClusterArgs));
         }
@@ -1121,8 +1131,7 @@ pub const Renderer = struct {
                     .self_error = c.self_error,
                     .parent_error = c.parent_error,
                     .triangles = c.triangleCount(),
-                    // shaders/shared.slang's `listOf`.
-                    .list = @as(u32, if (material.alpha_cutoff > 0) 2 else 0) + @intFromBool(material.two_sided != 0),
+                    .list = shared.listOf(material.alpha_cutoff > 0, material.two_sided != 0, c.triangleCount()),
                     .sphere = b.sphere,
                     .cone = b.cone,
                 };
@@ -1252,7 +1261,7 @@ pub const Renderer = struct {
             } ++ material ++ self.sky.resources();
             // The base colour arrays and the sampler.
             const alpha = material[0..size_classes].* ++ [_]gpu.Resource{.{ .sampler = self.sampler }};
-            visibility.* = try d.createBindGroup(self.visibility_pipelines[i % list_count], if (i & 2 != 0) &(all[0..8].* ++ alpha) else all[0..visibility_opaque_bindings]);
+            visibility.* = try d.createBindGroup(self.visibility_pipelines[i % shared.material_lists], if (i & 2 != 0) &(all[0..8].* ++ alpha) else all[0..visibility_opaque_bindings]);
             reference.* = try d.createBindGroup(self.reference_pipelines[i & 1], &all);
         }
         self.stream = s;

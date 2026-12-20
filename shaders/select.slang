@@ -4,7 +4,7 @@
 // in the band between to both. cs_walk then has WALK_LANES threads per instance of the walk list, each walking every
 // WALK_LANES-th of its clusters, so a near instance's long walk is shared: each cluster its level of detail picks
 // that passes the frustum, faces the eye and was not hidden either is appended to the pair list of its material's
-// kind (see `listOf`). What last frame's pyramid hid, instances and clusters, is kept for pass two (cs_second),
+// kind and size (see `listOf`). What last frame's pyramid hid, instances and clusters, is kept for pass two (cs_second),
 // which runs once this frame's pass-one geometry, voxels and the terrain are drawn and built into a new pyramid,
 // and draws what that one does not hide. So nothing visible is missed, whatever last frame saw. Far entries are
 // sorted into voxel draws by shaders/far.slang after each pass.
@@ -24,10 +24,10 @@ RWStructuredBuffer<Counts> counts;
 StructuredBuffer<float> pyramid; // every level of `occlusion`'s, in turn
 // `view.instance_total` words each: the instances pass one left for pass two; the walk list (instance, dither
 // above CLUSTER_MASK); the far entries, pass one's then pass two's (instance, slot from bit 25). Then the pairs left
-// for pass two, two words each (as `Pair`), at most four lists' worth.
+// for pass two, two words each (as `Pair`), at most every list's worth.
 RWStructuredBuffer<uint> retest;
 StructuredBuffer<Selectable> clusters;
-RWStructuredBuffer<Pair> draws; // four lists of `view.stride` pairs
+RWStructuredBuffer<Pair> draws; // `LISTS` lists of `view.stride` pairs
 
 #ifdef WIND
 /// Radians the wind may turn the normals of the instance being walked.
@@ -134,11 +134,11 @@ void emit(uint instance, uint c, Selectable cl, uint dither, bool first) {
         if (slot >= view.capacity) return; // dropped; `pairs` past `capacity` reports it
     } else {
         uint kept = counts[0].lists[cl.list].draw.instance_count.load();
-        uint n = counts[0].lists[4 + cl.list].pairs.add(1);
+        uint n = counts[0].lists[LISTS + cl.list].pairs.add(1);
         if (kept + n >= view.capacity) return;
         slot = view.stride - 1 - n;
     }
-    uint args = first ? cl.list : 4 + cl.list;
+    uint args = first ? cl.list : LISTS + cl.list;
     draws[cl.list * view.stride + slot].instance = instance;
     draws[cl.list * view.stride + slot].cluster = c | dither << 28;
     counts[0].lists[args].draw.instance_count.add(1);
@@ -175,7 +175,7 @@ void walk(uint index, uint lane, Instance inst, BakedMesh mesh, float3 centre, f
         if ((occlusion.flags & CULL_CLUSTERS) != 0 && hidden(sc, sr)) {
             if (!first) continue;
             uint slot = counts[0].retest_pairs.add(1);
-            if (slot < 4 * view.stride) {
+            if (slot < LISTS * view.stride) {
                 retest[3 * view.instance_total + 2 * slot] = index;
                 retest[3 * view.instance_total + 2 * slot + 1] = c | dither << 28;
                 continue;
@@ -254,7 +254,7 @@ void cs_second(uint3 id : SV_DispatchThreadID) {
         if (f.voxels && i % WALK_LANES == 0) appendFar(index, mesh, f, false);
         if (f.clusters) walk(index, i % WALK_LANES, inst, mesh, centre, radius, f.dither, false);
     }
-    uint m = min(counts[0].retest_pairs.load(), 4 * view.stride);
+    uint m = min(counts[0].retest_pairs.load(), LISTS * view.stride);
     for (uint i = id.x; i < m; i += RETEST_THREADS) {
         uint instance = retest[3 * view.instance_total + 2 * i];
         uint c = retest[3 * view.instance_total + 2 * i + 1];

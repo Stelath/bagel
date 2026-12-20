@@ -16,7 +16,6 @@
 const std = @import("std");
 const gpu = @import("../gpu.zig");
 const math = @import("../math/math.zig");
-const baked = @import("baked");
 const shared = @import("shared.zig");
 const render = @import("renderer.zig");
 const Terrain = @import("terrain.zig").Terrain;
@@ -46,8 +45,8 @@ const sweep_metres = 60;
 const turn_margin = 0.1;
 /// Texels shading keeps from a cascade's edge: shaders/shadow.slang's EDGE.
 const edge_texels = 7;
-/// Pairs each of a cascade's four lists keeps.
-const pair_capacity = 1 << 18;
+/// Pairs each of a cascade's lists keeps.
+const pair_capacity = 1 << 16;
 /// Below this sine of its elevation the sun casts no shadow: it barely lights anything, and depth along it grows
 /// without end.
 const lowest_sun = 0.02;
@@ -222,7 +221,8 @@ pub const Stats = struct {
 
 /// The passes that draw the shadows, between the camera's visibility passes and the resolve.
 pub const Cascades = struct {
-    lists: [render.list_count]gpu.RenderPipeline,
+    /// By material, as the camera's (`shared.listOf`).
+    lists: [shared.material_lists]gpu.RenderPipeline,
     voxels: [2]gpu.RenderPipeline,
     sweep: gpu.ComputePipeline,
     layer: gpu.RenderPipeline,
@@ -231,7 +231,7 @@ pub const Cascades = struct {
     occlusions: [cascade_count]gpu.Buffer,
     /// A `shared.Counts` per cascade, as its last draw left it, readable with `Frame.readBuffer`.
     counts: [cascade_count]gpu.Buffer,
-    /// Built for the renderer's stream, whose instances buffer it is: the four lists every cascade draws in turn,
+    /// Built for the renderer's stream, whose instances buffer it is: the lists every cascade draws in turn,
     /// the far list and each cascade's bind groups.
     stream: ?Groups = null,
     /// Built for the renderer's terrain, whose uniform buffer it is: the swept heights and the passes' groups.
@@ -424,7 +424,7 @@ pub const Cascades = struct {
             .sweep = .{ l[0], l[1], l[2], sweep_metres / @max(l[1], 0.05) },
             .finer = .{ finer / s.radius, 1 / s.radius, 0, 0 },
         }));
-        var args: shared.Counts = .{ .lists = @splat(.{ .draw = .{ .index_count = baked.max_triangles * 3, .instance_count = 0 } }), .far = undefined };
+        var args: shared.Counts = .{ .lists = render.emptyLists(), .far = undefined };
         for (&args.far, 0..) |*a, slot| a.* = .{ .draw = .{
             .index_count = 3 * st.far_records[slot % shared.far_slots / 2],
             .instance_count = 0,
@@ -456,8 +456,8 @@ pub const Cascades = struct {
         var pass = frame.beginRenderPass(.{ .color = null, .depth = .{ .texture = r.sky.shadows.depth, .layer = @intCast(k) } });
         r.label(label[1]);
         pass.setIndexBuffer(r.cluster_indices);
-        for (c.lists, groups.lists[k], 0..) |pipeline, group, i| {
-            pass.setPipeline(pipeline);
+        for (groups.lists[k], 0..) |group, i| {
+            pass.setPipeline(c.lists[i % shared.material_lists]);
             pass.setBindGroup(group);
             pass.drawIndexedIndirect(c.counts[k], i * @sizeOf(shared.ClusterArgs));
         }
@@ -500,14 +500,14 @@ pub const Cascades = struct {
             g.select[k] = .{ try d.createBindGroup(r.select_pipelines[0], all[0..8]), try d.createBindGroup(r.select_pipelines[1], &all) };
             g.far[k] = try d.createBindGroup(r.far_pipeline, &.{ .{ .buffer = c.views[k] }, .{ .buffer = r.list_buffers[0] }, .{ .buffer = c.counts[k] }, .{ .buffer = st.retest }, .{ .buffer = far_list } });
             for (&g.voxels[k], c.voxels) |*group, pipeline| group.* = try d.createBindGroup(pipeline, &.{ .{ .buffer = c.views[k] }, .{ .buffer = st.instances }, .{ .buffer = far_list }, .{ .buffer = st.voxels } });
-            for (&g.lists[k], c.lists, 0..) |*group, pipeline, i| {
+            for (&g.lists[k], 0..) |*group, i| {
                 const resources = [_]gpu.Resource{
                     .{ .buffer = c.views[k] },       .{ .buffer = r.list_buffers[i] }, .{ .buffer = st.instances },     .{ .buffer = st.clusters },
                     .{ .buffer = draws },            .{ .buffer = st.indices },        .{ .buffer = st.vertices },      .{ .buffer = st.materials },
                     .{ .texture = st.arrays[0][0] }, .{ .texture = st.arrays[0][1] },  .{ .texture = st.arrays[0][2] }, .{ .texture = st.arrays[0][3] },
                     .{ .sampler = r.sampler },
                 };
-                group.* = try d.createBindGroup(pipeline, if (i & 2 != 0) &resources else resources[0..render.Renderer.visibility_opaque_bindings]);
+                group.* = try d.createBindGroup(c.lists[i % shared.material_lists], if (i & 2 != 0) &resources else resources[0..render.Renderer.visibility_opaque_bindings]);
             }
         }
         c.stream = g;

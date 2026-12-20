@@ -187,8 +187,9 @@ uint bayer(uint2 p) {
     return m[(p.y & 3) * 4 + (p.x & 3)];
 }
 
-/// Which of the four pair lists a draw reads: alpha-tested in bit 1, two-sided in bit 0. Pass one fills each list
-/// from its start, pass two from its end down (`top` 1), so the two share the list's room and pair indices.
+/// Which of the `LISTS` pair lists a draw reads: alpha-tested in bit 1, two-sided in bit 0, the size class of its
+/// clusters' triangles above (`listOf`). Pass one fills each list from its start, pass two from its end down (`top` 1),
+/// so the two share the list's room and pair indices.
 struct List {
     uint index;
     uint top;
@@ -197,6 +198,9 @@ struct List {
 
 static const uint ALPHA_TESTED_LIST = 2;
 static const uint TWO_SIDED_LIST = 1;
+/// A list's clusters have at most `CLASS_TRIANGLES` times its class plus one triangles, and draw that many.
+static const uint CLASS_TRIANGLES = 32;
+static const uint LISTS = 4 * 4;
 
 /// A visibility-buffer pixel: the pair (its index in the pair list) in the upper 25 bits, the triangle in its
 /// cluster in the lower 7; NO_ID where nothing was drawn, TERRAIN_ID where the terrain is nearest, which the
@@ -234,11 +238,11 @@ struct FarArgs {
     uint _pad0, _pad1;
 };
 
-/// What selection counts in a frame: pass one's four lists, then pass two's; what pass one left for pass two to
+/// What selection counts in a frame: pass one's lists, then pass two's; what pass one left for pass two to
 /// test against this frame's depth; pass one's instances to walk; each pass's far entries; and the voxel draws,
 /// pass one's FAR_SLOTS then pass two's.
 struct Counts {
-    ClusterArgs lists[8];
+    ClusterArgs lists[2 * LISTS];
     Atomic<uint> retest_instances;
     Atomic<uint> retest_pairs;
     Atomic<uint> walk_instances;
@@ -368,8 +372,8 @@ struct Pair {
 
 static const float FLT_MAX = 3.402823466e+38;
 
-uint listOf(Material m) {
-    return (m.alpha_cutoff > 0 ? ALPHA_TESTED_LIST : 0) + (m.two_sided != 0 ? TWO_SIDED_LIST : 0);
+uint listOf(Material m, uint triangles) {
+    return (m.alpha_cutoff > 0 ? ALPHA_TESTED_LIST : 0) + (m.two_sided != 0 ? TWO_SIDED_LIST : 0) + (triangles - 1) / CLASS_TRIANGLES * 4;
 }
 
 float3 rotate(float4 q, float3 v) {

@@ -157,6 +157,22 @@ pub const cluster_mask = (1 << 28) - 1;
 
 /// Which pair list a draw reads, and from which end: pass one fills a list from its start, pass two (`top` 1)
 /// from its end down.
+/// The pair lists: by material, alpha-tested in bit 1 and two-sided in bit 0, then by the size class of their clusters'
+/// triangles, each drawing its class's most (shaders/shared.slang's `listOf`).
+pub const material_lists = 4;
+pub const triangle_classes = 4;
+pub const class_triangles = 32;
+pub const list_count = material_lists * triangle_classes;
+
+pub fn listOf(alpha_tested: bool, two_sided: bool, triangles: u32) u32 {
+    return @as(u32, if (alpha_tested) 2 else 0) + @intFromBool(two_sided) + (triangles - 1) / class_triangles * material_lists;
+}
+
+/// The most triangles of list `list`'s clusters.
+pub fn classTriangles(list: usize) u32 {
+    return @intCast((list / material_lists + 1) * class_triangles);
+}
+
 pub const List = extern struct {
     index: u32,
     top: u32,
@@ -349,7 +365,7 @@ pub const ClusterArgs = extern struct {
 
 /// What selection counts in a frame: pass one's lists, then pass two's; and what pass one left for pass two.
 pub const Counts = extern struct {
-    lists: [8]ClusterArgs,
+    lists: [2 * list_count]ClusterArgs,
     retest_instances: u32 = 0,
     retest_pairs: u32 = 0,
     walk_instances: u32 = 0,
