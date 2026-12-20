@@ -442,11 +442,15 @@ pub const SelfTest = struct {
         done,
     };
 
-    pub fn init(allocator: std.mem.Allocator, io: std.Io, device: *gpu.Device) !SelfTest {
+    /// In place: this struct holds a dozen renderers, and made on the stack and returned by value its copies
+    /// overflowed the browser's.
+    pub fn init(self: *SelfTest, allocator: std.mem.Allocator, io: std.Io, device: *gpu.Device) !void {
+        self.* = .{ .allocator = allocator, .device = device, .renderer = undefined, .instances = undefined, .material_renderer = undefined, .raster_renderer = undefined, .probe_renderer = undefined, .quads = undefined, .furnace = undefined, .probe = undefined, .depth_test = null };
         // Every renderer here draws without temporal anti-aliasing: its lines compare pixels and ids drawn at pixel
         // centres, one frame at a time. The occlusion checks turn it on for theirs, and taatest.zig has its own.
         // Nor with indirect light, whose lines are gitest.zig's.
-        var renderer = try render.Renderer.init(device);
+        self.renderer = try render.Renderer.init(device);
+        const renderer = &self.renderer;
         errdefer renderer.deinit(allocator);
         renderer.taa.on = false;
         renderer.gi.enabled = false;
@@ -465,7 +469,8 @@ pub const SelfTest = struct {
         }
         try renderer.addInstances(allocator, box, instances);
 
-        var material_renderer = try render.Renderer.init(device);
+        self.material_renderer = try render.Renderer.init(device);
+        const material_renderer = &self.material_renderer;
         errdefer material_renderer.deinit(allocator);
         material_renderer.taa.on = false;
         material_renderer.gi.enabled = false;
@@ -477,7 +482,8 @@ pub const SelfTest = struct {
             try material_renderer.addInstances(allocator, id, &.{.{ .position = position, .scale = 1, .rotation = .{ 0, 0, 0, 1 } }});
         }
 
-        var raster_renderer = try render.Renderer.init(device);
+        self.raster_renderer = try render.Renderer.init(device);
+        const raster_renderer = &self.raster_renderer;
         errdefer raster_renderer.deinit(allocator);
         raster_renderer.taa.on = false;
         raster_renderer.gi.enabled = false;
@@ -485,7 +491,8 @@ pub const SelfTest = struct {
         _ = try raster_renderer.addBakedMesh(allocator, grid.mesh());
         try raster_renderer.addInstances(allocator, 0, &.{.{ .position = .{ 0, 0, 0 }, .scale = 1, .rotation = math.axisAngle(.{ 0.6, 0.8, 0 }, 0.5) }});
 
-        var probe_renderer = try render.Renderer.init(device);
+        self.probe_renderer = try render.Renderer.init(device);
+        const probe_renderer = &self.probe_renderer;
         errdefer probe_renderer.deinit(allocator);
         probe_renderer.taa.on = false;
         probe_renderer.gi.enabled = false;
@@ -497,19 +504,10 @@ pub const SelfTest = struct {
             try probe_renderer.addInstances(allocator, id, &.{.{ .position = probePosition(i), .scale = 1, .rotation = facing(normal) }});
         }
 
-        var self: SelfTest = .{
-            .allocator = allocator,
-            .device = device,
-            .renderer = renderer,
-            .instances = instances,
-            .material_renderer = material_renderer,
-            .raster_renderer = raster_renderer,
-            .probe_renderer = probe_renderer,
-            .quads = try initQuads(device),
-            .furnace = try initFurnace(device),
-            .probe = undefined,
-            .depth_test = try .init(device),
-        };
+        self.instances = instances;
+        self.quads = try initQuads(device);
+        self.furnace = try initFurnace(device);
+        self.depth_test = try .init(device);
         self.probe = try initProbe(device, &self.probe_renderer.sky);
         self.ground_test = try GroundTest.init(allocator, device);
         self.shadow_test = try ShadowTest.init(allocator, device);
@@ -525,7 +523,7 @@ pub const SelfTest = struct {
 
         if (files.names.len == 0) {
             std.log.info("self-test clustered LOD: skipped: the game has no baked mesh", .{});
-            return self;
+            return;
         }
         const blob = try files.load(io, allocator, files.names[0]);
         errdefer files.free(allocator, blob);
@@ -577,7 +575,6 @@ pub const SelfTest = struct {
         self.gi_test = try GiTest.init(allocator, device, self.lod_mesh);
         self.world_test = try WorldTest.init(allocator, io, device, self.lod_mesh);
         self.grass_test = try GrassTest.init(allocator, io, device);
-        return self;
     }
 
     pub fn deinit(self: *SelfTest) void {

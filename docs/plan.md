@@ -1650,6 +1650,8 @@ Along the stream, water over 34.6% of the screen, GPU ms of the water pass:
 
 - **19 December 2026, a leak at exit found and fixed.** `leaks --atExit` on the Metal self-test reported 85 blocks, 9 KB: SDL's copy of the process environment. The watchdog thread of the self-test and the benchmark started before the window opened, and its first reading of SDL's clock set SDL's timer up on that thread while the main thread set the offscreen video hint; both made the environment and one copy was dropped. It showed only when the race was lost (one self-test run; a frame run and a benchmark run showed none). The watchdog now starts after the window is open. Rerun: three self-test runs under `leaks`, 0 leaks each, 350 lines passing.
 
+- **19 December 2026, the browser's stack.** Grass and weather each raised the browser's stack (8 to 9 to 10 MB) because the self-test's setup overflowed it in a Debug build. Cause: the self-test, 1.1 MB with a dozen renderers by value, was made on the stack and returned by value, and its setup's frame held 7.75 MB of copies. It is now set up in place. The Debug browser self-test passes with a 2 MB stack; the stack is set to 4 MB. Rerun: every check as after the weather merge, and `leaks` on the Metal self-test, 0 leaks.
+
 ## Techniques to adopt
 
 Ideas from shipped engines and published work, filed under the milestone that would use them. Each is a candidate to test in that milestone's trial run, not a commitment. What the browser cannot do is listed last. The Unreal 5.7, Unity 6 and two Neyret entries were checked against their sources on 14 December 2026; the other citations were written from memory, so check a title before relying on it.

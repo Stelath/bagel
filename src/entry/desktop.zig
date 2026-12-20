@@ -147,7 +147,9 @@ pub fn main(init: std.process.Init) !u8 {
     var ignored: bagel.Input = .{};
 
     if (smoke) {
-        var selftest = try bagel.SelfTest.init(init.gpa, init.io, &device);
+        const selftest = try init.gpa.create(bagel.SelfTest);
+        defer init.gpa.destroy(selftest);
+        try selftest.init(init.gpa, init.io, &device);
         defer selftest.deinit();
         for (0..2000) |_| {
             _ = window.pump(&ignored);

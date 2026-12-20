@@ -323,8 +323,9 @@ fn addWeb(
     });
     wasm.entry = .disabled; // the page calls the exports; there is no main
     wasm.rdynamic = true;
-    // The default megabyte overflows in a Debug build: the self-test's setup keeps several large structs on the stack.
-    wasm.stack_size = 10 << 20;
+    // The default megabyte overflows in a Debug build: each renderer the self-test sets up passes through a frame.
+    // The self-test runs in 2 MB.
+    wasm.stack_size = 4 << 20;
 
     const web = b.step("web", "Build the game for the browser into zig-out/web");
     // A fixed name so the static page in web/ can fetch it.
