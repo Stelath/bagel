@@ -37,6 +37,12 @@ int cellIndex(Gi g, uint level, float3 q) {
     return int(level * GI_CELLS) + (s.z * GI_DIM.y + s.y) * GI_DIM.x + s.x;
 }
 
+/// The side of the cells of the finest level that holds `p`.
+float finestSide(Gi g, float3 p) {
+    for (uint level = 0; level < GI_LEVELS - 1; level++) if (cellIndex(g, level, p) >= 0) return cellSide(level);
+    return cellSide(GI_LEVELS - 1);
+}
+
 /// A cone from `p` along unit `dir`, `tangent` its half-width over distance, from `t0` metres on: each step reads
 /// the finest level from `first` on that holds the point and whose cell is no narrower than the cone, one cell along.
 Cone march<G : IGrid>(G grid, Gi g, float3 p, float3 dir, float tangent, float t0, uint first) {
@@ -129,12 +135,14 @@ float3 gather<G : IGrid>(G grid, Gi g, float3 p, float3 n, uint2 seed, uint salt
     float3 light = 0;
     float kept = 0;
     float sky_total = 0;
+    float side = finestSide(g, p);
     for (uint k = 0; k < g.cones; k++) {
         float u = (k + r.x) / g.cones;
         float phi = 2 * PI * frac(k * 0.618034 + r.y);
         float3 d = normalize((t * cos(phi) + b * sin(phi)) * sqrt(u) + n * sqrt(max(1 - u, 0)));
-        // From a metre out and half a metre off the surface, past the cells that hold the surface itself.
-        Cone c = march(grid, g, p + n * 0.5, d, GATHER_TANGENT, 1, 0);
+        // From a cell out and half a cell off the surface, past the cells that hold the surface itself: cells of
+        // the finest level that holds it, or far surfaces darken in bands as they cross their own coarse cells.
+        Cone c = march(grid, g, p + n * (0.5 * side), d, GATHER_TANGENT, side, 0);
         float l = luminance(openRadiance(g, d));
         light += c.light;
         kept += c.kept * l;
