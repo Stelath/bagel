@@ -44,8 +44,8 @@ StructuredBuffer<Instance> instances;
 StructuredBuffer<Material> materials;
 
 /// How far the surface of the visibility pass's pixel `p`, at `ndc` and reversed depth `d`, was moved by the wind
-/// last frame from where it is now, in last frame's clip space times the depth. The wind is taken at the point as it
-/// is drawn rather than at rest: they differ by the bend's few centimetres, which changes its motion far less.
+/// last frame from where it is now, in last frame's clip space times the depth. The point's rest is found by one step
+/// back along this frame's offset, which leaves it off by the branches' and leaves' few centimetres.
 float4 windMotion(int2 p, float2 ndc, float d) {
     uint id = ids.Load(int3(p, 0));
     if (id >= VOXEL_BASE) return 0;
@@ -56,7 +56,6 @@ float4 windMotion(int2 p, float2 ndc, float d) {
     if (!any(r > 0)) return 0;
     float4 q = mul(taa.from_screen, float4(ndc, d, 1));
     float3 m = rotate(float4(-inst.rotation.xyz, inst.rotation.w), q.xyz / q.w - inst.position);
-    // Where it stands still, near enough: the offsets' phases are taken there.
     m -= rotate(float4(-inst.rotation.xyz, inst.rotation.w), windOffset(taa.wind, windAt(taa.wind, inst.position), r, m));
     float3 moved = windOffset(taa.last_wind, windAt(taa.last_wind, inst.position), r, m) - windOffset(taa.wind, windAt(taa.wind, inst.position), r, m);
     return mul(taa.last_view_proj, float4(moved * q.w, 0));
