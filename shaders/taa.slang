@@ -56,8 +56,9 @@ float4 windMotion(int2 p, float2 ndc, float d) {
     if (!any(r > 0)) return 0;
     float4 q = mul(taa.from_screen, float4(ndc, d, 1));
     float3 m = rotate(float4(-inst.rotation.xyz, inst.rotation.w), q.xyz / q.w - inst.position);
-    m -= rotate(float4(-inst.rotation.xyz, inst.rotation.w), windOffset(taa.wind, windAt(taa.wind, inst.position), r, m));
-    float3 moved = windOffset(taa.last_wind, windAt(taa.last_wind, inst.position), r, m) - windOffset(taa.wind, windAt(taa.wind, inst.position), r, m);
+    WindAt a = windAt(taa.wind, inst.position);
+    m -= rotate(float4(-inst.rotation.xyz, inst.rotation.w), windOffset(taa.wind, a, r, m));
+    float3 moved = windOffset(taa.last_wind, windAt(taa.last_wind, inst.position), r, m) - windOffset(taa.wind, a, r, m);
     return mul(taa.last_view_proj, float4(moved * q.w, 0));
 }
 #endif
