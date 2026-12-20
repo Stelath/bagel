@@ -39,6 +39,8 @@ pub const Inputs = struct {
     area: []f32,
     /// Metres to the nearest water's edge, negative in the water.
     water: []f32,
+    /// 1 where the stream's water stands over the ground in the texel or in one beside it, else 0.
+    shallows: []f32,
     /// Height above, and distance along the flow path to, the larger valley channel the ground
     /// drains to; huge where it drains off the world first.
     hand: []f32,
@@ -85,6 +87,9 @@ pub const Inputs = struct {
         try blur(gpa, steep_mask, m, 3, talus);
         const water = try gpa.alloc(f32, m * m);
         stream.edgeDistance(water, m, spacing, s, 150, 1e9);
+        const shallows = try gpa.alloc(f32, m * m);
+        @memset(shallows, 0);
+        stream.submerged(shallows, m, spacing, ground.h, n, ground.spacing, s);
 
         // The 10th and 90th percentile heights, from a histogram in 10 cm bins.
         var hist: [8192]u32 = @splat(0);
@@ -98,11 +103,11 @@ pub const Inputs = struct {
             if (before < height.len / 10 and acc >= height.len / 10) low = @as(f32, @floatFromInt(b)) / 10;
             if (before < height.len * 9 / 10 and acc >= height.len * 9 / 10) high = @as(f32, @floatFromInt(b)) / 10;
         }
-        return .{ .m = m, .spacing = spacing, .seed = seed, .height = height, .smooth = smooth, .relief = relief, .area = area, .water = water, .hand = hand, .valley = valley, .steep = steep, .talus = talus, .low = low, .high = @max(high, low + 1) };
+        return .{ .m = m, .spacing = spacing, .seed = seed, .height = height, .smooth = smooth, .relief = relief, .area = area, .water = water, .shallows = shallows, .hand = hand, .valley = valley, .steep = steep, .talus = talus, .low = low, .high = @max(high, low + 1) };
     }
 
     pub fn deinit(in: Inputs, gpa: std.mem.Allocator) void {
-        for ([_][]f32{ in.height, in.smooth, in.relief, in.water, in.steep, in.talus }) |a| gpa.free(a);
+        for ([_][]f32{ in.height, in.smooth, in.relief, in.water, in.shallows, in.steep, in.talus }) |a| gpa.free(a);
     }
 };
 
