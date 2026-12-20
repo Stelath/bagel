@@ -1,0 +1,441 @@
+//! The self-test's checks of the wind (src/render/wind.zig), after the weather's: the game's first baked mesh as a
+//! forest of 7 by 7 trees moving as the sample's trees do, a tall card far from it, and bars of its own.
+//!
+//! (n1) Bindings: the wind variants of the resolve, the anti-aliasing, the visibility pass and selection, within core
+//! WebGPU's 16 sampled textures and 8 storage buffers a stage. (n2) Bounds: at `strong` m/s, over `bound_frames` frames
+//! from each of three cameras, culling on and off draw the same scene's light, the moving spheres holding all that
+//! moved. (n3) Rest-position shadows: a card `card_size` m tall facing the sun, bent away from it by the wind, keeps at
+//! least `min_rest_light` of its still light over its upper half: it looks its shadow up where it stands still, as the
+//! cascades drew it, and not behind itself. (n4) Reprojection: bars bending in the wind before a still camera, after
+//! `frames` frames `step_seconds` apart, are at most `max_wind_difference` of the frame drawn at pixel centres' error
+//! from a 4x4 supersampled reference of the last instant (as src/render/taatest.zig's): the history followed them.
+//! (n5) Still air: a frame back at no wind after all that is bit for bit the scene's light of the first, drawn with
+//! the variants without wind.
+
+const std = @import("std");
+const baked = @import("baked");
+const gpu = @import("../gpu.zig");
+const math = @import("../math/math.zig");
+const render = @import("renderer.zig");
+const sky = @import("sky.zig");
+const taa = @import("taa.zig");
+const wind = @import("wind.zig");
+const selftest = @import("selftest.zig");
+const Environment = @import("environment.zig").Environment;
+
+/// Metres a second: twice the sample's strongest preset.
+const strong = 20;
+const bound_frames = 4;
+/// When the checks start, and the seconds between frames that move.
+const start_seconds = 1000;
+const step_seconds = 0.1;
+/// Frames drawn before a frame of the forest is read.
+const settle = 4;
+const forest_side = 7;
+const spacing = 25;
+/// The forest's cameras: from its edge with the wind blowing trees in across the frame's edge, from above, and
+/// from inside it.
+const cameras = [_][2]math.Vec3{
+    .{ .{ 0, 8, -110 }, .{ 0, 6, 0 } },
+    .{ .{ 150, 120, 150 }, .{ 0, 0, 0 } },
+    .{ .{ 12.5, 4, 12.5 }, .{ 60, 6, 40 } },
+};
+/// The wind for (n2): across the edge camera's frame from its left, so trees beyond that edge lean into it.
+const bound_direction = std.math.pi;
+
+/// (n3): the card, standing on y 0 far from the forest, seen from `card_distance` towards the sun.
+const card_size = 30;
+const card_at: math.Vec3 = .{ 0, card_size / 2, 4000 };
+const card_distance = 40;
+const min_rest_light = 0.95;
+
+/// (n4), as src/render/taatest.zig's: bars `bar_distance` before the eye, 0.2 to 3 pixels wide, standing on their
+/// foot so they bend from it, `rows` segments tall so the wind bends them smoothly.
+const bars = 24;
+const rows = 16;
+const bar_distance: f32 = 10;
+const eye_height = 1.7;
+const fov_y: f32 = std.math.pi / 3.0;
+const frames = 16;
+const edge = 2;
+const max_wind_difference = 0.8;
+const quads_per_cluster = 64;
+
+const Step = enum { first, culled, unculled, rest_still, rest_wind, reference, single, windy, again, done };
+
+pub const WindTest = struct {
+    allocator: std.mem.Allocator,
+    device: *gpu.Device,
+    /// The forest and the card, without anti-aliasing; and the bars, with it.
+    forest: render.Renderer,
+    bars: render.Renderer,
+    step: Step = .first,
+    /// Frames drawn in this step, and the camera and frame of (n2).
+    index: usize = 0,
+    camera: usize = 0,
+    frame_index: usize = 0,
+    pending: bool = false,
+    failed: bool = false,
+    /// (n2): pixels that differ culled against unculled, and moved from one culled frame to the next.
+    differ: usize = 0,
+    moved: usize = 0,
+    /// The first frame's scene light; (n2)'s last culled frame's; (n3)'s still light.
+    first: []u8 = &.{},
+    culled_frame: []u8 = &.{},
+    last_culled: []u8 = &.{},
+    still_light: f64 = 0,
+    /// (n4): as src/render/taatest.zig's.
+    sums: []u32 = &.{},
+    reference: []u8 = &.{},
+    edges: []bool = &.{},
+    single: f64 = 0,
+
+    /// In place, as the self-test is: the renderers are large.
+    pub fn init(self: *WindTest, allocator: std.mem.Allocator, device: *gpu.Device, tree: baked.Mesh) !void {
+        self.* = .{ .allocator = allocator, .device = device, .forest = undefined, .bars = undefined };
+        self.forest = try render.Renderer.init(device);
+        errdefer self.forest.deinit(allocator);
+        const f = &self.forest;
+        f.taa.on = false;
+        f.gi.enabled = false;
+        f.meter.on = false;
+        f.far.switch_px = 0;
+        // Frames compared one with another each draw every shadow cascade for their own camera.
+        f.shadows.cache = false;
+        f.wind_fade = 1000;
+        const tree_id = try f.addBakedMesh(allocator, tree);
+        for (tree.materials, 0..) |m, i| f.setWind(tree_id, @intCast(i), if (m.alpha_cutoff > 0 or m.two_sided != 0) .foliage else .wood);
+        var trees: [forest_side * forest_side]render.Instance = undefined;
+        for (&trees, 0..) |*t, i| {
+            const x: f32 = @floatFromInt(i % forest_side);
+            const z: f32 = @floatFromInt(i / forest_side);
+            t.* = .{ .position = .{ (x - 3) * spacing + @mod(z * 7, 5), 0, (z - 3) * spacing + @mod(x * 3, 5) }, .scale = 1, .rotation = math.axisAngle(.{ 0, 1, 0 }, x + 2 * z) };
+        }
+        try f.addInstances(allocator, tree_id, &trees);
+        const card: selftest.GridMesh(8) = .init(card_size, .{ .base_color_factor = .{ 0.6, 0.6, 0.6, 1 }, .metallic_factor = 0, .roughness_factor = 0.8 });
+        const card_id = try f.addBakedMesh(allocator, card.mesh());
+        f.setWind(card_id, 0, .{ .bend = 1 });
+        const sun = sunAcross();
+        try f.addInstances(allocator, card_id, &.{.{ .position = card_at, .scale = 1, .rotation = math.axisAngle(.{ 0, 1, 0 }, std.math.atan2(sun[0], sun[2])) }});
+
+        self.bars = try render.Renderer.init(device);
+        errdefer self.bars.deinit(allocator);
+        const b = &self.bars;
+        b.shadows.enabled = false; // a cascade redrawn mid-sequence would count as a change between frames
+        b.gi.enabled = false;
+        b.wind_fade = 1000;
+        const m = try barMesh(allocator, device.size());
+        defer m.deinit(allocator);
+        const bars_id = try b.addBakedMesh(allocator, m.mesh());
+        b.setWind(bars_id, 0, .foliage);
+        try b.addInstances(allocator, bars_id, &.{.{ .position = .{ 0, eye_height - barHeight(device.size()) / 2, 0 }, .scale = 1, .rotation = .{ 0, 0, 0, 1 } }});
+        self.checkBindings();
+    }
+
+    pub fn deinit(self: *WindTest) void {
+        for ([_][]u8{ self.first, self.culled_frame, self.last_culled, self.reference }) |x| self.allocator.free(x);
+        self.allocator.free(self.sums);
+        self.allocator.free(self.edges);
+        self.forest.deinit(self.allocator);
+        self.bars.deinit(self.allocator);
+    }
+
+    /// One frame. Null while checks remain, then whether all passed.
+    pub fn frame(self: *WindTest) !?bool {
+        const d = self.device;
+        var f = try d.beginFrame() orelse return null;
+        defer f.present();
+        if (self.pending) if (d.readback()) |bytes| {
+            self.pending = false;
+            try self.check(bytes);
+        };
+        if (self.step == .done) return !self.failed;
+        if (self.pending) return null;
+        const r = if (self.onBars()) &self.bars else &self.forest;
+        if (self.index == 0) switch (self.step) {
+            .reference, .single => r.taa.on = false,
+            .windy => {
+                r.taa.on = true;
+                r.taa.cut();
+            },
+            else => {},
+        };
+        r.culling = if (self.step == .unculled) .{ .instances = false, .clusters = false, .frustum = false, .cones = false } else .{};
+        try r.render(self.allocator, &f, self.view(), self.environment());
+        self.index += 1;
+        const count: usize = switch (self.step) {
+            .first, .rest_still, .rest_wind, .again => settle,
+            .windy => frames,
+            else => 1,
+        };
+        if (self.index < count) return null;
+        if (self.onBars()) f.readPixels() else f.readTexture(r.targets.?.scene);
+        self.pending = true;
+        return null;
+    }
+
+    fn onBars(self: *const WindTest) bool {
+        return switch (self.step) {
+            .reference, .single, .windy => true,
+            else => false,
+        };
+    }
+
+    fn environment(self: *const WindTest) Environment {
+        const sun = sunAcross();
+        return switch (self.step) {
+            .first, .again, .rest_still => .{ .seconds = start_seconds },
+            .culled, .unculled => .{ .seconds = start_seconds + @as(f64, @floatFromInt(self.frame_index)) * step_seconds, .weather = .{ .wind_speed = strong, .wind_direction = bound_direction } },
+            // Away from the sun, so the card's top leans into its own still shadow.
+            .rest_wind => .{ .seconds = start_seconds, .weather = .{ .wind_speed = strong, .wind_direction = std.math.atan2(-sun[2], -sun[0]) } },
+            .reference, .single => .{ .seconds = end_seconds, .weather = .{ .wind_speed = strong } },
+            .windy => .{ .seconds = end_seconds - @as(f64, @floatFromInt(frames - 1 - self.index)) * step_seconds, .weather = .{ .wind_speed = strong } },
+            .done => .{},
+        };
+    }
+
+    const end_seconds = start_seconds + 100;
+
+    fn view(self: *const WindTest) render.View {
+        const size = self.device.size();
+        switch (self.step) {
+            .reference, .single, .windy => {
+                const v: render.View = .init(size, .{ 0, eye_height, bar_distance }, .{ 0, eye_height, 0 }, fov_y, 0.1);
+                if (self.step != .reference) return v;
+                const k: f32 = @floatFromInt(if (self.sums.len == 0) 0 else self.sums[self.sums.len - 1]);
+                return taa.jittered(v, size, .{ (@mod(k, 4) + 0.5) / 4 - 0.5, (@floor(k / 4) + 0.5) / 4 - 0.5 });
+            },
+            .rest_still, .rest_wind => return cardView(size),
+            else => {
+                const c = cameras[if (self.step == .culled or self.step == .unculled) self.camera else 0];
+                var v: render.View = .init(size, c[0], c[1], std.math.pi / 3.0, 0.1);
+                // A plane of (0, 0, 0, 1) keeps everything, so culling off runs the same passes.
+                if (self.step == .unculled) v.lod.planes = @splat(.{ 0, 0, 0, 1 });
+                return v;
+            },
+        }
+    }
+
+    /// (n1): what each wind variant binds, as core WebGPU counts them per stage.
+    fn checkBindings(self: *WindTest) void {
+        const resolve = bound(&(render.Renderer.resolve_bindings ++ sky.bindings));
+        const aa = bound(&taa.Taa.wind_bindings);
+        const visibility = bound(&render.Renderer.visibility_alpha_bindings);
+        const select = bound(&render.Renderer.select_bindings);
+        const ok = @max(resolve[0], aa[0], visibility[0]) <= 16 and @max(resolve[1], aa[1], visibility[1], select[1]) <= 8;
+        self.report(ok, "wind (n1): the wind variants bind, in sampled textures and storage buffers: the resolve {d} and {d}, the anti-aliasing {d} and {d}, the visibility pass {d} and {d}, selection {d} and {d} (16 and 8 allowed)", .{ resolve[0], resolve[1], aa[0], aa[1], visibility[0], visibility[1], select[0], select[1] });
+    }
+
+    fn bound(list: []const gpu.Binding) [2]u32 {
+        var c: [2]u32 = @splat(0);
+        for (list) |b| switch (b) {
+            .texture => c[0] += 1,
+            .storage => c[1] += 1,
+            else => {},
+        };
+        return c;
+    }
+
+    fn check(self: *WindTest, bytes: []const u8) !void {
+        const a = self.allocator;
+        self.index = 0;
+        switch (self.step) {
+            .first => {
+                self.first = try a.dupe(u8, bytes);
+                self.step = .culled;
+            },
+            .culled => {
+                self.allocator.free(self.culled_frame);
+                self.culled_frame = try a.dupe(u8, bytes);
+                if (self.frame_index > 0) self.moved += differing(bytes, self.last_culled);
+                self.step = .unculled;
+            },
+            .unculled => {
+                self.differ += differing(bytes, self.culled_frame);
+                std.mem.swap([]u8, &self.last_culled, &self.culled_frame);
+                self.step = .culled;
+                self.frame_index += 1;
+                if (self.frame_index == bound_frames) {
+                    self.frame_index = 0;
+                    self.camera += 1;
+                    // Each camera's frames are compared among themselves.
+                    self.allocator.free(self.last_culled);
+                    self.last_culled = &.{};
+                }
+                if (self.camera == cameras.len) {
+                    self.report(self.differ == 0 and self.moved > 0, "wind (n2): at {d} m/s, culling on and off over {d} frames from {d} cameras: {d} pixels of the scene's light differ (none allowed); the wind moved {d} pixels from frame to frame (some wanted)", .{ strong, bound_frames, cameras.len, self.differ, self.moved });
+                    self.step = .rest_still;
+                }
+            },
+            .rest_still => {
+                self.still_light = cardLight(bytes, self.device.size());
+                self.step = .rest_wind;
+            },
+            .rest_wind => {
+                const share = cardLight(bytes, self.device.size()) / self.still_light;
+                self.report(share >= min_rest_light, "wind (n3): a card {d} m tall facing the sun, bent away from it by a {d} m/s wind: its upper half's light {d:.3} of still (at least {d} allowed: lit where it stands still, as the shadow cascades drew it)", .{ card_size, strong, share, min_rest_light });
+                self.step = .reference;
+            },
+            .reference => {
+                if (self.sums.len == 0) {
+                    self.sums = try a.alloc(u32, bytes.len + 1);
+                    @memset(self.sums, 0);
+                }
+                for (self.sums[0..bytes.len], bytes) |*s, b| s.* += b;
+                self.sums[bytes.len] += 1;
+                if (self.sums[bytes.len] < 16) return;
+                self.reference = try a.alloc(u8, bytes.len);
+                for (self.reference, self.sums[0..bytes.len]) |*to, s| to.* = @intCast((s + 8) / 16);
+                self.step = .single;
+            },
+            .single => {
+                self.edges = try a.alloc(bool, bytes.len / 4);
+                for (self.edges, 0..) |*e, p| {
+                    e.* = false;
+                    for (bytes[p * 4 ..][0..3], self.reference[p * 4 ..][0..3]) |x, y| e.* = e.* or @max(x, y) - @min(x, y) > edge;
+                }
+                self.single = self.difference(bytes, self.reference);
+                self.step = .windy;
+            },
+            .windy => {
+                const got = self.difference(bytes, self.reference);
+                self.report(self.edgeCount() > 0 and got <= max_wind_difference * self.single, "wind (n4): bars bending in a {d} m/s wind before a still camera, {d} frames {d} s apart: {d:.2} of 255 from the last instant's 4x4 supersampled reference over {d} edge pixels, against {d:.2} for the frame drawn at pixel centres (at most {d:.2} allowed)", .{ strong, frames, step_seconds, got, self.edgeCount(), self.single, max_wind_difference * self.single });
+                self.step = .again;
+            },
+            .again => {
+                const n = differing(bytes, self.first);
+                const variants = wind.on(self.forest.wind_now);
+                self.report(n == 0 and !variants, "wind (n5): back in still air after wind, {d} pixels of the scene's light differ from the first still frame's (none allowed), drawn with the {s} variants", .{ n, if (variants) "wind" else "still" });
+                self.step = .done;
+            },
+            .done => unreachable,
+        }
+    }
+
+    fn edgeCount(self: *const WindTest) usize {
+        var n: usize = 0;
+        for (self.edges) |e| n += @intFromBool(e);
+        return n;
+    }
+
+    /// Mean absolute difference over the edge pixels, of 255 per channel.
+    fn difference(self: *const WindTest, x: []const u8, y: []const u8) f64 {
+        var sum: u64 = 0;
+        for (self.edges, 0..) |e, p| if (e) for (x[p * 4 ..][0..3], y[p * 4 ..][0..3]) |a, b| {
+            sum += @max(a, b) - @min(a, b);
+        };
+        return @as(f64, @floatFromInt(sum)) / @as(f64, @floatFromInt(@max(3 * self.edgeCount(), 1)));
+    }
+
+    fn report(self: *WindTest, pass: bool, comptime fmt: []const u8, args: anytype) void {
+        std.log.info("self-test " ++ fmt ++ ": {s}", args ++ .{if (pass) "pass" else "FAIL"});
+        if (!pass) self.failed = true;
+    }
+};
+
+/// Texels of two scenes' light (rgba16f) that differ.
+fn differing(x: []const u8, y: []const u8) usize {
+    if (x.len != y.len) return x.len / 8 + 1;
+    var n: usize = 0;
+    for (std.mem.bytesAsSlice([4]u16, x), std.mem.bytesAsSlice([4]u16, y)) |a, b| n += @intFromBool(!std.meta.eql(a, b));
+    return n;
+}
+
+/// The sun's direction across the ground, unit.
+fn sunAcross() math.Vec3 {
+    const l = (Environment{}).sunDirection();
+    return math.normalize(.{ l[0], 0, l[2] });
+}
+
+fn cardView(size: [2]u32) render.View {
+    const target = card_at + math.Vec3{ 0, card_size / 4, 0 };
+    return .init(size, target + sunAcross() * @as(math.Vec3, @splat(card_distance)), target, std.math.pi / 3.0, 0.1);
+}
+
+/// (n3): the mean light over the middle of the card's upper half, which the wind leaves covered.
+fn cardLight(bytes: []const u8, size: [2]u32) f64 {
+    const v = cardView(size);
+    const across = math.normalize(math.cross(sunAcross(), .{ 0, 1, 0 }));
+    var lo: [2]f32 = .{ std.math.inf(f32), std.math.inf(f32) };
+    var hi: [2]f32 = .{ -std.math.inf(f32), -std.math.inf(f32) };
+    for ([_]f32{ -1, 1 }) |sx| for ([_]f32{ 0.6, 0.9 }) |h| {
+        const p = card_at + math.Vec3{ 0, card_size * (h - 0.5), 0 } + across * @as(math.Vec3, @splat(sx * card_size / 3));
+        const c = math.mulVec(v.view_proj, .{ p[0], p[1], p[2], 1 });
+        const s: [2]f32 = .{ (c[0] / c[3] * 0.5 + 0.5) * @as(f32, @floatFromInt(size[0])), (0.5 - c[1] / c[3] * 0.5) * @as(f32, @floatFromInt(size[1])) };
+        for (0..2) |k| {
+            lo[k] = @min(lo[k], s[k]);
+            hi[k] = @max(hi[k], s[k]);
+        }
+    };
+    const texels = std.mem.bytesAsSlice([4]f16, bytes);
+    var sum: f64 = 0;
+    var n: f64 = 0;
+    var y: u32 = @intFromFloat(@max(lo[1], 0));
+    while (y < @min(@as(u32, @intFromFloat(@max(hi[1], 0))), size[1])) : (y += 1) {
+        var x: u32 = @intFromFloat(@max(lo[0], 0));
+        while (x < @min(@as(u32, @intFromFloat(@max(hi[0], 0))), size[0])) : (x += 1) {
+            const t = texels[y * size[0] + x];
+            sum += 0.2126 * @as(f32, t[0]) + 0.7152 * @as(f32, t[1]) + 0.0722 * @as(f32, t[2]);
+            n += 1;
+        }
+    }
+    return sum / @max(n, 1);
+}
+
+/// The size of a pixel at the bars, in metres.
+fn pixelMetres(size: [2]u32) f32 {
+    return 2 * bar_distance * @tan(fov_y / 2) / @as(f32, @floatFromInt(size[1]));
+}
+
+fn barHeight(size: [2]u32) f32 {
+    return 0.8 * pixelMetres(size) * @as(f32, @floatFromInt(size[1]));
+}
+
+const BarMesh = struct {
+    vertices: []baked.Vertex,
+    indices: []u32,
+    clusters: []baked.Cluster,
+    materials: [1]baked.Material = .{.{ .metallic_factor = 0, .roughness_factor = 1 }},
+
+    fn mesh(m: *const BarMesh) baked.Mesh {
+        return .{ .bounds = m.clusters[0].self_sphere, .vertices = m.vertices, .indices = m.indices, .clusters = m.clusters, .materials = &m.materials, .textures = &.{}, .texture_data = &.{} };
+    }
+
+    fn deinit(m: BarMesh, allocator: std.mem.Allocator) void {
+        allocator.free(m.vertices);
+        allocator.free(m.indices);
+        allocator.free(m.clusters);
+    }
+};
+
+/// The bars in the plane z = 0 facing +z, standing on y = 0, sized in pixels of a surface of `size` seen from
+/// `bar_distance`, `quads_per_cluster` quads a cluster.
+fn barMesh(allocator: std.mem.Allocator, size: [2]u32) !BarMesh {
+    const quads = bars * rows;
+    const m: BarMesh = .{
+        .vertices = try allocator.alloc(baked.Vertex, quads * 4),
+        .indices = try allocator.alloc(u32, quads * 6),
+        .clusters = try allocator.alloc(baked.Cluster, quads / quads_per_cluster),
+    };
+    const px = pixelMetres(size);
+    const width = px * @as(f32, @floatFromInt(size[0]));
+    const height = barHeight(size);
+    const sphere: [4]f32 = .{ 0, height / 2, 0, width };
+    for (0..bars) |k| {
+        const t: f32 = @floatFromInt(k);
+        const x = (t / (bars - 1) - 0.5) * 0.9 * width;
+        const half_width = (0.2 + 0.12 * t) * px / 2;
+        for (0..rows) |row| {
+            const q = k * rows + row;
+            const y0 = height * @as(f32, @floatFromInt(row)) / rows;
+            const y1 = height * @as(f32, @floatFromInt(row + 1)) / rows;
+            // Top left, top right, bottom left, bottom right, as selftest.zig's grids.
+            const corners = [4][2]f32{ .{ x - half_width, y1 }, .{ x + half_width, y1 }, .{ x - half_width, y0 }, .{ x + half_width, y0 } };
+            for (corners, 0..) |p, j| m.vertices[q * 4 + j] = .{ .position = .{ p[0], p[1], 0 }, .normal = .{ 0, 0, 1 }, .u = @floatFromInt(j % 2), .v = @floatFromInt(j / 2) };
+            const v: u32 = @intCast(q * 4);
+            m.indices[q * 6 ..][0..6].* = .{ v, v + 2, v + 3, v, v + 3, v + 1 };
+        }
+    }
+    for (m.clusters, 0..) |*c, i| c.* = .{ .self_sphere = sphere, .parent_sphere = sphere, .self_error = 0, .parent_error = std.math.floatMax(f32), .index_offset = @intCast(i * quads_per_cluster * 6), .triangle_count_material = baked.Cluster.pack(quads_per_cluster * 2, 0) };
+    return m;
+}

@@ -13,5 +13,6 @@ test {
     _ = @import("render/shadow.zig");
     _ = @import("render/terrain.zig");
     _ = @import("render/water.zig");
+    _ = @import("render/wind.zig");
     _ = @import("world/world.zig");
 }

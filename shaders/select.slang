@@ -9,6 +9,9 @@
 // and draws what that one does not hide. So nothing visible is missed, whatever last frame saw. Far entries are
 // sorted into voxel draws by shaders/far.slang after each pass.
 // The CPU reference for what is drawn without occlusion is src/render/lod.zig; keep the two the same rule.
+// Built again with WIND, for the camera's view under wind: instance spheres grow by the most their tops move, cluster
+// spheres move with the wind at their centre and grow by its spread (`windSphere`), and the cones widen by the most it
+// turns a normal. Levels of detail are chosen at rest. Voxels do not move.
 import shared;
 
 // cs_first binds the first eight, the other entry points all ten.
@@ -25,6 +28,31 @@ StructuredBuffer<float> pyramid; // every level of `occlusion`'s, in turn
 RWStructuredBuffer<uint> retest;
 StructuredBuffer<Selectable> clusters;
 RWStructuredBuffer<Pair> draws; // four lists of `view.stride` pairs
+
+#ifdef WIND
+/// Radians the wind may turn the normals of the instance being walked.
+static float wind_tilt = 0;
+
+/// The wind at `inst` of `mesh`: none for a mesh that does not move.
+WindAt windOf(Instance inst, BakedMesh mesh) {
+    WindAt a;
+    a.s = 0;
+    if (any(mesh.wind > 0) && windStrength(view.wind, inst.position) > 0) a = windAt(view.wind, inst.position);
+    return a;
+}
+
+/// The sphere `cl.sphere` of `inst` under the wind `a`.
+float4 movedSphere(WindAt a, BakedMesh mesh, Instance inst, Selectable cl, float3 world, float radius) {
+    if (a.s <= 0) return float4(world, radius);
+    return windSphere(a, mesh.wind, cl.sphere.xyz * inst.scale, radius, world);
+}
+
+/// `radius` of `inst`'s sphere grown by the most its top moves under the wind.
+float grownRadius(Instance inst, BakedMesh mesh, float radius) {
+    float s = windStrength(view.wind, inst.position);
+    return s > 0 ? radius + windReach(s, mesh.wind, (mesh.bounds.y + mesh.bounds.w) * inst.scale) : radius;
+}
+#endif
 
 /// Whether the sphere (world space) lies wholly behind the depth `occlusion` holds: tested at the pyramid level
 /// where its screen rectangle spans at most two by two texels.
@@ -60,6 +88,10 @@ bool hidden(float3 centre, float radius) {
 /// Whether every triangle of a one-sided cluster faces away from the eye, from every point of its sphere: the eye
 /// lies more than 90 degrees from every normal in the cone, seen from anywhere in the sphere.
 bool facesAway(Instance inst, float4 cone, float3 centre, float radius) {
+#ifdef WIND
+    // A fifth more than the tilt's bound, for the drop's share.
+    cone.w += 1.2 * wind_tilt;
+#endif
     if (cone.w >= 1) return false;
     float3 d = centre - view.eye.xyz;
     return dot(rotate(inst.rotation, cone.xyz), d) > length(d) * cone.w + radius * (1 + cone.w);
@@ -86,6 +118,7 @@ bool casts(float3 centre, float radius) {
     }
     return true;
 }
+
 
 /// Appends a pair to its list: pass one from the start, pass two from the end, together at most `capacity`. A pair
 /// of the band goes to the alpha-tested list of its kind, whose fragment shader can discard.
@@ -114,6 +147,10 @@ void walk(uint index, uint lane, Instance inst, BakedMesh mesh, float3 centre, f
     // No cluster of this instance is nearer than this, so it bounds every projected error from above. Clusters
     // are sorted by parent error, every lane's share too, so a lane stops at its first cluster under the bound.
     float nearest = max(length(centre - view.eye.xyz) - radius, view.near);
+#ifdef WIND
+    WindAt a = windOf(inst, mesh);
+    wind_tilt = a.s * (mesh.wind.x + mesh.wind.y) * TILT_BEND + a.s * mesh.wind.z * TILT_BRANCH;
+#endif
     for (uint c = mesh.cluster_base + lane; c < mesh.cluster_base + mesh.cluster_count; c += WALK_LANES) {
         Selectable cl = clusters[c];
         // Tested apart: FLT_MAX times anything overflows, and WGSL lets implementations assume no infinities.
@@ -123,6 +160,11 @@ void walk(uint index, uint lane, Instance inst, BakedMesh mesh, float3 centre, f
         if (pixels(view, inst, cl.self_sphere, cl.self_error) > view.threshold_px) continue;
         float3 sc = inst.position + rotate(inst.rotation, cl.sphere.xyz) * inst.scale;
         float sr = cl.sphere.w * inst.scale;
+#ifdef WIND
+        float4 moved = movedSphere(a, mesh, inst, cl, sc, sr);
+        sc = moved.xyz;
+        sr = moved.w;
+#endif
         if ((occlusion.flags & CULL_FRUSTUM) != 0 && !inFrustum(sc, sr)) continue;
         if (!casts(sc, sr)) continue;
         if ((occlusion.flags & CULL_CONES) != 0 && facesAway(inst, cl.cone, sc, sr)) continue;
@@ -157,9 +199,14 @@ void cs_first(uint3 id : SV_DispatchThreadID) {
     Instance inst = instances[index];
     float3 centre = inst.position + rotate(inst.rotation, mesh.bounds.xyz) * inst.scale;
     float radius = mesh.bounds.w * inst.scale;
-    if (!inFrustum(centre, radius) || !casts(centre, radius)) return;
+#ifdef WIND
+    float grown = grownRadius(inst, mesh, radius);
+#else
+    float grown = radius;
+#endif
+    if (!inFrustum(centre, grown) || !casts(centre, grown)) return;
     counts[0].instances.add(1);
-    if ((occlusion.flags & CULL_INSTANCES) != 0 && hidden(centre, radius)) {
+    if ((occlusion.flags & CULL_INSTANCES) != 0 && hidden(centre, grown)) {
         retest[counts[0].retest_instances.add(1)] = index;
         return;
     }
@@ -193,7 +240,11 @@ void cs_second(uint3 id : SV_DispatchThreadID) {
         Instance inst = instances[index];
         float3 centre = inst.position + rotate(inst.rotation, mesh.bounds.xyz) * inst.scale;
         float radius = mesh.bounds.w * inst.scale;
+#ifdef WIND
+        if (hidden(centre, grownRadius(inst, mesh, radius))) continue;
+#else
         if (hidden(centre, radius)) continue;
+#endif
         float d = length(centre - view.eye.xyz);
         FarClass f = handOver(view, farClass(view, mesh, inst.scale, d), d);
         if (f.voxels && i % WALK_LANES == 0) appendFar(index, mesh, f, false);
@@ -206,6 +257,12 @@ void cs_second(uint3 id : SV_DispatchThreadID) {
         Selectable cl = clusters[c & CLUSTER_MASK];
         Instance inst = instances[instance];
         float3 sc = inst.position + rotate(inst.rotation, cl.sphere.xyz) * inst.scale;
+#ifdef WIND
+        BakedMesh mesh = meshes[instance_meshes[instance]];
+        float4 moved = movedSphere(windOf(inst, mesh), mesh, inst, cl, sc, cl.sphere.w * inst.scale);
+        if (!hidden(moved.xyz, moved.w)) emit(instance, c & CLUSTER_MASK, cl, c >> 28, false);
+#else
         if (!hidden(sc, cl.sphere.w * inst.scale)) emit(instance, c & CLUSTER_MASK, cl, c >> 28, false);
+#endif
     }
 }

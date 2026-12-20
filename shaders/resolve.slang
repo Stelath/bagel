@@ -3,7 +3,8 @@
 // triangle's projected corners (Burns and Hunt 2013, "The Visibility Buffer: A Cache-Friendly Approach to
 // Deferred Shading"; as in The Forge's visibility buffer), interpolates, reads the material with explicit
 // gradients and lights the pixel. Voxel splats are shaded from their record (`shadeVoxel`), found from their id
-// through the far list. Pixels with no id get the sky; the terrain's are left to its forward draw.
+// through the far list. Pixels with no id get the sky; the terrain's are left to its forward draw. Built again with
+// WIND, which moves the triangle as the visibility pass did and lights it where it stands without wind (`wind_rest`).
 import shared;
 import lighting;
 import sky;
@@ -100,9 +101,19 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     Vertex v[3];
     float3 w[3];
     float4 c[3];
+#ifdef WIND
+    Material m = materials[materialIndex(cl)];
+    float3 rest[3];
+    WindAt a = windAt(view.wind, inst.position);
+    bool moves = a.s > 0 && any(m.wind > 0);
+#endif
     for (int k = 0; k < 3; k++) {
         v[k] = vertices[indices[first + k]];
         w[k] = inst.position + rotate(inst.rotation, v[k].position) * inst.scale;
+#ifdef WIND
+        rest[k] = w[k];
+        if (moves) w[k] += windOffset(view.wind, a, m.wind, v[k].position * inst.scale);
+#endif
         c[k] = mul(view.view_proj, float4(w[k], 1));
     }
     float2 ndc = float2(position.x / view.size.x * 2 - 1, 1 - position.y / view.size.y * 2);
@@ -117,7 +128,12 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     float3 normal = rotate(inst.rotation, b.at.x * v[0].normal + b.at.y * v[1].normal + b.at.z * v[2].normal);
     // Counter-clockwise faces are front faces; seen from behind, the face's normal points away from the eye.
     bool back = dot(cross(w[1] - w[0], w[2] - w[0]), view.eye.xyz - world) < 0;
+#ifdef WIND
+    wind_rest = b.at.x * rest[0] + b.at.y * rest[1] + b.at.z * rest[2];
+    wind_rested = true;
+#else
     Material m = materials[materialIndex(cl)];
+#endif
     Surface s = materialSurface(m, world, normal, back, uv_at, uv_dx, uv_dy, p_dx, p_dy, b0, b1, b2, b3, n0, n1, n2, n3, r0, r1, r2, r3, material_sampler);
     return float4(shade(s, view.eye.xyz), 1);
 }

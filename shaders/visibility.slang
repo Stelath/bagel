@@ -1,7 +1,8 @@
 // The visibility pass: draws one pair list of shaders/select.slang, writing depth and one id per pixel (see
 // NO_ID). Each pair is one instance of 384 indices that count from 0; the vertex shader pulls the pair, its
 // cluster, the index and the vertex from storage buffers. Only the alpha-tested lists read a texture, and keep only
-// their share of the ordered dither when the pair is in the band where the instance turns to voxels.
+// their share of the ordered dither when the pair is in the band where the instance turns to voxels. Built again with
+// WIND, whose vertex shader moves each vertex in the wind (`windOffset`) and reads the materials for it.
 import shared;
 
 ConstantBuffer<View> view;
@@ -11,7 +12,8 @@ StructuredBuffer<Cluster> clusters;
 StructuredBuffer<Pair> draws;
 StructuredBuffer<uint> indices;
 StructuredBuffer<Vertex> vertices;
-// Last, because only fs_alpha reads them: the opaque pipelines bind the bindings above alone.
+// Last, because only fs_alpha reads them: the opaque pipelines bind the bindings above alone, and the materials too with
+// WIND.
 StructuredBuffer<Material> materials;
 // The base colours' arrays by size class (sRGB).
 Texture2DArray<float4> b0, b1, b2, b3;
@@ -40,7 +42,16 @@ VsOut vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     if (vid >= triangleCount(cl) * 3) return o;
     Instance inst = instances[p.instance];
     Vertex v = vertices[indices[cl.index_offset + vid]];
+#ifdef WIND
+    float3 world = inst.position + rotate(inst.rotation, v.position) * inst.scale;
+    if (windStrength(view.wind, inst.position) > 0) {
+        float4 r = materials[o.material].wind;
+        if (any(r > 0)) world += windOffset(view.wind, windAt(view.wind, inst.position), r, v.position * inst.scale);
+    }
+    o.position = mul(view.view_proj, float4(world, 1.0));
+#else
     o.position = mul(view.view_proj, float4(inst.position + rotate(inst.rotation, v.position) * inst.scale, 1.0));
+#endif
     o.uv = float2(v.u, v.v);
     return o;
 }

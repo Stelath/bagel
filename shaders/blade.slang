@@ -1,5 +1,6 @@
 // A blade of grass as shaders/grass.slang draws it and shaders/grasslight.slang lights it: its shape from the 16
-// bytes grassgen.slang's `packBlade` makes, and its light at a point along it.
+// bytes grassgen.slang's `packBlade` makes, and its light at a point along it. Under WIND the tip leans further along the
+// wind by what generation packed in the blade's top bits (`GRASS_SWAY`).
 import shared;
 import lighting;
 
@@ -24,6 +25,9 @@ struct GrassBlade {
     float hue;
     uint layer;
     float fade; // `grassBlend` at its root
+#ifdef WIND
+    float2 wind; // xz: the tip's lean along the wind, over its height
+#endif
 };
 
 GrassBlade grassBlade(Grass g, uint4 b, float3 eye) {
@@ -39,6 +43,9 @@ GrassBlade grassBlade(Grass g, uint4 b, float3 eye) {
     k.hue = hash01(b.xz, 14);
     k.layer = (b.w >> 19) & 7;
     k.fade = grassBlend(g, d);
+#ifdef WIND
+    k.wind = g.wind.xz * (float(b.w >> 22) / 1024 * GRASS_SWAY);
+#endif
     return k;
 }
 
@@ -47,8 +54,17 @@ GrassBlade grassBlade(Grass g, uint4 b, float3 eye) {
 float3 grassAlong(GrassBlade k, float t, out float3 face) {
     float3 up = float3(0, 1, 0);
     float3 p1 = k.root + up * k.height;
-    // Wind enters here, moving the tip's control point; a moving blade will need motion vectors for the TAA.
+    // shortcut: the anti-aliasing reprojects grass from depth alone, under wind too; recompute the lean there from the
+    // root under the pixel if swaying grass smears.
+#ifdef WIND
+    // The wind's lean added to the blade's own, the tip kept from bending past 0.9 of its height.
+    float2 v = k.lean.xz * k.bend + k.wind;
+    float bend = min(length(v), 0.9);
+    float2 lean = v / max(length(v), 1e-6);
+    float3 p2 = k.root + up * (k.height * (1 - 0.5 * bend)) + float3(lean.x, 0, lean.y) * (k.height * bend);
+#else
     float3 p2 = k.root + up * (k.height * (1 - 0.5 * k.bend)) + k.lean * (k.height * k.bend);
+#endif
     float3 tangent = normalize(2 * (1 - t) * (p1 - k.root) + 2 * t * (p2 - p1));
     face = normalize(cross(k.across, tangent));
     return (1 - t) * (1 - t) * k.root + 2 * t * (1 - t) * p1 + t * t * p2;

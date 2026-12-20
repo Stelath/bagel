@@ -6,7 +6,8 @@
 // SMAA"), clips it to the range of the sample's 3x3 neighbourhood in YCoCg, narrowed to its variance while the camera
 // moves (Salvi 2016, "An Excursion in Temporal Supersampling"), and blends. Light is compressed by x / (1 + x) of its
 // exposed luminance throughout, so the blend weights every sample by its inverse luminance (Karis 2014) and a lone
-// glint does not flicker.
+// glint does not flicker. Built again with WIND, which adds to the motion from depth how the wind moved the nearest
+// surface since last frame, recomputed from its id (`windMotion`).
 import shared;
 
 /// Mirrored by `shared.Taa` in src/render/shared.zig.
@@ -21,6 +22,11 @@ struct Taa {
     float accumulate; // but at least this: 1 / (frames since the cut), so a still camera's first frames weigh the same
     float sharpness;
     uint valid; // 0 for no history, 2 for history from the same view, 1 for another
+    // Read by the variant with WIND:
+    float4x4 from_screen; // an output pixel's (ndc x, ndc y, reversed depth, 1) to its world position, times the depth
+    float4x4 last_view_proj; // last frame's, unjittered
+    Wind wind; // this frame's and last frame's
+    Wind last_wind;
 };
 
 ConstantBuffer<Taa> taa;
@@ -28,6 +34,30 @@ Texture2D<float4> scene; // this frame, linear scene-referred light
 Texture2D<float> depth; // this frame's, reversed
 Texture2D<float4> history; // last frame's output: rgb linear light, a its reversed depth
 SamplerState history_sampler; // linear, clamped to the edges
+#ifdef WIND
+Texture2D<uint> ids; // the visibility pass's, at the scene's size
+StructuredBuffer<Pair> draws;
+StructuredBuffer<Cluster> clusters;
+StructuredBuffer<Instance> instances;
+StructuredBuffer<Material> materials;
+
+/// How far the surface of the visibility pass's pixel `p`, at `ndc` and reversed depth `d`, was moved by the wind
+/// last frame from where it is now, in last frame's clip space times the depth. The wind is taken at the point as it
+/// is drawn rather than at rest: they differ by the bend's few centimetres, which changes its motion far less.
+float4 windMotion(int2 p, float2 ndc, float d) {
+    uint id = ids.Load(int3(p, 0));
+    if (id >= VOXEL_BASE) return 0;
+    Pair pair = draws[id >> 7];
+    Instance inst = instances[pair.instance];
+    if (windStrength(taa.wind, inst.position) <= 0 && windStrength(taa.last_wind, inst.position) <= 0) return 0;
+    float4 r = materials[materialIndex(clusters[pair.cluster & CLUSTER_MASK])].wind;
+    if (!any(r > 0)) return 0;
+    float4 q = mul(taa.from_screen, float4(ndc, d, 1));
+    float3 m = rotate(float4(-inst.rotation.xyz, inst.rotation.w), q.xyz / q.w - inst.position);
+    float3 moved = windOffset(taa.last_wind, windAt(taa.last_wind, inst.position), r, m) - windOffset(taa.wind, windAt(taa.wind, inst.position), r, m);
+    return mul(taa.last_view_proj, float4(moved * q.w, 0));
+}
+#endif
 
 /// How far a surface's depth last frame may be from what was there, as a share: depth changes across a pixel on
 /// ground seen at a grazing angle, and the history's depth is 16-bit.
@@ -115,6 +145,9 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     float3 current = 0;
     float own = 0;
     float nearest = 0;
+#ifdef WIND
+    int2 nearest_at = i;
+#endif
     // The water (shaders/water.slang) writes an alpha over 1 where it moves: at least that much of this frame, so its
     // ripples do not smear (Unreal's responsive flag).
     float responsive = saturate(scene.Load(int3(i, 0)).a - 1);
@@ -132,15 +165,21 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
                 own = d;
             }
             // The nearest surface around, so the edges of near things follow them (Karis 2014).
+#ifdef WIND
+            if (d > nearest) nearest_at = p.xy;
+#endif
             nearest = max(nearest, d);
         }
     }
     float3 mean = m1 / 9;
     float3 sigma = sqrt(max(m2 / 9 - mean * mean, 0));
     float3 result = current;
-    // shortcut: motion from depth and the cameras alone holds for a static world; moving objects and wind need a
-    // motion vector per pixel (the visibility pass can write one) and must not be rejected here as disoccluded.
+    // shortcut: motion from depth and the cameras alone holds for a static world, and the wind's is recomputed from the
+    // id; moving objects need a motion vector per pixel (the visibility pass can write one).
     float4 last = mul(taa.reproject, float4(uv.x * 2 - 1, 1 - uv.y * 2, nearest, 1));
+#ifdef WIND
+    last += windMotion(nearest_at, float2(uv.x * 2 - 1, 1 - uv.y * 2), nearest);
+#endif
     float2 last_uv = float2(last.x / last.w * 0.5 + 0.5, 0.5 - last.y / last.w * 0.5);
     float sigmas = taa.valid == 2 ? STILL_SIGMAS : CLIP_SIGMAS;
     low = max(low, mean - sigmas * sigma);

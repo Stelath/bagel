@@ -59,11 +59,14 @@ pub fn init(app: *bagel.App) !void {
     world = try app.openWorld(if (app.canopy) world_radius else horizon_radius);
     try app.drawWorld(.{
         .kinds = &.{
-            .{ .kind = "broadleaf", .mesh = "tree" },
-            .{ .kind = "conifer", .mesh = "conifer" },
-            .{ .kind = "shrub", .mesh = "shrub" },
+            .{ .kind = "broadleaf", .mesh = "tree", .wind = .{ .wood = .wood, .foliage = .foliage } },
+            // Needles flutter less than leaves, and the trunk is stiffer.
+            .{ .kind = "conifer", .mesh = "conifer", .wind = .{ .wood = .{ .bend = 0.8, .branch = 0.7 }, .foliage = .{ .bend = 0.8, .branch = 0.7, .flutter = 0.5 } } },
+            // The bend grows with height squared, so a bush a metre or two tall needs more of it to be seen to move.
+            .{ .kind = "shrub", .mesh = "shrub", .wind = .{ .wood = .{ .bend = 6, .branch = 3 }, .foliage = .{ .bend = 6, .branch = 3, .flutter = 1.5 } } },
             // Rocks stay clusters at every distance: as voxels their outline blocks against the sky, and their
-            // clusters cost next to nothing far away (under a tenth of a millisecond in the measured views).
+            // clusters cost next to nothing far away (under a tenth of a millisecond in the measured views). They
+            // do not move in the wind.
             .{ .kind = "rock", .mesh = "rock", .switch_px = 1e-6 },
         },
         // The ground sets build.zig bakes, each over the weight map the world tool writes for it (tools/world/cover.zig).
