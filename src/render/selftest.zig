@@ -44,6 +44,8 @@
 //!
 //! Then the water's: watertest.zig's checks, on a stream of its own.
 //!
+//! Then the weather's: weathertest.zig's checks, on a ground of its own.
+//!
 //! When the game has a world, grasstest.zig's checks of grass on its ground, after the anti-aliasing's; and with a
 //! baked mesh too, worldtest.zig's checks of the world, last.
 
@@ -70,6 +72,7 @@ const DepthTest = @import("depthtest.zig").DepthTest;
 const TaaTest = @import("taatest.zig").TaaTest;
 const GiTest = @import("gitest.zig").GiTest;
 const WaterTest = @import("watertest.zig").WaterTest;
+const WeatherTest = @import("weathertest.zig").WeatherTest;
 
 /// Noon at midsummer, 45 degrees north, exposed for full sun.
 const environment: Environment = .{};
@@ -396,6 +399,8 @@ pub const SelfTest = struct {
     /// The water's checks, after the indirect light's; null once done. On the heap: one more renderer in this struct
     /// overflows the browser's stack.
     water_test: ?*WaterTest = null,
+    /// The weather's checks, after the water's; null once done. On the heap, as the water's.
+    weather_test: ?*WeatherTest = null,
     /// The checks of depth arrays, before all others; null once done.
     depth_test: ?DepthTest,
     /// Check (4)'s furnace: a compute pipeline writing 256 albedos.
@@ -513,6 +518,10 @@ pub const SelfTest = struct {
         errdefer allocator.destroy(water_test);
         water_test.* = try WaterTest.init(allocator, device);
         self.water_test = water_test;
+        const weather_test = try allocator.create(WeatherTest);
+        errdefer allocator.destroy(weather_test);
+        weather_test.* = try WeatherTest.init(allocator, device);
+        self.weather_test = weather_test;
 
         if (files.names.len == 0) {
             std.log.info("self-test clustered LOD: skipped: the game has no baked mesh", .{});
@@ -579,6 +588,10 @@ pub const SelfTest = struct {
         if (self.taa_test) |*t| t.deinit();
         if (self.gi_test) |*t| t.deinit();
         if (self.water_test) |t| {
+            t.deinit();
+            self.allocator.destroy(t);
+        }
+        if (self.weather_test) |t| {
             t.deinit();
             self.allocator.destroy(t);
         }
@@ -665,6 +678,14 @@ pub const SelfTest = struct {
             t.deinit();
             self.allocator.destroy(t);
             self.water_test = null;
+            return null;
+        };
+        if (self.step == .done) if (self.weather_test) |t| {
+            const passed = try t.frame() orelse return null;
+            self.failed = self.failed or !passed;
+            t.deinit();
+            self.allocator.destroy(t);
+            self.weather_test = null;
             return null;
         };
         if (self.step == .done) if (self.world_test) |*w| return if (try w.frame()) |passed| passed and !self.failed else null;

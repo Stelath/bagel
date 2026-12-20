@@ -83,7 +83,7 @@ pub fn build(b: *std.Build) void {
     const meshoptimizer_lib = meshoptimizer(b, b); // before the loop, so both packages are fetched in one pass
     // The shared-struct test compares Zig layouts with slangc's reflection for every format.
     for ([_][]const u8{ "cull", "select", "visibility", "resolve", "tone", "atmosphere", "skyprobe", "terrain", "pyramid", "voxel", "terrainshadow", "taa", "canopy", "gi", "water", "grassgen" }) |name| for ([_]Gpu{ .metal, .vulkan, .webgpu }) |gpu| {
-        const slangc, _ = slangCompile(b, b, name, gpu) orelse return;
+        const slangc, _ = slangCompile(b, b, name, gpu, null) orelse return;
         slangc.addArg("-reflection-json");
         const json = slangc.addOutputFileArg(b.fmt("{s}.json", .{name}));
         tests.addAnonymousImport(b.fmt("reflection/{s}/{s}", .{ name, shader_formats.get(gpu)[0] }), .{ .root_source_file = json });
@@ -324,7 +324,7 @@ fn addWeb(
     wasm.entry = .disabled; // the page calls the exports; there is no main
     wasm.rdynamic = true;
     // The default megabyte overflows in a Debug build: the self-test's setup keeps several large structs on the stack.
-    wasm.stack_size = 9 << 20;
+    wasm.stack_size = 10 << 20;
 
     const web = b.step("web", "Build the game for the browser into zig-out/web");
     // A fixed name so the static page in web/ can fetch it.
@@ -333,7 +333,7 @@ fn addWeb(
 }
 
 /// The engine's shaders, each embedded as "shaders/<name>" in the active backend's format.
-const shaders = [_][]const u8{ "cull", "mesh", "select", "visibility", "resolve", "tone", "reference", "furnace", "sampling", "atmosphere", "skylight", "skyprobe", "terrain", "heightprobe", "pyramid", "far", "voxel", "depthprobe", "terrainshadow", "shadowlayer", "taa", "canopy", "gibuild", "giinject", "gi", "giprobe", "meter", "water", "watercopy", "waterprobe", "grassgen", "grass", "contact", "grasslight" };
+const shaders = [_][]const u8{ "cull", "mesh", "select", "visibility", "resolve", "tone", "reference", "furnace", "sampling", "atmosphere", "skylight", "skyprobe", "terrain", "heightprobe", "pyramid", "far", "voxel", "depthprobe", "terrainshadow", "shadowlayer", "taa", "canopy", "gibuild", "giinject", "gi", "giprobe", "meter", "water", "watercopy", "waterprobe", "grassgen", "grass", "contact", "grasslight", "weatherprobe" };
 
 /// slangc's target name and the output extension for each backend.
 const shader_formats = std.EnumArray(Gpu, [2][]const u8).init(.{
@@ -342,27 +342,41 @@ const shader_formats = std.EnumArray(Gpu, [2][]const u8).init(.{
     .webgpu = .{ "wgsl", "wgsl" },
 });
 
+/// Shaders built again with a define, as "shaders/<name>_weather": the variants drawn while there is weather, so that
+/// clear weather runs exactly the shaders without it. The indirect light's inject takes the clouds' mean share.
+const weather_shaders = [_][2][]const u8{
+    .{ "resolve", "WEATHER" },    .{ "mesh", "WEATHER" },     .{ "terrain", "WEATHER" },      .{ "canopy", "WEATHER" },   .{ "water", "WEATHER" },
+    .{ "gi", "MEAN_CLOUDS" },     .{ "skylight", "WEATHER" }, .{ "giinject", "MEAN_CLOUDS" }, .{ "skyprobe", "WEATHER" }, .{ "grass", "WEATHER" },
+    .{ "grasslight", "WEATHER" },
+};
+
 fn addShaders(b: *std.Build, engine: *std.Build.Dependency, bagel: *std.Build.Module, gpu: Gpu) void {
     for (shaders) |name| {
-        _, const out = slangCompile(b, engine.builder, name, gpu) orelse return;
+        _, const out = slangCompile(b, engine.builder, name, gpu, null) orelse return;
         bagel.addAnonymousImport(b.fmt("shaders/{s}", .{name}), .{ .root_source_file = out });
+    }
+    for (weather_shaders) |v| {
+        _, const out = slangCompile(b, engine.builder, v[0], gpu, v[1]) orelse return;
+        bagel.addAnonymousImport(b.fmt("shaders/{s}_weather", .{v[0]}), .{ .root_source_file = out });
     }
 }
 
-/// Runs the build machine's slangc on `engine`'s shaders/<name>.slang for `gpu`; returns the step and its output.
-fn slangCompile(b: *std.Build, engine: *std.Build, name: []const u8, gpu: Gpu) ?struct { *std.Build.Step.Run, std.Build.LazyPath } {
+/// Runs the build machine's slangc on `engine`'s shaders/<name>.slang for `gpu`, with `define` defined if given;
+/// returns the step and its output.
+fn slangCompile(b: *std.Build, engine: *std.Build, name: []const u8, gpu: Gpu, define: ?[]const u8) ?struct { *std.Build.Step.Run, std.Build.LazyPath } {
     const host = b.graph.host.result;
     // Null until the build runner has fetched it; it then reruns this script.
     const slang = engine.lazyDependency(b.fmt("slang_{t}_{t}", .{ host.os.tag, host.cpu.arch }), .{}) orelse return null;
-    const slangc = std.Build.Step.Run.create(b, b.fmt("slangc {s} {t}", .{ name, gpu }));
+    const slangc = std.Build.Step.Run.create(b, b.fmt("slangc {s}{s} {t}", .{ name, if (define != null) " weather" else "", gpu }));
     slangc.addFileArg(slang.path(b.fmt("bin/slangc{s}", .{host.exeFileExt()})));
     slangc.addFileArg(engine.path(b.fmt("shaders/{s}.slang", .{name})));
     // Without it SPIR-V renames a file's only entry point to `main`.
     slangc.addArgs(&.{ "-fvk-use-entrypoint-name", "-target", shader_formats.get(gpu)[0] });
+    if (define) |d| slangc.addArg(b.fmt("-D{s}", .{d}));
     // shortcut: the imported files are listed by hand, because Zig cannot read the dep files slangc writes on Windows; use -depfile again once it can.
     for ([_][]const u8{ "shared", "sky", "lighting", "air", "heightfield", "shadow", "cones", "watermedium", "blade" }) |imported| slangc.addFileInput(engine.path(b.fmt("shaders/{s}.slang", .{imported})));
     slangc.addArg("-o");
-    return .{ slangc, slangc.addOutputFileArg(b.fmt("{s}.{s}", .{ name, shader_formats.get(gpu)[1] })) };
+    return .{ slangc, slangc.addOutputFileArg(b.fmt("{s}{s}.{s}", .{ name, if (define != null) "_weather" else "", shader_formats.get(gpu)[1] })) };
 }
 
 /// The engine entry point at `entry`, with the engine and the game wired in, and the names of the game's

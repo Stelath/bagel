@@ -88,7 +88,12 @@ float3 openRadiance(Gi g, float3 d) {
 
 /// The sun's illuminance, none under the self-test's furnace.
 float3 sunLight(Gi g) {
+#ifdef MEAN_CLOUDS
+    // The weather's variant: the sun by its mean share through the clouds, so the clipmap changes only with them.
+    return g.furnace.a != 0 ? float3(0) : sky.sun_illuminance.rgb * sky.cloud.w;
+#else
     return g.furnace.a != 0 ? float3(0) : sky.sun_illuminance.rgb;
+#endif
 }
 
 /// A frame around unit `n`.

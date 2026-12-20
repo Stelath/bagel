@@ -85,6 +85,8 @@ pub const Grass = struct {
     pipeline: gpu.RenderPipeline,
     contact_pipeline: gpu.RenderPipeline,
     light_pipeline: gpu.ComputePipeline,
+    /// `pipeline`'s and `light_pipeline`'s variants under weather (shaders built with WEATHER), on the same groups.
+    weather_pipelines: struct { draw: gpu.RenderPipeline, light: gpu.ComputePipeline },
     params_buffer: gpu.Buffer,
     tile_buffer: gpu.Buffer,
     blades: gpu.Buffer,
@@ -164,6 +166,18 @@ pub const Grass = struct {
         const drawm = try d.createShaderModule(@embedFile("shaders/grass"));
         const contactm = try d.createShaderModule(@embedFile("shaders/contact"));
         const lightm = try d.createShaderModule(@embedFile("shaders/grasslight"));
+        var forward: gpu.RenderPipelineDesc = .{
+            .module = drawm,
+            .vertex_entry = "vs_main",
+            .fragment_entry = "fs_main",
+            .color_format = .rgba16_float,
+            // Over the depth the id pipeline left, from the same vertex shader.
+            .depth = .{ .compare = .greater_equal, .write = false },
+            .cull_mode = .none,
+            .bindings = &(bindings ++ sky),
+        };
+        const pipeline = try d.createRenderPipeline(forward);
+        forward.module = try d.createShaderModule(@embedFile("shaders/grass_weather"));
         var g: Grass = .{
             .params = params,
             .growing = try allocator.dupe(u8, growing.items),
@@ -181,18 +195,13 @@ pub const Grass = struct {
                 .cull_mode = .none,
                 .bindings = bindings[0..id_bindings],
             }),
-            .pipeline = try d.createRenderPipeline(.{
-                .module = drawm,
-                .vertex_entry = "vs_main",
-                .fragment_entry = "fs_main",
-                .color_format = .rgba16_float,
-                // Over the depth the id pipeline left, from the same vertex shader.
-                .depth = .{ .compare = .greater_equal, .write = false },
-                .cull_mode = .none,
-                .bindings = &(bindings ++ sky),
-            }),
+            .pipeline = pipeline,
             .contact_pipeline = try d.createRenderPipeline(.{ .module = contactm, .vertex_entry = "vs_main", .fragment_entry = "fs_main", .color_format = .rgba8_unorm, .cull_mode = .none, .bindings = &contact_bindings }),
             .light_pipeline = try d.createComputePipeline(.{ .module = lightm, .entry = "cs_main", .workgroup_size = 64, .bindings = &(light_bindings ++ sky) }),
+            .weather_pipelines = .{
+                .draw = try d.createRenderPipeline(forward),
+                .light = try d.createComputePipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/grasslight_weather")), .entry = "cs_main", .workgroup_size = 64, .bindings = &(light_bindings ++ sky) }),
+            },
             .params_buffer = try d.createBuffer(.{ .size = @sizeOf(Params), .usage = .{ .uniform = true, .copy_dst = true } }),
             .tile_buffer = try d.createBuffer(.{ .size = max_tiles * @sizeOf(Tile), .usage = .{ .storage = true, .copy_dst = true } }),
             // Copied out only by the self-test.
@@ -360,9 +369,9 @@ pub const Grass = struct {
     }
 
     /// The second and third levels' light, after the shadow cascades and the indirect light are drawn.
-    pub fn lightBlades(g: *const Grass, frame: *gpu.Frame) void {
+    pub fn lightBlades(g: *const Grass, frame: *gpu.Frame, weather: bool) void {
         var c = frame.beginComputePass();
-        c.setPipeline(g.light_pipeline);
+        c.setPipeline(if (weather) g.weather_pipelines.light else g.light_pipeline);
         c.setBindGroup(g.light_group);
         c.dispatch((g.params.first[3] - g.params.first[1] + 63) / 64);
         c.end();

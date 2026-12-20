@@ -81,7 +81,7 @@ Each one ends with something that runs in `samples/forest`.
 | 9 | Shadows (built; two checks open, see its results) | Sun shadows from every representation, plus screen-space shadows for detail too small for a shadow map. |
 | 10 | Hybrid GI (built as voxel cones alone; see its results) | Screen-space GI near the camera, voxel GI beyond it, blended. |
 | 11 | Grass and ground clutter (blades built, see their results; clutter to come) | Dense ground cover generated on the GPU from the terrain's density maps, with no stored instances. |
-| 12 | Weather (trial done, planned below) | Fog, drawn clouds that shade the ground, and wetness, driven from the environment state, so lighting and tone mapping follow the weather. |
+| 12 | Weather (fog, clouds and wetness built, see their results; wind to come) | Fog, drawn clouds that shade the ground, and wetness, driven from the environment state, so lighting and tone mapping follow the weather. |
 | 13 | Water (built; see its results) | A stream with a rock bed runs through the terrain: a water surface that reflects and refracts from the screen, and wet banks. |
 
 ### What the target scene needs
@@ -1525,6 +1525,31 @@ After milestone 10 lands, since both rewrite the sky's tables and the shared sha
 1. State, presets, the meter, fog, clouds with their shadow, wetness, and the variants that keep clear weather free (checks 1 to 4, 8, 9). The clouds get soft edges and self-shading.
 2. Wind: displacement, bounds, the resolve's rest position, reprojection, the fade distance, a wind response a material (checks 5 to 7, 9). After grass, which shares the reprojection. If check 6 cannot be met, swaying pixels take less history.
 3. Left out: rain and snow particles, lightning, puddles (after water's reflections), seasons, volumetric clouds, froxel fog.
+
+### Results of part 1: fog, clouds and wetness built (19 December 2026, Apple Silicon Mac; the writer's numbers unless marked rerun)
+
+- **Built** as the design says. `Environment.weather` holds cover, depth, height, fog, mist, wetness and the wind's speed and direction, with presets (clear, partly, overcast, foggy morning, after rain) and a blend between two; `Environment.seconds` drives the drift. The sample takes `--weather NAME`; clear is the default.
+- **Clouds**: one layer, its map made once into spare rows of the sky's table texture (now 256x536), drifting by an offset wrapped in 64 bits on the CPU, shading the ground through the sun's visibility. Lit from below by a two-stream rule with single scattering through thin parts: darker where thick, lighter at thin edges, fading into the haze at the horizon. Cover and depth are held in half-second steps so the sky's irradiance and the indirect light are redrawn only on those steps. The sun's mean share scales the haze, the fog, the meter and the indirect light's inject; the water reflects the clouds.
+- **Fog**: the closed two-exponent form in the shared haze, lit by the sun's share with a forward lobe and an even field computed on the CPU (grey; a marked shortcut: reading it from the table cost 0.14 ms in clear weather too). Not shadowed by trees.
+- **Wetness** in the shared shading: the ground darkens to 0.45 and smooths to roughness 0.75, leaves take half, faces that look up take more. No puddles, no particles.
+- **Grass** has weather variants of its draw and of its per-blade light pass.
+- **Departures from the design**: overcast's depth 60, not 30 (at 30 the meter fell 1.4 stops); 549 KB more sky texture against 150 KB planned; clouds seen from below only.
+
+| Check | Result |
+|---|---|
+| 1. Clear weather unchanged | Views 1 and 2 identical to main's build but for 2 pixels by 1 at 3024x1964 with anti-aliasing, within main's own run-to-run difference; view 0 differs by what main differs from itself. Cost within 0.1 ms but one median (+0.12, view 1 at 1920x1080) |
+| 2. Fog against a numeric integral | Worst error 1.8e-5 over 3,116 cases, none not finite |
+| 3. Overcast | Sun's share 0; the meter 2.06 stops down |
+| 4. Drift and the cascades | Drift fits R2 0.997; no cascade redrawn by weather |
+| 5. Cloud shadow against a probe | R2 0.9955 over 5,100 points |
+| 6. Wetness on probe cards | Ground 0.50, a card facing up 0.72, a standing card 0.83 of dry |
+| 8. Cost over main (GPU ms, views 0/1/2) | Clouds with shadow 0.25/0.22/0.26 at 1920x1080 and **0.44 to 0.6**/0.23/0.29 at 3024x1964 (0.4 asked); fog 0.18/0.20/0.20 and 0.19/0.16/0.22; wetness 0.09/0.11/0.12 and 0.12/0.06/0.11; overcast, all together, 0.36/0.32/0.32 and 0.45/0.19/0.40. Medians of undisturbed runs among six, on a GPU others used at times |
+
+- Seven new self-test lines, each seen to fail under a deliberate break.
+- **Seen** (rerun: partly cloudy from the air, and a foggy morning in the meadow, from the merged build): soft-edged clouds with darker centres, their shadow dimming the slopes; fog thickening through the trees with the grass taking it. From the writer's frames: after rain the hilltop's grass is very dark; the silver lining toward the sun is weak; a foggy morning on the hilltop looks nearly clear because the fog lies low. **Overcast from the air shows dark stripes along the terrain's contours on the forest**: the indirect light's, there before this part and plain once all light is indirect (see the validation log).
+- **The browser's stack was raised again, to 10 MB**: the self-test's setup holds 7.75 MB of frame in a Debug browser build on main.
+- **Rerun on the merged tree**: engine tests 61 of 61 steps, sample tests 21 of 21; self-test on Metal and Vulkan at three sizes, 367, 367 and 366 lines, none failing, and with scanned assets 367, 366 and 365; Vulkan's validation layer loaded and silent; the browser 700 lines with and without compressed textures.
+- **Owed**: clouds' cost in view 0 at 3024x1964; the even field's colour; clouds from above; fog shadowed by trees; browser frames not looked at; wind (part 2).
 
 ## Milestone 13 plan: water
 

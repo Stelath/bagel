@@ -312,6 +312,8 @@ pub const Terrain = struct {
     /// The grass's contact shadows (src/render/grass.zig), or a texel of white until it has any.
     contact: gpu.Texture,
     pipeline: gpu.RenderPipeline,
+    /// `pipeline` under weather (shaders/terrain.slang built with WEATHER), with the same group.
+    weather_pipeline: gpu.RenderPipeline,
     group: gpu.BindGroup,
     /// The visibility pass's: depth, and the terrain's id.
     id_pipeline: gpu.RenderPipeline,
@@ -343,6 +345,7 @@ pub const Terrain = struct {
             .sampler = undefined,
             .contact = undefined,
             .pipeline = undefined,
+            .weather_pipeline = undefined,
             .group = undefined,
             .id_pipeline = undefined,
             .id_group = undefined,
@@ -390,7 +393,7 @@ pub const Terrain = struct {
         d.writeBuffer(t.indices, 0, std.mem.asBytes(&indices));
 
         const module = try d.createShaderModule(@embedFile("shaders/terrain"));
-        t.pipeline = try d.createRenderPipeline(.{
+        var shading: gpu.RenderPipelineDesc = .{
             .module = module,
             .vertex_entry = "vs_main",
             .fragment_entry = "fs_main",
@@ -399,7 +402,10 @@ pub const Terrain = struct {
             .depth = .{ .compare = .greater_equal, .write = false },
             .cull_mode = .back,
             .bindings = &(bindings ++ sky),
-        });
+        };
+        t.pipeline = try d.createRenderPipeline(shading);
+        shading.module = try d.createShaderModule(@embedFile("shaders/terrain_weather"));
+        t.weather_pipeline = try d.createRenderPipeline(shading);
         t.id_pipeline = try d.createRenderPipeline(.{
             .module = module,
             .vertex_entry = "vs_main",

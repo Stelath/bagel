@@ -61,7 +61,9 @@
 //!   createBindGroup(*Device, pipeline: anytype, resources: []const Resource) !BindGroup
 //!       `pipeline` is a RenderPipeline or ComputePipeline; resources[i] is binding i of its `bindings` and of the
 //!       kind that binding names: `.buffer` for `.uniform` and `.storage`, `.texture` for `.texture`, `.sampler` for
-//!       `.sampler`. Each buffer is bound whole, each texture with all its levels and layers.
+//!       `.sampler`. Each buffer is bound whole, each texture with all its levels and layers. The group also binds to
+//!       any other pipeline with the same `bindings` whose shader uses every one of them, such as a variant of the same
+//!       shader built with a define.
 //!   beginFrame(*Device) !?Frame   null when there is no surface image to draw to (window hidden); skip the frame.
 //!       Windowed, it may also wait for the window system to free a drawable or swapchain image.
 //!       Waits for the GPU as needed so at most a backend-chosen number of frames are in flight.
