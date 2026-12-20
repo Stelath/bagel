@@ -206,6 +206,19 @@ pub const Environment = struct {
         return std.math.clamp(15 + 0.75 * (metered - 15), 5, 16);
     }
 
+    /// What lights the air under cloud and the fog, in lux per steradian: radiance from every direction alike that
+    /// gives the sky's irradiance on level ground from above, the sun's left out, and the ground's from below.
+    /// shortcut: grey, as `skyIlluminance` is; send the irradiance table's colour if a game's fog in clear air looks
+    /// too grey. Taken here, not from that table, because shaders hoist its reads out of their weather's branches.
+    pub fn evenField(e: Environment) Vec3 {
+        const sun = e.sunDirection()[1];
+        const m = e.weather.cloudMean(sun);
+        const base = if (m.cover > 0) luminance(e.cloudBase()) * std.math.pi else 0;
+        const sky = e.sun_illuminance * (skyIlluminance(sun) * (1 - m.cover) + base * m.cover);
+        const ground = luminance(e.sunLight(0)) * @max(sun, 0) * m.share + sky;
+        return (splat(sky) + e.ground_albedo * splat(ground)) / splat(2 * std.math.pi);
+    }
+
     /// The radiance of the cloud layer's base per unit of the sun's illuminance outside the air: the sun's light let
     /// through diffusely, and the ground's light it reflects back down, averaged over the map.
     pub fn cloudBase(e: Environment) Vec3 {

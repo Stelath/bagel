@@ -211,6 +211,8 @@ pub const Sky = extern struct {
     /// Fog and mist: extinction per metre at the base, the base's height and the falloff in metres; fog's w the wetness.
     fog: [4]f32 = .{ 0, 0, 1, 0 },
     mist: [4]f32 = .{ 0, 0, 1, 0 },
+    /// rgb `Environment.evenField`.
+    even: [4]f32 = @splat(0),
 };
 
 /// What the passes building the sky's tables get (shaders/air.slang): the atmosphere in km and per km.

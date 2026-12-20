@@ -189,6 +189,7 @@ pub const Sky = struct {
             .cloud_drift = e.cloudOffset(clouds.tile) ++ [2]f32{ mean.cover, mean.depth },
             .fog = .{ w.fog_density, w.fog_base, @max(w.fog_falloff, 0.01), w.wetness },
             .mist = .{ w.mist_density, w.mist_base, @max(w.mist_falloff, 0.01), 0 },
+            .even = vec4(held.evenField() * unit),
         }));
         if (!haze_changed) return;
 

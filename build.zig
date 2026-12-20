@@ -324,7 +324,7 @@ fn addWeb(
     wasm.entry = .disabled; // the page calls the exports; there is no main
     wasm.rdynamic = true;
     // The default megabyte overflows in a Debug build: the self-test's setup keeps several large structs on the stack.
-    wasm.stack_size = 9 << 20;
+    wasm.stack_size = 10 << 20;
 
     const web = b.step("web", "Build the game for the browser into zig-out/web");
     // A fixed name so the static page in web/ can fetch it.
@@ -345,9 +345,9 @@ const shader_formats = std.EnumArray(Gpu, [2][]const u8).init(.{
 /// Shaders built again with a define, as "shaders/<name>_weather": the variants drawn while there is weather, so that
 /// clear weather runs exactly the shaders without it. The indirect light's inject takes the clouds' mean share.
 const weather_shaders = [_][2][]const u8{
-    .{ "resolve", "WEATHER" }, .{ "mesh", "WEATHER" },     .{ "terrain", "WEATHER" },      .{ "canopy", "WEATHER" },   .{ "water", "WEATHER" },
-    .{ "gi", "WEATHER" },      .{ "skylight", "WEATHER" }, .{ "giinject", "MEAN_CLOUDS" }, .{ "skyprobe", "WEATHER" },
-    .{ "grass", "WEATHER" },   .{ "grasslight", "WEATHER" },
+    .{ "resolve", "WEATHER" },    .{ "mesh", "WEATHER" },     .{ "terrain", "WEATHER" },      .{ "canopy", "WEATHER" },   .{ "water", "WEATHER" },
+    .{ "gi", "MEAN_CLOUDS" },     .{ "skylight", "WEATHER" }, .{ "giinject", "MEAN_CLOUDS" }, .{ "skyprobe", "WEATHER" }, .{ "grass", "WEATHER" },
+    .{ "grasslight", "WEATHER" },
 };
 
 fn addShaders(b: *std.Build, engine: *std.Build.Dependency, bagel: *std.Build.Module, gpu: Gpu) void {
