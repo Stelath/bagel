@@ -80,8 +80,8 @@ Each one ends with something that runs in `samples/forest`.
 | 8 | Regional proxies (canopy built; cost met, skyline at its bound) | The farthest regions draw as one aggregate each and keep no per-instance data in memory. |
 | 9 | Shadows (built; two checks open, see its results) | Sun shadows from every representation, plus screen-space shadows for detail too small for a shadow map. |
 | 10 | Hybrid GI (built as voxel cones alone; see its results) | Screen-space GI near the camera, voxel GI beyond it, blended. |
-| 11 | Grass and ground clutter (blades built, see their results; clutter to come) | Dense ground cover generated on the GPU from the terrain's density maps, with no stored instances. |
-| 12 | Weather (fog, clouds and wetness built, see their results; wind to come) | Fog, drawn clouds that shade the ground, and wetness, driven from the environment state, so lighting and tone mapping follow the weather. |
+| 11 | Grass and ground clutter (see integrated results) | Dense ground cover generated on the GPU from the terrain's density maps, with no stored instances. |
+| 12 | Weather and foliage wind (see integrated results) | Fog, drawn clouds that shade the ground, and wetness, driven from the environment state, so lighting and tone mapping follow the weather. |
 | 13 | Water (built; see its results) | A stream with a rock bed runs through the terrain: a water surface that reflects and refracts from the screen, and wet banks. |
 
 ### What the target scene needs
@@ -1645,6 +1645,64 @@ Along the stream, water over 34.6% of the screen, GPU ms of the water pass:
 - **Seen**: at 07:00 along the stream (looked at, rerun) clear shallow water over the bed's stones with leaf shadows on the bed and trees mirrored in the far reach. The glint works facing the sun. In a view from just over the surface (looked at, rerun) the water beside a large rock at the screen's edge falls back to pale sky with a hard jagged border and visible grain: the march misses what leaves the screen, and the per-pixel jitter shows up close. The writer reports near water at noon still reading as wet stones under a light tint (Fresnel is 2% looking down), edges running in straight sections, and a thin pale sheet over grass at a source.
 - **Rerun on the merged tree**: engine tests 58 of 58 steps, sample tests 21 of 21; self-test on Metal and Vulkan at three sizes, 350, 350 and 349 lines, none failing, and with scanned assets 350, 349 and 348; Vulkan's validation layer loaded and silent; the browser 666 lines with and without compressed textures.
 - **Owed**: the stream view's 0.07 ms; check 5; reflections of what is off screen (the clipmap of milestone 10 is the planned fallback) and the grain up close; the straight edges and the sheet at sources.
+
+## Integrated forest on the codex/forest branch
+
+This section supersedes the status labels in earlier milestone results for this branch. The original milestone measurements remain above for comparison. The combined scene runs, but the frame targets and several visual checks are still open.
+
+### Recovery and implementation
+
+Weather part 1 reached main in `8fd5069` while the review was underway. The integration branch includes the in-place self-test setup and 4 MB browser stack from `085f793` and the indirect light correction from `d46c7f6`. The grass, stream and lighting experiments predate their integrated versions. The older wind experiment supplied the gust field, deformation and motion reconstruction. The other working directories were left intact.
+
+- **Streaming.** Version 3 of the world index records a count per region. The loader also accepts version 2. It compares the cost of a uniform pool with reserving individual slots for the largest regions and a smaller common pool. The layout is fixed before streaming starts. Main, shadow and indirect lighting dispatches skip the empty tail. Interior gaps still cost work. The benchmark reports the last contribution count for each indirect light level, including excess above 262,144.
+- **Ground cover.** The GPU draws broad and narrow blades and flowering stalks. A separate scalar density field controls the tip color and distant ground tint. The sample reserves some understory placements for ferns and stumps, streamed as ordinary meshes. Its seed-one desktop world has a winding trail between the meadow and stream. This preserves the total tree count but changes placements near the trail. Fern and stump substitutes use the generated shrub and rock.
+- **Resize and banks.** The blade buffers reserve two times the 1080-row capacity. The renderer repartitions them as the projection changes and caps the distance scale at two. This avoids changing bindings mid-frame at the cost of about 21 MB of blade and lighting storage. A sparse 4 m grid takes the highest water vertex of every overlapping triangle bounding box. Grass roots below that conservative bound are rejected. This can leave dry pockets bare on steep banks.
+- **Motion.** Wind deforms two-sided alpha-tested foliage in visibility and resolve, and the temporal filter reconstructs the previous leaf position from the nearest depth and ID. Grass receives a more responsive blend. Its roots stay fixed. Cached shadows use the rest pose. The current implementation leaves opaque wood and distant voxels still. Weather and ripples advance by elapsed time during play and a fixed step during capture.
+- **Water and sky.** The source extension fades into the dry scene. Screen-edge reflection fades use a smooth curve and local irradiance reduces bright fallback reflections in shade. The sky takes two more samples above the base of the cloud layer. It still uses a layer approximation.
+- **Quality.** See the [sample options](../README.md#explore-the-forest) and [comparison tool](../samples/forest/tools/compare.py). Each setting fixes the internal resolution scale, cluster error and blade range. An explicit scene scale or error overrides that setting.
+
+### Validation on M1 Pro
+
+The engine test build completed all 61 steps. The sample completed all 21 steps, including reproducibility on one, three and ten threads in Debug and ReleaseFast. The output digest changed with the new index and understory kinds. A separate check read all 1,024 region headers and matched them to the per-region counts. The desktop world contains 745,237 broadleaf trees, 254,763 conifers, 555,351 shrubs, 207,533 rocks, 180,696 ferns and 36,780 stumps.
+
+The 512 m generator exposed an underflow in smoothing when the catchment was too small to reach the source area. In this case the generator now traces upstream using a tenth of the outlet area. It returns an error if there is still no channel. The four-region regression test requests 5,800 trees. Separate bakes placed 6,800 trees in a 512 m square, 28,000 in 1,024 m and 150,000 in 2,560 m. Those are placement tests. A dense patch in an ordinary world and a ten-million-tree run are still needed.
+
+| Runtime | Result |
+|---|---|
+| Metal with generated content | 373 self-test passes. The exit leak check reported 0 leaked bytes. |
+| Metal with local scans | 373 self-test passes. The exit leak check reported 0 leaked bytes. |
+| Vulkan through MoltenVK with generated content | 373 self-test passes, no reported validation errors. The exit leak check reported 0 leaked bytes. |
+| Headless Chrome WebGPU | Smoke verdict OK with BC textures and with BC support hidden. All seven weather probes passed in each run. |
+
+On the scanned Metal build, four successive 960×540 frames from each of the three benchmark cameras at 20 m/s wind were byte-identical with occlusion culling on and off. This comparison covers occlusion only. The 1280×720 meadow, stream and ridge routes were also captured and inspected.
+
+### Combined scene timings
+
+ReleaseFast, local scanned assets, partly cloudy weather, 300 frames per stationary view. The table shows medians of three run averages in elapsed milliseconds, including initial settling. Both settings used temporal reconstruction. Other builds were active during some runs. The slowest individual frame reached 526 ms. The runs preceded the last adjustment to flared flower tips and the tighter culling bounds for rigid clusters.
+
+| Preset and output | Internal | Aerial | Interior | Hilltop |
+|---|---|---:|---:|---:|
+| Fast 1920×1080 | 1280×720 | 10.77 | 8.62 | 6.03 |
+| Auto 3024×1964 | 2016×1309 | 22.85 | 25.42 | 13.80 |
+
+The aerial and interior views exceeded the 8.33 ms and 16.67 ms budgets. The aerial camera loaded 137,011 instances out of 442,112 reserved and dispatched a prefix of 296,660. The sampled counts showed no draw, lighting or blade overflow. The target resolution and the true internal size must accompany all results.
+
+### Native rendering and individual feature costs
+
+The final implementation at `c34f528` was also measured at full internal resolution with scanned assets. These are single runs of 300 frames per view, not repeated medians.
+
+| Native size | Aerial | Interior | Hilltop |
+|---|---:|---:|---:|
+| 1920×1080 | 20.24 ms | 22.78 ms | 12.26 ms |
+| 3024×1964 | 36.80 ms | 43.15 ms | 19.13 ms |
+
+At the fixed meadow and bank cameras, each effect was timed over three 300-frame blocks on and then off. The differences of the median GPU times were +2.15 ms and +2.18 ms for grass at 1080p and 3024×1964 output respectively. Both exceeded 2 ms. The grass lists dropped zero blades in those samples. Water measured +1.48 ms and +2.06 ms. The larger output was noisy, with individual water-on blocks between 12.77 and 24.27 ms. Neither the 0.06 ms difference to budget nor this camera's water coverage is conclusive. The larger output in the feature tests used automatic reconstruction.
+
+### Remaining checks
+
+- Verify image quality at full speed on the moving meadow, bank and ridge routes. The existing basic temporal checks do not prove 80% moving sharpness, two-pixel wind trails or equivalence to native resolution.
+- The flowers still use stylized geometry. The tree palette, crown transitions, cloud depth, path margins and straight shoreline need more visual work. Quantify the reflection edge under canopy, revisit the 5% band and 1.1 brightness ratio, and compare stream cost with water disabled.
+- Validate the full preset matrix, resize cycles and sustained browser memory, and run on native AMD and NVIDIA Vulkan hardware. No remote CI result is attached to these local edits. Keep licensed files and generated images out of Git.
 
 ## Validation log
 

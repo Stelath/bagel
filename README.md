@@ -31,11 +31,47 @@ From `samples/forest`:
 | `zig build run -Dgpu=vulkan` | Forces Vulkan on macOS (see below). |
 | `zig build run -Dassets=<folder>` | Bakes models downloaded to a folder on your machine in place of the stand-in meshes (below). |
 
-The forest's four meshes (a broadleaf tree, a fir, a shrub and a boulder) are stand-ins that `tools/stand_ins.zig` generates at build time, textures included, so the repository holds no models and the build downloads none. `-Dassets` replaces them with models you download yourself. The folder must hold [Poly Haven](https://polyhaven.com)'s 2k glTF downloads as `polyhaven/models/<name>/<name>_2k.gltf` for `fir_tree_01`, `shrub_02` and `rock_moss_set_02` (with the separate alpha PNGs of the first two in their `textures/` folders), and the 2k PNG texture set `bark_brown_02` in `polyhaven/textures/`, whose colour goes on the generated broadleaf's bark. Where the folder also holds better ones, they are used instead, and the build output says which each kind comes from: `converted/broadleaf.glb`, `converted/conifer.glb` and `converted/shrub.glb` for the trees, and Megascans' Mossy Forest Boulder (its high glTF download unpacked as `fab/mossy_forest_boulder_wfstcdnaw_gltf_high/`) for the rock, with its 4096 textures. The ground's five layers are stand-ins `tools/ground.zig` generates; with `-Dassets` they are Megascans surfaces, each its 4K JPEG download unpacked as `fab/<name>_4k/`: Rocky Forest Floor (`rocky_forest_floor_vl0gbbwo`) under the trees, Forest Floor (`forest_floor_sfjmafua`) in the open, Mossy Forest Floor (`mossy_forest_floor_vfylbge`) where it is wet, River Bank Rocks (`river_bank_rocks_tcnjehgs`) on crags and steep rocky ground, and Pebble Ground (`pebble_ground_uk1medslw`) along the stream, baked at 2048; a layer whose surface the folder lacks stays the stand-in. The browser build embeds every mesh in `game.wasm`, so build it without `-Dassets`.
+`tools/stand_ins.zig` generates trees, shrubs, rocks and their textures at build time. The generated shrub and rock geometry also stand in for the fern and stump. The default build needs no downloaded models. `-Dassets` replaces them with models you download yourself. The folder must hold [Poly Haven](https://polyhaven.com)'s 2k glTF downloads as `polyhaven/models/<name>/<name>_2k.gltf` for `fir_tree_01`, `shrub_02` and `rock_moss_set_02` (with the separate alpha PNGs of the first two in their `textures/` folders), and the 2k PNG texture set `bark_brown_02` in `polyhaven/textures/`, whose colour goes on the generated broadleaf's bark. Where the folder also holds better ones, they are used instead, and the build output says which each kind comes from: `converted/broadleaf.glb`, `converted/conifer.glb` and `converted/shrub.glb` for the trees, and Megascans' Mossy Forest Boulder (its high glTF download unpacked as `fab/mossy_forest_boulder_wfstcdnaw_gltf_high/`) for the rock, with its 4096 textures. The ground's five layers are stand-ins `tools/ground.zig` generates; with `-Dassets` they are Megascans surfaces, each its 4K JPEG download unpacked as `fab/<name>_4k/`: Rocky Forest Floor (`rocky_forest_floor_vl0gbbwo`) under the trees, Forest Floor (`forest_floor_sfjmafua`) in the open, Mossy Forest Floor (`mossy_forest_floor_vfylbge`) where it is wet, River Bank Rocks (`river_bank_rocks_tcnjehgs`) on crags and steep rocky ground, and Pebble Ground (`pebble_ground_uk1medslw`) along the stream, baked at 2048; a layer whose surface the folder lacks stays the stand-in. The browser build embeds every mesh in `game.wasm`, so build it without `-Dassets`.
 
 The converted trees come from Fab's Megaplants USD downloads, by `samples/forest/tools/convert_trees.sh <folder>`, which needs [Blender](https://www.blender.org) and `usdcat` and is only for preparing these files; the build never runs it. It takes the English Oak (`fab/tree_english_oak_forest_01_usd/`) as the broadleaf and the Common Hazel (`fab/tree_common_hazel_01_usd/`) as the shrub, each brought within a triangle budget the renderer's pair lists hold, and dresses them with the Megascans texture sets it finds under `fab/`: bark in a folder named like `*oak_bark*` or `*beech_bark*`, leaves in `*oak_leaves*` or `*hazel_leaves*`, else Poly Haven's `bark_brown_02` and the leaves of `tree_small_02`. Run it again after adding sets. `tools/convert_tree.py` does one tree and says what each reduction removes.
 
-Only Metal draws the current renderer: the Vulkan and browser builds compile, but stop at the first frame with a message naming what their backend does not do yet.
+The desktop renderer runs on Metal and Vulkan. The WebGPU sample uses a smaller 2048 m world. Testing Vulkan through MoltenVK on a Mac does not establish performance on native Vulkan hardware.
+
+### Explore the forest
+
+The desktop sample uses the same seed and camera views for each quality setting. In a window, hold the right mouse button to look around, move with WASD and change height with Q and E. From `samples/forest` run
+
+```sh
+zig build run -Doptimize=ReleaseFast -- --weather partly --quality balanced
+zig build run -Doptimize=ReleaseFast -- --bench --size 1920x1080 --weather partly --quality fast
+```
+
+| Setting | Internal scale per axis | Cluster error in pixels | Grass range multiplier |
+|---|---:|---:|---:|
+| auto | 1 up to 4 million pixels, then 2/3 | 1 | 1 |
+| native | 1 | 1 | 1 |
+| balanced | 0.85 | 1.15 | 0.9 |
+| fast | 2/3 | 1.5 | 0.75 |
+
+Call `app.setQuality(.balanced)` after `drawWorld` to use a preset in a game. Changing it resets temporal history. Explicit `--scale` and `--error` override the preset. Turning off temporal filtering with `--without taa` uses the full output size.
+
+Use `--weather clear|partly|overcast|foggy_morning|after_rain` and optionally `--wind` with a speed in metres per second from 0 to 20. Grass and leaf motion share the weather clock. The benchmark uses a fixed step. Supply `--move DX,DY,DZ,TURN` for translation in metres and yaw in radians per frame, for both frame sequences and benchmarks.
+
+With `-Dassets` the sample uses Poly Haven's fern_02 and the Mossy Tree Stump scan if present. Otherwise it uses the generated shrub and rock geometry. The meadow's `density_flowers` map controls flowering grass tips and the color of distant patches. All downloaded and converted files stay outside the repository.
+
+### Reproduce measurements
+
+Build the sample in ReleaseFast mode and pass its executable to `tools/compare.py` with a new output directory. The tool uses the Python standard library. It runs serially and writes the raw logs, a CSV and optional sequences for the meadow, stream bank and ridge.
+
+```sh
+zig build -Doptimize=ReleaseFast
+python3 tools/compare.py zig-out/bin/forest .zig-cache/forest-baseline --runs 3 --frames 12
+python3 tools/compare.py zig-out/bin/forest .zig-cache/forest-fast --quality fast --sizes 1920x1080
+```
+
+Measurements report the output and internal size, average wall and GPU time, and percentiles of CPU-side frame intervals with one frame in flight. Compare each view independently. Check the draw counts, streaming range and indirect lighting list before trusting timing results. The demo routes assume the default 8192 m desktop world and seed 1.
+
+For density experiments use `zig build world -Dworld-size=1024 -Dtrees=28000`. Both options also affect the desktop game build. The generator enforces spacing and reports `NotEnoughRoomForTrees` if the requested count cannot fit. The browser world retains its normal size and tree count.
 
 The first build downloads the official Slang shader compiler for the build machine (60 to 85 MB, once). Nothing else needs installing to build. Build machines can be macOS, Linux or Windows on x86_64 or aarch64; only macOS on Apple Silicon has been run so far.
 
