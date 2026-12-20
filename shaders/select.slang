@@ -54,8 +54,9 @@ float grownRadius(Instance inst, BakedMesh mesh, float radius) {
 }
 #endif
 
-/// Whether the sphere (world space) lies wholly behind the depth `occlusion` holds: tested at the pyramid level
-/// where its screen rectangle spans at most two by two texels.
+/// Whether the sphere (world space) lies wholly behind the depth `occlusion` holds: tested against every texel its
+/// screen rectangle meets two pyramid levels finer than the level where it spans at most two by two, so at most five
+/// by five (with CULL_COARSE, at that level).
 bool hidden(float3 centre, float radius) {
     if (occlusion.valid == 0) return true;
     float4 clip = mul(occlusion.view_proj, float4(centre, 1));
@@ -76,11 +77,14 @@ bool hidden(float3 centre, float radius) {
     uint extent = max(pb.x - pa.x, pb.y - pa.y) + 1;
     // The level whose texels are 2^(k+1) pixels wide, at least `extent`, so the rectangle meets two texels a side at most.
     uint k = min(extent <= 2 ? 0 : firstbithigh(extent - 1), occlusion.levels - 1);
+    // Finer texels hold depth from fewer of the pixels around the rectangle, so they hide more, as conservatively.
+    if ((occlusion.flags & CULL_COARSE) == 0) k = k > 2 ? k - 2 : 0;
     uint4 l = occlusion.level[k];
     uint2 ta = pa >> (k + 1);
     uint2 tb = pb >> (k + 1);
-    float farthest = min(min(pyramid[l.z + ta.y * l.x + ta.x], pyramid[l.z + ta.y * l.x + tb.x]),
-                         min(pyramid[l.z + tb.y * l.x + ta.x], pyramid[l.z + tb.y * l.x + tb.x]));
+    float farthest = 1;
+    for (uint y = ta.y; y <= tb.y; y++)
+        for (uint x = ta.x; x <= tb.x; x++) farthest = min(farthest, pyramid[l.z + y * l.x + x]);
     // Reversed depth: the sphere's nearest point is at near / near_w, and is hidden when farther than every texel.
     return occlusion.near / near_w < farthest;
 }

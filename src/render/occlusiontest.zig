@@ -10,7 +10,9 @@
 //! and cluster sphere are not wholly behind the frame's own depth, read back at full resolution, was drawn:
 //! the GPU's pyramid only ever holds depth from farther away and over more pixels, so it hides less. The same for
 //! instances drawn as voxels, which are in the depth as occluders themselves; and over all the shots, culling drops
-//! at least half as many far instances as the CPU reference finds wholly behind the depth.
+//! at least half as many far instances as the CPU reference finds wholly behind the depth. (o3) For shots marked
+//! `again`, a frame with the pyramid tested two levels coarser, as it was before the finer test, draws the same
+//! pixels as the finer test's frame before it and no fewer pairs, both testing a pyramid of the shot's own.
 
 const std = @import("std");
 const gpu = @import("../gpu.zig");
@@ -68,10 +70,13 @@ pub const OcclusionTest = struct {
     on_args: [2 * render.list_count]shared.ClusterArgs = undefined,
     on_counts: shared.Counts = undefined,
     pairs: []shared.Pair = &.{},
+    /// The finer test's frame and pairs, for (o3).
+    fine_pixels: []u8 = &.{},
+    fine_pairs: u32 = 0,
     /// Copies the depth into `buffer` for (o2).
     copy: struct { pipeline: gpu.ComputePipeline, level: gpu.Buffer, buffer: ?gpu.Buffer = null, group: ?gpu.BindGroup = null, depth: ?gpu.Texture = null },
 
-    const Phase = enum { off, off_args, on, on_args, draws, far, depth, again };
+    const Phase = enum { off, off_args, on, on_args, draws, far, depth, again, fine, fine_args, coarse, coarse_args };
 
     pub fn init(allocator: std.mem.Allocator, device: *gpu.Device, renderer: *render.Renderer, scene: []const u8, shots: []const Shot) !OcclusionTest {
         return .{
@@ -94,6 +99,7 @@ pub const OcclusionTest = struct {
 
     pub fn deinit(self: *OcclusionTest) void {
         self.allocator.free(self.off_pixels);
+        self.allocator.free(self.fine_pixels);
         self.allocator.free(self.pairs);
         self.allocator.free(self.far_list);
     }
@@ -128,10 +134,14 @@ pub const OcclusionTest = struct {
         const v = view(shot, size);
         // Without frustum culling the pair lists keep the ones the frustum would drop; the instances' own test
         // in selection always runs, so that is everything the view can show.
-        r.culling = if (self.phase == .off or self.phase == .off_args) all_off else .{};
+        r.culling = switch (self.phase) {
+            .off, .off_args => all_off,
+            .coarse, .coarse_args => .{ .coarse = true },
+            else => .{},
+        };
         r.freeze = switch (self.phase) {
-            .off_args, .on_args, .draws, .far, .depth => true,
-            .off, .on, .again => false,
+            .off_args, .on_args, .draws, .far, .depth, .fine_args, .coarse_args => true,
+            .off, .on, .again, .fine, .coarse => false,
         };
         // Under jitter, each frame drawn alone so frames compare: one offset for a shot's frames and the next for the
         // next shot's, so each shot's first frame tests against a pyramid of another jitter.
@@ -141,8 +151,8 @@ pub const OcclusionTest = struct {
         r.taa.index = @intCast(self.index);
         try r.render(self.allocator, &f, v, self.environment);
         switch (self.phase) {
-            .off, .on, .again => f.readPixels(),
-            .off_args, .on_args => f.readBuffer(r.stream.?.args, 0, @sizeOf(shared.Counts)),
+            .off, .on, .again, .fine, .coarse => f.readPixels(),
+            .off_args, .on_args, .fine_args, .coarse_args => f.readBuffer(r.stream.?.args, 0, @sizeOf(shared.Counts)),
             .draws => f.readBuffer(r.stream.?.draws, 0, render.list_count * render.pair_capacity * @sizeOf(shared.Pair)),
             .far => f.readBuffer(r.stream.?.far_list, 0, (shared.far_header + @as(u64, r.stream.?.instance_count)) * 4),
             .depth => {
@@ -184,7 +194,7 @@ pub const OcclusionTest = struct {
                 self.phase = .on;
             },
             .on => {
-                self.comparePixels(bytes, "first frame");
+                self.comparePixels(bytes, self.off_pixels, "first frame", "all culling on", "all culling off");
                 self.phase = .on_args;
             },
             .on_args => {
@@ -213,7 +223,26 @@ pub const OcclusionTest = struct {
                 if (self.phase == .off) self.next();
             },
             .again => {
-                self.comparePixels(bytes, "next frame");
+                self.comparePixels(bytes, self.off_pixels, "next frame", "all culling on", "all culling off");
+                self.phase = .fine;
+            },
+            // The `again` frame's pyramid holds only what the first frame's pass one drew; this one's is whole.
+            .fine => {
+                self.allocator.free(self.fine_pixels);
+                self.fine_pixels = try self.allocator.dupe(u8, bytes);
+                self.phase = .fine_args;
+            },
+            .fine_args => {
+                self.fine_pairs = totals(std.mem.bytesToValue(shared.Counts, bytes).lists, self.renderer.capacity).pairs;
+                self.phase = .coarse;
+            },
+            .coarse => {
+                self.comparePixels(bytes, self.fine_pixels, "a later frame", "the pyramid tested two levels coarser", "the finer test");
+                self.phase = .coarse_args;
+            },
+            .coarse_args => {
+                const coarse = totals(std.mem.bytesToValue(shared.Counts, bytes).lists, self.renderer.capacity).pairs;
+                self.report(self.fine_pairs <= coarse, "occlusion, {s}, {s}{s}: pairs with the pyramid tested two levels finer {d}, coarser {d} (no more)", .{ self.scene, shot.name, self.note, self.fine_pairs, coarse });
                 self.phase = .off;
                 self.next();
             },
@@ -225,19 +254,19 @@ pub const OcclusionTest = struct {
         self.note = "";
     }
 
-    /// Check (o1).
-    fn comparePixels(self: *OcclusionTest, bytes: []const u8, which: []const u8) void {
+    /// Check (o1) or (o3): the frame in `bytes`, drawn with `how`, against `reference`, drawn with `against`.
+    fn comparePixels(self: *OcclusionTest, bytes: []const u8, reference: []const u8, which: []const u8, how: []const u8, against: []const u8) void {
         const shot = self.shots[self.index];
         const count = bytes.len / 4;
         var differing: usize = 0;
         var first: ?[2]usize = null;
         const width = self.device.size()[0];
-        for (0..count) |p| if (!std.mem.eql(u8, bytes[p * 4 ..][0..4], self.off_pixels[p * 4 ..][0..4])) {
+        for (0..count) |p| if (!std.mem.eql(u8, bytes[p * 4 ..][0..4], reference[p * 4 ..][0..4])) {
             differing += 1;
             if (first == null) first = .{ p % width, p / width };
         };
         const allowed = @max(min_differing, std.math.divCeil(usize, count * max_differing_per_million, 1_000_000) catch unreachable);
-        self.report(differing <= allowed, "occlusion, {s}, {s}{s}, {s}: with all culling on, {d} of {d} pixels differ from all culling off (at most {d} allowed; first at {any})", .{ self.scene, shot.name, self.note, which, differing, count, allowed, first });
+        self.report(differing <= allowed, "occlusion, {s}, {s}{s}, {s}: with {s}, {d} of {d} pixels differ from {s} (at most {d} allowed; first at {any})", .{ self.scene, shot.name, self.note, which, how, differing, count, against, allowed, first });
     }
 
     /// Check (o2), on the depth of the frame drawn from the lists in `on_args` and `pairs`.

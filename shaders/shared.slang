@@ -254,6 +254,7 @@ static const uint CULL_INSTANCES = 1; // instance spheres against the depth pyra
 static const uint CULL_CLUSTERS = 2; // cluster spheres against the depth pyramid
 static const uint CULL_FRUSTUM = 4; // cluster spheres against the frustum
 static const uint CULL_CONES = 8; // clusters of one-sided materials facing away as a whole
+static const uint CULL_COARSE = 16; // the depth pyramid tested two levels coarser, for the self-test (see `hidden`)
 
 /// One view's depth pyramid. Level k is ceil(size / 2^(k+1)) texels, each the farthest (smallest, since depth is
 /// reversed) depth of the pixels it covers, so pixel p falls in texel p >> (k+1).

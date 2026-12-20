@@ -186,7 +186,10 @@ pub const Culling = packed struct(u32) {
     frustum: bool = true,
     /// Clusters of one-sided materials that face away as a whole.
     cones: bool = true,
-    _: u28 = 0,
+    /// The depth pyramid tested two levels coarser, at most two texels a side: the self-test's reference for the
+    /// finer test, which must hide more and show the same.
+    coarse: bool = false,
+    _: u27 = 0,
 
     pub fn occludes(c: Culling) bool {
         return c.instances or c.clusters;
