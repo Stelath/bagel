@@ -61,6 +61,8 @@ pub const ToneCurve = enum(u32) {
     agx,
     /// The ACES reference and output transforms for sRGB, as fitted by Hill.
     aces,
+    /// AgX with more contrast through the middle of the display range.
+    agx_contrast,
 };
 
 /// Clouds, fog and wet ground. All zero is clear weather, which looks and costs what the renderer did without it.
@@ -164,6 +166,8 @@ pub const Environment = struct {
     sun_illuminance: f32 = 128_000,
     /// Exposure value at ISO 100: 15 suits full sun, lower values brighten the picture.
     exposure: f32 = 15,
+    /// Stops added after metering. Positive values brighten the scene.
+    exposure_compensation: f32 = 0,
     /// The share the exposure follows of how far the frame's light sits below open ground's at `exposure` (up to
     /// 3 EV), over about a second (`Meter.rate`): 0 keeps `exposure` as it is.
     follow_scene: f32 = 0,
@@ -190,7 +194,7 @@ pub const Environment = struct {
 
     /// What scene values in lux-derived units are multiplied by before the tone curve.
     pub fn exposureScale(e: Environment) f32 {
-        return 1 / (1.2 * @exp2(e.exposure));
+        return 1 / (1.2 * @exp2(e.exposure - e.exposure_compensation));
     }
 
     /// An exposure value for `exposure` that follows the light: an incident meter's for the sun and sky on level

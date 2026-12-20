@@ -46,12 +46,14 @@ zig build run -Doptimize=ReleaseFast -- --weather partly --quality balanced
 zig build run -Doptimize=ReleaseFast -- --bench --size 1920x1080 --weather partly --quality fast
 ```
 
-| Setting | Internal scale per axis | Cluster error in pixels | Grass range multiplier |
-|---|---:|---:|---:|
-| auto | 1 up to 4 million pixels, then 2/3 | 1 | 1 |
-| native | 1 | 1 | 1 |
-| balanced | 0.85 | 1.15 | 0.9 |
-| fast | 2/3 | 1.5 | 0.75 |
+| Setting | Internal scale per axis | Cluster error in pixels | Grass range | Terrain range | Regional canopy starts |
+|---|---:|---:|---:|---:|---:|
+| auto | 1 up to 4 million pixels, then 2/3 | 1 | 100% | 100% | 1000 m |
+| native | 1 | 1 | 100% | 100% | 1000 m |
+| balanced | 0.85 | 1.15 | 90% | 82% | 850 m |
+| fast | 2/3 | 2 | 75% | 62% | 680 m |
+
+The canopy distances above are for the desktop forest. To compare transitions use `--handover METRES` between zero (exclusive) and the original handover distance. The renderer still streams the original radius, so changing this value does not require a new world.
 
 Call `app.setQuality(.balanced)` after `drawWorld` to use a preset in a game. Changing it resets temporal history. Explicit `--scale` and `--error` override the preset. Turning off temporal filtering with `--without taa` uses the full output size.
 
@@ -59,9 +61,21 @@ Use `--weather clear|partly|overcast|foggy_morning|after_rain` and optionally `-
 
 With `-Dassets` the sample uses Poly Haven's fern_02 and the Mossy Tree Stump scan if present. Otherwise it uses the generated shrub and rock geometry. The meadow's `density_flowers` map controls flowering grass tips and the color of distant patches. All downloaded and converted files stay outside the repository.
 
+### Optional summer forest
+
+The original converted assets still work. If the English oak B and European beech B USD models, bark textures and leaf atlases are available in the folders named by the script, run the following from `samples/forest` on macOS. The converter uses Blender and usdcat. It writes separate assets under `converted/summer`. Repeating the command replaces those summer files.
+
+```sh
+tools/convert_summer.sh "$HOME/3D Assets"
+zig build -Doptimize=ReleaseFast "-Dassets=$HOME/3D Assets"
+zig-out/bin/forest --time 11 --weather partly --quality fast --size 1920x1080
+```
+
+The sample selects the summer oak if present and mixes in beech where a beech scan is available. The beech uses hazel leaves as a temporary substitute. For the scanned meshes the bake allows more projected error on wood than foliage. Small ferns, stumps and rocks stop drawing below their minimum apparent diameter. The canopy bake uses the same species assignments as the streamed forest.
+
 ### Reproduce measurements
 
-Build the sample in ReleaseFast mode and pass its executable to `tools/compare.py` with a new output directory. The tool uses the Python standard library. It runs serially and writes the raw logs, a CSV and optional sequences for the meadow, stream bank and ridge.
+Build the sample in ReleaseFast mode and pass its executable to `tools/compare.py` with a new output directory. The tool uses the Python standard library. It runs serially and writes the raw logs, a CSV with GPU and frame times plus geometry counts, and optional sequences for the meadow, wildflower slope, woodland, stream bank and ridge.
 
 ```sh
 zig build -Doptimize=ReleaseFast
@@ -119,7 +133,7 @@ try app.addInstances(tree, instances);
 
 Desktop builds install each baked mesh beside the executable (`zig-out/bin/tree.bglm`) and read it at run time, so keep the two together; the browser build embeds it in `game.wasm`. Material textures must be square with a power-of-two side. The bake halves any larger than 4096 texels (set `.max_texture_size` on the mesh for a lower limit; the browser build bakes again at most 1024) and stores them block-compressed: base colour and metallic-roughness as BC7, normal maps as BC5. Each texture is drawn at its own size, up to `app.renderer.texture_size` texels (4096 unless the game sets it before the first frame); a browser without BC textures gets them decoded at load.
 
-Foliage, the mesh's two-sided alpha-tested materials, is drawn at 1.5 times the error of the rest, so leaves switch to coarser levels sooner while wood, rock and terrain keep one pixel; set `.foliage_error` on the mesh to change that (1 for no difference), and `.wood_error` likewise for the other materials, which the forest's scanned trees set to 2. An alpha test that would pass over at least 99.5% of a material's area is dropped by the bake, which prints each material's share.
+Foliage, the mesh's two-sided alpha-tested materials, is drawn at 1.5 times the error of the rest, so leaves switch to coarser levels sooner while wood, rock and terrain keep one pixel; set `.foliage_error` on the mesh to change that (1 for no difference), and `.wood_error` likewise for the other materials. The summer oak and beech use 2 for foliage and 3 for wood. An alpha test that would pass over at least 99.5% of a material's area is dropped by the bake, which prints each material's share.
 
 `app.environment` is what the scene is lit by, read every frame: the time of day, date and latitude place the sun, `exposure` is the exposure value (15 for full sun; `environment.meteredExposure()` gives one that follows the sun and sky), and `tone_curve` picks AgX (the default) or ACES.
 

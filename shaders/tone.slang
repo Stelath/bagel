@@ -50,5 +50,11 @@ float4 vs_main(uint vid : SV_VertexID) : SV_Position {
 [shader("fragment")]
 float4 fs_main(float4 position : SV_Position) : SV_Target {
     float3 c = scene.Load(int3(int2(position.xy), 0)).rgb * (tone.exposure * exp2(-adapted[0]));
-    return float4(tone.curve == 0 ? agx(c) : srgbEncode(acesFitted(c)), 1);
+    if (tone.curve == 1) return float4(srgbEncode(acesFitted(c)), 1);
+    float3 mapped = agx(c);
+    if (tone.curve == 2) {
+        // Smooth S curve, preserving both endpoints of the display range.
+        mapped = lerp(mapped, mapped * mapped * (3 - 2 * mapped), 0.36);
+    }
+    return float4(mapped, 1);
 }

@@ -44,10 +44,11 @@ VsOut vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     float side = tip ? 0.0 : ((v & 1) != 0 ? 1.0 : -1.0);
     VsOut o;
     float3 face;
-    // Reserve the last two pairs for the head. Bend its stem only
+    // Reserve four pairs up close and two in the middle distance. Bend the stem
     // once at the tip so the head stays round even during a gust.
     bool flower = k.variant == 2 && level < 2;
-    float along = flower ? min(1, float(v / 2) / max(1.0, float(s) - 2)) : t;
+    uint stem = level == 0 ? 3 : 1;
+    float along = flower ? min(1, float(v / 2) / float(stem)) : t;
     float3 p = grassAlong(k, along, face);
     if (view.wind.field.y > 0) {
         float wave = dot(k.root.xz - view.wind.flutter.zw, float2(0.41, 0.26));
@@ -55,19 +56,22 @@ VsOut vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
         p.xz += view.wind.field.xz * (push * along * along * k.height * (1 - k.fade));
     }
     float width = k.width * (1 - t * t);
+    if (k.variant == 3) width = k.width * (level == 2 ? 0.68 : 0.06 + 3.8 * t * (1 - t) * (0.95 + 0.05 * sin(t * 38)));
     float3 across = k.across;
     if (flower) {
-        // A narrow stalk opening into a flared head at the penultimate pair of vertices.
-        float2 eye = view.eye.xz - k.root.xz;
-        if (dot(eye, eye) > 1e-6) across = normalize(float3(-eye.y, 0, eye.x));
-        float head = min(k.height * 0.12, 0.035 + 0.015 * k.hue);
-        width = 0.004;
-        if (v / 2 >= s - 2) {
-            float row = float(v / 2) - float(s - 2);
-            p.y += (row - 1) * head * 0.42;
-            width = row == 0 ? 0.004 : head;
-            // Keep the whole stalk green, including the long mid-distance triangle.
-            t = row == 0 ? 0.12 : 1;
+        // Tilt the bloom with the stem. Adjacent pairs form an oval
+        // instead of stretching the last blade triangle across the head.
+        float head = min(k.height * 0.125, 0.031 + 0.014 * k.hue);
+        width = 0.003;
+        if (v / 2 >= stem) {
+            float row = float(v / 2 - stem) / float(s - stem);
+            float offset = row * 2 - 1;
+            float3 axis = normalize(float3(k.lean.x, 0.45 + 0.8 * k.hue, k.lean.z));
+            p += axis * (offset * head * 0.5);
+            width = max(0.003, head * sqrt(saturate(1 - offset * offset)));
+            // The middle level interpolates root and tip light. Keep the
+            // first head pair green to avoid tinting its long stem.
+            t = level == 0 ? 0.72 + row * 0.28 : (row == 0 ? 0.08 : 1);
         } else t *= 0.38;
     }
     p += across * (side * 0.5 * width);

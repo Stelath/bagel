@@ -39,6 +39,7 @@ pub fn main(init: std.process.Init) !u8 {
     var error_px: ?f32 = null;
     var preset: bagel.Quality = .auto;
     var wind: ?f32 = null;
+    var handover: ?f32 = null;
     var switch_px: ?f32 = null;
     var weather: bagel.Weather = .clear;
     var i: usize = 1;
@@ -102,6 +103,9 @@ pub fn main(init: std.process.Init) !u8 {
         } else if (std.mem.eql(u8, args[i], "--move")) {
             var parts = std.mem.splitScalar(u8, value orelse return usage(), ',');
             for (&shot.move) |*v| v.* = std.fmt.parseFloat(f32, parts.next() orelse return usage()) catch return usage();
+        } else if (std.mem.eql(u8, args[i], "--handover")) {
+            handover = std.fmt.parseFloat(f32, value orelse return usage()) catch return usage();
+            if (!(handover.? > 0)) return usage();
         } else if (std.mem.eql(u8, args[i], "--quality")) {
             preset = std.meta.stringToEnum(bagel.Quality, value orelse return usage()) orelse return usage();
         } else if (std.mem.eql(u8, args[i], "--wind")) {
@@ -175,6 +179,10 @@ pub fn main(init: std.process.Init) !u8 {
     if (wind) |speed| app.environment.weather.wind_speed = speed;
     try game.init(&app);
     if (preset != .auto) app.setQuality(preset);
+    if (handover) |metres| {
+        if (metres > app.renderer.canopy_start) return usage();
+        app.renderer.far.handover = metres;
+    }
     app.renderer.culling = culling;
     app.renderer.shadows = shadows;
     app.renderer.gi = indirect;
@@ -289,7 +297,7 @@ const Breakdown = struct {
 const Shot = struct { path: ?[]const u8 = null, view: ?u32 = null, time: ?f32 = null, look: ?[6]f32 = null, sequence: u32 = 0, move: [4]f32 = @splat(0), reference: bool = false };
 
 fn usage() u8 {
-    std.debug.print("the options are --smoke, --bench, --window, --size WIDTHxHEIGHT, --scale FRACTION, and --frame FILE.ppm with --view N, --look X,Y,Z,X,Y,Z, --time HOURS, --sequence N, --move DX,DY,DZ,TURN and --reference, --quality auto|native|balanced|fast, --wind 0..20, --weather clear|partly|overcast|foggy_morning|after_rain for the frame and the benchmark; for diagnostics --passes, --split, --without occlusion|instances|clusters|frustum|cones|shadows|shadow-cache|gi|meter|taa|canopy|water|ripples|grass, --tint-cascades, --error PIXELS and --switch PIXELS; --time HOURS and --look also set the benchmark's time of day and camera\n", .{});
+    std.debug.print("the options are --smoke, --bench, --window, --size WIDTHxHEIGHT, --scale FRACTION, and --frame FILE.ppm with --view N, --look X,Y,Z,X,Y,Z, --time HOURS, --sequence N, --move DX,DY,DZ,TURN and --reference, --quality auto|native|balanced|fast, --wind 0..20, --handover METRES, --weather clear|partly|overcast|foggy_morning|after_rain for the frame and the benchmark; for diagnostics --passes, --split, --without occlusion|instances|clusters|frustum|cones|shadows|shadow-cache|gi|meter|taa|canopy|water|ripples|grass, --tint-cascades, --error PIXELS and --switch PIXELS; --time HOURS and --look also set the benchmark's time of day and camera\n", .{});
     return 2;
 }
 

@@ -202,8 +202,9 @@ pub const Renderer = struct {
     /// The parts of culling switched on.
     culling: shared.Culling = .{},
     far: Far = .{},
-    /// Per mesh in `baked`: its own `Far.switch_px`, or 0 for `far`'s.
-    switch_px: std.ArrayList(f32) = .empty,
+    /// Per-mesh projected diameters. Zero inherits the switch or keeps all detail.
+    detail: std.ArrayList(struct { switch_px: f32 = 0, minimum_px: f32 = 0 }) = .empty,
+    canopy_start: f32 = 0,
     /// What each pass of the last frame did, after the sky's, for `Device.passTimes`.
     pass_labels: [64][]const u8 = undefined,
     pass_count: usize = 0,
@@ -481,7 +482,7 @@ pub const Renderer = struct {
     pub fn deinit(self: *Renderer, allocator: std.mem.Allocator) void {
         for (self.baked.items) |m| freeMesh(allocator, m);
         self.baked.deinit(allocator);
-        self.switch_px.deinit(allocator);
+        self.detail.deinit(allocator);
         for (self.bounds.items) |b| allocator.free(b);
         self.bounds.deinit(allocator);
         self.baked_instances.deinit(allocator);
@@ -512,6 +513,7 @@ pub const Renderer = struct {
         const t = if (self.terrain) |*t| t else return error.NoWorldDrawn;
         self.canopy = try .init(self.device, allocator, t, self.view_buffer, shape, look, sky_bindings, self.sky.resources());
         self.far.handover = handover;
+        self.canopy_start = handover;
     }
 
     /// Draws water of `medium` along the stream `lines` (`World.stream`) of the world `drawWorld` draws, whose
@@ -563,13 +565,13 @@ pub const Renderer = struct {
         copy.bricks = try dupe(allocator, baked.Brick, mesh.bricks);
         copy.voxels = try dupe(allocator, baked.Voxel, mesh.voxels);
         try self.meshes.ensureUnusedCapacity(allocator, 1);
-        try self.switch_px.ensureUnusedCapacity(allocator, 1);
+        try self.detail.ensureUnusedCapacity(allocator, 1);
         try self.bounds.ensureUnusedCapacity(allocator, 1);
         const bounds = try lod.clusterBounds(allocator, mesh);
         errdefer allocator.free(bounds);
         try self.baked.append(allocator, copy);
         self.bounds.appendAssumeCapacity(bounds);
-        self.switch_px.appendAssumeCapacity(0);
+        self.detail.appendAssumeCapacity(.{});
         self.meshes.appendAssumeCapacity(.{ .baked = @intCast(self.baked.items.len - 1) });
         self.stale = true;
         return @intCast(self.meshes.items.len - 1);
@@ -578,7 +580,13 @@ pub const Renderer = struct {
     /// Draws the instances of baked mesh `mesh` from voxels below `px` pixels instead of `far.switch_px`, from
     /// when the stream is next built; 0 for `far.switch_px` again.
     pub fn setSwitch(self: *Renderer, mesh: MeshId, px: f32) void {
-        self.switch_px.items[self.meshes.items[mesh].baked] = px;
+        self.detail.items[self.meshes.items[mesh].baked].switch_px = px;
+        self.stale = true;
+    }
+
+    /// Stop submitting fine detail below its apparent diameter in scene pixels.
+    pub fn setMinimum(self: *Renderer, mesh: MeshId, px: f32) void {
+        self.detail.items[self.meshes.items[mesh].baked].minimum_px = px;
         self.stale = true;
     }
 
@@ -588,9 +596,9 @@ pub const Renderer = struct {
         for (self.baked.items[0..i]) |m| {
             if (m.voxel_levels.len > 0 and levels + m.voxel_levels.len <= max_far_levels) levels += m.voxel_levels.len;
         }
-        const own = self.switch_px.items[i];
+        const own = self.detail.items[i].switch_px;
         const fits = levels + self.baked.items[i].voxel_levels.len <= max_far_levels;
-        return .{ .switch_px = if (!fits or !(self.far.switch_px > 0)) 0 else if (own > 0) own else self.far.switch_px, .band = self.far.band, .handover = self.far.handover, .handover_band = self.far.handover_band };
+        return .{ .minimum_px = self.detail.items[i].minimum_px, .switch_px = if (!fits or !(self.far.switch_px > 0)) 0 else if (own > 0) own else self.far.switch_px, .band = self.far.band, .handover = self.far.handover, .handover_band = self.far.handover_band };
     }
 
     /// Copies `instances` to the GPU, to be drawn with `mesh` every frame from the next one on.
@@ -1065,7 +1073,9 @@ pub const Renderer = struct {
         var positions: std.ArrayList(u32) = .empty;
         defer positions.deinit(allocator);
         var far_records: [max_far_levels]u32 = @splat(0);
-        for (self.baked.items, self.switch_px.items, meshes[0..self.baked.items.len]) |m, px, *gpu_mesh| {
+        for (self.baked.items, self.detail.items, meshes[0..self.baked.items.len]) |m, detail, *gpu_mesh| {
+            gpu_mesh.minimum_px = detail.minimum_px;
+            const px = detail.switch_px;
             const levels = m.voxel_levels;
             // shortcut: meshes past `max_far_levels` levels keep clusters at every distance; raise FAR_SLOTS when games need more.
             if (levels.len == 0 or far_levels.items.len + levels.len > max_far_levels) continue;

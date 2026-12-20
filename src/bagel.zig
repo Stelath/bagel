@@ -103,6 +103,8 @@ pub const WorldKind = struct {
     scale: f32 = 1,
     /// The mesh's own `Renderer.far.switch_px`: drawn from its voxel form below this many pixels tall.
     switch_px: ?f32 = null,
+    /// Minimum apparent diameter for small, nonessential meshes. Zero disables it.
+    minimum_px: f32 = 0,
 };
 
 /// One layer of the ground `App.drawWorld` blends: what it looks like, and where it lies.
@@ -167,10 +169,20 @@ pub const App = struct {
             .fast => 2.0 / 3.0,
         };
         self.error_px = switch (quality) {
-            .fast => 1.5,
+            .fast => 2,
             .balanced => 1.15,
             else => 1,
         };
+        if (self.renderer.terrain) |*t| t.selection.range_scale = switch (quality) {
+            .fast => 0.62,
+            .balanced => 0.82,
+            else => 1,
+        };
+        if (self.renderer.canopy != null) self.renderer.far.handover = self.renderer.canopy_start * @as(f32, switch (quality) {
+            .fast => 0.68,
+            .balanced => 0.85,
+            else => 1,
+        });
         if (self.renderer.grass) |*g| g.range_scale = switch (quality) {
             .fast => 0.75,
             .balanced => 0.9,
@@ -272,6 +284,7 @@ pub const App = struct {
             const entry = try loaded.getOrPut(self.allocator, k.mesh);
             if (!entry.found_existing) entry.value_ptr.* = try self.addBakedMesh(k.mesh);
             if (k.switch_px) |px| self.renderer.setSwitch(entry.value_ptr.*, px);
+            if (k.minimum_px > 0) self.renderer.setMinimum(entry.value_ptr.*, k.minimum_px);
             kinds[i] = .{ .mesh = self.renderer.meshes.items[entry.value_ptr.*].baked, .scale = k.scale };
         }
         const layers = try self.allocator.alloc(@import("render/terrain.zig").Layer, d.ground.len);

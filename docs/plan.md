@@ -1646,7 +1646,7 @@ Along the stream, water over 34.6% of the screen, GPU ms of the water pass:
 - **Rerun on the merged tree**: engine tests 58 of 58 steps, sample tests 21 of 21; self-test on Metal and Vulkan at three sizes, 350, 350 and 349 lines, none failing, and with scanned assets 350, 349 and 348; Vulkan's validation layer loaded and silent; the browser 666 lines with and without compressed textures.
 - **Owed**: the stream view's 0.07 ms; check 5; reflections of what is off screen (the clipmap of milestone 10 is the planned fallback) and the grain up close; the straight edges and the sheet at sources.
 
-## Integrated forest on the codex/forest branch
+## Earlier integrated forest on the codex/forest branch
 
 This section supersedes the status labels in earlier milestone results for this branch. The original milestone measurements remain above for comparison. The combined scene runs, but the frame targets and several visual checks are still open.
 
@@ -1703,6 +1703,47 @@ At the fixed meadow and bank cameras, each effect was timed over three 300-frame
 - Verify image quality at full speed on the moving meadow, bank and ridge routes. The existing basic temporal checks do not prove 80% moving sharpness, two-pixel wind trails or equivalence to native resolution.
 - The flowers still use stylized geometry. The tree palette, crown transitions, cloud depth, path margins and straight shoreline need more visual work. Quantify the reflection edge under canopy, revisit the 5% band and 1.1 brightness ratio, and compare stream cost with water disabled.
 - Validate the full preset matrix, resize cycles and sustained browser memory, and run on native AMD and NVIDIA Vulkan hardware. No remote CI result is attached to these local edits. Keep licensed files and generated images out of Git.
+
+## Summer canopy and geometry measurements
+
+The one-million-tree desktop scene remains the target. The scanned bake has 424,578 English oaks, 320,659 European beeches and 254,763 conifers. Beech and oak mix in stands about 85 m across. A generation test verifies that the species split preserves every instance transform. The world index names the additional kind even in a portable build where it has zero instances.
+
+The optional [summer conversion](../samples/forest/tools/convert_summer.sh) preserved the original converted assets. Simplifying the beech still left 950,834 wood triangles, more than the whole tree budget. The optional twig pass ranks connected pieces by length and counts their placement multiplicity. This brought wood down to 77,057 triangles and the finished tree to 308,316. Oak came to 360,783 total. The tradeoffs are enlarged individual leaves and occasional unsupported foliage. Beech uses a hazel leaf atlas, and the bark comes from the beech scan.
+
+The sample also grows low, broad leaves in clumps on litter, varies the meadow blooms and keeps a distant tint from the same density map. The sample selects a higher contrast AgX curve and compensates daylight exposure. Cloud structure is still an approximation based on a layer. The near, middle and distant forest use clustered meshes, per-tree voxels and regional canopy maps with no per-tree records at the horizon.
+
+### Geometry changes and limits
+
+The new Fast preset permits two pixels of cluster error, reduces terrain detail range to 62% and begins the regional canopy at 680 m. Its render scale stays at two thirds per axis. Small objects below their configured projected diameter leave selection before cluster traversal. This threshold is off by default for other games. The sampled views had no recorded list overflows. Check thin silhouettes and the apparent-size cutoff in motion when tuning a new scene.
+
+| 1080p output, Fast | Cluster triangles before | Cluster triangles now | Terrain triangles before | Terrain triangles now | Voxel splats before | Voxel splats now |
+|---|---:|---:|---:|---:|---:|---:|
+| Aerial | 322,785 | 147,426 | 698,368 | 366,592 | 2,479,372 | 2,221,697 |
+| Dense interior | 1,904,259 | 814,638 | 638,976 | 319,488 | 983,295 | 1,066,562 |
+| Hilltop | 44,423 | 20,477 | 684,032 | 370,688 | 289,481 | 66,555 |
+
+These are last-frame counts on the same cameras. The difference combines new scans, placement, culling and preset changes. The interior trades some extra splats for fewer triangles. The old settings and original oak remain the baseline. Starting the canopy at 480 m lowered the aerial splat count to 1,542,928 but made a smooth band on the hillside. The 680 m transition retains more crown detail. Use `--handover` for A/B tests.
+
+### Local performance
+
+ReleaseFast on M1 Pro, scanned assets, partly cloudy, 300 frames per view. Fast times are medians of three run means. Auto is one run. The GPU shares the machine with other work and cold frames remain in the mean. The rates describe offscreen throughput. No RTX or Radeon hardware was measured here.
+
+| Preset | Output | Scene | Aerial | Interior | Hilltop |
+|---|---|---|---:|---:|---:|
+| Fast | 1920×1080 | 1280×720 | 8.91 ms | 7.82 ms | 6.36 ms |
+| Fast | 3024×1964 | 2016×1309 | 17.93 ms | 15.78 ms | 11.77 ms |
+| Auto | 3024×1964 | 2016×1309 | 23.11 ms | 21.78 ms | 12.85 ms |
+
+The aerial scene still exceeds 8.33 and 16.67 ms. The median 95th-percentile intervals for Fast were 9.42, 8.43 and 7.25 ms at 1080p and 19.61, 17.02 and 13.01 ms at the larger output. Reconstruction quality during movement and the discrete GPU targets remain unverified.
+
+An additional Fast trial at 62.5% scale gave 9.37, 7.54 and 6.04 ms at 1080p output and 21.98, 14.58 and 11.62 ms at 3024×1964. The aerial result varied too much to show a saving. The lower scale made the crown transition more visible, so the preset stays at two thirds.
+
+### Checks and next work
+
+- Engine and shader tests completed all 61 build steps, and the sample tests completed all 21. The mixed forest passed 376 Metal checks. Generated content passed 373 Vulkan checks via MoltenVK and both WebGPU configurations, with hardware texture compression available and hidden.
+- Next, compare visible splats with pixels won per tile, then test hierarchical rejection of obscured voxel groups. Keep the original skyline and verify it in motion. Improve distant shading and ground cover before raising density.
+- A screen-space lighting term is still experimental. Revisit it with a close forest-floor comparison only if the new scene shows a measurable benefit over voxel indirect light. Keep the GPU budget for geometry in the meantime.
+- Reproduce the camera route and output resolution on RTX 3080 and RTX 3070 Laptop hardware. Treat RTX 2060 and RX 6400 as proposed lower-end test devices. Record driver, memory, internal size and 95th-percentile frame intervals.
 
 ## Validation log
 

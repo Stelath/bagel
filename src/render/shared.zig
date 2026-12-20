@@ -109,7 +109,7 @@ pub const BakedMesh = extern struct {
     voxel: f32 = 0,
     /// Its own switch, or 0 for the view's.
     switch_px: f32 = 0,
-    _pad: u32 = 0,
+    minimum_px: f32 = 0,
 };
 
 /// One voxel level of one baked mesh, with what its splats need of the mesh: three words of the voxel buffer.

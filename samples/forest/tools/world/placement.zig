@@ -9,7 +9,18 @@ const Ground = @import("ground.zig").Ground;
 const density = @import("density.zig");
 
 /// The kinds this generator places. Files name them (the index file's kind list) instead of numbering a shared enum.
-pub const Kind = enum(u8) { broadleaf, conifer, shrub, rock, fern, stump };
+pub const Kind = enum(u8) {
+    broadleaf,
+    conifer,
+    shrub,
+    rock,
+    fern,
+    stump,
+    beech,
+    pub fn isTree(kind: Kind) bool {
+        return kind == .broadleaf or kind == .conifer or kind == .beech;
+    }
+};
 pub const kind_count = std.enums.values(Kind).len;
 
 /// 32 bytes, the region file's record (src/world/format.zig).
@@ -26,6 +37,7 @@ pub const Rule = struct {
 };
 
 pub const rules = std.enums.EnumArray(Kind, Rule).init(.{
+    .beech = .{ .radius = 3.2, .max_slope = 0.577, .water = 1.5 },
     .broadleaf = .{ .radius = 3.2, .max_slope = 0.577, .water = 1.5 }, // 30 degrees
     .conifer = .{ .radius = 3.2, .max_slope = 0.700, .water = 1.5 }, // 35 degrees
     .shrub = .{ .radius = 2.4, .max_slope = 0.700, .water = 0.6 }, // 35 degrees
@@ -78,6 +90,7 @@ pub const World = struct {
     water: @import("stream.zig").Index,
     maps: Maps,
     trees: usize,
+    mixed: bool = false,
 
     fn allowed(w: World, kind: Kind, x: f32, z: f32) bool {
         const r = rules.get(kind);
@@ -206,6 +219,14 @@ fn rockScale(h: u32) f32 {
     return 0.4 + 1.8 * u * u * u;
 }
 
+/// Patches of beech mixed with oak. The decision follows placement so the
+/// tree count and every position stay identical to the single-species bake.
+fn isBeech(p: [2]f32, h: u32, seed: u32) bool {
+    const stand = noise.fbm(p[0] / 85, p[1] / 85, seed +% 431, 3, 0.5);
+    const fraction = 0.14 + 0.58 * noise.smoothstep(-0.45, 0.45, stand);
+    return noise.unit(noise.mix(h +% 416)) < fraction;
+}
+
 /// Keeps exactly `w.trees` candidates: each gets the key u / density for a uniform u, and the
 /// smallest keys win, which is thinning by density with the threshold chosen to hit the count.
 /// Unkept candidates are emptied from the layer so later layers only avoid real trunks.
@@ -228,6 +249,7 @@ fn selectTrees(gpa: std.mem.Allocator, w: World, trees: poisson.Layer, kinds: *s
         var kind: Kind = if (noise.unit(noise.mix(h +% 78)) * (b + c) < c) .conifer else .broadleaf;
         // Broadleaf trees give way to conifers on ground too steep for them.
         if (kind == .broadleaf and w.ground.slope(p[0], p[1]) > rules.get(.broadleaf).max_slope) kind = .conifer;
+        if (kind == .broadleaf and w.mixed and isBeech(p, h, w.seed)) kind = .beech;
         try kinds.append(gpa, kind);
         // Conifers grow straighter.
         try list.append(gpa, instance(w, p, h, treeScale(w, h, p[0], p[1]), if (kind == .conifer) 0.026 else 0.044));

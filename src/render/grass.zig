@@ -19,6 +19,8 @@ pub const Blades = struct {
     density: f32 = 400,
     /// Metres, a blade's mean height.
     height: f32 = 0.35,
+    /// Group short, wide leaves into low rosettes instead of separate blades.
+    rosettes: bool = false,
     /// Linear base colour.
     colour: [3]f32 = .{ 0.075, 0.13, 0.03 },
 };
@@ -162,7 +164,7 @@ pub const Grass = struct {
         for (layers, 0..) |l, i| if (l.blades) |b| if (b.density > 0) {
             try growing.append(allocator, @intCast(i));
             const m = t.ground.mean[i];
-            params.layers[i] = .{ .colour = .{ b.colour[0], b.colour[1], b.colour[2], b.height }, .flowers = .{ t.ground.tiling[i][2], 0, 0, 0 }, .far = .{ m[0], m[1], m[2], b.density } };
+            params.layers[i] = .{ .colour = .{ b.colour[0], b.colour[1], b.colour[2], b.height }, .flowers = .{ t.ground.tiling[i][2], @floatFromInt(@intFromBool(b.rosettes)), 0, 0 }, .far = .{ m[0], m[1], m[2], b.density } };
             params.density = @max(params.density, b.density);
             high = @max(high, b.height * tallest * @as(f32, if (l.flowers != null) 1.35 else 1));
         };

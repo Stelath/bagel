@@ -57,20 +57,26 @@ var pitch: f32 = 0;
 
 pub fn init(app: *bagel.App) !void {
     world = try app.openWorld(if (app.canopy) world_radius else horizon_radius);
+    const kinds = [_]bagel.WorldKind{
+        .{ .kind = "broadleaf", .mesh = "tree" },
+        .{ .kind = "conifer", .mesh = "conifer" },
+        .{ .kind = "shrub", .mesh = "shrub" },
+        .{ .kind = "fern", .mesh = "fern", .minimum_px = 4 },
+        .{ .kind = "stump", .mesh = "stump", .minimum_px = 4 },
+        // Rocks stay clusters at every distance: as voxels their outline blocks against the sky, and their
+        // clusters cover very few pixels out at the horizon.
+        .{ .kind = "rock", .mesh = "rock", .switch_px = 1e-6, .minimum_px = 3.5 },
+        .{ .kind = "beech", .mesh = "beech" },
+    };
+    // A bake without the optional scan has no beech placements or mesh.
+    const mixed = for (0..world.index.kinds.count) |i| {
+        if (std.mem.eql(u8, world.index.kinds.get(i), "beech")) break world.index.kind_totals[i] != 0;
+    } else false;
     try app.drawWorld(.{
-        .kinds = &.{
-            .{ .kind = "broadleaf", .mesh = "tree" },
-            .{ .kind = "conifer", .mesh = "conifer" },
-            .{ .kind = "shrub", .mesh = "shrub" },
-            .{ .kind = "fern", .mesh = "fern" },
-            .{ .kind = "stump", .mesh = "stump" },
-            // Rocks stay clusters at every distance: as voxels their outline blocks against the sky, and their
-            // clusters cost next to nothing far away (under a tenth of a millisecond in the measured views).
-            .{ .kind = "rock", .mesh = "rock", .switch_px = 1e-6 },
-        },
+        .kinds = if (mixed) &kinds else kinds[0 .. kinds.len - 1],
         // The ground sets build.zig bakes, each over the weight map the world tool writes for it (tools/world/cover.zig).
         .ground = &.{
-            .{ .set = "litter", .map = "ground_litter" },
+            .{ .set = "litter", .map = "ground_litter", .blades = .{ .rosettes = true, .density = 32, .height = 0.32, .colour = .{ 0.074, 0.148, 0.033 } } },
             .{ .set = "meadow", .map = "ground_meadow", .flowers = "density_flowers", .blades = .{ .density = 400, .height = 0.35, .colour = .{ 0.085, 0.175, 0.026 } } },
             .{ .set = "moss", .map = "ground_moss" },
             .{ .set = "rock", .map = "ground_rock" },
@@ -81,8 +87,18 @@ pub fn init(app: *bagel.App) !void {
         .water = .{ .absorption = .{ 0.9, 0.35, 0.25 }, .scattering = .{ 0.04, 0.05, 0.05 } },
     });
     views = if (world.index.size > 4096) desktop_views else web_views;
-    // The weather's fog and mist lie on y 0: on this world's lowest ground instead.
+    app.environment.exposure_compensation = 0.72;
+    app.environment.tone_curve = .agx_contrast;
+    // Place the weather layers relative to the lowest terrain.
     app.environment.weather.fog_base += world.index.low;
+    // Summer visibility. Preserve the cloudless path and the dense fog presets.
+    const sky = &app.environment.weather;
+    if (sky.fog_density == 0 and sky.cloud_cover > 0) {
+        sky.fog_density = 0.000035;
+        sky.fog_falloff = 750;
+        sky.cloud_cover *= 0.72;
+        sky.cloud_depth *= 0.55;
+    }
     app.environment.weather.mist_base += world.index.low;
     const half = world.index.size / 2 * 0.8;
     var top: math.Vec3 = .{ 0, -std.math.inf(f32), 0 };
@@ -100,7 +116,7 @@ pub fn update(app: *bagel.App, dt: f32) !void {
     const in = &app.input;
     // Under the canopy the indirect light leaves the frame about 2 EV below open ground: the exposure follows most
     // of that, in the benchmark too.
-    app.environment.follow_scene = 0.75;
+    app.environment.follow_scene = 0.95;
     // The benchmark keeps the engine's fixed environment.
     if (app.bench_view) |v| return place(app, if (v == 2) hilltop else views.bench[v]);
     const e = &app.environment;

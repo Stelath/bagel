@@ -235,7 +235,7 @@ pub fn generate(gpa: std.mem.Allocator, io: std.Io, p: Params) !World {
     Lap.lap(&out, io, &clock, 4);
 
     // 6. Placement.
-    out.placed = try placement.place(gpa, .{ .size = p.size, .seed = seed, .ground = out.ground, .water = out.water, .maps = out.densityMaps(), .trees = out.requested_trees });
+    out.placed = try placement.place(gpa, .{ .size = p.size, .seed = seed, .ground = out.ground, .water = out.water, .maps = out.densityMaps(), .trees = out.requested_trees, .mixed = p.forms[@backingInt(placement.Kind.beech)] != null });
     errdefer out.placed.deinit(gpa);
     Lap.lap(&out, io, &clock, 5);
 

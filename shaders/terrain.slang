@@ -227,7 +227,10 @@ Surface groundSurface(float3 position, float3 normal, float3 p_dx, float3 p_dy) 
         float3 colour = colours[j].rgb;
         if (ground.tiling[id].z > 0) {
             float bloom = ground_weights.SampleGrad(ground_sampler, float3(map, ground.tiling[id].z), p_dx.xz * scale, p_dy.xz * scale).r;
-            colour += bloom * float3(0.035, 0.023, 0.004);
+            // Preserve the larger drift pattern as individual stalks recede.
+            float patch = hash01(uint2(int2(floor(position.xz * 0.6))), 41);
+            float distant = smoothstep(15, 60, length(position - view.eye.xyz));
+            colour += bloom * (0.4 + 1.6 * patch * patch) * float3(0.061, 0.042, 0.006) * distant;
         }
         base += b * colour;
         n += b * layer;

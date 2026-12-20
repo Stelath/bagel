@@ -29,6 +29,7 @@ pub const Far = struct {
     /// An instance whose voxel form's cube projects to fewer pixels than this is drawn from it, unless its mesh has a
     /// switch of its own; 0 for clusters at every distance, whatever a mesh's own.
     switch_px: f32 = 32,
+    minimum_px: f32 = 0,
     /// Metres past the switch over which both are drawn, each keeping its share of an ordered dither. 30 cost
     /// a millisecond from the air at 1920x1080, 15 seven tenths.
     band: f32 = 15,
@@ -53,6 +54,7 @@ pub const FarClass = struct {
 pub fn farClass(view: View, mesh: baked.Mesh, far: Far, instance: Instance) FarClass {
     const centre = @as(math.Vec3, instance.position) + math.rotate(instance.rotation, mesh.bounds[0..3].*) * @as(math.Vec3, @splat(instance.scale));
     const d = math.length(centre - view.eye);
+    if (far.minimum_px > 0 and 2 * mesh.bounds[3] * instance.scale * view.proj_px < d * far.minimum_px) return .{ .clusters = false };
     var f = switchClass(view, mesh, far, instance, d);
     if (far.handover > 0 and d > far.handover) {
         const h = @min(1 + @as(u32, @intFromFloat((d - far.handover) / far.handover_band * 15)), 16);
@@ -455,4 +457,19 @@ fn area(mesh: baked.Mesh, tris: []const [3]u32) f32 {
         sum += math.length(math.cross(b - a, c - a)) / 2;
     }
     return sum;
+}
+
+test "minimum detail diameter is opt-in and respects projection and scale" {
+    var mesh = std.mem.zeroes(baked.Mesh);
+    mesh.bounds = .{ 0, 0, 0, 1 };
+    var view: View = .{ .planes = undefined, .eye = .{ 0, 0, 500 }, .proj_px = 1000, .threshold_px = 1, .near = 0.1 };
+    const detail: Far = .{ .minimum_px = 4 };
+    try testing.expect(farClass(view, mesh, detail, identity).clusters);
+    view.proj_px = 999;
+    const small = farClass(view, mesh, detail, identity);
+    try testing.expect(!small.clusters and !small.voxels);
+    try testing.expect(farClass(view, mesh, .{}, identity).clusters);
+    var large = identity;
+    large.scale = 2;
+    try testing.expect(farClass(view, mesh, detail, large).clusters);
 }

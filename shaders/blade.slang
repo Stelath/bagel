@@ -34,7 +34,7 @@ GrassBlade grassBlade(Grass g, uint4 b, float3 eye) {
     float angle = float((b.w >> 11) & 255) / 256 * 2 * PI;
     k.lean = float3(cos(angle), 0, sin(angle));
     k.across = float3(-k.lean.z, 0, k.lean.x);
-    k.bend = 0.15 + 0.45 * hash01(b.xz, 12);
+    k.bend = 0.17 + 0.64 * hash01(b.xz, 12);
     float d = length(k.root - eye);
     k.width = WIDTH * (0.7 + 0.6 * hash01(b.xz, 13)) * max(d, g.near) / g.near / grassKept(g, d);
     k.hue = hash01(b.xz, 14);
@@ -45,6 +45,10 @@ GrassBlade grassBlade(Grass g, uint4 b, float3 eye) {
         k.width *= lerp(3.2, 1, k.fade);
         k.bend += 0.28;
     }
+    if (k.variant == 3) {
+        k.width = k.height * (0.25 + 0.18 * k.hue);
+        k.bend = 0.62 + 0.28 * hash01(uint2(b.x, b.w), 44);
+    }
     if (k.variant == 2) k.bend *= 0.4;
     return k;
 }
@@ -54,6 +58,7 @@ GrassBlade grassBlade(Grass g, uint4 b, float3 eye) {
 float3 grassAlong(GrassBlade k, float t, out float3 face) {
     float3 up = float3(0, 1, 0);
     float3 p1 = k.root + up * k.height;
+    if (k.variant == 3) p1 = k.root + (up * 0.63 + k.lean * 0.22) * k.height;
     // The vertex pass applies wind to this rest curve.
     float3 p2 = k.root + up * (k.height * (1 - 0.5 * k.bend)) + k.lean * (k.height * k.bend);
     float3 tangent = normalize(2 * (1 - t) * (p1 - k.root) + 2 * t * (p2 - p1));
@@ -75,7 +80,17 @@ float3 shadeGrass(Grass g, GrassBlade k, float3 p, float3 face, float3 round, fl
     s.base_color = lerp(l.colour.rgb * tint * lerp(ROOT_COLOUR, 1, t), l.far.rgb, k.fade);
     if (k.variant == 2) {
         float3 petal = lerp(float3(1, 0.52, 0.035), float3(1, 0.94, 0.66), k.hue);
-        s.base_color = lerp(s.base_color, petal, smoothstep(0.76, 0.87, t) * (1 - k.fade));
+        float h = (t - 0.86) / 0.14;
+        float w = length(round) / ROUND;
+        float d2 = h * h + w * w * saturate(1 - h * h);
+        petal = lerp(float3(0.82, 0.34, 0.016), petal, smoothstep(0.04, 0.20, d2));
+        s.base_color = lerp(s.base_color, petal, smoothstep(0.71, 0.76, t) * (1 - k.fade));
+    }
+    if (k.variant == 3) {
+        float side = length(round);
+        float rib = 1 - smoothstep(0, 0.05, side);
+        float vein = rib + 0.42 * pow(saturate(cos(t * 38 - side * 6)), 6);
+        s.base_color *= (0.56 + 0.72 * t) * (1 + 0.35 * vein);
     }
     s.metallic = 0;
     // Rougher with the fade, as the ground.

@@ -58,11 +58,13 @@ def parse_args():
     p.add_argument("--triangles", type=int, default=1_000_000, help="triangle budget of the result")
     p.add_argument("--height", type=float, help="scale the whole plant to this height in metres")
     p.add_argument("--min-size", type=float, default=0.02, help="drop pieces whose bounding box diagonal is below this, metres")
+    p.add_argument("--prune-twigs", action="store_true", help="prioritize long connected branches if simplified wood exceeds its budget")
     p.add_argument("--wood-share", type=float, default=0.3, help="share of the budget wood may take")
     p.add_argument("--leaf-triangles", type=int, default=8, help="triangles each leaf is simplified to")
     p.add_argument("--bark", help="folder of a tiling bark texture set: colour, normal map, roughness")
     p.add_argument("--bark-size", type=float, help="metres one repeat of the bark covers (default: the set's physicalSize, else 1.5)")
     p.add_argument("--bark-tint", default="#ffffff", help="sRGB colour the bark texture is multiplied by")
+    p.add_argument("--leaf-tint", default="#ffffff", help="sRGB multiplier for the leaf material, including its baked far field")
     p.add_argument("--leaf-atlas", help="folder of a leaf atlas: colour, opacity, normal map, roughness")
     p.add_argument("--leaf-texture-size", type=int, default=2048, help="largest side of the leaf textures written")
     p.add_argument("--leaf-colors", default="#2f4a18,#6b8a2e", help="without an atlas: sRGB shade and sun-side leaf colours the palette spans")
@@ -505,6 +507,7 @@ def write_glb(path, primitives, bark_maps, leaf_maps, palette_png, args):
 
     bark = material("bark", bark_maps, {"baseColorFactor": linear(srgb(args.bark_tint)) + [1]})
     leaf = material("leaves", leaf_maps, {} if leaf_maps.get("rough") else {"roughnessFactor": args.leaf_roughness})
+    leaf["pbrMetallicRoughness"]["baseColorFactor"] = linear(srgb(args.leaf_tint)) + [1]
     leaf.update({"doubleSided": True, "alphaMode": "MASK", "alphaCutoff": 0.01})
     if palette_png:
         images.append({"bufferView": view(palette_png), "mimeType": "image/png"})
@@ -619,6 +622,7 @@ def main():
     wood_ratio = min(1.0, args.wood_share * args.triangles / max(wood, 1))
     out_wood = {"position": [], "normal": [], "uv": [], "tris": [], "count": 0}
     out_leaf = {"position": [], "normal": [], "uv": [], "tris": [], "count": 0}
+    wood_parts = []
     leaf_parts = []
     simplified = [0, 0]
     for e in protos.values():
@@ -637,12 +641,36 @@ def main():
             simplified[cls == "leaf"] += len(p.tris) * len(e["m"])
             if cls == "wood":
                 wood_positions = p.position
-                expand(p, e["m"], np.ones((len(e["m"]), p.pieces), bool), out_wood)
+                wood_parts.append((e, p))
             else:
                 if boxes:
                     atlas_uv(p, boxes, wood_positions, rng)
                 leaf_parts.append((e, p, full[2]))
     print("2. prototypes simplified (wood to %.3f, leaves to about %d triangles each): %d triangles (%d wood, %d leaf)" % (wood_ratio, args.leaf_triangles, sum(simplified), simplified[0], simplified[1]))
+
+    # Decimation cannot shrink disconnected twigs below one triangle each.
+    # Rank in world metres before expanding repeated branch prototypes.
+    budget = int(args.wood_share * args.triangles)
+    if args.prune_twigs and simplified[0] > budget:
+        sizes = np.concatenate([part.piece_sizes() * e["scale"] for e, part in wood_parts])
+        costs = np.concatenate([np.diff(part.tstart) * len(e["m"]) for e, part in wood_parts])
+        order = np.argsort(-sizes, kind="stable")
+        keep_wood = np.zeros(len(order), dtype=bool)
+        keep_wood[order] = np.cumsum(costs[order]) <= budget
+        if not keep_wood.any():
+            raise SystemExit("convert_tree: largest branch exceeds the wood budget")
+        simplified[0] = int(costs[keep_wood].sum())
+        pos = 0
+        for e, part in wood_parts:
+            end = pos + part.pieces
+            part.keep(keep_wood[pos:end])
+            pos = end
+        print("wood after twig pruning:", simplified[0])
+    if simplified[0] >= args.triangles and leaf_parts:
+        raise SystemExit("convert_tree: no room for leaves, raise --triangles or use --prune-twigs")
+    for e, part in wood_parts:
+        if part.pieces:
+            expand(part, e["m"], np.ones((len(e["m"]), part.pieces), bool), out_wood)
 
     # Step 3: leaves thinned to the budget left, survivors enlarged to keep the leaf area.
     keep = min(1.0, max(0, args.triangles - simplified[0]) / max(simplified[1], 1))

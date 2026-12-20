@@ -210,12 +210,15 @@ bool cloudSeen(float3 dir, out float cover, out float tau) {
     // Two more samples along the rising view ray give the bank an upper
     // silhouette. Keep the layer base anchored to the shadow field.
     float shape = cloudTexel(at).r;
-    float2 rise = dir.xz * (125 / max(dir.y, 0.22));
-    float upper = max(cloudTexel(at + rise).r - 0.10, cloudTexel(at + 2 * rise).r - 0.25);
+    float2 rise = dir.xz * (78 / max(dir.y, 0.22));
+    float shoulder = cloudTexel(at + rise).r;
+    float upper = max(shoulder - 0.13, cloudTexel(at + 2 * rise).r - 0.28);
     float2 c = cloudAt(max(shape, upper) + 0.32 * (detail - 0.5));
     float far = cloudFar(t);
     cover = lerp(c.x, sky.cloud_drift.z, far);
-    tau = lerp(c.y * (0.6 + 0.8 * detail), sky.cloud_drift.w, far);
+    // A thin bright rim at the silhouette, deepening into the cloud.
+    float column = saturate((shape + shoulder) * 0.75 - 0.32);
+    tau = lerp(c.y * (0.32 + 0.88 * column) * (0.6 + 0.8 * detail), sky.cloud_drift.w, far);
 #endif
     return true;
 }
@@ -238,7 +241,7 @@ float3 cloudy(float3 clear, float3 dir) {
     float t = (sky.cloud.z - sky.eye.y) / mv;
     float2 at = sky.eye.xz + t * dir.xz - sky.cloud_drift.xy;
     float2 c = cloudAt(cloudTexel(at + l.xz / max(l.y, 0.3) * 200).r);
-    float lit = lerp(0.35 * tau + 0.65 * c.x * c.y, sky.cloud_drift.w, cloudFar(t));
+    float lit = lerp(0.32 * tau + 0.68 * c.x * c.y, sky.cloud_drift.w, cloudFar(t));
 #endif
     float3 e = sky.sun_illuminance.rgb;
     float3 base = e * ms * max(diffuseThrough(lit) - exp(-lit / ms), 0) / PI;

@@ -28,11 +28,14 @@ pub fn build(b: *std.Build) void {
     };
     const assets = b.option([]const u8, "assets", "A folder of downloaded models that replace the stand-in meshes (see README.md)");
     const base = if (assets) |root| localMeshes(b, root, generated) else &stand_in_meshes;
-    const meshes = b.allocator.alloc(bagel.MeshSource, base.len + 2) catch @panic("OOM");
+    const beech = "converted/summer/beech.glb";
+    const mixed = if (assets) |root| have(b, root, beech) else false;
+    const meshes = b.allocator.alloc(bagel.MeshSource, base.len + 2 + @as(usize, @intFromBool(mixed))) catch @panic("OOM");
     @memcpy(meshes[0..base.len], base);
     meshes[base.len] = .{ .name = "fern", .source = generated.path(b, "shrub.gltf") };
     meshes[base.len + 1] = .{ .name = "stump", .source = generated.path(b, "rock.gltf") };
     if (assets) |root| {
+        if (mixed) meshes[base.len + 2] = .{ .name = "beech", .source = need(b, root, beech), .wood_error = 3, .foliage_error = 2, .max_texture_size = 2048 };
         const fern = "polyhaven/models/fern_02/fern_02_2k.gltf";
         const alpha = "polyhaven/models/fern_02/textures/fern_02_alpha_2k.png";
         if (have(b, root, fern) and have(b, root, alpha)) meshes[base.len] = .{
@@ -78,16 +81,16 @@ fn localMeshes(b: *std.Build, root: []const u8, generated: std.Build.LazyPath) [
     const mask = bagel.MeshSource.AlphaMask;
     var meshes: std.ArrayList(bagel.MeshSource) = .empty;
     const kinds = [_]struct { name: []const u8, converted: []const u8 }{
-        .{ .name = "tree", .converted = "converted/broadleaf.glb" },
+        .{ .name = "tree", .converted = if (have(b, root, "converted/summer/oak.glb")) "converted/summer/oak.glb" else "converted/broadleaf.glb" },
         .{ .name = "conifer", .converted = "converted/conifer.glb" },
         .{ .name = "shrub", .converted = "converted/shrub.glb" },
     };
     for (kinds) |k| {
         if (have(b, root, k.converted)) {
             std.debug.print("-Dassets: {s} from {s}\n", .{ k.name, k.converted });
-            // Wood at 2 pixels of error: a scanned oak's twigs are under a pixel across and several long from 30 m
+            // Give subpixel twigs a larger error than leaves: a scanned oak's twigs are under a pixel across and several long from 30 m
             // out, so at 1 they were three quarters of a forest view's triangles, 26 for each pixel they won.
-            meshes.append(b.allocator, .{ .name = k.name, .source = need(b, root, k.converted), .wood_error = 2 }) catch @panic("OOM");
+            meshes.append(b.allocator, .{ .name = k.name, .source = need(b, root, k.converted), .wood_error = 3, .foliage_error = 2, .max_texture_size = 2048 }) catch @panic("OOM");
             continue;
         }
         std.debug.print("-Dassets: no {s} (made by tools/convert_trees.sh), so the {s} is as before\n", .{ k.converted, k.name });
@@ -261,7 +264,7 @@ const WorldBake = struct {
 
     /// The world's kinds in its canopy, each with its mesh's index in `blobs`: not shrubs and rocks, which instances
     /// beyond the hand-over draw at under a pixel, so in the canopy would cover meadows as forest.
-    const canopy_kinds = [_]struct { []const u8, usize }{ .{ "broadleaf", 0 }, .{ "conifer", 1 } };
+    const canopy_kinds = [_]struct { []const u8, usize }{ .{ "broadleaf", 0 }, .{ "conifer", 1 }, .{ "beech", 6 } };
 
     /// Generates a world `size` metres a side; returns the step and the folder.
     fn generate(w: WorldBake, b: *std.Build, size: u32) struct { *std.Build.Step.Run, std.Build.LazyPath } {
@@ -269,10 +272,11 @@ const WorldBake = struct {
         const dir = run.addOutputDirectoryArg("world");
         run.addArgs(&.{ "--seed", b.fmt("{d}", .{w.seed}), "--size", b.fmt("{d}", .{size}) });
         if (w.trees) |trees| run.addArgs(&.{ "--trees", b.fmt("{d}", .{trees}) });
-        if (w.blobs.len > 0) for (canopy_kinds) |k| {
+        for (canopy_kinds) |k| {
+            if (k[1] >= w.blobs.len) continue;
             run.addArg("--voxels");
             run.addPrefixedFileArg(b.fmt("{s}=", .{k[0]}), w.blobs[k[1]]);
-        };
+        }
         return .{ run, dir };
     }
 };

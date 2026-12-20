@@ -93,6 +93,7 @@ pub const Patch = extern struct {
 
 /// The CPU half: the quadtree over the height field, and the patches chosen for a view.
 pub const Selection = struct {
+    range_scale: f32 = 1,
     /// The World's, borrowed.
     ground: format.Ground,
     levels: u32,
@@ -202,7 +203,7 @@ pub const Selection = struct {
 
     /// This frame's ranges and morphs, from the projection, as both `select` and the vertex shader use them.
     pub fn setRanges(t: *Selection, proj_px: f32) void {
-        const first = first_range * proj_px / reference_proj_px;
+        const first = first_range * proj_px / reference_proj_px * t.range_scale;
         var previous: f32 = 0;
         for (0..max_levels) |l| {
             if (l + 1 >= t.levels) {

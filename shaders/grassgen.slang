@@ -174,8 +174,8 @@ void cs_main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
                     if (form < 0.10) {
                         float2 atMap = (xz - terrain.origin) / terrain.map_spacing;
                         int2 texel = int2(clamp(floor(atMap + 0.5), 0, float(terrain.map_texels - 1)));
-                        float field = ground_weights.Load(int4(texel, plane, 0)).r;
-                        if (form < field * 0.10) variant = 2;
+                        float field = sqrt(ground_weights.Load(int4(texel, plane, 0)).r);
+                        if (form < field * 0.10 * smoothstep(0.2, 0.65, hash01(uint2(int2(floor(xz / 1.6))), 41))) variant = 2;
                     }
                     if (variant == 2) height *= 1.35;
                     if (variant == 1) height *= 0.7;
@@ -184,6 +184,20 @@ void cs_main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
                 float2 random = float2(cos(hash01(uint2(i, seed), 10) * 2 * PI), sin(hash01(uint2(i, seed), 10) * 2 * PI));
                 float2 facing = (dot(away, away) > 1e-8 ? normalize(away) : random) * (2 * inside - 1) + random * 0.6;
                 float angle = atan2(facing.y, facing.x);
+                if (grass.layers[layer].flowers.y > 0) {
+                    // Several directions per root, with leaves fanning out from
+                    // the same centre. Quantise the centre inside the source tile.
+                    float2 site = floor((xz - t.origin) * 2);
+                    uint2 key = uint2(uint(site.x) + 8 * uint(site.y), seed);
+                    float2 sprout = (site + 0.16 + 0.68 * float2(hash01(key, 30), hash01(key, 31))) * 0.5;
+                    float2 stem = t.origin + sprout;
+                    root = float3(stem.x, meshHeight(stem), stem.y);
+                    variant = 3;
+                    angle = hash01(uint2(i, seed), 32) * (2 * PI);
+                    float patch = hash01(key, 33);
+                    height *= smoothstep(0.40, 0.78, patch) * (1 - smoothstep(10, 22, d));
+                    if (root.y <= t.bank.x) height = 0;
+                }
                 float width = 0.016 * max(d, grass.near) / grass.near / grassKept(grass, d);
                 keep = height > 0.004 && sphereInFrustum(root + float3(0, 0.5 * height, 0), height + width);
                 float lod_at = 0.8 + 0.4 * hash01(uint2(i, seed), 11);

@@ -63,7 +63,7 @@ struct BakedMesh {
     float size; // side of its voxel form's cube, mesh units: the size the switch measures
     float voxel; // side of its finest voxel, mesh units
     float switch_px; // its own switch, or 0 for the view's
-    uint _pad0;
+    float minimum_px; // discard details smaller than this projected diameter
 };
 
 /// One voxel level of one baked mesh, with what its splats need of the mesh: three words of the voxel buffer.
@@ -130,6 +130,10 @@ uint ditherOf(View view, float into) {
 /// Same arithmetic order as `lod.farClass`.
 FarClass farClass(View view, BakedMesh m, float scale, float d) {
     FarClass f = { true, false, 0, 0 };
+    if (m.minimum_px > 0 && 2 * m.bounds.w * scale * view.proj_px < d * m.minimum_px) {
+        f.clusters = false;
+        return f;
+    }
     float px = switchOf(view, m.switch_px);
     if (m.far_levels == 0 || !(px > 0)) return f;
     float into = d - switchDistance(view, m.size, px, scale);
@@ -392,7 +396,7 @@ float3 viewRay(View view, float2 pixel) {
 struct GrassLayer {
     float4 colour; // rgb the blades' colour, linear; a their mean height, metres
     float4 far; // rgb the ground layer's mean colour, which blades turn to where grass ends; a blades a square metre near, 0 for none
-    float4 flowers; // x is a density plane, zero when absent
+    float4 flowers; // x is an optional flower density plane; y selects rosettes
 };
 
 /// Grass, for shaders/grassgen.slang, grass.slang and contact.slang; mirrored by `grass.Params`.
