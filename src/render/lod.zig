@@ -37,6 +37,10 @@ pub const Far = struct {
     handover: f32 = 0,
     /// The plan's trial: 100 m hid the hand-over at both sizes measured.
     handover_band: f32 = 100,
+    /// A far instance is drawn from the coarsest of its voxel levels whose voxel is at most this many pixels wide, or
+    /// its finest: at 1 the view from the air drew four times the splats, a sixth of its frame, for a far hill a
+    /// little smoother (docs/plan.md).
+    voxel_px: f32 = 2,
 };
 
 /// How an instance is drawn: shaders/shared.slang's `FarClass`.
@@ -73,7 +77,7 @@ fn switchClass(view: View, mesh: baked.Mesh, far: Far, instance: Instance, d: f3
     f.voxels = true;
     if (far.band > 0 and into < far.band) f.dither = 1 + @as(u32, @intFromFloat(into / far.band * 15)) else f.clusters = false;
     var voxel_px = l0.voxel_size * instance.scale * view.proj_px / d;
-    while (f.level + 1 < levels.len and voxel_px <= 1) {
+    while (f.level + 1 < levels.len and voxel_px <= far.voxel_px) {
         voxel_px *= 2;
         f.level += 1;
     }

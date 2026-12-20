@@ -24,7 +24,9 @@
 //! the meadow;
 //! the lone tree covers at least half the pixels of its crown; every loaded instance lies within the radius and the
 //! release margin, and none is drawn past the band, as clusters or voxels; and the canopy's pipelines bind no more
-//! than core WebGPU allows a stage.
+//! than core WebGPU allows a stage. (w10) Cost: from the ground at the centre and from 600 m above, at the detail of a
+//! frame 1080 pixels tall whatever the frame's size and without occlusion, the pairs, triangles and splats drawn stay
+//! under `ceilings`.
 
 const std = @import("std");
 const baked = @import("baked");
@@ -65,7 +67,7 @@ const flight_steps = 30;
 /// cluster at a threshold differently now and then, and the world puts instances kilometres from the origin.
 const pair_tolerance = 1e-4;
 
-const Step = enum { probe, holes, shadows, flight, flight_pairs, flight_far, occlusion, canopy_ids, canopy_args, canopy_far, done };
+const Step = enum { probe, holes, shadows, counts, flight, flight_pairs, flight_far, occlusion, canopy_ids, canopy_args, canopy_far, done };
 /// (w9): the canopy's crown tops and the meadow's centre, radius and margin from its edge for the bare-ground line;
 /// the lone tree at its centre, a square `tree_side` texels a side, and the crown the line counts pixels of in it.
 const canopy_top = 20;
@@ -83,6 +85,18 @@ const crown_low = 3;
 const crown_high = 12;
 /// Core WebGPU's least limits per shader stage.
 const core_limits = .{ .textures = 16, .samplers = 16, .storage = 8, .uniforms = 12 };
+/// (w10): the most pairs, triangles and splats drawn from the ground at the centre and from the air, at 1080 pixels
+/// tall, in the desktop's world and in the browser's smaller one. Measured with the stand-in tree: 113 K, 10.6 M and
+/// 310 K, then 208 K splats, in the desktop's; 155 K, 14.3 M, 1.5 M and 912 K with wood at its own error and voxels of
+/// one to two pixels (docs/plan.md). In the browser's: 46.9 K, 3.93 M, 572 K and 374 K.
+const Ceiling = struct { pairs: u32, triangles: u32, splats: u32 };
+const ceilings: struct { desktop: [2]Ceiling, browser: [2]Ceiling } = .{
+    .desktop = [2]Ceiling{ .{ .pairs = 120_000, .triangles = 11_500_000, .splats = 400_000 }, .{ .pairs = 120_000, .triangles = 11_500_000, .splats = 300_000 } },
+    .browser = [2]Ceiling{ .{ .pairs = 52_000, .triangles = 4_400_000, .splats = 630_000 }, .{ .pairs = 52_000, .triangles = 4_400_000, .splats = 410_000 } },
+};
+/// Worlds larger than this are the desktop's.
+const browser_world = 4096;
+const counts_size = [2]u32{ 1920, 1080 };
 /// The suns of (w8).
 const shadow_suns = [_]f32{ 12, 7 };
 /// Of the occlusion checks' shots, the flight's, after the others.
@@ -279,6 +293,11 @@ pub const WorldTest = struct {
                 try r.render(self.allocator, &f, self.view(), .{ .time_of_day = shadow_suns[self.index / shadow.cascade_count] });
                 f.readBuffer(r.cascades.counts[self.index % shadow.cascade_count], 0, @sizeOf(shared.Counts));
             },
+            .counts => {
+                const r = &self.renderer;
+                try r.render(self.allocator, &f, self.view(), environment);
+                f.readBuffer(r.stream.?.args, 0, @sizeOf(shared.Counts));
+            },
             .flight, .flight_pairs, .flight_far => {
                 const r = &self.renderer;
                 if (self.step == .flight) {
@@ -331,10 +350,11 @@ pub const WorldTest = struct {
                 break :flight .{ .eye = eye, .target = eye + math.Vec3{ 1, -0.4, 0.7 } };
             },
             .shadows => self.cameras[0],
+            .counts => self.cameras[2 * self.index],
             .canopy_ids, .canopy_args, .canopy_far => self.canopyCamera(),
             else => self.cameras[@min(self.index, 2)],
         };
-        var v: render.View = .init(self.device.size(), c.eye, c.target, std.math.pi / 3.0, 0.1);
+        var v: render.View = .init(if (self.step == .counts) counts_size else self.device.size(), c.eye, c.target, std.math.pi / 3.0, 0.1);
         // The flight keeps everything, behind the camera too, where the regions it releases are, at the detail
         // a 720-pixel-tall frame would draw at any size, so the pair lists do not overflow.
         if (self.step == .flight or self.step == .flight_pairs or self.step == .flight_far) {
@@ -432,6 +452,26 @@ pub const WorldTest = struct {
                     shadow_suns[self.index / shadow.cascade_count - 1], st[0].pairs, st[1].pairs, st[2].pairs, st[3].pairs, st[0].far_instances, st[1].far_instances, st[2].far_instances, st[3].far_instances, overflow,
                 });
                 if (self.index == shadow_suns.len * shadow.cascade_count) {
+                    self.step = .counts;
+                    self.index = 0;
+                }
+            },
+            .counts => {
+                const counts = std.mem.bytesToValue(shared.Counts, bytes);
+                var pairs: u32 = 0;
+                var triangles: u32 = 0;
+                var splats: u64 = 0;
+                for (counts.lists) |a| {
+                    pairs += a.draw.instance_count;
+                    triangles += a.triangles;
+                }
+                for (counts.far) |a| splats += @as(u64, a.draw.instance_count) * (a.draw.index_count / 3);
+                const most = (if (self.world.index.size > browser_world) ceilings.desktop else ceilings.browser)[self.index];
+                self.report(pairs + splats > 0 and pairs <= most.pairs and triangles <= most.triangles and splats <= most.splats, "world cost (w10) {s}, at {d} pixels tall: {d} pairs, {d} triangles and {d} splats drawn (at most {d}, {d} and {d})", .{
+                    if (self.index == 0) "from the ground at the centre" else "from 600 m above", counts_size[1], pairs, triangles, splats, most.pairs, most.triangles, most.splats,
+                });
+                self.index += 1;
+                if (self.index == ceilings.desktop.len) {
                     self.step = .flight;
                     self.index = 0;
                 }

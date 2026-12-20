@@ -58,6 +58,9 @@ pub const View = extern struct {
     /// Past this distance instances give way to the canopy over `handover_band` metres (`lod.Far`); 0 for none.
     handover: f32 = 0,
     handover_band: f32 = 0,
+    /// Far voxels are of the coarsest level whose voxel is at most this many pixels (`lod.Far.voxel_px`).
+    voxel_px: f32 = 0,
+    _pad: [3]u32 = @splat(0),
     /// Read only by the wind variants; none for every other view, the sun's cascades too.
     wind: Wind = .{},
 };

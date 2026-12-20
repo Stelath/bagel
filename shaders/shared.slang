@@ -52,6 +52,8 @@ struct View {
     uint frame; // salts the hashes of the alpha test's cutoff and the splats' keep
     float handover; // past it instances give way to the canopy over `handover_band` metres (see `handOver`); 0 for none
     float handover_band;
+    float voxel_px; // far voxels are of the coarsest level whose voxel is at most this many pixels (see `farClass`)
+    uint _pad0, _pad1, _pad2;
     Wind wind; // read only by the wind variants (src/render/wind.zig)
 };
 
@@ -128,9 +130,9 @@ uint ditherOf(View view, float into) {
 }
 
 /// The instance of `m` at `scale` whose sphere centre is `d` from the eye: clusters nearer than the switch, where
-/// its voxel form's cube is `switchOf` pixels tall, voxels beyond it, both over the band. The level is the coarsest whose voxel is at most the larger of two pixels and the
-/// finest voxel, a sixteenth of the object for the default bake: at one pixel it drew twice the splats for no measured gain at 8 and 16 pixels tall.
-/// Same arithmetic order as `lod.farClass`.
+/// its voxel form's cube is `switchOf` pixels tall, voxels beyond it, both over the band. The level is the coarsest
+/// whose voxel is at most the larger of `view.voxel_px` pixels and the finest voxel, a sixteenth of the object for the
+/// default bake. Same arithmetic order as `lod.farClass`.
 FarClass farClass(View view, BakedMesh m, float scale, float d) {
     FarClass f = { true, false, 0, 0 };
     float px = switchOf(view, m.switch_px);
@@ -141,7 +143,7 @@ FarClass farClass(View view, BakedMesh m, float scale, float d) {
     if (view.band > 0 && into < view.band) f.dither = ditherOf(view, into);
     else f.clusters = false;
     float voxel_px = m.voxel * scale * view.proj_px / d;
-    while (f.level + 1 < m.far_levels && voxel_px <= 1) {
+    while (f.level + 1 < m.far_levels && voxel_px <= view.voxel_px) {
         voxel_px *= 2;
         f.level++;
     }

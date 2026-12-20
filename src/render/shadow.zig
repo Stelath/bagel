@@ -35,7 +35,7 @@ pub const radii = blk: {
 /// A cascade's centre moves in steps of this share of its radius.
 const snap = 1.0 / 16.0;
 const error_texels = 4;
-/// The width the voxel selection takes for a pixel: it picks voxels of one to two, so splats of 2 to 4 texels.
+/// Texels the voxel selection takes for a pixel, so its voxels are as many texels wide as the camera's are pixels.
 const voxel_texels = 2;
 /// Metres from each square's centre to the eye casters are selected from.
 const sun_distance = 1e5;
@@ -396,6 +396,7 @@ pub const Cascades = struct {
             .stride = pair_capacity,
             .band = r.far.band,
             .switch_px = r.far.switch_px / voxel_texels,
+            .voxel_px = r.far.voxel_px / voxel_texels,
             .far_positions = st.far_positions,
             .walk_threads = render.walkThreads(st.instance_count),
         }));

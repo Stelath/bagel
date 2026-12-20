@@ -663,7 +663,7 @@ pub const Renderer = struct {
         }
         const own = self.switch_px.items[i];
         const fits = levels + self.baked.items[i].voxel_levels.len <= max_far_levels;
-        return .{ .switch_px = if (!fits or !(self.far.switch_px > 0)) 0 else if (own > 0) own else self.far.switch_px, .band = self.far.band, .handover = self.far.handover, .handover_band = self.far.handover_band };
+        return .{ .switch_px = if (!fits or !(self.far.switch_px > 0)) 0 else if (own > 0) own else self.far.switch_px, .band = self.far.band, .handover = self.far.handover, .handover_band = self.far.handover_band, .voxel_px = self.far.voxel_px };
     }
 
     /// Copies `instances` to the GPU, to be drawn with `mesh` every frame from the next one on.
@@ -740,6 +740,7 @@ pub const Renderer = struct {
             .frame = salt,
             .handover = self.far.handover,
             .handover_band = self.far.handover_band,
+            .voxel_px = self.far.voxel_px,
             .wind = self.wind_now,
         }));
         d.writeBuffer(self.tone_buffer, 0, std.mem.asBytes(&shared.Tone{
