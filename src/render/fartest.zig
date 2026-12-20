@@ -2,7 +2,8 @@
 //! one instance of each of the game's baked meshes, each 1000 m above the one before so no camera sees two.
 //!
 //! (v0) The voxel records and their positions on the GPU are the ones a walk of each level's bricks finds, in
-//! the place its far level says. (v1) As the camera backs away from the first, doubling its distance from 12 m, every voxel draw holds the
+//! the place its far level says; and each mesh's clusters on the GPU are sorted by parent error, as selection's walk
+//! needs. (v1) As the camera backs away from the first, doubling its distance from 12 m, every voxel draw holds the
 //! instances the CPU's rule (`lod.farClass`) gives it, and the pairs are the CPU reference's. (v2) In the band,
 //! every pixel the clusters keep and every pixel the voxels keep is on its own side of the ordered dither. (v3) At
 //! 32 pixels the voxel form covers within `max_cover` of the pixels the mesh does at up to 8 by 8 samples a pixel.
@@ -64,7 +65,7 @@ pub const FarTest = struct {
     covered_light: f64 = 0,
     window: usize = 0,
 
-    const Step = enum { data, distance, band, background, mesh, mesh_light, voxels, voxels_light, zoomed_background, reference, reference_light, done };
+    const Step = enum { data, order, distance, band, background, mesh, mesh_light, voxels, voxels_light, zoomed_background, reference, reference_light, done };
 
     /// Null when the game has no baked mesh.
     pub fn init(allocator: std.mem.Allocator, io: std.Io, device: *gpu.Device) !?FarTest {
@@ -117,7 +118,7 @@ pub const FarTest = struct {
         self.pending = true;
         const r = &self.renderer;
         r.far = switch (self.step) {
-            .data, .distance, .band => .{},
+            .data, .order, .distance, .band => .{},
             .voxels, .voxels_light => .{ .switch_px = 2 * self.pixels(), .band = 0 },
             else => .{ .switch_px = 0 },
         };
@@ -129,6 +130,7 @@ pub const FarTest = struct {
                 for (self.meshes) |m| records += m.voxels.len;
                 f.readBuffer(r.stream.?.voxels, 0, r.stream.?.far_positions * 16 + records * 4);
             },
+            .order => f.readBuffer(r.stream.?.selectables, 0, self.clusterCount() * @sizeOf(shared.Selectable)),
             .distance => f.readBuffer(r.stream.?.args, 0, @sizeOf(shared.Counts)),
             .band => f.readTexture(r.targets.?.ids),
             .mesh_light, .voxels_light, .reference_light => f.readTexture(r.targets.?.scene),
@@ -138,7 +140,7 @@ pub const FarTest = struct {
     }
 
     fn environment(self: *const FarTest) Environment {
-        if (self.step == .data or self.step == .distance or self.step == .band) return .{};
+        if (self.step == .data or self.step == .order or self.step == .distance or self.step == .band) return .{};
         var e: Environment = .{ .time_of_day = suns[self.index % suns.len].hours };
         e.exposure = e.meteredExposure();
         return e;
@@ -146,7 +148,7 @@ pub const FarTest = struct {
 
     /// The mesh of the current measurement, and its voxel cube's size on screen.
     fn kind(self: *const FarTest) usize {
-        return if (self.step == .data or self.step == .distance or self.step == .band) 0 else self.index / suns.len / sizes.len;
+        return if (self.step == .data or self.step == .order or self.step == .distance or self.step == .band) 0 else self.index / suns.len / sizes.len;
     }
 
     fn pixels(self: *const FarTest) f32 {
@@ -200,6 +202,10 @@ pub const FarTest = struct {
         switch (self.step) {
             .data => {
                 self.checkData(bytes);
+                self.step = .order;
+            },
+            .order => {
+                self.checkSorted(@alignCast(std.mem.bytesAsSlice(shared.Selectable, bytes)));
                 self.step = .distance;
             },
             .distance => {
@@ -427,6 +433,28 @@ pub const FarTest = struct {
         if (self.pixels() == 32) {
             self.report(covered[2] > 0 and @abs(cover) <= max_cover, fmt ++ "; cover within {d:.0}%", args ++ .{max_cover * 100});
         } else std.log.info(fmt, args);
+    }
+
+    fn clusterCount(self: *const FarTest) usize {
+        var n: usize = 0;
+        for (self.meshes) |m| n += m.clusters.len;
+        return n;
+    }
+
+    /// Selection's walk stops at a mesh's first cluster whose parent error is too small to draw, so the clusters of
+    /// each mesh as selection reads them, and every walk lane's share of them, must stay sorted by it, as baked with
+    /// wood and foliage scaled.
+    fn checkSorted(self: *FarTest, clusters: []const shared.Selectable) void {
+        var unsorted: usize = 0;
+        var base: usize = 0;
+        for (self.meshes) |m| {
+            const own = clusters[base..][0..m.clusters.len];
+            if (own.len > 1) for (own[0 .. own.len - 1], own[1..]) |a, b| {
+                unsorted += @intFromBool(!(a.parent_error >= b.parent_error));
+            };
+            base += m.clusters.len;
+        }
+        self.report(clusters.len > 0 and unsorted == 0, "bake: the {d} clusters of the game's {d} meshes, as selection reads them, are sorted by parent error, largest first, in each mesh: {d} out of order", .{ clusters.len, self.meshes.len, unsorted });
     }
 
     fn report(self: *FarTest, pass: bool, comptime fmt: []const u8, args: anytype) void {

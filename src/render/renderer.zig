@@ -1088,7 +1088,8 @@ pub const Renderer = struct {
         const vertices = try d.createBuffer(.{ .size = @max(1, totals[0]) * @sizeOf(baked.Vertex), .usage = storage });
         const indices = try d.createBuffer(.{ .size = @max(1, totals[1]) * 4, .usage = storage });
         const clusters = try d.createBuffer(.{ .size = @max(1, totals[2]) * @sizeOf(baked.Cluster), .usage = storage });
-        const selectables = try d.createBuffer(.{ .size = @max(1, totals[2]) * @sizeOf(shared.Selectable), .usage = storage });
+        // Read back by the self-test's check of their order.
+        const selectables = try d.createBuffer(.{ .size = @max(1, totals[2]) * @sizeOf(shared.Selectable), .usage = .{ .storage = true, .copy_dst = true, .copy_src = true } });
         // One more, with no clusters, for the world's entries that draw nothing (see `worldTarget`).
         const meshes = try allocator.alloc(shared.BakedMesh, self.baked.items.len + 1);
         defer allocator.free(meshes);

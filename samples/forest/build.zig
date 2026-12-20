@@ -21,9 +21,9 @@ pub fn build(b: *std.Build) void {
     // The tree first: the self-test draws the game's first mesh. Foliage at 2 pixels of error: under temporal
     // anti-aliasing the canopy keeps its brightness and detail and draws a quarter fewer triangles (docs/plan.md).
     const stand_in_meshes = [_]bagel.MeshSource{
-        .{ .name = "tree", .source = generated.path(b, "tree.gltf"), .foliage_error = 2 },
-        .{ .name = "conifer", .source = generated.path(b, "conifer.gltf"), .foliage_error = 2 },
-        .{ .name = "shrub", .source = generated.path(b, "shrub.gltf"), .foliage_error = 2 },
+        .{ .name = "tree", .source = generated.path(b, "tree.gltf"), .foliage_error = 2, .wood_error = plant_wood },
+        .{ .name = "conifer", .source = generated.path(b, "conifer.gltf"), .foliage_error = 2, .wood_error = plant_wood },
+        .{ .name = "shrub", .source = generated.path(b, "shrub.gltf"), .foliage_error = 2, .wood_error = plant_wood },
         .{ .name = "rock", .source = generated.path(b, "rock.gltf") },
     };
     const assets = b.option([]const u8, "assets", "A folder of downloaded models that replace the stand-in meshes (see README.md)");
@@ -50,6 +50,11 @@ pub fn build(b: *std.Build) void {
     });
 }
 
+/// The error a plant's wood (its non-foliage materials) is drawn at, as a multiple of its own: at 2 the forest's
+/// interior draws a quarter fewer pairs (a third with scanned trees) and loses only a few thin far branches
+/// (docs/plan.md). Rocks keep theirs.
+const plant_wood = 2;
+
 /// The meshes of `-Dassets`: downloads from a folder on this machine in place of the stand-ins, under the same
 /// names, so the game is the same. For each kind the best the folder holds, said in the build output: a tree or
 /// shrub converted by tools/convert_trees.sh (`converted/<kind>.glb`; the build never runs Blender), else the Poly
@@ -67,9 +72,9 @@ fn localMeshes(b: *std.Build, root: []const u8, generated: std.Build.LazyPath) [
     for (kinds) |k| {
         if (have(b, root, k.converted)) {
             std.debug.print("-Dassets: {s} from {s}\n", .{ k.name, k.converted });
-            // Wood at 2 pixels of error: a scanned oak's twigs are under a pixel across and several long from 30 m
+            // Wood at twice `plant_wood`: a scanned oak's twigs are under a pixel across and several long from 30 m
             // out, so at 1 they were three quarters of a forest view's triangles, 26 for each pixel they won.
-            meshes.append(b.allocator, .{ .name = k.name, .source = need(b, root, k.converted), .wood_error = 2 }) catch @panic("OOM");
+            meshes.append(b.allocator, .{ .name = k.name, .source = need(b, root, k.converted), .wood_error = 2 * plant_wood }) catch @panic("OOM");
             continue;
         }
         std.debug.print("-Dassets: no {s} (made by tools/convert_trees.sh), so the {s} is as before\n", .{ k.converted, k.name });
@@ -79,7 +84,7 @@ fn localMeshes(b: *std.Build, root: []const u8, generated: std.Build.LazyPath) [
             const dir = b.addWriteFiles();
             for ([_][]const u8{ "tree.gltf", "tree.bin", "leaf.png" }) |f| _ = dir.addCopyFile(generated.path(b, f), f);
             _ = dir.addCopyFile(need(b, root, "polyhaven/textures/bark_brown_02/bark_brown_02_diff_2k.png"), "bark.png");
-            break :tree .{ .name = k.name, .source = dir.getDirectory().path(b, "tree.gltf") };
+            break :tree .{ .name = k.name, .source = dir.getDirectory().path(b, "tree.gltf"), .wood_error = plant_wood };
         } else if (std.mem.eql(u8, k.name, "conifer"))
             // Variant a, 19 m; c cannot bake (its trunk has no texture coordinates). 4.2 million triangles are
             // simplified to 1 million, keeping 76% of the leaf area; 2 million keep 91% at 1.8 times the size and
@@ -90,6 +95,7 @@ fn localMeshes(b: *std.Build, root: []const u8, generated: std.Build.LazyPath) [
                 .node = "fir_tree_01_a_LOD0",
                 .alpha_masks = b.allocator.dupe(mask, &.{.{ .material = "fir_tree_01_twig", .image = need(b, root, "polyhaven/models/fir_tree_01/textures/fir_tree_01_twig_alpha_2k.png") }}) catch @panic("OOM"),
                 .triangle_budget = 1_000_000,
+                .wood_error = plant_wood,
             }
         else
             .{
@@ -97,6 +103,7 @@ fn localMeshes(b: *std.Build, root: []const u8, generated: std.Build.LazyPath) [
                 .source = need(b, root, "polyhaven/models/shrub_02/shrub_02_2k.gltf"),
                 .node = "shrub_02_a",
                 .alpha_masks = b.allocator.dupe(mask, &.{.{ .material = "shrub_02", .image = need(b, root, "polyhaven/models/shrub_02/textures/shrub_02_alpha_2k.png") }}) catch @panic("OOM"),
+                .wood_error = plant_wood,
             }) catch @panic("OOM");
     }
     // About 2 m across and 1.3 m high, like the stand-in; its 4096 textures are kept.
