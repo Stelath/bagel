@@ -58,6 +58,20 @@ pub const View = extern struct {
     /// Past this distance instances give way to the canopy over `handover_band` metres (`lod.Far`); 0 for none.
     handover: f32 = 0,
     handover_band: f32 = 0,
+    /// Read only by the wind variants; none for every other view, the sun's cascades too.
+    wind: Wind = .{},
+};
+
+/// The wind as shaders/shared.slang's `windAt` and `windOffset` take it (src/render/wind.zig): all zero for none.
+pub const Wind = extern struct {
+    /// xz the unit direction it blows towards, y the strength (1 at 10 m/s), w 1 / the fade's band in metres.
+    field: [4]f32 = @splat(0),
+    /// sin and cos of the sway's phase, then of the branches'.
+    wave: [4]f32 = @splat(0),
+    /// sin and cos of the leaves' flutter, then the gust field's scroll in metres, wrapped by its tile.
+    flutter: [4]f32 = @splat(0),
+    /// xyz where the fade is measured from, w the distance past which nothing moves.
+    eye: [4]f32 = @splat(0),
 };
 
 /// What shaders/taa.slang gets.
@@ -77,6 +91,12 @@ pub const Taa = extern struct {
     sharpness: f32,
     /// 0 for no history, 2 for history from the same view (the camera stood still), 1 for another.
     valid: u32,
+    /// For the variant with wind, column-major: an output pixel's (ndc x, ndc y, reversed depth, 1) to its world
+    /// position times its depth; last frame's view without jitter; the wind of this frame and of the last.
+    from_screen: [4][4]f32 = @splat(@splat(0)),
+    last_view_proj: [4][4]f32 = @splat(@splat(0)),
+    wind: Wind = .{},
+    last_wind: Wind = .{},
 };
 
 /// A baked mesh in the geometry stream.
@@ -93,6 +113,23 @@ pub const BakedMesh = extern struct {
     /// Its own switch, or 0 for the view's.
     switch_px: f32 = 0,
     _pad: u32 = 0,
+    /// Over its materials' `Material.wind`: the bend's middle and half its range, the most branch and flutter.
+    wind: [4]f32 = @splat(0),
+};
+
+/// `baked.Material` as the renderer uploads it, with its wind response.
+pub const Material = extern struct {
+    base_color_factor: [4]f32,
+    base_color_texture: u32,
+    normal_texture: u32,
+    metallic_roughness_texture: u32,
+    normal_scale: f32,
+    metallic_factor: f32,
+    roughness_factor: f32,
+    alpha_cutoff: f32,
+    two_sided: u32,
+    /// x the bend, y the branches, z the flutter (`wind.Response`).
+    wind: [4]f32 = @splat(0),
 };
 
 /// One voxel level of one baked mesh, with what its splats need of the mesh: three words of the voxel buffer.
@@ -354,7 +391,7 @@ test "layouts match slangc's reflection" {
         try expectLayout(List, visibility.value, "list");
         try expectLayout(baked.Vertex, visibility.value, "vertices");
         try expectLayout(baked.Cluster, visibility.value, "clusters");
-        try expectLayout(baked.Material, visibility.value, "materials");
+        try expectLayout(Material, visibility.value, "materials");
         const pyramid = try parse("pyramid", format);
         defer pyramid.deinit();
         try expectLayout(PyramidLevel, pyramid.value, "level");

@@ -343,12 +343,32 @@ const shader_formats = std.EnumArray(Gpu, [2][]const u8).init(.{
     .webgpu = .{ "wgsl", "wgsl" },
 });
 
-/// Shaders built again with a define, as "shaders/<name>_weather": the variants drawn while there is weather, so that
-/// clear weather runs exactly the shaders without it. The indirect light's inject takes the clouds' mean share.
-const weather_shaders = [_][2][]const u8{
-    .{ "resolve", "WEATHER" },    .{ "mesh", "WEATHER" },     .{ "terrain", "WEATHER" },      .{ "canopy", "WEATHER" },   .{ "water", "WEATHER" },
-    .{ "gi", "MEAN_CLOUDS" },     .{ "skylight", "WEATHER" }, .{ "giinject", "MEAN_CLOUDS" }, .{ "skyprobe", "WEATHER" }, .{ "grass", "WEATHER" },
-    .{ "grasslight", "WEATHER" },
+/// Shaders built again with defines, as "shaders/<name><suffix>": the variants drawn while there is weather or wind, so
+/// that clear and still weather run exactly the shaders without them. The indirect light's inject takes the clouds'
+/// mean share.
+const Variant = struct { name: []const u8, suffix: []const u8, defines: []const []const u8 };
+const variants = [_]Variant{
+    .{ .name = "resolve", .suffix = "_weather", .defines = &.{"WEATHER"} },
+    .{ .name = "mesh", .suffix = "_weather", .defines = &.{"WEATHER"} },
+    .{ .name = "terrain", .suffix = "_weather", .defines = &.{"WEATHER"} },
+    .{ .name = "canopy", .suffix = "_weather", .defines = &.{"WEATHER"} },
+    .{ .name = "water", .suffix = "_weather", .defines = &.{"WEATHER"} },
+    .{ .name = "gi", .suffix = "_weather", .defines = &.{"MEAN_CLOUDS"} },
+    .{ .name = "skylight", .suffix = "_weather", .defines = &.{"WEATHER"} },
+    .{ .name = "giinject", .suffix = "_weather", .defines = &.{"MEAN_CLOUDS"} },
+    .{ .name = "skyprobe", .suffix = "_weather", .defines = &.{"WEATHER"} },
+    .{ .name = "grass", .suffix = "_weather", .defines = &.{"WEATHER"} },
+    .{ .name = "grasslight", .suffix = "_weather", .defines = &.{"WEATHER"} },
+    .{ .name = "resolve", .suffix = "_wind", .defines = &.{"WIND"} },
+    .{ .name = "resolve", .suffix = "_weather_wind", .defines = &.{ "WEATHER", "WIND" } },
+    .{ .name = "visibility", .suffix = "_wind", .defines = &.{"WIND"} },
+    .{ .name = "select", .suffix = "_wind", .defines = &.{"WIND"} },
+    .{ .name = "taa", .suffix = "_wind", .defines = &.{"WIND"} },
+    .{ .name = "grassgen", .suffix = "_wind", .defines = &.{"WIND"} },
+    .{ .name = "grass", .suffix = "_wind", .defines = &.{"WIND"} },
+    .{ .name = "grass", .suffix = "_weather_wind", .defines = &.{ "WEATHER", "WIND" } },
+    .{ .name = "grasslight", .suffix = "_wind", .defines = &.{"WIND"} },
+    .{ .name = "grasslight", .suffix = "_weather_wind", .defines = &.{ "WEATHER", "WIND" } },
 };
 
 fn addShaders(b: *std.Build, engine: *std.Build.Dependency, bagel: *std.Build.Module, gpu: Gpu) void {
@@ -356,28 +376,29 @@ fn addShaders(b: *std.Build, engine: *std.Build.Dependency, bagel: *std.Build.Mo
         _, const out = slangCompile(b, engine.builder, name, gpu, null) orelse return;
         bagel.addAnonymousImport(b.fmt("shaders/{s}", .{name}), .{ .root_source_file = out });
     }
-    for (weather_shaders) |v| {
-        _, const out = slangCompile(b, engine.builder, v[0], gpu, v[1]) orelse return;
-        bagel.addAnonymousImport(b.fmt("shaders/{s}_weather", .{v[0]}), .{ .root_source_file = out });
+    for (variants) |v| {
+        _, const out = slangCompile(b, engine.builder, v.name, gpu, v) orelse return;
+        bagel.addAnonymousImport(b.fmt("shaders/{s}{s}", .{ v.name, v.suffix }), .{ .root_source_file = out });
     }
 }
 
-/// Runs the build machine's slangc on `engine`'s shaders/<name>.slang for `gpu`, with `define` defined if given;
-/// returns the step and its output.
-fn slangCompile(b: *std.Build, engine: *std.Build, name: []const u8, gpu: Gpu, define: ?[]const u8) ?struct { *std.Build.Step.Run, std.Build.LazyPath } {
+/// Runs the build machine's slangc on `engine`'s shaders/<name>.slang for `gpu`, as `variant` if given; returns the
+/// step and its output.
+fn slangCompile(b: *std.Build, engine: *std.Build, name: []const u8, gpu: Gpu, variant: ?Variant) ?struct { *std.Build.Step.Run, std.Build.LazyPath } {
     const host = b.graph.host.result;
     // Null until the build runner has fetched it; it then reruns this script.
     const slang = engine.lazyDependency(b.fmt("slang_{t}_{t}", .{ host.os.tag, host.cpu.arch }), .{}) orelse return null;
-    const slangc = std.Build.Step.Run.create(b, b.fmt("slangc {s}{s} {t}", .{ name, if (define != null) " weather" else "", gpu }));
+    const suffix = if (variant) |v| v.suffix else "";
+    const slangc = std.Build.Step.Run.create(b, b.fmt("slangc {s}{s} {t}", .{ name, suffix, gpu }));
     slangc.addFileArg(slang.path(b.fmt("bin/slangc{s}", .{host.exeFileExt()})));
     slangc.addFileArg(engine.path(b.fmt("shaders/{s}.slang", .{name})));
     // Without it SPIR-V renames a file's only entry point to `main`.
     slangc.addArgs(&.{ "-fvk-use-entrypoint-name", "-target", shader_formats.get(gpu)[0] });
-    if (define) |d| slangc.addArg(b.fmt("-D{s}", .{d}));
+    if (variant) |v| for (v.defines) |d| slangc.addArg(b.fmt("-D{s}", .{d}));
     // shortcut: the imported files are listed by hand, because Zig cannot read the dep files slangc writes on Windows; use -depfile again once it can.
     for ([_][]const u8{ "shared", "sky", "lighting", "air", "heightfield", "shadow", "cones", "watermedium", "blade" }) |imported| slangc.addFileInput(engine.path(b.fmt("shaders/{s}.slang", .{imported})));
     slangc.addArg("-o");
-    return .{ slangc, slangc.addOutputFileArg(b.fmt("{s}{s}.{s}", .{ name, if (define != null) "_weather" else "", shader_formats.get(gpu)[1] })) };
+    return .{ slangc, slangc.addOutputFileArg(b.fmt("{s}{s}.{s}", .{ name, suffix, shader_formats.get(gpu)[1] })) };
 }
 
 /// The engine entry point at `entry`, with the engine and the game wired in, and the names of the game's

@@ -109,6 +109,14 @@ void wetGround(inout Surface s) {
 }
 #endif
 
+#ifdef WIND
+/// Where the surface shaded stands without wind, which the resolve sets: the sun's cascades and the indirect light are
+/// drawn still, so a swaying leaf looks its light up there and keeps it, as the reference engine's cached shadows do.
+/// The grass, which casts into neither, is lit where it is drawn.
+static float3 wind_rest = 0;
+static bool wind_rested = false;
+#endif
+
 /// Radiance leaving `s` towards `eye`, as the camera sees it, with the sun's light times `contact` and the specular
 /// times `specular`.
 float3 shade(Surface s, float3 eye, float contact = 1, float specular = 1) {
@@ -120,8 +128,13 @@ float3 shade(Surface s, float3 eye, float contact = 1, float specular = 1) {
     float n_dot_v = max(dot(n, v), 1e-4);
     float3 l = sky.sun_direction.xyz;
     float n_dot_l = dot(n, l);
+#ifdef WIND
+    float3 at = wind_rested ? wind_rest : s.position;
+#else
+    float3 at = s.position;
+#endif
     uint cascade;
-    float3 sun = sky.sun_illuminance.rgb * sunVisibility(s.position, s.geo, cascade) * contact;
+    float3 sun = sky.sun_illuminance.rgb * sunVisibility(at, s.geo, cascade) * contact;
     sun *= cascadeTint(cascade);
     float3 diffuse = s.base_color * (1 - s.metallic);
     float3 f0 = lerp(float3(0.04), s.base_color, s.metallic);
@@ -142,7 +155,7 @@ float3 shade(Surface s, float3 eye, float contact = 1, float specular = 1) {
     if (gi.on != 0) {
         // The gathered light in place of the open sky's; the sky's specular by the share of it the cones kept.
         float3 open = skyIrradiance(n);
-        float3 e = giAt(s.position);
+        float3 e = giAt(at);
         ambient = diffuse * e / PI + specularAlbedo(f0, s.roughness, n_dot_v) * specular * open / PI * giKept(e, s.foliage ? open + skyIrradiance(-n) : open);
     }
     return applyHaze(direct + ambient, s.position);

@@ -17,6 +17,15 @@ struct Camera {
     uint _pad0, _pad1, _pad2;
 };
 
+/// The wind as `windAt` and `windOffset` take it, mirrored by `shared.Wind`: all zero for none, as the sun's cascades
+/// and every pass but the wind variants see it. Phases and the gust field's scroll are wrapped on the CPU in 64 bits.
+struct Wind {
+    float4 field; // xz unit direction it blows towards, y strength (1 at 10 m/s), w 1 / the fade's band in metres
+    float4 wave; // sin, cos of the sway's phase; sin, cos of the branches'
+    float4 flutter; // sin, cos of the leaves' flutter; zw the gust field's scroll in metres, wrapped by its tile
+    float4 eye; // xyz where the fade is measured from, w the distance past which nothing moves
+};
+
 /// The frame's view, for the baked geometry stream, its passes and the resolve.
 struct View {
     float4x4 view_proj;
@@ -43,6 +52,7 @@ struct View {
     uint frame; // salts the hashes of the alpha test's cutoff and the splats' keep
     float handover; // past it instances give way to the canopy over `handover_band` metres (see `handOver`); 0 for none
     float handover_band;
+    Wind wind; // read only by the wind variants (src/render/wind.zig)
 };
 
 /// A baked mesh in the geometry stream.
@@ -56,6 +66,7 @@ struct BakedMesh {
     float voxel; // side of its finest voxel, mesh units
     float switch_px; // its own switch, or 0 for the view's
     uint _pad0;
+    float4 wind; // over its materials' `Material.wind`: the bend's middle and half its range, the most branch and flutter
 };
 
 /// One voxel level of one baked mesh, with what its splats need of the mesh: three words of the voxel buffer.
@@ -309,6 +320,7 @@ struct Material {
     float roughness_factor;
     float alpha_cutoff; // below it a pixel is discarded; 0 for opaque
     uint two_sided;
+    float4 wind; // how much it moves in the wind (src/render/wind.zig): x the bend, y the branches, z the flutter
 };
 
 /// The texel of material texture `texture` at `uv`, from its class's array; `none` without a texture. The gradients
@@ -361,6 +373,125 @@ float3 rotate(float4 q, float3 v) {
     return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
 }
 
+/// Value noise on a lattice tiling every `period` cells, 0 to 1.
+float valueNoise(float2 p, uint period) {
+    float2 i = floor(p);
+    float2 f = p - i;
+    f = f * f * (3 - 2 * f);
+    uint2 c = uint2(int2(i) % int(period) + int(period)) % period;
+    uint2 n = (c + 1) % period;
+    float a = hash01(c, 3);
+    float b = hash01(uint2(n.x, c.y), 3);
+    float d = hash01(uint2(c.x, n.y), 3);
+    float e = hash01(n, 3);
+    return lerp(lerp(a, b, f.x), lerp(d, e, f.x), f.y);
+}
+
+// The wind's displacement, with no baked weights (Sousa 2007, GPU Gems 3 ch. 16): a bend along the wind growing as
+// the height squared, its gust from a field of GUST_CELL metre cells scrolling with the wind, swaying at a phase each
+// instance; branches bob by their distance from the trunk's axis; leaves flutter. Mirrored by src/render/wind.zig.
+static const float GUST_CELL = 40;
+static const uint GUST_PERIOD = 64;
+/// Metres the top of a thing GUST_HEIGHT tall bends at strength 1; above twice that the bend grows no more.
+static const float BEND = 0.15;
+static const float GUST_HEIGHT = 10;
+/// Metres branch tips bob and leaves flutter at strength 1; branches reach full bob BRANCH_REACH from the axis.
+static const float BRANCH = 0.05;
+static const float BRANCH_REACH = 4;
+static const float FLUTTER = 0.015;
+/// Bounds on what `windOffset` adds, at strength 1 and a response of 1: `WindAt.lean`'s length (along 0.4 + 0.8 + 0.3,
+/// across 0.15), the branches', the leaves'.
+static const float LEAN_MOST = 1.51;
+static const float BRANCH_MOST = 1.5 * BRANCH;
+static const float FLUTTER_MOST = 1.3 * 1.25 * FLUTTER;
+/// Radians the wind may turn a surface's normal at strength 1, its bend's and its branches' share: for the cones.
+static const float TILT_BEND = 4 * BEND / GUST_HEIGHT * LEAN_MOST;
+static const float TILT_BRANCH = BRANCH * 1.5 * (2 / BRANCH_REACH + 1.21);
+
+/// The wind at one instance, which every point of it shares.
+struct WindAt {
+    float s; // strength, faded by the instance's distance from `Wind.eye`; 0 moves nothing
+    float2 lean; // xz, the bend's direction and size over `bendAt`: gusting along the wind, swaying across it
+    float bob; // the branches' and leaves' gust
+    float phase;
+};
+
+/// The wind's strength at an instance whose base is at `base`, faded by its distance from `Wind.eye`; 0 moves nothing,
+/// so callers test it before the rest of `windAt`.
+float windStrength(Wind w, float3 base) {
+    return w.field.y * saturate((w.eye.w - length(base - w.eye.xyz)) * w.field.w);
+}
+
+WindAt windAt(Wind w, float3 base) {
+    WindAt a;
+    a.s = windStrength(w, base);
+    uint seed = asuint(base.x) * 0x9e3779b9u ^ asuint(base.z) * 0x85ebca6bu;
+    seed ^= seed >> 15;
+    seed *= 0x2c1b3c6du;
+    seed ^= seed >> 12;
+    a.phase = float(seed >> 8) / 16777216.0 * 2 * PI;
+    float sp = sin(a.phase);
+    float cp = cos(a.phase);
+    float gust = valueNoise((base.xz - w.flutter.zw) / GUST_CELL, GUST_PERIOD);
+    float along = 0.4 + 0.8 * gust + 0.3 * (w.wave.x * cp + w.wave.y * sp); // sin(t + phase)
+    float across = 0.15 * (w.wave.y * cp - w.wave.x * sp);
+    a.lean = w.field.xz * along + float2(-w.field.z, w.field.x) * across;
+    a.bob = 0.5 + gust;
+    return a;
+}
+
+/// The bend at height `h` metres, at strength 1 and a response of 1, before `WindAt.lean`.
+float bendAt(float h) {
+    return BEND * min(h * h * (1 / (GUST_HEIGHT * GUST_HEIGHT)), 4);
+}
+
+/// The drop that keeps a bent point's distance from the base, roughly, for a bend of `xz` metres at height `h`.
+float dropAt(float xz, float h) {
+    return 0.5 * xz * xz / max(h, 1);
+}
+
+/// How far the wind `a` moves the point `m` metres from its instance's base in its mesh's axes (the mesh's position
+/// times the instance's scale), of a material of response `r` (`Material.wind`), in world space.
+float3 windOffset(Wind w, WindAt a, float4 r, float3 m) {
+    float h = max(m.y, 0);
+    float bend = r.x * a.s * bendAt(h);
+    float3 o = float3(a.lean.x * bend, 0, a.lean.y * bend);
+    o.y = -dropAt(bend * length(a.lean), h);
+    float reach = saturate(length(m.xz) * (1 / BRANCH_REACH));
+    float bp = dot(m, float3(0.7, 0.4, 0.9)) + a.phase;
+    o.y += r.y * a.s * BRANCH * reach * reach * a.bob * (w.wave.z * cos(bp) + w.wave.w * sin(bp));
+    if (r.z > 0) {
+        float fp = dot(m, float3(5.1, 3.7, 4.3));
+        o += float3(w.field.x, 0.7, w.field.z) * (r.z * a.s * FLUTTER * (a.bob - 0.2) * (w.flutter.x * cos(fp) + w.flutter.y * sin(fp)));
+    }
+    return o;
+}
+
+/// The most `windOffset` moves any point of an instance at most `top` metres up its mesh's axes, for its sphere, of a
+/// mesh whose materials' responses `BakedMesh.wind` bounds.
+float windReach(float s, float4 mw, float top) {
+    float most = s * (mw.x + mw.y) * LEAN_MOST;
+    float peak = clamp(top, 0, 2 * GUST_HEIGHT);
+    return most * bendAt(max(top, 0)) + dropAt(most * bendAt(peak), peak) + s * (mw.z * BRANCH_MOST + mw.w * FLUTTER_MOST);
+}
+
+/// A cluster's sphere under the wind: centre `c` in its mesh's axes times the instance's scale, radius `r`, its centre
+/// `world` in world space. Moved by the bend at its centre at the middle of its mesh's bend responses (`mw`), and grown
+/// by how far a point's bend can differ from that across the sphere and the responses' range (the bend grows with
+/// height; its drop peaks at twice GUST_HEIGHT), and by the branches and leaves.
+float4 windSphere(WindAt a, float4 mw, float3 c, float r, float3 world) {
+    float l = length(a.lean);
+    float h = max(c.y, 0);
+    float bend = mw.x * a.s * bendAt(h);
+    float3 moved = float3(a.lean.x * bend, -dropAt(bend * l, h), a.lean.y * bend);
+    float b_lo = a.s * bendAt(max(c.y - r, 0)) * l;
+    float b_hi = a.s * bendAt(max(c.y + r, 0)) * l;
+    float peak = clamp(2 * GUST_HEIGHT, max(c.y - r, 0), max(c.y + r, 0));
+    float most = mw.x + mw.y;
+    float spread = most * (b_hi - b_lo) + mw.y * b_hi + most * most * dropAt(a.s * bendAt(peak) * l, peak);
+    return float4(world + moved, r + spread + a.s * (mw.z * BRANCH_MOST + mw.w * FLUTTER_MOST));
+}
+
 /// `error` (mesh units) projected to pixels at the nearest point of `sphere` (mesh space) on `inst`.
 /// Same arithmetic order as `lod.pixels` in src/render/lod.zig.
 float pixels(View view, Instance inst, float4 sphere, float error) {
@@ -399,7 +530,11 @@ struct Grass {
     float radius; // where grass ends, metres from the eye, scaled by the projection
     float lod1; // where blades turn from the first level to the second, and the second to the third, likewise
     float lod2;
+    float4 wind; // xz the wind's direction, for the variants with WIND
 };
+
+/// The most a blade's tip leans along the wind over its height, which grassgen.slang packs in 10 bits of its blade.
+static const float GRASS_SWAY = 0.9;
 
 /// Of the grass's radius, the last share over which blades shrink to nothing.
 static const float GRASS_SHRINK = 0.25;

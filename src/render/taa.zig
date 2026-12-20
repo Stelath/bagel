@@ -54,9 +54,13 @@ pub const Taa = struct {
     /// Draws every frame alone, its projection moved by this many pixels instead of the next offset, for a
     /// supersampled reference.
     fixed: ?[2]f32 = null,
-    /// Last frame's view without jitter; null for no history.
+    /// Last frame's view without jitter; null for no history. And its wind, all zero for none.
     last: ?math.Mat4 = null,
+    last_wind: shared.Wind = .{},
     pipeline: gpu.RenderPipeline,
+    /// shaders/taa.slang built with WIND, for frames with wind, made with the first: it reads the ids and the stream
+    /// too, so has its own groups.
+    wind_pipeline: ?gpu.RenderPipeline = null,
     uniform: gpu.Buffer,
     sampler: gpu.Sampler,
     history: ?History = null,
@@ -79,18 +83,31 @@ pub const Taa = struct {
         depth: gpu.Texture,
         /// The pass writing texture k reads the other.
         groups: [2]gpu.BindGroup,
+        /// The wind pipeline's, made with the first frame with wind, and again when what it reads changes.
+        wind: ?struct { resources: WindResources, groups: [2]gpu.BindGroup } = null,
     };
+
+    /// The visibility pass's ids, then the stream's pairs, clusters, instances and materials.
+    pub const WindResources = [5]gpu.Resource;
+    /// This frame's wind, and what the wind pipeline reads to recompute last frame's motion.
+    pub const Wind = struct { wind: shared.Wind, resources: WindResources };
+    const bindings = [_]gpu.Binding{ .uniform, .texture, .texture, .texture, .sampler };
+    pub const wind_bindings = bindings ++ [_]gpu.Binding{ .texture, .storage, .storage, .storage, .storage };
+
+    fn pipelineOf(d: *gpu.Device, code: []const u8, b: []const gpu.Binding) !gpu.RenderPipeline {
+        return d.createRenderPipeline(.{
+            .module = try d.createShaderModule(code),
+            .vertex_entry = "vs_main",
+            .fragment_entry = "fs_main",
+            .color_format = .rgba16_float,
+            .cull_mode = .none,
+            .bindings = b,
+        });
+    }
 
     pub fn init(d: *gpu.Device) !Taa {
         return .{
-            .pipeline = try d.createRenderPipeline(.{
-                .module = try d.createShaderModule(@embedFile("shaders/taa")),
-                .vertex_entry = "vs_main",
-                .fragment_entry = "fs_main",
-                .color_format = .rgba16_float,
-                .cull_mode = .none,
-                .bindings = &.{ .uniform, .texture, .texture, .texture, .sampler },
-            }),
+            .pipeline = try pipelineOf(d, @embedFile("shaders/taa"), &bindings),
             .uniform = try d.createBuffer(.{ .size = @sizeOf(shared.Taa), .usage = .{ .uniform = true, .copy_dst = true } }),
             .sampler = try d.createSampler(.{ .mip_filter = .nearest, .address_mode = .clamp_to_edge }),
         };
@@ -127,10 +144,11 @@ pub const Taa = struct {
 
     /// Blends this frame's `scene` (with its `depth`) into the history in a pass of its own, after everything that
     /// draws the scene, and returns the tone pass's group, which reads what it wrote. `view` is the frame's without
-    /// jitter, `exposure` the tone pass's.
-    pub fn draw(self: *Taa, d: *gpu.Device, frame: *gpu.Frame, view: View, scene: gpu.Texture, depth: gpu.Texture, exposure: f32, tone: gpu.RenderPipeline, tone_uniform: gpu.Buffer, adapted: gpu.Buffer) !gpu.BindGroup {
+    /// jitter, `exposure` the tone pass's; `wind` this frame's, null for none.
+    pub fn draw(self: *Taa, d: *gpu.Device, frame: *gpu.Frame, view: View, scene: gpu.Texture, depth: gpu.Texture, exposure: f32, tone: gpu.RenderPipeline, tone_uniform: gpu.Buffer, adapted: gpu.Buffer, wind: ?Wind) !gpu.BindGroup {
         const out = d.size();
-        const groups = try self.prepare(d, out, scene, depth, tone, tone_uniform, adapted);
+        const input = try self.prepare(d, out, scene, depth, tone, tone_uniform, adapted);
+        const groups = if (wind) |w| try self.windGroups(d, input, w.resources) else input.groups;
         const h = &self.history.?;
         const size = self.sceneSize(out);
         const write = ~h.current;
@@ -150,20 +168,25 @@ pub const Taa = struct {
             .accumulate = 1 / @as(f32, @floatFromInt(self.index +| 1)),
             .sharpness = if (std.meta.eql(size, out)) 0 else upsample_sharpness,
             .valid = if (self.last == null or self.fixed != null) 0 else if (std.meta.eql(self.last.?, view.unjittered)) 2 else 1,
+            .from_screen = @bitCast(from_screen),
+            .last_view_proj = @bitCast(self.last orelse view.unjittered),
+            .wind = if (wind) |w| w.wind else .{},
+            .last_wind = self.last_wind,
         }));
         var pass = frame.beginRenderPass(.{ .color = .{ .texture = h.textures[write] } });
-        pass.setPipeline(self.pipeline);
+        pass.setPipeline(if (wind != null) self.wind_pipeline.? else self.pipeline);
         pass.setBindGroup(groups[write]);
         pass.draw(3, 1);
         pass.end();
         h.current = write;
         self.last = view.unjittered;
+        self.last_wind = if (wind) |w| w.wind else .{};
         self.index +%= 1;
         return h.tone_groups[write];
     }
 
     /// The history at the surface's size, and the groups reading this frame's targets; a new size drops the history.
-    fn prepare(self: *Taa, d: *gpu.Device, out: [2]u32, scene: gpu.Texture, depth: gpu.Texture, tone: gpu.RenderPipeline, tone_uniform: gpu.Buffer, adapted: gpu.Buffer) ![2]gpu.BindGroup {
+    fn prepare(self: *Taa, d: *gpu.Device, out: [2]u32, scene: gpu.Texture, depth: gpu.Texture, tone: gpu.RenderPipeline, tone_uniform: gpu.Buffer, adapted: gpu.Buffer) !*Input {
         if (self.history) |h| if (!std.meta.eql(h.size, out)) {
             for (h.textures) |t| d.destroyTexture(t);
             self.history = null;
@@ -179,11 +202,25 @@ pub const Taa = struct {
         const h = &self.history.?;
         for (h.inputs, 0..) |input, k| if (input) |in| if (std.meta.eql(in.scene, scene) and std.meta.eql(in.depth, depth)) {
             if (k == 1) std.mem.swap(?Input, &h.inputs[0], &h.inputs[1]);
-            return in.groups;
+            return &h.inputs[0].?;
         };
         var groups: [2]gpu.BindGroup = undefined;
-        for (&groups, 0..) |*g, k| g.* = try d.createBindGroup(self.pipeline, &.{ .{ .buffer = self.uniform }, .{ .texture = scene }, .{ .texture = depth }, .{ .texture = h.textures[1 - k] }, .{ .sampler = self.sampler } });
+        for (&groups, 0..) |*g, k| g.* = try d.createBindGroup(self.pipeline, &self.inputResources(scene, depth, k));
         h.inputs = .{ .{ .scene = scene, .depth = depth, .groups = groups }, h.inputs[0] };
+        return &h.inputs[0].?;
+    }
+
+    /// What the pass writing history texture k reads, before the wind pipeline's own.
+    fn inputResources(self: *const Taa, scene: gpu.Texture, depth: gpu.Texture, k: usize) [bindings.len]gpu.Resource {
+        return .{ .{ .buffer = self.uniform }, .{ .texture = scene }, .{ .texture = depth }, .{ .texture = self.history.?.textures[1 - k] }, .{ .sampler = self.sampler } };
+    }
+
+    fn windGroups(self: *Taa, d: *gpu.Device, input: *Input, resources: WindResources) ![2]gpu.BindGroup {
+        if (input.wind) |w| if (std.meta.eql(w.resources, resources)) return w.groups;
+        if (self.wind_pipeline == null) self.wind_pipeline = try pipelineOf(d, @embedFile("shaders/taa_wind"), &wind_bindings);
+        var groups: [2]gpu.BindGroup = undefined;
+        for (&groups, 0..) |*g, k| g.* = try d.createBindGroup(self.wind_pipeline.?, &(self.inputResources(input.scene, input.depth, k) ++ resources));
+        input.wind = .{ .resources = resources, .groups = groups };
         return groups;
     }
 };

@@ -81,7 +81,7 @@ Each one ends with something that runs in `samples/forest`.
 | 9 | Shadows (built; two checks open, see its results) | Sun shadows from every representation, plus screen-space shadows for detail too small for a shadow map. |
 | 10 | Hybrid GI (built as voxel cones alone; see its results) | Screen-space GI near the camera, voxel GI beyond it, blended. |
 | 11 | Grass and ground clutter (blades built, see their results; clutter to come) | Dense ground cover generated on the GPU from the terrain's density maps, with no stored instances. |
-| 12 | Weather (fog, clouds and wetness built, see their results; wind to come) | Fog, drawn clouds that shade the ground, and wetness, driven from the environment state, so lighting and tone mapping follow the weather. |
+| 12 | Weather (built: fog, clouds, wetness and wind; see their results) | Fog, drawn clouds that shade the ground, and wetness, driven from the environment state, so lighting and tone mapping follow the weather. |
 | 13 | Water (built; see its results) | A stream with a rock bed runs through the terrain: a water surface that reflects and refracts from the screen, and wet banks. |
 
 ### What the target scene needs
@@ -1551,6 +1551,30 @@ After milestone 10 lands, since both rewrite the sky's tables and the shared sha
 - **Rerun on the merged tree**: engine tests 61 of 61 steps, sample tests 21 of 21; self-test on Metal and Vulkan at three sizes, 367, 367 and 366 lines, none failing, and with scanned assets 367, 366 and 365; Vulkan's validation layer loaded and silent; the browser 700 lines with and without compressed textures.
 - **Owed**: clouds' cost in view 0 at 3024x1964; the even field's colour; clouds from above; fog shadowed by trees; browser frames not looked at; wind (part 2).
 
+### Results of part 2: wind built (20 December 2026, Apple Silicon Mac; the writer's numbers unless marked rerun)
+
+- **Built** as the design says. Trees, bushes and grass bend with height squared, gust in a 40 m value-noise field that scrolls with the clouds, sway at a phase each instance, bob at their branches and flutter at their leaves; the visibility pass's vertex stage and the resolve's rebuild of the triangle run the same `windOffset` (`shaders/shared.slang`). Time is wrapped in 64 bits on the CPU (`src/render/wind.zig`).
+- **A response for each material**: `Renderer.setWind(mesh, material, Response)`, which a game sets through `WorldKind.wind`. The sample's broadleaf, conifer and shrub have wood and foliage values; rocks stay still.
+- **Bounds**: instance spheres grow by the reach of their top; cluster spheres move with the bend at their centre and grow by its spread; the cone test widens by the tilt the wind can give a surface. Far voxels, the canopy and the level of detail stay at rest.
+- **Shadows and indirect light** are looked up at the rest position and the cached cascades stay still. Grass leans and ripples in the same gust field, its lean packed in 10 bits a blade at generation so every distance and the per-blade light agree.
+- **Anti-aliasing**: the wind variant recomputes last frame's wind from the pixel's id on top of the depth reprojection; swaying pixels keep at least 0.25 of the current frame.
+- **No wind costs nothing**: every wind pipeline is a variant of its own, built on the first windy frame. The sample takes `--wind SPEED` in metres a second; the presets carry their own wind and clear has none.
+- **Departure**: the wind fades out by 120 m at a 1080-pixel projection (further on taller views) over a 25% band. Against displacement everywhere at 10 m/s, 990 pixels of view 1 differ by more than 8 levels at 120 m, 16,925 at 60 m and 87 at 240 m. Chosen on those counts, not on cost.
+
+| Check | Result |
+|---|---|
+| 1. Clear and still unchanged | Views 1 and 2 identical to main's build, with anti-aliasing on and off; view 0 differs by 1 to 5 pixels, as main does from itself. Rerun cost on a free GPU, medians of 3, views 0/1/2: 17.30/14.01/8.11 against 17.22/13.87/8.16 at 1920x1080 and 22.42/17.28/10.38 against 23.07/17.63/10.36 at 3024x1964 |
+| 5. Culled against unculled at 20 m/s, 4 frames | Views 1 and 2: no pixel differs. View 0: 0 to 2 pixels by 1 level, where two identical culled runs differ by 42 to 60 |
+| 6. Still camera | **Not met.** Without wind 0.41% (view 1) and 0.88% (view 2) of pixels already change by more than 8 levels a frame, over the 0.2% asked. At 10 m/s detail is 0.931 and 0.954 of windless with 3.4% and 1.36% changing; at 20 m/s 0.919 and **0.858** with 5.3% and 1.8% |
+| 7. Moving camera | No more than 1 pixel of 4,500 to 13,400 in open sky over 2 pixels from a leaf differs by more than 16 levels, at 0, 10 and 20 m/s |
+| 8. Browser | 710 lines with and without compressed textures (rerun) |
+| 9. Cost of 10 m/s over still (rerun, free GPU, GPU ms, views 0/1/2) | +0.02/+1.41/+0.27 at 1920x1080; **+0.55/+2.39/+0.68** at 3024x1964, against 0.5/1.5/0.5 asked. View 1 draws 9% more cluster pairs under wind (grown spheres, wider cones), and fewer far trees as voxels |
+
+- Five new self-test lines, each seen to fail under a deliberate break: the bindings' limits, culled against unculled under wind, shadows looked up at rest, reprojection under wind, and still air bit for bit on the windless variants.
+- **Seen** (rerun, from the merged build): at 20 m/s on the hilltop the grass leans downwind and the near branch droops a little while the conifer hardly bends and the trees' shadows stay where they were; the meadow's grass lies over in waves. From the writer's frames: inside a crown at 20 m/s with the camera moving, close leaves show stepped edges and blotches, which a frame without anti-aliasing shows too (the alpha test's hash).
+- **Rerun on the merged tree**: engine tests 61 of 61 steps (31 tests), sample tests 21 of 21; self-test on Metal and Vulkan at three sizes, 372, 372 and 371 lines, none failing, and with scanned assets 372, 371 and 370; Vulkan's validation layer loaded and silent; `leaks` at exit of a windy benchmark: none.
+- **Owed**: the cost in view 1 and at 3024x1964; check 6, whose 0.2% limit the windless frames do not meet either; close leaves in a moving, windy crown; checks 6 and 7 measured at 1920x1080 and one place only.
+
 ## Milestone 13 plan: water
 
 Done when: the world's streams carry water that sits level between its banks, shows the bed through it, reflects what is on screen and the sky, and wets its banks, inside the budget below, and the checks pass.
@@ -1645,6 +1669,41 @@ Along the stream, water over 34.6% of the screen, GPU ms of the water pass:
 - **Seen**: at 07:00 along the stream (looked at, rerun) clear shallow water over the bed's stones with leaf shadows on the bed and trees mirrored in the far reach. The glint works facing the sun. In a view from just over the surface (looked at, rerun) the water beside a large rock at the screen's edge falls back to pale sky with a hard jagged border and visible grain: the march misses what leaves the screen, and the per-pixel jitter shows up close. The writer reports near water at noon still reading as wet stones under a light tint (Fresnel is 2% looking down), edges running in straight sections, and a thin pale sheet over grass at a source.
 - **Rerun on the merged tree**: engine tests 58 of 58 steps, sample tests 21 of 21; self-test on Metal and Vulkan at three sizes, 350, 350 and 349 lines, none failing, and with scanned assets 350, 349 and 348; Vulkan's validation layer loaded and silent; the browser 666 lines with and without compressed textures.
 - **Owed**: the stream view's 0.07 ms; check 5; reflections of what is off screen (the clipmap of milestone 10 is the planned fallback) and the grain up close; the straight edges and the sheet at sources.
+
+## Cost plan: the visibility pass
+
+The targets are 16.7 ms at 3024x1964 and 7 to 8 ms at 1920x1080 on the M1 Pro. On 20 December 2026 the frame took 17.3/14.0/8.1 and 22.4/17.3/10.4 GPU ms (views 0/1/2, default art, free GPU); with scanned art view 1 is the heaviest at 17.4 and 23.8.
+
+### Trial results (Metal, M1 Pro, 20 December 2026; from the trial's report, medians of 3 interleaved runs on a GPU others used, so compare within a row's campaign)
+
+- **Where it goes**: the visibility pass, and in it vertex invocations: each cluster pair costs its 384 index slots whatever its triangle count. Drawing twice the indices added 7.6 ms in the scanned forest view. In the forest view 82% of drawn triangles win no pixel; from the air distant wood draws 58 triangles a pixel it wins.
+- **Pass times mislead**: skipping the tone pass or the indirect light's history copy changes the frame by about nothing; the anti-aliasing is 0.6 to 1.4 ms.
+
+| Lever | 1920x1080, default art | 1920x1080, scanned | What the picture loses (mean difference of 255) |
+|---|---|---|---|
+| As it is | 17.2 / 14.1 / 8.0 | 15.0 / 17.4 / 8.1 | |
+| Wood's error doubled | 16.6 / 12.6 / 8.4 | 14.6 / 15.3 / 8.5 | Scanned view 1: 2.0, a few thin far branches; 93 K to 58 K pairs |
+| Voxels coarsen up to 2 pixels, not 1 | 14.1 / 14.1 / 7.9 | 13.1 / 17.4 / 7.9 | View 0: 1.1, the far hill a little smoother; splats 6.8 M to 1.5 M |
+| Occlusion tested two pyramid levels finer, over every texel | noisy / 13.3 / 8.4 | 15.2 / 16.2 / 8.2 | None: still conservative |
+| Error 1.5 pixels everywhere | 15.9 / 11.4 / 8.0 | noisy / 14.0 / 8.3 | 3.0 to 4.9; not checked in motion |
+| The first three | 13.4 / 11.2 / 7.75 | 12.7 / 12.7 / 7.9 | About 1.1 / 2.0 / 0.2 |
+| The first four | 12.0 / 9.3 / 7.8 | 14.1 / 10.6 / 7.8 (against 16.7 / 18.2 / 8.8 in that campaign) | 3.9 / 6.1 / 0.5 |
+| The first four at render scale 0.75 | 8.0 / 7.1 / 5.7 | 9.4 / 7.7 / 6.0 | About 5: softer |
+
+- At 3024x1964 the first three give 18.8/14.8/10.2 (default art) and 18.2/17.1/10.7 (scanned); the first four 15.7/12.2/10.5 and 15.8/13.4/10.0, inside 16.7.
+- **No use**: pixel floors for rocks and wood, a non-conservative occlusion fill, a nearer or farther hand-over to the canopy, skipping water. Halving the terrain's range saves 0.4 to 0.8 ms in places.
+- **Not built in the trial**: draw lists by triangle count (the unused index slots cost 2.3 ms in the scanned forest view; four size classes would leave 0.6), and mesh shaders (desktop only).
+- **Pitfall**: scaling stored errors after the bake's sort by parent error breaks the selection's early stop (a tree's shadow vanished). Scale in the bake before the sort, or at the test.
+
+### Design
+
+1. Wood's error doubled, in the bake before the sort.
+2. Voxels coarsen up to 2 pixels.
+3. The finer occlusion test.
+4. Draw lists by triangle count, in four size classes.
+5. The default error at 1.5 pixels only if a moving camera shows no popping; the render scale below 1 at 1920x1080 is a choice of look, left to the game.
+
+Self-test lines to hold them: parent errors stay sorted within each selection list; the finer occlusion test's frame is identical with no more pairs; splats, pairs and triangles at fixed views under set ceilings; the size classes sum to the total and none overflows.
 
 ## Validation log
 

@@ -39,6 +39,7 @@ pub fn main(init: std.process.Init) !u8 {
     var error_px: f32 = 1;
     var switch_px: ?f32 = null;
     var weather: bagel.Weather = .clear;
+    var wind: ?f32 = null;
     var i: usize = 1;
     while (i < args.len) : (i += 1) {
         if (std.mem.eql(u8, args[i], "--window")) {
@@ -104,6 +105,8 @@ pub fn main(init: std.process.Init) !u8 {
             weather = switch (std.meta.stringToEnum(enum { clear, partly, overcast, foggy_morning, after_rain }, value orelse return usage()) orelse return usage()) {
                 inline else => |name| @field(bagel.Weather, @tagName(name)),
             };
+        } else if (std.mem.eql(u8, args[i], "--wind")) {
+            wind = std.fmt.parseFloat(f32, value orelse return usage()) catch return usage();
         } else if (std.mem.eql(u8, args[i], "--switch")) {
             switch_px = std.fmt.parseFloat(f32, value orelse return usage()) catch return usage();
         } else if (std.mem.eql(u8, args[i], "--time")) {
@@ -165,6 +168,7 @@ pub fn main(init: std.process.Init) !u8 {
     app.canopy = canopy;
     // Before the game's `init`, which may fit it to its world.
     app.environment.weather = weather;
+    if (wind) |speed| app.environment.weather.wind_speed = speed;
     try game.init(&app);
     app.renderer.culling = culling;
     app.renderer.shadows = shadows;
@@ -264,7 +268,7 @@ const Breakdown = struct {
 const Shot = struct { path: ?[]const u8 = null, view: ?u32 = null, time: ?f32 = null, look: ?[6]f32 = null, sequence: u32 = 0, move: [4]f32 = @splat(0), reference: bool = false };
 
 fn usage() u8 {
-    std.debug.print("the options are --smoke, --bench, --window, --size WIDTHxHEIGHT, --scale FRACTION, and --frame FILE.ppm with --view N, --look X,Y,Z,X,Y,Z, --time HOURS, --sequence N, --move DX,DY,DZ,TURN and --reference, --weather clear|partly|overcast|foggy_morning|after_rain for the frame and the benchmark; for diagnostics --passes, --split, --without occlusion|instances|clusters|frustum|cones|shadows|shadow-cache|gi|meter|taa|canopy|water|ripples|grass, --tint-cascades, --error PIXELS and --switch PIXELS; --time HOURS and --look also set the benchmark's time of day and camera\n", .{});
+    std.debug.print("the options are --smoke, --bench, --window, --size WIDTHxHEIGHT, --scale FRACTION, and --frame FILE.ppm with --view N, --look X,Y,Z,X,Y,Z, --time HOURS, --sequence N, --move DX,DY,DZ,TURN and --reference, --weather clear|partly|overcast|foggy_morning|after_rain and --wind METRES_PER_SECOND for the frame and the benchmark; for diagnostics --passes, --split, --without occlusion|instances|clusters|frustum|cones|shadows|shadow-cache|gi|meter|taa|canopy|water|ripples|grass, --tint-cascades, --error PIXELS and --switch PIXELS; --time HOURS and --look also set the benchmark's time of day and camera\n", .{});
     return 2;
 }
 

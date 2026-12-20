@@ -8,7 +8,8 @@
 // (Ghost of Tsushima's grass, GDC 2021): a jittered grid's nearest point sets their height and leans them away from
 // it, both blended out near the clump's border. Each blade goes to one of three levels by its distance, which
 // grass.slang draws with 7, 3 and 1 segments; each level's list holds at most its share of the buffer, and blades
-// past that are counted and dropped.
+// past that are counted and dropped. Built again with WIND, which leans each blade along the wind by the trees' gust
+// field and a finer one scrolling with it (`sway`).
 import shared;
 import heightfield;
 
@@ -83,7 +84,23 @@ bool sphereInFrustum(float3 c, float r) {
     return true;
 }
 
-/// Height in millimetres (11 bits), facing angle (8), ground layer (3).
+#ifdef WIND
+/// Metres across the cells of the ripples running over the grass with the gust field, which tile as it does.
+static const float RIPPLE = 5;
+/// How far the tip leans along the wind over its height at strength 1.
+static const float GRASS_LEAN = 0.22;
+
+/// The lean along the wind of a blade rooted at `root`, over GRASS_SWAY, in 10 bits.
+uint sway(float3 root) {
+    if (windStrength(view.wind, root) <= 0) return 0;
+    WindAt a = windAt(view.wind, root);
+    float ripple = valueNoise((root.xz - view.wind.flutter.zw) / RIPPLE, uint(GUST_CELL / RIPPLE) * GUST_PERIOD);
+    float lean = a.s * GRASS_LEAN * (a.bob - 0.3 + 0.7 * ripple);
+    return uint(saturate(lean / GRASS_SWAY) * 1023 + 0.5);
+}
+#endif
+
+/// Height in millimetres (11 bits), facing angle (8), ground layer (3); under wind, its lean in the top 10.
 uint packBlade(float height, float angle, uint layer) {
     uint h = min(uint(height * 1000 + 0.5), 2047u);
     uint a = uint(frac(angle / (2 * PI)) * 256) & 255;
@@ -171,6 +188,9 @@ void cs_main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
                 float lod_at = 0.8 + 0.4 * hash01(uint2(i, seed), 11);
                 level = d < grass.lod1 * lod_at ? 0 : (d < grass.lod2 * lod_at ? 1 : 2);
                 blade = uint4(asuint(root), packBlade(height, angle, layer));
+#ifdef WIND
+                blade.w |= sway(root) << 22;
+#endif
                 if (keep) local = counts[level].add(1);
             }
         }

@@ -73,6 +73,7 @@ const TaaTest = @import("taatest.zig").TaaTest;
 const GiTest = @import("gitest.zig").GiTest;
 const WaterTest = @import("watertest.zig").WaterTest;
 const WeatherTest = @import("weathertest.zig").WeatherTest;
+const WindTest = @import("windtest.zig").WindTest;
 
 /// Noon at midsummer, 45 degrees north, exposed for full sun.
 const environment: Environment = .{};
@@ -401,6 +402,8 @@ pub const SelfTest = struct {
     water_test: ?*WaterTest = null,
     /// The weather's checks, after the water's; null once done. On the heap, as the water's.
     weather_test: ?*WeatherTest = null,
+    /// On the heap, as the water's and the weather's: it holds two renderers. Null without a baked mesh.
+    wind_test: ?*WindTest = null,
     /// The checks of depth arrays, before all others; null once done.
     depth_test: ?DepthTest,
     /// Check (4)'s furnace: a compute pipeline writing 256 albedos.
@@ -573,6 +576,10 @@ pub const SelfTest = struct {
         self.occlusion_shots = try forestShots(allocator, trees[forest_side * forest_side / 2]);
         self.far_test = try FarTest.init(allocator, io, device);
         self.gi_test = try GiTest.init(allocator, device, self.lod_mesh);
+        const wind_test = try allocator.create(WindTest);
+        errdefer allocator.destroy(wind_test);
+        try wind_test.init(allocator, device, self.lod_mesh);
+        self.wind_test = wind_test;
         self.world_test = try WorldTest.init(allocator, io, device, self.lod_mesh);
         self.grass_test = try GrassTest.init(allocator, io, device);
     }
@@ -589,6 +596,10 @@ pub const SelfTest = struct {
             self.allocator.destroy(t);
         }
         if (self.weather_test) |t| {
+            t.deinit();
+            self.allocator.destroy(t);
+        }
+        if (self.wind_test) |t| {
             t.deinit();
             self.allocator.destroy(t);
         }
@@ -683,6 +694,14 @@ pub const SelfTest = struct {
             t.deinit();
             self.allocator.destroy(t);
             self.weather_test = null;
+            return null;
+        };
+        if (self.step == .done) if (self.wind_test) |t| {
+            const passed = try t.frame() orelse return null;
+            self.failed = self.failed or !passed;
+            t.deinit();
+            self.allocator.destroy(t);
+            self.wind_test = null;
             return null;
         };
         if (self.step == .done) if (self.world_test) |*w| return if (try w.frame()) |passed| passed and !self.failed else null;
