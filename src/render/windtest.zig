@@ -7,7 +7,7 @@
 //! moved. (n3) Rest-position shadows: a card `card_size` m tall facing the sun, bent away from it by the wind, keeps at
 //! least `min_rest_light` of its still light over its upper half: it looks its shadow up where it stands still, as the
 //! cascades drew it, and not behind itself. (n4) Reprojection: bars bending in the wind before a still camera, after
-//! `frames` frames `step_seconds` apart, are at most `max_wind_difference` of the frame drawn at pixel centres' error
+//! `frames` frames a slow frame apart (`barStep`), are at most `max_wind_difference` of the frame drawn at pixel centres' error
 //! from a 4x4 supersampled reference of the last instant (as src/render/taatest.zig's): the history followed them.
 //! (n5) Still air: a frame back at no wind after all that is bit for bit the scene's light of the first, drawn with
 //! the variants without wind.
@@ -28,9 +28,9 @@ const strong = 20;
 /// Times the sample's trees' response, so what the wind moves leaves still bounds by metres.
 const loose = 3;
 const bound_frames = 4;
-/// When the checks start, and the seconds between frames that move.
+/// When the checks start, and the seconds between frames that move: a slow frame's.
 const start_seconds = 1000;
-const step_seconds = 0.1;
+const step_seconds = 1.0 / 30.0;
 /// Frames drawn before a frame of the forest is read.
 const settle = 4;
 const forest_side = 7;
@@ -63,7 +63,7 @@ const eye_height = 1.7;
 const fov_y: f32 = std.math.pi / 3.0;
 const frames = 16;
 const edge = 2;
-const max_wind_difference = 0.83;
+const max_wind_difference = 0.8;
 const quads_per_cluster = 64;
 
 const Step = enum { first, culled, unculled, rest_still, rest_wind, reference, single, windy, again, done };
@@ -129,6 +129,7 @@ pub const WindTest = struct {
         b.shadows.enabled = false; // a cascade redrawn mid-sequence would count as a change between frames
         b.gi.enabled = false;
         b.wind_fade = 1000;
+        b.taa.scale = 1; // the history follows the wind, not the upscale, which src/render/taatest.zig checks
         const m = try barMesh(allocator, device.size());
         defer m.deinit(allocator);
         const bars_id = try b.addBakedMesh(allocator, m.mesh());
@@ -194,7 +195,7 @@ pub const WindTest = struct {
             // Away from the sun, so the card's top leans into its own still shadow.
             .rest_wind => .{ .seconds = start_seconds, .weather = .{ .wind_speed = strong, .wind_direction = std.math.atan2(-sun[2], -sun[0]) } },
             .reference, .single => .{ .seconds = end_seconds, .weather = .{ .wind_speed = strong } },
-            .windy => .{ .seconds = end_seconds - @as(f64, @floatFromInt(frames - 1 - self.index)) * step_seconds, .weather = .{ .wind_speed = strong } },
+            .windy => .{ .seconds = end_seconds - @as(f64, @floatFromInt(frames - 1 - self.index)) * barStep(self.device.size()), .weather = .{ .wind_speed = strong } },
             .done => .{},
         };
     }
@@ -304,7 +305,7 @@ pub const WindTest = struct {
             },
             .windy => {
                 const got = self.difference(bytes, self.reference);
-                self.report(self.edgeCount() > 0 and got <= max_wind_difference * self.single, "wind (n4): bars bending in a {d} m/s wind before a still camera, {d} frames {d} s apart: {d:.2} of 255 from the last instant's 4x4 supersampled reference over {d} edge pixels, against {d:.2} for the frame drawn at pixel centres (at most {d:.2} allowed)", .{ strong, frames, step_seconds, got, self.edgeCount(), self.single, max_wind_difference * self.single });
+                self.report(self.edgeCount() > 0 and got <= max_wind_difference * self.single, "wind (n4): bars bending in a {d} m/s wind before a still camera, {d} frames {d:.4} s apart: {d:.2} of 255 from the last instant's 4x4 supersampled reference over {d} edge pixels, against {d:.2} for the frame drawn at pixel centres (at most {d:.2} allowed)", .{ strong, frames, barStep(self.device.size()), got, self.edgeCount(), self.single, max_wind_difference * self.single });
                 self.step = .again;
             },
             .again => {
@@ -385,6 +386,11 @@ fn cardLight(bytes: []const u8, size: [2]u32) f64 {
         }
     }
     return sum / @max(n, 1);
+}
+
+/// (n4)'s seconds between frames: shorter on a taller surface, so the bars move as many of its pixels a frame.
+fn barStep(size: [2]u32) f64 {
+    return step_seconds * 720 / @as(f64, @floatFromInt(size[1]));
 }
 
 /// The size of a pixel at the bars, in metres.

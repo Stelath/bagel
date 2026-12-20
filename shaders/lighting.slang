@@ -111,8 +111,8 @@ void wetGround(inout Surface s) {
 
 #ifdef WIND
 /// Where the surface shaded stands without wind, which the resolve sets: the sun's cascades and the indirect light are
-/// drawn still, so a swaying leaf looks its light up there and keeps it (Unreal's rigid shadow cache). The grass,
-/// which casts into neither, is lit where it is drawn.
+/// drawn still, so a swaying leaf looks its light up there and keeps it, as the reference engine's cached shadows do.
+/// The grass, which casts into neither, is lit where it is drawn.
 static float3 wind_rest = 0;
 static bool wind_rested = false;
 #endif
