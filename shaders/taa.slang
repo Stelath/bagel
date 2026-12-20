@@ -30,6 +30,8 @@ struct Taa {
 };
 
 ConstantBuffer<Taa> taa;
+/// At least this of the current frame where the wind moves the surface.
+static const float SWAY_BLEND = 0.25;
 Texture2D<float4> scene; // this frame, linear scene-referred light
 Texture2D<float> depth; // this frame's, reversed
 Texture2D<float4> history; // last frame's output: rgb linear light, a its reversed depth
@@ -180,10 +182,15 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     // id; moving objects need a motion vector per pixel (the visibility pass can write one).
     float4 last = mul(taa.reproject, float4(uv.x * 2 - 1, 1 - uv.y * 2, nearest, 1));
 #ifdef WIND
-    last += windMotion(nearest_at, float2(uv.x * 2 - 1, 1 - uv.y * 2), nearest);
+    float4 swaying = windMotion(nearest_at, float2(uv.x * 2 - 1, 1 - uv.y * 2), nearest);
+    last += swaying;
 #endif
     float2 last_uv = float2(last.x / last.w * 0.5 + 0.5, 0.5 - last.y / last.w * 0.5);
     float sigmas = taa.valid == 2 ? STILL_SIGMAS : CLIP_SIGMAS;
+#ifdef WIND
+    // A swaying surface's history is resampled between texels every frame, which blurs it: it keeps less.
+    if (any(swaying != 0)) responsive = max(responsive, SWAY_BLEND);
+#endif
     low = max(low, mean - sigmas * sigma);
     high = min(high, mean + sigmas * sigma);
     if (taa.valid != 0 && last.w > 0 && all(last_uv >= 0) && all(last_uv <= 1)) {
