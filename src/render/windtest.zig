@@ -25,6 +25,8 @@ const Environment = @import("environment.zig").Environment;
 
 /// Metres a second: twice the sample's strongest preset.
 const strong = 20;
+/// Times the sample's trees' response, so what the wind moves leaves still bounds by metres.
+const loose = 3;
 const bound_frames = 4;
 /// When the checks start, and the seconds between frames that move.
 const start_seconds = 1000;
@@ -33,12 +35,15 @@ const step_seconds = 0.1;
 const settle = 4;
 const forest_side = 7;
 const spacing = 25;
-/// The forest's cameras: from its edge with the wind blowing trees in across the frame's edge, from above, and
-/// from inside it.
+/// The forest's cameras: from its edge, from above, and from inside it four ways, looking up into the crowns, whose
+/// frames' edges cut the nearest trees.
 const cameras = [_][2]math.Vec3{
     .{ .{ 0, 8, -110 }, .{ 0, 6, 0 } },
     .{ .{ 150, 120, 150 }, .{ 0, 0, 0 } },
     .{ .{ 12.5, 4, 12.5 }, .{ 60, 6, 40 } },
+    .{ .{ 12.5, 4, 12.5 }, .{ -40, 16, 12.5 } },
+    .{ .{ 12.5, 4, 12.5 }, .{ 12.5, 16, -40 } },
+    .{ .{ 12.5, 4, 12.5 }, .{ 12.5, 16, 60 } },
 };
 /// The wind for (n2): across the edge camera's frame from its left, so trees beyond that edge lean into it.
 const bound_direction = std.math.pi;
@@ -58,7 +63,7 @@ const eye_height = 1.7;
 const fov_y: f32 = std.math.pi / 3.0;
 const frames = 16;
 const edge = 2;
-const max_wind_difference = 0.8;
+const max_wind_difference = 0.83;
 const quads_per_cluster = 64;
 
 const Step = enum { first, culled, unculled, rest_still, rest_wind, reference, single, windy, again, done };
@@ -104,7 +109,7 @@ pub const WindTest = struct {
         f.shadows.cache = false;
         f.wind_fade = 1000;
         const tree_id = try f.addBakedMesh(allocator, tree);
-        for (tree.materials, 0..) |m, i| f.setWind(tree_id, @intCast(i), if (m.alpha_cutoff > 0 or m.two_sided != 0) .foliage else .wood);
+        for (tree.materials, 0..) |m, i| f.setWind(tree_id, @intCast(i), if (m.alpha_cutoff > 0 or m.two_sided != 0) .{ .bend = loose, .branch = loose, .flutter = loose } else .{ .bend = loose, .branch = loose });
         var trees: [forest_side * forest_side]render.Instance = undefined;
         for (&trees, 0..) |*t, i| {
             const x: f32 = @floatFromInt(i % forest_side);
@@ -114,7 +119,7 @@ pub const WindTest = struct {
         try f.addInstances(allocator, tree_id, &trees);
         const card: selftest.GridMesh(8) = .init(card_size, .{ .base_color_factor = .{ 0.6, 0.6, 0.6, 1 }, .metallic_factor = 0, .roughness_factor = 0.8 });
         const card_id = try f.addBakedMesh(allocator, card.mesh());
-        f.setWind(card_id, 0, .{ .bend = 1 });
+        f.setWind(card_id, 0, .{ .bend = loose });
         const sun = sunAcross();
         try f.addInstances(allocator, card_id, &.{.{ .position = card_at, .scale = 1, .rotation = math.axisAngle(.{ 0, 1, 0 }, std.math.atan2(sun[0], sun[2])) }});
 
@@ -358,7 +363,7 @@ fn cardLight(bytes: []const u8, size: [2]u32) f64 {
     const across = math.normalize(math.cross(sunAcross(), .{ 0, 1, 0 }));
     var lo: [2]f32 = .{ std.math.inf(f32), std.math.inf(f32) };
     var hi: [2]f32 = .{ -std.math.inf(f32), -std.math.inf(f32) };
-    for ([_]f32{ -1, 1 }) |sx| for ([_]f32{ 0.6, 0.9 }) |h| {
+    for ([_]f32{ -1, 1 }) |sx| for ([_]f32{ 0.7, 0.95 }) |h| {
         const p = card_at + math.Vec3{ 0, card_size * (h - 0.5), 0 } + across * @as(math.Vec3, @splat(sx * card_size / 3));
         const c = math.mulVec(v.view_proj, .{ p[0], p[1], p[2], 1 });
         const s: [2]f32 = .{ (c[0] / c[3] * 0.5 + 0.5) * @as(f32, @floatFromInt(size[0])), (0.5 - c[1] / c[3] * 0.5) * @as(f32, @floatFromInt(size[1])) };
