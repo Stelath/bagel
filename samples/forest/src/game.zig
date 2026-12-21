@@ -76,15 +76,11 @@ pub fn init(app: *bagel.App) !void {
             sky.cloud_depth = 10;
             sky.wind_speed = 2.6;
             sky.wind_direction = 0.65;
-            sky.fog_density = 0.00019;
-            sky.mist_base = 136;
-            sky.mist_density = 0.00032;
-            sky.mist_falloff = 29;
+            sky.fog_density = 0.00004;
             sky.fog_shadow_range = 58;
             sky.fog_falloff = 700;
         }
         sky.cloud_thickness = 360;
-        app.environment.atmosphere.rayleigh_scattering = .{ 6.1e-6, 15.2e-6, 41.2e-6 };
         app.environment.exposure_compensation = 1.17;
         app.environment.exposure = app.environment.meteredExposure();
     }

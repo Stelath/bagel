@@ -267,7 +267,8 @@ fn localGround(b: *std.Build, root: []const u8, images: std.Build.LazyPath, refe
     if (reference) {
         const materials = [_]struct { id: []const u8, mean: [3]f32 }{
             .{ .id = "forest_leaves_03", .mean = .{ 0.085, 0.059, 0.032 } },
-            .{ .id = "leafy_grass", .mean = .{ 0.134, 0.196, 0.038 } },
+            // The ground under the blades, as dark as the self-shadowed sward over it, so gaps and the far meadow match.
+            .{ .id = "leafy_grass", .mean = .{ 0.032, 0.075, 0.0125 } },
         };
         for (materials, sets[0..materials.len]) |material, *set| {
             const stem = b.fmt("polyhaven/textures/{s}/{s}", .{ material.id, material.id });

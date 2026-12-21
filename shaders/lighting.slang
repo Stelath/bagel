@@ -226,11 +226,10 @@ float crownLight(float3 p, uint cascade, float fallback) {
     return lit * 0.25;
 }
 
-// A shaded leaf still receives light scattered from its sunlit neighbours.
-// Sum successive scattering events with a bounded geometric series.
-float3 leafIndirect(float3 diffuse, float3 ambient, float3 sun, float openness) {
-    float3 bounce = 0.46 * saturate(diffuse) * (1 - openness);
-    return (ambient * (0.54 + 0.46 * openness) + sun * openness * bounce * diffuse / PI) / (1 - bounce);
+// Leaves inside a crown see less of the light around it. The gather already carries bounced light: adding more
+// here filled the crowns' shadows.
+float3 leafIndirect(float3 ambient, float openness) {
+    return ambient * (0.54 + 0.46 * openness);
 }
 
 /// Radiance leaving `s` towards `eye`, as the camera sees it, with the sun's light times `contact` and the specular
@@ -289,7 +288,7 @@ float3 shade(Surface s, float3 eye, float contact = 1, float specular = 1, float
     }
     if (s.foliage && shadow.count > 0) {
         float c_open = crownLight(at, cascade, 1);
-        ambient = leafIndirect(diffuse, ambient, sky.sun_illuminance.rgb * sky.cloud.w, c_open);
+        ambient = leafIndirect(ambient, c_open);
     }
     float3 lit_col = crown * direct + sqrt(crown) * ambient;
 #ifdef WIND
@@ -472,7 +471,7 @@ float3 shadeMoments(float3 albedo, float3 md, float3 mo, float roughness, uint s
     if (seen_thin > 0 && shadow.count > 0) {
         float c_open = crownLight(world, cascade, transmission);
         float3 direct = (sun * lit / PI + sun * (fresnel * highlight)) / samples;
-        float3 indirect = leafIndirect(albedo, colour - direct, sky.sun_illuminance.rgb * sky.cloud.w, c_open);
+        float3 indirect = leafIndirect(colour - direct, c_open);
         colour = lerp(colour, direct + sqrt(crown) * indirect, seen_thin);
     }
     return litAirUv(colour, world, world_uv);
