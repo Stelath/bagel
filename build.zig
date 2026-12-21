@@ -458,8 +458,12 @@ fn slangCompile(b: *std.Build, engine: *std.Build, name: []const u8, gpu: Gpu, v
     slangc.addArgs(&.{ "-O3", "-fvk-use-entrypoint-name", "-target", shader_formats.get(gpu)[0] });
     if (gpu == .metal) slangc.addArg("-DUSE_FP16");
     if (variant) |v| for (v.defines) |d| slangc.addArg(b.fmt("-D{s}", .{d}));
-    // shortcut: the imported files are listed by hand, because Zig cannot read the dep files slangc writes on Windows; use -depfile again once it can.
-    for ([_][]const u8{ "shared", "sky", "lighting", "air", "heightfield", "shadow", "cones", "watermedium", "blade" }) |imported| slangc.addFileInput(engine.path(b.fmt("shaders/{s}.slang", .{imported})));
+    // The files a shader imports, at any depth: only editing one of those compiles it again.
+    // shortcut: listed by hand on Windows, where Zig cannot read the dep files slangc writes; use -depfile there too once it can.
+    if (host.os.tag != .windows) {
+        slangc.addArg("-depfile");
+        _ = slangc.addDepFileOutputArg(b.fmt("{s}{s}.d", .{ name, suffix }));
+    } else for ([_][]const u8{ "shared", "sky", "lighting", "air", "heightfield", "shadow", "cones", "watermedium", "blade" }) |imported| slangc.addFileInput(engine.path(b.fmt("shaders/{s}.slang", .{imported})));
     slangc.addArg("-o");
     return .{ slangc, slangc.addOutputFileArg(b.fmt("{s}{s}.{s}", .{ name, suffix, shader_formats.get(gpu)[1] })) };
 }
