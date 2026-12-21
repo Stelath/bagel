@@ -66,6 +66,8 @@ pub const FarTest = struct {
     /// The mean display luminance of the covered samples.
     covered_light: f64 = 0,
     window: usize = 0,
+    /// `srgbToLinear` of every byte: the checks take it of tens of millions of samples.
+    linear: [256]f32,
 
     const Step = enum { data, distance, band, background, mesh, mesh_light, voxels, voxels_light, zoomed_background, reference, reference_light, done };
 
@@ -91,7 +93,9 @@ pub const FarTest = struct {
             try r.addInstances(allocator, id, inst[0..1]);
         }
         r.culling = .{ .instances = false, .clusters = false };
-        return .{ .allocator = allocator, .device = device, .renderer = r, .meshes = meshes, .blobs = blobs, .instances = instances };
+        var linear: [256]f32 = undefined;
+        for (&linear, 0..) |*l, c| l.* = srgbToLinear(@intCast(c));
+        return .{ .linear = linear, .allocator = allocator, .device = device, .renderer = r, .meshes = meshes, .blobs = blobs, .instances = instances };
     }
 
     pub fn deinit(self: *FarTest) void {
@@ -353,8 +357,10 @@ pub const FarTest = struct {
                 const py = size[1] / 2 - n / 2 * scale + y * scale + j;
                 const p = bytes[(py * size[0] + px) * 4 ..][0..4];
                 const rgb: [3]u8 = if (bgra) .{ p[2], p[1], p[0] } else p[0..3].*;
-                for (0..3) |c| sum[c] += srgbToLinear(rgb[c]);
+                // One sample is its own mean, and comes back from linear light as the byte it was.
+                if (scale == 1) out[(y * n + x) * 3 ..][0..3].* = rgb else for (0..3) |c| sum[c] += self.linear[rgb[c]];
             };
+            if (scale == 1) continue;
             for (0..3) |c| out[(y * n + x) * 3 + c] = linearToSrgb(sum[c] / @as(f32, @floatFromInt(scale * scale)));
         };
         return out;
@@ -373,7 +379,7 @@ pub const FarTest = struct {
             var most: u8 = 0;
             for (rgb[p * 3 ..][0..3], self.images[3][p * 3 ..][0..3]) |a, b| most = @max(most, @max(a, b) - @min(a, b));
             c.* = most >= 2;
-            if (c.*) light += luminance(rgb[p * 3 ..][0..3].*);
+            if (c.*) light += luminance(&self.linear, rgb[p * 3 ..][0..3].*);
             count += @intFromBool(c.*);
         }
         return .{ out, light / @as(f64, @floatFromInt(@max(count, 1))) };
@@ -422,7 +428,7 @@ pub const FarTest = struct {
             for (img[p * 3 ..][0..3], self.images[0][p * 3 ..][0..3]) |x, y| most = @max(most, @max(x, y) - @min(x, y));
             if (most < 2) continue;
             c.* += 1;
-            d.* += luminance(img[p * 3 ..][0..3].*);
+            d.* += luminance(&self.linear, img[p * 3 ..][0..3].*);
             l.* += scene[p];
         };
         for (display[0..2], light[0..2], covered[0..2]) |*d, *l, c| {
@@ -485,6 +491,6 @@ fn linearToSrgb(x: f32) u8 {
     return @intFromFloat(@round(std.math.clamp(s, 0, 1) * 255));
 }
 
-fn luminance(rgb: [3]u8) f64 {
-    return 0.2126 * srgbToLinear(rgb[0]) + 0.7152 * srgbToLinear(rgb[1]) + 0.0722 * srgbToLinear(rgb[2]);
+fn luminance(linear: *const [256]f32, rgb: [3]u8) f64 {
+    return 0.2126 * linear[rgb[0]] + 0.7152 * linear[rgb[1]] + 0.0722 * linear[rgb[2]];
 }

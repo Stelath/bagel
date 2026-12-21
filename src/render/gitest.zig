@@ -457,6 +457,8 @@ const Tracer = struct {
     const Triangle = struct { p: [3]math.Vec3, uv: [3][2]f32, material: u32 };
     /// A leaf when `count` > 0: triangles `first` to `first + count`; else its children are the next node and `first`.
     const Node = struct { lo: math.Vec3, hi: math.Vec3, first: u32, count: u32 };
+    /// A triangle while the nodes are built: three times its centroid.
+    const Key = struct { centre: [3]f32, triangle: u32 };
     const Hit = struct { t: f32, normal: math.Vec3, albedo: math.Vec3, leaf: bool };
 
     fn init(allocator: std.mem.Allocator, mesh: baked.Mesh) !Tracer {
@@ -484,7 +486,15 @@ const Tracer = struct {
             const data = mesh.textureLevel(m.base_color_texture, 0);
             if (r.format.compressed()) baked.decodeLevel(r.format, data, r.width, r.height, tex.*) else @memcpy(tex.*, data);
         }
-        try t.build(allocator, 0, @intCast(t.triangles.len));
+        // Sorted by key, a tenth of a triangle's size, and the triangles put in that order once at the end.
+        const keys = try allocator.alloc(Key, t.triangles.len);
+        defer allocator.free(keys);
+        for (keys, t.triangles, 0..) |*k, tri, i| k.* = .{ .centre = tri.p[0] + tri.p[1] + tri.p[2], .triangle = @intCast(i) };
+        try t.build(allocator, keys, 0, @intCast(keys.len));
+        const sorted = try allocator.alloc(Triangle, keys.len);
+        for (sorted, keys) |*to, k| to.* = t.triangles[k.triangle];
+        allocator.free(t.triangles);
+        t.triangles = sorted;
         return t;
     }
 
@@ -496,10 +506,10 @@ const Tracer = struct {
         t.nodes.deinit(allocator);
     }
 
-    fn build(t: *Tracer, allocator: std.mem.Allocator, first: u32, end: u32) !void {
+    fn build(t: *Tracer, allocator: std.mem.Allocator, keys: []Key, first: u32, end: u32) !void {
         var lo: math.Vec3 = @splat(std.math.inf(f32));
         var hi: math.Vec3 = @splat(-std.math.inf(f32));
-        for (t.triangles[first..end]) |tri| for (tri.p) |p| {
+        for (keys[first..end]) |k| for (t.triangles[k.triangle].p) |p| {
             lo = @min(lo, p);
             hi = @max(hi, p);
         };
@@ -509,18 +519,16 @@ const Tracer = struct {
         const extent = hi - lo;
         const axis: usize = if (extent[0] > extent[1] and extent[0] > extent[2]) 0 else if (extent[1] > extent[2]) 1 else 2;
         const Sort = struct {
-            fn less(a: usize, x: Triangle, y: Triangle) bool {
-                const cx: [3]f32 = x.p[0] + x.p[1] + x.p[2];
-                const cy: [3]f32 = y.p[0] + y.p[1] + y.p[2];
-                return cx[a] < cy[a];
+            fn less(a: usize, x: Key, y: Key) bool {
+                return x.centre[a] < y.centre[a];
             }
         };
-        std.mem.sortUnstable(Triangle, t.triangles[first..end], axis, Sort.less);
+        std.mem.sortUnstable(Key, keys[first..end], axis, Sort.less);
         const mid = first + (end - first) / 2;
         t.nodes.items[at].count = 0;
-        try t.build(allocator, first, mid);
+        try t.build(allocator, keys, first, mid);
         t.nodes.items[at].first = @intCast(t.nodes.items.len);
-        try t.build(allocator, mid, end);
+        try t.build(allocator, keys, mid, end);
     }
 
     /// The nearest surface along unit `d` from `o` that the alpha test keeps, the ground included.
