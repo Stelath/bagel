@@ -186,7 +186,8 @@ pub const WorldTest = struct {
             .renderer = r,
             .cameras = .{
                 .{ .eye = centre + math.Vec3{ 0, 1.7, 0 }, .target = centre + math.Vec3{ 0, 1.6, -1 } },
-                .{ .eye = top + math.Vec3{ 0, 2, 0 }, .target = top + math.Vec3{ 0, 1.9, 0 } + toward_centre },
+                // High enough to see past the brow of a rounded top, which would leave nothing in view to check.
+                .{ .eye = top + math.Vec3{ 0, 14, 0 }, .target = top + math.Vec3{ 0, 13.8, 0 } + toward_centre },
                 .{ .eye = air, .target = air + math.Vec3{ 0, -0.35, -1 } },
             },
             .probe = .{

@@ -61,7 +61,7 @@ const segments = [3]u32{ 7, 3, 1 };
 const batch = 16;
 /// Metres within which density and width are those of `Blades`; past it density falls as near / d and width grows
 /// as d / near, so a blade keeps its width in pixels.
-const near = 4;
+const near = 5;
 /// At 1080 pixels tall with a 60 degree field, metres from the eye where grass ends and where blades turn from
 /// 7 segments to 3 and from 3 to 1, each scaled by the projection.
 const radius = 60;
@@ -71,8 +71,8 @@ const reference_px = 935.3;
 /// shaders/grassgen.slang's WEIGHT_FROM and WEIGHT_TO.
 const weight_from = 0.1;
 const weight_to = 0.7;
-/// The tallest blade, as a share of its layer's mean height: grassgen.slang's clump and blade factors at their highest.
-const tallest = 1.3 * 1.3;
+/// The tallest blade, as a share of its layer's mean height: grassgen.slang's `TALLEST`.
+const tallest = 3.7;
 
 fn offsets(scale: f32) [4]u32 {
     var first: [4]u32 = @splat(0);

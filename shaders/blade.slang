@@ -5,7 +5,7 @@ import shared;
 import lighting;
 
 /// Metres across, the mean blade's, near the eye; past `Grass.near` blades widen as they thin.
-static const float WIDTH = 0.012;
+static const float WIDTH = 0.0145;
 /// How far normals turn across the blade at its edges, and towards up.
 static const float ROUND = 0.6;
 static const float UP = 1;
@@ -40,13 +40,14 @@ GrassBlade grassBlade(Grass g, uint4 b, float3 eye) {
     k.across = float3(-k.lean.z, 0, k.lean.x);
     k.bend = bladeBend(b);
     float d = length(k.root - eye);
-    k.width = WIDTH * (0.7 + 0.6 * hash01(b.xz, 13)) * max(d, g.near) / g.near / grassKept(g, d);
+    // Blades widen a little slower than they thin, so far ones stay a pixel or two wide and the sward keeps its grain.
+    k.width = WIDTH * (0.7 + 0.6 * hash01(b.xz, 13)) * pow(max(d, g.near) / g.near, 0.82) / grassKept(g, d);
     k.hue = hash01(b.xz, 14);
     k.layer = (b.w >> 19) & 7;
     k.fade = grassBlend(g, d);
     k.variant = (b.w >> 22) & 3;
     if (k.variant == 1) {
-        k.width *= lerp(3.2, 1, k.fade);
+        k.width *= lerp(3.2, 1, smoothstep(5, 20, d));
     }
     if (k.variant == 3) {
         k.width = k.height * (0.25 + 0.18 * k.hue);
@@ -81,6 +82,8 @@ float3 shadeGrass(Grass g, GrassBlade k, float3 p, float3 face, float3 round, fl
     float3 f = dot(face, eye - p) < 0 ? -face : face;
     GrassLayer l = g.layers[k.layer];
     float3 tint = lerp(float3(0.8, 0.95, 0.75), float3(1.15, 1.05, 0.85), k.hue);
+    // In a deep sward about every third blade stands in the others' shade, which far off only darkens the whole.
+    if (l.flowers.x > 0 && k.variant < 2) tint *= lerp(lerp(0.38, 0.85, smoothstep(12, 40, length(k.root - eye))), 1.28, smoothstep(0.18, 0.62, hash01(asuint(k.root.xz), 16)));
     Surface s;
     s.position = p;
     s.normal = normalize(lerp(normalize(f + round + up * UP), up, k.fade));
@@ -89,17 +92,27 @@ float3 shadeGrass(Grass g, GrassBlade k, float3 p, float3 face, float3 round, fl
         float swath = valueNoise(k.root.xz * float2(0.11,0.19), 1024, 195);
         float clump = valueNoise(k.root.xz * 2.7, 1024, 196);
         float tip = smoothstep(0, 0.82, t);
-        float3 variation = lerp(float3(0.62,0.80,0.84), float3(1.38,1.19,0.95), swath);
+        float3 variation = lerp(float3(0.60,0.79,0.84), float3(1.24,1.14,0.90), swath);
         variation *= lerp(float3(0.80,0.91,1.05), float3(1.13,1.08,0.90),clump);
-        s.base_color *= lerp(variation * (0.20 + 0.92 * tip + 0.26 * clump), float3(1), k.fade);
+        // The sward closes at its mean height: what lies below it is dark, whole blades of it between the clumps. Far
+        // blades are lit at their two ends alone, and roots that dark would dot the slope.
+        float open = smoothstep(0.22, 1.12, t * k.height / l.colour.a);
+        s.base_color *= lerp(variation * lerp(lerp(0.05, 0.36, smoothstep(9, 30, length(k.root - eye))), 1.35, open) * lerp(0.62, 1.38, clump), float3(1), k.fade * k.fade) * lerp(1, tussock(k.root.xz), smoothstep(8, 24, length(k.root - eye)));
     }
     if (k.variant == 2) {
-        float3 petal = lerp(float3(1, 0.52, 0.035), float3(1, 0.94, 0.66), k.hue);
+        // Buttercup orange in some valleys, cream in others.
+        float valley = flowerValley(k.root.xz);
+        float3 petal = lerp(float3(0.80, 0.29, 0.012), float3(0.76, 0.56, 0.115), saturate(valley + 0.7 * (k.hue - 0.5)));
         float h = (t - 0.86) / 0.14;
         float w = length(round) / ROUND;
         float d2 = h * h + w * w * saturate(1 - h * h);
         petal = lerp(float3(0.82, 0.34, 0.016), petal, smoothstep(0.04, 0.20, d2));
-        s.base_color = lerp(s.base_color, petal, smoothstep(0.71, 0.76, t) * (1 - k.fade));
+        // Five petals: between them the bloom shows the leaf behind it.
+        float gap = smoothstep(0.62, 0.86, sqrt(d2) * (1.10 - 0.34 * cos(5 * atan2(h, w * sign(dot(round, k.across)) + 1e-5))));
+        // Blades lit at their two ends alone take the petal's colour from the very tip.
+        if (h < 0.999) petal = lerp(petal, s.base_color, gap);
+        if (seedPlume(k.root.xz)) petal = float3(0.34, 0.225, 0.11) * (0.7 + 0.6 * k.hue);
+        s.base_color = lerp(s.base_color, petal, smoothstep(0.71, 0.76, t) * (1 - k.fade * k.fade));
     }
     if (k.variant == 3) {
         float side = length(round);

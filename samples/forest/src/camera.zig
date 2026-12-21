@@ -7,11 +7,19 @@ var reference = false;
 var stop_held = false;
 var toggle_held = false;
 var walking = false;
+var current: ?usize = null;
 
 fn goToStop(app: *bagel.App, index: usize) void {
     const stop = reserve.stops[index];
     walking = stop.height <= eye_height;
     place(app, .{ .eye = .{ stop.x, world.ground.height(stop.x, stop.z) + stop.height, stop.z }, .yaw = stop.yaw, .pitch = stop.pitch });
+    app.camera.fov_y = stop.fov;
+    // The benchmark comes here every frame, and may have set its own hour.
+    if (current != index) {
+        app.environment.time_of_day = stop.hour;
+        app.environment.exposure = app.environment.meteredExposure();
+    }
+    current = index;
 }
 
 /// Metres per second, and with Shift held.
@@ -62,7 +70,8 @@ pub fn init(app: *bagel.App, scene: *bagel.World, use_reserve: bool) void {
     toggle_held = false;
     views = if (world.index.size > 4096) desktop_views else web_views;
     if (reference) {
-        goToStop(app, 0);
+        current = null;
+        goToStop(app, reserve.start);
         return;
     }
     const half = world.index.size / 2 * 0.8;
@@ -92,11 +101,13 @@ pub fn update(app: *bagel.App, dt: f32) !void {
         return place(app, if (v == 2) hilltop else views.bench[v]);
     }
     if (reference) {
-        const chosen = for ([_]bagel.Key{ .@"1", .@"2", .@"3", .@"4", .@"5", .@"6", .@"7", .@"8", .@"9" }, 0..) |button, k| {
-            if (in.held(button)) break @as(?usize, k);
+        const chosen = for ([_]bagel.Key{ .@"1", .@"2", .@"3", .@"4", .@"5", .@"6", .@"7", .@"8", .@"9", .@"0", .minus }, 0..) |button, k| {
+            // 0 is the hilltop, minus the flowering bank.
+            if (in.held(button)) break @as(?usize, if (k == 10) 16 else k);
         } else null;
         defer stop_held = chosen != null;
         if (chosen) |k| if (!stop_held) {
+            current = null;
             goToStop(app, k);
             app.cameraCut();
             return;

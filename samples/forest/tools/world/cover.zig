@@ -39,10 +39,14 @@ pub fn cover(in: density.Inputs, i: usize, grass: f32, rock: f32, conifer: f32, 
         const debris = noise.smoothstep(0.04, 0.30, in.talus[i]) * noise.smoothstep(0.16, 0.5, steep);
         bare = @max(bare, shelf * (0.72 * debris));
     }
+    // The overlook's banks are steep, but hold their turf.
+    const drawn = if (in.reference) @import("overlook.zig").cover(wx - @as(f32, @floatFromInt(in.m)) * in.spacing * 0.5, wz - @as(f32, @floatFromInt(in.m)) * in.spacing * 0.5) else @import("overlook.zig").Cover{};
+    bare *= 1 - drawn.weight * drawn.grass;
     const open = noise.smoothstep(0.05, 0.45, grass);
     // Moss where it is wet, and in patches under the conifers.
     const patches = noise.smoothstep(0, 0.4, noise.fbm(wx * (1.0 / 60.0), wz * (1.0 / 60.0), in.seed +% 42, 3, 0.5));
     var wet = std.math.clamp(noise.smoothstep(0.45, 0.7, moisture) + 0.5 * conifer * patches * (1 - open), 0, 1);
+    wet *= 1 - drawn.weight * drawn.grass;
     if (in.reference) {
         // A wet, shaded soil can support moss under scattered litter.
         // Keep the bank saturated but break up solid carpets on the terrace.
@@ -59,12 +63,15 @@ pub fn cover(in: density.Inputs, i: usize, grass: f32, rock: f32, conifer: f32, 
     out[@backingInt(Layer.moss)] = soil * wet * (1 - 0.4 * open);
     out[@backingInt(Layer.litter)] = soil * (1 - open) * (1 - wet);
     const size = @as(f32, @floatFromInt(in.m)) * in.spacing;
-    const worn = density.path(size, in.seed, wx - size / 2, wz - size / 2);
+    const wash = if (in.reference) @import("overlook.zig").gravel(wx - size / 2, wz - size / 2) else 0;
+    const worn = @max(density.path(size, in.seed, wx - size / 2, wz - size / 2), wash);
     // Keep exposed stream bed and rock. Trampled organic soil grades into gravel.
     const worn_ground = worn * (out[0] + out[1] + out[2]);
     inline for (0..3) |k| out[k] *= 1 - worn;
-    out[@backingInt(Layer.litter)] += worn_ground * 0.55;
-    out[@backingInt(Layer.pebbles)] += worn_ground * 0.45;
+    // The gully is washed earth, with fewer stones than a path.
+    const stones = std.math.lerp(0.45, 0.24, wash);
+    out[@backingInt(Layer.litter)] += worn_ground * (1 - stones);
+    out[@backingInt(Layer.pebbles)] += worn_ground * stones;
     return out;
 }
 

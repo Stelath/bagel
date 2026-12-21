@@ -225,8 +225,9 @@ pub fn main(init: std.process.Init) !u8 {
     };
 
     if (shot.path) |path| return writeFrame(&app, &device, init.io, path, shot);
-    // The benchmark measures each of `App.bench_view`'s views, one after the other, each once its world is loaded.
-    if (bench) try startBenchView(&app, 0, shot);
+    // The benchmark measures views 0 to 2 of `App.bench_view`, one after the other, or `--view`'s, once its world is
+    // loaded.
+    if (bench) try startBenchView(&app, shot.view orelse 0, shot);
     var start = bagel.platform.now();
     var last = start;
     var frames: u32 = 0;
@@ -242,7 +243,7 @@ pub fn main(init: std.process.Init) !u8 {
             std.debug.print("scene {d}x{d}, frame intervals ms: p50 {d:.2}, p95 {d:.2}, p99 {d:.2}, worst {d:.2}\n", .{ internal[0], internal[1], milliseconds(samples[149]), milliseconds(samples[284]), milliseconds(samples[296]), milliseconds(samples[299]) });
             if (passes) breakdown.print();
             if (split) try bagel.split.print(&app, &device);
-            if (app.bench_view == 2) break;
+            if (shot.view != null or app.bench_view == 2) break;
             try startBenchView(&app, app.bench_view.? + 1, shot);
             start = bagel.platform.now();
             last = start;
@@ -281,8 +282,9 @@ pub fn main(init: std.process.Init) !u8 {
 /// `--passes`: GPU time per kind of pass, summed over the benchmark's frames. A frame's times arrive with a later
 /// frame, whose labels are the same while the camera holds still; the sky's passes come first and are unlabelled.
 const Breakdown = struct {
-    names: [32][]const u8 = undefined,
-    seconds: [32]f64 = @splat(0),
+    // Every label `Renderer.pass_labels` can hold, and the sky.
+    names: [65][]const u8 = undefined,
+    seconds: [65]f64 = @splat(0),
     count: usize = 0,
     frames: u32 = 0,
 
@@ -317,7 +319,7 @@ const Breakdown = struct {
 const Shot = struct { key: ?bagel.Key = null, path: ?[]const u8 = null, view: ?u32 = null, time: ?f32 = null, look: ?[6]f32 = null, sequence: u32 = 0, stop: u32 = std.math.maxInt(u32), move: [4]f32 = @splat(0), reference: bool = false };
 
 fn usage() u8 {
-    std.debug.print("the options are --smoke, --bench, --window, --size WIDTHxHEIGHT, --scale FRACTION, and --frame FILE.ppm with --view N, --look X,Y,Z,X,Y,Z, --time HOURS, --sequence N, --hold KEY, --stop FRAME, --move DX,DY,DZ,TURN and --reference, --quality auto|native|high|balanced|fast, --upscaler taa|metalfx|fsr|dlss, --wind 0..20, --handover METRES, --weather clear|partly|overcast|foggy_morning|after_rain for the frame and the benchmark; for diagnostics --passes, --split, --without occlusion|instances|clusters|frustum|cones|shadows|shadow-cache|gi|screen-bounce|probes|meter|taa|canopy|water|ripples|grass, --tint-cascades, --error PIXELS and --switch PIXELS; --time HOURS and --look also set the benchmark's time of day and camera\n", .{});
+    std.debug.print("the options are --smoke, --bench, --window, --size WIDTHxHEIGHT, --scale FRACTION, and --frame FILE.ppm with --view N, --look X,Y,Z,X,Y,Z, --time HOURS, --sequence N, --hold KEY, --stop FRAME, --move DX,DY,DZ,TURN and --reference, --quality auto|native|high|balanced|fast, --upscaler taa|metalfx|fsr|dlss, --wind 0..20, --handover METRES, --weather clear|partly|overcast|foggy_morning|after_rain for the frame and the benchmark; for diagnostics --passes, --split, --without occlusion|instances|clusters|frustum|cones|shadows|shadow-cache|gi|screen-bounce|probes|meter|taa|canopy|water|ripples|grass, --tint-cascades, --error PIXELS and --switch PIXELS; --time HOURS and --look also set the benchmark's time of day and camera, and --view N the one view it measures\n", .{});
     return 2;
 }
 

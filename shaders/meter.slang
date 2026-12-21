@@ -36,7 +36,8 @@ void cs_meter(uint3 id : SV_GroupThreadID) {
     if (id.x == 0) {
         // Keep the detail curve's shaded midtones above its steeper toe.
         float target = tone.curve == 3 ? -3.35 : OPEN_LOG;
-        float under = clamp(sums[0] / (GRID.x * GRID.y) - target, -MOST_EV, 0) * tone.follow;
+        // It closes too, by less, when bright cloud fills the frame.
+        float under = clamp(sums[0] / (GRID.x * GRID.y) - target, -MOST_EV, tone.curve == 3 ? 0.8 : 0) * tone.follow;
         adapted[0] = lerp(adapted[0], under, tone.rate);
     }
 }

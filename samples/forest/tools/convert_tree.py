@@ -58,6 +58,7 @@ def parse_args():
     p.add_argument("--leaf-scale", type=float, default=1.0, help="multiplier for the retained leaf size")
     p.add_argument("--spread", type=float, default=1, help="horizontal scale for open-grown trees")
     p.add_argument("--height", type=float, help="scale the whole plant to this height in metres")
+    p.add_argument("--sink", type=float, default=0, help="metres of the finished plant set below the ground, for a crown that starts low")
     p.add_argument("--min-size", type=float, default=0.02, help="drop pieces whose bounding box diagonal is below this, metres")
     p.add_argument("--prune-twigs", action="store_true", help="prioritize long connected branches if simplified wood exceeds its budget")
     p.add_argument("--wood-share", type=float, default=0.3, help="share of the budget wood may take")
@@ -443,7 +444,7 @@ def fit_leaves(part, boxes, wood, rng, triangles):
         for i, co in enumerate(wood):
             tree.insert(co, i)
         tree.balance()
-    rows = max(2, triangles // 4) + 1
+    rows = max(1, triangles // 4) + 1  # 4 triangles fold a leaf along its midrib, 8 arch it too
     s, t = np.meshgrid(np.linspace(0, 1, rows), np.linspace(-1, 1, 3), indexing="ij")
     s, t = s.ravel()[:, None], t.ravel()[:, None]
     faces = []
@@ -788,10 +789,10 @@ def main():
             raise SystemExit("convert_tree: invalid wood texture coordinates")
         out_wood["uv"] = out_wood["uv"] / (per_metre * np.array(bark_size)) * [1, -1]  # USD's t runs up the image, glTF's v down
         repeats = 1 / bark_size[1]
-    primitives = [(m, o["position"] * scale, o["normal"], o["uv"], o["tris"]) for m, o in ((0, out_wood), (1, out_leaf)) if len(o["tris"])]
+    primitives = [(m, o["position"] * scale - [0, args.sink, 0], o["normal"], o["uv"], o["tris"]) for m, o in ((0, out_wood), (1, out_leaf)) if len(o["tris"])]
     write_glb(args.output, primitives, bark_maps, leaf_maps, pal_png, args)
     print("wrote %s: %d triangles, %.1f m tall, %d bytes, bark repeating %.2f times a metre, %.1f s" % (
-        args.output, sum(len(x[4]) for x in primitives), top * scale, os.path.getsize(args.output), repeats, time.time() - start))
+        args.output, sum(len(x[4]) for x in primitives), top * scale - args.sink, os.path.getsize(args.output), repeats, time.time() - start))
 
 
 main()

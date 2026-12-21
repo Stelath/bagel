@@ -184,6 +184,8 @@ pub const Environment = struct {
     foliage_variation: f32 = 0,
     /// Typical height of an unscaled tree in metres. Zero disables crown-scale lighting.
     tree_height: f32 = 0,
+    /// World height in metres that ranges of wooded hills past the end of the land reach up to. Zero draws none.
+    far_ridges: f32 = 0,
     /// The sun's illuminance outside the atmosphere, in lux.
     sun_illuminance: f32 = 128_000,
     /// Exposure value at ISO 100: 15 suits full sun, lower values brighten the picture.

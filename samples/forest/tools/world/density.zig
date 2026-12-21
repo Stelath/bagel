@@ -243,6 +243,11 @@ fn densityAt(in: Inputs, x: usize, z: usize, forest_score: f32, conifer_score: f
             const field = [kinds.len]f32{ 0, 0, 0.004 + 0.28 * (1 - pasture), 0.0006, 1, 0.18 + 0.48 * drifts };
             for (&out, field) |*v, value| v.* = std.math.lerp(v.*, value, pasture);
         }
+        const o = @import("overlook.zig").cover(wx - half, wz - half);
+        if (o.weight > 0) {
+            const desired = [kinds.len]f32{ o.wood, 0, o.shrub, @max(o.rock, 0.5 * noise.smoothstep(0.8, 1.6, steep)), o.grass, o.flowers };
+            for (&out, desired) |*v, value| v.* = std.math.lerp(v.*, value, o.weight);
+        }
     }
     const dry = noise.smoothstep(0, 0.3, water);
     for (&out) |*v| v.* = std.math.clamp(v.*, 0, 1) * dry;

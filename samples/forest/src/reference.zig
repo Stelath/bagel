@@ -2,7 +2,7 @@
 const std = @import("std");
 const bagel = @import("bagel");
 
-pub const Look = struct { x: f32, z: f32, height: f32, yaw: f32, pitch: f32 };
+pub const Look = struct { x: f32, z: f32, height: f32, yaw: f32, pitch: f32, fov: f32 = 0.88, hour: f32 = 9.35 };
 
 /// The first three stops also work with the benchmark's three cameras.
 pub const stops = [_]Look{
@@ -15,7 +15,23 @@ pub const stops = [_]Look{
     .{ .x = -2770, .z = -2692, .height = 1.7, .yaw = -1.93, .pitch = 0.105 },
     .{ .x = -2940, .z = -2500, .height = 34.37, .yaw = 2.5829933, .pitch = 0.1118905 },
     .{ .x = -2600, .z = -2600, .height = 25.74, .yaw = 2.8250234, .pitch = -0.0098305 },
+    // The hilltop over the cliff valley, turning left from the cliff, then the flowering bank
+    // (tools/world/overlook.zig).
+    .{ .x = -1000, .z = 1400, .height = 1.75, .yaw = 1.3217, .pitch = -0.1125, .fov = wide, .hour = late },
+    .{ .x = -999, .z = 1395, .height = 1.6, .yaw = 1.1135, .pitch = -0.0475, .fov = wide, .hour = late },
+    .{ .x = -997.2, .z = 1393.8, .height = 1.7, .yaw = 0.1348, .pitch = 0.1057, .fov = wide, .hour = late },
+    .{ .x = -997.2, .z = 1393.8, .height = 1.7, .yaw = -0.6963, .pitch = 0.2060, .fov = wide, .hour = late },
+    .{ .x = -997.2, .z = 1393.8, .height = 1.7, .yaw = -2.5950, .pitch = 0.3986, .fov = wide, .hour = late },
+    .{ .x = -996.7, .z = 1407.5, .height = 1.6, .yaw = 1.3126, .pitch = -0.1909, .fov = wide, .hour = late },
+    .{ .x = 2600, .z = -2700, .height = 1.9, .yaw = 3.0045, .pitch = 0.1711, .fov = wide, .hour = late },
+    .{ .x = 2600, .z = -2700, .height = 1.9, .yaw = 2.1391, .pitch = -0.2146, .fov = wide, .hour = late },
+    .{ .x = 2600, .z = -2700, .height = 1.9, .yaw = 1.7322, .pitch = -0.1820, .fov = wide, .hour = late },
+    .{ .x = 2599.4, .z = -2694.7, .height = 2.4, .yaw = 1.5851, .pitch = -0.5068, .fov = wide, .hour = late },
 };
+/// Where the sample opens.
+pub const start = 9;
+const wide = std.math.pi / 3.0;
+const late = 10.4;
 
 fn at(x: f32, z: f32) usize {
     const i: usize = @intFromFloat(@round((x + 4096) / 4));
@@ -107,13 +123,25 @@ pub fn dress(app: *bagel.App, w: *bagel.World) !void {
     });
     // Larger clumps occupy the gaps in the sward, with broad leaves around the flowering patches.
     try app.addGroundCover(meadow, &.{
-        .{ .mesh = sorrel, .rule = .{ .groups = 14, .copies = 8, .radius = 0.46, .scale = 3.5, .sink = 0.003, .align_normal = true, .seed = 12 } },
-        .{ .mesh = nettle, .rule = .{ .groups = 4, .copies = 6, .radius = 0.64, .scale = 2.3, .sink = 0.01, .seed = 13 } },
+        .{ .mesh = sorrel, .rule = .{ .groups = 2, .copies = 8, .radius = 0.46, .scale = 2.6, .sink = 0.003, .align_normal = true, .seed = 12 } },
+        .{ .mesh = nettle, .rule = .{ .groups = 11, .copies = 6, .radius = 0.64, .scale = 2.5, .sink = 0.01, .seed = 13 } },
         .{ .mesh = try app.addDetailMesh("grass_medium_02", .{ .minimum_px = 13, .switch_px = 0.001 }), .rule = .{ .groups = 18, .copies = 7, .scale = 2.7, .sink = 0.006, .seed = 10 } },
     });
     try app.addGroundCover(flowers, &.{
         .{ .mesh = nettle, .rule = .{ .groups = 6, .copies = 8, .radius = 0.51, .scale = 3.1, .sink = 0.009, .seed = 14 } },
         .{ .mesh = try app.addDetailMesh("celandine_01", .{ .minimum_px = 8, .switch_px = 0.001 }), .rule = .{ .groups = 22, .copies = 7, .scale = 1.92, .sink = 0.006, .seed = 11 } },
+    });
+    // Dark leafy growth fills the foot of the flowering bank, between the drifts of flowers.
+    for (moisture, meadow, flowers, 0..) |*thicket, grass, bloom, i| {
+        const dx = @as(f32, @floatFromInt(i % 2048)) * 4 - 4096 - stops[16].x;
+        const dz = @as(f32, @floatFromInt(i / 2048)) * 4 - 4096 - stops[16].z;
+        const near = std.math.clamp((34 - @sqrt(dx * dx + dz * dz)) / 14, 0, 1);
+        thicket.* = @trunc(near * @as(f32, @floatFromInt(@as(u32, grass) * (300 - @as(u32, bloom)) / 300)));
+    }
+    try app.addGroundCover(moisture, &.{
+        .{ .mesh = nettle, .rule = .{ .groups = 64, .copies = 9, .radius = 0.95, .scale = 3.3, .sink = 0.01, .seed = 18 } },
+        .{ .mesh = fern, .rule = .{ .groups = 16, .copies = 4, .radius = 0.9, .scale = 2.0, .sink = 0.02, .seed = 19 } },
+        .{ .mesh = sorrel, .rule = .{ .groups = 30, .copies = 7, .radius = 0.6, .scale = 3.6, .sink = 0.003, .align_normal = true, .seed = 20 } },
     });
     // Cluster exposed blocks on steep sections of the far bank. Sink the
     // back of each scan into the rock so that the ridge has a broken lip.

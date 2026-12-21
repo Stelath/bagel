@@ -156,6 +156,13 @@ pub fn build(gpa: std.mem.Allocator, placed: placement.Placed, ground: Ground, f
     return .{ .shape = shape, .look = look };
 }
 
+/// Whether the ground falls away faster than two in one within `h` metres of x, z.
+fn sheer(ground: Ground, x: f32, z: f32, h: f32) bool {
+    const g = ground.height(x, z);
+    for ([_][2]f32{ .{ h, 0 }, .{ -h, 0 }, .{ 0, h }, .{ 0, -h } }) |d| if (g - ground.height(x + d[0], z + d[1]) > 2 * h) return true;
+    return false;
+}
+
 const Texel = struct {
     t: [sub * sub]f32 = @splat(1),
     top: f32 = 0,
@@ -194,6 +201,8 @@ fn stampBand(c: anytype, band: usize) !void {
             const texel = &texels[(k - k0) * n + ix];
             const cx = c.origin + @as(f32, @floatFromInt(ix)) * h;
             const cz = c.origin + @as(f32, @floatFromInt(k)) * h;
+            // A crown over the edge of a cliff would hang down its face, which the maps cannot tell from ground.
+            if (p.position[1] - c.ground.height(cx, cz) > 6 or sheer(c.ground, cx, cz, h)) continue;
             for (0..sub) |sz| for (0..sub) |sx| {
                 const dx = cx + ((@as(f32, @floatFromInt(sx)) + 0.5) / sub - 0.5) * h - p.position[0];
                 const dz = cz + ((@as(f32, @floatFromInt(sz)) + 0.5) / sub - 0.5) * h - p.position[2];

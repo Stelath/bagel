@@ -179,7 +179,10 @@ float4 fs_main(VsOut input) : SV_Target {
         float3 normal = normalize(float3(tilt.x,2*step,tilt.y));
         float side = saturate(0.36+0.74*dot(normal,l));
         float shell = smoothstep(0.25,0.95,h/max(1,shape.r*255*HEIGHT_UNIT));
-        crown = lerp(0.26,1.04,side*(0.48+0.52*shell))*lerp(0.45,1.0,exp(-0.75*optical));
+        crown = lerp(0.10,0.80,side*(0.48+0.52*shell))*lerp(0.22,1.0,exp(-0.75*optical));
+        // The sprays within a crown, which the maps' texels are too coarse for.
+        float spray = 0.6*valueNoise(c.hit.xz*0.33,4096,77) + 0.4*valueNoise(c.hit.xz*0.71,8192,78);
+        crown *= lerp(lerp(0.40,1.66,smoothstep(0.2,0.8,spray)),1,smoothstep(1.2,3,level));
     }
     // Normals spread evenly about the vertical: the instances' turns about it average out over a texel.
     float tr = shape.a;

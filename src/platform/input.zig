@@ -46,6 +46,7 @@ pub const Key = enum(u8) {
     backspace,
     tab,
     space,
+    minus,
     right = 79,
     left,
     down,

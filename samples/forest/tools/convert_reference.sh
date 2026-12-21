@@ -10,7 +10,7 @@ convert() {
     name=$2
     shift 2
     blender --background --factory-startup --python-exit-code 1 --python "$tool" -- \
-        "$root/fab/$src" "$out/$name.glb" --leaf-texture-size 2048 --prune-twigs "$@"
+        "$root/fab/$src" "$out/$name.glb" --leaf-texture-size 2048 --prune-twigs --leaf-triangles 4 "$@"
 }
 birch="$root/fab/silver_birch_bark"
 if [ ! -d "$birch" ]; then birch="$root/dl3d/sources/fab/silver_birch_bark/files"; fi
@@ -24,6 +24,12 @@ convert tree_silver_birch_01_usd/Tree_Silver_Birch_01_A.usd birch \
 convert tree_english_oak_forest_01_usd/Tree_English_Oak_Forest_01_C.usd pasture_oak \
     --bark "$root/fab/oak_bark_thqpeg2s_4k" --leaf-atlas "$root/fab/oak_leaves_qkgnods2_2k" \
     --leaf-mean '#405c2d' --height 14 --spread 1.72 --triangles 535000 --wood-share 0.25 --forked-crown --leaf-scale 1.14
+
+# The bushy tree of forest edges and fields: a big beech drawn small, for its flat sprays of fine leaves, and set deep
+# so that they start near the grass.
+convert tree_european_beech_01_usd/Tree_European_Beech_01_A.USD field_beech \
+    --bark "$root/fab/beech_bark_vmhkcdsg_4k" --leaf-atlas "$root/fab/hazel_leaves_qgum42_2k" --bark-tint '#a89c88' \
+    --leaf-mean '#4a5e2b' --height 16.5 --sink 3.4 --spread 1.62 --triangles 620000 --wood-share 0.2 --leaf-scale 1.55
 
 # Rebuild the understory too when its original hazel scan is installed.
 if [ -f "$root/fab/tree_common_hazel_01_usd/Tree_Common_Hazel_01_A.usd" ] && [ -d "$root/fab/hazel_leaves_qgum42_2k" ]; then

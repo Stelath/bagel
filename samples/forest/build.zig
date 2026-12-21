@@ -37,7 +37,7 @@ pub fn build(b: *std.Build) void {
         .{ .id = "grass_medium_01", .node = "grass_medium_01_large_b_LOD0", .budget = 1600 },
         .{ .id = "shrub_02", .node = "shrub_02_b", .budget = 5400 },
     };
-    const count = base.len + 2 + @as(usize, @intFromBool(mixed)) + @as(usize, if (reference) 19 else 0);
+    const count = base.len + 2 + @as(usize, @intFromBool(mixed)) + @as(usize, if (reference) 20 else 0);
     const all = b.allocator.alloc(bagel.MeshSource, count + extra.len) catch @panic("OOM");
     var meshes = all[0..count];
     @memcpy(meshes[0..base.len], base);
@@ -119,6 +119,7 @@ pub fn build(b: *std.Build) void {
             .alpha_masks = b.allocator.dupe(bagel.MeshSource.AlphaMask, &.{.{ .material = "shrub_sorrel_01", .image = need(b, root, sorrel ++ "textures/shrub_sorrel_01_alpha_2k.png") }}) catch @panic("OOM"),
             .max_texture_size = 1024,
         };
+        meshes[26] = .{ .name = "field_beech", .source = need(b, root, foliagePath(b, root, "field_beech")), .wood_error = 2, .foliage_error = 1.25, .max_texture_size = 2048 };
         meshes[12] = .{ .name = "log", .source = need(b, root, "fab/mossy_tree_log_rdkeg_gltf_high/Mossy_Tree_Log_rdkeg_High.gltf"), .max_texture_size = 2048, .triangle_budget = 60000 };
         meshes[13] = .{ .name = "outcrop", .source = need(b, root, "fab/mossy_rock_formation_plfhy_gltf_high/Mossy_Rock_Formation_plFhY_High.gltf"), .max_texture_size = 2048, .triangle_budget = 85000 };
     }
@@ -268,7 +269,7 @@ fn localGround(b: *std.Build, root: []const u8, images: std.Build.LazyPath, refe
         const materials = [_]struct { id: []const u8, mean: [3]f32 }{
             .{ .id = "forest_leaves_03", .mean = .{ 0.085, 0.059, 0.032 } },
             // The ground under the blades, as dark as the self-shadowed sward over it, so gaps and the far meadow match.
-            .{ .id = "leafy_grass", .mean = .{ 0.032, 0.075, 0.0125 } },
+            .{ .id = "leafy_grass", .mean = .{ 0.056, 0.110, 0.0085 } },
         };
         for (materials, sets[0..materials.len]) |material, *set| {
             const stem = b.fmt("polyhaven/textures/{s}/{s}", .{ material.id, material.id });
@@ -385,7 +386,7 @@ const WorldBake = struct {
 
     /// The world's kinds in its canopy, each with its mesh's index in `blobs`: not shrubs and rocks, which instances
     /// beyond the hand-over draw at under a pixel, so in the canopy would cover meadows as forest.
-    const canopy_kinds = [_]struct { []const u8, usize }{ .{ "broadleaf", 0 }, .{ "conifer", 1 }, .{ "beech", 6 }, .{ "birch", 7 }, .{ "pasture_oak", 8 } };
+    const canopy_kinds = [_]struct { []const u8, usize }{ .{ "broadleaf", 0 }, .{ "conifer", 1 }, .{ "beech", 6 }, .{ "birch", 7 }, .{ "pasture_oak", 8 }, .{ "field_beech", 26 } };
 
     /// Generates a world `size` metres a side; returns the step and the folder.
     fn generate(w: WorldBake, b: *std.Build, size: u32) struct { *std.Build.Step.Run, std.Build.LazyPath } {

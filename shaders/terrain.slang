@@ -306,7 +306,7 @@ Surface groundSurface(float3 position, float3 normal, float3 p_dx, float3 p_dy, 
         if (ground.tiling[id].w > 0 && normal.y < 0.94) {
             // Retain broken mineral strata beyond the scan's last repeat.
             float exposed = (1 - smoothstep(0.63,0.94,normal.y)) * lerp(0.48,1,far);
-            colour *= lerp(float3(1), mineralTint(position,footprint), exposed);
+            colour *= lerp(float3(1), lerp(mineralTint(position,footprint), cliffTint(position,normal,footprint), smoothstep(0.85, 0.62, normal.y)), exposed);
         }
         if (ground.tiling[id].z > 0) {
             float bloom = ground_weights.SampleGrad(ground_sampler, float3(map, ground.tiling[id].z), p_dx.xz * scale, p_dy.xz * scale).r;
@@ -325,8 +325,21 @@ Surface groundSurface(float3 position, float3 normal, float3 p_dx, float3 p_dy, 
             float strand = valueNoise(position.xz * float2(11,6), 1024, 169);
             strand = lerp(0.5, strand, 1 - smoothstep(0.035, 0.17, footprint));
             float distant = smoothstep(15, 60, length(position - view.eye.xyz));
-            float flecks = smoothstep(0.58, 0.87, tuft) * smoothstep(0.34, 0.66, patch);
-            colour *= 0.61 + 0.18 * patch + 0.23 * tuft + 0.36 * swath;
+            float flecks = smoothstep(0.70, 0.93, valueNoise(position.xz * 7.3, 4096, 91)) * grain * smoothstep(0.34, 0.66, patch);
+            // Tufts a few pixels wide at every distance: two octaves of one fractal, crossed over as they shrink.
+            // Averaged along the pixel's long side, or a grazing view would draw them out into streaks.
+            bool tall = dot(p_dy.xz, p_dy.xz) > dot(p_dx.xz, p_dx.xz);
+            float2 along = tall ? p_dy.xz : p_dx.xz;
+            float octave = log2(max(2.4 * length(tall ? p_dx.xz : p_dy.xz), 0.25));
+            float sward = -0.5;
+            [unroll] for (int k = 0; k < 4; ++k) {
+                float2 at = (position.xz + along * (0.25 * k - 0.375)) * exp2(-floor(octave));
+                sward += 0.25 * lerp(valueNoise(at, 65536, 227), valueNoise(at * 0.5, 65536, 227), frac(octave));
+            }
+            colour *= lerp(1, tussock(position.xz), distant * (1 - smoothstep(0.06, 0.32, footprint)));
+            colour *= 0.69 + 0.18 * patch + 0.23 * tuft + 0.20 * swath + 0.75 * sward * distant;
+            // Under the blades the ground is in their shade; past them it stands in for their tips.
+            colour *= lerp(0.36, 1, smoothstep(14, 60, length(position - view.eye.xyz)));
             float2 tip = float2(tuft - 0.5, strand - 0.5);
             layer = normalize(layer + float3(tip.x, 0, tip.y) * (0.46 * distant));
             colour += bloom * (0.05 + 2.6 * flecks) * float3(0.125, 0.102, 0.025) * distant;

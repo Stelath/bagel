@@ -3,12 +3,18 @@
 //! wraps. Red is the clouds' shape, tiling fractal value noise remapped so that every value from 0 to 1 is equally
 //! common: `Weather.cloud_cover` is then the share covered, and `Weather.cloudMean` averages over values alone. Green is
 //! finer noise of the same kind, which shaders/sky.slang reads at a smaller scale to wear the clouds' edges.
+//! Blue and alpha hold the slices of a tiling volume of billows for the cloud volume, `billow_slices` cells of
+//! `billow_side` texels and a gutter: alpha is the slice above blue's, so one filtered read interpolates all three axes.
 
 const std = @import("std");
 
 pub const tile = 6000;
 pub const texels = 254;
 pub const side = texels + 2;
+pub const billow_side = 40;
+pub const billow_slices = 36;
+const billow_cell = billow_side + 2;
+const billow_columns = 6;
 
 /// `rgba16_float` texels, `side` rows of `side`, the top row first.
 pub fn map(allocator: std.mem.Allocator) ![]f16 {
@@ -31,7 +37,46 @@ pub fn map(allocator: std.mem.Allocator) ![]f16 {
         const k = (j + texels - 1) % texels * texels + (i + texels - 1) % texels;
         out[(j * side + i) * 4 ..][0..4].* = .{ @floatCast(shape[k]), @floatCast(detail[k]), 0, 0 };
     };
+    const volume = try allocator.alloc(f32, billow_side * billow_side * billow_slices);
+    defer allocator.free(volume);
+    for (0..billow_slices) |s| for (0..billow_side) |j| for (0..billow_side) |i| {
+        const at = [3]f32{ (@as(f32, @floatFromInt(i)) + 0.5) / billow_side, (@as(f32, @floatFromInt(j)) + 0.5) / billow_side, @as(f32, @floatFromInt(s)) / billow_slices };
+        volume[(s * billow_side + j) * billow_side + i] = 0.6 * billows(at, 3, 21) + 0.27 * billows(at, 6, 22) + 0.13 * billows(at, 12, 23);
+    };
+    try equalize(allocator, volume);
+    for (0..billow_slices) |s| for (0..billow_cell) |j| for (0..billow_cell) |i| {
+        const x = 1 + s % billow_columns * billow_cell + i;
+        const y = 1 + s / billow_columns * billow_cell + j;
+        const texel = (j + billow_side - 1) % billow_side * billow_side + (i + billow_side - 1) % billow_side;
+        const slice = billow_side * billow_side;
+        out[(y * side + x) * 4 ..][2..4].* = .{ @floatCast(volume[s * slice + texel]), @floatCast(volume[(s + 1) % billow_slices * slice + texel]) };
+    };
     return out;
+}
+
+/// Rounded lobes: 1 at the points of a jittered lattice that repeats every `period` cells, falling away from the nearest.
+fn billows(at: [3]f32, period: u32, seed: u32) f32 {
+    var cell: [3]u32 = undefined;
+    var in: [3]f32 = undefined;
+    for (at, &cell, &in) |v, *c, *f| {
+        const u = v * @as(f32, @floatFromInt(period));
+        c.* = @intFromFloat(@floor(u));
+        f.* = u - @floor(u);
+    }
+    var nearest: f32 = 3;
+    for (0..27) |k| {
+        const step = [3]u32{ @intCast(k % 3), @intCast(k / 3 % 3), @intCast(k / 9) };
+        var id: [3]u32 = undefined;
+        for (&id, cell, step) |*o, c, s| o.* = (c + period + s - 1) % period;
+        const lane = seed + 131 * id[2];
+        var d2: f32 = 0;
+        for (in, step, 0..) |f, s, axis| {
+            const d = @as(f32, @floatFromInt(s)) - 1 + hash(id[0], id[1], lane + 977 * @as(u32, @intCast(axis))) - f;
+            d2 += d * d;
+        }
+        nearest = @min(nearest, d2);
+    }
+    return 1 - @sqrt(nearest);
 }
 
 /// Octaves of value noise from `period` cells across the tile, doubling, each half the last's amplitude.
@@ -102,4 +147,14 @@ test "the cloud map wraps at its edges and holds every shape value equally often
     };
     try std.testing.expectApproxEqAbs(0.5, sum / (texels * texels), 1e-3);
     try std.testing.expectApproxEqAbs(0.25, @as(f32, @floatFromInt(below)) / (texels * texels), 1e-3);
+}
+
+test "a billow slice's gutter wraps and its alpha is the slice above" {
+    const m = try map(std.testing.allocator);
+    defer std.testing.allocator.free(m);
+    const last = billow_slices - 1;
+    const row = 1 + last / billow_columns * billow_cell + 7;
+    const column = 1 + last % billow_columns * billow_cell;
+    for (2..4) |channel| try std.testing.expectEqual(m[(row * side + column) * 4 + channel], m[(row * side + column + billow_side) * 4 + channel]);
+    for (0..billow_cell) |i| try std.testing.expectEqual(m[(8 * side + 1 + i) * 4 + 2], m[(row * side + column + i) * 4 + 3]);
 }

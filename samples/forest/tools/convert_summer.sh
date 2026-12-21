@@ -29,7 +29,7 @@ convert() {
     fi
     blender --background --factory-startup --python-exit-code 1 --python "$tool" -- \
         "$root/fab/$1" "$out/$2.glb" --bark "$root/fab/$3" --leaf-atlas "$leaves" \
-        "$colour" "$target" --triangles "$budget" --height "$7" --prune-twigs --wood-share 0.25 --leaf-texture-size "$resolution" --spread "$spread" --leaf-scale "$leaf_scale"
+        "$colour" "$target" --triangles "$budget" --height "$7" --prune-twigs --wood-share 0.25 --leaf-triangles 4 --leaf-texture-size "$resolution" --spread "$spread" --leaf-scale "$leaf_scale"
 }
 # Beech uses the smooth bark scan and the hazel sheet until a beech atlas is available.
 convert tree_european_beech_01_usd/Tree_European_Beech_01_B.USD beech beech_bark_vmhkcdsg_4k hazel_leaves_qgum42_2k '#bbefec' 310000 16 '#466435'

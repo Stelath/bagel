@@ -149,6 +149,8 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     Surface s = materialSurface(m, world, normal, back, uv_at, uv_dx, uv_dy, p_dx, p_dy, b0, b1, b2, b3, n0, n1, n2, n3, r0, r1, r2, r3, material_sampler);
     if (s.foliage) {
         s.base_color *= leafTint(inst.position);
+        // Scans of small plants carry the pale sheen of the light they were taken in.
+        if (m.wind.z == 0 && sky.ground_albedo.w > 0) s.base_color *= float3(0.50, 0.66, 0.34);
         // Retain close leaf normals, then share a broad lobe within each spray.
         if (m.wind.z > 0 && sky.sun_direction.w > 0) {
             float3 joint = rotate(inst.rotation,branchRoot(v[0].pivot.w)) * inst.scale;

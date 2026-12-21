@@ -174,14 +174,35 @@ float3 mineralTint(float3 position, float footprint) {
     return float3(1.05,0.99,0.89) * (0.54 + 0.42 * strata + 0.32 * rock + 0.08 * band);
 }
 
+float2 faceNoise(float along, float y, float footprint) {
+    // x: water stains down the face, y: broken rock.
+    float fine = 1 - smoothstep(0.8, 3.2, footprint);
+    along += 7 * (valueNoise(float2(along / 17, y / 29), 4096, 60) - 0.5);
+    float stain = 0.56 * valueNoise(float2(along / 31, y / 83), 2048, 61) + 0.29 * valueNoise(float2(along / 8.3, y / 41), 4096, 62) + 0.15 * lerp(0.5, valueNoise(float2(along / 1.7, y / 27), 4096, 63), fine);
+    float crack = 1 - smoothstep(0, 0.07, abs(valueNoise(float2(along / 8.3, y / 44), 4096, 64) - 0.5));
+    float blocks = 0.5 * valueNoise(float2(along / 6.1, y / 7.7), 4096, 65) + 0.5 * lerp(0.5, valueNoise(float2(along / 2.1, y / 2.6), 8192, 66), fine);
+    return float2(saturate((stain - 0.5) * 2.4 + 0.5) * (1 - 0.22 * crack), saturate((blocks - 0.5) * 2 + 0.5));
+}
+
+/// What a tall face's rock keeps of its colour: dark and streaked where it is sheer, pale and broken in the chutes that
+/// cut it, where it leans back.
+float3 cliffTint(float3 position, float3 normal, float footprint) {
+    float across = smoothstep(0.3, 0.7, normal.x * normal.x / max(dot(normal.xz, normal.xz), 1e-5));
+    float2 f = lerp(faceNoise(position.x, position.y, footprint), faceNoise(position.z, position.y, footprint), across);
+    float chute = smoothstep(0.24, 0.36, normal.y) * smoothstep(0.68, 0.56, normal.y);
+    float grit = 0.6 * valueNoise(float2(position.x + position.z, position.y * 0.55) * 0.42, 8192, 67) + 0.4 * f.y;
+    chute *= smoothstep(0.34, 0.60, grit);
+    return lerp(float3(0.58, 0.58, 0.57) * (0.30 + 1.15 * f.x) * (0.50 + 0.95 * f.y), float3(2.9, 2.8, 2.75) * (0.2 + 1.3 * grit), chute);
+}
+
 // Share one tint between the clustered and voxel representations. The
 // low-frequency field varies by stand, with a smaller per-tree offset.
 float3 leafTint(float3 origin, bool regional = false) {
     if (sky.ground_albedo.w == 0) return float3(1);
-    float stand = valueNoise(origin.xz * 0.034, 2048, 412);
+    float stand = 0.6 * valueNoise(origin.xz * 0.034, 2048, 412) + 0.4 * smoothstep(0.2, 0.8, valueNoise(origin.xz * 0.0085, 2048, 413));
     float tree = regional ? valueNoise(origin.xz * 0.18, 2048, 311) : hash01(asuint(origin.xz), 311);
     float t = saturate(0.52 * tree + 0.48 * stand);
-    float3 tint = lerp(float3(0.42, 0.59, 0.87), float3(1.04, 1.04, 1.08), t);
+    float3 tint = lerp(float3(0.36, 0.44, 0.36), float3(0.92, 0.90, 0.58), t);
     return lerp(float3(1), tint, sky.ground_albedo.w);
 }
 
@@ -197,7 +218,27 @@ float crownExposure(float3 world, float4 root) {
     float side = saturate(0.48 + 0.58 * dot(n, sky.sun_direction.xyz));
     float outside = smoothstep(0.3, 0.94, length(radial));
     float sun = lerp(0.26, 1.12, side * (0.56 + 0.44 * outside));
-    return lerp(1, sun, weight);
+    return lerp(1, sun, weight) * lerp(1, sprayLight(world - root.xyz, height, asuint(root.x)), smoothstep(0.06, 0.18, local.y));
+}
+
+/// A crown is made of sprays: flat-bottomed clumps of leaves whose tops catch the light and whose undersides and gaps
+/// are dark. The light on the leaf at `local` metres from the root of tree `seed`, about 1 on average.
+float sprayLight(float3 local, float height, uint seed) {
+    float3 p = local / clamp(0.13 * height, 0.8, 2.1) * float3(1, 2.7, 1);
+    float3 base = floor(p - 0.5);
+    float nearest = 1e9, second = 1e9;
+    float3 out_ = 0;
+    [unroll] for (uint i = 0; i < 8; ++i) {
+        float3 c = base + float3(i & 1, (i >> 1) & 1, i >> 2);
+        int3 k = int3(c);
+        uint2 key = uint2(uint(k.x) * 73856093u ^ uint(k.y) * 19349663u, uint(k.z) * 83492791u ^ seed);
+        float3 d = p - (c + 0.5 + 0.75 * (float3(hash01(key, 71), hash01(key, 72), hash01(key, 73)) - 0.5));
+        float r = dot(d, d);
+        if (r < nearest) { second = nearest; nearest = r; out_ = d; } else second = min(second, r);
+    }
+    float top = dot(out_, normalize(sky.sun_direction.xyz + float3(0, 0.7, 0)));
+    float gap = smoothstep(0, 0.22, sqrt(second) - sqrt(nearest));
+    return lerp(0.17, 1.80, smoothstep(-0.40, 0.52, top)) * lerp(0.62, 1.06, gap);
 }
 
 // A thin sheet passes a broad backlight lobe and a narrow forward peak.
@@ -207,7 +248,7 @@ float3 leafSun(float3 colour, float nl, float viewSun) {
     float3 transmission = lerp(colour, sqrt(saturate(colour)), 0.22 * forward);
     float grazing = 1 - abs(nl);
     return colour * (max(nl, 0) + 0.10 * grazing * grazing)
-        + transmission * (max(-nl, 0) * (0.73 + 0.27 * forward));
+        + transmission * (max(-nl, 0) * (0.62 + 0.18 * forward));
 }
 
 // Estimate how much of the crown above this point catches sun. The
@@ -229,7 +270,8 @@ float crownLight(float3 p, uint cascade, float fallback) {
 // Leaves inside a crown see less of the light around it. The gather already carries bounced light: adding more
 // here filled the crowns' shadows.
 float3 leafIndirect(float3 ambient, float openness) {
-    return ambient * (0.54 + 0.46 * openness);
+    // Deep in a crown that light has been through leaves, which keep its blue.
+    return ambient * (0.19 + 0.73 * openness) * lerp(float3(1.10, 1.0, 0.62), float3(1), openness);
 }
 
 /// Radiance leaving `s` towards `eye`, as the camera sees it, with the sun's light times `contact` and the specular
@@ -238,6 +280,8 @@ float3 shade(Surface s, float3 eye, float contact = 1, float specular = 1, float
 #ifdef WEATHER
     if (!wetted) wet(s.base_color, s.roughness, s.metallic, s.foliage, s.normal.y);
 #endif
+    // A leaf's ribs and curl break up its gloss. Grass comes with its own.
+    if (s.foliage && !groundLight) specular *= 0.4;
     float3 v = normalize(eye - s.position);
     float3 n = s.normal;
     float n_dot_v = max(dot(n, v), 1e-4);

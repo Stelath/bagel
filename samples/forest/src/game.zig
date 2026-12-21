@@ -30,14 +30,15 @@ pub fn init(app: *bagel.App) !void {
         .{ .kind = "beech", .mesh = "beech", .wind = .{ .wood = .wood, .foliage = .foliage } },
         .{ .kind = "birch", .mesh = "birch", .wind = .{ .wood = .wood, .foliage = .foliage } },
         .{ .kind = "pasture_oak", .mesh = "pasture_oak", .wind = .{ .wood = .wood, .foliage = .foliage } },
+        .{ .kind = "field_beech", .mesh = "field_beech", .wind = .{ .wood = .wood, .foliage = .foliage } },
     };
-    const used: usize = if (reference) kinds.len else if (world.populated("beech")) kinds.len - 2 else kinds.len - 3;
+    const used: usize = if (reference) kinds.len else if (world.populated("beech")) kinds.len - 3 else kinds.len - 4;
     try app.drawWorld(.{
         .kinds = kinds[0..used],
         // The ground sets build.zig bakes, each over the weight map the world tool writes for it (tools/world/cover.zig).
         .ground = &.{
             .{ .set = "litter", .map = "ground_litter", .relief = if (reference) 0.026 else 0, .blades = if (reference) .{ .rosettes = true, .density = 14, .height = 0.185, .colour = .{ 0.056, 0.138, 0.026 } } else .{ .rosettes = true, .density = 32, .height = 0.32, .colour = .{ 0.074, 0.148, 0.033 } } },
-            .{ .set = "meadow", .map = "ground_meadow", .flowers = "density_flowers", .blades = if (reference) .{ .density = 555, .height = 0.36, .colour = .{ 0.065, 0.136, 0.023 } } else .{ .density = 400, .height = 0.35, .colour = .{ 0.085, 0.175, 0.026 } } },
+            .{ .set = "meadow", .map = "ground_meadow", .flowers = "density_flowers", .blades = if (reference) .{ .density = 620, .height = 0.45, .colour = .{ 0.064, 0.138, 0.0120 } } else .{ .density = 400, .height = 0.35, .colour = .{ 0.085, 0.175, 0.026 } } },
             .{ .set = "moss", .map = "ground_moss" },
             .{ .set = "rock", .map = "ground_rock", .excludes_grass = true, .relief = 0.036 },
             .{ .set = "pebbles", .map = "ground_pebbles", .excludes_grass = true, .relief = 0.054 },
@@ -65,20 +66,23 @@ pub fn init(app: *bagel.App) !void {
         app.environment.tone_curve = .agx_detail;
         app.error_px = 0.74;
         app.setEffects(.{ .screen_bounce = true, .irradiance_volume = true, .fine_casters = true, .voxel_switch_px = 28, .grass_range = 1.55 });
-        app.camera.fov_y = 0.88;
-        app.environment.time_of_day = 9.35;
         app.environment.foliage_variation = 0.80;
         app.environment.tree_height = 15;
+        app.environment.far_ridges = 1050;
+        // A clearer noon blue than the standard air's, which AgX turns towards violet.
+        app.environment.atmosphere.rayleigh_scattering[1] = 15.4e-6;
         app.environment.ground_albedo = .{ 0.155, 0.185, 0.096 };
         if (sky.cloud_cover == 0 and sky.fog_density == 0 and sky.wetness == 0) {
             sky.cloud_height = 1160;
-            sky.cloud_cover = 0.285;
+            sky.cloud_cover = 0.215;
             sky.cloud_depth = 10;
             sky.wind_speed = 2.6;
             sky.wind_direction = 0.65;
-            sky.fog_density = 0.00004;
+            sky.fog_density = 0.00011;
             sky.fog_shadow_range = 58;
             sky.fog_falloff = 700;
+            // Here in their drift the clouds leave the meadow, the cliff and the bank in the sun.
+            app.environment.seconds = 18576;
         }
         sky.cloud_thickness = 360;
         app.environment.exposure_compensation = 1.17;

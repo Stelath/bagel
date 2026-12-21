@@ -99,6 +99,9 @@ bool sphereInFrustum(float3 c, float r) {
     return true;
 }
 
+/// The tallest blade over its layer's mean height: a flower in a big clump on a tussock.
+static const float TALLEST = 3.7; // grass.zig's tallest
+
 /// Height (11 bits), facing (6), shelter (2), layer (3), variant (2) and wind lean (8).
 uint packBlade(float height, float angle, uint layer, float shelter) {
     uint h = min(uint(height * 1000 + 0.5), 2047u);
@@ -154,7 +157,7 @@ void cs_main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
                 float grow = saturate((quota - float(i)) / max(0.25 * quota, 1));
                 float end = smoothstep(0, 1, saturate((grass.radius - d) / (GRASS_SHRINK * grass.radius)));
                 float width = 0.016 * max(d, grass.near) / grass.near / grassKept(grass, d);
-                float max_h = grass.layers[layer].colour.a * 2.57 * grow * end;
+                float max_h = grass.layers[layer].colour.a * TALLEST * grow * end;
                 float pad = grass.layers[layer].flowers.y > 0 ? 0.6 : 0;
                 if (max_h > 0.004 && sphereInFrustum(root + float3(0, 0.5 * max_h, 0), max_h + width + pad)) {
                     // The nearest and second-nearest clump centres of a jittered grid.
@@ -191,16 +194,16 @@ void cs_main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
                         float patch = valueNoise(xz * float2(0.32, 0.21), 1024, 72);
                         float tuft = valueNoise(xz * 1.75, 1024, 196);
                         float swath = valueNoise(xz * float2(0.11,0.19),1024,195);
-                        height *= mgrow * lerp(0.29,1.12,smoothstep(0.22,0.76,0.52*patch+0.30*tuft+0.18*swath));
+                        height *= mgrow * lerp(0.29,1.12,smoothstep(0.22,0.76,0.52*patch+0.30*tuft+0.18*swath)) * (0.42 + 0.60 * tussock(xz));
                         float form = hash01(uint2(i, seed), 81);
                         variant = form < 0.035 + 0.255 * smoothstep(0.36,0.77,tuft) ? 1 : 0;
                         if (form < 0.10) {
                             float2 atMap = (xz - terrain.origin) / terrain.map_spacing;
                             int2 texel = int2(clamp(floor(atMap + 0.5), 0, float(terrain.map_texels - 1)));
                             float field = ground_weights.Load(int4(texel, plane, 0)).r;
-                            if (form < field * 0.082 * smoothstep(0.35,0.68,valueNoise(xz * 0.75,1024,41))) variant = 2;
+                            if (form < field * 0.075 * smoothstep(0.50,0.74,valueNoise(xz * 0.55,1024,41))) variant = 2;
                         }
-                        if (variant == 2) height *= 1.3;
+                        if (variant == 2) height *= seedPlume(xz) ? 1.75 : 1.3;
                         if (variant == 1) height *= 0.7;
                     }
                     float2 away = xz - centre;
@@ -230,6 +233,8 @@ void cs_main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
                     keep = height > 0.004 && sphereInFrustum(root + float3(0, 0.5 * height, 0), height + width);
                     float lod_at = 0.8 + 0.4 * hash01(uint2(i, seed), 11);
                     level = d < grass.lod1 * lod_at ? 0 : (d < grass.lod2 * lod_at ? 1 : 2);
+                    // A bloom keeps its head for as long as it is seen.
+                    if (variant == 2) level = min(level, 1);
                     blade = uint4(asuint(root), packBlade(height, angle, layer, t.bank.y) | (variant << 22));
 #ifdef WIND
                     blade.w |= grassSway(view.wind, blade) << 24;

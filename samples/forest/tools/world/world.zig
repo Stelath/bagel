@@ -223,6 +223,7 @@ pub fn generate(gpa: std.mem.Allocator, io: std.Io, p: Params) !World {
             const original = try gpa.dupe(f32, h);
             defer gpa.free(original);
             site.weather(h, filled, n, spacing, original);
+            try @import("overlook.zig").terrain(gpa, h, n, spacing);
         }
         @memcpy(filled, h);
         stream.carve(h, filled, n, spacing, s, water_params);

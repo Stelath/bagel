@@ -610,8 +610,8 @@ static const float GRASS_SWAY = 0.9;
 
 float bladeBend(uint4 b) {
     uint variant = (b.w >> 22) & 3;
-    float bend = 0.27 + 0.73 * hash01(b.xz, 12);
-    if (variant == 1) bend += 0.28;
+    float bend = 0.21 + 0.57 * hash01(b.xz, 12);
+    if (variant == 1) bend += 0.22;
     if (variant == 2) bend *= 0.4;
     // Exclude the time-dependent lean and distance-dependent height from the seed.
     if (variant == 3) bend = 0.62 + 0.28 * hash01(uint2(b.x, (b.w >> 11) & 63), 44);
@@ -649,7 +649,7 @@ uint grassSway(Wind w, uint4 b) {
 
 /// Of the grass's radius, the last share over which blades shrink to nothing.
 static const float GRASS_SHRINK = 0.25;
-static const float GRASS_THIN = 0.35;
+static const float GRASS_THIN = 0.7;
 
 /// Of the blades `d` metres from the eye, the share kept past the second level's end, each the wider for those
 /// left out, so the far level draws fewer triangles for the same cover.
@@ -658,10 +658,10 @@ float grassKept(Grass g, float d) {
 }
 
 /// How far a blade `d` metres from the eye has turned to the ground's look, 0 to 1: the ground layer's colour, the
-/// ground's normal and its light (no contact shadow), over the whole radius, so blades look like the ground before
-/// they shrink and show it, and the sward darker than the ground fades in over as many rows as it can.
+/// ground's normal and its light (no contact shadow), over the outer part, so blades look like the ground before
+/// they shrink and show it, and stay blades until then.
 float grassBlend(Grass g, float d) {
-    return smoothstep(0, g.radius, d);
+    return smoothstep(0.6 * g.radius, 0.97 * g.radius, d);
 }
 
 /// The indirect light's clipmap (src/render/gi.zig): GI_LEVELS levels of GI_DIM cells, level L's 2^L metres a side,
@@ -725,6 +725,22 @@ float valueNoise(float2 p, uint period, uint salt) {
     float d = hashCell(c + int2(0, 1), period, salt);
     float e = hashCell(c + int2(1, 1), period, salt);
     return lerp(lerp(a, b, f.x), lerp(d, e, f.x), f.y);
+}
+
+/// The light a meadow's tussocks and the hollows between them keep, about 1 on average: the blades and the ground that
+/// takes over from them agree on it.
+float tussock(float2 p) {
+    return 0.46 + 1.08 * smoothstep(0.22, 0.78, 0.65 * valueNoise(p * 0.8, 4096, 47) + 0.35 * valueNoise(p * 1.9, 4096, 48));
+}
+
+/// 0 where the flowers of a valley are orange, 1 where they are cream and stand taller.
+float flowerValley(float2 p) {
+    return smoothstep(0.25, 0.75, 0.5 + 0.5 * sin(dot(p, float2(0.00042, -0.00042))));
+}
+
+/// Whether the flower rooted at `p` is a tan seed plume, which grow in stands in the cream valleys.
+bool seedPlume(float2 p) {
+    return flowerValley(p) > 0.5 && hash01(asuint(p), 14) > 0.35 && valueNoise(p * 0.23, 4096, 49) > 0.78;
 }
 
 // Wind-blown soil breaks up the border of a non-growing material.
