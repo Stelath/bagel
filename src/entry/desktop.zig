@@ -126,8 +126,6 @@ pub fn main(init: std.process.Init) !u8 {
             weather = switch (std.meta.stringToEnum(enum { clear, partly, overcast, foggy_morning, after_rain }, value orelse return usage()) orelse return usage()) {
                 inline else => |name| @field(bagel.Weather, @tagName(name)),
             };
-        } else if (std.mem.eql(u8, args[i], "--wind")) {
-            wind = std.fmt.parseFloat(f32, value orelse return usage()) catch return usage();
         } else if (std.mem.eql(u8, args[i], "--switch")) {
             switch_px = std.fmt.parseFloat(f32, value orelse return usage()) catch return usage();
         } else if (std.mem.eql(u8, args[i], "--time")) {

@@ -266,6 +266,8 @@ fn addDesktop(
         .name = game.name,
         .root_module = entryModule(b, engine, game, meshes, ground, "src/entry/desktop.zig", target, optimize, gpu),
     });
+    // The default 16 MB overflows in a Debug build's self-test, which sets up renderers three frames deep: 25 MB.
+    exe.stack_size = 32 << 20;
     b.installArtifact(exe);
     for (meshes, game.meshes[0..meshes.len]) |blob, mesh|
         b.getInstallStep().dependOn(&b.addInstallFileWithDir(blob, .bin, b.fmt("{s}.bglm", .{mesh.name})).step);

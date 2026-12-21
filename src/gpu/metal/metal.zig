@@ -331,9 +331,10 @@ pub const Device = struct {
         const h = @max(1, msg(usize, texture, "height", .{}) >> @intCast(level));
         const format = msg(usize, texture, "pixelFormat", .{});
         // A compressed level is copied a row of 4x4 blocks at a time.
-        const rows = if (format >= pixel_bc5_rg_unorm and format <= pixel_bc7_rgba_unorm_srgb) (h + 3) / 4 else h;
+        const compressed = format >= pixel_bc5_rg_unorm and format <= pixel_bc7_rgba_unorm_srgb;
+        const rows = if (compressed) (h + 3) / 4 else h;
         const row = data.len / rows;
-        std.debug.assert(data.len == rows * row and row % ((w + 3) / 4) == 0);
+        std.debug.assert(data.len == rows * row and row % (if (compressed) (w + 3) / 4 else w) == 0);
         // Batch in-frame mip uploads with geometry. Metal retains their sources through completion.
         const slot = &self.slots[self.slot_index];
         const offset = if (self.active_cmd != null) self.stageOffset(slot, data.len, 256) else null;
