@@ -19,41 +19,76 @@ StructuredBuffer<Material> materials;
 Texture2DArray<float4> b0, b1, b2, b3;
 SamplerState material_sampler;
 
-struct VsOut {
+struct VsOutOpaque {
+    float4 position : SV_Position;
+    nointerpolation uint id : ID;
+};
+
+struct VsOutAlpha {
     float4 position : SV_Position;
     float2 uv : TEXCOORD;
     nointerpolation uint id : ID;
-    nointerpolation uint material : MATERIAL;
-    nointerpolation uint dither : DITHER;
+    nointerpolation uint mat_dither : MATDITHER;
 };
 
 [shader("vertex")]
-VsOut vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
-    VsOut o;
-    o.position = float4(0, 0, 0, 1);
+VsOutOpaque vs_opaque(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
+    VsOutOpaque o;
+    o.position = float4(0, 0, -1, 1);
+    uint pair = list.index * view.stride + (list.top != 0 ? view.stride - 1 - iid : iid);
+    o.id = pair << 7 | vid / 3;
+    Pair p = draws[pair];
+    Cluster cl = clusters[p.cluster & CLUSTER_MASK];
+    // Every pair draws the most indices a cluster can have; the unused tail clip-rejects before setup.
+    if (vid >= triangleCount(cl) * 3) return o;
+    Instance inst = instances[p.instance];
+    Vertex v = vertices[indices[cl.index_offset + vid]];
+    float3 world = inst.position + rotate(inst.rotation, v.position) * inst.scale;
+#ifdef WIND
+    if (windStrength(view.wind, inst.position) > 0) {
+        float4 r = materials[materialIndex(cl)].wind;
+        if (any(r > 0)) world += windOffset(view.wind, windAt(view.wind, inst.position), r, v.position * inst.scale);
+    }
+#endif
+    o.position = mul(view.view_proj, float4(world, 1.0));
+    return o;
+}
+
+[shader("vertex")]
+VsOutAlpha vs_alpha(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
+    VsOutAlpha o;
+    o.position = float4(0, 0, -1, 1);
     o.uv = float2(0, 0);
     uint pair = list.index * view.stride + (list.top != 0 ? view.stride - 1 - iid : iid);
     o.id = pair << 7 | vid / 3;
     Pair p = draws[pair];
     Cluster cl = clusters[p.cluster & CLUSTER_MASK];
-    o.material = materialIndex(cl);
-    o.dither = p.cluster >> 28;
-    // Every pair draws the most indices a cluster can have; the unused tail collapses to one point.
+    uint mat = materialIndex(cl);
+    o.mat_dither = mat | ((p.cluster >> 28) << 24);
     if (vid >= triangleCount(cl) * 3) return o;
     Instance inst = instances[p.instance];
     Vertex v = vertices[indices[cl.index_offset + vid]];
-#ifdef WIND
     float3 world = inst.position + rotate(inst.rotation, v.position) * inst.scale;
+#ifdef WIND
     if (windStrength(view.wind, inst.position) > 0) {
-        float4 r = materials[o.material].wind;
+        float4 r = materials[mat].wind;
         if (any(r > 0)) world += windOffset(view.wind, windAt(view.wind, inst.position), r, v.position * inst.scale);
     }
-    o.position = mul(view.view_proj, float4(world, 1.0));
-#else
-    o.position = mul(view.view_proj, float4(inst.position + rotate(inst.rotation, v.position) * inst.scale, 1.0));
 #endif
+    o.position = mul(view.view_proj, float4(world, 1.0));
     o.uv = float2(v.u, v.v);
     return o;
+}
+
+[shader("vertex")]
+float4 vs_shadow(uint vid : SV_VertexID, uint iid : SV_InstanceID) : SV_Position {
+    uint pair = list.index * view.stride + (list.top != 0 ? view.stride - 1 - iid : iid);
+    Pair p = draws[pair];
+    Cluster cl = clusters[p.cluster & CLUSTER_MASK];
+    if (vid >= triangleCount(cl) * 3) return float4(0, 0, -1, 1);
+    Instance inst = instances[p.instance];
+    Vertex v = vertices[indices[cl.index_offset + vid]];
+    return mul(view.view_proj, float4(inst.position + rotate(inst.rotation, v.position) * inst.scale, 1.0));
 }
 
 /// The alpha test's cutoff at `pixel`: the material's, or with `view.frame` set, hashed by pixel and frame within half
@@ -70,27 +105,28 @@ float cutoffAt(float cutoff, uint2 pixel) {
 }
 
 [shader("fragment")]
-uint fs_opaque(VsOut input) : SV_Target {
+uint fs_opaque(VsOutOpaque input) : SV_Target {
     return input.id;
 }
 
 [shader("fragment")]
-uint fs_alpha(VsOut input) : SV_Target {
-    if ((bayer(uint2(input.position.xy)) ^ view.dither) < input.dither) discard;
-    Material m = materials[input.material];
+uint fs_alpha(VsOutAlpha input) : SV_Target {
+    uint2 px = uint2(input.position.xy);
+    if ((bayer(px) ^ view.dither) < (input.mat_dither >> 24)) discard;
+    Material m = materials[input.mat_dither & 0xffffffu];
     float4 base = materialTexel(m.base_color_texture, 1, b0, b1, b2, b3, material_sampler, input.uv, ddx(input.uv), ddy(input.uv));
-    if (base.a * m.base_color_factor.a < cutoffAt(m.alpha_cutoff, uint2(input.position.xy))) discard;
+    if (base.a * m.base_color_factor.a < cutoffAt(m.alpha_cutoff, px)) discard;
     return input.id;
 }
 
 /// The sun's shadow maps (src/render/shadow.zig): depth only.
 [shader("fragment")]
-void fs_shadow(VsOut input) {}
+void fs_shadow(float4 position : SV_Position) {}
 
 [shader("fragment")]
-void fs_shadow_alpha(VsOut input) {
-    if (bayer(uint2(input.position.xy)) < input.dither) discard;
-    Material m = materials[input.material];
+void fs_shadow_alpha(VsOutAlpha input) {
+    if (bayer(uint2(input.position.xy)) < (input.mat_dither >> 24)) discard;
+    Material m = materials[input.mat_dither & 0xffffffu];
     float4 base = materialTexel(m.base_color_texture, 1, b0, b1, b2, b3, material_sampler, input.uv, ddx(input.uv), ddy(input.uv));
     if (base.a * m.base_color_factor.a < m.alpha_cutoff) discard;
 }

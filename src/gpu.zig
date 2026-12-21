@@ -300,6 +300,18 @@ pub const RenderPipelineDesc = struct {
     bindings: []const Binding,
 };
 
+pub const MeshPipelineDesc = struct {
+    module: ShaderModule,
+    mesh_entry: [:0]const u8,
+    fragment_entry: [:0]const u8,
+    color_format: ?TextureFormat,
+    depth: ?DepthState = null,
+    cull_mode: CullMode,
+    blend: bool = false,
+    bindings: []const Binding,
+    workgroup_size: u32 = 64,
+};
+
 pub const ComputePipelineDesc = struct {
     module: ShaderModule,
     entry: [:0]const u8,
@@ -336,7 +348,7 @@ pub const DepthTarget = struct {
 };
 
 const required = .{
-    .{ "Device", .{ "init", "deinit", "size", "colorFormat", "supports", "resize", "createBuffer", "writeBuffer", "createTexture", "writeTexture", "destroyTexture", "createSampler", "createShaderModule", "createRenderPipeline", "createComputePipeline", "createBindGroup", "beginFrame", "readback", "gpuTime", "timePasses", "passTimes" } },
+    .{ "Device", .{ "init", "deinit", "size", "colorFormat", "supports", "supportsMeshShaders", "resize", "createBuffer", "writeBuffer", "createTexture", "writeTexture", "destroyTexture", "createSampler", "createShaderModule", "createRenderPipeline", "createMeshPipeline", "createComputePipeline", "createBindGroup", "beginFrame", "readback", "gpuTime", "timePasses", "passTimes" } },
     .{ "Buffer", .{} },
     .{ "Texture", .{} },
     .{ "Sampler", .{} },
@@ -346,7 +358,7 @@ const required = .{
     .{ "BindGroup", .{} },
     .{ "Frame", .{ "beginComputePass", "beginRenderPass", "readBuffer", "readPixels", "readTexture", "present" } },
     .{ "ComputePass", .{ "setPipeline", "setBindGroup", "dispatch", "end" } },
-    .{ "RenderPass", .{ "setPipeline", "setBindGroup", "setVertexBuffer", "setIndexBuffer", "draw", "drawIndexedIndirect", "end" } },
+    .{ "RenderPass", .{ "setPipeline", "setBindGroup", "setVertexBuffer", "setIndexBuffer", "draw", "drawIndexedIndirect", "drawMeshTasksIndirect", "end" } },
 };
 
 fn checked(comptime B: type) type {

@@ -163,6 +163,11 @@ pub const Device = struct {
         return !gpu.compressed(format) or self.bc;
     }
 
+    pub fn supportsMeshShaders(self: *const Device) bool {
+        _ = self;
+        return false;
+    }
+
     pub fn createBuffer(self: *Device, desc: gpu.BufferDesc) !Buffer {
         const u = desc.usage;
         var usage: u32 = 0;
@@ -265,6 +270,11 @@ pub const Device = struct {
         var buf: [2048]u8 = undefined;
         const text = try std.fmt.bufPrint(&buf, "{f}", .{std.json.fmt(json, .{ .emit_null_optional_fields = false })});
         return wgpu.createRenderPipeline(self.device, desc.module, text.ptr, text.len);
+    }
+
+    pub fn createMeshPipeline(self: *Device, desc: gpu.MeshPipelineDesc) !RenderPipeline {
+        _ = .{ self, desc };
+        return error.Unsupported;
     }
 
     pub fn createComputePipeline(self: *Device, desc: gpu.ComputePipelineDesc) !ComputePipeline {
@@ -458,6 +468,11 @@ pub const RenderPass = struct {
 
     pub fn drawIndexedIndirect(self: *RenderPass, args: Buffer, offset: u64) void {
         wgpu.drawIndexedIndirect(self.pass, args, @intCast(offset));
+    }
+
+    pub fn drawMeshTasksIndirect(self: *RenderPass, args: Buffer, offset: u64) void {
+        _ = .{ self, args, offset };
+        unreachable;
     }
 
     pub fn end(self: *RenderPass) void {

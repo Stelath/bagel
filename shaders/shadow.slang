@@ -20,16 +20,29 @@ float gradientNoise(float2 pixel) {
     return frac(52.9829189 * frac(dot(pixel, float2(0.06711056, 0.00583715))));
 }
 
-/// The sun's visibility at `position`, 0 to 1, and the cascade read (CASCADES for none); `geo` is the unit
-/// geometric normal, either way round.
-float sunVisibility(float3 position, float3 geo, out uint cascade) {
+/// Precomputed Vogel spiral offsets for 8 taps (`sqrt((i + 0.5) / 8) * RADIUS * (cos, sin)(i * 2.39996323)`), rotated
+/// per pixel by one `sincos(angle)` instead of 8 `sin`/`cos`/`sqrt` calls.
+static const float2 VOGEL[TAPS] = {
+    float2(0.37500000, 0.00000000),
+    float2(-0.47926384, 0.43885016),
+    float2(0.07253437, -0.83539075),
+    float2(0.61942279, 0.77341366),
+    float2(-1.12437284, -0.05981928),
+    float2(0.95575368, -0.79311264),
+    float2(-0.22026528, 1.33500195),
+    float2(-0.77939326, -1.22449720),
+};
+
+/// `sunVisibility` when the caller already projected `position` through `sky.view_proj` to `screen_uv`.
+float sunVisibilityUv(float3 position, float3 geo, float2 screen_uv, out uint cascade) {
     cascade = CASCADES;
     float3 l = sky.sun_direction.xyz;
     float3 n = dot(geo, l) < 0 ? -geo : geo;
     float n_dot_l = dot(n, l);
     float offset = 1 + 2 * sqrt(saturate(1 - n_dot_l * n_dot_l));
-    float4 s = mul(sky.view_proj, float4(position, 1));
-    float angle = 2 * PI * gradientNoise(floor((s.xy / s.w * float2(0.5, -0.5) + 0.5) * shadow.screen) + 5.588238 * float(shadow.frame & 63));
+    float angle = 2 * PI * gradientNoise(floor(screen_uv * shadow.screen) + 5.588238 * float(shadow.frame & 63));
+    float sa, ca;
+    sincos(angle, sa, ca);
     float visible = 1;
     for (uint k = 0; k < shadow.count; k++) {
         float4 c = shadow.cascade[k];
@@ -38,10 +51,9 @@ float sunVisibility(float3 position, float3 geo, out uint cascade) {
         float2 uv = p.xy * float2(0.5, -0.5) + 0.5;
         float reference = p.z + c.x / c.y;
         float sum = 0;
-        for (uint i = 0; i < TAPS; i++) {
-            // Vogel's spiral: even over the disc for any count.
-            float t = float(i) * 2.39996323 + angle;
-            float2 at = uv + sqrt((float(i) + 0.5) / TAPS) * RADIUS * c.z * float2(cos(t), sin(t));
+        [unroll] for (uint i = 0; i < TAPS; i++) {
+            float2 d = VOGEL[i];
+            float2 at = uv + c.z * float2(d.x * ca - d.y * sa, d.x * sa + d.y * ca);
             sum += shadow_maps.SampleCmpLevelZero(shadow_compare, float3(at, float(k)), reference);
         }
         visible = sum / TAPS;
@@ -58,6 +70,14 @@ float sunVisibility(float3 position, float3 geo, out uint cascade) {
     visible *= cloudShadow(position);
 #endif
     return visible;
+}
+
+/// The sun's visibility at `position`, 0 to 1, and the cascade read (CASCADES for none); `geo` is the unit
+/// geometric normal, either way round.
+float sunVisibility(float3 position, float3 geo, out uint cascade) {
+    float4 s = mul(sky.view_proj, float4(position, 1));
+    float2 screen_uv = s.xy / s.w * float2(0.5, -0.5) + 0.5;
+    return sunVisibilityUv(position, geo, screen_uv, cascade);
 }
 
 /// A colour per cascade, white for none, for the debugging tint.

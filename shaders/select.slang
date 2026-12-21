@@ -74,15 +74,20 @@ bool hidden(float3 centre, float radius) {
     uint2 pa = uint2(a);
     uint2 pb = uint2(b);
     uint extent = max(pb.x - pa.x, pb.y - pa.y) + 1;
-    // The level whose texels are 2^(k+1) pixels wide, at least `extent`, so the rectangle meets two texels a side at most.
-    uint k = min(extent <= 2 ? 0 : firstbithigh(extent - 1), occlusion.levels - 1);
+    // One level finer than 2x2: the rectangle spans at most 4x4 texels, culling tighter while staying conservative.
+    uint k = min(extent <= 4 ? 0 : firstbithigh(extent - 1) - 1, occlusion.levels - 1);
     uint4 l = occlusion.level[k];
     uint2 ta = pa >> (k + 1);
     uint2 tb = pb >> (k + 1);
-    float farthest = min(min(pyramid[l.z + ta.y * l.x + ta.x], pyramid[l.z + ta.y * l.x + tb.x]),
-                         min(pyramid[l.z + tb.y * l.x + ta.x], pyramid[l.z + tb.y * l.x + tb.x]));
-    // Reversed depth: the sphere's nearest point is at near / near_w, and is hidden when farther than every texel.
-    return occlusion.near / near_w < farthest;
+    // Reversed depth: the sphere's nearest point is at near / near_w, and is hidden only when farther than every texel.
+    float nearest_z = occlusion.near / near_w;
+    for (uint y = ta.y; y <= tb.y; y++) {
+        uint row = l.z + y * l.x;
+        for (uint x = ta.x; x <= tb.x; x++) {
+            if (nearest_z >= pyramid[row + x]) return false;
+        }
+    }
+    return true;
 }
 
 /// Whether every triangle of a one-sided cluster faces away from the eye, from every point of its sphere: the eye

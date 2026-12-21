@@ -141,6 +141,20 @@ Surface groundSurface(float3 position, float3 normal, float3 p_dx, float3 p_dy) 
     proj[0].weight /= psum;
     proj[1].weight /= psum;
 
+    // Project world position and screen derivatives once per active plane (reused across all layers and maps).
+    static const float2x2 SECOND_TURN_MAT = float2x2(SECOND_TURN.x, -SECOND_TURN.y, SECOND_TURN.y, SECOND_TURN.x) * (1 / SECOND_REPEAT);
+    float2 p_uv[2], p_dx2[2], p_dy2[2];
+    float2 t_uv[2], t_dx2[2], t_dy2[2];
+    [unroll] for (uint p = 0; p < 2; p++) {
+        Projection pr = proj[p];
+        p_uv[p] = float2(dot(position, pr.u), -dot(position, pr.up));
+        p_dx2[p] = float2(dot(p_dx, pr.u), -dot(p_dx, pr.up));
+        p_dy2[p] = float2(dot(p_dy, pr.u), -dot(p_dy, pr.up));
+        t_uv[p] = mul(SECOND_TURN_MAT, p_uv[p]);
+        t_dx2[p] = mul(SECOND_TURN_MAT, p_dx2[p]);
+        t_dy2[p] = mul(SECOND_TURN_MAT, p_dy2[p]);
+    }
+
     // Each blended layer's colour and height, from its two repeats and its mean, by how many pixels each repeat spans.
     float footprint = sqrt(length(p_dx) * length(p_dy));
     float weights[BLEND_LAYERS];
@@ -158,16 +172,10 @@ Surface groundSurface(float3 position, float3 normal, float3 p_dx, float3 p_dy) 
         float4 second = 0;
         if (weights[j] > 0) {
             [unroll] for (uint p = 0; p < 2; p++) {
-                Projection pr = proj[p];
-                if (pr.weight <= 0) continue;
-                float2 uv = float2(dot(position, pr.u), -dot(position, pr.up)) * r;
-                float2 dx = float2(dot(p_dx, pr.u), -dot(p_dx, pr.up)) * r;
-                float2 dy = float2(dot(p_dy, pr.u), -dot(p_dy, pr.up)) * r;
-                if (near < 1) first += pr.weight * ground_color.SampleGrad(ground_sampler, float3(uv, id), dx, dy);
-                if (near > 0 && far < 1) {
-                    float2x2 turn = float2x2(SECOND_TURN.x, -SECOND_TURN.y, SECOND_TURN.y, SECOND_TURN.x) * (1 / SECOND_REPEAT);
-                    second += pr.weight * ground_color.SampleGrad(ground_sampler, float3(mul(turn, uv), id), mul(turn, dx), mul(turn, dy));
-                }
+                float pw = proj[p].weight;
+                if (pw <= 0) continue;
+                if (near < 1) first += pw * ground_color.SampleGrad(ground_sampler, float3(p_uv[p] * r, id), p_dx2[p] * r, p_dy2[p] * r);
+                if (near > 0 && far < 1) second += pw * ground_color.SampleGrad(ground_sampler, float3(t_uv[p] * r, id), t_dx2[p] * r, t_dy2[p] * r);
             }
         }
         colours[j] = lerp(lerp(first, second, near), ground.mean[id], far);
@@ -209,18 +217,17 @@ Surface groundSurface(float3 position, float3 normal, float3 p_dx, float3 p_dy) 
         [unroll] for (uint p = 0; p < 2; p++) {
             Projection pr = proj[p];
             if (pr.weight <= 0) continue;
-            float2 uv = float2(dot(position, pr.u), -dot(position, pr.up)) * r;
-            float2 dx = float2(dot(p_dx, pr.u), -dot(p_dx, pr.up)) * r;
-            float2 dy = float2(dot(p_dy, pr.u), -dot(p_dy, pr.up)) * r;
             if (near < 1) {
+                float2 uv = p_uv[p] * r;
+                float2 dx = p_dx2[p] * r;
+                float2 dy = p_dy2[p] * r;
                 first += pr.weight * mapNormal(ground_normal.SampleGrad(ground_sampler, float3(uv, id), dx, dy).xy * 2 - 1, normal, pr.u);
                 rough += pr.weight * ground_roughness.SampleGrad(ground_sampler, float3(uv, id), dx, dy).g;
             }
             if (near > 0 && far < 1) {
-                float2x2 turn = float2x2(SECOND_TURN.x, -SECOND_TURN.y, SECOND_TURN.y, SECOND_TURN.x) * (1 / SECOND_REPEAT);
                 // The turned texture's x, in world space.
                 float3 u = SECOND_TURN.x * pr.u + SECOND_TURN.y * pr.up;
-                second += pr.weight * mapNormal(ground_normal.SampleGrad(ground_sampler, float3(mul(turn, uv), id), mul(turn, dx), mul(turn, dy)).xy * 2 - 1, normal, u);
+                second += pr.weight * mapNormal(ground_normal.SampleGrad(ground_sampler, float3(t_uv[p] * r, id), t_dx2[p] * r, t_dy2[p] * r).xy * 2 - 1, normal, u);
             }
         }
         float3 layer = lerp(lerp(first, second, near), normal, far);

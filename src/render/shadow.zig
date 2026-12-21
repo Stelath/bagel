@@ -291,7 +291,7 @@ pub const Cascades = struct {
             const alpha_tested = i & 2 != 0;
             p.* = try d.createRenderPipeline(.{
                 .module = visibility,
-                .vertex_entry = "vs_main",
+                .vertex_entry = if (alpha_tested) "vs_alpha" else "vs_shadow",
                 .fragment_entry = if (alpha_tested) "fs_shadow_alpha" else "fs_shadow",
                 .color_format = null,
                 .depth = depth,
@@ -299,9 +299,9 @@ pub const Cascades = struct {
                 .bindings = if (alpha_tested) &render.Renderer.visibility_alpha_bindings else render.Renderer.visibility_alpha_bindings[0..render.Renderer.visibility_opaque_bindings],
             });
         }
-        for (&c.voxels, [_][:0]const u8{ "fs_shadow", "fs_shadow_band" }) |*p, entry| p.* = try d.createRenderPipeline(.{
+        for (&c.voxels, [_][:0]const u8{ "vs_shadow", "vs_main" }, [_][:0]const u8{ "fs_shadow", "fs_shadow_band" }) |*p, vs_entry, entry| p.* = try d.createRenderPipeline(.{
             .module = voxel,
-            .vertex_entry = "vs_main",
+            .vertex_entry = vs_entry,
             .fragment_entry = entry,
             .color_format = null,
             .depth = depth,
@@ -383,8 +383,8 @@ pub const Cascades = struct {
             .view_proj = @bitCast(s.view_proj),
             .planes = @bitCast(math.frustumPlanes(s.view_proj)),
             .eye = vec4(eye),
-            .ray_x = vec4(s.x),
-            .ray_y = vec4(s.y),
+            .ray_x = .{ s.x[0], s.x[1], s.x[2], 1.0 / math.length(s.x) },
+            .ray_y = .{ s.y[0], s.y[1], s.y[2], 1.0 / math.length(s.y) },
             .ray_z = vec4(-l),
             .size = .{ resolution, resolution },
             // Sizes in units of a splat's width: the clusters picked stay those of `error_texels` texels.

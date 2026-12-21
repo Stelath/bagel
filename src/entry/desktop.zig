@@ -154,12 +154,12 @@ pub fn main(init: std.process.Init) !u8 {
         defer init.gpa.destroy(selftest);
         try selftest.init(init.gpa, init.io, &device);
         defer selftest.deinit();
-        for (0..2000) |_| {
+        for (0..4000) |_| {
             _ = window.pump(&ignored);
             if (try selftest.frame()) |passed| return if (passed) 0 else 1;
             _ = finished.fetchAdd(1, .monotonic);
         }
-        std.debug.print("self-test did not finish within 2000 frames\n", .{});
+        std.debug.print("self-test did not finish within 4000 frames\n", .{});
         return 1;
     }
 

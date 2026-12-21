@@ -61,11 +61,16 @@ float3 normalAt(Texture2D<uint> heights, Terrain t, float2 xz, float step) {
 float3 patchVertex(Texture2D<uint> heights, Terrain t, Patch p, float2 g, float3 eye) {
     float quad = p.size / float(t.grid);
     float2 xz = p.origin + g * quad;
-    float d = length(float3(xz.x, heightAt(heights, t, xz), xz.y) - eye);
+    float h = heightAt(heights, t, xz);
+    float d = length(float3(xz.x, h, xz.y) - eye);
     float4 m = t.morph[p.level];
     float k = saturate((d - m.x) * m.y);
-    xz -= (g - 2 * floor(g * 0.5)) * quad * k;
-    return float3(xz.x, heightAt(heights, t, xz), xz.y);
+    float2 odd = g - 2 * floor(g * 0.5);
+    if (k > 0 && any(odd != 0)) {
+        xz -= odd * quad * k;
+        h = heightAt(heights, t, xz);
+    }
+    return float3(xz.x, h, xz.y);
 }
 
 /// The terrain's shadow heights' grid (terrainshadow.slang, shadowlayer.slang); mirrored by `shadow.Sweep`.

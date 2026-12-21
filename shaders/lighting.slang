@@ -133,32 +133,44 @@ float3 shade(Surface s, float3 eye, float contact = 1, float specular = 1) {
 #else
     float3 at = s.position;
 #endif
-    uint cascade;
-    float3 sun = sky.sun_illuminance.rgb * sunVisibility(at, s.geo, cascade) * contact;
-    sun *= cascadeTint(cascade);
     float3 diffuse = s.base_color * (1 - s.metallic);
     float3 f0 = lerp(float3(0.04), s.base_color, s.metallic);
     float alpha = s.roughness * s.roughness;
 
+    float4 at_clip = mul(sky.view_proj, float4(at, 1));
+    float2 at_uv = float2(at_clip.x / at_clip.w * 0.5 + 0.5, 0.5 - at_clip.y / at_clip.w * 0.5);
+
     float3 direct = 0;
-    if (n_dot_l > 0) {
-        float3 h = normalize(v + l);
-        float3 highlight = distributionGGX(saturate(dot(n, h)), alpha) * visibilitySmithGGX(n_dot_v, n_dot_l, alpha) * fresnelSchlick(saturate(dot(v, h)), f0);
-        direct = (diffuse / PI + highlight * specular) * sun * n_dot_l;
-    } else if (s.foliage) {
-        // shortcut: the leaf passes on its own colour, as much as it reflects; add a transmission colour to the
-        // material when an asset needs another value.
-        direct = diffuse / PI * sun * -n_dot_l;
+    if (n_dot_l > 0 || s.foliage) {
+        uint cascade;
+        float3 sun = sky.sun_illuminance.rgb * sunVisibilityUv(at, s.geo, at_uv, cascade) * contact;
+        sun *= cascadeTint(cascade);
+        if (n_dot_l > 0) {
+            float3 h = normalize(v + l);
+            float3 highlight = distributionGGX(saturate(dot(n, h)), alpha) * visibilitySmithGGX(n_dot_v, n_dot_l, alpha) * fresnelSchlick(saturate(dot(v, h)), f0);
+            direct = (diffuse / PI + highlight * specular) * sun * n_dot_l;
+        } else {
+            // shortcut: the leaf passes on its own colour, as much as it reflects; add a transmission colour to the
+            // material when an asset needs another value.
+            direct = diffuse / PI * sun * -n_dot_l;
+        }
     }
-    float3 ambient = (diffuse + specularAlbedo(f0, s.roughness, n_dot_v) * specular) * skyIrradiance(n) / PI;
-    if (s.foliage) ambient += diffuse * skyIrradiance(-n) / PI;
+    float3 open = skyIrradiance(n);
+    float3 spec_alb = specularAlbedo(f0, s.roughness, n_dot_v) * specular;
+    float3 ambient;
     if (gi.on != 0) {
         // The gathered light in place of the open sky's; the sky's specular by the share of it the cones kept.
-        float3 open = skyIrradiance(n);
-        float3 e = giAt(at);
-        ambient = diffuse * e / PI + specularAlbedo(f0, s.roughness, n_dot_v) * specular * open / PI * giKept(e, s.foliage ? open + skyIrradiance(-n) : open);
+        float3 e = giAtUv(at, at_uv);
+        ambient = diffuse * e / PI + spec_alb * open / PI * giKept(e, s.foliage ? open + skyIrradiance(-n) : open);
+    } else {
+        ambient = (diffuse + spec_alb) * open / PI;
+        if (s.foliage) ambient += diffuse * skyIrradiance(-n) / PI;
     }
-    return applyHaze(direct + ambient, s.position);
+#ifdef WIND
+    return wind_rested ? applyHaze(direct + ambient, s.position) : applyHazeUv(direct + ambient, s.position, at_uv);
+#else
+    return applyHazeUv(direct + ambient, s.position, at_uv);
+#endif
 }
 
 float unorm8(uint x, uint shift) {
@@ -187,30 +199,50 @@ float blockedArea(uint4 r, float3 v) {
     return shadow * (1 - exp(-length(tau * v) / shadow));
 }
 
-/// A visible normal of the SGGX distribution `s` seen from `v`, from a point (u1, u2) of the unit square: the
-/// SGGX paper's sampling (Heitz, Dupuy, Crassin and Dachsbacher 2015, "The SGGX Microflake Distribution").
-float3 visibleNormal(float3x3 s, float3 v, float u1, float u2) {
-    float r = sqrt(u1);
-    float phi = 2 * PI * u2;
-    float u = r * cos(phi);
-    float w = r * sin(phi);
-    float z = sqrt(max(1 - u * u - w * w, 0));
-    float3 k = normalize(cross(abs(v.x) < 0.9 ? float3(1, 0, 0) : float3(0, 1, 0), v));
-    float3 j = cross(v, k);
-    float skk = dot(k, mul(s, k));
-    float sjj = dot(j, mul(s, j));
-    float sii = dot(v, mul(s, v));
-    float skj = dot(k, mul(s, j));
-    float ski = dot(k, mul(s, v));
-    float sji = dot(j, mul(s, v));
+/// Loop-invariant SGGX orthonormal basis and Cholesky factors for sampling visible normals from `s` seen from `v`
+/// (Heitz, Dupuy, Crassin and Dachsbacher 2015, "The SGGX Microflake Distribution").
+struct SggxBasis {
+    float3 k;
+    float3 j;
+    float3 v;
+    float3 mk;
+    float3 mj;
+    float3 mi;
+};
+
+SggxBasis sggxBasis(float3x3 s, float3 v) {
+    SggxBasis b;
+    b.v = v;
+    b.k = normalize(cross(abs(v.x) < 0.9 ? float3(1, 0, 0) : float3(0, 1, 0), v));
+    b.j = cross(v, b.k);
+    float3 sk = mul(s, b.k);
+    float3 sj = mul(s, b.j);
+    float3 sv = mul(s, v);
+    float skk = dot(b.k, sk);
+    float sjj = dot(b.j, sj);
+    float sii = dot(v, sv);
+    float skj = dot(b.k, sj);
+    float ski = dot(b.k, sv);
+    float sji = dot(b.j, sv);
     float det = abs(skk * sjj * sii - skj * skj * sii - ski * ski * sjj - sji * sji * skk + 2 * skj * ski * sji);
     float inv_sii = rsqrt(sii);
     float t = sqrt(max(sjj * sii - sji * sji, 1e-12));
-    float3 mk = float3(sqrt(det) / t, 0, 0);
-    float3 mj = float3(-inv_sii * (ski * sji - skj * sii) / t, inv_sii * t, 0);
-    float3 mi = float3(inv_sii * ski, inv_sii * sji, inv_sii * sii);
-    float3 m = normalize(u * mk + w * mj + z * mi);
-    return m.x * k + m.y * j + m.z * v;
+    b.mk = float3(sqrt(det) / t, 0, 0);
+    b.mj = float3(-inv_sii * (ski * sji - skj * sii) / t, inv_sii * t, 0);
+    b.mi = float3(inv_sii * ski, inv_sii * sji, inv_sii * sii);
+    return b;
+}
+
+float3 visibleNormal(SggxBasis b, float u1, float u2) {
+    float r = sqrt(u1);
+    float phi = 2 * PI * u2;
+    float s_phi, c_phi;
+    sincos(phi, s_phi, c_phi);
+    float u = r * c_phi;
+    float w = r * s_phi;
+    float z = sqrt(max(1 - u1, 0));
+    float3 m = normalize(u * b.mk + w * b.mj + z * b.mi);
+    return m.x * b.k + m.y * b.j + m.z * b.v;
 }
 
 /// Visible normals averaged per voxel pixel, at points of a spiral over the disc `visibleNormal` maps the unit square
@@ -228,11 +260,13 @@ float3 shadeMoments(float3 albedo, float3 md, float3 mo, float roughness, uint s
 #endif
     roughness = max(roughness, MIN_ROUGHNESS);
     float alpha = roughness * roughness;
+    float a2 = alpha * alpha;
+    float one_minus_a2 = 1 - a2;
     float4 qc = conjugate(q);
     float3 l = rotate(qc, sky.sun_direction.xyz);
     float3 v = rotate(qc, normalize(eye - world));
     float3 h = normalize(v + l);
-    float3 fresnel = fresnelSchlick(saturate(dot(v, h)), float3(0.04));
+    float fresnel = 0.04 + 0.96 * pow(1 - saturate(dot(v, h)), 5);
     float tr = max(md.x + md.y + md.z, 1e-3);
     // Area shares as the bake weighs them, tr = thin + solid / 2, and the thin ones' share of what the viewer sees.
     float seen_thin = saturate(2 * tr - 1) / tr;
@@ -242,51 +276,69 @@ float3 shadeMoments(float3 albedo, float3 md, float3 mo, float roughness, uint s
     float3x3 m1 = float3x3(md.x, mo.x, mo.y, mo.x, md.y, mo.z, mo.y, mo.z, md.z) / tr;
     float3x3 m2 = mul(m1, m1);
     float3x3 s = 0.99 * (0.61 * m1 + 0.39 / max(m2[0][0] + m2[1][1] + m2[2][2], 1e-6) * m2) + float3x3(0.01, 0, 0, 0, 0.01, 0, 0, 0, 0.01);
-    float3 ep[3];
-    float3 em[3];
-    for (int i = 0; i < 3; i++) {
-        float3 axis = rotate(q, float3(i == 0 ? 1 : 0, i == 1 ? 1 : 0, i == 2 ? 1 : 0));
-        ep[i] = skyIrradiance(axis);
-        em[i] = skyIrradiance(-axis);
-    }
+    // Rotation matrix columns of unit quaternion q, avoiding 3 generic rotate() calls and local-array spills.
+    float3 q2 = q.xyz * 2.0;
+    float3 axis0 = float3(1 - q.y * q2.y - q.z * q2.z, q.x * q2.y + q.w * q2.z, q.x * q2.z - q.w * q2.y);
+    float3 axis1 = float3(q.x * q2.y - q.w * q2.z, 1 - q.x * q2.x - q.z * q2.z, q.y * q2.z + q.w * q2.x);
+    float3 axis2 = float3(q.x * q2.z + q.w * q2.y, q.y * q2.z - q.w * q2.x, 1 - q.x * q2.x - q.y * q2.y);
+    hfloat3 ep0 = hfloat3(skyIrradiance(axis0));
+    hfloat3 em0 = hfloat3(skyIrradiance(-axis0));
+    hfloat3 ep1 = hfloat3(skyIrradiance(axis1));
+    hfloat3 em1 = hfloat3(skyIrradiance(-axis1));
+    hfloat3 ep2 = hfloat3(skyIrradiance(axis2));
+    hfloat3 em2 = hfloat3(skyIrradiance(-axis2));
+    float4 r_spec = roughness * float4(-1, -0.0275, -0.572, 0.022) + float4(1, 0.0425, 1.04, -0.04);
+    float rx2 = r_spec.x * r_spec.x;
     float lit = 0;
-    float3 highlight = 0;
-    float3 sky_front = 0;
-    float3 sky_back = 0;
-    float3 sky_specular = 0;
+    float highlight = 0;
+    hfloat3 sky_front = hfloat3(0);
+    hfloat3 sky_back = hfloat3(0);
+    hfloat3 sky_specular = hfloat3(0);
     // The plastic number's 2D sequence, in fixed point.
     float2 shift = float2(uint2(seed * 0xc13fa9a9u, seed * 0x91e10da5u) >> 8) / 16777216.0;
-    for (uint k = 0; k < VOXEL_SAMPLES; k++) {
-        float3 m = visibleNormal(s, v, frac((k + 0.5) / VOXEL_SAMPLES + shift.x), frac(k * 0.618034 + shift.y));
+    SggxBasis basis = sggxBasis(s, v);
+    [unroll] for (uint k = 0; k < VOXEL_SAMPLES; k++) {
+        float3 m = visibleNormal(basis, frac((k + 0.5) / VOXEL_SAMPLES + shift.x), frac(k * 0.618034 + shift.y));
         float nl = dot(m, l);
         float nv = max(dot(m, v), 1e-4);
         lit += seen_thin * abs(nl) + (1 - seen_thin) * max(nl, 0);
-        if (nl > 0) highlight += distributionGGX(saturate(dot(m, h)), alpha) * visibilitySmithGGX(nv, nl, alpha) * nl;
-        float3 m2 = m * m;
-        float3 front = 0;
-        float3 back = 0;
-        for (int i = 0; i < 3; i++) {
-            front += m2[i] * (m[i] > 0 ? ep[i] : em[i]);
-            back += m2[i] * (m[i] > 0 ? em[i] : ep[i]);
+        if (nl > 0) {
+            float nh = saturate(dot(m, h));
+            float denom = nh * nh * (a2 - 1) + 1;
+            float D = a2 / (PI * denom * denom);
+            float V = 0.5 / (nl * sqrt(nv * nv * one_minus_a2 + a2) + nv * sqrt(nl * nl * one_minus_a2 + a2));
+            highlight += D * V * nl;
         }
+        hfloat3 m2v = hfloat3(m * m);
+        hfloat3 front = m2v.x * (m.x > 0 ? ep0 : em0) + m2v.y * (m.y > 0 ? ep1 : em1) + m2v.z * (m.z > 0 ? ep2 : em2);
+        hfloat3 back = m2v.x * (m.x > 0 ? em0 : ep0) + m2v.y * (m.y > 0 ? em1 : ep1) + m2v.z * (m.z > 0 ? em2 : ep2);
         sky_front += front;
         sky_back += back;
-        sky_specular += specularAlbedo(float3(0.04), roughness, nv) * front;
+        float a004 = min(rx2, exp2(-9.28 * nv)) * r_spec.x + r_spec.y;
+        float2 ab = float2(-1.04, 1.04) * a004 + r_spec.zw;
+        sky_specular += hfloat(saturate(0.04 * ab.x + ab.y)) * front;
     }
     // Shadowed as seen from the voxel's centre, the light its thin surfaces pass on too.
+    float4 world_clip = mul(sky.view_proj, float4(world, 1));
+    float2 world_uv = float2(world_clip.x / world_clip.w * 0.5 + 0.5, 0.5 - world_clip.y / world_clip.w * 0.5);
     uint cascade;
-    float3 sun = sky.sun_illuminance.rgb * sunVisibility(world, sky.sun_direction.xyz, cascade);
+    float3 sun = sky.sun_illuminance.rgb * sunVisibilityUv(world, sky.sun_direction.xyz, world_uv, cascade);
     sun *= cascadeTint(cascade);
-    float3 colour = (albedo / PI * (sun * lit + sky_front + seen_thin * sky_back) + sun * fresnel * highlight + sky_specular / PI) / VOXEL_SAMPLES;
+    float3 sf = float3(sky_front);
+    float3 sb = float3(sky_back);
+    float3 ss = float3(sky_specular);
+    float3 colour;
     if (gi.on != 0) {
         // The gather lights a splat as foliage, both sides: the gathered light shared out as the sky's was.
-        float3 e = giAt(world);
-        float front = dot(sky_front, 1);
-        float back = dot(sky_back, 1);
-        float kept = giKept(e, (sky_front + sky_back) / VOXEL_SAMPLES);
-        colour = (albedo / PI * sun * lit + sun * fresnel * highlight + sky_specular / PI * kept) / VOXEL_SAMPLES + albedo / PI * e * (front + seen_thin * back) / max(front + back, 1e-6);
+        float3 e = giAtUv(world, world_uv);
+        float front = dot(sf, 1);
+        float back = dot(sb, 1);
+        float kept = giKept(e, (sf + sb) / VOXEL_SAMPLES);
+        colour = (albedo / PI * sun * lit + sun * (fresnel * highlight) + ss / PI * kept) / VOXEL_SAMPLES + albedo / PI * e * (front + seen_thin * back) / max(front + back, 1e-6);
+    } else {
+        colour = (albedo / PI * (sun * lit + sf + seen_thin * sb) + sun * (fresnel * highlight) + ss / PI) / VOXEL_SAMPLES;
     }
-    return applyHaze(colour, world);
+    return applyHazeUv(colour, world, world_uv);
 }
 
 /// Radiance leaving voxel record `r` (`baked.Voxel`) of an instance turned by `q`, at `world`, towards `eye`, through

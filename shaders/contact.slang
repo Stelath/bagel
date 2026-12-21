@@ -40,17 +40,20 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     float jitter = hash01(uint2(px), 16);
     // A little off the surface and towards the eye, so it does not hide itself.
     float3 start = view.eye.xyz + q * (dist * 0.99) + l * 0.02;
+    float4 c_start = mul(view.view_proj, float4(start, 1));
+    float4 c_step = mul(view.view_proj, float4(l * (LENGTH / float(STEPS)), 0));
+    float4 c = c_start + c_step * jitter;
     for (uint k = 0; k < STEPS; k++) {
-        float3 p = start + l * (LENGTH * (float(k) + jitter) / float(STEPS));
-        float4 c = mul(view.view_proj, float4(p, 1));
         if (c.w <= view.near) break;
         float2 uv = c.xy / c.w * float2(0.5, -0.5) + 0.5;
         if (any(uv < 0) || any(uv >= 1)) break;
         float scene = depth.Load(int3(int2(uv * view.size), 0));
-        if (scene <= 0) continue;
-        float gap = c.w - view.near / scene;
-        // Fading out with the blades where grass ends, so the ground past it is not lighter than the grass before.
-        if (gap > 0.005 * c.w && gap < THICKNESS) return grassBlend(grass, dist);
+        if (scene > 0) {
+            float gap = c.w - view.near / scene;
+            // Fading out with the blades where grass ends, so the ground past it is not lighter than the grass before.
+            if (gap > 0.005 * c.w && gap < THICKNESS) return grassBlend(grass, dist);
+        }
+        c += c_step;
     }
     return 1;
 }

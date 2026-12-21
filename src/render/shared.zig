@@ -211,13 +211,15 @@ pub const Occlusion = extern struct {
     finer: [4]f32 = @splat(0),
 };
 
-/// One compute pass of the depth pyramid's build.
+/// One compute pass of the depth pyramid's build: up to four levels at once.
 pub const PyramidLevel = extern struct {
     src_size: [2]u32,
     dst_size: [2]u32,
     src_offset: u32,
     dst_offset: u32,
-    _pad: [2]u32 = @splat(0),
+    count: u32 = 1,
+    tiles_x: u32 = 1,
+    levels: [4][4]u32 = @splat(@splat(0)),
 };
 
 /// What shaders/sky.slang gets: lux, and lux per steradian, in `light_unit`s.
@@ -355,6 +357,9 @@ pub const Counts = extern struct {
     _pad: [2]u32 = @splat(0),
     /// Voxel draws, pass one's `far_slots` then pass two's.
     far: [2 * far_slots]FarArgs,
+    /// Indirect mesh dispatch arguments (group_x, group_y, group_z, pad) for each cluster list and voxel draw.
+    mesh: [8][4]u32 = @splat(.{ 0, 1, 1, 0 }),
+    far_mesh: [2 * far_slots][4]u32 = @splat(.{ 0, 1, 1, 0 }),
 };
 
 /// One voxel draw, whose instance count is its instances, and how many of them the far list's sort has placed.
@@ -368,6 +373,14 @@ pub const FarArgs = extern struct {
 pub const Pair = extern struct {
     instance: u32,
     cluster: u32,
+};
+
+/// Compact meshlet descriptor for hardware mesh shaders.
+pub const Meshlet = extern struct {
+    vert_offset: u32,
+    tri_offset: u32,
+    vert_count: u32,
+    tri_count: u32,
 };
 
 test "layouts match slangc's reflection" {

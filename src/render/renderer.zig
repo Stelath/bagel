@@ -183,6 +183,10 @@ pub const Renderer = struct {
     pyramid_pipelines: [2]gpu.ComputePipeline,
     /// One per pair list.
     visibility_pipelines: [list_count]gpu.RenderPipeline,
+    /// Desktop hardware mesh shader pipelines (Metal 3 / VK_EXT_mesh_shader) when supported.
+    mesh_visibility: ?[list_count]gpu.RenderPipeline = null,
+    mesh_voxel: ?[2]gpu.RenderPipeline = null,
+    far_slot_buffers: ?[2 * shared.far_slots]gpu.Buffer = null,
     resolve_pipeline: gpu.RenderPipeline,
     tone_pipeline: gpu.RenderPipeline,
     /// The self-test's forward reference for the resolve: back-face culled, then not.
@@ -330,11 +334,17 @@ pub const Renderer = struct {
         /// the materials too.
         visibility_groups: [2 * list_count]gpu.BindGroup,
         wind_groups: ?[2 * list_count]gpu.BindGroup = null,
+        mesh_vis_groups: ?[2 * list_count]gpu.BindGroup = null,
+        mesh_wind_groups: ?[2 * list_count]gpu.BindGroup = null,
+        mesh_voxel_groups: ?[2 * shared.far_slots]gpu.BindGroup = null,
+        meshlets: ?gpu.Buffer = null,
+        meshlet_verts: ?gpu.Buffer = null,
+        meshlet_tris: ?gpu.Buffer = null,
         reference_groups: [2 * list_count]gpu.BindGroup,
     };
 
     /// The resolve's without and with weather.
-    const WindPipelines = struct { select: [3]gpu.ComputePipeline, visibility: [list_count]gpu.RenderPipeline, resolve: [2]gpu.RenderPipeline };
+    const WindPipelines = struct { select: [3]gpu.ComputePipeline, visibility: [list_count]gpu.RenderPipeline, mesh_visibility: ?[list_count]gpu.RenderPipeline = null, resolve: [2]gpu.RenderPipeline };
 
     pub const Targets = struct {
         size: [2]u32,
@@ -351,10 +361,12 @@ pub const Renderer = struct {
         water: ?water.Water.Target,
         /// Selection's pass one, its walk and pass two, which read the stream and the pyramid.
         select_groups: [3]gpu.BindGroup,
-        /// The pyramid's levels at this size: what each level's pass gets, and its pass's group.
+        /// The pyramid's levels at this size, and its batched 4-level compute passes.
         levels: [max_levels]shared.PyramidLevel,
         level_count: usize,
-        pyramid_groups: [max_levels]gpu.BindGroup,
+        pyramid_passes: [4]u32,
+        pyramid_pass_count: usize,
+        pyramid_groups: [4]gpu.BindGroup,
     };
 
     pub fn init(device: *gpu.Device) !Renderer {
@@ -440,9 +452,9 @@ pub const Renderer = struct {
             .taa = try .init(d),
         };
         try selectPipelines(d, select, &self.select_pipelines);
-        for (&self.voxel_pipelines, [_][:0]const u8{ "fs_id", "fs_id_band" }) |*pipeline, entry| pipeline.* = try d.createRenderPipeline(.{
+        for (&self.voxel_pipelines, [_][:0]const u8{ "vs_solid", "vs_main" }, [_][:0]const u8{ "fs_id", "fs_id_band" }) |*pipeline, vs_entry, entry| pipeline.* = try d.createRenderPipeline(.{
             .module = voxel,
-            .vertex_entry = "vs_main",
+            .vertex_entry = vs_entry,
             .fragment_entry = entry,
             .color_format = .r32_uint,
             .depth = depth,
@@ -454,6 +466,29 @@ pub const Renderer = struct {
         for (&self.occlusion_buffers) |*b| b.* = try d.createBuffer(.{ .size = @sizeOf(shared.Occlusion), .usage = .{ .uniform = true, .copy_dst = true } });
         for (&self.level_buffers) |*b| b.* = try d.createBuffer(.{ .size = @sizeOf(shared.PyramidLevel), .usage = .{ .uniform = true, .copy_dst = true } });
         try visibilityPipelines(d, visibility, visibility_opaque_bindings, &self.visibility_pipelines);
+        if (d.supportsMeshShaders()) {
+            const vis_mesh_mod = try d.createShaderModule(@embedFile("shaders/visibility_mesh"));
+            var mv: [list_count]gpu.RenderPipeline = undefined;
+            try meshVisibilityPipelines(d, vis_mesh_mod, mesh_visibility_opaque_bindings, &mv);
+            self.mesh_visibility = mv;
+            const vox_mesh_mod = try d.createShaderModule(@embedFile("shaders/voxel_mesh"));
+            var mvox: [2]gpu.RenderPipeline = undefined;
+            for (&mvox, [_][:0]const u8{ "fs_id", "fs_id_band" }) |*pipeline, entry| pipeline.* = try d.createMeshPipeline(.{
+                .module = vox_mesh_mod,
+                .mesh_entry = "ms_voxel",
+                .fragment_entry = entry,
+                .color_format = .r32_uint,
+                .depth = depth,
+                .cull_mode = .none,
+                .bindings = &mesh_voxel_bindings,
+                .workgroup_size = 64,
+            });
+            self.mesh_voxel = mvox;
+            var slot_bufs: [2 * shared.far_slots]gpu.Buffer = undefined;
+            for (&slot_bufs, 0..) |*buf, slot|
+                buf.* = try self.upload(std.mem.asBytes(&shared.List{ .index = @intCast(slot), .top = 0 }), .{ .uniform = true, .copy_dst = true });
+            self.far_slot_buffers = slot_bufs;
+        }
         for (&self.list_buffers, 0..) |*buffer, i|
             buffer.* = try self.upload(std.mem.asBytes(&shared.List{ .index = @intCast(i % list_count), .top = @intFromBool(i >= list_count) }), .{ .uniform = true, .copy_dst = true });
         for (&self.reference_pipelines, [_]gpu.CullMode{ .back, .none }) |*pipeline, cull| pipeline.* = try d.createRenderPipeline(.{
@@ -487,7 +522,7 @@ pub const Renderer = struct {
             const alpha_tested = i & 2 != 0;
             pipeline.* = try d.createRenderPipeline(.{
                 .module = module,
-                .vertex_entry = "vs_main",
+                .vertex_entry = if (alpha_tested) "vs_alpha" else "vs_opaque",
                 .fragment_entry = if (alpha_tested) "fs_alpha" else "fs_opaque",
                 .color_format = .r32_uint,
                 // Reversed depth: near is 1, so nearer means greater.
@@ -498,13 +533,35 @@ pub const Renderer = struct {
         }
     }
 
+    fn meshVisibilityPipelines(d: *gpu.Device, module: gpu.ShaderModule, opaque_bindings: usize, to: *[list_count]gpu.RenderPipeline) !void {
+        for (to, 0..) |*pipeline, i| {
+            const alpha_tested = i & 2 != 0;
+            pipeline.* = try d.createMeshPipeline(.{
+                .module = module,
+                .mesh_entry = if (alpha_tested) "ms_alpha" else "ms_opaque",
+                .fragment_entry = if (alpha_tested) "fs_alpha" else "fs_opaque",
+                .color_format = .r32_uint,
+                .depth = .{ .compare = .greater, .write = true },
+                .cull_mode = if (i & 1 != 0) .none else .back,
+                .bindings = if (alpha_tested) &mesh_visibility_alpha_bindings else mesh_visibility_alpha_bindings[0..opaque_bindings],
+                .workgroup_size = 64,
+            });
+        }
+    }
+
     /// The wind's pipelines, made with the first frame that has wind, and the stream's groups for them.
     fn windPipelines(self: *Renderer) !*const WindPipelines {
         const d = self.device;
         if (self.wind_pipelines == null) {
             var p: WindPipelines = undefined;
+            p.mesh_visibility = null;
             try selectPipelines(d, try d.createShaderModule(@embedFile("shaders/select_wind")), &p.select);
             try visibilityPipelines(d, try d.createShaderModule(@embedFile("shaders/visibility_wind")), visibility_opaque_bindings + 1, &p.visibility);
+            if (self.mesh_visibility != null) {
+                var mv: [list_count]gpu.RenderPipeline = undefined;
+                try meshVisibilityPipelines(d, try d.createShaderModule(@embedFile("shaders/visibility_mesh_wind")), mesh_visibility_opaque_bindings + 1, &mv);
+                p.mesh_visibility = mv;
+            }
             for (&p.resolve, [_][]const u8{ @embedFile("shaders/resolve_wind"), @embedFile("shaders/resolve_weather_wind") }) |*r, code| r.* = try d.createRenderPipeline(.{
                 .module = try d.createShaderModule(code),
                 .vertex_entry = "vs_main",
@@ -526,12 +583,24 @@ pub const Renderer = struct {
             });
             s.wind_groups = groups;
         }
+        if (p.mesh_visibility) |mv| if (s.mesh_vis_groups) |vis_groups| if (s.mesh_wind_groups == null) {
+            var groups: [2 * list_count]gpu.BindGroup = undefined;
+            for (&groups, vis_groups, self.list_buffers, 0..) |*g, own, list, i| g.* = if (i & 2 != 0) own else try d.createBindGroup(mv[i % list_count], &.{
+                .{ .buffer = self.view_buffer }, .{ .buffer = list },             .{ .buffer = s.instances },    .{ .buffer = s.clusters },
+                .{ .buffer = s.draws },          .{ .buffer = s.meshlets.? },     .{ .buffer = s.meshlet_verts.? }, .{ .buffer = s.meshlet_tris.? },
+                .{ .buffer = s.vertices },       .{ .buffer = s.args },           .{ .buffer = s.materials },
+            });
+            s.mesh_wind_groups = groups;
+        };
         return p;
     }
 
     /// Bindings of shaders/visibility.slang; the opaque lists' pipelines take only the first ones.
     pub const visibility_alpha_bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .storage, .storage, .storage, .storage, .storage } ++ @as([size_classes]gpu.Binding, @splat(.texture)) ++ [_]gpu.Binding{.sampler};
     pub const visibility_opaque_bindings = 7;
+    const mesh_visibility_alpha_bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .storage, .storage, .storage, .storage, .storage, .storage, .storage, .storage } ++ @as([size_classes]gpu.Binding, @splat(.texture)) ++ [_]gpu.Binding{.sampler};
+    const mesh_visibility_opaque_bindings = 10;
+    const mesh_voxel_bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .storage, .storage, .storage };
     const material_bindings = @as([kinds.len * size_classes]gpu.Binding, @splat(.texture)) ++ [_]gpu.Binding{.sampler};
     pub const resolve_bindings = [_]gpu.Binding{ .uniform, .texture, .storage, .storage, .storage, .storage, .storage, .storage, .storage, .storage } ++ material_bindings;
     pub const reference_bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .storage, .storage, .storage, .storage, .storage } ++ material_bindings;
@@ -722,8 +791,8 @@ pub const Renderer = struct {
             .view_proj = @bitCast(view.view_proj),
             .planes = @bitCast(v.planes),
             .eye = vec4(v.eye),
-            .ray_x = vec4(view.ray[0]),
-            .ray_y = vec4(view.ray[1]),
+            .ray_x = .{ view.ray[0][0], view.ray[0][1], view.ray[0][2], 1.0 / math.length(view.ray[0]) },
+            .ray_y = .{ view.ray[1][0], view.ray[1][1], view.ray[1][2], 1.0 / math.length(view.ray[1]) },
             .ray_z = vec4(view.ray[2]),
             .size = .{ @floatFromInt(size[0]), @floatFromInt(size[1]) },
             .proj_px = v.proj_px,
@@ -832,12 +901,12 @@ pub const Renderer = struct {
         pass.end();
 
         if (occluding) {
-            for (levels, 0..) |level, k| {
+            for (0..targets.pyramid_pass_count) |k| {
                 compute = frame.beginComputePass();
                 self.label("pyramid");
                 compute.setPipeline(self.pyramid_pipelines[@intFromBool(k > 0)]);
                 compute.setBindGroup(targets.pyramid_groups[k]);
-                compute.dispatch(std.math.divCeil(u32, level.dst_size[0] * level.dst_size[1], workgroup_size) catch unreachable);
+                compute.dispatch(targets.pyramid_passes[k]);
                 compute.end();
             }
             compute = frame.beginComputePass();
@@ -943,8 +1012,18 @@ pub const Renderer = struct {
     fn drawLists(self: *Renderer, pass: *gpu.RenderPass, from: usize, to: usize) void {
         const stream = self.stream.?;
         if (self.reference or stream.instance_count == 0) return;
-        pass.setIndexBuffer(self.cluster_indices);
         const windy = wind.on(self.wind_now);
+        if (self.mesh_visibility) |mv| if (stream.mesh_vis_groups) |mg| {
+            const pipelines = if (windy) self.wind_pipelines.?.mesh_visibility.? else mv;
+            const groups = if (windy) stream.mesh_wind_groups.? else mg;
+            for (from..to) |i| {
+                pass.setPipeline(pipelines[i % list_count]);
+                pass.setBindGroup(groups[i]);
+                pass.drawMeshTasksIndirect(stream.args, @offsetOf(shared.Counts, "mesh") + i * 16);
+            }
+            return;
+        };
+        pass.setIndexBuffer(self.cluster_indices);
         for (from..to) |i| {
             pass.setPipeline(if (windy) self.wind_pipelines.?.visibility[i % list_count] else self.visibility_pipelines[i % list_count]);
             pass.setBindGroup(if (windy) stream.wind_groups.?[i] else stream.visibility_groups[i]);
@@ -955,12 +1034,12 @@ pub const Renderer = struct {
     /// The far list's sort for selection's pass `p`, in a pass of its own after it.
     fn sortFar(self: *Renderer, frame: *gpu.Frame, p: usize) void {
         const stream = self.stream.?;
-        if (stream.far_level_count == 0) return;
+        if (stream.far_level_count == 0 and self.mesh_visibility == null) return;
         var compute = frame.beginComputePass();
         self.label(if (p == 0) "far sort 1" else "far sort 2");
         compute.setPipeline(self.far_pipeline);
         compute.setBindGroup(stream.far_groups[p]);
-        compute.dispatch(retest_threads / workgroup_size);
+        compute.dispatch(if (stream.far_level_count == 0) 1 else retest_threads / workgroup_size);
         compute.end();
     }
 
@@ -968,6 +1047,17 @@ pub const Renderer = struct {
     fn drawFar(self: *Renderer, pass: *gpu.RenderPass, from: usize, to: usize) void {
         const stream = self.stream.?;
         if (stream.instance_count == 0 or stream.far_level_count == 0) return;
+        if (self.mesh_voxel) |mv| if (stream.mesh_voxel_groups) |mg| {
+            for (0..2) |band| {
+                pass.setPipeline(mv[band]);
+                for (from..to) |p| for (0..stream.far_level_count) |level| {
+                    const slot = p * shared.far_slots + 2 * level + band;
+                    pass.setBindGroup(mg[slot]);
+                    pass.drawMeshTasksIndirect(stream.args, @offsetOf(shared.Counts, "far_mesh") + slot * 16);
+                };
+            }
+            return;
+        };
         pass.setIndexBuffer(stream.splat_indices);
         for (0..2) |band| {
             pass.setPipeline(self.voxel_pipelines[band]);
@@ -1036,13 +1126,31 @@ pub const Renderer = struct {
             .select_groups = try self.selectGroups(),
             .levels = levels,
             .level_count = count,
+            .pyramid_passes = @splat(0),
+            .pyramid_pass_count = 0,
             .pyramid_groups = undefined,
         };
-        for (levels[0..count], 0..) |l, k| {
-            d.writeBuffer(self.level_buffers[k], 0, std.mem.asBytes(&l));
-            const own = [_]gpu.Resource{ .{ .buffer = self.level_buffers[k] }, .{ .buffer = self.pyramid.? }, .{ .texture = depth } };
-            t.pyramid_groups[k] = try d.createBindGroup(self.pyramid_pipelines[@intFromBool(k > 0)], if (k == 0) &own else own[0..2]);
+        var base: usize = 0;
+        var pass_i: usize = 0;
+        while (base < count) : (pass_i += 1) {
+            const batch = @min(4, count - base);
+            const first = levels[base];
+            const tiles_x = (first.dst_size[0] + 7) / 8;
+            const tiles_y = (first.dst_size[1] + 7) / 8;
+            var p = first;
+            p.count = @intCast(batch);
+            p.tiles_x = tiles_x;
+            for (0..batch) |j| {
+                const lv = levels[base + j];
+                p.levels[j] = .{ lv.dst_size[0], lv.dst_size[1], lv.dst_offset, 0 };
+            }
+            d.writeBuffer(self.level_buffers[pass_i], 0, std.mem.asBytes(&p));
+            const own = [_]gpu.Resource{ .{ .buffer = self.level_buffers[pass_i] }, .{ .buffer = self.pyramid.? }, .{ .texture = depth } };
+            t.pyramid_groups[pass_i] = try d.createBindGroup(self.pyramid_pipelines[@intFromBool(pass_i > 0)], if (pass_i == 0) &own else own[0..2]);
+            t.pyramid_passes[pass_i] = tiles_x * tiles_y;
+            base += batch;
         }
+        t.pyramid_pass_count = pass_i;
         self.targets = t;
     }
 
@@ -1252,6 +1360,78 @@ pub const Renderer = struct {
             const alpha = material[0..size_classes].* ++ [_]gpu.Resource{.{ .sampler = self.sampler }};
             visibility.* = try d.createBindGroup(self.visibility_pipelines[i % list_count], if (i & 2 != 0) &(all[0..8].* ++ alpha) else all[0..visibility_opaque_bindings]);
             reference.* = try d.createBindGroup(self.reference_pipelines[i & 1], &all);
+        }
+        if (self.mesh_visibility) |mv| {
+            var meshlets_cpu: std.ArrayList(shared.Meshlet) = .empty;
+            defer meshlets_cpu.deinit(allocator);
+            var mverts_cpu: std.ArrayList(u32) = .empty;
+            defer mverts_cpu.deinit(allocator);
+            var mtris_cpu: std.ArrayList(u32) = .empty;
+            defer mtris_cpu.deinit(allocator);
+            var all_fit = true;
+            var vbase: u32 = 0;
+            outer: for (self.baked.items) |m| {
+                for (m.clusters) |cl| {
+                    const tris = cl.triangleCount();
+                    const v_off: u32 = @intCast(mverts_cpu.items.len);
+                    const t_off: u32 = @intCast(mtris_cpu.items.len);
+                    var local_verts: [256]u32 = undefined;
+                    var v_count: u32 = 0;
+                    for (0..tris) |t| {
+                        var local_tri: [3]u32 = undefined;
+                        for (0..3) |k| {
+                            const gv = m.indices[cl.index_offset + t * 3 + k] + vbase;
+                            const loc: u32 = find: {
+                                for (local_verts[0..v_count], 0..) |lv, idx| if (lv == gv) break :find @intCast(idx);
+                                if (v_count == 256) {
+                                    all_fit = false;
+                                    break :outer;
+                                }
+                                local_verts[v_count] = gv;
+                                v_count += 1;
+                                break :find v_count - 1;
+                            };
+                            local_tri[k] = loc;
+                        }
+                        try mtris_cpu.append(allocator, local_tri[0] | (local_tri[1] << 8) | (local_tri[2] << 16));
+                    }
+                    try mverts_cpu.appendSlice(allocator, local_verts[0..v_count]);
+                    try meshlets_cpu.append(allocator, .{ .vert_offset = v_off, .tri_offset = t_off, .vert_count = v_count, .tri_count = tris });
+                }
+                vbase += @intCast(m.vertices.len);
+            }
+            if (all_fit) {
+                if (meshlets_cpu.items.len == 0) try meshlets_cpu.append(allocator, .{ .vert_offset = 0, .tri_offset = 0, .vert_count = 0, .tri_count = 0 });
+                if (mverts_cpu.items.len == 0) try mverts_cpu.append(allocator, 0);
+                if (mtris_cpu.items.len == 0) try mtris_cpu.append(allocator, 0);
+                const ml_buf = try self.upload(std.mem.sliceAsBytes(meshlets_cpu.items), storage);
+                const mv_buf = try self.upload(std.mem.sliceAsBytes(mverts_cpu.items), storage);
+                const mt_buf = try self.upload(std.mem.sliceAsBytes(mtris_cpu.items), storage);
+                s.meshlets = ml_buf;
+                s.meshlet_verts = mv_buf;
+                s.meshlet_tris = mt_buf;
+                var mg: [2 * list_count]gpu.BindGroup = undefined;
+                const alpha = material[0..size_classes].* ++ [_]gpu.Resource{.{ .sampler = self.sampler }};
+                for (&mg, self.list_buffers, 0..) |*g, list, i| {
+                    const base_res = [_]gpu.Resource{
+                        .{ .buffer = self.view_buffer }, .{ .buffer = list },   .{ .buffer = instances }, .{ .buffer = clusters },
+                        .{ .buffer = draws },            .{ .buffer = ml_buf }, .{ .buffer = mv_buf },    .{ .buffer = mt_buf },
+                        .{ .buffer = vertices },         .{ .buffer = args },   .{ .buffer = s.materials },
+                    };
+                    g.* = try d.createBindGroup(mv[i % list_count], if (i & 2 != 0) &(base_res ++ alpha) else base_res[0..mesh_visibility_opaque_bindings]);
+                }
+                s.mesh_vis_groups = mg;
+            }
+            if (self.mesh_voxel) |mvox| if (self.far_slot_buffers) |slot_bufs| {
+                var vox_g: [2 * shared.far_slots]gpu.BindGroup = undefined;
+                for (&vox_g, slot_bufs, 0..) |*g, sb, slot| {
+                    g.* = try d.createBindGroup(mvox[slot & 1], &.{
+                        .{ .buffer = self.view_buffer }, .{ .buffer = sb }, .{ .buffer = instances },
+                        .{ .buffer = s.far_list },       .{ .buffer = s.voxels }, .{ .buffer = args },
+                    });
+                }
+                s.mesh_voxel_groups = vox_g;
+            };
         }
         self.stream = s;
         self.stale = false;

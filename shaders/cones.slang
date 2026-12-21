@@ -23,6 +23,8 @@ static const float GI_FIXED = 65536;
 static const float CONE_END = 0.03;
 static const uint CONE_STEPS = 20;
 
+static const float INV_CELL_SIDE[GI_LEVELS] = { 1.0, 0.5, 0.25, 0.125, 0.0625, 0.03125 };
+
 float cellSide(uint level) {
     return float(1u << level);
 }
@@ -31,7 +33,7 @@ float cellSide(uint level) {
 int cellIndex(Gi g, uint level, float3 q) {
     int4 o = g.origin[level];
     if (o.w == 0) return -1;
-    int3 c = int3(floor(q / cellSide(level)));
+    int3 c = int3(floor(q * INV_CELL_SIDE[level]));
     if (any(c < o.xyz) || any(c >= o.xyz + GI_DIM)) return -1;
     int3 s = c & (GI_DIM - 1); // the dimensions are powers of two, so this is a modulo for negative cells too
     return int(level * GI_CELLS) + (s.z * GI_DIM.y + s.y) * GI_DIM.x + s.x;
@@ -60,9 +62,11 @@ Cone march<G : IGrid>(G grid, Gi g, float3 p, float3 dir, float tangent, float t
         if (index < 0) break;
         float4 v = grid.cell(uint(index));
         float side = cellSide(level);
-        float a = 1 - exp(-v.a * side);
-        c.light += c.kept * a * v.rgb;
-        c.kept *= 1 - a;
+        if (v.a > 0) {
+            float a = 1 - exp(-v.a * side);
+            c.light += c.kept * a * v.rgb;
+            c.kept *= 1 - a;
+        }
         t += side;
     }
     return c;
@@ -139,7 +143,9 @@ float3 gather<G : IGrid>(G grid, Gi g, float3 p, float3 n, uint2 seed, uint salt
     for (uint k = 0; k < g.cones; k++) {
         float u = (k + r.x) / g.cones;
         float phi = 2 * PI * frac(k * 0.618034 + r.y);
-        float3 d = normalize((t * cos(phi) + b * sin(phi)) * sqrt(u) + n * sqrt(max(1 - u, 0)));
+        float s_phi, c_phi;
+        sincos(phi, s_phi, c_phi);
+        float3 d = (t * c_phi + b * s_phi) * sqrt(u) + n * sqrt(max(1 - u, 0));
         // From a cell out and half a cell off the surface, past the cells that hold the surface itself: cells of
         // the finest level that holds it, or far surfaces darken in bands as they cross their own coarse cells.
         Cone c = march(grid, g, p + n * (0.5 * side), d, GATHER_TANGENT, side, 0);

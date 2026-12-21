@@ -140,8 +140,8 @@ pub const Clipmap = struct {
             .list_pipeline = try d.createComputePipeline(.{ .module = build, .entry = "cs_list", .workgroup_size = 64, .bindings = build_bindings[0..6] }),
             .splat_pipeline = try d.createComputePipeline(.{ .module = build, .entry = "cs_splat", .workgroup_size = 64, .bindings = &build_bindings }),
             .inject_pipelines = undefined,
-            .gather_pipeline = try d.createRenderPipeline(.{ .module = gather, .vertex_entry = "vs_main", .fragment_entry = "fs_gather", .color_format = .rgba16_float, .cull_mode = .none, .bindings = &gather_bindings }),
-            .weather_pipelines = .{ .inject = undefined, .gather = try d.createRenderPipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/gi_weather")), .vertex_entry = "vs_main", .fragment_entry = "fs_gather", .color_format = .rgba16_float, .cull_mode = .none, .bindings = &gather_bindings }) },
+            .gather_pipeline = try d.createRenderPipeline(.{ .module = gather, .vertex_entry = "vs_gather", .fragment_entry = "fs_gather", .color_format = .rgba16_float, .cull_mode = .none, .bindings = &gather_bindings }),
+            .weather_pipelines = .{ .inject = undefined, .gather = try d.createRenderPipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/gi_weather")), .vertex_entry = "vs_gather", .fragment_entry = "fs_gather", .color_format = .rgba16_float, .cull_mode = .none, .bindings = &gather_bindings }) },
             .copy_pipeline = try d.createRenderPipeline(.{ .module = gather, .vertex_entry = "vs_main", .fragment_entry = "fs_copy", .color_format = .rgba16_float, .cull_mode = .none, .bindings = gather_bindings[0..1] }),
             .no_terrain = .{
                 .uniform = try d.createBuffer(.{ .size = @sizeOf(terrain.Uniform), .usage = .{ .uniform = true, .copy_dst = true } }),

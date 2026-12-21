@@ -86,11 +86,15 @@ float3 expand(float3 c) {
     return c / (max(1 - luminance(c), 1e-3) * taa.exposure);
 }
 
-float3 ycocg(float3 c) {
-    return float3(dot(c, float3(0.25, 0.5, 0.25)), dot(c, float3(0.5, 0, -0.5)), dot(c, float3(-0.25, 0.5, -0.25)));
+hfloat3 ycocg(hfloat3 c) {
+    return hfloat3(
+        dot(c, hfloat3(hfloat(0.25), hfloat(0.5), hfloat(0.25))),
+        dot(c, hfloat3(hfloat(0.5), hfloat(0), hfloat(-0.5))),
+        dot(c, hfloat3(hfloat(-0.25), hfloat(0.5), hfloat(-0.25)))
+    );
 }
 
-float3 rgb(float3 c) {
+float3 rgb(hfloat3 c) {
     return float3(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z);
 }
 
@@ -104,9 +108,10 @@ float3 catmullRom(float2 px) {
     float2 w2 = f * (0.5 + f * (2 - 1.5 * f));
     float2 w3 = f * f * (-0.5 + 0.5 * f);
     float2 w12 = w1 + w2;
-    float2 t0 = (t1 - 1) / taa.size;
-    float2 t12 = (t1 + w2 / w12) / taa.size;
-    float2 t3 = (t1 + 2) / taa.size;
+    float2 inv_size = 1.0 / taa.size;
+    float2 t0 = (t1 - 1) * inv_size;
+    float2 t12 = (t1 + w2 / w12) * inv_size;
+    float2 t3 = (t1 + 2) * inv_size;
     float4 c = history.SampleLevel(history_sampler, float2(t12.x, t0.y), 0) * (w12.x * w0.y)
              + history.SampleLevel(history_sampler, float2(t0.x, t12.y), 0) * (w0.x * w12.y)
              + history.SampleLevel(history_sampler, t12, 0) * (w12.x * w12.y)
@@ -116,13 +121,13 @@ float3 catmullRom(float2 px) {
 }
 
 /// `h` moved towards the box's centre until it is inside it.
-float3 clipToBox(float3 h, float3 low, float3 high) {
-    float3 mean = (low + high) / 2;
-    float3 extent = (high - low) / 2;
-    float3 v = h - mean;
-    float3 units = abs(v) / max(extent, 1e-6);
-    float most = max(units.x, max(units.y, units.z));
-    return most > 1 ? mean + v / most : h;
+hfloat3 clipToBox(hfloat3 h, hfloat3 low, hfloat3 high) {
+    hfloat3 mean = (low + high) * hfloat(0.5);
+    hfloat3 extent = (high - low) * hfloat(0.5);
+    hfloat3 v = h - mean;
+    hfloat3 units = abs(v) / max(extent, hfloat(1e-4));
+    hfloat most = max(units.x, max(units.y, units.z));
+    return most > hfloat(1) ? mean + v / most : h;
 }
 
 float historyDepth(int2 p) {
@@ -142,23 +147,22 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     int2 last_texel = int2(taa.scene_size) - 1;
     int2 i = clamp(int2(floor(at)), int2(0, 0), last_texel);
     float2 offset = (float2(i) + 0.5 - at) * taa.size / taa.scene_size;
-    float3 m1 = 0;
-    float3 m2 = 0;
-    float3 low = 1e9;
-    float3 high = -1e9;
-    float3 current = 0;
+    hfloat3 m1 = hfloat3(0);
+    hfloat3 m2 = hfloat3(0);
+    hfloat3 low = hfloat3(1000);
+    hfloat3 high = hfloat3(-1000);
+    hfloat3 current = hfloat3(0);
     float own = 0;
     float nearest = 0;
 #ifdef WIND
     int2 nearest_at = i;
 #endif
-    // The water (shaders/water.slang) writes an alpha over 1 where it moves: at least that much of this frame, so its
-    // ripples do not smear (Unreal's responsive flag).
-    float responsive = saturate(scene.Load(int3(i, 0)).a - 1);
-    for (int y = -1; y <= 1; y++) {
-        for (int x = -1; x <= 1; x++) {
+    float responsive = 0;
+    [unroll] for (int y = -1; y <= 1; y++) {
+        [unroll] for (int x = -1; x <= 1; x++) {
             int3 p = int3(clamp(i + int2(x, y), int2(0, 0), last_texel), 0);
-            float3 c = ycocg(compress(scene.Load(p).rgb));
+            float4 sc = scene.Load(p);
+            hfloat3 c = ycocg(hfloat3(compress(sc.rgb)));
             float d = depth.Load(p);
             m1 += c;
             m2 += c * c;
@@ -167,6 +171,9 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
             if (x == 0 && y == 0) {
                 current = c;
                 own = d;
+                // The water (shaders/water.slang) writes an alpha over 1 where it moves: at least that much of this frame, so its
+                // ripples do not smear (Unreal's responsive flag).
+                responsive = saturate(sc.a - 1);
             }
             // The nearest surface around, so the edges of near things follow them (Karis 2014).
 #ifdef WIND
@@ -175,9 +182,9 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
             nearest = max(nearest, d);
         }
     }
-    float3 mean = m1 / 9;
-    float3 sigma = sqrt(max(m2 / 9 - mean * mean, 0));
-    float3 result = current;
+    hfloat3 mean = m1 * hfloat(1.0 / 9.0);
+    hfloat3 sigma = sqrt(max(m2 * hfloat(1.0 / 9.0) - mean * mean, hfloat3(0)));
+    hfloat3 result = current;
     // shortcut: motion from depth and the cameras alone holds for a static world, and the wind's is recomputed from the
     // id; moving objects need a motion vector per pixel (the visibility pass can write one).
     float4 last = mul(taa.reproject, float4(uv.x * 2 - 1, 1 - uv.y * 2, nearest, 1));
@@ -186,7 +193,7 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     last += swaying;
 #endif
     float2 last_uv = float2(last.x / last.w * 0.5 + 0.5, 0.5 - last.y / last.w * 0.5);
-    float sigmas = taa.valid == 2 ? STILL_SIGMAS : CLIP_SIGMAS;
+    hfloat sigmas = hfloat(taa.valid == 2 ? STILL_SIGMAS : CLIP_SIGMAS);
 #ifdef WIND
     // A swaying surface's history is resampled between texels every frame, which blurs it: it keeps less.
     if (any(swaying != 0)) responsive = max(responsive, SWAY_BLEND);
@@ -201,8 +208,8 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
         float expected = taa.near * nearest / last.w;
         // Disoccluded where something nearer stood there last frame.
         if (farthest <= expected * (1 + DEPTH_TOLERANCE) + 1e-7) {
-            float3 h = clipToBox(ycocg(compress(catmullRom(last_px))), low, high);
-            result = lerp(h, current, max(max(taa.blend, responsive) * exp(-taa.sharpness * dot(offset, offset)), taa.accumulate));
+            hfloat3 h = clipToBox(ycocg(hfloat3(compress(catmullRom(last_px)))), low, high);
+            result = lerp(h, current, hfloat(max(max(taa.blend, responsive) * exp(-taa.sharpness * dot(offset, offset)), taa.accumulate)));
         }
     }
     return float4(expand(rgb(result)), own);

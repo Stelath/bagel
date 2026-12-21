@@ -13,52 +13,87 @@ StructuredBuffer<Instance> instances;
 StructuredBuffer<uint> far_list; // shaders/far.slang's
 StructuredBuffer<uint4> voxels; // see FAR_RECORDS
 
+struct VsOutSolid {
+    float4 position : SV_Position;
+    nointerpolation uint id : ID;
+};
+
 struct VsOut {
     float4 position : SV_Position;
     nointerpolation uint id : ID;
     nointerpolation uint dither : DITHER;
 };
 
-[shader("vertex")]
-VsOut vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
-    uint slot = vid >> 20;
-    FarLevel l = farLevel(voxels, (slot % FAR_SLOTS) / 2);
-    uint local = (vid & 0xfffff) >> 2;
+float4 splatClip(uint vid, uint iid, out uint slot, out FarLevel l, out uint local, out Instance inst) {
+    slot = vid >> 20;
+    l = farLevel(voxels, (slot % FAR_SLOTS) / 2);
+    local = (vid & 0xfffff) >> 2;
     uint record = l.first + local;
     uint corner = vid & 3;
     uint index = far_list[FAR_HEADER + far_list[slot] + iid];
-    Instance inst = instances[index];
+    inst = instances[index];
     uint4 r = voxels[FAR_RECORDS + record];
     float3 world = voxelCentre(l, inst, voxels[view.far_positions + record / 4][record % 4]);
     float3 to_eye = view.eye.xyz - world;
-    float dist = length(to_eye);
+    float d2 = dot(to_eye, to_eye);
+    float inv_dist = rsqrt(max(d2, 1e-12));
+    float dist = d2 * inv_dist;
     float voxel = l.origin.w * inst.scale;
-    float side = voxel * sqrt(blockedArea(r, rotate(conjugate(inst.rotation), to_eye / dist)));
-    float px = side * view.proj_px / dist;
-    if (px < 1) side = hash01(uint2(index, record), 7 + 16 * view.frame) < px * px ? side / max(px, 1e-6) : 0;
+    float side = voxel * sqrt(blockedArea(r, rotate(conjugate(inst.rotation), to_eye * inv_dist)));
+    float px = side * view.proj_px * inv_dist;
+    if (px < 1) {
+        if (hash01(uint2(index, record), 7 + 16 * view.frame) >= px * px) return float4(0, 0, -1, 1);
+        side = dist / view.proj_px;
+    }
     // Placed anywhere in the voxel's square, fixed per instance and voxel, and a pixel further: centred, voxels a
     // few pixels wide cover the pixel centres nearest theirs far more often than the rest, in stripes.
     float2 shift = (float2(hash01(uint2(index, record), 8), hash01(uint2(index, record), 9)) - 0.5) * clamp(voxel - side + dist / view.proj_px, 0, voxel);
     // One triangle of the square's area about its centre: splats are about two pixels at most, where the shape
     // barely shows and a quad's second triangle cost a tenth of the frame from the air.
     float2 c = float2(corner == 1 ? 2.0 / 3 : -1.0 / 3, corner == 2 ? 2.0 / 3 : -1.0 / 3) * (side * 1.41421356) + shift;
-    VsOut o;
-    o.position = mul(view.view_proj, float4(world + normalize(view.ray_x.xyz) * c.x + normalize(view.ray_y.xyz) * c.y, 1));
+    float3 rx = view.ray_x.xyz * view.ray_x.w;
+    float3 ry = view.ray_y.xyz * view.ray_y.w;
+    return mul(view.view_proj, float4(world + rx * c.x + ry * c.y, 1));
+}
+
+[shader("vertex")]
+VsOutSolid vs_solid(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
+    uint slot, local;
+    FarLevel l;
+    Instance inst;
+    VsOutSolid o;
+    o.position = splatClip(vid, iid, slot, l, local, inst);
     // shortcut: ids wrap past 3.7 billion splats a frame, about a hundred times the most measured; widen ids if that nears.
     o.id = VOXEL_BASE + far_list[2 * FAR_SLOTS + slot] + iid * l.count + local;
-    o.dither = 16;
-    if ((slot & 1) != 0) {
-        float3 centre = inst.position + rotate(inst.rotation, l.bounds.xyz) * inst.scale;
-        float d = length(centre - view.eye.xyz);
-        // The switch's share in the low byte (16 or more past its band), the hand-over's (`handOver`) above.
-        uint into = view.band > 0 ? min(ditherOf(view, d - switchDistance(view, l.size, switchOf(view, l.switch_px), inst.scale)), 16u) : 16;
-        o.dither = into | handoverOf(view, d) << 8;
-    }
+    return o;
+}
+
+[shader("vertex")]
+float4 vs_shadow(uint vid : SV_VertexID, uint iid : SV_InstanceID) : SV_Position {
+    uint slot, local;
+    FarLevel l;
+    Instance inst;
+    return splatClip(vid, iid, slot, l, local, inst);
+}
+
+[shader("vertex")]
+VsOut vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
+    uint slot, local;
+    FarLevel l;
+    Instance inst;
+    VsOut o;
+    o.position = splatClip(vid, iid, slot, l, local, inst);
+    o.id = VOXEL_BASE + far_list[2 * FAR_SLOTS + slot] + iid * l.count + local;
+    float3 centre = inst.position + rotate(inst.rotation, l.bounds.xyz) * inst.scale;
+    float d = length(centre - view.eye.xyz);
+    // The switch's share in the low byte (16 or more past its band), the hand-over's (`handOver`) above.
+    uint into = view.band > 0 ? min(ditherOf(view, d - switchDistance(view, l.size, switchOf(view, l.switch_px), inst.scale)), 16u) : 16;
+    o.dither = into | handoverOf(view, d) << 8;
     return o;
 }
 
 [shader("fragment")]
-uint fs_id(VsOut input) : SV_Target {
+uint fs_id(VsOutSolid input) : SV_Target {
     return input.id;
 }
 
@@ -72,7 +107,7 @@ uint fs_id_band(VsOut input) : SV_Target {
 
 /// The sun's shadow maps (src/render/shadow.zig): depth only.
 [shader("fragment")]
-void fs_shadow(VsOut input) {}
+void fs_shadow(float4 position : SV_Position) {}
 
 [shader("fragment")]
 void fs_shadow_band(VsOut input) {

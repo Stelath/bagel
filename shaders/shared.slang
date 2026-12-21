@@ -1,5 +1,17 @@
 // Mirrored by src/render/shared.zig; `zig build test` checks the layouts against slangc's reflection.
 
+#ifdef USE_FP16
+typedef half hfloat;
+typedef half2 hfloat2;
+typedef half3 hfloat3;
+typedef half4 hfloat4;
+#else
+typedef float hfloat;
+typedef float2 hfloat2;
+typedef float3 hfloat3;
+typedef float4 hfloat4;
+#endif
+
 /// One placed copy of a mesh: 32 bytes.
 struct Instance {
     float3 position;
@@ -233,8 +245,8 @@ struct FarArgs {
 };
 
 /// What selection counts in a frame: pass one's four lists, then pass two's; what pass one left for pass two to
-/// test against this frame's depth; pass one's instances to walk; each pass's far entries; and the voxel draws,
-/// pass one's FAR_SLOTS then pass two's.
+/// test against this frame's depth; pass one's instances to walk; each pass's far entries; the voxel draws,
+/// pass one's FAR_SLOTS then pass two's; and indirect mesh dispatch arguments (x, y, z, pad) for each list and far draw.
 struct Counts {
     ClusterArgs lists[8];
     Atomic<uint> retest_instances;
@@ -245,6 +257,8 @@ struct Counts {
     Atomic<uint> instances; // pass one's past the frustum and the shadow casters' tests
     uint _pad1, _pad2;
     FarArgs far[2 * FAR_SLOTS];
+    uint4 mesh[8];
+    uint4 far_mesh[2 * FAR_SLOTS];
 };
 
 /// The parts of culling switched on, in `Occlusion.flags`.
@@ -273,13 +287,15 @@ struct Occlusion {
     float4 finer;
 };
 
-/// One compute pass of the pyramid's build: level `dst` from `src`, the depth itself for level 0.
+/// One compute pass of the pyramid's build: up to four levels at once from `src` (the depth itself for level 0).
 struct PyramidLevel {
     uint2 src_size;
     uint2 dst_size;
     uint src_offset;
     uint dst_offset;
-    uint _pad0, _pad1;
+    uint count; // levels written by this pass, 1 to 4
+    uint tiles_x; // ceil(dst_size.x / 8)
+    uint4 levels[4]; // per output level: x width, y height, z offset, w unused
 };
 
 /// Threads of selection's pass two, which walk its lists in strides of this many.
@@ -361,6 +377,14 @@ struct Selectable {
 struct Pair {
     uint instance;
     uint cluster;
+};
+
+/// Compact meshlet descriptor for hardware mesh shaders: unique vertex slice and local 8-bit triangle slice.
+struct Meshlet {
+    uint vert_offset;
+    uint tri_offset;
+    uint vert_count;
+    uint tri_count;
 };
 
 static const float FLT_MAX = 3.402823466e+38;

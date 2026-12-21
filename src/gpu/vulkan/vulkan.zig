@@ -8,6 +8,9 @@ const gpu = @import("../../gpu.zig");
 
 const max_images = 8;
 const max_bindings = 32;
+const max_frames = 2;
+const frame_staging_size: u64 = 4 * 1024 * 1024;
+const max_pending_copies = 64;
 const forever = std.math.maxInt(u64);
 const gpa = std.heap.page_allocator;
 
@@ -26,9 +29,11 @@ const Fns = struct {
     vkGetPhysicalDeviceSurfaceSupportKHR: Pfn("vkGetPhysicalDeviceSurfaceSupportKHR"),
     vkGetPhysicalDeviceSurfaceCapabilitiesKHR: Pfn("vkGetPhysicalDeviceSurfaceCapabilitiesKHR"),
     vkGetPhysicalDeviceSurfaceFormatsKHR: Pfn("vkGetPhysicalDeviceSurfaceFormatsKHR"),
+    vkGetPhysicalDeviceSurfacePresentModesKHR: Pfn("vkGetPhysicalDeviceSurfacePresentModesKHR"),
     vkGetPhysicalDeviceMemoryProperties: Pfn("vkGetPhysicalDeviceMemoryProperties"),
     vkGetPhysicalDeviceProperties: Pfn("vkGetPhysicalDeviceProperties"),
     vkGetPhysicalDeviceFeatures: Pfn("vkGetPhysicalDeviceFeatures"),
+    vkGetPhysicalDeviceFeatures2: Pfn("vkGetPhysicalDeviceFeatures2"),
     vkEnumerateDeviceExtensionProperties: Pfn("vkEnumerateDeviceExtensionProperties"),
     vkCreateDevice: Pfn("vkCreateDevice"),
     vkDestroyDevice: Pfn("vkDestroyDevice"),
@@ -93,6 +98,7 @@ const Fns = struct {
     vkCmdBindIndexBuffer: Pfn("vkCmdBindIndexBuffer"),
     vkCmdDraw: Pfn("vkCmdDraw"),
     vkCmdDrawIndexedIndirect: Pfn("vkCmdDrawIndexedIndirect"),
+    vkCmdDrawMeshTasksIndirectEXT: ?Pfn("vkCmdDrawMeshTasksIndirectEXT") = null,
     vkCmdDispatch: Pfn("vkCmdDispatch"),
     vkCmdCopyBuffer: Pfn("vkCmdCopyBuffer"),
     vkCmdCopyImageToBuffer: Pfn("vkCmdCopyImageToBuffer"),
@@ -108,11 +114,15 @@ var fns: Fns = undefined;
 /// Fills every entry `instance` resolves; global functions resolve only with a null instance.
 fn load(gipa: Pfn("vkGetInstanceProcAddr"), instance: vk.VkInstance) void {
     inline for (@typeInfo(Fns).@"struct".field_names) |name| {
-        if (gipa(instance, name)) |f| @field(fns, name) = @ptrCast(f);
+        if (gipa(instance, name)) |f| {
+            @field(fns, name) = @ptrCast(f);
+        } else if (instance == null and @typeInfo(@FieldType(Fns, name)) == .optional) {
+            @field(fns, name) = null;
+        }
     }
 }
 
-pub const Buffer = struct { handle: vk.VkBuffer, mapped: [*]u8 };
+pub const Buffer = struct { handle: vk.VkBuffer };
 pub const Texture = struct {
     image: vk.VkImage,
     /// All levels and layers, for sampling.
@@ -155,6 +165,22 @@ const Owned = union(enum) {
 
 const Staging = struct { buffer: vk.VkBuffer = null, memory: vk.VkDeviceMemory = null, mapped: [*]u8 = undefined, size: u64 = 0 };
 
+const FrameSlot = struct {
+    cmd: vk.VkCommandBuffer = null,
+    frame_done: vk.VkFence = null,
+    acquired: vk.VkSemaphore = null,
+    staging: Staging = .{},
+    staging_head: u64 = 0,
+    timed: bool = false,
+};
+
+const PendingCopy = struct {
+    dst: vk.VkBuffer,
+    dst_offset: u64,
+    src_offset: u64,
+    len: u64,
+};
+
 pub const Device = struct {
     instance: vk.VkInstance,
     /// Null on an offscreen device, which draws every frame into `offscreen` and has no swapchain.
@@ -181,31 +207,34 @@ pub const Device = struct {
     /// One per image: the presentation engine may still wait on an image's semaphore. Made for every possible
     /// image so a rebuilt swapchain with more images needs no new ones.
     rendered: [max_images]vk.VkSemaphore = undefined,
-    acquired: vk.VkSemaphore = null,
-    // shortcut: one frame in flight, so writeBuffer and readbacks need no ring of copies; allow more when CPU time matters.
-    /// Reset only just before a submit, so waiting on it never deadlocks.
-    frame_done: vk.VkFence = null,
+    slots: [max_frames]FrameSlot = @splat(.{}),
+    slot_index: usize = 0,
+    slot_ready: bool = false,
+    active_cmd: vk.VkCommandBuffer = null,
+    copy_dirty: bool = false,
+    pending_copies: [max_pending_copies]PendingCopy = undefined,
+    pending_copy_count: usize = 0,
     pool: vk.VkCommandPool = null,
-    cmd: vk.VkCommandBuffer = null,
     /// For copies that run outside frames, such as `writeTexture`.
     upload_cmd: vk.VkCommandBuffer = null,
     /// 1 when the device cannot filter anisotropically.
     max_anisotropy: f32 = 1,
     /// Whether the device samples BC textures.
     bc: bool = false,
+    /// Whether VK_EXT_mesh_shader is enabled on this device.
+    mesh_shaders: bool = false,
     owned: std.ArrayList(Owned) = .empty,
     /// Host-visible copy target for readbacks.
     staging: Staging = .{},
-    /// Host-visible copy source for `writeTexture`.
+    /// Host-visible copy source for `writeTexture` and large one-shot uploads.
     upload: Staging = .{},
     read: enum { none, in_flight, ready } = .none,
+    read_slot: usize = 0,
     read_len: usize = 0,
-    /// Two timestamps around each frame's commands; null when the queue cannot write timestamps.
+    /// Two timestamps per frame slot; null when the queue cannot write timestamps.
     timestamps: vk.VkQueryPool = null,
     tick_ns: f64 = 0,
     tick_mask: u64 = 0,
-    /// The submitted frame wrote timestamps that are not yet read.
-    timed: bool = false,
     /// GPU seconds of a finished frame not yet returned by `gpuTime`.
     time: ?f64 = null,
 
@@ -246,23 +275,38 @@ pub const Device = struct {
         var surface: vk.VkSurfaceKHR = null;
         if (window) |w| if (!sdl.SDL_Vulkan_CreateSurface(w, @ptrCast(instance), null, @ptrCast(&surface))) return fail("SDL_Vulkan_CreateSurface");
 
-        // shortcut: takes the first GPU that can draw to the window, prefer discrete ones when multi-GPU machines matter.
+        // Prefer discrete GPUs over integrated/virtual ones on multi-GPU systems.
         var gpus: [16]vk.VkPhysicalDevice = undefined;
         var gpu_count: u32 = gpus.len;
         try check(fns.vkEnumeratePhysicalDevices(instance, &gpu_count, &gpus));
         const queue_flags = vk.VK_QUEUE_GRAPHICS_BIT | vk.VK_QUEUE_COMPUTE_BIT;
-        const physical, const family, const timestamp_bits = pick: for (gpus[0..gpu_count]) |physical| {
+        var best: ?struct { physical: vk.VkPhysicalDevice, family: u32, timestamp_bits: u32, score: u32 } = null;
+        for (gpus[0..gpu_count]) |cand| {
             var families: [16]vk.VkQueueFamilyProperties = undefined;
             var family_count: u32 = families.len;
-            fns.vkGetPhysicalDeviceQueueFamilyProperties(physical, &family_count, &families);
+            fns.vkGetPhysicalDeviceQueueFamilyProperties(cand, &family_count, &families);
             for (families[0..family_count], 0..) |props, i| {
                 var present: vk.VkBool32 = vk.VK_TRUE;
-                if (surface != null) try check(fns.vkGetPhysicalDeviceSurfaceSupportKHR(physical, @intCast(i), surface, &present));
-                if (props.queueFlags & queue_flags == queue_flags and present == vk.VK_TRUE) break :pick .{ physical, @as(u32, @intCast(i)), props.timestampValidBits };
+                if (surface != null) try check(fns.vkGetPhysicalDeviceSurfaceSupportKHR(cand, @intCast(i), surface, &present));
+                if (props.queueFlags & queue_flags == queue_flags and present == vk.VK_TRUE) {
+                    var dev_props: vk.VkPhysicalDeviceProperties = undefined;
+                    fns.vkGetPhysicalDeviceProperties(cand, &dev_props);
+                    const score: u32 = switch (dev_props.deviceType) {
+                        vk.VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU => 1000,
+                        vk.VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU => 100,
+                        vk.VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU => 10,
+                        else => 1,
+                    };
+                    if (best == null or score > best.?.score)
+                        best = .{ .physical = cand, .family = @intCast(i), .timestamp_bits = props.timestampValidBits, .score = score };
+                    break;
+                }
             }
-        } else return error.NoVulkanDevice;
+        }
+        const picked = best orelse return error.NoVulkanDevice;
+        const physical, const family, const timestamp_bits = .{ picked.physical, picked.family, picked.timestamp_bits };
 
-        var dev_exts: [2][*:0]const u8 = .{ vk.VK_KHR_SWAPCHAIN_EXTENSION_NAME, undefined };
+        var dev_exts: [3][*:0]const u8 = .{ vk.VK_KHR_SWAPCHAIN_EXTENSION_NAME, undefined, undefined };
         var dev_ext_count: u32 = @intFromBool(surface != null);
         available_count = available.len;
         try check(fns.vkEnumerateDeviceExtensionProperties(physical, null, &available_count, &available));
@@ -271,15 +315,40 @@ pub const Device = struct {
             dev_exts[dev_ext_count] = "VK_KHR_portability_subset";
             dev_ext_count += 1;
         }
+        var mesh_features: vk.VkPhysicalDeviceMeshShaderFeaturesEXT = .{
+            .sType = vk.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT,
+        };
+        var use_mesh_shaders = false;
+        if (has(available[0..available_count], vk.VK_EXT_MESH_SHADER_EXTENSION_NAME)) {
+            var feats2: vk.VkPhysicalDeviceFeatures2 = .{
+                .sType = vk.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
+                .pNext = &mesh_features,
+            };
+            fns.vkGetPhysicalDeviceFeatures2(physical, &feats2);
+            if (mesh_features.meshShader == vk.VK_TRUE and fns.vkCmdDrawMeshTasksIndirectEXT != null) {
+                dev_exts[dev_ext_count] = vk.VK_EXT_MESH_SHADER_EXTENSION_NAME;
+                dev_ext_count += 1;
+                use_mesh_shaders = true;
+            }
+        }
         var features: vk.VkPhysicalDeviceFeatures = undefined;
         fns.vkGetPhysicalDeviceFeatures(physical, &features);
+        var enable_mesh: vk.VkPhysicalDeviceMeshShaderFeaturesEXT = .{
+            .sType = vk.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT,
+            .meshShader = vk.VK_TRUE,
+        };
+        var vk11: vk.VkPhysicalDeviceVulkan11Features = .{
+            .sType = vk.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES,
+            .pNext = if (use_mesh_shaders) &enable_mesh else null,
+            .shaderDrawParameters = vk.VK_TRUE,
+        };
         var device: vk.VkDevice = null;
         try check(fns.vkCreateDevice(physical, &.{
             .sType = vk.VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
             .pNext = &vk.VkPhysicalDeviceVulkan13Features{
                 .sType = vk.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
                 // Slang's SPIR-V for SV_InstanceID declares the DrawParameters capability.
-                .pNext = @constCast(&vk.VkPhysicalDeviceVulkan11Features{ .sType = vk.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES, .shaderDrawParameters = vk.VK_TRUE }),
+                .pNext = &vk11,
                 .dynamicRendering = vk.VK_TRUE,
             },
             .queueCreateInfoCount = 1,
@@ -322,28 +391,32 @@ pub const Device = struct {
         fns.vkGetPhysicalDeviceProperties(physical, &props);
         if (features.samplerAnisotropy == vk.VK_TRUE) self.max_anisotropy = props.limits.maxSamplerAnisotropy;
         self.bc = features.textureCompressionBC == vk.VK_TRUE;
+        self.mesh_shaders = use_mesh_shaders;
         if (timestamp_bits > 0) {
             self.tick_ns = props.limits.timestampPeriod;
             self.tick_mask = std.math.shr(u64, std.math.maxInt(u64), 64 - timestamp_bits);
-            try check(fns.vkCreateQueryPool(device, &.{ .sType = vk.VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, .queryType = vk.VK_QUERY_TYPE_TIMESTAMP, .queryCount = 2 }, null, &self.timestamps));
+            try check(fns.vkCreateQueryPool(device, &.{ .sType = vk.VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, .queryType = vk.VK_QUERY_TYPE_TIMESTAMP, .queryCount = 2 * max_frames }, null, &self.timestamps));
         }
         const semaphore_info: vk.VkSemaphoreCreateInfo = .{ .sType = vk.VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
         for (&self.rendered) |*sem| try check(fns.vkCreateSemaphore(device, &semaphore_info, null, sem));
-        try check(fns.vkCreateSemaphore(device, &semaphore_info, null, &self.acquired));
-        try check(fns.vkCreateFence(device, &.{ .sType = vk.VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, .flags = vk.VK_FENCE_CREATE_SIGNALED_BIT }, null, &self.frame_done));
         try check(fns.vkCreateCommandPool(device, &.{
             .sType = vk.VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
             .flags = vk.VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
             .queueFamilyIndex = family,
         }, null, &self.pool));
-        var cmds: [2]vk.VkCommandBuffer = undefined;
+        var cmds: [max_frames + 1]vk.VkCommandBuffer = undefined;
         try check(fns.vkAllocateCommandBuffers(device, &.{
             .sType = vk.VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
             .commandPool = self.pool,
             .level = vk.VK_COMMAND_BUFFER_LEVEL_PRIMARY,
             .commandBufferCount = cmds.len,
         }, &cmds));
-        self.cmd, self.upload_cmd = cmds;
+        for (&self.slots, 0..) |*slot, i| {
+            slot.cmd = cmds[i];
+            try check(fns.vkCreateSemaphore(device, &semaphore_info, null, &slot.acquired));
+            try check(fns.vkCreateFence(device, &.{ .sType = vk.VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, .flags = vk.VK_FENCE_CREATE_SIGNALED_BIT }, null, &slot.frame_done));
+        }
+        self.upload_cmd = cmds[max_frames];
         return self;
     }
 
@@ -352,14 +425,18 @@ pub const Device = struct {
         _ = fns.vkDeviceWaitIdle(dev);
         while (self.owned.pop()) |obj| destroy(dev, obj);
         self.owned.deinit(gpa);
+        for (&self.slots) |*slot| {
+            fns.vkDestroyBuffer(dev, slot.staging.buffer, null);
+            fns.vkFreeMemory(dev, slot.staging.memory, null);
+            fns.vkDestroyFence(dev, slot.frame_done, null);
+            fns.vkDestroySemaphore(dev, slot.acquired, null);
+        }
         for ([_]Staging{ self.staging, self.upload }) |s| {
             fns.vkDestroyBuffer(dev, s.buffer, null);
             fns.vkFreeMemory(dev, s.memory, null);
         }
         fns.vkDestroyCommandPool(dev, self.pool, null);
-        fns.vkDestroyFence(dev, self.frame_done, null);
         fns.vkDestroyQueryPool(dev, self.timestamps, null);
-        fns.vkDestroySemaphore(dev, self.acquired, null);
         for (self.rendered) |sem| fns.vkDestroySemaphore(dev, sem, null);
         self.destroySwapchainImages();
         // The swapchain and surface functions exist only with their extensions, so only with a surface.
@@ -388,6 +465,10 @@ pub const Device = struct {
         return !gpu.compressed(format) or self.bc;
     }
 
+    pub fn supportsMeshShaders(self: *const Device) bool {
+        return self.mesh_shaders;
+    }
+
     pub fn createBuffer(self: *Device, desc: gpu.BufferDesc) !Buffer {
         const u = desc.usage;
         var usage: vk.VkBufferUsageFlags = 0;
@@ -398,17 +479,43 @@ pub const Device = struct {
         if (u.indirect) usage |= vk.VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
         if (u.copy_src) usage |= vk.VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
         if (u.copy_dst) usage |= vk.VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-        const b = try self.hostBuffer(desc.size, usage);
+        const b = try self.deviceBuffer(desc.size, usage);
         try self.own(.{ .memory = b.memory });
         try self.own(.{ .buffer = b.buffer });
-        return .{ .handle = b.buffer, .mapped = b.mapped };
+        return .{ .handle = b.buffer };
     }
 
     pub fn writeBuffer(self: *Device, buffer: Buffer, offset: u64, data: []const u8) void {
-        // shortcut: waits for the GPU instead of staging the copy, so CPU and GPU never overlap; stage writes when frame time matters.
-        check(fns.vkWaitForFences(self.device, 1, &self.frame_done, vk.VK_TRUE, forever)) catch {};
-        // Coherent memory, and the next submit makes host writes visible to the GPU.
-        @memcpy(buffer.mapped[@intCast(offset)..][0..data.len], data);
+        if (data.len == 0) return;
+        const len: u64 = data.len;
+        if (self.active_cmd != null) {
+            const slot = &self.slots[self.slot_index];
+            const head = std.mem.alignForward(u64, slot.staging_head, 4);
+            if (len <= frame_staging_size / 2 and self.ensureFrameStaging(slot, head + len)) {
+                @memcpy(slot.staging.mapped[@intCast(head)..][0..data.len], data);
+                slot.staging_head = head + len;
+                fns.vkCmdCopyBuffer(self.active_cmd, slot.staging.buffer, buffer.handle, 1, &.{ .srcOffset = head, .dstOffset = offset, .size = len });
+                self.copy_dirty = true;
+                return;
+            }
+            self.uploadBufferSync(buffer.handle, offset, data);
+            return;
+        }
+        if (len <= 512 * 1024 and self.pending_copy_count < max_pending_copies) {
+            self.ensureSlotReady() catch {};
+            const slot = &self.slots[self.slot_index];
+            const head = std.mem.alignForward(u64, slot.staging_head, 4);
+            if (self.ensureFrameStaging(slot, head + len)) {
+                @memcpy(slot.staging.mapped[@intCast(head)..][0..data.len], data);
+                slot.staging_head = head + len;
+                self.pending_copies[self.pending_copy_count] = .{ .dst = buffer.handle, .dst_offset = offset, .src_offset = head, .len = len };
+                self.pending_copy_count += 1;
+                return;
+            }
+        }
+        self.flushPendingSync();
+        self.waitAll();
+        self.uploadBufferSync(buffer.handle, offset, data);
     }
 
     pub fn createTexture(self: *Device, desc: gpu.TextureDesc) !Texture {
@@ -442,8 +549,8 @@ pub const Device = struct {
     }
 
     pub fn destroyTexture(self: *Device, texture: Texture) void {
-        // The submitted frame may still use it.
-        check(fns.vkWaitForFences(self.device, 1, &self.frame_done, vk.VK_TRUE, forever)) catch {};
+        // An in-flight frame may still use it.
+        self.waitAll();
         for (self.owned.items, 0..) |obj, i| if (obj == .texture and obj.texture.image == texture.image) {
             destroy(self.device, self.owned.orderedRemove(i));
             return;
@@ -577,6 +684,72 @@ pub const Device = struct {
         return .{ .handle = pipeline, .layout = layout };
     }
 
+    pub fn createMeshPipeline(self: *Device, desc: gpu.MeshPipelineDesc) !RenderPipeline {
+        if (!self.mesh_shaders) return error.Unsupported;
+        const layout = try self.createLayout(desc.bindings, vk.VK_SHADER_STAGE_MESH_BIT_EXT | vk.VK_SHADER_STAGE_FRAGMENT_BIT);
+        const stages = [_]vk.VkPipelineShaderStageCreateInfo{
+            .{ .sType = vk.VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = vk.VK_SHADER_STAGE_MESH_BIT_EXT, .module = desc.module, .pName = desc.mesh_entry },
+            .{ .sType = vk.VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = vk.VK_SHADER_STAGE_FRAGMENT_BIT, .module = desc.module, .pName = desc.fragment_entry },
+        };
+        const depth = desc.depth orelse gpu.DepthState{ .compare = .always, .write = false };
+        const depth_state: vk.VkPipelineDepthStencilStateCreateInfo = .{
+            .sType = vk.VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
+            .depthTestEnable = vk.VK_TRUE,
+            .depthWriteEnable = @intFromBool(depth.write),
+            .depthCompareOp = compareOp(depth.compare),
+        };
+        const color_format = if (desc.color_format) |f| vkFormat(f) else vk.VK_FORMAT_UNDEFINED;
+        const color_count: u32 = @intFromBool(desc.color_format != null);
+        const dynamic = [_]vk.VkDynamicState{ vk.VK_DYNAMIC_STATE_VIEWPORT, vk.VK_DYNAMIC_STATE_SCISSOR };
+        var pipeline: vk.VkPipeline = null;
+        try check(fns.vkCreateGraphicsPipelines(self.device, null, 1, &.{
+            .sType = vk.VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+            .pNext = &vk.VkPipelineRenderingCreateInfo{
+                .sType = vk.VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
+                .colorAttachmentCount = color_count,
+                .pColorAttachmentFormats = &color_format,
+                .depthAttachmentFormat = if (desc.depth) |d| vkFormat(d.format) else vk.VK_FORMAT_UNDEFINED,
+            },
+            .stageCount = stages.len,
+            .pStages = &stages,
+            .pViewportState = &.{ .sType = vk.VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, .viewportCount = 1, .scissorCount = 1 },
+            .pDynamicState = &.{ .sType = vk.VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, .dynamicStateCount = dynamic.len, .pDynamicStates = &dynamic },
+            .pRasterizationState = &.{
+                .sType = vk.VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
+                .polygonMode = vk.VK_POLYGON_MODE_FILL,
+                .cullMode = switch (desc.cull_mode) {
+                    .none => vk.VK_CULL_MODE_NONE,
+                    .front => vk.VK_CULL_MODE_FRONT_BIT,
+                    .back => vk.VK_CULL_MODE_BACK_BIT,
+                },
+                .frontFace = vk.VK_FRONT_FACE_COUNTER_CLOCKWISE,
+                .depthBiasEnable = @intFromBool(depth.bias != 0 or depth.slope_bias != 0),
+                .depthBiasConstantFactor = @floatFromInt(depth.bias),
+                .depthBiasSlopeFactor = depth.slope_bias,
+                .lineWidth = 1,
+            },
+            .pMultisampleState = &.{ .sType = vk.VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO, .rasterizationSamples = vk.VK_SAMPLE_COUNT_1_BIT },
+            .pDepthStencilState = if (desc.depth != null) &depth_state else null,
+            .pColorBlendState = &.{
+                .sType = vk.VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
+                .attachmentCount = color_count,
+                .pAttachments = &.{
+                    .colorWriteMask = vk.VK_COLOR_COMPONENT_R_BIT | vk.VK_COLOR_COMPONENT_G_BIT | vk.VK_COLOR_COMPONENT_B_BIT | vk.VK_COLOR_COMPONENT_A_BIT,
+                    .blendEnable = @intFromBool(desc.blend),
+                    .srcColorBlendFactor = vk.VK_BLEND_FACTOR_SRC_ALPHA,
+                    .dstColorBlendFactor = vk.VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+                    .colorBlendOp = vk.VK_BLEND_OP_ADD,
+                    .srcAlphaBlendFactor = vk.VK_BLEND_FACTOR_ZERO,
+                    .dstAlphaBlendFactor = vk.VK_BLEND_FACTOR_ONE,
+                    .alphaBlendOp = vk.VK_BLEND_OP_ADD,
+                },
+            },
+            .layout = layout.pipeline,
+        }, null, &pipeline));
+        try self.own(.{ .pipeline = pipeline });
+        return .{ .handle = pipeline, .layout = layout };
+    }
+
     pub fn createComputePipeline(self: *Device, desc: gpu.ComputePipelineDesc) !ComputePipeline {
         const layout = try self.createLayout(desc.bindings, vk.VK_SHADER_STAGE_COMPUTE_BIT);
         var pipeline: vk.VkPipeline = null;
@@ -649,18 +822,12 @@ pub const Device = struct {
 
     pub fn beginFrame(self: *Device) !?Frame {
         const dev = self.device;
-        try check(fns.vkWaitForFences(dev, 1, &self.frame_done, vk.VK_TRUE, forever));
-        if (self.read == .in_flight) self.read = .ready;
-        if (self.timed) {
-            var ticks: [2]u64 = undefined;
-            if (fns.vkGetQueryPoolResults(dev, self.timestamps, 0, 2, @sizeOf(@TypeOf(ticks)), &ticks, @sizeOf(u64), vk.VK_QUERY_RESULT_64_BIT) == vk.VK_SUCCESS)
-                self.time = @as(f64, @floatFromInt((ticks[1] -% ticks[0]) & self.tick_mask)) * self.tick_ns / std.time.ns_per_s;
-            self.timed = false;
-        }
+        try self.ensureSlotReady();
+        const slot = &self.slots[self.slot_index];
         if (self.stale and !try self.buildSwapchain()) return null; // window minimised
         var index: u32 = 0;
         if (self.surface != null) {
-            const acquired = fns.vkAcquireNextImageKHR(dev, self.swapchain, forever, self.acquired, null, &index);
+            const acquired = fns.vkAcquireNextImageKHR(dev, self.swapchain, forever, slot.acquired, null, &index);
             if (acquired == vk.VK_ERROR_OUT_OF_DATE_KHR) {
                 self.stale = true;
                 return null;
@@ -668,20 +835,30 @@ pub const Device = struct {
             if (acquired == vk.VK_SUBOPTIMAL_KHR) self.suboptimal();
             try check(acquired);
         }
-        const cmd = self.cmd;
+        const cmd = slot.cmd;
         try check(fns.vkBeginCommandBuffer(cmd, &.{ .sType = vk.VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = vk.VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT }));
+        self.active_cmd = cmd;
+        self.copy_dirty = false;
+        if (self.pending_copy_count > 0) {
+            for (self.pending_copies[0..self.pending_copy_count]) |c| {
+                fns.vkCmdCopyBuffer(cmd, slot.staging.buffer, c.dst, 1, &.{ .srcOffset = c.src_offset, .dstOffset = c.dst_offset, .size = c.len });
+            }
+            self.pending_copy_count = 0;
+            self.copy_dirty = true;
+        }
         if (self.timestamps != null) {
-            fns.vkCmdResetQueryPool(cmd, self.timestamps, 0, 2);
-            fns.vkCmdWriteTimestamp(cmd, vk.VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, self.timestamps, 0);
+            const q: u32 = @intCast(self.slot_index * 2);
+            fns.vkCmdResetQueryPool(cmd, self.timestamps, q, 2);
+            fns.vkCmdWriteTimestamp(cmd, vk.VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, self.timestamps, q);
         }
         const image, const view = if (self.offscreen) |o| .{ o.image, o.view } else .{ self.images[index], self.views[index] };
         // Waits only on the acquire semaphore's stage, so compute passes before the render pass run freely.
         transition(cmd, image, all(vk.VK_IMAGE_ASPECT_COLOR_BIT), .{ .layout = vk.VK_IMAGE_LAYOUT_UNDEFINED, .stages = vk.VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, .access = 0 }, color_target);
-        return .{ .device = self, .index = index, .image = image, .view = view };
+        return .{ .device = self, .slot = self.slot_index, .index = index, .image = image, .view = view };
     }
 
     pub fn readback(self: *Device) ?[]const u8 {
-        if (self.read == .in_flight and fns.vkGetFenceStatus(self.device, self.frame_done) == vk.VK_SUCCESS) self.read = .ready;
+        if (self.read == .in_flight and fns.vkGetFenceStatus(self.device, self.slots[self.read_slot].frame_done) == vk.VK_SUCCESS) self.read = .ready;
         if (self.read != .ready) return null;
         self.read = .none;
         return self.staging.mapped[0..self.read_len];
@@ -711,7 +888,99 @@ pub const Device = struct {
         };
     }
 
-    // shortcut: every buffer is host-visible memory, fine on Apple Silicon and integrated GPUs; use device-local buffers and staging copies when discrete GPU frame time matters.
+    fn ensureSlotReady(self: *Device) !void {
+        if (self.slot_ready) return;
+        const dev = self.device;
+        const slot = &self.slots[self.slot_index];
+        try check(fns.vkWaitForFences(dev, 1, &slot.frame_done, vk.VK_TRUE, forever));
+        if (self.read == .in_flight and self.read_slot == self.slot_index) self.read = .ready;
+        if (slot.timed) {
+            var ticks: [2]u64 = undefined;
+            const q: u32 = @intCast(self.slot_index * 2);
+            if (fns.vkGetQueryPoolResults(dev, self.timestamps, q, 2, @sizeOf(@TypeOf(ticks)), &ticks, @sizeOf(u64), vk.VK_QUERY_RESULT_64_BIT) == vk.VK_SUCCESS)
+                self.time = @as(f64, @floatFromInt((ticks[1] -% ticks[0]) & self.tick_mask)) * self.tick_ns / std.time.ns_per_s;
+            slot.timed = false;
+        }
+        slot.staging_head = 0;
+        self.slot_ready = true;
+    }
+
+    fn waitAll(self: *Device) void {
+        var fences: [max_frames]vk.VkFence = undefined;
+        for (self.slots, &fences) |slot, *f| f.* = slot.frame_done;
+        check(fns.vkWaitForFences(self.device, max_frames, &fences, vk.VK_TRUE, forever)) catch {};
+    }
+
+    fn ensureFrameStaging(self: *Device, slot: *FrameSlot, needed: u64) bool {
+        if (needed <= slot.staging.size) return true;
+        if (slot.staging.buffer != null) return false;
+        const alloc_size = @max(frame_staging_size, needed);
+        slot.staging = self.hostBuffer(alloc_size, vk.VK_BUFFER_USAGE_TRANSFER_SRC_BIT) catch return false;
+        return true;
+    }
+
+    fn flushCopyBarrier(self: *Device) void {
+        if (!self.copy_dirty or self.active_cmd == null) return;
+        const base_stages: vk.VkPipelineStageFlags = vk.VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | vk.VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | vk.VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | vk.VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | vk.VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | vk.VK_PIPELINE_STAGE_TRANSFER_BIT;
+        const mesh_stage: vk.VkPipelineStageFlags = if (self.mesh_shaders) vk.VK_PIPELINE_STAGE_MESH_SHADER_BIT_EXT else 0;
+        fns.vkCmdPipelineBarrier(
+            self.active_cmd,
+            vk.VK_PIPELINE_STAGE_TRANSFER_BIT,
+            base_stages | mesh_stage,
+            0,
+            1,
+            &.{
+                .sType = vk.VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                .srcAccessMask = vk.VK_ACCESS_TRANSFER_WRITE_BIT,
+                .dstAccessMask = vk.VK_ACCESS_INDIRECT_COMMAND_READ_BIT | vk.VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | vk.VK_ACCESS_INDEX_READ_BIT | vk.VK_ACCESS_UNIFORM_READ_BIT | vk.VK_ACCESS_SHADER_READ_BIT | vk.VK_ACCESS_SHADER_WRITE_BIT | vk.VK_ACCESS_TRANSFER_READ_BIT,
+            },
+            0,
+            null,
+            0,
+            null,
+        );
+        self.copy_dirty = false;
+    }
+
+    fn flushPendingSync(self: *Device) void {
+        if (self.pending_copy_count == 0) return;
+        self.waitAll();
+        const slot = &self.slots[self.slot_index];
+        const cmd = self.beginUpload() catch return;
+        for (self.pending_copies[0..self.pending_copy_count]) |c| {
+            fns.vkCmdCopyBuffer(cmd, slot.staging.buffer, c.dst, 1, &.{ .srcOffset = c.src_offset, .dstOffset = c.dst_offset, .size = c.len });
+        }
+        self.endUpload() catch {};
+        self.pending_copy_count = 0;
+        slot.staging_head = 0;
+    }
+
+    fn uploadBufferSync(self: *Device, buffer: vk.VkBuffer, offset: u64, data: []const u8) void {
+        const staging = self.grow(&self.upload, data.len) catch |err| return std.log.err("vulkan: writeBuffer staging: {t}", .{err});
+        @memcpy(self.upload.mapped[0..data.len], data);
+        const cmd = self.beginUpload() catch return;
+        fns.vkCmdCopyBuffer(cmd, staging, buffer, 1, &.{ .srcOffset = 0, .dstOffset = offset, .size = data.len });
+        self.endUpload() catch {};
+    }
+
+    fn deviceBuffer(self: *Device, len: u64, usage: vk.VkBufferUsageFlags) !struct { buffer: vk.VkBuffer, memory: vk.VkDeviceMemory } {
+        const dev = self.device;
+        var buffer: vk.VkBuffer = null;
+        try check(fns.vkCreateBuffer(dev, &.{
+            .sType = vk.VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+            .size = len,
+            .usage = usage,
+            .sharingMode = vk.VK_SHARING_MODE_EXCLUSIVE,
+        }, null, &buffer));
+        errdefer fns.vkDestroyBuffer(dev, buffer, null);
+        var needs: vk.VkMemoryRequirements = undefined;
+        fns.vkGetBufferMemoryRequirements(dev, buffer, &needs);
+        const memory = try self.allocate(needs, vk.VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        errdefer fns.vkFreeMemory(dev, memory, null);
+        try check(fns.vkBindBufferMemory(dev, buffer, memory, 0));
+        return .{ .buffer = buffer, .memory = memory };
+    }
+
     fn hostBuffer(self: *Device, len: u64, usage: vk.VkBufferUsageFlags) !Staging {
         const dev = self.device;
         var buffer: vk.VkBuffer = null;
@@ -868,11 +1137,24 @@ pub const Device = struct {
         // The last frame's present may still use the old images.
         try check(fns.vkDeviceWaitIdle(dev));
         self.destroySwapchainImages();
+        var present_modes: [16]vk.VkPresentModeKHR = undefined;
+        var mode_count: u32 = present_modes.len;
+        var present_mode: vk.VkPresentModeKHR = vk.VK_PRESENT_MODE_FIFO_KHR;
+        if (fns.vkGetPhysicalDeviceSurfacePresentModesKHR(self.physical, self.surface, &mode_count, &present_modes) == vk.VK_SUCCESS) {
+            for (present_modes[0..mode_count]) |m| if (m == vk.VK_PRESENT_MODE_MAILBOX_KHR) {
+                present_mode = vk.VK_PRESENT_MODE_MAILBOX_KHR;
+                break;
+            };
+        }
+        const min_images: u32 = if (present_mode == vk.VK_PRESENT_MODE_MAILBOX_KHR)
+            @min(@max(caps.minImageCount + 1, 3), if (caps.maxImageCount > 0) caps.maxImageCount else 3)
+        else
+            caps.minImageCount;
         const old = self.swapchain;
         try check(fns.vkCreateSwapchainKHR(dev, &.{
             .sType = vk.VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
             .surface = self.surface,
-            .minImageCount = caps.minImageCount,
+            .minImageCount = min_images,
             .imageFormat = self.format,
             .imageColorSpace = vk.VK_COLOR_SPACE_SRGB_NONLINEAR_KHR,
             .imageExtent = extent,
@@ -883,7 +1165,7 @@ pub const Device = struct {
             .preTransform = caps.currentTransform,
             // The lowest supported bit, which is OPAQUE whenever that is offered.
             .compositeAlpha = caps.supportedCompositeAlpha & (~caps.supportedCompositeAlpha +% 1),
-            .presentMode = vk.VK_PRESENT_MODE_FIFO_KHR,
+            .presentMode = present_mode,
             .clipped = vk.VK_TRUE,
             .oldSwapchain = old,
         }, null, &self.swapchain));
@@ -920,6 +1202,7 @@ pub const Device = struct {
 
 pub const Frame = struct {
     device: *Device,
+    slot: usize,
     /// The swapchain image this frame presents; unused offscreen.
     index: u32,
     /// The image this frame draws to: the swapchain image, or `Device.offscreen`.
@@ -928,12 +1211,14 @@ pub const Frame = struct {
     read: union(enum) { none, pixels, texture: Texture, buffer: struct { buffer: vk.VkBuffer, offset: u64, size: u64 } } = .none,
 
     pub fn beginComputePass(self: *Frame) ComputePass {
-        return .{ .cmd = self.device.cmd };
+        self.device.flushCopyBarrier();
+        return .{ .cmd = self.device.slots[self.slot].cmd, .mesh_shaders = self.device.mesh_shaders };
     }
 
     pub fn beginRenderPass(self: *Frame, desc: gpu.RenderPassDesc) RenderPass {
         const d = self.device;
-        const cmd = d.cmd;
+        d.flushCopyBarrier();
+        const cmd = d.slots[self.slot].cmd;
         var extent = d.extent;
         var pass: RenderPass = .{ .cmd = cmd, .targets = undefined, .count = 0 };
         var color_attachment: vk.VkRenderingAttachmentInfo = undefined;
@@ -1008,7 +1293,9 @@ pub const Frame = struct {
 
     pub fn present(self: *Frame) void {
         const d = self.device;
-        const cmd = d.cmd;
+        const slot = &d.slots[self.slot];
+        const cmd = slot.cmd;
+        d.flushCopyBarrier();
         const color = all(vk.VK_IMAGE_ASPECT_COLOR_BIT);
         const w = d.extent.width;
         const h = d.extent.height;
@@ -1018,6 +1305,8 @@ pub const Frame = struct {
             .pixels => @as(u64, w) * h * 4,
             .texture => |t| @as(u64, t.width) * t.height * @as(u64, if (t.format == .rgba16_float) 8 else 4),
         };
+        if (len > 0 and d.read == .in_flight)
+            check(fns.vkWaitForFences(d.device, 1, &d.slots[d.read_slot].frame_done, vk.VK_TRUE, forever)) catch {};
         const staging: vk.VkBuffer = if (len == 0) null else d.grow(&d.staging, len) catch |err| blk: {
             std.log.err("vulkan: readback staging: {t}", .{err});
             break :blk null;
@@ -1046,6 +1335,7 @@ pub const Frame = struct {
                 .dstAccessMask = vk.VK_ACCESS_HOST_READ_BIT,
             }, 0, null, 0, null);
             d.read = .in_flight;
+            d.read_slot = self.slot;
         }
         const presenting = d.surface != null;
         const swap_image = if (presenting) d.images[self.index] else null;
@@ -1069,20 +1359,23 @@ pub const Frame = struct {
             barrier(cmd, swap_image, color, vk.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, vk.VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, vk.VK_PIPELINE_STAGE_TRANSFER_BIT, 0, vk.VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0)
         else
             barrier(cmd, swap_image, color, vk.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, vk.VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, vk.VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, vk.VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, vk.VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0);
-        if (d.timestamps != null) fns.vkCmdWriteTimestamp(cmd, vk.VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, d.timestamps, 1);
+        if (d.timestamps != null) fns.vkCmdWriteTimestamp(cmd, vk.VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, d.timestamps, @intCast(self.slot * 2 + 1));
+        d.active_cmd = null;
+        d.slot_ready = false;
         check(fns.vkEndCommandBuffer(cmd)) catch return;
-        check(fns.vkResetFences(d.device, 1, &d.frame_done)) catch return;
+        check(fns.vkResetFences(d.device, 1, &slot.frame_done)) catch return;
         check(fns.vkQueueSubmit(d.queue, 1, &.{
             .sType = vk.VK_STRUCTURE_TYPE_SUBMIT_INFO,
             .waitSemaphoreCount = @intFromBool(presenting),
-            .pWaitSemaphores = &d.acquired,
+            .pWaitSemaphores = &slot.acquired,
             .pWaitDstStageMask = &@as(vk.VkPipelineStageFlags, vk.VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT),
             .commandBufferCount = 1,
             .pCommandBuffers = &cmd,
             .signalSemaphoreCount = @intFromBool(presenting),
             .pSignalSemaphores = &d.rendered[self.index],
-        }, d.frame_done)) catch return;
-        d.timed = d.timestamps != null;
+        }, slot.frame_done)) catch return;
+        slot.timed = d.timestamps != null;
+        d.slot_index = (self.slot + 1) % max_frames;
         if (!presenting) return;
         const presented = fns.vkQueuePresentKHR(d.queue, &.{
             .sType = vk.VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
@@ -1102,6 +1395,7 @@ pub const Frame = struct {
 
 pub const ComputePass = struct {
     cmd: vk.VkCommandBuffer,
+    mesh_shaders: bool = false,
 
     pub fn setPipeline(self: *ComputePass, pipeline: ComputePipeline) void {
         fns.vkCmdBindPipeline(self.cmd, vk.VK_PIPELINE_BIND_POINT_COMPUTE, pipeline.handle);
@@ -1115,18 +1409,20 @@ pub const ComputePass = struct {
         fns.vkCmdDispatch(self.cmd, groups, 1, 1);
     }
 
-    /// Makes the pass's writes visible to everything the contract lets later commands read them as.
+    /// Makes the pass's writes visible to downstream indirect draws, shaders, compute and transfers.
     pub fn end(self: *ComputePass) void {
+        const base_stages: vk.VkPipelineStageFlags = vk.VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | vk.VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | vk.VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | vk.VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | vk.VK_PIPELINE_STAGE_TRANSFER_BIT;
+        const mesh_stage: vk.VkPipelineStageFlags = if (self.mesh_shaders) vk.VK_PIPELINE_STAGE_MESH_SHADER_BIT_EXT else 0;
         fns.vkCmdPipelineBarrier(
             self.cmd,
             vk.VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-            vk.VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | vk.VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | vk.VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | vk.VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | vk.VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | vk.VK_PIPELINE_STAGE_TRANSFER_BIT,
+            base_stages | mesh_stage,
             0,
             1,
             &.{
                 .sType = vk.VK_STRUCTURE_TYPE_MEMORY_BARRIER,
                 .srcAccessMask = vk.VK_ACCESS_SHADER_WRITE_BIT,
-                .dstAccessMask = vk.VK_ACCESS_INDIRECT_COMMAND_READ_BIT | vk.VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | vk.VK_ACCESS_INDEX_READ_BIT | vk.VK_ACCESS_UNIFORM_READ_BIT | vk.VK_ACCESS_SHADER_READ_BIT | vk.VK_ACCESS_SHADER_WRITE_BIT | vk.VK_ACCESS_TRANSFER_READ_BIT,
+                .dstAccessMask = vk.VK_ACCESS_INDIRECT_COMMAND_READ_BIT | vk.VK_ACCESS_SHADER_READ_BIT | vk.VK_ACCESS_SHADER_WRITE_BIT | vk.VK_ACCESS_TRANSFER_READ_BIT,
             },
             0,
             null,
@@ -1166,6 +1462,10 @@ pub const RenderPass = struct {
 
     pub fn drawIndexedIndirect(self: *RenderPass, args: Buffer, offset: u64) void {
         fns.vkCmdDrawIndexedIndirect(self.cmd, args.handle, offset, 1, 20);
+    }
+
+    pub fn drawMeshTasksIndirect(self: *RenderPass, args: Buffer, offset: u64) void {
+        fns.vkCmdDrawMeshTasksIndirectEXT.?(self.cmd, args.handle, offset, 1, 12);
     }
 
     pub fn end(self: *RenderPass) void {

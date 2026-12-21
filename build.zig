@@ -380,6 +380,30 @@ fn addShaders(b: *std.Build, engine: *std.Build.Dependency, bagel: *std.Build.Mo
         _, const out = slangCompile(b, engine.builder, v.name, gpu, v) orelse return;
         bagel.addAnonymousImport(b.fmt("shaders/{s}{s}", .{ v.name, v.suffix }), .{ .root_source_file = out });
     }
+    switch (gpu) {
+        .metal => {
+            bagel.addAnonymousImport("shaders/visibility_mesh", .{ .root_source_file = engine.path("shaders/visibility_mesh.metal") });
+            const wf = b.addWriteFiles();
+            const vis_wind = wf.add("visibility_mesh_wind.metal", "#define WIND 1\n" ++ @embedFile("shaders/visibility_mesh.metal"));
+            bagel.addAnonymousImport("shaders/visibility_mesh_wind", .{ .root_source_file = vis_wind });
+            bagel.addAnonymousImport("shaders/voxel_mesh", .{ .root_source_file = engine.path("shaders/voxel_mesh.metal") });
+        },
+        .vulkan => {
+            _, const vm = slangCompile(b, engine.builder, "visibility_mesh", gpu, null) orelse return;
+            bagel.addAnonymousImport("shaders/visibility_mesh", .{ .root_source_file = vm });
+            _, const vmw = slangCompile(b, engine.builder, "visibility_mesh", gpu, .{ .name = "visibility_mesh", .suffix = "_wind", .defines = &.{"WIND"} }) orelse return;
+            bagel.addAnonymousImport("shaders/visibility_mesh_wind", .{ .root_source_file = vmw });
+            _, const vxm = slangCompile(b, engine.builder, "voxel_mesh", gpu, null) orelse return;
+            bagel.addAnonymousImport("shaders/voxel_mesh", .{ .root_source_file = vxm });
+        },
+        .webgpu => {
+            const wf = b.addWriteFiles();
+            const empty = wf.add("empty.wgsl", "");
+            bagel.addAnonymousImport("shaders/visibility_mesh", .{ .root_source_file = empty });
+            bagel.addAnonymousImport("shaders/visibility_mesh_wind", .{ .root_source_file = empty });
+            bagel.addAnonymousImport("shaders/voxel_mesh", .{ .root_source_file = empty });
+        },
+    }
 }
 
 /// Runs the build machine's slangc on `engine`'s shaders/<name>.slang for `gpu`, as `variant` if given; returns the
@@ -393,7 +417,8 @@ fn slangCompile(b: *std.Build, engine: *std.Build, name: []const u8, gpu: Gpu, v
     slangc.addFileArg(slang.path(b.fmt("bin/slangc{s}", .{host.exeFileExt()})));
     slangc.addFileArg(engine.path(b.fmt("shaders/{s}.slang", .{name})));
     // Without it SPIR-V renames a file's only entry point to `main`.
-    slangc.addArgs(&.{ "-fvk-use-entrypoint-name", "-target", shader_formats.get(gpu)[0] });
+    slangc.addArgs(&.{ "-O3", "-fvk-use-entrypoint-name", "-target", shader_formats.get(gpu)[0] });
+    if (gpu == .metal) slangc.addArg("-DUSE_FP16");
     if (variant) |v| for (v.defines) |d| slangc.addArg(b.fmt("-D{s}", .{d}));
     // shortcut: the imported files are listed by hand, because Zig cannot read the dep files slangc writes on Windows; use -depfile again once it can.
     for ([_][]const u8{ "shared", "sky", "lighting", "air", "heightfield", "shadow", "cones", "watermedium", "blade" }) |imported| slangc.addFileInput(engine.path(b.fmt("shaders/{s}.slang", .{imported})));

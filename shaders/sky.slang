@@ -101,25 +101,30 @@ float3 skyRadiance(float3 direction) {
     return radiance;
 }
 
-/// `colour`, the radiance leaving `world_position` towards the camera, as the camera sees it through the air: the
-/// haze volume at the point's place on screen, its layers blended by hand by distance, fading to nothing at the eye.
-float3 applyHaze(float3 colour, float3 world_position) {
-    float4 clip = mul(sky.view_proj, float4(world_position, 1));
-    float2 uv = float2(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5);
+/// `applyHaze` when the caller already projected `world_position` through `sky.view_proj` to `uv`.
+float3 applyHazeUv(float3 colour, float3 world_position, float2 uv) {
     // Layer k holds the haze over HAZE_KM ((k + 1) / HAZE_LAYERS)^2 km, so s is k + 1 there.
-    float s = sqrt(length(world_position - sky.eye.xyz) / (HAZE_KM * 1000)) * HAZE_LAYERS;
+    float3 to = world_position - sky.eye.xyz;
+    float d = length(to);
+    float s = sqrt(d / (HAZE_KM * 1000)) * HAZE_LAYERS;
     float k = clamp(floor(s) - 1, 0, HAZE_LAYERS - 2);
     float4 near = sky_tables.SampleLevel(sky_sampler, hazeUv(uv, uint(k)), 0);
     float4 far = sky_tables.SampleLevel(sky_sampler, hazeUv(uv, uint(k) + 1), 0);
     // Short of the first layer, haze grows linearly with distance, as in the reference.
     float4 h = s < 1 ? lerp(float4(0, 0, 0, 1), near, s * s) : lerp(near, far, saturate(s - 1 - k));
 #ifdef WEATHER
-    float3 to = world_position - sky.eye.xyz;
-    float d = length(to);
     return applyFog(colour * h.a + underCloud(h.rgb * sky.top_illuminance, h.a), to / max(d, 1e-6), d);
 #else
     return colour * h.a + h.rgb * sky.top_illuminance;
 #endif
+}
+
+/// `colour`, the radiance leaving `world_position` towards the camera, as the camera sees it through the air: the
+/// haze volume at the point's place on screen, its layers blended by hand by distance, fading to nothing at the eye.
+float3 applyHaze(float3 colour, float3 world_position) {
+    float4 clip = mul(sky.view_proj, float4(world_position, 1));
+    float2 uv = float2(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5);
+    return applyHazeUv(colour, world_position, uv);
 }
 
 #ifdef WEATHER
@@ -262,11 +267,9 @@ float giKept(float3 gathered, float3 open) {
     return saturate(dot(gathered, w) / max(dot(open, w), 1e-6));
 }
 
-/// The gathered irradiance at `position`, from the four texels around its place on screen, each weighed by how near
-/// its surface's distance is to `position`'s; the nearest distance's alone where none is near.
-float3 giAt(float3 position) {
-    float4 clip = mul(sky.view_proj, float4(position, 1));
-    float2 pixel = float2(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5) * gi.scene;
+/// `giAt` when the caller already projected `position` through `sky.view_proj` to `uv`.
+float3 giAtUv(float3 position, float2 uv) {
+    float2 pixel = uv * gi.scene;
     // Texel t gathered for the scene pixel t * factor + factor / 2.
     float2 at = (pixel - 0.5 - float(gi.factor / 2)) / float(gi.factor);
     int2 base = int2(floor(at));
@@ -276,7 +279,7 @@ float3 giAt(float3 position) {
     float weight = 0;
     float3 nearest = 0;
     float best = FLT_MAX;
-    for (uint k = 0; k < 4; k++) {
+    [unroll] for (uint k = 0; k < 4; k++) {
         int2 o = int2(k & 1, k >> 1);
         float4 t = gi_light.Load(int3(clamp(base + o, int2(0), int2(gi.size) - 1), 0));
         float off = abs(t.a - d);
@@ -289,4 +292,12 @@ float3 giAt(float3 position) {
         }
     }
     return weight > 1e-3 ? sum / weight : nearest;
+}
+
+/// The gathered irradiance at `position`, from the four texels around its place on screen, each weighed by how near
+/// its surface's distance is to `position`'s; the nearest distance's alone where none is near.
+float3 giAt(float3 position) {
+    float4 clip = mul(sky.view_proj, float4(position, 1));
+    float2 uv = float2(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5);
+    return giAtUv(position, uv);
 }

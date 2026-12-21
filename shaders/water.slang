@@ -212,14 +212,19 @@ float4 fs_main(VsOut input) : SV_Target {
             path = length(worldAt(bp, d) - p);
         }
     }
+    float4 p_clip = mul(sky.view_proj, float4(p, 1));
+    float2 p_uv = float2(p_clip.x / p_clip.w * 0.5 + 0.5, 0.5 - p_clip.y / p_clip.w * 0.5);
     uint cascade;
-    float3 sun = sky.sun_illuminance.rgb * sunVisibility(p, float3(0, 1, 0), cascade);
+    float3 sun = sky.sun_illuminance.rgb * sunVisibilityUv(p, float3(0, 1, 0), p_uv, cascade);
+    float3 sky_up = skyIrradiance(float3(0, 1, 0));
+    float3 gi_p = gi.on != 0 ? giAtUv(p, p_uv) : sky_up;
     // The sky's light fills the water from above: the sphere's mean is twice the level's irradiance over four pi.
-    float3 light = sun + 2 * (gi.on != 0 ? giAt(p) : skyIrradiance(float3(0, 1, 0)));
+    float3 light = sun + 2 * gi_p;
 
     float3 r = reflect(-v, n);
     r = normalize(float3(r.x, max(r.y, 0.02), r.z));
-    float3 reflected = skyDiffuse(r) * skyKept(p);
+    float kept_sky = gi.on != 0 ? giKept(gi_p, sky_up) : 1;
+    float3 reflected = skyDiffuse(r) * kept_sky;
     if (fresnel > TRACE_FRESNEL) {
         float3 hit;
         float fade;
@@ -233,8 +238,9 @@ float4 fs_main(VsOut input) : SV_Target {
         glint = distributionGGX(saturate(dot(n, h)), GLINT_ALPHA) * visibilitySmithGGX(n_dot_v, n_dot_l, GLINT_ALPHA) * fresnelSchlick(saturate(dot(v, h)), float3(0.02)) * sun * n_dot_l;
     }
     // The bed's light already crossed the haze; the water's own is added through it once.
-    float3 colour = applyHaze(fresnel * reflected + glint + (1 - fresnel) * inScattered(water, path, light), p) + (1 - fresnel) * transmittance(water, path) * (soaked(through, p) - applyHaze(0, p));
-    colour = lerp(soaked(bg, p), colour, shore);
+    float3 haze0 = applyHazeUv(0, p, p_uv);
+    float3 colour = applyHazeUv(fresnel * reflected + glint + (1 - fresnel) * inScattered(water, path, light), p, p_uv) + (1 - fresnel) * transmittance(water, path) * ((through - haze0) * SOAKED);
+    colour = lerp((bg - haze0) * SOAKED + haze0, colour, shore);
     // Responsive only where the ripples are resolved: past two pixels a wave they alias, and the history is what
     // averages them.
     float resolved = saturate(2 - 2 * max(length(dx), length(dy)) / SHORTEST);

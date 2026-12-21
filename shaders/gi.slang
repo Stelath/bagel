@@ -38,6 +38,13 @@ float4 vs_main(uint vid : SV_VertexID) : SV_Position {
     return fullScreen(vid);
 }
 
+/// Covers only the active `[0, params.size]` region of the fixed 1024x640 gather texture.
+[shader("vertex")]
+float4 vs_gather(uint vid : SV_VertexID) : SV_Position {
+    float2 uv = float2((vid & 1) * 2, vid & 2) * (params.size * float2(1.0 / 1024.0, 1.0 / 640.0));
+    return float4(uv.x * 2 - 1, 1 - uv.y * 2, 0, 1);
+}
+
 [shader("fragment")]
 float4 fs_gather(float4 position : SV_Position) : SV_Target {
     int2 gp = int2(position.xy);
@@ -51,8 +58,12 @@ float4 fs_gather(float4 position : SV_Position) : SV_Target {
     float3 r = worldAt(px + int2(1, 0), depth.Load(int3(px + int2(1, 0), 0)));
     float3 u = worldAt(px - int2(0, 1), depth.Load(int3(px - int2(0, 1), 0)));
     float3 w = worldAt(px + int2(0, 1), depth.Load(int3(px + int2(0, 1), 0)));
-    float3 dx = length(r - p) < length(p - l) ? r - p : p - l;
-    float3 dy = length(w - p) < length(p - u) ? w - p : p - u;
+    float3 dr = r - p;
+    float3 dl = p - l;
+    float3 dw = w - p;
+    float3 du = p - u;
+    float3 dx = dot(dr, dr) < dot(dl, dl) ? dr : dl;
+    float3 dy = dot(dw, dw) < dot(du, du) ? dw : du;
     float3 n = normalize(cross(dy, dx));
     if (!(dot(n, n) > 0.5)) n = normalize(view.eye.xyz - p); // both neighbours on an axis the sky's
     if (dot(n, view.eye.xyz - p) < 0) n = -n;

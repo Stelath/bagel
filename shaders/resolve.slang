@@ -50,26 +50,29 @@ Barycentrics barycentrics(float4 c0, float4 c1, float4 c2, float2 ndc, float2 si
     float2 d = ndc - p0;
     float interp_inv_w = inv_w.x + d.x * ddx_sum + d.y * ddy_sum;
     float interp_w = 1 / interp_inv_w;
+    float3 w_at = float3(inv_w.x, 0, 0) + d.x * ddx + d.y * ddy;
     Barycentrics o;
-    o.at = interp_w * (float3(inv_w.x, 0, 0) + d.x * ddx + d.y * ddy);
+    o.at = interp_w * w_at;
     // One pixel is 2 / size NDC units, and NDC y runs up while pixels run down.
     float2 pixel = float2(2, -2) / size;
     ddx *= pixel.x;
     ddy *= pixel.y;
     ddx_sum *= pixel.x;
     ddy_sum *= pixel.y;
-    o.dx = (o.at * interp_inv_w + ddx) / (interp_inv_w + ddx_sum) - o.at;
-    o.dy = (o.at * interp_inv_w + ddy) / (interp_inv_w + ddy_sum) - o.at;
+    o.dx = (w_at + ddx) / (interp_inv_w + ddx_sum) - o.at;
+    o.dy = (w_at + ddy) / (interp_inv_w + ddy_sum) - o.at;
     return o;
 }
 
 /// The splat numbered `splat` in the order of the far list's splat starts: the last voxel draw starting at or before
 /// it, then its instance and record there.
 float3 voxel(uint splat) {
-    uint lo = 0;
-    uint hi = 2 * FAR_SLOTS - 1;
+    uint base = far_list[2 * FAR_SLOTS + FAR_SLOTS] <= splat ? FAR_SLOTS : 0;
+    // Most scenes have <= 8 voxel levels (16 slots per pass); narrow the search window before bisecting.
+    uint lo = base;
+    uint hi = far_list[2 * FAR_SLOTS + base + 16] > splat ? base + 15 : base + FAR_SLOTS - 1;
     while (lo < hi) {
-        uint mid = (lo + hi + 1) / 2;
+        uint mid = (lo + hi + 1) >> 1;
         if (far_list[2 * FAR_SLOTS + mid] <= splat) lo = mid;
         else hi = mid - 1;
     }

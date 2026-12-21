@@ -55,27 +55,33 @@ float meshHeight(float2 xz) {
     return c.y >= c.x ? a + (s1 - s) * c.x + (s - a) * c.y : a + (a1 - a) * c.x + (s1 - a1) * c.y;
 }
 
-/// Layer `l`'s weight at map texel `i`, over all layers' sum there.
-float texelWeight(int2 i, uint l) {
-    float4 w0 = ground_weights.Load(int4(i, 0, 0));
-    float4 w1 = grass.layer_count > 4 ? ground_weights.Load(int4(i, 1, 0)) : 0;
-    float sum = dot(w0, 1) + dot(w1, 1);
-    float w = l < 4 ? w0[l] : w1[l - 4];
-    return sum > 0 ? w / sum : 0;
-}
-
 /// What each layer grows at `xz`, blades a square metre near the eye: its density times its share of the ground,
 /// ramped from WEIGHT_FROM to WEIGHT_TO. Bilinear between map texels as src/render/grass.zig bounds it per tile.
 void growth(float2 xz, out float q[8]) {
     float2 f = clamp((xz - terrain.origin) / terrain.map_spacing, 0, float(terrain.map_texels - 1));
     int2 i = min(int2(f), int2(int(terrain.map_texels) - 2));
     float2 c = f - float2(i);
-    for (uint l = 0; l < 8; l++) {
+    float4 a0 = ground_weights.Load(int4(i, 0, 0));
+    float4 b0 = ground_weights.Load(int4(i + int2(1, 0), 0, 0));
+    float4 c0 = ground_weights.Load(int4(i + int2(0, 1), 0, 0));
+    float4 d0 = ground_weights.Load(int4(i + int2(1, 1), 0, 0));
+    float4 a1 = grass.layer_count > 4 ? ground_weights.Load(int4(i, 1, 0)) : 0;
+    float4 b1 = grass.layer_count > 4 ? ground_weights.Load(int4(i + int2(1, 0), 1, 0)) : 0;
+    float4 c1 = grass.layer_count > 4 ? ground_weights.Load(int4(i + int2(0, 1), 1, 0)) : 0;
+    float4 d1 = grass.layer_count > 4 ? ground_weights.Load(int4(i + int2(1, 1), 1, 0)) : 0;
+    float sa = dot(a0, 1) + dot(a1, 1);
+    float sb = dot(b0, 1) + dot(b1, 1);
+    float sc = dot(c0, 1) + dot(c1, 1);
+    float sd = dot(d0, 1) + dot(d1, 1);
+    float4 wa0 = sa > 0 ? a0 / sa : 0, wb0 = sb > 0 ? b0 / sb : 0, wc0 = sc > 0 ? c0 / sc : 0, wd0 = sd > 0 ? d0 / sd : 0;
+    float4 wa1 = sa > 0 ? a1 / sa : 0, wb1 = sb > 0 ? b1 / sb : 0, wc1 = sc > 0 ? c1 / sc : 0, wd1 = sd > 0 ? d1 / sd : 0;
+    float4 w0 = lerp(lerp(wa0, wb0, c.x), lerp(wc0, wd0, c.x), c.y);
+    float4 w1 = lerp(lerp(wa1, wb1, c.x), lerp(wc1, wd1, c.x), c.y);
+    [unroll] for (uint l = 0; l < 8; l++) {
         q[l] = 0;
         if (l >= grass.layer_count || grass.layers[l].far.a == 0) continue;
-        float top = lerp(texelWeight(i, l), texelWeight(i + int2(1, 0), l), c.x);
-        float bottom = lerp(texelWeight(i + int2(0, 1), l), texelWeight(i + int2(1, 1), l), c.x);
-        q[l] = saturate((lerp(top, bottom, c.y) - WEIGHT_FROM) / (WEIGHT_TO - WEIGHT_FROM)) * grass.layers[l].far.a;
+        float w = l < 4 ? w0[l] : w1[l - 4];
+        q[l] = saturate((w - WEIGHT_FROM) / (WEIGHT_TO - WEIGHT_FROM)) * grass.layers[l].far.a;
     }
 }
 
@@ -152,46 +158,53 @@ void cs_main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
                     pick -= q[l];
                     if (pick < 0) break;
                 }
-                // The nearest and second-nearest clump centres of a jittered grid.
-                float2 cell = floor(xz / CLUMP);
-                float near1 = 1e9, near2 = 1e9;
-                float2 centre = xz;
-                float size1 = 1, size2 = 1;
-                for (int cz = -1; cz <= 1; cz++) for (int cx = -1; cx <= 1; cx++) {
-                    uint2 key = uint2(int2(cell) + int2(cx, cz));
-                    float2 p = (cell + float2(cx, cz) + float2(hash01(key, 6), hash01(key, 7))) * CLUMP;
-                    float size = 0.7 + 0.6 * hash01(key, 8);
-                    float dd = length(p - xz);
-                    if (dd < near1) {
-                        near2 = near1;
-                        size2 = size1;
-                        near1 = dd;
-                        size1 = size;
-                        centre = p;
-                    } else if (dd < near2) {
-                        near2 = dd;
-                        size2 = size;
-                    }
-                }
-                // 1 inside the clump, 0.5 on its border, where both clumps' sizes meet and blades face anywhere.
-                float inside = 0.5 + 0.5 * saturate((near2 - near1) / CLUMP_BORDER);
-                float size = lerp(size2, size1, inside);
                 float grow = saturate((quota - float(i)) / max(0.25 * quota, 1));
                 float end = smoothstep(0, 1, saturate((grass.radius - d) / (GRASS_SHRINK * grass.radius)));
-                float height = grass.layers[layer].colour.a * size * (0.7 + 0.6 * hash01(uint2(i, seed), 9)) * grow * end;
-                float2 away = xz - centre;
-                float2 random = float2(cos(hash01(uint2(i, seed), 10) * 2 * PI), sin(hash01(uint2(i, seed), 10) * 2 * PI));
-                float2 facing = (dot(away, away) > 1e-8 ? normalize(away) : random) * (2 * inside - 1) + random * 0.6;
-                float angle = atan2(facing.y, facing.x);
                 float width = 0.016 * max(d, grass.near) / grass.near / grassKept(grass, d);
-                keep = height > 0.004 && sphereInFrustum(root + float3(0, 0.5 * height, 0), height + width);
-                float lod_at = 0.8 + 0.4 * hash01(uint2(i, seed), 11);
-                level = d < grass.lod1 * lod_at ? 0 : (d < grass.lod2 * lod_at ? 1 : 2);
-                blade = uint4(asuint(root), packBlade(height, angle, layer));
+                float max_h = grass.layers[layer].colour.a * 1.69 * grow * end;
+                if (max_h > 0.004 && sphereInFrustum(root + float3(0, 0.5 * max_h, 0), max_h + width)) {
+                    // The nearest and second-nearest clump centres of a jittered grid.
+                    float2 cell = floor(xz / CLUMP);
+                    float near1_sq = 1e18, near2_sq = 1e18;
+                    float2 centre = xz;
+                    float size1 = 1, size2 = 1;
+                    [unroll] for (int cz = -1; cz <= 1; cz++) [unroll] for (int cx = -1; cx <= 1; cx++) {
+                        uint2 key = uint2(int2(cell) + int2(cx, cz));
+                        float2 p = (cell + float2(cx, cz) + float2(hash01(key, 6), hash01(key, 7))) * CLUMP;
+                        float size = 0.7 + 0.6 * hash01(key, 8);
+                        float2 diff = p - xz;
+                        float dd = dot(diff, diff);
+                        if (dd < near1_sq) {
+                            near2_sq = near1_sq;
+                            size2 = size1;
+                            near1_sq = dd;
+                            size1 = size;
+                            centre = p;
+                        } else if (dd < near2_sq) {
+                            near2_sq = dd;
+                            size2 = size;
+                        }
+                    }
+                    // 1 inside the clump, 0.5 on its border, where both clumps' sizes meet and blades face anywhere.
+                    float inside = 0.5 + 0.5 * saturate((sqrt(near2_sq) - sqrt(near1_sq)) / CLUMP_BORDER);
+                    float size = lerp(size2, size1, inside);
+                    float height = grass.layers[layer].colour.a * size * (0.7 + 0.6 * hash01(uint2(i, seed), 9)) * grow * end;
+                    float2 away = xz - centre;
+                    float ra = hash01(uint2(i, seed), 10) * 2 * PI;
+                    float sr, cr;
+                    sincos(ra, sr, cr);
+                    float2 random = float2(cr, sr);
+                    float2 facing = (dot(away, away) > 1e-8 ? normalize(away) : random) * (2 * inside - 1) + random * 0.6;
+                    float angle = atan2(facing.y, facing.x);
+                    keep = height > 0.004 && sphereInFrustum(root + float3(0, 0.5 * height, 0), height + width);
+                    float lod_at = 0.8 + 0.4 * hash01(uint2(i, seed), 11);
+                    level = d < grass.lod1 * lod_at ? 0 : (d < grass.lod2 * lod_at ? 1 : 2);
+                    blade = uint4(asuint(root), packBlade(height, angle, layer));
 #ifdef WIND
-                blade.w |= sway(root) << 22;
+                    blade.w |= sway(root) << 22;
 #endif
-                if (keep) local = counts[level].add(1);
+                    if (keep) local = counts[level].add(1);
+                }
             }
         }
         GroupMemoryBarrierWithGroupSync();

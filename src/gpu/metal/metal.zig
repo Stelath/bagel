@@ -13,18 +13,40 @@ extern fn objc_autoreleasePoolPush() Id;
 extern fn objc_autoreleasePoolPop(pool: Id) void;
 extern fn MTLCreateSystemDefaultDevice() Id;
 
+fn Sel(comptime name: [:0]const u8) type {
+    return struct {
+        const key = name;
+        var id: Id = null;
+        fn get() Id {
+            if (id == null) id = sel_registerName(key.ptr);
+            return id;
+        }
+    };
+}
+
+fn Cls(comptime name: [:0]const u8) type {
+    return struct {
+        const key = name;
+        var id: Id = null;
+        fn get() Id {
+            if (id == null) id = objc_getClass(key.ptr);
+            return id;
+        }
+    };
+}
+
 // shortcut: arm64 only (no objc_msgSend_stret/_fpret variants), add them if Intel Macs matter.
-fn msg(comptime R: type, obj: Id, sel: [*:0]const u8, args: anytype) R {
+fn msg(comptime R: type, obj: Id, comptime sel: [:0]const u8, args: anytype) R {
     const arg_types = @typeInfo(@TypeOf(args)).@"struct".field_types;
     const params = [_]type{ Id, Id } ++ arg_types[0..arg_types.len].*;
     const attrs: [params.len]std.lang.Type.Fn.ParamAttributes = @splat(.{});
     const F = @Fn(&params, &attrs, R, .{ .@"callconv" = .c });
     const f: *const F = @ptrCast(&objc_msgSend);
-    return @call(.auto, f, .{ obj, sel_registerName(sel) } ++ args);
+    return @call(.auto, f, .{ obj, Sel(sel).get() } ++ args);
 }
 
-fn class(name: [*:0]const u8) Id {
-    return objc_getClass(name);
+fn class(comptime name: [:0]const u8) Id {
+    return Cls(name).get();
 }
 
 const MTLClearColor = extern struct { r: f64, g: f64, b: f64, a: f64 };
@@ -50,6 +72,7 @@ const primitive_triangle: usize = 3;
 const index_uint32: usize = 1;
 const storage_shared: usize = 0;
 const storage_private: usize = 2;
+const resource_storage_private: usize = 2 << 4;
 const texture_usage_shader_read: usize = 1;
 const texture_usage_render_target: usize = 4;
 const texture_type_2d: usize = 2;
@@ -57,6 +80,7 @@ const texture_type_2d_array: usize = 3;
 const vertex_float3: usize = 30;
 const winding_counter_clockwise: usize = 1;
 const status_completed: usize = 4;
+const status_error: usize = 5;
 const utf8: usize = 4;
 
 /// Shader buffers take indices 0..n, so the vertex buffer sits at the top of Metal's 31 slots.
@@ -64,6 +88,11 @@ const vertex_buffer_index = 30;
 const max_bindings = 32;
 /// Passes a frame is timed by, one command buffer each; the rest share the last one.
 const max_timed_passes = 64;
+/// Frames overlapped between CPU and GPU.
+const max_frames = 2;
+/// Per-frame staging ring for dynamic `writeBuffer` copies (4 MB).
+const frame_staging_size = 4 * 1024 * 1024;
+const max_pending_copies = 64;
 
 pub const Buffer = Id;
 pub const Texture = Id;
@@ -73,9 +102,24 @@ pub const Sampler = Id;
 pub const ShaderModule = Id;
 /// `depth` always tests and writes nothing for a pipeline without depth state. Depth bias is encoder state, so
 /// `setPipeline` sets it.
-pub const RenderPipeline = struct { state: Id, depth: Id, cull: usize, bias: f32, slope_bias: f32 };
+pub const RenderPipeline = struct { state: Id, depth: Id, cull: usize, bias: f32, slope_bias: f32, mesh: bool = false, workgroup_size: usize = 64 };
 pub const ComputePipeline = struct { state: Id, workgroup_size: usize };
 pub const BindGroup = struct { resources: [max_bindings]gpu.Resource, len: usize };
+
+const FrameSlot = struct {
+    cmd: Id = null,
+    staging: Id = null,
+    staging_ptr: [*]u8 = undefined,
+    staging_size: usize = 0,
+    staging_head: usize = 0,
+};
+
+const PendingCopy = struct {
+    dst: Buffer,
+    dst_offset: usize,
+    src_offset: usize,
+    len: usize,
+};
 
 pub const Device = struct {
     /// Both null on an offscreen device.
@@ -89,8 +133,20 @@ pub const Device = struct {
     owned: Id,
     width: u32,
     height: u32,
-    /// The last committed frame, retained.
-    last: Id = null,
+    /// Ring of in-flight frames and their staging buffers.
+    slots: [max_frames]FrameSlot = @splat(.{}),
+    slot_index: usize = 0,
+    /// True once `slots[slot_index]` has been waited on and reset for the upcoming frame.
+    slot_ready: bool = false,
+    /// Command buffer of the frame currently being recorded, and any open blit encoder batching `writeBuffer`.
+    active_cmd: Id = null,
+    active_blit: Id = null,
+    /// Small `writeBuffer` copies recorded between frames, flushed at the start of `beginFrame`.
+    pending_copies: [max_pending_copies]PendingCopy = undefined,
+    pending_copy_count: usize = 0,
+    /// Shared upload staging buffer for `writeTexture` and large one-shot `writeBuffer` uploads.
+    upload_staging: Id = null,
+    upload_staging_size: usize = 0,
     /// Host-visible copy target for readbacks.
     staging: Id = null,
     staging_size: usize = 0,
@@ -139,8 +195,13 @@ pub const Device = struct {
     }
 
     pub fn deinit(self: *Device) void {
-        self.wait();
-        for ([_]Id{ self.last, self.pending, self.staging, self.owned, self.queue, self.device }) |obj| release(obj);
+        self.waitAll();
+        for (&self.slots) |*slot| {
+            release(slot.cmd);
+            release(slot.staging);
+        }
+        for (self.pass_cmds[0..self.pass_count]) |cmd| release(cmd);
+        for ([_]Id{ self.pending, self.staging, self.upload_staging, self.owned, self.queue, self.device }) |obj| release(obj);
         if (self.view != null) sdl.SDL_Metal_DestroyView(self.view);
     }
 
@@ -163,16 +224,49 @@ pub const Device = struct {
         return !gpu.compressed(format) or msg(bool, self.device, "supportsBCTextureCompression", .{});
     }
 
+    pub fn supportsMeshShaders(self: *const Device) bool {
+        // MTLGPUFamilyApple9 = 1009 (M3+): Apple7/8 (M1/M2) emulate mesh shaders via TBDR ring buffers
+        // that are slower than the vertex path and can exhaust parameter memory on large scenes.
+        return class("MTLMeshRenderPipelineDescriptor") != null and msg(bool, self.device, "supportsFamily:", .{@as(usize, 1009)});
+    }
+
     pub fn createBuffer(self: *Device, desc: gpu.BufferDesc) !Buffer {
-        // shortcut: every buffer is shared CPU/GPU memory, fine on Apple Silicon; use private buffers and staging copies if Intel Macs matter.
-        return self.own(msg(Id, self.device, "newBufferWithLength:options:", .{ @as(usize, @intCast(desc.size)), storage_shared }) orelse return error.MetalBuffer);
+        return self.own(msg(Id, self.device, "newBufferWithLength:options:", .{ @as(usize, @intCast(desc.size)), resource_storage_private }) orelse return error.MetalBuffer);
     }
 
     pub fn writeBuffer(self: *Device, buffer: Buffer, offset: u64, data: []const u8) void {
-        // shortcut: waits for the GPU instead of staging the copy, so CPU and GPU never overlap; stage writes when frame time matters.
-        self.wait();
-        const contents = msg([*]u8, buffer, "contents", .{});
-        @memcpy(contents[@intCast(offset)..][0..data.len], data);
+        if (data.len == 0) return;
+        const dst_off: usize = @intCast(offset);
+        if (self.active_cmd != null) {
+            const slot = &self.slots[self.slot_index];
+            const head = std.mem.alignForward(usize, slot.staging_head, 4);
+            if (data.len <= frame_staging_size / 2 and self.ensureFrameStaging(slot, head + data.len)) {
+                @memcpy(slot.staging_ptr[head..][0..data.len], data);
+                slot.staging_head = head + data.len;
+                const blit = self.openBlit();
+                msg(void, blit, "copyFromBuffer:sourceOffset:toBuffer:destinationOffset:size:", .{ slot.staging, head, buffer, dst_off, data.len });
+                return;
+            }
+            // Large upload (e.g. buildStream inside frame 0): run synchronously before active_cmd commits.
+            self.uploadBufferSync(buffer, dst_off, data);
+            return;
+        }
+        // Outside a frame: batch small writes (such as applyWorld) into the upcoming frame's staging ring.
+        if (data.len <= 512 * 1024 and self.pending_copy_count < max_pending_copies) {
+            self.ensureSlotReady();
+            const slot = &self.slots[self.slot_index];
+            const head = std.mem.alignForward(usize, slot.staging_head, 4);
+            if (self.ensureFrameStaging(slot, head + data.len)) {
+                @memcpy(slot.staging_ptr[head..][0..data.len], data);
+                slot.staging_head = head + data.len;
+                self.pending_copies[self.pending_copy_count] = .{ .dst = buffer, .dst_offset = dst_off, .src_offset = head, .len = data.len };
+                self.pending_copy_count += 1;
+                return;
+            }
+        }
+        self.flushPendingSync();
+        self.waitAll();
+        self.uploadBufferSync(buffer, dst_off, data);
     }
 
     pub fn createTexture(self: *Device, desc: gpu.TextureDesc) !Texture {
@@ -192,13 +286,14 @@ pub const Device = struct {
         if (desc.usage.sampled) usage |= texture_usage_shader_read;
         if (desc.usage.render_target) usage |= texture_usage_render_target;
         msg(void, d, "setUsage:", .{usage});
-        // shortcut: textures written from the CPU live in shared memory so writeTexture can copy straight in; blit into private textures (which Metal can compress) if sampling cost shows it matters.
-        msg(void, d, "setStorageMode:", .{if (desc.usage.copy_dst) storage_shared else storage_private});
+        // Every texture is private so Apple GPUs can use optimal tiling and lossless compression.
+        msg(void, d, "setStorageMode:", .{storage_private});
         return self.own(msg(Id, self.device, "newTextureWithDescriptor:", .{d}) orelse return error.MetalTexture);
     }
 
     pub fn writeTexture(self: *Device, texture: Texture, level: u32, layer: u32, data: []const u8) void {
-        self.wait();
+        const pool = objc_autoreleasePoolPush();
+        defer objc_autoreleasePoolPop(pool);
         const w = @max(1, msg(usize, texture, "width", .{}) >> @intCast(level));
         const h = @max(1, msg(usize, texture, "height", .{}) >> @intCast(level));
         const format = msg(usize, texture, "pixelFormat", .{});
@@ -206,8 +301,25 @@ pub const Device = struct {
         const rows = if (format >= pixel_bc5_rg_unorm and format <= pixel_bc7_rgba_unorm_srgb) (h + 3) / 4 else h;
         const row = data.len / rows;
         std.debug.assert(data.len == rows * row and row % ((w + 3) / 4) == 0);
-        const region: MTLRegion = .{ .origin = .{ .x = 0, .y = 0, .z = 0 }, .size = .{ .w = w, .h = h, .d = 1 } };
-        msg(void, texture, "replaceRegion:mipmapLevel:slice:withBytes:bytesPerRow:bytesPerImage:", .{ region, @as(usize, level), @as(usize, layer), data.ptr, row, @as(usize, 0) });
+        self.waitAll();
+        const src = self.uploadStagingFor(data.len);
+        @memcpy(msg([*]u8, src, "contents", .{})[0..data.len], data);
+        const cmd = msg(Id, self.queue, "commandBuffer", .{});
+        const blit = msg(Id, cmd, "blitCommandEncoder", .{});
+        msg(void, blit, "copyFromBuffer:sourceOffset:sourceBytesPerRow:sourceBytesPerImage:sourceSize:toTexture:destinationSlice:destinationLevel:destinationOrigin:", .{
+            src,
+            @as(usize, 0),
+            row,
+            data.len,
+            MTLSize{ .w = w, .h = h, .d = 1 },
+            texture,
+            @as(usize, layer),
+            @as(usize, level),
+            MTLOrigin{ .x = 0, .y = 0, .z = 0 },
+        });
+        msg(void, blit, "endEncoding", .{});
+        msg(void, cmd, "commit", .{});
+        msg(void, cmd, "waitUntilCompleted", .{});
     }
 
     /// Command buffers retain what they use, so a frame in flight keeps the texture alive.
@@ -302,6 +414,53 @@ pub const Device = struct {
         };
     }
 
+    pub fn createMeshPipeline(self: *Device, desc: gpu.MeshPipelineDesc) !RenderPipeline {
+        const pool = objc_autoreleasePoolPush();
+        defer objc_autoreleasePoolPop(pool);
+        const ms = try function(desc.module, desc.mesh_entry);
+        defer release(ms);
+        const fs = try function(desc.module, desc.fragment_entry);
+        defer release(fs);
+
+        const pipeline = msg(Id, msg(Id, class("MTLMeshRenderPipelineDescriptor"), "alloc", .{}), "init", .{});
+        defer release(pipeline);
+        msg(void, pipeline, "setMeshFunction:", .{ms});
+        msg(void, pipeline, "setFragmentFunction:", .{fs});
+        msg(void, pipeline, "setMaxTotalThreadsPerMeshThreadgroup:", .{@as(usize, desc.workgroup_size)});
+        if (desc.color_format) |f| msg(void, colorAttachment0(pipeline), "setPixelFormat:", .{pixelFormat(f)});
+        if (desc.blend) {
+            const c = colorAttachment0(pipeline);
+            msg(void, c, "setBlendingEnabled:", .{true});
+            msg(void, c, "setSourceRGBBlendFactor:", .{@as(usize, 4)});
+            msg(void, c, "setDestinationRGBBlendFactor:", .{@as(usize, 5)});
+            msg(void, c, "setSourceAlphaBlendFactor:", .{@as(usize, 0)});
+            msg(void, c, "setDestinationAlphaBlendFactor:", .{@as(usize, 1)});
+        }
+        if (desc.depth) |d| msg(void, pipeline, "setDepthAttachmentPixelFormat:", .{pixelFormat(d.format)});
+        var err: Id = null;
+        var reflection: Id = null;
+        const state = try check(msg(Id, self.device, "newRenderPipelineStateWithMeshDescriptor:options:reflection:error:", .{ pipeline, @as(usize, 0), &reflection, &err }), err);
+
+        const d = desc.depth orelse gpu.DepthState{ .compare = .always, .write = false };
+        const depth = msg(Id, msg(Id, class("MTLDepthStencilDescriptor"), "alloc", .{}), "init", .{});
+        defer release(depth);
+        msg(void, depth, "setDepthCompareFunction:", .{compareFunction(d.compare)});
+        msg(void, depth, "setDepthWriteEnabled:", .{d.write});
+        return .{
+            .state = self.own(state),
+            .depth = self.own(msg(Id, self.device, "newDepthStencilStateWithDescriptor:", .{depth})),
+            .cull = switch (desc.cull_mode) {
+                .none => 0,
+                .front => 1,
+                .back => 2,
+            },
+            .bias = @floatFromInt(d.bias),
+            .slope_bias = d.slope_bias,
+            .mesh = true,
+            .workgroup_size = desc.workgroup_size,
+        };
+    }
+
     pub fn createComputePipeline(self: *Device, desc: gpu.ComputePipelineDesc) !ComputePipeline {
         const pool = objc_autoreleasePoolPush();
         defer objc_autoreleasePoolPop(pool);
@@ -322,16 +481,26 @@ pub const Device = struct {
     }
 
     pub fn beginFrame(self: *Device) !?Frame {
-        // shortcut: one frame in flight, so writeBuffer and readbacks need no ring of copies; allow more when CPU time matters.
-        self.wait();
-        self.collectPassTimes();
+        if (self.timing) {
+            self.waitAll();
+            self.collectPassTimes();
+            if (!self.slot_ready) {
+                self.slots[self.slot_index].staging_head = 0;
+                self.slot_ready = true;
+            }
+        } else {
+            self.ensureSlotReady();
+        }
         if (self.layer == null) {
             if (self.target == null or msg(usize, self.target, "width", .{}) != self.width or msg(usize, self.target, "height", .{}) != self.height) {
                 if (self.target != null) self.destroyTexture(self.target);
                 self.target = try self.createTexture(.{ .width = self.width, .height = self.height, .format = .bgra8_unorm, .usage = .{ .render_target = true } });
             }
             const pool = objc_autoreleasePoolPush();
-            return .{ .device = self, .pool = pool, .drawable = null, .texture = self.target, .cmd = msg(Id, self.queue, "commandBuffer", .{}) };
+            const cmd = msg(Id, self.queue, "commandBuffer", .{});
+            self.active_cmd = cmd;
+            self.flushPendingToActive();
+            return .{ .device = self, .pool = pool, .drawable = null, .texture = self.target, .cmd = cmd };
         }
         const pool = objc_autoreleasePoolPush();
         const drawable_size = msg(CGSize, self.layer, "drawableSize", .{});
@@ -341,11 +510,22 @@ pub const Device = struct {
             objc_autoreleasePoolPop(pool);
             return null; // window hidden or minimised
         };
-        return .{ .device = self, .pool = pool, .drawable = drawable, .texture = msg(Id, drawable, "texture", .{}), .cmd = msg(Id, self.queue, "commandBuffer", .{}) };
+        const cmd = msg(Id, self.queue, "commandBuffer", .{});
+        self.active_cmd = cmd;
+        self.flushPendingToActive();
+        return .{ .device = self, .pool = pool, .drawable = drawable, .texture = msg(Id, drawable, "texture", .{}), .cmd = cmd };
     }
 
     pub fn readback(self: *Device) ?[]const u8 {
-        if (self.pending == null or msg(usize, self.pending, "status", .{}) != status_completed) return null;
+        if (self.pending == null) return null;
+        const st = msg(usize, self.pending, "status", .{});
+        if (st == status_error) {
+            logCommandError(self.pending);
+            release(self.pending);
+            self.pending = null;
+            return null;
+        }
+        if (st != status_completed) return null;
         release(self.pending);
         self.pending = null;
         return msg([*]const u8, self.staging, "contents", .{})[0..self.pending_len];
@@ -367,7 +547,7 @@ pub const Device = struct {
         return self.pass_times[0..len];
     }
 
-    /// The last frame's pass times, once `wait` has seen its last command buffer finish, so all of them have.
+    /// The last frame's pass times, once `waitAll` has seen its last command buffer finish, so all of them have.
     fn collectPassTimes(self: *Device) void {
         if (self.pass_count == 0) return;
         const cmds = self.pass_cmds[0..self.pass_count];
@@ -378,8 +558,97 @@ pub const Device = struct {
         self.pass_count = 0;
     }
 
-    fn wait(self: *Device) void {
-        if (self.last != null) msg(void, self.last, "waitUntilCompleted", .{});
+    /// Waits for `slots[slot_index]` (the frame from `max_frames` ago) to finish and collects its GPU time.
+    fn ensureSlotReady(self: *Device) void {
+        if (self.slot_ready) return;
+        const slot = &self.slots[self.slot_index];
+        if (slot.cmd != null) {
+            msg(void, slot.cmd, "waitUntilCompleted", .{});
+            const st = msg(usize, slot.cmd, "status", .{});
+            if (st == status_error) logCommandError(slot.cmd);
+            if (!self.timing and st == status_completed)
+                self.time = msg(f64, slot.cmd, "GPUEndTime", .{}) - msg(f64, slot.cmd, "GPUStartTime", .{});
+            release(slot.cmd);
+            slot.cmd = null;
+        }
+        slot.staging_head = 0;
+        self.slot_ready = true;
+    }
+
+    fn waitAll(self: *Device) void {
+        for (&self.slots) |*slot| {
+            if (slot.cmd != null) {
+                msg(void, slot.cmd, "waitUntilCompleted", .{});
+                if (!self.timing and msg(usize, slot.cmd, "status", .{}) == status_completed)
+                    self.time = msg(f64, slot.cmd, "GPUEndTime", .{}) - msg(f64, slot.cmd, "GPUStartTime", .{});
+                release(slot.cmd);
+                slot.cmd = null;
+            }
+        }
+        if (self.pass_count > 0) msg(void, self.pass_cmds[self.pass_count - 1], "waitUntilCompleted", .{});
+    }
+
+    fn ensureFrameStaging(self: *Device, slot: *FrameSlot, needed: usize) bool {
+        if (needed <= slot.staging_size) return true;
+        if (slot.staging != null) return false;
+        const alloc_size = @max(frame_staging_size, needed);
+        slot.staging = msg(Id, self.device, "newBufferWithLength:options:", .{ alloc_size, storage_shared }) orelse return false;
+        slot.staging_ptr = msg([*]u8, slot.staging, "contents", .{});
+        slot.staging_size = alloc_size;
+        return true;
+    }
+
+    fn openBlit(self: *Device) Id {
+        if (self.active_blit == null) self.active_blit = msg(Id, self.active_cmd, "blitCommandEncoder", .{});
+        return self.active_blit;
+    }
+
+    fn flushBlit(self: *Device) void {
+        if (self.active_blit != null) {
+            msg(void, self.active_blit, "endEncoding", .{});
+            self.active_blit = null;
+        }
+    }
+
+    fn flushPendingToActive(self: *Device) void {
+        if (self.pending_copy_count == 0) return;
+        const slot = &self.slots[self.slot_index];
+        const blit = self.openBlit();
+        for (self.pending_copies[0..self.pending_copy_count]) |c| {
+            msg(void, blit, "copyFromBuffer:sourceOffset:toBuffer:destinationOffset:size:", .{ slot.staging, c.src_offset, c.dst, c.dst_offset, c.len });
+        }
+        self.pending_copy_count = 0;
+    }
+
+    fn flushPendingSync(self: *Device) void {
+        if (self.pending_copy_count == 0) return;
+        const pool = objc_autoreleasePoolPush();
+        defer objc_autoreleasePoolPop(pool);
+        self.waitAll();
+        const slot = &self.slots[self.slot_index];
+        const cmd = msg(Id, self.queue, "commandBuffer", .{});
+        const blit = msg(Id, cmd, "blitCommandEncoder", .{});
+        for (self.pending_copies[0..self.pending_copy_count]) |c| {
+            msg(void, blit, "copyFromBuffer:sourceOffset:toBuffer:destinationOffset:size:", .{ slot.staging, c.src_offset, c.dst, c.dst_offset, c.len });
+        }
+        msg(void, blit, "endEncoding", .{});
+        msg(void, cmd, "commit", .{});
+        msg(void, cmd, "waitUntilCompleted", .{});
+        self.pending_copy_count = 0;
+        slot.staging_head = 0;
+    }
+
+    fn uploadBufferSync(self: *Device, buffer: Buffer, dst_off: usize, data: []const u8) void {
+        const pool = objc_autoreleasePoolPush();
+        defer objc_autoreleasePoolPop(pool);
+        const src = self.uploadStagingFor(data.len);
+        @memcpy(msg([*]u8, src, "contents", .{})[0..data.len], data);
+        const cmd = msg(Id, self.queue, "commandBuffer", .{});
+        const blit = msg(Id, cmd, "blitCommandEncoder", .{});
+        msg(void, blit, "copyFromBuffer:sourceOffset:toBuffer:destinationOffset:size:", .{ src, @as(usize, 0), buffer, dst_off, data.len });
+        msg(void, blit, "endEncoding", .{});
+        msg(void, cmd, "commit", .{});
+        msg(void, cmd, "waitUntilCompleted", .{});
     }
 
     fn own(self: *Device, obj: Id) Id {
@@ -388,7 +657,7 @@ pub const Device = struct {
         return obj;
     }
 
-    /// Returns the staging buffer, grown to at least `len` bytes.
+    /// Returns the readback staging buffer, grown to at least `len` bytes.
     fn stagingFor(self: *Device, len: usize) Id {
         if (self.staging_size < len) {
             release(self.staging); // a frame still copying into it keeps it alive
@@ -396,6 +665,16 @@ pub const Device = struct {
             self.staging_size = len;
         }
         return self.staging;
+    }
+
+    /// Returns the upload staging buffer, grown to at least `len` bytes.
+    fn uploadStagingFor(self: *Device, len: usize) Id {
+        if (self.upload_staging_size < len) {
+            release(self.upload_staging);
+            self.upload_staging = msg(Id, self.device, "newBufferWithLength:options:", .{ len, storage_shared });
+            self.upload_staging_size = len;
+        }
+        return self.upload_staging;
     }
 };
 
@@ -412,6 +691,7 @@ pub const Frame = struct {
     begun: bool = false,
 
     pub fn beginComputePass(self: *Frame) ComputePass {
+        self.device.flushBlit();
         self.split();
         return .{ .enc = msg(Id, self.cmd, "computeCommandEncoder", .{}) };
     }
@@ -423,6 +703,7 @@ pub const Frame = struct {
         if (!d.timing or !self.begun or d.pass_count + 1 >= max_timed_passes) return;
         self.commitTimed();
         self.cmd = msg(Id, d.queue, "commandBuffer", .{});
+        d.active_cmd = self.cmd;
     }
 
     fn commitTimed(self: *Frame) void {
@@ -430,13 +711,11 @@ pub const Frame = struct {
         msg(void, self.cmd, "commit", .{});
         d.pass_cmds[d.pass_count] = msg(Id, self.cmd, "retain", .{});
         d.pass_count += 1;
-        // So `wait`, and `writeBuffer` through it, wait for the passes already committed.
-        release(d.last);
-        d.last = msg(Id, self.cmd, "retain", .{});
     }
 
     /// Metal orders passes of one command buffer and tracks the textures and buffers they share.
     pub fn beginRenderPass(self: *Frame, desc: gpu.RenderPassDesc) RenderPass {
+        self.device.flushBlit();
         self.split();
         const pass = msg(Id, class("MTLRenderPassDescriptor"), "renderPassDescriptor", .{});
         if (desc.color) |target| {
@@ -476,7 +755,9 @@ pub const Frame = struct {
 
     pub fn present(self: *Frame) void {
         const d = self.device;
+        d.flushBlit();
         if (self.read != .none) {
+            if (d.pending != null) msg(void, d.pending, "waitUntilCompleted", .{});
             const blit = msg(Id, self.cmd, "blitCommandEncoder", .{});
             d.pending_len = switch (self.read) {
                 .none => unreachable,
@@ -505,12 +786,13 @@ pub const Frame = struct {
             self.commitTimed();
         } else {
             msg(void, self.cmd, "commit", .{});
-            // beginFrame waited for the last frame, so its GPU times are final.
-            if (d.last != null and msg(usize, d.last, "status", .{}) == status_completed)
-                d.time = msg(f64, d.last, "GPUEndTime", .{}) - msg(f64, d.last, "GPUStartTime", .{});
-            release(d.last);
-            d.last = msg(Id, self.cmd, "retain", .{});
+            const slot = &d.slots[d.slot_index];
+            release(slot.cmd);
+            slot.cmd = msg(Id, self.cmd, "retain", .{});
+            d.slot_index = (d.slot_index + 1) % max_frames;
         }
+        d.slot_ready = false;
+        d.active_cmd = null;
         objc_autoreleasePoolPop(self.pool);
     }
 };
@@ -540,15 +822,26 @@ pub const ComputePass = struct {
 pub const RenderPass = struct {
     enc: Id,
     index_buffer: Id = null,
+    is_mesh: bool = false,
+    mesh_workgroup_size: usize = 64,
 
     pub fn setPipeline(self: *RenderPass, pipeline: RenderPipeline) void {
         msg(void, self.enc, "setRenderPipelineState:", .{pipeline.state});
         msg(void, self.enc, "setDepthStencilState:", .{pipeline.depth});
         msg(void, self.enc, "setCullMode:", .{pipeline.cull});
         msg(void, self.enc, "setDepthBias:slopeScale:clamp:", .{ pipeline.bias, pipeline.slope_bias, @as(f32, 0) });
+        self.is_mesh = pipeline.mesh;
+        self.mesh_workgroup_size = pipeline.workgroup_size;
     }
 
     pub fn setBindGroup(self: *RenderPass, group: BindGroup) void {
+        if (self.is_mesh) {
+            bind(self.enc, group, &.{
+                .{ "setMeshBuffer:offset:atIndex:", "setMeshTexture:atIndex:", "setMeshSamplerState:atIndex:" },
+                .{ "setFragmentBuffer:offset:atIndex:", "setFragmentTexture:atIndex:", "setFragmentSamplerState:atIndex:" },
+            });
+            return;
+        }
         // Slang's Metal output declares the resources on the fragment function too.
         bind(self.enc, group, &.{
             .{ "setVertexBuffer:offset:atIndex:", "setVertexTexture:atIndex:", "setVertexSamplerState:atIndex:" },
@@ -574,6 +867,15 @@ pub const RenderPass = struct {
         });
     }
 
+    pub fn drawMeshTasksIndirect(self: *RenderPass, args: Buffer, offset: u64) void {
+        msg(void, self.enc, "drawMeshThreadgroupsWithIndirectBuffer:indirectBufferOffset:threadsPerObjectThreadgroup:threadsPerMeshThreadgroup:", .{
+            args,
+            @as(usize, @intCast(offset)),
+            MTLSize{ .w = 1, .h = 1, .d = 1 },
+            MTLSize{ .w = self.mesh_workgroup_size, .h = 1, .d = 1 },
+        });
+    }
+
     pub fn end(self: *RenderPass) void {
         msg(void, self.enc, "endEncoding", .{});
     }
@@ -590,7 +892,7 @@ fn function(library: Id, name: [:0]const u8) !Id {
 
 /// Slang's Metal output numbers buffers, textures and samplers separately, each in declaration order.
 /// `stages` holds, per shader stage, the selectors that bind a buffer, a texture and a sampler.
-fn bind(enc: Id, group: BindGroup, comptime stages: []const [3][*:0]const u8) void {
+fn bind(enc: Id, group: BindGroup, comptime stages: []const [3][:0]const u8) void {
     var slots: [3]usize = @splat(0);
     for (group.resources[0..group.len]) |resource| {
         const kind = @backingInt(resource);
@@ -650,6 +952,16 @@ fn colorAttachment0(descriptor: Id) Id {
 
 fn release(obj: Id) void {
     if (obj != null) msg(void, obj, "release", .{});
+}
+
+fn logCommandError(cmd: Id) void {
+    const err = msg(Id, cmd, "error", .{});
+    if (err != null) {
+        const text = msg([*:0]const u8, msg(Id, err, "localizedDescription", .{}), "UTF8String", .{});
+        std.log.err("metal: command buffer failed: {s}", .{text});
+    } else {
+        std.log.err("metal: command buffer failed (unknown error)", .{});
+    }
 }
 
 fn check(obj: Id, err: Id) !Id {

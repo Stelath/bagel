@@ -18,11 +18,11 @@ float3 agx(float3 c) {
                                      -0.0990297440797205, -0.0989611768448433, 1.15107367264116);
     const float min_ev = -12.47393;
     const float max_ev = 4.026069;
-    float3 x = (clamp(log2(max(mul(c, inset), 1e-10)), min_ev, max_ev) - min_ev) / (max_ev - min_ev);
-    float3 x2 = x * x;
-    float3 x4 = x2 * x2;
-    x = 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232;
-    return saturate(mul(x, outset));
+    hfloat3 x = hfloat3((clamp(log2(max(mul(c, inset), 1e-10)), min_ev, max_ev) - min_ev) * (1.0 / (max_ev - min_ev)));
+    hfloat3 x2 = x * x;
+    hfloat3 x4 = x2 * x2;
+    x = hfloat(15.5) * x4 * x2 - hfloat(40.14) * x4 * x + hfloat(31.96) * x4 - hfloat(6.868) * x2 * x + hfloat(0.4298) * x2 + hfloat(0.1191) * x - hfloat(0.00232);
+    return float3(saturate(mul(float3(x), outset)));
 }
 
 /// The ACES reference rendering and output transforms for an sRGB display, fitted by Hill. Linear output.
