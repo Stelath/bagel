@@ -44,8 +44,37 @@ VsOut vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     float side = tip ? 0.0 : ((v & 1) != 0 ? 1.0 : -1.0);
     VsOut o;
     float3 face;
-    float3 p = grassAlong(k, t, face);
-    p += k.across * (side * 0.5 * k.width * (1 - t * t));
+    // Reserve four pairs up close and two in the middle distance. Bend the stem
+    // once at the tip so the head stays round even during a gust.
+    bool flower = k.variant == 2 && level < 2;
+    uint stem = level == 0 ? 3 : 1;
+    float along = flower ? min(1, float(v / 2) / float(stem)) : t;
+    float3 p = grassAlong(k, along, face);
+    if (view.wind.field.y > 0) {
+        float wave = dot(k.root.xz - view.wind.flutter.zw, float2(0.41, 0.26));
+        float push = (0.24 + 0.12 * sin(wave) + 0.06 * view.wind.wave.x) * min(view.wind.field.y, 1.5);
+        p.xz += view.wind.field.xz * (push * along * along * k.height * (1 - k.fade));
+    }
+    float width = k.width * (1 - t * t);
+    if (k.variant == 3) width = k.width * (level == 2 ? 0.68 : 0.06 + 3.8 * t * (1 - t) * (0.95 + 0.05 * sin(t * 38)));
+    float3 across = k.across;
+    if (flower) {
+        // Tilt the bloom with the stem. Adjacent pairs form an oval
+        // instead of stretching the last blade triangle across the head.
+        float head = min(k.height * 0.125, 0.031 + 0.014 * k.hue);
+        width = 0.003;
+        if (v / 2 >= stem) {
+            float row = float(v / 2 - stem) / float(s - stem);
+            float offset = row * 2 - 1;
+            float3 axis = normalize(float3(k.lean.x, 0.45 + 0.8 * k.hue, k.lean.z));
+            p += axis * (offset * head * 0.5);
+            width = max(0.003, head * sqrt(saturate(1 - offset * offset)));
+            // The middle level interpolates root and tip light. Keep the
+            // first head pair green to avoid tinting its long stem.
+            t = level == 0 ? 0.72 + row * 0.28 : (row == 0 ? 0.08 : 1);
+        } else t *= 0.38;
+    }
+    p += across * (side * 0.5 * width);
     o.position = mul(view.view_proj, float4(p, 1));
     o.world = p;
     o.t = t;
@@ -53,7 +82,7 @@ VsOut vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     o.lit = 0;
     if (level > 0) {
         uint4 l = light[index - grass.first[1]];
-        o.lit = lerp(float3(unpackHalf(l.x), unpackHalf(l.x >> 16), unpackHalf(l.y)), float3(unpackHalf(l.z), unpackHalf(l.z >> 16), unpackHalf(l.w)), t);
+        o.lit = lerp(float3(unpackHalf(l.x), unpackHalf(l.x >> 16), unpackHalf(l.y)), float3(unpackHalf(l.z), unpackHalf(l.z >> 16), unpackHalf(l.w)), k.variant == 2 && level == 2 ? t * 0.18 : t);
     }
     o.blade = index;
     return o;

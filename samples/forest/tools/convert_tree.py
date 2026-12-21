@@ -56,13 +56,19 @@ def parse_args():
     p.add_argument("input")
     p.add_argument("output")
     p.add_argument("--triangles", type=int, default=1_000_000, help="triangle budget of the result")
+    p.add_argument("--forked-crown", action="store_true", help="add two smaller co-dominant stems from the root after simplifying the parent")
+    p.add_argument("--leaf-scale", type=float, default=1.0, help="multiplier for the retained leaf size")
+    p.add_argument("--spread", type=float, default=1, help="horizontal scale for open-grown trees")
     p.add_argument("--height", type=float, help="scale the whole plant to this height in metres")
     p.add_argument("--min-size", type=float, default=0.02, help="drop pieces whose bounding box diagonal is below this, metres")
+    p.add_argument("--prune-twigs", action="store_true", help="prioritize long connected branches if simplified wood exceeds its budget")
     p.add_argument("--wood-share", type=float, default=0.3, help="share of the budget wood may take")
     p.add_argument("--leaf-triangles", type=int, default=8, help="triangles each leaf is simplified to")
     p.add_argument("--bark", help="folder of a tiling bark texture set: colour, normal map, roughness")
     p.add_argument("--bark-size", type=float, help="metres one repeat of the bark covers (default: the set's physicalSize, else 1.5)")
     p.add_argument("--bark-tint", default="#ffffff", help="sRGB colour the bark texture is multiplied by")
+    p.add_argument("--leaf-tint", default="#ffffff", help="sRGB multiplier for the leaf material, including its baked far field")
+    p.add_argument("--leaf-mean", help="target mean sRGB of the opaque leaf texels before tinting")
     p.add_argument("--leaf-atlas", help="folder of a leaf atlas: colour, opacity, normal map, roughness")
     p.add_argument("--leaf-texture-size", type=int, default=2048, help="largest side of the leaf textures written")
     p.add_argument("--leaf-colors", default="#2f4a18,#6b8a2e", help="without an atlas: sRGB shade and sun-side leaf colours the palette spans")
@@ -391,7 +397,21 @@ def write_png(path, rgb):
         f.write(png(img.shape[1], img.shape[0], (np.clip(img, 0, 1) * 255 + 0.5).astype(np.uint8).tobytes()))
 
 
-def leaf_atlas(folder, size, out_base):
+def leaf_colour(rgb, mask, target):
+    """Match reflectance on leaf interiors, ignoring the atlas background."""
+    if not mask.any():
+        raise ValueError("No opaque texels for leaf colour calibration")
+    linear_rgb = np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4)
+    mean = linear_rgb[mask].mean(axis=0, dtype=np.float64)
+    if not np.isfinite(mean).all() or (mean < 1e-6).any():
+        raise ValueError("Leaf colour map has a missing or invalid channel")
+    linear_rgb *= np.asarray(linear(srgb(target))) / mean
+    np.clip(linear_rgb, 0, 1, out=linear_rgb)
+    print("leaf mean (linear)", mean, "to", linear_rgb[mask].mean(axis=0, dtype=np.float64))
+    return np.where(linear_rgb <= 0.0031308, linear_rgb * 12.92, 1.055 * linear_rgb ** (1 / 2.4) - 0.055)
+
+
+def leaf_atlas(folder, size, out_base, target):
     """The leaves of the atlas in `folder`, and the textures written for them: {role: path}."""
     maps = find_maps(folder, ("color", "opacity", "normal", "rough"), prefer="lea")
     if maps["color"] is None or maps["opacity"] is None:
@@ -400,6 +420,8 @@ def leaf_atlas(folder, size, out_base):
     color = load_image(maps["color"], size)
     alpha = color[..., 3] if maps["opacity"] == maps["color"] else load_image(maps["opacity"], size)[..., 0]
     mask = alpha > 0.5
+    if target:
+        color[..., :3] = leaf_colour(color[..., :3], mask, target)
     boxes = leaf_boxes(mask)
     written = {}
     for role in ("color", "normal", "rough"):
@@ -505,6 +527,7 @@ def write_glb(path, primitives, bark_maps, leaf_maps, palette_png, args):
 
     bark = material("bark", bark_maps, {"baseColorFactor": linear(srgb(args.bark_tint)) + [1]})
     leaf = material("leaves", leaf_maps, {} if leaf_maps.get("rough") else {"roughnessFactor": args.leaf_roughness})
+    leaf["pbrMetallicRoughness"]["baseColorFactor"] = linear(srgb(args.leaf_tint)) + [1]
     leaf.update({"doubleSided": True, "alphaMode": "MASK", "alphaCutoff": 0.01})
     if palette_png:
         images.append({"bufferView": view(palette_png), "mimeType": "image/png"})
@@ -580,7 +603,7 @@ def main():
     print("read in %.1f s; %d faces with a repeated corner mended" % (time.time() - start, fixed))
     bark_maps, bark_size = bark_set(args.bark, args.bark_size, os.path.splitext(args.output)[0]) if args.bark else ({}, (1.5, 1.5))
     out_base = os.path.splitext(args.output)[0]
-    boxes, leaf_maps = leaf_atlas(args.leaf_atlas, args.leaf_texture_size, out_base) if args.leaf_atlas else (None, {})
+    boxes, leaf_maps = leaf_atlas(args.leaf_atlas, args.leaf_texture_size, out_base, args.leaf_mean) if args.leaf_atlas else (None, {})
 
     # Every mesh placed in the evaluated scene, by prototype: instancer prototypes and the trunk alike.
     protos = {}
@@ -617,8 +640,13 @@ def main():
 
     # Step 2: every prototype simplified once.
     wood_ratio = min(1.0, args.wood_share * args.triangles / max(wood, 1))
+    # Single-use bole sections need a round cross section and intact UV seams.
+    # The pruning step below still enforces the combined wood budget.
+    unique = sum(e["wood_full"][0] for e in protos.values() if e["wood_full"] and len(e["m"]) == 1)
+    trunk_ratio = min(1.0, args.wood_share * args.triangles * 0.22 / max(unique, 1))
     out_wood = {"position": [], "normal": [], "uv": [], "tris": [], "count": 0}
     out_leaf = {"position": [], "normal": [], "uv": [], "tris": [], "count": 0}
+    wood_parts = []
     leaf_parts = []
     simplified = [0, 0]
     for e in protos.values():
@@ -628,6 +656,8 @@ def main():
             if full is None or full[1] == 0:
                 continue
             ratio = wood_ratio if cls == "wood" else min(1.0, args.leaf_triangles * full[1] / max(full[0], 1))
+            if cls == "wood" and args.prune_twigs and len(e["m"]) == 1:
+                ratio = max(ratio, trunk_ratio)
             me = part_mesh(e["mesh"], e[cls], ratio)
             p = Part(me)
             bpy.data.meshes.remove(me)
@@ -637,18 +667,42 @@ def main():
             simplified[cls == "leaf"] += len(p.tris) * len(e["m"])
             if cls == "wood":
                 wood_positions = p.position
-                expand(p, e["m"], np.ones((len(e["m"]), p.pieces), bool), out_wood)
+                wood_parts.append((e, p))
             else:
                 if boxes:
                     atlas_uv(p, boxes, wood_positions, rng)
                 leaf_parts.append((e, p, full[2]))
     print("2. prototypes simplified (wood to %.3f, leaves to about %d triangles each): %d triangles (%d wood, %d leaf)" % (wood_ratio, args.leaf_triangles, sum(simplified), simplified[0], simplified[1]))
 
+    # Decimation cannot shrink disconnected twigs below one triangle each.
+    # Rank in world metres before expanding repeated branch prototypes.
+    budget = int(args.wood_share * args.triangles)
+    if args.prune_twigs and simplified[0] > budget:
+        sizes = np.concatenate([part.piece_sizes() * e["scale"] for e, part in wood_parts])
+        costs = np.concatenate([np.diff(part.tstart) * len(e["m"]) for e, part in wood_parts])
+        order = np.argsort(-sizes, kind="stable")
+        keep_wood = np.zeros(len(order), dtype=bool)
+        keep_wood[order] = np.cumsum(costs[order]) <= budget
+        if not keep_wood.any():
+            raise SystemExit("convert_tree: largest branch exceeds the wood budget")
+        simplified[0] = int(costs[keep_wood].sum())
+        pos = 0
+        for e, part in wood_parts:
+            end = pos + part.pieces
+            part.keep(keep_wood[pos:end])
+            pos = end
+        print("wood after twig pruning:", simplified[0])
+    if simplified[0] >= args.triangles and leaf_parts:
+        raise SystemExit("convert_tree: no room for leaves, raise --triangles or use --prune-twigs")
+    for e, part in wood_parts:
+        if part.pieces:
+            expand(part, e["m"], np.ones((len(e["m"]), part.pieces), bool), out_wood)
+
     # Step 3: leaves thinned to the budget left, survivors enlarged to keep the leaf area.
     keep = min(1.0, max(0, args.triangles - simplified[0]) / max(simplified[1], 1))
     pal_png, pal_uv = (None, None) if boxes else palette(args.leaf_colors, rng)
     for e, p, area in leaf_parts:
-        p.scale_pieces(np.sqrt(area / max(p.area(), 1e-12) / keep))
+        p.scale_pieces(args.leaf_scale * np.sqrt(area / max(p.area(), 1e-12) / keep))
         k = len(e["m"])
         kept = rng.random((k, p.pieces)) < keep
         expand(p, e["m"], kept, out_leaf, None if boxes else pal_uv[rng.integers(0, len(pal_uv), (k, p.pieces))])
@@ -663,15 +717,47 @@ def main():
             o["normal"] = np.concatenate(o["normal"]) @ turn.T
             o["uv"] = np.concatenate(o["uv"])
             o["tris"] = np.concatenate(o["tris"])
+            # Non-uniform spread changes the trunk and branches together. Transform
+            # the normals by the inverse transpose before estimating bark repeats.
+            if args.spread != 1:
+                if not np.isfinite(args.spread) or args.spread <= 0:
+                    raise SystemExit("convert_tree: --spread must be finite and positive")
+                stretch = np.array([args.spread, 1, args.spread])
+                o["position"] *= stretch
+                o["normal"] /= stretch
+                o["normal"] /= np.maximum(np.linalg.norm(o["normal"], axis=1, keepdims=True), 1e-9)
+            if args.forked_crown:
+                positions, normals, uv, triangles = [o["position"]], [o["normal"]], [o["uv"]], [o["tris"]]
+                # Shorter co-dominant stems lean in different directions. Keep
+                # bark, branches, leaf normals and their UVs in the same frame.
+                for k, (yaw, tilt, height) in enumerate(((2.3, 0.34, 0.83), (-1.3, 0.29, 0.91)), 1):
+                    c, s = np.cos(yaw), np.sin(yaw)
+                    ct, st = np.cos(tilt), np.sin(tilt)
+                    rotate = np.array([[c, 0, -s], [0, 1, 0], [s, 0, c]]) @ np.array([[ct, st, 0], [-st, ct, 0], [0, 0, 1]])
+                    positions.append((o["position"] @ rotate.T) * height)
+                    normals.append(o["normal"] @ rotate.T)
+                    uv.append(o["uv"])
+                    triangles.append(o["tris"] + k * len(o["position"]))
+                for key, parts in zip(("position", "normal", "uv", "tris"), (positions, normals, uv, triangles)):
+                    o[key] = np.concatenate(parts)
     top = max(o["position"][:, 1].max() for o in (out_wood, out_leaf) if len(o["tris"]))
     scale = args.height / top if args.height else 1.0
     repeats = 0
     if len(out_wood["tris"]):
         # The bark's own coordinates per metre, from texture area over surface area, sets the repeat.
         p, t = out_wood["position"][out_wood["tris"]] * scale, out_wood["uv"][out_wood["tris"]]
+        # Calibrate bark repeats on the main stem. Small twigs often use
+        # a separate UV density and dominate the total area of a tree.
+        if args.prune_twigs:
+            bole = (p[:, :, 1].min(axis=1) > 0.05) & (p[:, :, 1].max(axis=1) < 0.25 * top * scale)
+            if bole.sum() >= 32:
+                p, t = p[bole], t[bole]
+                print("bark: %d lower stem triangles" % len(p))
         surface = np.linalg.norm(np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), axis=1).sum()
         d1, d2 = t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]
         per_metre = np.sqrt(np.abs(d1[:, 0] * d2[:, 1] - d1[:, 1] * d2[:, 0]).sum() / surface)
+        if not np.isfinite(per_metre) or per_metre <= 0:
+            raise SystemExit("convert_tree: invalid wood texture coordinates")
         out_wood["uv"] = out_wood["uv"] / (per_metre * np.array(bark_size)) * [1, -1]  # USD's t runs up the image, glTF's v down
         repeats = 1 / bark_size[1]
     primitives = [(m, o["position"] * scale, o["normal"], o["uv"], o["tris"]) for m, o in ((0, out_wood), (1, out_leaf)) if len(o["tris"])]

@@ -30,7 +30,14 @@ pub fn cover(in: density.Inputs, i: usize, grass: f32, rock: f32, conifer: f32, 
     const open = noise.smoothstep(0.05, 0.45, grass);
     // Moss where it is wet, and in patches under the conifers.
     const patches = noise.smoothstep(0, 0.4, noise.fbm(wx * (1.0 / 60.0), wz * (1.0 / 60.0), in.seed +% 42, 3, 0.5));
-    const wet = std.math.clamp(noise.smoothstep(0.45, 0.7, moisture) + 0.5 * conifer * patches * (1 - open), 0, 1);
+    var wet = std.math.clamp(noise.smoothstep(0.45, 0.7, moisture) + 0.5 * conifer * patches * (1 - open), 0, 1);
+    if (in.reference) {
+        // A wet, shaded soil can support moss under scattered litter.
+        // Keep the bank saturated but break up solid carpets on the terrace.
+        const damp = noise.smoothstep(4, 14, water) * (1 - open);
+        const mottling = noise.fbm(wx / 11, wz / 9, 523, 3, 0.5);
+        wet *= 1 - damp * (0.85 - 0.20 * mottling);
+    }
     var out: [layers.len]f32 = undefined;
     const soil = (1 - pebbles) * (1 - bare);
     out[@backingInt(Layer.pebbles)] = pebbles;
@@ -38,6 +45,13 @@ pub fn cover(in: density.Inputs, i: usize, grass: f32, rock: f32, conifer: f32, 
     out[@backingInt(Layer.meadow)] = soil * open * (1 - 0.6 * wet);
     out[@backingInt(Layer.moss)] = soil * wet * (1 - 0.4 * open);
     out[@backingInt(Layer.litter)] = soil * (1 - open) * (1 - wet);
+    const size = @as(f32, @floatFromInt(in.m)) * in.spacing;
+    const worn = density.path(size, in.seed, wx - size / 2, wz - size / 2);
+    // Keep exposed stream bed and rock. Trampled organic soil grades into gravel.
+    const worn_ground = worn * (out[0] + out[1] + out[2]);
+    inline for (0..3) |k| out[k] *= 1 - worn;
+    out[@backingInt(Layer.litter)] += worn_ground * 0.55;
+    out[@backingInt(Layer.pebbles)] += worn_ground * 0.45;
     return out;
 }
 

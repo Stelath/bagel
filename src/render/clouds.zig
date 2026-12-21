@@ -19,9 +19,9 @@ pub fn map(allocator: std.mem.Allocator) ![]f16 {
     for (0..texels) |j| for (0..texels) |i| {
         const x = (@as(f32, @floatFromInt(i)) + 0.5) / texels;
         const y = (@as(f32, @floatFromInt(j)) + 0.5) / texels;
-        // Cells of 1.5 km and down for the shape, of 750 m and down for the detail.
-        shape[j * texels + i] = fbm(x, y, 4, 6, 1);
-        detail[j * texels + i] = fbm(x, y, 8, 4, 11);
+        // Cells of 750 m and down for the shape, half that for the detail.
+        shape[j * texels + i] = fbm(x, y, 8, 5, 1);
+        detail[j * texels + i] = fbm(x, y, 16, 4, 11);
     };
     try equalize(allocator, shape);
     try equalize(allocator, detail);

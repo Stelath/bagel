@@ -46,8 +46,9 @@ StructuredBuffer<Material> materials;
 /// How far the surface of the visibility pass's pixel `p`, at `ndc` and reversed depth `d`, was moved by the wind
 /// last frame from where it is now, in last frame's clip space times the depth. The point's rest is found by one step
 /// back along this frame's offset, which leaves it off by the branches' and leaves' few centimetres.
-float4 windMotion(int2 p, float2 ndc, float d) {
+float4 windMotion(int2 p, float2 ndc, float d, out bool is_grass) {
     uint id = ids.Load(int3(p, 0));
+    is_grass = (id == GRASS_ID);
     if (id >= VOXEL_BASE) return 0;
     Pair pair = draws[id >> 7];
     Instance inst = instances[pair.instance];
@@ -188,16 +189,37 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     // shortcut: motion from depth and the cameras alone holds for a static world, and the wind's is recomputed from the
     // id; moving objects need a motion vector per pixel (the visibility pass can write one).
     float4 last = mul(taa.reproject, float4(uv.x * 2 - 1, 1 - uv.y * 2, nearest, 1));
+    float leafMotion = 0;
 #ifdef WIND
-    float4 swaying = windMotion(nearest_at, float2(uv.x * 2 - 1, 1 - uv.y * 2), nearest);
+    bool is_grass = false;
+    float4 swaying = windMotion(nearest_at, float2(uv.x * 2 - 1, 1 - uv.y * 2), nearest, is_grass);
+    if (is_grass && nearest > 0) {
+        // A distant blade travels a fraction of a pixel. Keep more of its history than fluttering blades near the eye.
+        float distance = taa.near / nearest;
+        responsive = max(responsive, lerp(0.45, 0.13, smoothstep(5, 32, distance)));
+    }
+    if (last.w > 0 && last.w + swaying.w > 0 && any(swaying != 0)) {
+        float2 shift = (last.xy + swaying.xy) / (last.w + swaying.w) - last.xy / last.w;
+        leafMotion = length(shift * taa.size * 0.5);
+        responsive = max(responsive, SWAY_BLEND);
+    }
     last += swaying;
 #endif
     float2 last_uv = float2(last.x / last.w * 0.5 + 0.5, 0.5 - last.y / last.w * 0.5);
-    hfloat sigmas = hfloat(taa.valid == 2 ? STILL_SIGMAS : CLIP_SIGMAS);
-#ifdef WIND
-    // A swaying surface's history is resampled between texels every frame, which blurs it: it keeps less.
-    if (any(swaying != 0)) responsive = max(responsive, SWAY_BLEND);
-#endif
+    // Reduce repeated resampling blur during a pan. Stay inside the
+    // neighbourhood bounds and preserve still-camera accumulation.
+    float motion = 0;
+    if (taa.valid == 1 && last.w > 0) {
+        motion = length((last_uv - uv) * taa.size);
+        responsive = max(responsive, 0.23 * smoothstep(0.5, 3, motion));
+    }
+    // A stationary camera can still see fast-moving leaves over bright sky.
+    float flutter = smoothstep(0.28, 1.8, leafMotion);
+    responsive = max(responsive, 0.34 * flutter);
+    // Preserve accumulated light through a slow pan. Tighten the
+    // neighbourhood continuously as reprojection moves across pixels.
+    float speed = max(flutter, smoothstep(0, 2.5, motion));
+    hfloat sigmas = hfloat(lerp(STILL_SIGMAS, CLIP_SIGMAS, speed));
     low = max(low, mean - sigmas * sigma);
     high = min(high, mean + sigmas * sigma);
     if (taa.valid != 0 && last.w > 0 && all(last_uv >= 0) && all(last_uv <= 1)) {

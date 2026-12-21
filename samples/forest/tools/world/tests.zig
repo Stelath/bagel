@@ -21,6 +21,7 @@ test {
     _ = regions;
     _ = @import("density.zig");
     _ = @import("cover.zig");
+    _ = @import("reserve.zig");
     _ = @import("canopy.zig");
 }
 
@@ -29,7 +30,7 @@ const size = 1024;
 /// SHA-256 over every output of the 1024 m world for seed 1 (see world.Written). Both Debug and
 /// ReleaseFast run this test, so a match here means every mode and thread count writes the same bytes.
 /// It changes whenever the generator does: print the new one with `zig build world -Dworld-size=1024`.
-const expected = "fbf7c8ef015529d619bfd7e0289fc90b5a64545d5a13bd9e353ab1d631d84173";
+const expected = "a8bd587f1e6b698b4a1b61737d3864f556f8e879d99c0fcfa8b7391ba0f5df03";
 
 test "same seed, same bytes, for 1, 3 and 10 threads" {
     const gpa = testing.allocator;
@@ -60,7 +61,7 @@ test "trees stand apart by their size, in no rows, at many sizes" {
     const Tree = struct { x: f32, z: f32, scale: f32, dense: bool };
     var trees: std.ArrayList(Tree) = .empty;
     defer trees.deinit(gpa);
-    for (w.placed.instances, w.placed.kinds) |inst, k| if (k == .broadleaf or k == .conifer) {
+    for (w.placed.instances, w.placed.kinds) |inst, k| if (k.isTree()) {
         const x = inst.position[0];
         const z = inst.position[2];
         try trees.append(gpa, .{ .x = x, .z = z, .scale = inst.scale, .dense = maps.at(.broadleaf, x, z) + maps.at(.conifer, x, z) >= 0.75 });
@@ -231,4 +232,30 @@ test "a world's instances, height map, region and index files" {
     };
     try testing.expectEqual(w.placed.instances.len, seen);
     try testing.expectEqual(@as(usize, x.densest), densest);
+}
+
+test "a four-region world carves a stream and respects a custom tree count" {
+    const w = try world.generate(testing.allocator, testing.io, .{ .size = 512, .trees = 5800 });
+    defer w.deinit(testing.allocator);
+    try testing.expectEqual(2, w.regionSide());
+    try testing.expect(w.stream.lines[0].len >= 2);
+    try check.verify(w);
+    try testing.expectEqual(5800, w.requested_trees);
+}
+
+test "mixing broadleaf species only changes the tree kind" {
+    const a = testing.allocator;
+    const w = try world.generate(a, testing.io, .{ .size = 512 });
+    defer w.deinit(a);
+    const mixed = try placement.place(a, .{ .size = w.size, .seed = w.seed, .ground = w.ground, .water = w.water, .maps = w.densityMaps(), .trees = w.requested_trees, .mixed = true });
+    defer mixed.deinit(a);
+    try testing.expectEqualSlices(u8, std.mem.sliceAsBytes(w.placed.instances), std.mem.sliceAsBytes(mixed.instances));
+    var beeches: usize = 0;
+    for (w.placed.kinds, mixed.kinds) |before, after| {
+        if (after == .beech) {
+            try testing.expectEqual(placement.Kind.broadleaf, before);
+            beeches += 1;
+        } else try testing.expectEqual(before, after);
+    }
+    try testing.expect(beeches > 0 and beeches < w.requested_trees);
 }

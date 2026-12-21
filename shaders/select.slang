@@ -231,7 +231,8 @@ void cs_walk(uint3 id : SV_DispatchThreadID) {
         BakedMesh mesh = meshes[instance_meshes[index]];
         Instance inst = instances[index];
         float3 centre = inst.position + rotate(inst.rotation, mesh.bounds.xyz) * inst.scale;
-        walk(index, i % WALK_LANES, inst, mesh, centre, mesh.bounds.w * inst.scale, entry >> 28, true);
+        float radius = mesh.bounds.w * inst.scale;
+        walk(index, i % WALK_LANES, inst, mesh, centre, radius + view.wind.field.w, entry >> 28, true);
     }
 }
 

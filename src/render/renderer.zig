@@ -211,8 +211,9 @@ pub const Renderer = struct {
     /// The parts of culling switched on.
     culling: shared.Culling = .{},
     far: Far = .{},
-    /// Per mesh in `baked`: its own `Far.switch_px`, or 0 for `far`'s.
-    switch_px: std.ArrayList(f32) = .empty,
+    /// Per-mesh projected diameters. Zero inherits the switch or keeps all detail.
+    detail: std.ArrayList(struct { switch_px: f32 = 0, minimum_px: f32 = 0 }) = .empty,
+    canopy_start: f32 = 0,
     /// Per mesh in `baked`, per material: how it moves in the wind (`setWind`).
     wind: std.ArrayList([]wind.Response) = .empty,
     /// Metres from the eye at 1080 pixels tall past which nothing moves in the wind (`wind.of`).
@@ -265,6 +266,7 @@ pub const Renderer = struct {
     meter: Meter,
     /// Temporal anti-aliasing and render scale, on by default: `taa.on`, `taa.scale`, and `taa.cut()` when the camera jumps.
     taa: Taa,
+    last_wind: ?shared.Wind = null,
     /// The world's water, from `drawWater` on: `water.on`, `water.ripples`.
     water: ?water.Water = null,
 
@@ -609,7 +611,7 @@ pub const Renderer = struct {
     pub fn deinit(self: *Renderer, allocator: std.mem.Allocator) void {
         for (self.baked.items) |m| freeMesh(allocator, m);
         self.baked.deinit(allocator);
-        self.switch_px.deinit(allocator);
+        self.detail.deinit(allocator);
         for (self.wind.items) |w| allocator.free(w);
         self.wind.deinit(allocator);
         for (self.bounds.items) |b| allocator.free(b);
@@ -642,6 +644,7 @@ pub const Renderer = struct {
         const t = if (self.terrain) |*t| t else return error.NoWorldDrawn;
         self.canopy = try .init(self.device, allocator, t, self.view_buffer, shape, look, sky_bindings, self.sky.resources());
         self.far.handover = handover;
+        self.canopy_start = handover;
     }
 
     /// Draws water of `medium` along the stream `lines` (`World.stream`) of the world `drawWorld` draws, whose
@@ -693,7 +696,7 @@ pub const Renderer = struct {
         copy.bricks = try dupe(allocator, baked.Brick, mesh.bricks);
         copy.voxels = try dupe(allocator, baked.Voxel, mesh.voxels);
         try self.meshes.ensureUnusedCapacity(allocator, 1);
-        try self.switch_px.ensureUnusedCapacity(allocator, 1);
+        try self.detail.ensureUnusedCapacity(allocator, 1);
         try self.wind.ensureUnusedCapacity(allocator, 1);
         try self.bounds.ensureUnusedCapacity(allocator, 1);
         const bounds = try lod.clusterBounds(allocator, mesh);
@@ -703,7 +706,7 @@ pub const Renderer = struct {
         @memset(responses, .still);
         try self.baked.append(allocator, copy);
         self.bounds.appendAssumeCapacity(bounds);
-        self.switch_px.appendAssumeCapacity(0);
+        self.detail.appendAssumeCapacity(.{});
         self.wind.appendAssumeCapacity(responses);
         self.meshes.appendAssumeCapacity(.{ .baked = @intCast(self.baked.items.len - 1) });
         self.stale = true;
@@ -713,7 +716,7 @@ pub const Renderer = struct {
     /// Draws the instances of baked mesh `mesh` from voxels below `px` pixels instead of `far.switch_px`, from
     /// when the stream is next built; 0 for `far.switch_px` again.
     pub fn setSwitch(self: *Renderer, mesh: MeshId, px: f32) void {
-        self.switch_px.items[self.meshes.items[mesh].baked] = px;
+        self.detail.items[self.meshes.items[mesh].baked].switch_px = px;
         self.stale = true;
     }
 
@@ -724,15 +727,28 @@ pub const Renderer = struct {
         self.stale = true;
     }
 
-    /// The rule by which the stream draws baked mesh `i` (into `baked`) as voxels, for the CPU references.
-    pub fn farOf(self: *const Renderer, i: usize) lod.Far {
+    /// Stop submitting fine detail below its apparent diameter in scene pixels.
+    pub fn setMinimum(self: *Renderer, mesh: MeshId, px: f32) void {
+        self.detail.items[self.meshes.items[mesh].baked].minimum_px = px;
+        self.stale = true;
+    }
+
+    /// Match the whole-mesh admission rule used when packing the GPU stream.
+    /// A mesh which does not fit keeps its cluster path at every distance.
+    pub fn hasFarLevels(self: *const Renderer, i: usize) bool {
         var levels: usize = 0;
         for (self.baked.items[0..i]) |m| {
             if (m.voxel_levels.len > 0 and levels + m.voxel_levels.len <= max_far_levels) levels += m.voxel_levels.len;
         }
-        const own = self.switch_px.items[i];
-        const fits = levels + self.baked.items[i].voxel_levels.len <= max_far_levels;
-        return .{ .switch_px = if (!fits or !(self.far.switch_px > 0)) 0 else if (own > 0) own else self.far.switch_px, .band = self.far.band, .handover = self.far.handover, .handover_band = self.far.handover_band };
+        const count = self.baked.items[i].voxel_levels.len;
+        return count != 0 and levels + count <= max_far_levels;
+    }
+
+    /// The rule by which the stream draws baked mesh `i` (into `baked`) as voxels, for the CPU references.
+    pub fn farOf(self: *const Renderer, i: usize) lod.Far {
+        const own = self.detail.items[i].switch_px;
+        const fits = self.hasFarLevels(i);
+        return .{ .minimum_px = self.detail.items[i].minimum_px, .switch_px = if (!fits or !(self.far.switch_px > 0)) 0 else if (own > 0) own else self.far.switch_px, .band = self.far.band, .voxel_limit_px = self.far.voxel_limit_px, .handover = self.far.handover, .handover_band = self.far.handover_band };
     }
 
     /// Copies `instances` to the GPU, to be drawn with `mesh` every frame from the next one on.
@@ -762,8 +778,15 @@ pub const Renderer = struct {
         });
     }
 
-    /// Culls, selects and draws everything into `frame`, lit by `environment`. First builds the stream if a
-    /// baked mesh or instance was added, and the targets if the surface changed size.
+    /// Active prefix of the allocated instance buffers.
+    pub fn activeCount(self: *const Renderer) u32 {
+        // Keep a single empty entry for paths that clear indirect arguments.
+        const capacity_now = self.stream.?.instance_count;
+        const s = if (self.streamed) |*streaming| streaming else return capacity_now;
+        return @max(1, capacity_now - s.capacity() + s.activeEnd());
+    }
+
+    /// Culls, selects and draws the scene, building targets and buffers on demand.
     pub fn render(self: *Renderer, allocator: std.mem.Allocator, frame: *gpu.Frame, unjittered: View, environment: Environment) !void {
         const d = self.device;
         if (!self.taa.on) self.taa.cut();
@@ -790,7 +813,7 @@ pub const Renderer = struct {
         d.writeBuffer(self.view_buffer, 0, std.mem.asBytes(&shared.View{
             .view_proj = @bitCast(view.view_proj),
             .planes = @bitCast(v.planes),
-            .eye = vec4(v.eye),
+            .eye = .{ v.eye[0], v.eye[1], v.eye[2], self.far.voxel_limit_px },
             .ray_x = .{ view.ray[0][0], view.ray[0][1], view.ray[0][2], 1.0 / math.length(view.ray[0]) },
             .ray_y = .{ view.ray[1][0], view.ray[1][1], view.ray[1][2], 1.0 / math.length(view.ray[1]) },
             .ray_z = vec4(view.ray[2]),
@@ -798,13 +821,13 @@ pub const Renderer = struct {
             .proj_px = v.proj_px,
             .threshold_px = v.threshold_px,
             .near = v.near,
-            .instance_total = stream.instance_count,
+            .instance_total = self.activeCount(),
             .capacity = @min(self.capacity, pair_capacity),
             .stride = pair_capacity,
             .band = self.far.band,
             .switch_px = self.far.switch_px,
             .far_positions = stream.far_positions,
-            .walk_threads = walkThreads(stream.instance_count),
+            .walk_threads = walkThreads(self.activeCount()),
             .dither = dither,
             .frame = salt,
             .handover = self.far.handover,
@@ -821,7 +844,7 @@ pub const Renderer = struct {
         if (self.terrain) |*t| t.prepare(d, view.view_proj, v, view.ray, size);
         if (self.canopy) |*c| c.prepare(d, &self.terrain.?.selection, v, self.far.handover);
         if (self.grass) |*g| {
-            try g.prepare(d, &self.terrain.?, v, environment.sunDirection(), self.wind_now, sky_bindings);
+            try g.prepare(d, &self.terrain.?, v, environment.sunDirection(), self.wind_now, if (self.water) |*w| &w.levels else null, sky_bindings);
             if (!g.drawn() and self.terrain.?.ground.contact != 0) try self.terrain.?.setContact(d, null, sky_bindings, self.sky.resources());
         }
         const grass = if (self.grass) |*g| if (g.drawn()) g else null else null;
@@ -856,7 +879,7 @@ pub const Renderer = struct {
         }
 
         // Unjittered: the haze volume is rebuilt whenever the view changes.
-        self.sky.update(frame, environment, unjittered);
+        self.sky.update(frame, environment, unjittered, salt);
         var compute = frame.beginComputePass();
         self.label("select 1");
         for (self.sets.items) |set| {
@@ -867,7 +890,7 @@ pub const Renderer = struct {
         if (select) {
             compute.setPipeline(select_pipelines[0]);
             compute.setBindGroup(targets.select_groups[0]);
-            compute.dispatch(std.math.divCeil(u32, stream.instance_count, workgroup_size) catch unreachable);
+            compute.dispatch(std.math.divCeil(u32, self.activeCount(), workgroup_size) catch unreachable);
         }
         compute.end();
         if (select) {
@@ -875,7 +898,7 @@ pub const Renderer = struct {
             self.label("walk");
             compute.setPipeline(select_pipelines[1]);
             compute.setBindGroup(targets.select_groups[1]);
-            compute.dispatch(walkThreads(stream.instance_count) / workgroup_size);
+            compute.dispatch(walkThreads(self.activeCount()) / workgroup_size);
             compute.end();
             self.sortFar(frame, 0);
             // Pass two's voxel draws start after pass one's, which the resolve needs whether or not it runs.
@@ -1228,7 +1251,8 @@ pub const Renderer = struct {
                     .parent_error = c.parent_error,
                     .triangles = c.triangleCount(),
                     // shaders/shared.slang's `listOf`.
-                    .list = @as(u32, if (material.alpha_cutoff > 0) 2 else 0) + @intFromBool(material.two_sided != 0),
+                    // A negative cutoff still denotes leaves for wind and motion vectors.
+                    .list = @as(u32, if (material.alpha_cutoff != 0) 2 else 0) + @intFromBool(material.two_sided != 0),
                     .sphere = b.sphere,
                     .cone = b.cone,
                 };
@@ -1245,7 +1269,9 @@ pub const Renderer = struct {
         var positions: std.ArrayList(u32) = .empty;
         defer positions.deinit(allocator);
         var far_records: [max_far_levels]u32 = @splat(0);
-        for (self.baked.items, self.switch_px.items, meshes[0..self.baked.items.len]) |m, px, *gpu_mesh| {
+        for (self.baked.items, self.detail.items, meshes[0..self.baked.items.len]) |m, detail, *gpu_mesh| {
+            gpu_mesh.minimum_px = detail.minimum_px;
+            const px = detail.switch_px;
             const levels = m.voxel_levels;
             // shortcut: meshes past `max_far_levels` levels keep clusters at every distance; raise FAR_SLOTS when games need more.
             if (levels.len == 0 or far_levels.items.len + levels.len > max_far_levels) continue;
@@ -1572,4 +1598,25 @@ fn splat(x: f32) math.Vec3 {
 
 fn vec4(v: math.Vec3) [4]f32 {
     return .{ v[0], v[1], v[2], 0 };
+}
+
+/// the wind of `e` as the shaders take it: phases and scrolls wrapped here in 64 bits, so they never lose precision.
+pub fn windOf(e: Environment) shared.Wind {
+    const w = e.weather;
+    if (w.wind_speed <= 0) return .{};
+    const strength = @min(w.wind_speed, 20) / 10;
+    const t = e.seconds;
+    const tau = std.math.tau;
+    const sway = @mod(t * 0.25, 1) * tau;
+    const branch = @mod(t * 0.9, 1) * tau;
+    const flutter = @mod(t * 3.1, 1) * tau;
+    const period = 40.0 * 64.0; // shared.slang's GUST_CELL times GUST_PERIOD
+    const dir: [2]f32 = .{ @cos(w.wind_direction), @sin(w.wind_direction) };
+    // The most windOffset moves a point at strength 1, including the branch and leaf motion.
+    const reach = 0.15 * 4 * (0.4 + 0.8 + 0.3) * 1.02 + 0.05 * 1.5 + 0.015 * 1.3 * 1.25;
+    return .{
+        .field = .{ dir[0], strength, dir[1], strength * reach },
+        .wave = .{ @floatCast(@sin(sway)), @floatCast(@cos(sway)), @floatCast(@sin(branch)), @floatCast(@cos(branch)) },
+        .flutter = .{ @floatCast(@sin(flutter)), @floatCast(@cos(flutter)), @floatCast(@mod(@as(f64, dir[0] * w.wind_speed) * t, period)), @floatCast(@mod(@as(f64, dir[1] * w.wind_speed) * t, period)) },
+    };
 }

@@ -72,8 +72,16 @@ pub fn extract(gpa: std.mem.Allocator, h: []const f32, n: usize, spacing: f32, r
         lines.deinit(gpa);
     }
     const max_area = area[mouth] * cell_area;
-    const main_cells = try traceUp(gpa, n, rcv, area, mouth, p.source_area / cell_area);
+    // A small catchment may not have even one donor above the usual
+    // source threshold. Follow its largest branch at a local threshold.
+    const main_cells = blk: {
+        const primary = try traceUp(gpa, n, rcv, area, mouth, p.source_area / cell_area);
+        if (primary.len >= 2) break :blk primary;
+        gpa.free(primary);
+        break :blk try traceUp(gpa, n, rcv, area, mouth, area[mouth] / 10);
+    };
     defer gpa.free(main_cells);
+    if (main_cells.len < 2) return error.NoStreamChannel;
 
     // Tributaries: side donors of the main stream with the largest areas.
     var joins: std.ArrayList(u64) = .empty;

@@ -112,7 +112,7 @@ pub const BakedMesh = extern struct {
     voxel: f32 = 0,
     /// Its own switch, or 0 for the view's.
     switch_px: f32 = 0,
-    _pad: u32 = 0,
+    minimum_px: f32 = 0,
     /// Over its materials' `Material.wind`: the bend's middle and half its range, the most branch and flutter.
     wind: [4]f32 = @splat(0),
 };
@@ -232,7 +232,7 @@ pub const Sky = extern struct {
     sun_direction: [4]f32,
     /// rgb: on a surface facing the sun, at the camera.
     sun_illuminance: [4]f32,
-    /// rgb.
+    /// Ground reflectance in rgb, foliage variation in w.
     ground_albedo: [4]f32,
     /// The sun's outside the atmosphere, which the tables are per unit of.
     top_illuminance: f32,
@@ -240,7 +240,7 @@ pub const Sky = extern struct {
     ground_radius: f32,
     /// km, as the sky-view table was built for.
     camera_radius: f32,
-    _pad: u32 = 0,
+    fog_shadow_range: f32 = 0,
     /// The weather's, read only by the shaders' weather variants. x the cloud cover, y the optical depth of the
     /// thickest cloud, z the layer's height in metres, w the sun's mean share through it.
     cloud: [4]f32 = .{ 0, 0, 0, 1 },
@@ -294,7 +294,7 @@ pub const Probe = extern struct {
 
 /// Mirrors `Gi` in shaders/shared.slang: what the indirect light's passes (src/render/gi.zig) and shading read.
 pub const Gi = extern struct {
-    /// Column-major: last frame's view without jitter.
+    /// Column-major: last frame's jittered view.
     last_view_proj: [4][4]f32,
     last_eye: [4]f32,
     /// Each level's cell (0, 0, 0) in its world cells, w 1 once built.
@@ -314,7 +314,9 @@ pub const Gi = extern struct {
     bounce: u32,
     ground: u32,
     on: u32,
-    _pad: [4]u32 = @splat(0),
+    screen_bounce: u32 = 0,
+    _pad: u32 = 0,
+    jitter: [2]f32 = @splat(0),
 };
 
 /// What the tone pass gets.

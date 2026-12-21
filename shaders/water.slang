@@ -58,6 +58,7 @@ struct VsOut {
     float3 world : WORLD;
     float2 flow : FLOW;
     float edge : EDGE;
+    float source : SOURCE;
 };
 
 [shader("vertex")]
@@ -67,6 +68,7 @@ VsOut vs_main(uint vid : SV_VertexID) {
     o.world = a.xyz;
     o.edge = a.w;
     o.flow = vertices[2 * vid + 1].xy;
+    o.source = vertices[2 * vid + 1].z;
     o.position = mul(view.view_proj, float4(a.xyz, 1));
     return o;
 }
@@ -160,7 +162,7 @@ bool trace(float3 p, float3 r, float jitter, out float3 colour, out float fade) 
                     at = toPixel(ch);
                     colour = scene.SampleLevel(sky_sampler, at / view.size, 0).rgb;
                     float edge = min(min(at.x, view.size.x - at.x), min(at.y, view.size.y - at.y)) / (0.05 * view.size.y);
-                    fade = saturate(edge) * saturate((1 - u) / 0.15);
+                    fade = smoothstep(0, 1, edge) * saturate((1 - u) / 0.15);
                     return true;
                 }
                 break;
@@ -180,15 +182,16 @@ float4 fs_main(VsOut input) : SV_Target {
     float scene_d = depth.Load(int3(px, 0));
     float3 p = input.world;
     float3 bg = scene.Load(int3(px, 0)).rgb;
+    float source = smoothstep(0, 0.55, input.source);
     float3 eye = view.eye.xyz;
     if (scene_d > input.position.z) {
         // Something nearer than the water: a bank, wet where it stands just over the level near the water behind it.
         float3 q = worldAt(input.position.xy, scene_d);
         float h = q.y - p.y;
-        float wet = (1 - smoothstep(0, WET_OVER, h)) * step(-WET_UNDER, h) * (1 - saturate(length(q.xz - p.xz) / WET_REACH)) * saturate(input.edge / EDGE_FADE);
+        float wet = source * (1 - smoothstep(0, WET_OVER, h)) * step(-WET_UNDER, h) * (1 - saturate(length(q.xz - p.xz) / WET_REACH)) * saturate(input.edge / EDGE_FADE);
         if (wet <= 0) discard;
         float3 vq = normalize(eye - q);
-        float3 sheen = fresnelSchlick(saturate(vq.y), float3(0.02)) * skyDiffuse(reflect(-vq, float3(0, 1, 0))) * skyKept(q);
+        float3 sheen = fresnelSchlick(saturate(vq.y), float3(0.02)) * skyDiffuse(reflect(-vq, float3(0, 1, 0)), false) * skyKept(q);
         return float4(lerp(bg, soaked(bg, q), wet) + SHEEN * wet * sheen, 1);
     }
     float3 v = normalize(eye - p);
@@ -223,8 +226,12 @@ float4 fs_main(VsOut input) : SV_Target {
 
     float3 r = reflect(-v, n);
     r = normalize(float3(r.x, max(r.y, 0.02), r.z));
-    float kept_sky = gi.on != 0 ? giKept(gi_p, sky_up) : 1;
-    float3 reflected = skyDiffuse(r) * kept_sky;
+    // In shade a missing ray near the horizon is more likely to see a
+    // bank than the open sky. Use the local indirect light as a diffuse proxy.
+    float kept = gi.on != 0 ? giKept(gi_p, sky_up) : 1;
+    // Ripple-filtered fallback reflections use the single cloud layer.
+    float3 reflected = skyDiffuse(r, false) * kept;
+    if (gi.on != 0) reflected = lerp(reflected, gi_p / PI, (1 - kept) * (1 - smoothstep(0.0, 0.45, r.y)));
     if (fresnel > TRACE_FRESNEL) {
         float3 hit;
         float fade;
@@ -244,5 +251,5 @@ float4 fs_main(VsOut input) : SV_Target {
     // Responsive only where the ripples are resolved: past two pixels a wave they alias, and the history is what
     // averages them.
     float resolved = saturate(2 - 2 * max(length(dx), length(dy)) / SHORTEST);
-    return float4(colour, 1 + water.responsive * shore * resolved);
+    return float4(lerp(bg, colour, source), 1 + water.responsive * shore * resolved * source);
 }

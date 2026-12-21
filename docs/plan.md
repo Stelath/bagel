@@ -80,8 +80,8 @@ Each one ends with something that runs in `samples/forest`.
 | 8 | Regional proxies (canopy built; cost met, skyline at its bound) | The farthest regions draw as one aggregate each and keep no per-instance data in memory. |
 | 9 | Shadows (built; two checks open, see its results) | Sun shadows from every representation, plus screen-space shadows for detail too small for a shadow map. |
 | 10 | Hybrid GI (built as voxel cones alone; see its results) | Screen-space GI near the camera, voxel GI beyond it, blended. |
-| 11 | Grass and ground clutter (blades built, see their results; clutter to come) | Dense ground cover generated on the GPU from the terrain's density maps, with no stored instances. |
-| 12 | Weather (built: fog, clouds, wetness and wind; see their results) | Fog, drawn clouds that shade the ground, and wetness, driven from the environment state, so lighting and tone mapping follow the weather. |
+| 11 | Grass and ground clutter (see integrated results) | Dense ground cover generated on the GPU from the terrain's density maps, with no stored instances. |
+| 12 | Weather and foliage wind (built: fog, clouds, wetness and wind; see integrated results) | Fog, drawn clouds that shade the ground, and wetness, driven from the environment state, so lighting and tone mapping follow the weather. |
 | 13 | Water (built; see its results) | A stream with a rock bed runs through the terrain: a water surface that reflects and refracts from the screen, and wet banks. |
 
 ### What the target scene needs
@@ -1704,6 +1704,202 @@ The targets are 16.7 ms at 3024x1964 and 7 to 8 ms at 1920x1080 on the M1 Pro. O
 5. The default error at 1.5 pixels only if a moving camera shows no popping; the render scale below 1 at 1920x1080 is a choice of look, left to the game.
 
 Self-test lines to hold them: parent errors stay sorted within each selection list; the finer occlusion test's frame is identical with no more pairs; splats, pairs and triangles at fixed views under set ceilings; the size classes sum to the total and none overflows.
+
+## Earlier integrated forest on the codex/forest branch
+
+This section supersedes the status labels in earlier milestone results for this branch. The original milestone measurements remain above for comparison. The combined scene runs, but the frame targets and several visual checks are still open.
+
+### Recovery and implementation
+
+Weather part 1 reached main in `8fd5069` while the review was underway. The integration branch includes the in-place self-test setup and 4 MB browser stack from `085f793` and the indirect light correction from `d46c7f6`. The grass, stream and lighting experiments predate their integrated versions. The older wind experiment supplied the gust field, deformation and motion reconstruction. The other working directories were left intact.
+
+- **Streaming.** Version 3 of the world index records a count per region. The loader also accepts version 2. It compares the cost of a uniform pool with reserving individual slots for the largest regions and a smaller common pool. The layout is fixed before streaming starts. Main, shadow and indirect lighting dispatches skip the empty tail. Interior gaps still cost work. The benchmark reports the last contribution count for each indirect light level, including excess above 262,144.
+- **Ground cover.** The GPU draws broad and narrow blades and flowering stalks. A separate scalar density field controls the tip color and distant ground tint. The sample reserves some understory placements for ferns and stumps, streamed as ordinary meshes. Its seed-one desktop world has a winding trail between the meadow and stream. This preserves the total tree count but changes placements near the trail. Fern and stump substitutes use the generated shrub and rock.
+- **Resize and banks.** The blade buffers reserve two times the 1080-row capacity. The renderer repartitions them as the projection changes and caps the distance scale at two. This avoids changing bindings mid-frame at the cost of about 21 MB of blade and lighting storage. A sparse 4 m grid takes the highest water vertex of every overlapping triangle bounding box. Grass roots below that conservative bound are rejected. This can leave dry pockets bare on steep banks.
+- **Motion.** Wind deforms two-sided alpha-tested foliage in visibility and resolve, and the temporal filter reconstructs the previous leaf position from the nearest depth and ID. Grass receives a more responsive blend. Its roots stay fixed. Cached shadows use the rest pose. The current implementation leaves opaque wood and distant voxels still. Weather and ripples advance by elapsed time during play and a fixed step during capture.
+- **Water and sky.** The source extension fades into the dry scene. Screen-edge reflection fades use a smooth curve and local irradiance reduces bright fallback reflections in shade. The sky takes two more samples above the base of the cloud layer. It still uses a layer approximation.
+- **Quality.** See the [sample options](../README.md#explore-the-forest) and [comparison tool](../samples/forest/tools/compare.py). Each setting fixes the internal resolution scale, cluster error and blade range. An explicit scene scale or error overrides that setting.
+
+### Validation on M1 Pro
+
+The engine test build completed all 61 steps. The sample completed all 21 steps, including reproducibility on one, three and ten threads in Debug and ReleaseFast. The output digest changed with the new index and understory kinds. A separate check read all 1,024 region headers and matched them to the per-region counts. The desktop world contains 745,237 broadleaf trees, 254,763 conifers, 555,351 shrubs, 207,533 rocks, 180,696 ferns and 36,780 stumps.
+
+The 512 m generator exposed an underflow in smoothing when the catchment was too small to reach the source area. In this case the generator now traces upstream using a tenth of the outlet area. It returns an error if there is still no channel. The four-region regression test requests 5,800 trees. Separate bakes placed 6,800 trees in a 512 m square, 28,000 in 1,024 m and 150,000 in 2,560 m. Those are placement tests. A dense patch in an ordinary world and a ten-million-tree run are still needed.
+
+| Runtime | Result |
+|---|---|
+| Metal with generated content | 373 self-test passes. The exit leak check reported 0 leaked bytes. |
+| Metal with local scans | 373 self-test passes. The exit leak check reported 0 leaked bytes. |
+| Vulkan through MoltenVK with generated content | 373 self-test passes, no reported validation errors. The exit leak check reported 0 leaked bytes. |
+| Headless Chrome WebGPU | Smoke verdict OK with BC textures and with BC support hidden. All seven weather probes passed in each run. |
+
+On the scanned Metal build, four successive 960×540 frames from each of the three benchmark cameras at 20 m/s wind were byte-identical with occlusion culling on and off. This comparison covers occlusion only. The 1280×720 meadow, stream and ridge routes were also captured and inspected.
+
+### Combined scene timings
+
+ReleaseFast, local scanned assets, partly cloudy weather, 300 frames per stationary view. The table shows medians of three run averages in elapsed milliseconds, including initial settling. Both settings used temporal reconstruction. Other builds were active during some runs. The slowest individual frame reached 526 ms. The runs preceded the last adjustment to flared flower tips and the tighter culling bounds for rigid clusters.
+
+| Preset and output | Internal | Aerial | Interior | Hilltop |
+|---|---|---:|---:|---:|
+| Fast 1920×1080 | 1280×720 | 10.77 | 8.62 | 6.03 |
+| Auto 3024×1964 | 2016×1309 | 22.85 | 25.42 | 13.80 |
+
+The aerial and interior views exceeded the 8.33 ms and 16.67 ms budgets. The aerial camera loaded 137,011 instances out of 442,112 reserved and dispatched a prefix of 296,660. The sampled counts showed no draw, lighting or blade overflow. The target resolution and the true internal size must accompany all results.
+
+### Native rendering and individual feature costs
+
+The final implementation at `c34f528` was also measured at full internal resolution with scanned assets. These are single runs of 300 frames per view, not repeated medians.
+
+| Native size | Aerial | Interior | Hilltop |
+|---|---:|---:|---:|
+| 1920×1080 | 20.24 ms | 22.78 ms | 12.26 ms |
+| 3024×1964 | 36.80 ms | 43.15 ms | 19.13 ms |
+
+At the fixed meadow and bank cameras, each effect was timed over three 300-frame blocks on and then off. The differences of the median GPU times were +2.15 ms and +2.18 ms for grass at 1080p and 3024×1964 output respectively. Both exceeded 2 ms. The grass lists dropped zero blades in those samples. Water measured +1.48 ms and +2.06 ms. The larger output was noisy, with individual water-on blocks between 12.77 and 24.27 ms. Neither the 0.06 ms difference to budget nor this camera's water coverage is conclusive. The larger output in the feature tests used automatic reconstruction.
+
+### Remaining checks
+
+- Verify image quality at full speed on the moving meadow, bank and ridge routes. The existing basic temporal checks do not prove 80% moving sharpness, two-pixel wind trails or equivalence to native resolution.
+- The flowers still use stylized geometry. The tree palette, crown transitions, cloud depth, path margins and straight shoreline need more visual work. Quantify the reflection edge under canopy, revisit the 5% band and 1.1 brightness ratio, and compare stream cost with water disabled.
+- Validate the full preset matrix, resize cycles and sustained browser memory, and run on native AMD and NVIDIA Vulkan hardware. No remote CI result is attached to these local edits. Keep licensed files and generated images out of Git.
+
+## Summer canopy and geometry measurements
+
+The one-million-tree desktop scene remains the target. The scanned bake has 424,578 English oaks, 320,659 European beeches and 254,763 conifers. Beech and oak mix in stands about 85 m across. A generation test verifies that the species split preserves every instance transform. The world index names the additional kind even in a portable build where it has zero instances.
+
+The optional [summer conversion](../samples/forest/tools/convert_summer.sh) preserved the original converted assets. Simplifying the beech still left 950,834 wood triangles, more than the whole tree budget. The optional twig pass ranks connected pieces by length and counts their placement multiplicity. This brought wood down to 77,057 triangles and the finished tree to 308,316. Oak came to 360,783 total. The tradeoffs are enlarged individual leaves and occasional unsupported foliage. Beech uses a hazel leaf atlas, and the bark comes from the beech scan.
+
+The sample also grows low, broad leaves in clumps on litter, varies the meadow blooms and keeps a distant tint from the same density map. The sample selects a higher contrast AgX curve and compensates daylight exposure. Cloud structure is still an approximation based on a layer. The near, middle and distant forest use clustered meshes, per-tree voxels and regional canopy maps with no per-tree records at the horizon.
+
+### Geometry changes and limits
+
+The new Fast preset permits two pixels of cluster error, reduces terrain detail range to 62% and begins the regional canopy at 680 m. Its render scale stays at two thirds per axis. Small objects below their configured projected diameter leave selection before cluster traversal. This threshold is off by default for other games. The sampled views had no recorded list overflows. Check thin silhouettes and the apparent-size cutoff in motion when tuning a new scene.
+
+| 1080p output, Fast | Cluster triangles before | Cluster triangles now | Terrain triangles before | Terrain triangles now | Voxel splats before | Voxel splats now |
+|---|---:|---:|---:|---:|---:|---:|
+| Aerial | 322,785 | 147,426 | 698,368 | 366,592 | 2,479,372 | 2,221,697 |
+| Dense interior | 1,904,259 | 814,638 | 638,976 | 319,488 | 983,295 | 1,066,562 |
+| Hilltop | 44,423 | 20,477 | 684,032 | 370,688 | 289,481 | 66,555 |
+
+These are last-frame counts on the same cameras. The difference combines new scans, placement, culling and preset changes. The interior trades some extra splats for fewer triangles. The old settings and original oak remain the baseline. Starting the canopy at 480 m lowered the aerial splat count to 1,542,928 but made a smooth band on the hillside. The 680 m transition retains more crown detail. Use `--handover` for A/B tests.
+
+### Local performance
+
+ReleaseFast on M1 Pro, scanned assets, partly cloudy, 300 frames per view. Fast times are medians of three run means. Auto is one run. The GPU shares the machine with other work and cold frames remain in the mean. The rates describe offscreen throughput. No RTX or Radeon hardware was measured here.
+
+| Preset | Output | Scene | Aerial | Interior | Hilltop |
+|---|---|---|---:|---:|---:|
+| Fast | 1920×1080 | 1280×720 | 8.91 ms | 7.82 ms | 6.36 ms |
+| Fast | 3024×1964 | 2016×1309 | 17.93 ms | 15.78 ms | 11.77 ms |
+| Auto | 3024×1964 | 2016×1309 | 23.11 ms | 21.78 ms | 12.85 ms |
+
+The aerial scene still exceeds 8.33 and 16.67 ms. The median 95th-percentile intervals for Fast were 9.42, 8.43 and 7.25 ms at 1080p and 19.61, 17.02 and 13.01 ms at the larger output. Reconstruction quality during movement and the discrete GPU targets remain unverified.
+
+An additional Fast trial at 62.5% scale gave 9.37, 7.54 and 6.04 ms at 1080p output and 21.98, 14.58 and 11.62 ms at 3024×1964. The aerial result varied too much to show a saving. The lower scale made the crown transition more visible, so the preset stays at two thirds.
+
+### Checks and next work
+
+- Engine and shader tests completed all 61 build steps, and the sample tests completed all 21. The mixed forest passed 376 Metal checks. Generated content passed 373 Vulkan checks via MoltenVK and both WebGPU configurations, with hardware texture compression available and hidden.
+- Next, compare visible splats with pixels won per tile, then test hierarchical rejection of obscured voxel groups. Keep the original skyline and verify it in motion. Improve distant shading and ground cover before raising density.
+- A screen-space lighting term is still experimental. Revisit it with a close forest-floor comparison only if the new scene shows a measurable benefit over voxel indirect light. Keep the GPU budget for geometry in the meantime.
+- Reproduce the camera route and output resolution on RTX 3080 and RTX 3070 Laptop hardware. Treat RTX 2060 and RX 6400 as proposed lower-end test devices. Record driver, memory, internal size and 95th-percentile frame intervals.
+
+## Desktop reference environment
+
+The [reference build](../README.md#summer-reference-environment) uses a seed-one, million-tree world. Keep downloaded scans and generated art outside Git. Use cameras 0 and 1 for eye-level comparisons and cameras 2 through 4 for the banks, the open hillside and the trail. Capture at native quality with fixed time, weather and camera, then compare moving shots before making geometry or resolution tradeoffs.
+
+### Woodland and meadow visual pass
+
+- The eroded base and stream network guide the new watershed, terraces, cliff outcrops and species distribution. The reference scene preserves a low bank and blends the hills into the surrounding terrain. Litter remains visible in wet woods. Root fans and branches follow the ground normal.
+- Oak and beech use wider crowns with greater leaf coverage, a higher allocation for single-use wood geometry within the existing budget, and bark UV density measured on the lower stem. The scans yielded 35 birch and 28 beech leaf regions. The original conversion paths remain available.
+- Longer grass range, scanned terrain, colour variation and a filtered normal field carry grass into the middle distance. Wind-driven grass keeps more temporal history at distance. Leaf transmission now depends on view direction. The sample uses the detail variant of AgX after temporal filtering, revised haze and a cloud volume with a shared footprint for sunlight.
+- The new bake counted 435,435 ordinary oaks, 235,705 conifers, 328,083 beech, 770 birch and seven pasture oaks. All 1,024 region counts agreed with the index. The reference world and water checks passed. The diagnostic for low terrain behind stream banks still reported 975 of 56,260 sides. All checked ribbon edges met their banks.
+- The first woodland and meadow revision passed 451 checks on Metal and 451 on Vulkan through MoltenVK. The woodland frames differed by a mean absolute 0.46 per RGB channel on a 0–255 scale. The validation layer reported no errors. Chrome WebGPU passed with and without BC compression on the smaller procedural world. The full desktop scene has not been exercised on native NVIDIA or AMD hardware.
+- Five new 1080p views, the previous five camera positions adjusted to the new ground, and two 120-frame camera moves were captured. Remaining visual work includes repetitive crags, long-range tree silhouettes, ground colour at grass transitions and fine foliage stability. The new presentation has no frame-rate signoff.
+
+### Canopy light and stream banks
+
+The reference scene enables a screen-space visibility and bounce estimate within 1.15 m, fading out as the camera recedes. Six rotating slices mark occupied directions with 32-bit masks. Nearby surfaces contribute radiance from the previous linear scene after reprojection and a distance check. Open directions retain the voxel estimate. The first frame after a cut uses the clipmap alone. This is an approximation of directional visibility. Offscreen surfaces still depend on the clipmap. Compare the two modes using the [capture commands](../README.md#summer-reference-environment).
+
+The reference conversion measures each atlas over opaque pixels, scales linear reflectance towards a summer palette, then derives the clustered, voxel and distant data from those materials. A variation field changes the tint per stand and tree. Both leaf representations share a forward transmission lobe. The distant canopy reads colour at the first occupied point and estimates sunlight through neighbouring crowns beyond the cascades. Negative alpha cutoffs preserve the foliage classification for wind and motion vectors. The two closest cascades use finer casters, and the mist samples sunlight along the sightline.
+
+Grass and terrain share a material boundary with world-space variation. Rock and gravel exclude blades, including clumps that move after the first placement test. The terrain projects height, normals and roughness at the same displaced texture coordinate. Three scanned pebble meshes add actual silhouettes along the reference reach. Their contact heights follow the level-zero triangles. Farther reaches rely on the material layer. The relief shader does not change depth or collision.
+
+Both Metal and MoltenVK completed 487 checks on the revised scene. The Vulkan validation layer reported no errors. An earlier cold startup exceeded the 20-second watchdog. With a reference frame rendered first, the same watchdog passed. The final 1080p woodland captures differed by a mean absolute 0.46 of 255 per RGB channel. Disabling the screen-space setting changed the Metal frame by 2.78 of 255 per channel on average. That comparison includes the higher gather resolution and cone count. Chrome WebGPU passed with and without BC texture compression on the procedural scene.
+
+### Laptop High and close-up lighting
+
+Run the [desktop sample](../README.md#summer-reference-environment) with `--quality high --size 1920x1080`. This retains the million-tree world, all four sun cascades, fine near casters, voxel GI, nearby bounce, the water pass and procedural grass. It reconstructs 1920×1080 from 1280×720. The full-resolution reference settings remain the sample default without an explicit preset. Use matching times of day and compare both the tree line and the foreground.
+
+- Close up, a sector whose previous surface cannot be confirmed retains the voxel estimate. The shader compares against the previous jittered projection, discounts thin occluders and bounds changes relative to available diffuse irradiance. Grass uses the voxel light directly. Four rotating directions with five distances cover the near field. Screen-space influence fades out between 9 and 32 m. Changing the sample spacing invalidates GI history.
+- Screen-space contact shadows still apply to the grass and terrain. Direct light also uses the cached sun cascades. The far-region maps carry crown height, opacity, normal moments and material data. The shader samples those maps without per-tree instances. Palette calibration covers the summer leaves and selected ground surfaces.
+- High limits projected cluster error to 1.5 internal pixels, starts the voxel transition at 50 pixels, allows a coarser three-pixel voxel footprint, and begins the regional canopy at 500 m. The finest available voxel can exceed the requested footprint. The CPU and shader share the selection rule and the CPU test covers the boundary. Cloud samples interleave over time. With temporal history enabled, mist and distant leaf lighting use fewer samples.
+- On a 1080p High camera move of 0.014, 0, −0.012 m and 0.0012 radians per frame, switching occlusion culling off produced identical images in the valley and woodland over eight frames each. Across eight more in the pasture the largest absolute per-channel change was 1 of 255.
+
+The motion pass matches the current lighting grid to the projection jitter and gathers four neighbours around the previous projected point. Depth disagreement controls how much previous lighting survives. Temporal colour clipping tightens continuously with motion instead of jumping between stationary and moving thresholds.
+
+For the stability check, rotate by 0.001 radians per frame with wind off for 60 frames on views 1 and 3, 960×540 output on High. Reproject static scene points using the camera rotation and bilinearly sample displayed luminance in the overlap. Ignore the first three frames. Mean absolute change on the woodland fell from 1.060 to 0.895 of 255, and on the pasture oak from 0.863 to 0.803. Samples changing by 12 or more fell from 0.90% to 0.64% and from 0.25% to 0.15%. This test includes reconstruction and view-dependent shading. It does not cover every possible disocclusion or moving light.
+
+#### M1 Pro windowed results after motion fixes
+
+ReleaseFast Metal, 1920×1080 output, 1280×720 internal, High. Each moving run covers 300 frames per stop with `--move 0.014,0,-0.012,0.0012`. Rates include stalls. The two windowed runs averaged 56.2 and 58.8 fps across all three stops. Valley averaged 42.3 and 44.6, woodland 68.6 and 71.3, stream 65.8 and 68.7. The slowest frames in those runs took 825 and 408 ms. With the same valley camera repeated three times in one launch, the worst frame took 568 ms on the first pass and 20 and 22 ms on the two repeats. The two warmed passes averaged 61.2 and 60.6 fps. The initial hitch remains open.
+
+Offscreen, High averaged 61.2 fps moving at 1080p and 30.6 fps at a stationary 3024×1964 output reconstructed from 2016×1309. All sampled lists stayed within capacity. The Metal and MoltenVK smoke tests each passed 559 checks. Matched 1080p High woodland frames differed by 0.45 of 255 per RGB channel on average. Both WebGPU compression paths passed on the small procedural world.
+
+### Open pasture and lighting comparison
+
+Key 7 (capture index 6) looks over the open pasture toward a second wooded ridge. The reference scene prioritises crown detail with 0.74 pixels of cluster error and a 28-pixel voxel switch. All 1,024 region files match the new index, including 435,765 ordinary oaks, 235,077 conifers, 328,459 beeches, 692 birches and seven pasture oaks. Earlier timings below apply to their respective scenes.
+
+Cluster surfaces and voxel hits share a broad sun-facing gradient across each crown. The asset scale and a nominal unscaled height of 15 m approximate its shape. The effect fades out near the camera, where individual leaves carry the shading. The regional proxy uses the optical depth above its first hit. Other scenes can leave `Environment.tree_height` at zero. The detail tone curve softens yellow-green highlights and cools shaded vegetation. The sky adds a thin, higher cloud layer.
+
+To inspect the lighting, capture views 1, 2 and 6 at 1920×1080 with default settings, then repeat with one of `--without shadows`, `--without gi` or `--without screen-bounce`. Automatic exposure remains active. In the woodland, the mean absolute change per RGB channel on a 0–255 scale was 53.53, 29.85 and 3.02 respectively. Across the pasture the same changes were 3.69, 5.05 and 0.54. These numbers indicate sensitivity, not image quality. The screen-bounce switch also changes gather resolution and cone count.
+
+Before the last ground-cover and cirrus changes, the M1 Pro Metal woodland benchmark took 36.34 ms of GPU time with hybrid lighting, 30.05 ms with voxel GI alone and 29.62 ms without GI. Each mode used one 300-frame run at 1080p. No hardware ray tracing ran. Preserve the current lighting path for all targets. A useful first ray-query experiment would fill missing offscreen reflections on the stream with a small set of opaque bank meshes. Compare total frame cost, memory, disocclusion and stability at dusk and in wind before deciding whether to ship it.
+
+### Previous summer lighting and woodland detail
+
+That revision had six first-person stops across quality settings. Keys 1–5 retain the original ground-relative viewpoints. Key 6 looks across a brighter opening from the woodland terrace. The gallery adds a low stream-bed view. The [build instructions](../README.md#summer-reference-environment) list the local scans.
+
+The 8 km world still contains 1,000,000 trees. The index and the 1,024 region files agree on 435,583 ordinary oaks, 235,491 conifers, 328,147 beech, 772 birch and seven pasture oaks. Ferns, sorrel, mossy rock and deadwood in the detailed woodland depend on the baked crown cover, moisture, slope and bank weights. The leaf layer uses normal and height maps. Branches, roots, bark fragments and the larger debris have geometry. The river check found no exposed ribbon edges among 56,260 bank sides. Low terrain behind 975 of those sides remains a diagnostic.
+
+Crown lighting estimates local shelter from four shadow comparisons above foliage. A bounded series approximates repeated diffuse scattering between leaves. The regional proxy corrects sun visibility for the rise of the terrain. Clouds use changing noise slices with height and two attenuation rates for direct and diffuse light. Water uses the single-layer sky for fallback reflections. The detail tone curve lifts metered woodland midtones and spreads bright radiance into adjacent pixels. Temporal clipping responds to leaf motion even when the camera is stationary.
+
+The default reference view uses 1.03 pixels of cluster error and switches to voxel representations below 44 projected pixels. The depth test samples a finer mip when its four reads still cover the projected rectangle. At 960×540 with 20 m/s wind and camera motion, 18 frame pairs with culling enabled and disabled differed by at most 6 of 255 in one channel on the final build. The largest count of changed channel values was 6 of 1,555,200. For the independent geometry comparison, render the same view again with `--switch 24 --error 0.72`. RGB SSIM across the 1080p meadow, woodland and pasture was 0.876, 0.964 and 0.929. This measures sensitivity to the geometry settings. It cannot establish temporal quality.
+
+Metal and Vulkan through MoltenVK each passed 559 checks. The validation layer logged no errors. The two woodland captures at 1080p differed by 0.57 of 255 per RGB channel on average. Chrome WebGPU passed with and without BC compression on the smaller procedural scene. Native NVIDIA and AMD runs remain open.
+
+The outer indirect-light list reached 269,584 entries at the stream, exceeding its former 262,144 capacity. The shared list now holds 524,288 indices at a cost of one additional MiB. Timing a pass on Metal submits its commands immediately. Clear the selected level counters before dispatch to retain their values when profiling. Check `--bench --passes --split` against an ordinary run and reject zero demand on populated levels, any overflow or dropped entries.
+
+In matching 1080p geometry diagnostics using `--bench --size 1920x1080 --passes --split`, the previous and revised scenes submitted 23.16 and 7.99 million cluster triangles in the meadow, 12.61 and 7.96 million in the woodland, and 11.19 and 4.97 million by the stream. The camera stops stayed fixed relative to the ground. The scene content, geometry settings and culling all changed. On the previous scene alone the 44-pixel switch reduced the meadow to 18.23 million triangles. The remaining gains include the smaller cliff meshes, reduced overlap and the new error tolerance.
+
+#### M1 Pro results for the summer lighting revision
+
+ReleaseFast Metal, default morning weather, one offscreen run per setting with 300 frames at each of the three original stops. The overall rate uses total frames divided by elapsed time. Each column reports frames per second. The scene default uses native resolution. Fast changes both resolution and scene detail.
+
+| Output | Setting | Internal | Meadow | Woodland | Stream | Overall |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| 1920×1080 | Default | 1920×1080 | 24.6 | 27.9 | 29.0 | 27.0 |
+| 1920×1080 | Fast | 1280×720 | 51.9 | 67.2 | 67.2 | 61.2 |
+| 3024×1964 | Default | 3024×1964 | 11.4 | 15.0 | 14.7 | 13.5 |
+| 3024×1964 | Fast | 2016×1309 | 27.7 | 33.6 | 32.5 | 31.1 |
+
+The final profiled and ordinary runs agreed at all six light levels. All reported zero drops and no draw list overflow. Isolated frames still reached 369 ms. Fast loses fine detail in distant foliage and the meadow. These results miss both speed goals. The default meadow selects 22.69 million cluster triangles at 3024×1964. Review the relation between screen resolution and projected geometry error, distant crown coverage and indirect-light gather cost before increasing the tree count.
+
+### Earlier reference scene measurements
+
+The figures below predate the woodland and meadow visual pass, including the revised bookmarks and blade range. Two early MoltenVK smoke runs reached the 20-second watchdog, with one crash inside MoltenVK shader compilation as the watchdog fired. A retry with more free disk space passed. The cause remains unconfirmed.
+
+M1 Pro, ReleaseFast, one million trees, three fixed stops (meadow, woodland, stream), 300 offscreen frames per stop, one in flight. Metal includes two runs per stop, MoltenVK one without the validation layer. FPS is total frames divided by total time, including hitches. Ranges are per-run, per-view means. Reference uses the sample default 0.72 pixel error. Fast adjusts geometry as well as render size.
+
+| API | Preset | Output | Internal | FPS | Range |
+| --- | --- | --- | --- | ---: | ---: |
+| Metal | Reference | 1920×1080 | 1920×1080 | 40.5 | 37.1–47.4 |
+| Metal | Fast | 1920×1080 | 1280×720 | 83.1 | 71.4–100.4 |
+| Metal | Reference | 3024×1964 | 3024×1964 | 18.5 | 16.7–20.9 |
+| Metal | Fast | 3024×1964 | 2016×1309 | 38.6 | 30.2–50.0 |
+| MoltenVK | Reference | 1920×1080 | 1920×1080 | 25.7 | 23.5–28.6 |
+
+The sampled draw lists did not overflow and the grass and indirect light counters reported zero drops. Some individual frames exceeded 500 ms. These timings miss the desktop targets. The separate 1080p geometry diagnostic counted 1,133,617 foliage triangles beyond 256 m winning only 2,357 pixels in the woodland. In the open meadow the same band won 142,893 pixels. Check occlusion and projected crown coverage in both views before changing the distance switch. Native AMD and NVIDIA results and near-native quality in motion remain unverified.
 
 ## Validation log
 

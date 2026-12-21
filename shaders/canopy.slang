@@ -11,6 +11,7 @@
 import shared;
 import heightfield;
 import lighting;
+import sky;
 
 /// Metres of crown top above the ground per unit of a shape texel's red; `format.canopy_height_unit`.
 static const float HEIGHT_UNIT = 0.25;
@@ -68,6 +69,7 @@ struct Cover {
     float alpha;
     float blend;
     float4 shape;
+    float3 hit; // first occupied position, in world metres
 };
 
 /// The canopy at the pixel at `pixel` showing `world` on the layer's surface `lift` above the ground. The surface is the
@@ -81,7 +83,7 @@ struct Cover {
 /// prefiltered), against texels four pixels wide, so a pixel's gaps are averaged into its cover rather than met or
 /// missed; between the two, a hash picks one or the other.
 Cover cover(float2 pixel, float3 world, float lift) {
-    Cover c = { false, 0, 0, 0 };
+    Cover c = { false, 0, 0, 0, world };
     float3 to = world - view.eye.xyz;
     float d = length(to);
     if ((bayer(uint2(pixel)) ^ view.dither) >= handoverOf(view, d)) return c;
@@ -101,7 +103,10 @@ Cover cover(float2 pixel, float3 world, float lift) {
         float4 s = canopy_shape.SampleLevel(canopy_sampler, mapUv(world.xz + dir.xz * t, texels), level);
         float top = s.r * 255 * HEIGHT_UNIT;
         if (lift + dir.y * t > top || s.g == 0) continue;
-        if (!c.met) c.shape = s;
+        if (!c.met) {
+            c.shape = s;
+            c.hit = world + dir * t;
+        }
         c.met = true;
         depth += -log(max(1 - s.g, 1e-4)) / max(top, 1) * step;
     }
@@ -138,11 +143,29 @@ float4 fs_main(VsOut input) : SV_Target {
     if (blended(input.position.xy, c)) alpha = c.alpha >= OPAQUE ? 1 : c.alpha;
     else if (hash01(uint2(input.position.xy), 11 + 16 * view.frame) >= c.alpha) discard;
     float4 shape = c.shape;
-    float4 look = canopy_look.Sample(canopy_sampler, mapUv(input.world.xz, float(terrain.map_texels)));
+    // Use the actual hit, including at grazing angles where the envelope
+    // may start several crowns in front of the leaf that won the pixel.
+    float texels = float(terrain.map_texels);
+    float level = max(0, log2(length(input.world-view.eye.xyz) / (view.proj_px * terrain.map_spacing)));
+    float4 look = canopy_look.SampleLevel(canopy_sampler, mapUv(c.hit.xz, texels), level);
+    float3 l = sky.sun_direction.xyz;
+    float step = terrain.map_spacing * 0.5 * exp2(level);
+    float h = c.hit.y - heightAt(heights, terrain, c.hit.xz);
+    float optical = 0;
+    for (uint j = 1; j <= 7; ++j) {
+        float4 neighbour = canopy_shape.SampleLevel(canopy_sampler, mapUv(c.hit.xz + l.xz * (j * step), 2 * texels), level);
+        float rise = heightAt(heights, terrain, c.hit.xz + l.xz * (j * step)) - (c.hit.y - h);
+        float top = neighbour.r * 255 * HEIGHT_UNIT;
+        float inside = saturate((top + rise - h - l.y * (j * step)) / step + 0.5);
+        optical -= log(max(1 - neighbour.g, 1e-4)) * inside * step / max(top, step);
+    }
+    // The terrain proxy has no per-instance roots. Recover the lit rim
+    // and shaded sides from the optical depth above the actual hit.
+    float crown = sky.sun_direction.w > 0 ? 0.35 + 0.65 * exp(-0.75 * optical) : 1;
     // Normals spread evenly about the vertical: the instances' turns about it average out over a texel.
     float tr = shape.a;
     float3 md = float3(0.5 * (1 - shape.b), shape.b, 0.5 * (1 - shape.b)) * tr;
     uint2 p = uint2(input.position.xy);
     uint seed = p.x * 7919u + p.y * 104729u + view.frame;
-    return float4(shadeMoments(look.rgb, md, 0, look.a, seed, float4(0, 0, 0, 1), input.world, view.eye.xyz), alpha);
+    return float4(shadeMoments(look.rgb * leafTint(c.hit, true), md, 0, look.a, seed, float4(0, 0, 0, 1), c.hit, view.eye.xyz, exp(-optical), crown), alpha);
 }

@@ -28,9 +28,9 @@ pub const Target = struct {
 };
 
 pub const Streamed = struct {
-    /// The World's, borrowed: `slot_count` slots of `slot_capacity`.
+    /// Borrowed from the world, including any dedicated large slots.
     instances: []const shared.Instance,
-    slot_capacity: u32,
+    offsets: []const u32,
     /// One per kind of the world's index.
     kinds: []Kind,
     /// `kinds.len + 1` per slot: kind k of the slot is `instances[starts[k]..starts[k + 1]]`, as the last change
@@ -44,12 +44,12 @@ pub const Streamed = struct {
         const k = kinds.len + 1;
         const starts = try allocator.alloc(u32, world.slot_count * k);
         errdefer allocator.free(starts);
-        for (0..world.slot_count) |slot| @memset(starts[slot * k ..][0..k], @intCast(slot * world.slot_capacity));
+        for (0..world.slot_count) |slot| @memset(starts[slot * k ..][0..k], world.offsets[slot]);
         const scratch = try allocator.alloc(shared.Instance, world.slot_capacity);
         errdefer allocator.free(scratch);
         const scratch_meshes = try allocator.alloc(u32, world.slot_capacity);
         errdefer allocator.free(scratch_meshes);
-        return .{ .instances = world.instances, .slot_capacity = world.slot_capacity, .kinds = try allocator.dupe(Kind, kinds), .starts = starts, .scratch = scratch, .scratch_meshes = scratch_meshes };
+        return .{ .instances = world.instances, .offsets = world.offsets, .kinds = try allocator.dupe(Kind, kinds), .starts = starts, .scratch = scratch, .scratch_meshes = scratch_meshes };
     }
 
     pub fn deinit(s: *Streamed, allocator: std.mem.Allocator) void {
@@ -68,10 +68,22 @@ pub const Streamed = struct {
         return s.starts[slot * (s.kinds.len + 1) ..][0 .. s.kinds.len + 1];
     }
 
+    /// One past the last occupied instance. Stable indices let culling, lighting
+    /// and shadows skip the unused tail without repacking the live slots.
+    pub fn activeEnd(s: *const Streamed) u32 {
+        var end = s.offsets.len - 1;
+        while (end > 0) {
+            end -= 1;
+            const st = s.slotStarts(end);
+            if (st[st.len - 1] > st[0]) return st[st.len - 1];
+        }
+        return 0;
+    }
+
     /// Instances in the slots now.
     pub fn loaded(s: *const Streamed) u64 {
         var n: u64 = 0;
-        for (0..s.instances.len / s.slot_capacity) |slot| {
+        for (0..s.offsets.len - 1) |slot| {
             const st = s.slotStarts(slot);
             n += st[st.len - 1] - st[0];
         }
@@ -84,20 +96,21 @@ pub const Streamed = struct {
         for (changes) |c| {
             const k = s.kinds.len + 1;
             const st = s.starts[c.slot * k ..][0..k];
-            if (c.region != null) @memcpy(st, c.starts) else @memset(st, @intCast(c.slot * s.slot_capacity));
+            if (c.region != null) @memcpy(st, c.starts) else @memset(st, s.offsets[c.slot]);
             if (target) |t| s.upload(d, t, c.slot);
         }
     }
 
     /// Uploads every slot; for a stream just built.
     pub fn uploadAll(s: *Streamed, d: *gpu.Device, target: Target) void {
-        for (0..s.instances.len / s.slot_capacity) |slot| s.upload(d, target, @intCast(slot));
+        for (0..s.offsets.len - 1) |slot| s.upload(d, target, @intCast(slot));
     }
 
     fn upload(s: *Streamed, d: *gpu.Device, t: Target, slot: u32) void {
         const st = s.slotStarts(slot);
-        const first = slot * s.slot_capacity;
-        @memset(s.scratch_meshes, t.empty);
+        const first = s.offsets[slot];
+        const meshes = s.scratch_meshes[0 .. s.offsets[slot + 1] - first];
+        @memset(meshes, t.empty);
         for (s.kinds, 0..) |kind, k| {
             const mesh = kind.mesh orelse continue;
             for (st[k]..st[k + 1]) |i| {
@@ -108,13 +121,19 @@ pub const Streamed = struct {
         }
         const used = st[st.len - 1] - first;
         if (used > 0) d.writeBuffer(t.instances, (t.base + first) * @sizeOf(shared.Instance), std.mem.sliceAsBytes(s.scratch[0..used]));
-        d.writeBuffer(t.instance_meshes, (t.base + first) * 4, std.mem.sliceAsBytes(s.scratch_meshes));
+        d.writeBuffer(t.instance_meshes, (t.base + first) * 4, std.mem.sliceAsBytes(meshes));
     }
 
     /// The instance as uploaded, its kind's scale applied, and its kind's mesh; null for an entry that does not
     /// draw (free, past its slot's instances, or of an unmapped kind).
     pub fn drawn(s: *const Streamed, i: usize) ?struct { shared.Instance, u32 } {
-        const slot = i / s.slot_capacity;
+        if (i >= s.instances.len) return null;
+        var slot: usize = 0;
+        var end = s.offsets.len - 1;
+        while (slot + 1 < end) {
+            const mid = (slot + end) / 2;
+            if (s.offsets[mid] <= i) slot = mid else end = mid;
+        }
         const st = s.slotStarts(slot);
         for (s.kinds, 0..) |kind, k| if (i >= st[k] and i < st[k + 1]) {
             var inst = s.instances[i];

@@ -117,9 +117,104 @@ static float3 wind_rest = 0;
 static bool wind_rested = false;
 #endif
 
+// Evaluate the sun along the near part of the sightline. Beyond the
+// cascades the atmosphere still receives the mean sky and cloud light.
+float3 litAirUv(float3 colour, float3 world, float2 uv) {
+#if defined(WEATHER) && !defined(MEAN_CLOUDS)
+    if (sky.fog_shadow_range > 0 && shadow.count > 0) {
+        float3 ray = world - sky.eye.xyz;
+        float dist = max(length(ray), 1e-4);
+        float reach = min(dist, sky.fog_shadow_range);
+        float3 dir = ray / dist;
+        float2 pixel = uv * shadow.screen;
+        float jitter = gradientNoise(floor(pixel) + 5.588238 * float(shadow.frame & 63));
+        float occluded = 0;
+        // Interleave the sun tests across frames when history is available.
+        int taps = shadow.frame == 0 ? 12 : (reach < 18 ? 2 : 4);
+        [loop] for (int i = 0; i < taps; ++i) {
+            float3 p = sky.eye.xyz + dir * ((i + jitter) * reach / taps);
+            for (uint k = 0; k < shadow.count; ++k) {
+                float3 q = mul(shadow.proj[k], float4(p,1)).xyz;
+                if (any(abs(q.xy) >= 0.995) || q.z < 0 || q.z > 1) continue;
+                float2 suv = q.xy * float2(0.5,-0.5) + 0.5;
+                occluded += 1 - shadow_maps.SampleCmpLevelZero(shadow_compare, float3(suv, float(k)), q.z);
+                break;
+            }
+        }
+        return applyHazeUv(colour, world, uv, occluded * reach / (taps * dist));
+    }
+#endif
+    return applyHazeUv(colour, world, uv);
+}
+
+float3 litAir(float3 colour, float3 world) {
+    float4 clip = mul(sky.view_proj, float4(world, 1));
+    float2 uv = float2(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5);
+    return litAirUv(colour, world, uv);
+}
+
+// Share one tint between the clustered and voxel representations. The
+// low-frequency field varies by stand, with a smaller per-tree offset.
+float3 leafTint(float3 origin, bool regional = false) {
+    if (sky.ground_albedo.w == 0) return float3(1);
+    float stand = valueNoise(origin.xz * 0.034, 2048, 412);
+    float tree = regional ? valueNoise(origin.xz * 0.18, 2048, 311) : hash01(asuint(origin.xz), 311);
+    float t = saturate(0.52 * tree + 0.48 * stand);
+    float3 tint = lerp(float3(0.42, 0.59, 0.87), float3(1.04, 1.04, 1.08), t);
+    return lerp(float3(1), tint, sky.ground_albedo.w);
+}
+
+// Fade from individual leaf lighting to the projected crown as leaves
+// shrink. Both cluster and voxel hits see the same sunward gradient.
+float crownExposure(float3 world, float4 root) {
+    float height = sky.sun_direction.w * root.w;
+    if (height <= 0) return 1;
+    float3 local = (world - root.xyz) / height;
+    float weight = smoothstep(0.09, 0.26, local.y) * smoothstep(24, 104, length(world - sky.eye.xyz));
+    float3 radial = (local - float3(0,0.68,0)) * float3(3.7,2.9,3.7);
+    float3 n = radial * rsqrt(max(dot(radial, radial), 0.28));
+    float side = saturate(0.48 + 0.58 * dot(n, sky.sun_direction.xyz));
+    float outside = smoothstep(0.3, 0.94, length(radial));
+    float sun = lerp(0.26, 1.12, side * (0.56 + 0.44 * outside));
+    return lerp(1, sun, weight);
+}
+
+// A thin sheet passes a broad backlight lobe and a narrow forward peak.
+// Use the same response for individual leaves and aggregate normals.
+float3 leafSun(float3 colour, float nl, float viewSun) {
+    float forward = pow(saturate(viewSun), 6);
+    float3 transmission = lerp(colour, sqrt(saturate(colour)), 0.22 * forward);
+    float grazing = 1 - abs(nl);
+    return colour * (max(nl, 0) + 0.10 * grazing * grazing)
+        + transmission * (max(-nl, 0) * (0.73 + 0.27 * forward));
+}
+
+// Estimate how much of the crown above this point catches sun. The
+// inner sample sees nearby leaves, the outer ring sees neighbouring crowns.
+float crownLight(float3 p, uint cascade, float fallback) {
+    if (cascade >= CASCADES) return fallback;
+    float4 c = shadow.cascade[cascade];
+    float3 q = mul(shadow.proj[cascade], float4(p + float3(0, 1.35, 0), 1)).xyz;
+    float2 uv = q.xy * float2(0.5, -0.5) + 0.5;
+    float r = 1.45 * c.z / c.x;
+    if (any(abs(uv - 0.5) + r >= 0.5)) return fallback;
+    float lit = 0;
+    const float2 offsets[4] = { float2(1,0), float2(0,1), float2(-1,0), float2(0,-1) };
+    [unroll] for (uint i=0; i<4; ++i)
+        lit += shadow_maps.SampleCmpLevelZero(shadow_compare, float3(uv + offsets[i]*r, float(cascade)), q.z);
+    return lit * 0.25;
+}
+
+// A shaded leaf still receives light scattered from its sunlit neighbours.
+// Sum successive scattering events with a bounded geometric series.
+float3 leafIndirect(float3 diffuse, float3 ambient, float3 sun, float openness) {
+    float3 bounce = 0.46 * saturate(diffuse) * (1 - openness);
+    return (ambient * (0.54 + 0.46 * openness) + sun * openness * bounce * diffuse / PI) / (1 - bounce);
+}
+
 /// Radiance leaving `s` towards `eye`, as the camera sees it, with the sun's light times `contact` and the specular
 /// times `specular`.
-float3 shade(Surface s, float3 eye, float contact = 1, float specular = 1) {
+float3 shade(Surface s, float3 eye, float contact = 1, float specular = 1, float crown = 1) {
 #ifdef WEATHER
     if (!wetted) wet(s.base_color, s.roughness, s.metallic, s.foliage, s.normal.y);
 #endif
@@ -140,19 +235,16 @@ float3 shade(Surface s, float3 eye, float contact = 1, float specular = 1) {
     float4 at_clip = mul(sky.view_proj, float4(at, 1));
     float2 at_uv = float2(at_clip.x / at_clip.w * 0.5 + 0.5, 0.5 - at_clip.y / at_clip.w * 0.5);
 
+    uint cascade = CASCADES;
     float3 direct = 0;
     if (n_dot_l > 0 || s.foliage) {
-        uint cascade;
         float3 sun = sky.sun_illuminance.rgb * sunVisibilityUv(at, s.geo, at_uv, cascade) * contact;
         sun *= cascadeTint(cascade);
+        direct = (s.foliage ? leafSun(diffuse, n_dot_l, -dot(v, l)) : diffuse * max(n_dot_l, 0)) * sun / PI;
         if (n_dot_l > 0) {
             float3 h = normalize(v + l);
             float3 highlight = distributionGGX(saturate(dot(n, h)), alpha) * visibilitySmithGGX(n_dot_v, n_dot_l, alpha) * fresnelSchlick(saturate(dot(v, h)), f0);
-            direct = (diffuse / PI + highlight * specular) * sun * n_dot_l;
-        } else {
-            // shortcut: the leaf passes on its own colour, as much as it reflects; add a transmission colour to the
-            // material when an asset needs another value.
-            direct = diffuse / PI * sun * -n_dot_l;
+            direct += highlight * specular * sun * n_dot_l;
         }
     }
     float3 open = skyIrradiance(n);
@@ -166,10 +258,15 @@ float3 shade(Surface s, float3 eye, float contact = 1, float specular = 1) {
         ambient = (diffuse + spec_alb) * open / PI;
         if (s.foliage) ambient += diffuse * skyIrradiance(-n) / PI;
     }
+    if (s.foliage && shadow.count > 0) {
+        float c_open = crownLight(at, cascade, 1);
+        ambient = leafIndirect(diffuse, ambient, sky.sun_illuminance.rgb * sky.cloud.w, c_open);
+    }
+    float3 lit_col = crown * direct + sqrt(crown) * ambient;
 #ifdef WIND
-    return wind_rested ? applyHaze(direct + ambient, s.position) : applyHazeUv(direct + ambient, s.position, at_uv);
+    return wind_rested ? litAir(lit_col, s.position) : litAirUv(lit_col, s.position, at_uv);
 #else
-    return applyHazeUv(direct + ambient, s.position, at_uv);
+    return litAirUv(lit_col, s.position, at_uv);
 #endif
 }
 
@@ -253,7 +350,7 @@ static const uint VOXEL_SAMPLES = 8;
 
 /// `shadeVoxel`'s shading of surfaces of linear `albedo` and `roughness` whose normals' weighted second moment has
 /// diagonal `md` and off-diagonal `mo` (xy, xz, yz), as `baked.Voxel` holds them, in a frame turned by `q`.
-float3 shadeMoments(float3 albedo, float3 md, float3 mo, float roughness, uint seed, float4 q, float3 world, float3 eye) {
+float3 shadeMoments(float3 albedo, float3 md, float3 mo, float roughness, uint seed, float4 q, float3 world, float3 eye, float transmission = 1, float crown = 1) {
 #ifdef WEATHER
     // As leaves, which most voxels and the canopy are.
     wet(albedo, roughness, 0, true, 1);
@@ -289,19 +386,22 @@ float3 shadeMoments(float3 albedo, float3 md, float3 mo, float roughness, uint s
     hfloat3 em2 = hfloat3(skyIrradiance(-axis2));
     float4 r_spec = roughness * float4(-1, -0.0275, -0.572, 0.022) + float4(1, 0.0425, 1.04, -0.04);
     float rx2 = r_spec.x * r_spec.x;
-    float lit = 0;
+    float3 lit = 0;
     float highlight = 0;
     hfloat3 sky_front = hfloat3(0);
     hfloat3 sky_back = hfloat3(0);
     hfloat3 sky_specular = hfloat3(0);
     // The plastic number's 2D sequence, in fixed point.
     float2 shift = float2(uint2(seed * 0xc13fa9a9u, seed * 0x91e10da5u) >> 8) / 16777216.0;
+    uint samples = shadow.frame == 0 ? VOXEL_SAMPLES : 4;
+    if (shadow.frame != 0) shift = frac(shift + float(shadow.frame & 7u) * float2(0.125, 0.375));
+    float view_sun = -dot(v, l);
     SggxBasis basis = sggxBasis(s, v);
-    [unroll] for (uint k = 0; k < VOXEL_SAMPLES; k++) {
-        float3 m = visibleNormal(basis, frac((k + 0.5) / VOXEL_SAMPLES + shift.x), frac(k * 0.618034 + shift.y));
+    for (uint k = 0; k < samples; k++) {
+        float3 m = visibleNormal(basis, frac((k + 0.5) / samples + shift.x), frac(k * 0.618034 + shift.y));
         float nl = dot(m, l);
         float nv = max(dot(m, v), 1e-4);
-        lit += seen_thin * abs(nl) + (1 - seen_thin) * max(nl, 0);
+        lit += lerp(albedo * max(nl, 0), leafSun(albedo, nl, view_sun), seen_thin);
         if (nl > 0) {
             float nh = saturate(dot(m, h));
             float denom = nh * nh * (a2 - 1) + 1;
@@ -323,7 +423,9 @@ float3 shadeMoments(float3 albedo, float3 md, float3 mo, float roughness, uint s
     float2 world_uv = float2(world_clip.x / world_clip.w * 0.5 + 0.5, 0.5 - world_clip.y / world_clip.w * 0.5);
     uint cascade;
     float3 sun = sky.sun_illuminance.rgb * sunVisibilityUv(world, sky.sun_direction.xyz, world_uv, cascade);
-    sun *= cascadeTint(cascade);
+    // The proxy steps in only beyond the last shadow cascade.
+    if (cascade == CASCADES) sun *= transmission;
+    sun *= cascadeTint(cascade) * crown;
     float3 sf = float3(sky_front);
     float3 sb = float3(sky_back);
     float3 ss = float3(sky_specular);
@@ -333,12 +435,18 @@ float3 shadeMoments(float3 albedo, float3 md, float3 mo, float roughness, uint s
         float3 e = giAtUv(world, world_uv);
         float front = dot(sf, 1);
         float back = dot(sb, 1);
-        float kept = giKept(e, (sf + sb) / VOXEL_SAMPLES);
-        colour = (albedo / PI * sun * lit + sun * (fresnel * highlight) + ss / PI * kept) / VOXEL_SAMPLES + albedo / PI * e * (front + seen_thin * back) / max(front + back, 1e-6);
+        float kept = giKept(e, (sf + sb) / samples);
+        colour = (sun * lit / PI + sun * (fresnel * highlight) + ss / PI * kept) / samples + albedo / PI * e * (front + seen_thin * back) / max(front + back, 1e-6);
     } else {
-        colour = (albedo / PI * (sun * lit + sf + seen_thin * sb) + sun * (fresnel * highlight) + ss / PI) / VOXEL_SAMPLES;
+        colour = ((sun * lit + albedo * (sf + seen_thin * sb)) / PI + sun * (fresnel * highlight) + ss / PI) / samples;
     }
-    return applyHazeUv(colour, world, world_uv);
+    if (seen_thin > 0 && shadow.count > 0) {
+        float c_open = crownLight(world, cascade, transmission);
+        float3 direct = (sun * lit / PI + sun * (fresnel * highlight)) / samples;
+        float3 indirect = leafIndirect(albedo, colour - direct, sky.sun_illuminance.rgb * sky.cloud.w, c_open);
+        colour = lerp(colour, direct + sqrt(crown) * indirect, seen_thin);
+    }
+    return litAirUv(colour, world, world_uv);
 }
 
 /// Radiance leaving voxel record `r` (`baked.Voxel`) of an instance turned by `q`, at `world`, towards `eye`, through
@@ -348,10 +456,12 @@ float3 shadeMoments(float3 albedo, float3 md, float3 mo, float roughness, uint s
 /// sides, solid ones by max(n.l, 0) and from their own side, and each its GGX highlight where the sun is on the side
 /// the viewer sees, so the highlight is the surfaces' lobe spread by their normals and shadowed where they turn
 /// away. The sky is six irradiance samples along the instance's axes.
-float3 shadeVoxel(uint4 r, uint seed, float4 q, float3 world, float3 eye) {
+float3 shadeVoxel(uint4 r, uint seed, float4 q, float3 world, float3 eye, float4 origin) {
     float3 albedo = float3(unorm8(r.x, 0), unorm8(r.x, 8), unorm8(r.x, 16));
     albedo = select(albedo <= 0.04045, albedo / 12.92, pow((albedo + 0.055) / 1.055, 2.4));
     float3 md = float3(unorm8(r.y, 16), unorm8(r.y, 24), unorm8(r.z, 0));
     float3 mo = 0.5 * float3(snorm8(r.z, 8), snorm8(r.z, 16), snorm8(r.z, 24)); // xy, xz, yz
-    return shadeMoments(albedo, md, mo, unorm8(r.w, 24), seed, q, world, eye);
+    float thin = saturate(2 * dot(md, float3(1)) - 1);
+    albedo *= lerp(float3(1), leafTint(origin.xyz), thin);
+    return shadeMoments(albedo, md, mo, unorm8(r.w, 24), seed, q, world, eye, 1, lerp(1, crownExposure(world, origin), thin));
 }

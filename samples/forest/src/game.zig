@@ -7,6 +7,21 @@
 const std = @import("std");
 const bagel = @import("bagel");
 const math = bagel.math;
+const reserve = @import("reference.zig");
+var reference = false;
+var stop_held = false;
+
+fn populated(name: []const u8) bool {
+    for (0..world.index.kinds.count) |i| {
+        if (std.mem.eql(u8, world.index.kinds.get(i), name)) return world.index.kind_totals[i] != 0;
+    }
+    return false;
+}
+
+fn goToStop(app: *bagel.App, index: usize) void {
+    const stop = reserve.stops[index];
+    place(app, .{ .eye = .{ stop.x, world.ground.height(stop.x, stop.z) + stop.height, stop.z }, .yaw = stop.yaw, .pitch = stop.pitch });
+}
 
 /// Metres per second, and with Shift held.
 const fly_speed = 30;
@@ -57,34 +72,85 @@ var pitch: f32 = 0;
 
 pub fn init(app: *bagel.App) !void {
     world = try app.openWorld(if (app.canopy) world_radius else horizon_radius);
+    reference = populated("pasture_oak");
+    const kinds = [_]bagel.WorldKind{
+        .{ .kind = "broadleaf", .mesh = "tree", .wind = .{ .wood = .wood, .foliage = .foliage } },
+        // Needles flutter less than leaves, and the trunk is stiffer.
+        .{ .kind = "conifer", .mesh = "conifer", .wind = .{ .wood = .{ .bend = 0.8, .branch = 0.7 }, .foliage = .{ .bend = 0.8, .branch = 0.7, .flutter = 0.5 } } },
+        // The bend grows with height squared, so a bush a metre or two tall needs more of it to be seen to move.
+        .{ .kind = "shrub", .mesh = "shrub", .wind = .{ .wood = .{ .bend = 6, .branch = 3 }, .foliage = .{ .bend = 6, .branch = 3, .flutter = 1.5 } } },
+        .{ .kind = "fern", .mesh = "fern", .minimum_px = 4, .wind = .{ .wood = .{ .bend = 6, .branch = 3 }, .foliage = .{ .bend = 6, .branch = 3, .flutter = 1.5 } } },
+        .{ .kind = "stump", .mesh = "stump", .minimum_px = 4 },
+        // Rocks stay clusters at every distance: as voxels their outline blocks against the sky, and their
+        // clusters cover very few pixels out at the horizon.
+        .{ .kind = "rock", .mesh = "rock", .switch_px = 1e-6, .minimum_px = 3.5 },
+        .{ .kind = "beech", .mesh = "beech", .wind = .{ .wood = .wood, .foliage = .foliage } },
+        .{ .kind = "birch", .mesh = "birch", .wind = .{ .wood = .wood, .foliage = .foliage } },
+        .{ .kind = "pasture_oak", .mesh = "pasture_oak", .wind = .{ .wood = .wood, .foliage = .foliage } },
+    };
+    const used: usize = if (reference) kinds.len else if (populated("beech")) kinds.len - 2 else kinds.len - 3;
     try app.drawWorld(.{
-        .kinds = &.{
-            .{ .kind = "broadleaf", .mesh = "tree", .wind = .{ .wood = .wood, .foliage = .foliage } },
-            // Needles flutter less than leaves, and the trunk is stiffer.
-            .{ .kind = "conifer", .mesh = "conifer", .wind = .{ .wood = .{ .bend = 0.8, .branch = 0.7 }, .foliage = .{ .bend = 0.8, .branch = 0.7, .flutter = 0.5 } } },
-            // The bend grows with height squared, so a bush a metre or two tall needs more of it to be seen to move.
-            .{ .kind = "shrub", .mesh = "shrub", .wind = .{ .wood = .{ .bend = 6, .branch = 3 }, .foliage = .{ .bend = 6, .branch = 3, .flutter = 1.5 } } },
-            // Rocks stay clusters at every distance: as voxels their outline blocks against the sky, and their
-            // clusters cost next to nothing far away (under a tenth of a millisecond in the measured views). They
-            // do not move in the wind.
-            .{ .kind = "rock", .mesh = "rock", .switch_px = 1e-6 },
-        },
+        .kinds = kinds[0..used],
         // The ground sets build.zig bakes, each over the weight map the world tool writes for it (tools/world/cover.zig).
         .ground = &.{
-            .{ .set = "litter", .map = "ground_litter" },
-            .{ .set = "meadow", .map = "ground_meadow", .blades = .{ .density = 400, .height = 0.35, .colour = .{ 0.075, 0.13, 0.03 } } },
+            .{ .set = "litter", .map = "ground_litter", .relief = if (reference) 0.026 else 0, .blades = if (reference) .{ .rosettes = true, .density = 7, .height = 0.19, .colour = .{ 0.047, 0.112, 0.018 } } else .{ .rosettes = true, .density = 32, .height = 0.32, .colour = .{ 0.074, 0.148, 0.033 } } },
+            .{ .set = "meadow", .map = "ground_meadow", .flowers = "density_flowers", .blades = if (reference) .{ .density = 525, .height = 0.32, .colour = .{ 0.068, 0.146, 0.034 } } else .{ .density = 400, .height = 0.35, .colour = .{ 0.085, 0.175, 0.026 } } },
             .{ .set = "moss", .map = "ground_moss" },
-            .{ .set = "rock", .map = "ground_rock" },
-            .{ .set = "pebbles", .map = "ground_pebbles" },
+            .{ .set = "rock", .map = "ground_rock", .excludes_grass = true, .relief = 0.036 },
+            .{ .set = "pebbles", .map = "ground_pebbles", .excludes_grass = true, .relief = 0.054 },
         },
         .canopy = if (app.canopy) .{ .shape = "canopy_shape", .look = "canopy_look", .handover = handover } else null,
         // A clear stream stained a little by the forest: the water's trial's values (docs/plan.md, milestone 13).
         .water = .{ .absorption = .{ 0.9, 0.35, 0.25 }, .scattering = .{ 0.04, 0.05, 0.05 } },
     });
     views = if (world.index.size > 4096) desktop_views else web_views;
-    // The weather's fog and mist lie on y 0: on this world's lowest ground instead.
+    app.environment.exposure_compensation = 0.72;
+    app.environment.tone_curve = .agx_contrast;
+    // Place the weather layers relative to the lowest terrain.
     app.environment.weather.fog_base += world.index.low;
+    // Summer visibility. Preserve the cloudless path and the dense fog presets.
+    const sky = &app.environment.weather;
+    if (sky.fog_density == 0 and sky.cloud_cover > 0) {
+        sky.fog_density = 0.000035;
+        sky.fog_falloff = 750;
+        sky.cloud_cover *= 0.72;
+        sky.cloud_depth *= 0.55;
+    }
     app.environment.weather.mist_base += world.index.low;
+    if (reference) {
+        try reserve.dress(app, world);
+        app.setQuality(.native);
+        app.environment.tone_curve = .agx_detail;
+        app.error_px = 0.74;
+        app.renderer.gi.screen_bounce = true;
+        app.renderer.shadows.fine_casters = true;
+        app.renderer.far.switch_px = 28;
+        if (app.renderer.grass) |*g| g.range_scale = 1.55;
+        app.camera.fov_y = 0.88;
+        app.environment.time_of_day = 8.15;
+        app.environment.foliage_variation = 0.80;
+        app.environment.tree_height = 15;
+        app.environment.ground_albedo = .{ 0.155, 0.185, 0.096 };
+        if (sky.cloud_cover == 0 and sky.fog_density == 0 and sky.wetness == 0) {
+            sky.cloud_height = 1020;
+            sky.cloud_cover = 0.19;
+            sky.cloud_depth = 10;
+            sky.wind_speed = 2.6;
+            sky.wind_direction = 0.65;
+            sky.fog_density = 0.00031;
+            sky.mist_base = 136;
+            sky.mist_density = 0.00039;
+            sky.mist_falloff = 29;
+            sky.fog_shadow_range = 58;
+            sky.fog_falloff = 700;
+        }
+        sky.cloud_thickness = 275;
+        app.environment.atmosphere.rayleigh_scattering = .{ 6.1e-6, 15.2e-6, 41.2e-6 };
+        app.environment.exposure_compensation = 1.08;
+        app.environment.exposure = app.environment.meteredExposure();
+        goToStop(app, 0);
+        return;
+    }
     const half = world.index.size / 2 * 0.8;
     var top: math.Vec3 = .{ 0, -std.math.inf(f32), 0 };
     for (0..64) |i| for (0..64) |j| {
@@ -101,9 +167,27 @@ pub fn update(app: *bagel.App, dt: f32) !void {
     const in = &app.input;
     // Under the canopy the indirect light leaves the frame about 2 EV below open ground: the exposure follows most
     // of that, in the benchmark too.
-    app.environment.follow_scene = 0.75;
+    app.environment.follow_scene = if (reference) 0.92 else 0.95;
     // The benchmark keeps the engine's fixed environment.
-    if (app.bench_view) |v| return place(app, if (v == 2) hilltop else views.bench[v]);
+    if (app.bench_view) |v| {
+        if (reference) {
+            if (v >= reserve.stops.len) return error.InvalidReferenceView;
+            return goToStop(app, v);
+        }
+        if (v > 2) return error.InvalidForestView;
+        return place(app, if (v == 2) hilltop else views.bench[v]);
+    }
+    if (reference) {
+        const chosen = for ([_]bagel.Key{ .@"1", .@"2", .@"3", .@"4", .@"5", .@"6", .@"7" }, 0..) |button, k| {
+            if (in.held(button)) break @as(?usize, k);
+        } else null;
+        defer stop_held = chosen != null;
+        if (chosen) |k| if (!stop_held) {
+            goToStop(app, k);
+            app.renderer.taa.cut();
+            return;
+        };
+    }
     const e = &app.environment;
     if (in.held(.right)) e.time_of_day = @mod(e.time_of_day + hours_per_second * dt, 24);
     if (in.held(.left)) e.time_of_day = @mod(e.time_of_day - hours_per_second * dt, 24);
@@ -122,10 +206,10 @@ pub fn update(app: *bagel.App, dt: f32) !void {
     if (in.held(.a)) move -= right;
     if (in.held(.e)) move += up;
     if (in.held(.q)) move -= up;
-    const speed: f32 = if (in.held(.left_shift) or in.held(.right_shift)) fast_speed else fly_speed;
+    const speed: f32 = if (in.held(.left_shift) or in.held(.right_shift)) fast_speed else if (reference) 5.0 else fly_speed;
     if (math.length(move) > 0) app.camera.position += math.normalize(move) * @as(math.Vec3, @splat(speed * dt));
     const p = app.camera.position;
-    app.camera.position[1] = @max(p[1], world.ground.height(p[0], p[2]) + eye_height);
+    app.camera.position[1] = @max(p[1], world.ground.height(p[0], p[2]) + @as(f32, if (reference) 1.2 else eye_height));
     app.camera.target = app.camera.position + forward;
 }
 

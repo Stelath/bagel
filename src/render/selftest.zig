@@ -342,6 +342,9 @@ const no_occlusion: shared.Culling = .{ .instances = false, .clusters = false };
 const Read = enum { none, buffer, pixels, ids, scene, probes };
 
 pub const SelfTest = struct {
+    // The rest of the suite has a fixed budget. FarTest visits every baked mesh.
+    pub const frame_limit = 2000 + FarTest.frame_allowance;
+
     allocator: std.mem.Allocator,
     device: *gpu.Device,
     renderer: render.Renderer,
@@ -1065,7 +1068,7 @@ pub const SelfTest = struct {
                 if (p.instance >= self.lod_instances.len or p.cluster >= self.lod_mesh.clusters.len) break :ok false;
                 const c = self.lod_mesh.clusters[p.cluster & shared.cluster_mask];
                 const m = self.lod_mesh.materials[c.material()];
-                const want_list = @as(u32, if (m.alpha_cutoff > 0) 2 else 0) + m.two_sided;
+                const want_list = @as(u32, if (m.alpha_cutoff != 0) 2 else 0) + m.two_sided;
                 break :ok id & 127 < c.triangleCount() and list == want_list;
             };
             if (!ok) {

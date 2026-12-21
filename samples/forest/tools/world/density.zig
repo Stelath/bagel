@@ -27,6 +27,7 @@ pub const Targets = struct {
 
 /// What the maps are made from, all on the density grid.
 pub const Inputs = struct {
+    reference: bool = false,
     m: usize,
     spacing: f32,
     seed: u32,
@@ -218,6 +219,31 @@ fn densityAt(in: Inputs, x: usize, z: usize, forest_score: f32, conifer_score: f
     out[@backingInt(Kind.rock)] = rock;
     out[@backingInt(Kind.grass)] = meadow * (0.55 + 0.45 * moist);
     out[@backingInt(Kind.flowers)] = meadow * flowers * (1 - 0.6 * moist) * (1 - noise.smoothstep(0.2, 0.35, s));
+    if (in.reference) {
+        const site = @import("reserve.zig");
+        const half = @as(f32, @floatFromInt(in.m)) * in.spacing / 2;
+        const w = site.weight(wx - half, wz - half);
+        const rim = site.rimWeight(wx - half, wz - half);
+        if (rim > 0 and w < 1) {
+            const clear = noise.smoothstep(0.19, 0.46, noise.fbm(wx / 190, wz / 135, 317, 3, 0.5));
+            const woodland = (1 - clear) * (1 - noise.smoothstep(0.48, 0.71, s));
+            const high = [kinds.len]f32{ woodland, 0, 0.04 * woodland, rock, 1 - woodland, 0.25 * clear };
+            for (&out, high) |*v, value| v.* = std.math.lerp(v.*, value, rim);
+        }
+        if (w > 0) {
+            const c = site.cover(wx - half, wz - half, water);
+            // Occasional small shrubs and stones where the footpath meets the sward.
+            const verge = path(2 * half, in.seed, wx - half, wz - half);
+            const edge = 4 * verge * (1 - verge);
+            const desired = [kinds.len]f32{ c.wood, 0, c.shrub + 0.32 * edge, c.rock + 0.17 * edge, c.grass, c.flowers };
+            for (&out, desired) |*v, value| v.* = std.math.lerp(v.*, value, w);
+        }
+        const pasture = site.pasture(wx - half, wz - half) * noise.smoothstep(2, 9, water);
+        if (pasture > 0) {
+            const field = [kinds.len]f32{ 0, 0, 0.004 + 0.28 * (1 - pasture), 0.0006, 1, 0.18 + 0.48 * drifts };
+            for (&out, field) |*v, value| v.* = std.math.lerp(v.*, value, pasture);
+        }
+    }
     const dry = noise.smoothstep(0, 0.3, water);
     for (&out) |*v| v.* = std.math.clamp(v.*, 0, 1) * dry;
     return out;
@@ -228,6 +254,15 @@ fn treesAt(in: Inputs, i: usize, wx: f32, wz: f32, forest: f32) f32 {
     const singles = 0.015 * noise.smoothstep(-0.3, 0.4, noise.fbm(wx * (1.0 / 300.0), wz * (1.0 / 300.0), in.seed +% 15, 2, 0.5));
     const banks = noise.smoothstep(25, 6, in.water[i]) * noise.smoothstep(1, 3, in.water[i]);
     return forest + (1 - forest) * (singles + 0.1 * banks);
+}
+
+/// The seed-one trail through the open meadow to the stream. Positions are
+/// in centred world metres, shared by ground cover and instance placement.
+pub fn path(size: f32, seed: u32, x: f32, z: f32) f32 {
+    if (size != 8192 or seed != 1 or z < -2700 or z > -2434 or x < -2930 or x > -2710) return 0;
+    const t = (z + 2700) / 266;
+    const centre = -2740 - 159 * t + 10 * @sin(t * 15) + 4 * @sin(t * 31);
+    return (1 - noise.smoothstep(1, 4.5, @abs(x - centre))) * noise.smoothstep(0, 0.04, t) * noise.smoothstep(1, 0.96, t);
 }
 
 pub fn quantise(v: f32) u8 {

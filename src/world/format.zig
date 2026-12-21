@@ -43,7 +43,7 @@ pub const Error = error{
 /// | Field | Type | Meaning |
 /// |---|---|---|
 /// | magic | 4 bytes | "BGWI" |
-/// | version | u32 | 2 |
+/// | version | u32 | 3 with region counts, 2 without |
 /// | seed | u32 | the seed the world was generated from |
 /// | size | f32 | side of the square world in metres |
 /// | samples | u32 | height samples per side, n (see `Ground`) |
@@ -58,6 +58,7 @@ pub const Error = error{
 /// | densest | u32 | instances in the region that holds the most, so a reader can size one buffer for any region |
 /// | kind count | u32 | then that many names, then that many u32: instances of each kind in the whole world |
 ///
+/// Version 3 ends with one u32 instance count per region, in row-major order.
 /// A name is a u8 length and that many bytes of UTF-8. Version 1 had no densest field.
 pub const Index = struct {
     seed: u32,
@@ -77,10 +78,12 @@ pub const Index = struct {
     /// A region file's kind k is the k-th name here.
     kinds: Names,
     kind_totals: []align(1) const u32,
+    /// Version 3 appends the number of instances per region, row major.
+    region_counts: []align(1) const u32 = &.{},
 };
 
 pub const index_magic = "BGWI";
-pub const index_version = 2;
+pub const index_version = 3;
 
 /// A list of names as the index stores them.
 pub const Names = struct {
@@ -108,20 +111,23 @@ pub fn writeIndex(gpa: std.mem.Allocator, x: Index) ![]u8 {
     errdefer bytes.deinit();
     const w = &bytes.writer;
     try w.writeAll(index_magic);
-    for ([_]u32{ index_version, x.seed, @bitCast(x.size), x.samples }) |v| try w.writeInt(u32, v, .little);
+    for ([_]u32{ if (x.region_counts.len == 0) 2 else index_version, x.seed, @bitCast(x.size), x.samples }) |v| try w.writeInt(u32, v, .little);
     for ([_]f32{ x.spacing, x.scale, x.offset, x.low, x.high }) |v| try w.writeInt(u32, @bitCast(v), .little);
     for ([_]u32{ x.texels, @bitCast(x.map_spacing), x.maps.count }) |v| try w.writeInt(u32, v, .little);
     try w.writeAll(x.maps.bytes);
     for ([_]u32{ x.region_side, @bitCast(x.region_size), x.densest, x.kinds.count }) |v| try w.writeInt(u32, v, .little);
     try w.writeAll(x.kinds.bytes);
     for (x.kind_totals) |t| try w.writeInt(u32, t, .little);
+    if (x.region_counts.len != 0 and x.region_counts.len != @as(u64, x.region_side) * x.region_side) return error.WorldSizeMismatch;
+    for (x.region_counts) |t| try w.writeInt(u32, t, .little);
     return bytes.toOwnedSlice();
 }
 
 /// The result's slices point into `bytes`.
 pub fn readIndex(bytes: []const u8) Error!Index {
     var r: Cursor = .{ .bytes = bytes };
-    try r.header(index_magic, index_version);
+    const legacy = bytes.len >= 8 and std.mem.readInt(u32, bytes[4..8], .little) == 2;
+    try r.header(index_magic, if (legacy) 2 else index_version);
     var x: Index = undefined;
     x.seed = try r.int();
     x.size = try r.float();
@@ -139,6 +145,18 @@ pub fn readIndex(bytes: []const u8) Error!Index {
     x.densest = try r.int();
     x.kinds = try r.names();
     x.kind_totals = std.mem.bytesAsSlice(u32, try r.array(x.kinds.count, 4));
+    x.region_counts = &.{};
+    if (!legacy) {
+        const n = std.math.mul(u32, x.region_side, x.region_side) catch return error.WorldCountBeyondFile;
+        x.region_counts = std.mem.bytesAsSlice(u32, try r.array(n, 4));
+        var total: u64 = 0;
+        for (x.region_counts) |count| {
+            if (count > x.densest) return error.WorldSizeMismatch;
+            total += count;
+        }
+        for (x.kind_totals) |count| total = std.math.sub(u64, total, count) catch return error.WorldSizeMismatch;
+        if (total != 0) return error.WorldSizeMismatch;
+    }
     try r.end();
     // Every grid covers the world exactly, and the heights decode to numbers.
     if (!(x.size > 0 and x.size < std.math.inf(f32)) or x.samples < 2 or x.texels < 2 or x.region_side == 0 or
@@ -205,6 +223,17 @@ pub const Ground = struct {
         const a = h[c.i] + (h[c.i + 1] - h[c.i]) * c.tx;
         const b = h[c.i + g.n] + (h[c.i + g.n + 1] - h[c.i + g.n]) * c.tx;
         return a + (b - a) * c.tz;
+    }
+
+    /// Level-zero terrain splits the quad along the NW to SE diagonal.
+    /// Use this for small objects whose height is below the quad's twist.
+    pub fn triangleHeight(g: Ground, x: f32, z: f32) f32 {
+        const c = g.cell(x, z);
+        const a = g.h[c.i];
+        const b = g.h[c.i + 1];
+        const d = g.h[c.i + g.n];
+        const e = g.h[c.i + g.n + 1];
+        return if (c.tz >= c.tx) a + (e - d) * c.tx + (d - a) * c.tz else a + (b - a) * c.tx + (e - b) * c.tz;
     }
 
     /// Rise per metre east and south of the bilinear surface at a point.
@@ -573,7 +602,7 @@ test "index round trip and corruptions" {
     try expectCorruptions(readIndex, bytes, .{
         .{ 0, 0x12345678, error.BadWorldMagic },
         .{ 4, 1, error.UnsupportedWorldVersion },
-        .{ 4, 3, error.UnsupportedWorldVersion },
+        .{ 4, 4, error.UnsupportedWorldVersion },
         .{ 4 * 12, 0xffff_ffff, error.WorldCountBeyondFile }, // map count
         .{ kinds_at, 0xffff_ffff, error.WorldCountBeyondFile }, // kind count
         .{ 4 * 4, 1000, error.WorldSizeMismatch }, // samples no longer cover the world
@@ -594,6 +623,15 @@ test "readIndex at compile time, as the browser build's embedding runs it" {
         const x = readIndex(bytes) catch unreachable;
         std.debug.assert(x.region_side == 1 and std.mem.eql(u8, x.kinds.get(0), "k"));
     }
+}
+
+test "small props follow both rendered triangles of a twisted quad" {
+    const g = try Ground.fromSamples(testing.allocator, &.{ 0, 2, 4, 0 }, 2, 1, 0, 1, 0);
+    defer g.deinit(testing.allocator);
+    try testing.expectEqual(0, g.triangleHeight(0.5, 0.5));
+    try testing.expectEqual(1, g.triangleHeight(0.75, 0.25));
+    try testing.expectEqual(2, g.triangleHeight(0.25, 0.75));
+    try testing.expectEqual(4, g.triangleHeight(-1, 2));
 }
 
 test "ground queries against stored values" {
@@ -710,4 +748,17 @@ test "region round trip and corruptions" {
         .{ 48, 2, error.WorldSizeMismatch }, // counts that do not sum to the total
         .{ 48 + 4 * 6, 1, error.WorldSizeMismatch }, // a count in the padding
     });
+}
+
+test "per-region counts agree with the kind totals" {
+    var x = test_index;
+    var counts: [64]u32 = @splat(0);
+    counts[0] = 12;
+    counts[1] = 1;
+    x.region_counts = &counts;
+    const bytes = try writeIndex(testing.allocator, x);
+    defer testing.allocator.free(bytes);
+    try testing.expectEqualDeep(x, try readIndex(bytes));
+    bytes[bytes.len - 4] = 1;
+    try testing.expectError(error.WorldSizeMismatch, readIndex(bytes));
 }

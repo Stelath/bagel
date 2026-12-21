@@ -106,6 +106,8 @@ pub const WorldKind = struct {
     /// How its materials move in the wind (`Renderer.setWind`): the foliage's, those alpha-tested or two-sided, and
     /// the rest's. Still by default.
     wind: ?struct { wood: WindResponse, foliage: WindResponse } = null,
+    /// Minimum apparent diameter for small, nonessential meshes. Zero disables it.
+    minimum_px: f32 = 0,
 };
 
 /// How a material moves in the wind, as `WorldKind.wind` and `Renderer.setWind` take it.
@@ -120,6 +122,12 @@ pub const GroundLayer = struct {
     map: []const u8,
     /// Grass blades the layer grows where it has the weight, if any; `--without grass` leaves them out.
     blades: ?Blades = null,
+    /// Optional density of flowering tips, sampled independently of ground coverage.
+    flowers: ?[]const u8 = null,
+    /// Local height range in metres for parallax mapping. Zero uses the unshifted maps.
+    relief: f32 = 0,
+    /// Suppress grass where this material covers the surface.
+    excludes_grass: bool = false,
 };
 
 pub const Blades = @import("render/grass.zig").Blades;
@@ -156,9 +164,59 @@ pub const WorldDrawing = struct {
     water: ?WorldWater = null,
 };
 
+pub const Quality = enum { auto, native, high, balanced, fast };
+
 /// Engine state handed to the game's `init` and `update`. An entry point runs
 /// `App.init`, `game.init` once, then `game.update` and `App.render` each frame.
 pub const App = struct {
+    /// Fixed output-independent presets. Apply after opening the world.
+    pub fn setQuality(self: *App, quality: Quality) void {
+        const taa = &self.renderer.taa;
+        taa.scale = switch (quality) {
+            .auto => null,
+            .native => 1,
+            .high => 2.0 / 3.0,
+            .balanced => 0.85,
+            .fast => 2.0 / 3.0,
+        };
+        const far = &self.renderer.far;
+        if (far.switch_px > 0) far.switch_px = switch (quality) {
+            .high => 50,
+            else => 32,
+        };
+        far.voxel_limit_px = if (quality == .high) 3 else 2;
+        self.renderer.gi.bounce_stride = switch (quality) {
+            .high, .fast => 4,
+            .balanced => 3,
+            else => 2,
+        };
+        self.error_px = switch (quality) {
+            .high => 1.5,
+            .fast => 2,
+            .balanced => 1.15,
+            else => 1,
+        };
+        if (self.renderer.terrain) |*t| t.selection.range_scale = switch (quality) {
+            .high => 0.82,
+            .fast => 0.62,
+            .balanced => 0.82,
+            else => 1,
+        };
+        if (self.renderer.canopy != null) self.renderer.far.handover = self.renderer.canopy_start * @as(f32, switch (quality) {
+            .high => 0.5,
+            .fast => 0.68,
+            .balanced => 0.85,
+            else => 1,
+        });
+        if (self.renderer.grass) |*g| g.range_scale = switch (quality) {
+            .high => 1.15,
+            .fast => 0.75,
+            .balanced => 0.9,
+            else => 1,
+        };
+        taa.cut();
+    }
+
     /// Set to end the run after this frame.
     quit: bool = false,
     camera: Camera = .{},
@@ -176,6 +234,8 @@ pub const App = struct {
     read: ?union(enum) { buffer: struct { gpu.Buffer, u64 }, texture: gpu.Texture } = null,
     /// Most error a drawn cluster may show, in pixels.
     error_px: f32 = 1,
+    /// Actual elapsed time for interactive rendering. Captures use the fixed default.
+    frame_seconds: f64 = 1.0 / 60.0,
     /// The engine's allocator, also for the game's own use.
     allocator: std.mem.Allocator,
     /// The engine's I/O; in the browser every call fails.
@@ -253,6 +313,7 @@ pub const App = struct {
             if (k.wind) |wind| for (self.renderer.baked.items[self.renderer.meshes.items[entry.value_ptr.*].baked].materials, 0..) |m, material| {
                 self.renderer.setWind(entry.value_ptr.*, @intCast(material), if (m.alpha_cutoff > 0 or m.two_sided != 0) wind.foliage else wind.wood);
             };
+            if (k.minimum_px > 0) self.renderer.setMinimum(entry.value_ptr.*, k.minimum_px);
             kinds[i] = .{ .mesh = self.renderer.meshes.items[entry.value_ptr.*].baked, .scale = k.scale };
         }
         const layers = try self.allocator.alloc(@import("render/terrain.zig").Layer, d.ground.len);
@@ -262,15 +323,17 @@ pub const App = struct {
         var read: usize = 0;
         defer for (layers[0..read], blobs[0..read]) |l, blob| {
             self.allocator.free(l.weights);
+            if (l.flowers) |f| self.allocator.free(f);
             files.free(self.allocator, blob);
         };
         for (layers, blobs, d.ground) |*l, *blob, g| {
             blob.* = try files.loadGround(self.io, self.allocator, g.set);
-            l.* = .{ .set = baked.read(blob.*) catch unreachable, .blades = g.blades, .weights = w.readMap(self.allocator, g.map) catch |err| {
+            l.* = .{ .set = baked.read(blob.*) catch unreachable, .blades = g.blades, .relief = g.relief, .excludes_grass = g.excludes_grass, .weights = w.readMap(self.allocator, g.map) catch |err| {
                 files.free(self.allocator, blob.*);
                 return err;
             } };
             read += 1;
+            if (g.flowers) |map_name| l.flowers = try w.readMap(self.allocator, map_name);
         }
         try self.renderer.drawWorld(self.allocator, w, kinds, layers);
         if (d.water) |water| try self.renderer.drawWater(self.allocator, w.stream, w.ground, .{ .absorption = water.absorption, .scattering = water.scattering });
@@ -341,9 +404,9 @@ pub const App = struct {
                 i.* += 1;
             };
         };
+        if (r.water) |*water| water.step = @floatCast(self.frame_seconds);
         try r.render(self.allocator, &frame, self.view(), self.environment);
-        // A fixed step a frame, as the water's clock, so benchmarks and sequences repeat.
-        self.environment.seconds += 1.0 / 60.0;
+        self.environment.seconds += self.frame_seconds;
         if (self.stats_set) |i| if (i <= sets.len + shadow.cascade_count and !self.stats_pending) {
             if (i < sets.len)
                 frame.readBuffer(sets[i].args, 0, @sizeOf(shared.DrawArgs))

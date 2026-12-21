@@ -18,6 +18,7 @@ struct Tile {
     float2 origin; // world x and z of its corner
     uint first;
     uint end;
+    float4 bank; // x is the upper water level for this tile
 };
 
 // cs_clamp's bindings first: under WebGPU's automatic layout its group holds only those.
@@ -77,11 +78,19 @@ void growth(float2 xz, out float q[8]) {
     float4 wa1 = sa > 0 ? a1 / sa : 0, wb1 = sb > 0 ? b1 / sb : 0, wc1 = sc > 0 ? c1 / sc : 0, wd1 = sd > 0 ? d1 / sd : 0;
     float4 w0 = lerp(lerp(wa0, wb0, c.x), lerp(wc0, wd0, c.x), c.y);
     float4 w1 = lerp(lerp(wa1, wb1, c.x), lerp(wc1, wd1, c.x), c.y);
+    float excluded = 0;
     [unroll] for (uint l = 0; l < 8; l++) {
         q[l] = 0;
-        if (l >= grass.layer_count || grass.layers[l].far.a == 0) continue;
+        if (l >= grass.layer_count || (grass.layers[l].far.a == 0 && grass.layers[l].flowers.z == 0)) continue;
         float w = l < 4 ? w0[l] : w1[l - 4];
+        excluded += w * grass.layers[l].flowers.z;
         q[l] = saturate((w - WEIGHT_FROM) / (WEIGHT_TO - WEIGHT_FROM)) * grass.layers[l].far.a;
+    }
+    // Use the same bilinear weight field as the terrain. Keep the irregular
+    // transition within the soil side of the material boundary.
+    if (excluded > 0) {
+        float cover = 1 - smoothstep(0.0, 0.44, bareCover(xz, excluded));
+        [unroll] for (uint l = 0; l < 8; l++) q[l] *= cover;
     }
 }
 
@@ -96,13 +105,13 @@ static const float RIPPLE = 5;
 /// How far the tip leans along the wind over its height at strength 1.
 static const float GRASS_LEAN = 0.22;
 
-/// The lean along the wind of a blade rooted at `root`, over GRASS_SWAY, in 10 bits.
+/// The lean along the wind of a blade rooted at `root`, over GRASS_SWAY, in 8 bits.
 uint sway(float3 root) {
     if (windStrength(view.wind, root) <= 0) return 0;
     WindAt a = windAt(view.wind, root);
     float ripple = valueNoise((root.xz - view.wind.flutter.zw) / RIPPLE, uint(GUST_CELL / RIPPLE) * GUST_PERIOD);
     float lean = a.s * GRASS_LEAN * (a.bob - 0.3 + 0.7 * ripple);
-    return uint(saturate(lean / GRASS_SWAY) * 1023 + 0.5);
+    return uint(saturate(lean / GRASS_SWAY) * 255 + 0.5);
 }
 #endif
 
@@ -141,7 +150,7 @@ void cs_main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
             // Past what all layers together could grow here, or thinned out: none, whatever the weights.
             float most = 0;
             for (uint l = 0; l < grass.layer_count; l++) most += grass.layers[l].far.a;
-            bool live = d < grass.radius && float(i) < most * grass.near / max(d, grass.near) * area && hash01(uint2(i, seed), 15) < grassKept(grass, d);
+            bool live = root.y > t.bank.x && d < grass.radius && float(i) < most * grass.near / max(d, grass.near) * area && hash01(uint2(i, seed), 15) < grassKept(grass, d);
             float q[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
             float total = 0;
             if (live) {
@@ -161,8 +170,9 @@ void cs_main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
                 float grow = saturate((quota - float(i)) / max(0.25 * quota, 1));
                 float end = smoothstep(0, 1, saturate((grass.radius - d) / (GRASS_SHRINK * grass.radius)));
                 float width = 0.016 * max(d, grass.near) / grass.near / grassKept(grass, d);
-                float max_h = grass.layers[layer].colour.a * 1.69 * grow * end;
-                if (max_h > 0.004 && sphereInFrustum(root + float3(0, 0.5 * max_h, 0), max_h + width)) {
+                float max_h = grass.layers[layer].colour.a * 2.57 * grow * end;
+                float pad = grass.layers[layer].flowers.y > 0 ? 0.6 : 0;
+                if (max_h > 0.004 && sphereInFrustum(root + float3(0, 0.5 * max_h, 0), max_h + width + pad)) {
                     // The nearest and second-nearest clump centres of a jittered grid.
                     float2 cell = floor(xz / CLUMP);
                     float near1_sq = 1e18, near2_sq = 1e18;
@@ -189,6 +199,24 @@ void cs_main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
                     float inside = 0.5 + 0.5 * saturate((sqrt(near2_sq) - sqrt(near1_sq)) / CLUMP_BORDER);
                     float size = lerp(size2, size1, inside);
                     float height = grass.layers[layer].colour.a * size * (0.7 + 0.6 * hash01(uint2(i, seed), 9)) * grow * end;
+                    uint variant = 0;
+                    uint plane = uint(grass.layers[layer].flowers.x);
+                    if (plane != 0) {
+                        // Avoid sparse, tall stalks in the transition to bare stone.
+                        float mgrow = smoothstep(0.0, 0.42, total / grass.layers[layer].far.a);
+                        float patch = valueNoise(xz * float2(0.32, 0.21), 1024, 72);
+                        height *= mgrow * lerp(0.55, 1.0, smoothstep(0.17, 0.79, patch));
+                        float form = hash01(uint2(i, seed), 81);
+                        variant = form < 0.16 ? 1 : 0;
+                        if (form < 0.10) {
+                            float2 atMap = (xz - terrain.origin) / terrain.map_spacing;
+                            int2 texel = int2(clamp(floor(atMap + 0.5), 0, float(terrain.map_texels - 1)));
+                            float field = ground_weights.Load(int4(texel, plane, 0)).r;
+                            if (form < field * 0.10 * smoothstep(0.2, 0.65, hash01(uint2(int2(floor(xz / 1.6))), 41))) variant = 2;
+                        }
+                        if (variant == 2) height *= 1.52;
+                        if (variant == 1) height *= 0.7;
+                    }
                     float2 away = xz - centre;
                     float ra = hash01(uint2(i, seed), 10) * 2 * PI;
                     float sr, cr;
@@ -196,12 +224,29 @@ void cs_main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
                     float2 random = float2(cr, sr);
                     float2 facing = (dot(away, away) > 1e-8 ? normalize(away) : random) * (2 * inside - 1) + random * 0.6;
                     float angle = atan2(facing.y, facing.x);
+                    if (grass.layers[layer].flowers.y > 0) {
+                        // Several directions per root, with leaves fanning out from
+                        // the same centre. Quantise the centre inside the source tile.
+                        float2 site = floor((xz - t.origin) * 2);
+                        uint2 key = uint2(uint(site.x) + 8 * uint(site.y), seed);
+                        float2 sprout = (site + 0.16 + 0.68 * float2(hash01(key, 30), hash01(key, 31))) * 0.5;
+                        float2 stem = t.origin + sprout;
+                        root = float3(stem.x, meshHeight(stem), stem.y);
+                        variant = 3;
+                        angle = hash01(uint2(i, seed), 32) * (2 * PI);
+                        float patch = hash01(key, 33);
+                        height *= smoothstep(0.40, 0.78, patch) * (1 - smoothstep(10, 22, d));
+                        // Snapping to a clump can move a root across the material edge.
+                        float atStem[8];
+                        growth(stem, atStem);
+                        if (root.y <= t.bank.x || atStem[layer] <= 0) height = 0;
+                    }
                     keep = height > 0.004 && sphereInFrustum(root + float3(0, 0.5 * height, 0), height + width);
                     float lod_at = 0.8 + 0.4 * hash01(uint2(i, seed), 11);
                     level = d < grass.lod1 * lod_at ? 0 : (d < grass.lod2 * lod_at ? 1 : 2);
-                    blade = uint4(asuint(root), packBlade(height, angle, layer));
+                    blade = uint4(asuint(root), packBlade(height, angle, layer) | (variant << 22));
 #ifdef WIND
-                    blade.w |= sway(root) << 22;
+                    blade.w |= sway(root) << 24;
 #endif
                     if (keep) local = counts[level].add(1);
                 }

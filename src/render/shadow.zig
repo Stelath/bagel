@@ -59,6 +59,8 @@ const above = 40;
 
 pub const Settings = struct {
     enabled: bool = true,
+    /// Spend a tighter error budget on the two closest shadow cascades.
+    fine_casters: bool = false,
     /// Keeps each cascade until what it was drawn for moves, drawing at most one a frame; off, all four every frame.
     cache: bool = true,
     /// Tints the sun's light by the cascade that shadows it: red, green, blue, yellow from the finest, white past them.
@@ -222,6 +224,7 @@ pub const Stats = struct {
 
 /// The passes that draw the shadows, between the camera's visibility passes and the resolve.
 pub const Cascades = struct {
+    fine_casters: bool = false,
     lists: [render.list_count]gpu.RenderPipeline,
     voxels: [2]gpu.RenderPipeline,
     sweep: gpu.ComputePipeline,
@@ -344,7 +347,8 @@ pub const Cascades = struct {
         const low: f32, const high: f32 = if (r.terrain) |*t| .{ t.selection.uniform.low - below, t.selection.uniform.high + above } else no_ground;
         var squares: [cascade_count]Square = undefined;
         var stale: [cascade_count]bool = undefined;
-        var first = !r.shadows.cache;
+        var first = !r.shadows.cache or c.fine_casters != r.shadows.fine_casters;
+        c.fine_casters = r.shadows.fine_casters;
         for (&squares, &stale, c.drawn, 0..) |*s, *stale_k, drawn, k| {
             s.* = square(l, view.lod.eye, k, low, high);
             const dr = drawn orelse {
@@ -389,15 +393,15 @@ pub const Cascades = struct {
             .size = .{ resolution, resolution },
             // Sizes in units of a splat's width: the clusters picked stay those of `error_texels` texels.
             .proj_px = sun_distance / s.texel / voxel_texels,
-            .threshold_px = @as(f32, error_texels) / voxel_texels,
+            .threshold_px = (if (k < 2 and c.fine_casters) @as(f32, 1.5) else error_texels) / voxel_texels,
             .near = 0.1,
-            .instance_total = st.instance_count,
+            .instance_total = r.activeCount(),
             .capacity = pair_capacity,
             .stride = pair_capacity,
             .band = r.far.band,
             .switch_px = r.far.switch_px / voxel_texels,
             .far_positions = st.far_positions,
-            .walk_threads = render.walkThreads(st.instance_count),
+            .walk_threads = render.walkThreads(r.activeCount()),
         }));
         const back = radii[k] * snap;
         const planes = region(view, back);
@@ -436,13 +440,13 @@ pub const Cascades = struct {
         r.label(label[0]);
         compute.setPipeline(r.select_pipelines[0]);
         compute.setBindGroup(groups.select[k][0]);
-        compute.dispatch(std.math.divCeil(u32, st.instance_count, 64) catch unreachable);
+        compute.dispatch(std.math.divCeil(u32, r.activeCount(), 64) catch unreachable);
         compute.end();
         compute = frame.beginComputePass();
         r.label(label[0]);
         compute.setPipeline(r.select_pipelines[1]);
         compute.setBindGroup(groups.select[k][1]);
-        compute.dispatch(render.walkThreads(st.instance_count) / 64);
+        compute.dispatch(render.walkThreads(r.activeCount()) / 64);
         compute.end();
         if (st.far_level_count > 0) {
             compute = frame.beginComputePass();

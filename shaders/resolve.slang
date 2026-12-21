@@ -83,7 +83,7 @@ float3 voxel(uint splat) {
     uint record = l.first + local % l.count;
     float3 world = voxelCentre(l, inst, voxels[view.far_positions + record / 4][record % 4]);
     // By instance and record, not by splat: culling renumbers the splats.
-    return shadeVoxel(voxels[FAR_RECORDS + record], record + index * 7919u, inst.rotation, world, view.eye.xyz);
+    return shadeVoxel(voxels[FAR_RECORDS + record], record + index * 7919u, inst.rotation, world, view.eye.xyz, float4(inst.position, inst.scale));
 }
 
 [shader("vertex")]
@@ -102,10 +102,10 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     Instance inst = instances[p.instance];
     uint first = cl.index_offset + (id & 127) * 3;
     Vertex v[3];
+    Material m = materials[materialIndex(cl)];
     float3 w[3];
     float4 c[3];
 #ifdef WIND
-    Material m = materials[materialIndex(cl)];
     float3 rest[3];
     WindAt a = windAt(view.wind, inst.position);
     bool moves = a.s > 0 && any(m.wind > 0);
@@ -134,9 +134,13 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
 #ifdef WIND
     wind_rest = b.at.x * rest[0] + b.at.y * rest[1] + b.at.z * rest[2];
     wind_rested = true;
-#else
-    Material m = materials[materialIndex(cl)];
 #endif
     Surface s = materialSurface(m, world, normal, back, uv_at, uv_dx, uv_dy, p_dx, p_dy, b0, b1, b2, b3, n0, n1, n2, n3, r0, r1, r2, r3, material_sampler);
-    return float4(shade(s, view.eye.xyz), 1);
+    if (s.foliage) s.base_color *= leafTint(inst.position);
+#ifdef WIND
+    float crown = s.foliage ? crownExposure(wind_rest, float4(inst.position, inst.scale)) : 1;
+#else
+    float crown = s.foliage ? crownExposure(s.position, float4(inst.position, inst.scale)) : 1;
+#endif
+    return float4(shade(s, view.eye.xyz, 1, 1, crown), 1);
 }

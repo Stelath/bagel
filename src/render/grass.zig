@@ -19,13 +19,15 @@ pub const Blades = struct {
     density: f32 = 400,
     /// Metres, a blade's mean height.
     height: f32 = 0.35,
+    /// Group short, wide leaves into low rosettes instead of separate blades.
+    rosettes: bool = false,
     /// Linear base colour.
     colour: [3]f32 = .{ 0.075, 0.13, 0.03 },
 };
 
 /// Mirrors `Grass` in shaders/shared.slang.
 pub const Params = extern struct {
-    layers: [terrain.max_layers]extern struct { colour: [4]f32, far: [4]f32 },
+    layers: [terrain.max_layers]extern struct { colour: [4]f32, far: [4]f32, flowers: [4]f32 = @splat(0) },
     sun: [4]f32,
     first: [4]u32,
     layer_count: u32,
@@ -41,9 +43,10 @@ pub const Params = extern struct {
 };
 
 /// Mirrors `Tile` in shaders/grassgen.slang.
-pub const Tile = extern struct { origin: [2]f32, first: u32, end: u32 };
+pub const Tile = extern struct { origin: [2]f32, first: u32, end: u32, bank: [4]f32 };
 
-pub const tile_side = 4;
+const water = @import("water.zig");
+pub const tile_side = water.level_side;
 /// Workgroups a frame at most: a radius of 60 m at 1080 pixels tall picks about 200 tiles in about 500.
 pub const max_tiles = 4096;
 /// Candidates a workgroup at most, so the nearest tiles' thousands spread over many and none holds the pass up.
@@ -71,9 +74,28 @@ const weight_to = 0.7;
 /// The tallest blade, as a share of its layer's mean height: grassgen.slang's clump and blade factors at their highest.
 const tallest = 1.3 * 1.3;
 
+fn offsets(scale: f32) [4]u32 {
+    var first: [4]u32 = @splat(0);
+    for (capacity, 0..) |c, l| first[l + 1] = first[l] + @as(u32, @intFromFloat(@ceil(@as(f32, @floatFromInt(c)) * std.math.clamp(scale, 1, 2) / batch))) * batch;
+    return first;
+}
+
+test "blade lists grow to the reserved limit and stay batch aligned" {
+    const small = offsets(0.75);
+    const tall = offsets(1964.0 / 1080.0);
+    const limit = offsets(2);
+    try std.testing.expectEqual(limit, offsets(4));
+    for (0..3) |i| {
+        try std.testing.expect(tall[i + 1] - tall[i] > small[i + 1] - small[i]);
+        try std.testing.expectEqual(0, tall[i + 1] % batch);
+        try std.testing.expect(tall[i + 1] <= limit[i + 1]);
+    }
+}
+
 pub const Grass = struct {
     /// Off for none, contact shadows with it.
     on: bool = true,
+    range_scale: f32 = 1,
     params: Params,
     /// Per growing layer: its ground layer, and per map texel its weight's ramp (grassgen.slang's `growth`) in 255ths,
     /// rounded up, which bounds a tile's blades.
@@ -134,11 +156,9 @@ pub const Grass = struct {
     pub fn init(d: *gpu.Device, allocator: std.mem.Allocator, t: *const terrain.Terrain, layers: []const terrain.Layer, view_buffer: gpu.Buffer, comptime sky: anytype, sky_resources: [sky.len]gpu.Resource) !?Grass {
         var growing: std.ArrayList(u8) = .empty;
         defer growing.deinit(allocator);
-        // shortcut: sized for the surface's height when grass is made, and a surface made taller later drops
-        // blades (counted); make the buffers again on a resize if windows ever grow.
-        const taller = @max(1, @as(f32, @floatFromInt(d.size()[1])) / 1080);
-        var first: [4]u32 = @splat(0);
-        for (capacity, 0..) |c, l| first[l + 1] = first[l] + @as(u32, @intFromFloat(@ceil(@as(f32, @floatFromInt(c)) * taller / batch))) * batch;
+        // Reserve for 2160 internal rows once. Repartition the active prefix on
+        // resize without invalidating bind groups or buffers still in flight.
+        const first = offsets(2);
         var params: Params = .{
             .layers = @splat(.{ .colour = @splat(0), .far = @splat(0) }),
             .sun = @splat(0),
@@ -156,11 +176,14 @@ pub const Grass = struct {
         for (layers, 0..) |l, i| if (l.blades) |b| if (b.density > 0) {
             try growing.append(allocator, @intCast(i));
             const m = t.ground.mean[i];
-            params.layers[i] = .{ .colour = .{ b.colour[0], b.colour[1], b.colour[2], b.height }, .far = .{ m[0], m[1], m[2], b.density } };
+            params.layers[i] = .{ .colour = .{ b.colour[0], b.colour[1], b.colour[2], b.height }, .flowers = .{ t.ground.tiling[i][2], @floatFromInt(@intFromBool(b.rosettes)), 0, 0 }, .far = .{ m[0], m[1], m[2], b.density } };
             params.density = @max(params.density, b.density);
-            high = @max(high, b.height * tallest);
+            high = @max(high, b.height * tallest * @as(f32, if (l.flowers != null) 1.52 else 1));
         };
         if (growing.items.len == 0) return null;
+        for (layers, 0..) |l, i| if (l.excludes_grass) {
+            params.layers[i].flowers[2] = 1;
+        };
         const texels = t.selection.uniform.map_texels;
         const n = @as(usize, texels) * texels;
         const ramps = try allocator.alloc(u8, n * growing.items.len);
@@ -212,7 +235,7 @@ pub const Grass = struct {
         g.indices = try d.createBuffer(.{ .size = indices.items.len * 4, .usage = .{ .index = true, .copy_dst = true } });
         d.writeBuffer(g.indices, 0, std.mem.sliceAsBytes(indices.items));
         const gen: [8]gpu.Resource = .{
-            .{ .buffer = g.params_buffer }, .{ .buffer = g.blades },      .{ .buffer = g.args },     .{ .buffer = view_buffer },
+            .{ .buffer = g.params_buffer },  .{ .buffer = g.blades },      .{ .buffer = g.args },     .{ .buffer = view_buffer },
             .{ .buffer = t.uniform_buffer }, .{ .buffer = g.tile_buffer }, .{ .texture = t.heights }, .{ .texture = t.weights },
         };
         g.gen_group = try d.createBindGroup(g.still.gen, &gen);
@@ -282,18 +305,19 @@ pub const Grass = struct {
 
     /// Picks the tiles near `v`'s eye that are in its frustum and grow anything, and writes what generation reads.
     /// `sky` is the renderer's bindings, for the wind's pipelines.
-    pub fn prepare(g: *Grass, d: *gpu.Device, t: *const terrain.Terrain, v: lod.View, sun: math.Vec3, w: shared.Wind, comptime sky: anytype) !void {
+    pub fn prepare(g: *Grass, d: *gpu.Device, t: *const terrain.Terrain, v: lod.View, sun: math.Vec3, w: shared.Wind, levels: ?*const water.Levels, comptime sky: anytype) !void {
         g.tiles.clearRetainingCapacity();
         g.picked = 0;
-        const scale = v.proj_px / reference_px;
-        g.params.radius = radius * scale;
+        const scale = @min(2, v.proj_px / reference_px);
+        g.params.first = offsets(scale);
+        g.params.radius = radius * scale * std.math.clamp(g.range_scale, 0.5, 1.6);
         g.params.lod1 = lod1 * scale;
         g.params.lod2 = lod2 * scale;
         g.params.sun = .{ sun[0], sun[1], sun[2], 0 };
         g.params.wind = w.field;
         g.wind = w.field[1] > 0;
         if (g.wind and g.windy == null) g.windy = try makePipelines(d, sky, wind_code);
-        if (g.on) g.pick(t, v);
+        if (g.on) g.pick(t, v, levels);
         d.writeBuffer(g.params_buffer, 0, std.mem.asBytes(&g.params));
         if (g.tiles.items.len == 0) return;
         d.writeBuffer(g.tile_buffer, 0, std.mem.sliceAsBytes(g.tiles.items));
@@ -308,7 +332,7 @@ pub const Grass = struct {
         return first;
     }
 
-    fn pick(g: *Grass, t: *const terrain.Terrain, v: lod.View) void {
+    fn pick(g: *Grass, t: *const terrain.Terrain, v: lod.View, levels: ?*const water.Levels) void {
         const ground = t.selection.ground;
         const u = t.selection.uniform;
         const e = v.eye;
@@ -358,11 +382,12 @@ pub const Grass = struct {
                 const dist = math.length(std.math.clamp(e, box_lo, box_hi) - e);
                 if (dist > r or !terrain.boxInFrustum(.{ box_lo, box_hi }, v.planes)) continue;
                 const candidates: u32 = @intFromFloat(@min(@ceil(most * near / @max(dist, near) * tile_side * tile_side), 65536));
+                const level = if (levels) |map| map.get(.{ tx, tz }) orelse -std.math.floatMax(f32) else -std.math.floatMax(f32);
                 var first: u32 = 0;
                 while (first < candidates) : (first += chunk) {
                     // shortcut: workgroups past `max_tiles` are left out, nearest or not; sort by distance if a view ever picks that many.
                     if (g.tiles.items.len == max_tiles) return;
-                    g.tiles.appendAssumeCapacity(.{ .origin = .{ ox, oz }, .first = first, .end = @min(first + chunk, candidates) });
+                    g.tiles.appendAssumeCapacity(.{ .origin = .{ ox, oz }, .bank = .{ level, 0, 0, 0 }, .first = first, .end = @min(first + chunk, candidates) });
                 }
                 g.picked += 1;
             }

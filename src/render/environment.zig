@@ -61,6 +61,10 @@ pub const ToneCurve = enum(u32) {
     agx,
     /// The ACES reference and output transforms for sRGB, as fitted by Hill.
     aces,
+    /// AgX with more contrast through the middle of the display range.
+    agx_contrast,
+    /// AgX with a steeper midtone response and restrained local contrast after temporal filtering.
+    agx_detail,
 };
 
 /// Clouds, fog and wet ground. All zero is clear weather, which looks and costs what the renderer did without it.
@@ -72,8 +76,12 @@ pub const Weather = struct {
     /// Optical thickness straight through the layer's thickest parts; it thins towards their edges.
     cloud_depth: f32 = 0,
     cloud_height: f32 = 1500,
+    /// Metres of cloud above the base. Zero selects the single layer.
+    cloud_thickness: f32 = 0,
     /// Fog: extinction per metre at `fog_base`, falling by e every `fog_falloff` metres up.
     fog_density: f32 = 0,
+    /// Distance in metres over which sunlight in mist samples the shadow cascades.
+    fog_shadow_range: f32 = 0,
     fog_base: f32 = 0,
     fog_falloff: f32 = 60,
     /// Mist: a second, thinner layer near the ground, as the fog.
@@ -160,10 +168,16 @@ pub const Environment = struct {
     atmosphere: Atmosphere = .{},
     /// What the ground far below reflects back into the sky.
     ground_albedo: Vec3 = .{ 0.3, 0.3, 0.3 },
+    /// Strength of stable per-instance variation in foliage reflectance.
+    foliage_variation: f32 = 0,
+    /// Typical height of an unscaled tree in metres. Zero disables crown-scale lighting.
+    tree_height: f32 = 0,
     /// The sun's illuminance outside the atmosphere, in lux.
     sun_illuminance: f32 = 128_000,
     /// Exposure value at ISO 100: 15 suits full sun, lower values brighten the picture.
     exposure: f32 = 15,
+    /// Stops added after metering. Positive values brighten the scene.
+    exposure_compensation: f32 = 0,
     /// The share the exposure follows of how far the frame's light sits below open ground's at `exposure` (up to
     /// 3 EV), over about a second (`Meter.rate`): 0 keeps `exposure` as it is.
     follow_scene: f32 = 0,
@@ -190,7 +204,7 @@ pub const Environment = struct {
 
     /// What scene values in lux-derived units are multiplied by before the tone curve.
     pub fn exposureScale(e: Environment) f32 {
-        return 1 / (1.2 * @exp2(e.exposure));
+        return 1 / (1.2 * @exp2(e.exposure - e.exposure_compensation));
     }
 
     /// An exposure value for `exposure` that follows the light: an incident meter's for the sun and sky on level

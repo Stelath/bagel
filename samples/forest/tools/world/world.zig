@@ -36,7 +36,9 @@ const base_height = 100;
 const start_relief = 60;
 
 pub const Params = struct {
+    reference: bool = false,
     seed: u32 = 1,
+    trees: ?u32 = null,
     /// Side of the world in metres: a multiple of 256 from 512 up.
     size: f32 = placement.full_size,
     targets: density.Targets = .{},
@@ -55,6 +57,7 @@ pub const map_names = blk: {
 };
 
 pub const World = struct {
+    requested_trees: usize,
     seed: u32,
     size: f32,
     n: usize,
@@ -100,10 +103,12 @@ pub const World = struct {
 
 pub fn generate(gpa: std.mem.Allocator, io: std.Io, p: Params) !World {
     if (p.size < 512 or @rem(p.size, region_size) != 0) return error.BadSize;
+    if (p.reference and (p.size != 8192 or p.seed != 1 or p.trees != null)) return error.ReferenceRequiresDefaultWorld;
     const n: usize = @intFromFloat(p.size / spacing);
     const seed = p.seed;
     var out: World = undefined;
     out.seed = seed;
+    out.requested_trees = p.trees orelse placement.treeCount(p.size);
     out.size = p.size;
     out.n = n;
     var clock = std.Io.Timestamp.now(io, .awake);
@@ -201,6 +206,19 @@ pub fn generate(gpa: std.mem.Allocator, io: std.Io, p: Params) !World {
             s = try stream.extract(gpa, h, n, spacing, rcv, area, water_params);
         }
         // The banks blend back to the terrain as it was before carving; `filled` is free to hold that copy.
+        if (p.reference) {
+            const site = @import("reserve.zig");
+            stream.edgeDistance(filled, n, spacing, s, 420, 421);
+            const extent: usize = @intFromFloat((site.centre[0] + 900 + p.size / 2) / spacing);
+            const north: usize = @intFromFloat((site.centre[1] - 990 + p.size / 2) / spacing);
+            const south: usize = @intFromFloat((site.centre[1] + 1580 + p.size / 2) / spacing);
+            for (north..south) |z| for (0..extent) |x| {
+                const wx = @as(f32, @floatFromInt(x)) * spacing - p.size / 2;
+                const wz = @as(f32, @floatFromInt(z)) * spacing - p.size / 2;
+                const j = z * n + x;
+                h[j] = site.shape(h[j], wx, wz, filled[j]);
+            };
+        }
         @memcpy(filled, h);
         stream.carve(h, filled, n, spacing, s, water_params);
         // The water is levelled on the heights as the map stores them, so it holds on the ground the engine reads.
@@ -222,8 +240,9 @@ pub fn generate(gpa: std.mem.Allocator, io: std.Io, p: Params) !World {
     out.m = m;
     out.area = area_m;
     {
-        const in = try density.Inputs.init(gpa, out.ground, area_m, hand_m, valley_m, s, seed);
+        var in = try density.Inputs.init(gpa, out.ground, area_m, hand_m, valley_m, s, seed);
         defer in.deinit(gpa);
+        in.reference = p.reference;
         for (&out.maps) |*map| map.* = try gpa.alloc(u8, m * m);
         out.calibration = try density.build(gpa, in, p.targets, out.maps[density.kinds.len], out.maps[0..density.kinds.len]);
         cover.build(in, out.maps[0..density.kinds.len], out.maps[density.kinds.len], out.maps[density.kinds.len + 1 ..]);
@@ -232,7 +251,7 @@ pub fn generate(gpa: std.mem.Allocator, io: std.Io, p: Params) !World {
     Lap.lap(&out, io, &clock, 4);
 
     // 6. Placement.
-    out.placed = try placement.place(gpa, .{ .size = p.size, .seed = seed, .ground = out.ground, .water = out.water, .maps = out.densityMaps(), .trees = placement.treeCount(p.size) });
+    out.placed = try placement.place(gpa, .{ .size = p.size, .seed = seed, .ground = out.ground, .water = out.water, .maps = out.densityMaps(), .trees = out.requested_trees, .reference = p.reference, .mixed = p.forms[@backingInt(placement.Kind.beech)] != null });
     errdefer out.placed.deinit(gpa);
     Lap.lap(&out, io, &clock, 5);
 
@@ -294,7 +313,12 @@ pub fn write(gpa: std.mem.Allocator, io: std.Io, w: World, dir: std.Io.Dir) !Wri
     };
     var densest: u32 = 0;
     const k = placement.kind_count;
-    for (0..w.grid.side * w.grid.side) |i| densest = @max(densest, w.grid.starts[(i + 1) * k] - w.grid.starts[i * k]);
+    const sizes = try gpa.alloc(u32, w.grid.side * w.grid.side);
+    defer gpa.free(sizes);
+    for (sizes, 0..) |*size, i| {
+        size.* = w.grid.starts[(i + 1) * k] - w.grid.starts[i * k];
+        densest = @max(densest, size.*);
+    }
     const index_bytes = try format.writeIndex(gpa, .{
         .seed = w.seed,
         .size = w.size,
@@ -312,6 +336,7 @@ pub fn write(gpa: std.mem.Allocator, io: std.Io, w: World, dir: std.Io.Dir) !Wri
         .densest = densest,
         .kinds = .of(&kind_names),
         .kind_totals = &totals,
+        .region_counts = sizes,
     });
     defer gpa.free(index_bytes);
     result.index = try Out.file(&sha, io, dir, "index.bin", index_bytes);

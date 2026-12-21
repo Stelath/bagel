@@ -31,11 +31,102 @@ From `samples/forest`:
 | `zig build run -Dgpu=vulkan` | Forces Vulkan on macOS (see below). |
 | `zig build run -Dassets=<folder>` | Bakes models downloaded to a folder on your machine in place of the stand-in meshes (below). |
 
-The forest's four meshes (a broadleaf tree, a fir, a shrub and a boulder) are stand-ins that `tools/stand_ins.zig` generates at build time, textures included, so the repository holds no models and the build downloads none. `-Dassets` replaces them with models you download yourself. The folder must hold [Poly Haven](https://polyhaven.com)'s 2k glTF downloads as `polyhaven/models/<name>/<name>_2k.gltf` for `fir_tree_01`, `shrub_02` and `rock_moss_set_02` (with the separate alpha PNGs of the first two in their `textures/` folders), and the 2k PNG texture set `bark_brown_02` in `polyhaven/textures/`, whose colour goes on the generated broadleaf's bark. Where the folder also holds better ones, they are used instead, and the build output says which each kind comes from: `converted/broadleaf.glb`, `converted/conifer.glb` and `converted/shrub.glb` for the trees, and Megascans' Mossy Forest Boulder (its high glTF download unpacked as `fab/mossy_forest_boulder_wfstcdnaw_gltf_high/`) for the rock, with its 4096 textures. The ground's five layers are stand-ins `tools/ground.zig` generates; with `-Dassets` they are Megascans surfaces, each its 4K JPEG download unpacked as `fab/<name>_4k/`: Rocky Forest Floor (`rocky_forest_floor_vl0gbbwo`) under the trees, Forest Floor (`forest_floor_sfjmafua`) in the open, Mossy Forest Floor (`mossy_forest_floor_vfylbge`) where it is wet, River Bank Rocks (`river_bank_rocks_tcnjehgs`) on crags and steep rocky ground, and Pebble Ground (`pebble_ground_uk1medslw`) along the stream, baked at 2048; a layer whose surface the folder lacks stays the stand-in. The browser build embeds every mesh in `game.wasm`, so build it without `-Dassets`.
+`tools/stand_ins.zig` generates trees, shrubs, rocks and their textures at build time. The generated shrub and rock geometry also stand in for the fern and stump. The default build needs no downloaded models. `-Dassets` replaces them with models you download yourself. The folder must hold [Poly Haven](https://polyhaven.com)'s 2k glTF downloads as `polyhaven/models/<name>/<name>_2k.gltf` for `fir_tree_01`, `shrub_02` and `rock_moss_set_02` (with the separate alpha PNGs of the first two in their `textures/` folders), and the 2k PNG texture set `bark_brown_02` in `polyhaven/textures/`, whose colour goes on the generated broadleaf's bark. Where the folder also holds better ones, they are used instead, and the build output says which each kind comes from: `converted/broadleaf.glb`, `converted/conifer.glb` and `converted/shrub.glb` for the trees, and Megascans' Mossy Forest Boulder (its high glTF download unpacked as `fab/mossy_forest_boulder_wfstcdnaw_gltf_high/`) for the rock, with its 4096 textures. The ground's five layers are stand-ins `tools/ground.zig` generates; with `-Dassets` they are Megascans surfaces, each its 4K JPEG download unpacked as `fab/<name>_4k/`: Rocky Forest Floor (`rocky_forest_floor_vl0gbbwo`) under the trees, Forest Floor (`forest_floor_sfjmafua`) in the open, Mossy Forest Floor (`mossy_forest_floor_vfylbge`) where it is wet, River Bank Rocks (`river_bank_rocks_tcnjehgs`) on crags and steep rocky ground, and Pebble Ground (`pebble_ground_uk1medslw`) along the stream, baked at 2048; a layer whose surface the folder lacks stays the stand-in. The browser build embeds every mesh in `game.wasm`, so build it without `-Dassets`.
 
 The converted trees come from Fab's Megaplants USD downloads, by `samples/forest/tools/convert_trees.sh <folder>`, which needs [Blender](https://www.blender.org) and `usdcat` and is only for preparing these files; the build never runs it. It takes the English Oak (`fab/tree_english_oak_forest_01_usd/`) as the broadleaf and the Common Hazel (`fab/tree_common_hazel_01_usd/`) as the shrub, each brought within a triangle budget the renderer's pair lists hold, and dresses them with the Megascans texture sets it finds under `fab/`: bark in a folder named like `*oak_bark*` or `*beech_bark*`, leaves in `*oak_leaves*` or `*hazel_leaves*`, else Poly Haven's `bark_brown_02` and the leaves of `tree_small_02`. Run it again after adding sets. `tools/convert_tree.py` does one tree and says what each reduction removes.
 
-Only Metal draws the current renderer: the Vulkan and browser builds compile, but stop at the first frame with a message naming what their backend does not do yet.
+The desktop renderer runs on Metal and Vulkan. The WebGPU sample uses a smaller 2048 m world. Testing Vulkan through MoltenVK on a Mac does not establish performance on native Vulkan hardware.
+
+### Explore the forest
+
+The desktop sample uses the same seed and camera views for each quality setting. In a window, hold the right mouse button to look around, move with WASD and change height with Q and E. From `samples/forest` run
+
+```sh
+zig build run -Doptimize=ReleaseFast -- --weather partly --quality balanced
+zig build run -Doptimize=ReleaseFast -- --bench --size 1920x1080 --weather partly --quality fast
+```
+
+| Setting | Internal scale per axis | Cluster error in pixels | Grass range | Terrain range | Regional canopy starts |
+|---|---:|---:|---:|---:|---:|
+| auto | 1 up to 4 million pixels, then 2/3 | 1 | 100% | 100% | 1000 m |
+| native | 1 | 1 | 100% | 100% | 1000 m |
+| high (laptop) | 2/3 | 1.5 | 115% | 82% | 500 m |
+| balanced | 0.85 | 1.15 | 90% | 82% | 850 m |
+| fast | 2/3 | 2 | 75% | 62% | 680 m |
+
+High targets laptop play at 1920×1080 output. It uses 1280×720 internal rendering with temporal reconstruction, longer grass range and the reference scene's detailed shadows. It moves to voxel trees at 50 projected pixels and allows voxels up to three pixels wide where the available levels permit it. Balanced favours higher internal resolution. The default reference scene remains available for full-detail comparisons.
+
+The canopy distances above are for the desktop forest. To compare transitions use `--handover METRES` between zero (exclusive) and the original handover distance. The renderer still streams the original radius, so changing this value does not require a new world.
+
+Call `app.setQuality(.balanced)` after `drawWorld` to use a preset in a game. Changing it resets temporal history. Explicit `--scale` and `--error` override the preset. Turning off temporal filtering with `--without taa` uses the full output size.
+
+Use `--weather clear|partly|overcast|foggy_morning|after_rain` and optionally `--wind` with a speed in metres per second from 0 to 20. Grass and leaf motion share the weather clock. The benchmark uses a fixed step. Supply `--move DX,DY,DZ,TURN` for translation in metres and yaw in radians per frame, for both frame sequences and benchmarks.
+
+With `-Dassets` the sample uses Poly Haven's fern_02 and the Mossy Tree Stump scan if present. Otherwise it uses the generated shrub and rock geometry. The meadow's `density_flowers` map controls flowering grass tips and the color of distant patches. All downloaded and converted files stay outside the repository.
+
+### Optional summer forest
+
+The original converted assets still work. If the English oak B and European beech B USD models, bark textures and leaf atlases are available in the folders named by the script, run the following from `samples/forest` on macOS. The converter uses Blender and usdcat. It writes separate assets under `converted/summer`. Repeating the command replaces those summer files.
+
+```sh
+tools/convert_summer.sh "$HOME/3D Assets"
+zig build -Doptimize=ReleaseFast "-Dassets=$HOME/3D Assets"
+zig-out/bin/forest --time 11 --weather partly --quality fast --size 1920x1080
+```
+
+The sample selects the summer oak if present and mixes in beech where a beech scan is available. The beech uses hazel leaves when a beech atlas is unavailable. For the scanned meshes the bake allows more projected error on wood than foliage. Small ferns, stumps and rocks stop drawing below their minimum apparent diameter. The canopy bake uses the same species assignments as the streamed forest.
+
+### Summer reference environment
+
+The optional desktop scene places a 500 m square meadow, woodland terrace, path and stream bend in the default million-tree world. Wooded ridges extend beyond the site. Keep the default world size and seed and omit `-Dtrees`. The browser retains the smaller procedural world. Build the desktop scene from `samples/forest` with local scans.
+
+```sh
+# Run these conversions only once or when the source art changes.
+tools/convert_summer.sh "$HOME/3D Assets" --reference
+tools/convert_reference.sh "$HOME/3D Assets"
+zig build run -Dreference=true -Doptimize=ReleaseFast "-Dassets=$HOME/3D Assets"
+```
+
+Press 1 through 7 for the meadow, woodland, stream, pasture oak, valley path, woodland clearing and open pasture. Hold the right mouse button to look, use WASD and Q/E to fly, and use the left and right arrows for time of day. The matching capture indices are 0 through 6. For example, run `zig-out/bin/forest --frame slope.ppm --view 3 --size 1920x1080`. The default reference scene renders at full size with 0.74 pixels of cluster error, a longer grass range and a 28-pixel voxel switch. The near-field indirect light samples every second render pixel on each axis by default, every third on Balanced and every fourth on High and Fast. Both High and Fast use two indirect lighting cones per side.
+
+For laptop play after conversion, run this from `samples/forest`.
+
+```sh
+zig build run -Dreference=true -Doptimize=ReleaseFast "-Dassets=$HOME/3D Assets" -- --quality high --size 1920x1080
+```
+
+The reference conversion widens the canopy and writes its own oak and beech under `converted/reference`. It retains more lower trunk geometry and uses 2K leaf maps. Keep the same original summer scans and add the English Oak C and Silver Birch A USD files named in `tools/convert_reference.sh`, the high glTF sets for Mossy Tree Log (rdkeg) and Mossy Rock Formation (plfhy), Stones and Pebbles Pack (ukhkbediw), and the 2K Poly Haven models below. Unpack the pebble glTF into `fab/stones_and_pebbles_pack_ukhkbediw_gltf_high/`, keeping its buffer and texture paths intact. If present, the fern and Mossy Tree Stump (qdyf7) replace stand-ins. Optional texture folders under `fab/` are `silver_birch_bark`, `birch_leaves` and `beech_leaves`. Supply PNG or JPEG maps, including opacity for leaves. The defaults use beech bark and hazel leaves.
+
+```sh
+dl3d fetch polyhaven:fern_02 polyhaven:celandine_01 polyhaven:nettle_plant polyhaven:grass_medium_02 --res 2k
+dl3d fetch polyhaven:dry_branches_medium_01 polyhaven:root_cluster_02 polyhaven:rock_face_02 --res 2k
+dl3d fetch polyhaven:bark_debris_01 polyhaven:tree_stump_01 polyhaven:dead_tree_trunk_02 polyhaven:coastal_cliff_04 polyhaven:shrub_sorrel_01 polyhaven:rock_moss_set_02 --res 2k --format gltf
+dl3d fetch polyhaven:forest_leaves_03 polyhaven:leafy_grass --res 2k --format jpg
+```
+
+The two conversion commands above recalibrate opaque leaf texels in linear light before baking. Rerun them for an older reference conversion. The new default is 08:09 solar time. Use the same view and time to compare the nearby bounce with the voxel estimate alone.
+
+```sh
+zig-out/bin/forest --frame woodland.ppm --size 1920x1080 --view 1
+zig-out/bin/forest --frame voxel-only.ppm --size 1920x1080 --view 1 --without screen-bounce
+zig-out/bin/forest --frame gravel.ppm --size 1920x1080 --look "-2862,127.79,-2432.25,-2860,127.10,-2431.90"
+```
+
+The sample checks manually installed files first, then `dl3d/sources/<provider>/<id>/files` under the asset root for matching Poly Haven and Fab files. Use the listed folder names as Fab IDs for optional textures. Keep acquired art, manifests and generated binaries outside Git. The sample bakes its own node selections and budgets. To bake independent assets from another project, run `zig build bakers` at the engine root, then point `dl3d bake` at the resulting `zig-out/bin` with `--bin`.
+
+### Reproduce measurements
+
+Build the sample in ReleaseFast mode and pass its executable to `tools/compare.py` with a new output directory. The tool uses the Python standard library. It runs serially and writes the raw logs, a CSV with GPU and frame times plus geometry counts, and optional sequences for the meadow, wildflower slope, woodland, stream bank and ridge.
+
+```sh
+zig build -Doptimize=ReleaseFast
+python3 tools/compare.py zig-out/bin/forest .zig-cache/forest-baseline --runs 3 --frames 12
+python3 tools/compare.py zig-out/bin/forest .zig-cache/forest-fast --quality fast --sizes 1920x1080
+```
+
+Measurements report the output and internal size, average wall and GPU time, and percentiles of CPU-side frame intervals with one frame in flight. Compare each view independently. Check the draw counts, streaming range and indirect lighting list before trusting timing results. The demo routes assume the default 8192 m desktop world and seed 1.
+
+For density experiments use `zig build world -Dworld-size=1024 -Dtrees=28000`. Both options also affect the desktop game build. The generator enforces spacing and reports `NotEnoughRoomForTrees` if the requested count cannot fit. The browser world retains its normal size and tree count.
 
 The first build downloads the official Slang shader compiler for the build machine (60 to 85 MB, once). Nothing else needs installing to build. Build machines can be macOS, Linux or Windows on x86_64 or aarch64; only macOS on Apple Silicon has been run so far.
 
@@ -83,7 +174,7 @@ try app.addInstances(tree, instances);
 
 Desktop builds install each baked mesh beside the executable (`zig-out/bin/tree.bglm`) and read it at run time, so keep the two together; the browser build embeds it in `game.wasm`. Material textures must be square with a power-of-two side. The bake halves any larger than 4096 texels (set `.max_texture_size` on the mesh for a lower limit; the browser build bakes again at most 1024) and stores them block-compressed: base colour and metallic-roughness as BC7, normal maps as BC5. Each texture is drawn at its own size, up to `app.renderer.texture_size` texels (4096 unless the game sets it before the first frame); a browser without BC textures gets them decoded at load.
 
-Foliage, the mesh's two-sided alpha-tested materials, is drawn at 1.5 times the error of the rest, so leaves switch to coarser levels sooner while wood, rock and terrain keep one pixel; set `.foliage_error` on the mesh to change that (1 for no difference), and `.wood_error` likewise for the other materials, which the forest's scanned trees set to 2. An alpha test that would pass over at least 99.5% of a material's area is dropped by the bake, which prints each material's share.
+Foliage, the mesh's two-sided alpha-tested materials, is drawn at 1.5 times the error of the rest, so leaves switch to coarser levels sooner while wood, rock and terrain keep one pixel; set `.foliage_error` on the mesh to change that (1 for no difference), and `.wood_error` likewise for the other materials. The summer oak and beech use 2 for foliage and 3 for wood. An alpha test that would pass over at least 99.5% of a material's area is dropped by the bake, which prints each material's share.
 
 `app.environment` is what the scene is lit by, read every frame: the time of day, date and latitude place the sun, `exposure` is the exposure value (15 for full sun; `environment.meteredExposure()` gives one that follows the sun and sky), and `tone_curve` picks AgX (the default) or ACES.
 

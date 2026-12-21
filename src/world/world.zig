@@ -1,7 +1,7 @@
 //! A baked world at run time: its index, the ground height on the CPU, its stream lines, and its placement
 //! regions loaded and released around the camera.
 //!
-//! Loaded instances live in fixed-size slots of one flat array, sized when the world opens, so a GPU
+//! Loaded instances live in stable slots of one flat array, sized when the world opens, so a GPU
 //! instance buffer can mirror it: each `update` reports the slots that changed, and nothing else moves.
 //! A slot holds one region's instances grouped by kind; a kind is an index into `index.kinds`.
 //! On desktop, region files are read and checked on one worker thread and `update` never waits on the
@@ -88,7 +88,11 @@ pub const World = struct {
     stream: []const format.StreamLine,
     /// Regions nearer than this to the camera, in metres on the ground plane, are loaded.
     radius: f32,
-    /// `slot_count` slots of `slot_capacity` instances each; see `Change` for what is in them.
+    /// Slot ranges in the shared array. A few especially dense regions can have
+    /// their own reserved slots after the general pool. No relocation during IO.
+    offsets: []const u32,
+    dedicated: []const u32,
+    /// Maximum slot capacity, used to size upload scratch.
     instances: []shared.Instance,
     slot_capacity: u32,
     slot_count: u32,
@@ -152,11 +156,16 @@ pub const World = struct {
         // this many regions a side; up to `regions_per_update` more may still be in flight.
         const box: usize = @intFromFloat(@min(@as(f32, @floatFromInt(side)), @ceil(2 * (radius + hysteresis) / w.index.region_size) + 1));
         w.slot_count = @intCast(@min(side * side, box * box + regions_per_update));
+        if (w.index.densest > std.math.maxInt(u32) - slot_granule) return error.WorldTooLarge;
         w.slot_capacity = std.mem.alignForward(u32, @max(w.index.densest, 1), slot_granule);
         // The two large arrays come from `gpa`, not the arena, which would round them up by half.
-        w.instances = try gpa.alloc(shared.Instance, @as(usize, w.slot_count) * w.slot_capacity);
+        const layout = try planSlots(a, w.index.region_counts, w.slot_count, w.slot_capacity);
+        w.offsets = layout.offsets;
+        w.dedicated = layout.dedicated;
+        w.slot_count = @intCast(layout.offsets.len - 1);
+        w.instances = try gpa.alloc(shared.Instance, layout.offsets[w.slot_count]);
         errdefer gpa.free(w.instances);
-        w.slots = .{ .instances = w.instances, .starts_all = try a.alloc(u32, w.slot_count * (kinds + 1)), .capacity = w.slot_capacity, .kinds = @intCast(kinds), .side = @intCast(side) };
+        w.slots = .{ .instances = w.instances, .starts_all = try a.alloc(u32, w.slot_count * (kinds + 1)), .offsets = w.offsets, .counts = w.index.region_counts, .kinds = @intCast(kinds), .side = @intCast(side) };
         w.state = try a.alloc(State, w.slot_count);
         @memset(w.state, .free);
         w.slot_region = try a.alloc(u32, w.slot_count);
@@ -242,7 +251,9 @@ pub const World = struct {
         const wanted = w.nearestMissing(px, pz, regions_per_update - pending);
         for (wanted) |c| {
             // There is one: shown regions lie within the reach and at most `regions_per_update` more are pending.
-            const slot = std.mem.indexOfScalar(State, w.state, .free).?;
+            const common = w.slot_count - w.dedicated.len;
+            const slot = if (std.mem.indexOfScalar(u32, w.dedicated, c.region)) |idx| common + idx else std.mem.indexOfScalar(State, w.state[0..common], .free).?;
+            std.debug.assert(w.state[slot] == .free);
             w.state[slot] = .loading;
             w.slot_region[slot] = c.region;
             w.region_slot[c.region] = @intCast(slot);
@@ -372,7 +383,8 @@ const Slots = struct {
     instances: []shared.Instance,
     /// Kind count + 1 entries per slot.
     starts_all: []u32,
-    capacity: u32,
+    offsets: []const u32,
+    counts: []align(1) const u32,
     kinds: u32,
     side: u32,
 
@@ -383,8 +395,8 @@ const Slots = struct {
     /// Checks a region file against the index and copies its instances and kind ranges into `slot`.
     fn fill(s: Slots, region: u32, slot: u32, bytes: []const u8) !void {
         const r = try format.readRegion(bytes);
-        if (r.x != region % s.side or r.z != region / s.side or r.counts.len != s.kinds or r.instances.len > s.capacity) return error.RegionDoesNotMatchIndex;
-        const first = slot * s.capacity;
+        if (r.x != region % s.side or r.z != region / s.side or r.counts.len != s.kinds or r.instances.len > s.offsets[slot + 1] - s.offsets[slot] or (s.counts.len != 0 and s.counts[region] != r.instances.len)) return error.RegionDoesNotMatchIndex;
+        const first = s.offsets[slot];
         @memcpy(std.mem.sliceAsBytes(s.instances[first..][0..r.instances.len]), std.mem.sliceAsBytes(r.instances));
         const st = s.starts(slot);
         st[0] = first;
@@ -675,4 +687,54 @@ test "streaming while the worker races the camera" {
     for (0..max_wait + 1) |_| _ = try m.step(p, true);
     try m.contents();
     try m.leave();
+}
+
+const SlotPlan = struct { offsets: []u32, dedicated: []u32 };
+
+/// Try reserving the k largest regions individually. The rest still have a full
+/// pool for the camera footprint plus pending reads. Never exceed the old size.
+fn planSlots(a: std.mem.Allocator, counts: []align(1) const u32, limit: u32, maximum: u32) !SlotPlan {
+    const Ranking = struct {
+        fn larger(c: []align(1) const u32, i: u32, j: u32) bool {
+            return c[i] > c[j] or (c[i] == c[j] and i < j);
+        }
+        fn capacity(n: u32) u32 {
+            return std.mem.alignForward(u32, @max(n, 1), slot_granule);
+        }
+    };
+    const order = try a.alloc(u32, counts.len);
+    defer a.free(order);
+    for (order, 0..) |*idx, i| idx.* = @intCast(i);
+    std.mem.sort(u32, order, counts, Ranking.larger);
+    var best: u64 = @as(u64, limit) * maximum;
+    var extra: u64 = 0;
+    var take: usize = 0;
+    var common = maximum;
+    for (order, 0..) |idx, k| {
+        const cap = Ranking.capacity(counts[idx]);
+        const cost = extra + @as(u64, limit) * cap;
+        if (cost < best) {
+            best = cost;
+            take = k;
+            common = cap;
+        }
+        extra += cap;
+        if (extra >= best) break;
+    }
+    if (best > std.math.maxInt(u32)) return error.WorldTooLarge;
+    const offsets = try a.alloc(u32, limit + take + 1);
+    errdefer a.free(offsets);
+    offsets[0] = 0;
+    for (0..limit) |i| offsets[i + 1] = offsets[i] + common;
+    for (order[0..take], limit..) |idx, i| offsets[i + 1] = offsets[i] + Ranking.capacity(counts[idx]);
+    return .{ .offsets = offsets, .dedicated = try a.dupe(u32, order[0..take]) };
+}
+
+test "one exceptionally dense region only grows one slot" {
+    const a = std.testing.allocator;
+    const plan = try planSlots(a, &.{ 100, 100, 45000, 100, 100, 100 }, 4, 45056);
+    defer a.free(plan.offsets);
+    defer a.free(plan.dedicated);
+    try std.testing.expectEqualSlices(u32, &.{2}, plan.dedicated);
+    try std.testing.expectEqualSlices(u32, &.{ 0, 128, 256, 384, 512, 45568 }, plan.offsets);
 }

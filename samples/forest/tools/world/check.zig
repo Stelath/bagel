@@ -11,13 +11,16 @@ const World = world_.World;
 pub fn verify(w: World) !void {
     var trees: usize = 0;
     for (w.placed.instances, w.placed.kinds) |inst, k| {
-        trees += @intFromBool(k == .broadleaf or k == .conifer);
+        trees += @intFromBool(k.isTree());
         if (inst.position[1] != w.ground.height(inst.position[0], inst.position[2])) return error.InstanceOffGround;
         const rule = placement.rules.get(k);
-        if (w.ground.slope(inst.position[0], inst.position[2]) > rule.max_slope) return error.InstanceTooSteep;
+        if (w.ground.slope(inst.position[0], inst.position[2]) > rule.max_slope) {
+            std.log.err("{t} at {any} exceeds maximum slope {d}", .{ k, inst.position, rule.max_slope });
+            return error.InstanceTooSteep;
+        }
         if (w.water.edge(inst.position[0], inst.position[2]) < rule.water) return error.InstanceInWater;
     }
-    if (trees != placement.treeCount(w.size)) return error.WrongTreeCount;
+    if (trees != w.requested_trees) return error.WrongTreeCount;
 }
 
 pub fn report(gpa: std.mem.Allocator, out: *std.Io.Writer, w: World, written: world_.Written) !void {
@@ -52,10 +55,12 @@ pub fn report(gpa: std.mem.Allocator, out: *std.Io.Writer, w: World, written: wo
 
     var counts: [placement.kind_count]usize = @splat(0);
     for (w.placed.kinds) |k| counts[@backingInt(k)] += 1;
-    try out.print("instances: broadleaf {d}, conifer {d} ({d:.1}% of trees), shrub {d}, rock {d}; trees from {d} candidates, threshold {d:.3}\n", .{
-        counts[0], counts[1], 100 * pct(counts[1], @floatFromInt(counts[0] + counts[1])), counts[2], counts[3], w.placed.tree_candidates, w.placed.tree_threshold,
+    try out.print("instances: oak {d}, beech {d}, conifer {d} ({d:.1}% of trees), shrub {d}, rock {d}; trees from {d} candidates, threshold {d:.3}\n", .{
+        counts[0], counts[@backingInt(placement.Kind.beech)], counts[1], 100 * pct(counts[1], @floatFromInt(w.requested_trees)), counts[2], counts[3], w.placed.tree_candidates, w.placed.tree_threshold,
     });
 
+    try out.print("birch {d}, pasture oak {d}\n", .{ counts[@backingInt(placement.Kind.birch)], counts[@backingInt(placement.Kind.pasture_oak)] });
+    try out.print("understory: {d} ferns, {d} stumps\n", .{ counts[@backingInt(placement.Kind.fern)], counts[@backingInt(placement.Kind.stump)] });
     const side = w.grid.side;
     const per = try gpa.alloc(u32, side * side);
     defer gpa.free(per);

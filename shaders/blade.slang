@@ -24,6 +24,7 @@ struct GrassBlade {
     float width; // at the root, metres
     float hue;
     uint layer;
+    uint variant;
     float fade; // `grassBlend` at its root
 #ifdef WIND
     float2 wind; // xz: the tip's lean along the wind, over its height
@@ -37,14 +38,24 @@ GrassBlade grassBlade(Grass g, uint4 b, float3 eye) {
     float angle = float((b.w >> 11) & 255) / 256 * 2 * PI;
     k.lean = float3(cos(angle), 0, sin(angle));
     k.across = float3(-k.lean.z, 0, k.lean.x);
-    k.bend = 0.15 + 0.45 * hash01(b.xz, 12);
+    k.bend = 0.27 + 0.73 * hash01(b.xz, 12);
     float d = length(k.root - eye);
     k.width = WIDTH * (0.7 + 0.6 * hash01(b.xz, 13)) * max(d, g.near) / g.near / grassKept(g, d);
     k.hue = hash01(b.xz, 14);
     k.layer = (b.w >> 19) & 7;
     k.fade = grassBlend(g, d);
+    k.variant = (b.w >> 22) & 3;
+    if (k.variant == 1) {
+        k.width *= lerp(3.2, 1, k.fade);
+        k.bend += 0.28;
+    }
+    if (k.variant == 3) {
+        k.width = k.height * (0.25 + 0.18 * k.hue);
+        k.bend = 0.62 + 0.28 * hash01(uint2(b.x, b.w), 44);
+    }
+    if (k.variant == 2) k.bend *= 0.4;
 #ifdef WIND
-    k.wind = g.wind.xz * (float(b.w >> 22) / 1024 * GRASS_SWAY);
+    k.wind = g.wind.xz * (float(b.w >> 24) / 255.0 * GRASS_SWAY);
 #endif
     return k;
 }
@@ -54,6 +65,7 @@ GrassBlade grassBlade(Grass g, uint4 b, float3 eye) {
 float3 grassAlong(GrassBlade k, float t, out float3 face) {
     float3 up = float3(0, 1, 0);
     float3 p1 = k.root + up * k.height;
+    if (k.variant == 3) p1 = k.root + (up * 0.63 + k.lean * 0.22) * k.height;
     // shortcut: the anti-aliasing reprojects grass from depth alone, under wind too; recompute the lean there from the
     // root under the pixel if swaying grass smears.
 #ifdef WIND
@@ -82,6 +94,27 @@ float3 shadeGrass(Grass g, GrassBlade k, float3 p, float3 face, float3 round, fl
     s.position = p;
     s.normal = normalize(lerp(normalize(f + round + up * UP), up, k.fade));
     s.base_color = lerp(l.colour.rgb * tint * lerp(ROOT_COLOUR, 1, t), l.far.rgb, k.fade);
+    if (l.flowers.x > 0) {
+        float swath = valueNoise(k.root.xz * float2(0.11,0.19), 1024, 195);
+        float clump = valueNoise(k.root.xz * 2.7, 1024, 196);
+        float tip = smoothstep(0, 0.82, t);
+        float3 variation = lerp(float3(0.76,0.86,0.85), float3(1.19,1.13,1.04), swath);
+        s.base_color *= lerp(variation * (0.31 + 0.68 * tip + 0.33 * clump), float3(1), k.fade);
+    }
+    if (k.variant == 2) {
+        float3 petal = lerp(float3(1, 0.52, 0.035), float3(1, 0.94, 0.66), k.hue);
+        float h = (t - 0.86) / 0.14;
+        float w = length(round) / ROUND;
+        float d2 = h * h + w * w * saturate(1 - h * h);
+        petal = lerp(float3(0.82, 0.34, 0.016), petal, smoothstep(0.04, 0.20, d2));
+        s.base_color = lerp(s.base_color, petal, smoothstep(0.71, 0.76, t) * (1 - k.fade));
+    }
+    if (k.variant == 3) {
+        float side = length(round);
+        float rib = 1 - smoothstep(0, 0.05, side);
+        float vein = rib + 0.42 * pow(saturate(cos(t * 38 - side * 6)), 6);
+        s.base_color *= (0.56 + 0.72 * t) * (1 + 0.35 * vein);
+    }
     s.metallic = 0;
     // Rougher with the fade, as the ground.
     s.roughness = lerp(0.7, 1, saturate(2 * k.fade));

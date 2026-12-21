@@ -50,5 +50,41 @@ float4 vs_main(uint vid : SV_VertexID) : SV_Position {
 [shader("fragment")]
 float4 fs_main(float4 position : SV_Position) : SV_Target {
     float3 c = scene.Load(int3(int2(position.xy), 0)).rgb * (tone.exposure * exp2(-adapted[0]));
-    return float4(tone.curve == 0 ? agx(c) : srgbEncode(acesFitted(c)), 1);
+    if (tone.curve == 1) return float4(srgbEncode(acesFitted(c)), 1);
+    float3 mapped = agx(c);
+    if (tone.curve == 2) {
+        // Smooth S curve, preserving both endpoints of the display range.
+        mapped = lerp(mapped, mapped * mapped * (3 - 2 * mapped), 0.36);
+    }
+    if (tone.curve == 3) {
+        // Limit detail recovery in log luminance. Never add colour fringes at
+        // leaf edges or amplify a specular sample outside its neighbourhood.
+        const float3 luma = float3(0.2126, 0.7152, 0.0722);
+        uint width, height;
+        scene.GetDimensions(width, height);
+        int2 last = int2(width, height) - 1;
+        int2 p = int2(position.xy);
+        float y = dot(c, luma);
+        float product = 1;
+        float3 bloom = 0;
+        float exposure = tone.exposure * exp2(-adapted[0]);
+        const int2 offsets[4] = { int2(-1,0), int2(1,0), int2(0,-1), int2(0,1) };
+        [unroll] for (int j=0; j<4; j++) {
+            float3 neighbour = scene.Load(int3(clamp(p + offsets[j], int2(0,0), last), 0)).rgb;
+            neighbour *= exposure;
+            product *= 0.015 + max(0, dot(neighbour,luma));
+            // Short, soft halation from bright gaps between the leaves.
+            bloom += min(max(neighbour - 0.8, 0), 3);
+        }
+        float detail = clamp(log2(0.015 + max(y,0)) - log2(product) * 0.25, -0.9, 0.9);
+        mapped = agx(c * exp2(0.33 * detail) + 0.005 * bloom);
+        float gray = dot(mapped, luma);
+        mapped = lerp(mapped, mapped * mapped * (3 - 2 * mapped), lerp(0.23, 0.76, smoothstep(0.12, 0.46, gray)));
+        // Compress yellow-green highlights while keeping deep foliage cool.
+        float green = smoothstep(0.015, 0.17, mapped.g - max(mapped.r, mapped.b));
+        float leaf = green * (1 - smoothstep(0.36, 0.63, gray));
+        mapped *= lerp(float3(1), float3(0.86,0.92,1.05), leaf);
+        mapped = saturate(lerp(dot(mapped, luma).xxx, mapped, 1.01 - 0.13 * green - 0.12 * smoothstep(0.48, 0.9, gray)));
+    }
+    return float4(mapped, 1);
 }
