@@ -230,6 +230,35 @@ pub const App = struct {
         self.renderer.history = null;
     }
 
+    /// Forgets all that earlier frames left behind, the world's loaded regions too, so the frames after it are those of a
+    /// game just started: for still images of several places from one run.
+    pub fn restart(self: *App) !void {
+        self.cameraCut();
+        const r = &self.renderer;
+        const c = &r.clipmap;
+        c.built = @splat(null);
+        c.stale = @splat(false);
+        c.lit = null;
+        c.resweep = true;
+        c.next = 0;
+        c.last = null;
+        c.frame = 0;
+        c.probes_valid = false;
+        r.cascades.drawn = @splat(null);
+        r.cascades.swept = null;
+        r.cascades.next = 0;
+        r.sky.clouds = .{ 0, 0 };
+        r.sky.clouds_at = null;
+        r.sky.built = null;
+        if (r.water) |*w| w.time = 0;
+        for (self.cover.items) |*layer| layer.center = null;
+        // From out of the world's reach every region is released, so the next load fills the slots in a first load's order.
+        const camera = self.camera.position;
+        self.camera.position = @splat(1e6);
+        try self.loadWorld();
+        self.camera.position = camera;
+    }
+
     /// Fixed output-independent presets. Apply after opening the world.
     pub fn setQuality(self: *App, quality: Quality) void {
         const taa = &self.renderer.taa;
