@@ -2,6 +2,7 @@
 zig-out/
 zig-pkg/
 .DS_Store
+__pycache__/
 # Private research notes: kept locally, never committed.
 docs/research/
 # Worktrees of agents working in parallel.

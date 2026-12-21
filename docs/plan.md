@@ -1718,7 +1718,7 @@ Weather part 1 reached main in `8fd5069` while the review was underway. The inte
 - **Resize and banks.** The blade buffers reserve two times the 1080-row capacity. The renderer repartitions them as the projection changes and caps the distance scale at two. This avoids changing bindings mid-frame at the cost of about 21 MB of blade and lighting storage. A sparse 4 m grid takes the highest water vertex of every overlapping triangle bounding box. Grass roots below that conservative bound are rejected. This can leave dry pockets bare on steep banks.
 - **Motion.** Wind deforms two-sided alpha-tested foliage in visibility and resolve, and the temporal filter reconstructs the previous leaf position from the nearest depth and ID. Grass receives a more responsive blend. Its roots stay fixed. Cached shadows use the rest pose. The current implementation leaves opaque wood and distant voxels still. Weather and ripples advance by elapsed time during play and a fixed step during capture.
 - **Water and sky.** The source extension fades into the dry scene. Screen-edge reflection fades use a smooth curve and local irradiance reduces bright fallback reflections in shade. The sky takes two more samples above the base of the cloud layer. It still uses a layer approximation.
-- **Quality.** See the [sample options](../README.md#explore-the-forest) and [comparison tool](../samples/forest/tools/compare.py). Each setting fixes the internal resolution scale, cluster error and blade range. An explicit scene scale or error overrides that setting.
+- **Quality.** See the [sample options](../samples/forest/README.md#explore-the-forest) and [comparison tool](../samples/forest/tools/compare.py). Each setting fixes the internal resolution scale, cluster error and blade range. An explicit scene scale or error overrides that setting.
 
 ### Validation on M1 Pro
 
@@ -1806,7 +1806,7 @@ An additional Fast trial at 62.5% scale gave 9.37, 7.54 and 6.04 ms at 1080p out
 
 ## Desktop reference environment
 
-The [reference build](../README.md#summer-reference-environment) uses a seed-one, million-tree world. Keep downloaded scans and generated art outside Git. Use cameras 0 and 1 for eye-level comparisons and cameras 2 through 4 for the banks, the open hillside and the trail. Capture at native quality with fixed time, weather and camera, then compare moving shots before making geometry or resolution tradeoffs.
+The [reference build](../samples/forest/README.md#summer-reference-environment) uses a seed-one, million-tree world. Keep downloaded scans and generated art outside Git. Use cameras 0 and 1 for eye-level comparisons and cameras 2 through 4 for the banks, the open hillside and the trail. Capture at native quality with fixed time, weather and camera, then compare moving shots before making geometry or resolution tradeoffs.
 
 ### Woodland and meadow visual pass
 
@@ -1819,7 +1819,7 @@ The [reference build](../README.md#summer-reference-environment) uses a seed-one
 
 ### Canopy light and stream banks
 
-The reference scene enables a screen-space visibility and bounce estimate within 1.15 m, fading out as the camera recedes. Six rotating slices mark occupied directions with 32-bit masks. Nearby surfaces contribute radiance from the previous linear scene after reprojection and a distance check. Open directions retain the voxel estimate. The first frame after a cut uses the clipmap alone. This is an approximation of directional visibility. Offscreen surfaces still depend on the clipmap. Compare the two modes using the [capture commands](../README.md#summer-reference-environment).
+The reference scene enables a screen-space visibility and bounce estimate within 1.15 m, fading out as the camera recedes. Six rotating slices mark occupied directions with 32-bit masks. Nearby surfaces contribute radiance from the previous linear scene after reprojection and a distance check. Open directions retain the voxel estimate. The first frame after a cut uses the clipmap alone. This is an approximation of directional visibility. Offscreen surfaces still depend on the clipmap. Compare the two modes using the [capture commands](../samples/forest/README.md#summer-reference-environment).
 
 The reference conversion measures each atlas over opaque pixels, scales linear reflectance towards a summer palette, then derives the clustered, voxel and distant data from those materials. A variation field changes the tint per stand and tree. Both leaf representations share a forward transmission lobe. The distant canopy reads colour at the first occupied point and estimates sunlight through neighbouring crowns beyond the cascades. Negative alpha cutoffs preserve the foliage classification for wind and motion vectors. The two closest cascades use finer casters, and the mist samples sunlight along the sightline.
 
@@ -1829,7 +1829,7 @@ Both Metal and MoltenVK completed 487 checks on the revised scene. The Vulkan va
 
 ### Laptop High and close-up lighting
 
-Run the [desktop sample](../README.md#summer-reference-environment) with `--quality high --size 1920x1080`. This retains the million-tree world, all four sun cascades, fine near casters, voxel GI, nearby bounce, the water pass and procedural grass. It reconstructs 1920×1080 from 1280×720. The full-resolution reference settings remain the sample default without an explicit preset. Use matching times of day and compare both the tree line and the foreground.
+Run the [desktop sample](../samples/forest/README.md#summer-reference-environment) with `--quality high --size 1920x1080`. This retains the million-tree world, all four sun cascades, fine near casters, voxel GI, nearby bounce, the water pass and procedural grass. It reconstructs 1920×1080 from 1280×720. The full-resolution reference settings remain the sample default without an explicit preset. Use matching times of day and compare both the tree line and the foreground.
 
 - Close up, a sector whose previous surface cannot be confirmed retains the voxel estimate. The shader compares against the previous jittered projection, discounts thin occluders and bounds changes relative to available diffuse irradiance. Grass uses the voxel light directly. Four rotating directions with five distances cover the near field. Screen-space influence fades out between 9 and 32 m. Changing the sample spacing invalidates GI history.
 - Screen-space contact shadows still apply to the grass and terrain. Direct light also uses the cached sun cascades. The far-region maps carry crown height, opacity, normal moments and material data. The shader samples those maps without per-tree instances. Palette calibration covers the summer leaves and selected ground surfaces.
@@ -1858,7 +1858,7 @@ Before the last ground-cover and cirrus changes, the M1 Pro Metal woodland bench
 
 ### Previous summer lighting and woodland detail
 
-That revision had six first-person stops across quality settings. Keys 1–5 retain the original ground-relative viewpoints. Key 6 looks across a brighter opening from the woodland terrace. The gallery adds a low stream-bed view. The [build instructions](../README.md#summer-reference-environment) list the local scans.
+That revision had six first-person stops across quality settings. Keys 1–5 retain the original ground-relative viewpoints. Key 6 looks across a brighter opening from the woodland terrace. The gallery adds a low stream-bed view. The [build instructions](../samples/forest/README.md#summer-reference-environment) list the local scans.
 
 The 8 km world still contains 1,000,000 trees. The index and the 1,024 region files agree on 435,583 ordinary oaks, 235,491 conifers, 328,147 beech, 772 birch and seven pasture oaks. Ferns, sorrel, mossy rock and deadwood in the detailed woodland depend on the baked crown cover, moisture, slope and bank weights. The leaf layer uses normal and height maps. Branches, roots, bark fragments and the larger debris have geometry. The river check found no exposed ribbon edges among 56,260 bank sides. Low terrain behind 975 of those sides remains a diagnostic.
 

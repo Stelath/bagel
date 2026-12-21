@@ -1,6 +1,6 @@
 # Forest rendering and validation
 
-The desktop reference scene uses the 1 km × 1 km area from (−3450, −3000) to (−2450, −2000) in the surrounding 8192 m world. The sample owns placement, camera settings and environment presets. All effects and upscalers live in the engine. See the [build and launch instructions](../README.md#temporal-rendering).
+The desktop reference scene uses the 1 km × 1 km area from (−3450, −3000) to (−2450, −2000) in the surrounding 8192 m world. The sample owns placement, camera settings and environment presets. All effects and upscalers live in the engine. See the [build and launch instructions](../samples/forest/README.md#temporal-rendering).
 
 ## How the updated image is made
 
@@ -19,11 +19,11 @@ The forest opts into `app.setEffects(.{ .irradiance_volume = true })`. A 32 × 1
 
 The GI filter widens to a second ring in unstable regions and reduces history when the gathered lighting changes rapidly. Compare with `--without probes`, which also turns off those refinements. Fast keeps the cheaper cone path. The volume does not rely on a ray tracing API. The existing furnace test checks the volume in isotropic light.
 
-The camera belongs to the forest sample. Ground movement projects heading onto the horizontal plane, compensates for slope and derives height from the same triangle split as terrain rendering. There is no rigid-body collision. The renderer stays independent of the sample. See the [camera controls and offline capture commands](../README.md#temporal-rendering).
+The camera belongs to the forest sample. Ground movement projects heading onto the horizontal plane, compensates for slope and derives height from the same triangle split as terrain rendering. There is no rigid-body collision. The renderer stays independent of the sample. See the [camera controls and offline capture commands](../samples/forest/README.md#temporal-rendering).
 
 ## Leaf silhouettes and riverbanks
 
-The reference conversion fits curved grids to individual leaves before expanding the USD prototypes. It uses eight triangles per leaf on the trees and twelve on hazel. A fitted patch follows the original leaf axes and retains the base as it scales. The colour texture carries measured opacity with a cutoff of 0.45. At full detail, the cutout defines the teeth and lobes. Palette-only conversion still uses geometry. Rebuild instructions and the fallback asset paths are in the [sample guide](../README.md#summer-reference-environment).
+The reference conversion fits curved grids to individual leaves before expanding the USD prototypes. It uses eight triangles per leaf on the trees and twelve on hazel. A fitted patch follows the original leaf axes and retains the base as it scales. The colour texture carries measured opacity with a cutoff of 0.45. At full detail, the cutout defines the teeth and lobes. Palette-only conversion still uses geometry. Rebuild instructions and the fallback asset paths are in the [sample guide](../samples/forest/README.md#summer-reference-environment).
 
 The reference world computes gravel from the signed distance to the channel, with wider bars in some stretches. Previously the conservative mask for underwater grass also covered the neighboring 4 m map cells. The visible gravel now tapers out by 3 m before interpolation. Riparian trees require at least 4.4 m of channel clearance and shrubs at least 3.15 m. Placement and the world verifier check the interpolated gravel weight too. The engine separately checks the water ribbon level for scattered ground cover and procedural blades. This is conservative in steep channels and does not simulate flooding.
 
