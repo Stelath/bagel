@@ -279,6 +279,13 @@ pub fn readMap(x: Index, bytes: []const u8) Error![]const u8 {
     return bytes;
 }
 
+/// Average the four crown samples above a ground texel. Shape must already be validated.
+pub fn canopyCover(shape: []const u8, side: usize, i: usize) u8 {
+    const stride = side * 8;
+    const k = 8 * (i % side) + 2 * stride * (i / side) + 1;
+    return @intCast((@as(u32, shape[k]) + shape[k + 4] + shape[k + stride] + shape[k + stride + 4]) / 4);
+}
+
 pub const canopy_height_unit = 0.25;
 
 // Stream -----------------------------------------------------------------------------------------

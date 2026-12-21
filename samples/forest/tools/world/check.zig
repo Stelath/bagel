@@ -9,6 +9,7 @@ const World = world_.World;
 /// The exact tree count; every instance on the ground the CPU query gives, on ground no steeper than
 /// its kind allows, and out of the water by its kind's margin.
 pub fn verify(w: World) !void {
+    const maps = w.densityMaps();
     var trees: usize = 0;
     for (w.placed.instances, w.placed.kinds) |inst, k| {
         trees += @intFromBool(k.isTree());
@@ -18,7 +19,9 @@ pub fn verify(w: World) !void {
             std.log.err("{t} at {any} exceeds maximum slope {d}", .{ k, inst.position, rule.max_slope });
             return error.InstanceTooSteep;
         }
-        if (w.water.edge(inst.position[0], inst.position[2]) < rule.water) return error.InstanceInWater;
+        const edge = w.water.edge(inst.position[0], inst.position[2]);
+        if (edge < rule.water) return error.InstanceInWater;
+        if (w.reference and !placement.onBankSoil(maps, k, inst.position[0], inst.position[2], edge)) return error.PlantOnGravel;
     }
     if (trees != w.requested_trees) return error.WrongTreeCount;
 }

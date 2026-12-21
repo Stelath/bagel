@@ -59,7 +59,7 @@ VsOut vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     uint n = terrain.grid + 1;
     VsOut o;
     o.world = patchVertex(heights, terrain, patches[iid], float2(float(vid % n), float(vid / n)), view.eye.xyz);
-    o.position = mul(view.view_proj, float4(o.world, 1.0));
+    o.position = projectRelative(view, o.world - view.eye.xyz);
     return o;
 }
 
@@ -102,7 +102,17 @@ float2 reliefUv(uint layer, float2 uv, float2 dx, float2 dy, float2 travel) {
         float t = float(i) / 12;
         float2 pos = start - travel * t;
         float gap = (1 - t) - ground_color.SampleGrad(ground_sampler, float3(pos, layer), dx, dy).a;
-        if (gap <= 0) return pos + travel * (saturate(-gap / max(lastGap - gap, 1e-5)) / 12);
+        if (gap <= 0) {
+            // Refine the first crossing on steep relief to keep crests
+            // continuous as the eye slides along a cobbled bank.
+            float mid = t - 0.5/12;
+            float midGap = (1-mid)-ground_color.SampleGrad(ground_sampler,float3(start-travel*mid,layer),dx,dy).a;
+            if (midGap <= 0) {
+                pos = start - travel * mid;
+                gap = midGap;
+            } else lastGap = midGap;
+            return pos + travel * (saturate(-gap / max(lastGap-gap,1e-5)) / 24);
+        }
         lastGap = gap;
     }
     return uv;
@@ -295,10 +305,8 @@ Surface groundSurface(float3 position, float3 normal, float3 p_dx, float3 p_dy, 
         colour *= 1 - 0.46 * saturate(ground.tiling[id].w * 26) * cavity * (1 - near);
         if (ground.tiling[id].w > 0 && normal.y < 0.94) {
             // Retain broken mineral strata beyond the scan's last repeat.
-            float strata = valueNoise(float2(position.x + position.z, position.y * 4) * 0.12, 2048, 27);
-            float rock = valueNoise(position.xz * 0.48 + position.y * 0.28, 2048, 53);
-            float exposed = (1 - smoothstep(0.63,0.94,normal.y)) * far;
-            colour *= lerp(1, 0.32 + 0.52 * strata + 0.48 * rock, exposed);
+            float exposed = (1 - smoothstep(0.63,0.94,normal.y)) * lerp(0.48,1,far);
+            colour *= lerp(float3(1), mineralTint(position,footprint), exposed);
         }
         if (ground.tiling[id].z > 0) {
             float bloom = ground_weights.SampleGrad(ground_sampler, float3(map, ground.tiling[id].z), p_dx.xz * scale, p_dy.xz * scale).r;
@@ -338,6 +346,9 @@ Surface groundSurface(float3 position, float3 normal, float3 p_dx, float3 p_dy, 
     s.geo = normal;
 #ifdef WEATHER
     wetGround(s);
+    float3 sx = ddx(s.normal), sy = ddy(s.normal);
+    float variance = min(0.05,0.10*max(dot(sx,sx),dot(sy,sy)));
+    s.roughness = min(1,sqrt(sqrt(pow(s.roughness,4) + variance)));
 #endif
     return s;
 }

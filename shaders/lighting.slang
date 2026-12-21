@@ -60,9 +60,15 @@ Surface materialSurface(Material m, float3 position, float3 normal, bool back, f
                         Texture2DArray<float4> r0, Texture2DArray<float4> r1, Texture2DArray<float4> r2, Texture2DArray<float4> r3, SamplerState s) {
     Surface o;
     float3 n = normalize(normal) * (back ? -1.0 : 1.0);
+    float normalSpread = 0;
     if (m.normal_texture != 0) {
         // Normal maps keep x and y (BC5 has no third channel); z is what makes the normal unit length.
         float2 xy = materialTexel(m.normal_texture, 0, n0, n1, n2, n3, s, uv, uv_dx, uv_dy).xy * 2 - 1;
+        // Probe the same material inside its pixel footprint, avoiding derivatives across visibility IDs.
+        float2 stepUV = dot(uv_dx,uv_dx)>dot(uv_dy,uv_dy) ? uv_dx : uv_dy;
+        float2 neighbourXY = materialTexel(m.normal_texture,0,n0,n1,n2,n3,s,uv+0.5*stepUV,uv_dx,uv_dy).xy*2-1;
+        float2 variation = (neighbourXY - xy)*m.normal_scale;
+        normalSpread = min(0.046,0.13*dot(variation,variation));
         float3 t = float3(xy * m.normal_scale, sqrt(saturate(1 - dot(xy, xy))));
         float3 dp_dy_perp = cross(p_dy, n);
         float3 dp_dx_perp = cross(n, p_dx);
@@ -80,6 +86,7 @@ Surface materialSurface(Material m, float3 position, float3 normal, bool back, f
     o.base_color = base.rgb;
     o.metallic = saturate(mr.b * m.metallic_factor);
     o.roughness = clamp(mr.g * m.roughness_factor, MIN_ROUGHNESS, 1);
+    o.roughness = min(1,sqrt(sqrt(pow(o.roughness,4) + normalSpread)));
     o.foliage = m.two_sided != 0 && m.alpha_cutoff != 0;
     // The triangle's plane, which the position's derivatives lie in; the normal where they are parallel.
     float3 g = cross(p_dx, p_dy);
@@ -126,22 +133,27 @@ float3 litAirUv(float3 colour, float3 world, float2 uv) {
         float dist = max(length(ray), 1e-4);
         float reach = min(dist, sky.fog_shadow_range);
         float3 dir = ray / dist;
-        float2 pixel = uv * shadow.screen;
-        float jitter = gradientNoise(floor(pixel) + 5.588238 * float(shadow.frame & 63));
-        float occluded = 0;
-        // Interleave the sun tests across frames when history is available.
-        int taps = shadow.frame == 0 ? 12 : (reach < 18 ? 2 : 4);
-        [loop] for (int i = 0; i < taps; ++i) {
-            float3 p = sky.eye.xyz + dir * ((i + jitter) * reach / taps);
-            for (uint k = 0; k < shadow.count; ++k) {
-                float3 q = mul(shadow.proj[k], float4(p,1)).xyz;
-                if (any(abs(q.xy) >= 0.995) || q.z < 0 || q.z > 1) continue;
-                float2 suv = q.xy * float2(0.5,-0.5) + 0.5;
-                occluded += 1 - shadow_maps.SampleCmpLevelZero(shadow_compare, float3(suv, float(k)), q.z);
-                break;
+        float occluded;
+        if (gi.on != 0) {
+            float2 scale = min(gi.scene * 0.5, float2(1024,640));
+            float2 at = uv * ceil(scale) - 0.5;
+            float2 f = frac(at);
+            float sum = 0, weight = 0;
+            [unroll] for (int i = 0; i < 4; ++i) {
+                int2 o = int2(i & 1, i >> 1);
+                int2 texel = clamp(int2(floor(at)) + o, int2(0), int2(ceil(scale))-1);
+                float2 t = gi_light.Load(int3(texel + int2(0,640),0)).rg;
+                float diff = (reach-t.y)/(0.12*reach+0.05);
+                float w = (o.x==0 ? 1-f.x : f.x)*(o.y==0 ? 1-f.y : f.y)/(1+diff*diff);
+                sum += w*t.x;
+                weight += w;
             }
+            occluded = sum / max(weight,1e-6);
+        } else {
+            float jitter = gradientNoise(floor(uv*shadow.screen) + 5.588238 * float(shadow.frame & 63));
+            occluded = shadowedAir(dir,reach,jitter,shadow.frame==0 ? 12 : 4);
         }
-        return applyHazeUv(colour, world, uv, occluded * reach / (taps * dist));
+        return applyHazeUv(colour, world, uv, occluded * reach / dist);
     }
 #endif
     return applyHazeUv(colour, world, uv);
@@ -151,6 +163,15 @@ float3 litAir(float3 colour, float3 world) {
     float4 clip = mul(sky.view_proj, float4(world, 1));
     float2 uv = float2(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5);
     return litAirUv(colour, world, uv);
+}
+
+// The same tilted layers continue through exposed terrain and rock meshes.
+float3 mineralTint(float3 position, float footprint) {
+    float bedding = position.y - dot(position.xz,float2(0.065,-0.035)) - 1.7*sin(dot(position.xz,float2(0.044,0.016)));
+    float strata = valueNoise(float2((position.x + position.z) / 34, bedding / 6), 2048, 27);
+    float rock = valueNoise(position.xz * 0.48 + position.y * 0.28, 2048, 53);
+    float band = sin(bedding * (2 * PI / 6)) * (1-smoothstep(0.5,3,footprint));
+    return float3(1.05,0.99,0.89) * (0.54 + 0.42 * strata + 0.32 * rock + 0.08 * band);
 }
 
 // Share one tint between the clustered and voxel representations. The
@@ -214,7 +235,7 @@ float3 leafIndirect(float3 diffuse, float3 ambient, float3 sun, float openness) 
 
 /// Radiance leaving `s` towards `eye`, as the camera sees it, with the sun's light times `contact` and the specular
 /// times `specular`.
-float3 shade(Surface s, float3 eye, float contact = 1, float specular = 1, float crown = 1) {
+float3 shade(Surface s, float3 eye, float contact = 1, float specular = 1, float crown = 1, bool groundLight = false) {
 #ifdef WEATHER
     if (!wetted) wet(s.base_color, s.roughness, s.metallic, s.foliage, s.normal.y);
 #endif
@@ -252,7 +273,15 @@ float3 shade(Surface s, float3 eye, float contact = 1, float specular = 1, float
     float3 ambient;
     if (gi.on != 0) {
         // The gathered light in place of the open sky's; the sky's specular by the share of it the cones kept.
-        float3 e = giAtUv(at, at_uv);
+        // The gather sees the current silhouette. Only the cached shadows use rest positions.
+        float2 giUV = at_uv;
+#ifdef WIND
+        if (wind_rested) {
+            float4 clip = mul(sky.view_proj, float4(s.position, 1));
+            giUV = (clip.xy / clip.w) * float2(0.5, -0.5) + 0.5;
+        }
+#endif
+        float3 e = giAtUv(s.position, giUV, s.foliage && !groundLight);
         ambient = diffuse * e / PI + spec_alb * open / PI * giKept(e, s.foliage ? open + skyIrradiance(-n) : open);
     } else {
         ambient = (diffuse + spec_alb) * open / PI;
@@ -432,7 +461,7 @@ float3 shadeMoments(float3 albedo, float3 md, float3 mo, float roughness, uint s
     float3 colour;
     if (gi.on != 0) {
         // The gather lights a splat as foliage, both sides: the gathered light shared out as the sky's was.
-        float3 e = giAtUv(world, world_uv);
+        float3 e = giAtUv(world, world_uv, true);
         float front = dot(sf, 1);
         float back = dot(sb, 1);
         float kept = giKept(e, (sf + sb) / samples);

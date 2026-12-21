@@ -8,7 +8,19 @@ GPU backends, each written separately so none is held to a common subset:
 - Metal (macOS)
 - WebGPU (browser, via a wasm build)
 
-Shaders are written once in Slang and compiled at build time to SPIR-V, Metal shading language and WGSL.
+Shared shaders are written in Slang and compiled to SPIR-V, Metal shading language and WGSL. Metal also has native visibility and voxel mesh shaders.
+
+## Start a separate game
+
+The [minimal sample](samples/minimal/game.zig) is a standalone Zig package with its own build script. It draws a rotating colored box with no world or imported assets.
+
+```sh
+cd samples/minimal
+zig build run
+zig build web
+```
+
+The [forest scene](samples/forest/src/game.zig) uses the same package. Its [camera](samples/forest/src/camera.zig) owns movement and bookmarks. Its [reference environment](samples/forest/src/reference.zig) chooses habitats, meshes and landmarks. The engine handles rendering, streaming and placement.
 
 ## Run the sample
 
@@ -39,7 +51,7 @@ The desktop renderer runs on Metal and Vulkan. The WebGPU sample uses a smaller 
 
 ### Explore the forest
 
-The desktop sample uses the same seed and camera views for each quality setting. In a window, hold the right mouse button to look around, move with WASD and change height with Q and E. From `samples/forest` run
+The desktop sample uses the same seed and camera views for each quality setting. In a window, hold the right mouse button to look around, move with WASD and use Shift to move faster. F switches between walking on terrain and free flight. Q and E change height in flight. From `samples/forest` run
 
 ```sh
 zig build run -Doptimize=ReleaseFast -- --weather partly --quality balanced
@@ -50,7 +62,7 @@ zig build run -Doptimize=ReleaseFast -- --bench --size 1920x1080 --weather partl
 |---|---:|---:|---:|---:|---:|
 | auto | 1 up to 4 million pixels, then 2/3 | 1 | 100% | 100% | 1000 m |
 | native | 1 | 1 | 100% | 100% | 1000 m |
-| high (laptop) | 2/3 | 1.5 | 115% | 82% | 500 m |
+| high (laptop) | 2/3 | 1.5 | 115% | 82% | 750 m |
 | balanced | 0.85 | 1.15 | 90% | 82% | 850 m |
 | fast | 2/3 | 2 | 75% | 62% | 680 m |
 
@@ -78,7 +90,7 @@ The sample selects the summer oak if present and mixes in beech where a beech sc
 
 ### Summer reference environment
 
-The optional desktop scene places a 500 m square meadow, woodland terrace, path and stream bend in the default million-tree world. Wooded ridges extend beyond the site. Keep the default world size and seed and omit `-Dtrees`. The browser retains the smaller procedural world. Build the desktop scene from `samples/forest` with local scans.
+The optional desktop scene covers a kilometre square centered on (−2950, −2500) metres in the default million-tree world. Its 500 m core contains meadow, woodland terrace, path and stream bend. The surrounding ridges use slope-directed erosion, rock shelves and downslope debris. The world continues beyond the study area. Keep the default world size and seed and omit `-Dtrees`. The browser retains the smaller procedural world. Build the desktop scene from `samples/forest` with local scans.
 
 ```sh
 # Run these conversions only once or when the source art changes.
@@ -87,7 +99,7 @@ tools/convert_reference.sh "$HOME/3D Assets"
 zig build run -Dreference=true -Doptimize=ReleaseFast "-Dassets=$HOME/3D Assets"
 ```
 
-Press 1 through 7 for the meadow, woodland, stream, pasture oak, valley path, woodland clearing and open pasture. Hold the right mouse button to look, use WASD and Q/E to fly, and use the left and right arrows for time of day. The matching capture indices are 0 through 6. For example, run `zig-out/bin/forest --frame slope.ppm --view 3 --size 1920x1080`. The default reference scene renders at full size with 0.74 pixels of cluster error, a longer grass range and a 28-pixel voxel switch. The near-field indirect light samples every second render pixel on each axis by default, every third on Balanced and every fourth on High and Fast. Both High and Fast use two indirect lighting cones per side.
+Press 1 through 9 for the meadow, woodland, stream, pasture oak, valley path, woodland clearing, open pasture, cliff approach and high ridge. The reference scene opens on foot. Hold the right mouse button to look, use WASD to move, Shift to run and the left and right arrows for time of day. F switches between walking and flying. In flight use Q/E to descend or climb. Ground stops 1–4 and 6–7 start on foot. Elevated stops 5, 8 and 9 start in flight. Walking follows the terrain triangles at a 1.7 m eye height. You can pass through props and enter water. The matching capture indices are 0 through 8. For the sunset ridge, use `--view 8 --time 18.8`. For example, run `zig-out/bin/forest --frame slope.ppm --view 3 --size 1920x1080`. The default reference scene renders at full size with 0.74 pixels of cluster error, a longer grass range and a 28-pixel voxel switch. The near-field indirect light samples every second render pixel on each axis by default, every third on Balanced and High and every fourth on Fast. High uses four cones per side for nearby bounce. Fast uses two.
 
 For laptop play after conversion, run this from `samples/forest`.
 
@@ -95,7 +107,7 @@ For laptop play after conversion, run this from `samples/forest`.
 zig build run -Dreference=true -Doptimize=ReleaseFast "-Dassets=$HOME/3D Assets" -- --quality high --size 1920x1080
 ```
 
-The reference conversion widens the canopy and writes its own oak and beech under `converted/reference`. It retains more lower trunk geometry and uses 2K leaf maps. Keep the same original summer scans and add the English Oak C and Silver Birch A USD files named in `tools/convert_reference.sh`, the high glTF sets for Mossy Tree Log (rdkeg) and Mossy Rock Formation (plfhy), Stones and Pebbles Pack (ukhkbediw), and the 2K Poly Haven models below. Unpack the pebble glTF into `fab/stones_and_pebbles_pack_ukhkbediw_gltf_high/`, keeping its buffer and texture paths intact. If present, the fern and Mossy Tree Stump (qdyf7) replace stand-ins. Optional texture folders under `fab/` are `silver_birch_bark`, `birch_leaves` and `beech_leaves`. Supply PNG or JPEG maps, including opacity for leaves. The defaults use beech bark and hazel leaves.
+The reference conversions write oak, beech, birch, pasture oak and optional common hazel under `converted/foliage`. Older `converted/reference` trees and `converted/shrub.glb` remain fallbacks. The converter fits cupped surfaces to the original leaf axes, preserves the scan’s opacity and scales each leaf around its stem. It retains more lower trunk geometry and uses 2K leaf maps. Keep the same original summer scans and add the English Oak C and Silver Birch A USD files named in `tools/convert_reference.sh`, the high glTF sets for Mossy Tree Log (rdkeg) and Mossy Rock Formation (plfhy), Stones and Pebbles Pack (ukhkbediw), and the 2K Poly Haven models below. Unpack the pebble glTF into `fab/stones_and_pebbles_pack_ukhkbediw_gltf_high/`, keeping its buffer and texture paths intact. If present, the fern and Mossy Tree Stump (qdyf7) replace stand-ins. Optional texture folders under `fab/` are `silver_birch_bark`, `birch_leaves` and `beech_leaves`. Supply PNG or JPEG maps, including opacity for leaves. The defaults use beech bark and hazel leaves.
 
 ```sh
 dl3d fetch polyhaven:fern_02 polyhaven:celandine_01 polyhaven:nettle_plant polyhaven:grass_medium_02 --res 2k
@@ -104,7 +116,7 @@ dl3d fetch polyhaven:bark_debris_01 polyhaven:tree_stump_01 polyhaven:dead_tree_
 dl3d fetch polyhaven:forest_leaves_03 polyhaven:leafy_grass --res 2k --format jpg
 ```
 
-The two conversion commands above recalibrate opaque leaf texels in linear light before baking. Rerun them for an older reference conversion. The new default is 08:09 solar time. Use the same view and time to compare the nearby bounce with the voxel estimate alone.
+The two conversion commands above recalibrate opaque leaf texels in linear light before baking. Rerun them for an older reference conversion. The reference scene starts at 09:21 solar time. Optional Poly Haven 2K glTF folders for `dandelion_01`, `grass_medium_01` and `shrub_02` with their separate alpha maps add meadow and woodland-edge plants. Use the same view and time to compare the nearby bounce with the voxel estimate alone.
 
 ```sh
 zig-out/bin/forest --frame woodland.ppm --size 1920x1080 --view 1
@@ -113,6 +125,40 @@ zig-out/bin/forest --frame gravel.ppm --size 1920x1080 --look "-2862,127.79,-243
 ```
 
 The sample checks manually installed files first, then `dl3d/sources/<provider>/<id>/files` under the asset root for matching Poly Haven and Fab files. Use the listed folder names as Fab IDs for optional textures. Keep acquired art, manifests and generated binaries outside Git. The sample bakes its own node selections and budgets. To bake independent assets from another project, run `zig build bakers` at the engine root, then point `dl3d bake` at the resulting `zig-out/bin` with `--bin`.
+
+The [audio plan](docs/audio.md) covers the proposed mixer, spatial sources, offline recording and forest integration. Playback is currently external to the sample.
+
+### Temporal rendering
+
+Bagel TAA is the default. Use `app.setUpscaler(.metalfx)` at initialization or pass `--upscaler metalfx` on Metal. The other desktop choices are `taa`, `fsr` and `dlss`. The native methods consume linear HDR color, reversed depth and RG16F motion before display mapping. No frame generation or dedicated ray tracing is required. An unavailable provider falls back to TAA with a warning. The comparison tool rejects fallback runs.
+
+For matched moving tests in the desktop reference build, from `samples/forest`:
+
+```sh
+zig-out/bin/forest --upscaler taa --quality high --size 1920x1080 --bench --move 0.014,0,-0.012,0.0012
+zig-out/bin/forest --upscaler metalfx --quality high --size 1920x1080 --bench --move 0.014,0,-0.012,0.0012
+zig-out/bin/forest --upscaler metalfx --quality high --size 1920x1080 --view 1 --frame wood.ppm --move 0.022,0,-0.018,0.0019 --sequence 180 --stop 126
+```
+
+`--stop` holds the camera at the specified zero-based frame while wind and lighting continue. For a recording driven by live game controls, use this from `samples/forest` after building the reference scene.
+
+```sh
+zig-out/bin/forest --view 0 --frame walk.ppm --size 2560x1440 --scale 1 --sequence 240 --hold w --stop 209
+```
+
+The game receives the held key until frame 209, then releases it. Use `--hold` with `--frame` and a positive `--sequence`. It uses the sample camera and cannot be combined with a custom `--look` or nonzero `--move`. The 16 samples of `--reference` share a simulation instant. The output frames run at 60 simulation steps per second regardless of capture speed.
+
+For extra laptop headroom use `--scale 0.60`. Capture streams use uncompressed PPM, about 1.12 GB for 180 frames at 1080p.
+
+#### Optional Vulkan SDKs
+
+SDKs stay outside the repository. The default build requires neither vendor SDK. Use absolute paths to the SDK roots.
+
+- On Windows, `-Dgpu=vulkan -Dfsr-sdk=<FidelityFX-SDK>` expects the FSR SDK 2.4 headers under `Kits/FidelityFX`. Put the Vulkan loader `amd_fidelityfx_loader_vk.dll` and the matching upscaler runtime from the SDK next to the executable.
+- On x86-64 Linux, `-Dgpu=vulkan -Ddlss-sdk=<DLSS>` uses NGX and the SDK's `lib/Linux_x86_64/libnvsdk_ngx.a`. Supply `-Ddlss-cxx=<absolute-path-to-libstdc++.so.6>` if the target library is outside the default Debian location. Install the corresponding DLSS runtime beside the executable.
+- On Windows the NVIDIA static library needs an MSVC toolchain and its runtime libraries. Use `-Dtarget=x86_64-windows-msvc` with `-Ddlss-sdk=<DLSS>` and the matching `nvngx_dlss.dll`. The Windows GNU cross-link is unsupported for NGX. The sample's project GUID lives in `src/gpu/vulkan/temporal.cpp`; give a separate game its own identifier.
+
+FSR and DLSS still need vendor-hardware playback and performance validation. See [the rendering notes](docs/forest-rendering.md) for measured results and limitations.
 
 ### Reproduce measurements
 
@@ -124,7 +170,17 @@ python3 tools/compare.py zig-out/bin/forest .zig-cache/forest-baseline --runs 3 
 python3 tools/compare.py zig-out/bin/forest .zig-cache/forest-fast --quality fast --sizes 1920x1080
 ```
 
-Measurements report the output and internal size, average wall and GPU time, and percentiles of CPU-side frame intervals with one frame in flight. Compare each view independently. Check the draw counts, streaming range and indirect lighting list before trusting timing results. The demo routes assume the default 8192 m desktop world and seed 1.
+Measurements report the output and internal size, average wall and GPU time, and percentiles of CPU-side frame intervals. Metal and Vulkan can have two frames in flight. Compare each view independently. Check the draw counts, streaming range and indirect lighting list before trusting timing results. The demo routes assume the default 8192 m desktop world and seed 1.
+
+With the reference assets built, check woodland motion from `samples/forest` using a fresh output directory.
+
+```sh
+python3 tools/compare.py zig-out/bin/forest .zig-cache/woodland-pan --motion-test
+```
+
+The test captures two 60-frame pans at High, 960 × 540, with wind at 0 and 2.6 m/s. It tracks scene points under pure rotation, counts changes of at least 12 display luma levels and flags a rate above 0.9%. Real vegetation movement and resampling also count. Review the frames when a change affects density or exposure.
+
+A second pair of 81-frame captures compares a 1.25 m strafe that stops at frame 40 with a fixed camera at the destination. Both use the same wind and clock. The test writes `stop.csv` with luma differences and the ratio of mean horizontal gradients. After 40 stopped frames at most 1% of samples may still differ by 12 levels, with the edge ratio between 0.9 and 1.1. Allow about 440 MB for all four sequences. Use a fresh output folder per run.
 
 For density experiments use `zig build world -Dworld-size=1024 -Dtrees=28000`. Both options also affect the desktop game build. The generator enforces spacing and reports `NotEnoughRoomForTrees` if the requested count cannot fit. The browser world retains its normal size and tree count.
 
@@ -142,20 +198,30 @@ SDL_VULKAN_LIBRARY=/opt/homebrew/lib/libvulkan.1.dylib zig build run -Dgpu=vulka
 
 ## Write a game
 
-A game supplies two functions; the engine owns the window, the frame and the GPU. This draws a million boxes, culled on the GPU:
+A game supplies two functions. The engine owns the window, frame loop and GPU. Use `addInstances` for static batches and `addInstance` for individually editable objects. Set `Mesh.color` in linear RGB for procedural geometry. The following game has no external assets.
 
 ```zig
 const bagel = @import("bagel");
 
 pub fn init(app: *bagel.App) !void {
-    const box = try app.addMesh(bagel.shapes.box); // or your own vertices and indices
-    try app.addInstances(box, instances);           // position, scale, rotation each
+    const box = try app.addMesh(bagel.shapes.box);
+    _ = try app.addInstance(box, .{
+        .position = .{ 0, 0, 0 }, .scale = 1, .rotation = .{ 0, 0, 0, 1 },
+    });
+    app.setEffects(.{ .shadows = true, .temporal_aa = true });
 }
 
-pub fn update(app: *bagel.App, dt: f32) !void {
-    app.camera.position = .{ 0, 40, -120 };
+pub fn update(app: *bagel.App, _: f32) !void {
+    app.camera.position = .{ 1, 1, 3 };
+    app.camera.target = .{ 0, 0, 0 };
 }
 ```
+
+Keep the returned `InstanceId` to call `app.updateInstance(id, transform)` or `app.removeInstance(id)`. Removal invalidates that handle. The next spawn of the same mesh can reuse the slot. Load baked meshes and large batches at initialization, since growing the baked stream rebuilds its GPU buffers.
+
+After `drawWorld`, call `app.setQuality` and then `app.setEffects` to override specific settings. Effects include shadows, fine casters, indirect light, screen bounce, metering, temporal AA, grass, water and ripples. Each call resets history, so change settings on transitions. Use `app.cameraCut()` after teleporting.
+
+`app.addGroundCover(mask, layers)` copies a single-channel byte map on the world's grid. Each layer supplies a baked mesh ID and a rule for groups per 8 m square, copies per group, seed, scale, spread radius, slope and ground alignment. A 9 × 9 tile window follows the camera. Only newly exposed tiles are populated. A zero mask excludes roots. The scatter pass also rejects roots at or below the conservative stream level after placement. Use `app.addDetailMesh` for small objects with their own pixel thresholds. Set `.landmark = true` to keep a mesh on clusters beyond the canopy handover. Independently, `.mineral = true` opts a mesh into terrain bedding and moss weathering.
 
 A high-polygon mesh is baked into a cluster hierarchy at build time, with its materials and textures, so the triangles drawn follow its size on screen. Name the glTF (or OBJ) file in `build.zig` and add the mesh by name in the game:
 
@@ -231,7 +297,7 @@ bagel.addGame(b, .{
 
 The bake stores each as one baked mesh (`zig-out/bin/ground/litter.bglm`): height in the base colour's alpha, the textures block-compressed and limited as a mesh's are. The terrain tiles the layers in world space, from above and, on steep ground, from the side; each pixel blends the three layers that weigh most there, by height, so stones stand out of litter rather than fading into it. A second, larger and turned repeat takes over as a repeat shrinks on screen, and far away each layer gives way to its mean colour, so hills show no pattern; `.mean` sets that colour, so a world keeps its look whichever surfaces fill it. All layers are drawn at the size of the smallest.
 
-Far away, a baked mesh is drawn from a voxel form baked beside its clusters, which costs far less than its triangles. It switches over when the mesh's voxel cube is `app.renderer.far.switch_px` pixels tall (32 by default; 0 keeps clusters at every distance), cross-fading over `app.renderer.far.band` metres (15). A kind can switch at its own size with `.switch_px` in `drawWorld`; the sample gives its rocks a size next to nothing so they stay clusters, since solid shapes lose more as voxels than foliage does. The view's range is `openWorld`'s radius: everything loaded is drawn, as voxels beyond the switch.
+Far away, a baked mesh is drawn from a voxel form baked beside its clusters, which costs far less than its triangles. It switches over when the mesh's voxel cube is `app.renderer.far.switch_px` pixels tall (32 by default; 0 keeps clusters at every distance), cross-fading over `app.renderer.far.band` metres (15). A detail mesh with `.landmark = true` retains its cluster LOD beyond the canopy band. A kind can switch at its own size with `.switch_px` in `drawWorld`; the sample gives its rocks a size next to nothing so they stay clusters, since solid shapes lose more as voxels than foliage does. The view's range is `openWorld`'s radius: everything loaded is drawn, as voxels beyond the switch.
 
 `zig build test` at the repo root runs the engine's CPU tests.
 

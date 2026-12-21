@@ -56,6 +56,18 @@ pub const Atmosphere = struct {
     }
 };
 
+/// One second adaptation time, independent of the number of rendered frames.
+pub fn meterRate(dt: f32) f32 {
+    return 1 - @exp(-@max(0, dt));
+}
+
+test "exposure after one second is independent of refresh rate" {
+    for ([_]f32{ 15, 60, 120 }) |hz| {
+        const residual = std.math.pow(f32, 1 - meterRate(1 / hz), hz);
+        try std.testing.expectApproxEqAbs(@as(f32, @exp(-1.0)), residual, 0.00001);
+    }
+}
+
 pub const ToneCurve = enum(u32) {
     /// Sobotka's AgX, the common minimal fit: keeps the hue of bright saturated colours.
     agx,
@@ -179,7 +191,7 @@ pub const Environment = struct {
     /// Stops added after metering. Positive values brighten the scene.
     exposure_compensation: f32 = 0,
     /// The share the exposure follows of how far the frame's light sits below open ground's at `exposure` (up to
-    /// 3 EV), over about a second (`Meter.rate`): 0 keeps `exposure` as it is.
+    /// 3 EV), over about a second (`meterRate`): 0 keeps `exposure` as it is.
     follow_scene: f32 = 0,
     /// The curve from exposed scene values to the display.
     tone_curve: ToneCurve = .agx,

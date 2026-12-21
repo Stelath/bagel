@@ -10,6 +10,7 @@ RWStructuredBuffer<DrawArgs> args;
 void cs_main(uint3 id : SV_DispatchThreadID) {
     if (id.x >= camera.instance_total) return;
     Instance inst = instances[id.x];
+    if (inst.scale == 0) return;
     float3 centre = inst.position + rotate(inst.rotation, camera.bounds.xyz) * inst.scale;
     float radius = camera.bounds.w * inst.scale;
     for (int i = 0; i < 6; i++)

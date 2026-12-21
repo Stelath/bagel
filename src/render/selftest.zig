@@ -641,7 +641,7 @@ pub const SelfTest = struct {
             self.occlusion_shots = &.{};
             return null;
         }
-        if (self.step == .done) if (self.far_test) |*t| {
+        if (files.names.len != 0 and self.step == .done) if (self.far_test) |*t| {
             const passed = try t.frame() orelse return null;
             self.failed = self.failed or !passed;
             t.deinit();

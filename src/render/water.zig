@@ -48,8 +48,8 @@ pub const clock_step = 1.0 / 60.0;
 const ripple_side = 256;
 const ripple_waves = 48;
 
-/// Of shaders/water.slang: 6 sampled textures and 1 storage buffer with the sky's.
-pub const own_bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .texture, .texture, .texture, .sampler };
+/// Of shaders/water.slang: 8 sampled textures and 1 storage buffer with the sky's.
+pub const own_bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .texture, .texture, .texture, .sampler, .texture, .texture };
 
 /// A run of up to `chunk_sections` sections of one line: its bounds, its indices and the points the height field is
 /// tested at.
@@ -339,15 +339,15 @@ pub const Water = struct {
     }
 
     /// The water's target for a scene target `scene` of `size` with its `depth`, and the groups reading it.
-    pub fn target(self: *const Water, d: *gpu.Device, size: [2]u32, scene: gpu.Texture, depth: gpu.Texture, view: gpu.Buffer, sky: anytype, readers: Readers) !Target {
+    pub fn target(self: *const Water, d: *gpu.Device, size: [2]u32, scene: gpu.Texture, depth: gpu.Texture, view: gpu.Buffer, canopy: ?@import("canopy.zig").Canopy, sky: anytype, readers: Readers) !Target {
         const texture = try d.createTexture(.{ .width = size[0], .height = size[1], .format = .rgba16_float, .usage = .{ .render_target = true, .sampled = true, .copy_src = true } });
         return .{
             .texture = texture,
             .copy_group = try d.createBindGroup(self.copy_pipeline, &.{.{ .texture = scene }}),
             .group = try d.createBindGroup(self.pipeline, &([_]gpu.Resource{
-                .{ .buffer = view },                 .{ .buffer = self.uniform }, .{ .buffer = self.vertices },
-                .{ .texture = scene },               .{ .texture = depth },       .{ .texture = self.ripple_map },
-                .{ .sampler = self.ripple_sampler },
+                .{ .buffer = view },                 .{ .buffer = self.uniform },                                     .{ .buffer = self.vertices },
+                .{ .texture = scene },               .{ .texture = depth },                                           .{ .texture = self.ripple_map },
+                .{ .sampler = self.ripple_sampler }, .{ .texture = if (canopy) |c| c.horizons else self.ripple_map }, .{ .texture = if (canopy) |c| c.look else self.ripple_map },
             } ++ sky)),
             .tone_group = try d.createBindGroup(readers.tone, &.{ .{ .buffer = readers.tone_uniform }, .{ .texture = texture }, .{ .buffer = readers.adapted } }),
             .meter_group = try d.createBindGroup(readers.meter, &.{ .{ .buffer = readers.tone_uniform }, .{ .texture = texture }, .{ .buffer = readers.adapted } }),

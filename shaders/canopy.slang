@@ -57,7 +57,7 @@ VsOut vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     VsOut o;
     o.world = ground + float3(0, top, 0);
     o.lift = top;
-    o.position = mul(view.view_proj, float4(o.world, 1.0));
+    o.position = projectRelative(view, o.world - view.eye.xyz);
     return o;
 }
 
@@ -100,9 +100,13 @@ Cover cover(float2 pixel, float3 world, float lift) {
     float depth = 0;
     for (uint i = 0; i < RELIEF_STEPS; i++) {
         float t = (float(i) + 0.5) * step;
-        float4 s = canopy_shape.SampleLevel(canopy_sampler, mapUv(world.xz + dir.xz * t, texels), level);
+        float2 xz = world.xz + dir.xz * t;
+        float4 s = canopy_shape.SampleLevel(canopy_sampler, mapUv(xz, texels), level);
         float top = s.r * 255 * HEIGHT_UNIT;
-        if (lift + dir.y * t > top || s.g == 0) continue;
+        // On a slope the ray can meet the hillside before reaching the next crown.
+        float above = world.y + dir.y*t - heightAt(heights,terrain,xz);
+        if (above < 0) break;
+        if (above > top || s.g == 0) continue;
         if (!c.met) {
             c.shape = s;
             c.hit = world + dir * t;
@@ -115,7 +119,7 @@ Cover cover(float2 pixel, float3 world, float lift) {
     // the pixel would show the ground under them.
     if (c.met && reach >= cap) {
         float env = canopy_shape.SampleLevel(canopy_sampler, mapUv(world.xz + dir.xz * reach, texels), level + 1).r * 255 * HEIGHT_UNIT;
-        if (lift + dir.y * reach < env) c.alpha = 1;
+        if (world.y + dir.y * reach - heightAt(heights,terrain,world.xz + dir.xz * reach) < env) c.alpha = 1;
     }
     return c;
 }
@@ -161,7 +165,22 @@ float4 fs_main(VsOut input) : SV_Target {
     }
     // The terrain proxy has no per-instance roots. Recover the lit rim
     // and shaded sides from the optical depth above the actual hit.
-    float crown = sky.sun_direction.w > 0 ? 0.35 + 0.65 * exp(-0.75 * optical) : 1;
+    float crown = 1;
+    if (sky.sun_direction.w > 0) {
+        // Estimate crown orientation from the same canopy height field as the silhouette.
+        float2 uv = mapUv(c.hit.xz,2*texels);
+        float2 dx = float2(exp2(level)/(2*texels),0);
+        float2 dz = dx.yx;
+        float left = canopy_shape.SampleLevel(canopy_sampler,uv-dx,level).r;
+        float right = canopy_shape.SampleLevel(canopy_sampler,uv+dx,level).r;
+        float back = canopy_shape.SampleLevel(canopy_sampler,uv-dz,level).r;
+        float front = canopy_shape.SampleLevel(canopy_sampler,uv+dz,level).r;
+        float2 tilt = float2(left-right,back-front)*(255*HEIGHT_UNIT);
+        float3 normal = normalize(float3(tilt.x,2*step,tilt.y));
+        float side = saturate(0.36+0.74*dot(normal,l));
+        float shell = smoothstep(0.25,0.95,h/max(1,shape.r*255*HEIGHT_UNIT));
+        crown = lerp(0.26,1.04,side*(0.48+0.52*shell))*lerp(0.45,1.0,exp(-0.75*optical));
+    }
     // Normals spread evenly about the vertical: the instances' turns about it average out over a texel.
     float tr = shape.a;
     float3 md = float3(0.5 * (1 - shape.b), shape.b, 0.5 * (1 - shape.b)) * tr;

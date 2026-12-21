@@ -43,14 +43,14 @@ VsOutOpaque vs_opaque(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     if (vid >= triangleCount(cl) * 3) return o;
     Instance inst = instances[p.instance];
     Vertex v = vertices[indices[cl.index_offset + vid]];
-    float3 world = inst.position + rotate(inst.rotation, v.position) * inst.scale;
+    float3 world = (inst.position - view.eye.xyz) + rotate(inst.rotation, v.position) * inst.scale;
 #ifdef WIND
     if (windStrength(view.wind, inst.position) > 0) {
         float4 r = materials[materialIndex(cl)].wind;
-        if (any(r > 0)) world += windOffset(view.wind, windAt(view.wind, inst.position), r, v.position * inst.scale);
+        if (any(r > 0)) world += windOffset(view.wind, windAt(view.wind, inst.position), r, rotate(inst.rotation,v.position) * inst.scale, rotate(inst.rotation,v.pivot.xyz) * inst.scale, rotate(inst.rotation,branchRoot(v.pivot.w)) * inst.scale);
     }
 #endif
-    o.position = mul(view.view_proj, float4(world, 1.0));
+    o.position = projectRelative(view, world);
     return o;
 }
 
@@ -68,14 +68,14 @@ VsOutAlpha vs_alpha(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     if (vid >= triangleCount(cl) * 3) return o;
     Instance inst = instances[p.instance];
     Vertex v = vertices[indices[cl.index_offset + vid]];
-    float3 world = inst.position + rotate(inst.rotation, v.position) * inst.scale;
+    float3 world = (inst.position - view.eye.xyz) + rotate(inst.rotation, v.position) * inst.scale;
 #ifdef WIND
     if (windStrength(view.wind, inst.position) > 0) {
         float4 r = materials[mat].wind;
-        if (any(r > 0)) world += windOffset(view.wind, windAt(view.wind, inst.position), r, v.position * inst.scale);
+        if (any(r > 0)) world += windOffset(view.wind, windAt(view.wind, inst.position), r, rotate(inst.rotation,v.position) * inst.scale, rotate(inst.rotation,v.pivot.xyz) * inst.scale, rotate(inst.rotation,branchRoot(v.pivot.w)) * inst.scale);
     }
 #endif
-    o.position = mul(view.view_proj, float4(world, 1.0));
+    o.position = projectRelative(view, world);
     o.uv = float2(v.u, v.v);
     return o;
 }
@@ -115,7 +115,11 @@ uint fs_alpha(VsOutAlpha input) : SV_Target {
     if ((bayer(px) ^ view.dither) < (input.mat_dither >> 24)) discard;
     Material m = materials[input.mat_dither & 0xffffffu];
     float4 base = materialTexel(m.base_color_texture, 1, b0, b1, b2, b3, material_sampler, input.uv, ddx(input.uv), ddy(input.uv));
-    if (base.a * m.base_color_factor.a < cutoffAt(m.alpha_cutoff, px)) discard;
+    // Projection jitter already samples the leaf outline. Limit stochastic
+    // coverage changes on backlit foliage with nearly constant mip alpha.
+    float threshold = cutoffAt(m.alpha_cutoff, px);
+    if (m.two_sided != 0) threshold = lerp(m.alpha_cutoff, threshold, 0.18);
+    if (base.a * m.base_color_factor.a < threshold) discard;
     return input.id;
 }
 

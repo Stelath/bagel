@@ -300,6 +300,38 @@ fn addDesktop(
         vk_c.addIncludePath(sdl.path("src/video/khronos"));
         vk_c.defineCMacro("VK_NO_PROTOTYPES", null);
         bagel.addImport("vk", vk_c.createModule());
+        const fsr = b.option([]const u8, "fsr-sdk", "FidelityFX SDK root (Windows Vulkan)");
+        const dlss = b.option([]const u8, "dlss-sdk", "NVIDIA DLSS SDK root (x86_64 Vulkan)");
+        const vendor = b.addOptions();
+        vendor.addOption(bool, "fsr", fsr != null);
+        vendor.addOption(bool, "dlss", dlss != null);
+        bagel.addOptions("vendor", vendor);
+        if (fsr != null or dlss != null) {
+            bagel.addIncludePath(sdl.path("src/video/khronos"));
+            bagel.addCSourceFile(.{ .file = engine.path("src/gpu/vulkan/temporal.cpp"), .flags = &.{ "-std=c++17", "-fno-exceptions", "-fno-rtti" } });
+            bagel.link_libcpp = true;
+        }
+        if (fsr) |root| {
+            if (target.result.os.tag != .windows) @panic("FSR SDK Vulkan requires Windows");
+            bagel.addCMacro("BAGEL_FSR", "1");
+            bagel.addIncludePath(.{ .cwd_relative = b.pathJoin(&.{ root, "Kits/FidelityFX" }) });
+        }
+        if (dlss) |root| {
+            if (target.result.cpu.arch != .x86_64) @panic("DLSS integration targets x86_64");
+            bagel.addCMacro("BAGEL_DLSS", "1");
+            bagel.addIncludePath(.{ .cwd_relative = b.pathJoin(&.{ root, "include" }) });
+            const lib = switch (target.result.os.tag) {
+                .windows => "lib/Windows_x86_64/x64/nvsdk_ngx_s.lib",
+                .linux => "lib/Linux_x86_64/libnvsdk_ngx.a",
+                else => @panic("DLSS Vulkan requires Windows or Linux"),
+            };
+            bagel.addObjectFile(.{ .cwd_relative = b.pathJoin(&.{ root, lib }) });
+            if (target.result.os.tag == .linux) {
+                // NGX uses the GNU string ABI even when the game uses Zig's libc++.
+                const gnu = b.option([]const u8, "dlss-cxx", "Path to the target libstdc++.so.6") orelse "/usr/lib/x86_64-linux-gnu/libstdc++.so.6";
+                bagel.addObjectFile(.{ .cwd_relative = gnu });
+            }
+        }
     }
 
     // The installed executable, which finds the baked meshes beside it.
@@ -336,7 +368,7 @@ fn addWeb(
 }
 
 /// The engine's shaders, each embedded as "shaders/<name>" in the active backend's format.
-const shaders = [_][]const u8{ "cull", "mesh", "select", "visibility", "resolve", "tone", "reference", "furnace", "sampling", "atmosphere", "skylight", "skyprobe", "terrain", "heightprobe", "pyramid", "far", "voxel", "depthprobe", "terrainshadow", "shadowlayer", "taa", "canopy", "gibuild", "giinject", "gi", "giprobe", "meter", "water", "watercopy", "waterprobe", "grassgen", "grass", "contact", "grasslight", "weatherprobe" };
+const shaders = [_][]const u8{ "cull", "mesh", "select", "visibility", "resolve", "tone", "reference", "furnace", "sampling", "atmosphere", "skylight", "skyprobe", "terrain", "heightprobe", "pyramid", "far", "voxel", "depthprobe", "terrainshadow", "shadowlayer", "taa", "canopy", "gibuild", "giinject", "gi", "giprobe", "irradiance", "meter", "water", "watercopy", "waterprobe", "grassgen", "grass", "contact", "grasslight", "weatherprobe" };
 
 /// slangc's target name and the output extension for each backend.
 const shader_formats = std.EnumArray(Gpu, [2][]const u8).init(.{
@@ -350,6 +382,7 @@ const shader_formats = std.EnumArray(Gpu, [2][]const u8).init(.{
 /// mean share.
 const Variant = struct { name: []const u8, suffix: []const u8, defines: []const []const u8 };
 const variants = [_]Variant{
+    .{ .name = "mist", .suffix = "_weather", .defines = &.{"WEATHER"} },
     .{ .name = "resolve", .suffix = "_weather", .defines = &.{"WEATHER"} },
     .{ .name = "mesh", .suffix = "_weather", .defines = &.{"WEATHER"} },
     .{ .name = "terrain", .suffix = "_weather", .defines = &.{"WEATHER"} },
@@ -366,6 +399,7 @@ const variants = [_]Variant{
     .{ .name = "visibility", .suffix = "_wind", .defines = &.{"WIND"} },
     .{ .name = "select", .suffix = "_wind", .defines = &.{"WIND"} },
     .{ .name = "taa", .suffix = "_wind", .defines = &.{"WIND"} },
+    .{ .name = "taa", .suffix = "_motion", .defines = &.{ "WIND", "MOTION" } },
     .{ .name = "grassgen", .suffix = "_wind", .defines = &.{"WIND"} },
     .{ .name = "grass", .suffix = "_wind", .defines = &.{"WIND"} },
     .{ .name = "grass", .suffix = "_weather_wind", .defines = &.{ "WEATHER", "WIND" } },

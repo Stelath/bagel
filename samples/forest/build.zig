@@ -27,12 +27,19 @@ pub fn build(b: *std.Build) void {
         .{ .name = "rock", .source = generated.path(b, "rock.gltf") },
     };
     const assets = b.option([]const u8, "assets", "A folder of downloaded models that replace the stand-in meshes (see README.md)");
-    const reference = b.option(bool, "reference", "Build the 500 m summer reference site with the local scans") orelse false;
+    const reference = b.option(bool, "reference", "Build the 1 km² summer reference site with the local scans") orelse false;
     const base = if (assets) |root| localMeshes(b, root, generated, reference) else &stand_in_meshes;
-    const beech = if (reference) "converted/reference/beech.glb" else "converted/summer/beech.glb";
+    const beech = if (reference) foliagePath(b, assets orelse @panic("-Dreference requires -Dassets"), "beech") else "converted/summer/beech.glb";
     const mixed = if (assets) |root| have(b, root, beech) else false;
     if (reference and !mixed) @panic("-Dreference requires -Dassets and the summer and reference conversions. See README.md.");
-    const meshes = b.allocator.alloc(bagel.MeshSource, base.len + 2 + @as(usize, @intFromBool(mixed)) + @as(usize, if (reference) 19 else 0)) catch @panic("OOM");
+    const extra = [_]struct { id: []const u8, node: []const u8, budget: u32 }{
+        .{ .id = "dandelion_01", .node = "dandelion_01_a_LOD0", .budget = 2000 },
+        .{ .id = "grass_medium_01", .node = "grass_medium_01_large_b_LOD0", .budget = 1600 },
+        .{ .id = "shrub_02", .node = "shrub_02_b", .budget = 5400 },
+    };
+    const count = base.len + 2 + @as(usize, @intFromBool(mixed)) + @as(usize, if (reference) 19 else 0);
+    const all = b.allocator.alloc(bagel.MeshSource, count + extra.len) catch @panic("OOM");
+    var meshes = all[0..count];
     @memcpy(meshes[0..base.len], base);
     meshes[base.len] = .{ .name = "fern", .source = generated.path(b, "shrub.gltf") };
     meshes[base.len + 1] = .{ .name = "stump", .source = generated.path(b, "rock.gltf") };
@@ -78,8 +85,8 @@ pub fn build(b: *std.Build) void {
             .triangle_budget = model.triangles,
             .max_texture_size = if (model.node == null) 2048 else 1024,
         };
-        meshes[7] = .{ .name = "birch", .source = need(b, root, "converted/reference/birch.glb"), .wood_error = 1.6, .foliage_error = 1.15, .max_texture_size = 2048 };
-        meshes[8] = .{ .name = "pasture_oak", .source = need(b, root, "converted/reference/pasture_oak.glb"), .wood_error = 1.35, .foliage_error = 1.1, .max_texture_size = 2048 };
+        meshes[7] = .{ .name = "birch", .source = need(b, root, foliagePath(b, root, "birch")), .wood_error = 1.6, .foliage_error = 1.15, .max_texture_size = 2048 };
+        meshes[8] = .{ .name = "pasture_oak", .source = need(b, root, foliagePath(b, root, "pasture_oak")), .wood_error = 1.35, .foliage_error = 1.1, .max_texture_size = 2048 };
         const plants = [_]struct { []const u8, []const u8 }{
             .{ "celandine_01", "celandine_01_a_LOD0" },
             .{ "nettle_plant", "nettle_plant_medium_a_LOD0" },
@@ -90,6 +97,20 @@ pub fn build(b: *std.Build) void {
             const path = b.fmt("polyhaven/models/{s}/", .{id});
             const alpha = need(b, root, b.fmt("{s}textures/{s}_alpha_2k.png", .{ path, id }));
             meshes[i] = .{ .name = id, .node = plant[1], .source = need(b, root, b.fmt("{s}{s}_2k.gltf", .{ path, id })), .alpha_masks = b.allocator.dupe(bagel.MeshSource.AlphaMask, &.{.{ .material = id, .image = alpha }}) catch @panic("OOM"), .max_texture_size = 1024 };
+        }
+        for (extra) |plant| {
+            const model = b.fmt("polyhaven/models/{s}/{s}_2k.gltf", .{ plant.id, plant.id });
+            const alpha = b.fmt("polyhaven/models/{s}/textures/{s}_alpha_2k.png", .{ plant.id, plant.id });
+            if (!have(b, root, model) or !have(b, root, alpha)) continue;
+            all[meshes.len] = .{
+                .name = plant.id,
+                .source = need(b, root, model),
+                .node = plant.node,
+                .alpha_masks = b.allocator.dupe(bagel.MeshSource.AlphaMask, &.{.{ .material = plant.id, .image = need(b, root, alpha) }}) catch @panic("OOM"),
+                .triangle_budget = plant.budget,
+                .max_texture_size = 1024,
+            };
+            meshes = all[0 .. meshes.len + 1];
         }
         const sorrel = "polyhaven/models/shrub_sorrel_01/";
         meshes[25] = .{
@@ -136,9 +157,9 @@ fn localMeshes(b: *std.Build, root: []const u8, generated: std.Build.LazyPath, r
     const mask = bagel.MeshSource.AlphaMask;
     var meshes: std.ArrayList(bagel.MeshSource) = .empty;
     const kinds = [_]struct { name: []const u8, converted: []const u8 }{
-        .{ .name = "tree", .converted = if (reference) "converted/reference/oak.glb" else if (have(b, root, "converted/summer/oak.glb")) "converted/summer/oak.glb" else "converted/broadleaf.glb" },
+        .{ .name = "tree", .converted = if (reference) foliagePath(b, root, "oak") else if (have(b, root, "converted/summer/oak.glb")) "converted/summer/oak.glb" else "converted/broadleaf.glb" },
         .{ .name = "conifer", .converted = "converted/conifer.glb" },
-        .{ .name = "shrub", .converted = "converted/shrub.glb" },
+        .{ .name = "shrub", .converted = if (reference) foliagePath(b, root, "shrub") else "converted/shrub.glb" },
     };
     for (kinds) |k| {
         if (have(b, root, k.converted)) {
@@ -280,6 +301,13 @@ fn findAsset(b: *std.Build, root: []const u8, file: []const u8) ?[]const u8 {
         return cached;
     };
     return direct;
+}
+
+// Prefer masked crowns while allowing earlier local conversions to keep working.
+fn foliagePath(b: *std.Build, root: []const u8, comptime species: []const u8) []const u8 {
+    const file = "converted/foliage/" ++ species ++ ".glb";
+    if (have(b, root, file)) return file;
+    return if (std.mem.eql(u8, species, "shrub")) "converted/shrub.glb" else "converted/reference/" ++ species ++ ".glb";
 }
 
 fn have(b: *std.Build, root: []const u8, file: []const u8) bool {

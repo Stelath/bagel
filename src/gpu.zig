@@ -169,12 +169,26 @@ pub const BufferDesc = struct {
     usage: BufferUsage,
 };
 
+pub const Upscaler = enum { taa, metalfx, fsr, dlss };
+pub const TemporalInput = struct {
+    color: Texture,
+    depth: Texture,
+    motion: Texture,
+    output: Texture,
+    size: [2]u32,
+    /// Projection shift in render pixels, opposite the sampling offset.
+    jitter: [2]f32,
+    reset: bool,
+    near: f32,
+    fov_y: f32,
+    seconds: f32,
+};
 /// `rgba16_float` is sampled with filtering; `r32_uint` only read with `Load`. Both can be render targets.
 /// `r16_uint` is only filled by `writeTexture` and read with `Load`: 16-bit data such as a height map, in a
 /// format WebGPU has without optional features (its `r16unorm` needs `texture-formats-tier1`).
 /// The BC formats are 4x4 blocks of 16 bytes, filled by `writeTexture` and sampled, where `Device.supports` them;
 /// their textures are a multiple of 4 wide and high. BC5 samples as red and green, blue 0 and alpha 1.
-pub const TextureFormat = enum { bgra8_unorm, rgba8_unorm, rgba8_unorm_srgb, rgba16_float, r32_uint, r16_uint, depth32_float, bc7_rgba_unorm, bc7_rgba_unorm_srgb, bc5_rg_unorm };
+pub const TextureFormat = enum { bgra8_unorm, rgba8_unorm, rgba8_unorm_srgb, rgba16_float, rg16_float, r32_uint, r16_uint, depth32_float, bc7_rgba_unorm, bc7_rgba_unorm_srgb, bc5_rg_unorm };
 
 pub fn compressed(format: TextureFormat) bool {
     return switch (format) {
@@ -205,7 +219,8 @@ pub const TextureUsage = packed struct(u32) {
     copy_dst: bool = false,
     /// Read back by `Frame.readTexture`.
     copy_src: bool = false,
-    _: u28 = 0,
+    storage: bool = false,
+    _: u27 = 0,
 };
 
 pub const TextureDesc = struct {

@@ -35,10 +35,10 @@ GrassBlade grassBlade(Grass g, uint4 b, float3 eye) {
     GrassBlade k;
     k.root = asfloat(b.xyz);
     k.height = float(b.w & 2047) / 1000;
-    float angle = float((b.w >> 11) & 255) / 256 * 2 * PI;
+    float angle = float((b.w >> 11) & 63) / 64 * 2 * PI;
     k.lean = float3(cos(angle), 0, sin(angle));
     k.across = float3(-k.lean.z, 0, k.lean.x);
-    k.bend = 0.27 + 0.73 * hash01(b.xz, 12);
+    k.bend = bladeBend(b);
     float d = length(k.root - eye);
     k.width = WIDTH * (0.7 + 0.6 * hash01(b.xz, 13)) * max(d, g.near) / g.near / grassKept(g, d);
     k.hue = hash01(b.xz, 14);
@@ -47,13 +47,10 @@ GrassBlade grassBlade(Grass g, uint4 b, float3 eye) {
     k.variant = (b.w >> 22) & 3;
     if (k.variant == 1) {
         k.width *= lerp(3.2, 1, k.fade);
-        k.bend += 0.28;
     }
     if (k.variant == 3) {
         k.width = k.height * (0.25 + 0.18 * k.hue);
-        k.bend = 0.62 + 0.28 * hash01(uint2(b.x, b.w), 44);
     }
-    if (k.variant == 2) k.bend *= 0.4;
 #ifdef WIND
     k.wind = g.wind.xz * (float(b.w >> 24) / 255.0 * GRASS_SWAY);
 #endif
@@ -66,14 +63,8 @@ float3 grassAlong(GrassBlade k, float t, out float3 face) {
     float3 up = float3(0, 1, 0);
     float3 p1 = k.root + up * k.height;
     if (k.variant == 3) p1 = k.root + (up * 0.63 + k.lean * 0.22) * k.height;
-    // shortcut: the anti-aliasing reprojects grass from depth alone, under wind too; recompute the lean there from the
-    // root under the pixel if swaying grass smears.
 #ifdef WIND
-    // The wind's lean added to the blade's own, the tip kept from bending past 0.9 of its height.
-    float2 v = k.lean.xz * k.bend + k.wind;
-    float bend = min(length(v), 0.9);
-    float2 lean = v / max(length(v), 1e-6);
-    float3 p2 = k.root + up * (k.height * (1 - 0.5 * bend)) + float3(lean.x, 0, lean.y) * (k.height * bend);
+    float3 p2 = k.root + k.height * bladeTip(k.lean.xz * k.bend, k.wind);
 #else
     float3 p2 = k.root + up * (k.height * (1 - 0.5 * k.bend)) + k.lean * (k.height * k.bend);
 #endif
@@ -98,8 +89,9 @@ float3 shadeGrass(Grass g, GrassBlade k, float3 p, float3 face, float3 round, fl
         float swath = valueNoise(k.root.xz * float2(0.11,0.19), 1024, 195);
         float clump = valueNoise(k.root.xz * 2.7, 1024, 196);
         float tip = smoothstep(0, 0.82, t);
-        float3 variation = lerp(float3(0.76,0.86,0.85), float3(1.19,1.13,1.04), swath);
-        s.base_color *= lerp(variation * (0.31 + 0.68 * tip + 0.33 * clump), float3(1), k.fade);
+        float3 variation = lerp(float3(0.62,0.80,0.84), float3(1.38,1.19,0.95), swath);
+        variation *= lerp(float3(0.80,0.91,1.05), float3(1.13,1.08,0.90),clump);
+        s.base_color *= lerp(variation * (0.20 + 0.92 * tip + 0.26 * clump), float3(1), k.fade);
     }
     if (k.variant == 2) {
         float3 petal = lerp(float3(1, 0.52, 0.035), float3(1, 0.94, 0.66), k.hue);
@@ -121,7 +113,8 @@ float3 shadeGrass(Grass g, GrassBlade k, float3 p, float3 face, float3 round, fl
     s.foliage = k.fade < 0.99;
     // The shadows' offset along the ground's up: a blade's own normal would push it out of thin shadows.
     s.geo = up;
-    return shade(s, eye, contact, lerp(SPECULAR, 0, k.fade));
+    // Grass uses the ground-facing gather, even when direct light passes through it.
+    return shade(s, eye, contact, lerp(SPECULAR, 0, k.fade), 1, true);
 }
 
 // Half floats by hand: `f32tof16` makes slangc declare 16-bit types, which a Vulkan device need not have.

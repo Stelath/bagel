@@ -10,9 +10,7 @@ pub const Meter = struct {
     /// One float: the EV below open ground followed so far.
     adapted: gpu.Buffer,
 
-    /// Of a new reading, the share taken each frame: about a second at 60 frames a second.
-    /// shortcut: per frame, not per second, so slower at low frame rates; take the frame's time once games vary it.
-    pub const rate = 1.0 / 60.0;
+    pub const rate = @import("environment.zig").meterRate;
     pub const bindings = [_]gpu.Binding{ .uniform, .texture, .storage };
 
     pub fn init(d: *gpu.Device) !Meter {

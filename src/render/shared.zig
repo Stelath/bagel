@@ -10,6 +10,28 @@ pub const Instance = extern struct {
     rotation: [4]f32,
 };
 
+/// Only objects changed since the last presented frame. High bit selects a plain draw set.
+pub const Motion = extern struct {
+    key: u32,
+    padding: [3]u32 = @splat(0),
+    current: Instance,
+    previous: Instance,
+
+    pub fn lessThan(_: void, a: Motion, b: Motion) bool {
+        return a.key < b.key;
+    }
+};
+
+/// Runtime geometry adds a common attachment point to each connected leaf or twig.
+/// The baked file format stays unchanged.
+pub const FoliageVertex = extern struct {
+    position: [3]f32,
+    u: f32,
+    normal: [3]f32,
+    v: f32,
+    pivot: [4]f32,
+};
+
 /// Per instance set of a plain mesh.
 pub const Camera = extern struct {
     /// Column-major, as `math.Mat4`.
@@ -19,6 +41,7 @@ pub const Camera = extern struct {
     bounds: [4]f32,
     /// xyz, w unused.
     eye: [4]f32,
+    color: [4]f32 = @splat(0.5),
     instance_total: u32,
     _pad: [3]u32 = @splat(0),
 };
@@ -97,6 +120,7 @@ pub const Taa = extern struct {
     last_view_proj: [4][4]f32 = @splat(@splat(0)),
     wind: Wind = .{},
     last_wind: Wind = .{},
+    motion_count: [4]u32 = @splat(0),
 };
 
 /// A baked mesh in the geometry stream.
@@ -128,7 +152,7 @@ pub const Material = extern struct {
     roughness_factor: f32,
     alpha_cutoff: f32,
     two_sided: u32,
-    /// x the bend, y the branches, z the flutter (`wind.Response`).
+    /// x the bend, y the branches, z the flutter (`wind.Response`), w negative for mineral surfaces.
     wind: [4]f32 = @splat(0),
 };
 
@@ -294,7 +318,7 @@ pub const Probe = extern struct {
 
 /// Mirrors `Gi` in shaders/shared.slang: what the indirect light's passes (src/render/gi.zig) and shading read.
 pub const Gi = extern struct {
-    /// Column-major: last frame's jittered view.
+    /// Column-major: last jittered view relative to last_eye.
     last_view_proj: [4][4]f32,
     last_eye: [4]f32,
     /// Each level's cell (0, 0, 0) in its world cells, w 1 once built.
@@ -315,8 +339,9 @@ pub const Gi = extern struct {
     ground: u32,
     on: u32,
     screen_bounce: u32 = 0,
-    _pad: u32 = 0,
+    inverse_world: f32 = 0,
     jitter: [2]f32 = @splat(0),
+    probe_origin: [4]i32 = @splat(0),
 };
 
 /// What the tone pass gets.
@@ -404,7 +429,7 @@ test "layouts match slangc's reflection" {
         const visibility = try parse("visibility", format);
         defer visibility.deinit();
         try expectLayout(List, visibility.value, "list");
-        try expectLayout(baked.Vertex, visibility.value, "vertices");
+        try expectLayout(FoliageVertex, visibility.value, "vertices");
         try expectLayout(baked.Cluster, visibility.value, "clusters");
         try expectLayout(Material, visibility.value, "materials");
         const pyramid = try parse("pyramid", format);

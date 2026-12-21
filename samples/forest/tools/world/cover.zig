@@ -15,6 +15,12 @@ const density = @import("density.zig");
 pub const Layer = enum { litter, meadow, moss, rock, pebbles };
 pub const layers = std.enums.values(Layer);
 
+// Samples are 4 m apart. The grass pass also tests the actual ribbon height,
+// so the conservative flooded-cell halo need not become a strip of gravel.
+fn bankGravel(distance: f32, bar: f32) f32 {
+    return noise.smoothstep(2.1 + 0.9 * bar, -1.1 + 0.5 * bar, distance);
+}
+
 /// Each layer's share of texel `i`, adding up to 1. `grass`, `rock`, `conifer` and `moisture` are the texel's
 /// maps, 0 to 1.
 pub fn cover(in: density.Inputs, i: usize, grass: f32, rock: f32, conifer: f32, moisture: f32) [layers.len]f32 {
@@ -24,9 +30,15 @@ pub fn cover(in: density.Inputs, i: usize, grass: f32, rock: f32, conifer: f32, 
     const wz = @as(f32, @floatFromInt(i / in.m)) * in.spacing;
     // The stream's bed and the banks within a few metres of the water. Nothing but stones under the water: soil
     // there grew grass in it.
-    const pebbles = @max(in.shallows[i], noise.smoothstep(6, 1, water) * (0.75 + 0.25 * noise.smoothstep(-0.2, 0.3, noise.fbm(wx * (1.0 / 30.0), wz * (1.0 / 30.0), in.seed +% 41, 2, 0.5))));
+    const pebbles = if (in.reference) bankGravel(water, noise.smoothstep(-0.33, 0.38, noise.fbm(wx / 21, wz / 13, in.seed +% 41, 3, 0.5))) else @max(in.shallows[i], noise.smoothstep(6, 1, water) * (0.75 + 0.25 * noise.smoothstep(-0.2, 0.3, noise.fbm(wx * (1.0 / 30.0), wz * (1.0 / 30.0), in.seed +% 41, 2, 0.5))));
     // Crags, and the rocky ground of the rock map where it is steep enough to shed soil.
-    const bare = std.math.clamp(noise.smoothstep(0.57, 0.91, steep) + noise.smoothstep(0.35, 0.8, rock) * noise.smoothstep(0.29, 0.54, steep), 0, 1);
+    var bare = std.math.clamp(noise.smoothstep(0.57, 0.91, steep) + noise.smoothstep(0.35, 0.8, rock) * noise.smoothstep(0.29, 0.54, steep), 0, 1);
+    if (in.reference) {
+        const half = @as(f32, @floatFromInt(in.m)) * in.spacing * 0.5;
+        const shelf = @import("reserve.zig").mask(wx - half, wz - half) * noise.smoothstep(8, 24, water);
+        const debris = noise.smoothstep(0.04, 0.30, in.talus[i]) * noise.smoothstep(0.16, 0.5, steep);
+        bare = @max(bare, shelf * (0.72 * debris));
+    }
     const open = noise.smoothstep(0.05, 0.45, grass);
     // Moss where it is wet, and in patches under the conifers.
     const patches = noise.smoothstep(0, 0.4, noise.fbm(wx * (1.0 / 60.0), wz * (1.0 / 60.0), in.seed +% 42, 3, 0.5));
@@ -37,6 +49,7 @@ pub fn cover(in: density.Inputs, i: usize, grass: f32, rock: f32, conifer: f32, 
         const damp = noise.smoothstep(4, 14, water) * (1 - open);
         const mottling = noise.fbm(wx / 11, wz / 9, 523, 3, 0.5);
         wet *= 1 - damp * (0.85 - 0.20 * mottling);
+        wet *= 1 - open * 0.68 * noise.smoothstep(10, 2, water);
     }
     var out: [layers.len]f32 = undefined;
     const soil = (1 - pebbles) * (1 - bare);
@@ -99,6 +112,14 @@ pub fn build(in: density.Inputs, density_maps: *const [density.kinds.len][]u8, m
             }
         }
     }.row);
+}
+
+test "the gravel margin stays narrow even on the inside of a bend" {
+    for ([_]f32{ 0, 0.5, 1 }) |bar| {
+        try std.testing.expectEqual(1, bankGravel(-1.5, bar));
+        try std.testing.expect(bankGravel(0, bar) > 0.65);
+        try std.testing.expectEqual(0, bankGravel(3, bar));
+    }
 }
 
 test quantise {

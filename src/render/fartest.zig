@@ -40,8 +40,8 @@ const suns = [_]struct { name: []const u8, hours: f32, turn: f32 }{
 };
 
 pub const FarTest = struct {
-    // Allow ten frames per measurement plus two for asynchronous readbacks.
-    pub const frame_allowance = files.names.len * sizes.len * suns.len * 12;
+    // Eight captures per measurement, with up to two frames in flight before readback.
+    pub const frame_allowance = files.names.len * sizes.len * suns.len * 8 * 3;
 
     allocator: std.mem.Allocator,
     device: *gpu.Device,

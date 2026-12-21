@@ -25,6 +25,9 @@ struct VsOut {
     float4 position : SV_Position;
     float3 world : WORLD;
     float3 lit : LIT; // the light of the levels lit per blade
+#ifdef WIND
+    float motion : MOTION;
+#endif
     float t : ALONG; // 0 at the root, 1 at the tip
     float side : SIDE; // -1 at one edge, 1 at the other
     nointerpolation uint blade : BLADE; // its index, past `Grass.first[1]` for the levels lit per blade
@@ -50,11 +53,9 @@ VsOut vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     uint stem = level == 0 ? 3 : 1;
     float along = flower ? min(1, float(v / 2) / float(stem)) : t;
     float3 p = grassAlong(k, along, face);
-    if (view.wind.field.y > 0) {
-        float wave = dot(k.root.xz - view.wind.flutter.zw, float2(0.41, 0.26));
-        float push = (0.24 + 0.12 * sin(wave) + 0.06 * view.wind.wave.x) * min(view.wind.field.y, 1.5);
-        p.xz += view.wind.field.xz * (push * along * along * k.height * (1 - k.fade));
-    }
+#ifdef WIND
+    o.motion = along * along;
+#endif
     float width = k.width * (1 - t * t);
     if (k.variant == 3) width = k.width * (level == 2 ? 0.68 : 0.06 + 3.8 * t * (1 - t) * (0.95 + 0.05 * sin(t * 38)));
     float3 across = k.across;
@@ -75,7 +76,7 @@ VsOut vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
         } else t *= 0.38;
     }
     p += across * (side * 0.5 * width);
-    o.position = mul(view.view_proj, float4(p, 1));
+    o.position = projectRelative(view, p - view.eye.xyz);
     o.world = p;
     o.t = t;
     o.side = side;
@@ -93,7 +94,11 @@ uint fs_id(VsOut input) : SV_Target {
     // Reads every output, so this pipeline's vertex shader keeps them all and compiles to the same position as
     // fs_main's: with them dead, Metal's compiler placed 14% of a blade's pixels a little deeper, and fs_main lost them.
     float k = dot(input.world + input.lit, 1) + input.t + input.side + float(input.blade);
-    return k == -1e30 ? NO_ID : GRASS_ID;
+    uint id = GRASS_ID;
+#ifdef WIND
+    id |= input.blade | (uint(round(saturate(input.motion) * 63)) << 20);
+#endif
+    return k == -1e30 ? NO_ID : id;
 }
 
 [shader("fragment")]

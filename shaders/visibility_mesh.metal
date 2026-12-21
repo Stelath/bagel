@@ -72,6 +72,7 @@ struct Meshlet {
 struct Vertex {
     float4 pos_u; // xyz position, w u
     float4 norm_v; // xyz normal, w v
+    float4 pivot;
 };
 
 struct Material {
@@ -153,6 +154,7 @@ struct WindAt {
     float2 lean;
     float bob;
     float phase;
+    float detail;
 };
 
 static inline float windStrength(Wind w, float3 base) {
@@ -162,6 +164,7 @@ static inline float windStrength(Wind w, float3 base) {
 static inline WindAt windAt(Wind w, float3 base) {
     WindAt a;
     a.s = windStrength(w, base);
+    a.detail = 1 - smoothstep(0.12f,0.55f,length(base-w.eye.xyz)/max(w.eye.w,1.0f));
     uint seed = as_type<uint>(base.x) * 0x9e3779b9u ^ as_type<uint>(base.z) * 0x85ebca6bu;
     seed ^= seed >> 15;
     seed *= 0x2c1b3c6du;
@@ -170,26 +173,57 @@ static inline WindAt windAt(Wind w, float3 base) {
     float sp = sin(a.phase);
     float cp = cos(a.phase);
     float gust = valueNoise((base.xz - w.flutter.zw) / GUST_CELL, GUST_PERIOD);
-    float along = 0.4f + 0.8f * gust + 0.3f * (w.wave.x * cp + w.wave.y * sp);
-    float across = 0.15f * (w.wave.y * cp - w.wave.x * sp);
+    float eddy = valueNoise((base.xz - w.flutter.zw * 0.5) / 8.0, 160);
+    float slow = w.wave.x * cp + w.wave.y * sp;
+    float fast = w.wave.z * cp - w.wave.w * sp;
+    // The advected field sampled upstream in time gives heavy limbs a
+    // delayed, damped response independent of display frame rate.
+    float lag = valueNoise((base.xz - w.flutter.zw + w.field.xz*(4.5*w.field.y)) / GUST_CELL, GUST_PERIOD);
+    float along = 0.26 + 0.50 * lag + 0.18 * gust + 0.19 * eddy + 0.10 * slow + 0.025 * fast;
+    float across = 0.075 * (w.wave.y * cp - w.wave.x * sp) + 0.17 * (eddy - 0.5);
     a.lean = w.field.xz * along + float2(-w.field.z, w.field.x) * across;
-    a.bob = 0.5f + gust;
+    a.bob = 0.28 + 0.85 * gust + 0.35 * eddy;
     return a;
 }
 
-static inline float3 windOffset(Wind w, WindAt a, float4 r, float3 m) {
-    float h = max(m.y, 0.0f);
-    float bend = r.x * a.s * BEND * min(h * h * (1.0f / (GUST_HEIGHT * GUST_HEIGHT)), 4.0f);
-    float3 o = float3(a.lean.x * bend, 0.0f, a.lean.y * bend);
-    float xz = bend * length(a.lean);
-    o.y = -0.5f * xz * xz / max(h, 1.0f);
-    float reach = saturate(length(m.xz) * (1.0f / BRANCH_REACH));
-    float bp = dot(m, float3(0.7f, 0.4f, 0.9f)) + a.phase;
-    o.y += r.y * a.s * BRANCH * reach * reach * a.bob * (w.wave.z * cos(bp) + w.wave.w * sin(bp));
-    if (r.z > 0.0f) {
-        float fp = dot(m, float3(5.1f, 3.7f, 4.3f));
-        o += float3(w.field.x, 0.7f, w.field.z) * (r.z * a.s * FLUTTER * (a.bob - 0.2f) * (w.flutter.x * cos(fp) + w.flutter.y * sin(fp)));
+// Rotate two linked levers, first a leaf about its petiole and then
+// the branch about the trunk. Limit arc lengths to the culling envelope.
+static inline float3 hinge(float3 v, float3 axis, float angle) {
+    float3 tangent = cross(axis, v);
+    return tangent * sin(angle) + cross(axis, tangent) * (1 - cos(angle));
+}
+
+static inline float3 branchRoot(float code) {
+    uint bits = as_type<uint>(code) - 0x10000000u;
+    return (float3(bits >> 20, (bits >> 10) & 1023u, bits & 1023u) - float3(512,128,512)) * 0.04;
+}
+
+static inline float3 windOffset(Wind w, WindAt a, float4 r, float3 m, float3 pivot, float3 joint) {
+    float h = max(m.y, 0.0);
+    float bend = r.x * a.s * BEND * min(h*h / (GUST_HEIGHT*GUST_HEIGHT),4.0);
+    float3 o = float3(a.lean.x * bend, 0.0, a.lean.y * bend);
+    o.y = -0.5 * bend * bend * dot(a.lean,a.lean) / max(h,1.0);
+    float reach = length(joint.xz);
+    float phase = a.phase + dot(joint, float3(0.18, 0.11, 0.15));
+    float3 base = float3(0, max(0.0f, joint.y - 0.35 * reach), 0);
+    float3 axis = float3(w.field.z, 0, -w.field.x);
+    float amplitude = a.s * a.bob * smoothstep(0.0f, 0.65f, h);
+    float3 tip = m;
+    if (r.z > 0 && a.detail > 0) {
+        float fp = dot(pivot, float3(5.1, 3.7, 4.3)) + a.phase;
+        float flutter = w.flutter.x * cos(fp) + w.flutter.y * sin(fp);
+        float angle = a.detail * r.z * amplitude * FLUTTER * flutter / max(length(m-pivot),0.13f);
+        tip += hinge(m-pivot,axis,angle);
     }
+    // Apply the child rotation before its parent so the joint travels with the limb.
+    float strength = r.y * amplitude * BRANCH;
+    float twig = w.wave.z * cos(phase) + w.wave.w * sin(phase);
+    float drive = w.wave.x * cos(phase-0.65) + w.wave.y * sin(phase-0.65);
+    float3 arm = tip - joint;
+    tip += hinge(arm,axis,0.32 * a.detail * strength * twig / max(length(arm),1.2f));
+    arm = tip - base;
+    float angle = 0.68 * strength * drive * saturate(reach / BRANCH_REACH) / max(length(arm),3.5f);
+    o += (tip - m) + hinge(arm,axis,angle);
     return o;
 }
 
@@ -295,11 +329,11 @@ void ms_opaque(
 
     for (uint i = tid; i < ml.vert_count; i += 64u) {
         Vertex v = vertices[meshlet_verts[ml.vert_offset + i]];
-        float3 world = inst.pos_scale.xyz + rotate_q(inst.rotation, v.pos_u.xyz) * inst.pos_scale.w;
+        float3 world = (inst.pos_scale.xyz - view.eye.xyz) + rotate_q(inst.rotation, v.pos_u.xyz) * inst.pos_scale.w;
 #ifdef WIND
-        if (tg_moves) world += windOffset(view.wind, tg_wind, tg_resp, v.pos_u.xyz * inst.pos_scale.w);
+        if (tg_moves) world += windOffset(view.wind, tg_wind, tg_resp, rotate_q(inst.rotation,v.pos_u.xyz) * inst.pos_scale.w, rotate_q(inst.rotation,v.pivot.xyz) * inst.pos_scale.w, rotate_q(inst.rotation,branchRoot(v.pivot.w)) * inst.pos_scale.w);
 #endif
-        s_clip[i] = view.view_proj * float4(world, 1.0f);
+        s_clip[i] = view.view_proj * float4(world, 0.0f) + float4(0,0,view.near,0);
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
 
@@ -397,11 +431,11 @@ void ms_alpha(
 
     for (uint i = tid; i < ml.vert_count; i += 64u) {
         Vertex v = vertices[meshlet_verts[ml.vert_offset + i]];
-        float3 world = inst.pos_scale.xyz + rotate_q(inst.rotation, v.pos_u.xyz) * inst.pos_scale.w;
+        float3 world = (inst.pos_scale.xyz - view.eye.xyz) + rotate_q(inst.rotation, v.pos_u.xyz) * inst.pos_scale.w;
 #ifdef WIND
-        if (tg_moves) world += windOffset(view.wind, tg_wind, tg_resp, v.pos_u.xyz * inst.pos_scale.w);
+        if (tg_moves) world += windOffset(view.wind, tg_wind, tg_resp, rotate_q(inst.rotation,v.pos_u.xyz) * inst.pos_scale.w, rotate_q(inst.rotation,v.pivot.xyz) * inst.pos_scale.w, rotate_q(inst.rotation,branchRoot(v.pivot.w)) * inst.pos_scale.w);
 #endif
-        s_clip[i] = view.view_proj * float4(world, 1.0f);
+        s_clip[i] = view.view_proj * float4(world, 0.0f) + float4(0,0,view.near,0);
         s_uv[i] = float2(v.pos_u.w, v.norm_v.w);
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
@@ -505,6 +539,10 @@ uint fs_alpha(
     float2 dx = dfdx(in.uv);
     float2 dy = dfdy(in.uv);
     float4 base = sampleBase(m.base_color_texture, in.uv, dx, dy, b0, b1, b2, b3, material_sampler);
-    if (base.a * m.base_color_factor.a < cutoffAt(view, m.alpha_cutoff, px)) discard_fragment();
+    // Projection jitter already samples the leaf outline. Limit stochastic
+    // coverage changes on backlit foliage with nearly constant mip alpha.
+    float threshold = cutoffAt(view, m.alpha_cutoff, px);
+    if (m.two_sided != 0) threshold = mix(m.alpha_cutoff, threshold, 0.18f);
+    if (base.a * m.base_color_factor.a < threshold) discard_fragment();
     return in.id;
 }

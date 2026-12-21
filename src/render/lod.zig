@@ -30,6 +30,7 @@ pub const Far = struct {
     /// switch of its own; 0 for clusters at every distance, whatever a mesh's own.
     switch_px: f32 = 32,
     minimum_px: f32 = 0,
+    landmark: bool = false,
     /// Coarsest allowed projected voxel width, unless the finest level already exceeds it.
     voxel_limit_px: f32 = 2,
     /// Metres past the switch over which both are drawn, each keeping its share of an ordered dither. 30 cost
@@ -57,6 +58,7 @@ pub fn farClass(view: View, mesh: baked.Mesh, far: Far, instance: Instance) FarC
     const centre = @as(math.Vec3, instance.position) + math.rotate(instance.rotation, mesh.bounds[0..3].*) * @as(math.Vec3, @splat(instance.scale));
     const d = math.length(centre - view.eye);
     if (far.minimum_px > 0 and 2 * mesh.bounds[3] * instance.scale * view.proj_px < d * far.minimum_px) return .{ .clusters = false };
+    if (far.landmark) return .{};
     var f = switchClass(view, mesh, far, instance, d);
     if (far.handover > 0 and d > far.handover) {
         const h = @min(1 + @as(u32, @intFromFloat((d - far.handover) / far.handover_band * 15)), 16);
@@ -483,6 +485,9 @@ test "voxel levels obey the view footprint independently of the mesh switch" {
     levels[0].dims = .{ 16, 16, 16 };
     mesh.voxel_levels = &levels;
     const view: View = .{ .planes = undefined, .eye = .{ 0, 0, 800 }, .proj_px = 1000, .threshold_px = 1, .near = 0.1 };
+    const beyond = farClass(view, mesh, .{ .handover = 500, .landmark = true }, identity);
+    try testing.expect(beyond.clusters and !beyond.voxels and beyond.dither == 0);
+    try testing.expect(!farClass(view, mesh, .{ .handover = 500 }, identity).voxels);
     try testing.expectEqual(0, farClass(view, mesh, .{}, identity).level);
     try testing.expectEqual(1, farClass(view, mesh, .{ .voxel_limit_px = 2.5 }, identity).level);
     try testing.expect(farClass(view, mesh, .{ .voxel_limit_px = 3, .switch_px = 18 }, identity).clusters);

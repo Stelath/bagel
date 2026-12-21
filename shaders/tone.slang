@@ -18,11 +18,12 @@ float3 agx(float3 c) {
                                      -0.0990297440797205, -0.0989611768448433, 1.15107367264116);
     const float min_ev = -12.47393;
     const float max_ev = 4.026069;
-    hfloat3 x = hfloat3((clamp(log2(max(mul(c, inset), 1e-10)), min_ev, max_ev) - min_ev) * (1.0 / (max_ev - min_ev)));
-    hfloat3 x2 = x * x;
-    hfloat3 x4 = x2 * x2;
-    x = hfloat(15.5) * x4 * x2 - hfloat(40.14) * x4 * x + hfloat(31.96) * x4 - hfloat(6.868) * x2 * x + hfloat(0.4298) * x2 + hfloat(0.1191) * x - hfloat(0.00232);
-    return float3(saturate(mul(float3(x), outset)));
+    // Half precision loses smooth highlight gradients in the polynomial.
+    float3 x = (clamp(log2(max(mul(c, inset), 1e-10)), min_ev, max_ev) - min_ev) / (max_ev - min_ev);
+    float3 x2 = x * x;
+    float3 x4 = x2 * x2;
+    x = 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232;
+    return saturate(mul(x, outset));
 }
 
 /// The ACES reference rendering and output transforms for an sRGB display, fitted by Hill. Linear output.
@@ -77,14 +78,14 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
             bloom += min(max(neighbour - 0.8, 0), 3);
         }
         float detail = clamp(log2(0.015 + max(y,0)) - log2(product) * 0.25, -0.9, 0.9);
-        mapped = agx(c * exp2(0.33 * detail) + 0.005 * bloom);
+        mapped = agx(c * exp2(0.24 * detail) + 0.004 * bloom);
         float gray = dot(mapped, luma);
-        mapped = lerp(mapped, mapped * mapped * (3 - 2 * mapped), lerp(0.23, 0.76, smoothstep(0.12, 0.46, gray)));
+        mapped = lerp(mapped, mapped * mapped * (3 - 2 * mapped), lerp(0.32, 0.72, smoothstep(0.12, 0.46, gray)));
         // Compress yellow-green highlights while keeping deep foliage cool.
         float green = smoothstep(0.015, 0.17, mapped.g - max(mapped.r, mapped.b));
         float leaf = green * (1 - smoothstep(0.36, 0.63, gray));
-        mapped *= lerp(float3(1), float3(0.86,0.92,1.05), leaf);
-        mapped = saturate(lerp(dot(mapped, luma).xxx, mapped, 1.01 - 0.13 * green - 0.12 * smoothstep(0.48, 0.9, gray)));
+        mapped *= lerp(float3(1), float3(0.92,0.91,1.02), leaf);
+        mapped = saturate(lerp(dot(mapped, luma).xxx, mapped, 1.03 - 0.085 * green - 0.16 * smoothstep(0.48, 0.9, gray)));
     }
     return float4(mapped, 1);
 }

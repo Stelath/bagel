@@ -21,6 +21,9 @@ Texture2D<float> depth; // this frame's, reversed
 Texture2D<float4> ripples; // rg the slope map's slopes along x and z (0.5 flat), b a smooth noise for the flow's phase
 SamplerState ripple_sampler; // trilinear, repeating, anisotropic
 
+Texture2D<float4> horizons;
+Texture2D<float4> canopy_colour;
+
 /// The screen-space march: steps at squared spacing, then bisection steps, over at most REACH metres.
 static const uint STEPS = 16;
 static const uint REFINE = 5;
@@ -69,7 +72,7 @@ VsOut vs_main(uint vid : SV_VertexID) {
     o.edge = a.w;
     o.flow = vertices[2 * vid + 1].xy;
     o.source = vertices[2 * vid + 1].z;
-    o.position = mul(view.view_proj, float4(a.xyz, 1));
+    o.position = projectRelative(view, a.xyz - view.eye.xyz);
     return o;
 }
 
@@ -233,6 +236,17 @@ float4 fs_main(VsOut input) : SV_Target {
     float3 reflected = skyDiffuse(r, false) * kept;
     if (gi.on != 0) reflected = lerp(reflected, gi_p / PI, (1 - kept) * (1 - smoothstep(0.0, 0.45, r.y)));
     if (fresnel > TRACE_FRESNEL) {
+        // At a screen edge use the local bank horizon and relight the
+        // reflected canopy. A screen-space hit replaces this estimate.
+        if (gi.inverse_world > 0) {
+            float2 uv = p.xz * gi.inverse_world + 0.5;
+            float4 h = horizons.SampleLevel(sky_sampler,uv,0);
+            float2 sect = float2(r.x<0?h.y:h.x,r.z<0?h.w:h.z);
+            float horizon = dot(sect,r.xz*r.xz)/max(1e-4,dot(r.xz,r.xz));
+            float coverage = smoothstep(0.02,0.28,horizon) * (1-smoothstep(horizon-0.16,horizon+0.16,r.y));
+            float3 bank = canopy_colour.SampleLevel(sky_sampler,uv+r.xz*(14*gi.inverse_world),1).rgb;
+            reflected = lerp(reflected,bank*(gi_p+0.27*sun)/PI,coverage);
+        }
         float3 hit;
         float fade;
         if (trace(p, r, gradientNoise(input.position.xy + 5.588238 * float(shadow.frame & 63)), hit, fade)) reflected = lerp(reflected, hit, fade);

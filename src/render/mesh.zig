@@ -12,6 +12,8 @@ pub const Vertex = extern struct {
 pub const Mesh = struct {
     vertices: []const Vertex,
     indices: []const u32,
+    /// Linear diffuse reflectance.
+    color: [3]f32 = @splat(0.5),
 };
 
 /// Fails unless `mesh` has at least one whole triangle and every index names a vertex.

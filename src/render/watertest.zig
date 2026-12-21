@@ -3,7 +3,7 @@
 //! level 0.3 m over the bed, 20 m to each side, and a grey card tilted to the sun over it at x 90 m, with nothing but
 //! the sky behind it: what a screen-space march cannot see, hidden behind the card, would be the sky either way.
 //!
-//! (w1) Bindings: the water's pipeline samples 6 textures and reads 1 storage buffer, within core WebGPU's 16 and 8.
+//! (w1) Bindings: the water's pipeline samples 8 textures and reads 1 storage buffer, within core WebGPU's 16 and 8.
 //! (w2) Transmittance: shaders/watermedium.slang's through 0.1, 0.3 and 1 m of water within `transmittance_tolerance`
 //! of exp(-(absorption + scattering) d). (w3) Chunks: looking away from the stream, none is kept and the pass is not
 //! drawn; looking down it from its upstream end, the ridge hides `hidden_chunks` of its 8 and none without the height
@@ -271,7 +271,7 @@ pub const WaterTest = struct {
             .storage => storage += 1,
             else => {},
         };
-        self.report(textures == 6 and storage == 1, "water (w1): the water's pipeline binds {d} sampled textures (6 planned, 16 allowed) and {d} storage buffers (1 planned, 8 allowed)", .{ textures, storage });
+        self.report(textures == 8 and storage == 1, "water (w1): the water's pipeline binds {d} sampled textures (8 planned, 16 allowed) and {d} storage buffers (1 planned, 8 allowed)", .{ textures, storage });
     }
 
     fn check(self: *WaterTest, bytes: []const u8) !void {

@@ -95,7 +95,7 @@ float4 vs_main(uint vid : SV_VertexID) : SV_Position {
 float4 fs_main(float4 position : SV_Position) : SV_Target {
     uint id = ids.Load(int3(int2(position.xy), 0));
     if (id == NO_ID) return float4(skyRadiance(viewRay(view, position.xy)), 1);
-    if (id == TERRAIN_ID || id == CANOPY_ID || id == GRASS_ID) discard; // their own passes shade them
+    if (id == TERRAIN_ID || id == CANOPY_ID || isGrass(id)) discard; // their own passes shade them
     if (id >= VOXEL_BASE) return float4(voxel(id - VOXEL_BASE), 1);
     Pair p = draws[id >> 7];
     Cluster cl = clusters[p.cluster & CLUSTER_MASK];
@@ -112,31 +112,65 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
 #endif
     for (int k = 0; k < 3; k++) {
         v[k] = vertices[indices[first + k]];
-        w[k] = inst.position + rotate(inst.rotation, v[k].position) * inst.scale;
+        w[k] = (inst.position - view.eye.xyz) + rotate(inst.rotation, v[k].position) * inst.scale;
 #ifdef WIND
         rest[k] = w[k];
-        if (moves) w[k] += windOffset(view.wind, a, m.wind, v[k].position * inst.scale);
+        if (moves) w[k] += windOffset(view.wind, a, m.wind, rotate(inst.rotation,v[k].position) * inst.scale, rotate(inst.rotation,v[k].pivot.xyz) * inst.scale, rotate(inst.rotation,branchRoot(v[k].pivot.w)) * inst.scale);
 #endif
-        c[k] = mul(view.view_proj, float4(w[k], 1));
+        c[k] = projectRelative(view, w[k]);
     }
     float2 ndc = float2(position.x / view.size.x * 2 - 1, 1 - position.y / view.size.y * 2);
     Barycentrics b = barycentrics(c[0], c[1], c[2], ndc, view.size);
-    float3 world = b.at.x * w[0] + b.at.y * w[1] + b.at.z * w[2];
-    float3 p_dx = b.dx.x * w[0] + b.dx.y * w[1] + b.dx.z * w[2];
-    float3 p_dy = b.dy.x * w[0] + b.dy.y * w[1] + b.dy.z * w[2];
+    // Differentiate triangle-local edges to keep distant world translations out of the tangent basis.
+    float3 e1 = w[1]-w[0], e2 = w[2]-w[0];
+    float3 local = w[0] + b.at.y*e1 + b.at.z*e2;
+    float3 world = view.eye.xyz + local;
+    float3 p_dx = b.dx.y * e1 + b.dx.z * e2;
+    float3 p_dy = b.dy.y * e1 + b.dy.z * e2;
     float2 uv[3] = { float2(v[0].u, v[0].v), float2(v[1].u, v[1].v), float2(v[2].u, v[2].v) };
     float2 uv_at = b.at.x * uv[0] + b.at.y * uv[1] + b.at.z * uv[2];
     float2 uv_dx = b.dx.x * uv[0] + b.dx.y * uv[1] + b.dx.z * uv[2];
     float2 uv_dy = b.dy.x * uv[0] + b.dy.y * uv[1] + b.dy.z * uv[2];
     float3 normal = rotate(inst.rotation, b.at.x * v[0].normal + b.at.y * v[1].normal + b.at.z * v[2].normal);
     // Counter-clockwise faces are front faces; seen from behind, the face's normal points away from the eye.
-    bool back = dot(cross(w[1] - w[0], w[2] - w[0]), view.eye.xyz - world) < 0;
+    bool back = dot(cross(w[1] - w[0], w[2] - w[0]), -local) < 0;
 #ifdef WIND
-    wind_rest = b.at.x * rest[0] + b.at.y * rest[1] + b.at.z * rest[2];
+    wind_rest = view.eye.xyz + (rest[0] + b.at.y*(rest[1]-rest[0]) + b.at.z*(rest[2]-rest[0]));
     wind_rested = true;
+    if (moves) {
+        float3 before = cross(rest[1]-rest[0], rest[2]-rest[0]);
+        float3 after = cross(w[1]-w[0], w[2]-w[0]);
+        if (min(dot(before,before), dot(after,after)) > 1e-14) {
+            float3 axis = cross(normalize(before),normalize(after));
+            normal = normalize(normal + cross(axis, normal));
+        }
+    }
 #endif
     Surface s = materialSurface(m, world, normal, back, uv_at, uv_dx, uv_dy, p_dx, p_dy, b0, b1, b2, b3, n0, n1, n2, n3, r0, r1, r2, r3, material_sampler);
-    if (s.foliage) s.base_color *= leafTint(inst.position);
+    if (s.foliage) {
+        s.base_color *= leafTint(inst.position);
+        // Retain close leaf normals, then share a broad lobe within each spray.
+        if (m.wind.z > 0 && sky.sun_direction.w > 0) {
+            float3 joint = rotate(inst.rotation,branchRoot(v[0].pivot.w)) * inst.scale;
+            float3 outward = local - (inst.position - view.eye.xyz) - joint;
+            outward *= rsqrt(max(dot(outward,outward),0.04));
+            if (dot(s.normal,outward)<0) outward = -outward;
+            float3 clump = normalize(s.normal + 0.46*smoothstep(8,48,length(local))*outward);
+            if (dot(clump,local)<0) s.normal=clump;
+        }
+    } else if (m.wind.w < 0 || (m.wind.x > 0 && sky.sun_direction.w > 0)) {
+        float footprint = max(length(p_dx),length(p_dy));
+        bool stone = m.wind.w < 0;
+        if (stone) s.base_color *= lerp(float3(1),mineralTint(world,footprint),0.65);
+        float foot = 1-smoothstep(0.06,1.25,world.y-inst.position.y);
+        float shelter = saturate(0.55+0.35*s.normal.z+0.25*s.normal.y);
+        float patch = valueNoise(world.xz*1.45 + world.y*float2(0.9,-0.67),2048,51);
+        float growth = smoothstep(0.48,0.85,0.64*patch+0.36*shelter+0.12*sky.fog.w);
+        float moss = growth * (stone ? saturate(0.32+0.50*s.normal.y+0.32*foot) : foot);
+        moss *= 1-smoothstep(0.15,0.6,footprint);
+        s.base_color *= lerp(float3(1),float3(0.51,0.76,0.34),moss);
+        s.roughness = lerp(s.roughness,0.91,moss);
+    }
 #ifdef WIND
     float crown = s.foliage ? crownExposure(wind_rest, float4(inst.position, inst.scale)) : 1;
 #else

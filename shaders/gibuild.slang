@@ -43,6 +43,7 @@ void cs_list(uint3 id : SV_DispatchThreadID) {
     BakedMesh m = meshes[instance_meshes[id.x]];
     if (m.far_levels == 0) return;
     Instance inst = instances[id.x];
+    if (inst.scale == 0) return;
     if (!reachesNew(inst.position + rotate(inst.rotation, m.bounds.xyz) * inst.scale, m.bounds.w * inst.scale)) return;
     uint at = list[params.level].add(1);
     if (at < LIST_CAPACITY) list[GI_LEVELS + at].store(id.x);

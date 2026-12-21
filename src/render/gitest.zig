@@ -177,6 +177,8 @@ pub const GiTest = struct {
                     else => null,
                 };
                 c.cones = if (self.step == .open or self.step == .reference) 64 else 2;
+                // Check the directional reconstruction against known isotropic radiance.
+                r.gi.irradiance_volume = self.step == .furnace;
                 r.taa.on = self.step == .noise_two;
                 // Built anew for the light it stands in.
                 c.built = @splat(null);

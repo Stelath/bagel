@@ -46,6 +46,13 @@ const upsample_sharpness = 2.29;
 pub const Taa = struct {
     /// Off, every frame is drawn alone, at pixel centres, at the surface's size and with the dithers fixed.
     on: bool = true,
+    method: gpu.Upscaler = .taa,
+    native: ?Native = null,
+    motion_pipeline: ?gpu.RenderPipeline = null,
+    transforms: ?gpu.Buffer = null,
+    transform_capacity: usize = 0,
+    transform_count: u32 = 0,
+
     /// With `on`, the scene is drawn at this fraction of the surface's size, at most 1. Null: 1, or 2/3 on a surface
     /// of more than 4 million pixels, taken for a dense screen's, where it halves the frame (docs/plan.md, part 3).
     scale: ?f32 = null,
@@ -56,6 +63,7 @@ pub const Taa = struct {
     fixed: ?[2]f32 = null,
     /// Last frame's view without jitter; null for no history. And its wind, all zero for none.
     last: ?math.Mat4 = null,
+    last_eye: math.Vec3 = @splat(0),
     last_wind: shared.Wind = .{},
     pipeline: gpu.RenderPipeline,
     /// shaders/taa.slang built with WIND, for frames with wind, made with the first: it reads the ids and the stream
@@ -65,9 +73,21 @@ pub const Taa = struct {
     sampler: gpu.Sampler,
     history: ?History = null,
 
+    const Native = struct {
+        method: gpu.Upscaler,
+        size: [2]u32,
+        out: [2]u32,
+        motion: gpu.Texture,
+        output: gpu.Texture,
+        tone: gpu.BindGroup,
+        group: ?gpu.BindGroup = null,
+        depth: gpu.Texture,
+        resources: WindResources,
+    };
+
     const History = struct {
         size: [2]u32,
-        /// `rgba16_float`: rgb linear scene-referred light, a the reversed depth of the sample it came from.
+        /// `rgba16_float`: rgb linear scene-referred light, a packed log depth and per-pixel age.
         textures: [2]gpu.Texture,
         /// The one written last.
         current: u1 = 0,
@@ -88,11 +108,11 @@ pub const Taa = struct {
     };
 
     /// The visibility pass's ids, then the stream's pairs, clusters, instances and materials.
-    pub const WindResources = [5]gpu.Resource;
+    pub const WindResources = [9]gpu.Resource;
     /// This frame's wind, and what the wind pipeline reads to recompute last frame's motion.
-    pub const Wind = struct { wind: shared.Wind, resources: WindResources };
+    pub const Wind = struct { wind: shared.Wind, opaque_scene: gpu.Texture, resources: WindResources };
     const bindings = [_]gpu.Binding{ .uniform, .texture, .texture, .texture, .sampler };
-    pub const wind_bindings = bindings ++ [_]gpu.Binding{ .texture, .storage, .storage, .storage, .storage };
+    pub const wind_bindings = bindings ++ [_]gpu.Binding{ .texture, .storage, .storage, .storage, .storage, .storage, .storage, .storage, .storage };
 
     fn pipelineOf(d: *gpu.Device, code: []const u8, b: []const gpu.Binding) !gpu.RenderPipeline {
         return d.createRenderPipeline(.{
@@ -103,6 +123,16 @@ pub const Taa = struct {
             .cull_mode = .none,
             .bindings = b,
         });
+    }
+
+    pub fn setMotion(self: *Taa, d: *gpu.Device, objects: []const shared.Motion) !void {
+        if (objects.len > self.transform_capacity) {
+            const count = try std.math.ceilPowerOfTwo(usize, @max(64, objects.len));
+            self.transforms = try d.createBuffer(.{ .size = count * @sizeOf(shared.Motion), .usage = .{ .storage = true, .copy_dst = true } });
+            self.transform_capacity = count;
+        }
+        self.transform_count = @intCast(objects.len);
+        if (objects.len > 0) d.writeBuffer(self.transforms.?, 0, std.mem.sliceAsBytes(objects));
     }
 
     pub fn init(d: *gpu.Device) !Taa {
@@ -128,7 +158,13 @@ pub const Taa = struct {
 
     pub fn jitter(self: *const Taa) [2]f32 {
         if (!self.on) return .{ 0, 0 };
-        return self.fixed orelse offsets[self.index % offsets.len];
+        if (self.fixed) |o| return o;
+        if (self.method != .taa) {
+            // Eighteen input samples at 1.5x give eight samples per output pixel.
+            const i = self.index % 18 + 1;
+            return .{ halton(i, 2) - 0.5, halton(i, 3) - 0.5 };
+        }
+        return offsets[self.index % offsets.len];
     }
 
     /// What this frame draws with, for `view` of a surface of `out` pixels: its error counted in the scene's pixels,
@@ -150,20 +186,49 @@ pub const Taa = struct {
     /// Blends this frame's `scene` (with its `depth`) into the history in a pass of its own, after everything that
     /// draws the scene, and returns the tone pass's group, which reads what it wrote. `view` is the frame's without
     /// jitter, `exposure` the tone pass's; `wind` this frame's, null for none.
-    pub fn draw(self: *Taa, d: *gpu.Device, frame: *gpu.Frame, view: View, scene: gpu.Texture, depth: gpu.Texture, exposure: f32, tone: gpu.RenderPipeline, tone_uniform: gpu.Buffer, adapted: gpu.Buffer, wind: ?Wind) !gpu.BindGroup {
+    pub fn draw(self: *Taa, d: *gpu.Device, frame: *gpu.Frame, view: View, scene: gpu.Texture, depth: gpu.Texture, exposure: f32, tone: gpu.RenderPipeline, tone_uniform: gpu.Buffer, adapted: gpu.Buffer, wind: ?Wind, seconds: f32) !gpu.BindGroup {
         const out = d.size();
-        const input = try self.prepare(d, out, scene, depth, tone, tone_uniform, adapted);
-        const groups = if (wind) |w| try self.windGroups(d, input, w.resources) else input.groups;
-        const h = &self.history.?;
         const size = self.sceneSize(out);
-        const write = ~h.current;
+        if (self.native) |n| if (n.method != self.method or !std.meta.eql(n.out, out) or !std.meta.eql(n.size, size) or self.fixed != null) {
+            d.destroyTexture(n.motion);
+            d.destroyTexture(n.output);
+            self.native = null;
+            self.cut();
+        };
+        if (self.method != .taa and self.fixed == null and self.native == null) {
+            if (@hasDecl(gpu.Device, "prepareTemporal") and d.prepareTemporal(self.method, size)) {
+                if (self.motion_pipeline == null) self.motion_pipeline = try d.createRenderPipeline(.{
+                    .module = try d.createShaderModule(@embedFile("shaders/taa_motion")),
+                    .vertex_entry = "vs_main",
+                    .fragment_entry = "fs_main",
+                    .color_format = .rg16_float,
+                    .cull_mode = .none,
+                    .bindings = &([_]gpu.Binding{ .uniform, .texture, .texture } ++ wind_bindings[bindings.len..].*),
+                });
+                const motion = try d.createTexture(.{ .width = size[0], .height = size[1], .format = .rg16_float, .usage = .{ .render_target = true, .sampled = true } });
+                errdefer d.destroyTexture(motion);
+                const output = try d.createTexture(.{ .width = out[0], .height = out[1], .format = .rgba16_float, .usage = .{ .storage = true, .sampled = true, .render_target = true } });
+                errdefer d.destroyTexture(output);
+                const group = try d.createBindGroup(tone, &.{ .{ .buffer = tone_uniform }, .{ .texture = output }, .{ .buffer = adapted } });
+                self.native = .{ .method = self.method, .motion = motion, .output = output, .tone = group, .out = out, .size = size, .resources = undefined, .depth = depth };
+                std.log.info("{t}: {d}x{d} -> {d}x{d}", .{ self.method, size[0], size[1], out[0], out[1] });
+            } else {
+                std.log.warn("{t} unavailable on this device or size; using Bagel TAA", .{self.method});
+                self.method = .taa;
+            }
+        }
+        const input = if (self.native == null) try self.prepare(d, out, scene, depth, tone, tone_uniform, adapted) else null;
         const r = view.ray;
         const near = view.lod.near;
         // (ndc x, ndc y, depth, 1) to the point's position times its depth: eye * depth + near * ray, w the depth.
         const from_screen: math.Mat4 = .{ vec4(r[0] * splat(near), 0), vec4(r[1] * splat(near), 0), vec4(view.lod.eye, 1), vec4(r[2] * splat(near), 0) };
+        var previous = self.last orelse view.unjittered;
+        previous[3] = .{ 0, 0, previous[3][2], 0 };
+        var relative = from_screen;
+        relative[2] = vec4(view.lod.eye - self.last_eye, 1);
         const o = self.jitter();
         d.writeBuffer(self.uniform, 0, std.mem.asBytes(&shared.Taa{
-            .reproject = @bitCast(math.mul(self.last orelse view.unjittered, from_screen)),
+            .reproject = @bitCast(math.mul(previous, relative)),
             .jitter = o,
             .scene_size = .{ @floatFromInt(size[0]), @floatFromInt(size[1]) },
             .size = .{ @floatFromInt(out[0]), @floatFromInt(out[1]) },
@@ -177,17 +242,50 @@ pub const Taa = struct {
             .last_view_proj = @bitCast(self.last orelse view.unjittered),
             .wind = if (wind) |w| w.wind else .{},
             .last_wind = self.last_wind,
+            .motion_count = .{ self.transform_count, 0, 0, 0 },
         }));
-        var pass = frame.beginRenderPass(.{ .color = .{ .texture = h.textures[write] } });
-        pass.setPipeline(if (wind != null) self.wind_pipeline.? else self.pipeline);
-        pass.setBindGroup(groups[write]);
-        pass.draw(3, 1);
-        pass.end();
-        h.current = write;
+        const tone_group = if (self.native) |*n| native: {
+            const resources = wind.?.resources;
+            if (n.group == null or !std.meta.eql(depth, n.depth) or !std.meta.eql(n.resources, resources)) {
+                n.group = try d.createBindGroup(self.motion_pipeline.?, &([_]gpu.Resource{ .{ .buffer = self.uniform }, .{ .texture = wind.?.opaque_scene }, .{ .texture = depth } } ++ resources));
+                n.depth = depth;
+                n.resources = resources;
+            }
+            var pass = frame.beginRenderPass(.{ .color = .{ .texture = n.motion } });
+            pass.setPipeline(self.motion_pipeline.?);
+            pass.setBindGroup(n.group.?);
+            pass.draw(3, 1);
+            pass.end();
+            if (@hasDecl(gpu.Frame, "temporal")) try frame.temporal(.{
+                .color = scene,
+                .depth = depth,
+                .motion = n.motion,
+                .output = n.output,
+                .size = size,
+                .jitter = .{ -o[0], -o[1] },
+                .reset = self.last == null,
+                .near = near,
+                .fov_y = 2 * std.math.atan(math.length(view.ray[1])),
+                .seconds = seconds,
+            }) else unreachable;
+            break :native n.tone;
+        } else builtin_taa: {
+            const groups = if (wind) |w| try self.windGroups(d, input.?, w.resources) else input.?.groups;
+            const h = &self.history.?;
+            const write = ~h.current;
+            var pass = frame.beginRenderPass(.{ .color = .{ .texture = h.textures[write] } });
+            pass.setPipeline(if (wind != null) self.wind_pipeline.? else self.pipeline);
+            pass.setBindGroup(groups[write]);
+            pass.draw(3, 1);
+            pass.end();
+            h.current = write;
+            break :builtin_taa h.tone_groups[write];
+        };
         self.last = view.unjittered;
+        self.last_eye = view.lod.eye;
         self.last_wind = if (wind) |w| w.wind else .{};
         self.index +%= 1;
-        return h.tone_groups[write];
+        return tone_group;
     }
 
     /// The history at the surface's size, and the groups reading this frame's targets; a new size drops the history.

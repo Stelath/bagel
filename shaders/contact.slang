@@ -27,7 +27,7 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     int2 px = min(int2(position.xy) * 2, int2(view.size) - 1);
     uint id = ids.Load(int3(px, 0));
     float z = depth.Load(int3(px, 0));
-    if ((id != TERRAIN_ID && id != GRASS_ID) || z <= 0) return 1;
+    if ((id != TERRAIN_ID && !isGrass(id)) || z <= 0) return 1;
     float2 pixel = float2(px) + 0.5;
     float3 q = viewRay(view, pixel);
     // The depth is along the view's axis, the ray's length per unit of it is 1 / dot(ray, forward).

@@ -9,6 +9,9 @@ const mesh = @import("render/mesh.zig");
 const shared = @import("render/shared.zig");
 const shadow = @import("render/shadow.zig");
 const files = @import("render/files.zig");
+const scatter = @import("world/scatter.zig");
+pub const Scatter = struct { mesh: MeshId, rule: scatter.Rule };
+pub const placeOnGround = scatter.placed;
 const world_files = @import("world/files.zig");
 const environment = @import("render/environment.zig");
 
@@ -26,6 +29,8 @@ pub const Input = input.Input;
 pub const Key = input.Key;
 pub const MouseButton = input.MouseButton;
 pub const name: []const u8 = @import("build_options").name;
+/// Meshes selected at build time, including any optional assets.
+pub const mesh_names = files.names;
 
 /// Vectors, quaternions and matrices. Right-handed, Y up, metres.
 pub const math = @import("math/math.zig");
@@ -164,11 +169,67 @@ pub const WorldDrawing = struct {
     water: ?WorldWater = null,
 };
 
+/// Only the specified effects change. Set world-dependent options after drawWorld.
+pub const Effects = struct {
+    shadows: ?bool = null,
+    fine_casters: ?bool = null,
+    indirect_light: ?bool = null,
+    screen_bounce: ?bool = null,
+    irradiance_volume: ?bool = null,
+    temporal_aa: ?bool = null,
+    metering: ?bool = null,
+    grass: ?bool = null,
+    water: ?bool = null,
+    ripples: ?bool = null,
+    grass_range: ?f32 = null,
+    voxel_switch_px: ?f32 = null,
+};
+
+pub const InstanceId = struct { slot: usize, generation: u32 };
+const Slot = struct { mesh: MeshId, index: usize, previous: Instance, current: Instance, generation: u32 = 1, active: bool = true };
+
+pub const Upscaler = gpu.Upscaler;
+
 pub const Quality = enum { auto, native, high, balanced, fast };
 
 /// Engine state handed to the game's `init` and `update`. An entry point runs
 /// `App.init`, `game.init` once, then `game.update` and `App.render` each frame.
 pub const App = struct {
+    /// Select the temporal resolve. If unavailable, the renderer reports the fallback to TAA.
+    pub fn setUpscaler(self: *App, method: Upscaler) void {
+        if (self.renderer.taa.method == method) return;
+        self.renderer.taa.method = method;
+        self.cameraCut();
+    }
+
+    pub fn setEffects(self: *App, options: Effects) void {
+        const r = &self.renderer;
+        if (options.shadows) |v| r.shadows.enabled = v;
+        if (options.fine_casters) |v| r.shadows.fine_casters = v;
+        if (options.indirect_light) |v| r.gi.enabled = v;
+        if (options.screen_bounce) |v| r.gi.screen_bounce = v;
+        if (options.irradiance_volume) |v| r.gi.irradiance_volume = v;
+        if (options.temporal_aa) |v| r.taa.on = v;
+        if (options.metering) |v| r.meter.on = v;
+        if (options.voxel_switch_px) |v| r.far.switch_px = v;
+        if (r.grass) |*g| {
+            if (options.grass) |v| g.on = v;
+            if (options.grass_range) |v| g.range_scale = v;
+        }
+        if (r.water) |*w| {
+            if (options.water) |v| w.on = v;
+            if (options.ripples) |v| w.ripples = v;
+        }
+        r.cascades.invalidate();
+        self.cameraCut();
+    }
+
+    /// Discard temporal history after a teleport or abrupt change in lighting.
+    pub fn cameraCut(self: *App) void {
+        self.renderer.taa.cut();
+        self.renderer.history = null;
+    }
+
     /// Fixed output-independent presets. Apply after opening the world.
     pub fn setQuality(self: *App, quality: Quality) void {
         const taa = &self.renderer.taa;
@@ -186,8 +247,8 @@ pub const App = struct {
         };
         far.voxel_limit_px = if (quality == .high) 3 else 2;
         self.renderer.gi.bounce_stride = switch (quality) {
-            .high, .fast => 4,
-            .balanced => 3,
+            .fast => 4,
+            .high, .balanced => 3,
             else => 2,
         };
         self.error_px = switch (quality) {
@@ -203,7 +264,7 @@ pub const App = struct {
             else => 1,
         };
         if (self.renderer.canopy != null) self.renderer.far.handover = self.renderer.canopy_start * @as(f32, switch (quality) {
-            .high => 0.5,
+            .high => 0.75,
             .fast => 0.68,
             .balanced => 0.85,
             else => 1,
@@ -217,6 +278,10 @@ pub const App = struct {
         taa.cut();
     }
 
+    slots: std.ArrayList(Slot) = .empty,
+    motion: std.ArrayList(shared.Motion) = .empty,
+    cover: std.ArrayList(scatter.Layer) = .empty,
+    masks: std.ArrayList([]u8) = .empty,
     /// Set to end the run after this frame.
     quit: bool = false,
     camera: Camera = .{},
@@ -261,13 +326,18 @@ pub const App = struct {
     /// Called by the entry point. GPU memory goes with the device.
     pub fn deinit(self: *App) void {
         if (self.world) |*w| w.deinit();
+        self.slots.deinit(self.allocator);
+        self.motion.deinit(self.allocator);
+        for (self.masks.items) |mask| self.allocator.free(mask);
+        self.masks.deinit(self.allocator);
+        self.cover.deinit(self.allocator);
         self.renderer.deinit(self.allocator);
     }
 
     /// Copies `m` to the GPU.
     pub fn addMesh(self: *App, m: Mesh) !MeshId {
         try mesh.validate(m);
-        return self.renderer.addMesh(self.allocator, .{ .vertices = m.vertices, .indices = m.indices, .bounds = mesh.boundingSphere(m.vertices) });
+        return self.renderer.addMesh(self.allocator, .{ .vertices = m.vertices, .indices = m.indices, .bounds = mesh.boundingSphere(m.vertices), .color = m.color });
     }
 
     /// Copies the mesh baked by the build as `mesh_name` (in `.meshes` of `addGame`) to the GPU, with its materials
@@ -278,6 +348,15 @@ pub const App = struct {
         const blob = try files.load(self.io, self.allocator, mesh_name);
         defer files.free(self.allocator, blob);
         return self.renderer.addBakedMesh(self.allocator, baked.read(blob) catch unreachable);
+    }
+
+    /// Load a mesh with screen-space limits. Landmarks keep cluster LOD beyond the canopy.
+    pub fn addDetailMesh(self: *App, name_: []const u8, limits: struct { minimum_px: f32 = 0, switch_px: ?f32 = null, landmark: bool = false, mineral: bool = false }) !MeshId {
+        const id = try self.addBakedMesh(name_);
+        self.renderer.setMinimum(id, limits.minimum_px);
+        self.renderer.detail.items[self.renderer.meshes.items[id].baked].mineral = limits.mineral;
+        if (limits.landmark) self.renderer.setSwitch(id, -1) else if (limits.switch_px) |px| self.renderer.setSwitch(id, px);
+        return id;
     }
 
     /// Opens the world named in `.world` of `addGame`, which then keeps the regions within `radius` metres
@@ -372,11 +451,102 @@ pub const App = struct {
         try self.renderer.addInstances(self.allocator, m, instances);
     }
 
+    /// Copies an R8 probability map on the world's grid and streams nearby groups of baked meshes.
+    pub fn addGroundCover(self: *App, mask: []const u8, layers: []const Scatter) !void {
+        const w = if (self.world) |*w| w else return error.NoWorldOpen;
+        if (mask.len != @as(usize, w.index.texels) * w.index.texels) return error.InvalidMask;
+        const r = &self.renderer;
+        var count: usize = 0;
+        for (layers) |l| {
+            if (l.mesh >= r.meshes.items.len or r.meshes.items[l.mesh] != .baked) return error.InvalidMesh;
+            if (l.rule.capacity() == 0 or !(l.rule.scale > 0)) return error.InvalidScatter;
+            count = try std.math.add(usize, count, l.rule.capacity());
+        }
+        if (count == 0) return;
+        const a = self.allocator;
+        const limit = @import("render/renderer.zig").max_instances;
+        const reserved = if (r.streamed) |*world_| world_.capacity() else 0;
+        if (count > limit -| reserved -| r.baked_instances.items.len) return error.TooManyInstances;
+        try r.baked_instances.ensureUnusedCapacity(a, count);
+        try r.instance_meshes.ensureUnusedCapacity(a, count);
+        try self.cover.ensureUnusedCapacity(a, layers.len);
+        try self.masks.ensureUnusedCapacity(a, 1);
+        const copy = try a.dupe(u8, mask);
+        self.masks.appendAssumeCapacity(copy);
+        for (layers) |l| {
+            self.cover.appendAssumeCapacity(.{ .rule = l.rule, .mask = copy, .start = r.baked_instances.items.len });
+            const capacity = l.rule.capacity();
+            r.instance_meshes.appendNTimesAssumeCapacity(r.meshes.items[l.mesh].baked, capacity);
+            r.baked_instances.items.len += capacity;
+        }
+        r.stale = true;
+    }
+
+    /// Individually editable objects. Use addInstances for static batches.
+    pub fn addInstance(self: *App, m: MeshId, value: Instance) !InstanceId {
+        const r = &self.renderer;
+        if (m >= r.meshes.items.len) return error.InvalidMesh;
+        for (self.slots.items, 0..) |*slot, i| {
+            if (slot.active or slot.mesh != m) continue;
+            slot.active = true;
+            slot.previous = value;
+            self.writeInstance(slot, value);
+            return .{ .slot = i, .generation = slot.generation };
+        }
+        try self.slots.ensureUnusedCapacity(self.allocator, 1);
+        const index = if (r.meshes.items[m] == .plain) r.sets.items.len else r.baked_instances.items.len;
+        try self.addInstances(m, &.{value});
+        self.slots.appendAssumeCapacity(.{ .mesh = m, .index = index, .previous = value, .current = value });
+        return .{ .slot = self.slots.items.len - 1, .generation = 1 };
+    }
+
+    fn instanceSlot(self: *App, id: InstanceId) !*Slot {
+        if (id.slot >= self.slots.items.len) return error.InvalidInstance;
+        const slot = &self.slots.items[id.slot];
+        if (!slot.active or id.generation != slot.generation) return error.InvalidInstance;
+        return slot;
+    }
+
+    fn writeInstance(self: *App, slot: *Slot, value: Instance) void {
+        slot.current = value;
+        const r = &self.renderer;
+        if (r.meshes.items[slot.mesh] == .plain) {
+            r.device.writeBuffer(r.sets.items[slot.index].instances, 0, std.mem.asBytes(&value));
+        } else {
+            r.baked_instances.items[slot.index] = value;
+            if (!r.stale) r.device.writeBuffer(r.stream.?.instances, slot.index * @sizeOf(Instance), std.mem.asBytes(&value));
+            r.cascades.invalidate();
+            r.clipmap.invalidate();
+        }
+    }
+
+    pub fn updateInstance(self: *App, id: InstanceId, value: Instance) !void {
+        const slot = try self.instanceSlot(id);
+        self.writeInstance(slot, value);
+    }
+
+    pub fn removeInstance(self: *App, id: InstanceId) !void {
+        const slot = try self.instanceSlot(id);
+        self.writeInstance(slot, .{ .position = @splat(0), .scale = 0, .rotation = .{ 0, 0, 0, 1 } });
+        slot.active = false;
+        slot.generation +%= 1;
+    }
+
     /// Draws one frame of the scene from `camera`, lit by `environment`, with culling.
     pub fn render(self: *App) !void {
         const r = &self.renderer;
         const device = r.device;
         if (r.streamed != null) r.applyWorld(try self.world.?.update(self.camera.position));
+        for (self.cover.items) |*layer| layer.update(self.world.?.ground, self.world.?.index.texels, self.camera.position, r);
+        self.motion.clearRetainingCapacity();
+        if (r.taa.on and r.taa.last != null) for (self.slots.items) |slot| {
+            if (!slot.active or slot.current.scale == 0 or std.meta.eql(slot.current, slot.previous)) continue;
+            const plain = r.meshes.items[slot.mesh] == .plain;
+            const key: u32 = @intCast(slot.index);
+            try self.motion.append(self.allocator, .{ .key = if (plain) key | 0x80000000 else key, .current = slot.current, .previous = slot.previous });
+        };
+        std.mem.sort(shared.Motion, self.motion.items, {}, shared.Motion.lessThan);
+        try r.taa.setMotion(device, self.motion.items);
         var frame = try device.beginFrame() orelse return;
         const sets = r.sets.items;
         if (self.stats_set) |*i| if (i.* <= sets.len + shadow.cascade_count) {
@@ -404,7 +574,8 @@ pub const App = struct {
                 i.* += 1;
             };
         };
-        if (r.water) |*water| water.step = @floatCast(self.frame_seconds);
+        r.frame_seconds = @floatCast(self.frame_seconds);
+        if (r.water) |*water| water.step = r.frame_seconds;
         try r.render(self.allocator, &frame, self.view(), self.environment);
         self.environment.seconds += self.frame_seconds;
         if (self.stats_set) |i| if (i <= sets.len + shadow.cascade_count and !self.stats_pending) {
@@ -424,6 +595,7 @@ pub const App = struct {
         };
         self.read = null;
         frame.present();
+        for (self.slots.items) |*slot| slot.previous = slot.current;
     }
 
     /// Starts reading back what the GPU draws, one instance set per frame from the next `render` on.

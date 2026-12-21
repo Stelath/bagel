@@ -15,4 +15,5 @@ test {
     _ = @import("render/water.zig");
     _ = @import("render/wind.zig");
     _ = @import("world/world.zig");
+    _ = @import("world/scatter.zig");
 }

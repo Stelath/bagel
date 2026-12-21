@@ -195,6 +195,14 @@ pub const World = struct {
         return w;
     }
 
+    /// Whether the bake placed any instances of this kind in the world.
+    pub fn populated(w: *const World, name: []const u8) bool {
+        for (0..w.index.kinds.count) |i| {
+            if (std.mem.eql(u8, w.index.kinds.get(i), name)) return w.index.kind_totals[i] != 0;
+        }
+        return false;
+    }
+
     pub fn deinit(w: *World) void {
         if (!builtin.single_threaded) if (w.worker) |wk| {
             wk.mutex.lockUncancelable(w.io);

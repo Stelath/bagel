@@ -59,6 +59,7 @@ pub const Mesh = struct {
     indices: []const u32,
     /// Bounding sphere in the mesh's own space: xyz centre, w radius.
     bounds: math.Vec4,
+    color: [3]f32 = @splat(0.5),
 };
 
 pub const MeshId = u32;
@@ -88,7 +89,7 @@ pub const no_id = 0xffff_ffff;
 pub const voxel_base = 1 << 29;
 pub const terrain_id = 0xffff_fffe;
 pub const canopy_id = 0xffff_fffd;
-pub const grass_id = 0xffff_fffc;
+pub const grass_id = 0xf800_0000;
 
 /// Instances in the stream at most: their indices share a word with flags in selection's lists.
 pub const max_instances = 1 << 25;
@@ -212,7 +213,7 @@ pub const Renderer = struct {
     culling: shared.Culling = .{},
     far: Far = .{},
     /// Per-mesh projected diameters. Zero inherits the switch or keeps all detail.
-    detail: std.ArrayList(struct { switch_px: f32 = 0, minimum_px: f32 = 0 }) = .empty,
+    detail: std.ArrayList(struct { switch_px: f32 = 0, minimum_px: f32 = 0, mineral: bool = false }) = .empty,
     canopy_start: f32 = 0,
     /// Per mesh in `baked`, per material: how it moves in the wind (`setWind`).
     wind: std.ArrayList([]wind.Response) = .empty,
@@ -266,12 +267,13 @@ pub const Renderer = struct {
     meter: Meter,
     /// Temporal anti-aliasing and render scale, on by default: `taa.on`, `taa.scale`, and `taa.cut()` when the camera jumps.
     taa: Taa,
+    frame_seconds: f32 = 1.0 / 60.0,
     last_wind: ?shared.Wind = null,
     /// The world's water, from `drawWater` on: `water.on`, `water.ripples`.
     water: ?water.Water = null,
 
     const GpuMesh = union(enum) {
-        plain: struct { vertices: gpu.Buffer, indices: gpu.Buffer, index_count: u32, bounds: math.Vec4 },
+        plain: struct { vertices: gpu.Buffer, indices: gpu.Buffer, index_count: u32, bounds: math.Vec4, color: [3]f32 },
         /// Into `baked`.
         baked: u32,
     };
@@ -588,9 +590,9 @@ pub const Renderer = struct {
         if (p.mesh_visibility) |mv| if (s.mesh_vis_groups) |vis_groups| if (s.mesh_wind_groups == null) {
             var groups: [2 * list_count]gpu.BindGroup = undefined;
             for (&groups, vis_groups, self.list_buffers, 0..) |*g, own, list, i| g.* = if (i & 2 != 0) own else try d.createBindGroup(mv[i % list_count], &.{
-                .{ .buffer = self.view_buffer }, .{ .buffer = list },             .{ .buffer = s.instances },    .{ .buffer = s.clusters },
-                .{ .buffer = s.draws },          .{ .buffer = s.meshlets.? },     .{ .buffer = s.meshlet_verts.? }, .{ .buffer = s.meshlet_tris.? },
-                .{ .buffer = s.vertices },       .{ .buffer = s.args },           .{ .buffer = s.materials },
+                .{ .buffer = self.view_buffer }, .{ .buffer = list },         .{ .buffer = s.instances },       .{ .buffer = s.clusters },
+                .{ .buffer = s.draws },          .{ .buffer = s.meshlets.? }, .{ .buffer = s.meshlet_verts.? }, .{ .buffer = s.meshlet_tris.? },
+                .{ .buffer = s.vertices },       .{ .buffer = s.args },       .{ .buffer = s.materials },
             });
             s.mesh_wind_groups = groups;
         };
@@ -643,8 +645,16 @@ pub const Renderer = struct {
     pub fn drawCanopy(self: *Renderer, allocator: std.mem.Allocator, shape: []const u8, look: []const u8, handover: f32) !void {
         const t = if (self.terrain) |*t| t else return error.NoWorldDrawn;
         self.canopy = try .init(self.device, allocator, t, self.view_buffer, shape, look, sky_bindings, self.sky.resources());
+        if (self.grass) |*g| {
+            const shelter = try allocator.alloc(u8, @as(usize, g.texels) * g.texels);
+            allocator.free(g.shelter);
+            g.shelter = shelter;
+            for (shelter, 0..) |*v, i| v.* = world_format.canopyCover(shape, g.texels, i);
+        }
         self.far.handover = handover;
         self.canopy_start = handover;
+        self.clipmap.groups = null;
+        if (self.water != null) if (self.targets) |targets| try self.buildTargets(targets.size);
     }
 
     /// Draws water of `medium` along the stream `lines` (`World.stream`) of the world `drawWorld` draws, whose
@@ -673,7 +683,7 @@ pub const Renderer = struct {
     pub fn addMesh(self: *Renderer, allocator: std.mem.Allocator, mesh: Mesh) !MeshId {
         const vertices = try self.upload(std.mem.sliceAsBytes(mesh.vertices), .{ .vertex = true, .copy_dst = true });
         const indices = try self.upload(std.mem.sliceAsBytes(mesh.indices), .{ .index = true, .copy_dst = true });
-        try self.meshes.append(allocator, .{ .plain = .{ .vertices = vertices, .indices = indices, .index_count = @intCast(mesh.indices.len), .bounds = mesh.bounds } });
+        try self.meshes.append(allocator, .{ .plain = .{ .vertices = vertices, .indices = indices, .index_count = @intCast(mesh.indices.len), .bounds = mesh.bounds, .color = mesh.color } });
         return @intCast(self.meshes.items.len - 1);
     }
 
@@ -714,7 +724,7 @@ pub const Renderer = struct {
     }
 
     /// Draws the instances of baked mesh `mesh` from voxels below `px` pixels instead of `far.switch_px`, from
-    /// when the stream is next built; 0 for `far.switch_px` again.
+    /// when the stream is next built; 0 uses the default and -1 keeps landmark clusters.
     pub fn setSwitch(self: *Renderer, mesh: MeshId, px: f32) void {
         self.detail.items[self.meshes.items[mesh].baked].switch_px = px;
         self.stale = true;
@@ -748,7 +758,7 @@ pub const Renderer = struct {
     pub fn farOf(self: *const Renderer, i: usize) lod.Far {
         const own = self.detail.items[i].switch_px;
         const fits = self.hasFarLevels(i);
-        return .{ .minimum_px = self.detail.items[i].minimum_px, .switch_px = if (!fits or !(self.far.switch_px > 0)) 0 else if (own > 0) own else self.far.switch_px, .band = self.far.band, .voxel_limit_px = self.far.voxel_limit_px, .handover = self.far.handover, .handover_band = self.far.handover_band };
+        return .{ .landmark = own < 0, .minimum_px = self.detail.items[i].minimum_px, .switch_px = if (!fits or !(self.far.switch_px > 0)) 0 else if (own > 0) own else self.far.switch_px, .band = self.far.band, .voxel_limit_px = self.far.voxel_limit_px, .handover = self.far.handover, .handover_band = self.far.handover_band };
     }
 
     /// Copies `instances` to the GPU, to be drawn with `mesh` every frame from the next one on.
@@ -839,7 +849,7 @@ pub const Renderer = struct {
             .curve = @backingInt(environment.tone_curve),
             .follow = if (self.meter.on) environment.follow_scene else 0,
             // A new history, as after a cut, takes the scene's reading whole, so a still frame needs no settling.
-            .rate = if (self.taa.on and self.taa.last != null) Meter.rate else 1,
+            .rate = if (self.taa.on and self.taa.last != null) Meter.rate(self.frame_seconds) else 1,
         }));
         if (self.terrain) |*t| t.prepare(d, view.view_proj, v, view.ray, size);
         if (self.canopy) |*c| c.prepare(d, &self.terrain.?.selection, v, self.far.handover);
@@ -848,12 +858,14 @@ pub const Renderer = struct {
             if (!g.drawn() and self.terrain.?.ground.contact != 0) try self.terrain.?.setContact(d, null, sky_bindings, self.sky.resources());
         }
         const grass = if (self.grass) |*g| if (g.drawn()) g else null else null;
-        for (self.sets.items) |set| {
+        for (self.sets.items, 0..) |set, i| {
             const plain = self.meshes.items[set.mesh].plain;
             d.writeBuffer(set.camera, 0, std.mem.asBytes(&shared.Camera{
                 .view_proj = @bitCast(view.view_proj),
                 .planes = @bitCast(v.planes),
                 .bounds = plain.bounds,
+                // shortcut: half alpha identifies 2048 plain sets exactly, use a dedicated ID attachment above that.
+                .color = plain.color ++ [1]f32{if (i < 2048) -@as(f32, @floatFromInt(i + 1)) else 0},
                 .eye = vec4(v.eye),
                 .instance_total = set.count,
             }));
@@ -1005,11 +1017,13 @@ pub const Renderer = struct {
         self.label("meter");
         self.meter.draw(frame, meter_group);
         if (self.taa.on) {
-            self.label("taa");
-            const moving: ?Taa.Wind = if (windy) .{ .wind = self.wind_now, .resources = .{
-                .{ .texture = targets.ids }, .{ .buffer = stream.draws }, .{ .buffer = stream.clusters }, .{ .buffer = stream.instances }, .{ .buffer = stream.materials },
+            self.label(if (self.taa.method == .taa) "taa" else "motion");
+            const moving: ?Taa.Wind = if (self.taa.method != .taa or self.taa.transform_count != 0 or wind.on(self.taa.last_wind) or windy or (grass != null and wind.on(self.wind_now))) .{ .wind = self.wind_now, .opaque_scene = targets.scene, .resources = .{
+                .{ .texture = targets.ids },                                  .{ .buffer = stream.draws },    .{ .buffer = stream.clusters }, .{ .buffer = stream.instances },                        .{ .buffer = stream.materials },
+                .{ .buffer = if (grass) |g| g.blades else stream.instances }, .{ .buffer = stream.vertices }, .{ .buffer = stream.indices },  .{ .buffer = self.taa.transforms orelse stream.draws },
             } } else null;
-            tone_group = try self.taa.draw(d, frame, unjittered, scene, targets.depth, environment.exposureScale() * light_unit, self.tone_pipeline, self.tone_buffer, self.meter.adapted, moving);
+            tone_group = try self.taa.draw(d, frame, unjittered, scene, targets.depth, environment.exposureScale() * light_unit, self.tone_pipeline, self.tone_buffer, self.meter.adapted, moving, self.frame_seconds);
+            if (self.taa.native != null) self.label(@tagName(self.taa.method));
         }
         pass = frame.beginRenderPass(.{});
         self.label("tone");
@@ -1145,7 +1159,7 @@ pub const Renderer = struct {
             .resolve_group = try self.resolveGroup(ids),
             .tone_group = try d.createBindGroup(self.tone_pipeline, &.{ .{ .buffer = self.tone_buffer }, .{ .texture = scene }, .{ .buffer = self.meter.adapted } }),
             .meter_group = try d.createBindGroup(self.meter.pipeline, &.{ .{ .buffer = self.tone_buffer }, .{ .texture = scene }, .{ .buffer = self.meter.adapted } }),
-            .water = if (self.water) |*w| try w.target(d, size, scene, depth, self.view_buffer, self.sky.resources(), .{ .tone = self.tone_pipeline, .meter = self.meter.pipeline, .tone_uniform = self.tone_buffer, .adapted = self.meter.adapted }) else null,
+            .water = if (self.water) |*w| try w.target(d, size, scene, depth, self.view_buffer, self.canopy, self.sky.resources(), .{ .tone = self.tone_pipeline, .meter = self.meter.pipeline, .tone_uniform = self.tone_buffer, .adapted = self.meter.adapted }) else null,
             .select_groups = try self.selectGroups(),
             .levels = levels,
             .level_count = count,
@@ -1216,7 +1230,7 @@ pub const Renderer = struct {
         var totals: @Vector(3, usize) = @splat(0);
         for (self.baked.items) |m| totals += @Vector(3, usize){ m.vertices.len, m.indices.len, m.clusters.len };
         const storage: gpu.BufferUsage = .{ .storage = true, .copy_dst = true };
-        const vertices = try d.createBuffer(.{ .size = @max(1, totals[0]) * @sizeOf(baked.Vertex), .usage = storage });
+        const vertices = try d.createBuffer(.{ .size = @max(1, totals[0]) * @sizeOf(shared.FoliageVertex), .usage = storage });
         const indices = try d.createBuffer(.{ .size = @max(1, totals[1]) * 4, .usage = storage });
         const clusters = try d.createBuffer(.{ .size = @max(1, totals[2]) * @sizeOf(baked.Cluster), .usage = storage });
         const selectables = try d.createBuffer(.{ .size = @max(1, totals[2]) * @sizeOf(shared.Selectable), .usage = storage });
@@ -1227,7 +1241,11 @@ pub const Renderer = struct {
         // Where each mesh starts in the vertices, indices, clusters and materials.
         var base: @Vector(4, u32) = @splat(0);
         for (self.baked.items, self.bounds.items, self.wind.items, meshes[0..self.baked.items.len]) |m, bounds, responses, *gpu_mesh| {
-            if (m.vertices.len > 0) d.writeBuffer(vertices, base[0] * @sizeOf(baked.Vertex), std.mem.sliceAsBytes(m.vertices));
+            if (m.vertices.len > 0) {
+                const uploaded = try wind.attachments(allocator, m, responses);
+                defer allocator.free(uploaded);
+                d.writeBuffer(vertices, base[0] * @sizeOf(shared.FoliageVertex), std.mem.sliceAsBytes(uploaded));
+            }
             const moved_indices = try allocator.alloc(u32, m.indices.len);
             defer allocator.free(moved_indices);
             for (moved_indices, m.indices) |*to, from| to.* = from + base[0];
@@ -1272,6 +1290,7 @@ pub const Renderer = struct {
         for (self.baked.items, self.detail.items, meshes[0..self.baked.items.len]) |m, detail, *gpu_mesh| {
             gpu_mesh.minimum_px = detail.minimum_px;
             const px = detail.switch_px;
+            gpu_mesh.switch_px = px;
             const levels = m.voxel_levels;
             // shortcut: meshes past `max_far_levels` levels keep clusters at every distance; raise FAR_SLOTS when games need more.
             if (levels.len == 0 or far_levels.items.len + levels.len > max_far_levels) continue;
@@ -1280,7 +1299,6 @@ pub const Renderer = struct {
             gpu_mesh.far_levels = @intCast(levels.len);
             gpu_mesh.voxel = l0.voxel_size;
             gpu_mesh.size = l0.voxel_size * @as(f32, @floatFromInt(@max(l0.dims[0], l0.dims[1], l0.dims[2])));
-            gpu_mesh.switch_px = px;
             const first: u32 = @intCast(records.items.len);
             for (levels, 0..) |l, k| {
                 const end = if (k + 1 < levels.len) levels[k + 1].first_voxel else m.voxels.len;
@@ -1440,8 +1458,8 @@ pub const Renderer = struct {
                 const alpha = material[0..size_classes].* ++ [_]gpu.Resource{.{ .sampler = self.sampler }};
                 for (&mg, self.list_buffers, 0..) |*g, list, i| {
                     const base_res = [_]gpu.Resource{
-                        .{ .buffer = self.view_buffer }, .{ .buffer = list },   .{ .buffer = instances }, .{ .buffer = clusters },
-                        .{ .buffer = draws },            .{ .buffer = ml_buf }, .{ .buffer = mv_buf },    .{ .buffer = mt_buf },
+                        .{ .buffer = self.view_buffer }, .{ .buffer = list },   .{ .buffer = instances },   .{ .buffer = clusters },
+                        .{ .buffer = draws },            .{ .buffer = ml_buf }, .{ .buffer = mv_buf },      .{ .buffer = mt_buf },
                         .{ .buffer = vertices },         .{ .buffer = args },   .{ .buffer = s.materials },
                     };
                     g.* = try d.createBindGroup(mv[i % list_count], if (i & 2 != 0) &(base_res ++ alpha) else base_res[0..mesh_visibility_opaque_bindings]);
@@ -1452,7 +1470,7 @@ pub const Renderer = struct {
                 var vox_g: [2 * shared.far_slots]gpu.BindGroup = undefined;
                 for (&vox_g, slot_bufs, 0..) |*g, sb, slot| {
                     g.* = try d.createBindGroup(mvox[slot & 1], &.{
-                        .{ .buffer = self.view_buffer }, .{ .buffer = sb }, .{ .buffer = instances },
+                        .{ .buffer = self.view_buffer }, .{ .buffer = sb },       .{ .buffer = instances },
                         .{ .buffer = s.far_list },       .{ .buffer = s.voxels }, .{ .buffer = args },
                     });
                 }
@@ -1473,7 +1491,13 @@ pub const Renderer = struct {
         if (!std.math.isPowerOfTwo(cap)) return error.InvalidTextureSize;
         var materials: std.ArrayList(shared.Material) = .empty;
         defer materials.deinit(allocator);
-        for (self.baked.items, self.wind.items) |m, responses| for (m.materials, responses) |source, r| try materials.append(allocator, gpuMaterial(source, r));
+        for (self.baked.items, self.wind.items, self.detail.items) |m, responses, detail| {
+            for (m.materials, responses) |source, r| {
+                var mat = gpuMaterial(source, r);
+                if (detail.mineral) mat.wind[3] = -1;
+                try materials.append(allocator, mat);
+            }
+        }
         if (materials.items.len == 0) try materials.append(allocator, gpuMaterial(.{}, .still)); // no empty buffers
 
         var arrays: [kinds.len][size_classes]gpu.Texture = undefined;

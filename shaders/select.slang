@@ -154,7 +154,7 @@ void walk(uint index, uint lane, Instance inst, BakedMesh mesh, float3 centre, f
     float nearest = max(length(centre - view.eye.xyz) - radius, view.near);
 #ifdef WIND
     WindAt a = windOf(inst, mesh);
-    wind_tilt = a.s * (mesh.wind.x + mesh.wind.y) * TILT_BEND + a.s * mesh.wind.z * TILT_BRANCH;
+    wind_tilt = a.s * (mesh.wind.x + mesh.wind.y) * TILT_BEND + a.s * (mesh.wind.z * TILT_BRANCH + mesh.wind.w * 0.18);
 #endif
     for (uint c = mesh.cluster_base + lane; c < mesh.cluster_base + mesh.cluster_count; c += WALK_LANES) {
         Selectable cl = clusters[c];
@@ -202,6 +202,7 @@ void cs_first(uint3 id : SV_DispatchThreadID) {
     BakedMesh mesh = meshes[instance_meshes[index]];
     if (mesh.cluster_count == 0) return;
     Instance inst = instances[index];
+    if (inst.scale == 0) return;
     float3 centre = inst.position + rotate(inst.rotation, mesh.bounds.xyz) * inst.scale;
     float radius = mesh.bounds.w * inst.scale;
 #ifdef WIND
@@ -216,7 +217,8 @@ void cs_first(uint3 id : SV_DispatchThreadID) {
         return;
     }
     float d = length(centre - view.eye.xyz);
-    FarClass f = handOver(view, farClass(view, mesh, inst.scale, d), d);
+    FarClass f = farClass(view, mesh, inst.scale, d);
+    if (mesh.switch_px >= 0) f = handOver(view, f, d);
     if (f.voxels) appendFar(index, mesh, f, true);
     if (f.clusters) retest[view.instance_total + counts[0].walk_instances.add(1)] = index | f.dither << 28;
 }
@@ -252,7 +254,8 @@ void cs_second(uint3 id : SV_DispatchThreadID) {
         if (hidden(centre, radius)) continue;
 #endif
         float d = length(centre - view.eye.xyz);
-        FarClass f = handOver(view, farClass(view, mesh, inst.scale, d), d);
+        FarClass f = farClass(view, mesh, inst.scale, d);
+        if (mesh.switch_px >= 0) f = handOver(view, f, d);
         if (f.voxels && i % WALK_LANES == 0) appendFar(index, mesh, f, false);
         if (f.clusters) walk(index, i % WALK_LANES, inst, mesh, centre, radius, f.dither, false);
     }

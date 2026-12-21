@@ -84,6 +84,7 @@ test "blade lists grow to the reserved limit and stay batch aligned" {
     const small = offsets(0.75);
     const tall = offsets(1964.0 / 1080.0);
     const limit = offsets(2);
+    try std.testing.expect(limit[3] <= 1 << 20);
     try std.testing.expectEqual(limit, offsets(4));
     for (0..3) |i| {
         try std.testing.expect(tall[i + 1] - tall[i] > small[i + 1] - small[i]);
@@ -96,6 +97,7 @@ pub const Grass = struct {
     /// Off for none, contact shadows with it.
     on: bool = true,
     range_scale: f32 = 1,
+    shelter: []u8 = &.{},
     params: Params,
     /// Per growing layer: its ground layer, and per map texel its weight's ramp (grassgen.slang's `growth`) in 255ths,
     /// rounded up, which bounds a tile's blades.
@@ -299,6 +301,7 @@ pub const Grass = struct {
 
     pub fn deinit(g: *Grass, allocator: std.mem.Allocator) void {
         g.tiles.deinit(allocator);
+        allocator.free(g.shelter);
         allocator.free(g.ramps);
         allocator.free(g.growing);
     }
@@ -383,11 +386,27 @@ pub const Grass = struct {
                 if (dist > r or !terrain.boxInFrustum(.{ box_lo, box_hi }, v.planes)) continue;
                 const candidates: u32 = @intFromFloat(@min(@ceil(most * near / @max(dist, near) * tile_side * tile_side), 65536));
                 const level = if (levels) |map| map.get(.{ tx, tz }) orelse -std.math.floatMax(f32) else -std.math.floatMax(f32);
+                // A crown or rising ground just upwind shields the blades in this tile.
+                var shelter: f32 = 0;
+                if (g.wind) {
+                    const x = ox + 0.5 * tile_side;
+                    const z = oz + 0.5 * tile_side;
+                    for ([_]f32{ 2, 6, 10 }) |distance| {
+                        const wind_x = x - distance * g.params.wind[0];
+                        const wind_z = z - distance * g.params.wind[2];
+                        const rise = ground.height(wind_x, wind_z) - ground.height(x, z);
+                        const ridge = std.math.clamp(rise / distance, 0, 1);
+                        const i: usize = @intFromFloat(std.math.clamp(@round((wind_x - u.origin) / u.map_spacing), 0, last));
+                        const j: usize = @intFromFloat(std.math.clamp(@round((wind_z - u.origin) / u.map_spacing), 0, last));
+                        const cover: f32 = if (g.shelter.len == 0) 0 else @as(f32, @floatFromInt(g.shelter[j * g.texels + i])) / 255;
+                        shelter += @max(ridge, cover);
+                    }
+                }
                 var first: u32 = 0;
                 while (first < candidates) : (first += chunk) {
                     // shortcut: workgroups past `max_tiles` are left out, nearest or not; sort by distance if a view ever picks that many.
                     if (g.tiles.items.len == max_tiles) return;
-                    g.tiles.appendAssumeCapacity(.{ .origin = .{ ox, oz }, .bank = .{ level, 0, 0, 0 }, .first = first, .end = @min(first + chunk, candidates) });
+                    g.tiles.appendAssumeCapacity(.{ .origin = .{ ox, oz }, .bank = .{ level, @round(shelter), 0, 0 }, .first = first, .end = @min(first + chunk, candidates) });
                 }
                 g.picked += 1;
             }

@@ -6,16 +6,14 @@ prototypes, as Fab's Megaplants are) into one static .glb that the bake tool rea
 Needs Blender (tested with 5.2) and `usdcat` on the path; for preparing such assets only, the build never runs it.
 Reductions, in order, each printed with the triangles it leaves:
   1. pieces (connected parts of one material) smaller than --min-size are dropped: buds, needle stubs;
-  2. every prototype is simplified once (Blender's collapse decimation) and reused by all its instances: wood to
-     a share of the budget, each leaf to about --leaf-triangles;
+  2. every prototype is simplified once, then reused. Wood uses collapse decimation and masked leaves
+     use a curved patch with at least eight triangles rounded down to groups of four.
   3. leaves are thinned at random to fit what is left, and the survivors enlarged so the leaf area stays the same.
 Wood keeps the file's own tiling texture coordinates and gets the tiling bark set in the --bark folder. Leaves
-stay geometry. With --leaf-atlas, each leaf's flat extent (its two main axes, stem end first) is mapped onto one
-leaf of the atlas, found as a connected region of its opacity map, and the atlas's colour, normal and roughness
-are spread outward past each leaf's edge so geometry reaching beyond it is never black; without, each leaf gets
-its own texel of a generated palette between the --leaf-colors. Leaves are two-sided and marked alpha-tested with
-a cutoff no texel falls below: the engine treats two-sided alpha-tested materials as foliage (light passes
-through), and nothing is cut out. Output is Y up, metres, the trunk standing at the origin; textures the glb
+are curved along a midrib when --leaf-atlas is supplied. The original leaf's axes and stem placement
+orient each patch. The scanned opacity defines the outline and the other maps extend into the transparent
+border to avoid dark fringes. The palette fallback keeps simplified geometry and a solid alpha.
+Output is Y up, metres, the trunk standing at the origin; textures the glb
 makes are written beside it, and the bark textures are referenced where they are.
 """
 
@@ -225,10 +223,10 @@ class Part:
         self.position, self.normal, self.uv = self.position[vkeep], self.normal[vkeep], self.uv[vkeep]
         self.sort(piece, remap[self.tris[tkeep]])
 
-    def scale_pieces(self, s):
-        """Each piece scaled by `s` about its own centre."""
+    def scale_pieces(self, s, stems=None):
+        """Scale around the stem when known so thinning cannot detach leaves."""
         sizes = np.diff(self.vstart)
-        centre = np.add.reduceat(self.position, self.vstart[:-1]) / sizes[:, None]
+        centre = stems if stems is not None else np.add.reduceat(self.position, self.vstart[:-1]) / sizes[:, None]
         c = np.repeat(centre, sizes, 0)
         self.position = c + (self.position - c) * s
 
@@ -386,13 +384,17 @@ def leaf_boxes(mask):
         p2 = (pts - c) @ across
         if np.ptp(p1) > 6 * np.ptp(p2):  # a bare stalk
             continue
-        margin = (erode + 1) / n
+        margin = (erode + 2) / n
         boxes.append((c + along * (p1.min() - margin) + across * (p2.min() - margin), along * (np.ptp(p1) + 2 * margin), across * (np.ptp(p2) + 2 * margin)))
+    if not boxes:
+        raise ValueError("No usable leaf outlines")
     return boxes
 
 
-def write_png(path, rgb):
-    img = np.concatenate([rgb, np.ones(rgb.shape[:2] + (1,), np.float32)], 2)
+def write_png(path, rgb, alpha=None):
+    if alpha is None:
+        alpha = np.ones(rgb.shape[:2], np.float32)
+    img = np.concatenate([rgb, alpha[..., None]], 2)
     with open(path, "wb") as f:
         f.write(png(img.shape[1], img.shape[0], (np.clip(img, 0, 1) * 255 + 0.5).astype(np.uint8).tobytes()))
 
@@ -428,40 +430,65 @@ def leaf_atlas(folder, size, out_base, target):
         if maps[role]:
             img = color if role == "color" else load_image(maps[role], size)
             written[role] = "%s_leaf_%s.png" % (out_base, role)
-            write_png(written[role], dilate(img[..., :3], mask))
+            write_png(written[role], dilate(img[..., :3], mask), alpha if role == "color" else None)
     print("leaf atlas: %d leaves found, textures %dx%d" % (len(boxes), color.shape[1], color.shape[0]))
     return boxes, written
 
 
-def atlas_uv(part, boxes, wood, rng):
-    """Texture coordinates that put each leaf piece of `part` on one of `boxes`, chosen at random: its longest axis
-    from stem to tip, its second across. The stem is the end nearer to the prototype's `wood` positions, or
-    without wood the end farther from the leaf's centre, as in the atlas."""
+def fit_leaves(part, boxes, wood, rng, triangles):
+    """Fit one cupped patch per original leaf, independently of the shape of the scanned outline."""
     tree = None
     if wood is not None and len(wood):
         tree = mathutils.kdtree.KDTree(len(wood))
         for i, co in enumerate(wood):
             tree.insert(co, i)
         tree.balance()
-    choice = rng.integers(0, len(boxes), part.pieces)
-    uv = np.empty((len(part.position), 2), np.float32)
-    for p in range(part.pieces):
-        a, b = part.vstart[p], part.vstart[p + 1]
-        q = part.position[a:b] - part.position[a:b].mean(0)
-        if b - a < 3:
-            uv[a:b] = boxes[choice[p]][0]
-            continue
+    rows = max(2, triangles // 4) + 1
+    s, t = np.meshgrid(np.linspace(0, 1, rows), np.linspace(-1, 1, 3), indexing="ij")
+    s, t = s.ravel()[:, None], t.ravel()[:, None]
+    faces = []
+    for row in range(rows-1):
+        for k in (3*row, 3*row+1):
+            faces.extend(((k,k+3,k+1),(k+1,k+3,k+4)))
+    count = part.pieces
+    stems = np.empty((count,3), np.float32)
+    pos = np.empty((count,len(s),3), np.float32)
+    normals = np.empty_like(pos)
+    uv = np.empty((count,len(s),2), np.float32)
+    for p, choice in enumerate(rng.integers(0,len(boxes),count)):
+        a, b = part.vstart[p:p+2]
+        points = part.position[a:b]
+        centre = points.mean(0)
+        q = points - centre
         _, vec = np.linalg.eigh(q.T @ q)
-        g1, g2 = q @ vec[:, 2], q @ vec[:, 1]
-        lo, hi = part.position[a + g1.argmin()], part.position[a + g1.argmax()]
-        stem_at_max = tree.find(hi)[2] < tree.find(lo)[2] if tree else g1.max() > -g1.min()
+        along = vec[:,2]
+        axis = q @ along
+        lo, hi = points[axis.argmin()], points[axis.argmax()]
+        stem_at_max = tree.find(hi)[2] < tree.find(lo)[2] if tree else axis.max() > -axis.min()
         if stem_at_max:
-            g1 = -g1
-        s = (g1 - g1.min()) / max(np.ptp(g1), 1e-9)
-        t = (g2 - g2.min()) / max(np.ptp(g2), 1e-9)
-        o, along, across = boxes[choice[p]]
-        uv[a:b] = o + s[:, None] * along + t[:, None] * across
-    part.uv = uv
+            along, axis = -along, -axis
+        up = vec[:,0]
+        if up @ part.normal[a:b].mean(0) < 0:
+            up = -up
+        across = np.cross(up,along)
+        length = max(float(np.ptp(axis)),1e-6)
+        width = np.clip(np.ptp(q @ across),0.32*length,0.93*length)
+        stems[p] = centre + along * axis.min()
+        # Curl the edges around the midrib and arch the tip, with smooth analytic normals.
+        curl = width * rng.uniform(0.065,0.14)
+        arch = length * rng.uniform(-0.16,0.28)
+        pos[p] = stems[p] + along*(s*length) + across*(0.5*width*t) + up*(curl*t*t+arch*s*(1-s))
+        normals[p] = up - along*(arch*(1-2*s)/length) - across*(4*curl*t/width)
+        origin, vein, cross = boxes[choice]
+        uv[p] = origin + s*vein + (0.5+0.5*t)*cross
+    normals /= np.linalg.norm(normals,axis=2,keepdims=True)
+    part.position, part.normal, part.uv = pos.reshape(-1,3), normals.reshape(-1,3), uv.reshape(-1,2)
+    part.vstart = np.arange(count+1)*len(s)
+    part.tstart = np.arange(count+1)*len(faces)
+    part.tris = (np.asarray(faces)[None,:,:]+part.vstart[:-1,None,None]).reshape(-1,3)
+    assert np.isfinite(pos).all() and np.isfinite(normals).all() and np.isfinite(uv).all()
+    assert np.allclose(pos[:,1],stems) and part.tris.max() < len(part.position)
+    return stems
 
 
 def png(width, height, rgba):
@@ -528,7 +555,7 @@ def write_glb(path, primitives, bark_maps, leaf_maps, palette_png, args):
     bark = material("bark", bark_maps, {"baseColorFactor": linear(srgb(args.bark_tint)) + [1]})
     leaf = material("leaves", leaf_maps, {} if leaf_maps.get("rough") else {"roughnessFactor": args.leaf_roughness})
     leaf["pbrMetallicRoughness"]["baseColorFactor"] = linear(srgb(args.leaf_tint)) + [1]
-    leaf.update({"doubleSided": True, "alphaMode": "MASK", "alphaCutoff": 0.01})
+    leaf.update({"doubleSided": True, "alphaMode": "MASK", "alphaCutoff": 0.45 if leaf_maps.get("color") else 0.01})
     if palette_png:
         images.append({"bufferView": view(palette_png), "mimeType": "image/png"})
         leaf["pbrMetallicRoughness"]["baseColorTexture"] = {"index": len(images) - 1}
@@ -658,20 +685,19 @@ def main():
             ratio = wood_ratio if cls == "wood" else min(1.0, args.leaf_triangles * full[1] / max(full[0], 1))
             if cls == "wood" and args.prune_twigs and len(e["m"]) == 1:
                 ratio = max(ratio, trunk_ratio)
-            me = part_mesh(e["mesh"], e[cls], ratio)
+            me = part_mesh(e["mesh"], e[cls], 1 if cls == "leaf" and boxes else ratio)
             p = Part(me)
             bpy.data.meshes.remove(me)
             p.keep(p.piece_sizes() * e["scale"] >= args.min_size)
             if p.pieces == 0:
                 continue
-            simplified[cls == "leaf"] += len(p.tris) * len(e["m"])
             if cls == "wood":
                 wood_positions = p.position
                 wood_parts.append((e, p))
             else:
-                if boxes:
-                    atlas_uv(p, boxes, wood_positions, rng)
-                leaf_parts.append((e, p, full[2]))
+                stems = fit_leaves(p, boxes, wood_positions, rng, args.leaf_triangles) if boxes else None
+                leaf_parts.append((e, p, full[2], stems))
+            simplified[cls == "leaf"] += len(p.tris) * len(e["m"])
     print("2. prototypes simplified (wood to %.3f, leaves to about %d triangles each): %d triangles (%d wood, %d leaf)" % (wood_ratio, args.leaf_triangles, sum(simplified), simplified[0], simplified[1]))
 
     # Decimation cannot shrink disconnected twigs below one triangle each.
@@ -701,8 +727,10 @@ def main():
     # Step 3: leaves thinned to the budget left, survivors enlarged to keep the leaf area.
     keep = min(1.0, max(0, args.triangles - simplified[0]) / max(simplified[1], 1))
     pal_png, pal_uv = (None, None) if boxes else palette(args.leaf_colors, rng)
-    for e, p, area in leaf_parts:
-        p.scale_pieces(args.leaf_scale * np.sqrt(area / max(p.area(), 1e-12) / keep))
+    for e, p, area, stems in leaf_parts:
+        # shortcut: mean opaque fraction for broad leaves, measure per atlas for narrow foliage.
+        coverage = 0.62 if stems is not None else 1.0
+        p.scale_pieces(args.leaf_scale * np.sqrt(area / max(p.area(), 1e-12) / (coverage * keep)), stems)
         k = len(e["m"])
         kept = rng.random((k, p.pieces)) < keep
         expand(p, e["m"], kept, out_leaf, None if boxes else pal_uv[rng.integers(0, len(pal_uv), (k, p.pieces))])

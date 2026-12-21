@@ -225,9 +225,9 @@ fn densityAt(in: Inputs, x: usize, z: usize, forest_score: f32, conifer_score: f
         const w = site.weight(wx - half, wz - half);
         const rim = site.rimWeight(wx - half, wz - half);
         if (rim > 0 and w < 1) {
-            const clear = noise.smoothstep(0.19, 0.46, noise.fbm(wx / 190, wz / 135, 317, 3, 0.5));
-            const woodland = (1 - clear) * (1 - noise.smoothstep(0.48, 0.71, s));
-            const high = [kinds.len]f32{ woodland, 0, 0.04 * woodland, rock, 1 - woodland, 0.25 * clear };
+            const clear = noise.smoothstep(0.115, 0.38, noise.fbm(wx / 174, wz / 111, 317, 3, 0.5) + 0.14 * noise.gradient(wx / 42, wz / 56, 559));
+            const woodland = (1 - clear) * (1 - noise.smoothstep(0.57, 0.79, s));
+            const high = [kinds.len]f32{ woodland, 0, 0.09 * woodland + 0.53 * clear * woodland, rock, 1 - woodland, 0.25 * clear };
             for (&out, high) |*v, value| v.* = std.math.lerp(v.*, value, rim);
         }
         if (w > 0) {

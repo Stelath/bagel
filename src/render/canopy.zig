@@ -22,6 +22,7 @@ pub const Canopy = struct {
     /// The world's maps with mip chains: the shape (`rgba8_unorm`, half the map spacing) and look (`rgba8_unorm_srgb`).
     shape: gpu.Texture,
     look: gpu.Texture,
+    horizons: gpu.Texture,
     sampler: gpu.Sampler,
     /// This frame's patches, rewritten each frame, and how many did not fit in `terrain.max_patches`.
     patches: std.ArrayList(terrain.Patch),
@@ -54,7 +55,12 @@ pub const Canopy = struct {
         if (shape.len != @as(usize, 16) * texels * texels or look.len != @as(usize, 4) * texels * texels) return error.CanopyMapSize;
         const tops = try cellTops(allocator, &t.selection, shape);
         errdefer allocator.free(tops);
+        const field = try horizonsAtGround(allocator, t.selection.ground, shape, texels, t.selection.uniform.map_spacing);
+        defer allocator.free(field);
+        const horizons = try d.createTexture(.{ .width = texels, .height = texels, .format = .rgba8_unorm, .usage = .{ .sampled = true, .copy_dst = true } });
+        d.writeTexture(horizons, 0, 0, field);
         var c: Canopy = .{
+            .horizons = horizons,
             .uniform = t.selection.uniform,
             .uniform_buffer = try d.createBuffer(.{ .size = @sizeOf(terrain.Uniform), .usage = .{ .uniform = true, .copy_dst = true } }),
             .tops = tops,
@@ -294,4 +300,52 @@ test "the cells' crown tops reach one cell past the crowns and up the quadtree" 
         try testing.expectEqual(@as(f32, if (cx <= 1 and cz <= 2) 10 else 0), tops[cz * 4 + cx]);
     };
     try testing.expectEqualSlices(f32, &.{ 10, 0, 10, 0, 10 }, tops[16..21]);
+}
+
+// Bake the projected horizon in +X, -X, +Z, -Z. Terrain blocks the
+// entire sector below its horizon, a porous crown blocks only its cover.
+fn horizonsAtGround(a: std.mem.Allocator, ground: format.Ground, shape: []const u8, n: usize, spacing: f32) ![]u8 {
+    const points = try a.alloc(struct { y: f32, crown: f32, cover: f32 }, n * n);
+    defer a.free(points);
+    const field = try a.alloc(u8, n * n * 4);
+    for (points, 0..) |*p, i| {
+        const x = i % n;
+        const z = i / n;
+        const t = 8 * (2 * z * n + x);
+        const height = @max(shape[t], shape[t + 4], shape[t + 8 * n], shape[t + 8 * n + 4]);
+        p.* = .{
+            .y = ground.height(ground.origin + spacing * @as(f32, @floatFromInt(x)), ground.origin + spacing * @as(f32, @floatFromInt(z))),
+            .crown = @as(f32, @floatFromInt(height)) * format.canopy_height_unit,
+            .cover = @as(f32, @floatFromInt(format.canopyCover(shape, n, i))) / 255,
+        };
+    }
+    for (points, 0..) |p, i| {
+        const x = i % n;
+        const z = i / n;
+        for ([_]usize{ n - x - 1, x, n - z - 1, z }, 0..) |extent, dir| {
+            var blocked = p.cover * 0.55;
+            for ([_]usize{ 1, 2, 4, 8, 16 }) |k| {
+                if (k > extent) break;
+                const step = if (dir < 2) k else k * n;
+                const q = points[if (dir % 2 == 0) i + step else i - step];
+                const d = @as(f32, @floatFromInt(k)) * spacing;
+                const rise = q.y - p.y - 0.5;
+                const rock = @max(rise, 0);
+                const top = @max(rise + q.crown, 0);
+                blocked = @max(blocked, rock / @sqrt(rock * rock + d * d), q.cover * top / @sqrt(top * top + d * d));
+            }
+            field[i * 4 + dir] = @intFromFloat(@round(255 * @min(1, blocked)));
+        }
+    }
+    return field;
+}
+
+test "a ridge blocks sky on its own side only" {
+    const a = std.testing.allocator;
+    const g = try format.Ground.fromSamples(a, &.{ 0, 0, 4, 0, 0, 4, 0, 0, 4 }, 3, 1, 0, 1, 0);
+    defer g.deinit(a);
+    const field = try horizonsAtGround(a, g, &@as([144]u8, @splat(0)), 3, 1);
+    defer a.free(field);
+    try std.testing.expect(field[16] > 220);
+    try std.testing.expectEqualSlices(u8, &.{ 0, 0, 0 }, field[17..20]);
 }

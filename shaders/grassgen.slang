@@ -9,7 +9,7 @@
 // it, both blended out near the clump's border. Each blade goes to one of three levels by its distance, which
 // grass.slang draws with 7, 3 and 1 segments; each level's list holds at most its share of the buffer, and blades
 // past that are counted and dropped. Built again with WIND, which leans each blade along the wind by the trees' gust
-// field and a finer one scrolling with it (`sway`).
+// field and a finer one scrolling with it (`grassSway`).
 import shared;
 import heightfield;
 
@@ -18,7 +18,7 @@ struct Tile {
     float2 origin; // world x and z of its corner
     uint first;
     uint end;
-    float4 bank; // x is the upper water level for this tile
+    float4 bank; // x is the upper water level, y is upwind shelter (0..3)
 };
 
 // cs_clamp's bindings first: under WebGPU's automatic layout its group holds only those.
@@ -99,27 +99,11 @@ bool sphereInFrustum(float3 c, float r) {
     return true;
 }
 
-#ifdef WIND
-/// Metres across the cells of the ripples running over the grass with the gust field, which tile as it does.
-static const float RIPPLE = 5;
-/// How far the tip leans along the wind over its height at strength 1.
-static const float GRASS_LEAN = 0.22;
-
-/// The lean along the wind of a blade rooted at `root`, over GRASS_SWAY, in 8 bits.
-uint sway(float3 root) {
-    if (windStrength(view.wind, root) <= 0) return 0;
-    WindAt a = windAt(view.wind, root);
-    float ripple = valueNoise((root.xz - view.wind.flutter.zw) / RIPPLE, uint(GUST_CELL / RIPPLE) * GUST_PERIOD);
-    float lean = a.s * GRASS_LEAN * (a.bob - 0.3 + 0.7 * ripple);
-    return uint(saturate(lean / GRASS_SWAY) * 255 + 0.5);
-}
-#endif
-
-/// Height in millimetres (11 bits), facing angle (8), ground layer (3); under wind, its lean in the top 10.
-uint packBlade(float height, float angle, uint layer) {
+/// Height (11 bits), facing (6), shelter (2), layer (3), variant (2) and wind lean (8).
+uint packBlade(float height, float angle, uint layer, float shelter) {
     uint h = min(uint(height * 1000 + 0.5), 2047u);
-    uint a = uint(frac(angle / (2 * PI)) * 256) & 255;
-    return h | (a << 11) | (layer << 19);
+    uint a = uint(frac(angle / (2 * PI)) * 64) & 63;
+    return h | (a << 11) | (uint(shelter) << 17) | (layer << 19);
 }
 
 [shader("compute")]
@@ -205,16 +189,18 @@ void cs_main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
                         // Avoid sparse, tall stalks in the transition to bare stone.
                         float mgrow = smoothstep(0.0, 0.42, total / grass.layers[layer].far.a);
                         float patch = valueNoise(xz * float2(0.32, 0.21), 1024, 72);
-                        height *= mgrow * lerp(0.55, 1.0, smoothstep(0.17, 0.79, patch));
+                        float tuft = valueNoise(xz * 1.75, 1024, 196);
+                        float swath = valueNoise(xz * float2(0.11,0.19),1024,195);
+                        height *= mgrow * lerp(0.29,1.12,smoothstep(0.22,0.76,0.52*patch+0.30*tuft+0.18*swath));
                         float form = hash01(uint2(i, seed), 81);
-                        variant = form < 0.16 ? 1 : 0;
+                        variant = form < 0.035 + 0.255 * smoothstep(0.36,0.77,tuft) ? 1 : 0;
                         if (form < 0.10) {
                             float2 atMap = (xz - terrain.origin) / terrain.map_spacing;
                             int2 texel = int2(clamp(floor(atMap + 0.5), 0, float(terrain.map_texels - 1)));
                             float field = ground_weights.Load(int4(texel, plane, 0)).r;
-                            if (form < field * 0.10 * smoothstep(0.2, 0.65, hash01(uint2(int2(floor(xz / 1.6))), 41))) variant = 2;
+                            if (form < field * 0.082 * smoothstep(0.35,0.68,valueNoise(xz * 0.75,1024,41))) variant = 2;
                         }
-                        if (variant == 2) height *= 1.52;
+                        if (variant == 2) height *= 1.3;
                         if (variant == 1) height *= 0.7;
                     }
                     float2 away = xz - centre;
@@ -244,9 +230,9 @@ void cs_main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
                     keep = height > 0.004 && sphereInFrustum(root + float3(0, 0.5 * height, 0), height + width);
                     float lod_at = 0.8 + 0.4 * hash01(uint2(i, seed), 11);
                     level = d < grass.lod1 * lod_at ? 0 : (d < grass.lod2 * lod_at ? 1 : 2);
-                    blade = uint4(asuint(root), packBlade(height, angle, layer) | (variant << 22));
+                    blade = uint4(asuint(root), packBlade(height, angle, layer, t.bank.y) | (variant << 22));
 #ifdef WIND
-                    blade.w |= sway(root) << 24;
+                    blade.w |= grassSway(view.wind, blade) << 24;
 #endif
                     if (keep) local = counts[level].add(1);
                 }

@@ -59,6 +59,7 @@ const pixel_bgra8_unorm: usize = 80;
 const pixel_rgba8_unorm: usize = 70;
 const pixel_rgba8_unorm_srgb: usize = 71;
 const pixel_rgba16_float: usize = 115;
+const pixel_rg16_float: usize = 65;
 const pixel_r32_uint: usize = 53;
 const pixel_r16_uint: usize = 23;
 const pixel_depth32_float: usize = 252;
@@ -122,6 +123,9 @@ const PendingCopy = struct {
 };
 
 pub const Device = struct {
+    fx_library: ?std.DynLib = null,
+    scaler: Id = null,
+
     /// Both null on an offscreen device.
     view: sdl.SDL_MetalView,
     layer: Id,
@@ -196,6 +200,8 @@ pub const Device = struct {
 
     pub fn deinit(self: *Device) void {
         self.waitAll();
+        release(self.scaler);
+        if (self.fx_library) |*lib| lib.close();
         for (&self.slots) |*slot| {
             release(slot.cmd);
             release(slot.staging);
@@ -203,6 +209,32 @@ pub const Device = struct {
         for (self.pass_cmds[0..self.pass_count]) |cmd| release(cmd);
         for ([_]Id{ self.pending, self.staging, self.upload_staging, self.owned, self.queue, self.device }) |obj| release(obj);
         if (self.view != null) sdl.SDL_Metal_DestroyView(self.view);
+    }
+
+    pub fn prepareTemporal(self: *Device, method: gpu.Upscaler, input: [2]u32) bool {
+        if (method != .metalfx) return false;
+        if (self.fx_library == null) self.fx_library = std.DynLib.open("/System/Library/Frameworks/MetalFX.framework/MetalFX") catch return false;
+        const kind = class("MTLFXTemporalScalerDescriptor") orelse return false;
+        if (!msg(bool, kind, "supportsDevice:", .{self.device})) return false;
+        const desc = msg(Id, kind, "new", .{}) orelse return false;
+        defer release(desc);
+        msg(void, desc, "setInputWidth:", .{@as(usize, input[0])});
+        msg(void, desc, "setInputHeight:", .{@as(usize, input[1])});
+        msg(void, desc, "setOutputWidth:", .{@as(usize, self.width)});
+        msg(void, desc, "setOutputHeight:", .{@as(usize, self.height)});
+        msg(void, desc, "setColorTextureFormat:", .{pixel_rgba16_float});
+        msg(void, desc, "setOutputTextureFormat:", .{pixel_rgba16_float});
+        msg(void, desc, "setDepthTextureFormat:", .{pixel_depth32_float});
+        msg(void, desc, "setMotionTextureFormat:", .{pixel_rg16_float});
+        msg(void, desc, "setAutoExposureEnabled:", .{true});
+        const scaler = msg(Id, desc, "newTemporalScalerWithDevice:", .{self.device}) orelse return false;
+        self.waitAll();
+        release(self.scaler);
+        self.scaler = scaler;
+        msg(void, scaler, "setDepthReversed:", .{true});
+        msg(void, scaler, "setMotionVectorScaleX:", .{@as(f32, 1)});
+        msg(void, scaler, "setMotionVectorScaleY:", .{@as(f32, 1)});
+        return true;
     }
 
     pub fn size(self: *const Device) [2]u32 {
@@ -239,8 +271,7 @@ pub const Device = struct {
         const dst_off: usize = @intCast(offset);
         if (self.active_cmd != null) {
             const slot = &self.slots[self.slot_index];
-            const head = std.mem.alignForward(usize, slot.staging_head, 4);
-            if (data.len <= frame_staging_size / 2 and self.ensureFrameStaging(slot, head + data.len)) {
+            if (self.stageOffset(slot, data.len, 4)) |head| {
                 @memcpy(slot.staging_ptr[head..][0..data.len], data);
                 slot.staging_head = head + data.len;
                 const blit = self.openBlit();
@@ -284,6 +315,7 @@ pub const Device = struct {
         msg(void, d, "setMipmapLevelCount:", .{@as(usize, desc.mip_levels)});
         var usage: usize = 0;
         if (desc.usage.sampled) usage |= texture_usage_shader_read;
+        if (desc.usage.storage) usage |= 2; // MTLTextureUsageShaderWrite
         if (desc.usage.render_target) usage |= texture_usage_render_target;
         msg(void, d, "setUsage:", .{usage});
         // Every texture is private so Apple GPUs can use optimal tiling and lossless compression.
@@ -292,8 +324,9 @@ pub const Device = struct {
     }
 
     pub fn writeTexture(self: *Device, texture: Texture, level: u32, layer: u32, data: []const u8) void {
-        const pool = objc_autoreleasePoolPush();
-        defer objc_autoreleasePoolPop(pool);
+        // The active blit encoder must outlive this call, so use the frame's pool.
+        const pool = if (self.active_cmd == null) objc_autoreleasePoolPush() else null;
+        defer if (pool != null) objc_autoreleasePoolPop(pool);
         const w = @max(1, msg(usize, texture, "width", .{}) >> @intCast(level));
         const h = @max(1, msg(usize, texture, "height", .{}) >> @intCast(level));
         const format = msg(usize, texture, "pixelFormat", .{});
@@ -301,14 +334,19 @@ pub const Device = struct {
         const rows = if (format >= pixel_bc5_rg_unorm and format <= pixel_bc7_rgba_unorm_srgb) (h + 3) / 4 else h;
         const row = data.len / rows;
         std.debug.assert(data.len == rows * row and row % ((w + 3) / 4) == 0);
-        self.waitAll();
-        const src = self.uploadStagingFor(data.len);
-        @memcpy(msg([*]u8, src, "contents", .{})[0..data.len], data);
-        const cmd = msg(Id, self.queue, "commandBuffer", .{});
-        const blit = msg(Id, cmd, "blitCommandEncoder", .{});
+        // Batch in-frame mip uploads with geometry. Metal retains their sources through completion.
+        const slot = &self.slots[self.slot_index];
+        const offset = if (self.active_cmd != null) self.stageOffset(slot, data.len, 256) else null;
+        const staged = offset != null;
+        const head = offset orelse 0;
+        const src = if (staged) slot.staging else self.uploadStagingFor(data.len);
+        if (staged) slot.staging_head = head + data.len;
+        @memcpy(msg([*]u8, src, "contents", .{})[head..][0..data.len], data);
+        const cmd = if (staged) self.active_cmd else msg(Id, self.queue, "commandBuffer", .{});
+        const blit = if (staged) self.openBlit() else msg(Id, cmd, "blitCommandEncoder", .{});
         msg(void, blit, "copyFromBuffer:sourceOffset:sourceBytesPerRow:sourceBytesPerImage:sourceSize:toTexture:destinationSlice:destinationLevel:destinationOrigin:", .{
             src,
-            @as(usize, 0),
+            head,
             row,
             data.len,
             MTLSize{ .w = w, .h = h, .d = 1 },
@@ -317,6 +355,7 @@ pub const Device = struct {
             @as(usize, level),
             MTLOrigin{ .x = 0, .y = 0, .z = 0 },
         });
+        if (staged) return;
         msg(void, blit, "endEncoding", .{});
         msg(void, cmd, "commit", .{});
         msg(void, cmd, "waitUntilCompleted", .{});
@@ -588,6 +627,21 @@ pub const Device = struct {
         if (self.pass_count > 0) msg(void, self.pass_cmds[self.pass_count - 1], "waitUntilCompleted", .{});
     }
 
+    // A full staging page used to force a synchronous submission per remaining mip.
+    // The active command buffer retains previous pages until the copies complete.
+    fn stageOffset(self: *Device, slot: *FrameSlot, len: usize, alignment: usize) ?usize {
+        if (len > frame_staging_size / 2) return null;
+        const head = std.mem.alignForward(usize, slot.staging_head, alignment);
+        if (self.ensureFrameStaging(slot, head + len)) return head;
+        std.debug.assert(self.active_cmd != null and self.pending_copy_count == 0);
+        const next = msg(Id, self.device, "newBufferWithLength:options:", .{ @as(usize, frame_staging_size), storage_shared }) orelse return null;
+        release(slot.staging);
+        slot.staging = next;
+        slot.staging_size = frame_staging_size;
+        slot.staging_ptr = msg([*]u8, next, "contents", .{});
+        return 0;
+    }
+
     fn ensureFrameStaging(self: *Device, slot: *FrameSlot, needed: usize) bool {
         if (needed <= slot.staging_size) return true;
         if (slot.staging != null) return false;
@@ -689,6 +743,20 @@ pub const Frame = struct {
     read: union(enum) { none, pixels, texture: Texture, buffer: struct { buffer: Buffer, offset: usize, size: usize } } = .none,
     /// Whether `cmd` holds a pass yet.
     begun: bool = false,
+
+    pub fn temporal(self: *Frame, input: gpu.TemporalInput) !void {
+        self.device.flushBlit();
+        self.split();
+        const fx = self.device.scaler orelse return error.NoTemporalScaler;
+        msg(void, fx, "setColorTexture:", .{input.color});
+        msg(void, fx, "setDepthTexture:", .{input.depth});
+        msg(void, fx, "setMotionTexture:", .{input.motion});
+        msg(void, fx, "setOutputTexture:", .{input.output});
+        msg(void, fx, "setJitterOffsetX:", .{input.jitter[0]});
+        msg(void, fx, "setJitterOffsetY:", .{input.jitter[1]});
+        msg(void, fx, "setReset:", .{input.reset});
+        msg(void, fx, "encodeToCommandBuffer:", .{self.cmd});
+    }
 
     pub fn beginComputePass(self: *Frame) ComputePass {
         self.device.flushBlit();
@@ -930,6 +998,7 @@ fn pixelFormat(format: gpu.TextureFormat) usize {
         .rgba8_unorm => pixel_rgba8_unorm,
         .rgba8_unorm_srgb => pixel_rgba8_unorm_srgb,
         .rgba16_float => pixel_rgba16_float,
+        .rg16_float => pixel_rg16_float,
         .r32_uint => pixel_r32_uint,
         .r16_uint => pixel_r16_uint,
         .depth32_float => pixel_depth32_float,

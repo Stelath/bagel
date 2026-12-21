@@ -66,10 +66,14 @@ pub const Maps = struct {
     /// World position of texel (0, 0).
     origin: f32,
     maps: [density.kinds.len][]const u8,
+    gravel: []const u8,
 
     /// Bilinear density in [0, 1] at a point in world coordinates.
     pub fn at(s: Maps, kind: density.Kind, x: f32, z: f32) f32 {
-        const map = s.maps[@backingInt(kind)];
+        return s.sample(s.maps[@backingInt(kind)], x, z);
+    }
+
+    fn sample(s: Maps, map: []const u8, x: f32, z: f32) f32 {
         const max: f32 = @floatFromInt(s.m - 1);
         const fx = std.math.clamp((x - s.origin) / s.spacing, 0, max);
         const fz = std.math.clamp((z - s.origin) / s.spacing, 0, max);
@@ -88,6 +92,12 @@ pub const Maps = struct {
     }
 };
 
+pub fn onBankSoil(maps: Maps, kind: Kind, x: f32, z: f32, edge: f32) bool {
+    if (kind == .rock or edge >= 10) return true;
+    const margin: f32 = if (kind.isTree()) 4.4 else 3.15;
+    return edge >= margin and maps.sample(maps.gravel, x, z) < 0.12;
+}
+
 pub const World = struct {
     size: f32,
     seed: u32,
@@ -102,7 +112,8 @@ pub const World = struct {
         const r = rules.get(kind);
         if (w.reference and site.reserved(x, z, kind.isTree())) return false;
         if (density.path(w.size, w.seed, x, z) > 0.2) return false;
-        return w.ground.slope(x, z) <= r.max_slope and w.water.edge(x, z) >= r.water;
+        const edge = w.water.edge(x, z);
+        return w.ground.slope(x, z) <= r.max_slope and edge >= r.water and (!w.reference or onBankSoil(w.maps, kind, x, z, edge));
     }
 };
 
@@ -158,7 +169,8 @@ pub fn place(gpa: std.mem.Allocator, w: World) !Placed {
             const d2 = dx * dx + dz * dz;
             const x = oak.x + dx;
             const z = oak.z + dz;
-            if (d2 >= best or d2 > 16 or w.ground.slope(x, z) > rule.max_slope or w.water.edge(x, z) < rule.water or density.path(w.size, w.seed, x, z) > 0.2) continue;
+            const edge = w.water.edge(x, z);
+            if (d2 >= best or d2 > 16 or w.ground.slope(x, z) > rule.max_slope or edge < rule.water or !onBankSoil(w.maps, .pasture_oak, x, z, edge) or density.path(w.size, w.seed, x, z) > 0.2) continue;
             best = d2;
             pos = .{ x, z };
         };
@@ -218,7 +230,13 @@ fn thin(gpa: std.mem.Allocator, w: World, layer: poisson.Layer, kind: Kind, gain
             }
         }
         try kinds.append(gpa, kind);
-        try list.append(gpa, if (kind == .shrub) instance(w, p.*, h, shrubScale(h), 0.07) else instance(w, p.*, h, rockScale(h), 0));
+        var prop = if (kind == .shrub) instance(w, p.*, h, shrubScale(h), 0.07) else instance(w, p.*, h, rockScale(h), 0);
+        if (w.reference and site.mask(p[0], p[1]) > 0 and w.water.edge(p[0], p[1]) < 12) {
+            // Smaller floodplain shrubs and an occasional large boulder on the gravel.
+            const exposure = noise.unit(noise.mix(h +% 213));
+            prop.scale *= if (kind == .rock) 0.29 + 0.71 * exposure * exposure else 0.38 + 0.57 * exposure;
+        }
+        try list.append(gpa, prop);
     };
 }
 
@@ -230,7 +248,13 @@ fn treeScale(w: World, h: u32, x: f32, z: f32) f32 {
     const stand = 1 + 0.25 * noise.fbm(x / 60, z / 60, w.seed +% 500, 3, 0.5);
     const u = noise.unit(noise.mix(h +% 81));
     const own = if (noise.unit(noise.mix(h +% 82)) < 0.04) 1.3 + 0.25 * u else 0.8 + 0.6 * u * @sqrt(u);
-    const alone = 1 - std.math.clamp((w.maps.at(.broadleaf, x, z) + w.maps.at(.conifer, x, z)) * 3, 0, 1);
+    const density_here = w.maps.at(.broadleaf, x, z) + w.maps.at(.conifer, x, z);
+    const alone = 1 - std.math.clamp(density_here * 3, 0, 1);
+    if (w.reference and site.rimWeight(x, z) > 0 and density_here < 0.53) {
+        // Young stands colonise the sunny edges of a clearing.
+        const sapling = noise.smoothstep(0.53, 0.08, density_here) * site.rimWeight(x, z);
+        return @min(1.9, stand * own * std.math.lerp(1.0, 0.38 + 0.34 * u, sapling));
+    }
     // Two radii must fit in the layer's 7 m cell.
     return @min(1.9, stand * own * (1 + 0.35 * alone));
 }

@@ -107,11 +107,11 @@ void ms_opaque(
 
     for (uint i = tid; i < ml.vert_count; i += 64) {
         Vertex v = vertices[meshlet_verts[ml.vert_offset + i]];
-        float3 world = inst.position + rotate(inst.rotation, v.position) * inst.scale;
+        float3 world = (inst.position - view.eye.xyz) + rotate(inst.rotation, v.position) * inst.scale;
 #ifdef WIND
-        if (s_moves != 0) world += windOffset(view.wind, s_wind, s_resp, v.position * inst.scale);
+        if (s_moves != 0) world += windOffset(view.wind, s_wind, s_resp, rotate(inst.rotation,v.position) * inst.scale, rotate(inst.rotation,v.pivot.xyz) * inst.scale, rotate(inst.rotation,branchRoot(v.pivot.w)) * inst.scale);
 #endif
-        s_clip[i] = mul(view.view_proj, float4(world, 1.0));
+        s_clip[i] = projectRelative(view, world);
     }
     GroupMemoryBarrierWithGroupSync();
 
@@ -192,11 +192,11 @@ void ms_alpha(
 
     for (uint i = tid; i < ml.vert_count; i += 64) {
         Vertex v = vertices[meshlet_verts[ml.vert_offset + i]];
-        float3 world = inst.position + rotate(inst.rotation, v.position) * inst.scale;
+        float3 world = (inst.position - view.eye.xyz) + rotate(inst.rotation, v.position) * inst.scale;
 #ifdef WIND
-        if (s_moves != 0) world += windOffset(view.wind, s_wind, s_resp, v.position * inst.scale);
+        if (s_moves != 0) world += windOffset(view.wind, s_wind, s_resp, rotate(inst.rotation,v.position) * inst.scale, rotate(inst.rotation,v.pivot.xyz) * inst.scale, rotate(inst.rotation,branchRoot(v.pivot.w)) * inst.scale);
 #endif
-        s_clip[i] = mul(view.view_proj, float4(world, 1.0));
+        s_clip[i] = projectRelative(view, world);
     }
     GroupMemoryBarrierWithGroupSync();
 
@@ -265,6 +265,10 @@ uint fs_alpha(VOutAlpha v, POutAlpha p) : SV_Target {
     if ((bayer(px) ^ view.dither) < dither) discard;
     Material m = materials[p.mat_dither & 0xffffffu];
     float4 base = materialTexel(m.base_color_texture, 1, b0, b1, b2, b3, material_sampler, v.uv, ddx(v.uv), ddy(v.uv));
-    if (base.a * m.base_color_factor.a < cutoffAt(m.alpha_cutoff, px)) discard;
+    // Projection jitter already samples the leaf outline. Limit stochastic
+    // coverage changes on backlit foliage with nearly constant mip alpha.
+    float threshold = cutoffAt(m.alpha_cutoff, px);
+    if (m.two_sided != 0) threshold = lerp(m.alpha_cutoff, threshold, 0.18);
+    if (base.a * m.base_color_factor.a < threshold) discard;
     return p.id;
 }

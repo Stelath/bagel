@@ -9,6 +9,13 @@ interface IGrid {
     float4 cell(uint index);
 }
 
+// Six irradiance lobes per probe, on a grid at half the finest voxel resolution.
+static const int3 PROBE_DIM = GI_DIM / 2;
+
+int probeIndex(int3 at) {
+    return 6 * ((at.z * PROBE_DIM.y + at.y) * PROBE_DIM.x + at.x);
+}
+
 /// Of a gathered cone: the light scattered towards its apex, and the share that crossed the clipmap unblocked.
 struct Cone {
     float3 light;

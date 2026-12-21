@@ -30,14 +30,13 @@ VsOut vs_main(VsIn v, uint instance : SV_InstanceID) {
 
 [shader("fragment")]
 float4 fs_main(VsOut input) : SV_Target {
-    // shortcut: plain meshes have no material yet, so every one is mid grey; give them one when a game needs it.
     Surface s;
     s.position = input.world;
     s.normal = normalize(input.normal);
-    s.base_color = 0.5;
+    s.base_color = camera.color.rgb;
     s.metallic = 0;
     s.roughness = 0.7;
     s.foliage = false;
     s.geo = s.normal;
-    return float4(shade(s, camera.eye.xyz), 1);
+    return float4(shade(s, camera.eye.xyz), camera.color.w);
 }

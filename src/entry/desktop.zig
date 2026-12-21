@@ -30,6 +30,7 @@ pub fn main(init: std.process.Init) !u8 {
     var shadows: bagel.Shadows = .{};
     var indirect = true;
     var screen_bounce = true;
+    var probes = true;
     var meter = true;
     var antialias = true;
     var canopy = true;
@@ -39,6 +40,7 @@ pub fn main(init: std.process.Init) !u8 {
     var scale: ?f32 = null;
     var error_px: ?f32 = null;
     var preset: bagel.Quality = .auto;
+    var upscale: ?bagel.Upscaler = null;
     var wind: ?f32 = null;
     var handover: ?f32 = null;
     var switch_px: ?f32 = null;
@@ -75,7 +77,7 @@ pub fn main(init: std.process.Init) !u8 {
         } else if (std.mem.eql(u8, args[i], "--view")) {
             shot.view = std.fmt.parseInt(u32, value orelse return usage(), 10) catch return usage();
         } else if (std.mem.eql(u8, args[i], "--without")) {
-            switch (std.meta.stringToEnum(enum { occlusion, instances, clusters, frustum, cones, shadows, @"shadow-cache", gi, @"screen-bounce", meter, taa, canopy, water, ripples, grass }, value orelse return usage()) orelse return usage()) {
+            switch (std.meta.stringToEnum(enum { occlusion, instances, clusters, frustum, cones, shadows, @"shadow-cache", gi, @"screen-bounce", probes, meter, taa, canopy, water, ripples, grass }, value orelse return usage()) orelse return usage()) {
                 .occlusion => {
                     culling.instances = false;
                     culling.clusters = false;
@@ -88,6 +90,7 @@ pub fn main(init: std.process.Init) !u8 {
                 .@"shadow-cache" => shadows.cache = false,
                 .gi => indirect = false,
                 .@"screen-bounce" => screen_bounce = false,
+                .probes => probes = false,
                 .meter => meter = false,
                 .taa => antialias = false,
                 .canopy => canopy = false,
@@ -102,12 +105,18 @@ pub fn main(init: std.process.Init) !u8 {
             if (!(scale.? > 0 and scale.? <= 1)) return usage();
         } else if (std.mem.eql(u8, args[i], "--sequence")) {
             shot.sequence = std.fmt.parseInt(u32, value orelse return usage(), 10) catch return usage();
+        } else if (std.mem.eql(u8, args[i], "--hold")) {
+            shot.key = std.meta.stringToEnum(bagel.Key, value orelse return usage()) orelse return usage();
+        } else if (std.mem.eql(u8, args[i], "--stop")) {
+            shot.stop = std.fmt.parseInt(u32, value orelse return usage(), 10) catch return usage();
         } else if (std.mem.eql(u8, args[i], "--move")) {
             var parts = std.mem.splitScalar(u8, value orelse return usage(), ',');
             for (&shot.move) |*v| v.* = std.fmt.parseFloat(f32, parts.next() orelse return usage()) catch return usage();
         } else if (std.mem.eql(u8, args[i], "--handover")) {
             handover = std.fmt.parseFloat(f32, value orelse return usage()) catch return usage();
             if (!(handover.? > 0)) return usage();
+        } else if (std.mem.eql(u8, args[i], "--upscaler")) {
+            upscale = std.meta.stringToEnum(bagel.Upscaler, value orelse return usage()) orelse return usage();
         } else if (std.mem.eql(u8, args[i], "--quality")) {
             preset = std.meta.stringToEnum(bagel.Quality, value orelse return usage()) orelse return usage();
         } else if (std.mem.eql(u8, args[i], "--wind")) {
@@ -144,6 +153,7 @@ pub fn main(init: std.process.Init) !u8 {
         continue;
     }
 
+    if (shot.key != null and (shot.path == null or shot.sequence == 0 or shot.look != null or !std.meta.eql(shot.move, [4]f32{ 0, 0, 0, 0 }))) return usage();
     const smoke = std.mem.eql(u8, mode, "--smoke");
     const bench = std.mem.eql(u8, mode, "--bench");
     // The self-test and the benchmark draw offscreen unless `--window` is given, so nothing on screen can slow
@@ -190,6 +200,7 @@ pub fn main(init: std.process.Init) !u8 {
     };
     if (wind) |speed| app.environment.weather.wind_speed = speed;
     if (preset != .auto) app.setQuality(preset);
+    if (upscale) |u| app.setUpscaler(u);
     if (handover) |metres| {
         if (metres > app.renderer.canopy_start) return usage();
         app.renderer.far.handover = metres;
@@ -200,17 +211,20 @@ pub fn main(init: std.process.Init) !u8 {
     if (shadows.tint) app.renderer.shadows.tint = true;
     if (!indirect) app.renderer.gi.enabled = false;
     if (!screen_bounce) app.renderer.gi.screen_bounce = false;
-    app.renderer.meter.on = meter;
-    app.renderer.taa.on = antialias;
+    if (!probes) app.renderer.gi.irradiance_volume = false;
+    if (!meter) app.renderer.meter.on = false;
+    if (!antialias) app.renderer.taa.on = false;
     if (scale) |s| app.renderer.taa.scale = s;
     if (app.renderer.water) |*w| {
-        w.on = water;
-        w.ripples = ripples;
+        if (!water) w.on = false;
+        if (!ripples) w.ripples = false;
     }
     if (error_px) |px| app.error_px = px;
     if (switch_px) |px| app.renderer.far.switch_px = px;
     if (passes) device.timePasses(true);
-    if (app.renderer.grass) |*g| g.on = grass;
+    if (!grass) if (app.renderer.grass) |*g| {
+        g.on = false;
+    };
 
     if (shot.path) |path| return writeFrame(&app, &device, init.io, path, shot);
     // The benchmark measures each of `App.bench_view`'s views, one after the other, each once its world is loaded.
@@ -252,13 +266,7 @@ pub fn main(init: std.process.Init) !u8 {
         try game.update(&app, dt);
         if (bench) {
             if (shot.look) |l| lookFrom(&app, l);
-            // The sample restores its benchmark pose each frame.
-            const n: f32 = @floatFromInt(frames);
-            const c = &app.camera;
-            const dir = c.target - c.position;
-            const turn = shot.move[3] * n;
-            c.position += math.Vec3{ shot.move[0] * n, shot.move[1] * n, shot.move[2] * n };
-            if (turn != 0 or !std.meta.eql(shot.move, [4]f32{ 0, 0, 0, 0 })) c.target = c.position + math.Vec3{ dir[0] * @cos(turn) - dir[2] * @sin(turn), dir[1], dir[0] * @sin(turn) + dir[2] * @cos(turn) };
+            moveCamera(&app.camera, app.camera, shot, frames);
         }
         try app.render();
         if (bench) samples[frames] = bagel.platform.now() - now;
@@ -308,11 +316,21 @@ const Breakdown = struct {
 /// written as FILE with its frame's number before the extension.
 /// `--reference` draws a 4x4 supersampled reference instead: 16 frames, each alone and at one point of a 4x4 grid in
 /// the pixel, averaged as displayed.
-const Shot = struct { path: ?[]const u8 = null, view: ?u32 = null, time: ?f32 = null, look: ?[6]f32 = null, sequence: u32 = 0, move: [4]f32 = @splat(0), reference: bool = false };
+const Shot = struct { key: ?bagel.Key = null, path: ?[]const u8 = null, view: ?u32 = null, time: ?f32 = null, look: ?[6]f32 = null, sequence: u32 = 0, stop: u32 = std.math.maxInt(u32), move: [4]f32 = @splat(0), reference: bool = false };
 
 fn usage() u8 {
-    std.debug.print("the options are --smoke, --bench, --window, --size WIDTHxHEIGHT, --scale FRACTION, and --frame FILE.ppm with --view N, --look X,Y,Z,X,Y,Z, --time HOURS, --sequence N, --move DX,DY,DZ,TURN and --reference, --quality auto|native|high|balanced|fast, --wind 0..20, --handover METRES, --weather clear|partly|overcast|foggy_morning|after_rain for the frame and the benchmark; for diagnostics --passes, --split, --without occlusion|instances|clusters|frustum|cones|shadows|shadow-cache|gi|screen-bounce|meter|taa|canopy|water|ripples|grass, --tint-cascades, --error PIXELS and --switch PIXELS; --time HOURS and --look also set the benchmark's time of day and camera\n", .{});
+    std.debug.print("the options are --smoke, --bench, --window, --size WIDTHxHEIGHT, --scale FRACTION, and --frame FILE.ppm with --view N, --look X,Y,Z,X,Y,Z, --time HOURS, --sequence N, --hold KEY, --stop FRAME, --move DX,DY,DZ,TURN and --reference, --quality auto|native|high|balanced|fast, --upscaler taa|metalfx|fsr|dlss, --wind 0..20, --handover METRES, --weather clear|partly|overcast|foggy_morning|after_rain for the frame and the benchmark; for diagnostics --passes, --split, --without occlusion|instances|clusters|frustum|cones|shadows|shadow-cache|gi|screen-bounce|probes|meter|taa|canopy|water|ripples|grass, --tint-cascades, --error PIXELS and --switch PIXELS; --time HOURS and --look also set the benchmark's time of day and camera\n", .{});
     return 2;
+}
+
+// Derive each pose from the same starting point so capture and benchmark paths agree.
+fn moveCamera(camera: *bagel.Camera, start: bagel.Camera, shot: Shot, frame: usize) void {
+    if (frame == 0 or std.meta.eql(shot.move, [4]f32{ 0, 0, 0, 0 })) return;
+    const n: f32 = @floatFromInt(@min(frame, shot.stop));
+    const dir = start.target - start.position;
+    const turn = shot.move[3] * n;
+    camera.position = start.position + math.Vec3{ shot.move[0] * n, shot.move[1] * n, shot.move[2] * n };
+    camera.target = camera.position + math.Vec3{ dir[0] * @cos(turn) - dir[2] * @sin(turn), dir[1], dir[0] * @sin(turn) + dir[2] * @cos(turn) };
 }
 
 /// Draws one view with its world loaded and writes the finished frame, read back from the GPU, as a PPM file.
@@ -324,6 +342,10 @@ fn writeFrame(app: *bagel.App, device: *bagel.gpu.Device, io: std.Io, path: []co
         app.environment.time_of_day = t;
         app.environment.exposure = app.environment.meteredExposure();
     }
+    if (shot.key != null) {
+        app.bench_view = null;
+        try game.update(app, 0);
+    }
     try app.loadWorld();
     // A few frames first: the sky's tables and the world's uploads settle. Then the anti-aliasing's history starts
     // again and gathers 16 frames, the last read back.
@@ -333,15 +355,15 @@ fn writeFrame(app: *bagel.App, device: *bagel.gpu.Device, io: std.Io, path: []co
     const size = device.size();
     const average = try app.allocator.alloc(u8, @as(usize, size[0]) * size[1] * 4);
     defer app.allocator.free(average);
+    const start = app.camera;
     for (0..@max(shot.sequence, 1)) |n| {
+        if (shot.key) |key| {
+            app.input.setKey(@backingInt(key), n < shot.stop);
+            try game.update(app, if (n == 0) 0 else 1.0 / 60.0);
+        } else moveCamera(&app.camera, start, shot, n);
         const name = if (shot.sequence == 0) path else try std.fmt.allocPrint(app.allocator, "{s}_{d:0>3}{s}", .{ path[0 .. path.len - std.fs.path.extension(path).len], n, std.fs.path.extension(path) });
         defer if (shot.sequence > 0) app.allocator.free(name);
         _ = try writePpm(device, io, name, if (shot.reference) try supersample(app, device, average) else try capture(app, device));
-        const c = &app.camera;
-        const forward = c.target - c.position;
-        const turn = shot.move[3];
-        c.position += math.Vec3{ shot.move[0], shot.move[1], shot.move[2] };
-        c.target = c.position + math.Vec3{ forward[0] * @cos(turn) - forward[2] * @sin(turn), forward[1], forward[0] * @sin(turn) + forward[2] * @cos(turn) };
     }
     return 0;
 }
@@ -350,6 +372,9 @@ const math = bagel.math;
 
 /// The frame as 16 frames, each alone and at one point of a 4x4 grid in the pixel, averaged as displayed, into `average`.
 fn supersample(app: *bagel.App, device: *bagel.gpu.Device, average: []u8) ![]const u8 {
+    // Subpixel samples share a single instant, including wind and exposure.
+    const step = app.frame_seconds;
+    defer app.frame_seconds = step;
     const t = &app.renderer.taa;
     t.on = true;
     t.scale = 1;
@@ -360,6 +385,7 @@ fn supersample(app: *bagel.App, device: *bagel.gpu.Device, average: []u8) ![]con
     for (0..16) |k| {
         const g: [2]f32 = .{ @floatFromInt(k % 4), @floatFromInt(k / 4) };
         t.fixed = .{ (g[0] + 0.5) / 4 - 0.5, (g[1] + 0.5) / 4 - 0.5 };
+        app.frame_seconds = if (k == 15) step else 0;
         for (sum, try capture(app, device)) |*s, b| s.* += b;
     }
     for (average, sum) |*a, s| a.* = @intCast((s + 8) / 16);
@@ -439,7 +465,7 @@ fn milliseconds(ns: u64) f64 {
 
 fn printBench(app: *bagel.App, device: *bagel.gpu.Device, offscreen: bool, start: u64, frames: u32, gpu_seconds: f64, gpu_frames: u32) !void {
     const ms = @as(f64, @floatFromInt(bagel.platform.now() - start)) / std.time.ns_per_ms / @as(f64, @floatFromInt(@max(frames, 1)));
-    const pacing = if (offscreen) "offscreen: not paced by the display, so this is how fast frames are produced, one in flight" else "in a window, paced by the display";
+    const pacing = if (offscreen) "offscreen: not paced by the display, so this is how fast frames are produced" else "in a window, paced by the display";
     std.debug.print("bench view {d} at {d}x{d} {s}: {d} frames, {d:.2} ms per frame on average, ", .{ app.bench_view.?, device.size()[0], device.size()[1], pacing, frames, ms });
     if (gpu_frames == 0)
         std.debug.print("GPU time unavailable, ", .{})

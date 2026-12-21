@@ -251,9 +251,10 @@ float bankDensity(float2 at, float h) {
                         smoothstep(0, 1, frac(slice))) - 0.5;
     float2 field = cloudTexel(at + billow * 92 + h * float2(65,-30)).rg;
     float erosion = cloudTexel(at * 6.1 + billow.yx * 220 + h * float2(410,510)).g;
+    float fringe = cloudTexel(at * 13 + field.yx * 330 + h * float2(267,128)).g;
     float profile = 0.49 * h * h + 0.12 * (1 - smoothstep(0, 0.15, h));
-    float v = field.x + 0.07 * (field.y - 0.5) + dot(billow, float2(0.22,0.09))
-                    - profile - 0.09 * (erosion - 0.5);
+    float v = field.x + 0.13 * (field.y - 0.5) + dot(billow, float2(0.22,0.09))
+                    - profile - 0.13 * (erosion - 0.5) - 0.075*(fringe-0.5);
     float2 c = cloudAt(v);
     return c.x * c.y * smoothstep(0, 0.08, h) * (1 - smoothstep(0.76, 1, h));
 }
@@ -272,17 +273,18 @@ float3 cloudVolume(float3 clear, float3 dir, float3 air) {
     float3 ambient = skyIrradiance(float3(0,1,0)) / PI;
     // A higher, thinner layer stretches the weather field into wisps.
     // The lower bank still occludes it through the integrated transmittance.
-    float2 cirrus = (start + 2.6 * distance * dir.xz) * float2(0.14, 0.68);
-    float2 streak = cloudTexel(cirrus).rg;
+    float2 cirrus = (start + 2.6 * distance * dir.xz) * float2(0.23, 0.68);
+    float2 curl = cloudTexel(cirrus * 0.37).gr - 0.5;
+    float2 streak = cloudTexel(cirrus + 370 * curl).rg;
     float veil = smoothstep(0.55, 0.97, streak.x + 0.16 * (streak.y - 0.5));
-    clear = lerp(clear, ambient + 0.64 * day, 0.16 * veil * smoothstep(0.12,0.34,mu));
+    clear = lerp(clear, ambient + 0.64 * day, 0.065 * veil * smoothstep(0.12,0.34,mu));
     float silver = 0.18 * hgPhase(0.65, dot(dir, sun));
     float trans = 1;
     float3 scatter = 0;
     // Interleave samples along the ray. A regular march leaves visible
     // horizontal bands in low banks where a step crosses several cells.
     float offset = frac(0.5 + sky.eye.w * 0.6875);
-    const int steps = 16;
+    const int steps = 28;
     [loop] for (int i=0; i<steps; ++i) {
         float h = (float(i) + offset) / float(steps);
         float2 p = start + h * ray;
@@ -294,7 +296,7 @@ float3 cloudVolume(float3 clear, float3 dir, float3 air) {
         float optical = shadow / max(sun.y,0.24);
         float beam = exp(-0.85 * optical);
         float diffuse = exp(-0.19 * optical);
-        float3 light = ambient * (0.47 + 0.64*h) + day * (0.09 + 0.34*diffuse + (0.48+silver)*beam);
+        float3 light = ambient * (0.40 + 0.68*h) + day * (0.09 + 0.34*diffuse + (0.48+silver)*beam);
         float alpha = 1 - exp(-density / (mu * float(steps)));
         scatter += trans * alpha * light;
         trans *= 1 - alpha;
@@ -345,7 +347,7 @@ float3 cloudy(float3 clear, float3 dir, bool volume) {
 
 ConstantBuffer<Gi> gi; // src/render/gi.zig's
 // Per gathered texel (`gi.factor` scene pixels a side), rgb the irradiance the indirect light's cones gathered, both
-// sides' for foliage; a the distance from the eye of the surface gathered for
+// sides' for foliage; a the distance from the eye (negative for two-sided surfaces)
 Texture2D<float4> gi_light;
 
 /// The share of the open sky's irradiance `open` that the gathered irradiance kept, by luminance: it scales the sky's
@@ -356,7 +358,7 @@ float giKept(float3 gathered, float3 open) {
 }
 
 /// `giAt` when the caller already projected `position` through `sky.view_proj` to `uv`.
-float3 giAtUv(float3 position, float2 uv) {
+float3 giAtUv(float3 position, float2 uv, bool foliage = false) {
     float2 pixel = uv * gi.scene;
     // Texel t gathered for the scene pixel t * factor + factor / 2.
     float2 at = (pixel - gi.jitter - 0.5 - float(gi.factor / 2)) / float(gi.factor);
@@ -365,25 +367,26 @@ float3 giAtUv(float3 position, float2 uv) {
     float d = length(position - sky.eye.xyz);
     float3 sum = 0;
     float weight = 0;
-    float3 nearest = 0;
-    float best = FLT_MAX;
+    // A nearest-depth fallback can switch between sky and a shaded trunk
+    // every jitter step. Blend all four neighbours with continuous weights.
     [unroll] for (uint k = 0; k < 4; k++) {
         int2 o = int2(k & 1, k >> 1);
         float4 t = gi_light.Load(int3(clamp(base + o, int2(0), int2(gi.size) - 1), 0));
-        float off = abs(t.a - d);
-        float w = (o.x != 0 ? f.x : 1 - f.x) * (o.y != 0 ? f.y : 1 - f.y) * saturate(1 - off / (0.1 * d));
+        float delta = (abs(t.a) - d) / (0.08 * d + 0.04);
+        float w = (o.x != 0 ? f.x : 1-f.x) * (o.y != 0 ? f.y : 1-f.y);
+        w = (w + 0.025) / (1 + delta * delta);
+        if ((t.a < 0) != foliage) {
+            w *= 0.12;
+            t.rgb *= foliage ? 1.7 : 0.58;
+        }
         sum += w * t.rgb;
         weight += w;
-        if (off < best) {
-            best = off;
-            nearest = t.rgb;
-        }
     }
-    return weight > 1e-3 ? sum / weight : nearest;
+    return sum / max(weight, 1e-15);
 }
 
-/// The gathered irradiance at `position`, from the four texels around its place on screen, each weighed by how near
-/// its surface's distance is to `position`'s; the nearest distance's alone where none is near.
+/// The gathered irradiance at `position`, from the four texels around its place on screen, weighted by
+/// screen position and distance to the shaded surface.
 float3 giAt(float3 position) {
     float4 clip = mul(sky.view_proj, float4(position, 1));
     float2 uv = float2(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5);

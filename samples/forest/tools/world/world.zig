@@ -57,6 +57,7 @@ pub const map_names = blk: {
 };
 
 pub const World = struct {
+    reference: bool,
     requested_trees: usize,
     seed: u32,
     size: f32,
@@ -93,7 +94,7 @@ pub const World = struct {
     pub fn densityMaps(w: World) placement.Maps {
         var maps: [density.kinds.len][]const u8 = undefined;
         for (&maps, w.maps[0..density.kinds.len]) |*d, src| d.* = src;
-        return .{ .m = w.m, .spacing = spacing * map_factor, .origin = -w.size / 2, .maps = maps };
+        return .{ .m = w.m, .spacing = spacing * map_factor, .origin = -w.size / 2, .maps = maps, .gravel = w.maps[density.kinds.len + 1 + @backingInt(cover.Layer.pebbles)] };
     }
 
     pub fn regionSide(w: World) usize {
@@ -108,6 +109,7 @@ pub fn generate(gpa: std.mem.Allocator, io: std.Io, p: Params) !World {
     const seed = p.seed;
     var out: World = undefined;
     out.seed = seed;
+    out.reference = p.reference;
     out.requested_trees = p.trees orelse placement.treeCount(p.size);
     out.size = p.size;
     out.n = n;
@@ -218,6 +220,9 @@ pub fn generate(gpa: std.mem.Allocator, io: std.Io, p: Params) !World {
                 const j = z * n + x;
                 h[j] = site.shape(h[j], wx, wz, filled[j]);
             };
+            const original = try gpa.dupe(f32, h);
+            defer gpa.free(original);
+            site.weather(h, filled, n, spacing, original);
         }
         @memcpy(filled, h);
         stream.carve(h, filled, n, spacing, s, water_params);

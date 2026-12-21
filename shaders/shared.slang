@@ -25,6 +25,7 @@ struct Camera {
     float4 planes[6]; // inside where dot(xyz, p) + w >= 0, xyz normalised
     float4 bounds; // the mesh's bounding sphere: xyz centre, w radius
     float4 eye; // xyz; a float3 here would be 16 bytes in Metal and 12 elsewhere
+    float4 color;
     uint instance_total;
     uint _pad0, _pad1, _pad2;
 };
@@ -67,6 +68,13 @@ struct View {
     Wind wind; // read only by the wind variants (src/render/wind.zig)
 };
 
+// Project eye-relative coordinates directly. Orthographic shadow passes
+// reuse the alpha and terrain vertex stages with a world-space projection.
+float4 projectRelative(View v, float3 p) {
+    if (all(v.view_proj[3].xyz == 0)) return mul(v.view_proj, float4(p + v.eye.xyz, 1));
+    return mul(v.view_proj, float4(p, 0)) + float4(0,0,v.near,0);
+}
+
 /// A baked mesh in the geometry stream.
 struct BakedMesh {
     float4 bounds; // bounding sphere in the mesh's own space: xyz centre, w radius
@@ -76,7 +84,7 @@ struct BakedMesh {
     uint far_levels; // 0 without a voxel form, or with the switch off: clusters at every distance
     float size; // side of its voxel form's cube, mesh units: the size the switch measures
     float voxel; // side of its finest voxel, mesh units
-    float switch_px; // its own switch, or 0 for the view's
+    float switch_px; // own switch, 0 inherits, negative keeps landmark clusters
     float minimum_px; // discard details smaller than this projected diameter
     float4 wind; // over its materials' `Material.wind`: the bend's middle and half its range, the most branch and flutter
 };
@@ -150,7 +158,7 @@ FarClass farClass(View view, BakedMesh m, float scale, float d) {
         return f;
     }
     float px = switchOf(view, m.switch_px);
-    if (m.far_levels == 0 || !(px > 0)) return f;
+    if (m.switch_px < 0 || m.far_levels == 0 || !(px > 0)) return f;
     float into = d - switchDistance(view, m.size, px, scale);
     if (into < 0) return f;
     f.voxels = true;
@@ -220,8 +228,10 @@ static const uint TERRAIN_ID = 0xfffffffe;
 /// Where the canopy (shaders/canopy.slang) is nearest, which its own forward pass shades too.
 static const uint CANOPY_ID = 0xfffffffd;
 /// Where a grass blade (shaders/grass.slang) is nearest, which its own forward pass shades too.
-static const uint GRASS_ID = 0xfffffffc;
-// From here up to TERRAIN_ID, a voxel splat: its index in the order of the far list's splat starts. Pair ids stay below.
+// Wind variants store 20 bits of blade index and 6 bits of curve weight.
+static const uint GRASS_ID = 0xf8000000;
+bool isGrass(uint id) { return (id >> 26) == (GRASS_ID >> 26); }
+// From here up to GRASS_ID, a voxel splat: its index in the order of the far list's splat starts. Pair ids stay below.
 static const uint VOXEL_BASE = 1u << 29;
 
 
@@ -340,7 +350,7 @@ struct Material {
     float roughness_factor;
     float alpha_cutoff; // below it a pixel is discarded; 0 for opaque
     uint two_sided;
-    float4 wind; // how much it moves in the wind (src/render/wind.zig): x the bend, y the branches, z the flutter
+    float4 wind; // how much it moves in the wind (src/render/wind.zig): x the bend, y the branches, z the flutter, w negative for stone weathering
 };
 
 /// The texel of material texture `texture` at `uv`, from its class's array; `none` without a texture. The gradients
@@ -362,6 +372,7 @@ struct Vertex {
     float u; // texture coordinates, (0, 0) at the top left of the image
     float3 normal;
     float v;
+    float4 pivot;
 };
 
 /// What selection reads of one cluster: the baked cluster's level-of-detail fields, then what the renderer computes
@@ -442,6 +453,7 @@ struct WindAt {
     float2 lean; // xz, the bend's direction and size over `bendAt`: gusting along the wind, swaying across it
     float bob; // the branches' and leaves' gust
     float phase;
+    float detail;
 };
 
 /// The wind's strength at an instance whose base is at `base`, faded by its distance from `Wind.eye`; 0 moves nothing,
@@ -453,6 +465,7 @@ float windStrength(Wind w, float3 base) {
 WindAt windAt(Wind w, float3 base) {
     WindAt a;
     a.s = windStrength(w, base);
+    a.detail = 1 - smoothstep(0.12, 0.55, length(base-w.eye.xyz)/max(w.eye.w,1.0));
     uint seed = asuint(base.x) * 0x9e3779b9u ^ asuint(base.z) * 0x85ebca6bu;
     seed ^= seed >> 15;
     seed *= 0x2c1b3c6du;
@@ -461,10 +474,16 @@ WindAt windAt(Wind w, float3 base) {
     float sp = sin(a.phase);
     float cp = cos(a.phase);
     float gust = valueNoise((base.xz - w.flutter.zw) / GUST_CELL, GUST_PERIOD);
-    float along = 0.4 + 0.8 * gust + 0.3 * (w.wave.x * cp + w.wave.y * sp); // sin(t + phase)
-    float across = 0.15 * (w.wave.y * cp - w.wave.x * sp);
+    float eddy = valueNoise((base.xz - w.flutter.zw * 0.5) / 8.0, 160);
+    float slow = w.wave.x * cp + w.wave.y * sp;
+    float fast = w.wave.z * cp - w.wave.w * sp;
+    // The advected field sampled upstream in time gives heavy limbs a
+    // delayed, damped response independent of display frame rate.
+    float lag = valueNoise((base.xz - w.flutter.zw + w.field.xz*(4.5*w.field.y)) / GUST_CELL, GUST_PERIOD);
+    float along = 0.26 + 0.50 * lag + 0.18 * gust + 0.19 * eddy + 0.10 * slow + 0.025 * fast;
+    float across = 0.075 * (w.wave.y * cp - w.wave.x * sp) + 0.17 * (eddy - 0.5);
     a.lean = w.field.xz * along + float2(-w.field.z, w.field.x) * across;
-    a.bob = 0.5 + gust;
+    a.bob = 0.28 + 0.85 * gust + 0.35 * eddy;
     return a;
 }
 
@@ -478,20 +497,44 @@ float dropAt(float xz, float h) {
     return 0.5 * xz * xz / max(h, 1);
 }
 
-/// How far the wind `a` moves the point `m` metres from its instance's base in its mesh's axes (the mesh's position
-/// times the instance's scale), of a material of response `r` (`Material.wind`), in world space.
-float3 windOffset(Wind w, WindAt a, float4 r, float3 m) {
-    float h = max(m.y, 0);
+// Rotate two linked levers, first a leaf about its petiole and then
+// the branch about the trunk. Limit arc lengths to the culling envelope.
+float3 hinge(float3 v, float3 axis, float angle) {
+    float3 tangent = cross(axis, v);
+    return tangent * sin(angle) + cross(axis, tangent) * (1 - cos(angle));
+}
+
+float3 branchRoot(float code) {
+    uint bits = asuint(code) - 0x10000000u;
+    return (float3(bits >> 20, (bits >> 10) & 1023u, bits & 1023u) - float3(512,128,512)) * 0.04;
+}
+
+float3 windOffset(Wind w, WindAt a, float4 r, float3 m, float3 pivot, float3 joint) {
+    float h = max(m.y, 0.0);
     float bend = r.x * a.s * bendAt(h);
-    float3 o = float3(a.lean.x * bend, 0, a.lean.y * bend);
+    float3 o = float3(a.lean.x * bend, 0.0, a.lean.y * bend);
     o.y = -dropAt(bend * length(a.lean), h);
-    float reach = saturate(length(m.xz) * (1 / BRANCH_REACH));
-    float bp = dot(m, float3(0.7, 0.4, 0.9)) + a.phase;
-    o.y += r.y * a.s * BRANCH * reach * reach * a.bob * (w.wave.z * cos(bp) + w.wave.w * sin(bp));
-    if (r.z > 0) {
-        float fp = dot(m, float3(5.1, 3.7, 4.3));
-        o += float3(w.field.x, 0.7, w.field.z) * (r.z * a.s * FLUTTER * (a.bob - 0.2) * (w.flutter.x * cos(fp) + w.flutter.y * sin(fp)));
+    float reach = length(joint.xz);
+    float phase = a.phase + dot(joint, float3(0.18, 0.11, 0.15));
+    float3 base = float3(0, max(0.0, joint.y - 0.35 * reach), 0);
+    float3 axis = float3(w.field.z, 0, -w.field.x);
+    float amplitude = a.s * a.bob * smoothstep(0.0, 0.65, h);
+    float3 tip = m;
+    if (r.z > 0 && a.detail > 0) {
+        float fp = dot(pivot, float3(5.1, 3.7, 4.3)) + a.phase;
+        float flutter = w.flutter.x * cos(fp) + w.flutter.y * sin(fp);
+        float angle = a.detail * r.z * amplitude * FLUTTER * flutter / max(length(m-pivot),0.13);
+        tip += hinge(m-pivot,axis,angle);
     }
+    // Apply the child rotation before its parent so the joint travels with the limb.
+    float strength = r.y * amplitude * BRANCH;
+    float twig = w.wave.z * cos(phase) + w.wave.w * sin(phase);
+    float drive = w.wave.x * cos(phase-0.65) + w.wave.y * sin(phase-0.65);
+    float3 arm = tip - joint;
+    tip += hinge(arm,axis,0.32 * a.detail * strength * twig / max(length(arm),1.2));
+    arm = tip - base;
+    float angle = 0.68 * strength * drive * saturate(reach / BRANCH_REACH) / max(length(arm),3.5);
+    o += (tip - m) + hinge(arm,axis,angle);
     return o;
 }
 
@@ -562,8 +605,47 @@ struct Grass {
     float4 wind; // xz the wind's direction, for the variants with WIND
 };
 
-/// The most a blade's tip leans along the wind over its height, which grassgen.slang packs in 10 bits of its blade.
+/// The top byte stores displacement along the wind relative to height.
 static const float GRASS_SWAY = 0.9;
+
+float bladeBend(uint4 b) {
+    uint variant = (b.w >> 22) & 3;
+    float bend = 0.27 + 0.73 * hash01(b.xz, 12);
+    if (variant == 1) bend += 0.28;
+    if (variant == 2) bend *= 0.4;
+    // Exclude the time-dependent lean and distance-dependent height from the seed.
+    if (variant == 3) bend = 0.62 + 0.28 * hash01(uint2(b.x, (b.w >> 11) & 63), 44);
+    return bend;
+}
+
+float3 bladeTip(float2 rest, float2 push) {
+    float2 v = rest + push;
+    float len = length(v);
+    float bend = min(len, 0.9);
+    float2 tip = v * (bend / max(len, 1e-6));
+    return float3(tip.x, 1 - 0.5 * bend, tip.y);
+}
+
+uint grassSway(Wind w, uint4 b) {
+    float3 root = asfloat(b.xyz);
+    float strength = windStrength(w, root);
+    if (strength <= 0) return 0;
+    float2 q = root.xz - w.flutter.zw;
+    // The three wavelengths tile at the same wrap distance as tree gusts.
+    float gust = valueNoise(q / GUST_CELL, GUST_PERIOD);
+    float eddy = valueNoise(q / 5.0, 512);
+    float flutter = valueNoise((root.xz - w.flutter.zw * 0.5) / 0.625, 2048);
+    uint kind = (b.w >> 22) & 3;
+    float flex = kind == 3 ? 0.12 : (kind == 2 ? 0.62 : 1.0);
+    flex *= 0.7 + 0.6 * hash01(b.xz, 37);
+    flex *= 1 - 0.24 * float((b.w >> 17) & 3);
+    // Flexible stems travel farther and trail a passing gust. Sample
+    // the advected field at the earlier time for the damped response.
+    float lag = valueNoise((q+w.field.xz*(1.6*w.field.y*flex))/5.0,512);
+    float response = lerp(eddy,lag,0.48);
+    float pressure = (0.12 + 0.88 * gust) * (0.12 + 0.72 * response * response + 0.16 * flutter);
+    return uint(saturate(strength * flex * pressure / GRASS_SWAY) * 255 + 0.5);
+}
 
 /// Of the grass's radius, the last share over which blades shrink to nothing.
 static const float GRASS_SHRINK = 0.25;
@@ -599,7 +681,7 @@ struct Tone {
 };
 
 struct Gi {
-    float4x4 last_view_proj; // last frame's jittered projection for the gathered light's history
+    float4x4 last_view_proj; // last jittered projection from eye-relative coordinates
     float4 last_eye; // xyz
     int4 origin[GI_LEVELS]; // xyz each level's cell (0, 0, 0) in its world cells, as last built; w 1 once built
     int4 old_origin; // level `level`'s before this frame's build; w 0 when it is built whole
@@ -616,8 +698,9 @@ struct Gi {
     uint ground; // 1 with a terrain, which `cs_inject` reads
     uint on; // 1 when shading reads the gathered light
     uint screen_bounce;
-    uint _pad0;
+    float inverse_world;
     float2 jitter; // current scene sample offset in pixels
+    int4 probe_origin; // xyz first probe in two-metre cells, w enabled
 };
 
 /// value noise on a lattice of `period` cells, 0 to 1, smooth.
