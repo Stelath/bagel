@@ -352,9 +352,10 @@ def grid_labels(mask):
         lab = n
 
 
-def leaf_boxes(mask):
+def leaf_boxes(mask, upright=False):
     """Each separate leaf of an atlas as (origin, along, across) in texture coordinates: origin at the stem end,
-    `along` to the tip, `across` its width. Leaves joined by stalks are split by eroding the mask first."""
+    `along` to the tip, `across` its width. Leaves joined by stalks are split by eroding the mask first.
+    With `upright` each stands stem down in the picture; a broad leaf's outline alone does not tell."""
     f = max(1, mask.shape[0] // 512)
     m = mask.reshape(mask.shape[0] // f, f, mask.shape[1] // f, f).mean((1, 3)) > 0.5
     n = m.shape[0]
@@ -377,9 +378,9 @@ def leaf_boxes(mask):
         pts = np.c_[xs + 0.5, ys + 0.5] / n
         c = pts.mean(0)
         _, vec = np.linalg.eigh(np.cov((pts - c).T))
-        along, across = vec[:, 1], vec[:, 0]
+        along, across = (np.array([0, -1.0]), np.array([1.0, 0])) if upright else (vec[:, 1], vec[:, 0])
         p1 = (pts - c) @ along
-        if p1.max() > -p1.min():  # the stalk end lies farther from the leaf's centre
+        if not upright and p1.max() > -p1.min():  # the stalk end lies farther from the leaf's centre
             along = -along
             p1 = -p1
         p2 = (pts - c) @ across
@@ -795,4 +796,5 @@ def main():
         args.output, sum(len(x[4]) for x in primitives), top * scale - args.sink, os.path.getsize(args.output), repeats, time.time() - start))
 
 
-main()
+if __name__ == "__main__":
+    main()

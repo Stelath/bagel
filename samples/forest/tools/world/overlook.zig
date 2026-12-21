@@ -400,16 +400,21 @@ pub const Tree = struct { site: Site, a: f32, r: f32, kind: Kind, scale: f32 };
 /// The trees and bushes that stand alone or frame the view.
 pub const trees = [_]Tree{
     .{ .site = vista, .a = 195.5, .r = 74, .kind = .pasture_oak, .scale = 0.80 },
-    .{ .site = vista, .a = 36, .r = 28.5, .kind = .field_beech, .scale = 0.66 },
-    .{ .site = vista, .a = 45, .r = 24, .kind = .pasture_oak, .scale = 0.66 },
-    .{ .site = vista, .a = 52, .r = 30, .kind = .field_beech, .scale = 0.62 },
-    .{ .site = vista, .a = 59, .r = 22, .kind = .pasture_oak, .scale = 0.78 },
-    .{ .site = vista, .a = 68, .r = 24, .kind = .field_beech, .scale = 0.60 },
-    .{ .site = bank, .a = 280, .r = 34, .kind = .field_beech, .scale = 0.82 },
-    .{ .site = bank, .a = 302, .r = 29, .kind = .field_beech, .scale = 0.80 },
-    .{ .site = bank, .a = 311, .r = 34, .kind = .field_beech, .scale = 0.74 },
-    .{ .site = bank, .a = 232.5, .r = 33, .kind = .field_beech, .scale = 0.60 },
-    .{ .site = bank, .a = 214, .r = 56, .kind = .field_beech, .scale = 0.72 },
+    // The group right of the overlook: a dense round tree, a broad one with its fork showing, an open one on the rise behind, and bushes at their feet.
+    .{ .site = vista, .a = 36.3, .r = 27.6, .kind = .dome_tree, .scale = 0.93 },
+    .{ .site = vista, .a = 30.5, .r = 31, .kind = .dome_tree, .scale = 0.60 },
+    .{ .site = vista, .a = 50.7, .r = 25, .kind = .layered_tree, .scale = 0.90 },
+    .{ .site = vista, .a = 43.5, .r = 33, .kind = .layered_tree, .scale = 0.78 },
+    .{ .site = vista, .a = 47, .r = 19.5, .kind = .dome_tree, .scale = 0.34 },
+    .{ .site = vista, .a = 53.5, .r = 19, .kind = .dome_tree, .scale = 0.38 },
+    .{ .site = vista, .a = 60, .r = 31, .kind = .airy_tree, .scale = 1.05 },
+    .{ .site = vista, .a = 64.5, .r = 24, .kind = .layered_tree, .scale = 0.58 },
+    .{ .site = vista, .a = 70, .r = 24, .kind = .dome_tree, .scale = 0.90 },
+    .{ .site = bank, .a = 280, .r = 34, .kind = .layered_tree, .scale = 1.10 },
+    .{ .site = bank, .a = 302, .r = 29, .kind = .layered_tree, .scale = 1.0 },
+    .{ .site = bank, .a = 311, .r = 34, .kind = .dome_tree, .scale = 1.0 },
+    .{ .site = bank, .a = 232.5, .r = 33, .kind = .dome_tree, .scale = 0.72 },
+    .{ .site = bank, .a = 214, .r = 52, .kind = .layered_tree, .scale = 0.92 },
 };
 
 /// The share of its full size a wood's tree has: the woods around both viewpoints are young, the vista's most.

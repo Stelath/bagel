@@ -22,8 +22,13 @@ pub const Kind = enum(u8) {
     birch,
     pasture_oak,
     field_beech,
+    // Grown by tools/grow_tree.py.
+    dome_tree,
+    layered_tree,
+    airy_tree,
     pub fn isTree(kind: Kind) bool {
-        return kind == .broadleaf or kind == .conifer or kind == .beech or kind == .birch or kind == .pasture_oak or kind == .field_beech;
+        return kind == .broadleaf or kind == .conifer or kind == .beech or kind == .birch or kind == .pasture_oak or kind == .field_beech or
+            kind == .dome_tree or kind == .layered_tree or kind == .airy_tree;
     }
 };
 pub const kind_count = std.enums.values(Kind).len;
@@ -43,6 +48,9 @@ pub const Rule = struct {
 
 pub const rules = std.enums.EnumArray(Kind, Rule).init(.{
     .birch = .{ .radius = 3.2, .max_slope = 0.577, .water = 1.5 },
+    .dome_tree = .{ .radius = 3.2, .max_slope = 0.7, .water = 1.5 },
+    .layered_tree = .{ .radius = 3.2, .max_slope = 0.7, .water = 1.5 },
+    .airy_tree = .{ .radius = 3.2, .max_slope = 0.7, .water = 1.5 },
     .field_beech = .{ .radius = 3.2, .max_slope = 0.577, .water = 1.5 },
     .pasture_oak = .{ .radius = 9, .max_slope = 0.577, .water = 1.5 },
     .beech = .{ .radius = 3.2, .max_slope = 0.577, .water = 1.5 },

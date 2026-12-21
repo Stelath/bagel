@@ -31,8 +31,11 @@ pub fn init(app: *bagel.App) !void {
         .{ .kind = "birch", .mesh = "birch", .wind = .{ .wood = .wood, .foliage = .foliage } },
         .{ .kind = "pasture_oak", .mesh = "pasture_oak", .wind = .{ .wood = .wood, .foliage = .foliage } },
         .{ .kind = "field_beech", .mesh = "field_beech", .wind = .{ .wood = .wood, .foliage = .foliage } },
+        .{ .kind = "dome_tree", .mesh = "dome_tree", .wind = .{ .wood = .wood, .foliage = .foliage } },
+        .{ .kind = "layered_tree", .mesh = "layered_tree", .wind = .{ .wood = .wood, .foliage = .foliage } },
+        .{ .kind = "airy_tree", .mesh = "airy_tree", .wind = .{ .wood = .wood, .foliage = .foliage } },
     };
-    const used: usize = if (reference) kinds.len else if (world.populated("beech")) kinds.len - 3 else kinds.len - 4;
+    const used: usize = if (reference) kinds.len else if (world.populated("beech")) kinds.len - 6 else kinds.len - 7;
     try app.drawWorld(.{
         .kinds = kinds[0..used],
         // The ground sets build.zig bakes, each over the weight map the world tool writes for it (tools/world/cover.zig).
