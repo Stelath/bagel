@@ -33,6 +33,8 @@ struct Taa {
 ConstantBuffer<Taa> taa;
 /// At least this of the current frame where the wind moves the surface.
 static const float SWAY_BLEND = 0.25;
+/// Output pixels a frame.
+static const float SLOW = 0.25;
 Texture2D<float4> scene; // this frame, linear scene-referred light
 Texture2D<float> depth; // this frame's, reversed
 #ifndef MOTION
@@ -109,24 +111,24 @@ float4 windMotion(int2 p, float2 ndc, float d, out bool is_grass) {
     if (!movedInstance && windStrength(taa.wind, inst.position) <= 0 && windStrength(taa.last_wind, inst.position) <= 0) return 0;
     float4 r = materials[materialIndex(clusters[pair.cluster & CLUSTER_MASK])].wind;
     if (!movedInstance && !any(r > 0)) return 0;
+    float3 at = q.xyz / max(d, 1e-12) - (inst.position - eye);
+    // Nothing on it goes faster than about its reach a second: where that is under SLOW pixels a frame the history may
+    // stay where it is.
+    float reach = max(taa.wind.field.y, taa.last_wind.field.y) * (r.x * bendAt(max(at.y, 0)) + (r.y + 0.1 * r.z) * BRANCH);
+    float seconds = frac(taa.wind.drift.z - taa.last_wind.drift.z + 1) * 64;
+    float focal = length(taa.last_view_proj[1].xyz) * taa.size.y * 0.5;
+    if (!movedInstance && reach * seconds * focal * d < SLOW * taa.near) return 0;
     WindAt now = windAt(taa.wind, inst.position);
     WindAt old = windAt(taa.last_wind, previous.position);
-    uint first = clusters[pair.cluster & CLUSTER_MASK].index_offset + (id & 127) * 3;
-    float3 positions[3], deltas[3];
-    [unroll] for (uint k = 0; k < 3; k++) {
-        Vertex v = wind_vertices[wind_indices[first+k]];
-        float3 m = rotate(inst.rotation,v.position) * inst.scale;
-        positions[k] = m + windOffset(taa.wind, now, r, inst.rotation, inst.scale, v.position, v.pivot);
-        if (movedInstance) m = rotate(previous.rotation,v.position)*previous.scale;
-        deltas[k] = (previous.position-inst.position) + (m-positions[k]) + windOffset(taa.last_wind, old, r, previous.rotation, previous.scale, v.position, v.pivot);
-    }
-    float3 u = positions[1]-positions[0], v2 = positions[2]-positions[0];
-    float3 n = cross(u,v2);
-    float3 at = q.xyz / max(d,1e-12) - (inst.position - eye) - positions[0];
-    float inv = 1 / max(dot(n,n),1e-18);
-    float b = saturate(dot(cross(at,v2),n) * inv);
-    float c = min(1-b,saturate(dot(cross(u,at),n) * inv));
-    float3 moved = deltas[0]*(1-b-c) + deltas[1]*b + deltas[2]*c;
+    // The point itself, not its triangle's three corners: where it stood at rest, by the bend and the boughs, which are
+    // smooth, and then what each wind adds to that. A leaf's corners all hinge at one place.
+    float4 pivot = wind_vertices[wind_indices[clusters[pair.cluster & CLUSTER_MASK].index_offset + (id & 127) * 3]].pivot;
+    float3 rest = at - windOffsetAt(taa.wind, now, r, (WindJoint)0, at);
+    float3 was = rest;
+    if (movedInstance) was = rotate(previous.rotation, rotate(float4(-inst.rotation.xyz, inst.rotation.w), rest)) * (previous.scale / inst.scale);
+    float3 moved = (previous.position - inst.position) + (was - rest)
+                 + windOffsetAt(taa.last_wind, old, r, windJoint(taa.last_wind, old, r, previous.rotation, previous.scale, pivot), was)
+                 - windOffsetAt(taa.wind, now, r, windJoint(taa.wind, now, r, inst.rotation, inst.scale, pivot), rest);
     return mul(taa.last_view_proj, float4(moved * d, 0));
 }
 #endif

@@ -61,7 +61,7 @@ const looks = [_]Look{
     },
     .{
         .compensation = 1.15,
-        .lens = .{ .glare = 0.02, .aperture = 0.016, .focus = 20, .corner_softness = 0.8, .distortion = 0.018, .vignette = 0.3, .grain = 0.004 },
+        .lens = .{ .glare = 0.02, .aperture = 0.012, .focus = 30, .corner_softness = 0.8, .distortion = 0.018, .vignette = 0.3, .grain = 0.004 },
         .grade = .{ .slope = .{ 0.99, 1, 1 }, .offset = .{ 0.051, 0.055, 0.03 }, .power = .{ 1.16, 1.2, 1.1 } },
     },
 };

@@ -177,7 +177,7 @@ static inline float windStrength(Wind w, float3 base) {
 static inline WindAt windAt(Wind w, float3 base) {
     WindAt a;
     a.s = windStrength(w, base);
-    a.detail = 1 - smoothstep(0.08, 0.35, length(base - w.eye.xyz) / max(w.eye.w, 1.0));
+    a.detail = 1 - smoothstep(0.05, 0.22, length(base - w.eye.xyz) / max(w.eye.w, 1.0));
     a.base = base.xz;
     a.seed = windHash(as_type<uint>(base.x) ^ as_type<uint>(base.z) * 0x85ebca6bu);
     float2 at = base.xz - w.drift.xy;
@@ -216,7 +216,7 @@ static inline float dropAt(float xz, float h) {
 // the branch about the trunk. Limit arc lengths to the culling envelope.
 static inline float3 hinge(float3 v, float3 axis, float angle) {
     float3 tangent = cross(axis, v);
-    return tangent * sin(angle) + cross(axis, tangent) * (1 - cos(angle));
+    return tangent * angle + cross(axis, tangent) * (0.5f * angle * angle);
 }
 
 static inline float3 branchRoot(float code) {
@@ -229,8 +229,8 @@ static inline float3 windOffset(Wind w, WindAt a, float4 r, float4 rotation, flo
     float h = max(m.y, 0.0);
     float bend = given(r.x * a.s * bendAt(h), h);
     float3 o = float3(a.lean.x * bend, -dropAt(bend * length(a.lean), h), a.lean.y * bend);
-    // The gusts the grass bends to, passing through the crown.
-    float eddy = valueNoise((a.base + m.xz - w.drift.xy) / 5.0, 512);
+    float2 puff = (a.base + m.xz - w.drift.xy) / (GUST_CELL * float(GUST_PERIOD));
+    float eddy = 0.5f + 0.25f * (sin(2 * PI * fract(dot(puff, float2(331, 190)))) + sin(2 * PI * fract(dot(puff, float2(-157, 283)))));
     float blow = min(a.bob * (0.3 + 1.2 * eddy), 1.5);
     float strength = a.s * blow * smoothstep(0.0, 0.65, h);
     float3 across = float3(w.field.z, 0, -w.field.x);

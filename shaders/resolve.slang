@@ -107,15 +107,21 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     float4 c[3];
 #ifdef WIND
     float3 rest[3];
-    WindAt a = windAt(view.wind, inst.position);
-    bool moves = a.s > 0 && any(m.wind > 0);
+    bool moves = any(m.wind > 0) && windStrength(view.wind, inst.position) > 0;
+    WindAt a = (WindAt)0;
+    WindJoint joint = (WindJoint)0;
+    if (moves) {
+        a = windAt(view.wind, inst.position);
+        // Its first corner's leaf for all three: only a reduced triangle joins two, and those are drawn far off.
+        joint = windJoint(view.wind, a, m.wind, inst.rotation, inst.scale, vertices[indices[first]].pivot);
+    }
 #endif
     for (int k = 0; k < 3; k++) {
         v[k] = vertices[indices[first + k]];
         w[k] = (inst.position - view.eye.xyz) + rotate(inst.rotation, v[k].position) * inst.scale;
 #ifdef WIND
         rest[k] = w[k];
-        if (moves) w[k] += windOffset(view.wind, a, m.wind, inst.rotation, inst.scale, v[k].position, v[k].pivot);
+        if (moves) w[k] += windOffsetAt(view.wind, a, m.wind, joint, rotate(inst.rotation, v[k].position) * inst.scale);
 #endif
         c[k] = projectRelative(view, w[k]);
     }
