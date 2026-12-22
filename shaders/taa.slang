@@ -18,7 +18,7 @@ struct Taa {
     float2 size; // the surface's, which the history has
     float near;
     float exposure; // `Environment.exposureScale()` times `light_unit`, as the tone pass's
-    float blend; // the current frame's weight, times exp(-sharpness d^2) for the sample's distance d from the pixel's centre in output pixels
+    float blend; // the current frame's weight in motion, times exp(-sharpness d^2) for the sample's distance d from the pixel's centre in output pixels
     float accumulate; // but at least this: 1 / (frames since the cut), so a still camera's first frames weigh the same
     float sharpness;
     uint valid; // 0 for no history, 2 for history from the same view, 1 for another
@@ -163,6 +163,9 @@ static const float DEPTH_TOLERANCE = 0.1;
 /// (which blurs), and `CLIP_SIGMAS` while it moves.
 static const float STILL_SIGMAS = 4;
 static const float CLIP_SIGMAS = 1;
+/// The current frame's weight from the same view where nothing moves: a leaf smaller than a pixel is in some of the
+/// jitter's eight frames and not in others, and at `Taa.blend` it flickers.
+static const float STILL_BLEND = 0.05;
 
 float luminance(float3 c) {
     return dot(c, float3(0.2126, 0.7152, 0.0722));
@@ -335,6 +338,8 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
         float3 matched = 0;
         float confidence = 0, samples = 0;
         float farthest = 1;
+        hfloat3 least = hfloat3(1000);
+        hfloat3 most = hfloat3(-1000);
         [unroll] for (int k = 0; k < 4; ++k) {
             int2 o = int2(k & 1, k >> 1);
             float4 tap = history.Load(int3(clamp(t + o, int2(0), int2(taa.size) - 1), 0));
@@ -345,6 +350,9 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
             confidence += w;
             samples += w * meta.y;
             matched += w * tap.rgb;
+            hfloat3 c = ycocg(hfloat3(compress(tap.rgb)));
+            least = min(least, c);
+            most = max(most, c);
         }
         // Mixed coverage at twigs must survive jitter. Trust depth-matched
         // taps gradually and retain the clipped reconstruction at thin edges.
@@ -352,16 +360,20 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
             float3 prev = lerp(catmullRom(last_px), matched/max(0.001,confidence),
                                0.22 * speed * smoothstep(0.12,0.6,confidence) * (1-confidence));
             hfloat3 raw = ycocg(hfloat3(compress(prev)));
-            hfloat3 h = clipToBox(raw, low, high);
+            // What this frame's samples missed the history may still hold: where it is itself uneven, as leaves against the
+            // sky are, it may differ by as much again. On even ground a shadow that moves on leaves nothing behind.
+            hfloat3 uneven = (most - least) * hfloat(taa.valid == 2 ? 1 - 0.75 * speed : 0);
+            hfloat3 h = clipToBox(raw, low - uneven, high + uneven);
             float change = smoothstep(1.1, 3.2, abs(float(raw.x-mean.x))/(0.04+2.5*float(sigma.x)));
             age = min(12, 1 + samples / max(confidence,0.001) * (1 - 0.65*change));
             float local = max(speed,change) * smoothstep(0.55,0.98,confidence) * saturate(1 - 3*float(sigma.x));
-            responsive = max(responsive, lerp(taa.blend,min(0.24,1/age),local));
+            float weight = taa.valid == 2 ? lerp(STILL_BLEND, taa.blend, smoothstep(0, 0.5, leafMotion)) : taa.blend;
+            responsive = max(responsive, lerp(weight, max(weight, min(0.24, 1 / age)), local));
             // A coherent lighting change can have zero velocity. Give it more weight
             // only when it exceeds variation in the current footprint.
             float lighting = abs(float(h.x-current.x)) / (0.025 + 2.5*float(sigma.x));
             responsive = max(responsive, 0.26*smoothstep(1.0,2.5,lighting));
-            result = lerp(h, current, hfloat(max(max(taa.blend, responsive) * exp(-taa.sharpness * (1 - blurred) * dot(offset, offset)), taa.accumulate)));
+            result = lerp(h, current, hfloat(max(responsive * exp(-taa.sharpness * (1 - blurred) * dot(offset, offset)), taa.accumulate)));
         }
     }
     return float4(expand(rgb(result)), packHistory(own,age));

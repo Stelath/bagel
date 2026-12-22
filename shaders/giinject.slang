@@ -66,6 +66,7 @@ bool inView(float3 p, float radius) {
 float cascadeSun(float3 p, float3 geo, float radius) {
     if (!inView(p, radius)) return -1;
     uint cascade;
+    shadows_sway = false;
     float v = sunVisibility(p, geo, cascade);
     return cascade < CASCADES ? v : -1;
 }

@@ -524,6 +524,12 @@ float dropAt(float xz, float h) {
     return 0.5 * xz * xz / max(h, 1);
 }
 
+/// A shadow map's depth with its lowest bit telling whether its caster gives way to the wind (shaders/shadow.slang moves
+/// those shadows alone): 0.1 mm of its 1000 m or so.
+float shadowDepth(float z, bool gives) {
+    return asfloat(gives ? asuint(z) | 1u : asuint(z) & ~1u);
+}
+
 // Rotate two linked levers, first a leaf about its petiole and then
 // the branch about the trunk. Limit arc lengths to the culling envelope.
 float3 hinge(float3 v, float3 axis, float angle) {

@@ -11,7 +11,8 @@
 //! A cascade is redrawn only when its centre, snapped to a sixteenth of its radius, the sun, the world, or the
 //! camera's view past the widened region moves, at most one a frame; the first frame draws all four. The
 //! terrain is not drawn into the cascades: its heights are swept into the fifth layer when the sun moves
-//! (shaders/terrainshadow.slang).
+//! (shaders/terrainshadow.slang). Casters are drawn without wind, their depth's lowest bit telling which give way to
+//! it: shading moves those shadows (shaders/shadow.slang).
 
 const std = @import("std");
 const gpu = @import("../gpu.zig");
@@ -83,6 +84,7 @@ pub const Params = extern struct {
     /// From `Taa`: turns the filter's disc anew each frame, so its taps resolve over time; 0 without it.
     frame: u32 = 0,
     _pad: [2]u32 = @splat(0),
+    wind: shared.Wind = .{},
 };
 
 /// Mirrors `Sweep` in shaders/terrainshadow.slang.
@@ -299,7 +301,7 @@ pub const Cascades = struct {
                 .color_format = null,
                 .depth = depth,
                 .cull_mode = if (i & 1 != 0) .none else .back,
-                .bindings = if (alpha_tested) &render.Renderer.visibility_alpha_bindings else render.Renderer.visibility_alpha_bindings[0..render.Renderer.visibility_opaque_bindings],
+                .bindings = if (alpha_tested) &render.Renderer.visibility_alpha_bindings else render.Renderer.visibility_alpha_bindings[0 .. render.Renderer.visibility_opaque_bindings + 1],
             });
         }
         for (&c.voxels, [_][:0]const u8{ "vs_shadow", "vs_main" }, [_][:0]const u8{ "fs_shadow", "fs_shadow_band" }) |*p, vs_entry, entry| p.* = try d.createRenderPipeline(.{
@@ -332,7 +334,7 @@ pub const Cascades = struct {
         const d = r.device;
         const l = e.sunDirection();
         const size = r.targets.?.size;
-        var p: Params = .{ .screen = .{ @floatFromInt(size[0]), @floatFromInt(size[1]) }, .tint = @intFromBool(r.shadows.tint), .frame = r.taa.noise()[1] };
+        var p: Params = .{ .screen = .{ @floatFromInt(size[0]), @floatFromInt(size[1]) }, .tint = @intFromBool(r.shadows.tint), .frame = r.taa.noise()[1], .wind = r.wind_now };
         c.redrawn = 0;
         if (r.shadows.enabled and l[1] > lowest_sun) {
             if (r.terrain) |*t| try c.drawTerrain(r, frame, t, l, &p);
@@ -510,7 +512,7 @@ pub const Cascades = struct {
                     .{ .texture = st.arrays[0][0] }, .{ .texture = st.arrays[0][1] },  .{ .texture = st.arrays[0][2] }, .{ .texture = st.arrays[0][3] },
                     .{ .sampler = r.sampler },
                 };
-                group.* = try d.createBindGroup(pipeline, if (i & 2 != 0) &resources else resources[0..render.Renderer.visibility_opaque_bindings]);
+                group.* = try d.createBindGroup(pipeline, if (i & 2 != 0) &resources else resources[0 .. render.Renderer.visibility_opaque_bindings + 1]);
             }
         }
         c.stream = g;

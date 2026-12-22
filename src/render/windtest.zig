@@ -9,6 +9,8 @@
 //! cascades drew it, and not behind itself. (n4) Reprojection: bars bending in the wind before a still camera, after
 //! `frames` frames a slow frame apart (`barStep`), are at most `max_wind_difference` of the frame drawn at pixel centres' error
 //! from a 4x4 supersampled reference of the last instant (as src/render/taatest.zig's): the history followed them.
+//! (n6), after (n3): the shadows two cards cast on a wall that stands still, one card giving way to the wind and one not:
+//! by still air's light the first's moves by `min_shade_moved` of it on average, the second's by at most a tenth of that.
 //! (n5) Still air: a frame back at no wind after all that is bit for bit the scene's light of the first, drawn with
 //! the variants without wind.
 
@@ -54,6 +56,14 @@ const card_at: math.Vec3 = .{ 0, card_size / 2, 4000 };
 const card_distance = 40;
 const min_rest_light = 0.95;
 
+/// (n6): the wall, another card, as far from the rest; the cards `caster_scale` of its size, their shadows' middles
+/// `shade_apart` metres either side of its own, `shade_reach` metres down the sun from them.
+const wall_at: math.Vec3 = .{ 0, card_size / 2, 4400 };
+const caster_scale = 0.1;
+const shade_apart = 4;
+const shade_reach = 9;
+const min_shade_moved = 0.01;
+
 /// (n4), as src/render/taatest.zig's: bars `bar_distance` before the eye, 0.2 to 3 pixels wide, standing on their
 /// foot so they bend from it, `rows` segments tall so the wind bends them smoothly.
 const bars = 24;
@@ -66,7 +76,7 @@ const edge = 2;
 const max_wind_difference = 0.8;
 const quads_per_cluster = 64;
 
-const Step = enum { first, culled, unculled, rest_still, rest_wind, reference, single, windy, again, done };
+const Step = enum { first, culled, unculled, rest_still, rest_wind, shade_still, shade_wind, reference, single, windy, again, done };
 
 pub const WindTest = struct {
     allocator: std.mem.Allocator,
@@ -84,11 +94,12 @@ pub const WindTest = struct {
     /// (n2): pixels that differ culled against unculled, and moved from one culled frame to the next.
     differ: usize = 0,
     moved: usize = 0,
-    /// The first frame's scene light; (n2)'s last culled frame's; (n3)'s still light.
+    /// The first frame's scene light; (n2)'s last culled frame's; (n3)'s still light; (n6)'s still frame.
     first: []u8 = &.{},
     culled_frame: []u8 = &.{},
     last_culled: []u8 = &.{},
     still_light: f64 = 0,
+    still_shade: []u8 = &.{},
     /// (n4): as src/render/taatest.zig's.
     sums: []u32 = &.{},
     reference: []u8 = &.{},
@@ -121,7 +132,11 @@ pub const WindTest = struct {
         const card_id = try f.addBakedMesh(allocator, card.mesh());
         f.setWind(card_id, 0, .{ .bend = loose });
         const sun = sunAcross();
-        try f.addInstances(allocator, card_id, &.{.{ .position = card_at, .scale = 1, .rotation = math.axisAngle(.{ 0, 1, 0 }, std.math.atan2(sun[0], sun[2])) }});
+        const facing = math.axisAngle(.{ 0, 1, 0 }, std.math.atan2(sun[0], sun[2]));
+        const wall_id = try f.addBakedMesh(allocator, card.mesh());
+        const up_sun = (Environment{}).sunDirection() * @as(math.Vec3, @splat(shade_reach));
+        try f.addInstances(allocator, card_id, &.{ .{ .position = card_at, .scale = 1, .rotation = facing }, .{ .position = shadeAt(-1) + up_sun, .scale = caster_scale, .rotation = facing } });
+        try f.addInstances(allocator, wall_id, &.{ .{ .position = wall_at, .scale = 1, .rotation = facing }, .{ .position = shadeAt(1) + up_sun, .scale = caster_scale, .rotation = facing } });
 
         self.bars = try render.Renderer.init(device);
         errdefer self.bars.deinit(allocator);
@@ -139,7 +154,7 @@ pub const WindTest = struct {
     }
 
     pub fn deinit(self: *WindTest) void {
-        for ([_][]u8{ self.first, self.culled_frame, self.last_culled, self.reference }) |x| self.allocator.free(x);
+        for ([_][]u8{ self.first, self.culled_frame, self.last_culled, self.still_shade, self.reference }) |x| self.allocator.free(x);
         self.allocator.free(self.sums);
         self.allocator.free(self.edges);
         self.forest.deinit(self.allocator);
@@ -170,7 +185,7 @@ pub const WindTest = struct {
         try r.render(self.allocator, &f, self.view(), self.environment());
         self.index += 1;
         const count: usize = switch (self.step) {
-            .first, .rest_still, .rest_wind, .again => settle,
+            .first, .rest_still, .rest_wind, .shade_still, .shade_wind, .again => settle,
             .windy => frames,
             else => 1,
         };
@@ -190,10 +205,10 @@ pub const WindTest = struct {
     fn environment(self: *const WindTest) Environment {
         const sun = sunAcross();
         return switch (self.step) {
-            .first, .again, .rest_still => .{ .seconds = start_seconds },
+            .first, .again, .rest_still, .shade_still => .{ .seconds = start_seconds },
             .culled, .unculled => .{ .seconds = start_seconds + @as(f64, @floatFromInt(self.frame_index)) * step_seconds, .weather = .{ .wind_speed = strong, .wind_direction = bound_direction } },
             // Away from the sun, so the card's top leans into its own still shadow.
-            .rest_wind => .{ .seconds = start_seconds, .weather = .{ .wind_speed = strong, .wind_direction = std.math.atan2(-sun[2], -sun[0]) } },
+            .rest_wind, .shade_wind => .{ .seconds = start_seconds, .weather = .{ .wind_speed = strong, .wind_direction = std.math.atan2(-sun[2], -sun[0]) } },
             .reference, .single => .{ .seconds = end_seconds, .weather = .{ .wind_speed = strong } },
             .windy => .{ .seconds = end_seconds - @as(f64, @floatFromInt(frames - 1 - self.index)) * barStep(self.device.size()), .weather = .{ .wind_speed = strong } },
             .done => .{},
@@ -212,6 +227,7 @@ pub const WindTest = struct {
                 return taa.jittered(v, size, .{ (@mod(k, 4) + 0.5) / 4 - 0.5, (@floor(k / 4) + 0.5) / 4 - 0.5 });
             },
             .rest_still, .rest_wind => return cardView(size),
+            .shade_still, .shade_wind => return shadeView(size),
             else => {
                 const c = cameras[if (self.step == .culled or self.step == .unculled) self.camera else 0];
                 var v: render.View = .init(size, c[0], c[1], std.math.pi / 3.0, 0.1);
@@ -280,6 +296,16 @@ pub const WindTest = struct {
             .rest_wind => {
                 const share = cardLight(bytes, self.device.size()) / self.still_light;
                 self.report(share >= min_rest_light, "wind (n3): a card {d} m tall facing the sun, bent away from it by a {d} m/s wind: its upper half's light {d:.3} of still (at least {d} allowed: lit where it stands still, as the shadow cascades drew it)", .{ card_size, strong, share, min_rest_light });
+                self.step = .shade_still;
+            },
+            .shade_still => {
+                self.still_shade = try a.dupe(u8, bytes);
+                self.step = .shade_wind;
+            },
+            .shade_wind => {
+                const gives = shadeMoved(bytes, self.still_shade, self.device.size(), -1);
+                const stands = shadeMoved(bytes, self.still_shade, self.device.size(), 1);
+                self.report(gives >= min_shade_moved and stands <= min_shade_moved / 10.0, "wind (n6): on a wall that stands still, a {d} m/s wind moves the shadow of a card that gives way to it by {d:.4} of still air's light on average (at least {d} wanted), and of one that does not by {d:.4} (a tenth of that allowed)", .{ strong, gives, min_shade_moved, stands });
                 self.step = .reference;
             },
             .reference => {
@@ -362,30 +388,59 @@ fn cardView(size: [2]u32) render.View {
 fn cardLight(bytes: []const u8, size: [2]u32) f64 {
     const v = cardView(size);
     const across = math.normalize(math.cross(sunAcross(), .{ 0, 1, 0 }));
-    var lo: [2]f32 = .{ std.math.inf(f32), std.math.inf(f32) };
-    var hi: [2]f32 = .{ -std.math.inf(f32), -std.math.inf(f32) };
-    for ([_]f32{ -1, 1 }) |sx| for ([_]f32{ 0.7, 0.95 }) |h| {
-        const p = card_at + math.Vec3{ 0, card_size * (h - 0.5), 0 } + across * @as(math.Vec3, @splat(sx * card_size / 3));
-        const c = math.mulVec(v.view_proj, .{ p[0], p[1], p[2], 1 });
-        const s: [2]f32 = .{ (c[0] / c[3] * 0.5 + 0.5) * @as(f32, @floatFromInt(size[0])), (0.5 - c[1] / c[3] * 0.5) * @as(f32, @floatFromInt(size[1])) };
-        for (0..2) |k| {
-            lo[k] = @min(lo[k], s[k]);
-            hi[k] = @max(hi[k], s[k]);
-        }
-    };
+    const middle = card_at + math.Vec3{ 0, card_size * 0.325, 0 };
+    const box = boxOf(v, size, middle, across * @as(math.Vec3, @splat(card_size / 3)), card_size * 0.125);
     const texels = std.mem.bytesAsSlice([4]f16, bytes);
     var sum: f64 = 0;
     var n: f64 = 0;
-    var y: u32 = @intFromFloat(@max(lo[1], 0));
-    while (y < @min(@as(u32, @intFromFloat(@max(hi[1], 0))), size[1])) : (y += 1) {
-        var x: u32 = @intFromFloat(@max(lo[0], 0));
-        while (x < @min(@as(u32, @intFromFloat(@max(hi[0], 0))), size[0])) : (x += 1) {
-            const t = texels[y * size[0] + x];
-            sum += 0.2126 * @as(f32, t[0]) + 0.7152 * @as(f32, t[1]) + 0.0722 * @as(f32, t[2]);
-            n += 1;
-        }
-    }
+    for (box[1]..box[3]) |y| for (texels[y * size[0] ..][box[0]..box[2]]) |s| {
+        sum += lightOf(s);
+        n += 1;
+    };
     return sum / @max(n, 1);
+}
+
+/// (n6): the middle of the shadow on the wall's `side`.
+fn shadeAt(side: f32) math.Vec3 {
+    return wall_at + math.normalize(math.cross(sunAcross(), .{ 0, 1, 0 })) * @as(math.Vec3, @splat(side * shade_apart));
+}
+
+fn shadeView(size: [2]u32) render.View {
+    return .init(size, wall_at + sunAcross() * @as(math.Vec3, @splat(card_distance / 2)), wall_at, std.math.pi / 3.0, 0.1);
+}
+
+/// (n6): the mean difference between two frames' light around the shadow on that `side`, by the second's mean light.
+fn shadeMoved(x: []const u8, still: []const u8, size: [2]u32, side: f32) f64 {
+    const across = math.normalize(math.cross(sunAcross(), .{ 0, 1, 0 }));
+    const half = card_size * caster_scale * 0.5 + 0.6;
+    const box = boxOf(shadeView(size), size, shadeAt(side), across * @as(math.Vec3, @splat(half)), half);
+    var moved: f64 = 0;
+    var light: f64 = 0;
+    for (box[1]..box[3]) |row| for (std.mem.bytesAsSlice([4]f16, x)[row * size[0] ..][box[0]..box[2]], std.mem.bytesAsSlice([4]f16, still)[row * size[0] ..][box[0]..box[2]]) |a, b| {
+        moved += @abs(lightOf(a) - lightOf(b));
+        light += lightOf(b);
+    };
+    return moved / @max(light, 1e-9);
+}
+
+fn lightOf(t: [4]f16) f64 {
+    return 0.2126 * @as(f32, t[0]) + 0.7152 * @as(f32, t[1]) + 0.0722 * @as(f32, t[2]);
+}
+
+/// The pixels, left, top, right and bottom, of `middle` give or take `across` and `up` metres of height.
+fn boxOf(v: render.View, size: [2]u32, middle: math.Vec3, across: math.Vec3, up: f32) [4]u32 {
+    var box: [4]u32 = .{ size[0], size[1], 0, 0 };
+    for ([_]f32{ -1, 1 }) |sx| for ([_]f32{ -1, 1 }) |sy| {
+        const p = middle + across * @as(math.Vec3, @splat(sx)) + math.Vec3{ 0, sy * up, 0 };
+        const c = math.mulVec(v.view_proj, .{ p[0], p[1], p[2], 1 });
+        const s: [2]f32 = .{ (c[0] / c[3] * 0.5 + 0.5) * @as(f32, @floatFromInt(size[0])), (0.5 - c[1] / c[3] * 0.5) * @as(f32, @floatFromInt(size[1])) };
+        for (0..2) |k| {
+            const at: u32 = @intFromFloat(std.math.clamp(s[k], 0, @as(f32, @floatFromInt(size[k]))));
+            box[k] = @min(box[k], at);
+            box[k + 2] = @max(box[k + 2], at);
+        }
+    };
+    return box;
 }
 
 /// (n4)'s seconds between frames: shorter on a taller surface, so the bars move as many of its pixels a frame.

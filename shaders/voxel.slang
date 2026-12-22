@@ -107,9 +107,12 @@ uint fs_id_band(VsOut input) : SV_Target {
 
 /// The sun's shadow maps (src/render/shadow.zig): depth only.
 [shader("fragment")]
-void fs_shadow(float4 position : SV_Position) {}
+float fs_shadow(float4 position : SV_Position) : SV_Depth {
+    return shadowDepth(position.z, false);
+}
 
 [shader("fragment")]
-void fs_shadow_band(VsOut input) {
+float fs_shadow_band(VsOut input) : SV_Depth {
     if (bayer(uint2(input.position.xy)) >= (input.dither & 0xff)) discard;
+    return shadowDepth(input.position.z, false);
 }

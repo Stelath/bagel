@@ -13,7 +13,7 @@ StructuredBuffer<Pair> draws;
 StructuredBuffer<uint> indices;
 StructuredBuffer<Vertex> vertices;
 // Last, because only fs_alpha reads them: the opaque pipelines bind the bindings above alone, and the materials too with
-// WIND.
+// WIND and for the shadows.
 StructuredBuffer<Material> materials;
 // The base colours' arrays by size class (sRGB).
 Texture2DArray<float4> b0, b1, b2, b3;
@@ -80,15 +80,23 @@ VsOutAlpha vs_alpha(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     return o;
 }
 
+struct VsOutShadow {
+    float4 position : SV_Position;
+    nointerpolation uint gives : GIVES; // to the wind
+};
+
 [shader("vertex")]
-float4 vs_shadow(uint vid : SV_VertexID, uint iid : SV_InstanceID) : SV_Position {
+VsOutShadow vs_shadow(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
+    VsOutShadow o = { float4(0, 0, -1, 1), 0 };
     uint pair = list.index * view.stride + (list.top != 0 ? view.stride - 1 - iid : iid);
     Pair p = draws[pair];
     Cluster cl = clusters[p.cluster & CLUSTER_MASK];
-    if (vid >= triangleCount(cl) * 3) return float4(0, 0, -1, 1);
+    if (vid >= triangleCount(cl) * 3) return o;
     Instance inst = instances[p.instance];
     Vertex v = vertices[indices[cl.index_offset + vid]];
-    return mul(view.view_proj, float4(inst.position + rotate(inst.rotation, v.position) * inst.scale, 1.0));
+    o.position = mul(view.view_proj, float4(inst.position + rotate(inst.rotation, v.position) * inst.scale, 1.0));
+    o.gives = any(materials[materialIndex(cl)].wind.xyz > 0) ? 1 : 0;
+    return o;
 }
 
 /// The alpha test's cutoff at `pixel`: the material's, or with `view.frame` set, hashed by pixel and frame within half
@@ -125,12 +133,15 @@ uint fs_alpha(VsOutAlpha input) : SV_Target {
 
 /// The sun's shadow maps (src/render/shadow.zig): depth only.
 [shader("fragment")]
-void fs_shadow(float4 position : SV_Position) {}
+float fs_shadow(VsOutShadow input) : SV_Depth {
+    return shadowDepth(input.position.z, input.gives != 0);
+}
 
 [shader("fragment")]
-void fs_shadow_alpha(VsOutAlpha input) {
+float fs_shadow_alpha(VsOutAlpha input) : SV_Depth {
     if (bayer(uint2(input.position.xy)) < (input.mat_dither >> 24)) discard;
     Material m = materials[input.mat_dither & 0xffffffu];
     float4 base = materialTexel(m.base_color_texture, 1, b0, b1, b2, b3, material_sampler, input.uv, ddx(input.uv), ddy(input.uv));
     if (base.a * m.base_color_factor.a < m.alpha_cutoff) discard;
+    return shadowDepth(input.position.z, any(m.wind.xyz > 0));
 }

@@ -8,7 +8,7 @@ ConstantBuffer<Lens> lens;
 Texture2D<float4> half_scene; // shaders/blur.slang's: light, and the radius of its disc, positive nearer than the sharp distance
 StructuredBuffer<float> tiles; // shaders/blurtiles.slang's
 
-static const uint SAMPLES = 48;
+static const uint SAMPLES = 32;
 
 [shader("vertex")]
 float4 vs_main(uint vid : SV_VertexID) : SV_Position {

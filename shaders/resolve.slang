@@ -7,6 +7,7 @@
 // WIND, which moves the triangle as the visibility pass did and lights it where it stands without wind (`wind_rest`).
 import shared;
 import lighting;
+import shadow;
 import sky;
 
 ConstantBuffer<View> view;
@@ -143,6 +144,7 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
 #ifdef WIND
     wind_rest = view.eye.xyz + (rest[0] + b.at.y*(rest[1]-rest[0]) + b.at.z*(rest[2]-rest[0]));
     wind_rested = true;
+    shadows_sway = !moves;
     if (moves) {
         float3 before = cross(rest[1]-rest[0], rest[2]-rest[0]);
         float3 after = cross(w[1]-w[0], w[2]-w[0]);

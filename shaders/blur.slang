@@ -66,7 +66,9 @@ float4 fs_over(float4 position : SV_Position) : SV_Target {
     sum /= max(weights, 1e-6);
     float3 c = sharp.rgb * saturate(1 - sum.a) + sum.rgb;
     // Blurred edges reach past the depth the anti-aliasing follows them by, so it takes mostly this frame's there while the
-    // camera moves (shaders/taa.slang). Alphas not over 0 name moving objects.
-    float share = saturate(8 * sum.a) * lens.blur_follow;
+    // camera moves (shaders/taa.slang): under a wide blur, or one that something nearer lays over this. A narrow one still
+    // shows its samples. Alphas not over 0 name moving objects.
+    float laid = sum.a - smoothstep(0.25, 1, abs(own)); // shaders/blurgather.slang's `blurred`
+    float share = max(smoothstep(1, 2.5, abs(own)), saturate(4 * laid - 0.4)) * lens.blur_follow;
     return float4(c, sharp.a > 0 && share > 0 ? 2 + share : sharp.a);
 }

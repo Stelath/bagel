@@ -56,6 +56,7 @@ struct ShadowParams {
     uint tint; // 1 tints each cascade's light
     uint frame; // with temporal anti-aliasing, changing every frame; 0 without it
     uint _pad0, _pad1;
+    Wind wind; // this frame's, which moves the shadows: the cascades are drawn still
 };
 
 ConstantBuffer<ShadowParams> shadow;
