@@ -25,3 +25,16 @@ blender -b -P tools/carve_rocks.py -- "$HOME/3D Assets"
 ```
 
 The scans it reads, from [Poly Haven](https://polyhaven.com/license) (CC0), are `rock_face_03` (the cliff), `rocks_ground_02` (the headland's rock), `rock_boulder_dry` (the beach's boulders), `damp_beach_sand` and `coast_sand_01` (the sand), each by `dl3d fetch --res 2k --format jpg polyhaven:<id>`; and Megascans' Mossy Forest Floor, for moss.
+
+The falls' plants come from scripts, with Blender 5.3 on the path:
+
+```sh
+tools/grow_falls.sh "$HOME/3D Assets"
+```
+
+It writes the hanging turf, shrubs, herbs, moss, maples, spruce and the dead trunk to `converted/places` in that folder. `tools/grow_falls.py` models them from numbers and draws single maple leaves, which the forest's `grow_tree.py` makes into trees. After `-- "$HOME/3D Assets"` the Python script takes the names of the plants to grow again. `tools/sites/falls_wood.zig` places them. Two scans go in:
+
+| In the folder | Source | Licence | For |
+| --- | --- | --- | --- |
+| `dl3d/sources/ambientcg/LeafSet027` | [ambientCG](https://ambientcg.com/a/LeafSet027), `dl3d fetch ambientcg:LeafSet027 --res 2k` | CC0 1.0 | the maple leaf's outline and veins |
+| `fab/oak_bark_thqpeg2s_4k` | the forest's oak bark (`samples/forest/README.md`) | as there | the dead trunk's grain |

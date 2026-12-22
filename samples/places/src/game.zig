@@ -74,8 +74,8 @@ pub fn init(app: *bagel.App) !void {
     defer app.allocator.free(kinds);
     for (kinds, 0..) |*k, i| {
         const name = world.index.kinds.get(i);
-        // Stone stays still, and in its triangles to the last few pixels.
-        k.* = plants.drawing(name) orelse if (std.mem.startsWith(u8, name, "rock_")) .{ .kind = name, .mesh = name, .switch_px = 4 } else .{ .kind = name, .mesh = name, .wind = .{ .wood = .wood, .foliage = .foliage } };
+        // Stone stays still, and in its triangles to the last few pixels; only the cliff's shade needs its voxel form.
+        k.* = plants.drawing(name) orelse if (std.mem.startsWith(u8, name, "rock_")) .{ .kind = name, .mesh = name, .switch_px = 4, .voxels = std.mem.startsWith(u8, name, "rock_cliff") } else .{ .kind = name, .mesh = name, .wind = .{ .wood = .wood, .foliage = .foliage } };
     }
     try app.drawWorld(.{ .kinds = kinds, .ground = &.{
         .{ .set = "sand", .map = "ground_sand", .excludes_grass = true },
