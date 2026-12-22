@@ -164,6 +164,7 @@ pub const WorldWater = struct {
 /// Falling water, for `App.drawFalls`.
 pub const Strand = @import("render/falls.zig").Strand;
 pub const Sheet = @import("render/falls.zig").Sheet;
+pub const falling = @import("world_format").falling;
 
 pub const WorldDrawing = struct {
     /// Kinds not listed are not drawn.

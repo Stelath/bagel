@@ -1,6 +1,6 @@
-//! `world <output folder> [kind]...`: writes the sample's world, one island of 1024 m with three places on it, each laid
+//! `world <output folder> <water file> [kind[=baked mesh]]...`: writes the sample's world, one island of 1024 m with three places on it, each laid
 //! out in the frame of the camera that looks at it (sites/). `kind`s are the meshes the build found; the rest of what the
-//! places ask for is left out. The files are the engine's (src/world/format.zig).
+//! places ask for is left out. The falls' water is traced against the kinds given with a mesh (pour.zig). The files are the engine's (src/world/format.zig).
 
 const std = @import("std");
 const format = @import("world_format");
@@ -139,8 +139,8 @@ fn coverAt(x: f32, z: f32, h: f32, slope: f32) Cover {
 
 pub fn main(init: std.process.Init) !u8 {
     const args = try init.minimal.args.toSlice(init.arena.allocator());
-    if (args.len < 2) {
-        std.debug.print("usage: world <output folder> [kind]...\n", .{});
+    if (args.len < 3) {
+        std.debug.print("usage: world <output folder> <water file> [kind[=baked mesh]]...\n", .{});
         return 2;
     }
     const gpa = init.arena.allocator();
@@ -148,8 +148,12 @@ pub fn main(init: std.process.Init) !u8 {
     try std.Io.Dir.cwd().createDirPath(io, args[1]);
     const dir = try std.Io.Dir.cwd().openDir(io, args[1], .{});
     defer dir.close(io);
-    const kinds = try gpa.alloc([]const u8, args.len - 2);
-    for (kinds, args[2..]) |*k, a| k.* = a;
+    const kinds = try gpa.alloc([]const u8, args.len - 3);
+    const files = try gpa.alloc(?[]const u8, kinds.len);
+    for (kinds, files, args[3..]) |*k, *file, a| {
+        k.* = std.mem.sliceTo(a, '=');
+        file.* = if (k.len < a.len) a[k.len + 1 ..] else null;
+    }
 
     const spacing = @as(f32, size) / samples;
     const scale = @as(f32, high - low) / 65535;
@@ -186,6 +190,7 @@ pub fn main(init: std.process.Init) !u8 {
         scene.frame = s.frame;
         try s.place(&scene);
     }
+    try @import("pour.zig").write(gpa, io, &scene, files, sites[2].frame, args[2]);
 
     try dir.createDirPath(io, "regions");
     const extent = @as(f32, size) / region_side;
@@ -256,6 +261,7 @@ pub fn main(init: std.process.Init) !u8 {
 }
 
 test {
+    _ = @import("pour.zig");
     _ = @import("surface.zig");
     _ = site;
 }

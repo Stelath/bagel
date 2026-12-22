@@ -1,7 +1,8 @@
 // Falling water (src/render/falls.zig), drawn over the shaded scene without a depth target: it reads the scene's depth
-// to stop at what stands before it and to fade into what it meets. Nothing is simulated. A drop's place follows from the
-// time, its index and the moment it left the lip: what leaves together shares a smooth noise of that moment and so falls
-// as threads and ropes, and its own hash takes over as the thread breaks. Three draws, each a list of triangles:
+// to stop at what stands before it and to fade into what it meets. Nothing is simulated. A drop keeps to one of its strand's
+// paths (src/world/falling.zig), which was traced against the rock and says where it is at any time and how fine it is.
+// Round that, what leaves the lip together shares a smooth noise of the moment it left and so falls as threads and ropes,
+// and a drop's own hash takes over as its thread breaks. Three draws, each a list of triangles:
 //   sheets: water running over whatever surface lies in a box, found from the depth: wet, sky-reflecting film and foam;
 //   haze: a strand's finest spray along its fall and the mist at its foot, added to the scene. It also writes the alpha
 //     over 1 by which the anti-aliasing takes more of this frame (shaders/taa.slang), so moving drops do not smear;
@@ -20,15 +21,20 @@ struct Falls {
 
 ConstantBuffer<View> view;
 ConstantBuffer<Falls> falls;
-StructuredBuffer<float4> data; // strands of 4, from SHEETS sheets of 4, from BLOCKS a word per block of drops
+StructuredBuffer<float4> data; // strands of 4, from SHEETS sheets of 4, from BLOCKS one per block of drops, from PATHS paths
 Texture2D<float> depth; // this frame's, reversed
 
 /// Mirrored in src/render/falls.zig.
 static const uint SHEETS = 4 * 64;
 static const uint BLOCKS = SHEETS + 4 * 64;
 static const uint BLOCK = 256;
+static const uint PATHS = BLOCKS + 768;
+static const uint PER_STRAND = 32;
+static const uint STEPS = 8;
+static const uint PATH = 1 + 3 * STEPS;
 static const float GRAVITY = 9.81;
-static const float TERMINAL = 13;
+/// The terminal speed of water still in lumps, as in src/world/falling.zig.
+static const float LUMP = 13;
 /// Seconds a drop lives on after it lands, as splash.
 static const float SPLASH = 0.45;
 
@@ -37,38 +43,94 @@ static const float SHUTTER = 1.0 / 800;
 /// The most of this frame the anti-aliasing takes, inside a strand.
 static const float RESPONSIVE = 0.75;
 static const uint SECTIONS = 12;
+/// About how fast the ribbon's drops fall, m/s.
+static const float TERMINAL_HAZE = 7;
 
 struct Strand {
-    float3 from;
-    float width;
     float2 velocity;
+    float width;
     float spread;
     float mist;
-    float fall_time;
-    float foot;
+    float threads;
+    float seed; // its number, of which its paths follow
+    float drops;
     float kept; // drops drawn, fewer far off
     float grown; // and each so much larger
-    float threads;
-    float seed;
-    float drops;
 };
 
 Strand strandOf(uint i) {
-    float4 a = data[4 * i], b = data[4 * i + 1], c = data[4 * i + 2], d = data[4 * i + 3];
+    float4 a = data[4 * i], b = data[4 * i + 1], c = data[4 * i + 2];
     Strand s;
-    s.from = a.xyz;
-    s.width = a.w;
-    s.velocity = b.xy;
-    s.spread = b.z;
-    s.mist = b.w;
-    s.fall_time = c.x;
-    s.foot = c.y;
-    s.kept = c.z;
-    s.grown = c.w;
-    s.threads = d.x;
-    s.seed = d.y;
-    s.drops = d.z;
+    s.velocity = a.xy;
+    s.width = a.z;
+    s.spread = a.w;
+    s.mist = b.x;
+    s.threads = b.y;
+    s.seed = b.z;
+    s.drops = b.w;
+    s.kept = c.x;
+    s.grown = c.y;
     return s;
+}
+
+/// `falling.Path`'s head; its steps follow.
+struct Path {
+    uint at;
+    float life;
+    float terminal;
+    uint thread;
+    float strike;
+};
+
+Path pathOf(Strand s, uint i) {
+    Path p;
+    p.at = PATHS + PATH * (uint(s.seed) * PER_STRAND + i % PER_STRAND);
+    float4 head = data[p.at];
+    p.life = head.x;
+    p.terminal = head.y;
+    p.thread = asuint(head.z);
+    p.strike = head.w;
+    return p;
+}
+
+static const uint STRUCK = 2;
+static const uint ROCK = 3;
+
+/// Where a path is at one moment, and how fast.
+struct Along {
+    float3 at;
+    float3 velocity;
+    float3 drift; // on rock, the way its face looks
+    uint kind;
+    float slip; // metres that 1 m/s given as this step began has come to
+    float torn; // when its thread broke
+    float burst; // the speed this step began at
+};
+
+Along alongAt(Path p, float t) {
+    uint k = p.at + 1;
+    [loop] for (uint i = 1; i < STEPS; i++) {
+        if (data[p.at + 1 + 3 * i].w > t) break;
+        k = p.at + 1 + 3 * i;
+    }
+    float4 a = data[k], b = data[k + 1], c = data[k + 2];
+    float dt = t - a.w;
+    Along o;
+    o.drift = c.xyz;
+    o.kind = asuint(c.w);
+    o.torn = data[p.at + 4].w;
+    o.burst = length(b.xyz);
+    if (b.w > 0) {
+        float left = exp(-b.w * dt);
+        o.slip = (1 - left) / b.w;
+        o.at = a.xyz + c.xyz * dt + (b.xyz - c.xyz) * o.slip;
+        o.velocity = c.xyz + (b.xyz - c.xyz) * left;
+    } else {
+        o.slip = dt;
+        o.at = a.xyz + b.xyz * dt;
+        o.velocity = b.xyz;
+    }
+    return o;
 }
 
 uint scramble(uint v) {
@@ -89,14 +151,6 @@ float wander(float x, uint salt) {
     float a = float(scramble(uint(int(i)) + salt * 7919u) >> 8) / 8388608.0 - 1;
     float b = float(scramble(uint(int(i) + 1) + salt * 7919u) >> 8) / 8388608.0 - 1;
     return lerp(a, b, f * f * (3 - 2 * f));
-}
-
-/// Metres fallen after `t` seconds and the speed then, against the air's drag.
-float fallen(float t) {
-    return TERMINAL * TERMINAL / GRAVITY * log(cosh(GRAVITY * t / TERMINAL));
-}
-float speedAt(float t) {
-    return TERMINAL * tanh(GRAVITY * t / TERMINAL);
 }
 
 /// Across a strand, level, as seen from in front of it.
@@ -134,6 +188,15 @@ float3 waterLight(float3 p, float3 out_dir, float sun) {
     return sky.sun_illuminance.rgb * sun * phase + ambient * (0.8 / PI);
 }
 
+/// The sun through a lone clear drop at `p`: against a white card's, 4 with the sun behind it, a hundredth of one from the
+/// side, and a little back towards the sun. A fit to rays traced through a sphere of water.
+float3 clearLight(float3 p, float sun) {
+    float turned = acos(clamp(dot(normalize(view.eye.xyz - p), -sky.sun_direction.xyz), -1, 1)) * (180 / PI);
+    float seen = 4 * exp(-pow(turned / 28, 1.5)) + 0.1 * smoothstep(130, 142, turned);
+    // What is behind it shows through, which the drop's own alpha leaves.
+    return sky.sun_illuminance.rgb * (sun * seen / PI);
+}
+
 float metresTo(float d) {
     return view.near / max(d, 1e-7);
 }
@@ -165,56 +228,67 @@ DropOut vs_drop(uint vid : SV_VertexID) {
     float fade = saturate((s.kept - n) / float(BLOCK));
     if (fade <= 0) return o;
     uint h = scramble(uint(n) + uint(s.seed) * 65537u);
-    float life = s.fall_time + SPLASH;
+    Path path = pathOf(s, uint(n));
+    float life = path.life + SPLASH;
     float turn = falls.time / life + next(h);
     h ^= scramble(uint(floor(turn)));
     float t = frac(turn) * life;
     float left = falls.time - t; // when it left the lip
-    uint thread = uint(next(h) * s.threads);
-    uint salt = uint(s.seed) * 64u + thread * 8u;
-    bool stray = next(h) < 0.10;
+    uint salt = uint(s.seed) * 64u + path.thread * 8u;
 
     // The flow comes in pulses, which fall with the water.
     float pulse = 0.5 + 0.5 * wander(left * 4.3, salt) + 0.35 * wander(left * 13, salt + 1);
-    if (next(h) > 0.25 + pulse && !stray) return o;
+    if (next(h) > 0.35 + pulse) return o;
 
-    float air = min(t, s.fall_time);
-    // Seconds until its thread breaks; one thread in three holds together for most of the way.
-    float torn = 0.2 + 0.4 * next(h) + (scramble(salt) % 3 == 0 ? 0.7 : 0);
-    float loose = smoothstep(0, torn, air);
+    float air = min(t, path.life);
+    Along way = alongAt(path, air);
+    float fine = 1 - path.terminal / LUMP;
+    float loose = smoothstep(0, way.torn, air);
+    float since = max(air - way.torn * 0.5, 0);
     float3 across = acrossOf(s);
     float3 outward = float3(s.velocity.x, 0, s.velocity.y) / max(length(s.velocity), 1e-3);
-    float place = s.threads > 1 ? (float(thread) + 0.5) / s.threads * 2 - 1 : 0;
     // The drop's own way: a rough bell, most of them keeping near their thread.
     float2 own = float2(next(h) + next(h) - 1, next(h) + next(h) - 1);
     float far = next(h);
-    own *= stray ? 1.7 : lerp(0.3, 1.4, far * far);
+    own *= lerp(0.3, 1.7, far * far);
     float2 shared_way = float2(wander(left * 2.1, salt + 2), wander(left * 1.7, salt + 3));
-    float slip = (1 - exp(-0.5 * air)) / 0.5; // the air stops what moves sideways
-    float3 p = s.from + float3(s.velocity.x, 0, s.velocity.y) * slip;
+    float slip = (1 - exp(-0.5 * air)) / 0.5;
+    // What is thrown sideways the air soon stops, the finer the sooner; from then on it wanders with the air.
+    float rate = GRAVITY / path.terminal;
+    float thrown = s.spread * 1.3 * (1 - exp(-rate * since)) / rate;
+    float stirred = lerp(0.05, 0.32, fine) * since;
+    float2 eddy = float2(wander(left * 1.3 + 31, salt + 4), wander(left * 1.1 + 57, salt + 5)) * fine;
     // It leaves the lip gathered and opens as it falls.
     float open = lerp(0.4, 1, smoothstep(0, 0.4, air));
-    p += across * (s.width * 0.5 * open * (place + 0.35 * shared_way.x) + s.spread * slip * (0.55 * place + 0.55 * shared_way.x + own.x * loose));
-    p += outward * (s.width * 0.25 * shared_way.y + s.spread * slip * (0.4 * shared_way.y + 0.7 * own.y * loose));
-    p.y -= fallen(air);
-    float3 vel = float3(s.velocity.x, 0, s.velocity.y) * exp(-0.5 * air) + across * (s.spread * own.x * loose);
-    vel.y -= speedAt(air);
+    float2 aside = float2(s.width * 0.18 * open + s.spread * 0.5 * slip, s.width * 0.12 + s.spread * 0.4 * slip) * shared_way
+                 + own * loose * float2(1.15, 0.7) * (s.width * 0.25 + thrown + stirred) + eddy * stirred;
+    float3 off = across * aside.x + outward * aside.y;
+    if (way.kind == ROCK) off += way.drift * (0.02 - dot(off, way.drift)); // it keeps to the face
+    float3 p = way.at + off;
+    float3 vel = way.velocity + across * (s.spread * own.x * loose);
+    if (way.kind == STRUCK) {
+        // It bursts where it struck.
+        float3 kick = float3(next(h) + next(h) - 1, next(h) + next(h) - 0.7, next(h) + next(h) - 1) * way.burst * 0.8;
+        p += kick * way.slip;
+        vel += kick * exp(-rate * way.slip);
+    }
 
     // Few large lumps and many small drops.
     float u = next(h);
-    float r = lerp(0.0035, 0.0095, u * u * u) * s.grown * sqrt(fade);
+    float r = lerp(0.0035, 0.0095, u * u * u) * lerp(1, 0.45, fine) * s.grown * sqrt(fade);
     // Near the lip the lengths of a thread, drawn out as the water gains speed.
-    float thin = (1 - loose) * (stray ? 0 : 1);
+    float thin = 1 - loose;
     float half_length = r + 0.5 * SHUTTER * length(vel) + thin * 0.10;
-    r = lerp(r, 0.005 * s.grown, thin);
-    if (t > s.fall_time) {
+    r = lerp(r, 0.004 * s.grown, thin);
+    if (t > path.life) {
         if (next(h) > 0.4) return o;
-        float after = t - s.fall_time;
+        float after = t - path.life;
         float a = 2 * PI * next(h);
         float3 up = float3(cos(a) * 1.1, 1.2 + 1.6 * next(h), sin(a) * 1.1) * (0.5 + 0.5 * u);
+        float foot = way.at.y;
         p += up * after;
         p.y -= 0.5 * GRAVITY * after * after;
-        if (p.y < s.foot - 0.1) return o;
+        if (p.y < foot - 0.1) return o;
         vel = up - float3(0, GRAVITY * after, 0);
         r *= 0.6;
         half_length = r + 0.5 * SHUTTER * length(vel);
@@ -225,7 +299,7 @@ DropOut vs_drop(uint vid : SV_VertexID) {
     float pixel = z / view.proj_px;
     float r_drawn = max(r, 0.55 * pixel);
     float l_drawn = max(half_length, 0.55 * pixel);
-    float cover = (r / r_drawn) * (half_length / l_drawn) * lerp(1, 0.3, thin) * smoothstep(0, 0.15, t);
+    float cover = (r / r_drawn) * (half_length / l_drawn) * lerp(1, 0.3, thin) * smoothstep(0, 0.15, t) * (way.kind == ROCK ? 0.6 : 1);
     float r_px = r_drawn / pixel;
     float4 clip = projectRelative(view, p - view.eye.xyz);
     int2 at = int2(float2(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5) * view.size);
@@ -244,7 +318,14 @@ DropOut vs_drop(uint vid : SV_VertexID) {
     o.uv = corner;
     o.position = projectRelative(view, p + side * (corner.x * r_drawn) + axis * (corner.y * l_drawn) - view.eye.xyz);
     float glint = 0.12 + 2.0 * pow(next(h), 3);
-    o.colour = float4(applyHaze(waterLight(p, outward, sunAt(p)) * glint, p), saturate(cover));
+    // The first corner's colour is the triangle's.
+    if (vid % 3 == 0) {
+        float sun = sunAt(p);
+        // Lumps are white with air; the finest drops, once alone, are clear.
+        float lone = loose * smoothstep(0.55, 0.85, fine);
+        float3 light = lerp(waterLight(p, outward, sun) * glint, clearLight(p, sun), lone);
+        o.colour = float4(applyHaze(light, p), saturate(cover));
+    }
     o.size = float2(r_px, z);
     return o;
 }
@@ -325,27 +406,29 @@ HazeOut vs_haze(uint vid : SV_VertexID) {
     uint v = vid % per;
     uint2 q = QUAD[v % 6];
     float3 outward = float3(s.velocity.x, 0, s.velocity.y) / max(length(s.velocity), 1e-3);
+    // One of the middling drops' paths, as far as it falls free.
+    Path path = pathOf(s, 1);
     float3 p;
     float x = float(q.x) * 2 - 1;
     if (v < 6 * SECTIONS) {
-        float t = s.fall_time * float(v / 6 + q.y) / float(SECTIONS);
+        float t = path.strike * float(v / 6 + q.y) / float(SECTIONS);
         float slip = (1 - exp(-0.5 * t)) / 0.5;
-        float3 mid = s.from + float3(s.velocity.x, 0, s.velocity.y) * slip - float3(0, fallen(t), 0);
+        float3 mid = alongAt(path, t).at;
         float3 to_eye = normalize(view.eye.xyz - mid);
-        float w = s.width * 0.75 + s.spread * slip * 1.25 + 0.04;
+        float w = s.width * 0.75 + s.spread * slip * 1.4 + 0.15 * t + 0.04;
         p = mid + normalize(cross(float3(0, 1, 0), to_eye)) * (w * x);
         o.uv = float2(x, t);
         o.what = float4(0, float(i), min(s.drops * 1.2e-6 / max(w, 0.05), 0.1), w);
         o.colour = waterLight(mid, outward, sunAt(mid));
     } else {
-        float slip = (1 - exp(-0.5 * s.fall_time)) / 0.5;
-        float size = 0.7 + 1.1 * s.spread * slip + 0.5 * s.width;
-        float3 mid = float3(s.from.x + s.velocity.x * slip, s.foot + 0.45 * size, s.from.z + s.velocity.y * slip);
+        float slip = (1 - exp(-0.5 * path.strike)) / 0.5;
+        float size = 0.5 + 0.9 * s.spread * slip + 0.5 * s.width;
+        float3 mid = alongAt(path, path.strike).at + float3(0, 0.45 * size, 0);
         float3 to_eye = normalize(view.eye.xyz - mid);
         float y = float(q.y) * 2 - 1;
         p = mid + (normalize(cross(float3(0, 1, 0), to_eye)) * x * 1.5 + float3(0, y, 0)) * size;
         o.uv = float2(x, y);
-        o.what = float4(1, float(i), s.mist, size);
+        o.what = float4(1, float(i), s.mist * saturate(path.strike - 0.4), size);
         o.colour = waterLight(p, outward, sunAt(p));
     }
     o.z = ahead(p);
@@ -367,6 +450,12 @@ float4 fs_haze(HazeOut input) : SV_Target {
         float left = falls.time - t;
         float2 at = float2(input.uv.x * input.what.w * 9 + 40, left * 7);
         float streaks = valueNoise(at, 4096, 71 + salt) * 0.6 + valueNoise(at * float2(2.3, 2.9), 4096, 171 + salt) * 0.4;
+        // How many drops too fine to draw a pixel holds is chance: many are smooth, few sparkle (Deliot and Belcour 2023).
+        float grain = max(input.z / view.proj_px, 0.02);
+        uint cell = scramble(uint(int(floor(input.uv.x * input.what.w / grain))) * 7919u + uint(int(floor(left * TERMINAL_HAZE / grain))));
+        float held = 60 * input.what.z * body;
+        float luck = next(cell) + next(cell) + next(cell) - 1.5; // a rough bell of spread 0.5
+        streaks *= max(1 + 2 * luck / sqrt(max(held, 0.2)), 0);
         float thick = input.what.z * smoothstep(0.02, 0.25, t) * smoothstep(0.25, 0.8, streaks) * body * soft;
         return float4(input.colour * thick, 1 + RESPONSIVE * sqrt(soft));
     }
@@ -411,15 +500,20 @@ float3 facingAt(int2 px, float2 pixel, float3 p) {
     return dot(n, view.eye.xyz - p) < 0 ? -n : n;
 }
 
-/// How far inside the sheet's box `p`, on a surface facing `n`, is, 0 to 1, and how white the water there runs.
-float2 foamAt(Sheet s, float3 p, float3 n) {
+/// How far inside the sheet's box `p` is, 0 to 1.
+float insideOf(Sheet s, float3 p) {
     float3 q = p - s.from;
-    float across = dot(q, s.across);
-    float x = across / s.half_width;
+    float x = dot(q, s.across) / s.half_width;
     float y = dot(q, s.along) / s.reach;
     float o = dot(q, s.outward) / SHEET_DEPTH;
-    float inside = (1 - smoothstep(0.55, 1, abs(x))) * smoothstep(0, 0.12, y) * (1 - smoothstep(0.75, 1, y)) * (1 - smoothstep(0.6, 1, abs(o)));
-    if (inside <= 0) return 0;
+    return (1 - smoothstep(0.55, 1, abs(x))) * smoothstep(0, 0.12, y) * (1 - smoothstep(0.75, 1, y)) * (1 - smoothstep(0.6, 1, abs(o)));
+}
+
+/// How white the water runs at `p`, on a surface facing `n`.
+float foamAt(Sheet s, float3 p, float3 n) {
+    float3 q = p - s.from;
+    float across = dot(q, s.across);
+    float y = dot(q, s.along) / s.reach;
     float down = y * s.reach - falls.time * lerp(0.35, 3.2, saturate(-s.along.y * 1.4));
     uint salt = uint(s.seed);
     // Threads drawn out along the flow, laid on from in front and from the side so that a flank has its own.
@@ -436,7 +530,7 @@ float2 foamAt(Sheet s, float3 p, float3 n) {
                         + valueNoise(float2(c * 25 + 90, down * 2.6), 65536, 321 + salt) * 0.35
                         + lerp(0.5, valueNoise(float2(c * 71 + 190, down * 8), 65536, 331 + salt), fine) * 0.25);
     }
-    return float2(inside, smoothstep(1 - s.flow, 1.5 - s.flow, foam) * inside);
+    return smoothstep(1 - s.flow, 1.5 - s.flow, foam);
 }
 
 [shader("fragment")]
@@ -445,14 +539,14 @@ float4 fs_sheet(SheetOut input) : SV_Target {
     int2 px = int2(pixel);
     Sheet s = sheetOf(input.sheet);
     float3 p = sceneAt(px, pixel);
-    float3 n = facingAt(px, pixel, p);
-    float2 f = foamAt(s, p, n);
-    float inside = f.x;
+    float inside = insideOf(s, p);
     if (inside <= 0) discard;
+    float3 n = facingAt(px, pixel, p);
+    float foam = foamAt(s, p, n) * inside;
     float3 v = normalize(view.eye.xyz - p);
     // Water stands only where the sheet itself lies level; a veil's ledges are too small to mirror.
     float level = smoothstep(0.75, 0.95, n.y) * saturate(1 + 3 * s.along.y);
-    float white = f.y * lerp(1, 0.35, level);
+    float white = foam * lerp(1, 0.35, level);
     float2 slope = (float2(valueNoise(p.xz * 5 + falls.time * float2(0.9, 0.4) + 900, 65536, 341), valueNoise(p.xz * 5 - falls.time * float2(0.5, 0.8) + 900, 65536, 351)) - 0.5) * 0.22;
     float3 film_n = normalize(lerp(n, float3(slope.x, 1, slope.y), level));
     float3 r = reflect(-v, film_n);
@@ -473,7 +567,6 @@ float4 fs_sheet(SheetOut input) : SV_Target {
 /// Adds no light, only the alpha by which the anti-aliasing takes more of this frame where a sheet's foam runs.
 [shader("fragment")]
 float4 fs_mark(SheetOut input) : SV_Target {
-    int2 px = int2(input.position.xy);
-    float3 p = sceneAt(px, input.position.xy);
-    return float4(0, 0, 0, 1 + 0.5 * foamAt(sheetOf(input.sheet), p, facingAt(px, input.position.xy, p)).y);
+    Sheet s = sheetOf(input.sheet);
+    return float4(0, 0, 0, 1 + 0.5 * s.flow * insideOf(s, sceneAt(int2(input.position.xy), input.position.xy)));
 }
