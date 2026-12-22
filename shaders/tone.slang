@@ -87,7 +87,7 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
         mapped *= lerp(float3(1), float3(0.92,0.91,1.02), leaf);
         mapped = saturate(lerp(dot(mapped, luma).xxx, mapped, 1.09 - 0.085 * green - 0.16 * smoothstep(0.48, 0.9, gray)));
         // AgX leaves about ten levels of 255 of bluish light in the deepest shade of leaves. Take that floor off.
-        const float floor_level = 0.038;
+        const float floor_level = 0.03;
         mapped = saturate((mapped - floor_level) / (1 - floor_level));
     }
     return float4(mapped, 1);
