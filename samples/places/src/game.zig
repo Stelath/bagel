@@ -5,6 +5,7 @@ const bagel = @import("bagel");
 const math = bagel.math;
 const falls = @import("falls.zig");
 const plants = @import("plants.zig");
+const sound = @import("sound.zig");
 
 /// Where a camera stands, as its site's frame in tools/sites, and the light there.
 const Stop = struct {
@@ -39,7 +40,7 @@ const Look = struct {
 const degrees = std.math.rad_per_deg;
 const stops = [_]Stop{
     // Sea haze lying low, a few streaks of ice cloud.
-    .{ .x = 60, .z = 330, .yaw = -2.478, .eye = 1.65, .pitch = 2.1 * degrees, .fov = 28.4 * degrees, .hour = 18.354, .day = 208, .latitude = 45, .weather = .{ .cirrus = 0.5, .cirrus_cover = 0.1, .cirrus_speed = 13 }, .air = .{ .mie_scattering = 1.3e-4, .mie_absorption = 5e-6, .mie_scale_height = 200, .mie_anisotropy = 0.79 }, .albedo = .{ 0.12, 0.13, 0.14 }, .seconds = 29000, .sea = .{ .wind_speed = 13, .wind_direction = -0.9, .fetch = 1500, .swell = 0.22, .period = 4.6, .medium = .{ .absorption = .{ 2.2, 1.7, 2.2 }, .scattering = .{ 0.11, 0.125, 0.11 } } } },
+    .{ .x = 60, .z = 330, .yaw = -2.478, .eye = 1.65, .pitch = 2.1 * degrees, .fov = 28.4 * degrees, .hour = 18.354, .day = 208, .latitude = 45, .weather = .{ .cirrus = 0.5, .cirrus_cover = 0.1, .cirrus_speed = 13, .wind_speed = 3.2 }, .air = .{ .mie_scattering = 1.3e-4, .mie_absorption = 5e-6, .mie_scale_height = 200, .mie_anisotropy = 0.79 }, .albedo = .{ 0.12, 0.13, 0.14 }, .seconds = 29000, .sea = .{ .wind_speed = 13, .wind_direction = -0.9, .fetch = 1500, .swell = 0.22, .period = 4.6, .medium = .{ .absorption = .{ 2.2, 1.7, 2.2 }, .scattering = .{ 0.11, 0.125, 0.11 } } } },
     // A closed sheet drawn out into bands across the view, haze thickest on the water.
     .{ .x = 40, .z = -330, .yaw = -0.12, .eye = 1.7, .pitch = -0.5 * degrees, .fov = 39 * degrees, .hour = 12.979, .day = 224, .latitude = 45, .weather = .{ .cloud_cover = 1, .cloud_depth = 60, .cloud_height = 1200, .cloud_size = 3, .cloud_stretch = 1.5, .wind_speed = 5, .wind_direction = 1.45, .fog_density = 6e-5, .fog_falloff = 400, .mist_density = 2e-4, .mist_falloff = 25 }, .air = .{ .mie_scattering = 3e-5 }, .albedo = .{ 0.09, 0.12, 0.09 }, .seconds = 3780, .sea = .{ .wind_speed = 2, .wind_direction = -0.6, .fetch = 2500, .swell = 0.05, .medium = .{ .absorption = .{ 0.6, 0.28, 0.34 }, .scattering = .{ 0.055, 0.07, 0.062 } } } },
     // Small broken cloudlets; the bluer air is the forest sample's.
@@ -91,6 +92,9 @@ pub fn init(app: *bagel.App) !void {
     }, .sea = .{} });
     try falls.pour(app, world.ground, stops[2].x, stops[2].z, stops[2].yaw);
     try @import("built.zig").build(app, world, photo(0), photo(1));
+    var frames: [stops.len]sound.Frame = undefined;
+    for (&frames, stops) |*f, s| f.* = .{ .x = s.x, .z = s.z, .yaw = s.yaw };
+    try sound.init(app, world, frames);
     app.setQuality(.native);
     go(app, 0);
 }
@@ -98,6 +102,11 @@ pub fn init(app: *bagel.App) !void {
 fn photo(stop: usize) @import("built.zig").Photo {
     const s = stops[stop];
     return .{ .eye = .{ s.x, world.ground.height(s.x, s.z) + s.eye, s.z }, .yaw = s.yaw, .pitch = s.pitch, .fov = s.fov };
+}
+
+/// Called by the entry point once a frame of a run with sound, after the camera has moved.
+pub fn listen(app: *bagel.App, dt: f32) void {
+    sound.update(app, stops[current.?].sea orelse .{}, dt);
 }
 
 fn go(app: *bagel.App, index: usize) void {

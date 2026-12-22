@@ -1041,7 +1041,7 @@ pub const Renderer = struct {
         var tone_group = targets.tone_group;
         var meter_group = targets.meter_group;
         var depth = targets.depth;
-        if (self.water) |*w| if (w.prepare(d, view)) {
+        if (self.water) |*w| if (w.prepare(d, view, environment.seconds)) {
             const t = targets.water.?;
             if (w.sea) |*s| {
                 self.label("sea waves");

@@ -372,12 +372,12 @@ pub const Water = struct {
         };
     }
 
-    /// Steps the clock and keeps the chunks `view` may see; true when the pass is to be drawn.
-    pub fn prepare(self: *Water, d: *gpu.Device, view: View) bool {
+    /// Steps the clock, and the sea to `seconds` of the environment's, and keeps the chunks `view` may see; true when the pass is to be drawn.
+    pub fn prepare(self: *Water, d: *gpu.Device, view: View, seconds: f64) bool {
         const v = view.lod;
         self.time += self.step;
         self.visible_count = if (self.on) visibleChunks(self.chunks, if (self.hills) self.ground else null, v, self.visible) else 0;
-        const sea = if (self.sea) |*s| self.on and s.prepare(d, view, self.time, self.ripples) else false;
+        const sea = if (self.sea) |*s| self.on and s.prepare(d, view, seconds, self.ripples) else false;
         if (self.visible_count == 0) return sea;
         d.writeBuffer(self.uniform, 0, std.mem.asBytes(&Uniform.of(self.medium, self.time, self.ripples)));
         return true;
