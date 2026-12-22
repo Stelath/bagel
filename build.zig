@@ -478,15 +478,24 @@ fn slangCompile(b: *std.Build, engine: *std.Build, name: []const u8, gpu: Gpu, v
     slangc.addArgs(&.{ "-O3", "-fvk-use-entrypoint-name", "-target", shader_formats.get(gpu)[0] });
     if (gpu == .metal) slangc.addArg("-DUSE_FP16");
     if (variant) |v| for (v.defines) |d| slangc.addArg(b.fmt("-D{s}", .{d}));
-    // The files a shader imports, at any depth: only editing one of those compiles it again.
-    // shortcut: listed by hand on Windows, where Zig cannot read the dep files slangc writes; use -depfile there too once it can.
-    // Nor can it anywhere if the checkout's path has one of []:#$ in it. Under --watch, after a failed compile, save the shader itself again.
-    if (host.os.tag != .windows) {
-        slangc.addArg("-depfile");
-        _ = slangc.addDepFileOutputArg(b.fmt("{s}{s}.d", .{ name, suffix }));
-    } else for ([_][]const u8{ "shared", "sky", "lighting", "air", "heightfield", "shadow", "cones", "watermedium", "blade" }) |imported| slangc.addFileInput(engine.path(b.fmt("shaders/{s}.slang", .{imported})));
+    addImports(engine, slangc, name);
     slangc.addArg("-o");
     return .{ slangc, slangc.addOutputFileArg(b.fmt("{s}{s}.{s}", .{ name, suffix, shader_formats.get(gpu)[1] })) };
+}
+
+/// Makes `slangc` wait on every file shaders/<name>.slang imports, at any depth, so that only editing one of those
+/// compiles it again. Not with slangc's dep file: Zig hashes the files that lists after the compile, so an edit made
+/// during it would leave the old shader in the cache as the new one.
+fn addImports(engine: *std.Build, slangc: *std.Build.Step.Run, name: []const u8) void {
+    const path = engine.fmt("shaders/{s}.slang", .{name});
+    engine.dependOnFileContents(engine.path(path));
+    const source = engine.root.root_dir.handle.readFileAlloc(engine.graph.io, engine.pathJoin(&.{ engine.root.sub_path, path }), engine.graph.arena, .unlimited) catch |err| std.debug.panic("{s}: {t}", .{ path, err });
+    var lines = std.mem.splitScalar(u8, source, '\n');
+    while (lines.next()) |line| if (std.mem.startsWith(u8, line, "import ")) {
+        const imported = std.mem.trim(u8, std.mem.sliceTo(line["import ".len..], ';'), " ");
+        slangc.addFileInput(engine.path(engine.fmt("shaders/{s}.slang", .{imported})));
+        addImports(engine, slangc, imported);
+    };
 }
 
 /// The engine entry point at `entry`, with the engine and the game wired in, and the names of the game's
