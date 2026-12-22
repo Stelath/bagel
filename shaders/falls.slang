@@ -43,8 +43,6 @@ static const float SHUTTER = 1.0 / 800;
 /// The most of this frame the anti-aliasing takes, inside a strand.
 static const float RESPONSIVE = 0.75;
 static const uint SECTIONS = 12;
-/// About how fast the ribbon's drops fall, m/s.
-static const float TERMINAL_HAZE = 7;
 
 struct Strand {
     float2 velocity;
@@ -237,7 +235,7 @@ DropOut vs_drop(uint vid : SV_VertexID) {
     uint salt = uint(s.seed) * 64u + path.thread * 8u;
 
     // The flow comes in pulses, which fall with the water.
-    float pulse = 0.5 + 0.5 * wander(left * 4.3, salt) + 0.35 * wander(left * 13, salt + 1);
+    float pulse = 0.5 + 0.5 * wander(left * 4.3, salt) + 0.45 * wander(left * 17, uint(s.seed) * 64u + 4096u + uint(n) % PER_STRAND);
     if (next(h) > 0.35 + pulse) return o;
 
     float air = min(t, path.life);
@@ -250,7 +248,7 @@ DropOut vs_drop(uint vid : SV_VertexID) {
     // The drop's own way: a rough bell, most of them keeping near their thread.
     float2 own = float2(next(h) + next(h) - 1, next(h) + next(h) - 1);
     float far = next(h);
-    own *= lerp(0.3, 1.7, far * far);
+    own *= lerp(0.2, 1.8, far * far * far);
     float2 shared_way = float2(wander(left * 2.1, salt + 2), wander(left * 1.7, salt + 3));
     float slip = (1 - exp(-0.5 * air)) / 0.5;
     // What is thrown sideways the air soon stops, the finer the sooner; from then on it wanders with the air.
@@ -450,12 +448,6 @@ float4 fs_haze(HazeOut input) : SV_Target {
         float left = falls.time - t;
         float2 at = float2(input.uv.x * input.what.w * 9 + 40, left * 7);
         float streaks = valueNoise(at, 4096, 71 + salt) * 0.6 + valueNoise(at * float2(2.3, 2.9), 4096, 171 + salt) * 0.4;
-        // How many drops too fine to draw a pixel holds is chance: many are smooth, few sparkle (Deliot and Belcour 2023).
-        float grain = max(input.z / view.proj_px, 0.02);
-        uint cell = scramble(uint(int(floor(input.uv.x * input.what.w / grain))) * 7919u + uint(int(floor(left * TERMINAL_HAZE / grain))));
-        float held = 60 * input.what.z * body;
-        float luck = next(cell) + next(cell) + next(cell) - 1.5; // a rough bell of spread 0.5
-        streaks *= max(1 + 2 * luck / sqrt(max(held, 0.2)), 0);
         float thick = input.what.z * smoothstep(0.02, 0.25, t) * smoothstep(0.25, 0.8, streaks) * body * soft;
         return float4(input.colour * thick, 1 + RESPONSIVE * sqrt(soft));
     }

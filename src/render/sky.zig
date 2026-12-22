@@ -187,10 +187,13 @@ pub const Sky = struct {
             .camera_radius = sky_radius,
             .fog_shadow_range = @max(0, w.fog_shadow_range),
             .cloud = .{ w.cloud_cover, w.cloud_depth, w.cloud_height, mean.share },
-            .cloud_drift = e.cloudOffset(clouds.tile) ++ [2]f32{ mean.cover, mean.depth },
+            .cloud_drift = e.cloudDrift(clouds.tile) ++ [2]f32{ mean.cover, mean.depth },
             .fog = .{ w.fog_density, w.fog_base, @max(w.fog_falloff, 0.01), w.wetness },
             .mist = .{ w.mist_density, w.mist_base, @max(w.mist_falloff, 0.01), @max(0, w.cloud_thickness) },
             .even = vec4(held.evenField() * unit)[0..3].* ++ .{@max(0, e.far_ridges)},
+            .cloud_frame = w.cloudFrame(),
+            .cirrus = [2]f32{ std.math.clamp(w.cirrus, 0, 1), std.math.clamp(w.cirrus_cover, 0, 1) } ++ e.cirrusDrift(),
+            .haze = .{ a.mie_scattering + a.mie_absorption, a.mie_scale_height, w.cloudScale()[1], w.skylit() * environment.skyIlluminance(sun[1]) },
         }));
         if (!haze_changed) return;
 

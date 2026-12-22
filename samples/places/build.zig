@@ -10,6 +10,47 @@ const Mesh = struct {
 
 const meshes = [_]Mesh{
     .{ .name = "conifer", .file = "converted/conifer.glb" },
+    // The headland's and the dune's plants and the tide's wrack, from tools/grow_plants.py.
+    .{ .name = "fireweed_tall", .file = "converted/places/fireweed_tall.glb", .source = .{ .foliage_error = 1 } },
+    .{ .name = "fireweed_late", .file = "converted/places/fireweed_late.glb", .source = .{ .foliage_error = 1 } },
+    .{ .name = "fireweed_seed", .file = "converted/places/fireweed_seed.glb", .source = .{ .foliage_error = 1 } },
+    .{ .name = "fireweed_leafy", .file = "converted/places/fireweed_leafy.glb", .source = .{ .foliage_error = 1 } },
+    .{ .name = "fireweed_stand_a", .file = "converted/places/fireweed_stand_a.glb", .source = .{ .foliage_error = 2 } },
+    .{ .name = "fireweed_stand_b", .file = "converted/places/fireweed_stand_b.glb", .source = .{ .foliage_error = 2 } },
+    .{ .name = "fireweed_stand_c", .file = "converted/places/fireweed_stand_c.glb", .source = .{ .foliage_error = 2 } },
+    .{ .name = "fireweed_green_a", .file = "converted/places/fireweed_green_a.glb", .source = .{ .foliage_error = 3 } },
+    .{ .name = "fireweed_green_b", .file = "converted/places/fireweed_green_b.glb", .source = .{ .foliage_error = 3 } },
+    .{ .name = "tuft_green", .file = "converted/places/tuft_green.glb" },
+    .{ .name = "tuft_straw", .file = "converted/places/tuft_straw.glb" },
+    .{ .name = "umbel", .file = "converted/places/umbel.glb" },
+    .{ .name = "bare_tree_a", .file = "converted/places/bare_tree_a.glb" },
+    .{ .name = "bare_tree_b", .file = "converted/places/bare_tree_b.glb" },
+    .{ .name = "wrack_stick_a", .file = "converted/places/wrack_stick_a.glb" },
+    .{ .name = "wrack_stick_b", .file = "converted/places/wrack_stick_b.glb" },
+    .{ .name = "wrack_weed", .file = "converted/places/wrack_weed.glb" },
+    .{ .name = "wrack_log", .file = "converted/places/wrack_log.glb" },
+    .{ .name = "bush", .file = "converted/places/bush.glb", .source = .{ .foliage_error = 1.8 } },
+    .{ .name = "spruce", .file = "converted/places/spruce.glb", .source = .{ .foliage_error = 2 } },
+    .{ .name = "scrub_a", .file = "converted/places/scrub_a.glb", .source = .{ .foliage_error = 1 } },
+    .{ .name = "scrub_b", .file = "converted/places/scrub_b.glb", .source = .{ .foliage_error = 1 } },
+    .{ .name = "rock_cliff_0", .file = "converted/places/rock_cliff_0.glb", .source = .{ .max_texture_size = 1024 } },
+    .{ .name = "rock_cliff_1", .file = "converted/places/rock_cliff_1.glb" },
+    .{ .name = "rock_cliff_2", .file = "converted/places/rock_cliff_2.glb" },
+    .{ .name = "rock_cliff_3", .file = "converted/places/rock_cliff_3.glb" },
+    .{ .name = "rock_cliff_4", .file = "converted/places/rock_cliff_4.glb" },
+    .{ .name = "rock_cliff_5", .file = "converted/places/rock_cliff_5.glb" },
+    .{ .name = "rock_cliff_6", .file = "converted/places/rock_cliff_6.glb" },
+    .{ .name = "rock_cliff_7", .file = "converted/places/rock_cliff_7.glb", .source = .{ .max_texture_size = 1024 } },
+    .{ .name = "rock_quarry_a", .file = "converted/places/rock_quarry_a.glb", .source = .{ .triangle_budget = 16000 } },
+    .{ .name = "rock_quarry_b", .file = "converted/places/rock_quarry_b.glb", .source = .{ .triangle_budget = 16000 } },
+    .{ .name = "rock_quarry_c", .file = "converted/places/rock_quarry_c.glb", .source = .{ .triangle_budget = 16000 } },
+    .{ .name = "rock_wet_a", .file = "converted/places/rock_wet_a.glb", .source = .{ .triangle_budget = 16000 } },
+    .{ .name = "rock_wet_b", .file = "converted/places/rock_wet_b.glb", .source = .{ .triangle_budget = 16000 } },
+    .{ .name = "rock_slab_a", .file = "converted/places/rock_slab_a.glb", .source = .{ .triangle_budget = 60000 } },
+    .{ .name = "rock_slab_b", .file = "converted/places/rock_slab_b.glb", .source = .{ .triangle_budget = 60000 } },
+    .{ .name = "rock_block_a", .file = "converted/places/rock_block_a.glb", .source = .{ .triangle_budget = 20000 } },
+    .{ .name = "rock_block_b", .file = "converted/places/rock_block_b.glb", .source = .{ .triangle_budget = 20000 } },
+    .{ .name = "rock_awash", .file = "converted/places/rock_awash.glb", .source = .{ .triangle_budget = 20000 } },
 };
 
 pub fn build(b: *std.Build) void {
@@ -56,25 +97,56 @@ pub fn build(b: *std.Build) void {
     const tests = b.step("test", "Run the world tool's tests");
     tests.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "world-test", .root_module = b.createModule(.{ .root_source_file = b.path("tools/world.zig"), .target = b.graph.host, .imports = imports }) })).step);
 
-    // The forest's generated grounds; its pebbles stand in for the sand.
+    // The beach's generated sands and the forest's grounds.
     const ground = b.createModule(.{ .root_source_file = forest(b, "ground.zig"), .target = b.graph.host, .optimize = .ReleaseFast });
     const images = b.addRunArtifact(b.addExecutable(.{ .name = "ground", .root_module = ground })).addOutputDirectoryArg("ground");
-    const layers = [_]struct { name: []const u8, images: []const u8, size: f32, mean: ?[3]f32 = null }{
-        .{ .name = "sand", .images = "pebbles", .size = 2, .mean = .{ 0.30, 0.22, 0.14 } },
-        .{ .name = "meadow", .images = "meadow", .size = 2 },
-        .{ .name = "litter", .images = "litter", .size = 2.5 },
-        .{ .name = "moss", .images = "moss", .size = 1 },
-        .{ .name = "rock", .images = "rock", .size = 2 },
+    const sand = b.createModule(.{ .root_source_file = b.path("tools/sand.zig"), .target = b.graph.host, .optimize = .ReleaseFast, .imports = &.{.{ .name = "ground", .module = ground }} });
+    const beach = b.addRunArtifact(b.addExecutable(.{ .name = "sand", .root_module = sand })).addOutputDirectoryArg("sand");
+    tests.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "sand-test", .root_module = sand })).step);
+    const layers = [_]struct { name: []const u8, images: ?[]const u8 = null, size: f32, scan: ?[2][]const u8 = null, mean: ?[3]f32 = null }{
+        .{ .name = "sand", .size = 6 },
+        .{ .name = "crust", .size = 6 },
+        .{ .name = "meadow", .size = 2, .scan = .{ "Forest_Floor", "sfjmafua" } },
+        .{ .name = "turf", .images = "meadow", .size = 2, .scan = .{ "Forest_Floor", "sfjmafua" }, .mean = .{ 0.125, 0.170, 0.034 } },
+        .{ .name = "straw", .images = "meadow", .size = 2, .scan = .{ "Forest_Floor", "sfjmafua" }, .mean = .{ 0.205, 0.215, 0.074 } },
+        .{ .name = "litter", .size = 2.5, .scan = .{ "Rocky_Forest_Floor", "vl0gbbwo" } },
+        .{ .name = "moss", .size = 2, .scan = .{ "Mossy_Forest_Floor", "vfylbge" } },
+        .{ .name = "rock", .size = 2, .scan = .{ "River_Bank_Rocks", "tcnjehgs" } },
     };
     const sets = b.allocator.alloc(bagel.GroundSource, layers.len) catch @panic("OOM");
-    for (sets, layers) |*set, l| set.* = .{
-        .name = l.name,
-        .size = l.size,
-        .base_color = images.path(b, b.fmt("{s}_color.png", .{l.images})),
-        .normal = images.path(b, b.fmt("{s}_normal.png", .{l.images})),
-        .roughness = images.path(b, b.fmt("{s}_roughness.png", .{l.images})),
-        .height = images.path(b, b.fmt("{s}_height.png", .{l.images})),
-        .mean = l.mean,
-    };
+    for (sets, layers) |*set, l| {
+        const sandy = std.mem.eql(u8, l.name, "sand") or std.mem.eql(u8, l.name, "crust");
+        const from = if (sandy) beach else images;
+        set.* = .{
+            .name = l.name,
+            .size = l.size,
+            .base_color = from.path(b, b.fmt("{s}_color.png", .{l.images orelse l.name})),
+            .normal = from.path(b, b.fmt("{s}_normal.png", .{l.images orelse l.name})),
+            .roughness = from.path(b, b.fmt("{s}_roughness.png", .{l.images orelse l.name})),
+            .height = from.path(b, b.fmt("{s}_height.png", .{l.images orelse l.name})),
+            .mean = l.mean,
+        };
+        // The same sand with a scan's grain, where tools/carve_rocks.py has written it.
+        if (assets) |root| if (sandy) {
+            const stem = b.pathJoin(&.{ root, "converted/places", b.fmt("ground_{s}_", .{l.name}) });
+            if (std.Io.Dir.cwd().access(b.graph.io, b.fmt("{s}color.png", .{stem}), .{})) {
+                set.base_color = .{ .cwd_relative = b.fmt("{s}color.png", .{stem}) };
+                set.normal = .{ .cwd_relative = b.fmt("{s}normal.png", .{stem}) };
+                set.roughness = .{ .cwd_relative = b.fmt("{s}roughness.png", .{stem}) };
+                set.height = .{ .cwd_relative = b.fmt("{s}height.png", .{stem}) };
+            } else |_| {}
+        };
+        // A scanned surface in its place, where the folder of models has it: Megascans' 4K JPEG download.
+        const root = assets orelse continue;
+        const scan = l.scan orelse continue;
+        const lower = std.ascii.allocLowerString(b.allocator, scan[0]) catch @panic("OOM");
+        const stem = b.pathJoin(&.{ root, "fab", b.fmt("{s}_{s}_4k", .{ lower, scan[1] }), b.fmt("{s}_{s}_4K_", .{ scan[0], scan[1] }) });
+        std.Io.Dir.cwd().access(b.graph.io, b.fmt("{s}BaseColor.jpg", .{stem}), .{}) catch continue;
+        set.base_color = .{ .cwd_relative = b.fmt("{s}BaseColor.jpg", .{stem}) };
+        set.normal = .{ .cwd_relative = b.fmt("{s}Normal.jpg", .{stem}) };
+        set.roughness = .{ .cwd_relative = b.fmt("{s}Roughness.jpg", .{stem}) };
+        set.height = .{ .cwd_relative = b.fmt("{s}Displacement.jpg", .{stem}) };
+        set.max_texture_size = 2048;
+    }
     bagel.addGame(b, .{ .name = "places", .root = b.path("src/game.zig"), .meshes = found.items, .baked = blobs, .ground = sets, .world = world, .data = &.{.{ .name = "water", .file = water }} });
 }

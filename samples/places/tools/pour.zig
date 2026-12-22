@@ -82,9 +82,10 @@ const Rock = struct {
                         const t = r.triangles.items[k];
                         const share = cross3(from, d, t) orelse continue;
                         if (best != null and best.?.share <= share) continue;
-                        var n = cross(t[1] - t[0], t[2] - t[0]);
-                        n /= splat(@max(length(n), 1e-9));
-                        best = .{ .share = share, .normal = if (dot(n, d) > 0) -n else n };
+                        const n = cross(t[1] - t[0], t[2] - t[0]);
+                        // Water that wells up inside the lip comes out through its back.
+                        if (dot(n, d) >= 0) continue;
+                        best = .{ .share = share, .normal = n / splat(@max(length(n), 1e-9)) };
                     }
                 }
             }
@@ -150,27 +151,31 @@ pub fn write(gpa: std.mem.Allocator, io: std.Io, scene: *const world.Scene, file
     try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = out.items });
 }
 
-/// Where the water at `at` leaves the rock: the face there, looked for from the camera's side so that it stays in its
-/// column of the picture, and lower where the lip is. Water with some speed runs on over the bulges under a lip and
-/// leaves the last of them, so it starts where it can fall a few metres; a trickle keeps to the face.
+/// Where the water at `at` leaves the rock: the furthest out the lip bulges within a metre or so under it, looked for from
+/// the camera's side so that it stays in its column of the picture. Water with some speed runs on over what stands out
+/// further down until it can fall a few metres; a trickle keeps to the face.
 fn spring(rock: *const Rock, at: Vec3, velocity: Vec3, frame: site.Frame) Vec3 {
     var toward: Vec3 = .{ frame.x - at[0], 0, frame.z - at[2] };
     toward /= splat(length(toward));
+    var edge: ?Vec3 = null;
     var down: f32 = 0;
     while (down < 3) : (down += 0.1) {
+        if (edge != null and down > 1.2) break;
         var ahead: f32 = 4;
         while (ahead > -3) : (ahead -= 0.25) {
             const a = at + toward * splat(ahead) - Vec3{ 0, down, 0 };
             const b = a - toward * splat(0.25);
             const h = rock.hitRock(a, b) orelse continue;
             const face = a + (b - a) * splat(h.share) + toward * splat(0.05);
-            if (length(velocity) < 0.25) return face;
-            var out: f32 = 0;
-            while (out < 3) : (out += 0.1) if (clear(rock, face + toward * splat(out), velocity)) return face + toward * splat(out + 0.1);
-            return face;
+            if (edge == null or dot(face - edge.?, toward) > 0.03) edge = face;
+            break;
         }
     }
-    return at;
+    const from = edge orelse return at;
+    if (length(velocity) < 0.25) return from;
+    var out: f32 = 0;
+    while (out < 1.5) : (out += 0.1) if (clear(rock, from + toward * splat(out), velocity)) return from + toward * splat(out);
+    return from;
 }
 
 fn clear(rock: *const Rock, from: Vec3, velocity: Vec3) bool {
@@ -191,7 +196,8 @@ fn gather(gpa: std.mem.Allocator, runs: *std.ArrayList(Run), p: *const falling.P
     var open: ?Run = null;
     for (p.steps, 0..) |s, i| {
         if (s.start >= p.life) break;
-        if (s.kind != .rock) {
+        // What slips over the lip itself is a thread, not yet a veil.
+        if (s.kind != .rock or s.start < 0.3) {
             if (open) |r| try runs.append(gpa, r);
             open = null;
             continue;

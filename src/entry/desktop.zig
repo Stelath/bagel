@@ -23,7 +23,7 @@ pub fn main(init: std.process.Init) !u8 {
     var shot: Shot = .{};
     // Diagnostics: `--passes` times the benchmark pass by pass, `--split` says where its triangles go, `--without
     // PART` switches a part of culling, the sun's shadows or their cache, the indirect light, the scene's exposure
-    // meter, the anti-aliasing, the world's canopy, its water, the water's ripples or its grass off, `--tint-cascades` tints the sun's light by its shadow
+    // meter, the anti-aliasing, the world's canopy, its water, the water's ripples, its grass, the lens or the grade off, `--tint-cascades` tints the sun's light by its shadow
     // cascade, `--error PX` draws clusters at that many pixels of error instead of one, `--switch PX` draws meshes from
     // their voxel form below that many pixels (0: never), `--scale S` draws the scene at S of the surface.
     var passes = false;
@@ -37,6 +37,8 @@ pub fn main(init: std.process.Init) !u8 {
     var antialias = true;
     var canopy = true;
     var grass = true;
+    var lens = true;
+    var grade = true;
     var water = true;
     var ripples = true;
     var scale: ?f32 = null;
@@ -86,7 +88,7 @@ pub fn main(init: std.process.Init) !u8 {
             while (parts.next()) |v| try views.append(init.arena.allocator(), std.fmt.parseInt(u32, v, 10) catch return usage());
             shot.views = views.items;
         } else if (std.mem.eql(u8, args[i], "--without")) {
-            switch (std.meta.stringToEnum(enum { occlusion, instances, clusters, frustum, cones, shadows, @"shadow-cache", gi, @"screen-bounce", probes, meter, taa, canopy, water, ripples, grass }, value orelse return usage()) orelse return usage()) {
+            switch (std.meta.stringToEnum(enum { occlusion, instances, clusters, frustum, cones, shadows, @"shadow-cache", gi, @"screen-bounce", probes, meter, taa, canopy, water, ripples, grass, lens, grade }, value orelse return usage()) orelse return usage()) {
                 .occlusion => {
                     culling.instances = false;
                     culling.clusters = false;
@@ -106,6 +108,8 @@ pub fn main(init: std.process.Init) !u8 {
                 .water => water = false,
                 .ripples => ripples = false,
                 .grass => grass = false,
+                .lens => lens = false,
+                .grade => grade = false,
             }
         } else if (std.mem.eql(u8, args[i], "--error")) {
             error_px = std.fmt.parseFloat(f32, value orelse return usage()) catch return usage();
@@ -230,6 +234,8 @@ pub fn main(init: std.process.Init) !u8 {
     if (!screen_bounce) app.renderer.gi.screen_bounce = false;
     if (!probes) app.renderer.gi.irradiance_volume = false;
     if (!meter) app.renderer.meter.on = false;
+    if (!lens) app.renderer.lens_on = false;
+    if (!grade) app.renderer.grade_on = false;
     if (!antialias) app.renderer.taa.on = false;
     if (scale) |s| app.renderer.taa.scale = s;
     if (app.renderer.water) |*w| {
@@ -346,7 +352,7 @@ const Breakdown = struct {
 const Shot = struct { key: ?bagel.Key = null, path: ?[]const u8 = null, views: []const u32 = &.{}, time: ?f32 = null, look: ?[6]f32 = null, sequence: u32 = 0, stop: u32 = std.math.maxInt(u32), move: [4]f32 = @splat(0), reference: bool = false };
 
 fn usage() u8 {
-    std.debug.print("the options are --smoke, --bench, --window, --size WIDTHxHEIGHT, --scale FRACTION, and --frame FILE.ppm with --view N[,N...], --look X,Y,Z,X,Y,Z, --time HOURS, --sequence N, --hold KEY, --stop FRAME, --move DX,DY,DZ,TURN, --sound and --reference, --quality auto|native|high|balanced|fast, --upscaler taa|metalfx|fsr|dlss, --wind 0..20, --handover METRES, --weather clear|partly|overcast|foggy_morning|after_rain for the frame and the benchmark; for diagnostics --passes, --split, --without occlusion|instances|clusters|frustum|cones|shadows|shadow-cache|gi|screen-bounce|probes|meter|taa|canopy|water|ripples|grass, --tint-cascades, --error PIXELS and --switch PIXELS; --time HOURS and --look also set the benchmark's time of day and camera, and --view N[,N...] the views it measures\n", .{});
+    std.debug.print("the options are --smoke, --bench, --window, --size WIDTHxHEIGHT, --scale FRACTION, and --frame FILE.ppm with --view N[,N...], --look X,Y,Z,X,Y,Z, --time HOURS, --sequence N, --hold KEY, --stop FRAME, --move DX,DY,DZ,TURN, --sound and --reference, --quality auto|native|high|balanced|fast, --upscaler taa|metalfx|fsr|dlss, --wind 0..20, --handover METRES, --weather clear|partly|overcast|foggy_morning|after_rain for the frame and the benchmark; for diagnostics --passes, --split, --without occlusion|instances|clusters|frustum|cones|shadows|shadow-cache|gi|screen-bounce|probes|meter|taa|canopy|water|ripples|grass|lens|grade, --tint-cascades, --error PIXELS and --switch PIXELS; --time HOURS and --look also set the benchmark's time of day and camera, and --view N[,N...] the views it measures\n", .{});
     return 2;
 }
 
