@@ -25,6 +25,29 @@ pub const Frame = struct {
     }
 };
 
+/// A photo's camera, as src/game.zig's stops have it, for placing what is seen in it.
+pub const Photo = struct {
+    eye: f32,
+    pitch: f32,
+    fov: f32,
+
+    /// Metres right and ahead where the ray through (x, y), from the photo's left and top edges, 0 to 1, meets the ground
+    /// or, with `level`, the still sea; null if it meets neither within 200 m.
+    pub fn onto(p: Photo, ground: anytype, x: f32, y: f32, level: bool) ?[2]f32 {
+        const degrees = std.math.rad_per_deg;
+        const t = 2 * @tan(p.fov * degrees / 2);
+        const right = (x - 0.5) * t * 1.5;
+        const up = (0.5 - y) * t + @tan(p.pitch * degrees);
+        const eye = ground.height(0, 0) + p.eye;
+        var ahead: f32 = 2;
+        while (ahead < 200) : (ahead *= 1.005) {
+            const h = eye + up * ahead;
+            if (h <= if (level) 0 else ground.height(right * ahead, ahead)) return .{ right * ahead, ahead };
+        }
+        return null;
+    }
+};
+
 /// Metres from `p` to the nearest part of `line`.
 pub fn distance(line: []const [2]f32, p: [2]f32) f32 {
     var best = std.math.inf(f32);
@@ -63,6 +86,19 @@ test "a frame there and back, and which side is right" {
     // Looking east, south is on the right.
     const east: Frame = .{ .x = 0, .z = 0, .yaw = 0 };
     try std.testing.expect(east.world(1, 0)[1] > 0.99);
+}
+
+test "a photo's lower half looks down at level ground" {
+    const Flat = struct {
+        fn height(_: @This(), _: f32, _: f32) f32 {
+            return 3;
+        }
+    };
+    const p: Photo = .{ .eye = 2, .pitch = 0, .fov = 90 };
+    const q = p.onto(Flat{}, 0.75, 1, false).?;
+    try std.testing.expectApproxEqAbs(@as(f32, 2), q[1], 0.02);
+    try std.testing.expectApproxEqAbs(@as(f32, 1.5), q[0], 0.02);
+    try std.testing.expect(p.onto(Flat{}, 0.5, 0.4, false) == null);
 }
 
 test inside {

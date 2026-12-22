@@ -47,4 +47,5 @@ pub fn cover(p: [2]f32, h: f32, slope: f32) Cover {
 
 pub fn place(s: *Scene) !void {
     try meadow.place(s);
+    try @import("headland_rock.zig").place(s);
 }

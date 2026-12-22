@@ -23,7 +23,8 @@ const land = wet ++ behind;
 pub const dune = boulders ++ [_][2]f32{ .{ 300, 350 }, .{ 300, -120 } };
 
 pub fn share(p: [2]f32) f32 {
-    return site.box(p, .{ -260, -60 }, .{ 70, 300 }, 60);
+    // The bay opens on the horizon past the far point.
+    return @max(site.box(p, .{ -900, -60 }, .{ 70, 300 }, 60), site.box(p, .{ -900, 300 }, .{ 330, 900 }, 60));
 }
 
 /// Metres over the still sea.
@@ -45,9 +46,14 @@ pub fn height(p: [2]f32) f32 {
 pub fn cover(p: [2]f32, h: f32, _: f32) Cover {
     const in = if (site.inside(&dune, p)) site.distance(&boulders, p) else 0;
     const scrub = noise.smoothstep(4, 9, in) * noise.smoothstep(1.5, 2.5, h);
-    return .{ .sand = 1 - scrub, .meadow = scrub * 0.5, .litter = scrub * 0.5 };
+    // A dry crust where the wind has been at it longest: near the camera, and in drifts above the tide.
+    const drift = noise.fbm(p[0] / 13, p[1] / 5, 14, 4, 0.5);
+    const dry_sand = if (site.inside(&dry_land, p)) noise.smoothstep(0.5, 4, site.distance(&dry, p)) else 0;
+    const crust = dry_sand * noise.smoothstep(0.1, 0.5, drift + 1.1 * (1 - noise.smoothstep(7, 13, p[1] + 3 * drift)));
+    return .{ .sand = (1 - scrub) * (1 - crust), .crust = (1 - scrub) * crust, .meadow = scrub * 0.5, .litter = scrub * 0.5 };
 }
 
 pub fn place(s: *Scene) !void {
     try plants.place(s);
+    try @import("beach_rock.zig").place(s);
 }
