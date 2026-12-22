@@ -111,6 +111,8 @@ pub const WorldKind = struct {
     scale: f32 = 1,
     /// The mesh's own `Renderer.far.switch_px`: drawn from its voxel form below this many pixels tall.
     switch_px: ?f32 = null,
+    /// False for small things that need no voxel form: they keep clusters at every distance and block no indirect light.
+    voxels: bool = true,
     /// How its materials move in the wind (`Renderer.setWind`): the foliage's, those alpha-tested or two-sided, and
     /// the rest's. Still by default.
     wind: ?struct { wood: WindResponse, foliage: WindResponse } = null,
@@ -428,6 +430,7 @@ pub const App = struct {
             };
             const entry = try loaded.getOrPut(self.allocator, k.mesh);
             if (!entry.found_existing) entry.value_ptr.* = try self.addBakedMesh(k.mesh);
+            if (!k.voxels) self.renderer.detail.items[self.renderer.meshes.items[entry.value_ptr.*].baked].voxels = false;
             if (k.switch_px) |px| self.renderer.setSwitch(entry.value_ptr.*, px);
             if (k.wind) |wind| for (self.renderer.baked.items[self.renderer.meshes.items[entry.value_ptr.*].baked].materials, 0..) |m, material| {
                 self.renderer.setWind(entry.value_ptr.*, @intCast(material), if (m.alpha_cutoff > 0 or m.two_sided != 0) wind.foliage else wind.wood);
