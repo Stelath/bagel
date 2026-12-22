@@ -21,6 +21,10 @@ pub const Game = struct {
     /// game names in `App.drawWorld`. Desktop builds install each beside the executable as `ground/<name>.bglm`;
     /// the browser build embeds it.
     ground: []const GroundSource = &.{},
+    /// Files a generator of the project's own writes at build time, which the game reads with `@embedFile(name)`.
+    data: []const Data = &.{},
+
+    pub const Data = struct { name: []const u8, file: std.Build.LazyPath };
 };
 
 /// One layer's textures, baked by tools/bake/ground.zig with the mesh bake's encoders and limits.
@@ -82,7 +86,7 @@ pub fn build(b: *std.Build) void {
     tests.addImport("world_format", worldFormat(b, b));
     const meshoptimizer_lib = meshoptimizer(b, b); // before the loop, so both packages are fetched in one pass
     // The shared-struct test compares Zig layouts with slangc's reflection for every format.
-    for ([_][]const u8{ "cull", "select", "visibility", "resolve", "tone", "atmosphere", "skyprobe", "terrain", "pyramid", "voxel", "terrainshadow", "taa", "canopy", "gi", "water", "grassgen" }) |name| for ([_]Gpu{ .metal, .vulkan, .webgpu }) |gpu| {
+    for ([_][]const u8{ "cull", "select", "visibility", "resolve", "tone", "blur", "atmosphere", "skyprobe", "terrain", "pyramid", "voxel", "terrainshadow", "taa", "canopy", "gi", "water", "sea", "livesides", "falls", "grassgen" }) |name| for ([_]Gpu{ .metal, .vulkan, .webgpu }) |gpu| {
         const slangc, _ = slangCompile(b, b, name, gpu, null) orelse return;
         slangc.addArg("-reflection-json");
         const json = slangc.addOutputFileArg(b.fmt("{s}.json", .{name}));
@@ -220,15 +224,6 @@ fn meshoptimizer(b: *std.Build, engine: *std.Build) ?*std.Build.Step.Compile {
 /// `@import("world_format")`, so the generator and the engine share one definition.
 pub fn worldFormatModule(b: *std.Build) *std.Build.Module {
     return worldFormat(b, b.dependencyFromBuildZig(@This(), .{}).builder);
-}
-
-/// The parts of the engine that need no GPU (src/headless.zig), for a project's tests to import as `@import("bagel")`.
-pub fn headlessModule(b: *std.Build) *std.Build.Module {
-    const engine = b.dependencyFromBuildZig(@This(), .{}).builder;
-    return b.createModule(.{ .root_source_file = engine.path("src/headless.zig"), .imports = &.{
-        .{ .name = "world_format", .module = worldFormat(b, engine) },
-        .{ .name = "baked", .module = bakedModule(b, engine) },
-    } });
 }
 
 fn worldFormat(b: *std.Build, engine: *std.Build) *std.Build.Module {
@@ -378,7 +373,7 @@ fn addWeb(
 }
 
 /// The engine's shaders, each embedded as "shaders/<name>" in the active backend's format.
-const shaders = [_][]const u8{ "cull", "mesh", "select", "visibility", "resolve", "tone", "reference", "furnace", "sampling", "atmosphere", "skylight", "skyprobe", "terrain", "heightprobe", "pyramid", "far", "voxel", "depthprobe", "terrainshadow", "shadowlayer", "taa", "canopy", "gibuild", "giinject", "gi", "giprobe", "irradiance", "meter", "water", "watercopy", "waterprobe", "grassgen", "grass", "contact", "grasslight", "weatherprobe" };
+const shaders = [_][]const u8{ "cull", "mesh", "select", "visibility", "resolve", "tone", "reference", "furnace", "sampling", "atmosphere", "skylight", "skyprobe", "terrain", "heightprobe", "pyramid", "far", "voxel", "depthprobe", "terrainshadow", "shadowlayer", "taa", "canopy", "gibuild", "giinject", "gi", "giprobe", "irradiance", "meter", "water", "sea", "seagrid", "seabands", "livebed", "livestep", "livesides", "liveshape", "livestill", "watercopy", "waterprobe", "falls", "grassgen", "grass", "contact", "grasslight", "weatherprobe", "glare", "glaresun", "blur", "blurtiles", "blurgather" };
 
 /// slangc's target name and the output extension for each backend.
 const shader_formats = std.EnumArray(Gpu, [2][]const u8).init(.{
@@ -388,8 +383,8 @@ const shader_formats = std.EnumArray(Gpu, [2][]const u8).init(.{
 });
 
 /// Shaders built again with defines, as "shaders/<name><suffix>": the variants drawn while there is weather or wind, so
-/// that clear and still weather run exactly the shaders without them. The indirect light's inject takes the clouds'
-/// mean share.
+/// that clear and still weather run exactly the shaders without them; and the tone pass's, while there is a lens or a
+/// grade. The indirect light's inject takes the clouds' mean share.
 const Variant = struct { name: []const u8, suffix: []const u8, defines: []const []const u8 };
 const variants = [_]Variant{
     .{ .name = "mist", .suffix = "_weather", .defines = &.{"WEATHER"} },
@@ -398,6 +393,8 @@ const variants = [_]Variant{
     .{ .name = "terrain", .suffix = "_weather", .defines = &.{"WEATHER"} },
     .{ .name = "canopy", .suffix = "_weather", .defines = &.{"WEATHER"} },
     .{ .name = "water", .suffix = "_weather", .defines = &.{"WEATHER"} },
+    .{ .name = "falls", .suffix = "_weather", .defines = &.{"WEATHER"} },
+    .{ .name = "sea", .suffix = "_weather", .defines = &.{"WEATHER"} },
     .{ .name = "gi", .suffix = "_weather", .defines = &.{"MEAN_CLOUDS"} },
     .{ .name = "skylight", .suffix = "_weather", .defines = &.{"WEATHER"} },
     .{ .name = "giinject", .suffix = "_weather", .defines = &.{"MEAN_CLOUDS"} },
@@ -408,6 +405,7 @@ const variants = [_]Variant{
     .{ .name = "resolve", .suffix = "_weather_wind", .defines = &.{ "WEATHER", "WIND" } },
     .{ .name = "visibility", .suffix = "_wind", .defines = &.{"WIND"} },
     .{ .name = "select", .suffix = "_wind", .defines = &.{"WIND"} },
+    .{ .name = "tone", .suffix = "_lens", .defines = &.{"LENS"} },
     .{ .name = "taa", .suffix = "_wind", .defines = &.{"WIND"} },
     .{ .name = "taa", .suffix = "_motion", .defines = &.{ "WIND", "MOTION" } },
     .{ .name = "grassgen", .suffix = "_wind", .defines = &.{"WIND"} },
@@ -552,6 +550,7 @@ fn entryModule(
         .optimize = optimize,
         .imports = &.{.{ .name = "bagel", .module = bagel }},
     });
+    for (game.data) |d| game_module.addImport(d.name, b.createModule(.{ .root_source_file = d.file }));
 
     return b.createModule(.{
         .root_source_file = engine.path(entry),

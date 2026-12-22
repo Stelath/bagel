@@ -292,6 +292,11 @@ pub const VertexLayout = struct {
 /// vertex shader shades exactly the pixels a first draw won.
 pub const CompareFunction = enum { greater, greater_equal, less, less_equal, always };
 
+/// How a fragment joins what the target holds. `.over` lays its colour over the target's by its alpha, as
+/// `alpha * colour + (1 - alpha) * target`, leaving the target's alpha as it was; `.add` adds the colours and keeps the
+/// greater alpha.
+pub const Blend = enum { none, over, add };
+
 pub const CullMode = enum { none, front, back };
 
 /// What a binding index holds, so backends that need layouts (Vulkan) can build them without reflection.
@@ -323,9 +328,7 @@ pub const RenderPipelineDesc = struct {
     /// Null for a pipeline drawn in passes with no depth target.
     depth: ?DepthState = null,
     cull_mode: CullMode,
-    /// Lays the colour over the target's by the fragment's alpha, as `alpha * colour + (1 - alpha) * target`,
-    /// leaving the target's alpha as it was.
-    blend: bool = false,
+    blend: Blend = .none,
     /// The shader's buffers, textures and samplers in declaration order; binding i is `bindings[i]`.
     bindings: []const Binding,
 };
@@ -337,7 +340,7 @@ pub const MeshPipelineDesc = struct {
     color_format: ?TextureFormat,
     depth: ?DepthState = null,
     cull_mode: CullMode,
-    blend: bool = false,
+    blend: Blend = .none,
     bindings: []const Binding,
     workgroup_size: u32 = 64,
 };

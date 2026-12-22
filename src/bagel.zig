@@ -25,6 +25,8 @@ pub const platform = @import("platform/window.zig");
 pub const Speaker = @import("platform/speaker.zig").Speaker;
 /// The mixer and what it plays, for `App.audio`.
 pub const audio = @import("audio/mixer.zig");
+/// The open air for `App.audio` to play: wind, water, rain, birds and steps, from what a game says lies around.
+pub const nature = @import("audio/nature.zig");
 const input = @import("platform/input.zig");
 /// Keys held, mouse buttons, mouse movement and wheel, as `App.input` holds them.
 pub const Input = input.Input;
@@ -55,7 +57,13 @@ pub const MeshId = @import("render/renderer.zig").MeshId;
 pub const Environment = environment.Environment;
 /// Clouds, fog and wet ground, as `Environment.weather` holds them, with presets.
 pub const Weather = environment.Weather;
+/// What the air is made of, as `Environment.atmosphere` holds it: more haze and a longer way through it pale the sky.
+pub const Atmosphere = environment.Atmosphere;
 pub const ToneCurve = environment.ToneCurve;
+/// Glare, depth of field, softness, vignette and grain, as `Environment.lens` holds them.
+pub const Lens = environment.Lens;
+/// The colour grade after the tone curve, as `Environment.grade` holds it.
+pub const Grade = environment.Grade;
 
 /// A baked world: its index, the ground height on the CPU, and its regions streamed around the camera.
 pub const World = @import("world/world.zig").World;
@@ -111,6 +119,8 @@ pub const WorldKind = struct {
     scale: f32 = 1,
     /// The mesh's own `Renderer.far.switch_px`: drawn from its voxel form below this many pixels tall.
     switch_px: ?f32 = null,
+    /// False for small things that need no voxel form: they keep clusters at every distance and block no indirect light.
+    voxels: bool = true,
     /// How its materials move in the wind (`Renderer.setWind`): the foliage's, those alpha-tested or two-sided, and
     /// the rest's. Still by default.
     wind: ?struct { wood: WindResponse, foliage: WindResponse } = null,
@@ -161,6 +171,15 @@ pub const WorldWater = struct {
     scattering: [3]f32,
 };
 
+/// Falling water, for `App.drawFalls`.
+pub const Strand = @import("render/falls.zig").Strand;
+pub const Sheet = @import("render/falls.zig").Sheet;
+pub const falling = @import("world_format").falling;
+
+/// The sea of `App.drawWorld`: water at one level to the horizon, its waves raised by the wind and running in to the
+/// world's shores. `App.setSea` changes it.
+pub const WorldSea = @import("render/sea.zig").Settings;
+
 pub const WorldDrawing = struct {
     /// Kinds not listed are not drawn.
     kinds: []const WorldKind,
@@ -170,6 +189,8 @@ pub const WorldDrawing = struct {
     canopy: ?WorldCanopy = null,
     /// Null for no water.
     water: ?WorldWater = null,
+    /// Null for no sea.
+    sea: ?WorldSea = null,
 };
 
 /// Only the specified effects change. Set world-dependent options after drawWorld.
@@ -184,6 +205,8 @@ pub const Effects = struct {
     grass: ?bool = null,
     water: ?bool = null,
     ripples: ?bool = null,
+    /// Water near the eye that moves by itself: waves that break and run up, streams that part.
+    live_water: ?bool = null,
     grass_range: ?f32 = null,
     voxel_switch_px: ?f32 = null,
 };
@@ -222,9 +245,15 @@ pub const App = struct {
         if (r.water) |*w| {
             if (options.water) |v| w.on = v;
             if (options.ripples) |v| w.ripples = v;
+            if (options.live_water) |v| w.live.on = v;
         }
         r.cascades.invalidate();
         self.cameraCut();
+    }
+
+    /// Another wind, swell or medium for the sea `drawWorld` was given, or null to hide it; its level stays.
+    pub fn setSea(self: *App, sea: ?WorldSea) void {
+        self.renderer.water.?.sea.?.set(sea);
     }
 
     /// Discard temporal history after a teleport or abrupt change in lighting.
@@ -253,7 +282,10 @@ pub const App = struct {
         r.sky.clouds = .{ 0, 0 };
         r.sky.clouds_at = null;
         r.sky.built = null;
-        if (r.water) |*w| w.time = 0;
+        if (r.water) |*w| {
+            w.time = 0;
+            w.live.restart();
+        }
         for (self.cover.items) |*layer| layer.center = null;
         // From out of the world's reach every region is released, so the next load fills the slots in a first load's order.
         const camera = self.camera.position;
@@ -428,6 +460,7 @@ pub const App = struct {
             };
             const entry = try loaded.getOrPut(self.allocator, k.mesh);
             if (!entry.found_existing) entry.value_ptr.* = try self.addBakedMesh(k.mesh);
+            if (!k.voxels) self.renderer.detail.items[self.renderer.meshes.items[entry.value_ptr.*].baked].voxels = false;
             if (k.switch_px) |px| self.renderer.setSwitch(entry.value_ptr.*, px);
             if (k.wind) |wind| for (self.renderer.baked.items[self.renderer.meshes.items[entry.value_ptr.*].baked].materials, 0..) |m, material| {
                 self.renderer.setWind(entry.value_ptr.*, @intCast(material), if (m.alpha_cutoff > 0 or m.two_sided != 0) wind.foliage else wind.wood);
@@ -455,7 +488,10 @@ pub const App = struct {
             if (g.flowers) |map_name| l.flowers = try w.readMap(self.allocator, map_name);
         }
         try self.renderer.drawWorld(self.allocator, w, kinds, layers);
-        if (d.water) |water| try self.renderer.drawWater(self.allocator, w.stream, w.ground, .{ .absorption = water.absorption, .scattering = water.scattering });
+        if (d.water != null or d.sea != null) {
+            const medium: WorldWater = d.water orelse .{ .absorption = @splat(0), .scattering = @splat(0) };
+            try self.renderer.drawWater(self.allocator, if (d.water != null) w.stream else &.{}, w.ground, .{ .absorption = medium.absorption, .scattering = medium.scattering }, d.sea);
+        }
         const c = d.canopy orelse return;
         if (w.radius < c.handover + self.renderer.far.handover_band) {
             std.log.err("drawWorld: the world's radius, {d} m, ends before the canopy's hand-over and its band, {d} m", .{ w.radius, c.handover + self.renderer.far.handover_band });
@@ -469,6 +505,12 @@ pub const App = struct {
             std.log.err("drawWorld: canopy maps '{s}' and '{s}': {t}", .{ c.shape, c.look, err });
             return err;
         };
+    }
+
+    /// Draws falling water, `strands` that drop free of a lip and `sheets` that run over rock and ground, in place of any
+    /// drawn before; it moves with `environment.seconds`.
+    pub fn drawFalls(self: *App, strands: []const Strand, sheets: []const Sheet) !void {
+        try self.renderer.drawFalls(self.allocator, strands, sheets);
     }
 
     /// Updates the world until every region within its radius of the camera is loaded and on the GPU. For

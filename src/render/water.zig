@@ -4,12 +4,17 @@
 //! are outside the frustum, past `range` or hidden by the height field, and the pass is skipped when none is left.
 //! The pass copies the scene into a target of its own (shaders/watercopy.slang) and draws the ribbon over the copy,
 //! reading the scene's colour and depth; what reads the scene afterwards reads that target in its place.
+//! A sea (src/render/sea.zig) is drawn in the same pass, before the ribbon; it adds a depth of its own.
 
 const std = @import("std");
 const gpu = @import("../gpu.zig");
 const math = @import("../math/math.zig");
 const format = @import("world_format");
 const lod = @import("lod.zig");
+const Sea = @import("sea.zig").Sea;
+const Live = @import("live.zig").Live;
+const Terrain = @import("terrain.zig").Terrain;
+const View = @import("renderer.zig").View;
 
 /// What a game names for its water, per metre, by colour.
 pub const Medium = struct { absorption: [3]f32, scattering: [3]f32 };
@@ -22,6 +27,16 @@ pub const Uniform = extern struct {
     ripples: f32,
     responsive: f32,
     _pad0: u32 = 0,
+
+    pub fn of(m: Medium, time: f32, ripples: bool) Uniform {
+        return .{
+            .absorption = m.absorption ++ [1]f32{0},
+            .scattering = m.scattering ++ [1]f32{0},
+            .time = time,
+            .ripples = if (ripples) 1 else 0,
+            .responsive = responsive,
+        };
+    }
 };
 
 /// A section of the ribbon every this many points of a line, which lie about 0.44 m apart: about a metre.
@@ -48,8 +63,8 @@ pub const clock_step = 1.0 / 60.0;
 const ripple_side = 256;
 const ripple_waves = 48;
 
-/// Of shaders/water.slang: 8 sampled textures and 1 storage buffer with the sky's.
-pub const own_bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .texture, .texture, .texture, .sampler, .texture, .texture };
+/// Of shaders/water.slang: 10 sampled textures and 1 storage buffer with the sky's.
+pub const own_bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .texture, .texture, .texture, .sampler, .texture, .texture, .uniform, .texture, .texture };
 
 /// A run of up to `chunk_sections` sections of one line: its bounds, its indices and the points the height field is
 /// tested at.
@@ -175,7 +190,7 @@ fn hidden(ground: format.Ground, eye: math.Vec3, q: math.Vec3) bool {
 }
 
 /// Whether the box is on the inner side of every plane, by its corner furthest along each plane's normal.
-fn inFrustum(min: math.Vec3, max: math.Vec3, planes: [6]math.Vec4) bool {
+pub fn inFrustum(min: math.Vec3, max: math.Vec3, planes: [6]math.Vec4) bool {
     for (planes) |p| {
         const corner: math.Vec3 = .{ if (p[0] >= 0) max[0] else min[0], if (p[1] >= 0) max[1] else min[1], if (p[2] >= 0) max[2] else min[2] };
         if (math.dot(math.xyz(p), corner) + p[3] < 0) return false;
@@ -266,6 +281,9 @@ pub const Water = struct {
     /// `pipeline` under weather (shaders/water.slang built with WEATHER), with the same group.
     weather_pipeline: gpu.RenderPipeline,
     copy_pipeline: gpu.RenderPipeline,
+    sea: ?Sea,
+    /// The water near the eye, which moves by itself.
+    live: Live,
 
     /// The water's target at the scene's size and the groups that read it, rebuilt with the renderer's targets.
     pub const Target = struct {
@@ -275,14 +293,15 @@ pub const Water = struct {
         /// The tone pass's and the exposure meter's, reading `texture` in the scene's place.
         tone_group: gpu.BindGroup,
         meter_group: gpu.BindGroup,
+        sea: ?Sea.Target,
     };
 
     /// What reads the scene after the water: the tone pass and the exposure meter, with what else they bind.
     pub const Readers = struct { tone: gpu.RenderPipeline, meter: gpu.ComputePipeline, tone_uniform: gpu.Buffer, adapted: gpu.Buffer };
 
-    /// The water along `lines` over `ground`, both of which must outlive it; `sky` is the sky's bindings, last in
-    /// the water's pipeline.
-    pub fn init(d: *gpu.Device, allocator: std.mem.Allocator, lines: []const format.StreamLine, ground: format.Ground, medium: Medium, comptime sky: anytype) !Water {
+    /// The water along `lines` over `ground`, both of which must outlive it, and `terrain`, which draws that ground; `sky` is the sky's bindings, last in
+    /// the water's pipeline. `sea` goes with it; its pass has a depth, which the ribbon neither tests nor writes.
+    pub fn init(d: *gpu.Device, allocator: std.mem.Allocator, lines: []const format.StreamLine, ground: format.Ground, terrain: *const Terrain, medium: Medium, sea: ?Sea, comptime sky: anytype) !Water {
         const r = try ribbon(allocator, lines);
         defer allocator.free(r.vertices);
         defer allocator.free(r.indices);
@@ -301,19 +320,23 @@ pub const Water = struct {
             .fragment_entry = "fs_main",
             .color_format = .rgba16_float,
             .cull_mode = .none,
+            .depth = if (sea != null) .{ .compare = .always, .write = false } else null,
             .bindings = &(own_bindings ++ sky),
         };
         const pipeline = try d.createRenderPipeline(shading);
         shading.module = try d.createShaderModule(@embedFile("shaders/water_weather"));
+        const vertices = try upload(d, if (r.vertices.len > 0) std.mem.sliceAsBytes(r.vertices) else &@as([32]u8, @splat(0)), .{ .storage = true, .copy_dst = true });
         return .{
+            .live = try .init(d, ground, .{ .uniform = terrain.uniform_buffer, .heights = terrain.heights }, vertices, if (sea) |s| s.shore_map else null),
             .levels = levels,
+            .sea = sea,
             .medium = medium,
             .ground = ground,
             .chunks = r.chunks,
             .sections = r.sections,
             .triangles = @intCast(r.indices.len / 3),
             .visible = visible,
-            .vertices = try upload(d, if (r.vertices.len > 0) std.mem.sliceAsBytes(r.vertices) else &@as([32]u8, @splat(0)), .{ .storage = true, .copy_dst = true }),
+            .vertices = vertices,
             .indices = try upload(d, if (r.indices.len > 0) std.mem.sliceAsBytes(r.indices) else &@as([4]u8, @splat(0)), .{ .index = true, .copy_dst = true }),
             .args = try upload(d, std.mem.sliceAsBytes(args), .{ .indirect = true, .copy_dst = true }),
             .ripple_map = try rippleMap(d, allocator),
@@ -343,40 +366,42 @@ pub const Water = struct {
         const texture = try d.createTexture(.{ .width = size[0], .height = size[1], .format = .rgba16_float, .usage = .{ .render_target = true, .sampled = true, .copy_src = true } });
         return .{
             .texture = texture,
+            .sea = if (self.sea) |*s| try s.target(d, size, view, scene, depth, &self.live, sky) else null,
             .copy_group = try d.createBindGroup(self.copy_pipeline, &.{.{ .texture = scene }}),
             .group = try d.createBindGroup(self.pipeline, &([_]gpu.Resource{
                 .{ .buffer = view },                 .{ .buffer = self.uniform },                                     .{ .buffer = self.vertices },
                 .{ .texture = scene },               .{ .texture = depth },                                           .{ .texture = self.ripple_map },
                 .{ .sampler = self.ripple_sampler }, .{ .texture = if (canopy) |c| c.horizons else self.ripple_map }, .{ .texture = if (canopy) |c| c.look else self.ripple_map },
+                .{ .buffer = self.live.uniform },    .{ .texture = self.live.shape },                                 .{ .texture = self.live.flow },
             } ++ sky)),
             .tone_group = try d.createBindGroup(readers.tone, &.{ .{ .buffer = readers.tone_uniform }, .{ .texture = texture }, .{ .buffer = readers.adapted } }),
             .meter_group = try d.createBindGroup(readers.meter, &.{ .{ .buffer = readers.tone_uniform }, .{ .texture = texture }, .{ .buffer = readers.adapted } }),
         };
     }
 
-    /// Steps the clock and keeps the chunks `v` may see; true when the pass is to be drawn.
-    pub fn prepare(self: *Water, d: *gpu.Device, v: lod.View) bool {
+    /// Steps the clock, and the sea to `seconds` of the environment's, and keeps the chunks `view` may see; true when the pass is to be drawn.
+    pub fn prepare(self: *Water, d: *gpu.Device, view: View, seconds: f64) bool {
+        const v = view.lod;
         self.time += self.step;
         self.visible_count = if (self.on) visibleChunks(self.chunks, if (self.hills) self.ground else null, v, self.visible) else 0;
-        if (self.visible_count == 0) return false;
-        const m = self.medium;
-        d.writeBuffer(self.uniform, 0, std.mem.asBytes(&Uniform{
-            .absorption = .{ m.absorption[0], m.absorption[1], m.absorption[2], 0 },
-            .scattering = .{ m.scattering[0], m.scattering[1], m.scattering[2], 0 },
-            .time = self.time,
-            .ripples = if (self.ripples) 1 else 0,
-            .responsive = responsive,
-        }));
+        const sea = if (self.sea) |*s| self.on and s.prepare(d, view, seconds, self.ripples) else false;
+        if (self.visible_count == 0 and !sea) return false;
+        _ = self.live.prepare(d, v.eye, view.ray[2], seconds, if (self.sea) |*s| s.state(seconds) else null, &self.levels);
+        if (self.visible_count == 0) return true;
+        d.writeBuffer(self.uniform, 0, std.mem.asBytes(&Uniform.of(self.medium, self.time, self.ripples)));
         return true;
     }
 
     /// The copy of the scene and the ribbon's kept chunks over it, into `t.texture`, in one pass; with the weather
     /// variant if `weather`.
     pub fn draw(self: *const Water, frame: *gpu.Frame, t: Target, weather: bool) void {
-        var pass = frame.beginRenderPass(.{ .color = .{ .texture = t.texture } });
-        pass.setPipeline(self.copy_pipeline);
-        pass.setBindGroup(t.copy_group);
-        pass.draw(3, 1);
+        var pass = frame.beginRenderPass(.{ .color = .{ .texture = t.texture }, .depth = if (t.sea) |s| .{ .texture = s.depth } else null });
+        if (self.sea) |*s| s.draw(&pass, t.sea.?, weather) else {
+            pass.setPipeline(self.copy_pipeline);
+            pass.setBindGroup(t.copy_group);
+            pass.draw(3, 1);
+        }
+        if (self.visible_count == 0) return pass.end();
         pass.setPipeline(if (weather) self.weather_pipeline else self.pipeline);
         pass.setBindGroup(t.group);
         pass.setIndexBuffer(self.indices);
@@ -497,7 +522,6 @@ test "chunks: dropped outside the frustum, past the range and behind the hills" 
     const r = try ribbon(testing.allocator, &lines);
     defer r.deinit(testing.allocator);
     const size: [2]u32 = .{ 640, 480 };
-    const View = @import("renderer.zig").View;
     var out: [8]u32 = undefined;
     const along: View = .init(size, .{ -10, 1.7, 0 }, .{ 0, 1.7, 0 }, std.math.pi / 3.0, 0.1);
     try testing.expectEqual(@as(usize, 3), visibleChunks(r.chunks, null, along.lod, &out));

@@ -140,7 +140,7 @@ fn pattern(p: Pattern, u: f32, v: f32) [2]f32 {
     };
 }
 
-fn smooth(e0: f32, e1: f32, x: f32) f32 {
+pub fn smooth(e0: f32, e1: f32, x: f32) f32 {
     const t = std.math.clamp((x - e0) / (e1 - e0), 0, 1);
     return t * t * (3 - 2 * t);
 }
@@ -179,7 +179,7 @@ fn value(u: f32, v: f32, period: u32, stretch: u32, seed: u32) f32 {
     return (a + (b - a) * sx) * (1 - sy) + (c + (d - c) * sx) * sy;
 }
 
-fn fbm(u: f32, v: f32, period: u32, stretch: u32, octaves: u32, seed: u32) f32 {
+pub fn fbm(u: f32, v: f32, period: u32, stretch: u32, octaves: u32, seed: u32) f32 {
     var sum: f32 = 0;
     var amp: f32 = 1;
     var norm: f32 = 0;
@@ -224,22 +224,23 @@ fn cells(u: f32, v: f32, period: u32, seed: u32) struct { f1: f32, f2: f32, id: 
     return .{ .f1 = f1, .f2 = f2, .id = id };
 }
 
-fn unorm(x: f32) u8 {
+pub fn unorm(x: f32) u8 {
     return @intFromFloat(@round(std.math.clamp(x, 0, 1) * 255));
 }
 
-fn srgb(l0: f32) u8 {
+pub fn srgb(l0: f32) u8 {
     const l = std.math.clamp(l0, 0, 1);
     return unorm(if (l <= 0.0031308) l * 12.92 else 1.055 * std.math.pow(f32, l, 1.0 / 2.4) - 0.055);
 }
 
-/// An RGBA PNG of `side` square `rgba`, its image data in stored (uncompressed) deflate blocks.
-fn png(gpa: std.mem.Allocator, rgba: []const u8) ![]u8 {
+/// An RGBA PNG of a square `rgba`, its image data in stored (uncompressed) deflate blocks.
+pub fn png(gpa: std.mem.Allocator, rgba: []const u8) ![]u8 {
+    const width: u32 = @intCast(std.math.sqrt(rgba.len / 4));
     var raw: std.ArrayList(u8) = .empty;
     defer raw.deinit(gpa);
-    for (0..side) |y| {
+    for (0..width) |y| {
         try raw.append(gpa, 0);
-        try raw.appendSlice(gpa, rgba[y * side * 4 ..][0 .. side * 4]);
+        try raw.appendSlice(gpa, rgba[y * width * 4 ..][0 .. width * 4]);
     }
     var z: std.ArrayList(u8) = .empty;
     defer z.deinit(gpa);
@@ -259,8 +260,8 @@ fn png(gpa: std.mem.Allocator, rgba: []const u8) ![]u8 {
     errdefer file.deinit(gpa);
     try file.appendSlice(gpa, "\x89PNG\r\n\x1a\n");
     var ihdr: [13]u8 = undefined;
-    std.mem.writeInt(u32, ihdr[0..4], side, .big);
-    std.mem.writeInt(u32, ihdr[4..8], side, .big);
+    std.mem.writeInt(u32, ihdr[0..4], width, .big);
+    std.mem.writeInt(u32, ihdr[4..8], width, .big);
     ihdr[8..].* = .{ 8, 6, 0, 0, 0 };
     for ([_]struct { []const u8, []const u8 }{ .{ "IHDR", &ihdr }, .{ "IDAT", z.items }, .{ "IEND", "" } }) |c| {
         try file.appendSlice(gpa, &std.mem.toBytes(std.mem.nativeToBig(u32, @intCast(c[1].len))));

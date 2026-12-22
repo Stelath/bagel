@@ -1,19 +1,26 @@
 //! The engine's CPU-only tests, run by `zig build test` at the engine root.
 
 test {
+    _ = @import("audio/air.zig");
+    _ = @import("audio/birds.zig");
     _ = @import("audio/mixer.zig");
+    _ = @import("audio/nature.zig");
+    _ = @import("audio/shore.zig");
     _ = @import("math/math.zig");
     _ = @import("platform/input.zig");
     _ = @import("render/canopy.zig");
     _ = @import("render/clouds.zig");
     _ = @import("render/cull.zig");
     _ = @import("render/environment.zig");
+    _ = @import("render/falls.zig");
+    _ = @import("render/lens.zig");
     _ = @import("render/lod.zig");
     _ = @import("render/mesh.zig");
     _ = @import("render/shared.zig");
     _ = @import("render/shadow.zig");
     _ = @import("render/terrain.zig");
     _ = @import("render/water.zig");
+    _ = @import("render/sea.zig");
     _ = @import("render/wind.zig");
     _ = @import("world/world.zig");
     _ = @import("world/scatter.zig");

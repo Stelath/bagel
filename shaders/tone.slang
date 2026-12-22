@@ -1,10 +1,53 @@
 // The last pass: exposure, then the tone curve, from the scene-referred colour target to the surface, which is
-// not sRGB-encoded by its format.
+// not sRGB-encoded by its format. Built again with LENS, which adds what the lens does to the light before the curve
+// and the grade and the film's grain after it (src/render/lens.zig).
 import shared;
 
 ConstantBuffer<Tone> tone;
 Texture2D<float4> scene;
 StructuredBuffer<float> adapted; // shaders/meter.slang's: EV below open ground the scene's light sits, as followed
+#ifdef LENS
+ConstantBuffer<Lens> lens;
+Texture2D<float4> glare; // shaders/glare.slang's, a quarter of the surface's size
+SamplerState lens_sampler; // linear, clamped to the edges
+StructuredBuffer<float> sun_seen; // shaders/glaresun.slang's: the share of the sun's disc in sight
+
+/// The scene around `uv` as a soft lens draws it: a disc of 8 taps growing towards the corners, where the colours part too.
+float3 softened(float2 uv, float2 size, float2 out_ndc, float radius) {
+    float2 along = normalize(out_ndc * size + 1e-6);
+    float3 sum = 0, weights = 0;
+    for (uint i = 0; i < 8; i++) {
+        float angle = i * 2.39996323;
+        float2 o = sqrt((i + 0.5) / 8) * float2(cos(angle), sin(angle));
+        // Blue is drawn a little larger than red, so its light here comes from nearer the centre.
+        float3 w = 1 + dot(out_ndc, out_ndc) * dot(o, along) * float3(0.45, 0, -0.45);
+        sum += w * scene.SampleLevel(lens_sampler, uv + o * radius / size, 0).rgb;
+        weights += w;
+    }
+    return sum / weights;
+}
+
+/// Display values through the grade, then the grain.
+float3 finish(float3 c, float2 pixel) {
+    const float3 luma = float3(0.2126, 0.7152, 0.0722);
+    c = float3(dot(lens.mix_r.rgb, c), dot(lens.mix_g.rgb, c), dot(lens.mix_b.rgb, c));
+    c = pow(max(c * lens.slope.rgb + lens.offset.rgb, 0), lens.power.rgb);
+    float y = dot(c, luma);
+    c = lerp(y.xxx, c, lens.mix_r.w);
+    if (lens.grain > 0) {
+        // Another part of the noise every frame, of about unit deviation; most in the mid-tones, none in black or white.
+        float n = 5 * valueNoise(pixel / lens.grain_cell + 1000 * float2(hash01(uint2(lens.frame, 0), 5), hash01(uint2(lens.frame, 1), 5)), 4096) - 2.5;
+        y = saturate(y);
+        c += lens.grain * 4 * y * (1 - y) * n;
+    }
+    // Wide glare is smoother than 8 bits.
+    return saturate(c + (frac(52.9829189 * frac(dot(pixel, float2(0.06711056, 0.00583715)))) - 0.5) / 255);
+}
+#else
+float3 finish(float3 c, float2 pixel) {
+    return c;
+}
+#endif
 
 /// AgX (Sobotka), the common minimal fit by Wrensch: the default look, sigmoid fitted to 6th order. Its output
 /// is already encoded for the display.
@@ -51,7 +94,23 @@ float4 vs_main(uint vid : SV_VertexID) : SV_Position {
 [shader("fragment")]
 float4 fs_main(float4 position : SV_Position) : SV_Target {
     float3 c = scene.Load(int3(int2(position.xy), 0)).rgb * (tone.exposure * exp2(-adapted[0]));
-    if (tone.curve == 1) return float4(srgbEncode(acesFitted(c)), 1);
+#ifdef LENS
+    float2 lens_size;
+    scene.GetDimensions(lens_size.x, lens_size.y);
+    float2 uv = position.xy / lens_size;
+    float2 ndc = float2(uv.x * 2 - 1, 1 - uv.y * 2);
+    // Of the way to the corners, squared.
+    float out2 = dot(ndc, ndc) * 0.5;
+    float radius = lerp(lens.softness, lens.corner_softness, out2);
+    if (radius > 0) c = softened(uv, lens_size, float2(ndc.x, -ndc.y), radius) * (tone.exposure * exp2(-adapted[0]));
+    // What reaches the film: the share not scattered, and what is scattered here from elsewhere.
+    float3 direct = lens.white.rgb * ((1 - lens.glare) * exp2(-lens.vignette * out2));
+    float3 to_sun = normalize(lens.ray_z.xyz + ndc.x * lens.ray_x.xyz + ndc.y * lens.ray_y.xyz) - lens.sun.xyz;
+    float3 scattered = lens.glare * glare.SampleLevel(lens_sampler, uv, 0).rgb + lens.sun_glare.rgb * (sun_seen[0] / (dot(to_sun, to_sun) + 1e-4));
+    scattered *= lens.white.rgb * (tone.exposure * exp2(-adapted[0] - lens.vignette * out2));
+    c = c * direct + scattered;
+#endif
+    if (tone.curve == 1) return float4(finish(srgbEncode(acesFitted(c)), position.xy), 1);
     float3 mapped = agx(c);
     if (tone.curve == 2) {
         // Smooth S curve, preserving both endpoints of the display range.
@@ -73,11 +132,18 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
         [unroll] for (int j=0; j<4; j++) {
             float3 neighbour = scene.Load(int3(clamp(p + offsets[j], int2(0,0), last), 0)).rgb;
             neighbour *= exposure;
+#ifdef LENS
+            neighbour = neighbour * direct + scattered;
+#endif
             product *= 0.015 + max(0, dot(neighbour,luma));
             // Short, soft halation from bright gaps between the leaves.
             bloom += min(max(neighbour - 0.8, 0), 3);
         }
         float detail = clamp(log2(0.015 + max(y,0)) - log2(product) * 0.25, -0.9, 0.9);
+#ifdef LENS
+        // A soft lens leaves no such detail.
+        detail *= saturate(1 - radius);
+#endif
         mapped = agx(c * exp2(0.24 * detail) + 0.004 * bloom);
         float gray = dot(mapped, luma);
         mapped = lerp(mapped, mapped * mapped * (3 - 2 * mapped), lerp(0.32, 0.72, smoothstep(0.12, 0.46, gray)));
@@ -90,5 +156,5 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
         const float floor_level = 0.03;
         mapped = saturate((mapped - floor_level) / (1 - floor_level));
     }
-    return float4(mapped, 1);
+    return float4(finish(mapped, position.xy), 1);
 }

@@ -22,9 +22,10 @@
 //! 4. Shading, into a 16-bit float target in linear scene-referred light: the resolve shades every pixel once
 //!    from its id, or gives it the sky; then plain meshes, the terrain and the splats draw forward into the same
 //!    colour and depth targets, the last two shading only the pixels they won in the visibility passes.
-//! 5. Water, while any of it may be seen: a copy of the scene with the water drawn over it (src/render/water.zig),
-//!    which everything after reads in the scene's place.
-//! 6. Tone: exposure and the tone curve, into the surface.
+//! 5. Falling water, while any of it may be seen, over the scene (src/render/falls.zig). Then water, likewise: a copy of
+//!    the scene with the water drawn over it (src/render/water.zig), which everything after reads in the scene's place.
+//! 6. Tone: exposure and the tone curve, into the surface; with a lens or a grade (`Environment.lens`, `.grade`), its
+//!    variant from src/render/lens.zig, whose depth of field comes before the anti-aliasing and whose glare after it.
 
 const std = @import("std");
 const gpu = @import("../gpu.zig");
@@ -46,8 +47,12 @@ const gi = @import("gi.zig");
 const Meter = @import("meter.zig").Meter;
 const world = @import("../world/world.zig");
 const Taa = @import("taa.zig").Taa;
+const Lens = @import("lens.zig").Lens;
 const wind = @import("wind.zig");
 const water = @import("water.zig");
+const falls = @import("falls.zig");
+const live = @import("live.zig");
+const sea_layer = @import("sea.zig");
 const world_format = @import("world_format");
 
 pub const Instance = shared.Instance;
@@ -238,7 +243,7 @@ pub const Renderer = struct {
     /// `lod.clusterBounds` of each mesh in `baked`.
     bounds: std.ArrayList([]lod.Bounds) = .empty,
     /// Built before the first frame and again before the frame after any baked mesh or instance is added.
-    stream: ?Stream = null,
+    stream: ?*Stream = null, // apart: it is most of the renderer, which a Debug build copies about as it sets up
     stale: bool = true,
     /// The largest side in texels a material texture is drawn at, a power of two; larger ones lose their finest
     /// levels. Read when the stream is built.
@@ -268,10 +273,17 @@ pub const Renderer = struct {
     meter: Meter,
     /// Temporal anti-aliasing and render scale, on by default: `taa.on`, `taa.scale`, and `taa.cut()` when the camera jumps.
     taa: Taa,
+    /// Made with the first frame that has a lens or a grade, so a game without either compiles none of it.
+    lens: ?Lens = null,
+    /// Off, the environment's lens, or its grade but for the white balance, is left out, for diagnostics.
+    lens_on: bool = true,
+    grade_on: bool = true,
     frame_seconds: f32 = 1.0 / 60.0,
     last_wind: ?shared.Wind = null,
     /// The world's water, from `drawWater` on: `water.on`, `water.ripples`.
     water: ?water.Water = null,
+    /// Falling water, from `drawFalls` on.
+    falls: ?falls.Falls = null,
 
     const GpuMesh = union(enum) {
         plain: struct { vertices: gpu.Buffer, indices: gpu.Buffer, index_count: u32, bounds: math.Vec4, color: [3]f32 },
@@ -364,6 +376,7 @@ pub const Renderer = struct {
         meter_group: gpu.BindGroup,
         /// With water: its target and the groups that read it.
         water: ?water.Water.Target,
+        falls: ?falls.Falls.Groups,
         /// Selection's pass one, its walk and pass two, which read the stream and the pyramid.
         select_groups: [3]gpu.BindGroup,
         /// The pyramid's levels at this size, and its batched 4-level compute passes.
@@ -579,7 +592,7 @@ pub const Renderer = struct {
             self.wind_pipelines = p;
         }
         const p = &self.wind_pipelines.?;
-        const s = &self.stream.?;
+        const s = self.stream.?;
         if (s.wind_groups == null) {
             var groups: [2 * list_count]gpu.BindGroup = undefined;
             for (&groups, s.visibility_groups, self.list_buffers, 0..) |*g, own, list, i| g.* = if (i & 2 != 0) own else try d.createBindGroup(p.visibility[i % list_count], &.{
@@ -625,8 +638,10 @@ pub const Renderer = struct {
         self.sets.deinit(allocator);
         if (self.terrain) |*t| t.deinit(allocator);
         if (self.streamed) |*s| s.deinit(allocator);
+        if (self.stream) |s| allocator.destroy(s);
         if (self.canopy) |*c| c.deinit(allocator);
         if (self.water) |*w| w.deinit(allocator);
+        if (self.falls) |*f| f.deinit(allocator);
         if (self.grass) |*g| g.deinit(allocator);
     }
 
@@ -662,11 +677,30 @@ pub const Renderer = struct {
     }
 
     /// Draws water of `medium` along the stream `lines` (`World.stream`) of the world `drawWorld` draws, whose
-    /// `ground` hides it from the eye, from the next frame on. Both must outlive the renderer.
-    pub fn drawWater(self: *Renderer, allocator: std.mem.Allocator, lines: []const world_format.StreamLine, ground: world_format.Ground, medium: water.Medium) !void {
+    /// `ground` hides it from the eye, and a sea if given, from the next frame on. Both must outlive the renderer.
+    pub fn drawWater(self: *Renderer, allocator: std.mem.Allocator, lines: []const world_format.StreamLine, ground: world_format.Ground, medium: water.Medium, sea: ?sea_layer.Settings) !void {
         if (self.water) |*w| w.deinit(allocator);
-        self.water = try .init(self.device, allocator, lines, ground, medium, sky_bindings);
+        self.water = try .init(self.device, allocator, lines, ground, &self.terrain.?, medium, if (sea) |s| try .init(self.device, allocator, ground, s, sky_bindings) else null, sky_bindings);
+        self.stirWater();
         if (self.targets) |t| try self.buildTargets(t.size);
+    }
+
+    /// Draws `strands` and `sheets` of falling water, in place of any before, from the next frame on.
+    pub fn drawFalls(self: *Renderer, allocator: std.mem.Allocator, strands: []const falls.Strand, sheets: []const falls.Sheet) !void {
+        const new: falls.Falls = try .init(self.device, allocator, strands, sheets, sky_bindings);
+        if (self.falls) |*f| f.deinit(allocator);
+        self.falls = new;
+        self.stirWater();
+        if (self.targets) |t| try self.buildTargets(t.size);
+    }
+
+    /// Where the strands land in the live water they stir it.
+    fn stirWater(self: *Renderer) void {
+        const w = if (self.water) |*w| w else return;
+        const f = if (self.falls) |*f| f else return w.live.setPours(&.{});
+        var pours: [falls.max_strands]live.Pour = undefined;
+        for (pours[0..f.strands.len], f.strands) |*p, s| p.* = s.foot();
+        w.live.setPours(pours[0..f.strands.len]);
     }
 
     /// Uploads what one `World.update` changed, before the frame that should show it.
@@ -801,7 +835,10 @@ pub const Renderer = struct {
     }
 
     /// Culls, selects and draws the scene, building targets and buffers on demand.
-    pub fn render(self: *Renderer, allocator: std.mem.Allocator, frame: *gpu.Frame, unjittered: View, environment: Environment) !void {
+    pub fn render(self: *Renderer, allocator: std.mem.Allocator, frame: *gpu.Frame, unjittered: View, wanted: Environment) !void {
+        var environment = wanted;
+        if (!self.lens_on) environment.lens = .{};
+        if (!self.grade_on) environment.grade = .{ .white = environment.grade.white };
         const d = self.device;
         if (!self.taa.on) self.taa.cut();
         const size = self.taa.sceneSize(d.size());
@@ -1007,11 +1044,24 @@ pub const Renderer = struct {
         if (grass) |g| g.draw(&pass, if (weather) g.pipelines().weather_draw else g.pipelines().draw, g.group);
         pass.end();
 
+        if (self.falls) |*f| if (f.prepare(d, v, environment.seconds)) {
+            self.label("falls");
+            f.draw(frame, targets.scene, targets.falls.?, weather);
+        };
+
         var scene = targets.scene;
         var tone_group = targets.tone_group;
         var meter_group = targets.meter_group;
-        if (self.water) |*w| if (w.prepare(d, v)) {
+        var depth = targets.depth;
+        if (self.water) |*w| if (w.prepare(d, view, environment.seconds)) {
             const t = targets.water.?;
+            w.live.draw(self, frame, w.indices, w.args, w.chunks.len);
+            if (w.sea) |*s| {
+                self.label("sea waves");
+                self.label("sea grid");
+                s.drawWaves(frame, t.sea.?);
+                depth = t.sea.?.depth;
+            }
             self.label("water");
             w.draw(frame, t, weather);
             scene = t.texture;
@@ -1020,18 +1070,33 @@ pub const Renderer = struct {
         };
         self.label("meter");
         self.meter.draw(frame, meter_group);
+        const lens = if (Lens.wanted(environment)) lens: {
+            if (self.lens == null) self.lens = try .init(d);
+            const l = &self.lens.?;
+            try l.prepare(d, unjittered, view.lod.proj_px, environment, size, self.frame_seconds, !self.taa.on or self.taa.last == null);
+            if (environment.lens.aperture > 0) {
+                scene = try l.blur(d, frame, scene, depth, size);
+                for (0..4) |_| self.label("depth of field");
+            }
+            break :lens l;
+        } else null;
         if (self.taa.on) {
             self.label(if (self.taa.method == .taa) "taa" else "motion");
             const moving: ?Taa.Wind = if (self.taa.method != .taa or self.taa.transform_count != 0 or wind.on(self.taa.last_wind) or windy or (grass != null and wind.on(self.wind_now))) .{ .wind = self.wind_now, .opaque_scene = targets.scene, .resources = .{
                 .{ .texture = targets.ids },                                  .{ .buffer = stream.draws },    .{ .buffer = stream.clusters }, .{ .buffer = stream.instances },                        .{ .buffer = stream.materials },
                 .{ .buffer = if (grass) |g| g.blades else stream.instances }, .{ .buffer = stream.vertices }, .{ .buffer = stream.indices },  .{ .buffer = self.taa.transforms orelse stream.draws },
             } } else null;
-            tone_group = try self.taa.draw(d, frame, unjittered, scene, targets.depth, environment.exposureScale() * light_unit, self.tone_pipeline, self.tone_buffer, self.meter.adapted, moving, self.frame_seconds);
+            tone_group = try self.taa.draw(d, frame, unjittered, scene, depth, environment.exposureScale() * light_unit, self.tone_pipeline, self.tone_buffer, self.meter.adapted, moving, self.frame_seconds);
             if (self.taa.native != null) self.label(@tagName(self.taa.method));
+        }
+        if (lens) |l| {
+            const from = if (self.taa.on) self.taa.resolved() else scene;
+            if (environment.lens.glare > 0) for (0..try l.spread(d, frame, scene, depth, from)) |_| self.label("glare");
+            tone_group = try l.toneGroup(d, self.tone_buffer, from, self.meter.adapted);
         }
         pass = frame.beginRenderPass(.{});
         self.label("tone");
-        pass.setPipeline(self.tone_pipeline);
+        pass.setPipeline(if (lens) |l| l.tone else self.tone_pipeline);
         pass.setBindGroup(tone_group);
         pass.draw(3, 1);
         pass.end();
@@ -1129,10 +1194,14 @@ pub const Renderer = struct {
         const d = self.device;
         if (self.targets) |t| {
             for ([_]gpu.Texture{ t.depth, t.ids, t.scene }) |texture| d.destroyTexture(texture);
-            if (t.water) |w| d.destroyTexture(w.texture);
+            if (t.water) |w| {
+                d.destroyTexture(w.texture);
+                if (w.sea) |s| for ([_]gpu.Texture{ s.grid, s.depth }) |texture| d.destroyTexture(texture);
+            }
         }
         self.targets = null;
         self.history = null;
+        if (self.lens) |*l| l.forget(d);
         // Level k is ceil(size / 2^(k+1)), down to one texel.
         var levels: [max_levels]shared.PyramidLevel = undefined;
         var count: usize = 0;
@@ -1164,6 +1233,7 @@ pub const Renderer = struct {
             .tone_group = try d.createBindGroup(self.tone_pipeline, &.{ .{ .buffer = self.tone_buffer }, .{ .texture = scene }, .{ .buffer = self.meter.adapted } }),
             .meter_group = try d.createBindGroup(self.meter.pipeline, &.{ .{ .buffer = self.tone_buffer }, .{ .texture = scene }, .{ .buffer = self.meter.adapted } }),
             .water = if (self.water) |*w| try w.target(d, size, scene, depth, self.view_buffer, self.canopy, self.sky.resources(), .{ .tone = self.tone_pipeline, .meter = self.meter.pipeline, .tone_uniform = self.tone_buffer, .adapted = self.meter.adapted }) else null,
+            .falls = if (self.falls) |*f| try f.groups(d, self.view_buffer, depth, self.sky.resources()) else null,
             .select_groups = try self.selectGroups(),
             .levels = levels,
             .level_count = count,
@@ -1220,7 +1290,7 @@ pub const Renderer = struct {
     }
 
     /// Every material texture array, kind by kind, and the sampler: `material_bindings`.
-    fn materialResources(self: *const Renderer, s: Stream) [kinds.len * size_classes + 1]gpu.Resource {
+    fn materialResources(self: *const Renderer, s: *const Stream) [kinds.len * size_classes + 1]gpu.Resource {
         var r: [kinds.len * size_classes + 1]gpu.Resource = undefined;
         for (0..kinds.len * size_classes) |i| r[i] = .{ .texture = s.arrays[i / size_classes][i % size_classes] };
         r[r.len - 1] = .{ .sampler = self.sampler };
@@ -1397,7 +1467,7 @@ pub const Renderer = struct {
             .far_groups = undefined,
             .voxel_groups = undefined,
         };
-        const material = self.materialResources(s);
+        const material = self.materialResources(&s);
         for (&s.far_groups, [_]gpu.Buffer{ self.list_buffers[0], self.list_buffers[list_count] }) |*g, p| g.* = try d.createBindGroup(self.far_pipeline, &.{
             .{ .buffer = self.view_buffer }, .{ .buffer = p }, .{ .buffer = args }, .{ .buffer = s.retest }, .{ .buffer = s.far_list },
         });
@@ -1485,7 +1555,8 @@ pub const Renderer = struct {
                 s.mesh_voxel_groups = vox_g;
             };
         }
-        self.stream = s;
+        if (self.stream == null) self.stream = try allocator.create(Stream);
+        self.stream.?.* = s;
         self.stale = false;
         if (self.streamed) |*w| w.uploadAll(d, self.worldTarget());
     }

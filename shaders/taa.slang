@@ -260,6 +260,7 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     int2 nearest_at = i;
 #endif
     float responsive = 0;
+    float blurred = 0;
     [unroll] for (int y = -1; y <= 1; y++) {
         [unroll] for (int x = -1; x <= 1; x++) {
             int3 p = int3(clamp(i + int2(x, y), int2(0, 0), last_texel), 0);
@@ -279,6 +280,9 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
                 // The water (shaders/water.slang) writes an alpha over 1 where it moves: at least that much of this frame, so its
                 // ripples do not smear (Unreal's responsive flag).
                 responsive = saturate(sc.a - 1);
+                // Over 2, what the depth of field (shaders/blur.slang) has blurred: smooth, so taken from between the samples.
+                blurred = saturate(sc.a - 2);
+                if (sc.a > 2) responsive = blurred;
             }
             // The nearest surface around, so the edges of near things follow them (Karis 2014).
 #ifdef WIND
@@ -324,6 +328,7 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     float speed = max(flutter, smoothstep(0, 2.5, motion));
     // Motion makes nearest-sample changes visible in fine, high-contrast detail.
     current = lerp(current, filtered, hfloat((taa.sharpness > 0 ? 0.72 : 0.46) * smoothstep(0, 1.2, motion)));
+    current = lerp(current, filtered, hfloat(blurred));
     hfloat sigmas = hfloat(lerp(STILL_SIGMAS, CLIP_SIGMAS, speed));
     low = max(low, mean - sigmas * sigma);
     high = min(high, mean + sigmas * sigma);
@@ -361,7 +366,7 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
             // only when it exceeds variation in the current footprint.
             float lighting = abs(float(h.x-current.x)) / (0.025 + 2.5*float(sigma.x));
             responsive = max(responsive, 0.26*smoothstep(1.0,2.5,lighting));
-            result = lerp(h, current, hfloat(max(max(taa.blend, responsive) * exp(-taa.sharpness * dot(offset, offset)), taa.accumulate)));
+            result = lerp(h, current, hfloat(max(max(taa.blend, responsive) * exp(-taa.sharpness * (1 - blurred) * dot(offset, offset)), taa.accumulate)));
         }
     }
     return float4(expand(rgb(result)), packHistory(own,age));

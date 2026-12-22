@@ -268,14 +268,21 @@ pub const Sky = extern struct {
     /// The weather's, read only by the shaders' weather variants. x the cloud cover, y the optical depth of the
     /// thickest cloud, z the layer's height in metres, w the sun's mean share through it.
     cloud: [4]f32 = .{ 0, 0, 0, 1 },
-    /// xy the clouds' drift in metres, wrapped by the tile; z the share of the map covered, w the covered part's mean
-    /// optical depth.
+    /// xy the clouds' drift in the map's metres, wrapped by the tile; z the share of the map covered, w the covered
+    /// part's mean optical depth.
     cloud_drift: [4]f32 = @splat(0),
     /// Fog and mist: extinction per metre at the base, the base's height and the falloff in metres; fog's w the wetness.
     fog: [4]f32 = .{ 0, 0, 1, 0 },
     mist: [4]f32 = .{ 0, 0, 1, 0 },
     /// rgb `Environment.evenField`, w `Environment.far_ridges`.
     even: [4]f32 = @splat(0),
+    /// `Weather.cloudFrame`.
+    cloud_frame: [4]f32 = .{ 1, 0, 0, 1 },
+    /// x the opacity, y the cover, zw the drift in metres.
+    cirrus: [4]f32 = @splat(0),
+    /// x the haze's extinction per metre at sea level, y the height in metres over which it falls by e, z
+    /// `Weather.cloudScale` across the wind, w the open sky's illuminance on the clouds' tops, of the sun's outside the air.
+    haze: [4]f32 = .{ 0, 1, 0, 0 },
 };
 
 /// What the passes building the sky's tables get (shaders/air.slang): the atmosphere in km and per km.
@@ -351,6 +358,35 @@ pub const Tone = extern struct {
     curve: u32,
     follow: f32,
     rate: f32,
+};
+
+/// What the lens's passes get, as shaders/shared.slang documents it.
+pub const Lens = extern struct {
+    ray_x: [4]f32,
+    ray_y: [4]f32,
+    ray_z: [4]f32,
+    sun: [4]f32,
+    sun_glare: [4]f32,
+    sun_at: [4]f32,
+    mix_r: [4]f32,
+    mix_g: [4]f32,
+    mix_b: [4]f32,
+    slope: [4]f32,
+    offset: [4]f32,
+    power: [4]f32,
+    white: [4]f32,
+    sun_rate: f32,
+    glare: f32,
+    blur: f32,
+    sharp: f32,
+    blur_most: f32,
+    softness: f32,
+    corner_softness: f32,
+    vignette: f32,
+    grain: f32,
+    grain_cell: f32,
+    frame: u32,
+    blur_follow: f32,
 };
 
 pub const DrawArgs = extern struct {
@@ -451,6 +487,9 @@ test "layouts match slangc's reflection" {
         const tone = try parse("tone", format);
         defer tone.deinit();
         try expectLayout(Tone, tone.value, "tone");
+        const blur = try parse("blur", format);
+        defer blur.deinit();
+        try expectLayout(Lens, blur.value, "lens");
         const taa = try parse("taa", format);
         defer taa.deinit();
         try expectLayout(Taa, taa.value, "taa");
@@ -480,6 +519,16 @@ test "layouts match slangc's reflection" {
         defer water.deinit();
         try expectLayout(View, water.value, "view");
         try expectLayout(@import("water.zig").Uniform, water.value, "water");
+        const falls = try parse("falls", format);
+        defer falls.deinit();
+        try expectLayout(@import("falls.zig").Uniform, falls.value, "falls");
+        const sea = try parse("sea", format);
+        defer sea.deinit();
+        try expectLayout(@import("sea.zig").Uniform, sea.value, "sea");
+        const sides = try parse("livesides", format);
+        defer sides.deinit();
+        try expectLayout(@import("live.zig").Uniform, sides.value, "live");
+        try expectLayout(@import("live.zig").Cell, sides.value, "from");
     }
 }
 

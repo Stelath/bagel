@@ -40,6 +40,9 @@ FORMS = {
     # An open umbrella over bare, steep limbs.
     "airy": dict(height=11.0, trunk=0.16, limbs=(7, 1.8, 3.6, 1.7), bough=(1.9, 1.0, 0.62), clump=(0.55, 0.22), apart=0.60, flat=0.7, inner=0.03, bare=(5.4, 2.2),
                  lobes=[((0, 7.3, 0), (3.3, 3.3, 3.2)), ((1.6, 6.7, 0.8), (2.5, 2.2, 2.4)), ((-1.7, 6.9, -0.6), (2.4, 2.2, 2.5)), ((0.3, 9.1, -0.6), (1.7, 1.5, 1.8))]),
+    # A young tree of a crowded wood: a few flat tiers of leaves about a thin stem, the sky between them.
+    "thin": dict(height=10.0, trunk=0.085, limbs=(5, 4.6, 2.2, 1.9), bough=(1.85, 0.66, 0.40), clump=(0.50, 0.13), apart=0.72, flat=0.5, inner=0.01, bare=(6.0, 0.8),
+                 lobes=[((0, 7.6, 0), (1.9, 2.4, 1.8)), ((0.8, 6.6, 0.3), (1.8, 1.4, 1.7)), ((-0.8, 6.2, -0.5), (1.8, 1.2, 1.9))]),
 }
 UP = np.array([0.0, 1.0, 0.0])
 STEP = 0.24  # metres a limb grows at a time

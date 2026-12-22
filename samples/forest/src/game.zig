@@ -97,6 +97,7 @@ pub fn init(app: *bagel.App) !void {
             app.environment.seconds = 337560;
         }
         sky.cloud_thickness = 320;
+        sky.cirrus = 0.36;
         app.environment.exposure_compensation = 1.17;
         app.environment.exposure = app.environment.meteredExposure();
     }

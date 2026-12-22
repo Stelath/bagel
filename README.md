@@ -69,7 +69,7 @@ pub fn update(app: *bagel.App, _: f32) !void {
 
 Keep the returned `InstanceId` to call `app.updateInstance(id, transform)` or `app.removeInstance(id)`. Removal invalidates that handle. The next spawn of the same mesh can reuse the slot. Load baked meshes and large batches at initialization, since growing the baked stream rebuilds its GPU buffers.
 
-After `drawWorld`, call `app.setQuality` and then `app.setEffects` to override specific settings. Effects include shadows, fine casters, indirect light, screen bounce, metering, temporal AA, grass, water and ripples. Each call resets history, so change settings on transitions. Use `app.cameraCut()` after teleporting.
+After `drawWorld`, call `app.setQuality` and then `app.setEffects` to override specific settings. Effects include shadows, fine casters, indirect light, screen bounce, metering, temporal AA, grass, water, ripples and live water ([docs/water.md](docs/water.md)). Each call resets history, so change settings on transitions. Use `app.cameraCut()` after teleporting.
 
 `app.addGroundCover(mask, layers)` copies a single-channel byte map on the world's grid. Each layer supplies a baked mesh ID and a rule for groups per 8 m square, copies per group, seed, scale, spread radius, slope and ground alignment. A 9 × 9 tile window follows the camera. Only newly exposed tiles are populated. A zero mask excludes roots. The scatter pass also rejects roots at or below the conservative stream level after placement. Use `app.addDetailMesh` for small objects with their own pixel thresholds. Set `.landmark = true` to keep a mesh on clusters beyond the canopy handover. Independently, `.mineral = true` opts a mesh into terrain bedding and moss weathering.
 
@@ -92,7 +92,7 @@ Desktop builds install each baked mesh beside the executable (`zig-out/bin/tree.
 
 Foliage, the mesh's two-sided alpha-tested materials, is drawn at 1.5 times the error of the rest, so leaves switch to coarser levels sooner while wood, rock and terrain keep one pixel; set `.foliage_error` on the mesh to change that (1 for no difference), and `.wood_error` likewise for the other materials. The summer oak and beech use 2 for foliage and 3 for wood. An alpha test that would pass over at least 99.5% of a material's area is dropped by the bake, which prints each material's share.
 
-`app.environment` is what the scene is lit by, read every frame: the time of day, date and latitude place the sun, `exposure` is the exposure value (15 for full sun; `environment.meteredExposure()` gives one that follows the sun and sky), and `tone_curve` picks AgX (the default) or ACES.
+`app.environment` is what the scene is lit by, read every frame: the time of day, date and latitude place the sun, `exposure` is the exposure value (15 for full sun; `environment.meteredExposure()` gives one that follows the sun and sky), and `tone_curve` picks AgX (the default) or ACES. `lens` adds what a camera does to that light: glare around the sun and bright sky, depth of field (`aperture`, `focus`), softness, a vignette and film grain. `grade` colours the finished picture: a mix, slope, offset and power for each channel, and saturation. Left at their defaults, neither changes a pixel or costs anything; `samples/places` sets both for each of its views.
 
 A project that bakes a mesh also downloads and compiles meshoptimizer for the bake tool, on the build machine only.
 
@@ -168,4 +168,4 @@ Far away, a baked mesh is drawn from a voxel form baked beside its clusters, whi
 
 - [Build plan](docs/plan.md): decisions, layout and milestones.
 - [Forest rendering](docs/forest-rendering.md): how the image is made, measurements and limits.
-- [Audio](docs/audio.md): the mixer, the forest's sounds and recording them.
+- [Audio](docs/audio.md): the mixer, the sounds of the open air and recording them.

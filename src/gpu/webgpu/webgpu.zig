@@ -255,10 +255,17 @@ pub const Device = struct {
         const Component = struct { operation: []const u8 = "add", srcFactor: []const u8, dstFactor: []const u8 };
         const Blend = struct { color: Component, alpha: Component };
         var targets: [1]struct { format: []const u8, blend: ?Blend } = undefined;
-        if (desc.color_format) |f| targets[0] = .{ .format = formatName(f), .blend = if (desc.blend) .{
-            .color = .{ .srcFactor = "src-alpha", .dstFactor = "one-minus-src-alpha" },
-            .alpha = .{ .srcFactor = "zero", .dstFactor = "one" },
-        } else null };
+        if (desc.color_format) |f| targets[0] = .{ .format = formatName(f), .blend = switch (desc.blend) {
+            .none => null,
+            .over => .{
+                .color = .{ .srcFactor = "src-alpha", .dstFactor = "one-minus-src-alpha" },
+                .alpha = .{ .srcFactor = "zero", .dstFactor = "one" },
+            },
+            .add => .{
+                .color = .{ .srcFactor = "one", .dstFactor = "one" },
+                .alpha = .{ .operation = "max", .srcFactor = "one", .dstFactor = "one" },
+            },
+        } };
         // Bindings come from the shader through the "auto" layout, so `desc.bindings` is not needed here.
         const json = .{
             .layout = "auto",
