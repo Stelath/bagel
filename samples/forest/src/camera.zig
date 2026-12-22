@@ -6,12 +6,12 @@ const reserve = @import("reference.zig");
 var reference = false;
 var stop_held = false;
 var toggle_held = false;
-var walking = false;
+pub var walking = false;
 var current: ?usize = null;
 
 fn goToStop(app: *bagel.App, index: usize) void {
     const stop = reserve.stops[index];
-    walking = stop.height <= eye_height;
+    walking = stop.height < 2; // a stop at standing height opens on foot
     place(app, .{ .eye = .{ stop.x, world.ground.height(stop.x, stop.z) + stop.height, stop.z }, .yaw = stop.yaw, .pitch = stop.pitch });
     app.camera.fov_y = stop.fov;
     // The benchmark comes here every frame, and may have set its own hour.
