@@ -100,10 +100,8 @@ pub fn build(b: *std.Build) void {
     tests.addImport("bake", bake);
     const step = b.step("test", "Run the engine's CPU tests");
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = tests })).step);
+    // tools/bake/ground.zig's too, which shares bake.zig.
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "bake-test", .root_module = tool })).step);
-    const ground = b.createModule(.{ .root_source_file = b.path("tools/bake/ground.zig"), .target = b.graph.host, .imports = &.{.{ .name = "baked", .module = baked }} });
-    ground.linkLibrary(lib);
-    step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "bake-ground-test", .root_module = ground })).step);
     // Tests in an imported module do not run, so the format's own get a build of their own.
     const format = b.createModule(.{ .root_source_file = b.path("src/render/baked.zig"), .target = b.graph.host });
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "baked-test", .root_module = format })).step);
