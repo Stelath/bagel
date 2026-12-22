@@ -424,15 +424,7 @@ pub const Device = struct {
             msg(void, pipeline, "setVertexDescriptor:", .{vertex});
         }
         if (desc.color_format) |f| msg(void, colorAttachment0(pipeline), "setPixelFormat:", .{pixelFormat(f)});
-        if (desc.blend) {
-            const c = colorAttachment0(pipeline);
-            // MTLBlendFactor: zero 0, one 1, source alpha 4, one minus source alpha 5.
-            msg(void, c, "setBlendingEnabled:", .{true});
-            msg(void, c, "setSourceRGBBlendFactor:", .{@as(usize, 4)});
-            msg(void, c, "setDestinationRGBBlendFactor:", .{@as(usize, 5)});
-            msg(void, c, "setSourceAlphaBlendFactor:", .{@as(usize, 0)});
-            msg(void, c, "setDestinationAlphaBlendFactor:", .{@as(usize, 1)});
-        }
+        setBlend(colorAttachment0(pipeline), desc.blend);
         if (desc.depth) |d| msg(void, pipeline, "setDepthAttachmentPixelFormat:", .{pixelFormat(d.format)});
         var err: Id = null;
         const state = try check(msg(Id, self.device, "newRenderPipelineStateWithDescriptor:error:", .{ pipeline, &err }), err);
@@ -469,14 +461,7 @@ pub const Device = struct {
         msg(void, pipeline, "setFragmentFunction:", .{fs});
         msg(void, pipeline, "setMaxTotalThreadsPerMeshThreadgroup:", .{@as(usize, desc.workgroup_size)});
         if (desc.color_format) |f| msg(void, colorAttachment0(pipeline), "setPixelFormat:", .{pixelFormat(f)});
-        if (desc.blend) {
-            const c = colorAttachment0(pipeline);
-            msg(void, c, "setBlendingEnabled:", .{true});
-            msg(void, c, "setSourceRGBBlendFactor:", .{@as(usize, 4)});
-            msg(void, c, "setDestinationRGBBlendFactor:", .{@as(usize, 5)});
-            msg(void, c, "setSourceAlphaBlendFactor:", .{@as(usize, 0)});
-            msg(void, c, "setDestinationAlphaBlendFactor:", .{@as(usize, 1)});
-        }
+        setBlend(colorAttachment0(pipeline), desc.blend);
         if (desc.depth) |d| msg(void, pipeline, "setDepthAttachmentPixelFormat:", .{pixelFormat(d.format)});
         var err: Id = null;
         var reflection: Id = null;
@@ -1015,6 +1000,18 @@ fn loadAction(op: gpu.LoadOp) usize {
         .clear => load_clear,
         .load => load_load,
     };
+}
+
+fn setBlend(attachment: Id, blend: gpu.Blend) void {
+    if (blend == .none) return;
+    // MTLBlendFactor: zero 0, one 1, source alpha 4, one minus source alpha 5. MTLBlendOperation: add 0, max 4.
+    const factors: [4]usize = if (blend == .over) .{ 4, 5, 0, 1 } else .{ 1, 1, 1, 1 };
+    msg(void, attachment, "setBlendingEnabled:", .{true});
+    msg(void, attachment, "setSourceRGBBlendFactor:", .{factors[0]});
+    msg(void, attachment, "setDestinationRGBBlendFactor:", .{factors[1]});
+    msg(void, attachment, "setSourceAlphaBlendFactor:", .{factors[2]});
+    msg(void, attachment, "setDestinationAlphaBlendFactor:", .{factors[3]});
+    if (blend == .add) msg(void, attachment, "setAlphaBlendOperation:", .{@as(usize, 4)});
 }
 
 fn colorAttachment0(descriptor: Id) Id {

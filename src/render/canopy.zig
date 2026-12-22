@@ -97,7 +97,7 @@ pub const Canopy = struct {
             .color_format = .rgba16_float,
             .depth = .{ .compare = .greater_equal, .write = false },
             .cull_mode = .back,
-            .blend = true,
+            .blend = .over,
             .bindings = &(bindings ++ sky),
         };
         c.pipeline = try d.createRenderPipeline(shading);

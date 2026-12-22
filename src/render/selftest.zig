@@ -1313,7 +1313,7 @@ pub const SelfTest = struct {
         };
         const pipeline = try device.createRenderPipeline(desc);
         desc.fragment_entry = "fs_blend";
-        desc.blend = true;
+        desc.blend = .over;
         const blend = try device.createRenderPipeline(desc);
         const resources = [_]gpu.Resource{ .{ .buffer = screen }, .{ .texture = texture }, .{ .sampler = sampler }, .{ .buffer = quad_buffer } };
         return .{
