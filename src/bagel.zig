@@ -116,6 +116,9 @@ pub const WorldKind = struct {
     wind: ?struct { wood: WindResponse, foliage: WindResponse } = null,
     /// Minimum apparent diameter for small, nonessential meshes. Zero disables it.
     minimum_px: f32 = 0,
+    /// Whether it has a voxel form for far off and for the indirect light. The renderer holds 128 levels in all, five a
+    /// mesh, so small plants had better leave them to the trees.
+    voxels: bool = true,
 };
 
 /// How a material moves in the wind, as `WorldKind.wind` and `Renderer.setWind` take it.
@@ -433,6 +436,7 @@ pub const App = struct {
                 self.renderer.setWind(entry.value_ptr.*, @intCast(material), if (m.alpha_cutoff > 0 or m.two_sided != 0) wind.foliage else wind.wood);
             };
             if (k.minimum_px > 0) self.renderer.setMinimum(entry.value_ptr.*, k.minimum_px);
+            if (!k.voxels) self.renderer.detail.items[self.renderer.meshes.items[entry.value_ptr.*].baked].voxels = false;
             kinds[i] = .{ .mesh = self.renderer.meshes.items[entry.value_ptr.*].baked, .scale = k.scale };
         }
         const layers = try self.allocator.alloc(@import("render/terrain.zig").Layer, d.ground.len);
