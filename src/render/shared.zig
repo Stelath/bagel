@@ -521,6 +521,9 @@ test "layouts match slangc's reflection" {
         const falls = try parse("falls", format);
         defer falls.deinit();
         try expectLayout(@import("falls.zig").Uniform, falls.value, "falls");
+        const sea = try parse("sea", format);
+        defer sea.deinit();
+        try expectLayout(@import("sea.zig").Uniform, sea.value, "sea");
     }
 }
 

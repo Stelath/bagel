@@ -273,7 +273,7 @@ DropOut vs_drop(uint vid : SV_VertexID) {
 
     // Few large lumps and many small drops.
     float u = next(h);
-    float r = lerp(0.0035, 0.0095, u * u * u) * lerp(1, 0.45, fine) * s.grown * sqrt(fade);
+    float r = lerp(0.0042, 0.0125, u * u * u) * lerp(1, 0.45, fine) * s.grown * sqrt(fade);
     // Near the lip the lengths of a thread, drawn out as the water gains speed.
     float thin = 1 - loose;
     float half_length = r + 0.5 * SHUTTER * length(vel) + thin * 0.10;
@@ -404,8 +404,8 @@ HazeOut vs_haze(uint vid : SV_VertexID) {
     uint v = vid % per;
     uint2 q = QUAD[v % 6];
     float3 outward = float3(s.velocity.x, 0, s.velocity.y) / max(length(s.velocity), 1e-3);
-    // One of the middling drops' paths, as far as it falls free.
-    Path path = pathOf(s, 1);
+    // A path of its middle rope, as far as it falls free.
+    Path path = pathOf(s, uint(s.threads) / 2);
     float3 p;
     float x = float(q.x) * 2 - 1;
     if (v < 6 * SECTIONS) {
@@ -416,7 +416,7 @@ HazeOut vs_haze(uint vid : SV_VertexID) {
         float w = s.width * 0.75 + s.spread * slip * 1.4 + 0.15 * t + 0.04;
         p = mid + normalize(cross(float3(0, 1, 0), to_eye)) * (w * x);
         o.uv = float2(x, t);
-        o.what = float4(0, float(i), min(s.drops * 1.2e-6 / max(w, 0.05), 0.1), w);
+        o.what = float4(0, float(i), min(s.drops * 1.8e-6 / max(w, 0.05), 0.11), w);
         o.colour = waterLight(mid, outward, sunAt(mid));
     } else {
         float slip = (1 - exp(-0.5 * path.strike)) / 0.5;
@@ -522,7 +522,9 @@ float foamAt(Sheet s, float3 p, float3 n) {
                         + valueNoise(float2(c * 25 + 90, down * 2.6), 65536, 321 + salt) * 0.35
                         + lerp(0.5, valueNoise(float2(c * 71 + 190, down * 8), 65536, 331 + salt), fine) * 0.25);
     }
-    return smoothstep(1 - s.flow, 1.5 - s.flow, foam);
+    // Torn into patches, through which the rock shows.
+    float torn = smoothstep(0.3, 0.7, valueNoise(float2(across * 3.1 + 40, down * 1.3), 65536, 371 + salt));
+    return smoothstep(1 - s.flow, 1.5 - s.flow, foam) * lerp(0.25, 1, torn);
 }
 
 [shader("fragment")]

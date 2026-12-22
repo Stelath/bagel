@@ -234,7 +234,7 @@ fn veils(gpa: std.mem.Allocator, runs: []const Run) ![]Sheet {
         to /= splat(drops);
         const line = to - from;
         const reach = length(line);
-        if (reach < 0.4 or drops < 200) continue;
+        if (reach < 0.4 or drops < 500) continue;
         const along = line / splat(reach);
         normal -= along * splat(dot(normal, along));
         if (length(normal) < 1e-3) continue;
@@ -251,7 +251,7 @@ fn veils(gpa: std.mem.Allocator, runs: []const Run) ![]Sheet {
             .to = to + line * splat(0.2),
             .outward = normal,
             .width = width,
-            .foam = std.math.clamp(0.42 + 0.0001 * drops / width, 0, 0.72),
+            .foam = std.math.clamp(0.42 + 0.0001 * drops / width, 0, 0.6),
         });
     }
     return sheets.toOwnedSlice(gpa);

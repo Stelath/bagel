@@ -139,7 +139,7 @@ pub const WaterTest = struct {
             .line = .{.{ .source_reach = 0, .points = points }},
             .probe = undefined,
         };
-        try self.renderer.drawWater(allocator, &self.line, ground, medium);
+        try self.renderer.drawWater(allocator, &self.line, ground, medium, null);
 
         const pipeline = try device.createComputePipeline(.{
             .module = try device.createShaderModule(@embedFile("shaders/waterprobe")),

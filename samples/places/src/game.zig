@@ -24,6 +24,8 @@ const Stop = struct {
     albedo: math.Vec3,
     /// Of the weather's clock, when the clouds stand as in the photo; other winds or cloud sizes need another.
     seconds: f64,
+    /// Null where none is in view.
+    sea: ?bagel.WorldSea = null,
 };
 
 /// The camera each place is taken with, and how its picture is graded.
@@ -37,9 +39,9 @@ const Look = struct {
 const degrees = std.math.rad_per_deg;
 const stops = [_]Stop{
     // Sea haze lying low, a few streaks of ice cloud.
-    .{ .x = 60, .z = 330, .yaw = -2.478, .eye = 1.65, .pitch = 2.1 * degrees, .fov = 28.4 * degrees, .hour = 18.354, .day = 208, .latitude = 45, .weather = .{ .cirrus = 0.5, .cirrus_cover = 0.1, .cirrus_speed = 13 }, .air = .{ .mie_scattering = 1.3e-4, .mie_absorption = 5e-6, .mie_scale_height = 200, .mie_anisotropy = 0.79 }, .albedo = .{ 0.12, 0.13, 0.14 }, .seconds = 29000 },
+    .{ .x = 60, .z = 330, .yaw = -2.478, .eye = 1.65, .pitch = 2.1 * degrees, .fov = 28.4 * degrees, .hour = 18.354, .day = 208, .latitude = 45, .weather = .{ .cirrus = 0.5, .cirrus_cover = 0.1, .cirrus_speed = 13 }, .air = .{ .mie_scattering = 1.3e-4, .mie_absorption = 5e-6, .mie_scale_height = 200, .mie_anisotropy = 0.79 }, .albedo = .{ 0.12, 0.13, 0.14 }, .seconds = 29000, .sea = .{ .wind_speed = 13, .wind_direction = -0.9, .fetch = 1500, .swell = 0.22, .period = 4.6, .medium = .{ .absorption = .{ 2.2, 1.7, 2.2 }, .scattering = .{ 0.11, 0.125, 0.11 } } } },
     // A closed sheet drawn out into bands across the view, haze thickest on the water.
-    .{ .x = 40, .z = -330, .yaw = -0.12, .eye = 1.7, .pitch = -0.5 * degrees, .fov = 39 * degrees, .hour = 12.979, .day = 224, .latitude = 45, .weather = .{ .cloud_cover = 1, .cloud_depth = 60, .cloud_height = 1200, .cloud_size = 3, .cloud_stretch = 1.5, .wind_speed = 5, .wind_direction = 1.45, .fog_density = 6e-5, .fog_falloff = 400, .mist_density = 2e-4, .mist_falloff = 25 }, .air = .{ .mie_scattering = 3e-5 }, .albedo = .{ 0.09, 0.12, 0.09 }, .seconds = 3780 },
+    .{ .x = 40, .z = -330, .yaw = -0.12, .eye = 1.7, .pitch = -0.5 * degrees, .fov = 39 * degrees, .hour = 12.979, .day = 224, .latitude = 45, .weather = .{ .cloud_cover = 1, .cloud_depth = 60, .cloud_height = 1200, .cloud_size = 3, .cloud_stretch = 1.5, .wind_speed = 5, .wind_direction = 1.45, .fog_density = 6e-5, .fog_falloff = 400, .mist_density = 2e-4, .mist_falloff = 25 }, .air = .{ .mie_scattering = 3e-5 }, .albedo = .{ 0.09, 0.12, 0.09 }, .seconds = 3780, .sea = .{ .wind_speed = 2, .wind_direction = -0.6, .fetch = 2500, .swell = 0.05, .medium = .{ .absorption = .{ 0.6, 0.28, 0.34 }, .scattering = .{ 0.055, 0.07, 0.062 } } } },
     // Small broken cloudlets; the bluer air is the forest sample's.
     .{ .x = 300, .z = 60, .yaw = 3.51, .eye = 1.65, .pitch = 7.5 * degrees, .fov = 34.6 * degrees, .hour = 14.6, .day = 230, .latitude = 45, .weather = .{ .cloud_cover = 0.1, .cloud_depth = 0.25, .cloud_height = 2200, .cloud_thickness = 60, .cloud_size = 0.38, .wind_speed = 2.5, .wind_direction = 2.3 }, .air = .{ .rayleigh_scattering = .{ 5.802e-6, 15.4e-6, 37e-6 }, .mie_scattering = 5e-5, .mie_absorption = 4e-6, .mie_anisotropy = 0.77 }, .albedo = .{ 0.1, 0.13, 0.06 }, .seconds = 1320 },
 };
@@ -74,8 +76,8 @@ pub fn init(app: *bagel.App) !void {
     defer app.allocator.free(kinds);
     for (kinds, 0..) |*k, i| {
         const name = world.index.kinds.get(i);
-        // Stone stays still, and in its triangles to the last few pixels.
-        k.* = plants.drawing(name) orelse if (std.mem.startsWith(u8, name, "rock_")) .{ .kind = name, .mesh = name, .switch_px = 4 } else .{ .kind = name, .mesh = name, .wind = .{ .wood = .wood, .foliage = .foliage } };
+        // Stone stays still, and in its triangles to the last few pixels; only the cliff's shade needs its voxel form.
+        k.* = plants.drawing(name) orelse if (std.mem.startsWith(u8, name, "rock_")) .{ .kind = name, .mesh = name, .switch_px = 4, .voxels = std.mem.startsWith(u8, name, "rock_cliff") } else .{ .kind = name, .mesh = name, .wind = .{ .wood = .wood, .foliage = .foliage } };
     }
     try app.drawWorld(.{ .kinds = kinds, .ground = &.{
         .{ .set = "sand", .map = "ground_sand", .excludes_grass = true },
@@ -86,7 +88,7 @@ pub fn init(app: *bagel.App) !void {
         .{ .set = "litter", .map = "ground_litter" },
         .{ .set = "moss", .map = "ground_moss" },
         .{ .set = "rock", .map = "ground_rock", .excludes_grass = true, .relief = 0.036 },
-    } });
+    }, .sea = .{} });
     try falls.pour(app, stops[2].yaw);
     try @import("built.zig").build(app, world, photo(0), photo(1));
     app.setQuality(.native);
@@ -121,6 +123,7 @@ fn go(app: *bagel.App, index: usize) void {
     e.lens = l.lens;
     e.grade = l.grade;
     e.exposure = e.meteredExposure();
+    app.setSea(s.sea);
     app.cameraCut();
 }
 

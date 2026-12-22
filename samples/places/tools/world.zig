@@ -269,6 +269,7 @@ test {
     _ = @import("surface.zig");
     _ = @import("sites/headland_meadow.zig");
     _ = site;
+    _ = @import("sites/falls_wood.zig");
 }
 
 test "each camera stands on dry ground, and the beach meets the sea on its left" {
