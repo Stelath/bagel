@@ -25,6 +25,8 @@ pub const platform = @import("platform/window.zig");
 pub const Speaker = @import("platform/speaker.zig").Speaker;
 /// The mixer and what it plays, for `App.audio`.
 pub const audio = @import("audio/mixer.zig");
+/// The open air for `App.audio` to play: wind, water, rain, birds and steps, from what a game says lies around.
+pub const nature = @import("audio/nature.zig");
 const input = @import("platform/input.zig");
 /// Keys held, mouse buttons, mouse movement and wheel, as `App.input` holds them.
 pub const Input = input.Input;
