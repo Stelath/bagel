@@ -16,7 +16,8 @@ struct Terrain {
     uint map_texels; // map texels per side
     float low; // lowest and highest ground in the world, metres
     float high;
-    uint _pad0, _pad1;
+    uint leaf; // the canopy's leaves (src/render/canopy.zig's `leaves`)
+    uint _pad0;
 };
 
 /// One patch of the quadtree: an instance of the grid of `Terrain.grid` quads a side.

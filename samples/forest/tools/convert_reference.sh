@@ -35,10 +35,12 @@ convert tree_european_beech_01_usd/Tree_European_Beech_01_A.USD field_beech \
 blender --background --factory-startup --python-exit-code 1 --python "$(dirname "$tool")/meadow_plants.py" -- "$root/converted"
 
 # The full, round-headed tree of the closed woods: a many-stemmed alder drawn wide and set deep, so that its lobed crown
-# meets the ground at a wood's edge.
-convert tree_black_alder_01_usd/Tree_Black_Alder_01_A.usd alder \
-    --bark "$root/fab/beech_bark_vmhkcdsg_4k" --leaf-atlas "$root/fab/hazel_leaves_qgum42_2k" --bark-tint '#a89c88' \
-    --leaf-mean '#3f5424' --height 17 --sink 2.6 --spread 1.38 --triangles 560000 --wood-share 0.1 --leaf-scale 1.15
+# meets the ground at a wood's edge. Without its scan the field beech stands in (build.zig).
+if [ -f "$root/fab/tree_black_alder_01_usd/Tree_Black_Alder_01_A.usd" ]; then
+    convert tree_black_alder_01_usd/Tree_Black_Alder_01_A.usd alder \
+        --bark "$root/fab/beech_bark_vmhkcdsg_4k" --leaf-atlas "$root/fab/hazel_leaves_qgum42_2k" --bark-tint '#a89c88' \
+        --leaf-mean '#3f5424' --height 17 --sink 2.6 --spread 1.38 --triangles 560000 --wood-share 0.1 --leaf-scale 1.15
+fi
 
 # Full-crowned trees of forest edges, which no scan is: grown, with the atlas's leaves laid out on sprigs.
 for form in dome bush layered airy; do

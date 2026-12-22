@@ -37,9 +37,6 @@ struct VsOut {
 static const uint RELIEF_STEPS = 6;
 /// A blended pixel's alpha past which nothing behind would show in an 8-bit colour: drawn as opaque, with its id.
 static const float OPAQUE = 254.0 / 255.0;
-/// Every kind's leaves alike: flat sprays, thin, their normals spread evenly about the vertical.
-static const float3 LEAF_MOMENT = float3(0.15, 0.66, 0.15);
-static const float LEAF_ROUGHNESS = 0.72;
 /// Leaves seen by the crown are greyer than one leaf: their gloss carries the sky.
 static const float3 CROWN_TINT = float3(0.86, 0.94, 1.22);
 
@@ -181,8 +178,10 @@ float4 fs_main(VsOut input) : SV_Target {
     }
     uint2 p = uint2(input.position.xy);
     uint seed = p.x * 7919u + p.y * 104729u + view.frame;
+    // The world's mean leaf, as flat as its trees' sprays are and turned every way about the vertical.
+    float3 leaf = float3(uint3(terrain.leaf, terrain.leaf >> 8, terrain.leaf >> 16) & 255) / 255.0;
     // Stands a few hundred metres wide, darker and lighter, or a far hill is one even texture.
     float stand = smoothstep(0.25, 0.75, 0.5 * valueNoise(c.hit.xz * 0.0062, 2048, 414) + 0.5 * valueNoise(c.hit.xz * 0.0021, 2048, 415));
     float3 tint = lerp(float3(1), CROWN_TINT * lerp(0.32, 1.30, stand), sky.ground_albedo.w);
-    return float4(shadeMoments(look.rgb * tint * leafTint(c.hit, look.a), LEAF_MOMENT, 0, LEAF_ROUGHNESS, seed, float4(0, 0, 0, 1), c.hit, view.eye.xyz, exp(-optical), crown), alpha);
+    return float4(shadeMoments(look.rgb * tint * leafTint(c.hit, look.a), float3(0.5 * (leaf.y - leaf.x), leaf.x, 0.5 * (leaf.y - leaf.x)), 0, leaf.z, seed, float4(0, 0, 0, 1), c.hit, view.eye.xyz, exp(-optical), crown), alpha);
 }

@@ -142,8 +142,10 @@ pub fn build(b: *std.Build) void {
         meshes[11] = .{ .name = "field_beech", .source = need(b, root, foliagePath(b, root, "field_beech")), .wood_error = 2, .foliage_error = 1.25, .max_texture_size = 2048 };
         for ([_][]const u8{ "alder", "dome_tree", "layered_tree", "airy_tree", "bush_tree" }, 26..) |name, i| {
             const made = b.fmt("converted/foliage/{s}.glb", .{name});
-            if (!have(b, root, made)) std.debug.panic("-Dreference: {s} has no {s}. tools/convert_reference.sh makes it.", .{ root, made });
-            meshes[i] = .{ .name = name, .source = need(b, root, made), .wood_error = 2, .foliage_error = 1.25, .max_texture_size = 2048 };
+            // The script grows the others from nothing, but the alder needs a scan: without it the field beech stands in.
+            const found = have(b, root, made);
+            if (!found and i != 26) std.debug.panic("-Dreference: {s} has no {s}. tools/convert_reference.sh makes it.", .{ root, made });
+            meshes[i] = .{ .name = name, .source = need(b, root, if (found) made else foliagePath(b, root, "field_beech")), .wood_error = 2, .foliage_error = 1.25, .max_texture_size = 2048 };
         }
         meshes[12] = .{ .name = "log", .source = need(b, root, "fab/mossy_tree_log_rdkeg_gltf_high/Mossy_Tree_Log_rdkeg_High.gltf"), .max_texture_size = 2048, .triangle_budget = 60000 };
         meshes[13] = .{ .name = "outcrop", .source = need(b, root, "fab/mossy_rock_formation_plfhy_gltf_high/Mossy_Rock_Formation_plFhY_High.gltf"), .max_texture_size = 2048, .triangle_budget = 85000 };
