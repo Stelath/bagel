@@ -27,9 +27,10 @@ pub const Kind = enum(u8) {
     dome_tree,
     layered_tree,
     airy_tree,
+    bush_tree,
     pub fn isTree(kind: Kind) bool {
         return kind == .broadleaf or kind == .conifer or kind == .beech or kind == .birch or kind == .pasture_oak or kind == .field_beech or
-            kind == .alder or kind == .dome_tree or kind == .layered_tree or kind == .airy_tree;
+            kind == .alder or kind == .dome_tree or kind == .layered_tree or kind == .airy_tree or kind == .bush_tree;
     }
 };
 pub const kind_count = std.enums.values(Kind).len;
@@ -50,6 +51,7 @@ pub const Rule = struct {
 pub const rules = std.enums.EnumArray(Kind, Rule).init(.{
     .birch = .{ .radius = 3.2, .max_slope = 0.577, .water = 1.5 },
     .dome_tree = .{ .radius = 3.2, .max_slope = 0.7, .water = 1.5 },
+    .bush_tree = .{ .radius = 3.2, .max_slope = 0.7, .water = 1.5 },
     .layered_tree = .{ .radius = 3.2, .max_slope = 0.7, .water = 1.5 },
     .airy_tree = .{ .radius = 3.2, .max_slope = 0.7, .water = 1.5 },
     .field_beech = .{ .radius = 3.2, .max_slope = 0.577, .water = 1.5 },
