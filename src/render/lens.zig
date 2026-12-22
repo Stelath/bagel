@@ -100,14 +100,14 @@ pub const Lens = struct {
             .uniform = try d.createBuffer(.{ .size = @sizeOf(shared.Lens), .usage = .{ .uniform = true, .copy_dst = true } }),
             .sun_seen = try d.createBuffer(.{ .size = 4, .usage = .{ .storage = true, .copy_dst = true } }),
             .sampler = try d.createSampler(.{ .mip_filter = .nearest, .address_mode = .clamp_to_edge }),
-            .down = try pass(d, glare, "fs_down", .rgba16_float, false, &.{ .texture, .sampler }),
-            .up = try pass(d, glare, "fs_up", .rgba16_float, true, &.{ .texture, .sampler }),
+            .down = try pass(d, glare, "fs_down", .rgba16_float, .none, &.{ .texture, .sampler }),
+            .up = try pass(d, glare, "fs_up", .rgba16_float, .over, &.{ .texture, .sampler }),
             .sun = try d.createComputePipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/glaresun")), .entry = "cs_main", .workgroup_size = 1, .bindings = &.{ .uniform, .texture, .texture, .storage } }),
-            .tone = try pass(d, try d.createShaderModule(@embedFile("shaders/tone_lens")), "fs_main", d.colorFormat(), false, &.{ .uniform, .texture, .storage, .uniform, .texture, .sampler, .storage }),
-            .coc = try pass(d, field, "fs_coc", .rgba16_float, false, &.{ .uniform, .texture, .texture }),
+            .tone = try pass(d, try d.createShaderModule(@embedFile("shaders/tone_lens")), "fs_main", d.colorFormat(), .none, &.{ .uniform, .texture, .storage, .uniform, .texture, .sampler, .storage }),
+            .coc = try pass(d, field, "fs_coc", .rgba16_float, .none, &.{ .uniform, .texture, .texture }),
             .tiles = try d.createComputePipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/blurtiles")), .entry = "cs_main", .workgroup_size = 64, .bindings = &.{ .uniform, .texture, .storage } }),
-            .gather = try pass(d, try d.createShaderModule(@embedFile("shaders/blurgather")), "fs_gather", .rgba16_float, false, &.{ .uniform, .texture, .storage }),
-            .over = try pass(d, field, "fs_over", .rgba16_float, false, &.{ .uniform, .texture, .texture, .texture, .texture }),
+            .gather = try pass(d, try d.createShaderModule(@embedFile("shaders/blurgather")), "fs_gather", .rgba16_float, .none, &.{ .uniform, .texture, .storage }),
+            .over = try pass(d, field, "fs_over", .rgba16_float, .none, &.{ .uniform, .texture, .texture, .texture, .texture }),
             .black = try d.createTexture(.{ .width = 1, .height = 1, .format = .rgba16_float, .usage = .{ .sampled = true, .copy_dst = true } }),
         };
         d.writeTexture(l.black, 0, 0, &@as([8]u8, @splat(0)));
@@ -115,7 +115,7 @@ pub const Lens = struct {
         return l;
     }
 
-    fn pass(d: *gpu.Device, module: gpu.ShaderModule, entry: [:0]const u8, format: gpu.TextureFormat, blend: bool, bindings: []const gpu.Binding) !gpu.RenderPipeline {
+    fn pass(d: *gpu.Device, module: gpu.ShaderModule, entry: [:0]const u8, format: gpu.TextureFormat, blend: gpu.Blend, bindings: []const gpu.Binding) !gpu.RenderPipeline {
         return d.createRenderPipeline(.{ .module = module, .vertex_entry = "vs_main", .fragment_entry = entry, .color_format = format, .cull_mode = .none, .blend = blend, .bindings = bindings });
     }
 
