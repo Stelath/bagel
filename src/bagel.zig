@@ -344,17 +344,23 @@ pub const App = struct {
     /// and textures. Desktop builds read it from `<mesh_name>.bglm` beside the executable; a failure logs which file
     /// and why. Its instances are drawn with clustered LOD: triangles follow each instance's size on screen.
     /// Material textures are drawn at their own size, at most `renderer.texture_size` texels square.
+    /// `mesh_name` must outlive the app.
     pub fn addBakedMesh(self: *App, mesh_name: []const u8) !MeshId {
         const blob = try files.load(self.io, self.allocator, mesh_name);
         defer files.free(self.allocator, blob);
-        return self.renderer.addBakedMesh(self.allocator, baked.read(blob) catch unreachable);
+        const id = try self.renderer.addBakedMesh(self.allocator, baked.read(blob) catch unreachable);
+        self.renderer.detail.items[self.renderer.meshes.items[id].baked].name = mesh_name;
+        return id;
     }
 
-    /// Load a mesh with screen-space limits. Landmarks keep cluster LOD beyond the canopy.
+    /// Load a mesh with screen-space limits. Landmarks keep cluster LOD beyond the canopy. It keeps no voxel form:
+    /// thousands of small instances would each cost the indirect light's lists an entry and shade nothing.
     pub fn addDetailMesh(self: *App, name_: []const u8, limits: struct { minimum_px: f32 = 0, switch_px: ?f32 = null, landmark: bool = false, mineral: bool = false }) !MeshId {
         const id = try self.addBakedMesh(name_);
         self.renderer.setMinimum(id, limits.minimum_px);
-        self.renderer.detail.items[self.renderer.meshes.items[id].baked].mineral = limits.mineral;
+        const detail = &self.renderer.detail.items[self.renderer.meshes.items[id].baked];
+        detail.mineral = limits.mineral;
+        detail.voxels = false;
         if (limits.landmark) self.renderer.setSwitch(id, -1) else if (limits.switch_px) |px| self.renderer.setSwitch(id, px);
         return id;
     }

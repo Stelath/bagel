@@ -67,7 +67,7 @@ struct FarArgs {
     uint _pad0, _pad1;
 };
 
-constant uint FAR_SLOTS = 128u;
+constant uint FAR_SLOTS = 256u;
 constant uint FAR_HEADER = 4u * FAR_SLOTS;
 constant uint FAR_RECORDS = 3u * (FAR_SLOTS / 2u);
 constant uint VOXEL_BASE = 1u << 29;

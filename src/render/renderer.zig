@@ -92,7 +92,7 @@ pub const canopy_id = 0xffff_fffd;
 pub const grass_id = 0xf800_0000;
 
 /// Instances in the stream at most: their indices share a word with flags in selection's lists.
-pub const max_instances = 1 << 25;
+pub const max_instances = 1 << 24;
 /// Far levels at most, two voxel draws each per pass.
 const max_far_levels = shared.far_slots / 2;
 /// Records in one voxel level at most: a splat's vertex index keeps 20 bits for its record and corner.
@@ -213,7 +213,7 @@ pub const Renderer = struct {
     culling: shared.Culling = .{},
     far: Far = .{},
     /// Per-mesh projected diameters. Zero inherits the switch or keeps all detail.
-    detail: std.ArrayList(struct { switch_px: f32 = 0, minimum_px: f32 = 0, mineral: bool = false }) = .empty,
+    detail: std.ArrayList(struct { name: []const u8 = "", switch_px: f32 = 0, minimum_px: f32 = 0, mineral: bool = false, voxels: bool = true }) = .empty,
     canopy_start: f32 = 0,
     /// Per mesh in `baked`, per material: how it moves in the wind (`setWind`).
     wind: std.ArrayList([]wind.Response) = .empty,
@@ -747,10 +747,10 @@ pub const Renderer = struct {
     /// A mesh which does not fit keeps its cluster path at every distance.
     pub fn hasFarLevels(self: *const Renderer, i: usize) bool {
         var levels: usize = 0;
-        for (self.baked.items[0..i]) |m| {
-            if (m.voxel_levels.len > 0 and levels + m.voxel_levels.len <= max_far_levels) levels += m.voxel_levels.len;
+        for (self.baked.items[0..i], self.detail.items[0..i]) |m, d| {
+            if (d.voxels and levels + m.voxel_levels.len <= max_far_levels) levels += m.voxel_levels.len;
         }
-        const count = self.baked.items[i].voxel_levels.len;
+        const count = if (self.detail.items[i].voxels) self.baked.items[i].voxel_levels.len else 0;
         return count != 0 and levels + count <= max_far_levels;
     }
 
@@ -1292,8 +1292,12 @@ pub const Renderer = struct {
             const px = detail.switch_px;
             gpu_mesh.switch_px = px;
             const levels = m.voxel_levels;
-            // shortcut: meshes past `max_far_levels` levels keep clusters at every distance; raise FAR_SLOTS when games need more.
-            if (levels.len == 0 or far_levels.items.len + levels.len > max_far_levels) continue;
+            if (levels.len == 0 or !detail.voxels) continue;
+            // shortcut: meshes past `max_far_levels` levels keep clusters at every distance and block no indirect light; raise FAR_SLOTS, and with it the slot's bits above INSTANCE_MASK, when games need more.
+            if (far_levels.items.len + levels.len > max_far_levels) {
+                std.log.warn("mesh '{s}' has no voxel form: its {d} levels do not fit in the {d} the renderer holds ({d} used)", .{ detail.name, levels.len, max_far_levels, far_levels.items.len });
+                continue;
+            }
             const l0 = levels[0];
             gpu_mesh.far_base = @intCast(far_levels.items.len);
             gpu_mesh.far_levels = @intCast(levels.len);
