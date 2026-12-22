@@ -480,6 +480,9 @@ test "layouts match slangc's reflection" {
         defer water.deinit();
         try expectLayout(View, water.value, "view");
         try expectLayout(@import("water.zig").Uniform, water.value, "water");
+        const falls = try parse("falls", format);
+        defer falls.deinit();
+        try expectLayout(@import("falls.zig").Uniform, falls.value, "falls");
     }
 }
 

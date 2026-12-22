@@ -175,7 +175,7 @@ fn hidden(ground: format.Ground, eye: math.Vec3, q: math.Vec3) bool {
 }
 
 /// Whether the box is on the inner side of every plane, by its corner furthest along each plane's normal.
-fn inFrustum(min: math.Vec3, max: math.Vec3, planes: [6]math.Vec4) bool {
+pub fn inFrustum(min: math.Vec3, max: math.Vec3, planes: [6]math.Vec4) bool {
     for (planes) |p| {
         const corner: math.Vec3 = .{ if (p[0] >= 0) max[0] else min[0], if (p[1] >= 0) max[1] else min[1], if (p[2] >= 0) max[2] else min[2] };
         if (math.dot(math.xyz(p), corner) + p[3] < 0) return false;

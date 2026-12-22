@@ -161,6 +161,10 @@ pub const WorldWater = struct {
     scattering: [3]f32,
 };
 
+/// Falling water, for `App.drawFalls`.
+pub const Strand = @import("render/falls.zig").Strand;
+pub const Sheet = @import("render/falls.zig").Sheet;
+
 pub const WorldDrawing = struct {
     /// Kinds not listed are not drawn.
     kinds: []const WorldKind,
@@ -469,6 +473,12 @@ pub const App = struct {
             std.log.err("drawWorld: canopy maps '{s}' and '{s}': {t}", .{ c.shape, c.look, err });
             return err;
         };
+    }
+
+    /// Draws falling water, `strands` that drop free of a lip and `sheets` that run over rock and ground, in place of any
+    /// drawn before; it moves with `environment.seconds`.
+    pub fn drawFalls(self: *App, strands: []const Strand, sheets: []const Sheet) !void {
+        try self.renderer.drawFalls(self.allocator, strands, sheets);
     }
 
     /// Updates the world until every region within its radius of the camera is loaded and on the GPU. For

@@ -22,8 +22,8 @@
 //! 4. Shading, into a 16-bit float target in linear scene-referred light: the resolve shades every pixel once
 //!    from its id, or gives it the sky; then plain meshes, the terrain and the splats draw forward into the same
 //!    colour and depth targets, the last two shading only the pixels they won in the visibility passes.
-//! 5. Water, while any of it may be seen: a copy of the scene with the water drawn over it (src/render/water.zig),
-//!    which everything after reads in the scene's place.
+//! 5. Falling water, while any of it may be seen, over the scene (src/render/falls.zig). Then water, likewise: a copy of
+//!    the scene with the water drawn over it (src/render/water.zig), which everything after reads in the scene's place.
 //! 6. Tone: exposure and the tone curve, into the surface.
 
 const std = @import("std");
@@ -48,6 +48,7 @@ const world = @import("../world/world.zig");
 const Taa = @import("taa.zig").Taa;
 const wind = @import("wind.zig");
 const water = @import("water.zig");
+const falls = @import("falls.zig");
 const world_format = @import("world_format");
 
 pub const Instance = shared.Instance;
@@ -272,6 +273,8 @@ pub const Renderer = struct {
     last_wind: ?shared.Wind = null,
     /// The world's water, from `drawWater` on: `water.on`, `water.ripples`.
     water: ?water.Water = null,
+    /// Falling water, from `drawFalls` on.
+    falls: ?falls.Falls = null,
 
     const GpuMesh = union(enum) {
         plain: struct { vertices: gpu.Buffer, indices: gpu.Buffer, index_count: u32, bounds: math.Vec4, color: [3]f32 },
@@ -364,6 +367,7 @@ pub const Renderer = struct {
         meter_group: gpu.BindGroup,
         /// With water: its target and the groups that read it.
         water: ?water.Water.Target,
+        falls: ?falls.Falls.Groups,
         /// Selection's pass one, its walk and pass two, which read the stream and the pyramid.
         select_groups: [3]gpu.BindGroup,
         /// The pyramid's levels at this size, and its batched 4-level compute passes.
@@ -627,6 +631,7 @@ pub const Renderer = struct {
         if (self.streamed) |*s| s.deinit(allocator);
         if (self.canopy) |*c| c.deinit(allocator);
         if (self.water) |*w| w.deinit(allocator);
+        if (self.falls) |*f| f.deinit(allocator);
         if (self.grass) |*g| g.deinit(allocator);
     }
 
@@ -666,6 +671,14 @@ pub const Renderer = struct {
     pub fn drawWater(self: *Renderer, allocator: std.mem.Allocator, lines: []const world_format.StreamLine, ground: world_format.Ground, medium: water.Medium) !void {
         if (self.water) |*w| w.deinit(allocator);
         self.water = try .init(self.device, allocator, lines, ground, medium, sky_bindings);
+        if (self.targets) |t| try self.buildTargets(t.size);
+    }
+
+    /// Draws `strands` and `sheets` of falling water, in place of any before, from the next frame on.
+    pub fn drawFalls(self: *Renderer, allocator: std.mem.Allocator, strands: []const falls.Strand, sheets: []const falls.Sheet) !void {
+        const new: falls.Falls = try .init(self.device, allocator, strands, sheets, sky_bindings);
+        if (self.falls) |*f| f.deinit(allocator);
+        self.falls = new;
         if (self.targets) |t| try self.buildTargets(t.size);
     }
 
@@ -1007,6 +1020,11 @@ pub const Renderer = struct {
         if (grass) |g| g.draw(&pass, if (weather) g.pipelines().weather_draw else g.pipelines().draw, g.group);
         pass.end();
 
+        if (self.falls) |*f| if (f.prepare(d, v, environment.seconds)) {
+            self.label("falls");
+            f.draw(frame, targets.scene, targets.falls.?, weather);
+        };
+
         var scene = targets.scene;
         var tone_group = targets.tone_group;
         var meter_group = targets.meter_group;
@@ -1164,6 +1182,7 @@ pub const Renderer = struct {
             .tone_group = try d.createBindGroup(self.tone_pipeline, &.{ .{ .buffer = self.tone_buffer }, .{ .texture = scene }, .{ .buffer = self.meter.adapted } }),
             .meter_group = try d.createBindGroup(self.meter.pipeline, &.{ .{ .buffer = self.tone_buffer }, .{ .texture = scene }, .{ .buffer = self.meter.adapted } }),
             .water = if (self.water) |*w| try w.target(d, size, scene, depth, self.view_buffer, self.canopy, self.sky.resources(), .{ .tone = self.tone_pipeline, .meter = self.meter.pipeline, .tone_uniform = self.tone_buffer, .adapted = self.meter.adapted }) else null,
+            .falls = if (self.falls) |*f| try f.groups(d, self.view_buffer, depth, self.sky.resources()) else null,
             .select_groups = try self.selectGroups(),
             .levels = levels,
             .level_count = count,
