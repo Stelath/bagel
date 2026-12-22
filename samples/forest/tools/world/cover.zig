@@ -53,7 +53,7 @@ pub fn cover(in: density.Inputs, i: usize, grass: f32, rock: f32, conifer: f32, 
         // Keep the bank saturated but break up solid carpets on the terrace.
         const damp = noise.smoothstep(4, 14, water) * (1 - open);
         const mottling = noise.fbm(wx / 11, wz / 9, 523, 3, 0.5);
-        wet *= 1 - damp * (0.85 - 0.20 * mottling);
+        wet *= @max(0, 1 - damp * (0.85 - 0.20 * mottling));
         wet *= 1 - open * 0.68 * noise.smoothstep(10, 2, water);
         wet = std.math.lerp(wet, 0.85, drawn.weight * drawn.wood * (1 - drawn.grass - drawn.tangle));
     }
