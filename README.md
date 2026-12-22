@@ -38,7 +38,7 @@ A beach near sunset, a headland in flower and a waterfall in a wood, each made a
 cd examples/places && zig build run -Doptimize=ReleaseFast
 ```
 
-The repository holds the code that makes them, not their models and textures (about 540 MB), so this shows bare ground, sky and water. The [places guide](examples/places/README.md) says how to make or get the rest.
+The repository holds the code that makes them, not their models and textures (about 540 MB), so this shows bare ground, sky and water. The [places guide](examples/places/README.md) says how to make or get the rest, and how to pack a build that runs by itself.
 
 ## Build
 
@@ -102,7 +102,7 @@ Desktop builds install each baked mesh beside the executable (`zig-out/bin/tree.
 
 Foliage, the mesh's two-sided alpha-tested materials, is drawn at 1.5 times the error of the rest, so leaves switch to coarser levels sooner while wood, rock and terrain keep one pixel; set `.foliage_error` on the mesh to change that (1 for no difference), and `.wood_error` likewise for the other materials. The summer oak and beech use 2 for foliage and 3 for wood. An alpha test that would pass over at least 99.5% of a material's area is dropped by the bake, which prints each material's share.
 
-`app.environment` is what the scene is lit by, read every frame: the time of day, date and latitude place the sun, `exposure` is the exposure value (15 for full sun; `environment.meteredExposure()` gives one that follows the sun and sky), and `tone_curve` picks AgX (the default) or ACES. `lens` adds what a camera does to that light: glare around the sun and bright sky, depth of field (`aperture`, `focus`), softness, a vignette and film grain. `grade` colours the finished picture: a mix, slope, offset and power for each channel, and saturation. Left at their defaults, neither changes a pixel or costs anything; `examples/places` sets both for each of its views.
+`app.environment` is what the scene is lit by, read every frame: the time of day, date and latitude place the sun, `exposure` is the exposure value (15 for full sun; `environment.meteredExposure()` gives one that follows the sun and sky), and `tone_curve` picks AgX (the default) or ACES. `lens` adds what a camera does to that light: glare around the sun and bright sky, depth of field (`aperture`, `focus`), softness, straight lines that bow a little near the edges (`distortion`), a vignette and film grain. `grade` colours the finished picture: a mix, slope, offset and power for each channel, and saturation. Left at their defaults, neither changes a pixel or costs anything; `examples/places` sets both for each of its views.
 
 A project that bakes a mesh also downloads and compiles meshoptimizer for the bake tool, on the build machine only.
 

@@ -8,6 +8,8 @@ cd examples/places && zig build run -Doptimize=ReleaseFast "-Dassets=$HOME/3D As
 
 Keys 1 to 3 stand where the photos were taken; W A S D walk, Shift runs, and the right mouse button looks around. Each place has its own sound; M mutes it, and holding R brings rain to hear, with thunder once it pours (there is none to see yet). `--view 0,1,2 --frame out.ppm` writes the three pictures. `-Dassets` names the folder of models; a model it lacks is left out, and without the option the places are ground, water and what is built.
 
+`tools/package.sh "$HOME/3D Assets"` packs them with their models into one zip in `zig-out`, about 520 MB, which runs without this repository on the same kind of machine.
+
 `tools/world.zig` lays the places out on one island of 1024 m. Each file in `tools/sites` is one place, in the frame of the camera that looks at it: metres to its right and ahead.
 
 The headland's and the dune's plants and the tide's wrack are grown by one Blender script (5.3) into `<assets>/converted/places`:

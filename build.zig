@@ -279,7 +279,15 @@ fn addDesktop(
     if (game.world) |dir| b.installDirectory(.{ .source_dir = dir, .install_dir = .bin, .install_subdir = "world" });
 
     // SDL3 built from source, so cross-compiling needs no system install.
-    const sdl = engine.builder.dependency("sdl", .{ .target = target, .optimize = optimize });
+    // For an older macOS than this one, Zig does not look for the system's own headers and frameworks by itself.
+    const sdk = b.option([]const u8, "macos-sdk", "The macOS SDK (xcrun --show-sdk-path), needed with -Dtarget for a macOS that is not this one");
+    const sdl = if (sdk) |root| engine.builder.dependency("sdl", .{
+        .target = target,
+        .optimize = optimize,
+        .system_include_path = @as(std.Build.LazyPath, .{ .cwd_relative = b.pathJoin(&.{ root, "usr/include" }) }),
+        .system_framework_path = @as(std.Build.LazyPath, .{ .cwd_relative = b.pathJoin(&.{ root, "System/Library/Frameworks" }) }),
+        .library_path = @as(std.Build.LazyPath, .{ .cwd_relative = b.pathJoin(&.{ root, "usr/lib" }) }),
+    }) else engine.builder.dependency("sdl", .{ .target = target, .optimize = optimize });
     const sdl_c = b.addTranslateC(.{
         // SDL.h leaves out SDL_vulkan.h.
         .root_source_file = b.addWriteFiles().add("sdl.h", "#include <SDL3/SDL.h>\n#include <SDL3/SDL_vulkan.h>\n"),
@@ -290,6 +298,11 @@ fn addDesktop(
     const bagel = exe.root_module.import_table.get("bagel").?;
     bagel.addImport("sdl", sdl_c.createModule());
     bagel.linkLibrary(sdl.artifact("SDL3"));
+    if (sdk) |root| {
+        bagel.addSystemIncludePath(.{ .cwd_relative = b.pathJoin(&.{ root, "usr/include" }) });
+        bagel.addSystemFrameworkPath(.{ .cwd_relative = b.pathJoin(&.{ root, "System/Library/Frameworks" }) });
+        bagel.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ root, "usr/lib" }) });
+    }
     if (gpu == .metal) {
         bagel.linkFramework("Metal", .{});
         bagel.linkFramework("QuartzCore", .{});

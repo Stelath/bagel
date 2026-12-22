@@ -296,4 +296,6 @@ test "the sun's glare adds up to the light taken for it, and a lens or grade is 
     try std.testing.expect(Lens.wanted(e));
     e = .{ .lens = .{ .grain = 0.01 } };
     try std.testing.expect(Lens.wanted(e));
+    e = .{ .lens = .{ .distortion = 0.02 } };
+    try std.testing.expect(Lens.wanted(e));
 }
