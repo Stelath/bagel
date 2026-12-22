@@ -809,7 +809,7 @@ fn encode(gpa: std.mem.Allocator, m: Model) !Encoded {
         try images.writer.print("{s}{{\"uri\": \"{s}\"}}", .{ comma, mat.image });
     }
     try j.print(
-        \\{{"asset": {{"version": "2.0", "generator": "samples/forest/tools/stand_ins.zig"}},
+        \\{{"asset": {{"version": "2.0", "generator": "examples/forest/tools/stand_ins.zig"}},
         \\ "scene": 0, "scenes": [{{"nodes": [0]}}], "nodes": [{{"mesh": 0}}],
         \\ "meshes": [{{"primitives": [{s}]}}],
         \\ "materials": [{s}],

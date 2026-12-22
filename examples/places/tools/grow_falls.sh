@@ -1,6 +1,6 @@
 #!/bin/sh
 # Grows every plant of the falls into <assets folder>/converted/places. Needs Blender, and from the folder the
-# scans that README.md lists and the beech bark of the forest's trees (samples/forest/README.md).
+# scans that README.md lists and the beech bark of the forest's trees (examples/forest/README.md).
 set -eu
 root=${1:?usage: grow_falls.sh <assets folder>}
 tools=$(cd "$(dirname "$0")" && pwd)

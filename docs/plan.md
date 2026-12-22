@@ -1,6 +1,6 @@
 # Bagel build plan
 
-Bagel is a game engine: a library plus build tooling that separate game projects depend on. The first project, `samples/forest`, is a dense forest rendered with four techniques: clustered LOD near the camera, voxels far away, instance-free regional proxies at the horizon, and hybrid screen-space plus voxel GI with no hardware ray tracing.
+Bagel is a game engine: a library plus build tooling that separate game projects depend on. The first project, `examples/forest`, is a dense forest rendered with four techniques: clustered LOD near the camera, voxels far away, instance-free regional proxies at the horizon, and hybrid screen-space plus voxel GI with no hardware ray tracing.
 
 ## Decided
 
@@ -17,7 +17,7 @@ Bagel is a game engine: a library plus build tooling that separate game projects
 
 ## Rules
 
-- **Engine features are general.** Culling, clustered LOD, voxels, proxies and GI are open interfaces that work on any mesh and any scene. The forest is only the test case. Anything specific to trees or terrain content lives in `samples/forest`, not in `src/`.
+- **Engine features are general.** Culling, clustered LOD, voxels, proxies and GI are open interfaces that work on any mesh and any scene. The forest is only the test case. Anything specific to trees or terrain content lives in `examples/forest`, not in `src/`.
 - **Desktop first; the browser runs what it can.** Metal and Vulkan get the fastest and best-looking path available, including features WebGPU lacks (mesh shaders, 64-bit atomics, multi-draw indirect, compressed formats the browser does not offer). The browser build runs the subset WebGPU supports and may look plainer or draw less. Through milestone 3 every feature happens to run on all three; from milestone 5 on, a feature may be desktop-only when that makes the desktop better, and its plan says what the browser does instead.
 - **Only `src/gpu/` touches a graphics API.** Everything above it is written once.
 - **Order of authority for a design choice.** First what the forest engine this project is modelled on is known to do. Then shipped engines and well-cited published work, recent work included. Then our own invention.
@@ -59,13 +59,13 @@ bagel/
 ├── shaders/           the engine's built-in Slang shaders
 ├── tools/bake/        asset baker, run by a project's build
 ├── web/               HTML shell and JavaScript bridge, copied into each web build
-├── samples/forest/    the first project
+├── examples/forest/    the first project
 └── docs/
 ```
 
 ## Milestones
 
-Each one ends with something that runs in `samples/forest`.
+Each one ends with something that runs in `examples/forest`.
 
 | # | Milestone | Done when |
 |---|---|---|
@@ -115,7 +115,7 @@ From milestone 4 on, the milestones are worked in a loop without waiting for a g
 3. **Parallel writers**, at most three, each owning files nobody else touches:
    - the Vulkan port (`src/gpu/vulkan/`);
    - the WebGPU port (`src/gpu/webgpu/`, `web/`);
-   - tools and sample (`tools/`, `samples/`).
+   - tools and sample (`tools/`, `examples/`).
    `build.zig` and `build.zig.zon` have exactly one owner at a time. Every writer builds into its own output folder.
 4. **Integration.** Rerun every check on Metal, Vulkan and WebGPU, read frames back from the engine and look at them, record the numbers in this file.
 5. **Commit and push** to `main`, one commit per milestone, plus a checkpoint commit when a milestone lands in parts.
@@ -195,7 +195,7 @@ Step 1 is done. A triangle shader was compiled outside the repo with a slangc fe
   - Slang emits SPIR-V 1.5 by default, which needs Vulkan 1.2. Passing `-profile spirv_1_3` makes it valid for Vulkan 1.1.
   - Using `SV_VertexID` adds the DrawParameters capability, so the device must enable the `shaderDrawParameters` feature.
 
-Steps 2 to 4 are done as well. A build from `samples/forest` with an empty package cache fetched only the Slang package for this machine, and a deliberately broken shader failed the build with slangc's own message.
+Steps 2 to 4 are done as well. A build from `examples/forest` with an empty package cache fetched only the Slang package for this machine, and a deliberately broken shader failed the build with slangc's own message.
 
 Still unverified: running slangc on Linux and Windows build machines, including whether the Linux binary finds its bundled libraries.
 
@@ -675,7 +675,7 @@ What the frames show: blue sky paling to the horizon at noon, a warm band and pi
 
 ### Results: scanned trees through a converter (19 December 2026, Apple Silicon Mac)
 
-The scanned trees on hand come as USD: a trunk plus thousands of instanced branch, leaf and bud meshes (leaves are geometry, not cards), 13 to 240 million triangles a tree, with texture coordinates but no textures. `samples/forest/tools/convert_tree.py` (run in Blender; preparation only, never part of the build) flattens one into a `.glb` the bake reads:
+The scanned trees on hand come as USD: a trunk plus thousands of instanced branch, leaf and bud meshes (leaves are geometry, not cards), 13 to 240 million triangles a tree, with texture coordinates but no textures. `examples/forest/tools/convert_tree.py` (run in Blender; preparation only, never part of the build) flattens one into a `.glb` the bake reads:
 
 | Step | English oak, 15 m | Common hazel, 3 m |
 |---|---|---|
@@ -797,7 +797,7 @@ To fix when it moves into the sample: forest edges follow slope contours too clo
 
 ### Results: the world bake tool (14 December 2026, Apple Silicon Mac)
 
-The generator is in the sample as `samples/forest/tools/world/` (standard library only). `zig build world` runs it into the build cache with `-Dworld-seed` and `-Dworld-size`; `zig build test` in the sample runs its tests in Debug and ReleaseFast. Tests and the full-size run through the build were rerun at integration and the images looked at; the other numbers are from the writer's report.
+The generator is in the sample as `examples/forest/tools/world/` (standard library only). `zig build world` runs it into the build cache with `-Dworld-seed` and `-Dworld-size`; `zig build test` in the sample runs its tests in Debug and ReleaseFast. Tests and the full-size run through the build were rerun at integration and the images looked at; the other numbers are from the writer's report.
 
 | Item | Result |
 |---|---|
@@ -1718,7 +1718,7 @@ Weather part 1 reached main in `8fd5069` while the review was underway. The inte
 - **Resize and banks.** The blade buffers reserve two times the 1080-row capacity. The renderer repartitions them as the projection changes and caps the distance scale at two. This avoids changing bindings mid-frame at the cost of about 21 MB of blade and lighting storage. A sparse 4 m grid takes the highest water vertex of every overlapping triangle bounding box. Grass roots below that conservative bound are rejected. This can leave dry pockets bare on steep banks.
 - **Motion.** Wind deforms two-sided alpha-tested foliage in visibility and resolve, and the temporal filter reconstructs the previous leaf position from the nearest depth and ID. Grass receives a more responsive blend. Its roots stay fixed. Cached shadows use the rest pose. The current implementation leaves opaque wood and distant voxels still. Weather and ripples advance by elapsed time during play and a fixed step during capture.
 - **Water and sky.** The source extension fades into the dry scene. Screen-edge reflection fades use a smooth curve and local irradiance reduces bright fallback reflections in shade. The sky takes two more samples above the base of the cloud layer. It still uses a layer approximation.
-- **Quality.** See the [sample options](../samples/forest/README.md#explore-the-forest) and [comparison tool](../samples/forest/tools/compare.py). Each setting fixes the internal resolution scale, cluster error and blade range. An explicit scene scale or error overrides that setting.
+- **Quality.** See the [sample options](../examples/forest/README.md#explore-the-forest) and [comparison tool](../examples/forest/tools/compare.py). Each setting fixes the internal resolution scale, cluster error and blade range. An explicit scene scale or error overrides that setting.
 
 ### Validation on M1 Pro
 
@@ -1767,7 +1767,7 @@ At the fixed meadow and bank cameras, each effect was timed over three 300-frame
 
 The one-million-tree desktop scene remains the target. The scanned bake has 424,578 English oaks, 320,659 European beeches and 254,763 conifers. Beech and oak mix in stands about 85 m across. A generation test verifies that the species split preserves every instance transform. The world index names the additional kind even in a portable build where it has zero instances.
 
-The optional [summer conversion](../samples/forest/tools/convert_summer.sh) preserved the original converted assets. Simplifying the beech still left 950,834 wood triangles, more than the whole tree budget. The optional twig pass ranks connected pieces by length and counts their placement multiplicity. This brought wood down to 77,057 triangles and the finished tree to 308,316. Oak came to 360,783 total. The tradeoffs are enlarged individual leaves and occasional unsupported foliage. Beech uses a hazel leaf atlas, and the bark comes from the beech scan.
+The optional [summer conversion](../examples/forest/tools/convert_summer.sh) preserved the original converted assets. Simplifying the beech still left 950,834 wood triangles, more than the whole tree budget. The optional twig pass ranks connected pieces by length and counts their placement multiplicity. This brought wood down to 77,057 triangles and the finished tree to 308,316. Oak came to 360,783 total. The tradeoffs are enlarged individual leaves and occasional unsupported foliage. Beech uses a hazel leaf atlas, and the bark comes from the beech scan.
 
 The sample also grows low, broad leaves in clumps on litter, varies the meadow blooms and keeps a distant tint from the same density map. The sample selects a higher contrast AgX curve and compensates daylight exposure. Cloud structure is still an approximation based on a layer. The near, middle and distant forest use clustered meshes, per-tree voxels and regional canopy maps with no per-tree records at the horizon.
 
@@ -1806,7 +1806,7 @@ An additional Fast trial at 62.5% scale gave 9.37, 7.54 and 6.04 ms at 1080p out
 
 ## Desktop reference environment
 
-The [reference build](../samples/forest/README.md#summer-reference-environment) uses a seed-one, million-tree world. Keep downloaded scans and generated art outside Git. Use cameras 0 and 1 for eye-level comparisons and cameras 2 through 4 for the banks, the open hillside and the trail. Capture at native quality with fixed time, weather and camera, then compare moving shots before making geometry or resolution tradeoffs.
+The [reference build](../examples/forest/README.md#summer-reference-environment) uses a seed-one, million-tree world. Keep downloaded scans and generated art outside Git. Use cameras 0 and 1 for eye-level comparisons and cameras 2 through 4 for the banks, the open hillside and the trail. Capture at native quality with fixed time, weather and camera, then compare moving shots before making geometry or resolution tradeoffs.
 
 ### Full crowns, a mixed meadow and sound, 21 December 2026
 
@@ -1845,7 +1845,7 @@ Median frame intervals, M1 Pro, Metal, High, offscreen, 300 frames, before the p
 
 ### Canopy light and stream banks
 
-The reference scene enables a screen-space visibility and bounce estimate within 1.15 m, fading out as the camera recedes. Six rotating slices mark occupied directions with 32-bit masks. Nearby surfaces contribute radiance from the previous linear scene after reprojection and a distance check. Open directions retain the voxel estimate. The first frame after a cut uses the clipmap alone. This is an approximation of directional visibility. Offscreen surfaces still depend on the clipmap. Compare the two modes using the [capture commands](../samples/forest/README.md#summer-reference-environment).
+The reference scene enables a screen-space visibility and bounce estimate within 1.15 m, fading out as the camera recedes. Six rotating slices mark occupied directions with 32-bit masks. Nearby surfaces contribute radiance from the previous linear scene after reprojection and a distance check. Open directions retain the voxel estimate. The first frame after a cut uses the clipmap alone. This is an approximation of directional visibility. Offscreen surfaces still depend on the clipmap. Compare the two modes using the [capture commands](../examples/forest/README.md#summer-reference-environment).
 
 The reference conversion measures each atlas over opaque pixels, scales linear reflectance towards a summer palette, then derives the clustered, voxel and distant data from those materials. A variation field changes the tint per stand and tree. Both leaf representations share a forward transmission lobe. The distant canopy reads colour at the first occupied point and estimates sunlight through neighbouring crowns beyond the cascades. Negative alpha cutoffs preserve the foliage classification for wind and motion vectors. The two closest cascades use finer casters, and the mist samples sunlight along the sightline.
 
@@ -1855,7 +1855,7 @@ Both Metal and MoltenVK completed 487 checks on the revised scene. The Vulkan va
 
 ### Laptop High and close-up lighting
 
-Run the [desktop sample](../samples/forest/README.md#summer-reference-environment) with `--quality high --size 1920x1080`. This retains the million-tree world, all four sun cascades, fine near casters, voxel GI, nearby bounce, the water pass and procedural grass. It reconstructs 1920×1080 from 1280×720. The full-resolution reference settings remain the sample default without an explicit preset. Use matching times of day and compare both the tree line and the foreground.
+Run the [desktop sample](../examples/forest/README.md#summer-reference-environment) with `--quality high --size 1920x1080`. This retains the million-tree world, all four sun cascades, fine near casters, voxel GI, nearby bounce, the water pass and procedural grass. It reconstructs 1920×1080 from 1280×720. The full-resolution reference settings remain the sample default without an explicit preset. Use matching times of day and compare both the tree line and the foreground.
 
 - Close up, a sector whose previous surface cannot be confirmed retains the voxel estimate. The shader compares against the previous jittered projection, discounts thin occluders and bounds changes relative to available diffuse irradiance. Grass uses the voxel light directly. Four rotating directions with five distances cover the near field. Screen-space influence fades out between 9 and 32 m. Changing the sample spacing invalidates GI history.
 - Screen-space contact shadows still apply to the grass and terrain. Direct light also uses the cached sun cascades. The far-region maps carry crown height, opacity, normal moments and material data. The shader samples those maps without per-tree instances. Palette calibration covers the summer leaves and selected ground surfaces.
@@ -1884,7 +1884,7 @@ Before the last ground-cover and cirrus changes, the M1 Pro Metal woodland bench
 
 ### Previous summer lighting and woodland detail
 
-That revision had six first-person stops across quality settings. Keys 1–5 retain the original ground-relative viewpoints. Key 6 looks across a brighter opening from the woodland terrace. The gallery adds a low stream-bed view. The [build instructions](../samples/forest/README.md#summer-reference-environment) list the local scans.
+That revision had six first-person stops across quality settings. Keys 1–5 retain the original ground-relative viewpoints. Key 6 looks across a brighter opening from the woodland terrace. The gallery adds a low stream-bed view. The [build instructions](../examples/forest/README.md#summer-reference-environment) list the local scans.
 
 The 8 km world still contains 1,000,000 trees. The index and the 1,024 region files agree on 435,583 ordinary oaks, 235,491 conifers, 328,147 beech, 772 birch and seven pasture oaks. Ferns, sorrel, mossy rock and deadwood in the detailed woodland depend on the baked crown cover, moisture, slope and bank weights. The leaf layer uses normal and height maps. Branches, roots, bark fragments and the larger debris have geometry. The river check found no exposed ribbon edges among 56,260 bank sides. Low terrain behind 975 of those sides remains a diagnostic.
 

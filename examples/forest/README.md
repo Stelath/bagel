@@ -4,7 +4,7 @@ A million-tree forest drawn by the engine. The game code is in [src](src): the [
 
 Needs Zig 0.17.1 or newer.
 
-Run everything here from `samples/forest`.
+Run everything here from `examples/forest`.
 
 | Command | What it does |
 |---|---|
@@ -26,7 +26,7 @@ The desktop renderer runs on Metal and Vulkan. The WebGPU sample uses a smaller 
 
 ## Explore the forest
 
-The desktop sample uses the same seed and camera views for each quality setting. In a window, hold the right mouse button to look around, move with WASD and use Shift to move faster. F switches between walking on terrain and free flight. Q and E change height in flight. From `samples/forest` run
+The desktop sample uses the same seed and camera views for each quality setting. In a window, hold the right mouse button to look around, move with WASD and use Shift to move faster. F switches between walking on terrain and free flight. Q and E change height in flight. From `examples/forest` run
 
 ```sh
 zig build run -Doptimize=ReleaseFast -- --weather partly --quality balanced
@@ -53,7 +53,7 @@ With `-Dassets` the sample uses Poly Haven's fern_02 and the Mossy Tree Stump sc
 
 ## Optional summer forest
 
-The original converted assets still work. If the English oak B and European beech B USD models, bark textures and leaf atlases are available in the folders named by the script, run the following from `samples/forest` on macOS. The converter uses Blender and usdcat. It writes separate assets under `converted/summer`. Repeating the command replaces those summer files.
+The original converted assets still work. If the English oak B and European beech B USD models, bark textures and leaf atlases are available in the folders named by the script, run the following from `examples/forest` on macOS. The converter uses Blender and usdcat. It writes separate assets under `converted/summer`. Repeating the command replaces those summer files.
 
 ```sh
 tools/convert_summer.sh "$HOME/3D Assets"
@@ -65,7 +65,7 @@ The sample selects the summer oak if present and mixes in beech where a beech sc
 
 ## Summer reference environment
 
-The optional desktop scene covers a kilometre square centered on (−2950, −2500) metres in its own world of 530,000 trees, fewer and wider than the default million. Its 500 m core contains meadow, woodland terrace, path and stream bend. The surrounding ridges use slope-directed erosion, rock shelves and downslope debris. The world continues beyond the study area. Keep the default world size and seed and omit `-Dtrees`. The browser retains the smaller procedural world. Build the desktop scene from `samples/forest` with local scans.
+The optional desktop scene covers a kilometre square centered on (−2950, −2500) metres in its own world of 530,000 trees, fewer and wider than the default million. Its 500 m core contains meadow, woodland terrace, path and stream bend. The surrounding ridges use slope-directed erosion, rock shelves and downslope debris. The world continues beyond the study area. Keep the default world size and seed and omit `-Dtrees`. The browser retains the smaller procedural world. Build the desktop scene from `examples/forest` with local scans.
 
 ```sh
 # Run these conversions only once or when the source art changes.
@@ -76,7 +76,7 @@ zig build run -Dreference=true -Doptimize=ReleaseFast "-Dassets=$HOME/3D Assets"
 
 Press 1 through 9 for the meadow, woodland, stream, pasture oak, valley path, woodland clearing, open pasture, cliff approach and high ridge. The reference scene opens on foot. Hold the right mouse button to look, use WASD to move, Shift to run and the left and right arrows for time of day. F switches between walking and flying. In flight use Q/E to descend or climb. Ground stops 1–4 and 6–7 start on foot. Elevated stops 5, 8 and 9 start in flight. Walking follows the terrain triangles at a 1.7 m eye height. You can pass through props and enter water. The matching capture indices are 0 through 8. Press 0 for the overlook, a meadow above a wooded valley with a long cliff behind it, and minus for the flowering bank, a steep slope with young trees and a gravel gully. Capture indices 9 through 14 look around from the overlook and 15 through 18 from the bank. For the sunset ridge, use `--view 8 --time 18.8`. For example, run `zig-out/bin/forest --frame slope.ppm --view 3 --size 1920x1080`. The default reference scene renders at full size with 0.74 pixels of cluster error, a longer grass range and a 28-pixel voxel switch. The near-field indirect light samples every second render pixel on each axis by default, every third on Balanced and High and every fourth on Fast. High uses four cones per side for nearby bounce. Fast uses two.
 
-For laptop play after conversion, run this from `samples/forest`.
+For laptop play after conversion, run this from `examples/forest`.
 
 ```sh
 zig build run -Dreference=true -Doptimize=ReleaseFast "-Dassets=$HOME/3D Assets" -- --quality high --size 1920x1080
@@ -107,7 +107,7 @@ The desktop sample makes its own sound: wind, leaves, water, footsteps, birds an
 
 Bagel TAA is the default. Use `app.setUpscaler(.metalfx)` at initialization or pass `--upscaler metalfx` on Metal. The other desktop choices are `taa`, `fsr` and `dlss`. The native methods consume linear HDR color, reversed depth and RG16F motion before display mapping. No frame generation or dedicated ray tracing is required. An unavailable provider falls back to TAA with a warning. The comparison tool rejects fallback runs.
 
-For matched moving tests in the desktop reference build, from `samples/forest`:
+For matched moving tests in the desktop reference build, from `examples/forest`:
 
 ```sh
 zig-out/bin/forest --upscaler taa --quality high --size 1920x1080 --bench --move 0.014,0,-0.012,0.0012
@@ -115,7 +115,7 @@ zig-out/bin/forest --upscaler metalfx --quality high --size 1920x1080 --bench --
 zig-out/bin/forest --upscaler metalfx --quality high --size 1920x1080 --view 1 --frame wood.ppm --move 0.022,0,-0.018,0.0019 --sequence 180 --stop 126
 ```
 
-`--stop` holds the camera at the specified zero-based frame while wind and lighting continue. For a recording driven by live game controls, use this from `samples/forest` after building the reference scene.
+`--stop` holds the camera at the specified zero-based frame while wind and lighting continue. For a recording driven by live game controls, use this from `examples/forest` after building the reference scene.
 
 ```sh
 zig-out/bin/forest --view 0 --frame walk.ppm --size 2560x1440 --scale 1 --sequence 240 --hold w --stop 209
@@ -147,7 +147,7 @@ python3 tools/compare.py zig-out/bin/forest .zig-cache/forest-fast --quality fas
 
 Measurements report the output and internal size, average wall and GPU time, and percentiles of CPU-side frame intervals. Metal and Vulkan can have two frames in flight. Compare each view independently. Check the draw counts, streaming range and indirect lighting list before trusting timing results. The demo routes assume the default 8192 m desktop world and seed 1.
 
-With the reference assets built, check woodland motion from `samples/forest` using a fresh output directory.
+With the reference assets built, check woodland motion from `examples/forest` using a fresh output directory.
 
 ```sh
 python3 tools/compare.py zig-out/bin/forest .zig-cache/woodland-pan --motion-test

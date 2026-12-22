@@ -569,7 +569,7 @@ def write_glb(path, primitives, bark_maps, leaf_maps, palette_png, args):
             "TEXCOORD_0": accessor(uv.astype(np.float32), "VEC2", 5126, 34962),
         }, "indices": accessor(tris.astype(np.uint32).ravel(), "SCALAR", 5125, 34963), "material": m})
     doc = {
-        "asset": {"version": "2.0", "generator": "bagel samples/forest/tools/convert_tree.py"},
+        "asset": {"version": "2.0", "generator": "bagel examples/forest/tools/convert_tree.py"},
         "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}],
         "meshes": [{"primitives": meshes}],
         "materials": [bark, leaf],

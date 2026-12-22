@@ -1,6 +1,6 @@
 # Bagel
 
-A game engine written in Zig, built for dense, large-scale environments. A game is a separate project that pulls the engine in as a dependency; see [samples/forest](samples/forest).
+A game engine written in Zig, built for dense, large-scale environments. A game is a separate project that pulls the engine in as a dependency; see [examples/forest](examples/forest).
 
 GPU backends, each written separately so none is held to a common subset:
 
@@ -12,23 +12,33 @@ Shared shaders are written in Slang and compiled to SPIR-V, Metal shading langua
 
 ## Start a separate game
 
-The [minimal sample](samples/minimal/game.zig) is a standalone Zig package with its own build script. It draws a rotating colored box with no world or imported assets.
+The [minimal sample](examples/minimal/game.zig) is a standalone Zig package with its own build script. It draws a rotating colored box with no world or imported assets.
 
 ```sh
-cd samples/minimal
+cd examples/minimal
 zig build run
 zig build web
 ```
 
-The [forest scene](samples/forest/src/game.zig) uses the same package. Its [camera](samples/forest/src/camera.zig) owns movement and bookmarks. Its [reference environment](samples/forest/src/reference.zig) chooses habitats, meshes and landmarks. The engine handles rendering, streaming and placement.
+The [forest scene](examples/forest/src/game.zig) uses the same package. Its [camera](examples/forest/src/camera.zig) owns movement and bookmarks. Its [reference environment](examples/forest/src/reference.zig) chooses habitats, meshes and landmarks. The engine handles rendering, streaming and placement.
 
 ## Run the forest
 
 ```bash
-cd samples/forest && zig build run -Doptimize=ReleaseFast
+cd examples/forest && zig build run -Doptimize=ReleaseFast
 ```
 
-The [forest sample guide](samples/forest/README.md) covers its options, quality settings, optional scans, captures and measurements.
+The [forest sample guide](examples/forest/README.md) covers its options, quality settings, optional scans, captures and measurements.
+
+## Run the places
+
+A beach near sunset, a headland in flower and a waterfall in a wood, each made after a photo. Keys 1 to 3 go from one to the next.
+
+```bash
+cd examples/places && zig build run -Doptimize=ReleaseFast
+```
+
+The repository holds the code that makes them, not their models and textures (about 540 MB), so this shows bare ground, sky and water. The [places guide](examples/places/README.md) says how to make or get the rest.
 
 ## Build
 
@@ -92,7 +102,7 @@ Desktop builds install each baked mesh beside the executable (`zig-out/bin/tree.
 
 Foliage, the mesh's two-sided alpha-tested materials, is drawn at 1.5 times the error of the rest, so leaves switch to coarser levels sooner while wood, rock and terrain keep one pixel; set `.foliage_error` on the mesh to change that (1 for no difference), and `.wood_error` likewise for the other materials. The summer oak and beech use 2 for foliage and 3 for wood. An alpha test that would pass over at least 99.5% of a material's area is dropped by the bake, which prints each material's share.
 
-`app.environment` is what the scene is lit by, read every frame: the time of day, date and latitude place the sun, `exposure` is the exposure value (15 for full sun; `environment.meteredExposure()` gives one that follows the sun and sky), and `tone_curve` picks AgX (the default) or ACES. `lens` adds what a camera does to that light: glare around the sun and bright sky, depth of field (`aperture`, `focus`), softness, a vignette and film grain. `grade` colours the finished picture: a mix, slope, offset and power for each channel, and saturation. Left at their defaults, neither changes a pixel or costs anything; `samples/places` sets both for each of its views.
+`app.environment` is what the scene is lit by, read every frame: the time of day, date and latitude place the sun, `exposure` is the exposure value (15 for full sun; `environment.meteredExposure()` gives one that follows the sun and sky), and `tone_curve` picks AgX (the default) or ACES. `lens` adds what a camera does to that light: glare around the sun and bright sky, depth of field (`aperture`, `focus`), softness, a vignette and film grain. `grade` colours the finished picture: a mix, slope, offset and power for each channel, and saturation. Left at their defaults, neither changes a pixel or costs anything; `examples/places` sets both for each of its views.
 
 A project that bakes a mesh also downloads and compiles meshoptimizer for the bake tool, on the build machine only.
 
@@ -127,7 +137,7 @@ try app.drawWorld(.{
 
 Kinds left out are not drawn.
 
-The ground is blended from 1 to 8 layers. Each is a ground set, a tiling surface baked at build time from four square images of one size: base colour, normal map (green up the image, as glTF's), roughness and height, with the metres one repeat covers. The world supplies where each lies: a map per layer, 0 to 1, on the world's map grid; the sample's generator writes them from its own rules (`samples/forest/tools/world/cover.zig`). Where a texel's weights do not add up to 1 they are divided by their sum.
+The ground is blended from 1 to 8 layers. Each is a ground set, a tiling surface baked at build time from four square images of one size: base colour, normal map (green up the image, as glTF's), roughness and height, with the metres one repeat covers. The world supplies where each lies: a map per layer, 0 to 1, on the world's map grid; the sample's generator writes them from its own rules (`examples/forest/tools/world/cover.zig`). Where a texel's weights do not add up to 1 they are divided by their sum.
 
 ```zig
 // build.zig
@@ -162,10 +172,11 @@ Far away, a baked mesh is drawn from a voxel form baked beside its clusters, whi
 | `shaders` | Slang shaders for every backend, and Metal's mesh shaders |
 | `tools/bake` | The mesh, texture and ground baker, run at build time |
 | `web` | The browser page and its host functions |
-| `samples` | [forest](samples/forest/README.md), and [minimal](samples/minimal/game.zig) with no assets |
+| `examples` | [forest](examples/forest/README.md), [places](examples/places/README.md) and [minimal](examples/minimal/game.zig) with no assets |
 
 ## Docs
 
 - [Build plan](docs/plan.md): decisions, layout and milestones.
 - [Forest rendering](docs/forest-rendering.md): how the image is made, measurements and limits.
+- [Water](docs/water.md): the sea, streams and falls, and what moves them.
 - [Audio](docs/audio.md): the mixer, the sounds of the open air and recording them.

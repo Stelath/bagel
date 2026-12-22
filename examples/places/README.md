@@ -3,7 +3,7 @@
 Three places, each made after a photo: a beach near sunset, a headland in flower under grey cloud, and a waterfall in a wood.
 
 ```sh
-cd samples/places && zig build run -Doptimize=ReleaseFast "-Dassets=$HOME/3D Assets"
+cd examples/places && zig build run -Doptimize=ReleaseFast "-Dassets=$HOME/3D Assets"
 ```
 
 Keys 1 to 3 stand where the photos were taken; W A S D walk, Shift runs, and the right mouse button looks around. Each place has its own sound; M mutes it, and holding R brings rain to hear, with thunder once it pours (there is none to see yet). `--view 0,1,2 --frame out.ppm` writes the three pictures. `-Dassets` names the folder of models; a model it lacks is left out, and without the option the places are ground, water and what is built.
@@ -37,4 +37,4 @@ It writes the hanging turf, shrubs, herbs, moss, maples, spruce and the dead tru
 | In the folder | Source | Licence | For |
 | --- | --- | --- | --- |
 | `dl3d/sources/ambientcg/LeafSet027` | [ambientCG](https://ambientcg.com/a/LeafSet027), `dl3d fetch ambientcg:LeafSet027 --res 2k` | CC0 1.0 | the maple leaf's outline and veins |
-| `fab/oak_bark_thqpeg2s_4k` | the forest's oak bark (`samples/forest/README.md`) | as there | the dead trunk's grain |
+| `fab/oak_bark_thqpeg2s_4k` | the forest's oak bark (`examples/forest/README.md`) | as there | the dead trunk's grain |

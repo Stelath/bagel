@@ -64,17 +64,21 @@ jobs:
         run: zig build test --summary all
 
       - name: Asset-free game, desktop and web
-        working-directory: samples/minimal
+        working-directory: examples/minimal
         run: zig build install web
 
       - name: Forest sample, native build
-        working-directory: samples/forest
+        working-directory: examples/forest
         run: zig build
 
       - name: Forest sample, web build
-        working-directory: samples/forest
+        working-directory: examples/forest
         run: zig build web
 
+      - name: Places, native build and world tool tests
+        working-directory: examples/places
+        run: zig build install test --summary all
+
       - name: Forest sample, world tool tests
-        working-directory: samples/forest
+        working-directory: examples/forest
         run: zig build test --summary all

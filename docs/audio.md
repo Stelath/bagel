@@ -9,7 +9,7 @@ The samples make their own sound while you play. Nothing is recorded: every soun
 - **[src/audio/shore.zig](../src/audio/shore.zig)**: where waves break on a shore, how hard and when. **[birds.zig](../src/audio/birds.zig)**: the calls, who sings from where and at what hour.
 - **[src/audio/mixer.zig](../src/audio/mixer.zig)**: the mixer. 48 kHz stereo float, 18 continuous beds of filtered noise and 256 voices for short sounds, one set of outdoor echoes, a limiter, volume and mute. It works in slices of 160 frames counted from the start, so the output is the same whatever size of block is asked for.
 - **[src/platform/speaker.zig](../src/platform/speaker.zig)**: SDL's default playback device, which pulls from the mixer on a thread of SDL's own. Where none opens, it logs one line and the game plays on in silence.
-- **[samples/forest/src/sound.zig](../samples/forest/src/sound.zig)** and **[samples/places/src/sound.zig](../samples/places/src/sound.zig)**: what those worlds hold to be heard.
+- **[examples/forest/src/sound.zig](../examples/forest/src/sound.zig)** and **[examples/places/src/sound.zig](../examples/places/src/sound.zig)**: what those worlds hold to be heard.
 
 ## Using it
 
@@ -68,7 +68,7 @@ Bubbles ring at 3.26 m/s over their radius and die away as van den Doel (2005) h
 zig-out/bin/forest --frame bank.ppm --view 15 --sequence 1200 --size 64x36 --sound
 ```
 
-The keys work there too: `--hold r --stop 1200` in samples/places is twenty seconds of rain coming on.
+The keys work there too: `--hold r --stop 1200` in examples/places is twenty seconds of rain coming on.
 
 ## Not there yet
 
