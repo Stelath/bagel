@@ -100,7 +100,7 @@ struct FarLevel {
 };
 
 /// Voxel draws per pass: two per far level, outside the band and in it, at most this many far levels.
-static const uint FAR_SLOTS = 128;
+static const uint FAR_SLOTS = 256;
 /// The far list: where each voxel draw's instances start in it, then where its splats start in the order of
 /// their ids (pass one's draws then pass two's), then instance indices sorted by draw.
 static const uint FAR_HEADER = 4 * FAR_SLOTS;
@@ -119,8 +119,8 @@ float3 voxelCentre(FarLevel l, Instance inst, uint position) {
     float3 local = l.origin.xyz + (float3(position & 1023, (position >> 10) & 1023, position >> 20) + 0.5) * l.origin.w;
     return inst.position + rotate(inst.rotation, local) * inst.scale;
 }
-/// Instance indices fit below the flag bits of selection's lists: the dither in bits 28 up, a slot in bits 25 up.
-static const uint INSTANCE_MASK = (1u << 25) - 1;
+/// Instance indices fit below the flag bits of selection's lists: the dither in bits 28 up, a slot in bits 24 up.
+static const uint INSTANCE_MASK = (1u << 24) - 1;
 /// `Pair.cluster` holds the cluster below this, its instance's dither (see `farClass`) above.
 static const uint CLUSTER_MASK = (1u << 28) - 1;
 
