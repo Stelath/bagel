@@ -56,8 +56,9 @@ float2 mapUv(Sea sea, float2 xz) {
 }
 
 /// Along the shore every wave comes a little early or late and is higher or lower than the last.
-float shorePhase(Sea sea, float2 xz, float arrival) {
-    return (sea.shore.x + arrival) / sea.shore.y + 0.35 * valueNoise(xz / 19, 1024, 71);
+/// `shore` is `Sea.shore`, here and below.
+float shorePhase(float4 shore, float2 xz, float arrival) {
+    return (shore.x + arrival) / shore.y + 0.35 * valueNoise(xz / 19, 1024, 71);
 }
 
 float shoreSize(float2 xz, float wave) {
@@ -73,18 +74,18 @@ struct ShoreWave {
 /// The waves that run in over water `depth` metres deep, `arrival` seconds before they reach the shore: solitary crests
 /// (sech squared) that grow as the water shoals (Green's law) until they stand 0.7 of its depth, then break, lose height
 /// with the depth and carry foam on their steep front and behind it.
-ShoreWave shoreWave(Sea sea, float2 xz, float arrival, float depth) {
+ShoreWave shoreWave(float4 shore, float2 xz, float arrival, float depth) {
     ShoreWave o = { 0, 0, 0 };
-    if (depth <= 0.01 || arrival > 40 || sea.shore.z <= 0) return o;
-    float s = shorePhase(sea, xz, arrival);
+    if (depth <= 0.01 || arrival > 40 || shore.z <= 0) return o;
+    float s = shorePhase(shore, xz, arrival);
     float n = floor(s);
-    float size = sea.shore.z * shoreSize(xz, n) * smoothstep(40, 14, arrival);
+    float size = shore.z * shoreSize(xz, n) * smoothstep(40, 14, arrival);
     float grown = size * pow(2 / max(depth, 0.05), 0.25);
     float h = min(grown, 0.7 * depth);
     float broken = smoothstep(0.62, 0.95, grown / depth);
     float speed = sqrt(9.81 * (depth + h));
     // Metres behind the crest, which leads by enough of the period for the front to fit.
-    float x = (s - n - 0.3) * sea.shore.y * speed;
+    float x = (s - n - 0.3) * shore.y * speed;
     float wide = max(sqrt(4 * depth * depth * depth / (3 * max(h, 0.01))), 0.35) + 0.25;
     float w = x < 0 ? wide * lerp(0.75, 0.32, broken) : wide * lerp(1, 1.7, broken);
     float e = 1 / cosh(clamp(x / w, -8, 8));
@@ -98,25 +99,30 @@ ShoreWave shoreWave(Sea sea, float2 xz, float arrival, float depth) {
 
 /// Where the last waves have run up the sand to, as a height: x the water's edge now, y the seconds since the sand at
 /// `h` metres was last under it (1000 for never).
-float2 runUp(Sea sea, float2 xz, float h) {
-    float s = shorePhase(sea, xz, 0) - 0.3;
+float2 runUp(float4 shore, float2 xz, float h) {
+    float s = shorePhase(shore, xz, 0) - 0.3;
     float n = floor(s);
     float f = s - n;
     float ragged = 0.022 * (valueNoise(xz / 1.7, 4096, 73) - 0.5) + 0.010 * (valueNoise(xz / 0.45, 4096, 74) - 0.5);
-    float low = 0.12 * sea.shore.w;
+    float low = 0.12 * shore.w;
     float2 o = float2(low, 1000);
     // Up in the first quarter, back over the rest; this wave and the two before it.
     for (uint k = 0; k < 3; k++) {
-        float high = sea.shore.w * lerp(0.6, 1.1, smoothstep(0.35, 1.25, shoreSize(xz, n - k))) + ragged;
+        float high = shore.w * lerp(0.6, 1.1, smoothstep(0.35, 1.25, shoreSize(xz, n - k))) + ragged;
         float t = f + k;
         float up = saturate(t / 0.25);
         float down = saturate((t - 0.25) / 0.95);
         float edge = lerp(low, high, t < 0.25 ? sin(0.5 * PI * up) : 1 - down * down);
         o.x = max(o.x, t < 1.2 ? edge : low);
         if (h < edge && t < 1.2) o.y = 0;
-        else if (t > 0.25 && h < high) o.y = min(o.y, max(0, (t - 0.25 - 0.95 * sqrt(saturate(1 - (h - low) / max(high - low, 1e-3)))) * sea.shore.y));
+        else if (t > 0.25 && h < high) o.y = min(o.y, max(0, (t - 0.25 - 0.95 * sqrt(saturate(1 - (h - low) / max(high - low, 1e-3)))) * shore.y));
     }
     return o;
+}
+
+/// How damp the sand is at `h` metres over the still water: to a ragged line over the highest wave's reach.
+float dampAt(float4 shore, float2 xz, float h) {
+    return 1 - smoothstep(1.0, 1.7, (h + 0.03 * (valueNoise(xz / 2.3, 4096, 80) - 0.5)) / max(shore.w, 0.01));
 }
 
 struct Foam {
@@ -151,5 +157,20 @@ Foam foamAt(float2 p, float share, float pixel) {
         o.lean = lerp(o.lean, lean * (1 - fine), saturate(cover - o.cover));
         o.cover = max(o.cover, i == 0 ? cover : 0.6 * cover);
     }
+    return o;
+}
+
+/// `foamAt` on water that moves at `flow` metres a second: its bubbles ride along for a while at a time, in two turns
+/// that take over from each other (Vlachos 2010).
+Foam foamOn(float2 p, float2 flow, float time, float share, float pixel) {
+    static const float TURN = 1.4;
+    if (share <= 0.01 || dot(flow, flow) < 1e-4) return foamAt(p, share, pixel);
+    float t = frac(time / TURN + valueNoise(p / 3, 4096, 85));
+    Foam a = foamAt(p - flow * TURN * (t - 0.5), share, pixel);
+    Foam b = foamAt(p + 5.3 - flow * TURN * (frac(t + 0.5) - 0.5), share, pixel);
+    float w = 1 - abs(2 * t - 1);
+    Foam o;
+    o.cover = lerp(b.cover, a.cover, w);
+    o.lean = lerp(b.lean, a.lean, w);
     return o;
 }

@@ -8,7 +8,10 @@ const std = @import("std");
 const gpu = @import("../gpu.zig");
 const math = @import("../math/math.zig");
 const format = @import("world_format");
+const shore = @import("../audio/shore.zig");
 const water = @import("water.zig");
+const live_water = @import("live.zig");
+const Live = live_water.Live;
 const View = @import("renderer.zig").View;
 
 /// What a game names for its sea.
@@ -106,7 +109,7 @@ fn variance(all: [wave_count]Wave, wind: f64) [3]f64 {
 }
 
 /// Seconds a wave takes from each cell of a `side` square of `cell` metres to the nearest shore by the quickest way, at
-/// sqrt(g d) over `depth` metres of water: the eikonal equation by fast sweeping (Zhao 2005). 0 on land.
+/// `shore.speed` over `depth` metres of water: the eikonal equation by fast sweeping (Zhao 2005). 0 on land.
 pub fn arrivals(allocator: std.mem.Allocator, depth: []const f32, side: usize, cell: f32) ![]f32 {
     const none = 1000;
     const t = try allocator.alloc(f32, depth.len);
@@ -119,7 +122,7 @@ pub fn arrivals(allocator: std.mem.Allocator, depth: []const f32, side: usize, c
         if (depth[at] <= 0) continue;
         const a = @min(if (x > 0) t[at - 1] else none, if (x + 1 < side) t[at + 1] else none);
         const b = @min(if (z > 0) t[at - side] else none, if (z + 1 < side) t[at + side] else none);
-        const slow = cell / @sqrt(gravity * std.math.clamp(depth[at], 0.06, 4));
+        const slow = cell / shore.speed(depth[at]);
         const met = if (@abs(a - b) >= slow) @min(a, b) + slow else 0.5 * (a + b + @sqrt(2 * slow * slow - (a - b) * (a - b)));
         t[at] = @min(t[at], met);
     };
@@ -177,7 +180,7 @@ pub const Sea = struct {
     bands_pipeline: gpu.RenderPipeline,
     bands_group: gpu.BindGroup,
 
-    const own_bindings = [_]gpu.Binding{ .uniform, .uniform, .uniform, .texture, .texture, .texture, .texture, .texture, .sampler };
+    const own_bindings = [_]gpu.Binding{ .uniform, .uniform, .uniform, .texture, .texture, .texture, .texture, .texture, .sampler, .uniform, .texture, .texture };
 
     /// What the renderer keeps for it at the scene's size.
     pub const Target = struct {
@@ -246,7 +249,7 @@ pub const Sea = struct {
                 .color_format = null,
                 .depth = .{ .compare = .greater, .write = true },
                 .cull_mode = .none,
-                .bindings = &.{ .uniform, .uniform, .texture, .sampler },
+                .bindings = &.{ .uniform, .uniform, .texture, .sampler, .uniform, .texture },
             }),
             .grid_sampler = try d.createSampler(.{ .mip_filter = .nearest, .address_mode = .clamp_to_edge }),
         };
@@ -265,16 +268,17 @@ pub const Sea = struct {
     }
 
     /// Its targets for a scene of `size`, and the groups that read them.
-    pub fn target(self: *const Sea, d: *gpu.Device, size: [2]u32, view: gpu.Buffer, scene: gpu.Texture, depth: gpu.Texture, sky: anytype) !Target {
+    pub fn target(self: *const Sea, d: *gpu.Device, size: [2]u32, view: gpu.Buffer, scene: gpu.Texture, depth: gpu.Texture, live: *const Live, sky: anytype) !Target {
         const desc: gpu.TextureDesc = .{ .width = size[0], .height = size[1], .format = .depth32_float, .usage = .{ .render_target = true, .sampled = true } };
         const grid = try d.createTexture(desc);
         return .{
             .grid = grid,
             .depth = try d.createTexture(desc),
-            .grid_group = try d.createBindGroup(self.grid_pipeline, &.{ .{ .buffer = view }, .{ .buffer = self.uniform }, .{ .texture = self.shore_map }, .{ .sampler = self.grid_sampler } }),
+            .grid_group = try d.createBindGroup(self.grid_pipeline, &.{ .{ .buffer = view }, .{ .buffer = self.uniform }, .{ .texture = self.shore_map }, .{ .sampler = self.grid_sampler }, .{ .buffer = live.uniform }, .{ .texture = live.shape } }),
             .group = try d.createBindGroup(self.pipelines[0], &([_]gpu.Resource{
                 .{ .buffer = view },  .{ .buffer = self.medium },     .{ .buffer = self.uniform }, .{ .texture = scene },              .{ .texture = depth },
                 .{ .texture = grid }, .{ .texture = self.shore_map }, .{ .texture = self.bands },  .{ .sampler = self.bands_sampler },
+                .{ .buffer = live.uniform }, .{ .texture = live.shape }, .{ .texture = live.flow },
             } ++ sky)),
         };
     }
@@ -292,11 +296,14 @@ pub const Sea = struct {
         var u: Uniform = .{
             .waves = undefined,
             .variance = .{ @floatCast(self.variance[0]), @floatCast(self.variance[1]), @floatCast(self.variance[2]), std.math.tau / shortest },
-            .map = .{ self.ground.origin, 1 / (self.ground.spacing * @as(f32, @floatFromInt(self.ground.n - 1))), if (self.on) s.level else -1e6, earth_radius },
-            .shore = .{ @floatCast(@mod(time, 4096 * @as(f64, s.period))), s.period, s.swell, 0.6 * s.swell },
+            .map = undefined,
+            .shore = undefined,
             .grid = .{ @floor(from / step) * step, step, 1.5 * @sqrt(2 * earth_radius * @max(eye[1] - s.level, 0.5)) + 2000, if (moving) 1 else 0 },
             .tile = .{ @mod(eye[0], tile), @mod(eye[2], tile), 0, 0 },
         };
+        const near = self.state(time);
+        u.map = near.map;
+        u.shore = near.shore;
         for (&u.waves, self.waves) |*to, w| to.* = .{
             @floatCast(w.k[0]),
             @floatCast(w.k[1]),
@@ -307,6 +314,15 @@ pub const Sea = struct {
         d.writeBuffer(self.medium, 0, std.mem.asBytes(&water.Uniform.of(s.medium, @floatCast(time), moving)));
         // Written even when hidden: the pass still copies the scene with them when a stream is in view.
         return self.visible;
+    }
+
+    /// What the live water knows of it at `time`.
+    pub fn state(self: *const Sea, time: f64) live_water.SeaState {
+        const s = self.settings;
+        return .{
+            .map = .{ self.ground.origin, 1 / (self.ground.spacing * @as(f32, @floatFromInt(self.ground.n - 1))), if (self.on) s.level else -1e6, earth_radius },
+            .shore = .{ @floatCast(@mod(time, 4096 * @as(f64, s.period))), s.period, s.swell, 0.6 * s.swell },
+        };
     }
 
     /// The angle about the eye where the view starts, and how far it reaches: all round when it looks down on itself.
@@ -408,7 +424,7 @@ test "arrivals: time to a straight shore over an even bed is distance over speed
     for (&depth, 0..) |*d, i| d.* = if (i % side < 8) -1 else 1;
     const t = try arrivals(testing.allocator, &depth, side, 2);
     defer testing.allocator.free(t);
-    const c = @sqrt(@as(f32, gravity));
+    const c = shore.speed(1);
     try testing.expectEqual(@as(f32, 0), t[20 * side + 7]);
     try testing.expectApproxEqRel(2 * 30 / c, t[20 * side + 37], 0.01);
 }

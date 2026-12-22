@@ -12,6 +12,8 @@ const math = @import("../math/math.zig");
 const format = @import("world_format");
 const lod = @import("lod.zig");
 const Sea = @import("sea.zig").Sea;
+const Live = @import("live.zig").Live;
+const Terrain = @import("terrain.zig").Terrain;
 const View = @import("renderer.zig").View;
 
 /// What a game names for its water, per metre, by colour.
@@ -61,8 +63,8 @@ pub const clock_step = 1.0 / 60.0;
 const ripple_side = 256;
 const ripple_waves = 48;
 
-/// Of shaders/water.slang: 8 sampled textures and 1 storage buffer with the sky's.
-pub const own_bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .texture, .texture, .texture, .sampler, .texture, .texture };
+/// Of shaders/water.slang: 10 sampled textures and 1 storage buffer with the sky's.
+pub const own_bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .texture, .texture, .texture, .sampler, .texture, .texture, .uniform, .texture, .texture };
 
 /// A run of up to `chunk_sections` sections of one line: its bounds, its indices and the points the height field is
 /// tested at.
@@ -280,6 +282,8 @@ pub const Water = struct {
     weather_pipeline: gpu.RenderPipeline,
     copy_pipeline: gpu.RenderPipeline,
     sea: ?Sea,
+    /// The water near the eye, which moves by itself.
+    live: Live,
 
     /// The water's target at the scene's size and the groups that read it, rebuilt with the renderer's targets.
     pub const Target = struct {
@@ -295,9 +299,9 @@ pub const Water = struct {
     /// What reads the scene after the water: the tone pass and the exposure meter, with what else they bind.
     pub const Readers = struct { tone: gpu.RenderPipeline, meter: gpu.ComputePipeline, tone_uniform: gpu.Buffer, adapted: gpu.Buffer };
 
-    /// The water along `lines` over `ground`, both of which must outlive it; `sky` is the sky's bindings, last in
+    /// The water along `lines` over `ground`, both of which must outlive it, and `terrain`, which draws that ground; `sky` is the sky's bindings, last in
     /// the water's pipeline. `sea` goes with it; its pass has a depth, which the ribbon neither tests nor writes.
-    pub fn init(d: *gpu.Device, allocator: std.mem.Allocator, lines: []const format.StreamLine, ground: format.Ground, medium: Medium, sea: ?Sea, comptime sky: anytype) !Water {
+    pub fn init(d: *gpu.Device, allocator: std.mem.Allocator, lines: []const format.StreamLine, ground: format.Ground, terrain: *const Terrain, medium: Medium, sea: ?Sea, comptime sky: anytype) !Water {
         const r = try ribbon(allocator, lines);
         defer allocator.free(r.vertices);
         defer allocator.free(r.indices);
@@ -321,7 +325,9 @@ pub const Water = struct {
         };
         const pipeline = try d.createRenderPipeline(shading);
         shading.module = try d.createShaderModule(@embedFile("shaders/water_weather"));
+        const vertices = try upload(d, if (r.vertices.len > 0) std.mem.sliceAsBytes(r.vertices) else &@as([32]u8, @splat(0)), .{ .storage = true, .copy_dst = true });
         return .{
+            .live = try .init(d, ground, .{ .uniform = terrain.uniform_buffer, .heights = terrain.heights }, vertices, if (sea) |s| s.shore_map else null),
             .levels = levels,
             .sea = sea,
             .medium = medium,
@@ -330,7 +336,7 @@ pub const Water = struct {
             .sections = r.sections,
             .triangles = @intCast(r.indices.len / 3),
             .visible = visible,
-            .vertices = try upload(d, if (r.vertices.len > 0) std.mem.sliceAsBytes(r.vertices) else &@as([32]u8, @splat(0)), .{ .storage = true, .copy_dst = true }),
+            .vertices = vertices,
             .indices = try upload(d, if (r.indices.len > 0) std.mem.sliceAsBytes(r.indices) else &@as([4]u8, @splat(0)), .{ .index = true, .copy_dst = true }),
             .args = try upload(d, std.mem.sliceAsBytes(args), .{ .indirect = true, .copy_dst = true }),
             .ripple_map = try rippleMap(d, allocator),
@@ -360,12 +366,13 @@ pub const Water = struct {
         const texture = try d.createTexture(.{ .width = size[0], .height = size[1], .format = .rgba16_float, .usage = .{ .render_target = true, .sampled = true, .copy_src = true } });
         return .{
             .texture = texture,
-            .sea = if (self.sea) |*s| try s.target(d, size, view, scene, depth, sky) else null,
+            .sea = if (self.sea) |*s| try s.target(d, size, view, scene, depth, &self.live, sky) else null,
             .copy_group = try d.createBindGroup(self.copy_pipeline, &.{.{ .texture = scene }}),
             .group = try d.createBindGroup(self.pipeline, &([_]gpu.Resource{
                 .{ .buffer = view },                 .{ .buffer = self.uniform },                                     .{ .buffer = self.vertices },
                 .{ .texture = scene },               .{ .texture = depth },                                           .{ .texture = self.ripple_map },
                 .{ .sampler = self.ripple_sampler }, .{ .texture = if (canopy) |c| c.horizons else self.ripple_map }, .{ .texture = if (canopy) |c| c.look else self.ripple_map },
+                .{ .buffer = self.live.uniform },    .{ .texture = self.live.shape },                                 .{ .texture = self.live.flow },
             } ++ sky)),
             .tone_group = try d.createBindGroup(readers.tone, &.{ .{ .buffer = readers.tone_uniform }, .{ .texture = texture }, .{ .buffer = readers.adapted } }),
             .meter_group = try d.createBindGroup(readers.meter, &.{ .{ .buffer = readers.tone_uniform }, .{ .texture = texture }, .{ .buffer = readers.adapted } }),
@@ -378,7 +385,9 @@ pub const Water = struct {
         self.time += self.step;
         self.visible_count = if (self.on) visibleChunks(self.chunks, if (self.hills) self.ground else null, v, self.visible) else 0;
         const sea = if (self.sea) |*s| self.on and s.prepare(d, view, seconds, self.ripples) else false;
-        if (self.visible_count == 0) return sea;
+        if (self.visible_count == 0 and !sea) return false;
+        _ = self.live.prepare(d, v.eye, view.ray[2], seconds, if (self.sea) |*s| s.state(seconds) else null, &self.levels);
+        if (self.visible_count == 0) return true;
         d.writeBuffer(self.uniform, 0, std.mem.asBytes(&Uniform.of(self.medium, self.time, self.ripples)));
         return true;
     }

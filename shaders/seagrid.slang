@@ -2,11 +2,14 @@
 // far off its triangles are thinner than pixels. A polar grid around the eye, out to the horizon, lifted by the long waves.
 import shared;
 import seawaves;
+import live;
 
 ConstantBuffer<View> view;
 ConstantBuffer<Sea> sea;
 Texture2D<float4> shore_map; // shaders/sea.slang's
 SamplerState shore_sampler; // linear, clamped to the edges
+ConstantBuffer<Live> live;
+Texture2D<float4> live_shape; // shaders/liveshape.slang's
 
 [shader("vertex")]
 float4 vs_main(uint vid : SV_VertexID) : SV_Position {
@@ -17,8 +20,9 @@ float4 vs_main(uint vid : SV_VertexID) : SV_Position {
     float2 rest = r * float2(cos(angle), sin(angle));
     float2 xz = view.eye.xz + rest;
     float4 m = shore_map.SampleLevel(shore_sampler, mapUv(sea, xz), 0);
-    ShoreWave s = shoreWave(sea, xz, m.r, -m.g);
-    float height = s.height;
+    float share = liveShare(live, xz);
+    float height = shoreWave(sea.shore, xz, m.r, -m.g).height;
+    if (share > 0) height = lerp(height, live_shape.SampleLevel(shore_sampler, liveUv(live, xz), 0).r, share);
     float2 moved = 0;
     // Under the land there is nothing to lift.
     for (uint i = 0; i < (m.g < 0.5 ? LIFTING : 0); i++) {

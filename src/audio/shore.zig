@@ -52,6 +52,12 @@ fn size(x: f32, z: f32, n: f64) f32 {
     return lerp(0.35, 1.25, smooth(0.15, 0.85, air.field(x / 9 + off, z / 9 + off, 1024, 72)));
 }
 
+/// How fast a wave a hand high runs in over water `depth` metres deep: the higher for its depth the faster than sqrt(g d).
+pub fn speed(depth: f32) f32 {
+    const d = std.math.clamp(depth, 0.06, 4);
+    return @sqrt(gravity * (d + @min(0.2, 0.7 * d)));
+}
+
 /// A wave of a stretch, breaking.
 pub const Breaker = struct {
     /// Metres out from the still water's edge.
@@ -156,7 +162,7 @@ pub fn shores(allocator: std.mem.Allocator, ground: Ground, level: f32, spacing:
             depth.* = @max(level - ground.height(px, pz), 0);
             // As `arrivals` of src/render/sea.zig, along the one line. shortcut: straight out, so a wave bent round a
             // point is up to a second off; read the sea's own map once it has one on the CPU.
-            if (m > 0) time += 1 / @sqrt(gravity * std.math.clamp((s.depth[m - 1] + depth.*) / 2, 0.06, 4));
+            if (m > 0) time += 1 / speed((s.depth[m - 1] + depth.*) / 2);
             // Past a bar that stands out of the water nothing comes in.
             if (m > 1 and depth.* == 0) time = 1000;
             arrival.* = time;

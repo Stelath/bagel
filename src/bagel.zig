@@ -205,6 +205,8 @@ pub const Effects = struct {
     grass: ?bool = null,
     water: ?bool = null,
     ripples: ?bool = null,
+    /// Water near the eye that moves by itself: waves that break and run up, streams that part.
+    live_water: ?bool = null,
     grass_range: ?f32 = null,
     voxel_switch_px: ?f32 = null,
 };
@@ -243,6 +245,7 @@ pub const App = struct {
         if (r.water) |*w| {
             if (options.water) |v| w.on = v;
             if (options.ripples) |v| w.ripples = v;
+            if (options.live_water) |v| w.live.on = v;
         }
         r.cascades.invalidate();
         self.cameraCut();
@@ -279,7 +282,10 @@ pub const App = struct {
         r.sky.clouds = .{ 0, 0 };
         r.sky.clouds_at = null;
         r.sky.built = null;
-        if (r.water) |*w| w.time = 0;
+        if (r.water) |*w| {
+            w.time = 0;
+            w.live.restart();
+        }
         for (self.cover.items) |*layer| layer.center = null;
         // From out of the world's reach every region is released, so the next load fills the slots in a first load's order.
         const camera = self.camera.position;

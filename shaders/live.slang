@@ -1,0 +1,50 @@
+// Live water (src/render/live.zig): a square window of water near the eye that moves by the shallow water equations.
+// What shaders/livestep.slang makes of it, as whatever draws water reads it. No globals.
+
+/// Cells a side. Mirrored in src/render/live.zig.
+static const uint LIVE_SIDE = 512;
+static const uint LIVE_CELLS = LIVE_SIDE * LIVE_SIDE;
+/// Seconds after the water has gone for its film to drain away, and for the ground to dry.
+static const float LIVE_DRAIN = 7;
+static const float LIVE_DRY = 120;
+
+/// Mirrored by `live.Cell` in src/render/live.zig. A buffer of them holds the steps taken this frame past the last, in h.
+struct LiveCell {
+    float h; // metres of water
+    float qx; // that times its speed along x and z
+    float qz;
+    float foam; // share of its surface that is white
+    float film; // 1 under water, then what is left of the film it leaves
+    float damp; // likewise of the damp in the ground
+};
+
+uint liveAt(int2 c) {
+    return uint(c.y) * LIVE_SIDE + uint(c.x);
+}
+
+/// Mirrored by `live.Uniform` in src/render/live.zig.
+struct Live {
+    float2 corner; // world x and z of the window's corner
+    float cell; // metres a cell
+    float step; // seconds a step
+    int2 shift; // cells the window has moved since the step before this frame's first
+    uint fresh; // 1 when nothing came before this frame's first step
+    float on; // 0 when it is not to be drawn
+    float4 map; // `Sea.map`
+    float4 shore; // `Sea.shore` at this frame's first step
+    float level; // what the still water's levels are measured from
+    uint pours; // how many of `pour` there are
+    float2 _pad;
+    float4 pour[32]; // where water falls in: x and z, its radius, and the metres of water its weight comes to
+};
+
+/// How much of the water at `xz` is the window's: all but near its sides, where it runs into the water around it.
+float liveShare(Live live, float2 xz) {
+    float2 q = (xz - live.corner) / live.cell;
+    float side = min(min(q.x, q.y), float(LIVE_SIDE) - max(q.x, q.y));
+    return live.on * smoothstep(8, 28, side);
+}
+
+float2 liveUv(Live live, float2 xz) {
+    return (xz - live.corner) / (live.cell * float(LIVE_SIDE));
+}

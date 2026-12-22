@@ -679,7 +679,7 @@ pub const Renderer = struct {
     /// `ground` hides it from the eye, and a sea if given, from the next frame on. Both must outlive the renderer.
     pub fn drawWater(self: *Renderer, allocator: std.mem.Allocator, lines: []const world_format.StreamLine, ground: world_format.Ground, medium: water.Medium, sea: ?sea_layer.Settings) !void {
         if (self.water) |*w| w.deinit(allocator);
-        self.water = try .init(self.device, allocator, lines, ground, medium, if (sea) |s| try .init(self.device, allocator, ground, s, sky_bindings) else null, sky_bindings);
+        self.water = try .init(self.device, allocator, lines, ground, &self.terrain.?, medium, if (sea) |s| try .init(self.device, allocator, ground, s, sky_bindings) else null, sky_bindings);
         if (self.targets) |t| try self.buildTargets(t.size);
     }
 
@@ -1043,6 +1043,7 @@ pub const Renderer = struct {
         var depth = targets.depth;
         if (self.water) |*w| if (w.prepare(d, view, environment.seconds)) {
             const t = targets.water.?;
+            w.live.draw(self, frame, w.indices, w.args, w.chunks.len);
             if (w.sea) |*s| {
                 self.label("sea waves");
                 self.label("sea grid");
