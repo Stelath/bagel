@@ -105,10 +105,12 @@ pub const Lens = struct {
     }
 };
 
-/// The colourist's hand on the finished picture, on display values after the tone curve, red, green and blue: each
+/// The camera's white balance, `white`, multiplies the light itself, before the tone curve. The rest is the colourist's
+/// hand on the finished picture, on display values after the tone curve, red, green and blue: each
 /// channel is mixed from the three by its row of `mix`, then comes out as (value * slope + offset) ^ power, and then the
 /// whole is saturated. Offsets colour the shadows, slopes the highlights, powers between. The defaults change nothing.
 pub const Grade = struct {
+    white: [3]f32 = @splat(1),
     mix: [3][3]f32 = .{ .{ 1, 0, 0 }, .{ 0, 1, 0 }, .{ 0, 0, 1 } },
     slope: [3]f32 = @splat(1),
     offset: [3]f32 = @splat(0),

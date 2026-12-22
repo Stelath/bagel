@@ -475,7 +475,7 @@ def sand(name, scan, repeats, strength):
     print(f"{PLACES}/ground_{name}_*.png", flush=True)
 
 
-GREY, BROWN = (0.20, 0.19, 0.175), (0.185, 0.152, 0.115)
+GREY, BROWN = (0.20, 0.19, 0.175), (0.200, 0.155, 0.090)
 STONES = {
     # The beach's quarried stones, 2 m across at scale 1.
     "rock_quarry_a": lambda n: stone(n, (1.0, 0.75, 0.8), 1, 9, 26, 0.04, 0, GREY, scan="rock_boulder_dry"),
@@ -489,7 +489,7 @@ STONES = {
     "rock_slab_b": lambda n: stone(n, (5.0, 1.5, 3.2), 7, 8, 10, 0.24, 1.0, BROWN, cells=180, side=2048, pebbles=0.05, scan="rocks_ground_02"),
     "rock_block_a": lambda n: stone(n, (1.9, 0.62, 1.4), 8, 7, 18, 0.10, 0.45, BROWN, cells=140, pebbles=0.02, scan="rocks_ground_02"),
     "rock_awash": lambda n: stone(n, (1.5, 0.4, 0.95), 10, 7, 10, 0.10, 0.35, (0.07, 0.06, 0.05), wet=0.55),
-    "rock_block_b": lambda n: stone(n, (1.5, 0.8, 1.2), 9, 8, 16, 0.10, 0.55, (0.20, 0.162, 0.122), cells=140, pebbles=0.02, scan="rocks_ground_02"),
+    "rock_block_b": lambda n: stone(n, (1.5, 0.8, 1.2), 9, 8, 16, 0.10, 0.55, (0.215, 0.165, 0.096), cells=140, pebbles=0.02, scan="rocks_ground_02"),
 }
 
 if __name__ == "__main__":
