@@ -241,7 +241,7 @@ pub const Renderer = struct {
     /// `lod.clusterBounds` of each mesh in `baked`.
     bounds: std.ArrayList([]lod.Bounds) = .empty,
     /// Built before the first frame and again before the frame after any baked mesh or instance is added.
-    stream: ?Stream = null,
+    stream: ?*Stream = null, // apart: it is most of the renderer, which a Debug build copies about as it sets up
     stale: bool = true,
     /// The largest side in texels a material texture is drawn at, a power of two; larger ones lose their finest
     /// levels. Read when the stream is built.
@@ -590,7 +590,7 @@ pub const Renderer = struct {
             self.wind_pipelines = p;
         }
         const p = &self.wind_pipelines.?;
-        const s = &self.stream.?;
+        const s = self.stream.?;
         if (s.wind_groups == null) {
             var groups: [2 * list_count]gpu.BindGroup = undefined;
             for (&groups, s.visibility_groups, self.list_buffers, 0..) |*g, own, list, i| g.* = if (i & 2 != 0) own else try d.createBindGroup(p.visibility[i % list_count], &.{
@@ -636,6 +636,7 @@ pub const Renderer = struct {
         self.sets.deinit(allocator);
         if (self.terrain) |*t| t.deinit(allocator);
         if (self.streamed) |*s| s.deinit(allocator);
+        if (self.stream) |s| allocator.destroy(s);
         if (self.canopy) |*c| c.deinit(allocator);
         if (self.water) |*w| w.deinit(allocator);
         if (self.falls) |*f| f.deinit(allocator);
@@ -1265,7 +1266,7 @@ pub const Renderer = struct {
     }
 
     /// Every material texture array, kind by kind, and the sampler: `material_bindings`.
-    fn materialResources(self: *const Renderer, s: Stream) [kinds.len * size_classes + 1]gpu.Resource {
+    fn materialResources(self: *const Renderer, s: *const Stream) [kinds.len * size_classes + 1]gpu.Resource {
         var r: [kinds.len * size_classes + 1]gpu.Resource = undefined;
         for (0..kinds.len * size_classes) |i| r[i] = .{ .texture = s.arrays[i / size_classes][i % size_classes] };
         r[r.len - 1] = .{ .sampler = self.sampler };
@@ -1442,7 +1443,7 @@ pub const Renderer = struct {
             .far_groups = undefined,
             .voxel_groups = undefined,
         };
-        const material = self.materialResources(s);
+        const material = self.materialResources(&s);
         for (&s.far_groups, [_]gpu.Buffer{ self.list_buffers[0], self.list_buffers[list_count] }) |*g, p| g.* = try d.createBindGroup(self.far_pipeline, &.{
             .{ .buffer = self.view_buffer }, .{ .buffer = p }, .{ .buffer = args }, .{ .buffer = s.retest }, .{ .buffer = s.far_list },
         });
@@ -1530,7 +1531,8 @@ pub const Renderer = struct {
                 s.mesh_voxel_groups = vox_g;
             };
         }
-        self.stream = s;
+        if (self.stream == null) self.stream = try allocator.create(Stream);
+        self.stream.?.* = s;
         self.stale = false;
         if (self.streamed) |*w| w.uploadAll(d, self.worldTarget());
     }
