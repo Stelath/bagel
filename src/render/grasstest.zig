@@ -11,6 +11,7 @@
 //! ends, from `high` metres over the meadow: the luminance of the frame less the same frame without grass, averaged over bands of `band_rows` rows,
 //! changes by at most `max_band_step` of 255 from each band to the next, so no line shows where the blades end, and
 //! is at most `max_end` on average over the rows of the radius's last tenth, where blades must look like the ground.
+//! The meadow is a mixed one: (g7) each of its species is among the blades read back.
 //! (g6) The grass's and the terrain's pipelines bind no more than core WebGPU allows a stage.
 
 const std = @import("std");
@@ -84,7 +85,7 @@ pub const GrassTest = struct {
             weights[1][k * texels + i] = if (grows) 255 else 0;
             weights[0][k * texels + i] = 255 - weights[1][k * texels + i];
         };
-        try r.drawWorld(allocator, w, kinds, &.{ .{ .set = bare.mesh(), .weights = weights[0] }, .{ .set = meadow.mesh(), .weights = weights[1], .blades = .{} } });
+        try r.drawWorld(allocator, w, kinds, &.{ .{ .set = bare.mesh(), .weights = weights[0] }, .{ .set = meadow.mesh(), .weights = weights[1], .flowers = weights[0], .blades = .{ .mixed = true } } });
         var self: GrassTest = .{ .allocator = allocator, .device = device, .world = w, .renderer = r, .weights = weights };
         self.checkBindings();
         return self;
@@ -215,6 +216,8 @@ pub const GrassTest = struct {
         var undrawn: usize = 0;
         var lightest: f32 = 1;
         var seen: usize = 0;
+        // By variant, as shaders/shared.slang's `bladeVariant` reads it.
+        var kinds: [8]usize = @splat(0);
         for (0..3) |l| for (blades[g.params.first[l]..][0..@min(self.counts[l], g.lists()[l])]) |b| {
             const root: math.Vec3 = .{ @bitCast(b[0]), @bitCast(b[1]), @bitCast(b[2]) };
             lightest = @min(lightest, self.meadowWeight(root[0], root[2]));
@@ -223,9 +226,11 @@ pub const GrassTest = struct {
                 if (t.selection.drawnHeight(eye, root[0], root[2])) |y| worst = @max(worst, @abs(y - root[1])) else undrawn += 1;
             }
             seen += 1;
+            kinds[b[3] >> 21 & 7] += 1;
         };
         self.report(checked > 0 and undrawn == 0 and worst <= root_tolerance, "grass (g1): {d} of {d} blades' roots at most {d:.5} m from the drawn terrain (at most {d} m allowed), {d} over no drawn patch", .{ checked, seen, worst, root_tolerance, undrawn });
         self.report(seen > 0 and lightest >= weight_floor, "grass (g2): over the stripes, the {d} blades' roots have a meadow weight of at least {d:.4} (blades grow from {d:.4})", .{ seen, lightest, weight_floor });
+        self.report(@min(kinds[4], kinds[5], kinds[6], kinds[7]) > 0, "grass (g7): the mixed meadow grows {d} long blades, {d} stalks, {d} of soft turf and {d} fine ones", .{ kinds[4], kinds[5], kinds[6], kinds[7] });
     }
 
     /// The meadow's weight at (x, z), as grassgen.slang's `growth` reads it.
