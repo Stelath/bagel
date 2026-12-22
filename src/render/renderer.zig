@@ -51,6 +51,7 @@ const Lens = @import("lens.zig").Lens;
 const wind = @import("wind.zig");
 const water = @import("water.zig");
 const falls = @import("falls.zig");
+const live = @import("live.zig");
 const sea_layer = @import("sea.zig");
 const world_format = @import("world_format");
 
@@ -680,6 +681,7 @@ pub const Renderer = struct {
     pub fn drawWater(self: *Renderer, allocator: std.mem.Allocator, lines: []const world_format.StreamLine, ground: world_format.Ground, medium: water.Medium, sea: ?sea_layer.Settings) !void {
         if (self.water) |*w| w.deinit(allocator);
         self.water = try .init(self.device, allocator, lines, ground, &self.terrain.?, medium, if (sea) |s| try .init(self.device, allocator, ground, s, sky_bindings) else null, sky_bindings);
+        self.stirWater();
         if (self.targets) |t| try self.buildTargets(t.size);
     }
 
@@ -688,7 +690,17 @@ pub const Renderer = struct {
         const new: falls.Falls = try .init(self.device, allocator, strands, sheets, sky_bindings);
         if (self.falls) |*f| f.deinit(allocator);
         self.falls = new;
+        self.stirWater();
         if (self.targets) |t| try self.buildTargets(t.size);
+    }
+
+    /// Where the strands land in the live water they stir it.
+    fn stirWater(self: *Renderer) void {
+        const w = if (self.water) |*w| w else return;
+        const f = if (self.falls) |*f| f else return w.live.setPours(&.{});
+        var pours: [falls.max_strands]live.Pour = undefined;
+        for (pours[0..f.strands.len], f.strands) |*p, s| p.* = s.foot();
+        w.live.setPours(pours[0..f.strands.len]);
     }
 
     /// Uploads what one `World.update` changed, before the frame that should show it.

@@ -186,3 +186,9 @@ Foam foamOn(float2 p, float2 flow, float time, float share, float pixel) {
     o.lean = lerp(b.lean, a.lean, w);
     return o;
 }
+
+/// What foam on water facing `n` sends out: white domes the sun shines on and, from behind, through.
+float3 foamLight(Foam foam, float3 n, float3 l, float3 sun, float3 around) {
+    float3 face = normalize(n + float3(foam.lean.x, 0, foam.lean.y));
+    return 0.8 / PI * (sun * (0.3 + 0.7 * saturate(dot(face, l))) + around);
+}

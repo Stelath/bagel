@@ -525,6 +525,10 @@ test "layouts match slangc's reflection" {
         const sea = try parse("sea", format);
         defer sea.deinit();
         try expectLayout(@import("sea.zig").Uniform, sea.value, "sea");
+        const sides = try parse("livesides", format);
+        defer sides.deinit();
+        try expectLayout(@import("live.zig").Uniform, sides.value, "live");
+        try expectLayout(@import("live.zig").Cell, sides.value, "from");
     }
 }
 

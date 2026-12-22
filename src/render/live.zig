@@ -106,7 +106,7 @@ pub const Live = struct {
     /// Over the terrain whose height field `ground` is a copy of. `ribbon` holds the streams' vertices, `shore_map` is the
     /// sea's, if there is one.
     pub fn init(d: *gpu.Device, ground: format.Ground, terrain: struct { uniform: gpu.Buffer, heights: gpu.Texture }, ribbon: gpu.Buffer, shore_map: ?gpu.Texture) !Live {
-        const target: gpu.TextureDesc = .{ .width = side, .height = side, .format = .rgba16_float, .usage = .{ .render_target = true, .sampled = true } };
+        const target: gpu.TextureDesc = .{ .width = side, .height = side, .format = .rgba16_float, .usage = .{ .render_target = true, .sampled = true, .copy_src = true } };
         const uniform = try d.createBuffer(.{ .size = @sizeOf(Uniform), .usage = .{ .uniform = true, .copy_dst = true } });
         const state: gpu.BufferDesc = .{ .size = (cells + 1) * @sizeOf(Cell), .usage = .{ .storage = true, .copy_dst = true, .copy_src = true } };
         const states = [2]gpu.Buffer{ try d.createBuffer(state), try d.createBuffer(state) };

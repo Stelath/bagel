@@ -10,6 +10,7 @@ const math = @import("../math/math.zig");
 const lod = @import("lod.zig");
 const falling = @import("world_format").falling;
 const inFrustum = @import("water.zig").inFrustum;
+const Pour = @import("live.zig").Pour;
 
 /// Water that falls from a lip.
 pub const Strand = struct {
@@ -27,6 +28,20 @@ pub const Strand = struct {
     threads: u32 = 5,
     /// How thick the mist is where it strikes.
     mist: f32 = 0.1,
+
+    /// Where its paths end, as what falls into the live water, if there is any.
+    pub fn foot(s: Strand) Pour {
+        var ends: [falling.per_strand][2]f32 = undefined;
+        var middle: [2]f32 = .{ 0, 0 };
+        for (&ends, s.paths) |*e, *p| {
+            const at = p.place(p.life);
+            e.* = .{ at[0], at[2] };
+            for (&middle, e) |*m, v| m.* += v / falling.per_strand;
+        }
+        var spread: f32 = 0;
+        for (ends) |e| spread += std.math.pow(f32, std.math.hypot(e[0] - middle[0], e[1] - middle[1]), 2) / falling.per_strand;
+        return .{ .at = middle, .radius = @sqrt(spread), .weight = 0.1 * @min(1, @sqrt(@as(f32, @floatFromInt(s.drops)) / 15_000)) };
+    }
 };
 
 /// Water running from one point to another over whatever surface lies within `width` / 2 to each side of the line and

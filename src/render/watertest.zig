@@ -14,7 +14,10 @@
 //! the share of pixels changing by more than `change_levels` of 255 from frame to frame at most `max_frozen` with the
 //! water's clock stopped and `max_running` with it running. The plan's bound against the same view without water (2.5
 //! times) is not held here: nothing in this scene but the water moves, so the share without it is near none. The
-//! line gives it, and the bound is measured on the game's stream instead.
+//! line gives it, and the bound is measured on the game's stream instead. (w6) Live water (src/render/live.zig): over a
+//! bed with bumps and between banks it raises no waves of its own, at most `at_rest` metres off its level after the
+//! seconds it starts with; then water falls in, and `ring_seconds` later the first ring has run as far as sqrt(g depth) takes it, within
+//! `ring_tolerance` of that way, and it is white where it lands.
 
 const std = @import("std");
 const baked = @import("baked");
@@ -25,6 +28,7 @@ const render = @import("renderer.zig");
 const mesh = @import("mesh.zig");
 const sky = @import("sky.zig");
 const water = @import("water.zig");
+const live = @import("live.zig");
 const ground_test = @import("groundtest.zig");
 const Environment = @import("environment.zig").Environment;
 
@@ -38,6 +42,9 @@ const ridge_height = 6;
 const level = 0.3;
 const reach = 20;
 const stream_end = 240;
+/// Each side of the stream, and bumps in its bed, out of the card's way.
+const bank_height = 1;
+const bumps = .{ .from = 96, .to = 112, .height = 0.15 };
 const medium: water.Medium = .{ .absorption = .{ 0.9, 0.35, 0.25 }, .scattering = .{ 0.04, 0.05, 0.05 } };
 const paths = [_]f32{ 0.1, 0.3, 1 };
 const transmittance_tolerance = 0.001;
@@ -62,7 +69,16 @@ const max_running = 0.015;
 const still_eye: math.Vec3 = .{ 60, 1.2, 0 };
 const still_target: math.Vec3 = .{ 90, 0.3, 0 };
 
-const Step = enum { probe, away, chunks, bare, mirror, frozen, running, dry, done };
+/// The slowest stream runs at 0.2 m/s, and twice that over the bumps, where it so dips by u^2 / 2g: 6 mm.
+const at_rest = 0.01;
+const pour: math.Vec3 = .{ 78, level, 0 };
+const pour_radius = 0.4;
+const ring_seconds = 2.5;
+const ring_tolerance = 0.1;
+/// The least a ring moves the surface, metres.
+const ring_seen = 0.002;
+
+const Step = enum { probe, away, chunks, bare, mirror, frozen, running, dry, still, ring, done };
 
 pub const WaterTest = struct {
     allocator: std.mem.Allocator,
@@ -76,7 +92,7 @@ pub const WaterTest = struct {
     index: usize = 0,
     pending: bool = false,
     failed: bool = false,
-    /// (w4): the water's light without the card, per pixel.
+    /// (w4): the water's light without the card, per pixel; (w6): the live water at rest.
     bare: []f32 = &.{},
     /// (w5): the frame before, and the pixels changed over the frames so far, and the share with the clock stopped.
     last: []u8 = &.{},
@@ -94,7 +110,9 @@ pub const WaterTest = struct {
         defer allocator.free(words);
         for (words, 0..) |*w, i| {
             const x: f32 = @as(f32, @floatFromInt(i % samples)) * spacing - side / 2;
-            const h: f32 = if (x >= ridge[0] and x <= ridge[1]) ridge_height else 0;
+            const z: f32 = @as(f32, @floatFromInt(i / samples)) * spacing - side / 2;
+            const bump: f32 = if (x > bumps.from and x < bumps.to and @abs(z) < 12 and @mod(x + z, 4 * spacing) < 2 * spacing) bumps.height else 0;
+            const h: f32 = if (x >= ridge[0] and x <= ridge[1]) ridge_height else if (@abs(z) > reach) bank_height else bump;
             w.* = @intFromFloat((h - height_offset) / height_scale);
         }
         var ground: format.Ground = try .fromSamples(allocator, words, samples, spacing, -side / 2, height_scale, height_offset);
@@ -202,13 +220,15 @@ pub const WaterTest = struct {
                 r.taa.cut();
             },
             .running, .dry => r.taa.cut(),
+            .still => w.live.restart(),
+            .ring => w.live.setPours(&.{.{ .at = .{ pour[0], pour[2] }, .radius = pour_radius, .weight = 0.1 }}),
             else => {},
         };
         // Stopped, the clock is set back by the step `prepare` takes.
         if (self.step == .frozen or self.step == .dry) w.time = 0;
         w.on = self.step != .dry;
         const v = self.view();
-        try r.render(self.allocator, &f, v, .{});
+        try r.render(self.allocator, &f, v, .{ .seconds = if (self.step == .ring) @as(f64, @floatFromInt(self.index)) / 60 else 0 });
         self.index += 1;
         switch (self.step) {
             .probe => {
@@ -242,6 +262,10 @@ pub const WaterTest = struct {
                 f.readPixels();
                 self.pending = true;
             },
+            .still, .ring => if (self.index == if (self.step == .still) 2 else @as(usize, ring_seconds * 60)) {
+                f.readTexture(w.live.shape);
+                self.pending = true;
+            },
             .done => unreachable,
         }
         return null;
@@ -258,7 +282,7 @@ pub const WaterTest = struct {
             .probe, .away => .init(size, .{ -245, 1.7, 0 }, .{ -260, 1.7, 0 }, std.math.pi / 3.0, 0.1),
             .chunks => .init(size, .{ -245, 1.7, 0 }, .{ 0, 1.7, 0 }, std.math.pi / 3.0, 0.1),
             .bare, .mirror => .init(size, mirror_eye, mirror_target, std.math.pi / 3.0, 0.1),
-            .frozen, .running, .dry, .done => .init(size, still_eye, still_target, std.math.pi / 3.0, 0.1),
+            .frozen, .running, .dry, .still, .ring, .done => .init(size, still_eye, still_target, std.math.pi / 3.0, 0.1),
         };
     }
 
@@ -319,8 +343,41 @@ pub const WaterTest = struct {
                 }
                 self.next();
             },
+            .still, .ring => {
+                try self.checkLive(std.mem.bytesAsSlice([4]f16, bytes));
+                self.next();
+            },
             .away, .chunks, .done => unreachable,
         }
+    }
+
+    /// (w6): `texels` are shaders/liveshape.slang's.
+    fn checkLive(self: *WaterTest, texels: []align(1) const [4]f16) !void {
+        const l = &self.renderer.water.?.live;
+        var most: f32 = 0;
+        var white: f32 = 0;
+        var reached: f32 = 0;
+        for (texels, 0..) |t, i| {
+            const x = live.cell * (@as(f32, @floatFromInt(l.corner[0] + @as(i32, @intCast(i % live.side)))) + 0.5);
+            const z = live.cell * (@as(f32, @floatFromInt(l.corner[1] + @as(i32, @intCast(i / live.side)))) + 0.5);
+            // Where the banks do not yet rise from the bed, and clear of the window's sides.
+            const from_side = @min(i % live.side, live.side - 1 - i % live.side);
+            if (@abs(z) > reach - 1 or from_side < 24) continue;
+            const rise = t[0] - if (self.step == .ring) self.bare[i] else 0;
+            const away = std.math.hypot(x - pour[0], z - pour[2]);
+            most = @max(most, @abs(rise));
+            if (away < 0.3) white = @max(white, t[3]);
+            // Across the stream, which carries the rings along.
+            if (@abs(x - pour[0]) < 0.5 and @abs(rise) > ring_seen) reached = @max(reached, away);
+        }
+        if (self.step == .still) {
+            self.allocator.free(self.bare);
+            self.bare = try self.allocator.alloc(f32, texels.len);
+            for (self.bare, texels) |*b, t| b.* = t[0];
+            return self.report(most <= at_rest, "water (w6): live water over a bumpy bed lies within {d:.4} m of its level ({d} allowed)", .{ most, at_rest });
+        }
+        const way = pour_radius + @sqrt(9.81 * level) * ring_seconds;
+        self.report(@abs(reached - way) <= ring_tolerance * way and white > 0.5, "water (w6): {d} s after water falls in, the first ring is {d:.2} m out ({d:.2} by sqrt(g depth), {d}% allowed), and foam covers {d:.2} where it lands (0.5 wanted)", .{ ring_seconds, reached, way, ring_tolerance * 100, white });
     }
 
     /// (w4): in a window around where the card's mirror image projects, the centroid of the pixels the card brightens

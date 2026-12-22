@@ -26,7 +26,7 @@ Texture2D<float4> live_shape; // shaders/liveshape.slang's
 Texture2D<float4> live_flow;
 
 /// The share of a wave a pixel's footprint leaves: exp(-FILTER radians^2 across it), a Gaussian about half a pixel wide.
-static const float FILTER = 0.06;
+static const float FILTER = 0.035;
 /// The film's glint: its GGX alpha.
 static const float FILM_ALPHA = 0.03;
 /// Tiled waves the grid cannot carry are met by a march along the view ray in this many steps: at the shore's angles the
@@ -88,12 +88,6 @@ float strided(float k, float stride) {
 float foamAmount(float breaker, float ring, float behind) {
     float edge = behind >= 0 ? 0.4 * exp(-behind / 0.006) : 0;
     return saturate(max(max(breaker, 0.5 * ring) * sea.grid.w, edge));
-}
-
-/// What foam on water facing `n` sends out: white domes the sun shines on and, from behind, through.
-float3 foamLight(Foam foam, float3 n, float3 l, float3 sun, float3 around) {
-    float3 face = normalize(n + float3(foam.lean.x, 0, foam.lean.y));
-    return 0.8 / PI * (sun * (0.3 + 0.7 * saturate(dot(face, l))) + around);
 }
 
 /// The sea's light at pixel `at`, whose surface lies at depth `d` before `behind`, the scene there at depth `behind_d`.

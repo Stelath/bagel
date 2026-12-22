@@ -13,6 +13,8 @@ import shadow;
 import lighting;
 import watermedium;
 import waterlight;
+import seawaves;
+import live;
 
 ConstantBuffer<View> view;
 ConstantBuffer<Water> water;
@@ -24,6 +26,9 @@ SamplerState ripple_sampler; // trilinear, repeating, anisotropic
 
 Texture2D<float4> horizons;
 Texture2D<float4> canopy_colour;
+ConstantBuffer<Live> live;
+Texture2D<float4> live_shape; // shaders/liveshape.slang's
+Texture2D<float4> live_flow;
 
 /// Reflection is traced only where Fresnel exceeds this; the sky stands in elsewhere.
 static const float TRACE_FRESNEL = 0.05;
@@ -112,7 +117,20 @@ float4 fs_main(VsOut input) : SV_Target {
     float3 bed = worldAt(view, input.position.xy, scene_d);
     float under = max(p.y - bed.y, 0);
     float shore = smoothstep(0, SHORE, under);
-    float3 n = normalize(lerp(float3(0, 1, 0), rippleNormal(p, input.flow, dx, dy), shore));
+    // The live water's own waves and flow, where there is any.
+    float2 flow = input.flow;
+    float2 rise = 0;
+    float white = 0;
+    float share = liveShare(live, p.xz);
+    if (share > 0) {
+        float2 at_live = liveUv(live, p.xz);
+        float4 shape = live_shape.SampleLevel(sky_sampler, at_live, 0);
+        flow = lerp(flow, live_flow.SampleLevel(sky_sampler, at_live, 0).rg, share);
+        rise = share * shape.gb;
+        white = share * shape.a;
+    }
+    float3 n = rippleNormal(p, flow, dx, dy);
+    n = normalize(lerp(float3(0, 1, 0), normalize(float3(n.x / n.y - rise.x, 1, n.z / n.y - rise.y)), shore));
     float n_dot_v = max(dot(n, v), 1e-3);
     float fresnel = fresnelSchlick(n_dot_v, float3(0.02)).x;
 
@@ -160,7 +178,9 @@ float4 fs_main(VsOut input) : SV_Target {
     }
     // The bed's light already crossed the haze; the water's own is added through it once.
     float3 haze0 = applyHazeUv(0, p, p_uv);
-    float3 colour = applyHazeUv(fresnel * reflected + glint + (1 - fresnel) * inScattered(water, path, light), p, p_uv) + (1 - fresnel) * transmittance(water, path) * ((through - haze0) * SOAKED);
+    Foam foam = foamOn(p.xz, flow, water.time, white, max(length(dx), length(dy)));
+    float3 surface = lerp(fresnel * reflected + glint + (1 - fresnel) * inScattered(water, path, light), foamLight(foam, n, l, sun, gi_p), foam.cover);
+    float3 colour = applyHazeUv(surface, p, p_uv) + (1 - foam.cover) * (1 - fresnel) * transmittance(water, path) * ((through - haze0) * SOAKED);
     colour = lerp((bg - haze0) * SOAKED + haze0, colour, shore);
     // Responsive only where the ripples are resolved: past two pixels a wave they alias, and the history is what
     // averages them.
