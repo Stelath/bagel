@@ -573,7 +573,7 @@ test "levels ramp, and a mute fades" {
         try testing.expectApproxEqAbs(@min(0.3, 0.1 * @as(f32, @floatFromInt(i))), m.beds[0].level[0], 1e-6);
     }
     // The last bed was never tuned.
-    try testing.expectEqual(0, m.beds[bed_count - 1].noise.y[3]);
+    try testing.expectEqual(0, m.beds[bed_count - 1].noise.y[0]);
     m.levels(0, @splat(.{ 0, 0 }));
     m.mix(&out);
     m.play(0, .{ .length = 0.2, .tone = 0.4, .pitch = @splat(100), .shape = .{ .swell = 0.5 } }, .at(0, 1));
