@@ -24,6 +24,7 @@ float4 vs_main(uint vid : SV_VertexID) : SV_Position {
     for (uint i = 0; i < (m.g < 0.5 ? LIFTING : 0); i++) {
         float4 w = sea.waves[i];
         float k = length(w.xy);
+        if (spacing * k > 2.4) break; // the rest are shorter: `lifted` has them at 0
         float a = w.z * shallow(k, -m.g) * lifted(k, spacing);
         float phase = dot(w.xy, rest) + w.w;
         height += a * cos(phase);

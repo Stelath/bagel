@@ -119,6 +119,7 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
     [loop] for (uint j = 0; j < LIFTING; j++) {
         float4 w = sea.waves[j];
         float k = length(w.xy);
+        if (spacing * k > 2.4) break; // the rest are shorter: `lifted` has them at 0
         float a = lifted(k, spacing) * w.z * shallow(k, deep) * sin(dot(w.xy, rest) + w.w);
         carried -= a * w.xy;
         moved -= a / k * w.xy;
