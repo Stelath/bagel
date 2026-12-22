@@ -345,8 +345,11 @@ fn moveCamera(camera: *bagel.Camera, start: bagel.Camera, shot: Shot, frame: usi
 fn writeFrames(app: *bagel.App, device: *bagel.gpu.Device, io: std.Io, path: []const u8, shot: Shot) !u8 {
     if (shot.views.len < 2) return writeFrame(app, device, io, path, shot, if (shot.views.len == 1) shot.views[0] else null);
     const environment = app.environment;
-    for (shot.views) |view| {
+    for (shot.views, 0..) |view, i| {
+        // Its file again; and a game told to go where it is keeps the hour instead of setting the place's own.
+        if (i > 0 and view == shot.views[i - 1]) continue;
         app.environment = environment;
+        app.input = .{};
         try app.restart();
         const file = try numbered(app.allocator, path, "{d}", view);
         defer app.allocator.free(file);
@@ -404,9 +407,15 @@ fn supersample(app: *bagel.App, device: *bagel.gpu.Device, average: []u8) ![]con
     const step = app.frame_seconds;
     defer app.frame_seconds = step;
     const t = &app.renderer.taa;
+    const on = t.on;
+    const scale = t.scale;
+    defer {
+        t.on = on;
+        t.scale = scale;
+        t.fixed = null;
+    }
     t.on = true;
     t.scale = 1;
-    defer t.fixed = null;
     const sum = try app.allocator.alloc(u16, average.len);
     defer app.allocator.free(sum);
     @memset(sum, 0);

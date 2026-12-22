@@ -408,14 +408,19 @@ const variants = [_]Variant{
     .{ .name = "grasslight", .suffix = "_weather_wind", .defines = &.{ "WEATHER", "WIND" } },
 };
 
-/// Gives the engine `file` as "shaders/<name>". With `loose`, installs it there beside the executable and embeds only
-/// its name, which `gpu.shaderCode` reads.
-fn addShader(b: *std.Build, bagel: *std.Build.Module, loose: bool, name: []const u8, file: std.Build.LazyPath) void {
-    if (loose) b.getInstallStep().dependOn(&b.addInstallFileWithDir(file, .bin, b.fmt("shaders/{s}", .{name})).step);
-    bagel.addAnonymousImport(b.fmt("shaders/{s}", .{name}), .{ .root_source_file = if (loose) b.addWriteFiles().add("name", name) else file });
+/// Gives the engine `file` as "shaders/<name>". With `loose`, an extension, installs it there beside the executable
+/// as <name>.<loose>, so builds for two targets can share the folder, and embeds only that name, which `gpu.shaderCode` reads.
+fn addShader(b: *std.Build, bagel: *std.Build.Module, loose: ?[]const u8, name: []const u8, file: std.Build.LazyPath) void {
+    const source = if (loose) |extension| name: {
+        const file_name = b.fmt("{s}.{s}", .{ name, extension });
+        b.getInstallStep().dependOn(&b.addInstallFileWithDir(file, .bin, b.fmt("shaders/{s}", .{file_name})).step);
+        break :name b.addWriteFiles().add("name", file_name);
+    } else file;
+    bagel.addAnonymousImport(b.fmt("shaders/{s}", .{name}), .{ .root_source_file = source });
 }
 
-fn addShaders(b: *std.Build, engine: *std.Build.Dependency, bagel: *std.Build.Module, gpu: Gpu, loose: bool) void {
+fn addShaders(b: *std.Build, engine: *std.Build.Dependency, bagel: *std.Build.Module, gpu: Gpu, loose_shaders: bool) void {
+    const loose: ?[]const u8 = if (loose_shaders) shader_formats.get(gpu)[1] else null;
     for (shaders) |name| {
         _, const out = slangCompile(b, engine.builder, name, gpu, null) orelse return;
         addShader(b, bagel, loose, name, out);
@@ -466,6 +471,7 @@ fn slangCompile(b: *std.Build, engine: *std.Build, name: []const u8, gpu: Gpu, v
     if (variant) |v| for (v.defines) |d| slangc.addArg(b.fmt("-D{s}", .{d}));
     // The files a shader imports, at any depth: only editing one of those compiles it again.
     // shortcut: listed by hand on Windows, where Zig cannot read the dep files slangc writes; use -depfile there too once it can.
+    // Nor can it anywhere if the checkout's path has one of []:#$ in it. Under --watch, after a failed compile, save the shader itself again.
     if (host.os.tag != .windows) {
         slangc.addArg("-depfile");
         _ = slangc.addDepFileOutputArg(b.fmt("{s}{s}.d", .{ name, suffix }));
