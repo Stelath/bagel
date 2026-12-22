@@ -4,6 +4,7 @@ const std = @import("std");
 const bagel = @import("bagel");
 const math = bagel.math;
 const falls = @import("falls.zig");
+const sound = @import("sound.zig");
 
 /// Where a camera stands, as its site's frame in tools/sites, and the light there.
 const Stop = struct {
@@ -23,9 +24,9 @@ const Stop = struct {
 
 const degrees = std.math.rad_per_deg;
 const stops = [_]Stop{
-    .{ .x = 60, .z = 330, .yaw = -2.478, .eye = 1.65, .pitch = 2.1 * degrees, .fov = 28.4 * degrees, .hour = 18.354, .day = 208, .latitude = 45 },
+    .{ .x = 60, .z = 330, .yaw = -2.478, .eye = 1.65, .pitch = 2.1 * degrees, .fov = 28.4 * degrees, .hour = 18.354, .day = 208, .latitude = 45, .weather = .{ .wind_speed = 3.2, .wind_direction = -0.9 } },
     .{ .x = 40, .z = -330, .yaw = -0.12, .eye = 1.7, .pitch = -0.5 * degrees, .fov = 39 * degrees, .hour = 12.979, .day = 224, .latitude = 45, .weather = .overcast },
-    .{ .x = 300, .z = 60, .yaw = 0.4, .eye = 1.65, .pitch = 7.5 * degrees, .fov = 34.6 * degrees, .hour = 15, .day = 200, .latitude = 45 },
+    .{ .x = 300, .z = 60, .yaw = 0.4, .eye = 1.65, .pitch = 7.5 * degrees, .fov = 34.6 * degrees, .hour = 15, .day = 200, .latitude = 45, .weather = .{ .wind_speed = 1.4, .wind_direction = 1.9 } },
 };
 
 var world: *bagel.World = undefined;
@@ -49,9 +50,17 @@ pub fn init(app: *bagel.App) !void {
         .{ .set = "rock", .map = "ground_rock", .excludes_grass = true, .relief = 0.036 },
     } });
     try falls.pour(app, world.ground, stops[2].x, stops[2].z, stops[2].yaw);
+    var frames: [stops.len]sound.Frame = undefined;
+    for (&frames, stops) |*f, s| f.* = .{ .x = s.x, .z = s.z, .yaw = s.yaw };
+    try sound.init(app, world, frames);
     app.setQuality(.native);
     app.environment.tone_curve = .agx_detail;
     go(app, 0);
+}
+
+/// Called by the entry point once a frame of a run with sound, after the camera has moved.
+pub fn listen(app: *bagel.App, dt: f32) void {
+    sound.update(app, current.?, dt);
 }
 
 fn go(app: *bagel.App, index: usize) void {
