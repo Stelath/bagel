@@ -38,18 +38,26 @@ pub fn init(app: *bagel.App) !void {
     defer app.allocator.free(kinds);
     for (kinds, 0..) |*k, i| {
         const name = world.index.kinds.get(i);
-        k.* = .{ .kind = name, .mesh = name, .wind = .{ .wood = .wood, .foliage = .foliage } };
+        // Stone stays still, and in its triangles to the last few pixels.
+        k.* = if (std.mem.startsWith(u8, name, "rock_")) .{ .kind = name, .mesh = name, .switch_px = 4 } else .{ .kind = name, .mesh = name, .wind = .{ .wood = .wood, .foliage = .foliage } };
     }
     try app.drawWorld(.{ .kinds = kinds, .ground = &.{
-        .{ .set = "sand", .map = "ground_sand", .excludes_grass = true, .relief = 0.03 },
+        .{ .set = "sand", .map = "ground_sand", .excludes_grass = true },
+        .{ .set = "crust", .map = "ground_crust", .excludes_grass = true },
         .{ .set = "meadow", .map = "ground_meadow", .blades = .{ .density = 500, .height = 0.4, .colour = .{ 0.064, 0.138, 0.012 } } },
         .{ .set = "litter", .map = "ground_litter" },
         .{ .set = "moss", .map = "ground_moss" },
         .{ .set = "rock", .map = "ground_rock", .excludes_grass = true, .relief = 0.036 },
     } });
+    try @import("built.zig").build(app, world, photo(0), photo(1));
     app.setQuality(.native);
     app.environment.tone_curve = .agx_detail;
     go(app, 0);
+}
+
+fn photo(stop: usize) @import("built.zig").Photo {
+    const s = stops[stop];
+    return .{ .eye = .{ s.x, world.ground.height(s.x, s.z) + s.eye, s.z }, .yaw = s.yaw, .pitch = s.pitch, .fov = s.fov };
 }
 
 fn go(app: *bagel.App, index: usize) void {

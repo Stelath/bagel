@@ -18,6 +18,7 @@ const high = 60;
 /// How much of each ground layer a texel holds; the names are the maps' and the ground sets'.
 pub const Cover = struct {
     sand: f32 = 0,
+    crust: f32 = 0,
     meadow: f32 = 0,
     litter: f32 = 0,
     moss: f32 = 0,
