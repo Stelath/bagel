@@ -139,6 +139,21 @@ pub const backend = checked(switch (@import("build_options").gpu) {
     .webgpu => @import("gpu/webgpu/webgpu.zig"),
 });
 
+/// The shader an embedded `code` stands for: itself, or in a build with `-Dloose-shaders`, which embeds only names, the
+/// file of that name in `shaders/` beside the executable. Kept for the run: a pipeline may be made at any time.
+pub fn shaderCode(code: []const u8) ![]const u8 {
+    if (!@import("build_options").loose_shaders) return code;
+    const sdl = @import("sdl");
+    var buffer: [std.fs.max_path_bytes]u8 = undefined;
+    const path = try std.fmt.bufPrintSentinel(&buffer, "{s}shaders/{s}", .{ sdl.SDL_GetBasePath() orelse return error.ShaderFile, code }, 0);
+    var size: usize = 0;
+    const file = sdl.SDL_LoadFile(path, &size) orelse {
+        std.log.err("shader '{s}': {s}", .{ code, sdl.SDL_GetError() });
+        return error.ShaderFile;
+    };
+    return @as([*]const u8, @ptrCast(file))[0..size];
+}
+
 pub const Device = backend.Device;
 /// The surface size of an offscreen device until `resize`.
 pub const offscreen_size: [2]u32 = .{ 1280, 720 };

@@ -200,4 +200,5 @@ test {
     _ = @import("png.zig");
     _ = @import("jpeg.zig");
     _ = @import("voxel.zig");
+    _ = @import("ground.zig");
 }

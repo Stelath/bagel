@@ -100,7 +100,7 @@ struct FarLevel {
 };
 
 /// Voxel draws per pass: two per far level, outside the band and in it, at most this many far levels.
-static const uint FAR_SLOTS = 128;
+static const uint FAR_SLOTS = 256;
 /// The far list: where each voxel draw's instances start in it, then where its splats start in the order of
 /// their ids (pass one's draws then pass two's), then instance indices sorted by draw.
 static const uint FAR_HEADER = 4 * FAR_SLOTS;
@@ -119,8 +119,8 @@ float3 voxelCentre(FarLevel l, Instance inst, uint position) {
     float3 local = l.origin.xyz + (float3(position & 1023, (position >> 10) & 1023, position >> 20) + 0.5) * l.origin.w;
     return inst.position + rotate(inst.rotation, local) * inst.scale;
 }
-/// Instance indices fit below the flag bits of selection's lists: the dither in bits 28 up, a slot in bits 25 up.
-static const uint INSTANCE_MASK = (1u << 25) - 1;
+/// Instance indices fit below the flag bits of selection's lists: the dither in bits 28 up, a slot in bits 24 up.
+static const uint INSTANCE_MASK = (1u << 24) - 1;
 /// `Pair.cluster` holds the cluster below this, its instance's dither (see `farClass`) above.
 static const uint CLUSTER_MASK = (1u << 28) - 1;
 
@@ -586,7 +586,7 @@ float3 viewRay(View view, float2 pixel) {
 struct GrassLayer {
     float4 colour; // rgb the blades' colour, linear; a their mean height, metres
     float4 far; // rgb the ground layer's mean colour, which blades turn to where grass ends; a blades a square metre near, 0 for none
-    float4 flowers; // x is an optional flower density plane; y selects rosettes, z marks non-growing ground
+    float4 flowers; // x is an optional flower density plane; y selects rosettes, z marks non-growing ground, w a sward of several species
 };
 
 /// Grass, for shaders/grassgen.slang, grass.slang and contact.slang; mirrored by `grass.Params`.
@@ -608,13 +608,32 @@ struct Grass {
 /// The top byte stores displacement along the wind relative to height.
 static const float GRASS_SWAY = 0.9;
 
+/// What a blade is. Plain ones alone make the simple sward; the last four are the species of a mixed one.
+static const uint BLADE_LEAF = 1;
+static const uint BLADE_FLOWER = 2;
+static const uint BLADE_ROSETTE = 3;
+static const uint BLADE_LONG = 4; // broad, arching out of its tussock: most of the sward
+static const uint BLADE_STALK = 5; // stiff, in seed
+static const uint BLADE_TURF = 6; // short, pale and soft, in patches
+static const uint BLADE_FINE = 7; // thin, falling any way
+
+/// A blade's last word: height in 2 mm (10 bits), facing (6), shelter (2), layer (3), variant (3) and wind lean (8).
+float bladeHeight(uint w) { return float(w & 1023) * 0.002; }
+float bladeAngle(uint w) { return float((w >> 10) & 63) * (2 * PI / 64); }
+uint bladeVariant(uint w) { return (w >> 21) & 7; }
+
 float bladeBend(uint4 b) {
-    uint variant = (b.w >> 22) & 3;
-    float bend = 0.21 + 0.57 * hash01(b.xz, 12);
-    if (variant == 1) bend += 0.22;
-    if (variant == 2) bend *= 0.4;
+    uint variant = bladeVariant(b.w);
+    float h = hash01(b.xz, 12);
+    if (variant == BLADE_LONG) return 0.56 + 0.40 * h;
+    if (variant == BLADE_STALK) return 0.06 + 0.20 * h;
+    if (variant == BLADE_TURF) return 0.40 + 0.45 * h;
+    if (variant == BLADE_FINE) return 0.34 + 0.56 * h;
     // Exclude the time-dependent lean and distance-dependent height from the seed.
-    if (variant == 3) bend = 0.62 + 0.28 * hash01(uint2(b.x, (b.w >> 11) & 63), 44);
+    if (variant == BLADE_ROSETTE) return 0.62 + 0.28 * hash01(uint2(b.x, (b.w >> 10) & 63), 44);
+    float bend = 0.21 + 0.57 * h;
+    if (variant == BLADE_LEAF) bend += 0.22;
+    if (variant == BLADE_FLOWER) bend *= 0.4;
     return bend;
 }
 
@@ -635,10 +654,10 @@ uint grassSway(Wind w, uint4 b) {
     float gust = valueNoise(q / GUST_CELL, GUST_PERIOD);
     float eddy = valueNoise(q / 5.0, 512);
     float flutter = valueNoise((root.xz - w.flutter.zw * 0.5) / 0.625, 2048);
-    uint kind = (b.w >> 22) & 3;
-    float flex = kind == 3 ? 0.12 : (kind == 2 ? 0.62 : 1.0);
+    uint kind = bladeVariant(b.w);
+    float flex = kind == BLADE_ROSETTE ? 0.12 : (kind == BLADE_FLOWER || kind == BLADE_STALK ? 0.62 : 1.0);
     flex *= 0.7 + 0.6 * hash01(b.xz, 37);
-    flex *= 1 - 0.24 * float((b.w >> 17) & 3);
+    flex *= 1 - 0.24 * float((b.w >> 16) & 3);
     // Flexible stems travel farther and trail a passing gust. Sample
     // the advected field at the earlier time for the damped response.
     float lag = valueNoise((q+w.field.xz*(1.6*w.field.y*flex))/5.0,512);
@@ -652,9 +671,9 @@ static const float GRASS_SHRINK = 0.25;
 static const float GRASS_THIN = 0.7;
 
 /// Of the blades `d` metres from the eye, the share kept past the second level's end, each the wider for those
-/// left out, so the far level draws fewer triangles for the same cover.
+/// left out, so the far level draws fewer triangles for the same cover; fewer still where a long range draws them.
 float grassKept(Grass g, float d) {
-    return lerp(1, GRASS_THIN, smoothstep(g.lod2, 2 * g.lod2, d));
+    return lerp(1, GRASS_THIN, smoothstep(g.lod2, 2 * g.lod2, d)) * lerp(1, 0.4, smoothstep(3 * g.lod2, 7 * g.lod2, d));
 }
 
 /// How far a blade `d` metres from the eye has turned to the ground's look, 0 to 1: the ground layer's colour, the
@@ -733,14 +752,14 @@ float tussock(float2 p) {
     return 0.46 + 1.08 * smoothstep(0.22, 0.78, 0.65 * valueNoise(p * 0.8, 4096, 47) + 0.35 * valueNoise(p * 1.9, 4096, 48));
 }
 
+/// The light a mixed sward keeps `d` metres away: deep and open near, it closes into a lit surface far off.
+float swardDepth(float d) {
+    return lerp(0.80, 1, smoothstep(80, 260, d));
+}
+
 /// 0 where the flowers of a valley are orange, 1 where they are cream and stand taller.
 float flowerValley(float2 p) {
     return smoothstep(0.25, 0.75, 0.5 + 0.5 * sin(dot(p, float2(0.00042, -0.00042))));
-}
-
-/// Whether the flower rooted at `p` is a tan seed plume, which grow in stands in the cream valleys.
-bool seedPlume(float2 p) {
-    return flowerValley(p) > 0.5 && hash01(asuint(p), 14) > 0.35 && valueNoise(p * 0.23, 4096, 49) > 0.78;
 }
 
 // Wind-blown soil breaks up the border of a non-growing material.

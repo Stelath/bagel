@@ -22,6 +22,9 @@ pub const SelfTest = @import("render/selftest.zig").SelfTest;
 pub const split = @import("render/split.zig");
 /// Desktop only; the browser build never references it.
 pub const platform = @import("platform/window.zig");
+pub const Speaker = @import("platform/speaker.zig").Speaker;
+/// The mixer and what it plays, for `App.audio`.
+pub const audio = @import("audio/mixer.zig");
 const input = @import("platform/input.zig");
 /// Keys held, mouse buttons, mouse movement and wheel, as `App.input` holds them.
 pub const Input = input.Input;
@@ -230,6 +233,35 @@ pub const App = struct {
         self.renderer.history = null;
     }
 
+    /// Forgets all that earlier frames left behind, the world's loaded regions too, so the frames after it are those of a
+    /// game just started: for still images of several places from one run.
+    pub fn restart(self: *App) !void {
+        self.cameraCut();
+        const r = &self.renderer;
+        const c = &r.clipmap;
+        c.built = @splat(null);
+        c.stale = @splat(false);
+        c.lit = null;
+        c.resweep = true;
+        c.next = 0;
+        c.last = null;
+        c.frame = 0;
+        c.probes_valid = false;
+        r.cascades.drawn = @splat(null);
+        r.cascades.swept = null;
+        r.cascades.next = 0;
+        r.sky.clouds = .{ 0, 0 };
+        r.sky.clouds_at = null;
+        r.sky.built = null;
+        if (r.water) |*w| w.time = 0;
+        for (self.cover.items) |*layer| layer.center = null;
+        // From out of the world's reach every region is released, so the next load fills the slots in a first load's order.
+        const camera = self.camera.position;
+        self.camera.position = @splat(1e6);
+        try self.loadWorld();
+        self.camera.position = camera;
+    }
+
     /// Fixed output-independent presets. Apply after opening the world.
     pub fn setQuality(self: *App, quality: Quality) void {
         const taa = &self.renderer.taa;
@@ -289,6 +321,8 @@ pub const App = struct {
     environment: Environment = .{},
     /// Updated by the entry point before each `update`. Stays empty in `--bench`.
     input: Input = .{},
+    /// What the game plays its sound through, from its `listen`; null in a run without sound. Set before its `init`.
+    audio: ?*audio.Mixer = null,
     /// Set by `--bench` for the view it measures, null otherwise: 0 for the game's usual camera, 1 for eye
     /// height inside the scene, looking through as many layers of it as the game can, 2 for a hilltop looking
     /// across the world. `update` places the camera for it.
@@ -344,18 +378,24 @@ pub const App = struct {
     /// and textures. Desktop builds read it from `<mesh_name>.bglm` beside the executable; a failure logs which file
     /// and why. Its instances are drawn with clustered LOD: triangles follow each instance's size on screen.
     /// Material textures are drawn at their own size, at most `renderer.texture_size` texels square.
+    /// `mesh_name` must outlive the app.
     pub fn addBakedMesh(self: *App, mesh_name: []const u8) !MeshId {
         const blob = try files.load(self.io, self.allocator, mesh_name);
         defer files.free(self.allocator, blob);
-        return self.renderer.addBakedMesh(self.allocator, baked.read(blob) catch unreachable);
+        const id = try self.renderer.addBakedMesh(self.allocator, baked.read(blob) catch unreachable);
+        self.renderer.detail.items[self.renderer.meshes.items[id].baked].name = mesh_name;
+        return id;
     }
 
-    /// Load a mesh with screen-space limits. Landmarks keep cluster LOD beyond the canopy.
-    pub fn addDetailMesh(self: *App, name_: []const u8, limits: struct { minimum_px: f32 = 0, switch_px: ?f32 = null, landmark: bool = false, mineral: bool = false }) !MeshId {
+    /// Load a mesh with screen-space limits. Landmarks keep cluster LOD beyond the canopy. It keeps no voxel form:
+    /// thousands of small instances would each cost the indirect light's lists an entry and shade nothing.
+    pub fn addDetailMesh(self: *App, name_: []const u8, limits: struct { minimum_px: f32 = 0, landmark: bool = false, mineral: bool = false }) !MeshId {
         const id = try self.addBakedMesh(name_);
         self.renderer.setMinimum(id, limits.minimum_px);
-        self.renderer.detail.items[self.renderer.meshes.items[id].baked].mineral = limits.mineral;
-        if (limits.landmark) self.renderer.setSwitch(id, -1) else if (limits.switch_px) |px| self.renderer.setSwitch(id, px);
+        const detail = &self.renderer.detail.items[self.renderer.meshes.items[id].baked];
+        detail.mineral = limits.mineral;
+        detail.voxels = false;
+        if (limits.landmark) self.renderer.setSwitch(id, -1);
         return id;
     }
 

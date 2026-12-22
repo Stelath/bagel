@@ -11,6 +11,10 @@ pub fn build(b: *std.Build) void {
         .name = "stand-ins-test",
         .root_module = b.createModule(.{ .root_source_file = b.path("tools/stand_ins.zig"), .target = b.graph.host }),
     })).step);
+    tests.dependOn(&b.addRunArtifact(b.addTest(.{
+        .name = "sound-test",
+        .root_module = b.createModule(.{ .root_source_file = b.path("src/sound.zig"), .target = b.graph.host, .imports = &.{.{ .name = "bagel", .module = bagel.headlessModule(b) }} }),
+    })).step);
     // The stand-in ground sets, generated likewise (tools/ground.zig).
     const ground = b.createModule(.{ .root_source_file = b.path("tools/ground.zig"), .target = b.graph.host, .optimize = .ReleaseFast });
     const ground_images = b.addRunArtifact(b.addExecutable(.{ .name = "ground", .root_module = ground })).addOutputDirectoryArg("ground");
@@ -37,8 +41,12 @@ pub fn build(b: *std.Build) void {
         .{ .id = "grass_medium_01", .node = "grass_medium_01_large_b_LOD0", .budget = 1600 },
         .{ .id = "shrub_02", .node = "shrub_02_b", .budget = 5400 },
     };
+    // Broad-leaved low plants, grown by tools/grow_undergrowth.py.
+    const undergrowth = [_][]const u8{ "burdock", "thicket", "strapleaf", "mugwort", "cushion", "elder" };
+    // The meadow's flowers and seed heads, modelled by tools/meadow_plants.py.
+    const meadow = [_][]const u8{ "meadow_foxtail", "meadow_bloom", "meadow_lily", "meadow_buttercup", "meadow_panicle" };
     const count = base.len + 2 + @as(usize, @intFromBool(mixed)) + @as(usize, if (reference) 24 else 0);
-    const all = b.allocator.alloc(bagel.MeshSource, count + extra.len) catch @panic("OOM");
+    const all = b.allocator.alloc(bagel.MeshSource, count + extra.len + undergrowth.len + 1 + meadow.len) catch @panic("OOM");
     var meshes = all[0..count];
     @memcpy(meshes[0..base.len], base);
     meshes[base.len] = .{ .name = "fern", .source = generated.path(b, "shrub.gltf") };
@@ -110,6 +118,20 @@ pub fn build(b: *std.Build) void {
                 .triangle_budget = plant.budget,
                 .max_texture_size = 1024,
             };
+            meshes = all[0 .. meshes.len + 1];
+        }
+        all[meshes.len] = .{ .name = "gully_stone", .source = need(b, root, "polyhaven/models/rock_moss_set_02/rock_moss_set_02_2k.gltf"), .node = "rock_moss_set_02_rock11", .triangle_budget = 1500, .max_texture_size = 1024 };
+        meshes = all[0 .. meshes.len + 1];
+        for (undergrowth) |name| {
+            const file = b.fmt("converted/undergrowth/{s}.glb", .{name});
+            if (!have(b, root, file)) std.debug.panic("-Dreference: {s} has no {s}. tools/convert_reference.sh grows it with tools/grow_undergrowth.py.", .{ root, file });
+            all[meshes.len] = .{ .name = name, .source = need(b, root, file), .foliage_error = 2 };
+            meshes = all[0 .. meshes.len + 1];
+        }
+        for (meadow) |name| {
+            const file = b.fmt("converted/{s}.glb", .{name});
+            if (!have(b, root, file)) std.debug.panic("-Dreference: {s} has no {s}. tools/convert_reference.sh makes it with tools/meadow_plants.py.", .{ root, file });
+            all[meshes.len] = .{ .name = name, .source = need(b, root, file), .foliage_error = 1 };
             meshes = all[0 .. meshes.len + 1];
         }
         const sorrel = "polyhaven/models/shrub_sorrel_01/";

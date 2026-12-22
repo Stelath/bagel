@@ -2,8 +2,14 @@
 const bagel = @import("bagel");
 const reserve = @import("reference.zig");
 const camera = @import("camera.zig");
+const sound = @import("sound.zig");
 
 pub const update = camera.update;
+
+/// Called by the entry point once a frame of a run with sound, after the camera has moved.
+pub fn listen(app: *bagel.App, dt: f32) void {
+    sound.update(app, camera.walking, dt);
+}
 
 /// Trees and shrubs draw from their instances nearer than this, past about 440 m as voxels, and over the engine's
 /// 100 m band after it, which the regions kept loaded reach to and no further; past it trees draw from the world's
@@ -42,7 +48,7 @@ pub fn init(app: *bagel.App) !void {
         // The ground sets build.zig bakes, each over the weight map the world tool writes for it (tools/world/cover.zig).
         .ground = &.{
             .{ .set = "litter", .map = "ground_litter", .relief = if (reference) 0.026 else 0, .blades = if (reference) .{ .rosettes = true, .density = 14, .height = 0.185, .colour = .{ 0.056, 0.138, 0.026 } } else .{ .rosettes = true, .density = 32, .height = 0.32, .colour = .{ 0.074, 0.148, 0.033 } } },
-            .{ .set = "meadow", .map = "ground_meadow", .flowers = "density_flowers", .blades = if (reference) .{ .density = 620, .height = 0.45, .colour = .{ 0.064, 0.138, 0.0120 } } else .{ .density = 400, .height = 0.35, .colour = .{ 0.085, 0.175, 0.026 } } },
+            .{ .set = "meadow", .map = "ground_meadow", .flowers = "density_flowers", .blades = if (reference) .{ .mixed = true, .density = 740, .height = 0.45, .colour = .{ 0.064, 0.138, 0.0120 } } else .{ .density = 400, .height = 0.35, .colour = .{ 0.085, 0.175, 0.026 } } },
             .{ .set = "moss", .map = "ground_moss" },
             .{ .set = "rock", .map = "ground_rock", .excludes_grass = true, .relief = 0.036 },
             .{ .set = "pebbles", .map = "ground_pebbles", .excludes_grass = true, .relief = 0.054 },
@@ -69,28 +75,30 @@ pub fn init(app: *bagel.App) !void {
         app.setQuality(.native);
         app.environment.tone_curve = .agx_detail;
         app.error_px = 0.74;
-        app.setEffects(.{ .screen_bounce = true, .irradiance_volume = true, .fine_casters = true, .voxel_switch_px = 28, .grass_range = 1.55 });
+        app.setEffects(.{ .screen_bounce = true, .irradiance_volume = true, .fine_casters = true, .voxel_switch_px = 28, .grass_range = 2.4 });
         app.environment.foliage_variation = 0.80;
         app.environment.tree_height = 15;
         app.environment.far_ridges = 1050;
         // A clearer noon blue than the standard air's, which AgX turns towards violet.
         app.environment.atmosphere.rayleigh_scattering[1] = 15.4e-6;
+        app.environment.atmosphere.rayleigh_scattering[2] = 37e-6;
         app.environment.ground_albedo = .{ 0.155, 0.185, 0.096 };
         if (sky.cloud_cover == 0 and sky.fog_density == 0 and sky.wetness == 0) {
             sky.cloud_height = 1160;
-            sky.cloud_cover = 0.215;
-            sky.cloud_depth = 10;
+            sky.cloud_cover = 0.27;
+            sky.cloud_depth = 9;
             sky.wind_speed = 2.6;
             sky.wind_direction = 0.65;
             sky.fog_density = 0.00011;
             sky.fog_shadow_range = 58;
             sky.fog_falloff = 700;
             // Here in their drift the clouds leave the meadow, the cliff and the bank in the sun.
-            app.environment.seconds = 18576;
+            app.environment.seconds = 337560;
         }
-        sky.cloud_thickness = 360;
+        sky.cloud_thickness = 320;
         app.environment.exposure_compensation = 1.17;
         app.environment.exposure = app.environment.meteredExposure();
     }
     camera.init(app, world, reference);
+    try sound.init(app, world, reference);
 }

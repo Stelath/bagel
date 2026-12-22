@@ -1,39 +1,41 @@
-# Audio for Bagel
+# Audio
 
-**Status** — proposed engine design and an offline listening study. The forest executable is silent. The preview uses original synthesized sounds. No recorded audio from the reference was used.
+The forest makes its own sound while you play. Nothing is recorded: every sound is noise or tones shaped as they are needed. The recipes and levels come from an 18-second listening study, and the world decides when and where each is heard.
 
-## What we want to hear
+## Where things are
 
-In the 19-second reference excerpt I hear close brushing and short impacts over broad, moving air, then intermittent calls from farther away. Around 14–15 seconds the mix changes to prominent, textured running water. The recording does not establish how the sounds were produced. The useful lesson is to give each sound a cause, a location and its own timescale.
+- **[src/audio/mixer.zig](../src/audio/mixer.zig)**: the mixer. 48 kHz stereo float, 16 continuous beds of filtered noise and 256 voices for short sounds, one set of outdoor echoes, a limiter, volume and mute. It works in slices of 160 frames counted from the start, so the output is the same whatever size of block is asked for.
+- **[src/platform/speaker.zig](../src/platform/speaker.zig)**: SDL's default playback device, which pulls from the mixer on a thread of SDL's own. Where none opens, it logs one line and the game plays on in silence.
+- **[samples/forest/src/sound.zig](../samples/forest/src/sound.zig)**: the forest's sounds and what drives them.
 
-The 18-second Bagel preview demonstrates four separately mixed stereo stems. It follows a scripted timeline. In play the same decisions should come from the world.
+A game with a `listen` function gets a mixer in `app.audio` before its `init`. `listen` is called once a frame after the camera has moved, and posts sounds with `play` and bed levels with `levels`, each stamped with the frame it is due. They cross to the audio thread through a queue of 1024. If it is full the sound is dropped and counted. Volume and mute do not go through the queue. The callback takes no lock, allocates nothing and reads no file.
 
-| Preview | Audible event | Live trigger |
-| --- | --- | --- |
-| 0–6 s | Tall grass, planted steps, bird phrases and gusts | Speed along the slope, cover weight, open sky and wind |
-| 6–9 s | Softer wind, leaf-litter crunch and canopy calls | Crown cover and the ground material under the listener |
-| 9–12 s | A brush through nearby hazel, no footfalls | Relative motion through shrub bounds and gust strength |
-| 12–18 s | Gravel, a distinct current and small splashes | Distance to the stream polyline, local fall and water depth |
+Sounds end by themselves and the beds are fixed, so there are no handles, no stop command and no sample playback. Add them with the first sound that needs them.
 
-## Boundary between library and game
+## What drives each sound
 
-- **Engine in `src/audio`** — a deterministic stereo mixer, a sample clock, listener and emitter transforms, looping clips, procedural source callbacks, gain ramps, attenuation, panning, buses, voice limits and output metering. Use metres and the same right-handed coordinate system as the renderer. No terrain, birds or forest data in the mixer.
-- **Output in `src/platform`** — one desktop playback stream via the existing SDL3 dependency. Request stereo float PCM at 48 kHz. Let SDL convert to the device format. Start playback only after mixer state is ready. Close the stream before freeing callback data. If opening fails, log once and keep the game usable. See [SDL playback streams](https://wiki.libsdl.org/SDL3/SDL_OpenAudioDeviceStream) and [stream callbacks](https://wiki.libsdl.org/SDL3/SDL_SetAudioStreamGetCallback).
-- **Forest in `samples/forest`** — scene-owned emitters, sounds, habitat choices, local weather, footstep scheduling and level presets. Feed the listener after camera movement in [camera.zig](../samples/forest/src/camera.zig). Sample the existing terrain, cover maps and stream lines on the simulation thread. The audio thread never dereferences a streamed region or waits for the GPU.
-- **Offline capture** — call the same mixer directly with no device. At 60 Hz advance 800 sample frames per simulation frame, exactly once even with 16 subpixel samples. For other rates use an integer sample accumulator. Write WAV next to the sequence, then mux after capture. The preview script is a sound-design reference, with no Python dependency for Bagel.
-- **Web later** — retain the mixer and use a gesture-activated [AudioWorklet](https://developer.mozilla.org/en-US/docs/Web/API/AudioWorklet) output if needed. Prioritize native playback first.
+| Sound | Driven by |
+|---|---|
+| Wind | The weather's wind speed and the same gust field that bends the plants, sheltered under crowns and in hollows, stronger on high ground |
+| Leaves and grass | Crown cover on each side of the listener, grass underfoot, gusts |
+| Brushing | Speed through grass and shrubs, on foot or flying low |
+| Footsteps | Distance walked: 0.71 m a step, 1.25 m at a run. Grass, litter, gravel and rock by the ground maps. None in flight |
+| Water | All the stream within 130 m, added as power so that a bend or a denser line is no louder. Riffles, brighter and with more splashes, where it falls more steeply |
+| Birds | Six at a time in crowns 15 to 170 m away, five calls, by the hour of the day. Some answer each other |
+| Owl, crickets | From dusk to dawn |
 
-## First implementation
+The brook in the gully under the flowering bank is too small for the world's stream lines. `brook` in sound.zig holds its course.
 
-1. **Mixer and playback.** Start with a listener, mono one-shots, stereo ambience, per-voice gain and stop, plus a master mute. Use generation-checked handles like the editable instance API. Mix in bounded blocks and preallocate voices and scratch buffers. Start with 32 audible voices and measure. Copy timestamped commands through a bounded single-producer queue. Coalesce transform updates and count drops. Keep stop and mute reliable under overload. Do no allocation, logging, locking, asset decoding or file I/O from the mix callback. Ramp transitions over 10–50 ms and leave headroom for overlapping peaks.
-2. **One playable route.** Ship the meadow-to-river walk first. Schedule steps by accumulated horizontal travel corrected for slope, about 0.71 m per step at walking speed. Blend heel, debris and release using the local material weights. Alternate sides subtly. Reset stride on a teleport. Silence footsteps while flying, stopped or paused. Keep wind and birds running while the camera is stationary.
-3. **Weather, wildlife and water.** Layer filtered noise at different scales for distant air and nearby leaves. Use the same wind speed, heading and simulation time as vegetation, with shelter from the crown map. Place a few persistent bird voices on suitable tree stands. Seed per patch and vary spacing and replies. For believable species use a small set of clean, licensed recordings alongside synthesis. For the stream project onto the nearest segments, crossfade between adjacent spans and blend a broad current with localized riffles at steep drops. Use distance to the wet edge, rather than centreline distance alone. Keep one continuous bed per reach so a dense polyline cannot multiply loudness.
-4. **Spatial polish.** Start with equal-power azimuth panning, a clamped near radius and distance rolloff. Add smoothed terrain occlusion, air absorption and short outdoor reflections after testing the dry mix. Use the CPU heightfield and canopy cover at low frequency. Avoid feeding temporally noisy pixel data into gain. Treat camera cuts as teleports, with a crossfade and no artificial velocity spike.
-5. **Content and performance.** Keep the generated layer recipes and sound choices in the sample. Decode small WAVs at load. Add streaming for long sources only when needed. Keep downloaded recordings and source licenses with local assets. On low settings reduce distant emitters and reflection taps first, preserving step timing and nearby stream continuity.
+Decisions fall on ticks of the mixer's clock, a hundred a second and up to 60 ms ahead of it, so a slow frame is not heard. A jump across the world resets the stride and fades the rest.
 
-## Acceptance checks
+## Without a device
 
-- A headless impulse and pan test verifies orientation, gain ramps, finite output, voice reuse and shutdown. Compare identical seeded captures across block sizes and 15, 30, 60 and 120 render FPS.
-- An 18-second 48 kHz test must contain 864,000 stereo frames. Compare a regular and supersampled render for identical timing. No repeated steps during GPU stalls.
-- Walk, stop, sprint, switch to flight, cross the bank and turn 180 degrees. Listen for reversed panning, abrupt shoreline jumps, repetitive loops and clicks. Confirm neighboring emitters survive tile changes without restarting.
-- Run the full-detail forest for ten minutes with profiling enabled. Record active voices, peak output, callback p95/p99, underruns and dropped commands. Exercise mute, device disconnection, missing sounds, window focus and teardown. Repeat with no audio device.
+`--smoke`, `--bench` and `--frame` never open a device. With `--sound`, `--frame out.ppm --sequence N` also writes `out.wav` through the same mixer, 800 frames of sound for each picture:
+
+```sh
+zig-out/bin/forest --frame bank.ppm --view 15 --sequence 1200 --size 64x36 --sound
+```
+
+## Not there yet
+
+Hills and trunks do not muffle what is behind them, and distance does not dull it. Wading sounds like walking on gravel. The browser build is silent: it needs an AudioWorklet started by a click.

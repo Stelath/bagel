@@ -102,11 +102,25 @@ bool sphereInFrustum(float3 c, float r) {
 /// The tallest blade over its layer's mean height: a flower in a big clump on a tussock.
 static const float TALLEST = 3.7; // grass.zig's tallest
 
-/// Height (11 bits), facing (6), shelter (2), layer (3), variant (2) and wind lean (8).
-uint packBlade(float height, float angle, uint layer, float shelter) {
-    uint h = min(uint(height * 1000 + 0.5), 2047u);
+/// As shared.slang's `bladeHeight` and the rest read it, without the wind's lean.
+uint packBlade(float height, float angle, uint layer, float shelter, uint variant) {
+    uint h = min(uint(height * 500 + 0.5), 1023u);
     uint a = uint(frac(angle / (2 * PI)) * 64) & 63;
-    return h | (a << 11) | (uint(shelter) << 17) | (layer << 19);
+    return h | (a << 10) | (uint(shelter) << 16) | (layer << 18) | (variant << 21);
+}
+
+/// The species of a mixed sward's blade at `xz`: `form` its own number, `clump` its clump's and `inside` how far
+/// within the clump it is. Each has its own patches, thinning out into the next one's.
+uint species(float2 xz, float form, float clump, float inside) {
+    float turf = smoothstep(0.62, 0.80, valueNoise(xz * 0.46, 4096, 61));
+    if (form < 0.9 * turf) return BLADE_TURF;
+    form = frac(form * 7.13);
+    // Low dark leaves crowd some clumps, fine blades others, and both stand between the broad blades of the rest.
+    float fine = 0.75 * smoothstep(0.55, 0.80, valueNoise(xz * 0.17, 1024, 62));
+    if (form < (clump < fine ? 0.80 : 0.12 + 0.22 * (1 - inside))) return BLADE_FINE;
+    form = frac(form * 5.31);
+    if (form < 0.10 * smoothstep(0.58, 0.82, valueNoise(xz * 0.31, 1024, 63))) return BLADE_STALK;
+    return form > (clump > 0.82 ? 0.45 : 0.90) ? BLADE_LEAF : BLADE_LONG;
 }
 
 [shader("compute")]
@@ -165,6 +179,7 @@ void cs_main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
                     float near1_sq = 1e18, near2_sq = 1e18;
                     float2 centre = xz;
                     float size1 = 1, size2 = 1;
+                    float clump = 0;
                     [unroll] for (int cz = -1; cz <= 1; cz++) [unroll] for (int cx = -1; cx <= 1; cx++) {
                         uint2 key = uint2(int2(cell) + int2(cx, cz));
                         float2 p = (cell + float2(cx, cz) + float2(hash01(key, 6), hash01(key, 7))) * CLUMP;
@@ -177,6 +192,7 @@ void cs_main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
                             near1_sq = dd;
                             size1 = size;
                             centre = p;
+                            clump = hash01(key, 51);
                         } else if (dd < near2_sq) {
                             near2_sq = dd;
                             size2 = size;
@@ -196,15 +212,25 @@ void cs_main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
                         float swath = valueNoise(xz * float2(0.11,0.19),1024,195);
                         height *= mgrow * lerp(0.29,1.12,smoothstep(0.22,0.76,0.52*patch+0.30*tuft+0.18*swath)) * (0.42 + 0.60 * tussock(xz));
                         float form = hash01(uint2(i, seed), 81);
-                        variant = form < 0.035 + 0.255 * smoothstep(0.36,0.77,tuft) ? 1 : 0;
+                        bool mixed = grass.layers[layer].flowers.w > 0;
+                        if (mixed) variant = species(xz, hash01(uint2(i, seed), 82), clump, inside);
+                        else variant = form < 0.035 + 0.255 * smoothstep(0.36,0.77,tuft) ? BLADE_LEAF : 0;
                         if (form < 0.10) {
                             float2 atMap = (xz - terrain.origin) / terrain.map_spacing;
                             int2 texel = int2(clamp(floor(atMap + 0.5), 0, float(terrain.map_texels - 1)));
                             float field = ground_weights.Load(int4(texel, plane, 0)).r;
-                            if (form < field * 0.075 * smoothstep(0.50,0.74,valueNoise(xz * 0.55,1024,41))) variant = 2;
+                            float drift = smoothstep(0.50,0.74,valueNoise(xz * 0.55,1024,41));
+                            float share = 0.075 * drift;
+                            // In a mixed sward small bunches of them, from where the modelled flowers thin out.
+                            if (mixed) share = (0.008 + (0.018 + 0.11 * flowerValley(xz)) * drift * smoothstep(0.35, 0.7, valueNoise(xz * 1.3, 4096, 66))) * smoothstep(7, 14, d);
+                            if (form < field * share) variant = BLADE_FLOWER;
                         }
-                        if (variant == 2) height *= seedPlume(xz) ? 1.75 : 1.3;
-                        if (variant == 1) height *= 0.7;
+                        if (mixed) height *= 0.66 + 0.62 * valueNoise(xz * 4.3, 4096, 64);
+                        if (variant == BLADE_FLOWER) height *= 1.3;
+                        if (variant == BLADE_LEAF) height *= 0.7;
+                        if (variant == BLADE_LONG) height *= clump < 0.3 ? 1.32 : 1.0;
+                        if (variant == BLADE_STALK) height *= 1.38;
+                        if (variant == BLADE_TURF) height *= 0.74;
                     }
                     float2 away = xz - centre;
                     float ra = hash01(uint2(i, seed), 10) * 2 * PI;
@@ -212,6 +238,11 @@ void cs_main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
                     sincos(ra, sr, cr);
                     float2 random = float2(cr, sr);
                     float2 facing = (dot(away, away) > 1e-8 ? normalize(away) : random) * (2 * inside - 1) + random * 0.6;
+                    // A mixed sward is a tangle, combed one way here and another there; only its tussocks spray outwards.
+                    if (grass.layers[layer].flowers.w > 0) {
+                        float comb = 4 * PI * valueNoise(xz * 0.085, 1024, 65);
+                        facing = facing * (variant == BLADE_LONG ? 0.9 : 0.25) + random * 0.65 + float2(cos(comb), sin(comb)) * 0.45;
+                    }
                     float angle = atan2(facing.y, facing.x);
                     if (grass.layers[layer].flowers.y > 0) {
                         // Several directions per root, with leaves fanning out from
@@ -221,7 +252,7 @@ void cs_main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
                         float2 sprout = (site + 0.16 + 0.68 * float2(hash01(key, 30), hash01(key, 31))) * 0.5;
                         float2 stem = t.origin + sprout;
                         root = float3(stem.x, meshHeight(stem), stem.y);
-                        variant = 3;
+                        variant = BLADE_ROSETTE;
                         angle = hash01(uint2(i, seed), 32) * (2 * PI);
                         float patch = hash01(key, 33);
                         height *= smoothstep(0.40, 0.78, patch) * (1 - smoothstep(10, 22, d));
@@ -232,10 +263,12 @@ void cs_main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
                     }
                     keep = height > 0.004 && sphereInFrustum(root + float3(0, 0.5 * height, 0), height + width);
                     float lod_at = 0.8 + 0.4 * hash01(uint2(i, seed), 11);
+                    // A long blade's arc shows its corners the farthest.
+                    if (variant == BLADE_LONG) lod_at *= 1.2;
                     level = d < grass.lod1 * lod_at ? 0 : (d < grass.lod2 * lod_at ? 1 : 2);
                     // A bloom keeps its head for as long as it is seen.
-                    if (variant == 2) level = min(level, 1);
-                    blade = uint4(asuint(root), packBlade(height, angle, layer, t.bank.y) | (variant << 22));
+                    if (variant == BLADE_FLOWER) level = min(level, 1);
+                    blade = uint4(asuint(root), packBlade(height, angle, layer, t.bank.y, variant));
 #ifdef WIND
                     blade.w |= grassSway(view.wind, blade) << 24;
 #endif
