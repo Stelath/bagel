@@ -262,7 +262,8 @@ fn sine(turns: Steps) Steps {
 }
 
 const Bed = struct {
-    band: Band = undefined,
+    // Silence for one never given a band.
+    band: Band = std.mem.zeroes(Band),
     noise: Noise = undefined,
     level: [2]f32 = .{ 0, 0 },
     change: [2]f32 = .{ 0, 0 },
@@ -492,7 +493,7 @@ pub const Mixer = struct {
         switch (c.what) {
             .levels => |to| for (&m.beds, to) |*b, t| {
                 for (&b.change, b.level, t) |*d, l, x| d.* = (x - l) / ramp;
-                b.left = ramp / slice;
+                b.left = if (std.meta.eql(t, b.level)) 0 else ramp / slice; // a silent bed costs nothing
             },
             .sound => |s| {
                 const v = for (&m.voices) |*v| {
@@ -514,7 +515,7 @@ const testing = std.testing;
 fn testMixer() !*Mixer {
     const m = try testing.allocator.create(Mixer);
     m.init();
-    m.tune(&@as([bed_count]Band, @splat(.of(300, 2000, -0.5))));
+    m.tune(&@as([bed_count - 1]Band, @splat(.of(300, 2000, -0.5))));
     return m;
 }
 
@@ -571,6 +572,8 @@ test "levels ramp, and a mute fades" {
         m.next();
         try testing.expectApproxEqAbs(@min(0.3, 0.1 * @as(f32, @floatFromInt(i))), m.beds[0].level[0], 1e-6);
     }
+    // The last bed was never tuned.
+    try testing.expectEqual(0, m.beds[bed_count - 1].noise.y[3]);
     m.levels(0, @splat(.{ 0, 0 }));
     m.mix(&out);
     m.play(0, .{ .length = 0.2, .tone = 0.4, .pitch = @splat(100), .shape = .{ .swell = 0.5 } }, .at(0, 1));
