@@ -33,6 +33,8 @@ static const float FILM_ALPHA = 0.03;
 /// eye sees only crests, each hiding the trough behind it. Past RELIEF_END metres they are under a pixel.
 static const uint RELIEF_STEPS = 12;
 static const float RELIEF_END = 600;
+/// How much steeper the faces are that show far off, than the slopes' deviation.
+static const float STEEPER = 1.6;
 /// Slope variance and area, in square metres, of one of the ripples' facets that flash in the sun.
 static const float FACET_SPREAD = 0.0012;
 static const float FACET_AREA = 0.000025;
@@ -233,6 +235,9 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
     // the first slope the eye sees to three deviations: within 7% of the integral, where points over all slopes gave the
     // horizon's glare up to half too much weight.
     float sigma = sqrt(max(to.x * to.x * spread.x + to.y * to.y * spread.y + 2 * to.x * to.y * spread.z, 1e-6));
+    // Waves are not Gaussian: far off, where only their crests show, the faces turned to the eye are steeper than that.
+    // Set by a photo's sea, which is darker towards the horizon than its facets' variance has it.
+    sigma *= lerp(1, STEEPER, smoothstep(1, 12, along));
     static const float AT[5] = { 0.0469, 0.2308, 0.5, 0.7692, 0.9531 };
     static const float WEIGHT[5] = { 0.1185, 0.2393, 0.2844, 0.2393, 0.1185 };
     float least = clamp((dot(slope, to) - v.y / length(v.xz)) / sigma, -3, 2);
@@ -281,9 +286,11 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
     float3 glint = 0;
     if (l.y > 0 && h.y > 0.05) {
         float2 z = -h.xz / h.y - slope;
-        float2 var = spread.xy + 5e-6; // the sun's disc
-        float det = var.x * var.y - spread.z * spread.z;
-        float e = (z.x * z.x * var.y + z.y * z.y * var.x - 2 * z.x * z.y * spread.z) / det;
+        // Far off the sun's path is narrower than that variance has it, as the sea is darker there.
+        float3 facets = spread * lerp(1, 0.6, smoothstep(1, 12, along));
+        float2 var = facets.xy + 5e-6; // the sun's disc
+        float det = var.x * var.y - facets.z * facets.z;
+        float e = (z.x * z.x * var.y + z.y * z.y * var.x - 2 * z.x * z.y * facets.z) / det;
         float density = exp(-0.5 * e) / (2 * PI * sqrt(det));
         glint = min(density * fresnelSchlick(saturate(dot(v, h)), float3(0.02)).x / (4 * pow(h.y, 4) * max(seen, 0.01)), 4000) * sun;
         glint *= flashes(v, density * FACET_SPREAD * pixel * along / FACET_AREA) * clears(l.y, rough);

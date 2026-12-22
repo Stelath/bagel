@@ -28,10 +28,10 @@ CELLS = {
     "straw": ((84, 88, 36), (164, 156, 82), (196, 182, 118), (176, 168, 100), 0.3),
     "wood": ((74, 64, 54), (84, 74, 62), (92, 82, 70), (60, 50, 42), 0.6),
     "weed": ((22, 18, 13), (31, 25, 18), (42, 34, 24), (20, 16, 12), 0.6),
-    "petal": ((248, 152, 182), (252, 168, 196), (253, 188, 210), (242, 126, 168), 0.5),
-    "petal_pale": ((252, 204, 214), (250, 180, 198), (252, 196, 208), (244, 136, 166), 0.5),
-    "petal_deep": ((240, 124, 160), (244, 134, 170), (248, 152, 184), (230, 96, 142), 0.5),
-    "bud": ((186, 78, 104), (196, 74, 112), (172, 70, 84), (170, 60, 92), 0.3),
+    "petal": ((246, 168, 200), (250, 184, 213), (252, 203, 226), (240, 142, 186), 0.4),
+    "petal_pale": ((250, 214, 226), (249, 196, 216), (251, 211, 226), (243, 152, 188), 0.4),
+    "petal_deep": ((238, 140, 180), (242, 152, 190), (247, 170, 204), (228, 112, 164), 0.4),
+    "bud": ((192, 112, 128), (194, 108, 132), (170, 98, 98), (176, 92, 112), 0.3),
     "sepal": ((150, 52, 84), (166, 58, 100), (150, 50, 84), (130, 40, 70), 0.2),
     "pod": ((150, 74, 70), (172, 84, 82), (186, 104, 88), (150, 66, 64), 0.2),
     "cream": ((188, 190, 140), (222, 220, 184), (234, 230, 204), (206, 204, 160), 0.2),
@@ -183,7 +183,7 @@ class Plant:
             w = turn + k * math.pi / 2 + u(-0.15, 0.15)
             way, side = a * math.cos(w) + b * math.sin(w), b * math.cos(w) - a * math.sin(w)
             open_ = u(0.05, 0.45)
-            long, wide = 0.5 * size * u(0.9, 1.1), 0.30 * size * u(0.9, 1.15)
+            long, wide = 0.5 * size * u(0.9, 1.1), 0.23 * size * u(0.9, 1.15)
             shoulder = at + way * long * 0.62 + out * long * 0.10
             tip = at + way * long + out * long * open_
             cell = ("petal", "petal", "petal_pale", "petal_deep")[int(u(0, 4))]
@@ -216,7 +216,7 @@ class Plant:
         print(f"{name}: {triangles} triangles, {p[:, 2].max():.2f} m tall, {np.ptp(p[:, 0]):.2f} m wide")
 
 
-def fireweed(g, foot, height, lean, flowers=34, pods=0, buds=26, bare=0.0):
+def fireweed(g, foot, height, lean, flowers=60, pods=0, buds=30, bare=0.0):
     """One stem. `flowers` open in the lower part of the spike, `pods` under them, buds above; `bare` is the share of the
     stem without leaves, at the foot, where neighbours keep the light off."""
     u = g.u
@@ -226,7 +226,7 @@ def fireweed(g, foot, height, lean, flowers=34, pods=0, buds=26, bare=0.0):
     spike = flowers + pods + buds > 12
     top = 0.74 if spike else 0.985
     turn = u(0, math.tau)
-    leaves = int(height * (40 if spike else 58))
+    leaves = int(height * (52 if spike else 72))
     for k in range(leaves):
         t = bare + (top - bare) * (k + u(0, 0.8)) / leaves
         turn += 2.39996 + u(-0.25, 0.25)
@@ -234,7 +234,7 @@ def fireweed(g, foot, height, lean, flowers=34, pods=0, buds=26, bare=0.0):
         # The longest leaves are halfway up; those at the top stand steep, close together and narrow.
         long = height * 0.105 * (0.62 + 0.75 * math.sin(math.pi * min(1, 0.18 + 0.66 * up))) * u(0.85, 1.15) * (1 if spike else 1.15 - 0.6 * max(0, up - 0.6))
         cell = "leaf_low" if up < 0.50 + u(-0.15, 0.1) else "leaf_old" if u() < 0.03 else "leaf"
-        g.leaf(at(t), flat(turn), u(0.35, 0.75) + (0.45 * up ** 3 if not spike else 0), long, long * u(0.095, 0.130), u(0.5, 1.2), cell, fold=u(0.2, 0.5), segments=3)
+        g.leaf(at(t), flat(turn), u(0.35, 0.75) + (0.45 * up ** 3 if not spike else 0), long, long * u(0.070, 0.098), u(0.6, 1.4), cell, fold=u(0.2, 0.5), segments=3)
     if not spike:
         return
     count = pods + flowers + buds
@@ -249,10 +249,10 @@ def fireweed(g, foot, height, lean, flowers=34, pods=0, buds=26, bare=0.0):
             g.sliver(q, tip, 0.0042, "pod")
         elif k < pods + flowers:
             f = (k - pods) / max(flowers, 1)
-            stalk = 0.056 - 0.028 * f
+            stalk = 0.047 - 0.031 * f
             head = q + out * stalk * u(0.85, 1.25) + UP * u(-0.004, 0.010)
             g.sliver(q, head, 0.0026, "sepal")
-            g.flower(head, unit(out + UP * u(-0.25, 0.3)), 0.040 * (1.08 - 0.25 * f) * u(0.9, 1.1))
+            g.flower(head, unit(out + UP * u(-0.25, 0.3)), 0.031 * (1.1 - 0.35 * f) * u(0.85, 1.15))
         else:
             b = (k - pods - flowers) / max(buds, 1)
             droop = -0.75 + 1.7 * b
@@ -273,11 +273,11 @@ def stand(seed, count, radius, low, high, bloom):
 
 
 def full(u):
-    return int(u(26, 40)), int(u(0, 5)), int(u(18, 30))
+    return int(u(52, 74)), int(u(0, 6)), int(u(24, 38))
 
 
 def late(u):
-    return int(u(6, 20)), int(u(14, 26)), int(u(8, 16))
+    return int(u(12, 32)), int(u(14, 26)), int(u(10, 20))
 
 
 def none(_):

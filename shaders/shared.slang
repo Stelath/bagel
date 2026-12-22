@@ -729,6 +729,7 @@ struct Lens {
     float grain_cell; // pixels
     uint frame;
     float blur_follow; // the share of itself a blurred frame keeps through the anti-aliasing
+    float4 bend; // x: the share by which the corners are drawn smaller, y: the square of the width over the height
 };
 
 struct Gi {

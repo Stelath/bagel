@@ -281,6 +281,13 @@ float3 leafIndirect(float3 ambient, float openness) {
     return ambient * (0.19 + 0.73 * openness) * lerp(float3(1.10, 1.0, 0.62), float3(1), openness);
 }
 
+/// How many times over the light that gets in among thin sheets of `albedo` counts there, as they pass it on to each
+/// other, `kept` being the share of the sky's that does (Jimenez et al. 2016, "Practical Real-Time Strategies for
+/// Accurate Indirect Occlusion"). Bright petals glow with it; green leaves, below 0.1, keep the 1 they had.
+float3 passedOn(float3 albedo, float kept) {
+    return max(1, (kept * (2.0404 * albedo - 0.3324) - 4.7951 * albedo + 0.6417) * kept + 2.7552 * albedo + 0.6903);
+}
+
 /// Radiance leaving `s` towards `eye`, as the camera sees it, with the sun's light times `contact` and the specular
 /// times `specular`.
 float3 shade(Surface s, float3 eye, float contact = 1, float specular = 1, float crown = 1, bool groundLight = false) {
@@ -332,7 +339,9 @@ float3 shade(Surface s, float3 eye, float contact = 1, float specular = 1, float
         }
 #endif
         float3 e = giAtUv(s.position, giUV, s.foliage && !groundLight);
-        ambient = diffuse * e / PI + spec_alb * open / PI * giKept(e, s.foliage ? open + skyIrradiance(-n) : open);
+        float kept = giKept(e, s.foliage ? open + skyIrradiance(-n) : open);
+        if (s.foliage && !groundLight) e *= passedOn(diffuse, kept);
+        ambient = diffuse * e / PI + spec_alb * open / PI * kept;
     } else {
         ambient = (diffuse + spec_alb) * open / PI;
         if (s.foliage) ambient += diffuse * skyIrradiance(-n) / PI;
@@ -515,6 +524,7 @@ float3 shadeMoments(float3 albedo, float3 md, float3 mo, float roughness, uint s
         float front = dot(sf, 1);
         float back = dot(sb, 1);
         float kept = giKept(e, (sf + sb) / samples);
+        e *= lerp(1, passedOn(albedo, kept), seen_thin);
         colour = (sun * lit / PI + sun * (fresnel * highlight) + ss / PI * kept) / samples + albedo / PI * e * (front + seen_thin * back) / max(front + back, 1e-6);
     } else {
         colour = ((sun * lit + albedo * (sf + seen_thin * sb)) / PI + sun * (fresnel * highlight) + ss / PI) / samples;

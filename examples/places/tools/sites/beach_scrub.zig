@@ -48,9 +48,9 @@ pub fn place(s: *Scene) !void {
         const up = site.distance(&beach.dry, .{ x, z });
         const line = @exp(-up / 3.5) + 0.22 * @exp(-up / 14) + 0.5 * noise.smoothstep(6, 3, site.distance(&beach.boulders, .{ x, z }));
         if (u > line) continue;
-        const kind = if (v < 0.24) "wrack_stick_a" else if (v < 0.62) "wrack_stick_b" else "wrack_weed";
+        const kind = if (v < 0.24) "wrack_stick_a" else if (v < 0.8) "wrack_stick_b" else "wrack_weed";
         const w = rng.float(f32);
-        try s.add(kind, x, z, .{ .scale = 0.18 + 0.75 * w * w, .turn = rng.floatNorm(f32) * 0.5, .lean = 1 });
+        try s.add(kind, x, z, .{ .scale = 0.16 + 0.5 * w * w, .turn = rng.floatNorm(f32) * 0.5, .lean = 1 });
     }
     // Dead reeds lie along the same line, single ones further up, and bits of both all over.
     for (0..6000) |_| {
@@ -70,8 +70,8 @@ pub fn place(s: *Scene) !void {
     }
     const Piece = struct { []const u8, f32, f32, f32, f32 };
     for ([_]Piece{
-        .{ "wrack_weed", 2.3, 10.0, 0.75, 0.1 },    .{ "wrack_weed", 2.0, 10.3, 0.5, 2.8 },     .{ "wrack_stick_a", -3.65, 9.6, 0.85, 0.35 }, .{ "wrack_weed", -4.7, 13.3, 1.0, 0.25 },
-        .{ "wrack_stick_a", -4.5, 13.2, 1.3, 0.2 }, .{ "wrack_stick_a", -3.2, 12.6, 0.8, 0.0 }, .{ "wrack_stick_a", -2.0, 16.0, 1.0, 0.3 },   .{ "wrack_log", 4.1, 40.0, 0.44, 0.0 },
+        .{ "wrack_weed", 2.3, 10.0, 0.55, 0.1 },    .{ "wrack_weed", 2.0, 10.3, 0.35, 2.8 },     .{ "wrack_stick_a", -3.65, 9.6, 0.6, 0.35 }, .{ "wrack_weed", -4.7, 13.3, 0.5, 0.25 },
+        .{ "wrack_stick_a", -4.5, 13.2, 0.8, 0.2 }, .{ "wrack_stick_a", -3.2, 12.6, 0.5, 0.0 }, .{ "wrack_stick_a", -2.0, 16.0, 0.7, 0.3 },   .{ "wrack_log", 4.1, 40.0, 0.44, 0.0 },
         .{ "wrack_log", 5.15, 40.2, 0.18, 0.3 },    .{ "wrack_log", 6.0, 40.4, 0.62, 0.05 },
     }) |p| try s.add(p[0], p[1], p[2], .{ .scale = p[3], .turn = p[4], .lean = 1 });
 }

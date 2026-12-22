@@ -50,18 +50,18 @@ const stops = [_]Stop{
 const looks = [_]Look{
     .{
         .compensation = -0.9,
-        .lens = .{ .glare = 0.008, .vignette = 0.06 },
+        .lens = .{ .glare = 0.008, .corner_softness = 1.4, .distortion = 0.018, .vignette = 0.1, .grain = 0.004 },
         .grade = .{ .white = .{ 0.82, 1, 1.19 }, .offset = .{ -0.012, -0.01, -0.004 }, .power = .{ 0.92, 0.93, 0.9 } },
     },
     .{
         .curve = .agx,
         .compensation = 1.25,
-        .lens = .{ .glare = 0.03, .softness = 1.2, .corner_softness = 3.2, .vignette = 0.35, .grain = 0.006 },
+        .lens = .{ .glare = 0.03, .softness = 1.2, .corner_softness = 3.2, .distortion = 0.018, .vignette = 0.35, .grain = 0.006 },
         .grade = .{ .mix = .{ .{ 1.051, -0.024, -0.027 }, .{ 0.005, 0.993, 0.002 }, .{ 0.012, -0.005, 0.993 } }, .slope = .{ 1.1, 1.09, 1.18 }, .offset = .{ 0.02, 0.032, -0.03 }, .power = .{ 1.3, 1.35, 1.4 } },
     },
     .{
         .compensation = 1.3,
-        .lens = .{ .glare = 0.02, .aperture = 0.016, .focus = 40, .vignette = 0.3 },
+        .lens = .{ .glare = 0.02, .aperture = 0.016, .focus = 40, .corner_softness = 1.4, .distortion = 0.018, .vignette = 0.3, .grain = 0.004 },
         .grade = .{ .slope = .{ 0.99, 1, 1 }, .offset = .{ 0.051, 0.055, 0.03 }, .power = .{ 1.16, 1.2, 1.1 } },
     },
 };

@@ -134,8 +134,8 @@ pub fn build(b: *std.Build) void {
     const beach = b.addRunArtifact(b.addExecutable(.{ .name = "sand", .root_module = sand })).addOutputDirectoryArg("sand");
     tests.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "sand-test", .root_module = sand })).step);
     const layers = [_]struct { name: []const u8, images: ?[]const u8 = null, size: f32, scan: ?[2][]const u8 = null, mean: ?[3]f32 = null }{
-        .{ .name = "sand", .size = 6 },
-        .{ .name = "crust", .size = 6 },
+        .{ .name = "sand", .size = 6, .mean = .{ 0.1, 0.081, 0.067 } },
+        .{ .name = "crust", .size = 6, .mean = .{ 0.158, 0.128, 0.104 } },
         .{ .name = "meadow", .size = 2, .scan = .{ "Forest_Floor", "sfjmafua" } },
         .{ .name = "turf", .images = "meadow", .size = 2, .scan = .{ "Forest_Floor", "sfjmafua" }, .mean = .{ 0.125, 0.170, 0.034 } },
         .{ .name = "straw", .images = "meadow", .size = 2, .scan = .{ "Forest_Floor", "sfjmafua" }, .mean = .{ 0.205, 0.215, 0.074 } },

@@ -184,6 +184,7 @@ pub const Lens = struct {
             .grain_cell = @max(1.4 * rows, 1),
             .frame = self.frame,
             // Smears show while the camera moves, and the few samples' noise while it stands.
+            .bend = .{ l.distortion, std.math.pow(f32, @as(f32, @floatFromInt(out[0])) / @as(f32, @floatFromInt(out[1])), 2), 0, 0 },
             .blur_follow = if (self.last) |last| if (std.meta.eql(last, view.unjittered)) 0.2 else 1 else 0,
         }));
         self.last = view.unjittered;

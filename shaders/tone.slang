@@ -27,6 +27,29 @@ float3 softened(float2 uv, float2 size, float2 out_ndc, float radius) {
     return sum / weights;
 }
 
+/// The scene between its pixels, as sharp as at them: five bilinear taps of a Catmull-Rom filter (Jimenez 2016), each
+/// counting less the brighter it is, so that nothing rings around the sun.
+float3 between(float2 uv, float2 size) {
+    float2 at = uv * size;
+    float2 centre = floor(at - 0.5) + 0.5;
+    float2 f = at - centre;
+    float2 w0 = f * (-0.5 + f * (1 - 0.5 * f));
+    float2 w1 = 1 + f * f * (-2.5 + 1.5 * f);
+    float2 w3 = f * f * (-0.5 + 0.5 * f);
+    float2 w12 = 1 - w0 - w3;
+    float2 middle = (centre + (w12 - w1) / w12) / size;
+    float2 before = (centre - 1) / size;
+    float2 after = (centre + 2) / size;
+    float3 taps[5] = { float3(middle.x, before.y, w12.x * w0.y), float3(before.x, middle.y, w0.x * w12.y), float3(middle, w12.x * w12.y),
+                       float3(after.x, middle.y, w3.x * w12.y), float3(middle.x, after.y, w12.x * w3.y) };
+    float4 sum = 0;
+    [unroll] for (uint i = 0; i < 5; i++) {
+        float3 c = scene.SampleLevel(lens_sampler, taps[i].xy, 0).rgb;
+        sum += taps[i].z / (1 + tone.exposure * dot(c, float3(0.2126, 0.7152, 0.0722))) * float4(c, 1);
+    }
+    return max(sum.rgb / max(sum.w, 1e-4), 0);
+}
+
 /// Display values through the grade, then the grain.
 float3 finish(float3 c, float2 pixel) {
     const float3 luma = float3(0.2126, 0.7152, 0.0722);
@@ -99,10 +122,16 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     scene.GetDimensions(lens_size.x, lens_size.y);
     float2 uv = position.xy / lens_size;
     float2 ndc = float2(uv.x * 2 - 1, 1 - uv.y * 2);
+    // Where the glass bends this pixel's light from: the corners stay, the middle is drawn larger.
+    if (lens.bend.x != 0) {
+        ndc *= 1 + lens.bend.x * ((ndc.x * ndc.x * lens.bend.y + ndc.y * ndc.y) / (1 + lens.bend.y) - 1);
+        uv = float2(ndc.x, -ndc.y) * 0.5 + 0.5;
+    }
     // Of the way to the corners, squared.
     float out2 = dot(ndc, ndc) * 0.5;
     float radius = lerp(lens.softness, lens.corner_softness, out2);
-    if (radius > 0) c = softened(uv, lens_size, float2(ndc.x, -ndc.y), radius) * (tone.exposure * exp2(-adapted[0]));
+    if (lens.bend.x != 0 && radius < 0.7) c = between(uv, lens_size) * (tone.exposure * exp2(-adapted[0]));
+    if (radius > 0) c = lerp(c, softened(uv, lens_size, float2(ndc.x, -ndc.y), radius) * (tone.exposure * exp2(-adapted[0])), saturate(radius / 0.7));
     // What reaches the film: the share not scattered, and what is scattered here from elsewhere.
     float3 direct = lens.white.rgb * ((1 - lens.glare) * exp2(-lens.vignette * out2));
     float3 to_sun = normalize(lens.ray_z.xyz + ndc.x * lens.ray_x.xyz + ndc.y * lens.ray_y.xyz) - lens.sun.xyz;
@@ -124,6 +153,9 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
         scene.GetDimensions(width, height);
         int2 last = int2(width, height) - 1;
         int2 p = int2(position.xy);
+#ifdef LENS
+        p = int2(uv * lens_size);
+#endif
         float y = dot(c, luma);
         float product = 1;
         float3 bloom = 0;

@@ -95,13 +95,16 @@ pub const Lens = struct {
     /// part as well.
     softness: f32 = 0,
     corner_softness: f32 = 0,
+    /// How much smaller things are drawn in the corners than in the middle, as a share: straight lines near the edges bow
+    /// out. A good wide lens has 0.01 to 0.03, an action camera 0.2.
+    distortion: f32 = 0,
     /// Stops the corners are darker than the middle.
     vignette: f32 = 0,
     /// Film grain, moving each frame: its standard deviation in the mid-tones, as a share of the display's range.
     grain: f32 = 0,
 
     pub fn on(l: Lens) bool {
-        return l.glare > 0 or l.aperture > 0 or l.softness > 0 or l.corner_softness > 0 or l.vignette > 0 or l.grain > 0;
+        return l.glare > 0 or l.aperture > 0 or l.softness > 0 or l.corner_softness > 0 or l.distortion != 0 or l.vignette > 0 or l.grain > 0;
     }
 };
 
