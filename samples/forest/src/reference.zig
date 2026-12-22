@@ -59,7 +59,7 @@ fn around(s: usize, heading: f32, azimuth: f32, r: f32) [2]f32 {
 fn undergrow(app: *bagel.App, w: *bagel.World, mask: []u8, meadow: []const u8, gravel: []const u8, known: struct { nettle: bagel.MeshId, fern: bagel.MeshId }) !void {
     const Leafy = struct {
         fn load(game: *bagel.App, name: []const u8, minimum_px: f32) !bagel.MeshId {
-            const id = try game.addDetailMesh(name, .{ .minimum_px = minimum_px, .switch_px = 0.001 });
+            const id = try game.addDetailMesh(name, .{ .minimum_px = minimum_px });
             // They sway with the grass, and their own colours need no correction for a scan's sheen.
             game.renderer.setWind(id, 0, .{ .bend = 6, .branch = 1, .flutter = 0.6 });
             return id;
@@ -145,7 +145,7 @@ fn creamValley(i: usize) f32 {
 fn flower(app: *bagel.App, w: *bagel.World, mask: []u8, meadow: []const u8, flowers: []const u8) !void {
     const Sway = struct {
         fn load(game: *bagel.App, name: []const u8, minimum_px: f32, bend: f32) !bagel.MeshId {
-            const id = try game.addDetailMesh(name, .{ .minimum_px = minimum_px, .switch_px = 0.001 });
+            const id = try game.addDetailMesh(name, .{ .minimum_px = minimum_px });
             for (0..2) |part| game.renderer.setWind(id, @intCast(part), .{ .bend = bend, .branch = 1 });
             return id;
         }
@@ -238,13 +238,13 @@ pub fn dress(app: *bagel.App, w: *bagel.World) !void {
             });
         } else if (std.mem.eql(u8, name, "dandelion_01")) {
             try app.addGroundCover(flowers, &.{
-                .{ .mesh = try app.addDetailMesh(name, .{ .minimum_px = 12, .switch_px = 0.001 }), .rule = .{ .groups = 6, .copies = 5, .scale = 1.85, .radius = 0.52, .sink = 0.006, .align_normal = true, .seed = 17 } },
+                .{ .mesh = try app.addDetailMesh(name, .{ .minimum_px = 12 }), .rule = .{ .groups = 6, .copies = 5, .scale = 1.85, .radius = 0.52, .sink = 0.006, .align_normal = true, .seed = 17 } },
             });
         }
     }
     const woody = moss;
-    const sorrel = try app.addDetailMesh("sorrel", .{ .minimum_px = 18, .switch_px = 0.001 });
-    const nettle = try app.addDetailMesh("nettle_plant", .{ .minimum_px = 12, .switch_px = 0.001 });
+    const sorrel = try app.addDetailMesh("sorrel", .{ .minimum_px = 18 });
+    const nettle = try app.addDetailMesh("nettle_plant", .{ .minimum_px = 12 });
     const fern = try app.addDetailMesh("fern", .{ .minimum_px = 11 });
     try app.addGroundCover(litter, &.{
         .{ .mesh = sorrel, .rule = .{ .groups = 25, .copies = 11, .radius = 0.53, .scale = 2.85, .sink = 0.002, .align_normal = true, .seed = 1 } },
@@ -266,7 +266,7 @@ pub fn dress(app: *bagel.App, w: *bagel.World) !void {
     });
     try app.addGroundCover(flowers, &.{
         .{ .mesh = nettle, .rule = .{ .groups = 6, .copies = 8, .radius = 0.51, .scale = 3.1, .sink = 0.009, .seed = 14 } },
-        .{ .mesh = try app.addDetailMesh("celandine_01", .{ .minimum_px = 8, .switch_px = 0.001 }), .rule = .{ .groups = 22, .copies = 7, .scale = 1.92, .sink = 0.006, .seed = 11 } },
+        .{ .mesh = try app.addDetailMesh("celandine_01", .{ .minimum_px = 8 }), .rule = .{ .groups = 22, .copies = 7, .scale = 1.92, .sink = 0.006, .seed = 11 } },
     });
     try undergrow(app, w, moisture, meadow, bank, .{ .nettle = nettle, .fern = fern });
     // Cluster exposed blocks on steep sections of the far bank. Sink the

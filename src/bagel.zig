@@ -389,13 +389,13 @@ pub const App = struct {
 
     /// Load a mesh with screen-space limits. Landmarks keep cluster LOD beyond the canopy. It keeps no voxel form:
     /// thousands of small instances would each cost the indirect light's lists an entry and shade nothing.
-    pub fn addDetailMesh(self: *App, name_: []const u8, limits: struct { minimum_px: f32 = 0, switch_px: ?f32 = null, landmark: bool = false, mineral: bool = false }) !MeshId {
+    pub fn addDetailMesh(self: *App, name_: []const u8, limits: struct { minimum_px: f32 = 0, landmark: bool = false, mineral: bool = false }) !MeshId {
         const id = try self.addBakedMesh(name_);
         self.renderer.setMinimum(id, limits.minimum_px);
         const detail = &self.renderer.detail.items[self.renderer.meshes.items[id].baked];
         detail.mineral = limits.mineral;
         detail.voxels = false;
-        if (limits.landmark) self.renderer.setSwitch(id, -1) else if (limits.switch_px) |px| self.renderer.setSwitch(id, px);
+        if (limits.landmark) self.renderer.setSwitch(id, -1);
         return id;
     }
 
