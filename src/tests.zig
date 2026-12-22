@@ -8,6 +8,7 @@ test {
     _ = @import("render/clouds.zig");
     _ = @import("render/cull.zig");
     _ = @import("render/environment.zig");
+    _ = @import("render/lens.zig");
     _ = @import("render/lod.zig");
     _ = @import("render/mesh.zig");
     _ = @import("render/shared.zig");
