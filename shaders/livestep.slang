@@ -32,8 +32,8 @@ struct State {
 
 float2 speed(float h, float2 q) {
     float2 u = 2 * h * q / (h * h + max(h * h, THIN * THIN));
-    // No faster than the step can follow.
-    float most = 0.4 * live.cell / live.step;
+    // With the waves on it, no faster than the step can follow: half a cell.
+    float most = max(0.48 * live.cell / live.step - sqrt(G * h), 0.5);
     return u * min(1, most / max(length(u), 1e-6));
 }
 

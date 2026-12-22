@@ -54,7 +54,7 @@ fn size(x: f32, z: f32, n: f64) f32 {
 
 /// How fast a wave a hand high runs in over water `depth` metres deep: the higher for its depth the faster than sqrt(g d).
 pub fn speed(depth: f32) f32 {
-    const d = std.math.clamp(depth, 0.06, 4);
+    const d = std.math.clamp(depth, 0.06, 2.5); // `LIVE_DEEPEST` of shaders/live.slang
     return @sqrt(gravity * (d + @min(0.2, 0.7 * d)));
 }
 

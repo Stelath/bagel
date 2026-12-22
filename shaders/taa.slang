@@ -116,16 +116,9 @@ float4 windMotion(int2 p, float2 ndc, float d, out bool is_grass) {
     [unroll] for (uint k = 0; k < 3; k++) {
         Vertex v = wind_vertices[wind_indices[first+k]];
         float3 m = rotate(inst.rotation,v.position) * inst.scale;
-        float3 pivot = rotate(inst.rotation,v.pivot.xyz) * inst.scale;
-        float3 joint = rotate(inst.rotation,branchRoot(v.pivot.w)) * inst.scale;
-        float3 offset = windOffset(taa.wind, now, r, m, pivot, joint);
-        positions[k] = m + offset;
-        if (movedInstance) {
-            m = rotate(previous.rotation,v.position)*previous.scale;
-            pivot = rotate(previous.rotation,v.pivot.xyz)*previous.scale;
-            joint = rotate(previous.rotation,branchRoot(v.pivot.w))*previous.scale;
-        }
-        deltas[k] = (previous.position-inst.position) + (m-positions[k]) + windOffset(taa.last_wind, old, r, m, pivot, joint);
+        positions[k] = m + windOffset(taa.wind, now, r, inst.rotation, inst.scale, v.position, v.pivot);
+        if (movedInstance) m = rotate(previous.rotation,v.position)*previous.scale;
+        deltas[k] = (previous.position-inst.position) + (m-positions[k]) + windOffset(taa.last_wind, old, r, previous.rotation, previous.scale, v.position, v.pivot);
     }
     float3 u = positions[1]-positions[0], v2 = positions[2]-positions[0];
     float3 n = cross(u,v2);

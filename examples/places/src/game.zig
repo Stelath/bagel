@@ -40,28 +40,28 @@ const Look = struct {
 const degrees = std.math.rad_per_deg;
 const stops = [_]Stop{
     // Sea haze lying low, a few streaks of ice cloud.
-    .{ .x = 60, .z = 330, .yaw = -2.478, .eye = 1.65, .pitch = 2.1 * degrees, .fov = 28.4 * degrees, .hour = 18.354, .day = 208, .latitude = 45, .weather = .{ .cirrus = 0.5, .cirrus_cover = 0.1, .cirrus_speed = 13, .wind_speed = 3.2 }, .air = .{ .mie_scattering = 3.2e-5, .mie_absorption = 1.5e-6, .mie_scale_height = 500, .mie_anisotropy = 0.78 }, .albedo = .{ 0.12, 0.13, 0.14 }, .seconds = 29004.5, .sea = .{ .wind_speed = 13, .wind_direction = -0.9, .fetch = 420, .swell = 0.23, .period = 2.8, .tide = 0.7, .medium = .{ .absorption = .{ 1.8, 1.7, 1.9 }, .scattering = .{ 0.115, 0.135, 0.075 } } } },
+    .{ .x = 60, .z = 330, .yaw = -2.478, .eye = 1.65, .pitch = 2.1 * degrees, .fov = 28.4 * degrees, .hour = 18.354, .day = 208, .latitude = 45, .weather = .{ .cirrus = 0.5, .cirrus_cover = 0.1, .cirrus_speed = 13, .wind_speed = 3.2 }, .air = .{ .mie_scattering = 3.2e-5, .mie_absorption = 1.5e-6, .mie_scale_height = 500, .mie_anisotropy = 0.78 }, .albedo = .{ 0.12, 0.13, 0.14 }, .seconds = 29005.1, .sea = .{ .wind_speed = 13, .wind_direction = -0.9, .fetch = 420, .swell = 0.23, .period = 4.8, .tide = 0.7, .medium = .{ .absorption = .{ 1.8, 1.7, 1.9 }, .scattering = .{ 0.115, 0.135, 0.075 } } } },
     // A closed sheet drawn out into bands across the view, haze thickest on the water.
     .{ .x = 40, .z = -330, .yaw = -0.12, .eye = 1.7, .pitch = -0.5 * degrees, .fov = 39 * degrees, .hour = 12.979, .day = 224, .latitude = 45, .weather = .{ .cloud_cover = 1, .cloud_depth = 60, .cloud_height = 1200, .cloud_size = 3, .cloud_stretch = 1.5, .wind_speed = 5, .wind_direction = 1.45, .fog_density = 6e-5, .fog_falloff = 400, .mist_density = 2e-4, .mist_falloff = 25 }, .air = .{ .mie_scattering = 3e-5 }, .albedo = .{ 0.09, 0.12, 0.09 }, .seconds = 3780, .sea = .{ .wind_speed = 2, .wind_direction = -0.6, .fetch = 2500, .swell = 0.05, .medium = .{ .absorption = .{ 0.6, 0.28, 0.34 }, .scattering = .{ 0.055, 0.07, 0.062 } } } },
     // Small broken cloudlets; the bluer air is the forest sample's.
-    .{ .x = 300, .z = 60, .yaw = 3.51, .eye = 1.65, .pitch = 7.5 * degrees, .fov = 34.6 * degrees, .hour = 14.6, .day = 230, .latitude = 45, .weather = .{ .cloud_cover = 0.1, .cloud_depth = 0.25, .cloud_height = 2200, .cloud_thickness = 60, .cloud_size = 0.38, .wind_speed = 2.5, .wind_direction = 2.3 }, .air = .{ .rayleigh_scattering = .{ 5.802e-6, 15.4e-6, 37e-6 }, .mie_scattering = 5e-5, .mie_absorption = 4e-6, .mie_anisotropy = 0.77 }, .albedo = .{ 0.1, 0.13, 0.06 }, .seconds = 1320 },
+    .{ .x = 300, .z = 60, .yaw = 3.51, .eye = 1.65, .pitch = 7.5 * degrees, .fov = 34.6 * degrees, .hour = 14.4, .day = 230, .latitude = 45, .weather = .{ .cloud_cover = 0.1, .cloud_depth = 0.25, .cloud_height = 2200, .cloud_thickness = 60, .cloud_size = 0.38, .wind_speed = 3.5, .wind_direction = 2.3 }, .air = .{ .rayleigh_scattering = .{ 5.802e-6, 15.4e-6, 37e-6 }, .mie_scattering = 5e-5, .mie_absorption = 4e-6, .mie_anisotropy = 0.77 }, .albedo = .{ 0.1, 0.13, 0.06 }, .seconds = 942.86 },
 };
 
 const looks = [_]Look{
     .{
-        .compensation = -0.9,
+        .compensation = -0.6,
         .lens = .{ .glare = 0.008, .corner_softness = 1.4, .distortion = 0.018, .vignette = 0.1, .grain = 0.004 },
         .grade = .{ .white = .{ 0.82, 1, 1.19 }, .offset = .{ -0.012, -0.01, -0.004 }, .power = .{ 0.92, 0.93, 0.9 } },
     },
     .{
         .curve = .agx,
         .compensation = 1.25,
-        .lens = .{ .glare = 0.03, .softness = 1.2, .corner_softness = 3.2, .distortion = 0.018, .vignette = 0.35, .grain = 0.006 },
+        .lens = .{ .glare = 0.03, .aperture = 0.006, .focus = 14, .softness = 1.2, .corner_softness = 3.2, .distortion = 0.018, .vignette = 0.35, .grain = 0.006 },
         .grade = .{ .mix = .{ .{ 1.051, -0.024, -0.027 }, .{ 0.005, 0.993, 0.002 }, .{ 0.012, -0.005, 0.993 } }, .slope = .{ 1.1, 1.09, 1.18 }, .offset = .{ 0.02, 0.032, -0.03 }, .power = .{ 1.3, 1.35, 1.4 } },
     },
     .{
-        .compensation = 1.3,
-        .lens = .{ .glare = 0.02, .aperture = 0.016, .focus = 40, .corner_softness = 1.4, .distortion = 0.018, .vignette = 0.3, .grain = 0.004 },
+        .compensation = 1.15,
+        .lens = .{ .glare = 0.02, .aperture = 0.016, .focus = 20, .corner_softness = 0.8, .distortion = 0.018, .vignette = 0.3, .grain = 0.004 },
         .grade = .{ .slope = .{ 0.99, 1, 1 }, .offset = .{ 0.051, 0.055, 0.03 }, .power = .{ 1.16, 1.2, 1.1 } },
     },
 };
@@ -83,7 +83,7 @@ pub fn init(app: *bagel.App) !void {
     try app.drawWorld(.{ .kinds = kinds, .ground = &.{
         .{ .set = "sand", .map = "ground_sand", .excludes_grass = true },
         .{ .set = "crust", .map = "ground_crust", .excludes_grass = true },
-        .{ .set = "meadow", .map = "ground_meadow", .blades = .{ .density = 500, .height = 0.4, .colour = .{ 0.064, 0.138, 0.012 } } },
+        .{ .set = "meadow", .map = "ground_meadow", .blades = .{ .density = 500, .height = 0.4, .colour = .{ 0.060, 0.094, 0.022 } } },
         .{ .set = "turf", .map = "ground_turf", .blades = .{ .density = 900, .height = 0.42, .colour = .{ 0.235, 0.330, 0.060 } } },
         .{ .set = "straw", .map = "ground_straw", .blades = .{ .density = 900, .height = 0.48, .colour = .{ 0.400, 0.420, 0.140 } } },
         .{ .set = "litter", .map = "ground_litter" },
@@ -132,6 +132,8 @@ fn go(app: *bagel.App, index: usize) void {
     e.lens = l.lens;
     e.grade = l.grade;
     e.exposure = e.meteredExposure();
+    // In deep shade it opens up, as an eye does; the photos' own views are as bright as open ground.
+    e.follow_scene = 0.7;
     app.setSea(s.sea);
     app.cameraCut();
 }
@@ -169,6 +171,9 @@ pub fn update(app: *bagel.App, dt: f32) !void {
         p.* += math.normalize(move) * @as(math.Vec3, @splat(speed * @min(dt, 0.1)));
         // On the ground, and no deeper than wading.
         p[1] = @max(world.ground.height(p[0], p[2]), -0.6) + 1.65;
+        // The photo's focus is for its own spot: a walker sees all of it sharp.
+        const away = std.math.hypot(p[0] - stops[current.?].x, p[2] - stops[current.?].z);
+        app.environment.lens.aperture = looks[current.?].lens.aperture * std.math.clamp(1.5 - away, 0, 1);
     }
     look(app);
 }

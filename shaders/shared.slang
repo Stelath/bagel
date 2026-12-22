@@ -34,8 +34,7 @@ struct Camera {
 /// and every pass but the wind variants see it. Phases and the gust field's scroll are wrapped on the CPU in 64 bits.
 struct Wind {
     float4 field; // xz unit direction it blows towards, y strength (1 at 10 m/s), w 1 / the fade's band in metres
-    float4 wave; // sin, cos of the sway's phase; sin, cos of the branches'
-    float4 flutter; // sin, cos of the leaves' flutter; zw the gust field's scroll in metres, wrapped by its tile
+    float4 drift; // xy the gust field's scroll in metres, wrapped by its tile; z how far into its clock's round, 0 to 1
     float4 eye; // xyz where the fade is measured from, w the distance past which nothing moves
 };
 
@@ -427,22 +426,27 @@ float valueNoise(float2 p, uint period) {
 }
 
 // The wind's displacement, with no baked weights (Sousa 2007, GPU Gems 3 ch. 16): a bend along the wind growing as
-// the height squared, its gust from a field of GUST_CELL metre cells scrolling with the wind, swaying at a phase each
-// instance; branches bob by their distance from the trunk's axis; leaves flutter. Mirrored by src/render/wind.zig.
+// the height squared, its gust from a field of GUST_CELL metre cells scrolling with the wind. A tree sways in two crossed
+// modes of nearly one frequency, about 0.45 Hz in leaf (Burcham et al. 2025 measured 0.50 and 0.52), its crown in three
+// more; twigs and leaves each keep their own beat, and leaves stir with the square of the gust (Goldshmid et al. 2025).
+// Every beat is a whole number of cycles in the clock's round (src/render/wind.zig), so none jumps when it starts again.
+// Mirrored by src/render/wind.zig and shaders/visibility_mesh.metal.
 static const float GUST_CELL = 40;
 static const uint GUST_PERIOD = 64;
 /// Metres the top of a thing GUST_HEIGHT tall bends at strength 1; above twice that the bend grows no more.
-static const float BEND = 0.15;
+static const float BEND = 0.4;
 static const float GUST_HEIGHT = 10;
-/// Metres branch tips bob and leaves flutter at strength 1; branches reach full bob BRANCH_REACH from the axis.
-static const float BRANCH = 0.05;
+/// Metres branch tips bob and leaves flutter at strength 1; branches reach full bob BRANCH_REACH from the axis. A twig
+/// swings by TWIG of what its bough does.
+static const float BRANCH = 0.3;
 static const float BRANCH_REACH = 4;
-static const float FLUTTER = 0.015;
-/// Bounds on what `windOffset` adds, at strength 1 and a response of 1: `WindAt.lean`'s length (along 0.4 + 0.8 + 0.3,
-/// across 0.15), the branches', the leaves'.
-static const float LEAN_MOST = 1.51;
-static const float BRANCH_MOST = 1.5 * BRANCH;
-static const float FLUTTER_MOST = 1.3 * 1.25 * FLUTTER;
+static const float FLUTTER = 0.03;
+static const float TWIG = 0.12;
+/// Bounds on what `windOffset` adds, at strength 1 and a response of 1: `WindAt.lean`'s length (a push of 1.41, a sway of
+/// 0.42 by 1.22), the branches' (a gust of 1.5; spins of 0.8, 0.5 and 0.45), the leaves'.
+static const float LEAN_MOST = 1.93;
+static const float BRANCH_MOST = 1.5 * (1.05 + TWIG) * BRANCH;
+static const float FLUTTER_MOST = 1.5 * FLUTTER;
 /// Radians the wind may turn a surface's normal at strength 1, its bend's and its branches' share: for the cones.
 static const float TILT_BEND = 4 * BEND / GUST_HEIGHT * LEAN_MOST;
 static const float TILT_BRANCH = BRANCH * 1.5 * (2 / BRANCH_REACH + 1.21);
@@ -452,9 +456,24 @@ struct WindAt {
     float s; // strength, faded by the instance's distance from `Wind.eye`; 0 moves nothing
     float2 lean; // xz, the bend's direction and size over `bendAt`: gusting along the wind, swaying across it
     float bob; // the branches' and leaves' gust
-    float phase;
-    float detail;
+    float detail; // how much twigs and leaves move by themselves, none where that is under a pixel
+    float2 base; // xz
+    uint seed;
+    float3 modes; // the crown's three, radians
 };
+
+/// A well-mixed `x`, and one of its shares: the bits from `at` up as 0 to 1. Of values as stored, never of ones worked
+/// out, for every pass must give a leaf the same.
+uint windHash(uint x) {
+    x *= 0x9e3779b9u;
+    x ^= x >> 15;
+    x *= 0x2c1b3c6du;
+    return x ^ x >> 12;
+}
+
+float share(uint x, uint at) {
+    return float((x >> at) & 4095u) / 4096.0;
+}
 
 /// The wind's strength at an instance whose base is at `base`, faded by its distance from `Wind.eye`; 0 moves nothing,
 /// so callers test it before the rest of `windAt`.
@@ -465,31 +484,39 @@ float windStrength(Wind w, float3 base) {
 WindAt windAt(Wind w, float3 base) {
     WindAt a;
     a.s = windStrength(w, base);
-    a.detail = 1 - smoothstep(0.12, 0.55, length(base-w.eye.xyz)/max(w.eye.w,1.0));
-    uint seed = asuint(base.x) * 0x9e3779b9u ^ asuint(base.z) * 0x85ebca6bu;
-    seed ^= seed >> 15;
-    seed *= 0x2c1b3c6du;
-    seed ^= seed >> 12;
-    a.phase = float(seed >> 8) / 16777216.0 * 2 * PI;
-    float sp = sin(a.phase);
-    float cp = cos(a.phase);
-    float gust = valueNoise((base.xz - w.flutter.zw) / GUST_CELL, GUST_PERIOD);
-    float eddy = valueNoise((base.xz - w.flutter.zw * 0.5) / 8.0, 160);
-    float slow = w.wave.x * cp + w.wave.y * sp;
-    float fast = w.wave.z * cp - w.wave.w * sp;
-    // The advected field sampled upstream in time gives heavy limbs a
-    // delayed, damped response independent of display frame rate.
-    float lag = valueNoise((base.xz - w.flutter.zw + w.field.xz*(4.5*w.field.y)) / GUST_CELL, GUST_PERIOD);
-    float along = 0.26 + 0.50 * lag + 0.18 * gust + 0.19 * eddy + 0.10 * slow + 0.025 * fast;
-    float across = 0.075 * (w.wave.y * cp - w.wave.x * sp) + 0.17 * (eddy - 0.5);
-    a.lean = w.field.xz * along + float2(-w.field.z, w.field.x) * across;
-    a.bob = 0.28 + 0.85 * gust + 0.35 * eddy;
+    a.detail = 1 - smoothstep(0.08, 0.35, length(base - w.eye.xyz) / max(w.eye.w, 1.0));
+    a.base = base.xz;
+    a.seed = windHash(asuint(base.x) ^ asuint(base.z) * 0x85ebca6bu);
+    float2 at = base.xz - w.drift.xy;
+    float gust = valueNoise(at / GUST_CELL, GUST_PERIOD);
+    float eddy = valueNoise((base.xz - w.drift.xy * 0.5) / 8.0, 160);
+    // The field as it was a moment ago, for heavy limbs answer late.
+    float lag = valueNoise((at + w.field.xz * (4.5 * w.field.y)) / GUST_CELL, GUST_PERIOD);
+    float blow = 0.26 + 0.50 * lag + 0.18 * gust + 0.19 * eddy;
+    // Drag goes with the square of the air's speed, so a lull is still and a gust stands out.
+    float push = 1.1 * blow * blow;
+    float turn = share(a.seed, 0) * 2 * PI;
+    float cycles = 22 + floor(14 * share(a.seed, 8));
+    float2 sway = float2(sin(2 * PI * frac(cycles * w.drift.z + share(a.seed, 16))),
+        0.7 * sin(2 * PI * frac((cycles + 1 + floor(3 * share(a.seed, 4))) * w.drift.z + share(a.seed, 20))));
+    sway *= 0.08 + 0.24 * push;
+    a.lean = w.field.xz * push + float2(cos(turn) * sway.x - sin(turn) * sway.y, sin(turn) * sway.x + cos(turn) * sway.y);
+    a.bob = 0.15 + 1.1 * blow * blow;
+    uint more = windHash(a.seed + 1);
+    a.modes = 2 * PI * frac(float3(40 + floor(16 * share(more, 0)), 58 + floor(22 * share(more, 8)), 30 + floor(12 * share(more, 16))) * w.drift.z + float3(share(more, 4), share(more, 12), share(more, 20)));
     return a;
 }
 
 /// The bend at height `h` metres, at strength 1 and a response of 1, before `WindAt.lean`.
 float bendAt(float h) {
     return BEND * min(h * h * (1 / (GUST_HEIGHT * GUST_HEIGHT)), 4);
+}
+
+/// A bend of `full` metres at height `h` as a stem gives it, less and less: never past 0.8 of its height, so a gale lays
+/// a herb over and does not stretch it. It grows with neither `full` nor `h` faster than the bend itself does, so
+/// `windReach` and `windSphere` bound it by that.
+float given(float full, float h) {
+    return full / (1 + full / (0.8 * clamp(h, 0.01, 2 * GUST_HEIGHT)));
 }
 
 /// The drop that keeps a bent point's distance from the base, roughly, for a bend of `xz` metres at height `h`.
@@ -509,33 +536,45 @@ float3 branchRoot(float code) {
     return (float3(bits >> 20, (bits >> 10) & 1023u, bits & 1023u) - float3(512,128,512)) * 0.04;
 }
 
-float3 windOffset(Wind w, WindAt a, float4 r, float3 m, float3 pivot, float3 joint) {
+/// What the wind adds to a vertex at `position` of an instance turned by `rotation` and scaled, its leaf and twig hinged
+/// where `pivot` says (src/render/wind.zig, `attachments`).
+float3 windOffset(Wind w, WindAt a, float4 r, float4 rotation, float scale, float3 position, float4 pivot) {
+    float3 m = rotate(rotation, position) * scale;
     float h = max(m.y, 0.0);
-    float bend = r.x * a.s * bendAt(h);
-    float3 o = float3(a.lean.x * bend, 0.0, a.lean.y * bend);
-    o.y = -dropAt(bend * length(a.lean), h);
-    float reach = length(joint.xz);
-    float phase = a.phase + dot(joint, float3(0.18, 0.11, 0.15));
-    float3 base = float3(0, max(0.0, joint.y - 0.35 * reach), 0);
-    float3 axis = float3(w.field.z, 0, -w.field.x);
-    float amplitude = a.s * a.bob * smoothstep(0.0, 0.65, h);
+    float bend = given(r.x * a.s * bendAt(h), h);
+    float3 o = float3(a.lean.x * bend, -dropAt(bend * length(a.lean), h), a.lean.y * bend);
+    // The gusts the grass bends to, passing through the crown.
+    float eddy = valueNoise((a.base + m.xz - w.drift.xy) / 5.0, 512);
+    float blow = min(a.bob * (0.3 + 1.2 * eddy), 1.5);
+    float strength = a.s * blow * smoothstep(0.0, 0.65, h);
+    float3 across = float3(w.field.z, 0, -w.field.x);
     float3 tip = m;
-    if (r.z > 0 && a.detail > 0) {
-        float fp = dot(pivot, float3(5.1, 3.7, 4.3)) + a.phase;
-        float flutter = w.flutter.x * cos(fp) + w.flutter.y * sin(fp);
-        float angle = a.detail * r.z * amplitude * FLUTTER * flutter / max(length(m-pivot),0.13);
-        tip += hinge(m-pivot,axis,angle);
+    if (a.detail > 0 && any(r.yz > 0)) {
+        uint seed = windHash(asuint(pivot.w) ^ a.seed);
+        if (r.z > 0) {
+            // A leaf shivers by itself, and only now and then.
+            uint leaf = windHash(asuint(pivot.x) ^ asuint(pivot.y) * 0x85ebca6bu ^ asuint(pivot.z) * 0xc2b2ae35u ^ a.seed);
+            float3 arm = m - rotate(rotation, pivot.xyz) * scale;
+            float awake = smoothstep(-0.2, 0.9, sin(2 * PI * frac((5 + floor(12 * share(leaf, 0))) * w.drift.z + share(leaf, 4))));
+            float shiver = sin(2 * PI * frac((140 + floor(168 * share(leaf, 8))) * w.drift.z + share(leaf, 12)));
+            float3 axis = normalize(across + 1.6 * (float3(share(leaf, 16), share(leaf, 20), share(leaf, 2)) - 0.5));
+            tip += hinge(arm, axis, a.detail * r.z * FLUTTER * strength * min(blow, 0.8) * awake * shiver / max(length(arm), 0.13));
+        }
+        // A twig swings about its joint, each at a beat of its own.
+        float3 arm = tip - rotate(rotation, branchRoot(pivot.w)) * scale;
+        float swing = sin(2 * PI * frac((56 + floor(80 * share(seed, 0))) * w.drift.z + share(seed, 8)));
+        float3 axis = normalize(across + float3(share(seed, 12), share(seed, 16), share(seed, 20)) - 0.5);
+        tip += hinge(arm, axis, TWIG * a.detail * r.y * BRANCH * strength * swing / max(length(arm), 1.2));
     }
-    // Apply the child rotation before its parent so the joint travels with the limb.
-    float strength = r.y * amplitude * BRANCH;
-    float twig = w.wave.z * cos(phase) + w.wave.w * sin(phase);
-    float drive = w.wave.x * cos(phase-0.65) + w.wave.y * sin(phase-0.65);
-    float3 arm = tip - joint;
-    tip += hinge(arm,axis,0.32 * a.detail * strength * twig / max(length(arm),1.2));
-    arm = tip - base;
-    float angle = 0.68 * strength * drive * saturate(reach / BRANCH_REACH) / max(length(arm),3.5);
-    o += (tip - m) + hinge(arm,axis,angle);
-    return o;
+    // The boughs, by the crown's own modes: along the wind, up and down, and about the trunk. Each is a smooth field over
+    // the crown, so whatever hangs from a bough goes with it, and its far sides move apart.
+    float reach = length(m.xz);
+    float3 arm = tip - float3(0, max(0.0, m.y - 0.35 * reach), 0);
+    float3 wave = sin(a.modes + float3(dot(m, float3(0.55, 0.40, -0.35)), dot(m, float3(-0.50, 0.30, 0.65)), dot(m, float3(0.25, 0.60, 0.30))));
+    float3 spin = across * (0.30 + 0.50 * wave.x) + float3(m.z, 0, -m.x) * (0.50 * wave.y / max(reach, 1.0)) + float3(0, 0.45 * wave.z, 0);
+    spin *= r.y * BRANCH * strength * saturate(reach / BRANCH_REACH) / max(length(arm), 3.5);
+    float3 moved = cross(spin, arm);
+    return o + (tip - m) + moved + 0.5 * cross(spin, moved);
 }
 
 /// The most `windOffset` moves any point of an instance at most `top` metres up its mesh's axes, for its sphere, of a
@@ -553,7 +592,7 @@ float windReach(float s, float4 mw, float top) {
 float4 windSphere(WindAt a, float4 mw, float3 c, float r, float3 world) {
     float l = length(a.lean);
     float h = max(c.y, 0);
-    float bend = mw.x * a.s * bendAt(h);
+    float bend = given(mw.x * a.s * bendAt(h), h);
     float3 moved = float3(a.lean.x * bend, -dropAt(bend * l, h), a.lean.y * bend);
     float b_lo = a.s * bendAt(max(c.y - r, 0)) * l;
     float b_hi = a.s * bendAt(max(c.y + r, 0)) * l;
@@ -649,11 +688,11 @@ uint grassSway(Wind w, uint4 b) {
     float3 root = asfloat(b.xyz);
     float strength = windStrength(w, root);
     if (strength <= 0) return 0;
-    float2 q = root.xz - w.flutter.zw;
+    float2 q = root.xz - w.drift.xy;
     // The three wavelengths tile at the same wrap distance as tree gusts.
     float gust = valueNoise(q / GUST_CELL, GUST_PERIOD);
     float eddy = valueNoise(q / 5.0, 512);
-    float flutter = valueNoise((root.xz - w.flutter.zw * 0.5) / 0.625, 2048);
+    float flutter = valueNoise((root.xz - w.drift.xy * 0.5) / 0.625, 2048);
     uint kind = bladeVariant(b.w);
     float flex = kind == BLADE_ROSETTE ? 0.12 : (kind == BLADE_FLOWER || kind == BLADE_STALK ? 0.62 : 1.0);
     flex *= 0.7 + 0.6 * hash01(b.xz, 37);

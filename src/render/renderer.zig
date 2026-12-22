@@ -1702,24 +1702,3 @@ fn splat(x: f32) math.Vec3 {
 fn vec4(v: math.Vec3) [4]f32 {
     return .{ v[0], v[1], v[2], 0 };
 }
-
-/// the wind of `e` as the shaders take it: phases and scrolls wrapped here in 64 bits, so they never lose precision.
-pub fn windOf(e: Environment) shared.Wind {
-    const w = e.weather;
-    if (w.wind_speed <= 0) return .{};
-    const strength = @min(w.wind_speed, 20) / 10;
-    const t = e.seconds;
-    const tau = std.math.tau;
-    const sway = @mod(t * 0.25, 1) * tau;
-    const branch = @mod(t * 0.9, 1) * tau;
-    const flutter = @mod(t * 3.1, 1) * tau;
-    const period = 40.0 * 64.0; // shared.slang's GUST_CELL times GUST_PERIOD
-    const dir: [2]f32 = .{ @cos(w.wind_direction), @sin(w.wind_direction) };
-    // The most windOffset moves a point at strength 1, including the branch and leaf motion.
-    const reach = 0.15 * 4 * (0.4 + 0.8 + 0.3) * 1.02 + 0.05 * 1.5 + 0.015 * 1.3 * 1.25;
-    return .{
-        .field = .{ dir[0], strength, dir[1], strength * reach },
-        .wave = .{ @floatCast(@sin(sway)), @floatCast(@cos(sway)), @floatCast(@sin(branch)), @floatCast(@cos(branch)) },
-        .flutter = .{ @floatCast(@sin(flutter)), @floatCast(@cos(flutter)), @floatCast(@mod(@as(f64, dir[0] * w.wind_speed) * t, period)), @floatCast(@mod(@as(f64, dir[1] * w.wind_speed) * t, period)) },
-    };
-}

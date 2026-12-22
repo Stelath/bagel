@@ -7,8 +7,7 @@ using namespace metal;
 
 struct Wind {
     float4 field;
-    float4 wave;
-    float4 flutter;
+    float4 drift;
     float4 eye;
 };
 
@@ -110,11 +109,12 @@ constant uint CLUSTER_MASK = (1u << 28) - 1u;
 constant float PI = 3.14159265358979f;
 constant float GUST_CELL = 40.0f;
 constant uint GUST_PERIOD = 64u;
-constant float BEND = 0.15f;
+constant float BEND = 0.4f;
 constant float GUST_HEIGHT = 10.0f;
-constant float BRANCH = 0.05f;
+constant float BRANCH = 0.3f;
 constant float BRANCH_REACH = 4.0f;
-constant float FLUTTER = 0.015f;
+constant float FLUTTER = 0.03f;
+constant float TWIG = 0.12f;
 
 static inline float3 rotate_q(float4 q, float3 v) {
     return v + 2.0f * cross(q.xyz, cross(q.xyz, v) + q.w * v);
@@ -153,9 +153,22 @@ struct WindAt {
     float s;
     float2 lean;
     float bob;
-    float phase;
     float detail;
+    float2 base;
+    uint seed;
+    float3 modes;
 };
+
+static inline uint windHash(uint x) {
+    x *= 0x9e3779b9u;
+    x ^= x >> 15;
+    x *= 0x2c1b3c6du;
+    return x ^ x >> 12;
+}
+
+static inline float share(uint x, uint at) {
+    return float((x >> at) & 4095u) / 4096.0;
+}
 
 static inline float windStrength(Wind w, float3 base) {
     return w.field.y * saturate((w.eye.w - length(base - w.eye.xyz)) * w.field.w);
@@ -164,26 +177,39 @@ static inline float windStrength(Wind w, float3 base) {
 static inline WindAt windAt(Wind w, float3 base) {
     WindAt a;
     a.s = windStrength(w, base);
-    a.detail = 1 - smoothstep(0.12f,0.55f,length(base-w.eye.xyz)/max(w.eye.w,1.0f));
-    uint seed = as_type<uint>(base.x) * 0x9e3779b9u ^ as_type<uint>(base.z) * 0x85ebca6bu;
-    seed ^= seed >> 15;
-    seed *= 0x2c1b3c6du;
-    seed ^= seed >> 12;
-    a.phase = float(seed >> 8) / 16777216.0f * 2.0f * PI;
-    float sp = sin(a.phase);
-    float cp = cos(a.phase);
-    float gust = valueNoise((base.xz - w.flutter.zw) / GUST_CELL, GUST_PERIOD);
-    float eddy = valueNoise((base.xz - w.flutter.zw * 0.5) / 8.0, 160);
-    float slow = w.wave.x * cp + w.wave.y * sp;
-    float fast = w.wave.z * cp - w.wave.w * sp;
-    // The advected field sampled upstream in time gives heavy limbs a
-    // delayed, damped response independent of display frame rate.
-    float lag = valueNoise((base.xz - w.flutter.zw + w.field.xz*(4.5*w.field.y)) / GUST_CELL, GUST_PERIOD);
-    float along = 0.26 + 0.50 * lag + 0.18 * gust + 0.19 * eddy + 0.10 * slow + 0.025 * fast;
-    float across = 0.075 * (w.wave.y * cp - w.wave.x * sp) + 0.17 * (eddy - 0.5);
-    a.lean = w.field.xz * along + float2(-w.field.z, w.field.x) * across;
-    a.bob = 0.28 + 0.85 * gust + 0.35 * eddy;
+    a.detail = 1 - smoothstep(0.08, 0.35, length(base - w.eye.xyz) / max(w.eye.w, 1.0));
+    a.base = base.xz;
+    a.seed = windHash(as_type<uint>(base.x) ^ as_type<uint>(base.z) * 0x85ebca6bu);
+    float2 at = base.xz - w.drift.xy;
+    float gust = valueNoise(at / GUST_CELL, GUST_PERIOD);
+    float eddy = valueNoise((base.xz - w.drift.xy * 0.5) / 8.0, 160);
+    // The field as it was a moment ago, for heavy limbs answer late.
+    float lag = valueNoise((at + w.field.xz * (4.5 * w.field.y)) / GUST_CELL, GUST_PERIOD);
+    float blow = 0.26 + 0.50 * lag + 0.18 * gust + 0.19 * eddy;
+    // Drag goes with the square of the air's speed, so a lull is still and a gust stands out.
+    float push = 1.1 * blow * blow;
+    float turn = share(a.seed, 0) * 2 * PI;
+    float cycles = 22 + floor(14 * share(a.seed, 8));
+    float2 sway = float2(sin(2 * PI * fract(cycles * w.drift.z + share(a.seed, 16))),
+        0.7 * sin(2 * PI * fract((cycles + 1 + floor(3 * share(a.seed, 4))) * w.drift.z + share(a.seed, 20))));
+    sway *= 0.08 + 0.24 * push;
+    a.lean = w.field.xz * push + float2(cos(turn) * sway.x - sin(turn) * sway.y, sin(turn) * sway.x + cos(turn) * sway.y);
+    a.bob = 0.15 + 1.1 * blow * blow;
+    uint more = windHash(a.seed + 1);
+    a.modes = 2 * PI * fract(float3(40 + floor(16 * share(more, 0)), 58 + floor(22 * share(more, 8)), 30 + floor(12 * share(more, 16))) * w.drift.z + float3(share(more, 4), share(more, 12), share(more, 20)));
     return a;
+}
+
+static inline float given(float full, float h) {
+    return full / (1.0f + full / (0.8f * clamp(h, 0.01f, 2.0f * GUST_HEIGHT)));
+}
+
+static inline float bendAt(float h) {
+    return BEND * min(h * h / (GUST_HEIGHT * GUST_HEIGHT), 4.0f);
+}
+
+static inline float dropAt(float xz, float h) {
+    return 0.5f * xz * xz / max(h, 1.0f);
 }
 
 // Rotate two linked levers, first a leaf about its petiole and then
@@ -198,33 +224,43 @@ static inline float3 branchRoot(float code) {
     return (float3(bits >> 20, (bits >> 10) & 1023u, bits & 1023u) - float3(512,128,512)) * 0.04;
 }
 
-static inline float3 windOffset(Wind w, WindAt a, float4 r, float3 m, float3 pivot, float3 joint) {
+static inline float3 windOffset(Wind w, WindAt a, float4 r, float4 rotation, float scale, float3 position, float4 pivot) {
+    float3 m = rotate_q(rotation, position) * scale;
     float h = max(m.y, 0.0);
-    float bend = r.x * a.s * BEND * min(h*h / (GUST_HEIGHT*GUST_HEIGHT),4.0);
-    float3 o = float3(a.lean.x * bend, 0.0, a.lean.y * bend);
-    o.y = -0.5 * bend * bend * dot(a.lean,a.lean) / max(h,1.0);
-    float reach = length(joint.xz);
-    float phase = a.phase + dot(joint, float3(0.18, 0.11, 0.15));
-    float3 base = float3(0, max(0.0f, joint.y - 0.35 * reach), 0);
-    float3 axis = float3(w.field.z, 0, -w.field.x);
-    float amplitude = a.s * a.bob * smoothstep(0.0f, 0.65f, h);
+    float bend = given(r.x * a.s * bendAt(h), h);
+    float3 o = float3(a.lean.x * bend, -dropAt(bend * length(a.lean), h), a.lean.y * bend);
+    // The gusts the grass bends to, passing through the crown.
+    float eddy = valueNoise((a.base + m.xz - w.drift.xy) / 5.0, 512);
+    float blow = min(a.bob * (0.3 + 1.2 * eddy), 1.5);
+    float strength = a.s * blow * smoothstep(0.0, 0.65, h);
+    float3 across = float3(w.field.z, 0, -w.field.x);
     float3 tip = m;
-    if (r.z > 0 && a.detail > 0) {
-        float fp = dot(pivot, float3(5.1, 3.7, 4.3)) + a.phase;
-        float flutter = w.flutter.x * cos(fp) + w.flutter.y * sin(fp);
-        float angle = a.detail * r.z * amplitude * FLUTTER * flutter / max(length(m-pivot),0.13f);
-        tip += hinge(m-pivot,axis,angle);
+    if (a.detail > 0 && any(r.yz > 0)) {
+        uint seed = windHash(as_type<uint>(pivot.w) ^ a.seed);
+        if (r.z > 0) {
+            // A leaf shivers by itself, and only now and then.
+            uint leaf = windHash(as_type<uint>(pivot.x) ^ as_type<uint>(pivot.y) * 0x85ebca6bu ^ as_type<uint>(pivot.z) * 0xc2b2ae35u ^ a.seed);
+            float3 arm = m - rotate_q(rotation, pivot.xyz) * scale;
+            float awake = smoothstep(-0.2, 0.9, sin(2 * PI * fract((5 + floor(12 * share(leaf, 0))) * w.drift.z + share(leaf, 4))));
+            float shiver = sin(2 * PI * fract((140 + floor(168 * share(leaf, 8))) * w.drift.z + share(leaf, 12)));
+            float3 axis = normalize(across + 1.6 * (float3(share(leaf, 16), share(leaf, 20), share(leaf, 2)) - 0.5));
+            tip += hinge(arm, axis, a.detail * r.z * FLUTTER * strength * min(blow, 0.8) * awake * shiver / max(length(arm), 0.13));
+        }
+        // A twig swings about its joint, each at a beat of its own.
+        float3 arm = tip - rotate_q(rotation, branchRoot(pivot.w)) * scale;
+        float swing = sin(2 * PI * fract((56 + floor(80 * share(seed, 0))) * w.drift.z + share(seed, 8)));
+        float3 axis = normalize(across + float3(share(seed, 12), share(seed, 16), share(seed, 20)) - 0.5);
+        tip += hinge(arm, axis, TWIG * a.detail * r.y * BRANCH * strength * swing / max(length(arm), 1.2));
     }
-    // Apply the child rotation before its parent so the joint travels with the limb.
-    float strength = r.y * amplitude * BRANCH;
-    float twig = w.wave.z * cos(phase) + w.wave.w * sin(phase);
-    float drive = w.wave.x * cos(phase-0.65) + w.wave.y * sin(phase-0.65);
-    float3 arm = tip - joint;
-    tip += hinge(arm,axis,0.32 * a.detail * strength * twig / max(length(arm),1.2f));
-    arm = tip - base;
-    float angle = 0.68 * strength * drive * saturate(reach / BRANCH_REACH) / max(length(arm),3.5f);
-    o += (tip - m) + hinge(arm,axis,angle);
-    return o;
+    // The boughs, by the crown's own modes: along the wind, up and down, and about the trunk. Each is a smooth field over
+    // the crown, so whatever hangs from a bough goes with it, and its far sides move apart.
+    float reach = length(m.xz);
+    float3 arm = tip - float3(0, max(0.0, m.y - 0.35 * reach), 0);
+    float3 wave = sin(a.modes + float3(dot(m, float3(0.55, 0.40, -0.35)), dot(m, float3(-0.50, 0.30, 0.65)), dot(m, float3(0.25, 0.60, 0.30))));
+    float3 spin = across * (0.30 + 0.50 * wave.x) + float3(m.z, 0, -m.x) * (0.50 * wave.y / max(reach, 1.0)) + float3(0, 0.45 * wave.z, 0);
+    spin *= r.y * BRANCH * strength * saturate(reach / BRANCH_REACH) / max(length(arm), 3.5);
+    float3 moved = cross(spin, arm);
+    return o + (tip - m) + moved + 0.5 * cross(spin, moved);
 }
 
 static inline bool triangleVisible(float4 c0, float4 c1, float4 c2, float2 size, bool cull_back) {
@@ -331,7 +367,7 @@ void ms_opaque(
         Vertex v = vertices[meshlet_verts[ml.vert_offset + i]];
         float3 world = (inst.pos_scale.xyz - view.eye.xyz) + rotate_q(inst.rotation, v.pos_u.xyz) * inst.pos_scale.w;
 #ifdef WIND
-        if (tg_moves) world += windOffset(view.wind, tg_wind, tg_resp, rotate_q(inst.rotation,v.pos_u.xyz) * inst.pos_scale.w, rotate_q(inst.rotation,v.pivot.xyz) * inst.pos_scale.w, rotate_q(inst.rotation,branchRoot(v.pivot.w)) * inst.pos_scale.w);
+        if (tg_moves) world += windOffset(view.wind, tg_wind, tg_resp, inst.rotation, inst.pos_scale.w, v.pos_u.xyz, v.pivot);
 #endif
         s_clip[i] = view.view_proj * float4(world, 0.0f) + float4(0,0,view.near,0);
     }
@@ -433,7 +469,7 @@ void ms_alpha(
         Vertex v = vertices[meshlet_verts[ml.vert_offset + i]];
         float3 world = (inst.pos_scale.xyz - view.eye.xyz) + rotate_q(inst.rotation, v.pos_u.xyz) * inst.pos_scale.w;
 #ifdef WIND
-        if (tg_moves) world += windOffset(view.wind, tg_wind, tg_resp, rotate_q(inst.rotation,v.pos_u.xyz) * inst.pos_scale.w, rotate_q(inst.rotation,v.pivot.xyz) * inst.pos_scale.w, rotate_q(inst.rotation,branchRoot(v.pivot.w)) * inst.pos_scale.w);
+        if (tg_moves) world += windOffset(view.wind, tg_wind, tg_resp, inst.rotation, inst.pos_scale.w, v.pos_u.xyz, v.pivot);
 #endif
         s_clip[i] = view.view_proj * float4(world, 0.0f) + float4(0,0,view.near,0);
         s_uv[i] = float2(v.pos_u.w, v.norm_v.w);

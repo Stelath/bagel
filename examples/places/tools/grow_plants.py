@@ -20,26 +20,27 @@ UP = np.array([0.0, 0.0, 1.0])
 # sRGB at the base, the middle and the tip, then the colour of the midrib and how strongly it and the side veins show.
 # A cell's neighbours are like it, so that the small mips stay clean.
 CELLS = {
-    "leaf": ((62, 96, 22), (98, 134, 34), (122, 152, 48), (150, 168, 84), 0.6),
-    "leaf_low": ((34, 54, 18), (62, 90, 30), (86, 116, 42), (100, 124, 60), 0.5),
-    "leaf_old": ((120, 116, 42), (158, 132, 52), (150, 78, 46), (170, 140, 84), 0.5),
-    "stem": ((74, 84, 36), (118, 96, 52), (148, 70, 66), (118, 96, 52), 0.0),
+    "leaf": ((40, 66, 16), (104, 140, 36), (166, 184, 72), (158, 174, 86), 0.5),
+    "leaf_low": ((20, 36, 12), (50, 78, 25), (84, 114, 40), (90, 116, 52), 0.4),
+    "leaf_old": ((96, 108, 38), (138, 134, 52), (152, 112, 56), (160, 146, 80), 0.5),
+    "stem": ((60, 78, 30), (88, 100, 44), (142, 108, 80), (88, 100, 44), 0.0),
     "blade": ((62, 82, 26), (124, 142, 54), (156, 164, 82), (136, 152, 72), 0.3),
     "straw": ((84, 88, 36), (164, 156, 82), (196, 182, 118), (176, 168, 100), 0.3),
     "wood": ((74, 64, 54), (84, 74, 62), (92, 82, 70), (60, 50, 42), 0.6),
     "weed": ((22, 18, 13), (31, 25, 18), (42, 34, 24), (20, 16, 12), 0.6),
-    "petal": ((246, 168, 200), (250, 184, 213), (252, 203, 226), (240, 142, 186), 0.4),
-    "petal_pale": ((250, 214, 226), (249, 196, 216), (251, 211, 226), (243, 152, 188), 0.4),
-    "petal_deep": ((238, 140, 180), (242, 152, 190), (247, 170, 204), (228, 112, 164), 0.4),
-    "bud": ((192, 112, 128), (194, 108, 132), (170, 98, 98), (176, 92, 112), 0.3),
-    "sepal": ((150, 52, 84), (166, 58, 100), (150, 50, 84), (130, 40, 70), 0.2),
-    "pod": ((150, 74, 70), (172, 84, 82), (186, 104, 88), (150, 66, 64), 0.2),
+    "petal": ((234, 138, 176), (247, 176, 206), (251, 198, 220), (236, 138, 182), 0.4),
+    "petal_pale": ((244, 186, 208), (250, 198, 218), (252, 214, 228), (242, 156, 192), 0.4),
+    "petal_deep": ((220, 112, 158), (238, 148, 188), (245, 170, 204), (222, 116, 164), 0.4),
+    "bud": ((172, 138, 112), (182, 136, 116), (168, 136, 98), (174, 122, 108), 0.3),
+    "sepal": ((168, 78, 108), (186, 84, 126), (180, 78, 118), (160, 66, 104), 0.2),
+    "pod": ((176, 124, 116), (194, 138, 126), (204, 158, 136), (178, 118, 110), 0.2),
     "cream": ((188, 190, 140), (222, 220, 184), (234, 230, 204), (206, 204, 160), 0.2),
     "under": ((58, 84, 30), (70, 102, 36), (82, 116, 42), (70, 102, 36), 0.0),
-    "evergreen": ((18, 27, 12), (31, 43, 20), (46, 58, 28), (52, 62, 34), 0.3),
+    "evergreen": ((34, 46, 20), (54, 70, 32), (76, 92, 44), (84, 98, 54), 0.35),
     "bark": ((34, 32, 30), (39, 37, 35), (46, 44, 41), (26, 24, 23), 0.6),
     "needles": ((20, 32, 20), (32, 50, 31), (52, 74, 44), (38, 56, 35), 0.2),
     "shade": ((10, 13, 8), (12, 16, 9), (14, 19, 10), (12, 16, 9), 0.0),
+    "evergreen_low": ((24, 36, 18), (40, 55, 27), (58, 76, 36), (48, 64, 36), 0.3),
     "boughs": ((20, 32, 21), (24, 38, 25), (28, 44, 28), (24, 38, 25), 0.0),
 }
 NAMES = list(CELLS)
@@ -153,6 +154,18 @@ class Plant:
         k = 3 * segments
         self.add(points, uvs, faces + [(k - 3, k - 2, k), (k - 2, k - 1, k)], cell)
 
+    def small_leaf(self, root, out, length, width, cell):
+        """A leaf of four triangles, folded along its midrib and rolled a little about it."""
+        side = unit(np.cross(out, UP + 0.01) + self.rng.normal(0, 0.35, 3))
+        up = np.cross(side, out)
+        half, droop = side * width / 2, up * length * self.u(-0.2, 0.05)
+        points, uvs = [root, root + out * length + droop], [uv(cell, 0, 0), uv(cell, 0, 1)]
+        for t, w in ((0.32, 0.92), (0.68, 0.8)):
+            for x in (-1, 1):
+                points.append(root + out * length * t + droop * t * t + half * x * w + up * width * 0.14)
+                uvs.append(uv(cell, 0.9 * x * w, t))
+        self.add(points, uvs, [(0, 1, 4), (0, 4, 2), (0, 3, 5), (0, 5, 1)], cell)
+
     def sliver(self, root, tip, width, cell, along=(0, 1)):
         """Two crossed thin leaves in the outline of a spindle, for buds and pods."""
         way = unit(tip - root)
@@ -173,7 +186,7 @@ class Plant:
                 uvs.append(uv(cell, k / 4 - 1, i / 4))
         self.add(points, uvs, [(i * 9 + k, i * 9 + k + 1, i * 9 + k + 10, i * 9 + k + 9) for i in range(4) for k in range(8)], cell)
 
-    def flower(self, at, out, size):
+    def flower(self, at, out, size, cells):
         """Four broad petals, cupped, before four narrow dark sepals; it looks towards `out`."""
         u = self.u
         a = unit(np.cross(out, UP + 0.01))
@@ -186,7 +199,7 @@ class Plant:
             long, wide = 0.5 * size * u(0.9, 1.1), 0.23 * size * u(0.9, 1.15)
             shoulder = at + way * long * 0.62 + out * long * 0.10
             tip = at + way * long + out * long * open_
-            cell = ("petal", "petal", "petal_pale", "petal_deep")[int(u(0, 4))]
+            cell = cells[int(u(0, len(cells)))]
             self.add([at, shoulder - side * wide, shoulder + side * wide, tip - side * wide * 0.55, tip + side * wide * 0.55],
                      [uv(cell, 0, 0), uv(cell, -0.8, 0.6), uv(cell, 0.8, 0.6), uv(cell, -0.45, 1), uv(cell, 0.45, 1)], [(0, 2, 1), (1, 2, 4, 3)], cell)
             w += math.pi / 4
@@ -212,53 +225,54 @@ class Plant:
         path = os.path.join(folder, name + ".glb")
         bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_selection=True, export_yup=True)
         triangles = sum(len(f) - 2 for f in self.f)
-        assert np.isfinite(p).all() and p[:, 2].min() > -0.5 and triangles < 80000, (name, triangles, p[:, 2].min())
+        assert np.isfinite(p).all() and p[:, 2].min() > -0.5 and triangles < 220000, (name, triangles, p[:, 2].min())
         print(f"{name}: {triangles} triangles, {p[:, 2].max():.2f} m tall, {np.ptp(p[:, 0]):.2f} m wide")
 
 
-def fireweed(g, foot, height, lean, flowers=60, pods=0, buds=30, bare=0.0):
-    """One stem. `flowers` open in the lower part of the spike, `pods` under them, buds above; `bare` is the share of the
-    stem without leaves, at the foot, where neighbours keep the light off."""
+def fireweed(g, foot, height, lean, flowers=44, pods=0, buds=30, bare=0.0):
+    """One stem. `flowers` open in a dense head, `pods` and a few last flowers under it, buds in a thin spire above; `bare`
+    is the share of the stem without leaves, at the foot, where neighbours keep the light off."""
     u = g.u
     way = flat(u(0, math.tau)) * lean
     at = lambda t: foot + UP * height * t + way * height * t * t
-    g.tube([at(t) for t in np.linspace(0, 1, 7)], np.linspace(0.0050, 0.0012, 7), "stem", along=(0.05, 0.95))
-    spike = flowers + pods + buds > 12
-    top = 0.74 if spike else 0.985
+    g.tube([at(t) for t in np.linspace(0, 1, 7)], np.linspace(0.0048, 0.0010, 7), "stem", along=(0.05, 0.95))
+    count = pods + flowers + buds
+    # Metres of stem from one pod, flower and bud to the next.
+    apart = np.array([0.0052] * pods + [0.0023] * flowers + [0.0046] * buds) * u(0.85, 1.15)
+    top = 1 - apart.sum() / height if count else 0.985
     turn = u(0, math.tau)
-    leaves = int(height * (52 if spike else 72))
+    leaves = int(height * top * 112)
     for k in range(leaves):
         t = bare + (top - bare) * (k + u(0, 0.8)) / leaves
         turn += 2.39996 + u(-0.25, 0.25)
         up = t / top
-        # The longest leaves are halfway up; those at the top stand steep, close together and narrow.
-        long = height * 0.105 * (0.62 + 0.75 * math.sin(math.pi * min(1, 0.18 + 0.66 * up))) * u(0.85, 1.15) * (1 if spike else 1.15 - 0.6 * max(0, up - 0.6))
-        cell = "leaf_low" if up < 0.50 + u(-0.15, 0.1) else "leaf_old" if u() < 0.03 else "leaf"
-        g.leaf(at(t), flat(turn), u(0.35, 0.75) + (0.45 * up ** 3 if not spike else 0), long, long * u(0.070, 0.098), u(0.6, 1.4), cell, fold=u(0.2, 0.5), segments=3)
-    if not spike:
-        return
-    count = pods + flowers + buds
+        # They arch over and hang, so a stem is a feathered column; the top ones are short, steep and close together.
+        long = height * 0.078 * (0.60 + 0.70 * math.sin(math.pi * min(1, 0.22 + 0.66 * up))) * u(0.8, 1.2)
+        cell = "leaf_low" if up < 0.62 + u(-0.16, 0.12) else "leaf_old" if u() < 0.015 else "leaf"
+        g.leaf(at(t), flat(turn), u(0.45, 0.80) + 0.5 * up ** 4, long, long * u(0.080, 0.115), u(1.1, 1.9), cell, fold=u(0.2, 0.5), segments=3)
+    # One plant's flowers are of one shade, more or less.
+    cells = (("petal", "petal", "petal_pale"), ("petal", "petal_pale", "petal_deep"), ("petal", "petal_deep", "petal_deep"))[int(u(0, 3))]
+    t = top
     for k in range(count):
-        # From the oldest up; the spike thins to a point.
-        s = (k + 0.5) / count
-        t = top + (0.99 - top) * s ** 0.92
-        turn += 2.39996 + u(-0.2, 0.2)
+        t += apart[k] / height
+        turn += 2.39996 + u(-0.3, 0.3)
         out, q = flat(turn), at(t)
-        if k < pods:
-            tip = q + (out * 0.75 + UP * u(0.4, 0.8)) * height * u(0.032, 0.046)
-            g.sliver(q, tip, 0.0042, "pod")
+        last = k < pods and flowers > 5 and u() < 0.16
+        if k < pods and not last:
+            tip = q + unit(out * u(0.5, 1.1) + UP) * height * u(0.034, 0.050)
+            g.sliver(q, tip, 0.0036, "pod")
         elif k < pods + flowers:
-            f = (k - pods) / max(flowers, 1)
-            stalk = 0.047 - 0.031 * f
-            head = q + out * stalk * u(0.85, 1.25) + UP * u(-0.004, 0.010)
-            g.sliver(q, head, 0.0026, "sepal")
-            g.flower(head, unit(out + UP * u(-0.25, 0.3)), 0.031 * (1.1 - 0.35 * f) * u(0.85, 1.15))
+            # From the oldest up: the lowest stand off the stem and hang, the youngest crowd against it.
+            f = max(k - pods, 0) / max(flowers, 1)
+            stalk = 0.057 * (1 - 0.66 * f ** 1.6) * u(0.40, 1.2)
+            hang = -0.55 * (1 - f) ** 3 + 0.25 * f
+            head = q + unit(out + UP * (hang + u(-0.25, 0.25))) * stalk
+            g.sliver(q, head, 0.0022, "sepal")
+            g.flower(head, unit(out + UP * (hang + u(-0.5, 0.5)) + flat(u(0, math.tau)) * 0.4), 0.030 * (1.15 - 0.4 * f) * u(0.8, 1.2), cells)
         else:
             b = (k - pods - flowers) / max(buds, 1)
-            droop = -0.75 + 1.7 * b
-            long = 0.026 * (1 - 0.6 * b)
-            foot_ = q + out * 0.010 * (1 - b)
-            g.sliver(foot_, foot_ + unit(out + UP * droop) * long, 0.0062 * (1 - 0.5 * b), "bud")
+            foot_ = q + out * 0.012 * (1 - b)
+            g.sliver(foot_, foot_ + unit(out + UP * (2.2 * b - 0.7)) * 0.027 * (1 - 0.68 * b), 0.0068 * (1 - 0.55 * b), "bud")
 
 
 def stand(seed, count, radius, low, high, bloom):
@@ -268,16 +282,20 @@ def stand(seed, count, radius, low, high, bloom):
         r = radius * math.sqrt((k + 0.5) / count)
         a = 2.39996 * k + g.u(-0.4, 0.4)
         flowers, pods, buds = bloom(g.u)
-        fireweed(g, flat(a) * r, g.u(low, high) * (1 if flowers or bloom is none else 0.8), g.u(0.01, 0.09), flowers, pods, buds, bare=0.10)
+        fireweed(g, flat(a) * r, g.u(low, high) * (1 if flowers or bloom is none else 0.84), g.u(0.01, 0.09), flowers, pods, buds, bare=0.10)
     return g
 
 
 def full(u):
-    return int(u(52, 74)), int(u(0, 6)), int(u(24, 38))
+    return int(u(44, 72)), int(u(0, 9)), int(u(26, 46))
 
 
 def late(u):
-    return int(u(12, 32)), int(u(14, 26)), int(u(10, 20))
+    return int(u(8, 24)), int(u(14, 30)), int(u(8, 18))
+
+
+def young(u):
+    return int(u(9, 24)), 0, int(u(14, 26))
 
 
 def none(_):
@@ -285,8 +303,8 @@ def none(_):
 
 
 def some(*shares):
-    """A stem in full flower, late or without flowers, by their shares of a stand."""
-    return lambda u: (full, late, none)[int(np.searchsorted(np.cumsum(shares), u()))](u)
+    """A stem in full flower, late, just opening or without flowers, by their shares of a stand."""
+    return lambda u: (full, late, young, none)[int(np.searchsorted(np.cumsum(shares), u()))](u)
 
 
 def tuft(seed, straw, count=110, height=0.5):
@@ -342,8 +360,29 @@ def branch(g, root, way, length, radius, depth, sweep, leafy):
         branch(g, path[i] + (path[i + 1] - path[i]) * (f - i), unit(w + off * u(0.35, 0.8)), length * u(0.55, 0.78), radius * (0.62 if k else 0.6), depth - 1, sweep, leafy)
 
 
-def scrub(seed, cell, dark, inside, height=3.4):
-    """A dense bush of broad evergreen leaves: rounded masses heaped up and leaning with the wind, twigs breaking its outline."""
+def spray(g, root, way, long, leaves, length, width, cells, spread=0.9):
+    """A twig with leaves by turns down both sides, smaller towards its tip, and one at the end."""
+    if root[2] < 0.12:
+        return
+    u = g.u
+    mid = root + way * long * 0.5
+    tip = root + unit(way + UP * u(-0.05, 0.25)) * long
+    g.tube([root, mid, tip], [0.0035, 0.0028, 0.0015], "bark")
+    turn = u(0, math.tau)
+    a = unit(np.cross(way, (0.31, 0.95, 0.1)))
+    b = np.cross(way, a)
+    for k in range(leaves):
+        t = 0.12 + 0.88 * (k + 0.5) / leaves
+        w = turn + 2.4 * k + u(-0.3, 0.3)
+        out = unit(way * (0.45 + 0.9 * t) + (a * math.cos(w) + b * math.sin(w)) * spread)
+        q = root + (mid - root) * 2 * t if t < 0.5 else mid + (tip - mid) * (2 * t - 1)
+        size = (1.1 - 0.45 * t) * u(0.75, 1.2)
+        g.small_leaf(q, out, length * size, width * size, cells[int(u(0, len(cells)))])
+
+
+def scrub(seed, cells, inside, height=3.4):
+    """A dense bush of small broad evergreen leaves: rounded masses heaped up and leaning with the wind, each a head of
+    boughs that end in leafy twigs, with darker leaves and then none behind them."""
     g = Plant(seed)
     u = g.u
     masses = []
@@ -351,40 +390,51 @@ def scrub(seed, cell, dark, inside, height=3.4):
         r = math.sqrt((k + 0.5) / 15)
         c = flat(2.39996 * k) * 1.55 * r + UP * height * (0.60 - 0.36 * r * r) * u(0.8, 1.15)
         masses.append((c + np.array([0.18 * c[2], 0, 0]), u(0.62, 1.05)))
+    squat = np.array([1, 1, 0.8])
+
+    def hidden(q, size):
+        return q[2] < 0.05 or any(np.linalg.norm((q - d) / e) < 0.62 for d, e in masses if e != size)
+
     for c, size in masses:
         g.tube([c * [0.15, 0.15, 0], c * 0.6, c], [0.05, 0.03, 0.012], "bark")
-        g.core(c, size * 0.68 * np.array([1, 1, 0.8]), inside)
-        for k in range(520):
-            out = unit(g.rng.normal(0, 1, 3) + UP * 0.45)
-            q = c + out * size * [1, 1, 0.8] * u(0.72, 1.06)
-            if q[2] < 0.05 or any(np.linalg.norm((q - d) / e) < 0.62 for d, e in masses if e != size):
+        g.core(c, size * 0.5 * squat, inside)
+        for k in range(300):
+            out = unit(g.rng.normal(0, 1, 3) + UP * 0.3)
+            q = c + out * size * squat * u(0.5, 0.74)
+            if not hidden(q, size):
+                g.leaf(q, flat(u(0, math.tau)), u(-0.4, 0.9), u(0.13, 0.2), u(0.08, 0.12), u(0.2, 0.9), cells[1], segments=2)
+        for k in range(int(46 * size * size / 0.7)):
+            out = unit(g.rng.normal(0, 1, 3) + UP * 0.5)
+            reach = size * squat * u(0.78, 1.04) * (1.22 if u() < 0.12 else 1)
+            foot, end = c + out * size * squat * 0.42, c + out * reach
+            if hidden(c + out * size * squat * 0.85, size):
                 continue
-            g.leaf(q, flat(math.atan2(out[1], out[0]) + g.rng.normal(0, 0.7)), out[2] * 0.7 + u(-0.3, 0.6), u(0.08, 0.13), u(0.042, 0.065), u(0.2, 0.9), dark if u() < 0.35 or q[2] < 0.9 else cell, segments=2)
-        for k in range(3):
-            out = unit(g.rng.normal(0, 1, 3) + UP * 1.3)
-            tip = c + out * size * u(1.05, 1.35)
-            g.tube([c + out * size * 0.5, tip], [0.010, 0.004], "bark")
-            for j in range(9):
-                g.leaf(tip - out * 0.05 * j, flat(u(0, math.tau)), u(0, 1), u(0.07, 0.11), u(0.035, 0.05), 0.5, cell, segments=2)
+            g.tube([foot, foot + (end - foot) * 0.55 + g.rng.normal(0, 0.02, 3), end], [0.009, 0.006, 0.003], "bark")
+            for j in range(8):
+                t = 0.35 + 0.65 * (j + u(0, 1)) / 7 if j < 7 else 1
+                way = unit(out + g.rng.normal(0, 0.55, 3) + UP * 0.2) if j < 7 else out
+                spray(g, foot + (end - foot) * min(t, 1), way, u(0.12, 0.24), int(u(8, 13)), 0.062, 0.028, cells if out[2] > -0.1 else cells[1:])
     return g
 
 
 def plume(seed, height=3.6):
-    """A feathery evergreen: many stems fanning up, thick with short needled shoots."""
+    """A feathery evergreen: many stems fanning up, thick with short shoots of small narrow leaves."""
     g = Plant(seed)
     u = g.u
-    g.core(UP * height * 0.38 + np.array([0.2, 0, 0]), np.array([0.75, 0.75, height * 0.36]))
-    for k in range(34):
-        r = math.sqrt((k + 0.5) / 34)
+    g.core(UP * height * 0.32 + np.array([0.2, 0, 0]), np.array([0.5, 0.5, height * 0.28]))
+    for k in range(44):
+        r = math.sqrt((k + 0.5) / 44)
         long = height * (1.05 - 0.40 * r) * u(0.75, 1.1)
         way = unit(UP + flat(2.39996 * k) * 0.75 * r + np.array([0.18, 0, 0]))
         path = [flat(2.39996 * k) * 0.5 * r + way * long * t + flat(2.39996 * k) * 0.35 * r * t * t for t in np.linspace(0, 1, 5)]
         g.tube(path, np.linspace(0.025, 0.004, 5), "bark")
-        for j in range(130):
-            t = 0.12 + 0.88 * math.sqrt(u())
+        for j in range(74):
+            t = 0.12 + 0.88 * math.sqrt((j + u()) / 74)
             i = min(int(t * 4), 3)
             q = path[i] + (path[i + 1] - path[i]) * (t * 4 - i)
-            g.leaf(q, flat(u(0, math.tau)), u(0.2, 1.1), u(0.16, 0.34) * (1.25 - 0.6 * t), u(0.035, 0.055), u(-0.5, 0.5), "evergreen", segments=2)
+            off = unit(way * u(0.5, 1.2) + flat(u(0, math.tau)))
+            spray(g, q, off, u(0.16, 0.32) * (1.25 - 0.6 * t), int(u(7, 11)), 0.058, 0.016, ("evergreen", "evergreen_low"), 0.6)
+        spray(g, path[-1] - way * 0.05, way, 0.16, 9, 0.05, 0.015, ("evergreen",), 0.6)
     return g
 
 
@@ -520,19 +570,20 @@ def log(seed, length, height):
 MODELS = {
     "fireweed_tall": lambda: stand(1, 1, 0.0, 1.42, 1.5, full),
     "fireweed_late": lambda: stand(2, 1, 0.0, 1.3, 1.4, late),
+    "fireweed_young": lambda: stand(10, 1, 0.0, 1.15, 1.25, young),
     "fireweed_seed": lambda: stand(3, 1, 0.0, 1.3, 1.4, lambda u: (3, 40, 6)),
     "fireweed_leafy": lambda: stand(4, 1, 0.0, 1.1, 1.2, none),
-    "fireweed_stand_a": lambda: stand(5, 7, 0.44, 1.15, 1.55, some(0.84, 0.04, 0.12)),
-    "fireweed_stand_b": lambda: stand(6, 7, 0.46, 1.1, 1.5, some(0.62, 0.16, 0.22)),
-    "fireweed_stand_c": lambda: stand(7, 7, 0.46, 1.05, 1.45, some(0.25, 0.25, 0.5)),
-    "fireweed_green_a": lambda: stand(8, 9, 0.42, 0.95, 1.25, none),
-    "fireweed_green_b": lambda: stand(9, 9, 0.45, 0.9, 1.3, none),
+    "fireweed_stand_a": lambda: stand(5, 13, 0.47, 1.1, 1.5, some(0.86, 0.04, 0.07, 0.03)),
+    "fireweed_stand_b": lambda: stand(6, 12, 0.48, 1.0, 1.5, some(0.62, 0.12, 0.16, 0.10)),
+    "fireweed_stand_c": lambda: stand(7, 10, 0.48, 1.0, 1.45, some(0.18, 0.16, 0.22, 0.44)),
+    "fireweed_green_a": lambda: stand(8, 9, 0.44, 0.85, 1.3, none),
+    "fireweed_green_b": lambda: stand(9, 9, 0.47, 0.8, 1.35, none),
     "tuft_green": lambda: tuft(11, 0.2),
     "tuft_straw": lambda: tuft(12, 0.7),
     "umbel": lambda: umbel(13),
-    "bush": lambda: scrub(14, "leaf", "leaf_low", "under"),
+    "bush": lambda: scrub(14, ("leaf", "leaf_low"), "under"),
     "spruce": lambda: spruce(15),
-    "scrub_a": lambda: scrub(16, "evergreen", "needles", "shade"),
+    "scrub_a": lambda: scrub(16, ("evergreen", "evergreen_low"), "shade"),
     "scrub_b": lambda: plume(17),
     "bare_tree_a": lambda: bare_tree(21, 0.5),
     "bare_tree_b": lambda: bare_tree(22, 0.0),

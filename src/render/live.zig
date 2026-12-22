@@ -19,6 +19,12 @@ pub const cells = side * side;
 pub const cell = 0.125;
 /// Seconds a step: a wave over 2 m of water crosses 0.35 of a cell.
 pub const step = 1.0 / 120.0;
+/// The most depth it moves by. Mirrored in shaders/live.slang.
+const deepest = 2.5;
+comptime {
+    // With a wave half a metre high on it, none crosses half a cell a step.
+    std.debug.assert(@sqrt(9.81 * (deepest + 0.5)) * step / cell < 0.48);
+}
 /// Seconds it runs before it is first seen, so waves have broken and foam lies about, and when the eye has jumped.
 const warm = .{ 10, 2 };
 /// It starts anew once it is this many seconds behind.
@@ -114,7 +120,7 @@ pub const Live = struct {
         const still = try d.createTexture(target);
         const none = try d.createTexture(.{ .width = 1, .height = 1, .format = .rgba16_float, .usage = .{ .sampled = true, .copy_dst = true } });
         d.writeTexture(none, 0, 0, &@as([8]u8, @splat(0)));
-        const bed_pipeline = try d.createComputePipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/livebed")), .entry = "cs_main", .workgroup_size = 64, .bindings = &.{ .uniform, .uniform, .texture, .storage } });
+        const bed_pipeline = try d.createComputePipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/livebed")), .entry = "cs_main", .workgroup_size = 64, .bindings = &.{ .uniform, .uniform, .texture, .texture, .storage } });
         const step_pipeline = try d.createComputePipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/livestep")), .entry = "cs_step", .workgroup_size = 64, .bindings = &.{ .uniform, .storage, .storage, .texture, .storage } });
         const sides = try d.createShaderModule(@embedFile("shaders/livesides"));
         const sides_bindings = [_]gpu.Binding{ .uniform, .storage, .texture, .texture, .sampler, .storage, .storage };
@@ -141,7 +147,7 @@ pub const Live = struct {
             .sides_pipeline = sides_pipeline,
             .still_pipeline = still_pipeline,
             .look_pipelines = look_pipelines,
-            .bed_group = try d.createBindGroup(bed_pipeline, &.{ .{ .buffer = uniform }, .{ .buffer = terrain.uniform }, .{ .texture = terrain.heights }, .{ .buffer = bed } }),
+            .bed_group = try d.createBindGroup(bed_pipeline, &.{ .{ .buffer = uniform }, .{ .buffer = terrain.uniform }, .{ .texture = terrain.heights }, .{ .texture = still }, .{ .buffer = bed } }),
             .still_group = try d.createBindGroup(still_pipeline, &.{ .{ .buffer = uniform }, .{ .buffer = ribbon } }),
             .move_groups = undefined,
             .step_groups = undefined,

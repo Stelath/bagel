@@ -8,6 +8,11 @@ static const uint LIVE_CELLS = LIVE_SIDE * LIVE_SIDE;
 static const float LIVE_DRAIN = 7;
 static const float LIVE_DRY = 120;
 
+/// Deeper water moves as if it were this deep, metres: longer waves than a wind sea's would feel the bottom there, and
+/// they would cross more than half a cell a step, past which the steps blow up. Mirrored in src/render/live.zig and
+/// src/audio/shore.zig.
+static const float LIVE_DEEPEST = 2.5;
+
 /// Mirrored by `live.Cell` in src/render/live.zig. A buffer of them holds the steps taken this frame past the last, in h.
 struct LiveCell {
     float h; // metres of water

@@ -137,6 +137,7 @@ pub fn main(init: std.process.Init) !u8 {
         } else if (std.mem.eql(u8, args[i], "--wind")) {
             wind = std.fmt.parseFloat(f32, value orelse return usage()) catch return usage();
             if (!(wind.? >= 0 and wind.? <= 20)) return usage();
+            shot.wind = wind;
         } else if (std.mem.eql(u8, args[i], "--weather")) {
             weather = switch (std.meta.stringToEnum(enum { clear, partly, overcast, foggy_morning, after_rain }, value orelse return usage()) orelse return usage()) {
                 inline else => |name| @field(bagel.Weather, @tagName(name)),
@@ -352,7 +353,7 @@ const Breakdown = struct {
 /// written as FILE with its frame's number before the extension.
 /// `--reference` draws a 4x4 supersampled reference instead: 16 frames, each alone and at one point of a 4x4 grid in
 /// the pixel, averaged as displayed.
-const Shot = struct { key: ?bagel.Key = null, path: ?[]const u8 = null, views: []const u32 = &.{}, time: ?f32 = null, look: ?[6]f32 = null, sequence: u32 = 0, stop: u32 = std.math.maxInt(u32), move: [4]f32 = @splat(0), reference: bool = false };
+const Shot = struct { key: ?bagel.Key = null, path: ?[]const u8 = null, views: []const u32 = &.{}, time: ?f32 = null, wind: ?f32 = null, look: ?[6]f32 = null, sequence: u32 = 0, stop: u32 = std.math.maxInt(u32), move: [4]f32 = @splat(0), reference: bool = false };
 
 fn usage() u8 {
     std.debug.print("the options are --smoke, --bench, --window, --size WIDTHxHEIGHT, --scale FRACTION, and --frame FILE.ppm with --view N[,N...], --look X,Y,Z,X,Y,Z, --time HOURS, --sequence N, --hold KEY, --stop FRAME, --move DX,DY,DZ,TURN, --sound and --reference, --quality auto|native|high|balanced|fast, --upscaler taa|metalfx|fsr|dlss, --wind 0..20, --handover METRES, --weather clear|partly|overcast|foggy_morning|after_rain for the frame and the benchmark; for diagnostics --passes, --split, --without occlusion|instances|clusters|frustum|cones|shadows|shadow-cache|gi|screen-bounce|probes|meter|taa|canopy|water|ripples|live-water|grass|lens|grade, --tint-cascades, --error PIXELS and --switch PIXELS; --time HOURS and --look also set the benchmark's time of day and camera, and --view N[,N...] the views it measures\n", .{});
@@ -398,6 +399,7 @@ fn writeFrame(app: *bagel.App, device: *bagel.gpu.Device, io: std.Io, path: []co
     app.bench_view = view;
     try game.update(app, 0);
     if (shot.look) |l| lookFrom(app, l);
+    if (shot.wind) |speed| app.environment.weather.wind_speed = speed;
     if (shot.time) |t| {
         app.environment.time_of_day = t;
         app.environment.exposure = app.environment.meteredExposure();
@@ -530,6 +532,7 @@ fn startBenchView(app: *bagel.App, v: u32, shot: Shot) !void {
     app.renderer.taa.cut();
     try game.update(app, 0);
     if (shot.look) |l| lookFrom(app, l);
+    if (shot.wind) |speed| app.environment.weather.wind_speed = speed;
     if (shot.time) |t| {
         app.environment.time_of_day = t;
         app.environment.exposure = app.environment.meteredExposure();

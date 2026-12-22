@@ -47,7 +47,7 @@ VsOutOpaque vs_opaque(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
 #ifdef WIND
     if (windStrength(view.wind, inst.position) > 0) {
         float4 r = materials[materialIndex(cl)].wind;
-        if (any(r > 0)) world += windOffset(view.wind, windAt(view.wind, inst.position), r, rotate(inst.rotation,v.position) * inst.scale, rotate(inst.rotation,v.pivot.xyz) * inst.scale, rotate(inst.rotation,branchRoot(v.pivot.w)) * inst.scale);
+        if (any(r > 0)) world += windOffset(view.wind, windAt(view.wind, inst.position), r, inst.rotation, inst.scale, v.position, v.pivot);
     }
 #endif
     o.position = projectRelative(view, world);
@@ -72,7 +72,7 @@ VsOutAlpha vs_alpha(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
 #ifdef WIND
     if (windStrength(view.wind, inst.position) > 0) {
         float4 r = materials[mat].wind;
-        if (any(r > 0)) world += windOffset(view.wind, windAt(view.wind, inst.position), r, rotate(inst.rotation,v.position) * inst.scale, rotate(inst.rotation,v.pivot.xyz) * inst.scale, rotate(inst.rotation,branchRoot(v.pivot.w)) * inst.scale);
+        if (any(r > 0)) world += windOffset(view.wind, windAt(view.wind, inst.position), r, inst.rotation, inst.scale, v.position, v.pivot);
     }
 #endif
     o.position = projectRelative(view, world);

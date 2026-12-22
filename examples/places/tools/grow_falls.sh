@@ -8,7 +8,7 @@ out="$root/converted/places"
 run() { blender --background --factory-startup --python-exit-code 1 --python "$@"; }
 run "$tools/grow_falls.py" -- "$root"
 # Maples from the forest's tree forms, with the leaves grow_falls.py drew: the edge's trees, thin young ones and one that turns.
-for tree in dome:maple_dome:#4b6128 thin:maple_thin:#5f7236 layered:maple_layered:#5c6e32 bush:maple_bush:#50662b layered:maple_yellow:#858c3a; do
+for tree in dome:maple_dome:#344820 thin:maple_thin:#46592b layered:maple_layered:#46572a bush:maple_bush:#394e23 layered:maple_yellow:#7c7d30; do
     IFS=: read -r form name mean <<EOF
 $tree
 EOF

@@ -20,23 +20,24 @@ LIP = 3.0
 UP = np.array([0.0, 0.0, 1.0])
 # sRGB from a strip's foot to its tip. The lit outside of a tussock, its shaded inside, and what has died on it.
 COLUMNS = {
-    "green": ("#1d2e11", "#526e2c", "#84944a"),
-    "deep": ("#121f0b", "#30501a", "#57772b"),
-    "lime": ("#2c4315", "#7f983c", "#b6b75f"),
-    "straw": ("#3f421c", "#8d8646", "#bfae74"),
-    "rust": ("#434420", "#957543", "#b98a58"),
+    "green": ("#1d2e11", "#67803a", "#a3a865"),
+    "deep": ("#101c0a", "#2c4a1a", "#4f6e2a"),
+    "lime": ("#2c4315", "#8d9f49", "#c4c078"),
+    "straw": ("#3f421c", "#a09757", "#d2c08a"),
+    "rust": ("#434420", "#a5824c", "#cb9f6c"),
     "dead": ("#54452a", "#93805a", "#b9a67e"),
-    "gold": ("#4c4a1c", "#9a8c3a", "#c4ae5c"),
+    "gold": ("#4c4a1c", "#aa9b4a", "#d3bf78"),
     "stem": ("#33421a", "#5c7030", "#7f9040"),
     "twig": ("#3a2f20", "#5b4b33", "#6d6440"),
     "bark": ("#4d463b", "#6a6154", "#7d7465"),
     "needle": ("#141d10", "#22301a", "#36492a"),
     "pink": ("#8a5a55", "#b98383", "#d3a7a0"),
+    "russet": ("#332c22", "#5a4d3b", "#74654f"),
 }
 NAMES = list(COLUMNS)
 # Leaf, its veins, and what its edge fades to.
-MAPLES = [("#9db52b", "#c9d271", "#b7b43a"), ("#55802a", "#8fae55", "#6b8c33"), ("#30491f", "#64803f", "#3c5526"), ("#8fa52e", "#c4c868", "#b9772c")]
-OVALS = [("#3d5824", "#67803f"), ("#56712c", "#829850"), ("#86962f", "#b0b45f"), ("#9b9c36", "#bdb863"), ("#263c1b", "#42592c"), ("#738638", "#9fab5c"), ("#aa9d3a", "#c8ba69"), ("#486530", "#748e4f")]
+MAPLES = [("#93a82a", "#c0c96a", "#b0a838"), ("#37602a", "#6f9150", "#4c6e30"), ("#18301a", "#3d5c33", "#223b1e"), ("#87992c", "#bcc064", "#b9772c")]
+OVALS = [("#2a421d", "#4c6535"), ("#3d5825", "#667f43"), ("#7d8b2e", "#a8ac5c"), ("#96962f", "#b9b35f"), ("#1a2d14", "#304724"), ("#566c2e", "#83934f"), ("#a89a36", "#c6b766"), ("#324c25", "#5a7440")]
 
 
 def rgb(h):
@@ -208,7 +209,7 @@ class Plant:
         n = np.repeat(up[:, None], len(p), 1)
         n = n + across[:, None] * p[None, :, :1] * 0.9 + (0 if soft is None else soft[:, None])
         cell = np.asarray(cell)[:, None]
-        big = len(p) > 5
+        big = shape is not OVAL and shape is not LANCE
         x = (np.broadcast_to(cell, (len(root), 1)) + uv[None, :, 0]) / (4 if big else 8)
         y = np.broadcast_to((0.75 if big else 0.5) + uv[None, :, 1] / 4, x.shape)
         self.add(q, n, np.stack([x, y], 2), np.arange(len(root))[:, None, None] * len(p) + f)
@@ -264,10 +265,13 @@ def maple_leaf(edge, rings):
 
 
 def oval_leaf(wide):
-    """A pointed leaf folded along its midrib, four triangles."""
-    y, w = np.array([0, 0.42, 0.42, 0.42, 1]), np.array([0, -1, 0, 1, 0])
-    z = np.array([0, 0.13, 0.05, 0.13, -0.10])
-    return np.c_[w * wide / 2, y, z], np.c_[0.5 + 0.42 * w, 0.03 + 0.94 * y], np.array([(0, 2, 1), (0, 3, 2), (1, 2, 4), (2, 3, 4)])
+    """A pointed oval leaf folded along its midrib, twelve triangles: its foot, three rows of edge, midrib, edge, its tip."""
+    y = np.r_[0, np.repeat([0.17, 0.45, 0.76], 3), 1]
+    w = np.r_[0, np.outer([0.74, 1, 0.56], [-1, 0, 1]).ravel(), 0]
+    z = np.r_[0, np.outer([1, 1, 1], [0.13, 0.05, 0.13]).ravel() * np.repeat([0.7, 1, 0.3], 3), -0.10]
+    f = [(0, 2, 1), (0, 3, 2), (7, 8, 10), (8, 9, 10)]
+    f += [t for k in (1, 4) for t in ((k, k + 1, k + 3), (k + 1, k + 4, k + 3), (k + 1, k + 2, k + 4), (k + 2, k + 5, k + 4))]
+    return np.c_[w * wide / 2, y, z], np.c_[0.5 + 0.42 * w, 0.03 + 0.94 * y], np.array(f)
 
 
 OVAL, LANCE = oval_leaf(0.62), oval_leaf(0.30)
@@ -477,6 +481,7 @@ def front(big):
         stems.append(path)
     stems = np.concatenate(stems)
     for x, y, w, turn, cell, sky in FRONT:
+        cell = 2 if cell == 1 else cell
         # A leaf is a hand across.
         wide = np.interp(w, [0.035, 0.09, 0.15], [0.09, 0.15, 0.19])
         ahead, size = wide / (w * 2 * WIDE), wide / np.ptp(big[0][:, 0])
@@ -530,11 +535,11 @@ def packed(name, px, colour=True):
 def trunk(folder, bark, leaves):
     """The dead tree: a leaning, tapered pole of split grey wood with burrs, stubs, a hanging limb and a broken head."""
     g = Plant(21)
-    u, sides, rings, height = g.rng.uniform, 48, 170, 8.2
+    u, sides, rings, height = g.rng.uniform, 120, 620, 8.2
     z = np.linspace(-0.4, height, rings)
     a = np.linspace(0, math.tau, sides + 1)
     lean = lambda h: np.stack([-1.5 * (np.maximum(h, 0) / height) ** 1.15 + 0.05 * np.sin(h * 1.3), 0.06 * np.sin(h * 0.9), h], -1)
-    r = np.interp(z, [-0.4, 0, 0.5, 2, 6.2, 7.3, 7.75, 8.0, height], [0.33, 0.28, 0.22, 0.185, 0.14, 0.14, 0.175, 0.155, 0.09])
+    r = np.interp(z, [-0.4, 0, 0.5, 2, 6.2, 7.0, 7.25, 7.5, 8.0, height], [0.33, 0.28, 0.22, 0.185, 0.14, 0.135, 0.158, 0.10, 0.085, 0.06])
     # Long ridges that wander about the trunk, then lumps on them.
     grain = noise(g.rng, 256, 14)
     turn = (a[None, :] / math.tau + 0.035 * np.sin(z * 0.8)[:, None]) % 1
@@ -542,10 +547,19 @@ def trunk(folder, bark, leaves):
     ridge = (ridge + np.roll(ridge, 1, 0) + np.roll(ridge, -1, 0)) / 3
     ridge[:, -1] = ridge[:, 0]
     bump = 0.13 * ridge
-    spots = [(u(0.4, 7.6), u(0, math.tau), u(0.15, 0.55), u(0.04, 0.11)) for _ in range(48)] + [(7.7, k * 1.05, u(0.3, 0.6), 0.12) for k in range(6)]
+    spots = [(u(0.4, 7.6), u(0, math.tau), u(0.15, 0.55), u(0.04, 0.11)) for _ in range(48)] + [(7.22, k * 1.05, u(0.3, 0.6), 0.09) for k in range(6)]
     for h, w, tall, wide in spots:
         d = np.abs((a - w + math.pi) % math.tau - math.pi)[None] * r[:, None]
         bump += tall * np.exp(-(d ** 2 + (z[:, None] - h) ** 2) / wide ** 2)
+    # The bark's own relief, twice about the trunk, and the long splits of dry wood.
+    relief = picture(os.path.join(bark, "Oak_Bark_thqpeg2s_4K_Displacement.jpg"), 1024)[..., 0]
+    relief = (relief - relief.mean()) / relief.std()
+    bump += 0.075 * np.clip(relief[1023 - (z[:, None] / 2.6 % 1 * 1023).astype(int), (2 * a[None] / math.tau % 1 * 1023).astype(int)], -2, 2)
+    for _ in range(16):
+        h, w, long, bend = u(0.3, 7.2), u(0, math.tau), u(0.4, 1.6), u(-0.25, 0.25)
+        d = np.abs((a[None] - w - bend * (z - h)[:, None] - 0.05 * np.sin(9 * z)[:, None] + math.pi) % math.tau - math.pi) * r[:, None]
+        bump -= 0.22 * np.exp(-(d / 0.011) ** 2) * np.clip(1.4 - 1.4 * np.abs(z - h) / long, 0, 1)[:, None]
+    bump[:, -1] = bump[:, 0]
     ring = np.stack([np.cos(a), np.sin(a), 0 * a], 1)
     p = lean(z)[:, None] + ring[None] * (r[:, None] * (1 + bump))[..., None]
     p[-14:, :, 2] += (0.12 * noise(g.rng, 256, 12)[0, (a / math.tau * 255).astype(int)] * np.linspace(0, 1, 14)[:, None])
@@ -558,8 +572,8 @@ def trunk(folder, bark, leaves):
     f = np.stack([k + s, k + s + 1, k + s + sides + 2, k + s, k + s + sides + 2, k + s + sides + 1], 2)
     g.add(p, n, uv, f, True)
     limbs = [(h, w, u(0.10, 0.30), u(0.2, 0.9), u(-0.3, 0.3), 0.03) for h, w in zip(u(1.5, 7.4, 13), u(0, math.tau, 13))]
-    limbs += [(7.2, math.pi * 1.05, 1.15, 0.25, 2.3, 0.032), (4.3, math.pi * 1.1, 0.75, 1.0, -0.2, 0.024), (7.4, -0.4, 0.55, 0.7, -0.5, 0.035)]
-    limbs += [(7.8, k * 0.9, u(0.15, 0.45), u(-0.2, 1.1), u(-1, 1), 0.02) for k in range(12)]
+    limbs += [(7.2, math.pi * 1.05, 0.95, 0.25, 2.3, 0.026), (4.3, math.pi * 1.1, 0.75, 1.0, -0.2, 0.024), (7.3, -0.4, 0.4, 0.7, -0.5, 0.028)]
+    limbs += [(7.22 + u(-0.12, 0.12), k * 0.9, u(0.10, 0.32), u(-0.5, 0.9), u(-1, 1), 0.02) for k in range(12)]
     for h, w, long, pitch, bend, thick in limbs:
         path = stalk(g, lean(np.array(h)) + 0.1 * np.array([math.cos(w), math.sin(w), 0]), w, pitch, long + 0.1, bend, 7)
         path[1:] += g.rng.normal(0, 0.022, (6, 3)) * min(1, long)
@@ -567,17 +581,17 @@ def trunk(folder, bark, leaves):
         g.tube(path, thick * np.linspace(1.3, 0.35, 7), "bark", 6)
         g.uv[at] = np.stack(np.broadcast_arrays(np.arange(6)[None] / 24, np.linspace(0, long / 1.4, 7)[:, None]), 2).reshape(-1, 2)
     # Rusty moss and dry fern sit on the lower trunk's lit side and on the broken head.
-    count = 1200
-    h = np.concatenate([g.rng.normal(1.25, 0.22, count // 3), u(0.2, 2.0, count // 3), g.rng.normal(7.95, 0.13, count // 3)])
-    w = g.rng.normal(math.pi * 1.35, 0.6, count)
+    count, tufts = 9000, 30
+    middle = np.stack([np.r_[u(1.0, 1.45, 9), u(0.2, 6.5, 11), u(8.0, 8.25, 10)], np.r_[g.rng.normal(math.pi * 1.35, 0.5, 20), u(0, math.tau, 10)]], 1)
+    which = g.rng.integers(0, tufts, count)
+    h, w = middle[which, 0] + g.rng.normal(0, 0.045, count), middle[which, 1] + g.rng.normal(0, 0.24, count)
     way = np.stack([np.cos(w), np.sin(w), 0 * w], 1)
     root = lean(h) + way * np.interp(h, z, r)[:, None] * 0.97
-    tip = root + (way * u(0.4, 1, count)[:, None] - UP * u(0, 0.8, count)[:, None] + g.rng.normal(0, 0.4, (count, 3))) * u(0.04, 0.12, count)[:, None]
+    tip = root + (way * u(0.4, 1, count)[:, None] - UP * u(0, 0.8, count)[:, None] + g.rng.normal(0, 0.5, (count, 3))) * u(0.015, 0.055, count)[:, None]
     across = unit(np.cross(way, g.rng.normal(0, 1, (count, 3))))
-    g.strips(np.stack([root, (root + tip) / 2 + 0.01 * UP, tip], 1), across[:, None], np.repeat([[0.012, 0.02, 0]], count, 0), g.rng.choice(["rust", "gold", "dead"], count, p=[0.45, 0.05, 0.5]), way[:, None] + 0.3 * UP)
-    colour = picture(os.path.join(bark, "Oak_Bark_thqpeg2s_4K_BaseColor.jpg"), 1024)
-    grey = colour.mean(2, keepdims=True)
-    grey = np.clip(0.56 + 0.17 * (grey - grey.mean()) / grey.std(), 0.10, 0.92)
+    g.strips(np.stack([root, (root + tip) / 2 + 0.01 * UP, tip], 1), across[:, None], np.repeat([[0.005, 0.007, 0]], count, 0), np.where(which < 20, g.rng.choice(["russet", "twig"], count, p=[0.7, 0.3]), "russet"), way[:, None] + 0.3 * UP)
+    grey = picture(os.path.join(bark, "Oak_Bark_thqpeg2s_4K_BaseColor.jpg"), 2048).mean(2, keepdims=True) * picture(os.path.join(bark, "Oak_Bark_thqpeg2s_4K_AO.jpg"), 2048)[..., :1]
+    grey = np.clip(0.50 + 0.20 * (grey - grey.mean()) / grey.std(), 0.06, 0.9)
     wood = bpy.data.materials.new("dead_wood")
     wood.use_nodes = True
     wood.use_backface_culling = True
@@ -585,8 +599,8 @@ def trunk(folder, bark, leaves):
     shader = nodes["Principled BSDF"]
     shader.inputs["Roughness"].default_value = 0.85
     base, normal, bend = nodes.new("ShaderNodeTexImage"), nodes.new("ShaderNodeTexImage"), nodes.new("ShaderNodeNormalMap")
-    base.image = packed("dead_wood", grey * [1.0, 0.95, 0.87])
-    normal.image = packed("dead_wood_normal", picture(os.path.join(bark, "Oak_Bark_thqpeg2s_4K_Normal.jpg"), 1024), False)
+    base.image = packed("dead_wood", grey * [0.95, 0.89, 0.82])
+    normal.image = packed("dead_wood_normal", picture(os.path.join(bark, "Oak_Bark_thqpeg2s_4K_Normal.jpg"), 2048), False)
     links.new(base.outputs["Color"], shader.inputs["Base Color"])
     links.new(normal.outputs["Color"], bend.inputs["Color"])
     links.new(bend.outputs["Normal"], shader.inputs["Normal"])
@@ -618,11 +632,11 @@ PLANTS = {
     "turf_long": lambda _: mane(1, 1.8, 3.3, 900, 8, [("green", 0.46), ("deep", 0.10), ("lime", 0.18), ("straw", 0.18), ("rust", 0.08)], reach=0.7),
     "turf_mid": lambda _: mane(2, 1.6, 2.2, 760, 8, [("green", 0.46), ("deep", 0.08), ("lime", 0.26), ("straw", 0.14), ("rust", 0.06)], reach=0.6),
     "turf_short": lambda _: mane(3, 1.3, 1.2, 640, 9, [("green", 0.52), ("deep", 0.14), ("lime", 0.28), ("straw", 0.06)], reach=0.6),
-    "turf_rust": lambda _: mane(4, 1.5, 2.6, 860, 7, [("rust", 0.34), ("straw", 0.30), ("green", 0.24), ("lime", 0.12)], reach=0.6, plumes=0.35),
+    "turf_rust": lambda _: mane(4, 1.4, 2.4, 1500, 7, [("rust", 0.34), ("straw", 0.30), ("green", 0.24), ("lime", 0.12)], thick=0.008, reach=0.6, plumes=0.6),
     # Single tussocks that hang straight down, each of its own colour.
-    "turf_beard_green": lambda _: mane(21, 0.85, 1.9, 760, 5, [("green", 0.62), ("deep", 0.16), ("lime", 0.22)], reach=0.35, plumes=0.4),
-    "turf_beard_lime": lambda _: mane(22, 0.75, 1.5, 700, 5, [("lime", 0.62), ("green", 0.26), ("gold", 0.12)], reach=0.4, plumes=0.45),
-    "turf_beard_gold": lambda _: mane(23, 0.8, 1.7, 740, 4, [("gold", 0.44), ("straw", 0.28), ("lime", 0.20), ("rust", 0.08)], reach=0.35, plumes=0.5),
+    "turf_beard_green": lambda _: mane(21, 1.0, 1.9, 1500, 6, [("green", 0.56), ("deep", 0.10), ("lime", 0.24), ("straw", 0.10)], thick=0.0075, reach=0.6, plumes=0.6),
+    "turf_beard_lime": lambda _: mane(22, 0.9, 1.5, 1400, 6, [("lime", 0.52), ("green", 0.24), ("gold", 0.12), ("straw", 0.12)], thick=0.0075, reach=0.6, plumes=0.65),
+    "turf_beard_gold": lambda _: mane(23, 0.95, 1.7, 1500, 5, [("gold", 0.36), ("straw", 0.32), ("lime", 0.18), ("rust", 0.14)], thick=0.0075, reach=0.55, plumes=0.75),
     "turf_dead": lambda _: mane(6, 1.0, 2.0, 620, 6, [("dead", 0.62), ("straw", 0.38)], reach=0.7, plumes=0.5),
     "moss": lambda _: mane(7, 0.8, 0.42, 620, 8, [("gold", 0.34), ("lime", 0.20), ("rust", 0.10), ("green", 0.36)], thick=0.007, reach=0.35, lip=0.12, plumes=0.0),
     "herb_tall": lambda _: herb(11, 15, 1.25, [0, 1, 7, 5, 1]),
@@ -632,7 +646,7 @@ PLANTS = {
     "spill_light": lambda _: spill(24, 26, 1.7, [1, 2, 5, 5, 7]),
     "yellow_bush": lambda _: bush(15, 26, 1.25, 0.066, [2, 3, 2, 6, 5, 1, 0]),
     "green_bush": lambda _: bush(16, 24, 1.5, 0.085, [1, 5, 7, 5, 2]),
-    "maple_shoot": lambda maple: shoot(17, 2.05, 0.145, [1, 1, 1, 2, 1, 0], 13, maple_leaf(maple.edge(0.03), (1.0,))),
+    "maple_shoot": lambda maple: shoot(17, 2.05, 0.145, [2, 2, 1, 2, 2, 0], 13, maple_leaf(maple.edge(0.03), (1.0,))),
     "maple_sapling": lambda maple: shoot(18, 1.5, 0.07, [0, 0, 1, 3], 9, maple_leaf(maple.edge(0.05), (1.0,))),
     "maple_front": lambda maple: front(maple_leaf(maple.edge(0.012), (0.5, 1.0))),
     "old_spruce": lambda _: spruce(),

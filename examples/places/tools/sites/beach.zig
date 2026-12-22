@@ -32,7 +32,7 @@ pub fn share(p: [2]f32) f32 {
 /// Metres over the still sea.
 pub fn height(p: [2]f32) f32 {
     const to_wet = site.distance(&wet, p);
-    if (!site.inside(&land, p)) return @max(-6, -0.42 * (1 - @exp(-to_wet / 1.4)) - 0.025 * to_wet - 0.0006 * to_wet * to_wet); // a step at the edge, on which the waves break
+    if (!site.inside(&land, p)) return @max(-6, -0.36 * (1 - @exp(-to_wet / 1.6)) - 0.012 * to_wet - 0.0004 * to_wet * to_wet); // a step at the edge, on which the waves break
     const to_dry = site.distance(&dry, p);
     // The film of the last wave lies on a strip that hardly rises.
     if (!site.inside(&dry_land, p)) return edge * to_wet / (to_wet + to_dry);
@@ -52,7 +52,7 @@ pub fn cover(p: [2]f32, h: f32, _: f32) Cover {
     const drift = noise.fbm(p[0] / 13, p[1] / 5, 14, 4, 0.5);
     const dry_sand = if (site.inside(&dry_land, p)) noise.smoothstep(0.5, 4, site.distance(&dry, p)) else 0;
     const crust = dry_sand * noise.smoothstep(0.1, 0.5, drift + 1.1 * (1 - noise.smoothstep(7, 13, p[1] + 3 * drift)));
-    return .{ .sand = (1 - scrub) * (1 - crust), .crust = (1 - scrub) * crust, .meadow = scrub * 0.5, .litter = scrub * 0.5 };
+    return .{ .sand = (1 - scrub) * (1 - crust), .crust = (1 - scrub) * crust, .straw = scrub * 0.15, .meadow = scrub * 0.45, .litter = scrub * 0.4 };
 }
 
 pub fn place(s: *Scene) !void {

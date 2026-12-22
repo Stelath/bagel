@@ -109,7 +109,7 @@ void ms_opaque(
         Vertex v = vertices[meshlet_verts[ml.vert_offset + i]];
         float3 world = (inst.position - view.eye.xyz) + rotate(inst.rotation, v.position) * inst.scale;
 #ifdef WIND
-        if (s_moves != 0) world += windOffset(view.wind, s_wind, s_resp, rotate(inst.rotation,v.position) * inst.scale, rotate(inst.rotation,v.pivot.xyz) * inst.scale, rotate(inst.rotation,branchRoot(v.pivot.w)) * inst.scale);
+        if (s_moves != 0) world += windOffset(view.wind, s_wind, s_resp, inst.rotation, inst.scale, v.position, v.pivot);
 #endif
         s_clip[i] = projectRelative(view, world);
     }
@@ -194,7 +194,7 @@ void ms_alpha(
         Vertex v = vertices[meshlet_verts[ml.vert_offset + i]];
         float3 world = (inst.position - view.eye.xyz) + rotate(inst.rotation, v.position) * inst.scale;
 #ifdef WIND
-        if (s_moves != 0) world += windOffset(view.wind, s_wind, s_resp, rotate(inst.rotation,v.position) * inst.scale, rotate(inst.rotation,v.pivot.xyz) * inst.scale, rotate(inst.rotation,branchRoot(v.pivot.w)) * inst.scale);
+        if (s_moves != 0) world += windOffset(view.wind, s_wind, s_resp, inst.rotation, inst.scale, v.position, v.pivot);
 #endif
         s_clip[i] = projectRelative(view, world);
     }

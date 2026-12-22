@@ -32,11 +32,11 @@ pub const Settings = struct {
     medium: water.Medium = .{ .absorption = .{ 0.35, 0.07, 0.05 }, .scattering = .{ 0.02, 0.03, 0.035 } },
 };
 
-pub const wave_count = 64;
+pub const wave_count = 84;
 const gravity = 9.81;
 /// Surface tension over density, m^3/s^2, which speeds up the shortest waves.
 const tension = 7.4e-5;
-const shortest = 0.1;
+const shortest = 0.031;
 const earth_radius = 6.36e6;
 /// Waves `tiled` to `tiled + 4 * band` repeat every `tile` metres. Mirrored in shaders/seawaves.slang.
 const tiled = 14;
@@ -93,7 +93,13 @@ pub fn waves(s: Settings) [wave_count]Wave {
         const density = alpha * gravity * gravity / std.math.pow(f64, f, 5) * @exp(-1.25 * std.math.pow(f64, peak / f, 4)) * std.math.pow(f64, 3.3, near) * 0.5 * @sqrt(gravity / k);
         w.* = .{ .k = number, .amplitude = @sqrt(2 * density * k * step), .speed = speed, .phase = std.math.tau * random.float(f64) };
     }
+    // Rounding to the tile can swap neighbours, and the shader stops at the first wave too short to draw.
+    std.mem.sort(Wave, out[tiled..][0 .. 4 * band], {}, longer);
     return out;
+}
+
+fn longer(_: void, a: Wave, b: Wave) bool {
+    return std.math.hypot(a.k[0], a.k[1]) < std.math.hypot(b.k[0], b.k[1]);
 }
 
 /// The variance of all slopes along x, along z and between them: the waves', and ripples shorter than they are, up to
@@ -405,13 +411,20 @@ test "the waves: as high as the wind and fetch say, longest first, along the win
     const all = waves(s);
     var energy: f64 = 0;
     var along: f64 = 0;
-    var last: f64 = 0;
     for (all) |w| {
         const k = std.math.hypot(w.k[0], w.k[1]);
-        try testing.expect(k > last);
-        last = k;
         energy += 0.5 * w.amplitude * w.amplitude;
         along += 0.5 * w.amplitude * w.amplitude * (w.k[0] * @cos(1.0) + w.k[1] * @sin(1.0)) / k;
+    }
+    for ([_]f32{ 2, 3.2, 5, 6, 9, 14 }) |wind| {
+        var last: f64 = 0;
+        for (waves(.{ .wind_speed = wind, .wind_direction = 1, .fetch = 4000 }), 0..) |w, i| {
+            const k = std.math.hypot(w.k[0], w.k[1]);
+            // The tile's first and last may round past the neighbour outside it, by half a texel's diagonal at most.
+            const slack: f64 = if (i == tiled or i == tiled + 4 * band) std.math.pi / @as(f64, tile) * @sqrt(2.0) else 0;
+            try testing.expect(k >= last - slack);
+            last = k;
+        }
     }
     // JONSWAP's significant height: 0.0016 sqrt(g F) U / g.
     const height = 0.0016 * @sqrt(gravity * s.fetch) * s.wind_speed / gravity;

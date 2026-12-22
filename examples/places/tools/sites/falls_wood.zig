@@ -55,6 +55,7 @@ pub fn place(s: *Scene) !void {
     try crown(s);
     try behind(s);
     try near(s);
+    try around(s);
 }
 
 /// Shares of what hangs over the edge, by the photo's column: beards of grass on the left and in the big mat at the
@@ -112,10 +113,11 @@ fn hang(s: *Scene) !void {
             try s.add(kinds[chosen], right, ahead, .{ .level = true, .lift = lip - 3 * scale, .turn = turn, .scale = scale });
         }
         // Single tussocks stand out from the rest into the sun, at every height, and the falls come out between them.
-        const bearded: f32 = if (x > 0.27 and x < 0.53) 0.95 else if (x > 0.66 and x < 0.84) 0.7 else if (x > 0.53 and x < 0.66) 0.35 else 0;
-        if (clear > 0.3 and s.between(0, 1) < bearded) {
+        const bearded: f32 = if (x > 0.27 and x < 0.53) 1.5 else if (x > 0.66 and x < 0.84) 1.2 else if (x > 0.53 and x < 0.66) 0.6 else 0;
+        for (0..2) |k| {
+            if (clear < 0.3 or s.between(0, 1) > bearded - @as(f32, @floatFromInt(k))) break;
             const beards = [_][]const u8{ "turf_beard_gold", "turf_beard_lime", "turf_beard_green", "turf_rust" };
-            const scale = s.between(0.7, 1.35);
+            const scale = s.between(0.75, 1.5);
             const out = s.between(1.5, 2.2);
             const down = s.between(0.1, 1.0) + 1.1 * noise.smoothstep(0.0, 0.4, noise.fbm(along / 2.7, 21.5, 74, 2, 0.5));
             try s.add(beards[@intFromFloat(s.between(0, 3.99))], e.p[0] + out * e.out[0], e.p[1] + out * e.out[1], .{ .level = true, .lift = falls.crest(0) - down - 3 * scale, .turn = facing(e.out) + s.between(-0.6, 0.6), .scale = scale });
@@ -239,6 +241,39 @@ fn near(s: *Scene) !void {
     }
     const pink = [_][2]f32{ .{ 0.572, 10 }, .{ 0.592, 10.4 }, .{ 0.63, 9.6 }, .{ 0.655, 9.8 }, .{ 0.85, 9.2 }, .{ 0.878, 9.6 }, .{ 0.72, 8.6 } };
     for (pink) |p| try s.add("herb_pink", column(p[0], p[1]), p[1], .{ .turn = s.between(0, 6.28), .scale = s.between(0.75, 0.95) });
+}
+
+/// What the photo does not show: woods to the sides and behind, for one who turns round or walks off. The sun is on the
+/// left, so there they stand back and leave the falls in the light.
+fn around(s: *Scene) !void {
+    const Growth = struct { kinds: []const []const u8, count: u32, clear: f32, low: f32, high: f32 };
+    const growth = [_]Growth{
+        .{ .kinds = &.{ "maple_dome", "maple_layered", "maple_thin", "maple_dome" }, .count = 70, .clear = 6, .low = 0.6, .high = 1.0 },
+        .{ .kinds = &.{ "maple_bush", "green_bush", "green_bush", "yellow_bush" }, .count = 130, .clear = 3, .low = 0.6, .high = 1.3 },
+        .{ .kinds = &.{ "herb_low", "herb_tall", "mugwort", "burdock", "cushion", "herb_low" }, .count = 900, .clear = 0.8, .low = 0.6, .high = 1.3 },
+    };
+    // The cliff's own rock ends right of the photo: trees stand before the bare step that goes on from it.
+    var along: f32 = 0;
+    while (along < 34) : (along += 1.7) {
+        const e = edge(along);
+        const out = s.between(3, 6);
+        const right = e.p[0] + out * e.out[0];
+        const ahead = e.p[1] + out * e.out[1];
+        if (right < wide * ahead + 9) continue;
+        try s.add(if (s.between(0, 1) < 0.5) "maple_dome" else "maple_layered", right, ahead, .{ .turn = s.between(0, 6.28), .scale = s.between(0.8, 1.15) });
+        try s.add("maple_bush", right + s.between(-2, 2), ahead - s.between(1, 2.5), .{ .turn = s.between(0, 6.28), .scale = s.between(0.6, 1.0) });
+    }
+    for (growth, 0..) |g, tier| for (0..g.count) |_| {
+        const right = s.between(-62, 48);
+        const ahead = s.between(-42, 70);
+        const from = [2]f32{ right, ahead };
+        if (falls.over(from) or @import("../site.zig").distance(&falls.lip, from) < 5 + g.clear) continue;
+        // Out of the photo, and off the glade about its camera.
+        const margin: f32 = if (tier == 0 and right < 0) 17 else g.clear;
+        if (@abs(right) < wide * @max(ahead, 0) + margin and ahead > -g.clear) continue;
+        if (std.math.hypot(right, ahead) < 1.5 * g.clear + 1) continue;
+        try s.add(g.kinds[@intFromFloat(s.between(0, 0.999) * @as(f32, @floatFromInt(g.kinds.len)))], right, ahead, .{ .turn = s.between(0, 6.28), .scale = s.between(g.low, g.high) });
+    };
 }
 
 test "the rounded lip keeps to the line, and out is towards the camera" {

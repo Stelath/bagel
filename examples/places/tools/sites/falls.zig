@@ -48,7 +48,12 @@ pub fn cover(p: [2]f32, _: f32, slope: f32) Cover {
     const rock = noise.smoothstep(0.8, 1.2, slope);
     const mossy = std.math.hypot((p[0] - mound[0]) / mound[2], (p[1] - mound[1]) / mound[3]) < 1.05;
     const moss = (1 - rock) * if (mossy) 1 else noise.smoothstep(-0.1, 0.3, noise.fbm(p[0] / 6, p[1] / 6, 32, 3, 0.5));
-    return .{ .rock = rock, .moss = moss, .litter = (1 - rock - moss) * 0.85, .meadow = (1 - rock - moss) * 0.15 };
+    // Grass over the open ground, moss showing through it; none in the cliff's own shade and spray.
+    const open = noise.smoothstep(4, 10, site.distance(&lip, p)) * if (mossy) @as(f32, 0) else 1;
+    const grass = (1 - rock) * open * (0.62 + 0.3 * noise.smoothstep(-0.3, 0.2, noise.fbm(p[0] / 4, p[1] / 4, 34, 3, 0.5)));
+    const sunny = noise.smoothstep(-0.2, 0.3, noise.fbm(p[0] / 9, p[1] / 9, 35, 3, 0.5));
+    const rest = 1 - rock - grass;
+    return .{ .rock = rock, .turf = grass * 0.16 * sunny, .straw = grass * 0.12 * sunny, .meadow = grass * (1 - 0.28 * sunny), .moss = rest * moss / @max(1 - rock, 0.001), .litter = rest * (1 - moss / @max(1 - rock, 0.001)) };
 }
 
 pub fn place(s: *Scene) !void {

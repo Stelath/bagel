@@ -1,8 +1,9 @@
 // The sea's shape at the shore (src/render/sea.zig), shared by its grid (shaders/seagrid.slang), its surface and the sand
 // it wets (shaders/sea.slang). No globals.
 import shared;
+import live;
 
-static const uint WAVES = 64;
+static const uint WAVES = 84;
 /// Four bands of BAND waves each, from wave TILED on, repeat every TILE metres, so a texture holds them. Mirrored in
 /// src/render/sea.zig.
 static const uint TILED = 14;
@@ -78,6 +79,7 @@ struct ShoreWave {
 ShoreWave shoreWave(float4 shore, float2 xz, float arrival, float depth) {
     ShoreWave o = { 0, 0, 0, 0 };
     if (depth <= 0.01 || arrival > 40 || shore.z <= 0) return o;
+    depth = min(depth, LIVE_DEEPEST);
     float s = shorePhase(shore, xz, arrival);
     float n = floor(s);
     float size = shore.z * shoreSize(xz, n) * smoothstep(40, 14, arrival);
@@ -137,38 +139,52 @@ struct Foam {
     float2 lean; // how far its bubbles' faces lean along x and z, 1 at a rim
 };
 
-/// Foam covering about `share` of the water at `p`: a lace of bubbles between round holes that grow as it thins, finer
-/// lace in its threads. Where they are finer than `pixel` metres only their share is left.
+/// Foam covering about `share` of the water at `p`: a white sheet that round holes open in, the large ones and then
+/// smaller ones in what they leave, until only flecks between them are left. Holes of radius r about one point a cell
+/// leave exp(-PI r^2) of it, so each size gets its part of the share, and where it is finer than `pixel` metres just that.
 Foam foamAt(float2 p, float share, float pixel) {
-    static const float CELL[2] = { 0.38, 0.09 };
+    static const float CELL[3] = { 0.42, 0.12, 0.03 };
+    static const float PART[3] = { 0.45, 0.3, 0.25 };
     Foam o = { 0, 0 };
     if (share <= 0.01) return o;
-    // The threads are where the two nearest cells are about as far.
-    float wide = -0.4 * log(1 - min(share, 0.98));
-    float2 bend = float2(valueNoise(p / 0.55, 4096, 87), valueNoise(p / 0.55, 4096, 88)) - 0.5;
-    float2 covers = 0;
-    float2 leans[2];
-    [unroll] for (uint i = 0; i < 2; i++) {
-        float2 q = p / CELL[i] + bend * (i == 0 ? 1.4 : 0.6);
+    // Thick here and thin there.
+    float open = -log(min(share, 0.995)) * lerp(0.35, 1.75, smoothstep(0.2, 0.8, valueNoise(p / 0.7, 4096, 98)));
+    float2 bend = float2(valueNoise(p / 0.31, 4096, 87), valueNoise(p / 0.31, 4096, 88)) - 0.5
+                + 0.6 * (float2(valueNoise(p / 0.11, 4096, 89), valueNoise(p / 0.11, 4096, 97)) - 0.5);
+    o.cover = 1;
+    [unroll] for (uint i = 0; i < 3; i++) {
+        float left = exp(-open * PART[i]);
+        float fine = smoothstep(0.2, 0.6, pixel / CELL[i]);
+        if (fine >= 1) {
+            o.cover *= left;
+            continue;
+        }
+        float radius = sqrt(open * PART[i] / PI);
+        float2 q = p / CELL[i] + bend * (i == 0 ? 0.55 : i == 1 ? 0.8 : 1.2);
         int2 at = int2(floor(q));
-        float2 near = 9;
-        float2 to = 0;
+        // The nearest hole's edge, in cells, and the way from its middle.
+        float rim = 9;
+        float2 out_way = 0;
         [loop] for (int c = 0; c < 9; c++) {
             int2 cell = at + int2(c % 3, c / 3) - 1;
             float2 off = q - float2(cell) - float2(hashCell(cell, 4096, 75 + 3 * i), hashCell(cell, 4096, 76 + 3 * i));
-            float d = length(off);
-            if (d < near.x) {
-                near = float2(d, near.x);
-                to = off;
-            } else near.y = min(near.y, d);
+            float d = length(off) - radius * lerp(0.15, 1.75, pow(hashCell(cell, 4096, 77 + 3 * i), 1.5));
+            if (d < rim) {
+                rim = d;
+                out_way = off;
+            }
         }
-        float web = 1 - smoothstep(0.55 * wide, 1.1 * wide + 0.03, near.y - near.x);
-        float fine = smoothstep(0.35, 1, pixel / CELL[i]);
-        covers[i] = lerp(web, share, fine);
-        leans[i] = to / max(near.x, 1e-3) * (1 - fine) * web;
+        float soft = max(pixel / CELL[i], i == 2 ? 0.16 : 0.07);
+        float web = smoothstep(-soft, soft, rim);
+        // Its threads are thin and let the water through; it is thick where they meet.
+        web *= lerp(0.55, 1, smoothstep(0, 0.22, rim));
+        o.cover *= lerp(web, left, fine);
+        o.lean -= (i == 0 ? 0.35 : 0.5) * (1 - fine) * web * (1 - smoothstep(0, 0.2, rim)) * out_way / max(length(out_way), 1e-3);
     }
-    o.cover = covers.x * lerp(covers.y, 1, share);
-    o.lean = 0.35 * leans[0] + 0.45 * leans[1];
+    // Bubbles of a few millimetres, no two alike.
+    float bubbles = 1 - smoothstep(0.003, 0.009, pixel);
+    if (bubbles > 0) o.cover *= lerp(1, lerp(0.62, 1.1, valueNoise(p / 0.007, 4096, 99)) * lerp(0.8, 1.1, valueNoise(p / 0.019, 4096, 100)), bubbles);
+    o.cover = saturate(o.cover);
     return o;
 }
 

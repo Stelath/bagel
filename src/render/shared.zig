@@ -89,10 +89,8 @@ pub const View = extern struct {
 pub const Wind = extern struct {
     /// xz the unit direction it blows towards, y the strength (1 at 10 m/s), w 1 / the fade's band in metres.
     field: [4]f32 = @splat(0),
-    /// sin and cos of the sway's phase, then of the branches'.
-    wave: [4]f32 = @splat(0),
-    /// sin and cos of the leaves' flutter, then the gust field's scroll in metres, wrapped by its tile.
-    flutter: [4]f32 = @splat(0),
+    /// xy the gust field's scroll in metres, wrapped by its tile; z how far into its clock's round, 0 to 1.
+    drift: [4]f32 = @splat(0),
     /// xyz where the fade is measured from, w the distance past which nothing moves.
     eye: [4]f32 = @splat(0),
 };

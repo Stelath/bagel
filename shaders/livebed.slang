@@ -6,13 +6,16 @@ import live;
 ConstantBuffer<Live> live;
 ConstantBuffer<Terrain> terrain;
 [format("r16ui")] Texture2D<uint> heights;
-RWStructuredBuffer<float> bed; // shaders/livestep.slang's
+Texture2D<float4> still; // shaders/livestep.slang's, as is
+RWStructuredBuffer<float> bed;
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void cs_main(uint3 id : SV_DispatchThreadID) {
     float2 xz = live.corner + (float2(float(id.x % LIVE_SIDE), float(id.x / LIVE_SIDE)) + 0.5) * live.cell;
-    bed[id.x] = heightAt(heights, terrain, xz);
+    float4 stream = still.Load(int3(int(id.x % LIVE_SIDE), int(id.x / LIVE_SIDE), 0));
+    float level = stream.w > 0 ? stream.x + live.level : live.map.z;
+    bed[id.x] = max(heightAt(heights, terrain, xz), level - LIVE_DEEPEST);
     float weight = 0;
     for (uint i = 0; i < live.pours; i++) {
         float2 d = (xz - live.pour[i].xy) / max(live.pour[i].z, 1.5 * live.cell);

@@ -6,8 +6,7 @@ using namespace metal;
 
 struct Wind {
     float4 field;
-    float4 wave;
-    float4 flutter;
+    float4 drift;
     float4 eye;
 };
 

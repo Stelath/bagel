@@ -115,7 +115,7 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
         w[k] = (inst.position - view.eye.xyz) + rotate(inst.rotation, v[k].position) * inst.scale;
 #ifdef WIND
         rest[k] = w[k];
-        if (moves) w[k] += windOffset(view.wind, a, m.wind, rotate(inst.rotation,v[k].position) * inst.scale, rotate(inst.rotation,v[k].pivot.xyz) * inst.scale, rotate(inst.rotation,branchRoot(v[k].pivot.w)) * inst.scale);
+        if (moves) w[k] += windOffset(view.wind, a, m.wind, inst.rotation, inst.scale, v[k].position, v[k].pivot);
 #endif
         c[k] = projectRelative(view, w[k]);
     }

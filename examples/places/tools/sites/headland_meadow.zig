@@ -39,13 +39,13 @@ pub fn place(s: *Scene) !void {
         if (pick > 0.02 + 0.98 * noise.smoothstep(-0.8, 1.2, edge)) continue;
         if (s.height(x, z) < 0.9) continue;
         // Near the path, and in drifts within the field, the stems have not come into flower.
-        const open = noise.smoothstep(4.2, 7.6, z + 0.10 * x + 1.5 * noise.fbm(x / 2.2, z / 2.2, 32, 3, 0.5)) * (1 - 0.7 * noise.smoothstep(0.15, 0.45, noise.fbm(x / 4.5, z / 3, 33, 2, 0.5)));
+        const open = noise.smoothstep(4.6, 7.4, z - 0.32 * x + 1.5 * noise.fbm(x / 2.2, z / 2.2, 32, 3, 0.5)) * (1 - 0.7 * noise.smoothstep(0.15, 0.45, noise.fbm(x / 4.5, z / 3, 33, 2, 0.5)));
         const k = rng.float(f32);
         const kind = if (k < open) (if (k < 0.45 * open) "fireweed_stand_a" else if (k < 0.85 * open) "fireweed_stand_b" else "fireweed_stand_c") else if (rng.float(f32) < 0.5) "fireweed_green_a" else "fireweed_green_b";
         try s.add(kind, x, z, .{ .scale = size, .turn = t });
         // Single stems in flower or in seed stand out of the leaves.
         if (k >= open and rng.float(f32) < 0.26) {
-            const single = ([_][]const u8{ "fireweed_late", "fireweed_tall", "fireweed_late", "fireweed_seed" })[rng.uintLessThan(usize, 4)];
+            const single = ([_][]const u8{ "fireweed_young", "fireweed_late", "fireweed_young", "fireweed_seed", "fireweed_young" })[rng.uintLessThan(usize, 5)];
             try s.add(single, x + 0.3, z, .{ .scale = 0.9 * size, .turn = t });
         }
     };

@@ -154,7 +154,7 @@ void walk(uint index, uint lane, Instance inst, BakedMesh mesh, float3 centre, f
     float nearest = max(length(centre - view.eye.xyz) - radius, view.near);
 #ifdef WIND
     WindAt a = windOf(inst, mesh);
-    wind_tilt = a.s * (mesh.wind.x + mesh.wind.y) * TILT_BEND + a.s * (mesh.wind.z * TILT_BRANCH + mesh.wind.w * 0.18);
+    wind_tilt = a.s * (mesh.wind.x + mesh.wind.y) * TILT_BEND + a.s * (mesh.wind.z * TILT_BRANCH + mesh.wind.w * 0.28);
 #endif
     for (uint c = mesh.cluster_base + lane; c < mesh.cluster_base + mesh.cluster_count; c += WALK_LANES) {
         Selectable cl = clusters[c];

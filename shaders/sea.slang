@@ -84,6 +84,14 @@ float strided(float k, float stride) {
     return 1 - smoothstep(1.6, 3.2, k * stride);
 }
 
+/// How the shore's ground rises along x and z about `uv` of its map.
+float2 groundRise(float2 uv) {
+    float2 texel = float2(1.0 / 1024, 0);
+    float2 rise = float2(shore_map.SampleLevel(sky_sampler, uv + texel, 0).g - shore_map.SampleLevel(sky_sampler, uv - texel, 0).g,
+        shore_map.SampleLevel(sky_sampler, uv + texel.yx, 0).g - shore_map.SampleLevel(sky_sampler, uv - texel.yx, 0).g);
+    return rise * (0.5 * sea.map.y / texel.x);
+}
+
 /// The share of the water at a point that is white, all of it decided here; `foamAt` draws the bubbles. `breaker` is
 /// `ShoreWave.foam`, `ring` how near the surface what stands in the sea is, `behind` the metres of height by which the
 /// run-up's edge has passed the point, below 0 for not yet.
@@ -125,6 +133,8 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
         s.foam = lerp(s.foam, shape.a, share);
         drift = share * live_flow.SampleLevel(sky_sampler, liveUv(live, from), 0).rg;
     }
+    // A sheet of water a few millimetres deep lies on the ground as the film past its edge does.
+    if (under < 0.04) rise = lerp(groundRise(mapUv(sea, p.xz)), rise, smoothstep(0.005, 0.04, under));
 
     // The slopes a pixel resolves, and the variance of those it does not. Breaking waves leave slicks in the shallows, and
     // short waves draw together on a crest that runs under them and apart in the trough.
@@ -240,6 +250,8 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
     sigma *= lerp(1, STEEPER, smoothstep(1, 12, along));
     static const float AT[5] = { 0.0469, 0.2308, 0.5, 0.7692, 0.9531 };
     static const float WEIGHT[5] = { 0.1185, 0.2393, 0.2844, 0.2393, 0.1185 };
+    // None that shows faces away: what stands before it would hide it.
+    slope -= to * max(dot(slope, to) - v.y / length(v.xz) - 1.5 * sigma, 0);
     float least = clamp((dot(slope, to) - v.y / length(v.xz)) / sigma, -3, 2);
     float3 reflected = 0;
     float seen = 0;
@@ -262,14 +274,7 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
         seen += share;
         n += share * facet;
     }
-    if (seen <= 1e-5) {
-        // A back the eye cannot see, at a wave's edge: its rim.
-        n = normalize(float3(to.x, 0.2, to.y));
-        reflected = skyDiffuse(normalize(float3(-to.x, 0.3, -to.y)), false);
-        seen = 1;
-        mirror = 1;
-    }
-    float fresnel = mirror / seen;
+    float fresnel = mirror / max(seen, 1e-6);
     reflected *= kept / max(mirror, 1e-6);
     n = normalize(n);
     if (away < TRACE_END) {
@@ -327,15 +332,16 @@ float4 wetted(float2 at, float4 c, float3 q) {
     float damp = dampAt(sea.tile.z, q.xz, h);
     float left = exp(-edge.y / LIVE_DRAIN);
     float white = foamAmount(0, 0, edge.x - h);
-    float2 drift = 0;
     float share = liveShare(live, q.xz);
     if (share > 0) {
         float2 at_live = liveUv(live, q.xz);
-        float4 flow = live_flow.SampleLevel(sky_sampler, at_live, 0);
+        // Its edge is ragged, not the cells' steps.
+        float2 off = 1.5 * (float2(valueNoise(q.xz / 0.21, 4096, 103), valueNoise(q.xz / 0.21, 4096, 104)) - 0.5);
+        float4 flow = 0;
+        [unroll] for (int i = 0; i < 4; i++) flow += 0.25 * live_flow.SampleLevel(sky_sampler, at_live + (off + float2(i & 1, i >> 1) * 1.6 - 0.8) / float(LIVE_SIDE), 0);
         left = lerp(left, flow.b, share);
         damp = lerp(damp, flow.a, share);
         white = lerp(white, live_shape.SampleLevel(sky_sampler, at_live, 0).a, share);
-        drift = share * flow.rg;
     }
     float3 v = normalize(view.eye.xyz - q);
     float3 bg = soaked(c.rgb, q, damp);
@@ -344,22 +350,27 @@ float4 wetted(float2 at, float4 c, float3 q) {
     // The film lies on the ground alone, not on what stands on it.
     float film = left * (1 - smoothstep(0.05, 0.12, abs(h - ground)));
     if (film > 0.01) {
-        float3 up = float3(0, 1, 0);
-        float fresnel = fresnelSchlick(saturate(v.y), float3(0.02)).x * film;
+        // It runs down the beach, and is as smooth as it is thin.
+        float2 fall = groundRise(uv) + 0.012 * left * (float2(valueNoise(q.xz / 0.3, 4096, 101), valueNoise(q.xz / 0.3, 4096, 102)) - 0.5) * sea.grid.w;
+        float3 up = normalize(float3(-fall.x, 1, -fall.y));
+        float cosine = saturate(dot(v, up));
+        float fresnel = fresnelSchlick(cosine, float3(0.02)).x * film;
         float3 r = reflect(-v, up);
+        r = normalize(float3(r.x, max(r.y, 0.02), r.z));
         float3 reflected = skyDiffuse(r, false) * skyKept(q);
         float3 hit;
         float fade;
-        if (trace(view, scene, depth, q + 0.04 * up, r, gradientNoise(at + 5.588238 * float(shadow.frame & 63)), hit, fade)) reflected = lerp(reflected, hit, fade);
+        if (trace(view, scene, depth, q + float3(0, 0.04, 0), r, gradientNoise(at + 5.588238 * float(shadow.frame & 63)), hit, fade)) reflected = lerp(reflected, hit, fade);
         float3 l = sky.sun_direction.xyz;
-        float3 light = skyIrradiance(up);
+        float3 light = skyIrradiance(float3(0, 1, 0));
         uint cascade;
         float sunlit = sunVisibility(q, up, cascade);
-        float3 sun = sky.sun_illuminance.rgb * sunlit * saturate(l.y);
+        float facing = saturate(dot(up, l));
+        float3 sun = sky.sun_illuminance.rgb * sunlit * facing;
         float3 mid = normalize(v + l);
-        float3 glint = distributionGGX(saturate(mid.y), FILM_ALPHA) * visibilitySmithGGX(max(v.y, 1e-3), saturate(l.y), FILM_ALPHA) * fresnelSchlick(saturate(dot(v, mid)), float3(0.02)) * sun * film;
-        // A thin line of foam at the water's edge.
-        Foam foam = foamOn(q.xz, drift, water.time, white, length(view.eye.xyz - q) / view.proj_px / sqrt(max(v.y, 0.05)));
+        float3 glint = distributionGGX(saturate(dot(mid, up)), FILM_ALPHA) * visibilitySmithGGX(max(cosine, 1e-3), facing, FILM_ALPHA) * fresnelSchlick(saturate(dot(v, mid)), float3(0.02)) * sun * film;
+        // A thin line of foam at the water's edge, and what the water left lying.
+        Foam foam = foamAt(q.xz, white, length(view.eye.xyz - q) / view.proj_px / sqrt(max(v.y, 0.05)));
         float3 surface = lerp(fresnel * reflected + glint, foamLight(foam, up, l, sky.sun_illuminance.rgb * sunlit, light), foam.cover);
         float3 haze = applyHaze(0, q);
         bg = applyHaze(surface, q) + (1 - fresnel) * (1 - foam.cover) * (bg - haze);

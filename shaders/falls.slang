@@ -28,7 +28,7 @@ Texture2D<float> depth; // this frame's, reversed
 static const uint SHEETS = 4 * 64;
 static const uint BLOCKS = SHEETS + 4 * 64;
 static const uint BLOCK = 256;
-static const uint PATHS = BLOCKS + 768;
+static const uint PATHS = BLOCKS + 1536;
 static const uint PER_STRAND = 32;
 static const uint STEPS = 8;
 static const uint PATH = 1 + 3 * STEPS;
@@ -182,7 +182,7 @@ float3 waterLight(float3 p, float3 out_dir, float sun) {
     float forward = (1 - g * g) / (4 * PI * pow(1 + g * g - 2 * g * c, 1.5));
     float phase = 0.10 + 0.10 * (1 - c) + 0.8 * forward;
     float3 open = skyIrradiance(normalize(out_dir + float3(0, 0.6, 0)));
-    float3 ambient = lerp(giAt(p), open, 0.6);
+    float3 ambient = lerp(giAt(p), open, 0.4);
     return sky.sun_illuminance.rgb * sun * phase + ambient * (0.8 / PI);
 }
 
@@ -248,7 +248,9 @@ DropOut vs_drop(uint vid : SV_VertexID) {
     // The drop's own way: a rough bell, most of them keeping near their thread.
     float2 own = float2(next(h) + next(h) - 1, next(h) + next(h) - 1);
     float far = next(h);
-    own *= lerp(0.2, 1.8, far * far * far);
+    // Nearly half keep to their rope all the way down; the rest are flung wide, a few of them very wide.
+    bool roped = next(h) < 0.45;
+    own *= roped ? 0.16 : lerp(0.35, 2.0, far * far * far);
     float2 shared_way = float2(wander(left * 2.1, salt + 2), wander(left * 1.7, salt + 3));
     float slip = (1 - exp(-0.5 * air)) / 0.5;
     // What is thrown sideways the air soon stops, the finer the sooner; from then on it wanders with the air.
@@ -259,7 +261,7 @@ DropOut vs_drop(uint vid : SV_VertexID) {
     // It leaves the lip gathered and opens as it falls.
     float open = lerp(0.4, 1, smoothstep(0, 0.4, air));
     float2 aside = float2(s.width * 0.18 * open + s.spread * 0.5 * slip, s.width * 0.12 + s.spread * 0.4 * slip) * shared_way
-                 + own * loose * float2(1.15, 0.7) * (s.width * 0.25 + thrown + stirred) + eddy * stirred;
+                 + own * loose * float2(1.15, 0.7) * (s.width * 0.25 + thrown + stirred) + eddy * stirred * (roped ? 0.4 : 1);
     float3 off = across * aside.x + outward * aside.y;
     if (way.kind == ROCK) off += way.drift * (0.02 - dot(off, way.drift)); // it keeps to the face
     float3 p = way.at + off;
@@ -273,7 +275,7 @@ DropOut vs_drop(uint vid : SV_VertexID) {
 
     // Few large lumps and many small drops.
     float u = next(h);
-    float r = lerp(0.0036, 0.0125, u * u * u * u) * lerp(1, 0.45, fine) * s.grown * sqrt(fade);
+    float r = lerp(0.0017, 0.0070, u * u * u * u * u) * lerp(1, 0.45, fine) * s.grown * sqrt(fade);
     // Near the lip the lengths of a thread, drawn out as the water gains speed.
     float thin = 1 - loose;
     float half_length = r + 0.5 * SHUTTER * length(vel) + thin * 0.10;
@@ -315,7 +317,7 @@ DropOut vs_drop(uint vid : SV_VertexID) {
     float2 corner = corners[vid % 3] * max(margin.x, margin.y);
     o.uv = corner;
     o.position = projectRelative(view, p + side * (corner.x * r_drawn) + axis * (corner.y * l_drawn) - view.eye.xyz);
-    float glint = 0.12 + 2.0 * pow(next(h), 3);
+    float glint = 0.10 + 3.4 * pow(next(h), 5);
     // The first corner's colour is the triangle's.
     if (vid % 3 == 0) {
         float sun = sunAt(p);
@@ -416,7 +418,7 @@ HazeOut vs_haze(uint vid : SV_VertexID) {
         float w = s.width * 0.75 + s.spread * slip * 1.4 + 0.15 * t + 0.04;
         p = mid + normalize(cross(float3(0, 1, 0), to_eye)) * (w * x);
         o.uv = float2(x, t);
-        o.what = float4(0, float(i), min(s.drops * 4.5e-6 / max(w, 0.05), 0.36), w);
+        o.what = float4(0, float(i), min(s.drops * 0.8e-6 / max(w, 0.05), 0.09), w);
         o.colour = waterLight(mid, outward, sunAt(mid));
     } else {
         float slip = (1 - exp(-0.5 * path.strike)) / 0.5;

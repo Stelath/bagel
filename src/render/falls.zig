@@ -72,13 +72,13 @@ comptime {
 pub const max_strands = 64;
 pub const max_sheets = 64;
 const block = 256;
-const max_blocks = 768;
+const max_blocks = 1536;
 const sheets_at = 4 * max_strands;
 const blocks_at = sheets_at + 4 * max_sheets;
 const paths_at = blocks_at + max_blocks;
 const sections = 12;
 /// Every drop is drawn where a metre is this many pixels or more, a share of them in proportion where it is fewer.
-const full_scale = 40.0;
+const full_scale = 30.0;
 /// Seconds after which the shader's clock starts again, so that a drop's time keeps its precision.
 /// shortcut: the drops jump once each wrap, over an hour; blend two clocks if anyone sees it.
 const clock = 4096.0;
