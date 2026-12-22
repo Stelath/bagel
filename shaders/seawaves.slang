@@ -62,7 +62,7 @@ float shorePhase(float4 shore, float2 xz, float arrival) {
 }
 
 float shoreSize(float2 xz, float wave) {
-    return lerp(0.35, 1.25, smoothstep(0.15, 0.85, valueNoise(xz / 9 + 7.31 * fmod(wave, 512), 1024, 72)));
+    return lerp(0.25, 1.3, smoothstep(0.2, 0.8, valueNoise(xz / 7 + 7.31 * fmod(wave, 512), 1024, 72)));
 }
 
 struct ShoreWave {

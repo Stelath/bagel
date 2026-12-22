@@ -35,7 +35,7 @@ static const uint RELIEF_STEPS = 12;
 static const float RELIEF_END = 600;
 /// Slope variance and area, in square metres, of one of the ripples' facets that flash in the sun.
 static const float FACET_SPREAD = 0.0012;
-static const float FACET_AREA = 0.0001;
+static const float FACET_AREA = 0.000025;
 /// Metres from the eye past which reflections are the sky's alone.
 static const float TRACE_END = 160;
 
@@ -106,8 +106,29 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
     float deep = max(-m.g, 0);
     float under = max(p.y - bed.y, 0);
 
-    // The slopes a pixel resolves, and the variance of those it does not.
+    // The waves that run in, where the water seen here comes from.
+    ShoreWave s = shoreWave(sea.shore, p.xz, m.r, deep);
+    float2 rise = s.slope * m.ba;
+    float2 drift = 0;
+    float share = liveShare(live, p.xz);
+    float2 from = p.xz;
+    if (share > 0) {
+        [unroll] for (uint j = 0; j < 2; j++) {
+            float2 flow = live_flow.SampleLevel(sky_sampler, liveUv(live, from), 0).rg;
+            from = p.xz - share * liveLean(flow, live_shape.SampleLevel(sky_sampler, liveUv(live, from), 0).r + deep);
+        }
+        float4 shape = live_shape.SampleLevel(sky_sampler, liveUv(live, from), 0);
+        s.height = lerp(s.height, shape.r, share);
+        rise = lerp(rise, shape.gb, share);
+        s.foam = lerp(s.foam, shape.a, share);
+        drift = share * live_flow.SampleLevel(sky_sampler, liveUv(live, from), 0).rg;
+    }
+
+    // The slopes a pixel resolves, and the variance of those it does not. Breaking waves leave slicks in the shallows, and
+    // short waves draw together on a crest that runs under them and apart in the trough.
     float chop = lerp(gusts(p.xz), 0.95, smoothstep(8, 40, along)) * sea.grid.w;
+    chop *= lerp(lerp(0.45, 1, smoothstep(0.3, 0.7, valueNoise(p.xz / 5, 4096, 92))), 1, smoothstep(1.5, 7, m.r));
+    chop *= clamp(1.15 + 1.8 * s.height / max(deep, 0.2), 0.6, 2);
     // The long waves' slope, and where the water they moved here rests.
     float2 rest = p.xz - eye.xz;
     float2 carried = 0;
@@ -153,6 +174,7 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
         rest -= to * (u * near);
     }
     float2 slope = 0;
+    float2 lift = 0; // of those waves here, and its variance
     float level = lerp(0.9, 1, smoothstep(0.08, 0.5, v.y));
     float3 spread = sea.variance.xyz * chop * chop * shallow(sea.variance.w, deep);
     // Any wave can stand in a ray's way, also those the pixel resolves.
@@ -169,21 +191,32 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
         // slant the faces turned to it would cover too few pixels. The rest is roughness.
         float shaped = chop * lerp(level, 1, i >= TILED && i < TILED + 4 * BAND ? near * strided(k, stride) : 0);
         a *= i < LIFTING ? lerp(shaped, sea.grid.w, lifted(k, spacing)) : shaped;
-        slope -= a * sin(dot(w.xy, rest) + w.w) * w.xy;
+        float2 turn;
+        sincos(dot(w.xy, rest) + w.w, turn.x, turn.y);
+        slope -= a * turn.x * w.xy;
+        lift += float2(a * turn.y, 0.5 * a * a);
         spread -= 0.5 * a * a * float3(w.x * w.x, w.y * w.y, w.x * w.y);
     }
-    ShoreWave s = shoreWave(sea.shore, p.xz, m.r, deep);
-    float2 rise = s.slope * m.ba;
-    float2 drift = 0;
-    float share = liveShare(live, p.xz);
-    if (share > 0) {
-        float2 at_live = liveUv(live, p.xz);
-        float4 shape = live_shape.SampleLevel(sky_sampler, at_live, 0);
-        rise = lerp(rise, shape.gb, share);
-        s.foam = lerp(s.foam, shape.a, share);
-        drift = share * live_flow.SampleLevel(sky_sampler, at_live, 0).rg;
-    }
+    // A sum of sines is as round above as below. Wind waves are sharp at their crests and flat between them.
+    slope *= clamp(1.15 + 0.5 * lift.x / sqrt(max(lift.y, 1e-8)), 0.35, 2.2);
+    // None stands steeper than about 25 degrees: it would break.
+    slope /= sqrt(1 + dot(slope, slope) / 0.08);
     slope += rise * sea.grid.w;
+    // On a steep front, what floats on it is laid down its face.
+    float2 skin = from + m.ba * (1.3 * s.height);
+    // Water that has broken is all lumps, under its foam and after it.
+    float churn = smoothstep(0, 0.35, s.foam) * sea.grid.w;
+    if (churn > 0) {
+        float facing = pixel / max(dot(normalize(float3(-slope.x, 1, -slope.y)), v), 0.05);
+        float2 c = skin;
+        [unroll] for (uint i = 0; i < 2; i++) {
+            float size = i == 0 ? 0.22 : 0.08;
+            float kept = 1 - smoothstep(0.5, 2, facing / size);
+            float2 lump = float2(valueNoise(c / size, 4096, 93 + 2 * i), valueNoise(c / size, 4096, 94 + 2 * i)) - 0.5;
+            slope += 1.1 * churn * kept * lump;
+            spread.xy += 0.05 * churn * (1 - kept);
+        }
+    }
     spread.xy = max(spread.xy, 4e-5) + 0.03 * s.foam;
     spread.z = clamp(spread.z, -0.9 * sqrt(spread.x * spread.y), 0.9 * sqrt(spread.x * spread.y));
 
@@ -266,7 +299,7 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
     // Foam rides the breakers, and rings whatever stands in the sea.
     float ground = shore_map.SampleLevel(sky_sampler, mapUv(sea, bed.xz), 0).g + sea.map.z;
     float ring = (1 - smoothstep(0.01, 0.07, under)) * smoothstep(0.1, 0.25, bed.y - ground);
-    Foam foam = foamOn(p.xz, drift, water.time, foamAmount(s.foam, ring, -1), pixel / sqrt(max(dot(n, v), 0.05)));
+    Foam foam = foamOn(skin, drift, water.time, foamAmount(s.foam, ring, -1), pixel / sqrt(max(dot(n, v), 0.05)));
     float3 white = foamLight(foam, n, l, sun, around);
 
     float3 haze0 = applyHazeUv(0, p, uv);

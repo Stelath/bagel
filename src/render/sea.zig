@@ -251,7 +251,7 @@ pub const Sea = struct {
                 .color_format = null,
                 .depth = .{ .compare = .greater, .write = true },
                 .cull_mode = .none,
-                .bindings = &.{ .uniform, .uniform, .texture, .sampler, .uniform, .texture },
+                .bindings = &.{ .uniform, .uniform, .texture, .sampler, .uniform, .texture, .texture },
             }),
             .grid_sampler = try d.createSampler(.{ .mip_filter = .nearest, .address_mode = .clamp_to_edge }),
         };
@@ -276,7 +276,7 @@ pub const Sea = struct {
         return .{
             .grid = grid,
             .depth = try d.createTexture(desc),
-            .grid_group = try d.createBindGroup(self.grid_pipeline, &.{ .{ .buffer = view }, .{ .buffer = self.uniform }, .{ .texture = self.shore_map }, .{ .sampler = self.grid_sampler }, .{ .buffer = live.uniform }, .{ .texture = live.shape } }),
+            .grid_group = try d.createBindGroup(self.grid_pipeline, &.{ .{ .buffer = view }, .{ .buffer = self.uniform }, .{ .texture = self.shore_map }, .{ .sampler = self.grid_sampler }, .{ .buffer = live.uniform }, .{ .texture = live.shape }, .{ .texture = live.flow } }),
             .group = try d.createBindGroup(self.pipelines[0], &([_]gpu.Resource{
                 .{ .buffer = view },  .{ .buffer = self.medium },     .{ .buffer = self.uniform }, .{ .texture = scene },              .{ .texture = depth },
                 .{ .texture = grid }, .{ .texture = self.shore_map }, .{ .texture = self.bands },  .{ .sampler = self.bands_sampler },

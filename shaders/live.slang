@@ -46,6 +46,15 @@ float liveShare(Live live, float2 xz) {
     return live.on * smoothstep(8, 28, side);
 }
 
+/// Seconds the sea is drawn ahead of its own flow: crests, which run faster than the troughs before them, lean over and
+/// their fronts stand up, as a height for every place cannot.
+static const float LIVE_LEAN = 0.2;
+
+/// How far from its cell water that is `deep` metres deep and moves at `flow` is drawn.
+float2 liveLean(float2 flow, float deep) {
+    return LIVE_LEAN * smoothstep(0.03, 0.15, deep) * flow;
+}
+
 float2 liveUv(Live live, float2 xz) {
     return (xz - live.corner) / (live.cell * float(LIVE_SIDE));
 }
