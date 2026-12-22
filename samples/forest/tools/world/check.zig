@@ -62,7 +62,7 @@ pub fn report(gpa: std.mem.Allocator, out: *std.Io.Writer, w: World, written: wo
         counts[0], counts[@backingInt(placement.Kind.beech)], counts[1], 100 * pct(counts[1], @floatFromInt(w.requested_trees)), counts[2], counts[3], w.placed.tree_candidates, w.placed.tree_threshold,
     });
 
-    try out.print("birch {d}, pasture oak {d}, field beech {d}\n", .{ counts[@backingInt(placement.Kind.birch)], counts[@backingInt(placement.Kind.pasture_oak)], counts[@backingInt(placement.Kind.field_beech)] });
+    try out.print("birch {d}, pasture oak {d}, field beech {d}, alder {d}, dome {d}, layered {d}\n", .{ counts[@backingInt(placement.Kind.birch)], counts[@backingInt(placement.Kind.pasture_oak)], counts[@backingInt(placement.Kind.field_beech)], counts[@backingInt(placement.Kind.alder)], counts[@backingInt(placement.Kind.dome_tree)], counts[@backingInt(placement.Kind.layered_tree)] });
     try out.print("understory: {d} ferns, {d} stumps\n", .{ counts[@backingInt(placement.Kind.fern)], counts[@backingInt(placement.Kind.stump)] });
     const side = w.grid.side;
     const per = try gpa.alloc(u32, side * side);

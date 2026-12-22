@@ -45,7 +45,7 @@ pub fn build(b: *std.Build) void {
     const undergrowth = [_][]const u8{ "burdock", "thicket", "strapleaf", "mugwort", "cushion", "elder" };
     // The meadow's flowers and seed heads, modelled by tools/meadow_plants.py.
     const meadow = [_][]const u8{ "meadow_foxtail", "meadow_bloom", "meadow_lily", "meadow_buttercup", "meadow_panicle" };
-    const count = base.len + 2 + @as(usize, @intFromBool(mixed)) + @as(usize, if (reference) 20 else 0);
+    const count = base.len + 2 + @as(usize, @intFromBool(mixed)) + @as(usize, if (reference) 24 else 0);
     const all = b.allocator.alloc(bagel.MeshSource, count + extra.len + undergrowth.len + 1 + meadow.len) catch @panic("OOM");
     var meshes = all[0..count];
     @memcpy(meshes[0..base.len], base);
@@ -142,6 +142,11 @@ pub fn build(b: *std.Build) void {
             .max_texture_size = 1024,
         };
         meshes[26] = .{ .name = "field_beech", .source = need(b, root, foliagePath(b, root, "field_beech")), .wood_error = 2, .foliage_error = 1.25, .max_texture_size = 2048 };
+        // Made by tools/convert_reference.sh; the field beech stands in where they have not been.
+        for ([_][]const u8{ "alder", "dome_tree", "layered_tree", "airy_tree" }, 27..) |name, i| {
+            const made = b.fmt("converted/foliage/{s}.glb", .{name});
+            meshes[i] = .{ .name = name, .source = need(b, root, if (have(b, root, made)) made else foliagePath(b, root, "field_beech")), .wood_error = 2, .foliage_error = 1.25, .max_texture_size = 2048 };
+        }
         meshes[12] = .{ .name = "log", .source = need(b, root, "fab/mossy_tree_log_rdkeg_gltf_high/Mossy_Tree_Log_rdkeg_High.gltf"), .max_texture_size = 2048, .triangle_budget = 60000 };
         meshes[13] = .{ .name = "outcrop", .source = need(b, root, "fab/mossy_rock_formation_plfhy_gltf_high/Mossy_Rock_Formation_plFhY_High.gltf"), .max_texture_size = 2048, .triangle_budget = 85000 };
     }
@@ -408,7 +413,7 @@ const WorldBake = struct {
 
     /// The world's kinds in its canopy, each with its mesh's index in `blobs`: not shrubs and rocks, which instances
     /// beyond the hand-over draw at under a pixel, so in the canopy would cover meadows as forest.
-    const canopy_kinds = [_]struct { []const u8, usize }{ .{ "broadleaf", 0 }, .{ "conifer", 1 }, .{ "beech", 6 }, .{ "birch", 7 }, .{ "pasture_oak", 8 }, .{ "field_beech", 26 } };
+    const canopy_kinds = [_]struct { []const u8, usize }{ .{ "broadleaf", 0 }, .{ "conifer", 1 }, .{ "beech", 6 }, .{ "birch", 7 }, .{ "pasture_oak", 8 }, .{ "field_beech", 26 }, .{ "alder", 27 }, .{ "dome_tree", 28 }, .{ "layered_tree", 29 }, .{ "airy_tree", 30 } };
 
     /// Generates a world `size` metres a side; returns the step and the folder.
     fn generate(w: WorldBake, b: *std.Build, size: u32) struct { *std.Build.Step.Run, std.Build.LazyPath } {

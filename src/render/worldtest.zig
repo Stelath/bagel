@@ -623,7 +623,7 @@ pub const WorldTest = struct {
             const z = origin + @as(f32, @floatFromInt(k)) * spacing / 2 - meadow_centre[1];
             const half: f32 = tree_side * spacing / 4;
             const top: f32, const cover: u8 = if (@abs(x) < half and @abs(z) < half) .{ tree_top, tree_cover } else if (x * x + z * z < meadow_radius * meadow_radius) .{ 0, 0 } else .{ canopy_top, 255 };
-            shape[k * side + i] = .{ @intFromFloat(top / format.canopy_height_unit), cover, 85, 200 };
+            shape[k * side + i] = .{ @intFromFloat(top / format.canopy_height_unit), cover, 128, 128 };
         };
         try r.drawCanopy(a, std.mem.sliceAsBytes(shape), std.mem.sliceAsBytes(look), w.radius - r.far.handover_band);
         const s = &r.streamed.?;

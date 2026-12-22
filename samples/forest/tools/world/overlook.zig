@@ -306,27 +306,51 @@ pub const Cover = struct { weight: f32 = 0, wood: f32 = 0, shrub: f32 = 0, rock:
 const vista_field = [_][2]f32{ .{ 0, 152 }, .{ 15, 158 }, .{ 30, 154 }, .{ 33, 48 }, .{ 36, 27 }, .{ 45, 22 }, .{ 57, 18 }, .{ 66, 19 }, .{ 75, 25 }, .{ 90, 28 }, .{ 110, 32 }, .{ 122, 38 }, .{ 135, 47 }, .{ 146, 74 }, .{ 158, 92 }, .{ 170, 108 }, .{ 180, 150 }, .{ 240, 300 }, .{ 255, 340 }, .{ 270, 390 }, .{ 300, 420 }, .{ 315, 400 }, .{ 330, 350 }, .{ 345, 335 }, .{ 352, 190 } };
 const bank_field = [_][2]f32{ .{ 0, 45 }, .{ 30, 48 }, .{ 90, 60 }, .{ 120, 120 }, .{ 210, 190 }, .{ 225, 178 }, .{ 240, 172 }, .{ 255, 112 }, .{ 268, 74 }, .{ 285, 72 }, .{ 300, 58 }, .{ 312, 40 }, .{ 330, 36 }, .{ 345, 40 } };
 
-const Glade = struct { a: f32, r: f32, across: f32, deep: f32 };
-/// Fields in the far woods: azimuth and range of the middle, half width across and in depth, all metres but the first.
+const Glade = struct { a: f32, r: f32, across: f32, deep: f32, rough: f32 = 0.3 };
+/// Fields in the far woods: azimuth and range of the middle, half width across and in depth in metres, and how far the
+/// wood's edge wanders: little about a mown field, enough about the openings on the hill to break them up.
 const vista_glades = [_]Glade{
-    .{ .a = 340, .r = 905, .across = 125, .deep = 75 },  .{ .a = 348, .r = 975, .across = 95, .deep = 55 },
-    .{ .a = 357, .r = 1230, .across = 130, .deep = 60 }, .{ .a = 5, .r = 1330, .across = 80, .deep = 40 },
-    .{ .a = 310, .r = 1330, .across = 150, .deep = 95 }, .{ .a = 331, .r = 700, .across = 55, .deep = 22 },
-    .{ .a = 29, .r = 1690, .across = 80, .deep = 120 },  .{ .a = 32, .r = 1880, .across = 55, .deep = 90 },
-    .{ .a = 26, .r = 2030, .across = 42, .deep = 60 },   .{ .a = 37, .r = 1720, .across = 90, .deep = 60 },
-    .{ .a = 19, .r = 1720, .across = 30, .deep = 40 },   .{ .a = 7, .r = 2650, .across = 130, .deep = 60 },
-    .{ .a = 253, .r = 1520, .across = 80, .deep = 60 },  .{ .a = 247, .r = 1290, .across = 60, .deep = 40 },
-    .{ .a = 258, .r = 1230, .across = 60, .deep = 35 },  .{ .a = 232, .r = 1090, .across = 55, .deep = 30 },
+    .{ .a = 337.5, .r = 880, .across = 62, .deep = 48 },
+    .{ .a = 341, .r = 915, .across = 70, .deep = 66 },
+    .{ .a = 344.6, .r = 960, .across = 60, .deep = 44 },
+    .{ .a = 330, .r = 1130, .across = 62, .deep = 52 },
+    .{ .a = 357, .r = 1230, .across = 130, .deep = 60 },
+    .{ .a = 5, .r = 1330, .across = 80, .deep = 40 },
+    .{ .a = 310, .r = 1330, .across = 150, .deep = 95 },
+    .{ .a = 329, .r = 700, .across = 45, .deep = 20 },
+    .{ .a = 31, .r = 1580, .across = 46, .deep = 95, .rough = 0.8 },
+    .{ .a = 29.4, .r = 1700, .across = 44, .deep = 75, .rough = 1 },
+    .{ .a = 32.6, .r = 1770, .across = 52, .deep = 90, .rough = 1 },
+    .{ .a = 34.4, .r = 1920, .across = 56, .deep = 110, .rough = 1 },
+    .{ .a = 36.2, .r = 2080, .across = 56, .deep = 110, .rough = 1 },
+    .{ .a = 38.4, .r = 2250, .across = 66, .deep = 105, .rough = 0.8 },
+    .{ .a = 40.8, .r = 1950, .across = 26, .deep = 90, .rough = 0.8 },
+    .{ .a = 27, .r = 1960, .across = 24, .deep = 45, .rough = 0.8 },
+    .{ .a = 24, .r = 2080, .across = 30, .deep = 34, .rough = 0.8 },
+    .{ .a = 19, .r = 1720, .across = 24, .deep = 40, .rough = 0.8 },
+    .{ .a = 7, .r = 2650, .across = 130, .deep = 60 },
+    .{ .a = 253, .r = 1520, .across = 80, .deep = 60 },
+    .{ .a = 247, .r = 1290, .across = 60, .deep = 40 },
+    .{ .a = 258, .r = 1230, .across = 60, .deep = 35 },
+    .{ .a = 232, .r = 1090, .across = 55, .deep = 30 },
 };
 const bank_glades = [_]Glade{ .{ .a = 216, .r = 262, .across = 48, .deep = 26 }, .{ .a = 226, .r = 300, .across = 26, .deep = 14 } };
 
-fn glade(list: []const Glade, p: Polar, ragged: f32) f32 {
-    var open: f32 = 0;
+/// Metres the turf runs in under a wood's outer crowns, so that no bare soil shows below them.
+const under = 9;
+
+/// How open the glades of `list` leave the wood at `p`, and how far their turf does.
+fn glade(list: []const Glade, p: Polar, ragged: f32, wander: f32) [2]f32 {
+    var open = [2]f32{ 0, 0 };
     for (list) |g| {
         const turn = @mod(p.a - g.a + 180, 360) - 180;
         const u = turn * std.math.rad_per_deg * p.r / g.across;
         const v = (p.r - g.r) / g.deep;
-        open = @max(open, noise.smoothstep(1.12, 0.94, @sqrt(u * u + v * v) + 0.22 * ragged));
+        const size = @min(g.across, g.deep);
+        // Metres outside the edge, about.
+        const out = (@sqrt(u * u + v * v) - 1) * size + g.rough * (10 * ragged + 70 * wander);
+        open[0] = @max(open[0], noise.smoothstep(4, -4, out));
+        open[1] = @max(open[1], noise.smoothstep(under + 4, under - 4, out));
     }
     return open;
 }
@@ -371,8 +395,11 @@ pub fn cover(x: f32, z: f32) Cover {
     if (v.r < reach) {
         const field = around(&vista_field, v.a);
         const loose = @min(1, field / 120);
-        const outside = noise.smoothstep(-2, 5 + 7 * loose, v.r - field + 22 * loose * ragged);
-        const open = @max(1 - outside, glade(&vista_glades, v, ragged + 2.6 * noise.fbm(x / 88, z / 88, 654, 2, 0.5)));
+        const past_field = v.r - field + 22 * loose * ragged;
+        const outside = noise.smoothstep(-2, 5 + 7 * loose, past_field);
+        const glades = glade(&vista_glades, v, ragged, noise.fbm(x / 88, z / 88, 654, 2, 0.5));
+        const open = @max(1 - outside, glades[0]);
+        const turf = @max(noise.smoothstep(under + 5, under - 4, past_field), glades[1]);
         const past = beyondCliff(v);
         const wall = noise.smoothstep(200, 40, around(&edge_width, v.a));
         const cliff = noise.smoothstep(-30, -18, past) * noise.smoothstep(25, 21, past - chute(v.a)) * wall;
@@ -383,7 +410,7 @@ pub fn cover(x: f32, z: f32) Cover {
             .weight = noise.smoothstep(reach, 0.86 * reach, v.r),
             .wood = (1 - open) * (1 - cliff),
             .shrub = (1 - cliff) * (0.5 * margin + (1 - open) * 0.1 * noise.smoothstep(0, 0.4, patch)),
-            .grass = @max(open * (1 - cliff), lip * (1 - (1 - open) * (1 - cliff))),
+            .grass = @max(turf * (1 - cliff), lip * (1 - (1 - open) * (1 - cliff))),
             .flowers = open * (0.14 + 0.40 * drift) * noise.smoothstep(170, 60, v.r),
         };
     }
@@ -391,9 +418,10 @@ pub fn cover(x: f32, z: f32) Cover {
     if (b.r < 1350) {
         const field = around(&bank_field, b.a);
         const outside = noise.smoothstep(-2, 6, b.r - field + 9 * ragged);
-        const open = @max(1 - outside, glade(&bank_glades, b, ragged));
+        const glades = glade(&bank_glades, b, ragged, 0);
+        const open = @max(1 - outside, glades[0]);
         const bed = gravel(x, z);
-        const turf = open * (1 - bed);
+        const turf = (1 - bed) * @max(noise.smoothstep(under + 5, under - 4, b.r - field + 9 * ragged), glades[1]);
         const leafy = 0.8 * tangle(b, x, z);
         return .{
             .weight = noise.smoothstep(1350, 1100, b.r),
@@ -402,7 +430,7 @@ pub fn cover(x: f32, z: f32) Cover {
             .rock = 0.5 * bed,
             .grass = turf * (1 - leafy),
             .tangle = turf * leafy,
-            .flowers = turf * (0.45 + 0.55 * drift),
+            .flowers = open * (1 - bed) * (0.45 + 0.55 * drift),
         };
     }
     return .{};
@@ -424,11 +452,15 @@ pub const trees = [_]Tree{
     .{ .site = bank, .a = 214, .r = 56, .kind = .field_beech, .scale = 0.72 },
 };
 
-/// The share of its full size a wood's tree has: the woods around both viewpoints are young, the vista's most.
+/// The share of its full size a wood's tree has: the woods around the vista are young and those on its far hills old, and
+/// the one over the bank grows taller up the slope, so its heads stack.
 pub fn growth(x: f32, z: f32) f32 {
-    const v = noise.smoothstep(330, 70, vista.polar(x, z).r);
-    const b = noise.smoothstep(330, 70, bank.polar(x, z).r);
-    return 1 - 0.38 * v - 0.12 * b;
+    const from_vista = vista.polar(x, z).r;
+    const from_bank = bank.polar(x, z).r;
+    const v = noise.smoothstep(330, 70, from_vista);
+    const old = noise.smoothstep(1000, 1500, from_vista);
+    const b = noise.smoothstep(190, 110, from_bank);
+    return 1 - 0.38 * v + 0.2 * old * (1 - b) + b * std.math.lerp(0.08, 0.6, noise.smoothstep(35, 85, from_bank));
 }
 
 /// Room kept free around the listed trees.

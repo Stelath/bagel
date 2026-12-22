@@ -110,7 +110,7 @@ pub fn generate(gpa: std.mem.Allocator, io: std.Io, p: Params) !World {
     var out: World = undefined;
     out.seed = seed;
     out.reference = p.reference;
-    out.requested_trees = p.trees orelse placement.treeCount(p.size);
+    out.requested_trees = p.trees orelse if (p.reference) placement.reference_tree_count else placement.treeCount(p.size);
     out.size = p.size;
     out.n = n;
     var clock = std.Io.Timestamp.now(io, .awake);
