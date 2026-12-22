@@ -19,6 +19,9 @@ const high = 60;
 pub const Cover = struct {
     sand: f32 = 0,
     meadow: f32 = 0,
+    /// The headland's long grass, where it is green and where it is dry.
+    turf: f32 = 0,
+    straw: f32 = 0,
     litter: f32 = 0,
     moss: f32 = 0,
     rock: f32 = 0,
@@ -257,6 +260,7 @@ pub fn main(init: std.process.Init) !u8 {
 
 test {
     _ = @import("surface.zig");
+    _ = @import("sites/headland_meadow.zig");
     _ = site;
 }
 
