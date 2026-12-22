@@ -17,14 +17,22 @@ const Stop = struct {
     day: f32,
     latitude: f32,
     weather: bagel.Weather = .clear,
+    air: bagel.Atmosphere,
+    /// What the land and water around send back up into the air.
+    albedo: math.Vec3,
+    /// Of the weather's clock, when the clouds stand as in the photo; other winds or cloud sizes need another.
+    seconds: f64,
     compensation: f32 = 0,
 };
 
 const degrees = std.math.rad_per_deg;
 const stops = [_]Stop{
-    .{ .x = 60, .z = 330, .yaw = -2.478, .eye = 1.65, .pitch = 2.1 * degrees, .fov = 28.4 * degrees, .hour = 18.354, .day = 208, .latitude = 45 },
-    .{ .x = 40, .z = -330, .yaw = -0.12, .eye = 1.7, .pitch = -0.5 * degrees, .fov = 39 * degrees, .hour = 12.979, .day = 224, .latitude = 45, .weather = .overcast },
-    .{ .x = 300, .z = 60, .yaw = 0.4, .eye = 1.65, .pitch = 7.5 * degrees, .fov = 34.6 * degrees, .hour = 15, .day = 200, .latitude = 45 },
+    // Sea haze lying low, a few streaks of ice cloud.
+    .{ .x = 60, .z = 330, .yaw = -2.478, .eye = 1.65, .pitch = 2.1 * degrees, .fov = 28.4 * degrees, .hour = 18.354, .day = 208, .latitude = 45, .weather = .{ .cirrus = 0.5, .cirrus_cover = 0.1, .cirrus_speed = 13 }, .air = .{ .mie_scattering = 1.3e-4, .mie_absorption = 5e-6, .mie_scale_height = 200, .mie_anisotropy = 0.79 }, .albedo = .{ 0.12, 0.13, 0.14 }, .seconds = 29000 },
+    // A closed sheet drawn out into bands across the view, haze thickest on the water.
+    .{ .x = 40, .z = -330, .yaw = -0.12, .eye = 1.7, .pitch = -0.5 * degrees, .fov = 39 * degrees, .hour = 12.979, .day = 224, .latitude = 45, .weather = .{ .cloud_cover = 1, .cloud_depth = 60, .cloud_height = 1200, .cloud_size = 3, .cloud_stretch = 1.5, .wind_speed = 5, .wind_direction = 1.45, .fog_density = 6e-5, .fog_falloff = 400, .mist_density = 2e-4, .mist_falloff = 25 }, .air = .{ .mie_scattering = 3e-5 }, .albedo = .{ 0.09, 0.12, 0.09 }, .seconds = 3780 },
+    // Small broken cloudlets; the bluer air is the forest sample's.
+    .{ .x = 300, .z = 60, .yaw = 3.51, .eye = 1.65, .pitch = 7.5 * degrees, .fov = 34.6 * degrees, .hour = 14.6, .day = 230, .latitude = 45, .weather = .{ .cloud_cover = 0.1, .cloud_depth = 0.25, .cloud_height = 2200, .cloud_thickness = 60, .cloud_size = 0.38, .wind_speed = 2.5, .wind_direction = 2.3 }, .air = .{ .rayleigh_scattering = .{ 5.802e-6, 15.4e-6, 37e-6 }, .mie_scattering = 5e-5, .mie_absorption = 4e-6, .mie_anisotropy = 0.77 }, .albedo = .{ 0.1, 0.13, 0.06 }, .seconds = 1320 },
 };
 
 var world: *bagel.World = undefined;
@@ -66,6 +74,9 @@ fn go(app: *bagel.App, index: usize) void {
     e.day_of_year = s.day;
     e.latitude = s.latitude;
     e.weather = s.weather;
+    e.atmosphere = s.air;
+    e.ground_albedo = s.albedo;
+    e.seconds = s.seconds;
     e.exposure_compensation = s.compensation;
     e.exposure = e.meteredExposure();
     app.cameraCut();
