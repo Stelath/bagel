@@ -22,7 +22,8 @@ const land = wet ++ behind;
 const dune = boulders ++ [_][2]f32{ .{ 300, 350 }, .{ 300, -120 } };
 
 pub fn share(p: [2]f32) f32 {
-    return site.box(p, .{ -260, -60 }, .{ 70, 300 }, 60);
+    // The bay opens on the horizon past the far point.
+    return @max(site.box(p, .{ -900, -60 }, .{ 70, 300 }, 60), site.box(p, .{ -900, 300 }, .{ 330, 900 }, 60));
 }
 
 /// Metres over the still sea.

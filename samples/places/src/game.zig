@@ -18,12 +18,14 @@ const Stop = struct {
     latitude: f32,
     weather: bagel.Weather = .clear,
     compensation: f32 = 0,
+    /// Null where none is in view.
+    sea: ?bagel.WorldSea = null,
 };
 
 const degrees = std.math.rad_per_deg;
 const stops = [_]Stop{
-    .{ .x = 60, .z = 330, .yaw = -2.478, .eye = 1.65, .pitch = 2.1 * degrees, .fov = 28.4 * degrees, .hour = 18.354, .day = 208, .latitude = 45 },
-    .{ .x = 40, .z = -330, .yaw = -0.12, .eye = 1.7, .pitch = -0.5 * degrees, .fov = 39 * degrees, .hour = 12.979, .day = 224, .latitude = 45, .weather = .overcast },
+    .{ .x = 60, .z = 330, .yaw = -2.478, .eye = 1.65, .pitch = 2.1 * degrees, .fov = 28.4 * degrees, .hour = 18.354, .day = 208, .latitude = 45, .sea = .{ .wind_speed = 13, .wind_direction = -0.9, .fetch = 1500, .swell = 0.22, .period = 4.6, .medium = .{ .absorption = .{ 2.2, 1.7, 2.2 }, .scattering = .{ 0.11, 0.125, 0.11 } } } },
+    .{ .x = 40, .z = -330, .yaw = -0.12, .eye = 1.7, .pitch = -0.5 * degrees, .fov = 39 * degrees, .hour = 12.979, .day = 224, .latitude = 45, .weather = .overcast, .sea = .{ .wind_speed = 2, .wind_direction = -0.6, .fetch = 2500, .swell = 0.05, .medium = .{ .absorption = .{ 0.6, 0.28, 0.34 }, .scattering = .{ 0.055, 0.07, 0.062 } } } },
     .{ .x = 300, .z = 60, .yaw = 0.4, .eye = 1.65, .pitch = 7.5 * degrees, .fov = 34.6 * degrees, .hour = 15, .day = 200, .latitude = 45 },
 };
 
@@ -46,7 +48,7 @@ pub fn init(app: *bagel.App) !void {
         .{ .set = "litter", .map = "ground_litter" },
         .{ .set = "moss", .map = "ground_moss" },
         .{ .set = "rock", .map = "ground_rock", .excludes_grass = true, .relief = 0.036 },
-    } });
+    }, .sea = .{} });
     app.setQuality(.native);
     app.environment.tone_curve = .agx_detail;
     go(app, 0);
@@ -68,6 +70,7 @@ fn go(app: *bagel.App, index: usize) void {
     e.weather = s.weather;
     e.exposure_compensation = s.compensation;
     e.exposure = e.meteredExposure();
+    app.setSea(s.sea);
     app.cameraCut();
 }
 
