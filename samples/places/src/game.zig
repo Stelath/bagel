@@ -3,6 +3,7 @@
 const std = @import("std");
 const bagel = @import("bagel");
 const math = bagel.math;
+const falls = @import("falls.zig");
 
 /// Where a camera stands, as its site's frame in tools/sites, and the light there.
 const Stop = struct {
@@ -47,6 +48,7 @@ pub fn init(app: *bagel.App) !void {
         .{ .set = "moss", .map = "ground_moss" },
         .{ .set = "rock", .map = "ground_rock", .excludes_grass = true, .relief = 0.036 },
     } });
+    try falls.pour(app, world.ground, stops[2].x, stops[2].z, stops[2].yaw);
     app.setQuality(.native);
     app.environment.tone_curve = .agx_detail;
     go(app, 0);
