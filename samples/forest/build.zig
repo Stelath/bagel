@@ -37,7 +37,7 @@ pub fn build(b: *std.Build) void {
         .{ .id = "grass_medium_01", .node = "grass_medium_01_large_b_LOD0", .budget = 1600 },
         .{ .id = "shrub_02", .node = "shrub_02_b", .budget = 5400 },
     };
-    const count = base.len + 2 + @as(usize, @intFromBool(mixed)) + @as(usize, if (reference) 23 else 0);
+    const count = base.len + 2 + @as(usize, @intFromBool(mixed)) + @as(usize, if (reference) 24 else 0);
     const all = b.allocator.alloc(bagel.MeshSource, count + extra.len) catch @panic("OOM");
     var meshes = all[0..count];
     @memcpy(meshes[0..base.len], base);
@@ -121,7 +121,7 @@ pub fn build(b: *std.Build) void {
         };
         meshes[26] = .{ .name = "field_beech", .source = need(b, root, foliagePath(b, root, "field_beech")), .wood_error = 2, .foliage_error = 1.25, .max_texture_size = 2048 };
         // Grown by tools/grow_tree.py; the field beech stands in where they have not been.
-        for ([_][]const u8{ "dome_tree", "layered_tree", "airy_tree" }, 27..) |name, i| {
+        for ([_][]const u8{ "dome_tree", "bush_tree", "layered_tree", "airy_tree" }, 27..) |name, i| {
             const grown = b.fmt("converted/foliage/{s}.glb", .{name});
             meshes[i] = .{ .name = name, .source = need(b, root, if (have(b, root, grown)) grown else foliagePath(b, root, "field_beech")), .wood_error = 2, .foliage_error = 1.25, .max_texture_size = 2048 };
         }
@@ -391,7 +391,7 @@ const WorldBake = struct {
 
     /// The world's kinds in its canopy, each with its mesh's index in `blobs`: not shrubs and rocks, which instances
     /// beyond the hand-over draw at under a pixel, so in the canopy would cover meadows as forest.
-    const canopy_kinds = [_]struct { []const u8, usize }{ .{ "broadleaf", 0 }, .{ "conifer", 1 }, .{ "beech", 6 }, .{ "birch", 7 }, .{ "pasture_oak", 8 }, .{ "field_beech", 26 }, .{ "dome_tree", 27 }, .{ "layered_tree", 28 }, .{ "airy_tree", 29 } };
+    const canopy_kinds = [_]struct { []const u8, usize }{ .{ "broadleaf", 0 }, .{ "conifer", 1 }, .{ "beech", 6 }, .{ "birch", 7 }, .{ "pasture_oak", 8 }, .{ "field_beech", 26 }, .{ "dome_tree", 27 }, .{ "bush_tree", 28 }, .{ "layered_tree", 29 }, .{ "airy_tree", 30 } };
 
     /// Generates a world `size` metres a side; returns the step and the folder.
     fn generate(w: WorldBake, b: *std.Build, size: u32) struct { *std.Build.Step.Run, std.Build.LazyPath } {

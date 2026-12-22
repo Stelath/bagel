@@ -29,18 +29,21 @@ import convert_tree as ct
 # as a height it reaches and its radius there; `limbs`: how many, the height they start at, their length and steepness.
 FORMS = {
     # The dense round tree of field edges, leafy to the ground.
-    "dome": dict(height=10.0, trunk=0.17, limbs=(5, 1.0, 2.2, 1.5), bough=(1.45, 1.12, 0.66), clump=(0.50, 0.20), apart=0.50, flat=0.72, inner=0.10, bare=(1.5, 0.9),
-                 lobes=[((0, 5.4, 0), (2.5, 3.9, 2.4)), ((0.3, 2.3, -0.2), (2.6, 2.3, 2.5)), ((-0.2, 7.1, 0.2), (2.0, 2.2, 2.0))]),
+    "dome": dict(height=10.0, trunk=0.17, limbs=(5, 1.0, 2.2, 1.5), bough=(1.45, 1.10, 0.84), clump=(0.50, 0.24), apart=0.50, flat=0.72, inner=0.10, bare=(1.5, 0.9),
+                 lobes=[((0, 4.8, 0), (2.6, 4.5, 2.5)), ((0.3, 2.4, -0.2), (2.6, 2.3, 2.5)), ((-0.2, 6.8, 0.2), (2.5, 2.6, 2.4))]),
+    # A tree as wide as it is tall, or a bush drawn small.
+    "bush": dict(height=6.6, trunk=0.12, limbs=(6, 0.5, 1.5, 1.1), bough=(1.4, 1.05, 0.84), clump=(0.50, 0.24), apart=0.52, flat=0.72, inner=0.10, bare=(0.8, 0.6),
+                 lobes=[((0, 3.3, 0), (2.5, 3.2, 2.4)), ((0.6, 2.1, -0.4), (2.5, 2.1, 2.4)), ((-0.5, 2.5, 0.5), (2.4, 2.4, 2.4))]),
     # Leaves in flat layers with gaps between, on limbs that fan out from a low fork.
-    "layered": dict(height=10.5, trunk=0.19, limbs=(6, 1.7, 3.0, 1.25), bough=(1.75, 1.35, 0.36), clump=(0.60, 0.13), apart=0.58, flat=0.56, inner=0.05, bare=(4.4, 2.0),
+    "layered": dict(height=10.5, trunk=0.155, limbs=(6, 1.7, 3.0, 1.25), bough=(1.80, 1.32, 0.44), clump=(0.60, 0.17), apart=0.60, flat=0.56, inner=0.05, bare=(5.6, 2.2),
                     lobes=[((0, 6.2, 0), (3.1, 3.6, 3.0)), ((0.9, 4.2, 0.5), (3.4, 2.8, 3.2)), ((-1.1, 3.9, -0.7), (3.3, 2.6, 3.4)), ((-1.0, 7.9, 0.5), (1.9, 1.8, 1.9)), ((1.2, 7.6, -0.6), (1.9, 1.8, 1.8))]),
     # An open umbrella over bare, steep limbs.
-    "airy": dict(height=11.0, trunk=0.16, limbs=(7, 1.8, 3.6, 1.7), bough=(2.0, 1.05, 0.50), clump=(0.55, 0.18), apart=0.60, flat=0.7, inner=0.03, bare=(5.4, 2.2),
+    "airy": dict(height=11.0, trunk=0.16, limbs=(7, 1.8, 3.6, 1.7), bough=(1.9, 1.0, 0.62), clump=(0.55, 0.22), apart=0.60, flat=0.7, inner=0.03, bare=(5.4, 2.2),
                  lobes=[((0, 7.3, 0), (3.3, 3.3, 3.2)), ((1.6, 6.7, 0.8), (2.5, 2.2, 2.4)), ((-1.7, 6.9, -0.6), (2.4, 2.2, 2.5)), ((0.3, 9.1, -0.6), (1.7, 1.5, 1.8))]),
 }
 UP = np.array([0.0, 1.0, 0.0])
 STEP = 0.24  # metres a limb grows at a time
-SPRIG = 0.24  # metres a sprig is long
+SPRIG = 0.16  # metres a sprig is long
 CELLS = np.array([5, 3])  # sprigs across and down the leaf texture
 WIDE = CELLS[1] / CELLS[0]  # a card's width over its length
 
@@ -49,24 +52,33 @@ def unit(v):
     return v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-9)
 
 
+def depths(p, centres, axes):
+    """How far out `p` lies in each lobe: 1 on its surface, whose shoulders are fuller than an ellipsoid's."""
+    q = np.abs((p - centres) / axes)
+    return (np.hypot(q[:, 0], q[:, 2]) ** 2.7 + q[:, 1] ** 2.7) ** (1 / 2.7)
+
+
 def throw_clumps(form, rng):
     """Middles of the clumps, and the way out of the crown at each."""
     centres, axes = (np.array([lobe[i] for lobe in form["lobes"]], float) for i in (0, 1))
     low, high = (centres - axes).min(0), (centres + axes).max(0)
     # Boughs first: rounded masses just under the crown's surface, so its outline swells and shade gathers between them.
     gap, wide, flat = form["bough"]
+    reach, cone = form["bare"]
     boughs = np.empty((0, 3))
     for p in rng.uniform(low, high, (20000, 3)):
-        depth = np.linalg.norm((p - centres) / axes, axis=1).min()
+        depth = depths(p, centres, axes).min()
+        # Gaps on three sides low in the crown let the fork be seen.
+        if p[1] < 1.15 * reach and np.cos(3 * np.arctan2(p[2], p[0])) > 0.1:
+            continue
         if 0.62 < depth < 0.84 and (len(boughs) == 0 or np.linalg.norm((boughs - p) * [1, 0.72 / flat, 1], axis=1).min() > gap):
             boughs = np.vstack([boughs, p])
     size = wide * rng.uniform(0.78, 1.2, (len(boughs), 1)) * [1, flat, 1]
     squash = np.array([1, 1 / form["flat"], 1])
-    reach, cone = form["bare"]
     clumps = np.empty((0, 3))
     for p in rng.uniform(low - wide, high + wide, (150000, 3)):
         depth = np.linalg.norm((p - boughs) / size, axis=1).min()
-        inside = np.linalg.norm((p - centres) / axes, axis=1).min()
+        inside = depths(p, centres, axes).min()
         if p[1] < 0.3 or (depth > 1 and inside > 0.75) or ((depth < 0.55 or depth > 1) and rng.random() > form["inner"]):
             continue
         if p[1] < reach and np.hypot(p[0], p[2]) < cone * (0.35 + 0.65 * p[1] / reach):
@@ -159,7 +171,7 @@ def build_wood(form, nodes, parent, clumps, hung, bark, out):
         fed[parent[i]] += fed[i]
     twig = 0.007
     radius = twig * np.maximum(fed, 1) ** (np.log(form["trunk"] / twig) / np.log(len(clumps)))
-    radius *= 1 + 0.9 * np.exp(-np.maximum(nodes[:, 1], 0) / 0.22) * (radius > 0.6 * form["trunk"])  # root flare
+    radius *= 1 + 0.7 * np.exp(-np.maximum(nodes[:, 1], 0) / 0.22) * (radius > 0.6 * form["trunk"])  # root flare
     main = np.full(len(nodes), -1)
     for i in range(1, len(nodes)):
         p = parent[i]
@@ -192,26 +204,24 @@ def build_clumps(form, ends, outward, rng, bark, wood, leaf):
         x = unit(np.cross(up, [0.3, 0.1, 1.0]))
         z = np.cross(x, up)
         start = rng.uniform(0, 7)
-        twigs = 11
+        twigs = 13
         for k in range(twigs):
             a = start + 2.39996 * k
             far = np.sqrt((k + 0.7) / twigs)
             flat = np.cos(a) * x + np.sin(a) * z
             tip = c + scale * (size * far * flat + up * rise * (1 - 1.5 * far * far) * rng.uniform(0.6, 1.3)) - UP * 0.10 * far * far
-            t = np.array([0, 0.5, 1])[:, None]
-            path = c + (tip - c) * t + up * (0.10 * rise + 0.05) * (4 * t * (1 - t))
-            tube(wood, path, np.array([0.006, 0.0045, 0.0025]), bark)
-            for j, f in enumerate((0.3, 0.5, 0.7, 0.88, 1.0)):
+            tube(wood, np.array([c, tip]), np.array([0.006, 0.003]), bark)
+            for j, f in enumerate((0.22, 0.36, 0.49, 0.61, 0.73, 0.84, 0.93, 1.0)):
                 if f * far < 0.2:
                     continue
-                at = path[0] + (path[1] - path[0]) * 2 * f if f < 0.5 else path[1] + (path[2] - path[1]) * (2 * f - 1)
+                at = c + (tip - c) * f
                 heading = 0 if f == 1 else (0.85 if (j + k) % 2 else -0.85)
                 heading += rng.normal(0, 0.22)
                 side = np.cross(up, flat)
-                way = unit(np.cos(heading) * flat + np.sin(heading) * side - UP * rng.uniform(0.02, 0.38) + rng.normal(0, 0.10, 3))
+                way = unit(np.cos(heading) * flat + np.sin(heading) * side + UP * rng.uniform(-0.30, 0.22) + rng.normal(0, 0.12, 3))
                 stems.append(at)
                 ways.append(way)
-                ups.append(unit(up + 0.40 * far * flat + rng.normal(0, 0.24, 3)))
+                ups.append(unit(up + 0.40 * far * flat + rng.normal(0, 0.30, 3)))
                 lens.append(SPRIG * rng.uniform(0.78, 1.25))
     stems, ways, ups, lens = np.array(stems), np.array(ways), np.array(ups), np.array(lens)[:, None, None]
     across = unit(np.cross(ups, ways))
@@ -270,10 +280,10 @@ def sprig_textures(folder, size, base, target, rng):
             bend = rng.uniform(-0.05, 0.05)
             stem = (np.abs(u - bend * (1 - v) ** 2) < 0.003 + 0.003 * v) & (v > 0.2)
             view[stem] = (0.23, 0.20, 0.10, 1, 0.5, 0.5, 1, 0.8)
-            slots = [(0.95 - 0.70 * k / 9, 1 if k % 2 else -1) for k in range(9)] + [(0.29, 0)]
+            slots = [(0.93 - 0.60 * k / 6, 1 if k % 2 else -1) for k in range(6)] + [(0.36, 0)]
             for at, side in slots:
                 turn = side * (1.02 - 0.35 * (1 - at)) + rng.normal(0, 0.13)
-                length = 0.29 * rng.uniform(0.82, 1.12) * (0.80 if at > 0.85 else 1)
+                length = 0.35 * rng.uniform(0.82, 1.12) * (0.80 if at > 0.85 else 1)
                 origin, vein, cross = (np.asarray(q) for q in boxes[rng.integers(len(boxes))])
                 width = 0.80 * length * np.linalg.norm(cross) / np.linalg.norm(vein)
                 along, over = np.array([np.sin(turn), -np.cos(turn)]), np.array([np.cos(turn), np.sin(turn)])

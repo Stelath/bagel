@@ -32,9 +32,9 @@ convert tree_european_beech_01_usd/Tree_European_Beech_01_A.USD field_beech \
     --leaf-mean '#4a5e2b' --height 16.5 --sink 3.4 --spread 1.62 --triangles 620000 --wood-share 0.2 --leaf-scale 1.55
 
 # Full-crowned trees of forest edges, which no scan is: grown, with the atlas's leaves laid out on sprigs.
-for form in dome layered airy; do
+for form in dome bush layered airy; do
     blender --background --factory-startup --python-exit-code 1 --python "$(dirname "$tool")/grow_tree.py" -- "$form" "$out/${form}_tree.glb" \
-        --bark "$root/fab/beech_bark_vmhkcdsg_4k" --bark-tint '#a89c88' --leaf-atlas "$leaves" --leaf-mean '#4a5e2b'
+        --bark "$root/fab/beech_bark_vmhkcdsg_4k" --bark-tint '#a89c88' --leaf-atlas "$leaves" --leaf-mean '#3b5428'
 done
 
 # Rebuild the understory too when its original hazel scan is installed.

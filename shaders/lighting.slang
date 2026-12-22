@@ -224,7 +224,7 @@ float crownExposure(float3 world, float4 root) {
 /// A crown is made of sprays: flat-bottomed clumps of leaves whose tops catch the light and whose undersides and gaps
 /// are dark. The light on the leaf at `local` metres from the root of tree `seed`, about 1 on average.
 float sprayLight(float3 local, float height, uint seed) {
-    float3 p = local / clamp(0.13 * height, 0.8, 2.1) * float3(1, 2.7, 1);
+    float3 p = local / clamp(0.13 * height, 0.8, 2.1) * float3(1, 1.7, 1);
     float3 base = floor(p - 0.5);
     float nearest = 1e9, second = 1e9;
     float3 out_ = 0;
