@@ -7,7 +7,7 @@ Needs Blender for reading images only, as convert_tree.py does, whose texture an
   1. clumps are thrown into the crown, each clear of the others, densest near its surface;
   2. the limbs grow by space colonisation (Runions et al. 2007): each clump draws the nearest branch end towards it;
      a limb is as thick as the number of clumps it feeds asks for;
-  3. twigs fan out from each clump's middle and carry sprigs: curved cards, each a twig of about ten leaves laid out from the
+  3. twigs fan out from each clump's middle and carry sprigs: curved cards, each a twig of seven leaves laid out from the
      single leaves of the atlas, so a crown gets a leaf the size of a real one for a tenth of the triangles.
 Output is Y up, metres, the trunk standing at the origin.
 """

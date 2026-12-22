@@ -47,7 +47,7 @@ pub const Uniform = extern struct {
     map_texels: u32,
     low: f32,
     high: f32,
-    /// The canopy's leaves (`canopy.leaves`), which its shader alone reads.
+    /// The canopy's leaves (`canopy.Leaves.mean`), which its shader alone reads.
     leaf: u32 = 0,
     _pad: u32 = 0,
 };

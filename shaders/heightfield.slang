@@ -16,7 +16,7 @@ struct Terrain {
     uint map_texels; // map texels per side
     float low; // lowest and highest ground in the world, metres
     float high;
-    uint leaf; // the canopy's leaves (src/render/canopy.zig's `leaves`)
+    uint leaf; // the canopy's leaves (src/render/canopy.zig's `Leaves.mean`)
     uint _pad0;
 };
 
