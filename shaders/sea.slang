@@ -299,6 +299,8 @@ float4 wetted(float2 at, float4 c, float3 q) {
     }
     float3 v = normalize(view.eye.xyz - q);
     float3 bg = soaked(c.rgb, q, damp);
+    // Its wet grains mirror a little of the sky, each its own way.
+    if (damp > 0.01) bg += 0.03 * damp * damp * skyDiffuse(normalize(float3(-v.x, 0.7, -v.z)), false) * skyKept(q);
     // The film lies on the ground alone, not on what stands on it.
     float film = left * (1 - smoothstep(0.05, 0.12, abs(h - ground)));
     if (film > 0.01) {

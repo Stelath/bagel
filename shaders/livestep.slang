@@ -18,8 +18,8 @@ static const float G = 9.81;
 static const float THIN = 0.004;
 /// Seconds in which a stream is drawn back to its mapped level and flow.
 static const float STREAM = 2.5;
-/// Manning's roughness of sand, squared.
-static const float ROUGH = 0.0005;
+/// Manning's roughness squared: n 0.05, of a thin sheet over rippled sand or a stony bed.
+static const float ROUGH = 0.0025;
 /// Metres a second that sink into the ground over the still level.
 static const float SINK = 0.0012;
 

@@ -473,7 +473,7 @@ def reeds(seed, count, long):
             path.append(q.copy())
             a += g.rng.normal(0, 0.035) + (u(-0.5, 0.5) if j == 2 and k % 3 == 1 else 0)
             q = q + flat(a) * length / 4 + UP * u(-0.003, 0.005)
-        g.tube(path, np.linspace(0.0055, 0.003, 5) * u(0.8, 1.25), "straw" if k % 6 == 5 else "bark", 3)
+        g.tube(path, np.linspace(0.0055, 0.003, 5) * u(0.8, 1.25), "wood" if k % 6 == 5 else "bark", 3)
         if k % 2:
             g.leaf(path[1], flat(a + u(-0.5, 0.5)), 0.05, u(0.1, 0.25), 0.012, 0.3, "weed", segments=2)
     return g
@@ -490,7 +490,7 @@ def flecks(seed, count, reach):
         if k % 3:
             g.leaf(root, flat(a), u(0, 0.12), size * 1.3, size * u(0.2, 0.4), u(0, 0.15), "weed", segments=2)
         else:
-            g.tube([root, root + flat(a) * size * 1.8 + UP * u(0, 0.006)], [0.0045, 0.003], "straw" if k % 12 == 0 else "bark", 3)
+            g.tube([root, root + flat(a) * size * 1.8 + UP * u(0, 0.006)], [0.0045, 0.003], "wood" if k % 12 == 0 else "bark", 3)
     return g
 
 

@@ -44,7 +44,7 @@ float3 soaked(float3 c, float3 p) {
 /// The same of ground that is `damp`, 0 to 1: sand still full of water is nearly black, and pales as it dries.
 float3 soaked(float3 c, float3 p, float damp) {
     float3 haze = applyHaze(0, p);
-    return (c - haze) * lerp(1, 0.27, damp) + haze;
+    return (c - haze) * lerp(1, 0.2, damp) + haze;
 }
 
 /// Whether the point at clip position `c` is behind the scene there, by less than `thickness` metres a metre away
