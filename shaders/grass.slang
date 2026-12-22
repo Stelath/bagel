@@ -62,15 +62,17 @@ VsOut vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     if (flower) {
         // Tilt the bloom with the stem. Adjacent pairs form an oval
         // instead of stretching the last blade triangle across the head.
-        float large = grass.layers[k.layer].flowers.w > 0 ? 0.4 : (0.6 + 1.1 * k.hue) * flowerValley(k.root.xz);
+        bool mixed = grass.layers[k.layer].flowers.w > 0;
+        bool plume = !mixed && seedPlume(k.root.xz);
+        float large = mixed ? 0.4 : (0.6 + 1.1 * k.hue) * flowerValley(k.root.xz);
         float head = min(k.height * 0.14, (0.030 + 0.018 * k.hue) * (1 + large)) * clamp(k.width / 0.030, 1, 3);
         width = 0.003;
         if (v / 2 >= stem) {
             float row = float(v / 2 - stem) / float(s - stem);
             float offset = row * 2 - 1;
-            float3 axis = normalize(float3(k.lean.x, 0.45 + 0.8 * k.hue, k.lean.z));
-            p += axis * (offset * head * 0.5);
-            width = max(0.003, head * sqrt(saturate(1 - offset * offset)));
+            float3 axis = normalize(float3(k.lean.x, plume ? 3 : 0.45 + 0.8 * k.hue, k.lean.z));
+            p += axis * (offset * head * (plume ? 1.9 : 0.5));
+            width = max(0.003, head * (plume ? 0.55 : 1) * sqrt(saturate(1 - offset * offset)));
             t = level == 0 ? 0.72 + row * 0.28 : 1;
         } else t *= 0.38;
     }

@@ -226,7 +226,7 @@ void cs_main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
                             if (form < field * share) variant = BLADE_FLOWER;
                         }
                         if (mixed) height *= 0.66 + 0.62 * valueNoise(xz * 4.3, 4096, 64);
-                        if (variant == BLADE_FLOWER) height *= 1.3;
+                        if (variant == BLADE_FLOWER) height *= !mixed && seedPlume(xz) ? 1.75 : 1.3;
                         if (variant == BLADE_LEAF) height *= 0.7;
                         if (variant == BLADE_LONG) height *= clump < 0.3 ? 1.32 : 1.0;
                         if (variant == BLADE_STALK) height *= 1.38;

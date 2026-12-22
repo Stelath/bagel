@@ -592,7 +592,7 @@ struct GrassLayer {
 /// Grass, for shaders/grassgen.slang, grass.slang and contact.slang; mirrored by `grass.Params`.
 struct Grass {
     GrassLayer layers[8];
-    float4 sun; // xyz towards the sun
+    float4 sun; // xyz towards the sun; w 1 when a layer is mixed
     uint4 first; // where each level's blades start in the blade buffer, then where the last level's end
     uint layer_count; // ground layers
     uint batch; // blades a drawn instance
@@ -671,9 +671,9 @@ static const float GRASS_SHRINK = 0.25;
 static const float GRASS_THIN = 0.7;
 
 /// Of the blades `d` metres from the eye, the share kept past the second level's end, each the wider for those
-/// left out, so the far level draws fewer triangles for the same cover; fewer still where a long range draws them.
+/// left out, so the far level draws fewer triangles for the same cover; fewer still in a mixed sward, which is drawn farther.
 float grassKept(Grass g, float d) {
-    return lerp(1, GRASS_THIN, smoothstep(g.lod2, 2 * g.lod2, d)) * lerp(1, 0.4, smoothstep(3 * g.lod2, 7 * g.lod2, d));
+    return lerp(1, GRASS_THIN, smoothstep(g.lod2, 2 * g.lod2, d)) * lerp(1, 0.4, g.sun.w * smoothstep(2.5 * g.lod2, 6 * g.lod2, d));
 }
 
 /// How far a blade `d` metres from the eye has turned to the ground's look, 0 to 1: the ground layer's colour, the
@@ -760,6 +760,11 @@ float swardDepth(float d) {
 /// 0 where the flowers of a valley are orange, 1 where they are cream and stand taller.
 float flowerValley(float2 p) {
     return smoothstep(0.25, 0.75, 0.5 + 0.5 * sin(dot(p, float2(0.00042, -0.00042))));
+}
+
+/// Whether the flower rooted at `p` is a tan seed plume, which grow in stands in the cream valleys of a simple sward.
+bool seedPlume(float2 p) {
+    return flowerValley(p) > 0.5 && hash01(asuint(p), 14) > 0.35 && valueNoise(p * 0.23, 4096, 49) > 0.78;
 }
 
 // Wind-blown soil breaks up the border of a non-growing material.

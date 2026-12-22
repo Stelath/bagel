@@ -84,13 +84,13 @@ zig build run -Dreference=true -Doptimize=ReleaseFast "-Dassets=$HOME/3D Assets"
 The reference conversions write oak, beech, birch, pasture oak, field beech and optional common hazel under `converted/foliage`. Older `converted/reference` trees and `converted/shrub.glb` remain fallbacks. The converter fits cupped surfaces to the original leaf axes, preserves the scan’s opacity and scales each leaf around its stem. It retains more lower trunk geometry and uses 2K leaf maps. Keep the same original summer scans and add the English Oak C, Silver Birch A and European Beech A USD files named in `tools/convert_reference.sh`, the high glTF sets for Mossy Tree Log (rdkeg) and Mossy Rock Formation (plfhy), Stones and Pebbles Pack (ukhkbediw), and the 2K Poly Haven models below. Unpack the pebble glTF into `fab/stones_and_pebbles_pack_ukhkbediw_gltf_high/`, keeping its buffer and texture paths intact. If present, the fern and Mossy Tree Stump (qdyf7) replace stand-ins. Optional texture folders under `fab/` are `silver_birch_bark`, `birch_leaves` and `beech_leaves`. Supply PNG or JPEG maps, including opacity for leaves. The defaults use beech bark and hazel leaves.
 
 ```sh
-dl3d fetch polyhaven:fern_02 polyhaven:celandine_01 polyhaven:nettle_plant polyhaven:grass_medium_02 --res 2k
+dl3d fetch polyhaven:fern_02 polyhaven:celandine_01 polyhaven:nettle_plant --res 2k
 dl3d fetch polyhaven:dry_branches_medium_01 polyhaven:root_cluster_02 polyhaven:rock_face_02 --res 2k
 dl3d fetch polyhaven:bark_debris_01 polyhaven:tree_stump_01 polyhaven:dead_tree_trunk_02 polyhaven:coastal_cliff_04 polyhaven:shrub_sorrel_01 polyhaven:rock_moss_set_02 --res 2k --format gltf
 dl3d fetch polyhaven:forest_leaves_03 polyhaven:leafy_grass --res 2k --format jpg
 ```
 
-The two conversion commands above recalibrate opaque leaf texels in linear light before baking. Rerun them for an older reference conversion. The reference scene starts at 09:21 solar time. Optional Poly Haven 2K glTF folders for `dandelion_01`, `grass_medium_01` and `shrub_02` with their separate alpha maps add meadow and woodland-edge plants. Use the same view and time to compare the nearby bounce with the voxel estimate alone.
+The two conversion commands above recalibrate opaque leaf texels in linear light before baking. Rerun them for an older reference conversion. The reference scene starts at 09:21 solar time. Optional Poly Haven 2K glTF folders for `dandelion_01` and `shrub_02` with their separate alpha maps add meadow and woodland-edge plants. Use the same view and time to compare the nearby bounce with the voxel estimate alone.
 
 ```sh
 zig-out/bin/forest --frame woodland.ppm --size 1920x1080 --view 1

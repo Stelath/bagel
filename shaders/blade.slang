@@ -47,9 +47,10 @@ GrassBlade grassBlade(Grass g, uint4 b, float3 eye) {
     k.fade = grassBlend(g, d);
     k.variant = bladeVariant(b.w);
     // Up close each species keeps its own width; far off thin ones widen to close the sward.
-    float far = smoothstep(5, 22, d);
-    if (k.variant == BLADE_LEAF) k.width *= lerp(g.layers[k.layer].flowers.w > 0 ? 2.6 : 3.2, 1, far);
-    if (k.variant == BLADE_LONG) k.width *= lerp(1.65, 1.15, far);
+    bool mixed = g.layers[k.layer].flowers.w > 0;
+    float far = smoothstep(5, mixed ? 22 : 20, d);
+    if (k.variant == BLADE_LEAF) k.width *= lerp(mixed ? 2.6 : 3.2, 1, far);
+    if (k.variant == BLADE_LONG) k.width *= lerp(1.75, 1.2, far);
     if (k.variant == BLADE_STALK) k.width *= lerp(0.26, 0.55, far);
     if (k.variant == BLADE_TURF) k.width *= lerp(0.36, 0.75, far);
     if (k.variant == BLADE_FINE) k.width *= lerp(0.52, 0.82, far);
@@ -129,6 +130,7 @@ float3 shadeGrass(Grass g, GrassBlade k, float3 p, float3 face, float3 round, fl
         float gap = smoothstep(0.62, 0.86, sqrt(d2) * (1.10 - 0.34 * cos(5 * atan2(h, w * sign(dot(round, k.across)) + 1e-5))));
         // Blades lit at their two ends alone take the petal's colour from the very tip.
         if (h < 0.999 && l.flowers.w == 0) petal = lerp(petal, s.base_color, gap);
+        if (l.flowers.w == 0 && seedPlume(k.root.xz)) petal = float3(0.34, 0.225, 0.11) * (0.7 + 0.6 * k.hue);
         s.base_color = lerp(s.base_color, petal, smoothstep(0.71, 0.76, t) * (1 - k.fade * k.fade));
     }
     if (k.variant == BLADE_ROSETTE) {
