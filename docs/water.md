@@ -31,4 +31,4 @@ try app.drawFalls(&strands, &sheets);
 - **Foam** appears where the surface rises fast for its depth (after Kennedy et al. 2000), here and there along a crest, and drifts with the water.
 - **Limits**: no overturning lip, so a plunging wave is drawn as a steep front; ripples shorter than about half a metre are drawn, not simulated; nothing solid but the ground stands in its way yet.
 
-The self-test (`--smoke`) checks that still water stays level and that rings travel at the square root of gravity times depth. On an M1 Pro at 1080p High, live water takes about 0.9 ms of a frame.
+The self-test (`--smoke`) checks that still water stays level and that rings travel at the square root of gravity times depth. On an M1 Pro at 1080p High, live water takes about 0.9 ms of the beach's frame. Median frames there: beach 9.1 ms, headland 14.1, waterfall 14.4 (`samples/places`, 22 December 2026).
