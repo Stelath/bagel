@@ -10,6 +10,29 @@ const Mesh = struct {
 
 const meshes = [_]Mesh{
     .{ .name = "conifer", .file = "converted/conifer.glb" },
+    // The headland's and the dune's plants and the tide's wrack, from tools/grow_plants.py.
+    .{ .name = "fireweed_tall", .file = "converted/places/fireweed_tall.glb", .source = .{ .foliage_error = 1 } },
+    .{ .name = "fireweed_late", .file = "converted/places/fireweed_late.glb", .source = .{ .foliage_error = 1 } },
+    .{ .name = "fireweed_seed", .file = "converted/places/fireweed_seed.glb", .source = .{ .foliage_error = 1 } },
+    .{ .name = "fireweed_leafy", .file = "converted/places/fireweed_leafy.glb", .source = .{ .foliage_error = 1 } },
+    .{ .name = "fireweed_stand_a", .file = "converted/places/fireweed_stand_a.glb", .source = .{ .foliage_error = 2 } },
+    .{ .name = "fireweed_stand_b", .file = "converted/places/fireweed_stand_b.glb", .source = .{ .foliage_error = 2 } },
+    .{ .name = "fireweed_stand_c", .file = "converted/places/fireweed_stand_c.glb", .source = .{ .foliage_error = 2 } },
+    .{ .name = "fireweed_green_a", .file = "converted/places/fireweed_green_a.glb", .source = .{ .foliage_error = 3 } },
+    .{ .name = "fireweed_green_b", .file = "converted/places/fireweed_green_b.glb", .source = .{ .foliage_error = 3 } },
+    .{ .name = "tuft_green", .file = "converted/places/tuft_green.glb" },
+    .{ .name = "tuft_straw", .file = "converted/places/tuft_straw.glb" },
+    .{ .name = "umbel", .file = "converted/places/umbel.glb" },
+    .{ .name = "bare_tree_a", .file = "converted/places/bare_tree_a.glb" },
+    .{ .name = "bare_tree_b", .file = "converted/places/bare_tree_b.glb" },
+    .{ .name = "wrack_stick_a", .file = "converted/places/wrack_stick_a.glb" },
+    .{ .name = "wrack_stick_b", .file = "converted/places/wrack_stick_b.glb" },
+    .{ .name = "wrack_weed", .file = "converted/places/wrack_weed.glb" },
+    .{ .name = "wrack_log", .file = "converted/places/wrack_log.glb" },
+    .{ .name = "bush", .file = "converted/places/bush.glb", .source = .{ .foliage_error = 1.8 } },
+    .{ .name = "spruce", .file = "converted/places/spruce.glb", .source = .{ .foliage_error = 2 } },
+    .{ .name = "scrub_a", .file = "converted/places/scrub_a.glb", .source = .{ .foliage_error = 1 } },
+    .{ .name = "scrub_b", .file = "converted/places/scrub_b.glb", .source = .{ .foliage_error = 1 } },
 };
 
 pub fn build(b: *std.Build) void {
@@ -51,6 +74,8 @@ pub fn build(b: *std.Build) void {
     const layers = [_]struct { name: []const u8, images: []const u8, size: f32, mean: ?[3]f32 = null }{
         .{ .name = "sand", .images = "pebbles", .size = 2, .mean = .{ 0.30, 0.22, 0.14 } },
         .{ .name = "meadow", .images = "meadow", .size = 2 },
+        .{ .name = "turf", .images = "meadow", .size = 2, .mean = .{ 0.125, 0.170, 0.034 } },
+        .{ .name = "straw", .images = "meadow", .size = 2, .mean = .{ 0.205, 0.215, 0.074 } },
         .{ .name = "litter", .images = "litter", .size = 2.5 },
         .{ .name = "moss", .images = "moss", .size = 1 },
         .{ .name = "rock", .images = "rock", .size = 2 },

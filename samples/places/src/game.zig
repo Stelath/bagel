@@ -4,6 +4,7 @@ const std = @import("std");
 const bagel = @import("bagel");
 const math = bagel.math;
 const falls = @import("falls.zig");
+const plants = @import("plants.zig");
 
 /// Where a camera stands, as its site's frame in tools/sites, and the light there.
 const Stop = struct {
@@ -39,11 +40,13 @@ pub fn init(app: *bagel.App) !void {
     defer app.allocator.free(kinds);
     for (kinds, 0..) |*k, i| {
         const name = world.index.kinds.get(i);
-        k.* = .{ .kind = name, .mesh = name, .wind = .{ .wood = .wood, .foliage = .foliage } };
+        k.* = plants.drawing(name) orelse .{ .kind = name, .mesh = name, .wind = .{ .wood = .wood, .foliage = .foliage } };
     }
     try app.drawWorld(.{ .kinds = kinds, .ground = &.{
         .{ .set = "sand", .map = "ground_sand", .excludes_grass = true, .relief = 0.03 },
         .{ .set = "meadow", .map = "ground_meadow", .blades = .{ .density = 500, .height = 0.4, .colour = .{ 0.064, 0.138, 0.012 } } },
+        .{ .set = "turf", .map = "ground_turf", .blades = .{ .density = 900, .height = 0.42, .colour = .{ 0.235, 0.330, 0.060 } } },
+        .{ .set = "straw", .map = "ground_straw", .blades = .{ .density = 900, .height = 0.48, .colour = .{ 0.400, 0.420, 0.140 } } },
         .{ .set = "litter", .map = "ground_litter" },
         .{ .set = "moss", .map = "ground_moss" },
         .{ .set = "rock", .map = "ground_rock", .excludes_grass = true, .relief = 0.036 },
