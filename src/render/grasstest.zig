@@ -259,22 +259,27 @@ pub const GrassTest = struct {
         // Per row, the mean luminance with grass less without.
         const rows = try self.allocator.alloc(f32, size[1]);
         defer self.allocator.free(rows);
+        // The most a row's pixels change by on average, either way: over a sward as bright as its ground the means cancel.
+        var most: f32 = 0;
         for (rows, 0..) |*r, y| {
             var sum: f32 = 0;
+            var changed: f32 = 0;
             for (0..size[0]) |x| {
                 const p = 4 * (y * size[0] + x);
-                for (0..3) |c| sum += weights[c] * (@as(f32, @floatFromInt(self.still[p + c])) - @as(f32, @floatFromInt(bytes[p + c])));
+                var change: f32 = 0;
+                for (0..3) |c| change += weights[c] * (@as(f32, @floatFromInt(self.still[p + c])) - @as(f32, @floatFromInt(bytes[p + c])));
+                sum += change;
+                changed += @abs(change);
             }
+            most = @max(most, changed / @as(f32, @floatFromInt(size[0])));
             r.* = sum / @as(f32, @floatFromInt(size[0]));
         }
         var worst: f32 = 0;
         var worst_row: usize = 0;
-        var most: f32 = 0;
         var y: usize = band_rows;
         while (y + band_rows <= size[1]) : (y += band_rows) {
             const a = average(rows[y - band_rows .. y]);
             const b = average(rows[y .. y + band_rows]);
-            most = @max(most, @abs(b));
             if (@abs(b - a) > worst) {
                 worst = @abs(b - a);
                 worst_row = y;
@@ -301,7 +306,7 @@ pub const GrassTest = struct {
         }
         const end = if (end_rows > 0) end_sum / @as(f32, @floatFromInt(end_rows)) else std.math.inf(f32);
         // Grass must change the frame at all, or the bands say nothing.
-        self.report(most > max_band_step and worst <= max_band_step and end <= max_end, "grass (g5): where grass ends, from {d} m up, the frame with grass less the one without steps by at most {d:.2} of 255 from one band of {d} rows to the next (at row {d}; at most {d}; {d:.1} at most in a band), and is {d:.2} on average over the {d} rows of the radius's last tenth (at most {d})", .{
+        self.report(most > max_band_step and worst <= max_band_step and end <= max_end, "grass (g5): where grass ends, from {d} m up, the frame with grass less the one without steps by at most {d:.2} of 255 from one band of {d} rows to the next (at row {d}; at most {d}; {d:.1} at most a pixel in a row), and is {d:.2} on average over the {d} rows of the radius's last tenth (at most {d})", .{
             high, worst, band_rows, worst_row, max_band_step, most, end, end_rows, max_end,
         });
     }

@@ -49,14 +49,15 @@ pub const Tile = extern struct { origin: [2]f32, first: u32, end: u32, bank: [4]
 
 const water = @import("water.zig");
 pub const tile_side = water.level_side;
-/// Workgroups a frame at most: a radius of 60 m at 1080 pixels tall picks about 200 tiles in about 500.
-pub const max_tiles = 4096;
+/// Workgroups a frame at most: a radius of 60 m at 1080 pixels tall picks about 200 tiles in about 500, a mixed sward
+/// of the longest range at 2160 some 6400.
+pub const max_tiles = 8192;
 /// Candidates a workgroup at most, so the nearest tiles' thousands spread over many and none holds the pass up.
 const chunk = 512;
 /// Most blades each level's list holds, near to far, at 1080 pixels tall; as many more as the surface is taller, as
 /// the levels' distances grow with the projection. 16 bytes a blade, and 16 more of light past the first level:
-/// 10.5 MB in all at 1080.
-pub const capacity = [3]u32{ 16 << 10, 64 << 10, 256 << 10 };
+/// 16 MB in all at 1080. Room for a dense mixed sward seen lengthways; ids leave 20 bits for a blade.
+pub const capacity = [3]u32{ 33 << 10, 80 << 10, 396 << 10 };
 /// Segments a blade has at each level, shaders/grass.slang's SEGMENTS.
 const segments = [3]u32{ 7, 3, 1 };
 /// Blades a drawn instance.
@@ -318,7 +319,9 @@ pub const Grass = struct {
         g.params.radius = radius * scale * std.math.clamp(g.range_scale, 0.5, 2.6);
         g.params.lod1 = lod1 * scale;
         g.params.lod2 = lod2 * scale;
-        g.params.sun = .{ sun[0], sun[1], sun[2], 0 };
+        g.params.sun = .{ sun[0], sun[1], sun[2], for (g.params.layers) |l| {
+            if (l.flowers[3] > 0) break 1;
+        } else 0 };
         g.params.wind = w.field;
         g.wind = w.field[1] > 0;
         if (g.wind and g.windy == null) g.windy = try makePipelines(d, sky, wind_code);
@@ -343,74 +346,77 @@ pub const Grass = struct {
         const e = v.eye;
         const r = g.params.radius;
         const lean = g.tallest;
-        const x0: i32 = @intFromFloat(@floor((e[0] - r) / tile_side));
-        const x1: i32 = @intFromFloat(@floor((e[0] + r) / tile_side));
-        const z0: i32 = @intFromFloat(@floor((e[2] - r) / tile_side));
-        const z1: i32 = @intFromFloat(@floor((e[2] + r) / tile_side));
+        const cx: i32 = @intFromFloat(@floor(e[0] / tile_side));
+        const cz: i32 = @intFromFloat(@floor(e[2] / tile_side));
+        const rings: i32 = @intFromFloat(@ceil(r / tile_side));
         const n = @as(usize, g.texels) * g.texels;
         const last: f32 = @floatFromInt(g.texels - 1);
-        var tz = z0;
-        while (tz <= z1) : (tz += 1) {
-            var tx = x0;
-            while (tx <= x1) : (tx += 1) {
-                const ox = @as(f32, @floatFromInt(tx)) * tile_side;
-                const oz = @as(f32, @floatFromInt(tz)) * tile_side;
-                // The most blades a square metre near the eye: each layer's density times the highest ramp of the
-                // map texels its bilinear weights read here.
-                const ia: usize = @intFromFloat(std.math.clamp(@floor((ox - u.origin) / u.map_spacing), 0, last));
-                const ib: usize = @intFromFloat(std.math.clamp(@ceil((ox + tile_side - u.origin) / u.map_spacing), 0, last));
-                const ka: usize = @intFromFloat(std.math.clamp(@floor((oz - u.origin) / u.map_spacing), 0, last));
-                const kb: usize = @intFromFloat(std.math.clamp(@ceil((oz + tile_side - u.origin) / u.map_spacing), 0, last));
-                var most: f32 = 0;
-                for (g.growing, 0..) |l, k| {
-                    var ramp: u8 = 0;
-                    for (ka..kb + 1) |mk| for (ia..ib + 1) |mi| {
-                        ramp = @max(ramp, g.ramps[k * n + mk * g.texels + mi]);
-                    };
-                    most += @as(f32, @floatFromInt(ramp)) / 255 * g.params.layers[l].far[3];
-                }
-                if (most == 0) continue;
-                // The drawn ground's lowest and highest, at the height samples in and around the tile.
-                var lo: f32 = std.math.inf(f32);
-                var hi: f32 = -std.math.inf(f32);
-                var sz = oz - ground.spacing;
-                while (sz <= oz + tile_side + ground.spacing) : (sz += ground.spacing) {
-                    var sx = ox - ground.spacing;
-                    while (sx <= ox + tile_side + ground.spacing) : (sx += ground.spacing) {
-                        const h = ground.height(sx, sz);
-                        lo = @min(lo, h);
-                        hi = @max(hi, h);
+        // In squares round the eye, so that running out of workgroups loses the farthest.
+        var ring: i32 = 0;
+        while (ring <= rings) : (ring += 1) {
+            var tz = cz - ring;
+            while (tz <= cz + ring) : (tz += 1) {
+                var tx = cx - ring;
+                while (tx <= cx + ring) : (tx += if (@abs(tz - cz) == ring) 1 else 2 * ring) {
+                    const ox = @as(f32, @floatFromInt(tx)) * tile_side;
+                    const oz = @as(f32, @floatFromInt(tz)) * tile_side;
+                    // The most blades a square metre near the eye: each layer's density times the highest ramp of the
+                    // map texels its bilinear weights read here.
+                    const ia: usize = @intFromFloat(std.math.clamp(@floor((ox - u.origin) / u.map_spacing), 0, last));
+                    const ib: usize = @intFromFloat(std.math.clamp(@ceil((ox + tile_side - u.origin) / u.map_spacing), 0, last));
+                    const ka: usize = @intFromFloat(std.math.clamp(@floor((oz - u.origin) / u.map_spacing), 0, last));
+                    const kb: usize = @intFromFloat(std.math.clamp(@ceil((oz + tile_side - u.origin) / u.map_spacing), 0, last));
+                    var most: f32 = 0;
+                    for (g.growing, 0..) |l, k| {
+                        var ramp: u8 = 0;
+                        for (ka..kb + 1) |mk| for (ia..ib + 1) |mi| {
+                            ramp = @max(ramp, g.ramps[k * n + mk * g.texels + mi]);
+                        };
+                        most += @as(f32, @floatFromInt(ramp)) / 255 * g.params.layers[l].far[3];
                     }
-                }
-                const box_lo: math.Vec3 = .{ ox - lean, lo, oz - lean };
-                const box_hi: math.Vec3 = .{ ox + tile_side + lean, hi + lean, oz + tile_side + lean };
-                const dist = math.length(std.math.clamp(e, box_lo, box_hi) - e);
-                if (dist > r or !terrain.boxInFrustum(.{ box_lo, box_hi }, v.planes)) continue;
-                const candidates: u32 = @intFromFloat(@min(@ceil(most * near / @max(dist, near) * tile_side * tile_side), 65536));
-                const level = if (levels) |map| map.get(.{ tx, tz }) orelse -std.math.floatMax(f32) else -std.math.floatMax(f32);
-                // A crown or rising ground just upwind shields the blades in this tile.
-                var shelter: f32 = 0;
-                if (g.wind) {
-                    const x = ox + 0.5 * tile_side;
-                    const z = oz + 0.5 * tile_side;
-                    for ([_]f32{ 2, 6, 10 }) |distance| {
-                        const wind_x = x - distance * g.params.wind[0];
-                        const wind_z = z - distance * g.params.wind[2];
-                        const rise = ground.height(wind_x, wind_z) - ground.height(x, z);
-                        const ridge = std.math.clamp(rise / distance, 0, 1);
-                        const i: usize = @intFromFloat(std.math.clamp(@round((wind_x - u.origin) / u.map_spacing), 0, last));
-                        const j: usize = @intFromFloat(std.math.clamp(@round((wind_z - u.origin) / u.map_spacing), 0, last));
-                        const cover: f32 = if (g.shelter.len == 0) 0 else @as(f32, @floatFromInt(g.shelter[j * g.texels + i])) / 255;
-                        shelter += @max(ridge, cover);
+                    if (most == 0) continue;
+                    // The drawn ground's lowest and highest, at the height samples in and around the tile.
+                    var lo: f32 = std.math.inf(f32);
+                    var hi: f32 = -std.math.inf(f32);
+                    var sz = oz - ground.spacing;
+                    while (sz <= oz + tile_side + ground.spacing) : (sz += ground.spacing) {
+                        var sx = ox - ground.spacing;
+                        while (sx <= ox + tile_side + ground.spacing) : (sx += ground.spacing) {
+                            const h = ground.height(sx, sz);
+                            lo = @min(lo, h);
+                            hi = @max(hi, h);
+                        }
                     }
+                    const box_lo: math.Vec3 = .{ ox - lean, lo, oz - lean };
+                    const box_hi: math.Vec3 = .{ ox + tile_side + lean, hi + lean, oz + tile_side + lean };
+                    const dist = math.length(std.math.clamp(e, box_lo, box_hi) - e);
+                    if (dist > r or !terrain.boxInFrustum(.{ box_lo, box_hi }, v.planes)) continue;
+                    const candidates: u32 = @intFromFloat(@min(@ceil(most * near / @max(dist, near) * tile_side * tile_side), 65536));
+                    const level = if (levels) |map| map.get(.{ tx, tz }) orelse -std.math.floatMax(f32) else -std.math.floatMax(f32);
+                    // A crown or rising ground just upwind shields the blades in this tile.
+                    var shelter: f32 = 0;
+                    if (g.wind) {
+                        const x = ox + 0.5 * tile_side;
+                        const z = oz + 0.5 * tile_side;
+                        for ([_]f32{ 2, 6, 10 }) |distance| {
+                            const wind_x = x - distance * g.params.wind[0];
+                            const wind_z = z - distance * g.params.wind[2];
+                            const rise = ground.height(wind_x, wind_z) - ground.height(x, z);
+                            const ridge = std.math.clamp(rise / distance, 0, 1);
+                            const i: usize = @intFromFloat(std.math.clamp(@round((wind_x - u.origin) / u.map_spacing), 0, last));
+                            const j: usize = @intFromFloat(std.math.clamp(@round((wind_z - u.origin) / u.map_spacing), 0, last));
+                            const cover: f32 = if (g.shelter.len == 0) 0 else @as(f32, @floatFromInt(g.shelter[j * g.texels + i])) / 255;
+                            shelter += @max(ridge, cover);
+                        }
+                    }
+                    var first: u32 = 0;
+                    while (first < candidates) : (first += chunk) {
+                        // shortcut: workgroups past `max_tiles` are left out; raise it if a view ever picks that many.
+                        if (g.tiles.items.len == max_tiles) return;
+                        g.tiles.appendAssumeCapacity(.{ .origin = .{ ox, oz }, .bank = .{ level, @round(shelter), 0, 0 }, .first = first, .end = @min(first + chunk, candidates) });
+                    }
+                    g.picked += 1;
                 }
-                var first: u32 = 0;
-                while (first < candidates) : (first += chunk) {
-                    // shortcut: workgroups past `max_tiles` are left out, nearest or not; sort by distance if a view ever picks that many.
-                    if (g.tiles.items.len == max_tiles) return;
-                    g.tiles.appendAssumeCapacity(.{ .origin = .{ ox, oz }, .bank = .{ level, @round(shelter), 0, 0 }, .first = first, .end = @min(first + chunk, candidates) });
-                }
-                g.picked += 1;
             }
         }
     }

@@ -355,6 +355,5 @@ pub fn dress(app: *bagel.App, w: *bagel.World) !void {
         plant(w, -2919, -2433, 1.1, 0.5, 0.35),
         plant(w, -2907, -2426, 0.95, 1.2, 0.24),
     });
-    // Last, so that the meshes the renderer has no voxel levels left for are these, which never use theirs.
     try flower(app, w, moisture, meadow, flowers);
 }

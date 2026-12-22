@@ -38,14 +38,13 @@ pub fn build(b: *std.Build) void {
     if (reference and !mixed) @panic("-Dreference requires -Dassets and the summer and reference conversions. See README.md.");
     const extra = [_]struct { id: []const u8, node: []const u8, budget: u32 }{
         .{ .id = "dandelion_01", .node = "dandelion_01_a_LOD0", .budget = 2000 },
-        .{ .id = "grass_medium_01", .node = "grass_medium_01_large_b_LOD0", .budget = 1600 },
         .{ .id = "shrub_02", .node = "shrub_02_b", .budget = 5400 },
     };
     // Broad-leaved low plants, grown by tools/grow_undergrowth.py.
     const undergrowth = [_][]const u8{ "burdock", "thicket", "strapleaf", "mugwort", "cushion", "elder" };
     // The meadow's flowers and seed heads, modelled by tools/meadow_plants.py.
     const meadow = [_][]const u8{ "meadow_foxtail", "meadow_bloom", "meadow_lily", "meadow_buttercup", "meadow_panicle" };
-    const count = base.len + 2 + @as(usize, @intFromBool(mixed)) + @as(usize, if (reference) 25 else 0);
+    const count = base.len + 2 + @as(usize, @intFromBool(mixed)) + @as(usize, if (reference) 24 else 0);
     const all = b.allocator.alloc(bagel.MeshSource, count + extra.len + undergrowth.len + 1 + meadow.len) catch @panic("OOM");
     var meshes = all[0..count];
     @memcpy(meshes[0..base.len], base);
@@ -98,7 +97,6 @@ pub fn build(b: *std.Build) void {
         const plants = [_]struct { []const u8, []const u8 }{
             .{ "celandine_01", "celandine_01_a_LOD0" },
             .{ "nettle_plant", "nettle_plant_medium_a_LOD0" },
-            .{ "grass_medium_02", "grass_medium_02_a" },
         };
         for (plants, 9..) |plant, i| {
             const id = plant[0];
@@ -141,8 +139,8 @@ pub fn build(b: *std.Build) void {
             .alpha_masks = b.allocator.dupe(bagel.MeshSource.AlphaMask, &.{.{ .material = "shrub_sorrel_01", .image = need(b, root, sorrel ++ "textures/shrub_sorrel_01_alpha_2k.png") }}) catch @panic("OOM"),
             .max_texture_size = 1024,
         };
-        meshes[26] = .{ .name = "field_beech", .source = need(b, root, foliagePath(b, root, "field_beech")), .wood_error = 2, .foliage_error = 1.25, .max_texture_size = 2048 };
-        for ([_][]const u8{ "alder", "dome_tree", "layered_tree", "airy_tree", "bush_tree" }, 27..) |name, i| {
+        meshes[11] = .{ .name = "field_beech", .source = need(b, root, foliagePath(b, root, "field_beech")), .wood_error = 2, .foliage_error = 1.25, .max_texture_size = 2048 };
+        for ([_][]const u8{ "alder", "dome_tree", "layered_tree", "airy_tree", "bush_tree" }, 26..) |name, i| {
             const made = b.fmt("converted/foliage/{s}.glb", .{name});
             if (!have(b, root, made)) std.debug.panic("-Dreference: {s} has no {s}. tools/convert_reference.sh makes it.", .{ root, made });
             meshes[i] = .{ .name = name, .source = need(b, root, made), .wood_error = 2, .foliage_error = 1.25, .max_texture_size = 2048 };
@@ -413,7 +411,7 @@ const WorldBake = struct {
 
     /// The world's kinds in its canopy, each with its mesh's index in `blobs`: not shrubs and rocks, which instances
     /// beyond the hand-over draw at under a pixel, so in the canopy would cover meadows as forest.
-    const canopy_kinds = [_]struct { []const u8, usize }{ .{ "broadleaf", 0 }, .{ "conifer", 1 }, .{ "beech", 6 }, .{ "birch", 7 }, .{ "pasture_oak", 8 }, .{ "field_beech", 26 }, .{ "alder", 27 }, .{ "dome_tree", 28 }, .{ "layered_tree", 29 }, .{ "airy_tree", 30 }, .{ "bush_tree", 31 } };
+    const canopy_kinds = [_]struct { []const u8, usize }{ .{ "broadleaf", 0 }, .{ "conifer", 1 }, .{ "beech", 6 }, .{ "birch", 7 }, .{ "pasture_oak", 8 }, .{ "field_beech", 11 }, .{ "alder", 26 }, .{ "dome_tree", 27 }, .{ "layered_tree", 28 }, .{ "airy_tree", 29 }, .{ "bush_tree", 30 } };
 
     /// Generates a world `size` metres a side; returns the step and the folder.
     fn generate(w: WorldBake, b: *std.Build, size: u32) struct { *std.Build.Step.Run, std.Build.LazyPath } {
