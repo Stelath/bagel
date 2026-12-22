@@ -22,6 +22,9 @@ pub const SelfTest = @import("render/selftest.zig").SelfTest;
 pub const split = @import("render/split.zig");
 /// Desktop only; the browser build never references it.
 pub const platform = @import("platform/window.zig");
+pub const Speaker = @import("platform/speaker.zig").Speaker;
+/// The mixer and what it plays, for `App.audio`.
+pub const audio = @import("audio/mixer.zig");
 const input = @import("platform/input.zig");
 /// Keys held, mouse buttons, mouse movement and wheel, as `App.input` holds them.
 pub const Input = input.Input;
@@ -289,6 +292,8 @@ pub const App = struct {
     environment: Environment = .{},
     /// Updated by the entry point before each `update`. Stays empty in `--bench`.
     input: Input = .{},
+    /// What the game plays its sound through, from its `listen`; null in a run without sound. Set before its `init`.
+    audio: ?*audio.Mixer = null,
     /// Set by `--bench` for the view it measures, null otherwise: 0 for the game's usual camera, 1 for eye
     /// height inside the scene, looking through as many layers of it as the game can, 2 for a hilltop looking
     /// across the world. `update` places the camera for it.
