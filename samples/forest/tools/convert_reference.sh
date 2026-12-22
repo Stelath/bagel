@@ -37,3 +37,6 @@ if [ -f "$root/fab/tree_common_hazel_01_usd/Tree_Common_Hazel_01_A.usd" ] && [ -
         --bark "$root/fab/beech_bark_vmhkcdsg_4k" --leaf-atlas "$root/fab/hazel_leaves_qgum42_2k" \
         --height 3 --triangles 570000 --wood-share 0.62 --leaf-triangles 12
 fi
+
+# The broad-leaved low plants come from no scan.
+blender --background --factory-startup --python-exit-code 1 --python "$(dirname "$tool")/grow_undergrowth.py" -- "$root/converted/undergrowth"

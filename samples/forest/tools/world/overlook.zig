@@ -300,7 +300,7 @@ fn wild(x: f32, z: f32) f32 {
     return noise.smoothstep(120, 260, bank.polar(x, z).r);
 }
 
-pub const Cover = struct { weight: f32 = 0, wood: f32 = 0, shrub: f32 = 0, rock: f32 = 0, grass: f32 = 0, flowers: f32 = 0 };
+pub const Cover = struct { weight: f32 = 0, wood: f32 = 0, shrub: f32 = 0, rock: f32 = 0, grass: f32 = 0, flowers: f32 = 0, tangle: f32 = 0 };
 
 /// Range at which the open meadow around each viewpoint gives way to trees.
 const vista_field = [_][2]f32{ .{ 0, 152 }, .{ 15, 158 }, .{ 30, 154 }, .{ 33, 48 }, .{ 36, 27 }, .{ 45, 22 }, .{ 57, 18 }, .{ 66, 19 }, .{ 75, 25 }, .{ 90, 28 }, .{ 110, 32 }, .{ 122, 38 }, .{ 135, 47 }, .{ 146, 74 }, .{ 158, 92 }, .{ 170, 108 }, .{ 180, 150 }, .{ 240, 300 }, .{ 255, 340 }, .{ 270, 390 }, .{ 300, 420 }, .{ 315, 400 }, .{ 330, 350 }, .{ 345, 335 }, .{ 352, 190 } };
@@ -353,6 +353,15 @@ pub fn gravel(x: f32, z: f32) f32 {
     return noise.smoothstep(width + 0.9, width - 0.5, nearest + 0.8 * noise.gradient(x / 3.1, z / 3.1, 641));
 }
 
+/// How much of the turf of the flowering bank gives way to a leafy tangle: from a few steps out, over the gully and
+/// up to the foot of the trees, in patches, thickest beside the gravel.
+fn tangle(p: Polar, x: f32, z: f32) f32 {
+    if (p.r > 60) return 0;
+    const patch = 7 * noise.fbm(x / 9, z / 9, 655, 3, 0.55);
+    const ahead = noise.smoothstep(214, 232, p.a) * noise.smoothstep(338, 318, p.a);
+    return ahead * noise.smoothstep(7, 13, p.r + patch) * noise.smoothstep(37, 25, p.r + patch);
+}
+
 pub fn cover(x: f32, z: f32) Cover {
     const ragged = noise.fbm(x / 26, z / 26, 651, 3, 0.55);
     const patch = noise.fbm(x / 14, z / 14, 652, 3, 0.55);
@@ -384,13 +393,16 @@ pub fn cover(x: f32, z: f32) Cover {
         const outside = noise.smoothstep(-2, 6, b.r - field + 9 * ragged);
         const open = @max(1 - outside, glade(&bank_glades, b, ragged));
         const bed = gravel(x, z);
+        const turf = open * (1 - bed);
+        const leafy = 0.8 * tangle(b, x, z);
         return .{
             .weight = noise.smoothstep(1350, 1100, b.r),
             .wood = 1 - open,
             .shrub = (1 - bed) * (2 * open * (1 - open) + (1 - open) * 0.12 * noise.smoothstep(0, 0.4, patch) + open * 0.05 * noise.smoothstep(0.2, 0.5, patch)),
             .rock = 0.5 * bed,
-            .grass = open * (1 - bed),
-            .flowers = open * (1 - bed) * (0.45 + 0.55 * drift),
+            .grass = turf * (1 - leafy),
+            .tangle = turf * leafy,
+            .flowers = turf * (0.45 + 0.55 * drift),
         };
     }
     return .{};
@@ -441,6 +453,19 @@ test "polar coordinates invert, and both viewpoints stand at their base height" 
         try std.testing.expectApproxEqAbs(s.base, here.height, 0.5);
         try std.testing.expect(cover(s.eye[0], s.eye[1]).grass > 0.9);
     }
+}
+
+test "the tangle takes its ground from the turf, on the bank alone" {
+    var most: f32 = 0;
+    for (0..60) |k| {
+        const p = bank.at(235 + @as(f32, @floatFromInt(k)), 22);
+        const c = cover(p[0], p[1]);
+        most = @max(most, c.tangle);
+        try std.testing.expectApproxEqAbs((1 - c.wood) * (1 - gravel(p[0], p[1])), c.grass + c.tangle, 1e-5);
+        const v = vista.at(@floatFromInt(k), 22);
+        try std.testing.expectEqual(0, cover(v[0], v[1]).tangle);
+    }
+    try std.testing.expect(most > 0.5);
 }
 
 test "the cliff stands over the valley and the places leave the rest of the world alone" {
