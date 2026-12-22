@@ -6,7 +6,7 @@ const site = @import("../site.zig");
 const Scene = @import("../world.zig").Scene;
 const Cover = @import("../world.zig").Cover;
 
-pub const frame: site.Frame = .{ .x = 300, .z = 60, .yaw = 0.4 };
+pub const frame: site.Frame = .{ .x = 300, .z = 60, .yaw = 3.51 };
 
 /// The cliff's lip, from the right to the far left end and round behind.
 pub const lip = [_][2]f32{ .{ 60, 14 }, .{ 30, 22 }, .{ 13, 28 }, .{ 5, 33 }, .{ -3, 41 }, .{ -9, 51 }, .{ -14, 61 }, .{ -19, 72 }, .{ -16, 84 }, .{ 0, 110 } };

@@ -44,11 +44,13 @@ pub const Atmosphere = struct {
         if (cos_zenith < 0 and side + a.ground_radius * a.ground_radius >= 0) return splat(0);
         const distance = -r * cos_zenith + @sqrt(@max(0, side + a.top_radius * a.top_radius));
 
+        // Steps that grow with the square of the way, so that the first are short enough for a thin haze on the ground.
         const steps = 64;
-        const dt = distance / steps;
         var depth = splat(0);
         for (0..steps) |i| {
-            const t = (@as(f32, @floatFromInt(i)) + 0.5) * dt;
+            const x = @as(f32, @floatFromInt(i)) / steps;
+            const dt = distance / steps * (2 * x + 1.0 / @as(f32, steps));
+            const t = distance * x * x + 0.5 * dt;
             const at = @sqrt(r * r + t * t + 2 * r * t * cos_zenith) - a.ground_radius;
             depth += a.extinction(at) * splat(dt);
         }
@@ -125,6 +127,17 @@ pub const Weather = struct {
     cloud_height: f32 = 1500,
     /// Metres of cloud above the base. Zero selects the single layer.
     cloud_thickness: f32 = 0,
+    /// How large the clouds are across against the map's, whose largest are about 2 km.
+    cloud_size: f32 = 1,
+    /// How many times longer the clouds are along the wind than across it: over 1 draws them out into bands.
+    cloud_stretch: f32 = 1,
+    /// Thin ice far above the clouds: the most of the sky behind that its thickest streaks hide, 0 to 1. The sun's light
+    /// on the ground does not dim under it.
+    cirrus: f32 = 0,
+    /// From 0, a few lone streaks, to 1, a veil over the whole sky.
+    cirrus_cover: f32 = 1,
+    /// Metres a second the cirrus drifts, in the wind's direction.
+    cirrus_speed: f32 = 0,
     /// Fog: extinction per metre at `fog_base`, falling by e every `fog_falloff` metres up.
     fog_density: f32 = 0,
     /// Distance in metres over which sunlight in mist samples the shadow cascades.
@@ -156,13 +169,38 @@ pub const Weather = struct {
         return w;
     }
 
-    /// Whether anything is drawn: clouds, fog or wetness.
+    /// Whether anything is drawn: clouds, cirrus, fog or wetness.
     pub fn on(w: Weather) bool {
-        return w.cloud_cover > 0 and w.cloud_depth > 0 or w.fog_density > 0 or w.mist_density > 0 or w.wetness > 0;
+        return w.cirrus > 0 or w.cloud_cover > 0 and w.cloud_depth > 0 or w.fog_density > 0 or w.mist_density > 0 or w.wetness > 0;
     }
 
     /// The share of the cloud map's thinnest values over which a cloud's edge fades in: shaders/sky.slang's CLOUD_EDGE.
     pub const cloud_edge = 0.3;
+
+    /// The blue sky's hue, of luminance 1.
+    pub const sky_hue: Vec3 = .{ 0.62, 1, 1.95 };
+
+    /// How much of the light the clouds pass on is counted as entering them from the open sky above, not the sun.
+    /// shortcut: only as the cover closes, since broken cloud's looks were set without it; make it 1 when they are set anew.
+    pub fn skylit(w: Weather) f32 {
+        const x = std.math.clamp(2 * w.cloud_cover - 1, 0, 1);
+        return x * x * (3 - 2 * x);
+    }
+
+    /// The scale from metres on the layer to the map's along the wind and across it.
+    pub fn cloudScale(w: Weather) [2]f32 {
+        const across = 1 / @max(w.cloud_size, 0.01);
+        return .{ across / @max(w.cloud_stretch, 0.01), across };
+    }
+
+    /// The map's x and z of a place on the layer, as rows: `cloudScale` in the wind's frame, turned back.
+    pub fn cloudFrame(w: Weather) [4]f32 {
+        const along, const across = w.cloudScale();
+        const c = @cos(w.wind_direction);
+        const s = @sin(w.wind_direction);
+        const turn = (along - across) * c * s;
+        return .{ across + (along - across) * c * c, turn, turn, across + (along - across) * s * s };
+    }
 
     /// The cloud at shape value `v` of the map, as shaders/sky.slang's `cloudAt`: the share of the place covered and the
     /// optical depth straight through the covered part.
@@ -284,14 +322,15 @@ pub const Environment = struct {
         return (splat(sky) + e.ground_albedo * splat(ground)) / splat(2 * std.math.pi);
     }
 
-    /// The radiance of the cloud layer's base per unit of the sun's illuminance outside the air: the sun's light let
-    /// through diffusely, and the ground's light it reflects back down, averaged over the map.
+    /// The radiance of the cloud layer's base per unit of the sun's illuminance outside the air: the sun's light and
+    /// the sky's let through diffusely, and the ground's light it reflects back down, averaged over the map.
     pub fn cloudBase(e: Environment) Vec3 {
         const w = e.weather;
         const sun = e.sunDirection()[1];
         const m = w.cloudMean(sun);
         if (m.cover <= 0 or sun <= 0) return splat(0);
-        const through = e.atmosphere.transmittance(w.cloud_height, sun) * splat(sun * m.diffuse / m.cover);
+        const through = e.atmosphere.transmittance(w.cloud_height, sun) * splat(sun * m.diffuse / m.cover) +
+            Weather.sky_hue * splat(w.skylit() * skyIlluminance(sun) * Weather.diffuseThrough(m.depth));
         const ground = e.atmosphere.transmittance(0, sun) * splat(sun * m.share) + through * splat(m.cover) + splat(skyIlluminance(sun) * (1 - m.cover));
         const back = 1 - Weather.diffuseThrough(m.depth);
         return (through + e.ground_albedo * ground * splat(back)) / splat(std.math.pi);
@@ -300,8 +339,21 @@ pub const Environment = struct {
     /// The clouds' drift, in metres along x and z, wrapped by `tile` metres: the wind times `seconds`, in 64 bits.
     pub fn cloudOffset(e: Environment, tile: f64) [2]f32 {
         const w = e.weather;
-        const along: f64 = @as(f64, w.wind_speed) * e.seconds;
-        return .{ @floatCast(@mod(along * @cos(@as(f64, w.wind_direction)), tile)), @floatCast(@mod(along * @sin(@as(f64, w.wind_direction)), tile)) };
+        return wrapped(@as(f64, w.wind_speed) * e.seconds, w.wind_direction, tile);
+    }
+
+    /// `cloudOffset` in the cloud map's own metres, `Weather.cloudFrame` of it.
+    pub fn cloudDrift(e: Environment, tile: f64) [2]f32 {
+        return wrapped(@as(f64, e.weather.wind_speed) * e.weather.cloudScale()[0] * e.seconds, e.weather.wind_direction, tile);
+    }
+
+    /// The cirrus's drift in the frame shaders/sky.slang turns it to, wrapped where all its scales of the map repeat.
+    pub fn cirrusDrift(e: Environment) [2]f32 {
+        return wrapped(@as(f64, e.weather.cirrus_speed) * e.seconds, e.weather.wind_direction - 0.5351, 1_200_000);
+    }
+
+    fn wrapped(metres: f64, direction: f64, tile: f64) [2]f32 {
+        return .{ @floatCast(@mod(metres * @cos(direction), tile)), @floatCast(@mod(metres * @sin(direction), tile)) };
     }
 };
 
@@ -417,6 +469,31 @@ test "weather blends field by field, and overcast hides the sun and lowers the m
     const overcast: Environment = .{ .weather = .{ .cloud_cover = 1, .cloud_depth = 30 } };
     try std.testing.expect(overcast.weather.cloudMean(clear.sunDirection()[1]).share < 0.01);
     const drop = clear.meteredExposure() - overcast.meteredExposure();
-    try std.testing.expect(drop >= 1 and drop <= 2.5);
+    try std.testing.expect(drop >= 0.9 and drop <= 2.5);
     try std.testing.expectEqual(clear.meteredExposure(), (Environment{ .weather = .{ .cloud_cover = 0, .cloud_depth = 30 } }).meteredExposure());
+}
+
+test "the clouds ride the wind through their map, whatever their size and stretch" {
+    var e: Environment = .{ .weather = .{ .wind_speed = 7, .wind_direction = 0.9, .cloud_size = 1.7, .cloud_stretch = 3 } };
+    try std.testing.expectEqual([4]f32{ 1, 0, 0, 1 }, Weather.partly.cloudFrame());
+    const tile = 12000;
+    // A cloud over (300, -200) at the start is found downwind later, at the same place in the map.
+    const f = e.weather.cloudFrame();
+    for ([_]f32{ 0, 40, 9000 }) |t| {
+        e.seconds = t;
+        const p = [2]f32{ 300 + 7 * t * @cos(@as(f32, 0.9)), -200 + 7 * t * @sin(@as(f32, 0.9)) };
+        const drift = e.cloudDrift(tile);
+        const start = [2]f32{ f[0] * 300 - f[1] * 200, f[2] * 300 - f[3] * 200 };
+        for ([2]f32{ f[0] * p[0] + f[1] * p[1], f[2] * p[0] + f[3] * p[1] }, drift, start) |at, d, s| {
+            const off = @mod(at - d - s + tile / 2.0, tile) - tile / 2.0;
+            try std.testing.expectApproxEqAbs(0, off, 0.1);
+        }
+    }
+}
+
+test "a closed layer passes the sky's blue on, broken cloud only the sun's light" {
+    const closed: Environment = .{ .weather = .overcast };
+    const grey = closed.cloudBase();
+    try std.testing.expect(grey[2] / grey[0] > 0.9 and grey[2] / grey[0] < 1.1);
+    try std.testing.expectEqual(0, Weather.partly.skylit());
 }

@@ -19,6 +19,11 @@ const Stop = struct {
     day: f32,
     latitude: f32,
     weather: bagel.Weather = .clear,
+    air: bagel.Atmosphere,
+    /// What the land and water around send back up into the air.
+    albedo: math.Vec3,
+    /// Of the weather's clock, when the clouds stand as in the photo; other winds or cloud sizes need another.
+    seconds: f64,
 };
 
 /// The camera each place is taken with, and how its picture is graded.
@@ -31,25 +36,28 @@ const Look = struct {
 
 const degrees = std.math.rad_per_deg;
 const stops = [_]Stop{
-    .{ .x = 60, .z = 330, .yaw = -2.478, .eye = 1.65, .pitch = 2.1 * degrees, .fov = 28.4 * degrees, .hour = 18.354, .day = 208, .latitude = 45 },
-    .{ .x = 40, .z = -330, .yaw = -0.12, .eye = 1.7, .pitch = -0.5 * degrees, .fov = 39 * degrees, .hour = 12.979, .day = 224, .latitude = 45, .weather = .overcast },
-    .{ .x = 300, .z = 60, .yaw = 0.4, .eye = 1.65, .pitch = 7.5 * degrees, .fov = 34.6 * degrees, .hour = 15, .day = 200, .latitude = 45 },
+    // Sea haze lying low, a few streaks of ice cloud.
+    .{ .x = 60, .z = 330, .yaw = -2.478, .eye = 1.65, .pitch = 2.1 * degrees, .fov = 28.4 * degrees, .hour = 18.354, .day = 208, .latitude = 45, .weather = .{ .cirrus = 0.5, .cirrus_cover = 0.1, .cirrus_speed = 13 }, .air = .{ .mie_scattering = 1.3e-4, .mie_absorption = 5e-6, .mie_scale_height = 200, .mie_anisotropy = 0.79 }, .albedo = .{ 0.12, 0.13, 0.14 }, .seconds = 29000 },
+    // A closed sheet drawn out into bands across the view, haze thickest on the water.
+    .{ .x = 40, .z = -330, .yaw = -0.12, .eye = 1.7, .pitch = -0.5 * degrees, .fov = 39 * degrees, .hour = 12.979, .day = 224, .latitude = 45, .weather = .{ .cloud_cover = 1, .cloud_depth = 60, .cloud_height = 1200, .cloud_size = 3, .cloud_stretch = 1.5, .wind_speed = 5, .wind_direction = 1.45, .fog_density = 6e-5, .fog_falloff = 400, .mist_density = 2e-4, .mist_falloff = 25 }, .air = .{ .mie_scattering = 3e-5 }, .albedo = .{ 0.09, 0.12, 0.09 }, .seconds = 3780 },
+    // Small broken cloudlets; the bluer air is the forest sample's.
+    .{ .x = 300, .z = 60, .yaw = 3.51, .eye = 1.65, .pitch = 7.5 * degrees, .fov = 34.6 * degrees, .hour = 14.6, .day = 230, .latitude = 45, .weather = .{ .cloud_cover = 0.1, .cloud_depth = 0.25, .cloud_height = 2200, .cloud_thickness = 60, .cloud_size = 0.38, .wind_speed = 2.5, .wind_direction = 2.3 }, .air = .{ .rayleigh_scattering = .{ 5.802e-6, 15.4e-6, 37e-6 }, .mie_scattering = 5e-5, .mie_absorption = 4e-6, .mie_anisotropy = 0.77 }, .albedo = .{ 0.1, 0.13, 0.06 }, .seconds = 1320 },
 };
 
 const looks = [_]Look{
     .{
-        .compensation = -0.3,
+        .compensation = -0.6,
         .lens = .{ .glare = 0.035, .vignette = 0.2 },
         .grade = .{ .mix = .{ .{ 1.019, -0.003, -0.016 }, .{ -0.001, 0.997, 0.004 }, .{ -0.014, -0.009, 1.023 } }, .slope = .{ 0.934, 0.962, 1.023 }, .offset = .{ 0.092, 0.092, 0.055 }, .power = .{ 1.398, 1.379, 1.351 } },
     },
     .{
         .curve = .agx,
-        .compensation = 1,
+        .compensation = 0.8,
         .lens = .{ .glare = 0.03, .softness = 1.2, .corner_softness = 3.2, .vignette = 0.35, .grain = 0.012 },
         .grade = .{ .mix = .{ .{ 0.86, 0.14, 0 }, .{ 0.03, 0.95, 0.02 }, .{ 0, 0.04, 0.96 } }, .slope = .{ 1.01, 1, 0.985 }, .offset = .{ 0.012, 0.04, 0.034 }, .power = .{ 0.92, 0.98, 1.02 } },
     },
     .{
-        .compensation = 0.4,
+        .compensation = 1.2,
         .lens = .{ .glare = 0.02, .aperture = 0.016, .focus = 40, .vignette = 0.3 },
         .grade = .{ .mix = .{ .{ 0.87, 0.13, 0 }, .{ 0.06, 0.91, 0.03 }, .{ 0.02, 0.08, 0.9 } }, .slope = .{ 1.14, 1.11, 1.08 }, .offset = .{ -0.04, -0.047, -0.055 }, .power = .{ 1.02, 1.04, 1.1 }, .saturation = 0.96 },
     },
@@ -96,6 +104,9 @@ fn go(app: *bagel.App, index: usize) void {
     e.day_of_year = s.day;
     e.latitude = s.latitude;
     e.weather = s.weather;
+    e.atmosphere = s.air;
+    e.ground_albedo = s.albedo;
+    e.seconds = s.seconds;
     const l = looks[index];
     e.tone_curve = l.curve;
     e.exposure_compensation = l.compensation;

@@ -16,7 +16,8 @@ float4 vs_main(uint vid : SV_VertexID) : SV_Position {
 }
 
 /// The share of light that crosses the air from a texel's radius and direction to the top of the atmosphere, by
-/// the midpoint rule, as `Atmosphere.transmittance` in src/render/environment.zig does.
+/// the midpoint rule over steps that grow with the square of the way, as `Atmosphere.transmittance` in
+/// src/render/environment.zig does.
 [shader("fragment")]
 float4 fs_transmittance(float4 position : SV_Position) : SV_Target {
     Air a = params;
@@ -27,10 +28,12 @@ float4 fs_transmittance(float4 position : SV_Position) : SV_Target {
     const uint steps = 40; // as the reference's
     float3 depth = 0;
     for (uint i = 0; i < steps; i++) {
-        float t = (i + 0.5) * d / steps;
-        depth += medium(a, sqrt(r * r + t * t + 2 * r * t * mu) - a.ground_radius).extinction;
+        float x = float(i) / steps;
+        float dt = d / steps * (2 * x + 1.0 / steps);
+        float t = d * x * x + 0.5 * dt;
+        depth += dt * medium(a, sqrt(r * r + t * t + 2 * r * t * mu) - a.ground_radius).extinction;
     }
-    return float4(exp(-depth * d / steps), 1);
+    return float4(exp(-depth), 1);
 }
 
 /// Hillaire's multiple scattering: per height and sun angle, the light of all scattering orders past the first

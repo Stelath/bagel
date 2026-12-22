@@ -55,6 +55,8 @@ pub const MeshId = @import("render/renderer.zig").MeshId;
 pub const Environment = environment.Environment;
 /// Clouds, fog and wet ground, as `Environment.weather` holds them, with presets.
 pub const Weather = environment.Weather;
+/// What the air is made of, as `Environment.atmosphere` holds it: more haze and a longer way through it pale the sky.
+pub const Atmosphere = environment.Atmosphere;
 pub const ToneCurve = environment.ToneCurve;
 /// Glare, depth of field, softness, vignette and grain, as `Environment.lens` holds them.
 pub const Lens = environment.Lens;
