@@ -39,14 +39,15 @@ pub fn cover(in: density.Inputs, i: usize, grass: f32, rock: f32, conifer: f32, 
         const debris = noise.smoothstep(0.04, 0.30, in.talus[i]) * noise.smoothstep(0.16, 0.5, steep);
         bare = @max(bare, shelf * (0.72 * debris));
     }
-    // The overlook's banks are steep, but hold their turf.
+    // The overlook's banks are steep, but hold their turf, and moss greens its woods' floor between the crowns.
     const drawn = if (in.reference) @import("overlook.zig").cover(wx - @as(f32, @floatFromInt(in.m)) * in.spacing * 0.5, wz - @as(f32, @floatFromInt(in.m)) * in.spacing * 0.5) else @import("overlook.zig").Cover{};
-    bare *= 1 - drawn.weight * drawn.grass;
+    const held = drawn.weight * (drawn.grass + drawn.tangle);
+    bare *= 1 - @max(held, drawn.weight * drawn.wood);
     const open = noise.smoothstep(0.05, 0.45, grass);
     // Moss where it is wet, and in patches under the conifers.
     const patches = noise.smoothstep(0, 0.4, noise.fbm(wx * (1.0 / 60.0), wz * (1.0 / 60.0), in.seed +% 42, 3, 0.5));
     var wet = std.math.clamp(noise.smoothstep(0.45, 0.7, moisture) + 0.5 * conifer * patches * (1 - open), 0, 1);
-    wet *= 1 - drawn.weight * drawn.grass;
+    wet *= 1 - held;
     if (in.reference) {
         // A wet, shaded soil can support moss under scattered litter.
         // Keep the bank saturated but break up solid carpets on the terrace.
@@ -54,6 +55,7 @@ pub fn cover(in: density.Inputs, i: usize, grass: f32, rock: f32, conifer: f32, 
         const mottling = noise.fbm(wx / 11, wz / 9, 523, 3, 0.5);
         wet *= 1 - damp * (0.85 - 0.20 * mottling);
         wet *= 1 - open * 0.68 * noise.smoothstep(10, 2, water);
+        wet = std.math.lerp(wet, 0.85, drawn.weight * drawn.wood * (1 - drawn.grass - drawn.tangle));
     }
     var out: [layers.len]f32 = undefined;
     const soil = (1 - pebbles) * (1 - bare);
@@ -64,12 +66,13 @@ pub fn cover(in: density.Inputs, i: usize, grass: f32, rock: f32, conifer: f32, 
     out[@backingInt(Layer.litter)] = soil * (1 - open) * (1 - wet);
     const size = @as(f32, @floatFromInt(in.m)) * in.spacing;
     const wash = if (in.reference) @import("overlook.zig").gravel(wx - size / 2, wz - size / 2) else 0;
-    const worn = @max(density.path(size, in.seed, wx - size / 2, wz - size / 2), wash);
+    // No path leads through the overlook's places but the gully.
+    const worn = @max(density.path(size, in.seed, wx - size / 2, wz - size / 2) * (1 - drawn.weight), wash);
     // Keep exposed stream bed and rock. Trampled organic soil grades into gravel.
     const worn_ground = worn * (out[0] + out[1] + out[2]);
     inline for (0..3) |k| out[k] *= 1 - worn;
     // The gully is washed earth, with fewer stones than a path.
-    const stones = std.math.lerp(0.45, 0.24, wash);
+    const stones = std.math.lerp(0.45, 0.13, wash);
     out[@backingInt(Layer.litter)] += worn_ground * (1 - stones);
     out[@backingInt(Layer.pebbles)] += worn_ground * stones;
     return out;

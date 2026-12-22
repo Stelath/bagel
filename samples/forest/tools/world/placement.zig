@@ -22,14 +22,15 @@ pub const Kind = enum(u8) {
     birch,
     pasture_oak,
     field_beech,
+    alder,
     // Grown by tools/grow_tree.py.
     dome_tree,
-    bush_tree,
     layered_tree,
     airy_tree,
+    bush_tree,
     pub fn isTree(kind: Kind) bool {
         return kind == .broadleaf or kind == .conifer or kind == .beech or kind == .birch or kind == .pasture_oak or kind == .field_beech or
-            kind == .dome_tree or kind == .bush_tree or kind == .layered_tree or kind == .airy_tree;
+            kind == .alder or kind == .dome_tree or kind == .layered_tree or kind == .airy_tree or kind == .bush_tree;
     }
 };
 pub const kind_count = std.enums.values(Kind).len;
@@ -54,6 +55,7 @@ pub const rules = std.enums.EnumArray(Kind, Rule).init(.{
     .layered_tree = .{ .radius = 3.2, .max_slope = 0.7, .water = 1.5 },
     .airy_tree = .{ .radius = 3.2, .max_slope = 0.7, .water = 1.5 },
     .field_beech = .{ .radius = 3.2, .max_slope = 0.577, .water = 1.5 },
+    .alder = .{ .radius = 3.2, .max_slope = 0.9, .water = 1.5 },
     .pasture_oak = .{ .radius = 9, .max_slope = 0.577, .water = 1.5 },
     .beech = .{ .radius = 3.2, .max_slope = 0.577, .water = 1.5 },
     .broadleaf = .{ .radius = 3.2, .max_slope = 0.577, .water = 1.5 }, // 30 degrees
@@ -67,6 +69,9 @@ pub const rules = std.enums.EnumArray(Kind, Rule).init(.{
 /// Trees in the full 8 km world; a smaller world gets the same number per square kilometre.
 pub const full_tree_count = 1_000_000;
 pub const full_size = 8192;
+
+/// The reference world's, whose closed woods hold fewer, wider trees.
+pub const reference_tree_count = 530_000;
 
 pub fn treeCount(size: f32) usize {
     const share = (size / full_size) * (size / full_size);
@@ -159,8 +164,11 @@ pub fn place(gpa: std.mem.Allocator, w: World) !Placed {
     // Trees are one layer so trunks of both kinds keep their spacing; the kind is chosen afterwards.
     const trees = try poisson.sample(gpa, -w.size / 2, w.size, 7, tree_candidates, w.seed +% 1, w, struct {
         fn f(c: World, h: u32, x: f32, z: f32) f32 {
-            if (!(c.maps.at(.broadleaf, x, z) + c.maps.at(.conifer, x, z) > 0 and c.allowed(.conifer, x, z))) return 0;
-            return rules.get(.broadleaf).radius / 2 * treeScale(c, h, x, z);
+            if (!(c.maps.at(.broadleaf, x, z) + c.maps.at(.conifer, x, z) > 0 and c.allowed(if (closed(c, x, z) > 0.5) .alder else .conifer, x, z))) return 0;
+            const scale = treeScale(c, h, x, z);
+            // A closed wood of round crowns: each keeps a little over half its own width to itself, so that they meet
+            // over dark gaps. No radius may pass half the layer's cell.
+            return std.math.lerp(rules.get(.broadleaf).radius / 2 * scale, @min(3.5, 3.9 * scale), closed(c, x, z));
         }
     }.f);
     defer trees.deinit(gpa);
@@ -268,6 +276,11 @@ fn thin(gpa: std.mem.Allocator, w: World, layer: poisson.Layer, kind: Kind, gain
     };
 }
 
+/// The share of the reference world's own closed woods at a point, against the reserve's older stands and their rim.
+fn closed(w: World, x: f32, z: f32) f32 {
+    return if (w.reference) 1 - @max(site.weight(x, z), site.rimWeight(x, z)) else 0;
+}
+
 /// A tree's scale, which its spacing follows. Stands tens of metres across differ in age: older ones
 /// hold larger trees and so fewer, as forests thin themselves as they grow (Yoda et al. 1963). Inside a
 /// stand sizes spread from suppressed to dominant, with a few old trees much larger; trees standing
@@ -278,13 +291,20 @@ fn treeScale(w: World, h: u32, x: f32, z: f32) f32 {
     const own = if (noise.unit(noise.mix(h +% 82)) < 0.04) 1.3 + 0.25 * u else 0.8 + 0.6 * u * @sqrt(u);
     const density_here = w.maps.at(.broadleaf, x, z) + w.maps.at(.conifer, x, z);
     const alone = 1 - std.math.clamp(density_here * 3, 0, 1);
+    const wood = closed(w, x, z);
+    if (wood > 0.5) {
+        // Young trees along the sunny edge, then crowns of every size, a few of them old and wide.
+        const young = std.math.lerp(0.5, 1.0, noise.smoothstep(0.35, 0.95, density_here));
+        const size = if (noise.unit(noise.mix(h +% 82)) < 0.06) 1.2 + 0.25 * u else 0.5 + 0.62 * u;
+        return @min(1.9, stand * size * young * overlook.growth(x, z));
+    }
     if (w.reference and site.rimWeight(x, z) > 0 and density_here < 0.53) {
         // Young stands colonise the sunny edges of a clearing.
         const sapling = noise.smoothstep(0.53, 0.08, density_here) * site.rimWeight(x, z);
         return @min(1.9, stand * own * std.math.lerp(1.0, 0.38 + 0.34 * u, sapling));
     }
     // Two radii must fit in the layer's 7 m cell.
-    return @min(1.9, stand * own * (1 + 0.35 * alone) * (if (w.reference) overlook.growth(x, z) else 1));
+    return @min(1.9, stand * own * (1 + 0.35 * alone));
 }
 
 /// Gaps in the canopy, about 10 to 30 m across, where old trees have fallen: a few trees stand in them.
@@ -322,8 +342,26 @@ fn isBeech(p: [2]f32, h: u32, seed: u32) bool {
 fn bushy(w: World, x: f32, z: f32) f32 {
     var light: f32 = 0;
     for ([_][2]f32{ .{ 15, 0 }, .{ -15, 0 }, .{ 0, 15 }, .{ 0, -15 } }) |d| light = @max(light, w.maps.at(.grass, x + d[0], z + d[1]));
-    // Young woods have not yet lost their low branches.
-    return (1 - site.weight(x, z)) * @max(std.math.lerp(0.3, 0.9, noise.smoothstep(0.1, 0.5, light)), 6 * (1 - overlook.growth(x, z)));
+    return (1 - site.weight(x, z)) * std.math.lerp(0.3, 0.9, noise.smoothstep(0.1, 0.5, light));
+}
+
+/// A closed wood's tree in a place of `scale`, all of them full and round: alders and layered trees in stands of either,
+/// and slim domes among the young. Only alders hold the steepest ground.
+fn woodland(w: World, p: [2]f32, h: u32, scale: f32) Kind {
+    if (w.ground.slope(p[0], p[1]) > rules.get(.field_beech).max_slope) return .alder;
+    const u = noise.unit(noise.mix(h +% 417));
+    if (u < @as(f32, if (scale < 0.62) 0.5 else 0.1)) return .dome_tree;
+    const layered = 0.15 + 0.7 * noise.smoothstep(-0.35, 0.35, noise.fbm(p[0] / 140, p[1] / 140, w.seed +% 432, 3, 0.5));
+    return if (noise.unit(noise.mix(h +% 418)) < layered) .layered_tree else .alder;
+}
+
+/// What brings a wood's kind to the crown width its place was given, which is the alder's.
+fn fitted(kind: Kind) f32 {
+    return switch (kind) {
+        .dome_tree => 1.5,
+        .layered_tree => 1.2,
+        else => 1,
+    };
 }
 
 /// Keeps exactly `w.trees` candidates: each gets the key u / density for a uniform u, and the
@@ -334,7 +372,9 @@ fn selectTrees(gpa: std.mem.Allocator, w: World, trees: poisson.Layer, kinds: *s
     var keys: std.ArrayList(u64) = .empty;
     defer keys.deinit(gpa);
     for (trees.points, trees.hash, 0..) |p, h, i| if (p[0] != poisson.empty) {
-        const d = (w.maps.at(.broadleaf, p[0], p[1]) + w.maps.at(.conifer, p[0], p[1])) * canopy(w, p[0], p[1]);
+        const wood = closed(w, p[0], p[1]);
+        // A closed wood keeps most of the candidates that found room.
+        const d = (w.maps.at(.broadleaf, p[0], p[1]) + w.maps.at(.conifer, p[0], p[1])) * std.math.lerp(canopy(w, p[0], p[1]), 1.4, wood);
         const k: f32 = noise.unit(noise.mix(h +% 77)) / d;
         try keys.append(gpa, @as(u64, @as(u32, @bitCast(k))) << 32 | i);
     };
@@ -346,18 +386,21 @@ fn selectTrees(gpa: std.mem.Allocator, w: World, trees: poisson.Layer, kinds: *s
         const b = w.maps.at(.broadleaf, p[0], p[1]);
         const c = w.maps.at(.conifer, p[0], p[1]);
         var kind: Kind = if (noise.unit(noise.mix(h +% 78)) * (b + c) < c) .conifer else .broadleaf;
-        // Broadleaf trees give way to conifers on ground too steep for them.
-        if (kind == .broadleaf and w.ground.slope(p[0], p[1]) > rules.get(.broadleaf).max_slope) kind = .conifer;
+        // Broadleaf trees give way to conifers on ground too steep for them, but for a closed wood's.
+        const wood = closed(w, p[0], p[1]) > 0.5;
+        if (kind == .broadleaf and !wood and w.ground.slope(p[0], p[1]) > rules.get(.broadleaf).max_slope) kind = .conifer;
         if (kind == .broadleaf and w.reference) {
             const weight = site.weight(p[0], p[1]);
             const grove = if (weight == 0) 0 else noise.smoothstep(-0.3, 0.36, noise.fbm(p[0] / 40, p[1] / 37, 318, 3, 0.5));
-            if (noise.unit(noise.mix(h +% 27)) < (0.06 + 0.29 * grove) * weight) kind = .birch;
+            if (!wood and noise.unit(noise.mix(h +% 27)) < (0.06 + 0.29 * grove) * weight) kind = .birch;
         }
+        const scale = treeScale(w, h, p[0], p[1]);
+        if (wood and (kind == .broadleaf or w.ground.slope(p[0], p[1]) > rules.get(.conifer).max_slope)) kind = woodland(w, p, h, scale);
         if (kind == .broadleaf and w.reference and noise.unit(noise.mix(h +% 28)) < bushy(w, p[0], p[1])) kind = .field_beech;
         if (kind == .broadleaf and w.mixed and isBeech(p, h, w.seed)) kind = .beech;
         try kinds.append(gpa, kind);
         // Conifers grow straighter.
-        try list.append(gpa, instance(w, p, h, treeScale(w, h, p[0], p[1]), if (kind == .conifer) 0.026 else 0.044));
+        try list.append(gpa, instance(w, p, h, scale * if (wood) fitted(kind) else 1, if (kind == .conifer) 0.026 else 0.044));
     };
     return .{ keys.items.len, threshold };
 }

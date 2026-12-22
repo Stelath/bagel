@@ -21,6 +21,8 @@ pub const Blades = struct {
     height: f32 = 0.35,
     /// Group short, wide leaves into low rosettes instead of separate blades.
     rosettes: bool = false,
+    /// Several species in patches (fine, long, stalks in seed, soft turf) instead of one; for a layer with flowers.
+    mixed: bool = false,
     /// Linear base colour.
     colour: [3]f32 = .{ 0.075, 0.13, 0.03 },
 };
@@ -178,7 +180,7 @@ pub const Grass = struct {
         for (layers, 0..) |l, i| if (l.blades) |b| if (b.density > 0) {
             try growing.append(allocator, @intCast(i));
             const m = t.ground.mean[i];
-            params.layers[i] = .{ .colour = .{ b.colour[0], b.colour[1], b.colour[2], b.height }, .flowers = .{ t.ground.tiling[i][2], @floatFromInt(@intFromBool(b.rosettes)), 0, 0 }, .far = .{ m[0], m[1], m[2], b.density } };
+            params.layers[i] = .{ .colour = .{ b.colour[0], b.colour[1], b.colour[2], b.height }, .flowers = .{ t.ground.tiling[i][2], @floatFromInt(@intFromBool(b.rosettes)), 0, @floatFromInt(@intFromBool(b.mixed)) }, .far = .{ m[0], m[1], m[2], b.density } };
             params.density = @max(params.density, b.density);
             high = @max(high, b.height * tallest * @as(f32, if (l.flowers != null) 1.52 else 1));
         };
@@ -313,7 +315,7 @@ pub const Grass = struct {
         g.picked = 0;
         const scale = @min(2, v.proj_px / reference_px);
         g.params.first = offsets(scale);
-        g.params.radius = radius * scale * std.math.clamp(g.range_scale, 0.5, 1.6);
+        g.params.radius = radius * scale * std.math.clamp(g.range_scale, 0.5, 2.6);
         g.params.lod1 = lod1 * scale;
         g.params.lod2 = lod2 * scale;
         g.params.sun = .{ sun[0], sun[1], sun[2], 0 };
