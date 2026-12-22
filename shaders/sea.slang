@@ -1,0 +1,332 @@
+// The sea (src/render/sea.zig): the scene as it is, with its depth, into the targets of the water's pass, and over it the
+// sea where shaders/seagrid.slang drew it nearer. Its surface is a wind sea's spectrum, summed wave by wave (Bruneton,
+// Neyret and Holzschuch 2010, "Real-time Realistic Ocean Lighting using Seamless Transitions from Geometry to BRDF"):
+// every wave fades out as it falls under a pixel, its slope's variance going to the roughness that the reflections and
+// the sun's glitter take. The sand the last waves wetted is shaded here too, since its pixels are the scene's.
+import shared;
+import sky;
+import shadow;
+import lighting;
+import watermedium;
+import waterlight;
+import seawaves;
+
+ConstantBuffer<View> view;
+ConstantBuffer<Water> water;
+ConstantBuffer<Sea> sea;
+Texture2D<float4> scene; // this frame's, linear light, before the water
+Texture2D<float> depth; // this frame's, reversed
+Texture2D<float> sea_depth; // shaders/seagrid.slang's
+Texture2D<float4> shore_map; // r seconds a wave takes to the shore, g the ground over the still level, ba the way from the shore
+Texture2D<float4> bands; // shaders/seabands.slang's
+SamplerState band_sampler; // linear, repeating
+
+/// The share of a wave a pixel's footprint leaves: exp(-FILTER radians^2 across it), a Gaussian about half a pixel wide.
+static const float FILTER = 0.06;
+/// The film's glint: its GGX alpha.
+static const float FILM_ALPHA = 0.03;
+/// Seconds after the water has gone for its film to drain away.
+static const float DRAIN = 7;
+/// Tiled waves the grid cannot carry are met by a march along the view ray in this many steps: at the shore's angles the
+/// eye sees only crests, each hiding the trough behind it. Past RELIEF_END metres they are under a pixel.
+static const uint RELIEF_STEPS = 12;
+static const float RELIEF_END = 600;
+/// Slope variance and area, in square metres, of one of the ripples' facets that flash in the sun.
+static const float FACET_SPREAD = 0.0012;
+static const float FACET_AREA = 0.0001;
+/// Metres from the eye past which reflections are the sky's alone.
+static const float TRACE_END = 160;
+
+/// Gusts and slicks: patches of rougher and smoother water, drawn out across the wind.
+float gusts(float2 xz) {
+    float2 w = normalize(sea.waves[0].xy);
+    float2 q = float2(dot(xz, w), dot(xz, float2(-w.y, w.x)));
+    float n = 0.6 * valueNoise(q / float2(46, 120), 4096, 78) + 0.4 * valueNoise(q / float2(13, 31), 4096, 79);
+    return lerp(0.8, 1.12, smoothstep(0.2, 0.8, n));
+}
+
+/// The share of the open sky a ray rising by `rise` sees over the waves whose slopes have deviation `sigma` (Smith's
+/// shadowing for a Gaussian surface, as Walter et al. 2007 fit it).
+float clears(float rise, float sigma) {
+    float a = rise / (sqrt(max(1 - rise * rise, 1e-4)) * 1.414 * sigma);
+    return a >= 1.6 ? 1 : 1 / (1 + (1 - 1.259 * a + 0.396 * a * a) / (3.535 * a + 2.181 * a * a));
+}
+
+/// The sun's glitter as flashes where `expected` facets of a pixel mirror it on average: a Poisson count over it, new
+/// several times a second. Cells are a pixel of the angle about the eye, in the world's directions, so they do not turn
+/// with the camera; each row starts elsewhere, or the pixels' beat with them would show as columns.
+float flashes(float3 v, float expected) {
+    if (expected > 12) return 1;
+    float row = floor(asin(v.y) * view.proj_px);
+    float start = 64 * hashCell(int2(int(row), 0), 65536, 84);
+    int2 cell = int2(int(floor(atan2(v.z, v.x) * cos(row / view.proj_px) * view.proj_px + start)), int(row));
+    float2 random = float2(hashCell(cell, 65536, 81), hashCell(cell, 65536, 82));
+    float beat = water.time * lerp(3, 6, random.y) + random.x;
+    float u = hashCell(cell + int2(0, 7919 * (int(floor(beat)) % 64)), 65536, 83);
+    float p = exp(-expected);
+    float sum = p;
+    float count = 0;
+    [loop] for (uint i = 1; i < 24 && u > sum; i++) {
+        p *= expected / float(i);
+        sum += p;
+        count = float(i);
+    }
+    float pulse = sin(PI * frac(beat));
+    return lerp(count / max(expected, 1e-4) * 2 * pulse * pulse, 1, smoothstep(6, 12, expected));
+}
+
+/// How much of a wave of number `k` is met by a march in strides of `stride` metres: none shorter than two.
+float strided(float k, float stride) {
+    return 1 - smoothstep(1.6, 3.2, k * stride);
+}
+
+/// The share of the water at a point that is white, all of it decided here; `foamAt` draws the bubbles. `breaker` is
+/// `ShoreWave.foam`, `ring` how near the surface what stands in the sea is, `behind` the metres of height by which the
+/// run-up's edge has passed the point, below 0 for not yet.
+float foamAmount(float breaker, float ring, float behind) {
+    float edge = behind >= 0 ? 0.4 * exp(-behind / 0.006) : 0;
+    return saturate(max(max(breaker, 0.5 * ring) * sea.grid.w, edge));
+}
+
+/// What foam on water facing `n` sends out: white domes the sun shines on and, from behind, through.
+float3 foamLight(Foam foam, float3 n, float3 l, float3 sun, float3 around) {
+    float3 face = normalize(n + float3(foam.lean.x, 0, foam.lean.y));
+    return 0.8 / PI * (sun * (0.3 + 0.7 * saturate(dot(face, l))) + around);
+}
+
+/// The sea's light at pixel `at`, whose surface lies at depth `d` before `behind`, the scene there at depth `behind_d`.
+float4 surface(float2 at, float d, float3 behind, float behind_d) {
+    float3 eye = view.eye.xyz;
+    float3 bed = worldAt(view, at, behind_d);
+    float3 p = worldAt(view, at, d);
+    float away = length(p - eye);
+    float3 v = (eye - p) / away;
+    float2 to = normalize(v.xz + 1e-6);
+    // Metres a pixel covers across the view, and along it on level water.
+    float pixel = away / view.proj_px;
+    float along = pixel / max(v.y, 0.005);
+    float spacing = gridSpacing(sea, length(p.xz - eye.xz));
+    float4 m = shore_map.SampleLevel(sky_sampler, mapUv(sea, p.xz), 0);
+    float deep = max(-m.g, 0);
+    float under = max(p.y - bed.y, 0);
+
+    // The slopes a pixel resolves, and the variance of those it does not.
+    float chop = lerp(gusts(p.xz), 0.95, smoothstep(8, 40, along)) * sea.grid.w;
+    // The long waves' slope, and where the water they moved here rests.
+    float2 rest = p.xz - eye.xz;
+    float2 carried = 0;
+    float2 moved = 0;
+    [loop] for (uint j = 0; j < LIFTING; j++) {
+        float4 w = sea.waves[j];
+        float k = length(w.xy);
+        if (spacing * k > 2.4) break; // the rest are shorter: `lifted` has them at 0
+        float a = lifted(k, spacing) * w.z * shallow(k, deep) * sin(dot(w.xy, rest) + w.w);
+        carried -= a * w.xy;
+        moved -= a / k * w.xy;
+    }
+    rest -= moved * sea.grid.w;
+    float near = 1 - smoothstep(0.5 * RELIEF_END, RELIEF_END, away);
+    float stride = 0;
+    if (near > 0 && chop > 0) {
+        // Each band by the wave in its middle.
+        float4 band = 0;
+        float left = 0;
+        [unroll] for (uint b = 0; b < 4; b++) {
+            uint middle = TILED + b * BAND + BAND / 2;
+            float k = length(sea.waves[middle].xy);
+            band[b] = chop * shallow(k, deep) * (1 - (middle < LIFTING ? lifted(k, spacing) : 0));
+            left += band[b] * band[b] * 0.5 * BAND * sea.waves[middle].z * sea.waves[middle].z;
+        }
+        // The ray falls `fall` metres a metre against the grid's own surface; it can meet the waves this far each way.
+        float fall = max(v.y / length(v.xz) + dot(carried, to), 0.08);
+        float reach = min(1.8 * sqrt(left) / fall, 1.2);
+        float step = 2 * reach / RELIEF_STEPS;
+        stride = step;
+        [unroll] for (uint b = 0; b < 4; b++) band[b] *= strided(length(sea.waves[TILED + b * BAND + BAND / 2].xy), stride);
+        float u = -reach - step * gradientNoise(at + 5.588238 * float(shadow.frame & 63));
+        float over = 1;
+        [loop] for (uint j = 0; j < RELIEF_STEPS + 1; j++) {
+            float next = -u * fall - dot(band, bands.SampleLevel(band_sampler, (sea.tile.xy + rest - to * u) / TILE, 0));
+            if (next <= 0) {
+                u -= step * saturate(-next / max(over - next, 1e-4));
+                break;
+            }
+            over = next;
+            u += step;
+        }
+        rest -= to * (u * near);
+    }
+    float2 slope = 0;
+    float level = lerp(0.9, 1, smoothstep(0.08, 0.5, v.y));
+    float3 spread = sea.variance.xyz * chop * chop * shallow(sea.variance.w, deep);
+    // Any wave can stand in a ray's way, also those the pixel resolves.
+    float rough = sqrt(max(to.x * to.x * spread.x + to.y * to.y * spread.y + 2 * to.x * to.y * spread.z, 1e-6));
+    [loop] for (uint i = 0; i < WAVES; i++) {
+        float4 w = sea.waves[i];
+        // A crest's face is turned to the eye, so a pixel covers less of it than of the level.
+        float2 across = float2((w.x * to.y - w.y * to.x) * pixel, dot(w.xy, to) * along * lerp(1, 0.3, near));
+        float blur = FILTER * dot(across, across);
+        if (blur > 5) continue;
+        float k = length(w.xy);
+        float a = w.z * exp(-blur) * shallow(k, deep);
+        // What neither the grid nor the march gave a shape turns the normal only where the eye looks down on it: at a
+        // slant the faces turned to it would cover too few pixels. The rest is roughness.
+        float shaped = chop * lerp(level, 1, i >= TILED && i < TILED + 4 * BAND ? near * strided(k, stride) : 0);
+        a *= i < LIFTING ? lerp(shaped, sea.grid.w, lifted(k, spacing)) : shaped;
+        slope -= a * sin(dot(w.xy, rest) + w.w) * w.xy;
+        spread -= 0.5 * a * a * float3(w.x * w.x, w.y * w.y, w.x * w.y);
+    }
+    ShoreWave s = shoreWave(sea, p.xz, m.r, deep);
+    slope += s.slope * m.ba * sea.grid.w;
+    spread.xy = max(spread.xy, 4e-5) + 0.03 * s.foam;
+    spread.z = clamp(spread.z, -0.9 * sqrt(spread.x * spread.y), 0.9 * sqrt(spread.x * spread.y));
+
+    float4 clip = mul(sky.view_proj, float4(p, 1));
+    float2 uv = clip.xy / clip.w * float2(0.5, -0.5) + 0.5;
+    uint cascade;
+    float3 sun = sky.sun_illuminance.rgb * sunVisibilityUv(p, float3(0, 1, 0), uv, cascade);
+    float3 open = skyIrradiance(float3(0, 1, 0));
+    float3 around = gi.on != 0 ? giAtUv(p, uv) : open;
+    float kept = gi.on != 0 ? giKept(around, open) : 1;
+
+    // What the facets in the pixel reflect, over the slopes along the view (Gauss and Hermite's points), each by its
+    // Fresnel and by how much of it the eye sees: at grazing angles those that lean towards it, which mirror higher sky.
+    float sigma = sqrt(max(to.x * to.x * spread.x + to.y * to.y * spread.y + 2 * to.x * to.y * spread.z, 1e-6));
+    static const float4 AT = float4(-1.3556, 0, 1.3556, 2.8570);
+    static const float4 WEIGHT = float4(0.2221, 0.5333, 0.2221, 0.0113);
+    float3 reflected = 0;
+    float seen = 0;
+    float mirror = 0;
+    float3 n = 0;
+    // A ray that rises little meets another wave, which is as dark as the sea seen from above.
+    float3 low = 0.12 * skyDiffuse(normalize(float3(-to.x, 1, -to.y)), false);
+    [unroll] for (uint k = 0; k < 4; k++) {
+        float2 z = slope - to * (sigma * AT[k]);
+        float3 facet = normalize(float3(-z.x, 1, -z.y));
+        float cosine = dot(facet, v);
+        if (cosine <= 0) continue;
+        float share = WEIGHT[k] * cosine / facet.y;
+        float f = fresnelSchlick(cosine, float3(0.02)).x;
+        float3 r = reflect(-v, facet);
+        r = normalize(float3(r.x, max(r.y, 0.02), r.z));
+        reflected += share * f * lerp(low, skyDiffuse(r, false), clears(r.y, rough));
+        mirror += share * f;
+        seen += share;
+        n += share * facet;
+    }
+    if (seen <= 1e-5) {
+        // A back the eye cannot see, at a wave's edge: its rim.
+        n = normalize(float3(to.x, 0.2, to.y));
+        reflected = skyDiffuse(normalize(float3(-to.x, 0.3, -to.y)), false);
+        seen = 1;
+        mirror = 1;
+    }
+    float fresnel = mirror / seen;
+    reflected *= kept / max(mirror, 1e-6);
+    n = normalize(n);
+    if (away < TRACE_END) {
+        float3 r = reflect(-v, n);
+        float3 hit;
+        float fade;
+        if (trace(view, scene, depth, p, normalize(float3(r.x, max(r.y, 0.02), r.z)), gradientNoise(at + 5.588238 * float(shadow.frame & 63)), hit, fade))
+            reflected = lerp(reflected, hit, fade * smoothstep(TRACE_END, 0.6 * TRACE_END, away));
+    }
+
+    // The sun off the facets at the half vector's slope.
+    float3 l = sky.sun_direction.xyz;
+    float3 h = normalize(v + l);
+    float3 glint = 0;
+    if (l.y > 0 && h.y > 0.05) {
+        float2 z = -h.xz / h.y - slope;
+        float2 var = spread.xy + 5e-6; // the sun's disc
+        float det = var.x * var.y - spread.z * spread.z;
+        float e = (z.x * z.x * var.y + z.y * z.y * var.x - 2 * z.x * z.y * spread.z) / det;
+        float density = exp(-0.5 * e) / (2 * PI * sqrt(det));
+        glint = min(density * fresnelSchlick(saturate(dot(v, h)), float3(0.02)).x / (4 * pow(h.y, 4) * max(seen, 0.01)), 4000) * sun;
+        glint *= flashes(v, density * FACET_SPREAD * pixel * along / FACET_AREA) * clears(l.y, rough);
+    }
+
+    float path;
+    float3 through = refracted(view, scene, depth, p, n, v, d, under, bed, behind, path);
+    float3 light = sun + 2 * around;
+    float3 body = inScattered(water, path, light);
+    // A thin crest lets the light behind it through.
+    body += transmittance(water, 0.6) * water.scattering.rgb * sun * saturate(p.y - sea.map.z) * pow(saturate(dot(-v, l)), 4);
+
+    // Foam rides the breakers, and rings whatever stands in the sea.
+    float ground = shore_map.SampleLevel(sky_sampler, mapUv(sea, bed.xz), 0).g + sea.map.z;
+    float ring = (1 - smoothstep(0.01, 0.07, under)) * smoothstep(0.1, 0.25, bed.y - ground);
+    Foam foam = foamAt(p.xz, foamAmount(s.foam, ring, -1), pixel / sqrt(max(dot(n, v), 0.05)));
+    float3 white = foamLight(foam, n, l, sun, around);
+
+    float3 haze0 = applyHazeUv(0, p, uv);
+    float3 surface = lerp(fresnel * reflected + glint + (1 - fresnel) * body, white, foam.cover);
+    float3 colour = applyHazeUv(surface, p, uv) + (1 - foam.cover) * (1 - fresnel) * transmittance(water, path) * ((through - haze0) * SOAKED);
+    return float4(colour, 1 + water.responsive);
+}
+
+/// `c`, the scene's light at `q`, just over the still sea: a film of the last waves lies on the sand and mirrors the sky,
+/// and past its edge the sand stays damp.
+float4 wetted(float2 at, float4 c, float3 q) {
+    float h = q.y - sea.map.z;
+    float2 uv = mapUv(sea, q.xz);
+    float top = 1.8 * sea.shore.w + 0.05;
+    if (h > top || h < -0.3 || any(uv < 0) || any(uv > 1)) return c;
+    float ground = shore_map.SampleLevel(sky_sampler, uv, 0).g;
+    float2 edge = runUp(sea, q.xz, h);
+    // Damp to a ragged line over the highest wave's.
+    float damp = 1 - smoothstep(1.0, 1.7, (h + 0.03 * (valueNoise(q.xz / 2.3, 4096, 80) - 0.5)) / max(sea.shore.w, 0.01));
+    float3 v = normalize(view.eye.xyz - q);
+    float3 bg = lerp(c.rgb, soaked(c.rgb, q), damp);
+    // The film lies on the ground alone, not on what stands on it.
+    float film = exp(-edge.y / DRAIN) * (1 - smoothstep(0.05, 0.12, abs(h - ground)));
+    if (film > 0.01) {
+        float3 up = float3(0, 1, 0);
+        float fresnel = fresnelSchlick(saturate(v.y), float3(0.02)).x * film;
+        float3 r = reflect(-v, up);
+        float3 reflected = skyDiffuse(r, false) * skyKept(q);
+        float3 hit;
+        float fade;
+        if (trace(view, scene, depth, q + 0.04 * up, r, gradientNoise(at + 5.588238 * float(shadow.frame & 63)), hit, fade)) reflected = lerp(reflected, hit, fade);
+        float3 l = sky.sun_direction.xyz;
+        float3 light = skyIrradiance(up);
+        uint cascade;
+        float sunlit = sunVisibility(q, up, cascade);
+        float3 sun = sky.sun_illuminance.rgb * sunlit * saturate(l.y);
+        float3 mid = normalize(v + l);
+        float3 glint = distributionGGX(saturate(mid.y), FILM_ALPHA) * visibilitySmithGGX(max(v.y, 1e-3), saturate(l.y), FILM_ALPHA) * fresnelSchlick(saturate(dot(v, mid)), float3(0.02)) * sun * film;
+        // A thin line of foam at the water's edge.
+        Foam foam = foamAt(q.xz, foamAmount(0, 0, edge.x - h), length(view.eye.xyz - q) / view.proj_px / sqrt(max(v.y, 0.05)));
+        float3 surface = lerp(fresnel * reflected + glint, foamLight(foam, up, l, sky.sun_illuminance.rgb * sunlit, light), foam.cover);
+        float3 haze = applyHaze(0, q);
+        bg = applyHaze(surface, q) + (1 - fresnel) * (1 - foam.cover) * (bg - haze);
+    }
+    // Moving water is on it: as the sea's surface writes.
+    return float4(bg, 1 + water.responsive * film);
+}
+
+struct Out {
+    float4 colour : SV_Target;
+    float depth : SV_Depth;
+};
+
+[shader("vertex")]
+float4 vs_main(uint vid : SV_VertexID) : SV_Position {
+    return fullScreen(vid);
+}
+
+[shader("fragment")]
+Out fs_main(float4 position : SV_Position) {
+    int3 px = int3(int2(position.xy), 0);
+    Out o;
+    o.colour = scene.Load(px);
+    o.depth = depth.Load(px);
+    float d = sea_depth.Load(px);
+    if (d > o.depth) {
+        o.colour = surface(position.xy, d, o.colour.rgb, o.depth);
+        o.depth = d;
+    } else if (o.depth > 0) {
+        o.colour = wetted(position.xy, o.colour, worldAt(view, position.xy, o.depth));
+    }
+    return o;
+}

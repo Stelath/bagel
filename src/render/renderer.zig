@@ -51,6 +51,7 @@ const Lens = @import("lens.zig").Lens;
 const wind = @import("wind.zig");
 const water = @import("water.zig");
 const falls = @import("falls.zig");
+const sea_layer = @import("sea.zig");
 const world_format = @import("world_format");
 
 pub const Instance = shared.Instance;
@@ -675,10 +676,10 @@ pub const Renderer = struct {
     }
 
     /// Draws water of `medium` along the stream `lines` (`World.stream`) of the world `drawWorld` draws, whose
-    /// `ground` hides it from the eye, from the next frame on. Both must outlive the renderer.
-    pub fn drawWater(self: *Renderer, allocator: std.mem.Allocator, lines: []const world_format.StreamLine, ground: world_format.Ground, medium: water.Medium) !void {
+    /// `ground` hides it from the eye, and a sea if given, from the next frame on. Both must outlive the renderer.
+    pub fn drawWater(self: *Renderer, allocator: std.mem.Allocator, lines: []const world_format.StreamLine, ground: world_format.Ground, medium: water.Medium, sea: ?sea_layer.Settings) !void {
         if (self.water) |*w| w.deinit(allocator);
-        self.water = try .init(self.device, allocator, lines, ground, medium, sky_bindings);
+        self.water = try .init(self.device, allocator, lines, ground, medium, if (sea) |s| try .init(self.device, allocator, ground, s, sky_bindings) else null, sky_bindings);
         if (self.targets) |t| try self.buildTargets(t.size);
     }
 
@@ -1039,8 +1040,15 @@ pub const Renderer = struct {
         var scene = targets.scene;
         var tone_group = targets.tone_group;
         var meter_group = targets.meter_group;
-        if (self.water) |*w| if (w.prepare(d, v)) {
+        var depth = targets.depth;
+        if (self.water) |*w| if (w.prepare(d, view)) {
             const t = targets.water.?;
+            if (w.sea) |*s| {
+                self.label("sea waves");
+                self.label("sea grid");
+                s.drawWaves(frame, t.sea.?);
+                depth = t.sea.?.depth;
+            }
             self.label("water");
             w.draw(frame, t, weather);
             scene = t.texture;
@@ -1054,7 +1062,7 @@ pub const Renderer = struct {
             const l = &self.lens.?;
             try l.prepare(d, unjittered, view.lod.proj_px, environment, size, self.frame_seconds, !self.taa.on or self.taa.last == null);
             if (environment.lens.aperture > 0) {
-                scene = try l.blur(d, frame, scene, targets.depth, size);
+                scene = try l.blur(d, frame, scene, depth, size);
                 for (0..4) |_| self.label("depth of field");
             }
             break :lens l;
@@ -1065,12 +1073,12 @@ pub const Renderer = struct {
                 .{ .texture = targets.ids },                                  .{ .buffer = stream.draws },    .{ .buffer = stream.clusters }, .{ .buffer = stream.instances },                        .{ .buffer = stream.materials },
                 .{ .buffer = if (grass) |g| g.blades else stream.instances }, .{ .buffer = stream.vertices }, .{ .buffer = stream.indices },  .{ .buffer = self.taa.transforms orelse stream.draws },
             } } else null;
-            tone_group = try self.taa.draw(d, frame, unjittered, scene, targets.depth, environment.exposureScale() * light_unit, self.tone_pipeline, self.tone_buffer, self.meter.adapted, moving, self.frame_seconds);
+            tone_group = try self.taa.draw(d, frame, unjittered, scene, depth, environment.exposureScale() * light_unit, self.tone_pipeline, self.tone_buffer, self.meter.adapted, moving, self.frame_seconds);
             if (self.taa.native != null) self.label(@tagName(self.taa.method));
         }
         if (lens) |l| {
             const from = if (self.taa.on) self.taa.resolved() else scene;
-            if (environment.lens.glare > 0) for (0..try l.spread(d, frame, scene, targets.depth, from)) |_| self.label("glare");
+            if (environment.lens.glare > 0) for (0..try l.spread(d, frame, scene, depth, from)) |_| self.label("glare");
             tone_group = try l.toneGroup(d, self.tone_buffer, from, self.meter.adapted);
         }
         pass = frame.beginRenderPass(.{});
@@ -1173,7 +1181,10 @@ pub const Renderer = struct {
         const d = self.device;
         if (self.targets) |t| {
             for ([_]gpu.Texture{ t.depth, t.ids, t.scene }) |texture| d.destroyTexture(texture);
-            if (t.water) |w| d.destroyTexture(w.texture);
+            if (t.water) |w| {
+                d.destroyTexture(w.texture);
+                if (w.sea) |s| for ([_]gpu.Texture{ s.grid, s.depth }) |texture| d.destroyTexture(texture);
+            }
         }
         self.targets = null;
         self.history = null;

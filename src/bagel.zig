@@ -173,6 +173,10 @@ pub const WorldWater = struct {
 pub const Strand = @import("render/falls.zig").Strand;
 pub const Sheet = @import("render/falls.zig").Sheet;
 
+/// The sea of `App.drawWorld`: water at one level to the horizon, its waves raised by the wind and running in to the
+/// world's shores. `App.setSea` changes it.
+pub const WorldSea = @import("render/sea.zig").Settings;
+
 pub const WorldDrawing = struct {
     /// Kinds not listed are not drawn.
     kinds: []const WorldKind,
@@ -182,6 +186,8 @@ pub const WorldDrawing = struct {
     canopy: ?WorldCanopy = null,
     /// Null for no water.
     water: ?WorldWater = null,
+    /// Null for no sea.
+    sea: ?WorldSea = null,
 };
 
 /// Only the specified effects change. Set world-dependent options after drawWorld.
@@ -237,6 +243,11 @@ pub const App = struct {
         }
         r.cascades.invalidate();
         self.cameraCut();
+    }
+
+    /// Another wind, swell or medium for the sea `drawWorld` was given, or null to hide it; its level stays.
+    pub fn setSea(self: *App, sea: ?WorldSea) void {
+        self.renderer.water.?.sea.?.set(sea);
     }
 
     /// Discard temporal history after a teleport or abrupt change in lighting.
@@ -468,7 +479,10 @@ pub const App = struct {
             if (g.flowers) |map_name| l.flowers = try w.readMap(self.allocator, map_name);
         }
         try self.renderer.drawWorld(self.allocator, w, kinds, layers);
-        if (d.water) |water| try self.renderer.drawWater(self.allocator, w.stream, w.ground, .{ .absorption = water.absorption, .scattering = water.scattering });
+        if (d.water != null or d.sea != null) {
+            const medium: WorldWater = d.water orelse .{ .absorption = @splat(0), .scattering = @splat(0) };
+            try self.renderer.drawWater(self.allocator, if (d.water != null) w.stream else &.{}, w.ground, .{ .absorption = medium.absorption, .scattering = medium.scattering }, d.sea);
+        }
         const c = d.canopy orelse return;
         if (w.radius < c.handover + self.renderer.far.handover_band) {
             std.log.err("drawWorld: the world's radius, {d} m, ends before the canopy's hand-over and its band, {d} m", .{ w.radius, c.handover + self.renderer.far.handover_band });
