@@ -489,7 +489,7 @@ fn slangCompile(b: *std.Build, engine: *std.Build, name: []const u8, gpu: Gpu, v
 fn addImports(engine: *std.Build, slangc: *std.Build.Step.Run, name: []const u8) void {
     const path = engine.fmt("shaders/{s}.slang", .{name});
     engine.dependOnFileContents(engine.path(path));
-    const source = engine.root.root_dir.handle.readFileAlloc(engine.graph.io, engine.pathJoin(&.{ engine.root.sub_path, path }), engine.graph.arena, .unlimited) catch |err| std.debug.panic("{s}: {t}", .{ path, err });
+    const source = engine.root.root_dir.handle.readFileAlloc(engine.graph.io, engine.pathJoin(&.{ engine.root.sub_path, path }), engine.graph.arena, .unlimited) catch |err| std.debug.panic("{s}: {s}: {t}", .{ slangc.step.name, path, err });
     var lines = std.mem.splitScalar(u8, source, '\n');
     while (lines.next()) |line| if (std.mem.startsWith(u8, line, "import ")) {
         const imported = std.mem.trim(u8, std.mem.sliceTo(line["import ".len..], ';'), " ");

@@ -23,7 +23,7 @@ StructuredBuffer<BakedMesh> meshes;
 RWStructuredBuffer<Counts> counts;
 StructuredBuffer<float> pyramid; // every level of `occlusion`'s, in turn
 // `view.instance_total` words each: the instances pass one left for pass two; the walk list (instance, dither
-// above CLUSTER_MASK); the far entries, pass one's then pass two's (instance, slot from bit 25). Then the pairs left
+// above CLUSTER_MASK); the far entries, pass one's then pass two's (instance, slot from bit 24). Then the pairs left
 // for pass two, two words each (as `Pair`), at most four lists' worth.
 RWStructuredBuffer<uint> retest;
 StructuredBuffer<Selectable> clusters;

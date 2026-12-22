@@ -249,7 +249,7 @@ bool cloudSeen(float3 dir, out float cover, out float tau) {
     float t = (sky.cloud.z - sky.eye.y) / dir.y;
     float2 at = sky.eye.xz + t * dir.xz - sky.cloud_drift.xy;
     // The detail's texels fall below a pixel from a few km: it fades out there.
-    float detail = lerp(cloudTexel(at * 4.7).g, 0.5, smoothstep(1500, 6000, t));
+    float detail = lerp(cloudTexel(at * 5).g, 0.5, smoothstep(1500, 6000, t));
     // Two more samples along the rising view ray give the bank an upper
     // silhouette. Keep the layer base anchored to the shadow field.
     float shape = cloudTexel(at).r;
@@ -285,17 +285,18 @@ float cloudDensity(float3 p, bool fine) {
     float h = p.y / sky.mist.w;
     if (h <= 0 || h >= 1) return 0;
     float th = (1 - sky.cloud.x) * (1 + CLOUD_EDGE) - CLOUD_EDGE;
-    float body = (cloudTexel(p.xz).r - th - 0.10) / (1 - th);
+    float body = (cloudTexel(p.xz).r - th - 0.02) / (1 - th); // so that as much of the sun is hidden as `cloudAt` shades
     // Flat below, domed above, and as tall as the map is thick there, so scraps stay low.
     float field = 1.7 * body - h * (0.8 + 0.5 * h);
     // Full cover closes the gaps the lobes would leave.
-    field += 0.5 * smoothstep(0.7, 1, sky.cloud.x);
+    field += 0.5 * smoothstep(0.3, 1, sky.cloud.x);
     if (field < -0.25) return 0;
-    float lobes = billow(p / 610);
+    // The drift wraps by the map's tile, so these scales divide it.
+    float lobes = billow(p / (CLOUD_TILE / 20));
     field += min(0.55, 0.18 + 1.7 * max(body, 0)) * (lobes - 0.55);
     if (field <= 0) return 0;
     // The thin parts fray most, so the middles stay whole.
-    if (fine) field -= (0.34 * (1 - billow(p.zyx / 190)) + 0.24 * (1 - billow(p.yzx / 71))) * saturate(1.1 - 1.1 * field);
+    if (fine) field -= (0.34 * (1 - billow(p.zyx / (CLOUD_TILE / 64))) + 0.24 * (1 - billow(p.yzx / (CLOUD_TILE / 169)))) * saturate(1.1 - 1.1 * field);
     field = saturate(field / 0.8);
     // The base hangs lower under the lobes.
     return field * (0.3 + 0.7 * field) * smoothstep(0, 0.25, h - 0.15 * (1 - lobes));
