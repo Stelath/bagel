@@ -12,6 +12,7 @@ const format = @import("world_format");
 const shared = @import("shared.zig");
 const terrain = @import("terrain.zig");
 const lod = @import("lod.zig");
+const baked = @import("baked");
 
 const grid = terrain.grid;
 /// The levels whose terrain range is beyond this, at the terrain's reference projection, reach twice as far, so the
@@ -193,6 +194,57 @@ pub const Canopy = struct {
         return @intCast(c.patches.items.len * grid * grid * 2);
     }
 };
+
+/// The mean leaf of a world's kinds, by how much each shows from above, for the crowns the canopy draws as one.
+pub const Leaves = struct {
+    /// The normals' second moment's vertical part and its trace, and the roughness, each times `weight`.
+    sum: [3]f64 = @splat(0),
+    weight: f64 = 0,
+
+    /// Adds `count` instances of `mesh`'s finest voxels, but for those mostly of wood or stone, which are not thin.
+    pub fn add(l: *Leaves, mesh: baked.Mesh, count: u32) void {
+        if (mesh.voxel_levels.len == 0) return;
+        const finest = mesh.voxel_levels[0];
+        const end = if (mesh.voxel_levels.len > 1) mesh.voxel_levels[1].first_voxel else mesh.voxels.len;
+        for (mesh.voxels[finest.first_voxel..end]) |v| {
+            const m = v.moment_diagonal;
+            const trace = @as(u32, m[0]) + m[1] + m[2];
+            if (trace < 192) continue;
+            const w = @as(f64, @floatFromInt(v.coverage[1])) * finest.voxel_size * finest.voxel_size * @as(f64, @floatFromInt(count));
+            for (&l.sum, [3]u32{ m[1], trace, v.roughness }) |*s, x| s.* += w * @as(f64, @floatFromInt(x));
+            l.weight += w;
+        }
+    }
+
+    /// Unorm bytes from the lowest: vertical part, trace, roughness. Without leaves, thin ones turned every way.
+    pub fn mean(l: Leaves) u32 {
+        if (l.weight == 0) return 85 | 255 << 8 | 255 << 16;
+        var out: u32 = 0;
+        for (l.sum, 0..) |s, i| out |= @as(u32, @intFromFloat(@min(255, @round(s / l.weight)))) << @intCast(8 * i);
+        return out;
+    }
+};
+
+test "the mean leaf weighs kinds by number and size, and leaves out wood" {
+    const leaf: baked.Voxel = .{ .albedo = @splat(0), .coverage = @splat(255), .moment_diagonal = .{ 50, 100, 90 }, .moment_off_diagonal = @splat(0), .mean_normal = @splat(0), .roughness = 200 };
+    var flat = leaf;
+    flat.moment_diagonal = .{ 20, 200, 20 };
+    flat.roughness = 100;
+    var wood = leaf;
+    wood.moment_diagonal = .{ 60, 8, 60 };
+    var mesh: baked.Mesh = undefined;
+    var level = [_]baked.VoxelLevel{.{ .origin = @splat(0), .voxel_size = 1, .dims = @splat(1), .first_brick = 0, .first_voxel = 0 }};
+    mesh.voxel_levels = &level;
+    mesh.voxels = &.{ leaf, wood };
+    var l: Leaves = .{};
+    try std.testing.expectEqual(85 | 255 << 8 | 255 << 16, l.mean());
+    l.add(mesh, 4);
+    level[0].voxel_size = 2;
+    mesh.voxels = &.{flat};
+    l.add(mesh, 3);
+    // 4 of the first and 3 * 4 of the second.
+    try std.testing.expectEqual(175 | 240 << 8 | 125 << 16, l.mean());
+}
 
 /// Whether all of box `b` is nearer than `radius` to `p`.
 fn within(b: [2]math.Vec3, p: math.Vec3, radius: f32) bool {

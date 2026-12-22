@@ -37,7 +37,8 @@ const Sky = @import("sky.zig").Sky;
 const sky_bindings = @import("sky.zig").bindings;
 const terrain = @import("terrain.zig");
 const Terrain = terrain.Terrain;
-const Canopy = @import("canopy.zig").Canopy;
+const canopy_layer = @import("canopy.zig");
+const Canopy = canopy_layer.Canopy;
 const Grass = @import("grass.zig").Grass;
 const streamed = @import("streamed.zig");
 const shadow = @import("shadow.zig");
@@ -636,6 +637,9 @@ pub const Renderer = struct {
         self.terrain = try .init(self.device, allocator, w.index, w.ground, layers, self.texture_size, sky_bindings, self.sky.resources());
         self.grass = try Grass.init(self.device, allocator, &self.terrain.?, layers, self.view_buffer, sky_bindings, self.sky.resources());
         self.streamed = try .init(allocator, w, world_kinds);
+        var leaves: canopy_layer.Leaves = .{};
+        for (world_kinds, w.index.kind_totals) |k, n| if (k.mesh) |m| leaves.add(self.baked.items[m], n);
+        self.terrain.?.selection.uniform.leaf = leaves.mean();
         self.stale = true;
     }
 

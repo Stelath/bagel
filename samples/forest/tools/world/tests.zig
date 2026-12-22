@@ -30,7 +30,7 @@ const size = 1024;
 /// SHA-256 over every output of the 1024 m world for seed 1 (see world.Written). Both Debug and
 /// ReleaseFast run this test, so a match here means every mode and thread count writes the same bytes.
 /// It changes whenever the generator does: print the new one with `zig build world -Dworld-size=1024`.
-const expected = "aa4a40eff938a1c2c906cb67f65cbad36317f55384e880ccce797939a5fd44b8";
+const expected = "4122ce083723a62ab62b216407f59215998e58a8e3fdb9fdd4afec01a1b9eafd";
 
 test "same seed, same bytes, for 1, 3 and 10 threads" {
     const gpa = testing.allocator;

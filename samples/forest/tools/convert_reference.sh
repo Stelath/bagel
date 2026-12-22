@@ -32,10 +32,12 @@ convert tree_european_beech_01_usd/Tree_European_Beech_01_A.USD field_beech \
     --leaf-mean '#4a5e2b' --height 16.5 --sink 3.4 --spread 1.62 --triangles 620000 --wood-share 0.2 --leaf-scale 1.55
 
 # The full, round-headed tree of the closed woods: a many-stemmed alder drawn wide and set deep, so that its lobed crown
-# meets the ground at a wood's edge.
-convert tree_black_alder_01_usd/Tree_Black_Alder_01_A.usd alder \
-    --bark "$root/fab/beech_bark_vmhkcdsg_4k" --leaf-atlas "$root/fab/hazel_leaves_qgum42_2k" --bark-tint '#a89c88' \
-    --leaf-mean '#3f5424' --height 17 --sink 2.6 --spread 1.38 --triangles 560000 --wood-share 0.1 --leaf-scale 1.15
+# meets the ground at a wood's edge. Without its scan the field beech stands in (build.zig).
+if [ -f "$root/fab/tree_black_alder_01_usd/Tree_Black_Alder_01_A.usd" ]; then
+    convert tree_black_alder_01_usd/Tree_Black_Alder_01_A.usd alder \
+        --bark "$root/fab/beech_bark_vmhkcdsg_4k" --leaf-atlas "$root/fab/hazel_leaves_qgum42_2k" --bark-tint '#a89c88' \
+        --leaf-mean '#3f5424' --height 17 --sink 2.6 --spread 1.38 --triangles 560000 --wood-share 0.1 --leaf-scale 1.15
+fi
 
 # Rebuild the understory too when its original hazel scan is installed.
 if [ -f "$root/fab/tree_common_hazel_01_usd/Tree_Common_Hazel_01_A.usd" ] && [ -d "$root/fab/hazel_leaves_qgum42_2k" ]; then
