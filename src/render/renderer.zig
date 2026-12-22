@@ -24,7 +24,8 @@
 //!    colour and depth targets, the last two shading only the pixels they won in the visibility passes.
 //! 5. Falling water, while any of it may be seen, over the scene (src/render/falls.zig). Then water, likewise: a copy of
 //!    the scene with the water drawn over it (src/render/water.zig), which everything after reads in the scene's place.
-//! 6. Tone: exposure and the tone curve, into the surface.
+//! 6. Tone: exposure and the tone curve, into the surface; with a lens or a grade (`Environment.lens`, `.grade`), its
+//!    variant from src/render/lens.zig, whose depth of field comes before the anti-aliasing and whose glare after it.
 
 const std = @import("std");
 const gpu = @import("../gpu.zig");
@@ -46,6 +47,7 @@ const gi = @import("gi.zig");
 const Meter = @import("meter.zig").Meter;
 const world = @import("../world/world.zig");
 const Taa = @import("taa.zig").Taa;
+const Lens = @import("lens.zig").Lens;
 const wind = @import("wind.zig");
 const water = @import("water.zig");
 const falls = @import("falls.zig");
@@ -269,6 +271,11 @@ pub const Renderer = struct {
     meter: Meter,
     /// Temporal anti-aliasing and render scale, on by default: `taa.on`, `taa.scale`, and `taa.cut()` when the camera jumps.
     taa: Taa,
+    /// Made with the first frame that has a lens or a grade, so a game without either compiles none of it.
+    lens: ?Lens = null,
+    /// Off, the environment's lens or grade is left out, for diagnostics.
+    lens_on: bool = true,
+    grade_on: bool = true,
     frame_seconds: f32 = 1.0 / 60.0,
     last_wind: ?shared.Wind = null,
     /// The world's water, from `drawWater` on: `water.on`, `water.ripples`.
@@ -814,7 +821,10 @@ pub const Renderer = struct {
     }
 
     /// Culls, selects and draws the scene, building targets and buffers on demand.
-    pub fn render(self: *Renderer, allocator: std.mem.Allocator, frame: *gpu.Frame, unjittered: View, environment: Environment) !void {
+    pub fn render(self: *Renderer, allocator: std.mem.Allocator, frame: *gpu.Frame, unjittered: View, wanted: Environment) !void {
+        var environment = wanted;
+        if (!self.lens_on) environment.lens = .{};
+        if (!self.grade_on) environment.grade = .{};
         const d = self.device;
         if (!self.taa.on) self.taa.cut();
         const size = self.taa.sceneSize(d.size());
@@ -1038,6 +1048,16 @@ pub const Renderer = struct {
         };
         self.label("meter");
         self.meter.draw(frame, meter_group);
+        const lens = if (Lens.wanted(environment)) lens: {
+            if (self.lens == null) self.lens = try .init(d);
+            const l = &self.lens.?;
+            try l.prepare(d, unjittered, view.lod.proj_px, environment, size, self.frame_seconds, !self.taa.on or self.taa.last == null);
+            if (environment.lens.aperture > 0) {
+                scene = try l.blur(d, frame, scene, targets.depth, size);
+                for (0..4) |_| self.label("depth of field");
+            }
+            break :lens l;
+        } else null;
         if (self.taa.on) {
             self.label(if (self.taa.method == .taa) "taa" else "motion");
             const moving: ?Taa.Wind = if (self.taa.method != .taa or self.taa.transform_count != 0 or wind.on(self.taa.last_wind) or windy or (grass != null and wind.on(self.wind_now))) .{ .wind = self.wind_now, .opaque_scene = targets.scene, .resources = .{
@@ -1047,9 +1067,14 @@ pub const Renderer = struct {
             tone_group = try self.taa.draw(d, frame, unjittered, scene, targets.depth, environment.exposureScale() * light_unit, self.tone_pipeline, self.tone_buffer, self.meter.adapted, moving, self.frame_seconds);
             if (self.taa.native != null) self.label(@tagName(self.taa.method));
         }
+        if (lens) |l| {
+            const from = if (self.taa.on) self.taa.resolved() else scene;
+            if (environment.lens.glare > 0) for (0..try l.spread(d, frame, scene, targets.depth, from)) |_| self.label("glare");
+            tone_group = try l.toneGroup(d, self.tone_buffer, from, self.meter.adapted);
+        }
         pass = frame.beginRenderPass(.{});
         self.label("tone");
-        pass.setPipeline(self.tone_pipeline);
+        pass.setPipeline(if (lens) |l| l.tone else self.tone_pipeline);
         pass.setBindGroup(tone_group);
         pass.draw(3, 1);
         pass.end();
@@ -1151,6 +1176,7 @@ pub const Renderer = struct {
         }
         self.targets = null;
         self.history = null;
+        if (self.lens) |*l| l.forget(d);
         // Level k is ceil(size / 2^(k+1)), down to one texel.
         var levels: [max_levels]shared.PyramidLevel = undefined;
         var count: usize = 0;

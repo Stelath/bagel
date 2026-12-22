@@ -79,6 +79,41 @@ pub const ToneCurve = enum(u32) {
     agx_detail,
 };
 
+/// What the camera's lens and film do to the light that reaches them. All zero is a perfect lens, which looks and costs
+/// what the renderer did without it.
+pub const Lens = struct {
+    /// Share of the light the glass scatters wide around where it belongs: the glare around the sun and bright sky, and
+    /// a veil over the rest. A clean lens scatters 0.01 to 0.03, an old or dusty one 0.05 to 0.1.
+    glare: f32 = 0,
+    /// Metres the opening is across, its focal length over its f-number. Zero keeps everything sharp.
+    aperture: f32 = 0,
+    /// Metres along the view at which things are sharp under `aperture`.
+    focus: f32 = 10,
+    /// Pixels at 1080 rows that a point is blurred to, in the middle of the picture and in its corners, where its colours
+    /// part as well.
+    softness: f32 = 0,
+    corner_softness: f32 = 0,
+    /// Stops the corners are darker than the middle.
+    vignette: f32 = 0,
+    /// Film grain, moving each frame: its standard deviation in the mid-tones, as a share of the display's range.
+    grain: f32 = 0,
+
+    pub fn on(l: Lens) bool {
+        return l.glare > 0 or l.aperture > 0 or l.softness > 0 or l.corner_softness > 0 or l.vignette > 0 or l.grain > 0;
+    }
+};
+
+/// The colourist's hand on the finished picture, on display values after the tone curve, red, green and blue: each
+/// channel is mixed from the three by its row of `mix`, then comes out as (value * slope + offset) ^ power, and then the
+/// whole is saturated. Offsets colour the shadows, slopes the highlights, powers between. The defaults change nothing.
+pub const Grade = struct {
+    mix: [3][3]f32 = .{ .{ 1, 0, 0 }, .{ 0, 1, 0 }, .{ 0, 0, 1 } },
+    slope: [3]f32 = @splat(1),
+    offset: [3]f32 = @splat(0),
+    power: [3]f32 = @splat(1),
+    saturation: f32 = 1,
+};
+
 /// Clouds, fog and wet ground. All zero is clear weather, which looks and costs what the renderer did without it.
 /// Heights are world y in metres; the presets' fog and mist lie on y 0, so a game whose ground lies higher lifts their
 /// bases by its ground's height.
@@ -197,6 +232,8 @@ pub const Environment = struct {
     follow_scene: f32 = 0,
     /// The curve from exposed scene values to the display.
     tone_curve: ToneCurve = .agx,
+    lens: Lens = .{},
+    grade: Grade = .{},
 
     /// Unit vector from the ground towards the sun.
     pub fn sunDirection(e: Environment) Vec3 {

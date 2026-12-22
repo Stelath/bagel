@@ -56,6 +56,10 @@ pub const Environment = environment.Environment;
 /// Clouds, fog and wet ground, as `Environment.weather` holds them, with presets.
 pub const Weather = environment.Weather;
 pub const ToneCurve = environment.ToneCurve;
+/// Glare, depth of field, softness, vignette and grain, as `Environment.lens` holds them.
+pub const Lens = environment.Lens;
+/// The colour grade after the tone curve, as `Environment.grade` holds it.
+pub const Grade = environment.Grade;
 
 /// A baked world: its index, the ground height on the CPU, and its regions streamed around the camera.
 pub const World = @import("world/world.zig").World;

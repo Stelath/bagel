@@ -353,6 +353,34 @@ pub const Tone = extern struct {
     rate: f32,
 };
 
+/// What the lens's passes get, as shaders/shared.slang documents it.
+pub const Lens = extern struct {
+    ray_x: [4]f32,
+    ray_y: [4]f32,
+    ray_z: [4]f32,
+    sun: [4]f32,
+    sun_glare: [4]f32,
+    sun_at: [4]f32,
+    mix_r: [4]f32,
+    mix_g: [4]f32,
+    mix_b: [4]f32,
+    slope: [4]f32,
+    offset: [4]f32,
+    power: [4]f32,
+    sun_rate: f32,
+    glare: f32,
+    blur: f32,
+    sharp: f32,
+    blur_most: f32,
+    softness: f32,
+    corner_softness: f32,
+    vignette: f32,
+    grain: f32,
+    grain_cell: f32,
+    frame: u32,
+    blur_follow: f32,
+};
+
 pub const DrawArgs = extern struct {
     index_count: u32,
     instance_count: u32,
@@ -451,6 +479,9 @@ test "layouts match slangc's reflection" {
         const tone = try parse("tone", format);
         defer tone.deinit();
         try expectLayout(Tone, tone.value, "tone");
+        const blur = try parse("blur", format);
+        defer blur.deinit();
+        try expectLayout(Lens, blur.value, "lens");
         const taa = try parse("taa", format);
         defer taa.deinit();
         try expectLayout(Taa, taa.value, "taa");

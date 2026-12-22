@@ -19,7 +19,14 @@ const Stop = struct {
     day: f32,
     latitude: f32,
     weather: bagel.Weather = .clear,
+};
+
+/// The camera each place is taken with, and how its picture is graded.
+const Look = struct {
+    curve: bagel.ToneCurve = .agx_detail,
     compensation: f32 = 0,
+    lens: bagel.Lens,
+    grade: bagel.Grade,
 };
 
 const degrees = std.math.rad_per_deg;
@@ -27,6 +34,25 @@ const stops = [_]Stop{
     .{ .x = 60, .z = 330, .yaw = -2.478, .eye = 1.65, .pitch = 2.1 * degrees, .fov = 28.4 * degrees, .hour = 18.354, .day = 208, .latitude = 45 },
     .{ .x = 40, .z = -330, .yaw = -0.12, .eye = 1.7, .pitch = -0.5 * degrees, .fov = 39 * degrees, .hour = 12.979, .day = 224, .latitude = 45, .weather = .overcast },
     .{ .x = 300, .z = 60, .yaw = 0.4, .eye = 1.65, .pitch = 7.5 * degrees, .fov = 34.6 * degrees, .hour = 15, .day = 200, .latitude = 45 },
+};
+
+const looks = [_]Look{
+    .{
+        .compensation = -0.3,
+        .lens = .{ .glare = 0.035, .vignette = 0.2 },
+        .grade = .{ .mix = .{ .{ 1.019, -0.003, -0.016 }, .{ -0.001, 0.997, 0.004 }, .{ -0.014, -0.009, 1.023 } }, .slope = .{ 0.934, 0.962, 1.023 }, .offset = .{ 0.092, 0.092, 0.055 }, .power = .{ 1.398, 1.379, 1.351 } },
+    },
+    .{
+        .curve = .agx,
+        .compensation = 1,
+        .lens = .{ .glare = 0.03, .softness = 1.2, .corner_softness = 3.2, .vignette = 0.35, .grain = 0.012 },
+        .grade = .{ .mix = .{ .{ 0.86, 0.14, 0 }, .{ 0.03, 0.95, 0.02 }, .{ 0, 0.04, 0.96 } }, .slope = .{ 1.01, 1, 0.985 }, .offset = .{ 0.012, 0.04, 0.034 }, .power = .{ 0.92, 0.98, 1.02 } },
+    },
+    .{
+        .compensation = 0.4,
+        .lens = .{ .glare = 0.02, .aperture = 0.016, .focus = 40, .vignette = 0.3 },
+        .grade = .{ .mix = .{ .{ 0.87, 0.13, 0 }, .{ 0.06, 0.91, 0.03 }, .{ 0.02, 0.08, 0.9 } }, .slope = .{ 1.14, 1.11, 1.08 }, .offset = .{ -0.04, -0.047, -0.055 }, .power = .{ 1.02, 1.04, 1.1 }, .saturation = 0.96 },
+    },
 };
 
 var world: *bagel.World = undefined;
@@ -53,7 +79,6 @@ pub fn init(app: *bagel.App) !void {
     } });
     try falls.pour(app, world.ground, stops[2].x, stops[2].z, stops[2].yaw);
     app.setQuality(.native);
-    app.environment.tone_curve = .agx_detail;
     go(app, 0);
 }
 
@@ -71,7 +96,11 @@ fn go(app: *bagel.App, index: usize) void {
     e.day_of_year = s.day;
     e.latitude = s.latitude;
     e.weather = s.weather;
-    e.exposure_compensation = s.compensation;
+    const l = looks[index];
+    e.tone_curve = l.curve;
+    e.exposure_compensation = l.compensation;
+    e.lens = l.lens;
+    e.grade = l.grade;
     e.exposure = e.meteredExposure();
     app.cameraCut();
 }

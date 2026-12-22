@@ -288,6 +288,13 @@ pub const Taa = struct {
         return tone_group;
     }
 
+    /// What the last `draw` wrote, which the tone pass reads.
+    pub fn resolved(self: *const Taa) gpu.Texture {
+        if (self.native) |n| return n.output;
+        const h = self.history.?;
+        return h.textures[h.current];
+    }
+
     /// The history at the surface's size, and the groups reading this frame's targets; a new size drops the history.
     fn prepare(self: *Taa, d: *gpu.Device, out: [2]u32, scene: gpu.Texture, depth: gpu.Texture, tone: gpu.RenderPipeline, tone_uniform: gpu.Buffer, adapted: gpu.Buffer) !*Input {
         if (self.history) |h| if (!std.meta.eql(h.size, out)) {

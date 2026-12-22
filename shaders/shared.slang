@@ -699,6 +699,37 @@ struct Tone {
     float rate; // of the meter's new reading, the share taken this frame
 };
 
+/// What the lens's passes and the tone pass's variant with LENS get: mirrored by `shared.Lens`.
+struct Lens {
+    // An output pixel's view ray is ray_z + x ray_x + y ray_y, x and y from -1 to 1 with y up.
+    float4 ray_x;
+    float4 ray_y;
+    float4 ray_z;
+    float4 sun; // xyz: unit vector towards it, w: what its disc's luminance is in the scene
+    float4 sun_glare; // rgb: its light spread by the glare, times the angle's square; w: the share seen through cloud outside the frame
+    float4 sun_at; // xy: its centre in the frame, 0 to 1 with y down; zw: its disc's radius there
+    float4 mix_r; // the grade's, rgb; w its saturation
+    float4 mix_g;
+    float4 mix_b;
+    float4 slope;
+    float4 offset;
+    float4 power;
+    float sun_rate; // of the sun's visibility, the share taken this frame
+    float glare;
+    // The radius of a point's disc is blur * (reversed depth - sharp) pixels of half the scene's size, positive nearer
+    // than the sharp distance, at most blur_most either way.
+    float blur;
+    float sharp;
+    float blur_most;
+    float softness; // pixels, at the centre and in the corners
+    float corner_softness;
+    float vignette;
+    float grain;
+    float grain_cell; // pixels
+    uint frame;
+    float blur_follow; // the share of itself a blurred frame keeps through the anti-aliasing
+};
+
 struct Gi {
     float4x4 last_view_proj; // last jittered projection from eye-relative coordinates
     float4 last_eye; // xyz
