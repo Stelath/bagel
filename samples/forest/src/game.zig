@@ -2,8 +2,14 @@
 const bagel = @import("bagel");
 const reserve = @import("reference.zig");
 const camera = @import("camera.zig");
+const sound = @import("sound.zig");
 
 pub const update = camera.update;
+
+/// Called by the entry point once a frame of a run with sound, after the camera has moved.
+pub fn listen(app: *bagel.App, dt: f32) void {
+    sound.update(app, camera.walking, dt);
+}
 
 /// Trees and shrubs draw from their instances nearer than this, past about 440 m as voxels, and over the engine's
 /// 100 m band after it, which the regions kept loaded reach to and no further; past it trees draw from the world's
@@ -31,8 +37,12 @@ pub fn init(app: *bagel.App) !void {
         .{ .kind = "birch", .mesh = "birch", .wind = .{ .wood = .wood, .foliage = .foliage } },
         .{ .kind = "pasture_oak", .mesh = "pasture_oak", .wind = .{ .wood = .wood, .foliage = .foliage } },
         .{ .kind = "field_beech", .mesh = "field_beech", .wind = .{ .wood = .wood, .foliage = .foliage } },
+        .{ .kind = "alder", .mesh = "alder", .wind = .{ .wood = .wood, .foliage = .foliage } },
+        .{ .kind = "dome_tree", .mesh = "dome_tree", .wind = .{ .wood = .wood, .foliage = .foliage } },
+        .{ .kind = "layered_tree", .mesh = "layered_tree", .wind = .{ .wood = .wood, .foliage = .foliage } },
+        .{ .kind = "airy_tree", .mesh = "airy_tree", .wind = .{ .wood = .wood, .foliage = .foliage } },
     };
-    const used: usize = if (reference) kinds.len else if (world.populated("beech")) kinds.len - 3 else kinds.len - 4;
+    const used: usize = if (reference) kinds.len else if (world.populated("beech")) kinds.len - 7 else kinds.len - 8;
     try app.drawWorld(.{
         .kinds = kinds[0..used],
         // The ground sets build.zig bakes, each over the weight map the world tool writes for it (tools/world/cover.zig).
@@ -71,22 +81,24 @@ pub fn init(app: *bagel.App) !void {
         app.environment.far_ridges = 1050;
         // A clearer noon blue than the standard air's, which AgX turns towards violet.
         app.environment.atmosphere.rayleigh_scattering[1] = 15.4e-6;
+        app.environment.atmosphere.rayleigh_scattering[2] = 37e-6;
         app.environment.ground_albedo = .{ 0.155, 0.185, 0.096 };
         if (sky.cloud_cover == 0 and sky.fog_density == 0 and sky.wetness == 0) {
             sky.cloud_height = 1160;
-            sky.cloud_cover = 0.215;
-            sky.cloud_depth = 10;
+            sky.cloud_cover = 0.27;
+            sky.cloud_depth = 9;
             sky.wind_speed = 2.6;
             sky.wind_direction = 0.65;
             sky.fog_density = 0.00011;
             sky.fog_shadow_range = 58;
             sky.fog_falloff = 700;
             // Here in their drift the clouds leave the meadow, the cliff and the bank in the sun.
-            app.environment.seconds = 18576;
+            app.environment.seconds = 337560;
         }
-        sky.cloud_thickness = 360;
+        sky.cloud_thickness = 320;
         app.environment.exposure_compensation = 1.17;
         app.environment.exposure = app.environment.meteredExposure();
     }
     camera.init(app, world, reference);
+    try sound.init(app, world, reference);
 }

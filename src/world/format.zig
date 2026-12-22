@@ -269,9 +269,9 @@ pub const Ground = struct {
 ///
 /// A canopy's maps (`App.drawWorld`) are four bytes a texel instead, laid out the same. Its shape is 2m by 2m at
 /// half the map spacing, texel (i, k) at origin + (i, k) * map spacing / 2: the highest crown top above the ground in
-/// `canopy_height_unit`s, the cover (what the crowns hide of the ground seen from above), and of the second moment
-/// of the crowns' normals as tools/bake/voxel.zig weighs them (`baked.Voxel.moment_diagonal`), the vertical share and
-/// the trace, unorm. Its look is m by m: the crowns' albedo (sRGB) and roughness. Texels without crowns hold their
+/// `canopy_height_unit`s, the cover (what the crowns hide of the ground seen from above), and how far east and south of
+/// its trunk the texel lies in the crown that top is on, from -1 to 1 crown radii as 0 to 255. Its look is m by m: the
+/// crowns' albedo (sRGB) and their trees' tint hashes (`leafTint` in shaders/lighting.slang). Texels without crowns hold their
 /// neighbours' values, so filtering never blends in another.
 pub fn readMap(x: Index, bytes: []const u8) Error![]const u8 {
     const m = @as(u64, x.texels) * x.texels;

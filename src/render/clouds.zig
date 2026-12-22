@@ -1,6 +1,6 @@
 //! The cloud layer's map, which src/render/sky.zig writes once below the haze in the sky's table texture (air.slang's
 //! CLOUD_ROW): `texels` a side over `tile` metres, with a texel of the tile's far side around it so that linear filtering
-//! wraps. Red is the clouds' shape, tiling fractal value noise remapped so that every value from 0 to 1 is equally
+//! wraps. Red is the clouds' shape, tiling fractal gradient noise, warped, remapped so that every value from 0 to 1 is equally
 //! common: `Weather.cloud_cover` is then the share covered, and `Weather.cloudMean` averages over values alone. Green is
 //! finer noise of the same kind, which shaders/sky.slang reads at a smaller scale to wear the clouds' edges.
 //! Blue and alpha hold the slices of a tiling volume of billows for the cloud volume, `billow_slices` cells of
@@ -8,7 +8,7 @@
 
 const std = @import("std");
 
-pub const tile = 6000;
+pub const tile = 12000;
 pub const texels = 254;
 pub const side = texels + 2;
 pub const billow_side = 40;
@@ -25,9 +25,12 @@ pub fn map(allocator: std.mem.Allocator) ![]f16 {
     for (0..texels) |j| for (0..texels) |i| {
         const x = (@as(f32, @floatFromInt(i)) + 0.5) / texels;
         const y = (@as(f32, @floatFromInt(j)) + 0.5) / texels;
-        // Cells of 750 m and down for the shape, half that for the detail.
-        shape[j * texels + i] = fbm(x, y, 8, 5, 1);
-        detail[j * texels + i] = fbm(x, y, 16, 4, 11);
+        // Every size from 2 km down to scraps, as real fields have, gathered loosely into regions. The warp draws the
+        // outlines out into hooks and tongues.
+        const u = @mod(x + 0.02 * fbm(x, y, 9, 3, 0.6, 31), 1);
+        const v = @mod(y + 0.02 * fbm(x, y, 9, 3, 0.6, 41), 1);
+        shape[j * texels + i] = 0.35 * gradientNoise(x * 3, y * 3, 3, 51) + fbm(u, v, 9, 5, 0.65, 1);
+        detail[j * texels + i] = fbm(x, y, 32, 3, 0.5, 11);
     };
     try equalize(allocator, shape);
     try equalize(allocator, detail);
@@ -79,30 +82,34 @@ fn billows(at: [3]f32, period: u32, seed: u32) f32 {
     return 1 - @sqrt(nearest);
 }
 
-/// Octaves of value noise from `period` cells across the tile, doubling, each half the last's amplitude.
-fn fbm(x: f32, y: f32, period: u32, octaves: u32, seed: u32) f32 {
+/// Octaves of gradient noise from `period` cells across the tile, doubling, each `keep` of the last's amplitude.
+fn fbm(x: f32, y: f32, period: u32, octaves: u32, keep: f32, seed: u32) f32 {
     var sum: f32 = 0;
     var amplitude: f32 = 1;
     var p = period;
     for (0..octaves) |o| {
-        sum += amplitude * valueNoise(x * @as(f32, @floatFromInt(p)), y * @as(f32, @floatFromInt(p)), p, seed + @as(u32, @intCast(o)));
-        amplitude *= 0.5;
+        sum += amplitude * gradientNoise(x * @as(f32, @floatFromInt(p)), y * @as(f32, @floatFromInt(p)), p, seed + @as(u32, @intCast(o)));
+        amplitude *= keep;
         p *= 2;
     }
     return sum;
 }
 
-/// Smoothly interpolated hashes at the integer lattice, which repeats every `period` cells.
-fn valueNoise(u: f32, v: f32, period: u32, seed: u32) f32 {
+/// Perlin's: slopes of hashed directions at the integer lattice, which repeats every `period` cells. About -0.7 to 0.7,
+/// and unlike interpolated values it leaves no blocks along the lattice.
+fn gradientNoise(u: f32, v: f32, period: u32, seed: u32) f32 {
     const iu: u32 = @intFromFloat(@floor(u));
     const iv: u32 = @intFromFloat(@floor(v));
-    const fu = fade(u - @floor(u));
-    const fv = fade(v - @floor(v));
-    const a = hash(iu % period, iv % period, seed);
-    const b = hash((iu + 1) % period, iv % period, seed);
-    const c = hash(iu % period, (iv + 1) % period, seed);
-    const d = hash((iu + 1) % period, (iv + 1) % period, seed);
-    return std.math.lerp(std.math.lerp(a, b, fu), std.math.lerp(c, d, fu), fv);
+    const fu = u - @floor(u);
+    const fv = v - @floor(v);
+    var corner: [4]f32 = undefined;
+    for (&corner, 0..) |*c, k| {
+        const i: u32 = @intCast(k & 1);
+        const j: u32 = @intCast(k >> 1);
+        const turn = std.math.tau * hash((iu + i) % period, (iv + j) % period, seed);
+        c.* = @cos(turn) * (fu - @as(f32, @floatFromInt(i))) + @sin(turn) * (fv - @as(f32, @floatFromInt(j)));
+    }
+    return std.math.lerp(std.math.lerp(corner[0], corner[1], fade(fu)), std.math.lerp(corner[2], corner[3], fade(fu)), fade(fv));
 }
 
 fn fade(t: f32) f32 {
@@ -147,6 +154,12 @@ test "the cloud map wraps at its edges and holds every shape value equally often
     };
     try std.testing.expectApproxEqAbs(0.5, sum / (texels * texels), 1e-3);
     try std.testing.expectApproxEqAbs(0.25, @as(f32, @floatFromInt(below)) / (texels * texels), 1e-3);
+    // The warped shape runs on across the tile's edge: its mean step there is no larger than anywhere else.
+    var across: [2]f32 = .{ 0, 0 };
+    for (1..side - 1) |j| for ([2]usize{ 0, side / 2 }, &across) |i, *a| {
+        a.* += @abs(@as(f32, m[(j * side + i) * 4]) - m[(j * side + i + 1) * 4]);
+    };
+    try std.testing.expect(across[0] < 1.5 * across[1]);
 }
 
 test "a billow slice's gutter wraps and its alpha is the slice above" {

@@ -7,7 +7,7 @@
 // far, blended. Over the hand-over's band it keeps the pixels of the ordered dither the instances give up
 // (`handoverOf`). Drawn like the terrain: in the visibility pass with fs_id, then in the forward pass with fs_main over
 // the pixels it won and, blended, over those it left to what is behind, shaded as the voxel form's foliage
-// (`shadeMoments`) from the moments, albedo and roughness the maps hold. Mirrored by src/render/canopy.zig.
+// (`shadeMoments`), each crown a round one from where the maps say the hit lies in it. Mirrored by src/render/canopy.zig.
 import shared;
 import heightfield;
 import lighting;
@@ -21,7 +21,7 @@ ConstantBuffer<Terrain> terrain;
 StructuredBuffer<Patch> patches;
 [format("r16ui")] Texture2D<uint> heights;
 // The world's canopy maps (src/world/format.zig): at half the map spacing, crown top above the ground in HEIGHT_UNITs,
-// cover, the normals' vertical share of their second moment and its trace; at the map spacing, albedo and roughness.
+// cover, how far east and south of its trunk the texel lies in its crown; at the map spacing, albedo and the tree's tint.
 Texture2D<float4> canopy_shape;
 SamplerState canopy_sampler; // trilinear, clamped to the edges
 // Last but the sky's, because only fs_main reads it: the fs_id pipeline binds the ones above alone.
@@ -37,6 +37,11 @@ struct VsOut {
 static const uint RELIEF_STEPS = 6;
 /// A blended pixel's alpha past which nothing behind would show in an 8-bit colour: drawn as opaque, with its id.
 static const float OPAQUE = 254.0 / 255.0;
+/// Every kind's leaves alike: flat sprays, thin, their normals spread evenly about the vertical.
+static const float3 LEAF_MOMENT = float3(0.15, 0.66, 0.15);
+static const float LEAF_ROUGHNESS = 0.72;
+/// Leaves seen by the crown are greyer than one leaf: their gloss carries the sky.
+static const float3 CROWN_TINT = float3(0.86, 0.94, 1.22);
 
 /// Into a canopy map of `texels` a side, its texel (i, k) at world (origin + (i, k) * size / texels).
 float2 mapUv(float2 xz, float texels) {
@@ -163,31 +168,21 @@ float4 fs_main(VsOut input) : SV_Target {
         float inside = saturate((top + rise - h - l.y * (j * step)) / step + 0.5);
         optical -= log(max(1 - neighbour.g, 1e-4)) * inside * step / max(top, step);
     }
-    // The terrain proxy has no per-instance roots. Recover the lit rim
-    // and shaded sides from the optical depth above the actual hit.
+    // Each crown as a dome: lit on the sun's side, dark on the other and in the gaps, where its top is well under the
+    // crowns' around it. Where a pixel holds several, the places in them average out and leave the wood's mean.
     float crown = 1;
     if (sky.sun_direction.w > 0) {
-        // Estimate crown orientation from the same canopy height field as the silhouette.
-        float2 uv = mapUv(c.hit.xz,2*texels);
-        float2 dx = float2(exp2(level)/(2*texels),0);
-        float2 dz = dx.yx;
-        float left = canopy_shape.SampleLevel(canopy_sampler,uv-dx,level).r;
-        float right = canopy_shape.SampleLevel(canopy_sampler,uv+dx,level).r;
-        float back = canopy_shape.SampleLevel(canopy_sampler,uv-dz,level).r;
-        float front = canopy_shape.SampleLevel(canopy_sampler,uv+dz,level).r;
-        float2 tilt = float2(left-right,back-front)*(255*HEIGHT_UNIT);
-        float3 normal = normalize(float3(tilt.x,2*step,tilt.y));
-        float side = saturate(0.36+0.74*dot(normal,l));
-        float shell = smoothstep(0.25,0.95,h/max(1,shape.r*255*HEIGHT_UNIT));
-        crown = lerp(0.10,0.80,side*(0.48+0.52*shell))*lerp(0.22,1.0,exp(-0.75*optical));
-        // The sprays within a crown, which the maps' texels are too coarse for.
-        float spray = 0.6*valueNoise(c.hit.xz*0.33,4096,77) + 0.4*valueNoise(c.hit.xz*0.71,8192,78);
-        crown *= lerp(lerp(0.40,1.66,smoothstep(0.2,0.8,spray)),1,smoothstep(1.2,3,level));
+        float2 place = shape.ba * 2 - 1;
+        float3 normal = normalize(float3(place.x, sqrt(saturate(1 - dot(place, place))) + 0.45, place.y));
+        float side = smoothstep(0.15, 1.0, dot(normal, normalize(l + float3(0, 0.35, 0))));
+        float around = canopy_shape.SampleLevel(canopy_sampler, mapUv(c.hit.xz, 2 * texels), level + 2).r * 255 * HEIGHT_UNIT;
+        float open = smoothstep(0.30, 0.95, h / max(around, 1));
+        crown = lerp(0.14, 0.68, side * (0.5 + 0.5 * open)) * lerp(0.22, 1.0, exp(-0.75 * optical));
     }
-    // Normals spread evenly about the vertical: the instances' turns about it average out over a texel.
-    float tr = shape.a;
-    float3 md = float3(0.5 * (1 - shape.b), shape.b, 0.5 * (1 - shape.b)) * tr;
     uint2 p = uint2(input.position.xy);
     uint seed = p.x * 7919u + p.y * 104729u + view.frame;
-    return float4(shadeMoments(look.rgb * leafTint(c.hit, true), md, 0, look.a, seed, float4(0, 0, 0, 1), c.hit, view.eye.xyz, exp(-optical), crown), alpha);
+    // Stands a few hundred metres wide, darker and lighter, or a far hill is one even texture.
+    float stand = smoothstep(0.25, 0.75, 0.5 * valueNoise(c.hit.xz * 0.0062, 2048, 414) + 0.5 * valueNoise(c.hit.xz * 0.0021, 2048, 415));
+    float3 tint = lerp(float3(1), CROWN_TINT * lerp(0.32, 1.30, stand), sky.ground_albedo.w);
+    return float4(shadeMoments(look.rgb * tint * leafTint(c.hit, look.a), LEAF_MOMENT, 0, LEAF_ROUGHNESS, seed, float4(0, 0, 0, 1), c.hit, view.eye.xyz, exp(-optical), crown), alpha);
 }

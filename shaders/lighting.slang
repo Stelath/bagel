@@ -196,13 +196,13 @@ float3 cliffTint(float3 position, float3 normal, float footprint) {
 }
 
 // Share one tint between the clustered and voxel representations. The
-// low-frequency field varies by stand, with a smaller per-tree offset.
-float3 leafTint(float3 origin, bool regional = false) {
+// low-frequency field varies by stand, with a smaller per-tree offset, `tree`, which the canopy's maps hold.
+float3 leafTint(float3 origin, float tree = -1) {
     if (sky.ground_albedo.w == 0) return float3(1);
-    float stand = 0.6 * valueNoise(origin.xz * 0.034, 2048, 412) + 0.4 * smoothstep(0.2, 0.8, valueNoise(origin.xz * 0.0085, 2048, 413));
-    float tree = regional ? valueNoise(origin.xz * 0.18, 2048, 311) : hash01(asuint(origin.xz), 311);
+    float stand = 0.35 * valueNoise(origin.xz * 0.034, 2048, 412) + 0.65 * smoothstep(0.2, 0.8, valueNoise(origin.xz * 0.0085, 2048, 413));
+    if (tree < 0) tree = hash01(asuint(origin.xz), 311);
     float t = saturate(0.52 * tree + 0.48 * stand);
-    float3 tint = lerp(float3(0.36, 0.44, 0.36), float3(0.92, 0.90, 0.58), t);
+    float3 tint = lerp(float3(0.36, 0.44, 0.36), float3(0.92, 0.90, 0.68), t);
     return lerp(float3(1), tint, sky.ground_albedo.w);
 }
 
@@ -212,13 +212,20 @@ float crownExposure(float3 world, float4 root) {
     float height = sky.sun_direction.w * root.w;
     if (height <= 0) return 1;
     float3 local = (world - root.xyz) / height;
-    float weight = smoothstep(0.09, 0.26, local.y) * smoothstep(24, 104, length(world - sky.eye.xyz));
+    float away = length(world - sky.eye.xyz);
+    float weight = smoothstep(0.09, 0.26, local.y) * smoothstep(24, 104, away);
     float3 radial = (local - float3(0,0.68,0)) * float3(3.7,2.9,3.7);
     float3 n = radial * rsqrt(max(dot(radial, radial), 0.28));
     float side = saturate(0.48 + 0.58 * dot(n, sky.sun_direction.xyz));
     float outside = smoothstep(0.3, 0.94, length(radial));
-    float sun = lerp(0.26, 1.12, side * (0.56 + 0.44 * outside));
-    return lerp(1, sun, weight) * lerp(1, sprayLight(world - root.xyz, height, asuint(root.x)), smoothstep(0.06, 0.18, local.y));
+    // Far off the leaves' own light and shade is lost in the pixel, and the crown's has to carry the wood.
+    float far = smoothstep(90, 400, away);
+    // Close by, the shaded side is near black between the crowns; further off the gaps are too small to see and lift it.
+    float shaded = lerp(0.10, 0.42, smoothstep(80, 180, away));
+    float sun = lerp(shaded, lerp(1.12, 1.55, far), side * (0.56 + 0.44 * outside));
+    // A spray under a pixel or two across would only speckle the crown's round light.
+    float sprays = smoothstep(0.06, 0.18, local.y) * smoothstep(620, 160, away);
+    return lerp(1, sun, weight) * (sprays > 0 ? lerp(1, sprayLight(world - root.xyz, height, asuint(root.x)), sprays) : 1);
 }
 
 /// A crown is made of sprays: flat-bottomed clumps of leaves whose tops catch the light and whose undersides and gaps

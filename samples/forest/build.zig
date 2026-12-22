@@ -11,6 +11,10 @@ pub fn build(b: *std.Build) void {
         .name = "stand-ins-test",
         .root_module = b.createModule(.{ .root_source_file = b.path("tools/stand_ins.zig"), .target = b.graph.host }),
     })).step);
+    tests.dependOn(&b.addRunArtifact(b.addTest(.{
+        .name = "sound-test",
+        .root_module = b.createModule(.{ .root_source_file = b.path("src/sound.zig"), .target = b.graph.host, .imports = &.{.{ .name = "bagel", .module = bagel.headlessModule(b) }} }),
+    })).step);
     // The stand-in ground sets, generated likewise (tools/ground.zig).
     const ground = b.createModule(.{ .root_source_file = b.path("tools/ground.zig"), .target = b.graph.host, .optimize = .ReleaseFast });
     const ground_images = b.addRunArtifact(b.addExecutable(.{ .name = "ground", .root_module = ground })).addOutputDirectoryArg("ground");
@@ -36,10 +40,12 @@ pub fn build(b: *std.Build) void {
         .{ .id = "dandelion_01", .node = "dandelion_01_a_LOD0", .budget = 2000 },
         .{ .id = "shrub_02", .node = "shrub_02_b", .budget = 5400 },
     };
+    // Broad-leaved low plants, grown by tools/grow_undergrowth.py.
+    const undergrowth = [_][]const u8{ "burdock", "thicket", "strapleaf", "mugwort", "cushion", "elder" };
     // The meadow's flowers and seed heads, modelled by tools/meadow_plants.py.
     const meadow = [_][]const u8{ "meadow_foxtail", "meadow_bloom", "meadow_lily", "meadow_buttercup", "meadow_panicle" };
-    const count = base.len + 2 + @as(usize, @intFromBool(mixed)) + @as(usize, if (reference) 19 else 0);
-    const all = b.allocator.alloc(bagel.MeshSource, count + extra.len + meadow.len) catch @panic("OOM");
+    const count = base.len + 2 + @as(usize, @intFromBool(mixed)) + @as(usize, if (reference) 23 else 0);
+    const all = b.allocator.alloc(bagel.MeshSource, count + extra.len + undergrowth.len + 1 + meadow.len) catch @panic("OOM");
     var meshes = all[0..count];
     @memcpy(meshes[0..base.len], base);
     meshes[base.len] = .{ .name = "fern", .source = generated.path(b, "shrub.gltf") };
@@ -112,6 +118,14 @@ pub fn build(b: *std.Build) void {
             };
             meshes = all[0 .. meshes.len + 1];
         }
+        all[meshes.len] = .{ .name = "gully_stone", .source = need(b, root, "polyhaven/models/rock_moss_set_02/rock_moss_set_02_2k.gltf"), .node = "rock_moss_set_02_rock11", .triangle_budget = 1500, .max_texture_size = 1024 };
+        meshes = all[0 .. meshes.len + 1];
+        for (undergrowth) |name| {
+            const file = b.fmt("converted/undergrowth/{s}.glb", .{name});
+            if (!have(b, root, file)) std.debug.panic("-Dreference: {s} has no {s}. tools/convert_reference.sh grows it with tools/grow_undergrowth.py.", .{ root, file });
+            all[meshes.len] = .{ .name = name, .source = need(b, root, file), .foliage_error = 2 };
+            meshes = all[0 .. meshes.len + 1];
+        }
         for (meadow) |name| {
             const file = b.fmt("converted/{s}.glb", .{name});
             if (!have(b, root, file)) std.debug.panic("-Dreference: {s} has no {s}. tools/convert_reference.sh makes it with tools/meadow_plants.py.", .{ root, file });
@@ -126,6 +140,11 @@ pub fn build(b: *std.Build) void {
             .max_texture_size = 1024,
         };
         meshes[11] = .{ .name = "field_beech", .source = need(b, root, foliagePath(b, root, "field_beech")), .wood_error = 2, .foliage_error = 1.25, .max_texture_size = 2048 };
+        // Made by tools/convert_reference.sh; the field beech stands in where they have not been.
+        for ([_][]const u8{ "alder", "dome_tree", "layered_tree", "airy_tree" }, 26..) |name, i| {
+            const made = b.fmt("converted/foliage/{s}.glb", .{name});
+            meshes[i] = .{ .name = name, .source = need(b, root, if (have(b, root, made)) made else foliagePath(b, root, "field_beech")), .wood_error = 2, .foliage_error = 1.25, .max_texture_size = 2048 };
+        }
         meshes[12] = .{ .name = "log", .source = need(b, root, "fab/mossy_tree_log_rdkeg_gltf_high/Mossy_Tree_Log_rdkeg_High.gltf"), .max_texture_size = 2048, .triangle_budget = 60000 };
         meshes[13] = .{ .name = "outcrop", .source = need(b, root, "fab/mossy_rock_formation_plfhy_gltf_high/Mossy_Rock_Formation_plFhY_High.gltf"), .max_texture_size = 2048, .triangle_budget = 85000 };
     }
@@ -392,7 +411,7 @@ const WorldBake = struct {
 
     /// The world's kinds in its canopy, each with its mesh's index in `blobs`: not shrubs and rocks, which instances
     /// beyond the hand-over draw at under a pixel, so in the canopy would cover meadows as forest.
-    const canopy_kinds = [_]struct { []const u8, usize }{ .{ "broadleaf", 0 }, .{ "conifer", 1 }, .{ "beech", 6 }, .{ "birch", 7 }, .{ "pasture_oak", 8 }, .{ "field_beech", 11 } };
+    const canopy_kinds = [_]struct { []const u8, usize }{ .{ "broadleaf", 0 }, .{ "conifer", 1 }, .{ "beech", 6 }, .{ "birch", 7 }, .{ "pasture_oak", 8 }, .{ "field_beech", 11 }, .{ "alder", 26 }, .{ "dome_tree", 27 }, .{ "layered_tree", 28 }, .{ "airy_tree", 29 } };
 
     /// Generates a world `size` metres a side; returns the step and the folder.
     fn generate(w: WorldBake, b: *std.Build, size: u32) struct { *std.Build.Step.Run, std.Build.LazyPath } {

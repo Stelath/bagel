@@ -100,10 +100,8 @@ pub fn build(b: *std.Build) void {
     tests.addImport("bake", bake);
     const step = b.step("test", "Run the engine's CPU tests");
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = tests })).step);
+    // tools/bake/ground.zig's too, which shares bake.zig.
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "bake-test", .root_module = tool })).step);
-    const ground = b.createModule(.{ .root_source_file = b.path("tools/bake/ground.zig"), .target = b.graph.host, .imports = &.{.{ .name = "baked", .module = baked }} });
-    ground.linkLibrary(lib);
-    step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "bake-ground-test", .root_module = ground })).step);
     // Tests in an imported module do not run, so the format's own get a build of their own.
     const format = b.createModule(.{ .root_source_file = b.path("src/render/baked.zig"), .target = b.graph.host });
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "baked-test", .root_module = format })).step);
@@ -224,6 +222,15 @@ pub fn worldFormatModule(b: *std.Build) *std.Build.Module {
     return worldFormat(b, b.dependencyFromBuildZig(@This(), .{}).builder);
 }
 
+/// The parts of the engine that need no GPU (src/headless.zig), for a project's tests to import as `@import("bagel")`.
+pub fn headlessModule(b: *std.Build) *std.Build.Module {
+    const engine = b.dependencyFromBuildZig(@This(), .{}).builder;
+    return b.createModule(.{ .root_source_file = engine.path("src/headless.zig"), .imports = &.{
+        .{ .name = "world_format", .module = worldFormat(b, engine) },
+        .{ .name = "baked", .module = bakedModule(b, engine) },
+    } });
+}
+
 fn worldFormat(b: *std.Build, engine: *std.Build) *std.Build.Module {
     return b.createModule(.{ .root_source_file = engine.path("src/world/format.zig") });
 }
@@ -261,10 +268,11 @@ fn addDesktop(
     const target = b.standardTargetOptions(.{});
     const gpu = b.option(Gpu, "gpu", "Desktop GPU backend (default: metal on macOS, vulkan elsewhere)") orelse
         if (target.result.os.tag == .macos) Gpu.metal else Gpu.vulkan;
+    const loose = b.option(bool, "loose-shaders", "Read the shaders from shaders/ beside the executable instead of embedding them, so editing one relinks nothing (default: false)") orelse false;
 
     const exe = b.addExecutable(.{
         .name = game.name,
-        .root_module = entryModule(b, engine, game, meshes, ground, "src/entry/desktop.zig", target, optimize, gpu),
+        .root_module = entryModule(b, engine, game, meshes, ground, "src/entry/desktop.zig", target, optimize, gpu, loose),
     });
     // The default 16 MB overflows in a Debug build's self-test, which sets up renderers three frames deep: 25 MB.
     exe.stack_size = 32 << 20;
@@ -355,7 +363,7 @@ fn addWeb(
     const target = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .freestanding });
     const wasm = b.addExecutable(.{
         .name = game.name,
-        .root_module = entryModule(b, engine, game, meshes, ground, "src/entry/web.zig", target, optimize, .webgpu),
+        .root_module = entryModule(b, engine, game, meshes, ground, "src/entry/web.zig", target, optimize, .webgpu, false),
     });
     wasm.entry = .disabled; // the page calls the exports; there is no main
     wasm.rdynamic = true;
@@ -409,37 +417,49 @@ const variants = [_]Variant{
     .{ .name = "grasslight", .suffix = "_weather_wind", .defines = &.{ "WEATHER", "WIND" } },
 };
 
-fn addShaders(b: *std.Build, engine: *std.Build.Dependency, bagel: *std.Build.Module, gpu: Gpu) void {
+/// Gives the engine `file` as "shaders/<name>". With `loose`, an extension, installs it there beside the executable
+/// as <name>.<loose>, so builds for two targets can share the folder, and embeds only that name, which `gpu.shaderCode` reads.
+fn addShader(b: *std.Build, bagel: *std.Build.Module, loose: ?[]const u8, name: []const u8, file: std.Build.LazyPath) void {
+    const source = if (loose) |extension| name: {
+        const file_name = b.fmt("{s}.{s}", .{ name, extension });
+        b.getInstallStep().dependOn(&b.addInstallFileWithDir(file, .bin, b.fmt("shaders/{s}", .{file_name})).step);
+        break :name b.addWriteFiles().add("name", file_name);
+    } else file;
+    bagel.addAnonymousImport(b.fmt("shaders/{s}", .{name}), .{ .root_source_file = source });
+}
+
+fn addShaders(b: *std.Build, engine: *std.Build.Dependency, bagel: *std.Build.Module, gpu: Gpu, loose_shaders: bool) void {
+    const loose: ?[]const u8 = if (loose_shaders) shader_formats.get(gpu)[1] else null;
     for (shaders) |name| {
         _, const out = slangCompile(b, engine.builder, name, gpu, null) orelse return;
-        bagel.addAnonymousImport(b.fmt("shaders/{s}", .{name}), .{ .root_source_file = out });
+        addShader(b, bagel, loose, name, out);
     }
     for (variants) |v| {
         _, const out = slangCompile(b, engine.builder, v.name, gpu, v) orelse return;
-        bagel.addAnonymousImport(b.fmt("shaders/{s}{s}", .{ v.name, v.suffix }), .{ .root_source_file = out });
+        addShader(b, bagel, loose, b.fmt("{s}{s}", .{ v.name, v.suffix }), out);
     }
     switch (gpu) {
         .metal => {
-            bagel.addAnonymousImport("shaders/visibility_mesh", .{ .root_source_file = engine.path("shaders/visibility_mesh.metal") });
+            addShader(b, bagel, loose, "visibility_mesh", engine.path("shaders/visibility_mesh.metal"));
             const wf = b.addWriteFiles();
             const vis_wind = wf.add("visibility_mesh_wind.metal", "#define WIND 1\n" ++ @embedFile("shaders/visibility_mesh.metal"));
-            bagel.addAnonymousImport("shaders/visibility_mesh_wind", .{ .root_source_file = vis_wind });
-            bagel.addAnonymousImport("shaders/voxel_mesh", .{ .root_source_file = engine.path("shaders/voxel_mesh.metal") });
+            addShader(b, bagel, loose, "visibility_mesh_wind", vis_wind);
+            addShader(b, bagel, loose, "voxel_mesh", engine.path("shaders/voxel_mesh.metal"));
         },
         .vulkan => {
             _, const vm = slangCompile(b, engine.builder, "visibility_mesh", gpu, null) orelse return;
-            bagel.addAnonymousImport("shaders/visibility_mesh", .{ .root_source_file = vm });
+            addShader(b, bagel, loose, "visibility_mesh", vm);
             _, const vmw = slangCompile(b, engine.builder, "visibility_mesh", gpu, .{ .name = "visibility_mesh", .suffix = "_wind", .defines = &.{"WIND"} }) orelse return;
-            bagel.addAnonymousImport("shaders/visibility_mesh_wind", .{ .root_source_file = vmw });
+            addShader(b, bagel, loose, "visibility_mesh_wind", vmw);
             _, const vxm = slangCompile(b, engine.builder, "voxel_mesh", gpu, null) orelse return;
-            bagel.addAnonymousImport("shaders/voxel_mesh", .{ .root_source_file = vxm });
+            addShader(b, bagel, loose, "voxel_mesh", vxm);
         },
         .webgpu => {
             const wf = b.addWriteFiles();
             const empty = wf.add("empty.wgsl", "");
-            bagel.addAnonymousImport("shaders/visibility_mesh", .{ .root_source_file = empty });
-            bagel.addAnonymousImport("shaders/visibility_mesh_wind", .{ .root_source_file = empty });
-            bagel.addAnonymousImport("shaders/voxel_mesh", .{ .root_source_file = empty });
+            addShader(b, bagel, loose, "visibility_mesh", empty);
+            addShader(b, bagel, loose, "visibility_mesh_wind", empty);
+            addShader(b, bagel, loose, "voxel_mesh", empty);
         },
     }
 }
@@ -458,10 +478,24 @@ fn slangCompile(b: *std.Build, engine: *std.Build, name: []const u8, gpu: Gpu, v
     slangc.addArgs(&.{ "-O3", "-fvk-use-entrypoint-name", "-target", shader_formats.get(gpu)[0] });
     if (gpu == .metal) slangc.addArg("-DUSE_FP16");
     if (variant) |v| for (v.defines) |d| slangc.addArg(b.fmt("-D{s}", .{d}));
-    // shortcut: the imported files are listed by hand, because Zig cannot read the dep files slangc writes on Windows; use -depfile again once it can.
-    for ([_][]const u8{ "shared", "sky", "lighting", "air", "heightfield", "shadow", "cones", "watermedium", "blade" }) |imported| slangc.addFileInput(engine.path(b.fmt("shaders/{s}.slang", .{imported})));
+    addImports(engine, slangc, name);
     slangc.addArg("-o");
     return .{ slangc, slangc.addOutputFileArg(b.fmt("{s}{s}.{s}", .{ name, suffix, shader_formats.get(gpu)[1] })) };
+}
+
+/// Makes `slangc` wait on every file shaders/<name>.slang imports, at any depth, so that only editing one of those
+/// compiles it again. Not with slangc's dep file: Zig hashes the files that lists after the compile, so an edit made
+/// during it would leave the old shader in the cache as the new one.
+fn addImports(engine: *std.Build, slangc: *std.Build.Step.Run, name: []const u8) void {
+    const path = engine.fmt("shaders/{s}.slang", .{name});
+    engine.dependOnFileContents(engine.path(path));
+    const source = engine.root.root_dir.handle.readFileAlloc(engine.graph.io, engine.pathJoin(&.{ engine.root.sub_path, path }), engine.graph.arena, .unlimited) catch |err| std.debug.panic("{s}: {t}", .{ path, err });
+    var lines = std.mem.splitScalar(u8, source, '\n');
+    while (lines.next()) |line| if (std.mem.startsWith(u8, line, "import ")) {
+        const imported = std.mem.trim(u8, std.mem.sliceTo(line["import ".len..], ';'), " ");
+        slangc.addFileInput(engine.path(engine.fmt("shaders/{s}.slang", .{imported})));
+        addImports(engine, slangc, imported);
+    };
 }
 
 /// The engine entry point at `entry`, with the engine and the game wired in, and the names of the game's
@@ -476,10 +510,12 @@ fn entryModule(
     target: std.Build.ResolvedTarget,
     optimize: std.builtin.OptimizeMode,
     gpu: Gpu,
+    loose_shaders: bool,
 ) *std.Build.Module {
     const options = b.addOptions();
     options.addOption(Gpu, "gpu", gpu);
     options.addOption([]const u8, "name", game.name);
+    options.addOption(bool, "loose_shaders", loose_shaders);
 
     const bagel = b.createModule(.{
         .root_source_file = engine.path("src/bagel.zig"),
@@ -488,7 +524,7 @@ fn entryModule(
     });
     bagel.addOptions("build_options", options);
     bagel.addImport("baked", bakedModule(b, engine.builder));
-    addShaders(b, engine, bagel, gpu);
+    addShaders(b, engine, bagel, gpu, loose_shaders);
 
     const embedded = gpu == .webgpu;
     const format = worldFormat(b, engine.builder);

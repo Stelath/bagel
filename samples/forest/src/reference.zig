@@ -47,6 +47,93 @@ fn fallen(w: *const bagel.World, x: f32, z: f32, scale: f32, angle: f32, sink: f
     return bagel.placeOnGround(w.ground, x, z, scale, angle, sink, true);
 }
 
+/// Metres `r` from stop `s` at `azimuth` degrees clockwise from the `heading` its place is drawn about
+/// (tools/world/overlook.zig).
+fn around(s: usize, heading: f32, azimuth: f32, r: f32) [2]f32 {
+    const t = (azimuth + heading) * std.math.rad_per_deg;
+    return .{ stops[s].x + r * @sin(t), stops[s].z - r * @cos(t) };
+}
+
+/// The broad-leaved low growth: a dark tangle where the turf of the flowering bank gives way (`tangle` in
+/// tools/world/overlook.zig), pale leaves in the grass, bushes at the wood's edge and stones in the gully.
+fn undergrow(app: *bagel.App, w: *bagel.World, mask: []u8, meadow: []const u8, gravel: []const u8, known: struct { nettle: bagel.MeshId, fern: bagel.MeshId }) !void {
+    const Leafy = struct {
+        fn load(game: *bagel.App, name: []const u8, minimum_px: f32) !bagel.MeshId {
+            const id = try game.addDetailMesh(name, .{ .minimum_px = minimum_px });
+            // They sway with the grass, and their own colours need no correction for a scan's sheen.
+            game.renderer.setWind(id, 0, .{ .bend = 6, .branch = 1, .flutter = 0.6 });
+            return id;
+        }
+    };
+    const burdock = try Leafy.load(app, "burdock", 7);
+    const thicket = try Leafy.load(app, "thicket", 9);
+    const strapleaf = try Leafy.load(app, "strapleaf", 9);
+    const mugwort = try Leafy.load(app, "mugwort", 9);
+    const cushion = try Leafy.load(app, "cushion", 9);
+    const elder = try app.addDetailMesh("elder", .{});
+    app.renderer.setWind(elder, 0, .{ .bend = 3, .branch = 1, .flutter = 0.6 });
+    const away = struct {
+        fn of(i: usize) f32 {
+            const dx = @as(f32, @floatFromInt(i % 2048)) * 4 - 4096 - stops[16].x;
+            const dz = @as(f32, @floatFromInt(i / 2048)) * 4 - 4096 - stops[16].z;
+            return @sqrt(dx * dx + dz * dz);
+        }
+    }.of;
+    for (mask, meadow, gravel, 0..) |*m, grass, stones, i| m.* = if (away(i) > 48) 0 else (255 -| grass -| stones *| 12) *| 3;
+    try app.addGroundCover(mask, &.{
+        .{ .mesh = strapleaf, .rule = .{ .groups = 100, .copies = 2, .radius = 0.45, .scale = 1.35, .max_slope = 0.95, .seed = 18 } },
+        .{ .mesh = thicket, .rule = .{ .groups = 15, .copies = 2, .radius = 0.7, .scale = 0.95, .max_slope = 0.95, .seed = 19 } },
+        .{ .mesh = mugwort, .rule = .{ .groups = 9, .copies = 2, .radius = 0.6, .scale = 1.25, .max_slope = 0.95, .seed = 20 } },
+        .{ .mesh = burdock, .rule = .{ .groups = 13, .scale = 1.45, .max_slope = 0.95, .seed = 21 } },
+        .{ .mesh = cushion, .rule = .{ .groups = 4, .copies = 4, .radius = 0.55, .scale = 1.8, .max_slope = 0.95, .seed = 25 } },
+        .{ .mesh = known.nettle, .rule = .{ .groups = 20, .copies = 6, .radius = 0.8, .scale = 3.0, .sink = 0.01, .max_slope = 0.95, .seed = 22 } },
+        .{ .mesh = known.fern, .rule = .{ .groups = 8, .copies = 3, .radius = 0.9, .scale = 2.2, .sink = 0.02, .max_slope = 0.95, .seed = 23 } },
+    });
+    // Broad leaves stand in any sward, and close together before the bank.
+    for (mask, meadow, 0..) |*m, grass, i| m.* = if (away(i) < 14) grass / 2 else grass / 4;
+    try app.addGroundCover(mask, &.{
+        .{ .mesh = burdock, .rule = .{ .groups = 30, .scale = 0.95, .seed = 24 } },
+        .{ .mesh = thicket, .rule = .{ .groups = 16, .scale = 0.6, .seed = 26 } },
+    });
+    // Pale flowering bushes: one in the middle of the meadow, a skirt under the near trees, the far copse's edge.
+    var prng = std.Random.DefaultPrng.init(0x656c646572);
+    const rng = prng.random();
+    const Drift = struct { azimuth: [2]f32, range: [2]f32, count: usize, scale: f32 };
+    var bushes: [28]bagel.Instance = undefined;
+    var n: usize = 0;
+    for ([_]Drift{
+        .{ .azimuth = .{ 6, 11.6 }, .range = .{ 70, 74 }, .count = 7, .scale = 1.1 },
+        .{ .azimuth = .{ 43, 70 }, .range = .{ 18, 21 }, .count = 11, .scale = 0.72 },
+        .{ .azimuth = .{ 351, 358 }, .range = .{ 178, 190 }, .count = 10, .scale = 1.3 },
+    }) |d| for (0..d.count) |k| {
+        const t = (@as(f32, @floatFromInt(k)) + rng.float(f32)) / @as(f32, @floatFromInt(d.count));
+        const p = around(9, 150, std.math.lerp(d.azimuth[0], d.azimuth[1], t), std.math.lerp(d.range[0], d.range[1], rng.float(f32)));
+        bushes[n] = plant(w, p[0], p[1], d.scale * (0.7 + 0.6 * rng.float(f32)), rng.float(f32) * std.math.tau, 0.1);
+        n += 1;
+    };
+    try app.addInstances(elder, bushes[0..n]);
+    // Dark bushes stand out of the tangle where the clip's do.
+    const middles = [_][2]f32{ .{ 322, 9.5 }, .{ 340, 14 }, .{ 262, 20 } };
+    var clumps: [18]bagel.Instance = undefined;
+    for (&clumps, 0..) |*c, k| {
+        const middle = middles[k / 6];
+        const p = around(16, 290, middle[0], middle[1]);
+        c.* = plant(w, p[0] + 2.2 * (rng.float(f32) - 0.5), p[1] + 2.2 * (rng.float(f32) - 0.5), 1.0 + 0.5 * rng.float(f32), rng.float(f32) * std.math.tau, 0.02);
+    }
+    try app.addInstances(thicket, &clumps);
+    // Mossy stones washed down the gully.
+    const stone = try app.addDetailMesh("gully_stone", .{ .mineral = true, .minimum_px = 3 });
+    var stones: [26]bagel.Instance = undefined;
+    for (&stones) |*s| {
+        const azimuth = 226 + 66 * rng.float(f32);
+        const p = around(16, 290, azimuth, 16.4 + 0.004 * @max(0, 262 - azimuth) * @max(0, 262 - azimuth) + 2.6 * (rng.float(f32) - 0.5));
+        const u = rng.float(f32);
+        const scale = 0.24 + 0.24 * u * u;
+        s.* = fallen(w, p[0], p[1], scale, rng.float(f32) * std.math.tau, 0.06 * scale);
+    }
+    try app.addInstances(stone, &stones);
+}
+
 /// As shaders/shared.slang's `flowerValley`: 0 where the flowers are orange, 1 where they are cream.
 fn creamValley(i: usize) f32 {
     const x = @as(f32, @floatFromInt(i % 2048)) * 4 - 4096;
@@ -58,8 +145,9 @@ fn creamValley(i: usize) f32 {
 fn flower(app: *bagel.App, w: *bagel.World, mask: []u8, meadow: []const u8, flowers: []const u8) !void {
     const Sway = struct {
         fn load(game: *bagel.App, name: []const u8, minimum_px: f32, bend: f32) !bagel.MeshId {
-            const id = try game.addDetailMesh(name, .{ .minimum_px = minimum_px, .switch_px = 0.001 });
-            for (0..2) |part| game.renderer.setWind(id, @intCast(part), .{ .bend = bend, .branch = 1 });
+            const id = try game.addDetailMesh(name, .{ .minimum_px = minimum_px });
+            const materials = game.renderer.baked.items[game.renderer.meshes.items[id].baked].materials.len;
+            for (0..materials) |part| game.renderer.setWind(id, @intCast(part), .{ .bend = bend, .branch = 1 });
             return id;
         }
     };
@@ -151,13 +239,13 @@ pub fn dress(app: *bagel.App, w: *bagel.World) !void {
             });
         } else if (std.mem.eql(u8, name, "dandelion_01")) {
             try app.addGroundCover(flowers, &.{
-                .{ .mesh = try app.addDetailMesh(name, .{ .minimum_px = 12, .switch_px = 0.001 }), .rule = .{ .groups = 6, .copies = 5, .scale = 1.85, .radius = 0.52, .sink = 0.006, .align_normal = true, .seed = 17 } },
+                .{ .mesh = try app.addDetailMesh(name, .{ .minimum_px = 12 }), .rule = .{ .groups = 6, .copies = 5, .scale = 1.85, .radius = 0.52, .sink = 0.006, .align_normal = true, .seed = 17 } },
             });
         }
     }
     const woody = moss;
-    const sorrel = try app.addDetailMesh("sorrel", .{ .minimum_px = 18, .switch_px = 0.001 });
-    const nettle = try app.addDetailMesh("nettle_plant", .{ .minimum_px = 12, .switch_px = 0.001 });
+    const sorrel = try app.addDetailMesh("sorrel", .{ .minimum_px = 18 });
+    const nettle = try app.addDetailMesh("nettle_plant", .{ .minimum_px = 12 });
     const fern = try app.addDetailMesh("fern", .{ .minimum_px = 11 });
     try app.addGroundCover(litter, &.{
         .{ .mesh = sorrel, .rule = .{ .groups = 25, .copies = 11, .radius = 0.53, .scale = 2.85, .sink = 0.002, .align_normal = true, .seed = 1 } },
@@ -179,20 +267,9 @@ pub fn dress(app: *bagel.App, w: *bagel.World) !void {
     });
     try app.addGroundCover(flowers, &.{
         .{ .mesh = nettle, .rule = .{ .groups = 6, .copies = 8, .radius = 0.51, .scale = 3.1, .sink = 0.009, .seed = 14 } },
-        .{ .mesh = try app.addDetailMesh("celandine_01", .{ .minimum_px = 8, .switch_px = 0.001 }), .rule = .{ .groups = 22, .copies = 7, .scale = 1.92, .sink = 0.006, .seed = 11 } },
+        .{ .mesh = try app.addDetailMesh("celandine_01", .{ .minimum_px = 8 }), .rule = .{ .groups = 22, .copies = 7, .scale = 1.92, .sink = 0.006, .seed = 11 } },
     });
-    // Dark leafy growth fills the foot of the flowering bank, between the drifts of flowers.
-    for (moisture, meadow, flowers, 0..) |*thicket, grass, bloom, i| {
-        const dx = @as(f32, @floatFromInt(i % 2048)) * 4 - 4096 - stops[16].x;
-        const dz = @as(f32, @floatFromInt(i / 2048)) * 4 - 4096 - stops[16].z;
-        const near = std.math.clamp((34 - @sqrt(dx * dx + dz * dz)) / 14, 0, 1);
-        thicket.* = @trunc(near * @as(f32, @floatFromInt(@as(u32, grass) * (300 - @as(u32, bloom)) / 300)));
-    }
-    try app.addGroundCover(moisture, &.{
-        .{ .mesh = nettle, .rule = .{ .groups = 64, .copies = 9, .radius = 0.95, .scale = 3.3, .sink = 0.01, .seed = 18 } },
-        .{ .mesh = fern, .rule = .{ .groups = 16, .copies = 4, .radius = 0.9, .scale = 2.0, .sink = 0.02, .seed = 19 } },
-        .{ .mesh = sorrel, .rule = .{ .groups = 30, .copies = 7, .radius = 0.6, .scale = 3.6, .sink = 0.003, .align_normal = true, .seed = 20 } },
-    });
+    try undergrow(app, w, moisture, meadow, bank, .{ .nettle = nettle, .fern = fern });
     // Cluster exposed blocks on steep sections of the far bank. Sink the
     // back of each scan into the rock so that the ridge has a broken lip.
     const exposed = try w.readMap(a, "ground_rock");
@@ -278,6 +355,5 @@ pub fn dress(app: *bagel.App, w: *bagel.World) !void {
         plant(w, -2919, -2433, 1.1, 0.5, 0.35),
         plant(w, -2907, -2426, 0.95, 1.2, 0.24),
     });
-    // Last, so that the meshes the renderer has no voxel levels left for are these, which never use theirs.
     try flower(app, w, moisture, meadow, flowers);
 }

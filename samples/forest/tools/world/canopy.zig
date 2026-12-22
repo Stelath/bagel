@@ -1,9 +1,11 @@
 //! The canopy maps the engine draws the forest from past its hand-over (`readMap` in the engine's
 //! src/world/format.zig): every placed instance of a kind with a voxel form stamped in from that form seen from
 //! above. Per column of the form's finest level, the cover is one less the transmittance down through its voxels'
-//! vertical coverage, the crown top the top of its highest covered voxel, and the albedo, roughness and normals'
-//! moments are those of its voxels weighted by how much of each is seen from above. Overlapping crowns multiply their
-//! transmittance; each texel keeps the highest crown top over it.
+//! vertical coverage, the crown top the top of its highest covered voxel, and the albedo
+//! is that of its voxels weighted by how much of each is seen from above. Overlapping crowns multiply their
+//! transmittance; each texel keeps the highest crown top over it, and of the tree that top is on, where the texel lies
+//! in its crown and its tint's hash: a crown is a few texels wide, so its round light and its own colour are told, not
+//! found again from heights.
 
 const std = @import("std");
 const baked = @import("baked");
@@ -23,6 +25,8 @@ pub const Form = struct {
     nz: usize,
     /// Mesh units from the origin on x and z that every column lies within.
     reach: f32,
+    /// Mesh units: the radius of a disc as large as the crown seen from above.
+    crown: f32,
     columns: []Column,
 
     pub fn deinit(f: Form, gpa: std.mem.Allocator) void {
@@ -34,13 +38,9 @@ pub const Column = struct {
     cover: f32 = 0,
     /// Mesh y of the top of the highest voxel with cover.
     top: f32 = 0,
-    /// What of the column's voxels is seen from above, and the sums by it: linear albedo, the normals' vertical
-    /// second moment and its trace, roughness.
+    /// What of the column's voxels is seen from above, and the sum of their linear albedo by it.
     weight: f32 = 0,
     albedo: [3]f32 = @splat(0),
-    vertical: f32 = 0,
-    trace: f32 = 0,
-    roughness: f32 = 0,
 };
 
 /// `mesh`'s finest voxel level as columns; error.NoVoxelForm without one.
@@ -70,6 +70,7 @@ pub fn form(gpa: std.mem.Allocator, mesh: baked.Mesh) !Form {
         };
     };
     var reach: f32 = 0;
+    var seen: f32 = 0;
     for (0..nz) |z| for (0..nx) |x| {
         const c = &columns[z * nx + x];
         var t: f32 = 1;
@@ -84,18 +85,16 @@ pub fn form(gpa: std.mem.Allocator, mesh: baked.Mesh) !Form {
             t *= 1 - cover;
             c.weight += w;
             for (&c.albedo, v.albedo) |*a, s| a.* += w * srgbToLinear(s);
-            c.vertical += w * unorm(v.moment_diagonal[1]);
-            c.trace += w * (unorm(v.moment_diagonal[0]) + unorm(v.moment_diagonal[1]) + unorm(v.moment_diagonal[2]));
-            c.roughness += w * unorm(v.roughness);
         }
         c.cover = 1 - t;
+        seen += c.cover;
         if (c.weight > 0) for ([_]usize{ x, x + 1 }) |cx| for ([_]usize{ z, z + 1 }) |cz| {
             const px = l.origin[0] + @as(f32, @floatFromInt(cx)) * l.voxel_size;
             const pz = l.origin[2] + @as(f32, @floatFromInt(cz)) * l.voxel_size;
             reach = @max(reach, @sqrt(px * px + pz * pz));
         };
     };
-    return .{ .origin = .{ l.origin[0], l.origin[2] }, .voxel = l.voxel_size, .nx = nx, .nz = nz, .reach = reach, .columns = columns };
+    return .{ .origin = .{ l.origin[0], l.origin[2] }, .voxel = l.voxel_size, .nx = nx, .nz = nz, .reach = reach, .crown = @max(l.voxel_size, l.voxel_size * @sqrt(seen / std.math.pi)), .columns = columns };
 }
 
 /// Shape texel rows per band, each band stamped on its own.
@@ -167,6 +166,9 @@ const Texel = struct {
     t: [sub * sub]f32 = @splat(1),
     top: f32 = 0,
     column: Column = .{},
+    /// Of the tree `top` is on: how far across its crown the texel lies, in crown radii, and its tint's hash.
+    lean: [2]f32 = .{ 0, 0 },
+    tint: f32 = 0,
 };
 
 fn stampBand(c: anytype, band: usize) !void {
@@ -217,14 +219,17 @@ fn stampBand(c: anytype, band: usize) !void {
                 const col = f.columns[uz * f.nx + ux];
                 if (col.weight == 0) continue;
                 texel.t[sz * sub + sx] *= 1 - col.cover;
-                texel.top = @max(texel.top, p.position[1] + col.top * p.scale - c.ground.height(cx, cz));
+                const top = p.position[1] + col.top * p.scale - c.ground.height(cx, cz);
+                if (top > texel.top) {
+                    texel.top = top;
+                    const across = f.crown * p.scale;
+                    texel.lean = .{ (cx - p.position[0]) / across, (cz - p.position[2]) / across };
+                    texel.tint = tintHash(p.position[0], p.position[2]);
+                }
                 const w: f32 = 1.0 / @as(f32, sub * sub);
                 const s = &texel.column;
                 s.weight += w * col.weight;
                 for (&s.albedo, col.albedo) |*a, b| a.* += w * b;
-                s.vertical += w * col.vertical;
-                s.trace += w * col.trace;
-                s.roughness += w * col.roughness;
             };
         };
     }
@@ -238,33 +243,35 @@ fn stampBand(c: anytype, band: usize) !void {
         out.* = .{
             if (has) byte(texel.top / format.canopy_height_unit) else 0,
             byte((1 - t / (sub * sub)) * 255),
-            if (has) byte(s.vertical / @max(s.trace, 1e-6) * 255) else 0,
-            if (has) byte(s.trace / s.weight * 255) else 0,
+            if (has) byte(127.5 + 127.5 * texel.lean[0]) else 0,
+            if (has) byte(127.5 + 127.5 * texel.lean[1]) else 0,
         };
     };
     // Each look texel from its 2 by 2 shape texels, all in this band.
     const m = n / 2;
     for (0..band_rows / 2) |row| for (0..m) |ix| {
         var s: Column = .{};
+        var tint: f32 = 0;
         for (0..2) |dz| for (0..2) |dx| {
-            const col = texels[(2 * row + dz) * n + 2 * ix + dx].column;
+            const texel = texels[(2 * row + dz) * n + 2 * ix + dx];
+            const col = texel.column;
             s.weight += col.weight;
             for (&s.albedo, col.albedo) |*a, b| a.* += b;
-            s.roughness += col.roughness;
+            tint += col.weight * texel.tint;
         };
         const at_look = (k0 / 2 + row) * m + ix;
         const out = c.look[at_look * 4 ..][0..4];
         c.filled[at_look] = s.weight > 0;
-        out.* = if (s.weight > 0) .{ linearToSrgb(s.albedo[0] / s.weight), linearToSrgb(s.albedo[1] / s.weight), linearToSrgb(s.albedo[2] / s.weight), byte(s.roughness / s.weight * 255) } else @splat(0);
+        out.* = if (s.weight > 0) .{ linearToSrgb(s.albedo[0] / s.weight), linearToSrgb(s.albedo[1] / s.weight), linearToSrgb(s.albedo[2] / s.weight), byte(tint / s.weight * 255) } else @splat(0);
     };
 }
 
 /// Texels without crowns take their filled neighbours' mean, `fill_passes` times, then the mean of all filled
-/// ones: the shape's moments and the look, so filtering at a crown's edge blends in nothing else.
+/// ones: the shape's place in its crown and the look, so filtering at a crown's edge blends in nothing else.
 fn fill(gpa: std.mem.Allocator, shape: []u8, n: usize, look: []u8, m: usize, look_filled: []bool) !void {
     const shape_filled = try gpa.alloc(bool, n * n);
     defer gpa.free(shape_filled);
-    for (shape_filled, 0..) |*f, i| f.* = shape[4 * i + 1] > 0 or shape[4 * i + 3] > 0;
+    for (shape_filled, 0..) |*f, i| f.* = shape[4 * i + 1] > 0;
     try fillMap(gpa, shape, n, shape_filled, .{ 2, 3 });
     try fillMap(gpa, look, m, look_filled, .{ 0, 4 });
 }
@@ -314,6 +321,18 @@ fn rotateY(q: [4]f32, dx: f32, dz: f32) [2]f32 {
     return .{ c2 * dx - s2 * dz, s2 * dx + c2 * dz };
 }
 
+/// shaders/shared.slang's `hash01` of the bits of an instance's x and z with `leafTint`'s salt, so a tree keeps its tint
+/// past the hand-over.
+fn tintHash(x: f32, z: f32) f32 {
+    var h = (@as(u32, @bitCast(x)) *% 0x8da6b343) ^ (@as(u32, @bitCast(z)) *% 0xd8163841) ^ (311 *% @as(u32, 0xcb1ab31f));
+    h ^= h >> 16;
+    h *%= 0x7feb352d;
+    h ^= h >> 15;
+    h *%= 0x846ca68b;
+    h ^= h >> 16;
+    return @as(f32, @floatFromInt(h >> 8)) / 16777216.0;
+}
+
 fn unorm(v: u8) f32 {
     return @as(f32, @floatFromInt(v)) / 255;
 }
@@ -332,12 +351,12 @@ fn linearToSrgb(v: f32) u8 {
     return byte(255 * (if (c <= 0.0031308) c * 12.92 else 1.055 * std.math.pow(f32, c, 1.0 / 2.4) - 0.055));
 }
 
-test "a lone form stamps its cover, crown top, moments and turn" {
+test "a lone form stamps its cover, crown top, place in the crown and turn" {
     const gpa = std.testing.allocator;
     // Two columns of 2 m, so the form is 4 m along x and 2 m along z, each three quarters covered from above.
-    var columns: [2]Column = @splat(.{ .cover = 0.75, .top = 6, .weight = 0.75, .albedo = @splat(0.75 * 0.2), .vertical = 0.75 * 0.3, .trace = 0.75 * 0.9, .roughness = 0.75 * 0.5 });
+    var columns: [2]Column = @splat(.{ .cover = 0.75, .top = 6, .weight = 0.75, .albedo = @splat(0.75 * 0.2) });
     var forms: [placement.kind_count]?Form = @splat(null);
-    forms[0] = .{ .origin = .{ -2, -1 }, .voxel = 2, .nx = 2, .nz = 1, .reach = 3, .columns = &columns };
+    forms[0] = .{ .origin = .{ -2, -1 }, .voxel = 2, .nx = 2, .nz = 1, .reach = 3, .crown = 2, .columns = &columns };
     var kinds = [_]placement.Kind{ .broadleaf, .rock };
     const turn = std.math.sqrt1_2; // a quarter turn about y: the form's x along the world's z
     var instances = [_]placement.Instance{
@@ -359,9 +378,10 @@ test "a lone form stamps its cover, crown top, moments and turn" {
         try std.testing.expectEqual(want, t[1]);
         if (want == 0) continue;
         try std.testing.expectEqual(@as(u8, 6 * 4), t[0]);
-        try std.testing.expectEqual(byte(@as(f32, 255) / 3), t[2]);
-        try std.testing.expectEqual(byte(0.9 * 255), t[3]);
+        // The trunk is in texel 8 along both, and a texel is a crown radius.
+        try std.testing.expectEqual(byte(127.5), t[2]);
+        try std.testing.expectEqual(byte(127.5 + 127.5 * (@as(f32, @floatFromInt(k)) - 8)), t[3]);
     };
     // The rock has no form and stamps nothing. Every look texel has the crown's colour, the rest filled with it.
-    for (0..64) |i| try std.testing.expectEqualSlices(u8, &.{ linearToSrgb(0.2), linearToSrgb(0.2), linearToSrgb(0.2), byte(0.5 * 255) }, maps.look[i * 4 ..][0..4]);
+    for (0..64) |i| try std.testing.expectEqualSlices(u8, &.{ linearToSrgb(0.2), linearToSrgb(0.2), linearToSrgb(0.2), byte(tintHash(0, 0) * 255) }, maps.look[i * 4 ..][0..4]);
 }

@@ -387,7 +387,8 @@ pub const Device = struct {
     }
 
     /// `code` is Metal shading language source, compiled here because precompiling needs full Xcode.
-    pub fn createShaderModule(self: *Device, code: []const u8) !ShaderModule {
+    pub fn createShaderModule(self: *Device, embedded: []const u8) !ShaderModule {
+        const code = try gpu.shaderCode(embedded);
         const pool = objc_autoreleasePoolPush();
         defer objc_autoreleasePoolPop(pool);
         const source = msg(Id, msg(Id, class("NSString"), "alloc", .{}), "initWithBytes:length:encoding:", .{ code.ptr, code.len, utf8 });

@@ -641,7 +641,8 @@ pub const Device = struct {
     }
 
     /// `code` is SPIR-V, copied because @embedFile bytes need not be 4-byte aligned.
-    pub fn createShaderModule(self: *Device, code: []const u8) !ShaderModule {
+    pub fn createShaderModule(self: *Device, embedded: []const u8) !ShaderModule {
+        const code = try gpu.shaderCode(embedded);
         const words = try gpa.alloc(u32, std.math.divCeil(usize, code.len, 4) catch unreachable);
         defer gpa.free(words);
         @memcpy(std.mem.sliceAsBytes(words)[0..code.len], code);
