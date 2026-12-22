@@ -43,8 +43,10 @@ pub fn build(b: *std.Build) void {
     };
     // Broad-leaved low plants, grown by tools/grow_undergrowth.py.
     const undergrowth = [_][]const u8{ "burdock", "thicket", "strapleaf", "mugwort", "cushion", "elder" };
+    // The meadow's flowers and seed heads, modelled by tools/meadow_plants.py.
+    const meadow = [_][]const u8{ "meadow_foxtail", "meadow_bloom", "meadow_lily", "meadow_buttercup", "meadow_panicle" };
     const count = base.len + 2 + @as(usize, @intFromBool(mixed)) + @as(usize, if (reference) 20 else 0);
-    const all = b.allocator.alloc(bagel.MeshSource, count + extra.len + undergrowth.len + 1) catch @panic("OOM");
+    const all = b.allocator.alloc(bagel.MeshSource, count + extra.len + undergrowth.len + 1 + meadow.len) catch @panic("OOM");
     var meshes = all[0..count];
     @memcpy(meshes[0..base.len], base);
     meshes[base.len] = .{ .name = "fern", .source = generated.path(b, "shrub.gltf") };
@@ -124,6 +126,12 @@ pub fn build(b: *std.Build) void {
             const file = b.fmt("converted/undergrowth/{s}.glb", .{name});
             if (!have(b, root, file)) std.debug.panic("-Dreference: {s} has no {s}. tools/convert_reference.sh grows it with tools/grow_undergrowth.py.", .{ root, file });
             all[meshes.len] = .{ .name = name, .source = need(b, root, file), .foliage_error = 2 };
+            meshes = all[0 .. meshes.len + 1];
+        }
+        for (meadow) |name| {
+            const file = b.fmt("converted/{s}.glb", .{name});
+            if (!have(b, root, file)) std.debug.panic("-Dreference: {s} has no {s}. tools/convert_reference.sh makes it with tools/meadow_plants.py.", .{ root, file });
+            all[meshes.len] = .{ .name = name, .source = need(b, root, file), .foliage_error = 1 };
             meshes = all[0 .. meshes.len + 1];
         }
         const sorrel = "polyhaven/models/shrub_sorrel_01/";

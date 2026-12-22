@@ -31,6 +31,9 @@ convert tree_european_beech_01_usd/Tree_European_Beech_01_A.USD field_beech \
     --bark "$root/fab/beech_bark_vmhkcdsg_4k" --leaf-atlas "$root/fab/hazel_leaves_qgum42_2k" --bark-tint '#a89c88' \
     --leaf-mean '#4a5e2b' --height 16.5 --sink 3.4 --spread 1.62 --triangles 620000 --wood-share 0.2 --leaf-scale 1.55
 
+# The meadow's flowers, foxtails and grass in seed, from no scan.
+blender --background --factory-startup --python-exit-code 1 --python "$(dirname "$tool")/meadow_plants.py" -- "$root/converted"
+
 # Rebuild the understory too when its original hazel scan is installed.
 if [ -f "$root/fab/tree_common_hazel_01_usd/Tree_Common_Hazel_01_A.usd" ] && [ -d "$root/fab/hazel_leaves_qgum42_2k" ]; then
     convert tree_common_hazel_01_usd/Tree_Common_Hazel_01_A.usd shrub \

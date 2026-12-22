@@ -134,6 +134,61 @@ fn undergrow(app: *bagel.App, w: *bagel.World, mask: []u8, meadow: []const u8, g
     try app.addInstances(stone, &stones);
 }
 
+/// As shaders/shared.slang's `flowerValley`: 0 where the flowers are orange, 1 where they are cream.
+fn creamValley(i: usize) f32 {
+    const x = @as(f32, @floatFromInt(i % 2048)) * 4 - 4096;
+    const z = @as(f32, @floatFromInt(i / 2048)) * 4 - 4096;
+    return std.math.clamp(0.5 + @sin((x - z) * 0.00042), 0, 1);
+}
+
+/// What the blades cannot draw near the eye: whole flowers, grass in seed and stands of foxtail.
+fn flower(app: *bagel.App, w: *bagel.World, mask: []u8, meadow: []const u8, flowers: []const u8) !void {
+    const Sway = struct {
+        fn load(game: *bagel.App, name: []const u8, minimum_px: f32, bend: f32) !bagel.MeshId {
+            const id = try game.addDetailMesh(name, .{ .minimum_px = minimum_px, .switch_px = 0.001 });
+            for (0..2) |part| game.renderer.setWind(id, @intCast(part), .{ .bend = bend, .branch = 1 });
+            return id;
+        }
+    };
+    const bloom = try Sway.load(app, "meadow_bloom", 7, 6);
+    const lily = try Sway.load(app, "meadow_lily", 7, 6);
+    const buttercup = try Sway.load(app, "meadow_buttercup", 7, 6);
+    const panicle = try Sway.load(app, "meadow_panicle", 14, 6);
+    const foxtail = try Sway.load(app, "meadow_foxtail", 5, 1);
+    try app.addGroundCover(meadow, &.{
+        .{ .mesh = panicle, .rule = .{ .groups = 3, .copies = 4, .radius = 0.9, .scale = 0.85, .max_slope = 0.95, .seed = 31 } },
+    });
+    for (mask, flowers, 0..) |*m, f, i| m.* = @trunc(@as(f32, @floatFromInt(f)) * creamValley(i));
+    try app.addGroundCover(mask, &.{
+        .{ .mesh = buttercup, .rule = .{ .groups = 18, .copies = 7, .radius = 0.75, .scale = 1.05, .max_slope = 0.95, .seed = 33 } },
+    });
+    // The big blooms crowd the ledge before the flowering bank and are few elsewhere.
+    for (mask, 0..) |*m, i| {
+        const dx = @as(f32, @floatFromInt(i % 2048)) * 4 - 4096 - stops[16].x;
+        const dz = @as(f32, @floatFromInt(i / 2048)) * 4 - 4096 - stops[16].z;
+        m.* = @trunc(@as(f32, @floatFromInt(m.*)) * (0.09 + 0.91 * std.math.clamp((18 - @sqrt(dx * dx + dz * dz)) / 5, 0, 1)));
+    }
+    try app.addGroundCover(mask, &.{
+        .{ .mesh = bloom, .rule = .{ .groups = 13, .copies = 13, .radius = 1.5, .scale = 0.8, .max_slope = 0.95, .seed = 32 } },
+    });
+    for (mask, flowers, 0..) |*m, f, i| m.* = @trunc(@as(f32, @floatFromInt(f)) * (1 - creamValley(i)));
+    try app.addGroundCover(mask, &.{
+        .{ .mesh = lily, .rule = .{ .groups = 24, .copies = 5, .radius = 1.5, .scale = 0.78, .max_slope = 0.95, .seed = 34 } },
+    });
+    // The clip's stands: degrees clockwise from north and metres from the flowering bank's viewpoint.
+    var prng = std.Random.DefaultPrng.init(0x666f78);
+    const rng = prng.random();
+    var stands: [16]bagel.Instance = undefined;
+    for (&stands, 0..) |*s, k| {
+        const at_ = ([_][2]f32{ .{ 253, 9 }, .{ 257, 13 }, .{ 271, 10 }, .{ 191, 21 } })[k % 4];
+        const turn = at_[0] * std.math.rad_per_deg;
+        const x = stops[16].x + at_[1] * @sin(turn) + 1.1 * (rng.float(f32) - 0.5);
+        const z = stops[16].z - at_[1] * @cos(turn) + 1.1 * (rng.float(f32) - 0.5);
+        s.* = plant(w, x, z, 0.95 + 0.5 * rng.float(f32), rng.float(f32) * std.math.tau, 0.02);
+    }
+    try app.addInstances(foxtail, &stands);
+}
+
 pub fn dress(app: *bagel.App, w: *bagel.World) !void {
     if (w.index.size != 8192 or w.index.texels != 2048) return error.UnexpectedReferenceGrid;
     const a = app.allocator;
@@ -181,10 +236,6 @@ pub fn dress(app: *bagel.App, w: *bagel.World) !void {
             try app.addGroundCover(moisture, &.{
                 .{ .mesh = try app.addDetailMesh(name, .{ .minimum_px = 22 }), .rule = .{ .groups = 3, .copies = 2, .scale = 0.65, .radius = 1.65, .sink = 0.05, .seed = 15 } },
             });
-        } else if (std.mem.eql(u8, name, "grass_medium_01")) {
-            try app.addGroundCover(meadow, &.{
-                .{ .mesh = try app.addDetailMesh(name, .{ .minimum_px = 18, .switch_px = 0.001 }), .rule = .{ .groups = 15, .copies = 4, .scale = 2.64, .radius = 0.45, .sink = 0.01, .align_normal = true, .seed = 16 } },
-            });
         } else if (std.mem.eql(u8, name, "dandelion_01")) {
             try app.addGroundCover(flowers, &.{
                 .{ .mesh = try app.addDetailMesh(name, .{ .minimum_px = 12, .switch_px = 0.001 }), .rule = .{ .groups = 6, .copies = 5, .scale = 1.85, .radius = 0.52, .sink = 0.006, .align_normal = true, .seed = 17 } },
@@ -212,7 +263,6 @@ pub fn dress(app: *bagel.App, w: *bagel.World) !void {
     try app.addGroundCover(meadow, &.{
         .{ .mesh = sorrel, .rule = .{ .groups = 2, .copies = 8, .radius = 0.46, .scale = 2.6, .sink = 0.003, .align_normal = true, .seed = 12 } },
         .{ .mesh = nettle, .rule = .{ .groups = 11, .copies = 6, .radius = 0.64, .scale = 2.5, .sink = 0.01, .seed = 13 } },
-        .{ .mesh = try app.addDetailMesh("grass_medium_02", .{ .minimum_px = 13, .switch_px = 0.001 }), .rule = .{ .groups = 18, .copies = 7, .scale = 2.7, .sink = 0.006, .seed = 10 } },
     });
     try app.addGroundCover(flowers, &.{
         .{ .mesh = nettle, .rule = .{ .groups = 6, .copies = 8, .radius = 0.51, .scale = 3.1, .sink = 0.009, .seed = 14 } },
@@ -304,4 +354,6 @@ pub fn dress(app: *bagel.App, w: *bagel.World) !void {
         plant(w, -2919, -2433, 1.1, 0.5, 0.35),
         plant(w, -2907, -2426, 0.95, 1.2, 0.24),
     });
+    // Last, so that the meshes the renderer has no voxel levels left for are these, which never use theirs.
+    try flower(app, w, moisture, meadow, flowers);
 }
