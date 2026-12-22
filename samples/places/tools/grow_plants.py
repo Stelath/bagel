@@ -1,4 +1,5 @@
-"""Grows the plants of the headland and the dune, and what the tide left on the sand, from this script alone: no scan is read.
+"""Grows the plants of the headland and the dune, and what the tide left on the sand. Only the bark's grain comes from a
+scan, Poly Haven's bark_brown_02 (CC0) under <assets>/polyhaven/textures, and without it the bark is painted too.
 
     blender --background --factory-startup --python-exit-code 1 --python grow_plants.py -- "<assets>/converted/places" [model...]
 
@@ -26,38 +27,57 @@ CELLS = {
     "blade": ((62, 82, 26), (124, 142, 54), (156, 164, 82), (136, 152, 72), 0.3),
     "straw": ((84, 88, 36), (164, 156, 82), (196, 182, 118), (176, 168, 100), 0.3),
     "wood": ((74, 64, 54), (84, 74, 62), (92, 82, 70), (60, 50, 42), 0.6),
-    "weed": ((40, 32, 22), (58, 46, 30), (74, 58, 38), (36, 28, 20), 0.6),
-    "petal": ((226, 144, 182), (238, 164, 202), (243, 184, 214), (220, 122, 176), 0.5),
+    "weed": ((22, 18, 13), (31, 25, 18), (42, 34, 24), (20, 16, 12), 0.6),
+    "petal": ((236, 166, 196), (244, 184, 212), (247, 200, 222), (228, 142, 188), 0.5),
     "petal_pale": ((250, 212, 228), (246, 192, 218), (248, 204, 224), (234, 150, 194), 0.5),
-    "petal_deep": ((214, 120, 164), (222, 124, 174), (230, 142, 186), (200, 90, 148), 0.5),
+    "petal_deep": ((226, 142, 178), (232, 148, 188), (238, 164, 200), (212, 110, 160), 0.5),
     "bud": ((186, 78, 104), (196, 74, 112), (172, 70, 84), (170, 60, 92), 0.3),
     "sepal": ((150, 52, 84), (166, 58, 100), (150, 50, 84), (130, 40, 70), 0.2),
     "pod": ((150, 74, 70), (172, 84, 82), (186, 104, 88), (150, 66, 64), 0.2),
     "cream": ((188, 190, 140), (222, 220, 184), (234, 230, 204), (206, 204, 160), 0.2),
-    "bark": ((36, 31, 27), (42, 36, 31), (50, 43, 37), (28, 24, 20), 0.6),
-    "evergreen": ((22, 32, 14), (38, 52, 24), (56, 70, 34), (64, 76, 42), 0.3),
-    "needles": ((18, 29, 19), (27, 43, 28), (42, 62, 39), (32, 48, 31), 0.2),
+    "under": ((58, 84, 30), (70, 102, 36), (82, 116, 42), (70, 102, 36), 0.0),
+    "evergreen": ((18, 27, 12), (31, 43, 20), (46, 58, 28), (52, 62, 34), 0.3),
+    "bark": ((34, 32, 30), (39, 37, 35), (46, 44, 41), (26, 24, 23), 0.6),
+    "needles": ((20, 32, 20), (32, 50, 31), (52, 74, 44), (38, 56, 35), 0.2),
     "shade": ((10, 13, 8), (12, 16, 9), (14, 19, 10), (12, 16, 9), 0.0),
+    "boughs": ((20, 32, 21), (24, 38, 25), (28, 44, 28), (24, 38, 25), 0.0),
 }
 NAMES = list(CELLS)
 # Each material is simplified by itself, so the petals keep their share of the picture however far off they are.
 MATERIALS = ("places_leaf", "places_petal", "places_wood")
-PART = {"petal": 1, "petal_pale": 1, "petal_deep": 1, "wood": 2, "bark": 2, "shade": 2}
+PART = {"petal": 1, "petal_pale": 1, "petal_deep": 1, "wood": 2, "bark": 2, "shade": 2, "under": 2, "boughs": 2}
 
 
-def paint():
+def scanned_grain(folder, h, w):
+    """How much lighter or darker than its mean each texel of the bark scan is, for one cell; None without the scan."""
+    path = os.path.join(folder, "../../polyhaven/textures/bark_brown_02/bark_brown_02_diff_2k.png")
+    if not os.path.exists(path):
+        return None
+    image = bpy.data.images.load(os.path.abspath(path))
+    px = np.empty(len(image.pixels), np.float32)
+    image.pixels.foreach_get(px)
+    px = px.reshape(image.size[1], image.size[0], 4)[: 4 * h, : 4 * w, :3].mean(2).reshape(h, 4, w, 4).mean((1, 3))
+    bpy.data.images.remove(image)
+    return px / px.mean()
+
+
+def paint(folder):
     rng = np.random.default_rng(5)
     h, w = SIZE // ROWS, SIZE // COLUMNS
-    out = np.ones((SIZE, SIZE, 4), np.float32)
+    out = np.full((SIZE, SIZE, 4), (0.1, 0.12, 0.08, 1), np.float32)
     t = np.linspace(0, 1, h)[:, None]
     side = np.abs(np.linspace(-1, 1, w))[None]
-    for k, (base, middle, tip, rib, strength) in enumerate(CELLS.values()):
+    bark = scanned_grain(folder, h, w)
+    for k, (name, (base, middle, tip, rib, strength)) in enumerate(CELLS.items()):
         c = np.stack([np.interp(t, [0, 0.5, 1], [base[i], middle[i], tip[i]]) * np.ones_like(side) for i in range(3)], 2)
         # Side veins slant off a leaf's midrib; a petal's run along it.
         phase = side * 3.5 if 8 <= k < 16 else (t - 0.10 * side) * 11
         veins = 0.35 * np.exp(-(((phase - np.round(phase)) / 0.10) ** 2)) + np.exp(-((side / 0.07) ** 2))
-        c += (np.array(rib) - c) * np.clip(strength * veins, 0, 1)[..., None]
         grain = np.kron(rng.normal(0, 1, (h // 4, w // 4)), np.ones((4, 4)))
+        if name in ("wood", "bark") and bark is not None:
+            c *= bark[..., None]
+        else:
+            c += (np.array(rib) - c) * np.clip(strength * veins, 0, 1)[..., None]
         c *= (1 + 0.045 * grain)[..., None]
         x, y = k % COLUMNS * w, k // COLUMNS * h
         out[y : y + h, x : x + w, :3] = np.clip(c, 0, 255) / 255
@@ -143,15 +163,15 @@ class Plant:
             side = side * width / 2
             self.add([root, middle - side, middle + side, tip], [uv(cell, 0, v[0]), uv(cell, -0.8, v[1]), uv(cell, 0.8, v[1]), uv(cell, 0, v[2])], [(0, 2, 1), (1, 2, 3)], cell)
 
-    def core(self, middle, half):
+    def core(self, middle, half, cell="shade"):
         """A dark lump inside a crown, so that neither the light nor the sky shows through where its leaves are thin."""
         points, uvs = [], []
         for i in range(5):
             for k in range(9):
                 a, b = math.pi * i / 4, math.tau * k / 8
                 points.append(middle + np.array([math.sin(a) * math.cos(b), math.sin(a) * math.sin(b), -math.cos(a)]) * half)
-                uvs.append(uv("shade", k / 4 - 1, i / 4))
-        self.add(points, uvs, [(i * 9 + k, i * 9 + k + 1, i * 9 + k + 10, i * 9 + k + 9) for i in range(4) for k in range(8)], "shade")
+                uvs.append(uv(cell, k / 4 - 1, i / 4))
+        self.add(points, uvs, [(i * 9 + k, i * 9 + k + 1, i * 9 + k + 10, i * 9 + k + 9) for i in range(4) for k in range(8)], cell)
 
     def flower(self, at, out, size):
         """Four broad petals, cupped, before four narrow dark sepals; it looks towards `out`."""
@@ -322,7 +342,7 @@ def branch(g, root, way, length, radius, depth, sweep, leafy):
         branch(g, path[i] + (path[i + 1] - path[i]) * (f - i), unit(w + off * u(0.35, 0.8)), length * u(0.55, 0.78), radius * (0.62 if k else 0.6), depth - 1, sweep, leafy)
 
 
-def scrub(seed, cell, dark, height=3.4):
+def scrub(seed, cell, dark, inside, height=3.4):
     """A dense bush of broad evergreen leaves: rounded masses heaped up and leaning with the wind, twigs breaking its outline."""
     g = Plant(seed)
     u = g.u
@@ -333,16 +353,16 @@ def scrub(seed, cell, dark, height=3.4):
         masses.append((c + np.array([0.18 * c[2], 0, 0]), u(0.62, 1.05)))
     for c, size in masses:
         g.tube([c * [0.15, 0.15, 0], c * 0.6, c], [0.05, 0.03, 0.012], "bark")
-        g.core(c, size * 0.72 * np.array([1, 1, 0.8]))
+        g.core(c, size * 0.68 * np.array([1, 1, 0.8]), inside)
         for k in range(520):
             out = unit(g.rng.normal(0, 1, 3) + UP * 0.45)
             q = c + out * size * [1, 1, 0.8] * u(0.72, 1.06)
             if q[2] < 0.05 or any(np.linalg.norm((q - d) / e) < 0.62 for d, e in masses if e != size):
                 continue
             g.leaf(q, flat(math.atan2(out[1], out[0]) + g.rng.normal(0, 0.7)), out[2] * 0.7 + u(-0.3, 0.6), u(0.08, 0.13), u(0.042, 0.065), u(0.2, 0.9), dark if u() < 0.35 or q[2] < 0.9 else cell, segments=2)
-        for k in range(5):
+        for k in range(3):
             out = unit(g.rng.normal(0, 1, 3) + UP * 1.3)
-            tip = c + out * size * u(1.15, 1.6)
+            tip = c + out * size * u(1.05, 1.35)
             g.tube([c + out * size * 0.5, tip], [0.010, 0.004], "bark")
             for j in range(9):
                 g.leaf(tip - out * 0.05 * j, flat(u(0, math.tau)), u(0, 1), u(0.07, 0.11), u(0.035, 0.05), 0.5, cell, segments=2)
@@ -368,18 +388,18 @@ def plume(seed, height=3.6):
     return g
 
 
-def spruce(seed, height=8.2):
+def spruce(seed, height=7.8):
     """A dark spruce of an open coast, its boughs close together and short on the weather side."""
     g = Plant(seed)
     u = g.u
     g.tube([UP * height * t for t in np.linspace(0, 1, 9)], np.linspace(0.16, 0.012, 9), "bark", 6)
-    for t, r in ((0.2, 1.7), (0.4, 1.35), (0.6, 0.9)):
-        g.core(UP * height * t, np.array([r, r, height * 0.17]))
+    for t, r in ((0.34, 1.4), (0.47, 1.1), (0.62, 0.7)):
+        g.core(UP * height * t, np.array([r, r, height * 0.17]), "boughs")
     for k in range(290):
-        t = 0.07 + 0.92 * (k / 290) ** 0.85
+        t = 0.17 + 0.82 * (k / 290) ** 0.85
         a = 2.39996 * k + u(-0.3, 0.3)
         out = flat(a)
-        long = (3.3 * (1 - t) ** 0.5 + 0.10) * u(0.72, 1.18) * (1 + 0.22 * out[0])
+        long = (4.7 * (1 - t) ** 0.75 + 0.10) * u(0.72, 1.18) * (1 + 0.22 * out[0])
         steps, q, rise, path = 6, UP * height * t, 0.25 + 0.5 * t, []
         for j in range(steps + 1):
             path.append(q)
@@ -388,13 +408,13 @@ def spruce(seed, height=8.2):
             q = q + (out * math.cos(rise) + UP * math.sin(rise)) * long / steps
             rise += (-0.32 if s < 0.5 else 0.22) * (1 - 0.6 * t)
         g.tube(path, np.linspace(0.022, 0.004, steps + 1) * (1.1 - 0.6 * t), "bark")
-        shoots = int(6 + long * 12)
+        shoots = int(5 + long * 7)
         for j in range(shoots):
             f = 0.12 + 0.88 * (j + u(0, 1)) / shoots
             i = min(int(f * steps), steps - 1)
             root = path[i] + (path[i + 1] - path[i]) * (f * steps - i)
             side = (0.9 if j % 2 else -0.9) * (1 - 0.55 * f) + u(-0.25, 0.25)
-            g.leaf(root, flat(a + side), u(-0.45, 0.15), u(0.26, 0.46) * (1.1 - 0.45 * f), u(0.08, 0.13), u(-0.7, 0.4), "needles", fold=-0.3, segments=2)
+            g.leaf(root, flat(a + side), u(-0.45, 0.15), u(0.42, 0.7) * (1.1 - 0.45 * f), u(0.17, 0.26), u(-0.7, 0.4), "needles", fold=-0.3, segments=2)
         g.leaf(path[-1] - out * 0.05, out, rise, 0.22, 0.06, 0.0, "needles", segments=2)
     return g
 
@@ -434,7 +454,7 @@ def weed(seed, count, reach):
         a = g.rng.normal(0, 0.5) + (math.pi if u() < 0.5 else 0)
         if k % 5 == 0:
             tip = root + flat(a) * u(0.1, 0.28) + UP * u(-0.004, 0.02)
-            g.tube([root, tip], [0.0035, 0.002], "straw" if k % 10 == 0 else "bark", 3)
+            g.tube([root, tip], [0.0035, 0.002], "wood" if k % 10 == 0 else "bark", 3)
         else:
             g.leaf(root, flat(a), u(0.0, 0.35), u(0.06, 0.2), u(0.008, 0.022), u(0.1, 0.7), "weed", fold=0.3, segments=3, twist=u(-1.5, 1.5))
     return g
@@ -476,9 +496,9 @@ MODELS = {
     "tuft_green": lambda: tuft(11, 0.2),
     "tuft_straw": lambda: tuft(12, 0.7),
     "umbel": lambda: umbel(13),
-    "bush": lambda: scrub(14, "leaf", "leaf_low"),
+    "bush": lambda: scrub(14, "leaf", "leaf_low", "under"),
     "spruce": lambda: spruce(15),
-    "scrub_a": lambda: scrub(16, "evergreen", "needles"),
+    "scrub_a": lambda: scrub(16, "evergreen", "needles", "shade"),
     "scrub_b": lambda: plume(17),
     "bare_tree_a": lambda: bare_tree(21, 0.5),
     "bare_tree_b": lambda: bare_tree(22, 0.0),
@@ -493,7 +513,7 @@ def main():
     folder, *names = sys.argv[sys.argv.index("--") + 1 :]
     os.makedirs(folder, exist_ok=True)
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    image, materials = paint(), []
+    image, materials = paint(folder), []
     for name in MATERIALS:
         m = bpy.data.materials.new(name)
         m.use_nodes = True

@@ -39,7 +39,10 @@ pub fn cover(p: [2]f32, h: f32, slope: f32) Cover {
     const rock = @max(bare, washed);
     // Drier on the open slope than in the lee of the field.
     const dry = noise.smoothstep(-0.25, 0.3, noise.fbm(p[0] / 9, p[1] / 5, 23, 4, 0.55)) * noise.smoothstep(8, 20, p[1]);
-    return .{ .rock = rock, .turf = (1 - rock) * (1 - dry), .straw = (1 - rock) * dry };
+    // No grass gets through the flowers' own leaves.
+    const shade = noise.smoothstep(0.2, 1.4, meadow.within(p[0], p[1]));
+    const grass = (1 - rock) * (1 - shade);
+    return .{ .rock = rock, .litter = (1 - rock) * shade, .turf = grass * (1 - dry), .straw = grass * dry };
 }
 
 pub fn place(s: *Scene) !void {

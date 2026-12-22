@@ -16,14 +16,15 @@ pub fn place(s: *Scene) !void {
         const t = rng.float(f32) * std.math.tau;
         if (!site.inside(&beach.dune, .{ x, z })) continue;
         const in = site.distance(&beach.boulders, .{ x, z });
-        // How far round to the right of the view: the mass stands at the dune's near-left end and falls away to creepers.
+        // How far round to the right of the view: the mass stands at the dune's near-left end and is lower beyond.
         const round = x / z;
-        const mass = 1 - noise.smoothstep(0.285, 0.325, round);
+        if (round < 0.172) continue;
+        const mass = 1 - 0.45 * noise.smoothstep(0.285, 0.325, round);
         if (in > 1.5 and in < 26 and u < 0.06 + 0.5 * mass) {
             const tall = 0.5 + 1.2 * mass * noise.smoothstep(1, 9, in);
             // Feathery ones to the sea, broad-leaved ones behind.
             try s.add(if (round < 0.235 and u < 0.4) "scrub_b" else "scrub_a", x, z, .{ .scale = tall * (0.8 + 0.4 * rng.float(f32)), .turn = 0.7 * t - 2.2, .lift = -0.3 });
-        } else if (in > 2) try s.add("scrub_a", x, z, .{ .scale = 0.22 + 0.25 * rng.float(f32), .turn = t, .lift = -0.35, .lean = 0.8 });
+        } else if (in > 2) try s.add("scrub_a", x, z, .{ .scale = 0.28 + 0.34 * rng.float(f32), .turn = t, .lift = -0.35, .lean = 0.8 });
     }
     try s.add("bare_tree_a", 42.0, 150, .{ .scale = 2.7, .turn = 0.3 });
     try s.add("bare_tree_b", 46.2, 141, .{ .scale = 2.3, .turn = 1.2 });
