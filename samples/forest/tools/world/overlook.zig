@@ -438,15 +438,16 @@ pub fn cover(x: f32, z: f32) Cover {
 
 pub const Tree = struct { site: Site, a: f32, r: f32, kind: Kind, scale: f32 };
 /// The trees and bushes that stand alone or frame the view.
+/// A tree's place in the list sets its turn: the broad one stands where its open side faces the overlook.
 pub const trees = [_]Tree{
     .{ .site = vista, .a = 199, .r = 74, .kind = .bush_tree, .scale = 1.75 },
     // The group right of the overlook: a dense round tree, a broad one with its fork showing, an open one on the rise behind, and bushes at their feet.
-    .{ .site = vista, .a = 36.3, .r = 27.6, .kind = .dome_tree, .scale = 0.93 },
-    .{ .site = vista, .a = 32, .r = 28.5, .kind = .bush_tree, .scale = 0.85 },
     .{ .site = vista, .a = 50.7, .r = 25, .kind = .layered_tree, .scale = 0.90 },
+    .{ .site = vista, .a = 32, .r = 28.5, .kind = .bush_tree, .scale = 0.85 },
+    .{ .site = vista, .a = 36.3, .r = 27.6, .kind = .dome_tree, .scale = 0.93 },
     .{ .site = vista, .a = 43.5, .r = 33, .kind = .layered_tree, .scale = 0.68 },
-    .{ .site = vista, .a = 47, .r = 19.5, .kind = .bush_tree, .scale = 0.42 },
-    .{ .site = vista, .a = 53.5, .r = 19, .kind = .bush_tree, .scale = 0.46 },
+    .{ .site = vista, .a = 47, .r = 19.5, .kind = .bush_tree, .scale = 0.30 },
+    .{ .site = vista, .a = 53.5, .r = 19, .kind = .bush_tree, .scale = 0.34 },
     .{ .site = vista, .a = 60, .r = 31, .kind = .airy_tree, .scale = 1.05 },
     .{ .site = vista, .a = 64.5, .r = 24, .kind = .layered_tree, .scale = 0.58 },
     .{ .site = vista, .a = 70, .r = 24, .kind = .dome_tree, .scale = 0.90 },
