@@ -17,7 +17,7 @@ struct Sea {
     float4 map; // x the shore map's corner on both axes, y 1 / its side in metres, z the still level, w the earth's radius
     float4 shore; // x seconds on the shore waves' clock, y seconds between them, z their height in metres, w metres the last of them runs up
     float4 grid; // x the first column's angle, y radians a column, z metres to the last ring, w 1 for waves, 0 for a flat sea
-    float4 tile; // xy the eye's place in the tile, metres
+    float4 tile; // xy the eye's place in the tile, metres; z metres over the still level the ground is damp to
 };
 
 /// The grid: rings every 0.15 m to NEAR metres, then in even ratios to MIDDLE, where waves stand a few pixels high, then
@@ -69,13 +69,14 @@ struct ShoreWave {
     float height; // metres over the still level
     float slope; // its rise per metre away from the shore
     float foam; // share of the surface that is white
+    float mean; // its height over the whole of its period
 };
 
 /// The waves that run in over water `depth` metres deep, `arrival` seconds before they reach the shore: solitary crests
 /// (sech squared) that grow as the water shoals (Green's law) until they stand 0.7 of its depth, then break, lose height
 /// with the depth and carry foam on their steep front and behind it.
 ShoreWave shoreWave(float4 shore, float2 xz, float arrival, float depth) {
-    ShoreWave o = { 0, 0, 0 };
+    ShoreWave o = { 0, 0, 0, 0 };
     if (depth <= 0.01 || arrival > 40 || shore.z <= 0) return o;
     float s = shorePhase(shore, xz, arrival);
     float n = floor(s);
@@ -87,7 +88,10 @@ ShoreWave shoreWave(float4 shore, float2 xz, float arrival, float depth) {
     // Metres behind the crest, which leads by enough of the period for the front to fit.
     float x = (s - n - 0.3) * shore.y * speed;
     float wide = max(sqrt(4 * depth * depth * depth / (3 * max(h, 0.01))), 0.35) + 0.25;
-    float w = x < 0 ? wide * lerp(0.75, 0.32, broken) : wide * lerp(1, 1.7, broken);
+    float before = wide * lerp(0.75, 0.32, broken);
+    float after = wide * lerp(1, 1.7, broken);
+    float w = x < 0 ? before : after;
+    o.mean = h * (before + after) / (shore.y * speed);
     float e = 1 / cosh(clamp(x / w, -8, 8));
     o.height = h * e * e;
     o.slope = -2 * o.height * tanh(x / w) / w;
@@ -120,9 +124,12 @@ float2 runUp(float4 shore, float2 xz, float h) {
     return o;
 }
 
-/// How damp the sand is at `h` metres over the still water: to a ragged line over the highest wave's reach.
-float dampAt(float4 shore, float2 xz, float h) {
-    return 1 - smoothstep(1.0, 1.7, (h + 0.03 * (valueNoise(xz / 2.3, 4096, 80) - 0.5)) / max(shore.w, 0.01));
+/// How damp the ground is at `h` metres over the still water where the tide has fallen by `tide`: a soaked strip, and above
+/// it ground that dries from the top down, in patches.
+float dampAt(float tide, float2 xz, float h) {
+    float ragged = 0.16 * (valueNoise(xz / 2.3, 4096, 80) - 0.5) + 0.08 * (valueNoise(xz / 0.6, 4096, 86) - 0.5);
+    float left = 1 - h / max(tide, 0.01) + ragged;
+    return 0.6 * smoothstep(0, 0.6, left) + 0.4 * smoothstep(0.38, 0.6, left);
 }
 
 struct Foam {
@@ -130,33 +137,38 @@ struct Foam {
     float2 lean; // how far its bubbles' faces lean along x and z, 1 at a rim
 };
 
-/// Foam covering `share` of the water at `p`: clumps, and bubbles between them, round cells that shrink as it thins.
-/// Where they are finer than `pixel` metres only their share is left.
+/// Foam covering about `share` of the water at `p`: a lace of bubbles between round holes that grow as it thins, finer
+/// lace in its threads. Where they are finer than `pixel` metres only their share is left.
 Foam foamAt(float2 p, float share, float pixel) {
-    static const float CELL[2] = { 0.32, 0.07 };
+    static const float CELL[2] = { 0.38, 0.09 };
     Foam o = { 0, 0 };
     if (share <= 0.01) return o;
+    // The threads are where the two nearest cells are about as far.
+    float wide = -0.4 * log(1 - min(share, 0.98));
+    float2 bend = float2(valueNoise(p / 0.55, 4096, 87), valueNoise(p / 0.55, 4096, 88)) - 0.5;
+    float2 covers = 0;
+    float2 leans[2];
     [unroll] for (uint i = 0; i < 2; i++) {
-        float2 q = p / CELL[i];
+        float2 q = p / CELL[i] + bend * (i == 0 ? 1.4 : 0.6);
         int2 at = int2(floor(q));
-        float cover = 0;
-        float2 lean = 0;
+        float2 near = 9;
+        float2 to = 0;
         [loop] for (int c = 0; c < 9; c++) {
             int2 cell = at + int2(c % 3, c / 3) - 1;
             float2 off = q - float2(cell) - float2(hashCell(cell, 4096, 75 + 3 * i), hashCell(cell, 4096, 76 + 3 * i));
-            float radius = 0.95 * sqrt(share) * lerp(0.4, 1, hashCell(cell, 4096, 77 + 3 * i));
-            float d = length(off) / radius;
-            float dome = 1 - smoothstep(0.75, 1, d);
-            if (dome > cover) {
-                cover = dome;
-                lean = off / radius;
-            }
+            float d = length(off);
+            if (d < near.x) {
+                near = float2(d, near.x);
+                to = off;
+            } else near.y = min(near.y, d);
         }
+        float web = 1 - smoothstep(0.55 * wide, 1.1 * wide + 0.03, near.y - near.x);
         float fine = smoothstep(0.35, 1, pixel / CELL[i]);
-        cover = lerp(cover, share, fine);
-        o.lean = lerp(o.lean, lean * (1 - fine), saturate(cover - o.cover));
-        o.cover = max(o.cover, i == 0 ? cover : 0.6 * cover);
+        covers[i] = lerp(web, share, fine);
+        leans[i] = to / max(near.x, 1e-3) * (1 - fine) * web;
     }
+    o.cover = covers.x * lerp(covers.y, 1, share);
+    o.lean = 0.35 * leans[0] + 0.45 * leans[1];
     return o;
 }
 

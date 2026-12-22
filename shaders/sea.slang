@@ -201,23 +201,27 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
     float3 around = gi.on != 0 ? giAtUv(p, uv) : open;
     float kept = gi.on != 0 ? giKept(around, open) : 1;
 
-    // What the facets in the pixel reflect, over the slopes along the view (Gauss and Hermite's points), each by its
-    // Fresnel and by how much of it the eye sees: at grazing angles those that lean towards it, which mirror higher sky.
+    // What the facets in the pixel reflect, over the slopes along the view, each by its Fresnel and by how much of it the
+    // eye sees: at grazing angles those that lean towards it, which mirror higher sky. Gauss and Legendre's points from
+    // the first slope the eye sees to three deviations: within 7% of the integral, where points over all slopes gave the
+    // horizon's glare up to half too much weight.
     float sigma = sqrt(max(to.x * to.x * spread.x + to.y * to.y * spread.y + 2 * to.x * to.y * spread.z, 1e-6));
-    static const float4 AT = float4(-1.3556, 0, 1.3556, 2.8570);
-    static const float4 WEIGHT = float4(0.2221, 0.5333, 0.2221, 0.0113);
+    static const float AT[5] = { 0.0469, 0.2308, 0.5, 0.7692, 0.9531 };
+    static const float WEIGHT[5] = { 0.1185, 0.2393, 0.2844, 0.2393, 0.1185 };
+    float least = clamp((dot(slope, to) - v.y / length(v.xz)) / sigma, -3, 2);
     float3 reflected = 0;
     float seen = 0;
     float mirror = 0;
     float3 n = 0;
     // A ray that rises little meets another wave, which is as dark as the sea seen from above.
     float3 low = 0.12 * skyDiffuse(normalize(float3(-to.x, 1, -to.y)), false);
-    [unroll] for (uint k = 0; k < 4; k++) {
-        float2 z = slope - to * (sigma * AT[k]);
+    [unroll] for (uint k = 0; k < 5; k++) {
+        float lean = lerp(least, 3, AT[k]);
+        float2 z = slope - to * (sigma * lean);
         float3 facet = normalize(float3(-z.x, 1, -z.y));
         float cosine = dot(facet, v);
         if (cosine <= 0) continue;
-        float share = WEIGHT[k] * cosine / facet.y;
+        float share = 0.3989 * (3 - least) * WEIGHT[k] * exp(-0.5 * lean * lean) * cosine / facet.y;
         float f = fresnelSchlick(cosine, float3(0.02)).x;
         float3 r = reflect(-v, facet);
         r = normalize(float3(r.x, max(r.y, 0.02), r.z));
@@ -282,11 +286,11 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
 float4 wetted(float2 at, float4 c, float3 q) {
     float h = q.y - sea.map.z;
     float2 uv = mapUv(sea, q.xz);
-    float top = 1.8 * sea.shore.w + 0.05;
+    float top = max(1.4 * sea.tile.z, 4 * sea.shore.w) + 0.05;
     if (h > top || h < -0.3 || any(uv < 0) || any(uv > 1)) return c;
     float ground = shore_map.SampleLevel(sky_sampler, uv, 0).g;
     float2 edge = runUp(sea.shore, q.xz, h);
-    float damp = dampAt(sea.shore, q.xz, h);
+    float damp = dampAt(sea.tile.z, q.xz, h);
     float left = exp(-edge.y / LIVE_DRAIN);
     float white = foamAmount(0, 0, edge.x - h);
     float2 drift = 0;
@@ -300,7 +304,7 @@ float4 wetted(float2 at, float4 c, float3 q) {
         drift = share * flow.rg;
     }
     float3 v = normalize(view.eye.xyz - q);
-    float3 bg = lerp(c.rgb, soaked(c.rgb, q), damp);
+    float3 bg = soaked(c.rgb, q, damp);
     // The film lies on the ground alone, not on what stands on it.
     float film = left * (1 - smoothstep(0.05, 0.12, abs(h - ground)));
     if (film > 0.01) {

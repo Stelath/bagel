@@ -13,6 +13,8 @@ pub const frame: site.Frame = .{ .x = 60, .z = 330, .yaw = -2.478 };
 pub const dry = [_][2]f32{ .{ -9, -140 }, .{ -12, -40 }, .{ -9, 0 }, .{ -7.0, 18.5 }, .{ -6.6, 20.6 }, .{ -6.1, 24.2 }, .{ -4.8, 26.2 }, .{ -3.4, 29.0 }, .{ -1.7, 33.0 }, .{ -0.1, 37.4 }, .{ 1.5, 43.3 }, .{ 2.8, 51.4 }, .{ 3.5, 58.5 }, .{ 3.2, 73.4 }, .{ 1.7, 88.8 }, .{ -1.3, 101.9 }, .{ -4.0, 117.1 }, .{ -5.6, 148.7 }, .{ -3.9, 172.0 }, .{ 9.9, 229.3 }, .{ 31.8, 305.7 }, .{ 120, 420 } };
 /// The still water's edge.
 const wet = [_][2]f32{ .{ -11, -140 }, .{ -15, -40 }, .{ -12, 0 }, .{ -9.5, 15 }, .{ -8.0, 21.2 }, .{ -6.8, 26.2 }, .{ -5.7, 29.7 }, .{ -4.0, 34.5 }, .{ -2.4, 40.0 }, .{ -0.6, 47.2 }, .{ 0.8, 59.4 }, .{ 1.1, 70.2 }, .{ -0.7, 86.0 }, .{ -5.6, 110.8 }, .{ -8.8, 130.9 }, .{ -7.0, 169.4 }, .{ 6, 235 }, .{ 28, 312 }, .{ 110, 430 } };
+/// Metres the strip between them rises.
+const edge = 0.22;
 /// The foot of the boulders before the dune.
 pub const boulders = [_][2]f32{ .{ 62, -120 }, .{ 56, 0 }, .{ 50, 70 }, .{ 44.6, 118.5 }, .{ 38.7, 152.4 }, .{ 25.2, 177.8 }, .{ 34, 215 }, .{ 70, 270 }, .{ 170, 350 } };
 
@@ -30,12 +32,12 @@ pub fn share(p: [2]f32) f32 {
 /// Metres over the still sea.
 pub fn height(p: [2]f32) f32 {
     const to_wet = site.distance(&wet, p);
-    if (!site.inside(&land, p)) return @max(-6, -0.035 * to_wet - 0.0006 * to_wet * to_wet);
+    if (!site.inside(&land, p)) return @max(-6, -0.42 * (1 - @exp(-to_wet / 1.4)) - 0.025 * to_wet - 0.0006 * to_wet * to_wet); // a step at the edge, on which the waves break
     const to_dry = site.distance(&dry, p);
     // The film of the last wave lies on a strip that hardly rises.
-    if (!site.inside(&dry_land, p)) return 0.12 * to_wet / (to_wet + to_dry);
+    if (!site.inside(&dry_land, p)) return edge * to_wet / (to_wet + to_dry);
     const swell = 0.05 * noise.fbm(p[0] / 9, p[1] / 9, 11, 3, 0.5) * noise.smoothstep(2, 12, to_dry);
-    var h = 0.12 + 1.6 * (1 - @exp(-to_dry / 22)) + swell;
+    var h = edge + 1.6 * (1 - @exp(-to_dry / 22)) + swell;
     if (site.inside(&dune, p)) {
         const in = site.distance(&boulders, p);
         h += 1.6 * noise.smoothstep(0, 5, in) + 1.9 * noise.smoothstep(5, 30, in) + 0.8 * noise.fbm(p[0] / 14, p[1] / 14, 12, 3, 0.5) * noise.smoothstep(3, 15, in);

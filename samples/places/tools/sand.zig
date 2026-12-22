@@ -24,8 +24,8 @@ pub const Set = struct {
 };
 
 pub const sets = [_]Set{
-    .{ .name = "sand", .colour = .{ 0.064, 0.056, 0.048 }, .dry = .{ 0.140, 0.116, 0.089 }, .roughness = 0.92, .ripples = 0.0016, .prints = 170, .scraps = 40, .crust = 0 },
-    .{ .name = "crust", .colour = .{ 0.077, 0.066, 0.054 }, .dry = .{ 0.130, 0.107, 0.080 }, .roughness = 0.94, .ripples = 0.0012, .prints = 50, .scraps = 115, .crust = 1 },
+    .{ .name = "sand", .colour = .{ 0.086, 0.071, 0.063 }, .dry = .{ 0.186, 0.147, 0.118 }, .roughness = 0.98, .ripples = 0.0016, .prints = 260, .scraps = 110, .crust = 0 },
+    .{ .name = "crust", .colour = .{ 0.108, 0.088, 0.075 }, .dry = .{ 0.182, 0.143, 0.112 }, .roughness = 0.98, .ripples = 0.0012, .prints = 80, .scraps = 150, .crust = 1 },
 };
 
 /// Linear, of sand a foot has scuffed loose from the hard beach: dry through, and nearly white beside it.

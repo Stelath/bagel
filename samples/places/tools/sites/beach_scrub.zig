@@ -52,6 +52,22 @@ pub fn place(s: *Scene) !void {
         const w = rng.float(f32);
         try s.add(kind, x, z, .{ .scale = 0.18 + 0.75 * w * w, .turn = rng.floatNorm(f32) * 0.5, .lean = 1 });
     }
+    // Dead reeds lie along the same line, single ones further up, and bits of both all over.
+    for (0..1500) |_| {
+        const z = 3 + 90 * std.math.pow(f32, rng.float(f32), 1.6);
+        const x = -14 + 44 * rng.float(f32);
+        const u = rng.float(f32);
+        const v = rng.float(f32);
+        const t = rng.floatNorm(f32);
+        const w = rng.float(f32);
+        if (site.inside(&beach.dune, .{ x, z }) or s.height(x, z) < 0.1) continue;
+        const up = site.distance(&beach.dry, .{ x, z });
+        if (u < 0.5 * @exp(-up / 1.6) + 0.045) {
+            try s.add(if (v < 0.6 or up > 4) "wrack_reed_a" else "wrack_reed_b", x, z, .{ .scale = 0.45 + 0.7 * w, .turn = 0.35 * t + @as(f32, if (v < 0.5) std.math.pi else 0), .lean = 1 });
+        } else if (u < 0.75 * @exp(-up / 5.0) + 0.3) {
+            try s.add(if (v < 0.4 + 0.5 * @exp(-up / 4.0)) "wrack_flecks_a" else "wrack_flecks_b", x, z, .{ .scale = 0.7 + 0.7 * w, .turn = 0.4 * t, .lean = 1 });
+        }
+    }
     const Piece = struct { []const u8, f32, f32, f32, f32 };
     for ([_]Piece{
         .{ "wrack_weed", 2.3, 10.0, 0.75, 0.1 },    .{ "wrack_weed", 2.0, 10.3, 0.5, 2.8 },     .{ "wrack_stick_a", -3.65, 9.6, 0.85, 0.35 }, .{ "wrack_weed", -4.7, 13.3, 1.0, 0.25 },

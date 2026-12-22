@@ -21,7 +21,7 @@ static const float STREAM = 2.5;
 /// Manning's roughness of sand, squared.
 static const float ROUGH = 0.0005;
 /// Metres a second that sink into the ground over the still level.
-static const float SINK = 0.0006;
+static const float SINK = 0.0012;
 
 struct State {
     float h;
@@ -211,9 +211,12 @@ void cs_step(uint3 id : SV_DispatchThreadID) {
     float level = stream.w > 0 ? stream.x + live.level : live.map.z;
     if (o.h < 0.05 && ground > level) o.h = max(o.h - SINK * live.step, 0);
 
-    // A bore rises faster for its depth than a wave that keeps its shape.
+    // A bore rises faster for its depth than a wave that keeps its shape; a low one hardly whitens, and a small one
+    // spills here and there along its crest.
+    float2 place = live.corner + (float2(c) + 0.5) * live.cell;
+    float spill = smoothstep(0.45, 0.75, 0.65 * valueNoise(place / 1.9 + 0.13 * t, 4096, 90) + 0.35 * valueNoise(place / 0.5, 4096, 91) + 0.9 * max(o.h - 0.3, 0));
     float rise = (o.h - was.h) / live.step;
-    float breaking = smoothstep(0.16, 0.42, rise / sqrt(G * max(o.h, 0.02))) * smoothstep(0.01, 0.05, o.h);
+    float breaking = spill * smoothstep(0.25, 0.6, rise / sqrt(G * max(o.h, 0.02))) * smoothstep(0.2, 0.7, rise) * smoothstep(0.01, 0.05, o.h);
     breaking = max(breaking, saturate(6 * weight));
     // Thick foam falls together within a second or two, the lace it leaves lasts.
     foam *= exp(-live.step * lerp(0.3, 1.3, smoothstep(0.15, 0.6, foam)));

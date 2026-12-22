@@ -32,17 +32,18 @@ LiveCell around(int2 c, float z, float t) {
     }
     float2 xz = live.corner + (float2(c) + 0.5) * live.cell;
     float depth = live.map.z - z;
-    if (depth < -4 * live.shore.w - 0.1) return o;
+    if (depth < -max(1.5 * live.tide, 4 * live.shore.w) - 0.1) return o;
     float4 m = shore_map.SampleLevel(shore_sampler, (xz - live.map.x) * live.map.y, 0);
     float4 shore = float4(t, live.shore.yzw);
     ShoreWave w = shoreWave(shore, xz, m.r, depth);
     o.h = max(depth + w.height, 0);
-    float2 q = -m.ba * (w.height * sqrt(9.81 * max(o.h, 0.02)));
+    // As much runs back between the crests as they bring, or the water would pile up on the shore.
+    float2 q = -m.ba * ((w.height - w.mean) * sqrt(9.81 * max(o.h, 0.02)));
     o.qx = q.x;
     o.qz = q.y;
     o.foam = w.foam;
     o.film = o.h > 0 ? 1 : exp(-runUp(shore, xz, -depth).y / LIVE_DRAIN);
-    o.damp = o.h > 0 ? 1 : dampAt(shore, xz, -depth);
+    o.damp = o.h > 0 ? 1 : dampAt(live.tide, xz, -depth);
     return o;
 }
 

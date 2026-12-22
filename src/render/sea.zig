@@ -26,6 +26,8 @@ pub const Settings = struct {
     /// The waves that run in to the shore: metres high two metres deep, and seconds apart. 0 for none.
     swell: f32 = 0.2,
     period: f32 = 5,
+    /// How far the tide has fallen, metres: the ground is damp up to there.
+    tide: f32 = 0.2,
     /// Per metre, by colour: clear sea water by default.
     medium: water.Medium = .{ .absorption = .{ 0.35, 0.07, 0.05 }, .scattering = .{ 0.02, 0.03, 0.035 } },
 };
@@ -299,7 +301,7 @@ pub const Sea = struct {
             .map = undefined,
             .shore = undefined,
             .grid = .{ @floor(from / step) * step, step, 1.5 * @sqrt(2 * earth_radius * @max(eye[1] - s.level, 0.5)) + 2000, if (moving) 1 else 0 },
-            .tile = .{ @mod(eye[0], tile), @mod(eye[2], tile), 0, 0 },
+            .tile = .{ @mod(eye[0], tile), @mod(eye[2], tile), s.tide, 0 },
         };
         const near = self.state(time);
         u.map = near.map;
@@ -322,6 +324,7 @@ pub const Sea = struct {
         return .{
             .map = .{ self.ground.origin, 1 / (self.ground.spacing * @as(f32, @floatFromInt(self.ground.n - 1))), if (self.on) s.level else -1e6, earth_radius },
             .shore = .{ @floatCast(@mod(time, 4096 * @as(f64, s.period))), s.period, s.swell, 0.6 * s.swell },
+            .tide = s.tide,
         };
     }
 

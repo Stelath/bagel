@@ -34,7 +34,8 @@ struct Live {
     float4 shore; // `Sea.shore` at this frame's first step
     float level; // what the still water's levels are measured from
     uint pours; // how many of `pour` there are
-    float2 _pad;
+    float tide; // `Sea.tile.z`
+    float _pad;
     float4 pour[32]; // where water falls in: x and z, its radius, and the metres of water its weight comes to
 };
 

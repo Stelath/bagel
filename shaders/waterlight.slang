@@ -41,6 +41,12 @@ float3 soaked(float3 c, float3 p) {
     return (c - haze) * SOAKED + haze;
 }
 
+/// The same of ground that is `damp`, 0 to 1: sand still full of water is nearly black, and pales as it dries.
+float3 soaked(float3 c, float3 p, float damp) {
+    float3 haze = applyHaze(0, p);
+    return (c - haze) * lerp(1, 0.27, damp) + haze;
+}
+
 /// Whether the point at clip position `c` is behind the scene there, by less than `thickness` metres a metre away
 /// (at least 0.4 m). Reversed depth is near / w, so behind where the scene's depth is greater.
 bool behindWithin(ConstantBuffer<View> view, Texture2D<float> depth, float4 c, float thickness) {

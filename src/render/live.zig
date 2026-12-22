@@ -54,12 +54,13 @@ pub const Uniform = extern struct {
     shore: [4]f32,
     level: f32,
     pours: u32,
-    _pad: [2]f32 = .{ 0, 0 },
+    tide: f32,
+    _pad: f32 = 0,
     pour: [max_pours][4]f32,
 };
 
-/// The sea as the window meets it: `map` and `shore` of its uniform.
-pub const SeaState = struct { map: [4]f32, shore: [4]f32 };
+/// The sea as the window meets it: `map`, `shore` and `tile[2]` of its uniform.
+pub const SeaState = struct { map: [4]f32, shore: [4]f32, tide: f32 };
 
 pub const Live = struct {
     /// Cleared, water is drawn as it is without it.
@@ -233,6 +234,7 @@ pub const Live = struct {
             .shore = if (sea) |s| s.shore else .{ 0, 1, 0, 0 },
             .level = if (sea) |s| s.map[2] else @floor(eye[1]),
             .pours = @intCast(self.pour_count),
+            .tide = if (sea) |s| s.tide else 0,
             .pour = @splat(@splat(0)),
         };
         // The clock at the first step.

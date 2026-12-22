@@ -460,6 +460,40 @@ def weed(seed, count, reach):
     return g
 
 
+def reeds(seed, count, long):
+    """Dead stems of a salt marsh's reeds, washed up side by side, some broken."""
+    g = Plant(seed)
+    u = g.u
+    for k in range(count):
+        a = g.rng.normal(0, 0.13)
+        length = long * u(0.45, 1)
+        q = np.array([u(-0.3, 0.1) * long, u(-0.05, 0.05) * count, 0.006 + 0.004 * k])
+        path = []
+        for j in range(5):
+            path.append(q.copy())
+            a += g.rng.normal(0, 0.035) + (u(-0.5, 0.5) if j == 2 and k % 3 == 1 else 0)
+            q = q + flat(a) * length / 4 + UP * u(-0.003, 0.005)
+        g.tube(path, np.linspace(0.0055, 0.003, 5) * u(0.8, 1.25), "straw" if k % 6 == 5 else "bark", 3)
+        if k % 2:
+            g.leaf(path[1], flat(a + u(-0.5, 0.5)), 0.05, u(0.1, 0.25), 0.012, 0.3, "weed", segments=2)
+    return g
+
+
+def flecks(seed, count, reach):
+    """Bits of stem and weed strewn over the sand."""
+    g = Plant(seed)
+    u = g.u
+    for k in range(count):
+        root = flat(u(0, math.tau)) * reach * math.sqrt(u()) * [1.0, 0.7, 0] + UP * 0.004
+        a = g.rng.normal(0, 0.8)
+        size = 0.008 + 0.055 * u() ** 3
+        if k % 3:
+            g.leaf(root, flat(a), u(0, 0.12), size * 1.3, size * u(0.2, 0.4), u(0, 0.15), "weed", segments=2)
+        else:
+            g.tube([root, root + flat(a) * size * 1.8 + UP * u(0, 0.006)], [0.0045, 0.003], "straw" if k % 12 == 0 else "bark", 3)
+    return g
+
+
 def log(seed, length, height):
     """A long low hump of old timber under a skin of dark weed."""
     g = Plant(seed)
@@ -506,6 +540,10 @@ MODELS = {
     "wrack_stick_b": lambda: stick(32, 0.6, 0.009, 0),
     "wrack_weed": lambda: weed(33, 170, 0.32),
     "wrack_log": lambda: log(34, 2.2, 0.17),
+    "wrack_reed_a": lambda: reeds(35, 3, 1.3),
+    "wrack_reed_b": lambda: reeds(36, 9, 1.0),
+    "wrack_flecks_a": lambda: flecks(37, 46, 1.1),
+    "wrack_flecks_b": lambda: flecks(38, 26, 1.3),
 }
 
 
