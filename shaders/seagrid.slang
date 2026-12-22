@@ -1,0 +1,39 @@
+// The sea's grid (src/render/sea.zig), drawn into a depth of its own for shaders/sea.slang to shade a pixel at a time:
+// far off its triangles are thinner than pixels. A polar grid around the eye, out to the horizon, lifted by the long waves.
+import shared;
+import seawaves;
+
+ConstantBuffer<View> view;
+ConstantBuffer<Sea> sea;
+Texture2D<float4> shore_map; // shaders/sea.slang's
+SamplerState shore_sampler; // linear, clamped to the edges
+
+[shader("vertex")]
+float4 vs_main(uint vid : SV_VertexID) : SV_Position {
+    uint ring = vid / (COLUMNS + 1);
+    float angle = sea.grid.x + sea.grid.y * float(vid % (COLUMNS + 1));
+    float r = ringRadius(sea, ring);
+    float spacing = gridSpacing(sea, r);
+    float2 rest = r * float2(cos(angle), sin(angle));
+    float2 xz = view.eye.xz + rest;
+    float4 m = shore_map.SampleLevel(shore_sampler, mapUv(sea, xz), 0);
+    ShoreWave s = shoreWave(sea, xz, m.r, -m.g);
+    float height = s.height;
+    float2 moved = 0;
+    // Under the land there is nothing to lift.
+    for (uint i = 0; i < (m.g < 0.5 ? LIFTING : 0); i++) {
+        float4 w = sea.waves[i];
+        float k = length(w.xy);
+        float a = w.z * shallow(k, -m.g) * lifted(k, spacing);
+        float phase = dot(w.xy, rest) + w.w;
+        height += a * cos(phase);
+        moved -= w.xy / k * a * sin(phase);
+    }
+    moved *= sea.grid.w;
+    height *= sea.grid.w;
+    float3 offset = float3(rest.x + moved.x, sea.map.z - view.eye.y + height - r * r / (2 * sea.map.w), rest.y + moved.y);
+    return projectRelative(view, offset);
+}
+
+[shader("fragment")]
+void fs_main() {}

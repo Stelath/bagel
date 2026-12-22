@@ -12,6 +12,7 @@ import sky;
 import shadow;
 import lighting;
 import watermedium;
+import waterlight;
 
 ConstantBuffer<View> view;
 ConstantBuffer<Water> water;
@@ -24,27 +25,16 @@ SamplerState ripple_sampler; // trilinear, repeating, anisotropic
 Texture2D<float4> horizons;
 Texture2D<float4> canopy_colour;
 
-/// The screen-space march: steps at squared spacing, then bisection steps, over at most REACH metres.
-static const uint STEPS = 16;
-static const uint REFINE = 5;
-static const float REACH = 60;
-/// Of the march's thickness test: metres behind a surface a metre away for a step to be refined, and for it to hit.
-static const float LOOSE = 0.06;
-static const float TIGHT = 0.01;
-/// Parts a step behind the scene is split into.
-static const uint SPLIT = 3;
 /// Reflection is traced only where Fresnel exceeds this; the sky stands in elsewhere.
 static const float TRACE_FRESNEL = 0.05;
-static const float IOR = 1.33;
 /// Over this last depth, in metres, the water thins to a wet bed and its ripples flatten.
 static const float SHORE = 0.06;
 /// What stands from WET_UNDER under to WET_OVER over the level within WET_REACH metres of the water behind it is
-/// wet: its light darkened to SOAKED (a soaked porous surface, Lagarde 2013) and SHEEN of the sky's reflection off a
+/// wet: its light darkened as `soaked` and SHEEN of the sky's reflection off a
 /// level film added. The band fades out over the ribbon's last EDGE_FADE metres (`water.margin`).
 static const float WET_UNDER = 0.05;
 static const float WET_OVER = 0.25;
 static const float WET_REACH = 3;
-static const float SOAKED = 0.6;
 static const float SHEEN = 0.5;
 static const float EDGE_FADE = 0.4;
 /// The glint's GGX alpha: roughness 0.07, a lobe about as wide as the sun's disc.
@@ -76,29 +66,6 @@ VsOut vs_main(uint vid : SV_VertexID) {
     return o;
 }
 
-/// The world position of the scene's pixel at `pixel` with reversed depth `d`.
-float3 worldAt(float2 pixel, float d) {
-    float2 ndc = float2(pixel.x / view.size.x * 2 - 1, 1 - pixel.y / view.size.y * 2);
-    return view.eye.xyz + (view.ray_z.xyz + ndc.x * view.ray_x.xyz + ndc.y * view.ray_y.xyz) * (view.near / max(d, 1e-12));
-}
-
-float2 toPixel(float4 clip) {
-    float2 ndc = clip.xy / clip.w;
-    return float2((ndc.x * 0.5 + 0.5) * view.size.x, (0.5 - ndc.y * 0.5) * view.size.y);
-}
-
-/// The share of the open sky that reaches `p`, as the indirect light found it: the sky reflected there is hidden as
-/// much, as `shade` scales the sky's specular.
-float skyKept(float3 p) {
-    return gi.on != 0 ? giKept(giAt(p), skyIrradiance(float3(0, 1, 0))) : 1;
-}
-
-/// `c`, the light of a surface at `p` as the camera sees it through the haze, as dark as it is soaked.
-float3 soaked(float3 c, float3 p) {
-    float3 haze = applyHaze(0, p);
-    return (c - haze) * SOAKED + haze;
-}
-
 /// The water's normal at `p`, flowing at `flow` m/s; `dx` and `dy` are p.xz's screen derivatives. The slope map at
 /// two scales, each read at two phases half a period apart, moved along the flow and blended so that each phase is
 /// gone as it jumps back (Vlachos 2010). Faster water is rougher.
@@ -120,62 +87,6 @@ float3 rippleNormal(float3 p, float2 flow, float2 dx, float2 dy) {
     return normalize(float3(-s.x, 1, -s.y));
 }
 
-/// Whether the point at clip position `c` is behind the scene there, by less than `thickness` metres a metre away
-/// (at least 0.4 m). Reversed depth is near / w, so behind where the scene's depth is greater.
-bool behindWithin(float4 c, float thickness) {
-    float d = depth.Load(int3(int2(toPixel(c)), 0));
-    float behind = c.w - view.near / d;
-    return behind > 0 && behind < max(0.4, thickness * view.near / d);
-}
-
-/// A march from `p` along unit `r` against the depth, with steps at squared spacing along the ray from a start moved
-/// by `jitter` of a step, refined by bisection. Squared along the ray, not on screen: perspective then spaces them
-/// about evenly on screen far off, where a grazing ray meets what it reflects. True on a hit, with the scene's light
-/// there and how much it counts: less towards the screen's edges and the march's end.
-bool trace(float3 p, float3 r, float jitter, out float3 colour, out float fade) {
-    colour = 0;
-    fade = 0;
-    float last = 0;
-    for (uint i = 1; i <= STEPS; i++) {
-        float u = (float(i) - jitter) / float(STEPS);
-        float s = u * u * REACH;
-        float4 c = mul(view.view_proj, float4(p + r * s, 1));
-        if (c.w < view.near) return false;
-        float2 at = toPixel(c);
-        if (any(at < 0) || any(at >= view.size)) return false;
-        // A step lands metres past what it meets at grazing angles. Behind the scene, the step is split: the first
-        // part ending within a loose thickness of a surface is refined to where the ray went behind, and hits if
-        // within a tight one there. None: the ray passed behind an edge, and goes on.
-        if (depth.Load(int3(int2(at), 0)) > view.near / c.w) {
-            float prev = last;
-            [unroll] for (uint q = 1; q <= SPLIT; q++) {
-                float m = lerp(last, s, float(q) / SPLIT);
-                if (!behindWithin(mul(view.view_proj, float4(p + r * m, 1)), LOOSE)) {
-                    prev = m;
-                    continue;
-                }
-                float lo = prev;
-                float hi = m;
-                [unroll] for (uint j = 0; j < REFINE; j++) {
-                    float mid = 0.5 * (lo + hi);
-                    if (behindWithin(mul(view.view_proj, float4(p + r * mid, 1)), LOOSE)) hi = mid; else lo = mid;
-                }
-                float4 ch = mul(view.view_proj, float4(p + r * hi, 1));
-                if (behindWithin(ch, TIGHT)) {
-                    at = toPixel(ch);
-                    colour = scene.SampleLevel(sky_sampler, at / view.size, 0).rgb;
-                    float edge = min(min(at.x, view.size.x - at.x), min(at.y, view.size.y - at.y)) / (0.05 * view.size.y);
-                    fade = smoothstep(0, 1, edge) * saturate((1 - u) / 0.15);
-                    return true;
-                }
-                break;
-            }
-        }
-        last = s;
-    }
-    return false;
-}
-
 [shader("fragment")]
 float4 fs_main(VsOut input) : SV_Target {
     // Before any branch, as WGSL wants derivatives.
@@ -189,7 +100,7 @@ float4 fs_main(VsOut input) : SV_Target {
     float3 eye = view.eye.xyz;
     if (scene_d > input.position.z) {
         // Something nearer than the water: a bank, wet where it stands just over the level near the water behind it.
-        float3 q = worldAt(input.position.xy, scene_d);
+        float3 q = worldAt(view, input.position.xy, scene_d);
         float h = q.y - p.y;
         float wet = source * (1 - smoothstep(0, WET_OVER, h)) * step(-WET_UNDER, h) * (1 - saturate(length(q.xz - p.xz) / WET_REACH)) * saturate(input.edge / EDGE_FADE);
         if (wet <= 0) discard;
@@ -198,26 +109,15 @@ float4 fs_main(VsOut input) : SV_Target {
         return float4(lerp(bg, soaked(bg, q), wet) + SHEEN * wet * sheen, 1);
     }
     float3 v = normalize(eye - p);
-    float3 bed = worldAt(input.position.xy, scene_d);
+    float3 bed = worldAt(view, input.position.xy, scene_d);
     float under = max(p.y - bed.y, 0);
     float shore = smoothstep(0, SHORE, under);
     float3 n = normalize(lerp(float3(0, 1, 0), rippleNormal(p, input.flow, dx, dy), shore));
     float n_dot_v = max(dot(n, v), 1e-3);
     float fresnel = fresnelSchlick(n_dot_v, float3(0.02)).x;
 
-    // Refraction: the bed where the bent ray reaches the bed's depth, unless something there stands in front of the
-    // water, then the bed straight behind.
-    float3 bent = refract(-v, n, 1 / IOR);
-    float2 bp = toPixel(mul(view.view_proj, float4(p + bent * (under / max(-bent.y, 0.05)), 1)));
-    float3 through = bg;
-    float path = length(bed - p);
-    if (all(bp >= 0) && all(bp < view.size)) {
-        float d = depth.Load(int3(int2(bp), 0));
-        if (d <= input.position.z) {
-            through = scene.SampleLevel(sky_sampler, bp / view.size, 0).rgb;
-            path = length(worldAt(bp, d) - p);
-        }
-    }
+    float path;
+    float3 through = refracted(view, scene, depth, p, n, v, input.position.z, under, bed, bg, path);
     float4 p_clip = mul(sky.view_proj, float4(p, 1));
     float2 p_uv = float2(p_clip.x / p_clip.w * 0.5 + 0.5, 0.5 - p_clip.y / p_clip.w * 0.5);
     uint cascade;
@@ -249,7 +149,7 @@ float4 fs_main(VsOut input) : SV_Target {
         }
         float3 hit;
         float fade;
-        if (trace(p, r, gradientNoise(input.position.xy + 5.588238 * float(shadow.frame & 63)), hit, fade)) reflected = lerp(reflected, hit, fade);
+        if (trace(view, scene, depth, p, r, gradientNoise(input.position.xy + 5.588238 * float(shadow.frame & 63)), hit, fade)) reflected = lerp(reflected, hit, fade);
     }
     float3 l = sky.sun_direction.xyz;
     float n_dot_l = dot(n, l);
