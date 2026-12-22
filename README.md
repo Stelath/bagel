@@ -69,7 +69,7 @@ pub fn update(app: *bagel.App, _: f32) !void {
 
 Keep the returned `InstanceId` to call `app.updateInstance(id, transform)` or `app.removeInstance(id)`. Removal invalidates that handle. The next spawn of the same mesh can reuse the slot. Load baked meshes and large batches at initialization, since growing the baked stream rebuilds its GPU buffers.
 
-After `drawWorld`, call `app.setQuality` and then `app.setEffects` to override specific settings. Effects include shadows, fine casters, indirect light, screen bounce, metering, temporal AA, grass, water and ripples. Each call resets history, so change settings on transitions. Use `app.cameraCut()` after teleporting.
+After `drawWorld`, call `app.setQuality` and then `app.setEffects` to override specific settings. Effects include shadows, fine casters, indirect light, screen bounce, metering, temporal AA, grass, water, ripples and live water ([docs/water.md](docs/water.md)). Each call resets history, so change settings on transitions. Use `app.cameraCut()` after teleporting.
 
 `app.addGroundCover(mask, layers)` copies a single-channel byte map on the world's grid. Each layer supplies a baked mesh ID and a rule for groups per 8 m square, copies per group, seed, scale, spread radius, slope and ground alignment. A 9 × 9 tile window follows the camera. Only newly exposed tiles are populated. A zero mask excludes roots. The scatter pass also rejects roots at or below the conservative stream level after placement. Use `app.addDetailMesh` for small objects with their own pixel thresholds. Set `.landmark = true` to keep a mesh on clusters beyond the canopy handover. Independently, `.mineral = true` opts a mesh into terrain bedding and moss weathering.
 
