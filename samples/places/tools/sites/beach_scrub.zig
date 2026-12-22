@@ -24,7 +24,16 @@ pub fn place(s: *Scene) !void {
             const tall = 0.5 + 1.2 * mass * noise.smoothstep(1, 9, in);
             // Feathery ones to the sea, broad-leaved ones behind.
             try s.add(if (round < 0.235 and u < 0.4) "scrub_b" else "scrub_a", x, z, .{ .scale = tall * (0.8 + 0.4 * rng.float(f32)), .turn = 0.7 * t - 2.2, .lift = -0.3 });
-        } else if (in > 2) try s.add("scrub_a", x, z, .{ .scale = 0.28 + 0.34 * rng.float(f32), .turn = t, .lift = -0.35, .lean = 0.8 });
+        } else if (in > 1.2) try s.add("scrub_a", x, z, .{ .scale = 0.28 + 0.34 * rng.float(f32), .turn = t, .lift = -0.35, .lean = 0.8 });
+    }
+    // At the dune's near end they come down over the boulders to the sand.
+    for (0..34) |k| {
+        const t = (@as(f32, @floatFromInt(k)) + rng.float(f32)) / 34;
+        const out = 2.6 * rng.float(f32) - 0.6;
+        const x = 34.3 - 5.2 * t - 0.88 * out;
+        const z = 160.6 + 9.8 * t - 0.47 * out;
+        const end = @min(t, 1 - t) * 4;
+        try s.add(if (k % 3 == 0) "scrub_a" else "scrub_b", x, z, .{ .scale = (0.55 + 0.35 * rng.float(f32)) * @min(1, 0.55 + end), .turn = std.math.tau * rng.float(f32), .lift = -0.25 });
     }
     try s.add("bare_tree_a", 42.0, 150, .{ .scale = 2.7, .turn = 0.3 });
     try s.add("bare_tree_b", 46.2, 141, .{ .scale = 2.3, .turn = 1.2 });

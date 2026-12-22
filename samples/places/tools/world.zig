@@ -112,7 +112,7 @@ fn multiply(a: [4]f32, b: [4]f32) [4]f32 {
 /// The island away from the three places: low land in grass and a shelving shore.
 fn island(x: f32, z: f32) f32 {
     const wander = 22 * noise.fbm(x / 160, z / 160, 1, 3, 0.5);
-    const d = 385 - std.math.hypot(@max(@abs(x) - 250, 0), @max(@abs(z) - 250, 0)) * 2.6 - 0 * x + wander - 130;
+    const d = 385 - std.math.hypot(@max(@abs(x) - 250, 0), @max(@abs(z) - 250, 0)) * 2.6 + wander - 130;
     if (d < 0) return @max(low + 1, 0.07 * d);
     return 6 * (1 - @exp(-d / 45)) + 1.2 * noise.fbm(x / 60, z / 60, 2, 4, 0.5) * noise.smoothstep(10, 60, d);
 }

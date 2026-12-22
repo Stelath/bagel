@@ -40,7 +40,7 @@ const Look = struct {
 const degrees = std.math.rad_per_deg;
 const stops = [_]Stop{
     // Sea haze lying low, a few streaks of ice cloud.
-    .{ .x = 60, .z = 330, .yaw = -2.478, .eye = 1.65, .pitch = 2.1 * degrees, .fov = 28.4 * degrees, .hour = 18.354, .day = 208, .latitude = 45, .weather = .{ .cirrus = 0.5, .cirrus_cover = 0.1, .cirrus_speed = 13, .wind_speed = 3.2 }, .air = .{ .mie_scattering = 1.3e-4, .mie_absorption = 5e-6, .mie_scale_height = 200, .mie_anisotropy = 0.79 }, .albedo = .{ 0.12, 0.13, 0.14 }, .seconds = 29000, .sea = .{ .wind_speed = 13, .wind_direction = -0.9, .fetch = 1500, .swell = 0.22, .period = 4.6, .medium = .{ .absorption = .{ 2.2, 1.7, 2.2 }, .scattering = .{ 0.11, 0.125, 0.11 } } } },
+    .{ .x = 60, .z = 330, .yaw = -2.478, .eye = 1.65, .pitch = 2.1 * degrees, .fov = 28.4 * degrees, .hour = 18.354, .day = 208, .latitude = 45, .weather = .{ .cirrus = 0.5, .cirrus_cover = 0.1, .cirrus_speed = 13, .wind_speed = 3.2 }, .air = .{ .mie_scattering = 4.7e-5, .mie_absorption = 1.8e-6, .mie_scale_height = 550, .mie_anisotropy = 0.84 }, .albedo = .{ 0.12, 0.13, 0.14 }, .seconds = 29000, .sea = .{ .wind_speed = 17, .wind_direction = -0.9, .fetch = 500, .swell = 0.16, .period = 4.6, .medium = .{ .absorption = .{ 2.2, 1.7, 2.2 }, .scattering = .{ 0.11, 0.125, 0.11 } } } },
     // A closed sheet drawn out into bands across the view, haze thickest on the water.
     .{ .x = 40, .z = -330, .yaw = -0.12, .eye = 1.7, .pitch = -0.5 * degrees, .fov = 39 * degrees, .hour = 12.979, .day = 224, .latitude = 45, .weather = .{ .cloud_cover = 1, .cloud_depth = 60, .cloud_height = 1200, .cloud_size = 3, .cloud_stretch = 1.5, .wind_speed = 5, .wind_direction = 1.45, .fog_density = 6e-5, .fog_falloff = 400, .mist_density = 2e-4, .mist_falloff = 25 }, .air = .{ .mie_scattering = 3e-5 }, .albedo = .{ 0.09, 0.12, 0.09 }, .seconds = 3780, .sea = .{ .wind_speed = 2, .wind_direction = -0.6, .fetch = 2500, .swell = 0.05, .medium = .{ .absorption = .{ 0.6, 0.28, 0.34 }, .scattering = .{ 0.055, 0.07, 0.062 } } } },
     // Small broken cloudlets; the bluer air is the forest sample's.
@@ -50,8 +50,8 @@ const stops = [_]Stop{
 const looks = [_]Look{
     .{
         .compensation = -0.9,
-        .lens = .{ .glare = 0.012, .vignette = 0.2 },
-        .grade = .{ .white = .{ 0.82, 1, 1.25 }, .offset = .{ -0.012, -0.012, -0.012 }, .power = .{ 0.92, 0.94, 0.94 } },
+        .lens = .{ .glare = 0.008, .vignette = 0.06 },
+        .grade = .{ .white = .{ 0.82, 1, 1.19 }, .offset = .{ -0.012, -0.01, -0.004 }, .power = .{ 0.92, 0.93, 0.9 } },
     },
     .{
         .curve = .agx,

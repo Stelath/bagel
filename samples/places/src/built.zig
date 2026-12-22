@@ -146,7 +146,7 @@ fn platform(app: *bagel.App, b: *Builder, p: Photo) !void {
     try b.finish(app, .{ 0.030, 0.022, 0.016 });
 }
 
-/// The ruts of two cars, each a run of scuffs, pale with the dry sand the tyres turned over.
+/// The ruts of two cars, each the two edges of a tyre, pale with the dry sand it turned over.
 fn tracks(app: *bagel.App, b: *Builder, world: *const bagel.World, p: Photo) !void {
     const lines = [_][]const [2]f32{
         &.{ .{ 0.440, 0.900 }, .{ 0.477, 0.864 }, .{ 0.561, 0.809 }, .{ 0.627, 0.770 }, .{ 0.687, 0.735 }, .{ 0.748, 0.697 }, .{ 0.790, 0.668 }, .{ 0.802, 0.652 } },
@@ -167,24 +167,21 @@ fn tracks(app: *bagel.App, b: *Builder, world: *const bagel.World, p: Photo) !vo
                 const at = spline(c, t);
                 const d = math.normalize((spline(c, t + 0.01) - at) * math.Vec3{ 1, 0, 1 });
                 const side: math.Vec3 = .{ -d[2], 0, d[0] };
-                // Worn away here and there.
-                if (random.float(f32) < 0.12 + 0.35 * wobble(@as(f32, @floatFromInt(k)) * 0.02, @intCast(i + 40))) continue;
-                // Bars slanting out from the middle, as treads leave them, larger far off, or they would be too small to see.
+                // Wider far off, or it would be too thin to see.
                 const size = std.math.clamp(math.length(at - p.eye) / 8, 1, 3);
-                for ([_]f32{ -1, 1 }) |hand| for ([_]f32{ 0.25, 0.75 }) |out| {
-                    if (random.float(f32) < 0.25) continue;
-                    const bar = (side * splat(0.82 * hand) - d * splat(0.57)) * splat(size * (0.010 + 0.016 * random.float(f32)));
-                    const thick = d * splat(size * (0.003 + 0.005 * random.float(f32)));
-                    const middle = at + side * splat(hand * size * out * 0.085) - d * splat(0.05 * out);
-                    // Further off the ground is drawn from fewer of its heights, and would cover them.
-                    const lift = 0.002 + 0.0007 * math.length(at - p.eye);
-                    var flat = [4]math.Vec3{ middle - bar - thick, middle + bar - thick, middle + bar + thick, middle - bar + thick };
-                    for (&flat) |*q| {
-                        q.* += d * splat(0.004 * random.float(f32));
-                        q[1] = world.ground.triangleHeight(q[0], q[2]) + lift;
-                    }
-                    try b.quad(if (hand > 0) flat else .{ flat[3], flat[2], flat[1], flat[0] });
-                };
+                // Further off the ground is drawn from fewer of its heights, and would cover them.
+                const lift = 0.002 + 0.0007 * math.length(at - p.eye);
+                for ([_]f32{ -1, 1 }, 0..) |hand, edge| {
+                    // Worn away here and there.
+                    const kept = wobble(@as(f32, @floatFromInt(k)) * 0.09, @intCast(2 * i + edge + 40));
+                    if (random.float(f32) > (0.5 + 1.6 * kept) * @min(1, 0.1 + 0.6 * (@as(f32, @floatFromInt(i)) + t))) continue;
+                    const wide = side * splat(size * (0.002 + 0.008 * kept + 0.003 * random.float(f32)));
+                    const half = d * splat(0.02);
+                    const middle = at + side * splat(hand * 0.065 + 0.006 * random.float(f32));
+                    var flat = [4]math.Vec3{ middle - wide - half, middle + wide - half, middle + wide + half, middle - wide + half };
+                    for (&flat) |*q| q[1] = world.ground.triangleHeight(q[0], q[2]) + lift;
+                    try b.quad(flat);
+                }
             }
         }
     }
