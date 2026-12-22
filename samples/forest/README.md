@@ -101,7 +101,7 @@ zig-out/bin/forest --frame gravel.ppm --size 1920x1080 --look "-2862,127.79,-243
 
 The sample checks manually installed files first, then `dl3d/sources/<provider>/<id>/files` under the asset root for matching Poly Haven and Fab files. Use the listed folder names as Fab IDs for optional textures. Keep acquired art, manifests and generated binaries outside Git. The sample bakes its own node selections and budgets. To bake independent assets from another project, run `zig build bakers` at the engine root, then point `dl3d bake` at the resulting `zig-out/bin` with `--bin`.
 
-The desktop sample makes its own sound: wind, leaves, water, footsteps, birds and, from dusk, crickets and an owl. M mutes it and the up and down arrows set the volume. Add `--sound` to `--frame FILE.ppm --sequence N` to write what the sequence sounds like to `FILE.wav`. See [Audio](../../docs/audio.md).
+The desktop sample makes its own sound: wind, leaves, water, footsteps, birds and, from dusk, crickets, frogs and an owl. M mutes it and the up and down arrows set the volume. Add `--sound` to `--frame FILE.ppm --sequence N` to write what the sequence sounds like to `FILE.wav`. See [Audio](../../docs/audio.md).
 
 ## Temporal rendering
 

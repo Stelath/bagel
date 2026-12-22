@@ -279,8 +279,8 @@ pub const Sea = struct {
         };
     }
 
-    /// This frame's waves at `time`, or a flat sea; false when the ground hides all of it from `view`.
-    pub fn prepare(self: *Sea, d: *gpu.Device, view: View, time: f32, moving: bool) bool {
+    /// This frame's waves at `time`, which src/audio/shore.zig hears them by too, or a flat sea; false when the ground hides all of it from `view`.
+    pub fn prepare(self: *Sea, d: *gpu.Device, view: View, time: f64, moving: bool) bool {
         const s = self.settings;
         const eye = view.lod.eye;
         const from, const span = sweep(view);
@@ -293,7 +293,7 @@ pub const Sea = struct {
             .waves = undefined,
             .variance = .{ @floatCast(self.variance[0]), @floatCast(self.variance[1]), @floatCast(self.variance[2]), std.math.tau / shortest },
             .map = .{ self.ground.origin, 1 / (self.ground.spacing * @as(f32, @floatFromInt(self.ground.n - 1))), if (self.on) s.level else -1e6, earth_radius },
-            .shore = .{ @mod(time, 4096 * s.period), s.period, s.swell, 0.6 * s.swell },
+            .shore = .{ @floatCast(@mod(time, 4096 * @as(f64, s.period))), s.period, s.swell, 0.6 * s.swell },
             .grid = .{ @floor(from / step) * step, step, 1.5 * @sqrt(2 * earth_radius * @max(eye[1] - s.level, 0.5)) + 2000, if (moving) 1 else 0 },
             .tile = .{ @mod(eye[0], tile), @mod(eye[2], tile), 0, 0 },
         };
@@ -304,7 +304,7 @@ pub const Sea = struct {
             @floatCast(@mod(w.k[0] * eye[0] + w.k[1] * eye[2] - w.speed * time + w.phase, std.math.tau)),
         };
         d.writeBuffer(self.uniform, 0, std.mem.asBytes(&u));
-        d.writeBuffer(self.medium, 0, std.mem.asBytes(&water.Uniform.of(s.medium, time, moving)));
+        d.writeBuffer(self.medium, 0, std.mem.asBytes(&water.Uniform.of(s.medium, @floatCast(time), moving)));
         // Written even when hidden: the pass still copies the scene with them when a stream is in view.
         return self.visible;
     }

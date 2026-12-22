@@ -11,10 +11,6 @@ pub fn build(b: *std.Build) void {
         .name = "stand-ins-test",
         .root_module = b.createModule(.{ .root_source_file = b.path("tools/stand_ins.zig"), .target = b.graph.host }),
     })).step);
-    tests.dependOn(&b.addRunArtifact(b.addTest(.{
-        .name = "sound-test",
-        .root_module = b.createModule(.{ .root_source_file = b.path("src/sound.zig"), .target = b.graph.host, .imports = &.{.{ .name = "bagel", .module = bagel.headlessModule(b) }} }),
-    })).step);
     // The stand-in ground sets, generated likewise (tools/ground.zig).
     const ground = b.createModule(.{ .root_source_file = b.path("tools/ground.zig"), .target = b.graph.host, .optimize = .ReleaseFast });
     const ground_images = b.addRunArtifact(b.addExecutable(.{ .name = "ground", .root_module = ground })).addOutputDirectoryArg("ground");

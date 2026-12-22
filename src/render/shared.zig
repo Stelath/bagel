@@ -374,6 +374,7 @@ pub const Lens = extern struct {
     slope: [4]f32,
     offset: [4]f32,
     power: [4]f32,
+    white: [4]f32,
     sun_rate: f32,
     glare: f32,
     blur: f32,

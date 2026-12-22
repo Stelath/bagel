@@ -12,7 +12,7 @@ const Vec3 = math.Vec3;
 /// Frames a second, always stereo.
 pub const rate = 48_000;
 /// Beds of noise that sound all the time, each at its own level. A silent one costs nothing.
-pub const bed_count = 16;
+pub const bed_count = 18;
 /// Short sounds held at once, waiting ones included.
 pub const voice_count = 256;
 const slice = 160;
@@ -126,6 +126,8 @@ const Noise = struct {
 pub const Ears = struct {
     gain: [2]f32,
     late: [2]u8 = .{ 0, 0 },
+    /// The levels a source on the move ends at.
+    end: ?[2]f32 = null,
 
     /// Equal power across `pan`, -1 for the left to 1 for the right. The far ear keeps a little and hears it later.
     pub fn at(pan: f32, gain: f32) Ears {
@@ -162,8 +164,10 @@ pub const Sound = struct {
     /// The tone's frequencies in hertz, `pitches` of them evenly over the length.
     pitch: [6]f32 = @splat(0),
     pitches: u8 = 1,
-    /// A second and third harmonic and an unsteady pitch, as a bird's.
-    voiced: bool = false,
+    /// Levels of the tone's second harmonic and those after it.
+    partials: [6]f32 = @splat(0),
+    /// A quiver in the pitch, as in a bird's.
+    unsteady: bool = false,
     shape: union(enum) {
         /// Half a sine wave to this power.
         swell: f32,
@@ -194,7 +198,7 @@ pub const Sound = struct {
         const x = @min(t / s.length, 1) * @as(f32, @floatFromInt(last));
         const i = @min(@as(usize, @intFromFloat(x)), last);
         const f = std.math.lerp(s.pitch[i], s.pitch[@min(i + 1, last)], x - @as(f32, @floatFromInt(i)));
-        return if (s.voiced) f * (1 + 0.008 * @sin(std.math.tau * 39 * t) + 0.006 * @sin(std.math.tau * 21 * t)) else f;
+        return if (s.unsteady) f * (1 + 0.008 * @sin(std.math.tau * 39 * t) + 0.006 * @sin(std.math.tau * 21 * t)) else f;
     }
 };
 
@@ -210,6 +214,12 @@ const Voice = struct {
     phase: f32 = 0,
     /// The last frames, for the ear that hears them late.
     past: [tail]f32 = undefined,
+
+    fn gain(v: *const Voice, ear: usize, age: u32) f32 {
+        const from = v.ears.gain[ear];
+        const end = v.ears.end orelse return from;
+        return std.math.lerp(from, end[ear], @min(1, @as(f32, @floatFromInt(age)) / (v.sound.?.length * rate)));
+    }
 
     /// Adds a slice to `out`, whose first `tail` frames are the last of the slice before; false once it is over.
     fn render(v: *Voice, out: *[tail + slice]f32) bool {
@@ -235,7 +245,10 @@ const Voice = struct {
                 const n = std.simd.iota(f32, step);
                 const p = @as(Steps, @splat(v.phase)) + n * (@as(Steps, @splat(f0)) + n * @as(Steps, @splat((f1 - f0) / (2 * step))));
                 var w = sine(p);
-                if (s.voiced) w += @as(Steps, @splat(0.18)) * sine(p + p + @as(Steps, @splat(0.3 / std.math.tau))) + @as(Steps, @splat(0.045)) * sine(p + p + p);
+                for (s.partials, 2..) |part, i| {
+                    // None that would fold back.
+                    if (part != 0 and f0 * @as(f32, @floatFromInt(i)) < 0.45) w += @as(Steps, @splat(part)) * sine(p * @as(Steps, @splat(@floatFromInt(i))));
+                }
                 const sum: Steps = o.*;
                 o.* = sum + w * (@as(Steps, @splat(e0 * s.tone)) + n * @as(Steps, @splat(e * s.tone)));
                 v.phase += step * (f0 + f1) / 2;
@@ -266,6 +279,8 @@ const Bed = struct {
     band: Band = std.mem.zeroes(Band),
     noise: Noise = undefined,
     level: [2]f32 = .{ 0, 0 },
+    /// What it was last told.
+    goal: [2]f32 = .{ 0, 0 },
     change: [2]f32 = .{ 0, 0 },
     /// Slices until the level it was last told.
     left: u32 = 0,
@@ -390,7 +405,8 @@ pub const Mixer = struct {
         m.post(.{ .at = at, .what = .{ .sound = .{ s, ears } } });
     }
 
-    /// Producer: brings each bed to its level in each ear, over `ramp` frames from frame `at`.
+    /// Producer: brings each bed to its level in each ear, over `ramp` frames from frame `at`. A level below 0 turns the
+    /// noise over: a bed in both ears with one of them turned over has no place between them.
     pub fn levels(m: *Mixer, at: u64, to: [bed_count][2]f32) void {
         m.post(.{ .at = at, .what = .{ .levels = to } });
     }
@@ -445,7 +461,9 @@ pub const Mixer = struct {
                 const t: f32 = @floatFromInt(i);
                 inline for (0..2) |ear| out[ear][i] += x * (b.level[ear] + t * change[ear]);
             }
-            for (&b.level, change) |*l, d| l.* = @max(0, l.* + slice * d);
+            if (b.left == 1) b.level = b.goal else for (&b.level, change) |*l, d| {
+                l.* += slice * d;
+            }
             b.left -|= 1;
         }
         var buffer: [tail + slice]f32 = undefined;
@@ -455,11 +473,13 @@ pub const Mixer = struct {
                 v.wait -= slice;
                 continue;
             }
+            const from_age = v.age;
             const going = v.render(&buffer);
             for (0..2) |ear| {
                 const from = buffer[tail - v.ears.late[ear] ..][0..slice];
-                const g = v.ears.gain[ear];
-                for (&out[ear], from) |*o, x| o.* += g * x;
+                const g = v.gain(ear, from_age);
+                const d = (v.gain(ear, v.age) - g) / slice;
+                for (&out[ear], from, 0..) |*o, x, i| o.* += (g + d * @as(f32, @floatFromInt(i))) * x;
                 if (v.sound.?.echoes) for (&send[ear], from) |*o, x| {
                     o.* += g * x;
                 };
@@ -493,6 +513,7 @@ pub const Mixer = struct {
         switch (c.what) {
             .levels => |to| for (&m.beds, to) |*b, t| {
                 for (&b.change, b.level, t) |*d, l, x| d.* = (x - l) / ramp;
+                b.goal = t;
                 b.left = if (std.meta.eql(t, b.level)) 0 else ramp / slice; // a silent bed costs nothing
             },
             .sound => |s| {
@@ -583,6 +604,22 @@ test "levels ramp, and a mute fades" {
     // A 100 Hz wave at this level moves by at most 0.0037 a frame.
     for (out[2..], out[0 .. out.len - 2]) |a, b| try testing.expect(@abs(a - b) < 0.006);
     try testing.expectEqual(0, energy(out[2 * 9000 ..])[0]);
+}
+
+test "a source on the move ends where it was sent, and its harmonics sound" {
+    const m = try testMixer();
+    defer testing.allocator.destroy(m);
+    m.play(0, .{ .length = 1, .tone = 0.5, .pitch = @splat(200), .partials = .{ 0, 0.5, 0, 0, 0, 0 }, .shape = .{ .swell = 0.1 } }, .{ .gain = .{ 1, 0 }, .end = .{ 0, 1 } });
+    var out: [2 * rate]f32 = undefined;
+    m.mix(&out);
+    const early = energy(out[2 * 4800 .. 2 * 9600]);
+    const late = energy(out[2 * 38_400 .. 2 * 43_200]);
+    try testing.expect(early[0] > 10 * early[1] and late[1] > 10 * late[0]);
+    // 600 Hz bends the wave far more sharply than 200 Hz alone would.
+    var bend: f32 = 0;
+    for (out[4..9600], out[2..9598], out[0..9596]) |a, b, c| bend = @max(bend, @abs(a - 2 * b + c));
+    const alone = 0.5 * std.math.pow(f32, std.math.tau * 200.0 / @as(comptime_float, rate), 2);
+    try testing.expect(bend > 2 * alone);
 }
 
 test "a swell ends at nothing, not at NaN" {

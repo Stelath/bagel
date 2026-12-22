@@ -182,7 +182,7 @@ float3 waterLight(float3 p, float3 out_dir, float sun) {
     float forward = (1 - g * g) / (4 * PI * pow(1 + g * g - 2 * g * c, 1.5));
     float phase = 0.10 + 0.10 * (1 - c) + 0.8 * forward;
     float3 open = skyIrradiance(normalize(out_dir + float3(0, 0.6, 0)));
-    float3 ambient = lerp(giAt(p), open, 0.55);
+    float3 ambient = lerp(giAt(p), open, 0.4);
     return sky.sun_illuminance.rgb * sun * phase + ambient * (0.8 / PI);
 }
 

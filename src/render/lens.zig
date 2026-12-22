@@ -169,6 +169,7 @@ pub const Lens = struct {
             .slope = g.slope ++ .{0},
             .offset = g.offset ++ .{0},
             .power = g.power ++ .{0},
+            .white = g.white ++ .{0},
             .sun_rate = if (cut) 1 else 1 - @exp(-8 * @max(seconds, 0)),
             .glare = l.glare,
             // A point at `z` metres is seen through every part of the opening, over aperture * |1 / z - 1 / focus|

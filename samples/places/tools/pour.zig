@@ -257,7 +257,7 @@ fn veils(gpa: std.mem.Allocator, runs: []const Run) ![]Sheet {
     return sheets.toOwnedSlice(gpa);
 }
 
-/// The wet ground under everything that landed: a strip along the longest line through it.
+/// The wet ground under what landed: a strip along the longest line through it, as wide as nearly all of it.
 fn hollow(landed: []const Vec3) Sheet {
     const count = splat(@floatFromInt(landed.len));
     var mean: Vec3 = @splat(0);
@@ -275,17 +275,18 @@ fn hollow(landed: []const Vec3) Sheet {
     const along: Vec3 = .{ @cos(angle), 0, @sin(angle) };
     var lo: f32 = 0;
     var hi: f32 = 0;
-    var wide: f32 = 0;
+    var spread: f32 = 0;
     var low = mean[1];
     for (landed) |p| {
         const d = p - mean;
         lo = @min(lo, dot(d, along));
         hi = @max(hi, dot(d, along));
-        wide = @max(wide, @abs(dot(d, .{ -along[2], 0, along[0] })));
+        const aside = dot(d, .{ -along[2], 0, along[0] });
+        spread += aside * aside / count[0];
         low = @min(low, p[1]);
     }
     mean[1] = low;
-    return .{ .from = mean + along * splat(lo - 2), .to = mean + along * splat(hi + 2), .outward = .{ 0, 1, 0 }, .width = 2 * wide + 3, .foam = 0.1 };
+    return .{ .from = mean + along * splat(lo - 2), .to = mean + along * splat(hi + 2), .outward = .{ 0, 1, 0 }, .width = 4 * @sqrt(spread) + 2, .foam = 0.1 };
 }
 
 fn rotated(q: [4]f32, v: Vec3) Vec3 {

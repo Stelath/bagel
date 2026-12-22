@@ -274,7 +274,7 @@ pub const Renderer = struct {
     taa: Taa,
     /// Made with the first frame that has a lens or a grade, so a game without either compiles none of it.
     lens: ?Lens = null,
-    /// Off, the environment's lens or grade is left out, for diagnostics.
+    /// Off, the environment's lens, or its grade but for the white balance, is left out, for diagnostics.
     lens_on: bool = true,
     grade_on: bool = true,
     frame_seconds: f32 = 1.0 / 60.0,
@@ -826,7 +826,7 @@ pub const Renderer = struct {
     pub fn render(self: *Renderer, allocator: std.mem.Allocator, frame: *gpu.Frame, unjittered: View, wanted: Environment) !void {
         var environment = wanted;
         if (!self.lens_on) environment.lens = .{};
-        if (!self.grade_on) environment.grade = .{};
+        if (!self.grade_on) environment.grade = .{ .white = environment.grade.white };
         const d = self.device;
         if (!self.taa.on) self.taa.cut();
         const size = self.taa.sceneSize(d.size());
@@ -1041,7 +1041,7 @@ pub const Renderer = struct {
         var tone_group = targets.tone_group;
         var meter_group = targets.meter_group;
         var depth = targets.depth;
-        if (self.water) |*w| if (w.prepare(d, view)) {
+        if (self.water) |*w| if (w.prepare(d, view, environment.seconds)) {
             const t = targets.water.?;
             if (w.sea) |*s| {
                 self.label("sea waves");

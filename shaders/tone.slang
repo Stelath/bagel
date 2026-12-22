@@ -104,10 +104,10 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     float radius = lerp(lens.softness, lens.corner_softness, out2);
     if (radius > 0) c = softened(uv, lens_size, float2(ndc.x, -ndc.y), radius) * (tone.exposure * exp2(-adapted[0]));
     // What reaches the film: the share not scattered, and what is scattered here from elsewhere.
-    float direct = (1 - lens.glare) * exp2(-lens.vignette * out2);
+    float3 direct = lens.white.rgb * ((1 - lens.glare) * exp2(-lens.vignette * out2));
     float3 to_sun = normalize(lens.ray_z.xyz + ndc.x * lens.ray_x.xyz + ndc.y * lens.ray_y.xyz) - lens.sun.xyz;
     float3 scattered = lens.glare * glare.SampleLevel(lens_sampler, uv, 0).rgb + lens.sun_glare.rgb * (sun_seen[0] / (dot(to_sun, to_sun) + 1e-4));
-    scattered *= tone.exposure * exp2(-adapted[0] - lens.vignette * out2);
+    scattered *= lens.white.rgb * (tone.exposure * exp2(-adapted[0] - lens.vignette * out2));
     c = c * direct + scattered;
 #endif
     if (tone.curve == 1) return float4(finish(srgbEncode(acesFitted(c)), position.xy), 1);
