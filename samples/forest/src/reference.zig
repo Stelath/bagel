@@ -146,7 +146,8 @@ fn flower(app: *bagel.App, w: *bagel.World, mask: []u8, meadow: []const u8, flow
     const Sway = struct {
         fn load(game: *bagel.App, name: []const u8, minimum_px: f32, bend: f32) !bagel.MeshId {
             const id = try game.addDetailMesh(name, .{ .minimum_px = minimum_px });
-            for (0..2) |part| game.renderer.setWind(id, @intCast(part), .{ .bend = bend, .branch = 1 });
+            const materials = game.renderer.baked.items[game.renderer.meshes.items[id].baked].materials.len;
+            for (0..materials) |part| game.renderer.setWind(id, @intCast(part), .{ .bend = bend, .branch = 1 });
             return id;
         }
     };

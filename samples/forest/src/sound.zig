@@ -118,7 +118,7 @@ pub const Forest = struct {
         const w = sky.weather;
         const along = @as(f64, w.wind_speed) * sky.seconds;
         const scroll = [2]f64{ along * @cos(@as(f64, w.wind_direction)), along * @sin(@as(f64, w.wind_direction)) };
-        const cut = if (f.last) |l| bagel.math.length(position - l.eye) > @max(12, 400 * dt) else true;
+        const cut = if (f.last) |l| bagel.math.length(position - l.eye) > if (walking) 2 else @max(12, 400 * dt) else true;
         if (cut) {
             f.speed = 0;
             f.walked = 0;
@@ -423,7 +423,7 @@ pub const Forest = struct {
         }
         b.note += 1;
         if (b.note < notes.len) {
-            b.next += @intFromFloat((notes[b.note].at - note.at) * audio.rate);
+            b.next = @max(b.next, now.at -| tick_frames) + @as(u64, @intFromFloat((notes[b.note].at - note.at) * audio.rate));
             return;
         }
         b.note = 0;

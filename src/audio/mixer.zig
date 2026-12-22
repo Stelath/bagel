@@ -180,7 +180,7 @@ pub const Sound = struct {
         if (t >= s.length) return 0;
         const e = switch (s.shape) {
             .swell => |power| swell: {
-                const x = @sin(std.math.pi * t / s.length);
+                const x = @max(0, @sin(std.math.pi * t / s.length)); // rounds below 0 at the very end, which `pow` makes NaN
                 break :swell if (power == 2) x * x else std.math.pow(f32, x, power);
             },
             .strike => |k| (1 - @exp(-t / k[0])) * @exp(-t * k[1]),
@@ -583,6 +583,11 @@ test "levels ramp, and a mute fades" {
     // A 100 Hz wave at this level moves by at most 0.0037 a frame.
     for (out[2..], out[0 .. out.len - 2]) |a, b| try testing.expect(@abs(a - b) < 0.006);
     try testing.expectEqual(0, energy(out[2 * 9000 ..])[0]);
+}
+
+test "a swell ends at nothing, not at NaN" {
+    const s: Sound = .{ .length = 0.0856666714, .shape = .{ .swell = 1.4 } };
+    try std.testing.expectEqual(@as(f32, 0), s.envelope(4112));
 }
 
 test "it never clips and stays finite, and gets its voices back" {

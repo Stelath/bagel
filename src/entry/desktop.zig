@@ -161,8 +161,8 @@ pub fn main(init: std.process.Init) !u8 {
     }
 
     if (shot.key != null and (shot.path == null or shot.sequence == 0 or shot.look != null or !std.meta.eql(shot.move, [4]f32{ 0, 0, 0, 0 }))) return usage();
-    if (sound and (shot.path == null or shot.sequence == 0)) {
-        std.debug.print("--sound writes FILE.wav beside --frame FILE.ppm --sequence N\n", .{});
+    if (sound and (shot.path == null or shot.sequence == 0 or shot.views.len > 1)) {
+        std.debug.print("--sound writes FILE.wav beside --frame FILE.ppm --sequence N of one view\n", .{});
         return 2;
     }
     const smoke = std.mem.eql(u8, mode, "--smoke");
