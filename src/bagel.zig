@@ -174,6 +174,7 @@ pub const WorldWater = struct {
 /// Falling water, for `App.drawFalls`.
 pub const Strand = @import("render/falls.zig").Strand;
 pub const Sheet = @import("render/falls.zig").Sheet;
+pub const falling = @import("world_format").falling;
 
 /// The sea of `App.drawWorld`: water at one level to the horizon, its waves raised by the wind and running in to the
 /// world's shores. `App.setSea` changes it.

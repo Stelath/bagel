@@ -34,11 +34,12 @@ pub fn init(app: *bagel.App, w: *bagel.World, frames: [3]Frame) !void {
     maps.flowers = try map(a, w, frames, flowers, false, .cover);
     var falls: std.ArrayList(nature.Fall) = .empty;
     if (app.renderer.falls) |f| for (f.strands) |s| {
-        const height = s.from[1] - s.foot;
+        // The first path is a lump's, which carries the most water.
+        const path = &s.paths[0];
+        const foot = path.place(path.life);
         // Of the drops in the air, each some 0.07 ml, those that land in a second; and most land on wet rock.
-        const flow = 7e-5 * @as(f32, @floatFromInt(s.drops)) / @sqrt(2 * height / 9.81);
-        const t = @sqrt(2 * height / 9.81);
-        try falls.append(a, .{ .foot = .{ s.from[0] + s.velocity[0] * t, s.foot, s.from[2] + s.velocity[1] * t }, .height = height, .flow = flow, .pool = 0.3 });
+        const flow = 7e-5 * @as(f32, @floatFromInt(s.drops)) / path.life;
+        try falls.append(a, .{ .foot = foot, .height = path.steps[0].at[1] - foot[1], .flow = flow, .pool = 0.3 });
     };
     air = try .init(a, m, .{
         .ground = w.ground,

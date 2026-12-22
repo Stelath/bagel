@@ -1,5 +1,5 @@
 //! The files of a baked world, as a world bake tool writes them and the engine reads them. No GPU code
-//! and no imports beyond std: the build makes this file its own module, so the engine and a project's
+//! and no imports beyond std and falling.zig beside it: the build makes this file its own module, so the engine and a project's
 //! world generator share one definition; import it as `@import("world_format")`, never by path.
 //!
 //! A world is a folder, every file little-endian, with right-handed coordinates in metres: y up, +x east,
@@ -17,6 +17,9 @@
 
 const std = @import("std");
 const builtin = @import("builtin");
+
+/// The paths of falling water, which a world's generator traces and the engine draws.
+pub const falling = @import("falling.zig");
 
 comptime {
     std.debug.assert(builtin.cpu.arch.endian() == .little);
@@ -768,4 +771,8 @@ test "per-region counts agree with the kind totals" {
     try testing.expectEqualDeep(x, try readIndex(bytes));
     bytes[bytes.len - 4] = 1;
     try testing.expectError(error.WorldSizeMismatch, readIndex(bytes));
+}
+
+test {
+    _ = falling;
 }

@@ -87,10 +87,17 @@ pub fn build(b: *std.Build) void {
         }
     }.path;
     const noise = b.createModule(.{ .root_source_file = forest(b, "world/noise.zig") });
-    const imports = &.{ std.Build.Module.Import{ .name = "noise", .module = noise }, std.Build.Module.Import{ .name = "world_format", .module = bagel.worldFormatModule(b) } };
+    const imports: []const std.Build.Module.Import = &.{
+        .{ .name = "noise", .module = noise },
+        .{ .name = "world_format", .module = bagel.worldFormatModule(b) },
+        .{ .name = "baked", .module = bagel.bakedFormatModule(b) },
+        // Its table of strands; the tool never calls what needs the engine.
+        .{ .name = "water", .module = b.createModule(.{ .root_source_file = b.path("src/falls.zig") }) },
+    };
     const tool = b.addExecutable(.{ .name = "world", .root_module = b.createModule(.{ .root_source_file = b.path("tools/world.zig"), .target = b.graph.host, .optimize = .ReleaseFast, .imports = imports }) });
     const run = b.addRunArtifact(tool);
     const world = run.addOutputDirectoryArg("world");
+    const water = run.addOutputFileArg("water");
     var found: std.ArrayList(bagel.MeshSource) = .empty;
     if (assets) |root| for (meshes) |m| {
         const file = b.pathJoin(&.{ root, m.file });
@@ -107,8 +114,12 @@ pub fn build(b: *std.Build) void {
             .wood_error = m.source.wood_error,
             .max_texture_size = m.source.max_texture_size,
         }) catch @panic("OOM");
-        run.addArg(m.name);
     };
+    const blobs = bagel.bakeMeshes(b, found.items);
+    // The falls' water strikes the rocks; none are baked yet while the bake's own library is being fetched.
+    for (found.items, 0..) |m, i| {
+        if (std.mem.startsWith(u8, m.name, "rock_") and i < blobs.desktop.len) run.addPrefixedFileArg(b.fmt("{s}=", .{m.name}), blobs.desktop[i]) else run.addArg(m.name);
+    }
     const tests = b.step("test", "Run the world tool's tests");
     tests.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "world-test", .root_module = b.createModule(.{ .root_source_file = b.path("tools/world.zig"), .target = b.graph.host, .imports = imports }) })).step);
 
@@ -163,5 +174,5 @@ pub fn build(b: *std.Build) void {
         set.height = .{ .cwd_relative = b.fmt("{s}Displacement.jpg", .{stem}) };
         set.max_texture_size = 2048;
     }
-    bagel.addGame(b, .{ .name = "places", .root = b.path("src/game.zig"), .meshes = found.items, .ground = sets, .world = world });
+    bagel.addGame(b, .{ .name = "places", .root = b.path("src/game.zig"), .meshes = found.items, .baked = blobs, .ground = sets, .world = world, .data = &.{.{ .name = "water", .file = water }} });
 }

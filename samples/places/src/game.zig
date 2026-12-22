@@ -90,7 +90,7 @@ pub fn init(app: *bagel.App) !void {
         .{ .set = "moss", .map = "ground_moss" },
         .{ .set = "rock", .map = "ground_rock", .excludes_grass = true, .relief = 0.036 },
     }, .sea = .{} });
-    try falls.pour(app, world.ground, stops[2].x, stops[2].z, stops[2].yaw);
+    try falls.pour(app, stops[2].yaw);
     try @import("built.zig").build(app, world, photo(0), photo(1));
     var frames: [stops.len]sound.Frame = undefined;
     for (&frames, stops) |*f, s| f.* = .{ .x = s.x, .z = s.z, .yaw = s.yaw };

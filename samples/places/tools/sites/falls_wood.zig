@@ -8,8 +8,8 @@ const falls = @import("falls.zig");
 
 /// Half the photo's width over the distance ahead.
 const wide = 0.467;
-/// Where water comes over the lip, metres right of the camera (src/falls.zig pours it there).
-const water = [_]f32{ -10.6, -8.8, -7.1, -5.9, -4.8, -4.1, -3.1, 0.05, 1.0, 1.6, 4.05, 6.0, 8.9, 10.9 };
+/// What parts the grass: the falls that come over the lip, trickles aside.
+const strands = @import("water").strands;
 
 const Edge = struct { p: [2]f32, out: [2]f32 };
 
@@ -78,13 +78,14 @@ fn hang(s: *Scene) !void {
             if (x < h.until) break h;
         } else unreachable;
         var clear: f32 = 9;
-        if (e.p[1] < 60) for (water) |w| {
-            clear = @min(clear, @abs(e.p[0] - w));
+        if (e.p[1] < 60) for (strands) |w| {
+            if (w.width >= 0.2 and w.at[2] > 12) clear = @min(clear, @abs(e.p[0] - w.at[0]) - w.width / 2);
         };
         // The mat bellies out in places and draws back in others.
         const belly = 0.45 * noise.fbm(along / 3.1, 0.5, 71, 2, 0.5);
         for (0..4) |row| {
             // From below the rim up, so that each hides the roots of the one under it.
+            if (clear < 0.1 and row < 2) continue;
             const tier = @as(f32, @floatFromInt(row)) - 1;
             const out = 0.7 + belly - 0.5 * @abs(tier) + s.between(-0.12, 0.12);
             const lip = falls.crest(0) - 0.45 + (if (tier < 0) @as(f32, 0.8) else 0.42) * tier + 0.4 * belly + s.between(-0.15, 0.15);
@@ -94,7 +95,7 @@ fn hang(s: *Scene) !void {
                 pick -= @field(share, name);
                 if (pick < 0) break i;
             } else 2;
-            const short = clear < 0.55;
+            const short = clear < 0.35;
             const kinds = [_][]const u8{ "turf_long", "turf_mid", "turf_short", "turf_rust", "turf_dead", "spill", "herb_tall" };
             const chosen = if (short) 2 else kind;
             const right = e.p[0] + e.out[0] * out;
@@ -168,7 +169,7 @@ fn crown(s: *Scene) !void {
 
 fn behind(s: *Scene) !void {
     // Thin young trees at the left, some way before the end of the cliff, and the old spruce over them.
-    const thin = [_][3]f32{ .{ 0.012, 36, 0.86 }, .{ 0.052, 41, 0.92 }, .{ 0.098, 44, 0.98 }, .{ 0.148, 42, 0.86 }, .{ -0.03, 34, 0.9 }, .{ 0.075, 56, 1.05 }, .{ 0.125, 58, 1.0 } };
+    const thin = [_][3]f32{ .{ 0.012, 36, 0.86 }, .{ 0.052, 41, 0.92 }, .{ 0.098, 44, 0.98 }, .{ 0.148, 42, 0.86 }, .{ -0.03, 34, 0.9 } };
     for (thin) |t| try s.add("maple_thin", column(t[0], t[1]), t[1], .{ .turn = s.between(0, 6.28), .scale = t[2] });
     try s.add("old_spruce", column(0.026, 60), 60, .{ .turn = 0.6 });
     try s.add("old_spruce", column(-0.012, 57), 57, .{ .turn = 2.9, .scale = 0.97 });
@@ -181,7 +182,7 @@ fn behind(s: *Scene) !void {
             const right = column(x, ahead) + s.between(-2, 2);
             if (falls.over(.{ right, ahead })) continue;
             const kind = if (s.between(0, 1) < 0.7) "maple_dome" else "maple_layered";
-            try s.add(kind, right, ahead, .{ .turn = s.between(0, 6.28), .scale = s.between(0.9, 1.3) });
+            try s.add(kind, right, ahead, .{ .turn = s.between(0, 6.28), .scale = s.between(0.5, 0.75) });
         }
     }
     // Low growth under the thin trees.

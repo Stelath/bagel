@@ -8,24 +8,24 @@ const std = @import("std");
 const gpu = @import("../gpu.zig");
 const math = @import("../math/math.zig");
 const lod = @import("lod.zig");
+const falling = @import("world_format").falling;
 const inFrustum = @import("water.zig").inFrustum;
 
-/// Water that falls free from a point on a lip.
+/// Water that falls from a lip.
 pub const Strand = struct {
-    from: math.Vec3,
-    /// Metres a second along x and z as it leaves the lip; it falls in front of the rock on that side.
+    /// Where its drops go (`falling.trace`).
+    paths: *const falling.Paths,
+    /// Metres a second along x and z as it leaves the lip; the open side is that way.
     velocity: [2]f32,
-    /// The height it lands at.
-    foot: f32,
     /// Metres across at the lip.
     width: f32 = 0.3,
     /// Metres a second it widens by.
     spread: f32 = 0.35,
     /// In the air at once.
     drops: u32 = 2000,
-    /// Ropes it leaves the lip in.
+    /// Ropes it leaves the lip in, as its paths were traced for.
     threads: u32 = 5,
-    /// How thick the mist at its foot is.
+    /// How thick the mist is where it strikes.
     mist: f32 = 0.1,
 };
 
@@ -49,25 +49,24 @@ pub const Uniform = extern struct {
     _pad1: u32 = 0,
 };
 
+comptime {
+    // As shaders/falls.slang reads them: 25 rows of four a path.
+    std.debug.assert(@sizeOf(falling.Path) == 25 * 16);
+}
+
 pub const max_strands = 64;
 pub const max_sheets = 64;
 const block = 256;
-const max_blocks = 512;
+const max_blocks = 768;
 const sheets_at = 4 * max_strands;
 const blocks_at = sheets_at + 4 * max_sheets;
-const gravity = 9.81;
-const terminal = 13.0;
+const paths_at = blocks_at + max_blocks;
 const sections = 12;
 /// Every drop is drawn where a metre is this many pixels or more, a share of them in proportion where it is fewer.
 const full_scale = 40.0;
 /// Seconds after which the shader's clock starts again, so that a drop's time keeps its precision.
 /// shortcut: the drops jump once each wrap, over an hour; blend two clocks if anyone sees it.
 const clock = 4096.0;
-
-/// Seconds to fall `h` metres against the air's drag: the inverse of the shader's `fallen`.
-pub fn fallTime(h: f32) f32 {
-    return terminal / gravity * std.math.acosh(@exp(@max(h, 0.01) * gravity / (terminal * terminal)));
-}
 
 /// The share of a strand's drops drawn where a metre is `px` pixels.
 fn keptShare(px: f32) f32 {
@@ -78,6 +77,8 @@ const own_bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .texture };
 
 pub const Falls = struct {
     strands: []const Strand,
+    /// The box round each strand's paths.
+    bounds: [][2]math.Vec3,
     sheets: []const Sheet,
     /// What the last `prepare` kept.
     drops: u32 = 0,
@@ -101,6 +102,7 @@ pub const Falls = struct {
         if (strands.len > max_strands or sheets.len > max_sheets or blocks > max_blocks) return error.TooMuchWater;
         var self: Falls = .{
             .strands = try allocator.dupe(Strand, strands),
+            .bounds = undefined,
             .sheets = undefined,
             .uniform = undefined,
             .data = undefined,
@@ -110,8 +112,14 @@ pub const Falls = struct {
         errdefer allocator.free(self.strands);
         self.sheets = try allocator.dupe(Sheet, sheets);
         errdefer allocator.free(self.sheets);
+        self.bounds = try allocator.alloc([2]math.Vec3, strands.len);
+        errdefer allocator.free(self.bounds);
         self.uniform = try d.createBuffer(.{ .size = @sizeOf(Uniform), .usage = .{ .uniform = true, .copy_dst = true } });
-        self.data = try d.createBuffer(.{ .size = (blocks_at + max_blocks) * 16, .usage = .{ .storage = true, .copy_dst = true } });
+        self.data = try d.createBuffer(.{ .size = paths_at * 16 + strands.len * @sizeOf(falling.Paths), .usage = .{ .storage = true, .copy_dst = true } });
+        for (strands, self.bounds, 0..) |s, *box, i| {
+            d.writeBuffer(self.data, paths_at * 16 + i * @sizeOf(falling.Paths), std.mem.asBytes(s.paths));
+            box.* = boundsOf(s);
+        }
         for (&self.pipelines, [_][]const u8{ @embedFile("shaders/falls"), @embedFile("shaders/falls_weather") }) |*p, code| {
             var desc: gpu.RenderPipelineDesc = .{
                 .module = try d.createShaderModule(code),
@@ -142,6 +150,7 @@ pub const Falls = struct {
 
     pub fn deinit(self: *Falls, allocator: std.mem.Allocator) void {
         allocator.free(self.strands);
+        allocator.free(self.bounds);
         allocator.free(self.sheets);
     }
 
@@ -163,23 +172,18 @@ pub const Falls = struct {
         self.strand_count = 0;
         self.sheet_count = 0;
         var blocks: u32 = 0;
-        for (self.strands, 0..) |s, i| {
-            const time = fallTime(s.from[1] - s.foot);
-            const speed = @sqrt(s.velocity[0] * s.velocity[0] + s.velocity[1] * s.velocity[1]);
-            const reach = 1.5 + s.width + (speed + 3 * s.spread) * time;
-            const min: math.Vec3 = .{ s.from[0] - reach, s.foot - 0.5, s.from[2] - reach };
-            const max: math.Vec3 = .{ s.from[0] + reach, s.from[1] + 0.5, s.from[2] + reach };
-            if (!inFrustum(min, max, v.planes)) continue;
-            const nearest = @min(@max(v.eye, min), max);
+        for (self.strands, self.bounds, 0..) |s, box, i| {
+            if (!inFrustum(box[0], box[1], v.planes)) continue;
+            const nearest = @min(@max(v.eye, box[0]), box[1]);
             const share = keptShare(v.proj_px / @max(math.length(nearest - v.eye), 0.1));
             const kept = @max(@as(f32, @floatFromInt(s.drops)) * share, @min(block, @as(f32, @floatFromInt(s.drops))));
             const k = self.strand_count;
             data[4 * k ..][0..4].* = .{
-                .{ s.from[0], s.from[1], s.from[2], s.width },
-                .{ s.velocity[0], s.velocity[1], s.spread, s.mist },
+                .{ s.velocity[0], s.velocity[1], s.width, s.spread },
+                .{ s.mist, @floatFromInt(@max(s.threads, 1)), @floatFromInt(i), @floatFromInt(s.drops) },
                 // As much water in fewer drops: each covers more, in both directions.
-                .{ time, s.foot, kept, @sqrt(1 / share) },
-                .{ @floatFromInt(@max(s.threads, 1)), @floatFromInt(i), @floatFromInt(s.drops), 0 },
+                .{ kept, @sqrt(1 / share), 0, 0 },
+                @splat(0),
             };
             const n: u32 = @intFromFloat(@ceil(kept / block));
             for (0..n) |b| data[blocks_at + blocks + b] = .{ @floatFromInt(k), @floatFromInt(b * block), 0, 0 };
@@ -230,15 +234,35 @@ pub const Falls = struct {
     }
 };
 
-test "a drop lands when its strand says, and far strands keep their water in fewer drops" {
-    for ([_]f32{ 0.5, 8, 12, 40 }) |h| {
-        const t = fallTime(h);
-        const down = terminal * terminal / gravity * @log(std.math.cosh(gravity * t / terminal));
-        try std.testing.expectApproxEqRel(h, down, 1e-3);
-        // Later than without the air.
-        try std.testing.expect(t >= @sqrt(2 * h / gravity) * 0.999);
-    }
+/// Round every stretch of the strand's paths, and what the shader strays from them by.
+fn boundsOf(s: Strand) [2]math.Vec3 {
+    var min: math.Vec3 = @splat(std.math.inf(f32));
+    var max: math.Vec3 = @splat(-std.math.inf(f32));
+    for (s.paths) |*p| for (p.steps, 0..) |step, i| {
+        if (step.start > p.life) break;
+        for ([_]f32{ step.start, @min(p.life, if (i + 1 < p.steps.len) p.steps[i + 1].start else p.life) }) |t| {
+            min = @min(min, step.place(t));
+            max = @max(max, step.place(t));
+        }
+    };
+    const stray: math.Vec3 = @splat(1 + s.width + 2 * s.spread);
+    return .{ min - stray, max + stray };
+}
+
+test "far strands keep their water in fewer drops, and the box holds the paths" {
     try std.testing.expectEqual(@as(f32, 1), keptShare(100));
     try std.testing.expectApproxEqAbs(@as(f32, 0.5), keptShare(full_scale / 2.0), 1e-6);
     try std.testing.expect(keptShare(0) > 0);
+    const Flat = struct {
+        pub fn hit(_: @This(), a: math.Vec3, b: math.Vec3) ?falling.Hit {
+            return if (b[1] < 0) .{ .share = a[1] / (a[1] - b[1]), .normal = .{ 0, 1, 0 } } else null;
+        }
+    };
+    var rng = std.Random.DefaultPrng.init(1);
+    const paths = falling.trace(.{ .from = .{ 0, 10, 0 }, .velocity = .{ 0.8, 0, 0 }, .width = 0.4, .spread = 0.4, .threads = 4 }, rng.random(), Flat{});
+    const box = boundsOf(.{ .paths = &paths, .velocity = .{ 0.8, 0 } });
+    for (&paths) |*p| for ([_]f32{ 0, 0.5, 1 }) |share| {
+        const at = p.place(p.life * share);
+        try std.testing.expect(@reduce(.And, at > box[0]) and @reduce(.And, at < box[1]));
+    };
 }

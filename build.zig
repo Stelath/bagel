@@ -21,6 +21,10 @@ pub const Game = struct {
     /// game names in `App.drawWorld`. Desktop builds install each beside the executable as `ground/<name>.bglm`;
     /// the browser build embeds it.
     ground: []const GroundSource = &.{},
+    /// Files a generator of the project's own writes at build time, which the game reads with `@embedFile(name)`.
+    data: []const Data = &.{},
+
+    pub const Data = struct { name: []const u8, file: std.Build.LazyPath };
 };
 
 /// One layer's textures, baked by tools/bake/ground.zig with the mesh bake's encoders and limits.
@@ -546,6 +550,7 @@ fn entryModule(
         .optimize = optimize,
         .imports = &.{.{ .name = "bagel", .module = bagel }},
     });
+    for (game.data) |d| game_module.addImport(d.name, b.createModule(.{ .root_source_file = d.file }));
 
     return b.createModule(.{
         .root_source_file = engine.path(entry),
