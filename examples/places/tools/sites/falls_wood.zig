@@ -59,14 +59,14 @@ pub fn place(s: *Scene) !void {
 
 /// Shares of what hangs over the edge, by the photo's column: beards of grass on the left and in the big mat at the
 /// right, leaves between them and round both ends.
-const Hanging = struct { until: f32, long: f32, mid: f32, short: f32, rust: f32, dead: f32, spill: f32, herb: f32 };
+const Hanging = struct { until: f32, long: f32, mid: f32, short: f32, rust: f32, dead: f32, spill: f32, light: f32, herb: f32, green: f32, lime: f32, gold: f32 };
 const hanging = [_]Hanging{
-    .{ .until = 0.285, .long = 0.02, .mid = 0.05, .short = 0.10, .rust = 0.03, .dead = 0, .spill = 0.62, .herb = 0.18 },
-    .{ .until = 0.40, .long = 0.20, .mid = 0.34, .short = 0.10, .rust = 0.28, .dead = 0.02, .spill = 0.04, .herb = 0.02 },
-    .{ .until = 0.53, .long = 0.22, .mid = 0.34, .short = 0.12, .rust = 0.20, .dead = 0.02, .spill = 0.06, .herb = 0.04 },
-    .{ .until = 0.665, .long = 0.10, .mid = 0.32, .short = 0.18, .rust = 0.05, .dead = 0.03, .spill = 0.18, .herb = 0.14 },
-    .{ .until = 0.84, .long = 0.34, .mid = 0.20, .short = 0.06, .rust = 0.10, .dead = 0.10, .spill = 0.08, .herb = 0.12 },
-    .{ .until = 9, .long = 0.06, .mid = 0.12, .short = 0.10, .rust = 0, .dead = 0, .spill = 0.52, .herb = 0.20 },
+    .{ .until = 0.285, .long = 0, .mid = 0.04, .short = 0.06, .rust = 0.02, .dead = 0, .spill = 0.40, .light = 0.20, .herb = 0.18, .green = 0.05, .lime = 0.03, .gold = 0.02 },
+    .{ .until = 0.40, .long = 0.04, .mid = 0.10, .short = 0.08, .rust = 0.10, .dead = 0.02, .spill = 0.03, .light = 0.04, .herb = 0.02, .green = 0.17, .lime = 0.17, .gold = 0.23 },
+    .{ .until = 0.53, .long = 0.06, .mid = 0.10, .short = 0.10, .rust = 0.08, .dead = 0.02, .spill = 0.04, .light = 0.05, .herb = 0.03, .green = 0.19, .lime = 0.15, .gold = 0.18 },
+    .{ .until = 0.665, .long = 0.03, .mid = 0.10, .short = 0.12, .rust = 0.03, .dead = 0.02, .spill = 0.18, .light = 0.12, .herb = 0.12, .green = 0.16, .lime = 0.08, .gold = 0.04 },
+    .{ .until = 0.84, .long = 0.08, .mid = 0.10, .short = 0.06, .rust = 0.06, .dead = 0.07, .spill = 0.18, .light = 0.10, .herb = 0.08, .green = 0.10, .lime = 0.07, .gold = 0.10 },
+    .{ .until = 9, .long = 0.03, .mid = 0.06, .short = 0.08, .rust = 0, .dead = 0, .spill = 0.42, .light = 0.12, .herb = 0.20, .green = 0.06, .lime = 0.03, .gold = 0 },
 };
 
 fn hang(s: *Scene) !void {
@@ -87,16 +87,16 @@ fn hang(s: *Scene) !void {
             // From below the rim up, so that each hides the roots of the one under it.
             if (clear < 0.1 and row < 2) continue;
             const tier = @as(f32, @floatFromInt(row)) - 1;
-            const out = 0.7 + belly - 0.5 * @abs(tier) + s.between(-0.12, 0.12);
+            const out = 0.45 + belly - 0.5 * @abs(tier) + s.between(-0.12, 0.12);
             const lip = falls.crest(0) - 0.45 + (if (tier < 0) @as(f32, 0.8) else 0.42) * tier + 0.4 * belly + s.between(-0.15, 0.15);
             var pick = s.between(0, 1);
-            const names = .{ "long", "mid", "short", "rust", "dead", "spill", "herb" };
+            const names = .{ "long", "mid", "short", "rust", "dead", "spill", "herb", "light", "green", "lime", "gold" };
             const kind: usize = inline for (names, 0..) |name, i| {
                 pick -= @field(share, name);
                 if (pick < 0) break i;
             } else 2;
             const short = clear < 0.35;
-            const kinds = [_][]const u8{ "turf_long", "turf_mid", "turf_short", "turf_rust", "turf_dead", "spill", "herb_tall" };
+            const kinds = [_][]const u8{ "turf_long", "turf_mid", "turf_short", "turf_rust", "turf_dead", "spill", "herb_tall", "spill_light", "turf_beard_green", "turf_beard_lime", "turf_beard_gold" };
             const chosen = if (short) 2 else kind;
             const right = e.p[0] + e.out[0] * out;
             const ahead = e.p[1] + e.out[1] * out;
@@ -110,6 +110,15 @@ fn hang(s: *Scene) !void {
             const scale = if (short) s.between(0.45, 0.7) else 0.6 * heavy + @max(0.6, 0.95 + 0.7 * noise.fbm(along / 2.3, 3.5, 72, 2, 0.5) + s.between(-0.2, 0.3));
             // They are grown with their lip 3 m over their origin.
             try s.add(kinds[chosen], right, ahead, .{ .level = true, .lift = lip - 3 * scale, .turn = turn, .scale = scale });
+        }
+        // Single tussocks stand out from the rest into the sun, at every height, and the falls come out between them.
+        const bearded: f32 = if (x > 0.27 and x < 0.53) 0.95 else if (x > 0.66 and x < 0.84) 0.7 else if (x > 0.53 and x < 0.66) 0.35 else 0;
+        if (clear > 0.3 and s.between(0, 1) < bearded) {
+            const beards = [_][]const u8{ "turf_beard_gold", "turf_beard_lime", "turf_beard_green", "turf_rust" };
+            const scale = s.between(0.7, 1.35);
+            const out = s.between(1.5, 2.2);
+            const down = s.between(0.1, 1.0) + 1.1 * noise.smoothstep(0.0, 0.4, noise.fbm(along / 2.7, 21.5, 74, 2, 0.5));
+            try s.add(beards[@intFromFloat(s.between(0, 3.99))], e.p[0] + out * e.out[0], e.p[1] + out * e.out[1], .{ .level = true, .lift = falls.crest(0) - down - 3 * scale, .turn = facing(e.out) + s.between(-0.6, 0.6), .scale = scale });
         }
         // Shrubs clothe the far end's face from the lip well down.
         if (x < 0.285) for (0..4) |row| {
@@ -129,12 +138,12 @@ fn crown(s: *Scene) !void {
     while (along < 132) : (along += 0.4) {
         const e = edge(along);
         for (0..2) |_| {
-            const back = s.between(0.7, 4.2);
+            const back = s.between(1.1, 4.4);
             const right = e.p[0] - e.out[0] * back;
             const ahead = e.p[1] - e.out[1] * back;
             const pick = s.between(0, 1);
-            const kind = if (pick < 0.62) "herb_tall" else if (pick < 0.80) "burdock" else if (pick < 0.92) "green_bush" else "herb_low";
-            const scale = s.between(0.75, 1.25) * @as(f32, if (pick >= 0.62 and pick < 0.80) 1.5 else 1);
+            const kind = if (pick < 0.44) "herb_tall" else if (pick < 0.60) "burdock" else if (pick < 0.80) "green_bush" else if (pick < 0.88) "yellow_bush" else if (pick < 0.94) "mugwort" else "herb_low";
+            const scale = s.between(0.7, 1.35) * @as(f32, if (pick >= 0.44 and pick < 0.60) 1.5 else if (pick >= 0.60 and pick < 0.88) 1.3 else 1);
             try s.add(kind, right, ahead, .{ .level = true, .lift = falls.crest(back), .turn = s.between(0, 6.28), .scale = scale });
         }
     }
@@ -162,7 +171,7 @@ fn crown(s: *Scene) !void {
     for (0..9) |_| {
         const e = edge(s.between(56, 110));
         const back = s.between(9, 26);
-        const kind = if (s.between(0, 1) < 0.5) "maple_dome" else "maple_layered";
+        const kind = if (s.between(0, 1) < 0.25) "maple_dome" else "maple_thin";
         try s.add(kind, e.p[0] - e.out[0] * back, e.p[1] - e.out[1] * back, .{ .turn = s.between(0, 6.28), .scale = s.between(0.4, 0.62) });
     }
 }

@@ -182,7 +182,7 @@ float3 waterLight(float3 p, float3 out_dir, float sun) {
     float forward = (1 - g * g) / (4 * PI * pow(1 + g * g - 2 * g * c, 1.5));
     float phase = 0.10 + 0.10 * (1 - c) + 0.8 * forward;
     float3 open = skyIrradiance(normalize(out_dir + float3(0, 0.6, 0)));
-    float3 ambient = lerp(giAt(p), open, 0.4);
+    float3 ambient = lerp(giAt(p), open, 0.6);
     return sky.sun_illuminance.rgb * sun * phase + ambient * (0.8 / PI);
 }
 
@@ -273,7 +273,7 @@ DropOut vs_drop(uint vid : SV_VertexID) {
 
     // Few large lumps and many small drops.
     float u = next(h);
-    float r = lerp(0.0042, 0.0125, u * u * u) * lerp(1, 0.45, fine) * s.grown * sqrt(fade);
+    float r = lerp(0.0036, 0.0125, u * u * u * u) * lerp(1, 0.45, fine) * s.grown * sqrt(fade);
     // Near the lip the lengths of a thread, drawn out as the water gains speed.
     float thin = 1 - loose;
     float half_length = r + 0.5 * SHUTTER * length(vel) + thin * 0.10;
@@ -297,7 +297,7 @@ DropOut vs_drop(uint vid : SV_VertexID) {
     float pixel = z / view.proj_px;
     float r_drawn = max(r, 0.55 * pixel);
     float l_drawn = max(half_length, 0.55 * pixel);
-    float cover = (r / r_drawn) * (half_length / l_drawn) * lerp(1, 0.3, thin) * smoothstep(0, 0.15, t) * (way.kind == ROCK ? 0.6 : 1);
+    float cover = (r / r_drawn) * (half_length / l_drawn) * lerp(1, 0.6, thin) * smoothstep(0, 0.15, t) * (way.kind == ROCK ? 0.6 : 1);
     float r_px = r_drawn / pixel;
     float4 clip = projectRelative(view, p - view.eye.xyz);
     int2 at = int2(float2(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5) * view.size);
@@ -416,7 +416,7 @@ HazeOut vs_haze(uint vid : SV_VertexID) {
         float w = s.width * 0.75 + s.spread * slip * 1.4 + 0.15 * t + 0.04;
         p = mid + normalize(cross(float3(0, 1, 0), to_eye)) * (w * x);
         o.uv = float2(x, t);
-        o.what = float4(0, float(i), min(s.drops * 1.8e-6 / max(w, 0.05), 0.11), w);
+        o.what = float4(0, float(i), min(s.drops * 4.5e-6 / max(w, 0.05), 0.36), w);
         o.colour = waterLight(mid, outward, sunAt(mid));
     } else {
         float slip = (1 - exp(-0.5 * path.strike)) / 0.5;
@@ -448,7 +448,7 @@ float4 fs_haze(HazeOut input) : SV_Target {
         float left = falls.time - t;
         float2 at = float2(input.uv.x * input.what.w * 9 + 40, left * 7);
         float streaks = valueNoise(at, 4096, 71 + salt) * 0.6 + valueNoise(at * float2(2.3, 2.9), 4096, 171 + salt) * 0.4;
-        float thick = input.what.z * smoothstep(0.02, 0.25, t) * smoothstep(0.25, 0.8, streaks) * body * soft;
+        float thick = input.what.z * smoothstep(0, 0.12, t) * smoothstep(0.1, 0.8, streaks) * body * body * soft;
         return float4(input.colour * thick, 1 + RESPONSIVE * sqrt(soft));
     }
     float e = dot(input.uv, input.uv);

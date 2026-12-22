@@ -22,11 +22,11 @@ UP = np.array([0.0, 0.0, 1.0])
 COLUMNS = {
     "green": ("#1d2e11", "#526e2c", "#84944a"),
     "deep": ("#121f0b", "#30501a", "#57772b"),
-    "lime": ("#2a3f14", "#758c38", "#a9ab58"),
+    "lime": ("#2c4315", "#7f983c", "#b6b75f"),
     "straw": ("#3f421c", "#8d8646", "#bfae74"),
     "rust": ("#434420", "#957543", "#b98a58"),
     "dead": ("#54452a", "#93805a", "#b9a67e"),
-    "gold": ("#45451a", "#857d33", "#a99a4d"),
+    "gold": ("#4c4a1c", "#9a8c3a", "#c4ae5c"),
     "stem": ("#33421a", "#5c7030", "#7f9040"),
     "twig": ("#3a2f20", "#5b4b33", "#6d6440"),
     "bark": ("#4d463b", "#6a6154", "#7d7465"),
@@ -377,7 +377,7 @@ def herb(seed, stems, height, cells, pink=False):
     return g
 
 
-def spill(seed, stems, long):
+def spill(seed, stems, long, cells=(0, 1, 4, 7, 7, 1)):
     """Shrubs and ivy that grow over the edge and hang."""
     g = Plant(seed)
     u = g.rng.uniform
@@ -385,7 +385,7 @@ def spill(seed, stems, long):
         root = np.array([u(-0.9, 0.9), u(0.0, 0.5), LIP - 0.05])
         path = stalk(g, root, -math.pi / 2 + g.rng.normal(0, 0.5), u(0.3, 1.2), long * u(0.4, 1.0), u(1.9, 2.7), 9)
         g.tube(path, np.linspace(0.007, 0.002, 9), "twig")
-        leafy(g, path, 0.062, 0.095, OVAL, [0, 1, 4, 7, 7, 1], sky=0.8, start=0.05, middle=root + [0, 0.6, -0.9], taper=0.2)
+        leafy(g, path, 0.062, 0.095, OVAL, cells, sky=0.8, start=0.05, middle=root + [0, 0.6, -0.9], taper=0.2)
     return g
 
 
@@ -615,16 +615,21 @@ def maple_atlas(folder, maple):
 
 
 PLANTS = {
-    "turf_long": lambda _: mane(1, 1.8, 3.3, 900, 8, [("green", 0.46), ("deep", 0.10), ("lime", 0.18), ("straw", 0.18), ("rust", 0.08)]),
-    "turf_mid": lambda _: mane(2, 1.6, 2.2, 760, 8, [("green", 0.46), ("deep", 0.08), ("lime", 0.26), ("straw", 0.14), ("rust", 0.06)]),
-    "turf_short": lambda _: mane(3, 1.3, 1.2, 640, 9, [("green", 0.52), ("deep", 0.14), ("lime", 0.28), ("straw", 0.06)]),
-    "turf_rust": lambda _: mane(4, 1.5, 2.6, 860, 7, [("rust", 0.34), ("straw", 0.30), ("green", 0.24), ("lime", 0.12)], plumes=0.35),
+    "turf_long": lambda _: mane(1, 1.8, 3.3, 900, 8, [("green", 0.46), ("deep", 0.10), ("lime", 0.18), ("straw", 0.18), ("rust", 0.08)], reach=0.7),
+    "turf_mid": lambda _: mane(2, 1.6, 2.2, 760, 8, [("green", 0.46), ("deep", 0.08), ("lime", 0.26), ("straw", 0.14), ("rust", 0.06)], reach=0.6),
+    "turf_short": lambda _: mane(3, 1.3, 1.2, 640, 9, [("green", 0.52), ("deep", 0.14), ("lime", 0.28), ("straw", 0.06)], reach=0.6),
+    "turf_rust": lambda _: mane(4, 1.5, 2.6, 860, 7, [("rust", 0.34), ("straw", 0.30), ("green", 0.24), ("lime", 0.12)], reach=0.6, plumes=0.35),
+    # Single tussocks that hang straight down, each of its own colour.
+    "turf_beard_green": lambda _: mane(21, 0.85, 1.9, 760, 5, [("green", 0.62), ("deep", 0.16), ("lime", 0.22)], reach=0.35, plumes=0.4),
+    "turf_beard_lime": lambda _: mane(22, 0.75, 1.5, 700, 5, [("lime", 0.62), ("green", 0.26), ("gold", 0.12)], reach=0.4, plumes=0.45),
+    "turf_beard_gold": lambda _: mane(23, 0.8, 1.7, 740, 4, [("gold", 0.44), ("straw", 0.28), ("lime", 0.20), ("rust", 0.08)], reach=0.35, plumes=0.5),
     "turf_dead": lambda _: mane(6, 1.0, 2.0, 620, 6, [("dead", 0.62), ("straw", 0.38)], reach=0.7, plumes=0.5),
     "moss": lambda _: mane(7, 0.8, 0.42, 620, 8, [("gold", 0.34), ("lime", 0.20), ("rust", 0.10), ("green", 0.36)], thick=0.007, reach=0.35, lip=0.12, plumes=0.0),
     "herb_tall": lambda _: herb(11, 15, 1.25, [0, 1, 7, 5, 1]),
     "herb_low": lambda _: herb(12, 13, 0.55, [1, 5, 7, 0, 5]),
     "herb_pink": lambda _: herb(13, 6, 0.85, [1, 5, 7], pink=True),
     "spill": lambda _: spill(14, 24, 2.3),
+    "spill_light": lambda _: spill(24, 26, 1.7, [1, 2, 5, 5, 7]),
     "yellow_bush": lambda _: bush(15, 26, 1.25, 0.066, [2, 3, 2, 6, 5, 1, 0]),
     "green_bush": lambda _: bush(16, 24, 1.5, 0.085, [1, 5, 7, 5, 2]),
     "maple_shoot": lambda maple: shoot(17, 2.05, 0.145, [1, 1, 1, 2, 1, 0], 13, maple_leaf(maple.edge(0.03), (1.0,))),
