@@ -25,8 +25,8 @@ LOBED = [(0.0, 0.02), (0.18, 0.05), (0.32, 0.31), (0.38, 0.10), (0.64, 0.34), (0
 FLOWER = [(0.0, 0.05), (0.3, 0.36), (0.7, 0.36), (1.0, 0.0)]
 SHAPES = [HEART, OVAL, STRAP, LOBED, FLOWER, OVAL, LOBED]
 # sRGB of the sunlit leaf, of its veins, and the veins' rise from the midrib.
-PAINT = [((60, 77, 48), (86, 100, 68), 0.8), ((42, 58, 22), (74, 86, 42), 0.9), ((68, 96, 24), (98, 124, 46), 0.0), ((60, 78, 32), (90, 108, 56), 1.1), ((196, 198, 160), (176, 178, 128), 0.6), ((82, 98, 56), (108, 120, 76), 0.9), ((98, 146, 24), (126, 168, 48), 1.1)]
-SHADE = 0.32
+PAINT = [((60, 77, 48), (86, 100, 68), 0.8), ((42, 58, 22), (74, 86, 42), 0.9), ((68, 96, 24), (98, 124, 46), 0.0), ((50, 66, 28), (78, 94, 48), 1.1), ((164, 168, 122), (146, 150, 100), 0.6), ((82, 98, 56), (108, 120, 76), 0.9), ((98, 146, 24), (126, 168, 48), 1.1)]
+SHADE = 0.26
 
 
 def noise(rng, h, w, cells):
@@ -66,6 +66,9 @@ def atlas(folder):
         lines = np.clip(rib + 0.55 * veins, 0, 1)[..., None]
         c = np.array(leaf) * (1 - lines) + np.array(vein) * lines
         c = c * (1 + 0.10 * grain + 0.16 * blotch)[..., None] + np.array([16, 4, -8]) * np.clip(blotch - 0.35, 0, 1)[..., None]
+        # Little light reaches the foot of a leaf inside a clump, and least of all the foot of a blade.
+        foot, reach = (0.12, 0.8) if r == 2 else (0.45, 0.6)
+        c = c * (foot + (1 - foot) * np.clip(along / reach, 0, 1))[..., None]
         here = row == r
         colour[here] = (c * np.where(right, SHADE, 1)[..., None])[here]
         height[here] = (2.2 * rib + 1.3 * veins + 0.5 * grain)[here]
@@ -187,7 +190,7 @@ def bush(seed, stems=18, height=0.95, leaf=0.16, gap=0.058, kind=1, flowers=0):
             i = min(int(f), 4)
             p = path[i].lerp(path[i + 1], f - i)
             turn = yaw + (1.25 if k % 2 else -1.25) + u(-0.6, 0.6)
-            low = t < 0.5 or (out < 0.45 and t < 0.72)
+            low = t < 0.62 or (out < 0.45 and t < 0.8)
             g.leaf(kind, p, turn, u(0.0, 0.75), leaf * u(0.7, 1.2), bend=u(0.5, 1.3), fold=u(0.15, 0.45), roll=u(-0.5, 0.5), shaded=int(low))
         g.leaf(kind, path[-1], yaw, 0.2, leaf, bend=0.8)
         for k in range(flowers):
@@ -204,7 +207,7 @@ def strapleaf(seed, leaves=38):
         out = (i + 0.5) / leaves
         yaw = i * 2.39996 + u(-0.4, 0.4)
         root = Vector((0.07 * out * math.cos(yaw), 0.07 * out * math.sin(yaw), -0.02))
-        g.leaf(2, root, yaw, 1.45 - 0.7 * out + u(-0.12, 0.12), u(0.42, 0.68), bend=u(1.0, 2.3), fold=0.5, roll=u(-0.2, 0.2), shaded=int(out > 0.6), wide=u(0.85, 1.25))
+        g.leaf(2, root, yaw, 1.45 - 0.7 * out + u(-0.12, 0.12), u(0.42, 0.68), bend=u(1.0, 2.3), fold=0.5, roll=u(-0.2, 0.2), shaded=int(i % 2), wide=u(0.85, 1.25))
     return g
 
 
@@ -221,7 +224,7 @@ def herb(seed, kind=3, stems=11, height=0.46, leaf=0.13):
             t = 0.15 + 0.85 * (k + 0.5) / 8
             f = t * 3
             i = min(int(f), 2)
-            g.leaf(kind, path[i].lerp(path[i + 1], f - i), yaw + k * 2.4, u(0.1, 0.8), leaf * u(0.77, 1.23) * (1.15 - 0.4 * t), bend=u(0.4, 1.1), fold=0.2, roll=u(-0.3, 0.3), shaded=int(t < 0.45))
+            g.leaf(kind, path[i].lerp(path[i + 1], f - i), yaw + k * 2.4, u(0.1, 0.8), leaf * u(0.77, 1.23) * (1.15 - 0.4 * t), bend=u(0.4, 1.1), fold=0.2, roll=u(-0.3, 0.3), shaded=int(t < 0.6))
     return g
 
 
@@ -245,7 +248,7 @@ def main():
     m.use_backface_culling = False
     nodes, links = m.node_tree.nodes, m.node_tree.links
     shader = nodes["Principled BSDF"]
-    shader.inputs["Roughness"].default_value = 0.72
+    shader.inputs["Roughness"].default_value = 0.85
     a, b, bump = nodes.new("ShaderNodeTexImage"), nodes.new("ShaderNodeTexImage"), nodes.new("ShaderNodeNormalMap")
     a.image, b.image = colour, normal
     links.new(a.outputs["Color"], shader.inputs["Base Color"])

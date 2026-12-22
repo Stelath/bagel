@@ -81,8 +81,8 @@ fn undergrow(app: *bagel.App, w: *bagel.World, mask: []u8, meadow: []const u8, g
     }.of;
     for (mask, meadow, gravel, 0..) |*m, grass, stones, i| m.* = if (away(i) > 48) 0 else (255 -| grass -| stones *| 12) *| 3;
     try app.addGroundCover(mask, &.{
-        .{ .mesh = strapleaf, .rule = .{ .groups = 90, .copies = 2, .radius = 0.45, .scale = 1.35, .max_slope = 0.95, .seed = 18 } },
-        .{ .mesh = thicket, .rule = .{ .groups = 11, .copies = 2, .radius = 0.7, .scale = 0.95, .max_slope = 0.95, .seed = 19 } },
+        .{ .mesh = strapleaf, .rule = .{ .groups = 100, .copies = 2, .radius = 0.45, .scale = 1.35, .max_slope = 0.95, .seed = 18 } },
+        .{ .mesh = thicket, .rule = .{ .groups = 15, .copies = 2, .radius = 0.7, .scale = 0.95, .max_slope = 0.95, .seed = 19 } },
         .{ .mesh = mugwort, .rule = .{ .groups = 9, .copies = 2, .radius = 0.6, .scale = 1.25, .max_slope = 0.95, .seed = 20 } },
         .{ .mesh = burdock, .rule = .{ .groups = 13, .scale = 1.45, .max_slope = 0.95, .seed = 21 } },
         .{ .mesh = cushion, .rule = .{ .groups = 4, .copies = 4, .radius = 0.55, .scale = 1.8, .max_slope = 0.95, .seed = 25 } },
