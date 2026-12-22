@@ -222,6 +222,15 @@ pub fn worldFormatModule(b: *std.Build) *std.Build.Module {
     return worldFormat(b, b.dependencyFromBuildZig(@This(), .{}).builder);
 }
 
+/// The parts of the engine that need no GPU (src/headless.zig), for a project's tests to import as `@import("bagel")`.
+pub fn headlessModule(b: *std.Build) *std.Build.Module {
+    const engine = b.dependencyFromBuildZig(@This(), .{}).builder;
+    return b.createModule(.{ .root_source_file = engine.path("src/headless.zig"), .imports = &.{
+        .{ .name = "world_format", .module = worldFormat(b, engine) },
+        .{ .name = "baked", .module = bakedModule(b, engine) },
+    } });
+}
+
 fn worldFormat(b: *std.Build, engine: *std.Build) *std.Build.Module {
     return b.createModule(.{ .root_source_file = engine.path("src/world/format.zig") });
 }

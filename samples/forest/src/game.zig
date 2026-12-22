@@ -2,8 +2,14 @@
 const bagel = @import("bagel");
 const reserve = @import("reference.zig");
 const camera = @import("camera.zig");
+const sound = @import("sound.zig");
 
 pub const update = camera.update;
+
+/// Called by the entry point once a frame of a run with sound, after the camera has moved.
+pub fn listen(app: *bagel.App, dt: f32) void {
+    sound.update(app, camera.walking, dt);
+}
 
 /// Trees and shrubs draw from their instances nearer than this, past about 440 m as voxels, and over the engine's
 /// 100 m band after it, which the regions kept loaded reach to and no further; past it trees draw from the world's
@@ -89,4 +95,5 @@ pub fn init(app: *bagel.App) !void {
         app.environment.exposure = app.environment.meteredExposure();
     }
     camera.init(app, world, reference);
+    try sound.init(app, world, reference);
 }

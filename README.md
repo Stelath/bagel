@@ -168,4 +168,4 @@ Far away, a baked mesh is drawn from a voxel form baked beside its clusters, whi
 
 - [Build plan](docs/plan.md): decisions, layout and milestones.
 - [Forest rendering](docs/forest-rendering.md): how the image is made, measurements and limits.
-- [Audio plan](docs/audio.md): the proposed mixer and recording path.
+- [Audio](docs/audio.md): the mixer, the forest's sounds and recording them.
