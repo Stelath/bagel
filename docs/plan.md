@@ -1808,6 +1808,32 @@ An additional Fast trial at 62.5% scale gave 9.37, 7.54 and 6.04 ms at 1080p out
 
 The [reference build](../samples/forest/README.md#summer-reference-environment) uses a seed-one, million-tree world. Keep downloaded scans and generated art outside Git. Use cameras 0 and 1 for eye-level comparisons and cameras 2 through 4 for the banks, the open hillside and the trail. Capture at native quality with fixed time, weather and camera, then compare moving shots before making geometry or resolution tradeoffs.
 
+### Full crowns, a mixed meadow and sound, 21 December 2026
+
+The places that recreate a reference clip (views 9 to 18) got four trees grown in Blender (`tools/grow_tree.py`), six low plants (`tools/grow_undergrowth.py`), five meadow plants (`tools/meadow_plants.py`), a sward of several kinds of blade, a new cloud map and closed woods of fewer, wider crowns. The detail tone curve lost a bluish floor of about ten levels in the shade. The forest also has [sound](audio.md).
+
+Median frame intervals, M1 Pro, Metal, High, offscreen, 300 frames, before the pass and after it. The moving runs add `--move 0.05,0,0.05,0.002`.
+
+| Output | View | Before | After |
+|---|---|---:|---:|
+| 1920×1080 | 0 valley | 18.4 ms | 19.3 ms |
+| 1920×1080 | 1 woodland | 21.5 ms | 21.5 ms |
+| 1920×1080 | 2 stream | 20.2 ms | 20.6 ms |
+| 1920×1080 | 9 overlook | 21.7 ms | 20.6 ms |
+| 1920×1080 | 12 hillside | 14.4 ms | 15.5 ms |
+| 1920×1080 | 13 lone tree | 16.8 ms | 16.3 ms |
+| 1920×1080 | 16 bank | 24.5 ms | 24.9 ms |
+| 1920×1080 | 18 gully | 20.7 ms | 21.6 ms |
+| 1920×1080, moving | 9 | 23.5 ms | 21.7 ms |
+| 1920×1080, moving | 16 | 24.7 ms | 24.9 ms |
+| 1920×1080, moving | 1 | 21.6 ms | 21.9 ms |
+| 2560×1440 | 9 | 33.4 ms | 31.0 ms |
+| 2560×1440 | 16 | 38.6 ms | 39.1 ms |
+
+- The slowest frame of each run is the first, which builds the geometry stream: 1.6 to 2.2 s, for 0.8 to 0.9 s before, as there are more meshes. The 99th percentile while moving is 46 to 60 ms, for 35 to 57 ms before.
+- The self-test passed 676 checks in the reference world and 379 in the default one, each on Metal and on MoltenVK. No RTX or Radeon hardware was measured.
+- Still behind the clip: the woods behind the bank are darker and the sky over it paler, its gravel is pinker and its undergrowth browner, the far meadow is smoother, and the bank's beeches show gaps between their layers. The brook at the bank is heard but not drawn.
+
 ### Woodland and meadow visual pass
 
 - The eroded base and stream network guide the new watershed, terraces, cliff outcrops and species distribution. The reference scene preserves a low bank and blends the hills into the surrounding terrain. Litter remains visible in wet woods. Root fans and branches follow the ground normal.
