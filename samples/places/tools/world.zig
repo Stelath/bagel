@@ -258,6 +258,7 @@ pub fn main(init: std.process.Init) !u8 {
 test {
     _ = @import("surface.zig");
     _ = site;
+    _ = @import("sites/falls_wood.zig");
 }
 
 test "each camera stands on dry ground, and the beach meets the sea on its left" {

@@ -3,6 +3,7 @@
 const std = @import("std");
 const bagel = @import("bagel");
 const math = bagel.math;
+const plants = @import("plants.zig");
 
 /// Where a camera stands, as its site's frame in tools/sites, and the light there.
 const Stop = struct {
@@ -24,7 +25,7 @@ const degrees = std.math.rad_per_deg;
 const stops = [_]Stop{
     .{ .x = 60, .z = 330, .yaw = -2.478, .eye = 1.65, .pitch = 2.1 * degrees, .fov = 28.4 * degrees, .hour = 18.354, .day = 208, .latitude = 45 },
     .{ .x = 40, .z = -330, .yaw = -0.12, .eye = 1.7, .pitch = -0.5 * degrees, .fov = 39 * degrees, .hour = 12.979, .day = 224, .latitude = 45, .weather = .overcast },
-    .{ .x = 300, .z = 60, .yaw = 0.4, .eye = 1.65, .pitch = 7.5 * degrees, .fov = 34.6 * degrees, .hour = 15, .day = 200, .latitude = 45 },
+    .{ .x = 300, .z = 60, .yaw = 3.51, .eye = 1.65, .pitch = 7.5 * degrees, .fov = 34.6 * degrees, .hour = 14.6, .day = 230, .latitude = 45, .compensation = 1 },
 };
 
 var world: *bagel.World = undefined;
@@ -38,7 +39,7 @@ pub fn init(app: *bagel.App) !void {
     defer app.allocator.free(kinds);
     for (kinds, 0..) |*k, i| {
         const name = world.index.kinds.get(i);
-        k.* = .{ .kind = name, .mesh = name, .wind = .{ .wood = .wood, .foliage = .foliage } };
+        k.* = plants.drawing(name) orelse .{ .kind = name, .mesh = name, .wind = .{ .wood = .wood, .foliage = .foliage } };
     }
     try app.drawWorld(.{ .kinds = kinds, .ground = &.{
         .{ .set = "sand", .map = "ground_sand", .excludes_grass = true, .relief = 0.03 },

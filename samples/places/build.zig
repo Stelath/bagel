@@ -10,6 +10,32 @@ const Mesh = struct {
 
 const meshes = [_]Mesh{
     .{ .name = "conifer", .file = "converted/conifer.glb" },
+    // The falls' plants, by tools/grow_falls.sh, and some of the forest's.
+    .{ .name = "turf_long", .file = "converted/places/turf_long.glb", .source = .{ .foliage_error = 0.7 } },
+    .{ .name = "turf_mid", .file = "converted/places/turf_mid.glb", .source = .{ .foliage_error = 0.7 } },
+    .{ .name = "turf_short", .file = "converted/places/turf_short.glb", .source = .{ .foliage_error = 0.7 } },
+    .{ .name = "turf_rust", .file = "converted/places/turf_rust.glb", .source = .{ .foliage_error = 0.7 } },
+    .{ .name = "turf_dead", .file = "converted/places/turf_dead.glb", .source = .{ .foliage_error = 0.7 } },
+    .{ .name = "moss", .file = "converted/places/moss.glb", .source = .{ .foliage_error = 1 } },
+    .{ .name = "herb_tall", .file = "converted/places/herb_tall.glb", .source = .{ .foliage_error = 1 } },
+    .{ .name = "herb_low", .file = "converted/places/herb_low.glb", .source = .{ .foliage_error = 2 } },
+    .{ .name = "herb_pink", .file = "converted/places/herb_pink.glb", .source = .{ .foliage_error = 1 } },
+    .{ .name = "spill", .file = "converted/places/spill.glb", .source = .{ .foliage_error = 1 } },
+    .{ .name = "yellow_bush", .file = "converted/places/yellow_bush.glb", .source = .{ .foliage_error = 1.2 } },
+    .{ .name = "green_bush", .file = "converted/places/green_bush.glb", .source = .{ .foliage_error = 2 } },
+    .{ .name = "maple_shoot", .file = "converted/places/maple_shoot.glb", .source = .{ .foliage_error = 2 } },
+    .{ .name = "maple_sapling", .file = "converted/places/maple_sapling.glb", .source = .{ .foliage_error = 2 } },
+    .{ .name = "maple_front", .file = "converted/places/maple_front.glb" },
+    .{ .name = "old_spruce", .file = "converted/places/old_spruce.glb", .source = .{ .foliage_error = 0.7 } },
+    .{ .name = "dead_trunk", .file = "converted/places/dead_trunk.glb", .source = .{ .max_texture_size = 1024 } },
+    .{ .name = "maple_dome", .file = "converted/places/maple_dome.glb", .source = .{ .foliage_error = 2.5, .wood_error = 3, .max_texture_size = 1024 } },
+    .{ .name = "maple_thin", .file = "converted/places/maple_thin.glb", .source = .{ .foliage_error = 2, .wood_error = 3, .max_texture_size = 1024 } },
+    .{ .name = "maple_layered", .file = "converted/places/maple_layered.glb", .source = .{ .foliage_error = 3, .wood_error = 3, .max_texture_size = 1024 } },
+    .{ .name = "maple_yellow", .file = "converted/places/maple_yellow.glb", .source = .{ .foliage_error = 3, .wood_error = 3, .max_texture_size = 1024 } },
+    .{ .name = "maple_bush", .file = "converted/places/maple_bush.glb", .source = .{ .foliage_error = 3, .wood_error = 3, .max_texture_size = 1024 } },
+    .{ .name = "burdock", .file = "converted/undergrowth/burdock.glb", .source = .{ .foliage_error = 2 } },
+    .{ .name = "mugwort", .file = "converted/undergrowth/mugwort.glb", .source = .{ .foliage_error = 2 } },
+    .{ .name = "cushion", .file = "converted/undergrowth/cushion.glb", .source = .{ .foliage_error = 2 } },
 };
 
 pub fn build(b: *std.Build) void {
