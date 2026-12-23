@@ -6,6 +6,7 @@
 //! Options, each before the input:
 //!   --node NAME              glTF: only this node and its children, standing at the origin (see gltf.Options.node)
 //!   --alpha MATERIAL=IMAGE   glTF: a greyscale PNG or JPEG becomes the alpha of the material's base colour; repeatable
+//!   --material MATERIAL=FOLDER  glTF: the folder's color.png, normal.png and roughness.png become the material's textures; repeatable
 //!   --max-texture-size N     textures larger than N are halved until they fit (default 4096)
 //!   --triangle-budget N      a mesh of more triangles is simplified to about N before its hierarchy is built
 //!   --foliage-error X        foliage clusters' errors are divided by X, so they draw coarser sooner (default 1.5)
@@ -17,13 +18,14 @@ const bake = @import("bake.zig");
 const gltf = @import("gltf.zig");
 const obj = @import("obj.zig");
 
-const usage = "usage: bake [--node NAME] [--alpha MATERIAL=IMAGE]... [--max-texture-size N] [--triangle-budget N] [--foliage-error X] [--wood-error X] <input.gltf|input.glb|input.obj> <output> [depfile]\n";
+const usage = "usage: bake [--node NAME] [--alpha MATERIAL=IMAGE]... [--material MATERIAL=FOLDER]... [--max-texture-size N] [--triangle-budget N] [--foliage-error X] [--wood-error X] <input.gltf|input.glb|input.obj> <output> [depfile]\n";
 
 pub fn main(init: std.process.Init) !u8 {
     const arena = init.arena.allocator();
     const all = try init.minimal.args.toSlice(arena);
     var options: gltf.Options = .{};
     var masks: std.ArrayList(gltf.AlphaMask) = .empty;
+    var made: std.ArrayList(gltf.Made) = .empty;
     var max_texture_size: u32 = bake.default_max_texture_size;
     var triangle_budget: ?usize = null;
     var foliage_error: f32 = bake.default_foliage_error;
@@ -34,13 +36,15 @@ pub fn main(init: std.process.Init) !u8 {
         const value = all[at + 1];
         if (std.mem.eql(u8, name, "--node")) {
             options.node = value;
-        } else if (std.mem.eql(u8, name, "--alpha")) {
-            // The first '=' splits, so the image's path may hold one.
+        } else if (std.mem.eql(u8, name, "--alpha") or std.mem.eql(u8, name, "--material")) {
+            // The first '=' splits, so the path may hold one.
             const split = std.mem.indexOfScalar(u8, value, '=') orelse {
-                std.debug.print("bake: --alpha {s}: not MATERIAL=IMAGE\n", .{value});
+                std.debug.print("bake: {s} {s}: not MATERIAL=PATH\n", .{ name, value });
                 return 2;
             };
-            try masks.append(arena, .{ .material = value[0..split], .path = value[split + 1 ..] });
+            if (std.mem.eql(u8, name, "--alpha")) {
+                try masks.append(arena, .{ .material = value[0..split], .path = value[split + 1 ..] });
+            } else try made.append(arena, .{ .material = value[0..split], .folder = value[split + 1 ..] });
         } else if (std.mem.eql(u8, name, "--foliage-error") or std.mem.eql(u8, name, "--wood-error")) {
             const x = std.fmt.parseFloat(f32, value) catch 0;
             if (!(x > 0 and std.math.isFinite(x))) {
@@ -61,6 +65,7 @@ pub fn main(init: std.process.Init) !u8 {
         }
     }
     options.alpha_masks = masks.items;
+    options.made = made.items;
     const args = all[at..];
     if (args.len != 2 and args.len != 3) {
         std.debug.print(usage, .{});
@@ -77,8 +82,8 @@ pub fn main(init: std.process.Init) !u8 {
     var notes: []const []const u8 = &.{};
     var material_names: []const []const u8 = &.{};
     var input: bake.Input = if (std.ascii.eqlIgnoreCase(extension, ".obj")) blk: {
-        if (options.node != null or options.alpha_masks.len > 0) {
-            std.debug.print("bake: {s}: --node and --alpha are for glTF only\n", .{path});
+        if (options.node != null or options.alpha_masks.len > 0 or options.made.len > 0) {
+            std.debug.print("bake: {s}: --node, --alpha and --material are for glTF only\n", .{path});
             return 2;
         }
         const text = cwd.readFileAlloc(io, path, arena, .unlimited) catch |err| {

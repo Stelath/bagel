@@ -165,6 +165,8 @@ Far away, a baked mesh is drawn from a voxel form baked beside its clusters, whi
 
 A game picks packages for the parts of the renderer, or writes its own: `.use = &.{bagel.cel}` in `build.zig` shades everything as a cartoon and keeps the engine's shadows, bounced light and fog. Two packages for one part stop the build unless the game says what to make of them. See [docs/packages.md](docs/packages.md).
 
+Textures can be made from code instead of downloaded: a short Zig file says how a surface is built up, and `bagel.makeMaterial` runs it when the game is built. See [docs/materials.md](docs/materials.md).
+
 ## Layout
 
 | Folder | What it holds |
@@ -175,12 +177,14 @@ A game picks packages for the parts of the renderer, or writes its own: `.use = 
 | `src/world`, `src/platform`, `src/math`, `src/entry` | World streaming and scatter, windows and input, maths, the desktop and browser entry points |
 | `shaders` | Slang shaders for every backend, and Metal's mesh shaders |
 | `tools/bake` | The mesh, texture and ground baker, run at build time |
+| `tools/material` | Textures from code: what a material file imports, run at build time |
 | `web` | The browser page and its host functions |
-| `examples` | [forest](examples/forest/README.md), [places](examples/places/README.md) and [minimal](examples/minimal/game.zig) with no assets |
+| `examples` | [forest](examples/forest/README.md), [places](examples/places/README.md), [materials](examples/materials/README.md) and [minimal](examples/minimal/game.zig) with no assets |
 
 ## Docs
 
 - [Build plan](docs/plan.md): decisions, layout and milestones.
+- [Materials](docs/materials.md): textures from code.
 - [Packages](docs/packages.md): changing how surfaces and the air look, with yours or the engine's.
 - [Forest rendering](docs/forest-rendering.md): how the image is made, measurements and limits.
 - [Water](docs/water.md): the sea, streams and falls, and what moves them.

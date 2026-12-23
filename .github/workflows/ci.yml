@@ -67,6 +67,10 @@ jobs:
         working-directory: examples/minimal
         run: zig build install web
 
+      - name: Material made from code
+        working-directory: examples/materials
+        run: zig build
+
       - name: Forest sample, native build
         working-directory: examples/forest
         run: zig build

@@ -69,6 +69,8 @@ pub const MeshSource = struct {
     node: ?[]const u8 = null,
     /// glTF only: greyscale images that become the alpha of a material's base colour texture (`--alpha`).
     alpha_masks: []const AlphaMask = &.{},
+    /// glTF only: textures from code that take the place of the ones a material of the file has (`--material`).
+    materials: []const MaterialUse = &.{},
     /// Textures larger than this are halved until they fit (`--max-texture-size`, 4096 by default). The browser
     /// build bakes them again at most `web_max_texture_size`.
     max_texture_size: ?u32 = null,
@@ -82,6 +84,25 @@ pub const MeshSource = struct {
     wood_error: ?f32 = null,
 
     pub const AlphaMask = struct { material: []const u8, image: std.Build.LazyPath };
+    pub const MaterialUse = struct { material: []const u8, textures: Material };
+};
+
+/// A material's textures, made from code by `makeMaterial`: color.png, normal.png, roughness.png and height.png, as
+/// `GroundSource` describes them.
+pub const Material = struct {
+    folder: std.Build.LazyPath,
+
+    /// The four as a layer of a world's ground, one tile `size` metres across.
+    pub fn ground(m: Material, b: *std.Build, name: []const u8, size: f32) GroundSource {
+        return .{
+            .name = name,
+            .size = size,
+            .base_color = m.folder.path(b, "color.png"),
+            .normal = m.folder.path(b, "normal.png"),
+            .roughness = m.folder.path(b, "roughness.png"),
+            .height = m.folder.path(b, "height.png"),
+        };
+    }
 };
 
 /// The browser build's texture limit: game.wasm embeds the meshes, and a browser without BC textures holds them
@@ -119,6 +140,8 @@ pub fn build(b: *std.Build) void {
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = tests })).step);
     // tools/bake/ground.zig's too, which shares bake.zig.
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "bake-test", .root_module = tool })).step);
+    const material = b.createModule(.{ .root_source_file = b.path("tools/material/material.zig"), .target = b.graph.host });
+    step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "material-test", .root_module = material })).step);
     // Every pass that calls a part, with a package in place of each: one surface for near and far, two airs at once.
     const packaged = partsModule(b, &.{ cel, haze, haze }, .{ .air = .stack });
     for (std.enums.values(Gpu)) |gpu| for ([_][]const u8{ "resolve", "canopy", "water", "falls" }) |name| {
@@ -186,6 +209,10 @@ fn bakeRun(b: *std.Build, tool: *std.Build.Step.Compile, mesh: MeshSource, max_t
         run.addArg("--alpha");
         run.addPrefixedFileArg(b.fmt("{s}=", .{m.material}), m.image);
     }
+    for (mesh.materials) |m| {
+        run.addArg("--material");
+        run.addPrefixedDirectoryArg(b.fmt("{s}=", .{m.material}), m.textures.folder);
+    }
     if (max_texture_size) |n| run.addArgs(&.{ "--max-texture-size", b.fmt("{d}", .{n}) });
     if (mesh.triangle_budget) |n| run.addArgs(&.{ "--triangle-budget", b.fmt("{d}", .{n}) });
     if (mesh.foliage_error) |e| run.addArgs(&.{ "--foliage-error", b.fmt("{d}", .{e}) });
@@ -195,6 +222,36 @@ fn bakeRun(b: *std.Build, tool: *std.Build.Step.Compile, mesh: MeshSource, max_t
     // Lists the files a glTF refers to, so changing one bakes again.
     _ = run.addDepFileOutputArg(b.fmt("{s}.d", .{mesh.name}));
     return blob;
+}
+
+/// Runs `recipe`, a Zig file of the project's own that says how a surface is made (tools/material/material.zig), on the
+/// build machine, and returns its textures, `texels` a side: for `MeshSource.materials`, or for a world's ground with
+/// `Material.ground`. It runs again only when the recipe changes.
+pub fn makeMaterial(b: *std.Build, recipe: std.Build.LazyPath, texels: u32) Material {
+    const engine = b.dependencyFromBuildZig(@This(), .{}).builder;
+    const kit = materialModuleOf(b, engine);
+    const tool = b.addExecutable(.{ .name = "material", .root_module = b.createModule(.{
+        .root_source_file = engine.path("tools/material/main.zig"),
+        .target = b.graph.host,
+        .optimize = .ReleaseFast,
+        .imports = &.{
+            .{ .name = "material", .module = kit },
+            .{ .name = "recipe", .module = b.createModule(.{ .root_source_file = recipe, .imports = &.{.{ .name = "material", .module = kit }} }) },
+        },
+    }) });
+    const run = b.addRunArtifact(tool);
+    run.addArg(b.fmt("{d}", .{texels}));
+    return .{ .folder = run.addOutputDirectoryArg("material") };
+}
+
+/// The module a recipe imports as `material`, for a tool of the project's own that runs one, as to give a mesh the
+/// recipe's relief.
+pub fn materialModule(b: *std.Build) *std.Build.Module {
+    return materialModuleOf(b, b.dependencyFromBuildZig(@This(), .{}).builder);
+}
+
+fn materialModuleOf(b: *std.Build, engine: *std.Build) *std.Build.Module {
+    return b.createModule(.{ .root_source_file = engine.path("tools/material/material.zig") });
 }
 
 /// Runs tools/bake/ground.zig on each of `sets`, as `bakeMeshes` does the bake tool.
