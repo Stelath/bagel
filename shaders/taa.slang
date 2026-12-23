@@ -28,6 +28,7 @@ struct Taa {
     Wind wind; // this frame's and last frame's
     Wind last_wind;
     uint4 motion_count;
+    float4 water; // the live water's window: xy its corner, z 1 / its side in metres, w seconds since last frame, 0 where there is none
 };
 
 ConstantBuffer<Taa> taa;
@@ -56,6 +57,7 @@ struct Motion {
     Instance previous;
 };
 StructuredBuffer<Motion> objects;
+Texture2D<float4> live_flow; // shaders/liveshape.slang's
 
 uint findMotion(uint key) {
     uint lo=0, hi=taa.motion_count.x;
@@ -307,6 +309,16 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
         float2 shift = (last.xy + swaying.xy) / (last.w + swaying.w) - last.xy / last.w;
         leafMotion = length(shift * taa.size * 0.5);
         responsive = max(responsive, SWAY_BLEND * smoothstep(0.08, 0.8, leafMotion));
+    }
+    if (responsive > 0 && taa.water.w > 0) {
+        // What floats on water goes with it.
+        float3 at_water = mul(taa.from_screen, float4(uv.x * 2 - 1, 1 - uv.y * 2, own, 1)).xyz / own;
+        float2 in_window = (at_water.xz - taa.water.xy) * taa.water.z;
+        if (all(in_window > 0.04) && all(in_window < 0.96)) {
+            float2 flow = live_flow.SampleLevel(history_sampler, in_window, 0).rg * taa.water.w;
+            swaying = mul(taa.last_view_proj, float4(-flow.x, 0, -flow.y, 0) * own);
+            leafMotion = length(((last.xy + swaying.xy) / (last.w + swaying.w) - last.xy / last.w) * taa.size * 0.5);
+        }
     }
     last += swaying;
 #endif

@@ -97,6 +97,8 @@ float4 fs_main(VsOut input) : SV_Target {
     // Before any branch, as WGSL wants derivatives.
     float2 dx = ddx(input.world.xz);
     float2 dy = ddy(input.world.xz);
+    // The sea has flooded it.
+    if (input.world.y < live.map.z) discard;
     int2 px = int2(input.position.xy);
     float scene_d = depth.Load(int3(px, 0));
     float3 p = input.world;

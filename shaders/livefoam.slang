@@ -1,0 +1,131 @@
+// The foam on the live water (src/render/live.zig): flecks a few centimetres wide, born where a crest breaks, that ride
+// the water one by one (after Ihmsen et al. 2012, "Unified Spray, Foam and Air Bubbles for Particle-Based Fluids"). What
+// boils up under them after a breaker drives them to the edges of its cells, so the white sheet opens into a net, and they
+// push each other apart where they crowd, so the net keeps its threads. cs_flecks moves them, bears and buries them and lays
+// each into `laid`, of which shaders/livelay.slang makes a map for whatever draws water.
+import shared;
+import live;
+
+ConstantBuffer<Live> live;
+StructuredBuffer<LiveCell> cells; // shaders/livestep.slang's, with its count past the last
+Texture2D<float4> before; // that map as it was last
+SamplerState before_sampler; // linear, clamped to the edges
+RWStructuredBuffer<Fleck> flecks;
+RWStructuredBuffer<Atomic<uint>> laid; // 256 for each layer of foam
+
+/// Steps of the water a step of the foam. Mirrored in src/render/live.zig.
+static const float STEPS = 2;
+/// Flecks born a second on a square metre of a crest that breaks with all its might.
+static const float BORN = 2400;
+/// Sizes in metres of the cells that boil up, and how fast each drives the foam to its edge at first, metres a second.
+static const float3 BOIL = float3(0.95, 0.38, 0.15);
+static const float3 DRIVE = float3(0.24, 0.2, 0.11);
+
+float random(inout uint seed) {
+    seed = seed * 747796405u + 2891336453u;
+    uint h = ((seed >> ((seed >> 28) + 4)) ^ seed) * 277803737u;
+    return float(((h >> 22) ^ h) >> 8) / 16777216.0;
+}
+
+/// The way from the middle of `p`'s cell towards its edge, in cells: 1 long at the middle, nothing at the edge.
+float2 outward(float2 p, uint salt) {
+    int2 at = int2(floor(p));
+    float near = 9;
+    float next = 9;
+    float2 way = 0;
+    [loop] for (int c = 0; c < 9; c++) {
+        int2 cell = at + int2(c % 3, c / 3) - 1;
+        float2 off = p - float2(cell) - float2(hashCell(cell, 4096, salt), hashCell(cell, 4096, salt + 1));
+        float d = dot(off, off);
+        if (d < near) {
+            next = near;
+            near = d;
+            way = off;
+        } else next = min(next, d);
+    }
+    near = sqrt(near);
+    return way / max(near, 1e-3) * saturate(1.6 * (sqrt(next) - near));
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void cs_flecks(uint3 id : SV_DispatchThreadID) {
+    float t = live.shore.x + cells[LIVE_CELLS].h * live.step;
+    float dt = STEPS * live.step;
+    uint seed = id.x * 1973u ^ asuint(t) * 9277u;
+    random(seed);
+    Fleck f = flecks[id.x];
+    float metres = live.cell * float(LIVE_SIDE);
+    if (live.fresh != 0 && cells[LIVE_CELLS].h <= STEPS) f.life = 0;
+    if (f.life <= 0) {
+        // Each of these looks at one cell, and no two at the same: whether foam comes up there now.
+        uint i = (id.x * 40503u + asuint(t) * 2654435u) % LIVE_CELLS;
+        float air = cells[i].air;
+        if (cells[i].h < 0.01 || random(seed) >= BORN * live.cell * live.cell * dt * air * air) {
+            if (f.life < 0) return;
+            f.life = -1;
+            flecks[id.x] = f;
+            return;
+        }
+        f.at = live.corner + (float2(float(i % LIVE_SIDE), float(i / LIVE_SIDE)) + float2(random(seed), random(seed))) * live.cell;
+        float lasts = random(seed);
+        f.life = 1.5 + 9 * lasts * lasts * lasts;
+        f.age = 0;
+    }
+    float2 q = (f.at - live.corner) / live.cell - 0.5;
+    if (any(q < 2) || any(q > float(LIVE_SIDE) - 4)) {
+        f.life = -1;
+        flecks[id.x] = f;
+        return;
+    }
+    int2 c = int2(q);
+    float2 w = q - float2(c);
+    float deep = 0;
+    float2 flow = 0;
+    float2 way = 0;
+    float beaten = 0;
+    [unroll] for (uint k = 0; k < 4; k++) {
+        LiveCell n = cells[liveAt(c + int2(k & 1, k >> 1))];
+        float share = ((k & 1) != 0 ? w.x : 1 - w.x) * ((k >> 1) != 0 ? w.y : 1 - w.y);
+        deep += share * n.h;
+        flow += share * float2(n.qx, n.qz);
+        way += share * n.h * n.way;
+        beaten += share * n.air;
+    }
+    flow /= max(deep, 0.004);
+    // In a roller the foam on top runs with the wave, faster than the water under it.
+    float fast = length(flow);
+    flow *= lerp(1, (fast + sqrt(9.81 * max(deep, 0))) / max(fast, 0.3), smoothstep(0.35, 0.8, beaten) * smoothstep(0.1, 0.4, fast));
+    way /= max(deep, 1e-4);
+    float2 rest = f.at - way;
+    float stirred = exp(-f.age / 2.2) + 0.12;
+    float wet = smoothstep(0.004, 0.03, deep);
+    float2 drive = 0;
+    [unroll] for (uint b = 0; b < 3; b++) drive += DRIVE[b] * outward(rest / BOIL[b], 110 + 2 * b);
+    float2 uv = (f.at - live.corner) / metres;
+    float texel = 1.0 / float(FOAM_SIDE);
+    float crowd = before.SampleLevel(before_sampler, uv, 0).g;
+    float2 press = float2(before.SampleLevel(before_sampler, uv + float2(texel, 0), 0).g - before.SampleLevel(before_sampler, uv - float2(texel, 0), 0).g,
+        before.SampleLevel(before_sampler, uv + float2(0, texel), 0).g - before.SampleLevel(before_sampler, uv - float2(0, texel), 0).g);
+    drive = drive * stirred - 0.12 * saturate(crowd - 0.6) * press / max(length(press), 0.5);
+    f.at += (flow + drive * wet) * dt;
+    f.age += dt;
+    // A lone bubble bursts sooner than one among others, and on sand they all do.
+    f.life -= dt * lerp(2.2, 0.75, saturate(crowd)) * lerp(6, 1, wet);
+    if (f.life <= 0) f.life = -1;
+    flecks[id.x] = f;
+    if (f.life <= 0) return;
+
+    // Laid over the nine texels about it.
+    float2 p = (f.at - live.corner) / metres * float(FOAM_SIDE) - 0.5;
+    int2 middle = int2(floor(p + 0.5));
+    if (any(middle < 1) || any(middle > int(FOAM_SIDE) - 2)) return;
+    float size = lerp(0.65, 1.1, frac(float(id.x) * 0.618034));
+    float much = 300 * lerp(0.3, 1, frac(float(id.x) * 0.754878)) * saturate(f.life / 1.2) * saturate(0.4 + 4 * f.age);
+    [unroll] for (int j = 0; j < 9; j++) {
+        int2 at = middle + int2(j % 3, j / 3) - 1;
+        float2 off = float2(at) - p;
+        uint n = uint(much * exp(-dot(off, off) / (2 * size * size)));
+        if (n > 0) laid[uint(at.y) * FOAM_SIDE + uint(at.x)].add(n);
+    }
+}

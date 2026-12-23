@@ -57,7 +57,7 @@ const fall_span = 16;
 const speed_scale = 6;
 const speed_range = .{ 0.2, 1.5 };
 /// The share of the current frame the anti-aliasing takes at least where the water moves (Unreal's responsive flag).
-const responsive = 0.3;
+const responsive = 0.55;
 /// Seconds the water's clock steps each rendered frame, whatever the frame's real time, so runs repeat.
 pub const clock_step = 1.0 / 60.0;
 const ripple_side = 256;
@@ -263,6 +263,7 @@ pub const Water = struct {
     /// Off, chunks the height field hides are drawn too.
     hills: bool = true,
     medium: Medium,
+    lines: []const format.StreamLine,
     ground: format.Ground,
     chunks: []Chunk,
     sections: u32,
@@ -331,6 +332,7 @@ pub const Water = struct {
             .levels = levels,
             .sea = sea,
             .medium = medium,
+            .lines = lines,
             .ground = ground,
             .chunks = r.chunks,
             .sections = r.sections,

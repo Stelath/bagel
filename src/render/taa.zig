@@ -107,12 +107,12 @@ pub const Taa = struct {
         wind: ?struct { resources: WindResources, groups: [2]gpu.BindGroup } = null,
     };
 
-    /// The visibility pass's ids, then the stream's pairs, clusters, instances and materials.
-    pub const WindResources = [9]gpu.Resource;
+    /// The visibility pass's ids, then the stream's pairs, clusters, instances and materials; last the live water's flow.
+    pub const WindResources = [10]gpu.Resource;
     /// This frame's wind, and what the wind pipeline reads to recompute last frame's motion.
-    pub const Wind = struct { wind: shared.Wind, opaque_scene: gpu.Texture, resources: WindResources };
+    pub const Wind = struct { wind: shared.Wind, water: [4]f32, opaque_scene: gpu.Texture, resources: WindResources };
     const bindings = [_]gpu.Binding{ .uniform, .texture, .texture, .texture, .sampler };
-    pub const wind_bindings = bindings ++ [_]gpu.Binding{ .texture, .storage, .storage, .storage, .storage, .storage, .storage, .storage, .storage };
+    pub const wind_bindings = bindings ++ [_]gpu.Binding{ .texture, .storage, .storage, .storage, .storage, .storage, .storage, .storage, .storage, .texture };
 
     fn pipelineOf(d: *gpu.Device, code: []const u8, b: []const gpu.Binding) !gpu.RenderPipeline {
         return d.createRenderPipeline(.{
@@ -243,6 +243,7 @@ pub const Taa = struct {
             .wind = if (wind) |w| w.wind else .{},
             .last_wind = self.last_wind,
             .motion_count = .{ self.transform_count, 0, 0, 0 },
+            .water = if (wind) |w| w.water else @splat(0),
         }));
         const tone_group = if (self.native) |*n| native: {
             const resources = wind.?.resources;

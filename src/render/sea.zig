@@ -56,7 +56,7 @@ pub const Uniform = extern struct {
 
 /// Mirrored in shaders/seawaves.slang.
 const columns = 256;
-const rings = 30 + 460 + 110;
+const rings = 90 + 600 + 110;
 /// Texels a side of the shore map at most.
 /// shortcut: one map over the whole world, 1 m a texel for 1024 m; tile it when larger worlds need finer shores.
 const map_side = 1024;
@@ -188,12 +188,14 @@ pub const Sea = struct {
     bands_pipeline: gpu.RenderPipeline,
     bands_group: gpu.BindGroup,
 
-    const own_bindings = [_]gpu.Binding{ .uniform, .uniform, .uniform, .texture, .texture, .texture, .texture, .texture, .sampler, .uniform, .texture, .texture };
+    const own_bindings = [_]gpu.Binding{ .uniform, .uniform, .uniform, .texture, .texture, .texture, .texture, .texture, .sampler, .uniform, .texture, .texture, .texture, .texture, .texture };
 
     /// What the renderer keeps for it at the scene's size.
     pub const Target = struct {
         /// The grid's depth alone.
         grid: gpu.Texture,
+        /// Where the live water has what the grid shows there.
+        moved: gpu.Texture,
         /// The scene's with the sea in it, for whatever follows.
         depth: gpu.Texture,
         grid_group: gpu.BindGroup,
@@ -227,6 +229,9 @@ pub const Sea = struct {
         }
         const all = waves(settings);
         const uniform = try d.createBuffer(.{ .size = @sizeOf(Uniform), .usage = .{ .uniform = true, .copy_dst = true } });
+        const side: u32 = @intCast(mapSide(ground));
+        const shore_map = try d.createTexture(.{ .width = side, .height = side, .format = .rgba16_float, .usage = .{ .sampled = true, .copy_dst = true } });
+        try writeShoreMap(d, allocator, shore_map, ground, settings.level);
         const bands_pipeline = try d.createRenderPipeline(.{
             .module = try d.createShaderModule(@embedFile("shaders/seabands")),
             .vertex_entry = "vs_main",
@@ -246,7 +251,7 @@ pub const Sea = struct {
             .ground = ground,
             .uniform = uniform,
             .medium = try d.createBuffer(.{ .size = @sizeOf(water.Uniform), .usage = .{ .uniform = true, .copy_dst = true } }),
-            .shore_map = try shoreMap(d, allocator, ground, settings.level),
+            .shore_map = shore_map,
             .indices = indices,
             .args = args,
             .pipelines = pipelines,
@@ -254,23 +259,21 @@ pub const Sea = struct {
                 .module = try d.createShaderModule(@embedFile("shaders/seagrid")),
                 .vertex_entry = "vs_main",
                 .fragment_entry = "fs_main",
-                .color_format = null,
+                .color_format = .rg16_float,
                 .depth = .{ .compare = .greater, .write = true },
                 .cull_mode = .none,
-                .bindings = &.{ .uniform, .uniform, .texture, .sampler, .uniform, .texture, .texture },
+                .bindings = &.{ .uniform, .uniform, .texture, .sampler, .uniform, .texture, .texture, .texture },
             }),
             .grid_sampler = try d.createSampler(.{ .mip_filter = .nearest, .address_mode = .clamp_to_edge }),
         };
     }
 
-    /// Another wind, swell or medium from the next frame on, null for no sea; the level stays, since the shore is solved
-    /// for it.
-    pub fn set(self: *Sea, new: ?Settings) void {
+    /// Another sea from the next frame on, null for none. Another level solves the shore anew, which takes a while.
+    pub fn set(self: *Sea, d: *gpu.Device, allocator: std.mem.Allocator, new: ?Settings) !void {
         self.on = new != null;
         const settings = new orelse return;
-        const level = self.settings.level;
+        if (settings.level != self.settings.level) try writeShoreMap(d, allocator, self.shore_map, self.ground, settings.level);
         self.settings = settings;
-        self.settings.level = level;
         self.waves = waves(settings);
         self.variance = variance(self.waves, settings.wind_speed);
     }
@@ -279,14 +282,16 @@ pub const Sea = struct {
     pub fn target(self: *const Sea, d: *gpu.Device, size: [2]u32, view: gpu.Buffer, scene: gpu.Texture, depth: gpu.Texture, live: *const Live, sky: anytype) !Target {
         const desc: gpu.TextureDesc = .{ .width = size[0], .height = size[1], .format = .depth32_float, .usage = .{ .render_target = true, .sampled = true } };
         const grid = try d.createTexture(desc);
+        const moved = try d.createTexture(.{ .width = size[0], .height = size[1], .format = .rg16_float, .usage = .{ .render_target = true, .sampled = true } });
         return .{
             .grid = grid,
+            .moved = moved,
             .depth = try d.createTexture(desc),
-            .grid_group = try d.createBindGroup(self.grid_pipeline, &.{ .{ .buffer = view }, .{ .buffer = self.uniform }, .{ .texture = self.shore_map }, .{ .sampler = self.grid_sampler }, .{ .buffer = live.uniform }, .{ .texture = live.shape }, .{ .texture = live.flow } }),
+            .grid_group = try d.createBindGroup(self.grid_pipeline, &.{ .{ .buffer = view }, .{ .buffer = self.uniform }, .{ .texture = self.shore_map }, .{ .sampler = self.grid_sampler }, .{ .buffer = live.uniform }, .{ .texture = live.shape }, .{ .texture = live.flow }, .{ .texture = live.way } }),
             .group = try d.createBindGroup(self.pipelines[0], &([_]gpu.Resource{
                 .{ .buffer = view },  .{ .buffer = self.medium },     .{ .buffer = self.uniform }, .{ .texture = scene },              .{ .texture = depth },
                 .{ .texture = grid }, .{ .texture = self.shore_map }, .{ .texture = self.bands },  .{ .sampler = self.bands_sampler },
-                .{ .buffer = live.uniform }, .{ .texture = live.shape }, .{ .texture = live.flow },
+                .{ .buffer = live.uniform }, .{ .texture = live.shape }, .{ .texture = live.flow }, .{ .texture = live.way }, .{ .texture = live.foam }, .{ .texture = moved },
             } ++ sky)),
         };
     }
@@ -353,12 +358,14 @@ pub const Sea = struct {
 
     /// The shorter waves' tile and the grid, in two passes of their own.
     pub fn drawWaves(self: *const Sea, frame: *gpu.Frame, t: Target) void {
-        var pass = frame.beginRenderPass(.{ .color = .{ .texture = self.bands } });
-        pass.setPipeline(self.bands_pipeline);
-        pass.setBindGroup(self.bands_group);
-        pass.draw(3, 1);
-        pass.end();
-        pass = frame.beginRenderPass(.{ .color = null, .depth = .{ .texture = t.grid } });
+        if (self.visible) {
+            var pass = frame.beginRenderPass(.{ .color = .{ .texture = self.bands } });
+            pass.setPipeline(self.bands_pipeline);
+            pass.setBindGroup(self.bands_group);
+            pass.draw(3, 1);
+            pass.end();
+        }
+        var pass = frame.beginRenderPass(.{ .color = .{ .texture = t.moved, .clear = .{ 0, 0, 0, 0 } }, .depth = .{ .texture = t.grid } });
         if (self.visible) {
             pass.setPipeline(self.grid_pipeline);
             pass.setBindGroup(t.grid_group);
@@ -376,9 +383,13 @@ pub const Sea = struct {
     }
 };
 
+fn mapSide(ground: format.Ground) usize {
+    return @min(ground.n, map_side);
+}
+
 /// What shaders/sea.slang's `shore_map` holds, over the whole of `ground`.
-fn shoreMap(d: *gpu.Device, allocator: std.mem.Allocator, ground: format.Ground, level: f32) !gpu.Texture {
-    const side: usize = @min(ground.n, map_side);
+fn writeShoreMap(d: *gpu.Device, allocator: std.mem.Allocator, map: gpu.Texture, ground: format.Ground, level: f32) !void {
+    const side = mapSide(ground);
     const cell = ground.spacing * @as(f32, @floatFromInt(ground.n - 1)) / @as(f32, @floatFromInt(side));
     const depth = try allocator.alloc(f32, side * side);
     defer allocator.free(depth);
@@ -399,9 +410,7 @@ fn shoreMap(d: *gpu.Device, allocator: std.mem.Allocator, ground: format.Ground,
         const l = @max(@sqrt(gx * gx + gz * gz), 1e-6);
         out.* = .{ @floatCast(@min(t[i], 60)), @floatCast(std.math.clamp(-depth[i], -500, 500)), @floatCast(gx / l), @floatCast(gz / l) };
     }
-    const texture = try d.createTexture(.{ .width = @intCast(side), .height = @intCast(side), .format = .rgba16_float, .usage = .{ .sampled = true, .copy_dst = true } });
-    d.writeTexture(texture, 0, 0, std.mem.sliceAsBytes(texels));
-    return texture;
+    d.writeTexture(map, 0, 0, std.mem.sliceAsBytes(texels));
 }
 
 const testing = std.testing;

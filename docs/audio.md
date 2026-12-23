@@ -56,7 +56,7 @@ Decisions fall on ticks of the mixer's clock, a hundred a second and up to 60 ms
 
 Everything that never stops is a power in each of nine octaves, for the left ear, for the right, and for what is the same in both. Sources add up, so any number costs the same 18 beds, two an octave, and a source as wide as a shore sounds as wide. On the way each octave loses what the air takes (ISO 9613-1, at 20 °C and 70 % humidity) and what the ground in between holds back (Maekawa's curve for the detour over it). Short sounds lose the same at their own pitch.
 
-A wave is heard when it is seen because `shore.phase` is the formula the sea is drawn with. Change them together, and give both the same clock, `environment.seconds`, and the same `swell` and `period`.
+A wave is heard when it is seen because `shore.swellAt` is the formula the sea is drawn with (`swellAt` in [seawaves.slang](../shaders/seawaves.slang)). Change them together, and give both the same clock, `environment.seconds`, and the same `swell` and `period`.
 
 Bubbles ring at 3.26 m/s over their radius and die away as van den Doel (2005) has it. Shapes of spectra come from published measurements, named beside each recipe in nature.zig, and were then set against field recordings: octave by octave, how the level swells and dips over a second, how far single splashes stand out, and how alike the two ears are. On that footing falls and streams come within some 3 dB in most octaves from 125 Hz up. Birds, frogs, cicadas and thunder were set by eye on a spectrogram only.
 

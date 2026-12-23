@@ -21,6 +21,19 @@ struct LiveCell {
     float foam; // share of its surface that is white
     float film; // 1 under water, then what is left of the film it leaves
     float damp; // likewise of the damp in the ground
+    float air; // how full of bubbles a breaking crest has beaten it, 0 to 1
+    float curl; // how long the crest here has been breaking, in throws of its lip
+    float2 way; // metres along x and z that it has come, less what it has forgotten: what rides on it is drawn from there
+};
+
+/// Texels a side of the foam's map. Mirrored in src/render/live.zig.
+static const uint FOAM_SIDE = 2048;
+
+/// A fleck of foam (shaders/livefoam.slang). Mirrored by `live.Fleck` in src/render/live.zig.
+struct Fleck {
+    float2 at; // world x and z
+    float life; // seconds it has left among others; below 0 for none
+    float age; // seconds
 };
 
 uint liveAt(int2 c) {
@@ -40,9 +53,19 @@ struct Live {
     float level; // what the still water's levels are measured from
     uint pours; // how many of `pour` there are
     float tide; // `Sea.tile.z`
-    float _pad;
+    uint posts; // how many of `post` there are
+    uint lively; // 1 when the sea there may break: `held`, the foam and `live_way` are kept
+    uint _pad0;
+    uint2 _pad1;
     float4 pour[32]; // where water falls in: x and z, its radius, and the metres of water its weight comes to
+    float4 post[32]; // what stands in the water: x and z, and its radius
 };
+
+/// Seconds a breaking crest takes to throw its lip over and land it.
+static const float LIVE_THROW = 0.5;
+
+/// The bed's height where a post stands, metres: past any wave.
+static const float LIVE_POST = 1000;
 
 /// How much of the water at `xz` is the window's: all but near its sides, where it runs into the water around it.
 float liveShare(Live live, float2 xz) {

@@ -17,7 +17,9 @@
 //! line gives it, and the bound is measured on the game's stream instead. (w6) Live water (src/render/live.zig): over a
 //! bed with bumps and between banks it raises no waves of its own, at most `at_rest` metres off its level after the
 //! seconds it starts with; then water falls in, and `ring_seconds` later the first ring has run as far as sqrt(g depth) takes it, within
-//! `ring_tolerance` of that way, and it is white where it lands.
+//! `ring_tolerance` of that way, and it is white where it lands. (w7) The sea, turned on over this world that was drawn
+//! without: it floods the banks to its level, and there, where short waves are slower than long ones, what falls in
+//! leaves its highest ring at most `short_share` of sqrt(g depth)'s way out. Turned off, the window holds none of it.
 
 const std = @import("std");
 const baked = @import("baked");
@@ -78,7 +80,14 @@ const ring_tolerance = 0.1;
 /// The least a ring moves the surface, metres.
 const ring_seen = 0.002;
 
-const Step = enum { probe, away, chunks, bare, mirror, frozen, running, dry, still, ring, done };
+/// Over the banks, away from the stream.
+const sea_level = 1.9;
+const sea_eye: math.Vec3 = .{ 60, 3.5, 40 };
+const sea_target: math.Vec3 = .{ 90, sea_level, 40 };
+const sea_pour: math.Vec3 = .{ 78, sea_level, 40 };
+const short_share = 0.6;
+
+const Step = enum { probe, away, chunks, bare, mirror, frozen, running, dry, still, ring, sea_still, sea_ring, sea_off, done };
 
 pub const WaterTest = struct {
     allocator: std.mem.Allocator,
@@ -86,7 +95,7 @@ pub const WaterTest = struct {
     renderer: render.Renderer,
     ground: format.Ground,
     points: []format.StreamPoint,
-    line: [1]format.StreamLine,
+    line: []format.StreamLine,
     probe: struct { pipeline: gpu.ComputePipeline, group: gpu.BindGroup, results: gpu.Buffer },
     step: Step = .probe,
     index: usize = 0,
@@ -154,10 +163,10 @@ pub const WaterTest = struct {
             .renderer = r,
             .ground = ground,
             .points = points,
-            .line = .{.{ .source_reach = 0, .points = points }},
+            .line = try allocator.dupe(format.StreamLine, &.{.{ .source_reach = 0, .points = points }}),
             .probe = undefined,
         };
-        try self.renderer.drawWater(allocator, &self.line, ground, medium, null);
+        try self.renderer.drawWater(allocator, self.line, ground, medium, null);
 
         const pipeline = try device.createComputePipeline(.{
             .module = try device.createShaderModule(@embedFile("shaders/waterprobe")),
@@ -192,6 +201,7 @@ pub const WaterTest = struct {
         self.allocator.free(self.bare);
         self.renderer.deinit(self.allocator);
         self.ground.deinit(self.allocator);
+        self.allocator.free(self.line);
         self.allocator.free(self.points);
     }
 
@@ -222,13 +232,16 @@ pub const WaterTest = struct {
             .running, .dry => r.taa.cut(),
             .still => w.live.restart(),
             .ring => w.live.setPours(&.{.{ .at = .{ pour[0], pour[2] }, .radius = pour_radius, .weight = 0.1 }}),
+            .sea_still => try r.setSea(self.allocator, self.ground, .{ .level = sea_level, .swell = 0 }),
+            .sea_ring => w.live.setPours(&.{.{ .at = .{ sea_pour[0], sea_pour[2] }, .radius = pour_radius, .weight = 0.1 }}),
+            .sea_off => try r.setSea(self.allocator, self.ground, null),
             else => {},
         };
         // Stopped, the clock is set back by the step `prepare` takes.
         if (self.step == .frozen or self.step == .dry) w.time = 0;
         w.on = self.step != .dry;
         const v = self.view();
-        try r.render(self.allocator, &f, v, .{ .seconds = if (self.step == .ring) @as(f64, @floatFromInt(self.index)) / 60 else 0 });
+        try r.render(self.allocator, &f, v, .{ .seconds = if (self.step == .ring or self.step == .sea_ring) @as(f64, @floatFromInt(self.index)) / 60 else 0 });
         self.index += 1;
         switch (self.step) {
             .probe => {
@@ -262,9 +275,13 @@ pub const WaterTest = struct {
                 f.readPixels();
                 self.pending = true;
             },
-            .still, .ring => if (self.index == if (self.step == .still) 2 else @as(usize, ring_seconds * 60)) {
+            .still, .ring, .sea_still, .sea_ring => if (self.index == if (self.step == .still or self.step == .sea_still) 2 else @as(usize, ring_seconds * 60)) {
                 f.readTexture(w.live.shape);
                 self.pending = true;
+            },
+            .sea_off => {
+                self.report(!w.sea.?.visible and !w.live.salt and w.chunks.len == 8, "water (w7): with the sea turned off, it is {s}, the live water {s} it, and {d} chunks of the stream are left (8 wanted)", .{ if (w.sea.?.visible) "drawn" else "not drawn", if (w.live.salt) "holds" else "is free of", w.chunks.len });
+                self.next();
             },
             .done => unreachable,
         }
@@ -282,7 +299,8 @@ pub const WaterTest = struct {
             .probe, .away => .init(size, .{ -245, 1.7, 0 }, .{ -260, 1.7, 0 }, std.math.pi / 3.0, 0.1),
             .chunks => .init(size, .{ -245, 1.7, 0 }, .{ 0, 1.7, 0 }, std.math.pi / 3.0, 0.1),
             .bare, .mirror => .init(size, mirror_eye, mirror_target, std.math.pi / 3.0, 0.1),
-            .frozen, .running, .dry, .still, .ring, .done => .init(size, still_eye, still_target, std.math.pi / 3.0, 0.1),
+            .sea_still, .sea_ring => .init(size, sea_eye, sea_target, std.math.pi / 3.0, 0.1),
+            .frozen, .running, .dry, .still, .ring, .sea_off, .done => .init(size, still_eye, still_target, std.math.pi / 3.0, 0.1),
         };
     }
 
@@ -347,8 +365,39 @@ pub const WaterTest = struct {
                 try self.checkLive(std.mem.bytesAsSlice([4]f16, bytes));
                 self.next();
             },
-            .away, .chunks, .done => unreachable,
+            .sea_still, .sea_ring => {
+                try self.checkSea(std.mem.bytesAsSlice([4]f16, bytes));
+                self.next();
+            },
+            .away, .chunks, .sea_off, .done => unreachable,
         }
+    }
+
+    /// (w7): `texels` are shaders/liveshape.slang's.
+    fn checkSea(self: *WaterTest, texels: []align(1) const [4]f16) !void {
+        const l = &self.renderer.water.?.live;
+        var most: f32 = 0;
+        var ring: f32 = 0;
+        for (texels, 0..) |t, i| {
+            const x = live.cell * (@as(f32, @floatFromInt(l.corner[0] + @as(i32, @intCast(i % live.side)))) + 0.5);
+            const z = live.cell * (@as(f32, @floatFromInt(l.corner[1] + @as(i32, @intCast(i / live.side)))) + 0.5);
+            const away = std.math.hypot(x - sea_pour[0], z - sea_pour[2]);
+            // Past the water that still falls in.
+            if (away > 10 or away < 2 * pour_radius) continue;
+            const rise = @abs(t[0] - if (self.step == .sea_ring) self.bare[i] else 0);
+            if (rise > most) {
+                most = rise;
+                ring = away;
+            }
+        }
+        if (self.step == .sea_still) {
+            self.allocator.free(self.bare);
+            self.bare = try self.allocator.alloc(f32, texels.len);
+            for (self.bare, texels) |*b, t| b.* = t[0];
+            return self.report(l.salt and most <= at_rest, "water (w7): turned on over a world without, the sea stands over its banks within {d:.4} m of its level ({d} allowed)", .{ most, at_rest });
+        }
+        const way = @sqrt(9.81 * (sea_level - bank_height)) * ring_seconds;
+        self.report(most > ring_seen and ring <= short_share * way, "water (w7): {d} s after water falls into the sea, its highest ring, {d:.3} m, is {d:.2} m out, {d:.2} of sqrt(g depth)'s way (at most {d}: short waves are slower)", .{ ring_seconds, most, ring, ring / way, short_share });
     }
 
     /// (w6): `texels` are shaders/liveshape.slang's.

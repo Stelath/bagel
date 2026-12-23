@@ -21,10 +21,10 @@ struct Sea {
     float4 tile; // xy the eye's place in the tile, metres; z metres over the still level the ground is damp to
 };
 
-/// The grid: rings every 0.15 m to NEAR metres, then in even ratios to MIDDLE, where waves stand a few pixels high, then
+/// The grid: rings every 7 cm to NEAR metres, then in even ratios to MIDDLE, where waves stand a few pixels high, then
 /// to the horizon. Mirrored in src/render/sea.zig.
 static const uint COLUMNS = 256;
-static const uint RINGS[3] = { 30, 460, 110 };
+static const uint RINGS[3] = { 90, 600, 110 };
 static const float NEAR = 6;
 static const float MIDDLE = 160;
 /// The longest waves, which move the grid; the rest only turn its normal.
@@ -52,76 +52,79 @@ float shallow(float k, float d) {
     return 1 - exp(-max(d, 0) * (1.5 * k + 3));
 }
 
+/// How much of the wind's waves stand on a sheet of water `d` metres deep in all: it is too thin for them, and lies smooth.
+float carries(float d) {
+    return lerp(0.06, 1, smoothstep(0.02, 0.4, d));
+}
+
 float2 mapUv(Sea sea, float2 xz) {
     return (xz - sea.map.x) * sea.map.y;
 }
 
-/// Along the shore every wave comes a little early or late and is higher or lower than the last.
-/// `shore` is `Sea.shore`, here and below.
-float shorePhase(float4 shore, float2 xz, float arrival) {
-    return (shore.x + arrival) / shore.y + 0.35 * valueNoise(xz / 19, 1024, 71);
-}
+/// The swell is wave trains that cross at small angles: where they agree a crest stands high for a few metres, and where
+/// they do not there is none, so no crest runs along the whole shore, and high waves come in sets. x waves a period
+/// (sixteenths, so the clock's turn is whole waves), y the height over `Sea.shore`'s, zw the wave number along x and z that
+/// turns it from the way straight in, radians a metre. Mirrored in src/audio/shore.zig.
+static const uint TRAINS = 6;
+static const float4 TRAIN[TRAINS] = {
+    float4(1, 0.26, 0.11, -0.07), float4(1.1875, 0.22, -0.19, 0.12), float4(0.875, 0.19, 0.04, 0.21),
+    float4(1.4375, 0.16, 0.27, 0.2), float4(1.75, 0.13, -0.3, -0.26), float4(2.1875, 0.1, 0.16, -0.46)
+};
 
-float shoreSize(float2 xz, float wave) {
-    return lerp(0.25, 1.3, smoothstep(0.2, 0.8, valueNoise(xz / 7 + 7.31 * fmod(wave, 512), 1024, 72)));
+/// Those trains together, `arrival` seconds before they reach the shore: x their height over `shore`'s, `Sea.shore`, y how
+/// fast it rises, per second.
+float2 swellAt(float4 shore, float2 xz, float arrival) {
+    float s = (shore.x + arrival) / shore.y + 0.35 * valueNoise(xz / 19, 1024, 71);
+    float2 o = 0;
+    [unroll] for (uint i = 0; i < TRAINS; i++) {
+        float2 turn;
+        sincos((2 * PI) * frac(TRAIN[i].x * s) + dot(TRAIN[i].zw, xz), turn.x, turn.y);
+        o += TRAIN[i].y * float2(turn.y, -turn.x * (2 * PI) * TRAIN[i].x / shore.y);
+    }
+    return o;
 }
 
 struct ShoreWave {
     float height; // metres over the still level
     float slope; // its rise per metre away from the shore
     float foam; // share of the surface that is white
-    float mean; // its height over the whole of its period
 };
 
-/// The waves that run in over water `depth` metres deep, `arrival` seconds before they reach the shore: solitary crests
-/// (sech squared) that grow as the water shoals (Green's law) until they stand 0.7 of its depth, then break, lose height
-/// with the depth and carry foam on their steep front and behind it.
+/// The waves that run in over water `depth` metres deep, `arrival` seconds before they reach the shore: they grow as the
+/// water shoals (Green's law) until their crests stand 0.6 of its depth over it, then break and lose height with it. The live
+/// water takes them at its sides; past those they are drawn as they are here.
 ShoreWave shoreWave(float4 shore, float2 xz, float arrival, float depth) {
-    ShoreWave o = { 0, 0, 0, 0 };
+    ShoreWave o = { 0, 0, 0 };
     if (depth <= 0.01 || arrival > 40 || shore.z <= 0) return o;
     depth = min(depth, LIVE_DEEPEST);
-    float s = shorePhase(shore, xz, arrival);
-    float n = floor(s);
-    float size = shore.z * shoreSize(xz, n) * smoothstep(40, 14, arrival);
-    float grown = size * pow(2 / max(depth, 0.05), 0.25);
-    float h = min(grown, 0.7 * depth);
-    float broken = smoothstep(0.62, 0.95, grown / depth);
-    float speed = sqrt(9.81 * (depth + h));
-    // Metres behind the crest, which leads by enough of the period for the front to fit.
-    float x = (s - n - 0.3) * shore.y * speed;
-    float wide = max(sqrt(4 * depth * depth * depth / (3 * max(h, 0.01))), 0.35) + 0.25;
-    float before = wide * lerp(0.75, 0.32, broken);
-    float after = wide * lerp(1, 1.7, broken);
-    float w = x < 0 ? before : after;
-    o.mean = h * (before + after) / (shore.y * speed);
-    float e = 1 / cosh(clamp(x / w, -8, 8));
-    o.height = h * e * e;
-    o.slope = -2 * o.height * tanh(x / w) / w;
-    // Ripples whiten little. White from the front's foot to a little behind the crest, then patches that thin out over a few metres.
-    float whole = smoothstep(0.03, 0.16, h);
-    o.foam = broken * whole * (0.5 * smoothstep(-0.9 * w, -0.1 * w, x) * (x < 0 ? 1 : exp(-x / 0.3)) + (x > 0 ? 0.14 * exp(-x / 2.5) : 0));
+    float grown = shore.z * smoothstep(40, 14, arrival) * pow(2 / max(depth, 0.05), 0.25);
+    float2 wave = grown * swellAt(shore, xz, arrival);
+    // Sharp above and flat below.
+    float most = 0.6 * depth;
+    float h = wave.x * (1 + 0.8 * wave.x / max(grown, 1e-3)) ;
+    float kept = most / max(max(h, -0.6 * h), most);
+    o.height = h * kept;
+    o.slope = wave.y * kept / sqrt(9.81 * depth);
+    // White on the front, which the water rises on, and in patches behind.
+    float broken = smoothstep(0.35, 0.65, h / depth);
+    o.foam = broken * smoothstep(0.03, 0.12, h) * (wave.y > 0 ? 0.7 : 0.35);
     return o;
 }
 
 /// Where the last waves have run up the sand to, as a height: x the water's edge now, y the seconds since the sand at
 /// `h` metres was last under it (1000 for never).
 float2 runUp(float4 shore, float2 xz, float h) {
-    float s = shorePhase(shore, xz, 0) - 0.3;
-    float n = floor(s);
-    float f = s - n;
     float ragged = 0.022 * (valueNoise(xz / 1.7, 4096, 73) - 0.5) + 0.010 * (valueNoise(xz / 0.45, 4096, 74) - 0.5);
-    float low = 0.12 * shore.w;
-    float2 o = float2(low, 1000);
-    // Up in the first quarter, back over the rest; this wave and the two before it.
-    for (uint k = 0; k < 3; k++) {
-        float high = shore.w * lerp(0.6, 1.1, smoothstep(0.35, 1.25, shoreSize(xz, n - k))) + ragged;
-        float t = f + k;
-        float up = saturate(t / 0.25);
-        float down = saturate((t - 0.25) / 0.95);
-        float edge = lerp(low, high, t < 0.25 ? sin(0.5 * PI * up) : 1 - down * down);
-        o.x = max(o.x, t < 1.2 ? edge : low);
-        if (h < edge && t < 1.2) o.y = 0;
-        else if (t > 0.25 && h < high) o.y = min(o.y, max(0, (t - 0.25 - 0.95 * sqrt(saturate(1 - (h - low) / max(high - low, 1e-3)))) * shore.y));
+    float2 o = float2(0, 1000);
+    // It goes up with a crest and drains behind it over half a period: now, and as it was before.
+    float before = 0;
+    for (int k = 7; k >= 0; k--) {
+        float ago = 0.25 * float(k) * shore.y;
+        float edge = shore.w * (0.35 + 1.1 * swellAt(shore, xz, -ago - 0.12 * shore.y).x) + ragged;
+        edge = max(edge, before - 0.35 * shore.w);
+        before = edge;
+        o.x = max(edge, 0);
+        if (h < o.x) o.y = ago;
     }
     return o;
 }
@@ -137,22 +140,27 @@ float dampAt(float tide, float2 xz, float h) {
 struct Foam {
     float cover; // share of the pixel that is white
     float2 lean; // how far its bubbles' faces lean along x and z, 1 at a rim
+    float thick; // 1 for a layer as deep as light goes, less for a thin one
 };
 
 /// Foam covering about `share` of the water at `p`: a white sheet that round holes open in, the large ones and then
 /// smaller ones in what they leave, until only flecks between them are left. Holes of radius r about one point a cell
 /// leave exp(-PI r^2) of it, so each size gets its part of the share, and where it is finer than `pixel` metres just that.
-Foam foamAt(float2 p, float share, float pixel) {
+/// `first` 1 leaves the large holes out, for a share that has them already.
+Foam foamAt(float2 p, float share, float pixel, uint first = 0) {
     static const float CELL[3] = { 0.42, 0.12, 0.03 };
     static const float PART[3] = { 0.45, 0.3, 0.25 };
-    Foam o = { 0, 0 };
+    // Without the largest holes the others take their part.
+    float whole = first == 0 ? 1 : 1 / (1 - PART[0]);
+    Foam o = { 0, 0, 1 };
     if (share <= 0.01) return o;
     // Thick here and thin there.
-    float open = -log(min(share, 0.995)) * lerp(0.35, 1.75, smoothstep(0.2, 0.8, valueNoise(p / 0.7, 4096, 98)));
+    float open = -log(min(share, 0.995)) * whole * (first == 0 ? lerp(0.35, 1.75, smoothstep(0.2, 0.8, valueNoise(p / 0.7, 4096, 98))) : 1);
     float2 bend = float2(valueNoise(p / 0.31, 4096, 87), valueNoise(p / 0.31, 4096, 88)) - 0.5
                 + 0.6 * (float2(valueNoise(p / 0.11, 4096, 89), valueNoise(p / 0.11, 4096, 97)) - 0.5);
     o.cover = 1;
     [unroll] for (uint i = 0; i < 3; i++) {
+        if (i < first) continue;
         float left = exp(-open * PART[i]);
         float fine = smoothstep(0.2, 0.6, pixel / CELL[i]);
         if (fine >= 1) {
@@ -200,11 +208,12 @@ Foam foamOn(float2 p, float2 flow, float time, float share, float pixel) {
     Foam o;
     o.cover = lerp(b.cover, a.cover, w);
     o.lean = lerp(b.lean, a.lean, w);
+    o.thick = 1;
     return o;
 }
 
 /// What foam on water facing `n` sends out: white domes the sun shines on and, from behind, through.
 float3 foamLight(Foam foam, float3 n, float3 l, float3 sun, float3 around) {
     float3 face = normalize(n + float3(foam.lean.x, 0, foam.lean.y));
-    return 0.8 / PI * (sun * (0.3 + 0.7 * saturate(dot(face, l))) + around);
+    return 0.8 * foam.thick / PI * (sun * (0.3 + 0.7 * saturate(dot(face, l))) + around);
 }

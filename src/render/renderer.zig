@@ -679,10 +679,25 @@ pub const Renderer = struct {
     /// Draws water of `medium` along the stream `lines` (`World.stream`) of the world `drawWorld` draws, whose
     /// `ground` hides it from the eye, and a sea if given, from the next frame on. Both must outlive the renderer.
     pub fn drawWater(self: *Renderer, allocator: std.mem.Allocator, lines: []const world_format.StreamLine, ground: world_format.Ground, medium: water.Medium, sea: ?sea_layer.Settings) !void {
-        if (self.water) |*w| w.deinit(allocator);
-        self.water = try .init(self.device, allocator, lines, ground, &self.terrain.?, medium, if (sea) |s| try .init(self.device, allocator, ground, s, sky_bindings) else null, sky_bindings);
+        var new: water.Water = try .init(self.device, allocator, lines, ground, &self.terrain.?, medium, if (sea) |s| try .init(self.device, allocator, ground, s, sky_bindings) else null, sky_bindings);
+        if (self.water) |*w| {
+            new.on = w.on;
+            new.ripples = w.ripples;
+            new.live.on = w.live.on;
+            new.live.setPosts(w.live.posts[0..w.live.post_count]);
+            w.deinit(allocator);
+        }
+        self.water = new;
         self.stirWater();
         if (self.targets) |t| try self.buildTargets(t.size);
+    }
+
+    /// Another sea over `ground` from the next frame on, or null for none; the first adds it to whatever water there is.
+    pub fn setSea(self: *Renderer, allocator: std.mem.Allocator, ground: world_format.Ground, sea: ?sea_layer.Settings) !void {
+        if (self.water) |*w| if (w.sea) |*s| return s.set(self.device, allocator, sea);
+        if (sea == null) return;
+        const lines: []const world_format.StreamLine, const medium: water.Medium = if (self.water) |w| .{ w.lines, w.medium } else .{ &.{}, .{ .absorption = @splat(0), .scattering = @splat(0) } };
+        try self.drawWater(allocator, lines, ground, medium, sea);
     }
 
     /// Draws `strands` and `sheets` of falling water, in place of any before, from the next frame on.
@@ -931,6 +946,10 @@ pub const Renderer = struct {
             d.writeBuffer(stream.args, 0, std.mem.asBytes(&args));
         }
 
+        // First of all: its passes wait for each other, and here they do so beside the last frame's end.
+        const wet = if (self.water) |*w| w.prepare(d, view, environment.seconds) else false;
+        if (wet) self.water.?.live.draw(self, frame, self.water.?.indices, self.water.?.args, self.water.?.chunks.len);
+
         // Unjittered: the haze volume is rebuilt whenever the view changes.
         self.sky.update(frame, environment, unjittered, salt);
         var compute = frame.beginComputePass();
@@ -1053,9 +1072,9 @@ pub const Renderer = struct {
         var tone_group = targets.tone_group;
         var meter_group = targets.meter_group;
         var depth = targets.depth;
-        if (self.water) |*w| if (w.prepare(d, view, environment.seconds)) {
+        if (wet) {
+            const w = &self.water.?;
             const t = targets.water.?;
-            w.live.draw(self, frame, w.indices, w.args, w.chunks.len);
             if (w.sea) |*s| {
                 self.label("sea waves");
                 self.label("sea grid");
@@ -1067,7 +1086,7 @@ pub const Renderer = struct {
             scene = t.texture;
             tone_group = t.tone_group;
             meter_group = t.meter_group;
-        };
+        }
         self.label("meter");
         self.meter.draw(frame, meter_group);
         const lens = if (Lens.wanted(environment)) lens: {
@@ -1082,9 +1101,11 @@ pub const Renderer = struct {
         } else null;
         if (self.taa.on) {
             self.label(if (self.taa.method == .taa) "taa" else "motion");
-            const moving: ?Taa.Wind = if (self.taa.method != .taa or self.taa.transform_count != 0 or wind.on(self.taa.last_wind) or windy or (grass != null and wind.on(self.wind_now))) .{ .wind = self.wind_now, .opaque_scene = targets.scene, .resources = .{
+            const lively: ?*const live.Live = if (self.water) |*w| if (w.live.drawn) &w.live else null else null;
+            const moving: ?Taa.Wind = if (lively != null or self.taa.method != .taa or self.taa.transform_count != 0 or wind.on(self.taa.last_wind) or windy or (grass != null and wind.on(self.wind_now))) .{ .wind = self.wind_now, .water = if (lively) |l| l.window(self.frame_seconds) else @splat(0), .opaque_scene = targets.scene, .resources = .{
                 .{ .texture = targets.ids },                                  .{ .buffer = stream.draws },    .{ .buffer = stream.clusters }, .{ .buffer = stream.instances },                        .{ .buffer = stream.materials },
                 .{ .buffer = if (grass) |g| g.blades else stream.instances }, .{ .buffer = stream.vertices }, .{ .buffer = stream.indices },  .{ .buffer = self.taa.transforms orelse stream.draws },
+                .{ .texture = if (lively) |l| l.flow else targets.scene },
             } } else null;
             tone_group = try self.taa.draw(d, frame, unjittered, scene, depth, environment.exposureScale() * light_unit, self.tone_pipeline, self.tone_buffer, self.meter.adapted, moving, self.frame_seconds);
             if (self.taa.native != null) self.label(@tagName(self.taa.method));
@@ -1196,7 +1217,7 @@ pub const Renderer = struct {
             for ([_]gpu.Texture{ t.depth, t.ids, t.scene }) |texture| d.destroyTexture(texture);
             if (t.water) |w| {
                 d.destroyTexture(w.texture);
-                if (w.sea) |s| for ([_]gpu.Texture{ s.grid, s.depth }) |texture| d.destroyTexture(texture);
+                if (w.sea) |s| for ([_]gpu.Texture{ s.grid, s.moved, s.depth }) |texture| d.destroyTexture(texture);
             }
         }
         self.targets = null;

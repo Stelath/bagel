@@ -20,7 +20,7 @@ static const float DRAWN = 0.15;
 
 /// The water at cell `c` over a bed at `z` as the sea and the streams have it `t` seconds on the shore waves' clock.
 LiveCell around(int2 c, float z, float t) {
-    LiveCell o = { 0, 0, 0, 0, 0, 0 };
+    LiveCell o = { 0, 0, 0, 0, 0, 0, 0, 0, float2(0) };
     float4 s = still.Load(int3(c, 0));
     if (s.w > 0) {
         o.h = max(s.x + live.level - z, 0);
@@ -37,8 +37,7 @@ LiveCell around(int2 c, float z, float t) {
     float4 shore = float4(t, live.shore.yzw);
     ShoreWave w = shoreWave(shore, xz, m.r, depth);
     o.h = max(depth + w.height, 0);
-    // As much runs back between the crests as they bring, or the water would pile up on the shore.
-    float2 q = -m.ba * ((w.height - w.mean) * sqrt(9.81 * max(o.h, 0.02)));
+    float2 q = -m.ba * (w.height * sqrt(9.81 * clamp(depth, 0.02, LIVE_DEEPEST)));
     o.qx = q.x;
     o.qz = q.y;
     o.foam = w.foam;
@@ -67,6 +66,7 @@ void cs_sides(uint3 id : SV_DispatchThreadID) {
     o.qx = lerp(o.qx, a.qx, k);
     o.qz = lerp(o.qz, a.qz, k);
     o.foam = lerp(o.foam, a.foam, k);
+    o.air = lerp(o.air, 0, k);
     to[i] = o;
 }
 
@@ -78,7 +78,7 @@ void cs_move(uint3 id : SV_DispatchThreadID) {
     if (live.fresh != 0 || any(old < 0) || any(old >= int(LIVE_SIDE))) to[id.x] = around(c, bed[id.x], live.shore.x);
     else to[id.x] = from[liveAt(old)];
     if (id.x == 0) {
-        LiveCell none = { 0, 0, 0, 0, 0, 0 };
+        LiveCell none = { 0, 0, 0, 0, 0, 0, 0, 0, float2(0) };
         to[LIVE_CELLS] = none;
     }
 }

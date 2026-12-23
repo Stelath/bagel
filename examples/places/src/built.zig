@@ -133,8 +133,15 @@ fn platform(app: *bagel.App, b: *Builder, p: Photo) !void {
             return q.world(right + x - z * 0.17, y, ahead + z + x * 0.17);
         }
     }.at;
-    for ([_]f32{ -0.8, 0.8 }) |z| {
-        for (posts) |post| try b.beam(at(p, post.x, -5, z), at(p, post.x + post.lean, post.top - 0.12 * z, z), 0.36, 0.36);
+    var standing: [2 * posts.len + 1]bagel.Post = undefined;
+    for ([_]f32{ -0.8, 0.8 }, 0..) |z, row| {
+        for (posts, standing[row * posts.len ..][0..posts.len]) |post, *s| {
+            const foot = at(p, post.x, -5, z);
+            const top = at(p, post.x + post.lean, post.top - 0.12 * z, z);
+            try b.beam(foot, top, 0.36, 0.36);
+            // As it leans where the water is, half way up.
+            s.* = .{ .at = .{ (foot[0] + top[0]) / 2, (foot[2] + top[2]) / 2 }, .radius = 0.2 };
+        }
         const face = z * 1.32;
         for ([_][2]f32{ .{ 4.55, 0.3 }, .{ 4.1, 0.26 } }) |c| try b.beam(at(p, -2.35, c[0], face), at(p, 2.3, c[0] + 0.03, face), 0.12, c[1]);
         for ([_][4]f32{ .{ -1.85, 1.35, -0.1, 4.0 }, .{ -1.8, 3.7, -0.4, 1.2 }, .{ 0.4, 3.9, 1.9, 1.3 }, .{ 0.45, 1.6, 1.85, 4.0 } }) |c| try b.beam(at(p, c[0], c[1], face), at(p, c[2], c[3], face), 0.1, 0.28);
@@ -142,6 +149,9 @@ fn platform(app: *bagel.App, b: *Builder, p: Photo) !void {
     for (posts) |post| try b.beam(at(p, post.x + post.lean * 0.7, 4.35, -1.25), at(p, post.x + post.lean * 0.7, 4.35, 1.25), 0.3, 0.3);
     // A broken pile between them, and the ladder's rail.
     try b.beam(at(p, 0.05, -5, 0.2), at(p, 0.05, 2.25, 0.2), 0.42, 0.42);
+    const pile = at(p, 0.05, 0, 0.2);
+    standing[2 * posts.len] = .{ .at = .{ pile[0], pile[2] }, .radius = 0.23 };
+    try app.setPosts(&standing);
     try b.beam(at(p, 2.35, 2.3, -0.6), at(p, 2.35, 5.1, -0.6), 0.05, 0.05);
     try b.finish(app, .{ 0.030, 0.022, 0.016 });
 }

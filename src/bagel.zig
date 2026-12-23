@@ -176,8 +176,11 @@ pub const Strand = @import("render/falls.zig").Strand;
 pub const Sheet = @import("render/falls.zig").Sheet;
 pub const falling = @import("world_format").falling;
 
+/// What stands in the world's water, for `App.setPosts`.
+pub const Post = @import("render/live.zig").Post;
+
 /// The sea of `App.drawWorld`: water at one level to the horizon, its waves raised by the wind and running in to the
-/// world's shores. `App.setSea` changes it.
+/// world's shores, where they break. `App.setSea` starts, changes and stops it.
 pub const WorldSea = @import("render/sea.zig").Settings;
 
 pub const WorldDrawing = struct {
@@ -251,9 +254,19 @@ pub const App = struct {
         self.cameraCut();
     }
 
-    /// Another wind, swell or medium for the sea `drawWorld` was given, or null to hide it; its level stays.
-    pub fn setSea(self: *App, sea: ?WorldSea) void {
-        self.renderer.water.?.sea.?.set(sea);
+    /// Gives the world of `drawWorld` a sea, or another one, from the next frame on: `app.setSea(.{})` is all it takes.
+    /// Null turns it off, and then it costs nothing; streams and falls stay as they are. The first call and each change of
+    /// `level` work out how waves reach the shores, too slow for every frame; the rest may change at any time.
+    pub fn setSea(self: *App, sea: ?WorldSea) !void {
+        if (self.renderer.terrain == null) return error.NoWorldDrawn;
+        try self.renderer.setSea(self.allocator, self.world.?.ground, sea);
+    }
+
+    /// What stands in the world's water from now on, in place of any before: waves part, pile up and swirl round it. It is
+    /// not drawn. Past 32 the rest are left out.
+    pub fn setPosts(self: *App, posts: []const Post) !void {
+        const w = if (self.renderer.water) |*w| w else return error.NoWater;
+        w.live.setPosts(posts);
     }
 
     /// Discard temporal history after a teleport or abrupt change in lighting.

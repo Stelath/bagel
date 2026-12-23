@@ -11,6 +11,7 @@ ConstantBuffer<Live> live;
 StructuredBuffer<LiveCell> from; // and past the last cell, in h, the steps taken this frame
 StructuredBuffer<float> bed; // the ground's height, and after all of those the weight of what falls on the water
 Texture2D<float4> still; // the streams' water unmoved: its height over live.level, its flow along x and z, 1 where there is any
+StructuredBuffer<float> held; // shaders/livedeep.slang's
 RWStructuredBuffer<LiveCell> to;
 
 static const float G = 9.81;
@@ -23,11 +24,14 @@ static const float ROUGH = 0.0025;
 /// Metres a second that sink into the ground over the still level.
 static const float SINK = 0.0012;
 
+/// Seconds in which water forgets the way it has come, or what is drawn from there would be torn ever finer.
+static const float FORGOTTEN = 20;
+
 struct State {
     float h;
     float z;
     float2 u;
-    float foam;
+    float4 foam; // that, the air, and the way it has come
 };
 
 float2 speed(float h, float2 q) {
@@ -43,7 +47,7 @@ struct Face {
     float z;
     float n;
     float s;
-    float foam;
+    float4 foam;
 };
 
 struct Faces {
@@ -58,7 +62,7 @@ float slope(float a, float b) {
     return a * b <= 0 ? 0 : 0.5 * sign(a) * min(0.5 * abs(a + b), 2 * min(abs(a), abs(b)));
 }
 
-Face moved(float h, float z, float2 u, float foam, float3 change, bool along_x) {
+Face moved(float h, float z, float2 u, float4 foam, float3 change, bool along_x) {
     Face f;
     f.h = max(h + change.x, 0);
     f.z = z;
@@ -75,14 +79,18 @@ Faces halfway(State c, State w, State e, State n, State s) {
     float2 dz = 0;
     float2 dux = 0;
     float2 duz = 0;
-    float2 df = 0;
+    float4 dfx = 0;
+    float4 dfz = 0;
     if (min(c.h, min(min(w.h, e.h), min(n.h, s.h))) > THIN) {
         dz = float2(slope(c.z - w.z, e.z - c.z), slope(c.z - n.z, s.z - c.z));
         float2 top = float2(slope(c.h + c.z - w.h - w.z, e.h + e.z - c.h - c.z), slope(c.h + c.z - n.h - n.z, s.h + s.z - c.h - c.z));
         dh = clamp(top - dz, -c.h, c.h);
         dux = float2(slope(c.u.x - w.u.x, e.u.x - c.u.x), slope(c.u.y - w.u.y, e.u.y - c.u.y));
         duz = float2(slope(c.u.x - n.u.x, s.u.x - c.u.x), slope(c.u.y - n.u.y, s.u.y - c.u.y));
-        df = float2(slope(c.foam - w.foam, e.foam - c.foam), slope(c.foam - n.foam, s.foam - c.foam));
+        [unroll] for (int i = 0; i < 4; i++) {
+            dfx[i] = slope(c.foam[i] - w.foam[i], e.foam[i] - c.foam[i]);
+            dfz[i] = slope(c.foam[i] - n.foam[i], s.foam[i] - c.foam[i]);
+        }
     }
     float hw = c.h - dh.x;
     float he = c.h + dh.x;
@@ -97,10 +105,10 @@ Faces halfway(State c, State w, State e, State n, State s) {
     change.yz += 2 * G * c.h * dz;
     change *= -0.5 * live.step / live.cell;
     Faces o;
-    o.w = moved(hw, c.z - dz.x, uw, c.foam - df.x, change, true);
-    o.e = moved(he, c.z + dz.x, ue, c.foam + df.x, change, true);
-    o.n = moved(hn, c.z - dz.y, un, c.foam - df.y, change, false);
-    o.s = moved(hs, c.z + dz.y, us, c.foam + df.y, change, false);
+    o.w = moved(hw, c.z - dz.x, uw, c.foam - dfx, change, true);
+    o.e = moved(he, c.z + dz.x, ue, c.foam + dfx, change, true);
+    o.n = moved(hn, c.z - dz.y, un, c.foam - dfz, change, false);
+    o.s = moved(hs, c.z + dz.y, us, c.foam + dfz, change, false);
     return o;
 }
 
@@ -108,7 +116,7 @@ struct Flux {
     float mass;
     float push; // the momentum along the axis
     float shear; // and across it, which goes with the water
-    float foam;
+    float4 foam;
     float below; // what the bed's step at the face adds to the momentum of the cell on its low side of the axis
     float above; // and on its high side
 };
@@ -146,35 +154,50 @@ Flux between(Face a, Face b, float ha, float hb) {
 /// The cells within two of the middle: itself, its neighbours, theirs along the axes and across.
 static const int2 AROUND[13] = { int2(0, 0), int2(-1, 0), int2(1, 0), int2(0, -1), int2(0, 1), int2(-2, 0), int2(2, 0), int2(0, -2), int2(0, 2), int2(-1, -1), int2(1, -1), int2(-1, 1), int2(1, 1) };
 
+/// A group steps a square of TILE cells a side, and reads it with the two cells about it once for all of them: thirteen
+/// cells for each cell took longer than the step itself.
+static const uint TILE = 8;
+static const uint PATCH = TILE + 4;
+groupshared State patch[PATCH * PATCH];
+
 [shader("compute")]
 [numthreads(64, 1, 1)]
-void cs_step(uint3 id : SV_DispatchThreadID) {
-    int2 c = int2(int(id.x % LIVE_SIDE), int(id.x / LIVE_SIDE));
+void cs_step(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint local : SV_GroupIndex) {
+    int2 corner = int(TILE) * int2(int(group.x % (LIVE_SIDE / TILE)), int(group.x / (LIVE_SIDE / TILE)));
+    [loop] for (uint k = local; k < PATCH * PATCH; k += TILE * TILE) {
+        uint n = liveAt(clamp(corner + int2(int(k % PATCH), int(k / PATCH)) - 2, 0, int(LIVE_SIDE) - 1));
+        LiveCell q = from[n];
+        patch[k].h = q.h;
+        patch[k].z = bed[n];
+        patch[k].u = speed(q.h, float2(q.qx, q.qz));
+        patch[k].foam = float4(q.foam, q.air, q.way);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    int2 inside = int2(int(local % TILE), int(local / TILE));
+    int2 c = corner + inside;
+    uint own = liveAt(c);
     float steps = from[LIVE_CELLS].h;
     float t = live.shore.x + steps * live.step;
     State s[13];
-    LiveCell was;
+    LiveCell was = from[own];
     float wet = 0;
-    [loop] for (uint i = 0; i < 13; i++) {
-        int2 n = clamp(c + AROUND[i], 0, int(LIVE_SIDE) - 1);
-        LiveCell q = from[liveAt(n)];
-        s[i].h = q.h;
-        s[i].z = bed[liveAt(n)];
-        s[i].u = speed(q.h, float2(q.qx, q.qz));
-        s[i].foam = q.foam;
-        wet += q.h;
-        if (i == 0) was = q;
+    [unroll] for (uint i = 0; i < 13; i++) {
+        int2 n = inside + AROUND[i] + 2;
+        s[i] = patch[uint(n.y) * PATCH + uint(n.x)];
+        wet += s[i].h;
     }
     if (id.x == 0) {
-        LiveCell count = { steps + 1, 0, 0, 0, 0, 0 };
+        LiveCell count = { steps + 1, 0, 0, 0, 0, 0, 0, 0, float2(0) };
         to[LIVE_CELLS] = count;
     }
     float4 stream = still.Load(int3(c, 0));
     if (wet <= 0 && stream.w <= 0) {
         was.foam = 0;
+        was.air = 0;
+        was.curl = 0;
         was.film *= exp(-live.step / LIVE_DRAIN);
         was.damp *= exp(-live.step / LIVE_DRY);
-        to[id.x] = was;
+        to[own] = was;
         return;
     }
     Faces here = halfway(s[0], s[1], s[2], s[3], s[4]);
@@ -193,10 +216,17 @@ void cs_step(uint3 id : SV_DispatchThreadID) {
     float2 q = float2(was.qx, was.qz);
     q.x += ratio * (fw.push - fe.push + fe.below + fw.above + 0.5 * G * (here.w.h + here.e.h) * (here.w.z - here.e.z) + fn.shear - fs.shear);
     q.y += ratio * (fn.push - fs.push + fs.below + fn.above + 0.5 * G * (here.n.h + here.s.h) * (here.n.z - here.s.z) + fw.shear - fe.shear);
-    float foam = o.h > 1e-5 ? (was.h * was.foam + ratio * (fw.foam - fe.foam + fn.foam - fs.foam)) / o.h : was.foam;
+    float4 white = float4(was.foam, was.air, was.way);
+    if (o.h > 1e-5) white = (was.h * white + ratio * (fw.foam - fe.foam + fn.foam - fs.foam)) / o.h;
+    // A wave is held up by the water under it, the shorter for its depth the more.
+    float4 hold = live.lively != 0 ? held[own] : 0; // also where there is no water beside it
+    [unroll] for (int j = 0; j < 4; j++) {
+        if (live.lively != 0 && s[1 + j].h > 0.03) hold[j] = held[liveAt(clamp(c + AROUND[1 + j], 0, int(LIVE_SIDE) - 1))];
+    }
+    q += 0.5 * ratio * G * o.h * float2(hold.y - hold.x, hold.w - hold.z);
 
     // What falls on it presses it down, in gusts, and beats it white.
-    float weight = bed[LIVE_CELLS + liveAt(c)];
+    float weight = bed[LIVE_CELLS + own];
     if (live.pours > 0) {
         float2 press = float2(bed[LIVE_CELLS + liveAt(clamp(c + int2(1, 0), 0, int(LIVE_SIDE) - 1))] - bed[LIVE_CELLS + liveAt(clamp(c - int2(1, 0), 0, int(LIVE_SIDE) - 1))],
             bed[LIVE_CELLS + liveAt(clamp(c + int2(0, 1), 0, int(LIVE_SIDE) - 1))] - bed[LIVE_CELLS + liveAt(clamp(c - int2(0, 1), 0, int(LIVE_SIDE) - 1))]);
@@ -211,16 +241,28 @@ void cs_step(uint3 id : SV_DispatchThreadID) {
     float level = stream.w > 0 ? stream.x + live.level : live.map.z;
     if (o.h < 0.05 && ground > level) o.h = max(o.h - SINK * live.step, 0);
 
-    // A bore rises faster for its depth than a wave that keeps its shape; a low one hardly whitens, and a small one
-    // spills here and there along its crest.
-    float2 place = live.corner + (float2(c) + 0.5) * live.cell;
-    float spill = smoothstep(0.45, 0.75, 0.65 * valueNoise(place / 1.9 + 0.13 * t, 4096, 90) + 0.35 * valueNoise(place / 0.5, 4096, 91) + 0.9 * max(o.h - 0.3, 0));
+    // A crest breaks once it rises fast for its depth, and goes on breaking until it rises slowly (Kennedy et al. 2000):
+    // it beats air into the water, which comes up as foam.
     float rise = (o.h - was.h) / live.step;
-    float breaking = spill * smoothstep(0.25, 0.6, rise / sqrt(G * max(o.h, 0.02))) * smoothstep(0.2, 0.7, rise) * smoothstep(0.01, 0.05, o.h);
+    float going = saturate(4 * white.y);
+    float breaking = smoothstep(lerp(0.35, 0.1, going), lerp(0.6, 0.25, going), rise / sqrt(G * max(o.h, 0.02))) * smoothstep(0.1, 0.3, rise) * smoothstep(0.01, 0.05, o.h);
     breaking = max(breaking, saturate(6 * weight));
+    o.air = saturate(white.y * exp(-live.step / 0.5) + (1 - white.y) * breaking * 12 * live.step);
+    // The throw goes with the crest, which runs through the water.
+    float curl = 0;
+    if (live.lively != 0) {
+        float fast = length(u);
+        float2 back = float2(c) - ratio * smoothstep(0.05, 0.25, fast) * (sqrt(G * o.h) + fast) * u / max(fast, 1e-3);
+        int2 b = int2(floor(back));
+        float2 part = back - float2(b);
+        [unroll] for (int k = 0; k < 4; k++) curl += ((k & 1) != 0 ? part.x : 1 - part.x) * ((k >> 1) != 0 ? part.y : 1 - part.y) * from[liveAt(clamp(b + int2(k & 1, k >> 1), 0, int(LIVE_SIDE) - 1))].curl;
+    }
+    if (curl > 0.02 || breaking > 0.3) curl += live.step / LIVE_THROW;
+    if (o.air < 0.05 && breaking <= 0) curl *= exp(-live.step / 0.15);
+    o.curl = min(curl, 30);
     // Thick foam falls together within a second or two, the lace it leaves lasts.
-    foam *= exp(-live.step * lerp(0.3, 1.3, smoothstep(0.15, 0.6, foam)));
-    o.foam = saturate(foam + (1 - foam) * breaking * 9 * live.step);
+    float foam = white.x * exp(-live.step * lerp(0.15, 1.1, smoothstep(0.15, 0.6, white.x)));
+    o.foam = saturate(foam + (1 - foam) * max(4 * o.air, 6 * breaking) * live.step);
 
     if (stream.w > 0) {
         float k = live.step / STREAM;
@@ -228,10 +270,11 @@ void cs_step(uint3 id : SV_DispatchThreadID) {
         o.h = lerp(o.h, h, k);
         q = lerp(q, stream.yz * h, k);
     }
+    o.way = (white.zw + live.step * u) * exp(-live.step / FORGOTTEN);
     o.qx = q.x;
     o.qz = q.y;
     float covered = smoothstep(0.0004, 0.002, o.h);
     o.film = max(was.film * exp(-live.step / LIVE_DRAIN), covered);
     o.damp = max(was.damp * exp(-live.step / LIVE_DRY), covered);
-    to[id.x] = o;
+    to[own] = o;
 }

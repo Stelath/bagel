@@ -3,6 +3,7 @@
 import shared;
 import seawaves;
 import live;
+import livelip;
 
 ConstantBuffer<View> view;
 ConstantBuffer<Sea> sea;
@@ -11,9 +12,15 @@ SamplerState shore_sampler; // linear, clamped to the edges
 ConstantBuffer<Live> live;
 Texture2D<float4> live_shape; // shaders/liveshape.slang's
 Texture2D<float4> live_flow;
+Texture2D<float4> live_way;
+
+struct Point {
+    float4 position : SV_Position;
+    float2 moved : TEXCOORD0; // metres along x and z from where the live water has it to where it is drawn
+};
 
 [shader("vertex")]
-float4 vs_main(uint vid : SV_VertexID) : SV_Position {
+Point vs_main(uint vid : SV_VertexID) {
     uint ring = vid / (COLUMNS + 1);
     float angle = sea.grid.x + sea.grid.y * float(vid % (COLUMNS + 1));
     float r = ringRadius(sea, ring);
@@ -27,13 +34,19 @@ float4 vs_main(uint vid : SV_VertexID) : SV_Position {
     if (share > 0) {
         height = lerp(height, live_shape.SampleLevel(shore_sampler, liveUv(live, xz), 0).r, share);
         moved = share * liveLean(live_flow.SampleLevel(shore_sampler, liveUv(live, xz), 0).rg, height - m.g);
+        Lip lip = lipAt(live, live_shape, live_way, shore_sampler, xz, -m.ba, m.g, spacing);
+        height += share * lip.raised;
+        moved += share * lip.moved;
     }
+    Point o;
+    o.moved = moved * sea.grid.w;
+    float carried = carries(height - m.g);
     // Under the land there is nothing to lift.
     for (uint i = 0; i < (m.g < 0.5 ? LIFTING : 0); i++) {
         float4 w = sea.waves[i];
         float k = length(w.xy);
         if (spacing * k > 2.4) break; // the rest are shorter: `lifted` has them at 0
-        float a = w.z * shallow(k, -m.g) * lifted(k, spacing);
+        float a = carried * w.z * shallow(k, -m.g) * lifted(k, spacing);
         float phase = dot(w.xy, rest) + w.w;
         height += a * cos(phase);
         moved -= w.xy / k * a * sin(phase);
@@ -41,8 +54,11 @@ float4 vs_main(uint vid : SV_VertexID) : SV_Position {
     moved *= sea.grid.w;
     height *= sea.grid.w;
     float3 offset = float3(rest.x + moved.x, sea.map.z - view.eye.y + height - r * r / (2 * sea.map.w), rest.y + moved.y);
-    return projectRelative(view, offset);
+    o.position = projectRelative(view, offset);
+    return o;
 }
 
 [shader("fragment")]
-void fs_main() {}
+float4 fs_main(Point v) : SV_Target {
+    return float4(v.moved, 0, 1);
+}

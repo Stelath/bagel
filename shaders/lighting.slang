@@ -510,6 +510,7 @@ float3 shadeMoments(float3 albedo, float3 md, float3 mo, float roughness, uint s
     float4 world_clip = mul(sky.view_proj, float4(world, 1));
     float2 world_uv = float2(world_clip.x / world_clip.w * 0.5 + 0.5, 0.5 - world_clip.y / world_clip.w * 0.5);
     uint cascade;
+    shadows_sway = false; // too far off to see its shadows move
     float3 sun = sky.sun_illuminance.rgb * sunVisibilityUv(world, sky.sun_direction.xyz, world_uv, cascade);
     // The proxy steps in only beyond the last shadow cascade.
     if (cascade == CASCADES) sun *= transmission;

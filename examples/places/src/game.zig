@@ -40,7 +40,7 @@ const Look = struct {
 const degrees = std.math.rad_per_deg;
 const stops = [_]Stop{
     // Sea haze lying low, a few streaks of ice cloud.
-    .{ .x = 60, .z = 330, .yaw = -2.478, .eye = 1.65, .pitch = 2.1 * degrees, .fov = 28.4 * degrees, .hour = 18.354, .day = 208, .latitude = 45, .weather = .{ .cirrus = 0.5, .cirrus_cover = 0.1, .cirrus_speed = 13, .wind_speed = 3.2 }, .air = .{ .mie_scattering = 3.2e-5, .mie_absorption = 1.5e-6, .mie_scale_height = 500, .mie_anisotropy = 0.78 }, .albedo = .{ 0.12, 0.13, 0.14 }, .seconds = 29005.1, .sea = .{ .wind_speed = 13, .wind_direction = -0.9, .fetch = 420, .swell = 0.23, .period = 4.8, .tide = 0.7, .medium = .{ .absorption = .{ 1.8, 1.7, 1.9 }, .scattering = .{ 0.115, 0.135, 0.075 } } } },
+    .{ .x = 60, .z = 330, .yaw = -2.478, .eye = 1.65, .pitch = 2.1 * degrees, .fov = 28.4 * degrees, .hour = 18.354, .day = 208, .latitude = 45, .weather = .{ .cirrus = 0.5, .cirrus_cover = 0.1, .cirrus_speed = 13, .wind_speed = 3.2 }, .air = .{ .mie_scattering = 3.2e-5, .mie_absorption = 1.5e-6, .mie_scale_height = 500, .mie_anisotropy = 0.78 }, .albedo = .{ 0.12, 0.13, 0.14 }, .seconds = 29005.1, .sea = .{ .wind_speed = 13, .wind_direction = -0.9, .fetch = 420, .swell = 0.23, .period = 4.8, .tide = 0.7, .medium = .{ .absorption = .{ 1.25, 1.0, 1.75 }, .scattering = .{ 0.21, 0.22, 0.12 } } } },
     // A closed sheet drawn out into bands across the view, haze thickest on the water.
     .{ .x = 40, .z = -330, .yaw = -0.12, .eye = 1.7, .pitch = -0.5 * degrees, .fov = 39 * degrees, .hour = 12.979, .day = 224, .latitude = 45, .weather = .{ .cloud_cover = 1, .cloud_depth = 60, .cloud_height = 1200, .cloud_size = 3, .cloud_stretch = 1.5, .wind_speed = 5, .wind_direction = 1.45, .fog_density = 6e-5, .fog_falloff = 400, .mist_density = 2e-4, .mist_falloff = 25 }, .air = .{ .mie_scattering = 3e-5 }, .albedo = .{ 0.09, 0.12, 0.09 }, .seconds = 3780, .sea = .{ .wind_speed = 2, .wind_direction = -0.6, .fetch = 2500, .swell = 0.05, .medium = .{ .absorption = .{ 0.6, 0.28, 0.34 }, .scattering = .{ 0.055, 0.07, 0.062 } } } },
     // Small broken cloudlets; the bluer air is the forest sample's.
@@ -89,14 +89,15 @@ pub fn init(app: *bagel.App) !void {
         .{ .set = "litter", .map = "ground_litter" },
         .{ .set = "moss", .map = "ground_moss" },
         .{ .set = "rock", .map = "ground_rock", .excludes_grass = true, .relief = 0.036 },
-    }, .sea = .{} });
+    } });
+    try app.setSea(stops[0].sea);
     try falls.pour(app, stops[2].yaw);
     try @import("built.zig").build(app, world, photo(0), photo(1));
     var frames: [stops.len]sound.Frame = undefined;
     for (&frames, stops) |*f, s| f.* = .{ .x = s.x, .z = s.z, .yaw = s.yaw };
     try sound.init(app, world, frames);
     app.setQuality(.native);
-    go(app, 0);
+    try go(app, 0);
 }
 
 fn photo(stop: usize) @import("built.zig").Photo {
@@ -109,7 +110,7 @@ pub fn listen(app: *bagel.App, dt: f32) void {
     sound.update(app, stops[current.?].sea orelse .{}, dt);
 }
 
-fn go(app: *bagel.App, index: usize) void {
+fn go(app: *bagel.App, index: usize) !void {
     const s = stops[index];
     if (current == index) return;
     current = index;
@@ -134,7 +135,7 @@ fn go(app: *bagel.App, index: usize) void {
     e.exposure = e.meteredExposure();
     // In deep shade it opens up, as an eye does; the photos' own views are as bright as open ground.
     e.follow_scene = 0.7;
-    app.setSea(s.sea);
+    try app.setSea(s.sea);
     app.cameraCut();
 }
 
@@ -148,11 +149,11 @@ fn direction() math.Vec3 {
 }
 
 pub fn update(app: *bagel.App, dt: f32) !void {
-    if (app.bench_view) |v| return if (v < stops.len) go(app, v) else error.InvalidView;
+    if (app.bench_view) |v| return if (v < stops.len) try go(app, v) else error.InvalidView;
     const in = &app.input;
     for ([_]bagel.Key{ .@"1", .@"2", .@"3" }, 0..) |key, i| if (in.held(key)) {
         current = null;
-        return go(app, i);
+        return try go(app, i);
     };
     if (in.buttonHeld(.right)) {
         yaw += in.mouse_delta[0] * 0.003;

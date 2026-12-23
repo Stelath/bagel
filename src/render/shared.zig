@@ -119,6 +119,8 @@ pub const Taa = extern struct {
     wind: Wind = .{},
     last_wind: Wind = .{},
     motion_count: [4]u32 = @splat(0),
+    /// The live water's window: its corner, 1 / its side in metres, seconds since last frame; all 0 for none.
+    water: [4]f32 = @splat(0),
 };
 
 /// A baked mesh in the geometry stream.

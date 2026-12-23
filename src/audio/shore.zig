@@ -11,7 +11,7 @@ const lerp = std.math.lerp;
 pub const Sea = struct {
     /// World height of the still water.
     level: f32 = 0,
-    /// The waves that run in: metres high two metres deep, and seconds apart.
+    /// The waves that run in: metres high two metres deep where their trains agree, and seconds apart.
     swell: f32,
     period: f32 = 5,
 };
@@ -34,22 +34,30 @@ pub const Shore = struct {
 
 const gravity = 9.81;
 
-/// Where a wave stands in its round and which it is, `arrival` seconds before the shore at x, z: its crest is there at
-/// `crest` of the way through. The formula the sea is drawn with, `shorePhase` of shaders/seawaves.slang: change them
-/// together, or waves are heard when they are not seen.
-pub fn phase(sea: Sea, seconds: f64, arrival: f32, early: f32) f64 {
-    return (@mod(seconds, 4096 * @as(f64, sea.period)) + arrival) / sea.period + early;
+/// The wave trains that make the swell: waves a period, height, and the wave number along x and z. `TRAIN` of
+/// shaders/seawaves.slang, and what follows is `swellAt` there: change them together, or waves are heard when they are not
+/// seen.
+const trains = [_][4]f32{
+    .{ 1, 0.26, 0.11, -0.07 },    .{ 1.1875, 0.22, -0.19, 0.12 }, .{ 0.875, 0.19, 0.04, 0.21 },
+    .{ 1.4375, 0.16, 0.27, 0.2 }, .{ 1.75, 0.13, -0.3, -0.26 },   .{ 2.1875, 0.1, 0.16, -0.46 },
+};
+
+/// The swell at x, z, `arrival` seconds before the shore, to `Sea.swell`: its height, and how fast it rises, per second.
+/// `early` is `earlyAt` there.
+pub fn swellAt(sea: Sea, seconds: f64, x: f32, z: f32, arrival: f32, early: f32) [2]f32 {
+    const s = (@mod(seconds, 4096 * @as(f64, sea.period)) + arrival) / sea.period + early;
+    var out: [2]f32 = .{ 0, 0 };
+    for (trains) |t| {
+        const round: f32 = @floatCast(@mod(t[0] * s, 1));
+        const turn = 2 * std.math.pi * round + t[2] * x + t[3] * z;
+        out[0] += t[1] * @cos(turn);
+        out[1] -= t[1] * @sin(turn) * 2 * std.math.pi * t[0] / sea.period;
+    }
+    return out;
 }
-const crest = 0.3;
 
 fn earlyAt(x: f32, z: f32) f32 {
     return 0.35 * air.field(x / 19, z / 19, 1024, 71);
-}
-
-/// How high wave number `n` is there next to the swell, 0.35 to 1.25: `shoreSize` there.
-fn size(x: f32, z: f32, n: f64) f32 {
-    const off = 7.31 * @mod(n, 512);
-    return lerp(0.35, 1.25, smooth(0.15, 0.85, air.field(x / 9 + off, z / 9 + off, 1024, 72)));
 }
 
 /// How fast a wave a hand high runs in over water `depth` metres deep: the higher for its depth the faster than sqrt(g d).
@@ -70,26 +78,26 @@ pub const Breaker = struct {
     fall: f32,
 };
 
-/// The waves breaking on `s`, the nearest to the shore first; how many of `into` they fill. `shoreWave` there.
+/// The waves breaking on `s`, the nearest to the shore first; how many of `into` they fill: the crests along the line out to
+/// sea, as high as `shoreWave` there has them.
 pub fn breakers(s: *const Shore, sea: Sea, seconds: f64, into: *[4]Breaker) usize {
     var count: usize = 0;
-    var i: usize = 0;
-    var n = @floor(phase(sea, seconds, 0, s.early[0]) - crest) + 1;
-    while (count < into.len) : (n += 1) {
-        // Out to where this crest is now.
-        while (i + 1 < Shore.reach and phase(sea, seconds, s.arrival[i + 1], s.early[i + 1]) < n + crest) i += 1;
-        if (i + 1 == Shore.reach or s.arrival[i + 1] > 40) break;
-        const from = phase(sea, seconds, s.arrival[i], s.early[i]);
-        const to = phase(sea, seconds, s.arrival[i + 1], s.early[i + 1]);
-        const t: f32 = @floatCast(std.math.clamp((n + crest - from) / @max(to - from, 1e-6), 0, 1));
-        const x = @as(f32, @floatFromInt(i)) + t;
-        const depth = @max(lerp(s.depth[i], s.depth[i + 1], t), 0.01);
-        const high = sea.swell * size(s.at[0] + s.out[0] * x, s.at[1] + s.out[1] * x, n) * smooth(40, 14, lerp(s.arrival[i], s.arrival[i + 1], t));
-        const grown = high * std.math.pow(f32, 2 / @max(depth, 0.05), 0.25);
-        const broken = smooth(0.62, 0.95, grown / depth);
+    var last: [2]f32 = .{ 0, 0 };
+    for (s.depth, s.arrival, s.early, 0..) |depth_, arrival, early, i| {
+        if (arrival > 40 or count == into.len) break;
+        const x: f32 = @floatFromInt(i);
+        const wave = swellAt(sea, seconds, s.at[0] + s.out[0] * x, s.at[1] + s.out[1] * x, arrival, early);
+        defer last = wave;
+        // Landward of a crest the water still rises, and past it it falls again.
+        if (i == 0 or last[1] < 0 or wave[1] >= 0) continue;
+        const depth = @max(depth_, 0.01);
+        const grown = sea.swell * smooth(40, 14, arrival) * std.math.pow(f32, 2 / @max(depth, 0.05), 0.25);
+        const top = grown * @max(wave[0], last[0]);
+        const h = @min(top * (1 + 0.8 * top / @max(grown, 1e-3)), 0.6 * depth);
+        const broken = smooth(0.35, 0.65, h / depth);
         if (broken == 0) continue;
-        const h = @min(grown, 0.7 * depth);
-        into[count] = .{ .out = x, .height = h, .loss = broken * h * h * h / (depth * depth) * @sqrt(gravity * (depth + h)), .fall = 4 * broken * (1 - broken) };
+        const t = last[1] / @max(last[1] - wave[1], 1e-6);
+        into[count] = .{ .out = x - 1 + t, .height = h, .loss = broken * h * h * h / (depth * depth) * @sqrt(gravity * (depth + h)), .fall = 4 * broken * (1 - broken) };
         count += 1;
     }
     return count;
@@ -100,25 +108,29 @@ pub const Wash = struct {
     /// Metres over the still water it reaches now, and at its highest.
     edge: f32,
     high: f32,
-    /// How fast it is running up, 1 at its start, and how much of it is running back, 0 to 1.
+    /// How fast it is running up, 1 for a high wave's front, and how much of it is running back, 0 to 1.
     up: f32,
     back: f32,
 };
 
-/// `runUp` there, but for its ragged edge.
+/// `runUp` there, but for its ragged edge: up with a crest, and back over half a period.
 pub fn wash(sea: Sea, seconds: f64, x: f32, z: f32) Wash {
-    const s = phase(sea, seconds, 0, earlyAt(x, z)) - crest;
-    const n = @floor(s);
-    const f: f32 = @floatCast(s - n);
-    const low = 0.12 * 0.6 * sea.swell;
-    const high = 0.6 * sea.swell * lerp(0.6, 1.1, smooth(0.35, 1.25, size(x, z, n)));
-    if (f < 0.25) {
-        const a = 0.5 * std.math.pi * f / 0.25;
-        return .{ .edge = lerp(low, high, @sin(a)), .high = high, .up = @cos(a), .back = 0 };
+    const most = 0.6 * sea.swell;
+    const early = earlyAt(x, z);
+    var o: Wash = .{ .edge = 0, .high = 0, .up = 0, .back = 0 };
+    for (0..8) |k| {
+        const ago = 0.25 * @as(f32, @floatFromInt(7 - k)) * sea.period;
+        const wave = swellAt(sea, seconds, x, z, -ago - 0.12 * sea.period, early);
+        const to = most * (0.35 + 1.1 * wave[0]);
+        const drained = o.edge - 0.35 * most;
+        o.up = if (to > drained) std.math.clamp(wave[1] * sea.period / 4, 0, 1) else 0;
+        o.edge = @max(to, drained, 0);
+        o.high = @max(o.high, o.edge);
     }
-    const down = (f - 0.25) / 0.95;
     // It drains through the sand behind its edge, so it is loudest soon after it turns.
-    return .{ .edge = lerp(low, high, 1 - down * down), .high = high, .up = 0, .back = smooth(0, 0.25, down) * (1 - down) * (1 - down) * 2.2 };
+    const down = 1 - o.edge / @max(o.high, 1e-4);
+    if (o.up == 0) o.back = smooth(0, 0.25, down) * (1 - down) * (1 - down) * 2.2;
+    return o;
 }
 
 /// The edge of the still water over `ground`, a stretch in every cell of `spacing` metres it runs through.
@@ -177,7 +189,7 @@ pub fn shores(allocator: std.mem.Allocator, ground: Ground, level: f32, spacing:
 
 const testing = std.testing;
 
-test "a shore is found with the sea on its sea side, and each wave breaks once on its way in, a period after the last" {
+test "a shore is found with the sea on its sea side, and waves of many heights come in to break near it and run up" {
     const n = 101;
     const h = try testing.allocator.alloc(f32, n * n);
     defer testing.allocator.free(h);
@@ -196,24 +208,34 @@ test "a shore is found with the sea on its sea side, and each wave breaks once o
 
     const sea: Sea = .{ .swell = 0.22, .period = 4.6 };
     const s = &all[9];
-    // A crest is where `phase` says it is: at the edge as the wash starts up.
-    var last: f64 = -1;
-    var starts: usize = 0;
+    var before = wash(sea, 1000, s.at[0], s.at[1]);
     var nearest: f32 = 100;
-    for (0..60 * 46) |i| {
+    var was: f32 = 100;
+    var waves: usize = 0;
+    var heights: [2]f32 = .{ 1, 0 };
+    var up: f32 = 0;
+    var back: f32 = 0;
+    for (1..60 * 92) |i| {
         const t = 1000 + @as(f64, @floatFromInt(i)) / 60;
         const w = wash(sea, t, s.at[0], s.at[1]);
-        try testing.expect(w.edge <= w.high + 1e-6 and w.high <= 0.67 * sea.swell and w.edge > 0);
-        if (w.up > 0.99 and t - last > 1) {
-            if (last > 0) try testing.expectApproxEqAbs(4.6, t - last, 0.05);
-            last = t;
-            starts += 1;
-            try testing.expect(nearest < 0.7);
-        }
+        try testing.expect(w.edge >= 0 and w.edge <= w.high and w.high < 0.9 * sea.swell);
+        // It never jumps up or back.
+        try testing.expect(@abs(w.edge - before.edge) < 0.02);
+        before = w;
+        up = @max(up, w.up);
+        back = @max(back, w.back);
         var b: [4]Breaker = undefined;
         const count = breakers(s, sea, t, &b);
-        if (count > 0) nearest = b[0].out;
-        for (b[0..count]) |x| try testing.expect(x.height < 0.4 and x.loss > 0 and x.out < 20);
+        for (b[0..count]) |x| {
+            try testing.expect(x.height < 0.6 and x.loss > 0 and x.out < 35);
+            heights = .{ @min(heights[0], x.height), @max(heights[1], x.height) };
+        }
+        // One runs in slowly until it is gone; then the next is the nearest.
+        nearest = if (count > 0) b[0].out else 100;
+        if (nearest > was + 1) waves += 1;
+        was = nearest;
     }
-    try testing.expectEqual(10, starts);
+    // About one a period.
+    try testing.expect(waves >= 14 and waves <= 40);
+    try testing.expect(heights[1] > 2 * heights[0] and up > 0.7 and back > 0.5);
 }

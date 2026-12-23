@@ -1,9 +1,9 @@
 // The live water (src/render/live.zig) as textures, for whatever draws water to read between its cells: fs_shape its
-// shape, fs_flow what moves on it and what it leaves.
+// shape, fs_flow what moves on it and what it leaves, fs_way where what rides on it came from.
 import shared;
 import live;
 
-// fs_flow reads the first alone, as WebGPU's automatic layouts need.
+// fs_flow and fs_way read the first alone, as WebGPU's automatic layouts need.
 StructuredBuffer<LiveCell> cells; // shaders/livestep.slang's
 ConstantBuffer<Live> live;
 StructuredBuffer<float> bed;
@@ -13,6 +13,16 @@ Texture2D<float4> still;
 float top(int2 c, float here) {
     uint i = liveAt(clamp(c, 0, int(LIVE_SIDE) - 1));
     return cells[i].h > 0.004 ? cells[i].h + bed[i] : here;
+}
+
+/// The surface where a post stands: as it is about it.
+float beside(int2 c, float level) {
+    float2 sum = float2(level, 1) * 1e-3;
+    for (int k = 0; k < 25; k++) {
+        uint i = liveAt(clamp(c + int2(k % 5, k / 5) - 2, 0, int(LIVE_SIDE) - 1));
+        if (cells[i].h > 0.004) sum += float2(cells[i].h + bed[i], 1);
+    }
+    return sum.x / sum.y;
 }
 
 /// Where the sea's water at `c` is drawn, from its cell.
@@ -35,6 +45,7 @@ float4 fs_shape(float4 position : SV_Position) : SV_Target {
     float here = bed[i] + h;
     float4 s = still.Load(int3(c, 0));
     float level = s.w > 0 ? s.x + live.level : live.map.z;
+    if (bed[i] >= LIVE_POST) here = beside(c, level);
     float2 rise = 0;
     if (h > 0.004) {
         // Sobel's, which leaves no single cell's corner in a reflection.
@@ -53,7 +64,7 @@ float4 fs_shape(float4 position : SV_Position) : SV_Target {
         }
     }
     // Where it thins to a film it goes under the ground, which is then drawn wet.
-    return float4(clamp(here - level - 0.05 * (1 - smoothstep(0.004, 0.02, h)), -50, 50), rise, cells[i].foam);
+    return float4(clamp(here - level - (bed[i] >= LIVE_POST ? 0 : 0.05 * (1 - smoothstep(0.004, 0.02, h))), -50, 50), rise, cells[i].foam);
 }
 
 /// rg the water's speed along x and z, b the film on it or on the ground it has left, a how damp that ground is.
@@ -62,4 +73,11 @@ float4 fs_flow(float4 position : SV_Position) : SV_Target {
     LiveCell c = cells[liveAt(int2(position.xy))];
     float2 u = float2(c.qx, c.qz) / max(c.h, 0.01);
     return float4(u, c.film, c.damp);
+}
+
+/// rg `LiveCell.way`, b its air, a its curl.
+[shader("fragment")]
+float4 fs_way(float4 position : SV_Position) : SV_Target {
+    LiveCell c = cells[liveAt(int2(position.xy))];
+    return float4(c.way, c.air, c.curl);
 }

@@ -22,5 +22,7 @@ VsOut vs_main(uint vid : SV_VertexID) {
 
 [shader("fragment")]
 float4 fs_main(VsOut input) : SV_Target {
+    // The sea has flooded it.
+    if (input.water.x + live.level < live.map.z) discard;
     return float4(input.water, 1);
 }
