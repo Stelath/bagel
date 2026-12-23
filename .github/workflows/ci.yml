@@ -69,7 +69,9 @@ jobs:
 
       - name: Material made from code
         working-directory: examples/materials
-        run: zig build
+        run: |
+          zig build
+          for m in materials/*.zig; do zig build look -Dmaterial=$(basename $m .zig); done
 
       - name: Forest sample, native build
         working-directory: examples/forest

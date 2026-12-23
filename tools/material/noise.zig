@@ -39,6 +39,8 @@ pub const CellShape = struct {
     /// Metres from one cell to the next, across the tile and down it.
     size: [2]f32,
     seed: u32,
+    /// 0 for cells all alike in rows, 1 for pieces of every shape.
+    jitter: f32 = 1,
     /// Moves the cells' borders, so that they are not straight.
     bend: ?field.Bend = null,
 };
@@ -72,7 +74,7 @@ pub fn cells(g: Grid, c: CellShape) !Cells {
         for (&middles, 0..) |*to, k| {
             const corner = [2]f32{ base[0] + @as(f32, @floatFromInt(k % 3)) - 1, base[1] + @as(f32, @floatFromInt(k / 3)) - 1 };
             const h = hash(wrap(corner[0], period[0]), wrap(corner[1], period[1]), c.seed);
-            to.* = .{ corner[0] + 0.1 + 0.8 * unit(h) - p[0], corner[1] + 0.1 + 0.8 * unit(scramble(h +% 1)) - p[1] };
+            to.* = .{ corner[0] + 0.5 + 0.8 * c.jitter * (unit(h) - 0.5) - p[0], corner[1] + 0.5 + 0.8 * c.jitter * (unit(scramble(h +% 1)) - 0.5) - p[1] };
             const d = to[0] * to[0] + to[1] * to[1];
             if (d < near) {
                 near = d;
@@ -96,12 +98,12 @@ pub fn cells(g: Grid, c: CellShape) !Cells {
     return out;
 }
 
-fn repeats(tile: f32, size: f32) u32 {
+pub fn repeats(tile: f32, size: f32) u32 {
     return @intFromFloat(@max(1, @round(tile / size)));
 }
 
 /// The middle of texel `i` of `side`, in cells of which `period` make the tile.
-fn at(i: usize, side: usize, period: u32) f32 {
+pub fn at(i: usize, side: usize, period: u32) f32 {
     return (@as(f32, @floatFromInt(i)) + 0.5) / @as(f32, @floatFromInt(side)) * @as(f32, @floatFromInt(period));
 }
 
@@ -137,15 +139,15 @@ fn fade(t: f32) f32 {
     return t * t * t * (t * (t * 6 - 15) + 10);
 }
 
-fn wrap(x: f32, period: u32) u32 {
+pub fn wrap(x: f32, period: u32) u32 {
     return @intCast(@mod(@as(i32, @intFromFloat(x)), @as(i32, @intCast(period))));
 }
 
-fn hash(x: u32, y: u32, seed: u32) u32 {
+pub fn hash(x: u32, y: u32, seed: u32) u32 {
     return scramble(x *% 0x8da6b343 ^ scramble(y *% 0xd8163841 ^ scramble(seed *% 0xcb1ab31f)));
 }
 
-fn scramble(x: u32) u32 {
+pub fn scramble(x: u32) u32 {
     var h = x;
     h ^= h >> 16;
     h *%= 0x85ebca6b;
@@ -155,6 +157,6 @@ fn scramble(x: u32) u32 {
 }
 
 /// 0 to 1.
-fn unit(h: u32) f32 {
+pub fn unit(h: u32) f32 {
     return @as(f32, @floatFromInt(h >> 8)) / (1 << 24);
 }

@@ -8,18 +8,10 @@ pub fn build(b: *std.Build) void {
     const recipe = b.path(b.fmt("materials/{s}.zig", .{name}));
     const made = bagel.makeMaterial(b, recipe, texels);
 
-    // The shapes run the recipe too, for its relief.
-    const kit = bagel.materialModule(b);
-    const shapes = b.addExecutable(.{ .name = "shapes", .root_module = b.createModule(.{
-        .root_source_file = b.path("tools/shapes.zig"),
-        .target = b.graph.host,
-        .optimize = .ReleaseFast,
-        .imports = &.{
-            .{ .name = "material", .module = kit },
-            .{ .name = "recipe", .module = b.createModule(.{ .root_source_file = recipe, .imports = &.{.{ .name = "material", .module = kit }} }) },
-        },
-    }) });
-    const files = b.addRunArtifact(shapes).addOutputDirectoryArg("shapes");
+    // Both run the recipe too: the shapes for its relief, and `zig build look` for a quick picture of it alone.
+    const files = b.addRunArtifact(tool(b, "shapes", recipe)).addOutputDirectoryArg("shapes");
+    const picture = b.addRunArtifact(tool(b, "look", recipe)).addOutputFileArg("look.png");
+    b.step("look", "Write zig-out/look.png, a quick picture of the material").dependOn(&b.addInstallFile(picture, "look.png").step);
 
     var meshes: std.ArrayList(bagel.MeshSource) = .empty;
     for ([_][]const u8{ "trunk", "ball", "panel" }) |shape| meshes.append(b.allocator, .{
@@ -35,4 +27,17 @@ pub fn build(b: *std.Build) void {
     const options = b.addOptions();
     options.addOption(bool, "beside", beside != null);
     bagel.addGame(b, .{ .name = "materials", .root = b.path("game.zig"), .meshes = meshes.items, .data = &.{.{ .name = "options", .file = options.getOutput() }} });
+}
+
+fn tool(b: *std.Build, name: []const u8, recipe: std.Build.LazyPath) *std.Build.Step.Compile {
+    const kit = bagel.materialModule(b);
+    return b.addExecutable(.{ .name = name, .root_module = b.createModule(.{
+        .root_source_file = b.path(b.fmt("tools/{s}.zig", .{name})),
+        .target = b.graph.host,
+        .optimize = .ReleaseFast,
+        .imports = &.{
+            .{ .name = "material", .module = kit },
+            .{ .name = "recipe", .module = b.createModule(.{ .root_source_file = recipe, .imports = &.{.{ .name = "material", .module = kit }} }) },
+        },
+    }) });
 }

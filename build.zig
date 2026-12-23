@@ -88,7 +88,7 @@ pub const MeshSource = struct {
 };
 
 /// A material's textures, made from code by `makeMaterial`: color.png, normal.png, roughness.png and height.png, as
-/// `GroundSource` describes them.
+/// `GroundSource` describes them, and metal.png if it has any metal. The ground draws no metal and no holes.
 pub const Material = struct {
     folder: std.Build.LazyPath,
 

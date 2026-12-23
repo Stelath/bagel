@@ -54,6 +54,8 @@ pub const Error = error{
     AlphaMaskSizeMismatch,
     /// The mask has colour or transparency; it must be opaque grey.
     AlphaMaskNotGrey,
+    /// metal.png is not the size of roughness.png beside it.
+    MetalSizeMismatch,
 } || png.Error || jpeg.Error || std.Io.Dir.ReadFileAllocError || std.mem.Allocator.Error;
 
 pub const Options = struct {
@@ -66,7 +68,8 @@ pub const Options = struct {
 };
 
 /// Textures from code (tools/material) for a material, in place of any it has: color.png, normal.png and roughness.png in
-/// `folder`. The material keeps its base colour factor, alpha test and sides.
+/// `folder`, and metal.png if there is one. The material keeps its base colour factor and sides, and its alpha test unless
+/// it has none and the colour has holes.
 pub const Made = struct { material: []const u8, folder: []const u8 };
 
 /// A greyscale image, PNG or JPEG, that becomes the alpha of a material's base colour texture, for
@@ -275,14 +278,25 @@ const Reader = struct {
         bare.pbrMetallicRoughness.baseColorTexture = null;
         bare.pbrMetallicRoughness.metallicRoughnessTexture = null;
         var out = try r.material(bare, name);
-        // Roughness is grey, and would be read as metal too.
-        out.metallic_factor = 0;
         out.roughness_factor = 1;
         for ([_]*u32{ &out.base_color_texture, &out.normal_texture, &out.metallic_roughness_texture }, [_][]const u8{ "color", "normal", "roughness" }, 0..) |index, file, i| {
             const bytes = try r.readFile(try std.fmt.allocPrint(r.arena, "{s}/{s}.png", .{ folder, file }));
             index.* = @intCast(r.textures.items.len);
             try r.textures.append(r.arena, .{ .image = try decodeImage(r.arena, bytes), .srgb = i == 0 });
         }
+        if (out.alpha_cutoff == 0 and !allOpaque(r.textureImage(out.base_color_texture))) out.alpha_cutoff = 0.5;
+        // Roughness is grey, and its blue would be read as metal.
+        out.metallic_factor = 0;
+        const path = try std.fmt.allocPrint(r.arena, "{s}/metal.png", .{folder});
+        const metal = try decodeImage(r.arena, r.readFile(path) catch |err| switch (err) {
+            error.FileNotFound => return out,
+            else => |e| return e,
+        });
+        const both = r.textures.items[out.metallic_roughness_texture].image;
+        r.detail.* = path;
+        if (metal.width != both.width or metal.height != both.height) return error.MetalSizeMismatch;
+        out.metallic_factor = 1;
+        for (0..both.pixels.len / 4) |p| both.pixels[p * 4 + 2] = metal.pixels[p * 4];
         return out;
     }
 
@@ -1062,5 +1076,15 @@ test "textures from code take the place of a material's own, which are not read"
     try testing.expect(model.input.textures[wood.base_color_texture].srgb);
     try testing.expect(!model.input.textures[wood.normal_texture].srgb);
     try testing.expectEqualStrings("bark/roughness.png", model.files[model.files.len - 1]);
+    // Metal goes in beside the roughness, and holes in the colour are cut out.
+    try tmp.dir.writeFile(io, .{ .sub_path = "bark/metal.png", .data = @embedFile("testdata/grey8.png") });
+    try tmp.dir.writeFile(io, .{ .sub_path = "bark/color.png", .data = @embedFile("testdata/rgba8.png") });
+    const plated = try load(gpa, io, tmp.dir, "t.gltf", .{ .made = &.{.{ .material = "wood", .folder = "bark" }} }, &detail);
+    const plate = plated.input.materials[0];
+    try testing.expectEqual(@as(f32, 1), plate.metallic_factor);
+    try testing.expectEqual(@as(f32, 0.5), plate.alpha_cutoff);
+    const grey = try png.decode(gpa, @embedFile("testdata/grey8.png"));
+    const both = plated.input.textures[plate.metallic_roughness_texture].image;
+    for (0..25) |i| try testing.expectEqual(grey.pixels[i * 4], both.pixels[i * 4 + 2]);
     try testing.expectError(error.MaterialNotFound, load(gpa, io, tmp.dir, "t.gltf", .{ .made = &.{.{ .material = "stone", .folder = "bark" }} }, &detail));
 }

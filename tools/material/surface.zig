@@ -14,16 +14,21 @@ pub const Surface = struct {
     color: []Color,
     /// 0 a mirror, 1 chalk.
     roughness: Field,
+    /// 1 where the surface is bare metal, whose colour is then its reflection's; 0 for all else. Null for none.
+    metal: ?Field = null,
+    /// 1 where there is a surface, 0 where one sees through, for leaves and wire: cut out at a half. Null for no holes.
+    opacity: ?Field = null,
 };
 
 pub const Images = struct {
-    /// sRGB.
+    /// sRGB, opacity in its alpha.
     color: []u8,
     /// Tangent space, green up the image, as glTF's.
     normal: []u8,
     roughness: []u8,
     /// Black at the lowest point, white at the highest, `relief` metres above it.
     height: []u8,
+    metal: ?[]u8 = null,
     relief: f32,
 };
 
@@ -31,6 +36,10 @@ pub const Images = struct {
 pub fn images(g: field.Grid, s: Surface) !Images {
     const n = g.side * g.side;
     if (s.height.len != n or s.color.len != n or s.roughness.len != n) return error.WrongFieldSize;
+    for ([_]?Field{ s.metal, s.opacity }) |extra| if (extra) |f| {
+        if (f.len != n) return error.WrongFieldSize;
+        for (f) |v| if (!std.math.isFinite(v)) return error.NotANumber;
+    };
     var lo: f32 = std.math.inf(f32);
     var hi: f32 = -std.math.inf(f32);
     for (s.height, s.color, s.roughness) |h, c, r| {
@@ -40,6 +49,10 @@ pub fn images(g: field.Grid, s: Surface) !Images {
     }
     var out: Images = .{ .color = undefined, .normal = undefined, .roughness = undefined, .height = undefined, .relief = hi - lo };
     inline for (.{ "color", "normal", "roughness", "height" }) |name| @field(out, name) = try g.gpa.alloc(u8, n * 4);
+    if (s.metal) |metal| {
+        out.metal = try g.gpa.alloc(u8, n * 4);
+        for (metal, 0..) |v, i| out.metal.?[i * 4 ..][0..4].* = .{ byte(v), byte(v), byte(v), 255 };
+    }
     const texel = g.texel();
     for (0..g.side) |y| for (0..g.side) |x| {
         const i = y * g.side + x;
@@ -55,6 +68,7 @@ pub fn images(g: field.Grid, s: Surface) !Images {
             out.height[i * 4 + c] = byte((s.height[i] - lo) / @max(hi - lo, 1e-9));
         }
         inline for (.{ "color", "normal", "roughness", "height" }) |name| @field(out, name)[i * 4 + 3] = 255;
+        if (s.opacity) |o| out.color[i * 4 + 3] = byte(o[i]);
     };
     return out;
 }
