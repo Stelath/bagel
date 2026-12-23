@@ -161,6 +161,10 @@ Far away, a baked mesh is drawn from a voxel form baked beside its clusters, whi
 
 `zig build test` at the repo root runs the engine's CPU tests.
 
+### Change how it looks
+
+A game picks packages for the parts of the renderer, or writes its own: `.use = &.{bagel.cel}` in `build.zig` shades everything as a cartoon and keeps the engine's shadows, bounced light and fog. Two packages for one part stop the build unless the game says what to make of them. See [docs/packages.md](docs/packages.md).
+
 ## Layout
 
 | Folder | What it holds |
@@ -177,6 +181,7 @@ Far away, a baked mesh is drawn from a voxel form baked beside its clusters, whi
 ## Docs
 
 - [Build plan](docs/plan.md): decisions, layout and milestones.
+- [Packages](docs/packages.md): changing how surfaces and the air look, with yours or the engine's.
 - [Forest rendering](docs/forest-rendering.md): how the image is made, measurements and limits.
 - [Water](docs/water.md): the sea, streams and falls, and what moves them.
 - [Audio](docs/audio.md): the mixer, the sounds of the open air and recording them.

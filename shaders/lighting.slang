@@ -1,8 +1,9 @@
-// The material and lighting model, shared by the resolve, the forward pass and the self-test's forward
-// reference. Metallic-roughness materials; one directional sun with GGX specular, a height-correlated Smith
-// visibility term and Schlick's Fresnel, Lambert diffuse; light from the sky through sky.slang. Two-sided
-// alpha-tested materials are thin foliage: light from the far side passes through, tinted by the leaf colour.
-// The sun's light, direct and passed through, is shadowed by shadow.slang.
+// Materials, and the light that reaches them: what the parts a game can swap build on. `answer` finds the light, the
+// surface part (`ISurface`, by default realistic.slang's) answers it, and the air part (`IAir`, by default haze.slang's)
+// lies before what it sends to the eye. shading.slang puts the three together for the passes. The parts are chosen when
+// a game is built (src/parts.zig), so each shader calls them directly.
+// Metallic-roughness materials. Two-sided alpha-tested ones are thin foliage: light from the far side passes through.
+// The sun's light, direct and passed through, is shadowed by shadow.slang; the sky's comes through sky.slang.
 // Units: radiance in `light_unit`s (src/render/renderer.zig) of lux per steradian, scene-referred; exposure and
 // the tone curve come later, in tone.slang.
 import shared;
@@ -123,47 +124,6 @@ void wetGround(inout Surface s) {
 static float3 wind_rest = 0;
 static bool wind_rested = false;
 #endif
-
-// Evaluate the sun along the near part of the sightline. Beyond the
-// cascades the atmosphere still receives the mean sky and cloud light.
-float3 litAirUv(float3 colour, float3 world, float2 uv) {
-#if defined(WEATHER) && !defined(MEAN_CLOUDS)
-    if (sky.fog_shadow_range > 0 && shadow.count > 0) {
-        float3 ray = world - sky.eye.xyz;
-        float dist = max(length(ray), 1e-4);
-        float reach = min(dist, sky.fog_shadow_range);
-        float3 dir = ray / dist;
-        float occluded;
-        if (gi.on != 0) {
-            float2 scale = min(gi.scene * 0.5, float2(1024,640));
-            float2 at = uv * ceil(scale) - 0.5;
-            float2 f = frac(at);
-            float sum = 0, weight = 0;
-            [unroll] for (int i = 0; i < 4; ++i) {
-                int2 o = int2(i & 1, i >> 1);
-                int2 texel = clamp(int2(floor(at)) + o, int2(0), int2(ceil(scale))-1);
-                float2 t = gi_light.Load(int3(texel + int2(0,640),0)).rg;
-                float diff = (reach-t.y)/(0.12*reach+0.05);
-                float w = (o.x==0 ? 1-f.x : f.x)*(o.y==0 ? 1-f.y : f.y)/(1+diff*diff);
-                sum += w*t.x;
-                weight += w;
-            }
-            occluded = sum / max(weight,1e-6);
-        } else {
-            float jitter = gradientNoise(floor(uv*shadow.screen) + 5.588238 * float(shadow.frame & 63));
-            occluded = shadowedAir(dir,reach,jitter,shadow.frame==0 ? 12 : 4);
-        }
-        return applyHazeUv(colour, world, uv, occluded * reach / dist);
-    }
-#endif
-    return applyHazeUv(colour, world, uv);
-}
-
-float3 litAir(float3 colour, float3 world) {
-    float4 clip = mul(sky.view_proj, float4(world, 1));
-    float2 uv = float2(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5);
-    return litAirUv(colour, world, uv);
-}
 
 // The same tilted layers continue through exposed terrain and rock meshes.
 float3 mineralTint(float3 position, float footprint) {
@@ -288,76 +248,6 @@ float3 passedOn(float3 albedo, float kept) {
     return max(1, (kept * (2.0404 * albedo - 0.3324) - 4.7951 * albedo + 0.6417) * kept + 2.7552 * albedo + 0.6903);
 }
 
-/// Radiance leaving `s` towards `eye`, as the camera sees it, with the sun's light times `contact` and the specular
-/// times `specular`.
-float3 shade(Surface s, float3 eye, float contact = 1, float specular = 1, float crown = 1, bool groundLight = false) {
-#ifdef WEATHER
-    if (!wetted) wet(s.base_color, s.roughness, s.metallic, s.foliage, s.normal.y);
-#endif
-    // A leaf's ribs and curl break up its gloss. Grass comes with its own.
-    if (s.foliage && !groundLight) specular *= 0.4;
-    float3 v = normalize(eye - s.position);
-    float3 n = s.normal;
-    float n_dot_v = max(dot(n, v), 1e-4);
-    float3 l = sky.sun_direction.xyz;
-    float n_dot_l = dot(n, l);
-#ifdef WIND
-    float3 at = wind_rested ? wind_rest : s.position;
-#else
-    float3 at = s.position;
-#endif
-    float3 diffuse = s.base_color * (1 - s.metallic);
-    float3 f0 = lerp(float3(0.04), s.base_color, s.metallic);
-    float alpha = s.roughness * s.roughness;
-
-    float4 at_clip = mul(sky.view_proj, float4(at, 1));
-    float2 at_uv = float2(at_clip.x / at_clip.w * 0.5 + 0.5, 0.5 - at_clip.y / at_clip.w * 0.5);
-
-    uint cascade = CASCADES;
-    float3 direct = 0;
-    if (n_dot_l > 0 || s.foliage) {
-        float3 sun = sky.sun_illuminance.rgb * sunVisibilityUv(at, s.geo, at_uv, cascade) * contact;
-        sun *= cascadeTint(cascade);
-        direct = (s.foliage ? leafSun(diffuse, n_dot_l, -dot(v, l)) : diffuse * max(n_dot_l, 0)) * sun / PI;
-        if (n_dot_l > 0) {
-            float3 h = normalize(v + l);
-            float3 highlight = distributionGGX(saturate(dot(n, h)), alpha) * visibilitySmithGGX(n_dot_v, n_dot_l, alpha) * fresnelSchlick(saturate(dot(v, h)), f0);
-            direct += highlight * specular * sun * n_dot_l;
-        }
-    }
-    float3 open = skyIrradiance(n);
-    float3 spec_alb = specularAlbedo(f0, s.roughness, n_dot_v) * specular;
-    float3 ambient;
-    if (gi.on != 0) {
-        // The gathered light in place of the open sky's; the sky's specular by the share of it the cones kept.
-        // The gather sees the current silhouette. Only the cached shadows use rest positions.
-        float2 giUV = at_uv;
-#ifdef WIND
-        if (wind_rested) {
-            float4 clip = mul(sky.view_proj, float4(s.position, 1));
-            giUV = (clip.xy / clip.w) * float2(0.5, -0.5) + 0.5;
-        }
-#endif
-        float3 e = giAtUv(s.position, giUV, s.foliage && !groundLight);
-        float kept = giKept(e, s.foliage ? open + skyIrradiance(-n) : open);
-        if (s.foliage && !groundLight) e *= passedOn(diffuse, kept);
-        ambient = diffuse * e / PI + spec_alb * open / PI * kept;
-    } else {
-        ambient = (diffuse + spec_alb) * open / PI;
-        if (s.foliage) ambient += diffuse * skyIrradiance(-n) / PI;
-    }
-    if (s.foliage && shadow.count > 0) {
-        float c_open = crownLight(at, cascade, 1);
-        ambient = leafIndirect(ambient, c_open);
-    }
-    float3 lit_col = crown * direct + sqrt(crown) * ambient;
-#ifdef WIND
-    return wind_rested ? litAir(lit_col, s.position) : litAirUv(lit_col, s.position, at_uv);
-#else
-    return litAirUv(lit_col, s.position, at_uv);
-#endif
-}
-
 float unorm8(uint x, uint shift) {
     return float((x >> shift) & 0xff) / 255.0;
 }
@@ -430,128 +320,130 @@ float3 visibleNormal(SggxBasis b, float u1, float u2) {
     return m.x * b.k + m.y * b.j + m.z * b.v;
 }
 
-/// Visible normals averaged per voxel pixel, at points of a spiral over the disc `visibleNormal` maps the unit square
-/// to, shifted per voxel. 8 fixed points are within 0.025 of the exact averages of n.l, rms, over random
-/// distributions and directions, but their error is the same in every voxel, and a sharp highlight's far larger:
-/// shifted, it averages out over a crown's voxels, as 64 fixed points would.
-static const uint VOXEL_SAMPLES = 8;
-
-/// `shadeVoxel`'s shading of surfaces of linear `albedo` and `roughness` whose normals' weighted second moment has
-/// diagonal `md` and off-diagonal `mo` (xy, xz, yz), as `baked.Voxel` holds them, in a frame turned by `q`.
-float3 shadeMoments(float3 albedo, float3 md, float3 mo, float roughness, uint seed, float4 q, float3 world, float3 eye, float transmission = 1, float crown = 1) {
-#ifdef WEATHER
-    // As leaves, which most voxels and the canopy are.
-    wet(albedo, roughness, 0, true, 1);
-#endif
-    roughness = max(roughness, MIN_ROUGHNESS);
-    float alpha = roughness * roughness;
-    float a2 = alpha * alpha;
-    float one_minus_a2 = 1 - a2;
-    float4 qc = conjugate(q);
-    float3 l = rotate(qc, sky.sun_direction.xyz);
-    float3 v = rotate(qc, normalize(eye - world));
-    float3 h = normalize(v + l);
-    float fresnel = 0.04 + 0.96 * pow(1 - saturate(dot(v, h)), 5);
-    float tr = max(md.x + md.y + md.z, 1e-3);
-    // Area shares as the bake weighs them, tr = thin + solid / 2, and the thin ones' share of what the viewer sees.
-    float seen_thin = saturate(2 * tr - 1) / tr;
-    // An SGGX matrix equal to the moment spreads its normals wider than the moment does, from its long tails:
-    // sharpened towards the moment's square, so its own moment matches within 0.02 for one-axis spreads. Then
-    // widened by a hundredth, to stay invertible when every normal is one.
-    float3x3 m1 = float3x3(md.x, mo.x, mo.y, mo.x, md.y, mo.z, mo.y, mo.z, md.z) / tr;
-    float3x3 m2 = mul(m1, m1);
-    float3x3 s = 0.99 * (0.61 * m1 + 0.39 / max(m2[0][0] + m2[1][1] + m2[2][2], 1e-6) * m2) + float3x3(0.01, 0, 0, 0, 0.01, 0, 0, 0, 0.01);
-    // Rotation matrix columns of unit quaternion q, avoiding 3 generic rotate() calls and local-array spills.
-    float3 q2 = q.xyz * 2.0;
-    float3 axis0 = float3(1 - q.y * q2.y - q.z * q2.z, q.x * q2.y + q.w * q2.z, q.x * q2.z - q.w * q2.y);
-    float3 axis1 = float3(q.x * q2.y - q.w * q2.z, 1 - q.x * q2.x - q.z * q2.z, q.y * q2.z + q.w * q2.x);
-    float3 axis2 = float3(q.x * q2.z + q.w * q2.y, q.y * q2.z - q.w * q2.x, 1 - q.x * q2.x - q.y * q2.y);
-    hfloat3 ep0 = hfloat3(skyIrradiance(axis0));
-    hfloat3 em0 = hfloat3(skyIrradiance(-axis0));
-    hfloat3 ep1 = hfloat3(skyIrradiance(axis1));
-    hfloat3 em1 = hfloat3(skyIrradiance(-axis1));
-    hfloat3 ep2 = hfloat3(skyIrradiance(axis2));
-    hfloat3 em2 = hfloat3(skyIrradiance(-axis2));
-    float4 r_spec = roughness * float4(-1, -0.0275, -0.572, 0.022) + float4(1, 0.0425, 1.04, -0.04);
-    float rx2 = r_spec.x * r_spec.x;
-    float3 lit = 0;
-    float highlight = 0;
-    hfloat3 sky_front = hfloat3(0);
-    hfloat3 sky_back = hfloat3(0);
-    hfloat3 sky_specular = hfloat3(0);
-    // The plastic number's 2D sequence, in fixed point.
-    float2 shift = float2(uint2(seed * 0xc13fa9a9u, seed * 0x91e10da5u) >> 8) / 16777216.0;
-    uint samples = shadow.frame == 0 ? VOXEL_SAMPLES : 4;
-    if (shadow.frame != 0) shift = frac(shift + float(shadow.frame & 7u) * float2(0.125, 0.375));
-    float view_sun = -dot(v, l);
-    SggxBasis basis = sggxBasis(s, v);
-    for (uint k = 0; k < samples; k++) {
-        float3 m = visibleNormal(basis, frac((k + 0.5) / samples + shift.x), frac(k * 0.618034 + shift.y));
-        float nl = dot(m, l);
-        float nv = max(dot(m, v), 1e-4);
-        lit += lerp(albedo * max(nl, 0), leafSun(albedo, nl, view_sun), seen_thin);
-        if (nl > 0) {
-            float nh = saturate(dot(m, h));
-            float denom = nh * nh * (a2 - 1) + 1;
-            float D = a2 / (PI * denom * denom);
-            float V = 0.5 / (nl * sqrt(nv * nv * one_minus_a2 + a2) + nv * sqrt(nl * nl * one_minus_a2 + a2));
-            highlight += D * V * nl;
-        }
-        hfloat3 m2v = hfloat3(m * m);
-        hfloat3 front = m2v.x * (m.x > 0 ? ep0 : em0) + m2v.y * (m.y > 0 ? ep1 : em1) + m2v.z * (m.z > 0 ? ep2 : em2);
-        hfloat3 back = m2v.x * (m.x > 0 ? em0 : ep0) + m2v.y * (m.y > 0 ? em1 : ep1) + m2v.z * (m.z > 0 ? em2 : ep2);
-        sky_front += front;
-        sky_back += back;
-        float a004 = min(rx2, exp2(-9.28 * nv)) * r_spec.x + r_spec.y;
-        float2 ab = float2(-1.04, 1.04) * a004 + r_spec.zw;
-        sky_specular += hfloat(saturate(0.04 * ab.x + ab.y)) * front;
-    }
-    // Shadowed as seen from the voxel's centre, the light its thin surfaces pass on too.
-    float4 world_clip = mul(sky.view_proj, float4(world, 1));
-    float2 world_uv = float2(world_clip.x / world_clip.w * 0.5 + 0.5, 0.5 - world_clip.y / world_clip.w * 0.5);
-    uint cascade;
-    shadows_sway = false; // too far off to see its shadows move
-    float3 sun = sky.sun_illuminance.rgb * sunVisibilityUv(world, sky.sun_direction.xyz, world_uv, cascade);
-    // The proxy steps in only beyond the last shadow cascade.
-    if (cascade == CASCADES) sun *= transmission;
-    sun *= cascadeTint(cascade) * crown;
-    float3 sf = float3(sky_front);
-    float3 sb = float3(sky_back);
-    float3 ss = float3(sky_specular);
-    float3 colour;
-    if (gi.on != 0) {
-        // The gather lights a splat as foliage, both sides: the gathered light shared out as the sky's was.
-        float3 e = giAtUv(world, world_uv, true);
-        float front = dot(sf, 1);
-        float back = dot(sb, 1);
-        float kept = giKept(e, (sf + sb) / samples);
-        e *= lerp(1, passedOn(albedo, kept), seen_thin);
-        colour = (sun * lit / PI + sun * (fresnel * highlight) + ss / PI * kept) / samples + albedo / PI * e * (front + seen_thin * back) / max(front + back, 1e-6);
-    } else {
-        colour = ((sun * lit + albedo * (sf + seen_thin * sb)) / PI + sun * (fresnel * highlight) + ss / PI) / samples;
-    }
-    if (seen_thin > 0 && shadow.count > 0) {
-        float c_open = crownLight(world, cascade, transmission);
-        float3 direct = (sun * lit / PI + sun * (fresnel * highlight)) / samples;
-        float3 indirect = leafIndirect(colour - direct, c_open);
-        colour = lerp(colour, direct + sqrt(crown) * indirect, seen_thin);
-    }
-    return litAirUv(colour, world, world_uv);
+/// Where `world` falls across the view, 0 to 1.
+float2 screenUv(float3 world) {
+    float4 clip = mul(sky.view_proj, float4(world, 1));
+    return float2(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5);
 }
 
-/// Radiance leaving voxel record `r` (`baked.Voxel`) of an instance turned by `q`, at `world`, towards `eye`, through
-/// the haze; `seed` shifts the samples. The surfaces' normals inside are an SGGX distribution (Heitz et al. 2015) with their second moment,
-/// thin surfaces weighed twice as both their sides face out. The mesh's own shading is
-/// averaged over the normals the viewer sees, `VOXEL_SAMPLES` of them: thin surfaces lit by |n.l| and from both
-/// sides, solid ones by max(n.l, 0) and from their own side, and each its GGX highlight where the sun is on the side
-/// the viewer sees, so the highlight is the surfaces' lobe spread by their normals and shadowed where they turn
-/// away. The sky is six irradiance samples along the instance's axes.
-float3 shadeVoxel(uint4 r, uint seed, float4 q, float3 world, float3 eye, float4 origin) {
-    float3 albedo = float3(unorm8(r.x, 0), unorm8(r.x, 8), unorm8(r.x, 16));
-    albedo = select(albedo <= 0.04045, albedo / 12.92, pow((albedo + 0.055) / 1.055, 2.4));
-    float3 md = float3(unorm8(r.y, 16), unorm8(r.y, 24), unorm8(r.z, 0));
-    float3 mo = 0.5 * float3(snorm8(r.z, 8), snorm8(r.z, 16), snorm8(r.z, 24)); // xy, xz, yz
-    float thin = saturate(2 * dot(md, float3(1)) - 1);
-    albedo *= lerp(float3(1), leafTint(origin.xyz), thin);
-    return shadeMoments(albedo, md, mo, unorm8(r.w, 24), seed, q, world, eye, 1, lerp(1, crownExposure(world, origin), thin));
+/// A light where it reaches a surface, past all that shades it.
+struct Light {
+    float3 to; // unit, towards the light
+    float3 colour; // illuminance on a face turned to it, `seen` counted already
+    float seen; // the share of it in sight, 0 to 1
+};
+
+/// The light from everywhere else.
+struct Around {
+    float3 light; // irradiance from the sky and what stands around, for foliage on both sides together
+    float3 open; // the open sky's as far as the surface sees it, for reflections
+};
+
+/// Surfaces too small to see apart, in a voxel or a far crown: `albedo` and `roughness` are linear, and the weighted
+/// second moment of their normals has the diagonal `md` and the off-diagonal `mo` (xy, xz, yz), as `baked.Voxel` holds
+/// them, in a frame turned by `q`.
+struct Far {
+    float3 position;
+    float3 albedo;
+    float roughness;
+    float3 md;
+    float3 mo;
+    float4 q;
+    uint seed; // shifts samples
+    float beyond; // as `answer`'s
+    float crown;
+};
+
+/// How a surface answers light, as radiance towards unit `v`, its highlights times `gloss`. The engine finds the light and
+/// adds up the answers.
+interface ISurface {
+    /// To one light, asked only where the surface faces it or is foliage, which lets light through.
+    static float3 respond(Surface s, Light light, float3 v, float gloss);
+
+    /// To the light from everywhere else.
+    static float3 respondAround(Surface s, Around around, float3 v, float gloss);
+
+    /// To all of it, for what is too far off to draw as surfaces. By default one surface facing as those seen do on
+    /// average: a wall's own way, a crown's towards the eye.
+    static float3 respondFar(Far f, float3 v) {
+        float3x3 m = float3x3(f.md.x, f.mo.x, f.mo.y, f.mo.x, f.md.y, f.mo.z, f.mo.y, f.mo.z, f.md.z);
+        Surface s;
+        s.position = f.position;
+        s.normal = normalize(rotate(f.q, mul(m, rotate(conjugate(f.q), v))) + 1e-4 * v);
+        s.base_color = f.albedo;
+        s.metallic = 0;
+        s.roughness = max(f.roughness, MIN_ROUGHNESS);
+        s.foliage = f.md.x + f.md.y + f.md.z > 0.75; // half for solid surfaces, 1 for thin ones
+        s.geo = sky.sun_direction.xyz;
+        return answer<This>(s, screenUv(f.position), v, 1, 1, f.crown, false, f.beyond);
+    }
+}
+
+/// What `s`, at `uv` across the view, sends towards unit `v`, answering light as `A` does. The sun's comes times `contact`,
+/// and within a crown as `crown` says (`crownExposure`). `ground_light` is for grass, which is lit as the ground it stands
+/// on. Past the last shadow cascade, `beyond` is the share of the sun that gets through.
+float3 answer<A : ISurface>(Surface s, float2 uv, float3 v, float gloss, float contact, float crown, bool ground_light, float beyond = 1) {
+    // The gather sees the current silhouette. Only the cached shadows use rest positions.
+    float3 at = s.position;
+    float2 at_uv = uv;
+#ifdef WIND
+    if (wind_rested) {
+        at = wind_rest;
+        at_uv = screenUv(at);
+    }
+#endif
+    float3 n = s.normal;
+    float3 sent = 0;
+    uint cascade = CASCADES;
+    // What faces away costs no shadow lookups.
+    if (dot(n, sky.sun_direction.xyz) > 0 || s.foliage) {
+        Light sun = { sky.sun_direction.xyz, 0, sunVisibilityUv(at, s.geo, at_uv, cascade) * contact };
+        if (cascade == CASCADES) sun.seen *= beyond;
+        sun.colour = sky.sun_illuminance.rgb * sun.seen * cascadeTint(cascade) * crown;
+        sent = A.respond(s, sun, v, gloss);
+    }
+    Around a;
+    a.open = skyIrradiance(n);
+    a.light = s.foliage ? a.open + skyIrradiance(-n) : a.open;
+    if (gi.on != 0) {
+        // The gathered light in place of the open sky's; the sky's reflection by the share of it the cones kept.
+        bool leaf = s.foliage && !ground_light;
+        float3 e = giAtUv(s.position, uv, leaf);
+        float kept = giKept(e, a.light);
+        a.light = leaf ? e * passedOn(s.base_color * (1 - s.metallic), kept) : e;
+        a.open *= kept;
+    }
+    if (s.foliage) {
+        float3 inside = sqrt(crown);
+        if (shadow.count > 0) inside = leafIndirect(inside, crownLight(at, cascade, beyond));
+        a.light *= inside;
+        a.open *= inside;
+    }
+    return sent + A.respondAround(s, a, v, gloss);
+}
+
+/// What lies between a surface and the eye, and before the sky. Each gives the light it adds in rgb and in a the share
+/// of what is behind that gets through, for fog looked up in a volume as well as for fog in closed form.
+interface IAir {
+    /// The air before `world`, at `uv` across the view.
+    static float4 between(float3 world, float2 uv);
+
+    /// The same for water and drops, which cover one another many times: a cheaper form where there is one.
+    static float4 quick(float3 world, float2 uv) { return This.between(world, uv); }
+
+    /// What lies before the sky along `dir`, where the sky does not count it itself.
+    static float4 beyond(float3 dir) { return float4(0, 0, 0, 1); }
+}
+
+/// `colour` from behind `air`.
+float3 seenThrough(float4 air, float3 colour) {
+    return colour * air.a + air.rgb;
+}
+
+/// Two airs at once, `B` before `A`, for a game that asks for both (`Clashes` in src/parts.zig).
+struct Stacked<A : IAir, B : IAir> : IAir {
+    static float4 both(float4 a, float4 b) { return float4(seenThrough(b, a.rgb), a.a * b.a); }
+    static float4 between(float3 world, float2 uv) { return both(A.between(world, uv), B.between(world, uv)); }
+    override static float4 quick(float3 world, float2 uv) { return both(A.quick(world, uv), B.quick(world, uv)); }
+    override static float4 beyond(float3 dir) { return both(A.beyond(dir), B.beyond(dir)); }
 }

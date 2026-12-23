@@ -7,10 +7,11 @@
 // far, blended. Over the hand-over's band it keeps the pixels of the ordered dither the instances give up
 // (`handoverOf`). Drawn like the terrain: in the visibility pass with fs_id, then in the forward pass with fs_main over
 // the pixels it won and, blended, over those it left to what is behind, shaded as the voxel form's foliage
-// (`shadeMoments`), each crown a round one from where the maps say the hit lies in it. Mirrored by src/render/canopy.zig.
+// (`shadeFar`), each crown a round one from where the maps say the hit lies in it. Mirrored by src/render/canopy.zig.
 import shared;
 import heightfield;
 import lighting;
+import shading;
 import sky;
 
 /// Metres of crown top above the ground per unit of a shape texel's red; `format.canopy_height_unit`.
@@ -183,5 +184,6 @@ float4 fs_main(VsOut input) : SV_Target {
     // Stands a few hundred metres wide, darker and lighter, or a far hill is one even texture.
     float stand = smoothstep(0.25, 0.75, 0.5 * valueNoise(c.hit.xz * 0.0062, 2048, 414) + 0.5 * valueNoise(c.hit.xz * 0.0021, 2048, 415));
     float3 tint = lerp(float3(1), CROWN_TINT * lerp(0.32, 1.30, stand), sky.ground_albedo.w);
-    return float4(shadeMoments(look.rgb * tint * leafTint(c.hit, look.a), float3(0.5 * (leaf.y - leaf.x), leaf.x, 0.5 * (leaf.y - leaf.x)), 0, leaf.z, seed, float4(0, 0, 0, 1), c.hit, view.eye.xyz, exp(-optical), crown), alpha);
+    Far f = { c.hit, look.rgb * tint * leafTint(c.hit, look.a), leaf.z, float3(0.5 * (leaf.y - leaf.x), leaf.x, 0.5 * (leaf.y - leaf.x)), 0, float4(0, 0, 0, 1), seed, exp(-optical), crown };
+    return float4(shadeFar(f, view.eye.xyz), alpha);
 }

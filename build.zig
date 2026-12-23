@@ -1,4 +1,12 @@
 const std = @import("std");
+const parts = @import("src/parts.zig");
+
+/// What a game's `use` takes: the engine's packages, or its own (src/parts.zig).
+pub const Package = parts.Package;
+pub const Clashes = parts.Clashes;
+pub const realistic = parts.realistic;
+pub const haze = parts.haze;
+pub const cel = parts.cel;
 
 pub const Gpu = enum { metal, vulkan, webgpu };
 
@@ -23,6 +31,10 @@ pub const Game = struct {
     ground: []const GroundSource = &.{},
     /// Files a generator of the project's own writes at build time, which the game reads with `@embedFile(name)`.
     data: []const Data = &.{},
+    /// Packages that take over a part of the renderer: how surfaces answer light, what the air does. The engine's own do
+    /// what none of these does. Two for one part stop the build unless `clashes` says what to make of them.
+    use: []const Package = &.{},
+    clashes: Clashes = .{},
 
     pub const Data = struct { name: []const u8, file: std.Build.LazyPath };
 };
@@ -85,9 +97,10 @@ pub fn build(b: *std.Build) void {
     tests.addImport("baked", baked);
     tests.addImport("world_format", worldFormat(b, b));
     const meshoptimizer_lib = meshoptimizer(b, b); // before the loop, so both packages are fetched in one pass
+    const engine_parts = partsModule(b, &.{}, .{});
     // The shared-struct test compares Zig layouts with slangc's reflection for every format.
     for ([_][]const u8{ "cull", "select", "visibility", "resolve", "tone", "blur", "atmosphere", "skyprobe", "terrain", "pyramid", "voxel", "terrainshadow", "taa", "canopy", "gi", "water", "sea", "livesides", "falls", "grassgen" }) |name| for ([_]Gpu{ .metal, .vulkan, .webgpu }) |gpu| {
-        const slangc, _ = slangCompile(b, b, name, gpu, null) orelse return;
+        const slangc, _ = slangCompile(b, b, name, gpu, null, engine_parts) orelse return;
         slangc.addArg("-reflection-json");
         const json = slangc.addOutputFileArg(b.fmt("{s}.json", .{name}));
         tests.addAnonymousImport(b.fmt("reflection/{s}/{s}", .{ name, shader_formats.get(gpu)[0] }), .{ .root_source_file = json });
@@ -106,6 +119,12 @@ pub fn build(b: *std.Build) void {
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = tests })).step);
     // tools/bake/ground.zig's too, which shares bake.zig.
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "bake-test", .root_module = tool })).step);
+    // Every pass that calls a part, with a package in place of each: one surface for near and far, two airs at once.
+    const packaged = partsModule(b, &.{ cel, haze, haze }, .{ .air = .stack });
+    for (std.enums.values(Gpu)) |gpu| for ([_][]const u8{ "resolve", "canopy", "water", "falls" }) |name| {
+        const slangc, _ = slangCompile(b, b, name, gpu, null, packaged) orelse return;
+        step.dependOn(&slangc.step);
+    };
     // Tests in an imported module do not run, so the format's own get a build of their own.
     const format = b.createModule(.{ .root_source_file = b.path("src/render/baked.zig"), .target = b.graph.host });
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "baked-test", .root_module = format })).step);
@@ -440,14 +459,28 @@ fn addShader(b: *std.Build, bagel: *std.Build.Module, loose: ?[]const u8, name: 
     bagel.addAnonymousImport(b.fmt("shaders/{s}", .{name}), .{ .root_source_file = source });
 }
 
-fn addShaders(b: *std.Build, engine: *std.Build.Dependency, bagel: *std.Build.Module, gpu: Gpu, loose_shaders: bool) void {
+/// The folder with the Slang module `parts` for a game that uses `use` (`parts.source`), beside the game's own packages.
+fn partsModule(b: *std.Build, use: []const Package, clashes: Clashes) std.Build.LazyPath {
+    if (parts.clash(use, clashes)) |two| std.process.fatal(
+        "the packages {s} and {s} both do the part '{t}'. Use one of them, or set '{t}' in the game's `clashes` to say what to make of both.",
+        .{ two[0].name, two[1].name, two[0].part, two[0].part },
+    );
+    const files = b.addWriteFiles();
+    for (use) |p| if (p.file) |file| {
+        _ = files.addCopyFile(file, b.fmt("{s}.slang", .{p.module}));
+    };
+    _ = files.add("parts.slang", parts.source(b.allocator, use, clashes) catch @panic("OOM"));
+    return files.getDirectory();
+}
+
+fn addShaders(b: *std.Build, engine: *std.Build.Dependency, bagel: *std.Build.Module, gpu: Gpu, loose_shaders: bool, chosen: std.Build.LazyPath) void {
     const loose: ?[]const u8 = if (loose_shaders) shader_formats.get(gpu)[1] else null;
     for (shaders) |name| {
-        _, const out = slangCompile(b, engine.builder, name, gpu, null) orelse return;
+        _, const out = slangCompile(b, engine.builder, name, gpu, null, chosen) orelse return;
         addShader(b, bagel, loose, name, out);
     }
     for (variants) |v| {
-        _, const out = slangCompile(b, engine.builder, v.name, gpu, v) orelse return;
+        _, const out = slangCompile(b, engine.builder, v.name, gpu, v, chosen) orelse return;
         addShader(b, bagel, loose, b.fmt("{s}{s}", .{ v.name, v.suffix }), out);
     }
     switch (gpu) {
@@ -459,11 +492,11 @@ fn addShaders(b: *std.Build, engine: *std.Build.Dependency, bagel: *std.Build.Mo
             addShader(b, bagel, loose, "voxel_mesh", engine.path("shaders/voxel_mesh.metal"));
         },
         .vulkan => {
-            _, const vm = slangCompile(b, engine.builder, "visibility_mesh", gpu, null) orelse return;
+            _, const vm = slangCompile(b, engine.builder, "visibility_mesh", gpu, null, chosen) orelse return;
             addShader(b, bagel, loose, "visibility_mesh", vm);
-            _, const vmw = slangCompile(b, engine.builder, "visibility_mesh", gpu, .{ .name = "visibility_mesh", .suffix = "_wind", .defines = &.{"WIND"} }) orelse return;
+            _, const vmw = slangCompile(b, engine.builder, "visibility_mesh", gpu, .{ .name = "visibility_mesh", .suffix = "_wind", .defines = &.{"WIND"} }, chosen) orelse return;
             addShader(b, bagel, loose, "visibility_mesh_wind", vmw);
-            _, const vxm = slangCompile(b, engine.builder, "voxel_mesh", gpu, null) orelse return;
+            _, const vxm = slangCompile(b, engine.builder, "voxel_mesh", gpu, null, chosen) orelse return;
             addShader(b, bagel, loose, "voxel_mesh", vxm);
         },
         .webgpu => {
@@ -476,9 +509,9 @@ fn addShaders(b: *std.Build, engine: *std.Build.Dependency, bagel: *std.Build.Mo
     }
 }
 
-/// Runs the build machine's slangc on `engine`'s shaders/<name>.slang for `gpu`, as `variant` if given; returns the
-/// step and its output.
-fn slangCompile(b: *std.Build, engine: *std.Build, name: []const u8, gpu: Gpu, variant: ?Variant) ?struct { *std.Build.Step.Run, std.Build.LazyPath } {
+/// Runs the build machine's slangc on `engine`'s shaders/<name>.slang for `gpu`, as `variant` if given, with the parts
+/// `chosen` by `partsModule`; returns the step and its output.
+fn slangCompile(b: *std.Build, engine: *std.Build, name: []const u8, gpu: Gpu, variant: ?Variant, chosen: std.Build.LazyPath) ?struct { *std.Build.Step.Run, std.Build.LazyPath } {
     const host = b.graph.host.result;
     // Null until the build runner has fetched it; it then reruns this script.
     const slang = engine.lazyDependency(b.fmt("slang_{t}_{t}", .{ host.os.tag, host.cpu.arch }), .{}) orelse return null;
@@ -491,6 +524,10 @@ fn slangCompile(b: *std.Build, engine: *std.Build, name: []const u8, gpu: Gpu, v
     if (gpu == .metal) slangc.addArg("-DUSE_FP16");
     if (variant) |v| for (v.defines) |d| slangc.addArg(b.fmt("-D{s}", .{d}));
     addImports(engine, slangc, name);
+    slangc.addArg("-I");
+    slangc.addDirectoryArg(chosen);
+    slangc.addArg("-I"); // where the packages find the engine's modules
+    slangc.addDirectoryArg(engine.path("shaders"));
     slangc.addArg("-o");
     return .{ slangc, slangc.addOutputFileArg(b.fmt("{s}{s}.{s}", .{ name, suffix, shader_formats.get(gpu)[1] })) };
 }
@@ -505,6 +542,11 @@ fn addImports(engine: *std.Build, slangc: *std.Build.Step.Run, name: []const u8)
     var lines = std.mem.splitScalar(u8, source, '\n');
     while (lines.next()) |line| if (std.mem.startsWith(u8, line, "import ")) {
         const imported = std.mem.trim(u8, std.mem.sliceTo(line["import ".len..], ';'), " ");
+        if (std.mem.eql(u8, imported, "parts")) {
+            // `partsModule`'s, which imports any of these; a game's own packages are in its folder's name.
+            for ([_]Package{ realistic, haze, cel }) |p| slangc.addFileInput(engine.path(engine.fmt("shaders/{s}.slang", .{p.module})));
+            continue;
+        }
         slangc.addFileInput(engine.path(engine.fmt("shaders/{s}.slang", .{imported})));
         addImports(engine, slangc, imported);
     };
@@ -536,7 +578,7 @@ fn entryModule(
     });
     bagel.addOptions("build_options", options);
     bagel.addImport("baked", bakedModule(b, engine.builder));
-    addShaders(b, engine, bagel, gpu, loose_shaders);
+    addShaders(b, engine, bagel, gpu, loose_shaders, partsModule(b, game.use, game.clashes));
 
     const embedded = gpu == .webgpu;
     const format = worldFormat(b, engine.builder);

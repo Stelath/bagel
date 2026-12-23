@@ -4,6 +4,7 @@ import shared;
 import sky;
 import shadow;
 import lighting;
+import shading;
 
 /// The screen-space march: steps at squared spacing, then bisection steps, over at most REACH metres.
 static const uint STEPS = 16;
@@ -35,16 +36,16 @@ float skyKept(float3 p) {
     return gi.on != 0 ? giKept(giAt(p), skyIrradiance(float3(0, 1, 0))) : 1;
 }
 
-/// `c`, the light of a surface at `p` as the camera sees it through the haze, as dark as it is soaked.
+/// `c`, the light of a surface at `p` as the camera sees it through the air, as dark as it is soaked.
 float3 soaked(float3 c, float3 p) {
-    float3 haze = applyHaze(0, p);
-    return (c - haze) * SOAKED + haze;
+    float3 air = airTo(p).rgb;
+    return (c - air) * SOAKED + air;
 }
 
 /// The same of ground that is `damp`, 0 to 1: sand still full of water is nearly black, and pales as it dries.
 float3 soaked(float3 c, float3 p, float damp) {
-    float3 haze = applyHaze(0, p);
-    return (c - haze) * lerp(1, 0.2, damp) + haze;
+    float3 air = airTo(p).rgb;
+    return (c - air) * lerp(1, 0.2, damp) + air;
 }
 
 /// Whether the point at clip position `c` is behind the scene there, by less than `thickness` metres a metre away

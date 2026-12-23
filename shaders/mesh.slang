@@ -2,6 +2,7 @@
 // the same code.
 import shared;
 import lighting;
+import shading;
 
 ConstantBuffer<Camera> camera;
 StructuredBuffer<Instance> instances;

@@ -5,6 +5,7 @@ import shared;
 import sky;
 import shadow;
 import lighting;
+import shading;
 import live;
 import drops;
 
@@ -55,7 +56,7 @@ Point vs_main(uint vid : SV_VertexID) {
     o.uv = corner;
     o.position = projectRelative(view, away + wide * (side * corner.x + axis * (corner.y * tall)));
     // The first corner's colour is the triangle's.
-    if (vid % 3 == 0) o.colour = float4(applyHaze(waterLight(view.eye.xyz, c.at, float3(0, 1, 0), sunAt(view.eye.xyz, c.at)), c.at), 0.035 * exp(-c.age / 0.25));
+    if (vid % 3 == 0) o.colour = float4(seenThrough(airTo(c.at), waterLight(view.eye.xyz, c.at, float3(0, 1, 0), sunAt(view.eye.xyz, c.at))), 0.035 * exp(-c.age / 0.25));
     o.size = float4(wide, wide * view.proj_px / z, z, smoothstep(0, 0.12, c.age) * saturate((SPRAY_LASTS - c.age) / 0.3) * smoothstep(0.3, 0.8, z));
     o.seed = (vid / 3) % 4096;
     return o;

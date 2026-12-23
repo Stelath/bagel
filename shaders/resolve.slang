@@ -7,6 +7,7 @@
 // WIND, which moves the triangle as the visibility pass did and lights it where it stands without wind (`wind_rest`).
 import shared;
 import lighting;
+import shading;
 import shadow;
 import sky;
 
@@ -95,7 +96,7 @@ float4 vs_main(uint vid : SV_VertexID) : SV_Position {
 [shader("fragment")]
 float4 fs_main(float4 position : SV_Position) : SV_Target {
     uint id = ids.Load(int3(int2(position.xy), 0));
-    if (id == NO_ID) return float4(skyRadiance(viewRay(view, position.xy)), 1);
+    if (id == NO_ID) return float4(skyBehind(viewRay(view, position.xy)), 1);
     if (id == TERRAIN_ID || id == CANOPY_ID || isGrass(id)) discard; // their own passes shade them
     if (id >= VOXEL_BASE) return float4(voxel(id - VOXEL_BASE), 1);
     Pair p = draws[id >> 7];

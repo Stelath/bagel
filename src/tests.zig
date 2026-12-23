@@ -7,6 +7,7 @@ test {
     _ = @import("audio/nature.zig");
     _ = @import("audio/shore.zig");
     _ = @import("math/math.zig");
+    _ = @import("parts.zig");
     _ = @import("platform/input.zig");
     _ = @import("render/canopy.zig");
     _ = @import("render/clouds.zig");

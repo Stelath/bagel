@@ -11,6 +11,7 @@ import shared;
 import sky;
 import shadow;
 import lighting;
+import shading;
 import drops;
 
 /// Mirrored by `falls.Uniform` in src/render/falls.zig.
@@ -287,7 +288,7 @@ DropOut vs_drop(uint vid : SV_VertexID) {
         // Lumps are white with air; the finest drops, once alone, are clear.
         float lone = loose * smoothstep(0.55, 0.85, fine);
         float3 light = lerp(waterLight(view.eye.xyz, p, outward, sun) * glint, clearLight(view.eye.xyz, p, sun), lone);
-        o.colour = float4(applyHaze(light, p), saturate(cover));
+        o.colour = float4(seenThrough(airTo(p), light), saturate(cover));
     }
     o.size = float2(r_px, z);
     return o;
@@ -396,8 +397,8 @@ HazeOut vs_haze(uint vid : SV_VertexID) {
     }
     o.z = ahead(p);
     o.position = projectRelative(view, p - view.eye.xyz);
-    // The haze between lies over the scene already: only its dimming is the spray's.
-    o.colour = max(applyHaze(o.colour, p) - applyHaze(0, p), 0);
+    // The air between lies over the scene already: only its dimming is the spray's.
+    o.colour *= airTo(p).a;
     return o;
 }
 
@@ -520,7 +521,7 @@ float4 fs_sheet(SheetOut input) : SV_Target {
     float wet = inside * lerp(0.35, 0.6, level * smoothstep(0.35, 0.6, valueNoise(p.xz * 0.9 + 300, 4096, 361)));
     float a = wet + (1 - wet) * white * 0.85;
     float3 c = lerp(film / max(wet, 0.05) * inside, light, saturate(white * 0.85 / max(a, 1e-3)));
-    return float4(applyHaze(c, p), a);
+    return float4(seenThrough(airTo(p), c), a);
 }
 
 /// Adds no light, only the alpha by which the anti-aliasing takes more of this frame where a sheet's foam runs.

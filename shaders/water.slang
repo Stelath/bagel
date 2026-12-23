@@ -11,6 +11,7 @@ import shared;
 import sky;
 import shadow;
 import lighting;
+import shading;
 import watermedium;
 import waterlight;
 import seawaves;
@@ -178,12 +179,12 @@ float4 fs_main(VsOut input) : SV_Target {
         float3 h = normalize(v + l);
         glint = distributionGGX(saturate(dot(n, h)), GLINT_ALPHA) * visibilitySmithGGX(n_dot_v, n_dot_l, GLINT_ALPHA) * fresnelSchlick(saturate(dot(v, h)), float3(0.02)) * sun * n_dot_l;
     }
-    // The bed's light already crossed the haze; the water's own is added through it once.
-    float3 haze0 = applyHazeUv(0, p, p_uv);
+    // The bed's light already crossed the air; the water's own is added through it once.
+    float4 air = airTo(p, p_uv);
     Foam foam = foamOn(p.xz, flow, water.time, white, max(length(dx), length(dy)));
     float3 surface = lerp(fresnel * reflected + glint + (1 - fresnel) * inScattered(water, path, light), foamLight(foam, n, l, sun, gi_p), foam.cover);
-    float3 colour = applyHazeUv(surface, p, p_uv) + (1 - foam.cover) * (1 - fresnel) * transmittance(water, path) * ((through - haze0) * SOAKED);
-    colour = lerp((bg - haze0) * SOAKED + haze0, colour, shore);
+    float3 colour = seenThrough(air, surface) + (1 - foam.cover) * (1 - fresnel) * transmittance(water, path) * ((through - air.rgb) * SOAKED);
+    colour = lerp((bg - air.rgb) * SOAKED + air.rgb, colour, shore);
     // Responsive only where the ripples are resolved: past two pixels a wave they alias, and the history is what
     // averages them.
     float resolved = saturate(2 - 2 * max(length(dx), length(dy)) / SHORTEST);

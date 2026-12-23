@@ -3,6 +3,7 @@
 // wind by what generation packed in the blade's top bits (`GRASS_SWAY`).
 import shared;
 import lighting;
+import shading;
 
 /// Metres across, the mean blade's, near the eye; past `Grass.near` blades widen as they thin.
 static const float WIDTH = 0.0145;

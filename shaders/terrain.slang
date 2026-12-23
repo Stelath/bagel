@@ -7,6 +7,7 @@
 import shared;
 import heightfield;
 import lighting;
+import shading;
 import sky;
 
 /// Mirrored by `terrain.max_layers`.

@@ -7,6 +7,7 @@ import shared;
 import sky;
 import shadow;
 import lighting;
+import shading;
 import watermedium;
 import waterlight;
 import seawaves;
@@ -447,13 +448,13 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
         if (lip.much > 0) foam.cover = max(foam.cover, lip.much * foamAt(from / float2(0.6), 0.75 * smoothstep(0.22, 0, abs(lip.along - LIP_EDGE)), pixel).cover);
     }
 
-    float3 haze0 = applyHazeUv(0, p, uv);
+    float4 before = airTo(p, uv);
     float3 clear = fresnel * reflected + glint + (1 - fresnel) * body;
     // Its back is the sea's until it thins.
     float sheet = lip.much * smoothstep(0.4 * LIP_EDGE, 0.95 * LIP_EDGE, lip.along);
     if (sheet > 0) clear = lerp(clear, lipLight(lip, p, v, slope - rise, sun, around), sheet);
     float3 surface = lerp(clear, white, foam.cover);
-    float3 colour = applyHazeUv(surface, p, uv) + (1 - lip.much) * (1 - foam.cover) * (1 - fresnel) * transmittance(water, path) * exp(-0.5 * air * path) * ((through - haze0) * SOAKED);
+    float3 colour = seenThrough(before, surface) + (1 - lip.much) * (1 - foam.cover) * (1 - fresnel) * transmittance(water, path) * exp(-0.5 * air * path) * ((through - before.rgb) * SOAKED);
     return float4(colour, 1 + water.responsive);
 }
 
@@ -516,8 +517,8 @@ float4 wetted(float2 at, float4 c, float3 q) {
             foam.thick = lerp(1, laid.thick, share);
         }
         float3 surface = lerp(fresnel * reflected + glint, foamLight(foam, up, l, sky.sun_illuminance.rgb * sunlit, light), foam.cover);
-        float3 haze = applyHaze(0, q);
-        bg = applyHaze(surface, q) + (1 - fresnel) * (1 - foam.cover) * (bg - haze);
+        float4 before = airTo(q);
+        bg = seenThrough(before, surface) + (1 - fresnel) * (1 - foam.cover) * (bg - before.rgb);
     }
     // Moving water is on it: as the sea's surface writes.
     return float4(bg, 1 + water.responsive * film);

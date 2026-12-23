@@ -1,11 +1,11 @@
-// The seam for the sky and haze. Shading reaches the sky only through skyRadiance, skyIrradiance and applyHaze,
+// The seam for the sky and haze. Shading reaches the sky only through skyRadiance, skyIrradiance and hazeUpTo,
 // which read the tables of Hillaire 2020 (air.slang) that src/render/sky.zig builds from the environment.
 //
 // This file is the only one with global parameters among those the shading shaders import, and Slang lays
 // out imported globals after the importing file's own, so its bindings come last in every pipeline that
 // imports it (`sky.bindings` in src/render/sky.zig). skyIrradiance and applyHaze between them use the sky's three,
 // shadow.slang's sunVisibility the sun shadows' three after them, giAt the indirect light's two after those, and
-// lighting.slang's `shade` calls all of them, so every pipeline that shades uses every binding, as WebGPU's
+// shading.slang's `shade` calls all of them, so every pipeline that shades uses every binding, as WebGPU's
 // automatic layouts need.
 import shared;
 import air;
@@ -100,7 +100,8 @@ float3 skyRadiance(float3 direction) {
         radiance += disc * min(1, 30000 / max(max(disc.r, disc.g), max(disc.b, 1e-6)));
     }
 #ifdef WEATHER
-    radiance = applyFog(radiance, direction, 1e6);
+    float4 fog = fogAlong(direction, 1e6);
+    radiance = radiance * fog.a + fog.rgb;
 #endif
     return sky.even.w > 0 ? ridges(radiance, direction) : radiance;
 }
@@ -130,8 +131,10 @@ float3 ridges(float3 behind, float3 dir) {
     return colour;
 }
 
-/// `applyHaze` when the caller already projected `world_position` through `sky.view_proj` to `uv`.
-float3 applyHazeUv(float3 colour, float3 world_position, float2 uv, float shade = 0) {
+/// The haze and the weather's fog before `world_position`, at `uv` across the view: in rgb the light they add on the way
+/// to the camera, in a the share of what is behind that gets through. The haze volume's layers there are blended by hand
+/// by distance, fading to nothing at the eye. `shade` is `fogAlong`'s.
+float4 hazeUpTo(float3 world_position, float2 uv, float shade = 0) {
     // Layer k holds the haze over HAZE_KM ((k + 1) / HAZE_LAYERS)^2 km, so s is k + 1 there.
     float3 to = world_position - sky.eye.xyz;
     float d = length(to);
@@ -142,18 +145,18 @@ float3 applyHazeUv(float3 colour, float3 world_position, float2 uv, float shade 
     // Short of the first layer, haze grows linearly with distance, as in the reference.
     float4 h = s < 1 ? lerp(float4(0, 0, 0, 1), near, s * s) : lerp(near, far, saturate(s - 1 - k));
 #ifdef WEATHER
-    return applyFog(colour * h.a + underCloud(h.rgb * sky.top_illuminance, h.a), to / max(d, 1e-6), d, shade);
+    float4 fog = fogAlong(to / max(d, 1e-6), d, shade);
+    return float4(underCloud(h.rgb * sky.top_illuminance, h.a) * fog.a + fog.rgb, h.a * fog.a);
 #else
-    return colour * h.a + h.rgb * sky.top_illuminance;
+    return float4(h.rgb * sky.top_illuminance, h.a);
 #endif
 }
 
-/// `colour`, the radiance leaving `world_position` towards the camera, as the camera sees it through the air: the
-/// haze volume at the point's place on screen, its layers blended by hand by distance, fading to nothing at the eye.
-float3 applyHaze(float3 colour, float3 world_position, float shade = 0) {
+/// `colour`, the radiance leaving `world_position` towards the camera, as the camera sees it through the haze.
+float3 applyHaze(float3 colour, float3 world_position) {
     float4 clip = mul(sky.view_proj, float4(world_position, 1));
-    float2 uv = float2(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5);
-    return applyHazeUv(colour, world_position, uv, shade);
+    float4 haze = hazeUpTo(world_position, float2(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5));
+    return colour * haze.a + haze.rgb;
 }
 
 #ifdef WEATHER
@@ -174,11 +177,11 @@ float hgPhase(float g, float c) {
     return (1 - g * g) / (4 * PI * pow(1 + g * g - 2 * g * c, 1.5));
 }
 
-/// `colour`, seen over `length` metres along unit `dir` from the eye through the fog and the mist, which the sun lights
-/// by its share through the clouds, half evenly and half through a forward lobe, and the even field.
+/// The fog and the mist over `length` metres along unit `dir` from the eye, as `hazeUpTo` gives them: the sun lights them
+/// by its share through the clouds, half evenly and half through a forward lobe, and the even field the rest.
 /// `shade` is the fraction of the scattering path in shadow.
-float3 applyFog(float3 colour, float3 dir, float length, float shade = 0) {
-    if (sky.fog.x <= 0 && sky.mist.x <= 0) return colour;
+float4 fogAlong(float3 dir, float length, float shade = 0) {
+    if (sky.fog.x <= 0 && sky.mist.x <= 0) return float4(0, 0, 0, 1);
     float mist = fogDepth(sky.mist, sky.eye.xyz, dir, length);
     if (mist > 0 && sky.fog_shadow_range > 0) {
         // Sky rays have a nominal million-metre endpoint. Sample the
@@ -197,7 +200,7 @@ float3 applyFog(float3 colour, float3 dir, float length, float shade = 0) {
     // Under a closed layer the light on the air is the clouds' grey.
     hue = lerp(hue, lerp(float3(0.70, 1, 1.12), 1, smoothstep(2500, 15000, length)), smoothstep(0.5, 1, sky.cloud.x));
     float3 air = lerp(sky.even.rgb, skyIrradiance(float3(0,1,0)) / PI * hue, haze * 0.95);
-    return colour * t + (1 - t) * (air * (1 - 0.45 * shade) + sun * (1 - 0.79 * haze) * (1 - shade));
+    return float4((1 - t) * (air * (1 - 0.45 * shade) + sun * (1 - 0.79 * haze) * (1 - shade)), t);
 }
 
 /// The cloud map at `at` metres in the tile's frame, wrapped: r the shape, g the detail.

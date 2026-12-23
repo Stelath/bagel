@@ -2,6 +2,7 @@
 // shades every fragment as it is rasterised, with the hardware's derivatives. And the sky behind them.
 import shared;
 import lighting;
+import shading;
 import sky;
 
 ConstantBuffer<View> view;
@@ -72,5 +73,5 @@ float4 vs_sky(uint vid : SV_VertexID) : SV_Position {
 
 [shader("fragment")]
 float4 fs_sky(float4 position : SV_Position) : SV_Target {
-    return float4(skyRadiance(viewRay(view, position.xy)), 1);
+    return float4(skyBehind(viewRay(view, position.xy)), 1);
 }
