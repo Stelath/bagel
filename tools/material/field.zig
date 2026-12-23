@@ -162,6 +162,55 @@ pub fn drip(g: Grid, f: Field, length: f32) !Field {
     return out;
 }
 
+/// The share of the tile that lies lower than each texel of `f`, 0 to 1. `ranked > 0.7` is just three tenths of the tile,
+/// whatever `f` is, so rust can cover the share one asks for.
+pub fn ranked(g: Grid, f: Field) !Field {
+    const order = try g.gpa.alloc(u32, f.len);
+    defer g.gpa.free(order);
+    for (order, 0..) |*o, i| o.* = @intCast(i);
+    std.mem.sortUnstable(u32, order, f, struct {
+        fn lower(v: Field, a: u32, b: u32) bool {
+            return v[a] < v[b];
+        }
+    }.lower);
+    const out = try g.field();
+    var first: usize = 0;
+    for (order, 0..) |o, i| {
+        if (f[o] != f[order[first]]) first = i;
+        out[o] = @as(f32, @floatFromInt(first)) / @as(f32, @floatFromInt(f.len));
+    }
+    return out;
+}
+
+/// `f` carried down the slopes of `height` over `length` metres, each texel the mean of what lies up its way: dirt washed
+/// into streaks, snow slid off, a brush's strokes.
+pub fn flow(g: Grid, f: Field, height: Field, length: f32) !Field {
+    const out = try g.field();
+    const texel = g.texel();
+    const step = @min(texel[0], texel[1]);
+    const steps: usize = @intFromFloat(@max(@round(length / step), 1));
+    for (out, 0..) |*o, i| {
+        var p = [2]f32{ @floatFromInt(i % g.side), @floatFromInt(i / g.side) };
+        var sum = f[i];
+        for (0..steps) |_| {
+            const x = wrap(p[0], g.side);
+            const y = wrap(p[1], g.side);
+            const up = [2]f32{
+                (height[y * g.side + (x + 1) % g.side] - height[y * g.side + (x + g.side - 1) % g.side]) / texel[0],
+                (height[(y + 1) % g.side * g.side + x] - height[(y + g.side - 1) % g.side * g.side + x]) / texel[1],
+            };
+            const steep = @sqrt(up[0] * up[0] + up[1] * up[1]);
+            if (steep > 1e-6) {
+                p[0] += up[0] / steep * step / texel[0];
+                p[1] += up[1] / steep * step / texel[1];
+            }
+            sum += f[wrap(p[1], g.side) * g.side + wrap(p[0], g.side)];
+        }
+        o.* = sum / @as(f32, @floatFromInt(steps + 1));
+    }
+    return out;
+}
+
 /// Shifts and scales `f` to mean 0 and standard deviation 1; one that is the same everywhere becomes 0.
 pub fn normalize(f: Field) void {
     var sum: f64 = 0;

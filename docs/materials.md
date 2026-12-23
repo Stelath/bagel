@@ -29,16 +29,19 @@ A field is one number for each texel, so anything that looks at one texel at a t
 | --- | --- |
 | `noise` | Smooth random bumps, mean 0 and spread 1. Unequal sizes make streaks and fibres; `octaves` add finer layers. |
 | `cells` | Irregular pieces, as plates, stones or cracked mud: how far from the border, a random number and a slope for each. |
-| `tiles` | Bricks, planks, slabs, with each row shifted or not: the same three as `cells`, the edge in metres. |
+| `tiles` | Bricks, planks, slabs, with each row shifted or not, in herringbone or as hexagons: the same three as `cells`, the edge in metres. |
+| `weave` | Threads over and under each other: linen, denim, baskets. |
 | `scatter` | Strews leaves, pebbles or scratches: calls a `draw` of yours for every texel under each. |
 | `bend` | Pushes a pattern about, so that straight lines wander. |
 | `blur` | A field less its blur is what stands out or lies deep: where edges wear and dirt gathers. |
 | `openness` | How much sky each texel sees, less in cracks: for dirt, moss and darker depths. |
 | `distance` | Metres to the nearest texel of a mask, for wear that spreads from an edge. |
+| `flow` | Carries a field down the slopes of another, as rain does dirt. |
+| `ranked` | Turns a field into shares, so that `> 0.7` is just three tenths of the tile. |
 | `drip` | Runs a field down the tile, as rust and water do. |
 | `layer` | One material over another by a mask; either can be another file's. |
 
-`smooth`, `mix`, `lerp`, `ramp` and `shade` are the usual helpers for one texel. A surface can also have `metal` (1 where it is bare metal) and `opacity` (cut out below a half, for leaves and wire).
+`smooth`, `mix`, `lerp`, `ramp` and `shade` are the usual helpers for one texel. A surface can also have `metal` (1 where it is bare metal) and `opacity` (cut out below a half, for leaves and wire), and `finish` says where a clear coat or glow lies.
 
 Sizes are in metres, everything repeats with the tile, and a seed always gives the same pattern. The normal map comes from the height. Colours are linear.
 
@@ -56,6 +59,6 @@ The ground takes one size for both ways, so a tile for it is square. To shape a 
 
 ## What it does not do
 
-The engine shades a material by its colour, normal, roughness and metal, with light through thin leaves. It has no clear coat, cloth sheen, skin, glass or glow yet, and a package that adds one needs its own data. Height shapes a mesh when it is made, not as it is drawn. A mesh's tile repeats as it is; only the ground hides its repeats.
+The images hold colour, normal, roughness, metal, holes and how much finish. What the finish is, a clear coat, fuzz, skin or glow, the game says ([docs/packages.md](packages.md#finishes)); so too whether a mesh hides its texture's repeat. Height shapes a mesh when it is made, not as it is drawn.
 
 [examples/materials](../examples/materials/README.md) shows a material in the engine's light, beside a scan if you have one.

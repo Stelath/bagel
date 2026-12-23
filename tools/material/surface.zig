@@ -18,6 +18,9 @@ pub const Surface = struct {
     metal: ?Field = null,
     /// 1 where there is a surface, 0 where one sees through, for leaves and wire: cut out at a half. Null for no holes.
     opacity: ?Field = null,
+    /// How much of its finish a texel has, 0 to 1, for one that sets `bagel.Finish.masked`: where paint is still glossy,
+    /// where a crack glows. Null for all over.
+    finish: ?Field = null,
 };
 
 pub const Images = struct {
@@ -25,6 +28,7 @@ pub const Images = struct {
     color: []u8,
     /// Tangent space, green up the image, as glTF's.
     normal: []u8,
+    /// Grey, but for the finish in its red where there is one.
     roughness: []u8,
     /// Black at the lowest point, white at the highest, `relief` metres above it.
     height: []u8,
@@ -36,7 +40,7 @@ pub const Images = struct {
 pub fn images(g: field.Grid, s: Surface) !Images {
     const n = g.side * g.side;
     if (s.height.len != n or s.color.len != n or s.roughness.len != n) return error.WrongFieldSize;
-    for ([_]?Field{ s.metal, s.opacity }) |extra| if (extra) |f| {
+    for ([_]?Field{ s.metal, s.opacity, s.finish }) |extra| if (extra) |f| {
         if (f.len != n) return error.WrongFieldSize;
         for (f) |v| if (!std.math.isFinite(v)) return error.NotANumber;
     };
@@ -69,6 +73,7 @@ pub fn images(g: field.Grid, s: Surface) !Images {
         }
         inline for (.{ "color", "normal", "roughness", "height" }) |name| @field(out, name)[i * 4 + 3] = 255;
         if (s.opacity) |o| out.color[i * 4 + 3] = byte(o[i]);
+        if (s.finish) |f| out.roughness[i * 4] = byte(f[i]);
     };
     return out;
 }

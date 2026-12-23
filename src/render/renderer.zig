@@ -24,6 +24,7 @@
 //!    colour and depth targets, the last two shading only the pixels they won in the visibility passes.
 //! 5. Falling water, while any of it may be seen, over the scene (src/render/falls.zig). Then water, likewise: a copy of
 //!    the scene with the water drawn over it (src/render/water.zig), which everything after reads in the scene's place.
+//!    Glass the same way over both, while there is any in view (src/render/glass.zig).
 //! 6. Tone: exposure and the tone curve, into the surface; with a lens or a grade (`Environment.lens`, `.grade`), its
 //!    variant from src/render/lens.zig, whose depth of field comes before the anti-aliasing and whose glare after it.
 
@@ -50,6 +51,7 @@ const Taa = @import("taa.zig").Taa;
 const Lens = @import("lens.zig").Lens;
 const wind = @import("wind.zig");
 const water = @import("water.zig");
+const glass_layer = @import("glass.zig");
 const falls = @import("falls.zig");
 const live = @import("live.zig");
 const sea_layer = @import("sea.zig");
@@ -223,6 +225,8 @@ pub const Renderer = struct {
     canopy_start: f32 = 0,
     /// Per mesh in `baked`, per material: how it moves in the wind (`setWind`).
     wind: std.ArrayList([]wind.Response) = .empty,
+    /// Per mesh in `baked`, per material (`setFinish`).
+    finish: std.ArrayList([]shared.Finish) = .empty,
     /// Metres from the eye at 1080 pixels tall past which nothing moves in the wind (`wind.of`).
     wind_fade: f32 = 120,
     /// The wind of the last `render`, all zero for none.
@@ -282,6 +286,8 @@ pub const Renderer = struct {
     last_wind: ?shared.Wind = null,
     /// The world's water, from `drawWater` on: `water.on`, `water.ripples`.
     water: ?water.Water = null,
+    /// Glass, from the first `addGlass` on.
+    glass: ?glass_layer.Layer = null,
     /// Falling water, from `drawFalls` on.
     falls: ?falls.Falls = null,
 
@@ -376,6 +382,7 @@ pub const Renderer = struct {
         meter_group: gpu.BindGroup,
         /// With water: its target and the groups that read it.
         water: ?water.Water.Target,
+        glass: ?glass_layer.Layer.Target,
         falls: ?falls.Falls.Groups,
         /// Selection's pass one, its walk and pass two, which read the stream and the pyramid.
         select_groups: [3]gpu.BindGroup,
@@ -629,6 +636,8 @@ pub const Renderer = struct {
         self.baked.deinit(allocator);
         self.detail.deinit(allocator);
         for (self.wind.items) |w| allocator.free(w);
+        for (self.finish.items) |f| allocator.free(f);
+        self.finish.deinit(allocator);
         self.wind.deinit(allocator);
         for (self.bounds.items) |b| allocator.free(b);
         self.bounds.deinit(allocator);
@@ -641,6 +650,7 @@ pub const Renderer = struct {
         if (self.stream) |s| allocator.destroy(s);
         if (self.canopy) |*c| c.deinit(allocator);
         if (self.water) |*w| w.deinit(allocator);
+        if (self.glass) |*g| g.deinit(allocator);
         if (self.falls) |*f| f.deinit(allocator);
         if (self.grass) |*g| g.deinit(allocator);
     }
@@ -698,6 +708,13 @@ pub const Renderer = struct {
         if (sea == null) return;
         const lines: []const world_format.StreamLine, const medium: water.Medium = if (self.water) |w| .{ w.lines, w.medium } else .{ &.{}, .{ .absorption = @splat(0), .scattering = @splat(0) } };
         try self.drawWater(allocator, lines, ground, medium, sea);
+    }
+
+    /// Draws `instances` of `m` as glass from the next frame on. They stay where they are.
+    pub fn addGlass(self: *Renderer, allocator: std.mem.Allocator, m: @import("mesh.zig").Mesh, bounds: [4]f32, glass: glass_layer.Glass, instances: []const Instance) !void {
+        if (self.glass == null) self.glass = try .init(self.device, sky_bindings);
+        try self.glass.?.add(self.device, allocator, m, bounds, glass, instances);
+        if (self.targets) |targets| try self.buildTargets(targets.size);
     }
 
     /// Draws `strands` and `sheets` of falling water, in place of any before, from the next frame on.
@@ -761,16 +778,21 @@ pub const Renderer = struct {
         try self.meshes.ensureUnusedCapacity(allocator, 1);
         try self.detail.ensureUnusedCapacity(allocator, 1);
         try self.wind.ensureUnusedCapacity(allocator, 1);
+        try self.finish.ensureUnusedCapacity(allocator, 1);
         try self.bounds.ensureUnusedCapacity(allocator, 1);
         const bounds = try lod.clusterBounds(allocator, mesh);
         errdefer allocator.free(bounds);
         const responses = try allocator.alloc(wind.Response, mesh.materials.len);
         errdefer allocator.free(responses);
         @memset(responses, .still);
+        const finishes = try allocator.alloc(shared.Finish, mesh.materials.len);
+        errdefer allocator.free(finishes);
+        @memset(finishes, .{});
         try self.baked.append(allocator, copy);
         self.bounds.appendAssumeCapacity(bounds);
         self.detail.appendAssumeCapacity(.{});
         self.wind.appendAssumeCapacity(responses);
+        self.finish.appendAssumeCapacity(finishes);
         self.meshes.appendAssumeCapacity(.{ .baked = @intCast(self.baked.items.len - 1) });
         self.stale = true;
         return @intCast(self.meshes.items.len - 1);
@@ -788,6 +810,21 @@ pub const Renderer = struct {
     pub fn setWind(self: *Renderer, mesh: MeshId, material: u32, response: wind.Response) void {
         self.wind.items[self.meshes.items[mesh].baked][material] = response;
         self.stale = true;
+    }
+
+    /// Gives material `material` of baked mesh `mesh` the finish `f`, from the next frame on; cheap enough for every frame.
+    pub fn setFinish(self: *Renderer, mesh: MeshId, material: u32, f: shared.Finish) void {
+        const at = self.meshes.items[mesh].baked;
+        self.finish.items[at][material] = f;
+        // The stream takes it when it is next built.
+        if (self.stale) return;
+        const stream = self.stream orelse return;
+        var index: usize = material;
+        for (self.baked.items[0..at]) |m| index += m.materials.len;
+        var to: shared.Material = undefined;
+        f.write(&to, light_unit);
+        const start = @offsetOf(shared.Material, "coat");
+        self.device.writeBuffer(stream.materials, index * @sizeOf(shared.Material) + start, std.mem.asBytes(&to)[start..]);
     }
 
     /// Stop submitting fine detail below its apparent diameter in scene pixels.
@@ -1091,6 +1128,14 @@ pub const Renderer = struct {
             tone_group = t.tone_group;
             meter_group = t.meter_group;
         }
+        if (self.glass) |*g| if (g.prepare(v, math.normalize(view.ray[0]), math.normalize(view.ray[1]), view.ray[2])) {
+            for (0..g.passes()) |_| self.label("glass");
+            const t = targets.glass.?;
+            const drawn = g.draw(frame, t, wet, weather);
+            scene = t.colour[drawn];
+            tone_group = t.tone[drawn];
+            meter_group = t.meter[drawn];
+        };
         self.label("meter");
         self.meter.draw(frame, meter_group);
         const lens = if (Lens.wanted(environment)) lens: {
@@ -1223,6 +1268,7 @@ pub const Renderer = struct {
                 d.destroyTexture(w.texture);
                 if (w.sea) |s| for ([_]gpu.Texture{ s.grid, s.moved, s.depth }) |texture| d.destroyTexture(texture);
             }
+            if (t.glass) |g| for ([_]gpu.Texture{ g.colour[0], g.colour[1], g.depth }) |texture| d.destroyTexture(texture);
         }
         self.targets = null;
         self.history = null;
@@ -1258,6 +1304,7 @@ pub const Renderer = struct {
             .tone_group = try d.createBindGroup(self.tone_pipeline, &.{ .{ .buffer = self.tone_buffer }, .{ .texture = scene }, .{ .buffer = self.meter.adapted } }),
             .meter_group = try d.createBindGroup(self.meter.pipeline, &.{ .{ .buffer = self.tone_buffer }, .{ .texture = scene }, .{ .buffer = self.meter.adapted } }),
             .water = if (self.water) |*w| try w.target(d, size, scene, depth, self.view_buffer, self.canopy, self.sky.resources(), .{ .tone = self.tone_pipeline, .meter = self.meter.pipeline, .tone_uniform = self.tone_buffer, .adapted = self.meter.adapted }) else null,
+            .glass = null,
             .falls = if (self.falls) |*f| try f.groups(d, self.view_buffer, depth, self.sky.resources()) else null,
             .select_groups = try self.selectGroups(),
             .levels = levels,
@@ -1266,6 +1313,10 @@ pub const Renderer = struct {
             .pyramid_pass_count = 0,
             .pyramid_groups = undefined,
         };
+        if (self.glass) |*g| {
+            const bare: glass_layer.Layer.Under = .{ .colour = scene, .depth = depth };
+            t.glass = try g.target(d, size, self.view_buffer, .{ bare, if (t.water) |w| .{ .colour = w.texture, .depth = if (w.sea) |s| s.depth else depth } else bare }, self.sky.resources(), water.Water.Readers{ .tone = self.tone_pipeline, .meter = self.meter.pipeline, .tone_uniform = self.tone_buffer, .adapted = self.meter.adapted });
+        }
         var base: usize = 0;
         var pass_i: usize = 0;
         while (base < count) : (pass_i += 1) {
@@ -1595,9 +1646,10 @@ pub const Renderer = struct {
         if (!std.math.isPowerOfTwo(cap)) return error.InvalidTextureSize;
         var materials: std.ArrayList(shared.Material) = .empty;
         defer materials.deinit(allocator);
-        for (self.baked.items, self.wind.items, self.detail.items) |m, responses, detail| {
-            for (m.materials, responses) |source, r| {
+        for (self.baked.items, self.wind.items, self.finish.items, self.detail.items) |m, responses, finishes, detail| {
+            for (m.materials, responses, finishes) |source, r, f| {
                 var mat = gpuMaterial(source, r);
+                f.write(&mat, light_unit);
                 if (detail.mineral) mat.wind[3] = -1;
                 try materials.append(allocator, mat);
             }
@@ -1671,6 +1723,7 @@ pub const Renderer = struct {
 
     fn gpuMaterial(m: baked.Material, r: wind.Response) shared.Material {
         var to: shared.Material = undefined;
+        (shared.Finish{}).write(&to, light_unit);
         inline for (@typeInfo(baked.Material).@"struct".field_names) |f| @field(to, f) = @field(m, f);
         to.wind = r.vector();
         return to;

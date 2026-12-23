@@ -7,6 +7,9 @@ pub const Clashes = parts.Clashes;
 pub const realistic = parts.realistic;
 pub const haze = parts.haze;
 pub const cel = parts.cel;
+pub const layered = parts.layered;
+pub const plain = parts.plain;
+pub const varied = parts.varied;
 
 pub const Gpu = enum { metal, vulkan, webgpu };
 
@@ -120,7 +123,7 @@ pub fn build(b: *std.Build) void {
     const meshoptimizer_lib = meshoptimizer(b, b); // before the loop, so both packages are fetched in one pass
     const engine_parts = partsModule(b, &.{}, .{});
     // The shared-struct test compares Zig layouts with slangc's reflection for every format.
-    for ([_][]const u8{ "cull", "select", "visibility", "resolve", "tone", "blur", "atmosphere", "skyprobe", "terrain", "pyramid", "voxel", "terrainshadow", "taa", "canopy", "gi", "water", "sea", "livesides", "falls", "grassgen" }) |name| for ([_]Gpu{ .metal, .vulkan, .webgpu }) |gpu| {
+    for ([_][]const u8{ "cull", "select", "visibility", "resolve", "tone", "blur", "atmosphere", "skyprobe", "terrain", "pyramid", "voxel", "terrainshadow", "taa", "canopy", "gi", "water", "sea", "livesides", "falls", "glass", "grassgen" }) |name| for ([_]Gpu{ .metal, .vulkan, .webgpu }) |gpu| {
         const slangc, _ = slangCompile(b, b, name, gpu, null, engine_parts) orelse return;
         slangc.addArg("-reflection-json");
         const json = slangc.addOutputFileArg(b.fmt("{s}.json", .{name}));
@@ -146,6 +149,11 @@ pub fn build(b: *std.Build) void {
     const packaged = partsModule(b, &.{ cel, haze, haze }, .{ .air = .stack });
     for (std.enums.values(Gpu)) |gpu| for ([_][]const u8{ "resolve", "canopy", "water", "falls" }) |name| {
         const slangc, _ = slangCompile(b, b, name, gpu, null, packaged) orelse return;
+        step.dependOn(&slangc.step);
+    };
+    const finished = partsModule(b, &.{ layered, varied }, .{});
+    for (std.enums.values(Gpu)) |gpu| for ([_][]const u8{ "resolve", "canopy" }) |name| {
+        const slangc, _ = slangCompile(b, b, name, gpu, null, finished) orelse return;
         step.dependOn(&slangc.step);
     };
     // Tests in an imported module do not run, so the format's own get a build of their own.
@@ -462,7 +470,7 @@ fn addWeb(
 }
 
 /// The engine's shaders, each embedded as "shaders/<name>" in the active backend's format.
-const shaders = [_][]const u8{ "cull", "mesh", "select", "visibility", "resolve", "tone", "reference", "furnace", "sampling", "atmosphere", "skylight", "skyprobe", "terrain", "heightprobe", "pyramid", "far", "voxel", "depthprobe", "terrainshadow", "shadowlayer", "taa", "canopy", "gibuild", "giinject", "gi", "giprobe", "irradiance", "meter", "water", "sea", "seagrid", "seabands", "livebed", "livestep", "livesides", "livedeep", "livesmooth", "livefoam", "livespray", "spray", "livelay", "liveclear", "liveshape", "livestill", "watercopy", "waterprobe", "falls", "grassgen", "grass", "contact", "grasslight", "weatherprobe", "glare", "glaresun", "blur", "blurtiles", "blurgather" };
+const shaders = [_][]const u8{ "glass", "cull", "mesh", "select", "visibility", "resolve", "tone", "reference", "furnace", "sampling", "atmosphere", "skylight", "skyprobe", "terrain", "heightprobe", "pyramid", "far", "voxel", "depthprobe", "terrainshadow", "shadowlayer", "taa", "canopy", "gibuild", "giinject", "gi", "giprobe", "irradiance", "meter", "water", "sea", "seagrid", "seabands", "livebed", "livestep", "livesides", "livedeep", "livesmooth", "livefoam", "livespray", "spray", "livelay", "liveclear", "liveshape", "livestill", "watercopy", "waterprobe", "falls", "grassgen", "grass", "contact", "grasslight", "weatherprobe", "glare", "glaresun", "blur", "blurtiles", "blurgather" };
 
 /// slangc's target name and the output extension for each backend.
 const shader_formats = std.EnumArray(Gpu, [2][]const u8).init(.{
@@ -483,6 +491,7 @@ const variants = [_]Variant{
     .{ .name = "canopy", .suffix = "_weather", .defines = &.{"WEATHER"} },
     .{ .name = "water", .suffix = "_weather", .defines = &.{"WEATHER"} },
     .{ .name = "falls", .suffix = "_weather", .defines = &.{"WEATHER"} },
+    .{ .name = "glass", .suffix = "_weather", .defines = &.{"WEATHER"} },
     .{ .name = "sea", .suffix = "_weather", .defines = &.{"WEATHER"} },
     .{ .name = "spray", .suffix = "_weather", .defines = &.{"WEATHER"} },
     .{ .name = "gi", .suffix = "_weather", .defines = &.{"MEAN_CLOUDS"} },
@@ -601,7 +610,7 @@ fn addImports(engine: *std.Build, slangc: *std.Build.Step.Run, name: []const u8)
         const imported = std.mem.trim(u8, std.mem.sliceTo(line["import ".len..], ';'), " ");
         if (std.mem.eql(u8, imported, "parts")) {
             // `partsModule`'s, which imports any of these; a game's own packages are in its folder's name.
-            for ([_]Package{ realistic, haze, cel }) |p| slangc.addFileInput(engine.path(engine.fmt("shaders/{s}.slang", .{p.module})));
+            for (parts.all) |p| slangc.addFileInput(engine.path(engine.fmt("shaders/{s}.slang", .{p.module})));
             continue;
         }
         slangc.addFileInput(engine.path(engine.fmt("shaders/{s}.slang", .{imported})));

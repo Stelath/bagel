@@ -8,6 +8,8 @@ pub const Part = enum {
     surface,
     /// What lies between a surface and the camera, as haze, fog and shafts of light: one that conforms to `IAir` there.
     air,
+    /// Where a material's textures are read: one that conforms to `ITextures` there.
+    textures,
 };
 
 pub const Package = struct {
@@ -26,12 +28,19 @@ pub const Clashes = struct {
     surface: enum { refuse, last } = .refuse,
     /// `stack` keeps them all, each in front of the one before it in the list.
     air: enum { refuse, last, stack } = .refuse,
+    textures: enum { refuse, last } = .refuse,
 };
 
 pub const realistic: Package = .{ .part = .surface, .name = "Realistic", .module = "realistic" };
 pub const haze: Package = .{ .part = .air, .name = "Haze", .module = "haze" };
 /// Light in two flat bands, as a cartoon's.
 pub const cel: Package = .{ .part = .surface, .name = "Cel", .module = "cel" };
+/// `realistic` and, where a material's `Finish` asks for them, clear coats, cloth, skin and glow.
+pub const layered: Package = .{ .part = .surface, .name = "Layered", .module = "layered" };
+pub const plain: Package = .{ .part = .textures, .name = "Plain", .module = "plain" };
+/// Textures that do not show their repeat, where a material's `Finish.vary` asks for it.
+pub const varied: Package = .{ .part = .textures, .name = "Varied", .module = "varied" };
+pub const all = [_]Package{ realistic, haze, cel, layered, plain, varied };
 
 /// The first two of `use` that do the same part where the game has not said what that should mean.
 pub fn clash(use: []const Package, clashes: Clashes) ?[2]Package {
@@ -40,6 +49,7 @@ pub fn clash(use: []const Package, clashes: Clashes) ?[2]Package {
         const refused = switch (a.part) {
             .surface => clashes.surface == .refuse,
             .air => clashes.air == .refuse,
+            .textures => clashes.textures == .refuse,
         };
         if (refused) return .{ a, b };
     };
@@ -54,7 +64,7 @@ pub fn source(arena: std.mem.Allocator, use: []const Package, clashes: Clashes) 
     const w = &out.writer;
     try w.writeAll("import lighting;\n");
     for (use) |p| try w.print("import {s};\n", .{p.module});
-    for ([_]Package{ realistic, haze }) |own| {
+    for ([_]Package{ realistic, haze, plain }) |own| {
         var does: ?[]const u8 = null;
         for (use) |p| if (p.part == own.part) {
             const stack = p.part == .air and clashes.air == .stack;
@@ -64,6 +74,7 @@ pub fn source(arena: std.mem.Allocator, use: []const Package, clashes: Clashes) 
         try w.print("typealias {s} = {s};\n", .{ switch (own.part) {
             .surface => "SurfacePart",
             .air => "AirPart",
+            .textures => "TexturesPart",
         }, does orelse own.name });
     }
     return out.written();
@@ -76,6 +87,8 @@ test "a game's parts are the engine's until a package does one" {
     try expectParts(&arena, "Realistic", "Haze", &.{}, .{});
     try expectParts(&arena, "Cel", "Haze", &.{cel}, .{});
     try expectParts(&arena, "Cel", "Fog", &.{ cel, fog }, .{});
+    try std.testing.expect(std.mem.endsWith(u8, try source(arena.allocator(), &.{}, .{}), "typealias TexturesPart = Plain;\n"));
+    try std.testing.expect(std.mem.endsWith(u8, try source(arena.allocator(), &.{varied}, .{}), "typealias TexturesPart = Varied;\n"));
 }
 
 test "two packages for one part need the game's word" {

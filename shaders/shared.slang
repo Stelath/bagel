@@ -350,6 +350,12 @@ struct Material {
     float alpha_cutoff; // below it a pixel is discarded; 0 for opaque
     uint two_sided;
     float4 wind; // how much it moves in the wind (src/render/wind.zig): x the bend, y the branches, z the flutter, w negative for stone weathering
+    // What the package `layered` makes of it (`Finish` in src/render/shared.zig); the other surfaces read none of it.
+    float4 coat; // rgb the light its clear coat passes each way, w how much of it there is
+    float4 cloth; // rgb the colour of its fuzz, w that fuzz's roughness
+    float4 skin; // rgb how far light spreads under it, w the coat's roughness
+    float4 glow; // rgb its own light, w above 0 where the red of its roughness texture says how much of all this there is
+    float4 vary; // x metres over which the package `varied` moves its textures, 0 for not; y metres of itself the sun shines into where there is `skin`
 };
 
 /// The texel of material texture `texture` at `uv`, from its class's array; `none` without a texture. The gradients

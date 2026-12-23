@@ -51,6 +51,10 @@ pub const Culling = shared.Culling;
 pub const Shadows = shadow.Settings;
 /// Indirect light, as `App.renderer.gi` holds it; on by default.
 pub const IndirectLight = @import("render/gi.zig").Settings;
+/// A pane, a bottle, a lens, for `App.addGlass`.
+pub const Glass = @import("render/glass.zig").Glass;
+/// What lies on, in and under a material: coat, cloth, skin, glow, as `App.setFinish` takes it.
+pub const Finish = shared.Finish;
 /// A mesh added with `App.addMesh` or `App.addBakedMesh`.
 pub const MeshId = @import("render/renderer.zig").MeshId;
 /// The sun, the air, exposure and the tone curve, as `App.environment` holds them.
@@ -430,6 +434,40 @@ pub const App = struct {
         const id = try self.renderer.addBakedMesh(self.allocator, baked.read(blob) catch unreachable);
         self.renderer.detail.items[self.renderer.meshes.items[id].baked].name = mesh_name;
         return id;
+    }
+
+    /// Draws `instances` of `m` as glass every frame from now on: what is behind shows through, bent, tinted and in the order
+    /// it lies, and what is before it is mirrored. Any package or none will do. It casts no shadow.
+    pub fn addGlass(self: *App, m: Mesh, glass: Glass, instances: []const Instance) !void {
+        try mesh.validate(m);
+        try self.renderer.addGlass(self.allocator, m, mesh.boundingSphere(m.vertices), glass, instances);
+    }
+
+    /// `addGlass` with a mesh the build baked, in full detail at every distance and without its materials.
+    pub fn addBakedGlass(self: *App, mesh_name: []const u8, glass: Glass, instances: []const Instance) !void {
+        const a = self.allocator;
+        const blob = try files.load(self.io, a, mesh_name);
+        defer files.free(a, blob);
+        const from = baked.read(blob) catch unreachable;
+        const vertices = try a.alloc(Vertex, from.vertices.len);
+        defer a.free(vertices);
+        for (vertices, from.vertices) |*to, v| to.* = .{ .position = v.position, .normal = v.normal };
+        var indices: std.ArrayList(u32) = .empty;
+        defer indices.deinit(a);
+        for (from.clusters) |c| if (c.self_error == 0) {
+            for (from.indices[c.index_offset..][0 .. c.triangleCount() * 3]) |i| try indices.append(a, i);
+        };
+        try self.addGlass(.{ .vertices = vertices, .indices = indices.items }, glass, instances);
+    }
+
+    /// Gives a material of a baked mesh a clear coat, fuzz, light under its skin, light of its own, or textures that hide
+    /// their repeat, from the next frame on; it may change every frame. `material` is its place in the mesh's glTF. Draws
+    /// them only in a game built with `bagel.layered` and `bagel.varied`.
+    pub fn setFinish(self: *App, m: MeshId, material: u32, finish: Finish) !void {
+        const r = &self.renderer;
+        if (m >= r.meshes.items.len or r.meshes.items[m] != .baked) return error.InvalidMesh;
+        if (material >= r.baked.items[r.meshes.items[m].baked].materials.len) return error.InvalidMaterial;
+        r.setFinish(m, material, finish);
     }
 
     /// Load a mesh with screen-space limits. Landmarks keep cluster LOD beyond the canopy. It keeps no voxel form:

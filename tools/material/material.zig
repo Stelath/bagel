@@ -20,6 +20,8 @@ pub const Cells = noises.Cells;
 pub const CellShape = noises.CellShape;
 pub const TileShape = patterns.TileShape;
 pub const Tiles = patterns.Tiles;
+pub const Cloth = patterns.Cloth;
+pub const Weave = patterns.Weave;
 pub const Scatter = patterns.Scatter;
 pub const Spot = patterns.Spot;
 pub const Color = surface.Color;
@@ -57,9 +59,14 @@ pub const Maker = struct {
         return noises.cells(m.grid, c);
     }
 
-    /// Bricks, planks, slabs: tiles in rows.
+    /// Bricks, planks, slabs: tiles in rows, herringbone or hexagons.
     pub fn tiles(m: Maker, t: TileShape) !Tiles {
         return patterns.tiles(m.grid, t);
+    }
+
+    /// Threads over and under each other: linen, denim, baskets.
+    pub fn weave(m: Maker, c: Cloth) !Weave {
+        return patterns.weave(m.grid, c);
     }
 
     /// Leaves, pebbles, scratches: calls `context.draw(spot)` for each texel under each of the pieces it strews.
@@ -82,6 +89,16 @@ pub const Maker = struct {
         return fields.drip(m.grid, f, length);
     }
 
+    /// The share of the tile lower than each texel, 0 to 1: `ranked` over 0.7 is three tenths of the tile, whatever `f` is.
+    pub fn ranked(m: Maker, f: Field) !Field {
+        return fields.ranked(m.grid, f);
+    }
+
+    /// `f` washed down the slopes of `height` over `length` metres.
+    pub fn flow(m: Maker, f: Field, height: Field, length: f32) !Field {
+        return fields.flow(m.grid, f, height, length);
+    }
+
     /// One material over another: `top` where `mask` is 1, `under` where it is 0. Either may come from another file's `make`.
     pub fn layer(m: Maker, under: Surface, top: Surface, mask: Field) !Surface {
         const out: Surface = .{
@@ -90,12 +107,14 @@ pub const Maker = struct {
             .roughness = try m.field(),
             .metal = if (under.metal != null or top.metal != null) try m.field() else null,
             .opacity = under.opacity,
+            .finish = if (under.finish != null or top.finish != null) try m.field() else null,
         };
         for (mask, 0..) |t0, i| {
             const t = std.math.clamp(t0, 0, 1);
             out.height[i] = lerp(under.height[i], top.height[i], t);
             out.color[i] = mix(under.color[i], top.color[i], t);
             out.roughness[i] = lerp(under.roughness[i], top.roughness[i], t);
+            if (out.finish) |finish| finish[i] = lerp(if (under.finish) |f| f[i] else 0, if (top.finish) |f| f[i] else 0, t);
             if (out.metal) |metal| metal[i] = lerp(if (under.metal) |f| f[i] else 0, if (top.metal) |f| f[i] else 0, t);
         }
         return out;
@@ -176,6 +195,10 @@ test "every pattern repeats with the tile, whatever its shape" {
     try expectTiles((try m.cells(.{ .size = .{ 0.2, 0.3 }, .seed = 4, .bend = by })).edge, 128);
     try expectTiles((try m.tiles(.{ .size = .{ 0.2, 0.15 }, .shift = 0.5, .seed = 4, .bend = by })).edge, 128);
     try expectTiles(try m.openness(n, 0.1), 128);
+    try expectTiles((try m.tiles(.{ .size = .{ 0.2, 0.05 }, .lay = .herringbone, .seed = 4, .bend = by })).edge, 128);
+    try expectTiles((try m.tiles(.{ .size = .{ 0.2, 0.17 }, .lay = .hexagons, .seed = 4 })).edge, 128);
+    try expectTiles((try m.weave(.{ .size = .{ 0.1, 0.1 }, .over = 3, .seed = 4 })).height, 128);
+    try expectTiles(try m.flow(n, n, 0.05), 128);
 }
 
 test "noise has mean 0 and spread 1, the same for a seed and another for another" {
@@ -207,6 +230,47 @@ test "a brick is one brick all over, across the tile's edge too" {
         try std.testing.expect(b.id[y * 128 + 40] != b.id[(y + 16) % 128 * 128 + 40]);
     }
     try std.testing.expectApproxEqAbs(0.0625, std.mem.max(f32, b.edge), 0.005);
+}
+
+test "a herringbone's tiles all have the size asked for, a hexagon's middle is half a tile from its side" {
+    var t: Try = .{ .arena = .init(std.testing.allocator) };
+    defer t.arena.deinit();
+    const m = t.maker(128, .{ 1, 1 });
+    // Two by eight tiles to a square of 0.5: 32 tiles of 0.25 by 0.125 on the tile, each 512 texels.
+    const b = try m.tiles(.{ .size = .{ 0.25, 0.125 }, .lay = .herringbone, .seed = 1 });
+    var count: std.AutoHashMap(u32, usize) = .init(t.arena.allocator());
+    var down: f32 = 0;
+    for (b.id, b.down) |id, d| {
+        const e = try count.getOrPutValue(@bitCast(id), 0);
+        e.value_ptr.* += 1;
+        down += d;
+    }
+    try std.testing.expectEqual(32, count.count());
+    var sizes = count.valueIterator();
+    while (sizes.next()) |n| try std.testing.expectEqual(512, n.*);
+    try std.testing.expectEqual(128 * 64, down);
+    const hex = try m.tiles(.{ .size = .{ 0.25, 0.25 * 0.866 }, .lay = .hexagons, .seed = 1 });
+    try std.testing.expectApproxEqAbs(0.125, std.mem.max(f32, hex.edge), 0.006);
+}
+
+test "a rank covers the share asked for, and what flows ends up lower" {
+    var t: Try = .{ .arena = .init(std.testing.allocator) };
+    defer t.arena.deinit();
+    const m = t.maker(64, .{ 1, 1 });
+    const n = try m.noise(.{ .size = .{ 0.3, 0.3 }, .seed = 1 });
+    var over: usize = 0;
+    for (try m.ranked(n)) |v| over += @intFromBool(v >= 0.7);
+    try std.testing.expectApproxEqAbs(0.3 * 4096.0, @as(f32, @floatFromInt(over)), 1);
+    // A ridge along the top; what lies a little below it is carried down, not up.
+    const hill = try m.field();
+    const dirt = try m.field();
+    for (hill, dirt, 0..) |*h, *d, k| {
+        h.* = @cos(std.math.tau * @as(f32, @floatFromInt(k / 64)) / 64);
+        d.* = @floatFromInt(@intFromBool(k / 64 == 4));
+    }
+    const washed = try m.flow(dirt, hill, 0.1);
+    try std.testing.expect(washed[8 * 64 + 9] > 0.1);
+    try std.testing.expectEqual(0, washed[2 * 64 + 9]);
 }
 
 test "distance is the shortest way in metres, round the tile's edge and on texels of any shape" {

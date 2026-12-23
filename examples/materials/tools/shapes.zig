@@ -1,5 +1,5 @@
 //! `shapes <output folder>`: writes what a material is shown on as glTF: a trunk, a ball and an upright panel, their
-//! surfaces raised and sunk by the material's own height, and the trunk again without. The normals stay those of the
+//! surfaces raised and sunk by the material's own height, and the trunk and the ball again without. The normals stay those of the
 //! smooth shape, for the normal map has the relief's.
 
 const std = @import("std");
@@ -27,6 +27,7 @@ const shapes = [_]Shape{
     .{ .name = "trunk", .size = .{ std.math.tau * radius, 3 }, .at = trunk },
     .{ .name = "smooth_trunk", .size = .{ std.math.tau * radius, 3 }, .relief = false, .at = trunk },
     .{ .name = "ball", .size = .{ std.math.tau * radius, std.math.pi * radius }, .at = ball },
+    .{ .name = "smooth_ball", .size = .{ std.math.tau * radius, std.math.pi * radius }, .relief = false, .at = ball },
     .{ .name = "panel", .size = .{ 2, 2 }, .at = panel },
 };
 

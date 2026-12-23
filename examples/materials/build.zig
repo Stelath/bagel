@@ -19,6 +19,7 @@ pub fn build(b: *std.Build) void {
         .source = files.path(b, b.fmt("{s}.gltf", .{shape})),
         .materials = b.allocator.dupe(bagel.MeshSource.MaterialUse, &.{.{ .material = "shown", .textures = made }}) catch @panic("OOM"),
     }) catch @panic("OOM");
+    meshes.append(b.allocator, .{ .name = "smooth_ball", .source = files.path(b, "smooth_ball.gltf") }) catch @panic("OOM");
     if (beside) |folder| meshes.append(b.allocator, .{
         .name = "beside",
         .source = files.path(b, "smooth_trunk.gltf"),
@@ -26,7 +27,8 @@ pub fn build(b: *std.Build) void {
     }) catch @panic("OOM");
     const options = b.addOptions();
     options.addOption(bool, "beside", beside != null);
-    bagel.addGame(b, .{ .name = "materials", .root = b.path("game.zig"), .meshes = meshes.items, .data = &.{.{ .name = "options", .file = options.getOutput() }} });
+    options.addOption([]const u8, "material", name);
+    bagel.addGame(b, .{ .name = "materials", .root = b.path("game.zig"), .use = &.{ bagel.layered, bagel.varied }, .meshes = meshes.items, .data = &.{.{ .name = "options", .file = options.getOutput() }} });
 }
 
 fn tool(b: *std.Build, name: []const u8, recipe: std.Build.LazyPath) *std.Build.Step.Compile {

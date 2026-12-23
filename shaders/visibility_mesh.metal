@@ -85,6 +85,7 @@ struct Material {
     float alpha_cutoff;
     uint two_sided;
     float4 wind;
+    float4 finish[5]; // for the shading alone
 };
 
 struct DrawArgs {

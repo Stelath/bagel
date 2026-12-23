@@ -50,24 +50,48 @@ float3 specularAlbedo(float3 f0, float roughness, float n_dot_v) {
     return saturate(f0 * ab.x + ab.y);
 }
 
+/// How a material's textures are read again at another place, to hide that they repeat: at `uv + first`, and where `share`
+/// is above 0 that much of `uv + second` too.
+struct Shift {
+    float2 first;
+    float2 second;
+    float share;
+};
+
+/// `materialTexel` at both places of `shift`.
+float4 shiftedTexel(Shift shift, uint texture, float4 none, Texture2DArray<float4> c0, Texture2DArray<float4> c1, Texture2DArray<float4> c2,
+                    Texture2DArray<float4> c3, SamplerState s, float2 uv, float2 uv_dx, float2 uv_dy) {
+    float4 t = materialTexel(texture, none, c0, c1, c2, c3, s, uv + shift.first, uv_dx, uv_dy);
+    if (shift.share > 0) t = lerp(t, materialTexel(texture, none, c0, c1, c2, c3, s, uv + shift.second, uv_dx, uv_dy), shift.share);
+    return t;
+}
+
+/// Where a material's textures are read, asked once a pixel: `place` is the point on the mesh in metres, still where the
+/// mesh moves.
+interface ITextures {
+    static Shift shift(Material m, float3 place);
+}
+
 /// The surface a material gives at one pixel. `uv_dx`, `uv_dy`, `p_dx` and `p_dy` are the screen derivatives of
 /// the texture coordinates and the world position, which pick mip levels and build the normal map's frame
 /// (Schüler 2013, "Normal Mapping Without Precomputed Tangents"). `back` is true on a back face, which only
 /// two-sided materials draw; their normal then turns to face the viewer.
-/// `b`, `n` and `r` are each kind's arrays, base colours (sRGB), normal maps and metallic-roughness, by size class.
-Surface materialSurface(Material m, float3 position, float3 normal, bool back, float2 uv, float2 uv_dx, float2 uv_dy, float3 p_dx, float3 p_dy,
+/// `b`, `n` and `r` are each kind's arrays, base colours (sRGB), normal maps and metallic-roughness, by size class. The
+/// textures are read where `T` says for `place`; `mask` is the red of the metallic-roughness texture.
+Surface materialSurface<T : ITextures>(Material m, float3 place, out float mask, float3 position, float3 normal, bool back, float2 uv, float2 uv_dx, float2 uv_dy, float3 p_dx, float3 p_dy,
                         Texture2DArray<float4> b0, Texture2DArray<float4> b1, Texture2DArray<float4> b2, Texture2DArray<float4> b3,
                         Texture2DArray<float4> n0, Texture2DArray<float4> n1, Texture2DArray<float4> n2, Texture2DArray<float4> n3,
                         Texture2DArray<float4> r0, Texture2DArray<float4> r1, Texture2DArray<float4> r2, Texture2DArray<float4> r3, SamplerState s) {
     Surface o;
+    Shift shift = T.shift(m, place);
     float3 n = normalize(normal) * (back ? -1.0 : 1.0);
     float normalSpread = 0;
     if (m.normal_texture != 0) {
         // Normal maps keep x and y (BC5 has no third channel); z is what makes the normal unit length.
-        float2 xy = materialTexel(m.normal_texture, 0, n0, n1, n2, n3, s, uv, uv_dx, uv_dy).xy * 2 - 1;
+        float2 xy = shiftedTexel(shift, m.normal_texture, 0, n0, n1, n2, n3, s, uv, uv_dx, uv_dy).xy * 2 - 1;
         // Probe the same material inside its pixel footprint, avoiding derivatives across visibility IDs.
         float2 stepUV = dot(uv_dx,uv_dx)>dot(uv_dy,uv_dy) ? uv_dx : uv_dy;
-        float2 neighbourXY = materialTexel(m.normal_texture,0,n0,n1,n2,n3,s,uv+0.5*stepUV,uv_dx,uv_dy).xy*2-1;
+        float2 neighbourXY = shiftedTexel(shift, m.normal_texture,0,n0,n1,n2,n3,s,uv+0.5*stepUV,uv_dx,uv_dy).xy*2-1;
         float2 variation = (neighbourXY - xy)*m.normal_scale;
         normalSpread = min(0.046,0.13*dot(variation,variation));
         float3 t = float3(xy * m.normal_scale, sqrt(saturate(1 - dot(xy, xy))));
@@ -79,9 +103,10 @@ Surface materialSurface(Material m, float3 position, float3 normal, bool back, f
         // glTF's v runs down the image and its normal maps' green runs up it.
         n = normalize((tangent * t.x - bitangent * t.y) * scale + n * t.z);
     }
-    float4 base = materialTexel(m.base_color_texture, 1, b0, b1, b2, b3, s, uv, uv_dx, uv_dy) * m.base_color_factor;
+    float4 base = shiftedTexel(shift, m.base_color_texture, 1, b0, b1, b2, b3, s, uv, uv_dx, uv_dy) * m.base_color_factor;
     // Without a texture, roughness and metallic are their factors.
-    float4 mr = materialTexel(m.metallic_roughness_texture, 1, r0, r1, r2, r3, s, uv, uv_dx, uv_dy);
+    float4 mr = shiftedTexel(shift, m.metallic_roughness_texture, 1, r0, r1, r2, r3, s, uv, uv_dx, uv_dy);
+    mask = mr.r;
     o.position = position;
     o.normal = n;
     o.base_color = base.rgb;
@@ -357,7 +382,17 @@ struct Far {
 /// How a surface answers light, as radiance towards unit `v`, its highlights times `gloss`. The engine finds the light and
 /// adds up the answers.
 interface ISurface {
-    /// To one light, asked only where the surface faces it or is foliage, which lets light through.
+    /// Before anything is asked about a mesh's surface `s` of material `m`: `mask` is the red of its roughness texture and
+    /// `smooth` its normal without the normal map. For what a package keeps of the material or changes in `s`.
+    static void prepare(inout Surface s, Material m, float mask, float3 smooth) {}
+
+    /// Whether light from behind `s` matters to it, as to a leaf.
+    static bool lightBehind(Surface s) { return s.foliage; }
+
+    /// How many metres of itself the sun shines through at `s` before it counts as shaded by them.
+    static float sunReach(Surface s) { return 0; }
+
+    /// To one light, asked only where the surface faces it or `lightBehind` says so.
     static float3 respond(Surface s, Light light, float3 v, float gloss);
 
     /// To the light from everywhere else.
@@ -396,8 +431,8 @@ float3 answer<A : ISurface>(Surface s, float2 uv, float3 v, float gloss, float c
     float3 sent = 0;
     uint cascade = CASCADES;
     // What faces away costs no shadow lookups.
-    if (dot(n, sky.sun_direction.xyz) > 0 || s.foliage) {
-        Light sun = { sky.sun_direction.xyz, 0, sunVisibilityUv(at, s.geo, at_uv, cascade) * contact };
+    if (dot(n, sky.sun_direction.xyz) > 0 || A.lightBehind(s)) {
+        Light sun = { sky.sun_direction.xyz, 0, sunVisibilityUv(at + sky.sun_direction.xyz * A.sunReach(s), s.geo, at_uv, cascade) * contact };
         if (cascade == CASCADES) sun.seen *= beyond;
         sun.colour = sky.sun_illuminance.rgb * sun.seen * cascadeTint(cascade) * crown;
         sent = A.respond(s, sun, v, gloss);

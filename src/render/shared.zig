@@ -154,6 +154,45 @@ pub const Material = extern struct {
     two_sided: u32,
     /// x the bend, y the branches, z the flutter (`wind.Response`), w negative for mineral surfaces.
     wind: [4]f32 = @splat(0),
+    coat: [4]f32 = .{ 1, 1, 1, 0 },
+    cloth: [4]f32 = .{ 0, 0, 0, 1 },
+    skin: [4]f32 = .{ 0, 0, 0, 1 },
+    glow: [4]f32 = @splat(0),
+    vary: [4]f32 = @splat(0),
+};
+
+/// What lies on, in and under a material besides its textures, for the packages `bagel.layered`, which does all but the
+/// last, and `bagel.varied`, which does that. Without the package a field changes nothing.
+pub const Finish = struct {
+    /// A clear layer over the rest, filling its bumps: lacquer, varnish, wet stone. 0 to 1.
+    coat: f32 = 0,
+    coat_roughness: f32 = 0.05,
+    /// The share of light that gets through the coat each way, straight down: amber for varnish.
+    coat_tint: [3]f32 = .{ 1, 1, 1 },
+    /// Fuzz that catches light at the edges, as velvet's, felt's or a peach's: its colour, black for none.
+    cloth: [3]f32 = .{ 0, 0, 0 },
+    cloth_roughness: f32 = 0.5,
+    /// How far light spreads under the surface before it leaves, 0 to 1 by colour: about 0.5, 0.2, 0.12 for skin.
+    skin: [3]f32 = .{ 0, 0, 0 },
+    /// Metres of itself a thing with `skin` lets the sun into where it turns away: about its radius, a face 0.08.
+    skin_depth: f32 = 0.08,
+    /// Light of its own, candela a square metre: a lamp's shade gives 5000, a screen 300.
+    glow: [3]f32 = .{ 0, 0, 0 },
+    /// True where the red of the material's roughness texture says how much of all the above there is, texel by texel.
+    masked: bool = false,
+    /// Metres across the patches in which the textures are shifted, so that their repeat does not show; 0 for none. For
+    /// bark, soil and rust; bricks and planks would break. Not for materials with holes.
+    vary: f32 = 0,
+
+    /// `unit` is the renderer's `light_unit`.
+    pub fn write(f: Finish, m: *Material, unit: f32) void {
+        m.coat = f.coat_tint ++ .{f.coat};
+        m.cloth = f.cloth ++ .{f.cloth_roughness};
+        m.skin = f.skin ++ .{f.coat_roughness};
+        for (m.glow[0..3], f.glow) |*to, v| to.* = v / unit;
+        m.glow[3] = @floatFromInt(@intFromBool(f.masked));
+        m.vary = .{ f.vary, f.skin_depth, 0, 0 };
+    }
 };
 
 /// One voxel level of one baked mesh, with what its splats need of the mesh: three words of the voxel buffer.
@@ -523,6 +562,9 @@ test "layouts match slangc's reflection" {
         const falls = try parse("falls", format);
         defer falls.deinit();
         try expectLayout(@import("falls.zig").Uniform, falls.value, "falls");
+        const glass = try parse("glass", format);
+        defer glass.deinit();
+        try expectLayout(@import("glass.zig").Uniform, glass.value, "piece");
         const sea = try parse("sea", format);
         defer sea.deinit();
         try expectLayout(@import("sea.zig").Uniform, sea.value, "sea");
