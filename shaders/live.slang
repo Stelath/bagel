@@ -36,6 +36,17 @@ struct Fleck {
     float age; // seconds
 };
 
+/// A clump of drops in the air (shaders/livespray.slang). Mirrored by `live.Clump` in src/render/live.zig.
+struct Clump {
+    float3 at; // in the world
+    float age; // seconds it has flown; 0 for none
+    float3 velocity;
+    float size; // half its width in metres as it leaves the water
+};
+
+/// Seconds a clump flies at most.
+static const float SPRAY_LASTS = 1.4;
+
 uint liveAt(int2 c) {
     return uint(c.y) * LIVE_SIDE + uint(c.x);
 }
@@ -56,7 +67,7 @@ struct Live {
     uint posts; // how many of `post` there are
     uint lively; // 1 when the sea there may break: `held`, the foam and `live_way` are kept
     uint _pad0;
-    uint2 _pad1;
+    float2 wind; // metres a second along x and z
     float4 pour[32]; // where water falls in: x and z, its radius, and the metres of water its weight comes to
     float4 post[32]; // what stands in the water: x and z, and its radius
 };

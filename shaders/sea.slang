@@ -118,9 +118,10 @@ Foam foamLaid(float2 p, float2 to, float pixel, float along) {
     if (o.cover < 0.004) return o;
     // Its threads are nets themselves, down to the bubbles.
     float2 lean = 0;
-    float fine = 1 - smoothstep(0.04, 0.1, pixel);
+    float across = sqrt(pixel * along);
+    float fine = 1 - smoothstep(0.04, 0.1, across);
     if (fine > 0) {
-        Foam net = foamAt(p - live_way.SampleLevel(sky_sampler, uv, 0).rg, 0.95 * smoothstep(0, 1.1, o.cover), pixel, 1);
+        Foam net = foamAt(p - live_way.SampleLevel(sky_sampler, uv, 0).rg, 0.95 * smoothstep(0, 1.1, o.cover), across, 1);
         o.cover = lerp(o.cover, net.cover, fine);
         lean = fine * net.lean;
     }
@@ -332,15 +333,15 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
     if (churn > 0) {
         float facing = pixel / max(dot(normalize(float3(-slope.x, 1, -slope.y)), v), 0.05);
         float2 c = skin;
-        [unroll] for (uint i = 0; i < 2; i++) {
-            float size = i == 0 ? 0.22 : 0.08;
+        [unroll] for (uint i = 0; i < 3; i++) {
+            float size = i == 0 ? 0.22 : i == 1 ? 0.08 : 0.03;
             float kept = 1 - smoothstep(0.5, 2, facing / size);
             float2 lump = float2(valueNoise(c / size, 4096, 93 + 2 * i), valueNoise(c / size, 4096, 94 + 2 * i)) - 0.5;
-            slope += 1.1 * churn * kept * lump;
+            slope += (i == 0 ? 0.8 : 1.1) * churn * kept * lump;
             spread.xy += 0.05 * churn * (1 - kept);
         }
     }
-    spread.xy = max(spread.xy, 4e-5) + 0.02 * churn;
+    spread.xy = max(spread.xy, 4e-5) + 0.045 * churn; // or a whole lump mirrors the sun at once
     spread.z = clamp(spread.z, -0.9 * sqrt(spread.x * spread.y), 0.9 * sqrt(spread.x * spread.y));
 
     float4 clip = mul(sky.view_proj, float4(p, 1));
@@ -448,7 +449,9 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
 
     float3 haze0 = applyHazeUv(0, p, uv);
     float3 clear = fresnel * reflected + glint + (1 - fresnel) * body;
-    if (lip.much > 0) clear = lerp(clear, lipLight(lip, p, v, slope - rise, sun, around), lip.much);
+    // Its back is the sea's until it thins.
+    float sheet = lip.much * smoothstep(0.4 * LIP_EDGE, 0.95 * LIP_EDGE, lip.along);
+    if (sheet > 0) clear = lerp(clear, lipLight(lip, p, v, slope - rise, sun, around), sheet);
     float3 surface = lerp(clear, white, foam.cover);
     float3 colour = applyHazeUv(surface, p, uv) + (1 - lip.much) * (1 - foam.cover) * (1 - fresnel) * transmittance(water, path) * exp(-0.5 * air * path) * ((through - haze0) * SOAKED);
     return float4(colour, 1 + water.responsive);

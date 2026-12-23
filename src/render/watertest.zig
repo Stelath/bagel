@@ -20,6 +20,7 @@
 //! `ring_tolerance` of that way, and it is white where it lands. (w7) The sea, turned on over this world that was drawn
 //! without: it floods the banks to its level, and there, where short waves are slower than long ones, what falls in
 //! leaves its highest ring at most `short_share` of sqrt(g depth)'s way out. Turned off, the window holds none of it.
+//! (w8) Spray: where a swell breaks on the ridge, clumps of it fly, none further than `spray_highest` over the sea, and are drawn.
 
 const std = @import("std");
 const baked = @import("baked");
@@ -86,8 +87,15 @@ const sea_eye: math.Vec3 = .{ 60, 3.5, 40 };
 const sea_target: math.Vec3 = .{ 90, sea_level, 40 };
 const sea_pour: math.Vec3 = .{ 78, sea_level, 40 };
 const short_share = 0.6;
+/// Towards the ridge, where a swell stands up in what is left of the water's depth and breaks.
+const spray_eye: math.Vec3 = .{ -34, 4, 40 };
+const spray_target: math.Vec3 = .{ -10, sea_level, 40 };
+const spray_swell = 0.45;
+/// Seconds it runs, and the most a clump may rise over the sea: what threw it fell less than a metre.
+const spray_seconds = 4;
+const spray_highest = 3;
 
-const Step = enum { probe, away, chunks, bare, mirror, frozen, running, dry, still, ring, sea_still, sea_ring, sea_off, done };
+const Step = enum { probe, away, chunks, bare, mirror, frozen, running, dry, still, ring, sea_still, sea_ring, sea_spray, sea_off, done };
 
 pub const WaterTest = struct {
     allocator: std.mem.Allocator,
@@ -108,6 +116,10 @@ pub const WaterTest = struct {
     changed: u64 = 0,
     frozen: f64 = 0,
     running: f64 = 0,
+    /// (w8): the clumps in the air, those of them where none should be, and whether they were drawn.
+    flown: u32 = 0,
+    astray: u32 = 0,
+    sprayed: bool = false,
 
     pub fn init(allocator: std.mem.Allocator, device: *gpu.Device) !WaterTest {
         var r = try render.Renderer.init(device);
@@ -234,6 +246,10 @@ pub const WaterTest = struct {
             .ring => w.live.setPours(&.{.{ .at = .{ pour[0], pour[2] }, .radius = pour_radius, .weight = 0.1 }}),
             .sea_still => try r.setSea(self.allocator, self.ground, .{ .level = sea_level, .swell = 0 }),
             .sea_ring => w.live.setPours(&.{.{ .at = .{ sea_pour[0], sea_pour[2] }, .radius = pour_radius, .weight = 0.1 }}),
+            .sea_spray => {
+                w.live.setPours(&.{});
+                try r.setSea(self.allocator, self.ground, .{ .level = sea_level, .swell = spray_swell });
+            },
             .sea_off => try r.setSea(self.allocator, self.ground, null),
             else => {},
         };
@@ -241,7 +257,7 @@ pub const WaterTest = struct {
         if (self.step == .frozen or self.step == .dry) w.time = 0;
         w.on = self.step != .dry;
         const v = self.view();
-        try r.render(self.allocator, &f, v, .{ .seconds = if (self.step == .ring or self.step == .sea_ring) @as(f64, @floatFromInt(self.index)) / 60 else 0 });
+        try r.render(self.allocator, &f, v, .{ .seconds = if (self.step == .ring or self.step == .sea_ring or self.step == .sea_spray) @as(f64, @floatFromInt(self.index)) / 60 else 0 });
         self.index += 1;
         switch (self.step) {
             .probe => {
@@ -279,6 +295,16 @@ pub const WaterTest = struct {
                 f.readTexture(w.live.shape);
                 self.pending = true;
             },
+            .sea_spray => {
+                self.sprayed = self.sprayed or for (r.passLabels()) |l| {
+                    if (std.mem.eql(u8, l, "spray")) break true;
+                } else false;
+                if (self.index >= spray_seconds * 60) {
+                    // Between two throws there may be none in the air: every frame read back for a second.
+                    f.readBuffer(w.live.spray, 0, live.clumps * @sizeOf(live.Clump));
+                    self.pending = true;
+                }
+            },
             .sea_off => {
                 self.report(!w.sea.?.visible and !w.live.salt and w.chunks.len == 8, "water (w7): with the sea turned off, it is {s}, the live water {s} it, and {d} chunks of the stream are left (8 wanted)", .{ if (w.sea.?.visible) "drawn" else "not drawn", if (w.live.salt) "holds" else "is free of", w.chunks.len });
                 self.next();
@@ -299,6 +325,7 @@ pub const WaterTest = struct {
             .probe, .away => .init(size, .{ -245, 1.7, 0 }, .{ -260, 1.7, 0 }, std.math.pi / 3.0, 0.1),
             .chunks => .init(size, .{ -245, 1.7, 0 }, .{ 0, 1.7, 0 }, std.math.pi / 3.0, 0.1),
             .bare, .mirror => .init(size, mirror_eye, mirror_target, std.math.pi / 3.0, 0.1),
+            .sea_spray => .init(size, spray_eye, spray_target, std.math.pi / 3.0, 0.1),
             .sea_still, .sea_ring => .init(size, sea_eye, sea_target, std.math.pi / 3.0, 0.1),
             .frozen, .running, .dry, .still, .ring, .sea_off, .done => .init(size, still_eye, still_target, std.math.pi / 3.0, 0.1),
         };
@@ -369,6 +396,7 @@ pub const WaterTest = struct {
                 try self.checkSea(std.mem.bytesAsSlice([4]f16, bytes));
                 self.next();
             },
+            .sea_spray => self.checkSpray(std.mem.bytesAsSlice(live.Clump, bytes)),
             .away, .chunks, .sea_off, .done => unreachable,
         }
     }
@@ -398,6 +426,22 @@ pub const WaterTest = struct {
         }
         const way = @sqrt(9.81 * (sea_level - bank_height)) * ring_seconds;
         self.report(most > ring_seen and ring <= short_share * way, "water (w7): {d} s after water falls into the sea, its highest ring, {d:.3} m, is {d:.2} m out, {d:.2} of sqrt(g depth)'s way (at most {d}: short waves are slower)", .{ ring_seconds, most, ring, ring / way, short_share });
+    }
+
+    /// (w8), added up over a second.
+    fn checkSpray(self: *WaterTest, clumps: []align(1) const live.Clump) void {
+        const l = &self.renderer.water.?.live;
+        for (clumps) |c| {
+            if (c.age == 0) continue;
+            self.flown += 1;
+            const x = c.at[0] / live.cell - @as(f32, @floatFromInt(l.corner[0]));
+            const z = c.at[2] / live.cell - @as(f32, @floatFromInt(l.corner[1]));
+            // Not a number is astray too.
+            if (!(@min(x, z) >= 0 and @max(x, z) <= live.side and c.at[1] > sea_level - 2 and c.at[1] < sea_level + spray_highest)) self.astray += 1;
+        }
+        if (self.index < (spray_seconds + 1) * 60) return;
+        self.report(self.sprayed and self.flown > 0 and self.astray == 0, "water (w8): where a swell breaks, {d} clumps of spray were seen in the air (some wanted), {d} of them astray (none allowed), and they were {s}", .{ self.flown, self.astray, if (self.sprayed) "drawn" else "not drawn" });
+        self.next();
     }
 
     /// (w6): `texels` are shaders/liveshape.slang's.

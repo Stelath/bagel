@@ -21,23 +21,36 @@ static const float LIP_EDGE = 0.45;
 /// The face is felt out in this many places, this many metres apart.
 static const int LIP_REACH = 8;
 static const float LIP_STRIDE = 0.15;
+/// A dip this many metres deep on the way begins to be another wave's trough.
+static const float LIP_DIP = 0.025;
 /// A crest throws again after this many throws' time; between them it tumbles.
-static const float LIP_AGAIN = 2.4;
+static const float LIP_AGAIN = 3;
+/// The throw runs along the crest: this many throws' time apart at most, over this many metres. Steeper, and one stretch
+/// hangs over beside another that has landed, with a kink between them.
+static const float LIP_APART = 4;
+static const float LIP_ALONG = 26;
+
+/// How far the crest at `at` is in throwing its lip, in throws: it lands at 1.
+float lipPhase(Live live, float2 at) {
+    return fmod(live.shore.x / LIVE_THROW + LIP_APART * valueNoise(at / LIP_ALONG, 4096, 113), LIP_AGAIN);
+}
 
 /// The face `t` of the way from the crest, metres ahead of it and up, of a wave `high` that thrown for `phase` of its
-/// throw, with its foot `wide` metres ahead.
+/// throw, with its foot `wide` metres ahead. It begins as the slope it was and only goes forward, or a
+/// stretch that starts to throw would draw back from the one beside it.
 float2 lipCurve(float t, float phase, float high, float wide) {
-    float2 edge = high * float2(1.4 * phase, -0.8 * phase * phase);
+    float2 slope = float2(wide, -high);
+    float thrown = smoothstep(0, 0.4, phase);
+    float2 edge = lerp(LIP_EDGE * slope, float2(max(LIP_EDGE * min(wide, 2.5 * high), 1.4 * high * phase), -0.8 * high * phase * phase), thrown);
     if (t < LIP_EDGE) {
         float a = t / LIP_EDGE;
         return float2(edge.x * a, edge.y * a * a);
     }
     float b = (t - LIP_EDGE) / (1 - LIP_EDGE);
-    float2 under = float2(0.45 * edge.x, 0.3 * edge.y - 0.08 * high);
-    float2 hollow = float2(lerp(0.25 * wide, -0.2 * high, phase), -0.85 * high);
-    float2 foot = float2(wide, -high);
+    float2 under = lerp(lerp(LIP_EDGE, 1, 1.0 / 3) * slope, float2(0.45 * edge.x, 0.3 * edge.y - 0.08 * high), thrown);
+    float2 hollow = lerp(lerp(LIP_EDGE, 1, 2.0 / 3) * slope, float2(lerp(0.25 * wide, -0.2 * high, phase), -0.85 * high), thrown);
     float c = 1 - b;
-    return c * c * c * edge + 3 * c * c * b * under + 3 * c * b * b * hollow + b * b * b * foot;
+    return c * c * c * edge + 3 * c * c * b * under + 3 * c * b * b * hollow + b * b * b * slope;
 }
 
 /// The lip over the water of `xz`; `landward` is the way the waves run there, `ground` the bed's
@@ -45,45 +58,63 @@ float2 lipCurve(float t, float phase, float high, float wide) {
 Lip lipAt(Live live, Texture2D<float4> shape, Texture2D<float4> way, SamplerState linear, float2 xz, float2 landward, float ground, float spacing) {
     Lip o = { float2(0), 0, float3(0, 1, 0), 0, 0, 0, 0 };
     if (live.lively == 0 || spacing >= 0.2) return o;
-    // The crest is here or behind.
+    // The crest is here or behind, as far as is felt out below; look less far, and a lip is cut off where this misses it.
     float curl = 0;
-    [unroll] for (int j = 0; j < 4; j++) curl = max(curl, way.SampleLevel(linear, liveUv(live, xz - landward * (0.25 * float(j))), 0).a);
+    [unroll] for (int j = 0; j < 5; j++) curl = max(curl, way.SampleLevel(linear, liveUv(live, xz - landward * (0.33 * float(j))), 0).a);
     if (curl <= 0.02) return o;
+    // The crest of its own face is the first one behind: where one wave runs over another, the higher one beyond is not.
     float height[2 * LIP_REACH + 1];
+    float own[LIP_REACH + 1];
     float top = -1e3;
-    [unroll] for (int i = 0; i <= 2 * LIP_REACH; i++) {
+    float same = 1;
+    [unroll] for (int i = 2 * LIP_REACH; i >= 0; i--) {
         height[i] = shape.SampleLevel(linear, liveUv(live, xz + landward * (LIP_STRIDE * float(i - LIP_REACH))), 0).r;
-        if (i <= LIP_REACH) top = max(top, height[i]);
+        if (i > LIP_REACH) continue;
+        same *= 1 - smoothstep(LIP_DIP, 3 * LIP_DIP, top - height[i]);
+        own[i] = same;
+        top = max(top, lerp(top, height[i], same));
     }
-    float low = 1e3;
-    [unroll] for (int i = LIP_REACH; i <= 2 * LIP_REACH; i++) low = min(low, height[i]);
-    float high = top - low;
-    if (high < 0.06) return o;
     // Weighed, not picked: the crest does not jump from place to place along the wave.
     float2 crest = 0;
     [unroll] for (int i = 0; i <= LIP_REACH; i++) {
-        float w = exp((height[i] - top) / (0.03 * high));
+        float w = own[i] * exp((height[i] - top) / 0.012);
         crest += float2(w * float(LIP_REACH - i), w);
     }
-    float from = crest.x / crest.y * LIP_STRIDE;
-    // A slope from crest to foot holds half of its width times its height.
-    float wide = 0;
-    [unroll] for (int i = 0; i <= 2 * LIP_REACH; i++) wide += saturate((height[i] - low) / high) * saturate(from / LIP_STRIDE + float(i - LIP_REACH) + 0.5);
-    wide = max(2 * wide * LIP_STRIDE, 0.12);
+    crest.x /= crest.y;
+    // Its foot is where the steep part before it ends, though the ground of the next wave falls on from there. A slope from
+    // crest to foot holds half of its width times its height.
+    float low = top;
+    float steep = 0;
+    float2 sum = 0;
+    same = 1;
+    [unroll] for (int i = 1; i <= 2 * LIP_REACH; i++) {
+        float past = saturate(crest.x + float(i - LIP_REACH) + 0.5);
+        float drop = past * max(height[i - 1] - height[i], 0);
+        steep = max(steep, drop);
+        same *= 1 - past * smoothstep(0.2, 0.35, steep / LIP_STRIDE) * (1 - smoothstep(0.12, 0.35, drop / max(steep, 1e-4)));
+        low = min(low, lerp(low, height[i], same * past));
+        sum += same * past * float2(height[i], 1);
+    }
+    float high = top - low;
+    if (high < 0.06) return o;
+    float from = crest.x * LIP_STRIDE;
+    float wide = max(2 * LIP_STRIDE * (sum.x - low * sum.y) / high, 0.12);
     float t = from / wide;
     if (t <= 0 || t >= 1) return o;
     float2 at = xz - landward * from;
     curl = way.SampleLevel(linear, liveUv(live, at - landward * 0.12), 0).a;
     float broken = smoothstep(0.02, 0.6, curl);
-    // Each stretch in its own time, so that the throw runs along the crest.
-    curl = fmod(live.shore.x / LIVE_THROW + 2 * LIP_AGAIN * valueNoise(at / 16, 4096, 113), LIP_AGAIN);
-    // The edge is ragged.
-    curl += 0.25 * (valueNoise(at / 0.7, 4096, 111) - 0.5) + 0.1 * (valueNoise(at / 0.25, 4096, 112) - 0.5);
-    float phase = saturate(curl);
+    // It falls the way its face looks. Where two crests run together that is along the wave, and nothing is thrown.
+    float2 fall = -shape.SampleLevel(linear, liveUv(live, at + landward * (0.5 * wide)), 0).gb;
+    broken *= smoothstep(0.7, 0.9, dot(fall, landward) / max(length(fall), 1e-4));
+    curl = lipPhase(live, at);
+    // The edge grows ragged as it goes; the throw itself starts evenly.
+    float ragged = 0.3 * (valueNoise(at / 0.7, 4096, 111) - 0.5) + 0.12 * (valueNoise(at / 0.25, 4096, 112) - 0.5);
+    float phase = saturate(curl + ragged * smoothstep(0.3, 0.9, curl));
     float2 p = lipCurve(t, phase, high, wide);
     float2 d = lipCurve(min(t + 0.02, 1), phase, high, wide) - lipCurve(max(t - 0.02, 0), phase, high, wide);
     // Neither a low wave nor a gentle slope throws, nor a sheet that runs up the sand.
-    o.much = (1 - smoothstep(0.15, 0.2, spacing)) * broken * smoothstep(0, 0.4, curl) * (1 - smoothstep(1, 1.5, curl)) * smoothstep(0.08, 0.18, high) * smoothstep(0.1, 0.2, high / wide) * smoothstep(0.06, 0.18, low - ground)
+    o.much = (1 - smoothstep(0.15, 0.2, spacing)) * broken * smoothstep(0, 0.4, curl) * (1 - smoothstep(1, 2, curl)) * smoothstep(0.08, 0.18, high) * smoothstep(0.22, 0.4, high / wide) * smoothstep(0.06, 0.18, low - ground)
         * (1 - smoothstep(0.85, 1, t));
     o.moved = o.much * (p.x - from) * landward;
     o.raised = o.much * (top + p.y - height[LIP_REACH]);

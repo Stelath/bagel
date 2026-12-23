@@ -45,11 +45,15 @@ const levels_smoothed = 5;
 pub const Cell = extern struct { h: f32, qx: f32, qz: f32, foam: f32, film: f32, damp: f32, air: f32, curl: f32, way: [2]f32 };
 /// Mirrors `Fleck` in shaders/live.slang.
 pub const Fleck = extern struct { at: [2]f32, life: f32, age: f32 };
+/// Mirrors `Clump` in shaders/live.slang.
+pub const Clump = extern struct { at: [3]f32, age: f32, velocity: [3]f32, size: f32 };
+/// Clumps of drops in the air at most.
+pub const clumps = 1 << 14;
 /// Flecks of foam at most, and the texels a side of their map. The latter mirrored in shaders/live.slang.
 const flecks = 1 << 18;
 const foam_side = 2048;
 /// Steps of the water a step of the foam, and of shaders/livedeep.slang: pressed by the surface of a step ago, waves only
-/// die a little sooner. Mirrored in shaders/livefoam.slang.
+/// die a little sooner. Mirrored in shaders/livefoam.slang and shaders/livespray.slang.
 const foam_steps = 2;
 
 /// Water that falls into other water: rings run out from where it lands, and it is white there.
@@ -83,13 +87,14 @@ pub const Uniform = extern struct {
     tide: f32,
     posts: u32,
     lively: u32,
-    _pad: [3]u32 = @splat(0),
+    _pad: u32 = 0,
+    wind: [2]f32,
     pour: [max_pours][4]f32,
     post: [max_posts][4]f32,
 };
 
-/// The sea as the window meets it: `map`, `shore` and `tile[2]` of its uniform.
-pub const SeaState = struct { map: [4]f32, shore: [4]f32, tide: f32 };
+/// The sea as the window meets it: `map`, `shore` and `tile[2]` of its uniform, and the wind over it along x and z.
+pub const SeaState = struct { map: [4]f32, shore: [4]f32, tide: f32, wind: [2]f32 };
 
 pub const Live = struct {
     /// Cleared, water is drawn as it is without it.
@@ -129,11 +134,15 @@ pub const Live = struct {
     way: gpu.Texture,
     /// Its foam's map (shaders/livelay.slang).
     foam: gpu.Texture,
+    /// What flies over it (shaders/livespray.slang).
+    spray: gpu.Buffer,
+    spray_pipeline: gpu.ComputePipeline,
     foam_pipeline: gpu.ComputePipeline,
     clear_pipeline: gpu.ComputePipeline,
     lay_pipeline: gpu.RenderPipeline,
     /// Of each buffer.
     foam_groups: [2]gpu.BindGroup,
+    spray_groups: [2]gpu.BindGroup,
     clear_group: gpu.BindGroup,
     lay_group: gpu.BindGroup,
     bed_pipeline: gpu.ComputePipeline,
@@ -198,10 +207,14 @@ pub const Live = struct {
         const foam_flecks = try d.createBuffer(.{ .size = flecks * @sizeOf(Fleck), .usage = .{ .storage = true } });
         const laid = try d.createBuffer(.{ .size = foam_side * foam_side * 4, .usage = .{ .storage = true } });
         const foam_pipeline = try d.createComputePipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/livefoam")), .entry = "cs_flecks", .workgroup_size = 64, .bindings = &.{ .uniform, .storage, .texture, .sampler, .storage, .storage } });
+        const spray_pipeline = try d.createComputePipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/livespray")), .entry = "cs_spray", .workgroup_size = 64, .bindings = &.{ .uniform, .storage, .storage, .storage } });
         const clear_pipeline = try d.createComputePipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/liveclear")), .entry = "cs_main", .workgroup_size = 256, .bindings = &.{.storage} });
         const lay_pipeline = try d.createRenderPipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/livelay")), .vertex_entry = "vs_main", .fragment_entry = "fs_main", .color_format = .rg16_float, .cull_mode = .none, .bindings = &.{.storage} });
         var self: Live = .{
             .foam = foam,
+            .spray = try d.createBuffer(.{ .size = clumps * @sizeOf(Clump), .usage = .{ .storage = true, .copy_src = true } }),
+            .spray_pipeline = spray_pipeline,
+            .spray_groups = undefined,
             .foam_pipeline = foam_pipeline,
             .clear_pipeline = clear_pipeline,
             .lay_pipeline = lay_pipeline,
@@ -244,6 +257,7 @@ pub const Live = struct {
             self.first_groups[i] = try d.createBindGroup(first_pipeline, deep_resources[0..4]);
             self.hold_groups[i] = try d.createBindGroup(hold_pipeline, &deep_resources);
             self.foam_groups[i] = try d.createBindGroup(foam_pipeline, &.{ .{ .buffer = uniform }, .{ .buffer = states[i] }, .{ .texture = foam }, .{ .sampler = sampler }, .{ .buffer = foam_flecks }, .{ .buffer = laid } });
+            self.spray_groups[i] = try d.createBindGroup(spray_pipeline, &.{ .{ .buffer = uniform }, .{ .buffer = states[i] }, .{ .buffer = bed }, .{ .buffer = self.spray } });
             self.step_groups[i] = try d.createBindGroup(step_pipeline, &.{ .{ .buffer = uniform }, .{ .buffer = states[i] }, .{ .buffer = bed }, .{ .texture = still }, .{ .buffer = held }, .{ .buffer = states[1 - i] } });
             const sides_resources = [_]gpu.Resource{ .{ .buffer = uniform }, .{ .buffer = bed }, .{ .texture = still }, .{ .texture = shore_map orelse none }, .{ .sampler = sampler } };
             self.sides_groups[i] = try d.createBindGroup(sides_pipeline, &(sides_resources ++ [_]gpu.Resource{.{ .buffer = states[i] }}));
@@ -347,6 +361,7 @@ pub const Live = struct {
             .tide = if (sea) |s| s.tide else 0,
             .posts = @intCast(self.post_count),
             .lively = 0,
+            .wind = if (sea) |s| s.wind else .{ 0, 0 },
             .pour = @splat(@splat(0)),
             .post = @splat(@splat(0)),
         };
@@ -402,7 +417,10 @@ pub const Live = struct {
             if (!self.lively and !self.foamed) continue;
             self.foamed = self.lively;
             self.dispatch(r, frame, self.clear_pipeline, self.clear_group, foam_side * foam_side / 256);
-            if (self.lively) self.dispatch(r, frame, self.foam_pipeline, self.foam_groups[self.current], flecks / 64);
+            if (self.lively) {
+                self.dispatch(r, frame, self.foam_pipeline, self.foam_groups[self.current], flecks / 64);
+                self.dispatch(r, frame, self.spray_pipeline, self.spray_groups[self.current], clumps / 64);
+            }
             self.fill(r, frame, self.foam, self.lay_pipeline, self.lay_group);
         }
         self.steps = 0;

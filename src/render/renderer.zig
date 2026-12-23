@@ -1083,6 +1083,10 @@ pub const Renderer = struct {
             }
             self.label("water");
             w.draw(frame, t, weather);
+            if (w.sea) |*s| if (s.visible and w.live.drawn and w.live.lively) {
+                self.label("spray");
+                s.drawSpray(frame, t.texture, t.sea.?, weather);
+            };
             scene = t.texture;
             tone_group = t.tone_group;
             meter_group = t.meter_group;

@@ -180,6 +180,8 @@ pub const Sea = struct {
     args: gpu.Buffer,
     /// The copy of the scene with the sea and the wet sand, without and with weather.
     pipelines: [2]gpu.RenderPipeline,
+    /// The live water's spray, likewise.
+    spray_pipelines: [2]gpu.RenderPipeline,
     grid_pipeline: gpu.RenderPipeline,
     grid_sampler: gpu.Sampler,
     /// The shorter waves' heights over a tile, drawn every frame.
@@ -200,6 +202,7 @@ pub const Sea = struct {
         depth: gpu.Texture,
         grid_group: gpu.BindGroup,
         group: gpu.BindGroup,
+        spray_group: gpu.BindGroup,
     };
 
     /// `ground` must outlive it; `sky` is the sky's bindings, last in its pipelines.
@@ -216,6 +219,7 @@ pub const Sea = struct {
         const args = try d.createBuffer(.{ .size = 20, .usage = .{ .indirect = true, .copy_dst = true } });
         d.writeBuffer(args, 0, std.mem.asBytes(&[5]u32{ @intCast(index.items.len), 1, 0, 0, 0 }));
         var pipelines: [2]gpu.RenderPipeline = undefined;
+        var spray_pipelines: [2]gpu.RenderPipeline = undefined;
         inline for (.{ "", "_weather" }, 0..) |suffix, i| {
             pipelines[i] = try d.createRenderPipeline(.{
                 .module = try d.createShaderModule(@embedFile("shaders/sea" ++ suffix)),
@@ -225,6 +229,15 @@ pub const Sea = struct {
                 .depth = .{ .compare = .always, .write = true },
                 .cull_mode = .none,
                 .bindings = &(own_bindings ++ sky),
+            });
+            spray_pipelines[i] = try d.createRenderPipeline(.{
+                .module = try d.createShaderModule(@embedFile("shaders/spray" ++ suffix)),
+                .vertex_entry = "vs_main",
+                .fragment_entry = "fs_main",
+                .color_format = .rgba16_float,
+                .cull_mode = .none,
+                .blend = .over,
+                .bindings = &([_]gpu.Binding{ .uniform, .storage, .texture } ++ sky),
             });
         }
         const all = waves(settings);
@@ -255,6 +268,7 @@ pub const Sea = struct {
             .indices = indices,
             .args = args,
             .pipelines = pipelines,
+            .spray_pipelines = spray_pipelines,
             .grid_pipeline = try d.createRenderPipeline(.{
                 .module = try d.createShaderModule(@embedFile("shaders/seagrid")),
                 .vertex_entry = "vs_main",
@@ -283,10 +297,12 @@ pub const Sea = struct {
         const desc: gpu.TextureDesc = .{ .width = size[0], .height = size[1], .format = .depth32_float, .usage = .{ .render_target = true, .sampled = true } };
         const grid = try d.createTexture(desc);
         const moved = try d.createTexture(.{ .width = size[0], .height = size[1], .format = .rg16_float, .usage = .{ .render_target = true, .sampled = true } });
+        const with_sea = try d.createTexture(desc);
         return .{
             .grid = grid,
             .moved = moved,
-            .depth = try d.createTexture(desc),
+            .depth = with_sea,
+            .spray_group = try d.createBindGroup(self.spray_pipelines[0], &([_]gpu.Resource{ .{ .buffer = view }, .{ .buffer = live.spray }, .{ .texture = with_sea } } ++ sky)),
             .grid_group = try d.createBindGroup(self.grid_pipeline, &.{ .{ .buffer = view }, .{ .buffer = self.uniform }, .{ .texture = self.shore_map }, .{ .sampler = self.grid_sampler }, .{ .buffer = live.uniform }, .{ .texture = live.shape }, .{ .texture = live.flow }, .{ .texture = live.way } }),
             .group = try d.createBindGroup(self.pipelines[0], &([_]gpu.Resource{
                 .{ .buffer = view },  .{ .buffer = self.medium },     .{ .buffer = self.uniform }, .{ .texture = scene },              .{ .texture = depth },
@@ -336,6 +352,7 @@ pub const Sea = struct {
             .map = .{ self.ground.origin, 1 / (self.ground.spacing * @as(f32, @floatFromInt(self.ground.n - 1))), if (self.on) s.level else -1e6, earth_radius },
             .shore = .{ @floatCast(@mod(time, 4096 * @as(f64, s.period))), s.period, s.swell, 0.6 * s.swell },
             .tide = s.tide,
+            .wind = .{ s.wind_speed * @cos(s.wind_direction), s.wind_speed * @sin(s.wind_direction) },
         };
     }
 
@@ -380,6 +397,15 @@ pub const Sea = struct {
         pass.setPipeline(self.pipelines[@intFromBool(weather)]);
         pass.setBindGroup(t.group);
         pass.draw(3, 1);
+    }
+
+    /// What the live water throws up, over `scene`, which the sea is in.
+    pub fn drawSpray(self: *const Sea, frame: *gpu.Frame, scene: gpu.Texture, t: Target, weather: bool) void {
+        var pass = frame.beginRenderPass(.{ .color = .{ .texture = scene, .load = .load } });
+        pass.setPipeline(self.spray_pipelines[@intFromBool(weather)]);
+        pass.setBindGroup(t.spray_group);
+        pass.draw(3 * live_water.clumps, 1);
+        pass.end();
     }
 };
 

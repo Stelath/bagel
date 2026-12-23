@@ -11,6 +11,7 @@ import shared;
 import sky;
 import shadow;
 import lighting;
+import drops;
 
 /// Mirrored by `falls.Uniform` in src/render/falls.zig.
 struct Falls {
@@ -157,44 +158,6 @@ float3 acrossOf(Strand s) {
     return l > 1e-3 ? float3(-s.velocity.y, 0, s.velocity.x) / l : float3(1, 0, 0);
 }
 
-/// The sun's share that reaches `p`: one lookup, as there are many drops and each covers a pixel or two.
-float sunAt(float3 p) {
-    uint cascade;
-    float3 to = p - view.eye.xyz;
-    float d = length(to);
-    float lit = 1 - shadowedAir(to / d, d, 1, 1);
-    if (shadow.terrain != 0) {
-        float2 uv = (p.xz - shadow.ground.xy) / (shadow.ground.z * shadow.ground.w);
-        lit = min(lit, shadow_maps.SampleCmpLevelZero(shadow_compare, float3(uv, float(CASCADES)), (p.y + shadow.ground_depth.z - shadow.ground_depth.x) * shadow.ground_depth.y));
-    }
-#ifdef WEATHER
-    lit *= cloudShadow(p);
-#endif
-    return lit;
-}
-
-/// The light a white lump of water at `p` sends to the eye: the sun's, by a lobe each way (it glows with the sun behind
-/// it), and the sky's from the open side `out_dir`, the rest of the sphere being the rock.
-float3 waterLight(float3 p, float3 out_dir, float sun) {
-    float3 v = normalize(view.eye.xyz - p);
-    float c = dot(v, -sky.sun_direction.xyz);
-    float g = 0.72;
-    float forward = (1 - g * g) / (4 * PI * pow(1 + g * g - 2 * g * c, 1.5));
-    float phase = 0.10 + 0.10 * (1 - c) + 0.8 * forward;
-    float3 open = skyIrradiance(normalize(out_dir + float3(0, 0.6, 0)));
-    float3 ambient = lerp(giAt(p), open, 0.4);
-    return sky.sun_illuminance.rgb * sun * phase + ambient * (0.8 / PI);
-}
-
-/// The sun through a lone clear drop at `p`: against a white card's, 4 with the sun behind it, a hundredth of one from the
-/// side, and a little back towards the sun. A fit to rays traced through a sphere of water.
-float3 clearLight(float3 p, float sun) {
-    float turned = acos(clamp(dot(normalize(view.eye.xyz - p), -sky.sun_direction.xyz), -1, 1)) * (180 / PI);
-    float seen = 4 * exp(-pow(turned / 28, 1.5)) + 0.1 * smoothstep(130, 142, turned);
-    // What is behind it shows through, which the drop's own alpha leaves.
-    return sky.sun_illuminance.rgb * (sun * seen / PI);
-}
-
 float metresTo(float d) {
     return view.near / max(d, 1e-7);
 }
@@ -320,10 +283,10 @@ DropOut vs_drop(uint vid : SV_VertexID) {
     float glint = 0.10 + 3.4 * pow(next(h), 5);
     // The first corner's colour is the triangle's.
     if (vid % 3 == 0) {
-        float sun = sunAt(p);
+        float sun = sunAt(view.eye.xyz, p);
         // Lumps are white with air; the finest drops, once alone, are clear.
         float lone = loose * smoothstep(0.55, 0.85, fine);
-        float3 light = lerp(waterLight(p, outward, sun) * glint, clearLight(p, sun), lone);
+        float3 light = lerp(waterLight(view.eye.xyz, p, outward, sun) * glint, clearLight(view.eye.xyz, p, sun), lone);
         o.colour = float4(applyHaze(light, p), saturate(cover));
     }
     o.size = float2(r_px, z);
@@ -419,7 +382,7 @@ HazeOut vs_haze(uint vid : SV_VertexID) {
         p = mid + normalize(cross(float3(0, 1, 0), to_eye)) * (w * x);
         o.uv = float2(x, t);
         o.what = float4(0, float(i), min(s.drops * 0.8e-6 / max(w, 0.05), 0.09), w);
-        o.colour = waterLight(mid, outward, sunAt(mid));
+        o.colour = waterLight(view.eye.xyz, mid, outward, sunAt(view.eye.xyz, mid));
     } else {
         float slip = (1 - exp(-0.5 * path.strike)) / 0.5;
         float size = 0.5 + 0.9 * s.spread * slip + 0.5 * s.width;
@@ -429,7 +392,7 @@ HazeOut vs_haze(uint vid : SV_VertexID) {
         p = mid + (normalize(cross(float3(0, 1, 0), to_eye)) * x * 1.5 + float3(0, y, 0)) * size;
         o.uv = float2(x, y);
         o.what = float4(1, float(i), s.mist * saturate(path.strike - 0.4), size);
-        o.colour = waterLight(p, outward, sunAt(p));
+        o.colour = waterLight(view.eye.xyz, p, outward, sunAt(view.eye.xyz, p));
     }
     o.z = ahead(p);
     o.position = projectRelative(view, p - view.eye.xyz);
@@ -552,7 +515,7 @@ float4 fs_sheet(SheetOut input) : SV_Target {
     float fresnel = fresnelSchlick(saturate(dot(film_n, v)), float3(0.02)).x;
     // A wet face's edges would mirror sky that the rock and trees round it hide.
     float3 film = min(fresnel, lerp(0.08, 0.5, level)) * skyDiffuse(normalize(r), false) * kept;
-    float3 light = waterLight(p, n, sunAt(p + n * 0.06));
+    float3 light = waterLight(view.eye.xyz, p, n, sunAt(view.eye.xyz, p + n * 0.06));
     // Soaked ground and rock are darker (Lagarde 2013); standing water hides more of what is under it.
     float wet = inside * lerp(0.35, 0.6, level * smoothstep(0.35, 0.6, valueNoise(p.xz * 0.9 + 300, 4096, 361)));
     float a = wet + (1 - wet) * white * 0.85;

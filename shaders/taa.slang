@@ -248,6 +248,7 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     int2 last_texel = int2(taa.scene_size) - 1;
     int2 i = clamp(int2(floor(at)), int2(0, 0), last_texel);
     float2 offset = (float2(i) + 0.5 - at) * taa.size / taa.scene_size;
+    float apart = dot(offset, offset);
     hfloat3 m1 = hfloat3(0);
     hfloat3 m2 = hfloat3(0);
     hfloat3 low = hfloat3(1000);
@@ -282,7 +283,15 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
                 responsive = saturate(sc.a - 1);
                 // Over 2, what the depth of field (shaders/blur.slang) has blurred: smooth, so taken from between the samples.
                 blurred = saturate(sc.a - 2);
-                if (sc.a > 2) responsive = blurred;
+                if (sc.a > 2) {
+                    responsive = blurred;
+                    apart *= 1 - blurred;
+                } else {
+                    // So is moving water, which keeps too little history to average the samples' distances out: they would show
+                    // as a weave of dots. It gets their mean, by weight, where three pixels are made from two.
+                    blurred = saturate(2 * responsive);
+                    apart = lerp(apart, 0.32, blurred);
+                }
             }
             // The nearest surface around, so the edges of near things follow them (Karis 2014).
 #ifdef WIND
@@ -385,7 +394,7 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
             // only when it exceeds variation in the current footprint.
             float lighting = abs(float(h.x-current.x)) / (0.025 + 2.5*float(sigma.x));
             responsive = max(responsive, 0.26*smoothstep(1.0,2.5,lighting));
-            result = lerp(h, current, hfloat(max(responsive * exp(-taa.sharpness * (1 - blurred) * dot(offset, offset)), taa.accumulate)));
+            result = lerp(h, current, hfloat(max(responsive * exp(-taa.sharpness * apart), taa.accumulate)));
         }
     }
     return float4(expand(rgb(result)), packHistory(own,age));
