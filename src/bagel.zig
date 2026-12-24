@@ -386,7 +386,6 @@ pub const App = struct {
         };
         self.renderer.live_detail = switch (quality) {
             .ultra => .{ .side = 768, .foam_side = 3072, .flecks = 9 << 16, .clumps = 1 << 15 },
-            .native => .{ .side = 640 },
             else => .{},
         };
         self.error_px = switch (quality) {
