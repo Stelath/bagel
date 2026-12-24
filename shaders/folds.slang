@@ -28,12 +28,6 @@ float4 vs_main(uint vid : SV_VertexID) : SV_Position {
     return fullScreen(vid);
 }
 
-/// Where along unit `d` lies in the half circle about a normal's share in the line, from 0 to 1 so that equal steps let in
-/// equal light; `side` is the half's other axis.
-float place(float3 d, float3 up, float3 side) {
-    return 0.5 + 0.5 * (dot(d, up) > 0 ? dot(d, side) : sign(dot(d, side)));
-}
-
 [shader("fragment")]
 float4 fs_main(float4 position : SV_Position) : SV_Target {
     int2 px = int2(position.xy);
@@ -75,8 +69,12 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
                 float len = length(d);
                 // Not the pixel's own plane, which the depth's rounding would raise.
                 if (len > reach || dot(d, n) < 0.02 * len + 0.0005 * dist) continue;
-                float a = place(d / len, up, side);
-                float b = place(normalize(d - THICKNESS * v), up, side);
+                // Where its front and its back lie in the half circle about `up`, from 0 to 1 so that equal steps let in equal
+                // light. A back under the horizon went down on the thing's own half: by its place alone a crease of a millimetre
+                // could reach over the pixel and hide the whole sky.
+                float3 back = normalize(d - THICKNESS * v);
+                float a = 0.5 + 0.5 * dot(d, side) / len;
+                float b = dot(back, up) > 0 ? 0.5 + 0.5 * dot(back, side) : float(on > 0);
                 int first = int(round(32 * min(a, b)));
                 int last = int(round(32 * max(a, b)));
                 if (last <= first) continue;
