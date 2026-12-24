@@ -1,9 +1,9 @@
 // The live water (src/render/live.zig) as textures, for whatever draws water to read between its cells: fs_shape its
-// shape, fs_flow what moves on it and what it leaves, fs_way where what rides on it came from.
+// shape, fs_flow what moves on it and what it leaves, fs_way and fs_nets where what rides on it came from.
 import shared;
 import live;
 
-// fs_flow and fs_way read the first alone, as WebGPU's automatic layouts need.
+// fs_flow, fs_way and fs_nets read the first alone, as WebGPU's automatic layouts need.
 StructuredBuffer<LiveCell> cells; // shaders/livestep.slang's
 ConstantBuffer<Live> live;
 StructuredBuffer<float> bed;
@@ -80,4 +80,11 @@ float4 fs_flow(float4 position : SV_Position) : SV_Target {
 float4 fs_way(float4 position : SV_Position) : SV_Target {
     LiveCell c = cells[liveAt(int2(position.xy))];
     return float4(c.way, c.air, c.curl);
+}
+
+/// rg `LiveCell.net_a`, ba its `net_b`.
+[shader("fragment")]
+float4 fs_nets(float4 position : SV_Position) : SV_Target {
+    LiveCell c = cells[liveAt(int2(position.xy))];
+    return float4(c.net_a, c.net_b);
 }
