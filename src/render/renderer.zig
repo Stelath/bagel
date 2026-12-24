@@ -304,6 +304,7 @@ pub const Renderer = struct {
     marks: ?marks_layer.Marks = null,
     /// Loose matter in the air and lying about, from `drawGrains` on.
     grains: ?grain_layer.Grains = null,
+    loose: pack_layer.Loose = .{},
     /// Loose ground, from `layPack` on.
     pack: ?pack_layer.Pack = null,
     grain_tone: ?struct { picture: gpu.Texture, group: gpu.BindGroup } = null,
@@ -1082,6 +1083,7 @@ pub const Renderer = struct {
         }
 
         if (self.grains) |*g| if (self.pack) |*p| if (p.throws(environment.weather.wind_speed)) g.keepUp();
+        if (self.grains) |*g| g.detail = self.loose.grains;
         const grainy = if (self.grains) |*g| g.about() else false;
         if (self.grains) |*g| if (!grainy) g.forget();
         if (grainy) try self.grains.?.move(d, frame, self, unjittered, environment, @import("lens.zig").smeared(environment.lens.shutter, self.frame_seconds));

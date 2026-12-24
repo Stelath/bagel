@@ -2,9 +2,9 @@
 //! down under weight, piles up in lumps and slides where it is too steep, and what became of it stays. It is a layer of its
 //! own over any scene: a surface the game gives as heights, `deep` metres over what the game draws beneath.
 //!
-//! It is cells of 1 cm in a square of 20 m that goes with the eye, in tiles of 16, of which only those run that something
-//! touches or that still slide (shaders/packtiles.slang, packpress.slang, packflow.slang), and cells of 4 cm in one of 82 m
-//! that remember what went on further off (packshape.slang). It is drawn as squares of a grid, finer the nearer
+//! It is cells of 1 cm in a square of 20 m that goes with the eye (`Loose`: as fine as the quality has it), in tiles of 16, of which only those run that something
+//! touches or that still slide (shaders/packtiles.slang, packpress.slang, packflow.slang), and four times as wide ones in
+//! one of 82 m that remember what went on further off (packshape.slang). It is drawn as squares of a grid, finer the nearer
 //! (packdraw.slang), in the visibility pass and again to shade it, with the terrain's id.
 //!
 //! shortcut: past the 82 m tracks are forgotten; keep them in the game's own heights once a scene comes back to one.
@@ -16,6 +16,14 @@ const lod = @import("lod.zig");
 const render = @import("renderer.zig");
 const grains = @import("grains.zig");
 const shared = @import("shared.zig");
+
+/// What loose ground and grains may cost: `App.setQuality` picks these.
+pub const Loose = struct {
+    /// Metres along a cell of loose ground. A change of it starts the ground anew, without its tracks.
+    cell: f32 = 0.01,
+    /// Fine grains thrown for each that a game asks for, wider where fewer; clods stay as many.
+    grains: f32 = 1,
+};
 
 pub const Desc = struct {
     /// World x and z of the first height, metres between them, and how many along x and along z.
@@ -67,14 +75,15 @@ pub const Row = extern struct {
     uneven: f32,
     weighs: f32,
     flyers: u32,
-    pad: u32 = 0,
+    cell: f32 = 0,
     flies: [4]Flyer,
+    detail: f32 = 1,
+    _pad: [3]u32 = @splat(0),
 };
 
 const side = 2048;
 const tile = 16;
 const tiles = side / tile;
-const cell = 0.01;
 const moving = 4096;
 /// Times a frame that it slides.
 const slides = 6;
@@ -84,9 +93,9 @@ const settles = 180;
 const calm = 4;
 const lifts = 24576;
 
-/// Quads along each square drawn, and how far off the finest reaches, metres; each next one is twice as wide as far.
+/// Quads along each square drawn, and the most pixels one may be wide for each that `threshold_px` allows to be off.
 const quads = 32;
-const finest_reach = 2.6;
+const quad_px = 2.4;
 const levels = 9;
 const max_nodes = 4096;
 
@@ -96,6 +105,8 @@ const Node = [4]f32;
 pub const Pack = struct {
     desc: Desc,
     row: Row,
+    /// As the game gave them.
+    flies: [4]Flyer,
     steepest: f32,
     uniform: gpu.Buffer,
     heights: gpu.Texture,
@@ -221,6 +232,7 @@ pub const Pack = struct {
         var self: Pack = .{
             .desc = desc,
             .row = row,
+            .flies = row.flies,
             .steepest = steepest / desc.spacing,
             .uniform = uniform,
             .heights = heights,
@@ -286,7 +298,7 @@ pub const Pack = struct {
             .press = try passOf(d, @embedFile("shaders/packpress_throw"), 256, &.{ .uniform, .texture, .texture, .storage, .storage, .storage, .storage, .storage, .storage, .uniform, .storage, .storage }, &.{ u, heights, farther, .{ .buffer = self.solid_rows }, .{ .buffer = self.places }, .{ .buffer = self.listed }, .{ .buffer = self.heaps }, fallen, lively, f, births, tally }),
             .landed = try passOf(d, @embedFile("shaders/packtake_landed"), 64, &.{ .uniform, .uniform, .texture, .texture, .storage, .storage, .storage, .storage }, &.{ u, f, heights, shape, fallen, lively, .{ .buffer = g.landings }, tally }),
             .meet = try passOf(d, @embedFile("shaders/packtake"), 64, &.{ .uniform, .uniform, .texture, .texture, .storage, .storage, .storage }, &.{ u, f, heights, shape, fallen, lively, .{ .buffer = g.grains } }),
-            .lift = try passOf(d, @embedFile("shaders/packlift"), 64, &.{ .uniform, .uniform, .texture, .texture, .texture, .storage, .storage }, &.{ u, f, heights, shape, farther, births, tally }),
+            .lift = try passOf(d, @embedFile("shaders/packlift"), 64, &.{ .uniform, .uniform, .texture, .texture, .texture, .storage, .storage, .uniform, .storage }, &.{ u, f, heights, shape, farther, births, tally, .{ .buffer = g.flow.uniform }, .{ .buffer = g.flow.handed } }),
         };
         return self.traded.?;
     }
@@ -294,11 +306,18 @@ pub const Pack = struct {
     /// What `view` sees of it, and what has happened to it in the `seconds` since the last frame; `grainy` when grains have
     /// just moved.
     pub fn move(self: *Pack, d: *gpu.Device, allocator: std.mem.Allocator, frame: *gpu.Frame, r: *render.Renderer, view: lod.View, seconds: f32, grainy: bool) !void {
-        try self.select(allocator, view);
+        const p = &self.row;
+        try self.select(allocator, view, r.loose.cell);
         d.writeBuffer(self.node_rows, 0, std.mem.sliceAsBytes(self.nodes.items));
         d.writeBuffer(self.args, 0, std.mem.asBytes(&shared.DrawArgs{ .index_count = quads * quads * 6, .instance_count = @intCast(self.nodes.items.len) }));
-        const p = &self.row;
-        const metres = cell * tile;
+        if (p.cell != r.loose.cell) {
+            p.cell = r.loose.cell;
+            p.fresh = 1;
+            self.awake = settles;
+        }
+        p.detail = r.loose.grains;
+        for (p.flies[0..p.flyers], self.flies[0..p.flyers]) |*to, from| to.size = grains.sized(from.size, p.detail);
+        const metres = p.cell * tile;
         const corner = [2]i32{ @intFromFloat(@round(view.eye[0] / metres) - tiles / 2), @intFromFloat(@round(view.eye[2] / metres) - tiles / 2) };
         const moved = p.fresh != 0 or !std.meta.eql(corner, p.corner);
         p.corner = corner;
@@ -310,7 +329,7 @@ pub const Pack = struct {
             run(frame, r, t.landed, grains.max_landings / 64);
             run(frame, r, t.meet, (r.grains.?.flight.total + 63) / 64);
             const w = r.grains.?.flight.wind;
-            if (p.flyers > 0 and w[0] * w[0] + w[2] * w[2] > calm * calm) run(frame, r, t.lift, lifts / 64);
+            if (p.flyers > 0 and w[0] * w[0] + w[2] * w[2] > calm * calm) run(frame, r, t.lift, @intFromFloat(@as(f32, lifts / 64) * p.detail));
         }
         if (self.awake == 0 and !moved and traded == null) return;
         self.awake -|= 1;
@@ -336,7 +355,7 @@ pub const Pack = struct {
         pass.drawIndexedIndirect(self.args, 0);
     }
 
-    fn select(self: *Pack, allocator: std.mem.Allocator, view: lod.View) !void {
+    fn select(self: *Pack, allocator: std.mem.Allocator, view: lod.View, cell: f32) !void {
         self.nodes.clearRetainingCapacity();
         const s = quads * cell * @as(f32, 1 << (levels - 1));
         const a = self.desc;
@@ -344,11 +363,11 @@ pub const Pack = struct {
         var z = @floor(a.corner[1] / s) * s;
         while (z < a.corner[1] + wide[1]) : (z += s) {
             var x = @floor(a.corner[0] / s) * s;
-            while (x < a.corner[0] + wide[0]) : (x += s) try self.descend(allocator, view, x, z, levels - 1);
+            while (x < a.corner[0] + wide[0]) : (x += s) try self.descend(allocator, view, cell, x, z, levels - 1);
         }
     }
 
-    fn descend(self: *Pack, allocator: std.mem.Allocator, view: lod.View, x: f32, z: f32, level: u5) !void {
+    fn descend(self: *Pack, allocator: std.mem.Allocator, view: lod.View, cell: f32, x: f32, z: f32, level: u5) !void {
         const a = self.desc;
         const between = cell * @as(f32, @floatFromInt(@as(u32, 1) << level));
         const s = quads * between;
@@ -358,9 +377,9 @@ pub const Pack = struct {
         for (view.planes) |p| if (p[0] * middle[0] + p[1] * middle[1] + p[2] * middle[2] + p[3] < -radius) return;
         const dx = @max(@abs(view.eye[0] - middle[0]) - s / 2, 0);
         const dz = @max(@abs(view.eye[2] - middle[2]) - s / 2, 0);
-        const reach = finest_reach * @as(f32, @floatFromInt(@as(u32, 1) << level));
+        const reach = between * view.proj_px / (quad_px * view.threshold_px);
         if (level > 0 and @sqrt(dx * dx + dz * dz) < reach / 2) {
-            for (0..4) |k| try self.descend(allocator, view, x + s / 2 * @as(f32, @floatFromInt(k & 1)), z + s / 2 * @as(f32, @floatFromInt(k >> 1)), level - 1);
+            for (0..4) |k| try self.descend(allocator, view, cell, x + s / 2 * @as(f32, @floatFromInt(k & 1)), z + s / 2 * @as(f32, @floatFromInt(k >> 1)), level - 1);
             return;
         }
         if (self.nodes.items.len < max_nodes) try self.nodes.append(allocator, .{ x, z, between, reach });

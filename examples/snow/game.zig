@@ -21,6 +21,7 @@ var board: bagel.InstanceId = undefined;
 var time: f32 = 0;
 var view: u32 = 0;
 var counting = false;
+var quality: bagel.Quality = .native;
 var asked = false;
 
 fn splat(x: f32) Vec3 {
@@ -73,6 +74,7 @@ pub fn init(app: *bagel.App) !void {
         .{ .count = 700_000, .colour = .{ 0.93, 0.95, 0.97 }, .density = 700, .forward = 0.6, .glint = 1, .bounce = 0.05, .friction = 0.7, .flies = 5, .lies = 0 },
         .{ .count = 60_000, .colour = .{ 0.88, 0.9, 0.93 }, .density = 280, .forward = 0.05, .bounce = 0.12, .friction = 0.62, .flies = 5, .lies = 6 },
     });
+    app.setQuality(quality);
     app.environment.ground_albedo = .{ 0.8, 0.82, 0.85 };
     app.environment.day_of_year = 50;
     app.environment.time_of_day = 15.8;
@@ -120,8 +122,12 @@ fn spun(a: bagel.math.Quat, b: bagel.math.Quat) Vec3 {
     return s * splat(if (bagel.math.dot(p, q) + a[3] * b[3] < 0) @as(f32, -2) else 2);
 }
 
-/// `--count 1` prints how many grains are about, for `--bench`: a picture is read back the same way.
+/// `--quality fast` and the like; `--count 1` prints how many grains are about, for `--bench`: a picture is read back the same way.
 pub fn option(name: []const u8, value: []const u8) !bool {
+    if (std.mem.eql(u8, name, "--quality")) {
+        quality = std.meta.stringToEnum(bagel.Quality, value) orelse return false;
+        return true;
+    }
     if (!std.mem.eql(u8, name, "--count")) return false;
     counting = std.mem.eql(u8, value, "1");
     return true;

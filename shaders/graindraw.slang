@@ -169,8 +169,8 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
         if (k.look.y > 0) light += sun * (k.look.y * 0.9 * flash(g, normalize(to_eye + to_sun)));
         light = seenThrough(air, light);
         if (px < 1) {
-            float way = 2 * length(half);
-            uint steps = uint(clamp(ceil(way), 1, 96));
+            float2 far = 2 * abs(half);
+            uint steps = uint(clamp(ceil(max(far.x, far.y)), 1, 320));
             float small = radius * view.proj_px / ahead;
             float share = there * PI * small * small * k.many / float(steps);
             [loop] for (uint n = 0; n < steps; n++) {
@@ -181,6 +181,15 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
                 float2 corner = floor(p - 0.5);
                 float2 f = p - 0.5 - corner;
                 uint2 q = uint2(corner);
+                if (steps > 2) {
+                    // A line: its steps are smooth along it already.
+                    bool flat = far.x > far.y;
+                    q = flat ? uint2(uint(p.x), q.y) : uint2(q.x, uint(p.y));
+                    float over = flat ? f.y : f.x;
+                    lay(q, some * (1 - over), light, loose);
+                    lay(q + (flat ? uint2(0, 1) : uint2(1, 0)), some * over, light, loose);
+                    continue;
+                }
                 lay(q, some * (1 - f.x) * (1 - f.y), light, loose);
                 lay(q + uint2(1, 0), some * f.x * (1 - f.y), light, loose);
                 lay(q + uint2(0, 1), some * (1 - f.x) * f.y, light, loose);

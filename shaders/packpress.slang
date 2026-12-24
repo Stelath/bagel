@@ -35,11 +35,13 @@ uint thrown(uint moved, float3 at, float3 moves, float2 way, float late, uint se
         float part = min(violent * f.part * smoothstep(0.2, 0.6, much) * 1.6, 0.9 - share);
         if (part <= 0) continue;
         share += part;
-        float weight = float(moved) * part * PACK_UNIT * PACK_CELL * PACK_CELL * pack.weighs;
+        float weight = float(moved) * part * PACK_UNIT * pack.cell * pack.cell * pack.weighs;
         float radius = f.size.x * pow(f.size.y / f.size.x, random(seed));
         float one = k.many * k.colour.w * 4.0 / 3.0 * PI * radius * radius * radius;
-        uint n = min(uint(weight / one + random(seed)), 12);
-        float each = max(one, weight / 12);
+        // However small the cell; big clods are as many at any quality.
+        float most = 120000 * pack.cell * pack.cell * (f.size.y < 0.005 ? pack.detail : 1);
+        uint n = min(uint(weight / one + random(seed)), uint(most + random(seed)));
+        float each = max(one, weight / most);
         for (uint j = 0; j < n; j++) {
             uint b = tally[TALLY_BIRTHS].add(1);
             if (b >= MAX_BIRTHS) break;
@@ -84,11 +86,11 @@ void cs_main(uint3 group : SV_GroupID, uint own : SV_GroupIndex) {
     uint entry = list[group.x];
     uint slot = entry & 0xffff;
     int2 cell = places[slot] * PACK_TILE + int2(int(own & 15), int(own >> 4));
-    float2 xz = (float2(cell) + 0.5) * PACK_CELL;
+    float2 xz = (float2(cell) + 0.5) * pack.cell;
     uint i = slot * PACK_IN_TILE + own;
     Heap h;
     if ((entry >> 31) != 0) {
-        Lie l = readLie(farther, xz, PACK_CELL * float(PACK_FAR), true);
+        Lie l = readLie(farther, xz, pack.cell * float(PACK_FAR), true);
         h.firm = int(round(l.height / PACK_UNIT));
         h.loose = 0;
         h.churned = l.churned;
@@ -166,7 +168,7 @@ void cs_main(uint3 group : SV_GroupID, uint own : SV_GroupIndex) {
             uint seed = 81 + 5 * piece + 32 * (pack.frame & 1023);
             float to = edge * (1 - side * inside) - reaches * log(max(1 - hash01(lump, seed), 0.1));
             float2 stray = (float2(hash01(lump, seed + 1), hash01(lump, seed + 2)) - 0.5) * (0.04 + 0.5 * to);
-            int2 there = int2(floor((xz + way * side * to + stray) / PACK_CELL));
+            int2 there = int2(floor((xz + way * side * to + stray) / pack.cell));
             if (!inSquare(pack, there)) continue;
             fallen[heapAt(there)].add(share * PACK_PART);
             lively[slotAt(there)].max(pack.frame + 20);

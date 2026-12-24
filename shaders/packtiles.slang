@@ -48,7 +48,7 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
         // Now, before others of this frame throw onto it.
         for (uint k = 0; k < PACK_IN_TILE; k++) fallen[slot * PACK_IN_TILE + k] = 0;
     }
-    float side = PACK_CELL * float(PACK_TILE);
+    float side = pack.cell * float(PACK_TILE);
     float2 middle = (float2(tile) + 0.5) * side;
     for (uint i = 0; i < pack.solids; i++) {
         GrainSolid s = solids[i];

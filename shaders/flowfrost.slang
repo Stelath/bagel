@@ -26,7 +26,16 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
     float3 dir = normalize(ray);
     float d = dot(dir, sky.sun_direction.xyz);
     float phase = lerp(0.08, 0.85 * hgPhase(0.72, d) + 0.15 * hgPhase(-0.2, d), flow.colour.w);
-    float3 around = giAt(view.eye.xyz + dir * 4) / PI;
+    // From all over the picture: each place has it from what is seen behind, the ground or the sky, whose edge would show.
+    float3 around = 0;
+    float all = 0;
+    [unroll] for (uint j = 0; j < 12; j++) {
+        float2 o = (float2(j % 4, j / 4) + 0.5) / float2(2, 1.5) - 1;
+        float w = exp(-3 * dot(o - ndc, o - ndc));
+        around += w * giAt(view.eye.xyz + 4 * normalize(view.ray_z.xyz + o.x * view.ray_x.xyz - o.y * view.ray_y.xyz));
+        all += w;
+    }
+    around /= PI * all;
     float3 light = 0;
     float through = 1;
     float last = 0;

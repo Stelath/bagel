@@ -392,6 +392,13 @@ pub const App = struct {
             .fast => .{ .stride = 4, .tile = 24 },
             else => .{},
         };
+        self.renderer.loose = switch (quality) {
+            .ultra => .{ .cell = 0.0075, .grains = 1.6 },
+            .high => .{ .cell = 0.0125, .grains = 0.6 },
+            .balanced => .{ .cell = 0.0125, .grains = 0.75 },
+            .fast => .{ .cell = 0.02, .grains = 0.35 },
+            else => .{},
+        };
         self.error_px = switch (quality) {
             .high => 1.5,
             .fast => 2,

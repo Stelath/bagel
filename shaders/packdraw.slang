@@ -61,7 +61,7 @@ float grainOf(float3 at, float churned, float pressed, float least) {
 
 /// Over the undisturbed surface, for what looks across the ground.
 float topAt(float2 xz) {
-    return shape.SampleLevel(wrapped, xz / (PACK_CELL * float(PACK_SIDE)), 0).x;
+    return shape.SampleLevel(wrapped, xz / (pack.cell * float(PACK_SIDE)), 0).x;
 }
 
 [shader("fragment")]

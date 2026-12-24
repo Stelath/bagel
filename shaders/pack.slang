@@ -8,14 +8,10 @@ static const int PACK_SIDE = 2048;
 static const int PACK_TILE = 16;
 static const int PACK_TILES = 128;
 static const uint PACK_IN_TILE = 256;
-/// Metres.
-static const float PACK_CELL = 0.01;
 /// Fine cells along a coarse one.
 static const int PACK_FAR = 4;
 /// Metres of height.
 static const float PACK_UNIT = 1.0 / 16000;
-/// Units a cell's length is.
-static const float PACK_STEEP = PACK_CELL / PACK_UNIT;
 /// Parts of a unit that what falls on a cell is counted in.
 static const uint PACK_PART = 256;
 /// Tiles that can slide at once.
@@ -42,8 +38,10 @@ struct Pack {
     float uneven; // metres its undisturbed surface goes up and down over a few centimetres
     float weighs; // kilograms a cubic metre of it, loose
     uint flyers;
-    uint pad;
+    float cell; // metres along a fine cell, by the quality
     PackFlyer flies[4];
+    float detail; // grains thrown for each that a card in the middle throws
+    uint _pad0, _pad1, _pad2;
 };
 
 /// A cell: the top of what is settled over the undisturbed surface, units, and how much lies loose on it; then how broken up
@@ -148,16 +146,16 @@ Lie readLie(Texture2D<float4> shape, float2 xz, float cell, bool far) {
 
 /// 1 in the fine square, 0 from its edge on.
 float inFine(Pack p, float2 xz) {
-    float2 d = abs(xz / (PACK_CELL * float(PACK_SIDE)) - (float2(p.corner) / float(PACK_TILES) + 0.5));
+    float2 d = abs(xz / (p.cell * float(PACK_SIDE)) - (float2(p.corner) / float(PACK_TILES) + 0.5));
     return smoothstep(0.495, 0.44, max(d.x, d.y));
 }
 
 Lie lieAt(Texture2D<float4> shape, Texture2D<float4> farther, Pack p, float2 xz) {
     float fine = inFine(p, xz);
     Lie l = { 0, float2(0), 0, 0, 0 };
-    if (fine > 0) l = readLie(shape, xz, PACK_CELL, false);
+    if (fine > 0) l = readLie(shape, xz, p.cell, false);
     if (fine < 1) {
-        Lie k = readLie(farther, xz, PACK_CELL * float(PACK_FAR), true);
+        Lie k = readLie(farther, xz, p.cell * float(PACK_FAR), true);
         if (fine <= 0) return k;
         l.height = lerp(k.height, l.height, fine);
         l.slope = lerp(k.slope, l.slope, fine);

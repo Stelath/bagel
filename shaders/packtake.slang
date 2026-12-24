@@ -25,8 +25,8 @@ void lay(float3 at, float mass, GrainKind k, uint seed) {
     float spread = min(0.5 * wideOf(k, 0.5), 0.05);
     float room = mass / (k.many > 1 ? pack.weighs : max(pack.weighs, k.colour.w)); // a clod keeps its own
     float wide = max(pow(room / 2.09, 1.0 / 3.0), spread);
-    int n = min(int(wide / PACK_CELL), 5);
-    int2 c = int2(floor(at.xz / PACK_CELL));
+    int n = min(int(wide / pack.cell), 5);
+    int2 c = int2(floor(at.xz / pack.cell));
     float sum = 0;
     for (int pass = 0; pass < 2; pass++) {
         [loop] for (int j = -n; j <= n; j++) [loop] for (int i = -n; i <= n; i++) {
@@ -38,7 +38,7 @@ void lay(float3 at, float mass, GrainKind k, uint seed) {
             }
             int2 cell = c + int2(i, j);
             if (!inSquare(pack, cell)) continue;
-            uint much = uint(w / sum * room / (PACK_CELL * PACK_CELL * PACK_UNIT) * float(PACK_PART) + random(seed));
+            uint much = uint(w / sum * room / (pack.cell * pack.cell * PACK_UNIT) * float(PACK_PART) + random(seed));
             if (much == 0) continue;
             fallen[heapAt(cell)].add(much);
             lively[slotAt(cell)].max(pack.frame + 8);
@@ -52,7 +52,7 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
 #ifdef LANDED
     if (id.x >= min(tally[TALLY_LANDINGS], MAX_LANDINGS)) return;
     Landing l = landings[id.x];
-    int2 cell = int2(floor(l.at.xz / PACK_CELL));
+    int2 cell = int2(floor(l.at.xz / pack.cell));
     if (l.mass <= 0 || !inSquare(pack, cell)) return;
     // And not on what stands on it.
     if (abs(l.at.y - laidAt(heights, pack, l.at.xz).x - topAt(cell)) < 0.06) lay(l.at, l.mass, flight.kinds[l.kind], id.x * 7919u ^ pack.frame);
@@ -61,7 +61,7 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
     Grain g = grains[id.x];
     float radius = radiusOf(g);
     if (radius <= 0 || lies(g)) return;
-    int2 cell = int2(floor(g.at.xz / PACK_CELL));
+    int2 cell = int2(floor(g.at.xz / pack.cell));
     if (!inSquare(pack, cell)) return;
     float3 laid = laidAt(heights, pack, g.at.xz);
     float top = topAt(cell);
@@ -69,7 +69,7 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
     if (under <= 0) return;
     float3 v = velocityOf(g);
     GrainKind k = flight.kinds[kindOf(g)];
-    float2 slope = laid.yz + float2(topAt(cell + int2(2, 0)) - topAt(cell - int2(2, 0)), topAt(cell + int2(0, 2)) - topAt(cell - int2(0, 2))) / (4 * PACK_CELL);
+    float2 slope = laid.yz + float2(topAt(cell + int2(2, 0)) - topAt(cell - int2(2, 0)), topAt(cell + int2(0, 2)) - topAt(cell - int2(0, 2))) / (4 * pack.cell);
     float struck;
     bool still = meet(v, normalize(float3(-slope.x, 1, -slope.y)), 0, k, struck);
     g.at.y += under;

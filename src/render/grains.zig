@@ -15,7 +15,7 @@ const Flow = @import("flow.zig").Flow;
 const Environment = @import("environment.zig").Environment;
 
 pub const Kind = struct {
-    /// The most there are of it at a time; the oldest make room.
+    /// The most there are of it at a time; the oldest make room. How many of the fine ones are thrown follows the quality.
     count: u32,
     /// The share of light it sends on, linear.
     colour: [3]f32,
@@ -119,6 +119,8 @@ pub const Flight = extern struct {
 
 pub const Grains = struct {
     flight: Flight = .{},
+    /// `Loose.grains` in pack.zig.
+    detail: f32 = 1,
     /// The air they fly in.
     flow: Flow,
     /// Seconds each kind may be about.
@@ -271,19 +273,20 @@ pub const Grains = struct {
     /// Past `max_sources` a frame the rest are left out.
     pub fn throw(self: *Grains, s: Source) void {
         if (s.count == 0 or self.source_count == max_sources) return;
+        const count: u32 = if (s.size[1] < fine) @intFromFloat(@ceil(@as(f32, @floatFromInt(s.count)) * self.detail)) else s.count;
         self.sources[self.source_count] = .{
             .at = vec4(s.at, s.round),
             .along = vec4(s.along, s.uneven),
             .moved = vec4(s.moved, s.scatter),
             .velocity = vec4(s.velocity, 0),
-            .size = s.size,
+            .size = sized(s.size, self.detail),
             .kind = s.kind,
             .first = self.flight.born,
-            .count = s.count,
+            .count = count,
             .seed = self.thrown,
         };
         self.source_count += 1;
-        self.flight.born += s.count;
+        self.flight.born += count;
         self.thrown +%= 1;
         self.until = self.flight.time + self.lasts;
     }
@@ -414,6 +417,21 @@ fn run(frame: *gpu.Frame, pipeline: gpu.ComputePipeline, group: gpu.BindGroup, c
     pass.setBindGroup(group);
     pass.dispatch(count);
     pass.end();
+}
+
+/// Metres of radius under which grains are fewer and wider at a lower quality.
+const fine = 0.005;
+
+/// Radii that cover as much when there are `detail` times as many.
+pub fn sized(size: [2]f32, detail: f32) [2]f32 {
+    if (size[1] >= fine) return size;
+    const wider = 1 / @sqrt(detail);
+    return .{ size[0] * wider, size[1] * wider };
+}
+
+test sized {
+    try std.testing.expectEqual([2]f32{ 0.002, 0.004 }, sized(.{ 0.001, 0.002 }, 0.25));
+    try std.testing.expectEqual([2]f32{ 0.001, 0.02 }, sized(.{ 0.001, 0.02 }, 0.25));
 }
 
 fn groups(threads: u32, size: u32) u32 {

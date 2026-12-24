@@ -13,12 +13,14 @@ Texture2D<float4> shape;
 Texture2D<float4> farther;
 RWStructuredBuffer<Grain> births;
 RWStructuredBuffer<Atomic<uint>> tally;
+ConstantBuffer<Flow> flow;
+RWStructuredBuffer<Atomic<uint>> handed;
 
 /// Metres a second, some metres up, from which loose matter and settled matter go.
 static const float STIRS = 4.5;
 static const float TEARS = 7;
 /// Metres it reaches round the middle of the square.
-static const float REACH = 9.5;
+static const float REACH = 9;
 
 float surfaceAt(float2 xz) { return laidAt(heights, pack, xz).x + lieAt(shape, farther, pack, xz).height; }
 
@@ -28,7 +30,7 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
     float blows = length(flight.wind.xyz);
     uint seed = id.x * 7919u ^ pack.frame * 104729u;
     random(seed);
-    float2 middle = (float2(pack.corner) + 0.5 * float(PACK_TILES)) * float(PACK_TILE) * PACK_CELL;
+    float2 middle = (float2(pack.corner) + 0.5 * float(PACK_TILES)) * float(PACK_TILE) * pack.cell;
     float a = 2 * PI * random(seed);
     float2 xz = middle + REACH * pow(random(seed), 0.8) * float2(cos(a), sin(a));
     if (any(xz < pack.ground.xy) || any(xz > pack.ground.xy + (float2(pack.size) - 1) * pack.ground.z)) return;
@@ -40,18 +42,23 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
     float stands = clamp((y - 0.5 * (surfaceAt(xz + 0.5 * way) + surfaceAt(xz - 0.5 * way))) / 0.05, -1, 3);
     float over = blows * gust / lerp(TEARS, STIRS, smoothstep(0, 0.004, l.loose) * (1 - l.pressed)) * (1 + 0.15 * stands);
     if (random(seed) > 0.35 * (over * over - 1)) return;
-    PackFlyer f = pack.flies[random(seed) < 0.3 ? 0 : min(1, pack.flyers - 1)];
+    uint other = min(1, pack.flyers - 1);
+    PackFlyer f = pack.flies[random(seed) * (pack.flies[0].part + pack.flies[other].part) < pack.flies[0].part ? 0 : other];
     GrainKind k = flight.kinds[f.kind];
+    float radius = f.size.x * pow(min(f.size.y / f.size.x, 3), random(seed));
+    float3 at = float3(xz.x, y + 0.01 + 0.04 * random(seed) * random(seed), xz.y);
+    if (k.many > 1) {
+        // Dust hangs in the air from the start: puffs of their own would show one by one.
+        float3 uv = flowUv(flow, at);
+        if (inFlow(uv)) handed[flowAt(uint3(uv * float3(FLOW_SIZE))) * FLOW_WORDS + 5].add(uint(k.many * PI * radius * radius / GIVE_FACE));
+        return;
+    }
     uint n = tally[TALLY_BIRTHS].add(1);
     if (n >= MAX_BIRTHS) return;
-    // Only the finest, or a puff of many would show by itself.
-    float radius = f.size.x * pow(min(f.size.y / f.size.x, k.many > 1 ? 1.3 : 3), random(seed));
     Grain g;
-    g.at = float3(xz.x, y + 0.01 + 0.04 * random(seed) * random(seed), xz.y);
+    g.at = at;
     g.form = formOf(radius, f.kind, false);
-    // Puffs as wide as they start to go over to the air.
-    float grown = k.many > 1 ? max(0.4 * FLOW_CELL - k.touch.z, 0) / max(k.touch.w, 1e-3) : 0;
-    g.flight = flightOf(flight.wind.xyz * gust * (0.35 + 0.3 * random(seed)) + float3(0, 0.1 + 0.5 * random(seed), 0), grown * grown);
+    g.flight = flightOf(flight.wind.xyz * gust * (0.35 + 0.3 * random(seed)) + float3(0, 0.1 + 0.5 * random(seed), 0), 0);
     g.seed = seed;
     g.mass = k.many * k.colour.w * 4.0 / 3.0 * PI * radius * radius * radius;
     births[n] = g;
