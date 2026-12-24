@@ -152,7 +152,7 @@ pub fn sharkSchool(s: *Stage) !void {
     s.keys = &.{ .{ .pitch = 24 }, .{ .frame = 61, .at = .{ 0.4, 0, -0.6 }, .pitch = 24 } };
     var one = s.shape();
     try shark(&one);
-    const mesh = try s.app.addMesh(.{ .vertices = one.vertices.items, .indices = one.indices.items, .color = .{ 0.02, 0.05, 0.07 } });
+    const mesh = try s.solid(.{ 0.02, 0.05, 0.07 }, one);
     for (0..40) |i| s.movers[i] = try s.addAt(mesh, .{ .position = @splat(0), .scale = 1, .rotation = stage.no_turn });
     s.move = struct {
         fn move(st: *Stage, t: f32) !void {

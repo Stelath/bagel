@@ -4,6 +4,7 @@ import sys
 import cv2
 import numpy as np
 import glb
+from sculpt import surface
 
 GEAR, OUT = sys.argv[1:3]
 load = lambda name: (lambda f: {p: {k.split('.')[1]: f[k] for k in f.files if k.startswith(p + '.')} for p in {k.split('.')[0] for k in f.files}})(np.load(f'{GEAR}/{name}.npz'))
@@ -97,6 +98,14 @@ def wearer(name, gear, trousers, jacket, gloves, shaft):
     print(name, 'eye', eye.round(3), 'feet', (j[:2] - eye).round(3).tolist())
 
 
+def hand(name, gear, jacket, gloves):
+    """His right arm by itself, its fist around the x axis at 0 and its forearm down -y."""
+    at, along = poles(gear, 'R'); j = gear['joints']['points']; arm = (j[5] + j[7]) / 2 - j[3]; arm -= along * (arm @ along); arm /= np.linalg.norm(arm)
+    turn = lambda p: np.stack([-p[..., 0], p[..., 2], p[..., 1]], -1); m = np.stack([turn(along), turn(arm), np.cross(turn(along), turn(arm))]).astype(np.float32); o = turn(at)
+    own = [part(gear['jacket'], jacket, keep=lambda r: r[:, 0] < -0.21), part(gear['glove_R'], gloves)]
+    glb.write(f'{OUT}/{name}.glb', [((p - o) @ m.T, n @ m.T, uv, i, mat) for p, n, uv, i, mat in own])
+
+
 def ski(name, top, base):
     s = load('ski')
     glb.write(f'{OUT}/{name}.glb', [part(s['top'], top, 0.5), part(s['base'], base, 0.5), part(s['edge'], dark_metal, 0.3), part(s['binding'], rubber, 0.1), part(s['brake'], steel, 0.1)])
@@ -105,12 +114,13 @@ def ski(name, top, base):
 if __name__ == '__main__':
     ski('ski_blue', made((0.05, 0.13, 0.42), 'hard', 0.28), made(BLACK, 'hard', 0.4))
     ski('ski_dark', made((0.016, 0.017, 0.02), 'hard', 0.3), made((0.4, 0.4, 0.38), 'hard', 0.4))
-    ski('ski_wood', made((0.30, 0.075, 0.02), 'hard', 0.3), made(BLACK, 'hard', 0.4))
+    ski('ski_wood', surface(f'{OUT}/../textures', 'walnut_veneer', tint=(0.62, 0.42, 0.32), gamma=1.5, rough=0.6), made(BLACK, 'hard', 0.4))
     skier = load('skier')
     pine, sage, olive, teal = made((0.012, 0.040, 0.026)), made((0.36, 0.44, 0.25)), made((0.035, 0.036, 0.018)), made((0.012, 0.21, 0.25))
     alloy = made((0.5, 0.5, 0.52), 'hard', 0.35, 1.0)
     wearer('pine', skier, pine, sage, hide, dark_metal)
     wearer('night', skier, olive, black, hide, alloy)
+    hand('night_hand', skier, black, hide)
     wearer('teal', skier, black, teal, hide, alloy)
     glb.write(f'{OUT}/skier.glb', person(skier, black, teal, hide, made((0.02, 0.02, 0.022), 'hard', 0.3)) + pole_parts(skier, 'L', alloy, rubber, 0.35) + pole_parts(skier, 'R', alloy, rubber, 0.35))
     m = load('sledge'); lacquer = made(BLACK, 'hard', 0.18); lamp = made((0.6, 0.6, 0.62), 'hard', 0.1, 0.6)

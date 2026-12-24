@@ -171,7 +171,10 @@ pub const turned = camera.turned;
 pub const times = camera.times;
 pub const Key = camera.Key;
 
-var models: std.StringHashMapUnmanaged(?bagel.MeshId) = .empty;
+/// The models there are, by name, and the number of the last shot that asked for each.
+var models: std.StringHashMapUnmanaged(struct { id: ?bagel.MeshId, user: usize }) = .empty;
+/// The plain shapes of the shot, which go with it.
+var plain: [2]std.ArrayList(bagel.MeshId) = @splat(.empty);
 
 pub const Stage = struct {
     app: *bagel.App,
@@ -206,8 +209,13 @@ pub const Stage = struct {
 
     /// Shows `what` in `colour`, linear, and returns its number for `put`.
     pub fn add(s: *Stage, colour: Colour, what: Shape) !usize {
-        const mesh = try s.app.addMesh(.{ .vertices = what.vertices.items, .indices = what.indices.items, .color = colour });
-        return s.addAt(mesh, place.still);
+        return s.addAt(try s.solid(colour, what), place.still);
+    }
+
+    pub fn solid(s: *Stage, colour: Colour, what: Shape) !bagel.MeshId {
+        const id = try s.app.addMesh(.{ .vertices = what.vertices.items, .indices = what.indices.items, .color = colour });
+        try plain[1].append(std.heap.page_allocator, id);
+        return id;
     }
 
     pub fn addAt(s: *Stage, mesh: bagel.MeshId, at: bagel.Instance) !usize {
@@ -215,11 +223,12 @@ pub const Stage = struct {
         return s.parts.items.len - 1;
     }
 
-    /// A model of the assets, given once to the engine for all shots; null without it.
+    /// A model of the assets, given once to the engine however many shots in a row have it; null without it.
     pub fn model(s: *Stage, name: []const u8) !?bagel.MeshId {
-        const known = try models.getOrPut(s.a, name);
-        if (!known.found_existing) known.value_ptr.* = s.app.addBakedMesh(name) catch |e| if (e == error.FileNotFound) null else return e;
-        return known.value_ptr.*;
+        const known = try models.getOrPut(std.heap.page_allocator, name);
+        if (!known.found_existing) known.value_ptr.id = s.app.addBakedMesh(name) catch |e| if (e == error.FileNotFound) null else return e;
+        known.value_ptr.user = s.number;
+        return known.value_ptr.id;
     }
 
     /// The same, put at `at` or worn there on the body or held before the camera. False without it.
@@ -310,11 +319,21 @@ pub const Stage = struct {
         c.fov_y = s.shot.fov * rad;
     }
 
-    /// Takes it all off, or puts it back.
+    /// Takes it all off.
     pub fn strike(s: *Stage) !void {
-        for (s.parts.items) |p| try s.app.updateInstance(p.id, .{ .position = @splat(0), .scale = 0, .rotation = no_turn });
+        for (s.parts.items) |p| try s.app.removeInstance(p.id);
     }
-    pub fn raise(s: *Stage) !void {
-        for (s.parts.items) |p| try s.app.updateInstance(p.id, p.at);
+
+    /// Lets go of what only the shots before it had.
+    pub fn clear(s: *Stage) !void {
+        for (plain[0].items) |mesh| try s.app.removeMesh(mesh);
+        plain[0].clearRetainingCapacity();
+        std.mem.swap(std.ArrayList(bagel.MeshId), &plain[0], &plain[1]);
+        var all = models.iterator();
+        while (all.next()) |m| if (m.value_ptr.user != s.number) {
+            if (m.value_ptr.id) |id| try s.app.removeMesh(id);
+            models.removeByPtr(m.key_ptr);
+            all = models.iterator();
+        };
     }
 };

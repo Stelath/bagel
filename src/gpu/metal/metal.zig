@@ -372,6 +372,12 @@ pub const Device = struct {
         msg(void, cmd, "waitUntilCompleted", .{});
     }
 
+    /// As `destroyTexture`.
+    pub fn destroyBuffer(self: *Device, buffer: Buffer) void {
+        self.flushPendingSync();
+        msg(void, self.owned, "removeObjectIdenticalTo:", .{buffer});
+    }
+
     /// Command buffers retain what they use, so a frame in flight keeps the texture alive.
     pub fn destroyTexture(self: *Device, texture: Texture) void {
         msg(void, self.owned, "removeObjectIdenticalTo:", .{texture});

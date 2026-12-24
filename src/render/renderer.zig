@@ -813,6 +813,31 @@ pub const Renderer = struct {
         return @intCast(self.meshes.items.len - 1);
     }
 
+    /// Frees `mesh`, which has no instances any more; its id draws nothing from then on.
+    pub fn removeMesh(self: *Renderer, allocator: std.mem.Allocator, mesh: MeshId) void {
+        switch (self.meshes.items[mesh]) {
+            .plain => |*m| {
+                self.destroyBuffer(m.vertices);
+                self.destroyBuffer(m.indices);
+                m.index_count = 0;
+            },
+            .baked => |i| {
+                freeMesh(allocator, self.baked.items[i]);
+                self.baked.items[i] = .{ .bounds = @splat(0), .vertices = &.{}, .indices = &.{}, .clusters = &.{}, .materials = &.{}, .textures = &.{}, .texture_data = &.{}, .voxel_levels = &.{}, .bricks = &.{}, .voxels = &.{} };
+                allocator.free(self.bounds.items[i]);
+                self.bounds.items[i] = &.{};
+                allocator.free(self.wind.items[i]);
+                self.wind.items[i] = &.{};
+                self.stale = true;
+            },
+        }
+    }
+
+    /// shortcut: Vulkan and the web keep theirs until the device goes; give them `destroyBuffer` too.
+    fn destroyBuffer(self: *Renderer, buffer: gpu.Buffer) void {
+        if (@hasDecl(gpu.Device, "destroyBuffer")) self.device.destroyBuffer(buffer);
+    }
+
     /// Draws the instances of baked mesh `mesh` from voxels below `px` pixels instead of `far.switch_px`, from
     /// when the stream is next built; 0 uses the default and -1 keeps landmark clusters.
     pub fn setSwitch(self: *Renderer, mesh: MeshId, px: f32) void {
@@ -1118,6 +1143,7 @@ pub const Renderer = struct {
         }
         for (self.sets.items) |set| {
             const plain = self.meshes.items[set.mesh].plain;
+            if (plain.index_count == 0) continue;
             pass.setPipeline(if (weather) self.weather_pipelines.forward else self.forward_pipeline);
             pass.setBindGroup(set.draw_group);
             pass.setVertexBuffer(plain.vertices);
@@ -1676,7 +1702,13 @@ pub const Renderer = struct {
                 s.mesh_voxel_groups = vox_g;
             };
         }
-        if (self.stream == null) self.stream = try allocator.create(Stream);
+        if (self.stream) |old| {
+            inline for (@typeInfo(Stream).@"struct".field_names) |name| switch (@TypeOf(@field(old, name))) {
+                gpu.Buffer => self.destroyBuffer(@field(old, name)),
+                ?gpu.Buffer => if (@field(old, name)) |b| self.destroyBuffer(b),
+                else => {},
+            };
+        } else self.stream = try allocator.create(Stream);
         self.stream.?.* = s;
         self.stale = false;
         if (self.streamed) |*w| w.uploadAll(d, self.worldTarget());

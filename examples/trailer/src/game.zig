@@ -11,11 +11,12 @@ var runs = true;
 /// Set by `--film`: every update is a frame.
 var stepped = false;
 
-var stages: [shots.all.len]?*Stage = @splat(null);
 var showing: ?usize = null;
+var stage: *Stage = undefined;
 var pressed: std.EnumSet(bagel.Key) = .empty;
-/// What the shots are made of; they stay until the end.
-var kept: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+/// What the shot is made of, and what the next will be: one at a time is kept.
+var kept: [2]std.heap.ArenaAllocator = @splat(.init(std.heap.page_allocator));
+var next: usize = 0;
 const turns align(4) = @embedFile("turns").*;
 
 /// Called by the entry point for an option that is not the engine's own.
@@ -63,22 +64,26 @@ fn show(app: *bagel.App) !void {
     const i = shots.at(frame);
     const from = shots.all[i].from;
     if (showing != i) {
-        if (showing) |last| try stages[last].?.strike();
-        if (stages[i]) |s| try s.raise() else stages[i] = try build(app, i);
-        const s = stages[i].?;
+        // The next goes up before the last comes down, so that what both have is not loaded again.
+        if (showing != null) try stage.strike();
+        const s = try build(app, i);
+        try s.clear();
+        next = 1 - next;
+        _ = kept[next].reset(.free_all);
+        stage = s;
         try app.setSea(s.sea);
         app.error_px = 1 - 0.7 * s.shot.bend; // the lens draws the middle that much larger
         app.renderer.gi.enabled = s.bounce;
         app.cameraCut();
         showing = i;
     }
-    app.environment = stages[i].?.environment;
-    app.environment.lamps = stages[i].?.lamps;
-    try stages[i].?.show(frame - @as(f32, @floatFromInt(from)));
+    app.environment = stage.environment;
+    app.environment.lamps = stage.lamps;
+    try stage.show(frame - @as(f32, @floatFromInt(from)));
 }
 
 fn build(app: *bagel.App, i: usize) !*Stage {
-    const a = kept.allocator();
+    const a = kept[next].allocator();
     const s = try a.create(Stage);
     const shot = shots.all[i];
     const known: []const [4]f32 = std.mem.bytesAsSlice([4]f32, turns[0 .. turns.len / 16 * 16]);

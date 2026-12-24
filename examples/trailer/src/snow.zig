@@ -484,14 +484,27 @@ pub fn cornice(s: *Stage) !void {
             return -2.4 + 2.2 * smooth(9, 12, -z) * smooth(20, 15, -z) * smooth(5, 2, @abs(x + 1)) + 1.3 * stage.hills(x / 2, z / 2) - 1.5 * smooth(8, 4, -z);
         }
     };
-    s.sun(-75, 34, fair);
-    if (try alps(s, -959 + 15.8, 2387 - 24, 33)) |_| {
-        s.keys = &.{ .{ .at = .{ 0, 1.1, 0 }, .pitch = -25, .yaw = 2 }, .{ .frame = 71, .at = .{ 0.1, 1.1, -0.5 }, .pitch = -25, .yaw = 2 } };
+    s.sun(-130, 41, fair);
+    if (try alps(s, -959 + 15.8, 2387 - 24, 300)) |_| {
+        s.keys = &.{ .{ .at = .{ 0, 5, 0 }, .pitch = -25, .yaw = 2 }, .{ .frame = 71, .at = .{ 0.1, 5, -0.25 }, .pitch = -25, .yaw = 2 } };
+        for ([_][]const u8{ "lip", "tower" }) |name| if (try s.model(name)) |m| {
+            try s.app.setFinish(m, if (name[0] == 'l') 0 else 1, all_snow);
+            _ = try s.use(name, .ground, if (name[0] == 'l') .{ .position = .{ 0, 5, 0 }, .scale = 1, .rotation = turned(-4, 0, 0) } else .{ .position = .{ 3.4, -3.4, -15 }, .scale = 1, .rotation = turned(-20, 0, 0) });
+        };
         _ = try wears(s, .night, null, 0);
-        for ([_]f32{ 0, 0.07 }) |up| _ = try s.use("ski_wood", .camera, .{ .position = .{ 0.62, -0.30 + up, -0.95 - 0.5 * up }, .scale = 1, .rotation = stage.times(turned(78, 8, 0), turned(0, 0, 62)) });
+        // The skis under his right arm, held where a strap ties them.
+        const lies = stage.times(turned(76, 1, 0), turned(0, 0, 62));
+        for ([_]f32{ 0, 0.022 }) |over| _ = try s.use("ski_wood", .camera, .{ .position = V{ 1.12, -0.24, -0.95 } + bagel.math.rotate(lies, V{ 0, over, 0 }), .scale = 1, .rotation = lies });
+        _ = try s.use("night_hand", .camera, .{ .position = .{ 0.98, -0.25, -0.98 }, .scale = 1, .rotation = stage.times(turned(-12, -32, -14), turned(0, -25, 0)) });
         var strap = s.shape();
-        try strap.box(.{ 0.42, -0.36, -0.88 }, .{ 0.035, 0.30, 0.012 }, turned(0, 0, 14));
-        try s.hold(.{ 0.02, 0.5, 0.05 }, strap);
+        var from: V = .{ 0.76, -0.215, -0.985 };
+        for (0..12) |k| {
+            const drift = 0.004 + 0.0016 * @as(f32, @floatFromInt(k));
+            const to = from + V{ -drift, -0.028, 0 };
+            try strap.box((from + to) * splat(0.5), .{ 0.024, 0.034, 0.003 }, turned(20, 0, std.math.atan(drift / 0.028) / std.math.rad_per_deg));
+            from = to;
+        }
+        try s.hold(.{ 0.01, 0.75, 0.06 }, strap);
         return;
     }
     s.keys = &.{ .{ .pitch = -9, .yaw = 2 }, .{ .frame = 71, .at = .{ 0.1, 0, -0.5 }, .pitch = -9, .yaw = 2 } };
@@ -576,22 +589,17 @@ pub fn pillowFall(s: *Stage) !void {
 
 // Out of the snow beside a rock with moss on it, and up at the gap he came down.
 pub fn rockGully(s: *Stage) !void {
-    s.sun(100, 40, .{ .cirrus = 0.3 });
+    s.sun(75, 38, .{ .cirrus = 0.3 });
     // The same slot, from below and looking back up.
     if (try alps(s, 1204 + 39.4, -1196 + 12.2, 220)) |spot| {
-        s.keys = &.{ .{ .at = .{ 0.2, 1.1, 0 }, .pitch = 6, .yaw = 4 }, .{ .frame = 143, .at = .{ 0.2, 1.2, 0.25 }, .pitch = 6, .yaw = 4 } };
-        try slot(s, spot, 40, 5.4, 0.9);
-        // What was dug out of it.
-        for ([_][]const u8{ "clod_a", "clod_b", "clod_c" }) |name| try s.app.setFinish(try s.model(name) orelse return, 0, all_snow);
-        const ahead = s.upright(s.eye(40));
-        for ([_][4]f32{ .{ -0.1, 2.0, 1.1, 0 }, .{ 0.65, 2.5, 1.2, 80 }, .{ 0.1, 2.9, 1.4, 200 }, .{ -0.75, 2.6, 0.9, 140 }, .{ 1.0, 3.4, 1.2, 300 }, .{ 1.35, 2.2, 0.8, 30 } }, 0..) |c, i| {
-            const p = bagel.math.rotate(ahead, .{ c[0], 0, -c[1] });
-            _ = try s.use(switch (i % 3) {
-                0 => "clod_a",
-                1 => "clod_b",
-                else => "clod_c",
-            }, .ground, .{ .position = .{ p[0], spot.height(p[0], p[2]) + 0.1, p[2] }, .scale = c[2], .rotation = turned(c[3], 0, 0) });
-        }
+        s.keys = &.{ .{ .at = .{ 0.2, 1.9, 0 }, .pitch = 6, .yaw = 4 }, .{ .frame = 143, .at = .{ 0.2, 2.0, 0.1 }, .pitch = 6, .yaw = 4 } };
+        s.environment.exposure -= 1.2; // all in the shade, the snow below too, so that it throws back the sky's light alone
+        s.environment.ground_albedo = .{ 0.26, 0.33, 0.46 };
+        s.environment.grade.white = .{ 1.14, 1, 0.87 };
+        if (try s.use("crack", .ground, .{ .position = .{ 0.2, 1.9, 0 }, .scale = 1, .rotation = turned(60, 0, 0) })) {
+            try s.app.setFinish((try s.model("crack")).?, 0, settled(0.12));
+            try s.app.setFinish((try s.model("crack")).?, 1, all_snow);
+        } else try slot(s, spot, 40, 5.4, 0.9);
         return;
     }
     s.keys = &.{ .{ .pitch = -6, .yaw = 4 }, .{ .frame = 143, .at = .{ 0, 0.1, 0.25 }, .pitch = -6, .yaw = 4 } };

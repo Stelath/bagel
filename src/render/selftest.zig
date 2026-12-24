@@ -486,6 +486,8 @@ pub const SelfTest = struct {
         material_renderer.taa.on = false;
         material_renderer.gi.enabled = false;
         material_renderer.texture_size = material_layer_size;
+        // One taken away again, which must leave no trace in what the others look like.
+        material_renderer.removeMesh(allocator, try material_renderer.addBakedMesh(allocator, (MaterialMesh.init(false)).mesh()));
         // The reversed mesh first, so the other's materials and layers start past it in the stream.
         for ([_]bool{ true, false }, material_instances) |reversed, position| {
             const m: MaterialMesh = .init(reversed);
