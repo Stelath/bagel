@@ -152,7 +152,7 @@ static const float SHARE_FLICKER = 16;
 static const float SHARE_STOPS = 0.3;
 /// Pixels about a texel, and places in them, its light is smoothed over.
 static const float SMOOTH_REACH = 120;
-static const uint SMOOTH_TAPS = 32;
+static const uint SMOOTH_TAPS = open_air ? 16 : 32;
 /// Where a ray that met nothing landed.
 static const float SKY_FAR = 10000;
 

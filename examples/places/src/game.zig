@@ -70,7 +70,7 @@ const looks = [_]Look{
 
 /// The walk's: the photo's own curve swallows what lies in the shade.
 const walk_look: Look = .{
-    .compensation = -0.35,
+    .compensation = 0.35,
     .lens = .{ .glare = 0.008, .corner_softness = 0.8, .distortion = 0.018, .vignette = 0.1, .grain = 0.004 },
     .grade = .{ .white = .{ 0.88, 1, 1.1 }, .power = .{ 0.85, 0.86, 0.85 } },
 };
