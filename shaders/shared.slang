@@ -778,11 +778,11 @@ static const uint GI_LEVELS = 6;
 static const int3 GI_DIM = int3(64, 32, 64);
 static const uint GI_CELLS = 64 * 32 * 64;
 /// Texels of the gathered light (src/render/gi.zig), and its column where with light indoors the reflections beside it start.
-static const int2 GI_SIZE = int2(1536, 640);
-static const int GI_GLOSS = 768;
+static const int2 GI_SIZE = int2(1920, 640);
+static const int GI_GLOSS = 960;
 /// Of the light about a crown, what leaves deep in it get.
 static const float DEEP_LEAF = 0.19;
-/// Where below the reflections the lookouts' light lies (shaders/lookouts.slang), 2 by 2 texels each.
+/// Where below the reflections the lookouts' light lies (shaders/lookouts.slang), 2 by 2 texels each, a tile's second ones below its first.
 static const int2 GI_LOOKS = int2(1024, 640);
 
 /// The indirect light's passes' and the shading's: mirrored by `shared.Gi`.
@@ -850,12 +850,16 @@ struct Gi {
     float2 jitter; // current scene sample offset in pixels
     int4 probe_origin; // xyz first probe in cells two of the finest wide, w enabled
     float4 cell; // x metres a side of the finest level's cells, y 1 / x
+    uint tile; // least pixels along each side of a lookout's tile
+    uint turns; // frames in which a lookout looks each of its ways once
+    uint lines; // each pixel looks along for folds
+    uint _pad;
 };
 
 /// Pixels of the scene along each side of a lookout's tile (shaders/lookouts.slang), and how many tiles there are; mirrored
 /// by src/render/lookouts.zig.
 uint lookTile(Gi g) {
-    return uint(max(16, max(ceil(g.scene.x / 160), ceil(g.scene.y / 90))));
+    return uint(max(float(g.tile), max(ceil(g.scene.x / 160), ceil(g.scene.y / 90))));
 }
 
 uint2 lookGrid(Gi g) {
@@ -905,7 +909,8 @@ float3 sidesOn(Sides s, float3x3 axes, float3 n) {
     float3 c = mul(axes, n);
     // Not by a computed index: that has the array kept in memory, a millisecond a frame on Apple's chips.
     float3 e = c.x * c.x * (c.x < 0 ? s.on[1] : s.on[0]) + c.y * c.y * (c.y < 0 ? s.on[3] : s.on[2]) + c.z * c.z * (c.z < 0 ? s.on[5] : s.on[4]);
-    return max(e + max(c.x, 0) * (c.y * s.slope[0] + c.z * s.slope[1]), 0.1 * e);
+    // Far from the lookout's own way the slopes take off more than there is.
+    return max(e + max(c.x, 0) * (c.y * s.slope[0] + c.z * s.slope[1]), 0.25 * e);
 }
 
 /// value noise on a lattice of `period` cells, 0 to 1, smooth.

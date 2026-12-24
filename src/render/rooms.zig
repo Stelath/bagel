@@ -224,7 +224,7 @@ pub const Rooms = struct {
                 .threads = threads_now.*,
                 .spent = b.spent,
                 .shut = 1e-4 * sun,
-                .rays = if (self.hurry) hurried else ray_count,
+                .rays = if (self.hurry) hurried else ray_count * r.gi.indoors.rays,
                 // Until every face has had its turn.
                 .most = if (b.since < turns * face_capacity / budget) kept else samples,
             };

@@ -157,9 +157,14 @@ float sunVisibility(float3 position, float3 geo, out uint cascade) {
     return sunVisibilityUv(position, geo, screen_uv, cascade);
 }
 
-/// The share of the sun that what stands close by leaves pixel `px`, seen in the depth buffer (shaders/nearshadow.slang).
-float nearShadow(float2 px) {
-    return shadow.contact == 0 ? 1 : shadow_maps.Load(int4(int2(px) / int(shadow.contact), CASCADES + 1, 0));
+/// The share of the sun (x) and of the bounced light (y) that what stands close by leaves pixel `px`, seen in the depth
+/// buffer (shaders/nearshadow.slang).
+float2 nearShadow(float2 px) {
+    if (shadow.near == 0) return 1;
+    float v = shadow_maps.Load(int4(int2(px) / int(shadow.near), CASCADES + 1, 0));
+    if (shadow.folds == 0) return float2(v, 1);
+    uint both = uint(round(v * 65535));
+    return float2(shadow.contact != 0 ? both >> 8 : 255, both & 255) / 255;
 }
 
 /// A colour per cascade, white for none, for the debugging tint.

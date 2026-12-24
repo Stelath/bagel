@@ -40,7 +40,7 @@ cd examples/places && zig build run -Doptimize=ReleaseFast
 
 The repository holds the code that makes them, not their models and textures (about 540 MB), so this shows bare ground, sky and water. The [places guide](examples/places/README.md) says how to make or get the rest, and how to pack a build that runs by itself.
 
-The [backyard](examples/backyard/README.md) is a house and its garden after a path-traced film, which it plays live through the film's own camera; its models too are made from a download.
+The [backyard](examples/backyard/README.md) is a house and its garden after a path-traced film, which it plays live through the film's own camera, and the [classroom](examples/classroom/README.md) a school room lit by its windows alone; their models too are made from downloads.
 
 ## Build
 
@@ -83,7 +83,19 @@ Keep the returned `InstanceId` to call `app.updateInstance(id, transform)` or `a
 
 After `drawWorld`, call `app.setQuality` and then `app.setEffects` to override specific settings. Effects include shadows, fine casters, indirect light, screen bounce, metering, temporal AA, grass, water, ripples and live water ([docs/water.md](docs/water.md)), and `world_scale` for a player much smaller or larger than a person: at a quarter, shadows and bounced light are four times finer and reach a quarter as far, and `near_shadows` makes those next to the eye finer still. Each call resets history, so change settings on transitions. Use `app.cameraCut()` after teleporting.
 
-Three more are off unless a game asks, and take no time until then: `.rooms` for games that go indoors (bounced light that walls stop and that turns corners), `.soft_shadows` (edges that blur with the way to what casts them, as leaf shadows do) and `.contact_shadows` (those too fine for the shadow maps, near the eye). `examples/backyard` uses all three.
+Three more are off unless a game asks, and take no time until then: `.rooms` for games that go indoors (bounced light that walls stop and that turns corners), `.soft_shadows` (edges that blur with the way to what casts them, as leaf shadows do) and `.contact_shadows` (those too fine for the shadow maps, near the eye). `examples/backyard` and `examples/classroom` use them. Indoors, `.folds` darkens gaps, folds and where things touch; it is on with `.rooms` and can be switched off for a flatter look.
+
+The quality also sets what light indoors may cost, through `app.renderer.gi.indoors`, whose parts a game can set by itself after `setQuality`:
+
+| | `ultra` | `high`, `balanced` | `native`, `fast` |
+|---|---|---|---|
+| Pixels between gathered points | 2 | 3 | 4 |
+| Tile a probe stands in, pixels at least | 8 | 16 | 24 |
+| Frames for a probe to look all ways | 1 | 2 | 2 |
+| Rays from the walls' cells | 4 times | 1 | 1 |
+| Lines a pixel looks along for folds | 4 | 1 | 1 |
+
+`native` has more pixels than `high`, so its sparser tiles come to about as many probes. `ultra` is meant for graphics cards well above a laptop's.
 
 `app.addGroundCover(mask, layers)` copies a single-channel byte map on the world's grid. Each layer supplies a baked mesh ID and a rule for groups per 8 m square, copies per group, seed, scale, spread radius, slope and ground alignment. A 9 × 9 tile window follows the camera. Only newly exposed tiles are populated. A zero mask excludes roots. The scatter pass also rejects roots at or below the conservative stream level after placement. Use `app.addDetailMesh` for small objects with their own pixel thresholds. Set `.landmark = true` to keep a mesh on clusters beyond the canopy handover. Independently, `.mineral = true` opts a mesh into terrain bedding and moss weathering.
 
@@ -183,7 +195,7 @@ Textures can be made from code instead of downloaded: a short Zig file says how 
 | `tools/bake` | The mesh, texture and ground baker, run at build time |
 | `tools/material` | Textures from code: what a material file imports, run at build time |
 | `web` | The browser page and its host functions |
-| `examples` | [forest](examples/forest/README.md), [places](examples/places/README.md), [backyard](examples/backyard/README.md), [materials](examples/materials/README.md), [squirrel](examples/squirrel/README.md) and [minimal](examples/minimal/game.zig) with no assets |
+| `examples` | [forest](examples/forest/README.md), [places](examples/places/README.md), [backyard](examples/backyard/README.md), [classroom](examples/classroom/README.md), [materials](examples/materials/README.md), [squirrel](examples/squirrel/README.md) and [minimal](examples/minimal/game.zig) with no assets |
 
 ## Docs
 

@@ -368,6 +368,7 @@ Surface groundSurface(float3 position, float3 normal, float3 p_dx, float3 p_dy, 
     s.through = 1;
     s.geo = normal;
     s.round = normal;
+    s.bend = 0;
 #ifdef WEATHER
     wetGround(s);
     float3 sx = ddx(s.normal), sy = ddy(s.normal);
@@ -399,7 +400,7 @@ float4 fs_main(VsOut input) : SV_Target {
     float c = ground.contact != 0 ? contact.SampleLevel(sky_sampler, input.position.xy / view.size, 0).r : 1.0;
     float specular;
     Surface s = groundAt(input.position.xy, input.world, specular);
-    return float4(shade(s, view.eye.xyz, c * nearShadow(input.position.xy), specular), 1);
+    return float4(shade(s, view.eye.xyz, float2(c, 1) * nearShadow(input.position.xy), specular), 1);
 }
 
 /// The visibility pass's: the terrain's id, so the resolve leaves its pixels to fs_main.

@@ -157,6 +157,9 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     }
 #endif
     Surface s = surfaceOf(m, place, world, normal, back, uv_at, uv_dx, uv_dy, p_dx, p_dy, b0, b1, b2, b3, n0, n1, n2, n3, r0, r1, r2, r3, material_sampler);
+    float3 n01 = v[1].normal - v[0].normal;
+    float3 n02 = v[2].normal - v[0].normal;
+    s.bend = length(b.dx.y * n01 + b.dx.z * n02) + length(b.dy.y * n01 + b.dy.z * n02);
     if (s.foliage) {
         s.base_color *= leafTint(inst.position);
         // Scans of small plants carry the pale sheen of the light they were taken in.

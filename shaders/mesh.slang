@@ -42,5 +42,6 @@ float4 fs_main(VsOut input) : SV_Target {
     s.through = 1;
     s.geo = s.normal;
     s.round = s.normal;
+    s.bend = 0;
     return float4(shade(s, camera.eye.xyz), camera.color.w);
 }

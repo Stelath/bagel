@@ -81,8 +81,11 @@ struct ShadowParams {
     uint terrain; // 1 when the terrain's layer is to be read
     uint tint; // 1 tints each cascade's light
     uint frame; // with temporal anti-aliasing, changing every frame; 0 without it
-    uint contact; // pixels, along each side, to a texel of the near shadows' layer; 0 without them
+    uint near; // pixels, along each side, to a texel of the near shadows' layer; 0 without them
     uint soft; // 1 when edges blur with the way to what casts them
+    uint contact; // 1 when that layer holds what hides the sun close by
+    uint folds; // 1 when it holds what hides the bounced light too (shaders/folds.slang)
+    uint2 _pad;
     Wind wind; // this frame's, which moves the shadows: the cascades are drawn still
 };
 
@@ -495,13 +498,14 @@ float onPlane(float3 position, float3 geo, float d, int2 texel, float far) {
     float3 y = sky.view_proj[1].xyz;
     float3 ray = normalize(sky.view_proj[3].xyz + ndc.x * x / dot(x, x) + ndc.y * y / dot(y, y));
     float off = dot(sky.eye.xyz - position + ray * abs(far), geo) / (0.001 * d + 0.001);
-    return 1 / (1 + off * off);
+    return 1 / (1 + off * off * off * off);
 }
 
 /// `giAt` when the caller already projected `position` through `sky.view_proj` to `uv`.
 /// With `geo`, the surface's own unit normal, and rooms on, light gathered off its plane counts for little: indoors that is
-/// the light of a side that faces another way. Where none was gathered on it, as on a strip of trim, that has to do.
-float3 giAtUv(float3 position, float2 uv, bool foliage = false, float3 geo = 0) {
+/// the light of a side that faces another way. Where none was gathered on it, as on a strip of trim, it is that all the
+/// same; w is how much of it was.
+float4 giOn(float3 position, float2 uv, bool foliage, float3 geo) {
     float2 pixel = uv * gi.scene;
     // Texel t gathered for the scene pixel t * factor + factor / 2.
     float2 at = (pixel - gi.jitter - 0.5 - float(gi.factor / 2)) / float(gi.factor);
@@ -531,13 +535,19 @@ float3 giAtUv(float3 position, float2 uv, bool foliage = false, float3 geo = 0) 
         sum += w * t.rgb;
         weight += w;
     }
-    return lerp(any_side / max(all, 1e-15), sum / max(weight, 1e-15), smoothstep(0.02, 0.15, weight / max(all, 1e-15)));
+    float on = smoothstep(0.02, 0.15, weight / max(all, 1e-15));
+    return float4(lerp(any_side / max(all, 1e-15), sum / max(weight, 1e-15), on), on);
 }
 
-/// With light indoors, how the light about `position` on faces turned to unit `ways[1]` (first row) and `ways[2]` (second)
-/// compares with that on one turned to `ways[0]`, from the lookouts about its place on screen that face that way
-/// (shaders/lookouts.slang); 1 where none does, as in the folds of a coat.
-float3x3 giTurned(float3 position, float2 uv, float3x3 ways) {
+float3 giAtUv(float3 position, float2 uv, bool foliage = false, float3 geo = 0) {
+    return giOn(position, uv, foliage, geo).rgb;
+}
+
+/// With light indoors, what to multiply light `e` (`giOn`) at `position` by for faces turned to unit `ways[1]` (x) and
+/// `ways[2]` (y), from the lookouts about its place on screen (shaders/lookouts.slang), those that face as `ways[0]` does
+/// above all. As much of `e` as was gathered on the surface was for `ways[0]`; of the rest only the colour is any good, as on
+/// a pipe or a strip of trim. 1 where there are no lookouts.
+float2 giTurned(float3 position, float2 uv, float3x3 ways, float4 e) {
     int2 size = int2(lookGrid(gi));
     float2 at = (uv * gi.scene - gi.jitter) / float(lookTile(gi)) - 0.5;
     int2 base = int2(floor(at));
@@ -545,43 +555,53 @@ float3x3 giTurned(float3 position, float2 uv, float3x3 ways) {
     float d = length(position - sky.eye.xyz);
     float3 light = 0;
     float total = 0;
-    for (uint k = 0; k < 4; k++) {
-        int2 o = int2(k & 1, k >> 1);
-        int2 c = GI_LOOKS + 2 * clamp(base + o, int2(0), size - 1);
+    for (uint k = 0; k < 8; k++) {
+        int2 o = int2(k & 1, k >> 1 & 1);
+        int2 c = GI_LOOKS + 2 * (clamp(base + o, int2(0), size - 1) + int2(0, int(k >> 2) * size.y));
         float4 own = gi_light.Load(int3(c, 0));
         if (own.w == 0) continue;
         float3 n = unpackUnit(own.xy);
         float delta = (own.w - d) / (0.08 * d + 0.04);
-        float w = ((o.x != 0 ? f.x : 1 - f.x) * (o.y != 0 ? f.y : 1 - f.y) + 0.02) * smoothstep(0.5, 0.9, dot(n, ways[0])) / (1 + delta * delta);
-        if (w <= 0) continue;
+        float w = ((o.x != 0 ? f.x : 1 - f.x) * (o.y != 0 ? f.y : 1 - f.y) + 0.02) * (0.05 + smoothstep(0.5, 0.9, dot(n, ways[0]))) / (1 + delta * delta);
         float4 about = gi_light.Load(int3(c + int2(1, 0), 0));
         float3 rest = gi_light.Load(int3(c + int2(0, 1), 0)).xyz;
         float3x3 axes = sideAxes(n);
-        Sides s = { { own.z + 1e-6, rest.x, about.x, about.y, about.z, about.w }, { rest.y, rest.z } };
+        // Whole vectors: bare numbers would fill them component by component.
+        Sides s = { { float3(own.z + 1e-6), float3(rest.x), float3(about.x), float3(about.y), float3(about.z), float3(about.w) }, { float3(rest.y), float3(rest.z) } };
         light += w * float3(sidesOn(s, axes, ways[0]).x, sidesOn(s, axes, ways[1]).x, sidesOn(s, axes, ways[2]).x);
         total += w;
     }
-    float2 turned = lerp(float2(1), min(light.yz / max(light.x, 1e-9), 2.5), smoothstep(0, 0.2, total));
-    return float3x3(float3(turned.x), float3(turned.y), float3(1));
+    light /= max(total, 1e-9);
+    float whole = lerp(dot(e.rgb, float3(0.2126, 0.7152, 0.0722)), light.x, e.w);
+    return lerp(float2(1), min(light.yz / max(whole, 1e-9), lerp(8, 2.5, e.w)), smoothstep(0, 0.05, total));
 }
 
-/// The radiance a smooth surface at `position` mirrors, from the four reflections about its place on screen.
-float3 giGloss(float3 position, float2 uv) {
+/// The radiance a smooth surface at `position` mirrors, from the four reflections about its place on screen, and in w how
+/// much of it they tell: 0 where what mirrors is too narrow to have any, and, as `bent` goes to 1, where they lie off
+/// its plane (`geo` its unit normal), as on a pipe: each sees other things there, and it would sparkle.
+float4 giGloss(float3 position, float2 uv, float3 geo, float bent) {
     float2 at = (uv * gi.scene - gi.jitter - 0.5 - float(gi.factor / 2)) / float(gi.factor);
     int2 base = int2(floor(at));
     float2 f = at - float2(base);
     float d = length(position - sky.eye.xyz);
     float3 sum = 0;
     float weight = 0;
+    float all = 0;
+    float flat = 1;
     for (uint k = 0; k < 4; k++) {
         int2 o = int2(k & 1, k >> 1);
         float4 t = gi_light.Load(int3(clamp(base + o, int2(0), int2(gi.size) - 1) + int2(GI_GLOSS, 0), 0));
-        float delta = (t.a - d) / (0.04 * d + 0.02);
+        float delta = (abs(t.a) - d) / (0.04 * d + 0.02);
         float w = ((o.x != 0 ? f.x : 1 - f.x) * (o.y != 0 ? f.y : 1 - f.y) + 0.01) / (1 + delta * delta);
+        all += w;
+        // Three times as strictly as for light: a pipe near the eye leaves it by a millimetre from one to the next.
+        if (bent > 0) flat = min(flat, onPlane(position, 3 * geo, d, base + o, t.a));
+        if (t.a < 0) continue;
         sum += w * t.rgb;
         weight += w;
     }
-    return sum / max(weight, 1e-15);
+    // Only where nearly all do: a few in between that happen to lie flat would stand out as spots.
+    return float4(sum / max(weight, 1e-15), smoothstep(0.5, 1, weight / max(all, 1e-15)) * (1 - bent * (1 - flat)));
 }
 
 /// The gathered irradiance at `position`, from the four texels around its place on screen, weighted by

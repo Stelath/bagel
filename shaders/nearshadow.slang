@@ -3,13 +3,16 @@
 // faces the sun a ray of LENGTH metres goes towards it, STEPS steps from an offset per pixel, short ones first, and the sun
 // is hidden where the depth buffer stands before the ray by less than THICKNESS and out of the pixel's own plane. A pass
 // after the visibility passes, into the shadow maps' last layer, which shading reads by the pixel (`nearShadow` in
-// shaders/shadow.slang).
+// shaders/shadow.slang). Built again with FOLDS, which lays beside it what shaders/folds.slang found, averaged.
 import shared;
 import sky;
 import fromdepth;
 
 ConstantBuffer<View> view;
 Texture2D<float> depth; // reversed
+#ifdef FOLDS
+Texture2D<float4> folds;
+#endif
 
 static const float LENGTH = 0.12;
 static const uint STEPS = 8;
@@ -30,9 +33,8 @@ float4 vs_main(uint vid : SV_VertexID) : SV_Position {
     return float4(at.x - 1, 1 - at.y, 0, 1);
 }
 
-[shader("fragment")]
-float fs_main(float4 position : SV_Position) : SV_Depth {
-    int2 px = min(int2(position.xy) * perTexel(), int2(view.size) - 1);
+/// The share of the sun pixel `px` sees.
+float seen(int2 px) {
     float d = depth.Load(int3(px, 0));
     if (d <= 0) return 1;
     float3 local = relativeAt(view, px, d);
@@ -56,4 +58,41 @@ float fs_main(float4 position : SV_Position) : SV_Depth {
         if (over > 0 && over < THICKNESS && dot(relativeAt(view, at, there) - local, n) > 0.5 * pixel) return smoothstep(0.6 * REACH, REACH, dist);
     }
     return 1;
+}
+
+#ifdef FOLDS
+/// The average of the four by four about `px`, one of each line, that lie on the surface it shows: on one plane the
+/// depth buffer's values are linear across the picture.
+float open(int2 px) {
+    float z = depth.Load(int3(px, 0));
+    if (z <= 0) return 1;
+    float2 slope;
+    for (uint k = 0; k < 2; k++) {
+        int2 o = int2(1 - k, k);
+        float before = z - depth.Load(int3(max(px - o, 0), 0));
+        float after = depth.Load(int3(min(px + o, int2(view.size) - 1), 0)) - z;
+        slope[k] = abs(before) < abs(after) ? before : after;
+    }
+    float sum = 0;
+    float total = 0;
+    for (int y = -1; y <= 2; y++) for (int x = -1; x <= 2; x++) {
+        int2 at = clamp(px + int2(x, y), int2(0), int2(view.size) - 1);
+        float off = depth.Load(int3(at, 0)) - z - dot(slope, float2(at - px));
+        float w = saturate(1.5 - abs(off) / (0.01 * z));
+        sum += w * folds.Load(int3(at, 0)).r;
+        total += w;
+    }
+    return sum / max(total, 1e-6);
+}
+#endif
+
+[shader("fragment")]
+float fs_main(float4 position : SV_Position) : SV_Depth {
+    int2 px = min(int2(position.xy) * perTexel(), int2(view.size) - 1);
+#ifdef FOLDS
+    // Both, eight bits each.
+    return (256 * round(255 * seen(px)) + round(255 * open(px))) / 65535;
+#else
+    return seen(px);
+#endif
 }

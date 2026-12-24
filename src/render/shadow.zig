@@ -47,8 +47,9 @@ const sun_distance = 1e5;
 /// How high above what it shades a caster is kept for, metres.
 const sweep_metres = 60;
 /// The region casters are kept for is the camera's view with its tangents this share wider, from a snap step
-/// behind the eye, so a kept cascade outlasts small turns and steps.
-const turn_margin = 0.1;
+/// behind the eye, so a kept cascade outlasts small turns and steps. The near ones, whose few casters cost little, outlast
+/// the frames in which the others have their turns.
+const turn_margin = [cascade_count]f32{ 0.4, 0.4, 0.1, 0.1 };
 /// Texels shading keeps from a cascade's edge: shaders/shadow.slang's EDGE.
 const edge_texels = 7;
 /// Pairs each of a cascade's four lists keeps.
@@ -73,6 +74,9 @@ pub const Settings = struct {
     /// Shadows of a hand's breadth and less, near the eye, from the depth buffer: a board's lip, blades of grass
     /// (shaders/nearshadow.slang). Off, they are left out, as nothing coarser shows them.
     contact: bool = false,
+    /// What a gap, a fold or a foot on the floor leaves of the light about them, from the depth buffer (shaders/folds.slang):
+    /// with light indoors (`gi.Settings.rooms`), which is found from cells too wide for it.
+    folds: bool = true,
     /// Edges that blur with the way to what casts them, as the sun's width has it: sharp under a chair, soft under a tree.
     /// Off, all blur alike.
     soft: bool = false,
@@ -96,8 +100,12 @@ pub const Params = extern struct {
     /// From `Taa`: turns the filter's disc anew each frame, so its taps resolve over time; 0 without it.
     frame: u32 = 0,
     /// Pixels of the scene, along each side, to a texel of the near shadows' layer; 0 without them.
-    contact: u32 = 0,
+    near: u32 = 0,
     soft: u32 = 0,
+    /// 1 when that layer holds what hides the sun close by, and what hides the light about.
+    contact: u32 = 0,
+    folds: u32 = 0,
+    _: [2]u32 = @splat(0),
     wind: shared.Wind = .{},
 };
 
@@ -183,11 +191,11 @@ pub fn square(l: math.Vec3, eye: math.Vec3, k: usize, reach: Reach, low: f32, hi
 }
 
 /// The planes, as `math.frustumPlanes` gives them, of the region casters are kept for: `view`'s frustum with its
-/// tangents `turn_margin` wider, its apex `back` metres behind the eye.
-fn region(view: render.View, back: f32) [6]math.Vec4 {
+/// tangents `margin` wider, its apex `back` metres behind the eye.
+fn region(view: render.View, back: f32, margin: f32) [6]math.Vec4 {
     const f = view.ray[2];
     const apex = view.lod.eye - f * splat(back);
-    const c = corners(view, 1 + turn_margin);
+    const c = corners(view, 1 + margin);
     var planes: [6]math.Vec4 = undefined;
     for (planes[0..4], 0..) |*p, i| {
         const n = math.normalize(math.cross(c[i], c[(i + 1) % 4]));
@@ -247,6 +255,8 @@ pub const Cascades = struct {
     sweep: gpu.ComputePipeline,
     layer: gpu.RenderPipeline,
     contact: gpu.RenderPipeline,
+    /// The light in folds, made when first asked for: its passes and what the first leaves.
+    folds: ?struct { look: gpu.RenderPipeline, both: gpu.RenderPipeline, seen: ?struct { depth: gpu.Texture, found: gpu.Texture, look: gpu.BindGroup, both: gpu.BindGroup } = null } = null,
     sweep_buffer: gpu.Buffer,
     views: [cascade_count]gpu.Buffer,
     occlusions: [cascade_count]gpu.Buffer,
@@ -281,6 +291,8 @@ pub const Cascades = struct {
         square: Square,
         sun: math.Vec3,
         region: [6]math.Vec4,
+        /// How many had been drawn before it.
+        turn: u64,
         /// Whether it skipped casters inside the finer cascade, which must then keep its sun until this one is redrawn.
         ringed: bool,
         /// The world has changed since.
@@ -363,11 +375,14 @@ pub const Cascades = struct {
         const size = r.targets.?.size;
         var p: Params = .{ .screen = .{ @floatFromInt(size[0]), @floatFromInt(size[1]) }, .tint = @intFromBool(r.shadows.tint), .soft = @intFromBool(r.shadows.soft), .frame = r.taa.noise()[1], .wind = r.wind_now };
         c.redrawn = 0;
-        if (r.shadows.enabled and l[1] > lowest_sun) {
+        const lit = r.shadows.enabled and l[1] > lowest_sun;
+        if (lit) {
             if (r.terrain) |*t| try c.drawTerrain(r, frame, t, l, &p);
             if (r.stream.?.instance_count > 0) try c.drawCascades(r, frame, view, l, &p);
-            if (r.shadows.contact) try c.drawContact(r, frame, size, &p);
         }
+        p.contact = @intFromBool(lit and r.shadows.contact);
+        p.folds = @intFromBool(r.shadows.folds and r.gi.enabled and r.gi.rooms);
+        if (p.contact + p.folds > 0) try c.drawNear(r, frame, size, &p);
         d.writeBuffer(r.sky.shadows.params, 0, std.mem.asBytes(&p));
     }
 
@@ -391,9 +406,10 @@ pub const Cascades = struct {
         }
         var pick: [cascade_count]bool = if (first) @splat(true) else @splat(false);
         if (!first) for (0..cascade_count) |i| {
-            // In turn; a ringed cascade goes before the finer one its skipped casters rely on.
+            // In turn; a ringed cascade goes before the finer one its skipped casters rely on, but once: in a long turn of
+            // the view all are stale every frame.
             const k = (c.next + i) % cascade_count;
-            const blocked = k + 1 < cascade_count and stale[k + 1] and c.drawn[k + 1].?.ringed;
+            const blocked = k + 1 < cascade_count and stale[k + 1] and c.drawn[k + 1].?.ringed and c.drawn[k + 1].?.turn < c.drawn[k].?.turn;
             if (stale[k] and !blocked) {
                 pick[k] = true;
                 c.next = k + 1;
@@ -435,7 +451,7 @@ pub const Cascades = struct {
             .walk_threads = render.walkThreads(r.activeCount()),
         }));
         const back = c.reach.radius(k) * snap;
-        const planes = region(view, back);
+        const planes = region(view, back, turn_margin[k]);
         // The finer cascade's square, less its edge, less how far its centre may yet move while this one's stays,
         // less this one's filter: casters wholly inside it cast only on what the finer one shades.
         var finer: f32 = 0;
@@ -505,7 +521,7 @@ pub const Cascades = struct {
             }
         }
         pass.end();
-        c.drawn[k] = .{ .square = s, .sun = l, .region = planes, .ringed = finer > 0 };
+        c.drawn[k] = .{ .square = s, .sun = l, .region = planes, .ringed = finer > 0, .turn = c.redraws };
         c.redrawn += 1;
         c.redraws += 1;
     }
@@ -548,15 +564,45 @@ pub const Cascades = struct {
         c.drawn = @splat(null);
     }
 
-    fn drawContact(c: *Cascades, r: *render.Renderer, frame: *gpu.Frame, size: [2]u32, p: *Params) !void {
+    fn drawNear(c: *Cascades, r: *render.Renderer, frame: *gpu.Frame, size: [2]u32, p: *Params) !void {
+        const d = r.device;
         const depth = r.targets.?.depth;
-        if (c.seen == null or !std.meta.eql(c.seen.?.depth, depth))
-            c.seen = .{ .depth = depth, .group = try r.device.createBindGroup(c.contact, &.{ .{ .buffer = r.view_buffer }, .{ .texture = depth }, .{ .buffer = r.sky.uniform } }) };
-        p.contact = std.math.divCeil(u32, @max(size[0], size[1]), resolution) catch unreachable;
+        var pipeline = c.contact;
+        var group: gpu.BindGroup = undefined;
+        if (p.folds != 0) {
+            if (c.folds == null) c.folds = .{
+                .look = try d.createRenderPipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/folds")), .vertex_entry = "vs_main", .fragment_entry = "fs_main", .color_format = .rgba8_unorm, .cull_mode = .none, .bindings = &.{ .uniform, .texture, .uniform } }),
+                .both = try d.createRenderPipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/nearshadow_folds")), .vertex_entry = "vs_main", .fragment_entry = "fs_main", .color_format = null, .depth = .{ .compare = .always, .write = true }, .cull_mode = .none, .bindings = &.{ .uniform, .texture, .texture, .uniform } }),
+            };
+            const f = &c.folds.?;
+            if (f.seen == null or !std.meta.eql(f.seen.?.depth, depth)) {
+                if (f.seen) |old| d.destroyTexture(old.found);
+                const found = try d.createTexture(.{ .width = size[0], .height = size[1], .format = .rgba8_unorm, .usage = .{ .render_target = true, .sampled = true } });
+                f.seen = .{
+                    .depth = depth,
+                    .found = found,
+                    .look = try d.createBindGroup(f.look, &.{ .{ .buffer = r.view_buffer }, .{ .texture = depth }, .{ .buffer = r.sky.gi.uniform } }),
+                    .both = try d.createBindGroup(f.both, &.{ .{ .buffer = r.view_buffer }, .{ .texture = depth }, .{ .texture = found }, .{ .buffer = r.sky.uniform } }),
+                };
+            }
+            var pass = frame.beginRenderPass(.{ .color = .{ .texture = f.seen.?.found } });
+            r.label("folds");
+            pass.setPipeline(f.look);
+            pass.setBindGroup(f.seen.?.look);
+            pass.draw(3, 1);
+            pass.end();
+            pipeline = f.both;
+            group = f.seen.?.both;
+        } else {
+            if (c.seen == null or !std.meta.eql(c.seen.?.depth, depth))
+                c.seen = .{ .depth = depth, .group = try d.createBindGroup(c.contact, &.{ .{ .buffer = r.view_buffer }, .{ .texture = depth }, .{ .buffer = r.sky.uniform } }) };
+            group = c.seen.?.group;
+        }
+        p.near = std.math.divCeil(u32, @max(size[0], size[1]), resolution) catch unreachable;
         var pass = frame.beginRenderPass(.{ .color = null, .depth = .{ .texture = r.sky.shadows.depth, .layer = cascade_count + 1 } });
         r.label("near shadows");
-        pass.setPipeline(c.contact);
-        pass.setBindGroup(c.seen.?.group);
+        pass.setPipeline(pipeline);
+        pass.setBindGroup(group);
         pass.draw(6, 1);
         pass.end();
     }
@@ -643,7 +689,7 @@ test "a region holds the view it was made from, a small turn, and not a large on
     const size: [2]u32 = .{ 1920, 1080 };
     const eye: math.Vec3 = .{ 5, 2, 7 };
     const v = render.View.init(size, eye, eye + math.Vec3{ 0, 0, -1 }, std.math.pi / 3.0, 0.1);
-    const planes = region(v, 1);
+    const planes = region(v, 1, 0.1);
     try std.testing.expect(holds(planes, v));
     const turn = struct {
         fn by(angle: f32) math.Vec3 {

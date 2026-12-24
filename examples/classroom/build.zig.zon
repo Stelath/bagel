@@ -1,0 +1,8 @@
+.{
+    .name = .classroom,
+    .version = "0.0.1",
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{ .bagel = .{ .path = "../.." } },
+    .paths = .{""},
+    .fingerprint = 0x497d309dd4633f1d,
+}
