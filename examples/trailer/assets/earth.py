@@ -8,7 +8,7 @@ import numpy as np
 from scipy.ndimage import gaussian_filter, map_coordinates
 import glb
 import lot
-from lot import Parts, lumps, painted, relief, sheet
+from lot import Parts, field, lumps, painted, relief, sheet
 from sculpt import surface
 
 HEIGHTS, TEXTURES, OUT = sys.argv[1:4]
@@ -16,12 +16,6 @@ lot.OUT = OUT
 DEM = np.load(HEIGHTS); ACROSS = 6000.0
 PLANTS = ['karoo_l', 'karoo_m', 'karoo_s', 'oak', 'tree', 'bush_a', 'bush_c', 'grass_large_b', 'grass_mid_a', 'hay_d', 'hay_e', 'rock_a', 'rock_b', 'stone', 'flower_c', 'van', 'truck', 'car_white', 'car_dark', 'pebble_a', 'pebble_b', 'pebble_c']
 smooth = lambda a, b, x: (lambda t: t * t * (3 - 2 * t))(np.clip((x - a) / (b - a), 0, 1))
-
-
-def field(seed):
-    """Smooth noise anywhere on the plane, about -1 to 1: f(x, z, size)."""
-    a = np.random.default_rng(seed).normal(size=(64, 64)).astype(np.float32); a = gaussian_filter(a, 0.6, mode='wrap'); a /= 1.6 * a.std()
-    return lambda x, z, size: map_coordinates(a, [np.asarray(z) / size + 17.3 * seed, np.asarray(x) / size + 7.7 * seed], order=3, mode='grid-wrap')
 
 
 def country(x, z):

@@ -10,7 +10,8 @@ def rotation(axis, degrees):
 
 
 class Body:
-    def __init__(self, folder):
+    def __init__(self, folder, targets={}):
+        """`targets` names shapes of the same project, NAME.target, and how much of each to add."""
         points, groups, name = [], {}, ''
         for line in open(f'{folder}/base.obj'):
             t = line.split()
@@ -19,6 +20,8 @@ class Body:
             elif t[0] == 'g': name = t[1]
             elif t[0] == 'f': groups.setdefault(name, []).append([int(v.split('/')[0]) - 1 for v in t[1:]])
         p = np.array(points) * 0.1
+        for name, share in targets.items():
+            t = np.array([line.split() for line in open(f'{folder}/{name}.target') if line[0] not in '#\n'], float); p[t[:, 0].astype(int)] += 0.1 * share * t[:, 1:]
         # Decimetres, y up, facing z, as they come.
         self.points = np.stack([p[:, 0], -p[:, 2], p[:, 1]], -1); self.points[:, 2] -= self.points[:13380, 2].min(); self.groups = groups
         rig = json.load(open(f'{folder}/default.mhskel')); joints = rig['joints']; at = lambda j: self.points[joints[j]].mean(0)
