@@ -241,9 +241,10 @@ pub const Clipmap = struct {
         if (c.rooms) |*r| r.near.reset();
     }
 
-    /// The same for one instance's change, given the bounding spheres (radius in w) it had and has.
-    pub fn moved(c: *Clipmap, spheres: [2]math.Vec4) void {
-        c.stale = @splat(true);
+    /// The same for one instance's change, given the bounding spheres (radius in w) it had and has. Without `voxels` it is in
+    /// no level, so a leaf falls without their light being worked out again; the cells indoors hold it all the same.
+    pub fn moved(c: *Clipmap, spheres: [2]math.Vec4, voxels: bool) void {
+        if (voxels) c.stale = @splat(true);
         if (c.rooms) |*r| for (spheres) |s| r.near.touch(.{ s[0], s[1], s[2] }, s[3]);
     }
 
