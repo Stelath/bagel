@@ -46,8 +46,8 @@ static const float FAR_GROUPS = 1.2;
 /// Slope variance and area, in square metres, of one of the ripples' facets that flash in the sun.
 static const float FACET_SPREAD = 0.0012;
 static const float FACET_AREA = 0.000025;
-/// Metres across the cells of the foam's net.
-static const float3 NET_CELL = float3(0.21, 0.075, 0.024);
+/// Metres across the cells of the foam's net, one hole in each.
+static const float3 NET_CELL = float3(0.34, 0.13, 0.045);
 /// Metres from the eye past which reflections are the sky's alone.
 static const float TRACE_END = 160;
 
@@ -143,34 +143,34 @@ float foamAmount(float breaker, float ring, float behind) {
 
 /// The threads that foam gathers in, as drawn at `rest`: `x` how much of it is there for its share here, `y` the shade of the
 /// creases between heaps, `zw` how it leans. `closed` is how far it has closed to a sheet, `fine` how much of each size of
-/// thread a pixel can show. The edges of cells of three sizes, thick and thin.
+/// thread a pixel can show. A sheet with round holes of many sizes, which grow and run into one another as the foam thins.
 float4 net(float2 rest, float closed, float3 fine) {
     float2 bend = float2(valueNoise(rest / 0.19, 4096, 87), valueNoise(rest / 0.19, 4096, 88)) - 0.5 + 0.5 * (float2(valueNoise(rest / 0.06, 4096, 89), valueNoise(rest / 0.06, 4096, 97)) - 0.5);
-    float uneven = smoothstep(0.25, 0.75, valueNoise(rest / 0.33, 4096, 98));
+    // Here the wide holes are the many, a step on the small ones.
+    float wide = smoothstep(0.3, 0.7, valueNoise(rest / 0.7, 4096, 98));
+    float3 much = float3(lerp(0.5, 1.15, wide), lerp(0.95, 0.75, wide), lerp(1.3, 0.95, wide)) * lerp(1.35, float3(0.5, 0.6, 0.75), closed);
     float4 o = float4(1, 1, 0, 0);
     [unroll] for (uint i = 0; i < 3; i++) {
         if (fine[i] <= 0) continue;
-        float2 q = rest / NET_CELL[i] + bend * (i == 0 ? 0.5 : 1.1);
+        float2 q = rest / NET_CELL[i] + bend * (i == 0 ? 0.6 : 1);
         int2 at = int2(floor(q - 0.5));
-        float near = 9;
-        float next = 9;
+        float wall = 9;
         float2 way = 0;
-        // Their middles keep off the cells' edges, so the four nearest cells hold the two nearest.
         [unroll] for (int c = 0; c < 4; c++) {
             int2 cell = at + int2(c & 1, c >> 1);
-            float2 off = q - float2(cell) - 0.5 - 0.62 * (float2(hashCell(cell, 4096, 75 + 3 * i), hashCell(cell, 4096, 76 + 3 * i)) - 0.5);
-            // No two bubbles are of a size, so their walls are curved.
-            float d = length(off) * lerp(0.8, 1.25, hashCell(cell, 4096, 77 + 3 * i));
-            if (d < near) {
-                next = near;
-                near = d;
+            float2 off = q - float2(cell) - 0.5 - 0.5 * (float2(hashCell(cell, 4096, 75 + 3 * i), hashCell(cell, 4096, 76 + 3 * i)) - 0.5);
+            float size = hashCell(cell, 4096, 77 + 3 * i);
+            float from = length(off) - much[i] * lerp(0.1, 0.62, size * size);
+            if (from < wall) {
+                wall = from;
                 way = off;
-            } else next = min(next, d);
+            }
         }
-        float thread = exp(-(next - near) * (next - near) / lerp(0.02, 0.09, uneven)) * lerp(0.5, 1, uneven);
-        o.x *= lerp(1, lerp(lerp(0.3, 0.75, closed), 1.9, thread), fine[i]);
-        o.zw += fine[i] * lerp(0.5, 0.65, closed) * way;
-        o.y *= 1 - 0.22 * fine[i] * closed * (1 - smoothstep(0, 0.35, next - near));
+        // Between two holes a wall is thin, or gone where they have run into one; where three meet it is thick.
+        float stands = smoothstep(0, 0.14, wall);
+        o.x *= lerp(lerp(0.6, 0.9, closed), lerp(0.05, 1.12, stands), fine[i]);
+        o.y *= lerp(1, lerp(0.72, 1.1, smoothstep(0.02, 0.35, wall)), fine[i]);
+        o.zw += fine[i] * 0.6 * (1 - smoothstep(0.05, 0.3, wall)) * way;
     }
     return o;
 }
@@ -208,17 +208,22 @@ Foam foamLaid(float2 p, float deep, float2 to, float pixel, float along) {
     if (max(found.g, white) < 0.004) return o;
     float seen = 1 - smoothstep(0.012, 0.04, sqrt(pixel * along));
     float lit = 1;
-    if (white > 0) {
+    // So is it where a front has pushed a bank of it together: that swells and thins, and is broken through.
+    float bank = smoothstep(1.5, 4, found.g);
+    if (max(white, bank) > 0) {
+        float2 sun = sky.sun_direction.xz * (0.05 / max(length(sky.sun_direction.xz), 0.2));
         float heaped = lerp(heaps(p - ways.zw, seen), heaps(p - ways.xy, seen), first);
-        found.g += 2.2 * white * smoothstep(0.38, 0.72, heaped + 0.12 * white);
-        lit = lerp(1, lerp(0.5, 1.15, smoothstep(0.35, 0.7, heaped)), white);
+        float toward = lerp(heaps(p - ways.zw + sun, seen), heaps(p - ways.xy + sun, seen), first);
+        found.g = found.g * lerp(1, lerp(0.05, 1.1, smoothstep(0.36, 0.62, heaped)), bank) + 2.2 * white * smoothstep(0.38, 0.72, heaped + 0.12 * white);
+        lit = lerp(1, clamp(0.55 + 0.7 * heaped + 1.6 * (heaped - toward), 0.4, 1.2), max(white, bank));
     }
     // The front of a wash carries it in lobes, with next to none between.
     float lobes = lerp(0.1, 1.6, smoothstep(0.35, 0.65, 0.65 * valueNoise(p / 0.9, 4096, 111) + 0.35 * valueNoise(p / 0.23, 4096, 112)));
     found.g *= lerp(lobes, 1, smoothstep(0.02, 0.08, deep));
     float much = found.g * smoothstep(0.1, 1, found.g); // lone flecks are a bubble or two
-    float closed = smoothstep(0.8, 2.6, found.g);
-    much *= 1 + 0.8 * closed;
+    float closed = smoothstep(0.3, 2.6, found.g);
+    // Towards a patch's edge its holes grow till the walls break; the walls themselves stay white.
+    much = lerp(much, lerp(1, 1.7, closed) * smoothstep(0.08, 0.45, found.g), 0.7);
     float3 fine = 1 - smoothstep(0.15, 0.5, sqrt(pixel * along) / NET_CELL);
     float4 drawn = float4(1, 1, 0, 0);
     if (fine.x > 0) {
@@ -226,8 +231,13 @@ Foam foamLaid(float2 p, float deep, float2 to, float pixel, float along) {
         float4 b = first < 1 ? net(p - ways.zw, closed, fine) : 0;
         drawn = lerp(b, a, first);
         // Bubbles of a few millimetres, no two alike.
-        float bubbles = 1 - smoothstep(0.003, 0.009, pixel);
-        if (bubbles > 0) drawn.x *= lerp(1, lerp(0.5, 1.5, valueNoise((p - (first > 0.5 ? ways.xy : ways.zw)) / 0.007, 4096, 99)), bubbles);
+        float bubbles = 1 - smoothstep(0.004, 0.011, pixel);
+        if (bubbles > 0) {
+            float2 rest = p - (first > 0.5 ? ways.xy : ways.zw);
+            float froth = smoothstep(0.25, 0.75, 0.4 * valueNoise(rest / 0.011, 4096, 99) + 0.6 * valueNoise(rest / 0.026, 4096, 122));
+            drawn.x *= lerp(1, lerp(0.25, 1.75, froth), bubbles);
+            drawn.y *= lerp(1, lerp(0.55, 1.35, froth), bubbles);
+        }
     }
     much *= drawn.x;
     // A net wants foam a few of its cells across: a smaller patch is a raft of bubbles.
