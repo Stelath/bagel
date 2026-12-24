@@ -139,6 +139,7 @@ const Fns = struct {
     vkGetAccelerationStructureDeviceAddressKHR: ?Pfn("vkGetAccelerationStructureDeviceAddressKHR") = null,
     vkCmdBuildAccelerationStructuresKHR: ?Pfn("vkCmdBuildAccelerationStructuresKHR") = null,
     vkCmdDispatch: Pfn("vkCmdDispatch"),
+    vkCmdDispatchIndirect: Pfn("vkCmdDispatchIndirect"),
     vkCmdCopyBuffer: Pfn("vkCmdCopyBuffer"),
     vkCmdCopyImageToBuffer: Pfn("vkCmdCopyImageToBuffer"),
     vkCmdCopyBufferToImage: Pfn("vkCmdCopyBufferToImage"),
@@ -225,7 +226,8 @@ pub const RayScene = struct {
 /// VkAccelerationStructureInstanceKHR, whose bit fields do not translate.
 const RayRecord = extern struct { transform: [12]f32, id_mask: u32, flags: u32, mesh: vk.VkDeviceAddress };
 
-pub const BindGroup = struct { set: vk.VkDescriptorSet, layout: vk.VkPipelineLayout };
+/// `images`: whether it holds textures to write.
+pub const BindGroup = struct { set: vk.VkDescriptorSet, layout: vk.VkPipelineLayout, images: bool };
 
 /// A pipeline's one descriptor set (set 0) and what each binding holds.
 const Layout = struct {
@@ -792,7 +794,7 @@ pub const Device = struct {
     }
 
     pub fn createTexture(self: *Device, desc: gpu.TextureDesc) !Texture {
-        if (desc.dimension == .@"2d" and desc.layers != 1) return error.InvalidTexture;
+        if (desc.dimension == .@"2d" and desc.layers != 1 or desc.dimension == .@"3d" and desc.usage.render_target) return error.InvalidTexture;
         const texture = try self.createImage(desc);
         try self.own(.{ .texture = texture });
         const cmd = try self.beginUpload();
@@ -1074,7 +1076,7 @@ pub const Device = struct {
         for (resources, layout.bindings[0..layout.len], 0..) |resource, kind, i| {
             const wanted: std.meta.Tag(gpu.Resource) = switch (kind) {
                 .uniform, .storage => .buffer,
-                .texture => .texture,
+                .texture, .image => .texture,
                 .sampler => .sampler,
                 .rays => .rays,
             };
@@ -1092,7 +1094,7 @@ pub const Device = struct {
                     writes[i].pBufferInfo = &buffers[i];
                 },
                 .texture => |t| {
-                    images[i] = .{ .imageView = t.view, .imageLayout = vk.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+                    images[i] = .{ .imageView = t.view, .imageLayout = resting(t).layout };
                     writes[i].pImageInfo = &images[i];
                 },
                 .sampler => |x| {
@@ -1106,7 +1108,7 @@ pub const Device = struct {
             }
         }
         fns.vkUpdateDescriptorSets(self.device, @intCast(resources.len), &writes, 0, null);
-        return .{ .set = set, .layout = layout.pipeline };
+        return .{ .set = set, .layout = layout.pipeline, .images = std.mem.indexOfScalar(gpu.Binding, layout.bindings[0..layout.len], .image) != null };
     }
 
     pub fn beginFrame(self: *Device) !?Frame {
@@ -1364,6 +1366,7 @@ pub const Device = struct {
         const dev = self.device;
         const format = vkFormat(desc.format);
         const aspect = aspectOf(desc.format);
+        const volume = desc.dimension == .@"3d";
         var usage: vk.VkImageUsageFlags = 0;
         if (desc.usage.storage) usage |= vk.VK_IMAGE_USAGE_STORAGE_BIT;
         if (desc.usage.sampled) usage |= vk.VK_IMAGE_USAGE_SAMPLED_BIT;
@@ -1373,11 +1376,11 @@ pub const Device = struct {
         var image: vk.VkImage = null;
         try check(fns.vkCreateImage(dev, &.{
             .sType = vk.VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
-            .imageType = vk.VK_IMAGE_TYPE_2D,
+            .imageType = if (volume) vk.VK_IMAGE_TYPE_3D else vk.VK_IMAGE_TYPE_2D,
             .format = format,
-            .extent = .{ .width = desc.width, .height = desc.height, .depth = 1 },
+            .extent = .{ .width = desc.width, .height = desc.height, .depth = if (volume) desc.layers else 1 },
             .mipLevels = desc.mip_levels,
-            .arrayLayers = desc.layers,
+            .arrayLayers = if (volume) 1 else desc.layers,
             .samples = vk.VK_SAMPLE_COUNT_1_BIT,
             .tiling = vk.VK_IMAGE_TILING_OPTIMAL,
             .usage = usage,
@@ -1393,6 +1396,7 @@ pub const Device = struct {
         const view_type: vk.VkImageViewType = switch (desc.dimension) {
             .@"2d" => vk.VK_IMAGE_VIEW_TYPE_2D,
             .@"2d_array" => vk.VK_IMAGE_VIEW_TYPE_2D_ARRAY,
+            .@"3d" => vk.VK_IMAGE_VIEW_TYPE_3D,
         };
         const view = try imageView(dev, image, view_type, format, all(aspect));
         errdefer fns.vkDestroyImageView(dev, view, null);
@@ -1744,11 +1748,17 @@ pub const ComputePass = struct {
     }
 
     pub fn setBindGroup(self: *ComputePass, group: BindGroup) void {
+        // What was drawn before may still read them.
+        if (group.images) memoryBarrier(self.cmd, vk.VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | vk.VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, vk.VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0);
         fns.vkCmdBindDescriptorSets(self.cmd, vk.VK_PIPELINE_BIND_POINT_COMPUTE, group.layout, 0, 1, &group.set, 0, null);
     }
 
     pub fn dispatch(self: *ComputePass, groups: u32) void {
         fns.vkCmdDispatch(self.cmd, groups, 1, 1);
+    }
+
+    pub fn dispatchIndirect(self: *ComputePass, args: Buffer, offset: u64) void {
+        fns.vkCmdDispatchIndirect(self.cmd, args.handle, offset);
     }
 
     /// Makes the pass's writes visible to downstream indirect draws, shaders, compute and transfers.
@@ -1835,8 +1845,10 @@ const copy_src: Use = .{ .layout = vk.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, .sta
 const copy_dst: Use = .{ .layout = vk.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, .stages = vk.VK_PIPELINE_STAGE_TRANSFER_BIT, .access = vk.VK_ACCESS_TRANSFER_WRITE_BIT };
 
 /// The layout a texture rests in between the passes and copies that use it otherwise, so layouts need no
-/// tracking: sampled textures are in the layout their bind groups name, render targets in their attachment layout.
+/// tracking: textures that compute writes stay in the one layout for it, sampled ones are in theirs, render targets in their
+/// attachment layout.
 fn resting(t: Texture) Use {
+    if (t.usage.storage) return .{ .layout = vk.VK_IMAGE_LAYOUT_GENERAL, .stages = shader_stages, .access = vk.VK_ACCESS_SHADER_READ_BIT | vk.VK_ACCESS_SHADER_WRITE_BIT };
     if (t.usage.sampled) return .{ .layout = vk.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, .stages = shader_stages, .access = vk.VK_ACCESS_SHADER_READ_BIT };
     if (t.usage.render_target) return if (t.format == .depth32_float) depth_target else color_target;
     return .{ .layout = vk.VK_IMAGE_LAYOUT_GENERAL, .stages = vk.VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, .access = vk.VK_ACCESS_MEMORY_READ_BIT | vk.VK_ACCESS_MEMORY_WRITE_BIT };
@@ -1873,6 +1885,7 @@ fn vkFormat(format: gpu.TextureFormat) vk.VkFormat {
         .rgba8_unorm_srgb => vk.VK_FORMAT_R8G8B8A8_SRGB,
         .rgba16_float => vk.VK_FORMAT_R16G16B16A16_SFLOAT,
         .rg16_float => vk.VK_FORMAT_R16G16_SFLOAT,
+        .r32_float => vk.VK_FORMAT_R32_SFLOAT,
         .r32_uint => vk.VK_FORMAT_R32_UINT,
         .r16_uint => vk.VK_FORMAT_R16_UINT,
         .depth32_float => vk.VK_FORMAT_D32_SFLOAT,
@@ -1931,6 +1944,7 @@ fn descriptorType(kind: gpu.Binding) vk.VkDescriptorType {
         .texture => vk.VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
         .sampler => vk.VK_DESCRIPTOR_TYPE_SAMPLER,
         .rays => vk.VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,
+        .image => vk.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
     };
 }
 
