@@ -19,11 +19,11 @@ Space stops and starts the film; the arrows go a shot back or on. `--view N` is 
 | `alps.py` | The snowed-in range and its closer pieces, from survey heights as square numpy arrays |
 | `gear.py`, then `dress.py` | People in winter clothes, what a skier sees of himself, skis and poles, a sledge, a pack; those who ride and their machines |
 | `suit.py`, `rider.py`, then `wear.py` | Those who ride, stand by, fly and hang: a body posed on its machine, hands closed on the grips, cloth thrown into folds; then their helmets, glasses, boots, prints, wings and harness |
-| `decal.py`, then `close.py` and `man.py` | A motorbike, and the man on it, half a metre before the lens: our own prints as pictures, then each part with its bolts, seams and wear, his cloth thrown into folds as he sits down. `baked.py` bakes the wear into their textures |
+| `decal.py`, then `close.py` and `man.py` | A motorbike, and the man on it, half a metre before the lens, and the front of a mountain bike as its rider sees it: our own prints as pictures, then each part with its bolts, seams and wear, his cloth thrown into folds as he sits down. `baked.py` bakes the wear into their textures |
 | `scan.py`, then `sculpt.py` with `SCANS` set to its folder | A scanned rock as seen straight on, laid by `sculpt.py` on the blocks, snow and dug earth it cuts and heaps by hand |
 | `laden.py` | The snow on firs and rocks, and lumps to throw; `test_laden.py` tests it |
 | `lot.py` | The ramps, the lot they stand on, its crane, stands, cars and clutter |
-| `earth.py` | Dirt and ochre earth to ride on, the hills about it, and where its plants grow (`earth.bin`), from survey heights |
+| `earth.py` | Dirt and ochre earth to ride on, the hills about it, weeds in flower, a banner and a tank, and where its plants grow (`earth.bin`), from survey heights |
 | `fjord.py` | A road along the side of a deep valley, a summit, a bay in a wall of rock over a fjord, the land round them, and where the road and its plants are (`fjord.bin`), from survey heights |
 
 The range's closer pieces are 160 m across. Their middles, in metres east and south of the range's, are where `src/snow.zig` has its shots:
@@ -37,4 +37,4 @@ The range's closer pieces are 160 m across. Their middles, in metres east and so
 | `wood` | 1204 | -1196 | pillow fall, rock gully, powder forest |
 | `field` | -2076 | 3450 | snow vehicle, snow tow |
 
-From [Poly Haven](https://polyhaven.com/license) (CC0): `fir_sapling_medium`, `fir_tree_01`, `namaqualand_boulder_03`; for dirt and ramps also the plants and rocks that `build.zig` lists, and in `textures/` the pictures `red_dirt_mud_01`, `rocky_trail_02`, `sandstone_cracks`, `lichen_rock`, `leafy_grass`, `aerial_grass_rock`, `aerial_rocks_02`, `aerial_rocks_04`, `rock_face_03`, `mossy_rock`, `asphalt_01`, `dirt_floor` and `walnut_veneer`, and for `scan.py` the scan `rock_face_02`. From [ambientCG](https://ambientcg.com) (CC0): Snow006, Snow009A, Snow010A. The people are the MakeHuman project's base mesh, and some of its community's skins and brows (CC0), in clothes of our own.
+From [Poly Haven](https://polyhaven.com/license) (CC0): `fir_sapling_medium`, `fir_tree_01`, `namaqualand_boulder_03`; for dirt and ramps also the plants and rocks that `build.zig` lists, and in `textures/` the pictures `red_dirt_mud_01`, `rocky_trail_02`, `sandstone_cracks`, `lichen_rock`, `leafy_grass`, `aerial_grass_rock`, `aerial_rocks_02`, `aerial_rocks_04`, `rock_face_03`, `mossy_rock`, `asphalt_01`, `dirt_floor`, `brown_mud_dry`, `rocks_ground_02` and `walnut_veneer`, and for `scan.py` the scan `rock_face_02`. From [ambientCG](https://ambientcg.com) (CC0): Snow006, Snow009A, Snow010A. The people are the MakeHuman project's base mesh, and some of its community's skins and brows (CC0), in clothes of our own.

@@ -90,7 +90,7 @@ fn earth(s: *Stage, piece: Piece) !bool {
     if (piece != .ochre) try s.app.setFinish((try s.model(@tagName(piece))).?, 1, .{ .vary = 1.7, .specular = 0.12 });
     if (piece == .edge) try s.app.setFinish((try s.model("edge")).?, 2, .{ .specular = 0.4 });
     const turn = turned(-at[5], 0, 0);
-    _ = try s.use("hills", .ground, .{ .position = -math.rotate(turn, V{ at[2], at[3], at[4] }), .scale = 1, .rotation = turn });
+    _ = try s.use(if (piece == .hump) "hills_dry" else "hills", .ground, .{ .position = -math.rotate(turn, V{ at[2], at[3], at[4] }), .scale = 1, .rotation = turn });
     var rest = all[i + 6 + samples * samples ..][0 .. 6 * @as(usize, @intFromFloat(at[1]))];
     while (rest.len > 0) : (rest = rest[6..]) {
         _ = try s.use(plants[@intFromFloat(rest[0])], .ground, .{ .position = .{ rest[1], rest[2], rest[3] }, .scale = rest[4], .rotation = turned(rest[5], 0, 0) });
@@ -192,10 +192,10 @@ pub fn hillJump(s: *Stage) !void {
 /// Up a dirt jump on a red bike, over it, and along the ridge behind another.
 pub fn bikeRidge(s: *Stage) !void {
     s.sun(39, 37, .{ .cirrus = 1, .cirrus_cover = 0.78 });
-    s.environment.exposure -= 1.4;
-    s.environment.grade.white = .{ 1.08, 1, 0.95 };
-    s.environment.grade.saturation = 1.48;
-    s.environment.grade.power = .{ 1.30, 1.22, 1.18 };
+    s.environment.exposure -= 1.3;
+    s.environment.grade.white = .{ 1.10, 1, 0.96 };
+    s.environment.grade.saturation = 1.45;
+    s.environment.grade.power = .{ 1.26, 1.16, 1.13 };
     s.app.renderer.shadows.reach.near = 5;
     if (!try earth(s, .hump)) return;
     const W = struct {
@@ -253,7 +253,7 @@ pub fn bikeRidge(s: *Stage) !void {
             }
         }
     };
-    for (0..5) |i| try s.app.setFinish((try s.model("hump")).?, @intCast(i), .{ .vary = 2, .specular = 0.3 });
+    for (0..7) |i| try s.app.setFinish((try s.model("hump")).?, @intCast(i), .{ .vary = 2, .specular = 0.3 });
     _ = try s.use("banner", .ground, .{ .position = .{ -2.0, 8.6, -38.2 }, .scale = 1, .rotation = turned(-12, 0, 8) });
     _ = try s.use("tank", .ground, .{ .position = .{ 7.3, height(7.3, -21.4), -21.4 }, .scale = 1, .rotation = turned(24, 0, 0) });
     var wood = s.shape();

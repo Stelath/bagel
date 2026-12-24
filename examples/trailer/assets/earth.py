@@ -120,8 +120,8 @@ def hump():
         if x < 8.3 + 0.8 * np.sin(z / 2) + 7.5 * smooth(-24, -14, z) or z < -112 and x < 18: continue
         if all((x - a) ** 2 + (z - b) ** 2 > (1.45 + 0.03 * x) ** 2 for a, b in spots): spots.append((x, z))
     x, z = np.array(spots).T; k = r.choice([PLANTS.index(q) for q in ('lucida_a', 'lucida_a', 'lucida_b', 'lucida_b', 'lucida_c', 'karoo_l')], len(x)); wood = np.stack([k.astype(float), x, h(x, z) - 0.25, z, r.uniform(1.5, 2.5, len(x)), r.uniform(0, 360, len(x))], 1)
-    verge = lambda x, z: grassy(x, z) & (off(x, z) > 0); bloom = lambda x, z: verge(x, z) * smooth(14, 6, off(x, z)) * (0.35 + 0.65 * smooth(-0.6, 0.6, N1(x, z, 6)))
-    return p, shape, 260, [beyond(r, p, 14000, 260, 650), wood, scattered(r, 46000, (-32, 18, -90, 4), h, lambda x, z: verge(x, z) * smooth(20, 10, off(x, z)) * 0.85 + 0.35 * (grassy(x, z) & (x > 0)), ['hay_e', 'hay_d', 'hay_e', 'hay_d', 'grass_mid_a'], (1.4, 2.8)),
+    verge = lambda x, z: grassy(x, z) & (off(x, z) > -0.4); bloom = lambda x, z: verge(x, z) * smooth(14, 6, off(x, z)) * (0.35 + 0.65 * smooth(-0.6, 0.6, N1(x, z, 6)))
+    return p, shape, 260, [beyond(r, p, 32000, 260, 650), wood, scattered(r, 46000, (-32, 18, -90, 4), h, lambda x, z: verge(x, z) * smooth(20, 10, off(x, z)) * 0.85 + 0.35 * (grassy(x, z) & (x > 0)), ['hay_e', 'hay_d', 'hay_e', 'hay_d', 'grass_mid_a'], (1.4, 2.8)),
         scattered(r, 26000, (-28, 2, -100, 4), h, bloom, ['mustard_a', 'mustard_b'], (1.1, 1.8)), scattered(r, 1300, (-60, -12, -110, 8), h, lambda x, z: smooth(9, 14, off(x, z) + 2.5 * N2(x, z, 7)) * 0.75, ['karoo_m', 'karoo_s', 'lucida_c', 'lucida_e', 'karoo_l'], (0.7, 1.5)), scattered(r, 3000, (-125, 125, -128, 60), h, lambda x, z: (np.hypot(x + 4, 0.5 * (z + 50)) > 46) * np.where(x > 0, 0.85, 0.3 * smooth(-0.8, 0.5, N1(x, z, 26))), ['karoo_l', 'oak', 'karoo_m'], (0.8, 1.6))]
 
 
@@ -137,7 +137,9 @@ def loose_earth(out, shape):
     down = smooth(2.4, 0.6, np.abs(x - 1.0) + 1.6 * e) * smooth(-32.5, -35, z) * 0.55; ridden = np.maximum.reduce([smooth(2.1, 1.3, np.abs(t) + e) * smooth(0.25, -0.05, heap), smooth(1.7, 0.8, np.abs(x + 0.3) + 2 * e) * (a > b) * smooth(LIP + 0.2, LIP + 0.9, z), down])
     on_heap = np.clip(smooth(-0.25, 0.25, heap + e) + 0.7 * (crumb - stony), 0, 1); ridden = smooth(0.30, 0.70, ridden + 0.5 * (trod - np.where(on_heap > 0.5, crumb, stony)) + 0.12 * N2(x, z, 0.06) + 0.30 * N4(x, z * 0.12, 0.13) * (z > LIP))
     h = h + (0.105 * (crumb - 0.5) * on_heap + 0.085 * (stony - 0.5) * (1 - on_heap)) * (1 - ridden) + (0.045 * (trod - 0.5) + (0.020 * N4(x, z * 0.08, 0.10) + 0.035 * N3(x, z * 0.10, 0.38)) * ((z > LIP) + 0.8 * (z < -32.5) * (heap > 0.05))) * ridden; v, n, f, _ = sheet(np.stack([x, h, z], -1), np.stack([x, along], -1)); assert n[:, 1].mean() > 0
-    stuffs = [(surface(TEXTURES, 'brown_mud_dry', 4096, (0.50, 0.56, 0.82), 1.2, 1.75), 1.9, (on_heap > 0.5) & (ridden < 0.5)), (surface(TEXTURES, 'rocks_ground_02', 4096, (0.80, 0.78, 0.84), 1.2, 1.25, lambda c: c / (1 + c.mean(-1, keepdims=True) / 0.16), 0.8), 2.6, (on_heap <= 0.5) & (ridden < 0.5)), (surface(TEXTURES, 'dirt_floor', 4096, (0.42, 0.54, 0.74), 1.5, 1.05), 2.07, ridden >= 0.5)]; place = np.stack([x, along], -1).reshape(-1, 2); c = f[:, 0]
+    # Redder where another load was tipped.
+    rust = N1(x, z, 4.5) + 0.5 * N2(x, z, 1.3) + 0.5 * N3(x, z, 0.25) + 1.2 * (crumb - 0.5) > 0.55
+    stuffs = [(surface(TEXTURES, 'brown_mud_dry', 4096, (0.50, 0.56, 0.82), 1.2, 1.75), 1.9, (on_heap > 0.5) & (ridden < 0.5) & ~rust), (surface(TEXTURES, 'rocks_ground_02', 4096, (0.80, 0.78, 0.84), 1.2, 1.25, lambda c: c / (1 + c.mean(-1, keepdims=True) / 0.16), 0.8), 2.6, (on_heap <= 0.5) & (ridden < 0.5) & ~rust), (surface(TEXTURES, 'rocks_ground_02', 2048, (1.30, 0.72, 0.62), 1.2, 1.25, lambda c: c / (1 + c.mean(-1, keepdims=True) / 0.16), 0.8), 2.6, (on_heap <= 0.5) & (ridden < 0.5) & rust), (surface(TEXTURES, 'brown_mud_dry', 2048, (0.98, 0.70, 0.80), 1.2, 1.75), 1.9, (on_heap > 0.5) & (ridden < 0.5) & rust), (surface(TEXTURES, 'dirt_floor', 4096, (0.42, 0.54, 0.74), 1.5, 1.05), 2.07, ridden >= 0.5)]; place = np.stack([x, along], -1).reshape(-1, 2); c = f[:, 0]
     for m, wide, where in stuffs: k = where.reshape(-1)[c] & (bare.reshape(-1)[c] > 0); used, index = np.unique(f[k], return_inverse=True); out.of.setdefault(id(m), []); out.add(m, (v[used], n[used], index.reshape(-1, 3), place[used] / wide))
     r = np.random.default_rng(62); kinds = [lot.pebble(r, 2 if k < 6 else 1) for k in range(22)]; many = []; m = stuffs[0][0]
     while len(many) < 34000:
@@ -165,8 +167,8 @@ def mustard():
             for _ in range(r.integers(3, 6)):
                 k = r.integers(3, 6); b = r.uniform(0, 2 * np.pi); tip = path[k] + np.array([np.cos(b) * 0.4, 1, np.sin(b) * 0.4]) * r.uniform(0.06, 0.20); out.add(green, lot.pipe([path[k], (path[k] + tip) / 2 + [np.cos(b) * 0.01, 0, np.sin(b) * 0.01], tip], 0.0013, 4), 0.3); tips.append(tip)
             for tip in tips:
-                for _ in range(r.integers(9, 15)):
-                    c = tip + r.normal(size=3) * [0.020, 0.030, 0.020]; b = r.uniform(0, 1.57); up = np.array([r.normal() * 0.4, 1, r.normal() * 0.4]); up /= np.linalg.norm(up)
+                for _ in range(r.integers(15, 25)):
+                    c = tip + r.normal(size=3) * [0.028, 0.040, 0.028]; b = r.uniform(0, 1.57); up = np.array([r.normal() * 0.4, 1, r.normal() * 0.4]); up /= np.linalg.norm(up)
                     for q in range(4): way = np.cross(up, [np.cos(b + q * 1.571), 0.01, np.sin(b + q * 1.571)]); blade(c, way / np.linalg.norm(way), up, 0.019, 0.019, gold)
             for _ in range(3): k = r.integers(0, 3); b = r.uniform(0, 2 * np.pi); way = np.array([np.cos(b), r.uniform(0.1, 0.9), np.sin(b)]); way /= np.linalg.norm(way); blade(path[k], way, np.cross(np.cross(way, [0, 1.0, 0]), way) + 1e-3, r.uniform(0.05, 0.11), 0.018, leaf)
         out.write(f'mustard_{name}')
@@ -233,17 +235,18 @@ def beyond(rng, p, n, size, far, wide=62):
     return np.stack([rng.choice([PLANTS.index(q) for q in ('karoo_l', 'oak', 'karoo_m', 'oak')], m).astype(float), x, p.around(x, z) - 0.3, z, rng.uniform(1.0, 2.4, m), rng.uniform(0, 360, m)], 1)
 
 
-def hills():
-    """The country: grass on its slopes, dark brush in its gullies and on its shaded sides, bare where it is steep."""
+def hills(dry=False):
+    """The country: grass on its slopes, dark brush in its gullies and on its shaded sides, bare where it is steep; `dry` with the grass gone to straw and single shrubs in it."""
     n = 4096; d = ACROSS / n; brush, bare, broad, spots = growth()
-    grass = np.float32((0.255, 0.190, 0.082)) + np.float32((0.060, 0.030, 0.016)) * np.clip(broad + 0.6 * spots, -2, 2.5)[..., None]; c = grass * (1 - brush[..., None]) + np.float32((0.036, 0.044, 0.020)) * (0.75 + 0.30 * np.clip(spots, -1.5, 2))[..., None] * brush[..., None]; c = c * (1 - bare[..., None]) + np.float32((0.20, 0.135, 0.085)) * (1 + 0.15 * np.clip(spots, -2, 2))[..., None] * bare[..., None]
+    grass, dark = (np.float32(q) for q in (((0.225, 0.168, 0.072), (0.036, 0.044, 0.020)) if dry else ((0.150, 0.138, 0.056), (0.060, 0.072, 0.028)))); grass = grass + (np.float32((0.060, 0.030, 0.016)) if dry else np.float32((0.045, 0.026, 0.014))) * np.clip(broad + 0.6 * spots, -2, 2.5)[..., None]; c = grass * (1 - brush[..., None]) + dark * (0.75 + 0.30 * np.clip(spots, -1.5, 2))[..., None] * brush[..., None]; c = c * (1 - bare[..., None]) + np.float32((0.20, 0.135, 0.085)) * (1 + 0.15 * np.clip(spots, -2, 2))[..., None] * bare[..., None]
+    if dry: shrub = cv2.GaussianBlur((np.random.default_rng(8).uniform(size=(n, n)) < 0.05 + 0.10 * brush).astype(np.float32), (0, 0), 0.55)[..., None]; c = c * (1 - 0.35 * np.clip(-spots, 0, 1.5))[..., None]; c = c * (1 - shrub) + dark * 1.1 * shrub
     m = {'color': glb.png(glb.srgb(c)), 'normal': relief(0.35 * spots * (0.4 + brush), 0.35), 'roughness': 0.95, 'metallic': 0}
     k = 1200; c = (np.arange(k) / (k - 1) - 0.5) * ACROSS; x, z = np.meshgrid(c, c); y = country(x, z) 
     # Out of the way of the pieces that lie on it.
     for name, f in PIECES.items(): p, _, size, _ = f(); q = np.hypot(x - p.at[0], z - p.at[1]); y -= 7 * smooth(size * 0.48, size * 0.44, q) + 40 * smooth(size * 0.42, size * 0.34, q)
     out = Parts(); out.add(m, sheet(np.stack([x, y, z], -1), np.stack([x, z], -1) / ACROSS + 0.5, flip=True)); u, v = np.meshgrid(*[np.sign(q) * np.abs(q) ** 2 * 60000 for q in [np.linspace(-1, 1, 240)] * 2]); far = np.maximum(np.abs(u), np.abs(v))
     # Hills without end past it, so that no edge shows.
-    w = float(np.median(DEM)) - 90 - 400 * smooth(ACROSS * 0.49, ACROSS * 0.40, far) + 130 * N1(u, v, 5200) + 60 * N2(u, v, 1700); out.add(m, sheet(np.stack([u, w, v], -1), np.stack([u, v], -1) / ACROSS + 0.5, flip=True)); out.write('hills')
+    w = float(np.median(DEM)) - 90 - 400 * smooth(ACROSS * 0.49, ACROSS * 0.40, far) + 130 * N1(u, v, 5200) + 60 * N2(u, v, 1700); out.add(m, sheet(np.stack([u, w, v], -1), np.stack([u, v], -1) / ACROSS + 0.5, flip=True)); out.write('hills_dry' if dry else 'hills')
 
 
 def pebbles():
@@ -262,7 +265,7 @@ def props():
     n = 1024; v, u = np.mgrid[0:n, 0:n] / n; q = np.hypot((u - 0.5) * 1.6, v - 0.40); c = np.zeros((n, n, 3), np.float32) + np.float32((0.012, 0.012, 0.014)); ring = smooth(0.25, 0.24, q) * smooth(0.105, 0.115, q)
     c = c * (1 - ring[..., None]) + np.float32((0.62, 0.27, 0.06)) * (1 - 1.2 * np.abs(q - 0.18))[..., None] * ring[..., None]; r = np.random.default_rng(5)
     for _ in range(90): a, d = r.uniform(0, 2 * np.pi), r.uniform(0.135, 0.225); cv2.ellipse(c, (int(n * (0.5 + d * np.cos(a) / 1.6)), int(n * (0.40 + d * np.sin(a)))), (5, 10), float(r.uniform(0, 180)), 0, 360, (0.80, 0.70, 0.48), -1, cv2.LINE_AA)
-    text(c, 'BAGEL', (n * 0.17, n * 0.90), n * 0.19, (0.62, 0.62, 0.60)); dust = np.clip(0.05 + 0.05 * lot.lumps(n, 9, (3, 1), (20, 0.5), (90, 0.4)), 0, 0.5)[..., None]; cloth = lot.painted(c * (1 - dust) + np.float32((0.16, 0.12, 0.08)) * dust, np.full((64, 64), 0.75, np.float32))
+    text(c, 'BAGEL', (n * 0.16, n * 0.88), n * 0.15, (0.62, 0.62, 0.60)); dust = np.clip(0.05 + 0.05 * lot.lumps(n, 9, (3, 1), (20, 0.5), (90, 0.4)), 0, 0.5)[..., None]; cloth = lot.painted(c * (1 - dust) + np.float32((0.16, 0.12, 0.08)) * dust, np.full((64, 64), 0.75, np.float32))
     u, v = np.meshgrid(np.linspace(-1, 1, 60), np.linspace(0, 1, 40)); z = 0.03 * np.sin(4 * u + 2 * v) * (1 - u * u) + 0.012 * np.sin(11 * u - 5 * v) * (1 - u * u); p = np.stack([0.46 * u, 1.75 - 0.58 * v - 0.03 * (1 - u * u) * (1 - v), z], -1); uv = np.stack([(u + 1) / 2, v], -1); cane = lot.plain((0.03, 0.03, 0.03), 0.5); out = Parts()
     front = sheet(p, uv, flip=True); out.add(cloth, front); out.add(cloth, (front[0] - front[1] * 0.002, -front[1], front[2][:, ::-1], np.stack([1 - front[3][:, 0], front[3][:, 1]], 1)))
     for s in (-1, 1): out.add(cane, lot.pipe([(0.465 * s, -0.4, 0), (0.465 * s, 1.80, 0)], 0.011, 10))
@@ -282,7 +285,7 @@ def props():
 def write(name):
     earth = dict(jump=('red_dirt_mud_01', (1.05, 1.42, 1.55)), hump=('rocky_trail_02', (0.62, 0.80, 1.02)), edge=('red_dirt_mud_01', (0.95, 0.82, 0.62)), trail=('rocky_trail_02', (1.40, 1.02, 0.74)), ochre=('sandstone_cracks', (0.80, 0.80, 0.56)))[name]
     p, shape, size, _ = PIECES[name](); near = {'edge': 34, 'trail': 40, 'ochre': 60}.get(name, 56); mid = {'jump': -12, 'hump': -14, 'ochre': -16, 'edge': -4}.get(name, -4)
-    grown = ('sandstone_cracks', 4096, (0.46, 0.44, 0.36)) if name == 'ochre' else ('leafy_grass', 2048, (0.24, 0.36, 0.21) if name == 'jump' else (0.40, 0.46, 0.44))
+    grown = ('sandstone_cracks', 4096, (0.46, 0.44, 0.36)) if name == 'ochre' else ('leafy_grass', 2048, (0.24, 0.36, 0.21) if name == 'jump' else (0.62, 0.63, 0.60))
     soil, green = surface(TEXTURES, earth[0], 4096, earth[1]), surface(TEXTURES, *grown); field_ = arena() if name == 'edge' else None; out = Parts(); out.of = {id(m): [] for m in (soil, green, field_) if m}
     # `loose_earth` lies over it there.
     under = lambda x, y, z, bare: y - 0.5 * (np.abs(x + 1.75) < 15) * (np.abs(z + 28.75) < 29) * (bare > 0) * (name == 'hump')
@@ -297,7 +300,7 @@ def write(name):
 
 
 if __name__ == '__main__':
-    for name in sys.argv[4:] or [*PIECES, 'hills', 'pebbles', 'mustard', 'props']: props() if name == 'props' else hills() if name == 'hills' else pebbles() if name == 'pebbles' else mustard() if name == 'mustard' else write(name)
+    for name in sys.argv[4:] or [*PIECES, 'hills', 'hills_dry', 'pebbles', 'mustard', 'props']: props() if name == 'props' else hills(True) if name == 'hills_dry' else hills() if name == 'hills' else pebbles() if name == 'pebbles' else mustard() if name == 'mustard' else write(name)
     with open(f'{OUT}/earth.bin', 'wb') as f:
         for name, make in PIECES.items():
             p, shape, size, plants = make(); x, z = grid(120, 384); plants = np.concatenate(plants); np.float32([120, len(plants), p.at[0], p.zero, p.at[1], np.degrees(p.a)]).tofile(f); shape(x, z)[0].astype('<f4').tofile(f); plants.astype('<f4').tofile(f); print(name, len(plants), 'plants')
