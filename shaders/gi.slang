@@ -1268,10 +1268,8 @@ float4 fs_gloss(float4 position : SV_Position) : SV_Target {
 #ifdef RAYS
     if (id < VOXEL_BASE && !mirrors(id, local, dist, n, alpha)) return float4(0, 0, 0, -dist);
     // Where it blurs what it shows, every other square of pixels looks, in turns.
-    if (params.history != 0 && alpha > BLURRY && ((gp.x >> 1) + (gp.y >> 1) + int(params.frame)) & 1) {
-        float4 kept = pastGloss(local, p, plane);
-        if (kept.w > 0.5) return float4(kept.rgb, dist);
-    }
+    float4 kept = params.history != 0 && alpha > BLURRY ? pastGloss(local, p, plane) : 0;
+    if (kept.w > 0.5 && ((gp.x >> 1) + (gp.y >> 1) + int(params.frame)) & 1) return float4(kept.rgb, dist);
 #endif
     float3 t, b;
     basis(n, t, b);
@@ -1282,12 +1280,31 @@ float4 fs_gloss(float4 position : SV_Position) : SV_Target {
     float3 r = reflect(local / dist, h);
     r = normalize(r + max(0.02 - dot(r, n), 0) * n);
 #ifdef RAYS
-    float3 met, facing;
-    float own;
+    // What has just come into view has no past to steady one ray: more of them, the brightest of which count for less.
+    uint many = alpha > BLURRY && kept.w < 0.24 ? 8 : 1;
+    float usual = 0, age;
+    if (many > 1) usual = luminance(lookLight(px, p, n, dist, age).rgb) + rooms.shut;
+    float3 light = 0;
+    float reach = 0, all = 0;
     for_gloss = true;
-    float3 from = rayStart(p, n, dist, r, own);
-    float3 light = lightAlong(from, own, r, alpha + params.gloss_factor / view.proj_px, frac(float3(u, u.x + 0.5) * float3(97, 89, 83)), met, facing);
-    float reach = length(met - p);
+    for (uint i = 0; i < many; i++) {
+        if (i > 0) {
+            float2 v = frac(u + float2(0.7548777, 0.5698403) * float(i) * 7);
+            sincos(2 * PI * v.y, s, c);
+            r = reflect(local / dist, normalize(n + alpha * sqrt(v.x / (1.1 - v.x)) * (t * c + b * s)));
+            r = normalize(r + max(0.02 - dot(r, n), 0) * n);
+        }
+        float3 met, facing;
+        float own;
+        float3 from = rayStart(p, n, dist, r, own);
+        float3 one = lightAlong(from, own, r, alpha + params.gloss_factor / view.proj_px, frac(float3(u, u.x + 0.5 + 0.37 * float(i)) * float3(97, 89, 83)), met, facing);
+        float w = many > 1 ? usual / (usual + luminance(one)) : 1;
+        light += w * one;
+        reach += w * length(met - p);
+        all += w;
+    }
+    light /= max(all, 1e-6);
+    reach /= max(all, 1e-6);
 #else
     Kept kept;
     // Along the ray itself out of the cells the surface lies in, so that it does not start past the far side of a gap.

@@ -60,9 +60,9 @@ pub const Settings = struct {
     rooms: bool = false,
     /// Metres a side of the finest level's cells: how small a thing may be and still shade and light what is round it.
     scale: f32 = 1,
-    /// Rays each gathered texel sends out for that in hardware, where the device can trace them; 0 for none, which costs
-    /// nothing. Set it before the first frame. Right on average but still grainy, so off unless asked for.
-    rays: u32 = 0,
+    /// Rays each gathered texel sends out for that in hardware, where the device can trace them (elsewhere, and at 0, the
+    /// cells do it alone). Set it before the first frame.
+    rays: u32 = 2,
     /// Spacing in render pixels for the near-field gather.
     bounce_stride: u32 = 2,
     indoors: Indoors = .{},
