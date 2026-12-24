@@ -623,6 +623,16 @@ test "layouts match slangc's reflection" {
         const sea = try parse("sea", format);
         defer sea.deinit();
         try expectLayout(@import("sea.zig").Uniform, sea.value, "sea");
+        const born = try parse("grainborn", format);
+        defer born.deinit();
+        const grains = @import("grains.zig");
+        try expectLayout(grains.Flight, born.value, "flight");
+        try expectLayout(grains.SourceRow, born.value, "sources");
+        try expectLayout(grains.Grain, born.value, "grains");
+        const fly = try parse("grainfly", format);
+        defer fly.deinit();
+        try expectLayout(grains.SolidRow, fly.value, "solids");
+        try expectLayout(grains.Landing, fly.value, "landings");
         const sides = try parse("livesides", format);
         defer sides.deinit();
         try expectLayout(@import("live.zig").Uniform, sides.value, "live");

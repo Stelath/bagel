@@ -1,0 +1,178 @@
+// Draws grains into sums that shaders/grainlay.slang lays over the picture: how much each hides of the pixels it goes over
+// while the shutter is open, and the light it sends from there. Adding does not care which comes first, so nothing is
+// sorted. One too small to see hides its share of a pixel, so none flicker. Those many pixels wide are only lit here
+// and left to shaders/grainlarge.slang.
+import shared;
+import sky;
+import shadow;
+import lighting;
+import shading;
+import drops;
+import grain;
+
+ConstantBuffer<Flight> flight;
+ConstantBuffer<View> view;
+ConstantBuffer<View> before; // the last frame's
+Texture2D<float> depth; // the scene's, reversed
+StructuredBuffer<Grain> grains;
+RWStructuredBuffer<Atomic<uint>> sums;
+RWStructuredBuffer<uint> reached;
+RWStructuredBuffer<Atomic<uint>> tally;
+RWStructuredBuffer<LargeGrain> large;
+RWStructuredBuffer<uint2> large_tiles;
+
+/// Metres before the eye at which grains are gone.
+static const float NEAREST = 0.08;
+/// Pixels a grain may fill here, one thread for all.
+static const float MOST = 640;
+
+/// The share of a grain `ahead` metres off that shows at `p`, pixels.
+float shows(float2 p, float ahead, float radius) {
+    float d = depth.Load(int3(int2(p * flight.scene / view.size), 0));
+    if (d <= 0) return 1;
+    return saturate(1.5 + (view.near / d - ahead) / (radius + 0.002 * ahead));
+}
+
+void lay(uint2 p, float hidden, float3 light, float loose) {
+    uint i = sumAt(p, flight.tiles);
+    float thick = -log(1 - min(hidden, 0.996));
+    // Rounded up or down by the grain's own number, so that the faintest count as much as they should.
+    uint t = uint(thick * THICK_UNIT + loose);
+    if (t == 0) return;
+    uint2 tile = p / GRAIN_TILE;
+    reached[tile.y * flight.tiles.x + tile.x] = flight.stamp;
+    uint3 l = uint3(min(light, 400) * (float(t) / THICK_UNIT * LIGHT_UNIT) + loose);
+    sums[i].add(t);
+    sums[i + 1].add(l.r);
+    sums[i + 2].add(l.g);
+    sums[i + 3].add(l.b);
+}
+
+/// How bright a ball of matter that scatters light evenly off its face looks on the whole, against a white card's 1, with
+/// `c` the cosine between the ways to the sun and to the eye.
+float ball(float c) {
+    float a = acos(clamp(c, -1, 1));
+    return 2.0 / 3.0 * (sin(a) + (PI - a) * c) / PI;
+}
+
+/// The flash of a grain's faces: three, that turn slowly as it flies and stand still where it lies.
+float flash(Grain g, float3 between) {
+    uint seed = g.seed;
+    float3 axis = anyWay(seed);
+    float turn = lies(g) ? 0 : ageOf(g) * (1 + 2.5 * random(seed));
+    float s, c;
+    sincos(turn, s, c);
+    float most = 0;
+    [unroll] for (uint k = 0; k < 3; k++) {
+        float3 n = anyWay(seed);
+        n = n * c + cross(axis, n) * s + axis * dot(axis, n) * (1 - c);
+        most = max(most, abs(dot(n, between)));
+    }
+    return smoothstep(0.991, 0.999, most);
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void cs_main(uint3 id : SV_DispatchThreadID) {
+    if (id.x >= flight.total) return;
+    Grain g = grains[id.x];
+    float radius = radiusOf(g);
+    if (radius <= 0) return;
+    float3 away = g.at - view.eye.xyz;
+    float4 clip = projectRelative(view, away);
+    float ahead = clip.w;
+    if (ahead < NEAREST) return;
+    GrainKind k = flight.kinds[kindOf(g)];
+    float age = ageOf(g);
+    float there = smoothstep(NEAREST, 3 * NEAREST, ahead) * (lies(g) ? saturate(3 * (1 - age / k.look.w)) : saturate(5 * (1 - age / k.look.z)));
+    float4 last = projectRelative(before, g.at - velocityOf(g) * flight.seconds - before.eye.xyz);
+    float2 now = (clip.xy / clip.w * float2(0.5, -0.5) + 0.5) * view.size;
+    float2 was = last.w > NEAREST ? (last.xy / last.w * float2(0.5, -0.5) + 0.5) * view.size : now;
+    float2 half = 0.5 * flight.open * (now - was);
+    half *= min(1, 0.1 * view.size.y / max(length(half), 1e-3));
+    float px = radius * view.proj_px / ahead;
+    float2 lo = now - abs(half) - px - 1;
+    float2 hi = now + abs(half) + px + 1;
+    if (any(hi < 0) || any(lo >= view.size) || there <= 0) return;
+
+    float3 to_eye = normalize(-away);
+    float3 to_sun = sky.sun_direction.xyz;
+    float c = dot(to_eye, to_sun);
+    float4 air = airTo(g.at);
+    float3 sun = sky.sun_illuminance.rgb * sunAt(view.eye.xyz, g.at);
+    float3 around = giAt(g.at);
+    float3 pale = k.colour.rgb / PI;
+    float loose = hash01(uint2(g.seed, 0), 5);
+
+    if (px < 3) {
+        float phase = lerp(ball(c) / PI, 0.85 * hgPhase(0.72, -c) + 0.15 * hgPhase(-0.2, -c), k.look.x);
+        float3 light = k.colour.rgb * (sun * phase + around / PI);
+        if (k.look.y > 0) light += sun * (k.look.y * 0.9 * flash(g, normalize(to_eye + to_sun)));
+        light = seenThrough(air, light);
+        if (px < 1) {
+            float way = 2 * length(half);
+            uint steps = uint(clamp(ceil(way), 1, 96));
+            float share = there * PI * px * px / float(steps);
+            [loop] for (uint n = 0; n < steps; n++) {
+                float2 p = now + half * ((2 * float(n) + 1) / float(steps) - 1);
+                if (any(p < 1) || any(p >= view.size - 1)) continue;
+                float some = share * shows(p, ahead, radius);
+                if (some <= 0) continue;
+                float2 corner = floor(p - 0.5);
+                float2 f = p - 0.5 - corner;
+                uint2 q = uint2(corner);
+                lay(q, some * (1 - f.x) * (1 - f.y), light, loose);
+                lay(q + uint2(1, 0), some * f.x * (1 - f.y), light, loose);
+                lay(q + uint2(0, 1), some * (1 - f.x) * f.y, light, loose);
+                lay(q + uint2(1, 1), some * f.x * f.y, light, loose);
+            }
+            return;
+        }
+        int2 from = int2(max(lo, 0));
+        int2 to = int2(min(hi, view.size - 1));
+        [loop] for (int y = from.y; y <= to.y; y++)
+            [loop] for (int x = from.x; x <= to.x; x++) {
+                float2 q;
+                float2 p = float2(x, y) + 0.5;
+                float hidden = there * hides(p, now - half, now + half, px, q);
+                if (hidden > 0.002) lay(uint2(x, y), hidden * shows(p, ahead, radius), light, loose);
+            }
+        return;
+    }
+
+    LargeGrain l;
+    float3x3 axes = float3x3(normalize(view.ray_x.xyz), normalize(view.ray_y.xyz), -normalize(view.ray_z.xyz));
+    l.way = float4(now - half, now + half);
+    l.size = float4(px, 1 / ahead, radius, there);
+    l.sun = float4(pale * sun, lies(g) ? hash01(uint2(g.seed, 0), 6) * 6.28 : age * (2 + 6 * hash01(uint2(g.seed, 0), 6)));
+    l.above = float4(pale * lerp(around, skyIrradiance(float3(0, 1, 0)), 0.5), 0);
+    l.below = float4(pale * lerp(around, skyIrradiance(float3(0, -1, 0)), 0.5) + pale * sun * 0.06, 0);
+    l.air = air;
+    l.to_sun = float4(mul(axes, to_sun), float(g.seed & 0xffff));
+    l.up = float4(mul(axes, float3(0, 1, 0)), 0);
+    int2 from = int2(max(lo, 0));
+    int2 to = int2(min(hi, view.size - 1));
+    float2 wide = float2(to - from + 1);
+    if (wide.x * wide.y <= MOST) {
+        [loop] for (int y = from.y; y <= to.y; y++)
+            [loop] for (int x = from.x; x <= to.x; x++) {
+                float2 q;
+                float2 p = float2(x, y) + 0.5;
+                float hidden = there * hides(p, l.way.xy, l.way.zw, px, q);
+                if (hidden <= 0.002) continue;
+                hidden *= shows(p, ahead, radius);
+                if (hidden <= 0.002) continue;
+                float4 lump = lumpAt(l, q * float2(1, -1));
+                if (lump.a > 0.002) lay(uint2(x, y), hidden * lump.a, lump.rgb, loose);
+            }
+        return;
+    }
+    uint2 first = uint2(from) / GRAIN_TILE;
+    uint2 count = uint2(to) / GRAIN_TILE - first + 1;
+    uint slot = tally[TALLY_LARGE].add(1);
+    if (slot >= MAX_LARGE) return;
+    large[slot] = l;
+    uint base = tally[TALLY_TILES].add(count.x * count.y);
+    [loop] for (uint n = 0; n < count.x * count.y; n++)
+        if (base + n < MAX_LARGE_TILES) large_tiles[base + n] = uint2(slot, (first.y + n / count.x) * flight.tiles.x + first.x + n % count.x);
+}

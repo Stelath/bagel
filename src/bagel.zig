@@ -197,6 +197,11 @@ pub const falling = @import("world_format").falling;
 /// A mark pressed into the ground, for `App.drawMarks`.
 pub const Mark = @import("render/marks.zig").Mark;
 
+/// Loose matter that flies, falls and lies about, for `App.drawGrains`, `App.throwGrains` and `App.setSolids`.
+pub const GrainKind = @import("render/grains.zig").Kind;
+pub const GrainSource = @import("render/grains.zig").Source;
+pub const Solid = @import("render/grains.zig").Solid;
+
 /// A pane of glass, for `App.drawPanes`.
 pub const Pane = @import("render/panes.zig").Pane;
 
@@ -639,6 +644,22 @@ pub const App = struct {
     /// `lighter` times as light.
     pub fn drawMarks(self: *App, marks: []const Mark, stamps: []const u8, side: u32, lighter: f32) !void {
         try self.renderer.drawMarks(self.allocator, marks, stamps, side, lighter);
+    }
+
+    /// Makes room for grains of snow, dust, sand and the like of `kinds`, at most 8 and a million grains in all, in place of
+    /// any before. They cost nothing while none are about.
+    pub fn drawGrains(self: *App, kinds: []const GrainKind) !void {
+        try self.renderer.drawGrains(kinds);
+    }
+
+    /// Throws grains in the next frame, from up to 64 sources; a source that keeps throwing is given every frame.
+    pub fn throwGrains(self: *App, source: GrainSource) void {
+        self.renderer.grains.?.throw(source);
+    }
+
+    /// What grains meet besides what is seen: up to 64 boxes and balls, in place of any before.
+    pub fn setSolids(self: *App, solids: []const Solid) void {
+        self.renderer.grains.?.setSolids(solids);
     }
 
     /// Draws panes of glass, in place of any drawn before. `dirt` is a square map of RGBA texels, sRGB, that they share:

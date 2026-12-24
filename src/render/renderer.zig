@@ -55,6 +55,7 @@ const glass_layer = @import("glass.zig");
 const falls = @import("falls.zig");
 const pane_layer = @import("panes.zig");
 const marks_layer = @import("marks.zig");
+const grain_layer = @import("grains.zig");
 const live = @import("live.zig");
 const sea_layer = @import("sea.zig");
 const world_format = @import("world_format");
@@ -300,6 +301,9 @@ pub const Renderer = struct {
     falls: ?falls.Falls = null,
     /// Marks in the ground, from `drawMarks` on.
     marks: ?marks_layer.Marks = null,
+    /// Loose matter in the air and lying about, from `drawGrains` on.
+    grains: ?grain_layer.Grains = null,
+    grain_tone: ?struct { picture: gpu.Texture, group: gpu.BindGroup } = null,
     /// Panes of glass, from `drawPanes` on.
     panes: ?pane_layer.Panes = null,
     /// What they bind, made again with the targets and when light indoors goes on or off.
@@ -665,6 +669,7 @@ pub const Renderer = struct {
         if (self.water) |*w| w.deinit(allocator);
         if (self.panes) |*g| g.deinit(self.device, allocator);
         if (self.marks) |*m| m.deinit(self.device);
+        if (self.grains) |*g| g.deinit(self.device);
         if (self.glass) |*g| g.deinit(allocator);
         if (self.falls) |*f| f.deinit(allocator);
         if (self.grass) |*g| g.deinit(allocator);
@@ -756,6 +761,13 @@ pub const Renderer = struct {
         try t.setMarks(self.device, new.squares, sky_bindings, self.sky.resources());
         if (self.marks) |*m| m.deinit(self.device);
         self.marks = new;
+    }
+
+    /// Makes room for grains of `kinds`, in place of any before.
+    pub fn drawGrains(self: *Renderer, grains: []const grain_layer.Kind) !void {
+        const new: grain_layer.Grains = try .init(self.device, grains, &sky_bindings);
+        if (self.grains) |*g| g.deinit(self.device);
+        self.grains = new;
     }
 
     /// Where the strands land in the live water they stir it.
@@ -1054,6 +1066,10 @@ pub const Renderer = struct {
             d.writeBuffer(stream.args, 0, std.mem.asBytes(&args));
         }
 
+        const grainy = if (self.grains) |*g| g.about() else false;
+        if (self.grains) |*g| if (!grainy) g.forget();
+        if (grainy) try self.grains.?.move(d, frame, self, environment, @import("lens.zig").smeared(environment.lens.shutter, self.frame_seconds));
+
         // First of all: its passes wait for each other, and here they do so beside the last frame's end.
         const wet = if (self.water) |*w| w.prepare(d, view, environment.seconds) else false;
         if (wet) self.water.?.live.draw(self, frame, self.water.?.indices, self.water.?.args, self.water.?.chunks.len);
@@ -1246,14 +1262,19 @@ pub const Renderer = struct {
             tone_group = try self.taa.draw(d, frame, unjittered, scene, depth, environment.exposureScale() * light_unit, self.tone_pipeline, self.tone_buffer, self.meter.adapted, moving, self.frame_seconds);
             if (self.taa.native != null) self.label(@tagName(self.taa.method));
         }
+        var from = if (self.taa.on) self.taa.resolved() else scene;
         if (lens) |l| {
-            var from = if (self.taa.on) self.taa.resolved() else scene;
             if (self.taa.on and self.taa.wants_motion) {
                 from = try l.smear(d, frame, from, self.taa.motion.?.texture, depth, size);
                 for (0..2) |_| self.label("motion blur");
             }
+            if (grainy) from = try self.grains.?.draw(d, frame, self, unjittered, from, targets.depth, size, weather);
             if (environment.lens.glare > 0) for (0..try l.spread(d, frame, scene, depth, from)) |_| self.label("glare");
             tone_group = try l.toneGroup(d, self.tone_buffer, from, self.meter.adapted);
+        } else if (grainy) {
+            from = try self.grains.?.draw(d, frame, self, unjittered, from, targets.depth, size, weather);
+            if (self.grain_tone == null or !std.meta.eql(self.grain_tone.?.picture, from)) self.grain_tone = .{ .picture = from, .group = try d.createBindGroup(self.tone_pipeline, &.{ .{ .buffer = self.tone_buffer }, .{ .texture = from }, .{ .buffer = self.meter.adapted } }) };
+            tone_group = self.grain_tone.?.group;
         }
         pass = frame.beginRenderPass(.{});
         self.label("tone");
