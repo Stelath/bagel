@@ -49,6 +49,9 @@ pub const Taa = struct {
     method: gpu.Upscaler = .taa,
     native: ?Native = null,
     motion_pipeline: ?gpu.RenderPipeline = null,
+    /// Draws `motion` whatever the method, for the blur of what moves. The renderer sets it each frame.
+    wants_motion: bool = false,
+    motion: ?Motion = null,
     transforms: ?gpu.Buffer = null,
     transform_capacity: usize = 0,
     transform_count: u32 = 0,
@@ -77,12 +80,17 @@ pub const Taa = struct {
         method: gpu.Upscaler,
         size: [2]u32,
         out: [2]u32,
-        motion: gpu.Texture,
         output: gpu.Texture,
         tone: gpu.BindGroup,
+    };
+
+    /// How far each of the scene's pixels has come since the last frame, `rg16_float`: its way back, in pixels.
+    const Motion = struct {
+        size: [2]u32,
+        texture: gpu.Texture,
         group: ?gpu.BindGroup = null,
-        depth: gpu.Texture,
-        resources: WindResources,
+        depth: gpu.Texture = undefined,
+        resources: WindResources = undefined,
     };
 
     const History = struct {
@@ -190,27 +198,16 @@ pub const Taa = struct {
         const out = d.size();
         const size = self.sceneSize(out);
         if (self.native) |n| if (n.method != self.method or !std.meta.eql(n.out, out) or !std.meta.eql(n.size, size) or self.fixed != null) {
-            d.destroyTexture(n.motion);
             d.destroyTexture(n.output);
             self.native = null;
             self.cut();
         };
         if (self.method != .taa and self.fixed == null and self.native == null) {
             if (@hasDecl(gpu.Device, "prepareTemporal") and d.prepareTemporal(self.method, size)) {
-                if (self.motion_pipeline == null) self.motion_pipeline = try d.createRenderPipeline(.{
-                    .module = try d.createShaderModule(@embedFile("shaders/taa_motion")),
-                    .vertex_entry = "vs_main",
-                    .fragment_entry = "fs_main",
-                    .color_format = .rg16_float,
-                    .cull_mode = .none,
-                    .bindings = &([_]gpu.Binding{ .uniform, .texture, .texture } ++ wind_bindings[bindings.len..].*),
-                });
-                const motion = try d.createTexture(.{ .width = size[0], .height = size[1], .format = .rg16_float, .usage = .{ .render_target = true, .sampled = true } });
-                errdefer d.destroyTexture(motion);
                 const output = try d.createTexture(.{ .width = out[0], .height = out[1], .format = .rgba16_float, .usage = .{ .storage = true, .sampled = true, .render_target = true } });
                 errdefer d.destroyTexture(output);
                 const group = try d.createBindGroup(tone, &.{ .{ .buffer = tone_uniform }, .{ .texture = output }, .{ .buffer = adapted } });
-                self.native = .{ .method = self.method, .motion = motion, .output = output, .tone = group, .out = out, .size = size, .resources = undefined, .depth = depth };
+                self.native = .{ .method = self.method, .output = output, .tone = group, .out = out, .size = size };
                 std.log.info("{t}: {d}x{d} -> {d}x{d}", .{ self.method, size[0], size[1], out[0], out[1] });
             } else {
                 std.log.warn("{t} unavailable on this device or size; using Bagel TAA", .{self.method});
@@ -245,22 +242,12 @@ pub const Taa = struct {
             .motion_count = .{ self.transform_count, 0, 0, 0 },
             .water = if (wind) |w| w.water else @splat(0),
         }));
+        if (self.native != null or self.wants_motion) try self.drawMotion(d, frame, size, depth, wind.?);
         const tone_group = if (self.native) |*n| native: {
-            const resources = wind.?.resources;
-            if (n.group == null or !std.meta.eql(depth, n.depth) or !std.meta.eql(n.resources, resources)) {
-                n.group = try d.createBindGroup(self.motion_pipeline.?, &([_]gpu.Resource{ .{ .buffer = self.uniform }, .{ .texture = wind.?.opaque_scene }, .{ .texture = depth } } ++ resources));
-                n.depth = depth;
-                n.resources = resources;
-            }
-            var pass = frame.beginRenderPass(.{ .color = .{ .texture = n.motion } });
-            pass.setPipeline(self.motion_pipeline.?);
-            pass.setBindGroup(n.group.?);
-            pass.draw(3, 1);
-            pass.end();
             if (@hasDecl(gpu.Frame, "temporal")) try frame.temporal(.{
                 .color = scene,
                 .depth = depth,
-                .motion = n.motion,
+                .motion = self.motion.?.texture,
                 .output = n.output,
                 .size = size,
                 .jitter = .{ -o[0], -o[1] },
@@ -287,6 +274,34 @@ pub const Taa = struct {
         self.last_wind = if (wind) |w| w.wind else .{};
         self.index +%= 1;
         return tone_group;
+    }
+
+    fn drawMotion(self: *Taa, d: *gpu.Device, frame: *gpu.Frame, size: [2]u32, depth: gpu.Texture, wind: Wind) !void {
+        if (self.motion_pipeline == null) self.motion_pipeline = try d.createRenderPipeline(.{
+            .module = try d.createShaderModule(@embedFile("shaders/taa_motion")),
+            .vertex_entry = "vs_main",
+            .fragment_entry = "fs_main",
+            .color_format = .rg16_float,
+            .cull_mode = .none,
+            // All but the live water's flow, which it does not follow.
+            .bindings = &([_]gpu.Binding{ .uniform, .texture, .texture } ++ wind_bindings[bindings.len .. wind_bindings.len - 1].*),
+        });
+        if (self.motion) |m| if (!std.meta.eql(m.size, size)) {
+            d.destroyTexture(m.texture);
+            self.motion = null;
+        };
+        if (self.motion == null) self.motion = .{ .size = size, .texture = try d.createTexture(.{ .width = size[0], .height = size[1], .format = .rg16_float, .usage = .{ .render_target = true, .sampled = true } }) };
+        const m = &self.motion.?;
+        if (m.group == null or !std.meta.eql(depth, m.depth) or !std.meta.eql(wind.resources, m.resources)) {
+            m.group = try d.createBindGroup(self.motion_pipeline.?, &([_]gpu.Resource{ .{ .buffer = self.uniform }, .{ .texture = wind.opaque_scene }, .{ .texture = depth } } ++ wind.resources[0 .. wind.resources.len - 1].*));
+            m.depth = depth;
+            m.resources = wind.resources;
+        }
+        var pass = frame.beginRenderPass(.{ .color = .{ .texture = m.texture } });
+        pass.setPipeline(self.motion_pipeline.?);
+        pass.setBindGroup(m.group.?);
+        pass.draw(3, 1);
+        pass.end();
     }
 
     /// What the last `draw` wrote, which the tone pass reads.

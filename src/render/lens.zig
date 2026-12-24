@@ -3,6 +3,8 @@
 //!
 //! - Depth of field (shaders/blur.slang, blurtiles.slang, blurgather.slang), before the anti-aliasing: four passes, at
 //!   half the scene's size but the last.
+//! - Motion blur, over the anti-aliased picture: two passes (shaders/smear.slang) along the motion that the anti-aliasing
+//!   finds (`Taa.motion`).
 //! - Glare: the anti-aliased picture halved down to under 16 rows and added up again (shaders/glare.slang), and the
 //!   sun's own, which is too bright for the scene's target, drawn from its true light by the share of its disc in sight
 //!   (shaders/glaresun.slang).
@@ -28,6 +30,8 @@ const sun_spread = 1.0 / (2 * std.math.pi * @log(1.0 / sun_radius));
 /// The largest blur's radius, as a share of the picture's height.
 /// shortcut: nearer things blur no more than this; spread the samples over smaller sizes of the scene if a game needs it.
 const blur_most = 0.03;
+/// Half the longest smear of what moves, as a share of the picture's height.
+const smear_most = 0.04;
 
 pub const Lens = struct {
     uniform: gpu.Buffer,
@@ -42,6 +46,8 @@ pub const Lens = struct {
     tiles: gpu.ComputePipeline,
     gather: gpu.RenderPipeline,
     over: gpu.RenderPipeline,
+    smear_tiles: gpu.ComputePipeline,
+    smear_over: gpu.RenderPipeline,
     /// The tone pass reads it while there is no glare.
     black: gpu.Texture,
     frame: u32 = 0,
@@ -50,6 +56,7 @@ pub const Lens = struct {
     eyes: Eyes,
     glare: ?Glare = null,
     field: ?Field = null,
+    smeared: ?Smeared = null,
     /// By the texture each reads.
     down_groups: Groups = .{},
     sun_groups: Groups = .{},
@@ -74,6 +81,17 @@ pub const Lens = struct {
         coc_groups: Groups = .{},
         tile_group: gpu.BindGroup,
         gather_group: gpu.BindGroup,
+        over_groups: Groups = .{},
+    };
+
+    /// The motion blur's, for one motion texture and one size of the surface.
+    const Smeared = struct {
+        motion: gpu.Texture,
+        size: [2]u32,
+        tiles: gpu.Buffer,
+        tile_groups: u32,
+        tile_group: gpu.BindGroup,
+        texture: gpu.Texture,
         over_groups: Groups = .{},
     };
 
@@ -112,6 +130,8 @@ pub const Lens = struct {
             .tiles = try d.createComputePipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/blurtiles")), .entry = "cs_main", .workgroup_size = 64, .bindings = &.{ .uniform, .texture, .storage } }),
             .gather = try pass(d, try d.createShaderModule(@embedFile("shaders/blurgather")), "fs_gather", .rgba16_float, .none, &.{ .uniform, .texture, .storage }),
             .over = try pass(d, field, "fs_over", .rgba16_float, .none, &.{ .uniform, .texture, .texture, .texture, .texture }),
+            .smear_tiles = try d.createComputePipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/smear_tiles")), .entry = "cs_main", .workgroup_size = 64, .bindings = &.{ .uniform, .texture, .storage } }),
+            .smear_over = try pass(d, try d.createShaderModule(@embedFile("shaders/smear")), "fs_main", .rgba16_float, .none, &.{ .uniform, .texture, .texture, .storage, .texture }),
             .black = try d.createTexture(.{ .width = 1, .height = 1, .format = .rgba16_float, .usage = .{ .sampled = true, .copy_dst = true } }),
         };
         d.writeTexture(l.black, 0, 0, &@as([8]u8, @splat(0)));
@@ -127,8 +147,10 @@ pub const Lens = struct {
     pub fn forget(self: *Lens, d: *gpu.Device) void {
         if (self.glare) |g| for (g.levels[0..g.count]) |t| d.destroyTexture(t);
         if (self.field) |f| for ([_]gpu.Texture{ f.half, f.gathered, f.blurred }) |t| d.destroyTexture(t);
+        if (self.smeared) |s| d.destroyTexture(s.texture);
         self.glare = null;
         self.field = null;
+        self.smeared = null;
         self.down_groups = .{};
         self.sun_groups = .{};
         self.tone_groups = .{};
@@ -189,7 +211,7 @@ pub const Lens = struct {
             .grain_cell = @max(1.4 * rows, 1),
             .frame = self.frame,
             // Smears show while the camera moves, and the few samples' noise while it stands.
-            .bend = .{ l.distortion, std.math.pow(f32, @as(f32, @floatFromInt(out[0])) / @as(f32, @floatFromInt(out[1])), 2), 0, 0 },
+            .bend = .{ l.distortion, std.math.pow(f32, @as(f32, @floatFromInt(out[0])) / @as(f32, @floatFromInt(out[1])), 2), smeared(l.shutter, seconds), @max(1, smear_most * @as(f32, @floatFromInt(size[1]))) },
             // Over a tenth of a second.
             .eyes = if (e.eyes) |eyes| .{ eyes.bright, eyes.dark, eyes.white, if (cut) 1 else 1 - @exp(-10 * @max(seconds, 0.001)) } else @splat(0),
             .blur_follow = if (self.last) |last| if (std.meta.eql(last, view.unjittered)) 0.2 else 1 else 0,
@@ -235,6 +257,41 @@ pub const Lens = struct {
         draw(frame, f.gathered, .clear, self.gather, f.gather_group);
         draw(frame, f.blurred, .clear, self.over, over_group);
         return f.blurred;
+    }
+
+    /// `picture`, the frame's at the surface's size, with what moved smeared along its way; `motion` and `depth` are the
+    /// scene's, `size` theirs. Two passes.
+    pub fn smear(self: *Lens, d: *gpu.Device, frame: *gpu.Frame, picture: gpu.Texture, motion: gpu.Texture, depth: gpu.Texture, size: [2]u32) !gpu.Texture {
+        const out = d.size();
+        if (self.smeared) |s| if (!std.meta.eql(s.motion, motion) or !std.meta.eql(s.size, out)) {
+            d.destroyTexture(s.texture);
+            self.smeared = null;
+            self.down_groups = .{};
+            self.tone_groups = .{};
+        };
+        if (self.smeared == null) {
+            const tile: u32 = @intFromFloat(@ceil(@max(1, smear_most * @as(f32, @floatFromInt(size[1])))));
+            const count = ((size[0] + tile - 1) / tile) * ((size[1] + tile - 1) / tile);
+            // shortcut: buffers stay until the device goes, a few KB for each size of the scene.
+            const tiles = try d.createBuffer(.{ .size = count * 8, .usage = .{ .storage = true } });
+            self.smeared = .{
+                .motion = motion,
+                .size = out,
+                .tiles = tiles,
+                .tile_groups = (count + 63) / 64,
+                .tile_group = try d.createBindGroup(self.smear_tiles, &.{ .{ .buffer = self.uniform }, .{ .texture = motion }, .{ .buffer = tiles } }),
+                .texture = try d.createTexture(.{ .width = out[0], .height = out[1], .format = .rgba16_float, .usage = .{ .render_target = true, .sampled = true } }),
+            };
+        }
+        const s = &self.smeared.?;
+        const over = try s.over_groups.get(d, self.smear_over, picture, &.{ .{ .buffer = self.uniform }, .{ .texture = motion }, .{ .texture = depth }, .{ .buffer = s.tiles }, .{ .texture = picture } });
+        var compute = frame.beginComputePass();
+        compute.setPipeline(self.smear_tiles);
+        compute.setBindGroup(s.tile_group);
+        compute.dispatch(s.tile_groups);
+        compute.end();
+        draw(frame, s.texture, .clear, self.smear_over, over);
+        return s.texture;
     }
 
     /// Spreads the light of `picture`, the frame's at the surface's size, and looks for the sun in `scene`. Returns how
@@ -284,6 +341,11 @@ fn draw(frame: *gpu.Frame, to: gpu.Texture, load: gpu.LoadOp, pipeline: gpu.Rend
     pass.end();
 }
 
+/// The share of the way since the last frame, `seconds` ago, that is gone while the shutter is open.
+fn smeared(shutter: f32, seconds: f32) f32 {
+    return if (seconds > 0) @min(shutter / seconds, 1) else 0;
+}
+
 fn vec4(v: math.Vec3, w: f32) [4]f32 {
     return .{ v[0], v[1], v[2], w };
 }
@@ -307,4 +369,10 @@ test "the sun's glare adds up to the light taken for it, and a lens or grade is 
     try std.testing.expect(Lens.wanted(e));
     e = .{ .lens = .{ .distortion = 0.02 } };
     try std.testing.expect(Lens.wanted(e));
+    e = .{ .lens = .{ .shutter = 1.0 / 48.0 } };
+    try std.testing.expect(Lens.wanted(e));
+    try std.testing.expectApproxEqAbs(@as(f32, 0.625), smeared(1.0 / 48.0, 1.0 / 30.0), 1e-6);
+    // A frame shorter than the shutter's time smears all the way from the last, and one that takes no time not at all.
+    try std.testing.expectEqual(@as(f32, 1), smeared(1.0 / 48.0, 1.0 / 60.0));
+    try std.testing.expectEqual(@as(f32, 0), smeared(1.0 / 48.0, 0));
 }

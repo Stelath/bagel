@@ -102,11 +102,14 @@ pub const Lens = struct {
     distortion: f32 = 0,
     /// Stops the corners are darker than the middle.
     vignette: f32 = 0,
+    /// Seconds the shutter is open for each picture, and what moves smears over the way it goes meanwhile, at most from one
+    /// frame to the next: 1/48 as a film's, 1/200 for a hint of it, 0 for none. Needs the anti-aliasing over time.
+    shutter: f32 = 0,
     /// Film grain, moving each frame: its standard deviation in the mid-tones, as a share of the display's range.
     grain: f32 = 0,
 
     pub fn on(l: Lens) bool {
-        return l.glare > 0 or l.aperture > 0 or l.softness > 0 or l.corner_softness > 0 or l.distortion != 0 or l.vignette > 0 or l.grain > 0;
+        return l.glare > 0 or l.aperture > 0 or l.softness > 0 or l.corner_softness > 0 or l.distortion != 0 or l.vignette > 0 or l.shutter > 0 or l.grain > 0;
     }
 };
 
@@ -162,6 +165,11 @@ pub const Weather = struct {
     fog_shadow_range: f32 = 0,
     fog_base: f32 = 0,
     fog_falloff: f32 = 60,
+    /// The colour of the light the fog has from the sky and the ground, against grey: blue where shade lies under clear
+    /// air. What it has from the sun keeps the sun's.
+    fog_tint: Vec3 = @splat(1),
+    /// How much of the sun's light it scatters: less where a thick wood shades more of it than the shadows show.
+    fog_sun: f32 = 1,
     /// Mist: a second, thinner layer near the ground, as the fog.
     mist_density: f32 = 0,
     mist_base: f32 = 0,
@@ -181,7 +189,10 @@ pub const Weather = struct {
     /// Field by field, `a` at 0 and `b` at 1. The wind's direction takes the shorter way round.
     pub fn blend(a: Weather, b: Weather, t: f32) Weather {
         var w: Weather = undefined;
-        inline for (@typeInfo(Weather).@"struct".field_names) |name| @field(w, name) = std.math.lerp(@field(a, name), @field(b, name), t);
+        inline for (@typeInfo(Weather).@"struct".field_names) |name| {
+            const x = @field(a, name);
+            @field(w, name) = std.math.lerp(x, @field(b, name), if (@TypeOf(x) == Vec3) @as(Vec3, @splat(t)) else t);
+        }
         const turn = std.math.atan2(@sin(b.wind_direction - a.wind_direction), @cos(b.wind_direction - a.wind_direction));
         w.wind_direction = a.wind_direction + turn * t;
         return w;
@@ -257,6 +268,75 @@ pub const Weather = struct {
     }
 };
 
+/// A light that stands somewhere: a bulb, a torch, a window's glow. Drawn by the package `bagel.lamps`. It casts no
+/// shadow, so give it no more `reach` than its room, or a way to face.
+pub const Lamp = struct {
+    position: Vec3,
+    /// Candela straight ahead: a 60 W bulb gives 65 every way, a candle 1.
+    light: Vec3 = .{ 80, 63, 44 },
+    /// Metres from its middle to its edge. A larger one lights softer what is close, and shines broader in what is glossy.
+    radius: f32 = 0.03,
+    /// Metres it lights things within, fading towards them.
+    reach: f32 = 10,
+    /// The way it shines, of any length, as a flat lamp or a window does; null for all round.
+    facing: ?Vec3 = null,
+    /// Radians either side of `facing` that it shines: up to a quarter turn for a flat lamp, less for a spotlight.
+    spread: f32 = std.math.pi / 2.0,
+    /// How strongly it shows in what is glossy: 0 for one that only fills in the dark and should not be found out.
+    highlight: f32 = 1,
+
+    /// Metres from `eye` to the nearest thing it can light.
+    fn away(l: Lamp, eye: Vec3) f32 {
+        return @max(0, math.length(l.position - eye) - l.reach);
+    }
+};
+
+/// A box of dusty air, a room's: the sun's shafts show in it, and motes glint there. Drawn by the package `bagel.dust`.
+pub const Dust = struct {
+    centre: Vec3,
+    /// Metres from the centre to each side.
+    half: Vec3,
+    /// What it scatters of the light through it, per metre: 0.02 in a dusty hall, 0.3 to show a shaft a hand long.
+    density: f32 = 0.05,
+    /// Motes per cubic metre large enough to see one by one, 0 for none.
+    motes: f32 = 0,
+    /// Metres from the middle of the largest mote to its edge; most are a third of it. Larger than life, for real ones
+    /// glint: a room some metres across needs about the default to show any, a hollow half of it.
+    mote_radius: f32 = 0.002,
+
+    fn away(d: Dust, eye: Vec3) f32 {
+        return math.length(@max(@abs(eye - d.centre) - d.half, splat(0)));
+    }
+};
+
+/// The things of `all` nearest `eye`, as many as `out` holds, nearest first.
+/// shortcut: those behind the camera count too; leave them out when a game has more in sight than fit.
+pub fn nearest(comptime T: type, all: []const T, eye: Vec3, out: []T) []T {
+    var count: usize = 0;
+    for (all) |x| {
+        var i = count;
+        while (i > 0 and out[i - 1].away(eye) > x.away(eye)) i -= 1;
+        if (i == out.len) continue;
+        count = @min(count + 1, out.len);
+        std.mem.copyBackwards(T, out[i + 1 .. count], out[i .. count - 1]);
+        out[i] = x;
+    }
+    return out[0..count];
+}
+
+test "the lamps kept are those whose light is nearest, however far they stand" {
+    const lamps = [_]Lamp{ .{ .position = .{ 9, 0, 0 }, .reach = 1 }, .{ .position = .{ 3, 0, 0 }, .reach = 1 }, .{ .position = .{ 30, 0, 0 }, .reach = 29 }, .{ .position = .{ 5, 0, 0 }, .reach = 1 } };
+    var room: [2]Lamp = undefined;
+    const kept = nearest(Lamp, &lamps, splat(0), &room);
+    try std.testing.expectEqual(@as(usize, 2), kept.len);
+    try std.testing.expectEqual(@as(f32, 30), kept[0].position[0]);
+    try std.testing.expectEqual(@as(f32, 3), kept[1].position[0]);
+    var all: [8]Lamp = undefined;
+    try std.testing.expectEqual(@as(f32, 9), nearest(Lamp, &lamps, splat(0), &all)[3].position[0]);
+    try std.testing.expectEqual(@as(usize, 0), nearest(Lamp, &.{}, splat(0), &all).len);
+    try std.testing.expectApproxEqAbs(@as(f32, 2), (Dust{ .centre = splat(0), .half = splat(1) }).away(.{ 0.5, 3, 0 }), 1e-6);
+}
+
 pub const Environment = struct {
     /// Hours of local solar time, 0 to 24; the sun is highest at 12.
     time_of_day: f32 = 12,
@@ -295,6 +375,10 @@ pub const Environment = struct {
     grade: Grade = .{},
     /// Null is a camera, and costs nothing.
     eyes: ?Eyes = null,
+    /// The lamps there are, the game's own to keep and change; the 16 whose light is nearest the camera are lit.
+    lamps: []const Lamp = &.{},
+    /// Where the air is dusty, likewise; the 4 nearest are drawn.
+    dust: []const Dust = &.{},
 
     /// Unit vector from the ground towards the sun.
     pub fn sunDirection(e: Environment) Vec3 {
@@ -347,7 +431,7 @@ pub const Environment = struct {
         const base = if (m.cover > 0) luminance(e.cloudBase()) * std.math.pi else 0;
         const sky = e.sun_illuminance * (skyIlluminance(sun) * (1 - m.cover) + base * m.cover);
         const ground = luminance(e.sunLight(0)) * @max(sun, 0) * m.share + sky;
-        return (splat(sky) + e.ground_albedo * splat(ground)) / splat(2 * std.math.pi);
+        return e.weather.fog_tint * (splat(sky) + e.ground_albedo * splat(ground)) / splat(2 * std.math.pi);
     }
 
     /// The radiance of the cloud layer's base per unit of the sun's illuminance outside the air: the sun's light and

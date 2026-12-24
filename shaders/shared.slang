@@ -352,6 +352,12 @@ struct Material {
     float3 through; // of each colour a leaf lets through, against USUALLY_THROUGH of what it reflects
     uint _pad;
     float4 wind; // how much it moves in the wind (src/render/wind.zig): x the bend, y the branches, z the flutter, w negative for stone weathering
+    // What the package `layered` makes of it (`Finish` in src/render/shared.zig); the other surfaces read none of it.
+    float4 coat; // rgb the light its clear coat passes each way, w how much of it there is
+    float4 cloth; // rgb the colour of its fuzz, w that fuzz's roughness
+    float4 skin; // rgb how far light spreads under it, or what comes through where `vary.z` is 1; w the coat's roughness
+    float4 glow; // rgb its own light, w above 0 where the red of its roughness texture says how much of all this there is
+    float4 vary; // x metres over which the package `varied` moves its textures, 0 for not; y metres of itself the sun shines into where there is `skin`; z 1 for a thin sheet; w how much less than usual it mirrors
 };
 
 /// What a leaf lets through for each part it reflects.
@@ -819,7 +825,7 @@ struct Lens {
     uint frame;
     float blur_follow; // the share of itself a blurred frame keeps through the anti-aliasing
     float4 eyes; // `Environment.eyes`: what is kept of bright and of dark regions' distance from the middle, the share of dim light's colour taken out, and the share of this frame's regions taken; all 0 without
-    float4 bend; // x: the share by which the corners are drawn smaller, y: the square of the width over the height
+    float4 bend; // x: the share by which the corners are drawn smaller, y: the square of the width over the height; z: the share of a frame's motion the shutter sees, w: half the longest smear, in the scene's pixels
 };
 
 struct Gi {
@@ -842,7 +848,8 @@ struct Gi {
     uint screen_bounce;
     float inverse_world;
     float2 jitter; // current scene sample offset in pixels
-    int4 probe_origin; // xyz first probe in two-metre cells, w enabled
+    int4 probe_origin; // xyz first probe in cells two of the finest wide, w enabled
+    float4 cell; // x metres a side of the finest level's cells, y 1 / x
 };
 
 /// Pixels of the scene along each side of a lookout's tile (shaders/lookouts.slang), and how many tiles there are; mirrored

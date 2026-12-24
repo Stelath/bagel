@@ -1,0 +1,164 @@
+//! Builds a mesh of several materials out of points, tubes, leaves and turned shapes, and writes it as glTF for
+//! `MeshSource`. `MeshSource.materials` gives each of its materials textures by name.
+
+const std = @import("std");
+
+/// Metres; y is up.
+pub const V = @Vector(3, f32);
+
+pub const Mesh = struct {
+    gpa: std.mem.Allocator,
+    positions: std.ArrayList([3]f32) = .empty,
+    normals: std.ArrayList([3]f32) = .empty,
+    uvs: std.ArrayList([2]f32) = .empty,
+    parts: std.ArrayList(Part) = .empty,
+
+    const Part = struct { material: []const u8, triangles: std.ArrayList([3]u32) = .empty };
+
+    /// Radians to corner `k` of `sides` round a thing. The last is the first again to the bit: a hair's breadth between
+    /// them, and the bake takes the seam for two open edges, which draw apart with distance.
+    pub fn around(k: usize, sides: usize) f32 {
+        return std.math.tau * @as(f32, @floatFromInt(k % sides)) / @as(f32, @floatFromInt(sides));
+    }
+
+    pub fn vertex(m: *Mesh, p: V, n: V, uv: [2]f32) !u32 {
+        try m.positions.append(m.gpa, p);
+        try m.normals.append(m.gpa, unit(n));
+        try m.uvs.append(m.gpa, uv);
+        return @intCast(m.positions.items.len - 1);
+    }
+
+    pub fn triangle(m: *Mesh, material: []const u8, t: [3]u32) !void {
+        for (m.parts.items) |*p| if (std.mem.eql(u8, p.material, material)) return p.triangles.append(m.gpa, t);
+        try m.parts.append(m.gpa, .{ .material = material });
+        try m.parts.items[m.parts.items.len - 1].triangles.append(m.gpa, t);
+    }
+
+    /// Two triangles of a grid whose rows are `across` + 1 vertices, the first at `first`.
+    pub fn cell(m: *Mesh, material: []const u8, first: u32, across: u32, x: u32, y: u32) !void {
+        const a = first + y * (across + 1) + x;
+        try m.triangle(material, .{ a, a + 1, a + across + 2 });
+        try m.triangle(material, .{ a, a + across + 2, a + across + 1 });
+    }
+
+    /// A tube along `points`, `radii` thick, of `sides` sides. The image runs along it, `scale` tiles a metre, once round.
+    pub fn tube(m: *Mesh, material: []const u8, points: []const V, radii: []const f32, sides: u32, scale: f32) !void {
+        const first: u32 = @intCast(m.positions.items.len);
+        var along: f32 = 0;
+        var side = unit(cross(points[1] - points[0], if (@abs(unit(points[1] - points[0])[1]) > 0.9) V{ 1, 0, 0 } else V{ 0, 1, 0 }));
+        for (points, radii, 0..) |p, r, i| {
+            const way = unit(points[@min(i + 1, points.len - 1)] - points[i -| 1]);
+            if (i > 0) along += @sqrt(dot(p - points[i - 1], p - points[i - 1]));
+            side = unit(side - way * splat(dot(side, way)));
+            const up = cross(way, side);
+            for (0..sides + 1) |k| {
+                const u = @as(f32, @floatFromInt(k)) / @as(f32, @floatFromInt(sides));
+                const n = side * splat(@cos(around(k, sides))) + up * splat(@sin(around(k, sides)));
+                _ = try m.vertex(p + n * splat(r), n, .{ u, -along * scale });
+            }
+        }
+        for (0..points.len - 1) |y| for (0..sides) |x| try m.cell(material, first, sides, @intCast(x), @intCast(y));
+    }
+
+    /// A leaf or a card: `size` wide and long from `at` along `way`, facing `face`, its tip bent down by `droop` and its
+    /// sides up by `fold`, both shares of its length, with the part `uv` (left, top, right, bottom) of the image on it.
+    pub fn leaf(m: *Mesh, material: []const u8, at: V, way: V, face: V, size: [2]f32, droop: f32, fold: f32, uv: [4]f32, rows: u32, columns: u32) !void {
+        try m.shaped(material, at, way, face, size, droop, fold, uv, rows, columns, struct {
+            fn whole(_: f32, _: f32) f32 {
+                return 1;
+            }
+        }.whole);
+    }
+
+    /// The same, cut to `outline`: how much of its half width it has at 0 to 1 along it, on its side -1 or 1. Cut out
+    /// of an image instead, it would be lit as a leaf deep in a tree's crown.
+    pub fn shaped(m: *Mesh, material: []const u8, at: V, way: V, face: V, size: [2]f32, droop: f32, fold: f32, uv: [4]f32, rows: u32, columns: u32, outline: fn (f32, f32) f32) !void {
+        const along = unit(way);
+        const across = unit(cross(along, face));
+        const out = cross(across, along);
+        const first: u32 = @intCast(m.positions.items.len);
+        for (0..rows + 1) |y| for (0..columns + 1) |x| {
+            const v = @as(f32, @floatFromInt(y)) / @as(f32, @floatFromInt(rows));
+            const share = 2 * @as(f32, @floatFromInt(x)) / @as(f32, @floatFromInt(columns)) - 1;
+            const u = share * outline(v, if (share < 0) -1 else 1);
+            const p = at + across * splat(0.5 * u * size[0]) + along * splat(v * size[1]) + out * splat(size[1] * (fold * u * u * @sin(std.math.pi * v) - droop * v * v));
+            const n = out - across * splat(2 * 2 * fold * u * @sin(std.math.pi * v) * size[1] / size[0]) + along * splat(2 * droop * v);
+            _ = try m.vertex(p, n, .{ uv[0] + (uv[2] - uv[0]) * 0.5 * (u + 1), uv[3] + (uv[1] - uv[3]) * v });
+        };
+        for (0..rows) |y| for (0..columns) |x| try m.cell(material, first, columns, @intCast(x), @intCast(y));
+    }
+
+    /// Turned round the y axis: `profile` is its half outline, x out and y up, from the bottom.
+    pub fn lathe(m: *Mesh, material: []const u8, profile: []const [2]f32, sides: u32, repeat: [2]f32) !void {
+        const first: u32 = @intCast(m.positions.items.len);
+        for (profile, 0..) |p, i| {
+            const a = profile[i -| 1];
+            const b = profile[@min(i + 1, profile.len - 1)];
+            for (0..sides + 1) |k| {
+                const u = @as(f32, @floatFromInt(k)) / @as(f32, @floatFromInt(sides));
+                const c = @cos(around(k, sides));
+                const s = -@sin(around(k, sides));
+                const slope = [2]f32{ b[1] - a[1], a[0] - b[0] };
+                _ = try m.vertex(.{ p[0] * c, p[1], p[0] * s }, .{ slope[0] * c, slope[1], slope[0] * s }, .{ u * repeat[0], -@as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(profile.len - 1)) * repeat[1] });
+            }
+        }
+        for (0..profile.len - 1) |y| for (0..sides) |x| try m.cell(material, first, sides, @intCast(x), @intCast(y));
+    }
+
+    /// `sheets` names the materials seen from both sides.
+    pub fn write(m: Mesh, io: std.Io, dir: std.Io.Dir, name: []const u8, sheets: []const []const u8) !void {
+        const a = m.gpa;
+        var lo: V = splat(std.math.inf(f32));
+        var hi: V = splat(-std.math.inf(f32));
+        for (m.positions.items) |p| {
+            lo = @min(lo, @as(V, p));
+            hi = @max(hi, @as(V, p));
+        }
+        const count = m.positions.items.len;
+        var bytes: std.ArrayList(u8) = .empty;
+        try bytes.appendSlice(a, std.mem.sliceAsBytes(m.positions.items));
+        try bytes.appendSlice(a, std.mem.sliceAsBytes(m.normals.items));
+        try bytes.appendSlice(a, std.mem.sliceAsBytes(m.uvs.items));
+        var prims: std.ArrayList(u8) = .empty;
+        var materials: std.ArrayList(u8) = .empty;
+        var views: std.ArrayList(u8) = .empty;
+        var accessors: std.ArrayList(u8) = .empty;
+        for (m.parts.items, 0..) |p, i| {
+            const comma: []const u8 = if (i == 0) "" else ", ";
+            const sheet = for (sheets) |s| {
+                if (std.mem.eql(u8, s, p.material)) break true;
+            } else false;
+            try prims.print(a, "{s}{{\"attributes\": {{\"POSITION\": 0, \"NORMAL\": 1, \"TEXCOORD_0\": 2}}, \"indices\": {d}, \"material\": {d}}}", .{ comma, 3 + i, i });
+            try materials.print(a, "{s}{{\"name\": \"{s}\", \"doubleSided\": {}}}", .{ comma, p.material, sheet });
+            try views.print(a, ", {{\"buffer\": 0, \"byteOffset\": {d}, \"byteLength\": {d}}}", .{ bytes.items.len, p.triangles.items.len * 12 });
+            try accessors.print(a, ", {{\"bufferView\": {d}, \"componentType\": 5125, \"count\": {d}, \"type\": \"SCALAR\"}}", .{ 3 + i, p.triangles.items.len * 3 });
+            try bytes.appendSlice(a, std.mem.sliceAsBytes(p.triangles.items));
+        }
+        const json = try std.fmt.allocPrint(a,
+            \\{{"asset": {{"version": "2.0"}}, "scene": 0, "scenes": [{{"nodes": [0]}}], "nodes": [{{"mesh": 0}}],
+            \\ "meshes": [{{"primitives": [{s}]}}], "materials": [{s}],
+            \\ "buffers": [{{"uri": "{s}.bin", "byteLength": {d}}}],
+            \\ "bufferViews": [{{"buffer": 0, "byteOffset": 0, "byteLength": {d}}}, {{"buffer": 0, "byteOffset": {d}, "byteLength": {d}}}, {{"buffer": 0, "byteOffset": {d}, "byteLength": {d}}}{s}],
+            \\ "accessors": [{{"bufferView": 0, "componentType": 5126, "count": {d}, "type": "VEC3", "min": [{d}, {d}, {d}], "max": [{d}, {d}, {d}]}},
+            \\  {{"bufferView": 1, "componentType": 5126, "count": {d}, "type": "VEC3"}}, {{"bufferView": 2, "componentType": 5126, "count": {d}, "type": "VEC2"}}{s}]}}
+        , .{ prims.items, materials.items, name, bytes.items.len, count * 12, count * 12, count * 12, count * 24, count * 8, views.items, count, lo[0], lo[1], lo[2], hi[0], hi[1], hi[2], count, count, accessors.items });
+        try dir.writeFile(io, .{ .sub_path = try std.fmt.allocPrint(a, "{s}.bin", .{name}), .data = bytes.items });
+        try dir.writeFile(io, .{ .sub_path = try std.fmt.allocPrint(a, "{s}.gltf", .{name}), .data = json });
+    }
+};
+
+fn splat(x: f32) V {
+    return @splat(x);
+}
+
+fn dot(a: V, b: V) f32 {
+    return @reduce(.Add, a * b);
+}
+
+fn cross(a: V, b: V) V {
+    return .{ a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0] };
+}
+
+fn unit(v: V) V {
+    return v / splat(@sqrt(dot(v, v)));
+}

@@ -1,4 +1,4 @@
-//! `bake-ground [--normal gl|dx] [--max-texture-size N] [--mean R,G,B] <metres> <base colour> <normal> <roughness> <height> <output> [depfile]`:
+//! `bake-ground [--normal gl|dx] [--max-texture-size N] [--mean R,G,B] [--material material.json] <metres> <base colour> <normal> <roughness> <height> <output> [depfile]`:
 //! bakes one ground set, the textures of one layer of a world's terrain, into the baked mesh format
 //! (src/render/baked.zig) through the mesh bake, so it shares its encoders, mip chains and limits. The set is a mesh
 //! of one tile: a square `metres` a side on y = 0 with texture coordinates 0 to 1, whose one material is the set:
@@ -14,7 +14,7 @@ const bake = @import("bake.zig");
 const png = @import("png.zig");
 const jpeg = @import("jpeg.zig");
 
-const usage = "usage: bake-ground [--normal gl|dx] [--max-texture-size N] [--mean R,G,B] <metres> <base colour> <normal> <roughness> <height> <output> [depfile]\n";
+const usage = "usage: bake-ground [--normal gl|dx] [--max-texture-size N] [--mean R,G,B] [--material material.json] <metres> <base colour> <normal> <roughness> <height> <output> [depfile]\n";
 
 /// One set as the bake takes it: the tile and its three textures.
 pub const Set = struct {
@@ -94,6 +94,7 @@ pub fn main(init: std.process.Init) !u8 {
     var max_texture_size: u32 = bake.default_max_texture_size;
     var mean: ?[3]f32 = null;
     var directx = false;
+    var made: ?[]const u8 = null;
     while (args.len >= 2 and std.mem.startsWith(u8, args[0], "--")) : (args = args[2..]) {
         if (std.mem.eql(u8, args[0], "--max-texture-size")) {
             max_texture_size = std.fmt.parseInt(u32, args[1], 10) catch 0;
@@ -112,14 +113,20 @@ pub fn main(init: std.process.Init) !u8 {
             var m: [3]f32 = undefined;
             for (&m) |*v| v.* = std.fmt.parseFloat(f32, parts.next() orelse "") catch std.math.nan(f32);
             mean = m;
+        } else if (std.mem.eql(u8, args[0], "--material")) {
+            made = args[1];
         } else break;
     }
     if (args.len != 6 and args.len != 7) {
         std.debug.print(usage, .{});
         return 2;
     }
-    const metres = std.fmt.parseFloat(f32, args[0]) catch std.math.nan(f32);
     const io = init.io;
+    // A material made from code knows its own size.
+    const metres = if (made) |path| madeSize(io, arena, path) catch |err| {
+        std.debug.print("bake-ground: {s}: {t}\n", .{ path, err });
+        return 1;
+    } else std.fmt.parseFloat(f32, args[0]) catch std.math.nan(f32);
     const gpa = init.gpa;
     const start = std.Io.Timestamp.now(io, .awake);
     const cwd = std.Io.Dir.cwd();
@@ -136,7 +143,7 @@ pub fn main(init: std.process.Init) !u8 {
     }
     if (directx) flipNormalY(images[1].pixels);
     const set = Set.init(images, metres, mean) catch |err| {
-        std.debug.print("bake-ground: {s} metres, images {d}x{d}, {d}x{d}, {d}x{d}, {d}x{d}: {t}\n", .{ args[0], images[0].width, images[0].height, images[1].width, images[1].height, images[2].width, images[2].height, images[3].width, images[3].height, err });
+        std.debug.print("bake-ground: {d} metres, images {d}x{d}, {d}x{d}, {d}x{d}, {d}x{d}: {t}\n", .{ metres, images[0].width, images[0].height, images[1].width, images[1].height, images[2].width, images[2].height, images[3].width, images[3].height, err });
         return 1;
     };
     var in = set.input(max_texture_size);
@@ -157,7 +164,7 @@ pub fn main(init: std.process.Init) !u8 {
     var buffer: [1024]u8 = undefined;
     var stdout = std.Io.File.stdout().writerStreaming(io, &buffer);
     const w = &stdout.interface;
-    try w.print("bake-ground {s}: {s} m, {d} bytes, {d:.2} s\n", .{ std.fs.path.basename(args[1]), args[0], result.blob.len, seconds });
+    try w.print("bake-ground {s}: {d} m, {d} bytes, {d:.2} s\n", .{ std.fs.path.basename(args[1]), metres, result.blob.len, seconds });
     for (m.textures, result.texture_psnr, [_][]const u8{ "base colour", "normal", "roughness" }) |t, p, name| {
         try w.print("  {s}: {d}x{d} {t}, PSNR {d:.1} dB", .{ name, t.width, t.height, t.format, p.colour });
         if (p.alpha) |a| try w.print(", height {d:.1} dB", .{a});
@@ -165,6 +172,12 @@ pub fn main(init: std.process.Init) !u8 {
     }
     try w.flush();
     return 0;
+}
+
+fn madeSize(io: std.Io, arena: std.mem.Allocator, path: []const u8) !f32 {
+    const json = try std.Io.Dir.cwd().readFileAlloc(io, path, arena, .unlimited);
+    const size = (try std.json.parseFromSliceLeaky(baked.Made, arena, json, .{})).size;
+    return if (size[0] == size[1]) size[0] else error.GroundTileNotSquare;
 }
 
 /// `path` as a make rule writes it: spaces escaped.

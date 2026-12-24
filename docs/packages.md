@@ -4,8 +4,10 @@ A package takes over one part of the renderer. A game lists the ones it uses in 
 
 | Part | What it decides | The engine's own | Also in the engine |
 | --- | --- | --- | --- |
-| `surface` | How a material answers the light that reaches it | `bagel.realistic` | `bagel.cel`, two flat tones |
-| `air` | What lies between a surface and the camera | `bagel.haze`: haze, the weather's fog and mist, shafts of sun | |
+| `surface` | How a material answers the light that reaches it | `bagel.realistic` | `bagel.cel`, two flat tones; `bagel.layered`, clear coats, cloth, skin, thin sheets and glow |
+| `lights` | What lights there are besides the sun and the sky | `bagel.daylight`: none | `bagel.lamps`: bulbs, spotlights, soft panels |
+| `air` | What lies between a surface and the camera | `bagel.haze`: haze, the weather's fog and mist, shafts of sun | `bagel.dust`, to stand before the haze: dusty rooms, where the sun shows as a shaft with motes in it |
+| `textures` | Where a material's textures are read | `bagel.plain`: where the mesh says | `bagel.varied`, which hides that they repeat |
 
 The parts do not know each other. A cel-shaded game keeps the engine's shadows, bounced light and fog until it replaces them:
 
@@ -13,9 +15,57 @@ The parts do not know each other. A cel-shaded game keeps the engine's shadows, 
 bagel.addGame(b, .{ .name = "toon", .root = b.path("game.zig"), .use = &.{bagel.cel} });
 ```
 
+## Finishes
+
+`bagel.layered` and `bagel.varied` do nothing until a material asks for it. A [material from code](materials.md) says so in its own file. For any other, and to change one as the game runs, there is `setFinish`:
+
+```zig
+const table = try app.addBakedMesh("table");
+try app.setFinish(table, 0, .{ .coat = 1, .coat_tint = .{ 0.95, 0.8, 0.55 } }); // varnish
+try app.setFinish(lamp, 1, .{ .glow = .{ 5000, 3800, 2400 } }); // switched on
+```
+
+A mesh whose finish the game has no package for is drawn without, and says so in the log; `setFinish` fails.
+
+| Field | Gives | Needs |
+| --- | --- | --- |
+| `coat`, `coat_roughness`, `coat_tint` | a clear or tinted layer over the rest: lacquer, varnish, glaze | `layered` |
+| `cloth`, `cloth_roughness` | fuzz that catches light at the edges: velvet, felt | `layered` |
+| `skin`, `skin_depth` | light that spreads beneath the surface: skin, wax, fruit | `layered` |
+| `through` | light that comes out of the other side of a thin sheet: paper, a leaf, a hair. Not with `skin` | `layered` |
+| `glow` | light of its own. It lights what is around it only where bounced light is gathered from the screen (`screen_bounce`) | `layered` |
+| `specular` | how much it mirrors, 1 for as much as others as rough: less for dry, hairy and porous things, a third for leaves | `layered` |
+| `vary` | textures shifted from patch to patch, for bark, soil and rust; bricks would break | `varied` |
+
+[examples/materials](../examples/materials/README.md) has one of each.
+
+## Lamps and dust
+
+Both read a list the environment points to, which the game keeps and may change every frame. Units are the sun's: candela and metres.
+
+```zig
+bagel.addGame(b, .{ .name = "inn", .root = b.path("game.zig"), .use = &.{ bagel.lamps, bagel.dust, bagel.haze }, .clashes = .{ .air = .stack } });
+```
+
+```zig
+var lamps = [_]bagel.Lamp{
+    .{ .position = .{ 0, 2.2, 0 }, .reach = 6 }, // a bulb, all round
+    .{ .position = .{ 3, 2.8, 1 }, .light = .{ 900, 850, 700 }, .facing = .{ 0, -1, 0 }, .spread = 0.5 }, // a spotlight
+    .{ .position = .{ 0, 1.5, -4 }, .light = .{ 60, 70, 90 }, .radius = 0.5, .facing = .{ 0, 0, 1 }, .highlight = 0 }, // fills in the dark, unseen
+};
+const dust = [_]bagel.Dust{.{ .centre = .{ 0, 1.5, 0 }, .half = .{ 4, 1.5, 4 }, .motes = 300 }};
+
+app.environment.lamps = &lamps;
+app.environment.dust = &dust;
+```
+
+Every surface answers a lamp as it does the sun, so finishes and cartoons work under them. The 16 lamps whose light is nearest the camera are lit and the 4 nearest boxes of dust drawn. A lamp casts no shadow: give it no more `reach` than its room, or a way to face. The shaft and the motes follow the sun's own shadows, through whatever window or hole there is.
+
+Glass is no package but a pass of its own, which a game has once it calls `addGlass` or `addBakedGlass`. Pieces show through each other, bend, tint and blur what is behind them and mirror what is before them. `moveGlass` puts one elsewhere, or away. They cast no shadow, and the lens's blur takes them for as far off as what is behind them.
+
 ## Write your own
 
-A package is a Slang file with a struct in it. `ISurface` and `IAir` in [shaders/lighting.slang](../shaders/lighting.slang) say what the struct has to do. A package imports `lighting` for them, `sky` for the sun and the sky, and `shared` for the maths; [shaders/cel.slang](../shaders/cel.slang) is a whole one.
+A package is a Slang file with a struct in it. `ISurface`, `ILights`, `IAir` and `ITextures` in [shaders/lighting.slang](../shaders/lighting.slang) say what the struct has to do. A package imports `lighting` for them, `sky` for the sun and the sky, and `shared` for the maths; [shaders/cel.slang](../shaders/cel.slang) is a whole one.
 
 ```slang
 // ground_fog.slang: fog that lies below ten metres
@@ -47,16 +97,20 @@ Two packages for the same part stop the build, and the message names them. A gam
 .clashes = .{ .air = .stack }, // both, the last in front; or .last for only the last
 ```
 
-Surfaces take `.last`. To mix two in one game, write one that calls either.
+Surfaces and lights take `.last`. To mix two in one game, write one that calls either.
 
 ## What it costs
 
 The choice is made when the game is built. It becomes a line of the shaders' source, and each pass calls the package directly, so no frame looks it up, no pass is added, and what a game does not use is not in it. The GPU's compiler then folds the calls away: on an M1 Pro the passes that shade are as long as when the lighting was one function, or shorter, but for the far canopy's, 0.4% longer.
 
+Lamps and dust cost what they cover. In the hollow of [examples/squirrel](../examples/squirrel/README.md), where one lamp and one box of dust fill the picture, they add about two milliseconds to twelve at 1080 rows on `high` (M1 Pro), most of it the dust's; out in its wood, with both out of reach, about half a millisecond to seventeen.
+
 ## Not yet
 
 - Water, foam and falls are drawn through the air part, but light themselves; the surface part does not change them.
 - The sky draws its own haze and fog. An air package adds to it with `beyond`.
-- One surface part lights the whole game. A choice per material is to come.
+- One surface part lights the whole game; what differs by material is its finish. A look of your own can have the finishes too: name a `Layered<Mine>` in your file, as [shaders/layered.slang](../shaders/layered.slang) does with the engine's.
+- Lamps light what is drawn as triangles, grass and ground included, and not water, falls, glass, far trees or the air. What they light passes light on only where bounced light is gathered from the screen (`screen_bounce`).
+- Far off, as voxels, a mesh is lit without its finish. One that glows keeps its triangles at every distance instead.
 - A package is one file. It can import the engine's modules, not a second file of its own.
-- A package has no settings of its own at run time: it reads the environment's (`sky`), or constants in its file.
+- A package of your own has no settings at run time but a material's finish, which `ISurface.prepare` is given: it reads the environment's (`sky`), or constants in its file.

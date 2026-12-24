@@ -135,6 +135,7 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     float3 world = view.eye.xyz + local;
     float3 p_dx = b.dx.y * e1 + b.dx.z * e2;
     float3 p_dy = b.dy.y * e1 + b.dy.z * e2;
+    float3 place = (b.at.x * v[0].position + b.at.y * v[1].position + b.at.z * v[2].position) * inst.scale;
     float2 uv[3] = { float2(v[0].u, v[0].v), float2(v[1].u, v[1].v), float2(v[2].u, v[2].v) };
     float2 uv_at = b.at.x * uv[0] + b.at.y * uv[1] + b.at.z * uv[2];
     float2 uv_dx = b.dx.x * uv[0] + b.dx.y * uv[1] + b.dx.z * uv[2];
@@ -155,7 +156,7 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
         }
     }
 #endif
-    Surface s = materialSurface(m, world, normal, back, uv_at, uv_dx, uv_dy, p_dx, p_dy, b0, b1, b2, b3, n0, n1, n2, n3, r0, r1, r2, r3, material_sampler);
+    Surface s = surfaceOf(m, place, world, normal, back, uv_at, uv_dx, uv_dy, p_dx, p_dy, b0, b1, b2, b3, n0, n1, n2, n3, r0, r1, r2, r3, material_sampler);
     if (s.foliage) {
         s.base_color *= leafTint(inst.position);
         // Scans of small plants carry the pale sheen of the light they were taken in.

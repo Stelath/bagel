@@ -1,7 +1,7 @@
 //! Indirect light (milestone 10): light gathered through a voxel clipmap of the world in place of the open sky's, so
 //! foliage and ground see only the sky they see and sunlit surfaces light their neighbours.
 //!
-//! The clipmap is `level_count` nested levels of `dims` cells, level L's 2^L metres a side, centred on the camera and
+//! The clipmap is `level_count` nested levels of `dims` cells, level L's 2^L metres a side times `Settings.scale`, centred on the camera and
 //! snapped to their cells, the coarsest reaching about 1 km; a cell is the light it scatters and its extinction per
 //! metre (shaders/shared.slang's `Gi`). A level is built on the GPU from the instances' baked voxel forms and the
 //! terrain (shaders/gibuild.slang, shaders/giinject.slang): when its place moves, only its new cells, kept in place
@@ -54,6 +54,8 @@ pub const Settings = struct {
     irradiance_volume: bool = false,
     /// Light indoors: walls that block it and bounces between them within some metres of the eye (rooms.zig).
     rooms: bool = false,
+    /// Metres a side of the finest level's cells: how small a thing may be and still shade and light what is round it.
+    scale: f32 = 1,
     /// Spacing in render pixels for the near-field gather.
     bounce_stride: u32 = 2,
 };
@@ -121,6 +123,8 @@ pub const Clipmap = struct {
     stale: [level_count]bool = @splat(false),
     /// The sun and the clouds' cover and depth (`Sky.clouds`) the levels were built for.
     lit: ?struct { math.Vec3, [2]f32, f32 } = null,
+    /// The scale they were built at.
+    scale: f32 = 1,
     /// Every level is built once more after the first frame's, one a frame.
     resweep: bool = true,
     /// Where the round of levels to build goes on from.
@@ -259,10 +263,15 @@ pub const Clipmap = struct {
         if (relit) c.stale = @splat(true);
         c.lit = lit;
         const weather = r.sky.weather;
+        if (c.scale != r.gi.scale) {
+            c.scale = r.gi.scale;
+            c.built = @splat(null);
+            c.resweep = true;
+        }
 
         var wanted: [level_count][3]i32 = undefined;
         for (&wanted, c.built, 0..) |*w, built, level| {
-            const side: f32 = @floatFromInt(@as(u32, 1) << @intCast(level));
+            const side = c.scale * @as(f32, @floatFromInt(@as(u32, 1) << @intCast(level)));
             inline for (0..3) |k| w[k] = @as(i32, @intFromFloat(@floor(eye[k] / side))) - (if (k == 1) below else @divExact(dims[k], 2));
             if (built) |b| if (@reduce(.And, @abs(@as(@Vector(3, i32), w.*) - @as(@Vector(3, i32), b)) <= @as(@Vector(3, u32), @splat(slack)))) {
                 w.* = b;
@@ -290,6 +299,7 @@ pub const Clipmap = struct {
         g.bounce = 1;
         g.ground = @intFromBool(r.terrain != null);
         g.cones = c.cones;
+        g.cell = .{ c.scale, 1 / c.scale, 0, 0 };
         // Timed Metal passes submit immediately. Clear the selected counters
         // before dispatch so readback retains the actual demand on every backend.
         if (count == level_count) d.writeBuffer(c.list, 0, &std.mem.zeroes([level_count * 4]u8)) else if (count == 1) d.writeBuffer(c.list, @as(u64, picks[0]) * 4, &std.mem.zeroes([4]u8));

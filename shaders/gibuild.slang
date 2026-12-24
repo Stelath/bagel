@@ -26,7 +26,7 @@ float3 cornerOf(int3 origin, float side) {
 
 /// Whether the sphere (centre, radius) reaches any cell the level builds now.
 bool reachesNew(float3 centre, float radius) {
-    float side = cellSide(params.level);
+    float side = cellSide(params, params.level);
     float3 lo = cornerOf(params.origin[params.level].xyz, side);
     float3 hi = lo + float3(GI_DIM) * side;
     if (any(centre + radius < lo) || any(centre - radius > hi)) return false;
@@ -64,7 +64,7 @@ void cs_splat(uint3 id : SV_DispatchThreadID) {
     uint n = min(list[params.level].load(), LIST_CAPACITY);
     uint lane = id.x % LANES;
     uint level = params.level;
-    float side = cellSide(level);
+    float side = cellSide(params, level);
     for (uint e = id.x / LANES; e < n; e += SPLAT_THREADS / LANES) {
         uint index = list[GI_LEVELS + e].load();
         BakedMesh m = meshes[instance_meshes[index]];

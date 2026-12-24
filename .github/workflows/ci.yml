@@ -67,6 +67,16 @@ jobs:
         working-directory: examples/minimal
         run: zig build install web
 
+      - name: Material made from code
+        working-directory: examples/materials
+        run: |
+          zig build
+          for m in materials/*.zig; do zig build look -Dmaterial=$(basename $m .zig); done
+
+      - name: Squirrel, all of it made from code
+        working-directory: examples/squirrel
+        run: zig build install test --summary all
+
       - name: Forest sample, native build
         working-directory: examples/forest
         run: zig build

@@ -15,6 +15,25 @@ import air;
 #define WEATHER
 #endif
 
+/// A lamp, mirrored by `shared.Lamp`; read by lamps.slang.
+struct Lamp {
+    float4 at; // xyz world space, w metres it reaches
+    float4 light; // rgb candela straight ahead, in `light_unit`s; w its radius in metres
+    float4 facing; // xyz unit, w the cosine of its spread; below -1 it shines all round
+    float4 more; // x the share of its highlights to leave out
+};
+
+/// Air with dust in it, mirrored by `shared.Dust`; read by dust.slang.
+struct DustBox {
+    float4 centre; // xyz world space, w what it scatters per metre
+    float4 half; // xyz metres either way, w the side of the cell each mote keeps to, 0 for no motes
+    float4 mote; // x the largest mote's radius in metres, y the lens's, z one over the metres it is sharp at
+};
+
+/// Mirrored by `shared.max_lamps` and `shared.max_dust`.
+static const uint MAX_LAMPS = 16;
+static const uint MAX_DUST = 4;
+
 /// Mirrored by `shared.Sky` in src/render/shared.zig. Illuminance in `light_unit`s (src/render/renderer.zig) of
 /// lux, radiance in the same per steradian.
 struct Sky {
@@ -36,6 +55,13 @@ struct Sky {
     float4 cloud_frame; // rows of the 2x2 that takes metres on the layer to the cloud map's
     float4 cirrus; // x the opacity, y the cover, zw the drift in metres
     float4 haze; // x the haze's extinction per metre at sea level, y the height in metres over which it falls by e, z one over the clouds' size, w the open sky's illuminance on their tops, of the sun's outside
+    // What stands near the camera, for the packages that draw it.
+    uint lamp_count;
+    uint dust_count;
+    float seconds; // the weather's clock, wrapped every hour
+    float fog_sun; // how much of the sun the fog scatters
+    Lamp lamps[MAX_LAMPS];
+    DustBox dust[MAX_DUST];
 };
 
 ConstantBuffer<Sky> sky;
@@ -63,6 +89,12 @@ struct ShadowParams {
 ConstantBuffer<ShadowParams> shadow;
 DepthTexture2DArray shadow_maps; // a layer per cascade, then the terrain's shadow heights, then the near shadows
 SamplerComparisonState shadow_compare; // linear, clamped to the edges, lit where the reference is greater or equal
+
+/// The share of light per steradian that air sends at cosine `c` from the way it went, `g` leaning it forward (Henyey and
+/// Greenstein 1941).
+float hgPhase(float g, float c) {
+    return (1 - g * g) / (4 * PI * pow(1 + g * g - 2 * g * c, 1.5));
+}
 
 /// Irradiance from the sky and the ground, not the sun, on a surface facing `normal` (unit, world space), as the air has it:
 /// what lights the ground and the clouds one sees far off.
@@ -187,10 +219,6 @@ float3 underCloud(float3 inscattered, float transmittance) {
     return inscattered * sky.cloud.w + (1 - transmittance) * (1 - sky.cloud.w) * sky.even.rgb;
 }
 
-float hgPhase(float g, float c) {
-    return (1 - g * g) / (4 * PI * pow(1 + g * g - 2 * g * c, 1.5));
-}
-
 /// The fog and the mist over `length` metres along unit `dir` from the eye, as `hazeUpTo` gives them: the sun lights them
 /// by its share through the clouds, half evenly and half through a forward lobe, and the even field the rest.
 /// `shade` is the fraction of the scattering path in shadow.
@@ -205,7 +233,7 @@ float4 fogAlong(float3 dir, float length, float shade = 0) {
         mist *= 0.55 + 0.9 * valueNoise(mid / 170, 1024, 63);
     }
     float t = exp(-fogDepth(sky.fog, sky.eye.xyz, dir, length) - mist);
-    float3 sun = sky.sun_illuminance.rgb * sky.cloud.w * lerp(1 / (4 * PI), hgPhase(0.7, dot(dir, sky.sun_direction.xyz)), 0.5);
+    float3 sun = sky.sun_illuminance.rgb * sky.fog_sun * sky.cloud.w * lerp(1 / (4 * PI), hgPhase(0.7, dot(dir, sky.sun_direction.xyz)), 0.5);
     // Low aerosol densities scatter mostly skylight. Dense fog approaches
     // the diffuse field under the cloud layer.
     float haze = 1 - smoothstep(0.00045, 0.003, sky.fog.x + sky.mist.x);
