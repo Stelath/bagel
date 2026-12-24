@@ -20,10 +20,11 @@ struct Point {
 };
 
 [shader("vertex")]
-Point vs_main(uint vid : SV_VertexID) {
-    uint ring = vid / (COLUMNS + 1);
-    float angle = sea.grid.x + sea.grid.y * float(vid % (COLUMNS + 1));
-    float r = ringRadius(sea, ring);
+Point vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
+    uint across = uint(sea.mesh.y);
+    uint column = iid % across * LOT + vid % (LOT + 1);
+    float angle = sea.grid.x + sea.grid.y * float(column);
+    float r = ringRadius(sea, iid / across * LOT + vid / (LOT + 1));
     float spacing = gridSpacing(sea, r);
     float2 rest = r * float2(cos(angle), sin(angle));
     float2 xz = view.eye.xz + rest;
@@ -38,8 +39,10 @@ Point vs_main(uint vid : SV_VertexID) {
         height += share * lip.raised;
         moved += share * lip.moved;
     }
+    // Its sides stay where they are, just out of view: a wave that leans would leave a gap there.
+    float loose = sea.grid.w * (sea.mesh.z > 0 ? min(float(min(column, across * LOT - column)) / float(LOT), 1) : 1);
     Point o;
-    o.moved = moved * sea.grid.w;
+    o.moved = moved * loose;
     float carried = carries(height - m.g);
     // Under the land there is nothing to lift.
     for (uint i = 0; i < (m.g < 0.5 ? LIFTING : 0); i++) {
@@ -51,7 +54,7 @@ Point vs_main(uint vid : SV_VertexID) {
         height += a * cos(phase);
         moved -= w.xy / k * a * sin(phase);
     }
-    moved *= sea.grid.w;
+    moved *= loose;
     height *= sea.grid.w;
     float3 offset = float3(rest.x + moved.x, sea.map.z - view.eye.y + height - r * r / (2 * sea.map.w), rest.y + moved.y);
     o.position = projectRelative(view, offset);

@@ -155,7 +155,7 @@ pub const Weather = struct {
     /// Thin ice far above the clouds: the most of the sky behind that its thickest streaks hide, 0 to 1. The sun's light
     /// on the ground does not dim under it.
     cirrus: f32 = 0,
-    /// From 0, a few lone streaks, to 1, a veil over the whole sky.
+    /// From 0, open sky, over 0.7, sheets of loose threads, to 1, a veil over the whole sky.
     cirrus_cover: f32 = 1,
     /// Metres a second the cirrus drifts, in the wind's direction.
     cirrus_speed: f32 = 0,

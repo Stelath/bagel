@@ -382,7 +382,7 @@ pub const Clipmap = struct {
         g.bounce = 1;
         g.ground = @intFromBool(r.terrain != null);
         g.cones = c.cones;
-        g.cell = .{ c.scale, 1 / c.scale, 0, 0 };
+        g.cell = .{ c.scale, 1 / c.scale, 0, if (r.water) |w| if (w.sea) |sea| sea.settings.hides() else -1e9 else -1e9 };
         // Timed Metal passes submit immediately. Clear the selected counters
         // before dispatch so readback retains the actual demand on every backend.
         if (count == level_count) d.writeBuffer(c.list, 0, &std.mem.zeroes([level_count * 4]u8)) else if (count == 1) d.writeBuffer(c.list, @as(u64, picks[0]) * 4, &std.mem.zeroes([4]u8));

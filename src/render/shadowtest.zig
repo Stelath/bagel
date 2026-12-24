@@ -13,7 +13,8 @@
 //! resolve and the forward reference keep to WebGPU's 16 sampled textures and 8 storage buffers a stage. (s6) With soft
 //! and near shadows on (`Settings.soft`, `Settings.contact`), the probes of (s3) keep to its bounds. (s7) The nearest wall
 //! moved a step a frame: once it has been left out of what is kept, nothing that stands still is drawn again, and the
-//! picture is to the bit the one with every cascade drawn afresh.
+//! picture is to the bit the one with every cascade drawn afresh. (s8) On cards that trace rays, with the light found by them
+//! and the sun's shadows near the eye with it, the probes of (s3) keep to its bounds.
 
 const std = @import("std");
 const baked = @import("baked");
@@ -64,10 +65,12 @@ const turn_step = 1.5;
 const move_frames = 16;
 const move_step = 0.05;
 const move_settles = 8;
+/// Frames the light rays find is left to settle for (s8).
+const rays_settle = 24;
 /// Pixels a side of each probe's window.
 const window = 5;
 
-const Step = enum { counts, acne, acne_off, walk, contact, contact_off, hill, hill_off, fine_lit, fine_dark, moved, moved_afresh, done };
+const Step = enum { counts, acne, acne_off, walk, contact, contact_off, hill, hill_off, fine_lit, fine_dark, moved, moved_afresh, rays_lit, rays_lit_off, rays_dark, rays_dark_off, done };
 
 pub const ShadowTest = struct {
     allocator: std.mem.Allocator,
@@ -90,6 +93,8 @@ pub const ShadowTest = struct {
     lit: [3]f32 = undefined,
     /// Without, of (s3)'s two views.
     open: [2][3]f32 = undefined,
+    /// (s8)'s shares of the light: of what the sun reaches, and of the ground behind the wall.
+    by_rays: [2][3]f32 = undefined,
 
     pub fn init(allocator: std.mem.Allocator, device: *gpu.Device) !ShadowTest {
         var r = try render.Renderer.init(device);
@@ -176,11 +181,12 @@ pub const ShadowTest = struct {
             return null;
         }
         if (self.pending) return null;
-        r.shadows.enabled = !(self.step == .acne_off or self.step == .contact_off or self.step == .hill_off);
+        r.shadows.enabled = !(self.step == .acne_off or self.step == .contact_off or self.step == .hill_off or self.step == .rays_lit_off or self.step == .rays_dark_off);
         // Each frame of the light draws every cascade for its own camera.
         r.shadows.cache = @backingInt(self.step) < @backingInt(Step.contact) or self.step == .moved;
         r.shadows.soft = self.step == .fine_lit or self.step == .fine_dark;
-        r.shadows.contact = r.shadows.soft;
+        r.gi.enabled = @backingInt(self.step) >= @backingInt(Step.rays_lit);
+        r.shadows.contact = r.shadows.soft or r.gi.enabled;
         if (self.step == .moved) {
             var wall = r.baked_instances.items[0];
             wall.position = @as(math.Vec3, wall.position) + math.cross(.{ 0, 1, 0 }, horizontal(noon)) * splat(move_step);
@@ -209,6 +215,12 @@ pub const ShadowTest = struct {
                 f.readTexture(r.targets.?.scene);
                 self.pending = true;
             },
+            .rays_lit, .rays_lit_off, .rays_dark, .rays_dark_off => {
+                self.index += 1;
+                if (self.index < rays_settle) return null;
+                f.readTexture(r.targets.?.scene);
+                self.pending = true;
+            },
             else => {
                 if (self.step == .acne_off) self.still_redraws += r.cascades.redrawn;
                 f.readTexture(r.targets.?.scene);
@@ -230,7 +242,7 @@ pub const ShadowTest = struct {
                 return .init(size, eye, eye + math.rotate(turn, -s), std.math.pi / 3.0, 0.1);
             },
             // From past the nearest wall's shadow, looking back at its foot: its face is culled from behind.
-            .contact, .contact_off, .fine_dark, .moved, .moved_afresh => return .init(size, at(s, -bands[0].ahead - 6, across, 0.3, eye_height), at(s, -bands[0].ahead - 0.5, across, 0, 0), std.math.pi / 3.0, 0.1),
+            .contact, .contact_off, .fine_dark, .moved, .moved_afresh, .rays_dark, .rays_dark_off => return .init(size, at(s, -bands[0].ahead - 6, across, 0.3, eye_height), at(s, -bands[0].ahead - 0.5, across, 0, 0), std.math.pi / 3.0, 0.1),
             .hill, .hill_off => {
                 const m = horizontal(morning);
                 const top = hillTop();
@@ -250,9 +262,9 @@ pub const ShadowTest = struct {
         const wall = -bands[0].ahead;
         return switch (self.step) {
             // The wall's lit face, a hand off its middle, and the ground before it.
-            .acne, .acne_off, .fine_lit => .{ at(s, wall + 0.01, across, 0, wall_side / 2), at(s, wall + 2, across, 0, 0), at(s, wall + 1, across, 0.5, 0) },
+            .acne, .acne_off, .fine_lit, .rays_lit, .rays_lit_off => .{ at(s, wall + 0.01, across, 0, wall_side / 2), at(s, wall + 2, across, 0, 0), at(s, wall + 1, across, 0.5, 0) },
             // Off its foot, mid-shadow, and past it.
-            .contact, .contact_off, .fine_dark => .{ at(s, wall - 0.1, across, 0, 0), at(s, wall - 0.4, across, 0, 0), at(s, wall - 2, across, 0, 0) },
+            .contact, .contact_off, .fine_dark, .rays_dark, .rays_dark_off => .{ at(s, wall - 0.1, across, 0, 0), at(s, wall - 0.4, across, 0, 0), at(s, wall - 2, across, 0, 0) },
             else => {
                 const m = horizontal(morning);
                 const top = hillTop();
@@ -333,7 +345,22 @@ pub const ShadowTest = struct {
                 var differ: usize = 0;
                 for (std.mem.bytesAsSlice(u64, self.moved), std.mem.bytesAsSlice(u64, bytes)) |a, b| differ += @intFromBool(a != b);
                 self.report(differ == 0 and self.move_redraws == 0, "shadows (s7): the nearest wall moved {d:.2} m over {d} frames: {d} pixels differ from all cascades drawn afresh, {d} cascades of what stands still redrawn after the first {d} frames (none of either allowed)", .{ move_step * move_frames, move_frames, differ, self.move_redraws, move_settles });
-                self.step = .done;
+                self.index = 0;
+                self.step = if (@import("build_options").gpu == .vulkan and self.device.supportsRays()) .rays_lit else .done;
+            },
+            .rays_lit, .rays_dark => {
+                self.lit = self.light(bytes);
+                self.index = 0;
+                self.step = @fromBackingInt(@intCast(@backingInt(self.step) + 1));
+            },
+            .rays_lit_off, .rays_dark_off => {
+                const dark = self.step == .rays_dark_off;
+                for (&self.by_rays[@intFromBool(dark)], self.lit, self.light(bytes)) |*x, on, off| x.* = on / @max(off, 1e-6);
+                self.index = 0;
+                self.step = if (dark) .done else .rays_dark;
+                if (!dark) return;
+                const lit, const behind_wall = self.by_rays;
+                self.report(@min(@min(lit[0], lit[1]), @min(lit[2], behind_wall[2])) >= min_lit and @max(behind_wall[0], behind_wall[1]) <= max_shadowed, "shadows (s8): by rays: the nearest wall's lit face keeps {d:.3} of its light, the ground before it {d:.3} and {d:.3}, past its shadow {d:.3} (at least {d} allowed); 0.1 m and 0.4 m behind its foot {d:.3} and {d:.3} (at most {d})", .{ lit[0], lit[1], lit[2], behind_wall[2], min_lit, behind_wall[0], behind_wall[1], max_shadowed });
             },
             .walk, .done => unreachable,
         }

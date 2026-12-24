@@ -30,7 +30,20 @@ pub const Settings = struct {
     tide: f32 = 0.2,
     /// Per metre, by colour: clear sea water by default.
     medium: water.Medium = .{ .absorption = .{ 0.35, 0.07, 0.05 }, .scattering = .{ 0.02, 0.03, 0.035 } },
+
+    /// The world height under which ground is too deep to tell how it is lit: half of the light that sets out comes back up.
+    pub fn hides(s: Settings) f32 {
+        const lost = @reduce(.Min, @as(@Vector(3, f32), s.medium.absorption) + @as(@Vector(3, f32), s.medium.scattering));
+        return s.level - @log(2.0) / (2 * @max(lost, 1e-6));
+    }
 };
+
+test "murky water hides the ground sooner than clear" {
+    const clear: Settings = .{ .level = 3 };
+    const murky: Settings = .{ .level = 3, .medium = .{ .absorption = .{ 2, 1.6, 1.8 }, .scattering = .{ 0.4, 0.4, 0.4 } } };
+    try std.testing.expectApproxEqAbs(@as(f32, 3 - 0.1733), murky.hides(), 0.001);
+    try std.testing.expect(clear.hides() < 3 - 4);
+}
 
 pub const wave_count = 84;
 const gravity = 9.81;
@@ -38,10 +51,12 @@ const gravity = 9.81;
 const tension = 7.4e-5;
 const shortest = 0.031;
 const earth_radius = 6.36e6;
-/// Waves `tiled` to `tiled + 4 * band` repeat every `tile` metres. Mirrored in shaders/seawaves.slang.
+/// Waves `tiled` to `tiled + 4 * band` repeat every `tile` metres, the shorter ones every `fine_tile`. Mirrored in
+/// shaders/seawaves.slang.
 const tiled = 14;
 const band = 9;
 const tile = 32;
+const fine_tile = 4;
 const tile_texels = 512;
 
 /// Mirrors `Sea` in shaders/seawaves.slang.
@@ -52,14 +67,42 @@ pub const Uniform = extern struct {
     shore: [4]f32,
     grid: [4]f32,
     tile: [4]f32,
+    mesh: [4]f32,
 };
 
-/// Mirrored in shaders/seawaves.slang.
-const columns = 256;
-const rings = 90 + 600 + 110;
+/// Cells a side of the lots the grid is drawn in, few enough that a row's vertices are still at hand for the next. As
+/// many lots as the picture's pixels ask for: `cell_px` of them across a cell for each pixel of error allowed
+/// (`App.error_px`, which the quality sets). Mirrored in shaders/seawaves.slang.
+const lot = 16;
+const rings = [3]f32{ 90, 600, 110 };
+const cell_px = 6;
+const most_lots = 128;
 /// Texels a side of the shore map at most.
 /// shortcut: one map over the whole world, 1 m a texel for 1024 m; tile it when larger worlds need finer shores.
 const map_side = 1024;
+
+/// How fine the grid is over `span` radians of a view.
+const Mesh = struct {
+    /// Radians a column; a whole circle is a whole number of lots, so they stand still as the camera turns.
+    step: f32,
+    /// Side by side, and out to the horizon.
+    lots: [2]u32,
+    /// How many times `rings` it has, whose cells are as long as wide.
+    finer: f32,
+    /// Whether it goes all the way round and has no sides.
+    closed: bool,
+
+    fn of(view: @FieldType(View, "lod"), span: f32) Mesh {
+        const wanted = std.math.tau * view.proj_px / (cell_px * view.threshold_px * lot);
+        // No coarser than the waves need for their shape, no finer than `most_lots` can hold.
+        const turn = @ceil(std.math.clamp(wanted, 64, (most_lots - 4) * std.math.tau / @max(span, 0.01)));
+        const step = std.math.tau / (turn * lot);
+        const finer = @log(160.0 / 6.0) / (rings[1] * step);
+        // One more since the first starts at a whole column, and one past each side of the view: waves lean in from there.
+        const across = @min(@ceil(span / (step * lot)) + 3, turn);
+        return .{ .step = step, .lots = .{ @trunc(across), @ceil(finer * (rings[0] + rings[1] + rings[2]) / lot) }, .finer = finer, .closed = across == turn };
+    }
+};
 
 /// A wave of the open sea: its number along x and z, amplitude, radians a second and phase at the world's origin.
 pub const Wave = struct { k: [2]f64, amplitude: f64, speed: f64, phase: f64 };
@@ -82,8 +125,9 @@ pub fn waves(s: Settings) [wave_count]Wave {
         const wide = std.math.clamp(0.35 + 0.16 * @log(k / (peak * peak / gravity)), 0.3, 1);
         const a = s.wind_direction + std.math.clamp(random.floatNorm(f64), -2, 2) * wide;
         var number: [2]f64 = .{ k * @cos(a), k * @sin(a) };
-        if (i >= tiled and i < tiled + 4 * band) for (&number) |*n| {
-            n.* = @round(n.* * tile / std.math.tau) * std.math.tau / tile;
+        const side: f64 = if (i < tiled + 4 * band) tile else fine_tile;
+        if (i >= tiled) for (&number) |*n| {
+            n.* = @round(n.* * side / std.math.tau) * std.math.tau / side;
         };
         const speed = @sqrt(gravity * k + tension * k * k * k);
         // The spectrum over angular frequency, by that of gravity waves, and its density over k.
@@ -93,8 +137,9 @@ pub fn waves(s: Settings) [wave_count]Wave {
         const density = alpha * gravity * gravity / std.math.pow(f64, f, 5) * @exp(-1.25 * std.math.pow(f64, peak / f, 4)) * std.math.pow(f64, 3.3, near) * 0.5 * @sqrt(gravity / k);
         w.* = .{ .k = number, .amplitude = @sqrt(2 * density * k * step), .speed = speed, .phase = std.math.tau * random.float(f64) };
     }
-    // Rounding to the tile can swap neighbours, and the shader stops at the first wave too short to draw.
+    // Rounding to a tile can swap neighbours, and the shader stops at the first wave too short to draw.
     std.mem.sort(Wave, out[tiled..][0 .. 4 * band], {}, longer);
+    std.mem.sort(Wave, out[tiled + 4 * band ..], {}, longer);
     return out;
 }
 
@@ -186,11 +231,13 @@ pub const Sea = struct {
     grid_sampler: gpu.Sampler,
     /// The shorter waves' heights over a tile, drawn every frame.
     bands: gpu.Texture,
+    fine_bands: gpu.Texture,
     bands_sampler: gpu.Sampler,
     bands_pipeline: gpu.RenderPipeline,
+    fine_pipeline: gpu.RenderPipeline,
     bands_group: gpu.BindGroup,
 
-    const own_bindings = [_]gpu.Binding{ .uniform, .uniform, .uniform, .texture, .texture, .texture, .texture, .texture, .sampler, .uniform, .texture, .texture, .texture, .texture, .texture };
+    const own_bindings = [_]gpu.Binding{ .uniform, .uniform, .uniform, .texture, .texture, .texture, .texture, .texture, .texture, .sampler, .uniform, .texture, .texture, .texture, .texture, .texture, .texture };
 
     /// What the renderer keeps for it at the scene's size.
     pub const Target = struct {
@@ -207,17 +254,15 @@ pub const Sea = struct {
 
     /// `ground` must outlive it; `sky` is the sky's bindings, last in its pipelines.
     pub fn init(d: *gpu.Device, allocator: std.mem.Allocator, ground: format.Ground, settings: Settings, comptime sky: anytype) !Sea {
-        var index: std.ArrayList(u32) = try .initCapacity(allocator, 6 * columns * rings);
-        defer index.deinit(allocator);
-        for (0..rings) |r| for (0..columns) |c| {
-            const a: u32 = @intCast(r * (columns + 1) + c);
-            const b = a + columns + 1;
-            index.appendSliceAssumeCapacity(&.{ a, b, a + 1, a + 1, b, b + 1 });
-        };
-        const indices = try d.createBuffer(.{ .size = 4 * index.items.len, .usage = .{ .index = true, .copy_dst = true } });
-        d.writeBuffer(indices, 0, std.mem.sliceAsBytes(index.items));
+        var index: [lot * lot][6]u32 = undefined;
+        for (&index, 0..) |*cell, i| {
+            const a: u32 = @intCast(i / lot * (lot + 1) + i % lot);
+            const b = a + lot + 1;
+            cell.* = .{ a, b, a + 1, a + 1, b, b + 1 };
+        }
+        const indices = try d.createBuffer(.{ .size = @sizeOf(@TypeOf(index)), .usage = .{ .index = true, .copy_dst = true } });
+        d.writeBuffer(indices, 0, std.mem.asBytes(&index));
         const args = try d.createBuffer(.{ .size = 20, .usage = .{ .indirect = true, .copy_dst = true } });
-        d.writeBuffer(args, 0, std.mem.asBytes(&[5]u32{ @intCast(index.items.len), 1, 0, 0, 0 }));
         var pipelines: [2]gpu.RenderPipeline = undefined;
         var spray_pipelines: [2]gpu.RenderPipeline = undefined;
         inline for (.{ "", "_weather" }, 0..) |suffix, i| {
@@ -245,19 +290,23 @@ pub const Sea = struct {
         const side: u32 = @intCast(mapSide(ground));
         const shore_map = try d.createTexture(.{ .width = side, .height = side, .format = .rgba16_float, .usage = .{ .sampled = true, .copy_dst = true } });
         try writeShoreMap(d, allocator, shore_map, ground, settings.level);
-        const bands_pipeline = try d.createRenderPipeline(.{
-            .module = try d.createShaderModule(@embedFile("shaders/seabands")),
+        var band_pipelines: [2]gpu.RenderPipeline = undefined;
+        inline for (&band_pipelines, .{ "", "_fine" }) |*p, suffix| p.* = try d.createRenderPipeline(.{
+            .module = try d.createShaderModule(@embedFile("shaders/seabands" ++ suffix)),
             .vertex_entry = "vs_main",
             .fragment_entry = "fs_main",
             .color_format = .rgba16_float,
             .cull_mode = .none,
             .bindings = &.{.uniform},
         });
+        const bands: gpu.TextureDesc = .{ .width = tile_texels, .height = tile_texels, .format = .rgba16_float, .usage = .{ .render_target = true, .sampled = true } };
         return .{
-            .bands = try d.createTexture(.{ .width = tile_texels, .height = tile_texels, .format = .rgba16_float, .usage = .{ .render_target = true, .sampled = true } }),
+            .bands = try d.createTexture(bands),
+            .fine_bands = try d.createTexture(bands),
             .bands_sampler = try d.createSampler(.{}),
-            .bands_pipeline = bands_pipeline,
-            .bands_group = try d.createBindGroup(bands_pipeline, &.{.{ .buffer = uniform }}),
+            .bands_pipeline = band_pipelines[0],
+            .fine_pipeline = band_pipelines[1],
+            .bands_group = try d.createBindGroup(band_pipelines[0], &.{.{ .buffer = uniform }}),
             .settings = settings,
             .waves = all,
             .variance = variance(all, settings.wind_speed),
@@ -305,9 +354,10 @@ pub const Sea = struct {
             .spray_group = try d.createBindGroup(self.spray_pipelines[0], &([_]gpu.Resource{ .{ .buffer = view }, .{ .buffer = live.spray }, .{ .texture = with_sea } } ++ sky)),
             .grid_group = try d.createBindGroup(self.grid_pipeline, &.{ .{ .buffer = view }, .{ .buffer = self.uniform }, .{ .texture = self.shore_map }, .{ .sampler = self.grid_sampler }, .{ .buffer = live.uniform }, .{ .texture = live.shape }, .{ .texture = live.flow }, .{ .texture = live.way } }),
             .group = try d.createBindGroup(self.pipelines[0], &([_]gpu.Resource{
-                .{ .buffer = view },  .{ .buffer = self.medium },     .{ .buffer = self.uniform }, .{ .texture = scene },              .{ .texture = depth },
-                .{ .texture = grid }, .{ .texture = self.shore_map }, .{ .texture = self.bands },  .{ .sampler = self.bands_sampler },
-                .{ .buffer = live.uniform }, .{ .texture = live.shape }, .{ .texture = live.flow }, .{ .texture = live.way }, .{ .texture = live.foam }, .{ .texture = moved },
+                .{ .buffer = view },         .{ .buffer = self.medium },     .{ .buffer = self.uniform }, .{ .texture = scene },           .{ .texture = depth },
+                .{ .texture = grid },        .{ .texture = self.shore_map }, .{ .texture = self.bands },  .{ .texture = self.fine_bands }, .{ .sampler = self.bands_sampler },
+                .{ .buffer = live.uniform }, .{ .texture = live.shape },     .{ .texture = live.flow },   .{ .texture = live.way },        .{ .texture = live.nets },
+                .{ .texture = live.foam },   .{ .texture = moved },
             } ++ sky)),
         };
     }
@@ -318,17 +368,17 @@ pub const Sea = struct {
         const eye = view.lod.eye;
         const from, const span = sweep(view);
         self.visible = self.on and seen(self.ground, s.level, eye, from, from + span);
-        // A whole circle is a power of two of columns, so they stand still as the camera turns.
-        var turn: f32 = 8 * columns;
-        while (std.math.tau / turn * (columns - 1) < span and turn > columns) turn /= 2;
-        const step = std.math.tau / turn;
+        const mesh: Mesh = .of(view.lod, span);
+        d.writeBuffer(self.args, 0, std.mem.asBytes(&[5]u32{ 6 * lot * lot, mesh.lots[0] * mesh.lots[1], 0, 0, 0 }));
+        const step = mesh.step;
         var u: Uniform = .{
             .waves = undefined,
             .variance = .{ @floatCast(self.variance[0]), @floatCast(self.variance[1]), @floatCast(self.variance[2]), std.math.tau / shortest },
             .map = undefined,
             .shore = undefined,
-            .grid = .{ @floor(from / step) * step, step, 1.5 * @sqrt(2 * earth_radius * @max(eye[1] - s.level, 0.5)) + 2000, if (moving) 1 else 0 },
+            .grid = .{ (@floor(from / step) - lot) * step, step, 1.5 * @sqrt(2 * earth_radius * @max(eye[1] - s.level, 0.5)) + 2000, if (moving) 1 else 0 },
             .tile = .{ @mod(eye[0], tile), @mod(eye[2], tile), s.tide, 0 },
+            .mesh = .{ mesh.finer, @floatFromInt(mesh.lots[0]), if (mesh.closed) 0 else 1, 0 },
         };
         const near = self.state(time);
         u.map = near.map;
@@ -373,15 +423,15 @@ pub const Sea = struct {
         return .{ ahead - most, 2 * most };
     }
 
-    /// The shorter waves' tile and the grid, in two passes of their own.
+    /// The shorter waves' tiles and the grid, in passes of their own.
     pub fn drawWaves(self: *const Sea, frame: *gpu.Frame, t: Target) void {
-        if (self.visible) {
-            var pass = frame.beginRenderPass(.{ .color = .{ .texture = self.bands } });
-            pass.setPipeline(self.bands_pipeline);
+        if (self.visible) for ([_]gpu.Texture{ self.bands, self.fine_bands }, [_]gpu.RenderPipeline{ self.bands_pipeline, self.fine_pipeline }) |to, pipeline| {
+            var pass = frame.beginRenderPass(.{ .color = .{ .texture = to } });
+            pass.setPipeline(pipeline);
             pass.setBindGroup(self.bands_group);
             pass.draw(3, 1);
             pass.end();
-        }
+        };
         var pass = frame.beginRenderPass(.{ .color = .{ .texture = t.moved, .clear = .{ 0, 0, 0, 0 } }, .depth = .{ .texture = t.grid } });
         if (self.visible) {
             pass.setPipeline(self.grid_pipeline);
@@ -400,11 +450,11 @@ pub const Sea = struct {
     }
 
     /// What the live water throws up, over `scene`, which the sea is in.
-    pub fn drawSpray(self: *const Sea, frame: *gpu.Frame, scene: gpu.Texture, t: Target, weather: bool) void {
+    pub fn drawSpray(self: *const Sea, frame: *gpu.Frame, scene: gpu.Texture, t: Target, weather: bool, clumps: u32) void {
         var pass = frame.beginRenderPass(.{ .color = .{ .texture = scene, .load = .load } });
         pass.setPipeline(self.spray_pipelines[@intFromBool(weather)]);
         pass.setBindGroup(t.spray_group);
-        pass.draw(3 * live_water.clumps, 1);
+        pass.draw(3 * clumps, 1);
         pass.end();
     }
 };
@@ -455,8 +505,8 @@ test "the waves: as high as the wind and fetch say, longest first, along the win
         var last: f64 = 0;
         for (waves(.{ .wind_speed = wind, .wind_direction = 1, .fetch = 4000 }), 0..) |w, i| {
             const k = std.math.hypot(w.k[0], w.k[1]);
-            // The tile's first and last may round past the neighbour outside it, by half a texel's diagonal at most.
-            const slack: f64 = if (i == tiled or i == tiled + 4 * band) std.math.pi / @as(f64, tile) * @sqrt(2.0) else 0;
+            // A tile's first and last may round past the neighbour outside it, by half a step's diagonal at most.
+            const slack: f64 = if (i == tiled) std.math.pi / @as(f64, tile) * @sqrt(2.0) else if (i == tiled + 4 * band) std.math.pi / @as(f64, fine_tile) * @sqrt(2.0) else 0;
             try testing.expect(k >= last - slack);
             last = k;
         }
@@ -492,4 +542,25 @@ test "the sea is seen over low land and past the world's end, not behind a wall"
     };
     g.h = &h;
     try testing.expect(!seen(g, 0, eye, -0.2, 0.2));
+}
+
+test "the grid follows the picture's pixels and the error allowed, and covers the view" {
+    var view = View.init(.{ 2560, 1440 }, .{ 0, 2, 0 }, .{ 1, 2, 0 }, 1, 0.1).lod;
+    var last: f32 = 0;
+    for ([_]f32{ 1, 0.75, 0.5 }) |error_px| {
+        view.threshold_px = error_px;
+        const mesh: Mesh = .of(view, 1.6);
+        try std.testing.expect(mesh.finer > last);
+        last = mesh.finer;
+        for ([_]f32{ 0.3, 1.6, std.math.tau }) |span| {
+            const m: Mesh = .of(view, span);
+            const wide = m.step * @as(f32, @floatFromInt(lot * m.lots[0]));
+            try std.testing.expect(if (m.closed) @abs(wide - std.math.tau) < 1e-3 else wide - 3 * lot * m.step >= span - 1e-3);
+            try std.testing.expect(m.closed == (span > 6));
+            try std.testing.expect(m.lots[0] <= most_lots);
+            const circle = std.math.tau / (m.step * lot);
+            try std.testing.expectApproxEqAbs(@round(circle), circle, 1e-2);
+            try std.testing.expect(@as(f32, @floatFromInt(m.lots[1] * lot)) >= m.finer * (rings[0] + rings[1] + rings[2]) - 0.1);
+        }
+    }
 }

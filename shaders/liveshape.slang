@@ -1,9 +1,9 @@
 // The live water (src/render/live.zig) as textures, for whatever draws water to read between its cells: fs_shape its
-// shape, fs_flow what moves on it and what it leaves, fs_way where what rides on it came from.
+// shape, fs_flow what moves on it and what it leaves, fs_way and fs_nets where what rides on it came from.
 import shared;
 import live;
 
-// fs_flow and fs_way read the first alone, as WebGPU's automatic layouts need.
+// fs_flow, fs_way and fs_nets read the first two alone, as WebGPU's automatic layouts need.
 StructuredBuffer<LiveCell> cells; // shaders/livestep.slang's
 ConstantBuffer<Live> live;
 StructuredBuffer<float> bed;
@@ -11,7 +11,7 @@ Texture2D<float4> still;
 
 /// The surface at `c`, or `here` where it is dry.
 float top(int2 c, float here) {
-    uint i = liveAt(clamp(c, 0, int(LIVE_SIDE) - 1));
+    uint i = liveAt(clamp(c, 0, int(live.side) - 1), live.side);
     return cells[i].h > 0.004 ? cells[i].h + bed[i] : here;
 }
 
@@ -19,7 +19,7 @@ float top(int2 c, float here) {
 float beside(int2 c, float level) {
     float2 sum = float2(level, 1) * 1e-3;
     for (int k = 0; k < 25; k++) {
-        uint i = liveAt(clamp(c + int2(k % 5, k / 5) - 2, 0, int(LIVE_SIDE) - 1));
+        uint i = liveAt(clamp(c + int2(k % 5, k / 5) - 2, 0, int(live.side) - 1), live.side);
         if (cells[i].h > 0.004) sum += float2(cells[i].h + bed[i], 1);
     }
     return sum.x / sum.y;
@@ -27,7 +27,7 @@ float beside(int2 c, float level) {
 
 /// Where the sea's water at `c` is drawn, from its cell.
 float2 lean(int2 c) {
-    LiveCell q = cells[liveAt(clamp(c, 0, int(LIVE_SIDE) - 1))];
+    LiveCell q = cells[liveAt(clamp(c, 0, int(live.side) - 1), live.side)];
     return liveLean(float2(q.qx, q.qz) / max(q.h, 0.01), q.h);
 }
 
@@ -40,7 +40,7 @@ float4 vs_main(uint vid : SV_VertexID) : SV_Position {
 [shader("fragment")]
 float4 fs_shape(float4 position : SV_Position) : SV_Target {
     int2 c = int2(position.xy);
-    uint i = liveAt(c);
+    uint i = liveAt(c, live.side);
     float h = cells[i].h;
     float here = bed[i] + h;
     float4 s = still.Load(int3(c, 0));
@@ -70,7 +70,7 @@ float4 fs_shape(float4 position : SV_Position) : SV_Target {
 /// rg the water's speed along x and z, b the film on it or on the ground it has left, a how damp that ground is.
 [shader("fragment")]
 float4 fs_flow(float4 position : SV_Position) : SV_Target {
-    LiveCell c = cells[liveAt(int2(position.xy))];
+    LiveCell c = cells[liveAt(int2(position.xy), live.side)];
     float2 u = float2(c.qx, c.qz) / max(c.h, 0.01);
     return float4(u, c.film, c.damp);
 }
@@ -78,6 +78,13 @@ float4 fs_flow(float4 position : SV_Position) : SV_Target {
 /// rg `LiveCell.way`, b its air, a its curl.
 [shader("fragment")]
 float4 fs_way(float4 position : SV_Position) : SV_Target {
-    LiveCell c = cells[liveAt(int2(position.xy))];
+    LiveCell c = cells[liveAt(int2(position.xy), live.side)];
     return float4(c.way, c.air, c.curl);
+}
+
+/// rg `LiveCell.net_a`, ba its `net_b`.
+[shader("fragment")]
+float4 fs_nets(float4 position : SV_Position) : SV_Target {
+    LiveCell c = cells[liveAt(int2(position.xy), live.side)];
+    return float4(c.net_a, c.net_b);
 }

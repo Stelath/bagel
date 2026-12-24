@@ -301,7 +301,7 @@ pub const WaterTest = struct {
                 } else false;
                 if (self.index >= spray_seconds * 60) {
                     // Between two throws there may be none in the air: every frame read back for a second.
-                    f.readBuffer(w.live.spray, 0, live.clumps * @sizeOf(live.Clump));
+                    f.readBuffer(w.live.spray, 0, w.live.detail.clumps * @sizeOf(live.Clump));
                     self.pending = true;
                 }
             },
@@ -407,8 +407,8 @@ pub const WaterTest = struct {
         var most: f32 = 0;
         var ring: f32 = 0;
         for (texels, 0..) |t, i| {
-            const x = live.cell * (@as(f32, @floatFromInt(l.corner[0] + @as(i32, @intCast(i % live.side)))) + 0.5);
-            const z = live.cell * (@as(f32, @floatFromInt(l.corner[1] + @as(i32, @intCast(i / live.side)))) + 0.5);
+            const x = l.detail.cell() * (@as(f32, @floatFromInt(l.corner[0] + @as(i32, @intCast(i % l.detail.side)))) + 0.5);
+            const z = l.detail.cell() * (@as(f32, @floatFromInt(l.corner[1] + @as(i32, @intCast(i / l.detail.side)))) + 0.5);
             const away = std.math.hypot(x - sea_pour[0], z - sea_pour[2]);
             // Past the water that still falls in.
             if (away > 10 or away < 2 * pour_radius) continue;
@@ -434,10 +434,10 @@ pub const WaterTest = struct {
         for (clumps) |c| {
             if (c.age == 0) continue;
             self.flown += 1;
-            const x = c.at[0] / live.cell - @as(f32, @floatFromInt(l.corner[0]));
-            const z = c.at[2] / live.cell - @as(f32, @floatFromInt(l.corner[1]));
+            const x = c.at[0] / l.detail.cell() - @as(f32, @floatFromInt(l.corner[0]));
+            const z = c.at[2] / l.detail.cell() - @as(f32, @floatFromInt(l.corner[1]));
             // Not a number is astray too.
-            if (!(@min(x, z) >= 0 and @max(x, z) <= live.side and c.at[1] > sea_level - 2 and c.at[1] < sea_level + spray_highest)) self.astray += 1;
+            if (!(@min(x, z) >= 0 and @max(x, z) <= @as(f32, @floatFromInt(l.detail.side)) and c.at[1] > sea_level - 2 and c.at[1] < sea_level + spray_highest)) self.astray += 1;
         }
         if (self.index < (spray_seconds + 1) * 60) return;
         self.report(self.sprayed and self.flown > 0 and self.astray == 0, "water (w8): where a swell breaks, {d} clumps of spray were seen in the air (some wanted), {d} of them astray (none allowed), and they were {s}", .{ self.flown, self.astray, if (self.sprayed) "drawn" else "not drawn" });
@@ -451,10 +451,10 @@ pub const WaterTest = struct {
         var white: f32 = 0;
         var reached: f32 = 0;
         for (texels, 0..) |t, i| {
-            const x = live.cell * (@as(f32, @floatFromInt(l.corner[0] + @as(i32, @intCast(i % live.side)))) + 0.5);
-            const z = live.cell * (@as(f32, @floatFromInt(l.corner[1] + @as(i32, @intCast(i / live.side)))) + 0.5);
+            const x = l.detail.cell() * (@as(f32, @floatFromInt(l.corner[0] + @as(i32, @intCast(i % l.detail.side)))) + 0.5);
+            const z = l.detail.cell() * (@as(f32, @floatFromInt(l.corner[1] + @as(i32, @intCast(i / l.detail.side)))) + 0.5);
             // Where the banks do not yet rise from the bed, and clear of the window's sides.
-            const from_side = @min(i % live.side, live.side - 1 - i % live.side);
+            const from_side = @min(i % l.detail.side, l.detail.side - 1 - i % l.detail.side);
             if (@abs(z) > reach - 1 or from_side < 24) continue;
             const rise = t[0] - if (self.step == .ring) self.bare[i] else 0;
             const away = std.math.hypot(x - pour[0], z - pour[2]);
