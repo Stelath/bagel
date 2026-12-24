@@ -87,9 +87,9 @@ def tread(paint=None, seed=3):
     """2.4 m of ramp: a sheet of black mesh, ridges in a lattice 24 mm wide, dirt in it and rubber on it; white paint over it for the line."""
     n = 4096; y, x = np.mgrid[0:n, 0:n].astype(np.float32) / n; k = 100
     a, b = np.abs(np.mod((x + y) * k, 1) - 0.5) * 2, np.abs(np.mod((x - y) * k, 1) - 0.5) * 2; ridge = np.maximum(np.clip((a - 0.62) / 0.22, 0, 1), np.clip((b - 0.62) / 0.22, 0, 1)); pit = 1 - ridge
-    big = lumps(n, seed, (3, 0.5), (8, 0.6), (23, 0.8), (60, 0.9)); fine = lumps(n, seed + 1, (300, 1), (900, 1)); dirt = np.clip(0.15 + 0.05 * big + 0.05 * fine, 0, 1) * (0.35 + 0.85 * pit)
-    c = np.float32((0.022, 0.021, 0.021)) * (0.7 + 0.8 * ridge[..., None]) if paint is None else np.float32(paint) * (0.85 + 0.15 * ridge[..., None])
-    worn = np.clip(1.1 + 0.5 * lumps(n, seed + 2, (40, 1), (160, 1), (700, 0.6)), 0, 1)[..., None]
+    big = lumps(n, seed, (3, 0.5), (8, 0.6), (23, 0.8), (60, 0.9)); fine = lumps(n, seed + 1, (300, 1), (900, 1)); dirt = np.clip(0.014 + 0.006 * big + 0.012 * fine, 0, 1) * (0.35 + 0.85 * pit)
+    c = np.float32((0.026, 0.024, 0.022)) * (0.35 + 1.25 * ridge[..., None]) if paint is None else np.float32(paint) * (0.85 + 0.15 * ridge[..., None])
+    worn = np.clip(1.5 + 0.35 * lumps(n, seed + 2, (40, 1), (160, 1), (700, 0.6)), 0, 1)[..., None]
     if paint is not None: c = c * worn + np.float32((0.05, 0.045, 0.042)) * (1 - worn); dirt *= 0.45
     # Tyres go up it: long dark streaks, and pale scrapes where something came down.
     r = np.random.default_rng(seed); marks = np.zeros((n, n), np.float32)
@@ -108,7 +108,7 @@ def board(words, back=(0.018, 0.019, 0.022), ink=(0.75, 0.75, 0.72), w=1024, h=2
     """A banner with our own name on it, dusty; its whole picture once over."""
     c = np.zeros((h, w, 3), np.float32) + np.float32(back); size = size or h * 0.42 / rows
     for i, line in enumerate(words): text(c, line, (w * 0.06, h * (i + 0.72) / len(words)), size, ink, 0.18)
-    n = 1024; d = np.clip(0.22 + 0.16 * lumps(n, 9, (3, 1), (20, 0.5), (90, 0.4)), 0, 0.8); d = cv2.resize(d, (w, h))[..., None]
+    n = 1024; d = np.clip(0.08 + 0.07 * lumps(n, 9, (3, 1), (20, 0.5), (90, 0.4)), 0, 0.8); d = cv2.resize(d, (w, h))[..., None]
     side = 2 ** int(np.log2(max(w, h))); c = cv2.resize(c * (1 - d) + np.float32(EARTH) * d, (side, side), interpolation=cv2.INTER_AREA)
     return painted(c, np.full((64, 64), 0.6, np.float32))
 
@@ -159,7 +159,7 @@ LANDING = dict(at=(-11.0, -11.5), yaw=14.0, wide=9.0, high=7.4, low=2.3, run=6.6
 
 
 def ramps():
-    p = Parts(); deck, line, side, metal = tread(), tread((0.62, 0.63, 0.60), 13), plain((0.03, 0.03, 0.032), 0.7, dust=0.3), plain((0.03, 0.03, 0.032), 0.5, 0.6, 0.35, 5)
+    p = Parts(); deck, line, side, metal = tread(), tread((0.62, 0.63, 0.60), 13), plain((0.016, 0.016, 0.018), 0.7, dust=0.05), plain((0.03, 0.03, 0.032), 0.5, 0.6, 0.35, 5)
     top = quarter(p, deck, line, side, metal, 0.0, 5.4, 11.0, 1.20); quarter(p, deck, line, side, metal, -4.6, 3.4, 8.0, 1.12, -1.8, 0)
     v = quad((0.75, 0, 0), (2.45, 0, 0), (2.45, 0.42, 0), (0.75, 0.42, 0)); n = np.array([0, np.cos(1.17), np.sin(1.17)]); up = np.array([0, np.sin(1.17), -np.cos(1.17)]); at = np.array([0, 11 * (1 - np.cos(1.135)), -11 * np.sin(1.135)])
     p.add(board(['BAGEL'], h=256, w=1024, size=150), (v[0] * [1, 0, 0] + v[0][:, 1:2] * up + at + 0.02 * n, np.tile(n, (4, 1)), *v[2:]))
@@ -183,6 +183,22 @@ def ramps():
 BANNER = []
 
 
+def country():
+    """3 km from above: roads in a grid, plots of dry grass, crops and earth, and roofs among trees on some."""
+    n = 4096; r = np.random.default_rng(31); m = n / 3000; tone = lumps(n, 32, (6, 1), (30, 0.7), (200, 0.5)); grain = lumps(n, 33, (700, 1), (1500, 1)); c = np.zeros((n, n, 3), np.float32) + np.float32((0.17, 0.135, 0.085))
+    for x in range(0, 3000, 125):
+        for z in range(0, 3000, 95):
+            a, b = (int(x * m), int(z * m)), (int((x + 125) * m), int((z + 95) * m)); kind = r.uniform(); cv2.rectangle(c, a, b, [float(v) for v in r.uniform(0.8, 1.2) * np.array([(0.18, 0.14, 0.09), (0.10, 0.12, 0.045), (0.24, 0.19, 0.12)][r.integers(3)])], -1)
+            if kind < 0.45: continue
+            for _ in range(int(60 * kind)):
+                p = np.array([x + r.uniform(8, 117), z + r.uniform(8, 87)]); q = r.uniform(5, 9, 2) if kind < 0.9 else r.uniform(12, 32, 2); v = r.choice([0.09, 0.2, 0.36, 0.5])
+                if r.uniform() < 0.5: cv2.circle(c, tuple(int(k * m) for k in p), int(r.uniform(2, 5) * m), (0.035, 0.050, 0.020), -1)
+                else: cv2.rectangle(c, tuple(int(k * m) for k in p - q), tuple(int(k * m) for k in p + q), (v, v * 0.95, v * 0.88), -1)
+    for x in range(0, 3000, 125): cv2.line(c, (int(x * m), 0), (int(x * m), n), (0.13, 0.13, 0.13), int(9 * m))
+    for z in range(0, 3000, 95): cv2.line(c, (0, int(z * m)), (n, int(z * m)), (0.12, 0.12, 0.12), int(7 * m))
+    return painted(c * (1 + 0.12 * tone + 0.10 * grain)[..., None], np.full((64, 64), 0.9, np.float32))
+
+
 def lot():
     """The ground 130 m about, banked up to the landing and driven over, and what lies past it."""
     n = 1100; size = 110.0; c = (np.arange(n) / (n - 1) - 0.5) * size; x, z = np.meshgrid(c - 2, c + 8); r = lambda s, *k: lumps(n, s, *k)
@@ -198,15 +214,22 @@ def lot():
         x0, bend, off = rng.normal(0, 4.5), rng.normal(0, 0.012), rng.normal(0, 0.25); path = x0 * np.clip(z / 26, 0, 1.6) + bend * z ** 2 * 0.3 + off; w = rng.uniform(0.05, 0.08); d = (x - path) / w; h += (-0.022 * np.exp(-d ** 2) + 0.012 * np.exp(-((np.abs(d) - 1.9) / 0.7) ** 2)) * np.clip((z - 0.5) / 4, 0, 1)
     h -= 0.05 * np.clip(1 - np.abs(x) / 3.4, 0, 1) * np.clip(1 - np.abs(z) / 6, 0, 1); h = np.where((np.abs(x) < 2.6) & (z < -0.4) & (z > -11), np.minimum(h, -0.06), h); h = np.where((np.abs(x + 4.6) < 1.7) & (z < -2.2) & (z > -10), np.minimum(h, -0.05), h)
     edge = np.clip((size / 2 - np.maximum(np.abs(x + 2), np.abs(z - 8))) / 6, 0, 1); h *= edge; p = np.stack([x, h, z], -1); uv = np.stack([x, z], -1) / 1.8
-    earth = surface(TEXTURES, 'red_dirt_mud_01', 4096, (0.80, 0.90, 0.98)); q = Parts(); q.add(earth, sheet(p, uv, flip=True))
+    earth = surface(TEXTURES, 'red_dirt_mud_01', 4096, (0.92, 1.16, 1.36)); q = Parts(); v, nn, t, w = sheet(p, uv, flip=True)
+    # Lanes that all drive on, trodden pale, and wet ground by the bank.
+    lanes = np.zeros((n, n), np.float32); px = lambda a, b: (int((a + 2 + size / 2) / size * n), int((b - 8 + size / 2) / size * n))
+    for k in range(46):
+        a = rng.uniform(0, np.pi); c0 = np.array([rng.normal(2, 9), rng.normal(14, 14)]); bend = rng.normal(0, 0.018); pts = [c0 + d * np.array([np.cos(a), np.sin(a)]) + bend * d * d * np.array([-np.sin(a), np.cos(a)]) for d in np.linspace(-60, 60, 60)]
+        for off in (-0.8, 0.8): cv2.polylines(lanes, [np.int32([px(*(g + off * np.array([-np.sin(a), np.cos(a)]))) for g in pts])], False, 1.0, int(rng.integers(3, 6)), cv2.LINE_AA)
+    lanes = cv2.GaussianBlur(lanes, (0, 0), 1.2) + 0.20 * r(9, (14, 1), (50, 0.8)) + 0.16 * r(10, (200, 1), (420, 1)); pale = (lanes.reshape(-1)[t].mean(1) > 0.52) & (bank.reshape(-1)[t].mean(1) < 0.6)
+    for m_, k in ((earth, ~pale), (surface(TEXTURES, 'red_dirt_mud_01', 2048, (1.30, 1.75, 2.15)), pale)): used, index = np.unique(t[k], return_inverse=True); q.add(m_, (v[used], nn[used], index.reshape(-1, 3), w[used]))
     m = 260; c = np.linspace(-1, 1, m); c = np.sign(c) * np.abs(c) ** 2 * 1500; x, z = np.meshgrid(c, c); away = np.hypot(x, z); far = -0.25 + 0.0 * x; hills = lumps(m, 12, (5, 1), (11, 0.5), (24, 0.25)); far += np.clip((away - 700) / 700, 0, 1) ** 1.4 * (16 + 14 * hills)
-    scrub = {'factor': (0.135, 0.115, 0.065), 'roughness': 0.95}; near = away.reshape(-1); v, nn, t, w = sheet(np.stack([x, far, z], -1), np.stack([x, z], -1) / 1.8, flip=True); k = near[t].mean(1) < 150
+    scrub = country(); near = away.reshape(-1); v, nn, t, w = sheet(np.stack([x, far, z], -1), np.stack([x, z], -1) / 1.8, flip=True); w = np.where(near[:, None] < 150, w, w * 1.8 / 3000 + 0.5); k = near[t].mean(1) < 150
     for m_, ts in ((earth, t[k]), (scrub, t[~k])): used, index = np.unique(ts, return_inverse=True); q.add(m_, (v[used], nn[used], index.reshape(-1, 3), w[used]))
     q.write('lot')
 
 
 def crane():
-    p = Parts(); red, steel, black, white = plain((0.45, 0.018, 0.016), 0.35, dust=0.15), plain((0.055, 0.057, 0.06), 0.45, 0.3, 0.12), plain((0.012, 0.012, 0.013), 0.5, dust=0.06), plain((0.7, 0.7, 0.68), 0.5, dust=0.05)
+    p = Parts(); red, steel, black, white = plain((0.30, 0.012, 0.012), 0.35, dust=0.15), plain((0.055, 0.057, 0.06), 0.45, 0.3, 0.12), plain((0.012, 0.012, 0.013), 0.5, dust=0.06), plain((0.7, 0.7, 0.68), 0.5, dust=0.05)
     foot, tip = np.array([4.6, 2.2, -15.5]), np.array([-3.4, 14.6, -13.2]); way = tip - foot; far = np.linalg.norm(way); way /= far
     m = np.stack([np.cross(way, np.cross(way, [0, 1, 0])), way, np.cross(way, [0, 1, 0])], 1); m /= np.linalg.norm(m, axis=0)
     for a, b, w, c in ((0, 0.36, 0.46, red), (0.34, 0.66, 0.38, steel), (0.64, 0.99, 0.30, steel)): p.add(c, box(foot + way * far * (a + b) / 2, (w, far * (b - a), w * 0.85), m))

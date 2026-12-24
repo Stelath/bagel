@@ -32,7 +32,8 @@ pub fn init(app: *bagel.App) !void {
     try app.drawWorld(.{ .kinds = &.{}, .ground = &.{.{ .set = "bed", .map = "bed" }} });
     app.renderer.terrain.?.on = false;
     app.setQuality(.native);
-    app.setEffects(.{ .shadows = true, .soft_shadows = true });
+    // The voxels that stand in for what is small know nothing of a finish, such as snow, and make a car a bush.
+    app.setEffects(.{ .shadows = true, .soft_shadows = true, .voxel_switch_px = 3 });
     app.camera.near = 0.03;
 }
 

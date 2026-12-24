@@ -4,6 +4,7 @@ import sys
 import cv2
 import numpy as np
 import glb
+from scipy.sparse import csr_matrix, diags
 from sculpt import Block, nets, smax, smin, surface, text
 
 GEAR, OUT = sys.argv[1:3]
@@ -30,7 +31,7 @@ y, x = np.mgrid[0:1024, 0:1024] / 1024
 # Six centimetres of ripstop: a fine plain weave, a stronger thread every 5 mm; its wrinkles are lumps.
 weave = 0.5 * np.sin(2 * np.pi * 96 * x) * np.sign(np.sin(2 * np.pi * 48 * y)) + 0.5 * np.sin(2 * np.pi * 96 * y) * np.sign(np.sin(2 * np.pi * 48 * x))
 rip = np.exp(-((np.mod(12 * x, 1) - 0.5) / 0.09) ** 2) + np.exp(-((np.mod(12 * y, 1) - 0.5) / 0.09) ** 2)
-CLOTH = relief((0.10 * weave + 0.35 * rip + lumps(1024, [(40, 1.2), (14, 0.25)], 1)).astype(np.float32), 0.8)
+CLOTH = relief((0.10 * weave + 0.35 * rip + lumps(1024, [(40, 0.3), (14, 0.10)], 1)).astype(np.float32), 0.8)
 HIDE = relief(lumps(1024, [(9, 1.0), (4, 0.5), (50, 2.5)], 2), 0.45)
 SCUFF = lumps(1024, [(3, 0.3), (30, 0.6), (120, 0.8)], 3)
 
@@ -41,11 +42,11 @@ def made(colour, kind='cloth', rough=0.8, metal=0.0):
     return {'color': glb.png(glb.srgb(wear)), 'rough': glb.png(mr), **({'normal': CLOTH if kind == 'cloth' else HIDE} if kind != 'hard' else {})}
 
 
-def part(d, material, tile=0.06, keep=None, move=lambda p: p, spin=lambda n: n):
-    """One part as glb.write takes it, its texture laid on by the side each triangle faced at rest."""
+def part(d, material, tile=0.06, keep=None, move=lambda p: p, spin=lambda n: n, side=None):
+    """One part as glb.write takes it, its texture laid on by the side each triangle faced at rest, or by axis `side`."""
     t = d['triangles']
     if keep is not None: t = t[keep(d['rest'][t].mean(1))]
-    r = d['rest'][t]; axis = np.abs(np.cross(r[:, 1] - r[:, 0], r[:, 2] - r[:, 0])).argmax(1)
+    r = d['rest'][t]; axis = np.abs(np.cross(r[:, 1] - r[:, 0], r[:, 2] - r[:, 0])).argmax(1); axis = axis if side is None else np.full_like(axis, side)
     corner = t.reshape(-1).astype(np.int64) * 3 + np.repeat(axis, 3); used, index = np.unique(corner, return_inverse=True); i, a = used // 3, used % 3
     q = d['rest'][i]; uv = np.where((a == 0)[:, None], q[:, [1, 2]], np.where((a == 1)[:, None], q[:, [0, 2]], q[:, [0, 1]])) / tile
     turn = lambda p: np.stack([-p[:, 0], p[:, 2], p[:, 1]], -1)
@@ -186,10 +187,26 @@ def helmeted(gear, shell, peak, frame, lens):
     return [part(gear['mask'], black), part(LID['shell'], shell, 0.5, **go), part(LID['peak'], peak, 0.5, **go), part(LID['frame'], frame, 0.3, **go), part(LID['strap'], frame, 0.05, **go), part(LID['lens'], lens, 0.3, **go)]
 
 
+def calm(d, rounds=16):
+    """Cloth with its smallest ripples ironed out: riders' clothes are stiffer than what the simulation thinks."""
+    t = d['triangles']; e = np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]); e = np.concatenate([e, e[:, ::-1]]); n = len(d['points']); m = csr_matrix((np.ones(len(e), np.float32), (e[:, 0], e[:, 1])), (n, n)); m = diags(1 / np.maximum(np.asarray(m.sum(1)).ravel(), 1)) @ m; p = d['points'].astype(np.float32)
+    for _ in range(rounds): p = 0.5 * p + 0.5 * (m @ p)
+    p = 0.8 * p + 0.2 * d['points']; f = np.cross(p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]]); v = np.zeros_like(p)
+    for k in range(3): np.add.at(v, t[:, k], f)
+    return {**d, 'points': p, 'normals': v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-9)}
+
+
+def printed(dark, pale, ink, words=None):
+    """A metre of cloth in patches of two colours; with `words` across the chest, whose middle is at its left edge."""
+    n = 2048; a = cv2.resize(lumps(512, [(14, 1), (5, 0.5)], 7), (n, n)); b = cv2.resize(lumps(512, [(9, 1), (4, 0.5)], 8), (n, n)); c = np.where((a > 0.35)[..., None], np.float32(pale), np.float32(dark)); c = np.where((b > 0.75)[..., None], (np.float32(pale) + np.float32(dark)) * 0.3, c).astype(np.float32)
+    if words: text(c, words, (n * 0.33, n * 0.70), n * 0.085, ink, 0.15); text(c, 'HIGH AIR', (n * 0.42, n * 0.745), n * 0.035, ink, 0.15)
+    c = np.roll(c, n // 2, 1) * (1 + 0.10 * cv2.resize(SCUFF, (n, n)))[..., None]; weave = np.tile(np.indices((4, 4)).sum(0) % 4 < 2, (n // 4, n // 4)); return {'color': glb.png(glb.srgb(c * (0.9 + 0.2 * weave)[..., None])), 'roughness': 0.9}
+
+
 def rider(name, gear, trousers, jersey, sleeves, gloves, boots, *head):
-    """One who rides; without a `head` he is the one who looks."""
-    out = lambda r: np.abs(r[:, 0]) > 0.235
-    glb.write(f'{OUT}/{name}.glb', [part(gear['trousers'], trousers), part(gear['jacket'], jersey, keep=lambda r: ~out(r)), part(gear['jacket'], sleeves, keep=out)] + [q for s in 'LR' for q in (part(gear[f'glove_{s}'], gloves), part(gear[f'boot_{s}'], boots))] + (helmeted(gear, *head) if head else []))
+    """One who rides; without a `head` he is the one who looks, of whom only arms and legs are in the way."""
+    out = lambda r: np.abs(r[:, 0]) > 0.235; gear = {**gear, 'jacket': calm(gear['jacket']), 'trousers': calm(gear['trousers'])}; front = lambda r: r[:, 1] < 0.02; wide = 1.0 if 'roughness' in sleeves else 0.06
+    glb.write(f'{OUT}/{name}.glb', [part(gear['trousers'], trousers), part(gear['jacket'], sleeves, wide, keep=out)] + ([part(gear['jacket'], jersey, wide, keep=lambda r: ~out(r) & front(r), side=1), part(gear['jacket'], sleeves, wide, keep=lambda r: ~out(r) & ~front(r))] if head else []) + [q for s in 'LR' for q in (part(gear[f'glove_{s}'], gloves), part(gear[f'boot_{s}'], boots))] + (helmeted(gear, *head) if head else []))
 
 
 if __name__ == '__main__':
@@ -215,12 +232,15 @@ if __name__ == '__main__':
     motorbike('blue_moto', (0.012, 0.055, 0.36), (0.010, 0.012, 0.03), (0.55, 0.55, 0.52), BLACK, (0.012, 0.05, 0.30), (0.02, 0.06, 0.32), '25', 'BAGEL')
     bicycle('red_cycle', (0.42, 0.012, 0.014), (0.45, 0.012, 0.014)); bicycle('coal_cycle', (0.02, 0.021, 0.024), (0.40, 0.03, 0.02)); bicycle('ochre_cycle', (0.62, 0.15, 0.012), (0.60, 0.14, 0.012))
     stand, sit = load('standing'), load('sitting')
+    camo_front, camo = (printed((0.010, 0.010, 0.012), (0.060, 0.062, 0.068), (0.55, 0.55, 0.53), w) for w in ('BAGEL', None)); pale_front, pale = (printed((0.36, 0.37, 0.38), (0.46, 0.47, 0.48), (0.012, 0.055, 0.36), w) for w in ('BAGEL', None))
     for n, g in (('leap', stand), ('seat', sit)):
-        rider(f'night_{n}', g, black, cloth(*BLACK), cloth(0.014, 0.014, 0.016), made((0.40, 0.012, 0.014), 'hide', 0.6), made((0.02, 0.02, 0.022), 'hide', 0.45), coal, made((0.012, 0.16, 0.16), 'hard', 0.25), made((0.4, 0.02, 0.015), 'hard', 0.4), mirror)
-    rider('blue_leap', stand, cloth(0.05, 0.055, 0.07), cloth(0.42, 0.43, 0.44), cloth(0.02, 0.03, 0.08), made((0.5, 0.5, 0.5), 'hide', 0.6), made((0.45, 0.45, 0.44), 'hide', 0.45), white, made((0.02, 0.22, 0.10), 'hard', 0.25), made((0.02, 0.02, 0.022), 'hard', 0.4), smoke)
+        rider(f'night_{n}', g, black, camo_front, camo, made((0.20, 0.010, 0.012), 'hide', 0.75), made((0.02, 0.02, 0.022), 'hide', 0.45), coal, made((0.012, 0.16, 0.16), 'hard', 0.25), made((0.4, 0.02, 0.015), 'hard', 0.4), mirror)
+    rider('blue_leap', stand, cloth(0.05, 0.055, 0.07), pale_front, pale, made((0.5, 0.5, 0.5), 'hide', 0.6), made((0.45, 0.45, 0.44), 'hide', 0.45), white, made((0.02, 0.22, 0.10), 'hard', 0.25), made((0.02, 0.02, 0.022), 'hard', 0.4), smoke)
     bone, char = cloth(0.52, 0.51, 0.48), made((0.02, 0.02, 0.022), 'hide', 0.5)
     wearer('bone', skier, bone, bone, made((0.55, 0.55, 0.53), 'hide', 0.6), None)
     rider('sand_leap', stand, black, cloth(0.50, 0.44, 0.37), cloth(0.50, 0.44, 0.37), char, char, coal, coal, black, smoke)
     rider('child_seat', sit, black, cloth(0.52, 0.27, 0.02), black, char, char, made((0.50, 0.40, 0.30), 'hard', 0.3), made((0.45, 0.12, 0.02), 'hard', 0.3), black, smoke)
+    rider('night_first', sit, black, camo_front, camo, made((0.20, 0.010, 0.012), 'hide', 0.75), char)
+    glb.write(f'{OUT}/night_torso.glb', [part(sit['jacket'], black, keep=lambda r: np.abs(r[:, 0]) <= 0.235)] + helmeted(sit, coal, coal, black, smoke))
     rider('ochre_first', stand, cloth(0.40, 0.11, 0.015), bone, bone, made((0.55, 0.55, 0.53), 'hide', 0.6), char)
     rider('red_first', stand, black, bone, bone, char, char)

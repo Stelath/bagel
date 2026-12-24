@@ -107,6 +107,11 @@ void soil(inout Surface s, float3 p, float3 smooth) {
     float level = smoothstep(0.80, 0.97, smooth.y);
     float near = saturate(0.012 / pixel_size);
     float3 rough = edges(p, 0.31, 0.34) + edges(p, 0.11, 0.36) + edges(p, 0.037, 0.34) + edges(p, 0.012, 0.28);
+    // Down a steep side the texture is drawn out into streaks: its hue is kept, and the rest comes from the place in space.
+    float drawn = smoothstep(0.86, 0.62, smooth.y);
+    float grey = max(dot(s.base_color, float3(0.3, 0.5, 0.2)), 0.004);
+    s.base_color *= lerp(1, (0.055 + 0.075 * broad + 0.05 * lump(p / 0.047)) / grey, drawn);
+    s.normal = normalize(lerp(s.normal, smooth, drawn));
     s.normal = normalize(s.normal + rough * lerp(1.25, 0.35, level));
     float dents = saturate(0.4 + 4.5 * abs(lump(p / 0.31) - 0.5)) * saturate(0.45 + 4 * abs(lump(p / 0.11) - 0.5));
     float dry = saturate(2.6 * broad - 0.8);

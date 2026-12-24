@@ -47,7 +47,11 @@ const Machine = struct {
         try s.put(s.movers[first + 3], on(at, m.rear, wheel));
     }
 };
-const moto: Machine = .{ .ends = .{ "_steer", "_front", "_rear" }, .bars = .{ 0, 1.006, -0.353 }, .front = .{ 0, -0.661, -0.387 }, .rear = .{ 0, 0.335, 0.74 }, .radius = 0.335, .up = .{ 0, 0.19, 0.35 }, .sat = .{ 0, 0.09, 0.20 } };
+/// Where the machine is whose rider's eye is at `e` when the bike is turned by `turn`; his body, as he sits, is not there (assets/dress.py).
+fn under(e: V, turn: math.Quat) bagel.Instance {
+    return .{ .position = e - math.rotate(turn, V{ 0, 1.66, -0.05 }), .scale = 1, .rotation = turn };
+}
+const moto: Machine = .{ .ends = .{ "_steer", "_front", "_rear" }, .bars = .{ 0, 1.006, -0.353 }, .front = .{ 0, -0.661, -0.387 }, .rear = .{ 0, 0.335, 0.74 }, .radius = 0.335, .up = .{ 0, 0.20, 0.32 }, .sat = .{ 0, 0.115, 0.155 } };
 const cycle: Machine = .{ .ends = .{ "_steer", "_wheel", "_wheel" }, .bars = .{ 0, 0.95, -0.372 }, .front = .{ 0, -0.578, -0.283 }, .rear = .{ 0, 0.372, 0.565 }, .radius = 0.372, .up = .{ 0, 0.134, 0.331 }, .sat = .{ 0, 0.034, 0.181 } };
 
 /// What assets/earth.py wrote of its pieces, in this order: for each six numbers, 384 by 384 heights over 120 m and its plants.
@@ -245,11 +249,10 @@ fn ramps(s: *Stage, right: f32, up: f32) !void {
     s.sun(right, up, .clear);
     s.environment.exposure -= 0.5;
     s.environment.grade.white = .{ 1.05, 1, 0.97 };
-    s.environment.grade.saturation = 1.3;
-    for ([_][]const u8{ "lot", "ramps", "crane", "stands" }) |name| {
-        if (!try s.use(name, .ground, place.still)) return;
-        if (name[0] == 'l') try s.app.setFinish((try s.model(name)).?, 0, .{ .vary = 2.5, .specular = 0.5, .cloth_roughness = 4 });
-    }
+    s.environment.grade.saturation = 1.5;
+    s.environment.grade.power = @splat(1.12);
+    for ([_][]const u8{ "lot", "ramps", "crane", "stands" }) |name| if (!try s.use(name, .ground, place.still)) return;
+    for (0..2) |m| try s.app.setFinish((try s.model("lot")).?, @intCast(m), .{ .vary = 2.5, .specular = 0.5, .cloth_roughness = 4 });
     // Trees and scrub past the cars.
     for (0..150) |k| {
         const i: i32 = @intCast(k);
@@ -257,17 +260,17 @@ fn ramps(s: *Stage, right: f32, up: f32) !void {
         const r = 135 + 28 * stage.hash(i, 2);
         _ = try s.use(if (k % 3 == 0) "tree" else "karoo_l", .ground, .{ .position = .{ r * @cos(a), -0.4, r * @sin(a) }, .scale = if (k % 3 == 0) 0.9 + 0.3 * stage.hash(i, 3) else 1.3 + 0.4 * stage.hash(i, 3), .rotation = turned(180 * stage.hash(i, 4), 0, 0) });
     }
-    // Parked in rows along two sides.
+    // Parked in rows along three sides.
     const kinds = [_][]const u8{ "car_white", "car_dark", "van", "car_red", "car_white", "truck", "car_dark", "van", "truck_dark" };
-    for (0..260) |k| {
+    for (0..390) |k| {
         const i: i32 = @intCast(k);
         const row: f32 = @floatFromInt(k % 5);
         const along: f32 = @floatFromInt(k / 5);
         const kind = kinds[@intFromFloat(@abs(stage.hash(i, 3)) * 8.99)];
         if (stage.hash(i, 9) > 0.75 or kind[0] == 't' and row < 3) continue;
         const back = k % 2 == 0;
-        const at: V = if (k < 130) .{ -70 + 5.2 * along + stage.hash(i, 5), -0.25, -68 - 7.5 * row } else .{ 64 + 7.5 * row, -0.25, -70 + 5.6 * (along - 26) + stage.hash(i, 5) };
-        _ = try s.use(kind, .ground, .{ .position = at, .scale = 1, .rotation = turned((if (k < 130) @as(f32, 0) else 90) + (if (back) @as(f32, 180) else 0) + 4 * stage.hash(i, 6), 0, 0) });
+        const at: V = if (k < 130) .{ -70 + 5.2 * along + stage.hash(i, 5), -0.25, -68 - 7.5 * row } else if (k >= 260) .{ -75 + 5.2 * (along - 52) + stage.hash(i, 5), -0.25, 62 + 7.5 * row } else .{ 64 + 7.5 * row, -0.25, -70 + 5.6 * (along - 26) + stage.hash(i, 5) };
+        _ = try s.use(kind, .ground, .{ .position = at, .scale = 1, .rotation = turned((if (k < 130 or k >= 260) @as(f32, 0) else 90) + (if (back) @as(f32, 180) else 0) + 4 * stage.hash(i, 6), 0, 0) });
     }
 }
 
@@ -279,21 +282,34 @@ fn onRamp(x: f32, along: f32) bagel.Instance {
 }
 
 pub fn rampRider(s: *Stage) !void {
-    try ramps(s, 128, 44);
-    s.keys = &.{ .{ .at = .{ 1.1, 1.75, -1.4 }, .yaw = -8, .pitch = -14, .roll = 8 }, .{ .frame = 38, .at = .{ 1.12, 1.75, -1.38 }, .yaw = -7, .pitch = -14, .roll = 8 } };
-    if (!try moto.add(s, "night_moto", "night_seat", 0)) return;
-    const at = onRamp(0.35, 2.7);
-    try moto.put(s, 0, .{ .position = at.position, .scale = 1, .rotation = stage.times(at.rotation, turned(130, 0, 6)) }, 0, 12, false);
+    try ramps(s, 152, 50);
+    const ground_there = onRamp(-0.55, 2.7);
+    const bike: bagel.Instance = .{ .position = ground_there.position, .scale = 1, .rotation = stage.times(ground_there.rotation, turned(122, 0, 6)) };
+    // From before his right hand.
+    const eye = on(bike, .{ 0.70, 1.72, -0.62 }, stage.no_turn).position;
+    s.keys = try s.a.dupe(stage.Key, &.{ .{ .at = eye, .yaw = 2, .pitch = -10, .roll = 8 }, .{ .frame = 38, .at = eye + V{ 0.02, 0, 0.02 }, .yaw = 3, .pitch = -10, .roll = 8 } });
+    if (try moto.add(s, "night_moto", "night_seat", 0)) try moto.put(s, 0, bike, 0, 0, false);
+}
+
+/// The rest of the one who looks, for his shadow: up the sun's rays from him and behind the eye.
+fn shadowed(s: *Stage, part: usize, bike: bagel.Instance, comptime right: f32, comptime up: f32) !void {
+    const r = std.math.rad_per_deg;
+    const sun: V = .{ @sin(right * r) * @cos(up * r), @sin(up * r), -@cos(right * r) * @cos(up * r) };
+    var at = on(bike, moto.sat, stage.no_turn);
+    at.position = @as(V, at.position) + sun * splat(2.5);
+    try s.put(part, at);
 }
 
 pub fn rampFoot(s: *Stage) !void {
     try ramps(s, 165, 24);
-    s.keys = &.{ .{ .at = .{ 0.5, 1.75, 1.2 }, .pitch = -4, .yaw = -4 }, .{ .frame = 33, .at = .{ 0.5, 1.8, 1.0 }, .pitch = -4, .yaw = -4 } };
-    if (!try moto.add(s, "night_moto", "night_seat", 0)) return;
+    s.keys = &.{ .{ .at = .{ 0.5, 1.70, 1.0 }, .pitch = -9, .yaw = -4 }, .{ .frame = 33, .at = .{ 0.5, 1.72, 0.8 }, .pitch = -9, .yaw = -4 } };
+    if (!try moto.add(s, "night_moto", "night_first", 0)) return;
+    s.movers[5] = try s.addAt(try s.model("night_torso") orelse return, place.still);
     s.move = struct {
         fn move(st: *Stage, t: f32) !void {
-            const e = st.eye(t);
-            try moto.put(st, 0, .{ .position = .{ e.at[0], 0.02, e.at[2] + 0.30 }, .scale = 1, .rotation = turned(-4, 0, 4) }, 0.2 * t / 33, -6, false);
+            const bike = under(st.eye(t).at, turned(-6, 0, 3));
+            try moto.put(st, 0, bike, 0.2 * t / 33, 0, false);
+            try shadowed(st, st.movers[5], bike, 165, 24);
         }
     }.move;
 }
@@ -305,43 +321,46 @@ pub fn rampWide(s: *Stage) !void {
 
 pub fn rampLeap(s: *Stage) !void {
     try ramps(s, 172, 13);
-    s.keys = &.{ .{ .at = .{ 0.6, 1.6, 24 }, .pitch = 4 }, .{ .frame = 20, .at = .{ 0.6, 1.7, 6 }, .pitch = 8 }, .{ .frame = 30, .at = .{ 0.4, 4.4, -4.8 }, .pitch = 34 }, .{ .frame = 38, .at = .{ 0.2, 9.5, -10.4 }, .pitch = 60 }, .{ .frame = 58, .at = .{ -3, 17, -14 }, .pitch = 20, .roll = -45, .yaw = -30 }, .{ .frame = 80, .at = .{ -6, 19, -17 }, .pitch = -25, .roll = -50, .yaw = -40 } };
+    s.keys = &.{ .{ .at = .{ 0.6, 1.6, 13 }, .pitch = 2 }, .{ .frame = 20, .at = .{ 0.6, 1.8, 2 }, .pitch = 8 }, .{ .frame = 30, .at = .{ 0.4, 5.0, -5.6 }, .pitch = 36, .roll = -8 }, .{ .frame = 38, .at = .{ 0.2, 10.5, -10.0 }, .pitch = 22, .yaw = -52, .roll = -52 }, .{ .frame = 48, .at = .{ -0.4, 15, -11.8 }, .pitch = -14, .yaw = -92, .roll = -82 }, .{ .frame = 64, .at = .{ -1.2, 18, -12.2 }, .pitch = -26, .yaw = -102, .roll = -100 }, .{ .frame = 80, .at = .{ -1.8, 19, -12.4 }, .pitch = -34, .yaw = -112, .roll = -122 } };
     // Its own turn in the air is in the keys.
     s.turns = &.{};
-    if (!try moto.add(s, "night_moto", null, 0)) return;
+    if (!try moto.add(s, "night_moto", "night_first", 0)) return;
+    s.movers[5] = try s.addAt(try s.model("night_torso") orelse return, place.still);
     s.move = struct {
         fn move(st: *Stage, t: f32) !void {
             const e = st.eye(t);
             // Under the eye, turned as it is.
-            const turn = stage.times(e.turn, turned(0, 8, 0));
-            try moto.put(st, 0, .{ .position = e.at + math.rotate(turn, V{ 0, -1.72, 0.10 }), .scale = 1, .rotation = turn }, 1.1 * t, 0, true);
+            const bike = under(e.at, stage.times(e.turn, turned(0, 6 + 20 * smooth(28, 40, t), 0)));
+            try moto.put(st, 0, bike, 1.1 * t, 0, false);
+            try shadowed(st, st.movers[5], bike, 172, 13);
         }
     }.move;
 }
 
 pub fn rampSide(s: *Stage) !void {
     try ramps(s, 150, 16);
-    s.keys = &.{ .{ .at = .{ -5.5, 1.2, 6 }, .yaw = 8, .pitch = 29 }, .{ .frame = 38, .at = .{ -5.6, 1.2, 5.9 }, .yaw = 8, .pitch = 29 } };
+    s.keys = &.{ .{ .at = .{ -5.2, 1.2, 3 }, .yaw = 8, .pitch = 31 }, .{ .frame = 38, .at = .{ -5.3, 1.2, 2.9 }, .yaw = 8, .pitch = 31 } };
     if (!try moto.add(s, "night_moto", "night_leap", 0)) return;
     s.move = struct {
         fn move(st: *Stage, t: f32) !void {
             const u = t / 40;
-            try moto.put(st, 0, .{ .position = .{ -1.5 - 2.5 * u, 14 + 7 * u - 4.2 * u * u, -11.5 - 0.5 * u }, .scale = 1, .rotation = stage.times(turned(-30 * u, 72 + 60 * u, 0), turned(0, 0, 25 * u)) }, 0.6 * t, 8, true);
+            try moto.put(st, 0, .{ .position = .{ -1.5 - 2.5 * u, 14 + 7 * u - 4.2 * u * u, -11.5 - 0.5 * u }, .scale = 1, .rotation = stage.times(turned(-30 * u, 72 + 60 * u, 0), turned(0, 0, 25 * u)) }, 0.6 * t, 0, true);
         }
     }.move;
 }
 
 pub fn rampFlip(s: *Stage) !void {
-    try ramps(s, 60, 13);
-    // High over the lot, the rider between the eye and the ground he hangs above.
+    try ramps(s, 180, 13);
+    // High over the lot, from his bars back at him, the ground he hangs above behind him.
     s.turns = &.{};
-    s.keys = &.{ .{ .at = .{ -6, 26, -16 }, .pitch = -62, .yaw = 25, .roll = 20 }, .{ .frame = 57, .at = .{ -6, 24.5, -17 }, .pitch = -58, .yaw = 28, .roll = 16 } };
+    s.keys = &.{ .{ .at = .{ -2, 30, -21 }, .pitch = -66, .yaw = 200, .roll = 14 }, .{ .frame = 57, .at = .{ -3, 28, -23 }, .pitch = -62, .yaw = 204, .roll = 8 } };
     if (!try moto.add(s, "night_moto", "night_leap", 0)) return;
     s.move = struct {
         fn move(st: *Stage, t: f32) !void {
             const e = st.eye(t);
-            const turn = stage.times(e.turn, turned(150, 20, -28));
-            try moto.put(st, 0, .{ .position = e.at + math.rotate(e.turn, V{ -0.1, -1.25, -0.85 }), .scale = 1, .rotation = turn }, 0.4 * t, 10, true);
+            const look = turned(182, -18, -34);
+            const turn = stage.times(e.turn, math.Quat{ -look[0], -look[1], -look[2], look[3] });
+            try moto.put(st, 0, .{ .position = e.at - math.rotate(turn, V{ 0.24, 1.40, -0.74 }), .scale = 1, .rotation = turn }, 0.4 * t, 0, true);
         }
     }.move;
 }
