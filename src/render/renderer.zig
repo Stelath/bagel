@@ -237,7 +237,7 @@ pub const Renderer = struct {
     /// The wind of the last `render`, all zero for none.
     wind_now: shared.Wind = .{},
     /// What each pass of the last frame did, after the sky's, for `Device.passTimes`.
-    pass_labels: [64][]const u8 = undefined,
+    pass_labels: [128][]const u8 = undefined,
     pass_count: usize = 0,
     sky: Sky,
     /// Null until the first frame, then rebuilt whenever the surface changes size.

@@ -349,8 +349,8 @@ pub fn main(init: std.process.Init) !u8 {
 /// frame, whose labels are the same while the camera holds still; the sky's passes come first and are unlabelled.
 const Breakdown = struct {
     // Every label `Renderer.pass_labels` can hold, and the sky.
-    names: [65][]const u8 = undefined,
-    seconds: [65]f64 = @splat(0),
+    names: [129][]const u8 = undefined,
+    seconds: [129]f64 = @splat(0),
     count: usize = 0,
     frames: u32 = 0,
 
