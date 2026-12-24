@@ -6,7 +6,7 @@ Seventy-five short shots, two hundred seconds in all, as an action camera would 
 cd examples/trailer && zig build run -Doptimize=ReleaseFast "-Dassets=$HOME/3D Assets/trailer"
 ```
 
-Space stops and starts the film; the arrows go a shot back or on. `--view N` is shot N, and from 1000 on the film's frame N - 1000 (`--view 24,1330 --frame out.ppm` writes several); `--film FRAME --sequence N --frame out.ppm` writes N pictures, a frame of the film each. `zig build test` tests the camera.
+Space stops and starts the film; the arrows go a shot back or on. `--view N` is shot N, and from 1000 on the film's frame N - 1000 (`--view 24,1330 --frame out.ppm` writes several); `--film FRAME --sequence N --hold z --frame out.ppm` writes N pictures, a frame of the film each. `zig build test` tests the camera.
 
 `src/shots.zig` lists the shots: when each starts, its lens, and the function that sets it up, in one file for each kind of place. `src/stage.zig` is what they are set up with, `src/kit.zig` what more than one needs. A shot whose models are missing is blocked out in plain shapes, or shows no more than its sky if it is on dirt, on ramps or by the fjord.
 

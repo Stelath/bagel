@@ -130,7 +130,7 @@ def grown(c, metres, seed=9, tone=1.0, bare=0.55, black=1.0):
     return out
 
 
-def scanned(path, seed=9, n=4096, **k):
+def scanned(path, seed=9, n=4096, tint=(1, 1, 1), **k):
     """What scan.py saw of a rock as a stuff that repeats: its material, and how far it stands out by the place in the picture, in metres."""
     q = np.load(path); size = float(q['size']); band = np.clip(np.abs(np.arange(n) / n - 0.5) * 2 / 0.10 - 9, 0, 1); band = 0.5 * band * band * (3 - 2 * band)
     def round_(a):
@@ -139,7 +139,7 @@ def scanned(path, seed=9, n=4096, **k):
     c = round_((q['color'] / 255.0) ** 2.2); arm = round_(q['arm']); normal = round_(q['normal'] / 127.5 - 1.0); high = q['high']; small = cv2.resize(high, (512, 512), interpolation=cv2.INTER_AREA); wide = cv2.resize(cv2.GaussianBlur(small, (0, 0), 0.55 / size * 512, borderType=cv2.BORDER_REFLECT), (n, n), interpolation=cv2.INTER_CUBIC); close = cv2.resize(cv2.GaussianBlur(cv2.resize(high, (1024, 1024), interpolation=cv2.INTER_AREA), (0, 0), 0.09 / size * 1024, borderType=cv2.BORDER_REFLECT), (n, n), interpolation=cv2.INTER_CUBIC); high = round_(0.5 * np.clip(high - wide, -0.16, 0.16) + 1.0 * np.clip(high - close, -0.05, 0.05))
     # The picture's own slant goes, as the shape it is laid on has its own.
     normal[..., :2] -= cv2.resize(cv2.GaussianBlur(cv2.resize(normal, (512, 512), interpolation=cv2.INTER_AREA), (0, 0), 0.3 / size * 512), (n, n))[..., :2]; normal[..., 2] = np.maximum(normal[..., 2], 0.25); normal /= np.linalg.norm(normal, axis=2, keepdims=True)
-    c = grown(c, size, seed, **k) * (0.30 + 0.70 * arm[..., :1] / 255.0); arm[..., 1] = np.clip(arm[..., 1], 150, 245); arm[..., 2] = 0
+    c = grown(c, size, seed, **k) * np.float32(tint) * (0.22 + 0.78 * arm[..., :1] / 255.0); arm[..., 1] = np.clip(arm[..., 1], 150, 245); arm[..., 2] = 0
     return {'color': glb.png(glb.srgb(c)), 'normal': glb.png((normal * 127.5 + 128).astype(np.uint8)), 'rough': glb.png(arm.astype(np.uint8))}, high, size
 
 
@@ -214,6 +214,28 @@ def crack_planes():
     return at, dict(lead=lead, slab=slab, foot=foot, strip=strip, right=right, stop=stop, tower=tower)
 
 
+def drift():
+    """The snow left of the rocks of `crack`, by its height: a bank blown up against them with a hollow before them, and a hillside behind. Heights over the way
+    round (0 along -z, to the right) and the logarithm of the way off, from places in the picture 21 frames in."""
+    from scipy.interpolate import RBFInterpolator
+    eye = turned(-31.87, 19.39, -6.13); at = lambda p: seen(eye, 97, 0.45, *p) + np.array([-0.114, -0.150, 0.038])
+    q = np.array([at(p) for p in (
+        # The near bank, its brow, and the hollow it falls into.
+        (-400, 1300, 0.95), (100, 1300, 0.90), (500, 1200, 0.84), (900, 1180, 0.78), (1300, 1250, 0.78), (-300, 900, 1.35), (200, 950, 1.20), (100, 700, 1.75), (330, 720, 1.70), (0, 560, 2.25), (300, 520, 2.35), (520, 420, 2.60),
+        (405, 830, 1.36), (465, 650, 1.78), (580, 490, 2.25), (660, 340, 2.75), (725, 245, 3.05), (500, 870, 1.30), (640, 900, 1.12), (760, 905, 1.05), (880, 925, 1.00), (1000, 935, 0.97), (700, 1000, 0.93), (620, 700, 1.80), (650, 560, 2.25), (740, 400, 2.75),
+        # Behind its brow a dip, then the hillside to its edge against the sky.
+        (100, 400, 3.3), (280, 425, 3.4), (560, 335, 3.7), (780, 250, 4.0), (110, 355, 4.6), (250, 330, 5.0), (600, 240, 5.6), (820, 200, 5.8), (-200, 330, 4.6), (-600, 420, 4.2), (-900, 700, 3.0), (-500, 100, 7.5),
+        (230, 190, 6.6), (500, 160, 7.4), (760, 160, 7.8), (420, 0, 11.0), (590, 12, 10.6), (740, 75, 10.0), (855, 128, 9.5), (150, -150, 12.5), (-300, -250, 13.0))]
+        # Under the rocks and to the right, where nothing of it is seen; and all about behind the eye.
+        + [(0.3, -1.7, -2.0), (1.0, -1.7, -1.0), (0.2, -1.7, -4.5), (3.5, -1.7, -3.5), (-0.9, -0.6, -4.2), (1.5, -1.8, 1.5), (0, -1.6, 2.5), (-1.5, -1.3, 2.2), (-4, -0.6, 3.0), (-8, 0.5, 6.0), (0, -2.5, 9.0), (6, -2.5, 4.0), (1.0, 0.5, -11.0), (-1.5, 3.5, -10.5)])
+    way = lambda x, z: np.stack([1.6 * np.arctan2(x, -z), np.log(np.maximum(np.hypot(x, z), 0.35))], -1); flat = way(q[:, 0], q[:, 2]); wrap = np.concatenate([flat, flat + [1.6 * 2 * np.pi, 0], flat - [1.6 * 2 * np.pi, 0]])
+    a, l = np.meshgrid(np.linspace(-np.pi, np.pi, 721), np.linspace(np.log(0.35), np.log(24), 460), indexing='ij'); h = RBFInterpolator(wrap, np.tile(q[:, 1] / np.exp(flat[:, 1]), 3), kernel='thin_plate_spline', smoothing=1e-4)(np.stack([1.6 * a.ravel(), l.ravel()], 1)).reshape(a.shape) * np.exp(l)
+    # Blown into long waves and lumps, each as large as it is far off, and a slide's crumbs on the hillside.
+    r = np.random.default_rng(31); wave = lambda n, m: zoom(np.concatenate([w := r.normal(size=(n, m)), w[:1]]), (a.shape[0] / (n + 1), a.shape[1] / m), order=3)[:a.shape[0], :a.shape[1]]
+    h += np.exp(l) * (0.012 * wave(26, 9) + 0.003 * wave(50, 34) + 0.0022 * wave(150, 90)); mid = at((500, 170, 7.4)); far = np.hypot(np.exp(l) * np.sin(a) - mid[0], (-np.exp(l) * np.cos(a) - mid[2]) * 0.8)
+    h += 0.16 * np.clip(wave(230, 150) - 0.7, 0, 1.6) * np.exp(-(far / 0.8) ** 2); return a, l, h.astype(np.float32)
+
+
 def crack(textures):
     """Blocks of dark schist grown over with lichen, a gap between them stopped by another, snow on top and dug out in front. The eye is at 0 and looks up at the gap along -z."""
     b = Block((-4.0, -1.5, -6.4), (3.6, 4.8, 0.7), 0.022); at, planes = crack_planes(); cut = {k: b.cut(p, 0.012) for k, p in planes.items()}
@@ -225,9 +247,9 @@ def crack(textures):
     top = gaussian_filter(b.top(rock), 2); flat = (gaussian_filter((np.hypot(*np.gradient(top, b.d)) < 1.5).astype(np.float32), 3) > 0.5) & (top > 0.75); out, near = far(~flat, sampling=b.d, return_indices=True); deep = far(flat, sampling=b.d) - out; under = gaussian_filter(top[tuple(near)], 2) - 0.9 * np.clip(out, 0, 0.3)
     r = np.random.default_rng(4); uneven = zoom(r.normal(size=(20, 22)), (flat.shape[0] / 20, flat.shape[1] / 22), order=3)[:flat.shape[0], :flat.shape[1]]; tall = 0.44 * np.sqrt(np.clip((deep + 0.20 + 0.05 * uneven) / 0.35, 0, 1)) * np.clip(1 + 0.30 * uneven, 0.4, 1.6); tall = tall * (0.30 + 0.70 * np.clip((b.x[0] - at(700, 230, 2.5)[0]) / 0.25, 0, 1))
     cap = np.minimum((under + tall)[:, None, :] - b.y, b.y - under[:, None, :] + 0.08); cap = np.where(tall[:, None, :] > 0.02, cap, -0.2).astype(np.float32); lump = b.noise(0.22, 7, 3); grain = b.noise(0.05, 8, 2); cap = gaussian_filter(np.clip(cap, -0.12, 0.12), 2.5) + 0.030 * b.noise(0.26, 6) + 0.014 * b.noise(0.10, 13) + 0.004 * grain
-    # The ground: up into the gap, a trench trodden in its middle, and a bank on the left that the blocks stick out of.
+    # The ground: up into the gap, a trench trodden in its middle; the bank on the left is `drift`'s.
     a, c, d = at(1130, 1040, 1.25), at(1700, 1060, 1.35), at(1055, 520, 3.9); n = np.cross(c - a, d - a); n *= np.sign(n[1]); ground = (n @ a - n[0] * b.x - n[2] * b.z) / n[1]; mid = np.interp(b.z, (d[2], a[2]), (d[0], a[0])); ground = ground - 0.10 * np.exp(-((b.x - mid) / 0.16) ** 2) + 0.05 * np.clip(np.abs(b.x - mid) - 0.3, 0, 1)
-    ground = np.minimum(ground, 1.6); bank = np.clip((at(20, 745, 1.9)[0] - 0.10 - 0.40 * np.clip((-0.8 - b.z) / 0.4, 0, 1) + 0.12 * b.noise((0.7, 50, 0.7), 16) - b.x) / 1.0, 0, 1); bank = bank * bank * (3 - 2 * bank); ground = ground * (1 - bank) + (at(130, 365, 3.0)[1] + 0.2 + 0.45 * np.clip(-2.6 - b.x, 0, 2) + 0.35 * (at(130, 365, 3.0)[2] - b.z) + 0.25 * b.noise((0.8, 50, 0.8), 12)) * bank
+    ground = np.minimum(ground, 1.6); bank = np.clip((at(20, 745, 1.9)[0] - 0.10 - 0.40 * np.clip((-0.8 - b.z) / 0.4, 0, 1) + 0.12 * b.noise((0.7, 50, 0.7), 16) - b.x) / 1.0, 0, 1); bank = bank * bank * (3 - 2 * bank); ground = ground - 2 * bank
     side = np.clip((-0.2 - b.x) / 0.5, 0, 1); ground = np.where(bank > 0, ground, ground - 0.30 * side) - 0.12 * np.exp(-((b.x - at(1040, 800, 2.0)[0]) / 0.22) ** 2) * np.exp(-((b.z - at(1040, 800, 2.0)[2]) / 0.5) ** 2); snow = (ground - b.y) * 0.75 + 0.012 * lump + 0.030 * (0.8 - np.abs(b.noise((0.30, 0.5, 0.22), 14))) + 0.012 * (np.abs(b.noise(0.11, 15)) - 0.7)
     def heap(p, size): return 1 - np.sqrt(((b.x - p[0]) / size[0]) ** 2 + ((b.y - p[1]) / size[1]) ** 2 + ((b.z - p[2]) / size[2]) ** 2)
     dug = np.maximum.reduce([s[1] * heap(at(*p), s) for p, s in (((800, 960, 1.45), (0.34, 0.36, 0.30)), ((930, 900, 1.62), (0.26, 0.24, 0.26)), ((640, 1060, 1.30), (0.24, 0.24, 0.24)), ((1010, 1000, 1.45), (0.24, 0.20, 0.30)))])
@@ -235,20 +257,21 @@ def crack(textures):
     burst = 0.060 * (np.abs(b.noise(0.27, 21)) - 0.7) + 0.022 * (np.abs(b.noise((0.13, 0.09, 0.13), 22)) - 0.7) + 0.010 * (np.abs(b.noise(0.055, 23)) - 0.7) + 0.012 * grain; snow = smax(snow, dug + burst, 0.03) + 0.003 * grain
     # Pillows on the ledge of the left one: flat below, where they lie, and round above.
     def pillow(p, size): p = at(*p); return smin(heap(p, size) * size[1], b.y - (p[1] - 0.45 * size[1]) + 0.012 * lump, 0.04)
-    shelf = np.maximum.reduce([pillow((170, 672, 1.72), (0.40, 0.155, 0.24)), pillow((440, 722, 1.45), (0.215, 0.120, 0.18))]) + 0.007 * lump + 0.003 * grain
+    shelf = np.maximum.reduce([pillow((165, 676, 1.72), (0.355, 0.130, 0.24)), pillow((440, 725, 1.45), (0.185, 0.105, 0.17))]) + 0.007 * lump + 0.003 * grain
+    # The great cushion that hangs over the right one.
+    size = (1.35, 0.72, 0.85); cap = smax(cap, heap(at(1740, 95, 3.0), size) * size[1] + 0.10 * b.noise((0.55, 0.40, 0.55), 31) + 0.045 * (np.abs(b.noise((0.36, 0.22, 0.36), 32)) - 0.7) + 0.018 * lump + 0.004 * grain, 0.05)
     white = np.maximum.reduce([snow, cap, shelf]); lay = {}
     if not textures: return b, cut, white
-    for path, seed, k in (('a', 9, dict(tone=1.5, bare=0.95, black=0.4)), ('b', 10, dict(tone=0.62, bare=0.70, black=1.3))): lay[path] = scanned(f'{SCANS}/{path}.npz', seed, **k)
+    for path, seed, k in (('a', 9, dict(tone=1.5, bare=0.95, black=0.4, tint=(1.14, 0.98, 0.80))), ('b', 10, dict(tone=0.62, bare=0.70, black=1.3, tint=(0.92, 0.79, 0.65)))): lay[path] = scanned(f'{SCANS}/{path}.npz', seed, **k)
     solid = lambda *names: ((np.maximum.reduce([cut[k] for k in names]) - 0.15 * rough).astype(np.float32), sum((planes[k] for k in names), []))
-    # A white slope behind on the left, wind-scoured, whose edge stands against the sky.
-    snow_, high = powder(textures); edge = np.array([at(*p) for p in ((-500, -900, 14), (60, -230, 12), (200, 5, 10.5), (300, 145, 9.5), (400, 240, 8.7), (490, 292, 8), (640, 330, 7.6), (900, 380, 7.4))]); foot = np.array([at(*p) for p in ((-900, 300, 8), (-500, 420, 6), (-200, 480, 5), (0, 500, 4.5), (150, 480, 4.6), (300, 460, 4.8), (600, 450, 5), (900, 450, 5.4))])
-    u = np.linspace(0, 7, 700); e, g = (np.stack([gaussian_filter(np.interp(u, np.arange(8), q[:, k]), 25, mode='nearest') for k in range(3)], 1) for q in (edge, foot)); w = np.linspace(0, 1, 420)[None, :, None]; p = e[:, None] * (1 - w) + g[:, None] * w; r = np.random.default_rng(5); wave = lambda a, c: zoom(r.normal(size=(a, c)), (700 / a, 420 / c), order=3)
-    d = np.cross(np.gradient(p, axis=0), np.gradient(p, axis=1)); d /= np.linalg.norm(d, axis=2, keepdims=True); d *= np.sign(-(d * p).sum(2, keepdims=True)); p = p + d * (0.16 * wave(7, 5) + 0.05 * wave(24, 16) + 0.007 * wave(90, 30) + 0.003 * wave(60, 105))[..., None]; k = np.arange(700 * 420).reshape(700, 420); t = np.concatenate([np.stack([k[:-1, :-1], k[1:, :-1], k[1:, 1:]], 2).reshape(-1, 3), np.stack([k[:-1, :-1], k[1:, 1:], k[:-1, 1:]], 2).reshape(-1, 3)]); p, d = p.reshape(-1, 3), d.reshape(-1, 3); m = t[0]
-    slope = (p, d, p[:, [0, 2]], t if np.cross(p[m[1]] - p[m[0]], p[m[2]] - p[m[0]]) @ d[m[0]] > 0 else t[:, ::-1], snow_)
+    snow_, high = powder(textures); a, l, h = drift(); p = np.stack([np.exp(l) * np.sin(a), h, -np.exp(l) * np.cos(a)], -1); d = np.cross(np.gradient(p, axis=0), np.gradient(p, axis=1)); d *= np.sign(d[..., 1:2]); d /= np.linalg.norm(d, axis=2, keepdims=True)
+    n, m = a.shape; k = np.arange(n * m).reshape(n, m); t = np.concatenate([np.stack([k[:-1, :-1], k[1:, 1:], k[1:, :-1]], 2).reshape(-1, 3), np.stack([k[:-1, :-1], k[:-1, 1:], k[1:, 1:]], 2).reshape(-1, 3)]); p, d = p.reshape(-1, 3), d.reshape(-1, 3); q = t[len(t) // 3]
+    slope = (p, d, p[:, [0, 2]], t if np.cross(p[q[1]] - p[q[0]], p[q[2]] - p[q[0]]) @ d[q[0]] > 0 else t[:, ::-1], snow_)
     # What stands behind the eye, up the sun's way (155 degrees to the left, 34 up), and keeps the sun off all but the bank and the slope.
-    m = turned(-155, 34, 0); u, w = np.meshgrid(np.linspace(-7.6, 2.4, 41), np.linspace(-7, 9, 65)); p = np.stack([u, w, np.full_like(u, -9.0)], -1).reshape(-1, 3) @ m.T; k = np.arange(65 * 41).reshape(65, 41); t = np.concatenate([np.stack([k[:-1, :-1], k[:-1, 1:], k[1:, 1:]], 2).reshape(-1, 3), np.stack([k[:-1, :-1], k[1:, 1:], k[1:, :-1]], 2).reshape(-1, 3)]); shade = (np.concatenate([p, p + 0.5 * m[:, 2] * -1]), np.concatenate([np.broadcast_to(m[:, 2], p.shape), np.broadcast_to(-m[:, 2], p.shape)]), np.zeros((2 * len(p), 2)), np.concatenate([t, t[:, ::-1] + len(p)]), snow_)
+    m = turned(-155, 34, 0); w, u = np.linspace(-7, 9, 65)[:, None] * [[1.0]] * np.ones((1, 41)), np.linspace(0, 1, 41)[None]
+    w = np.where(np.abs(w) < 3, w ** 3 / 9, w); u = -7.6 + u * (np.interp(w, (-0.62, -0.45, -0.28, 0, 0.5, 0.8), (0.3, 0.95, 1.40, 1.80, 2.05, 2.40)) + 7.6); p = np.stack([u, w, np.full_like(u, -9.0)], -1).reshape(-1, 3) @ m.T; k = np.arange(65 * 41).reshape(65, 41); t = np.concatenate([np.stack([k[:-1, :-1], k[:-1, 1:], k[1:, 1:]], 2).reshape(-1, 3), np.stack([k[:-1, :-1], k[1:, 1:], k[1:, :-1]], 2).reshape(-1, 3)]); shade = (np.concatenate([p, p + 0.5 * m[:, 2] * -1]), np.concatenate([np.broadcast_to(m[:, 2], p.shape), np.broadcast_to(-m[:, 2], p.shape)]), np.zeros((2 * len(p), 2)), np.concatenate([t, t[:, ::-1] + len(p)]), snow_)
     left, right = solid('lead', 'slab', 'foot'), solid('strip', 'right', 'stop', 'tower')
-    return [clad(b, left[0], lay['a'], left[1], 28, 0.6), clad(b, right[0], lay['b'], right[1], 68, 0.9), joined(strewn(b.mesh(white, snow_), high, 0.9, 0.034), boxed(slope[0], slope[1], slope[3], snow_, 0.9), shade)]
+    return [clad(b, left[0], lay['a'], left[1], 28, 0.6), clad(b, right[0], lay['b'], right[1], 68, 0.9), joined(strewn(b.mesh(white, snow_), high, 0.9, 0.034), strewn(slope, high, 0.9, 0.034), shade)]
 
 
 def chute(textures):

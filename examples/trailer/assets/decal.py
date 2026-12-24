@@ -87,9 +87,9 @@ def banner(n=1024):
 def camo(n=4096):
     """Half a metre of printed cloth that tiles: greys in patches with sharp, lobed edges."""
     from scipy.ndimage import gaussian_filter, zoom
-    r = np.random.default_rng(12); y, x = np.mgrid[0:n // 2, 0:n // 2]; out = np.full((n // 2, n // 2, 3), (20, 20, 22), np.float32)
+    r = np.random.default_rng(12); y, x = np.mgrid[0:n // 2, 0:n // 2]; out = np.full((n // 2, n // 2, 3), (62, 65, 70), np.float32)
     def noise(a, b): q = gaussian_filter(r.normal(size=(n // 4, n // 4)), (a, b), mode='wrap'); return zoom(q / q.std(), 2, order=1, mode='grid-wrap', grid_mode=True)
-    for tone, a, b, cut in (((52, 54, 58), 15, 25, 0.1), ((16, 16, 18), 12, 21, 0.55), ((98, 103, 107), 7, 14, 0.85), ((34, 35, 38), 7, 14, 1.05), ((158, 163, 165), 5, 10, 1.5), ((10, 10, 11), 5, 10, 1.6)):
+    for tone, a, b, cut in (((38, 39, 42), 15, 26, 0.35), ((98, 102, 107), 12, 22, 0.7), ((22, 22, 24), 11, 20, 0.95), ((74, 77, 82), 7, 14, 1.2), ((160, 165, 168), 7, 15, 1.45), ((16, 16, 17), 6, 12, 1.75)):
         f = noise(a, b) + 0.30 * noise(a * 0.35, b * 0.35) + 0.10 * noise(2, 3); m = np.clip((f - cut) * 9 + 0.5, 0, 1)[..., None]; out = out * (1 - m) + np.float32(tone) * m
     Image.fromarray(out.astype(np.uint8)).resize((n, n), Image.BICUBIC).save(f'{OUT}/camo.png')
 
@@ -106,10 +106,10 @@ def ink(w=2048, h=4096):
     far = np.full(base.shape, 1e9, np.float32)
     for cx, cy, s in placed:
         for o in (-0.30, 0, 0.30): far = np.minimum(far, np.hypot(x * 4 / k - cx - o, y * 4 / k - cy) - s)
-    shade = np.clip(0.55 + far / 0.010, 0, 1) * 150; im.paste(Image.fromarray((235 - shade).astype(np.uint8)).resize((w, h), Image.BICUBIC)); d = ImageDraw.Draw(im)
-    def arc(points, wide, tone=20): d.line([(a * k, b * k) for a, b in points], tone, max(int(wide * k), 2), joint='curve')
+    shade = np.clip(0.55 + far / 0.010, 0, 1) * 175; im.paste(Image.fromarray((235 - shade).astype(np.uint8)).resize((w, h), Image.BICUBIC)); d = ImageDraw.Draw(im)
+    def arc(points, wide, tone=20): d.line([(a * k, b * k) for a, b in points], tone, max(int(1.7 * wide * k), 3), joint='curve')
     for n_, (cx, cy, s) in enumerate(placed):
-        kind = r.integers(5) if s > 0.018 else 5 + r.integers(3); turn = r.uniform(0, 6.28)
+        kind = (0, 1, 3, 4)[r.integers(4)] if s > 0.018 else 5 + r.integers(3); turn = r.uniform(0, 6.28)
         for o in (-0.30, 0, 0.30):
             X = cx + o
             if X + s < 0 or X - s > 0.30: continue
@@ -119,10 +119,6 @@ def ink(w=2048, h=4096):
                     for j in range(count):
                         a = 2 * math.pi * (j + 0.5 * (count % 2)) / count + ring_ * 3; half = 3.6 / count; edge = [P(ring_ * (1 - 0.16 * (2 * t - 1) ** 4 + 0.05 * math.cos(9 * t)), a + (t - 0.5) * half * 1.15) for t in np.linspace(0, 1, 14)]
                         d.polygon([(p[0] * k, p[1] * k) for p in edge + [P(ring_ * 0.25, a)]], 205); [arc([P(ring_ * (0.93 - 0.02 * i), a + (t - 0.5) * half * (0.9 - 0.09 * i)) for t in np.linspace(0, 1, 8)], 0.0004, 165 - 14 * i) for i in range(1, 9)]; arc(edge, 0.0011)
-            elif kind == 2:  # a ring of dough with its seeds
-                for q, tone in ((1.0, 25), (0.95, 190), (0.42, 25), (0.36, 90)): c = (X, cy); d.ellipse(((X - q * s) * k, (cy - q * s) * k, (X + q * s) * k, (cy + q * s) * k), tone)
-                for i in range(24): a, q = r.uniform(0, 6.28), r.uniform(0.52, 0.86); arc([P(q, a), P(q + 0.06, a + 0.08)], 0.0014, 30)
-                for i in range(12): arc([P(0.93 - 0.018 * i, t) for t in np.linspace(0.2, 2.6 - 0.12 * i, 16)], 0.0005, 80 + 8 * i)
             elif kind == 3:  # a wheel of points
                 for q, c, tone in ((1.0, 16, 25), (0.78, 16, 215), (0.6, 8, 40), (0.4, 8, 225), (0.2, 8, 25)): d.polygon([(p[0] * k, p[1] * k) for j in range(2 * c) for p in [P(q * (1 if j % 2 else 0.72), math.pi * j / c)]], tone)
             elif kind == 4:  # scales

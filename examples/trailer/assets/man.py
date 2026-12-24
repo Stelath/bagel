@@ -1,5 +1,6 @@
 """blender -b --factory-startup -P man.py -- BODY_FOLDER OUT_FOLDER DECALS job...: the man on the bike of close.py, half a metre before the lens: `skin`, `clothes`
 (thrown into folds as he sits down), `hair`; `clothes` first, as the others lie against them. For glb.py. Frames as in gear.py."""
+import functools
 import os
 import sys
 import numpy as np
@@ -187,9 +188,17 @@ def loops(d, scale=2.0, shift=(0, 0)):
     r = d['rest'][d['triangles']]; axis = np.abs(np.cross(r[:, 1] - r[:, 0], r[:, 2] - r[:, 0])).argmax(1); uv = np.where((axis == 0)[:, None, None], r[..., [1, 2]] + 0.13, np.where((axis == 1)[:, None, None], r[..., [0, 2]], r[..., [0, 1]] + 0.31)); return (uv * scale + shift).reshape(-1, 2)
 
 
+def pressed(d, much=0.9, turns=130):
+    """The crumples of a finger's breadth taken out of thrown cloth, its folds left in."""
+    t, p = d['triangles'], d['points']; a, b = np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]).T; n = np.maximum(np.bincount(a, minlength=len(p)), 1)[:, None]; q = p
+    for k in range(2 * turns): q = q + (np.stack([np.bincount(a, q[b, i], len(p)) for i in range(3)], 1) / n - q) * (-0.52 if k % 2 else 0.5)
+    q = p + (q - p) * much; c = np.cross(q[t[:, 1]] - q[t[:, 0]], q[t[:, 2]] - q[t[:, 0]]); m = np.stack([sum(np.bincount(t[:, k], c[:, i], len(p)) for k in range(3)) for i in range(3)], 1); d['points'], d['normals'] = q, m / np.maximum(np.linalg.norm(m, axis=1, keepdims=True), 1e-12)
+
+
 def clothes():
     raw = np.load(f'{G.OUT}/man_cloth.npz'); part = lambda n: {k: raw[f'{n}.{k}'].astype(np.int64 if k == 'triangles' else np.float64) for k in ('points', 'normals', 'triangles', 'rest')}; top, trousers = part('top'), part('trousers'); pose, d = seated(); *_, planes = cut_shirt(); K.fresh()
     cloth = dict(dust=0.03, grain=(1800, 0.00006), lumps=(180, 0.00025), scratch=0.0, round=0.0004); camo = stuff('camo', (1, 1, 1), 0, 0.82, image=f'{ART}/camo.png', weave=420, wear=((0.16, 0.16, 0.165), 0, 0.9), worn=0.35, **cloth); twill = stuff('twill', (0.0125, 0.0125, 0.0135), 0, 0.86, weave=420, wear=((0.05, 0.05, 0.052), 0, 0.9), worn=0.4, **{**cloth, 'dust': 0.08})
+    pressed(top)
     # Hems are folded double and stitched; the sleeves are set in with a seam.
     shoulder, way = rest('upperarm01.L'), unit(rest('lowerarm01.L') - rest('upperarm01.L')); r = top['rest']; move = np.zeros(len(r))
     for at, out, mine in planes[1:]: own = A([mine(x, z) for x, _, z in r]); far = -(r - at) @ out; move += own * (0.0014 * smooth((0.024 - far) / 0.003) - 0.0012 * np.exp(-((far - 0.024) / 0.003) ** 2))
@@ -203,42 +212,40 @@ def clothes():
     def snap(p, n): add(metal, [C.lathe([(0.0046, 0.0), (0.0064, 0.0), (0.0064, 0.0014), (0.0058, 0.0020), (0.0050, 0.0016), (0.0046, 0.0010)], p, n, 28)]); add(black, [C.lathe([(0, 0.0015), (0.0035, 0.0014), (0.0050, 0.0008), (0.0050, 0), (0, 0)], p, n, 28)])
     for k in range(6): p, n = w.at((0, -0.6, high - 0.045 - 0.090 * k), back); snap(p + 0.0024 * n, n)
     for s in (1, -1):
-        c, t, wide, tall = 0.088 * s, S - 0.070, 0.122, 0.142; chop = lambda U, V: (U, V + 0.0 * U - 0.13 * V * np.maximum(np.abs(U - 0.5) * 2 - 0.70, 0) / 0.30)
+        c, t, wide, tall = 0.092 * s, S - 0.042, 0.126, 0.142; chop = lambda U, V: (U, V + 0.0 * U - 0.13 * V * np.maximum(np.abs(U - 0.5) * 2 - 0.70, 0) / 0.30)
         edge = lambda U, V: np.minimum(np.minimum(U, 1 - U) * wide, (1 - V) * tall); sew(A([c - wide / 2, -0.30, t]), (wide, 0, 0), (0, 0, -tall), back, chop, lambda U, V: 0.0024 + 0.0016 * np.sin(np.pi * U) * np.sin(np.pi * V) - 1.3 * stitch(edge(U, V) - 0.0025) - 1.3 * stitch(edge(U, V) - 0.0085), 74, 84, shift=(0.17 + 0.2 * s, 0.33))
-        point = lambda U, V: (U, V * (0.74 + 0.26 * (1 - np.abs(2 * U - 1)))); edge2 = lambda U, V: np.minimum(np.minimum(U, 1 - U) * wide, (1 - V) * 0.050); sew(A([c - wide / 2 - 0.002, -0.30, t + 0.008]), (wide + 0.004, 0, 0), (0, 0, -0.066), back, point, lambda U, V: 0.0052 + 0.0045 * V ** 2 + 0.0016 * np.sin(3 * np.pi * U) * V - 1.3 * stitch(edge2(U, V) - 0.0030), 76, 40, shift=(0.05 + 0.3 * s, 0.11)); p, n = w.at((c, -0.6, t - 0.040), back); snap(p + 0.0092 * n, n)
+        point = lambda U, V: (U, V * (0.74 + 0.26 * (1 - np.abs(2 * U - 1)))); edge2 = lambda U, V: np.minimum(np.minimum(U, 1 - U) * wide, (1 - V) * 0.050); sew(A([c - wide / 2 - 0.002, -0.30, t + 0.008]), (wide + 0.004, 0, 0), (0, 0, -0.066), back, point, lambda U, V: 0.0062 + 0.0060 * V ** 2 + 0.0016 * np.sin(3 * np.pi * U) * V - 1.3 * stitch(edge2(U, V) - 0.0030), 76, 40, shift=(0.05 + 0.3 * s, 0.11)); p, n = w.at((c, -0.6, t - 0.040), back); snap(p + 0.0108 * n, n)
         # A deep pocket with its flap on the thigh.
         hip, knee = rest('upperleg01.L') * [s, 1, 1], rest('lowerleg01.L') * [s, 1, 1]; o = hip * 0.52 + knee * 0.48 + A([0.16 * s, -0.075, 0.085]); side = A([-1.0 * s, 0.25, 0])
         sew(o, (0, 0.150, 0), (0, 0, -0.185), side, same, lambda U, V: 0.0045 + 0.004 * np.sin(np.pi * U) * V - 1.5 * stitch(np.minimum(np.minimum(U, 1 - U) * 0.15, (1 - V) * 0.185) - 0.004), 50, 60, material=twill, w=tw); sew(o + [0, -0.002, 0.010], (0, 0.154, 0), (0, 0, -0.062), side, same, lambda U, V: 0.0090 + 0.004 * V - 1.5 * stitch(np.minimum(np.minimum(U, 1 - U) * 0.154, (1 - V) * 0.062) - 0.004), 50, 24, material=twill, w=tw)
-    collar(w, pose, d, neck, nw, camo); cap(pose, d); glasses(pose, d); bake(f'{G.OUT}/man_clothes.npz')
+    collar(w, pose, d, nw, camo); cap(pose, d); glasses(pose, d); bake(f'{G.OUT}/man_clothes.npz')
 
 
-def collar(w, pose, d, neck, nw, material):
-    """A stand about the neck and a leaf folded over it, longer to its points at the front."""
-    f = B.frames(pose)['neck01'][:, :3] * 0.6 + B.frames(pose)['spine01'][:, :3] * 0.4; up = unit(f @ nw); e = unit(np.cross((0, 1.0, 0), nw)); g = np.cross(nw, e); t = np.linspace(0, 1, 150); a = np.radians(-90 + 26 + 308 * t); foot, mid = [], None
-    for q in a: way = np.cos(q) * e + np.sin(q) * g * (1 if g[1] > 0 else -1); foot.append(w.at(neck + [0, 0.045, -0.006] + 0.02 * way - 0.004 * nw, way)[0])
-    foot = A(foot)
-    for _ in range(14): foot[1:-1] = (foot[:-2] + 2 * foot[1:-1] + foot[2:]) / 4
-    # In from the wide neck of the shirt to his own.
-    mid = foot.mean(0); own = B.posed(pose) + d; bare = [f for f in B.groups['body'] if G.limbs(f[0]) in ('neck01', 'neck02', 'neck03', 'head', 'spine01', 'clavicle')]; skin_ = BVHTree.FromPolygons(own.tolist(), bare); foot = mid + 0.80 * (foot - mid) + 0.006 * up
-    for i, p in enumerate(foot):
-        h, n, _, _ = skin_.find_nearest(Vector(p)); far = (Vector(p) - h).dot(n)
-        if far < 0.009: foot[i] = p + A(n) * (0.009 - far)
-    for _ in range(6): foot[1:-1] = (foot[:-2] + 2 * foot[1:-1] + foot[2:]) / 4
-    out = foot - mid; out -= np.outer(out @ up, up); out /= np.linalg.norm(out, axis=1, keepdims=True); ends = np.minimum(t, 1 - t); long = 0.043 + 0.028 * np.exp(-(ends / 0.075) ** 2); tall = 0.029 - 0.017 * np.exp(-(ends / 0.10) ** 2); now = BVHTree.FromPolygons(w.d['points'].tolist(), w.d['triangles'].tolist()); rows = []
-    fold = np.gradient(foot, axis=0); fold /= np.linalg.norm(fold, axis=1, keepdims=True); splay = np.where(t < 0.5, 1, -1) * np.exp(-(ends / 0.05) ** 2)
-    for v in np.linspace(0, 1, 9): rows.append(foot + up * (tall * v)[:, None] - out * (0.004 + 0.012 * v))
-    for v in np.linspace(0, np.pi, 8)[1:]: rows.append(foot + up * (tall + 0.0040 * np.sin(v))[:, None] + out * (-0.016 + 0.0036 * (1 - np.cos(v))))
-    for v in np.linspace(0, 1, 26)[1:]:
-        row = foot + up * (tall - long * v)[:, None] + out * (-0.0088 + 0.044 * v) + fold * (0.016 * v * splay)[:, None]
+def collar(w, pose, d, nw, material):
+    """What closes the shirt about his neck: a yoke from the cloth in to the skin, a stand on it and a leaf folded over that, longer to its points at the front."""
+    F = B.frames(pose); F = F['neck01'] * 0.6 + F['spine01'] * 0.4; up = unit(F[:, :3] @ nw); mid = F[:, :3] @ (rest('neck01') + [0, -0.018, 0.030]) + F[:, 3] + d; n = 180; t = np.linspace(0, 1, n); a = np.radians(-90 + 3 + 354 * t); ends = np.minimum(t, 1 - t)
+    e = unit(F[:, :3] @ A([1.0, 0, 0])); e = unit(e - up * (e @ up)); g = np.cross(up, e); way = np.cos(a)[:, None] * e + np.sin(a)[:, None] * g
+    own = B.posed(pose) + d; bare = [f for f in B.groups['body'] if G.limbs(f[0]) in ('neck01', 'neck02', 'neck03', 'head', 'spine01', 'clavicle')]; skin_ = BVHTree.FromPolygons(own.tolist(), bare); r = A([(skin_.ray_cast(Vector(mid), Vector(q))[3] or 0.070) for q in way]).clip(0.045, 0.074)
+    around = lambda x, k: functools.reduce(lambda x, _: np.concatenate([x[:1], (x[:-2] + 2 * x[1:-1] + x[2:]) / 4, x[-1:]]), range(k), x); out = way; foot = mid + out * (around(r, 60) + 0.007)[:, None]; now = BVHTree.FromPolygons(w.d['points'].tolist(), w.d['triangles'].tolist()); print('neck', r.min().round(3), r.max().round(3))
+    def clear(p, tree, by):
+        h, m, _, far = tree.find_nearest(Vector(p)); gone = (Vector(p) - h).dot(m); return p + A(m) * (by - gone) if gone < by and far < 0.03 else p
+    sleep = A([A(now.find_nearest(Vector(p))[0]) for p in foot + out * 0.048 - up * 0.030]); yoke = []
+    for v in np.linspace(0, 1, 14): row = sleep * (1 - v) + foot * v + up * (0.006 * np.sin(np.pi * v)); yoke.append(around(A([clear(clear(p, now, 0.0025), skin_, 0.006) for p in row]), 4))
+    tall = 0.030 - 0.010 * np.exp(-(ends / 0.09) ** 2); long = 0.046 + 0.026 * np.exp(-(ends / 0.07) ** 2); fold = np.gradient(foot, axis=0); fold /= np.linalg.norm(fold, axis=1, keepdims=True); splay = np.where(t < 0.5, 1, -1) * np.exp(-(ends / 0.06) ** 2); rows = []
+    bed = A(yoke).reshape(-1, 3)
+    for v in np.linspace(0, 1, 9): rows.append(foot + up * (tall * v)[:, None] - out * 0.004 * v)
+    for v in np.linspace(0, np.pi, 9)[1:]: rows.append(foot + up * (tall + 0.0035 * np.sin(v))[:, None] + out * (-0.004 + 0.0040 * (1 - np.cos(v))))
+    for v in np.linspace(0, 1, 28)[1:]:
+        row = foot + up * (tall - long * (0.86 * v - 0.10 * v ** 2))[:, None] + out * (0.004 + long * (0.52 * v + 0.10 * v ** 2))[:, None] + fold * (0.034 * v * splay)[:, None]
         for i, p in enumerate(row):
-            h, n, _, _ = now.find_nearest(Vector(p)); far = (Vector(p) - h).dot(n)
-            if far < 0.0055: row[i] = p + A(n) * (0.0055 - far)
+            # Over the yoke, then over the shirt.
+            k = np.argmin(((bed - p) ** 2).sum(1)); q = bed[k]; m = unit(up * 0.75 + out[k % n] * 0.65); gone = (p - q) @ m; row[i] = clear(p + m * (0.0060 - gone) if gone < 0.0060 and np.linalg.norm(p - q) < 0.02 else p, now, 0.0070)
         rows.append(row)
     rows = A(rows)
-    for _ in range(3): rows[17:-1, 1:-1] = (rows[16:-2, 1:-1] + rows[18:, 1:-1] + rows[17:-1, :-2] + rows[17:-1, 2:]) / 4
+    for _ in range(3): rows[18:-1, 1:-1] = (rows[17:-2, 1:-1] + rows[19:, 1:-1] + rows[18:-1, :-2] + rows[18:-1, 2:]) / 4
     # A line of stitching round the leaf's edge.
-    r, c = np.meshgrid(range(len(rows)), range(150), indexing='ij'); edge = np.minimum((len(rows) - 1 - r) * 0.0021, np.minimum(c, 149 - c) * 0.0030); n = np.cross(np.gradient(rows, axis=1), np.gradient(rows, axis=0)); n /= np.linalg.norm(n, axis=2, keepdims=True); rows = rows - n * (0.0007 * np.exp(-((edge - 0.006) / 0.0018) ** 2) * (r > 17))[..., None]
-    P, F = loft(rows); uv = np.stack([c * 0.0030, r * 0.0021], -1).reshape(-1, 2) * 2 + 0.4; add(material, [(P, F)], thick=0.0022, bevel=0.0007, uvs=dict(art=[uv[i] for f in F for i in f]))
+    r, c = np.meshgrid(range(len(rows)), range(n), indexing='ij'); edge = np.minimum((len(rows) - 1 - r) * 0.0021, np.minimum(c, n - 1 - c) * 0.0024); m = np.cross(np.gradient(rows, axis=1), np.gradient(rows, axis=0)); m /= np.linalg.norm(m, axis=2, keepdims=True); rows = rows - m * (0.0009 * np.exp(-((edge - 0.006) / 0.0016) ** 2) * (r > 18))[..., None]
+    for q, on in ((A(yoke), 0.7), (rows, 0.4)): r, c = np.meshgrid(range(len(q)), range(n), indexing='ij'); P, F_ = loft(q); uv = np.stack([c * 0.0025, r * 0.0021 if on == 0.4 else r * 0.0040], -1).reshape(-1, 2) * 2 + on; add(material, [(P, F_)], thick=0.0024, bevel=0.0007, uvs=dict(art=[uv[i] for f in F_ for i in f]))
 
 
 def head(pose, d):

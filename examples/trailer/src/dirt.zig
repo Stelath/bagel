@@ -61,7 +61,7 @@ const cycle: Machine = .{ .ends = .{ "_steer", "_wheel", "_wheel" }, .bars = .{ 
 /// What assets/earth.py wrote of its pieces, in this order: for each six numbers, 384 by 384 heights over 120 m and its plants.
 const Piece = enum { jump, hump, edge, trail, ochre };
 const relief align(4) = @embedFile("earth").*;
-const plants = [_][]const u8{ "karoo_l", "karoo_m", "karoo_s", "oak", "tree", "bush_a", "bush_c", "grass_large_b", "grass_mid_a", "hay_d", "hay_e", "rock_a", "rock_b", "stone", "flower_c", "van", "truck", "car_white", "car_dark", "pebble_a", "pebble_b", "pebble_c" };
+const plants = [_][]const u8{ "karoo_l", "karoo_m", "karoo_s", "oak", "tree", "bush_a", "bush_c", "grass_large_b", "grass_mid_a", "hay_d", "hay_e", "rock_a", "rock_b", "stone", "flower_c", "van", "truck", "car_white", "car_dark", "pebble_a", "pebble_b", "pebble_c", "lucida_a", "lucida_b", "lucida_c", "lucida_e", "mustard_a", "mustard_b" };
 const samples = 384;
 /// The heights of the piece the shot stands on.
 var ground: []const f32 = &.{};
@@ -311,11 +311,12 @@ fn onRamp(x: f32, along: f32) bagel.Instance {
 /// One who sits on his bike at the foot of the ramp, seen from half a metre before his right hand. All about the bike, which stands at the
 /// origin and faces -z (assets/close.py, man.py and `takeoff` of lot.py).
 pub fn rampRider(s: *Stage) !void {
-    s.sun(18, 68, .clear);
-    s.environment.exposure -= 0.5;
-    s.environment.grade.white = .{ 1.05, 1, 0.97 };
-    s.environment.grade.saturation = 1.15;
-    s.environment.grade.power = @splat(1.12);
+    s.sun(8, 54, .clear);
+    s.app.renderer.shadows.reach.near = 1.6; // a cap's shade on a face
+    s.environment.exposure -= 1.4;
+    s.environment.grade.white = .{ 1.08, 1, 0.98 };
+    s.environment.grade.saturation = 1.26;
+    s.environment.grade.power = .{ 1.20, 1.18, 1.22 };
     s.turns = &.{};
     // Where the reel's own stood, found from the bike's parts; it leans in a little.
     const eye: V = .{ 0.741, 1.096, -0.682 };
@@ -324,7 +325,7 @@ pub fn rampRider(s: *Stage) !void {
     if (!try s.use("takeoff", .ground, place.still)) return;
     for ([_][]const u8{ "close_bike", "close_steer", "man_clothes", "man_skins", "man_hair" }, 0..) |name, i| s.movers[i] = try s.addAt(try s.model(name) orelse return, place.still);
     try s.app.setFinish((try s.model("man_clothes")).?, 0, .{ .cloth = @splat(0.02), .cloth_roughness = 0.6, .specular = 0.5 });
-    try s.app.setFinish((try s.model("man_skins")).?, 0, .{ .skin = .{ 0.5, 0.2, 0.12 }, .skin_depth = 0.03 });
+    try s.app.setFinish((try s.model("man_skins")).?, 0, .{ .skin = .{ 0.45, 0.17, 0.10 }, .skin_depth = 0.012 });
     try s.app.setFinish((try s.model("man_hair")).?, 0, .{ .specular = 0.6 });
     s.move = struct {
         fn move(st: *Stage, t: f32) !void {

@@ -1,5 +1,5 @@
 """blender -b --factory-startup -P close.py -- BODY_FOLDER OUT_FOLDER DECALS job...: what is half a metre before the lens, part by part with
-its bolts, seams and wear: `steer`, all that turns with a motorbike's bars, and `bike`, the rest of it. For glb.py. Frames as in gear.py."""
+its bolts, seams and wear: `steer`, all that turns with a motorbike's bars, and `bike`, the rest of it; `cycle` and `cycle_wheel`, the front of a mountain bike. For glb.py. Frames as in gear.py."""
 import os
 import sys
 import numpy as np
@@ -225,6 +225,85 @@ def bike():
     f = np.load(f'{G.OUT}/moto.npz'); metals = dict(frame=K.stuff('frame', (0.40, 0.40, 0.41), 1, 0.42, dust=0.45, wear=((0.7, 0.7, 0.7), 1, 0.3)), arm=casting(), pegs=casting(), cases=casting(), covers=black(), barrel=casting(), radiators=casting(), hoses=rubbery(), shock=black(), spring=K.stuff('spring', (0.45, 0.03, 0.02), 0, 0.35, dust=0.4), chain=golden())
     for name, material in metals.items(): add(material, [(f[f'{name}.points'], f[f'{name}.triangles'])], weld=True)
     K.bake(f'{G.OUT}/close_bike.npz')
+
+
+TILT = np.radians(24); DOWN, AHEAD = A([0, -np.sin(TILT), -np.cos(TILT)]), A([0, -np.cos(TILT), np.sin(TILT)])
+
+
+def cycle():
+    """All that turns with a mountain bike's bars but the wheel, as gear.py's `cycle_steer` stands: a downhill fork between two crowns, stem, bar, brakes and their hoses."""
+    K.fresh(); at = lambda x, d, f=0.0: A([x, 0, 0]) + d * DOWN + (0.030 + f) * AHEAD; X, turn = A([1.0, 0, 0]), np.stack([A([1.0, 0, 0]), AHEAD, -DOWN], 1); B = lambda x, d, f, size: box(at(x, d, f), size, turn); W = 0.079
+    red = K.stuff('red', (0.50, 0.006, 0.012), 0, 0.20, dust=0.22, grain=(400, 0.000008), scratch=0.55, wear=((0.30, 0.02, 0.02), 0, 0.5), worn=0.25); slick = K.stuff('slick', (0.012, 0.011, 0.012), 0.6, 0.10, dust=0.10, grain=(300, 0.000003), scratch=0.2, worn=0.0); hard = K.stuff('hard', (0.016, 0.016, 0.018), 0.4, 0.30, dust=0.25, grain=(1200, 0.00003), scratch=0.5, wear=((0.55, 0.55, 0.55), 1, 0.3), worn=0.55); white = K.stuff('white', (0.72, 0.72, 0.72), 0, 0.35, dust=0.2, scratch=0.5)
+    for s in (1, -1):
+        x = W * s; add(slick, [pipe([at(x, -0.030), at(x, 0.36)], 0.0200, 56)]); add(rubbery(), [lathe([(0.0200, -0.010), (0.0232, -0.010), (0.0250, -0.006), (0.0250, 0.004), (0.0262, 0.006), (0.0262, 0.012), (0.0200, 0.012)], at(x, 0.268), DOWN, 56)])
+        # Caps with their knobs, a travel ring, the lower leg down to where it holds the axle.
+        add(hard, [lathe([(0, -0.017), (0.0085, -0.017), (0.0092, -0.015), (0.0092, -0.008), (0.0165, -0.007), (0.0200, -0.004), (0.0200, 0.004), (0, 0.004)], at(x, -0.028), DOWN, 48)], bevel=0.0006); add(K.stuff('ring', (0.55, 0.02, 0.02), 0, 0.4), [lathe([(0.0200, -0.002), (0.0218, -0.0015), (0.0218, 0.0015), (0.0200, 0.002)], at(x, 0.205), DOWN, 40)])
+        k = np.linspace(0, 1, 60); d = 0.274 + 0.366 * k; r = 0.0262 - 0.0030 * smooth(k / 0.12) - 0.0022 * k + 0.0026 * np.exp(-((k - 0.30) / 0.035) ** 2); shin = pipe([at(x, q, 0.010 * smooth((e - 0.8) / 0.2)) for q, e in zip(d, k)], r, 40)
+        brace = [pipe([at(x * 0.99, 0.290, 0.012), at(x * 0.97, 0.262, 0.036), at(x * 0.82, 0.238, 0.056), at(x * 0.52, 0.226, 0.066), at(0, 0.223, 0.068)], [0.017, 0.0155, 0.0135, 0.0125, 0.0125], 24), pipe([at(x * 0.99, 0.330, 0.014), at(x * 0.95, 0.285, 0.044), at(x * 0.70, 0.246, 0.060)], [0.012, 0.0095, 0.008], 20)]
+        foot = [B(x, 0.640, 0.010, (0.028, 0.050, 0.058)), pipe([at(x - 0.017 * s, 0.643, 0.004), at(x + 0.017 * s, 0.643, 0.004)], 0.020, 36)] + ([B(x - 0.004, 0.565, -0.030, (0.016, 0.040, 0.020)), B(x - 0.004, 0.490, -0.030, (0.016, 0.040, 0.020))] if s > 0 else []); add(red, [shin] + brace + foot, cast=0.0009, even=6, fewer=0.35)
+        add(steel(), bolt(at(x + 0.0172 * s, 0.643, 0.004), X * s, 0.0085, 0.004)); [add(steel(), bolt(at(x + 0.0135 * s, 0.655 + 0.012 * e, 0.030), X * s, 0.0032, 0.003)) for e in (0, 1)]
+        # Crowns: what holds the leg is split and closed by two screws.
+        for d, tall in ((0.004, 0.030), (0.150, 0.034)):
+            for e in (1, -1): add(steel(), bolt(at(x + 0.0285 * s, d + tall * 0.27 * e, -0.012), -AHEAD, 0.0030, 0.0032))
+    way = np.stack([X, -DOWN, AHEAD], 1)
+    for d, tall, deep in ((0.004, 0.030, 0.0), (0.150, 0.034, 0.010)):
+        arms = [pipe([at(W * s, d - tall / 2), at(W * s, d + tall / 2)], 0.0285, 48) for s in (1, -1)] + [box(at(0.0285 * s + W * s, d, -0.003), (0.012, tall, 0.022), way) for s in (1, -1)] + [box(at(0, d, -0.030), (0.052, tall, 0.052), way), box(at(0.040, d, -0.012 + deep), (0.060, tall * 0.8, 0.030), way), box(at(-0.040, d, -0.012 + deep), (0.060, tall * 0.8, 0.030), way)]
+        cuts = [box(at(0.046 * s, d, 0.008 + deep), (0.026, tall * 0.42, 0.016), way) for s in (1, -1)]; o = add(hard, arms, cast=0.0009, even=5, fewer=0.35); [add(black(), [q], bevel=0.0012) for q in cuts]
+    raised('BAGEL', at(0, 0.150, 0.0150), 0.011, np.stack([X, -AHEAD, -DOWN], 1), white)
+    # The stem lies on the upper crown and holds the bar in a cap with four screws.
+    bar = G.cycle_bar; mid = bar(0.0); add(hard, [box(mid + [0, 0.026, -0.006], (0.050, 0.060, 0.030)), box(mid + [0, 0.004, 0], (0.052, 0.034, 0.044)), pipe([mid + [-0.026, 0, 0], mid + [0.026, 0, 0]], 0.0235, 40)], cast=0.0009, even=5, fewer=0.4); add(hard, [box(mid + [0, -0.0185, 0], (0.050, 0.013, 0.046))], bevel=0.0035)
+    for u in (1, -1):
+        for v in (1, -1): add(steel(), bolt(mid + [0.0185 * u, -0.0252, 0.0165 * v], (0, -1, 0), 0.0036, 0.0036)); add(steel(), bolt(mid + [0.0150 * u, 0.033 + 0.012 * v, 0.0088], (0, 0, 1), 0.0034, 0.0034))
+    x = np.linspace(-0.395, 0.395, 160); add(K.stuff('bar', (0.014, 0.014, 0.015), 0.3, 0.34, dust=0.25, grain=(1500, 0.00002), scratch=0.6, wear=((0.5, 0.5, 0.5), 1, 0.3), worn=0.4), [pipe([bar(q) for q in x], 0.0111 + 0.0064 * smooth((0.115 - np.abs(x)) / 0.075), 40)])
+    for s in (1, -1):
+        out = unit(bar(0.34 * s) - bar(0.24 * s)); f_ = unit(np.cross(out * s, (0, 0, 1.0)) * -1); f_ = f_ * np.sign(-f_[1]); u_ = unit(np.cross(out, f_)); u_ *= np.sign(u_[2]); t = np.radians(28); f_, u_ = f_ * np.cos(t) - u_ * np.sin(t), u_ * np.cos(t) + f_ * np.sin(t); on = lambda a, f=0.0, u=0.0: bar(s * a) + f * f_ + u * u_; q = np.stack([out * s, f_, u_], 1); N = lambda a, f, u, size: box(on(a, f, u), size, q)
+        a, c = np.meshgrid(np.linspace(0.262, 0.396, 340), np.linspace(0, 2 * np.pi, 97), indexing='ij'); inside = smooth((a - 0.272) / 0.002) * smooth((0.388 - a) / 0.002); row = np.floor((a - 0.262) / 0.0062); lump = smooth((0.36 - np.abs(np.mod((a - 0.262) / 0.0062, 1) - 0.5)) / 0.08) * smooth((0.36 - np.abs(np.mod(c * 11 / np.pi + 0.5 * row, 1) - 0.5)) / 0.10); r = 0.0150 + 0.0014 * inside * lump
+        add(rubbery(), [loft(A([on(v) for v in a[:, 0]])[:, None] + r[..., None] * (np.cos(c)[..., None] * u_ + np.sin(c)[..., None] * f_))])
+        for v in (0.266, 0.392): add(hard, [lathe([(0.0112, -0.0052), (0.0176, -0.0052), (0.0180, -0.004), (0.0180, 0.004), (0.0176, 0.0052), (0.0112, 0.0052)], on(v), out, 48)], bevel=0.0003); add(steel(), bolt(on(v, 0.0165, 0.004), f_, 0.0022, 0.003))
+        add(hard, [lathe([(0, 0.004), (0.0155, 0.003), (0.0172, 0), (0.0160, -0.004), (0, -0.004)], on(0.3985), out, 40)])
+        # The brake: a cylinder along the bar melted into its clamp, a flat reservoir on it, a short lever on a pin.
+        add(casting(), [pipe([on(0.150, 0.030), on(0.236, 0.033)], [0.0098, 0.0112], 30), lathe([(0.0112, -0.0075), (0.0168, -0.0075), (0.0168, 0.0075), (0.0112, 0.0075)], on(0.222), out, 44), N(0.222, 0.019, 0, (0.015, 0.024, 0.017)), N(0.200, 0.031, 0.010, (0.062, 0.022, 0.012)), N(0.238, 0.040, 0, (0.020, 0.018, 0.020))], cast=0.0007, even=5, fewer=0.45); add(casting(), [N(0.200, 0.031, 0.0175, (0.064, 0.024, 0.0040))], bevel=0.0016)
+        for e in (1, -1): add(steel(), bolt(on(0.200 + 0.026 * e, 0.031, 0.0195), u_, 0.0026, 0.0016)); add(steel(), bolt(on(0.222, -0.0160, 0.006 * e), -f_, 0.0024, 0.003))
+        add(steel(), bolt(on(0.240, 0.045, 0.0105), u_, 0.0046, 0.0022) + bolt(on(0.240, 0.045, -0.0105), -u_, 0.0046, 0.0022)); w = line([on(0.240, 0.045), on(0.256, 0.056), on(0.280, 0.060, -0.002), on(0.305, 0.056, -0.003), on(0.322, 0.052, -0.004), on(0.334, 0.056, -0.004)], 50, 6); e = np.linspace(0, 1, 50); add(hard, [blade(w, 0.0118 + 0.003 * np.exp(-(e / 0.2) ** 2), 0.0066 + 0.0030 * np.exp(-(e / 0.2) ** 2) + 0.0014 * np.exp(-((e - 1) / 0.08) ** 2), 24)], bevel=0.0004)
+        add(steel(), [pipe([on(0.150, 0.030), on(0.141, 0.0295)], 0.0052, 6)]); add(rubbery(), [pipe([on(0.142, 0.0295), on(0.128, 0.029)], [0.0052, 0.0034], 20)])
+        way = [on(0.130, 0.029), on(0.095, 0.034, 0.004), A([0.045 * s, -0.105, 0.075]), A([0.012 * s + 0.02, -0.118, 0.010]), at(0.052, 0.120, 0.052), at(0.058, 0.200, 0.030)] if s > 0 else [on(0.130, 0.029), on(0.090, 0.040, 0.010), A([-0.040, -0.110, 0.090]), A([0.010, -0.104, 0.060]), A([0.040, -0.040, 0.010]), A([0.034, 0.030, -0.040]), A([0.030, 0.100, -0.10])]
+        if s > 0: way += [at(0.052, 0.270, 0.012), at(0.050, 0.36, -0.020), at(0.054, 0.46, -0.040), at(0.050, 0.515, -0.052)]
+        add(mould(), [hose(way, 0.0026, 200, 14)]); [add(black(), [hose([on(v, 0.016), on(v, 0.0135, 0.010), on(v, 0, 0.0145), on(v, -0.0135, 0.004)], 0.0016, 30, 8)]) for v in (0.105,)]
+        if s < 0:  # what shifts the gears, below, and its cable
+            add(mould(), [N(0.168, 0.012, -0.020, (0.040, 0.034, 0.018)), pipe([on(0.176, 0.010, -0.016), on(0.176, 0.010, -0.032)], 0.017, 36), N(0.200, 0.002, -0.026, (0.040, 0.012, 0.006))], cast=0.0008, even=5, fewer=0.4); add(mould(), [hose([on(0.146, 0.014, -0.022), on(0.110, 0.034, -0.026), A([-0.040, -0.098, 0.030]), A([0.012, -0.090, 0.020]), A([0.050, -0.020, -0.030]), A([0.040, 0.060, -0.09])], 0.0023, 160, 12)])
+    # The brake's jaws on the disc, bolted behind the left leg.
+    add(hard, [B(0.052, 0.527, -0.050, (0.034, 0.030, 0.066)), pipe([at(0.034, 0.512, -0.052), at(0.070, 0.512, -0.052)], 0.0145, 28), pipe([at(0.034, 0.543, -0.052), at(0.070, 0.543, -0.052)], 0.0145, 28), B(0.070, 0.527, -0.034, (0.014, 0.022, 0.090))], cast=0.0009, even=4, fewer=0.4); [add(steel(), bolt(at(0.070, 0.527 + 0.037 * e, -0.045), -AHEAD, 0.0042, 0.004)) for e in (1, -1)]
+    # Lettering down the outer sides of both legs.
+    for s in (1, -1): raised('BAGEL', at((W + 0.0232) * s, 0.400, 0.004), 0.030, np.stack([DOWN * s * -1, X * -s, -AHEAD], 1) if s > 0 else np.stack([DOWN * -1, X, AHEAD], 1), white)
+    K.bake(f'{G.OUT}/close_cycle.npz')
+
+
+def cycle_wheel():
+    """The wheel in it, about x at the origin: a tyre with knobs that lean and are cut across, a deep rim, spokes that cross, hub and disc."""
+    K.fresh(); radius, rim, wide = 0.372, 0.302, 0.031; tall = (radius - 0.0075 - rim) / 2; spun = lambda profile, steps=240: (lambda q: (q[0][:, [2, 0, 1]], q[1]))(turned(profile, steps)); tread = K.stuff('tread', (0.020, 0.019, 0.018), 0, 0.80, dust=0.75, grain=(1300, 0.00008), scratch=0.0, wear=((0.055, 0.050, 0.044), 0, 0.85), worn=0.5)
+    add(tread, [spun([(rim + tall + tall * np.cos(q), wide * np.sin(q)) for q in np.linspace(-2.5, 2.5, 41)])])
+    def knob(a, across, along, side, up, lean=0.0, slit=False):
+        q = across * 1.45; r = rim + tall + tall * np.cos(q); n = A([np.sin(q) * tall / wide, 0, np.cos(q)]); n /= np.linalg.norm(n); e = np.cross((0, 1.0, 0), n); p = []
+        for low, k in ((-0.0025, 1.16), (up * 0.80, 1.0), (up, 0.94)):
+            for u, v in ((-1, -1), (1, -1), (1, 1), (-1, 1)): p.append(A([wide * np.sin(q), 0, r]) + n * low + e * (u * side * k / 2) + A([0, 1.0, 0]) * (v * along * k / 2 + lean * u * along + (0.0014 if v > 0 and low > 0 else 0)))
+        f = [(0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7), (4, 5, 9, 8), (5, 6, 10, 9), (6, 7, 11, 10), (7, 4, 8, 11)]
+        c, s = np.cos(a), np.sin(a); R = A([[1, 0, 0], [0, c, s], [0, -s, c]]); return A(p) @ R.T, f + [(8, 9, 10, 11), (3, 2, 1, 0)]
+    blocks = []
+    for k in range(64):
+        a = 2 * np.pi * k / 64; g = np.pi / 64
+        if k % 2: blocks += [knob(a + 0.010 * e, 0.20 * e, 0.0072, 0.0098, 0.0062, 0.12 * e) for e in (1, -1)] + [knob(a - 0.026 + 0.010 * e, 0.20 * e, 0.0052, 0.0092, 0.0062, 0.12 * e) for e in (1, -1)]
+        else: blocks += [knob(a, 0.13 * e, 0.0130, 0.0058, 0.0062) for e in (1, -1)] + [knob(a + 0.012, 0.46 * e, 0.0085, 0.0070, 0.0054, -0.25 * e) for e in (1, -1)]
+        blocks += [knob(a + (g if k % 2 else 0.2 * g) * e, (0.80 if k % 2 else 0.76) * e, 0.0125, 0.0105, 0.0066, 0.10 * e) for e in (1, -1)] + [knob(a + 0.5 * g * e, 1.13 * e, 0.0040, 0.0052, 0.0014) for e in (1, -1)]
+    add(tread, blocks, bevel=0.0007, segments=2)
+    hard = K.stuff('hoop', (0.017, 0.017, 0.018), 0.4, 0.34, dust=0.45, grain=(1200, 0.00003), scratch=0.6, wear=((0.5, 0.5, 0.5), 1, 0.3), worn=0.5); add(hard, [spun([(0.304, -0.0165), (0.3085, -0.0165), (0.3085, -0.0135), (0.300, -0.0125), (0.296, 0), (0.300, 0.0125), (0.3085, 0.0135), (0.3085, 0.0165), (0.304, 0.0165), (0.294, 0.0145), (0.282, 0.0065), (0.280, 0), (0.282, -0.0065), (0.294, -0.0145), (0.304, -0.0165)])], bevel=0.0006)
+    ends = []; nips = []
+    for k in range(32):
+        s = 1 if k % 2 else -1; a = 2 * np.pi * k / 32; b = a + 0.55 * (1 if k % 4 < 2 else -1) * np.pi / 2; p, q = A([0.024 * s, 0.028 * np.sin(b), 0.028 * np.cos(b)]), A([0.003 * s, 0.283 * np.sin(a), 0.283 * np.cos(a)]); ends.append(pipe([p, q], 0.0010, 8)); nips.append(pipe([q + (p - q) * 0.052, q], 0.0021, 8))
+    add(steel(), ends); add(polish(), nips); add(hard, [spun([(0, -0.052), (0.010, -0.052), (0.010, -0.032), (0.020, -0.030), (0.032, -0.026), (0.032, -0.021), (0.016, -0.018), (0.015, 0.018), (0.032, 0.021), (0.032, 0.026), (0.020, 0.030), (0.024, 0.034), (0.024, 0.038), (0.010, 0.040), (0.010, 0.052), (0, 0.052)], 72)], bevel=0.0005)
+    ring = lambda a, b, n, x, wave=0.0: (np.concatenate([np.stack([np.full(n, x + h), (r + wave * np.cos(np.arange(n) * 2 * np.pi * 14 / n) * (r > 0.08)) * np.sin(t), (r + wave * np.cos(np.arange(n) * 2 * np.pi * 14 / n) * (r > 0.08)) * np.cos(t)], 1) for t in [np.arange(n) * 2 * np.pi / n] for h, r in ((-0.0009, a), (-0.0009, b), (0.0009, b), (0.0009, a))]), [(u * n + i, u * n + (i + 1) % n, ((u + 1) % 4) * n + (i + 1) % n, ((u + 1) % 4) * n + i) for u in range(4) for i in range(n)])
+    holes = [pipe([(0.030, r * np.sin(t), r * np.cos(t)), (0.050, r * np.sin(t), r * np.cos(t))], 0.0034, 14) for k in range(42) for t, r in [(2 * np.pi * k / 42, 0.087 + 0.006 * (k % 3 - 1))]]
+    add(steel(), [ring(0.077, 0.0995, 336, 0.040, 0.0016)], hole=holes); add(hard, [pipe([(0.040, 0.020 * np.sin(t), 0.020 * np.cos(t)), (0.040, 0.079 * np.sin(t + 0.5), 0.079 * np.cos(t + 0.5))], [0.0048, 0.0030], 8) for t in np.arange(6) * np.pi / 3], bevel=0.0004); [add(steel(), bolt((0.041, 0.022 * np.sin(t), 0.022 * np.cos(t)), (1, 0, 0), 0.0032, 0.0022)) for t in np.arange(6) * np.pi / 3]
+    K.bake(f'{G.OUT}/close_cycle_wheel.npz')
 
 
 def steer():

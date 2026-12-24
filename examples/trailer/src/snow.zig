@@ -603,9 +603,24 @@ pub fn rockGully(s: *Stage) !void {
         // Where the reel's own stood, found from the blocks' corners.
         s.keys = &.{ .{ .at = .{ 0.11, 1.75, -0.08 }, .yaw = -3.1, .pitch = 1.6, .roll = -16.9 }, .{ .frame = 21, .at = .{ 0.11, 1.75, -0.08 }, .yaw = -3.1, .pitch = 1.6, .roll = -16.9 }, .{ .frame = 72, .at = .{ 0.2, 1.9, 0 }, .yaw = 8.3, .pitch = 2.5, .roll = -9.7 }, .{ .frame = 122, .at = .{ -0.25, 1.81, 0.17 }, .yaw = 9.3, .pitch = -0.1, .roll = -6.8 }, .{ .frame = 143, .at = .{ -0.33, 1.81, 0.2 }, .yaw = 9.4, .pitch = -0.4, .roll = -6.4 } };
         s.bounce = true;
-        s.environment.exposure -= 1.2; // all in the shade, the snow below too, so that it throws back the sky's light alone
-        s.environment.ground_albedo = .{ 0.26, 0.33, 0.46 };
-        s.environment.grade.white = .{ 1.14, 1, 0.87 };
+        s.environment.atmosphere.mie_scattering = 30e-6;
+        s.environment.ground_albedo = .{ 0.26, 0.33, 0.46 }; // the snow below lies in the shade too and throws back the sky's light alone
+        s.environment.grade.white = .{ 1.01, 1, 0.97 };
+        s.environment.grade.power = .{ 1.42, 1.22, 1.15 };
+        s.environment.grade.offset = @splat(0.008);
+        s.environment.grade.saturation = 1.18;
+        s.environment.exposure -= 1.35; // most of it lies in the shade, and the camera opens as the bright slope leaves its picture
+        s.move = struct {
+            fn move(st: *Stage, t: f32) !void {
+                st.app.environment.exposure = st.environment.exposure + 0.6 * smooth(58, 24, t);
+            }
+        }.move;
+        // Two young firs under snow, up the hillside.
+        for ([_][2]V{ .{ .{ -3.6, 4.5, -5.2 }, .{ 0.30, 20, 0 } }, .{ .{ -5.3, 5.5, -5.7 }, .{ 0.42, 130, 0 } } }) |fir| for ([_][]const u8{ "sapling_a", "laden_sapling_a" }) |name| {
+            const mesh = try s.model(name) orelse continue;
+            for (0..3) |m| if (name[0] == 's' or m == 0) try s.app.setFinish(mesh, @intCast(m), if (name[0] == 's') settled(0.4) else all_snow);
+            _ = try s.use(name, .ground, .{ .position = fir[0], .scale = fir[1][0], .rotation = turned(fir[1][1], 0, 0) });
+        };
         const rock = (try s.model("crack")).?;
         for (0..2) |m| try s.app.setFinish(rock, @intCast(m), .{ .specular = 0.6 });
         try s.app.setFinish(rock, 2, all_snow);

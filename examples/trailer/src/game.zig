@@ -93,6 +93,7 @@ fn build(app: *bagel.App, i: usize) !*Stage {
     s.environment.lens = .{ .distortion = shot.bend, .glare = 0.02, .corner_softness = 0.6 };
     s.environment.tone_curve = .agx_contrast;
     s.environment.grade.saturation = 1.1;
+    app.renderer.shadows.reach.near = 12;
     try shot.build(s);
     s.environment.lens.shutter = camera.shutter(s.environment.exposure);
     return s;
