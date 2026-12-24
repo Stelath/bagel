@@ -449,9 +449,9 @@ def scanned(name, image="_[dc][io][fl]*", linear=False):
 GREY, BROWN = (0.20, 0.19, 0.175), (0.200, 0.155, 0.090)
 STONES = {
     # The beach's quarried stones, 2 m across at scale 1.
-    "rock_quarry_a": lambda n: stone(n, (1.0, 0.75, 0.8), 1, 9, 26, 0.04, 0, GREY, scan="rock_boulder_dry"),
-    "rock_quarry_b": lambda n: stone(n, (1.0, 0.55, 0.7), 2, 8, 30, 0.04, 0, (0.23, 0.22, 0.205), scan="rock_boulder_dry"),
-    "rock_quarry_c": lambda n: stone(n, (0.8, 0.9, 0.7), 3, 10, 24, 0.05, 0, (0.17, 0.165, 0.155), scan="rock_boulder_dry"),
+    "rock_quarry_a": lambda n: stone(n, (1.0, 0.75, 0.8), 1, 9, 22, 0.06, 0, (0.14, 0.125, 0.105), scan="rock_boulder_dry"),
+    "rock_quarry_b": lambda n: stone(n, (1.0, 0.55, 0.7), 2, 8, 26, 0.06, 0, (0.17, 0.15, 0.125), scan="rock_boulder_dry"),
+    "rock_quarry_c": lambda n: stone(n, (0.8, 0.9, 0.7), 3, 10, 20, 0.07, 0, (0.11, 0.10, 0.085), scan="rock_boulder_dry"),
     # The falls' wet boulders.
     "rock_wet_a": lambda n: stone(n, (1.0, 0.7, 0.85), 4, 5, 5, 0.12, 0, (0.10, 0.075, 0.052), moss=0.2, wet=0.55),
     "rock_wet_b": lambda n: stone(n, (1.0, 0.8, 0.9), 5, 6, 6, 0.16, 0, (0.10, 0.075, 0.052), moss=0.35, wet=0.5),
