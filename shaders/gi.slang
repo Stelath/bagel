@@ -1206,8 +1206,6 @@ float4 fs_finish(float4 position : SV_Position) : SV_Target {
             most = max(most, light[k].rgb);
         }
         round_mean.rgb = clamp(round_mean.rgb + square * slope / (spread + 0.002 * round_mean.w * square + 1e-9), least, most);
-        turns *= smoothstep(0.5, 2.5, round_mean.w);
-        if (turns == 1) return float4(round_mean.rgb, side * dist);
     }
     // A strip a pixel or two wide is missed in many a frame and has few to share with: the lookouts tell the light of its side.
     float found = smoothstep(0.5, 2.5, all);
@@ -1216,7 +1214,7 @@ float4 fs_finish(float4 position : SV_Position) : SV_Target {
         float age;
         float4 told = leaf || isGrass(id) ? 0 : lookLight(px, view.eye.xyz + local, n, dist, age);
         near.rgb = lerp(near.rgb, told.rgb, told.w);
-        if (found == 0) return float4(lerp(near.rgb, round_mean.rgb, turns), side * dist);
+        if (found == 0) return float4(near.rgb, side * dist);
     }
     like /= all;
     float3 sum = 0;
@@ -1227,7 +1225,7 @@ float4 fs_finish(float4 position : SV_Position) : SV_Target {
         sum += w * light[k].rgb;
         total += w;
     }
-    return float4(lerp(lerp(near.rgb, sum / total, found), round_mean.rgb, turns), side * dist);
+    return float4(lerp(near.rgb, lerp(sum / total, round_mean.rgb, turns), found), side * dist);
 }
 
 /// Covers the pixels `fs_finish` lays light out for.
