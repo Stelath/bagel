@@ -175,6 +175,11 @@ float4 net(float2 rest, float closed, float3 fine) {
     return o;
 }
 
+/// How high whitewater is heaped at `rest`, 0 to 1.
+float heaps(float2 rest) {
+    return 0.6 * valueNoise(rest / 0.5, 4096, 113) + 0.4 * valueNoise(rest / 0.17, 4096, 114);
+}
+
 /// The live water's foam at `p`, `deep` metres over the ground, seen along `to` by a pixel that covers `pixel` metres across
 /// and `along` that way. The flecks say how much there is, and `net` what of it shows between them.
 Foam foamLaid(float2 p, float deep, float2 to, float pixel, float along) {
@@ -185,8 +190,14 @@ Foam foamLaid(float2 p, float deep, float2 to, float pixel, float along) {
     float2 found = 0;
     [unroll] for (int i = 0; i < 4; i++) found += 0.25 * live_foam.SampleLevel(sky_sampler, uv + to * (along * (float(i) - 1.5) / 4 / side), 0).rg;
     // Behind the lip the water itself is white, until its bubbles have come up and the flecks are what is left.
-    found.g += 3 * smoothstep(0.08, 0.6, live_way.SampleLevel(sky_sampler, uv, 0).b);
-    if (found.g < 0.004) return o;
+    float white = smoothstep(0.15, 0.9, live_way.SampleLevel(sky_sampler, uv, 0).b);
+    if (max(found.g, white) < 0.004) return o;
+    float4 ways = live_nets.SampleLevel(sky_sampler, uv, 0);
+    float first = netShare(live.shore.x, valueNoise(p / 1.7, 4096, 98));
+    if (white > 0) {
+        float heaped = lerp(heaps(p - ways.zw), heaps(p - ways.xy), first);
+        found.g += 3 * white * smoothstep(0.35, 0.8, heaped + 0.25 * white);
+    }
     // The front of a wash carries it in lobes, with next to none between.
     float lobes = lerp(0.1, 1.6, smoothstep(0.35, 0.65, 0.65 * valueNoise(p / 0.9, 4096, 111) + 0.35 * valueNoise(p / 0.23, 4096, 112)));
     found.g *= lerp(lobes, 1, smoothstep(0.02, 0.08, deep));
@@ -196,8 +207,6 @@ Foam foamLaid(float2 p, float deep, float2 to, float pixel, float along) {
     float3 fine = 1 - smoothstep(0.15, 0.5, sqrt(pixel * along) / NET_CELL);
     float4 drawn = float4(1, 1, 0, 0);
     if (fine.x > 0) {
-        float4 ways = live_nets.SampleLevel(sky_sampler, uv, 0);
-        float first = netShare(live.shore.x, valueNoise(p / 1.7, 4096, 98));
         float4 a = first > 0 ? net(p - ways.xy, closed, fine) : 0;
         float4 b = first < 1 ? net(p - ways.zw, closed, fine) : 0;
         drawn = lerp(b, a, first);
