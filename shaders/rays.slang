@@ -13,6 +13,8 @@ interface IRayWorld {
     Material materialOf(uint i);
     /// The base colour texel at `uv`, alpha in w, of level `level`.
     float4 colour(Material m, float2 uv, float level);
+    /// Texels along each side of its map, 1 without one.
+    float texels(Material m);
 };
 
 struct RayHit {
@@ -43,9 +45,6 @@ uint packLight(float3 c) {
 float3 unpackLight(uint v) {
     return float3(v & 511, v >> 9 & 511, v >> 18 & 511) * exp2(float(v >> 27) - 24);
 }
-
-/// Mip levels up from the finest, for light that has spread over half the room: any texel of it would do.
-static const float SPREAD_LEVEL = 5;
 
 uint triangleOf<W : IRayWorld>(W w, uint mesh, uint geometry, uint primitive) {
     return w.start(mesh)[geometry] + primitive;
@@ -82,7 +81,8 @@ bool blocked<W : IRayWorld>(W w, float3 from, float3 d, float far) {
     return q.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
 }
 
-RayHit nearest<W : IRayWorld>(W w, float3 from, float3 d, float far) {
+/// `spread` is how wide what the ray stands for grows a metre: maps are read as coarse as that.
+RayHit nearest<W : IRayWorld>(W w, float3 from, float3 d, float far, float spread) {
     RayQuery<RAY_FLAG_NONE> q;
     q.TraceRayInline(w.scene(), 0, 0xff, rayFrom(from, d, far));
     while (q.Proceed()) {
@@ -96,12 +96,16 @@ RayHit nearest<W : IRayWorld>(W w, float3 from, float3 d, float far) {
     if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return hit;
     hit.t = q.CommittedRayT();
     uint triangle = triangleOf(w, q.CommittedInstanceID(), q.CommittedGeometryIndex(), q.CommittedPrimitiveIndex());
-    float3 a = w.vertex(w.index(3 * triangle)).position;
-    float3 across = cross(w.vertex(w.index(3 * triangle + 1)).position - a, w.vertex(w.index(3 * triangle + 2)).position - a);
-    float3 n = normalize(mul((float3x3)q.CommittedObjectToWorld3x4(), across));
+    Vertex a = w.vertex(w.index(3 * triangle)), b = w.vertex(w.index(3 * triangle + 1)), c = w.vertex(w.index(3 * triangle + 2));
+    float3x3 turn = (float3x3)q.CommittedObjectToWorld3x4();
+    float3 across = cross(mul(turn, b.position - a.position), mul(turn, c.position - a.position));
+    float area = length(across);
+    float3 n = across / max(area, 1e-20);
     hit.n = dot(n, d) > 0 ? -n : n;
     Material m = w.materialOf(w.material(triangle));
-    float3 base = w.colour(m, uvOf(w, triangle, q.CommittedTriangleBarycentrics()), SPREAD_LEVEL).rgb;
+    float2 uv = float2(a.u, a.v), along = float2(b.u, b.v) - uv, up = float2(c.u, c.v) - uv, at = q.CommittedTriangleBarycentrics();
+    float wide = spread * hit.t * sqrt(abs(along.x * up.y - along.y * up.x) / max(area, 1e-20)) * w.texels(m);
+    float3 base = w.colour(m, uv + at.x * along + at.y * up, log2(max(wide, 1))).rgb;
     // Metal sends on its colour too, only not every way alike.
     hit.albedo = base;
     return hit;

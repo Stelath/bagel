@@ -74,6 +74,18 @@ struct Traced : IRayWorld {
         }
         return texel * m.base_color_factor;
     }
+
+    float texels(Material m) {
+        if (m.base_color_texture == 0) return 1;
+        uint3 size;
+        switch ((m.base_color_texture - 1) & 3) {
+        case 0: colours0.GetDimensions(size.x, size.y, size.z); break;
+        case 1: colours1.GetDimensions(size.x, size.y, size.z); break;
+        case 2: colours2.GetDimensions(size.x, size.y, size.z); break;
+        default: colours3.GetDimensions(size.x, size.y, size.z); break;
+        }
+        return float(size.x);
+    }
 };
 
 /// How far rays look; past that they see the sky.
@@ -94,7 +106,28 @@ StructuredBuffer<Held> held; // the last frame's, then this one's, taking turns
 RWStructuredBuffer<Held> holding; // the same buffer
 
 /// Frames' worth of rays a held one may stand for: more is quieter and slower to follow what moves.
-static const uint HELD_MOST = 20;
+#ifndef T_MOST
+#define T_MOST 8
+#endif
+#ifndef T_SIG
+#define T_SIG 4
+#endif
+#ifndef T_ADD
+#define T_ADD 0.05
+#endif
+#ifndef T_REACH
+#define T_REACH 40
+#endif
+#ifndef T_BLEND
+#define T_BLEND HISTORY_BLEND
+#endif
+#ifndef T_DENSE
+#define T_DENSE 2
+#endif
+#ifndef T_TAPS
+#define T_TAPS 16
+#endif
+static const uint HELD_MOST = T_MOST;
 /// Where a ray that met nothing landed.
 static const float SKY_FAR = 10000;
 
@@ -137,11 +170,11 @@ float3 rayStart(float3 p, float3 n, float dist, float3 d) {
 }
 
 /// The radiance that comes along unit `d` to `from`, and where from: at what the ray meets, the sun if another ray finds it
-/// and the light the cells keep there, which holds every further bounce.
-float3 lightAlong(float3 from, float3 d, float3 u, out float3 at, out float3 facing) {
+/// and the light the cells keep there, which holds every further bounce. `spread` as for `nearest`.
+float3 lightAlong(float3 from, float3 d, float spread, float3 u, out float3 at, out float3 facing) {
     Traced w;
     Kept kept;
-    RayHit hit = nearest(w, from, d, RAY_FAR);
+    RayHit hit = nearest(w, from, d, RAY_FAR, spread);
     at = from + d * (hit.t < 0 ? SKY_FAR : hit.t);
     facing = hit.t < 0 ? -d : hit.n;
     if (hit.t < 0) return openRadiance(params, d);
@@ -208,7 +241,7 @@ void cs_rays(uint3 group : SV_GroupID, uint of : SV_GroupIndex) {
         float3 d = normalize(sqrt(u.x) * (t * c + b * s) + sqrt(1 - u.x) * n);
         if (leaf && chance(seed) < 0.5) d = -d;
         float3 at, facing;
-        float3 light = lightAlong(rayStart(p, n, dist, d), d, float3(chance(seed), chance(seed), chance(seed)), at, facing);
+        float3 light = lightAlong(rayStart(p, n, dist, d), d, 0.3, float3(chance(seed), chance(seed), chance(seed)), at, facing);
         float w = luminance(light) * (leaf ? 2 : 1) * PI / float(params.cones);
         sum += w;
         if (chance(seed) * sum >= w) continue;
@@ -527,6 +560,19 @@ float4 vs_main(uint vid : SV_VertexID) : SV_Position {
     return fullScreen(vid);
 }
 
+#ifdef ROOMS
+/// Texels of the reflections in use.
+float2 glossSize() {
+    return ceil(params.scene / float(params.gloss_factor));
+}
+
+[shader("vertex")]
+float4 vs_gloss(uint vid : SV_VertexID) : SV_Position {
+    float2 uv = float2((vid & 1) * 2, vid & 2) * (glossSize() / float2(GI_SIZE));
+    return float4(uv.x * 2 - 1, 1 - uv.y * 2, 0, 1);
+}
+#endif
+
 /// Covers only the active `[0, params.size]` region of the gather's texture.
 [shader("vertex")]
 float4 vs_gather(uint vid : SV_VertexID) : SV_Position {
@@ -604,6 +650,7 @@ float4 fs_gather(float4 position : SV_Position) : SV_Target {
     float age = 0;
 #ifdef RAYS
     float4 near = float4(heldLight(gp, p, n, foliage), 1);
+    blend = T_BLEND;
     const bool fine = false; // rays see a leaf as it is
 #else
     float4 near = (cloth || !foliage) && !isGrass(id) ? lookLight(px, p, n, length(local), age) : 0;
@@ -769,69 +816,109 @@ float4 fs_filter(float4 position : SV_Position) : SV_Target {
 }
 
 #ifdef RAYS
-/// Light by rays with its grain taken out: the mean of `count` texels within `reach` pixels on the same surface whose light is
-/// alike as far as their own flicker lets one tell. Never fed back, so that no blur builds up.
-float4 smoothed(int2 i, uint count, float reach, uint salt) {
-    float4 center = history.Load(int3(i, 0));
-    if (center.a >= 60000) return center;
-    float4 stat = moments.Load(int3(i, 0));
-    float3 n = decodeNormal(stat.zw);
-    float half_step = float(params.factor / 2) + 0.5;
-    float3 p = viewRay(view, float2(i * int(params.factor)) + half_step) * abs(center.a);
-    // The flicker of those beside it, as its own may not have shown yet.
-    float sigma = 0;
-    for (int k = 0; k < 9; k++) {
-        float2 m = moments.Load(int3(clamp(i + int2(k % 3, k / 3) - 1, int2(0), int2(params.size) - 1), 0)).xy;
-        sigma += sqrt(max(0, m.y - m.x * m.x)) / 9;
+/// Light by rays with its grain taken out: the mean of texels on the same surface whose light is alike as far as their own
+/// flicker lets one tell. Never fed back, so that no blur builds up.
+struct Clean {
+    int2 i;
+    float4 center;
+    float4 stat;
+    float3 n;
+    float3 p;
+    float sigma;
+    float alike; // the light about the texel, which its own is held against too: one ray's find must not stand out as a speck
+    float3 sum;
+    float total;
+
+    float half_step() { return float(params.factor / 2) + 0.5; }
+
+    /// How far texel `q` lies on the surface; 0 off it.
+    float on(int2 q, float far, float4 other) {
+        if (far >= 60000 || round(other.z * 0.25) != round(stat.z * 0.25)) return 0;
+        float w = center.a < 0 ? 1 : smoothstep(0.85, 0.99, dot(n, decodeNormal(other.zw)));
+        return w * saturate(1.5 - abs(dot(viewRay(view, float2(q * int(params.factor)) + half_step()) * abs(far) - p, n)) / (0.004 * abs(center.a) + 0.003));
     }
-    float3 sum = center.rgb;
-    float total = 1;
-    float turn = 2 * PI * hash(uint2(i), salt + (params.frame & 63));
-    for (uint k = 0; k < count; k++) {
-        float r = sqrt((float(k) + 0.5) / float(count)), s, c;
-        sincos(turn + 2.3999632 * float(k), s, c);
-        int2 q = i + int2(round(reach / float(params.factor) * r * float2(c, s)));
-        if (any(q < 0) || any(q >= int2(params.size))) continue;
+
+    [mutating]
+    void take(int2 o, float w) {
+        int2 q = i + o;
+        if (any(q < 0) || any(q >= int2(params.size))) return;
         float4 light = history.Load(int3(q, 0));
         float4 other = moments.Load(int3(q, 0));
-        if (light.a >= 60000 || round(other.z * 0.25) != round(stat.z * 0.25)) continue;
-        float agreement = dot(n, decodeNormal(other.zw));
-        float w = center.a < 0 ? 1 : smoothstep(0.85, 0.99, agreement);
-        w *= saturate(1.5 - abs(dot(viewRay(view, float2(q * int(params.factor)) + half_step) * abs(light.a) - p, n)) / (0.004 * abs(center.a) + 0.003));
-        w *= exp(-2 * r * r - abs(stat.x - other.x) / (4 * sigma + 0.01));
+        w *= on(q, light.a, other) * exp(-abs(alike - other.x) / (T_SIG * sigma + T_ADD));
         sum += w * light.rgb;
         total += w;
     }
-    return float4(sum / total, center.a);
+};
+
+Clean cleaning(int2 i) {
+    Clean c = {};
+    c.i = i;
+    c.center = history.Load(int3(i, 0));
+    if (c.center.a >= 60000) return c;
+    c.stat = moments.Load(int3(i, 0));
+    c.n = decodeNormal(c.stat.zw);
+    c.p = viewRay(view, float2(i * int(params.factor)) + c.half_step()) * abs(c.center.a);
+    float all = 0;
+    for (int k = 0; k < 9; k++) {
+        int2 q = clamp(i + int2(k % 3, k / 3) - 1, int2(0), int2(params.size) - 1);
+        float4 m = moments.Load(int3(q, 0));
+        float w = k == 4 ? 1 : c.on(q, history.Load(int3(q, 0)).a, m);
+        c.sigma += w * sqrt(max(0, m.y - m.x * m.x));
+        c.alike += w * m.x;
+        all += w;
+    }
+    c.sigma /= all;
+    c.alike /= all;
+    c.total = max(exp(-abs(c.alike - c.stat.x) / (T_SIG * c.sigma + T_ADD)), 1e-3);
+    c.sum = c.total * c.center.rgb;
+    return c;
 }
 
+/// Far and wide, at a few places.
 [shader("fragment")]
 float4 fs_smooth(float4 position : SV_Position) : SV_Target {
-    if (any(int2(position.xy) >= int2(params.size))) discard;
-    return smoothed(int2(position.xy), 16, 24, 51);
+    int2 i = int2(position.xy);
+    if (any(i >= int2(params.size))) discard;
+    Clean c = cleaning(i);
+    if (c.total == 0) return c.center;
+    float turn = 2 * PI * hash(uint2(i), 51 + (params.frame & 63));
+    for (uint k = 0; k < T_TAPS; k++) {
+        float r = sqrt((float(k) + 0.5) / float(T_TAPS)), s, a;
+        sincos(turn + 2.3999632 * float(k), s, a);
+        c.take(int2(round(T_REACH / float(params.factor) * r * float2(a, s))), exp(-2 * r * r));
+    }
+    return float4(c.sum / c.total, c.center.a);
 }
 
+/// Every texel close by, so that a strip a few of them wide gets its share too.
 [shader("fragment")]
 float4 fs_finish(float4 position : SV_Position) : SV_Target {
-    if (any(int2(position.xy) >= int2(params.size))) discard;
-    return smoothed(int2(position.xy), 8, 7, 52);
+    int2 i = int2(position.xy);
+    if (any(i >= int2(params.size))) discard;
+    Clean c = cleaning(i);
+    if (c.total == 0) return c.center;
+    const int far = T_DENSE;
+    for (int y = -far; y <= far; y++) for (int x = -far; x <= far; x++) {
+        if (x != 0 || y != 0) c.take(int2(x, y), exp(-float(x * x + y * y) / float(far * far + 0.01)));
+    }
+    return float4(c.sum / c.total, c.center.a);
 }
 #endif
 
 #ifdef ROOMS
-/// The spread of the ways one texel looks in turn, as the alpha of a fairly smooth surface.
+/// The spread of the ways one texel looks in turn, as the alpha of a fairly smooth surface, where its own is in a map.
 static const float GLOSS_ALPHA = 0.06;
 /// Of a new frame's reflection, the share blended into the history.
 static const float GLOSS_BLEND = 1.0 / 10;
 
-/// What a smooth surface mirrors at each gathered texel: one ray through the cells about it, whose light where it
+/// What a smooth surface mirrors at each texel: one ray, through the cells about it or in hardware, whose light where it
 /// lands is the last frame's picture if that shows the place, else what the cells keep; past them a cone. In a the distance,
 /// below 0 on what does not mirror.
 [shader("fragment")]
 float4 fs_gloss(float4 position : SV_Position) : SV_Target {
     int2 gp = int2(position.xy);
-    if (any(gp >= int2(params.size))) discard;
-    int2 px = min(gp * int(params.factor) + int(params.factor) / 2, int2(view.size) - 1);
+    if (any(gp >= int2(glossSize()))) discard;
+    int2 px = min(gp * int(params.gloss_factor) + int(params.gloss_factor) / 2, int2(view.size) - 1);
     float d = depth.Load(int3(px, 0));
     // Never so: WebGPU's automatic layout leaves out what an entry point does not name, and this one takes the gather's group.
     if (params.factor == 0) return moments.Load(0) + horizons.Load(0) + probes[0] + looks[0];
@@ -841,9 +928,13 @@ float4 fs_gloss(float4 position : SV_Position) : SV_Target {
     // What is too rough to mirror, and leaves and grass, take none of it (`answer` in shaders/lighting.slang).
     uint id = ids.Load(int3(px, 0));
     if (id >= VOXEL_BASE && id != TERRAIN_ID) return float4(0, 0, 0, -dist);
+    float alpha = GLOSS_ALPHA;
     if (id < VOXEL_BASE) {
         Material m = materials[materialIndex(clusters[draws[id >> 7].cluster & CLUSTER_MASK])];
         if (isLeaf(m) || (m.metallic_roughness_texture == 0 && m.roughness_factor > 0.55)) return float4(0, 0, 0, -dist);
+#ifdef RAYS
+        if (m.metallic_roughness_texture == 0) alpha = max(m.roughness_factor * m.roughness_factor, 0.002);
+#endif
     }
     float3 p = view.eye.xyz + local;
     float3 n = surfaceNormal(depth, view, px, local);
@@ -852,9 +943,15 @@ float4 fs_gloss(float4 position : SV_Position) : SV_Target {
     float2 u = frac(float2(hash(uint2(px), 31), hash(uint2(px), 32)) + float(params.frame) * float2(0.7548777, 0.5698403));
     float s, c;
     sincos(2 * PI * u.y, s, c);
-    float3 h = normalize(n + GLOSS_ALPHA * sqrt(u.x / (1.1 - u.x)) * (t * c + b * s));
+    float3 h = normalize(n + alpha * sqrt(u.x / (1.1 - u.x)) * (t * c + b * s));
     float3 r = reflect(local / dist, h);
     r = normalize(r + max(0.02 - dot(r, n), 0) * n);
+#ifdef RAYS
+    float3 met, facing;
+    float3 light = lightAlong(rayStart(p, n, dist, r), r, alpha + params.gloss_factor / view.proj_px, frac(float3(u, u.x + 0.5) * float3(97, 89, 83)), met, facing);
+    float reach = length(met - p);
+    float lost = reach < 0.5 * SKY_FAR ? 0 : 1;
+#else
     Kept kept;
     // Along the ray itself out of the cells the surface lies in, so that it does not start past the far side of a gap.
     float side = roomSide(rooms, p);
@@ -878,17 +975,19 @@ float4 fs_gloss(float4 position : SV_Position) : SV_Target {
         light += ray.kept * (cone.light + cone.kept * openRadiance(params, r));
         reach += 30 * ray.kept;
     }
+    float lost = ray.kept;
+    float3 met = from + r * (ray.t + 0.5 * ROOM_SIDES[0]);
+#endif
     if (params.history == 0) return float4(light, dist);
-    if (ray.kept < 0.5) {
-        float3 q = from + r * (ray.t + 0.5 * ROOM_SIDES[0]);
-        float4 clip = mul(params.last_view_proj, float4(q - params.last_eye.xyz, 1));
+    if (lost < 0.5) {
+        float4 clip = mul(params.last_view_proj, float4(met - params.last_eye.xyz, 1));
         float2 uv = clip.xy / clip.w * float2(0.5, -0.5) + 0.5;
         if (clip.w > 0 && all(uv > 0) && all(uv < 1)) {
             int2 last = int2(uv * params.scene);
-            float expected = length(q - params.last_eye.xyz);
+            float expected = length(met - params.last_eye.xyz);
             float off = abs(abs(history.Load(int3(last / int(params.factor), 0)).a) - expected);
             float2 rim = min(uv, 1 - uv);
-            light = lerp(light, last_lit.Load(int3(last, 0)).rgb, (1 - ray.kept) * (1 - smoothstep(0.12, 0.3, off)) * smoothstep(0, 0.05, min(rim.x, rim.y)));
+            light = lerp(light, last_lit.Load(int3(last, 0)).rgb, (1 - lost) * (1 - smoothstep(0.12, 0.3, off)) * smoothstep(0, 0.05, min(rim.x, rim.y)));
         }
     }
     // A reflection moves with what it shows: it lies as far behind the surface as that lies before it.
@@ -896,7 +995,7 @@ float4 fs_gloss(float4 position : SV_Position) : SV_Target {
     float4 clip = mul(params.last_view_proj, float4(behind + (view.eye.xyz - params.last_eye.xyz), 1));
     float2 uv = clip.xy / clip.w * float2(0.5, -0.5) + 0.5;
     if (clip.w > 0 && all(uv >= 0) && all(uv < 1)) {
-        int2 at = min(int2((uv * params.scene) / float(params.factor)), int2(params.size) - 1);
+        int2 at = min(int2((uv * params.scene) / float(params.gloss_factor)), int2(glossSize()) - 1);
         float4 old = history.Load(int3(at + int2(GI_GLOSS, 0), 0));
         float last = length(p - params.last_eye.xyz);
         light = lerp(light, old.rgb, (1 - GLOSS_BLEND) * (1 - smoothstep(0.03, 0.08, abs(old.a - last) / last)));
@@ -906,7 +1005,7 @@ float4 fs_gloss(float4 position : SV_Position) : SV_Target {
 
 [shader("vertex")]
 float4 vs_gloss_filter(uint vid : SV_VertexID) : SV_Position {
-    float2 uv = float2((vid & 1) * 2, vid & 2) * params.size + float2(GI_GLOSS, 0);
+    float2 uv = float2((vid & 1) * 2, vid & 2) * glossSize() + float2(GI_GLOSS, 0);
     return float4(2 * uv.x / GI_SIZE.x - 1, 1 - uv.y / GI_SIZE.y, 0, 1);
 }
 
@@ -914,13 +1013,14 @@ float4 vs_gloss_filter(uint vid : SV_VertexID) : SV_Position {
 [shader("fragment")]
 float4 fs_gloss_filter(float4 position : SV_Position) : SV_Target {
     int2 i = int2(position.xy) - int2(GI_GLOSS, 0);
-    if (any(i < 0) || any(i >= int2(params.size))) discard;
+    int2 most = int2(glossSize());
+    if (any(i < 0) || any(i >= most)) discard;
     float4 center = history.Load(int3(i, 0));
     if (center.a < 0) return center;
     float3 sum = 0;
     float total = 0;
     for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
-        float4 v = history.Load(int3(clamp(i + int2(x, y), int2(0), int2(params.size) - 1), 0));
+        float4 v = history.Load(int3(clamp(i + int2(x, y), int2(0), most - 1), 0));
         float w = (2 - abs(x)) * (2 - abs(y)) * saturate(1 - abs(v.a - center.a) / (0.05 * center.a + 0.02));
         sum += w * v.rgb;
         total += w;
