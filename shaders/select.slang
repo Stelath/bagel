@@ -18,7 +18,7 @@ import shared;
 ConstantBuffer<View> view;
 ConstantBuffer<Occlusion> occlusion; // last frame's pyramid in pass one, this frame's in pass two
 StructuredBuffer<Instance> instances;
-StructuredBuffer<uint> instance_meshes; // the mesh of each instance
+StructuredBuffer<uint> instance_meshes; // the mesh of each instance, and whether it MOVES
 StructuredBuffer<BakedMesh> meshes;
 RWStructuredBuffer<Counts> counts;
 StructuredBuffer<float> pyramid; // every level of `occlusion`'s, in turn
@@ -199,7 +199,9 @@ void appendFar(uint index, BakedMesh mesh, FarClass f, bool first) {
 void cs_first(uint3 id : SV_DispatchThreadID) {
     uint index = id.x;
     if (index >= view.instance_total) return;
-    BakedMesh mesh = meshes[instance_meshes[index]];
+    uint entry = instance_meshes[index];
+    if ((occlusion.flags & ((entry & MOVES) != 0 ? SKIP_MOVING : SKIP_STILL)) != 0) return;
+    BakedMesh mesh = meshes[meshOf(entry)];
     if (mesh.cluster_count == 0) return;
     Instance inst = instances[index];
     if (inst.scale == 0) return;
@@ -230,7 +232,7 @@ void cs_walk(uint3 id : SV_DispatchThreadID) {
     for (uint i = id.x; i < n; i += view.walk_threads) {
         uint entry = retest[view.instance_total + i / WALK_LANES];
         uint index = entry & INSTANCE_MASK;
-        BakedMesh mesh = meshes[instance_meshes[index]];
+        BakedMesh mesh = meshes[meshOf(instance_meshes[index])];
         Instance inst = instances[index];
         float3 centre = inst.position + rotate(inst.rotation, mesh.bounds.xyz) * inst.scale;
         float radius = mesh.bounds.w * inst.scale;
@@ -244,7 +246,7 @@ void cs_second(uint3 id : SV_DispatchThreadID) {
     uint n = counts[0].retest_instances.load() * WALK_LANES;
     for (uint i = id.x; i < n; i += RETEST_THREADS) {
         uint index = retest[i / WALK_LANES];
-        BakedMesh mesh = meshes[instance_meshes[index]];
+        BakedMesh mesh = meshes[meshOf(instance_meshes[index])];
         Instance inst = instances[index];
         float3 centre = inst.position + rotate(inst.rotation, mesh.bounds.xyz) * inst.scale;
         float radius = mesh.bounds.w * inst.scale;
@@ -267,7 +269,7 @@ void cs_second(uint3 id : SV_DispatchThreadID) {
         Instance inst = instances[instance];
         float3 sc = inst.position + rotate(inst.rotation, cl.sphere.xyz) * inst.scale;
 #ifdef WIND
-        BakedMesh mesh = meshes[instance_meshes[instance]];
+        BakedMesh mesh = meshes[meshOf(instance_meshes[instance])];
         float4 moved = movedSphere(windOf(inst, mesh), mesh, inst, cl, sc, cl.sphere.w * inst.scale);
         if (!hidden(moved.xyz, moved.w)) emit(instance, c & CLUSTER_MASK, cl, c >> 28, false);
 #else

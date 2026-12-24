@@ -9,8 +9,8 @@
 //! skips those wholly inside the finer cascade's square, whose receivers never read it.
 //!
 //! A cascade is redrawn only when its centre, snapped to a fifteenth of its radius, the sun, the world, or the
-//! camera's view past the widened region moves, at most one a frame; the first frame draws all four. One in which
-//! something moves is drawn besides, every frame, where its shadow would else be seen to trail. The
+//! camera's view past the widened region moves, at most one a frame; the first frame draws all four. What has been
+//! moved (`shared.moves`) is left out of that: it is drawn over a copy of the rest whenever it goes on. The
 //! terrain is not drawn into the cascades: its heights are swept into the fifth layer when the sun moves
 //! (shaders/terrainshadow.slang). Casters are drawn without wind, their depth's lowest bit telling which give way to
 //! it: shading moves those shadows (shaders/shadow.slang).
@@ -71,8 +71,8 @@ pub const Settings = struct {
     fine_casters: bool = false,
     /// Halve both and shadows are twice as fine and reach half as far; less for `near` alone and only those by the eye are.
     reach: Reach = .{},
-    /// Keeps each cascade until what it was drawn for moves, drawing at most one a frame and those that show something
-    /// moving; off, all four every frame.
+    /// Keeps each cascade until what it was drawn for moves, drawing at most one a frame, and what moves apart from the
+    /// rest; off, all of all four every frame.
     cache: bool = true,
     /// Shadows of a hand's breadth and less, near the eye, from the depth buffer: a board's lip, blades of grass
     /// (shaders/nearshadow.slang). Off, they are left out, as nothing coarser shows them.
@@ -262,9 +262,13 @@ pub const Cascades = struct {
     folds: ?struct { look: gpu.RenderPipeline, both: gpu.RenderPipeline, seen: ?struct { depth: gpu.Texture, found: gpu.Texture, look: gpu.BindGroup, both: gpu.BindGroup } = null } = null,
     sweep_buffer: gpu.Buffer,
     views: [cascade_count]gpu.Buffer,
-    occlusions: [cascade_count]gpu.Buffer,
-    /// A `shared.Counts` per cascade, as its last draw left it, readable with `Frame.readBuffer`.
-    counts: [cascade_count]gpu.Buffer,
+    /// Of each selection: a cascade's casters, all or those that stand still, then from `cascade_count` on each one's that move.
+    occlusions: [2 * cascade_count]gpu.Buffer,
+    /// A `shared.Counts` per selection, as its last draw left it, readable with `Frame.readBuffer`.
+    counts: [2 * cascade_count]gpu.Buffer,
+    still: gpu.RenderPipeline,
+    /// Each cascade without what moves, from when something in it first does.
+    copies: [cascade_count]?struct { depth: gpu.Texture, group: gpu.BindGroup } = @splat(null),
     /// Built for the renderer's stream, whose instances buffer it is: the four lists every cascade draws in turn,
     /// the far list and each cascade's bind groups.
     stream: ?Groups = null,
@@ -284,8 +288,8 @@ pub const Cascades = struct {
 
     const Groups = struct {
         instances: gpu.Buffer,
-        select: [cascade_count][2]gpu.BindGroup,
-        far: [cascade_count]gpu.BindGroup,
+        select: [2 * cascade_count][2]gpu.BindGroup,
+        far: [2 * cascade_count]gpu.BindGroup,
         lists: [cascade_count][render.list_count]gpu.BindGroup,
         voxels: [cascade_count][2]gpu.BindGroup,
     };
@@ -299,10 +303,14 @@ pub const Cascades = struct {
         /// Half the width, metres, of the square about its centre whose casters it left to the finer cascade, which must then
         /// keep its sun until this one is redrawn; 0 if it left out none.
         finer: f32 = 0,
-        /// The world has changed since.
+        /// What stands still in it has changed since.
         dirty: bool = false,
-        /// What has moved since would be seen to trail, were it to wait for its turn.
+        /// It shows something at two places, or at the wrong one, until it is drawn again: that cannot wait for its turn.
         now: bool = false,
+        /// What moves was left out, and drawn over a copy.
+        apart: bool = false,
+        /// The farthest that anything may have gone since it was drawn over it, metres.
+        way: f32 = 0,
     };
 
     pub fn init(d: *gpu.Device) !Cascades {
@@ -336,6 +344,15 @@ pub const Cascades = struct {
             .views = undefined,
             .occlusions = undefined,
             .counts = undefined,
+            .still = try d.createRenderPipeline(.{
+                .module = try d.createShaderModule(@embedFile("shaders/shadowstill")),
+                .vertex_entry = "vs_still",
+                .fragment_entry = "fs_still",
+                .color_format = null,
+                .depth = .{ .compare = .always, .write = true },
+                .cull_mode = .none,
+                .bindings = &.{.texture},
+            }),
         };
         for (&c.lists, 0..) |*p, i| {
             const alpha_tested = i & 2 != 0;
@@ -358,8 +375,8 @@ pub const Cascades = struct {
             .cull_mode = .none,
             .bindings = &.{ .uniform, .storage, .storage, .storage },
         });
-        for (&c.views, &c.occlusions, &c.counts) |*v, *o, *n| {
-            v.* = try d.createBuffer(.{ .size = @sizeOf(shared.View), .usage = .{ .uniform = true, .copy_dst = true } });
+        for (&c.views) |*v| v.* = try d.createBuffer(.{ .size = @sizeOf(shared.View), .usage = .{ .uniform = true, .copy_dst = true } });
+        for (&c.occlusions, &c.counts) |*o, *n| {
             o.* = try d.createBuffer(.{ .size = @sizeOf(shared.Occlusion), .usage = .{ .uniform = true, .copy_dst = true } });
             n.* = try d.createBuffer(.{ .size = @sizeOf(shared.Counts), .usage = .{ .storage = true, .indirect = true, .copy_src = true, .copy_dst = true } });
             d.writeBuffer(n.*, 0, std.mem.asBytes(&std.mem.zeroes(shared.Counts)));
@@ -374,14 +391,14 @@ pub const Cascades = struct {
         };
     }
 
-    /// Marks stale the cascades that draw a caster whose sphere went from `spheres[0]` to `spheres[1]`; one of radius 0 is
-    /// not there. The finest that holds it is drawn this very frame, unless it moves too little to tell.
-    pub fn moved(c: *Cascades, spheres: [2]math.Vec4) void {
-        touch(&c.drawn, spheres);
+    /// Notes that a caster went from sphere `spheres[0]` to `spheres[1]`, no point of it by more than `way` metres; one of
+    /// radius 0 is not there. `apart` if it was marked `shared.moves` before.
+    pub fn moved(c: *Cascades, spheres: [2]math.Vec4, way: f32, apart: bool) void {
+        touch(&c.drawn, spheres, way, apart);
     }
 
-    fn touch(kept: *[cascade_count]?Drawn, spheres: [2]math.Vec4) void {
-        const way = math.length(math.xyz(spheres[1]) - math.xyz(spheres[0]));
+    fn touch(kept: *[cascade_count]?Drawn, spheres: [2]math.Vec4, way: f32, apart: bool) void {
+        const there = spheres[0][3] > 0 and spheres[1][3] > 0;
         var shown = false;
         for (kept) |*x| if (x.*) |*dr| {
             const s = dr.square;
@@ -393,8 +410,13 @@ pub const Cascades = struct {
                 far = @max(far, off + b[3]);
             };
             if (near > s.radius or far < dr.finer) continue;
-            dr.dirty = true;
-            if (!shown and way * cascade_count > s.texel) dr.now = true;
+            if (dr.apart and apart) {
+                dr.way = if (there) dr.way + way else std.math.inf(f32);
+            } else {
+                dr.dirty = true;
+                // The finest that holds it is the one that shows it.
+                if (there and !shown) dr.now = true;
+            }
             shown = shown or far < s.radius - edge_texels * s.texel;
         };
     }
@@ -463,7 +485,14 @@ pub const Cascades = struct {
             stale_k.* = dr.dirty or !std.meta.eql(dr.sun, l) or !std.meta.eql(dr.square.centre, s.centre) or !holds(dr.region, view);
         }
         const pick: [cascade_count]bool = if (first) @splat(true) else choose(&c.drawn, &c.next, stale);
-        for (pick, squares, 0..) |picked, s, k| if (picked) c.drawOne(r, frame, view, l, k, s);
+        for (pick, squares, 0..) |picked, s, k| if (picked) try c.drawOne(r, frame, view, l, k, s);
+        for (&c.drawn, 0..) |*x, k| {
+            const dr = &x.*.?;
+            // Less than half a texel does not show.
+            if (!dr.apart or dr.way <= dr.square.texel / 2) continue;
+            c.drawCasters(r, frame, cascade_count + k, r.sky.shadows.depth, @intCast(k), c.copies[k].?.group);
+            dr.way = 0;
+        }
         p.count = cascade_count;
         for (c.drawn, &p.proj, &p.cascade) |dr, *proj, *cascade| {
             const s = dr.?.square;
@@ -472,10 +501,9 @@ pub const Cascades = struct {
         }
     }
 
-    fn drawOne(c: *Cascades, r: *render.Renderer, frame: *gpu.Frame, view: render.View, l: math.Vec3, k: usize, s: Square) void {
+    fn drawOne(c: *Cascades, r: *render.Renderer, frame: *gpu.Frame, view: render.View, l: math.Vec3, k: usize, s: Square) !void {
         const d = r.device;
         const st = r.stream.?;
-        const groups = c.stream.?;
         const eye = s.x * splat(s.centre[0]) + s.y * splat(s.centre[1]) + l * splat(sun_distance);
         d.writeBuffer(c.views[k], 0, std.mem.asBytes(&shared.View{
             .view_proj = @bitCast(s.view_proj),
@@ -507,56 +535,79 @@ pub const Cascades = struct {
             const apart = @max(@abs(f.square.centre[0] - s.centre[0]), @abs(f.square.centre[1] - s.centre[1]));
             if (half > 0 and apart + half <= f.square.radius - edge_texels * f.square.texel) finer = half;
         };
-        d.writeBuffer(c.occlusions[k], 0, std.mem.asBytes(&shared.Occlusion{
+        const split = r.moving and r.shadows.cache;
+        for ([_]usize{ k, cascade_count + k }) |i| d.writeBuffer(c.occlusions[i], 0, std.mem.asBytes(&shared.Occlusion{
             .view_proj = @bitCast(s.view_proj),
             .size = .{ resolution, resolution },
             .scale = .{ 1, 1 },
             .near = 0.1,
             .valid = 1,
             // Whatever the camera's culling, so its frames with and without it shade alike.
-            .flags = .{ .instances = false, .clusters = false },
+            .flags = .{ .instances = false, .clusters = false, .skip_moving = split and i == k, .skip_still = i != k },
             .levels = 1,
             .level = @splat(@splat(0)),
             .region = @bitCast(planes),
             .sweep = .{ l[0], l[1], l[2], sweep_metres / @max(l[1], 0.05) },
             .finer = .{ finer / s.radius, 1 / s.radius, 0, 0 },
         }));
+        if (split and c.copies[k] == null) {
+            const depth = try d.createTexture(.{ .width = resolution, .height = resolution, .format = .depth32_float, .usage = .{ .render_target = true, .sampled = true } });
+            c.copies[k] = .{ .depth = depth, .group = try d.createBindGroup(c.still, &.{.{ .texture = depth }}) };
+        }
+        if (split) c.drawCasters(r, frame, k, c.copies[k].?.depth, 0, null) else c.drawCasters(r, frame, k, r.sky.shadows.depth, @intCast(k), null);
+        // What moves is still to be drawn over it.
+        c.drawn[k] = .{ .square = s, .sun = l, .region = planes, .finer = finer, .turn = c.redraws, .apart = split, .way = std.math.inf(f32) };
+        c.redrawn += 1;
+        c.redraws += 1;
+    }
+
+    /// Draws selection `i` into a layer of `depth`: over `copy` if there is one.
+    fn drawCasters(c: *Cascades, r: *render.Renderer, frame: *gpu.Frame, i: usize, depth: gpu.Texture, layer: u32, copy: ?gpu.BindGroup) void {
+        const d = r.device;
+        const st = r.stream.?;
+        const groups = c.stream.?;
+        const k = i % cascade_count;
         var args: shared.Counts = .{ .lists = @splat(.{ .draw = .{ .index_count = baked.max_triangles * 3, .instance_count = 0 } }), .far = undefined };
         for (&args.far, 0..) |*a, slot| a.* = .{ .draw = .{
             .index_count = 3 * st.far_records[slot % shared.far_slots / 2],
             .instance_count = 0,
             .first_index = st.far_first[slot],
         } };
-        d.writeBuffer(c.counts[k], 0, std.mem.asBytes(&args));
+        d.writeBuffer(c.counts[i], 0, std.mem.asBytes(&args));
 
         const label = labels[k];
         var compute = frame.beginComputePass();
         r.label(label[0]);
         compute.setPipeline(r.select_pipelines[0]);
-        compute.setBindGroup(groups.select[k][0]);
+        compute.setBindGroup(groups.select[i][0]);
         compute.dispatch(std.math.divCeil(u32, r.activeCount(), 64) catch unreachable);
         compute.end();
         compute = frame.beginComputePass();
         r.label(label[0]);
         compute.setPipeline(r.select_pipelines[1]);
-        compute.setBindGroup(groups.select[k][1]);
+        compute.setBindGroup(groups.select[i][1]);
         compute.dispatch(render.walkThreads(r.activeCount()) / 64);
         compute.end();
         if (st.far_level_count > 0) {
             compute = frame.beginComputePass();
             r.label(label[0]);
             compute.setPipeline(r.far_pipeline);
-            compute.setBindGroup(groups.far[k]);
+            compute.setBindGroup(groups.far[i]);
             compute.dispatch(render.retest_threads / 64);
             compute.end();
         }
-        var pass = frame.beginRenderPass(.{ .color = null, .depth = .{ .texture = r.sky.shadows.depth, .layer = @intCast(k) } });
+        var pass = frame.beginRenderPass(.{ .color = null, .depth = .{ .texture = depth, .layer = layer } });
         r.label(label[1]);
+        if (copy) |g| {
+            pass.setPipeline(c.still);
+            pass.setBindGroup(g);
+            pass.draw(3, 1);
+        }
         pass.setIndexBuffer(r.cluster_indices);
-        for (c.lists, groups.lists[k], 0..) |pipeline, group, i| {
+        for (c.lists, groups.lists[k], 0..) |pipeline, group, list| {
             pass.setPipeline(pipeline);
             pass.setBindGroup(group);
-            pass.drawIndexedIndirect(c.counts[k], i * @sizeOf(shared.ClusterArgs));
+            pass.drawIndexedIndirect(c.counts[i], list * @sizeOf(shared.ClusterArgs));
         }
         if (st.far_level_count > 0) {
             pass.setIndexBuffer(st.splat_indices);
@@ -564,13 +615,10 @@ pub const Cascades = struct {
                 pass.setPipeline(pipeline);
                 pass.setBindGroup(group);
                 for (0..st.far_level_count) |level|
-                    pass.drawIndexedIndirect(c.counts[k], @offsetOf(shared.Counts, "far") + (2 * level + band) * @sizeOf(shared.FarArgs));
+                    pass.drawIndexedIndirect(c.counts[i], @offsetOf(shared.Counts, "far") + (2 * level + band) * @sizeOf(shared.FarArgs));
             }
         }
         pass.end();
-        c.drawn[k] = .{ .square = s, .sun = l, .region = planes, .finer = finer, .turn = c.redraws };
-        c.redrawn += 1;
-        c.redraws += 1;
     }
 
     const labels = blk: {
@@ -588,14 +636,17 @@ pub const Cascades = struct {
         const draws = try d.createBuffer(.{ .size = render.list_count * pair_capacity * @sizeOf(shared.Pair), .usage = .{ .storage = true } });
         const far_list = try d.createBuffer(.{ .size = (shared.far_header + @as(u64, st.instance_count)) * 4, .usage = .{ .storage = true } });
         var g: Groups = .{ .instances = st.instances, .select = undefined, .far = undefined, .lists = undefined, .voxels = undefined };
-        for (0..cascade_count) |k| {
+        for (0..2 * cascade_count) |i| {
+            const k = i % cascade_count;
             // Selection's retest buffer is the camera's, which the resolve does not read.
             const all = [_]gpu.Resource{
-                .{ .buffer = c.views[k] },  .{ .buffer = c.occlusions[k] }, .{ .buffer = st.instances }, .{ .buffer = st.instance_meshes }, .{ .buffer = st.meshes },
-                .{ .buffer = c.counts[k] }, .{ .buffer = r.pyramid.? },     .{ .buffer = st.retest },    .{ .buffer = st.selectables },     .{ .buffer = draws },
+                .{ .buffer = c.views[k] },  .{ .buffer = c.occlusions[i] }, .{ .buffer = st.instances }, .{ .buffer = st.instance_meshes }, .{ .buffer = st.meshes },
+                .{ .buffer = c.counts[i] }, .{ .buffer = r.pyramid.? },     .{ .buffer = st.retest },    .{ .buffer = st.selectables },     .{ .buffer = draws },
             };
-            g.select[k] = .{ try d.createBindGroup(r.select_pipelines[0], all[0..8]), try d.createBindGroup(r.select_pipelines[1], &all) };
-            g.far[k] = try d.createBindGroup(r.far_pipeline, &.{ .{ .buffer = c.views[k] }, .{ .buffer = r.list_buffers[0] }, .{ .buffer = c.counts[k] }, .{ .buffer = st.retest }, .{ .buffer = far_list } });
+            g.select[i] = .{ try d.createBindGroup(r.select_pipelines[0], all[0..8]), try d.createBindGroup(r.select_pipelines[1], &all) };
+            g.far[i] = try d.createBindGroup(r.far_pipeline, &.{ .{ .buffer = c.views[k] }, .{ .buffer = r.list_buffers[0] }, .{ .buffer = c.counts[i] }, .{ .buffer = st.retest }, .{ .buffer = far_list } });
+        }
+        for (0..cascade_count) |k| {
             for (&g.voxels[k], c.voxels) |*group, pipeline| group.* = try d.createBindGroup(pipeline, &.{ .{ .buffer = c.views[k] }, .{ .buffer = st.instances }, .{ .buffer = far_list }, .{ .buffer = st.voxels } });
             for (&g.lists[k], c.lists, 0..) |*group, pipeline, i| {
                 const resources = [_]gpu.Resource{
@@ -733,7 +784,7 @@ test "a cascade's square holds the eye near its centre and the heights it spans 
     try std.testing.expectApproxEqRel(@as(f32, 52.4), (Reach{}).radius(1), 1e-2);
 }
 
-test "what moves has the cascade that shows it drawn every frame, and leaves alone those that do not draw it" {
+test "what moves touches the cascades that draw it, and what stands still in them only as it first moves" {
     const Kept = [cascade_count]?Cascades.Drawn;
     const Each = [cascade_count]bool;
     const l = math.normalize(.{ 0.3, 0.8, 0.2 });
@@ -746,31 +797,32 @@ test "what moves has the cascade that shows it drawn every frame, and leaves alo
         .turn = cascade_count - k,
     };
     // Spheres of 0.2 m along the squares' x axis, metres from their centre; at null it is not there.
-    const cases = [_]struct { from: f32 = 1, to: ?f32, dirty: Each, now: Each }{
+    const cases = [_]struct { from: f32 = 1, to: ?f32, touches: Each, now: Each }{
         // By the eye: only the finest draws it.
-        .{ .to = 1.1, .dirty = .{ true, false, false, false }, .now = .{ true, false, false, false } },
+        .{ .to = 1.1, .touches = .{ true, false, false, false }, .now = .{ true, false, false, false } },
         // Out of its reach: the next.
-        .{ .from = 30, .to = 30.2, .dirty = .{ false, true, false, false }, .now = .{ false, true, false, false } },
+        .{ .from = 30, .to = 30.2, .touches = .{ false, true, false, false }, .now = .{ false, true, false, false } },
         // Across its edge: both.
-        .{ .from = 12.5, .to = 12.9, .dirty = .{ true, true, false, false }, .now = .{ true, true, false, false } },
+        .{ .from = 12.5, .to = 12.9, .touches = .{ true, true, false, false }, .now = .{ true, true, false, false } },
         // By its edge, but inside: the next draws it too, which can wait.
-        .{ .from = 11, .to = 11.2, .dirty = .{ true, true, false, false }, .now = .{ true, false, false, false } },
-        // Far less than a texel: it waits for its turn.
-        .{ .to = 1.0001, .dirty = .{ true, false, false, false }, .now = @splat(false) },
-        // Taken away.
-        .{ .to = null, .dirty = .{ true, false, false, false }, .now = .{ true, false, false, false } },
+        .{ .from = 11, .to = 11.2, .touches = .{ true, true, false, false }, .now = .{ true, false, false, false } },
+        // Taken away, which can wait too.
+        .{ .to = null, .touches = .{ true, false, false, false }, .now = @splat(false) },
     };
     const x_axis = fresh[0].?.square.x;
-    for (cases) |case| {
+    for (cases) |case| for ([_]bool{ false, true }) |apart| {
         var kept = fresh;
+        for (&kept) |*x| x.*.?.apart = apart;
         const from = x_axis * splat(case.from);
         const to = x_axis * splat(case.to orelse 0);
-        Cascades.touch(&kept, .{ .{ from[0], from[1], from[2], 0.2 }, .{ to[0], to[1], to[2], if (case.to == null) 0 else 0.2 } });
-        for (kept, case.dirty, case.now) |x, dirty, now| {
-            try std.testing.expectEqual(dirty, x.?.dirty);
-            try std.testing.expectEqual(now, x.?.now);
+        Cascades.touch(&kept, .{ .{ from[0], from[1], from[2], 0.2 }, .{ to[0], to[1], to[2], if (case.to == null) 0 else 0.2 } }, 0.1, apart);
+        for (kept, case.touches, case.now) |x, touches, now| {
+            // Drawn apart, what stands still stays as it is.
+            try std.testing.expectEqual(touches and !apart, x.?.dirty);
+            try std.testing.expectEqual(now and !apart, x.?.now);
+            try std.testing.expectEqual(touches and apart, x.?.way > 0);
         }
-    }
+    };
     // While all are stale the others still have their turns, one a frame.
     var next: usize = 0;
     var kept = fresh;

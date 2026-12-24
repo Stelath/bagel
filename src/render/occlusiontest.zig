@@ -275,7 +275,7 @@ pub const OcclusionTest = struct {
         var first_missing: ?shared.Pair = null;
         const own = r.baked_instances.items.len;
         for (0..r.stream.?.instance_count) |i| {
-            const inst: shared.Instance, const m: u32 = if (i < own) .{ r.baked_instances.items[i], r.instance_meshes.items[i] } else r.streamed.?.drawn(i - own) orelse continue;
+            const inst: shared.Instance, const m: u32 = if (i < own) .{ r.baked_instances.items[i], r.instance_meshes.items[i] & ~shared.moves } else r.streamed.?.drawn(i - own) orelse continue;
             const mesh = r.baked.items[m];
             if (!cull.visible(v.lod.planes, mesh.bounds, inst)) continue;
             const s = @as(math.Vec3, @splat(inst.scale));

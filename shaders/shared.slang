@@ -279,6 +279,16 @@ static const uint CULL_INSTANCES = 1; // instance spheres against the depth pyra
 static const uint CULL_CLUSTERS = 2; // cluster spheres against the depth pyramid
 static const uint CULL_FRUSTUM = 4; // cluster spheres against the frustum
 static const uint CULL_CONES = 8; // clusters of one-sided materials facing away as a whole
+static const uint SKIP_MOVING = 16; // instances marked MOVES
+static const uint SKIP_STILL = 32; // all others
+
+/// Marks, in the list of the instances' meshes, one that has been moved: the sun's cascades draw it apart.
+static const uint MOVES = 1u << 31;
+
+/// The mesh of an entry of that list.
+uint meshOf(uint entry) {
+    return entry & ~MOVES;
+}
 
 /// One view's depth pyramid. Level k is ceil(size / 2^(k+1)) texels, each the farthest (smallest, since depth is
 /// reversed) depth of the pixels it covers, so pixel p falls in texel p >> (k+1).

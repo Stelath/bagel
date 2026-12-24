@@ -119,7 +119,8 @@ pub const Rays = struct {
     /// Places every instance as it stands now.
     pub fn place(self: *Rays, allocator: std.mem.Allocator, r: *const render.Renderer, frame: *gpu.Frame) !void {
         self.placing.clearRetainingCapacity();
-        for (r.baked_instances.items, r.instance_meshes.items) |i, mesh| {
+        for (r.baked_instances.items, r.instance_meshes.items) |i, entry| {
+            const mesh = entry & ~shared.moves;
             if (i.scale == 0 or mesh >= r.baked.items.len) continue;
             try self.placing.append(allocator, .{ .transform = rows(i), .mesh = mesh, .id = mesh });
         }
