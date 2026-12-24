@@ -61,6 +61,7 @@ const pixel_rgba8_unorm_srgb: usize = 71;
 const pixel_rgba16_float: usize = 115;
 const pixel_rg16_float: usize = 65;
 const pixel_r32_uint: usize = 53;
+const pixel_r32_float: usize = 55;
 const pixel_r16_uint: usize = 23;
 const pixel_depth32_float: usize = 252;
 const pixel_bc5_rg_unorm: usize = 142;
@@ -78,6 +79,7 @@ const texture_usage_shader_read: usize = 1;
 const texture_usage_render_target: usize = 4;
 const texture_type_2d: usize = 2;
 const texture_type_2d_array: usize = 3;
+const texture_type_3d: usize = 7;
 const vertex_float3: usize = 30;
 const winding_counter_clockwise: usize = 1;
 const status_completed: usize = 4;
@@ -311,17 +313,20 @@ pub const Device = struct {
     }
 
     pub fn createTexture(self: *Device, desc: gpu.TextureDesc) !Texture {
-        if (desc.dimension == .@"2d" and desc.layers != 1) return error.InvalidTexture;
+        const volume = desc.dimension == .@"3d";
+        if (desc.dimension == .@"2d" and desc.layers != 1 or volume and desc.usage.render_target) return error.InvalidTexture;
         const d = msg(Id, class("MTLTextureDescriptor"), "new", .{});
         defer release(d);
         msg(void, d, "setTextureType:", .{switch (desc.dimension) {
             .@"2d" => texture_type_2d,
             .@"2d_array" => texture_type_2d_array,
+            .@"3d" => texture_type_3d,
         }});
         msg(void, d, "setPixelFormat:", .{pixelFormat(desc.format)});
         msg(void, d, "setWidth:", .{@as(usize, desc.width)});
         msg(void, d, "setHeight:", .{@as(usize, desc.height)});
-        msg(void, d, "setArrayLength:", .{@as(usize, desc.layers)});
+        msg(void, d, "setDepth:", .{@as(usize, if (volume) desc.layers else 1)});
+        msg(void, d, "setArrayLength:", .{@as(usize, if (volume) 1 else desc.layers)});
         msg(void, d, "setMipmapLevelCount:", .{@as(usize, desc.mip_levels)});
         var usage: usize = 0;
         if (desc.usage.sampled) usage |= texture_usage_shader_read;
@@ -391,6 +396,7 @@ pub const Device = struct {
         };
         msg(void, d, "setSAddressMode:", .{address});
         msg(void, d, "setTAddressMode:", .{address});
+        msg(void, d, "setRAddressMode:", .{address});
         msg(void, d, "setMaxAnisotropy:", .{@as(usize, desc.max_anisotropy)});
         if (desc.compare) |c| msg(void, d, "setCompareFunction:", .{compareFunction(c)});
         return self.own(msg(Id, self.device, "newSamplerStateWithDescriptor:", .{d}) orelse return error.MetalSampler);
@@ -881,6 +887,10 @@ pub const ComputePass = struct {
         msg(void, self.enc, "dispatchThreadgroups:threadsPerThreadgroup:", .{ MTLSize{ .w = groups, .h = 1, .d = 1 }, MTLSize{ .w = self.workgroup_size, .h = 1, .d = 1 } });
     }
 
+    pub fn dispatchIndirect(self: *ComputePass, args: Buffer, offset: u64) void {
+        msg(void, self.enc, "dispatchThreadgroupsWithIndirectBuffer:indirectBufferOffset:threadsPerThreadgroup:", .{ args, @as(usize, @intCast(offset)), MTLSize{ .w = self.workgroup_size, .h = 1, .d = 1 } });
+    }
+
     pub fn end(self: *ComputePass) void {
         msg(void, self.enc, "endEncoding", .{});
     }
@@ -999,6 +1009,7 @@ fn pixelFormat(format: gpu.TextureFormat) usize {
         .rgba8_unorm_srgb => pixel_rgba8_unorm_srgb,
         .rgba16_float => pixel_rgba16_float,
         .rg16_float => pixel_rg16_float,
+        .r32_float => pixel_r32_float,
         .r32_uint => pixel_r32_uint,
         .r16_uint => pixel_r16_uint,
         .depth32_float => pixel_depth32_float,

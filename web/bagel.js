@@ -51,8 +51,8 @@ async function main() {
     },
     createBuffer: (device, size, usage) => add(get(device).createBuffer({ size, usage })),
     writeBuffer: (device, buffer, offset, data, len) => get(device).queue.writeBuffer(get(buffer), offset, memory.buffer, data, len),
-    createTexture: (device, width, height, layers, mipLevelCount, format, formatLen, usage) =>
-      add(get(device).createTexture({ size: [width, height, layers], mipLevelCount, format: str(format, formatLen), usage })),
+    createTexture: (device, width, height, layers, volume, mipLevelCount, format, formatLen, usage) =>
+      add(get(device).createTexture({ size: [width, height, layers], dimension: volume ? "3d" : "2d", mipLevelCount, format: str(format, formatLen), usage })),
     createView: (texture, dimension, dimensionLen) => add(get(texture).createView({ dimension: str(dimension, dimensionLen) })),
     writeTexture(device, texture, level, layer, data, len) {
       const t = get(texture);
@@ -116,6 +116,7 @@ async function main() {
       get(pass).setBindGroup(index, made);
     },
     dispatchWorkgroups: (pass, x) => get(pass).dispatchWorkgroups(x),
+    dispatchWorkgroupsIndirect: (pass, buffer, offset) => get(pass).dispatchWorkgroupsIndirect(get(buffer), offset),
     setVertexBuffer: (pass, slot, buffer) => get(pass).setVertexBuffer(slot, get(buffer)),
     setIndexBuffer: (pass, buffer, format, formatLen) => get(pass).setIndexBuffer(get(buffer), str(format, formatLen)),
     draw: (pass, vertexCount, instanceCount) => get(pass).draw(vertexCount, instanceCount),

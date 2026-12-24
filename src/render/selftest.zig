@@ -1,7 +1,8 @@
 //! The engine self-test, run by `--smoke`. It advances one frame per `frame` call and only polls readbacks,
 //! so the browser can drive it from its frame callback. Every line it prints ends in pass or FAIL.
 //!
-//! First, depthtest.zig's checks of depth arrays, depth bias and compare samplers.
+//! First, volumetest.zig's checks of 3D textures that compute writes and of indirect dispatch, and depthtest.zig's of depth
+//! arrays, depth bias and compare samplers.
 //!
 //! Culling, over 1,000,000 boxes and three fixed cameras: (a) the GPU's visible count against the CPU
 //! reference, within 0.1 percent, and (b) a frame with culling on is pixel-identical to one with culling off.
@@ -69,6 +70,7 @@ const GroundTest = @import("groundtest.zig").GroundTest;
 const GrassTest = @import("grasstest.zig").GrassTest;
 const ShadowTest = @import("shadowtest.zig").ShadowTest;
 const DepthTest = @import("depthtest.zig").DepthTest;
+const VolumeTest = @import("volumetest.zig").VolumeTest;
 const TaaTest = @import("taatest.zig").TaaTest;
 const GiTest = @import("gitest.zig").GiTest;
 const RoomTest = @import("roomtest.zig").RoomTest;
@@ -412,7 +414,9 @@ pub const SelfTest = struct {
     weather_test: ?*WeatherTest = null,
     /// On the heap, as the water's and the weather's: it holds two renderers. Null without a baked mesh.
     wind_test: ?*WindTest = null,
-    /// The checks of depth arrays, before all others; null once done.
+    /// The checks of what compute writes, before all others; null once done.
+    volume_test: ?VolumeTest = null,
+    /// The checks of depth arrays, after it; null once done.
     depth_test: ?DepthTest,
     /// Check (4)'s furnace: a compute pipeline writing 256 albedos.
     furnace: struct { pipeline: gpu.ComputePipeline, group: gpu.BindGroup, albedo: gpu.Buffer },
@@ -518,6 +522,7 @@ pub const SelfTest = struct {
         self.instances = instances;
         self.quads = try initQuads(device);
         self.furnace = try initFurnace(device);
+        self.volume_test = try .init(device);
         self.depth_test = try .init(device);
         self.probe = try initProbe(device, &self.probe_renderer.sky);
         self.ground_test = try GroundTest.init(allocator, device);
@@ -633,6 +638,12 @@ pub const SelfTest = struct {
 
     /// Renders one frame. Returns null while checks remain, then whether all of them passed.
     pub fn frame(self: *SelfTest) !?bool {
+        if (self.volume_test) |*t| {
+            const passed = try t.frame() orelse return null;
+            self.failed = self.failed or !passed;
+            self.volume_test = null;
+            return null;
+        }
         if (self.depth_test) |*t| {
             const passed = try t.frame() orelse return null;
             self.failed = self.failed or !passed;
