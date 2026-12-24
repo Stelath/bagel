@@ -882,7 +882,7 @@ float4 fs_gather(float4 position : SV_Position) : SV_Target {
     Kept kept;
     float age = 0;
 #ifdef RAYS
-    float4 near = float4(heldLight(gp, p, n, foliage), params.cell.z == 0 ? 1 : 1 - smoothstep(0.7, 1, length(local) / params.cell.z));
+    float4 near = float4(heldLight(gp, p, n, foliage), raysFind(params, length(local)));
     blend = lerp(blend, 1 / float(max(heldAge(held[heldAt(params.frame & 1, gp)]), 1)), near.w);
     const bool fine = false; // rays see a leaf as it is
 #else

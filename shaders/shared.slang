@@ -872,6 +872,11 @@ struct Gi {
     int2 last_at;
 };
 
+/// How much of the light `dist` from the eye rays found, where they find any: out of doors none past their reach.
+float raysFind(Gi g, float dist) {
+    return g.cell.z == 0 ? 1 : 1 - smoothstep(0.7, 1, dist / g.cell.z);
+}
+
 /// Pixels of the scene along each side of a lookout's tile (shaders/lookouts.slang), and how many tiles there are; mirrored
 /// by src/render/lookouts.zig.
 uint lookTile(Gi g) {

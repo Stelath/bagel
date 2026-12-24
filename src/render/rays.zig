@@ -13,7 +13,7 @@ const render = @import("renderer.zig");
 
 /// The most a mesh's shape may be off, in its own units: finer than the light's texels, and a fraction of the triangles.
 const detail = 0.001;
-/// The same as a share of the mesh's size: a tree's leaves need not be as fine as a cup.
+/// The same out of doors, as a share of the mesh's size: a tree's leaves need not be as fine as a cup. A room may be one mesh.
 const detail_share = 0.001;
 /// How far off rays find the light out of doors, metres; past it the clipmap does (gi.zig).
 pub const reach = 160;
@@ -67,7 +67,7 @@ pub const Rays = struct {
         var vertex: u32 = 0;
         var material: u32 = 0;
         for (r.baked.items, starts[0..r.baked.items.len], meshes[0..r.baked.items.len]) |m, *start, *mesh| {
-            const most = @max(detail, detail_share * m.bounds[3]);
+            const most = if (r.gi.rooms) detail else @max(detail, detail_share * m.bounds[3]);
             for (start, [2]bool{ false, true }) |*s, holes| {
                 s.* = @intCast(materials.items.len);
                 for (m.clusters) |c| {

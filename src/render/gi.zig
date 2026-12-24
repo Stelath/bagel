@@ -12,6 +12,10 @@
 //! The gather (shaders/gi.slang), after the visibility passes, casts cones through the clipmap from one scene pixel in
 //! `factor` squared, blends them into a history of its own and leaves irradiance in `Light`'s texture, which shading
 //! reads through the sky's seam (`giAt` in shaders/sky.slang) in place of the sky's irradiance.
+//!
+//! Where the device traces rays (`Settings.rays`) those find the light instead, meeting the scene's own triangles (rays.zig),
+//! and texels share what theirs found with their neighbours and the next frame. Out of doors the clipmap still gives the light
+//! past the rays' reach.
 
 const std = @import("std");
 const gpu = @import("../gpu.zig");

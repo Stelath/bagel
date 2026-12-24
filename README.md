@@ -95,6 +95,8 @@ The quality also sets what light indoors may cost, through `app.renderer.gi.indo
 | Rays from the walls' cells | 4 times | 1 | 1 |
 | Lines a pixel looks along for folds | 4 | 1 | 1 |
 
+On a card that traces rays (Vulkan with ray queries, such as any GeForce RTX) rays find the bounced light instead, indoors and out, from the scene's own triangles; `app.renderer.gi.rays = 0` or `--rays 0` turns them off.
+
 `native` has more pixels than `high`, so its sparser tiles come to about as many probes. `ultra` is meant for graphics cards well above a laptop's.
 
 `app.addGroundCover(mask, layers)` copies a single-channel byte map on the world's grid. Each layer supplies a baked mesh ID and a rule for groups per 8 m square, copies per group, seed, scale, spread radius, slope and ground alignment. A 9 × 9 tile window follows the camera. Only newly exposed tiles are populated. A zero mask excludes roots. The scatter pass also rejects roots at or below the conservative stream level after placement. Use `app.addDetailMesh` for small objects with their own pixel thresholds. Set `.landmark = true` to keep a mesh on clusters beyond the canopy handover. Independently, `.mineral = true` opts a mesh into terrain bedding and moss weathering.
