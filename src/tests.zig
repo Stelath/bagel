@@ -17,6 +17,8 @@ test {
     _ = @import("render/glass.zig");
     _ = @import("render/panes.zig");
     _ = @import("render/marks.zig");
+    _ = @import("render/grains.zig");
+    _ = @import("render/pack.zig");
     _ = @import("render/lens.zig");
     _ = @import("render/lod.zig");
     _ = @import("render/mesh.zig");
