@@ -38,6 +38,8 @@ fn ngxExtensions(instance: vk.VkInstance, physical: vk.VkPhysicalDevice, availab
 
 const max_images = 8;
 const max_bindings = 48;
+const max_timed_passes = 64;
+const slot_queries = 2 + max_timed_passes;
 const max_frames = 2;
 const frame_staging_size: u64 = 4 * 1024 * 1024;
 const max_pending_copies = 64;
@@ -256,6 +258,8 @@ const FrameSlot = struct {
     staging: Staging = .{},
     staging_head: u64 = 0,
     timed: bool = false,
+    /// Passes of its frame begun while they were timed.
+    timed_passes: u32 = 0,
 };
 
 const PendingCopy = struct {
@@ -323,10 +327,14 @@ pub const Device = struct {
     read: enum { none, in_flight, ready } = .none,
     read_slot: usize = 0,
     read_len: usize = 0,
-    /// Two timestamps per frame slot; null when the queue cannot write timestamps.
+    /// Per frame slot its start, its end and the start of each timed pass; null when the queue cannot write timestamps.
     timestamps: vk.VkQueryPool = null,
     tick_ns: f64 = 0,
     tick_mask: u64 = 0,
+    /// Whether passes are timed one by one, and a finished frame's not yet returned by `passTimes`.
+    timing: bool = false,
+    pass_times: [max_timed_passes]f64 = undefined,
+    pass_times_len: ?usize = null,
     /// GPU seconds of a finished frame not yet returned by `gpuTime`.
     time: ?f64 = null,
 
@@ -529,7 +537,7 @@ pub const Device = struct {
         if (timestamp_bits > 0) {
             self.tick_ns = props.limits.timestampPeriod;
             self.tick_mask = std.math.shr(u64, std.math.maxInt(u64), 64 - timestamp_bits);
-            try check(fns.vkCreateQueryPool(device, &.{ .sType = vk.VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, .queryType = vk.VK_QUERY_TYPE_TIMESTAMP, .queryCount = 2 * max_frames }, null, &self.timestamps));
+            try check(fns.vkCreateQueryPool(device, &.{ .sType = vk.VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, .queryType = vk.VK_QUERY_TYPE_TIMESTAMP, .queryCount = slot_queries * max_frames }, null, &self.timestamps));
         }
         const semaphore_info: vk.VkSemaphoreCreateInfo = .{ .sType = vk.VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
         for (&self.rendered) |*sem| try check(fns.vkCreateSemaphore(device, &semaphore_info, null, sem));
@@ -1128,8 +1136,9 @@ pub const Device = struct {
             self.copy_dirty = true;
         }
         if (self.timestamps != null) {
-            const q: u32 = @intCast(self.slot_index * 2);
-            fns.vkCmdResetQueryPool(cmd, self.timestamps, q, 2);
+            const q: u32 = @intCast(self.slot_index * slot_queries);
+            fns.vkCmdResetQueryPool(cmd, self.timestamps, q, slot_queries);
+            slot.timed_passes = 0;
             fns.vkCmdWriteTimestamp(cmd, vk.VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, self.timestamps, q);
         }
         const image, const view = if (self.offscreen) |o| .{ o.image, o.view } else .{ self.images[index], self.views[index] };
@@ -1151,15 +1160,26 @@ pub const Device = struct {
         return time;
     }
 
-    /// shortcut: passes are not timed one by one; write a timestamp query at each pass boundary when a Vulkan
-    /// breakdown is wanted.
     pub fn timePasses(self: *Device, on: bool) void {
-        _ = .{ self, on };
+        self.timing = on and self.timestamps != null;
     }
 
     pub fn passTimes(self: *Device) ?[]const f64 {
-        _ = self;
-        return null;
+        const len = self.pass_times_len orelse return null;
+        self.pass_times_len = null;
+        return self.pass_times[0..len];
+    }
+
+    /// Marks when all before the pass about to begin is done, so what runs beside it counts for the earlier one.
+    fn timePass(self: *Device, slot: usize) void {
+        const s = &self.slots[slot];
+        if (!self.timing or s.timed_passes == max_timed_passes) return;
+        fns.vkCmdWriteTimestamp(s.cmd, vk.VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, self.timestamps, @intCast(slot * slot_queries + 2 + s.timed_passes));
+        s.timed_passes += 1;
+    }
+
+    fn seconds(self: *const Device, from: u64, to: u64) f64 {
+        return @as(f64, @floatFromInt((to -% from) & self.tick_mask)) * self.tick_ns / std.time.ns_per_s;
     }
 
     fn own(self: *Device, obj: Owned) !void {
@@ -1176,10 +1196,13 @@ pub const Device = struct {
         try check(fns.vkWaitForFences(dev, 1, &slot.frame_done, vk.VK_TRUE, forever));
         if (self.read == .in_flight and self.read_slot == self.slot_index) self.read = .ready;
         if (slot.timed) {
-            var ticks: [2]u64 = undefined;
-            const q: u32 = @intCast(self.slot_index * 2);
-            if (fns.vkGetQueryPoolResults(dev, self.timestamps, q, 2, @sizeOf(@TypeOf(ticks)), &ticks, @sizeOf(u64), vk.VK_QUERY_RESULT_64_BIT) == vk.VK_SUCCESS)
-                self.time = @as(f64, @floatFromInt((ticks[1] -% ticks[0]) & self.tick_mask)) * self.tick_ns / std.time.ns_per_s;
+            var ticks: [slot_queries]u64 = undefined;
+            const passes = slot.timed_passes;
+            if (fns.vkGetQueryPoolResults(dev, self.timestamps, @intCast(self.slot_index * slot_queries), 2 + passes, @sizeOf(@TypeOf(ticks)), &ticks, @sizeOf(u64), vk.VK_QUERY_RESULT_64_BIT) == vk.VK_SUCCESS) {
+                self.time = self.seconds(ticks[0], ticks[1]);
+                for (0..passes) |i| self.pass_times[i] = self.seconds(ticks[2 + i], if (i + 1 < passes) ticks[3 + i] else ticks[1]);
+                if (passes > 0) self.pass_times_len = passes;
+            }
             slot.timed = false;
         }
         slot.staging_head = 0;
@@ -1274,7 +1297,9 @@ pub const Device = struct {
         errdefer fns.vkDestroyBuffer(dev, buffer, null);
         var needs: vk.VkMemoryRequirements = undefined;
         fns.vkGetBufferMemoryRequirements(dev, buffer, &needs);
-        const memory = try self.allocate(needs, vk.VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | vk.VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        const visible = vk.VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | vk.VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+        // The processor reads memory it does not cache a hundred times slower.
+        const memory = (if (usage & vk.VK_BUFFER_USAGE_TRANSFER_DST_BIT != 0) self.allocate(needs, visible | vk.VK_MEMORY_PROPERTY_HOST_CACHED_BIT) catch null else null) orelse try self.allocate(needs, visible);
         errdefer fns.vkFreeMemory(dev, memory, null);
         try check(fns.vkBindBufferMemory(dev, buffer, memory, 0));
         var mapped: ?*anyopaque = null;
@@ -1527,12 +1552,14 @@ pub const Frame = struct {
 
     pub fn beginComputePass(self: *Frame) ComputePass {
         self.device.flushCopyBarrier();
+        self.device.timePass(self.slot);
         return .{ .cmd = self.device.slots[self.slot].cmd, .mesh_shaders = self.device.mesh_shaders };
     }
 
     pub fn beginRenderPass(self: *Frame, desc: gpu.RenderPassDesc) RenderPass {
         const d = self.device;
         d.flushCopyBarrier();
+        d.timePass(self.slot);
         const cmd = d.slots[self.slot].cmd;
         var extent = d.extent;
         var pass: RenderPass = .{ .cmd = cmd, .targets = undefined, .count = 0 };
@@ -1674,7 +1701,7 @@ pub const Frame = struct {
             barrier(cmd, swap_image, color, vk.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, vk.VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, vk.VK_PIPELINE_STAGE_TRANSFER_BIT, 0, vk.VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0)
         else
             barrier(cmd, swap_image, color, vk.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, vk.VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, vk.VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, vk.VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, vk.VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0);
-        if (d.timestamps != null) fns.vkCmdWriteTimestamp(cmd, vk.VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, d.timestamps, @intCast(self.slot * 2 + 1));
+        if (d.timestamps != null) fns.vkCmdWriteTimestamp(cmd, vk.VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, d.timestamps, @intCast(self.slot * slot_queries + 1));
         d.active_cmd = null;
         d.slot_ready = false;
         check(fns.vkEndCommandBuffer(cmd)) catch return;

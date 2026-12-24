@@ -13,16 +13,42 @@ interface IRayWorld {
     Material materialOf(uint i);
     /// The base colour texel at `uv`, alpha in w, of level `level`.
     float4 colour(Material m, float2 uv, float level);
+    /// Texels along each side of its map, 1 without one.
+    float texels(Material m);
 };
 
 struct RayHit {
     float t; // negative where the ray met nothing
     float3 n; // the triangle's, unit, towards where the ray came from
     float3 albedo;
+    float3 sent; // the light it gives off itself
+    float3 through; // what it lets through for each part it reflects, 0 for what is solid
+    bool fine; // a leaf or a blade
+    bool within; // met from inside something solid
 };
 
-/// Mip levels up from the finest, for light that has spread over half the room: any texel of it would do.
-static const float SPREAD_LEVEL = 5;
+/// A unit vector in 32 bits, and back.
+uint packWay(float3 n) {
+    uint2 v = uint2((packUnit(n) * 0.5 + 0.5) * 65535 + 0.5);
+    return v.x | v.y << 16;
+}
+
+float3 unpackWay(uint v) {
+    return unpackUnit(float2(v & 0xffff, v >> 16) / 65535 * 2 - 1);
+}
+
+/// Light in 32 bits, 9 a channel and an exponent they share, and back.
+uint packLight(float3 c) {
+    c = clamp(c, 0, 65000);
+    float most = max(max(c.r, max(c.g, c.b)), 1.6e-5);
+    float e = floor(log2(most * 1.002)) + 1;
+    uint3 q = min(uint3(c * exp2(9 - e) + 0.5), 511);
+    return q.r | q.g << 9 | q.b << 18 | uint(e + 15) << 27;
+}
+
+float3 unpackLight(uint v) {
+    return float3(v & 511, v >> 9 & 511, v >> 18 & 511) * exp2(float(v >> 27) - 24);
+}
 
 uint triangleOf<W : IRayWorld>(W w, uint mesh, uint geometry, uint primitive) {
     return w.start(mesh)[geometry] + primitive;
@@ -33,25 +59,30 @@ float2 uvOf<W : IRayWorld>(W w, uint triangle, float2 at) {
     return float2(a.u, a.v) * (1 - at.x - at.y) + float2(b.u, b.v) * at.x + float2(c.u, c.v) * at.y;
 }
 
+/// The texel of one of a kind's arrays at `uv` over a footprint of `wide` across them, 1 being all of the map; `none` without one.
+float4 texelAt(uint texture, float4 none, Texture2DArray<float4> c0, Texture2DArray<float4> c1, Texture2DArray<float4> c2, Texture2DArray<float4> c3, SamplerState s, float2 uv, float wide) {
+    return materialTexel(texture, none, c0, c1, c2, c3, s, uv, float2(wide, 0), float2(0, wide));
+}
+
 /// Whether a triangle with holes is there at `at`.
 bool solid<W : IRayWorld>(W w, uint triangle, float2 at) {
     Material m = w.materialOf(w.material(triangle));
     return w.colour(m, uvOf(w, triangle, at), 1).a >= m.alpha_cutoff;
 }
 
-RayDesc rayFrom(float3 from, float3 d, float far) {
+RayDesc rayFrom(float3 from, float3 d, float near, float far) {
     RayDesc ray;
     ray.Origin = from;
     ray.Direction = d;
-    ray.TMin = 0;
+    ray.TMin = near;
     ray.TMax = far;
     return ray;
 }
 
-/// Whether anything stands within `far` of `from` along unit `d`.
-bool blocked<W : IRayWorld>(W w, float3 from, float3 d, float far) {
+/// Whether anything stands from `near` to `far` metres off `from` along unit `d`.
+bool blocked<W : IRayWorld>(W w, float3 from, float3 d, float near, float far) {
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
-    q.TraceRayInline(w.scene(), 0, 0xff, rayFrom(from, d, far));
+    q.TraceRayInline(w.scene(), RAY_FLAG_NONE, 0xff, rayFrom(from, d, near, far));
     while (q.Proceed()) {
         if (solid(w, triangleOf(w, q.CandidateInstanceID(), q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex()), q.CandidateTriangleBarycentrics()))
             q.CommitNonOpaqueTriangleHit();
@@ -59,9 +90,10 @@ bool blocked<W : IRayWorld>(W w, float3 from, float3 d, float far) {
     return q.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
 }
 
-RayHit nearest<W : IRayWorld>(W w, float3 from, float3 d, float far) {
+/// `spread` is how wide what the ray stands for grows a metre: maps are read as coarse as that.
+RayHit nearest<W : IRayWorld>(W w, float3 from, float3 d, float near, float far, float spread) {
     RayQuery<RAY_FLAG_NONE> q;
-    q.TraceRayInline(w.scene(), 0, 0xff, rayFrom(from, d, far));
+    q.TraceRayInline(w.scene(), RAY_FLAG_NONE, 0xff, rayFrom(from, d, near, far));
     while (q.Proceed()) {
         if (solid(w, triangleOf(w, q.CandidateInstanceID(), q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex()), q.CandidateTriangleBarycentrics()))
             q.CommitNonOpaqueTriangleHit();
@@ -70,16 +102,29 @@ RayHit nearest<W : IRayWorld>(W w, float3 from, float3 d, float far) {
     hit.t = -1;
     hit.n = 0;
     hit.albedo = 0;
+    hit.sent = 0;
+    hit.through = 0;
+    hit.fine = false;
+    hit.within = false;
     if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return hit;
     hit.t = q.CommittedRayT();
     uint triangle = triangleOf(w, q.CommittedInstanceID(), q.CommittedGeometryIndex(), q.CommittedPrimitiveIndex());
-    float3 a = w.vertex(w.index(3 * triangle)).position;
-    float3 across = cross(w.vertex(w.index(3 * triangle + 1)).position - a, w.vertex(w.index(3 * triangle + 2)).position - a);
-    float3 n = normalize(mul((float3x3)q.CommittedObjectToWorld3x4(), across));
+    Vertex a = w.vertex(w.index(3 * triangle)), b = w.vertex(w.index(3 * triangle + 1)), c = w.vertex(w.index(3 * triangle + 2));
+    float3x3 turn = (float3x3)q.CommittedObjectToWorld3x4();
+    float3 across = cross(mul(turn, b.position - a.position), mul(turn, c.position - a.position));
+    float area = length(across);
+    float3 n = across / max(area, 1e-20);
     hit.n = dot(n, d) > 0 ? -n : n;
     Material m = w.materialOf(w.material(triangle));
-    float3 base = w.colour(m, uvOf(w, triangle, q.CommittedTriangleBarycentrics()), SPREAD_LEVEL).rgb;
+    float2 uv = float2(a.u, a.v), along = float2(b.u, b.v) - uv, up = float2(c.u, c.v) - uv, at = q.CommittedTriangleBarycentrics();
+    float wide = spread * hit.t * sqrt(abs(along.x * up.y - along.y * up.x) / max(area, 1e-20)) * w.texels(m);
+    float3 base = w.colour(m, uv + at.x * along + at.y * up, log2(max(wide, 1))).rgb;
     // Metal sends on its colour too, only not every way alike.
     hit.albedo = base;
+    if (m.glow.w == 0) hit.sent = m.glow.rgb;
+    hit.fine = isLeaf(m);
+    if (isLeaf(m)) hit.through = USUALLY_THROUGH * m.through;
+    else if (m.two_sided == 2) hit.through = 1;
+    else hit.within = m.two_sided == 0 && dot(mul(turn, a.normal + b.normal + c.normal), d) > 0;
     return hit;
 }

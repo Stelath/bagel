@@ -19,6 +19,11 @@ pub fn unit(a: V) V {
 pub fn cross(a: V, b: V) V {
     return .{ a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0] };
 }
+/// `v` as it turns along with something that turns from `a` to `b`, both unit.
+pub fn turned(v: V, a: V, b: V) V {
+    const k = cross(a, b);
+    return v + cross(k, v) + cross(k, cross(k, v)) / splat(@max(1 + dot(a, b), 0.1));
+}
 pub fn smooth(from: f32, to: f32, x: f32) f32 {
     const t = std.math.clamp((x - from) / (to - from), 0, 1);
     return t * t * (3 - 2 * t);
@@ -169,7 +174,7 @@ fn trunk(p: V, girth: f32) f32 {
     const x = p[0] - a[0];
     const z = p[2] - a[2];
     // The flare leans, so its distance is shorter than the way out from the axis.
-    const lean: f32 = if (p[1] < 0.6) 0.75 else 1;
+    const lean = 0.75 + 0.25 * smooth(0.6, 1, p[1]);
     return @max((@sqrt(x * x + z * z) - girth * radius(p[1], std.math.atan2(z, x))) * lean, p[1] - top);
 }
 
@@ -259,7 +264,11 @@ fn local(t: Tree, p: V) V {
 
 /// The way straight off the surface near `p`.
 pub fn normal(p: V) V {
-    const e = 0.004;
+    return facing(p, 0.004);
+}
+
+/// The way the wood round `p` faces, from what lies `e` metres to every side of it: a body feels less of the bark than a paw.
+pub fn facing(p: V, e: f32) V {
     return unit(.{
         distance(p + V{ e, 0, 0 }) - distance(p - V{ e, 0, 0 }),
         distance(p + V{ 0, e, 0 }) - distance(p - V{ 0, e, 0 }),

@@ -619,6 +619,7 @@ fn slangCompile(b: *std.Build, engine: *std.Build, name: []const u8, gpu: Gpu, v
     // Without it SPIR-V renames a file's only entry point to `main`.
     slangc.addArgs(&.{ "-O3", "-fvk-use-entrypoint-name", "-target", shader_formats.get(gpu)[0] });
     if (gpu == .metal) slangc.addArg("-DUSE_FP16");
+    if (gpu == .vulkan) slangc.addArg("-DWIDE_LIGHT"); // gi.light_size
     if (variant) |v| for (v.defines) |d| slangc.addArg(b.fmt("-D{s}", .{d}));
     addImports(engine, slangc, name);
     slangc.addArg("-I");

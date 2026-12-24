@@ -361,7 +361,7 @@ pub const GiTest = struct {
 
     fn texelSize(self: *const GiTest) [2]u32 {
         const s = self.device.size();
-        const factor = @max(4, std.math.divCeil(u32, s[0], gi.light_size[0]) catch unreachable, std.math.divCeil(u32, s[1], gi.light_size[1]) catch unreachable);
+        const factor = self.renderer.clipmap.laid(self.renderer.gi, s);
         return .{ std.math.divCeil(u32, s[0], factor) catch unreachable, std.math.divCeil(u32, s[1], factor) catch unreachable };
     }
 

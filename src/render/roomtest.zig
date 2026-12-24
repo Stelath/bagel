@@ -64,16 +64,23 @@ pub const RoomTest = struct {
     /// Of the small cells before the walk.
     origin: ?[3]i32 = null,
     pending: bool = false,
+    /// Of the light at each place looked at, over the frames so far.
+    sums: [grid[1]][grid[0]]f32 = @splat(@splat(0)),
+    taken: u32 = 0,
     failed: bool = false,
 
+    /// Places looked at across and down, and frames whose mean is judged where light is by rays, which are right on average.
+    const grid = [2]u32{ 12, 8 };
+    const traced_frames = 48;
     /// Frames it takes, with some for the readbacks.
-    pub const frame_allowance = places.len * (rooms.settled + 2 * rooms.levels + 8) + walk_frames + 8;
+    pub const frame_allowance = places.len * (rooms.settled + 2 * rooms.levels + 4 * traced_frames + 8) + walk_frames + 8;
 
     pub fn init(allocator: std.mem.Allocator, device: *gpu.Device) !RoomTest {
         var r = try render.Renderer.init(device);
         errdefer r.deinit(allocator);
         r.taa.on = false;
         r.gi.rooms = true;
+        r.gi.bounce_stride = 3;
         r.clipmap.furnace = .{ .radiance = @splat(1), .albedo = true };
         inline for (.{ &shut, &walls }, places) |blocks, place| {
             const id = try addRoom(&r, allocator, blocks);
@@ -94,9 +101,22 @@ pub const RoomTest = struct {
         if (self.pending) {
             const bytes = d.readback() orelse return null;
             self.pending = false;
-            self.check(std.mem.bytesAsSlice([4]f16, bytes));
-            self.room += 1;
-            self.index = 0;
+            const texels = std.mem.bytesAsSlice([4]f16, bytes);
+            const s = d.size();
+            const factor = self.renderer.clipmap.laid(self.renderer.gi, s);
+            for (&self.sums, 0..) |*row, j| for (row, 0..) |*sum, i| {
+                sum.* += texels[(2 * j + 1) * s[1] / (2 * grid[1] * factor) * gi.light_size[0] + (2 * i + 1) * s[0] / (2 * grid[0] * factor)][1];
+            };
+            self.taken += 1;
+            if (self.taken < @as(u32, if (d.supportsRays()) traced_frames else 1)) {
+                self.index -= 1;
+            } else {
+                self.check();
+                self.sums = @splat(@splat(0));
+                self.taken = 0;
+                self.room += 1;
+                self.index = 0;
+            }
         }
         const r = &self.renderer;
         const walking = self.room == places.len;
@@ -109,8 +129,7 @@ pub const RoomTest = struct {
         }
         if (walking and self.index == 0) self.origin = near.?.boxes[0].origin;
         const at = places[@min(self.room, places.len - 1)] + eye + @as(math.Vec3, .{ 0, 0, if (walking) walk_far * @as(f32, @floatFromInt(self.index)) / walk_frames else 0 });
-        // Without a history, one frame's rays have to be enough to show the light and not its grain.
-        r.gi.rays = if (!walking and self.index == rooms.settled + 2 * rooms.levels - 1) 4096 else 1;
+        r.gi.rays = if (!walking and self.index == rooms.settled + 2 * rooms.levels - 1) 32 else 1;
         try r.render(self.allocator, &f, .init(d.size(), at, at + ahead, fov, 0.1), .{});
         if (self.index == 0) r.clipmap.rooms.?.near.hurry = true;
         self.index += 1;
@@ -121,9 +140,9 @@ pub const RoomTest = struct {
         return null;
     }
 
-    fn check(self: *RoomTest, texels: []align(1) const [4]f16) void {
+    fn check(self: *RoomTest) void {
         const s = self.device.size();
-        const factor = @max(4, std.math.divCeil(u32, s[0], gi.light_size[0] / 2) catch unreachable, std.math.divCeil(u32, s[1], gi.light_size[1]) catch unreachable);
+        const factor = self.renderer.clipmap.laid(self.renderer.gi, s);
         const forward = math.normalize(ahead);
         const right = math.normalize(math.cross(forward, .{ 0, 1, 0 }));
         const up = math.cross(right, forward);
@@ -133,11 +152,10 @@ pub const RoomTest = struct {
         var off: f32 = 1;
         var logs: f32 = 0;
         var counted: f32 = 0;
-        const grid = [2]u32{ 12, 8 };
         for (0..grid[1]) |j| for (0..grid[0]) |i| {
             const x: u32 = @intCast((2 * i + 1) * s[0] / (2 * grid[0] * factor));
             const y: u32 = @intCast((2 * j + 1) * s[1] / (2 * grid[1] * factor));
-            const got: f32 = texels[y * gi.light_size[0] + x][1];
+            const got = self.sums[j][i] / @as(f32, @floatFromInt(self.taken));
             most = @max(most, got);
             if (self.room == 0) continue;
             const px = (@as(f32, @floatFromInt(x * factor + factor / 2)) + 0.5) / @as(f32, @floatFromInt(s[0])) * 2 - 1;

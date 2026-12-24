@@ -23,7 +23,7 @@ struct Haze : IAir {
                 [unroll] for (int i = 0; i < 4; ++i) {
                     int2 o = int2(i & 1, i >> 1);
                     int2 texel = clamp(int2(floor(at)) + o, int2(0), int2(ceil(scale))-1);
-                    float2 t = gi_light.Load(int3(texel + int2(0,640),0)).rg;
+                    float2 t = gi_light.Load(int3(texel + int2(0,GI_SIZE.y),0)).rg;
                     float diff = (reach-t.y)/(0.12*reach+0.05);
                     float w = (o.x==0 ? 1-f.x : f.x)*(o.y==0 ? 1-f.y : f.y)/(1+diff*diff);
                     sum += w*t.x;

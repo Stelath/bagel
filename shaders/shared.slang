@@ -778,12 +778,16 @@ static const uint GI_LEVELS = 6;
 static const int3 GI_DIM = int3(64, 32, 64);
 static const uint GI_CELLS = 64 * 32 * 64;
 /// Texels of the gathered light (src/render/gi.zig), and its column where with light indoors the reflections beside it start.
+#ifdef WIDE_LIGHT
+static const int2 GI_SIZE = int2(5120, 1440);
+#else
 static const int2 GI_SIZE = int2(1920, 640);
-static const int GI_GLOSS = 960;
+#endif
+static const int GI_GLOSS = GI_SIZE.x / 2;
 /// Of the light about a crown, what leaves deep in it get.
 static const float DEEP_LEAF = 0.19;
 /// Where below the reflections the lookouts' light lies (shaders/lookouts.slang), 2 by 2 texels each, a tile's second ones below its first.
-static const int2 GI_LOOKS = int2(1024, 640);
+static const int2 GI_LOOKS = int2(1024, GI_SIZE.y);
 
 /// The indirect light's passes' and the shading's: mirrored by `shared.Gi`.
 /// Of the tone pass (shaders/tone.slang) and the exposure meter (shaders/meter.slang).
@@ -844,7 +848,7 @@ struct Gi {
     uint cones; // per side gathered
     uint bounce; // 1 to add the light gathered at a cell to what it scatters
     uint ground; // 1 with a terrain, which `cs_inject` reads
-    uint on; // 1 when shading reads the gathered light, 2 when reflections stand beside it too
+    uint on; // 1 when shading reads the gathered light, 2 when reflections stand beside it too, 3 when rays found it, which see every leaf
     uint screen_bounce;
     float inverse_world;
     float2 jitter; // current scene sample offset in pixels
@@ -853,7 +857,9 @@ struct Gi {
     uint tile; // least pixels along each side of a lookout's tile
     uint turns; // frames in which a lookout looks each of its ways once
     uint lines; // each pixel looks along for folds
-    uint _pad;
+    uint gloss_factor; // scene pixels per texel of the reflections along each axis
+    int2 at; // the pixel of a gathered texel's square it is gathered for, and the last frame's
+    int2 last_at;
 };
 
 /// Pixels of the scene along each side of a lookout's tile (shaders/lookouts.slang), and how many tiles there are; mirrored

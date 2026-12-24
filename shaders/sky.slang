@@ -490,14 +490,15 @@ float giKept(float3 gathered, float3 open) {
     return saturate(dot(gathered, w) / max(dot(open, w), 1e-6));
 }
 
-/// How near the light gathered at `texel`, `far` from the eye, lies to the plane through `position` with unit normal `geo`,
+/// How near the light gathered at `texel`, of those `factor` pixels apart, for its pixel `at`, `far` from the eye, lies to the plane through `position` with unit normal `geo`,
 /// `d` from the eye: 1 on it, 0 a texel's width or so off it.
-float onPlane(float3 position, float3 geo, float d, int2 texel, float far) {
-    float2 ndc = (float2(texel) * float(gi.factor) + float(gi.factor / 2) + 0.5 + gi.jitter) / gi.scene * float2(2, -2) + float2(-1, 1);
+float onPlane(float3 position, float3 geo, float d, int2 texel, float far, uint factor, int2 at) {
+    float2 ndc = (float2(texel) * float(factor) + float2(at) + 0.5 + gi.jitter) / gi.scene * float2(2, -2) + float2(-1, 1);
     float3 x = sky.view_proj[0].xyz;
     float3 y = sky.view_proj[1].xyz;
     float3 ray = normalize(sky.view_proj[3].xyz + ndc.x * x / dot(x, x) + ndc.y * y / dot(y, y));
-    float off = dot(sky.eye.xyz - position + ray * abs(far), geo) / (0.001 * d + 0.001);
+    // `far` is a half float, out along the ray by up to 0.0005 of itself: that much the more a plane faces the eye.
+    float off = dot(sky.eye.xyz - position + ray * abs(far), geo) / (d * (0.0001 + 0.0005 * abs(dot(ray, geo))) + 0.0002);
     return 1 / (1 + off * off * off * off);
 }
 
@@ -507,8 +508,8 @@ float onPlane(float3 position, float3 geo, float d, int2 texel, float far) {
 /// same; w is how much of it was.
 float4 giOn(float3 position, float2 uv, bool foliage, float3 geo) {
     float2 pixel = uv * gi.scene;
-    // Texel t gathered for the scene pixel t * factor + factor / 2.
-    float2 at = (pixel - gi.jitter - 0.5 - float(gi.factor / 2)) / float(gi.factor);
+    // Texel t gathered for the scene pixel t * factor + gi.at.
+    float2 at = (pixel - gi.jitter - 0.5 - float2(gi.at)) / float(gi.factor);
     int2 base = int2(floor(at));
     float2 f = at - float2(base);
     float d = length(position - sky.eye.xyz);
@@ -516,7 +517,7 @@ float4 giOn(float3 position, float2 uv, bool foliage, float3 geo) {
     float weight = 0;
     float3 any_side = 0;
     float all = 0;
-    bool plane = gi.on == 2 && any(geo != 0);
+    bool plane = gi.on >= 2 && any(geo != 0);
     // A nearest-depth fallback can switch between sky and a shaded trunk
     // every jitter step. Blend all four neighbours with continuous weights.
     [unroll] for (uint k = 0; k < 4; k++) {
@@ -531,7 +532,7 @@ float4 giOn(float3 position, float2 uv, bool foliage, float3 geo) {
         }
         any_side += w * t.rgb;
         all += w;
-        if (plane) w *= onPlane(position, geo, d, base + o, t.a);
+        if (plane) w *= onPlane(position, geo, d, base + o, t.a, gi.factor, gi.at);
         sum += w * t.rgb;
         weight += w;
     }
@@ -580,7 +581,7 @@ float2 giTurned(float3 position, float2 uv, float3x3 ways, float4 e) {
 /// much of it they tell: 0 where what mirrors is too narrow to have any, and, as `bent` goes to 1, where they lie off
 /// its plane (`geo` its unit normal), as on a pipe: each sees other things there, and it would sparkle.
 float4 giGloss(float3 position, float2 uv, float3 geo, float bent) {
-    float2 at = (uv * gi.scene - gi.jitter - 0.5 - float(gi.factor / 2)) / float(gi.factor);
+    float2 at = (uv * gi.scene - gi.jitter - 0.5 - float(gi.gloss_factor / 2)) / float(gi.gloss_factor);
     int2 base = int2(floor(at));
     float2 f = at - float2(base);
     float d = length(position - sky.eye.xyz);
@@ -590,12 +591,12 @@ float4 giGloss(float3 position, float2 uv, float3 geo, float bent) {
     float flat = 1;
     for (uint k = 0; k < 4; k++) {
         int2 o = int2(k & 1, k >> 1);
-        float4 t = gi_light.Load(int3(clamp(base + o, int2(0), int2(gi.size) - 1) + int2(GI_GLOSS, 0), 0));
+        float4 t = gi_light.Load(int3(clamp(base + o, int2(0), int2(ceil(gi.scene / float(gi.gloss_factor))) - 1) + int2(GI_GLOSS, 0), 0));
         float delta = (abs(t.a) - d) / (0.04 * d + 0.02);
         float w = ((o.x != 0 ? f.x : 1 - f.x) * (o.y != 0 ? f.y : 1 - f.y) + 0.01) / (1 + delta * delta);
         all += w;
         // Three times as strictly as for light: a pipe near the eye leaves it by a millimetre from one to the next.
-        if (bent > 0) flat = min(flat, onPlane(position, 3 * geo, d, base + o, t.a));
+        if (bent > 0) flat = min(flat, onPlane(position, 3 * geo, d, base + o, t.a, gi.gloss_factor, int(gi.gloss_factor / 2)));
         if (t.a < 0) continue;
         sum += w * t.rgb;
         weight += w;
