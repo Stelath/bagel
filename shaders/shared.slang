@@ -352,6 +352,12 @@ struct Material {
     float3 through; // of each colour a leaf lets through, against USUALLY_THROUGH of what it reflects
     uint _pad;
     float4 wind; // how much it moves in the wind (src/render/wind.zig): x the bend, y the branches, z the flutter, w negative for stone weathering
+    // What the package `layered` makes of it (`Finish` in src/render/shared.zig); the other surfaces read none of it.
+    float4 coat; // rgb the light its clear coat passes each way, w how much of it there is
+    float4 cloth; // rgb the colour of its fuzz, w that fuzz's roughness
+    float4 skin; // rgb how far light spreads under it, or what comes through where `vary.z` is 1; w the coat's roughness
+    float4 glow; // rgb its own light, w above 0 where the red of its roughness texture says how much of all this there is
+    float4 vary; // x metres over which the package `varied` moves its textures, 0 for not; y metres of itself the sun shines into where there is `skin`; z 1 for a thin sheet; w how much less than usual it mirrors
 };
 
 /// What a leaf lets through for each part it reflects.
@@ -775,12 +781,12 @@ static const uint GI_CELLS = 64 * 32 * 64;
 #ifdef WIDE_LIGHT
 static const int2 GI_SIZE = int2(5120, 1440);
 #else
-static const int2 GI_SIZE = int2(1536, 640);
+static const int2 GI_SIZE = int2(1920, 640);
 #endif
 static const int GI_GLOSS = GI_SIZE.x / 2;
 /// Of the light about a crown, what leaves deep in it get.
 static const float DEEP_LEAF = 0.19;
-/// Where below the reflections the lookouts' light lies (shaders/lookouts.slang), 2 by 2 texels each.
+/// Where below the reflections the lookouts' light lies (shaders/lookouts.slang), 2 by 2 texels each, a tile's second ones below its first.
 static const int2 GI_LOOKS = int2(1024, GI_SIZE.y);
 
 /// The indirect light's passes' and the shading's: mirrored by `shared.Gi`.
@@ -823,7 +829,7 @@ struct Lens {
     uint frame;
     float blur_follow; // the share of itself a blurred frame keeps through the anti-aliasing
     float4 eyes; // `Environment.eyes`: what is kept of bright and of dark regions' distance from the middle, the share of dim light's colour taken out, and the share of this frame's regions taken; all 0 without
-    float4 bend; // x: the share by which the corners are drawn smaller, y: the square of the width over the height
+    float4 bend; // x: the share by which the corners are drawn smaller, y: the square of the width over the height; z: the share of a frame's motion the shutter sees, w: half the longest smear, in the scene's pixels
 };
 
 struct Gi {
@@ -846,13 +852,18 @@ struct Gi {
     uint screen_bounce;
     float inverse_world;
     float2 jitter; // current scene sample offset in pixels
-    int4 probe_origin; // xyz first probe in two-metre cells, w enabled
+    int4 probe_origin; // xyz first probe in cells two of the finest wide, w enabled
+    float4 cell; // x metres a side of the finest level's cells, y 1 / x
+    uint tile; // least pixels along each side of a lookout's tile
+    uint turns; // frames in which a lookout looks each of its ways once
+    uint lines; // each pixel looks along for folds
+    uint _pad;
 };
 
 /// Pixels of the scene along each side of a lookout's tile (shaders/lookouts.slang), and how many tiles there are; mirrored
 /// by src/render/lookouts.zig.
 uint lookTile(Gi g) {
-    return uint(max(16, max(ceil(g.scene.x / 160), ceil(g.scene.y / 90))));
+    return uint(max(float(g.tile), max(ceil(g.scene.x / 160), ceil(g.scene.y / 90))));
 }
 
 uint2 lookGrid(Gi g) {
@@ -902,7 +913,8 @@ float3 sidesOn(Sides s, float3x3 axes, float3 n) {
     float3 c = mul(axes, n);
     // Not by a computed index: that has the array kept in memory, a millisecond a frame on Apple's chips.
     float3 e = c.x * c.x * (c.x < 0 ? s.on[1] : s.on[0]) + c.y * c.y * (c.y < 0 ? s.on[3] : s.on[2]) + c.z * c.z * (c.z < 0 ? s.on[5] : s.on[4]);
-    return max(e + max(c.x, 0) * (c.y * s.slope[0] + c.z * s.slope[1]), 0.1 * e);
+    // Far from the lookout's own way the slopes take off more than there is.
+    return max(e + max(c.x, 0) * (c.y * s.slope[0] + c.z * s.slope[1]), 0.25 * e);
 }
 
 /// value noise on a lattice of `period` cells, 0 to 1, smooth.

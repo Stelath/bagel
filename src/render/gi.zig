@@ -1,7 +1,7 @@
 //! Indirect light (milestone 10): light gathered through a voxel clipmap of the world in place of the open sky's, so
 //! foliage and ground see only the sky they see and sunlit surfaces light their neighbours.
 //!
-//! The clipmap is `level_count` nested levels of `dims` cells, level L's 2^L metres a side, centred on the camera and
+//! The clipmap is `level_count` nested levels of `dims` cells, level L's 2^L metres a side times `Settings.scale`, centred on the camera and
 //! snapped to their cells, the coarsest reaching about 1 km; a cell is the light it scatters and its extinction per
 //! metre (shaders/shared.slang's `Gi`). A level is built on the GPU from the instances' baked voxel forms and the
 //! terrain (shaders/gibuild.slang, shaders/giinject.slang): when its place moves, only its new cells, kept in place
@@ -45,7 +45,7 @@ const slack = 1;
 ///
 /// shortcut: every Vulkan card holds the larger one, 0.3 GB, though only light by rays fills it; size it by the device when
 /// a small card without rays matters.
-pub const light_size: [2]u32 = if (@import("build_options").gpu == .vulkan) .{ 5120, 1440 } else .{ 1536, 640 };
+pub const light_size: [2]u32 = if (@import("build_options").gpu == .vulkan) .{ 5120, 1440 } else .{ 1920, 640 };
 const light_columns = 1024;
 const min_factor = 4;
 /// Cones a side each gathered texel casts.
@@ -58,10 +58,29 @@ pub const Settings = struct {
     irradiance_volume: bool = false,
     /// Light indoors: walls that block it and bounces between them within some metres of the eye (rooms.zig).
     rooms: bool = false,
-    /// Rays each gathered texel sends out for that in hardware, where the device can trace them; 0 for none.
-    rays: u32 = 2,
+    /// Metres a side of the finest level's cells: how small a thing may be and still shade and light what is round it.
+    scale: f32 = 1,
+    /// Rays each gathered texel sends out for that in hardware, where the device can trace them; 0 for none, which costs
+    /// nothing. Set it before the first frame. Right on average but still grainy, so off unless asked for.
+    rays: u32 = 0,
     /// Spacing in render pixels for the near-field gather.
     bounce_stride: u32 = 2,
+    indoors: Indoors = .{},
+};
+
+/// What light indoors may cost: `App.setQuality` picks one of these.
+pub const Indoors = struct {
+    /// Spacing in render pixels of the gather, in place of `bounce_stride`.
+    stride: u32 = 3,
+    /// Pixels along each side of the tiles of the picture that lookouts stand in (lookouts.zig), at least: there are never
+    /// more than 160 by 90 of them.
+    tile: u32 = 16,
+    /// Frames in which a lookout looks each of its ways once.
+    turns: u32 = 2,
+    /// How many times as many rays the cells' faces cast (rooms.zig).
+    rays: u32 = 1,
+    /// Lines along which each pixel looks for what stands close by (shaders/folds.slang).
+    lines: u32 = 1,
 };
 
 /// What shading reads: the sky's (sky.zig), so it comes with its resources, as the shadow maps do.
@@ -127,6 +146,8 @@ pub const Clipmap = struct {
     stale: [level_count]bool = @splat(false),
     /// The sun and the clouds' cover and depth (`Sky.clouds`) the levels were built for.
     lit: ?struct { math.Vec3, [2]f32, f32 } = null,
+    /// The scale they were built at.
+    scale: f32 = 1,
     /// Every level is built once more after the first frame's, one a frame.
     resweep: bool = true,
     /// Where the round of levels to build goes on from.
@@ -254,7 +275,7 @@ pub const Clipmap = struct {
                 .gloss_filter = try d.createRenderPipeline(.{ .module = module, .vertex_entry = "vs_gloss_filter", .fragment_entry = "fs_gloss_filter", .color_format = .rgba16_float, .cull_mode = .none, .bindings = gather_bindings[0..2] }),
                 .reflected = try d.createTexture(.{ .width = light_size[0], .height = light_size[1], .format = .rgba16_float, .usage = .{ .render_target = true, .sampled = true } }),
             };
-            if (@import("build_options").gpu == .vulkan and d.supportsRays()) {
+            if (@import("build_options").gpu == .vulkan and r.gi.rays > 0 and d.supportsRays()) {
                 const traced = try d.createShaderModule(@embedFile("shaders/gi_rays"));
                 const all = gather_bindings[0..gather_own].* ++ Rooms.bindings ++ Lookouts.bindings ++ Rays.bindings ++ gather_bindings[gather_own..].*;
                 const half: gpu.TextureDesc = .{ .width = light_size[0] / 2, .height = light_size[1], .format = .rgba16_float, .usage = .{ .render_target = true, .sampled = true } };
@@ -283,10 +304,15 @@ pub const Clipmap = struct {
         if (relit) c.stale = @splat(true);
         c.lit = lit;
         const weather = r.sky.weather;
+        if (c.scale != r.gi.scale) {
+            c.scale = r.gi.scale;
+            c.built = @splat(null);
+            c.resweep = true;
+        }
 
         var wanted: [level_count][3]i32 = undefined;
         for (&wanted, c.built, 0..) |*w, built, level| {
-            const side: f32 = @floatFromInt(@as(u32, 1) << @intCast(level));
+            const side = c.scale * @as(f32, @floatFromInt(@as(u32, 1) << @intCast(level)));
             inline for (0..3) |k| w[k] = @as(i32, @intFromFloat(@floor(eye[k] / side))) - (if (k == 1) below else @divExact(dims[k], 2));
             if (built) |b| if (@reduce(.And, @abs(@as(@Vector(3, i32), w.*) - @as(@Vector(3, i32), b)) <= @as(@Vector(3, u32), @splat(slack)))) {
                 w.* = b;
@@ -314,6 +340,7 @@ pub const Clipmap = struct {
         g.bounce = 1;
         g.ground = @intFromBool(r.terrain != null);
         g.cones = c.cones;
+        g.cell = .{ c.scale, 1 / c.scale, 0, 0 };
         // Timed Metal passes submit immediately. Clear the selected counters
         // before dispatch so readback retains the actual demand on every backend.
         if (count == level_count) d.writeBuffer(c.list, 0, &std.mem.zeroes([level_count * 4]u8)) else if (count == 1) d.writeBuffer(c.list, @as(u64, picks[0]) * 4, &std.mem.zeroes([4]u8));
@@ -358,6 +385,9 @@ pub const Clipmap = struct {
             g.probe_origin[3] = 1;
         }
         g.frame = c.frame;
+        g.tile = r.gi.indoors.tile;
+        g.turns = r.gi.indoors.turns;
+        g.lines = r.gi.indoors.lines;
         g.on = if (r.gi.rooms) 2 else 1;
         const rays = if (r.gi.rooms and r.gi.rays > 0) if (c.rooms.?.rays) |*x| x else null else null;
         if (rays != null) g.cones = r.gi.rays;
@@ -442,12 +472,12 @@ pub const Clipmap = struct {
         pass.end();
     }
 
-    /// Pixels of the scene along each side of a gathered texel. Rays find what a pixel's own light is, so they get more texels.
+    /// Pixels of the scene along each side of a gathered texel: one where rays find each pixel's own light.
     pub fn spacing(c: *const Clipmap, s: Settings, size: [2]u32) u32 {
         const traced = s.rooms and s.rays > 0 and if (c.rooms) |x| x.traced != null else false;
-        const least = if (traced) @max(2, s.bounce_stride) - 1 else if (s.screen_bounce) @max(2, s.bounce_stride) else min_factor;
+        const least = if (traced) 1 else if (s.screen_bounce) @max(2, if (s.rooms) s.indoors.stride else s.bounce_stride) else min_factor;
         // Reflections indoors lie beside the light, in the other half of its width.
-        const most: [2]u32 = if (traced) .{ light_size[0] / 2, light_size[1] } else .{ if (s.rooms) 768 else light_columns, 640 };
+        const most: [2]u32 = if (traced) .{ light_size[0] / 2, light_size[1] } else .{ if (s.rooms) 960 else light_columns, 640 };
         return @max(least, std.math.divCeil(u32, size[0], most[0]) catch unreachable, std.math.divCeil(u32, size[1], most[1]) catch unreachable);
     }
 

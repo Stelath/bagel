@@ -157,9 +157,14 @@ float sunVisibility(float3 position, float3 geo, out uint cascade) {
     return sunVisibilityUv(position, geo, screen_uv, cascade);
 }
 
-/// The share of the sun that what stands close by leaves pixel `px`, seen in the depth buffer (shaders/nearshadow.slang).
-float nearShadow(float2 px) {
-    return shadow.contact == 0 ? 1 : shadow_maps.Load(int4(int2(px) / int(shadow.contact), CASCADES + 1, 0));
+/// The share of the sun (x) and of the bounced light (y) that what stands close by leaves pixel `px`, seen in the depth
+/// buffer (shaders/nearshadow.slang).
+float2 nearShadow(float2 px) {
+    if (shadow.near == 0) return 1;
+    float v = shadow_maps.Load(int4(int2(px) / int(shadow.near), CASCADES + 1, 0));
+    if (shadow.folds == 0) return float2(v, 1);
+    uint both = uint(round(v * 65535));
+    return float2(shadow.contact != 0 ? both >> 8 : 255, both & 255) / 255;
 }
 
 /// A colour per cascade, white for none, for the debugging tint.
@@ -168,18 +173,20 @@ float3 cascadeTint(uint k) {
     return shadow.tint != 0 ? tints[min(k, CASCADES)] : 1;
 }
 
+/// 1 where the sun reaches `p` in the air, past the first cascade that holds it.
+float sunInAir(float3 p) {
+    for (uint k = 0; k < shadow.count; ++k) {
+        float3 q = mul(shadow.proj[k], float4(p,1)).xyz;
+        if (any(abs(q.xy) >= 0.995) || q.z < 0 || q.z > 1) continue;
+        float2 suv = q.xy * float2(0.5,-0.5) + 0.5;
+        return shadow_maps.SampleCmpLevelZero(shadow_compare, float3(suv, float(k)), q.z);
+    }
+    return 1;
+}
+
 // Fraction of the sightline in shadow, stratified along the ray.
 float shadowedAir(float3 dir, float reach, float jitter, int taps) {
     float occluded = 0;
-    [loop] for (int i = 0; i < taps; ++i) {
-        float3 p = sky.eye.xyz + dir * ((i + jitter) * reach / taps);
-        for (uint k = 0; k < shadow.count; ++k) {
-            float3 q = mul(shadow.proj[k], float4(p,1)).xyz;
-            if (any(abs(q.xy) >= 0.995) || q.z < 0 || q.z > 1) continue;
-            float2 suv = q.xy * float2(0.5,-0.5) + 0.5;
-            occluded += 1 - shadow_maps.SampleCmpLevelZero(shadow_compare, float3(suv, float(k)), q.z);
-            break;
-        }
-    }
+    [loop] for (int i = 0; i < taps; ++i) occluded += 1 - sunInAir(sky.eye.xyz + dir * ((i + jitter) * reach / taps));
     return occluded / taps;
 }
