@@ -8,6 +8,7 @@ pub const place = @import("place.zig");
 const camera = @import("camera.zig");
 
 pub const V = math.Vec3;
+pub const shots = @import("shots.zig").all.len;
 pub const Colour = [3]f32;
 const rad = std.math.rad_per_deg;
 
@@ -138,7 +139,7 @@ pub const Shape = struct {
         try s.sheet(40, 8, c, struct {
             fn at(e: @TypeOf(c), u: f32, v: f32) V {
                 const out = e[1] * splat(@cos(std.math.tau * u)) + e[2] * splat(@sin(std.math.tau * u));
-                const b = -std.math.tau * v;
+                const b = std.math.tau * v;
                 return e[0] + out * splat(e[3] + e[4] * @cos(b)) + e[5] * splat(e[4] * @sin(b));
             }
         }.at);
@@ -176,6 +177,8 @@ pub const Stage = struct {
     app: *bagel.App,
     a: std.mem.Allocator,
     shot: Shot,
+    /// The shot's number.
+    number: usize,
     /// How the reel's own camera turned since the shot's first frame, frame by frame, if known.
     turns: []const [4]f32 = &.{},
     keys: []const Key = &.{.{}},
@@ -185,6 +188,8 @@ pub const Stage = struct {
     environment: bagel.Environment = .{},
     sea: ?bagel.WorldSea = null,
     lamps: []const bagel.Lamp = &.{},
+    /// Whether the light that comes off things lights others.
+    bounce: bool = true,
     /// Moves what moves, by frames into the shot.
     move: ?*const fn (*Stage, f32) anyerror!void = null,
     /// Slots for `move`, and the first of its sparks.
@@ -265,6 +270,13 @@ pub const Stage = struct {
         return camera.eye(s.keys, s.turns, t);
     }
 
+    /// The turn that faces the way `e` does, level.
+    pub fn upright(_: *const Stage, e: camera.Eye) math.Quat {
+        // The way ahead is between where he looks and the top of the picture, even as he looks straight down.
+        const ahead = math.rotate(e.turn, V{ 0, 1, -1 });
+        return turned(std.math.atan2(ahead[0], -ahead[2]) / rad, 0, 0);
+    }
+
     /// The place `far` metres off that the picture shows `t` frames in, `x` of its width from the left and `y` of its height from the top.
     pub fn seen(s: *const Stage, t: f32, x: f32, y: f32, far: f32) V {
         const e = s.eye(t);
@@ -286,9 +298,7 @@ pub const Stage = struct {
     pub fn show(s: *Stage, t: f32) !void {
         if (s.move) |f| try f(s, t);
         const e = s.eye(t);
-        // The way ahead is between where he looks and the top of the picture, even as he looks straight down.
-        const ahead = math.rotate(e.turn, V{ 0, 1, -1 });
-        const body = times(turned(std.math.atan2(ahead[0], -ahead[2]) / rad, 0, 0), s.lean);
+        const body = times(s.upright(e), s.lean);
         for (s.parts.items, 0..) |p, i| if (p.with != .ground) {
             const by = if (p.with == .camera) e.turn else body;
             try s.put(i, .{ .position = e.at + math.rotate(by, p.from.position), .scale = p.from.scale, .rotation = times(by, p.from.rotation) });

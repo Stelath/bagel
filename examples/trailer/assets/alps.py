@@ -45,7 +45,7 @@ def snowed(h, d, seed):
 def woods(h, d, seed):
     """Where conifers stand, 0 to 1: below the tree line, in patches, off the cliffs."""
     n = len(h); gy, gx = np.gradient(blur(h, max(8 / d, 0.5)), d); steep = np.hypot(gx, gy)
-    thick = smooth(90, -260, h + 170 * noise(n, n * d / 900, seed, 5)) * smooth(1.15, 0.6, steep) * smooth(-0.9, 0.5, noise(n, n * d / 700, seed + 1, 7, 0.7) + 0.35)
+    thick = smooth(90, -260, h + 170 * noise(n, n * d / 900, seed, 5)) * smooth(1.15, 0.6, steep) * smooth(-0.9, 0.5, noise(n, n * d / 700, seed + 1, 6, 0.5) + 0.35)
     crowns = blur(np.random.default_rng(seed + 2).normal(size=(n, n)).astype(np.float32), max(2.2 / d, 0.6)); crowns /= crowns.std()
     return smooth(1.5, 2.3, crowns + 3.2 * thick) if d < 6 else thick
 
@@ -190,7 +190,7 @@ def piece(name, h1, size, x, z, far, far_metres, snow_images, extras):
     k = extras.get('points', 1200); u = np.linspace(-1, 1, k); focus = extras.get('focus', 0.35)
     where = (0.5 + 0.5 * (focus * u + (1 - focus) * u ** 3)) * (n - 1)
     # No detail finer than the mesh, which would show as teeth.
-    out = np.abs(at) / size * 2; out = smooth(focus, 1, np.maximum(out[None], out[:, None])); fine = blur(top, 0.05 / d); fine += (blur(top, 0.16 / d) - fine) * out
+    out = np.abs(at) / size * 2; out = smooth(focus, 1, np.maximum(out[None], out[:, None])); fine = blur(top, 0.07 / d); fine += (blur(top, 0.16 / d) - fine) * out
     p, nn, uv, index, _ = grid(where, fine, d)
     p += np.float32([x, 0, z])
     glb.write(f'{sys.argv[3]}/alps_{name}.glb', [(p, nn, uv, index, maps(top, d, blur(sampled(fine, where), 2.0), cover, rock(n, d, h, seed) * (1 + 0.35 * np.clip(broken, -1, 1))[..., None]))])
@@ -208,29 +208,42 @@ def down(x, z, long, sway=0.0, apart=0.0):
     return grooves
 
 
+WOOD = np.radians(40)  # the way its slope falls
+
+
 def pillows(x, z, n, size):
-    """Boulders and stumps under deep snow about (45, -52), and below them a step."""
-    rng = np.random.default_rng(5); top = np.zeros_like(x)
+    """Boulders and stumps under deep snow, 38 m to the right of the piece's middle as one skis down it, and below them a step."""
+    x, z = x * np.cos(WOOD) + z * np.sin(WOOD), z * np.cos(WOOD) - x * np.sin(WOOD); rng = np.random.default_rng(5); top = np.zeros_like(x)
     for _ in range(38):
-        px, pz, r, high = 45 + rng.uniform(-11, 11), -57 + rng.uniform(-13, 13), rng.uniform(1.6, 3.6), rng.uniform(0.7, 1.7)
+        px, pz, r, high = 38 + rng.uniform(-11, 11), 11 + rng.uniform(-13, 13), rng.uniform(1.6, 3.6), rng.uniform(0.7, 1.7)
         w = 1 + 0.12 * np.sin(3 * np.arctan2(z - pz, x - px) + px); top = np.maximum(top, high * np.maximum(1 - (((x - px) ** 2 + ((z - pz) / 0.8) ** 2) / (r * w) ** 2) ** 2, 0) ** 0.5)
-    inside = smooth(17, 11, np.hypot(x - 45, z + 57)); edge = -43 + 1.5 * np.sin(x / 3) + 0.7 * np.sin(x / 1.3)
-    return blur(top, 0.16 * n / size) * inside - 3.4 * smooth(-0.6, 0.7, z - edge) * smooth(15, 9, np.abs(x - 45)) * smooth(-14, -27, z)
+    inside = smooth(17, 11, np.hypot(x - 38, z - 11)); edge = 2 + 1.5 * np.sin(x / 3) + 0.7 * np.sin(x / 1.3)
+    return blur(top, 0.16 * n / size) * inside - 3.4 * smooth(-0.6, 0.7, edge - z) * smooth(15, 9, np.abs(x - 38)) * smooth(-28, -15, z)
 
 
 def churned(x, z, n, size):
     """Snow thrown up between tracks."""
-    clods = np.maximum(noise(n, size / 0.45, 71, 4, 0.6) + 0.1, 0) * 0.16; ruts = 0.13 * np.sin(5.2 * x + 1.6 * np.sin(z / 9)) * smooth(-0.4, 0.8, noise(n, size / 14, 72, 2))
+    clods = np.maximum(noise(n, size / 0.45, 71, 3, 0.5) + 0.1, 0) * 0.10; ruts = 0.09 * np.sin(5.2 * x + 1.6 * np.sin(z / 9)) * smooth(-0.4, 0.8, noise(n, size / 14, 72, 2))
     return (clods + ruts) * smooth(11, 6, np.abs(x + 1.5 + 0.06 * z)) * smooth(16, 8, z)
 
 
+def climbed(x, z, n, size):
+    """Boot prints up the snow north from (2, 17), and what the rope has rubbed smooth beside them."""
+    a, b = x - 2, 17 - z; a = a - 0.55 - 0.06 * b - 0.12 * np.sin(b / 1.7)
+    out = np.zeros_like(x)
+    for party, shift in ((0, 0.0), (1, 0.17)):
+        k = np.round((b + shift) / 0.36); foot = np.where(k % 2 == 0, 0.13, -0.13) + 0.05 * np.sin(k * 7.3 + party); u, v = a - foot - 0.09 * party, (b + shift) - 0.36 * k - 0.05 * np.sin(k * 3.1)
+        r = (u / 0.075) ** 2 + (v / 0.16) ** 2; out += -0.15 * np.exp(-r ** 2) + 0.045 * np.exp(-((r - 2.2) / 0.9) ** 2)
+    return (out - 0.10 * np.exp(-(a / 0.42) ** 4)) * smooth(-14, -10, b) * smooth(26, 18, b)
+
+
 PIECES = {
-    'wood': {'points': 1000, 'snow': 0.7, 'wind': 0.45, 'focus': 0.7, 'more': pillows, 'grooves': lambda h: [g for q in ((0.4, -74, 1.2), (-1.6, -70, 1.7), (2.5, -62, 1.4), (-0.6, -50, 2.2)) for g in down(q[0], q[1], 130, q[2])(h)]},
-    'field': {'points': 1000, 'snow': 0.7, 'wind': 0.5, 'focus': 0.5, 'more': churned, 'grooves': lambda h: [([(x + 0.02 * k * (x - 1) + 0.5 * np.sin(k / 9 + x), 12 - k) for k in np.arange(0, 88, 0.5)], w, q) for x, w, q in ((-3.6, 0.42, 0.16), (-2.7, 0.16, 0.10), (-1.2, 0.42, 0.20), (0.4, 0.5, 0.22), (1.3, 0.15, 0.1), (2.2, 0.42, 0.15), (3.9, 0.45, 0.18), (6.2, 0.4, 0.12))]},
+    'wood': {'points': 1000, 'snow': 0.7, 'wind': 0.45, 'focus': 0.7, 'more': pillows, 'grooves': lambda h: [g for a, b, w in ((0.4, 66, 1.2), (-1.6, 62, 1.7), (2.5, 54, 1.4), (-0.6, 42, 2.2)) for g in down(a * np.cos(WOOD) - b * np.sin(WOOD), a * np.sin(WOOD) + b * np.cos(WOOD), 130, w)(h)]},
+    'field': {'points': 1000, 'snow': 0.7, 'wind': 0.5, 'focus': 0.3, 'more': churned, 'grooves': lambda h: [([(x + 0.02 * k * (x - 1) + 0.5 * np.sin(k / 9 + x), 12 - k) for k in np.arange(0, 88, 0.5)], w, q) for x, w, q in ((-3.6, 0.42, 0.16), (-2.7, 0.16, 0.10), (-1.2, 0.42, 0.20), (0.4, 0.5, 0.22), (1.3, 0.15, 0.1), (2.2, 0.42, 0.15), (3.9, 0.45, 0.18), (6.2, 0.4, 0.12))]},
     'gully': {'snow': 0.12, 'grooves': lambda h: [g for q in ((0, 0), (1.2, 0.3), (-0.9, 1.5)) for g in down(*q, 75, 0.4)(h)], 'wind': 0.5, 'focus': 0.3},
     'face': {'wind': 1.5, 'focus': 0.5, 'snow': 0.35},
     'crest': {'wind': 1.4, 'focus': 0.35, 'snow': 0.95, 'lip': (-10, -58)},
-    'ridge': {'wind': 1.4, 'focus': 0.4, 'snow': 0.45},
+    'ridge': {'wind': 1.4, 'focus': 0.8, 'snow': 0.45, 'points': 1500, 'more': climbed},
 }
 
 

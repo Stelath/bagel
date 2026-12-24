@@ -56,11 +56,14 @@ const Spot = struct {
     at: V,
     turn: bagel.math.Quat,
 
-    /// How high the snow lies at `x`, `z` of the shot.
+    /// How high the snow lies at `x`, `z` of the shot; its own height where no closer piece reaches.
     fn height(spot: Spot, x: f32, z: f32) f32 {
+        return spot.known(x, z) orelse 0;
+    }
+    fn known(spot: Spot, x: f32, z: f32) ?f32 {
         const q = spot.turn;
         const p = spot.at + bagel.math.rotate(.{ -q[0], -q[1], -q[2], q[3] }, .{ x, 0, z });
-        return (surveyed(p[0], p[2]) orelse spot.at[1]) - spot.at[1];
+        return (surveyed(p[0], p[2]) orelse return null) - spot.at[1];
     }
 
     /// `n` keys, `step` frames apart, `tall` above the snow under `path(frame)`, and never much below the line between.
@@ -103,7 +106,9 @@ fn surveyed(x: f32, z: f32) ?f32 {
 fn alps(s: *Stage, x: f32, z: f32, azimuth: f32) !?Spot {
     const at: V = .{ x, surveyed(x, z) orelse return null, z };
     // A meter that sees snow alone makes it grey, and an action camera makes it blue.
-    s.environment.exposure -= 0.3;
+    s.environment.exposure -= 0.7;
+    // shortcut: no bounced light, whose cones take open snow for a hollow and shade it brown; until gi.slang sees a slope's sky.
+    s.bounce = false;
     s.environment.grade.white = .{ 0.92, 0.99, 1.10 };
     const spot: Spot = .{ .at = at, .turn = turned(-azimuth, 0, 0) };
     const names = [_][]const u8{ "alps", "alps_far", "alps_gully", "alps_face", "alps_crest", "alps_ridge", "alps_wood", "alps_field" };
@@ -115,14 +120,17 @@ fn alps(s: *Stage, x: f32, z: f32, azimuth: f32) !?Spot {
     return spot;
 }
 
-/// What a skier sees of himself in `outfit` (assets/dress.py): legs, both arms with their poles, and his skis along the slope,
+/// What a skier sees of himself in `outfit` (assets/dress.py): legs, both arms with their poles, and the skis he stands on, if any, along the slope,
 /// `down` degrees below level. He sits back, so that he has his knees in the picture.
-fn wears(s: *Stage, outfit: enum { pine, night, teal }, ski: []const u8, down: f32) !bool {
+fn wears(s: *Stage, outfit: enum { pine, night, teal }, ski: ?[]const u8, down: f32) !bool {
     s.lean = turned(0, 17, 0);
-    inline for (.{ "legs", "left", "right" }) |part| switch (outfit) {
-        inline else => |o| if (!try s.use(@tagName(o) ++ "_" ++ part, .body, stage.place.still)) return false,
+    // His arms hang lower than that brings them, and wider.
+    inline for (.{ "legs", "left", "right" }, .{ 0, -15, 15 }) |part, out| switch (outfit) {
+        inline else => |o| if (!try s.use(@tagName(o) ++ "_" ++ part, .body, .{ .position = @splat(0), .scale = 1, .rotation = turned(out, if (out == 0) 0 else -20, 0) })) return false,
     };
-    for ([_]f32{ -1, 1 }) |side| _ = try s.use(ski, .body, .{ .position = .{ 0.162 * side, -1.39, 0.02 }, .scale = 1, .rotation = turned(1.5 * side, -17 - down, 0) });
+    if (ski) |name| for ([_]f32{ -1, 1 }) |side| {
+        _ = try s.use(name, .body, .{ .position = .{ 0.162 * side, -1.39, 0.02 }, .scale = 1, .rotation = turned(1.5 * side, -17 - down, 0) });
+    };
     return true;
 }
 
@@ -138,8 +146,44 @@ fn firs(s: *Stage, spot: Spot, count: i32, x: f32, z: f32, reach: f32, comptime 
         const px = x + reach * stage.hash(i, 11);
         const pz = z + reach * stage.hash(i, 23);
         if (!grows(px, pz)) continue;
-        const at: bagel.Instance = .{ .position = .{ px, spot.height(px, pz) - 0.25, pz }, .scale = 0.85 + 0.4 * stage.hash(i, 37), .rotation = turned(180 * stage.hash(i, 41), 3 * stage.hash(i, 43), 0) };
+        const y = spot.known(px, pz) orelse continue;
+        const at: bagel.Instance = .{ .position = .{ px, y - 0.25, pz }, .scale = 0.85 + 0.4 * stage.hash(i, 37), .rotation = turned(180 * stage.hash(i, 41), 3 * stage.hash(i, 43), 0) };
         for (names[@intCast(@mod(i, 3))]) |name| _ = try s.use(name, .ground, at);
+    }
+}
+
+/// Snow thrown up by something at `from` of the way the camera goes: lumps that fly `way` metres a frame, give or take
+/// `wide`, for as long as they fall. It starts before the shot, so that some is in the air.
+/// shortcut: lumps alone, no dust that hangs and fills the picture; when the engine has powder, use that.
+const Thrown = struct { from: V, way: V, wide: f32, size: f32, first: usize, count: usize, every: f32 };
+var thrown: [stage.shots]Thrown = undefined;
+
+fn throws(s: *Stage, from: V, way: V, wide: f32, size: f32, count: usize) !void {
+    const first = s.parts.items.len;
+    for ([_][]const u8{ "clod_a", "clod_b", "clod_c" }) |name| try s.app.setFinish(try s.model(name) orelse return, 0, all_snow);
+    for (0..count) |i| _ = try s.use(switch (i % 3) {
+        0 => "clod_a",
+        1 => "clod_b",
+        else => "clod_c",
+    }, .ground, stage.place.still);
+    thrown[s.number] = .{ .from = from, .way = way, .wide = wide, .size = size, .first = first, .count = count, .every = 30 / @as(f32, @floatFromInt(count)) };
+    s.move = fly;
+}
+
+fn fly(s: *Stage, t: f32) !void {
+    const it = thrown[s.number];
+    for (0..it.count) |i| {
+        const k: i32 = @intCast(i);
+        // Each lump is thrown again every thirty frames.
+        const born = @floor((t - it.every * @as(f32, @floatFromInt(i))) / 30) * 30 + it.every * @as(f32, @floatFromInt(i));
+        const age = t - born;
+        const again: i32 = k + 977 * @as(i32, @intFromFloat(@round(born)));
+        const eye = s.eye(@max(born, 0));
+        const by = s.upright(eye);
+        const drift: V = .{ stage.hash(again, 1), 0.8 * stage.hash(again, 2), stage.hash(again, 3) };
+        const at = eye.at + bagel.math.rotate(by, it.from + drift * splat(0.12)) + bagel.math.rotate(by, it.way + drift * splat(it.wide)) * splat(age) - V{ 0, 0.5 * 9.8 / (30.0 * 30.0) * age * age, 0 };
+        const small = 0.5 + 0.5 * stage.hash(again, 4);
+        try s.put(it.first + i, .{ .position = at, .scale = it.size * (0.12 + small * small * small), .rotation = turned(9 * age * drift[0] + 60 * drift[1], 14 * age * drift[1], 0) });
     }
 }
 
@@ -166,11 +210,26 @@ pub fn summitRidge(s: *Stage) !void {
             return -0.9 + 1.5 * smooth(4, 26, -x) + 0.9 * stage.hills(x / 3, z / 5);
         }
     };
-    s.sun(125, 32, .{ .cloud_cover = 0.35, .cloud_depth = 14, .cloud_height = 700, .cloud_thickness = 300, .cloud_size = 0.6, .wind_speed = 6 });
+    s.sun(98, 21, .{ .cloud_cover = 0.35, .cloud_depth = 14, .cloud_height = 700, .cloud_thickness = 300, .cloud_size = 0.6, .wind_speed = 6 });
     // The middles of the closer pieces are in README.md.
-    if (try alps(s, 470 - 3.4, -866 + 39, 345)) |spot| {
+    if (try alps(s, 470 + 2, -866 + 17, 0)) |spot| {
         s.keys = &.{ .{ .at = .{ 0, 1.7, 0 }, .pitch = 14, .yaw = -8 }, .{ .frame = 122, .at = .{ 0, 1.75, -0.6 }, .pitch = 14, .yaw = -8 } };
-        for ([_][3]f32{ .{ 0.8, -9.5, 0 }, .{ 1.5, -11.5, 0 }, .{ -0.6, 9, 180 } }) |c| _ = try s.use(if (c[1] == -11.5) "climber_ochre" else "climber", .ground, .{ .position = .{ c[0], spot.height(c[0], c[1]), c[1] }, .scale = 1, .rotation = turned(c[2], 0, 0) });
+        for ([_][3]f32{ .{ 0.6, -6.6, 0 }, .{ 1.2, -8.2, 0 }, .{ -0.6, 9, 180 } }) |c| _ = try s.use(if (c[1] == -8.2) "climber_ochre" else "climber", .ground, .{ .position = .{ c[0], spot.height(c[0], c[1]), c[1] }, .scale = 1, .rotation = turned(c[2], 0, 0) });
+        // The meter saw more cloud than there is over the sun.
+        s.environment.exposure += 1.0;
+        var line = s.shape();
+        for ([_][2]f32{ .{ -6.4, 0.55 }, .{ 8.8, -0.5 } }) |end| {
+            var points: [17]V = undefined;
+            for (&points, 0..) |*p, k| {
+                const u = @as(f32, @floatFromInt(k)) / 16;
+                const x = std.math.lerp(0.35, end[1], u) + 0.05 * stage.noise(9 * u, end[0]);
+                const z = end[0] * u;
+                // From his harness, along the snow, and up to the other's.
+                p.* = .{ x, spot.height(x, z) + 0.02 + 0.95 * smooth(0.14, 0, u) + 0.95 * smooth(0.88, 1, u), z };
+            }
+            try line.tube(&points, &.{0.0055});
+        }
+        _ = try s.add(.{ 0.30, 0.42, 0.10 }, line);
         return;
     }
     s.keys = &.{ .{ .pitch = 14, .yaw = -8 }, .{ .frame = 122, .at = .{ 0, 0, 0.6 }, .pitch = 14, .yaw = -8 } };
@@ -213,7 +272,7 @@ pub fn snowVehicle(s: *Stage) !void {
             return x < -14 and z < -25;
         }
     };
-    s.sun(60, 40, .clear);
+    s.sun(-45, 40, .clear);
     if (try alps(s, -2076, 3450 + 8, 0)) |spot| {
         s.keys = try s.a.dupe(stage.Key, &.{ .{ .at = .{ 0, 1.45, 0 }, .pitch = 4, .roll = -4 }, .{ .frame = 58, .at = .{ 0.3, spot.height(0.3, -14) + 1.45, -14 }, .pitch = 4, .yaw = 8, .roll = -4 } });
         try firs(s, spot, 260, -42, -62, 34, struct {
@@ -221,7 +280,7 @@ pub fn snowVehicle(s: *Stage) !void {
                 return x < -14 and z < -30;
             }
         }.at);
-        if (!try s.use("sledge", .body, .{ .position = .{ 0.05, -1.45, -0.55 }, .scale = 1, .rotation = turned(0, 12, 0) })) try machine(s);
+        if (!try s.use("sledge", .body, .{ .position = .{ 0.05, -1.42, -0.95 }, .scale = 1, .rotation = turned(0, 16, 0) })) try machine(s);
         return;
     }
     s.keys = &.{ .{ .pitch = 10, .roll = -4 }, .{ .frame = 58, .at = .{ 0.4, 2.2, -7 }, .pitch = 10, .yaw = 8, .roll = -4 } };
@@ -306,6 +365,7 @@ pub fn steepFace(s: *Stage) !void {
             }
         }.at);
         _ = try wears(s, .night, "ski_blue", 45);
+        try throws(s, .{ 0, -1.45, -0.9 }, .{ 0.03, 0.045, -0.20 }, 0.05, 0.028, 420);
         return;
     }
     const pace = 0.29;
@@ -334,14 +394,16 @@ pub fn couloir(s: *Stage) !void {
             return -0.8 + 0.5 * stage.hills(x / 2, z / 2) + @min(7, 2.6 * @max(0, wall)) * smooth(3, 9, -z);
         }
     };
-    s.sun(-150, 45, fair);
-    if (try alps(s, -1131 + 14, 1462 - 3, 262)) |spot| {
+    s.sun(-95, 24, fair);
+    if (try alps(s, -1131 + 14, 1462 + 3.5, 257)) |spot| {
         try spot.over(s, 9, 10, 1.7, .{ .pitch = -52 }, struct {
             fn at(f: f32) [2]f32 {
                 return .{ 0, -0.005 * f * f };
             }
         }.at);
         _ = try wears(s, .pine, "ski_dark", 45);
+        s.environment.exposure -= 1.1; // all of it lies in the shade
+        try throws(s, .{ 0, -1.45, -0.8 }, .{ 0.02, 0.03, -0.12 }, 0.05, 0.028, 420);
         return;
     }
     const keys = try s.a.alloc(stage.Key, 9);
@@ -360,8 +422,16 @@ pub fn couloir(s: *Stage) !void {
 pub fn snowTow(s: *Stage) !void {
     s.sun(-32, 24, .clear);
     if (try alps(s, -2076, 3450 + 62, 20)) |spot| {
-        s.keys = try s.a.dupe(stage.Key, &.{ .{ .at = .{ 0, 0.75, 0 }, .pitch = -3 }, .{ .frame = 30, .at = .{ 0, spot.height(0, -14) + 0.75, -14 }, .pitch = -3 } });
-        try sled(s);
+        try spot.over(s, 11, 3, 0.95, .{ .pitch = -3 }, struct {
+            fn at(f: f32) [2]f32 {
+                return .{ 0, -14 * f / 30 };
+            }
+        }.at);
+        _ = try wears(s, .pine, null, 0);
+        s.lean = turned(0, 48, 0); // he sits, his legs ahead of him
+        // What the runners throw up on the left, between him and the sun.
+        try throws(s, .{ -1.6, -0.6, -3.5 }, .{ -0.05, 0.10, -0.10 }, 0.17, 0.05, 1200);
+        try tube(s);
         return;
     }
     s.keys = &.{ .{ .at = .{ 0, 0.75, 0 }, .pitch = -3 }, .{ .frame = 30, .at = .{ 0, 0.75, -14 }, .pitch = -3 } };
@@ -375,7 +445,7 @@ pub fn snowTow(s: *Stage) !void {
     try sled(s);
 }
 
-/// The tube he sits on, his arms, and the snow it throws up.
+/// The tube he sits on, his arms, and the snow it throws up, in plain shapes.
 fn sled(s: *Stage) !void {
     var cloud = s.shape();
     var i: i32 = 0;
@@ -385,10 +455,18 @@ fn sled(s: *Stage) !void {
         try cloud.ball(.{ -0.42 * far - 1.2 + 0.6 * stage.hash(i, 2), 0.2 + 0.28 * far * (0.5 + 0.5 * stage.hash(i, 3)), -far }, .{ size, size, size });
     }
     try s.hold(.{ 0.9, 0.91, 0.94 }, cloud);
-    var tube = s.shape();
-    try tube.ring(.{ 0, -0.72, -0.75 }, .{ 0, 1, 0 }, 0.34, 0.15);
-    try s.hold(.{ 0.35, 0.02, 0.05 }, tube);
+    try tube(s);
     try kit.arms(s, .{ 0.02, 0.09, 0.04 }, kit.black, .{ .{ -0.3, -0.5, -0.85 }, .{ 0.3, -0.5, -0.85 } });
+}
+
+fn tube(s: *Stage) !void {
+    var ring = s.shape();
+    try ring.ring(.{ 0, -0.62, -0.92 }, .{ 0, 1, 0 }, 0.31, 0.13);
+    var line = s.shape();
+    try line.tube(&.{ .{ 0, -0.5, -1.3 }, .{ 0, -0.6, -8 }, .{ 0, -0.25, -15 } }, &.{0.012});
+    try s.hold(kit.black, line);
+    _ = try s.use("sledge", .camera, .{ .position = .{ 0, -0.6, -17 }, .scale = 1, .rotation = turned(0, 3, 0) });
+    try s.hold(.{ 0.35, 0.02, 0.05 }, ring);
 }
 
 // On a knife of blown snow, skis off and in hand, white ridges to the sky.
@@ -408,8 +486,12 @@ pub fn cornice(s: *Stage) !void {
     };
     s.sun(-75, 34, fair);
     if (try alps(s, -959 + 15.8, 2387 - 24, 33)) |_| {
-        s.keys = &.{ .{ .at = .{ 0, 1.1, 0 }, .pitch = -9, .yaw = 2 }, .{ .frame = 71, .at = .{ 0.1, 1.1, -0.5 }, .pitch = -9, .yaw = 2 } };
-        _ = try wears(s, .night, "ski_wood", 20);
+        s.keys = &.{ .{ .at = .{ 0, 1.1, 0 }, .pitch = -25, .yaw = 2 }, .{ .frame = 71, .at = .{ 0.1, 1.1, -0.5 }, .pitch = -25, .yaw = 2 } };
+        _ = try wears(s, .night, null, 0);
+        for ([_]f32{ 0, 0.07 }) |up| _ = try s.use("ski_wood", .camera, .{ .position = .{ 0.62, -0.30 + up, -0.95 - 0.5 * up }, .scale = 1, .rotation = stage.times(turned(78, 8, 0), turned(0, 0, 62)) });
+        var strap = s.shape();
+        try strap.box(.{ 0.42, -0.36, -0.88 }, .{ 0.035, 0.30, 0.012 }, turned(0, 0, 14));
+        try s.hold(.{ 0.02, 0.5, 0.05 }, strap);
         return;
     }
     s.keys = &.{ .{ .pitch = -9, .yaw = 2 }, .{ .frame = 71, .at = .{ 0.1, 0, -0.5 }, .pitch = -9, .yaw = 2 } };
@@ -427,9 +509,15 @@ pub fn cornice(s: *Stage) !void {
 }
 
 /// Two great boulders a body's width apart at `z`, the snow on them and what has fallen between.
-fn slot(s: *Stage, spot: Spot, z: f32) !void {
-    for ([_][5]f32{ .{ -2.75, 0, 2.1, 80, -6 }, .{ 2.9, 0.4, 2.3, 250, 8 }, .{ 1.6, 3.2, 1.5, 20, 0 }, .{ -5.6, 1.5, 1.8, 140, 0 }, .{ 5.8, -1.2, 1.7, 300, 0 } }) |b| {
-        try boulder(s, .{ b[0], spot.height(b[0], z + b[1]) - 0.5, z + b[1] }, b[2], turned(b[3], b[4], 0));
+/// Two boulders with a way between them, `far` metres ahead and `right` of where he stands and looks at `t`, and others about.
+fn slot(s: *Stage, spot: Spot, t: f32, far: f32, right: f32) !void {
+    const e = s.eye(t);
+    const ahead = s.upright(e);
+    for ([_][4]f32{ .{ -4.55, 0, 3.0, 4 }, .{ 4.5, 0.6, 2.9, 176 }, .{ 1.2, -6.5, 1.5, 20 }, .{ -10.6, 1.5, 1.8, 140 }, .{ 10.8, -1.2, 1.7, 300 } }, 0..) |b, i| {
+        const p = e.at + bagel.math.rotate(ahead, .{ b[0] + right, 0, b[1] - far });
+        // The two stand as high as he does, whichever way the ground falls.
+        const y = @max(spot.height(p[0], p[2]) - 0.5, if (i < 2) e.at[1] - 3.1 else -1000);
+        try boulder(s, .{ p[0], y, p[2] }, b[2], stage.times(ahead, turned(b[3], 0, 0)));
     }
 }
 
@@ -448,19 +536,20 @@ pub fn pillowFall(s: *Stage) !void {
         }
     };
     s.sun(-120, 26, .{ .cirrus = 0.3, .cirrus_cover = 0.3 });
-    if (try alps(s, -276 + 45, 3444 - 55, 180)) |spot| {
+    if (try alps(s, 1204 + 22.7, -1196 + 32.1, 40)) |spot| {
         const down = [_][3]f32{ .{ 0, 0, 1.7 }, .{ 28, -5, 1.6 }, .{ 46, -10, 1.7 }, .{ 58, -13, 1.2 }, .{ 100, -14.5, 0.9 }, .{ 150, -16, 1.0 }, .{ 226, -16.6, 1.0 } };
         const looks = [_][2]f32{ .{ -8, 6 }, .{ -6, 6 }, .{ -25, 0 }, .{ -70, 0 }, .{ -35, 0 }, .{ -12, 0 }, .{ -12, 0 } };
         const keys = try s.a.alloc(stage.Key, down.len);
         for (keys, down, looks) |*k, d, l| k.* = .{ .frame = d[0], .at = .{ 0, spot.height(0, d[1]) + d[2], d[1] }, .pitch = l[0], .yaw = l[1] };
         s.keys = keys;
-        try slot(s, spot, -20);
+        try slot(s, spot, 200, 3, 0);
         try firs(s, spot, 160, 0, -60, 40, struct {
             fn at(_: f32, z: f32) bool {
-                return z < -34;
+                return z < -34 or z > 18;
             }
         }.at);
         _ = try wears(s, .night, "ski_dark", 15);
+        try throws(s, .{ 0, -1.4, -0.7 }, .{ 0, 0.02, -0.17 }, 0.04, 0.028, 480);
         return;
     }
     s.keys = &.{
@@ -487,11 +576,22 @@ pub fn pillowFall(s: *Stage) !void {
 
 // Out of the snow beside a rock with moss on it, and up at the gap he came down.
 pub fn rockGully(s: *Stage) !void {
-    s.sun(20, 35, .{ .cirrus = 0.3 });
+    s.sun(100, 40, .{ .cirrus = 0.3 });
     // The same slot, from below and looking back up.
-    if (try alps(s, -276 + 45, 3444 - 30, 0)) |spot| {
-        s.keys = &.{ .{ .at = .{ 0.2, 1.1, 0 }, .pitch = -6, .yaw = 4 }, .{ .frame = 143, .at = .{ 0.2, 1.2, 0.25 }, .pitch = -6, .yaw = 4 } };
-        try slot(s, spot, -5);
+    if (try alps(s, 1204 + 39.4, -1196 + 12.2, 220)) |spot| {
+        s.keys = &.{ .{ .at = .{ 0.2, 1.1, 0 }, .pitch = 6, .yaw = 4 }, .{ .frame = 143, .at = .{ 0.2, 1.2, 0.25 }, .pitch = 6, .yaw = 4 } };
+        try slot(s, spot, 40, 5.4, 0.9);
+        // What was dug out of it.
+        for ([_][]const u8{ "clod_a", "clod_b", "clod_c" }) |name| try s.app.setFinish(try s.model(name) orelse return, 0, all_snow);
+        const ahead = s.upright(s.eye(40));
+        for ([_][4]f32{ .{ -0.1, 2.0, 1.1, 0 }, .{ 0.65, 2.5, 1.2, 80 }, .{ 0.1, 2.9, 1.4, 200 }, .{ -0.75, 2.6, 0.9, 140 }, .{ 1.0, 3.4, 1.2, 300 }, .{ 1.35, 2.2, 0.8, 30 } }, 0..) |c, i| {
+            const p = bagel.math.rotate(ahead, .{ c[0], 0, -c[1] });
+            _ = try s.use(switch (i % 3) {
+                0 => "clod_a",
+                1 => "clod_b",
+                else => "clod_c",
+            }, .ground, .{ .position = .{ p[0], spot.height(p[0], p[2]) + 0.1, p[2] }, .scale = c[2], .rotation = turned(c[3], 0, 0) });
+        }
         return;
     }
     s.keys = &.{ .{ .pitch = -6, .yaw = 4 }, .{ .frame = 143, .at = .{ 0, 0.1, 0.25 }, .pitch = -6, .yaw = 4 } };
@@ -539,23 +639,24 @@ pub fn powderForest(s: *Stage) !void {
             return @abs(x) > half and z < 6;
         }
     };
-    s.sun(160, 28, .{ .cloud_cover = 0.3, .cloud_depth = 10, .cloud_height = 1500, .cloud_thickness = 500 });
-    if (try alps(s, -276, 3444 - 68, 172)) |spot| {
+    s.sun(85, 38, .{ .cloud_cover = 0.3, .cloud_depth = 10, .cloud_height = 1500, .cloud_thickness = 500 });
+    if (try alps(s, 1204 - 39.9, -1196 + 47.5, 40)) |spot| {
         try spot.over(s, 14, 10, 1.7, .{ .pitch = -24 }, struct {
             fn at(f: f32) [2]f32 {
                 return .{ 0.5 * @sin(f / 17), -0.34 * f };
             }
         }.at);
-        try firs(s, spot, 620, 0, -40, 62, struct {
+        try firs(s, spot, 1150, 0, -40, 62, struct {
             fn at(x: f32, z: f32) bool {
-                return @abs(x) > 3.4 + 7 * smooth(18, 40, -z) and spotless(x, z);
+                return @abs(x) > 2.7 + 6 * smooth(18, 40, -z) and spotless(x, z);
             }
             // None on the way to the pillows.
             fn spotless(x: f32, z: f32) bool {
-                return !(x < -28 and z < 0 and z > -40);
+                return !(x > 22 and x < 54 and z < -36 and z > -84);
             }
         }.at);
         _ = try wears(s, .teal, "ski_dark", 30);
+        try throws(s, .{ 0, -1.45, -0.9 }, .{ 0, 0.06, -0.30 }, 0.06, 0.03, 480);
         return;
     }
     const keys = try s.a.alloc(stage.Key, 14);

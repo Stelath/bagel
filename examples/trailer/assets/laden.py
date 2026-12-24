@@ -1,5 +1,6 @@
 """laden.py TREES.gltf TWIGS OUT_FOLDER NAME [VOXEL]: the snow that lies on each tree of a file, as NAME_a.glb and on, in the
-place of its tree; TWIGS is the material that catches it. laden.py ROCK.gltf boulder OUT_FOLDER: a boulder and its cap."""
+place of its tree; TWIGS is the material that catches it. laden.py ROCK.gltf boulder OUT_FOLDER: a boulder and its cap.
+laden.py clods OUT_FOLDER: lumps of snow to throw."""
 import json, os, sys
 import numpy as np
 from scipy.ndimage import gaussian_filter, map_coordinates
@@ -60,8 +61,8 @@ def boulder(path, out):
     def lumps(size, seed): a = cv2.GaussianBlur(np.random.default_rng(seed).normal(size=(k, k)).astype(np.float32), (0, 0), size); return a / a.std()
     # Pale crusts and black ones, in rounds that run together.
     pale = np.clip(6 * (0.8 * lumps(k / 90, 1) + 0.45 * lumps(k / 300, 2) + 0.3 * lumps(k / 900, 3) - 1.05), 0, 1)[..., None]; dark = np.clip(5 * (0.8 * lumps(k / 60, 4) + 0.5 * lumps(k / 400, 5) - 0.8), 0, 1)[..., None]
-    tone = (0.075 * grey ** 1.3)[..., None] * np.float32([1.0, 0.97, 0.86]) * (1 + 0.25 * lumps(k / 14, 6)[..., None])
-    tone = tone * (1 - pale) + pale * np.float32([0.19, 0.20, 0.15]) * grey[..., None] ** 0.6; tone = tone * (1 - dark) + dark * 0.018
+    tone = (0.13 * grey ** 1.3)[..., None] * np.float32([1.0, 0.97, 0.86]) * (1 + 0.25 * lumps(k / 14, 6)[..., None])
+    tone = tone * (1 - pale) + pale * np.float32([0.30, 0.31, 0.23]) * grey[..., None] ** 0.6; tone = tone * (1 - dark) + dark * 0.018
     rough = image(pbr['metallicRoughnessTexture']).copy(); rough[..., 2] = 0
     stone = {'color': glb.png(glb.srgb(tone)), 'normal': glb.png(image(m['normalTexture']).copy()), 'rough': glb.png(rough)}
     glb.write(f'{out}/boulder.glb', [(p, n, uv, t, stone)])
@@ -72,7 +73,18 @@ def boulder(path, out):
     glb.write(f'{out}/boulder_cap.glb', [(v, vn, v[:, [0, 2]], faces, {'factor': (0.86, 0.885, 0.91), 'roughness': 0.6})]); print('boulder', len(t), 'cap', len(faces))
 
 
+def clods(out):
+    """Lumps of thrown snow, about a metre across, as clod_a.glb to clod_c.glb."""
+    a = np.linspace(-0.8, 0.8, 36); z, y, x = np.meshgrid(a, a, a, indexing='ij'); d = a[1] - a[0]
+    for k in range(3):
+        r = np.random.default_rng(k); f = 0.42 - np.sqrt(x * x + y * y * 1.5 + z * z * 0.8)
+        for size, much in ((6, 0.9), (2.5, 0.16), (1.1, 0.05)): q = gaussian_filter(r.normal(size=f.shape), size); f = f + much * (0.13 if size == 6 else 1) * q / q.std()
+        f[[0, -1]] = f[:, [0, -1]] = f[:, :, [0, -1]] = -1
+        v, n, faces = nets(f, (-0.8,) * 3, d); glb.write(f'{out}/clod_{"abc"[k]}.glb', [(v, n, v[:, [0, 2]], faces, {'factor': (0.86, 0.885, 0.91), 'roughness': 0.6})]); print('clod', k, len(faces))
+
+
 if __name__ == '__main__':
+    if sys.argv[1] == 'clods': clods(sys.argv[2]); sys.exit()
     path, twigs, out = sys.argv[1:4]
     if twigs == 'boulder': boulder(path, out); sys.exit()
     name = sys.argv[4]; d = float(sys.argv[5]) if len(sys.argv) > 5 else 0.03

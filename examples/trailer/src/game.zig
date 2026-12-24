@@ -68,6 +68,7 @@ fn show(app: *bagel.App) !void {
         const s = stages[i].?;
         try app.setSea(s.sea);
         app.error_px = 1 - 0.7 * s.shot.bend; // the lens draws the middle that much larger
+        app.renderer.gi.enabled = s.bounce;
         app.cameraCut();
         showing = i;
     }
@@ -81,7 +82,7 @@ fn build(app: *bagel.App, i: usize) !*Stage {
     const s = try a.create(Stage);
     const shot = shots.all[i];
     const known: []const [4]f32 = std.mem.bytesAsSlice([4]f32, turns[0 .. turns.len / 16 * 16]);
-    s.* = .{ .app = app, .a = a, .shot = shot, .turns = if (known.len >= shots.frames) known[shot.from..shots.end(i)] else &.{} };
+    s.* = .{ .app = app, .a = a, .shot = shot, .number = i, .turns = if (known.len >= shots.frames) known[shot.from..shots.end(i)] else &.{} };
     s.environment.lens = .{ .distortion = shot.bend, .glare = 0.02, .shutter = 1.0 / 90.0, .corner_softness = 0.8 };
     s.environment.tone_curve = .agx_contrast;
     s.environment.grade.saturation = 1.1;

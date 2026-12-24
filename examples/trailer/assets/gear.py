@@ -197,8 +197,6 @@ def clothed(name, pose, hands=True):
     for side in 'LR':
         used, faces = cut('body', lambda i: BONE[i].endswith('.' + side) and BONE[i].startswith(('wrist', 'finger', 'metacarpal', 'lowerarm02')))
         glove = remeshed(posed[used], faces, 0.0075, 0.0035); parts[f'glove_{side}'] = glove
-        wrist, way = B.joint(f'wrist.{side}', pose), B.joint(f'lowerarm01.{side}', pose); way = (way - wrist) / np.linalg.norm(way - wrist)
-        parts[f'cuff_{side}'] = solid([pipe([wrist + way * q for q in (-0.02, 0.0, 0.03, 0.07, 0.10, 0.105)], [0.034, 0.04, 0.043, 0.052, 0.058, 0.052], 40)], subdivide=1)
         used, faces = cut('body', lambda i: BONE[i].endswith('.' + side) and (BONE[i].startswith(('foot', 'toe')) or BONE[i].startswith('lowerleg') and z[i] < 0.32))
         parts[f'boot_{side}'] = remeshed(posed[used], faces, 0.024, 0.007, 8)
     # A helmet and goggles, over a covered face.
@@ -258,6 +256,17 @@ def loft(rows):
     return np.concatenate([np.asarray(r, float) for r in rows]), [(a * k + i, a * k + i + 1, (a + 1) * k + i + 1, (a + 1) * k + i) for a in range(n - 1) for i in range(k - 1)]
 
 
+def pack():
+    """A climber's sack, its back at y = 0 and its middle at 0."""
+    def bag(centre, size, sag=0.0):
+        u = np.linspace(0, 2 * np.pi, 49)[:-1]; v = np.linspace(0, np.pi, 25); e = 0.45; power = lambda q: np.sign(q) * np.abs(q) ** e
+        p = np.array([[power(np.sin(b)) * power(np.cos(a)) * size[0] / 2, power(np.sin(b)) * power(np.sin(a)) * size[1] / 2 * (1 + sag * np.cos(b)), -power(np.cos(b)) * size[2] / 2] for b in v for a in u]) + centre
+        return p, [(k * 48 + i, k * 48 + (i + 1) % 48, (k + 1) * 48 + (i + 1) % 48, (k + 1) * 48 + i) for k in range(24) for i in range(48)]
+    strap = lambda x: pipe([(x, -0.03, 0.20), (x * 1.05, -0.12, 0.26), (x * 1.1, -0.26, 0.16), (x * 1.15, -0.25, -0.02), (x * 1.3, -0.06, -0.16)], 0.017, 10)
+    save('pack', bag=solid([bag((0, 0.12, 0), (0.33, 0.24, 0.62), -0.15)], subdivide=1), lid=solid([bag((0, 0.12, 0.34), (0.31, 0.26, 0.14)), bag((0, 0.27, -0.06), (0.24, 0.10, 0.36))], subdivide=1),
+         straps=solid([strap(0.12), strap(-0.12)] + [pipe([(x, 0.0, -0.18), (x, 0.253, -0.16), (x, 0.262, 0.0), (x, 0.255, 0.22), (x, 0.10, 0.425)], 0.008, 8) for x in (-0.10, 0.10)]), mat=solid([pipe([(-0.24, 0.14, -0.38), (0.24, 0.14, -0.38)], 0.065, 28)]))
+
+
 def sledge():
     """A snow machine for two, its bars over the origin, its nose towards -y, the snow at 0."""
     # Half widths, heights of the top and of the lower edge, and how square it is, from the bars to the nose.
@@ -290,5 +299,5 @@ def sledge():
     save('sledge', **parts)
 
 
-JOBS = dict(sledge=sledge, skier=lambda: clothed('skier', SKIING), climber=lambda: clothed('climber', CLIMBING), rider=lambda: clothed('rider', RIDING), ski=ski, pole=pole)
+JOBS = dict(pack=pack, sledge=sledge, skier=lambda: clothed('skier', SKIING), climber=lambda: clothed('climber', CLIMBING), rider=lambda: clothed('rider', RIDING), ski=ski, pole=pole)
 for job in ONLY or JOBS: JOBS[job]()

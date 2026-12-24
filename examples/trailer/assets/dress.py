@@ -75,18 +75,25 @@ def pole_parts(gear, side, shaft, grip, back):
 
 def person(gear, trousers, jacket, gloves, helmet):
     own = [part(gear['trousers'], trousers), part(gear['jacket'], jacket), part(gear['mask'], black), part(gear['helmet'], helmet), part(gear['lens'], glass), part(gear['frame'], black)]
-    for s in 'LR': own += [part(gear[f'glove_{s}'], gloves), part(gear[f'cuff_{s}'], gloves), part(gear[f'boot_{s}'], rubber)]
+    for s in 'LR': own += [part(gear[f'glove_{s}'], gloves), part(gear[f'boot_{s}'], rubber)]
     return own
+
+
+def sack(gear, bag, lid):
+    """A pack on his back, as far as his jacket goes."""
+    p, back = gear['jacket']['points'], load('pack'); p = p[np.abs(p[:, 0]) < 0.12]; up, low = (p[np.abs(p[:, 2] - z) < 0.02][:, 1].max() for z in (1.30, 1.00)); lean = np.arctan2(low - up, 0.30); c, s = np.cos(lean), np.sin(lean)
+    m = np.array([[1, 0, 0], [0, c, -s], [0, s, c]]); at = np.array([0, (up + low) / 2 - 0.01, 1.15]); go = dict(move=lambda q: q @ m.T + at, spin=lambda n: n @ m.T)
+    return [part(back['bag'], bag, **go), part(back['lid'], lid, **go), part(back['straps'], black, **go), part(back['mat'], made((0.02, 0.035, 0.05)), **go)]
 
 
 def wearer(name, gear, trousers, jacket, gloves, shaft):
     """What a camera on the front of his helmet sees of him, and the rest of him for his shadow: all but his arms, and each arm."""
     j = gear['joints']['points']; eye = j[8] + 0.165 * j[9] + [0, 0, 0.05]; off = dict(move=lambda p: p - eye)
     seen = lambda parts: [(p + (np.float32([-1, 1, 1]) * -eye[[0, 2, 1]]), n, uv, i, m) for p, n, uv, i, m in parts]
-    glb.write(f'{OUT}/{name}_legs.glb', [part(gear['trousers'], trousers, **off), part(gear['jacket'], jacket, keep=lambda r: np.abs(r[:, 0]) <= 0.21, **off), part(gear['mask'], black, **off), part(gear['helmet'], black, **off)] + [part(gear[f'boot_{s}'], rubber, **off) for s in 'LR'])
+    glb.write(f'{OUT}/{name}_legs.glb', [part(gear['trousers'], trousers, **off), part(gear['jacket'], jacket, keep=lambda r: np.abs(r[:, 0]) <= 0.21, **off), part(gear['helmet'], black, **off)] + [part(gear[f'boot_{s}'], rubber, **off) for s in 'LR'])
     for s, side in (('L', 'left'), ('R', 'right')):
         way = 1 if s == 'L' else -1
-        glb.write(f'{OUT}/{name}_{side}.glb', [part(gear['jacket'], jacket, keep=lambda r: r[:, 0] * way > 0.21, **off), part(gear[f'glove_{s}'], gloves, **off), part(gear[f'cuff_{s}'], gloves, **off)] + seen(pole_parts(gear, s, shaft, rubber, 0.35)))
+        glb.write(f'{OUT}/{name}_{side}.glb', [part(gear['jacket'], jacket, keep=lambda r: r[:, 0] * way > 0.21, **off), part(gear[f'glove_{s}'], gloves, **off)] + seen(pole_parts(gear, s, shaft, rubber, 0.35)))
     print(name, 'eye', eye.round(3), 'feet', (j[:2] - eye).round(3).tolist())
 
 
@@ -109,5 +116,5 @@ if __name__ == '__main__':
     m = load('sledge'); lacquer = made(BLACK, 'hard', 0.18); lamp = made((0.6, 0.6, 0.62), 'hard', 0.1, 0.6)
     glb.write(f'{OUT}/sledge.glb', [part(m['hood'], lacquer, 0.5), part(m['panel'], made((0.52, 0.10, 0.008), 'hard', 0.22), 0.5), part(m['vents'], rubber), part(m['screen'], glass, 0.5), part(m['lamps'], lamp), part(m['bar'], dark_metal), part(m['grips'], rubber), part(m['skis'], made((0.02, 0.10, 0.09), 'hard', 0.35), 0.3), part(m['arms'], steel, 0.3), part(m['seat'], hide)])
     climber = load('climber'); red, ochre = made((0.36, 0.018, 0.016)), made((0.42, 0.13, 0.012))
-    glb.write(f'{OUT}/climber.glb', person(climber, black, red, hide, made((0.55, 0.06, 0.015), 'hard', 0.35)))
-    glb.write(f'{OUT}/climber_ochre.glb', person(climber, ochre, ochre, hide, made((0.7, 0.7, 0.66), 'hard', 0.35)))
+    glb.write(f'{OUT}/climber.glb', person(climber, black, red, hide, made((0.55, 0.06, 0.015), 'hard', 0.35)) + sack(climber, made((0.30, 0.016, 0.014)), made((0.42, 0.42, 0.43))))
+    glb.write(f'{OUT}/climber_ochre.glb', person(climber, ochre, ochre, hide, made((0.7, 0.7, 0.66), 'hard', 0.35)) + sack(climber, made((0.32, 0.02, 0.03)), made((0.03, 0.03, 0.035))))

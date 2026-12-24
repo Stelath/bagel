@@ -17,8 +17,8 @@ Space stops and starts the film; the arrows go a shot back or on. `--view N` is 
 | Script | Makes |
 | --- | --- |
 | `alps.py` | The snowed-in range and its closer pieces, from survey heights as square numpy arrays |
-| `gear.py`, then `dress.py` | People in winter clothes, what a skier sees of himself, skis and poles |
-| `laden.py` | The snow on firs and rocks; `test_laden.py` tests it |
+| `gear.py`, then `dress.py` | People in winter clothes, what a skier sees of himself, skis and poles, a sledge, a pack |
+| `laden.py` | The snow on firs and rocks, and lumps to throw; `test_laden.py` tests it |
 
 The closer pieces are 160 m across. Their middles, in metres east and south of the range's, are where `src/snow.zig` has its shots:
 
@@ -28,7 +28,7 @@ The closer pieces are 160 m across. Their middles, in metres east and south of t
 | `face` | -136 | 1376 | steep face |
 | `crest` | -959 | 2387 | cornice |
 | `ridge` | 470 | -866 | summit ridge |
-| `wood` | -276 | 3444 | pillow fall, rock gully, powder forest |
+| `wood` | 1204 | -1196 | pillow fall, rock gully, powder forest |
 | `field` | -2076 | 3450 | snow vehicle, snow tow |
 
 From [Poly Haven](https://polyhaven.com/license) (CC0): `fir_sapling_medium`, `fir_tree_01`, `namaqualand_boulder_03`. From [ambientCG](https://ambientcg.com) (CC0): Snow006, Snow009A, Snow010A. The people are the MakeHuman project's base mesh (CC0) in clothes of our own.
