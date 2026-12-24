@@ -7,6 +7,8 @@ const game = @import("game");
 const Window = bagel.platform.Window;
 
 const bench_frames = 300;
+/// Drawn before those of a view with light indoors, untimed.
+const warm_frames = 90;
 const watchdog_seconds = 20;
 /// A driver that has not met the game yet compiles all its shaders before the first frame.
 const first_frame_seconds = 120;
@@ -81,6 +83,10 @@ pub fn main(init: std.process.Init) !u8 {
         }
         if (std.mem.eql(u8, args[i], "--sound")) {
             sound = true;
+            continue;
+        }
+        if (std.mem.eql(u8, args[i], "--times")) {
+            shot.times = true;
             continue;
         }
         if (std.mem.eql(u8, args[i], "--reference")) {
@@ -185,6 +191,10 @@ pub fn main(init: std.process.Init) !u8 {
     if (shot.key != null and (shot.path == null or shot.sequence == 0 or shot.look != null or !std.meta.eql(shot.move, [4]f32{ 0, 0, 0, 0 }))) return usage();
     if (sound and (shot.path == null or shot.sequence == 0 or shot.views.len > 1)) {
         std.debug.print("--sound writes FILE.wav beside --frame FILE.ppm --sequence N of one view\n", .{});
+        return 2;
+    }
+    if (shot.times and (shot.path == null or shot.sequence == 0 or shot.views.len > 1)) {
+        std.debug.print("--times writes how long each frame of --sequence N of one view took to --frame FILE.csv, and no pictures\n", .{});
         return 2;
     }
     const smoke = std.mem.eql(u8, mode, "--smoke");
@@ -373,10 +383,10 @@ const Breakdown = struct {
 /// written as FILE with its frame's number before the extension.
 /// `--reference` draws a 4x4 supersampled reference instead: 16 frames, each alone and at one point of a 4x4 grid in
 /// the pixel, averaged as displayed.
-const Shot = struct { key: ?bagel.Key = null, path: ?[]const u8 = null, views: []const u32 = &.{}, time: ?f32 = null, wind: ?f32 = null, look: ?[6]f32 = null, sequence: u32 = 0, stop: u32 = std.math.maxInt(u32), move: [4]f32 = @splat(0), reference: bool = false };
+const Shot = struct { key: ?bagel.Key = null, path: ?[]const u8 = null, views: []const u32 = &.{}, time: ?f32 = null, wind: ?f32 = null, look: ?[6]f32 = null, sequence: u32 = 0, stop: u32 = std.math.maxInt(u32), move: [4]f32 = @splat(0), reference: bool = false, times: bool = false };
 
 fn usage() u8 {
-    std.debug.print("the options are --smoke, --bench, --window, --size WIDTHxHEIGHT, --scale FRACTION, and --frame FILE.ppm with --view N[,N...], --look X,Y,Z,X,Y,Z, --time HOURS, --sequence N, --hold KEY, --stop FRAME, --move DX,DY,DZ,TURN, --sound and --reference, --quality auto|ultra|native|high|balanced|fast, --upscaler taa|metalfx|fsr|dlss, --wind 0..20, --handover METRES, --weather clear|partly|overcast|foggy_morning|after_rain for the frame and the benchmark; for diagnostics --passes, --split, --without occlusion|instances|clusters|frustum|cones|shadows|shadow-cache|contact-shadows|folds|soft-shadows|gi|screen-bounce|probes|rooms|meter|taa|canopy|water|ripples|live-water|grass|lens|grade, --tint-cascades, --error PIXELS, --switch PIXELS and --rays N, 0 for none; --time HOURS and --look also set the benchmark's time of day and camera, and --view N[,N...] the views it measures\n", .{});
+    std.debug.print("the options are --smoke, --bench, --window, --size WIDTHxHEIGHT, --scale FRACTION, and --frame FILE.ppm with --view N[,N...], --look X,Y,Z,X,Y,Z, --time HOURS, --sequence N, --hold KEY, --stop FRAME, --move DX,DY,DZ,TURN, --sound, --times and --reference, --quality auto|ultra|native|high|balanced|fast, --upscaler taa|metalfx|fsr|dlss, --wind 0..20, --handover METRES, --weather clear|partly|overcast|foggy_morning|after_rain for the frame and the benchmark; for diagnostics --passes, --split, --without occlusion|instances|clusters|frustum|cones|shadows|shadow-cache|contact-shadows|folds|soft-shadows|gi|screen-bounce|probes|rooms|meter|taa|canopy|water|ripples|live-water|grass|lens|grade, --tint-cascades, --error PIXELS, --switch PIXELS and --rays N, 0 for none; --time HOURS and --look also set the benchmark's time of day and camera, and --view N[,N...] the views it measures\n", .{});
     return 2;
 }
 
@@ -439,6 +449,7 @@ fn writeFrame(app: *bagel.App, device: *bagel.gpu.Device, io: std.Io, path: []co
     };
     app.renderer.taa.cut();
     if (app.renderer.taa.on and !shot.reference) for (0..15) |_| try app.render();
+    if (shot.times) return writeTimes(app, device, io, path, shot);
     const size = device.size();
     const average = try app.allocator.alloc(u8, @as(usize, size[0]) * size[1] * 4);
     defer app.allocator.free(average);
@@ -459,6 +470,35 @@ fn writeFrame(app: *bagel.App, device: *bagel.gpu.Device, io: std.Io, path: []co
         }
     }
     if (heard.len > 0) try writeWav(app.allocator, io, path, heard);
+    return 0;
+}
+
+/// `--times`: draws the sequence as play does, with nothing read back, and writes a line for each frame: milliseconds since the
+/// last one, on the graphics card (of the last frame it finished) and in the game's own code.
+fn writeTimes(app: *bagel.App, device: *bagel.gpu.Device, io: std.Io, path: []const u8, shot: Shot) !u8 {
+    const file = try std.Io.Dir.cwd().createFile(io, path, .{});
+    defer file.close(io);
+    var buffer: [1 << 12]u8 = undefined;
+    var writer = file.writer(io, &buffer);
+    const start = app.camera;
+    var last = bagel.platform.now();
+    var card: f64 = 0;
+    std.debug.print("times: begins\n", .{});
+    for (0..shot.sequence) |n| {
+        const began = bagel.platform.now();
+        if (shot.key) |key| {
+            app.input.setKey(@backingInt(key), n < shot.stop);
+            try game.update(app, if (n == 0) 0 else 1.0 / 60.0);
+        } else moveCamera(&app.camera, start, shot, n);
+        const updated = bagel.platform.now();
+        try app.render();
+        if (device.gpuTime()) |t| card = t * std.time.ms_per_s;
+        const now = bagel.platform.now();
+        try writer.interface.print("{d:.3},{d:.3},{d:.3}\n", .{ milliseconds(now - last), card, milliseconds(updated - began) });
+        last = now;
+    }
+    std.debug.print("times: ends\n", .{});
+    try writer.interface.flush();
     return 0;
 }
 
@@ -563,6 +603,8 @@ fn startBenchView(app: *bagel.App, v: u32, shot: Shot) !void {
         app.environment.exposure = app.environment.meteredExposure();
     }
     try app.loadWorld();
+    // Light indoors begins with every cell at once, which is not what a player's frames cost.
+    if (app.renderer.clipmap.rooms != null) for (0..warm_frames) |_| try app.render();
     app.renderer.cascades.redraws = 0;
     app.renderer.cascades.sweeps = 0;
 }

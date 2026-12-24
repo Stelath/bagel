@@ -373,7 +373,7 @@ pub const App = struct {
             else => 2,
         };
         self.renderer.gi.indoors = switch (quality) {
-            .ultra => .{ .stride = 2, .tile = 8, .turns = 1, .rays = 4, .lines = 4 },
+            .ultra => .{ .stride = 2, .tile = 8, .turns = 1, .rays = 4, .lines = 4, .ray_stride = 1 },
             // As many of them as at `high`, whose picture they are enough for.
             .native => .{ .stride = 4, .tile = 24 },
             .fast => .{ .stride = 4, .tile = 24 },
@@ -726,11 +726,8 @@ pub const App = struct {
             r.baked_instances.items[slot.index] = value;
             if (!r.stale) r.device.writeBuffer(r.stream.?.instances, slot.index * @sizeOf(Instance), std.mem.asBytes(&value));
             r.cascades.invalidate();
-            // What has no voxels is not in there: a leaf falls without the light around being worked out again.
-            if (r.detail.items[r.meshes.items[slot.mesh].baked].voxels) {
-                const b = r.baked.items[r.meshes.items[slot.mesh].baked].bounds;
-                r.clipmap.moved(.{ sphereOf(b, last), sphereOf(b, value) });
-            }
+            const b = r.baked.items[r.meshes.items[slot.mesh].baked].bounds;
+            r.clipmap.moved(.{ sphereOf(b, last), sphereOf(b, value) }, r.detail.items[r.meshes.items[slot.mesh].baked].voxels);
         }
     }
 

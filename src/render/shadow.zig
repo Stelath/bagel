@@ -8,7 +8,7 @@
 //! casters whose sphere, swept `sweep_metres` down the sun, reaches the camera's view, a little widened, and
 //! skips those wholly inside the finer cascade's square, whose receivers never read it.
 //!
-//! A cascade is redrawn only when its centre, snapped to a sixteenth of its radius, the sun, the world, or the
+//! A cascade is redrawn only when its centre, snapped to a fifteenth of its radius, the sun, the world, or the
 //! camera's view past the widened region moves, at most one a frame; the first frame draws all four. The
 //! terrain is not drawn into the cascades: its heights are swept into the fifth layer when the sun moves
 //! (shaders/terrainshadow.slang). Casters are drawn without wind, their depth's lowest bit telling which give way to
@@ -38,7 +38,8 @@ pub const Reach = struct {
     }
 };
 /// A cascade's centre moves in steps of this share of its radius.
-const snap = 1.0 / 16.0;
+/// 64 texels of a square that is a step wider than its radius: whole ones, so an edge keeps its steps as the square moves on.
+const snap = 1.0 / 15.0;
 const error_texels = 4;
 /// The width the voxel selection takes for a pixel: it picks voxels of one to two, so splats of 2 to 4 texels.
 const voxel_texels = 2;
@@ -381,7 +382,9 @@ pub const Cascades = struct {
             if (r.stream.?.instance_count > 0) try c.drawCascades(r, frame, view, l, &p);
         }
         p.contact = @intFromBool(lit and r.shadows.contact);
-        p.folds = @intFromBool(r.shadows.folds and r.gi.enabled and r.gi.rooms);
+        // Rays find what stands close by themselves.
+        const traced = if (r.clipmap.rooms) |x| x.rays != null and r.gi.rays > 0 else false;
+        p.folds = @intFromBool(r.shadows.folds and r.gi.enabled and r.gi.rooms and !traced);
         if (p.contact + p.folds > 0) try c.drawNear(r, frame, size, &p);
         d.writeBuffer(r.sky.shadows.params, 0, std.mem.asBytes(&p));
     }
@@ -667,6 +670,7 @@ test "a cascade's square holds the eye near its centre and the heights it spans 
         const eye: math.Vec3 = .{ 10, 50, -20 };
         const s = square(l, eye, k, if (k == 0) .{ .near = 3, .far = 250 } else .{}, 0, 200);
         const at = math.mulVec(s.view_proj, .{ eye[0], eye[1], eye[2], 1 });
+        try std.testing.expectApproxEqRel(@as(f32, 64), (s.radius - s.radius / (1 + snap)) / s.texel, 1e-4);
         // Within half a snap step of the centre, of a square a step wider than the radius.
         try std.testing.expect(@abs(at[0]) <= 0.5 * snap / (1 + snap) + 1e-5 and @abs(at[1]) <= 0.5 * snap / (1 + snap) + 1e-5);
         try std.testing.expect(at[2] > 0 and at[2] < 1);

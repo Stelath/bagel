@@ -36,16 +36,6 @@ uint lookSlot(uint frame) {
     return (frame & 1) * LOOK_MAX;
 }
 
-/// The direction of a point of the unit square, areas kept (Clarberg 2008).
-float3 wayAt(float2 u) {
-    float2 q = 2 * u - 1;
-    float s = 1 - (abs(q.x) + abs(q.y));
-    float r = 1 - abs(s);
-    float phi = r == 0 ? 0 : ((abs(q.y) - abs(q.x)) / r + 1) * PI / 4;
-    float c = r * sqrt(max(2 - r * r, 0));
-    return float3((q.x < 0 ? -1 : 1) * cos(phi) * c, (q.y < 0 ? -1 : 1) * sin(phi) * c, (s < 0 ? -1 : 1) * (1 - r * r));
-}
-
 /// The R2 sequence (Roberts 2018), its terms taken in turn.
 float2 r2(uint i) {
     return frac(float(i & 0xffff) * float2(0.7548777, 0.5698403));
@@ -235,6 +225,7 @@ void cs_look(uint3 id : SV_DispatchThreadID) {
         ways[at] = old;
         return;
     }
+    Kept kept;
     RoomRay ray = { float3(0), 1, 0 };
     bool clear = true;
     for (uint i = 0; i < 3 && ray.kept > 0; i++) {
@@ -244,7 +235,14 @@ void cs_look(uint3 id : SV_DispatchThreadID) {
         if (is != HIDDEN) continue;
         ray.kept = 0;
         ray.t = NEAR_STEPS[i];
-        float3 q = view.eye.xyz + relativeAt(view, shown, depth.Load(int3(shown, 0)));
+        float3 seen = relativeAt(view, shown, depth.Load(int3(shown, 0)));
+        float3 q = view.eye.xyz + seen;
+        float3 front = planeNormal(depth, view, shown, seen);
+        if (dot(front, d) > 0) {
+            // It meets the back of that, as under a table: not the light on its top.
+            ray.light = roomLight(kept, rooms, q, -front, -d).rgb * (0.5 / PI);
+            continue;
+        }
         float4 clip = mul(params.last_view_proj, float4(q - params.last_eye.xyz, 1));
         float2 uv = clip.xy / clip.w * float2(0.5, -0.5) + 0.5;
         if (params.history != 0 && clip.w > 0 && all(uv > 0) && all(uv < 1)) ray.light = last_lit.Load(int3(int2(uv * params.scene), 0)).rgb;
@@ -252,8 +250,7 @@ void cs_look(uint3 id : SV_DispatchThreadID) {
     // Out of the cell the surface itself lies in, and of those that what stands beside it fills but the picture sees past:
     // towards the eye, since that way is open for certain. Along the normal it could come out behind a door.
     float3 back = (view.eye.xyz - p.at) / p.far;
-    float3 from = p.at + min(0.6 * ROOM_SIDES[0] / max(dot(n, back), 0.25), 0.5 * p.far) * back + (clear ? NEAR_STEPS[2] : 0) * d;
-    Kept kept;
+    float3 from = p.at + min(0.6 * max(roomSide(rooms, p.at), ROOM_SIDES[0]) / max(dot(n, back), 0.25), 0.5 * p.far) * back + (clear ? NEAR_STEPS[2] : 0) * d;
     if (ray.kept > 0) ray = traceRoom(kept, rooms, 0, from, d, true, sunLight(params));
     float3 light = ray.light;
     float t = ray.t;
@@ -341,8 +338,10 @@ void cs_share(uint3 id : SV_DispatchThreadID) {
     float plain = 0; // the share of the lookouts about it that stand on the same plane
     float frames = 0; // of light they have together
     float3 middle = 0; // of them all
-    for (uint k = 0; k < LOOK_SLOTS * ABOUT * ABOUT; k++) {
-        int2 c = tile + int2(k / LOOK_SLOTS % ABOUT, k / LOOK_SLOTS / ABOUT) - int(ABOUT / 2);
+    // Where rays carry the light those next to it do.
+    const uint about = params.on == 3 ? 1 : ABOUT;
+    for (uint k = 0; k < LOOK_SLOTS * about * about; k++) {
+        int2 c = tile + int2(k / LOOK_SLOTS % about, k / LOOK_SLOTS / about) - int(about / 2);
         if (any(c < 0) || any(c >= size)) continue;
         uint i = LOOK_SLOTS * uint(c.y * size.x + c.x) + k % LOOK_SLOTS;
         Place q = places[slot + i];
@@ -350,7 +349,7 @@ void cs_share(uint3 id : SV_DispatchThreadID) {
         float off = abs(dot(q.at - p.at, n)) / (0.02 + 0.004 * p.far);
         float w = i == id.x ? 1 : saturate(1.5 - off) * smoothstep(0.7, 0.95, dot(unpackUnit(q.facing), n));
         if (w <= 0) continue;
-        plain += w / (ABOUT * ABOUT);
+        plain += w / (about * about);
         frames += w * float(q.count);
         middle += w * (q.at - p.at);
         others[count] = (slot + i) * LOOK_WAYS;
@@ -364,6 +363,8 @@ void cs_share(uint3 id : SV_DispatchThreadID) {
     Sides sides = {};
     float whole[6] = {}; // what each side has of ways, and of those none looked
     float blind[6] = {};
+    float bright[LOOK_WAYS];
+    float all = 0;
     for (uint way = 0; way < LOOK_WAYS; way++) {
         float3 d = wayAt((float2(way % LOOK_SIDE, way / LOOK_SIDE) + 0.5) / LOOK_SIDE);
         float3 sum = 0;
@@ -379,6 +380,8 @@ void cs_share(uint3 id : SV_DispatchThreadID) {
             total += w;
         }
         sum /= max(total, 1e-9);
+        all += luminance(sum) * max(dot(d, n), 0);
+        bright[way] = all;
         for (uint i = 0; i < 6; i++) {
             float c = max(dot(d, axes[i]), 0);
             whole[i] += c;
@@ -389,19 +392,23 @@ void cs_share(uint3 id : SV_DispatchThreadID) {
         float over = total > 0 ? smoothstep(0, 0.3, dot(d, n)) * 4 * PI / LOOK_WAYS : 0;
         for (uint i = 0; i < 2; i++) sides.slope[i] += sum * over * dot(d, axes[2 + 2 * i]);
     }
+    // Where rays are best sent from here (`Guide` in shaders/gi.slang).
+    uint guide[LOOK_WAYS / 4] = {};
+    for (uint way = 0; way < LOOK_WAYS && all > 0; way++) guide[way >> 2] |= uint(255 * bright[way] / all + 0.5) << 8 * (way & 3);
+    for (uint i = 0; i < LOOK_WAYS / 16; i++) looks[LOOK_WORDS * id.x + 10 + i] = asfloat(uint4(guide[4 * i], guide[4 * i + 1], guide[4 * i + 2], guide[4 * i + 3]));
     float3 e = PI * sides.on[0] / max(whole[0] - blind[0], 1e-3);
     float narrow = 1 - smoothstep(0.15, 0.35, plain);
     // Below the surface lies the surface: a dent in it sees about half of what arrives there sent back. Behind a pipe or a
     // rail lies more of the room.
     for (uint i = 1; i < 6; i++) sides.on[i] = PI * (sides.on[i] + blind[i] * lerp(0.5, 1, narrow) / PI * e) / max(whole[i], 1e-3);
     sides.on[0] = e;
-    looks[LOOK_WORDS * id.x + 1].w = frames / (plain * ABOUT * ABOUT);
+    looks[LOOK_WORDS * id.x + 1].w = frames / (plain * about * about);
     // The cells' light is the steadier: on a plain wall, where it is about the same, as bright as that. Where all is new in
     // sight the lookouts' few rays are only noise, and the cells have known the place for long.
     Kept kept;
     float unsure = saturate(1 - frames / LOOK_ENOUGH);
     // Asked about the middle of them: beside an edge the cells cannot tell its two sides apart.
-    float4 near = roomLight(kept, rooms, p.at + middle / (plain * ABOUT * ABOUT), n, normalize(view.eye.xyz - p.at), ROOM_ANY);
+    float4 near = roomLight(kept, rooms, p.at + middle / (plain * about * about), n, normalize(view.eye.xyz - p.at), ROOM_ANY);
     // Faces shut up inside a wall tell nothing of what stands before it.
     if (luminance(near.rgb) <= rooms.shut) near.w = 0;
     float guess = near.w * unsure;

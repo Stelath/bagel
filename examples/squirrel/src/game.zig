@@ -49,18 +49,15 @@ fn onPath(along: f32, over: f32) V {
     return .{ p[0], layout.ground(p[0], p[2]) + over, p[2] };
 }
 
-var me: Squirrel = .{ .at = views[0].eye };
-var yaw: f32 = 0;
-var pitch: f32 = 0;
+var me: Squirrel = undefined;
 /// From where its eye would be to where the view has it; gone once it moves.
 var held_off: V = @splat(0);
 var shown: ?u32 = null;
 var paws: Paws = .{};
 var limbs: Paws.Limbs = undefined;
-/// Where its eye was a frame ago.
-var last: V = @splat(0);
 var pressed: std.EnumSet(bagel.Key) = .empty;
-var acorn: struct { id: bagel.InstanceId, at: V, carried: bool = false, tipped: f32 = 1.35 } = undefined;
+/// The acorn, where it lies, and how far it has come from there into its paws: 0 to 1.
+var acorn: struct { id: bagel.InstanceId, at: V, lies: V, carried: bool = false, lifted: f32 = 0, tipped: f32 = 1.35 } = undefined;
 
 const Falling = struct { id: bagel.InstanceId, from: V, phase: f32, drop: f32 };
 var falling: [70]Falling = undefined;
@@ -73,7 +70,8 @@ var clock: f32 = 0;
 pub fn init(app: *bagel.App) !void {
     const loose = try wood.grow(app);
     const p = layout.acorn;
-    acorn = .{ .id = try app.addInstance(loose.acorn, place.still), .at = .{ p[0], layout.ground(p[0], p[2]) + 0.0125, p[2] } };
+    const lies: V = .{ p[0], layout.ground(p[0], p[2]) + 0.0125, p[2] };
+    acorn = .{ .id = try app.addInstance(loose.acorn, place.still), .at = lies, .lies = lies };
     var seed: std.Random.DefaultPrng = .init(4);
     const random = seed.random();
     for (loose.leaves, 0..) |leaf, k| {
@@ -122,16 +120,28 @@ pub fn init(app: *bagel.App) !void {
 }
 
 fn look(v: View) void {
-    me = .{ .at = v.eye, .airborne = v.leaps };
-    if (!v.leaps) me.move(@splat(0), 1, 0.01);
-    held_off = v.eye - me.head();
-    const way = unit(v.to - v.eye);
-    yaw = std.math.atan2(way[2], way[0]);
-    pitch = std.math.asin(way[1]);
+    me = if (v.leaps) .{ .at = v.eye, .rides = v.eye, .over = v.eye, .airborne = true } else .init(v.eye);
+    me.ahead = unit(v.to - v.eye);
+    me.front = me.ahead;
+    held_off = v.eye - me.sees().at;
     acorn.carried = v.carries;
     acorn.tipped = v.tipped;
-    last = v.eye;
-    paws.cut(.{ .eye = v.eye, .ahead = way, .up = if (v.leaps) .{ 0, 1, 0 } else me.up, .airborne = v.leaps, .tucked = layout.length(v.eye - layout.hole.room) < 0.17, .holds = if (v.carries) held(v.eye, way) else null });
+    acorn.lifted = if (v.carries) 1 else 0;
+    acorn.at = if (v.carries) held(me.sees()) else acorn.lies;
+    paws.cut(body());
+}
+
+/// What its arms go by.
+fn body() Paws.Body {
+    var b = me.body();
+    b.eye += held_off;
+    b.tucked = inside(b.eye);
+    if ((acorn.carried or acorn.lifted > 0.3) and layout.length(acorn.at - b.eye) < 0.18) b.holds = acorn.at;
+    return b;
+}
+
+fn inside(at: V) bool {
+    return layout.length(at - layout.hole.room) < 0.17;
 }
 
 /// Metres to the first wood `ahead` of `at`.
@@ -145,9 +155,9 @@ fn sees(at: V, ahead: V) f32 {
     return far;
 }
 
-/// Where the acorn is while it is carried by one at `at` that looks `ahead`.
-fn held(at: V, ahead: V) V {
-    return at + ahead * splat(0.0605) - unit(cross(unit(cross(ahead, .{ 0, 1, 0 })), ahead)) * splat(0.011);
+/// Where the acorn is while it is carried.
+fn held(e: Squirrel.Eye) V {
+    return e.at + held_off + e.ahead * splat(0.0605) - e.up * splat(0.011);
 }
 
 fn once(in: *const bagel.Input, key: bagel.Key) bool {
@@ -172,73 +182,64 @@ pub fn update(app: *bagel.App, dt0: f32) !void {
         if (in.held(.left)) app.environment.time_of_day = @max(5, app.environment.time_of_day - dt);
         if (in.held(.right)) app.environment.time_of_day = @min(20, app.environment.time_of_day + dt);
         app.environment.exposure = app.environment.meteredExposure();
-        if (in.buttonHeld(.right)) {
-            yaw += in.mouse_delta[0] * 0.003;
-            pitch = std.math.clamp(pitch - in.mouse_delta[1] * 0.003, -1.45, 1.45);
-        }
-    }
-    const ahead: V = .{ @cos(pitch) * @cos(yaw), @sin(pitch), @cos(pitch) * @sin(yaw) };
-    const side = unit(cross(ahead, .{ 0, 1, 0 }));
-    if (app.bench_view == null) {
+        if (in.buttonHeld(.right)) me.look(0.003 * in.mouse_delta[0], -0.003 * in.mouse_delta[1]);
         var want: V = @splat(0);
-        if (in.held(.w)) want += ahead;
-        if (in.held(.s)) want -= ahead;
-        if (in.held(.d)) want += side;
-        if (in.held(.a)) want -= side;
-        if (once(in, .space)) me.leap(ahead);
-        me.move(want, if (in.held(.left_shift)) 2.2 else 1, dt);
+        const right = unit(cross(me.ahead, me.crown));
+        if (in.held(.w)) want += me.ahead;
+        if (in.held(.s)) want -= me.ahead;
+        if (in.held(.d)) want += right;
+        if (in.held(.a)) want -= right;
+        if (once(in, .space)) me.leap(me.ahead);
+        me.move(want, if (in.held(.left_shift)) Squirrel.hurry else 1, dt);
         if (me.airborne or dot(want, want) > 0) held_off *= splat(@exp(-6 * dt));
     }
     // White, and as much less than the sun whatever the hour.
     lamps[0].light = V{ 0.0032, 0.0037, 0.0054 } * app.environment.sunLight(0);
-    const at = me.head() + held_off;
+    const sight = me.sees();
+    const at = sight.at + held_off;
+    const ahead = sight.ahead;
+    const side = unit(cross(ahead, sight.up));
     app.camera.position = at;
-    app.camera.target = app.camera.position + ahead * splat(16);
+    app.camera.target = at + ahead * splat(16);
+    app.camera.up = sight.up;
 
-    const inside = layout.length(at - layout.hole.room) < 0.17;
     if (once(in, .e)) {
         if (acorn.carried) {
             acorn.carried = false;
-            acorn.at = at + ahead * splat(0.05);
+            acorn.lies = at + ahead * splat(0.05);
             // It rolls to where it lies.
             for (0..400) |_| {
-                if (layout.distance(acorn.at) < 0.0125) break;
-                acorn.at[1] -= 0.004;
+                if (layout.distance(acorn.lies) < 0.0125) break;
+                acorn.lies[1] -= 0.004;
             }
-            for (0..20) |_| acorn.at += layout.normal(acorn.at) * splat(0.0125 - layout.distance(acorn.at));
+            for (0..20) |_| acorn.lies += layout.normal(acorn.lies) * splat(0.0125 - layout.distance(acorn.lies));
         } else if (layout.length(acorn.at - at) < 0.6) acorn.carried = true;
     }
-    if (acorn.carried) {
-        const over = cross(side, ahead);
-        acorn.at = held(at, ahead);
-        const axis = over * splat(@cos(acorn.tipped)) + ahead * splat(@sin(acorn.tipped));
-        try app.updateInstance(acorn.id, frame(acorn.at, side, axis, cross(side, axis), 1));
-    } else try app.updateInstance(acorn.id, stand(acorn.at, unit(.{ -0.86, 0.20, -0.44 }), 0, 1));
+    acorn.lifted = std.math.clamp(acorn.lifted + (if (acorn.carried) @as(f32, 2) else -2) * dt, 0, 1);
+    // Its paws reach it before it leaves the ground.
+    const lifts = layout.smooth(0.3, 1, acorn.lifted);
+    acorn.at = acorn.lies + (held(sight) - acorn.lies) * splat(lifts);
+    // The way its cup points and one side of it, as it lies and as it is held.
+    const lying = [2]V{ unit(.{ -0.86, 0.20, -0.44 }), unit(.{ -0.44, 0, 0.86 }) };
+    const axis = unit(lying[0] + (sight.up * splat(@cos(acorn.tipped)) + ahead * splat(@sin(acorn.tipped)) - lying[0]) * splat(lifts));
+    const beside = lying[1] + (side - lying[1]) * splat(lifts);
+    const across = unit(beside - axis * splat(dot(beside, axis)));
+    try app.updateInstance(acorn.id, frame(acorn.at, across, axis, cross(across, axis), 1));
 
-    const body: Paws.Body = .{
-        .eye = at,
-        .ahead = ahead,
-        .up = if (me.airborne) .{ 0, 1, 0 } else me.up,
-        .velocity = if (me.airborne or dt == 0) @splat(0) else (at - last) / splat(dt),
-        .airborne = me.airborne,
-        .tucked = inside,
-        .holds = if (acorn.carried) acorn.at else null,
-    };
-    last = at;
     // The eye is sharp where it looks, a hand's breadth away at the nearest, but past an acorn held up tip first.
     // Deep in the hollow it looks at the door's rim, not through it.
-    const door: f32 = if (inside) layout.length(at - layout.axis(layout.hole.y) - V{ layout.radius(layout.hole.y, 0), 0, 0 }) else 0;
+    const door: f32 = if (inside(at)) layout.length(at - layout.axis(layout.hole.y) - V{ layout.radius(layout.hole.y, 0), 0, 0 }) else 0;
     const looks_at = acorn.carried and acorn.tipped > 0;
     const near = 1 / std.math.clamp(if (looks_at) layout.length(acorn.at - at) else if (acorn.carried) 0.45 else if (door > 0.15) door else sees(at, ahead), 0.055, 12);
     const lens = &app.environment.lens;
     // Its pupil: wide in the dark and on what it holds, narrow in a leap.
-    lens.aperture = if (looks_at) 0.0022 else if (me.airborne) 0.0007 else if (inside) 0.0028 else 0.0017;
+    lens.aperture = if (looks_at) 0.0022 else if (me.airborne) 0.0007 else if (inside(at)) 0.0028 else 0.0017;
     // Deep in the dark of the hollow it lets the wood outside go white.
-    const lift: f32 = if (inside) 0.8 + 2.8 * std.math.clamp((lamps[0].position[0] - at[0]) / 0.226, 0, 1) else 0.8;
+    const lift: f32 = if (inside(at)) 0.8 + 2.8 * std.math.clamp((lamps[0].position[0] - at[0]) / 0.226, 0, 1) else 0.8;
     app.environment.exposure_compensation = if (app.bench_view != null) lift else std.math.lerp(app.environment.exposure_compensation, lift, 1 - @exp(-4 * dt));
     lens.focus = if (app.bench_view != null) 1 / near else 1 / std.math.lerp(1 / lens.focus, near, 1 - @exp(-7 * dt));
-    paws.update(body, dt);
-    try limbs.show(app, paws, body);
+    paws.update(body(), dt);
+    try limbs.show(app, paws, body());
 
     for (&falling) |*f| {
         // Round and round from the crowns to the ground, rocking as it goes.

@@ -410,7 +410,9 @@ pub const Gi = extern struct {
     tile: u32,
     turns: u32,
     lines: u32,
-    _: u32 = 0,
+    gloss_factor: u32,
+    at: [2]i32,
+    last_at: [2]i32 = @splat(0),
 };
 
 /// Mirrors `Rooms` in shaders/rooms.slang.

@@ -48,3 +48,23 @@ float3 surfaceNormal(Texture2D<float> depth, View view, int2 px, float3 local) {
     if (dot(n, -local) < 0) n = -n;
     return n;
 }
+
+/// The same for flat things with sharp edges, across the neighbour on each axis that lies on the pixel's own plane: along one
+/// depth is linear on screen, whatever the slant, where the nearer neighbour may lie past an edge.
+float3 planeNormal(Texture2D<float> depth, View view, int2 px, float3 local) {
+    float d = depth.Load(int3(px, 0));
+    float3 ways[2];
+    [unroll] for (int k = 0; k < 2; k++) {
+        int2 o = int2(1 - k, k);
+        int2 most = int2(view.size) - 1;
+        float2 near = float2(depth.Load(int3(max(px - o, int2(0)), 0)), depth.Load(int3(min(px + o, most), 0)));
+        float2 far = float2(depth.Load(int3(max(px - 2 * o, int2(0)), 0)), depth.Load(int3(min(px + 2 * o, most), 0)));
+        float2 bend = abs(far - 2 * near + d);
+        bool before = bend.x < bend.y;
+        float3 there = relativeAt(view, before ? px - o : px + o, max(before ? near.x : near.y, view.near / NO_SURFACE));
+        ways[k] = before ? local - there : there - local;
+    }
+    float3 n = normalize(cross(ways[1], ways[0]));
+    if (!(dot(n, n) > 0.5)) n = normalize(-local);
+    return dot(n, -local) < 0 ? -n : n;
+}

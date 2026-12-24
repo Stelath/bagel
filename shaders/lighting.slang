@@ -274,7 +274,7 @@ float crownLight(float3 p, uint cascade, float fallback) {
 float3 leafIndirect(float3 ambient, float openness) {
     float3 among = ambient * (DEEP_LEAF + 0.73 * openness);
     // Deep in a crown that light has been through leaves, which keep its blue. With light indoors the gathered light tells.
-    return gi.on == 2 ? among : among * lerp(float3(1.10, 1.0, 0.62), float3(1), openness);
+    return gi.on >= 2 ? among : among * lerp(float3(1.10, 1.0, 0.62), float3(1), openness);
 }
 
 /// How many times over the light that gets in among thin sheets of `albedo` counts there, as they pass it on to each
@@ -476,22 +476,23 @@ float3 answer<A : ISurface>(Surface s, float2 uv, float3 v, float gloss, float2 
         float4 found = giOn(s.position, uv, leaf || s.cloth, s.foliage ? 0 : s.geo);
         float3 e = found.rgb;
         float kept = giKept(e, a.light);
-        a.light = leaf ? e * passedOn(s.base_color * (1 - s.metallic), kept) : e;
+        a.light = leaf && gi.on != 3 ? e * passedOn(s.base_color * (1 - s.metallic), kept) : e;
         a.open *= kept;
         // With reflections of its own a smooth surface mirrors those and a rough one the light about it.
-        if (gi.on == 2 && !leaf) {
+        if (gi.on >= 2 && !leaf) {
             float smooth = 1 - smoothstep(0.2, 0.45, s.roughness - 0.1 * s.metallic);
             if (s.cloth) a.open = 0.5 * e;
             else if (s.foliage) a.open = e;
             else {
-                // The light was gathered for the surface without its bumps; those and a rough mirror look elsewhere.
-                float3x3 ways = { s.round, n, reflect(-v, n) };
+                // The light was gathered for the surface without its bumps, by rays for the very triangle; those and a rough
+                // mirror look elsewhere.
+                float3x3 ways = { gi.on == 3 ? faceforward(s.geo, -v, s.geo) : s.round, n, reflect(-v, n) };
                 float2 turned = giTurned(s.position, uv, ways, found);
                 a.light = e * turned[0];
                 a.open = e * turned[1];
             }
             if (smooth > 0) {
-                float4 mirrored = giGloss(s.position, uv, s.geo, smoothstep(0.04, 0.12, s.bend * float(gi.factor)));
+                float4 mirrored = giGloss(s.position, uv, s.geo, smoothstep(0.04, 0.12, s.bend * float(gi.gloss_factor)));
                 a.open = lerp(a.open, PI * mirrored.rgb, smooth * mirrored.w);
             }
             a.light *= inFold(contact.y, s.base_color * (1 - s.metallic));
@@ -499,7 +500,8 @@ float3 answer<A : ISurface>(Surface s, float2 uv, float3 v, float gloss, float2 
             a.open *= saturate(pow(saturate(dot(n, v)) + contact.y, exp2(-16 * s.roughness * s.roughness - 1)) - 1 + contact.y);
         }
     }
-    if (s.foliage) {
+    // Rays have met the leaves about it, which else are guessed at.
+    if (s.foliage && gi.on != 3) {
         float3 inside = sqrt(crown);
         if (shadow.count > 0) inside = leafIndirect(inside, crownLight(at, cascade, beyond));
         a.light *= inside;

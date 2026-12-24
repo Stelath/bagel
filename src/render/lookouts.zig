@@ -13,7 +13,7 @@ const sky = @import("sky.zig");
 const slots = 2;
 const most = 160 * 90 * slots;
 const ways = 64;
-const words = 10;
+const words = 14;
 
 fn tileOf(scene: [2]u32, least: u32) u32 {
     return @max(least, std.math.divCeil(u32, scene[0], 160) catch unreachable, std.math.divCeil(u32, scene[1], 90) catch unreachable);
@@ -81,8 +81,8 @@ pub const Lookouts = struct {
     }
 
     /// Finds the frame's light, once the cells have theirs and the indirect light's uniform is written.
-    pub fn draw(self: *const Lookouts, r: *render.Renderer, frame: *gpu.Frame, scene: [2]u32) void {
-        const side = tileOf(scene, r.gi.indoors.tile);
+    pub fn draw(self: *const Lookouts, r: *render.Renderer, frame: *gpu.Frame, scene: [2]u32, tile: u32) void {
+        const side = tileOf(scene, tile);
         const count = (std.math.divCeil(u32, scene[0], side) catch unreachable) * (std.math.divCeil(u32, scene[1], side) catch unreachable);
         const g = &self.groups.?;
         const p = &self.pipelines;

@@ -1,4 +1,4 @@
-// The world about the eye as small cells, and out to where a garden ends as wider ones, for light indoors
+// The world about the eye as small cells, and out to 16 m as wider ones, for light indoors
 // (src/render/rooms.zig): how much of each cell its surfaces block along each axis, and for each side of a cell that
 // faces open air its colour and the light that arrives there. No globals of its own: the cells and faces come in
 // through `IRooms`.
@@ -11,7 +11,7 @@ static const int3 ROOM_DIM = int3(128, 64, 128);
 static const uint ROOM_CELLS = 128 * 64 * 128;
 /// Boxes about the eye, each of so many cells: rays leave the small cells for the wide ones.
 static const uint ROOM_LEVELS = 2;
-static const float ROOM_SIDES[ROOM_LEVELS] = { 0.125, 0.5 };
+static const float ROOM_SIDES[ROOM_LEVELS] = { 0.125, 0.25 };
 /// Walls and floors tend to stand at round numbers, where cells would meet: the lattice is moved off them.
 static const float3 ROOM_SHIFT = float3(0.047, 0.041, 0.053);
 /// Words of the cell buffer, for each box: two a cell (what is blocked along x and y, 16 rays each; along z, and from
@@ -52,7 +52,7 @@ static const uint LOOK_MAX = 28800;
 static const uint LOOK_SLOTS = 2;
 static const uint LOOK_SIDE = 8;
 static const uint LOOK_WAYS = LOOK_SIDE * LOOK_SIDE;
-static const uint LOOK_WORDS = 10;
+static const uint LOOK_WORDS = 14;
 /// Metres within which the light that comes in is about the same.
 static const float LOOK_HAND = 0.15;
 
@@ -160,6 +160,24 @@ Measured unpackMeasured(uint4 v) {
     m.near = f16tof32(v.y >> 16);
     m.across = float3(f16tof32(v.z), f16tof32(v.z >> 16), f16tof32(v.w));
     return m;
+}
+
+/// The direction of a point of the unit square, areas kept (Clarberg 2008).
+float3 wayAt(float2 u) {
+    float2 q = 2 * u - 1;
+    float s = 1 - (abs(q.x) + abs(q.y));
+    float r = 1 - abs(s);
+    float phi = r == 0 ? 0 : ((abs(q.y) - abs(q.x)) / r + 1) * PI / 4;
+    float c = r * sqrt(max(2 - r * r, 0));
+    return float3((q.x < 0 ? -1 : 1) * cos(phi) * c, (q.y < 0 ? -1 : 1) * sin(phi) * c, (s < 0 ? -1 : 1) * (1 - r * r));
+}
+
+/// The point of the unit square that `wayAt` turns into unit `d`.
+float2 wayOf(float3 d) {
+    float r = sqrt(max(1 - abs(d.z), 0));
+    float y = r * atan2(abs(d.y), abs(d.x)) * 2 / PI;
+    float2 q = d.z < 0 ? float2(1 - y, 1 - r + y) : float2(r - y, y);
+    return 0.5 + 0.5 * float2(d.x < 0 ? -q.x : q.x, d.y < 0 ? -q.y : q.y);
 }
 
 /// Point `i` of the plane's R2 sequence, in whole numbers so that it holds however long a game runs.
@@ -463,6 +481,57 @@ float4 roomLight<R : IRooms>(R r, Rooms g, uint level, float3 world, float3 n, f
     }
     if (total <= 0) return 0;
     return float4(sum / total, inside);
+}
+
+/// The face on `side` of cell `c`, or of the one before or behind it along that; false where there is none that knows its light.
+bool faceNear<R : IRooms>(R r, uint links, int3 c, uint side, out Face found) {
+    uint k = side >> 1;
+    int out = (side & 1) == 0 ? 1 : -1;
+    found = {};
+    for (uint j = 0; j < 3; j++) {
+        int3 near = c;
+        near[k] += j == 0 ? 0 : (j == 1 ? out : -out);
+        uint face = faceIndex(r.word(links + roomIndex(near)), side);
+        if (face == 0) continue;
+        found = unpackFace(r.face(face));
+        if ((found.cell & BURIED) != 0) {
+            near = c;
+            near[k] += out;
+            uint outer = faceIndex(r.word(links + roomIndex(near)), side);
+            if (outer != 0) found = unpackFace(r.face(outer));
+        }
+        return found.count != 0;
+    }
+    return false;
+}
+
+/// As `roomLight` where a ray has met the surface, but from one face picked by unit random numbers `u`, so that many of them
+/// come to what blending the faces about it gives, at a fraction of the reads. w is 0 where there is none.
+float4 roomLightMet<R : IRooms>(R r, Rooms g, float3 world, float3 n, float3 u) {
+    float3 facing = n * n;
+    uint k = u.x < facing.x ? 0 : (u.x < facing.x + facing.y ? 1 : 2);
+    uint side = 2 * k + (n[k] > 0 ? 0 : 1);
+    uint2 along = uint2((k + 1) % 3, (k + 2) % 3);
+    for (uint level = 0; level < ROOM_LEVELS; level++) {
+        float3 q = roomAt(level, world) - 0.02 * n;
+        float3 edge = min(q - float3(g.origin[level].xyz), float3(g.origin[level].xyz + ROOM_DIM) - q);
+        // Fades into the wider cells by chance, too.
+        if (g.origin[level].w == 0 || min(edge.x, min(edge.y, edge.z)) - 1 <= 8 * frac(u.x * 61)) continue;
+        uint links = level * ROOM_WORDS + ROOM_LINKS;
+        int3 c = int3(floor(q));
+        Face own;
+        if (!faceNear(r, links, c, side, own)) continue;
+        float2 f = float2(frac(q[along.x]), frac(q[along.y]));
+        int2 o = int2(floor(f + u.yz - 0.5));
+        uint2 its = uint2(crossed(own.cell, 0), crossed(own.cell, 1));
+        if (all(o == 0)) return sameSide(its.x, its.x, 0, f.x) && sameSide(its.y, its.y, 0, f.y) ? float4(own.light, 1) : 0;
+        c[along.x] += o.x;
+        c[along.y] += o.y;
+        Face beside;
+        if (faceNear(r, links, c, side, beside) && sameSide(its.x, crossed(beside.cell, 0), o.x, f.x) && sameSide(its.y, crossed(beside.cell, 1), o.y, f.y)) return float4(beside.light, 1);
+        return sameSide(its.x, its.x, 0, f.x) && sameSide(its.y, its.y, 0, f.y) ? float4(own.light, 1) : 0;
+    }
+    return 0;
 }
 
 /// The mean irradiance kept on the faces about `world` in the finest box, whichever way they face, for what is too fine for
