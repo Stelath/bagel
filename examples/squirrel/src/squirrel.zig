@@ -65,7 +65,8 @@ pub fn head(s: Squirrel) V {
 
 /// On a limb, though not on a trunk, it keeps to the top: the way there, stronger the further round it is.
 fn keepOn(at: V, n: V) V {
-    if (n[1] < 0) return @splat(0);
+    // Not at the ground, where it would hold it back from stepping off a root or the log.
+    if (n[1] < 0 or at[1] - layout.ground(at[0], at[2]) < 0.4) return @splat(0);
     const over = layout.distance(at + V{ 0, 0.16, 0 }) - layout.distance(at);
     return (V{ 0, 1, 0 } - n * splat(n[1])) * splat(2 * layout.smooth(0.03, 0.09, over));
 }
@@ -119,4 +120,15 @@ test "it comes out of its hole and down to the ground, from any way in" {
     s = .{ .at = .{ -0.36, 3, 0 } };
     for (0..240) |_| s.move(.{ -0.2, -1, 0 }, 1, 1.0 / 60.0);
     try std.testing.expect(s.at[1] < 0.2 and s.up[1] > 0.7);
+}
+
+test "it runs over the log, both ways" {
+    for ([_]f32{ 1, -1 }) |way| {
+        const middle = (layout.log.from + layout.log.to) * splat(0.5);
+        const over = unit(layout.cross(layout.log.to - layout.log.from, .{ 0, way, 0 }));
+        const start = middle - over * splat(0.5);
+        var s: Squirrel = .{ .at = .{ start[0], layout.ground(start[0], start[2]) + eye, start[2] } };
+        for (0..60) |_| s.move(over, 1, 1.0 / 60.0);
+        try std.testing.expect(dot(s.at - middle, over) > 0.4);
+    }
 }
