@@ -21,7 +21,7 @@ struct Sea {
     float4 shore; // x seconds on the shore waves' clock, y seconds between them, z their height in metres, w metres the last of them runs up
     float4 grid; // x the first column's angle, y radians a column, z metres to the last ring, w 1 for waves, 0 for a flat sea
     float4 tile; // xy the eye's place in the tile, metres; z metres over the still level the ground is damp to
-    float4 mesh; // x how many times RINGS the grid has, y its lots side by side
+    float4 mesh; // x how many times RINGS the grid has, y its lots side by side, z 1 where it has sides, 0 all the way round
 };
 
 /// The grid: rings every 7 cm to NEAR metres, then in even ratios to MIDDLE, where waves stand a few pixels high, then
