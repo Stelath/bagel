@@ -45,7 +45,7 @@
 //!
 //! Then the water's: watertest.zig's checks, on a stream of its own.
 //!
-//! Then the weather's: weathertest.zig's checks, on a ground of its own.
+//! Then the weather's: weathertest.zig's checks, on a ground of its own; and graintest.zig's, of grains other shaders bear.
 //!
 //! When the game has a world, grasstest.zig's checks of grass on its ground, after the anti-aliasing's; and with a
 //! baked mesh too, worldtest.zig's checks of the world, last.
@@ -71,6 +71,7 @@ const GrassTest = @import("grasstest.zig").GrassTest;
 const ShadowTest = @import("shadowtest.zig").ShadowTest;
 const DepthTest = @import("depthtest.zig").DepthTest;
 const VolumeTest = @import("volumetest.zig").VolumeTest;
+const GrainTest = @import("graintest.zig").GrainTest;
 const TaaTest = @import("taatest.zig").TaaTest;
 const GiTest = @import("gitest.zig").GiTest;
 const RoomTest = @import("roomtest.zig").RoomTest;
@@ -414,6 +415,7 @@ pub const SelfTest = struct {
     weather_test: ?*WeatherTest = null,
     /// On the heap, as the water's and the weather's: it holds two renderers. Null without a baked mesh.
     wind_test: ?*WindTest = null,
+    grain_test: ?*GrainTest = null,
     /// The checks of what compute writes, before all others; null once done.
     volume_test: ?VolumeTest = null,
     /// The checks of depth arrays, after it; null once done.
@@ -532,6 +534,10 @@ pub const SelfTest = struct {
         errdefer allocator.destroy(water_test);
         water_test.* = try WaterTest.init(allocator, device);
         self.water_test = water_test;
+        const grain_test = try allocator.create(GrainTest);
+        errdefer allocator.destroy(grain_test);
+        grain_test.* = try GrainTest.init(device);
+        self.grain_test = grain_test;
         const weather_test = try allocator.create(WeatherTest);
         errdefer allocator.destroy(weather_test);
         weather_test.* = try WeatherTest.init(allocator, device);
@@ -618,6 +624,10 @@ pub const SelfTest = struct {
         }
         if (self.wind_test) |t| {
             t.deinit();
+            self.allocator.destroy(t);
+        }
+        if (self.grain_test) |t| {
+            t.deinit(self.allocator);
             self.allocator.destroy(t);
         }
         if (self.far_test) |*t| t.deinit();
@@ -740,6 +750,14 @@ pub const SelfTest = struct {
             t.deinit();
             self.allocator.destroy(t);
             self.wind_test = null;
+            return null;
+        };
+        if (self.step == .done) if (self.grain_test) |t| {
+            const passed = try t.frame(self.allocator) orelse return null;
+            self.failed = self.failed or !passed;
+            t.deinit(self.allocator);
+            self.allocator.destroy(t);
+            self.grain_test = null;
             return null;
         };
         if (self.step == .done) if (self.world_test) |*w| return if (try w.frame()) |passed| passed and !self.failed else null;
