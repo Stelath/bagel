@@ -1198,7 +1198,7 @@ pub const Renderer = struct {
             const w = &self.water.?;
             const t = targets.water.?;
             if (w.sea) |*s| {
-                self.label("sea waves");
+                if (s.visible) for (0..2) |_| self.label("sea waves");
                 self.label("sea grid");
                 s.drawWaves(frame, t.sea.?);
                 depth = t.sea.?.depth;
