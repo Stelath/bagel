@@ -31,6 +31,8 @@ For pictures without a window: `zig-out/bin/squirrel --frame wood.ppm --view 0,1
 | `tools/` | The meshes: trunks with their bark's relief, limbs, leaves, ferns, moss, and arms and paws under a coat of separate hairs |
 | `materials/` | The textures (see [docs/materials.md](../../docs/materials.md)). Bark and forest floor are the [materials](../materials/README.md) example's. |
 
-Not here yet: a tail, sound, and the dust that dances in the hollow's shaft of sun.
+The hollow is lit through its door, by the sun and by a soft lamp there as in the film; its shaft of sun and the motes in it are `bagel.dust`.
+
+Not here yet: a tail and sound.
 
 `zig build test` checks that the hole is wide enough, that the leap can be made, that the squirrel gets down to the ground and that its paws keep up with it.

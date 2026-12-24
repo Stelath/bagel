@@ -6,6 +6,9 @@ pub const Package = parts.Package;
 pub const Clashes = parts.Clashes;
 pub const realistic = parts.realistic;
 pub const haze = parts.haze;
+pub const dust = parts.dust;
+pub const daylight = parts.daylight;
+pub const lamps = parts.lamps;
 pub const cel = parts.cel;
 pub const layered = parts.layered;
 pub const plain = parts.plain;
@@ -34,8 +37,8 @@ pub const Game = struct {
     ground: []const GroundSource = &.{},
     /// Files a generator of the project's own writes at build time, which the game reads with `@embedFile(name)`.
     data: []const Data = &.{},
-    /// Packages that take over a part of the renderer: how surfaces answer light, what the air does. The engine's own do
-    /// what none of these does. Two for one part stop the build unless `clashes` says what to make of them.
+    /// Packages that take over a part of the renderer: how surfaces answer light, what lamps there are, what the air does.
+    /// The engine's own do what none of these does. Two for one part stop the build unless `clashes` says what to make of them.
     use: []const Package = &.{},
     clashes: Clashes = .{},
 
@@ -150,7 +153,7 @@ pub fn build(b: *std.Build) void {
     const material = b.createModule(.{ .root_source_file = b.path("tools/material/material.zig"), .target = b.graph.host, .imports = &.{.{ .name = "baked", .module = baked }} });
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "material-test", .root_module = material })).step);
     // Every pass that calls a part, with a package in place of each: one surface for near and far, two airs at once.
-    const packaged = partsModule(b, &.{ cel, haze, haze }, .{ .air = .stack });
+    const packaged = partsModule(b, &.{ cel, lamps, haze, dust }, .{ .air = .stack });
     for (std.enums.values(Gpu)) |gpu| for ([_][]const u8{ "resolve", "canopy", "water", "falls", "glass" }) |name| {
         const slangc, _ = slangCompile(b, b, name, gpu, null, packaged) orelse return;
         step.dependOn(&slangc.step);
@@ -650,7 +653,7 @@ fn entryModule(
     options.addOption(Gpu, "gpu", gpu);
     options.addOption([]const u8, "name", game.name);
     options.addOption(bool, "loose_shaders", loose_shaders);
-    inline for (.{ "own_surface", "own_textures" }, .{ .surface, .textures }) |option, part| options.addOption(bool, option, for (game.use) |p| {
+    inline for (.{ "own_surface", "own_textures", "own_air", "own_lights" }, .{ .surface, .textures, .air, .lights }) |option, part| options.addOption(bool, option, for (game.use) |p| {
         if (p.part == part) break true;
     } else false);
 

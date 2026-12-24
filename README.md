@@ -102,7 +102,7 @@ Desktop builds install each baked mesh beside the executable (`zig-out/bin/tree.
 
 Foliage, the mesh's two-sided alpha-tested materials, is drawn at 1.5 times the error of the rest, so leaves switch to coarser levels sooner while wood, rock and terrain keep one pixel; set `.foliage_error` on the mesh to change that (1 for no difference), and `.wood_error` likewise for the other materials. The summer oak and beech use 2 for foliage and 3 for wood. An alpha test that would pass over at least 99.5% of a material's area is dropped by the bake, which prints each material's share.
 
-`app.environment` is what the scene is lit by, read every frame: the time of day, date and latitude place the sun, `exposure` is the exposure value (15 for full sun; `environment.meteredExposure()` gives one that follows the sun and sky), and `tone_curve` picks AgX (the default) or ACES. `lens` adds what a camera does to that light: glare around the sun and bright sky, depth of field (`aperture`, `focus`), softness, straight lines that bow a little near the edges (`distortion`), a vignette, the blur of what moves (`shutter`, the seconds it is open: 1/48 for a film's) and film grain. `grade` colours the finished picture: a mix, slope, offset and power for each channel, and saturation. Left at their defaults, neither changes a pixel or costs anything; `examples/places` sets both for each of its views, and `examples/squirrel` has the shutter.
+`app.environment` is what the scene is lit by, read every frame: the time of day, date and latitude place the sun, `exposure` is the exposure value (15 for full sun; `environment.meteredExposure()` gives one that follows the sun and sky), and `tone_curve` picks AgX (the default) or ACES. `lens` adds what a camera does to that light: glare around the sun and bright sky, depth of field (`aperture`, `focus`), softness, straight lines that bow a little near the edges (`distortion`), a vignette, the blur of what moves (`shutter`, the seconds it is open: 1/48 for a film's) and film grain. `grade` colours the finished picture: a mix, slope, offset and power for each channel, and saturation. Left at their defaults, neither changes a pixel or costs anything; `examples/places` sets both for each of its views, and `examples/squirrel` has the shutter. `lamps` and `dust` list the lamps there are and where the air is dusty, for games that use those [packages](docs/packages.md#lamps-and-dust).
 
 A project that bakes a mesh also downloads and compiles meshoptimizer for the bake tool, on the build machine only.
 
@@ -185,7 +185,7 @@ Textures can be made from code instead of downloaded: a short Zig file says how 
 
 - [Build plan](docs/plan.md): decisions, layout and milestones.
 - [Materials](docs/materials.md): textures from code.
-- [Packages](docs/packages.md): changing how surfaces and the air look, with yours or the engine's.
+- [Packages](docs/packages.md): changing how surfaces and the air look, with yours or the engine's; lamps and dust.
 - [Forest rendering](docs/forest-rendering.md): how the image is made, measurements and limits.
 - [Water](docs/water.md): the sea, streams and falls, and what moves them.
 - [Audio](docs/audio.md): the mixer, the sounds of the open air and recording them.

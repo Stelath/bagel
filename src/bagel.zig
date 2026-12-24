@@ -66,6 +66,10 @@ pub const Weather = environment.Weather;
 /// What the air is made of, as `Environment.atmosphere` holds it: more haze and a longer way through it pale the sky.
 pub const Atmosphere = environment.Atmosphere;
 pub const ToneCurve = environment.ToneCurve;
+/// A light that stands somewhere, for `Environment.lamps`.
+pub const Lamp = environment.Lamp;
+/// A box of dusty air, for `Environment.dust`.
+pub const Dust = environment.Dust;
 /// Glare, depth of field, softness, vignette and grain, as `Environment.lens` holds them.
 pub const Lens = environment.Lens;
 /// The colour grade after the tone curve, as `Environment.grade` holds it.
@@ -374,6 +378,8 @@ pub const App = struct {
 
     slots: std.ArrayList(Slot) = .empty,
     motion: std.ArrayList(shared.Motion) = .empty,
+    /// Whether the log has said that a package is missing.
+    warned: bool = false,
     cover: std.ArrayList(scatter.Layer) = .empty,
     masks: std.ArrayList([]u8) = .empty,
     /// Set to end the run after this frame.
@@ -737,6 +743,10 @@ pub const App = struct {
             };
         };
         r.frame_seconds = @floatCast(self.frame_seconds);
+        if (!self.warned) if (unlit(self.environment)) |package| {
+            std.log.warn("the environment's {s} not drawn without bagel.{s} in the game's `use`", .{ if (package[0] == 'l') "lamps are" else "dust is", package });
+            self.warned = true;
+        };
         if (r.water) |*water| water.step = r.frame_seconds;
         try r.render(self.allocator, &frame, self.view(), self.environment);
         self.environment.seconds += self.frame_seconds;
@@ -787,6 +797,14 @@ pub const App = struct {
         return v;
     }
 };
+
+/// The package it takes to draw what `e` has standing about, if the game has none that does that part.
+fn unlit(e: Environment) ?[]const u8 {
+    const options = @import("build_options");
+    if (!options.own_lights and e.lamps.len > 0) return "lamps";
+    if (!options.own_air and e.dust.len > 0) return "dust";
+    return null;
+}
 
 /// The package it takes to draw all of `f`, if the game has none that does that part.
 fn undrawn(f: Finish) ?[]const u8 {

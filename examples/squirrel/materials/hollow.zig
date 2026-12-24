@@ -73,7 +73,7 @@ pub fn make(m: material.Maker) !material.Surface {
         const grit = cloud(p, 420, 420, 4, 0.65);
         const blotch = cloud(p, 26, 26, 4, 0.6);
         // How far in, give or take: past the lip at 0, in the rot at 1.
-        const in = smooth(2.8, 8.6, at) + 0.5 * (blotch - 0.5) + 0.35 * (fibre - 0.5) * smooth(3, 5, at);
+        const in = smooth(2.8, 7.4, at) + 0.5 * (blotch - 0.5) + 0.35 * (fibre - 0.5) * smooth(3, 5, at);
         const lip = mix(mix(.{ 0.060, 0.047, 0.034 }, .{ 0.225, 0.180, 0.125 }, fibre), mix(.{ 0.030, 0.045, 0.010 }, .{ 0.140, 0.165, 0.040 }, grit), smooth(0.46, 0.62, cloud(p, 38, 38, 5, 0.65)));
         const worn = mix(.{ 0.200, 0.115, 0.055 }, .{ 0.480, 0.330, 0.190 }, fibre);
         const rot = material.shade(mix(.{ 0.030, 0.017, 0.009 }, .{ 0.170, 0.096, 0.049 }, fibre), (1 - 0.45 * smooth(0.45, 0.62, blotch)) * material.lerp(0.25, 1, split));

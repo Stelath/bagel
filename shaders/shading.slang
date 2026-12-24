@@ -1,5 +1,5 @@
-// What a pass calls to light what it draws: lighting.slang's light, the game's surface part and its air part, one after
-// the other. `parts` is written when the game is built, by src/parts.zig, and names the two.
+// What a pass calls to light what it draws: lighting.slang's light, the game's lights part, its surface part and its air
+// part, one after the other. `parts` is written when the game is built, by src/parts.zig, and names them.
 import shared;
 import sky;
 import shadow;
@@ -40,7 +40,22 @@ float3 shade(Surface s, float3 eye, float contact = 1, float specular = 1, float
     // A leaf's ribs and curl break up its gloss. Grass comes with its own.
     if (s.foliage && !groundLight) specular *= 0.4;
     float2 uv = screenUv(s.position);
-    float3 sent = answer<SurfacePart>(s, uv, normalize(eye - s.position), specular, contact, crown, groundLight);
+    float3 v = normalize(eye - s.position);
+    float3 sent = answer<SurfacePart>(s, uv, v, specular, contact, crown, groundLight);
+    for (uint i = 0; i < LightsPart.count(); i++) {
+        Light light = LightsPart.at(i, s.position);
+        float facing = dot(s.normal, light.to);
+        if (light.seen <= 0 || (facing <= 0 && !SurfacePart.lightBehind(s))) continue;
+        if (!s.foliage && facing > 0) {
+            // Bumps shade each other where the light grazes the surface they are on (Estevez, Lecocq and Stein 2019).
+            float g = min(abs(dot(s.geo, light.to)) / max(facing * abs(dot(s.geo, s.normal)), 1e-4), 1);
+            light.colour *= g * (1 + g - g * g);
+        }
+        // A broad light close by has a broad highlight (Karis 2013).
+        Surface wider = s;
+        wider.roughness = sqrt(saturate(s.roughness * s.roughness + 0.5 * light.wide));
+        sent += SurfacePart.respond(wider, light, v, specular * (1 - light.dull));
+    }
     return seenThrough(AirPart.between(s.position, uv), sent);
 }
 

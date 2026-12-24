@@ -64,6 +64,10 @@ var acorn: struct { id: bagel.InstanceId, at: V, carried: bool = false, tipped: 
 
 const Falling = struct { id: bagel.InstanceId, from: V, phase: f32, drop: f32 };
 var falling: [70]Falling = undefined;
+/// What the film lights the hollow with besides the sun: a soft lamp in its door, that shines in.
+var lamps = [_]bagel.Lamp{.{ .position = inHole(0.272, -0.005, 0), .radius = 0.047, .reach = 0.6, .facing = .{ -1, 0, 0 }, .highlight = 0 }};
+/// The air in there, where the sun shows as a shaft.
+const dust = [_]bagel.Dust{.{ .centre = inHole(0.115, 0.045, 0), .half = .{ 0.17, 0.165, 0.135 }, .density = 0.75, .motes = 50_000, .mote_radius = 0.0011 }};
 var clock: f32 = 0;
 
 pub fn init(app: *bagel.App) !void {
@@ -107,6 +111,8 @@ pub fn init(app: *bagel.App) !void {
     e.grade.offset = .{ -0.003, 0, 0.006 };
     e.grade.saturation = 1.07;
     e.lens = .{ .aperture = 0.0015, .vignette = 0.45, .glare = 0.015, .shutter = 1.0 / 70.0 };
+    e.lamps = &lamps;
+    e.dust = &dust;
     e.exposure = e.meteredExposure();
     app.camera.near = 0.006;
     app.camera.fov_y = 0.97;
@@ -183,6 +189,8 @@ pub fn update(app: *bagel.App, dt0: f32) !void {
         me.move(want, if (in.held(.left_shift)) 2.2 else 1, dt);
         if (me.airborne or dot(want, want) > 0) held_off *= splat(@exp(-6 * dt));
     }
+    // White, and as much less than the sun whatever the hour.
+    lamps[0].light = V{ 0.0032, 0.0037, 0.0054 } * app.environment.sunLight(0);
     const at = me.head() + held_off;
     app.camera.position = at;
     app.camera.target = app.camera.position + ahead * splat(16);
@@ -225,8 +233,8 @@ pub fn update(app: *bagel.App, dt0: f32) !void {
     const lens = &app.environment.lens;
     // Its pupil: wide in the dark and on what it holds, narrow in a leap.
     lens.aperture = if (looks_at) 0.0022 else if (me.airborne) 0.0007 else if (inside) 0.0028 else 0.0017;
-    // In the dark of the hollow it lets the wood outside go white.
-    const lift: f32 = if (inside) 3 else 0.8;
+    // Deep in the dark of the hollow it lets the wood outside go white.
+    const lift: f32 = if (inside) 0.8 + 2.8 * std.math.clamp((lamps[0].position[0] - at[0]) / 0.226, 0, 1) else 0.8;
     app.environment.exposure_compensation = if (app.bench_view != null) lift else std.math.lerp(app.environment.exposure_compensation, lift, 1 - @exp(-4 * dt));
     lens.focus = if (app.bench_view != null) 1 / near else 1 / std.math.lerp(1 / lens.focus, near, 1 - @exp(-7 * dt));
     paws.update(body, dt);

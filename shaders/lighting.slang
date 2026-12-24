@@ -1,6 +1,7 @@
 // Materials, and the light that reaches them: what the parts a game can swap build on. `answer` finds the light, the
-// surface part (`ISurface`, by default realistic.slang's) answers it, and the air part (`IAir`, by default haze.slang's)
-// lies before what it sends to the eye. shading.slang puts the three together for the passes. The parts are chosen when
+// surface part (`ISurface`, by default realistic.slang's) answers it, as it does the lights part's (`ILights`, by default
+// daylight.slang's, none), and the air part (`IAir`, by default haze.slang's) lies before what it sends to the eye.
+// shading.slang puts them together for the passes. The parts are chosen when
 // a game is built (src/parts.zig), so each shader calls them directly.
 // Metallic-roughness materials. Two-sided alpha-tested ones are thin foliage: light from the far side passes through.
 // The sun's light, direct and passed through, is shadowed by shadow.slang; the sky's comes through sky.slang.
@@ -356,6 +357,9 @@ struct Light {
     float3 to; // unit, towards the light
     float3 colour; // illuminance on a face turned to it, `seen` counted already
     float seen; // the share of it in sight, 0 to 1
+    float3 open; // `colour` with nothing in its way
+    float wide; // its radius over its distance; the sun's is left at 0
+    float dull; // the share of its highlight to leave out
 };
 
 /// The light from everywhere else.
@@ -434,6 +438,7 @@ float3 answer<A : ISurface>(Surface s, float2 uv, float3 v, float gloss, float c
     if (dot(n, sky.sun_direction.xyz) > 0 || A.lightBehind(s)) {
         Light sun = { sky.sun_direction.xyz, 0, sunVisibilityUv(at + sky.sun_direction.xyz * A.sunReach(s), s.geo, at_uv, cascade) * contact };
         if (cascade == CASCADES) sun.seen *= beyond;
+        sun.open = sky.sun_illuminance.rgb;
         sun.colour = sky.sun_illuminance.rgb * sun.seen * cascadeTint(cascade) * crown;
         sent = A.respond(s, sun, v, gloss);
     }
@@ -455,6 +460,14 @@ float3 answer<A : ISurface>(Surface s, float2 uv, float3 v, float gloss, float c
         a.open *= inside;
     }
     return sent + A.respondAround(s, a, v, gloss);
+}
+
+/// The lights that stand about, besides the sun: asked for one at a time, and each answered by the surface part.
+interface ILights {
+    static uint count();
+
+    /// Light `i` as it reaches `position`; its `seen` is 0 where it does not.
+    static Light at(uint i, float3 position);
 }
 
 /// What lies between a surface and the eye, and before the sky. Each gives the light it adds in rgb and in a the share
