@@ -42,7 +42,7 @@ const rim = 16;
 /// Levels of the pyramid shaders/livedeep.slang reads the surface's long shape from, each half as fine as the one before.
 const levels_smoothed = 5;
 /// Mirrors `LiveCell` in shaders/live.slang.
-pub const Cell = extern struct { h: f32, qx: f32, qz: f32, foam: f32, film: f32, damp: f32, air: f32, curl: f32, way: [2]f32 };
+pub const Cell = extern struct { h: f32, qx: f32, qz: f32, foam: f32, film: f32, damp: f32, air: f32, curl: f32, way: [2]f32, net_a: [2]f32, net_b: [2]f32 };
 /// Mirrors `Fleck` in shaders/live.slang.
 pub const Fleck = extern struct { at: [2]f32, life: f32, age: f32 };
 /// Mirrors `Clump` in shaders/live.slang.
@@ -128,10 +128,11 @@ pub const Live = struct {
     /// The surface smoothed, and what shaders/livedeep.slang's cs_hold makes of it.
     smoothed: [levels_smoothed]gpu.Texture,
     held: gpu.Buffer,
-    /// What shaders/liveshape.slang's fs_shape, fs_flow and fs_way draw.
+    /// What shaders/liveshape.slang's fs_shape, fs_flow, fs_way and fs_nets draw.
     shape: gpu.Texture,
     flow: gpu.Texture,
     way: gpu.Texture,
+    nets: gpu.Texture,
     /// Its foam's map (shaders/livelay.slang).
     foam: gpu.Texture,
     /// What flies over it (shaders/livespray.slang).
@@ -150,7 +151,7 @@ pub const Live = struct {
     step_pipeline: gpu.ComputePipeline,
     sides_pipeline: gpu.ComputePipeline,
     still_pipeline: gpu.RenderPipeline,
-    look_pipelines: [3]gpu.RenderPipeline,
+    look_pipelines: [4]gpu.RenderPipeline,
     first_pipeline: gpu.RenderPipeline,
     smooth_pipeline: gpu.RenderPipeline,
     hold_pipeline: gpu.ComputePipeline,
@@ -167,7 +168,7 @@ pub const Live = struct {
     /// In each buffer.
     sides_groups: [2]gpu.BindGroup,
     /// Of each buffer, for each of `look_pipelines`.
-    look_groups: [2][3]gpu.BindGroup,
+    look_groups: [2][4]gpu.BindGroup,
 
     const look_bindings = [_]gpu.Binding{ .storage, .uniform, .storage, .texture };
 
@@ -198,8 +199,8 @@ pub const Live = struct {
         const move_pipeline = try d.createComputePipeline(.{ .module = sides, .entry = "cs_move", .workgroup_size = 64, .bindings = &sides_bindings });
         const still_pipeline = try d.createRenderPipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/livestill")), .vertex_entry = "vs_main", .fragment_entry = "fs_main", .color_format = .rgba16_float, .cull_mode = .none, .bindings = &.{ .uniform, .storage } });
         const look = try d.createShaderModule(@embedFile("shaders/liveshape"));
-        var look_pipelines: [3]gpu.RenderPipeline = undefined;
-        for (&look_pipelines, [_][:0]const u8{ "fs_shape", "fs_flow", "fs_way" }, [_]usize{ 4, 1, 1 }) |*p, entry, n| {
+        var look_pipelines: [4]gpu.RenderPipeline = undefined;
+        for (&look_pipelines, [_][:0]const u8{ "fs_shape", "fs_flow", "fs_way", "fs_nets" }, [_]usize{ 4, 1, 1, 1 }) |*p, entry, n| {
             p.* = try d.createRenderPipeline(.{ .module = look, .vertex_entry = "vs_main", .fragment_entry = entry, .color_format = .rgba16_float, .cull_mode = .none, .bindings = look_bindings[0..n] });
         }
         const sampler = try d.createSampler(.{ .mip_filter = .nearest, .address_mode = .clamp_to_edge });
@@ -237,6 +238,7 @@ pub const Live = struct {
             .shape = try d.createTexture(target),
             .flow = try d.createTexture(target),
             .way = try d.createTexture(target),
+            .nets = try d.createTexture(target),
             .bed_pipeline = bed_pipeline,
             .move_pipeline = move_pipeline,
             .step_pipeline = step_pipeline,
@@ -263,7 +265,7 @@ pub const Live = struct {
             self.sides_groups[i] = try d.createBindGroup(sides_pipeline, &(sides_resources ++ [_]gpu.Resource{.{ .buffer = states[i] }}));
             self.move_groups[i] = try d.createBindGroup(move_pipeline, &(sides_resources ++ [_]gpu.Resource{ .{ .buffer = states[1 - i] }, .{ .buffer = states[i] } }));
             const look_resources = [_]gpu.Resource{ .{ .buffer = states[i] }, .{ .buffer = uniform }, .{ .buffer = bed }, .{ .texture = still } };
-            self.look_groups[i] = .{ try d.createBindGroup(look_pipelines[0], &look_resources), try d.createBindGroup(look_pipelines[1], look_resources[0..1]), try d.createBindGroup(look_pipelines[2], look_resources[0..1]) };
+            self.look_groups[i] = .{ try d.createBindGroup(look_pipelines[0], &look_resources), try d.createBindGroup(look_pipelines[1], look_resources[0..1]), try d.createBindGroup(look_pipelines[2], look_resources[0..1]), try d.createBindGroup(look_pipelines[3], look_resources[0..1]) };
         }
         return self;
     }
@@ -424,9 +426,9 @@ pub const Live = struct {
             self.fill(r, frame, self.foam, self.lay_pipeline, self.lay_group);
         }
         self.steps = 0;
-        // The last is for foam and curling crests alone.
-        const looks: usize = if (self.lively) 3 else 2;
-        for (self.look_pipelines[0..looks], self.look_groups[self.current][0..looks], ([_]gpu.Texture{ self.shape, self.flow, self.way })[0..looks]) |pipeline, group, texture| self.fill(r, frame, texture, pipeline, group);
+        // The last two are for foam and curling crests alone.
+        const looks: usize = if (self.lively) 4 else 2;
+        for (self.look_pipelines[0..looks], self.look_groups[self.current][0..looks], ([_]gpu.Texture{ self.shape, self.flow, self.way, self.nets })[0..looks]) |pipeline, group, texture| self.fill(r, frame, texture, pipeline, group);
     }
 
     /// Draws all of `texture`.

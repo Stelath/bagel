@@ -20,7 +20,7 @@ static const float DRAWN = 0.15;
 
 /// The water at cell `c` over a bed at `z` as the sea and the streams have it `t` seconds on the shore waves' clock.
 LiveCell around(int2 c, float z, float t) {
-    LiveCell o = { 0, 0, 0, 0, 0, 0, 0, 0, float2(0) };
+    LiveCell o = { 0, 0, 0, 0, 0, 0, 0, 0, float2(0), float2(0), float2(0) };
     float4 s = still.Load(int3(c, 0));
     if (s.w > 0) {
         o.h = max(s.x + live.level - z, 0);
@@ -78,7 +78,7 @@ void cs_move(uint3 id : SV_DispatchThreadID) {
     if (live.fresh != 0 || any(old < 0) || any(old >= int(LIVE_SIDE))) to[id.x] = around(c, bed[id.x], live.shore.x);
     else to[id.x] = from[liveAt(old)];
     if (id.x == 0) {
-        LiveCell none = { 0, 0, 0, 0, 0, 0, 0, 0, float2(0) };
+        LiveCell none = { 0, 0, 0, 0, 0, 0, 0, 0, float2(0), float2(0), float2(0) };
         to[LIVE_CELLS] = none;
     }
 }

@@ -24,7 +24,19 @@ struct LiveCell {
     float air; // how full of bubbles a breaking crest has beaten it, 0 to 1
     float curl; // how long the crest here has been breaking, in throws of its lip
     float2 way; // metres along x and z that it has come, less what it has forgotten: what rides on it is drawn from there
+    float2 net_a; // likewise since each of two resets, which take turns (`netShare`): what is drawn on the water is never torn far
+    float2 net_b;
 };
+
+/// Seconds between a net's resets.
+static const float NET_LASTS = 2.5;
+
+/// How much of `LiveCell.net_a` shows at `t`, the rest being `net_b`: neither does while it is reset. `apart`,
+/// from 0 to 1, lets places change over at different times.
+float netShare(float t, float apart) {
+    float since = frac(t / NET_LASTS);
+    return smoothstep(0.17, 0.33, min(since, 1 - since) + 0.2 * (apart - 0.5));
+}
 
 /// Texels a side of the foam's map. Mirrored in src/render/live.zig.
 static const uint FOAM_SIDE = 2048;
