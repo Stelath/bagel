@@ -67,14 +67,38 @@ pub const Uniform = extern struct {
     shore: [4]f32,
     grid: [4]f32,
     tile: [4]f32,
+    mesh: [4]f32,
 };
 
-/// Mirrored in shaders/seawaves.slang.
-const columns = 256;
-const rings = 90 + 600 + 110;
+/// Cells a side of the lots the grid is drawn in, few enough that a row's vertices are still at hand for the next. As
+/// many lots as the picture's pixels ask for: `cell_px` of them across a cell for each pixel of error allowed
+/// (`App.error_px`, which the quality sets). Mirrored in shaders/seawaves.slang.
+const lot = 16;
+const rings = [3]f32{ 90, 600, 110 };
+const cell_px = 6;
+const most_lots = 128;
 /// Texels a side of the shore map at most.
 /// shortcut: one map over the whole world, 1 m a texel for 1024 m; tile it when larger worlds need finer shores.
 const map_side = 1024;
+
+/// How fine the grid is over `span` radians of a view.
+const Mesh = struct {
+    /// Radians a column; a whole circle is a whole number of lots, so they stand still as the camera turns.
+    step: f32,
+    /// Side by side, and out to the horizon.
+    lots: [2]u32,
+    /// How many times `rings` it has, whose cells are as long as wide.
+    finer: f32,
+
+    fn of(view: @FieldType(View, "lod"), span: f32) Mesh {
+        const wanted = std.math.tau * view.proj_px / (cell_px * view.threshold_px * lot);
+        // No coarser than the waves need for their shape, no finer than `most_lots` can hold.
+        const turn = @ceil(std.math.clamp(wanted, 64, most_lots * std.math.tau / @max(span, 0.01) - 2));
+        const step = std.math.tau / (turn * lot);
+        const finer = @log(160.0 / 6.0) / (rings[1] * step);
+        return .{ .step = step, .lots = .{ @as(u32, @ceil(span / (step * lot))) + 1, @ceil(finer * (rings[0] + rings[1] + rings[2]) / lot) }, .finer = finer };
+    }
+};
 
 /// A wave of the open sea: its number along x and z, amplitude, radians a second and phase at the world's origin.
 pub const Wave = struct { k: [2]f64, amplitude: f64, speed: f64, phase: f64 };
@@ -226,17 +250,15 @@ pub const Sea = struct {
 
     /// `ground` must outlive it; `sky` is the sky's bindings, last in its pipelines.
     pub fn init(d: *gpu.Device, allocator: std.mem.Allocator, ground: format.Ground, settings: Settings, comptime sky: anytype) !Sea {
-        var index: std.ArrayList(u32) = try .initCapacity(allocator, 6 * columns * rings);
-        defer index.deinit(allocator);
-        for (0..rings) |r| for (0..columns) |c| {
-            const a: u32 = @intCast(r * (columns + 1) + c);
-            const b = a + columns + 1;
-            index.appendSliceAssumeCapacity(&.{ a, b, a + 1, a + 1, b, b + 1 });
-        };
-        const indices = try d.createBuffer(.{ .size = 4 * index.items.len, .usage = .{ .index = true, .copy_dst = true } });
-        d.writeBuffer(indices, 0, std.mem.sliceAsBytes(index.items));
+        var index: [lot * lot][6]u32 = undefined;
+        for (&index, 0..) |*cell, i| {
+            const a: u32 = @intCast(i / lot * (lot + 1) + i % lot);
+            const b = a + lot + 1;
+            cell.* = .{ a, b, a + 1, a + 1, b, b + 1 };
+        }
+        const indices = try d.createBuffer(.{ .size = @sizeOf(@TypeOf(index)), .usage = .{ .index = true, .copy_dst = true } });
+        d.writeBuffer(indices, 0, std.mem.asBytes(&index));
         const args = try d.createBuffer(.{ .size = 20, .usage = .{ .indirect = true, .copy_dst = true } });
-        d.writeBuffer(args, 0, std.mem.asBytes(&[5]u32{ @intCast(index.items.len), 1, 0, 0, 0 }));
         var pipelines: [2]gpu.RenderPipeline = undefined;
         var spray_pipelines: [2]gpu.RenderPipeline = undefined;
         inline for (.{ "", "_weather" }, 0..) |suffix, i| {
@@ -342,10 +364,9 @@ pub const Sea = struct {
         const eye = view.lod.eye;
         const from, const span = sweep(view);
         self.visible = self.on and seen(self.ground, s.level, eye, from, from + span);
-        // A whole circle is a power of two of columns, so they stand still as the camera turns.
-        var turn: f32 = 8 * columns;
-        while (std.math.tau / turn * (columns - 1) < span and turn > columns) turn /= 2;
-        const step = std.math.tau / turn;
+        const mesh: Mesh = .of(view.lod, span);
+        d.writeBuffer(self.args, 0, std.mem.asBytes(&[5]u32{ 6 * lot * lot, mesh.lots[0] * mesh.lots[1], 0, 0, 0 }));
+        const step = mesh.step;
         var u: Uniform = .{
             .waves = undefined,
             .variance = .{ @floatCast(self.variance[0]), @floatCast(self.variance[1]), @floatCast(self.variance[2]), std.math.tau / shortest },
@@ -353,6 +374,7 @@ pub const Sea = struct {
             .shore = undefined,
             .grid = .{ @floor(from / step) * step, step, 1.5 * @sqrt(2 * earth_radius * @max(eye[1] - s.level, 0.5)) + 2000, if (moving) 1 else 0 },
             .tile = .{ @mod(eye[0], tile), @mod(eye[2], tile), s.tide, 0 },
+            .mesh = .{ mesh.finer, @floatFromInt(mesh.lots[0]), 0, 0 },
         };
         const near = self.state(time);
         u.map = near.map;
@@ -516,4 +538,24 @@ test "the sea is seen over low land and past the world's end, not behind a wall"
     };
     g.h = &h;
     try testing.expect(!seen(g, 0, eye, -0.2, 0.2));
+}
+
+test "the grid follows the picture's pixels and the error allowed, and covers the view" {
+    var view = View.init(.{ 2560, 1440 }, .{ 0, 2, 0 }, .{ 1, 2, 0 }, 1, 0.1).lod;
+    var last: f32 = 0;
+    for ([_]f32{ 1, 0.75, 0.5 }) |error_px| {
+        view.threshold_px = error_px;
+        const mesh: Mesh = .of(view, 1.6);
+        try std.testing.expect(mesh.finer > last);
+        last = mesh.finer;
+        for ([_]f32{ 0.3, 1.6, std.math.tau }) |span| {
+            const m: Mesh = .of(view, span);
+            // One lot to spare, since the first starts at a whole column left of the view.
+            try std.testing.expect(m.step * @as(f32, @floatFromInt(lot * (m.lots[0] - 1))) >= span);
+            try std.testing.expect(m.lots[0] <= most_lots);
+            const circle = std.math.tau / (m.step * lot);
+            try std.testing.expectApproxEqAbs(@round(circle), circle, 1e-2);
+            try std.testing.expect(@as(f32, @floatFromInt(m.lots[1] * lot)) >= m.finer * (rings[0] + rings[1] + rings[2]) - 0.1);
+        }
+    }
 }

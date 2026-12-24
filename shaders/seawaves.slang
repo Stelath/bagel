@@ -21,27 +21,29 @@ struct Sea {
     float4 shore; // x seconds on the shore waves' clock, y seconds between them, z their height in metres, w metres the last of them runs up
     float4 grid; // x the first column's angle, y radians a column, z metres to the last ring, w 1 for waves, 0 for a flat sea
     float4 tile; // xy the eye's place in the tile, metres; z metres over the still level the ground is damp to
+    float4 mesh; // x how many times RINGS the grid has, y its lots side by side
 };
 
 /// The grid: rings every 7 cm to NEAR metres, then in even ratios to MIDDLE, where waves stand a few pixels high, then
-/// to the horizon. Mirrored in src/render/sea.zig.
-static const uint COLUMNS = 256;
+/// to the horizon, `Sea.mesh.x` times as many of each. Drawn in lots of LOT by LOT cells. Mirrored in src/render/sea.zig.
+static const uint LOT = 16;
 static const uint RINGS[3] = { 90, 600, 110 };
 static const float NEAR = 6;
 static const float MIDDLE = 160;
 /// The longest waves, which move the grid; the rest only turn its normal.
 static const uint LIFTING = 32;
 float ringRadius(Sea sea, uint i) {
-    if (i <= RINGS[0]) return NEAR * float(i) / float(RINGS[0]);
-    i -= RINGS[0];
-    if (i <= RINGS[1]) return NEAR * pow(MIDDLE / NEAR, float(i) / float(RINGS[1]));
-    return MIDDLE * pow(sea.grid.z / MIDDLE, float(i - RINGS[1]) / float(RINGS[2]));
+    float at = min(float(i) / sea.mesh.x, float(RINGS[0] + RINGS[1] + RINGS[2]));
+    if (at <= float(RINGS[0])) return NEAR * at / float(RINGS[0]);
+    at -= float(RINGS[0]);
+    if (at <= float(RINGS[1])) return NEAR * pow(MIDDLE / NEAR, at / float(RINGS[1]));
+    return MIDDLE * pow(sea.grid.z / MIDDLE, (at - float(RINGS[1])) / float(RINGS[2]));
 }
 
 /// Metres between the grid's vertices `r` metres from the eye.
 float gridSpacing(Sea sea, float r) {
-    float ratio = r < MIDDLE ? pow(MIDDLE / NEAR, 1.0 / float(RINGS[1])) : pow(sea.grid.z / MIDDLE, 1.0 / float(RINGS[2]));
-    return max(r * max(ratio - 1, sea.grid.y), NEAR / float(RINGS[0]));
+    float ratio = r < MIDDLE ? pow(MIDDLE / NEAR, 1 / (sea.mesh.x * float(RINGS[1]))) : pow(sea.grid.z / MIDDLE, 1 / (sea.mesh.x * float(RINGS[2])));
+    return max(r * max(ratio - 1, sea.grid.y), NEAR / (sea.mesh.x * float(RINGS[0])));
 }
 
 /// How much of a wave of number `k` a grid of `spacing` metres can carry.

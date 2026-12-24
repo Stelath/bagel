@@ -20,10 +20,10 @@ struct Point {
 };
 
 [shader("vertex")]
-Point vs_main(uint vid : SV_VertexID) {
-    uint ring = vid / (COLUMNS + 1);
-    float angle = sea.grid.x + sea.grid.y * float(vid % (COLUMNS + 1));
-    float r = ringRadius(sea, ring);
+Point vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
+    uint across = uint(sea.mesh.y);
+    float angle = sea.grid.x + sea.grid.y * float(iid % across * LOT + vid % (LOT + 1));
+    float r = ringRadius(sea, iid / across * LOT + vid / (LOT + 1));
     float spacing = gridSpacing(sea, r);
     float2 rest = r * float2(cos(angle), sin(angle));
     float2 xz = view.eye.xz + rest;
