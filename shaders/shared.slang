@@ -863,7 +863,7 @@ struct Gi {
     float inverse_world;
     float2 jitter; // current scene sample offset in pixels
     int4 probe_origin; // xyz first probe in cells two of the finest wide, w enabled
-    float4 cell; // x metres a side of the finest level's cells, y 1 / x
+    float4 cell; // x metres a side of the finest level's cells, y 1 / x, z how far off rays find the light out of doors, 0 indoors
     uint tile; // least pixels along each side of a lookout's tile
     uint turns; // frames in which a lookout looks each of its ways once
     uint lines; // each pixel looks along for folds

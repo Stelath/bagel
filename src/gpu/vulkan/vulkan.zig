@@ -1541,7 +1541,7 @@ pub const Frame = struct {
         for (instances[0..n], records) |i, *r| r.* = .{
             .transform = i.transform,
             .id_mask = i.id | 0xff << 24,
-            .flags = @as(u32, vk.VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR) << 24,
+            .flags = @as(u32, if (i.one_sided) vk.VK_GEOMETRY_INSTANCE_TRIANGLE_FRONT_COUNTERCLOCKWISE_BIT_KHR else vk.VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR) << 24,
             .mesh = scene.meshes[i.mesh],
         };
         // The frame before may still be tracing through it.

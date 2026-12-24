@@ -411,7 +411,7 @@ pub const Gi = extern struct {
     inverse_world: f32 = 0,
     jitter: [2]f32 = @splat(0),
     probe_origin: [4]i32 = @splat(0),
-    /// Metres a side of the finest level's cells, and 1 over that.
+    /// Metres a side of the finest level's cells, 1 over that, and how far off rays find the light out of doors, 0 indoors.
     cell: [4]f32 = .{ 1, 1, 0, 0 },
     tile: u32,
     turns: u32,

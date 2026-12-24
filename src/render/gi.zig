@@ -60,8 +60,8 @@ pub const Settings = struct {
     rooms: bool = false,
     /// Metres a side of the finest level's cells: how small a thing may be and still shade and light what is round it.
     scale: f32 = 1,
-    /// Rays each gathered texel sends out for that in hardware, where the device can trace them (elsewhere, and at 0, the
-    /// cells do it alone). Set it before the first frame.
+    /// Rays each gathered texel sends out in hardware, where the device can trace them, indoors and out; elsewhere, and at 0,
+    /// the cells and the clipmap do it alone. Set it before the first frame.
     rays: u32 = 2,
     /// Spacing in render pixels for the near-field gather.
     bounce_stride: u32 = 2,
@@ -268,7 +268,8 @@ pub const Clipmap = struct {
             d.writeBuffer(r.sky.gi.uniform, 0, std.mem.asBytes(&std.mem.zeroes(shared.Gi)));
             return;
         }
-        if (r.gi.rooms and c.rooms == null) {
+        const open = !r.gi.rooms and r.gi.rays > 0 and @import("build_options").gpu == .vulkan and d.supportsRays();
+        if ((r.gi.rooms or open) and c.rooms == null) {
             const bindings = gather_bindings[0..gather_own].* ++ Rooms.bindings ++ Lookouts.bindings ++ gather_bindings[gather_own..].*;
             const module = try d.createShaderModule(@embedFile("shaders/gi_rooms"));
             c.rooms = .{
@@ -281,7 +282,7 @@ pub const Clipmap = struct {
             };
             if (@import("build_options").gpu == .vulkan and r.gi.rays > 0 and d.supportsRays()) {
                 const traced = try d.createShaderModule(@embedFile("shaders/gi_rays"));
-                const all = gather_bindings[0..gather_own].* ++ Rooms.bindings ++ Lookouts.bindings ++ Rays.bindings ++ gather_bindings[gather_own..].*;
+                const all = gather_bindings[0..gather_own].* ++ Rooms.bindings ++ Lookouts.bindings ++ Rays.bindings ++ gather_bindings[gather_own..].* ++ @import("shadow.zig").bindings;
                 const half: gpu.TextureDesc = .{ .width = light_size[0] / 2, .height = light_size[1], .format = .rgba16_float, .usage = .{ .render_target = true, .sampled = true } };
                 c.rooms.?.traced = .{
                     .rays = try d.createComputePipeline(.{ .module = traced, .entry = "cs_rays", .workgroup_size = 64, .bindings = &all }),
@@ -394,7 +395,8 @@ pub const Clipmap = struct {
         g.frame = c.frame;
         g.turns = r.gi.indoors.turns;
         g.lines = r.gi.indoors.lines;
-        const rays = if (r.gi.rooms and r.gi.rays > 0) if (c.rooms.?.rays) |*x| x else null else null;
+        const rays = if ((r.gi.rooms or open) and r.gi.rays > 0) if (c.rooms.?.rays) |*x| x else null else null;
+        g.cell[2] = if (open) @import("rays.zig").reach else 0;
         if (rays != null) g.cones = r.gi.rays;
         g.on = if (rays != null) 3 else if (r.gi.rooms) 2 else 1;
         // Where rays find the light, lookouts only tell how it changes as a bump turns the surface.
@@ -425,13 +427,14 @@ pub const Clipmap = struct {
             c.probes_valid = true;
         } else c.probes_valid = false;
         const slot = c.frame & 1;
-        const rooms = if (r.gi.rooms) if (c.rooms) |*x| x else null else null;
+        const rooms = if (r.gi.rooms or open) if (c.rooms) |*x| x else null else null;
         if (rooms) |x| {
-            try x.near.draw(r, frame, eye, c.grid, e.sunLight(0)[1] / render.light_unit, relit, rays != null);
+            const sun = e.sunLight(0)[1] / render.light_unit;
+            if (open) try x.near.leaveOut(r, c.grid, sun) else try x.near.draw(r, frame, eye, c.grid, sun, relit, rays != null);
             x.lookouts.draw(r, frame, size, g.tile);
         }
         if (rays) |x| {
-            try x.place(allocator, r, frame);
+            try x.place(allocator, r, frame, eye);
             c.dispatch(r, frame, "gi rays", rooms.?.traced.?.rays, groups.rays[slot], (texels[0] + 7) / 8 * ((texels[1] + 7) / 8));
             c.dispatch(r, frame, "gi share", rooms.?.traced.?.share, groups.share[slot], (texels[0] + 7) / 8 * ((texels[1] + 7) / 8));
         }
@@ -506,7 +509,7 @@ pub const Clipmap = struct {
     }
 
     fn traces(c: *const Clipmap, s: Settings) bool {
-        return s.rooms and s.rays > 0 and if (c.rooms) |x| x.traced != null else false;
+        return s.rays > 0 and if (c.rooms) |x| x.traced != null else false;
     }
 
     /// The least spacing whose light the texture holds.
@@ -554,7 +557,7 @@ pub const Clipmap = struct {
                 var own = gather;
                 own[0] = .{ .texture = y.light[1 - slot] };
                 own[1] = .{ .buffer = y.uniform };
-                const all = own ++ x.near.resources() ++ x.lookouts.resources() ++ rays.resources(st, r.sampler, y.held, y.given) ++ air;
+                const all = own ++ x.near.resources() ++ x.lookouts.resources() ++ rays.resources(st, r.sampler, y.held, y.given) ++ sky[0 .. air.len + @import("shadow.zig").bindings.len].*;
                 g.rays[slot] = try d.createBindGroup(y.rays, &all);
                 g.share[slot] = try d.createBindGroup(y.share, &all);
                 g.held[slot] = try d.createBindGroup(y.gather, &all);

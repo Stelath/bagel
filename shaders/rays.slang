@@ -15,7 +15,12 @@ interface IRayWorld {
     float4 colour(Material m, float2 uv, float level);
     /// Texels along each side of its map, 1 without one.
     float texels(Material m);
+    /// The terrain's mean colour.
+    float3 ground();
 };
+
+/// In place of its first triangle with holes: the terrain, whose triangles have the way they face for a material.
+static const uint TERRAIN_MESH = ~0u;
 
 struct RayHit {
     float t; // negative where the ray met nothing
@@ -82,7 +87,7 @@ RayDesc rayFrom(float3 from, float3 d, float near, float far) {
 /// Whether anything stands from `near` to `far` metres off `from` along unit `d`.
 bool blocked<W : IRayWorld>(W w, float3 from, float3 d, float near, float far) {
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
-    q.TraceRayInline(w.scene(), RAY_FLAG_NONE, 0xff, rayFrom(from, d, near, far));
+    q.TraceRayInline(w.scene(), RAY_FLAG_CULL_BACK_FACING_TRIANGLES, 0xff, rayFrom(from, d, near, far));
     while (q.Proceed()) {
         if (solid(w, triangleOf(w, q.CandidateInstanceID(), q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex()), q.CandidateTriangleBarycentrics()))
             q.CommitNonOpaqueTriangleHit();
@@ -93,7 +98,7 @@ bool blocked<W : IRayWorld>(W w, float3 from, float3 d, float near, float far) {
 /// `spread` is how wide what the ray stands for grows a metre: maps are read as coarse as that.
 RayHit nearest<W : IRayWorld>(W w, float3 from, float3 d, float near, float far, float spread) {
     RayQuery<RAY_FLAG_NONE> q;
-    q.TraceRayInline(w.scene(), RAY_FLAG_NONE, 0xff, rayFrom(from, d, near, far));
+    q.TraceRayInline(w.scene(), RAY_FLAG_CULL_BACK_FACING_TRIANGLES, 0xff, rayFrom(from, d, near, far));
     while (q.Proceed()) {
         if (solid(w, triangleOf(w, q.CandidateInstanceID(), q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex()), q.CandidateTriangleBarycentrics()))
             q.CommitNonOpaqueTriangleHit();
@@ -109,6 +114,12 @@ RayHit nearest<W : IRayWorld>(W w, float3 from, float3 d, float near, float far,
     if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return hit;
     hit.t = q.CommittedRayT();
     uint triangle = triangleOf(w, q.CommittedInstanceID(), q.CommittedGeometryIndex(), q.CommittedPrimitiveIndex());
+    if (w.start(q.CommittedInstanceID()).y == TERRAIN_MESH) {
+        // Met from above only: far off the ground is drawn coarser than it is here, and lies under it in places.
+        hit.n = unpackWay(w.material(triangle));
+        hit.albedo = w.ground();
+        return hit;
+    }
     Vertex a = w.vertex(w.index(3 * triangle)), b = w.vertex(w.index(3 * triangle + 1)), c = w.vertex(w.index(3 * triangle + 2));
     float3x3 turn = (float3x3)q.CommittedObjectToWorld3x4();
     float3 across = cross(mul(turn, b.position - a.position), mul(turn, c.position - a.position));
