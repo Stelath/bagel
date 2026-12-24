@@ -21,7 +21,7 @@ struct Sky {
     float4x4 view_proj; // the frame's, which the haze volume follows
     float4 eye; // xyz world space, w temporal phase
     float4 sun_direction; // xyz: unit vector towards the sun, w: tree height at unit scale
-    float4 sun_illuminance; // rgb: on a surface facing the sun, at the camera
+    float4 sun_illuminance; // rgb: on a surface facing the sun, at the camera; w how much of it the fog scatters
     float4 ground_albedo; // rgb, w per-instance foliage variation
     float top_illuminance; // the sun's outside the atmosphere, which the tables are per unit of
     float ground_radius; // km
@@ -191,7 +191,7 @@ float4 fogAlong(float3 dir, float length, float shade = 0) {
         mist *= 0.55 + 0.9 * valueNoise(mid / 170, 1024, 63);
     }
     float t = exp(-fogDepth(sky.fog, sky.eye.xyz, dir, length) - mist);
-    float3 sun = sky.sun_illuminance.rgb * sky.cloud.w * lerp(1 / (4 * PI), hgPhase(0.7, dot(dir, sky.sun_direction.xyz)), 0.5);
+    float3 sun = sky.sun_illuminance.rgb * sky.sun_illuminance.w * sky.cloud.w * lerp(1 / (4 * PI), hgPhase(0.7, dot(dir, sky.sun_direction.xyz)), 0.5);
     // Low aerosol densities scatter mostly skylight. Dense fog approaches
     // the diffuse field under the cloud layer.
     float haze = 1 - smoothstep(0.00045, 0.003, sky.fog.x + sky.mist.x);

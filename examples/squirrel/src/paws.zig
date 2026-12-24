@@ -12,15 +12,15 @@ const cross = layout.cross;
 const dot = layout.dot;
 
 /// Metres from the eye to where the hands land: ahead, and to each side.
-const ahead_of = 0.112;
-const beside = 0.021;
+const ahead_of = 0.082;
+const beside = 0.019;
 /// How far behind that a hand may get before it steps.
 const stride = 0.055;
 /// Seconds a step takes, and the second hand follows the first.
 const swing = 0.10;
 const apart = 0.025;
 /// The wrist's height over what the hand lies on.
-const wrist = 0.0055;
+const wrist = 0.0045;
 
 pub const Pose = enum { flat, reach, grip };
 
@@ -33,6 +33,8 @@ pub const Body = struct {
     up: V,
     velocity: V = @splat(0),
     airborne: bool = false,
+    /// In the hollow, its arms folded under it.
+    tucked: bool = false,
     /// The acorn's middle, while it carries it.
     holds: ?V = null,
 };
@@ -80,7 +82,7 @@ fn home(b: Body, side: f32) V {
 pub fn update(paws: *Paws, b: Body, dt: f32) void {
     const right = unit(cross(b.ahead, b.up));
     const over = cross(right, b.ahead);
-    const landed = !b.airborne and b.holds == null;
+    const landed = !b.airborne and b.holds == null and !b.tucked;
     if (landed and !paws.grounded) for (&paws.hands) |*h| {
         // Down from the reach, or back from the acorn.
         h.from = h.at;
@@ -98,14 +100,19 @@ pub fn update(paws: *Paws, b: Body, dt: f32) void {
         var haste: f32 = 18;
         if (b.holds) |acorn| {
             pose = .grip;
-            at = acorn + right * splat(0.0205 * h.side) - b.ahead * splat(0.006) - over * splat(0.004);
-            way = unit(b.ahead - right * splat(0.62 * h.side) + over * splat(0.35));
-            back = unit(right * splat(0.6 * h.side) + over);
+            // From below, the fingers over it from the outside and their backs to the eye.
+            at = acorn + right * splat(0.0185 * h.side) - b.ahead * splat(0.005) - over * splat(0.006);
+            way = unit(over + b.ahead * splat(0.35) - right * splat(0.30 * h.side));
+            back = unit(right * splat(0.9 * h.side) - b.ahead * splat(0.5) + over * splat(0.5));
+        } else if (b.tucked) {
+            at = b.eye - b.ahead * splat(0.02) + right * splat(0.015 * h.side) - over * splat(0.045);
+            way = b.ahead;
+            back = over;
         } else if (b.airborne) {
             pose = .reach;
-            at = b.eye + b.ahead * splat(0.10) + right * splat(0.034 * h.side) - over * splat(0.030);
-            way = unit(b.ahead + over * splat(0.30) + right * splat(0.10 * h.side));
-            back = unit(over - b.ahead * splat(0.3));
+            at = b.eye + b.ahead * splat(0.092) + right * splat(0.028 * h.side) - over * splat(0.016);
+            way = unit(b.ahead * splat(0.55) + over * splat(0.8) + right * splat(0.12 * h.side));
+            back = unit(over * splat(0.6) - b.ahead * splat(0.8));
         } else {
             if (h.step >= 1) {
                 const next = home(b, h.side);
@@ -143,7 +150,7 @@ pub fn update(paws: *Paws, b: Body, dt: f32) void {
 /// Puts both where they belong at once, after a cut.
 pub fn cut(paws: *Paws, b: Body) void {
     for (&paws.hands) |*h| h.settle(b);
-    paws.grounded = !b.airborne and b.holds == null;
+    paws.grounded = !b.airborne and b.holds == null and !b.tucked;
     paws.update(b, 100);
 }
 
@@ -168,10 +175,10 @@ pub const Limbs = struct {
         const over = cross(right, b.ahead);
         for (paws.hands, l.arms, l.hands) |h, arm, hands| {
             const z = unit(cross(h.way, h.back));
-            const hand = place.frame(h.at, h.way, cross(z, h.way), z, 1.5);
+            const hand = place.frame(h.at, h.way, cross(z, h.way), z, 1);
             for (hands, 0..) |id, k| try app.updateInstance(id, if (k == @backingInt(h.pose)) hand else hidden(b));
             // From the wrist towards the shoulder, which is under the eye.
-            const shoulder = b.eye - over * splat(0.046) + right * splat(0.027 * h.side) - b.ahead * splat(0.005);
+            const shoulder = b.eye - over * splat(0.072) + right * splat(0.026 * h.side) - b.ahead * splat(0.004);
             const x = unit(h.at - shoulder);
             const across = unit(cross(x, h.back));
             try app.updateInstance(arm, place.frame(h.at, x, cross(across, x), across, 1));

@@ -221,6 +221,9 @@ pub const Effects = struct {
     /// How large the world is next to a person's, 1: a quarter for a mouse's. The sun's shadows and the indirect light
     /// are as much finer and reach as much less far, at the same cost.
     world_scale: ?f32 = null,
+    /// Metres either side of the eye with the finest shadows, 12 times `world_scale` if not said: less for finer ones there,
+    /// and coarser between there and the furthest.
+    near_shadows: ?f32 = null,
 };
 
 pub const InstanceId = struct { slot: usize, generation: u32 };
@@ -251,9 +254,10 @@ pub const App = struct {
         if (options.metering) |v| r.meter.on = v;
         if (options.voxel_switch_px) |v| r.far.switch_px = v;
         if (options.world_scale) |v| {
-            r.shadows.scale = v;
+            r.shadows.reach = .{ .near = 12 * v, .far = 1000 * v };
             r.gi.scale = v;
         }
+        if (options.near_shadows) |v| r.shadows.reach.near = v;
         if (r.grass) |*g| {
             if (options.grass) |v| g.on = v;
             if (options.grass_range) |v| g.range_scale = v;

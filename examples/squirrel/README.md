@@ -6,7 +6,7 @@ An oak wood seen from a squirrel's height. Every texture and mesh is made from c
 cd examples/squirrel && zig build run -Doptimize=ReleaseFast
 ```
 
-After [Squirrel View](https://github.com/zambrini/squirrel-view-opus-5-6), a short film by Daniel Zambrini (MIT), which was rendered in Blender. The idea is his: the hole in the oak, the mossy limb, the leap and the acorn. The code here is our own, and it runs live.
+After [Squirrel View](https://github.com/zambrini/squirrel-view-opus-5-6), a short film by Daniel Zambrini (MIT), which was rendered in Blender. The idea is his, and so is the recipe: the wood's plan, its colours, the shape of a paw and the lie of its hairs follow the film's own code, under [its licence](LICENSE-squirrel-view). It is written anew here to run live, where the film took its time over each picture.
 
 | | |
 | --- | --- |
@@ -16,9 +16,9 @@ After [Squirrel View](https://github.com/zambrini/squirrel-view-opus-5-6), a sho
 | Space | Leap the way you look |
 | E | Take the acorn, or lay it down |
 | Left, right | Move the sun |
-| 1 to 9 | Go to a place: the hollow, the limb, its end, the next oak, the acorn, the foot of the oak, the wood, over the gap, off with the acorn |
+| 1 to 9, 0 | Go to a moment of the film: the hollow, its door, the limb, over the gap, the run, the acorn, the acorn held, turned over, the crowns; 0 for the foot of the oak |
 
-For pictures without a window: `zig-out/bin/squirrel --frame wood.ppm --view 0,1,2,3,4,5,6,7,8`.
+For pictures without a window: `zig-out/bin/squirrel --frame wood.ppm --view 0,1,2,3,4,5,6,7,8,9`.
 
 | | |
 | --- | --- |
@@ -31,6 +31,6 @@ For pictures without a window: `zig-out/bin/squirrel --frame wood.ppm --view 0,1
 | `tools/` | The meshes: trunks with their bark's relief, limbs, leaves, ferns, moss, and arms and paws under a coat of separate hairs |
 | `materials/` | The textures (see [docs/materials.md](../../docs/materials.md)). Bark and forest floor are the [materials](../materials/README.md) example's. |
 
-Not here yet: a tail, sound, and the blur of fast motion, which the film has and the engine does not.
+Not here yet: a tail, sound, and the dust that dances in the hollow's shaft of sun.
 
 `zig build test` checks that the hole is wide enough, that the leap can be made, that the squirrel gets down to the ground and that its paws keep up with it.

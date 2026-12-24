@@ -5,6 +5,7 @@ const smooth = material.smooth;
 const mix = material.mix;
 
 pub const size = .{ 0.4, 0.4 };
+pub const finish: material.Finish = .{ .specular = 0.2 };
 
 pub fn make(m: material.Maker) !material.Surface {
     const cushions = try m.noise(.{ .size = .{ 0.05, 0.05 }, .seed = 1, .octaves = 3 });
@@ -15,7 +16,7 @@ pub fn make(m: material.Maker) !material.Surface {
     for (out.height, out.color, out.roughness, cushions, stars.inside, stars.id, fine, dry) |*h, *c, *r, k, edge, id, f, d| {
         const star = smooth(0, 0.8, edge + 0.12 * f);
         h.* = 0.005 * k + 0.0022 * star * (0.5 + id) + 0.0005 * f;
-        var green = mix(.{ 0.042, 0.052, 0.009 }, .{ 0.092, 0.108, 0.017 }, star * (0.55 + 0.45 * id) + 0.12 * f);
+        var green = mix(.{ 0.030, 0.040, 0.007 }, .{ 0.120, 0.135, 0.016 }, star * (0.55 + 0.45 * id) + 0.12 * f);
         green = mix(green, .{ 0.17, 0.155, 0.035 }, 0.55 * star * smooth(0.6, 2, d + 0.4 * f));
         c.* = material.shade(green, 0.85 + 0.2 * smooth(-1.5, 1.5, k));
         r.* = 0.95;

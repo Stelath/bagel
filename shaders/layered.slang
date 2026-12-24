@@ -1,7 +1,8 @@
 // Surfaces with more to them than one skin, over any other: a clear coat, tinted or not, fuzz as cloth has, light that
-// spreads under the surface as in skin and wax or comes through it as through a leaf, and light of their own. What each
-// material has of them is its `Finish` (src/render/baked.zig); one with none is lit as `Base` lights it. Far off, as
-// voxels, all are. A game's own look takes them on by naming a `Layered<Mine>`, as `bagel.layered` does below.
+// spreads under the surface as in skin and wax or comes through it as through a leaf, light of their own, and less of a
+// shine than others. What each material has of them is its `Finish` (src/render/baked.zig); one with none is lit as
+// `Base` lights it. Far off, as voxels, all are. A game's own look takes them on by naming a `Layered<Mine>`, as
+// `bagel.layered` does below.
 import shared;
 import sky;
 import lighting;
@@ -15,6 +16,7 @@ static float3 through = 0;
 static float3 glow = 0;
 static float3 coat_normal = 0;
 static float skin_depth = 0;
+static float dull = 0;
 
 struct Layered<Base : ISurface> : ISurface {
     override static void prepare(inout Surface s, Material m, float mask, float3 smooth) {
@@ -28,6 +30,7 @@ struct Layered<Base : ISurface> : ISurface {
         through = sheet && !s.foliage ? m.skin.rgb * much : 0;
         glow = m.glow.rgb * much;
         coat_normal = smooth;
+        dull = m.vary.w;
         skin_depth = any(skin.rgb > 0) ? m.vary.y : 0;
     }
 
@@ -40,7 +43,7 @@ struct Layered<Base : ISurface> : ISurface {
 
     static float3 respond(Surface s, Light light, float3 v, float gloss) {
         float n_dot_l = dot(s.normal, light.to);
-        float3 sent = Base.respond(s, light, v, gloss) + s.base_color * through * max(-n_dot_l, 0) * light.colour / PI;
+        float3 sent = Base.respond(s, light, v, gloss * (1 - dull)) + s.base_color * through * max(-n_dot_l, 0) * light.colour / PI;
         if (any(skin.rgb > 0) && !s.foliage) {
             // Light spreads into the shade, red the furthest, and evens out over the bumps: wrapped round by as much, with
             // the same sum over the sphere (Green 2004 and McAuley's normalisation), on a normal as much smoother.
@@ -74,7 +77,7 @@ struct Layered<Base : ISurface> : ISurface {
     }
 
     static float3 respondAround(Surface s, Around around, float3 v, float gloss) {
-        float3 sent = Base.respondAround(s, around, v, gloss);
+        float3 sent = Base.respondAround(s, around, v, gloss * (1 - dull));
         float n_dot_v = max(dot(s.normal, v), 1e-4);
         if (any(cloth.rgb > 0)) {
             float a = fuzzAlbedo(n_dot_v);

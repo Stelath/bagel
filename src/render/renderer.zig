@@ -1148,9 +1148,11 @@ pub const Renderer = struct {
             break :lens l;
         } else null;
         if (self.taa.on) {
-            self.label(if (self.taa.method == .taa) "taa" else "motion");
+            self.taa.wants_motion = lens != null and environment.lens.shutter > 0;
+            if (self.taa.wants_motion or self.taa.method != .taa) self.label("motion");
+            if (self.taa.method == .taa) self.label("taa");
             const lively: ?*const live.Live = if (self.water) |*w| if (w.live.drawn) &w.live else null else null;
-            const moving: ?Taa.Wind = if (lively != null or self.taa.method != .taa or self.taa.transform_count != 0 or wind.on(self.taa.last_wind) or windy or (grass != null and wind.on(self.wind_now))) .{ .wind = self.wind_now, .water = if (lively) |l| l.window(self.frame_seconds) else @splat(0), .opaque_scene = targets.scene, .resources = .{
+            const moving: ?Taa.Wind = if (lively != null or self.taa.method != .taa or self.taa.wants_motion or self.taa.transform_count != 0 or wind.on(self.taa.last_wind) or windy or (grass != null and wind.on(self.wind_now))) .{ .wind = self.wind_now, .water = if (lively) |l| l.window(self.frame_seconds) else @splat(0), .opaque_scene = targets.scene, .resources = .{
                 .{ .texture = targets.ids },                                  .{ .buffer = stream.draws },    .{ .buffer = stream.clusters }, .{ .buffer = stream.instances },                        .{ .buffer = stream.materials },
                 .{ .buffer = if (grass) |g| g.blades else stream.instances }, .{ .buffer = stream.vertices }, .{ .buffer = stream.indices },  .{ .buffer = self.taa.transforms orelse stream.draws },
                 .{ .texture = if (lively) |l| l.flow else targets.scene },
@@ -1159,7 +1161,11 @@ pub const Renderer = struct {
             if (self.taa.native != null) self.label(@tagName(self.taa.method));
         }
         if (lens) |l| {
-            const from = if (self.taa.on) self.taa.resolved() else scene;
+            var from = if (self.taa.on) self.taa.resolved() else scene;
+            if (self.taa.on and self.taa.wants_motion) {
+                from = try l.smear(d, frame, from, self.taa.motion.?.texture, depth, size);
+                for (0..2) |_| self.label("motion blur");
+            }
             if (environment.lens.glare > 0) for (0..try l.spread(d, frame, scene, depth, from)) |_| self.label("glare");
             tone_group = try l.toneGroup(d, self.tone_buffer, from, self.meter.adapted);
         }
@@ -1671,17 +1677,31 @@ pub const Renderer = struct {
                 side.* = if (c + 1 < size_classes) std.math.floorPowerOfTwo(u32, sides) else sides & (~sides + 1);
                 sides &= side.* - 1;
             }
-            // Each class's layers, and whether every texture in it is baked compressed for the device to sample.
+            // Each class's layers, and whether every texture in it is baked compressed for the device to sample. Meshes that
+            // wear the same material share its layers.
             var layers: [size_classes]u32 = @splat(0);
             var compressed: [size_classes]bool = @splat(d.supports(kind[2]));
             var material_base: usize = 0;
+            var known: std.AutoHashMapUnmanaged(u64, u32) = .empty;
+            defer known.deinit(allocator);
+            const Upload = struct { mesh: baked.Mesh, texture: u32, class: u32, layer: u32 };
+            var uploads: std.ArrayList(Upload) = .empty;
+            defer uploads.deinit(allocator);
             for (self.baked.items) |m| {
                 for (m.textures, 0..) |t, i| if (usedAs(m, field, i)) {
                     const c = classOf(class_sides, @min(t.width, cap));
-                    for (m.materials, materials.items[material_base..][0..m.materials.len]) |source, *gpu_material| {
-                        if (@field(source, field) == i) @field(gpu_material, field) = (layers[c] << 2 | c) + 1;
+                    var hash: std.hash.Wyhash = .init(@backingInt(t.format));
+                    hash.update(std.mem.asBytes(&t.width));
+                    hash.update(m.textureLevel(@intCast(i), std.math.log2_int(u32, t.width / class_sides[c])));
+                    const place = try known.getOrPut(allocator, hash.final());
+                    if (!place.found_existing) {
+                        place.value_ptr.* = (layers[c] << 2 | c) + 1;
+                        try uploads.append(allocator, .{ .mesh = m, .texture = @intCast(i), .class = c, .layer = layers[c] });
+                        layers[c] += 1;
                     }
-                    layers[c] += 1;
+                    for (m.materials, materials.items[material_base..][0..m.materials.len]) |source, *gpu_material| {
+                        if (@field(source, field) == i) @field(gpu_material, field) = place.value_ptr.*;
+                    }
                     if (t.format != kind[3] or class_sides[c] < 4) compressed[c] = false;
                 };
                 material_base += m.materials.len;
@@ -1700,21 +1720,19 @@ pub const Renderer = struct {
             // For compressed textures in uncompressed arrays: where the device has no BC, as WebGPU may not.
             const scratch = try allocator.alloc(u8, @as(usize, largest_decoded) * largest_decoded * 4);
             defer allocator.free(scratch);
-            var next: [size_classes]u32 = @splat(0);
-            for (self.baked.items) |m| for (m.textures, 0..) |t, i| if (usedAs(m, field, i)) {
-                const c = classOf(class_sides, @min(t.width, cap));
-                const side = class_sides[c];
+            for (uploads.items) |u| {
+                const t = u.mesh.textures[u.texture];
+                const side = class_sides[u.class];
                 const skipped = std.math.log2_int(u32, t.width / side);
                 for (0..baked.mipCount(side, side)) |level| {
-                    const data = m.textureLevel(@intCast(i), @intCast(level + skipped));
+                    const data = u.mesh.textureLevel(u.texture, @intCast(level + skipped));
                     const s = side >> @intCast(level);
-                    if (t.format.compressed() and !compressed[c]) {
+                    if (t.format.compressed() and !compressed[u.class]) {
                         baked.decodeLevel(t.format, data, s, s, scratch[0 .. s * s * 4]);
-                        d.writeTexture(class_arrays[c], @intCast(level), next[c], scratch[0 .. s * s * 4]);
-                    } else d.writeTexture(class_arrays[c], @intCast(level), next[c], data);
+                        d.writeTexture(class_arrays[u.class], @intCast(level), u.layer, scratch[0 .. s * s * 4]);
+                    } else d.writeTexture(class_arrays[u.class], @intCast(level), u.layer, data);
                 }
-                next[c] += 1;
-            };
+            }
         }
         return .{ .buffer = try self.upload(std.mem.sliceAsBytes(materials.items), .{ .storage = true, .copy_dst = true }), .arrays = arrays };
     }

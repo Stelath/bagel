@@ -33,6 +33,7 @@ A mesh whose finish the game has no package for is drawn without, and says so in
 | `skin`, `skin_depth` | light that spreads beneath the surface: skin, wax, fruit | `layered` |
 | `through` | light that comes out of the other side of a thin sheet: paper, a leaf, a hair. Not with `skin` | `layered` |
 | `glow` | light of its own. It lights what is around it only where bounced light is gathered from the screen (`screen_bounce`) | `layered` |
+| `specular` | how much it mirrors, 1 for as much as others as rough: less for dry, hairy and porous things, a third for leaves | `layered` |
 | `vary` | textures shifted from patch to patch, for bark, soil and rust; bricks would break | `varied` |
 
 [examples/materials](../examples/materials/README.md) has one of each.

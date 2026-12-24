@@ -172,7 +172,7 @@ pub fn writeFinish(m: baked.Material, to: *Material, unit: f32) void {
     to.skin = (if (sheet) f.through else f.skin) ++ .{f.coat_roughness};
     for (to.glow[0..3], f.glow) |*g, v| g.* = v / unit;
     to.glow[3] = @floatFromInt(m.finish_masked);
-    to.vary = .{ f.vary, f.skin_depth, @floatFromInt(@intFromBool(sheet)), 0 };
+    to.vary = .{ f.vary, f.skin_depth, @floatFromInt(@intFromBool(sheet)), 1 - f.specular };
 }
 
 /// One voxel level of one baked mesh, with what its splats need of the mesh: three words of the voxel buffer.
@@ -273,7 +273,7 @@ pub const Sky = extern struct {
     eye: [4]f32,
     /// xyz: unit vector towards the sun.
     sun_direction: [4]f32,
-    /// rgb: on a surface facing the sun, at the camera.
+    /// rgb: on a surface facing the sun, at the camera; w `Weather.fog_sun`.
     sun_illuminance: [4]f32,
     /// Ground reflectance in rgb, foliage variation in w.
     ground_albedo: [4]f32,

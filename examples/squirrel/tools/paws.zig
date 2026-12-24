@@ -1,149 +1,220 @@
-//! The squirrel's arm and its hand in three poses, skin and claws under a coat of separate hairs. Each lies with its
-//! wrist at the origin, the fingers along x and its back up; left and right are alike.
+//! The squirrel's arm and its hand in three poses, skin and claws under a coat of separate hairs, after `geo_paw.py` of
+//! the film (README.md). Each lies with its wrist at the origin, the fingers along x and its back up; left and right are
+//! alike.
 
 const std = @import("std");
 const layout = @import("layout");
-const shapes = @import("shapes.zig");
+const Tool = @import("shapes.zig").Tool;
 const Mesh = @import("material").Mesh;
 const V = layout.V;
 const splat = layout.splat;
 const unit = layout.unit;
 const cross = layout.cross;
+const dot = layout.dot;
 const smooth = layout.smooth;
 
-/// How far apart the fingers spread, how the palm tips down, and how each finger's three bones bend on from there, radians.
-const Pose = struct { name: []const u8, spread: f32, palm: f32, bend: [3]f32 };
+const mm = 1e-3;
 
-pub fn make(t: shapes.Tool) !void {
+/// How far each finger's three bones dip, radians, and how wide the fingers spread, against a hand at rest.
+const Pose = struct { name: []const u8, spread: f32, dip: [3]f32 };
+
+pub fn make(t: Tool) !void {
     try arm(t);
     for ([_]Pose{
-        .{ .name = "hand_flat", .spread = 0.42, .palm = 0.12, .bend = .{ -0.25, 0.25, 0.30 } },
-        .{ .name = "hand_reach", .spread = 0.62, .palm = -0.10, .bend = .{ 0.05, 0.30, 0.35 } },
-        .{ .name = "hand_grip", .spread = 0.30, .palm = 0.25, .bend = .{ 0.45, 0.65, 0.60 } },
+        .{ .name = "hand_flat", .spread = 1.05, .dip = .{ 0.20, 0.50, 0.75 } },
+        .{ .name = "hand_reach", .spread = 1.25, .dip = .{ 0.30, 0.80, 1.15 } },
+        .{ .name = "hand_grip", .spread = 0.9, .dip = .{ 0.45, 1.05, 1.60 } },
     }) |pose| try hand(t, pose);
 }
 
-/// The columns of the fur's image: its back, its long dark hairs and its belly.
-const Coat = enum { back, dark, belly };
+/// Where its four knuckles are and how long the bones past them, millimetres.
+const knuckles = [4]V{ .{ 11.4, 0.9, -4.1 }, .{ 12.6, 1.25, -1.35 }, .{ 12.3, 1.2, 1.5 }, .{ 10.6, 0.7, 4.1 } };
+const spread = [4]f32{ -0.227, -0.061, 0.087, 0.297 };
+const bones = [4][3]f32{ .{ 4.9, 3.7, 2.7 }, .{ 5.7, 4.4, 2.9 }, .{ 5.8, 4.5, 2.9 }, .{ 4.7, 3.5, 2.6 } };
 
-/// One hair from `root`, which leaves the skin along `way` and is combed over to `comb` by its tip.
-fn hair(t: shapes.Tool, m: *Mesh, root: V, n: V, way: V, comb: V, long: f32, wide: f32, coat: Coat) !void {
+fn bone(p: V, a: V, b: V, ra: f32, rb: f32) f32 {
+    const f = std.math.clamp(dot(p - a, b - a) / dot(b - a, b - a), 0, 1);
+    return layout.length(p - a - (b - a) * splat(f)) - std.math.lerp(ra, rb, f);
+}
+fn join(a: f32, b: f32, k: f32) f32 {
+    const h = std.math.clamp(0.5 + 0.5 * (b - a) / k, 0, 1);
+    return b + (a - b) * h - k * h * (1 - h);
+}
+
+/// Millimetres from `p` to the skin of arm and palm, below 0 inside.
+fn skin(p: V) f32 {
+    const back = std.math.clamp(-p[0] / 50, 0, 2.6);
+    var d = layout.length(p - V{ @min(p[0], 0), 0, 0 }) - (2.85 + 1.55 * @min(back, 1) + 1.3 * @max(back - 1, 0) + 0.75 * square(@sin(std.math.pi * std.math.clamp(1.5 * (1 - back), 0, 1))));
+    if (p[0] < -8) return d;
+    var palm: f32 = 1e3;
+    for (knuckles) |k| palm = join(palm, bone(p, .{ 1, 0.1, 0.3 * k[2] }, k, 2.2, 1.75), 1.6);
+    d = join(d, palm, 4.2);
+    // The thumb's stump and the pads of the palm.
+    for ([_][4]f32{ .{ 3.0, -0.7, -3.6, 1.35 }, .{ 5.2, -0.9, -4.7, 1.05 }, .{ 3.2, -1.9, -2.1, 1.75 }, .{ 3.0, -1.9, 2.2, 1.85 }, .{ 10.4, -1.25, -3.1, 1.55 }, .{ 11.4, -1.2, 0, 1.7 }, .{ 10.0, -1.25, 3.0, 1.55 } }) |b| d = join(d, layout.length(p - V{ b[0], b[1], b[2] }) - b[3], 0.7);
+    return d;
+}
+fn square(a: f32) f32 {
+    return a * a;
+}
+
+fn off(p: V) V {
+    const e = 0.05;
+    return unit(.{ skin(p + V{ e, 0, 0 }) - skin(p - V{ e, 0, 0 }), skin(p + V{ 0, e, 0 }) - skin(p - V{ 0, e, 0 }), skin(p + V{ 0, 0, e }) - skin(p - V{ 0, 0, e }) });
+}
+
+/// The skin `turn` round from its back, `x` millimetres along.
+fn at(x: f32, turn: f32) V {
+    const way: V = .{ 0, @cos(turn), @sin(turn) };
+    var p: V = .{ x, 0, 0 };
+    for (0..24) |_| p += way * splat(@max(-0.8 * skin(p), 0));
+    return p;
+}
+
+/// The skin itself between two places along it, a ring every `step` millimetres.
+fn body(m: *Mesh, from: f32, to: f32, step: f32) !void {
+    const sides = 40;
+    const rows: u32 = @intFromFloat((to - from) / step);
+    const first: u32 = @intCast(m.positions.items.len);
+    for (0..rows + 1) |j| for (0..sides + 1) |i| {
+        const p = at(to - step * @as(f32, @floatFromInt(j)), Mesh.around(i, sides));
+        _ = try m.vertex(p * splat(mm), off(p), .{ p[0] / 20, @as(f32, @floatFromInt(i)) / sides });
+    };
+    for (0..rows) |j| for (0..sides) |i| try m.cell("hide", first, sides, @intCast(i), @intCast(j));
+}
+
+/// The columns of the fur's image: the arm's, its long dark hairs, the hand's and the belly's.
+const Coat = enum { back, dark, hand, belly };
+
+/// Hairs about `root` that share a tip, millimetres: combed along `way`, `long`, each with skin that `Skin` gives.
+fn lock(t: Tool, m: *Mesh, root: V, way: V, count: usize, reach: f32, coat: ?Coat) !void {
+    const share = t.gauss(0.24);
+    const hue = t.random.float(f32);
+    const x = root[0];
+    const together = 0.72 * smooth(10, 2, x);
+    for (0..count) |_| {
+        var p = root + t.gauss(reach);
+        // Back onto the skin.
+        const n = off(p);
+        p -= n * splat(skin(p));
+        const guard = t.random.float(f32) < 0.07;
+        const long = (1.1 + 1.6 * smooth(14, 6, x) + 2.3 * smooth(4, -9, x) + 2.8 * smooth(-4, -34, x) + 1.5 * smooth(-36, -60, x)) * t.between(0.62, 1.15) * @as(f32, if (guard) 1.42 else 1);
+        const lift = (0.17 + 0.22 * smooth(3, -22, x)) * t.between(0.7, 1.3) * @as(f32, if (guard) 1.3 else 1);
+        var along = unit(way - n * splat(dot(way, n)) + t.gauss(0.13));
+        along = unit(along - n * splat(dot(along, n)));
+        // The belly's cream runs up its sides in tongues.
+        const under = n[1] < -0.45 + 0.3 * (hue - 0.5) + 0.1 * t.any();
+        const kind = coat orelse if (guard and t.random.boolean()) Coat.dark else if (under) Coat.belly else if (x > -1 + 3 * t.any()) Coat.hand else .back;
+        const pull = if (guard) splat(0) else (root - p - n * splat(dot(root - p, n))) * splat(together);
+        try hair(t, m, p, n, along, share + t.gauss(0.1), pull, long, lift, kind, 0.62 * t.random.float(f32) + 0.38 * hue);
+    }
+}
+
+fn hair(t: Tool, m: *Mesh, p: V, n: V, along: V, stray: V, pull: V, long: f32, lift: f32, coat: Coat, hue: f32) !void {
     const column: f32 = switch (coat) {
-        .back => t.between(0.02, 0.48),
-        .dark => t.between(0.52, 0.60),
-        .belly => t.between(0.64, 0.98),
+        .back => 0.02 + 0.36 * hue,
+        .dark => 0.42 + 0.06 * hue,
+        .hand => 0.52 + 0.20 * hue,
+        .belly => 0.77 + 0.21 * hue,
     };
     const first: u32 = @intCast(m.positions.items.len);
     // It takes the light as the coat does where it grows, more or less.
-    const facing = unit(n + t.way() * splat(0.35));
-    var p = root;
-    const pieces = 3;
-    for (0..pieces + 1) |k| {
-        const f = @as(f32, @floatFromInt(k)) / pieces;
-        const along = unit(way * splat(1 - f) + comb * splat(f));
-        const across = unit(cross(along, n)) * splat(0.5 * wide * (1 - 0.85 * f * f));
-        for ([_]f32{ -1, 1 }) |side| _ = try m.vertex(p + across * splat(side), facing, .{ column + 0.004 * side, 1 - f });
-        p += along * splat(long / pieces);
+    const facing = unit(n + along * splat(0.3) + t.gauss(0.22));
+    const across = unit(cross(along, n));
+    const wide: f32 = if (long < 2) 0.034 else 0.043;
+    const steps = [_]f32{ 0, 0.3, 0.65, 1 };
+    for (steps) |s| {
+        const q = p + (along * splat(s) + n * splat(lift * s * (1.55 - 0.75 * s)) + stray * splat(0.55 * s * s)) * splat(long) + pull * splat(std.math.pow(f32, s, 1.3));
+        for ([_]f32{ -1, 1 }) |side| _ = try m.vertex((q + across * splat(side * wide * (1 - 0.8 * s * s))) * splat(mm), facing, .{ column + 0.004 * side, 1 - s });
     }
-    for (0..pieces) |k| try m.cell("fur", first, 1, 0, @intCast(k));
-}
-
-/// Hairs in locks that share a tip, all over a limb round `from` to `to` whose radii are `radii`.
-const Locks = struct { count: usize, long: [2]f32, comb: V, bald_below: f32 = -2, pale: f32 = 0 };
-
-fn coat_(t: shapes.Tool, m: *Mesh, from: V, to: V, radii: [2]f32, l: Locks) !void {
-    const way = unit(to - from);
-    const side = unit(cross(way, .{ 0, 1, 0 }));
-    const up = cross(side, way);
-    for (0..l.count) |_| {
-        const s = t.random.float(f32);
-        const a = std.math.tau * t.random.float(f32);
-        const lean = t.way() * splat(0.16);
-        const long = std.math.lerp(l.long[0], l.long[1], s) * t.between(0.75, 1.2);
-        for (0..7) |_| {
-            const s1 = std.math.clamp(s + 0.0010 / layout.length(to - from) * t.random.floatNorm(f32), 0, 1);
-            const r = std.math.lerp(radii[0], radii[1], s1);
-            const a1 = a + 0.0008 / r * t.random.floatNorm(f32);
-            const n = side * splat(@cos(a1)) + up * splat(@sin(a1));
-            if (n[1] < l.bald_below) continue;
-            const root = from + way * splat(s1 * layout.length(to - from)) + n * splat(r);
-            // The belly's cream runs up its sides in tongues.
-            const belly = n[1] < -0.30 + 0.12 * @sin(900 * s1 * layout.length(to - from)) + 0.12 * t.any() or t.random.float(f32) < l.pale;
-            const dark = !belly and t.random.float(f32) < 0.07;
-            const comb = unit(l.comb + n * splat(0.16) + lean);
-            try hair(t, m, root, n, unit(comb + n * splat(0.75)), comb, long * @as(f32, if (dark) 1.3 else 1) * t.between(0.85, 1.1), 0.00024, if (belly) .belly else if (dark) .dark else .back);
-        }
-    }
+    for (0..steps.len - 1) |k| try m.cell("fur", first, 1, 0, @intCast(k));
 }
 
 /// From the wrist back past the elbow, for as much of it as the eye can see.
-fn arm(t: shapes.Tool) !void {
+fn arm(t: Tool) !void {
     var m = t.mesh();
-    const at = [_]V{ .{ 0.001, 0, 0 }, .{ -0.012, 0.0002, 0 }, .{ -0.032, 0.0008, 0 }, .{ -0.055, 0.0004, 0 }, .{ -0.085, -0.002, 0 }, .{ -0.135, -0.007, 0 } };
-    const radii = [_]f32{ 0.0025, 0.0028, 0.0040, 0.0052, 0.0062, 0.0080 };
-    try m.tube("hide", &at, &radii, 12, 20);
-    for (at[1..], at[0 .. at.len - 1], radii[1..], radii[0 .. radii.len - 1], 1..) |a, b, ra, rb, i| {
-        const f: f32 = @floatFromInt(i);
-        const span = layout.length(a - b);
-        // Longer up the arm.
-        try coat_(t, &m, b, a, .{ rb, ra }, .{ .count = @intFromFloat(span * 1e3 * 46), .long = .{ 0.0018 + 0.0012 * f, 0.0030 + 0.0012 * f }, .comb = .{ 1, 0, 0 } });
+    try body(&m, -118, 1, 1.5);
+    for (0..3100) |_| {
+        // Denser to the hand, which the eye sees the most of.
+        const x = 1 - 116 * std.math.pow(f32, t.random.float(f32), 1.25);
+        try lock(t, &m, at(x, t.between(0, std.math.tau)), .{ 1, 0, 0 }, 24, 0.42, null);
     }
     try t.write(m, "arm");
 }
 
-fn hand(t: shapes.Tool, pose: Pose) !void {
+fn hand(t: Tool, pose: Pose) !void {
     var m = t.mesh();
-    try shapes.ball(&m, "hide", .{ 0.001, 0, 0 }, .{ 0.0032, 0.0025, 0.0030 }, @splat(0), 0);
-    for (0..4) |i| {
-        const k = (@as(f32, @floatFromInt(i)) - 1.5) / 1.5;
-        const palm: V = .{ @cos(pose.palm), -@sin(pose.palm), 0 };
-        const knuckle = palm * splat(0.0118 - 0.0012 * k * k) + V{ 0, 0.0004, 0.0041 * k };
-        const yaw = k * pose.spread;
-        var points: [5]V = .{ .{ 0, 0, 0.0014 * k }, knuckle, undefined, undefined, undefined };
-        var pitch = pose.palm;
-        for ([_]f32{ 0.0049, 0.0037, 0.0027 }, pose.bend, 2..) |long, bend, j| {
-            pitch += bend;
-            points[j] = points[j - 1] + V{ @cos(pitch) * @cos(yaw), -@sin(pitch), @cos(pitch) * @sin(yaw) } * splat(long * (1 - 0.12 * k * k));
-        }
-        const radii = [_]f32{ 0.0019, 0.0018, 0.0014, 0.0012, 0.0010 };
-        // Rounded at the joints.
-        var round: [17]V = undefined;
-        var thick: [17]f32 = undefined;
-        for (&round, &thick, 0..) |*p, *r, s| {
-            const at: usize = @min(s / 4, 3);
-            const f = @as(f32, @floatFromInt(s)) / 4 - @as(f32, @floatFromInt(at));
-            const a = points[at -| 1];
-            const b = points[at];
-            const c = points[at + 1];
-            const d = points[@min(at + 2, 4)];
-            p.* = (b * splat(2) + (c - a) * splat(f) + (a * splat(2) - b * splat(5) + c * splat(4) - d) * splat(f * f) + (b * splat(3) - a - c * splat(3) + d) * splat(f * f * f)) * splat(0.5);
+    try body(&m, -3, 14.6, 0.4);
+    for (0..560) |_| {
+        const p = at(t.between(-2, 13.5), t.between(0, std.math.tau));
+        if (p[0] > 2 and off(p)[1] < -0.2) continue;
+        try lock(t, &m, p, .{ 1, 0, 0 }, 22, 0.36, null);
+    }
+    for (knuckles, spread, bones) |knuckle, turn0, lengths| {
+        const turn = turn0 * pose.spread;
+        const out: V = .{ @cos(turn), 0, @sin(turn) };
+        var joints: [5]V = .{ knuckle - out * splat(2.5), knuckle, undefined, undefined, undefined };
+        for (lengths, pose.dip, 2..) |long, dip, j| joints[j] = joints[j - 1] + (out * splat(@cos(dip)) - V{ 0, @sin(dip), 0 }) * splat(long);
+        const radii = [_]f32{ 1.5, 1.55, 1.33, 1.16, 1.0 };
+        var points: [25]V = undefined;
+        var thick: [25]f32 = undefined;
+        for (&points, &thick, 0..) |*p, *r, k| {
+            const j: usize = @min(k / 6, 3);
+            const f = @as(f32, @floatFromInt(k)) / 6 - @as(f32, @floatFromInt(j));
+            p.* = curve(joints[j -| 1], joints[j], joints[j + 1], joints[@min(j + 2, 4)], f) * splat(mm);
             // A joint is thicker than the bones it joins.
-            r.* = std.math.lerp(radii[at], radii[at + 1], f) * (1 - 0.10 * @sin(std.math.pi * f));
+            r.* = (std.math.lerp(radii[j], radii[j + 1], f) - 0.10 * (1 - @cos(std.math.tau * f)) * 0.5) * mm;
         }
-        try m.tube("hide", &round, &thick, 9, 20);
-        const down: V = .{ -@sin(pitch) * @cos(yaw), -@cos(pitch), -@sin(pitch) * @sin(yaw) };
-        try shapes.ball(&m, "hide", points[4], splat(0.00115), @splat(0), 0);
-        try shapes.ball(&m, "hide", points[4] + down * splat(0.0006) - (points[4] - points[3]) * splat(0.3), .{ 0.0014, 0.0011, 0.0011 }, @splat(0), 0);
-        try shapes.ball(&m, "hide", points[1] + V{ -0.0005, -0.0014, 0 }, .{ 0.0019, 0.0013, 0.0016 }, @splat(0), 0);
-        // A hooked claw, from the top of the finger's end.
-        var claw: [7]V = undefined;
-        var sharp: [7]f32 = undefined;
-        var p = points[4] - down * splat(0.0003);
-        for (&claw, &sharp, 0..) |*q, *r, s| {
-            const f = @as(f32, @floatFromInt(s)) / 6;
-            q.* = p;
-            r.* = 0.00062 * (1 - f) + 0.00004;
-            const turn = pitch - 0.25 + 1.35 * f;
-            p += V{ @cos(turn) * @cos(yaw), -@sin(turn), @cos(turn) * @sin(yaw) } * splat(0.0009);
-        }
-        const first = m.uvs.items.len;
-        try m.tube("claw", &claw, &sharp, 7, 1);
-        for (m.uvs.items[first..], 0..) |*uv, s| uv[1] = 1 - @as(f32, @floatFromInt(s / 8)) / 6;
-        // Short hair on its back, thinner towards the claws.
-        for (points[1..4], points[0..3], radii[1..4], radii[0..3], [_]usize{ 420, 190, 130 }, 0..) |to, from, a, b, count, j| {
-            const short = 0.0023 - 0.0004 * @as(f32, @floatFromInt(j));
-            try coat_(t, &m, from, to, .{ b, a }, .{ .count = count, .long = .{ short, short }, .comb = unit(to - from), .bald_below = -0.15, .pale = 0.35 + 0.15 * @as(f32, @floatFromInt(j)) });
+        try m.tube("hide", &points, &thick, 14, 50);
+        const last = pose.dip[2];
+        const way = out * splat(@cos(last)) - V{ 0, @sin(last), 0 };
+        const up = out * splat(@sin(last)) + V{ 0, @cos(last), 0 };
+        const ball = @import("plants.zig").ball;
+        try ball(&m, "hide", joints[4] * splat(mm), splat(1.0 * mm), @splat(0), 0, 9, 14);
+        try ball(&m, "hide", (joints[4] - way * splat(0.7) - up * splat(0.62)) * splat(mm), splat(1.15 * mm), @splat(0), 0, 9, 14);
+        try claw(&m, joints[4], way, up, 1.05 * lengths[1] + 1.8);
+        // Short hairs down its back, to the claw.
+        for (0..150) |_| {
+            const s = t.between(0.04, 0.97) * 24;
+            const k: usize = @intFromFloat(s);
+            const along = unit(points[@min(k + 1, 24)] - points[k -| 1]);
+            const side = unit(cross(along, .{ 0, 1, 0 }));
+            const a = 1.5 * t.any();
+            const n = unit(cross(side, along) * splat(@cos(a)) + side * splat(@sin(a)));
+            const p = points[k] / splat(mm) + n * splat(thick[k] / mm);
+            const hue = t.random.float(f32);
+            for (0..14) |_| try hair(t, &m, p + side * splat(t.random.floatNorm(f32) * 0.2) + along * splat(t.random.floatNorm(f32) * 0.3), n, unit(along + t.gauss(0.12)), t.gauss(0.2), @splat(0), t.between(1.0, 1.9), t.between(0.12, 0.3), .hand, hue);
         }
     }
     try t.write(m, pose.name);
+}
+
+fn curve(a: V, b: V, c: V, d: V, f: f32) V {
+    return (b * splat(2) + (c - a) * splat(f) + (a * splat(2) - b * splat(5) + c * splat(4) - d) * splat(f * f) + (b * splat(3) - a - c * splat(3) + d) * splat(f * f * f)) * splat(0.5);
+}
+
+/// A hook, flat from side to side, from the top of a finger's end, `long` millimetres.
+fn claw(m: *Mesh, tip: V, way: V, up: V, long: f32) !void {
+    const rows = 14;
+    const sides = 10;
+    const side = cross(way, up);
+    var p = tip + up * splat(0.38) - way * splat(0.9);
+    const first: u32 = @intCast(m.positions.items.len);
+    for (0..rows + 1) |j| {
+        const s = @as(f32, @floatFromInt(j)) / rows;
+        const turn = std.math.degreesToRadians(18 - 108 * s);
+        const along = way * splat(@cos(turn)) + up * splat(@sin(turn));
+        const over = up * splat(@cos(turn)) - way * splat(@sin(turn));
+        const r = std.math.pow(f32, 1 - s, 0.72) + 0.02;
+        for (0..sides + 1) |i| {
+            const a = Mesh.around(i, sides);
+            const n = side * splat(@cos(a) / 0.52) - over * splat(@sin(a) / 0.95);
+            _ = try m.vertex((p + side * splat(0.52 * r * @cos(a)) - over * splat(0.95 * r * @sin(a))) * splat(mm), n, .{ @as(f32, @floatFromInt(i)) / sides, 1 - s });
+        }
+        p += along * splat(long / rows);
+    }
+    for (0..rows) |j| for (0..sides) |i| {
+        const a = first + @as(u32, @intCast(j * (sides + 1) + i));
+        try m.triangle("claw", .{ a, a + 1, a + sides + 2 });
+        try m.triangle("claw", .{ a, a + sides + 2, a + sides + 1 });
+    };
 }

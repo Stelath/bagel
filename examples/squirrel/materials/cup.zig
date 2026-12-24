@@ -1,18 +1,16 @@
-//! An acorn's cup: rows of small scales.
+//! An acorn's cup: dark between its scales, at the bottom of the image, and pale on their crests, at the top.
 
 const material = @import("material");
-const smooth = material.smooth;
 
-pub const size = .{ 0.03, 0.02 };
+pub const size = .{ 0.02, 0.02 };
+pub const finish: material.Finish = .{ .cloth = .{ 0.05, 0.04, 0.03 }, .cloth_roughness = 0.6, .specular = 0.5 };
 
 pub fn make(m: material.Maker) !material.Surface {
-    const scales = try m.tiles(.{ .size = .{ 0.0022, 0.0013 }, .lay = .hexagons, .seed = 1 });
-    const grain = try m.noise(.{ .size = .{ 0.0006, 0.0006 }, .seed = 2, .octaves = 3 });
+    const grain = try m.noise(.{ .size = .{ 0.0008, 0.0008 }, .seed = 2, .octaves = 3, .gain = 0.7 });
     const out = try m.surface();
-    for (out.height, out.color, out.roughness, scales.edge, scales.id, grain) |*h, *c, *r, edge, id, g| {
-        const scale = smooth(-0.0001, 0.0003, edge);
-        h.* = 0.0004 * scale + 0.00002 * g;
-        c.* = material.shade(material.mix(.{ 0.250, 0.190, 0.125 }, .{ 0.660, 0.560, 0.420 }, scale * (0.7 + 0.3 * id)), 1 + 0.1 * g);
+    for (out.height, out.color, out.roughness, grain, 0..) |*h, *c, *r, g, i| {
+        h.* = 0.00003 * g;
+        c.* = material.shade(material.mix(.{ 0.120, 0.082, 0.050 }, .{ 0.700, 0.590, 0.430 }, material.smooth(0.1, 0.95, m.place(i)[1])), 1 + 0.18 * g);
         r.* = 0.85;
     }
     return out;

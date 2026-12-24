@@ -7,7 +7,7 @@ const mix = material.mix;
 const shade = material.shade;
 
 pub const size = .{ 1, 2 };
-pub const finish: material.Finish = .{ .vary = 1.3 };
+pub const finish: material.Finish = .{ .vary = 1.3, .specular = 0.5 };
 
 pub fn make(m: material.Maker) !material.Surface {
     // Nothing on a tree is straight: these push every other pattern about.

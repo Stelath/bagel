@@ -355,7 +355,7 @@ struct Material {
     float4 cloth; // rgb the colour of its fuzz, w that fuzz's roughness
     float4 skin; // rgb how far light spreads under it, or what comes through where `vary.z` is 1; w the coat's roughness
     float4 glow; // rgb its own light, w above 0 where the red of its roughness texture says how much of all this there is
-    float4 vary; // x metres over which the package `varied` moves its textures, 0 for not; y metres of itself the sun shines into where there is `skin`; z 1 for a thin sheet
+    float4 vary; // x metres over which the package `varied` moves its textures, 0 for not; y metres of itself the sun shines into where there is `skin`; z 1 for a thin sheet; w how much less than usual it mirrors
 };
 
 /// The texel of material texture `texture` at `uv`, from its class's array; `none` without a texture. The gradients
@@ -802,7 +802,7 @@ struct Lens {
     float grain_cell; // pixels
     uint frame;
     float blur_follow; // the share of itself a blurred frame keeps through the anti-aliasing
-    float4 bend; // x: the share by which the corners are drawn smaller, y: the square of the width over the height
+    float4 bend; // x: the share by which the corners are drawn smaller, y: the square of the width over the height; z: the share of a frame's motion the shutter sees, w: half the longest smear, in the scene's pixels
 };
 
 struct Gi {

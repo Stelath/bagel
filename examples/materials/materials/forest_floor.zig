@@ -8,7 +8,7 @@ const mix = material.mix;
 const shade = material.shade;
 
 pub const size = .{ 1.2, 1.2 };
-pub const finish: material.Finish = .{ .vary = 0.9 };
+pub const finish: material.Finish = .{ .vary = 0.9, .specular = 0.4 };
 
 pub fn make(m: material.Maker) !material.Surface {
     const lumps = try m.noise(.{ .size = .{ 0.12, 0.12 }, .seed = 1, .octaves = 5, .gain = 0.6 });

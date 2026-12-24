@@ -1563,7 +1563,7 @@ test "foliage error 1 bakes the same bytes as before it existed" {
     defer arena.deinit();
     const gpa = arena.allocator();
     const result = try bake(gpa, try foliageTestInput(gpa, 1));
-    try testing.expectEqual(@as(u64, 0x17a314b308d4ae42), std.hash.Wyhash.hash(0, result.blob));
+    try testing.expectEqual(@as(u64, 0xcd8b07bb0a6f9e0a), std.hash.Wyhash.hash(0, result.blob));
 }
 
 /// A cluster by material and spheres, which name the groups it comes from and is in, with its errors.

@@ -100,11 +100,14 @@ pub const Lens = struct {
     distortion: f32 = 0,
     /// Stops the corners are darker than the middle.
     vignette: f32 = 0,
+    /// Seconds the shutter is open for each picture, and what moves smears over the way it goes meanwhile, at most from one
+    /// frame to the next: 1/48 as a film's, 1/200 for a hint of it, 0 for none. Needs the anti-aliasing over time.
+    shutter: f32 = 0,
     /// Film grain, moving each frame: its standard deviation in the mid-tones, as a share of the display's range.
     grain: f32 = 0,
 
     pub fn on(l: Lens) bool {
-        return l.glare > 0 or l.aperture > 0 or l.softness > 0 or l.corner_softness > 0 or l.distortion != 0 or l.vignette > 0 or l.grain > 0;
+        return l.glare > 0 or l.aperture > 0 or l.softness > 0 or l.corner_softness > 0 or l.distortion != 0 or l.vignette > 0 or l.shutter > 0 or l.grain > 0;
     }
 };
 
@@ -149,6 +152,11 @@ pub const Weather = struct {
     fog_shadow_range: f32 = 0,
     fog_base: f32 = 0,
     fog_falloff: f32 = 60,
+    /// The colour of the light the fog has from the sky and the ground, against grey: blue where shade lies under clear
+    /// air. What it has from the sun keeps the sun's.
+    fog_tint: Vec3 = @splat(1),
+    /// How much of the sun's light it scatters: less where a thick wood shades more of it than the shadows show.
+    fog_sun: f32 = 1,
     /// Mist: a second, thinner layer near the ground, as the fog.
     mist_density: f32 = 0,
     mist_base: f32 = 0,
@@ -168,7 +176,10 @@ pub const Weather = struct {
     /// Field by field, `a` at 0 and `b` at 1. The wind's direction takes the shorter way round.
     pub fn blend(a: Weather, b: Weather, t: f32) Weather {
         var w: Weather = undefined;
-        inline for (@typeInfo(Weather).@"struct".field_names) |name| @field(w, name) = std.math.lerp(@field(a, name), @field(b, name), t);
+        inline for (@typeInfo(Weather).@"struct".field_names) |name| {
+            const x = @field(a, name);
+            @field(w, name) = std.math.lerp(x, @field(b, name), if (@TypeOf(x) == Vec3) @as(Vec3, @splat(t)) else t);
+        }
         const turn = std.math.atan2(@sin(b.wind_direction - a.wind_direction), @cos(b.wind_direction - a.wind_direction));
         w.wind_direction = a.wind_direction + turn * t;
         return w;
@@ -324,7 +335,7 @@ pub const Environment = struct {
         const base = if (m.cover > 0) luminance(e.cloudBase()) * std.math.pi else 0;
         const sky = e.sun_illuminance * (skyIlluminance(sun) * (1 - m.cover) + base * m.cover);
         const ground = luminance(e.sunLight(0)) * @max(sun, 0) * m.share + sky;
-        return (splat(sky) + e.ground_albedo * splat(ground)) / splat(2 * std.math.pi);
+        return e.weather.fog_tint * (splat(sky) + e.ground_albedo * splat(ground)) / splat(2 * std.math.pi);
     }
 
     /// The radiance of the cloud layer's base per unit of the sun's illuminance outside the air: the sun's light and
