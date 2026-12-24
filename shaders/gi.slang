@@ -245,12 +245,37 @@ void cs_rays(uint3 group : SV_GroupID, uint of : SV_GroupIndex) {
     holding[heldAt(slot, gp)] = h;
 }
 
-/// The texels beside whose rays each texel takes too, and how far off, in texels.
-#ifndef DBG_NEAR
-#define DBG_NEAR 3
-#endif
-static const uint HELD_NEAR = DBG_NEAR;
-static const float HELD_REACH = 20;
+/// Three squares of links between texels (`linked` in src/render/rays.zig), each texel's to the one it shares rays with,
+/// whose own leads back: what one finds out of the other's ray serves both.
+StructuredBuffer<uint> ray_links;
+/// How much more of the light of each partner's ray a texel takes than the partner does, as three half floats: 0 where
+/// something stands in the way, negative where there is no such partner.
+StructuredBuffer<uint2> shares;
+RWStructuredBuffer<uint2> sharing; // the same buffer
+
+static const uint PARTNERS = 3;
+
+int2 partner(int2 gp, uint k) {
+    const int sides[PARTNERS] = {254, 230, 210};
+    const uint starts[PARTNERS] = {0, 254 * 254, 254 * 254 + 230 * 230};
+    // Every frame lays the squares down elsewhere, turned or mirrored.
+    uint seed = params.frame * 3 + k;
+    chance(seed);
+    uint bits = uint(chance(seed) * 16777216);
+    int2 sign = int2(bits >> 21 & 1, bits >> 22 & 1) * 2 - 1;
+    bool swap = (bits >> 20 & 1) != 0;
+    int2 at = gp + int2(bits & 1023, bits >> 10 & 1023);
+    at = ((swap ? at.yx : at) * sign % sides[k] + sides[k]) % sides[k];
+    uint link = ray_links[starts[k] + at.y * sides[k] + at.x];
+    int2 to = int2(int(link << 16) >> 16, int(link) >> 16) * sign;
+    return gp + (swap ? to.yx : to);
+}
+
+/// The surface that looked along the ray held at `gp`.
+float3 heldFrom(Held h, int2 gp) {
+    int2 px = min(gp * int(params.factor) + int(params.factor) / 2, int2(view.size) - 1);
+    return view.eye.xyz + viewRay(view, float2(px) + 0.5) * f16tof32(h.seen);
+}
 
 /// How much of what `h` sends out a unit of the surface at `p` facing `n` takes, per unit of `h`'s own.
 float between(Held h, float3 p, float3 n, bool leaf) {
@@ -260,52 +285,68 @@ float between(Held h, float3 p, float3 n, bool leaf) {
     return takes(n, leaf, d) * max(dot(unpackWay(h.facing), -d), 0) / max(square, 1e-8);
 }
 
-/// The irradiance at texel `gp`, from what it holds and what those beside it do, where nothing stands in the way of that.
-/// Each ray counts by how likely this texel was to find it against all of them (the balance heuristic): one that a texel
-/// beside could hardly see is not missed for its sake.
-float3 heldLight(int2 gp, float3 p, float3 n, float dist, bool leaf) {
+/// Works out `shares`, with the only rays that sharing takes. That a partner's view of a ray may be blocked has to be known
+/// both ways, or light goes missing where one side of a pair could never have found what the other did.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void cs_share(uint3 group : SV_GroupID, uint of : SV_GroupIndex) {
+    uint across = (uint(params.size.x) + 7) / 8;
+    int2 gp = int2(8 * uint2(group.x % across, group.x / across) + uint2(of & 7, of >> 3));
+    if (any(gp >= int2(params.size))) return;
     uint slot = params.frame & 1;
-    Held rays[HELD_NEAR + 1];
-    float3 from[HELD_NEAR + 1];
-    float3 way[HELD_NEAR + 1];
-    rays[0] = held[heldAt(slot, gp)];
-    from[0] = p;
-    way[0] = n;
-    uint many = 1;
-    uint seed = (uint(gp.x) * 7919u + uint(gp.y) * 6101u) ^ (params.frame * 31337u + 17u);
-    chance(seed);
-    for (uint i = 0; i < HELD_NEAR; i++) {
-        float s, c;
-        sincos(2 * PI * chance(seed), s, c);
-        int2 there = gp + int2(round(HELD_REACH * sqrt(chance(seed)) * float2(c, s)));
-        if (any(there < 0) || any(there >= int2(params.size)) || (there.x == gp.x && there.y == gp.y)) continue;
-        Held o = held[heldAt(slot, there)];
-        int2 px = min(there * int(params.factor) + int(params.factor) / 2, int2(view.size) - 1);
-        float3 q = view.eye.xyz + viewRay(view, float2(px) + 0.5) * f16tof32(o.seen);
-        if (!alike(o, p, n, dist, leaf, q)) continue;
-        rays[many] = o;
-        from[many] = q;
-        way[many] = unpackWay(o.from);
-        many++;
-    }
+    Held mine = held[heldAt(slot, gp)];
+    float3 p = heldFrom(mine, gp);
+    float3 n = unpackWay(mine.from);
+    float dist = f16tof32(mine.seen);
+    bool leaf = mine.seen >> 24 != 0;
+    float more[PARTNERS];
     Traced w;
-    float3 sum = 0;
-    for (uint i = 0; i < many; i++) {
-        Held o = rays[i];
-        if (o.weight <= 0) continue;
-        float mine = between(o, p, n, leaf);
-        if (mine <= 0) continue;
-        float of = 0;
-        for (uint j = 0; j < many; j++) of += max(float(heldCount(rays[j])), 1) * between(o, from[j], way[j], leaf);
+    for (uint k = 0; k < PARTNERS; k++) {
+        more[k] = -1;
+        int2 there = partner(gp, k);
+        if (any(there < 0) || any(there >= int2(params.size))) continue;
+        Held o = held[heldAt(slot, there)];
+        float3 q = heldFrom(o, there);
+        // The same answer from either side.
+        if (!alike(o, p, n, dist, leaf, q) || !alike(mine, q, unpackWay(o.from), f16tof32(o.seen), leaf, p)) continue;
+        more[k] = 0;
+        float own = between(o, q, unpackWay(o.from), leaf);
+        float here = between(o, p, n, leaf);
+        if (o.weight <= 0 || own <= 0 || here <= 0) continue;
         float3 to = o.at - p;
         float far = length(to);
-        float3 d = to / far;
-#ifndef DBG_NOVIS
-        if (i > 0 && blocked(w, rayStart(p, n, dist, d), d, min(far, RAY_FAR) - 0.006)) continue;
-#endif
-        float brings = o.weight * float(heldCount(o)) * takes(way[i], leaf, normalize(o.at - from[i])) * mine / of;
-        sum += brings * unpackLight(o.light);
+        if (!blocked(w, rayStart(p, n, dist, to / far), to / far, min(far, RAY_FAR) - 0.006)) more[k] = min(here / own, 10000);
     }
+    sharing[gp.y * GI_GLOSS + gp.x] = uint2(f32tof16(more[0]) | f32tof16(more[1]) << 16, f32tof16(more[2]));
+}
+
+float shareOf(int2 gp, uint k) {
+    uint2 v = shares[gp.y * GI_GLOSS + gp.x];
+    return f16tof32(k == 0 ? v.x : (k == 1 ? v.x >> 16 : v.y));
+}
+
+/// The irradiance at texel `gp`, from what it holds and what its partners do. Each ray counts by how likely this texel was
+/// to find it against its partner (pairwise weights, after "ReSTIR PT Enhanced", Lin et al. 2026).
+float3 heldLight(int2 gp, float3 p, float3 n, bool leaf) {
+    uint slot = params.frame & 1;
+    Held mine = held[heldAt(slot, gp)];
+    float many = 0;
+    for (uint k = 0; k < PARTNERS; k++) many += shareOf(gp, k) >= 0 ? 1 : 0;
+    float share = float(heldCount(mine)) / max(many, 1);
+    float own = many > 0 ? 0 : 1;
+    float3 sum = 0;
+    for (uint k = 0; k < PARTNERS; k++) {
+        float more = shareOf(gp, k);
+        if (more < 0) continue;
+        int2 there = partner(gp, k);
+        Held o = held[heldAt(slot, there)];
+        float count = float(heldCount(o));
+        own += share / (count * max(shareOf(there, k), 0) + share) / many;
+        if (more == 0) continue;
+        float takesThere = takes(unpackWay(o.from), leaf, normalize(o.at - heldFrom(o, there)));
+        sum += count / (count + share * more) / many * more * o.weight * takesThere * unpackLight(o.light);
+    }
+    if (mine.weight > 0) sum += own * mine.weight * takes(n, leaf, normalize(mine.at - p)) * unpackLight(mine.light);
     return sum;
 }
 #endif
@@ -580,7 +621,7 @@ float4 fs_gather(float4 position : SV_Position) : SV_Target {
     Kept kept;
     float age = 0;
 #ifdef RAYS
-    float4 near = float4(heldLight(gp, p, n, length(local), foliage), 1);
+    float4 near = float4(heldLight(gp, p, n, foliage), 1);
     const bool fine = false; // rays see a leaf as it is
 #else
     float4 near = (cloth || !foliage) && !isGrass(id) ? lookLight(px, p, n, length(local), best, age) : 0;
