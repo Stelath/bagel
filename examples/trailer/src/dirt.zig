@@ -150,7 +150,7 @@ pub fn ochreRidge(s: *Stage) !void {
             try cycle.put(st, 0, rolling(aside, height, -pace * t), pace * t, 0);
         }
     };
-    try ride(s, W.aside, height, 18, 0, W.pace, .{ 0, 1.57, 0.10 }, .{ .pitch = -19 });
+    try ride(s, W.aside, height, 18, 0, W.pace, .{ 0, 1.60, -0.02 }, .{ .pitch = -19 });
     if (try cycle.add(s, "ochre_cycle", "ochre_first", 0)) s.move = W.move;
 }
 
