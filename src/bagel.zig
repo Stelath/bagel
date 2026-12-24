@@ -718,6 +718,7 @@ pub const App = struct {
 
     fn writeInstance(self: *App, slot: *Slot, value: Instance) void {
         const last = slot.current;
+        if (std.meta.eql(last, value)) return;
         slot.current = value;
         const r = &self.renderer;
         if (r.meshes.items[slot.mesh] == .plain) {
@@ -725,9 +726,10 @@ pub const App = struct {
         } else {
             r.baked_instances.items[slot.index] = value;
             if (!r.stale) r.device.writeBuffer(r.stream.?.instances, slot.index * @sizeOf(Instance), std.mem.asBytes(&value));
-            r.cascades.invalidate();
             const b = r.baked.items[r.meshes.items[slot.mesh].baked].bounds;
-            r.clipmap.moved(.{ sphereOf(b, last), sphereOf(b, value) }, r.detail.items[r.meshes.items[slot.mesh].baked].voxels);
+            const spheres = [2]math.Vec4{ sphereOf(b, last), sphereOf(b, value) };
+            r.cascades.moved(spheres);
+            r.clipmap.moved(spheres, r.detail.items[r.meshes.items[slot.mesh].baked].voxels);
         }
     }
 

@@ -9,7 +9,8 @@
 //! skips those wholly inside the finer cascade's square, whose receivers never read it.
 //!
 //! A cascade is redrawn only when its centre, snapped to a fifteenth of its radius, the sun, the world, or the
-//! camera's view past the widened region moves, at most one a frame; the first frame draws all four. The
+//! camera's view past the widened region moves, at most one a frame; the first frame draws all four. One in which
+//! something moves is drawn besides, every frame, where its shadow would else be seen to trail. The
 //! terrain is not drawn into the cascades: its heights are swept into the fifth layer when the sun moves
 //! (shaders/terrainshadow.slang). Casters are drawn without wind, their depth's lowest bit telling which give way to
 //! it: shading moves those shadows (shaders/shadow.slang).
@@ -70,7 +71,8 @@ pub const Settings = struct {
     fine_casters: bool = false,
     /// Halve both and shadows are twice as fine and reach half as far; less for `near` alone and only those by the eye are.
     reach: Reach = .{},
-    /// Keeps each cascade until what it was drawn for moves, drawing at most one a frame; off, all four every frame.
+    /// Keeps each cascade until what it was drawn for moves, drawing at most one a frame and those that show something
+    /// moving; off, all four every frame.
     cache: bool = true,
     /// Shadows of a hand's breadth and less, near the eye, from the depth buffer: a board's lip, blades of grass
     /// (shaders/nearshadow.slang). Off, they are left out, as nothing coarser shows them.
@@ -294,10 +296,13 @@ pub const Cascades = struct {
         region: [6]math.Vec4,
         /// How many had been drawn before it.
         turn: u64,
-        /// Whether it skipped casters inside the finer cascade, which must then keep its sun until this one is redrawn.
-        ringed: bool,
+        /// Half the width, metres, of the square about its centre whose casters it left to the finer cascade, which must then
+        /// keep its sun until this one is redrawn; 0 if it left out none.
+        finer: f32 = 0,
         /// The world has changed since.
         dirty: bool = false,
+        /// What has moved since would be seen to trail, were it to wait for its turn.
+        now: bool = false,
     };
 
     pub fn init(d: *gpu.Device) !Cascades {
@@ -369,6 +374,56 @@ pub const Cascades = struct {
         };
     }
 
+    /// Marks stale the cascades that draw a caster whose sphere went from `spheres[0]` to `spheres[1]`; one of radius 0 is
+    /// not there. The finest that holds it is drawn this very frame, unless it moves too little to tell.
+    pub fn moved(c: *Cascades, spheres: [2]math.Vec4) void {
+        touch(&c.drawn, spheres);
+    }
+
+    fn touch(kept: *[cascade_count]?Drawn, spheres: [2]math.Vec4) void {
+        const way = math.length(math.xyz(spheres[1]) - math.xyz(spheres[0]));
+        var shown = false;
+        for (kept) |*x| if (x.*) |*dr| {
+            const s = dr.square;
+            var near: f32 = std.math.inf(f32);
+            var far: f32 = 0;
+            for (spheres) |b| if (b[3] > 0) {
+                const off = @max(@abs(math.dot(s.x, math.xyz(b)) - s.centre[0]), @abs(math.dot(s.y, math.xyz(b)) - s.centre[1]));
+                near = @min(near, off - b[3]);
+                far = @max(far, off + b[3]);
+            };
+            if (near > s.radius or far < dr.finer) continue;
+            dr.dirty = true;
+            if (!shown and way * cascade_count > s.texel) dr.now = true;
+            shown = shown or far < s.radius - edge_texels * s.texel;
+        };
+    }
+
+    /// Which of the `stale` cascades to draw this frame, all of them drawn before; the round goes on from `next`.
+    fn choose(kept: *const [cascade_count]?Drawn, next: *usize, stale: [cascade_count]bool) [cascade_count]bool {
+        var pick: [cascade_count]bool = @splat(false);
+        for (0..cascade_count) |k| if (kept[k].?.now) {
+            var j = k;
+            while (waits(kept, stale, j)) j += 1;
+            for (pick[k .. j + 1]) |*p| p.* = true;
+        };
+        for (0..cascade_count) |i| {
+            // In turn; a ringed cascade goes before the finer one its skipped casters rely on, but once: in a long turn of
+            // the view all are stale every frame.
+            const k = (next.* + i) % cascade_count;
+            if (!stale[k] or pick[k] or waits(kept, stale, k)) continue;
+            pick[k] = true;
+            next.* = k + 1;
+            break;
+        }
+        return pick;
+    }
+
+    /// Whether the next coarser cascade, stale too, must be drawn no later than `k`.
+    fn waits(kept: *const [cascade_count]?Drawn, stale: [cascade_count]bool, k: usize) bool {
+        return k + 1 < cascade_count and stale[k + 1] and kept[k + 1].?.finer > 0 and kept[k + 1].?.turn < kept[k].?.turn;
+    }
+
     /// Draws what is stale for `view` and `e`, and writes what shading reads.
     pub fn draw(c: *Cascades, r: *render.Renderer, frame: *gpu.Frame, view: render.View, e: Environment) !void {
         const d = r.device;
@@ -407,18 +462,7 @@ pub const Cascades = struct {
             };
             stale_k.* = dr.dirty or !std.meta.eql(dr.sun, l) or !std.meta.eql(dr.square.centre, s.centre) or !holds(dr.region, view);
         }
-        var pick: [cascade_count]bool = if (first) @splat(true) else @splat(false);
-        if (!first) for (0..cascade_count) |i| {
-            // In turn; a ringed cascade goes before the finer one its skipped casters rely on, but once: in a long turn of
-            // the view all are stale every frame.
-            const k = (c.next + i) % cascade_count;
-            const blocked = k + 1 < cascade_count and stale[k + 1] and c.drawn[k + 1].?.ringed and c.drawn[k + 1].?.turn < c.drawn[k].?.turn;
-            if (stale[k] and !blocked) {
-                pick[k] = true;
-                c.next = k + 1;
-                break;
-            }
-        };
+        const pick: [cascade_count]bool = if (first) @splat(true) else choose(&c.drawn, &c.next, stale);
         for (pick, squares, 0..) |picked, s, k| if (picked) c.drawOne(r, frame, view, l, k, s);
         p.count = cascade_count;
         for (c.drawn, &p.proj, &p.cascade) |dr, *proj, *cascade| {
@@ -524,7 +568,7 @@ pub const Cascades = struct {
             }
         }
         pass.end();
-        c.drawn[k] = .{ .square = s, .sun = l, .region = planes, .ringed = finer > 0, .turn = c.redraws };
+        c.drawn[k] = .{ .square = s, .sun = l, .region = planes, .finer = finer, .turn = c.redraws };
         c.redrawn += 1;
         c.redraws += 1;
     }
@@ -687,6 +731,60 @@ test "a cascade's square holds the eye near its centre and the heights it spans 
     }
     try std.testing.expectApproxEqRel(@as(f32, 1000), (Reach{}).radius(cascade_count - 1), 1e-4);
     try std.testing.expectApproxEqRel(@as(f32, 52.4), (Reach{}).radius(1), 1e-2);
+}
+
+test "what moves has the cascade that shows it drawn every frame, and leaves alone those that do not draw it" {
+    const Kept = [cascade_count]?Cascades.Drawn;
+    const Each = [cascade_count]bool;
+    const l = math.normalize(.{ 0.3, 0.8, 0.2 });
+    var fresh: Kept = undefined;
+    for (&fresh, 0..) |*x, k| x.* = .{
+        .square = square(l, @splat(0), k, .{}, -10, 50),
+        .sun = l,
+        .region = undefined,
+        .finer = if (k > 0) fresh[k - 1].?.square.radius * 0.8 else 0,
+        .turn = cascade_count - k,
+    };
+    // Spheres of 0.2 m along the squares' x axis, metres from their centre; at null it is not there.
+    const cases = [_]struct { from: f32 = 1, to: ?f32, dirty: Each, now: Each }{
+        // By the eye: only the finest draws it.
+        .{ .to = 1.1, .dirty = .{ true, false, false, false }, .now = .{ true, false, false, false } },
+        // Out of its reach: the next.
+        .{ .from = 30, .to = 30.2, .dirty = .{ false, true, false, false }, .now = .{ false, true, false, false } },
+        // Across its edge: both.
+        .{ .from = 12.5, .to = 12.9, .dirty = .{ true, true, false, false }, .now = .{ true, true, false, false } },
+        // By its edge, but inside: the next draws it too, which can wait.
+        .{ .from = 11, .to = 11.2, .dirty = .{ true, true, false, false }, .now = .{ true, false, false, false } },
+        // Far less than a texel: it waits for its turn.
+        .{ .to = 1.0001, .dirty = .{ true, false, false, false }, .now = @splat(false) },
+        // Taken away.
+        .{ .to = null, .dirty = .{ true, false, false, false }, .now = .{ true, false, false, false } },
+    };
+    const x_axis = fresh[0].?.square.x;
+    for (cases) |case| {
+        var kept = fresh;
+        const from = x_axis * splat(case.from);
+        const to = x_axis * splat(case.to orelse 0);
+        Cascades.touch(&kept, .{ .{ from[0], from[1], from[2], 0.2 }, .{ to[0], to[1], to[2], if (case.to == null) 0 else 0.2 } });
+        for (kept, case.dirty, case.now) |x, dirty, now| {
+            try std.testing.expectEqual(dirty, x.?.dirty);
+            try std.testing.expectEqual(now, x.?.now);
+        }
+    }
+    // While all are stale the others still have their turns, one a frame.
+    var next: usize = 0;
+    var kept = fresh;
+    kept[0].?.now = true;
+    for (&kept) |*x| x.*.?.finer = 0;
+    for ([_]usize{ 1, 2, 3, 1 }) |k| {
+        var want: Each = .{ true, false, false, false };
+        want[k] = true;
+        try std.testing.expectEqual(want, Cascades.choose(&kept, &next, @splat(true)));
+    }
+    // One that left casters to it goes along if it is the older.
+    kept[1].?.finer = 1;
+    next = 2;
+    try std.testing.expectEqual(Each{ true, true, true, false }, Cascades.choose(&kept, &next, @splat(true)));
 }
 
 test "a region holds the view it was made from, a small turn, and not a large one" {
