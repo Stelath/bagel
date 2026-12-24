@@ -11,6 +11,13 @@ import fromdepth;
 import rays;
 #endif
 
+/// Out of doors, without the cells about rooms: a build of its own, since what either never runs slows the other's rays.
+#ifdef OPEN
+static const bool open_air = true;
+#else
+static const bool open_air = false;
+#endif
+
 Texture2D<float4> history; // Last filtered light for gather, current gather for moments/filter.
 ConstantBuffer<Gi> params;
 Texture2D<float4> moments; // Log luminance moments and octahedral normal.
@@ -217,7 +224,7 @@ float3 farLight(float3 from, float3 d, float tangent, float side) {
 /// Whether the sun reaches `at`, on a surface whose side to it faces `n`: out of doors the shadow maps know, for less than a
 /// ray past all the leaves on the way.
 bool sunReaches(float3 at, float3 n) {
-    if (params.cell.z != 0) for (uint k = 0; k < shadow.count; k++) {
+    if (open_air) for (uint k = 0; k < shadow.count; k++) {
         float4 c = shadow.cascade[k];
         float3 p = mul(shadow.proj[k], float4(at + 2 * c.x * n, 1)).xyz;
         if (all(abs(p.xy) < 1 - 4 * c.z)) return shadow_maps.SampleCmpLevelZero(shadow_compare, float3(p.xy * float2(0.5, -0.5) + 0.5, float(k)), p.z) > 0.5;
@@ -246,11 +253,11 @@ float3 lightAlong(float3 from, float past, float3 d, float spread, float3 u, out
     Kept kept;
     RayHit hit = nearest(w, from, d, past, RAY_FAR, spread);
     // Out of doors the ray scene is the coarser one, and a trunk drawn finer lies within its own: on out through that.
-    if (hit.within && params.cell.z != 0) hit = nearest(w, from, d, hit.t + 0.001, RAY_FAR, spread);
+    if (hit.within && open_air) hit = nearest(w, from, d, hit.t + 0.001, RAY_FAR, spread);
     at = from + d * (hit.t < 0 ? SKY_FAR : hit.t);
     facing = hit.t < 0 ? -d : hit.n;
     // Out of doors the ray scene ends some way off, and the clipmap knows what stands beyond.
-    if (hit.t < 0) return params.cell.z == 0 ? openRadiance(params, d) : farLight(from + RAY_FAR * d, d, 0.1, params.cell.x);
+    if (hit.t < 0) return !open_air ? openRadiance(params, d) : farLight(from + RAY_FAR * d, d, 0.1, params.cell.x);
     // Behind a surface that something all but touches the ray set off within that.
     if (hit.within) return 0;
     if (params.history != 0 && dot(hit.n, params.last_eye.xyz - at) > 0) {
@@ -266,13 +273,14 @@ float3 lightAlong(float3 from, float past, float3 d, float spread, float3 u, out
     float faces = dot(hit.n, sky.sun_direction.xyz);
     float3 lit = faces > 0 ? faces : -faces * hit.through;
     if (any(lit * sun > 0) && !sunReaches(at, faces > 0 ? hit.n : -hit.n)) lit = 0;
-    if (hit.fine) {
-        // Too fine for the cells about rooms. A wide cone to one side of it stands for all that lies about.
-        bool other = u.x < 0.5;
+    // The uniform is asked though it is always so in the open build: with what follows left out, NVIDIA's compiler makes these
+    // rays a third slower.
+    if (hit.fine || (open_air && params.cell.z != 0)) {
+        // Too fine for the cells about rooms, or none there. A wide cone to one side of it stands for all that lies about.
+        bool other = hit.fine && u.x < 0.5;
         float3 about = aboutLight(at, other ? -hit.n : hit.n, u.yz);
-        return hit.sent + hit.albedo * (lit * sun / PI + 2 * (other ? hit.through : 1) * about);
+        return hit.sent + hit.albedo * (lit * sun / PI + (hit.fine ? 2 * (other ? hit.through : 1) : 1) * about);
     }
-    if (params.cell.z != 0) return hit.sent + hit.albedo * (lit * sun / PI + aboutLight(at, hit.n, u.yz));
     float3 off = at + 0.002 * hit.n;
     float3 back = normalize(view.eye.xyz - from);
     float3 turned = hit.n;
@@ -402,7 +410,7 @@ void cs_rays(uint3 group : SV_GroupID, uint of : SV_GroupIndex) {
     }
     float3 p = view.eye.xyz + local;
     float dist = length(local);
-    if (params.cell.z != 0 && dist > params.cell.z) {
+    if (open_air && dist > params.cell.z) {
         // Too far off for rays: the passes after still ask which way it faces.
         h.from = packWay(n);
         holding[heldAt(slot, gp)] = h;
@@ -882,7 +890,7 @@ float4 fs_gather(float4 position : SV_Position) : SV_Target {
     Kept kept;
     float age = 0;
 #ifdef RAYS
-    float4 near = float4(heldLight(gp, p, n, foliage), raysFind(params, length(local)));
+    float4 near = float4(heldLight(gp, p, n, foliage), open_air ? raysFind(params, length(local)) : 1);
     blend = lerp(blend, 1 / float(max(heldAge(held[heldAt(params.frame & 1, gp)]), 1)), near.w);
     const bool fine = false; // rays see a leaf as it is
 #else
@@ -1321,8 +1329,8 @@ float4 fs_gloss(float4 position : SV_Position) : SV_Target {
     float dist = length(local);
     // What is too rough to mirror, and leaves and grass, take none of it (`answer` in shaders/lighting.slang).
     uint id = ids.Load(int3(px, 0));
-    if (id >= VOXEL_BASE && (id != TERRAIN_ID || params.cell.z != 0)) return float4(0, 0, 0, -dist);
-    if (params.cell.z != 0 && dist > params.cell.z) return float4(0, 0, 0, -dist);
+    if (id >= VOXEL_BASE && (id != TERRAIN_ID || open_air)) return float4(0, 0, 0, -dist);
+    if (open_air && dist > params.cell.z) return float4(0, 0, 0, -dist);
     float alpha = GLOSS_ALPHA;
     if (id < VOXEL_BASE) {
         Material m = materials[materialIndex(clusters[draws[id >> 7].cluster & CLUSTER_MASK])];
@@ -1348,7 +1356,7 @@ float4 fs_gloss(float4 position : SV_Position) : SV_Target {
 #ifdef RAYS
     // What has just come into view has no past to steady one ray: more of them, the brightest of which count for less.
     // Out of doors little mirrors the light of a lamp or a window, and one does.
-    uint many = alpha > BLURRY && kept.w < 0.24 && params.cell.z == 0 ? 8 : 1;
+    uint many = alpha > BLURRY && kept.w < 0.24 && !open_air ? 8 : 1;
     float usual = 0, age;
     if (many > 1) usual = luminance(lookLight(px, p, n, dist, age).rgb) + rooms.shut;
     float3 light = 0;

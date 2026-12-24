@@ -514,6 +514,7 @@ const variants = [_]Variant{
     // With light indoors (src/render/rooms.zig): the gather that reads it, and the passes that build it, by what they bind.
     .{ .name = "gi", .suffix = "_rooms", .defines = &.{ "MEAN_CLOUDS", "ROOMS" } },
     .{ .name = "gi", .suffix = "_rays", .defines = &.{ "MEAN_CLOUDS", "ROOMS", "RAYS" }, .only = .vulkan },
+    .{ .name = "gi", .suffix = "_open", .defines = &.{ "MEAN_CLOUDS", "ROOMS", "RAYS", "OPEN" }, .only = .vulkan },
     .{ .name = "panes", .suffix = "_rooms", .defines = &.{ "WEATHER", "ROOMS" } },
     .{ .name = "panes", .suffix = "_mirror", .defines = &.{"MIRROR"} },
     .{ .name = "roombuild", .suffix = "_clear", .defines = &.{"CLEAR"} },

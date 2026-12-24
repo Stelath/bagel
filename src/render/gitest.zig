@@ -203,6 +203,8 @@ pub const GiTest = struct {
             },
             .still, .walk, .done => {},
         };
+        // Indoors for a frame and out again: each has passes of its own.
+        if (self.step == .rays) r.gi.rooms = self.index == 1;
         const e: Environment = .{};
         try r.render(self.allocator, &f, self.view(), e);
         self.index += 1;
