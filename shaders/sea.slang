@@ -32,8 +32,9 @@ Texture2D<float2> sea_moved; // shaders/seagrid.slang's: metres along x and z th
 
 /// The share of a wave a pixel's footprint leaves: exp(-FILTER radians^2 across it), a Gaussian about half a pixel wide.
 static const float FILTER = 0.035;
-/// The film's glint: its GGX alpha.
-static const float FILM_ALPHA = 0.03;
+/// The film's glint: its GGX alpha while it is whole, and once it has sunk in between the grains.
+static const float FILM_ALPHA = 0.04;
+static const float SUNK_ALPHA = 0.3;
 /// Tiled waves the grid cannot carry are met by a march along the view ray in this many steps: at the shore's angles the
 /// eye sees only crests, each hiding the trough behind it. Past RELIEF_END metres they are under a pixel.
 static const uint RELIEF_STEPS = 12;
@@ -505,7 +506,8 @@ float4 wetted(float2 at, float4 c, float3 q) {
         float facing = saturate(dot(up, l));
         float3 sun = sky.sun_illuminance.rgb * sunlit * facing;
         float3 mid = normalize(v + l);
-        float3 glint = distributionGGX(saturate(dot(mid, up)), FILM_ALPHA) * visibilitySmithGGX(max(cosine, 1e-3), facing, FILM_ALPHA) * fresnelSchlick(saturate(dot(v, mid)), float3(0.02)) * sun * film;
+        float alpha = lerp(SUNK_ALPHA, FILM_ALPHA, smoothstep(0.1, 0.8, left));
+        float3 glint = distributionGGX(saturate(dot(mid, up)), alpha) * visibilitySmithGGX(max(cosine, 1e-3), facing, alpha) * fresnelSchlick(saturate(dot(v, mid)), float3(0.02)) * sun * film;
         // A thin line of foam at the water's edge, and what the water left lying.
         float pixel = length(view.eye.xyz - q) / view.proj_px;
         Foam foam = { 0, 0, 1 };

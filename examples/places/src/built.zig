@@ -94,7 +94,7 @@ fn along(line: []const [2]f32, x: f32) f32 {
 }
 
 /// Smooth noise of one coordinate, 0 to 1.
-fn wobble(x: f32, seed: u32) f32 {
+pub fn wobble(x: f32, seed: u32) f32 {
     const f = @floor(x);
     const t = x - f;
     var h: [2]f32 = undefined;
@@ -112,11 +112,10 @@ fn rough(x: f32, seed: u32) f32 {
     return (wobble(x, seed) + 0.5 * wobble(x * 2.1, seed + 1) + 0.25 * wobble(x * 4.3, seed + 2)) / 1.75;
 }
 
-pub fn build(app: *bagel.App, world: *const bagel.World, beach: Photo, headland: Photo) !void {
+pub fn build(app: *bagel.App, beach: Photo, headland: Photo) !void {
     var b: Builder = .{ .a = app.allocator };
     defer b.deinit();
     try platform(app, &b, beach);
-    try tracks(app, &b, world, beach);
     try town(app, &b, beach);
     try bridge(app, &b, beach);
     try ridge(app, &b, headland);
@@ -156,49 +155,7 @@ fn platform(app: *bagel.App, b: *Builder, p: Photo) !void {
     try b.finish(app, .{ 0.030, 0.022, 0.016 });
 }
 
-/// The ruts of two cars, each the two edges of a tyre, pale with the dry sand it turned over.
-fn tracks(app: *bagel.App, b: *Builder, world: *const bagel.World, p: Photo) !void {
-    const lines = [_][]const [2]f32{
-        &.{ .{ 0.440, 0.900 }, .{ 0.477, 0.864 }, .{ 0.561, 0.809 }, .{ 0.627, 0.770 }, .{ 0.687, 0.735 }, .{ 0.748, 0.697 }, .{ 0.790, 0.668 }, .{ 0.802, 0.652 } },
-        &.{ .{ 0.462, 0.910 }, .{ 0.512, 0.866 }, .{ 0.582, 0.819 }, .{ 0.650, 0.777 }, .{ 0.708, 0.741 }, .{ 0.768, 0.703 }, .{ 0.806, 0.674 }, .{ 0.814, 0.655 } },
-        &.{ .{ 0.690, 0.606 }, .{ 0.734, 0.619 }, .{ 0.804, 0.641 }, .{ 0.883, 0.669 }, .{ 1.0, 0.704 }, .{ 1.12, 0.735 } },
-        &.{ .{ 0.700, 0.605 }, .{ 0.767, 0.621 }, .{ 0.860, 0.651 }, .{ 1.0, 0.686 }, .{ 1.12, 0.712 } },
-    };
-    var random_: std.Random.DefaultPrng = .init(7);
-    const random = random_.random();
-    for (lines) |line| {
-        var way: [8]math.Vec3 = undefined;
-        for (way[0..line.len], line) |*w, q| w.* = onGround(world, p, q[0], q[1]) orelse return error.TrackOffTheGround;
-        for (0..line.len - 1) |i| {
-            const c = [4]math.Vec3{ way[i -| 1], way[i], way[i + 1], way[@min(i + 2, line.len - 1)] };
-            const steps: usize = @intFromFloat(math.length(c[2] - c[1]) / 0.035);
-            for (0..steps) |k| {
-                const t = @as(f32, @floatFromInt(k)) / @as(f32, @floatFromInt(steps));
-                const at = spline(c, t);
-                const d = math.normalize((spline(c, t + 0.01) - at) * math.Vec3{ 1, 0, 1 });
-                const side: math.Vec3 = .{ -d[2], 0, d[0] };
-                // Wider far off, or it would be too thin to see.
-                const size = std.math.clamp(math.length(at - p.eye) / 8, 1, 3);
-                // Further off the ground is drawn from fewer of its heights, and would cover them.
-                const lift = 0.002 + 0.0007 * math.length(at - p.eye);
-                for ([_]f32{ -1, 1 }, 0..) |hand, edge| {
-                    // Worn away here and there.
-                    const kept = wobble(@as(f32, @floatFromInt(k)) * 0.09, @intCast(2 * i + edge + 40));
-                    if (random.float(f32) > (0.5 + 1.6 * kept) * @min(1, 0.1 + 0.6 * (@as(f32, @floatFromInt(i)) + t))) continue;
-                    const wide = side * splat(size * (0.002 + 0.008 * kept + 0.003 * random.float(f32)));
-                    const half = d * splat(0.02);
-                    const middle = at + side * splat(hand * 0.065 + 0.006 * random.float(f32));
-                    var flat = [4]math.Vec3{ middle - wide - half, middle + wide - half, middle + wide + half, middle - wide + half };
-                    for (&flat) |*q| q[1] = world.ground.triangleHeight(q[0], q[2]) + lift;
-                    try b.quad(flat);
-                }
-            }
-        }
-    }
-    try b.finish(app, .{ 0.285, 0.235, 0.174 });
-}
-
-fn spline(c: [4]math.Vec3, t: f32) math.Vec3 {
+pub fn spline(c: [4]math.Vec3, t: f32) math.Vec3 {
     const a = splat(2) * c[1];
     const v = c[2] - c[0];
     const e = splat(2) * c[0] - splat(5) * c[1] + splat(4) * c[2] - c[3];
@@ -207,7 +164,7 @@ fn spline(c: [4]math.Vec3, t: f32) math.Vec3 {
 }
 
 /// Where the ground is first met through (x, y) in the photo.
-fn onGround(world: *const bagel.World, p: Photo, x: f32, y: f32) ?math.Vec3 {
+pub fn onGround(world: *const bagel.World, p: Photo, x: f32, y: f32) ?math.Vec3 {
     var ahead: f32 = 2;
     while (ahead < 400) : (ahead *= 1.004) {
         const q = p.at(x, y, ahead);

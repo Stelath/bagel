@@ -1,0 +1,77 @@
+//! The self-test's check of grains that other shaders bear and take up again (shaders/grainprobe.slang): a square of clods laid
+//! in `Grains.births` falls a metre onto a slab, and each must come to rest once, in `Grains.landings`, under where it was.
+
+const std = @import("std");
+const gpu = @import("../gpu.zig");
+const render = @import("renderer.zig");
+
+const clods = 20 * 20;
+const frames = 90;
+
+pub const GrainTest = struct {
+    device: *gpu.Device,
+    renderer: render.Renderer,
+    ask: gpu.ComputePipeline,
+    ask_group: gpu.BindGroup,
+    take: gpu.ComputePipeline,
+    take_group: gpu.BindGroup,
+    found: gpu.Buffer,
+    drawn: u32 = 0,
+
+    pub fn init(d: *gpu.Device) !GrainTest {
+        var r = try render.Renderer.init(d);
+        r.taa.on = false;
+        r.gi.enabled = false;
+        r.meter.on = false;
+        // Heavy as they are made to be, the slab stops them dead.
+        try r.drawGrains(&.{.{ .count = 1024, .colour = @splat(0.9), .density = 900, .bounce = 0, .friction = 1 }});
+        const g = &r.grains.?;
+        g.setSolids(&.{.{ .at = .{ 0, -0.5, 0 }, .half = .{ 4, 0.5, 4 } }});
+        g.fed = true;
+        const ask = try d.createComputePipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/grainprobe")), .entry = "cs_main", .workgroup_size = 64, .bindings = &.{ .storage, .storage } });
+        const take = try d.createComputePipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/grainprobe_take")), .entry = "cs_main", .workgroup_size = 64, .bindings = &.{ .storage, .storage, .storage } });
+        const found = try d.createBuffer(.{ .size = 8, .usage = .{ .storage = true, .copy_dst = true, .copy_src = true } });
+        d.writeBuffer(found, 0, &@as([8]u8, @splat(0)));
+        return .{
+            .device = d,
+            .ask = ask,
+            .ask_group = try d.createBindGroup(ask, &.{ .{ .buffer = g.births }, .{ .buffer = g.tally } }),
+            .take = take,
+            .take_group = try d.createBindGroup(take, &.{ .{ .buffer = g.landings }, .{ .buffer = g.tally }, .{ .buffer = found } }),
+            .found = found,
+            .renderer = r,
+        };
+    }
+
+    pub fn deinit(self: *GrainTest, allocator: std.mem.Allocator) void {
+        self.renderer.deinit(allocator);
+    }
+
+    /// Renders one frame. Returns null until the readback is checked, then whether the check passed.
+    pub fn frame(self: *GrainTest, allocator: std.mem.Allocator) !?bool {
+        const d = self.device;
+        var f = try d.beginFrame() orelse return null;
+        defer f.present();
+        if (self.drawn == frames) {
+            const got = std.mem.bytesToValue([2]u32, (d.readback() orelse return null)[0..8]);
+            const pass = got[0] == clods and got[1] == clods;
+            std.log.info("self-test grains: of {d} clods laid in births {d} came to rest in landings, {d} under where they were: {s}", .{ clods, got[0], got[1], if (pass) "pass" else "FAIL" });
+            return pass;
+        }
+        // The first frame has no depth yet, and moves nothing.
+        if (self.drawn == 2) run(&f, self.ask, self.ask_group, std.math.divCeil(u32, clods, 64) catch unreachable);
+        try self.renderer.render(allocator, &f, .init(d.size(), .{ 0, 3, -6 }, .{ 0, 0, 0 }, std.math.pi / 3.0, 0.1), .{ .weather = .{ .wind_speed = 0 } });
+        run(&f, self.take, self.take_group, 16);
+        self.drawn += 1;
+        if (self.drawn == frames) f.readBuffer(self.found, 0, 8);
+        return null;
+    }
+};
+
+fn run(f: *gpu.Frame, pipeline: gpu.ComputePipeline, group: gpu.BindGroup, count: u32) void {
+    var pass = f.beginComputePass();
+    pass.setPipeline(pipeline);
+    pass.setBindGroup(group);
+    pass.dispatch(count);
+    pass.end();
+}

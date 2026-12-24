@@ -1,7 +1,8 @@
 //! The engine self-test, run by `--smoke`. It advances one frame per `frame` call and only polls readbacks,
 //! so the browser can drive it from its frame callback. Every line it prints ends in pass or FAIL.
 //!
-//! First, depthtest.zig's checks of depth arrays, depth bias and compare samplers.
+//! First, volumetest.zig's checks of 3D textures that compute writes and of indirect dispatch, and depthtest.zig's of depth
+//! arrays, depth bias and compare samplers.
 //!
 //! Culling, over 1,000,000 boxes and three fixed cameras: (a) the GPU's visible count against the CPU
 //! reference, within 0.1 percent, and (b) a frame with culling on is pixel-identical to one with culling off.
@@ -44,7 +45,8 @@
 //!
 //! Then the water's: watertest.zig's checks, on a stream of its own.
 //!
-//! Then the weather's: weathertest.zig's checks, on a ground of its own.
+//! Then the weather's: weathertest.zig's checks, on a ground of its own; and graintest.zig's, of grains other shaders bear;
+//! and packtest.zig's, of ploughed ground.
 //!
 //! When the game has a world, grasstest.zig's checks of grass on its ground, after the anti-aliasing's; and with a
 //! baked mesh too, worldtest.zig's checks of the world, last.
@@ -69,6 +71,9 @@ const GroundTest = @import("groundtest.zig").GroundTest;
 const GrassTest = @import("grasstest.zig").GrassTest;
 const ShadowTest = @import("shadowtest.zig").ShadowTest;
 const DepthTest = @import("depthtest.zig").DepthTest;
+const VolumeTest = @import("volumetest.zig").VolumeTest;
+const GrainTest = @import("graintest.zig").GrainTest;
+const PackTest = @import("packtest.zig").PackTest;
 const TaaTest = @import("taatest.zig").TaaTest;
 const GiTest = @import("gitest.zig").GiTest;
 const RoomTest = @import("roomtest.zig").RoomTest;
@@ -412,7 +417,11 @@ pub const SelfTest = struct {
     weather_test: ?*WeatherTest = null,
     /// On the heap, as the water's and the weather's: it holds two renderers. Null without a baked mesh.
     wind_test: ?*WindTest = null,
-    /// The checks of depth arrays, before all others; null once done.
+    grain_test: ?*GrainTest = null,
+    pack_test: ?PackTest = null,
+    /// The checks of what compute writes, before all others; null once done.
+    volume_test: ?VolumeTest = null,
+    /// The checks of depth arrays, after it; null once done.
     depth_test: ?DepthTest,
     /// Check (4)'s furnace: a compute pipeline writing 256 albedos.
     furnace: struct { pipeline: gpu.ComputePipeline, group: gpu.BindGroup, albedo: gpu.Buffer },
@@ -520,6 +529,7 @@ pub const SelfTest = struct {
         self.instances = instances;
         self.quads = try initQuads(device);
         self.furnace = try initFurnace(device);
+        self.volume_test = try .init(device);
         self.depth_test = try .init(device);
         self.probe = try initProbe(device, &self.probe_renderer.sky);
         self.ground_test = try GroundTest.init(allocator, device);
@@ -529,6 +539,10 @@ pub const SelfTest = struct {
         errdefer allocator.destroy(water_test);
         water_test.* = try WaterTest.init(allocator, device);
         self.water_test = water_test;
+        const grain_test = try allocator.create(GrainTest);
+        errdefer allocator.destroy(grain_test);
+        grain_test.* = try GrainTest.init(device);
+        self.grain_test = grain_test;
         const weather_test = try allocator.create(WeatherTest);
         errdefer allocator.destroy(weather_test);
         weather_test.* = try WeatherTest.init(allocator, device);
@@ -617,6 +631,10 @@ pub const SelfTest = struct {
             t.deinit();
             self.allocator.destroy(t);
         }
+        if (self.grain_test) |t| {
+            t.deinit(self.allocator);
+            self.allocator.destroy(t);
+        }
         if (self.far_test) |*t| t.deinit();
         if (self.occlusion) |*o| o.deinit();
         self.allocator.free(self.occlusion_shots);
@@ -635,6 +653,12 @@ pub const SelfTest = struct {
 
     /// Renders one frame. Returns null while checks remain, then whether all of them passed.
     pub fn frame(self: *SelfTest) !?bool {
+        if (self.volume_test) |*t| {
+            const passed = try t.frame() orelse return null;
+            self.failed = self.failed or !passed;
+            self.volume_test = null;
+            return null;
+        }
         if (self.depth_test) |*t| {
             const passed = try t.frame() orelse return null;
             self.failed = self.failed or !passed;
@@ -731,6 +755,19 @@ pub const SelfTest = struct {
             t.deinit();
             self.allocator.destroy(t);
             self.wind_test = null;
+            return null;
+        };
+        if (self.step == .done) if (self.grain_test) |t| {
+            const passed = try (if (self.pack_test) |*p| p.frame(self.allocator) else t.frame(self.allocator)) orelse return null;
+            self.failed = self.failed or !passed;
+            if (self.pack_test == null and @import("build_options").gpu != .webgpu) {
+                self.pack_test = try PackTest.init(self.device, self.allocator, &t.renderer);
+                return null;
+            }
+            self.pack_test = null;
+            t.deinit(self.allocator);
+            self.allocator.destroy(t);
+            self.grain_test = null;
             return null;
         };
         if (self.step == .done) if (self.world_test) |*w| return if (try w.frame()) |passed| passed and !self.failed else null;

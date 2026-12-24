@@ -42,10 +42,10 @@ float3 soaked(float3 c, float3 p) {
     return (c - air) * SOAKED + air;
 }
 
-/// The same of ground that is `damp`, 0 to 1: sand still full of water is nearly black, and pales as it dries.
+/// The same of ground that is `damp`, 0 to 1: sand full of water is a third as light as dry (Nolet 2014).
 float3 soaked(float3 c, float3 p, float damp) {
     float3 air = airTo(p).rgb;
-    return (c - air) * lerp(1, 0.2, damp) + air;
+    return (c - air) * lerp(1, 0.34, damp) + air;
 }
 
 /// Whether the point at clip position `c` is behind the scene there, by less than `thickness` metres a metre away

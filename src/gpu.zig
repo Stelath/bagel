@@ -10,7 +10,8 @@
 //! Types (handles are cheap to copy and passed by value):
 //!   Device          the GPU, its queue and the window surface, or an offscreen colour texture (see `init`).
 //!   Buffer          GPU memory created with a `BufferUsage`.
-//!   Texture         a 2D texture or 2D texture array with a mip chain, sampled or read by shaders, drawn into, or read back.
+//!   Texture         a 2D texture, 2D texture array or 3D texture with a mip chain, sampled or read by shaders, written by compute,
+//!                   drawn into, or read back.
 //!   Sampler         how a shader filters and wraps a texture.
 //!   ShaderModule    one compiled Slang file.
 //!   RenderPipeline  vertex and fragment entry points plus fixed state.
@@ -45,7 +46,8 @@
 //!       `.{ .width, .height, .format = .depth32_float, .usage = .{ .render_target = true } }`, with `.sampled = true`
 //!       also when a later pass reads it; a colour texture that one pass draws into and a later pass reads is
 //!       `.{ ..., .usage = .{ .render_target = true, .sampled = true } }`. A depth texture with `.dimension = .@"2d_array"`
-//!       is drawn into one layer a pass (`DepthTarget.layer`) and sampled whole.
+//!       is drawn into one layer a pass (`DepthTarget.layer`) and sampled whole. What compute shaders write has `.storage`,
+//!       one mip level and a format that is neither depth, compressed, `_srgb` nor `r16_uint`; a `.@"3d"` texture is filled by them alone.
 //!   writeTexture(*Device, Texture, level: u32, layer: u32, data: []const u8) void
 //!       copies `data` now into all of mip level `level` of layer `layer` (0 for `.@"2d"`); every frame presented
 //!       after the call sees it. `data` is `dataSize(format, max(1, width >> level), max(1, height >> level))` bytes
@@ -60,7 +62,7 @@
 //!   createComputePipeline(*Device, ComputePipelineDesc) !ComputePipeline
 //!   createBindGroup(*Device, pipeline: anytype, resources: []const Resource) !BindGroup
 //!       `pipeline` is a RenderPipeline or ComputePipeline; resources[i] is binding i of its `bindings` and of the
-//!       kind that binding names: `.buffer` for `.uniform` and `.storage`, `.texture` for `.texture`, `.sampler` for
+//!       kind that binding names: `.buffer` for `.uniform` and `.storage`, `.texture` for `.texture` and `.image`, `.sampler` for
 //!       `.sampler`. Each buffer is bound whole, each texture with all its levels and layers. The group also binds to
 //!       any other pipeline with the same `bindings` whose shader uses every one of them, such as a variant of the same
 //!       shader built with a define.
@@ -108,8 +110,12 @@
 //!   setPipeline(*ComputePass, ComputePipeline) void
 //!   setBindGroup(*ComputePass, BindGroup) void
 //!   dispatch(*ComputePass, groups: u32) void   `groups` workgroups along x (y and z are 1).
+//!   dispatchIndirect(*ComputePass, args: Buffer, offset: u64) void
+//!       reads the workgroups along x, y and z, three u32s, from `args` at `offset`, a multiple of 4. The buffer has `indirect`,
+//!       and no pass writes it while it is read there.
 //!   end(*ComputePass) void
-//!   Writes in one compute pass are visible to later passes, including indirect arguments and vertex-stage reads.
+//!   Writes in one compute pass, to buffers and textures, are visible to later passes, including indirect arguments and
+//!   vertex-stage reads; dispatches of one pass do not wait for each other.
 //!
 //! RenderPass:
 //!   setPipeline(*RenderPass, RenderPipeline) void
@@ -128,7 +134,7 @@
 //!   Texture2DArray, a SamplerState and a StructuredBuffer has bindings 0, 1, 2 and 3, as in its WGSL and SPIR-V.
 //!   A SamplerComparisonState is a `.sampler` and a DepthTexture2D or DepthTexture2DArray a `.texture`.
 //!   (Slang's Metal output numbers buffers, textures and samplers separately, each in that order; the Metal backend
-//!   counts them apart.) A `.@"2d"` texture binds to a Texture2D, a `.@"2d_array"` one to a Texture2DArray; an
+//!   counts them apart.) A `.@"2d"` texture binds to a Texture2D, a `.@"2d_array"` one to a Texture2DArray, a `.@"3d"` one to a Texture3D; an
 //!   `r32_uint` or `r16_uint` texture binds to a Texture2D<uint> and is read with `Load`, never sampled.
 //!   A render pass's viewport is its colour target: the surface, or the chosen level of the texture; in a pass with no
 //!   colour target, its depth target.
@@ -206,11 +212,12 @@ pub const TemporalInput = struct {
     seconds: f32,
 };
 /// `rgba16_float` is sampled with filtering; `r32_uint` only read with `Load`. Both can be render targets.
+/// `r32_float` is sampled with filtering too, but in WebGPU only read with `Load`.
 /// `r16_uint` is only filled by `writeTexture` and read with `Load`: 16-bit data such as a height map, in a
 /// format WebGPU has without optional features (its `r16unorm` needs `texture-formats-tier1`).
 /// The BC formats are 4x4 blocks of 16 bytes, filled by `writeTexture` and sampled, where `Device.supports` them;
 /// their textures are a multiple of 4 wide and high. BC5 samples as red and green, blue 0 and alpha 1.
-pub const TextureFormat = enum { bgra8_unorm, rgba8_unorm, rgba8_unorm_srgb, rgba16_float, rg16_float, r32_uint, r16_uint, depth32_float, bc7_rgba_unorm, bc7_rgba_unorm_srgb, bc5_rg_unorm };
+pub const TextureFormat = enum { bgra8_unorm, rgba8_unorm, rgba8_unorm_srgb, rgba16_float, rg16_float, r32_float, r32_uint, r16_uint, depth32_float, bc7_rgba_unorm, bc7_rgba_unorm_srgb, bc5_rg_unorm };
 
 pub fn compressed(format: TextureFormat) bool {
     return switch (format) {
@@ -230,7 +237,7 @@ pub fn dataSize(format: TextureFormat, width: u32, height: u32) usize {
     return texel * width * height;
 }
 
-pub const TextureDimension = enum { @"2d", @"2d_array" };
+pub const TextureDimension = enum { @"2d", @"2d_array", @"3d" };
 
 pub const TextureUsage = packed struct(u32) {
     /// Bound as a `.texture` binding.
@@ -241,6 +248,7 @@ pub const TextureUsage = packed struct(u32) {
     copy_dst: bool = false,
     /// Read back by `Frame.readTexture`.
     copy_src: bool = false,
+    /// Bound as an `.image` binding.
     storage: bool = false,
     _: u27 = 0,
 };
@@ -249,7 +257,7 @@ pub const TextureDesc = struct {
     width: u32,
     height: u32,
     dimension: TextureDimension = .@"2d",
-    /// 1 for `.@"2d"`; at least 1 for `.@"2d_array"`.
+    /// 1 for `.@"2d"`; at least 1 for `.@"2d_array"`; the depth of a `.@"3d"`.
     layers: u32 = 1,
     /// Level i is max(1, width >> i) by max(1, height >> i); at most 1 + log2(max(width, height)).
     mip_levels: u32 = 1,
@@ -266,7 +274,7 @@ pub const SamplerDesc = struct {
     min_filter: FilterMode = .linear,
     /// Between mip levels: the nearest level, or a blend of the two nearest.
     mip_filter: FilterMode = .linear,
-    /// For both texture coordinates. An array's layer is never filtered or wrapped.
+    /// For every texture coordinate. An array's layer is never filtered or wrapped.
     address_mode: AddressMode = .repeat,
     /// 1 to 16; 1 turns anisotropic filtering off. Above 1 every filter must be `.linear`, as WebGPU requires.
     max_anisotropy: u16 = 1,
@@ -300,8 +308,10 @@ pub const RayInstance = struct {
     transform: [12]f32,
     mesh: u32,
     id: u32,
-    /// Its triangles, counterclockwise from the front, let through from behind rays that ask for it.
+    /// Lets rays through from behind its triangles, which go clockwise as seen from the front.
     one_sided: bool = false,
+    /// Rays meet it whose own mask shares a bit with this.
+    mask: u8 = 0xff,
 };
 
 pub const VertexFormat = enum { float32x3 };
@@ -333,8 +343,10 @@ pub const CullMode = enum { none, front, back };
 /// What a binding index holds, so backends that need layouts (Vulkan) can build them without reflection.
 /// `.texture` is a texture a shader samples or loads (Texture2D or Texture2DArray of float4, Texture2D<uint>, or a
 /// depth texture as Texture2D<float>, DepthTexture2D or DepthTexture2DArray),
-/// `.sampler` a SamplerState or SamplerComparisonState.
-pub const Binding = enum { uniform, storage, texture, sampler, rays };
+/// `.sampler` a SamplerState or SamplerComparisonState, `.image` a texture a compute shader writes: an RWTexture2D or
+/// RWTexture3D, or in WebGPU, but for the r32 formats, a WTexture2D or WTexture3D, which is not read. Vulkan needs its format
+/// named there, as in `[format("rgba16f")]`.
+pub const Binding = enum { uniform, storage, texture, sampler, rays, image };
 
 pub const DepthState = struct {
     format: TextureFormat = .depth32_float,
@@ -422,7 +434,7 @@ const required = .{
     .{ "BindGroup", .{} },
     .{ "RayScene", .{} },
     .{ "Frame", .{ "buildRayScene", "beginComputePass", "beginRenderPass", "readBuffer", "readPixels", "readTexture", "present" } },
-    .{ "ComputePass", .{ "setPipeline", "setBindGroup", "dispatch", "end" } },
+    .{ "ComputePass", .{ "setPipeline", "setBindGroup", "dispatch", "dispatchIndirect", "end" } },
     .{ "RenderPass", .{ "setPipeline", "setBindGroup", "setVertexBuffer", "setIndexBuffer", "draw", "drawIndexedIndirect", "drawMeshTasksIndirect", "end" } },
 };
 
