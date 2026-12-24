@@ -8,6 +8,8 @@ const Window = bagel.platform.Window;
 
 const bench_frames = 300;
 const watchdog_seconds = 20;
+/// A driver that has not met the game yet compiles all its shaders before the first frame.
+const first_frame_seconds = 120;
 
 /// Frames the self-test or the benchmark has finished, for `watchdog`.
 var finished = std.atomic.Value(u32).init(0);
@@ -574,8 +576,11 @@ fn watchdog(mode: []const u8) void {
         if (n != seen) {
             seen = n;
             since = bagel.platform.now();
-        } else if (bagel.platform.now() - since > watchdog_seconds * std.time.ns_per_s) {
-            std.debug.print("{s}: no frame finished in {d} s, after {d} frames; most likely the frame is waiting in Device.beginFrame for the GPU to finish the last one (or, with --window, for the window system to hand out a drawable or swapchain image). Giving up.\n", .{ mode, watchdog_seconds, n });
+            continue;
+        }
+        const patience: u64 = if (n == 0) first_frame_seconds else watchdog_seconds;
+        if (bagel.platform.now() - since > patience * std.time.ns_per_s) {
+            std.debug.print("{s}: no frame finished in {d} s, after {d} frames; most likely the frame is waiting in Device.beginFrame for the GPU to finish the last one (or, with --window, for the window system to hand out a drawable or swapchain image). Giving up.\n", .{ mode, patience, n });
             std.process.exit(1);
         }
     }

@@ -168,8 +168,41 @@ pub const Texture = struct {
 };
 pub const Sampler = vk.VkSampler;
 pub const ShaderModule = vk.VkShaderModule;
-pub const RenderPipeline = struct { handle: vk.VkPipeline, layout: Layout };
-pub const ComputePipeline = struct { handle: vk.VkPipeline, layout: Layout };
+pub const RenderPipeline = struct { compile: *Compile, layout: Layout };
+pub const ComputePipeline = struct { compile: *Compile, layout: Layout };
+
+/// A pipeline compiling on a thread of its own. Drivers take up to seconds over one and a game makes a hundred at its start,
+/// so they compile side by side, as many at once as there are cores, and the first use of each waits for it.
+const Compile = struct {
+    thread: ?std.Thread = null,
+    handle: vk.VkPipeline = null,
+    failed: ?anyerror = null,
+
+    /// `make` with `args` fills in the pipeline. What `args` point at must outlive the thread, as descriptions written in place do.
+    fn start(device: *Device, comptime make: anytype, args: anytype) !*Compile {
+        const self = try gpa.create(Compile);
+        self.* = .{};
+        try device.own(.{ .pipeline = self });
+        self.thread = try std.Thread.spawn(.{}, run, .{ self, device.compiling, make, args });
+        return self;
+    }
+
+    fn run(self: *Compile, slots: ?*sdl.SDL_Semaphore, comptime make: anytype, args: anytype) void {
+        sdl.SDL_WaitSemaphore(slots);
+        defer sdl.SDL_SignalSemaphore(slots);
+        self.handle = @call(.auto, make, args) catch |err| {
+            self.failed = err;
+            return;
+        };
+    }
+
+    fn done(self: *Compile) vk.VkPipeline {
+        if (self.thread) |t| t.join();
+        self.thread = null;
+        if (self.failed) |err| std.debug.panic("the driver would not compile a pipeline: {t}", .{err});
+        return self.handle;
+    }
+};
 pub const BindGroup = struct { set: vk.VkDescriptorSet, layout: vk.VkPipelineLayout };
 
 /// A pipeline's one descriptor set (set 0) and what each binding holds.
@@ -189,7 +222,7 @@ const Owned = union(enum) {
     module: vk.VkShaderModule,
     set_layout: vk.VkDescriptorSetLayout,
     pipeline_layout: vk.VkPipelineLayout,
-    pipeline: vk.VkPipeline,
+    pipeline: *Compile,
     pool: vk.VkDescriptorPool,
 };
 
@@ -256,6 +289,8 @@ pub const Device = struct {
     bc: bool = false,
     /// Whether VK_EXT_mesh_shader is enabled on this device.
     mesh_shaders: bool = false,
+    /// Lets as many pipelines compile at once as there are cores.
+    compiling: ?*sdl.SDL_Semaphore = null,
     owned: std.ArrayList(Owned) = .empty,
     /// Host-visible copy target for readbacks.
     staging: Staging = .{},
@@ -367,15 +402,23 @@ pub const Device = struct {
             }
         }
         const ngx = ngx_instance and ngxExtensions(instance, physical, available[0..available_count], &dev_exts, &dev_ext_count);
-        var features: vk.VkPhysicalDeviceFeatures = undefined;
-        fns.vkGetPhysicalDeviceFeatures(physical, &features);
+        var offered12: vk.VkPhysicalDeviceVulkan12Features = .{ .sType = vk.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES };
+        var offered: vk.VkPhysicalDeviceFeatures2 = .{ .sType = vk.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &offered12 };
+        fns.vkGetPhysicalDeviceFeatures2(physical, &offered);
+        const features = offered.features;
         var enable_mesh: vk.VkPhysicalDeviceMeshShaderFeaturesEXT = .{
             .sType = vk.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT,
             .meshShader = vk.VK_TRUE,
         };
+        // Slang's SPIR-V for half and the 16-bit integers declares these.
+        var vk12: vk.VkPhysicalDeviceVulkan12Features = .{
+            .sType = vk.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
+            .pNext = if (use_mesh_shaders) &enable_mesh else null,
+            .shaderFloat16 = offered12.shaderFloat16,
+        };
         var vk11: vk.VkPhysicalDeviceVulkan11Features = .{
             .sType = vk.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES,
-            .pNext = if (use_mesh_shaders) &enable_mesh else null,
+            .pNext = &vk12,
             .shaderDrawParameters = vk.VK_TRUE,
         };
         var device: vk.VkDevice = null;
@@ -391,7 +434,7 @@ pub const Device = struct {
             .pQueueCreateInfos = &.{ .sType = vk.VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueFamilyIndex = family, .queueCount = 1, .pQueuePriorities = &@as(f32, 1) },
             .enabledExtensionCount = dev_ext_count,
             .ppEnabledExtensionNames = &dev_exts,
-            .pEnabledFeatures = &.{ .samplerAnisotropy = features.samplerAnisotropy, .textureCompressionBC = features.textureCompressionBC },
+            .pEnabledFeatures = &.{ .samplerAnisotropy = features.samplerAnisotropy, .textureCompressionBC = features.textureCompressionBC, .shaderInt16 = features.shaderInt16 },
         }, null, &device));
         var queue: vk.VkQueue = null;
         fns.vkGetDeviceQueue(device, family, 0, &queue);
@@ -430,6 +473,7 @@ pub const Device = struct {
         if (features.samplerAnisotropy == vk.VK_TRUE) self.max_anisotropy = props.limits.maxSamplerAnisotropy;
         self.bc = features.textureCompressionBC == vk.VK_TRUE;
         self.mesh_shaders = use_mesh_shaders;
+        self.compiling = sdl.SDL_CreateSemaphore(@intCast(@max(1, sdl.SDL_GetNumLogicalCPUCores()))) orelse return fail("SDL_CreateSemaphore");
         if (timestamp_bits > 0) {
             self.tick_ns = props.limits.timestampPeriod;
             self.tick_mask = std.math.shr(u64, std.math.maxInt(u64), 64 - timestamp_bits);
@@ -464,6 +508,7 @@ pub const Device = struct {
         if (providers) bagel_release(self.scaler);
         while (self.owned.pop()) |obj| destroy(dev, obj);
         self.owned.deinit(gpa);
+        sdl.SDL_DestroySemaphore(self.compiling);
         for (&self.slots) |*slot| {
             fns.vkDestroyBuffer(dev, slot.staging.buffer, null);
             fns.vkFreeMemory(dev, slot.staging.memory, null);
@@ -658,6 +703,10 @@ pub const Device = struct {
 
     pub fn createRenderPipeline(self: *Device, desc: gpu.RenderPipelineDesc) !RenderPipeline {
         const layout = try self.createLayout(desc.bindings, vk.VK_SHADER_STAGE_VERTEX_BIT | vk.VK_SHADER_STAGE_FRAGMENT_BIT);
+        return .{ .compile = try .start(self, compileRender, .{ self.device, desc, layout.pipeline }), .layout = layout };
+    }
+
+    fn compileRender(device: vk.VkDevice, desc: gpu.RenderPipelineDesc, layout: vk.VkPipelineLayout) !vk.VkPipeline {
         const stages = [_]vk.VkPipelineShaderStageCreateInfo{
             .{ .sType = vk.VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = vk.VK_SHADER_STAGE_VERTEX_BIT, .module = desc.module, .pName = desc.vertex_entry },
             .{ .sType = vk.VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = vk.VK_SHADER_STAGE_FRAGMENT_BIT, .module = desc.module, .pName = desc.fragment_entry },
@@ -684,7 +733,7 @@ pub const Device = struct {
         const color_count: u32 = @intFromBool(desc.color_format != null);
         const dynamic = [_]vk.VkDynamicState{ vk.VK_DYNAMIC_STATE_VIEWPORT, vk.VK_DYNAMIC_STATE_SCISSOR };
         var pipeline: vk.VkPipeline = null;
-        try check(fns.vkCreateGraphicsPipelines(self.device, null, 1, &.{
+        try check(fns.vkCreateGraphicsPipelines(device, null, 1, &.{
             .sType = vk.VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
             .pNext = &vk.VkPipelineRenderingCreateInfo{
                 .sType = vk.VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
@@ -735,15 +784,18 @@ pub const Device = struct {
                     .alphaBlendOp = if (desc.blend == .add) vk.VK_BLEND_OP_MAX else vk.VK_BLEND_OP_ADD, // max reads no factors
                 },
             },
-            .layout = layout.pipeline,
+            .layout = layout,
         }, null, &pipeline));
-        try self.own(.{ .pipeline = pipeline });
-        return .{ .handle = pipeline, .layout = layout };
+        return pipeline;
     }
 
     pub fn createMeshPipeline(self: *Device, desc: gpu.MeshPipelineDesc) !RenderPipeline {
         if (!self.mesh_shaders) return error.Unsupported;
         const layout = try self.createLayout(desc.bindings, vk.VK_SHADER_STAGE_MESH_BIT_EXT | vk.VK_SHADER_STAGE_FRAGMENT_BIT);
+        return .{ .compile = try .start(self, compileMesh, .{ self.device, desc, layout.pipeline }), .layout = layout };
+    }
+
+    fn compileMesh(device: vk.VkDevice, desc: gpu.MeshPipelineDesc, layout: vk.VkPipelineLayout) !vk.VkPipeline {
         const stages = [_]vk.VkPipelineShaderStageCreateInfo{
             .{ .sType = vk.VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = vk.VK_SHADER_STAGE_MESH_BIT_EXT, .module = desc.module, .pName = desc.mesh_entry },
             .{ .sType = vk.VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = vk.VK_SHADER_STAGE_FRAGMENT_BIT, .module = desc.module, .pName = desc.fragment_entry },
@@ -759,7 +811,7 @@ pub const Device = struct {
         const color_count: u32 = @intFromBool(desc.color_format != null);
         const dynamic = [_]vk.VkDynamicState{ vk.VK_DYNAMIC_STATE_VIEWPORT, vk.VK_DYNAMIC_STATE_SCISSOR };
         var pipeline: vk.VkPipeline = null;
-        try check(fns.vkCreateGraphicsPipelines(self.device, null, 1, &.{
+        try check(fns.vkCreateGraphicsPipelines(device, null, 1, &.{
             .sType = vk.VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
             .pNext = &vk.VkPipelineRenderingCreateInfo{
                 .sType = vk.VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
@@ -801,22 +853,24 @@ pub const Device = struct {
                     .alphaBlendOp = if (desc.blend == .add) vk.VK_BLEND_OP_MAX else vk.VK_BLEND_OP_ADD, // max reads no factors
                 },
             },
-            .layout = layout.pipeline,
+            .layout = layout,
         }, null, &pipeline));
-        try self.own(.{ .pipeline = pipeline });
-        return .{ .handle = pipeline, .layout = layout };
+        return pipeline;
     }
 
     pub fn createComputePipeline(self: *Device, desc: gpu.ComputePipelineDesc) !ComputePipeline {
         const layout = try self.createLayout(desc.bindings, vk.VK_SHADER_STAGE_COMPUTE_BIT);
+        return .{ .compile = try .start(self, compileCompute, .{ self.device, desc, layout.pipeline }), .layout = layout };
+    }
+
+    fn compileCompute(device: vk.VkDevice, desc: gpu.ComputePipelineDesc, layout: vk.VkPipelineLayout) !vk.VkPipeline {
         var pipeline: vk.VkPipeline = null;
-        try check(fns.vkCreateComputePipelines(self.device, null, 1, &.{
+        try check(fns.vkCreateComputePipelines(device, null, 1, &.{
             .sType = vk.VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
             .stage = .{ .sType = vk.VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = vk.VK_SHADER_STAGE_COMPUTE_BIT, .module = desc.module, .pName = desc.entry },
-            .layout = layout.pipeline,
+            .layout = layout,
         }, null, &pipeline));
-        try self.own(.{ .pipeline = pipeline });
-        return .{ .handle = pipeline, .layout = layout };
+        return pipeline;
     }
 
     /// One descriptor pool per group, sized exactly, so there is no pool limit to run into.
@@ -1470,7 +1524,7 @@ pub const ComputePass = struct {
     mesh_shaders: bool = false,
 
     pub fn setPipeline(self: *ComputePass, pipeline: ComputePipeline) void {
-        fns.vkCmdBindPipeline(self.cmd, vk.VK_PIPELINE_BIND_POINT_COMPUTE, pipeline.handle);
+        fns.vkCmdBindPipeline(self.cmd, vk.VK_PIPELINE_BIND_POINT_COMPUTE, pipeline.compile.done());
     }
 
     pub fn setBindGroup(self: *ComputePass, group: BindGroup) void {
@@ -1513,7 +1567,7 @@ pub const RenderPass = struct {
     const Target = struct { image: vk.VkImage, range: vk.VkImageSubresourceRange, resting: Use, use: Use };
 
     pub fn setPipeline(self: *RenderPass, pipeline: RenderPipeline) void {
-        fns.vkCmdBindPipeline(self.cmd, vk.VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.handle);
+        fns.vkCmdBindPipeline(self.cmd, vk.VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.compile.done());
     }
 
     pub fn setBindGroup(self: *RenderPass, group: BindGroup) void {
@@ -1693,7 +1747,11 @@ fn destroy(dev: vk.VkDevice, obj: Owned) void {
         .module => |o| fns.vkDestroyShaderModule(dev, o, null),
         .set_layout => |o| fns.vkDestroyDescriptorSetLayout(dev, o, null),
         .pipeline_layout => |o| fns.vkDestroyPipelineLayout(dev, o, null),
-        .pipeline => |o| fns.vkDestroyPipeline(dev, o, null),
+        .pipeline => |o| {
+            if (o.thread) |t| t.join();
+            fns.vkDestroyPipeline(dev, o.handle, null);
+            gpa.destroy(o);
+        },
         .pool => |o| fns.vkDestroyDescriptorPool(dev, o, null),
     }
 }
