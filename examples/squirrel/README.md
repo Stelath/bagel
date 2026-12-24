@@ -23,8 +23,8 @@ For pictures without a window: `zig-out/bin/squirrel --frame wood.ppm --view 0,1
 | | |
 | --- | --- |
 | `src/layout.zig` | The shape of the wood, as a distance to it. The meshes are made from it and the squirrel clings to it, so what you see is what you climb. |
-| `src/squirrel.zig` | How it runs, climbs and leaps |
-| `src/paws.zig` | Where it puts its paws, and what they hold |
+| `src/squirrel.zig` | How it runs, climbs and leaps, and how its body bounds on its feet and its head keeps its gaze |
+| `src/paws.zig` | Where it puts its paws, in time with its bounds, and what they hold |
 | `src/wood.zig` | What grows and lies where |
 | `src/place.zig` | Turning things to stand and lie |
 | `src/game.zig` | The light, the lens, the keys and the acorn |
@@ -35,4 +35,4 @@ The hollow is lit through its door, by the sun and by a soft lamp there as in th
 
 Not here yet: a tail and sound.
 
-`zig build test` checks that the hole is wide enough, that the leap can be made, that the squirrel gets down to the ground and that its paws keep up with it.
+`zig build test` checks that the hole is wide enough, that the leap can be made, that the squirrel gets down to the ground and in at its door from all round it at any frame rate, that its eye starts, runs and stops without a jolt and that its paws keep up with it.
