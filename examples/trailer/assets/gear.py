@@ -97,7 +97,7 @@ def garment(name, keep, pose, ease, pins, stiff, puff, levels=2, bend=0.6, mass=
     b.to_mesh(o.data); b.free(); return draped(o, pins, stiff, puff, levels, bend, mass)
 
 
-def draped(o, pins, stiff, puff, levels, bend, mass):
+def draped(o, pins, stiff, puff, levels, bend, mass, thickness=0.005, shrink=0.0, frames=None):
     """The cloth `o` as it falls when its keys have run."""
     scene = bpy.context.scene; rest = np.array([v.co[:] for v in o.data.vertices])
     group = o.vertex_groups.new(name='pin'); held = 0
@@ -109,11 +109,12 @@ def draped(o, pins, stiff, puff, levels, bend, mass):
     s.quality = 6; s.mass = mass; s.air_damping = 2
     s.tension_stiffness = s.compression_stiffness = 30 * stiff; s.shear_stiffness = 12 * stiff; s.bending_stiffness = bend * stiff; s.bending_damping = 0.6
     s.tension_damping = s.compression_damping = 8; s.vertex_group_mass = 'pin'; s.pin_stiffness = 8
+    s.shrink_min = shrink
     if puff: s.use_pressure = True; s.uniform_pressure_force = puff
     c.collision_settings.distance_min = 0.004; c.collision_settings.use_self_collision = True; c.collision_settings.self_distance_min = 0.004; c.collision_settings.collision_quality = 3
     c.point_cache.frame_start, c.point_cache.frame_end = 1, MOVE + SETTLE
-    for f in range(1, MOVE + SETTLE + 1): scene.frame_set(f)
-    thick = o.modifiers.new('t', 'SOLIDIFY'); thick.thickness = 0.005; thick.offset = 0
+    for f in range(1, (frames or MOVE + SETTLE) + 1): scene.frame_set(f)
+    thick = o.modifiers.new('t', 'SOLIDIFY'); thick.thickness = thickness; thick.offset = 0
     soft = o.modifiers.new('s', 'SUBSURF'); soft.levels = soft.render_levels = 3 - levels
     p, n, t = evaluated(o)
     # Where each point was at rest, for the weave: the same modifiers on the cloth as it was cut.

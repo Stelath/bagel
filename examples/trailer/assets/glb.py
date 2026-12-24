@@ -1,5 +1,5 @@
-"""Writes meshes of numpy arrays as binary glTF."""
-import json, struct
+"""Writes meshes of numpy arrays as binary glTF; glb.py IN.npz OUT.glb those that baked.py has made."""
+import json, struct, sys
 import cv2
 import numpy as np
 
@@ -62,3 +62,7 @@ def write(path, parts):
     blob.extend(b'\0' * (-len(blob) % 4))
     with open(path, 'wb') as f:
         f.write(struct.pack('<4sII', b'glTF', 2, 28 + len(text) + len(blob)) + struct.pack('<I4s', len(text), b'JSON') + text + struct.pack('<I4s', len(blob), b'BIN\0') + blob)
+
+
+if __name__ == '__main__':
+    f = np.load(sys.argv[1]); write(sys.argv[2], [(f['position'], f['normal'], f['uv'], f['index'], {k: png(f[f'the_{k}']) for k in ('color', 'rough', 'normal')})])

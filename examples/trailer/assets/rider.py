@@ -68,13 +68,13 @@ def reach(pose, limb, side, target, hint):
     return {**pose, f'{a}.{side}': tuple(knee - root), f'{b}.{side}': tuple(root + way * d - knee)}
 
 
-def holding(pose, side, grip, along, radius, elbow, lift):
+def holding(pose, side, grip, along, radius, elbow, lift, ahead=None):
     """`pose` with hand `side` closed round the bar of `radius` whose middle there is `grip`, running `along` outwards; the back of the hand
-    points `lift` degrees above the way the forearm comes."""
+    points `lift` degrees above the way the forearm comes, or `ahead`."""
     fingers, at, a, f, n = closed(side, radius); pose = {**pose, **fingers}; along = unit(along); wrist = B.bones[f'wrist.{side}'][0]; low, high = f'lowerarm02.{side}', f'lowerarm01.{side}'; target = np.array(grip, float) + [0, 0.09, 0.03]
     for _ in range(6):
         pose = {k: v for k, v in pose.items() if k not in (low, f'wrist.{side}')}; pose = reach(pose, 'arm', side, target, elbow)
-        arm = unit(B.joint(f'wrist.{side}', pose) - B.joint(high, pose)); way = unit(arm - along * (arm @ along)); down = np.cross(along, way); down = down if down[2] < 0 else -down
+        arm = unit(B.joint(f'wrist.{side}', pose) - B.joint(high, pose)); arm = arm if ahead is None else ahead; way = unit(arm - along * (arm @ along)); down = np.cross(along, way); down = down if down[2] < 0 else -down
         way = way * np.cos(np.radians(lift)) - down * np.sin(np.radians(lift)); down = np.cross(along, way); down = down if down[2] < 0 else -down
         hand = np.stack([along, way, down], 1) @ np.stack([a, f, n]); target = np.array(grip) - hand @ (at - wrist)
     # Half of the turn about the forearm is the forearm's own.
@@ -162,6 +162,18 @@ def dressed(name, pose, off, radius, boots, short, tight=False, puff=None):
     G.save(name, **parts, **{f'bone_{k}': dict(points=v) for k, v in bones.items()})
 
 
+def follow(o, pose):
+    """Has what is cut about the body at rest, `o`, go with the limbs into `pose`."""
+    p = np.array([v.co[:] for v in o.data.vertices]); own = [i for i in range(13380) if not G.limbs(i).startswith(('head', 'finger', 'metacarpal', 'toe'))]; limb = np.array([G.limbs(i).startswith(('upperarm', 'lowerarm', 'wrist')) + 2 * G.limbs(i).startswith(G.LEGS) for i in own]) * np.sign(B.points[own, 0] + 1e-9)
+    # Each point goes with the nearest of every limb and the trunk, the nearer the more.
+    kinds = [np.array(own)[limb == k] for k in np.unique(limb)]; who, share = [], []
+    for k in kinds:
+        far = np.concatenate([np.linalg.norm(q[:, None] - B.points[k], axis=2) for q in np.array_split(p, 40)]); who.append(k[far.argmin(1)]); share.append(1 / (far.min(1) + 0.004) ** 4)
+    share = np.array(share) / sum(share); o.shape_key_add(name='rest')
+    for k in range(1, G.KEYS + 1): m = B.moves(pose, k / G.KEYS); m = sum(s[:, None, None] * m[w] for s, w in zip(share, who)); G.keyed(o, k, np.einsum('nij,nj->ni', m[:, :, :3], p) + m[:, :, 3])
+    G.straight()
+
+
 def suit(pose, puff):
     """suit.py's suit on one in `pose`, blown up by `puff`: held at neck, wrists and ankles, and for the rest thrown about by the limbs in it."""
     cut = np.load(f'{G.OUT}/suit_cut.npz'); G.clear(); G.collider(pose); o = G.mesh('suit', cut['points'], cut['triangles']); wrist, way = cut['cuff']; way = unit(way); neck, hem = float(cut['neck']), float(cut['hem'])
@@ -171,14 +183,8 @@ def suit(pose, puff):
         some = {v for v in b.verts if mine(v.co.x)}; bmesh.ops.bisect_plane(b, geom=[*some] + [q for g in (b.edges, b.faces) for q in g if some.issuperset(q.verts)], plane_co=at, plane_no=out, dist=0.003, clear_outer=True)
     b.to_mesh(o.data); b.free()
     for q in o.data.polygons: q.use_smooth = True
-    p = np.array([v.co[:] for v in o.data.vertices]); own = [i for i in range(13380) if not G.limbs(i).startswith(('head', 'finger', 'metacarpal', 'toe'))]; limb = np.array([G.limbs(i).startswith(('upperarm', 'lowerarm', 'wrist')) + 2 * G.limbs(i).startswith(G.LEGS) for i in own]) * np.sign(B.points[own, 0] + 1e-9)
-    # Each point goes with the nearest of every limb and the trunk, the nearer the more.
-    kinds = [np.array(own)[limb == k] for k in np.unique(limb)]; who, share = [], []
-    for k in kinds:
-        far = np.concatenate([np.linalg.norm(q[:, None] - B.points[k], axis=2) for q in np.array_split(p, 40)]); who.append(k[far.argmin(1)]); share.append(1 / (far.min(1) + 0.004) ** 4)
-    share = np.array(share) / sum(share); o.shape_key_add(name='rest')
-    for k in range(1, G.KEYS + 1): m = B.moves(pose, k / G.KEYS); m = sum(s[:, None, None] * m[w] for s, w in zip(share, who)); G.keyed(o, k, np.einsum('nij,nj->ni', m[:, :, :3], p) + m[:, :, 3])
-    G.straight(); cuff = lambda q: (np.abs(q[0]) * way[0] + q[2] * way[2]) - (wrist[0] * way[0] + wrist[2] * way[2])
+    follow(o, pose)
+    cuff = lambda q: (np.abs(q[0]) * way[0] + q[2] * way[2]) - (wrist[0] * way[0] + wrist[2] * way[2])
     return G.draped(o, lambda q: max(smooth(neck - 0.05, neck - 0.02, q[2]), smooth(hem + 0.05, hem + 0.015, q[2]), smooth(-0.05, -0.015, cuff(q))), 1.5, puff, 2, 0.25, 0.18)
 
 

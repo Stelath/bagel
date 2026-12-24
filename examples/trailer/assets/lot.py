@@ -1,5 +1,6 @@
 """lot.py TEXTURES OUT_FOLDER [NAME…]: a dirt lot with a take-off ramp and a landing beside it, a crane that holds a measuring pole,
 and what stands about. The ramp's foot is at 0 and it goes up along -z; x to the right, y up, metres."""
+import os
 import sys
 import cv2
 import numpy as np
@@ -8,6 +9,7 @@ import glb
 from sculpt import boxed, surface, text
 
 TEXTURES, OUT = (sys.argv + ['', ''])[1:3]
+DECALS = os.environ.get('DECALS', '')
 
 
 class Parts:
@@ -193,6 +195,84 @@ def ramps():
     p.write('ramps')
 
 
+def lattice(paint=False, seed=71):
+    """2.4 m of expanded sheet close up: strands 4 mm high about holes 48 mm wide and 28 long, their tops scuffed, a little sand in the holes, a flat strip screwed
+    over each joint; for the line, white paint worn to grey."""
+    n = 4096; y, x = np.mgrid[0:n, 0:n].astype(np.float32) / n; r = np.random.default_rng(seed); big, mid, fine = lumps(n, seed, (3, 0.5), (9, 0.7), (26, 0.6)), lumps(n, seed + 1, (90, 1), (230, 0.7)), lumps(n, seed + 2, (700, 1), (1600, 0.8))
+    # Lines that cross in flat diamonds: how near the next of either family is, in halves of a hole.
+    p, q = np.abs(np.mod(x * 50 + y * 85, 1) - 0.5) * 2, np.abs(np.mod(x * 50 - y * 85, 1) - 0.5) * 2; near = np.maximum(p, q); strand = np.clip((near - 0.52 + 0.03 * mid) / 0.22, 0, 1); strand = strand * strand * (3 - 2 * strand)
+    sand = np.clip(-0.26 + 0.10 * big + 0.12 * mid + 0.10 * fine, 0, 1) * (1 - strand); bare = np.clip((near - 0.80) / 0.2, 0, 1) * np.clip(0.55 + 0.20 * big + 0.30 * mid, 0, 1)
+    c = np.float32((0.026, 0.026, 0.027)) * (0.12 + 0.88 * strand[..., None]) * (1 + 0.16 * big[..., None]); c = c * (1 - 0.8 * bare[..., None]) + np.float32((0.085, 0.082, 0.078)) * 0.8 * bare[..., None]
+    if paint: left = np.clip(1.0 + 0.10 * big + 0.12 * mid, 0, 1) * np.clip(strand * 1.3 - 0.05, 0, 1); tone = np.clip(0.86 + 0.13 * lumps(n, seed + 5, (5, 1), (17, 0.8), (50, 0.6)), 0.35, 1.05); c = c * (1 - left[..., None]) + np.float32((0.66, 0.655, 0.63)) * (left * tone)[..., None]
+    c = c * (1 - 0.7 * sand[..., None]) + np.float32((0.30, 0.17, 0.09)) * 0.7 * sand[..., None]; marks, chips = np.zeros((n, n), np.float32), np.zeros((n, n), np.float32)
+    for _ in range(60): o = r.uniform(0, n, 2); w = r.normal(0, 1, 2) * [240, 90]; m = o + w / 2 + r.normal(0, 40, 2); cv2.polylines(marks, [np.int32([(1 - t) ** 2 * o + 2 * t * (1 - t) * m + t * t * (o + w) for t in np.linspace(0, 1, 16)])], False, float(r.uniform(0.2, 0.9)), int(r.integers(1, 5)), cv2.LINE_AA)
+    for _ in range(170): o = r.uniform(0, n, 2); w = r.uniform(2, 9) ; cv2.fillPoly(chips, [np.int32(o + w * np.stack([np.cos(k), np.sin(k)], 1) * r.uniform(0.4, 1.0, (6, 1))) for k in [np.sort(r.uniform(0, 2 * np.pi, 6))]], float(r.uniform(0.4, 1)), cv2.LINE_AA)
+    c += (0.06 * marks * strand)[..., None]; c = c * (1 - chips[..., None]) + chips[..., None] * np.float32((0.52, 0.45, 0.36)); seam = np.minimum(y, 1 - y) * 2.4; strip = np.clip((0.020 - seam) / 0.001, 0, 1); lip = np.exp(-((seam - 0.0215) / 0.0014) ** 2); own = np.float32((0.60, 0.595, 0.575) if paint else (0.050, 0.050, 0.052)) * (1 + 0.10 * mid + 0.05 * fine)[..., None]; c = c * (1 - strip[..., None]) + own * strip[..., None]; c *= 1 - 0.85 * lip[..., None]; down = np.minimum(np.minimum(x, 1 - x), np.abs(y - 0.5)) * 2.4
+    joint = np.exp(-(down / 0.0025) ** 2) * (1 - strip); c *= 1 - 0.8 * joint[..., None]; screws = np.hypot((np.mod(x * 8, 1) - 0.5) / 8 * 2.4, seam) < 0.006; c[screws] = (0.30, 0.29, 0.28)
+    h = 5.0 * strand + 0.8 * sand * (1 + 0.3 * fine) + 2.5 * chips - 3.0 * joint; h = h * (1 - strip) + strip * (7.0 + 0.2 * mid) + 1.5 * screws; h = cv2.GaussianBlur(h, (0, 0), 0.8); return painted(c, np.clip(0.62 + 0.25 * sand - 0.16 * bare - 0.12 * strip, 0.3, 1), relief(h, 0.85))
+
+
+SOIL = (1.25, 0.98, 0.86)
+EYE = np.array([0.741, 1.096, -0.682])
+def polar(az, el, far): a, e = np.radians([az, el]); return EYE + far * np.array([np.sin(a) * np.cos(e), np.sin(e), -np.cos(a) * np.cos(e)])
+
+
+def pebble(r, k=3):
+    """A clod: a ball of 20 * 4^k triangles knocked out of round."""
+    g = (1 + 5 ** 0.5) / 2; v = np.array([(-1, g, 0), (1, g, 0), (-1, -g, 0), (1, -g, 0), (0, -1, g), (0, 1, g), (0, -1, -g), (0, 1, -g), (g, 0, -1), (g, 0, 1), (-g, 0, -1), (-g, 0, 1)], float); t = np.array([(0, 11, 5), (0, 5, 1), (0, 1, 7), (0, 7, 10), (0, 10, 11), (1, 5, 9), (5, 11, 4), (11, 10, 2), (10, 7, 6), (7, 1, 8), (3, 9, 4), (3, 4, 2), (3, 2, 6), (3, 6, 8), (3, 8, 9), (4, 9, 5), (2, 4, 11), (6, 2, 10), (8, 6, 7), (9, 8, 1)])
+    for _ in range(k):
+        e = np.sort(np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]), 1); u, i = np.unique(e, axis=0, return_inverse=True); i = i.reshape(3, -1) + len(v); v = np.concatenate([v, v[u].mean(1)]); t = np.concatenate([np.stack(q, 1) for q in ((t[:, 0], i[0], i[2]), (t[:, 1], i[1], i[0]), (t[:, 2], i[2], i[1]), (i[0], i[1], i[2]))])
+    v /= np.linalg.norm(v, axis=1, keepdims=True); out = np.ones(len(v))
+    for size, much, count in ((1.0, 0.30, 9), (0.45, 0.12, 30), (0.2, 0.05, 90)): c = r.normal(size=(count, 3)); c /= np.linalg.norm(c, axis=1, keepdims=True); out += much * (np.exp(-((v[:, None] - c) ** 2).sum(-1) / size ** 2) * r.normal(size=count)).sum(1)
+    # Broken along planes, as dry earth breaks.
+    for _ in range(5): w = r.normal(size=3); w /= np.linalg.norm(w); out = np.minimum(out, r.uniform(0.72, 0.95) / np.maximum(v @ w, 0.05))
+    v = v * out[:, None] * r.uniform(0.6, 1.0, 3); n = np.zeros_like(v); f = np.cross(v[t[:, 1]] - v[t[:, 0]], v[t[:, 2]] - v[t[:, 0]]); [np.add.at(n, t[:, j], f) for j in range(3)]; return v, n / np.linalg.norm(n, axis=1, keepdims=True), t
+
+
+def takeoff():
+    """What stands about the one who sits at the foot of the ramp: about his own place, for his bike faces -z. The ramp goes up behind him, mats lie before it, a bank of
+    earth beside them carries another ramp, and a banner hangs between."""
+    p = Parts(); deck, line, side, metal = lattice(), lattice(True, 81), plain((0.016, 0.016, 0.018), 0.7, dust=0.05), plain((0.03, 0.03, 0.032), 0.5, 0.6, 0.35, 5); q = Parts(); quarter(q, deck, line, side, metal, 0.0, 4.8, 6.2, 1.5, stripe=0.84); quarter(q, deck, line, side, metal, 4.8, 4.8, 6.2, 1.5, stripe=0); m = turn(-109); foot = EYE * [1, 0, 1] + m @ np.array([-0.69, 0, -0.32])
+    for ps in q.of.values():
+        for v, n, uv, t, w in ps: s = v @ m.T + foot; p.of.setdefault(id(w), []).append((s, n @ m.T, uv, t, w))
+    # The line and the mats run on over level ground.
+    for lo, hi, w in ((-2.4, -0.42, deck), (-0.42, 0.42, line), (0.42, 7.2, deck)):
+        g = np.stack(np.meshgrid(np.linspace(lo, hi, 9), np.linspace(0, 6.2, 9)), -1); v = np.stack([g[..., 0], 0 * g[..., 0], g[..., 1]], -1) @ m.T + foot; p.add(w, sheet(v, g / 2.4, flip=True))
+    bank(p); r = np.random.default_rng(77)
+    # The other ramp, up on the bank, and a string of lamps along its edge.
+    a, b, c, d = polar(-179, 3.0, 6.8), polar(-161.5, 5.0, 8.4), polar(-151.5, 33, 13.5), polar(-164, 33, 12.0); t, u = np.meshgrid(np.linspace(0, 1, 40), np.linspace(0, 1, 40), indexing='ij'); bow = -0.9 * np.sin(np.pi * t)[..., None] * unit_(np.cross(b - a, d - a)); g = (a + (b - a) * u[..., None]) * (1 - t[..., None]) + (d + (c - d) * u[..., None]) * t[..., None] + bow; uv = np.stack([u * np.linalg.norm(b - a), -t * np.linalg.norm(d - a)], -1) / 2.4; flat = tread(); s = sheet(g, uv); s = s if s[1].mean(0) @ (EYE - a) > 0 else sheet(g, uv, flip=True); p.add(flat, s)
+    edge = g[:, -1] + 0.03 * unit_(EYE - b); lamps = plain((0.62, 0.70, 0.64), 0.35, dust=0.02); cord = plain((0.03, 0.20, 0.10), 0.5, dust=0.05); p.add(cord, pipe(edge, 0.012, 8)); [p.add(lamps, pipe([k - [0, 0.02, 0], k + [0, 0.02, 0]], 0.020, 10)) for k in np.stack([np.interp(np.linspace(0, 1, 110), np.linspace(0, 1, 40), edge[:, i]) for i in range(3)], 1)]
+    # Cloth hung from above, drawn into folds from its eyelets.
+    a, b = polar(-161.5, 3, 8.6), polar(-133, 3, 8.6); up = np.array([0, 6.2, 0]); u, v = np.meshgrid(np.linspace(0, 1, 260), np.linspace(0, 1, 320)); out = unit_(np.cross(b - a, up)); out = out * np.sign(out @ (EYE - a)); f = lambda s_, k: map_coordinates(gaussian_filter(np.random.default_rng(k).normal(size=(64, 64)), 1.2, mode='wrap') * 4, [(v * s_[0]) % 64, (u * s_[1]) % 64], order=3, mode='grid-wrap')
+    fold = 0.055 * np.sin(2 * np.pi * (u * 5.5 + 0.35 * f((3, 3), 1))) * (0.35 + 0.65 * v) + 0.045 * f((7, 9), 2) + 0.016 * f((16, 30), 3); g = a + (b - a) * u[..., None] + up * v[..., None] + out * fold[..., None]; art = cv2.cvtColor(cv2.imread(f'{DECALS}/banner.png'), cv2.COLOR_BGR2RGB).astype(np.float32) / 255; art = cv2.resize(art, (2048, 2048)) ** 2.2; uv = np.stack([0.04 + 0.92 * u, 1.02 - 0.95 * v], -1)
+    s = sheet(g, uv); s = s if s[1].mean(0) @ out > 0 else sheet(g, uv, flip=True); p.add(painted(art, np.full((64, 64), 0.5, np.float32)), s); p.write('takeoff')
+
+
+def unit_(v): return np.asarray(v, float) / np.linalg.norm(v)
+
+
+def bank(p):
+    """The heap of earth: its foot runs off from beside the lens; pushed up and trodden smooth, with a crust that broke into plates and clods, which lie in bands and at its foot."""
+    m = turn(-109); way, out = m @ np.array([0, 0, -1.0]), m @ np.array([-1.0, 0, 0]); o = EYE * [1, 0, 1] + out * 3.09; t = np.concatenate([np.arange(-3.0, 6.5, 0.011), 6.5 * 1.0045 ** np.arange(1, 110)]); s = np.arange(-0.5, 4.6, 0.012); S, T = np.meshgrid(s, t); r = np.random.default_rng(61)
+    f = lambda size, k, a, b: field(k)(a, b, size); picture = lambda wide, a, b: cv2.remap(cv2.GaussianBlur(cv2.imread(f'{TEXTURES}/dirt_floor/disp.jpg', 0).astype(np.float32) / 255, (0, 0), 2), np.float32(np.mod(a / wide, 1) * 4095), np.float32(np.mod(-b / wide, 1) * 4095), cv2.INTER_LINEAR)
+    # Where the crust has come off: long patches across the slope, a hand deep at their upper edge.
+    broken = lambda S, T: np.clip((f(0.6, 11, S * 1.5 + 0.35 * T, T * 0.55) + 0.35 * f(0.22, 12, S, T) + 0.12 * f(0.05, 13, S, T) + 0.05) * 5, 0, 1)
+    def height(S, T):
+        x = S - 0.07 * f(1.3, 1, S, T) - 0.02 * f(0.30, 2, S, T); low = 6.2 * (1 - np.cos(np.clip((T - 0.32) / 6.2, 0, 1.2))); high = 0.80 + 0.34 * np.minimum(T, 6) + 0.07 * f(2.6, 3, S, T); rise = np.clip((T + 3.0) / 3.4, 0, 1); high = np.maximum(high * rise, low + 0.3); k = np.clip(x / 1.15, 0, 5); h = low + (high - low) * (1 - np.exp(-1.6 * k - 0.6 * k * k)) + 0.05 * np.clip(x - 1.6, 0, 3); on = np.clip(x / 0.25, 0, 1)
+        return h + on * (0.035 * f(0.55, 5, S, T) + 0.014 * f(0.16, 6, S, T) - broken(S, T) * (0.045 + 0.022 * f(0.09, 7, S, T) + 0.012 * f(0.035, 8, S, T))) - 0.02
+    h = height(S, T); rock = picture(2.07, S, T) - 0.5; on = np.clip((S + 0.05) / 0.25, 0, 1); g = o + way * T[..., None] + out * S[..., None] + np.array([0, 1.0, 0]) * h[..., None]; g[..., 1] += 0.030 * rock * on; uv = np.stack([S, -T], -1) / 2.07; q = sheet(g, uv, flip=True); q = q if q[1][:, 1].mean() > 0 else sheet(g, uv)
+    earth, damp = surface(TEXTURES, 'dirt_floor', 4096, SOIL), surface(TEXTURES, 'dirt_floor', 4096, tuple(0.66 * k for k in SOIL)); off = broken(S, T).reshape(-1)[q[2]].mean(1) > 0.5; many = []
+    for m_, k in ((earth, ~off), (damp, off)): used, index = np.unique(q[2][k], return_inverse=True); p.add(m_, (q[0][used], q[1][used], index.reshape(-1, 3), q[3][used]))
+    kinds = [pebble(r, 3 if k < 8 else 1) for k in range(24)]
+    while len(many) < 14000:
+        k = len(many); size = min(0.0055 * (1 - r.uniform()) ** -0.66, 0.085); a = -1.5 + r.uniform() ** 1.4 * 10; b = r.normal(0.03, 0.10) if k % 5 < 1 else r.uniform(0.05, 2.4) if k % 25 < 24 else -abs(r.normal(0, 0.40))
+        if b > 0.12 and broken(np.array([[b]]), np.array([[a]]))[0, 0] < r.uniform(0.05, 0.6) and size > 0.006: continue
+        # Plates of crust, thin and lying as the slope does; crumbs any way they fell.
+        kind = kinds[r.integers(8)] if size > 0.022 else kinds[8 + r.integers(16)]; at = lambda b, a: max(float(height(np.array([[b]]), np.array([[a]]))[0, 0]), 0.0); y = at(b, a); flat = r.uniform(0.5, 0.9); e = 0.05; up = unit_(np.array([0, 1.0, 0]) - out * (at(b + e, a) - at(b - e, a)) / (2 * e) - way * (at(b, a + e) - at(b, a - e)) / (2 * e)); u = unit_(np.cross(up, r.normal(size=3))); w = np.cross(u, up); m = np.stack([u, up, w], 1) @ turn(0, *r.normal(0, 14, 2)); v = kind[0] * [1, flat, 1] * size; n = kind[1] / [1, flat, 1]; n /= np.linalg.norm(n, axis=1, keepdims=True)
+        many.append((v @ m.T + o + way * a + out * b + [0, y, 0] + up * 0.50 * flat * size, n @ m.T, kind[2], (kind[0][:, [0, 2]] * size + r.uniform(0, 2, 2)) / 2.07))
+    at = np.cumsum([0] + [len(q[0]) for q in many]); p.add(earth, (np.concatenate([q[0] for q in many]), np.concatenate([q[1] for q in many]), np.concatenate([q[2] + a for q, a in zip(many, at)]), np.concatenate([q[3] for q in many])))
+
+
 BANNER = []
 
 
@@ -362,5 +442,5 @@ def stands():
 
 if __name__ == '__main__':
     BANNER += [board([w], ink=i, w=2048, h=512, size=250) for w, i in (('BAGEL HIGH AIR', (0.62, 0.40, 0.05)), ('BAGEL', (0.72, 0.72, 0.70)), ('NO ENGINE BUT OURS', (0.10, 0.45, 0.42)))]
-    want = sys.argv[3:]; jobs = dict(clutter=clutter, ramps=ramps, lot=lot, crane=crane, stands=stands, cars=lambda: [car(*a) for a in (('car_white', (0.6, 0.6, 0.58), 'car'), ('car_dark', (0.02, 0.022, 0.03), 'car'), ('car_red', (0.3, 0.015, 0.012), 'car'), ('van', (0.62, 0.62, 0.6), 'van'), ('truck', (0.5, 0.5, 0.5), 'truck'), ('truck_dark', (0.03, 0.035, 0.05), 'truck'))])
+    want = sys.argv[3:]; jobs = dict(clutter=clutter, takeoff=takeoff, ramps=ramps, lot=lot, crane=crane, stands=stands, cars=lambda: [car(*a) for a in (('car_white', (0.6, 0.6, 0.58), 'car'), ('car_dark', (0.02, 0.022, 0.03), 'car'), ('car_red', (0.3, 0.015, 0.012), 'car'), ('van', (0.62, 0.62, 0.6), 'van'), ('truck', (0.5, 0.5, 0.5), 'truck'), ('truck_dark', (0.03, 0.035, 0.05), 'truck'))])
     for k in want or jobs: jobs[k]()

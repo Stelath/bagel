@@ -597,17 +597,22 @@ pub fn pillowFall(s: *Stage) !void {
 
 // Out of the snow beside a rock with moss on it, and up at the gap he came down.
 pub fn rockGully(s: *Stage) !void {
-    s.sun(75, 38, .{ .cirrus = 0.3 });
-    // The same slot, from below and looking back up.
-    if (try alps(s, 1204 + 39.4, -1196 + 12.2, 220)) |spot| {
-        s.keys = &.{ .{ .at = .{ 0.2, 1.9, 0 }, .pitch = 6, .yaw = 4 }, .{ .frame = 143, .at = .{ 0.2, 2.0, 0.1 }, .pitch = 6, .yaw = 4 } };
+    s.sun(-95, 34, .{ .cirrus = 0.3 });
+    const spot = try alps(s, 1204 + 39.4, -1196 + 12.2, 220);
+    if (try s.use("crack", .ground, .{ .position = .{ 0.2, 1.9, 0 }, .scale = 1, .rotation = turned(60, 0, 0) })) {
+        // Where the reel's own stood, found from the blocks' corners.
+        s.keys = &.{ .{ .at = .{ 0.11, 1.75, -0.08 }, .yaw = -3.1, .pitch = 1.6, .roll = -16.9 }, .{ .frame = 21, .at = .{ 0.11, 1.75, -0.08 }, .yaw = -3.1, .pitch = 1.6, .roll = -16.9 }, .{ .frame = 72, .at = .{ 0.2, 1.9, 0 }, .yaw = 8.3, .pitch = 2.5, .roll = -9.7 }, .{ .frame = 122, .at = .{ -0.25, 1.81, 0.17 }, .yaw = 9.3, .pitch = -0.1, .roll = -6.8 }, .{ .frame = 143, .at = .{ -0.33, 1.81, 0.2 }, .yaw = 9.4, .pitch = -0.4, .roll = -6.4 } };
+        s.bounce = true;
         s.environment.exposure -= 1.2; // all in the shade, the snow below too, so that it throws back the sky's light alone
         s.environment.ground_albedo = .{ 0.26, 0.33, 0.46 };
         s.environment.grade.white = .{ 1.14, 1, 0.87 };
-        if (try s.use("crack", .ground, .{ .position = .{ 0.2, 1.9, 0 }, .scale = 1, .rotation = turned(60, 0, 0) })) {
-            try s.app.setFinish((try s.model("crack")).?, 0, settled(0.12));
-            try s.app.setFinish((try s.model("crack")).?, 1, all_snow);
-        } else try slot(s, spot, 40, 5.4, 0.9);
+        const rock = (try s.model("crack")).?;
+        for (0..2) |m| try s.app.setFinish(rock, @intCast(m), .{ .specular = 0.6 });
+        try s.app.setFinish(rock, 2, all_snow);
+        return;
+    }
+    if (spot) |there| {
+        try slot(s, there, 40, 5.4, 0.9);
         return;
     }
     s.keys = &.{ .{ .pitch = -6, .yaw = 4 }, .{ .frame = 143, .at = .{ 0, 0.1, 0.25 }, .pitch = -6, .yaw = 4 } };
