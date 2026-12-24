@@ -119,7 +119,7 @@ pub fn sparkTunnel(s: *Stage) !void {
     night(s, 8.4);
     s.turns = &.{};
     s.keys = &.{ .{ .at = .{ 0, 1.0, 0 }, .pitch = 5 }, .{ .frame = 62, .at = .{ 0, 1.0, -1.2 }, .pitch = 5 } };
-    try lit(s, &.{.{ .position = .{ 0, 1.6, -11.4 }, .light = .{ 5200, 2300, 500 }, .radius = 0.8, .reach = 22 }});
+    try lit(s, &.{.{ .position = .{ 0, 1.6, -11.4 }, .light = .{ 60000, 26000, 5000 }, .radius = 0.8, .reach = 30 }});
     var hall = s.shape();
     for ([_][2]V{ .{ .{ 0, -0.1, -9 }, .{ 9, 0.2, 24 } }, .{ .{ 0, 5.1, -9 }, .{ 9, 0.2, 24 } }, .{ .{ -4.4, 2.5, -9 }, .{ 0.2, 5.4, 24 } }, .{ .{ 4.4, 2.5, -9 }, .{ 0.2, 5.4, 24 } }, .{ .{ 0, 2.5, -17 }, .{ 9, 5.4, 0.2 } } }) |b| try hall.box(b[0], b[1], stage.no_turn);
     for (0..5) |i| try hall.box(.{ 0, 4.85, -3 - 3 * @as(f32, @floatFromInt(i)) }, .{ 9, 0.4, 0.35 }, stage.no_turn);
@@ -127,10 +127,10 @@ pub fn sparkTunnel(s: *Stage) !void {
     const man = try kit.person(s, .{ .top = kit.black, .legs = kit.black }, .spread);
     try man.put(s, .{ .position = .{ 0, 0, -12 }, .scale = 1, .rotation = turned(180, 0, 0) });
     // What a wheel of burning wire throws off: each spark flies from the ring, and falls.
-    s.sparks = try s.glowing(.rod, 0, .{ 60000, 26000, 5000 }, 240);
+    s.sparks = try s.glowing(.rod, 0, .{ 60000, 26000, 5000 }, 900);
     s.move = struct {
         fn move(st: *Stage, t: f32) !void {
-            for (0..240) |i| {
+            for (0..900) |i| {
                 const n: i32 = @intCast(i);
                 const age = @mod(t / 34 + 0.5 + 0.5 * stage.hash(n, 1), 1);
                 const born = t - 34 * age;
@@ -141,7 +141,7 @@ pub fn sparkTunnel(s: *Stage) !void {
                 const secs = 34 * age / 29.97;
                 const at = from + way * splat(secs) + V{ 0, -4.9 * secs * secs, 0 };
                 const now = way + V{ 0, -9.8 * secs, 0 };
-                try st.put(st.sparks + i, st.along(.{ at[0], @max(at[1], 0.03), at[2] }, now, 0.22 * (1 - 0.6 * age)));
+                try st.put(st.sparks + i, st.along(.{ at[0], @max(at[1], 0.03), at[2] }, now, 0.5 * (1 - 0.6 * age)));
             }
         }
     }.move;
@@ -179,7 +179,7 @@ pub fn nightRun(s: *Stage) !void {
 
 pub fn startHut(s: *Stage) !void {
     s.sun(10, 40, .{ .cloud_cover = 0.6, .cloud_depth = 8 });
-    s.environment.exposure = 12.4;
+    s.environment.exposure = 13.9;
     s.keys = &.{ .{ .at = .{ 0, 1.9, 0 }, .pitch = -44 }, .{ .frame = 46, .at = .{ 0, 1.6, -1.6 }, .pitch = -42 } };
     try lit(s, &.{.{ .position = .{ 0, 3.2, -2 }, .light = .{ 700, 560, 380 }, .radius = 0.4, .reach = 9 }});
     var ice = s.shape();

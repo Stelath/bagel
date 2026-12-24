@@ -13,14 +13,33 @@ pub fn build(b: *std.Build) void {
         meshes.append(b.allocator, .{ .name = b.fmt("glow_rod_{d}", .{i}), .source = rod }) catch @panic("OOM");
     }
 
+    // Every model the scripts in assets/ have made, by its file's name.
+    if (assets) |root| {
+        const folder = b.pathJoin(&.{ root, "made" });
+        b.dependOnDirectoryContents(.{ .cwd_relative = folder });
+        const io = b.graph.io;
+        if (std.Io.Dir.cwd().openDir(io, folder, .{ .iterate = true })) |dir| {
+            var files = dir.iterate();
+            while (files.next(io) catch null) |file| if (std.mem.endsWith(u8, file.name, ".glb")) {
+                meshes.append(b.allocator, .{ .name = b.dupe(file.name[0 .. file.name.len - 4]), .source = .{ .cwd_relative = b.pathJoin(&.{ folder, file.name }) } }) catch @panic("OOM");
+            };
+        } else |_| std.debug.print("-Dassets: no {s}, so every shot is plain shapes\n", .{folder});
+        std.mem.sort(bagel.MeshSource, meshes.items, {}, struct {
+            fn less(_: void, x: bagel.MeshSource, y: bagel.MeshSource) bool {
+                return std.mem.lessThan(u8, x.name, y.name);
+            }
+        }.less);
+    }
+
     const world = b.createModule(.{ .root_source_file = b.path("tools/world.zig"), .target = b.graph.host, .imports = &.{.{ .name = "world_format", .module = bagel.worldFormatModule(b) }} });
     const made = b.addRunArtifact(b.addExecutable(.{ .name = "world", .root_module = world })).addOutputDirectoryArg("world");
     const bed = bagel.makeMaterial(b, b.path("../squirrel/materials/humus.zig"), 256);
     const turns: std.Build.LazyPath = if (assets) |root| .{ .cwd_relative = b.pathJoin(&.{ root, "turns.bin" }) } else written.add("none", "");
+    const snow: bagel.Package = .{ .part = .surface, .name = "Snowy", .module = "snow", .file = b.path("snow.slang") };
     bagel.addGame(b, .{
         .name = "trailer",
         .root = b.path("src/game.zig"),
-        .use = &.{ bagel.layered, bagel.varied, bagel.lamps, bagel.dust, bagel.haze },
+        .use = &.{ snow, bagel.varied, bagel.lamps, bagel.dust, bagel.haze },
         .clashes = .{ .air = .stack },
         .meshes = meshes.items,
         .ground = &.{bed.ground(b, "bed")},

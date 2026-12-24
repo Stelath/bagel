@@ -14,8 +14,8 @@ const splat = stage.splat;
 fn barrel(s: *Stage, colour: Colour, foam: Colour) !void {
     const Tube = struct {
         fn at(_: void, u: f32, v: f32) V {
-            const z = 4 - 20 * v;
-            const a = (-150 - 235 * u) * std.math.rad_per_deg;
+            const z = 4 - 13 * v;
+            const a = (-385 + 235 * u) * std.math.rad_per_deg;
             const r = (1.75 + 0.5 * smooth(0.2, 0, v)) * (1 + 0.012 * @sin(60 * u + 9 * v));
             // It turns to the right as it runs, and its lip hangs lower the nearer it is.
             const bend = 0.012 * (z - 4) * (z - 4);
@@ -56,7 +56,7 @@ fn board(s: *Stage, nose: V, colour: Colour) !void {
 
 pub fn duskBarrel(s: *Stage) !void {
     s.sun(4, 9, .{ .cirrus = 0.6 });
-    s.environment.exposure_compensation = -2.6;
+    s.environment.exposure_compensation = -1.2;
     s.environment.grade.white = .{ 0.55, 0.85, 1.5 };
     s.keys = &.{ .{ .at = .{ 0.1, 0, 0 }, .yaw = -2, .pitch = -2 }, .{ .frame = 55, .at = .{ 0.1, 0, -0.6 }, .yaw = -2, .pitch = -2 } };
     try barrel(s, .{ 0.02, 0.05, 0.09 }, .{ 0.5, 0.55, 0.6 });
@@ -106,7 +106,8 @@ pub fn dolphinSurf(s: *Stage) !void {
     s.sun(22, 9, low_sun);
     s.environment.exposure_compensation = -0.8;
     s.sea = .{ .wind_speed = 7, .fetch = 9000, .swell = 0 };
-    s.keys = &.{ .{ .at = .{ 0, 1.0, 0 }, .roll = -4 }, .{ .frame = 127, .at = .{ 0, 0.8, -1.5 }, .roll = -4, .yaw = -30 } };
+    s.keys = &.{ .{ .at = .{ 0, 1.0, 0 }, .roll = -4 }, .{ .frame = 60, .at = .{ 0, 0.9, -0.7 }, .roll = 7, .yaw = -12, .pitch = 3 }, .{ .frame = 127, .at = .{ 0, 0.8, -1.5 }, .roll = 3, .yaw = -20, .pitch = 2 } };
+    s.turns = &.{};
     var nose = s.shape();
     try nose.sheet(8, 12, {}, struct {
         fn at(_: void, u: f32, v: f32) V {
@@ -137,11 +138,13 @@ pub fn dolphinSurf(s: *Stage) !void {
 fn below(s: *Stage, colour: Colour, clear: f32) void {
     s.sun(10, 62, .clear);
     const w = &s.environment.weather;
-    w.fog_density = 1.6 / clear;
+    w.fog_density = 1.1 / clear;
     w.fog_falloff = 4000;
     w.fog_tint = colour;
-    s.environment.exposure = 13.6;
+    s.environment.exposure = 15.3;
     s.environment.lens.shutter = 0;
+    // shortcut: water's own colour laid over the picture, until the engine has light under water.
+    s.environment.grade.white = colour * splat(1.5 / colour[2]);
 }
 
 pub fn sharkSchool(s: *Stage) !void {
@@ -266,7 +269,8 @@ pub fn whaleBreach(s: *Stage) !void {
     s.sun(15, 38, grey);
     s.environment.grade.saturation = 0.35;
     s.sea = .{ .wind_speed = 9, .fetch = 12000, .swell = 0 };
-    s.keys = &.{ .{ .at = .{ 0, 0.35, 0 }, .pitch = 4 }, .{ .frame = 193, .at = .{ 0.5, 0.45, -1 }, .pitch = 4 } };
+    s.keys = &.{ .{ .at = .{ 0, 0.35, 0 }, .pitch = 4 }, .{ .frame = 60, .at = .{ 0.2, 0.4, -0.4 }, .pitch = 5, .roll = -2 }, .{ .frame = 193, .at = .{ 0.5, 0.45, -1 }, .pitch = 4, .roll = 3 } };
+    s.turns = &.{};
     try humpback(s, 0, 1);
     try humpback(s, 2, 3);
     var burst = s.shape();
@@ -280,13 +284,13 @@ pub fn whaleBreach(s: *Stage) !void {
     s.move = struct {
         /// Out of the water and over on its back, `long` frames in all, seen `far` away towards `x` of the picture at `when`.
         fn leap(st: *Stage, first: usize, t: f32, when: f32, x: f32, far: f32) !void {
-            const u = (t - when) / 66;
+            const u = (t - when) / 90;
             const foot = st.seen(when + 20, x, 0.5, far);
             const out = u > -0.05 and u < 1.05;
             for (st.movers[first .. first + 2]) |part| try st.put(part, .{ .position = .{ foot[0] + 7 * u, -5.5 + 34 * u * (1 - u), foot[2] }, .scale = if (out) 1 else 0, .rotation = turned(-90, 62 - 78 * u, 70 * u) });
         }
         fn move(st: *Stage, t: f32) !void {
-            try leap(st, 0, t, -6, 0.42, 17);
+            try leap(st, 0, t, -10, 0.45, 17);
             try leap(st, 2, t, 76, 0.13, 40);
             const u = std.math.clamp((t - 52) / 46, 0, 1);
             const at = st.seen(60, 0.55, 0.55, 17);
@@ -442,7 +446,7 @@ pub fn greatFalls(s: *Stage) !void {
 
 pub fn forestPool(s: *Stage) !void {
     s.sun(120, 55, .clear);
-    s.keys = &.{ .{ .pitch = -10, .yaw = 4 }, .{ .frame = 30, .at = .{ 0, 0.2, -1.2 }, .pitch = -30, .yaw = 4 }, .{ .frame = 61, .at = .{ 0, 0.2, -1.4 }, .pitch = -40, .yaw = 4 } };
+    s.keys = &.{ .{ .pitch = -10, .yaw = 4 }, .{ .frame = 26, .at = .{ 0, 0.4, -2.4 }, .pitch = -20, .yaw = 4 }, .{ .frame = 61, .at = .{ 0, 0.2, -2.8 }, .pitch = -30, .yaw = 4 } };
     const H = struct {
         fn at(x: f32, z: f32) f32 {
             const d = @sqrt((x - 0.6) * (x - 0.6) + (z + 8.5) * (z + 8.5));
@@ -465,7 +469,7 @@ pub fn forestPool(s: *Stage) !void {
     }.at);
     _ = try s.add(.{ 0.012, 0.035, 0.04 }, pool);
     var ledge = s.shape();
-    try ledge.ball(.{ -0.3, -2.4, -0.9 }, .{ 1.5, 0.75, 1.1 });
+    try ledge.ball(.{ -0.3, -2.4, 0.1 }, .{ 1.5, 0.75, 1.1 });
     _ = try s.add(.{ 0.2, 0.17, 0.12 }, ledge);
     try kit.trees(s, .broad, .{ 0.035, 0.085, 0.015 }, 900, 0, -8, 26, 3, H.at, H.grows);
     var fall = s.shape();
@@ -476,7 +480,7 @@ pub fn forestPool(s: *Stage) !void {
     s.move = struct {
         fn move(st: *Stage, t: f32) !void {
             const u = @max(0, t - 8) / 30;
-            const at = V{ -1.05 + 0.75 * u, -1.65 + 0.9 * u - 1.55 * u * u, -1.9 - 1.0 * u };
+            const at = V{ -1.05 + 0.6 * u, -1.65 + 0.9 * u - 1.55 * u * u, -1.9 - 3.0 * u };
             for (st.movers[0..4]) |part| try st.put(part, .{ .position = at, .scale = 0.92, .rotation = turned(-20 + 25 * u, -6 * u, 0) });
         }
     }.move;

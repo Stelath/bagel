@@ -225,7 +225,7 @@ pub fn flowerTrail(s: *Stage) !void {
     try kit.trees(s, .conifer, kit.pine, 260, 0, -45, 55, 4.5, H.at, H.grows);
     try kit.trees(s, .broad, leaf, 900, 0, -35, 40, 0.8, H.at, H.beside);
     try kit.trees(s, .conifer, .{ 0.45, 0.08, 0.3 }, 1600, 0, -35, 40, 0.9, H.at, H.beside);
-    try kit.bars(s, kit.skin, kit.skin, .{ 0.3, 0.31, 0.33 }, 0.52, 0.42, 0.38);
+    try kit.bars(s, kit.skin, kit.skin, .{ 0.3, 0.31, 0.33 }, 0.36, 0.47, 0.38);
     const rider = try kit.person(s, .{ .top = .{ 0.7, 0.66, 0.58 }, .legs = kit.black, .head = .{ 0.6, 0.6, 0.58 } }, .riding);
     const bike = try kit.bike(s, .{ 0.03, 0.03, 0.035 }, false);
     @memcpy(s.movers[0..4], &rider.parts);
@@ -372,7 +372,7 @@ pub fn ochreRidge(s: *Stage) !void {
     };
     try ride(s, H.at, H.aside, 9, 0.3, 1.45, -14);
     try lay(s, ochre, 0, -25, 260, 280, H.at);
-    try kit.bars(s, .{ 0.65, 0.65, 0.66 }, .{ 0.65, 0.65, 0.66 }, .{ 0.5, 0.09, 0.02 }, 0.55, 0.44, 0.4);
+    try kit.bars(s, .{ 0.65, 0.65, 0.66 }, .{ 0.65, 0.65, 0.66 }, .{ 0.5, 0.09, 0.02 }, 0.36, 0.47, 0.4);
 }
 
 /// The dirt hills in green country that three shots jump and ride on.
@@ -440,7 +440,7 @@ pub fn bikeRidge(s: *Stage) !void {
     };
     try ride(s, H.eye, straight, 9, 0.24, 1.5, -6);
     try hillside(s, H.at, 0, -20, 110);
-    try kit.bars(s, .{ 0.6, 0.6, 0.6 }, kit.black, .{ 0.5, 0.01, 0.03 }, 0.5, 0.42, 0.38);
+    try kit.bars(s, .{ 0.6, 0.6, 0.6 }, kit.black, .{ 0.5, 0.01, 0.03 }, 0.36, 0.47, 0.38);
 }
 
 pub fn gardenTrain(s: *Stage) !void {
@@ -510,7 +510,7 @@ pub fn moorHorses(s: *Stage) !void {
     try ride(s, H.at, straight, 10, 0.18, 1.5, -5);
     try lay(s, .{ 0.09, 0.12, 0.03 }, 0, -40, 700, 280, H.at);
     try lay(s, .{ 0.13, 0.07, 0.04 }, 0, -40, 700, 280, H.track);
-    try kit.bars(s, kit.black, kit.black, .{ 0.02, 0.06, 0.35 }, 0.5, 0.42, 0.4);
+    try kit.bars(s, kit.black, kit.black, .{ 0.02, 0.06, 0.35 }, 0.36, 0.47, 0.4);
     var plate = s.shape();
     try plate.ball(.{ 0.02, -0.42, -0.62 }, .{ 0.1, 0.12, 0.04 });
     try s.hold(.{ 0.7, 0.7, 0.68 }, plate);
@@ -603,7 +603,7 @@ pub fn rampLeap(s: *Stage) !void {
     s.keys = &.{ .{ .at = .{ 0.6, 1.6, 32 }, .pitch = 4 }, .{ .frame = 20, .at = .{ 0.6, 1.7, 9 }, .pitch = 10 }, .{ .frame = 30, .at = .{ 0.4, 4.4, -4.8 }, .pitch = 34 }, .{ .frame = 38, .at = .{ 0.2, 9.5, -10.4 }, .pitch = 60 }, .{ .frame = 58, .at = .{ -3, 17, -14 }, .pitch = 20, .roll = -45, .yaw = -30 }, .{ .frame = 80, .at = .{ -6, 19, -17 }, .pitch = -25, .roll = -50, .yaw = -40 } };
     // Its own turn in the air is in the keys.
     s.turns = &.{};
-    try kit.bars(s, kit.black, .{ 0.5, 0.02, 0.03 }, kit.black, 0.52, 0.42, 0.4);
+    try kit.bars(s, kit.black, .{ 0.5, 0.02, 0.03 }, kit.black, 0.36, 0.47, 0.4);
 }
 
 pub fn rampSide(s: *Stage) !void {
@@ -834,7 +834,7 @@ pub fn townAlley(s: *Stage) !void {
             return @abs(x) > 4;
         }
     }.off);
-    try kit.bars(s, .{ 0.02, 0.03, 0.1 }, .{ 0.3, 0.22, 0.32 }, .{ 0.5, 0.01, 0.03 }, 0.52, 0.44, 0.4);
+    try kit.bars(s, .{ 0.02, 0.03, 0.1 }, .{ 0.3, 0.22, 0.32 }, .{ 0.5, 0.01, 0.03 }, 0.36, 0.47, 0.4);
 }
 
 pub fn gorgeDrop(s: *Stage) !void {
@@ -921,7 +921,7 @@ pub fn wideRoad(s: *Stage) !void {
     _ = try s.add(.{ 0.2, 0.18, 0.15 }, road);
     try lay(s, .{ 0.07, 0.1, 0.03 }, 0, -400, 5000, 260, H.hill);
     try kit.trees(s, .broad, leaf, 900, 0, -120, 130, 4, H.hill, H.grows);
-    try kit.bars(s, kit.skin, kit.skin, kit.black, 0.52, 0.42, 0.4);
+    try kit.bars(s, kit.skin, kit.skin, kit.black, 0.36, 0.47, 0.4);
     var shoes = s.shape();
     for ([_][2]f32{ .{ -0.1, -1.05 }, .{ 0.12, -1.2 } }) |p| try shoes.tube(&.{ .{ p[0], p[1], -0.3 }, .{ p[0], p[1] - 0.03, -0.52 } }, &.{0.05});
     try s.hold(.{ 0.7, 0.7, 0.68 }, shoes);

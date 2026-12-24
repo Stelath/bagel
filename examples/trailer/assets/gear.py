@@ -1,0 +1,255 @@
+"""blender -b --factory-startup -P gear.py -- BODY_FOLDER OUT_FOLDER [name...]: people in winter clothes and what they hold,
+each part an .npz of points, normals, triangles, rest points (for the weave) and material names that dress.py makes into
+models. Metres, x to the wearer's left, facing -y, z up, on their feet at 0."""
+import os
+import sys
+import bmesh
+import bpy
+import numpy as np
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from body import Body
+
+at = sys.argv.index('--') + 1
+FOLDER, OUT, ONLY = sys.argv[at], sys.argv[at + 1], sys.argv[at + 2:]
+B = Body(FOLDER)
+BONE = B.main_bone()
+
+
+def clear():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+
+
+def mesh(name, points, faces):
+    m = bpy.data.meshes.new(name); m.from_pydata(np.asarray(points).tolist(), [], faces); m.update()
+    o = bpy.data.objects.new(name, m); bpy.context.scene.collection.objects.link(o)
+    return o
+
+
+def cut(group, keep):
+    """The faces of `group` whose points all pass `keep`, with points renumbered, and which those are."""
+    faces = [f for f in B.groups[group] if all(keep(i) for i in f)]; used = sorted({i for f in faces for i in f}); new = {i: k for k, i in enumerate(used)}
+    return used, [[new[i] for i in f] for f in faces]
+
+
+def evaluated(o):
+    m = o.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh(); m.calc_loop_triangles()
+    p = np.empty(len(m.vertices) * 3); m.vertices.foreach_get('co', p); n = np.empty(len(m.vertices) * 3); m.vertices.foreach_get('normal', n)
+    t = np.empty(len(m.loop_triangles) * 3, np.int32); m.loop_triangles.foreach_get('vertices', t)
+    return p.reshape(-1, 3), n.reshape(-1, 3), t.reshape(-1, 3)
+
+
+def normals(points, faces):
+    n = np.zeros_like(points)
+    for f in faces:
+        a = np.cross(points[f[1]] - points[f[0]], points[f[-1]] - points[f[0]])
+        for i in f: n[i] += a
+    return n / (np.linalg.norm(n, axis=1, keepdims=True) + 1e-9)
+
+
+KEYS = 8
+MOVE, SETTLE = 48, 40
+
+
+def moving(name, group, keep, pose, ease, levels):
+    """The body's points under `keep`, `ease(i)` outside them, going from rest into `pose`, as an object with shape keys."""
+    used, faces = cut(group, keep); o = None
+    for k in range(KEYS + 1):
+        p = B.posed(pose, k / KEYS)[used]; p = p + normals(p, faces) * np.array([ease(i) for i in used])[:, None]
+        tmp = mesh('t', p, faces); s = tmp.modifiers.new('s', 'SUBSURF'); s.levels = s.render_levels = levels
+        if o is None:
+            m = bpy.data.meshes.new_from_object(tmp.evaluated_get(bpy.context.evaluated_depsgraph_get())); o = bpy.data.objects.new(name, m); bpy.context.scene.collection.objects.link(o); o.shape_key_add(name='rest')
+        else:
+            q = evaluated(tmp)[0]; key = o.shape_key_add(name=f'k{k}'); key.data.foreach_set('co', q.ravel())
+            for j in range(1, KEYS + 1):
+                key.value = 1.0 if j == k else 0.0; key.keyframe_insert('value', frame=1 + j * MOVE / KEYS)
+            key.value = 0; key.keyframe_insert('value', frame=1)
+        bpy.data.objects.remove(tmp)
+    # Shape keys go in straight lines from one to the next.
+    for action in bpy.data.actions:
+        for layer in getattr(action, 'layers', []):
+            for strip in layer.strips:
+                for bag in strip.channelbags:
+                    for curve in bag.fcurves:
+                        for point in curve.keyframe_points: point.interpolation = 'LINEAR'
+    return o
+
+
+def garment(name, keep, pose, ease, pins, stiff, puff, levels=2):
+    """Cloth over the body, thrown into folds by moving into `pose`; `pins(z, i)` are the points that go with the body."""
+    clear(); scene = bpy.context.scene; scene.frame_start, scene.frame_end = 1, MOVE + SETTLE
+    under = moving('body', 'helper-tights', lambda i: True, pose, lambda i: 0.004, 1)
+    under.modifiers.new('c', 'COLLISION'); under.collision.thickness_outer = 0.004; under.collision.cloth_friction = 12
+    o = moving(name, 'helper-tights', keep, pose, ease, levels)
+    rest = evaluated(o)[0].copy() if False else np.array([v.co[:] for v in o.data.vertices])
+    group = o.vertex_groups.new(name='pin')
+    for i, p in enumerate(rest):
+        w = pins(p)
+        if w > 0: group.add([i], w, 'REPLACE')
+    c = o.modifiers.new('cloth', 'CLOTH'); s = c.settings
+    s.quality = 8; s.mass = 0.25; s.air_damping = 2
+    s.tension_stiffness = s.compression_stiffness = 30 * stiff; s.shear_stiffness = 12 * stiff; s.bending_stiffness = 0.6 * stiff; s.bending_damping = 0.6
+    s.tension_damping = s.compression_damping = 8; s.vertex_group_mass = 'pin'; s.pin_stiffness = 8
+    if puff: s.use_pressure = True; s.uniform_pressure_force = puff
+    c.collision_settings.distance_min = 0.004; c.collision_settings.use_self_collision = True; c.collision_settings.self_distance_min = 0.004; c.collision_settings.collision_quality = 3
+    c.point_cache.frame_start, c.point_cache.frame_end = 1, MOVE + SETTLE
+    for f in range(1, MOVE + SETTLE + 1): scene.frame_set(f)
+    thick = o.modifiers.new('t', 'SOLIDIFY'); thick.thickness = 0.005; thick.offset = 0
+    soft = o.modifiers.new('s', 'SUBSURF'); soft.levels = soft.render_levels = 1
+    p, n, t = evaluated(o)
+    # Where each point was at rest, for the weave: the same modifiers on the cloth as it was cut.
+    o.modifiers.remove(o.modifiers['cloth']); scene.frame_set(1); r = evaluated(o)[0]
+    print(name, len(t), 'triangles', p.min(0).round(2), p.max(0).round(2), flush=True)
+    return dict(points=p, normals=n, triangles=t, rest=r)
+
+
+def remeshed(points, faces, thicker, voxel, rounds=3):
+    """A closed, evened-out shell `thicker` outside a piece of body: a glove, a boot's liner."""
+    clear(); points = np.asarray(points); o = mesh('r', points + normals(points, faces) * thicker, faces)
+    b = bmesh.new(); b.from_mesh(o.data); bmesh.ops.holes_fill(b, edges=[e for e in b.edges if e.is_boundary], sides=0); b.to_mesh(o.data); b.free()
+    r = o.modifiers.new('r', 'REMESH'); r.mode = 'VOXEL'; r.voxel_size = voxel; r.use_smooth_shade = True
+    s = o.modifiers.new('s', 'SMOOTH'); s.iterations = rounds; s.factor = 0.5
+    p, n, t = evaluated(o)
+    return dict(points=p, normals=n, triangles=t, rest=p)
+
+
+def turned(profile, steps=48):
+    """A lathe about z of (radius, height) pairs."""
+    a = np.linspace(0, 2 * np.pi, steps + 1)[:-1]; q = np.array(profile)
+    p = np.stack([np.outer(q[:, 0], np.cos(a)), np.outer(q[:, 0], np.sin(a)), np.repeat(q[:, 1:2], steps, 1)], -1).reshape(-1, 3)
+    f = [(k * steps + i, k * steps + (i + 1) % steps, (k + 1) * steps + (i + 1) % steps, (k + 1) * steps + i) for k in range(len(q) - 1) for i in range(steps)]
+    return p, f
+
+
+def solid(pieces, bevel=0.0, smooth=True, subdivide=0):
+    """(points, faces) pairs as one part, their edges rounded."""
+    clear(); ps, fs, n = [], [], 0
+    for p, f in pieces: ps.append(np.asarray(p, float)); fs += [[i + n for i in q] for q in f]; n += len(p)
+    o = mesh('solid', np.concatenate(ps), fs)
+    for q in o.data.polygons: q.use_smooth = smooth
+    if bevel: b = o.modifiers.new('b', 'BEVEL'); b.width = bevel; b.segments = 3; b.limit_method = 'ANGLE'; b.angle_limit = 0.6; b.harden_normals = False
+    if subdivide: s = o.modifiers.new('s', 'SUBSURF'); s.levels = subdivide
+    w = o.modifiers.new('w', 'WEIGHTED_NORMAL'); w.keep_sharp = True
+    m = o.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh(); m.calc_loop_triangles()
+    # Corner by corner: a hard edge has a normal for each side.
+    p = np.empty(len(m.vertices) * 3); m.vertices.foreach_get('co', p); p = p.reshape(-1, 3)
+    loops = np.empty(len(m.loops), np.int32); m.loops.foreach_get('vertex_index', loops); cn = np.array([c.vector[:] for c in m.corner_normals])
+    t = np.empty(len(m.loop_triangles) * 3, np.int32); m.loop_triangles.foreach_get('loops', t)
+    return dict(points=p[loops], normals=cn, triangles=t.reshape(-1, 3), rest=p[loops])
+
+
+def box(centre, size, turn=np.eye(3)):
+    c = np.array([[x, y, z] for z in (-0.5, 0.5) for y in (-0.5, 0.5) for x in (-0.5, 0.5)]) * size @ np.asarray(turn).T + centre
+    return c, [(0, 2, 3, 1), (4, 5, 7, 6), (0, 1, 5, 4), (2, 6, 7, 3), (0, 4, 6, 2), (1, 3, 7, 5)]
+
+
+def pipe(path, radius, steps=16):
+    """A tube along `path`."""
+    path = np.array(path, float); radius = np.broadcast_to(radius, len(path)); ps, side = [], None
+    for i, p in enumerate(path):
+        w = path[min(i + 1, len(path) - 1)] - path[max(i - 1, 0)]; w /= np.linalg.norm(w)
+        side = np.cross(w, [0, 0, 1.0] if abs(w[2]) < 0.9 else [1.0, 0, 0]) if side is None else side - w * (side @ w); side /= np.linalg.norm(side); up = np.cross(w, side)
+        a = np.linspace(0, 2 * np.pi, steps + 1)[:-1, None]; ps.append(p + radius[i] * (np.cos(a) * side + np.sin(a) * up))
+    n = len(path); f = [(k * steps + i, k * steps + (i + 1) % steps, (k + 1) * steps + (i + 1) % steps, (k + 1) * steps + i) for k in range(n - 1) for i in range(steps)]
+    return np.concatenate(ps), f + [tuple(range(steps))[::-1], tuple(range((n - 1) * steps, n * steps))]
+
+
+def save(name, **parts):
+    flat = {}
+    for part, d in parts.items():
+        for k, v in d.items(): flat[f'{part}.{k}'] = np.asarray(v, np.int32 if k == 'triangles' else np.float32)
+    np.savez_compressed(f'{OUT}/{name}.npz', **flat); print('saved', name, flush=True)
+
+
+# --- The people.
+def limbs(i): return BONE[i].split('.')[0]
+
+
+LEGS = ('pelvis', 'root', 'spine05', 'upperleg', 'lowerleg')
+ARMS = ('shoulder', 'upperarm', 'lowerarm')
+SKIING = {
+    'root': [((1, 0, 0), 16)], 'spine04': [((1, 0, 0), 12)], 'spine02': [((1, 0, 0), 12)], 'neck02': [((1, 0, 0), -12)], 'head': [((1, 0, 0), -14)],
+    'upperleg01.L': (0.10, -0.72, -0.60), 'upperleg01.R': (-0.10, -0.72, -0.60), 'lowerleg01.L': (0.02, 0.34, -0.94), 'lowerleg01.R': (-0.02, 0.34, -0.94),
+    'foot.L': (0.02, -0.9, -0.42), 'foot.R': (-0.02, -0.9, -0.42),
+    'upperarm01.L': (0.42, -0.42, -0.72), 'upperarm01.R': (-0.42, -0.42, -0.72), 'lowerarm01.L': (0.16, -0.95, 0.0), 'lowerarm01.R': (-0.16, -0.95, 0.0),
+}
+CLIMBING = {
+    'root': [((1, 0, 0), 14)], 'spine03': [((1, 0, 0), 14)], 'neck02': [((1, 0, 0), -10)],
+    'upperleg01.L': (0.08, -0.62, -0.78), 'upperleg01.R': (-0.07, 0.10, -0.99), 'lowerleg01.L': (0.02, 0.22, -0.97), 'lowerleg01.R': (-0.02, 0.38, -0.92),
+    'foot.L': (0.02, -0.93, -0.36), 'foot.R': (-0.02, -0.80, -0.6),
+    'upperarm01.L': (0.35, -0.30, -0.88), 'upperarm01.R': (-0.35, 0.10, -0.93), 'lowerarm01.L': (-0.10, -0.85, -0.45), 'lowerarm01.R': (-0.1, -0.6, -0.78),
+}
+RIDING = {
+    'root': [((1, 0, 0), 10)], 'spine03': [((1, 0, 0), 18)], 'neck02': [((1, 0, 0), -10)], 'head': [((1, 0, 0), -8)],
+    'upperleg01.L': (0.38, -0.85, -0.25), 'upperleg01.R': (-0.38, -0.85, -0.25), 'lowerleg01.L': (0.0, 0.15, -0.99), 'lowerleg01.R': (0.0, 0.15, -0.99),
+    'upperarm01.L': (0.45, -0.62, -0.62), 'upperarm01.R': (-0.45, -0.62, -0.62), 'lowerarm01.L': (0.1, -0.95, -0.12), 'lowerarm01.R': (-0.1, -0.95, -0.12),
+}
+
+
+def clothed(name, pose, hands=True):
+    for side in 'LR': pose = B.fist(side, pose, 62)
+    z = B.points[:, 2]
+    trousers = garment('trousers', lambda i: limbs(i).startswith(LEGS) and z[i] > 0.12 and z[i] < 1.02, pose,
+                       lambda i: 0.012 if z[i] > 0.93 else 0.032 if z[i] > 0.75 else 0.042, lambda p: 1.0 if p[2] > 0.96 else 0.6 if p[2] < 0.16 else 0.0, 1.6, 0.6)
+    jacket = garment('jacket', lambda i: not limbs(i).startswith(('upperleg', 'lowerleg', 'foot', 'toe', 'head', 'neck03', 'neck02')) and z[i] > 0.80 and z[i] < 1.47, pose,
+                     lambda i: 0.05 if limbs(i).startswith(ARMS) else 0.055, lambda p: 1.0 if p[2] > 1.40 and abs(p[0]) < 0.12 else 0.7 if abs(p[0]) > 0.415 else 0.0, 1.3, 1.2)
+    parts = dict(trousers=trousers, jacket=jacket); posed = B.posed(pose)
+    for side in 'LR':
+        used, faces = cut('body', lambda i: BONE[i].endswith('.' + side) and BONE[i].startswith(('wrist', 'finger', 'metacarpal', 'lowerarm02')))
+        glove = remeshed(posed[used], faces, 0.0075, 0.0035); parts[f'glove_{side}'] = glove
+        wrist, way = B.joint(f'wrist.{side}', pose), B.joint(f'lowerarm01.{side}', pose); way = (way - wrist) / np.linalg.norm(way - wrist)
+        parts[f'cuff_{side}'] = solid([pipe([wrist + way * q for q in (-0.02, 0.0, 0.03, 0.07, 0.10, 0.105)], [0.034, 0.04, 0.043, 0.052, 0.058, 0.052], 40)], subdivide=1)
+        used, faces = cut('body', lambda i: BONE[i].endswith('.' + side) and (BONE[i].startswith(('foot', 'toe')) or BONE[i].startswith('lowerleg') and z[i] < 0.32))
+        parts[f'boot_{side}'] = remeshed(posed[used], faces, 0.024, 0.007, 8)
+    # A helmet and goggles, over a covered face.
+    used, faces = cut('body', lambda i: BONE[i] == '' or limbs(i) in ('head', 'neck03', 'neck02', 'neck01') or limbs(i).startswith(('jaw', 'oris', 'levator', 'risorius', 'temporalis', 'orbicularis', 'oculi', 'special', 'eye', 'tongue')))
+    parts['mask'] = remeshed(posed[used], faces, 0.006, 0.006, 6)
+    f = B.frames(pose)['head']; centre = f[:, :3] @ np.array([0, -0.022, 1.575]) + f[:, 3]; spin = f[:, :3]
+    u = np.linspace(0, 2 * np.pi, 97)[:-1]; v = np.linspace(0.0, 1.0, 40); shell = []
+    for q in v:
+        # From the crown down to a rim that is high over the brow and low behind.
+        rim = 1.62 + 0.42 * np.cos(u) ** 1 * -1 * -1; b = q * rim
+        d = np.stack([np.sin(b) * np.sin(u), np.sin(b) * np.cos(u), np.cos(b)], -1); shell.append(d * np.array([0.112, 0.134, 0.125]) * (1 + 0.025 * np.exp(-((b - 0.75) / 0.12) ** 2)[:, None] * (np.abs(np.sin(u)) < 0.6)[:, None]))
+    shell = np.concatenate(shell); k = len(u); faces = [(a * k + i, (a + 1) * k + i, (a + 1) * k + (i + 1) % k, a * k + (i + 1) % k) for a in range(len(v) - 1) for i in range(k)]
+    clear(); o = mesh('helmet', shell @ spin.T + centre, faces); o.data.polygons.foreach_set('use_smooth', [True] * len(o.data.polygons)); t = o.modifiers.new('t', 'SOLIDIFY'); t.thickness = 0.014; t.offset = 1; b = o.modifiers.new('b', 'SUBSURF'); b.levels = 1
+    p, n, tri = evaluated(o); parts['helmet'] = dict(points=p, normals=n, triangles=tri, rest=p)
+    a = np.linspace(-1.15, 1.15, 33); w = np.linspace(-1, 1, 13); lens = np.array([[0.098 * np.sin(x), -0.112 * np.cos(x) - 0.018 * np.sqrt(max(0, 1 - y ** 4)), 0.012 + 0.040 * y * (1 - 0.25 * (x / 1.15) ** 2)] for y in w for x in a])
+    lf = [(j * 33 + i, j * 33 + i + 1, (j + 1) * 33 + i + 1, (j + 1) * 33 + i) for j in range(12) for i in range(32)]
+    parts['lens'] = solid([(lens @ spin.T + centre, lf)])
+    rim = np.concatenate([lens[:33], lens[33:-33].reshape(-1, 33, 3)[:, -1], lens[-33:][::-1], lens[33:-33].reshape(-1, 33, 3)[::-1, 0]]); rim = np.concatenate([rim, rim[:1]]) * [1.02, 0.985, 1.04]
+    strap = np.array([[0.121 * np.sin(x), -0.143 * np.cos(x), 0.012 - 0.01 * np.cos(x)] for x in np.linspace(1.1, 2 * np.pi - 1.1, 60)])
+    parts['frame'] = solid([pipe(rim @ spin.T + centre, 0.0085, 12), pipe(strap @ spin.T + centre, 0.011, 8)])
+    save(name, **parts, joints=dict(points=[B.joint('foot.L', pose), B.joint('foot.R', pose), B.joint('wrist.L', pose), B.joint('wrist.R', pose), B.joint('metacarpal2.L', pose, True), B.joint('metacarpal2.R', pose, True), B.joint('metacarpal4.L', pose, True), B.joint('metacarpal4.R', pose, True), centre, spin @ [0, -1, 0]]))
+
+
+def ski():
+    long, waist = 1.86, 0.104; s = np.linspace(0, 1, 121); rows = []
+    for q in s:
+        y = 0.80 - long * q  # tail at +y, tip ahead at -y
+        half = 0.5 * (waist + 0.034 * (2 * q - 1) ** 2 * (1.15 if q > 0.5 else 0.8))
+        end = min(q / 0.045, 1) if q < 0.5 else min((1 - q) / 0.085, 1); half *= np.sqrt(max(1 - (1 - end) ** 2, 0.0004))
+        lift = 0.085 * max((q - 0.80) / 0.2, 0) ** 2.1 + 0.03 * max((0.10 - q) / 0.10, 0) ** 2 + 0.004 * np.sin(np.pi * np.clip((q - 0.1) / 0.7, 0, 1))
+        thick = 0.004 + 0.014 * np.sin(np.pi * np.clip(q, 0, 1)) ** 0.8
+        rows.append([[-half, y, lift], [half, y, lift], [half, y, lift + 0.35 * thick], [0.86 * half, y, lift + thick], [-0.86 * half, y, lift + thick], [-half, y, lift + 0.35 * thick]])
+    p = np.array(rows).reshape(-1, 3); n = len(s)
+    ring = lambda js: [(k * 6 + j, k * 6 + (j + 1) % 6, (k + 1) * 6 + (j + 1) % 6, (k + 1) * 6 + j) for k in range(n - 1) for j in js]
+    ends = [tuple(range(6))[::-1], tuple(range((n - 1) * 6, n * 6))]
+    parts = dict(top=solid([(p, ring([3]))]), edge=solid([(p, ring([1, 2, 4, 5]) + ends)]), base=solid([(p, ring([0]))]))
+    z = 0.020
+    toe = [box((0, -0.175, z + 0.012), (0.075, 0.12, 0.016)), box((0, -0.205, z + 0.040), (0.066, 0.050, 0.044)), box((0.034, -0.165, z + 0.044), (0.014, 0.05, 0.022), np.array([[1, 0.4, 0], [-0.4, 1, 0], [0, 0, 1]])), box((-0.034, -0.165, z + 0.044), (0.014, 0.05, 0.022), np.array([[1, -0.4, 0], [0.4, 1, 0], [0, 0, 1]])),
+           box((0, 0.165, z + 0.010), (0.062, 0.16, 0.014)), box((0, 0.195, z + 0.045), (0.056, 0.075, 0.066)), box((0, 0.232, z + 0.085), (0.030, 0.085, 0.014), np.array([[1, 0, 0], [0, 0.94, -0.34], [0, 0.34, 0.94]]))]
+    parts['binding'] = solid(toe, bevel=0.004)
+    parts['brake'] = solid([pipe([(x, 0.10, z + 0.01), (x * 1.32, 0.13, z + 0.02), (x * 1.34, 0.26, z + 0.050)], 0.0028, 10) for x in (-0.045, 0.045)])
+    save('ski', **parts)
+
+
+def pole():
+    """Its grip at the origin, its tip down -z."""
+    shaft = solid([pipe([(0, 0, -0.03), (0, 0, -0.70), (0, 0, -1.06)], [0.0082, 0.0082, 0.0062], 24)])
+    grip = solid([turned([(0.0, 0.075), (0.012, 0.074), (0.019, 0.066), (0.020, 0.055), (0.0150, 0.040), (0.0165, 0.025), (0.0150, 0.012), (0.0168, -0.004), (0.0152, -0.018), (0.0165, -0.032), (0.0150, -0.046), (0.0170, -0.058), (0.0125, -0.075), (0.0085, -0.085)], 28)], subdivide=1)
+    basket = solid([turned([(0.007, -0.995), (0.012, -1.0), (0.045, -1.006), (0.048, -1.010), (0.045, -1.013), (0.012, -1.010), (0.007, -1.03)], 36), turned([(0.0062, -1.03), (0.0055, -1.06), (0.0015, -1.085), (0, -1.086)], 16)])
+    a = np.linspace(0, 1, 30); strap = np.stack([0.032 * np.sin(2 * np.pi * a), 0.012 + 0.03 * np.sin(np.pi * a), 0.06 - 0.17 * np.sin(np.pi * a) ** 0.8], -1)
+    save('pole', shaft=shaft, grip=grip, basket=basket, strap=solid([pipe(strap, 0.0055, 8)]))
+
+
+JOBS = dict(skier=lambda: clothed('skier', SKIING), climber=lambda: clothed('climber', CLIMBING), rider=lambda: clothed('rider', RIDING), ski=ski, pole=pole)
+for job in ONLY or JOBS: JOBS[job]()

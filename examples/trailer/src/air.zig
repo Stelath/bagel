@@ -38,31 +38,32 @@ pub fn gildedClouds(s: *Stage) !void {
 }
 
 const earth_radius = 6371;
-/// The Earth 400 km below, a unit a kilometre, its nearest limb where the picture has `limb` and lying towards `over`
-/// (right and up in the camera's frame).
+/// The Earth 400 km below, a unit a kilometre, its nearest limb where the first picture has `limb`, and it all lying
+/// towards `over` from there (right and up in the picture).
 fn earth(s: *Stage, limb: [2]f32, over: V) !void {
-    const to_limb = @import("camera.zig").towards(s.shot.fov, s.shot.bend, limb[0], limb[1]);
-    const across = bagel.math.normalize(over - to_limb * splat(bagel.math.dot(over, to_limb)));
+    const to_limb = s.seen(0, limb[0], limb[1], 1) - s.eye(0).at;
+    const way = bagel.math.rotate(s.eye(0).turn, over);
+    const across = bagel.math.normalize(way - to_limb * splat(bagel.math.dot(way, to_limb)));
     const far: f32 = earth_radius + 400;
     const dip = std.math.asin(earth_radius / far);
     const centre = (to_limb * splat(@cos(dip)) + across * splat(@sin(dip))) * splat(far);
     const Shell = struct {
         fn at(c: [3]V, u: f32, v: f32) V {
             // A cap about the point below the eye, finest there.
-            const a = -std.math.tau * u;
+            const a = std.math.tau * u;
             const b = 0.36 * v * (0.3 + 0.7 * v);
             const up = bagel.math.normalize(-c[0]);
             const x = bagel.math.normalize(bagel.math.cross(up, V{ 0.3, 0.9, 0.2 }));
             const y = bagel.math.cross(x, up);
             const n = up * splat(@cos(b)) + (x * splat(@cos(a)) + y * splat(@sin(a))) * splat(@sin(b));
             const p = n * splat(20);
-            const cloud = stage.hills(3 * p[0] + p[2] + 1.5 * stage.noise(p[0], p[1]), 3 * p[1] - p[2]) - 0.15;
-            return c[0] + n * splat(earth_radius + c[1][0] * 40 * cloud);
+            const cloud = stage.hills(14 * p[0] + 5 * p[2] + 2 * stage.noise(3 * p[0], 3 * p[1]), 14 * p[1] - 5 * p[2]) + 0.6 * stage.noise(p[0], p[1]) - 0.1;
+            return c[0] + n * splat(earth_radius + c[1][0] * 25 * cloud);
         }
     };
     var sea = s.shape();
     try sea.sheet(260, 220, [3]V{ centre, splat(0), splat(0) }, Shell.at);
-    _ = try s.add(.{ 0.02, 0.06, 0.12 }, sea);
+    _ = try s.add(.{ 0.16, 0.27, 0.42 }, sea);
     var white = s.shape();
     try white.sheet(260, 220, [3]V{ centre, splat(1), splat(0) }, Shell.at);
     _ = try s.add(.{ 0.75, 0.76, 0.78 }, white);
@@ -70,9 +71,11 @@ fn earth(s: *Stage, limb: [2]f32, over: V) !void {
 
 pub fn orbit(s: *Stage) !void {
     airless(s);
-    s.sun(-30, 55, .clear);
-    s.environment.exposure = 15.4;
-    try earth(s, .{ 0.3, 0.82 }, .{ 0.41, 0.91, 0 });
+    // Head down, so that the Earth is under it and the sun over both.
+    s.keys = &.{.{ .roll = 180 }};
+    s.sun(60, 30, .clear);
+    s.environment.exposure = 14.9;
+    try earth(s, .{ 0.25, 0.84 }, .{ 0.5, 0.87, 0 });
     var hull = s.shape();
     try hull.ball(.{ -1.75, 0.05, -0.8 }, .{ 0.42, 0.62, 0.5 });
     try s.hold(.{ 0.01, 0.01, 0.012 }, hull);
@@ -510,13 +513,13 @@ pub fn balloonGoal(s: *Stage) !void {
     s.sun(150, 20, .{ .cirrus = 0.2, .fog_density = 0.00025, .fog_base = -900, .fog_falloff = 200 });
     s.turns = &.{};
     // From behind the net back and away over the next balloon's crown.
-    s.keys = &.{ .{ .at = .{ 0, 2.6, 4.6 }, .pitch = -8 }, .{ .frame = 12, .at = .{ 0, 2.7, 5 }, .pitch = -8 }, .{ .frame = 26, .at = .{ 0, 9, 21 }, .pitch = -12 }, .{ .frame = 67, .at = .{ 4, 15, 58 }, .pitch = -10 } };
+    s.keys = &.{ .{ .at = .{ 0, 2.6, 4.6 }, .pitch = -8 }, .{ .frame = 12, .at = .{ 0, 2.7, 5 }, .pitch = -8 }, .{ .frame = 26, .at = .{ 0, 8, 21 }, .pitch = -14 }, .{ .frame = 67, .at = .{ 4, 13, 58 }, .pitch = -14 } };
     try country(s, -900, 24000);
     try dome(s, .{ 0, -16, 0 }, 16, &dark_cloth);
     try goal(s, .{ 0, 0.1, 0 }, 180);
     const keeper = try kit.person(s, .{ .top = kit.black, .legs = kit.black }, .standing);
     try keeper.put(s, .{ .position = .{ -0.5, 0.2, -0.8 }, .scale = 1, .rotation = turned(180, 0, 0) });
-    try dome(s, .{ 4, -10, 50 }, 16, &.{ .{ 0.5, 0.22, 0.02 }, .{ 0.4, 0.06, 0.03 }, .{ 0.02, 0.04, 0.16 }, .{ 0.05, 0.05, 0.045 }, .{ 0.05, 0.07, 0.04 } });
+    try dome(s, .{ 4, -8.5, 44 }, 16, &.{ .{ 0.5, 0.22, 0.02 }, .{ 0.4, 0.06, 0.03 }, .{ 0.02, 0.04, 0.16 }, .{ 0.05, 0.05, 0.045 }, .{ 0.05, 0.07, 0.04 } });
     var far = s.shape();
     try balloon(&far, .{ 60, 90, -700 }, 9);
     _ = try s.add(kit.black, far);

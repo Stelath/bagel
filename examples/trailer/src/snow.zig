@@ -44,6 +44,23 @@ fn range(s: *Stage, comptime near: f32, comptime tall: f32, comptime foot: f32) 
     _ = try s.add(kit.rock, dark);
 }
 
+/// What snow lies on: ground whose texture says how much, or things it has settled on, `much` 0 to 1.
+const snowy: bagel.Finish = .{ .cloth_roughness = 2, .specular = 0.6 };
+fn settled(much: f32) bagel.Finish {
+    return .{ .cloth_roughness = 1 + much, .specular = 0.8 };
+}
+
+/// The snowed-in range about the shot, so that its point `at` is the origin and its north, turned right by `yaw` degrees,
+/// straight ahead. False without its model.
+fn alps(s: *Stage, at: V, yaw: f32) !bool {
+    const turn = turned(-yaw, 0, 0);
+    const where: bagel.Instance = .{ .position = -bagel.math.rotate(turn, at), .scale = 1, .rotation = turn };
+    const mesh = s.app.addBakedMesh("alps") catch return false;
+    try s.app.setFinish(mesh, 0, snowy);
+    _ = try s.addAt(mesh, where);
+    return true;
+}
+
 const fair: bagel.Weather = .{ .cirrus = 0.4, .cirrus_cover = 0.4 };
 
 // Up a white flank to a rocky crest, then round and down the ridge to the last of the rope and a sea of cloud.
