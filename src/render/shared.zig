@@ -218,6 +218,9 @@ pub const Selectable = extern struct {
     cone: [4]f32,
 };
 
+/// Marks, in the list of the instances' meshes, one that has been moved: the sun's cascades draw it apart.
+pub const moves: u32 = 1 << 31;
+
 /// The parts of culling, in `Occlusion.flags`.
 pub const Culling = packed struct(u32) {
     /// Instance spheres against the depth pyramid.
@@ -228,7 +231,10 @@ pub const Culling = packed struct(u32) {
     frustum: bool = true,
     /// Clusters of one-sided materials that face away as a whole.
     cones: bool = true,
-    _: u28 = 0,
+    /// Leaves out instances marked `moves`, or all others: for the sun's cascades.
+    skip_moving: bool = false,
+    skip_still: bool = false,
+    _: u26 = 0,
 
     pub fn occludes(c: Culling) bool {
         return c.instances or c.clusters;

@@ -57,7 +57,7 @@ bool reaches(float3 centre, float radius) {
 [numthreads(64, 1, 1)]
 void cs_list(uint3 id : SV_DispatchThreadID) {
     if (id.x >= params.instances) return;
-    BakedMesh m = meshes[instance_meshes[id.x]];
+    BakedMesh m = meshes[meshOf(instance_meshes[id.x])];
     Instance inst = instances[id.x];
     if (m.cluster_count == 0 || inst.scale == 0) return;
     if (!reaches(inst.position + rotate(inst.rotation, m.bounds.xyz) * inst.scale, m.bounds.w * inst.scale)) return;
@@ -71,7 +71,7 @@ void cs_walk(uint3 id : SV_DispatchThreadID) {
     uint n = min(work[0].load(), ROOM_LIST);
     for (uint e = id.x / WALK_LANES; e < n; e += ROOM_THREADS / WALK_LANES) {
         uint index = work[2 + e].load();
-        BakedMesh m = meshes[instance_meshes[index]];
+        BakedMesh m = meshes[meshOf(instance_meshes[index])];
         Instance inst = instances[index];
         for (uint c = m.cluster_base + id.x % WALK_LANES; c < m.cluster_base + m.cluster_count; c += WALK_LANES) {
             Selectable s = selectables[c];

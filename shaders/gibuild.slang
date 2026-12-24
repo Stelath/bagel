@@ -40,7 +40,7 @@ bool reachesNew(float3 centre, float radius) {
 [numthreads(64, 1, 1)]
 void cs_list(uint3 id : SV_DispatchThreadID) {
     if (id.x >= view.instance_total) return;
-    BakedMesh m = meshes[instance_meshes[id.x]];
+    BakedMesh m = meshes[meshOf(instance_meshes[id.x])];
     if (m.far_levels == 0) return;
     Instance inst = instances[id.x];
     if (inst.scale == 0) return;
@@ -67,7 +67,7 @@ void cs_splat(uint3 id : SV_DispatchThreadID) {
     float side = cellSide(params, level);
     for (uint e = id.x / LANES; e < n; e += SPLAT_THREADS / LANES) {
         uint index = list[GI_LEVELS + e].load();
-        BakedMesh m = meshes[instance_meshes[index]];
+        BakedMesh m = meshes[meshOf(instance_meshes[index])];
         Instance inst = instances[index];
         uint k = 0;
         while (k + 1 < m.far_levels && m.voxel * inst.scale * float(2u << k) <= side) k++;
