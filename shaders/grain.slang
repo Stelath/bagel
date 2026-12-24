@@ -125,6 +125,20 @@ uint2 flightOf(float3 v, float age) { return uint2(f32tof16(v.x) | f32tof16(v.y)
 /// Metres round it that what a grain of `age` seconds stands for has drifted apart; 0 for one that stands for itself.
 float wideOf(GrainKind k, float age) { return k.touch.z + k.touch.w * sqrt(max(age, 0)); }
 
+/// What came of meeting a face turned to `n` that moves at `moves`.
+bool meet(inout float3 v, float3 n, float3 moves, GrainKind k, out float struck) {
+    float3 rush = v - moves;
+    float into = -dot(rush, n);
+    struck = max(into, 0);
+    if (into <= 0) return false;
+    float3 slide = rush + n * into;
+    float fast = length(slide);
+    float held = k.touch.y * (into * (1 + k.touch.x));
+    slide *= max(0, 1 - held / max(fast, 1e-4));
+    v = moves + slide + n * (into * k.touch.x);
+    return length(slide) < 0.12 && into * k.touch.x < 0.12 && n.y > 0.35;
+}
+
 float random(inout uint seed) {
     seed = seed * 747796405u + 2891336453u;
     uint h = ((seed >> ((seed >> 28) + 4)) ^ seed) * 277803737u;

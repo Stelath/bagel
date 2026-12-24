@@ -202,6 +202,9 @@ pub const GrainKind = @import("render/grains.zig").Kind;
 pub const GrainSource = @import("render/grains.zig").Source;
 pub const Solid = @import("render/grains.zig").Solid;
 
+/// Loose ground that is ploughed, pressed and piled up, for `App.layPack`.
+pub const Pack = @import("render/pack.zig").Desc;
+
 /// A pane of glass, for `App.drawPanes`.
 pub const Pane = @import("render/panes.zig").Pane;
 
@@ -657,9 +660,17 @@ pub const App = struct {
         self.renderer.grains.?.throw(source);
     }
 
-    /// What grains meet besides what is seen: up to 64 boxes and balls, in place of any before.
+    /// Lays loose ground over the scene, in place of any before: snow, sand or mud that `setSolids`' solids plough and
+    /// press. Not on the web yet.
+    pub fn layPack(self: *App, pack: Pack) !void {
+        try self.renderer.layPack(self.allocator, pack);
+    }
+
+    /// What grains meet besides what is seen, and what goes through loose ground: up to 64 boxes and balls, in place of any
+    /// before.
     pub fn setSolids(self: *App, solids: []const Solid) void {
-        self.renderer.grains.?.setSolids(solids);
+        if (self.renderer.grains) |*g| g.setSolids(solids);
+        if (self.renderer.pack) |*p| p.setSolids(solids);
     }
 
     /// Draws panes of glass, in place of any drawn before. `dirt` is a square map of RGBA texels, sRGB, that they share:

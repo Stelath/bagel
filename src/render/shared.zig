@@ -636,6 +636,9 @@ test "layouts match slangc's reflection" {
         const step = try parse("flowstep", format);
         defer step.deinit();
         try expectLayout(@import("flow.zig").Row, step.value, "flow");
+        const press = try parse("packpress", format);
+        defer press.deinit();
+        try expectLayout(@import("pack.zig").Row, press.value, "pack");
         const sides = try parse("livesides", format);
         defer sides.deinit();
         try expectLayout(@import("live.zig").Uniform, sides.value, "live");

@@ -29,20 +29,6 @@ float3 eddies(float3 p, float t) {
     return v;
 }
 
-/// What came of meeting a face turned to `n` that moves at `moves`.
-bool meet(inout float3 v, float3 n, float3 moves, GrainKind k, out float struck) {
-    float3 rush = v - moves;
-    float into = -dot(rush, n);
-    struck = max(into, 0);
-    if (into <= 0) return false;
-    float3 slide = rush + n * into;
-    float fast = length(slide);
-    float held = k.touch.y * (into * (1 + k.touch.x));
-    slide *= max(0, 1 - held / max(fast, 1e-4));
-    v = moves + slide + n * (into * k.touch.x);
-    return length(slide) < 0.12 && into * k.touch.x < 0.12 && n.y > 0.35;
-}
-
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void cs_main(uint3 id : SV_DispatchThreadID) {

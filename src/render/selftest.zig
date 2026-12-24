@@ -45,7 +45,8 @@
 //!
 //! Then the water's: watertest.zig's checks, on a stream of its own.
 //!
-//! Then the weather's: weathertest.zig's checks, on a ground of its own; and graintest.zig's, of grains other shaders bear.
+//! Then the weather's: weathertest.zig's checks, on a ground of its own; and graintest.zig's, of grains other shaders bear;
+//! and packtest.zig's, of ploughed ground.
 //!
 //! When the game has a world, grasstest.zig's checks of grass on its ground, after the anti-aliasing's; and with a
 //! baked mesh too, worldtest.zig's checks of the world, last.
@@ -72,6 +73,7 @@ const ShadowTest = @import("shadowtest.zig").ShadowTest;
 const DepthTest = @import("depthtest.zig").DepthTest;
 const VolumeTest = @import("volumetest.zig").VolumeTest;
 const GrainTest = @import("graintest.zig").GrainTest;
+const PackTest = @import("packtest.zig").PackTest;
 const TaaTest = @import("taatest.zig").TaaTest;
 const GiTest = @import("gitest.zig").GiTest;
 const RoomTest = @import("roomtest.zig").RoomTest;
@@ -416,6 +418,7 @@ pub const SelfTest = struct {
     /// On the heap, as the water's and the weather's: it holds two renderers. Null without a baked mesh.
     wind_test: ?*WindTest = null,
     grain_test: ?*GrainTest = null,
+    pack_test: ?PackTest = null,
     /// The checks of what compute writes, before all others; null once done.
     volume_test: ?VolumeTest = null,
     /// The checks of depth arrays, after it; null once done.
@@ -753,8 +756,13 @@ pub const SelfTest = struct {
             return null;
         };
         if (self.step == .done) if (self.grain_test) |t| {
-            const passed = try t.frame(self.allocator) orelse return null;
+            const passed = try (if (self.pack_test) |*p| p.frame(self.allocator) else t.frame(self.allocator)) orelse return null;
             self.failed = self.failed or !passed;
+            if (self.pack_test == null and @import("build_options").gpu != .webgpu) {
+                self.pack_test = try PackTest.init(self.device, self.allocator, &t.renderer);
+                return null;
+            }
+            self.pack_test = null;
             t.deinit(self.allocator);
             self.allocator.destroy(t);
             self.grain_test = null;

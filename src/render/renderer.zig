@@ -56,6 +56,7 @@ const falls = @import("falls.zig");
 const pane_layer = @import("panes.zig");
 const marks_layer = @import("marks.zig");
 const grain_layer = @import("grains.zig");
+const pack_layer = @import("pack.zig");
 const live = @import("live.zig");
 const sea_layer = @import("sea.zig");
 const world_format = @import("world_format");
@@ -303,6 +304,8 @@ pub const Renderer = struct {
     marks: ?marks_layer.Marks = null,
     /// Loose matter in the air and lying about, from `drawGrains` on.
     grains: ?grain_layer.Grains = null,
+    /// Loose ground, from `layPack` on.
+    pack: ?pack_layer.Pack = null,
     grain_tone: ?struct { picture: gpu.Texture, group: gpu.BindGroup } = null,
     /// Panes of glass, from `drawPanes` on.
     panes: ?pane_layer.Panes = null,
@@ -662,6 +665,7 @@ pub const Renderer = struct {
         self.meshes.deinit(allocator);
         self.sets.deinit(allocator);
         if (self.terrain) |*t| t.deinit(allocator);
+        if (self.pack) |*p| p.deinit(self.device, allocator);
         if (self.streamed) |*s| s.deinit(allocator);
         if (self.clipmap.rooms) |*x| if (x.rays) |*rays| rays.deinit(allocator);
         if (self.stream) |s| allocator.destroy(s);
@@ -764,6 +768,17 @@ pub const Renderer = struct {
     }
 
     /// Makes room for grains of `kinds`, in place of any before.
+    pub fn layPack(self: *Renderer, allocator: std.mem.Allocator, desc: pack_layer.Desc) !void {
+        const new: pack_layer.Pack = try .init(self.device, allocator, desc, self.view_buffer, &sky_bindings, &self.sky.resources());
+        if (self.pack) |*p| p.deinit(self.device, allocator);
+        self.pack = new;
+        // What rays meet has changed.
+        if (self.clipmap.rooms) |*x| if (x.rays) |*rays| {
+            rays.deinit(allocator);
+            x.rays = null;
+        };
+    }
+
     pub fn drawGrains(self: *Renderer, grains: []const grain_layer.Kind) !void {
         const new: grain_layer.Grains = try .init(self.device, grains, &sky_bindings);
         if (self.grains) |*g| g.deinit(self.device);
@@ -1066,9 +1081,12 @@ pub const Renderer = struct {
             d.writeBuffer(stream.args, 0, std.mem.asBytes(&args));
         }
 
+        if (self.grains) |*g| if (self.pack) |*p| if (p.throws(environment.weather.wind_speed)) g.keepUp();
         const grainy = if (self.grains) |*g| g.about() else false;
         if (self.grains) |*g| if (!grainy) g.forget();
         if (grainy) try self.grains.?.move(d, frame, self, unjittered, environment, @import("lens.zig").smeared(environment.lens.shutter, self.frame_seconds));
+
+        if (self.pack) |*p| try p.move(d, allocator, frame, self, v, self.frame_seconds, grainy);
 
         // First of all: its passes wait for each other, and here they do so beside the last frame's end.
         const wet = if (self.water) |*w| w.prepare(d, view, environment.seconds) else false;
@@ -1112,6 +1130,7 @@ pub const Renderer = struct {
         });
         self.label("visibility 1");
         if (self.terrain) |*t| t.draw(&pass, t.id_pipeline, t.id_group);
+        if (self.pack) |*p| p.draw(&pass, null);
         if (self.canopy) |*c| c.draw(&pass, c.id_pipeline, c.id_group);
         if (grass) |g| g.draw(&pass, g.pipelines().id, g.id_group);
         // Without pass two its lists are empty, or frozen; either way they draw here.
@@ -1193,6 +1212,7 @@ pub const Renderer = struct {
             pass.drawIndexedIndirect(set.args, 0);
         }
         if (self.terrain) |*t| t.draw(&pass, if (weather) t.weather_pipeline else t.pipeline, t.group);
+        if (self.pack) |*p| p.draw(&pass, weather);
         if (self.canopy) |*c| c.draw(&pass, if (weather) c.weather_pipeline else c.pipeline, c.group);
         if (grass) |g| g.draw(&pass, if (weather) g.pipelines().weather_draw else g.pipelines().draw, g.group);
         pass.end();

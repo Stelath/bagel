@@ -64,7 +64,7 @@ pub const Solid = struct {
     half: math.Vec3 = @splat(0),
     radius: f32 = 0,
     turn: math.Quat = .{ 0, 0, 0, 1 },
-    /// Metres and radians a second.
+    /// Metres and radians a second, over the way it came since the last frame.
     velocity: math.Vec3 = @splat(0),
     spin: math.Vec3 = @splat(0),
 };
@@ -73,6 +73,7 @@ pub const max_kinds = 8;
 pub const max_sources = 64;
 pub const max_solids = 64;
 const max_births = 65536;
+pub const max_landings = 65536;
 const max_large = 8192;
 const max_large_tiles = 16384;
 const tile = 16;
@@ -85,7 +86,17 @@ pub const Landing = extern struct { at: [3]f32, mass: f32, velocity: [3]f32, kin
 const LargeGrain = extern struct { lanes: [8][4]f32 };
 const KindRow = extern struct { colour: [4]f32 = @splat(0), look: [4]f32 = @splat(0), touch: [4]f32 = @splat(0), first: u32 = 0, count: u32 = 0, many: f32 = 1, pad: u32 = 0 };
 pub const SourceRow = extern struct { at: [4]f32, along: [4]f32, moved: [4]f32, velocity: [4]f32, size: [2]f32, kind: u32, first: u32, count: u32, seed: u32, pad: [2]u32 = @splat(0) };
-pub const SolidRow = extern struct { at: [4]f32, half: [4]f32, turn: [4]f32, velocity: [4]f32, spin: [4]f32 };
+pub const SolidRow = extern struct {
+    at: [4]f32,
+    half: [4]f32,
+    turn: [4]f32,
+    velocity: [4]f32,
+    spin: [4]f32,
+
+    pub fn of(s: Solid) SolidRow {
+        return .{ .at = vec4(s.at, s.radius), .half = vec4(s.half, 0), .turn = s.turn, .velocity = vec4(s.velocity, 0), .spin = vec4(s.spin, 0) };
+    }
+};
 pub const Flight = extern struct {
     kinds: [max_kinds]KindRow = @splat(.{}),
     wind: [4]f32 = @splat(0),
@@ -280,13 +291,12 @@ pub const Grains = struct {
     /// In place of any before; past `max_solids` the rest are left out.
     pub fn setSolids(self: *Grains, solids: []const Solid) void {
         self.solid_count = @min(solids.len, max_solids);
-        for (solids[0..self.solid_count], self.solids[0..self.solid_count]) |s, *row| row.* = .{
-            .at = vec4(s.at, s.radius),
-            .half = vec4(s.half, 0),
-            .turn = s.turn,
-            .velocity = vec4(s.velocity, 0),
-            .spin = vec4(s.spin, 0),
-        };
+        for (solids[0..self.solid_count], self.solids[0..self.solid_count]) |s, *row| row.* = .of(s);
+    }
+
+    /// Another part of the renderer may bear some this frame.
+    pub fn keepUp(self: *Grains) void {
+        self.until = self.flight.time + self.lasts;
     }
 
     pub fn about(self: *const Grains) bool {
