@@ -10,6 +10,8 @@ static const uint TILED = 14;
 static const uint BAND = 9;
 static const float TILE = 32;
 static const float TILE_TEXELS = 512;
+/// The shorter ones, in four bands as well, repeat every FINE_TILE metres and have a texture of their own.
+static const float FINE_TILE = 4;
 
 /// Mirrored by `sea.Uniform` in src/render/sea.zig.
 struct Sea {
@@ -67,8 +69,8 @@ float2 mapUv(Sea sea, float2 xz) {
 /// turns it from the way straight in, radians a metre. Mirrored in src/audio/shore.zig.
 static const uint TRAINS = 6;
 static const float4 TRAIN[TRAINS] = {
-    float4(1, 0.26, 0.11, -0.07), float4(1.1875, 0.22, -0.19, 0.12), float4(0.875, 0.19, 0.04, 0.21),
-    float4(1.4375, 0.16, 0.27, 0.2), float4(1.75, 0.13, -0.3, -0.26), float4(2.1875, 0.1, 0.16, -0.46)
+    float4(1, 0.24, 0.1, -0.09), float4(1.1875, 0.21, -0.15, 0.2), float4(0.875, 0.19, 0.04, 0.24),
+    float4(1.4375, 0.17, 0.2, 0.38), float4(1.75, 0.14, -0.2, -0.46), float4(2.1875, 0.1, 0.1, -0.6)
 };
 
 /// Those trains together, `arrival` seconds before they reach the shore: x their height over `shore`'s, `Sea.shore`, y how

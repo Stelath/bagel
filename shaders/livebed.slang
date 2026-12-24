@@ -1,6 +1,7 @@
 // The ground under the live water's window (src/render/live.zig), and the weight of the water that falls into it, a cell
 // at a time whenever the window has moved.
 import heightfield;
+import shared;
 import live;
 
 ConstantBuffer<Live> live;
@@ -15,7 +16,10 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
     float2 xz = live.corner + (float2(float(id.x % LIVE_SIDE), float(id.x / LIVE_SIDE)) + 0.5) * live.cell;
     float4 stream = still.Load(int3(int(id.x % LIVE_SIDE), int(id.x / LIVE_SIDE), 0));
     float level = stream.w > 0 ? stream.x + live.level : live.map.z;
-    bed[id.x] = max(heightAt(heights, terrain, xz), level - LIVE_DEEPEST);
+    float ground = heightAt(heights, terrain, xz);
+    // The sea's sand lies in bars and hollows that no map holds: a wave breaks here first and there later.
+    if (stream.w <= 0) ground += 0.3 * smoothstep(0.15, 0.9, level - ground) * (valueNoise(xz / 5.5, 1024, 111) + 0.6 * valueNoise(xz / 2.3, 1024, 112) - 0.8);
+    bed[id.x] = max(ground, level - LIVE_DEEPEST);
     for (uint p = 0; p < live.posts; p++) {
         if (distance(xz, live.post[p].xy) < max(live.post[p].z, 0.71 * live.cell)) bed[id.x] = LIVE_POST;
     }

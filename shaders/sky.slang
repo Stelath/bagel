@@ -122,15 +122,20 @@ float3 skyIrradiance(float3 normal) {
 /// Radiance arriving at the camera from the sky along `direction` (unit, world space), but the sun's disc: the
 /// sky-view table, and the ground below the horizon lit by the sun and the sky.
 float3 skyDiffuse(float3 direction, bool volume = true) {
+#ifdef WEATHER
+    return cloudy(skyClear(direction), direction, volume);
+#else
+    return skyClear(direction);
+#endif
+}
+
+/// The same without the weather's clouds.
+float3 skyClear(float3 direction) {
     float l = length(direction.xz);
     float c = l > 1e-6 ? dot(direction.xz / l, sunAzimuth(sky.sun_direction.xyz)) : 1;
     float2 uv = skyViewUv(sky.ground_radius, sky.camera_radius, direction.y, c);
     float4 t = sky_tables.SampleLevel(sky_sampler, uv * float2(SKY_VIEW_SIZE) / float2(SKY_SIZE), 0);
-#ifdef WEATHER
-    return cloudy(t.rgb * sky.top_illuminance + t.a * sky.ground_albedo.rgb / PI * airIrradiance(float3(0, 1, 0)), direction, volume);
-#else
     return t.rgb * sky.top_illuminance + t.a * sky.ground_albedo.rgb / PI * airIrradiance(float3(0, 1, 0));
-#endif
 }
 
 /// skyDiffuse, and the sun's disc.

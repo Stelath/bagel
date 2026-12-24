@@ -38,10 +38,12 @@ const gravity = 9.81;
 const tension = 7.4e-5;
 const shortest = 0.031;
 const earth_radius = 6.36e6;
-/// Waves `tiled` to `tiled + 4 * band` repeat every `tile` metres. Mirrored in shaders/seawaves.slang.
+/// Waves `tiled` to `tiled + 4 * band` repeat every `tile` metres, the shorter ones every `fine_tile`. Mirrored in
+/// shaders/seawaves.slang.
 const tiled = 14;
 const band = 9;
 const tile = 32;
+const fine_tile = 4;
 const tile_texels = 512;
 
 /// Mirrors `Sea` in shaders/seawaves.slang.
@@ -82,8 +84,9 @@ pub fn waves(s: Settings) [wave_count]Wave {
         const wide = std.math.clamp(0.35 + 0.16 * @log(k / (peak * peak / gravity)), 0.3, 1);
         const a = s.wind_direction + std.math.clamp(random.floatNorm(f64), -2, 2) * wide;
         var number: [2]f64 = .{ k * @cos(a), k * @sin(a) };
-        if (i >= tiled and i < tiled + 4 * band) for (&number) |*n| {
-            n.* = @round(n.* * tile / std.math.tau) * std.math.tau / tile;
+        const side: f64 = if (i < tiled + 4 * band) tile else fine_tile;
+        if (i >= tiled) for (&number) |*n| {
+            n.* = @round(n.* * side / std.math.tau) * std.math.tau / side;
         };
         const speed = @sqrt(gravity * k + tension * k * k * k);
         // The spectrum over angular frequency, by that of gravity waves, and its density over k.
@@ -93,8 +96,9 @@ pub fn waves(s: Settings) [wave_count]Wave {
         const density = alpha * gravity * gravity / std.math.pow(f64, f, 5) * @exp(-1.25 * std.math.pow(f64, peak / f, 4)) * std.math.pow(f64, 3.3, near) * 0.5 * @sqrt(gravity / k);
         w.* = .{ .k = number, .amplitude = @sqrt(2 * density * k * step), .speed = speed, .phase = std.math.tau * random.float(f64) };
     }
-    // Rounding to the tile can swap neighbours, and the shader stops at the first wave too short to draw.
+    // Rounding to a tile can swap neighbours, and the shader stops at the first wave too short to draw.
     std.mem.sort(Wave, out[tiled..][0 .. 4 * band], {}, longer);
+    std.mem.sort(Wave, out[tiled + 4 * band ..], {}, longer);
     return out;
 }
 
@@ -186,11 +190,13 @@ pub const Sea = struct {
     grid_sampler: gpu.Sampler,
     /// The shorter waves' heights over a tile, drawn every frame.
     bands: gpu.Texture,
+    fine_bands: gpu.Texture,
     bands_sampler: gpu.Sampler,
     bands_pipeline: gpu.RenderPipeline,
+    fine_pipeline: gpu.RenderPipeline,
     bands_group: gpu.BindGroup,
 
-    const own_bindings = [_]gpu.Binding{ .uniform, .uniform, .uniform, .texture, .texture, .texture, .texture, .texture, .sampler, .uniform, .texture, .texture, .texture, .texture, .texture };
+    const own_bindings = [_]gpu.Binding{ .uniform, .uniform, .uniform, .texture, .texture, .texture, .texture, .texture, .texture, .sampler, .uniform, .texture, .texture, .texture, .texture, .texture };
 
     /// What the renderer keeps for it at the scene's size.
     pub const Target = struct {
@@ -245,19 +251,23 @@ pub const Sea = struct {
         const side: u32 = @intCast(mapSide(ground));
         const shore_map = try d.createTexture(.{ .width = side, .height = side, .format = .rgba16_float, .usage = .{ .sampled = true, .copy_dst = true } });
         try writeShoreMap(d, allocator, shore_map, ground, settings.level);
-        const bands_pipeline = try d.createRenderPipeline(.{
-            .module = try d.createShaderModule(@embedFile("shaders/seabands")),
+        var band_pipelines: [2]gpu.RenderPipeline = undefined;
+        inline for (&band_pipelines, .{ "", "_fine" }) |*p, suffix| p.* = try d.createRenderPipeline(.{
+            .module = try d.createShaderModule(@embedFile("shaders/seabands" ++ suffix)),
             .vertex_entry = "vs_main",
             .fragment_entry = "fs_main",
             .color_format = .rgba16_float,
             .cull_mode = .none,
             .bindings = &.{.uniform},
         });
+        const bands: gpu.TextureDesc = .{ .width = tile_texels, .height = tile_texels, .format = .rgba16_float, .usage = .{ .render_target = true, .sampled = true } };
         return .{
-            .bands = try d.createTexture(.{ .width = tile_texels, .height = tile_texels, .format = .rgba16_float, .usage = .{ .render_target = true, .sampled = true } }),
+            .bands = try d.createTexture(bands),
+            .fine_bands = try d.createTexture(bands),
             .bands_sampler = try d.createSampler(.{}),
-            .bands_pipeline = bands_pipeline,
-            .bands_group = try d.createBindGroup(bands_pipeline, &.{.{ .buffer = uniform }}),
+            .bands_pipeline = band_pipelines[0],
+            .fine_pipeline = band_pipelines[1],
+            .bands_group = try d.createBindGroup(band_pipelines[0], &.{.{ .buffer = uniform }}),
             .settings = settings,
             .waves = all,
             .variance = variance(all, settings.wind_speed),
@@ -305,9 +315,10 @@ pub const Sea = struct {
             .spray_group = try d.createBindGroup(self.spray_pipelines[0], &([_]gpu.Resource{ .{ .buffer = view }, .{ .buffer = live.spray }, .{ .texture = with_sea } } ++ sky)),
             .grid_group = try d.createBindGroup(self.grid_pipeline, &.{ .{ .buffer = view }, .{ .buffer = self.uniform }, .{ .texture = self.shore_map }, .{ .sampler = self.grid_sampler }, .{ .buffer = live.uniform }, .{ .texture = live.shape }, .{ .texture = live.flow }, .{ .texture = live.way } }),
             .group = try d.createBindGroup(self.pipelines[0], &([_]gpu.Resource{
-                .{ .buffer = view },  .{ .buffer = self.medium },     .{ .buffer = self.uniform }, .{ .texture = scene },              .{ .texture = depth },
-                .{ .texture = grid }, .{ .texture = self.shore_map }, .{ .texture = self.bands },  .{ .sampler = self.bands_sampler },
-                .{ .buffer = live.uniform }, .{ .texture = live.shape }, .{ .texture = live.flow }, .{ .texture = live.way }, .{ .texture = live.foam }, .{ .texture = moved },
+                .{ .buffer = view },         .{ .buffer = self.medium },     .{ .buffer = self.uniform }, .{ .texture = scene },           .{ .texture = depth },
+                .{ .texture = grid },        .{ .texture = self.shore_map }, .{ .texture = self.bands },  .{ .texture = self.fine_bands }, .{ .sampler = self.bands_sampler },
+                .{ .buffer = live.uniform }, .{ .texture = live.shape },     .{ .texture = live.flow },   .{ .texture = live.way },        .{ .texture = live.foam },
+                .{ .texture = moved },
             } ++ sky)),
         };
     }
@@ -373,15 +384,15 @@ pub const Sea = struct {
         return .{ ahead - most, 2 * most };
     }
 
-    /// The shorter waves' tile and the grid, in two passes of their own.
+    /// The shorter waves' tiles and the grid, in passes of their own.
     pub fn drawWaves(self: *const Sea, frame: *gpu.Frame, t: Target) void {
-        if (self.visible) {
-            var pass = frame.beginRenderPass(.{ .color = .{ .texture = self.bands } });
-            pass.setPipeline(self.bands_pipeline);
+        if (self.visible) for ([_]gpu.Texture{ self.bands, self.fine_bands }, [_]gpu.RenderPipeline{ self.bands_pipeline, self.fine_pipeline }) |to, pipeline| {
+            var pass = frame.beginRenderPass(.{ .color = .{ .texture = to } });
+            pass.setPipeline(pipeline);
             pass.setBindGroup(self.bands_group);
             pass.draw(3, 1);
             pass.end();
-        }
+        };
         var pass = frame.beginRenderPass(.{ .color = .{ .texture = t.moved, .clear = .{ 0, 0, 0, 0 } }, .depth = .{ .texture = t.grid } });
         if (self.visible) {
             pass.setPipeline(self.grid_pipeline);
@@ -455,8 +466,8 @@ test "the waves: as high as the wind and fetch say, longest first, along the win
         var last: f64 = 0;
         for (waves(.{ .wind_speed = wind, .wind_direction = 1, .fetch = 4000 }), 0..) |w, i| {
             const k = std.math.hypot(w.k[0], w.k[1]);
-            // The tile's first and last may round past the neighbour outside it, by half a texel's diagonal at most.
-            const slack: f64 = if (i == tiled or i == tiled + 4 * band) std.math.pi / @as(f64, tile) * @sqrt(2.0) else 0;
+            // A tile's first and last may round past the neighbour outside it, by half a step's diagonal at most.
+            const slack: f64 = if (i == tiled) std.math.pi / @as(f64, tile) * @sqrt(2.0) else if (i == tiled + 4 * band) std.math.pi / @as(f64, fine_tile) * @sqrt(2.0) else 0;
             try testing.expect(k >= last - slack);
             last = k;
         }
