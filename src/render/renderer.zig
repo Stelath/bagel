@@ -54,6 +54,7 @@ const water = @import("water.zig");
 const glass_layer = @import("glass.zig");
 const falls = @import("falls.zig");
 const pane_layer = @import("panes.zig");
+const marks_layer = @import("marks.zig");
 const live = @import("live.zig");
 const sea_layer = @import("sea.zig");
 const world_format = @import("world_format");
@@ -297,6 +298,8 @@ pub const Renderer = struct {
     glass: ?glass_layer.Layer = null,
     /// Falling water, from `drawFalls` on.
     falls: ?falls.Falls = null,
+    /// Marks in the ground, from `drawMarks` on.
+    marks: ?marks_layer.Marks = null,
     /// Panes of glass, from `drawPanes` on.
     panes: ?pane_layer.Panes = null,
     /// What they bind, made again with the targets and when light indoors goes on or off.
@@ -661,6 +664,7 @@ pub const Renderer = struct {
         if (self.canopy) |*c| c.deinit(allocator);
         if (self.water) |*w| w.deinit(allocator);
         if (self.panes) |*g| g.deinit(self.device, allocator);
+        if (self.marks) |*m| m.deinit(self.device);
         if (self.glass) |*g| g.deinit(allocator);
         if (self.falls) |*f| f.deinit(allocator);
         if (self.grass) |*g| g.deinit(allocator);
@@ -744,6 +748,14 @@ pub const Renderer = struct {
         if (self.panes) |*g| g.deinit(self.device, allocator);
         self.panes = new;
         self.dropPaneGroup();
+    }
+
+    pub fn drawMarks(self: *Renderer, allocator: std.mem.Allocator, marks: []const marks_layer.Mark, stamps: []const u8, side: u32, lighter: f32) !void {
+        const t = if (self.terrain) |*t| t else return error.NoWorldDrawn;
+        const new: marks_layer.Marks = try .init(self.device, allocator, marks, stamps, side, lighter);
+        try t.setMarks(self.device, new.squares, sky_bindings, self.sky.resources());
+        if (self.marks) |*m| m.deinit(self.device);
+        self.marks = new;
     }
 
     /// Where the strands land in the live water they stir it.
@@ -997,7 +1009,13 @@ pub const Renderer = struct {
             // A new history, as after a cut, takes the scene's reading whole, so a still frame needs no settling.
             .rate = if (self.taa.on and self.taa.last != null) Meter.rate(self.frame_seconds) else 1,
         }));
-        if (self.terrain) |*t| t.prepare(d, view.view_proj, v, view.ray, size);
+        if (self.terrain) |*t| {
+            t.prepare(d, view.view_proj, v, view.ray, size);
+            if (self.marks) |*m| if (m.follow(d, frame, v.eye)) |squares| {
+                t.ground.marks = squares;
+                d.writeBuffer(t.ground_buffer, 0, std.mem.asBytes(&t.ground));
+            };
+        }
         if (self.canopy) |*c| c.prepare(d, &self.terrain.?.selection, v, self.far.handover);
         if (self.grass) |*g| {
             try g.prepare(d, &self.terrain.?, v, environment.sunDirection(), self.wind_now, if (self.water) |*w| &w.levels else null, sky_bindings);

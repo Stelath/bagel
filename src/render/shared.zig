@@ -588,6 +588,10 @@ test "layouts match slangc's reflection" {
         try expectLayout(t.Uniform, terrain.value, "terrain");
         try expectLayout(t.Patch, terrain.value, "patches");
         try expectLayout(t.GroundUniform, terrain.value, "ground");
+        const marks = try parse("marks", format);
+        defer marks.deinit();
+        try expectLayout(@import("marks.zig").Square, marks.value, "square");
+        try expectLayout(@import("marks.zig").Row, marks.value, "marks");
         const canopy = try parse("canopy", format);
         defer canopy.deinit();
         try expectLayout(View, canopy.value, "view");

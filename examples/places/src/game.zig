@@ -1,11 +1,13 @@
 //! Three places, each made after a photo: a beach near sunset, a headland in flower under grey cloud, a waterfall in a
-//! wood. `--view 0`, `1` and `2`, or the keys 1 to 3, stand where the photos were taken.
+//! wood. `--view 0`, `1` and `2`, or the keys 1 to 3, stand where the photos were taken; `--walk SECOND`, or the key F,
+//! walks down the beach.
 const std = @import("std");
 const bagel = @import("bagel");
 const math = bagel.math;
 const falls = @import("falls.zig");
 const plants = @import("plants.zig");
 const sound = @import("sound.zig");
+const walk = @import("walk.zig");
 
 /// Where a camera stands, as its site's frame in tools/sites, and the light there.
 const Stop = struct {
@@ -70,6 +72,18 @@ var world: *bagel.World = undefined;
 var current: ?usize = null;
 var yaw: f32 = 0;
 var pitch: f32 = 0;
+/// Set by `--walk`: the second it starts at.
+var from: ?f32 = null;
+/// Seconds into the walk while it goes on.
+var walking: ?f32 = null;
+var pressed = false;
+
+/// Called by the entry point for an option that is not the engine's own.
+pub fn option(name: []const u8, value: []const u8) !bool {
+    if (!std.mem.eql(u8, name, "--walk")) return false;
+    from = try std.fmt.parseFloat(f32, value);
+    return true;
+}
 
 pub fn init(app: *bagel.App) !void {
     world = try app.openWorld(700);
@@ -81,8 +95,8 @@ pub fn init(app: *bagel.App) !void {
         k.* = plants.drawing(name) orelse if (std.mem.startsWith(u8, name, "rock_")) .{ .kind = name, .mesh = name, .switch_px = 4, .voxels = std.mem.startsWith(u8, name, "rock_cliff") } else .{ .kind = name, .mesh = name, .wind = .{ .wood = .wood, .foliage = .foliage } };
     }
     try app.drawWorld(.{ .kinds = kinds, .ground = &.{
-        .{ .set = "sand", .map = "ground_sand", .excludes_grass = true },
-        .{ .set = "crust", .map = "ground_crust", .excludes_grass = true },
+        .{ .set = "sand", .map = "ground_sand", .excludes_grass = true, .varied = true },
+        .{ .set = "crust", .map = "ground_crust", .excludes_grass = true, .varied = true },
         .{ .set = "meadow", .map = "ground_meadow", .blades = .{ .density = 500, .height = 0.4, .colour = .{ 0.060, 0.094, 0.022 } } },
         .{ .set = "turf", .map = "ground_turf", .blades = .{ .density = 900, .height = 0.42, .colour = .{ 0.235, 0.330, 0.060 } } },
         .{ .set = "straw", .map = "ground_straw", .blades = .{ .density = 900, .height = 0.48, .colour = .{ 0.400, 0.420, 0.140 } } },
@@ -91,13 +105,17 @@ pub fn init(app: *bagel.App) !void {
         .{ .set = "rock", .map = "ground_rock", .excludes_grass = true, .relief = 0.036 },
     } });
     try app.setSea(stops[0].sea);
+    try @import("prints.zig").press(app, world, stops[0].x, stops[0].z, stops[0].yaw);
     try falls.pour(app, stops[2].yaw);
     try @import("built.zig").build(app, world, photo(0), photo(1));
     var frames: [stops.len]sound.Frame = undefined;
     for (&frames, stops) |*f, s| f.* = .{ .x = s.x, .z = s.z, .yaw = s.yaw };
     try sound.init(app, world, frames);
+    app.setEffects(.{ .contact_shadows = true, .soft_shadows = true });
     app.setQuality(.native);
     try go(app, 0);
+    walking = from;
+    if (from != null) stroll(app);
 }
 
 fn photo(stop: usize) @import("built.zig").Photo {
@@ -139,6 +157,18 @@ fn go(app: *bagel.App, index: usize) !void {
     app.cameraCut();
 }
 
+/// The walk's view at `walking`; where it ends, a walker goes on.
+fn stroll(app: *bagel.App) void {
+    const p = walk.at(world, .{ stops[0].x, stops[0].z, stops[0].yaw }, walking.?);
+    yaw = p.yaw;
+    pitch = p.pitch;
+    app.camera.position = p.eye;
+    app.camera.fov_y = walk.fov;
+    app.camera.up = .{ -@sin(yaw) * @sin(p.roll), @cos(p.roll), @cos(yaw) * @sin(p.roll) };
+    app.environment.lens.aperture = 0;
+    look(app);
+}
+
 fn look(app: *bagel.App) void {
     app.camera.target = app.camera.position + direction() * @as(math.Vec3, @splat(128));
 }
@@ -149,8 +179,21 @@ fn direction() math.Vec3 {
 }
 
 pub fn update(app: *bagel.App, dt: f32) !void {
-    if (app.bench_view) |v| return if (v < stops.len) try go(app, v) else error.InvalidView;
+    if (app.bench_view) |v| if (walking == null) return if (v < stops.len) try go(app, v) else error.InvalidView;
     const in = &app.input;
+    if (in.held(.f) and !pressed) {
+        try go(app, 0);
+        walking = if (walking == null) from orelse 0 else null;
+        app.camera.up = .{ 0, 1, 0 };
+        app.cameraCut();
+    }
+    pressed = in.held(.f);
+    if (walking) |*t| {
+        t.* += dt;
+        if (t.* <= walk.seconds) return stroll(app);
+        walking = null;
+        app.camera.up = .{ 0, 1, 0 };
+    }
     for ([_]bagel.Key{ .@"1", .@"2", .@"3" }, 0..) |key, i| if (in.held(key)) {
         current = null;
         return try go(app, i);

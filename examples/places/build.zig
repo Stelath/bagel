@@ -138,9 +138,9 @@ pub fn build(b: *std.Build) void {
     const sand = b.createModule(.{ .root_source_file = b.path("tools/sand.zig"), .target = b.graph.host, .optimize = .ReleaseFast, .imports = &.{.{ .name = "ground", .module = ground }} });
     const beach = b.addRunArtifact(b.addExecutable(.{ .name = "sand", .root_module = sand })).addOutputDirectoryArg("sand");
     tests.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "sand-test", .root_module = sand })).step);
-    const layers = [_]struct { name: []const u8, images: ?[]const u8 = null, size: f32, scan: ?[2][]const u8 = null, mean: ?[3]f32 = null }{
-        .{ .name = "sand", .size = 6, .mean = .{ 0.1, 0.081, 0.067 } },
-        .{ .name = "crust", .size = 6, .mean = .{ 0.158, 0.128, 0.104 } },
+    const layers = [_]struct { name: []const u8, images: ?[]const u8 = null, size: f32, scan: ?[2][]const u8 = null, sand: ?[]const u8 = null, mean: ?[3]f32 = null }{
+        .{ .name = "sand", .size = 6, .sand = "damp_beach_sand", .mean = .{ 0.16, 0.127, 0.093 } },
+        .{ .name = "crust", .size = 6, .sand = "sand_03", .mean = .{ 0.25, 0.199, 0.146 } },
         .{ .name = "meadow", .size = 2, .scan = .{ "Forest_Floor", "sfjmafua" } },
         .{ .name = "turf", .images = "meadow", .size = 2, .scan = .{ "Forest_Floor", "sfjmafua" }, .mean = .{ 0.125, 0.170, 0.034 } },
         .{ .name = "straw", .images = "meadow", .size = 2, .scan = .{ "Forest_Floor", "sfjmafua" }, .mean = .{ 0.205, 0.215, 0.074 } },
@@ -150,8 +150,7 @@ pub fn build(b: *std.Build) void {
     };
     const sets = b.allocator.alloc(bagel.GroundSource, layers.len) catch @panic("OOM");
     for (sets, layers) |*set, l| {
-        const sandy = std.mem.eql(u8, l.name, "sand") or std.mem.eql(u8, l.name, "crust");
-        const from = if (sandy) beach else images;
+        const from = if (l.sand != null) beach else images;
         set.* = .{
             .name = l.name,
             .size = l.size,
@@ -161,14 +160,16 @@ pub fn build(b: *std.Build) void {
             .height = from.path(b, b.fmt("{s}_height.png", .{l.images orelse l.name})),
             .mean = l.mean,
         };
-        // The same sand with a scan's grain, where tools/carve_rocks.py has written it.
-        if (assets) |root| if (sandy) {
-            const stem = b.pathJoin(&.{ root, "converted/places", b.fmt("ground_{s}_", .{l.name}) });
-            if (std.Io.Dir.cwd().access(b.graph.io, b.fmt("{s}color.png", .{stem}), .{})) {
-                set.base_color = .{ .cwd_relative = b.fmt("{s}color.png", .{stem}) };
-                set.normal = .{ .cwd_relative = b.fmt("{s}normal.png", .{stem}) };
-                set.roughness = .{ .cwd_relative = b.fmt("{s}roughness.png", .{stem}) };
-                set.height = .{ .cwd_relative = b.fmt("{s}height.png", .{stem}) };
+        // Sand scanned on a beach in its place, where the folder of models has it: Poly Haven's 4K images.
+        if (assets) |root| if (l.sand) |scan| {
+            const stem = b.pathJoin(&.{ root, "polyhaven/sand", scan });
+            if (std.Io.Dir.cwd().access(b.graph.io, b.fmt("{s}_Diffuse.jpg", .{stem}), .{})) {
+                set.size = 2;
+                set.base_color = .{ .cwd_relative = b.fmt("{s}_Diffuse.jpg", .{stem}) };
+                set.normal = .{ .cwd_relative = b.fmt("{s}_nor_gl.jpg", .{stem}) };
+                set.roughness = .{ .cwd_relative = b.fmt("{s}_Rough.jpg", .{stem}) };
+                set.height = .{ .cwd_relative = b.fmt("{s}_Displacement.png", .{stem}) };
+                set.max_texture_size = 2048;
             } else |_| {}
         };
         // A scanned surface in its place, where the folder of models has it: Megascans' 4K JPEG download.

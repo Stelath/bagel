@@ -1,17 +1,14 @@
 """Carves the places' rock into game models: the falls' tufa cliff in pieces, its wet boulders, the beach's angular ones,
 and the headland's slabs and blocks. Shapes and colours come from noise; the grain of the stone and the moss come from
-scanned surfaces in the folder of models, listed in README.md. It also lays scanned grain into the sand of tools/sand.zig.
+scanned surfaces in the folder of models, listed in README.md.
 
-blender -b -P tools/carve_rocks.py -- "$HOME/3D Assets" [name...]: writes converted/places/<name>.glb, all or those named,
-and the images of the grounds `sand` and `crust`.
+blender -b -P tools/carve_rocks.py -- "$HOME/3D Assets" [name...]: writes converted/places/<name>.glb, all or those named.
 """
 import glob
 import json
 import os
 import struct
-import subprocess
 import sys
-import tempfile
 import zlib
 
 import bpy
@@ -449,32 +446,6 @@ def scanned(name, image="_[dc][io][fl]*", linear=False):
     return picture(found[0], linear)
 
 
-def sand(name, scan, repeats, strength):
-    """The generated ground `name` with a scan's grain in its colour, normals and roughness."""
-    here = os.path.dirname(os.path.abspath(__file__))
-    with tempfile.TemporaryDirectory() as made:
-        subprocess.run(["zig", "run", "-Ofast", "--dep", "ground", f"-Mroot={here}/sand.zig", "-Ofast", f"-Mground={here}/../../forest/tools/ground.zig", "--", made], check=True)
-        load = lambda m: picture(f"{made}/{name}_{m}.png", m != "color")
-        colour, normal, rough, height = (load(m) for m in ("color", "normal", "roughness", "height"))
-    n = colour.shape[0]
-    v, u = np.meshgrid((np.arange(n) + 0.5) / n, (np.arange(n) + 0.5) / n, indexing="ij")
-    grain = scanned(scan)
-    grain = grain.mean(-1, keepdims=True) / grain.mean()
-    # Its stains at their own scale and once more at the tile's, so that they do not line up.
-    colour = colour * look(grain, u * repeats, v * repeats) ** strength * look(grain, v, u) ** (0.6 * strength)
-    slope = lambda m: (2 * m[..., :2] - 1) / np.maximum(2 * m[..., 2:] - 1, 0.1)
-    tilt = slope(normal) + strength * slope(look(scanned(scan, "_nor_gl*", True), u * repeats, v * repeats))
-    normal = np.concatenate([tilt, np.ones((n, n, 1), F)], -1)
-    normal /= np.linalg.norm(normal, axis=-1, keepdims=True)
-    r = scanned(scan, "_rough*", True)[..., 0:1]
-    rough = np.clip(rough * look(r, u * repeats, v * repeats) / r.mean(), 0, 1)
-    byte = lambda x: np.round(255 * np.broadcast_to(x, (n, n, 3))).astype(np.uint8)
-    for m, image in (("color", srgb(colour)), ("normal", byte(normal * 0.5 + 0.5)), ("roughness", byte(rough)), ("height", byte(height))):
-        with open(f"{PLACES}/ground_{name}_{m}.png", "wb") as f:
-            f.write(png(image))
-    print(f"{PLACES}/ground_{name}_*.png", flush=True)
-
-
 GREY, BROWN = (0.20, 0.19, 0.175), (0.200, 0.155, 0.090)
 STONES = {
     # The beach's quarried stones, 2 m across at scale 1.
@@ -504,6 +475,3 @@ if __name__ == "__main__":
     for name, make in STONES.items():
         if not wanted or name in wanted:
             make(name)
-    for name, *grain in (("sand", "damp_beach_sand", 3, 1.0), ("crust", "coast_sand_01", 1, 0.3)):
-        if not wanted or name in wanted:
-            sand(name, *grain)

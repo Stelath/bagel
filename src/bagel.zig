@@ -160,6 +160,8 @@ pub const GroundLayer = struct {
     flowers: ?[]const u8 = null,
     /// Local height range in metres for parallax mapping. Zero uses the unshifted maps.
     relief: f32 = 0,
+    /// Shift the texture about from place to place, so that no repeat shows; for ground without a pattern, as sand is.
+    varied: bool = false,
     /// Suppress grass where this material covers the surface.
     excludes_grass: bool = false,
 };
@@ -191,6 +193,9 @@ pub const WorldWater = struct {
 pub const Strand = @import("render/falls.zig").Strand;
 pub const Sheet = @import("render/falls.zig").Sheet;
 pub const falling = @import("world_format").falling;
+
+/// A mark pressed into the ground, for `App.drawMarks`.
+pub const Mark = @import("render/marks.zig").Mark;
 
 /// A pane of glass, for `App.drawPanes`.
 pub const Pane = @import("render/panes.zig").Pane;
@@ -596,7 +601,7 @@ pub const App = struct {
         };
         for (layers, blobs, d.ground) |*l, *blob, g| {
             blob.* = try files.loadGround(self.io, self.allocator, g.set);
-            l.* = .{ .set = baked.read(blob.*) catch unreachable, .blades = g.blades, .relief = g.relief, .excludes_grass = g.excludes_grass, .weights = w.readMap(self.allocator, g.map) catch |err| {
+            l.* = .{ .set = baked.read(blob.*) catch unreachable, .blades = g.blades, .relief = g.relief, .varied = g.varied, .excludes_grass = g.excludes_grass, .weights = w.readMap(self.allocator, g.map) catch |err| {
                 files.free(self.allocator, blob.*);
                 return err;
             } };
@@ -627,6 +632,13 @@ pub const App = struct {
     /// drawn before; it moves with `environment.seconds`.
     pub fn drawFalls(self: *App, strands: []const Strand, sheets: []const Sheet) !void {
         try self.renderer.drawFalls(self.allocator, strands, sheets);
+    }
+
+    /// Presses `marks` into the ground of `drawWorld`, in place of any before. `stamps` are square pictures of `side` texels,
+    /// RGBA, one after the other: red the height, 128 level with the ground, green how much of it lies loose, which is
+    /// `lighter` times as light.
+    pub fn drawMarks(self: *App, marks: []const Mark, stamps: []const u8, side: u32, lighter: f32) !void {
+        try self.renderer.drawMarks(self.allocator, marks, stamps, side, lighter);
     }
 
     /// Draws panes of glass, in place of any drawn before. `dirt` is a square map of RGBA texels, sRGB, that they share:
