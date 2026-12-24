@@ -82,6 +82,14 @@ def surface(textures, name, side=2048, tint=(1, 1, 1), gamma=1.0, rough=1.0, dye
     return {'color': glb.png(glb.srgb(c)), 'normal': glb.png(read('normal').copy()), 'rough': glb.png(arm)}
 
 
+def text(image, words, at, size, colour, slant=0.0, thick=None):
+    """Bold letters of our own on `image`, `at` the left end of their foot in pixels and `size` high."""
+    scale = size / 21.0; w, h = cv2.getTextSize(words, cv2.FONT_HERSHEY_DUPLEX, scale, thick or max(int(size * 0.17), 1))[0]; pad = int(size); m = np.zeros((h + 2 * pad, w + 2 * pad), np.uint8)
+    cv2.putText(m, words, (pad, h + pad), cv2.FONT_HERSHEY_DUPLEX, scale, 255, thick or max(int(size * 0.17), 1), cv2.LINE_AA)
+    a = np.float32([[1, -slant, at[0] - pad + slant * (h + pad)], [0, 1, at[1] - h - pad]]); m = cv2.warpAffine(m, a, image.shape[1::-1], flags=cv2.INTER_AREA)[..., None] / 255.0
+    image[:] = image * (1 - m) + np.float32(colour) * m
+
+
 def lichen(c, metres=1.5):
     """Dark grey-green stone, with the round crusts that grow on it: most pale, some yellow and a few orange."""
     n = len(c); r = np.random.default_rng(9); grey = c.mean(2, keepdims=True); out = (0.8 * grey + 0.2 * c) * 0.75 * np.float32((0.95, 1.02, 0.88))

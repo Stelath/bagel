@@ -3,6 +3,7 @@ const std = @import("std");
 const Stage = @import("stage.zig").Stage;
 const snow = @import("snow.zig");
 const sea = @import("sea.zig");
+const dirt = @import("dirt.zig");
 const land = @import("land.zig");
 const air = @import("air.zig");
 const dark = @import("dark.zig");
@@ -28,7 +29,7 @@ pub const all = [_]Shot{
     .{ .name = "house_fire", .from = 250, .fov = 110, .bend = 0.55, .build = dark.houseFire },
     .{ .name = "summit_ridge", .from = 317, .fov = 100, .bend = 0.45, .build = snow.summitRidge },
     .{ .name = "start_hut", .from = 440, .fov = 135, .bend = 0.68, .build = dark.startHut },
-    .{ .name = "dirt_edge", .from = 487, .fov = 110, .bend = 0.5, .build = land.dirtEdge },
+    .{ .name = "dirt_edge", .from = 487, .fov = 110, .bend = 0.5, .build = dirt.dirtEdge },
     .{ .name = "snow_vehicle", .from = 559, .fov = 110, .bend = 0.5, .build = snow.snowVehicle },
     .{ .name = "grey_cockpit", .from = 618, .fov = 125, .bend = 0.6, .build = air.greyCockpit },
     .{ .name = "rope_swing", .from = 676, .fov = 100, .bend = 0.45, .build = land.ropeSwing },
@@ -44,13 +45,13 @@ pub const all = [_]Shot{
     .{ .name = "dog_trail", .from = 1412, .fov = 115, .bend = 0.5, .build = land.dogTrail },
     .{ .name = "steep_face", .from = 1479, .fov = 138, .bend = 0.7, .build = snow.steepFace },
     .{ .name = "tower", .from = 1714, .fov = 115, .bend = 0.5, .build = land.tower },
-    .{ .name = "ochre_ridge", .from = 1818, .fov = 115, .bend = 0.5, .build = land.ochreRidge },
+    .{ .name = "ochre_ridge", .from = 1818, .fov = 115, .bend = 0.5, .build = dirt.ochreRidge },
     .{ .name = "couloir", .from = 1898, .fov = 140, .bend = 0.72, .build = snow.couloir },
-    .{ .name = "hill_jump", .from = 1977, .fov = 75, .bend = 0.2, .build = land.hillJump },
+    .{ .name = "hill_jump", .from = 1977, .fov = 75, .bend = 0.2, .build = dirt.hillJump },
     .{ .name = "spark_tunnel", .from = 2078, .fov = 90, .bend = 0.35, .build = dark.sparkTunnel },
     .{ .name = "paraglider", .from = 2141, .fov = 140, .bend = 0.72, .build = air.paraglider },
     .{ .name = "garden_train", .from = 2203, .fov = 85, .bend = 0.3, .build = land.gardenTrain },
-    .{ .name = "bike_ridge", .from = 2248, .fov = 115, .bend = 0.5, .build = land.bikeRidge },
+    .{ .name = "bike_ridge", .from = 2248, .fov = 115, .bend = 0.5, .build = dirt.bikeRidge },
     .{ .name = "green_slope", .from = 2324, .fov = 140, .bend = 0.72, .build = land.greenSlope },
     .{ .name = "snow_tow", .from = 2446, .fov = 115, .bend = 0.5, .build = snow.snowTow },
     .{ .name = "kayak", .from = 2477, .fov = 105, .bend = 0.45, .build = sea.kayak },
@@ -61,9 +62,9 @@ pub const all = [_]Shot{
     .{ .name = "moor_horses", .from = 2901, .fov = 100, .bend = 0.45, .build = land.moorHorses },
     .{ .name = "pillow_fall", .from = 2990, .fov = 97, .bend = 0.45, .build = snow.pillowFall },
     .{ .name = "rock_gully", .from = 3217, .fov = 97, .bend = 0.45, .build = snow.rockGully },
-    .{ .name = "ramp_rider", .from = 3361, .fov = 75, .bend = 0.25, .build = land.rampRider },
-    .{ .name = "ramp_foot", .from = 3400, .fov = 105, .bend = 0.45, .build = land.rampFoot },
-    .{ .name = "ramp_wide", .from = 3434, .fov = 97, .bend = 0.45, .build = land.rampWide },
+    .{ .name = "ramp_rider", .from = 3361, .fov = 75, .bend = 0.25, .build = dirt.rampRider },
+    .{ .name = "ramp_foot", .from = 3400, .fov = 105, .bend = 0.45, .build = dirt.rampFoot },
+    .{ .name = "ramp_wide", .from = 3434, .fov = 97, .bend = 0.45, .build = dirt.rampWide },
     .{ .name = "road_rider", .from = 3487, .fov = 97, .bend = 0.45, .build = land.roadRider },
     .{ .name = "smoke_summit", .from = 3514, .fov = 115, .bend = 0.5, .build = land.smokeSummit },
     .{ .name = "town_alley", .from = 3614, .fov = 125, .bend = 0.6, .build = land.townAlley },
@@ -77,12 +78,12 @@ pub const all = [_]Shot{
     .{ .name = "forest_pool", .from = 4329, .fov = 125, .bend = 0.6, .build = sea.forestPool },
     .{ .name = "plane_over_pier", .from = 4391, .fov = 130, .bend = 0.65, .build = air.planeOverPier },
     .{ .name = "balloon_leap", .from = 4439, .fov = 145, .bend = 0.77, .build = air.balloonLeap },
-    .{ .name = "dry_trail", .from = 4519, .fov = 115, .bend = 0.5, .build = land.dryTrail },
+    .{ .name = "dry_trail", .from = 4519, .fov = 115, .bend = 0.5, .build = dirt.dryTrail },
     .{ .name = "powder_forest", .from = 4576, .fov = 140, .bend = 0.72, .build = snow.powderForest },
     .{ .name = "dolphin_pod", .from = 4701, .fov = 135, .bend = 0.68, .build = sea.dolphinPod },
-    .{ .name = "ramp_leap", .from = 4825, .fov = 115, .bend = 0.5, .build = land.rampLeap },
-    .{ .name = "ramp_side", .from = 4906, .fov = 75, .bend = 0.25, .build = land.rampSide },
-    .{ .name = "ramp_flip", .from = 4945, .fov = 145, .bend = 0.77, .build = land.rampFlip },
+    .{ .name = "ramp_leap", .from = 4825, .fov = 115, .bend = 0.5, .build = dirt.rampLeap },
+    .{ .name = "ramp_side", .from = 4906, .fov = 75, .bend = 0.25, .build = dirt.rampSide },
+    .{ .name = "ramp_flip", .from = 4945, .fov = 145, .bend = 0.77, .build = dirt.rampFlip },
     .{ .name = "bright_barrel", .from = 5003, .fov = 105, .bend = 0.5, .build = sea.brightBarrel },
     .{ .name = "high_cockpit", .from = 5071, .fov = 125, .bend = 0.6, .build = air.highCockpit },
     .{ .name = "over_shoulder", .from = 5130, .fov = 115, .bend = 0.5, .build = air.overShoulder },

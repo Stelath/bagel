@@ -1,0 +1,270 @@
+"""lot.py TEXTURES OUT_FOLDER [NAME…]: a dirt lot with a take-off ramp and a landing beside it, a crane that holds a measuring pole,
+and what stands about. The ramp's foot is at 0 and it goes up along -z; x to the right, y up, metres."""
+import sys
+import cv2
+import numpy as np
+from scipy.ndimage import gaussian_filter
+import glb
+from sculpt import boxed, surface, text
+
+TEXTURES, OUT = (sys.argv + ['', ''])[1:3]
+
+
+class Parts:
+    """Triangles by material; `add` lays its texture on from the side each faces, `tile` metres to a copy."""
+    def __init__(s): s.of = {}
+    def add(s, material, shape, tile=1.0):
+        v, n, t = shape[:3]
+        s.of.setdefault(id(material), []).append(boxed(v, n, t, material, tile) if len(shape) == 3 else (v, n, shape[3], t, material))
+    def write(s, name):
+        out = []
+        for ps in s.of.values():
+            at = np.cumsum([0] + [len(p[0]) for p in ps]); out.append((*(np.concatenate([p[k] for p in ps]) for k in range(3)), np.concatenate([p[3] + a for p, a in zip(ps, at)]), ps[0][4]))
+        glb.write(f'{OUT}/{name}.glb', out); print(name, sum(len(p[3]) for p in out), 'triangles', flush=True)
+
+
+def turn(yaw=0, pitch=0, roll=0):
+    """Degrees to the right, up and clockwise, as the example's own `turned`."""
+    a, b, c = np.radians([-yaw, pitch, -roll]); s, k = np.sin, np.cos
+    return np.array([[k(a), 0, s(a)], [0, 1, 0], [-s(a), 0, k(a)]]) @ np.array([[1, 0, 0], [0, k(b), -s(b)], [0, s(b), k(b)]]) @ np.array([[k(c), -s(c), 0], [s(c), k(c), 0], [0, 0, 1]])
+
+
+def box(at, size, m=np.eye(3), edge=0.0):
+    v, n, t = [], [], []
+    for a in range(3):
+        for s in (-1, 1):
+            b, c = (a + 1) % 3, (a + 2) % 3; q = np.zeros((4, 3)); q[:, a] = s; q[:, b] = np.array([-1, 1, 1, -1]) * s; q[:, c] = [-1, -1, 1, 1]
+            w = np.zeros(3); w[a] = s; t += [[len(v), len(v) + 1, len(v) + 2], [len(v), len(v) + 2, len(v) + 3]]; v += list(q * np.array(size) / 2); n += [w] * 4
+    return np.array(v) @ m.T + at, np.array(n) @ m.T, np.array(t)
+
+
+def pipe(path, r, k=10):
+    path = np.array(path, float); r = np.broadcast_to(r, len(path)); v, n, side = [], [], None
+    for i, p in enumerate(path):
+        w = path[min(i + 1, len(path) - 1)] - path[max(i - 1, 0)]; w /= np.linalg.norm(w); side = np.cross(w, [0, 1.0, 0] if abs(w[1]) < 0.9 else [1.0, 0, 0]) if side is None else side - w * (side @ w); side /= np.linalg.norm(side); up = np.cross(w, side)
+        a = np.linspace(0, 2 * np.pi, k, endpoint=False)[:, None]; o = np.cos(a) * side + np.sin(a) * up; v.append(p + r[i] * o); n.append(o)
+    m = len(path); t = [q for i in range(m - 1) for j in range(k) for q in ([i * k + j, i * k + (j + 1) % k, (i + 1) * k + (j + 1) % k], [i * k + j, (i + 1) * k + (j + 1) % k, (i + 1) * k + j])]
+    for i, s in ((0, -1), (m - 1, 1)): t += [[i * k, i * k + j, i * k + j + 1][::s] for j in range(1, k - 1)]
+    return np.concatenate(v), np.concatenate(n), np.array(t)
+
+
+def sheet(p, uv=None, flip=False):
+    """A grid of points (rows, columns, 3), its front on the side that columns x rows face."""
+    p = np.asarray(p, float); m, k = p.shape[:2]; n = np.cross(np.gradient(p, axis=1), np.gradient(p, axis=0)); n /= np.linalg.norm(n, axis=-1, keepdims=True) + 1e-9; i = np.arange(m * k).reshape(m, k)
+    t = np.concatenate([np.stack([i[:-1, :-1], i[:-1, 1:], i[1:, 1:]], -1).reshape(-1, 3), np.stack([i[:-1, :-1], i[1:, 1:], i[1:, :-1]], -1).reshape(-1, 3)])
+    if flip: n, t = -n, t[:, ::-1]
+    return (p.reshape(-1, 3), n.reshape(-1, 3), t) if uv is None else (p.reshape(-1, 3), n.reshape(-1, 3), t, np.asarray(uv, float).reshape(-1, 2))
+
+
+def lumps(n, seed, *sizes):
+    """Tiling noise of unit height, lumps of so many to the side."""
+    r = np.random.default_rng(seed); out = 0
+    for k, a in sizes:
+        q = np.pad(r.normal(size=(k, k)).astype(np.float32), 2, mode='wrap'); c = np.arange(n) / n * k + 1.5; out = out + a * cv2.remap(q, *np.meshgrid(np.float32(c + 0.5), np.float32(c + 0.5)), cv2.INTER_CUBIC)
+    return out / out.std()
+
+
+def relief(h, steep):
+    n = np.stack([-(np.roll(h, -1, 1) - np.roll(h, 1, 1)) * steep, (np.roll(h, -1, 0) - np.roll(h, 1, 0)) * steep, np.ones_like(h)], -1); n /= np.linalg.norm(n, axis=-1, keepdims=True); return glb.png((n * 127.5 + 128).astype(np.uint8))
+
+
+def painted(colour, rough, normal=None, metal=None):
+    mr = np.zeros((*np.shape(rough), 3), np.uint8); mr[..., 1] = np.clip(rough, 0.04, 1) * 255
+    if metal is not None: mr[..., 2] = np.clip(metal, 0, 1) * 255
+    return {'color': glb.png(glb.srgb(colour)), 'rough': glb.png(mr), **({'normal': normal} if normal else {})}
+
+
+def plain(c, rough=0.6, metal=0.0, dust=0.25, seed=1):
+    """Paint or metal that has stood in the dust."""
+    n = 512; d = np.clip(0.5 + 0.5 * lumps(n, seed, (4, 0.3), (17, 0.5), (70, 0.6), (200, 0.5)), 0, 1.6)[..., None] * dust
+    return painted(np.float32(c) * (1 - np.clip(d, 0, 0.9)) + np.float32(EARTH) * np.clip(d, 0, 0.9), rough + 0.3 * d[..., 0], metal=metal * (1 - np.clip(d[..., 0], 0, 1)))
+
+
+EARTH = (0.29, 0.145, 0.075)
+
+
+def tread(paint=None, seed=3):
+    """2.4 m of ramp: a sheet of black mesh, ridges in a lattice 24 mm wide, dirt in it and rubber on it; white paint over it for the line."""
+    n = 4096; y, x = np.mgrid[0:n, 0:n].astype(np.float32) / n; k = 100
+    a, b = np.abs(np.mod((x + y) * k, 1) - 0.5) * 2, np.abs(np.mod((x - y) * k, 1) - 0.5) * 2; ridge = np.maximum(np.clip((a - 0.62) / 0.22, 0, 1), np.clip((b - 0.62) / 0.22, 0, 1)); pit = 1 - ridge
+    big = lumps(n, seed, (3, 0.5), (8, 0.6), (23, 0.8), (60, 0.9)); fine = lumps(n, seed + 1, (300, 1), (900, 1)); dirt = np.clip(0.15 + 0.05 * big + 0.05 * fine, 0, 1) * (0.35 + 0.85 * pit)
+    c = np.float32((0.022, 0.021, 0.021)) * (0.7 + 0.8 * ridge[..., None]) if paint is None else np.float32(paint) * (0.85 + 0.15 * ridge[..., None])
+    worn = np.clip(1.1 + 0.5 * lumps(n, seed + 2, (40, 1), (160, 1), (700, 0.6)), 0, 1)[..., None]
+    if paint is not None: c = c * worn + np.float32((0.05, 0.045, 0.042)) * (1 - worn); dirt *= 0.45
+    # Tyres go up it: long dark streaks, and pale scrapes where something came down.
+    r = np.random.default_rng(seed); marks = np.zeros((n, n), np.float32)
+    for _ in range(26):
+        x0 = r.uniform(0, n); w = r.uniform(6, 60); p = np.float32([[x0 + r.normal(0, 60) * t + r.normal(0, 8), n * t * 1.1 - 100] for t in np.linspace(0, 1, 9)]); cv2.polylines(marks, [p.astype(np.int32)], False, float(r.uniform(0.1, 0.5)), int(w), cv2.LINE_AA)
+    marks = cv2.GaussianBlur(marks, (0, 0), 4) * np.clip(0.8 + 0.4 * fine, 0, 1.4); scrape = np.zeros((n, n), np.float32)
+    for _ in range(60): q = r.uniform(0, n, 2); w = r.normal(0, 1, 2) * [90, 160]; cv2.line(scrape, tuple(q.astype(int)), tuple((q + w).astype(int)), float(r.uniform(0.2, 0.8)), int(r.integers(1, 5)), cv2.LINE_AA)
+    c = c * (1 - dirt[..., None]) + np.float32(EARTH) * 0.75 * dirt[..., None]; c *= 1 - 0.55 * np.clip(marks, 0, 1)[..., None]; c += (0.10 * scrape * ridge)[..., None]
+    # The sheets it is made of end every 1.2 m, in a seam with screws.
+    seam = np.exp(-(np.minimum(np.mod(y * 2, 1), 1 - np.mod(y * 2, 1)) / 0.0022) ** 2); c *= 1 - 0.8 * seam[..., None]
+    h = ridge - 0.5 * dirt - 1.5 * seam
+    return painted(c, 0.55 + 0.35 * dirt + 0.05 * fine * 0.3, relief(h, 0.9))
+
+
+def board(words, back=(0.018, 0.019, 0.022), ink=(0.75, 0.75, 0.72), w=1024, h=256, rows=1, size=None):
+    """A banner with our own name on it, dusty; its whole picture once over."""
+    c = np.zeros((h, w, 3), np.float32) + np.float32(back); size = size or h * 0.42 / rows
+    for i, line in enumerate(words): text(c, line, (w * 0.06, h * (i + 0.72) / len(words)), size, ink, 0.18)
+    n = 1024; d = np.clip(0.22 + 0.16 * lumps(n, 9, (3, 1), (20, 0.5), (90, 0.4)), 0, 0.8); d = cv2.resize(d, (w, h))[..., None]
+    side = 2 ** int(np.log2(max(w, h))); c = cv2.resize(c * (1 - d) + np.float32(EARTH) * d, (side, side), interpolation=cv2.INTER_AREA)
+    return painted(c, np.full((64, 64), 0.6, np.float32))
+
+
+def quad(a, b, c, d):
+    """A picture from corner `a` (its left foot) round by `b` (right foot), `c` and `d`."""
+    v = np.array([a, b, c, d], float); n = np.cross(v[1] - v[0], v[3] - v[0]); n /= np.linalg.norm(n)
+    return v, np.tile(n, (4, 1)), np.array([[0, 1, 2], [0, 2, 3]]), np.array([[0, 1], [1, 1], [1, 0], [0, 0]], float)
+
+
+def truss(parts, metal, a, b, w=0.35, step=0.5):
+    """A square girder from `a` to `b` of pipes."""
+    a, b = np.array(a, float), np.array(b, float); way = b - a; far = np.linalg.norm(way); way /= far; u = np.cross(way, [0, 1.0, 0] if abs(way[1]) < 0.9 else [1.0, 0, 0]); u /= np.linalg.norm(u); v = np.cross(way, u); c = [(u * i + v * j) * w / 2 for i, j in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+    for q in c: parts.add(metal, pipe([a + q, b + q], 0.024, 8))
+    m = max(int(far / step), 1)
+    for k in range(m):
+        for i in range(4): parts.add(metal, pipe([a + way * far * k / m + c[(i + k) % 4], a + way * far * (k + 1) / m + c[(i + k + 1) % 4]], 0.012, 6))
+
+
+def quarter(parts, deck, line, side, metal, x, wide, radius, end, z=0.0, stripe=0.62):
+    """A take-off that curves up from the ground at `z` along -z about a circle, and what holds it up."""
+    a = np.linspace(0, end, 90); u = np.linspace(-wide / 2, wide / 2, 25); prof = np.stack([radius * (1 - np.cos(a)), z - radius * np.sin(a)], 1)
+    if stripe: u = np.unique(np.concatenate([u, [-stripe / 2, stripe / 2]]))
+    p = np.stack([np.stack([np.full(len(a), x + q), prof[:, 0], prof[:, 1]], -1) for q in u], 1); along = radius * a
+    for lo, hi, m in (((-9, -stripe / 2, deck), (-stripe / 2, stripe / 2, line), (stripe / 2, 9, deck)) if stripe else ((-9, 9, deck),)):
+        k = (u >= lo - 1e-6) & (u <= hi + 1e-6); g = p[:, k]; parts.add(m, sheet(g, np.stack([np.broadcast_to(u[k] / 2.4, g.shape[:2]), np.broadcast_to(-along[:, None] / 2.4, g.shape[:2])], -1)))
+    # Its underside, a rim along each edge, ribs beneath and a tower at the back.
+    inner = np.stack([(radius + 0.10) * (1 - np.cos(a)) - 0.10, z - (radius + 0.10) * np.sin(a)], 1); q = np.stack([np.stack([np.full(len(a), x + s * wide / 2), inner[:, 0], inner[:, 1]], -1) for s in (-1, 1)], 1); parts.add(side, sheet(q, flip=True), 1.5)
+    for s in (-1, 1):
+        e = np.stack([np.stack([np.full(len(a), x + s * wide / 2), r[:, 0], r[:, 1]], -1) for r in (prof, inner)], 1); parts.add(side, sheet(e, flip=s > 0), 1.5)
+    top = prof[-1]; deep = 1.6
+    for s in np.linspace(-1, 1, 4):
+        xs = x + s * (wide / 2 - 0.12); ring = [(xs, y - 0.10, q) for y, q in inner[::6]]; parts.add(metal, pipe(ring, 0.03, 8))
+        for back in (0.25, deep): parts.add(metal, pipe([(xs, -0.3, top[1] - back), (xs, top[0] - (0.1 if back < 1 else 0.0), top[1] - back)], 0.03, 8))
+        steps = np.linspace(0.3, top[0] - 0.2, 6)
+        for i in range(5): parts.add(metal, pipe([(xs, steps[i], top[1] - (0.25 if i % 2 else deep)), (xs, steps[i + 1], top[1] - (deep if i % 2 else 0.25))], 0.02, 6)); parts.add(metal, pipe([(xs, steps[i], top[1] - 0.25), (xs, steps[i], top[1] - deep)], 0.018, 6))
+        for y in np.linspace(0.8, top[0] - 0.8, 6):
+            z1 = np.interp(y, prof[:, 0], prof[:, 1]); parts.add(metal, pipe([(xs, y, z1 - 0.12), (xs, max(y - 0.9, 0.1), top[1] - 0.25)], 0.02, 6)); parts.add(metal, pipe([(xs, y, z1 - 0.12), (xs, y, top[1] - 0.25)], 0.02, 6))
+    for y in np.linspace(0.4, top[0] - 0.2, 7):
+        for back in (0.25, deep): parts.add(metal, pipe([(x - wide / 2 + 0.12, y, top[1] - back), (x + wide / 2 - 0.12, y, top[1] - back)], 0.02, 6))
+    parts.add(side, box((x, top[0] - 0.04, top[1] - 0.9), (wide, 0.06, 1.7)), 1.5)
+    for s in np.linspace(-1, 1, 3): parts.add(metal, pipe([(x + s * (wide / 2 - 0.05), top[0], top[1] - 1.7), (x + s * (wide / 2 - 0.05), top[0] + 1.05, top[1] - 1.7)], 0.02, 6))
+    for y in (0.55, 1.05): parts.add(metal, pipe([(x - wide / 2, top[0] + y, top[1] - 1.7), (x + wide / 2, top[0] + y, top[1] - 1.7)], 0.02, 6))
+    return top
+
+
+LANDING = dict(at=(-11.0, -11.5), yaw=14.0, wide=9.0, high=7.4, low=2.3, run=6.6)
+
+
+def ramps():
+    p = Parts(); deck, line, side, metal = tread(), tread((0.62, 0.63, 0.60), 13), plain((0.03, 0.03, 0.032), 0.7, dust=0.3), plain((0.03, 0.03, 0.032), 0.5, 0.6, 0.35, 5)
+    top = quarter(p, deck, line, side, metal, 0.0, 5.4, 11.0, 1.20); quarter(p, deck, line, side, metal, -4.6, 3.4, 8.0, 1.12, -1.8, 0)
+    v = quad((0.75, 0, 0), (2.45, 0, 0), (2.45, 0.42, 0), (0.75, 0.42, 0)); n = np.array([0, np.cos(1.17), np.sin(1.17)]); up = np.array([0, np.sin(1.17), -np.cos(1.17)]); at = np.array([0, 11 * (1 - np.cos(1.135)), -11 * np.sin(1.135)])
+    p.add(board(['BAGEL'], h=256, w=1024, size=150), (v[0] * [1, 0, 0] + v[0][:, 1:2] * up + at + 0.02 * n, np.tile(n, (4, 1)), *v[2:]))
+    # The landing: a flat deck on legs, down towards +z, its foot in a bank of dirt.
+    L = LANDING; m = turn(L['yaw']); place = lambda q: np.asarray(q, float) @ m.T + [L['at'][0], 0, L['at'][1]]; w, h, low, run = L['wide'], L['high'], L['low'], L['run']
+    slope = np.array([0, low - h, run]); far = np.linalg.norm(slope); t = np.linspace(0, 1, 30)[:, None, None]; u = np.linspace(-w / 2, w / 2, 20)[None, :, None]; g = np.array([0, h, 0]) + t * slope + u * [1, 0, 0]
+    v, n, tri, uv = sheet(g, np.concatenate([np.broadcast_to(u / 2.4, (30, 20, 1)), np.broadcast_to(t * far / 2.4, (30, 20, 1))], -1), flip=True); p.add(deck, (place(v), n @ m.T, tri, uv))
+    for s in (-1, 1):
+        q = quad(*(place(k) for k in (((s * w / 2, low - 1.2, run), (s * w / 2, low - 1.2, 0), (s * w / 2, h, 0), (s * w / 2, low, run))[::s] if s > 0 else ((s * w / 2, low - 1.2, 0), (s * w / 2, low - 1.2, run), (s * w / 2, low, run), (s * w / 2, h, 0)))))
+        p.add(side, q[:3], 1.5)
+    q = quad(*(place(k) for k in ((w / 2, 0.2, -0.02), (-w / 2, 0.2, -0.02), (-w / 2, h, -0.02), (w / 2, h, -0.02)))); p.add(side, q[:3], 1.5)
+    # Banners: along the top of the deck, on it, and down its side.
+    lie = lambda x0, x1, d0, d1: quad(*(place(np.array([0, h, 0]) + slope / far * d + [x, 0, 0] + 0.02 * np.array([0, run, h - low]) / far) for x, d in ((x0, d1), (x1, d1), (x1, d0), (x0, d0))))
+    for k in range(3): p.add(BANNER[0], lie(-4.3 + 2.95 * k, -1.6 + 2.95 * k, 0.12, 0.82))
+    p.add(BANNER[1], lie(-4.2, -2.4, 1.1, 1.55)); p.add(BANNER[2], lie(-4.2, -2.4, 1.75, 2.2))
+    # Its right side is a sheet with names on it, up to the slope.
+    for k, (y, z0, z1) in enumerate(((h - 1.75, 0.15, 1.15), (h - 2.35, 0.15, 1.65), (h - 2.95, 0.15, 2.2), (h - 3.6, 0.15, 2.8))): p.add(BANNER[(k + 1) % 3], quad(*(place((w / 2 + 0.03, y + b, z)) for b, z in ((0, z1), (0, z0), (0.5, z0), (0.5, z1)))))
+    p.write('ramps')
+
+
+BANNER = []
+
+
+def lot():
+    """The ground 130 m about, banked up to the landing and driven over, and what lies past it."""
+    n = 1100; size = 110.0; c = (np.arange(n) / (n - 1) - 0.5) * size; x, z = np.meshgrid(c - 2, c + 8); r = lambda s, *k: lumps(n, s, *k)
+    h = 0.12 * r(1, (5, 1), (11, 0.5)) + 0.014 * r(2, (40, 1), (90, 0.7)) + 0.007 * r(3, (260, 1), (420, 0.8)); rough = 0.05 * np.abs(r(4, (200, 1), (380, 1)))
+    L = LANDING; a = np.radians(L['yaw']); dx, dz = x - L['at'][0], z - L['at'][1]; u = dx * np.cos(a) + dz * np.sin(a); v = -dx * np.sin(a) + dz * np.cos(a)
+    side = np.clip(1 - (np.abs(u + 0.3 * r(5, (18, 1), (50, 0.5))) - L['wide'] / 2 - 0.4) / 3.4, 0, 1); side = side * side * (3 - 2 * side)
+    run = np.interp(v, [-3.0, 0.5, 4.8, L['run'], L['run'] + 6, L['run'] + 12, L['run'] + 18], [0, 0.9, 2.2, L['low'] - 0.05, 1.5, 0.35, 0]); bank = gaussian_filter(run * side, 3); heap = np.clip(bank * 2, 0, 1) * np.clip(1.4 - side * np.clip((v - 4) / 3, 0, 1) * 1.4, 0, 1)
+    h = h * (1 - 0.7 * np.clip(bank, 0, 1)) + bank + heap * (0.10 * r(6, (60, 1), (130, 1), (300, 0.8)) + rough)
+    h += 1.1 * np.exp(-((x - 30) / 9) ** 2 - ((z + 30) / 4) ** 2) + 1.3 * np.exp(-((x - 44) / 5) ** 2 - ((z + 22) / 6) ** 2)
+    # Wheels have gone up to the ramp, and round it.
+    near = np.exp(-((np.hypot(x, z + 4)) / 22) ** 2); rng = np.random.default_rng(8)
+    for k in range(34):
+        x0, bend, off = rng.normal(0, 4.5), rng.normal(0, 0.012), rng.normal(0, 0.25); path = x0 * np.clip(z / 26, 0, 1.6) + bend * z ** 2 * 0.3 + off; w = rng.uniform(0.05, 0.08); d = (x - path) / w; h += (-0.022 * np.exp(-d ** 2) + 0.012 * np.exp(-((np.abs(d) - 1.9) / 0.7) ** 2)) * np.clip((z - 0.5) / 4, 0, 1)
+    h -= 0.05 * np.clip(1 - np.abs(x) / 3.4, 0, 1) * np.clip(1 - np.abs(z) / 6, 0, 1); h = np.where((np.abs(x) < 2.6) & (z < -0.4) & (z > -11), np.minimum(h, -0.06), h); h = np.where((np.abs(x + 4.6) < 1.7) & (z < -2.2) & (z > -10), np.minimum(h, -0.05), h)
+    edge = np.clip((size / 2 - np.maximum(np.abs(x + 2), np.abs(z - 8))) / 6, 0, 1); h *= edge; p = np.stack([x, h, z], -1); uv = np.stack([x, z], -1) / 1.8
+    earth = surface(TEXTURES, 'red_dirt_mud_01', 4096, (0.80, 0.90, 0.98)); q = Parts(); q.add(earth, sheet(p, uv, flip=True))
+    m = 260; c = np.linspace(-1, 1, m); c = np.sign(c) * np.abs(c) ** 2 * 1500; x, z = np.meshgrid(c, c); away = np.hypot(x, z); far = -0.25 + 0.0 * x; hills = lumps(m, 12, (5, 1), (11, 0.5), (24, 0.25)); far += np.clip((away - 700) / 700, 0, 1) ** 1.4 * (16 + 14 * hills)
+    scrub = {'factor': (0.135, 0.115, 0.065), 'roughness': 0.95}; near = away.reshape(-1); v, nn, t, w = sheet(np.stack([x, far, z], -1), np.stack([x, z], -1) / 1.8, flip=True); k = near[t].mean(1) < 150
+    for m_, ts in ((earth, t[k]), (scrub, t[~k])): used, index = np.unique(ts, return_inverse=True); q.add(m_, (v[used], nn[used], index.reshape(-1, 3), w[used]))
+    q.write('lot')
+
+
+def crane():
+    p = Parts(); red, steel, black, white = plain((0.45, 0.018, 0.016), 0.35, dust=0.15), plain((0.055, 0.057, 0.06), 0.45, 0.3, 0.12), plain((0.012, 0.012, 0.013), 0.5, dust=0.06), plain((0.7, 0.7, 0.68), 0.5, dust=0.05)
+    foot, tip = np.array([4.6, 2.2, -15.5]), np.array([-3.4, 14.6, -13.2]); way = tip - foot; far = np.linalg.norm(way); way /= far
+    m = np.stack([np.cross(way, np.cross(way, [0, 1, 0])), way, np.cross(way, [0, 1, 0])], 1); m /= np.linalg.norm(m, axis=0)
+    for a, b, w, c in ((0, 0.36, 0.46, red), (0.34, 0.66, 0.38, steel), (0.64, 0.99, 0.30, steel)): p.add(c, box(foot + way * far * (a + b) / 2, (w, far * (b - a), w * 0.85), m))
+    p.add(red, box(tip, (0.5, 0.7, 0.45), m)); p.add(steel, pipe([foot + [0, -0.9, 0.0], foot + way * 4.2 + [0, -0.35, 0]], 0.09, 12))
+    # What stands under it: a chassis on four wheels, a cab and its feet.
+    p.add(red, box((4.4, 1.35, -16.2), (2.3, 0.9, 6.2))); p.add(red, box((5.0, 2.3, -17.4), (1.1, 1.3, 2.2))); p.add(black, box((3.4, 2.2, -15.2), (0.95, 1.5, 1.7)))
+    for x in (3.35, 5.5):
+        for z in (-14.3, -18.2): p.add(black, pipe([(x - 0.24, 0.72, z), (x - 0.2, 0.72, z), (x + 0.2, 0.72, z), (x + 0.24, 0.72, z)], [0.60, 0.72, 0.72, 0.60], 28)); p.add(red, pipe([(x - 0.25, 0.72, z), (x + 0.25, 0.72, z)], 0.33, 20))
+    # The pole hangs from its arm: ten lengths with a white band and the height on each.
+    hang = tip + [-0.55, 0, 0.3]; p.add(red, box(tip + [-0.28, 0.0, 0.15], (0.7, 0.16, 0.16)))
+    for k in range(9): y = hang[1] - 5.0 + 1.0 * k; p.add(black, pipe([(hang[0], y, hang[2]), (hang[0], y + 0.985, hang[2])], 0.125, 24)); p.add(white, pipe([(hang[0], y + 0.42, hang[2]), (hang[0], y + 0.54, hang[2])], 0.128, 24))
+    p.add(white, pipe([(hang[0], hang[1] + 4.0, hang[2]), (hang[0], hang[1] + 4.35, hang[2])], 0.10, 16)); p.add(steel, pipe([(hang[0], hang[1] - 5.0, hang[2]), (hang[0] + 0.1, hang[1] - 9.5, hang[2] + 0.2)], 0.006, 6)); p.write('crane')
+
+
+def car(name, colour, kind):
+    """What is parked: a saloon, a van, or a trailer with a truck before it. Its nose along -z."""
+    p = Parts(); paint, glass, tyre, lamp = plain(colour, 0.28, dust=0.12, seed=4), plain((0.01, 0.011, 0.013), 0.08, dust=0.04), plain((0.02, 0.02, 0.02), 0.8), plain((0.5, 0.03, 0.02), 0.3)
+    def hull(rows, m):
+        g = []
+        for z, w, low, high, power in rows: a = np.linspace(0, 2 * np.pi, 33); c, s = np.cos(a), np.sin(a); g.append(np.stack([w * np.sign(c) * np.abs(c) ** (2 / power), (low + high) / 2 + (high - low) / 2 * np.sign(s) * np.abs(s) ** (2 / power), np.full(33, z)], -1))
+        g = [np.concatenate([g[0] * [0, 0, 1] + [0, (rows[0][2] + rows[0][3]) / 2, 0]]).reshape(33, 3)] + g + [g[-1] * [0, 0, 1] + [0, (rows[-1][2] + rows[-1][3]) / 2, 0]]; p.add(m, sheet(g, flip=True))
+    if kind == 'car':
+        hull([(-2.25, 0.62, 0.35, 0.70, 4), (-2.1, 0.84, 0.28, 0.80, 5), (-1.2, 0.90, 0.25, 0.92, 6), (0.0, 0.91, 0.25, 0.98, 6), (1.4, 0.90, 0.25, 1.0, 6), (2.1, 0.85, 0.32, 0.98, 5), (2.25, 0.70, 0.45, 0.85, 4)], paint); hull([(-1.05, 0.70, 0.9, 0.98, 3), (-0.35, 0.68, 0.9, 1.42, 4), (0.9, 0.68, 0.9, 1.46, 4), (1.75, 0.68, 0.9, 1.02, 3)], glass); hull([(-0.30, 0.62, 1.38, 1.455, 4), (0.85, 0.62, 1.40, 1.49, 4)], paint); wheels = [(-1.4, 0.33), (1.4, 0.33)]; wide = 0.80
+    elif kind == 'van':
+        hull([(-2.7, 0.75, 0.5, 1.1, 5), (-2.45, 0.96, 0.4, 1.35, 6), (-1.7, 1.0, 0.35, 2.3, 7), (2.6, 1.0, 0.35, 2.4, 9), (2.7, 0.95, 0.5, 2.3, 8)], paint); p.add(glass, box((0, 1.72, -2.02), (1.75, 0.75, 0.75), turn(0, -30))); wheels = [(-1.7, 0.36), (1.7, 0.36)]; wide = 0.88
+    else:
+        p.add(paint, box((0, 2.45, 2.2), (2.5, 2.9, 12.5))); p.add(glass, box((0, 0.95, 2.2), (0.9, 0.12, 12.3))); hull([(-7.6, 1.05, 0.6, 1.9, 7), (-7.2, 1.2, 0.5, 3.0, 9), (-5.3, 1.2, 0.5, 3.4, 9), (-5.2, 1.1, 0.6, 3.3, 9)], paint); p.add(glass, box((0, 2.35, -7.35), (2.1, 0.85, 0.3), turn(0, -12))); wheels = [(-6.6, 0.5), (-3.6, 0.5), (6.0, 0.5), (7.3, 0.5)]; wide = 1.05
+    hub = plain((0.3, 0.3, 0.31), 0.4, 0.8)
+    for z, r in wheels:
+        for s in (-1, 1): p.add(tyre, pipe([(s * wide - 0.12, r, z), (s * wide + 0.12, r, z)], r, 22)); p.add(hub, pipe([(s * wide - 0.125, r, z), (s * wide + 0.125, r, z)], r * 0.6, 16))
+    p.write(name)
+
+
+def stands():
+    """Buildings behind the lot, flat roofed, a fence with banners, lamps on tall posts and tents."""
+    p = Parts(); grey, dark, glass, steel = plain((0.32, 0.31, 0.30), 0.7, dust=0.1), plain((0.06, 0.065, 0.075), 0.6, dust=0.1), plain((0.02, 0.03, 0.04), 0.1, dust=0.05), plain((0.35, 0.35, 0.36), 0.4, 0.8, 0.1); white, gold = plain((0.65, 0.65, 0.62), 0.7, dust=0.08), plain((0.5, 0.33, 0.03), 0.7); r = np.random.default_rng(2)
+    x = 70.0
+    for w, h, d, c in ((34, 9, 16, grey), (22, 12, 18, dark), (40, 8, 14, white), (18, 10, 20, grey), (46, 7, 15, dark)):
+        p.add(c, box((x + 8 * r.normal(), h / 2, -75 + w / 2 + r.uniform(-60, 60)), (d, h, w)), 4); x += 13
+    for k in range(5):
+        z0 = -80 + 34 * k; p.add(grey if k % 2 else dark, box((92, 5 + k % 3, z0), (18, 10 + 2 * (k % 3), 28)), 4)
+        for i in range(9): p.add(glass, box((82.9, 6.4, z0 - 12 + 3 * i), (0.1, 2.2, 2.4)))
+        p.add(steel, box((82, 9.6, z0), (3.0, 0.25, 27)))
+    for k in range(60):
+        z = -70 + 2.5 * k; p.add(steel, pipe([(52, -0.2, z), (52, 1.15, z)], 0.02, 6)); p.add(BANNER[k % 3], quad((51.96, 0.12, z + 2.45), (51.96, 0.12, z), (51.96, 1.05, z), (51.96, 1.05, z + 2.45))[0:4])
+        x = -80 + 2.5 * k; p.add(steel, pipe([(x, -0.2, -62), (x, 1.15, -62)], 0.02, 6)); p.add(BANNER[(k + 1) % 3], quad((x, 0.12, -61.96), (x + 2.45, 0.12, -61.96), (x + 2.45, 1.05, -61.96), (x, 1.05, -61.96)))
+    for x, z in ((60, -40), (60, 20), (-55, -70), (20, -75), (62, 70)):
+        p.add(steel, pipe([(x, -0.3, z), (x, 21, z)], [0.18, 0.10], 12)); p.add(steel, box((x, 21, z), (0.3, 0.12, 2.6)))
+        for s in (-1, 0, 1): p.add(dark, box((x, 20.8, z + s), (0.7, 0.2, 0.5)))
+    for k in range(9):
+        c = np.array([58 + 3.4 * (k % 2), 0, -30 + 6.5 * k]); top = c + [0, 3.4, 0]; base = [c + [a, 2.3, b] for a, b in ((-1.6, -1.6), (1.6, -1.6), (1.6, 1.6), (-1.6, 1.6))]; m = (white, gold, dark)[k % 3]
+        for i in range(4):
+            a, b = base[i], base[(i + 1) % 4]; n = np.cross(top - a, b - a); n /= np.linalg.norm(n); p.add(m, (np.array([a, top, b]), np.tile(n, (3, 1)), np.array([[0, 1, 2]])))
+            p.add(steel, pipe([a * [1, 0, 1], a], 0.02, 6))
+    p.write('stands')
+
+
+if __name__ == '__main__':
+    BANNER += [board([w], ink=i, w=2048, h=512, size=250) for w, i in (('BAGEL HIGH AIR', (0.62, 0.40, 0.05)), ('BAGEL', (0.72, 0.72, 0.70)), ('NO ENGINE BUT OURS', (0.10, 0.45, 0.42)))]
+    want = sys.argv[3:]; jobs = dict(ramps=ramps, lot=lot, crane=crane, stands=stands, cars=lambda: [car(*a) for a in (('car_white', (0.6, 0.6, 0.58), 'car'), ('car_dark', (0.02, 0.022, 0.03), 'car'), ('car_red', (0.3, 0.015, 0.012), 'car'), ('van', (0.62, 0.62, 0.6), 'van'), ('truck', (0.5, 0.5, 0.5), 'truck'), ('truck_dark', (0.03, 0.035, 0.05), 'truck'))])
+    for k in want or jobs: jobs[k]()

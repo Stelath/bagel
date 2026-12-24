@@ -41,41 +41,6 @@ fn straight(_: f32) f32 {
     return 0;
 }
 
-pub fn dirtEdge(s: *Stage) !void {
-    s.sun(100, 22, .clear);
-    s.keys = &.{ .{ .pitch = -32 }, .{ .frame = 71, .at = .{ 0, 0, -0.35 }, .pitch = -34 } };
-    const H = struct {
-        fn edge(x: f32, z: f32) f32 {
-            const d = @max(0, -z - 1.1 - 0.35 * stage.noise(x, 2) + 0.35 * @max(x, 0));
-            return -1.7 - 1.6 * d * smooth(0, 1.2, d) + 0.35 * @max(x - 0.5, 0) + 0.12 * stage.hills(x * 1.2, z * 1.2);
-        }
-        fn floor(x: f32, z: f32) f32 {
-            return -26 + 0.5 * stage.hills(x / 12, z / 12) + 5 * smooth(120, 260, -z);
-        }
-        fn field(x: f32, z: f32) f32 {
-            return floor(x, z) - 1 + 2 * smooth(95, 110, -z + 25 * stage.noise(x / 50, z / 50));
-        }
-        fn grows(_: f32, z: f32) bool {
-            return z < -110;
-        }
-        fn brush(x: f32, z: f32) bool {
-            return z < 0 and z > -3.4 and (x < -1.3 or x > 2.2);
-        }
-    };
-    try lay(s, .{ 0.27, 0.1, 0.04 }, 0, 0, 90, 220, H.edge);
-    try lay(s, .{ 0.3, 0.19, 0.11 }, 0, -80, 700, 200, H.floor);
-    try lay(s, grass, 0, -80, 700, 200, H.field);
-    try kit.trees(s, .broad, leaf, 500, 0, -200, 150, 8, H.field, H.grows);
-    try kit.trees(s, .broad, .{ 0.09, 0.11, 0.03 }, 160, 0, -1.5, 4.5, 0.5, H.edge, H.brush);
-    var legs = s.shape();
-    for ([_]f32{ -0.13, 0.13 }) |x| try legs.tube(&.{ .{ x, -0.75, 0.02 }, .{ x * 1.1, -1.1, -0.22 }, .{ x, -1.5, -0.12 } }, &.{ 0.11, 0.09, 0.07 });
-    try s.hold(.{ 0.7, 0.69, 0.66 }, legs);
-    var boots = s.shape();
-    for ([_]f32{ -0.13, 0.13 }) |x| try boots.tube(&.{ .{ x, -1.6, -0.12 }, .{ x, -1.6, -0.36 } }, &.{0.055});
-    try s.hold(kit.black, boots);
-    try kit.arms(s, .{ 0.7, 0.69, 0.66 }, .{ 0.7, 0.69, 0.66 }, .{ .{ -0.5, -0.62, -0.32 }, .{ 0.5, -0.8, -0.1 } });
-}
-
 pub fn ropeSwing(s: *Stage) !void {
     s.sun(-75, 26, .clear);
     s.keys = &.{ .{ .pitch = -8 }, .{ .frame = 58, .at = .{ 0, 0, -0.1 }, .pitch = -8 } };
@@ -358,91 +323,6 @@ pub fn tower(s: *Stage) !void {
     }.move;
 }
 
-pub fn ochreRidge(s: *Stage) !void {
-    s.sun(60, 50, .{ .cloud_cover = 0.65, .cloud_depth = 10, .cloud_height = 1300, .cloud_thickness = 500 });
-    const H = struct {
-        fn aside(z: f32) f32 {
-            return 1.6 * @sin(z / 9);
-        }
-        fn at(x: f32, z: f32) f32 {
-            const d = x - aside(z);
-            const wall = 1.15 * @max(-d - 1.2, 0) * smooth(1, 3, -d);
-            return 0.16 * z + @min(wall, 22) - 1.3 * @max(d - 1.4, 0) + 0.45 * stage.hills(x / 3, z / 3) * smooth(0.7, 3, @abs(d)) + 0.05 * stage.hills(x * 2, z * 2);
-        }
-    };
-    try ride(s, H.at, H.aside, 9, 0.3, 1.45, -14);
-    try lay(s, ochre, 0, -25, 260, 280, H.at);
-    try kit.bars(s, .{ 0.65, 0.65, 0.66 }, .{ 0.65, 0.65, 0.66 }, .{ 0.5, 0.09, 0.02 }, 0.36, 0.47, 0.4);
-}
-
-/// The dirt hills in green country that three shots jump and ride on.
-fn hillside(s: *Stage, comptime own: Height, x: f32, z: f32, size: f32) !void {
-    const F = struct {
-        fn at(px: f32, pz: f32) f32 {
-            const r = @sqrt(px * px + pz * pz);
-            return -28 + 90 * smooth(180, 900, r) * (0.35 + 0.55 * stage.ridges(px / 380 + 2, pz / 380)) + 3 * stage.hills(px / 40, pz / 40);
-        }
-        fn grows(px: f32, pz: f32) bool {
-            return px * px + pz * pz > 90 * 90 and stage.noise(px / 60, pz / 60) > -0.1;
-        }
-        fn close(px: f32, pz: f32) bool {
-            _ = pz;
-            return @abs(px) > 9;
-        }
-    };
-    try lay(s, dirt, x, z, size, 240, own);
-    try lay(s, .{ 0.08, 0.12, 0.035 }, 0, 0, 3000, 240, F.at);
-    try kit.trees(s, .broad, leaf, 1500, 0, 0, 420, 7, F.at, F.grows);
-    try kit.trees(s, .broad, leaf, 260, x, z, size * 0.45, 3, own, F.close);
-}
-
-pub fn hillJump(s: *Stage) !void {
-    s.sun(-40, 16, .{ .cirrus = 0.7 });
-    s.environment.exposure_compensation = -0.7;
-    s.turns = &.{};
-    s.keys = &.{ .{ .at = .{ 0, 4, 0 }, .pitch = -4 }, .{ .frame = 35, .at = .{ 0, 7, -3 }, .pitch = -2, .yaw = 4 }, .{ .frame = 70, .at = .{ 0, 9, 0 }, .pitch = -12, .yaw = 8 }, .{ .frame = 100, .at = .{ 0, 9.5, 7 }, .pitch = -24, .yaw = 6 } };
-    const H = struct {
-        fn at(x: f32, z: f32) f32 {
-            const lip = 7.5 * smooth(6, 21, -z) * smooth(26, 21.5, -z);
-            return -1 + lip * smooth(7, 4, @abs(x)) - 12 * smooth(10, 24, @abs(x)) + 0.15 * stage.hills(x / 2, z / 2);
-        }
-    };
-    try hillside(s, H.at, 0, -10, 90);
-    const rider = try kit.person(s, .{ .top = .{ 0.05, 0.08, 0.3 }, .legs = .{ 0.05, 0.08, 0.3 }, .head = .{ 0.5, 0.5, 0.5 } }, .riding);
-    const bike = try kit.bike(s, .{ 0.02, 0.05, 0.35 }, true);
-    @memcpy(s.movers[0..4], &rider.parts);
-    @memcpy(s.movers[4..8], &bike.parts);
-    s.move = struct {
-        fn move(st: *Stage, t: f32) !void {
-            // Up the far side, over backwards, down towards the eye.
-            const u = std.math.clamp((t - 14) / 66, 0, 1);
-            const z = if (t < 14) -13 - 0.6 * t else -21.4 + 22 * u + 0.2 * @max(0, t - 80);
-            const y = if (t < 14) H.at(2, z) else if (u < 1) 6.6 + 26 * u * (1 - u) - 6.8 * u else H.at(2, z);
-            const flip: f32 = if (t < 14) 28 else 28 - 388 * u;
-            const at = V{ 1.8 - 1.6 * u, y, z };
-            const turn = turned(180, if (t < 14) flip else -flip, 0);
-            for (st.movers[0..8]) |part| try st.put(part, .{ .position = at, .scale = 1, .rotation = turn });
-        }
-    }.move;
-}
-
-pub fn bikeRidge(s: *Stage) !void {
-    s.sun(30, 32, .{ .cirrus = 1, .cirrus_cover = 0.6 });
-    const H = struct {
-        fn at(x: f32, z: f32) f32 {
-            const first = 2.6 * smooth(7, 13, -z) * smooth(19, 14, -z);
-            const berm = 1.6 * smooth(22, 28, -z);
-            return first + berm + 0.10 * z + 0.9 * @max(x - 2.4, 0) * smooth(2.4, 5, x) - 0.7 * @max(-x - 2.2, 0) + 0.09 * stage.hills(x, z);
-        }
-        fn eye(x: f32, z: f32) f32 {
-            return @max(at(x, z), 2.6 + 0.09 * (z + 13) - 0.02 * (z + 13) * (z + 13));
-        }
-    };
-    try ride(s, H.eye, straight, 9, 0.24, 1.5, -6);
-    try hillside(s, H.at, 0, -20, 110);
-    try kit.bars(s, .{ 0.6, 0.6, 0.6 }, kit.black, .{ 0.5, 0.01, 0.03 }, 0.36, 0.47, 0.38);
-}
-
 pub fn gardenTrain(s: *Stage) !void {
     s.sun(130, 48, .clear);
     s.keys = &.{ .{ .at = .{ 0, 0.32, 0 }, .pitch = -4 }, .{ .frame = 44, .at = .{ 0.03, 0.32, 0.02 }, .pitch = -4 } };
@@ -531,111 +411,6 @@ pub fn moorHorses(s: *Stage) !void {
             for (st.movers[36..40]) |part| try st.put(part, .{ .position = .{ -2.3, H.at(-2.3, e.at[2] - 2), e.at[2] - 2.1 + 1.4 * smooth(60, 85, t) }, .scale = 1, .rotation = turned(180, 0, 0) });
         }
     }.move;
-}
-
-/// The lot with a take-off ramp, a landing and a pole across a crane between them; the ramp's foot at the origin, up it -z.
-fn ramps(s: *Stage) !void {
-    s.sun(150, 14, .clear);
-    const H = struct {
-        fn at(x: f32, z: f32) f32 {
-            return 0.12 * stage.hills(x / 5, z / 5) + 4 * smooth(9, 16, -x) * smooth(-2, -12, z) * smooth(-40, -28, z);
-        }
-    };
-    try lay(s, red_earth, 0, -20, 900, 260, H.at);
-    const Ramp = struct {
-        fn at(k: [4]f32, u: f32, v: f32) V {
-            const a = v * k[3];
-            return .{ k[0] + k[1] * (u - 0.5), k[2] * (1 - @cos(a)), -k[2] * @sin(a) };
-        }
-    };
-    var board = s.shape();
-    try board.sheet(4, 40, [4]f32{ 0, 5.5, 11, 1.18 }, Ramp.at);
-    try board.box(.{ 0, 3.2, -10.6 }, .{ 5.5, 6.6, 0.2 }, stage.no_turn);
-    _ = try s.add(.{ 0.1, 0.065, 0.045 }, board);
-    var line = s.shape();
-    try line.sheet(1, 40, [4]f32{ 0, 0.7, 10.98, 1.17 }, Ramp.at);
-    _ = try s.add(.{ 0.62, 0.62, 0.56 }, line);
-    var landing = s.shape();
-    try landing.box(.{ -13, 3.2, -24 }, .{ 8.5, 10, 13 }, turned(0, -24, 0));
-    _ = try s.add(.{ 0.09, 0.06, 0.045 }, landing);
-    var crane = s.shape();
-    try crane.tube(&.{ .{ 2.5, 0, -14.5 }, .{ -3.5, 12.5, -15 } }, &.{ 0.22, 0.12 });
-    _ = try s.add(.{ 0.5, 0.02, 0.03 }, crane);
-    var pole = s.shape();
-    var other = s.shape();
-    for (0..10) |i| try (if (i % 2 == 0) &pole else &other).tube(&.{ .{ -3.7, 9.0 + 0.8 * @as(f32, @floatFromInt(i)), -15 }, .{ -3.7, 9.75 + 0.8 * @as(f32, @floatFromInt(i)), -15 } }, &.{0.13});
-    _ = try s.add(kit.black, pole);
-    _ = try s.add(.{ 0.6, 0.6, 0.6 }, other);
-    var sheds = s.shape();
-    var i: i32 = 0;
-    while (i < 260) : (i += 1) {
-        const a = 3.2 * stage.hash(i, 1);
-        const r = 75 + 45 * stage.hash(i, 2);
-        try sheds.box(.{ r * @sin(a), 1.3, -20 + r * @cos(a) }, .{ 3 + 2 * stage.hash(i, 3), 2.6 + stage.hash(i, 4), 5 }, turned(180 * stage.hash(i, 5), 0, 0));
-    }
-    _ = try s.add(.{ 0.4, 0.4, 0.4 }, sheds);
-}
-
-pub fn rampRider(s: *Stage) !void {
-    try ramps(s);
-    s.sun(150, 50, .clear);
-    s.keys = &.{ .{ .at = .{ 1.3, 1.5, -2.6 }, .yaw = -8, .pitch = -14, .roll = 8 }, .{ .frame = 38, .at = .{ 1.32, 1.5, -2.58 }, .yaw = -7, .pitch = -14, .roll = 8 } };
-    const man = try kit.person(s, .{ .top = .{ 0.12, 0.12, 0.12 }, .legs = kit.black, .head = .{ 0.12, 0.12, 0.13 }, .bare = true }, .riding);
-    try man.put(s, .{ .position = .{ 1.0, 0.32, -4.0 }, .scale = 1, .rotation = turned(-35, 0, 0) });
-    const bike = try kit.bike(s, .{ 0.03, 0.03, 0.035 }, true);
-    try bike.put(s, .{ .position = .{ 1.0, 0.30, -4.0 }, .scale = 1.1, .rotation = turned(-35, 0, 0) });
-}
-
-pub fn rampFoot(s: *Stage) !void {
-    try ramps(s);
-    s.keys = &.{ .{ .at = .{ 0.5, 1.9, 3.2 }, .pitch = 14, .yaw = -4 }, .{ .frame = 33, .at = .{ 0.5, 1.95, 3.0 }, .pitch = 14, .yaw = -4 } };
-    try kit.arms(s, kit.black, .{ 0.5, 0.02, 0.03 }, .{ .{ -0.3, -0.62, -0.5 }, .{ 0.55, -0.6, -0.45 } });
-}
-
-pub fn rampWide(s: *Stage) !void {
-    try ramps(s);
-    s.sun(-110, 40, .clear);
-    s.keys = &.{ .{ .at = .{ -22, 3, -62 }, .yaw = 160, .pitch = 3 }, .{ .frame = 52, .at = .{ -19, 3, -61 }, .yaw = 161, .pitch = 3 } };
-}
-
-pub fn rampLeap(s: *Stage) !void {
-    try ramps(s);
-    s.keys = &.{ .{ .at = .{ 0.6, 1.6, 32 }, .pitch = 4 }, .{ .frame = 20, .at = .{ 0.6, 1.7, 9 }, .pitch = 10 }, .{ .frame = 30, .at = .{ 0.4, 4.4, -4.8 }, .pitch = 34 }, .{ .frame = 38, .at = .{ 0.2, 9.5, -10.4 }, .pitch = 60 }, .{ .frame = 58, .at = .{ -3, 17, -14 }, .pitch = 20, .roll = -45, .yaw = -30 }, .{ .frame = 80, .at = .{ -6, 19, -17 }, .pitch = -25, .roll = -50, .yaw = -40 } };
-    // Its own turn in the air is in the keys.
-    s.turns = &.{};
-    try kit.bars(s, kit.black, .{ 0.5, 0.02, 0.03 }, kit.black, 0.36, 0.47, 0.4);
-}
-
-pub fn rampSide(s: *Stage) !void {
-    try ramps(s);
-    s.keys = &.{ .{ .at = .{ 34, 1.7, -21 }, .yaw = -90, .pitch = 12 }, .{ .frame = 38, .at = .{ 34, 1.7, -21.6 }, .yaw = -90, .pitch = 13 } };
-    s.sun(60, 16, .clear);
-    const rider = try kit.person(s, .{ .top = kit.black }, .riding);
-    const bike = try kit.bike(s, kit.black, true);
-    @memcpy(s.movers[0..4], &rider.parts);
-    @memcpy(s.movers[4..8], &bike.parts);
-    s.move = struct {
-        fn move(st: *Stage, t: f32) !void {
-            const u = t / 40;
-            for (st.movers[0..8]) |part| try st.put(part, .{ .position = .{ 0, 10.6 + 11 * u - 3.2 * u * u, -10.6 - 6 * u }, .scale = 1, .rotation = turned(180, 70 + 95 * u, 0) });
-        }
-    }.move;
-}
-
-pub fn rampFlip(s: *Stage) !void {
-    try ramps(s);
-    // High over the lot, the rider between the eye and the ground he hangs above.
-    s.turns = &.{};
-    s.keys = &.{ .{ .at = .{ -6, 26, -16 }, .pitch = -62, .yaw = 25, .roll = 20 }, .{ .frame = 57, .at = .{ -6, 24.5, -17 }, .pitch = -58, .yaw = 28, .roll = 16 } };
-    const man = try kit.person(s, .{ .top = .{ 0.02, 0.03, 0.05 }, .legs = kit.black, .head = .{ 0.05, 0.06, 0.1 } }, .riding);
-    @memcpy(s.movers[0..4], &man.parts);
-    s.move = struct {
-        fn move(st: *Stage, t: f32) !void {
-            const e = st.eye(t);
-            for (st.movers[0..4]) |part| try st.put(part, .{ .position = e.at + bagel.math.rotate(e.turn, V{ -0.5, -0.75, -0.75 }), .scale = 0.9, .rotation = stage.times(e.turn, turned(-40, 24, -28)) });
-        }
-    }.move;
-    try kit.bars(s, kit.black, .{ 0.5, 0.02, 0.03 }, kit.black, 0.35, 0.3, 0.4);
 }
 
 const fjord_rock: Colour = .{ 0.11, 0.1, 0.09 };
@@ -871,33 +646,6 @@ pub fn gorgeDrop(s: *Stage) !void {
         fn move(st: *Stage, t: f32) !void {
             const e = st.eye(t);
             for (st.movers[0..4]) |part| try st.put(part, .{ .position = e.at + bagel.math.rotate(e.turn, V{ 0, 1.75 + 0.5 * smooth(30, 60, t), -0.75 }), .scale = 1, .rotation = stage.times(e.turn, turned(0, 0, 180)) });
-        }
-    }.move;
-}
-
-pub fn dryTrail(s: *Stage) !void {
-    s.sun(4, 48, .clear);
-    const H = struct {
-        fn at(x: f32, z: f32) f32 {
-            return 0.12 * z + 0.35 * @max(-x - 1, 0) - 0.3 * @max(x - 1, 0) + 0.18 * stage.hills(x / 1.4, z / 1.4) * smooth(0.4, 1.6, @abs(x));
-        }
-        fn grows(x: f32, _: f32) bool {
-            return @abs(x) > 2.4;
-        }
-    };
-    s.turns = &.{};
-    s.keys = &.{ .{ .at = .{ 0.1, 0.95, 0 }, .pitch = 6 }, .{ .frame = 56, .at = .{ 0.1, 2.15, 10 }, .pitch = 6 } };
-    try lay(s, .{ 0.36, 0.19, 0.1 }, 0, -8, 90, 240, H.at);
-    try kit.trees(s, .broad, leaf, 420, 0, -10, 26, 2.8, H.at, H.grows);
-    const man = try kit.person(s, .{ .top = .{ 0.55, 0.42, 0.3 }, .legs = .{ 0.02, 0.02, 0.025 }, .head = .{ 0.3, 0.02, 0.04 }, .bare = true }, .riding);
-    const bike = try kit.bike(s, .{ 0.5, 0.06, 0.04 }, false);
-    @memcpy(s.movers[0..4], &man.parts);
-    @memcpy(s.movers[4..8], &bike.parts);
-    s.move = struct {
-        fn move(st: *Stage, t: f32) !void {
-            const e = st.eye(t);
-            const z = e.at[2] - 1.9;
-            for (st.movers[0..8]) |part| try st.put(part, .{ .position = .{ 0.05, H.at(0, z), z }, .scale = 1, .rotation = turned(3 + 5 * @sin(t / 9), -6, 4 * @sin(t / 9)) });
         }
     }.move;
 }

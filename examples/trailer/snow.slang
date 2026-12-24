@@ -1,6 +1,7 @@
 // Snow over the engine's layered surfaces: ground that a texture says how much of lies under snow, and things that it has
 // settled on. A material asks for it with a `cloth_roughness` above 1 and no `cloth`: 1 and up to 1 more for the share of
-// what faces up that is covered, 2 and more for ground whose metalness says (assets/alps.py), or all of it where that is 1.
+// what faces up that is covered, 2 and more for ground whose metalness says (assets/alps.py), or all of it where that is 1; 4 is bare
+// earth without snow.
 // Snow is lit through (`skin`), and its crystals flash where they mirror the sun.
 import shared;
 import sky;
@@ -20,7 +21,16 @@ struct Snowy : ISurface {
         if (lies <= 0 || any(m.cloth.rgb > 0)) return;
         float3 p = s.position - snowOrigin();
         pixel_size = max(length(s.position - sky.eye.xyz) * 0.0007, 1e-4);
+        if (lies >= 3) {
+            soil(s, p, smooth);
+            return;
+        }
         bool ground = lies >= 1;
+        // Needles are at their darkest in winter.
+        if (s.foliage && !ground) {
+            s.base_color *= float3(0.44, 0.50, 0.52);
+            s.through *= 0.3;
+        }
         // Rough edges at every scale the picture shows.
         float n = 0, sum = 0;
         for (float w = 6, a = 1; w > 0.02; w *= 0.37, a *= 0.72) {
@@ -89,6 +99,20 @@ struct Snowy : ISurface {
     static float3 respondAround(Surface s, Around around, float3 v, float gloss) { return LayeredRealistic.respondAround(s, around, v, gloss); }
     override static float3 respondFar(Far f, float3 v) { return LayeredRealistic.respondFar(f, v); }
 };
+
+/// Earth that has been driven over and rained on: paler where it is dry and trodden flat, darker in its hollows and on its
+/// broken sides, with clods and grit in relief.
+void soil(inout Surface s, float3 p, float3 smooth) {
+    float broad = 0.45 * lump(p / 11) + 0.33 * lump(p / 3.1 + 5) + 0.22 * lump(p / 0.83 + 11);
+    float level = smoothstep(0.80, 0.97, smooth.y);
+    float near = saturate(0.012 / pixel_size);
+    float3 rough = edges(p, 0.31, 0.34) + edges(p, 0.11, 0.36) + edges(p, 0.037, 0.34) + edges(p, 0.012, 0.28);
+    s.normal = normalize(s.normal + rough * lerp(1.25, 0.35, level));
+    float dents = saturate(0.4 + 4.5 * abs(lump(p / 0.31) - 0.5)) * saturate(0.45 + 4 * abs(lump(p / 0.11) - 0.5));
+    float dry = saturate(2.6 * broad - 0.8);
+    s.base_color *= lerp(0.62, 1.35, dry) * lerp(lerp(0.72, 1, dents), 1, 0.5 * level);
+    s.base_color = lerp(s.base_color, dot(s.base_color, float3(0.3, 0.5, 0.2)) * float3(1.42, 1.02, 0.80), 0.55 * dry * level);
+}
 
 /// Where the pattern is counted from, near the eye, so that it does not lose its grain far from the origin.
 float3 snowOrigin() { return 0; }

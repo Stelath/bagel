@@ -4,7 +4,7 @@ import sys
 import cv2
 import numpy as np
 import glb
-from sculpt import surface
+from sculpt import Block, nets, smax, smin, surface, text
 
 GEAR, OUT = sys.argv[1:3]
 load = lambda name: (lambda f: {p: {k.split('.')[1]: f[k] for k in f.files if k.startswith(p + '.')} for p in {k.split('.')[0] for k in f.files}})(np.load(f'{GEAR}/{name}.npz'))
@@ -94,7 +94,7 @@ def wearer(name, gear, trousers, jacket, gloves, shaft):
     glb.write(f'{OUT}/{name}_legs.glb', [part(gear['trousers'], trousers, **off), part(gear['jacket'], jacket, keep=lambda r: np.abs(r[:, 0]) <= 0.21, **off), part(gear['helmet'], black, **off)] + [part(gear[f'boot_{s}'], rubber, **off) for s in 'LR'])
     for s, side in (('L', 'left'), ('R', 'right')):
         way = 1 if s == 'L' else -1
-        glb.write(f'{OUT}/{name}_{side}.glb', [part(gear['jacket'], jacket, keep=lambda r: r[:, 0] * way > 0.21, **off), part(gear[f'glove_{s}'], gloves, **off)] + seen(pole_parts(gear, s, shaft, rubber, 0.35)))
+        glb.write(f'{OUT}/{name}_{side}.glb', [part(gear['jacket'], jacket, keep=lambda r: r[:, 0] * way > 0.21, **off), part(gear[f'glove_{s}'], gloves, **off)] + (seen(pole_parts(gear, s, shaft, rubber, 0.35)) if shaft else []))
     print(name, 'eye', eye.round(3), 'feet', (j[:2] - eye).round(3).tolist())
 
 
@@ -109,6 +109,87 @@ def hand(name, gear, jacket, gloves):
 def ski(name, top, base):
     s = load('ski')
     glb.write(f'{OUT}/{name}.glb', [part(s['top'], top, 0.5), part(s['base'], base, 0.5), part(s['edge'], dark_metal, 0.3), part(s['binding'], rubber, 0.1), part(s['brake'], steel, 0.1)])
+
+
+def lid():
+    """A motocross helmet with its goggles about the middle of the head, facing -y with z up: parts as gear.py makes them."""
+    b = Block((-0.18, -0.19, -0.25), (0.18, 0.22, 0.20), 0.0026); x, z, y = b.x, b.y, -b.z  # the block's y is up and its z behind
+    egg = lambda at, size, out=0.0: (1 - np.sqrt(((x - at[0]) / (size[0] + out)) ** 2 + ((y - at[1]) / (size[1] + out)) ** 2 + ((z - at[2]) / (size[2] + out)) ** 2)) * min(size)
+    def shell(out): return smax(smax(egg((0, 0.012, 0.012), (0.126, 0.150, 0.140), out), egg((0, -0.02, -0.075), (0.112, 0.135, 0.085), out), 0.03), egg((0, -0.115, -0.088), (0.070, 0.095, 0.045), out), 0.035)
+    body = shell(0.0) + 0.0035 * np.clip(np.cos((np.abs(x) - 0.045) * 90), -0.2, 1) * (z > 0.03) * np.clip((z - 0.03) * 30, 0, 1); hollow = shell(-0.020)
+    port = smin(smin(0.050 - np.abs(z + 0.004) - 0.10 * np.abs(x) ** 1.5, -0.028 - y, 0.012), 0.2 - np.abs(x), 0.01)
+    holes = np.maximum.reduce([np.zeros(b.shape, np.float32) + 0.006 - np.maximum(np.maximum(np.abs(z + 0.088 + k * 0.016) - 0.001, np.abs(x) - 0.030 + 0.006 * k), y + 0.13) for k in (-1, 0, 1)])
+    body = np.minimum(np.minimum(np.minimum(body, -hollow), np.minimum(-port, z + 0.148)), -holes).astype(np.float32); f = np.pad(body[1:-1, 1:-1, 1:-1], 1, constant_values=-1); v, n, t = nets(f, b.low, b.d)
+    zup = lambda q: np.stack([q[:, 0], -q[:, 2], q[:, 1]], -1); out = {'shell': dict(points=zup(v), normals=zup(n), triangles=t, rest=zup(v))}
+    def grid(rows, thick):
+        rows = np.array(rows, float); m, k = rows.shape[:2]; a = np.cross(np.gradient(rows, axis=0), np.gradient(rows, axis=1)); a /= np.linalg.norm(a, axis=-1, keepdims=True)
+        q = np.concatenate([(rows + a * thick / 2).reshape(-1, 3), (rows - a * thick / 2).reshape(-1, 3)]); i = np.arange(m * k).reshape(m, k); c = np.stack([i[:-1, :-1], i[1:, :-1], i[1:, 1:], i[:-1, 1:]], -1).reshape(-1, 4)
+        tri = np.concatenate([c[:, [0, 1, 2]], c[:, [0, 2, 3]]]); edge = np.concatenate([i[0], i[1:, -1], i[-1, -2::-1], i[-2:0:-1, 0]]); nxt = np.roll(edge, -1); w = m * k
+        tri = np.concatenate([tri, tri[:, ::-1] + w, np.stack([edge, edge + w, nxt + w], 1), np.stack([edge, nxt + w, nxt], 1)]); return dict(points=q, normals=np.concatenate([a.reshape(-1, 3), -a.reshape(-1, 3)]), triangles=tri, rest=q)
+    u = np.linspace(-1, 1, 41)
+    out['peak'] = grid([[(0.108 * w * q, -0.055 - 0.150 * t + 0.03 * q ** 2 * t, 0.118 + 0.050 * t - 0.048 * q ** 2 * (1 - 0.35 * t) + 0.006 * np.clip(np.cos(q * 9), 0, 1)) for q in u] for t, w in zip(np.linspace(0, 1, 18), 1 - 0.32 * np.linspace(0, 1, 18) ** 2)], 0.004)
+    a = np.linspace(-1.12, 1.12, 41); arc = lambda out_, q, tall: [((0.098 + out_) * np.sin(p), -(0.104 + out_) * np.cos(p) - 0.014, -0.004 + tall * q * (1 - 0.18 * (p / 1.1) ** 2) - 0.012 * q * np.exp(-(p / 0.16) ** 2) * (q < 0)) for p in a]
+    out['lens'] = grid([arc(0.0, q, 0.036) for q in np.linspace(-1, 1, 13)], 0.002);
+    top, low = (grid([arc(0.004 * np.sin(np.pi * k), q0 + 0.24 * k * np.sign(q0), 0.036) for k in np.linspace(0, 1, 7)], 0.006) for q0 in (0.98, -0.98)); at = len(top['points'])
+    out['frame'] = {k: np.concatenate([top[k], low[k] + (at if k == 'triangles' else 0)]) for k in top}
+    # The strap goes about the outside of the shell behind the port.
+    p = np.linspace(0.98, 2 * np.pi - 0.98, 80); ring = [[((0.131 + 0.0015) * np.sin(q), 0.010 - 0.153 * np.cos(q), 0.002 + w + 0.012 * (1 - np.cos(q)) / 2) for q in p] for w in np.linspace(-0.021, 0.021, 7)]
+    out['strap'] = grid(ring, 0.003)
+    return out
+
+
+def livery(base, dark, bright, number, words):
+    """The sides of a bike's plastics as seen from its left, 2.4 m wide from y = -1.2 and 1.2 m high, and below that the same from its right."""
+    n = 4096; k = n / 2.4; image = np.zeros((n, n, 3), np.float32) + np.float32(base)
+    for i in (0, 1):
+        # From the left the nose is at the left; from the right at the right.
+        X = lambda y: (1.2 + y) * k if i == 0 else (1.2 - y) * k
+        half = image[i * n // 2:(i + 1) * n // 2]; P = lambda pts: np.int32([[X(y), (1.2 - z) * k] for y, z in pts])
+        cv2.fillPoly(half, [P([(-0.52, 0.66), (-0.30, 0.74), (0.02, 0.98), (-0.12, 0.98), (-0.52, 0.80)])], dark, cv2.LINE_AA); cv2.fillPoly(half, [P([(-0.52, 0.80), (-0.12, 0.98), (-0.18, 0.99), (-0.52, 0.845)])], bright, cv2.LINE_AA)
+        cv2.fillPoly(half, [P([(0.05, 0.5), (0.30, 0.5), (0.70, 0.93), (0.45, 0.93)])], dark, cv2.LINE_AA); cv2.fillPoly(half, [P([(0.33, 0.55), (0.36, 0.55), (0.74, 0.96), (0.71, 0.96)])], bright, cv2.LINE_AA)
+        s = 0.35 if i == 0 else -0.35
+        text(half, words, (X(-0.47 if i == 0 else 0.0), (1.2 - 0.875) * k), 0.050 * k, (0.8, 0.8, 0.78), 0.2); text(half, number, (X(0.17 if i == 0 else 0.50), (1.2 - 0.70) * k), 0.10 * k, (0.8, 0.8, 0.78), 0.2)
+    scuff = cv2.resize(SCUFF, (n, n)); image *= np.clip(1 + 0.07 * scuff, 0.6, 1.4)[..., None]; mr = np.zeros((1024, 1024, 3), np.uint8); mr[..., 1] = np.clip(0.28 + 0.06 * SCUFF, 0.1, 0.6) * 255
+    return {'color': glb.png(glb.srgb(image)), 'rough': glb.png(mr)}
+
+
+def sided(d, material):
+    """A part with a livery on it."""
+    p, n, _, t, _ = part(d, material); right = d['normals'][:, 0] < 0; y, z = d['points'][:, 1], d['points'][:, 2]
+    return turned_(d['points']), turned_(d['normals']), np.stack([np.where(right, 1.2 - y, 1.2 + y) / 2.4, (np.where(right, 1.2, 0) + 1.2 - z) / 2.4], 1), d['triangles'], material
+
+
+turned_ = lambda p: np.stack([-p[:, 0], p[:, 2], p[:, 1]], -1)
+
+
+def motorbike(name, base, dark, bright, seat, frame, rim, number, words):
+    m, f = load('moto'), load('moto_steer'); art = livery(base, dark, bright, number, words); plain, trim = made(base, 'hard', 0.3), made(dark, 'hard', 0.3); alloy = made((0.45, 0.45, 0.46), 'hard', 0.38, 1.0); cast = made((0.16, 0.16, 0.165), 'hard', 0.5, 1.0); grip = made((0.02, 0.02, 0.022), 'hide', 0.75); bar = made(bright, 'hard', 0.3, 0.6); burnt = made((0.30, 0.22, 0.17), 'hard', 0.3, 1.0); tube = made(frame, 'hard', 0.35, 0.3); gold = made((0.50, 0.30, 0.08), 'hard', 0.25, 1.0)
+    glb.write(f'{OUT}/{name}.glb', [sided(m['wings'], art), sided(m['panels'], art), part(m['tail'], plain, 0.5), part(m['tank'], trim, 0.5), part(m['seat'], made(seat, 'hide', 0.7), 0.12), part(m['frame'], tube, 0.4), part(m['arm'], alloy, 0.4), part(m['pegs'], alloy, 0.2), part(m['cases'], cast, 0.3), part(m['covers'], cast, 0.3), part(m['barrel'], cast, 0.3),
+        part(m['radiators'], alloy, 0.3), part(m['hoses'], rubber, 0.1), part(m['header'], burnt, 0.3), part(m['silencer'], alloy, 0.4), part(m['spring'], bar, 0.1), part(m['shock'], cast, 0.2), part(m['chain'], gold, 0.2)])
+    glb.write(f'{OUT}/{name}_steer.glb', [part(f['tubes'], alloy, 0.3), part(f['legs'], gold, 0.3), part(f['clamps'], dark_metal, 0.3), part(f['guards'], trim, 0.4), part(f['bar'], bar, 0.3), part(f['grips'], grip, 0.05), part(f['cables'], rubber, 0.05), part(f['plate'], plain, 0.4), part(f['fender'], plain, 0.5)])
+    tyre = made((0.028, 0.026, 0.025), 'hide', 0.85)
+    for end in ('front', 'rear'):
+        w = load(f'moto_{end}'); glb.write(f'{OUT}/{name}_{end}.glb', [part(w['tyre'], tyre, 0.1), part(w['rim'], made(rim, 'hard', 0.3, 0.5), 0.3), part(w['spokes'], steel, 0.2), part(w['hub'], made(bright, 'hard', 0.3, 0.6), 0.2), part(w['disc'], steel, 0.2)])
+
+
+def bicycle(name, frame, fork):
+    m, f, w = load('cycle'), load('cycle_steer'), load('cycle_wheel'); paint, alloy, grip = made(frame, 'hard', 0.22), made((0.03, 0.03, 0.032), 'hard', 0.35, 0.8), made((0.02, 0.02, 0.022), 'hide', 0.75)
+    glb.write(f'{OUT}/{name}.glb', [part(m['frame'], paint, 0.5), part(m['post'], alloy, 0.3), part(m['saddle'], made(BLACK, 'hide', 0.5), 0.1), part(m['drive'], steel, 0.2), part(m['pedals'], alloy, 0.2)])
+    glb.write(f'{OUT}/{name}_steer.glb', [part(f['tubes'], made((0.5, 0.36, 0.14), 'hard', 0.12, 1.0), 0.3), part(f['legs'], made(fork, 'hard', 0.25), 0.4), part(f['bar'], alloy, 0.3), part(f['grips'], grip, 0.05), part(f['cables'], rubber, 0.05)])
+    glb.write(f'{OUT}/{name}_wheel.glb', [part(w['tyre'], made((0.030, 0.028, 0.026), 'hide', 0.85), 0.1), part(w['rim'], alloy, 0.3), part(w['spokes'], steel, 0.2), part(w['hub'], alloy, 0.2), part(w['disc'], steel, 0.2)])
+
+
+def helmeted(gear, shell, peak, frame, lens):
+    """The helmet and goggles of `lid` on the head of `gear`."""
+    j = gear['joints']['points']; at, way = j[8], j[9]; a = np.arctan2(-way[2], -way[1]); c, s = np.cos(a), np.sin(a); m = np.array([[1, 0, 0], [0, c, -s], [0, s, c]]); m = m if (m @ [0, -1, 0]) @ way > 0.999 else m.T
+    go = dict(move=lambda p: p @ m.T + at, spin=lambda n: n @ m.T)
+    return [part(gear['mask'], black), part(LID['shell'], shell, 0.5, **go), part(LID['peak'], peak, 0.5, **go), part(LID['frame'], frame, 0.3, **go), part(LID['strap'], frame, 0.05, **go), part(LID['lens'], lens, 0.3, **go)]
+
+
+def rider(name, gear, trousers, jersey, sleeves, gloves, boots, *head):
+    """One who rides; without a `head` he is the one who looks."""
+    out = lambda r: np.abs(r[:, 0]) > 0.235
+    glb.write(f'{OUT}/{name}.glb', [part(gear['trousers'], trousers), part(gear['jacket'], jersey, keep=lambda r: ~out(r)), part(gear['jacket'], sleeves, keep=out)] + [q for s in 'LR' for q in (part(gear[f'glove_{s}'], gloves), part(gear[f'boot_{s}'], boots))] + (helmeted(gear, *head) if head else []))
 
 
 if __name__ == '__main__':
@@ -129,3 +210,17 @@ if __name__ == '__main__':
     climber = load('climber'); red, ochre = made((0.36, 0.018, 0.016)), made((0.42, 0.13, 0.012))
     glb.write(f'{OUT}/climber.glb', person(climber, black, red, hide, made((0.55, 0.06, 0.015), 'hard', 0.35)) + sack(climber, made((0.30, 0.016, 0.014)), made((0.42, 0.42, 0.43))))
     glb.write(f'{OUT}/climber_ochre.glb', person(climber, ochre, ochre, hide, made((0.7, 0.7, 0.66), 'hard', 0.35)) + sack(climber, made((0.32, 0.02, 0.03)), made((0.03, 0.03, 0.035))))
+    LID = lid(); cloth = lambda *c: made(c); mirror = made((0.35, 0.16, 0.03), 'hard', 0.08, 1.0); smoke = made((0.02, 0.02, 0.03), 'hard', 0.06); white, coal = made((0.62, 0.62, 0.60), 'hard', 0.25), made((0.015, 0.015, 0.017), 'hard', 0.2)
+    motorbike('night_moto', (0.020, 0.022, 0.028), (0.045, 0.05, 0.06), (0.012, 0.32, 0.30), BLACK, (0.02, 0.02, 0.022), (0.02, 0.02, 0.02), '61', 'BAGEL')
+    motorbike('blue_moto', (0.012, 0.055, 0.36), (0.010, 0.012, 0.03), (0.55, 0.55, 0.52), BLACK, (0.012, 0.05, 0.30), (0.02, 0.06, 0.32), '25', 'BAGEL')
+    bicycle('red_cycle', (0.42, 0.012, 0.014), (0.45, 0.012, 0.014)); bicycle('coal_cycle', (0.02, 0.021, 0.024), (0.40, 0.03, 0.02)); bicycle('ochre_cycle', (0.62, 0.15, 0.012), (0.60, 0.14, 0.012))
+    stand, sit = load('standing'), load('sitting')
+    for n, g in (('leap', stand), ('seat', sit)):
+        rider(f'night_{n}', g, black, cloth(*BLACK), cloth(0.014, 0.014, 0.016), made((0.40, 0.012, 0.014), 'hide', 0.6), made((0.02, 0.02, 0.022), 'hide', 0.45), coal, made((0.012, 0.16, 0.16), 'hard', 0.25), made((0.4, 0.02, 0.015), 'hard', 0.4), mirror)
+    rider('blue_leap', stand, cloth(0.05, 0.055, 0.07), cloth(0.42, 0.43, 0.44), cloth(0.02, 0.03, 0.08), made((0.5, 0.5, 0.5), 'hide', 0.6), made((0.45, 0.45, 0.44), 'hide', 0.45), white, made((0.02, 0.22, 0.10), 'hard', 0.25), made((0.02, 0.02, 0.022), 'hard', 0.4), smoke)
+    bone, char = cloth(0.52, 0.51, 0.48), made((0.02, 0.02, 0.022), 'hide', 0.5)
+    wearer('bone', skier, bone, bone, made((0.55, 0.55, 0.53), 'hide', 0.6), None)
+    rider('sand_leap', stand, black, cloth(0.50, 0.44, 0.37), cloth(0.50, 0.44, 0.37), char, char, coal, coal, black, smoke)
+    rider('child_seat', sit, black, cloth(0.52, 0.27, 0.02), black, char, char, made((0.50, 0.40, 0.30), 'hard', 0.3), made((0.45, 0.12, 0.02), 'hard', 0.3), black, smoke)
+    rider('ochre_first', stand, cloth(0.40, 0.11, 0.015), bone, bone, made((0.55, 0.55, 0.53), 'hide', 0.6), char)
+    rider('red_first', stand, black, bone, bone, char, char)
