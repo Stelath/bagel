@@ -8,21 +8,23 @@ cd examples/trailer && zig build run -Doptimize=ReleaseFast "-Dassets=$HOME/3D A
 
 Space stops and starts the film; the arrows go a shot back or on. `--view N` is shot N, and from 1000 on the film's frame N - 1000 (`--view 24,1330 --frame out.ppm` writes several); `--film FRAME --sequence N --frame out.ppm` writes N pictures, a frame of the film each. `zig build test` tests the camera.
 
-`src/shots.zig` lists the shots: when each starts, its lens, and the function that sets it up, in one file for each kind of place. `src/stage.zig` is what they are set up with, `src/kit.zig` what more than one needs. A shot whose models are missing is blocked out in plain shapes, or shows no more than its sky if it is on dirt or ramps.
+`src/shots.zig` lists the shots: when each starts, its lens, and the function that sets it up, in one file for each kind of place. `src/stage.zig` is what they are set up with, `src/kit.zig` what more than one needs. A shot whose models are missing is blocked out in plain shapes, or shows no more than its sky if it is on dirt, on ramps or by the fjord.
 
 ## Models
 
-`-Dassets` names a folder with `made/`, which the scripts in `assets/` fill, `polyhaven/`, and `turns.bin`: how the camera turns, four floats for each frame, if there is such a file. They need Python with numpy, scipy and opencv, and Blender 5.3 for `gear.py`.
+`-Dassets` names a folder with `made/`, which the scripts in `assets/` fill, `polyhaven/`, and `turns.bin`: how the camera turns, four floats for each frame, if there is such a file. They need Python with numpy, scipy and opencv, and Blender 5.3 for `gear.py` and `rider.py`.
 
 | Script | Makes |
 | --- | --- |
 | `alps.py` | The snowed-in range and its closer pieces, from survey heights as square numpy arrays |
 | `gear.py`, then `dress.py` | People in winter clothes, what a skier sees of himself, skis and poles, a sledge, a pack; those who ride and their machines |
+| `rider.py`, then `wear.py` | Those who ride, stand by, fly and hang: a body posed on its machine, hands closed on the grips, cloth thrown into folds; then their helmets, glasses, boots, prints, wings and harness |
 | `laden.py` | The snow on firs and rocks, and lumps to throw; `test_laden.py` tests it |
-| `lot.py` | The ramps, the lot they stand on, its crane, stands and cars |
+| `lot.py` | The ramps, the lot they stand on, its crane, stands, cars and clutter |
 | `earth.py` | Dirt and ochre earth to ride on, the hills about it, and where its plants grow (`earth.bin`), from survey heights |
+| `fjord.py` | A road along the side of a deep valley, a summit, two walls over a fjord, the land round them, and where the road and its plants are (`fjord.bin`), from survey heights |
 
-The closer pieces are 160 m across. Their middles, in metres east and south of the range's, are where `src/snow.zig` has its shots:
+The range's closer pieces are 160 m across. Their middles, in metres east and south of the range's, are where `src/snow.zig` has its shots:
 
 | Piece | East | South | Shots |
 | --- | --- | --- | --- |
@@ -33,4 +35,4 @@ The closer pieces are 160 m across. Their middles, in metres east and south of t
 | `wood` | 1204 | -1196 | pillow fall, rock gully, powder forest |
 | `field` | -2076 | 3450 | snow vehicle, snow tow |
 
-From [Poly Haven](https://polyhaven.com/license) (CC0): `fir_sapling_medium`, `fir_tree_01`, `namaqualand_boulder_03`; for dirt and ramps also the plants and rocks that `build.zig` lists, and in `textures/` the pictures `red_dirt_mud_01`, `rocky_trail_02`, `sandstone_cracks`, `lichen_rock`, `leafy_grass`, `aerial_grass_rock` and `walnut_veneer`. From [ambientCG](https://ambientcg.com) (CC0): Snow006, Snow009A, Snow010A. The people are the MakeHuman project's base mesh (CC0) in clothes of our own.
+From [Poly Haven](https://polyhaven.com/license) (CC0): `fir_sapling_medium`, `fir_tree_01`, `namaqualand_boulder_03`; for dirt and ramps also the plants and rocks that `build.zig` lists, and in `textures/` the pictures `red_dirt_mud_01`, `rocky_trail_02`, `sandstone_cracks`, `lichen_rock`, `leafy_grass`, `aerial_grass_rock`, `aerial_rocks_02`, `aerial_rocks_04`, `rock_face_03`, `mossy_rock`, `asphalt_01` and `walnut_veneer`. From [ambientCG](https://ambientcg.com) (CC0): Snow006, Snow009A, Snow010A. The people are the MakeHuman project's base mesh (CC0) in clothes of our own.

@@ -130,18 +130,18 @@ def dressed(name, pose, off, radius, boots, short, tight=False):
     `tight`, in short sleeves and shorts that lie against him."""
     end = 0.33 if boots else 0.52 if tight else 0.10; short = short or tight
     limb = G.limbs; z = Z / TALL; elbow = B.bones['lowerarm01.L'][0][0]; wrist = B.bones['wrist.L'][0][0]
-    legs = lambda i: limb(i).startswith(G.LEGS) and end < z[i] < 1.07
-    trunk = lambda i: not limb(i).startswith(('upperleg', 'lowerleg', 'foot', 'toe', 'head', 'neck03', 'neck02')) and 0.80 < z[i] < 1.47 and (not short or abs(B.points[i, 0]) < elbow - 0.03)
+    arms = ('upperarm', 'lowerarm', 'wrist', 'finger', 'metacarpal'); legs = lambda i: (limb(i).startswith(G.LEGS) and z[i] < 1.07 or z[i] < 1.045 and abs(B.points[i, 0]) < 0.24 and not limb(i).startswith(arms)) and end - 0.06 * tight < z[i]; sleeve = elbow - (0.06 if tight else 0.035)
+    trunk = lambda i: not limb(i).startswith(('upperleg', 'lowerleg', 'foot', 'toe', 'head', 'neck03', 'neck02')) and 0.80 < z[i] < 1.47 and (not short or abs(B.points[i, 0]) < elbow + 0.03)
     arm = lambda i: smooth(0.19, 0.25, abs(B.points[i, 0])); cuff = lambda i: smooth(wrist - 0.075, wrist - 0.01, abs(B.points[i, 0]))
-    ease_leg = lambda i: 0.008 + 0.022 * smooth(0.97, 0.80, z[i]) - 0.012 * smooth(end + 0.15, end + 0.03, z[i])
+    ease_leg = lambda i: 0.008 + 0.022 * smooth(0.97, 0.80, z[i]) - 0.012 * smooth(end + 0.15, end + 0.03, z[i]) + 0.006 * smooth(0.93, 0.97, z[i])
     ease_top = lambda i: (0.007 + 0.017 * smooth(0.95, 1.1, z[i])) * (1 - arm(i)) + arm(i) * (0.025 - 0.019 * cuff(i))
     if tight: ease_leg, ease_top = (lambda i: 0.0045), (lambda i: 0.0055 + 0.004 * smooth(0.95, 1.05, z[i]) * smooth(1.25, 1.10, z[i]))
-    trousers = G.garment('trousers', legs, pose, ease_leg, lambda p: max(smooth(0.985, 1.015, p[2] / TALL), 0.8 * smooth(end + 0.05, end + 0.02, p[2] / TALL), 0.35 if tight else 0), 1.6, 0.0 if tight else 0.15, 1, bend=3, mass=0.35)
-    top = G.garment('top', trunk, pose, ease_top, lambda p: max(smooth(0.95, 0.92, p[2] / TALL), smooth(1.41, 1.44, p[2] / TALL) * (abs(p[0]) < 0.13), 0 if short else 0.9 * smooth(wrist - 0.03, wrist - 0.012, abs(p[0]))), 1.3, 0.0 if tight else 0.12, 1, bend=0.4)
+    trousers = G.garment('trousers', legs, pose, ease_leg, lambda p: max(smooth(0.985, 1.015, p[2] / TALL), 0.8 * smooth(end + 0.05, end + 0.02, p[2] / TALL), 0.35 if tight else 0), 1.6, 0.0 if tight else 0.15, 1, bend=3, mass=0.35, trims=[((0, 0, end * TALL), (0, 0, -1))] if tight else ())
+    top = G.garment('top', trunk, pose, ease_top, lambda p: max(smooth(0.95, 0.92, p[2] / TALL), smooth(1.41, 1.44, p[2] / TALL) * (abs(p[0]) < 0.13), 0.35 if tight else 0 if short else 0.9 * smooth(wrist - 0.03, wrist - 0.012, abs(p[0]))), 1.3, 0.0 if tight else 0.12, 1, bend=0.4, trims=[((B.bones['lowerarm01.L'][0] - along * (elbow - sleeve) * 1.4) * [s, 1, 1], along * [s, 1, 1]) for s in (1, -1) for along in [unit(B.bones['lowerarm01.L'][0] - B.bones['upperarm01.L'][0])]] if short else ())
     parts = dict(trousers=trousers, top=top)
     posed = B.posed(pose)
     for side in 'LR': parts[f'glove_{side}'] = hand_parts(pose, side, radius)
-    used, faces = G.cut('body', lambda i: G.BONE[i] == '' or limb(i) in ('head', 'neck03', 'neck02', 'neck01') or limb(i).startswith(('jaw', 'oris', 'levator', 'risorius', 'temporalis', 'orbicularis', 'oculi', 'special', 'eye', 'tongue')))
+    used, faces = G.cut('body', lambda i: G.BONE[i] == '' or (z[i] > 1.36 and abs(B.points[i, 0]) < 0.12) or limb(i) in ('head', 'neck03', 'neck02', 'neck01') or limb(i).startswith(('jaw', 'oris', 'levator', 'risorius', 'temporalis', 'orbicularis', 'oculi', 'special', 'eye', 'tongue')))
     p, n, t = covering(posed[used], faces, 0.0, 1); parts['head'] = dict(points=p, normals=n, triangles=t, rest=covering(B.points[used], faces, 0.0, 1)[0])
     if short:
         used, faces = G.cut('body', lambda i: limb(i).startswith(('upperarm', 'lowerarm'))); p, n, t = covering(posed[used], faces, 0.0, 2); parts['arms'] = dict(points=p, normals=n, triangles=t, rest=covering(B.points[used], faces, 0.0, 2)[0])
@@ -165,11 +165,11 @@ EYES = np.mean([B.points[[i for q in B.groups[f'helper-{s}-eye'] for i in q]].me
 print('height', Z[:13380].max().round(3))
 # The middle of each bike's left grip and the way it runs outwards, its pegs, and how thick its grips are, as gear.py makes them.
 MOTO, CYCLE = dict(bars=G.grip_at('moto'), radius=0.0185, pegs=((0.21, 0.09, 0.382), (-0.21, 0.09, 0.382))), dict(bars=G.grip_at('cycle'), radius=0.0165, pegs=((0.135, 0.23, 0.369), (-0.135, -0.11, 0.329)))
-ROAD = dict(bars=(np.array([0.150, -0.45, 0.941]), np.array([1, -0.10, 0.0])), radius=0.0172)
+ROAD = dict(bars=(np.array([0.155, -0.452, 0.941]), np.array([1, 0.06, 0.0])), radius=0.0172, elbow=(0.45, 0.55, -0.72))
 POSES = dict(
-    road_ride=(((26, 14, 12), 40, (0, 0.17, 1.035)), ROAD | dict(pegs=((0.115, 0.17, 0.283), (-0.115, -0.17, 0.273)))),
+    road_ride=(((30, 14, 12), 42, (0, 0.17, 1.035)), ROAD | dict(pegs=((0.115, 0.17, 0.283), (-0.115, -0.17, 0.273)))),
     # Stood over the frame, both feet down.
-    road_stand=(((14, 9, 9), 20, (0, 0.06, 0.905)), ROAD | dict(pegs=((0.17, -0.02, 0.0), (-0.16, 0.05, 0.0)), knee=(0.25, -1, 0.3))),
+    road_stand=(((12, 8, 6), 14, (0, 0.06, 0.905)), ROAD | dict(pegs=((0.17, -0.02, 0.0), (-0.16, 0.05, 0.0)), knee=(0.25, -1, 0.3))),
     moto_up=(((26, 16, 14), 40, (0, 0.24, 1.11)), MOTO),
     moto_sat=(((8, 9, 9), 16, (0, 0.10, 1.035)), MOTO | dict(elbow=(0.8, 0.6, -0.1))),
     # Sat or stood further back, arms long: for shots from his own head, which wear.py leaves out.

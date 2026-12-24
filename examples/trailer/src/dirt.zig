@@ -11,12 +11,12 @@ const turned = stage.turned;
 const splat = stage.splat;
 
 /// `at`'s own place `p`, turned by `turn` there.
-fn on(at: bagel.Instance, p: V, turn: math.Quat) bagel.Instance {
+pub fn on(at: bagel.Instance, p: V, turn: math.Quat) bagel.Instance {
     return .{ .position = @as(V, at.position) + math.rotate(at.rotation, p) * splat(at.scale), .scale = at.scale, .rotation = stage.times(at.rotation, turn) };
 }
 
 /// Something on two wheels that faces -z: its body, bars, wheels and the one who rides it, in five movers from `first` on.
-const Machine = struct {
+pub const Machine = struct {
     /// How the files of its bars and wheels end.
     ends: [3][]const u8,
     /// The top of its steering, the wheels' middles (the front one's from there) and their radius.
@@ -25,7 +25,7 @@ const Machine = struct {
     rear: V,
     radius: f32,
 
-    fn add(comptime m: Machine, s: *Stage, comptime name: []const u8, rider: ?[]const u8, first: usize) !bool {
+    pub fn add(comptime m: Machine, s: *Stage, comptime name: []const u8, rider: ?[]const u8, first: usize) !bool {
         s.movers[first] = try s.addAt(try s.model(name) orelse return false, place.still);
         inline for (m.ends, first + 1..) |end, i| s.movers[i] = try s.addAt(try s.model(name ++ end) orelse return false, place.still);
         s.movers[first + 4] = if (rider) |r| try s.addAt(try worn(s, r) orelse return false, place.still) else s.movers[first];
@@ -33,7 +33,7 @@ const Machine = struct {
     }
 
     /// On the ground at `at`, its wheels turned by `rolled` metres and its bars by `steer` degrees.
-    fn put(m: Machine, s: *Stage, first: usize, at: bagel.Instance, rolled: f32, steer: f32) !void {
+    pub fn put(m: Machine, s: *Stage, first: usize, at: bagel.Instance, rolled: f32, steer: f32) !void {
         // The steering's axis leans back 27 degrees, and the front wheel goes with it.
         const bars = on(at, m.bars, stage.times(stage.times(turned(0, 27, 0), turned(steer, 0, 0)), turned(0, -27, 0)));
         const wheel = turned(0, -rolled / m.radius / std.math.rad_per_deg, 0);
@@ -45,7 +45,7 @@ const Machine = struct {
     }
 };
 /// The model of one who rides, with fuzz on his cloth; its materials are in the order assets/wear.py has them.
-fn worn(s: *Stage, name: []const u8) !?bagel.MeshId {
+pub fn worn(s: *Stage, name: []const u8) !?bagel.MeshId {
     const m = try s.model(name) orelse return null;
     for (0..3) |i| try s.app.setFinish(m, @intCast(i), .{ .cloth = @splat(0.03), .cloth_roughness = 0.6, .specular = 0.5 });
     return m;

@@ -73,13 +73,19 @@ def ground(x, z, fine=True):
     return y, np.where(off < 0.9, 2.0, bare), s
 
 
+def grey(level, contrast):
+    """A picture's own light and dark about `level`, all but without colour, and without what is large in it, which would show from afar how it repeats."""
+    def dye(c): g = c.mean(-1); g = (g / gaussian_filter(g, len(g) / 40, mode='wrap'))[..., None]; return level * (g / g.mean()) ** contrast * np.float32((1.0, 0.985, 0.955))
+    return dye
+
+
 class Kinds:
     """What the ground is made of; the first two are pictures from the air, 50 and 80 m across."""
     def __init__(k): k.of = {}
     def __call__(k, name):
-        if name not in k.of: k.of[name] = dict(slabs=lambda: surface(TEXTURES, 'aerial_rocks_02', 4096, (0.95, 0.96, 1.02)), heath=lambda: surface(TEXTURES, 'aerial_rocks_04', 4096, (1.20, 1.05, 0.72)), stone=lambda: surface(TEXTURES, 'mossy_rock', 2048, (0.95, 0.92, 0.92)), turf=lambda: surface(TEXTURES, 'leafy_grass', 2048, (0.80, 0.66, 0.30)), gravel=lambda: surface(TEXTURES, 'rocky_trail_02', 2048, (0.62, 0.66, 0.70)), tarmac=lambda: surface(TEXTURES, 'asphalt_01', 2048, (1.25, 1.25, 1.27)), crag=lambda: surface(TEXTURES, 'lichen_rock', 4096, (0.62, 0.62, 0.60)))[name]()
+        if name not in k.of: k.of[name] = dict(slabs=lambda: surface(TEXTURES, 'aerial_rocks_02', 4096, (0.95, 0.96, 1.02)), meadow=lambda: surface(TEXTURES, 'aerial_rocks_04', 4096, (0.62, 1.12, 0.40)), heath=lambda: surface(TEXTURES, 'aerial_rocks_04', 4096, (1.02, 1.04, 0.66)), stone=lambda: surface(TEXTURES, 'mossy_rock', 2048, (0.95, 0.92, 0.92)), turf=lambda: surface(TEXTURES, 'leafy_grass', 2048, (0.72, 0.70, 0.30)), gravel=lambda: surface(TEXTURES, 'rocky_trail_02', 2048, (1, 1, 1), dye=grey(0.13, 1.1)), tarmac=lambda: surface(TEXTURES, 'asphalt_01', 2048, dye=grey(0.18, 2.4)), concrete=lambda: surface(TEXTURES, 'asphalt_01', 2048, dye=grey(0.30, 0.9)), crag=lambda: surface(TEXTURES, 'lichen_rock', 4096, (1.0, 1.0, 0.98)))[name]()
         return k.of[name]
-KIND = Kinds(); TILE = dict(slabs=50, heath=80, stone=3.0, turf=2.0, gravel=2.2, tarmac=2.08, crag=2.4)
+KIND = Kinds(); TILE = dict(slabs=50, heath=80, meadow=80, stone=3.0, turf=2.0, gravel=2.2, tarmac=2.08, concrete=1.6, crag=2.4)
 
 
 def cover(parts, x, y, z, kinds, keep=None):
@@ -87,8 +93,11 @@ def cover(parts, x, y, z, kinds, keep=None):
     v, n, t, _ = sheet(np.stack([x, y, z], -1), np.stack([x, z], -1), flip=True)
     if keep is not None: t = t[keep(v[t].mean(1))]
     names, k = kinds(v[t].mean(1), n[t].mean(1))
+    # Laid on from above, or from the side that a steep place faces.
+    side = (np.abs(n[t].mean(1)) * [1, 1.3, 1]).argmax(1)
     for i, name in enumerate(names):
-        if (k == i).any(): used, index = np.unique(t[k == i], return_inverse=True); parts.add(KIND(name), (v[used], n[used], index.reshape(-1, 3), v[used][:, [0, 2]] / TILE[name]))
+        for a, of in enumerate(((2, 1), (0, 2), (0, 1))):
+            if (m := (k == i) & (side == a)).any(): used, index = np.unique(t[m], return_inverse=True); parts.add(KIND(name), (v[used], n[used], index.reshape(-1, 3), v[used][:, of] * [1, 1 if a == 1 else -1] / TILE[name]))
 
 
 def near():
@@ -117,15 +126,15 @@ def put(parts, name, mesh, at, yaw, lean=(0, 0)): v, n, t = mesh; parts.add(KIND
 def road():
     """The tarmac with its worn lines, a kerb of stone towards the valley with slabs set on end behind it, and blocks that lie about."""
     p = Parts(); z = np.linspace(-368, 368, 7361); across = np.concatenate([np.linspace(-1, 1, 41)]); zz, a = np.meshgrid(z, across, indexing='ij'); edge = HALF + 0.05 * N3(zz, a * 3, 0.9) + 0.03 * N4(zz, a * 3, 0.22); x = np.interp(zz, Z, X) + a * edge; y = np.interp(zz, Z, Y) + 0.035 * (1 - a ** 2) + 0.006 * N2(x, zz, 1.7) - 0.05 * smooth(0.97, 1, np.abs(a)); far = np.abs(zz)
-    v, n, t, uv = sheet(np.stack([x, y, zz], -1), np.stack([x, zz], -1) / TILE['tarmac'], flip=False); p.add(KIND('tarmac'), (v, n, t, uv)); paint = lot.plain((0.50, 0.49, 0.44), 0.7, dust=0.10)
+    v, n, t, uv = sheet(np.stack([x, y, zz], -1), np.stack([x, zz], -1) / TILE['tarmac'], flip=True); p.add(KIND('tarmac'), (v, n, t, uv)); paint = lot.plain((0.50, 0.49, 0.44), 0.7, dust=0.10)
     for side in (-1, 1):
-        zz, w = np.meshgrid(np.linspace(-366, 366, 14641), np.linspace(-0.055, 0.055, 6), indexing='ij'); mid = side * (HALF - 0.26); x = np.interp(zz, Z, X) + mid + w; a = (mid + w) / HALF; v, n, t = sheet(np.stack([x, np.interp(zz, Z, Y) + 0.035 * (1 - a ** 2) + 0.006 * N2(x, zz, 1.7) + 0.0045, zz], -1), flip=False)[:3]; m = v[t].mean(1)
+        zz, w = np.meshgrid(np.linspace(-366, 366, 14641), np.linspace(-0.055, 0.055, 6), indexing='ij'); mid = side * (HALF - 0.26); x = np.interp(zz, Z, X) + mid + w; a = (mid + w) / HALF; v, n, t = sheet(np.stack([x, np.interp(zz, Z, Y) + 0.035 * (1 - a ** 2) + 0.006 * N2(x, zz, 1.7) + 0.0045, zz], -1), flip=True)[:3]; m = v[t].mean(1)
         lit = np.mod(m[:, 2] + 1.5 * side, 6.0) < 3.0; worn = N3(m[:, 0], m[:, 2], 0.06) + 0.8 * N4(m[:, 0], m[:, 2], 0.021) + 0.6 * N2(m[:, 0], m[:, 2], 0.9) > -1.15; t = t[lit & worn]; p.add(paint, (v, n, t))
     # The kerb, cast in lengths, some of them out of line.
-    r = np.random.default_rng(3); kerb = lot.plain((0.23, 0.225, 0.215), 0.9, dust=0.18, seed=5)
+    r = np.random.default_rng(3); kerb = KIND('concrete')
     for k, z0 in enumerate(np.arange(-364, 362, 4.0)):
         if r.uniform() < 0.04: continue
-        z = z0 + np.linspace(0.02, 3.98, 60); prof = np.array([(-0.21, -0.35), (-0.20, 0.26), (-0.17, 0.31), (0.0, 0.325), (0.17, 0.31), (0.21, 0.26), (0.22, -0.35)]); s = HALF + 0.72 + r.normal(0, 0.03); lean = r.normal(0, 0.02); q = np.stack([np.stack([np.interp(z, Z, X) + s + a + lean * b, np.interp(z, Z, Y) + b + 0.006 * N3(z, 0 * z + a * 9, 0.13), z], -1) for a, b in prof], 0)
+        z = z0 + np.linspace(0.02, 3.98, 60); prof = np.array([(-0.21, -0.35), (-0.20, 0.26), (-0.17, 0.31), (0.0, 0.325), (0.17, 0.31), (0.21, 0.26), (0.22, -0.35)]); s = HALF + 0.72 + r.normal(0, 0.03); lean = r.normal(0, 0.02); q = np.stack([np.stack([np.interp(z, Z, X) + s + a + lean * b, np.interp(z, Z, Y) + b + 0.004 * N3(z, 0 * z + a * 9, 0.23) + 0.004 * N4(z, 0 * z + b * 9, 0.09), z], -1) for a, b in prof], 0)
         for m in (0, -1): q[:, m, 1] -= 0.01
         p.add(kerb, sheet(q, flip=False)[:3], 1.7)
         for m, way in ((0, 1), (-1, -1)): c = q[:, m]; p.add(kerb, (c, np.tile([0, 0, -1.0 * way], (7, 1)), np.array([(0, i, i + 1)[::way] for i in range(1, 6)])), 1.7)
@@ -156,17 +165,17 @@ def standing():
 def painted_land(h, d, seed):
     """What the land looks like from afar, 0.5 km and more: rock where it is steep, heath, scree, meadows and woods lower down, water where it is level."""
     n = len(h); g = lambda s: gaussian_filter(h, s); gy, gx = np.gradient(gaussian_filter(h, 1.0), d); steep = np.hypot(gx, gy); hollow = g(24 / d if d < 8 else 2) - g(4 / d if d < 8 else 0.8); r = np.random.default_rng(seed); q = lambda *k: lumps(n, seed + 1, *k); fine = gaussian_filter(r.normal(size=(n, n)).astype(np.float32), 0.7); fine /= fine.std(); high = h - LEVEL
-    a, b = q((40, 1), (90, 0.8), (200, 0.6)), lumps(n, seed + 2, (15, 1), (45, 0.7), (400, 0.6)); bands = np.sin(h / 6.5 + 1.2 * a) + 0.6 * np.sin(h / 2.3 + 2 * b); stone = np.float32((0.165, 0.152, 0.138)) * np.exp(0.22 * a + 0.10 * bands + 0.16 * fine)[..., None]; stone = stone * (1 + np.clip(b, -1, 1)[..., None] * np.float32((0.10, 0.0, -0.10)))
+    a, b = q((40, 1), (90, 0.8), (200, 0.6)), lumps(n, seed + 2, (15, 1), (45, 0.7), (400, 0.6)); bands = np.sin(h / 6.5 + 1.2 * a) + 0.6 * np.sin(h / 2.3 + 2 * b); stone = np.float32((0.135, 0.124, 0.108)) * np.exp(0.22 * a + 0.10 * bands + 0.16 * fine)[..., None]; stone = stone * (1 + np.clip(b, -1, 1)[..., None] * np.float32((0.10, 0.0, -0.10)))
     heath = np.float32((0.100, 0.088, 0.034)) * np.exp(0.20 * b + 0.14 * fine)[..., None] * (1 + np.clip(a, -1.4, 1.4)[..., None] * np.float32((0.22, 0.0, -0.10))); meadow = np.float32((0.060, 0.092, 0.024)) * np.exp(0.14 * a + 0.12 * fine)[..., None]; wood = np.float32((0.018, 0.028, 0.012)) * np.exp(0.35 * fine)[..., None]
     low = smooth(-250, -480, high + 60 * a); c = heath * (1 - low[..., None]) + meadow * low[..., None]; w = (smooth(-330, -520, high + 90 * b) * smooth(0.9, 0.6, steep) * smooth(-0.3, 0.4, a + 0.4 * b))[..., None]; c = c * (1 - w) + wood * w
-    rocky = smooth(0.42, 0.95, steep + 0.16 * a + 0.08 * fine + 0.16 * smooth(-100, 500, high))[..., None]; c = c * (1 - rocky) + stone * rocky; scree = (smooth(0.5, 0.75, steep) * smooth(0.95, 0.8, steep) * smooth(0.6, 2.5, hollow))[..., None]; c = c * (1 - 0.7 * scree) + 0.7 * scree * np.float32((0.20, 0.19, 0.175)); snow = (smooth(600, 900, high + 90 * b) * smooth(0.75, 0.5, steep) * smooth(0.8, 2.6, hollow))[..., None]; c = c * (1 - snow) + 0.75 * snow
+    rocky = smooth(0.52, 1.10, steep + 0.16 * a + 0.08 * fine + 0.16 * smooth(-100, 500, high))[..., None]; c = c * (1 - rocky) + stone * rocky; scree = (smooth(0.5, 0.75, steep) * smooth(0.95, 0.8, steep) * smooth(0.6, 2.5, hollow))[..., None]; c = c * (1 - 0.7 * scree) + 0.7 * scree * np.float32((0.20, 0.19, 0.175)); snow = (smooth(800, 1100, high + 90 * b) * smooth(0.75, 0.5, steep) * smooth(0.8, 2.6, hollow))[..., None]; c = c * (1 - snow) + 0.75 * snow
     flat = (gaussian_filter(steep, 1.5) < 0.004) & (d < 8); return np.where(flat[..., None], np.float32((0.010, 0.030, 0.038)), c), flat
 
 
 def valley():
     """The survey's 6 km, less what is modelled nearer; the road goes on in it as a line."""
     n = len(WIDE); d = 2.0; at = (np.arange(n) - (n - 1) / 2) * d; h = WIDE; c, water = painted_land(h, d, 41); line = np.zeros((n, n), np.float32); u, v = lie(LINE[:, 0], LINE[:, 1]); cv2.polylines(line, [np.int32(np.stack([(COLUMN - u / 2) * 16, (ROW + v / 2) * 16], 1))], False, 1.0, 3, cv2.LINE_AA, 4)
-    c = c * (1 - 0.85 * line[..., None]) + 0.85 * line[..., None] * 0.17; k = 4096; big = lambda a, f=cv2.INTER_CUBIC: cv2.resize(a, (k, k), interpolation=f); m = maps(h, d, gaussian_filter(h, 2.2), np.zeros((n, n), np.float32), np.clip(big(c.astype(np.float32)), 0.002, 1)); rough = np.zeros((n, n, 3), np.uint8); rough[..., 1] = np.where(water, 12, 235); m['rough'] = glb.png(cv2.resize(rough, (2048, 2048), interpolation=cv2.INTER_AREA)); m['normal'] = glb.png(cv2.resize(cv2.imdecode(np.frombuffer(m['normal'], np.uint8), 1)[..., ::-1], (2048, 2048), interpolation=cv2.INTER_AREA))
+    c = c * (1 - 0.85 * line[..., None]) + 0.85 * line[..., None] * 0.17; k = 4096; big = lambda a, f=cv2.INTER_CUBIC: cv2.resize(a, (k, k), interpolation=f); m = maps(h, d, gaussian_filter(h, 2.2), np.zeros((n, n), np.float32), np.clip(big(c.astype(np.float32)), 0.002, 1)); rough = np.zeros((n, n, 3), np.uint8); rough[..., 1] = np.where(water, 12, 235); m['rough'] = glb.png(cv2.resize(rough, (2048, 2048), interpolation=cv2.INTER_AREA)); m['normal'] = glb.png(cv2.resize(cv2.imdecode(np.frombuffer(m['normal'], np.uint8), 1)[..., ::-1], (k, k), interpolation=cv2.INTER_CUBIC))
     w = np.linspace(-1, 1, 1500); row, col = ROW + (0.35 * w + 0.65 * w ** 3) * 1536 * 1.02 + 0, COLUMN + (0.35 * w + 0.65 * w ** 3) * 1536 * 1.42; row, col = (np.unique(np.clip(q, 0, n - 1)) for q in (row, col)); cc, rr = np.meshgrid(col, row); y = map_coordinates(gaussian_filter(h, 0.6), [rr, cc], order=1) - LEVEL; u, v = -(cc - COLUMN) * 2, (rr - ROW) * 2; x, z = u * CO - v * SI, v * CO + u * SI
     p, nn, t, uv = sheet(np.stack([x, y, z], -1), np.stack([(cc + 0.5) / n, (rr + 0.5) / n], -1)); 
     if nn[:, 1].mean() < 0: nn, t = -nn, t[:, ::-1]
@@ -184,7 +193,10 @@ def far():
 def peak(x, z, fine=True):
     """A tooth of rock, its top at the origin and 12 m high, on the survey's summit."""
     sx, sz, sy = standing(); y = relief_at(x + sx, z + sz, False) - sy; r = np.hypot(x * 0.95 + 0.15 * z, z * 0.72 + 0.8 * np.maximum(z, 0) * 0.6) * (1 + 0.20 * N1(x, z, 6)); tooth = -0.10 - 0.85 * np.maximum(r - 0.55, 0) ** 1.12 + 1.5 * smooth(0.8, 3, r) * smooth(8, 3, r) * (z < 0); y = y - 8.0; k = 2.0; w = np.clip(0.5 + 0.5 * (tooth - y) / k, 0, 1); y = y * (1 - w) + tooth * w + k * w * (1 - w)
-    a, ca = facets(x, z, 2.6, 11, 2.4, 0.3); b, cb = facets(x, z, 0.95, 12, 2.0, 0.45); big, cc = facets(x, z, 8, 14, 1.6, 0.3); m = smooth(0.5, 2.4, r); y = y + m * (0.55 * a - 0.25 * ca + 0.22 * b - 0.08 * cb) + 1.1 * big * smooth(3, 9, r) - 0.7 * cc * smooth(3, 9, r) + 0.6 * N2(x, z, 14) * smooth(6, 20, r)
+    a, ca = facets(x, z, 2.6, 11, 2.4, 0.3); b, cb = facets(x, z, 0.95, 12, 2.0, 0.45); big, cc = facets(x, z, 8, 14, 1.6, 0.3)
+    if np.ndim(x) == 2: a, ca, big, cc = (gaussian_filter(q, 1.6) for q in (a, ca, big, cc))
+    m = smooth(0.5, 2.4, r); y = y + m * (0.55 * a - 0.25 * ca + 0.22 * b - 0.08 * cb) + 1.1 * big * smooth(3, 9, r) - 0.7 * cc * smooth(3, 9, r) + 0.6 * N2(x, z, 14) * smooth(6, 20, r)
+    if fine and np.ndim(x) == 2: y = y * (1 - smooth(4, 6, r)) + gaussian_filter(y, 2.2) * smooth(4, 6, r)
     if fine: c, q = facets(x, z, 0.30, 13, 1.7, 0.3); y = y + 0.055 * c - 0.02 * q + 0.018 * N3(x, z, 0.16)
     return y, 0.55 + N1(x, z, 7) + 0.5 * N2(x, z, 2.1), r
 
@@ -199,31 +211,33 @@ def summit():
 def wall(u, v, side):
     """How far a wall of the gap stands off its plane at `u` metres along it (towards +z) and height `v`: blocks, ledges, overhangs, gutters."""
     k = 70 + 9 * side; big = 4.2 * N1(u, v * 0.55, 34 + k * 0) * 0.8 + 1.9 * N2(u, v * 0.6, 13); a, ca = facets(u, v, 9.0, k, 0.55, 0.15 * side); b, cb = facets(u, v, 3.1, k + 1, 0.7, 0.2); c, cc = facets(u, v, 1.0, k + 2, 0.8, 0.1); d, _ = facets(u, v, 0.33, k + 3, 0.8, 0.3)
-    layers = 0.35 * np.sin(v / 1.9 + 0.9 * N1(u, v, 20)) + 0.12 * np.sin(v / 0.55 + 1.6 * N2(u, v, 9)); return big + 1.15 * a - 0.8 * ca + 0.42 * b - 0.22 * cb + 0.15 * c - 0.06 * cc + 0.045 * d + 0.35 * layers + 0.02 * N3(u, v, 0.25)
+    # Between blocks it steps, over half a metre at least, or the sheet's own cells would show there.
+    if np.ndim(u) == 2: a, ca, b, cb, c, cc = (gaussian_filter(q, s) for q, s in ((a, 2.6), (ca, 2.0), (b, 1.8), (cb, 1.5), (c, 1.0), (cc, 1.0)))
+    layers = 0.35 * np.sin(v / 1.9 + 0.9 * N1(u, v, 20)) + 0.12 * np.sin(v / 0.55 + 1.6 * N2(u, v, 9)); slab = 0.25 + 0.75 * smooth(0.2, 0.9, N2(u, v, 8) + 0.5 * N3(u, v, 3)); return big + 1.0 * a - 0.5 * ca + 0.20 * b * slab + (0.09 * c + 0.02 * d) * slab + 0.22 * layers + 0.03 * N3(u, v, 1.3) + 0.012 * N4(u, v, 0.4)
 
 
 GAP = dict(near=-34.0, far=58.0, low=-330.0, high=62.0)
 def gorge():
-    """Two walls that face each other over the origin, about 24 m apart, the right one (+x) with a spur grown over with grass far below; each has one picture for
+    """Two walls that face each other over the origin, about 28 m apart, the right one (+x) with a spur grown over with grass far below; each has one picture for
     80 m of it about the eye and another for what is below."""
     p = Parts(); read = lambda f: cv2.imread(f'{TEXTURES}/rock_face_03/{f}.jpg')[..., ::-1]; colour = ((read('color') / 255.0) ** 2.2).astype(np.float32); grey = colour.mean(2, keepdims=True) / colour.mean(); bump = cv2.cvtColor(read('arm')[..., ::-1], cv2.COLOR_BGR2GRAY)
     def picture(u0, u1, v0, v1, side, n=4096):
         """The wall's own colours over that part of it: grey gneiss in bands, dark where water runs down it, pale where it broke lately, green where plants hold."""
         s = lambda size: (np.linspace(v1, v0, n)[:, None] / size % 1 * 4096, np.linspace(u0, u1, n)[None] / size % 1 * 4096); (r, c) = s(7.3); t = grey[r.astype(int) % 4096, c.astype(int) % 4096]; m = n // 4; v, u = np.meshgrid(np.linspace(v1, v0, m), np.linspace(u0, u1, m), indexing='ij'); up = lambda a: cv2.resize(a.astype(np.float32), (n, n), interpolation=cv2.INTER_CUBIC)[..., None]
         streak = smooth(0.15, 1.1, N1(u, v * 0.06, 2.6) + 0.7 * N2(u, v * 0.10, 0.9) + 0.5 * N3(u, v, 30)); band = 0.5 * N2(u * 0.18, v, 4.5) + 0.35 * N3(u * 0.2, v, 1.3) + 0.35 * N1(u, v, 15); fresh = smooth(0.9, 1.4, N4(u, v, 7) + 0.4 * N3(u, v, 2)); grown = smooth(0.7, 1.5, N1(u * 0.6, v, 5) + 0.6 * N2(u, v, 1.4) + 0.5 * smooth(-30, -120, v))
-        base = np.float32((0.150, 0.138, 0.126)) * np.exp(up(0.55 * band)); base = base * (1 + up(np.clip(N4(u, v, 11), -1, 1)) * np.float32((0.12, 0.0, -0.12))); base = base * (1 - 0.62 * up(streak)) * t ** 1.15; base = base * (1 - 0.45 * up(fresh)) + 0.45 * up(fresh) * np.float32((0.27, 0.235, 0.20)) * t; base = base * (1 - 0.6 * up(grown)) + 0.6 * up(grown) * np.float32((0.060, 0.074, 0.022)) * t ** 0.5; wet = up(streak)[..., 0]
+        base = np.float32((0.215, 0.200, 0.185)) * np.exp(up(0.55 * band)); base = base * (1 + up(np.clip(N4(u, v, 11), -1, 1)) * np.float32((0.12, 0.0, -0.12))); base = base * (1 - 0.74 * up(streak)) * t ** 1.15; base = base * (1 - 0.45 * up(fresh)) + 0.45 * up(fresh) * np.float32((0.36, 0.325, 0.29)) * t; base = base * (1 - 0.6 * up(grown)) + 0.6 * up(grown) * np.float32((0.060, 0.074, 0.022)) * t ** 0.5; wet = up(streak)[..., 0]
         rough = np.zeros((n // 2, n // 2, 3), np.uint8); rough[..., 1] = np.clip(0.92 - 0.42 * cv2.resize(wet, (n // 2, n // 2)), 0.1, 1) * 255; b = bump[r.astype(int) % 4096, c.astype(int) % 4096].astype(np.float32) / 255; b = b - cv2.GaussianBlur(b, (0, 0), 40); return {'color': glb.png(glb.srgb(np.clip(base, 0.003, 1))), 'normal': relief(b, 14.0), 'rough': glb.png(rough)}
     for side in (-1, 1):
         for v0, v1, nv, nu in ((-34.0, GAP['high'], 900, 900), (GAP['low'], -33.9, 620, 420)):
-            u, v = np.meshgrid(np.linspace(GAP['near'], GAP['far'], nu), np.linspace(v0, v1, nv)); base = 12.0 - 0.055 * np.minimum(v, 0) * (side < 0) + 0.05 * np.maximum(v, 0) + 8.5 * smooth(-8, -34, u) - 7.0 * smooth(16, 46, u) + (0.12 * np.minimum(v + 45, 0) * -1 if side > 0 else 0); x = side * (base - wall(u, v, side)); q = sheet(np.stack([x, v, u], -1), np.stack([(u - GAP['near']) / (GAP['far'] - GAP['near']), (v1 - v) / (v1 - v0)], -1), flip=side > 0)
+            u, v = np.meshgrid(np.linspace(GAP['near'], GAP['far'], nu), np.linspace(v0, v1, nv)); base = 14.0 - 0.055 * np.minimum(v, 0) * (side < 0) + 0.05 * np.maximum(v, 0) + 15.0 * smooth(-3, -34, u) - 9.0 * smooth(16, 46, u) + (0.12 * np.minimum(v + 45, 0) * -1 if side > 0 else 0); x = side * (base - wall(u, v, side)); q = sheet(np.stack([x, v, u], -1), np.stack([(u - GAP['near']) / (GAP['far'] - GAP['near']), (v1 - v) / (v1 - v0)], -1), flip=side > 0)
             n_ = q[1]
             if (n_[:, 0] * -side).mean() < 0: q = (q[0], -n_, q[2][:, ::-1], q[3])
             p.add(picture(GAP['near'], GAP['far'], v0, v1, side), q)
         # Over the brink the ground goes on, level and mossy.
-        u = np.linspace(GAP['near'], GAP['far'], 300); top = 12.0 + 0.05 * GAP['high'] + 8.5 * smooth(-8, -34, u) - 7.0 * smooth(16, 46, u) - wall(u, 0 * u + GAP['high'], side); w = np.linspace(0, 1, 60)[:, None] ** 2 * 40; x = side * (top + w); y = GAP['high'] + 0 * x + 0.8 * N2(x, u + 0 * x, 9) * np.minimum(w, 1) + 0.05 * w; cover(p, x, y, u + 0 * x, lambda m, n: (('heath',), np.zeros(len(m), int)))
+        u = np.linspace(GAP['near'], GAP['far'], 300); top = 14.0 + 0.05 * GAP['high'] + 15.0 * smooth(-3, -34, u) - 9.0 * smooth(16, 46, u) - wall(u, 0 * u + GAP['high'], side); w = np.linspace(0, 1, 60)[:, None] ** 2 * 40; x = side * (top + w); y = GAP['high'] + 0 * x + 0.8 * N2(x, u + 0 * x, 9) * np.minimum(w, 1) + 0.05 * w; cover(p, x, y, u + 0 * x, lambda m, n: (('heath',), np.zeros(len(m), int)))
     # The spur.
-    u, v = np.meshgrid(np.linspace(-1, 1, 420), np.linspace(-1, 1, 420)); x, z = 62 + 60 * u, -70 + 95 * v; y = -58 - 0.95 * np.abs(x - 58 - 0.25 * (z + 60)) - 1.1 * np.maximum(-(z + 105), 0) + 5 * N1(x, z, 26) + 2.2 * N2(x, z, 8) + 2.0 * facets(x, z, 7, 90, 1.7, 0.4)[0]
-    def kinds(m, n): return ('slabs', 'heath'), np.where((n[:, 1] < 0.60) | (N2(m[:, 0], m[:, 2], 9) > 0.7), 0, 1)
+    w = np.linspace(-1, 1, 1100); w = 0.35 * w + 0.65 * w ** 3; u, v = np.meshgrid(w, w); x, z = 95 + 560 * u, -90 + 620 * v; near = np.hypot(x - 60, z + 60); y = -70 - 1.15 * np.abs(x - 75 - 0.30 * (z + 60) - 30 * N1(z, 0 * z, 140)) - 0.75 * np.maximum(-(z + 95), 0) - 0.3 * np.maximum(z + 40, 0) + 26 * N2(x, z, 120) + 11 * N1(x, z, 45) + 4 * N3(x, z, 16) + 1.6 * N2(x, z, 6) + 4.0 * facets(x, z, 15, 90, 1.7, 0.4)[0] + 1.2 * facets(x, z, 5, 91, 1.7, 0.4)[0]
+    def kinds(m, n): return ('slabs', 'meadow'), np.where((n[:, 1] < 0.62 + 0.10 * N2(m[:, 0], m[:, 2], 25)) | (N2(m[:, 0], m[:, 2], 19) + 0.6 * N3(m[:, 0], m[:, 2], 6) > 0.45), 0, 1)
     cover(p, x, y, z, kinds); p.write('gorge')
 
 

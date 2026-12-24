@@ -4,6 +4,7 @@ const Stage = @import("stage.zig").Stage;
 const snow = @import("snow.zig");
 const sea = @import("sea.zig");
 const dirt = @import("dirt.zig");
+const fjord = @import("fjord.zig");
 const land = @import("land.zig");
 const air = @import("air.zig");
 const dark = @import("dark.zig");
@@ -65,14 +66,14 @@ pub const all = [_]Shot{
     .{ .name = "ramp_rider", .from = 3361, .fov = 60, .bend = 0.2, .build = dirt.rampRider },
     .{ .name = "ramp_foot", .from = 3400, .fov = 105, .bend = 0.45, .build = dirt.rampFoot },
     .{ .name = "ramp_wide", .from = 3434, .fov = 97, .bend = 0.45, .build = dirt.rampWide },
-    .{ .name = "road_rider", .from = 3487, .fov = 97, .bend = 0.45, .build = land.roadRider },
-    .{ .name = "smoke_summit", .from = 3514, .fov = 115, .bend = 0.5, .build = land.smokeSummit },
+    .{ .name = "road_rider", .from = 3487, .fov = 97, .bend = 0.45, .build = fjord.roadRider },
+    .{ .name = "smoke_summit", .from = 3514, .fov = 115, .bend = 0.5, .build = fjord.smokeSummit },
     .{ .name = "town_alley", .from = 3614, .fov = 125, .bend = 0.6, .build = land.townAlley },
-    .{ .name = "gorge_drop", .from = 3705, .fov = 135, .bend = 0.68, .build = land.gorgeDrop },
+    .{ .name = "gorge_drop", .from = 3705, .fov = 135, .bend = 0.68, .build = fjord.gorgeDrop },
     .{ .name = "whale_below", .from = 3846, .fov = 90, .bend = 0.35, .build = sea.whaleBelow },
     .{ .name = "whale_breach", .from = 3895, .fov = 90, .bend = 0.35, .build = sea.whaleBreach },
-    .{ .name = "wingsuit_road", .from = 4089, .fov = 115, .bend = 0.5, .build = land.wingsuitRoad },
-    .{ .name = "road_pass", .from = 4165, .fov = 125, .bend = 0.6, .build = land.roadPass },
+    .{ .name = "wingsuit_road", .from = 4089, .fov = 115, .bend = 0.5, .build = fjord.wingsuitRoad },
+    .{ .name = "road_pass", .from = 4165, .fov = 125, .bend = 0.6, .build = fjord.roadPass },
     .{ .name = "balloon_goal", .from = 4216, .fov = 100, .bend = 0.45, .build = air.balloonGoal },
     .{ .name = "balloon_pitch", .from = 4284, .fov = 97, .bend = 0.45, .build = air.balloonPitch },
     .{ .name = "forest_pool", .from = 4329, .fov = 125, .bend = 0.6, .build = sea.forestPool },

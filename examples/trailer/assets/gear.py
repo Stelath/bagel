@@ -74,13 +74,16 @@ def moving(name, group, keep, pose, ease, levels):
     return o
 
 
-def garment(name, keep, pose, ease, pins, stiff, puff, levels=2, bend=0.6, mass=0.25):
-    """Cloth over the body, thrown into folds by moving into `pose`; `pins(p)` is how much of point `p` goes with the body."""
+def garment(name, keep, pose, ease, pins, stiff, puff, levels=2, bend=0.6, mass=0.25, trims=()):
+    """Cloth over the body, thrown into folds by moving into `pose`; `pins(p)` is how much of point `p` goes with the body; cut off beyond
+    each of `trims`, a point at rest and the way that falls away."""
     clear(); scene = bpy.context.scene; scene.frame_start, scene.frame_end = 1, MOVE + SETTLE
     under = moving('body', 'helper-tights', lambda i: True, pose, lambda i: 0.004, 1)
     under.modifiers.new('c', 'COLLISION'); under.collision.thickness_outer = 0.004; under.collision.cloth_friction = 12
     o = moving(name, 'helper-tights', keep, pose, ease, levels)
-    rest = np.array([v.co[:] for v in o.data.vertices])
+    b = bmesh.new(); b.from_mesh(o.data)
+    for at, way in trims: bmesh.ops.bisect_plane(b, geom=b.verts[:] + b.edges[:] + b.faces[:], plane_co=at, plane_no=way, dist=0.002, clear_outer=True); bmesh.ops.remove_doubles(b, verts=[v for v in b.verts if v.is_boundary], dist=0.005)
+    b.to_mesh(o.data); b.free(); rest = np.array([v.co[:] for v in o.data.vertices])
     group = o.vertex_groups.new(name='pin'); held = 0
     for i, p in enumerate(rest):
         w = pins(p)
@@ -266,7 +269,7 @@ def cockpit(bar, grip, lever, thick):
     t = np.linspace(0, 1, 15); run = lambda s: [at(s * (a + (b - a) * q), -far * (0.72 + 0.34 * np.sin(np.pi * min(q * 1.25, 1)) - 0.10 * q), -0.003 - 0.004 * q) for q in t]
     out['levers'] = solid([blade(run(s), k * (0.0165 - 0.0045 * t + 0.0060 * np.exp(-((t - 0.965) / 0.03) ** 2)), k * (0.0085 - 0.002 * t + 0.0085 * np.exp(-((t - 0.965) / 0.03) ** 2))) for s in sides], subdivide=1)
     pots = [q for s in sides for q in (pipe([at(s * (a - 0.018)), at(s * (a + 0.006))], 0.021 * k, 20), box(at(s * (a - 0.004), -0.45 * far), (0.022 * k, 0.75 * far, 0.017 * k)), pipe([at(s * (a - 0.006), 0.020 * k, 0.010), at(s * (a - 0.006), 0.020 * k, -0.012)], 0.0035, 6), pipe([at(s * (a + 0.002), -0.76 * far, 0.013 * k), at(s * (a + 0.002), -0.76 * far, -0.016 * k)], 0.0055 * k, 12))]
-    for s in sides[1:] if thick > 0.017 else sides: pots += [box(at(s * (a - 0.030), -0.022, 0.024 * k), (0.056 * k, 0.034 * k, 0.026 * k)), box(at(s * (a - 0.030), -0.022, 0.039 * k), (0.060 * k, 0.038 * k, 0.005))] + [pipe([at(s * (a - 0.030 + 0.021 * e), -0.022, 0.040 * k), at(s * (a - 0.030 + 0.021 * e), -0.022, 0.0445 * k)], 0.0032, 6) for e in sides]
+    for s in sides[1:] if thick > 0.017 else sides: pots += [*([box(at(s * (a - 0.030), -0.022, 0.024 * k), (0.056 * k, 0.034 * k, 0.026 * k)), box(at(s * (a - 0.030), -0.022, 0.039 * k), (0.060 * k, 0.038 * k, 0.005))] if thick > 0.017 else [pipe([at(s * (a + 0.010 - q), -0.030 + 0.25 * max(q - 0.03, 0), 0.012 - 0.1 * q) for q in (0.0, 0.004, 0.012, 0.055, 0.075, 0.082, 0.084)], [0.007, 0.0115, 0.013, 0.013, 0.0115, 0.008, 0.004], 18)])] + [pipe([at(s * (a - 0.030 + 0.021 * e), -0.022, 0.040 * k), at(s * (a - 0.030 + 0.021 * e), -0.022, 0.0445 * k)], 0.0032, 6) for e in sides if thick > 0.017]
     if thick > 0.017: pots += [pipe([at(-0.268), at(-0.283)], 0.0275, 24), box(at(-0.276, -0.026, -0.004), (0.015, 0.030, 0.022)), box(at(0.222, 0.004, 0.006), (0.020, 0.040, 0.040)), pipe([at(0.222, 0.026, 0.012), at(0.222, 0.030, 0.012)], 0.007, 14)]
     out['pots'] = solid(pots, bevel=0.0022)
     x = np.concatenate([[grip[0], grip[0] + 0.004, grip[0] + 0.005], np.linspace(grip[0] + 0.006, grip[1] - 0.006, 130), [grip[1] - 0.005, grip[1] - 0.003, grip[1]]]); r = np.full(len(x), thick); r[3:-3] += 0.0011 * (np.mod((x[3:-3] - grip[0]) / 0.0052, 1) < 0.55) * (np.abs(x[3:-3] - np.mean(grip)) < 0.42 * np.ptp(grip)); r[:3] = [thick * 1.45, thick * 1.5, thick * 1.05]; r[-3:] = [thick * 1.12, thick * 1.2, thick * 1.1]
@@ -452,7 +455,7 @@ def cycle():
     p['pedals'] = solid([box((0.135 * s, 0.06 + 0.17 * s, 0.34 + 0.02 * s), (0.10, 0.10, 0.016)) for s in (1, -1)], bevel=0.003)
     save('cycle', **p)
     s_, c_ = np.sin(np.radians(24)), np.cos(np.radians(24)); down = np.array([0, -s_, -c_]); fwd = np.array([0, -c_, s_]); q = {}; legs = [np.array([0.068 * s, 0, 0]) + 0.03 * fwd for s in (1, -1)]
-    q['tubes'] = solid([pipe([l + 0.15 * down, l + 0.40 * down], 0.0175, 16) for l in legs]); q['legs'] = solid([pipe([l + 0.34 * down, l + 0.36 * down, l + 0.64 * down], [0.027, 0.025, 0.021], 18) for l in legs] + [pipe([l + 0.42 * down + 0.02 * fwd for l in legs][:1] + [0.40 * down + 0.075 * fwd] + [legs[1] + 0.42 * down + 0.02 * fwd], 0.016, 14)] + [box(0.14 * down + 0.03 * fwd, (0.175, 0.055, 0.045), np.stack([[1, 0, 0], -fwd, -down], 1))], bevel=0.004)
+    q['tubes'] = solid([pipe([l + 0.15 * down, l + 0.40 * down], 0.0175, 16) for l in legs]); q['legs'] = solid([pipe([l + 0.34 * down, l + 0.36 * down, l + 0.64 * down], [0.027, 0.025, 0.021], 18) for l in legs] + [pipe([l + 0.42 * down + 0.02 * fwd for l in legs][:1] + [0.40 * down + 0.075 * fwd] + [legs[1] + 0.42 * down + 0.02 * fwd], 0.016, 14)] + [loft([[np.array([x, 0, 0]) + (0.145 - 0.012 * np.cos(x * 23)) * down + (0.030 * smooth(abs(x) / 0.06) - 0.004) * fwd + a * np.cos(q) * fwd + b * np.sin(q) * down for q in np.linspace(0, 2 * np.pi, 17)] for x, a, b in ((-0.092, 0.012, 0.012), (-0.088, 0.024, 0.021), (-0.068, 0.029, 0.025), (-0.045, 0.024, 0.021), (-0.02, 0.026, 0.020), (0.02, 0.026, 0.020), (0.045, 0.024, 0.021), (0.068, 0.029, 0.025), (0.088, 0.024, 0.021), (0.092, 0.012, 0.012))])], bevel=0.0, subdivide=1)
     bar = cycle_bar
     q['bar'] = solid([pipe([bar(x) for x in np.linspace(-0.395, 0.395, 41)], [0.0165 - 0.0055 * smooth((abs(x) - 0.03) / 0.10) for x in np.linspace(-0.395, 0.395, 41)], 16), pipe([(0, 0.0, 0.0), (0, 0.0, 0.05)], 0.020, 16), box((0, -0.02, 0.052), (0.05, 0.075, 0.042))], bevel=0.003)
     q |= cockpit(bar, (0.264, 0.396), (0.236, 0.345, 0.046), 0.0155)

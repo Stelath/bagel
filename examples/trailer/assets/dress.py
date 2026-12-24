@@ -166,11 +166,20 @@ def motorbike(name, base, dark, bright, seat, frame, rim, number, words):
 def bicycle(name, frame, fork):
     m, f, w = load('cycle'), load('cycle_steer'), load('cycle_wheel'); paint, alloy, grip = made(frame, 'hard', 0.22), made((0.03, 0.03, 0.032), 'hard', 0.35, 0.8), made((0.02, 0.02, 0.022), 'hide', 0.75)
     glb.write(f'{OUT}/{name}.glb', [part(m['frame'], paint, 0.5), part(m['post'], alloy, 0.3), part(m['saddle'], made(BLACK, 'hide', 0.5), 0.1), part(m['drive'], steel, 0.2), part(m['pedals'], alloy, 0.2)])
-    glb.write(f'{OUT}/{name}_steer.glb', [part(f['tubes'], made((0.5, 0.36, 0.14), 'hard', 0.12, 1.0), 0.3), part(f['legs'], made(fork, 'hard', 0.25), 0.4), part(f['bar'], alloy, 0.3), part(f['levers'], alloy, 0.2), part(f['pots'], dark_metal, 0.2), part(f['grips'], grip, 0.05), part(f['cables'], rubber, 0.05)])
+    glb.write(f'{OUT}/{name}_steer.glb', [part(f['tubes'], made((0.055, 0.050, 0.046), 'hard', 0.12, 1.0), 0.3), part(f['legs'], made(fork, 'hard', 0.25), 0.4), part(f['bar'], alloy, 0.3), part(f['levers'], alloy, 0.2), part(f['pots'], dark_metal, 0.2), part(f['grips'], grip, 0.05), part(f['cables'], rubber, 0.05)])
     glb.write(f'{OUT}/{name}_wheel.glb', [part(w['tyre'], made((0.030, 0.028, 0.026), 'hide', 0.85), 0.1), part(w['rim'], alloy, 0.3), part(w['spokes'], steel, 0.2), part(w['hub'], alloy, 0.2), part(w['disc'], steel, 0.2)])
 
 
+def road_bicycle(name, frame):
+    m, f, w = load('road_bike'), load('road_bike_steer'), load('road_bike_wheel'); paint, black, tape, metal = made(frame, 'hard', 0.16), made((0.02, 0.02, 0.022), 'hard', 0.32), made((0.022, 0.022, 0.024), 'hide', 0.8), made((0.45, 0.45, 0.46), 'hard', 0.28, 1.0)
+    glb.write(f'{OUT}/{name}.glb', [part(m['frame'], paint, 0.5), part(m['post'], black, 0.3), part(m['saddle'], made((0.03, 0.03, 0.03), 'hide', 0.55), 0.1), part(m['drive'], metal, 0.2), part(m['pedals'], black, 0.2)])
+    glb.write(f'{OUT}/{name}_steer.glb', [part(f['legs'], paint, 0.4), part(f['stem'], black, 0.3), part(f['bar'], tape, 0.05), part(f['hoods'], rubber, 0.05), part(f['levers'], metal, 0.2), part(f['cables'], rubber, 0.05)])
+    glb.write(f'{OUT}/{name}_wheel.glb', [part(w['tyre'], made((0.022, 0.022, 0.023), 'hide', 0.75), 0.1), part(w['rim'], black, 0.3), part(w['spokes'], metal, 0.2), part(w['hub'], black, 0.2), part(w['disc'], metal, 0.2)])
+
+
 if __name__ == '__main__':
+    if sys.argv[3:]: every = glb.write; glb.write = lambda path, parts: every(path, parts) if any(n in path.rsplit('/', 1)[1] for n in sys.argv[3:]) else None
+    road_bicycle('road_bike', (0.45, 0.010, 0.012))
     ski('ski_blue', made((0.05, 0.13, 0.42), 'hard', 0.28), made(BLACK, 'hard', 0.4))
     ski('ski_dark', made((0.016, 0.017, 0.02), 'hard', 0.3), made((0.4, 0.4, 0.38), 'hard', 0.4))
     ski('ski_wood', surface(f'{OUT}/../textures', 'walnut_veneer', tint=(0.62, 0.42, 0.32), gamma=1.5, rough=0.6), made(BLACK, 'hard', 0.4))
