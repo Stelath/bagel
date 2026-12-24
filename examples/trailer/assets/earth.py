@@ -113,7 +113,10 @@ def hump():
         track = sum(ruts(x, z, side_way(z) + k + 0.20 * N4(x * 0, z, 14 + i), 0.11, 0.016 + 0.010 * np.clip(N1(x, z, 4 + i), -1, 1)) for i, k in enumerate((-1.1, -0.85, -0.1, 0.75, 1.0))) * trod; h = h + track + 0.05 * N1(x, z, 1.7) * (1 - 0.7 * trod) + 0.08 * N2(x, z, 2.6) * (bare < 0)
         # Rills down the loose slopes, and what rolled down them.
         return h + loose * (0.09 * N1(x, z, 1.4) + 0.06 * np.abs(N2(x, z, 0.5))) * (1 - 0.8 * smooth(1.6, 1.1, np.abs(x + 0.3)) * (z > LIP + 0.4)), bare
-    shape.parts = parts; r = np.random.default_rng(2); h = lambda x, z: shape(x, z)[0]; grassy = lambda x, z: shape(x, z)[1] < 0; off = lambda x, z: side_way(z) - 2.1 - x
+    shape.parts = parts; r = np.random.default_rng(2); h = lambda x, z: shape(x, z)[0]
+    # His eye clears the ground all the way.
+    q = np.array([hump_path(t)[1] for t in range(77)]); assert (q[:, 1] - h(q[:, 0], q[:, 2])).min() > 1.2
+    grassy = lambda x, z: shape(x, z)[1] < 0; off = lambda x, z: side_way(z) - 2.1 - x
     # Scrub so close that no ground shows, each bush as far from the next as it is wide; where it stands by the rider it was picked.
     spots = []
     for x, z in np.stack([3 + 70 * r.uniform(size=9000) ** 1.4, r.uniform(-120, 6, 9000)], 1):
@@ -121,8 +124,8 @@ def hump():
         if all((x - a) ** 2 + (z - b) ** 2 > (1.45 + 0.03 * x) ** 2 for a, b in spots): spots.append((x, z))
     x, z = np.array(spots).T; k = r.choice([PLANTS.index(q) for q in ('lucida_a', 'lucida_a', 'lucida_b', 'lucida_b', 'lucida_c', 'karoo_l')], len(x)); wood = np.stack([k.astype(float), x, h(x, z) - 0.25, z, r.uniform(1.5, 2.5, len(x)), r.uniform(0, 360, len(x))], 1)
     verge = lambda x, z: grassy(x, z) & (off(x, z) > -0.4); bloom = lambda x, z: verge(x, z) * smooth(14, 6, off(x, z)) * (0.35 + 0.65 * smooth(-0.6, 0.6, N1(x, z, 6)))
-    return p, shape, 260, [beyond(r, p, 32000, 260, 650), wood, scattered(r, 46000, (-32, 18, -90, 4), h, lambda x, z: verge(x, z) * smooth(20, 10, off(x, z)) * 0.85 + 0.35 * (grassy(x, z) & (x > 0)), ['hay_e', 'hay_d', 'hay_e', 'hay_d', 'grass_mid_a'], (1.4, 2.8)),
-        scattered(r, 26000, (-28, 2, -100, 4), h, bloom, ['mustard_a', 'mustard_b'], (1.1, 1.8)), scattered(r, 1300, (-60, -12, -110, 8), h, lambda x, z: smooth(9, 14, off(x, z) + 2.5 * N2(x, z, 7)) * 0.75, ['karoo_m', 'karoo_s', 'lucida_c', 'lucida_e', 'karoo_l'], (0.7, 1.5)), scattered(r, 3000, (-125, 125, -128, 60), h, lambda x, z: (np.hypot(x + 4, 0.5 * (z + 50)) > 46) * np.where(x > 0, 0.85, 0.3 * smooth(-0.8, 0.5, N1(x, z, 26))), ['karoo_l', 'oak', 'karoo_m'], (0.8, 1.6))]
+    return p, shape, 260, [beyond(r, p, 20000, 260, 650), wood, scattered(r, 36000, (-32, 18, -90, 4), h, lambda x, z: verge(x, z) * smooth(20, 10, off(x, z)) * 0.85 + 0.9 * (grassy(x, z) & (x > 0)), ['hay_e', 'hay_d', 'hay_e', 'hay_d', 'grass_mid_a'], (1.4, 2.8)),
+        scattered(r, 26000, (-28, 2, -100, 4), h, bloom, ['mustard_a', 'mustard_b'], (1.1, 1.8)), scattered(r, 700, (6, 17, -34, 2), h, lambda x, z: 0.8 * grassy(x, z), ['karoo_s', 'lucida_c', 'lucida_e'], (0.4, 0.8)), scattered(r, 1300, (-60, -12, -110, 8), h, lambda x, z: smooth(9, 14, off(x, z) + 2.5 * N2(x, z, 7)) * 0.75, ['karoo_m', 'karoo_s', 'lucida_c', 'lucida_e', 'karoo_l'], (0.7, 1.5)), scattered(r, 3000, (-125, 125, -128, 60), h, lambda x, z: (np.hypot(x + 4, 0.5 * (z + 50)) > 46) * np.where(x > 0, 0.85, 0.3 * smooth(-0.8, 0.5, N1(x, z, 26))), ['karoo_l', 'oak', 'karoo_m'], (0.8, 1.6))]
 
 
 def loose_earth(out, shape):
@@ -134,18 +137,18 @@ def loose_earth(out, shape):
     read = lambda name: cv2.GaussianBlur(cv2.imread(f'{TEXTURES}/{name}/disp.jpg', 0).astype(np.float32) / 255, (0, 0), 6); high = lambda name, wide: cv2.remap(read(name), np.float32(np.mod(x / wide, 1) * 4095), np.float32(np.mod(along / wide, 1) * 4095), cv2.INTER_LINEAR)
     e = 0.34 * N3(x, z * 0.5, 0.8) + 0.12 * N4(x, z * 0.5, 0.16); crumb, stony, trod = high('brown_mud_dry', 1.9), high('rocks_ground_02', 2.6), high('dirt_floor', 2.07)
     # Where one stuff goes over into the next, the higher crumbs of each show first.
-    down = smooth(2.4, 0.6, np.abs(x - 1.0) + 1.6 * e) * smooth(-32.5, -35, z) * 0.55; ridden = np.maximum.reduce([smooth(2.1, 1.3, np.abs(t) + e) * smooth(0.25, -0.05, heap), smooth(1.7, 0.8, np.abs(x + 0.3) + 2 * e) * (a > b) * smooth(LIP + 0.2, LIP + 0.9, z), down])
+    down = smooth(2.4, 0.6, np.abs(x - 1.0) + 1.6 * e) * smooth(-32.5, -35, z) * 0.55; ridden = np.maximum.reduce([smooth(2.1, 1.3, np.abs(t) + e) * smooth(0.25, -0.05, heap), 0.52 * smooth(1.7, 0.8, np.abs(x + 0.3) + 2 * e) * (a > b) * smooth(LIP + 0.2, LIP + 0.9, z), down])
     on_heap = np.clip(smooth(-0.25, 0.25, heap + e) + 0.7 * (crumb - stony), 0, 1); ridden = smooth(0.30, 0.70, ridden + 0.5 * (trod - np.where(on_heap > 0.5, crumb, stony)) + 0.12 * N2(x, z, 0.06) + 0.30 * N4(x, z * 0.12, 0.13) * (z > LIP))
     h = h + (0.105 * (crumb - 0.5) * on_heap + 0.085 * (stony - 0.5) * (1 - on_heap)) * (1 - ridden) + (0.045 * (trod - 0.5) + (0.020 * N4(x, z * 0.08, 0.10) + 0.035 * N3(x, z * 0.10, 0.38)) * ((z > LIP) + 0.8 * (z < -32.5) * (heap > 0.05))) * ridden; v, n, f, _ = sheet(np.stack([x, h, z], -1), np.stack([x, along], -1)); assert n[:, 1].mean() > 0
     # Redder where another load was tipped.
     rust = N1(x, z, 4.5) + 0.5 * N2(x, z, 1.3) + 0.5 * N3(x, z, 0.25) + 1.2 * (crumb - 0.5) > 0.55
-    stuffs = [(surface(TEXTURES, 'brown_mud_dry', 4096, (0.50, 0.56, 0.82), 1.2, 1.75), 1.9, (on_heap > 0.5) & (ridden < 0.5) & ~rust), (surface(TEXTURES, 'rocks_ground_02', 4096, (0.80, 0.78, 0.84), 1.2, 1.25, lambda c: c / (1 + c.mean(-1, keepdims=True) / 0.16), 0.8), 2.6, (on_heap <= 0.5) & (ridden < 0.5) & ~rust), (surface(TEXTURES, 'rocks_ground_02', 2048, (1.30, 0.72, 0.62), 1.2, 1.25, lambda c: c / (1 + c.mean(-1, keepdims=True) / 0.16), 0.8), 2.6, (on_heap <= 0.5) & (ridden < 0.5) & rust), (surface(TEXTURES, 'brown_mud_dry', 2048, (0.98, 0.70, 0.80), 1.2, 1.75), 1.9, (on_heap > 0.5) & (ridden < 0.5) & rust), (surface(TEXTURES, 'dirt_floor', 4096, (0.42, 0.54, 0.74), 1.5, 1.05), 2.07, ridden >= 0.5)]; place = np.stack([x, along], -1).reshape(-1, 2); c = f[:, 0]
+    stuffs = [(surface(TEXTURES, 'brown_mud_dry', 4096, (0.50, 0.56, 0.82), 1.2, 1.75), 1.9, (on_heap > 0.5) & (ridden < 0.5) & ~rust), (surface(TEXTURES, 'rocks_ground_02', 4096, (0.80, 0.78, 0.84), 1.2, 1.25, lambda c: c / (1 + c.mean(-1, keepdims=True) / 0.16), 0.8), 2.6, (on_heap <= 0.5) & (ridden < 0.5) & ~rust), (surface(TEXTURES, 'rocks_ground_02', 2048, (1.02, 0.74, 0.72), 1.2, 1.25, lambda c: c / (1 + c.mean(-1, keepdims=True) / 0.16), 0.8), 2.6, (on_heap <= 0.5) & (ridden < 0.5) & rust), (surface(TEXTURES, 'brown_mud_dry', 2048, (0.70, 0.58, 0.74), 1.2, 1.75), 1.9, (on_heap > 0.5) & (ridden < 0.5) & rust), (surface(TEXTURES, 'dirt_floor', 4096, (0.42, 0.54, 0.74), 1.5, 1.05), 2.07, ridden >= 0.5)]; place = np.stack([x, along], -1).reshape(-1, 2); c = f[:, 0]
     for m, wide, where in stuffs: k = where.reshape(-1)[c] & (bare.reshape(-1)[c] > 0); used, index = np.unique(f[k], return_inverse=True); out.of.setdefault(id(m), []); out.add(m, (v[used], n[used], index.reshape(-1, 3), place[used] / wide))
     r = np.random.default_rng(62); kinds = [lot.pebble(r, 2 if k < 6 else 1) for k in range(22)]; many = []; m = stuffs[0][0]
-    while len(many) < 34000:
+    while len(many) < 42000:
         px, pz = r.uniform(-16.8, 13.3), -57 * r.uniform() ** 1.2; i, j = int((0.5 - pz) / 0.026), int((px + 17) / 0.026)
         if bare[i, j] < 0 or ridden[i, j] > r.uniform(0.02, 1.4): continue
-        size = min(0.013 * (1 - r.uniform()) ** -0.60, 0.05 if ridden[i, j] > 0.5 else 0.19); k = kinds[r.integers(6) if size > 0.045 else 6 + r.integers(16)]
+        size = min(0.013 * (1 - r.uniform()) ** -0.60, 0.05 if ridden[i, j] > 0.5 or pz > LIP and abs(px + 0.3) < 1.7 else 0.19); k = kinds[r.integers(6) if size > 0.045 else 6 + r.integers(16)]
         # The big ones lie at the foot.
         if size > 0.05 and heap[i, j] > r.uniform(0, 2.4): continue
         q, _ = np.linalg.qr(r.normal(size=(3, 3))); many.append((k[0] * size @ q.T + [px, h[i, j] + 0.35 * size, pz], k[1] @ q.T * np.sign(np.linalg.det(q)), k[2] if np.linalg.det(q) > 0 else k[2][:, ::-1], (k[0][:, [0, 2]] * size + r.uniform(0, 2, 2)) / 1.9))
@@ -155,7 +158,7 @@ def loose_earth(out, shape):
 
 def mustard():
     """Two tufts of a tall weed in yellow flower: `mustard_a`, `mustard_b`."""
-    green, leaf, gold = lot.plain((0.17, 0.18, 0.050), 0.6, dust=0.05), lot.plain((0.12, 0.13, 0.040), 0.65, dust=0.05), lot.plain((0.90, 0.68, 0.020), 0.55, dust=0.0)
+    green, leaf, gold = lot.plain((0.27, 0.235, 0.045), 0.6, dust=0.05), lot.plain((0.12, 0.13, 0.040), 0.65, dust=0.05), lot.plain((0.90, 0.68, 0.020), 0.55, dust=0.0)
     for name, seed, stems in (('a', 5, 7), ('b', 6, 11)):
         r = np.random.default_rng(seed); out = Parts()
         def blade(at, way, up, long, wide, m):

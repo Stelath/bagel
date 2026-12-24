@@ -193,9 +193,9 @@ pub fn hillJump(s: *Stage) !void {
 pub fn bikeRidge(s: *Stage) !void {
     s.sun(39, 37, .{ .cirrus = 1, .cirrus_cover = 0.78 });
     s.environment.exposure -= 1.3;
-    s.environment.grade.white = .{ 1.10, 1, 0.96 };
+    s.environment.grade.white = .{ 1.12, 1, 0.96 };
     s.environment.grade.saturation = 1.45;
-    s.environment.grade.power = .{ 1.26, 1.16, 1.13 };
+    s.environment.grade.power = .{ 1.25, 1.12, 1.08 };
     s.app.renderer.shadows.reach.near = 5;
     if (!try earth(s, .hump)) return;
     const W = struct {
