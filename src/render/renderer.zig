@@ -247,7 +247,10 @@ pub const Renderer = struct {
     /// Copies of every baked mesh, to build the stream from; and every baked instance with its mesh's index in `baked`.
     baked: std.ArrayList(baked.Mesh) = .empty,
     baked_instances: std.ArrayList(Instance) = .empty,
+    /// The baked mesh of each, `shared.moves` with it once it has been moved.
     instance_meshes: std.ArrayList(u32) = .empty,
+    /// Whether any has.
+    moving: bool = false,
     /// `lod.clusterBounds` of each mesh in `baked`.
     bounds: std.ArrayList([]lod.Bounds) = .empty,
     /// Built before the first frame and again before the frame after any baked mesh or instance is added.
@@ -836,6 +839,37 @@ pub const Renderer = struct {
     /// shortcut: Vulkan and the web keep theirs until the device goes; give them `destroyBuffer` too.
     fn destroyBuffer(self: *Renderer, buffer: gpu.Buffer) void {
         if (@hasDecl(gpu.Device, "destroyBuffer")) self.device.destroyBuffer(buffer);
+    }
+
+    /// Puts instance `index` of the baked ones at `to`; one of scale 0 is not there.
+    pub fn moveInstance(self: *Renderer, index: usize, to: Instance) void {
+        const at = &self.baked_instances.items[index];
+        const from = at.*;
+        if (std.meta.eql(from, to)) return;
+        at.* = to;
+        const entry = &self.instance_meshes.items[index];
+        const mesh = entry.* & ~shared.moves;
+        const apart = entry.* != mesh;
+        const st: ?*Stream = if (self.stale) null else self.stream;
+        if (st) |s| self.device.writeBuffer(s.instances, index * @sizeOf(Instance), std.mem.asBytes(&to));
+        if (!apart and from.scale != 0 and to.scale != 0) {
+            entry.* |= shared.moves;
+            self.moving = true;
+            if (st) |s| self.device.writeBuffer(s.instance_meshes, index * 4, std.mem.asBytes(entry));
+        }
+        const bounds = self.baked.items[mesh].bounds;
+        const spheres = [2]math.Vec4{ sphereOf(bounds, from), sphereOf(bounds, to) };
+        // The farthest any point of it can have gone: with its centre, by its growth, and round.
+        const turn = @reduce(.Add, @as(math.Vec4, from.rotation) * @as(math.Vec4, to.rotation));
+        const way = math.length(math.xyz(spheres[1]) - math.xyz(spheres[0])) + @abs(spheres[1][3] - spheres[0][3]) + 2 * spheres[1][3] * @sqrt(@max(0, 1 - turn * turn));
+        self.cascades.moved(spheres, way, apart);
+        self.clipmap.moved(spheres, self.detail.items[mesh].voxels);
+    }
+
+    /// Mesh-space sphere `b` placed by `at`.
+    fn sphereOf(b: math.Vec4, at: Instance) math.Vec4 {
+        const c = @as(math.Vec3, at.position) + math.rotate(at.rotation, math.Vec3{ b[0], b[1], b[2] }) * @as(math.Vec3, @splat(at.scale));
+        return .{ c[0], c[1], c[2], b[3] * at.scale };
     }
 
     /// Draws the instances of baked mesh `mesh` from voxels below `px` pixels instead of `far.switch_px`, from

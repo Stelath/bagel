@@ -11,7 +11,9 @@
 //! `max_shadowed`, and past its shadow at least `min_lit` again. (s4) At 07:00 the hill shadows the ground behind
 //! it from the sun, and its lit slope and the ground before it keep their light, by the same bounds. (s5) The
 //! resolve and the forward reference keep to WebGPU's 16 sampled textures and 8 storage buffers a stage. (s6) With soft
-//! and near shadows on (`Settings.soft`, `Settings.contact`), the probes of (s3) keep to its bounds.
+//! and near shadows on (`Settings.soft`, `Settings.contact`), the probes of (s3) keep to its bounds. (s7) The nearest wall
+//! moved a step a frame: once it has been left out of what is kept, nothing that stands still is drawn again, and the
+//! picture is to the bit the one with every cascade drawn afresh.
 
 const std = @import("std");
 const baked = @import("baked");
@@ -58,10 +60,14 @@ const max_shadowed = 0.5;
 const walk_frames = 30;
 const walk_step = 0.5;
 const turn_step = 1.5;
+/// The nearest wall's way in (s7): metres sideways a frame. The first `move_settles` frames may redraw what stands still.
+const move_frames = 16;
+const move_step = 0.05;
+const move_settles = 8;
 /// Pixels a side of each probe's window.
 const window = 5;
 
-const Step = enum { counts, acne, acne_off, walk, contact, contact_off, hill, hill_off, fine_lit, fine_dark, done };
+const Step = enum { counts, acne, acne_off, walk, contact, contact_off, hill, hill_off, fine_lit, fine_dark, moved, moved_afresh, done };
 
 pub const ShadowTest = struct {
     allocator: std.mem.Allocator,
@@ -77,6 +83,9 @@ pub const ShadowTest = struct {
     still_redraws: u32 = 0,
     walk_most: u32 = 0,
     walk_redraws: u32 = 0,
+    /// Cascades redrawn while the wall of (s7) moved, after its first frames, and the picture it left.
+    move_redraws: u32 = 0,
+    moved: []u8 = &.{},
     /// The probes' light with shadows, of the step before the one without.
     lit: [3]f32 = undefined,
     /// Without, of (s3)'s two views.
@@ -140,6 +149,7 @@ pub const ShadowTest = struct {
     }
 
     pub fn deinit(self: *ShadowTest) void {
+        self.allocator.free(self.moved);
         self.renderer.deinit(self.allocator);
         self.ground.deinit(self.allocator);
     }
@@ -168,9 +178,14 @@ pub const ShadowTest = struct {
         if (self.pending) return null;
         r.shadows.enabled = !(self.step == .acne_off or self.step == .contact_off or self.step == .hill_off);
         // Each frame of the light draws every cascade for its own camera.
-        r.shadows.cache = @backingInt(self.step) < @backingInt(Step.contact);
+        r.shadows.cache = @backingInt(self.step) < @backingInt(Step.contact) or self.step == .moved;
         r.shadows.soft = self.step == .fine_lit or self.step == .fine_dark;
         r.shadows.contact = r.shadows.soft;
+        if (self.step == .moved) {
+            var wall = r.baked_instances.items[0];
+            wall.position = @as(math.Vec3, wall.position) + math.cross(.{ 0, 1, 0 }, horizontal(noon)) * splat(move_step);
+            r.moveInstance(0, wall);
+        }
         try r.render(self.allocator, &f, self.view(), if (self.step == .hill or self.step == .hill_off) morning else noon);
         switch (self.step) {
             .counts => {
@@ -186,6 +201,13 @@ pub const ShadowTest = struct {
                     self.report(self.walk_most <= 1 and self.walk_redraws > 0, "shadows (s2): walking {d} m sideways and turning {d} degrees over {d} frames, at most {d} cascade redrawn a frame (at most 1 allowed), {d} in all (some wanted)", .{ walk_step * walk_frames, turn_step * walk_frames, walk_frames, self.walk_most, self.walk_redraws });
                     self.step = .contact;
                 }
+            },
+            .moved => {
+                self.index += 1;
+                if (self.index > move_settles) self.move_redraws += r.cascades.redrawn;
+                if (self.index < move_frames) return null;
+                f.readTexture(r.targets.?.scene);
+                self.pending = true;
             },
             else => {
                 if (self.step == .acne_off) self.still_redraws += r.cascades.redrawn;
@@ -208,7 +230,7 @@ pub const ShadowTest = struct {
                 return .init(size, eye, eye + math.rotate(turn, -s), std.math.pi / 3.0, 0.1);
             },
             // From past the nearest wall's shadow, looking back at its foot: its face is culled from behind.
-            .contact, .contact_off, .fine_dark => return .init(size, at(s, -bands[0].ahead - 6, across, 0.3, eye_height), at(s, -bands[0].ahead - 0.5, across, 0, 0), std.math.pi / 3.0, 0.1),
+            .contact, .contact_off, .fine_dark, .moved, .moved_afresh => return .init(size, at(s, -bands[0].ahead - 6, across, 0.3, eye_height), at(s, -bands[0].ahead - 0.5, across, 0, 0), std.math.pi / 3.0, 0.1),
             .hill, .hill_off => {
                 const m = horizontal(morning);
                 const top = hillTop();
@@ -300,6 +322,17 @@ pub const ShadowTest = struct {
                 const lit = @min(@min(share[0][0], share[0][1]), @min(share[0][2], share[1][2]));
                 const dark = @max(share[1][0], share[1][1]);
                 self.report(lit >= min_lit and dark <= max_shadowed, "shadows (s6): soft and near shadows: what the sun reaches of the nearest wall and the ground about it keeps {d:.3} of its light or more (at least {d} allowed), the ground in its shadow {d:.3} or less (at most {d})", .{ lit, min_lit, dark, max_shadowed });
+                self.index = 0;
+                self.step = .moved;
+            },
+            .moved => {
+                self.moved = try self.allocator.dupe(u8, bytes);
+                self.step = .moved_afresh;
+            },
+            .moved_afresh => {
+                var differ: usize = 0;
+                for (std.mem.bytesAsSlice(u64, self.moved), std.mem.bytesAsSlice(u64, bytes)) |a, b| differ += @intFromBool(a != b);
+                self.report(differ == 0 and self.move_redraws == 0, "shadows (s7): the nearest wall moved {d:.2} m over {d} frames: {d} pixels differ from all cascades drawn afresh, {d} cascades of what stands still redrawn after the first {d} frames (none of either allowed)", .{ move_step * move_frames, move_frames, differ, self.move_redraws, move_settles });
                 self.step = .done;
             },
             .walk, .done => unreachable,

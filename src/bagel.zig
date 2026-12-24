@@ -743,24 +743,12 @@ pub const App = struct {
     }
 
     fn writeInstance(self: *App, slot: *Slot, value: Instance) void {
-        const last = slot.current;
         slot.current = value;
         const r = &self.renderer;
-        if (r.meshes.items[slot.mesh] == .plain) {
-            r.device.writeBuffer(r.sets.items[slot.index].instances, 0, std.mem.asBytes(&value));
-        } else {
-            r.baked_instances.items[slot.index] = value;
-            if (!r.stale) r.device.writeBuffer(r.stream.?.instances, slot.index * @sizeOf(Instance), std.mem.asBytes(&value));
-            r.cascades.invalidate();
-            const b = r.baked.items[r.meshes.items[slot.mesh].baked].bounds;
-            r.clipmap.moved(.{ sphereOf(b, last), sphereOf(b, value) }, r.detail.items[r.meshes.items[slot.mesh].baked].voxels);
+        switch (r.meshes.items[slot.mesh]) {
+            .plain => r.device.writeBuffer(r.sets.items[slot.index].instances, 0, std.mem.asBytes(&value)),
+            .baked => r.moveInstance(slot.index, value),
         }
-    }
-
-    /// Mesh-space sphere `b` placed by `at`.
-    fn sphereOf(b: math.Vec4, at: Instance) math.Vec4 {
-        const c = @as(math.Vec3, at.position) + math.rotate(at.rotation, math.Vec3{ b[0], b[1], b[2] }) * @as(math.Vec3, @splat(at.scale));
-        return .{ c[0], c[1], c[2], b[3] * at.scale };
     }
 
     pub fn updateInstance(self: *App, id: InstanceId, value: Instance) !void {
