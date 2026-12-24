@@ -475,7 +475,7 @@ float3 answer<A : ISurface>(Surface s, float2 uv, float3 v, float gloss, float2 
         // The gathered light in place of the open sky's; the sky's reflection by the share of it the cones kept.
         bool leaf = s.foliage && !ground_light;
         // Blades and leaves stand off the plane their light was gathered on.
-        float4 found = giOn(s.position, uv, leaf || s.cloth, s.foliage ? 0 : s.geo);
+        float4 found = giOn(s.position, uv, leaf || s.cloth, s.foliage ? 0 : s.geo, gi.on == 3 ? s.bend : 0);
         float3 e = found.rgb;
         float kept = giKept(e, a.light);
         a.light = leaf && met < 1 ? e * lerp(passedOn(s.base_color * (1 - s.metallic), kept), 1, met) : e;

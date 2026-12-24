@@ -1137,7 +1137,9 @@ float4 fs_smooth(float4 position : SV_Position) : SV_Target {
 }
 
 /// The light laid out for shading, as finely as the reflections: from the gathered texels about each pixel that lie on its own
-/// surface, however narrow, and whose light is alike as far as their flicker lets one tell.
+/// surface, however narrow, and whose light is alike as far as their flicker lets one tell. Where the surface turns between
+/// them, as a pipe does, each tells of its own way only, and a line fitted through them of this pixel's: a mean would swing
+/// with whichever happen to lie near.
 [shader("fragment")]
 float4 fs_finish(float4 position : SV_Position) : SV_Target {
     int2 px = int2(position.xy) * int(params.gloss_factor) + int(params.gloss_factor) / 2;
@@ -1153,10 +1155,15 @@ float4 fs_finish(float4 position : SV_Position) : SV_Target {
     float4 light[9];
     float weights[9];
     float4 near = 0;
+    float3 faces[9];
+    float turning[9];
+    float4 round_mean = 0;
+    float3 mean = 0;
     float2 like = 0;
     float all = 0;
     for (int k = 0; k < 9; k++) {
         weights[k] = 0;
+        turning[k] = 0;
         int2 q = base + int2(k % 3, k / 3) - 1;
         if (any(q < 0) || any(q >= int2(params.size))) continue;
         light[k] = history.Load(int3(q, 0));
@@ -1167,14 +1174,41 @@ float4 fs_finish(float4 position : SV_Position) : SV_Target {
         float w = exp(-dot(off, off) / 1.6);
         near += float4(w * light[k].rgb, w) / (1 + 400 * abs(far / dist - 1));
         if (round(stat.z * 0.25) != kind) continue;
-        float facing = dot(n, decodeNormal(stat.zw));
+        faces[k] = decodeNormal(stat.zw);
+        float facing = dot(n, faces[k]);
         if (leaf) w *= lerp(0.2, 1, abs(facing)) * saturate(1.5 - abs(far - dist) / (0.04 * dist + 0.02));
-        else w *= smoothstep(0.85, 0.99, facing) * saturate(1.5 - abs(dot(viewRay(view, float2(q * int(params.factor) + params.at) + 0.5) * far - local, n)) / (0.004 * dist + 0.003));
+        else {
+            w *= saturate(1.5 - abs(dot(viewRay(view, float2(q * int(params.factor) + params.at) + 0.5) * far - local, n)) / (0.004 * dist + 0.003));
+            turning[k] = w * smoothstep(0.3, 0.8, facing);
+            round_mean += turning[k] * float4(light[k].rgb, 1);
+            mean += turning[k] * faces[k];
+            w *= smoothstep(0.85, 0.99, facing);
+        }
         weights[k] = w;
         like += w * float2(stat.x, sqrt(max(0, stat.y - stat.x * stat.x)));
         all += w;
     }
     float side = leaf ? -1 : 1;
+    // How far they face different ways, and what the light is along the way this pixel's differs from their mean.
+    round_mean.rgb /= max(round_mean.w, 1e-6);
+    mean /= max(round_mean.w, 1e-6);
+    float turns = round_mean.w > 0 ? smoothstep(0.002, 0.01, 1 - dot(mean, mean)) : 0;
+    if (turns > 0) {
+        float3 way = n - mean, slope = 0;
+        float square = dot(way, way), spread = 0;
+        float3 least = 1e9, most = 0;
+        for (int k = 0; k < 9; k++) {
+            if (turning[k] == 0) continue;
+            float along = dot(faces[k] - mean, way);
+            slope += turning[k] * along * light[k].rgb;
+            spread += turning[k] * along * along;
+            least = min(least, light[k].rgb);
+            most = max(most, light[k].rgb);
+        }
+        round_mean.rgb = clamp(round_mean.rgb + square * slope / (spread + 0.002 * round_mean.w * square + 1e-9), least, most);
+        turns *= smoothstep(0.5, 2.5, round_mean.w);
+        if (turns == 1) return float4(round_mean.rgb, side * dist);
+    }
     // A strip a pixel or two wide is missed in many a frame and has few to share with: the lookouts tell the light of its side.
     float found = smoothstep(0.5, 2.5, all);
     if (found < 1) {
@@ -1182,7 +1216,7 @@ float4 fs_finish(float4 position : SV_Position) : SV_Target {
         float age;
         float4 told = leaf || isGrass(id) ? 0 : lookLight(px, view.eye.xyz + local, n, dist, age);
         near.rgb = lerp(near.rgb, told.rgb, told.w);
-        if (found == 0) return float4(near.rgb, side * dist);
+        if (found == 0) return float4(lerp(near.rgb, round_mean.rgb, turns), side * dist);
     }
     like /= all;
     float3 sum = 0;
@@ -1193,7 +1227,7 @@ float4 fs_finish(float4 position : SV_Position) : SV_Target {
         sum += w * light[k].rgb;
         total += w;
     }
-    return float4(lerp(near.rgb, sum / total, found), side * dist);
+    return float4(lerp(lerp(near.rgb, sum / total, found), round_mean.rgb, turns), side * dist);
 }
 
 /// Covers the pixels `fs_finish` lays light out for.
