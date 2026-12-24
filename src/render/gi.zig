@@ -81,6 +81,8 @@ pub const Indoors = struct {
     rays: u32 = 1,
     /// Lines along which each pixel looks for what stands close by (shaders/folds.slang).
     lines: u32 = 1,
+    /// `stride` where rays find the light (`Settings.rays`).
+    ray_stride: u32 = 2,
 };
 
 /// What shading reads: the sky's (sky.zig), so it comes with its resources, as the shadow maps do.
@@ -472,10 +474,10 @@ pub const Clipmap = struct {
         pass.end();
     }
 
-    /// Pixels of the scene along each side of a gathered texel: one where rays find each pixel's own light.
+    /// Pixels of the scene along each side of a gathered texel.
     pub fn spacing(c: *const Clipmap, s: Settings, size: [2]u32) u32 {
         const traced = s.rooms and s.rays > 0 and if (c.rooms) |x| x.traced != null else false;
-        const least = if (traced) 1 else if (s.screen_bounce) @max(2, if (s.rooms) s.indoors.stride else s.bounce_stride) else min_factor;
+        const least = if (traced) s.indoors.ray_stride else if (s.screen_bounce) @max(2, if (s.rooms) s.indoors.stride else s.bounce_stride) else min_factor;
         // Reflections indoors lie beside the light, in the other half of its width.
         const most: [2]u32 = if (traced) .{ light_size[0] / 2, light_size[1] } else .{ if (s.rooms) 960 else light_columns, 640 };
         return @max(least, std.math.divCeil(u32, size[0], most[0]) catch unreachable, std.math.divCeil(u32, size[1], most[1]) catch unreachable);

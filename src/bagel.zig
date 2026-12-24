@@ -373,7 +373,7 @@ pub const App = struct {
             else => 2,
         };
         self.renderer.gi.indoors = switch (quality) {
-            .ultra => .{ .stride = 2, .tile = 8, .turns = 1, .rays = 4, .lines = 4 },
+            .ultra => .{ .stride = 2, .tile = 8, .turns = 1, .rays = 4, .lines = 4, .ray_stride = 1 },
             // As many of them as at `high`, whose picture they are enough for.
             .native => .{ .stride = 4, .tile = 24 },
             .fast => .{ .stride = 4, .tile = 24 },
