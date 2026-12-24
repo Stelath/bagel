@@ -55,8 +55,9 @@ pub const Settings = struct {
     irradiance_volume: bool = false,
     /// Light indoors: walls that block it and bounces between them within some metres of the eye (rooms.zig).
     rooms: bool = false,
-    /// Rays each gathered texel sends out for that in hardware, where the device can trace them; 0 for none.
-    rays: u32 = 2,
+    /// Rays each gathered texel sends out for that in hardware, where the device can trace them; 0 for none, which costs
+    /// nothing. Set it before the first frame. Right on average but still grainy, so off unless asked for.
+    rays: u32 = 0,
     /// Spacing in render pixels for the near-field gather.
     bounce_stride: u32 = 2,
 };
@@ -247,7 +248,7 @@ pub const Clipmap = struct {
                 .gloss_filter = try d.createRenderPipeline(.{ .module = module, .vertex_entry = "vs_gloss_filter", .fragment_entry = "fs_gloss_filter", .color_format = .rgba16_float, .cull_mode = .none, .bindings = gather_bindings[0..2] }),
                 .reflected = try d.createTexture(.{ .width = light_size[0], .height = light_size[1], .format = .rgba16_float, .usage = .{ .render_target = true, .sampled = true } }),
             };
-            if (@import("build_options").gpu == .vulkan and d.supportsRays()) c.rooms.?.traced = try d.createRenderPipeline(.{
+            if (@import("build_options").gpu == .vulkan and r.gi.rays > 0 and d.supportsRays()) c.rooms.?.traced = try d.createRenderPipeline(.{
                 .module = try d.createShaderModule(@embedFile("shaders/gi_rays")),
                 .vertex_entry = "vs_gather",
                 .fragment_entry = "fs_gather",

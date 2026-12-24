@@ -648,6 +648,7 @@ pub const Renderer = struct {
         self.sets.deinit(allocator);
         if (self.terrain) |*t| t.deinit(allocator);
         if (self.streamed) |*s| s.deinit(allocator);
+        if (self.clipmap.rooms) |*x| if (x.rays) |*rays| rays.deinit(allocator);
         if (self.stream) |s| allocator.destroy(s);
         if (self.canopy) |*c| c.deinit(allocator);
         if (self.water) |*w| w.deinit(allocator);
