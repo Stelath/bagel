@@ -127,37 +127,21 @@ StructuredBuffer<Held> held; // the last frame's, then this one's, taking turns
 RWStructuredBuffer<Held> holding; // the same buffer
 
 /// Frames' worth of rays a held one may stand for: more is quieter and slower to follow what moves.
-#ifndef T_MOST
-#define T_MOST 8
-#endif
-#ifndef T_SIG
-#define T_SIG 4
-#endif
-#ifndef T_ADD
-#define T_ADD 0.05
-#endif
-#ifndef T_REACH
-#define T_REACH 40
-#endif
-#ifndef T_FLUKE
-#define T_FLUKE 8
-#endif
-#ifndef T_YOUNG
-#define T_YOUNG 8
-#endif
-#ifndef T_GUIDE
-#define T_GUIDE 0.6
-#endif
-#ifndef T_LONG
-#define T_LONG 32
-#endif
-#ifndef T_DENSE
-#define T_DENSE 2
-#endif
-#ifndef T_TAPS
-#define T_TAPS 16
-#endif
-static const uint HELD_MOST = T_MOST;
+static const uint HELD_MOST = 8;
+/// Frames a place's light looks young for, and then sends all the rays asked for; one a frame after that.
+static const float YOUNG = 8;
+/// The share of rays sent where the lookouts found most light.
+static const float GUIDED = 0.6;
+/// How often brighter than what the lookouts see one ray's find may count: a rarer fluke would stand out as a speck.
+static const float FLUKE = 8;
+/// Of reflections: from this much blur on every other square of pixels looks for its own, in turns.
+static const float BLURRY = 0.05;
+/// How far apart, in flickers and in stops, the light of two texels may be to be shared.
+static const float SHARE_FLICKER = 4;
+static const float SHARE_STOPS = 0.05;
+/// Pixels about a texel, and places in them, its light is smoothed over.
+static const float SMOOTH_REACH = 40;
+static const uint SMOOTH_TAPS = 16;
 /// Where a ray that met nothing landed.
 static const float SKY_FAR = 10000;
 
@@ -166,7 +150,7 @@ uint heldAt(uint slot, int2 gp) {
 }
 
 /// Frames light is averaged over at most.
-static const uint LIGHT_FRAMES = T_LONG;
+static const uint LIGHT_FRAMES = 32;
 
 uint heldAge(Held h) {
     return h.seen >> 25;
@@ -207,14 +191,8 @@ bool alike(Held h, float3 p, float3 n, float dist, bool leaf, float3 q) {
 /// through a leaf or a curtain does not meet that itself.
 float3 rayStart(float3 p, float3 n, float dist, float3 d, out float past) {
     float3 back = (view.eye.xyz - p) / dist;
-#ifndef T_OFF
-#define T_OFF 0.002
-#endif
-    float off = T_OFF + 0.0005 * dist;
-#ifndef T_FACE
-#define T_FACE 0.15
-#endif
-    float facing = max(abs(dot(back, n)), T_FACE);
+    float off = 0.002 + 0.0005 * dist;
+    float facing = max(abs(dot(back, n)), 0.15);
     past = dot(n, d) < 0 ? min(2 * off / max(-dot(n, d), 0.05), 0.04) : 0;
     return p + off / facing * back;
 }
@@ -238,22 +216,9 @@ float3 lightAlong(float3 from, float past, float3 d, float spread, float3 u, out
     RayHit hit = nearest(w, from, d, past, RAY_FAR, spread);
     at = from + d * (hit.t < 0 ? SKY_FAR : hit.t);
     facing = hit.t < 0 ? -d : hit.n;
-#ifdef T_RED
-    if (hit.t < 0) return float3(20, 0, 0);
-    if (hit.within) return float3(0, 20, 0);
-    if (hit.t < 0.02) return float3(0, 0, 20);
-    return 0;
-#endif
     if (hit.t < 0) return openRadiance(params, d);
-#ifdef T_NEARSKY
-    if (hit.t < T_NEARSKY) return openRadiance(params, float3(d.x, abs(d.y), d.z));
-#endif
-#ifdef T_SKYONLY
-    return openRadiance(params, float3(d.x, abs(d.y), d.z));
-#endif
     // Behind a surface that something all but touches the ray set off within that.
     if (hit.within) return 0;
-#ifndef T_NOSEEN
     if (params.history != 0 && dot(hit.n, params.last_eye.xyz - at) > 0) {
         float4 clip = mul(params.last_view_proj, float4(at - params.last_eye.xyz, 1));
         float2 uv = clip.xy / clip.w * float2(0.5, -0.5) + 0.5;
@@ -263,7 +228,6 @@ float3 lightAlong(float3 from, float past, float3 d, float spread, float3 u, out
             if (abs(abs(history.Load(int3(last / int(for_gloss ? params.gloss_factor : params.factor), 0)).a) - far) < 0.01 + 0.005 * far) return last_lit.Load(int3(last, 0)).rgb;
         }
     }
-#endif
     float3 sun = sunLight(params);
     float faces = dot(hit.n, sky.sun_direction.xyz);
     float3 lit = faces > 0 ? faces : -faces * hit.through;
@@ -378,13 +342,13 @@ Guide guideAt(int2 px, float3 p, float3 n, float dist, float2 u) {
         uint i = LOOK_WORDS * (LOOK_SLOTS * uint(tile.y * size.x + tile.x) + slot);
         float4 stands = looks[i];
         if (stands.w == 0) continue;
-        for (uint k = 0; k < 6; k++) g.most = max(g.most, T_FLUKE * luminance(looks[i + 2 + k].rgb));
+        for (uint k = 0; k < 6; k++) g.most = max(g.most, FLUKE * luminance(looks[i + 2 + k].rgb));
         if (dot(looks[i + 1].xyz, n) < 0.9 || abs(dot(stands.xyz - p, n)) > 0.02 + 0.01 * dist) continue;
         for (uint k = 0; k < LOOK_WAYS / 16; k++) {
             uint4 four = asuint(looks[i + 10 + k]);
             for (uint j = 0; j < 4; j++) g.ways[4 * k + j] = four[j];
         }
-        if (g.upTo(LOOK_WAYS - 1) == 255) g.share = T_GUIDE;
+        if (g.upTo(LOOK_WAYS - 1) == 255) g.share = GUIDED;
         break;
     }
     if (g.most == 0) g.most = FLT_MAX;
@@ -444,7 +408,7 @@ void cs_rays(uint3 group : SV_GroupID, uint of : SV_GroupIndex) {
     float sum = 0;
     float brings = 0;
     // Where light has been gathered for a while one ray a frame keeps it up.
-    uint many = age < T_YOUNG ? params.cones : 1;
+    uint many = age < YOUNG ? params.cones : 1;
     // Most go where the light was found to come from, the rest wherever it counts most.
     Guide guide = {};
     guide.most = FLT_MAX;
@@ -1073,7 +1037,9 @@ struct Clean {
     /// How far texel `q` lies on the surface; 0 off it.
     float on(int2 q, float far, float4 other) {
         if (far >= 60000 || round(other.z * 0.25) != round(stat.z * 0.25)) return 0;
-        float w = center.a < 0 ? 1 : smoothstep(0.85, 0.99, dot(n, decodeNormal(other.zw)));
+        // Leaves have no plane to speak of.
+        if (center.a < 0) return saturate(1.5 - abs(abs(far) + center.a) / (0.02 * abs(center.a) + 0.01));
+        float w = smoothstep(0.85, 0.99, dot(n, decodeNormal(other.zw)));
         return w * saturate(1.5 - abs(dot(viewRay(view, float2(q * int(params.factor)) + half_step()) * abs(far) - p, n)) / (0.004 * abs(center.a) + 0.003));
     }
 
@@ -1083,7 +1049,7 @@ struct Clean {
         if (any(q < 0) || any(q >= int2(params.size))) return;
         float4 light = history.Load(int3(q, 0));
         float4 other = moments.Load(int3(q, 0));
-        w *= on(q, light.a, other) * exp(-abs(alike - other.x) / (T_SIG * sigma + T_ADD));
+        w *= on(q, light.a, other) * exp(-abs(alike - other.x) / (SHARE_FLICKER * sigma + SHARE_STOPS));
         sum += w * light.rgb;
         total += w;
     }
@@ -1108,7 +1074,7 @@ Clean cleaning(int2 i) {
     }
     c.sigma /= all;
     c.alike /= all;
-    c.total = max(exp(-abs(c.alike - c.stat.x) / (T_SIG * c.sigma + T_ADD)), 1e-3);
+    c.total = max(exp(-abs(c.alike - c.stat.x) / (SHARE_FLICKER * c.sigma + SHARE_STOPS)), 1e-3);
     c.sum = c.total * c.center.rgb;
     return c;
 }
@@ -1128,10 +1094,10 @@ float4 fs_smooth(float4 position : SV_Position) : SV_Target {
     float flat = c.center.a < 0 ? 1 : clamp(abs(dot(c.p, c.n)) / dist, 0.02, 1);
     up = dot(up, up) > 1e-6 ? normalize(up) : float2(0, 1);
     float turn = 2 * PI * hash(uint2(i), 51 + (params.frame & 63));
-    for (uint k = 0; k < T_TAPS; k++) {
-        float r = sqrt((float(k) + 0.5) / float(T_TAPS)), s, a;
+    for (uint k = 0; k < SMOOTH_TAPS; k++) {
+        float r = sqrt((float(k) + 0.5) / float(SMOOTH_TAPS)), s, a;
         sincos(turn + 2.3999632 * float(k), s, a);
-        c.take(int2(round(T_REACH / float(params.factor) * r * (a * float2(-up.y, up.x) + s * flat * up))), exp(-2 * r * r));
+        c.take(int2(round(SMOOTH_REACH / float(params.factor) * r * (a * float2(-up.y, up.x) + s * flat * up))), exp(-2 * r * r));
     }
     return float4(c.sum / c.total, c.center.a);
 }
@@ -1189,7 +1155,7 @@ float4 fs_finish(float4 position : SV_Position) : SV_Target {
     float total = 0;
     for (int k = 0; k < 9; k++) {
         if (weights[k] == 0) continue;
-        float w = weights[k] * max(exp(-abs(like.x - log2(1 + luminance(light[k].rgb))) / (T_SIG * like.y + T_ADD)), 1e-3);
+        float w = weights[k] * max(exp(-abs(like.x - log2(1 + luminance(light[k].rgb))) / (SHARE_FLICKER * like.y + SHARE_STOPS)), 1e-3);
         sum += w * light[k].rgb;
         total += w;
     }
@@ -1277,9 +1243,6 @@ float4 pastGloss(float3 local, float3 p, float3 n) {
 /// lands is the last frame's picture if that shows the place, else what the cells keep; past them a cone. In a the distance,
 /// below 0 on what does not mirror.
 [shader("fragment")]
-#ifndef T_BLUR
-#define T_BLUR 0.05
-#endif
 float4 fs_gloss(float4 position : SV_Position) : SV_Target {
     int2 gp = int2(position.xy);
     if (any(gp >= int2(glossSize()))) discard;
@@ -1304,7 +1267,7 @@ float4 fs_gloss(float4 position : SV_Position) : SV_Target {
 #ifdef RAYS
     if (id < VOXEL_BASE && !mirrors(id, local, dist, n, alpha)) return float4(0, 0, 0, -dist);
     // Where it blurs what it shows, every other square of pixels looks, in turns.
-    if (params.history != 0 && alpha > T_BLUR && ((gp.x >> 1) + (gp.y >> 1) + int(params.frame)) & 1) {
+    if (params.history != 0 && alpha > BLURRY && ((gp.x >> 1) + (gp.y >> 1) + int(params.frame)) & 1) {
         float4 kept = pastGloss(local, p, plane);
         if (kept.w > 0.5) return float4(kept.rgb, dist);
     }

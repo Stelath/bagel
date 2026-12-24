@@ -484,8 +484,9 @@ float3 answer<A : ISurface>(Surface s, float2 uv, float3 v, float gloss, float2 
             if (s.cloth) a.open = 0.5 * e;
             else if (s.foliage) a.open = e;
             else {
-                // The light was gathered for the surface without its bumps; those and a rough mirror look elsewhere.
-                float3x3 ways = { s.round, n, reflect(-v, n) };
+                // The light was gathered for the surface without its bumps, by rays for the very triangle; those and a rough
+                // mirror look elsewhere.
+                float3x3 ways = { gi.on == 3 ? faceforward(s.geo, -v, s.geo) : s.round, n, reflect(-v, n) };
                 float2 turned = giTurned(s.position, uv, ways, found);
                 a.light = e * turned[0];
                 a.open = e * turned[1];

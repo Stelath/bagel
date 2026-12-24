@@ -2,9 +2,6 @@
 // their materials' base colour. The caller binds it all, as `IRayWorld` says.
 import shared;
 
-#ifndef T_FLAGS
-#define T_FLAGS RAY_FLAG_NONE
-#endif
 interface IRayWorld {
     RaytracingAccelerationStructure scene();
     /// Three a triangle, into the vertices.
@@ -85,7 +82,7 @@ RayDesc rayFrom(float3 from, float3 d, float near, float far) {
 /// Whether anything stands from `near` to `far` metres off `from` along unit `d`.
 bool blocked<W : IRayWorld>(W w, float3 from, float3 d, float near, float far) {
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
-    q.TraceRayInline(w.scene(), T_FLAGS, 0xff, rayFrom(from, d, near, far));
+    q.TraceRayInline(w.scene(), RAY_FLAG_NONE, 0xff, rayFrom(from, d, near, far));
     while (q.Proceed()) {
         if (solid(w, triangleOf(w, q.CandidateInstanceID(), q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex()), q.CandidateTriangleBarycentrics()))
             q.CommitNonOpaqueTriangleHit();
@@ -96,7 +93,7 @@ bool blocked<W : IRayWorld>(W w, float3 from, float3 d, float near, float far) {
 /// `spread` is how wide what the ray stands for grows a metre: maps are read as coarse as that.
 RayHit nearest<W : IRayWorld>(W w, float3 from, float3 d, float near, float far, float spread) {
     RayQuery<RAY_FLAG_NONE> q;
-    q.TraceRayInline(w.scene(), T_FLAGS, 0xff, rayFrom(from, d, near, far));
+    q.TraceRayInline(w.scene(), RAY_FLAG_NONE, 0xff, rayFrom(from, d, near, far));
     while (q.Proceed()) {
         if (solid(w, triangleOf(w, q.CandidateInstanceID(), q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex()), q.CandidateTriangleBarycentrics()))
             q.CommitNonOpaqueTriangleHit();

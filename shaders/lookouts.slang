@@ -338,11 +338,8 @@ void cs_share(uint3 id : SV_DispatchThreadID) {
     float plain = 0; // the share of the lookouts about it that stand on the same plane
     float frames = 0; // of light they have together
     float3 middle = 0; // of them all
-#ifndef T_ABOUT
-#define T_ABOUT 1
-#endif
     // Where rays carry the light those next to it do.
-    const uint about = params.on == 3 ? T_ABOUT : ABOUT;
+    const uint about = params.on == 3 ? 1 : ABOUT;
     for (uint k = 0; k < LOOK_SLOTS * about * about; k++) {
         int2 c = tile + int2(k / LOOK_SLOTS % about, k / LOOK_SLOTS / about) - int(about / 2);
         if (any(c < 0) || any(c >= size)) continue;
