@@ -26,9 +26,9 @@ struct Ground {
     uint mixed; // a bit a layer
     float4 marks[2]; // of each square of marks: xy its corner in x and z, z one over its side, 0 without marks, w how much lighter loose ground is
     uint varied; // a bit a layer
-    uint pad0;
-    uint pad1;
-    uint pad2;
+    uint _pad0;
+    uint _pad1;
+    uint _pad2;
 };
 
 ConstantBuffer<View> view;

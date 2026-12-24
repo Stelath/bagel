@@ -87,7 +87,7 @@ pub const GroundUniform = extern struct {
     marks: [2][4]f32 = @splat(@splat(0)),
     /// The layers with `Layer.varied`, a bit each.
     varied: u32 = 0,
-    pad: [3]u32 = @splat(0),
+    _pad1: [3]u32 = @splat(0),
 };
 
 /// The material fields of a ground set, with each array's format uncompressed and compressed, as the baked set
