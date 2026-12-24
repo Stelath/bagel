@@ -89,14 +89,18 @@ const Mesh = struct {
     lots: [2]u32,
     /// How many times `rings` it has, whose cells are as long as wide.
     finer: f32,
+    /// Whether it goes all the way round and has no sides.
+    closed: bool,
 
     fn of(view: @FieldType(View, "lod"), span: f32) Mesh {
         const wanted = std.math.tau * view.proj_px / (cell_px * view.threshold_px * lot);
         // No coarser than the waves need for their shape, no finer than `most_lots` can hold.
-        const turn = @ceil(std.math.clamp(wanted, 64, most_lots * std.math.tau / @max(span, 0.01) - 2));
+        const turn = @ceil(std.math.clamp(wanted, 64, (most_lots - 4) * std.math.tau / @max(span, 0.01)));
         const step = std.math.tau / (turn * lot);
         const finer = @log(160.0 / 6.0) / (rings[1] * step);
-        return .{ .step = step, .lots = .{ @as(u32, @ceil(span / (step * lot))) + 1, @ceil(finer * (rings[0] + rings[1] + rings[2]) / lot) }, .finer = finer };
+        // One more since the first starts at a whole column, and one past each side of the view: waves lean in from there.
+        const across = @min(@ceil(span / (step * lot)) + 3, turn);
+        return .{ .step = step, .lots = .{ @trunc(across), @ceil(finer * (rings[0] + rings[1] + rings[2]) / lot) }, .finer = finer, .closed = across == turn };
     }
 };
 
@@ -372,9 +376,9 @@ pub const Sea = struct {
             .variance = .{ @floatCast(self.variance[0]), @floatCast(self.variance[1]), @floatCast(self.variance[2]), std.math.tau / shortest },
             .map = undefined,
             .shore = undefined,
-            .grid = .{ @floor(from / step) * step, step, 1.5 * @sqrt(2 * earth_radius * @max(eye[1] - s.level, 0.5)) + 2000, if (moving) 1 else 0 },
+            .grid = .{ (@floor(from / step) - lot) * step, step, 1.5 * @sqrt(2 * earth_radius * @max(eye[1] - s.level, 0.5)) + 2000, if (moving) 1 else 0 },
             .tile = .{ @mod(eye[0], tile), @mod(eye[2], tile), s.tide, 0 },
-            .mesh = .{ mesh.finer, @floatFromInt(mesh.lots[0]), 0, 0 },
+            .mesh = .{ mesh.finer, @floatFromInt(mesh.lots[0]), if (mesh.closed) 0 else 1, 0 },
         };
         const near = self.state(time);
         u.map = near.map;
@@ -550,8 +554,9 @@ test "the grid follows the picture's pixels and the error allowed, and covers th
         last = mesh.finer;
         for ([_]f32{ 0.3, 1.6, std.math.tau }) |span| {
             const m: Mesh = .of(view, span);
-            // One lot to spare, since the first starts at a whole column left of the view.
-            try std.testing.expect(m.step * @as(f32, @floatFromInt(lot * (m.lots[0] - 1))) >= span);
+            const wide = m.step * @as(f32, @floatFromInt(lot * m.lots[0]));
+            try std.testing.expect(if (m.closed) @abs(wide - std.math.tau) < 1e-3 else wide - 3 * lot * m.step >= span - 1e-3);
+            try std.testing.expect(m.closed == (span > 6));
             try std.testing.expect(m.lots[0] <= most_lots);
             const circle = std.math.tau / (m.step * lot);
             try std.testing.expectApproxEqAbs(@round(circle), circle, 1e-2);
