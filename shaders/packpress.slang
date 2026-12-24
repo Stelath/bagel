@@ -39,13 +39,15 @@ uint thrown(uint moved, float3 at, float3 moves, float2 way, float late, uint se
         float radius = f.size.x * pow(f.size.y / f.size.x, random(seed));
         float one = k.many * k.colour.w * 4.0 / 3.0 * PI * radius * radius * radius;
         // However small the cell; big clods are as many at any quality.
-        float most = 120000 * pack.cell * pack.cell * (f.size.y < 0.005 ? pack.detail : 1);
+        float most = 90000 * pack.cell * pack.cell * (f.size.y < 0.005 ? pack.detail : 1);
         uint n = min(uint(weight / one + random(seed)), uint(most + random(seed)));
         float each = max(one, weight / most);
         for (uint j = 0; j < n; j++) {
             uint b = tally[TALLY_BIRTHS].add(1);
             if (b >= MAX_BIRTHS) break;
-            float3 v = 0.4 * moves + float3(way.x, 0, way.y) * (0.6 + 0.75 * slips) + float3(0, 0.5 + 0.12 * speed + 0.4 * slips, 0);
+            // Up the face that drives it, as fast as that goes: most of it low, a little as high as it can.
+            float high = random(seed);
+            float3 v = 0.4 * moves + float3(way.x, 0, way.y) * (0.6 + 0.75 * slips) + float3(0, 0.4 + 0.2 * speed + 0.9 * slips, 0) * (0.35 + 0.9 * high * high);
             v = v * (0.55 + 0.75 * much) + 0.35 * speed * veer * float3(-way.y, 0.6, way.x) + anyWay(seed) * (0.2 + 0.07 * speed) * random(seed);
             Grain g;
             g.at = at + anyWay(seed) * 0.02 + v * late;
@@ -60,8 +62,8 @@ uint thrown(uint moved, float3 at, float3 moves, float2 way, float late, uint se
 }
 #endif
 
-/// Along a frame's way.
-static const int SWEEP = 8;
+/// The most steps that a frame's way is taken in.
+static const int SWEEP = 24;
 /// Metres round it that it reaches.
 static const float RIM = 0.12;
 
@@ -116,9 +118,11 @@ void cs_main(uint3 group : SV_GroupID, uint own : SV_GroupIndex) {
         float2 reach = float2(dot(abs(float3(dot(x.xz, along), dot(y.xz, along), dot(z.xz, along))), 1), dot(abs(float3(dot(x.xz, across), dot(y.xz, across), dot(z.xz, across))), 1));
         float low = 1e9;
         float back = 0;
-        [loop] for (int k = 0; k < SWEEP; k++) {
+        // Close enough that the ground under it does not show them.
+        int steps = clamp(int(ceil((length(s.velocity.xz) + abs(s.spin.y) * max(reach.x, reach.y)) * pack.seconds / pack.cell)), 1, SWEEP);
+        [loop] for (int k = 0; k < steps; k++) {
             // Round about it, its sides slope as steeply as the ground stands, or its rim would show the cells.
-            float before = float(k) / float(SWEEP);
+            float before = float(k) / float(steps);
             float2 middle = s.at.xz - s.velocity.xz * before * pack.seconds;
             float less = s.spin.y * before * pack.seconds;
             float2 a = along - less * float2(along.y, -along.x), b = across - less * float2(across.y, -across.x);

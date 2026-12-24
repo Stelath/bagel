@@ -297,6 +297,12 @@ pub const Grains = struct {
         for (solids[0..self.solid_count], self.solids[0..self.solid_count]) |s, *row| row.* = .of(s);
     }
 
+    /// Away with all there are and what hangs in the air, from the next frame on.
+    pub fn sweep(self: *Grains) void {
+        self.flight.fresh |= 1;
+        self.flow.row.fresh = 1;
+    }
+
     /// Another part of the renderer may bear some this frame.
     pub fn keepUp(self: *Grains) void {
         self.until = self.flight.time + self.lasts;

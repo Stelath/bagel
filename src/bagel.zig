@@ -668,7 +668,7 @@ pub const App = struct {
     }
 
     /// Lays loose ground over the scene, in place of any before: snow, sand or mud that `setSolids`' solids plough and
-    /// press. Not on the web yet.
+    /// press. Laid again with as many heights, it takes no more memory. What flew before is gone. Not on the web yet.
     pub fn layPack(self: *App, pack: Pack) !void {
         try self.renderer.layPack(self.allocator, pack);
     }

@@ -15,6 +15,16 @@ Texture3D<float4> lit;
 SamplerState air_sampler;
 [format("rgba16f")] WTexture3D<float4> frost; // rgb the light before a slice, w what comes through
 
+/// Metres to read the air aside by, so that its edges billow finer than its cells are; it goes with the wind.
+float3 billows(float3 p) {
+    float3 q = p - flow.carried.xyz + 500;
+    float a = valueNoise(q.xz * 2.1 + q.y * float2(1.7, -1.2), 4096, 121);
+    float b = valueNoise(q.xy * 2.3 + q.z * float2(-1.5, 1.9), 4096, 122);
+    float c = valueNoise(q.zy * 7.1 + q.x * float2(4.3, -5.1), 4096, 123);
+    float d = valueNoise(q.xy * 6.3 + q.z * float2(-4.9, 3.7), 4096, 124);
+    return 0.7 * (float3(a, b, 1 - a) - 0.5) + 0.22 * (float3(c, d, 1 - c) - 0.5);
+}
+
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void cs_main(uint3 id : SV_DispatchThreadID) {
@@ -46,11 +56,12 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
         float3 at = flowUv(flow, view.eye.xyz + ray * mid);
         if (inFlow(at)) {
             float2 t = thick.SampleLevel(air_sampler, at, 0).xy;
+            if (t.y > 1e-3) t.y = thick.SampleLevel(air_sampler, flowUv(flow, view.eye.xyz + ray * mid + billows(view.eye.xyz + ray * mid)), 0).y;
             float dense = t.x * asAir(mid) * 0.65 + t.y;
             if (dense > 1e-4) {
                 Lit l = litOf(lit.SampleLevel(air_sampler, at, 0));
                 float pass = exp(-dense * (ahead - last) * length(ray));
-                float3 sent = flow.colour.rgb * (sky.sun_illuminance.rgb * scattered(l, phase) + around * lerp(1, l.open, 0.45));
+                float3 sent = flow.colour.rgb * (sky.sun_illuminance.rgb * scattered(l, phase) + around * lerp(1, l.open, 0.8));
                 light += through * (1 - pass) * sent;
                 through *= pass;
             }

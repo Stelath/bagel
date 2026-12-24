@@ -32,6 +32,7 @@ pub const Row = extern struct {
     known: u32 = 0,
     moved: u32 = 0,
     pad: u32 = 0,
+    carried: [4]f32 = @splat(0),
 };
 
 pub const Flow = struct {
@@ -119,6 +120,7 @@ pub const Flow = struct {
         r.wind = .{ wind[0], wind[1], wind[2], 0.25 };
         r.scene = scene;
         r.seconds = seconds;
+        for (r.carried[0..3], wind) |*c, w| c.* += w * seconds;
         r.known = @intFromBool(known);
         r.solids = solids;
         d.writeBuffer(self.uniform, 0, std.mem.asBytes(r));

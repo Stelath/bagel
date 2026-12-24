@@ -2,10 +2,11 @@
 //! down under weight, piles up in lumps and slides where it is too steep, and what became of it stays. It is a layer of its
 //! own over any scene: a surface the game gives as heights, `deep` metres over what the game draws beneath.
 //!
-//! It is cells of 1 cm in a square of 20 m that goes with the eye (`Loose`: as fine as the quality has it), in tiles of 16, of which only those run that something
-//! touches or that still slide (shaders/packtiles.slang, packpress.slang, packflow.slang), and four times as wide ones in
-//! one of 82 m that remember what went on further off (packshape.slang). It is drawn as squares of a grid, finer the nearer
-//! (packdraw.slang), in the visibility pass and again to shade it, with the terrain's id.
+//! It is cells of 1 cm in a square of 20 m that goes with the eye (`Loose`: as fine as the quality has it), in tiles of 16,
+//! of which only those run that something touches or that still slide (shaders/packtiles.slang, packpress.slang,
+//! packflow.slang), and four times as wide ones in one of 82 m that remember what went on further off (packshape.slang).
+//! It is drawn as squares of a grid, finer the nearer (packdraw.slang), in the visibility pass and again to shade it, with
+//! the terrain's id.
 //!
 //! shortcut: past the 82 m tracks are forgotten; keep them in the game's own heights once a scene comes back to one.
 
@@ -102,6 +103,40 @@ const max_nodes = 4096;
 /// A square drawn: its first corner, metres between vertices, how far off the next coarser takes over.
 const Node = [4]f32;
 
+/// What laying a `Desc` takes, its heights copied.
+const Laid = struct {
+    desc: Desc,
+    row: Row,
+    steepest: f32,
+
+    fn of(allocator: std.mem.Allocator, desc: Desc) !Laid {
+        const n = desc.size;
+        if (n[0] < 2 or n[1] < 2 or desc.heights.len != @as(usize, n[0]) * n[1]) return error.PackHeights;
+        const own_heights = try allocator.dupe(f32, desc.heights);
+        var steepest: f32 = 0;
+        for (0..n[1] - 1) |z| for (0..n[0] - 1) |x| {
+            const h = own_heights[z * n[0] + x];
+            steepest = @max(steepest, @abs(own_heights[z * n[0] + x + 1] - h), @abs(own_heights[(z + 1) * n[0] + x] - h));
+        };
+        var own = desc;
+        own.heights = own_heights;
+        return .{ .desc = own, .steepest = steepest / desc.spacing, .row = .{
+            .ground = .{ desc.corner[0], desc.corner[1], desc.spacing, 1 / desc.spacing },
+            .look = desc.colour ++ .{desc.roughness},
+            .ways = .{ desc.lies, desc.stands, desc.packs, desc.deep },
+            .size = n,
+            .uneven = desc.uneven,
+            .weighs = desc.weighs,
+            .flyers = @intCast(@min(desc.flies.len, 4)),
+            .flies = flies: {
+                var rows: [4]Flyer = @splat(.{});
+                for (rows[0..@min(desc.flies.len, 4)], desc.flies[0..@min(desc.flies.len, 4)]) |*to, from| to.* = from;
+                break :flies rows;
+            },
+        } };
+    }
+};
+
 pub const Pack = struct {
     desc: Desc,
     row: Row,
@@ -148,32 +183,12 @@ pub const Pack = struct {
     /// `view` is the renderer's own.
     pub fn init(d: *gpu.Device, allocator: std.mem.Allocator, desc: Desc, view: gpu.Buffer, sky_bindings: []const gpu.Binding, sky: []const gpu.Resource) !Pack {
         if (@import("build_options").gpu == .webgpu) return error.PackOnTheWeb; // its heights are 32-bit floats
+        const laid: Laid = try .of(allocator, desc);
+        errdefer allocator.free(laid.desc.heights);
         const n = desc.size;
-        if (n[0] < 2 or n[1] < 2 or desc.heights.len != @as(usize, n[0]) * n[1]) return error.PackHeights;
-        const own_heights = try allocator.dupe(f32, desc.heights);
-        errdefer allocator.free(own_heights);
-        var steepest: f32 = 0;
-        for (0..n[1] - 1) |z| for (0..n[0] - 1) |x| {
-            const h = own_heights[z * n[0] + x];
-            steepest = @max(steepest, @abs(own_heights[z * n[0] + x + 1] - h), @abs(own_heights[(z + 1) * n[0] + x] - h));
-        };
-        const row: Row = .{
-            .ground = .{ desc.corner[0], desc.corner[1], desc.spacing, 1 / desc.spacing },
-            .look = desc.colour ++ .{desc.roughness},
-            .ways = .{ desc.lies, desc.stands, desc.packs, desc.deep },
-            .size = n,
-            .uneven = desc.uneven,
-            .weighs = desc.weighs,
-            .flyers = @intCast(@min(desc.flies.len, 4)),
-            .flies = flies: {
-                var rows: [4]Flyer = @splat(.{});
-                for (rows[0..@min(desc.flies.len, 4)], desc.flies[0..@min(desc.flies.len, 4)]) |*to, from| to.* = from;
-                break :flies rows;
-            },
-        };
         const uniform = try d.createBuffer(.{ .size = @sizeOf(Row), .usage = .{ .uniform = true, .copy_dst = true } });
         const heights = try d.createTexture(.{ .width = n[0], .height = n[1], .format = .r32_float, .usage = .{ .sampled = true, .copy_dst = true } });
-        d.writeTexture(heights, 0, 0, std.mem.sliceAsBytes(own_heights));
+        d.writeTexture(heights, 0, 0, std.mem.sliceAsBytes(laid.desc.heights));
         const picture: gpu.TextureDesc = .{ .width = side, .height = side, .format = .rgba16_float, .usage = .{ .storage = true, .sampled = true } };
         const shape = try d.createTexture(picture);
         const farther = try d.createTexture(picture);
@@ -229,11 +244,11 @@ pub const Pack = struct {
         const own = [_]gpu.Resource{ .{ .buffer = view }, .{ .buffer = uniform }, .{ .texture = heights }, .{ .texture = shape }, .{ .texture = farther }, .{ .sampler = try d.createSampler(.{}) }, .{ .buffer = node_rows } };
         @memcpy(resources[0..own.len], &own);
         @memcpy(resources[own.len..][0..sky.len], sky);
-        var self: Pack = .{
-            .desc = desc,
-            .row = row,
-            .flies = row.flies,
-            .steepest = steepest / desc.spacing,
+        return .{
+            .desc = laid.desc,
+            .row = laid.row,
+            .flies = laid.row.flies,
+            .steepest = laid.steepest,
             .uniform = uniform,
             .heights = heights,
             .shape = shape,
@@ -260,8 +275,21 @@ pub const Pack = struct {
             .shade = .{ plain, try d.createRenderPipeline(shading) },
             .shade_group = try d.createBindGroup(plain, resources[0 .. own.len + sky.len]),
         };
-        self.desc.heights = own_heights;
-        return self;
+    }
+
+    /// Lays `desc`, of as many heights, in its place and in its memory.
+    pub fn again(self: *Pack, d: *gpu.Device, allocator: std.mem.Allocator, desc: Desc) !void {
+        const laid: Laid = try .of(allocator, desc);
+        allocator.free(self.desc.heights);
+        d.writeTexture(self.heights, 0, 0, std.mem.sliceAsBytes(laid.desc.heights));
+        const old = self.row;
+        self.desc = laid.desc;
+        self.row = laid.row;
+        self.flies = laid.row.flies;
+        self.steepest = laid.steepest;
+        self.row.cell = old.cell;
+        self.row.frame = old.frame;
+        self.awake = settles;
     }
 
     pub fn deinit(self: *Pack, d: *gpu.Device, allocator: std.mem.Allocator) void {

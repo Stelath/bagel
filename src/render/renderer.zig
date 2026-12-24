@@ -770,9 +770,14 @@ pub const Renderer = struct {
 
     /// Makes room for grains of `kinds`, in place of any before.
     pub fn layPack(self: *Renderer, allocator: std.mem.Allocator, desc: pack_layer.Desc) !void {
-        const new: pack_layer.Pack = try .init(self.device, allocator, desc, self.view_buffer, &sky_bindings, &self.sky.resources());
-        if (self.pack) |*p| p.deinit(self.device, allocator);
-        self.pack = new;
+        if (self.pack != null and std.meta.eql(self.pack.?.desc.size, desc.size)) {
+            try self.pack.?.again(self.device, allocator, desc);
+        } else {
+            const new: pack_layer.Pack = try .init(self.device, allocator, desc, self.view_buffer, &sky_bindings, &self.sky.resources());
+            if (self.pack) |*p| p.deinit(self.device, allocator);
+            self.pack = new;
+        }
+        if (self.grains) |*g| g.sweep();
         // What rays meet has changed.
         if (self.clipmap.rooms) |*x| if (x.rays) |*rays| {
             rays.deinit(allocator);
