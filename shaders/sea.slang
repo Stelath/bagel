@@ -184,12 +184,15 @@ Foam foamLaid(float2 p, float deep, float2 to, float pixel, float along) {
     if (live.lively == 0) return o;
     float2 found = 0;
     [unroll] for (int i = 0; i < 4; i++) found += 0.25 * live_foam.SampleLevel(sky_sampler, uv + to * (along * (float(i) - 1.5) / 4 / side), 0).rg;
-    if (found.r < 0.004) return o;
+    // Behind the lip the water itself is white, until its bubbles have come up and the flecks are what is left.
+    found.g += 3 * smoothstep(0.08, 0.6, live_way.SampleLevel(sky_sampler, uv, 0).b);
+    if (found.g < 0.004) return o;
     // The front of a wash carries it in lobes, with next to none between.
     float lobes = lerp(0.1, 1.6, smoothstep(0.35, 0.65, 0.65 * valueNoise(p / 0.9, 4096, 111) + 0.35 * valueNoise(p / 0.23, 4096, 112)));
     found.g *= lerp(lobes, 1, smoothstep(0.02, 0.08, deep));
     float much = found.g * smoothstep(0.1, 1, found.g); // lone flecks are a bubble or two
-    float closed = smoothstep(1, 4, found.g);
+    float closed = smoothstep(0.8, 2.6, found.g);
+    much *= 1 + 0.8 * closed;
     float3 fine = 1 - smoothstep(0.15, 0.5, sqrt(pixel * along) / NET_CELL);
     float4 drawn = float4(1, 1, 0, 0);
     if (fine.x > 0) {
@@ -204,7 +207,10 @@ Foam foamLaid(float2 p, float deep, float2 to, float pixel, float along) {
     }
     much *= drawn.x;
     o.cover = 1 - exp(-1.4 * much);
-    o.thick = lerp(0.45, 1.1, 1 - exp(-0.5 * much)) * drawn.y;
+    // It stands the higher the more of it there is, and a low sun leaves the side of a raft that looks away from it in shade.
+    float2 sunward = sky.sun_direction.xz * (0.07 / max(length(sky.sun_direction.xz), 0.2));
+    float before_sun = live_foam.SampleLevel(sky_sampler, uv + sunward / side, 0).g - found.g;
+    o.thick = lerp(0.35, 1.15, 1 - exp(-0.5 * much)) * drawn.y * lerp(1, 0.6, saturate(0.45 * before_sun));
     o.lean = drawn.zw;
     float texel = 1.0 / float(live.foam_side);
     float near = 1 - smoothstep(0.4, 1.2, pixel / (side * texel));
