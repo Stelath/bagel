@@ -428,7 +428,7 @@ pub const Clipmap = struct {
         const rooms = if (r.gi.rooms) if (c.rooms) |*x| x else null else null;
         if (rooms) |x| {
             try x.near.draw(r, frame, eye, c.grid, e.sunLight(0)[1] / render.light_unit, relit, rays != null);
-            x.lookouts.draw(r, frame, size);
+            x.lookouts.draw(r, frame, size, g.tile);
         }
         if (rays) |x| {
             try x.place(allocator, r, frame);

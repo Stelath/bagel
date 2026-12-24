@@ -81,8 +81,8 @@ pub const Lookouts = struct {
     }
 
     /// Finds the frame's light, once the cells have theirs and the indirect light's uniform is written.
-    pub fn draw(self: *const Lookouts, r: *render.Renderer, frame: *gpu.Frame, scene: [2]u32) void {
-        const side = tileOf(scene, r.gi.indoors.tile);
+    pub fn draw(self: *const Lookouts, r: *render.Renderer, frame: *gpu.Frame, scene: [2]u32, tile: u32) void {
+        const side = tileOf(scene, tile);
         const count = (std.math.divCeil(u32, scene[0], side) catch unreachable) * (std.math.divCeil(u32, scene[1], side) catch unreachable);
         const g = &self.groups.?;
         const p = &self.pipelines;

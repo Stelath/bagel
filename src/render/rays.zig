@@ -25,7 +25,10 @@ pub const Rays = struct {
     meshes: gpu.Buffer,
     /// Which texels share their rays: `linked` for each of `link_sides`, one after another.
     links: gpu.Buffer,
+    /// As the ray scene has them, and as they stand this frame.
     placed: std.ArrayList(gpu.RayInstance) = .empty,
+    placing: std.ArrayList(gpu.RayInstance) = .empty,
+    built: bool = false,
 
     pub const bindings = [_]gpu.Binding{ .rays, .storage, .storage, .storage, .storage, .texture, .texture, .texture, .texture, .sampler, .storage, .storage } ++ @as([8]gpu.Binding, @splat(.texture)) ++ [_]gpu.Binding{ .storage, .storage, .storage, .storage, .storage };
     /// Of one gathered texel's `Held` in shaders/gi.slang.
@@ -115,16 +118,24 @@ pub const Rays = struct {
 
     /// Places every instance as it stands now.
     pub fn place(self: *Rays, allocator: std.mem.Allocator, r: *const render.Renderer, frame: *gpu.Frame) !void {
-        self.placed.clearRetainingCapacity();
+        self.placing.clearRetainingCapacity();
         for (r.baked_instances.items, r.instance_meshes.items) |i, mesh| {
             if (i.scale == 0 or mesh >= r.baked.items.len) continue;
-            try self.placed.append(allocator, .{ .transform = rows(i), .mesh = mesh, .id = mesh });
+            try self.placing.append(allocator, .{ .transform = rows(i), .mesh = mesh, .id = mesh });
         }
+        // Built again only when something moved: it takes 1.5 ms of an RTX 5060 for a house and its garden.
+        const same = self.placed.items.len == self.placing.items.len and for (self.placed.items, self.placing.items) |a, b| {
+            if (!std.meta.eql(a, b)) break false;
+        } else true;
+        if (same and self.built) return;
+        std.mem.swap(std.ArrayList(gpu.RayInstance), &self.placed, &self.placing);
+        self.built = true;
         frame.buildRayScene(self.scene, self.placed.items);
     }
 
     pub fn deinit(self: *Rays, allocator: std.mem.Allocator) void {
         self.placed.deinit(allocator);
+        self.placing.deinit(allocator);
     }
 };
 

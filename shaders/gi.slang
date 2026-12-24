@@ -1143,20 +1143,21 @@ float4 fs_finish(float4 position : SV_Position) : SV_Target {
     int2 px = int2(position.xy) * int(params.gloss_factor) + int(params.gloss_factor) / 2;
     if (any(px >= int2(params.scene))) discard;
     float2 at = (float2(px) - float2(params.at)) / float(params.factor);
-    int2 base = int2(floor(at));
+    int2 base = int2(round(at));
     float3 local, n;
     bool leaf, cloth;
     if (!looksFrom(px, local, n, leaf, cloth)) return float4(history.Load(int3(clamp(base, int2(0), int2(params.size) - 1), 0)).rgb, NO_SURFACE);
     float dist = length(local);
-    float kind = surfaceClass(ids.Load(int3(px, 0)), leaf);
-    float4 light[16];
-    float weights[16];
+    uint id = ids.Load(int3(px, 0));
+    float kind = surfaceClass(id, leaf);
+    float4 light[9];
+    float weights[9];
     float4 near = 0;
     float2 like = 0;
     float all = 0;
-    for (int k = 0; k < 16; k++) {
+    for (int k = 0; k < 9; k++) {
         weights[k] = 0;
-        int2 q = base + int2(k & 3, k >> 2) - 1;
+        int2 q = base + int2(k % 3, k / 3) - 1;
         if (any(q < 0) || any(q >= int2(params.size))) continue;
         light[k] = history.Load(int3(q, 0));
         float far = abs(light[k].a);
@@ -1179,14 +1180,14 @@ float4 fs_finish(float4 position : SV_Position) : SV_Target {
     if (found < 1) {
         near.rgb /= max(near.w, 1e-6);
         float age;
-        float4 told = leaf ? 0 : lookLight(px, view.eye.xyz + local, n, dist, age);
+        float4 told = leaf || isGrass(id) ? 0 : lookLight(px, view.eye.xyz + local, n, dist, age);
         near.rgb = lerp(near.rgb, told.rgb, told.w);
         if (found == 0) return float4(near.rgb, side * dist);
     }
     like /= all;
     float3 sum = 0;
     float total = 0;
-    for (int k = 0; k < 16; k++) {
+    for (int k = 0; k < 9; k++) {
         if (weights[k] == 0) continue;
         float w = weights[k] * max(exp(-abs(like.x - log2(1 + luminance(light[k].rgb))) / (T_SIG * like.y + T_ADD)), 1e-3);
         sum += w * light[k].rgb;
@@ -1276,6 +1277,9 @@ float4 pastGloss(float3 local, float3 p, float3 n) {
 /// lands is the last frame's picture if that shows the place, else what the cells keep; past them a cone. In a the distance,
 /// below 0 on what does not mirror.
 [shader("fragment")]
+#ifndef T_BLUR
+#define T_BLUR 0.05
+#endif
 float4 fs_gloss(float4 position : SV_Position) : SV_Target {
     int2 gp = int2(position.xy);
     if (any(gp >= int2(glossSize()))) discard;
@@ -1299,9 +1303,11 @@ float4 fs_gloss(float4 position : SV_Position) : SV_Target {
     float3 n = plane;
 #ifdef RAYS
     if (id < VOXEL_BASE && !mirrors(id, local, dist, n, alpha)) return float4(0, 0, 0, -dist);
-#ifdef T_NOGLOSS
-    return float4(0, 0, 0, dist);
-#endif
+    // Where it blurs what it shows, every other square of pixels looks, in turns.
+    if (params.history != 0 && alpha > T_BLUR && ((gp.x >> 1) + (gp.y >> 1) + int(params.frame)) & 1) {
+        float4 kept = pastGloss(local, p, plane);
+        if (kept.w > 0.5) return float4(kept.rgb, dist);
+    }
 #endif
     float3 t, b;
     basis(n, t, b);
