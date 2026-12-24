@@ -35,4 +35,4 @@ The hollow is lit through its door, by the sun and by a soft lamp there as in th
 
 Not here yet: a tail and sound.
 
-`zig build test` checks that the hole is wide enough, that the leap can be made, that the squirrel gets down to the ground, that its eye starts, runs and stops without a jolt and that its paws keep up with it.
+`zig build test` checks that the hole is wide enough, that the leap can be made, that the squirrel gets down to the ground and in at its door from all round it at any frame rate, that its eye starts, runs and stops without a jolt and that its paws keep up with it.

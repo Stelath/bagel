@@ -14,7 +14,7 @@ const dot = layout.dot;
 
 /// Metres from the eye to where the hands lie at rest: ahead, and to each side; and how much further ahead they land in a run.
 const ahead_of = 0.078;
-const beside = 0.019;
+const beside = 0.022;
 const reach = 0.028;
 /// The share of a bound that a hand stays down.
 const down = 0.34;
@@ -88,7 +88,7 @@ fn home(b: Body, side: f32, soon: f32) V {
 /// Where the arm to a hand `at` comes from: under the eye, and further back before a hand that passes there.
 fn shoulder(b: Body, side: f32, at: V) V {
     const back = @max(0.05 - dot(at - b.eye, b.ahead), 0);
-    return b.eye - b.over * splat(0.072) + cross(b.ahead, b.over) * splat(0.026 * side) - b.ahead * splat(0.004 + back);
+    return b.eye - b.over * splat(0.072) + cross(b.ahead, b.over) * splat(0.040 * side) - b.ahead * splat(0.004 + back);
 }
 
 pub fn update(paws: *Paws, b: Body, dt: f32) void {

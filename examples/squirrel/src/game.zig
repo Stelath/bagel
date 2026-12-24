@@ -56,7 +56,8 @@ var shown: ?u32 = null;
 var paws: Paws = .{};
 var limbs: Paws.Limbs = undefined;
 var pressed: std.EnumSet(bagel.Key) = .empty;
-var acorn: struct { id: bagel.InstanceId, at: V, carried: bool = false, tipped: f32 = 1.35 } = undefined;
+/// The acorn, where it lies, and how far it has come from there into its paws: 0 to 1.
+var acorn: struct { id: bagel.InstanceId, at: V, lies: V, carried: bool = false, lifted: f32 = 0, tipped: f32 = 1.35 } = undefined;
 
 const Falling = struct { id: bagel.InstanceId, from: V, phase: f32, drop: f32 };
 var falling: [70]Falling = undefined;
@@ -69,7 +70,8 @@ var clock: f32 = 0;
 pub fn init(app: *bagel.App) !void {
     const loose = try wood.grow(app);
     const p = layout.acorn;
-    acorn = .{ .id = try app.addInstance(loose.acorn, place.still), .at = .{ p[0], layout.ground(p[0], p[2]) + 0.0125, p[2] } };
+    const lies: V = .{ p[0], layout.ground(p[0], p[2]) + 0.0125, p[2] };
+    acorn = .{ .id = try app.addInstance(loose.acorn, place.still), .at = lies, .lies = lies };
     var seed: std.Random.DefaultPrng = .init(4);
     const random = seed.random();
     for (loose.leaves, 0..) |leaf, k| {
@@ -124,6 +126,8 @@ fn look(v: View) void {
     held_off = v.eye - me.sees().at;
     acorn.carried = v.carries;
     acorn.tipped = v.tipped;
+    acorn.lifted = if (v.carries) 1 else 0;
+    acorn.at = if (v.carries) held(me.sees()) else acorn.lies;
     paws.cut(body());
 }
 
@@ -132,7 +136,7 @@ fn body() Paws.Body {
     var b = me.body();
     b.eye += held_off;
     b.tucked = inside(b.eye);
-    if (acorn.carried) b.holds = held(me.sees());
+    if ((acorn.carried or acorn.lifted > 0.3) and layout.length(acorn.at - b.eye) < 0.18) b.holds = acorn.at;
     return b;
 }
 
@@ -202,20 +206,25 @@ pub fn update(app: *bagel.App, dt0: f32) !void {
     if (once(in, .e)) {
         if (acorn.carried) {
             acorn.carried = false;
-            acorn.at = at + ahead * splat(0.05);
+            acorn.lies = at + ahead * splat(0.05);
             // It rolls to where it lies.
             for (0..400) |_| {
-                if (layout.distance(acorn.at) < 0.0125) break;
-                acorn.at[1] -= 0.004;
+                if (layout.distance(acorn.lies) < 0.0125) break;
+                acorn.lies[1] -= 0.004;
             }
-            for (0..20) |_| acorn.at += layout.normal(acorn.at) * splat(0.0125 - layout.distance(acorn.at));
+            for (0..20) |_| acorn.lies += layout.normal(acorn.lies) * splat(0.0125 - layout.distance(acorn.lies));
         } else if (layout.length(acorn.at - at) < 0.6) acorn.carried = true;
     }
-    if (acorn.carried) {
-        acorn.at = held(sight);
-        const axis = sight.up * splat(@cos(acorn.tipped)) + ahead * splat(@sin(acorn.tipped));
-        try app.updateInstance(acorn.id, frame(acorn.at, side, axis, cross(side, axis), 1));
-    } else try app.updateInstance(acorn.id, stand(acorn.at, unit(.{ -0.86, 0.20, -0.44 }), 0, 1));
+    acorn.lifted = std.math.clamp(acorn.lifted + (if (acorn.carried) @as(f32, 2) else -2) * dt, 0, 1);
+    // Its paws reach it before it leaves the ground.
+    const lifts = layout.smooth(0.3, 1, acorn.lifted);
+    acorn.at = acorn.lies + (held(sight) - acorn.lies) * splat(lifts);
+    // The way its cup points and one side of it, as it lies and as it is held.
+    const lying = [2]V{ unit(.{ -0.86, 0.20, -0.44 }), unit(.{ -0.44, 0, 0.86 }) };
+    const axis = unit(lying[0] + (sight.up * splat(@cos(acorn.tipped)) + ahead * splat(@sin(acorn.tipped)) - lying[0]) * splat(lifts));
+    const beside = lying[1] + (side - lying[1]) * splat(lifts);
+    const across = unit(beside - axis * splat(dot(beside, axis)));
+    try app.updateInstance(acorn.id, frame(acorn.at, across, axis, cross(across, axis), 1));
 
     // The eye is sharp where it looks, a hand's breadth away at the nearest, but past an acorn held up tip first.
     // Deep in the hollow it looks at the door's rim, not through it.

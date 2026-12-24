@@ -120,7 +120,7 @@ fn fall(s: *Squirrel, step: f32) void {
 fn run(s: *Squirrel, want: V, fast: f32, step: f32) void {
     // At rest it rights itself on a limb that it hangs from the side of.
     const top = keepOn(s.at, s.up);
-    const wish = if (dot(want, want) > 0.01) along(unit(want + top), s.up) * splat(speed * fast) else top * splat(0.3 * layout.smooth(0.3, 0.8, layout.length(top)));
+    const wish = if (dot(want, want) > 0.01) along(s.at, unit(want + top), s.up) * splat(speed * fast) else top * splat(0.3 * layout.smooth(0.3, 0.8, layout.length(top)));
     s.push += ((wish - s.velocity) * splat(pace * pace) - s.push * splat(2 * pace)) * splat(step);
     s.velocity += s.push * splat(step);
     s.at += s.velocity * splat(step);
@@ -159,7 +159,7 @@ fn room(s: Squirrel) f32 {
 fn levelled(s: Squirrel) V {
     if (s.airborne) return .{ 0, 1, 0 };
     const faces = layout.facing(s.at + s.velocity * splat(0.08), 0.05);
-    const level = 0.8 * layout.smooth(0.5, 0.95, faces[1]);
+    const level = 0.9 * layout.smooth(0.25, 0.65, faces[1]);
     return unit(faces * splat(1 - level) + V{ 0, level, 0 });
 }
 
@@ -225,12 +225,20 @@ fn keepOn(at: V, n: V) V {
     return (V{ 0, 1, 0 } - n * splat(n[1])) * splat(2 * layout.smooth(0.03, 0.09, over));
 }
 
-/// Where a wish to go `want` leads on a surface that faces `n`: along it, and head on into a wall means up it, or down
-/// one that leans over, which is where a hole's opening is.
-fn along(want: V, n: V) V {
+/// Where a wish to go `want` leads from `at` on a surface that faces `n`: along it, and head on into a wall means in at a
+/// hole that opens close by, else up it, or down it for one that looks down; off a wall means down it.
+fn along(at: V, want: V, n: V) V {
     const slide = want - n * splat(dot(want, n));
-    const climb = (V{ 0, 1, 0 } - n * splat(n[1])) * splat(if (n[1] < -0.2) -1 else 1);
-    const way = slide - climb * splat(dot(want, n) * layout.smooth(0.8, 0.3, layout.length(slide)));
+    const presses = -dot(want, n) * layout.smooth(0.8, 0.3, layout.length(slide));
+    var climb = V{ 0, 1, 0 } - n * splat(n[1]);
+    if (presses <= 0) return towards(slide + climb * splat(presses));
+    climb *= splat(1 - 2 * layout.smooth(0.05, 0.25, -slide[1]));
+    // Behind bark the way out of the wood is back again, but behind a hole's rim it is into the hole.
+    const out = layout.facing(at + want * splat(0.1), 0.06);
+    const opens = out - n * splat(dot(out, n));
+    return towards(slide + (climb * splat(@max(1 - 4 * layout.length(opens), 0)) + opens * splat(4)) * splat(presses));
+}
+fn towards(way: V) V {
     return if (layout.length(way) < 1e-3) @splat(0) else unit(way);
 }
 
@@ -274,6 +282,20 @@ test "it comes out of its hole and down to the ground, from any way in" {
     s = .init(.{ -0.36, 3, 0 });
     for (0..240) |_| s.move(.{ -0.2, -1, 0 }, 1, 1.0 / 60.0);
     try std.testing.expect(s.at[1] < 0.2 and s.up[1] > 0.7);
+}
+
+test "it goes in at its door from the limb and from the trunk all round it, at any frame rate" {
+    const door = layout.axis(layout.hole.y);
+    for ([_]V{ .{ 0.5, 0, 0 }, .{ 0.28, 0.2, 0 }, .{ 0.28, 0.12, 0.14 }, .{ 0.28, 0, 0.2 }, .{ 0.28, 0, -0.2 } }) |from| {
+        for ([_]f32{ 24, 60, 144 }) |rate| {
+            var s: Squirrel = .init(door + from);
+            var t: f32 = 0;
+            while (s.at[0] > door[0] + 0.1) : (t += 1 / rate) {
+                try std.testing.expect(t < 2);
+                s.move(door - V{ 0, 0.03, 0 } - s.sees().at, 1, 1 / rate);
+            }
+        }
+    }
 }
 
 test "it runs over the log, both ways" {
