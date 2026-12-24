@@ -26,7 +26,9 @@ struct Ground {
     uint mixed; // a bit a layer
     float4 marks[2]; // of each square of marks: xy its corner in x and z, z one over its side, 0 without marks, w how much lighter loose ground is
     uint varied; // a bit a layer
-    uint3 pad;
+    uint pad0;
+    uint pad1;
+    uint pad2;
 };
 
 ConstantBuffer<View> view;
@@ -172,7 +174,7 @@ float2 markAt(float2 xz, uint k) {
 /// 1 inside square `k`, 0 from its edge on.
 float withinMarks(float2 xz, uint k) {
     float2 d = abs((xz - ground.marks[k].xy) * ground.marks[k].z - 0.5);
-    return saturate((0.5 - max(d.x, d.y)) * 16);
+    return smoothstep(0, 0.2, 0.5 - max(d.x, d.y));
 }
 
 float2 markSlope(float2 xz, uint k) {
@@ -474,8 +476,8 @@ Surface groundSurface(float3 position, float3 normal, float3 p_dx, float3 p_dy, 
         roughness += b * lerp(rough, ground.tiling[id].y, near);
     }
 
-    // Loose ground is dry through; the bottom of a mark sees less of the sky.
-    base *= lerp(1, ground.marks[0].w, pressed.loose) * (1 - 8 * max(-pressed.height, 0));
+    // Loose ground is dry through.
+    base *= lerp(1, ground.marks[0].w, pressed.loose);
     n -= length(n) * float3(pressed.slope.x, 0, pressed.slope.y);
 
     Surface s;
@@ -522,8 +524,19 @@ float4 fs_main(VsOut input) : SV_Target {
     float specular;
     Pressed pressed;
     Surface s = groundAt(input.position.xy, input.world, specular, pressed);
-    c *= pressedSun(pressed, sky.sun_direction.xyz);
-    return float4(shade(s, view.eye.xyz, float2(c, 1) * nearShadow(input.position.xy), specular), 1);
+    float2 about = nearShadow(input.position.xy);
+    float3 sun = sky.sun_direction.xyz;
+    // The share of what a slope or a dent sees that is ground close by, not sky; in the sun that ground lights it.
+    float walls = min(0.5 * (1 - s.normal.y) + 8 * max(-pressed.height, 0), 0.5);
+    float3 thrown = 0;
+    if (walls > 0.02 && sun.y > 0) {
+        uint cascade;
+        // What faces away from the sun looks at walls that face it.
+        float facing = lerp(sun.y, 0.6, saturate(-dot(s.normal.xz, sun.xz) / max(length(s.normal.xz), 1e-3)) * walls * 2);
+        thrown = s.base_color * s.base_color / PI * sky.sun_illuminance.rgb * (walls * facing * c * about.x * sunVisibility(s.position, s.geo, cascade));
+    }
+    c *= pressedSun(pressed, sun);
+    return float4(shade(s, view.eye.xyz, float2(c, 1 - walls) * about, specular) + thrown, 1);
 }
 
 /// The visibility pass's: the terrain's id, so the resolve leaves its pixels to fs_main.

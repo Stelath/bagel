@@ -64,8 +64,8 @@ pub fn place(s: *Scene) !void {
         const up = site.distance(&beach.dry, .{ x, z });
         if (u < 0.45 * @exp(-up / 1.4) + 0.012) {
             try s.add(if (v < 0.6 or up > 4) "wrack_reed_a" else "wrack_reed_b", x, z, .{ .scale = 0.45 + 0.7 * w, .turn = 0.35 * t + @as(f32, if (v < 0.5) std.math.pi else 0), .lean = 1 });
-        } else if (u < 0.6 * @exp(-up / 2.5) + 0.075) {
-            try s.add(if (v < 0.4 + 0.5 * @exp(-up / 4.0)) "wrack_flecks_a" else "wrack_flecks_b", x, z, .{ .scale = 0.7 + 0.7 * w, .turn = 0.4 * t, .lean = 1 });
+        } else if (u < 0.6 * @exp(-up / 2.5) + 0.04) {
+            try s.add(if (v < 0.4 + 0.5 * @exp(-up / 4.0)) "wrack_flecks_a" else "wrack_flecks_b", x, z, .{ .scale = 0.45 + 0.65 * w, .turn = 0.4 * t, .lean = 1 });
         }
     }
     const Piece = struct { []const u8, f32, f32, f32, f32 };

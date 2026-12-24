@@ -540,13 +540,13 @@ def flecks(seed, count, reach):
     g = Plant(seed)
     u = g.u
     for k in range(count):
-        root = flat(u(0, math.tau)) * reach * math.sqrt(u()) * [1.0, 0.7, 0] + UP * 0.004
+        root = flat(u(0, math.tau)) * reach * math.sqrt(u()) * [1.0, 0.7, 0] + UP * 0.001
         a = g.rng.normal(0, 0.8)
         size = 0.008 + 0.055 * u() ** 3
         if k % 3:
-            g.leaf(root, flat(a), u(0, 0.12), size * 1.3, size * u(0.2, 0.4), u(0, 0.15), "weed", segments=2)
+            g.leaf(root, flat(a), u(0, 0.03), size * 1.3, size * u(0.2, 0.4), u(0, 0.15), "weed", segments=2)
         else:
-            g.tube([root, root + flat(a) * size * 1.8 + UP * u(0, 0.006)], [0.0032, 0.0022], "reed" if k % 2 == 0 else "reed_grey", 4)
+            g.tube([root, root + flat(a) * size * 1.8 + UP * u(0, 0.003)], [0.0032, 0.0022], "reed" if k % 2 == 0 else "reed_grey", 4)
     return g
 
 

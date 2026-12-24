@@ -130,7 +130,7 @@ pub fn build(b: *std.Build) void {
     const meshoptimizer_lib = meshoptimizer(b, b); // before the loop, so both packages are fetched in one pass
     const engine_parts = partsModule(b, &.{}, .{});
     // The shared-struct test compares Zig layouts with slangc's reflection for every format.
-    for ([_][]const u8{ "cull", "select", "visibility", "resolve", "tone", "blur", "atmosphere", "skyprobe", "terrain", "pyramid", "voxel", "terrainshadow", "taa", "canopy", "gi", "roomlight", "water", "sea", "livesides", "falls", "glass", "grassgen" }) |name| for ([_]Gpu{ .metal, .vulkan, .webgpu }) |gpu| {
+    for ([_][]const u8{ "cull", "select", "visibility", "resolve", "tone", "blur", "atmosphere", "skyprobe", "terrain", "marks", "pyramid", "voxel", "terrainshadow", "taa", "canopy", "gi", "roomlight", "water", "sea", "livesides", "falls", "glass", "grassgen" }) |name| for ([_]Gpu{ .metal, .vulkan, .webgpu }) |gpu| {
         const slangc, _ = slangCompile(b, b, name, gpu, null, engine_parts) orelse return;
         slangc.addArg("-reflection-json");
         const json = slangc.addOutputFileArg(b.fmt("{s}.json", .{name}));

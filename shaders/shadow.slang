@@ -42,6 +42,10 @@ static const uint SWAYING = 2;
 /// Cleared for what gives way to the wind itself, lit where it stands without, and for light averaged over time.
 static bool shadows_sway = true;
 
+/// Set once rays have found the shadows of what stands still at this pixel (`nearShadow`): the maps then only tell those of what
+/// gives way to the wind, and of the ground.
+static bool still_traced = false;
+
 /// Near enough a sine of `turn` whole turns, from two parabolas: this runs for every pixel in tree shade.
 hfloat4 swing(float4 turn) {
     hfloat4 x = hfloat4(2 * turn - 1);
@@ -120,8 +124,9 @@ float sunVisibilityUv(float3 position, float3 geo, float2 screen_uv, out uint ca
             [unroll] for (uint i = 0; i < TAPS; i++) {
                 float2 d = VOGEL[i] * (SOFT_REACH / RADIUS);
                 d = float2(d.x * ca - d.y * sa, d.x * sa + d.y * ca);
-                float off = shadow_maps.Load(int4(int2(uv / c.z + d), int(k), 0)) - reference - dot(slope, d);
-                if (off <= 0) continue;
+                float there = shadow_maps.Load(int4(int2(uv / c.z + d), int(k), 0));
+                float off = there - reference - dot(slope, d);
+                if (off <= 0 || (still_traced && (asuint(there) & 1) == 0)) continue;
                 above += off;
                 met++;
             }
@@ -158,10 +163,17 @@ float sunVisibility(float3 position, float3 geo, out uint cascade) {
 }
 
 /// The share of the sun (x) and of the bounced light (y) that what stands close by leaves pixel `px`, seen in the depth
-/// buffer (shaders/nearshadow.slang).
+/// buffer (shaders/nearshadow.slang), or as rays found it (`fs_sun` in shaders/gi.slang): ask before `sunVisibility`.
 float2 nearShadow(float2 px) {
     if (shadow.near == 0) return 1;
     float v = shadow_maps.Load(int4(int2(px) / int(shadow.near), CASCADES + 1, 0));
+    if (shadow.contact == 2) {
+        int2 part = int2(px) % int(shadow.near) * 2 / int(shadow.near);
+        uint seen = uint(v * 16777216) >> (6 * (2 * part.y + part.x)) & 63;
+        if (seen == 63) return 1;
+        still_traced = true;
+        return float2(seen / 62.0, 1);
+    }
     if (shadow.folds == 0) return float2(v, 1);
     uint both = uint(round(v * 65535));
     return float2(shadow.contact != 0 ? both >> 8 : 255, both & 255) / 255;

@@ -68,6 +68,13 @@ const looks = [_]Look{
     },
 };
 
+/// The walk's: the photo's own curve swallows what lies in the shade.
+const walk_look: Look = .{
+    .compensation = -0.35,
+    .lens = .{ .glare = 0.008, .corner_softness = 0.8, .distortion = 0.018, .vignette = 0.1, .grain = 0.004 },
+    .grade = .{ .white = .{ 0.88, 1, 1.1 }, .power = .{ 0.85, 0.86, 0.85 } },
+};
+
 var world: *bagel.World = undefined;
 var current: ?usize = null;
 var yaw: f32 = 0;
@@ -105,9 +112,9 @@ pub fn init(app: *bagel.App) !void {
         .{ .set = "rock", .map = "ground_rock", .excludes_grass = true, .relief = 0.036 },
     } });
     try app.setSea(stops[0].sea);
-    try @import("prints.zig").press(app, world, stops[0].x, stops[0].z, stops[0].yaw);
+    try @import("prints.zig").press(app, world, photo(0));
     try falls.pour(app, stops[2].yaw);
-    try @import("built.zig").build(app, world, photo(0), photo(1));
+    try @import("built.zig").build(app, photo(0), photo(1));
     var frames: [stops.len]sound.Frame = undefined;
     for (&frames, stops) |*f, s| f.* = .{ .x = s.x, .z = s.z, .yaw = s.yaw };
     try sound.init(app, world, frames);
@@ -115,7 +122,10 @@ pub fn init(app: *bagel.App) !void {
     app.setQuality(.native);
     try go(app, 0);
     walking = from;
-    if (from != null) stroll(app);
+    if (from != null) {
+        show(app, walk_look);
+        stroll(app);
+    }
 }
 
 fn photo(stop: usize) @import("built.zig").Photo {
@@ -145,16 +155,20 @@ fn go(app: *bagel.App, index: usize) !void {
     e.atmosphere = s.air;
     e.ground_albedo = s.albedo;
     e.seconds = s.seconds;
-    const l = looks[index];
+    show(app, looks[index]);
+    // In deep shade it opens up, as an eye does; the photos' own views are as bright as open ground.
+    e.follow_scene = 0.7;
+    try app.setSea(s.sea);
+    app.cameraCut();
+}
+
+fn show(app: *bagel.App, l: Look) void {
+    const e = &app.environment;
     e.tone_curve = l.curve;
     e.exposure_compensation = l.compensation;
     e.lens = l.lens;
     e.grade = l.grade;
     e.exposure = e.meteredExposure();
-    // In deep shade it opens up, as an eye does; the photos' own views are as bright as open ground.
-    e.follow_scene = 0.7;
-    try app.setSea(s.sea);
-    app.cameraCut();
 }
 
 /// The walk's view at `walking`; where it ends, a walker goes on.
@@ -184,6 +198,7 @@ pub fn update(app: *bagel.App, dt: f32) !void {
     if (in.held(.f) and !pressed) {
         try go(app, 0);
         walking = if (walking == null) from orelse 0 else null;
+        show(app, if (walking == null) looks[0] else walk_look);
         app.camera.up = .{ 0, 1, 0 };
         app.cameraCut();
     }

@@ -300,8 +300,10 @@ pub const RayInstance = struct {
     transform: [12]f32,
     mesh: u32,
     id: u32,
-    /// Its triangles, counterclockwise from the front, let through from behind rays that ask for it.
+    /// Lets rays through from behind its triangles, which go clockwise as seen from the front.
     one_sided: bool = false,
+    /// Rays meet it whose own mask shares a bit with this.
+    mask: u8 = 0xff,
 };
 
 pub const VertexFormat = enum { float32x3 };

@@ -25,6 +25,26 @@ uint sight(Texture2D<float> depth, View view, float3 local, out int2 at) {
     return over <= 0.003 * clip.w + 0.003 ? CLEAR : (over < 0.3 ? HIDDEN : UNKNOWN);
 }
 
+/// Whether the depth buffer stands before a ray from the surface at `local`, facing `n`, along `way`, and at which pixel: by
+/// less than `thickness`, and out of the pixel's own plane. STEPS steps from `jitter` of one, short ones first.
+bool marched(Texture2D<float> depth, View view, float3 local, float3 n, float3 way, float thickness, float jitter, out int2 at) {
+    static const uint STEPS = 8;
+    float pixel = length(local) / view.proj_px;
+    float3 start = projectRelative(view, local + n * (0.3 * pixel)).xyw;
+    float3 along = projectRelative(view, local + n * (0.3 * pixel) + way).xyw - start;
+    at = 0;
+    for (uint k = 0; k < STEPS; k++) {
+        float t = (float(k) + jitter) / float(STEPS);
+        float3 c = start + along * (t * t);
+        at = int2((c.xy / c.z * float2(0.5, -0.5) + 0.5) * view.size);
+        if (c.z <= view.near || any(at < 0) || any(at >= int2(view.size))) return false;
+        float there = depth.Load(int3(at, 0));
+        float over = c.z - view.near / max(there, 1e-7);
+        if (over > 0 && over < thickness && dot(relativeAt(view, at, there) - local, n) > 0.5 * pixel) return true;
+    }
+    return false;
+}
+
 // Treat the sky and screen edges as distant neighbours.
 float3 neighbour(Texture2D<float> depth, View view, int2 px) {
     float d = depth.Load(int3(clamp(px, int2(0), int2(view.size) - 1), 0));

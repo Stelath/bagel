@@ -171,11 +171,11 @@ pub const Rays = struct {
         for (r.baked_instances.items, r.instance_meshes.items) |i, entry| {
             const mesh = entry & ~shared.moves;
             if (i.scale == 0 or mesh >= r.baked.items.len) continue;
-            try self.placing.append(allocator, .{ .transform = rows(i), .mesh = mesh, .id = mesh });
+            try self.placing.append(allocator, .{ .transform = rows(i), .mesh = mesh, .id = mesh, .mask = mask(r, mesh) });
         }
         if (self.terrain) {
             const mesh: u32 = @intCast(r.baked.items.len);
-            try self.placing.append(allocator, .{ .transform = .{ 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0 }, .mesh = mesh, .id = mesh, .one_sided = true });
+            try self.placing.append(allocator, .{ .transform = .{ 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0 }, .mesh = mesh, .id = mesh, .one_sided = true, .mask = 1 });
         }
         // Built again only when something moved: it takes 1.5 ms of an RTX 5060 for a house and its garden.
         const own = self.placing.items.len;
@@ -208,7 +208,7 @@ pub const Rays = struct {
                     if (self.streamed.items.len == most_streamed) return true;
                     var i = instance;
                     i.scale *= kind.scale;
-                    try self.streamed.append(allocator, .{ .transform = rows(i), .mesh = mesh, .id = mesh });
+                    try self.streamed.append(allocator, .{ .transform = rows(i), .mesh = mesh, .id = mesh, .mask = mask(r, mesh) });
                 }
             }
         }
@@ -222,6 +222,12 @@ pub const Rays = struct {
         self.placing.deinit(allocator);
     }
 };
+
+/// 1 for all, and `STILL` in shaders/rays.slang for what stands where it is however the wind blows.
+fn mask(r: *const render.Renderer, mesh: u32) u8 {
+    for (r.wind.items[mesh]) |w| if (w.bend != 0 or w.branch != 0 or w.flutter != 0) return 1;
+    return 3;
+}
 
 /// Mirrored by `partner` in shaders/gi.slang. All different, so that their repeats never fall together.
 const link_sides = [_]u32{ 254, 230, 210 };
