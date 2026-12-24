@@ -280,7 +280,7 @@ def cycle():
 
 def cycle_wheel():
     """The wheel in it, about x at the origin: a tyre with knobs that lean and are cut across, a deep rim, spokes that cross, hub and disc."""
-    K.fresh(); radius, rim, wide = 0.372, 0.302, 0.031; tall = (radius - 0.0075 - rim) / 2; spun = lambda profile, steps=240: (lambda q: (q[0][:, [2, 0, 1]], q[1]))(turned(profile, steps)); tread = K.stuff('tread', (0.020, 0.019, 0.018), 0, 0.80, dust=0.75, grain=(1300, 0.00008), scratch=0.0, wear=((0.055, 0.050, 0.044), 0, 0.85), worn=0.5)
+    K.fresh(); radius, rim, wide = 0.372, 0.302, 0.031; tall = (radius - 0.0075 - rim) / 2; spun = lambda profile, steps=240: (lambda q: (q[0][:, [2, 0, 1]], q[1]))(turned(profile, steps)); tread = K.stuff('tread', (0.026, 0.024, 0.022), 0, 0.90, dust=1.3, grain=(1300, 0.00008), scratch=0.0, wear=((0.13, 0.11, 0.088), 0, 0.95), worn=0.9)
     add(tread, [spun([(rim + tall + tall * np.cos(q), wide * np.sin(q)) for q in np.linspace(-2.5, 2.5, 41)])])
     def knob(a, across, along, side, up, lean=0.0, slit=False):
         q = across * 1.45; r = rim + tall + tall * np.cos(q); n = A([np.sin(q) * tall / wide, 0, np.cos(q)]); n /= np.linalg.norm(n); e = np.cross((0, 1.0, 0), n); p = []

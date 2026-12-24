@@ -76,12 +76,12 @@ def boxed(v, n, t, material, tile):
     return np.concatenate(vs), np.concatenate(ns), np.concatenate(uvs), np.concatenate(ts), material
 
 
-def surface(textures, name, side=2048, tint=(1, 1, 1), gamma=1.0, rough=1.0, dye=None):
-    """The material of a folder of textures, its colour times `tint`."""
+def surface(textures, name, side=2048, tint=(1, 1, 1), gamma=1.0, rough=1.0, dye=None, matt=0.0):
+    """The material of a folder of textures, its colour times `tint`, nowhere smoother than `matt`."""
     read = lambda f: cv2.resize(cv2.imread(f'{textures}/{name}/{f}.jpg')[..., ::-1], (side, side), interpolation=cv2.INTER_AREA)
     c = ((read('color') / 255.0) ** 2.2).astype(np.float32); mean = c.mean((0, 1)); c = (c / mean) ** gamma * mean * np.float32(tint)
     if dye: c = dye(c)
-    arm = read('arm').copy(); c *= (0.35 + 0.65 * arm[..., :1] / 255.0); arm[..., 1] = np.clip(arm[..., 1] * rough, 0, 255); arm[..., 2] = 0
+    arm = read('arm').copy(); c *= (0.35 + 0.65 * arm[..., :1] / 255.0); arm[..., 1] = np.clip(arm[..., 1] * rough, 255 * matt, 255); arm[..., 2] = 0
     return {'color': glb.png(glb.srgb(c)), 'normal': glb.png(read('normal').copy()), 'rough': glb.png(arm)}
 
 
@@ -250,7 +250,7 @@ def crack(textures):
     # The ground: up into the gap, a trench trodden in its middle; the bank on the left is `drift`'s.
     a, c, d = at(1130, 1040, 1.25), at(1700, 1060, 1.35), at(1055, 520, 3.9); n = np.cross(c - a, d - a); n *= np.sign(n[1]); ground = (n @ a - n[0] * b.x - n[2] * b.z) / n[1]; mid = np.interp(b.z, (d[2], a[2]), (d[0], a[0])); ground = ground - 0.10 * np.exp(-((b.x - mid) / 0.16) ** 2) + 0.05 * np.clip(np.abs(b.x - mid) - 0.3, 0, 1)
     ground = np.minimum(ground, 1.6); bank = np.clip((at(20, 745, 1.9)[0] - 0.10 - 0.40 * np.clip((-0.8 - b.z) / 0.4, 0, 1) + 0.12 * b.noise((0.7, 50, 0.7), 16) - b.x) / 1.0, 0, 1); bank = bank * bank * (3 - 2 * bank); ground = ground - 2 * bank
-    side = np.clip((-0.2 - b.x) / 0.5, 0, 1); ground = np.where(bank > 0, ground, ground - 0.30 * side) - 0.12 * np.exp(-((b.x - at(1040, 800, 2.0)[0]) / 0.22) ** 2) * np.exp(-((b.z - at(1040, 800, 2.0)[2]) / 0.5) ** 2); snow = (ground - b.y) * 0.75 + 0.012 * lump + 0.030 * (0.8 - np.abs(b.noise((0.30, 0.5, 0.22), 14))) + 0.012 * (np.abs(b.noise(0.11, 15)) - 0.7)
+    side = np.clip((-0.2 - b.x) / 0.5, 0, 1); ground = np.where(bank > 0, ground, ground - 0.30 * side) - 0.12 * np.exp(-((b.x - at(1040, 800, 2.0)[0]) / 0.22) ** 2) * np.exp(-((b.z - at(1040, 800, 2.0)[2]) / 0.5) ** 2); snow = (ground - b.y) * 0.75 + 0.012 * lump + 0.055 * (0.8 - np.abs(b.noise((0.30, 0.5, 0.22), 14))) + 0.026 * (np.abs(b.noise(0.11, 15)) - 0.7) + 0.009 * (np.abs(b.noise(0.05, 17)) - 0.7)
     def heap(p, size): return 1 - np.sqrt(((b.x - p[0]) / size[0]) ** 2 + ((b.y - p[1]) / size[1]) ** 2 + ((b.z - p[2]) / size[2]) ** 2)
     dug = np.maximum.reduce([s[1] * heap(at(*p), s) for p, s in (((800, 960, 1.45), (0.34, 0.36, 0.30)), ((930, 900, 1.62), (0.26, 0.24, 0.26)), ((640, 1060, 1.30), (0.24, 0.24, 0.24)), ((1010, 1000, 1.45), (0.24, 0.20, 0.30)))])
     # Thrown up in lumps with creases between them, large and small.
@@ -260,6 +260,8 @@ def crack(textures):
     shelf = np.maximum.reduce([pillow((165, 676, 1.72), (0.355, 0.130, 0.24)), pillow((440, 725, 1.45), (0.185, 0.105, 0.17))]) + 0.007 * lump + 0.003 * grain
     # The great cushion that hangs over the right one.
     size = (1.35, 0.72, 0.85); cap = smax(cap, heap(at(1740, 95, 3.0), size) * size[1] + 0.10 * b.noise((0.55, 0.40, 0.55), 31) + 0.045 * (np.abs(b.noise((0.36, 0.22, 0.36), 32)) - 0.7) + 0.018 * lump + 0.004 * grain, 0.05)
+    # What bridges the gap lies thick enough to hide the rock below it.
+    cap = smax(cap, heap(at(1160, 330, 2.62), (0.30, 0.13, 0.30)) * 0.13 + 0.014 * lump, 0.04)
     white = np.maximum.reduce([snow, cap, shelf]); lay = {}
     if not textures: return b, cut, white
     for path, seed, k in (('a', 9, dict(tone=1.5, bare=0.95, black=0.4, tint=(1.14, 0.98, 0.80))), ('b', 10, dict(tone=0.62, bare=0.70, black=1.3, tint=(0.92, 0.79, 0.65)))): lay[path] = scanned(f'{SCANS}/{path}.npz', seed, **k)

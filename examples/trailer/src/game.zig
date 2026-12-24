@@ -58,6 +58,10 @@ pub fn update(app: *bagel.App, dt: f32) !void {
         app.frame_seconds = 1.0 / shots.rate;
         if (dt > 0) frame += 1;
     } else if (runs) frame += dt * shots.rate;
+    // The benchmark of a shot is of that shot alone.
+    if (app.bench_view) |v| if (v < shots.all.len and shots.at(frame) != v) {
+        frame = @floatFromInt(shots.all[v].from);
+    };
     if (frame >= shots.frames) frame = 0;
     try show(app);
 }

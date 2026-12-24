@@ -191,33 +191,84 @@ pub fn hillJump(s: *Stage) !void {
 
 /// Up a dirt jump on a red bike, over it, and along the ridge behind another.
 pub fn bikeRidge(s: *Stage) !void {
-    s.sun(30, 32, .{ .cirrus = 1, .cirrus_cover = 0.6 });
-    s.environment.exposure -= 0.5;
-    s.environment.grade.saturation = 1.5;
-    s.environment.grade.power = @splat(1.2);
+    s.sun(39, 37, .{ .cirrus = 1, .cirrus_cover = 0.78 });
+    s.environment.exposure -= 1.4;
+    s.environment.grade.white = .{ 1.08, 1, 0.95 };
+    s.environment.grade.saturation = 1.48;
+    s.environment.grade.power = .{ 1.30, 1.22, 1.18 };
+    s.app.renderer.shadows.reach.near = 5;
     if (!try earth(s, .hump)) return;
     const W = struct {
-        const pace = 0.24;
-        fn aside(z: f32) f32 {
-            return 0.4 * @sin(z / 9);
+        const lip = -11.0;
+        /// Where his eye is; the way up to the lip and the flight are assets/earth.py's `hump_path`.
+        fn eye(t: f32) V {
+            const z = -1 - 0.5 * t;
+            const past = @max(t - 18, 0);
+            const rise = [_][2]f32{ .{ 0, 0 }, .{ 1.5, 0 }, .{ 4, 0.8 }, .{ 6.5, 2 }, .{ 9, 3.5 }, .{ 11, 5 } };
+            var y: f32 = 5;
+            for (rise[1..], rise[0 .. rise.len - 1]) |to, was| if (-z <= to[0] and -z >= was[0]) {
+                y = std.math.lerp(was[1], to[1], (-z - was[0]) / (to[0] - was[0]));
+            };
+            return .{ -0.3 + 0.03 * @max(lip - z, 0), if (past > 0) 5.95 + 0.345 * past - 0.0045 * past * past else y + 1.6, z };
         }
-        /// Off the lip he flies.
-        fn level(x: f32, z: f32) f32 {
-            const past = -12.3 - z;
-            const lip = height(aside(-12.3), -12.3);
-            return if (past > 0) @max(height(x, z), lip + 0.42 * past - 0.052 * past * past) else height(x, z);
+        const Pose = struct { frame: f32, off: V, turn: math.Quat = stage.no_turn, steer: f32 = 0 };
+        /// His bike from his eye, as the reel's frames have it.
+        const own = [_]Pose{
+            .{ .frame = 1, .off = .{ -0.027, -1.804, -0.990 }, .turn = .{ 0.3812, -0.0038, -0.0139, 0.9244 }, .steer = -1.9 },
+            .{ .frame = 5, .off = .{ 0.046, -1.624, -1.168 }, .turn = .{ 0.4052, 0.0080, -0.0030, 0.9142 }, .steer = -1.5 },
+            .{ .frame = 11, .off = .{ 0.004, -1.261, -1.249 }, .turn = .{ 0.4841, 0.0120, -0.0028, 0.8749 }, .steer = -4.9 },
+            .{ .frame = 18, .off = .{ -0.063, -0.947, -1.323 }, .turn = .{ 0.5913, -0.0044, -0.0249, 0.8060 }, .steer = -9.9 },
+            .{ .frame = 28, .off = .{ -0.059, -1.040, -1.451 }, .turn = .{ 0.6077, -0.0283, -0.0296, 0.7931 }, .steer = -21.3 },
+            .{ .frame = 38, .off = .{ 0.080, -1.017, -1.410 }, .turn = .{ 0.6925, -0.0249, -0.0260, 0.7206 }, .steer = -26.7 },
+            .{ .frame = 52, .off = .{ 0.027, -1.140, -1.292 }, .turn = .{ 0.6779, -0.0149, -0.0476, 0.7335 }, .steer = -20.8 },
+            .{ .frame = 64, .off = .{ 0.057, -1.370, -1.261 }, .turn = .{ 0.6472, -0.0350, -0.0257, 0.7611 }, .steer = -16.2 },
+            .{ .frame = 71, .off = .{ 0.049, -1.474, -0.640 }, .turn = .{ 0.3904, -0.0814, 0.0017, 0.9170 }, .steer = -6.6 },
+        };
+        /// Those ahead of him, in the ridge's own frame.
+        const first = [_]Pose{ .{ .frame = 1, .off = .{ -2.1, 12.5, -22.8 } }, .{ .frame = 18, .off = .{ -1.2, 15.2, -27.7 } }, .{ .frame = 28, .off = .{ -0.4, 15.5, -33.9 } }, .{ .frame = 38, .off = .{ 1.1, 13.9, -43.8 } }, .{ .frame = 52, .off = .{ 1.6, 8.8, -50.8 } }, .{ .frame = 76, .off = .{ 1.4, 6, -62 } } };
+        const second = [_]Pose{ .{ .frame = 1, .off = .{ -3.2, 17.7, -38 } }, .{ .frame = 18, .off = .{ -0.3, 16.6, -48.5 } }, .{ .frame = 38, .off = .{ 1.8, 12, -58 } }, .{ .frame = 52, .off = .{ 1.5, 6, -66 } }, .{ .frame = 76, .off = .{ 1, 5, -80 } } };
+        fn unit(q: math.Quat) math.Quat {
+            return q / @as(math.Quat, @splat(@sqrt(@reduce(.Add, q * q))));
+        }
+        fn pose(comptime of: []const Pose, t: f32) Pose {
+            const at = std.math.clamp(t, of[0].frame, of[of.len - 1].frame);
+            for (of[1..], of[0 .. of.len - 1]) |b, a| if (at <= b.frame) {
+                const k = smooth(a.frame, b.frame, at);
+                return .{ .frame = at, .off = a.off + (b.off - a.off) * splat(k), .turn = unit(a.turn + (b.turn - a.turn) * @as(math.Quat, @splat(k))), .steer = std.math.lerp(a.steer, b.steer, k) };
+            };
+            unreachable;
         }
         fn move(st: *Stage, t: f32) !void {
-            const z = -1 - pace * t;
-            try cycle.put(st, 0, rolling(aside, level, z), pace * t, 0);
-            var other = rolling(aside, level, z - 12.5);
-            other.position[1] += 1.6 * smooth(30, 0, t);
-            other.rotation = stage.times(other.rotation, turned(12, 6, 10));
-            try cycle.put(st, 5, other, pace * t, 0);
+            const p = pose(&own, t);
+            const at: bagel.Instance = .{ .position = st.eye(t).at + p.off, .scale = 1, .rotation = p.turn };
+            const bars = on(at, cycle.bars, stage.times(stage.times(turned(0, 27, 0), turned(p.steer, 0, 0)), turned(0, -27, 0)));
+            const roll = turned(0, -0.5 * t / cycle.radius / std.math.rad_per_deg, 0);
+            const parts = [_]bagel.Instance{ at, bars, on(bars, cycle.front, roll), on(at, cycle.rear, roll), on(on(bars, .{ -0.345, 0.085, 0 }, turned(-22, 0, 0)), .{ 0.309, -0.06, -0.1 }, stage.no_turn), on(on(bars, .{ 0.345, 0.085, 0 }, turned(22, 0, 0)), .{ -0.309, -0.06, -0.1 }, stage.no_turn), on(at, .{ -0.219, 0.314, 0.345 }, .{ -0.1636, 0.0893, 0.1012, 0.9773 }), on(at, .{ 0.219, 0.269, 0.008 }, .{ 0.2661, -0.0892, -0.0606, 0.9579 }) };
+            for (parts, st.movers[0..parts.len]) |part, i| try st.put(i, part);
+            inline for (.{ &first, &second }, .{ 8, 13 }, .{ 12, -14 }) |of, i, lean| {
+                const o = pose(of, t);
+                const down = height(o.off[0], o.off[2]);
+                const up = smooth(0, 2.5, o.off[1] - down);
+                try cycle.put(st, i, .{ .position = .{ o.off[0], @max(o.off[1], down), o.off[2] }, .scale = 1, .rotation = turned(-lean * up, 14 * up, 0.6 * lean * up) }, 0.5 * t, lean * up);
+            }
         }
     };
-    try ride(s, W.aside, W.level, 17, -1, W.pace, .{ 0, 1.57, 0.10 }, .{ .pitch = -10 });
-    if (try cycle.add(s, "red_cycle", "red_first", 0) and try cycle.add(s, "coal_cycle", "blue_ride", 5)) s.move = W.move;
+    for (0..5) |i| try s.app.setFinish((try s.model("hump")).?, @intCast(i), .{ .vary = 2, .specular = 0.3 });
+    _ = try s.use("banner", .ground, .{ .position = .{ -2.0, 8.6, -38.2 }, .scale = 1, .rotation = turned(-12, 0, 8) });
+    _ = try s.use("tank", .ground, .{ .position = .{ 7.3, height(7.3, -21.4), -21.4 }, .scale = 1, .rotation = turned(24, 0, 0) });
+    var wood = s.shape();
+    for ([_]f32{ -1.3, 1.3 }) |x| try wood.box(.{ 37 + x, 17.5, -34 }, .{ 0.3, 11, 0.3 }, stage.no_turn);
+    try wood.box(.{ 37, 22.4, -34 }, .{ 5, 0.22, 0.22 }, stage.no_turn);
+    _ = try s.add(.{ 0.07, 0.055, 0.045 }, wood);
+    const keys = try s.a.alloc(stage.Key, 40);
+    for (keys, 0..) |*k, i| {
+        const t = 2 * @as(f32, @floatFromInt(i));
+        k.* = .{ .frame = t, .at = W.eye(t), .pitch = 2 };
+    }
+    s.keys = keys;
+    for ([_][]const u8{ "red_cycle", "close_cycle", "close_cycle_wheel", "red_cycle_wheel", "red_first_left", "red_first_right", "red_first_foot", "red_first_foot" }, 0..) |name, i|
+        s.movers[i] = try s.addAt(try s.model(name) orelse return, place.still);
+    if (try cycle.add(s, "coal_cycle", "blue_ride", 8) and try cycle.add(s, "ochre_cycle", "sand_ride", 13)) s.move = W.move;
 }
 
 /// Down a stony path on a bike with a child before him, seen from a pole ahead of his bars.
