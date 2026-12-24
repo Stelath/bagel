@@ -3,6 +3,7 @@
 import shared;
 import fromdepth;
 import grain;
+import flow;
 
 ConstantBuffer<Flight> flight;
 ConstantBuffer<View> before; // the last frame's
@@ -11,6 +12,10 @@ StructuredBuffer<GrainSolid> solids;
 RWStructuredBuffer<Atomic<uint>> tally;
 RWStructuredBuffer<Grain> grains;
 RWStructuredBuffer<Landing> landings;
+ConstantBuffer<Flow> flow; // this frame's box, which the last one's air is moved into
+Texture3D<float4> air;
+SamplerState air_sampler;
+RWStructuredBuffer<Atomic<uint>> handed;
 
 static const float G = 9.81;
 
@@ -50,6 +55,7 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
     }
     float radius = radiusOf(g);
     if (radius <= 0) return;
+    if (flight.count != 0) tally[TALLY_ABOUT].add(1);
     GrainKind k = flight.kinds[kindOf(g)];
     float dt = flight.seconds;
     float age = ageOf(g) + dt;
@@ -65,9 +71,34 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
         grains[id.x] = g;
         return;
     }
-    float3 air = flight.wind.xyz + flight.wind.w * eddies(g.at, flight.time);
-    float hold = dt * dragOn(radius, k.colour.w, length(air - v));
-    v = (v + hold * air - float3(0, dt * G, 0)) / (1 + hold);
+    float3 blows = flight.wind.xyz;
+    float3 uv = (g.at - flow.was.xyz) / (FLOW_CELL * float3(FLOW_SIZE));
+    if (flow.fresh == 0 && inFlow(uv)) blows = air.SampleLevel(air_sampler, uv, 0).xyz;
+    // What the cells are too coarse for: eddies as strong as the air there is torn along.
+    blows += (flight.wind.w + 0.16 * length(blows - flight.wind.xyz)) * eddies(g.at, flight.time);
+    float hold = dt * dragOn(radius, k.colour.w, length(blows - v));
+    uint3 cell = uint3(clamp(flowUv(flow, g.at), 0, 0.999) * float3(FLOW_SIZE));
+    if (inFlow(flowUv(flow, g.at))) {
+        uint i = flowAt(cell) * FLOW_WORDS;
+        float held = g.mass * hold / (1 + hold);
+        handed[i].add(uint(held / GIVE_HOLD));
+        int3 push = int3(held * v / GIVE_PUSH);
+        handed[i + 1].add(asuint(push.x));
+        handed[i + 2].add(asuint(push.y));
+        handed[i + 3].add(asuint(push.z));
+        float face = k.many * PI * radius * radius / GIVE_FACE;
+        float gone = k.touch.z > 0 ? goneOver(wideOf(k, age), flowUv(flow, g.at)) : 0;
+        handed[i + 4].add(uint(face * (1 - gone)));
+        if (gone > 0) {
+            handed[i + 5].add(uint(face * max(gone - goneOver(wideOf(k, age - dt), flowUv(flow, g.at)), 0)));
+            if (gone >= 1) {
+                g.form = 0;
+                grains[id.x] = g;
+                return;
+            }
+        }
+    }
+    v = (v + hold * blows - float3(0, dt * G, 0)) / (1 + hold);
     float3 at = g.at + v * dt;
     bool still = false;
     float struck = 0;

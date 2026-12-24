@@ -60,15 +60,17 @@ struct Flight {
     uint known; // 1 when `before` and the depth are the last frame's
     uint fresh; // bit 0 to begin without grains, bit 1 with a new canvas
     uint stamp; // of this picture, one over the last's
-    uint2 pad;
+    uint count; // 1 to count those about
+    uint pad;
 };
 
 /// Words of the tally: births asked for by other shaders, landings, large grains, how to dispatch their tiles (three
-/// words), then a head a kind.
+/// words), how many are about, then a head a kind.
 static const uint TALLY_BIRTHS = 0;
 static const uint TALLY_LANDINGS = 1;
 static const uint TALLY_LARGE = 2;
 static const uint TALLY_TILES = 3;
+static const uint TALLY_ABOUT = 6;
 static const uint TALLY_HEADS = 8;
 
 static const uint MAX_BIRTHS = 65536;
@@ -102,6 +104,16 @@ static const uint GRAIN_WORDS = 5;
 static const float THICK_UNIT = 65536;
 static const float LIGHT_UNIT = 1024;
 
+/// Texels and metres a texel of the square across the sun's way that holds the shadows grains throw, about the eye.
+static const uint VEIL_SIDE = 2048;
+static const float VEIL_TEXEL = 0.006;
+
+/// Where `local` from the eye falls on it, in texels.
+float2 veilAt(float3 local, float3 sun) {
+    float3 x = normalize(cross(abs(sun.y) < 0.99 ? float3(0, 1, 0) : float3(1, 0, 0), sun));
+    return float2(dot(local, x), dot(local, cross(sun, x))) / VEIL_TEXEL + 0.5 * float(VEIL_SIDE);
+}
+
 float radiusOf(Grain g) { return f16tof32(g.form & 0xffff) * 0.001; }
 uint kindOf(Grain g) { return g.form >> 16 & 0xff; }
 bool lies(Grain g) { return (g.form >> 24) != 0; }
@@ -109,6 +121,9 @@ float3 velocityOf(Grain g) { return float3(f16tof32(g.flight.x & 0xffff), f16tof
 float ageOf(Grain g) { return f16tof32(g.flight.y >> 16); }
 uint formOf(float radius, uint kind, bool still) { return f32tof16(radius * 1000) | kind << 16 | (still ? 1u << 24 : 0); }
 uint2 flightOf(float3 v, float age) { return uint2(f32tof16(v.x) | f32tof16(v.y) << 16, f32tof16(v.z) | f32tof16(age) << 16); }
+
+/// Metres round it that what a grain of `age` seconds stands for has drifted apart; 0 for one that stands for itself.
+float wideOf(GrainKind k, float age) { return k.touch.z + k.touch.w * sqrt(max(age, 0)); }
 
 float random(inout uint seed) {
     seed = seed * 747796405u + 2891336453u;

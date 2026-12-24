@@ -633,6 +633,9 @@ test "layouts match slangc's reflection" {
         defer fly.deinit();
         try expectLayout(grains.SolidRow, fly.value, "solids");
         try expectLayout(grains.Landing, fly.value, "landings");
+        const step = try parse("flowstep", format);
+        defer step.deinit();
+        try expectLayout(@import("flow.zig").Row, step.value, "flow");
         const sides = try parse("livesides", format);
         defer sides.deinit();
         try expectLayout(@import("live.zig").Uniform, sides.value, "live");

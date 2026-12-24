@@ -1,5 +1,5 @@
 //! A bank of snow and a board that carves down it, over and over: powder and clods thrown from its edge, in the sun.
-//! Views: 0 from above, against the sun, 1 close by the track, 2 carried ahead of the board and looking back at it,
+//! Views: 0 carried beside it, against the sun, 1 close by the track, 2 carried ahead of the board and looking back at it,
 //! 3 from below, with the sun behind.
 const std = @import("std");
 const bagel = @import("bagel");
@@ -18,6 +18,8 @@ var board: bagel.InstanceId = undefined;
 var time: f32 = 0;
 var view: u32 = 0;
 var last: ?Vec3 = null;
+var counting = false;
+var asked = false;
 
 fn splat(x: f32) Vec3 {
     return @splat(x);
@@ -57,14 +59,17 @@ pub fn init(app: *bagel.App) !void {
     board = try app.addInstance(try app.addMesh(plank), .{ .position = .{ 0, 0, 0 }, .scale = 1, .rotation = .{ 0, 0, 0, 1 } });
     try app.drawGrains(&.{
         // The dust of broken crystals, that hangs in the air.
-        .{ .count = 160_000, .colour = .{ 0.95, 0.97, 0.99 }, .density = 700, .forward = 0.5, .many = 6000, .apart = .{ 0.012, 0.05 }, .bounce = 0, .friction = 0.8, .flies = 4, .lies = 0 },
+        .{ .count = 160_000, .colour = .{ 0.95, 0.97, 0.99 }, .density = 700, .forward = 0.5, .many = 16000, .apart = .{ 0.015, 0.06 }, .bounce = 0, .friction = 0.8, .flies = 4, .lies = 0 },
         .{ .count = 700_000, .colour = .{ 0.93, 0.95, 0.97 }, .density = 700, .forward = 0.6, .glint = 1, .bounce = 0.05, .friction = 0.7, .flies = 5, .lies = 5 },
         .{ .count = 60_000, .colour = .{ 0.88, 0.9, 0.93 }, .density = 280, .forward = 0.05, .bounce = 0.12, .friction = 0.62, .flies = 5, .lies = 14 },
     });
     app.environment.ground_albedo = .{ 0.8, 0.82, 0.85 };
     app.environment.day_of_year = 50;
-    app.environment.time_of_day = 14.6;
-    app.environment.exposure = app.environment.meteredExposure() + 0.9;
+    app.environment.time_of_day = 15.8;
+    app.environment.exposure = app.environment.meteredExposure();
+    app.environment.exposure_compensation = -0.5;
+    app.environment.tone_curve = .agx_contrast;
+    app.environment.lens.glare = 0.02;
     app.environment.lens.shutter = 1.0 / 240.0;
     app.environment.weather.wind_speed = 1.5;
 }
@@ -76,8 +81,25 @@ fn place(t: f32) Vec3 {
     return .{ x, height(x, z), z };
 }
 
+/// `--count 1` prints how many grains are about, for `--bench`: a picture is read back the same way.
+pub fn option(name: []const u8, value: []const u8) !bool {
+    if (!std.mem.eql(u8, name, "--count")) return false;
+    counting = std.mem.eql(u8, value, "1");
+    return true;
+}
+
 pub fn update(app: *bagel.App, dt: f32) !void {
     if (app.bench_view) |v| view = v;
+    if (counting) {
+        const g = &app.renderer.grains.?;
+        g.flight.count = 1;
+        if (asked) if (app.renderer.device.readback()) |b| {
+            std.debug.print("about {d}\n", .{std.mem.bytesAsSlice(u32, b[0..64])[6]});
+            asked = false;
+        };
+        if (!asked) app.read = .{ .buffer = .{ g.tally, 64 } };
+        asked = true;
+    }
     time += dt;
     const t = @mod(time, run);
     const h = 1.0 / 240.0;
@@ -100,15 +122,18 @@ pub fn update(app: *bagel.App, dt: f32) !void {
     const moved = if (last) |l| middle - l else splat(0);
     if (dt > 0 and bagel.math.length(moved) < 1) {
         const hard = @abs(lean);
-        const thrown = ahead * splat(0.45 * speed) + (out + up * splat(1.1)) * splat(1.2 + 4.2 * hard);
+        const thrown = ahead * splat(0.45 * speed) + (out + up * splat(1.1)) * splat(1.2 + 6 * hard);
         const edge = at + out * splat(0.12) + up * splat(0.02);
-        app.throwGrains(.{ .kind = smoke, .count = @intFromFloat(1800 * hard + 60), .at = edge, .along = ahead * splat(0.75), .round = 0.06, .moved = moved, .velocity = thrown, .scatter = 1.2, .size = .{ 0.00004, 0.0002 }, .uneven = 0.8 });
-        app.throwGrains(.{ .kind = powder, .count = @intFromFloat(6000 * hard + 300), .at = edge, .along = ahead * splat(0.75), .round = 0.05, .moved = moved, .velocity = thrown, .scatter = 0.9, .size = .{ 0.00025, 0.002 }, .uneven = 0.8 });
+        app.throwGrains(.{ .kind = smoke, .count = @intFromFloat(2400 * hard + 60), .at = edge, .along = ahead * splat(0.75), .round = 0.06, .moved = moved, .velocity = thrown, .scatter = 1.2, .size = .{ 0.00004, 0.0002 }, .uneven = 0.8 });
+        app.throwGrains(.{ .kind = powder, .count = @intFromFloat(9000 * hard + 300), .at = edge, .along = ahead * splat(0.75), .round = 0.05, .moved = moved, .velocity = thrown, .scatter = 0.9, .size = .{ 0.00025, 0.002 }, .uneven = 0.8 });
         app.throwGrains(.{ .kind = clods, .count = @intFromFloat(90 * hard + 2), .at = edge, .along = ahead * splat(0.7), .round = 0.04, .moved = moved, .velocity = thrown * splat(0.8), .scatter = 1.1, .size = .{ 0.003, 0.035 }, .uneven = 0.8 });
     }
     last = middle;
+    const sun = app.environment.sunDirection();
+    const low = bagel.math.normalize(.{ sun[0], 0, sun[2] });
+    const beside = at - low * splat(3.2);
     const eyes = [_][2]Vec3{
-        .{ .{ 1.2, height(1.2, -7) + 1.3, -7 }, .{ 0, height(0, 0.5) + 0.9, 0.5 } },
+        .{ .{ beside[0], @max(height(beside[0], beside[2]) + 0.4, at[1] + 0.3), beside[2] }, at + up * splat(0.9) },
         .{ .{ -1.4, height(-1.4, 3.2) + 0.45, 3.2 }, .{ 0.8, height(0.8, 0) + 0.3, 0 } },
         .{ at + ahead * splat(1.6) + up * splat(0.7), at - ahead * splat(1.5) + up * splat(0.35) },
         .{ .{ -3, height(-3, 3.5) + 1, 3.5 }, .{ 0.3, height(0.3, -1) + 0.6, -1 } },

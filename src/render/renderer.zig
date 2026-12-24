@@ -1068,7 +1068,7 @@ pub const Renderer = struct {
 
         const grainy = if (self.grains) |*g| g.about() else false;
         if (self.grains) |*g| if (!grainy) g.forget();
-        if (grainy) try self.grains.?.move(d, frame, self, environment, @import("lens.zig").smeared(environment.lens.shutter, self.frame_seconds));
+        if (grainy) try self.grains.?.move(d, frame, self, unjittered, environment, @import("lens.zig").smeared(environment.lens.shutter, self.frame_seconds));
 
         // First of all: its passes wait for each other, and here they do so beside the last frame's end.
         const wet = if (self.water) |*w| w.prepare(d, view, environment.seconds) else false;
