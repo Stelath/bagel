@@ -288,9 +288,19 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
     float away = length(p - eye);
     float3 v = (eye - p) / away;
     float2 to = normalize(v.xz + 1e-6);
-    // Metres a pixel covers across the view, and along it on level water.
+    // Metres a pixel covers across the view, and along it were the sea level.
     float pixel = away / view.proj_px;
-    float along = pixel / max(v.y, 0.005);
+    float level_along = pixel / max(v.y, 0.005);
+    // Along it on the surface as it stands, from the pixels about it: many times more behind a crest than before it, and
+    // sideways too where the crest runs aslant.
+    float along = 0;
+    [unroll] for (uint j = 0; j < 4; j++) {
+        int2 side = int2(j < 2, j >= 2) * ((j & 1) != 0 ? 1 : -1);
+        float beside = sea_depth.Load(int3(int2(at) + side, 0));
+        float gap = beside > 0 ? abs(dot(worldAt(view, at + float2(side), beside).xz - p.xz, to)) : j < 2 ? 0 : level_along;
+        along += 0.5 * min(gap, 8 * level_along);
+    }
+    along = clamp(along, pixel, 8 * level_along);
     float spacing = gridSpacing(sea, length(p.xz - eye.xz));
     float4 m = shore_map.SampleLevel(sky_sampler, mapUv(sea, p.xz), 0);
     float deep = max(-m.g, 0);
@@ -302,9 +312,16 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
     float2 drift = 0;
     float share = liveShare(live, p.xz);
     float2 from = p.xz;
+    float uneven = 0; // the variance of its slope along the view within the pixel
     if (share > 0) {
         from -= sea_moved.Load(int3(int2(at), 0));
-        float4 shape = live_shape.SampleLevel(sky_sampler, liveUv(live, from), 0);
+        float4 shape = 0;
+        [unroll] for (uint i = 0; i < 4; i++) {
+            float4 tap = live_shape.SampleLevel(sky_sampler, liveUv(live, from + to * (along * (float(i) - 1.5) / 4)), 0);
+            shape += 0.25 * tap;
+            uneven += 0.25 * dot(tap.gb, to) * dot(tap.gb, to);
+        }
+        uneven = share * max(uneven - dot(shape.gb, to) * dot(shape.gb, to), 0);
         s.height = lerp(s.height, shape.r, share);
         rise = lerp(rise, shape.gb, share);
         s.foam = lerp(s.foam, shape.a, share);
@@ -315,7 +332,7 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
 
     // The slopes a pixel resolves, and the variance of those it does not. Breaking waves leave slicks in the shallows, and
     // short waves draw together on a crest that runs under them and apart in the trough.
-    float chop = lerp(gusts(p.xz), 0.95, smoothstep(8, 40, along)) * sea.grid.w;
+    float chop = lerp(gusts(p.xz), 0.95, smoothstep(8, 40, level_along)) * sea.grid.w;
     chop *= lerp(lerp(0.7, 1, smoothstep(0.3, 0.7, valueNoise(p.xz / 5, 4096, 92))), 1, smoothstep(1.5, 7, m.r));
     chop *= clamp(1.15 + 1.8 * s.height / max(deep, 0.2), 0.6, 2);
     float thin = carries(s.height - m.g);
@@ -346,8 +363,8 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
             band[b] = chop * shallow(k, deep) * (1 - (middle < LIFTING ? lifted(k, spacing) : 0));
             left += band[b] * band[b] * 0.5 * BAND * sea.waves[middle].z * sea.waves[middle].z;
         }
-        // The ray falls `fall` metres a metre against the grid's own surface; it can meet the waves this far each way.
-        float fall = max(v.y / length(v.xz) + dot(carried, to), 0.08);
+        // The ray falls `fall` metres a metre against the long waves' own slope; it can meet the others this far each way.
+        float fall = max(v.y / length(v.xz) - dot(rise * sea.grid.w + carried, to), 0.08);
         float reach = min(1.8 * sqrt(left) / fall, 1.2);
         float step = 2 * reach / RELIEF_STEPS;
         stride = step;
@@ -371,7 +388,8 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
     float3 spread = sea.variance.xyz * chop * chop * shallow(sea.variance.w, deep);
     // Any wave can stand in a ray's way, also those the pixel resolves.
     float rough = sqrt(max(to.x * to.x * spread.x + to.y * to.y * spread.y + 2 * to.x * to.y * spread.z, 1e-6));
-    float steep = lerp(1, 0.3, near);
+    // Of a small crest's face, which is turned to the eye, a pixel covers less than of the level; behind a large one, no less.
+    float steep = lerp(1, lerp(0.3, 1, saturate(1.2 * (along / level_along - 1))), near);
     // Up close the bands' map has them ready, each band taken as the wave in its middle; further off a pixel tells their own
     // waves apart.
     bool ready = along * steep < 0.05;
@@ -418,7 +436,7 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
         lift += float2(a * turn.y, 0.5 * a * a);
         spread -= 0.5 * a * a * float3(w.x * w.x, w.y * w.y, w.x * w.y);
     }
-    spread.xy = max(spread.xy, 0);
+    spread = float3(max(spread.xy, 0), spread.z) + uneven * float3(to * to, to.x * to.y);
     // A sum of sines is as round above as below. Wind waves are sharp at their crests and flat between them.
     slope *= clamp(1.15 + 0.5 * lift.x / sqrt(max(lift.y, 1e-8)), 0.35, 2.2);
     // None stands steeper than about 25 degrees: it would break.
@@ -436,8 +454,8 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
         spread *= 1 - 0.5 * close;
     }
     slope += rise * sea.grid.w;
-    float far = smoothstep(1.5, 8, along) * thin;
-    if (far > 0) slope += to * (far * FAR_GROUPS * rough * groups(to, away, pixel, along));
+    float far = smoothstep(1.5, 8, level_along) * thin;
+    if (far > 0) slope += to * (far * FAR_GROUPS * rough * groups(to, away, pixel, level_along));
     // On a steep front, what floats on it is laid down its face.
     float2 skin = from + m.ba * (1.3 * s.height);
     // Water that breaks is all lumps, under its foam and just after it.
@@ -577,7 +595,8 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
     if (sheet > 0) clear = lerp(clear, lipLight(lip, p, v, slope - rise, sun, around), sheet);
     float3 surface = lerp(clear, white, foam.cover);
     float3 colour = seenThrough(before, surface) + (1 - lip.much) * (1 - foam.cover) * (1 - fresnel) * transmittance(water, path) * exp(-0.5 * air * path) * ((through - before.rgb) * SOAKED);
-    return float4(colour, 1 + water.responsive);
+    // Ripples run about 8 mm a frame. Where that is under a pixel the last frames still hold, and smooth crests thinner than one.
+    return float4(colour, 1 + water.responsive * lerp(0.45, 1, smoothstep(0.4, 1.5, 0.008 / pixel)));
 }
 
 /// `c`, the scene's light at `q`, just over the still sea: a film of the last waves lies on the sand and mirrors the sky,
