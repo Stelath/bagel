@@ -1,6 +1,7 @@
 """earth.py HEIGHTS TEXTURES OUT_FOLDER [NAME…]: dirt that people ride on, each shot's piece of it about its own origin and looking along -z,
 in a country of hills (`hills`, and where it lies for each piece in PIECES), and earth.bin: for each piece in order its size, how many plants,
 384 x 384 heights and for each plant which one, x, y, z, size and turn. HEIGHTS is 6 km of relief as a square of numpy floats, north first."""
+import functools
 import sys
 import cv2
 import numpy as np
@@ -90,7 +91,7 @@ def jump():
     r = np.random.default_rng(1); h = lambda x, z: shape(x, z)[0]
     cars = np.stack(np.meshgrid(np.arange(-8, 74, 4.4), [-128.0, -141.0]), -1).reshape(-1, 2); cars += r.normal(size=cars.shape) * [0.4, 0.7]
     parked = np.stack([r.choice([PLANTS.index(q) for q in ('van', 'van', 'van', 'truck', 'car_white', 'car_dark', 'car_dark')], len(cars)).astype(float), cars[:, 0], h(cars[:, 0], cars[:, 1]), cars[:, 1], np.ones(len(cars)), r.normal(0, 5, len(cars))], 1)
-    return p, shape, 520, [parked, scattered(r, 7000, (-190, 190, -250, 60), h, slopes, ['karoo_l', 'oak', 'oak', 'tree'], (0.9, 1.7)), scattered(r, 6500, (-60, 60, -76, 40), h, grows, ['karoo_l', 'karoo_m', 'oak', 'oak', 'karoo_m'], (0.7, 1.4)), scattered(r, 1800, (-40, 40, -60, 30), h, lambda x, z: 0.7 * (np.abs(x) > 6.0 + 4.5 * smooth(-26, -38, z)), ['karoo_s', 'bush_a', 'bush_c', 'hay_e'], (0.5, 1.2)), scattered(r, 700, (-9, 9, -40, 20), h, lambda x, z: 0.8, ['pebble_a', 'pebble_b', 'pebble_c'], (0.3, 1.1), 0.02)]
+    return p, shape, 520, [parked, beyond(r, p, 26000, 520, 750), scattered(r, 9000, (-24, 24, -62, 12), h, lambda x, z: 0.95 * (shape(x, z)[1] < 0.1), ['hay_e', 'grass_large_b', 'grass_mid_a', 'hay_e'], (0.8, 1.7)), scattered(r, 7000, (-190, 190, -250, 60), h, slopes, ['karoo_l', 'oak', 'oak', 'tree'], (0.9, 1.7)), scattered(r, 6500, (-60, 60, -76, 40), h, grows, ['karoo_l', 'karoo_m', 'oak', 'oak', 'karoo_m'], (0.7, 1.4)), scattered(r, 1800, (-40, 40, -60, 30), h, lambda x, z: 0.7 * (np.abs(x) > 6.0 + 4.5 * smooth(-26, -38, z)), ['karoo_s', 'bush_a', 'bush_c', 'hay_e'], (0.5, 1.2)), scattered(r, 700, (-9, 9, -40, 20), h, lambda x, z: 0.8, ['pebble_a', 'pebble_b', 'pebble_c'], (0.3, 1.1), 0.02)]
 
 
 def hump():
@@ -102,7 +103,7 @@ def hump():
         bare = 1.0 - 1.7 * smooth(0.2, 1.8, d + 0.8 * N2(x, z, 1.9)); track = sum(ruts(x, z, a + 0.3 * N4(x * 0, z, 11 + k), 0.045, 0.02) for k, a in enumerate((-1.1, -0.4, 0.1, 0.7, 1.3))) * smooth(0.3, -0.5, d)
         return h + track + 0.07 * N2(x, z, 1.7) + 0.03 * N1(x, z, 0.8) + clods(x, z, 0.03 + 0.12 * smooth(-1.0, 0.2, d) * smooth(3, 0.5, d)), bare
     r = np.random.default_rng(2); h = lambda x, z: shape(x, z)[0]
-    return p, shape, 260, [scattered(r, 1700, (-1, 50, -70, 25), h, lambda x, z: smooth(4.0, 5.6, x) * 0.85, ['karoo_l', 'karoo_m', 'karoo_s'], (0.5, 1.0)), scattered(r, 500, (-60, -3, -70, 25), h, lambda x, z: smooth(9, 22, -x) * 0.35, ['karoo_l', 'karoo_m', 'karoo_s'], (0.5, 1.0)), scattered(r, 15000, (-22, 14, -50, 8), h, lambda x, z: 0.95 * (np.abs(x) > 3.4 + 0.5 * N2(x, z, 1.9)) * (np.hypot(x, z) > 1.5), ['hay_e', 'hay_d', 'grass_large_b', 'hay_e'], (0.9, 1.9)), scattered(r, 1100, (-5, 7, -40, 5), h, lambda x, z: 0.9, ['pebble_a', 'pebble_b', 'pebble_c'], (0.3, 1.2), 0.02), scattered(r, 9000, (-125, 125, -128, 90), h, lambda x, z: (np.hypot(x - 0.4 * np.sin(z / 9), 0.3 * (z + 16)) > 16) * np.where(x > 0, 0.85, 0.3 * smooth(-0.8, 0.5, N1(x, z, 26))), ['karoo_l', 'oak', 'karoo_m'], (0.8, 1.6))]
+    return p, shape, 260, [beyond(r, p, 22000, 260, 650), scattered(r, 1700, (-1, 50, -70, 25), h, lambda x, z: smooth(4.0, 5.6, x) * 0.85, ['karoo_l', 'karoo_m', 'karoo_s'], (0.5, 1.0)), scattered(r, 500, (-60, -3, -70, 25), h, lambda x, z: smooth(9, 22, -x) * 0.35, ['karoo_l', 'karoo_m', 'karoo_s'], (0.5, 1.0)), scattered(r, 15000, (-22, 14, -50, 8), h, lambda x, z: 0.95 * (np.abs(x) > 3.4 + 0.5 * N2(x, z, 1.9)) * (np.hypot(x, z) > 1.5), ['hay_e', 'hay_d', 'grass_large_b', 'hay_e'], (0.9, 1.9)), scattered(r, 1100, (-5, 7, -40, 5), h, lambda x, z: 0.9, ['pebble_a', 'pebble_b', 'pebble_c'], (0.3, 1.2), 0.02), scattered(r, 9000, (-125, 125, -128, 90), h, lambda x, z: (np.hypot(x - 0.4 * np.sin(z / 9), 0.3 * (z + 16)) > 16) * np.where(x > 0, 0.85, 0.3 * smooth(-0.8, 0.5, N1(x, z, 26))), ['karoo_l', 'oak', 'karoo_m'], (0.8, 1.6))]
 
 
 def edge():
@@ -110,12 +111,12 @@ def edge():
     p = Piece((-1520, -470), 262, 21.0)
     def shape(x, z):
         far = -z; lip = 2.1 + 0.45 * N1(x, z * 0, 2.1) - 0.38 * np.clip(x, 0, 9) + 0.55 * np.clip(-x - 1.2, 0, 6); d = far - lip
-        near = -1.72 + 0.42 * np.clip(x - 0.45, 0, 8) + 0.55 * np.clip(x - 0.85, 0, 1.6) + 0.10 * N2(x, z, 1.6) - 0.05 * far - 0.30 * np.clip(far - 0.6, 0, 3) + (0.16 * np.abs(N1(x, z, 0.42)) + 0.10 * np.abs(N3(x, z, 0.17))) * smooth(0.6, 1.3, x); fall = near - 1.9 * np.clip(d, 0, 11) * smooth(0, 0.9, d) + 0.35 * N1(x, z, 2.7) * smooth(0, 1, d) * smooth(14, 6, d) + 0.12 * np.abs(N2(x * 2.2, z, 1.3)) * smooth(-0.6, 0.4, d)
+        near = -1.72 + 0.42 * np.clip(x - 0.45, 0, 8) + 0.55 * np.clip(x - 0.85, 0, 1.6) + 0.10 * N2(x, z, 1.6) - 0.05 * far - 0.30 * np.clip(far - 0.6, 0, 3) + (0.16 * np.abs(N1(x, z, 0.42)) + 0.10 * np.abs(N3(x, z, 0.17))) * smooth(0.6, 1.3, x); fall = near - 1.9 * np.clip(d, 0, 14) * smooth(0, 0.9, d) + 0.35 * N1(x, z, 2.7) * smooth(0, 1, d) * smooth(14, 6, d) + 0.12 * np.abs(N2(x * 2.2, z, 1.3)) * smooth(-0.6, 0.4, d)
         base = p.around(x, z); flat = -21.6 + 0.02 * (far - 100); inside = smooth(15, 26, far) * smooth(215, 170, np.hypot(x * 0.8, far - 20))
         waves = 1.5 * np.maximum(0, np.sin((far + 0.25 * x) / 6.4 + 2.2 * N3(x, z, 60))) ** 2 * smooth(0.1, 0.7, N4(x, z, 55)) + 2.4 * np.maximum(0, N1(x, z, 26)) ** 1.5
         field_ = (flat + waves) * inside + base * (1 - inside); h = np.where(d < 0, near, np.maximum(fall, field_)); behind = smooth(6, 30, z); h = h * (1 - behind) + (base + 0) * behind
         bare = np.maximum(smooth(0.5, 0.6, inside) * 2 - 1, 1 - 2 * smooth(19, 24, d) * (inside < 0.05) * (far > 0))
-        return h + clods(x, z, 0.055 * smooth(20, 8, far)), np.where((inside > 0.52) & (field_ > near - 1.9 * np.clip(d, 0, 11)), 3.0, np.minimum(bare, 1))
+        return h + clods(x, z, 0.055 * smooth(20, 8, far)), np.where((inside > 0.52) & (field_ > near - 1.9 * np.clip(d, 0, 14)), 3.0, np.minimum(bare, 1))
     r = np.random.default_rng(3); h = lambda x, z: shape(x, z)[0]; lipz = lambda x: 2.1 - 0.38 * np.clip(x, 0, 9) + 0.55 * np.clip(-x - 1.2, 0, 6)
     return p, shape, 440, [scattered(r, 420, (-5, 6, -5, 1), h, lambda x, z: 0.9 * (np.abs(-z - lipz(x)) < 1.0) * ((x < -1.0) | (x > 2.0)), ['karoo_s', 'bush_a', 'bush_c'], (0.22, 0.50)), scattered(r, 1600, (-6, 7, -6, 1), h, lambda x, z: 0.8 * (np.abs(-z - lipz(x)) < 1.3) * ((x < -0.8) | (x > 1.7)), ['hay_e', 'hay_d', 'grass_large_b'], (0.6, 1.3)), scattered(r, 700, (-4, 5, -4, 1), h, lambda x, z: 0.8, ['pebble_a', 'pebble_b', 'pebble_c'], (0.2, 0.9), 0.02),
         scattered(r, 1500, (-210, 210, -215, -20), h, lambda x, z: 0.8 * (np.hypot(x * 0.8, -z - 20) > 175) + 0.6 * (np.hypot(x + 60, z + 35) < 30), ['karoo_l', 'karoo_m', 'oak'], (0.8, 1.5))]
@@ -145,23 +146,38 @@ def ochre():
         h = h + 75 * smooth(70, 230, -x + 0.35 * -z) + 6 * N1(x, z, 45) * smooth(50, 120, far)
         return h + 0.05 * N2(x, z, 1.1) + ruts(x, z, aside(z), 0.07, 0.03) + clods(x, z, 0.03 + 0.05 * smooth(0.6, 1.5, np.abs(d))), np.where((w > 2.2) & ((k * 0.31 + 0.15 * N2(x, z, 1.9)) % 1 < 0.30), -1.0, 1.0)
     r = np.random.default_rng(5); h = lambda x, z: shape(x, z)[0]; off = lambda x, z: np.abs(x - aside(z))
-    return p, shape, 420, [scattered(r, 1500, (-26, 22, -80, 12), h, lambda x, z: 0.5 * (x - aside(z) > 1.5) + 0.12 * (x - aside(z) < -1.6), ['karoo_s', 'karoo_s', 'hay_e', 'bush_a', 'bush_c'], (0.35, 1.0)), scattered(r, 2600, (-14, 14, -60, 10), h, lambda x, z: 0.15 + 0.8 * (off(x, z) > 0.8), ['pebble_a', 'pebble_b', 'pebble_c'], (0.3, 2.2), 0.03)]
+    return p, shape, 420, [scattered(r, 1500, (-26, 22, -80, 12), h, lambda x, z: 0.5 * (x - aside(z) > 1.5) + 0.12 * (x - aside(z) < -1.6), ['karoo_s', 'karoo_s', 'hay_e', 'bush_a', 'bush_c'], (0.35, 1.0)), beyond(r, p, 12000, 420, 900), scattered(r, 2600, (-14, 14, -60, 10), h, lambda x, z: 0.15 + 0.8 * (off(x, z) > 0.8), ['pebble_a', 'pebble_b', 'pebble_c'], (0.3, 2.2), 0.03)]
 
 
 PIECES = dict(jump=jump, hump=hump, edge=edge, trail=trail, ochre=ochre)
 
 
-def hills():
-    """The country: grass on its slopes, dark brush in its gullies and on its shaded sides, bare where it is steep; brush stands out in its relief."""
-    n = 4096; h = cv2.resize(DEM, (n, n), interpolation=cv2.INTER_CUBIC); d = ACROSS / n; gy, gx = np.gradient(gaussian_filter(h, 3), d); steep = np.hypot(gx, gy); hollow = gaussian_filter(h, 28) - gaussian_filter(h, 6)
+@functools.cache
+def growth():
+    """Over the country, 4096 to the side: how much brush there is, how bare it is, and the noise both came of."""
+    n = 4096; h = cv2.resize(DEM, (n, n), interpolation=cv2.INTER_CUBIC); gy, gx = np.gradient(gaussian_filter(h, 3), ACROSS / n); steep = np.hypot(gx, gy); hollow = gaussian_filter(h, 28) - gaussian_filter(h, 6)
     r = np.random.default_rng(6); spots = gaussian_filter(r.normal(size=(n, n)).astype(np.float32), 0.8); spots /= spots.std(); broad = lumps(n, 7, (40, 1), (110, 0.7), (300, 0.5), (900, 0.5))
-    want = 0.9 * np.clip(hollow / 6, -1, 1.6) + 1.4 * np.clip(-gy, -0.6, 0.6) + 0.55 * broad - 0.25 - 1.5 * (steep < 0.06); small = lumps(n, 8, (620, 1), (1300, 0.8)); brush = np.clip((0.8 * spots + 0.7 * small + 1.3 * want) * 0.75 - 0.15, 0, 1); bare = np.clip((steep - 0.62) * 3 + 0.3 * broad - 0.2, 0, 1) * (1 - brush)
-    grass = np.float32((0.168, 0.150, 0.060)) + np.float32((0.05, 0.026, 0.014)) * np.clip(broad + 0.4 * spots, -1.8, 2.5)[..., None]; c = grass * (1 - brush[..., None]) + np.float32((0.040, 0.060, 0.020)) * (0.7 + 0.35 * np.clip(spots, -1, 2))[..., None] * brush[..., None]; c = c * (1 - bare[..., None]) + np.float32((0.27, 0.17, 0.10)) * bare[..., None]
-    m = {'color': glb.png(glb.srgb(c)), 'normal': relief(brush * (1.4 + 0.5 * np.clip(spots, 0, 2)), 0.45), 'roughness': 0.95, 'metallic': 0}
-    k = 1200; c = (np.arange(k) / (k - 1) - 0.5) * ACROSS; x, z = np.meshgrid(c, c); y = country(x, z) + 0.4 * map_coordinates(brush, [(z + ACROSS / 2) / d - 0.5, (x + ACROSS / 2) / d - 0.5], order=1, mode='nearest')
+    want = 0.9 * np.clip(hollow / 6, -1, 1.6) + 1.4 * np.clip(-gy, -0.6, 0.6) + 0.55 * broad - 0.25 - 1.5 * (steep < 0.06); brush = np.clip((0.5 * spots + 1.3 * want) * 0.75 + 0.05, 0, 1); bare = np.clip((steep - 0.70) * 2 + 0.35 * broad + 0.15 * spots - 0.2, 0, 1) * (1 - brush); return brush, bare, broad, spots
+
+
+def beyond(rng, p, n, size, far, wide=62):
+    """Up to `n` bushes where the country about a piece has brush, `far` metres out before the camera; the hills' own picture of them does for the rest."""
+    r, a = np.sqrt(rng.uniform((size * 0.46) ** 2, far ** 2, n)), np.radians(rng.uniform(-wide, wide, n)); x, z = r * np.sin(a), -r * np.cos(a); c, q = np.cos(p.a), np.sin(p.a); d = ACROSS / 4096
+    k = rng.uniform(size=n) < 0.9 * map_coordinates(growth()[0], [(p.at[1] + x * q + z * c + ACROSS / 2) / d - 0.5, (p.at[0] + x * c - z * q + ACROSS / 2) / d - 0.5], order=1, mode='nearest') + 0.03; x, z = x[k], z[k]; m = len(x)
+    return np.stack([rng.choice([PLANTS.index(q) for q in ('karoo_l', 'oak', 'karoo_m', 'oak')], m).astype(float), x, p.around(x, z) - 0.3, z, rng.uniform(1.0, 2.4, m), rng.uniform(0, 360, m)], 1)
+
+
+def hills():
+    """The country: grass on its slopes, dark brush in its gullies and on its shaded sides, bare where it is steep."""
+    n = 4096; d = ACROSS / n; brush, bare, broad, spots = growth()
+    grass = np.float32((0.150, 0.138, 0.056)) + np.float32((0.045, 0.026, 0.014)) * np.clip(broad + 0.6 * spots, -2, 2.5)[..., None]; c = grass * (1 - brush[..., None]) + np.float32((0.060, 0.072, 0.028)) * (0.75 + 0.30 * np.clip(spots, -1.5, 2))[..., None] * brush[..., None]; c = c * (1 - bare[..., None]) + np.float32((0.20, 0.135, 0.085)) * (1 + 0.15 * np.clip(spots, -2, 2))[..., None] * bare[..., None]
+    m = {'color': glb.png(glb.srgb(c)), 'normal': relief(0.35 * spots * (0.4 + brush), 0.35), 'roughness': 0.95, 'metallic': 0}
+    k = 1200; c = (np.arange(k) / (k - 1) - 0.5) * ACROSS; x, z = np.meshgrid(c, c); y = country(x, z) 
     # Out of the way of the pieces that lie on it.
     for name, f in PIECES.items(): p, _, size, _ = f(); q = np.hypot(x - p.at[0], z - p.at[1]); y -= 7 * smooth(size * 0.48, size * 0.44, q) + 40 * smooth(size * 0.42, size * 0.34, q)
-    out = Parts(); out.add(m, sheet(np.stack([x, y, z], -1), np.stack([x, z], -1) / ACROSS + 0.5, flip=True)); out.write('hills')
+    out = Parts(); out.add(m, sheet(np.stack([x, y, z], -1), np.stack([x, z], -1) / ACROSS + 0.5, flip=True)); u, v = np.meshgrid(*[np.sign(q) * np.abs(q) ** 2 * 60000 for q in [np.linspace(-1, 1, 240)] * 2]); far = np.maximum(np.abs(u), np.abs(v))
+    # Hills without end past it, so that no edge shows.
+    w = float(np.median(DEM)) - 90 - 400 * smooth(ACROSS * 0.49, ACROSS * 0.40, far) + 130 * N1(u, v, 5200) + 60 * N2(u, v, 1700); out.add(m, sheet(np.stack([u, w, v], -1), np.stack([u, v], -1) / ACROSS + 0.5, flip=True)); out.write('hills')
 
 
 def pebbles():
@@ -184,8 +200,8 @@ def write(name):
     x, z = grid(size, 700, 0, 0, 1.25); y, bare = shape(x, z); inner = np.maximum(np.abs(x), np.abs(z - mid)) < near / 2 - 0.6; cover(out, x, y - 1.2 * inner, z, bare, soil, green, field_)
     if name == 'edge':
         # A line someone sprayed across the way to the lip.
-        u, v = np.meshgrid(np.linspace(0, 1, 260), np.linspace(-1, 1, 12)); x = -0.30 + 0.98 * u; z = -1.42 - 0.16 * u + v * (0.032 + 0.010 * N1(x, 0 * x, 0.12)) * smooth(0, 0.05, u) * smooth(1, 0.95, u)
-        paint, n, t = sheet(np.stack([x, shape(x, z)[0] + 0.006, z], -1), flip=True)[:3]; out.add(lot.plain((0.60, 0.035, 0.02), 0.85), (paint, n, t))
+        u, v = np.meshgrid(np.linspace(0, 1, 500), np.linspace(-1, 1, 36)); x = -0.30 + 0.98 * u; z = -1.42 - 0.16 * u + v * (0.032 + 0.010 * N1(x, 0 * x, 0.12)) * smooth(0, 0.05, u) * smooth(1, 0.95, u)
+        paint, n, t = sheet(np.stack([x, shape(x, z)[0] + 0.006, z], -1), flip=True)[:3]; c = paint[t].mean(1); t = t[N1(c[:, 0], c[:, 2], 0.035) + 0.5 * N2(c[:, 0], c[:, 2], 0.011) > -0.55]; out.add(lot.plain((0.50, 0.035, 0.02), 0.85), (paint, n, t))
     out.of = {k: v for k, v in out.of.items() if v}; out.write(name)
 
 

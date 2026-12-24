@@ -92,7 +92,7 @@ def wearer(name, gear, trousers, jacket, gloves, shaft):
     """What a camera on the front of his helmet sees of him, and the rest of him for his shadow: all but his arms, and each arm."""
     j = gear['joints']['points']; eye = j[8] + 0.165 * j[9] + [0, 0, 0.05]; off = dict(move=lambda p: p - eye)
     seen = lambda parts: [(p + (np.float32([-1, 1, 1]) * -eye[[0, 2, 1]]), n, uv, i, m) for p, n, uv, i, m in parts]
-    glb.write(f'{OUT}/{name}_legs.glb', [part(gear['trousers'], trousers, **off), part(gear['jacket'], jacket, keep=lambda r: np.abs(r[:, 0]) <= 0.21, **off), part(gear['helmet'], black, **off)] + [part(gear[f'boot_{s}'], rubber, **off) for s in 'LR'])
+    glb.write(f'{OUT}/{name}_legs.glb', [part(gear['trousers'], trousers, **off), part(gear['jacket'], jacket, keep=lambda r: np.abs(r[:, 0]) <= 0.21, **off), part(gear['helmet'], black, **off)] + ([] if shaft else [part(gear['mask'], black, **off)]) + [part(gear[f'boot_{s}'], rubber, **off) for s in 'LR'])
     for s, side in (('L', 'left'), ('R', 'right')):
         way = 1 if s == 'L' else -1
         glb.write(f'{OUT}/{name}_{side}.glb', [part(gear['jacket'], jacket, keep=lambda r: r[:, 0] * way > 0.21, **off), part(gear[f'glove_{s}'], gloves, **off)] + (seen(pole_parts(gear, s, shaft, rubber, 0.35)) if shaft else []))
@@ -187,11 +187,11 @@ def helmeted(gear, shell, peak, frame, lens):
     return [part(gear['mask'], black), part(LID['shell'], shell, 0.5, **go), part(LID['peak'], peak, 0.5, **go), part(LID['frame'], frame, 0.3, **go), part(LID['strap'], frame, 0.05, **go), part(LID['lens'], lens, 0.3, **go)]
 
 
-def calm(d, rounds=16):
+def calm(d, rounds=16, left=0.2):
     """Cloth with its smallest ripples ironed out: riders' clothes are stiffer than what the simulation thinks."""
     t = d['triangles']; e = np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]); e = np.concatenate([e, e[:, ::-1]]); n = len(d['points']); m = csr_matrix((np.ones(len(e), np.float32), (e[:, 0], e[:, 1])), (n, n)); m = diags(1 / np.maximum(np.asarray(m.sum(1)).ravel(), 1)) @ m; p = d['points'].astype(np.float32)
     for _ in range(rounds): p = 0.5 * p + 0.5 * (m @ p)
-    p = 0.8 * p + 0.2 * d['points']; f = np.cross(p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]]); v = np.zeros_like(p)
+    p = (1 - left) * p + left * d['points']; f = np.cross(p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]]); v = np.zeros_like(p)
     for k in range(3): np.add.at(v, t[:, k], f)
     return {**d, 'points': p, 'normals': v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-9)}
 
@@ -222,7 +222,7 @@ def reach(gear, to=(0.10, 0.62, -0.02)):
 
 def rider(name, gear, trousers, jersey, sleeves, gloves, boots, *head):
     """One who rides; without a `head` he is the one who looks, of whom only arms and legs are in the way."""
-    out = lambda r: np.abs(r[:, 0]) > 0.235; gear = {**gear, 'jacket': calm(gear['jacket']), 'trousers': calm(gear['trousers'])}; gear = gear if head else reach(gear); front = lambda r: r[:, 1] < 0.02; wide = 1.0 if 'roughness' in sleeves else 0.06
+    out = lambda r: np.abs(r[:, 0]) > 0.235; raw = gear['jacket']; gear = {**gear, 'jacket': calm(gear['jacket']), 'trousers': calm(gear['trousers'])}; gear = gear if head else reach({**gear, 'jacket': calm(raw, 6, 0.5)}); front = lambda r: r[:, 1] < 0.02; wide = 1.0 if 'roughness' in sleeves else 0.06
     glb.write(f'{OUT}/{name}.glb', [part(gear['trousers'], trousers), part(gear['jacket'], sleeves, wide, keep=out)] + ([part(gear['jacket'], jersey, wide, keep=lambda r: ~out(r) & front(r), side=1), part(gear['jacket'], sleeves, wide, keep=lambda r: ~out(r) & ~front(r))] if head else []) + [q for s in 'LR' for q in (part(gear[f'glove_{s}'], gloves), part(gear[f'boot_{s}'], boots))] + (helmeted(gear, *head) if head else []))
 
 
@@ -260,5 +260,5 @@ if __name__ == '__main__':
     rider('child_seat', sit, black, cloth(0.52, 0.27, 0.02), black, char, char, made((0.72, 0.55, 0.36), 'hard', 0.3), made((0.45, 0.12, 0.02), 'hard', 0.3), black, smoke)
     rider('night_first', sit, black, camo_front, camo, made((0.20, 0.010, 0.012), 'hide', 0.75), char)
     glb.write(f'{OUT}/night_torso.glb', [part(sit['jacket'], black, keep=lambda r: np.abs(r[:, 0]) <= 0.235)] + helmeted(sit, coal, coal, black, smoke))
-    rider('ochre_first', stand, cloth(0.40, 0.11, 0.015), smoothest, smoothest, made((0.55, 0.55, 0.53), 'hide', 0.6), char)
+    rider('ochre_first', stand, cloth(0.40, 0.11, 0.015), smoothest, smoothest, made((0.020, 0.028, 0.075), 'hide', 0.7), char)
     rider('red_first', stand, black, smoothest, smoothest, char, char)
