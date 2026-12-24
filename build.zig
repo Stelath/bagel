@@ -498,7 +498,7 @@ const shader_formats = std.EnumArray(Gpu, [2][]const u8).init(.{
 /// Shaders built again with defines, as "shaders/<name><suffix>": the variants drawn while there is weather or wind, so
 /// that clear and still weather run exactly the shaders without them; and the tone pass's, while there is a lens or a
 /// grade. The indirect light's inject takes the clouds' mean share.
-const Variant = struct { name: []const u8, suffix: []const u8, defines: []const []const u8 };
+const Variant = struct { name: []const u8, suffix: []const u8, defines: []const []const u8, only: ?Gpu = null };
 const variants = [_]Variant{
     .{ .name = "mist", .suffix = "_weather", .defines = &.{"WEATHER"} },
     .{ .name = "resolve", .suffix = "_weather", .defines = &.{"WEATHER"} },
@@ -513,6 +513,7 @@ const variants = [_]Variant{
     .{ .name = "gi", .suffix = "_weather", .defines = &.{"MEAN_CLOUDS"} },
     // With light indoors (src/render/rooms.zig): the gather that reads it, and the passes that build it, by what they bind.
     .{ .name = "gi", .suffix = "_rooms", .defines = &.{ "MEAN_CLOUDS", "ROOMS" } },
+    .{ .name = "gi", .suffix = "_rays", .defines = &.{ "MEAN_CLOUDS", "ROOMS", "RAYS" }, .only = .vulkan },
     .{ .name = "panes", .suffix = "_rooms", .defines = &.{ "WEATHER", "ROOMS" } },
     .{ .name = "panes", .suffix = "_mirror", .defines = &.{"MIRROR"} },
     .{ .name = "roombuild", .suffix = "_clear", .defines = &.{"CLEAR"} },
@@ -574,6 +575,7 @@ fn addShaders(b: *std.Build, engine: *std.Build.Dependency, bagel: *std.Build.Mo
         addShader(b, bagel, loose, name, out);
     }
     for (variants) |v| {
+        if (v.only) |only| if (only != gpu) continue;
         _, const out = slangCompile(b, engine.builder, v.name, gpu, v, chosen) orelse return;
         addShader(b, bagel, loose, b.fmt("{s}{s}", .{ v.name, v.suffix }), out);
     }

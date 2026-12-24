@@ -64,6 +64,9 @@
 //!       `.sampler`. Each buffer is bound whole, each texture with all its levels and layers. The group also binds to
 //!       any other pipeline with the same `bindings` whose shader uses every one of them, such as a variant of the same
 //!       shader built with a define.
+//!   supportsRays(*const Device) bool   whether shaders can trace rays in hardware.
+//!   createRayScene(*Device, meshes: []const RayMesh, capacity: u32) !RayScene
+//!       builds what rays need of each mesh, whose buffers have `rays`; error.Unsupported without `supportsRays`. Bound as `.rays`.
 //!   beginFrame(*Device) !?Frame   null when there is no surface image to draw to (window hidden); skip the frame.
 //!       Windowed, it may also wait for the window system to free a drawable or swapchain image.
 //!       Waits for the GPU as needed so at most a backend-chosen number of frames are in flight.
@@ -83,6 +86,8 @@
 //!       until the next `beginFrame`. Null when there are no new times or the backend cannot time passes.
 //!
 //! Frame:
+//!   buildRayScene(*Frame, RayScene, []const RayInstance) void
+//!       places the scene's instances, all of them each time, for the passes begun after; between passes, at most its capacity.
 //!   beginComputePass(*Frame) ComputePass
 //!   beginRenderPass(*Frame, RenderPassDesc) RenderPass
 //!       Any number of each per frame, one open at a time. Passes run in the order they were begun, and each sees
@@ -176,7 +181,9 @@ pub const BufferUsage = packed struct(u32) {
     indirect: bool = false,
     copy_src: bool = false,
     copy_dst: bool = false,
-    _: u25 = 0,
+    /// Vertices or indices `createRayScene` reads.
+    rays: bool = false,
+    _: u24 = 0,
 };
 
 pub const BufferDesc = struct {
@@ -271,7 +278,25 @@ pub const SamplerDesc = struct {
 };
 
 /// One entry of `Device.createBindGroup`, of the kind the pipeline's `bindings` names at its index.
-pub const Resource = union(enum) { buffer: Buffer, texture: Texture, sampler: Sampler };
+pub const Resource = union(enum) { buffer: Buffer, texture: Texture, sampler: Sampler, rays: RayScene };
+
+pub const RayScene = backend.RayScene;
+
+/// One mesh of a `RayScene`: triangles of 32-bit indices counting from `first_vertex`, the opaque ones from `first_index` on
+/// and then those a shader has to look at before they count as hit. Positions are three floats at each vertex's start.
+pub const RayMesh = struct {
+    vertices: Buffer,
+    vertex_stride: u32,
+    first_vertex: u32,
+    vertex_count: u32,
+    indices: Buffer,
+    first_index: u32,
+    opaque_indices: u32,
+    masked_indices: u32,
+};
+
+/// `mesh` counts from 0 in the scene's; `id`, below 2^24, is what a shader reads as the instance's.
+pub const RayInstance = struct { transform: [12]f32, mesh: u32, id: u32 };
 
 pub const VertexFormat = enum { float32x3 };
 
@@ -303,7 +328,7 @@ pub const CullMode = enum { none, front, back };
 /// `.texture` is a texture a shader samples or loads (Texture2D or Texture2DArray of float4, Texture2D<uint>, or a
 /// depth texture as Texture2D<float>, DepthTexture2D or DepthTexture2DArray),
 /// `.sampler` a SamplerState or SamplerComparisonState.
-pub const Binding = enum { uniform, storage, texture, sampler };
+pub const Binding = enum { uniform, storage, texture, sampler, rays };
 
 pub const DepthState = struct {
     format: TextureFormat = .depth32_float,
@@ -381,7 +406,7 @@ pub const DepthTarget = struct {
 };
 
 const required = .{
-    .{ "Device", .{ "init", "deinit", "size", "colorFormat", "supports", "supportsMeshShaders", "resize", "createBuffer", "writeBuffer", "createTexture", "writeTexture", "destroyTexture", "createSampler", "createShaderModule", "createRenderPipeline", "createMeshPipeline", "createComputePipeline", "createBindGroup", "beginFrame", "readback", "gpuTime", "timePasses", "passTimes" } },
+    .{ "Device", .{ "init", "deinit", "size", "colorFormat", "supports", "supportsMeshShaders", "supportsRays", "createRayScene", "resize", "createBuffer", "writeBuffer", "createTexture", "writeTexture", "destroyTexture", "createSampler", "createShaderModule", "createRenderPipeline", "createMeshPipeline", "createComputePipeline", "createBindGroup", "beginFrame", "readback", "gpuTime", "timePasses", "passTimes" } },
     .{ "Buffer", .{} },
     .{ "Texture", .{} },
     .{ "Sampler", .{} },
@@ -389,7 +414,8 @@ const required = .{
     .{ "RenderPipeline", .{} },
     .{ "ComputePipeline", .{} },
     .{ "BindGroup", .{} },
-    .{ "Frame", .{ "beginComputePass", "beginRenderPass", "readBuffer", "readPixels", "readTexture", "present" } },
+    .{ "RayScene", .{} },
+    .{ "Frame", .{ "buildRayScene", "beginComputePass", "beginRenderPass", "readBuffer", "readPixels", "readTexture", "present" } },
     .{ "ComputePass", .{ "setPipeline", "setBindGroup", "dispatch", "end" } },
     .{ "RenderPass", .{ "setPipeline", "setBindGroup", "setVertexBuffer", "setIndexBuffer", "draw", "drawIndexedIndirect", "drawMeshTasksIndirect", "end" } },
 };

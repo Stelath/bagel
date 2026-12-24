@@ -653,6 +653,7 @@ pub const Renderer = struct {
         self.sets.deinit(allocator);
         if (self.terrain) |*t| t.deinit(allocator);
         if (self.streamed) |*s| s.deinit(allocator);
+        if (self.clipmap.rooms) |*x| if (x.rays) |*rays| rays.deinit(allocator);
         if (self.stream) |s| allocator.destroy(s);
         if (self.canopy) |*c| c.deinit(allocator);
         if (self.water) |*w| w.deinit(allocator);
@@ -1083,7 +1084,7 @@ pub const Renderer = struct {
         }
         // Unjittered: a cascade is kept for the region the view sees, which must not shake.
         try self.cascades.draw(self, frame, unjittered, environment);
-        try self.clipmap.draw(self, frame, view, unjittered, environment);
+        try self.clipmap.draw(allocator, self, frame, view, unjittered, environment);
         if (grass) |g| {
             self.label("grass light");
             g.lightBlades(frame, self.sky.weather);
@@ -1424,7 +1425,7 @@ pub const Renderer = struct {
         var totals: @Vector(3, usize) = @splat(0);
         for (self.baked.items) |m| totals += @Vector(3, usize){ m.vertices.len, m.indices.len, m.clusters.len };
         const storage: gpu.BufferUsage = .{ .storage = true, .copy_dst = true };
-        const vertices = try d.createBuffer(.{ .size = @max(1, totals[0]) * @sizeOf(shared.FoliageVertex), .usage = storage });
+        const vertices = try d.createBuffer(.{ .size = @max(1, totals[0]) * @sizeOf(shared.FoliageVertex), .usage = .{ .storage = true, .copy_dst = true, .rays = true } });
         const indices = try d.createBuffer(.{ .size = @max(1, totals[1]) * 4, .usage = storage });
         const clusters = try d.createBuffer(.{ .size = @max(1, totals[2]) * @sizeOf(baked.Cluster), .usage = storage });
         const selectables = try d.createBuffer(.{ .size = @max(1, totals[2]) * @sizeOf(shared.Selectable), .usage = storage });

@@ -8,6 +8,8 @@ const Window = bagel.platform.Window;
 
 const bench_frames = 300;
 const watchdog_seconds = 20;
+/// A driver that has not met the game yet compiles all its shaders before the first frame.
+const first_frame_seconds = 120;
 
 /// Frames the self-test or the benchmark has finished, for `watchdog`.
 var finished = std.atomic.Value(u32).init(0);
@@ -34,6 +36,7 @@ pub fn main(init: std.process.Init) !u8 {
     var screen_bounce = true;
     var probes = true;
     var rooms = true;
+    var rays: ?u32 = null;
     var contact = true;
     var soft = true;
     var meter = true;
@@ -148,6 +151,8 @@ pub fn main(init: std.process.Init) !u8 {
             weather = switch (std.meta.stringToEnum(enum { clear, partly, overcast, foggy_morning, after_rain }, value orelse return usage()) orelse return usage()) {
                 inline else => |name| @field(bagel.Weather, @tagName(name)),
             };
+        } else if (std.mem.eql(u8, args[i], "--rays")) {
+            rays = std.fmt.parseInt(u32, value orelse return usage(), 10) catch return usage();
         } else if (std.mem.eql(u8, args[i], "--switch")) {
             switch_px = std.fmt.parseFloat(f32, value orelse return usage()) catch return usage();
         } else if (std.mem.eql(u8, args[i], "--time")) {
@@ -245,6 +250,7 @@ pub fn main(init: std.process.Init) !u8 {
     if (!screen_bounce) app.renderer.gi.screen_bounce = false;
     if (!probes) app.renderer.gi.irradiance_volume = false;
     if (!rooms) app.renderer.gi.rooms = false;
+    if (rays) |n| app.renderer.gi.rays = n;
     if (!contact) app.renderer.shadows.contact = false;
     if (!soft) app.renderer.shadows.soft = false;
     if (!meter) app.renderer.meter.on = false;
@@ -367,7 +373,7 @@ const Breakdown = struct {
 const Shot = struct { key: ?bagel.Key = null, path: ?[]const u8 = null, views: []const u32 = &.{}, time: ?f32 = null, wind: ?f32 = null, look: ?[6]f32 = null, sequence: u32 = 0, stop: u32 = std.math.maxInt(u32), move: [4]f32 = @splat(0), reference: bool = false };
 
 fn usage() u8 {
-    std.debug.print("the options are --smoke, --bench, --window, --size WIDTHxHEIGHT, --scale FRACTION, and --frame FILE.ppm with --view N[,N...], --look X,Y,Z,X,Y,Z, --time HOURS, --sequence N, --hold KEY, --stop FRAME, --move DX,DY,DZ,TURN, --sound and --reference, --quality auto|native|high|balanced|fast, --upscaler taa|metalfx|fsr|dlss, --wind 0..20, --handover METRES, --weather clear|partly|overcast|foggy_morning|after_rain for the frame and the benchmark; for diagnostics --passes, --split, --without occlusion|instances|clusters|frustum|cones|shadows|shadow-cache|contact-shadows|soft-shadows|gi|screen-bounce|probes|rooms|meter|taa|canopy|water|ripples|live-water|grass|lens|grade, --tint-cascades, --error PIXELS and --switch PIXELS; --time HOURS and --look also set the benchmark's time of day and camera, and --view N[,N...] the views it measures\n", .{});
+    std.debug.print("the options are --smoke, --bench, --window, --size WIDTHxHEIGHT, --scale FRACTION, and --frame FILE.ppm with --view N[,N...], --look X,Y,Z,X,Y,Z, --time HOURS, --sequence N, --hold KEY, --stop FRAME, --move DX,DY,DZ,TURN, --sound and --reference, --quality auto|native|high|balanced|fast, --upscaler taa|metalfx|fsr|dlss, --wind 0..20, --handover METRES, --weather clear|partly|overcast|foggy_morning|after_rain for the frame and the benchmark; for diagnostics --passes, --split, --without occlusion|instances|clusters|frustum|cones|shadows|shadow-cache|contact-shadows|soft-shadows|gi|screen-bounce|probes|rooms|meter|taa|canopy|water|ripples|live-water|grass|lens|grade, --tint-cascades, --error PIXELS, --switch PIXELS and --rays N, 0 for none; --time HOURS and --look also set the benchmark's time of day and camera, and --view N[,N...] the views it measures\n", .{});
     return 2;
 }
 
@@ -574,8 +580,11 @@ fn watchdog(mode: []const u8) void {
         if (n != seen) {
             seen = n;
             since = bagel.platform.now();
-        } else if (bagel.platform.now() - since > watchdog_seconds * std.time.ns_per_s) {
-            std.debug.print("{s}: no frame finished in {d} s, after {d} frames; most likely the frame is waiting in Device.beginFrame for the GPU to finish the last one (or, with --window, for the window system to hand out a drawable or swapchain image). Giving up.\n", .{ mode, watchdog_seconds, n });
+            continue;
+        }
+        const patience: u64 = if (n == 0) first_frame_seconds else watchdog_seconds;
+        if (bagel.platform.now() - since > patience * std.time.ns_per_s) {
+            std.debug.print("{s}: no frame finished in {d} s, after {d} frames; most likely the frame is waiting in Device.beginFrame for the GPU to finish the last one (or, with --window, for the window system to hand out a drawable or swapchain image). Giving up.\n", .{ mode, patience, n });
             std.process.exit(1);
         }
     }
