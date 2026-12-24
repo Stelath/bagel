@@ -105,6 +105,7 @@ pub const ShaderModule = Id;
 /// `setPipeline` sets it.
 pub const RenderPipeline = struct { state: Id, depth: Id, cull: usize, bias: f32, slope_bias: f32, mesh: bool = false, workgroup_size: usize = 64 };
 pub const ComputePipeline = struct { state: Id, workgroup_size: usize };
+pub const RayScene = struct {};
 pub const BindGroup = struct { resources: [max_bindings]gpu.Resource, len: usize };
 
 const FrameSlot = struct {
@@ -254,6 +255,15 @@ pub const Device = struct {
 
     pub fn supports(self: *const Device, format: gpu.TextureFormat) bool {
         return !gpu.compressed(format) or msg(bool, self.device, "supportsBCTextureCompression", .{});
+    }
+
+    /// shortcut: Metal's own ray tracing is not used yet; add it for the chips that have it in hardware, from Apple9 on.
+    pub fn supportsRays(_: *const Device) bool {
+        return false;
+    }
+
+    pub fn createRayScene(_: *Device, _: []const gpu.RayMesh, _: u32) !RayScene {
+        return error.Unsupported;
     }
 
     pub fn supportsMeshShaders(self: *const Device) bool {
@@ -745,6 +755,8 @@ pub const Frame = struct {
         msg(void, fx, "encodeToCommandBuffer:", .{self.cmd});
     }
 
+    pub fn buildRayScene(_: *Frame, _: RayScene, _: []const gpu.RayInstance) void {}
+
     pub fn beginComputePass(self: *Frame) ComputePass {
         self.device.flushBlit();
         self.split();
@@ -948,13 +960,14 @@ fn function(library: Id, name: [:0]const u8) !Id {
 /// Slang's Metal output numbers buffers, textures and samplers separately, each in declaration order.
 /// `stages` holds, per shader stage, the selectors that bind a buffer, a texture and a sampler.
 fn bind(enc: Id, group: BindGroup, comptime stages: []const [3][:0]const u8) void {
-    var slots: [3]usize = @splat(0);
+    var slots: [4]usize = @splat(0);
     for (group.resources[0..group.len]) |resource| {
         const kind = @backingInt(resource);
         inline for (stages) |s| switch (resource) {
             .buffer => |b| msg(void, enc, s[0], .{ b, @as(usize, 0), slots[kind] }),
             .texture => |t| msg(void, enc, s[1], .{ t, slots[kind] }),
             .sampler => |x| msg(void, enc, s[2], .{ x, slots[kind] }),
+            .rays => unreachable, // no scene of them can be made
         };
         slots[kind] += 1;
     }

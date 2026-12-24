@@ -7,6 +7,9 @@ import cones;
 import sky;
 import rooms;
 import fromdepth;
+#ifdef RAYS
+import rays;
+#endif
 
 Texture2D<float4> history; // Last filtered light for gather, current gather for moments/filter.
 ConstantBuffer<Gi> params;
@@ -37,6 +40,77 @@ struct Kept : IRooms {
         return room_faces[i];
     }
 };
+#endif
+
+#ifdef RAYS
+RaytracingAccelerationStructure ray_scene;
+StructuredBuffer<uint> ray_indices;
+StructuredBuffer<uint> ray_materials;
+StructuredBuffer<uint2> ray_meshes;
+StructuredBuffer<Vertex> vertices;
+Texture2DArray<float4> colours0;
+Texture2DArray<float4> colours1;
+Texture2DArray<float4> colours2;
+Texture2DArray<float4> colours3;
+SamplerState colour_sampler;
+
+struct Traced : IRayWorld {
+    RaytracingAccelerationStructure scene() { return ray_scene; }
+    uint index(uint i) { return ray_indices[i]; }
+    uint material(uint triangle) { return ray_materials[triangle]; }
+    uint2 start(uint mesh) { return ray_meshes[mesh]; }
+    Vertex vertex(uint i) { return vertices[i]; }
+    Material materialOf(uint i) { return materials[i]; }
+
+    float4 colour(Material m, float2 uv, float level) {
+        if (m.base_color_texture == 0) return m.base_color_factor;
+        float3 at = float3(uv, (m.base_color_texture - 1) >> 2);
+        float4 texel;
+        switch ((m.base_color_texture - 1) & 3) {
+        case 0: texel = colours0.SampleLevel(colour_sampler, at, level); break;
+        case 1: texel = colours1.SampleLevel(colour_sampler, at, level); break;
+        case 2: texel = colours2.SampleLevel(colour_sampler, at, level); break;
+        default: texel = colours3.SampleLevel(colour_sampler, at, level); break;
+        }
+        return texel * m.base_color_factor;
+    }
+};
+
+/// How far rays look; past that they see the sky.
+static const float RAY_FAR = 200;
+
+/// The irradiance at `p`, `dist` from the eye, on a surface facing unit `n`, from `count` rays: at what each meets, the sun
+/// if another ray finds it and the light the cells keep there, which holds every further bounce.
+float3 tracedLight(int2 px, float3 p, float3 n, float dist, uint count, uint salt) {
+    Traced w;
+    Kept kept;
+    float3 t, b;
+    basis(n, t, b);
+    float3 from = p + (0.002 + 0.0005 * dist) * n;
+    float2 turn = float2(hash(uint2(px), salt), hash(uint2(px), salt + 1));
+    float3 sum = 0;
+    for (uint i = 0; i < count; i++) {
+        float2 u = frac(turn + r2(params.frame * count + i));
+        float s, c;
+        sincos(2 * PI * u.y, s, c);
+        float3 d = normalize(sqrt(u.x) * (t * c + b * s) + sqrt(1 - u.x) * n);
+        RayHit hit = nearest(w, from, d, RAY_FAR);
+        if (hit.t < 0) {
+            sum += PI * openRadiance(params, d);
+            continue;
+        }
+        float3 at = from + hit.t * d + 0.002 * hit.n;
+        float4 more = roomLight(kept, rooms, at, hit.n, -d, ROOM_MET);
+        // Past the cells, as open ground has it; what they do not know among them stays dark, or a room would glow.
+        float3 e = more.rgb * more.w;
+        if (roomSide(rooms, at) == 0) e = openIrradiance(params, hit.n);
+        float facing = dot(hit.n, sky.sun_direction.xyz);
+        float3 sun = sunLight(params);
+        if (facing > 0 && any(sun > 0) && !blocked(w, at, sky.sun_direction.xyz, RAY_FAR)) e += facing * sun;
+        sum += hit.albedo * e;
+    }
+    return sum / float(count);
+}
 #endif
 
 #ifdef ROOMS
@@ -310,6 +384,11 @@ float4 fs_gather(float4 position : SV_Position) : SV_Target {
 #ifdef ROOMS
     Kept kept;
     float age = 0;
+#ifdef RAYS
+    float4 near = float4(tracedLight(px, p, n, length(local), params.cones, 41), 1);
+    if (foliage) near.rgb += tracedLight(px, p, -n, length(local), params.cones, 43);
+    const bool fine = false; // rays see a leaf as it is
+#else
     float4 near = (cloth || !foliage) && !isGrass(id) ? lookLight(px, p, n, length(local), best, age) : 0;
     // As young as the lookouts' light is this: the first guess must not stay in it for longer than in theirs.
     if (near.w > 0) blend = max(blend, 1 / (age + 1));
@@ -331,6 +410,7 @@ float4 fs_gather(float4 position : SV_Position) : SV_Target {
         behind = behind.w > 0 ? float4(behind.rgb / behind.w, near.w) : 0;
         near = float4(near.rgb + behind.rgb, min(near.w, behind.w));
     }
+#endif
     if (near.w < 1) {
 #endif
     Cells cells;
@@ -355,12 +435,14 @@ float4 fs_gather(float4 position : SV_Position) : SV_Target {
     // Signed depth keeps two-sided irradiance out of one-sided history.
     float side = foliage ? -1.0 : 1.0;
     if (params.history != 0) {
+#ifndef RAYS
         if (params.screen_bounce != 0 && dist < 32 * params.cell.x && !isGrass(id) && id != CANOPY_ID)
 #ifdef ROOMS
             // The cells know what stands farther off.
             e = nearbyLight(px, p, n, foliage, e, near.w > 0.5 ? 2 * ROOM_SIDES[0] : 1.15 * params.cell.x, known, best);
 #else
             e = nearbyLight(px, p, n, foliage, e, 1.15 * params.cell.x, 0, best);
+#endif
 #endif
         float4 c = mul(params.last_view_proj, float4(local + (view.eye.xyz-params.last_eye.xyz), 1));
         float2 uv = float2(c.x / c.w * 0.5 + 0.5, 0.5 - c.y / c.w * 0.5);

@@ -19,6 +19,7 @@ test {
     _ = @import("render/lens.zig");
     _ = @import("render/lod.zig");
     _ = @import("render/mesh.zig");
+    _ = @import("render/rays.zig");
     _ = @import("render/rooms.zig");
     _ = @import("render/shared.zig");
     _ = @import("render/shadow.zig");

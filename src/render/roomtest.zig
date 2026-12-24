@@ -109,6 +109,8 @@ pub const RoomTest = struct {
         }
         if (walking and self.index == 0) self.origin = near.?.boxes[0].origin;
         const at = places[@min(self.room, places.len - 1)] + eye + @as(math.Vec3, .{ 0, 0, if (walking) walk_far * @as(f32, @floatFromInt(self.index)) / walk_frames else 0 });
+        // Without a history, one frame's rays have to be enough to show the light and not its grain.
+        r.gi.rays = if (!walking and self.index == rooms.settled + 2 * rooms.levels - 1) 4096 else 1;
         try r.render(self.allocator, &f, .init(d.size(), at, at + ahead, fov, 0.1), .{});
         if (self.index == 0) r.clipmap.rooms.?.near.hurry = true;
         self.index += 1;

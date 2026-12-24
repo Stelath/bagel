@@ -92,6 +92,7 @@ pub const Sampler = Handle;
 pub const ShaderModule = Handle;
 pub const RenderPipeline = Handle;
 pub const ComputePipeline = Handle;
+pub const RayScene = struct {};
 pub const BindGroup = Handle;
 
 pub const Device = struct {
@@ -161,6 +162,14 @@ pub const Device = struct {
 
     pub fn supports(self: *const Device, format: gpu.TextureFormat) bool {
         return !gpu.compressed(format) or self.bc;
+    }
+
+    pub fn supportsRays(_: *const Device) bool {
+        return false;
+    }
+
+    pub fn createRayScene(_: *Device, _: []const gpu.RayMesh, _: u32) !RayScene {
+        return error.Unsupported;
     }
 
     pub fn supportsMeshShaders(self: *const Device) bool {
@@ -296,6 +305,7 @@ pub const Device = struct {
             .buffer => |b| b,
             .texture => |t| t.view,
             .sampler => |s| s,
+            .rays => unreachable, // no scene of them can be made
         };
         return wgpu.createBindGroup(self.device, pipeline, &handles, resources.len);
     }
@@ -357,6 +367,8 @@ pub const Frame = struct {
     /// The device's query set if this frame is timed, else 0.
     query_set: Handle,
     passes: u32 = 0,
+
+    pub fn buildRayScene(_: *Frame, _: RayScene, _: []const gpu.RayInstance) void {}
 
     pub fn beginComputePass(self: *Frame) ComputePass {
         return .{ .pass = wgpu.beginComputePass(self.encoder, self.query_set, self.beginIndex(), 1) };

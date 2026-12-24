@@ -357,6 +357,9 @@ RoomRay traceRoom<R : IRooms>(R r, Rooms g, uint level, float3 world, float3 d, 
 static const uint ROOM_ANY = 0;
 static const uint ROOM_OWN = 1;
 static const uint ROOM_BEHIND = 2;
+/// As ROOM_ANY where a ray has met the surface: dark faces count as much as lit ones, or a corner would glow with the light
+/// outside.
+static const uint ROOM_MET = 3;
 
 /// A face shut up inside a wall counts only where there is no other.
 float inTheLight(Rooms g, Face f) {
@@ -366,7 +369,7 @@ float inTheLight(Rooms g, Face f) {
 /// The irradiance kept on the faces of box `level` about `world`, on a surface facing unit `n` and seen from along unit
 /// `toward`, and in w how far to trust it: 0 outside the box or where no face stands. Across a surface it blends between
 /// cells, but not past a wall that stands on it; along its normal it takes the cell the surface lies in, or the one next
-/// to it. `which` is ROOM_ANY, ROOM_OWN or ROOM_BEHIND.
+/// to it. `which` is ROOM_ANY, ROOM_OWN, ROOM_BEHIND or ROOM_MET.
 float4 roomLight<R : IRooms>(R r, Rooms g, uint level, float3 world, float3 n, float3 toward, uint which) {
     float3 q = roomAt(level, world) - 0.02 * n;
     int3 from = g.origin[level].xyz;
@@ -419,7 +422,7 @@ float4 roomLight<R : IRooms>(R r, Rooms g, uint level, float3 world, float3 n, f
             uint2 its = uint2(crossed(found.cell, 0), crossed(found.cell, 1));
             if (i == 0) own = its;
             if (found.count == 0 || !sameSide(own.x, its.x, o.x, f.x) || !sameSide(own.y, its.y, o.y, f.y)) continue;
-            w *= inTheLight(g, found);
+            if (which != ROOM_MET) w *= inTheLight(g, found);
             sum += w * found.light;
             total += w;
         }
@@ -445,7 +448,7 @@ float4 roomLight<R : IRooms>(R r, Rooms g, uint level, float3 world, float3 n, f
                 // Fades to nothing where these cells end, and for what lies behind the surface.
                 float3 off = float3(c) + 0.5 * out + 0.5 - q;
                 float3 near = max(1.5 - abs(off), 0);
-                w *= near.x * near.x * near.y * near.y * near.z * near.z * smoothstep(-0.8, -0.2, dot(off, n)) * inTheLight(g, found);
+                w *= near.x * near.x * near.y * near.y * near.z * near.z * smoothstep(-0.8, -0.2, dot(off, n)) * (which == ROOM_MET ? 1 : inTheLight(g, found));
                 round += w * found.light;
                 found_all += w;
             }
