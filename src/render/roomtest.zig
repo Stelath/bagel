@@ -103,7 +103,7 @@ pub const RoomTest = struct {
             self.pending = false;
             const texels = std.mem.bytesAsSlice([4]f16, bytes);
             const s = d.size();
-            const factor = self.renderer.clipmap.spacing(self.renderer.gi, s);
+            const factor = self.renderer.clipmap.laid(self.renderer.gi, s);
             for (&self.sums, 0..) |*row, j| for (row, 0..) |*sum, i| {
                 sum.* += texels[(2 * j + 1) * s[1] / (2 * grid[1] * factor) * gi.light_size[0] + (2 * i + 1) * s[0] / (2 * grid[0] * factor)][1];
             };
@@ -142,7 +142,7 @@ pub const RoomTest = struct {
 
     fn check(self: *RoomTest) void {
         const s = self.device.size();
-        const factor = self.renderer.clipmap.spacing(self.renderer.gi, s);
+        const factor = self.renderer.clipmap.laid(self.renderer.gi, s);
         const forward = math.normalize(ahead);
         const right = math.normalize(math.cross(forward, .{ 0, 1, 0 }));
         const up = math.cross(right, forward);

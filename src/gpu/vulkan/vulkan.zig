@@ -1297,7 +1297,9 @@ pub const Device = struct {
         errdefer fns.vkDestroyBuffer(dev, buffer, null);
         var needs: vk.VkMemoryRequirements = undefined;
         fns.vkGetBufferMemoryRequirements(dev, buffer, &needs);
-        const memory = try self.allocate(needs, vk.VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | vk.VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        const visible = vk.VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | vk.VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+        // The processor reads memory it does not cache a hundred times slower.
+        const memory = (if (usage & vk.VK_BUFFER_USAGE_TRANSFER_DST_BIT != 0) self.allocate(needs, visible | vk.VK_MEMORY_PROPERTY_HOST_CACHED_BIT) catch null else null) orelse try self.allocate(needs, visible);
         errdefer fns.vkFreeMemory(dev, memory, null);
         try check(fns.vkBindBufferMemory(dev, buffer, memory, 0));
         var mapped: ?*anyopaque = null;

@@ -132,16 +132,17 @@ static const uint HELD_MOST = 8;
 static const float YOUNG = 8;
 /// The share of rays sent where the lookouts found most light.
 static const float GUIDED = 0.6;
-/// How often brighter than what the lookouts see one ray's find may count: a rarer fluke would stand out as a speck.
-static const float FLUKE = 8;
+/// How often brighter than what the lookouts see one ray's find may count: a rarer fluke would stand out as a speck. Much
+/// less than this and the light of a small window is lost with them.
+static const float FLUKE = 100;
 /// Of reflections: from this much blur on every other square of pixels looks for its own, in turns.
 static const float BLURRY = 0.05;
 /// How far apart, in flickers and in stops, the light of two texels may be to be shared.
-static const float SHARE_FLICKER = 4;
-static const float SHARE_STOPS = 0.05;
+static const float SHARE_FLICKER = 16;
+static const float SHARE_STOPS = 0.3;
 /// Pixels about a texel, and places in them, its light is smoothed over.
-static const float SMOOTH_REACH = 40;
-static const uint SMOOTH_TAPS = 16;
+static const float SMOOTH_REACH = 120;
+static const uint SMOOTH_TAPS = 32;
 /// Where a ray that met nothing landed.
 static const float SKY_FAR = 10000;
 
@@ -1141,8 +1142,8 @@ float4 fs_finish(float4 position : SV_Position) : SV_Target {
         all += w;
     }
     float side = leaf ? -1 : 1;
-    // A strip a pixel wide is missed in many a frame: then the lookouts tell the light of its side.
-    float found = smoothstep(0.02, 0.5, all);
+    // A strip a pixel or two wide is missed in many a frame and has few to share with: the lookouts tell the light of its side.
+    float found = smoothstep(0.5, 2.5, all);
     if (found < 1) {
         near.rgb /= max(near.w, 1e-6);
         float age;

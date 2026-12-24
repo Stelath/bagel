@@ -400,7 +400,7 @@ pub const Clipmap = struct {
         // Where rays find the light, lookouts only tell how it changes as a bump turns the surface.
         g.tile = r.gi.indoors.tile * @as(u32, if (rays != null) 2 else 1);
         // Each pixel's own mirror image, where rays find it.
-        g.gloss_factor = if (rays != null) @max(std.math.divCeil(u32, size[0], light_size[0] / 2) catch unreachable, std.math.divCeil(u32, size[1], light_size[1]) catch unreachable) else factor;
+        g.gloss_factor = c.laid(r.gi, size);
         // Rays look from another pixel of each square every frame, or of a strip a pixel wide only every other bit has light.
         const turn: i32 = @intCast(c.frame & 3);
         g.at = if (rays != null and factor == 2) .{ (turn + 1) >> 1 & 1, turn & 1 } else @splat(@intCast(factor / 2));
@@ -495,12 +495,25 @@ pub const Clipmap = struct {
     }
 
     /// Pixels of the scene along each side of a gathered texel.
-    pub fn spacing(c: *const Clipmap, s: Settings, size: [2]u32) u32 {
-        const traced = s.rooms and s.rays > 0 and if (c.rooms) |x| x.traced != null else false;
-        const least = if (traced) s.indoors.ray_stride else if (s.screen_bounce) @max(2, if (s.rooms) s.indoors.stride else s.bounce_stride) else min_factor;
+    fn spacing(c: *const Clipmap, s: Settings, size: [2]u32) u32 {
+        const least = if (c.traces(s)) s.indoors.ray_stride else if (s.screen_bounce) @max(2, if (s.rooms) s.indoors.stride else s.bounce_stride) else min_factor;
+        return @max(least, c.fits(s, size));
+    }
+
+    /// Pixels of the scene along each side of a texel of the finished light, which rays gather coarser than it is laid out.
+    pub fn laid(c: *const Clipmap, s: Settings, size: [2]u32) u32 {
+        return if (c.traces(s)) c.fits(s, size) else c.spacing(s, size);
+    }
+
+    fn traces(c: *const Clipmap, s: Settings) bool {
+        return s.rooms and s.rays > 0 and if (c.rooms) |x| x.traced != null else false;
+    }
+
+    /// The least spacing whose light the texture holds.
+    fn fits(c: *const Clipmap, s: Settings, size: [2]u32) u32 {
         // Reflections indoors lie beside the light, in the other half of its width.
-        const most: [2]u32 = if (traced) .{ light_size[0] / 2, light_size[1] } else .{ if (s.rooms) 960 else light_columns, 640 };
-        return @max(least, std.math.divCeil(u32, size[0], most[0]) catch unreachable, std.math.divCeil(u32, size[1], most[1]) catch unreachable);
+        const most: [2]u32 = if (c.traces(s)) .{ light_size[0] / 2, light_size[1] } else .{ if (s.rooms) 960 else light_columns, 640 };
+        return @max(std.math.divCeil(u32, size[0], most[0]) catch unreachable, std.math.divCeil(u32, size[1], most[1]) catch unreachable);
     }
 
     /// (Re)makes the groups for the renderer's stream, terrain and targets when any of them is new.
