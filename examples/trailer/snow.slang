@@ -37,21 +37,27 @@ struct Snowy : ISurface {
         } else cover = saturate((0.65 * s.normal.y + 0.35 * smooth.y - 1 + lies) * 4 + 3 * n + 0.5);
         snow = smoothstep(0.42, 0.58, cover);
         if (!ground || snow < 1) {
-            // Rock near the eye has more to it than its texture.
-            float3 bump = bumps(p, 0.05, 0.35) + bumps(p, 0.6, 0.3);
+            // Rock near the eye has more to it than its texture: it breaks along edges, down to its grains, and lichen grows on it.
             if (ground) {
+                float3 q = float3(p.x + 0.35 * p.y, 1.7 * p.y, p.z);
+                float3 bump = edges(q, 0.75, 0.5) + edges(q, 0.23, 0.55) + edges(q, 0.068, 0.5) + edges(q, 0.021, 0.4) + bumps(p, 0.006, 0.3);
                 s.normal = normalize(s.normal + (1 - snow) * bump);
-                s.base_color *= lerp(1, 0.72 + 0.9 * (lump(p / 0.21) * lump(p / 1.3)) + 0.25 * lump(p / 0.03), saturate(0.3 / pixel_size) * (1 - snow));
+                float near = saturate(0.02 / pixel_size) * (1 - snow);
+                float stain = lump(p / 0.9 + 40) + 0.5 * lump(p / 0.27) + 0.3 * lump(p / 0.06);
+                float lichen = smoothstep(0.95, 1.12, lump(p / 0.31 + 7) + 0.6 * lump(p / 0.045) + 0.25 * lump(p / 0.012));
+                float dents = saturate(6 * abs(lump(q / 0.23) - 0.5)) * saturate(0.35 + 5 * abs(lump(q / 0.068) - 0.5));
+                s.base_color *= lerp(1, (0.55 + 0.55 * stain) * (0.45 + 0.65 * dents) * (0.85 + 0.3 * lump(p / 0.004)), near);
+                s.base_color = lerp(s.base_color, float3(0.030, 0.029, 0.024), 0.8 * near * lichen);
             }
         }
         if (snow <= 0) return;
         float3 even = normalize(lerp(s.normal, smooth, ground ? 0 : 0.75));
         // Wind ripples and grains.
-        even = normalize(even + bumps(p, 0.11, 0.05) + bumps(p, 0.018, 0.10) + bumps(p, 0.0045, 0.16));
+        even = normalize(even + bumps(p, 0.6, 0.10) + bumps(p, 0.17, 0.12) + bumps(p, 0.05, 0.12) + bumps(p, 0.016, 0.14) + bumps(p, 0.0045, 0.18));
         s.normal = normalize(lerp(s.normal, even, snow));
         s.base_color = lerp(s.base_color, float3(0.86, 0.885, 0.91), snow);
         s.roughness = lerp(s.roughness, 0.62, snow);
-        skin = lerp(skin, float4(0.10, 0.14, 0.20, skin.w), snow);
+        skin = lerp(skin, float4(0.05, 0.08, 0.13, skin.w), snow);
         skin_depth = lerp(skin_depth, 0.03, snow);
         coat_normal = normalize(lerp(coat_normal, smooth, 0.5));
         grain_at = p;
@@ -95,6 +101,16 @@ float lump(float3 p) {
         sum += w.x * w.y * w.z * hash01(uint2(uint(c.x) * 73856093u ^ uint(c.y) * 19349663u, uint(c.z) * 83492791u), 417);
     }
     return sum;
+}
+
+/// The same for a surface broken along sharp creases, `size` metres apart.
+float3 edges(float3 p, float size, float much) {
+    float seen = saturate(size / (2 * pixel_size) - 0.5);
+    if (seen <= 0) return 0;
+    float3 q = p / size;
+    float at = abs(lump(q) - 0.5);
+    const float e = 0.12;
+    return much * seen * float3(at - abs(lump(q + float3(e, 0, 0)) - 0.5), at - abs(lump(q + float3(0, e, 0)) - 0.5), at - abs(lump(q + float3(0, 0, e)) - 0.5)) / e;
 }
 
 /// How far lumps `size` metres wide and `much` as steep tilt a normal, none where the picture is too coarse for them.

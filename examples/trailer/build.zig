@@ -24,6 +24,13 @@ pub fn build(b: *std.Build) void {
                 meshes.append(b.allocator, .{ .name = b.dupe(file.name[0 .. file.name.len - 4]), .source = .{ .cwd_relative = b.pathJoin(&.{ folder, file.name }) } }) catch @panic("OOM");
             };
         } else |_| std.debug.print("-Dassets: no {s}, so every shot is plain shapes\n", .{folder});
+        for (scans) |scan| {
+            const from = b.pathJoin(&.{ root, "polyhaven", scan.folder });
+            std.Io.Dir.cwd().access(io, b.pathJoin(&.{ from, scan.file }), .{}) catch continue;
+            var mesh: bagel.MeshSource = .{ .name = scan.name, .source = .{ .cwd_relative = b.pathJoin(&.{ from, scan.file }) }, .node = scan.node, .triangle_budget = scan.budget };
+            if (scan.leaves.len > 0) mesh.alpha_masks = b.allocator.dupe(@typeInfo(@TypeOf(mesh.alpha_masks)).pointer.child, &.{.{ .material = scan.leaves, .image = .{ .cwd_relative = b.fmt("{s}/textures/{s}_alpha_2k.png", .{ from, scan.leaves }) } }}) catch @panic("OOM");
+            meshes.append(b.allocator, mesh) catch @panic("OOM");
+        }
         std.mem.sort(bagel.MeshSource, meshes.items, {}, struct {
             fn less(_: void, x: bagel.MeshSource, y: bagel.MeshSource) bool {
                 return std.mem.lessThan(u8, x.name, y.name);
@@ -35,6 +42,7 @@ pub fn build(b: *std.Build) void {
     const made = b.addRunArtifact(b.addExecutable(.{ .name = "world", .root_module = world })).addOutputDirectoryArg("world");
     const bed = bagel.makeMaterial(b, b.path("../squirrel/materials/humus.zig"), 256);
     const turns: std.Build.LazyPath = if (assets) |root| .{ .cwd_relative = b.pathJoin(&.{ root, "turns.bin" }) } else written.add("none", "");
+    const ground: std.Build.LazyPath = if (assets) |root| .{ .cwd_relative = b.pathJoin(&.{ root, "made", "ground.bin" }) } else written.add("bare", "");
     const snow: bagel.Package = .{ .part = .surface, .name = "Snowy", .module = "snow", .file = b.path("snow.slang") };
     bagel.addGame(b, .{
         .name = "trailer",
@@ -44,7 +52,7 @@ pub fn build(b: *std.Build) void {
         .meshes = meshes.items,
         .ground = &.{bed.ground(b, "bed")},
         .world = made,
-        .data = &.{.{ .name = "turns", .file = turns }},
+        .data = &.{ .{ .name = "turns", .file = turns }, .{ .name = "ground", .file = ground } },
     });
 
     // The camera needs no more of the engine than its vectors.
@@ -52,6 +60,15 @@ pub fn build(b: *std.Build) void {
     const camera = b.createModule(.{ .root_source_file = b.path("src/camera.zig"), .target = b.graph.host, .imports = &.{.{ .name = "bagel", .module = vectors }} });
     b.step("test", "Test the film's camera and sun").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = camera })).step);
 }
+
+/// Models used as they come, where the assets' folder has them.
+const Scan = struct { name: []const u8, folder: []const u8, file: []const u8, node: ?[]const u8 = null, leaves: []const u8 = "", budget: ?u32 = null };
+const scans = [_]Scan{
+    .{ .name = "sapling_a", .folder = "fir_sapling_medium", .file = "fir_sapling_medium_2k.gltf", .node = "fir_sapling_medium_a_LOD0", .leaves = "fir_sapling_medium_twigs" },
+    .{ .name = "sapling_b", .folder = "fir_sapling_medium", .file = "fir_sapling_medium_2k.gltf", .node = "fir_sapling_medium_b_LOD0", .leaves = "fir_sapling_medium_twigs" },
+    .{ .name = "sapling_c", .folder = "fir_sapling_medium", .file = "fir_sapling_medium_2k.gltf", .node = "fir_sapling_medium_c_LOD0", .leaves = "fir_sapling_medium_twigs" },
+    .{ .name = "fir", .folder = "fir_tree_01", .file = "fir_tree_01_2k.gltf", .node = "fir_tree_01_a_LOD0", .leaves = "fir_tree_01_twig", .budget = 1_000_000 },
+};
 
 /// A box a metre long and twice `half` the other ways, as an OBJ file.
 fn box(comptime half: f32) []const u8 {

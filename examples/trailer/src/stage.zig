@@ -4,7 +4,7 @@ const std = @import("std");
 const bagel = @import("bagel");
 const math = bagel.math;
 const Shot = @import("shots.zig").Shot;
-const place = @import("place.zig");
+pub const place = @import("place.zig");
 const camera = @import("camera.zig");
 
 pub const V = math.Vec3;
@@ -170,6 +170,8 @@ pub const turned = camera.turned;
 pub const times = camera.times;
 pub const Key = camera.Key;
 
+var models: std.StringHashMapUnmanaged(?bagel.MeshId) = .empty;
+
 pub const Stage = struct {
     app: *bagel.App,
     a: std.mem.Allocator,
@@ -177,6 +179,8 @@ pub const Stage = struct {
     /// How the reel's own camera turned since the shot's first frame, frame by frame, if known.
     turns: []const [4]f32 = &.{},
     keys: []const Key = &.{.{}},
+    /// How the wearer's body leans.
+    lean: math.Quat = no_turn,
     parts: std.ArrayList(Part) = .empty,
     environment: bagel.Environment = .{},
     sea: ?bagel.WorldSea = null,
@@ -187,7 +191,9 @@ pub const Stage = struct {
     movers: [40]usize = undefined,
     sparks: usize = 0,
 
-    pub const Part = struct { id: bagel.InstanceId, at: bagel.Instance, held: bool = false };
+    /// What it goes with, if it does not stand: the camera, or the wearer's body, which turns with the camera but stays upright.
+    pub const With = enum { ground, camera, body };
+    pub const Part = struct { id: bagel.InstanceId, at: bagel.Instance, with: With = .ground, from: bagel.Instance = place.still };
 
     pub fn shape(s: *Stage) Shape {
         return .{ .a = s.a };
@@ -204,6 +210,21 @@ pub const Stage = struct {
         return s.parts.items.len - 1;
     }
 
+    /// A model of the assets, given once to the engine for all shots; null without it.
+    pub fn model(s: *Stage, name: []const u8) !?bagel.MeshId {
+        const known = try models.getOrPut(s.a, name);
+        if (!known.found_existing) known.value_ptr.* = s.app.addBakedMesh(name) catch |e| if (e == error.FileNotFound) null else return e;
+        return known.value_ptr.*;
+    }
+
+    /// The same, put at `at` or worn there on the body or held before the camera. False without it.
+    pub fn use(s: *Stage, name: []const u8, with: With, at: bagel.Instance) !bool {
+        const part = try s.addAt(try s.model(name) orelse return false, at);
+        s.parts.items[part].with = with;
+        s.parts.items[part].from = at;
+        return true;
+    }
+
     /// Something that shines by itself: a box `size` metres a side, or a rod that long along x.
     pub const Glow = struct { at: V, size: f32, turn: math.Quat = no_turn };
     pub const Form = enum { box, rod };
@@ -217,7 +238,7 @@ pub const Stage = struct {
     /// `count` of them to be put somewhere, by the number of the first.
     pub fn glowing(s: *Stage, form: Form, comptime which: u2, light: V, count: usize) !usize {
         const names = [_][2][]const u8{ .{ "glow_box_0", "glow_rod_0" }, .{ "glow_box_1", "glow_rod_1" }, .{ "glow_box_2", "glow_rod_2" }, .{ "glow_box_3", "glow_rod_3" } };
-        const mesh = try s.app.addBakedMesh(names[which][@backingInt(form)]);
+        const mesh = (try s.model(names[which][@backingInt(form)])).?;
         try s.app.setFinish(mesh, 0, .{ .glow = light });
         for (0..count) |_| _ = try s.addAt(mesh, place.still);
         return s.parts.items.len - count;
@@ -232,7 +253,7 @@ pub const Stage = struct {
 
     /// The same, riding with the camera: x right, y up and -z ahead of it.
     pub fn hold(s: *Stage, colour: Colour, what: Shape) !void {
-        s.parts.items[try s.add(colour, what)].held = true;
+        s.parts.items[try s.add(colour, what)].with = .camera;
     }
 
     pub fn put(s: *Stage, part: usize, at: bagel.Instance) !void {
@@ -265,7 +286,13 @@ pub const Stage = struct {
     pub fn show(s: *Stage, t: f32) !void {
         if (s.move) |f| try f(s, t);
         const e = s.eye(t);
-        for (s.parts.items, 0..) |p, i| if (p.held) try s.put(i, .{ .position = e.at, .scale = 1, .rotation = e.turn });
+        // The way ahead is between where he looks and the top of the picture, even as he looks straight down.
+        const ahead = math.rotate(e.turn, V{ 0, 1, -1 });
+        const body = times(turned(std.math.atan2(ahead[0], -ahead[2]) / rad, 0, 0), s.lean);
+        for (s.parts.items, 0..) |p, i| if (p.with != .ground) {
+            const by = if (p.with == .camera) e.turn else body;
+            try s.put(i, .{ .position = e.at + math.rotate(by, p.from.position), .scale = p.from.scale, .rotation = times(by, p.from.rotation) });
+        };
         const c = &s.app.camera;
         c.position = e.at;
         c.target = e.at + math.rotate(e.turn, V{ 0, 0, -1 });

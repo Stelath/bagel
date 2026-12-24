@@ -80,13 +80,14 @@ def garment(name, keep, pose, ease, pins, stiff, puff, levels=2):
     under = moving('body', 'helper-tights', lambda i: True, pose, lambda i: 0.004, 1)
     under.modifiers.new('c', 'COLLISION'); under.collision.thickness_outer = 0.004; under.collision.cloth_friction = 12
     o = moving(name, 'helper-tights', keep, pose, ease, levels)
-    rest = evaluated(o)[0].copy() if False else np.array([v.co[:] for v in o.data.vertices])
-    group = o.vertex_groups.new(name='pin')
+    rest = np.array([v.co[:] for v in o.data.vertices])
+    group = o.vertex_groups.new(name='pin'); held = 0
     for i, p in enumerate(rest):
         w = pins(p)
-        if w > 0: group.add([i], w, 'REPLACE')
+        if w > 0: group.add([i], w, 'REPLACE'); held += 1
+    assert held, f'nothing holds the {name} up'
     c = o.modifiers.new('cloth', 'CLOTH'); s = c.settings
-    s.quality = 8; s.mass = 0.25; s.air_damping = 2
+    s.quality = 6; s.mass = 0.25; s.air_damping = 2
     s.tension_stiffness = s.compression_stiffness = 30 * stiff; s.shear_stiffness = 12 * stiff; s.bending_stiffness = 0.6 * stiff; s.bending_damping = 0.6
     s.tension_damping = s.compression_damping = 8; s.vertex_group_mass = 'pin'; s.pin_stiffness = 8
     if puff: s.use_pressure = True; s.uniform_pressure_force = puff
@@ -167,10 +168,10 @@ def limbs(i): return BONE[i].split('.')[0]
 LEGS = ('pelvis', 'root', 'spine05', 'upperleg', 'lowerleg')
 ARMS = ('shoulder', 'upperarm', 'lowerarm')
 SKIING = {
-    'root': [((1, 0, 0), 16)], 'spine04': [((1, 0, 0), 12)], 'spine02': [((1, 0, 0), 12)], 'neck02': [((1, 0, 0), -12)], 'head': [((1, 0, 0), -14)],
-    'upperleg01.L': (0.10, -0.72, -0.60), 'upperleg01.R': (-0.10, -0.72, -0.60), 'lowerleg01.L': (0.02, 0.34, -0.94), 'lowerleg01.R': (-0.02, 0.34, -0.94),
+    'root': [((1, 0, 0), 4)], 'spine04': [((1, 0, 0), 6)], 'spine02': [((1, 0, 0), 7)], 'neck02': [((1, 0, 0), 4)], 'head': [((1, 0, 0), 2)],
+    'upperleg01.L': (0.02, -0.86, -0.50), 'upperleg01.R': (-0.02, -0.86, -0.50), 'lowerleg01.L': (-0.04, 0.20, -0.98), 'lowerleg01.R': (0.04, 0.20, -0.98),
     'foot.L': (0.02, -0.9, -0.42), 'foot.R': (-0.02, -0.9, -0.42),
-    'upperarm01.L': (0.42, -0.42, -0.72), 'upperarm01.R': (-0.42, -0.42, -0.72), 'lowerarm01.L': (0.16, -0.95, 0.0), 'lowerarm01.R': (-0.16, -0.95, 0.0),
+    'upperarm01.L': (0.40, -0.40, -0.80), 'upperarm01.R': (-0.40, -0.40, -0.80), 'lowerarm01.L': (0.10, -0.96, -0.16), 'lowerarm01.R': (-0.10, -0.96, -0.16),
 }
 CLIMBING = {
     'root': [((1, 0, 0), 14)], 'spine03': [((1, 0, 0), 14)], 'neck02': [((1, 0, 0), -10)],
@@ -189,7 +190,7 @@ def clothed(name, pose, hands=True):
     for side in 'LR': pose = B.fist(side, pose, 62)
     z = B.points[:, 2]
     trousers = garment('trousers', lambda i: limbs(i).startswith(LEGS) and z[i] > 0.12 and z[i] < 1.02, pose,
-                       lambda i: 0.012 if z[i] > 0.93 else 0.032 if z[i] > 0.75 else 0.042, lambda p: 1.0 if p[2] > 0.96 else 0.6 if p[2] < 0.16 else 0.0, 1.6, 0.6)
+                       lambda i: 0.012 if z[i] > 0.93 else 0.032 if z[i] > 0.75 else 0.042, lambda p: 1.0 if p[2] > 0.915 else 0.6 if p[2] < 0.15 else 0.0, 1.6, 0.6)
     jacket = garment('jacket', lambda i: not limbs(i).startswith(('upperleg', 'lowerleg', 'foot', 'toe', 'head', 'neck03', 'neck02')) and z[i] > 0.80 and z[i] < 1.47, pose,
                      lambda i: 0.05 if limbs(i).startswith(ARMS) else 0.055, lambda p: 1.0 if p[2] > 1.40 and abs(p[0]) < 0.12 else 0.7 if abs(p[0]) > 0.415 else 0.0, 1.3, 1.2)
     parts = dict(trousers=trousers, jacket=jacket); posed = B.posed(pose)
@@ -251,5 +252,43 @@ def pole():
     save('pole', shaft=shaft, grip=grip, basket=basket, strap=solid([pipe(strap, 0.0055, 8)]))
 
 
-JOBS = dict(skier=lambda: clothed('skier', SKIING), climber=lambda: clothed('climber', CLIMBING), rider=lambda: clothed('rider', RIDING), ski=ski, pole=pole)
+def loft(rows):
+    """A skin through rows of as many points each."""
+    n, k = len(rows), len(rows[0])
+    return np.concatenate([np.asarray(r, float) for r in rows]), [(a * k + i, a * k + i + 1, (a + 1) * k + i + 1, (a + 1) * k + i) for a in range(n - 1) for i in range(k - 1)]
+
+
+def sledge():
+    """A snow machine for two, its bars over the origin, its nose towards -y, the snow at 0."""
+    # Half widths, heights of the top and of the lower edge, and how square it is, from the bars to the nose.
+    spine = [(0.10, 0.17, 0.93, 0.62, 2.2), (-0.05, 0.25, 0.92, 0.50, 2.4), (-0.25, 0.31, 0.86, 0.40, 2.8), (-0.50, 0.335, 0.78, 0.34, 3.0), (-0.75, 0.31, 0.69, 0.30, 2.8), (-0.95, 0.25, 0.60, 0.29, 2.5), (-1.10, 0.17, 0.51, 0.30, 2.2), (-1.18, 0.06, 0.43, 0.33, 2.0)]
+    y = np.linspace(0, len(spine) - 1, 60); a = np.stack([np.interp(y, range(len(spine)), [q[i] for q in spine]) for i in range(5)], 1)
+    k = np.ones(7) / 7; a = np.stack([np.convolve(np.pad(a[:, i], 3, mode='edge'), k, 'valid') for i in range(5)], 1)
+    def ring(row, u0, u1, out=0.0, n=41):
+        u = np.linspace(u0, u1, n); yy, w, top, low, p = row; c, q = np.sin(u), np.cos(u)
+        crease = 0.012 * np.exp(-((np.abs(u) - 0.42) / 0.05) ** 2) - 0.014 * np.exp(-((np.abs(u) - 0.95) / 0.09) ** 2)
+        x = (w + out + crease) * np.sign(c) * np.abs(c) ** (2 / p); z = low + (top + out + crease - low) * np.maximum(q, 0) ** (2 / p)
+        return np.stack([x, np.full(n, yy), z], -1)
+    turned_out = lambda q: (q[0], [f[::-1] for f in q[1]])
+    parts = dict(hood=solid([turned_out(loft([ring(r, -np.pi / 2, np.pi / 2) for r in a]))]))
+    parts['panel'] = solid([turned_out(loft([ring(r, s0 * 1.05, s0 * 1.42, 0.006, 9)[::s0] for r in a[10:46]])) for s0 in (1, -1)] + [turned_out(loft([ring(r, -0.07 - 0.10 * (1 - i / 22), 0.07 + 0.10 * (1 - i / 22), 0.006, 11) for i, r in enumerate(a[30:52])]))], bevel=0.0)
+    parts['vents'] = solid([box((x, yy, zz), (0.10, 0.035, 0.012), np.array([[1, 0, 0.2 * np.sign(x)], [0, 0.93, 0.35], [-0.2 * np.sign(x), -0.35, 0.93]])) for x in (-0.14, 0.14) for yy, zz in ((-0.28, 0.862), (-0.36, 0.838), (-0.44, 0.813))], bevel=0.004)
+    u = np.linspace(-1, 1, 31)
+    parts['screen'] = solid([loft([np.stack([(0.19 + 0.05 * q) * u, -0.12 + 0.16 * q - 0.13 * (1 - u ** 2), 0.90 + 0.17 * q - 0.06 * u ** 2 * q], -1) for q in np.linspace(0, 1, 12)])])
+    parts['lamps'] = solid([loft([np.stack([side * (0.05 + 0.10 * v), np.full(9, -1.06 - 0.02 * q) + 0.35 * v ** 2 * 0.3, 0.585 - 0.075 * q - 0.04 * v], -1) for q in np.linspace(0, 1, 5)]) for side in (1, -1) for v in [np.linspace(0, 1, 9)]])
+    bar = lambda x: (x, 0.02 + 0.10 * abs(x) ** 1.5, 1.0 + 0.05 * abs(x))
+    steel = [pipe([bar(x) for x in np.linspace(-0.40, 0.40, 13)], 0.0115), pipe([(0, 0.02, 0.86), (0, 0.02, 1.0)], 0.03)]
+    parts['bar'] = solid(steel + [pipe([(x * 0.27, -0.005, 1.015), (x * 0.36, -0.045, 1.01), (x * 0.40, -0.03, 1.005)], 0.0055, 8) for x in (-1, 1)])
+    parts['grips'] = solid([pipe([bar(x * 0.285), bar(x * 0.405)], 0.0185) for x in (-1, 1)] + [box((x * 0.24, 0.02, 1.018), (0.05, 0.045, 0.05)) for x in (-1, 1)] + [box((0, 0.0, 1.035), (0.13, 0.05, 0.075))], bevel=0.006)
+    skis = []
+    for x in (-0.50, 0.50):
+        rows = [[(x + q * 0.075 * min(1, (1 - t) / 0.12 + 0.35), 0.10 - 1.35 * t, 0.012 + 0.20 * max((t - 0.72) / 0.28, 0) ** 1.8 + up) for q, up in ((-1, 0), (-1, 0.02), (-0.35, 0.02), (-0.2, 0.05), (0.2, 0.05), (0.35, 0.02), (1, 0.02), (1, 0), (-1, 0))] for t in np.linspace(0, 1, 40)]
+        skis += [loft(rows), pipe([(x, -1.0, 0.05), (x, -1.12, 0.20), (x, -1.24, 0.22)], 0.011, 10), box((x, -0.52, 0.09), (0.05, 0.16, 0.10))]
+    parts['skis'] = solid(skis, bevel=0.004)
+    parts['arms'] = solid([q for x in (-1, 1) for q in (pipe([(x * 0.49, -0.52, 0.12), (x * 0.45, -0.50, 0.40)], 0.022), pipe([(x * 0.47, -0.55, 0.20), (x * 0.20, -0.70, 0.36)], 0.014), pipe([(x * 0.47, -0.50, 0.20), (x * 0.20, -0.30, 0.36)], 0.014), pipe([(x * 0.45, -0.50, 0.36), (x * 0.18, -0.55, 0.50)], 0.013), pipe([(x * 0.40, -0.50, 0.24), (x * 0.24, -0.48, 0.58)], 0.030))])
+    parts['seat'] = solid([loft([[(q * 0.17 * w, yy, 0.70 + 0.10 * up - 0.03 * abs(q) ** 3) for q in np.linspace(-1, 1, 13)] for yy, w, up in zip(np.linspace(0.12, 1.3, 14), np.linspace(0.75, 1.1, 14), np.linspace(0.0, 1.0, 14) ** 2)]), box((0, 0.72, 0.52), (0.36, 1.2, 0.30)), box((-0.31, 0.45, 0.30), (0.16, 1.3, 0.02)), box((0.31, 0.45, 0.30), (0.16, 1.3, 0.02))], bevel=0.01)
+    save('sledge', **parts)
+
+
+JOBS = dict(sledge=sledge, skier=lambda: clothed('skier', SKIING), climber=lambda: clothed('climber', CLIMBING), rider=lambda: clothed('rider', RIDING), ski=ski, pole=pole)
 for job in ONLY or JOBS: JOBS[job]()

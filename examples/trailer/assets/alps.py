@@ -1,7 +1,7 @@
 """alps.py HEIGHTS.npy METRES FOLDER [NAME:HEIGHTS.npy:METRES:X:Z ...]: a snowed-in mountain range as alps.glb, and closer
 pieces of it as NAME.glb, each in a hole of its own in the range. Heights are square arrays, row 0 north, METRES a side; the
 range is centred on the origin, x east, y up, z south, and a piece on X, Z of it. The blue of each roughness texture is
-how much snow lies there (surfaces/snow.slang)."""
+how much snow lies there (snow.slang)."""
 import sys
 import cv2
 import numpy as np
@@ -40,6 +40,14 @@ def snowed(h, d, seed):
     # Deep snow drowns what is small, and drifts.
     drift = noise(n, n * d / 14, seed + 2, 4) * 0.35 + noise(n, n * d / 3, seed + 3, 3) * 0.07
     return h + deep * (blur(h, m(3.5)) - h + 0.5 + drift), cover
+
+
+def woods(h, d, seed):
+    """Where conifers stand, 0 to 1: below the tree line, in patches, off the cliffs."""
+    n = len(h); gy, gx = np.gradient(blur(h, max(8 / d, 0.5)), d); steep = np.hypot(gx, gy)
+    thick = smooth(90, -260, h + 170 * noise(n, n * d / 900, seed, 5)) * smooth(1.15, 0.6, steep) * smooth(-0.9, 0.5, noise(n, n * d / 700, seed + 1, 7, 0.7) + 0.35)
+    crowns = blur(np.random.default_rng(seed + 2).normal(size=(n, n)).astype(np.float32), max(2.2 / d, 0.6)); crowns /= crowns.std()
+    return smooth(1.5, 2.3, crowns + 3.2 * thick) if d < 6 else thick
 
 
 def rock(n, d, h, seed):
@@ -131,9 +139,30 @@ def fall_line(h, size, x, z, long, sway=0.0, step=0.25):
     return out
 
 
+def lip(path, n, size, tall, seed):
+    """Snow the wind has thrown over a ridge along `path`: heaped towards its edge from the left, gone past it."""
+    at = ((np.arange(n, dtype=np.float32) + 0.5) / n - 0.5) * size; x, z = np.meshgrid(at, at); best = np.full((n, n), 1e9, np.float32); side = best.copy(); along = np.zeros((n, n), np.float32); gone = 0.0
+    for (ax, az), (bx, bz) in zip(path[:-1], path[1:]):
+        dx, dz = bx - ax, bz - az; long = np.hypot(dx, dz); t = ((x - ax) * dx + (z - az) * dz) / long; off = ((x - ax) * -dz + (z - az) * dx) / long
+        away = off * off + np.maximum(np.maximum(-t, t - long), 0) ** 2; near = away < best
+        best = np.where(near, away, best); side = np.where(near, off, side); along = np.where(near, gone + np.clip(t, 0, long), along); gone += long
+    r = np.random.default_rng(seed); wave = lambda w, a: a * np.interp(along, np.arange(0, gone + 2 * w, w), r.uniform(-1, 1, len(np.arange(0, gone + 2 * w, w)))).astype(np.float32)
+    side = side + wave(4.5, 0.9) + wave(1.6, 0.45) + wave(0.5, 0.08); high = tall * np.clip(0.75 + wave(6, 0.45) + wave(2.1, 0.25), 0.15, 1.4)
+    # Its layers show where the wind has cut it.
+    layers = 0.03 * np.sin(17 * side + 2.5 * noise(n, size / 3, seed, 3)) + 0.05 * np.sin(6.1 * side + 0.8 * along)
+    ends = smooth(0, 6, along) * smooth(gone, gone - 6, along)
+    return np.where(side < 0, (high * np.exp(side / 2.6) + layers * smooth(-7, -1, side)), 0) * ends
+
+
+def ridge_line(h, size, z0, z1):
+    """The top of a ridge that runs from row z0 to row z1, every two metres."""
+    n = len(h); s = blur(h, 1.5 * n / size); zs = np.arange(z0, z1, -2 if z1 < z0 else 2); xs = [(np.argmax(s[int((z / size + 0.5) * n)]) + 0.5) / n * size - size / 2 for z in zs]
+    return list(zip(cv2.GaussianBlur(np.float32(xs).reshape(-1, 1), (1, 5), 1.2).ravel().tolist(), zs.tolist()))
+
+
 def piece(name, h1, size, x, z, far, far_metres, snow_images, extras):
     """The range again from nearer, over `size` metres: rock in blocks that stands out of drifted, wind-cut snow."""
-    n = 4096; d = size / n; seed = sum(map(ord, name))
+    n = extras.get('texels', 4096); d = size / n; seed = sum(map(ord, name))
     h = cv2.resize(h1, (n, n), interpolation=cv2.INTER_CUBIC)
     # The range's own ground there, for the rim.
     at = ((np.arange(n, dtype=np.float32) + 0.5) * d - size / 2); fd = far_metres / len(far); fx, fz = np.meshgrid((x + at) / fd + len(far) / 2 - 0.5, (z + at) / fd + len(far) / 2 - 0.5)
@@ -147,9 +176,12 @@ def piece(name, h1, size, x, z, far, far_metres, snow_images, extras):
     bare = h + broken * smooth(0.35, 1.0, steep + extras.get('rough', 0)) + 0.4 * np.clip(noise(n, size / 11, seed + 6, 5), -1, 1.3)
     drift = 0.45 * noise(n, size / 17, seed + 7, 3) + 0.05 * noise(n, size / 1.7, seed + 8, 3)
     wind = blur(noise(n, size / 13, seed + 9, 2), 8); cut = extras.get('wind', 1.0)
-    relief = cut * (0.16 * tiled(snow_images[0], n, size / 5.3, turn + 1.4) * smooth(-0.5, 0.5, wind) + 0.07 * tiled(snow_images[1], n, size / 2.9, turn + 0.3) * smooth(0.6, -0.4, wind)) + 0.02 * tiled(snow_images[2], n, size / 1.9, 2.1)
+    relief = cut * (0.30 * tiled(snow_images[0], n, size / 5.3, turn + 1.4) * smooth(-0.5, 0.5, wind) + 0.14 * tiled(snow_images[1], n, size / 2.9, turn + 0.3) * smooth(0.6, -0.4, wind)) + 0.035 * tiled(snow_images[2], n, size / 1.9, 2.1)
     laid = blur(h, 1.6 / d) + 1.1 * np.clip(lies, -1.5, 0.9) + drift + relief
+    if 'more' in extras: more = extras['more'](*np.meshgrid(at, at), n, size); laid += more; bare += np.minimum(more, 0) - 0.4
     for path, across, deep in extras.get('grooves', lambda h: [])(laid): laid += carve(path, n, size, across, deep)
+    if 'lip' in extras:
+        path = ridge_line(h, size, *extras['lip']); print('lip from', path[0], 'to', path[-1]); laid = np.maximum(laid, blur(h, 1.2 / d)) + lip(path, n, size, 1.9, seed)
     deep = laid - bare; cover = smooth(-0.02, 0.05, deep)
     top = np.where(deep > 0, laid, bare)
     edge = np.minimum.reduce([at + size / 2, size / 2 - at]); edge = smooth(4, 20, np.minimum(edge[None], edge[:, None]))
@@ -157,9 +189,11 @@ def piece(name, h1, size, x, z, far, far_metres, snow_images, extras):
     # Points crowd towards the middle of it, or wherever the eye goes.
     k = extras.get('points', 1200); u = np.linspace(-1, 1, k); focus = extras.get('focus', 0.35)
     where = (0.5 + 0.5 * (focus * u + (1 - focus) * u ** 3)) * (n - 1)
-    p, nn, uv, index, _ = grid(where, top, d)
+    # No detail finer than the mesh, which would show as teeth.
+    out = np.abs(at) / size * 2; out = smooth(focus, 1, np.maximum(out[None], out[:, None])); fine = blur(top, 0.05 / d); fine += (blur(top, 0.16 / d) - fine) * out
+    p, nn, uv, index, _ = grid(where, fine, d)
     p += np.float32([x, 0, z])
-    glb.write(f'{sys.argv[3]}/alps_{name}.glb', [(p, nn, uv, index, maps(top, d, blur(sampled(top, where), 2.0), cover, rock(n, d, h, seed) * (1 + 0.35 * np.clip(broken, -1, 1))[..., None]))])
+    glb.write(f'{sys.argv[3]}/alps_{name}.glb', [(p, nn, uv, index, maps(top, d, blur(sampled(fine, where), 2.0), cover, rock(n, d, h, seed) * (1 + 0.35 * np.clip(broken, -1, 1))[..., None]))])
     print(name, len(index), 'triangles')
     small = cv2.resize(top, (512, 512), interpolation=cv2.INTER_AREA)
     return np.concatenate([np.float32([x, z, size, 0]), small.ravel()]).astype('<f4')
@@ -174,11 +208,29 @@ def down(x, z, long, sway=0.0, apart=0.0):
     return grooves
 
 
+def pillows(x, z, n, size):
+    """Boulders and stumps under deep snow about (45, -52), and below them a step."""
+    rng = np.random.default_rng(5); top = np.zeros_like(x)
+    for _ in range(38):
+        px, pz, r, high = 45 + rng.uniform(-11, 11), -57 + rng.uniform(-13, 13), rng.uniform(1.6, 3.6), rng.uniform(0.7, 1.7)
+        w = 1 + 0.12 * np.sin(3 * np.arctan2(z - pz, x - px) + px); top = np.maximum(top, high * np.maximum(1 - (((x - px) ** 2 + ((z - pz) / 0.8) ** 2) / (r * w) ** 2) ** 2, 0) ** 0.5)
+    inside = smooth(17, 11, np.hypot(x - 45, z + 57)); edge = -43 + 1.5 * np.sin(x / 3) + 0.7 * np.sin(x / 1.3)
+    return blur(top, 0.16 * n / size) * inside - 3.4 * smooth(-0.6, 0.7, z - edge) * smooth(15, 9, np.abs(x - 45)) * smooth(-14, -27, z)
+
+
+def churned(x, z, n, size):
+    """Snow thrown up between tracks."""
+    clods = np.maximum(noise(n, size / 0.45, 71, 4, 0.6) + 0.1, 0) * 0.16; ruts = 0.13 * np.sin(5.2 * x + 1.6 * np.sin(z / 9)) * smooth(-0.4, 0.8, noise(n, size / 14, 72, 2))
+    return (clods + ruts) * smooth(11, 6, np.abs(x + 1.5 + 0.06 * z)) * smooth(16, 8, z)
+
+
 PIECES = {
-    'gully': {'grooves': lambda h: [g for q in ((0, 0), (1.2, 0.3), (-0.9, 1.5)) for g in down(*q, 75, 0.4)(h)], 'wind': 0.5, 'focus': 0.3},
-    'face': {'wind': 1.3, 'focus': 0.45},
-    'crest': {'wind': 1.4, 'focus': 0.25},
-    'ridge': {'wind': 1.0, 'focus': 0.25, 'rough': 0.35},
+    'wood': {'points': 1000, 'snow': 0.7, 'wind': 0.45, 'focus': 0.7, 'more': pillows, 'grooves': lambda h: [g for q in ((0.4, -74, 1.2), (-1.6, -70, 1.7), (2.5, -62, 1.4), (-0.6, -50, 2.2)) for g in down(q[0], q[1], 130, q[2])(h)]},
+    'field': {'points': 1000, 'snow': 0.7, 'wind': 0.5, 'focus': 0.5, 'more': churned, 'grooves': lambda h: [([(x + 0.02 * k * (x - 1) + 0.5 * np.sin(k / 9 + x), 12 - k) for k in np.arange(0, 88, 0.5)], w, q) for x, w, q in ((-3.6, 0.42, 0.16), (-2.7, 0.16, 0.10), (-1.2, 0.42, 0.20), (0.4, 0.5, 0.22), (1.3, 0.15, 0.1), (2.2, 0.42, 0.15), (3.9, 0.45, 0.18), (6.2, 0.4, 0.12))]},
+    'gully': {'snow': 0.12, 'grooves': lambda h: [g for q in ((0, 0), (1.2, 0.3), (-0.9, 1.5)) for g in down(*q, 75, 0.4)(h)], 'wind': 0.5, 'focus': 0.3},
+    'face': {'wind': 1.5, 'focus': 0.5, 'snow': 0.35},
+    'crest': {'wind': 1.4, 'focus': 0.35, 'snow': 0.95, 'lip': (-10, -58)},
+    'ridge': {'wind': 1.4, 'focus': 0.4, 'snow': 0.45},
 }
 
 
@@ -189,16 +241,27 @@ def main():
     pieces = []
     for s in sys.argv[5:]:
         name, file, size, x, z = s.split(':'); pieces.append((name, file, float(size), float(x), float(z)))
-    laid, cover = snowed(h, d, 1)
+    # What lies beyond, to the horizon; and pieces with a dash before their names are there already, as is then the range.
+    beyond = [p for p in pieces if p[0] == 'far']; pieces = [p for p in pieces if p[0] != 'far']
+    PINE = np.float32([0.016, 0.022, 0.011])
+    for _, file, size, _, _ in beyond:
+        f = np.load(file).astype(np.float32) - base; m = len(f); e = size / m; up, white = snowed(f, e, 21); trees = woods(f, e, 31)
+        q = ((np.arange(m, dtype=np.float32) + 0.5) - m / 2) * e; near = np.maximum(np.abs(q)[None], np.abs(q)[:, None]); up = up - 30 * smooth(metres / 2 + 250, metres / 2 - 100, near)
+        to = np.linspace(0, m - 1, m // 2 + 1); inside = lambda p: np.maximum(np.abs(p[..., 0] + e), np.abs(p[..., 2] + e)) > metres / 2 - 3 * e
+        p, nn, uv, index, _ = grid(to, up, e, inside)
+        plain = np.float32([[-1, 0, -1], [1, 0, -1], [1, 0, 1], [-1, 0, 1]]) * 4e5 + np.float32([0, np.percentile(up, 20) - 60, 0])
+        glb.write(f'{folder}/alps_far.glb', [(plain, np.float32([[0, 1, 0]] * 4), np.zeros((4, 2)), np.array([[0, 2, 1], [0, 3, 2]]), {'factor': (0.32, 0.33, 0.33), 'roughness': 1}), (p, nn, uv, index, maps(up, e, blur(sampled(up, to), 1.5), white * smooth(0.55, 0.35, trees), rock(m, e, f, 41) * (1 - smooth(0.2, 0.5, trees)[..., None]) + (0.05 + PINE + 0.28 * (1 - trees[..., None]) ** 2) * smooth(0.2, 0.5, trees)[..., None]))]); print('far', len(index), 'triangles')
+    laid, cover = snowed(h, d, 1); trees = woods(h, d, 51); laid += 1.5 * blur(trees, 1.5); cover *= 1 - trees
     at = np.linspace(0, n - 1, n // 4)
     # The range stops short of a piece's rim, so that the two overlap.
     outside = lambda p: ~np.any([(np.abs(p[..., 0] + 4 * d / 2 - x) < 0.5 * size - 5 * d) & (np.abs(p[..., 2] + 4 * d / 2 - z) < 0.5 * size - 5 * d) for _, _, size, x, z in pieces] or [np.zeros(p.shape[:2], bool)], 0)
-    p, nn, uv, index, _ = grid(at, laid, d, outside)
-    glb.write(f'{folder}/alps.glb', [(p, nn, uv, index, maps(laid, d, blur(sampled(laid, at), 1.5), cover, rock(n, d, h, 11)))])
-    print('alps', len(p), 'points', len(index), 'triangles')
-    ground = [piece(name, np.load(file).astype(np.float32) - base, size, x, z, sampled(laid, at), metres, snow_images, PIECES.get(name, {})) for name, file, size, x, z in pieces]
+    kept = [p[0].startswith('-') for p in pieces]
+    if not any(kept):
+        p, nn, uv, index, _ = grid(at, laid, d, outside)
+        glb.write(f'{folder}/alps.glb', [(p, nn, uv, index, maps(laid, d, blur(sampled(laid, at), 1.5), cover, rock(n, d, h, 11) * (1 - trees[..., None]) + PINE * trees[..., None]))]); print('alps', len(index), 'triangles')
+    old = np.fromfile(f'{folder}/ground.bin', '<f4').reshape(len(pieces), -1) if any(kept) else None
+    ground = [old[i] if kept[i] else piece(name, np.load(file).astype(np.float32) - base, size, x, z, sampled(laid, at), metres, snow_images, PIECES.get(name, {})) for i, (name, file, size, x, z) in enumerate(pieces)]
     np.concatenate(ground).tofile(f'{folder}/ground.bin')
-    print([p[0] for p in pieces])
 
 
 if __name__ == '__main__':
