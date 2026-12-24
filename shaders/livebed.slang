@@ -13,8 +13,8 @@ RWStructuredBuffer<float> bed;
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void cs_main(uint3 id : SV_DispatchThreadID) {
-    float2 xz = live.corner + (float2(float(id.x % LIVE_SIDE), float(id.x / LIVE_SIDE)) + 0.5) * live.cell;
-    float4 stream = still.Load(int3(int(id.x % LIVE_SIDE), int(id.x / LIVE_SIDE), 0));
+    float2 xz = live.corner + (float2(float(id.x % live.side), float(id.x / live.side)) + 0.5) * live.cell;
+    float4 stream = still.Load(int3(int(id.x % live.side), int(id.x / live.side), 0));
     float level = stream.w > 0 ? stream.x + live.level : live.map.z;
     float ground = heightAt(heights, terrain, xz);
     // The sea's sand lies in bars and hollows that no map holds: a wave breaks here first and there later.
@@ -28,5 +28,5 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
         float2 d = (xz - live.pour[i].xy) / max(live.pour[i].z, 1.5 * live.cell);
         weight += live.pour[i].w * exp(-dot(d, d));
     }
-    bed[LIVE_SIDE * LIVE_SIDE + id.x] = weight;
+    bed[live.cells + id.x] = weight;
 }

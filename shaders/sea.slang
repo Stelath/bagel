@@ -179,7 +179,7 @@ float4 net(float2 rest, float closed, float3 fine) {
 /// and `along` that way. The flecks say how much there is, and `net` what of it shows between them.
 Foam foamLaid(float2 p, float deep, float2 to, float pixel, float along) {
     float2 uv = liveUv(live, p);
-    float side = live.cell * float(LIVE_SIDE);
+    float side = LIVE_WINDOW;
     Foam o = { 0, 0, 1 };
     if (live.lively == 0) return o;
     float2 found = 0;
@@ -206,7 +206,7 @@ Foam foamLaid(float2 p, float deep, float2 to, float pixel, float along) {
     o.cover = 1 - exp(-1.4 * much);
     o.thick = lerp(0.45, 1.1, 1 - exp(-0.5 * much)) * drawn.y;
     o.lean = drawn.zw;
-    float texel = 1.0 / float(FOAM_SIDE);
+    float texel = 1.0 / float(live.foam_side);
     float near = 1 - smoothstep(0.4, 1.2, pixel / (side * texel));
     if (near > 0) {
         o.lean -= 0.5 * near * float2(live_foam.SampleLevel(sky_sampler, uv + float2(texel, 0), 0).g - live_foam.SampleLevel(sky_sampler, uv - float2(texel, 0), 0).g,
@@ -456,7 +456,7 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
     }
     // Bubbles hang in the water under foam and for a hand's width about it.
     if (live.lively != 0 && share > 0) {
-        float2 wide = float2(0.14, 0.06) / (live.cell * float(LIVE_SIDE));
+        float2 wide = float2(0.14, 0.06) / LIVE_WINDOW;
         float over = 0;
         [unroll] for (uint i = 0; i < 4; i++) over += 0.25 * live_foam.SampleLevel(sky_sampler, liveUv(live, skin) + (i < 2 ? wide : wide.yx * float2(1, -1)) * ((i & 1) != 0 ? 1.0 : -1.0), 0).r;
         air = max(air, 0.7 * over);
@@ -598,7 +598,7 @@ float4 wetted(float2 at, float4 c, float3 q) {
         // Its edge is ragged, not the cells' steps.
         float2 off = 1.5 * (float2(valueNoise(q.xz / 0.21, 4096, 103), valueNoise(q.xz / 0.21, 4096, 104)) - 0.5);
         float4 flow = 0;
-        [unroll] for (int i = 0; i < 4; i++) flow += 0.25 * live_flow.SampleLevel(sky_sampler, at_live + (off + float2(i & 1, i >> 1) * 1.6 - 0.8) / float(LIVE_SIDE), 0);
+        [unroll] for (int i = 0; i < 4; i++) flow += 0.25 * live_flow.SampleLevel(sky_sampler, at_live + (off + float2(i & 1, i >> 1) * 1.6 - 0.8) / float(live.side), 0);
         left = lerp(left, flow.b, share);
         damp = lerp(damp, flow.a, share);
     }

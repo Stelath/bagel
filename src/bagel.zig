@@ -384,6 +384,11 @@ pub const App = struct {
             .fast => .{ .stride = 4, .tile = 24 },
             else => .{},
         };
+        self.renderer.live_detail = switch (quality) {
+            .ultra => .{ .side = 768, .foam_side = 3072, .flecks = 9 << 16, .clumps = 1 << 15 },
+            .native => .{ .side = 640 },
+            else => .{},
+        };
         self.error_px = switch (quality) {
             .high => 1.5,
             .fast => 2,

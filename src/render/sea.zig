@@ -446,11 +446,11 @@ pub const Sea = struct {
     }
 
     /// What the live water throws up, over `scene`, which the sea is in.
-    pub fn drawSpray(self: *const Sea, frame: *gpu.Frame, scene: gpu.Texture, t: Target, weather: bool) void {
+    pub fn drawSpray(self: *const Sea, frame: *gpu.Frame, scene: gpu.Texture, t: Target, weather: bool, clumps: u32) void {
         var pass = frame.beginRenderPass(.{ .color = .{ .texture = scene, .load = .load } });
         pass.setPipeline(self.spray_pipelines[@intFromBool(weather)]);
         pass.setBindGroup(t.spray_group);
-        pass.draw(3 * live_water.clumps, 1);
+        pass.draw(3 * clumps, 1);
         pass.end();
     }
 };
