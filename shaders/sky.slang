@@ -470,7 +470,7 @@ float onPlane(float3 position, float3 geo, float d, int2 texel, float far) {
     float3 y = sky.view_proj[1].xyz;
     float3 ray = normalize(sky.view_proj[3].xyz + ndc.x * x / dot(x, x) + ndc.y * y / dot(y, y));
     float off = dot(sky.eye.xyz - position + ray * abs(far), geo) / (0.001 * d + 0.001);
-    return 1 / (1 + off * off);
+    return 1 / (1 + off * off * off * off);
 }
 
 /// `giAt` when the caller already projected `position` through `sky.view_proj` to `uv`.
@@ -549,8 +549,9 @@ float2 giTurned(float3 position, float2 uv, float3x3 ways, float4 e) {
 }
 
 /// The radiance a smooth surface at `position` mirrors, from the four reflections about its place on screen, and in w how
-/// much of it they tell: 0 where what mirrors is too narrow to have any.
-float4 giGloss(float3 position, float2 uv) {
+/// much of it they tell: 0 where what mirrors is too narrow to have any, and, as `bent` goes to 1, where they lie off
+/// its plane (`geo` its unit normal), as on a pipe: each sees other things there, and it would sparkle.
+float4 giGloss(float3 position, float2 uv, float3 geo, float bent) {
     float2 at = (uv * gi.scene - gi.jitter - 0.5 - float(gi.factor / 2)) / float(gi.factor);
     int2 base = int2(floor(at));
     float2 f = at - float2(base);
@@ -558,18 +559,21 @@ float4 giGloss(float3 position, float2 uv) {
     float3 sum = 0;
     float weight = 0;
     float all = 0;
+    float flat = 1;
     for (uint k = 0; k < 4; k++) {
         int2 o = int2(k & 1, k >> 1);
         float4 t = gi_light.Load(int3(clamp(base + o, int2(0), int2(gi.size) - 1) + int2(GI_GLOSS, 0), 0));
         float delta = (abs(t.a) - d) / (0.04 * d + 0.02);
         float w = ((o.x != 0 ? f.x : 1 - f.x) * (o.y != 0 ? f.y : 1 - f.y) + 0.01) / (1 + delta * delta);
         all += w;
+        // Three times as strictly as for light: a pipe near the eye leaves it by a millimetre from one to the next.
+        if (bent > 0) flat = min(flat, onPlane(position, 3 * geo, d, base + o, t.a));
         if (t.a < 0) continue;
         sum += w * t.rgb;
         weight += w;
     }
     // Only where nearly all do: a few in between that happen to lie flat would stand out as spots.
-    return float4(sum / max(weight, 1e-15), smoothstep(0.5, 1, weight / max(all, 1e-15)));
+    return float4(sum / max(weight, 1e-15), smoothstep(0.5, 1, weight / max(all, 1e-15)) * (1 - bent * (1 - flat)));
 }
 
 /// The gathered irradiance at `position`, from the four texels around its place on screen, weighted by

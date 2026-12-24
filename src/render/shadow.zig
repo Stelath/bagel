@@ -563,7 +563,7 @@ pub const Cascades = struct {
         var group: gpu.BindGroup = undefined;
         if (p.folds != 0) {
             if (c.folds == null) c.folds = .{
-                .look = try d.createRenderPipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/folds")), .vertex_entry = "vs_main", .fragment_entry = "fs_main", .color_format = .rgba8_unorm, .cull_mode = .none, .bindings = &.{ .uniform, .texture } }),
+                .look = try d.createRenderPipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/folds")), .vertex_entry = "vs_main", .fragment_entry = "fs_main", .color_format = .rgba8_unorm, .cull_mode = .none, .bindings = &.{ .uniform, .texture, .uniform } }),
                 .both = try d.createRenderPipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/nearshadow_folds")), .vertex_entry = "vs_main", .fragment_entry = "fs_main", .color_format = null, .depth = .{ .compare = .always, .write = true }, .cull_mode = .none, .bindings = &.{ .uniform, .texture, .texture, .uniform } }),
             };
             const f = &c.folds.?;
@@ -573,7 +573,7 @@ pub const Cascades = struct {
                 f.seen = .{
                     .depth = depth,
                     .found = found,
-                    .look = try d.createBindGroup(f.look, &.{ .{ .buffer = r.view_buffer }, .{ .texture = depth } }),
+                    .look = try d.createBindGroup(f.look, &.{ .{ .buffer = r.view_buffer }, .{ .texture = depth }, .{ .buffer = r.sky.gi.uniform } }),
                     .both = try d.createBindGroup(f.both, &.{ .{ .buffer = r.view_buffer }, .{ .texture = depth }, .{ .texture = found }, .{ .buffer = r.sky.uniform } }),
                 };
             }

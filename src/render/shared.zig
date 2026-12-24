@@ -351,6 +351,10 @@ pub const Gi = extern struct {
     inverse_world: f32 = 0,
     jitter: [2]f32 = @splat(0),
     probe_origin: [4]i32 = @splat(0),
+    tile: u32,
+    turns: u32,
+    lines: u32,
+    _: u32 = 0,
 };
 
 /// Mirrors `Rooms` in shaders/rooms.slang.

@@ -441,8 +441,6 @@ float3 answer<A : ISurface>(Surface s, float2 uv, float3 v, float gloss, float2 
         // With reflections of its own a smooth surface mirrors those and a rough one the light about it.
         if (gi.on == 2 && !leaf) {
             float smooth = 1 - smoothstep(0.2, 0.45, s.roughness - 0.1 * s.metallic);
-            // On a pipe the gathered reflections see different things next to one another.
-            smooth *= 1 - smoothstep(0.04, 0.12, s.bend * float(gi.factor));
             if (s.cloth) a.open = 0.5 * e;
             else if (s.foliage) a.open = e;
             else {
@@ -453,7 +451,7 @@ float3 answer<A : ISurface>(Surface s, float2 uv, float3 v, float gloss, float2 
                 a.open = e * turned[1];
             }
             if (smooth > 0) {
-                float4 mirrored = giGloss(s.position, uv);
+                float4 mirrored = giGloss(s.position, uv, s.geo, smoothstep(0.04, 0.12, s.bend * float(gi.factor)));
                 a.open = lerp(a.open, PI * mirrored.rgb, smooth * mirrored.w);
             }
             a.light *= inFold(contact.y, s.base_color * (1 - s.metallic));

@@ -83,6 +83,18 @@ void cs_keep(uint3 id : SV_DispatchThreadID) {
     claims[LOOK_SLOTS * (tile.y * grid.x + tile.x) + id.x % LOOK_SLOTS].max((was.count << 16 | id.x) + 1);
 }
 
+/// Whether what `px` shows, at `local` from the eye, turns between its neighbours, as at the foot of a wall: it faces neither
+/// way then.
+bool bent(int2 px, float3 local) {
+    for (uint k = 0; k < 2; k++) {
+        int2 o = k == 0 ? int2(1, 0) : int2(0, 1);
+        float3 a = normalize(neighbour(depth, view, px + o) - local);
+        float3 b = normalize(local - neighbour(depth, view, px - o));
+        if (dot(a, b) < 0.985) return true;
+    }
+    return false;
+}
+
 /// A pixel of `tile` to stand on: the nearest of a few, as a rail or a frame has no lookouts beside it to help and what lies
 /// behind has plenty; with `other` one off the plane of that lookout. False where there is none.
 bool choose(uint2 tile, bool second, Place other, out int2 px, out float3 local) {
@@ -94,8 +106,10 @@ bool choose(uint2 tile, bool second, Place other, out int2 px, out float3 local)
     for (uint k = 0; k < 4; k++) {
         int2 p = min(int2((float2(tile) + frac(r2(4 * params.frame + k) + salt)) * side), int2(view.size) - 1);
         float z = depth.Load(int3(p, 0));
-        if (z <= d) continue;
         float3 at = relativeAt(view, p, z);
+        // On an edge only where all is.
+        if (z > 0 && bent(p, at)) z *= 0.7;
+        if (z <= d) continue;
         if (second && offPlane(view.eye.xyz + at, other.at, unpackUnit(other.facing), other.far) < 1.5) continue;
         d = z;
         px = p;
@@ -216,8 +230,8 @@ void cs_look(uint3 id : SV_DispatchThreadID) {
     float2 turn = frac(r2(params.frame) + float2(hash(salt, 43), hash(salt, 44)));
     float3 d = wayAt((float2(way % LOOK_SIDE, way / LOOK_SIDE) + turn) / LOOK_SIDE);
     float3 n = unpackUnit(p.facing);
-    if (dot(n, d) <= 0.02 || (old.y != 0 && ((way ^ (way / LOOK_SIDE) ^ params.frame) & 1) != 0)) {
-        // Behind the surface, or another half's turn; what it saw before still stands.
+    if (dot(n, d) <= 0.02 || (old.y != 0 && (way + way / LOOK_SIDE + params.frame) % params.turns != 0)) {
+        // Behind the surface, or others' turn; what it saw before still stands.
         ways[at] = old;
         return;
     }
@@ -250,8 +264,8 @@ void cs_look(uint3 id : SV_DispatchThreadID) {
         t += 50 * ray.kept;
     }
     if (f16tof32(old.y >> 16) > 0) {
-        // Half of them look each frame.
-        float share = min(2.0 / float(min(p.count, rooms.most < ROOM_SAMPLES ? LOOK_BUSY : LOOK_FRAMES)), 1);
+        // A frame's rays are one look at only so many of them.
+        float share = min(float(params.turns) / float(min(p.count, rooms.most < ROOM_SAMPLES ? LOOK_BUSY : LOOK_FRAMES)), 1);
         light = lerp(float3(f16tof32(old.x), f16tof32(old.x >> 16), f16tof32(old.y)), light, share);
         t = lerp(f16tof32(old.y >> 16), t, share);
     }
@@ -326,6 +340,7 @@ void cs_share(uint3 id : SV_DispatchThreadID) {
     uint count = 0;
     float plain = 0; // the share of the lookouts about it that stand on the same plane
     float frames = 0; // of light they have together
+    float3 middle = 0; // of them all
     for (uint k = 0; k < LOOK_SLOTS * ABOUT * ABOUT; k++) {
         int2 c = tile + int2(k / LOOK_SLOTS % ABOUT, k / LOOK_SLOTS / ABOUT) - int(ABOUT / 2);
         if (any(c < 0) || any(c >= size)) continue;
@@ -337,6 +352,7 @@ void cs_share(uint3 id : SV_DispatchThreadID) {
         if (w <= 0) continue;
         plain += w / (ABOUT * ABOUT);
         frames += w * float(q.count);
+        middle += w * (q.at - p.at);
         others[count] = (slot + i) * LOOK_WAYS;
         weights[count] = w * float(q.count);
         apart[count++] = q.at - p.at;
@@ -384,7 +400,8 @@ void cs_share(uint3 id : SV_DispatchThreadID) {
     // sight the lookouts' few rays are only noise, and the cells have known the place for long.
     Kept kept;
     float unsure = saturate(1 - frames / LOOK_ENOUGH);
-    float4 near = roomLight(kept, rooms, p.at, n, normalize(view.eye.xyz - p.at), max(unsure, narrow) > 0 ? ROOM_ANY : ROOM_OWN);
+    // Asked about the middle of them: beside an edge the cells cannot tell its two sides apart.
+    float4 near = roomLight(kept, rooms, p.at + middle / (plain * ABOUT * ABOUT), n, normalize(view.eye.xyz - p.at), ROOM_ANY);
     // Faces shut up inside a wall tell nothing of what stands before it.
     if (luminance(near.rgb) <= rooms.shut) near.w = 0;
     float guess = near.w * unsure;
