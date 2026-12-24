@@ -535,6 +535,22 @@ float4 giOn(float3 position, float2 uv, bool foliage, float3 geo) {
         sum += w * t.rgb;
         weight += w;
     }
+    // A strip narrower than the texels lie apart has some along it, if none beside every pixel.
+    if (gi.on == 3 && plane && weight < 0.15 * all) {
+        for (int k = 0; k < 16; k++) {
+            int2 o = int2(k & 3, k >> 2) - 1;
+            if ((o.x == 0 || o.x == 1) && (o.y == 0 || o.y == 1)) continue;
+            int2 at_o = clamp(base + o, int2(0), int2(gi.size) - 1);
+            float4 t = gi_light.Load(int3(at_o, 0));
+            if ((t.a < 0) != foliage) continue;
+            float2 away = float2(o) - f;
+            float w = onPlane(position, geo, d, at_o, t.a, gi.factor) * exp(-dot(away, away));
+            sum += w * t.rgb;
+            weight += w;
+        }
+        // Found there it is as good as beside it.
+        if (weight > 0.05) return float4(sum / weight, 1);
+    }
     float on = smoothstep(0.02, 0.15, weight / max(all, 1e-15));
     return float4(lerp(any_side / max(all, 1e-15), sum / max(weight, 1e-15), on), on);
 }

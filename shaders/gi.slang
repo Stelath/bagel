@@ -134,6 +134,9 @@ RWStructuredBuffer<Held> holding; // the same buffer
 #ifndef T_REACH
 #define T_REACH 40
 #endif
+#ifndef T_FLUKE
+#define T_FLUKE 8
+#endif
 #ifndef T_GUIDE
 #define T_GUIDE 0.6
 #endif
@@ -205,6 +208,13 @@ float3 rayStart(float3 p, float3 n, float dist, float3 d, out float past) {
     return p + off / facing * back;
 }
 
+/// Where a ray from before a cloth has passed that itself: what hangs behind it may all but touch it.
+float beyond(float3 from, float3 d) {
+    Traced w;
+    RayHit hit = nearest(w, from, d, 0, 0.04, 0);
+    return hit.t < 0 ? 0 : hit.t + 0.0005;
+}
+
 /// The radiance that comes along unit `d` to `from`, and where from. What the last picture showed is as bright as it was
 /// there; elsewhere it answers the sun, if another ray finds that, and the light the cells keep there, which holds every
 /// further bounce. `spread` as for `nearest`.
@@ -265,12 +275,13 @@ float3 lightAlong(float3 from, float past, float3 d, float spread, float3 u, out
 }
 
 /// The surface gathered texel `gp` lies on, from the eye in `local`; false for the sky.
-bool looksFrom(int2 gp, out float3 local, out float3 n, out bool leaf) {
+bool looksFrom(int2 gp, out float3 local, out float3 n, out bool leaf, out bool cloth) {
     int2 px = min(gp * int(params.factor) + int(params.factor) / 2, int2(view.size) - 1);
     float d = depth.Load(int3(px, 0));
     local = 0;
     n = 0;
     leaf = false;
+    cloth = false;
     if (d <= 0) return false;
     local = relativeAt(view, px, d);
     uint id = ids.Load(int3(px, 0));
@@ -278,7 +289,8 @@ bool looksFrom(int2 gp, out float3 local, out float3 n, out bool leaf) {
     leaf = id >= VOXEL_BASE && id != TERRAIN_ID && !isGrass(id);
     if (id < VOXEL_BASE) {
         Material m = materials[materialIndex(clusters[draws[id >> 7].cluster & CLUSTER_MASK])];
-        leaf = m.two_sided == 2 || isLeaf(m);
+        cloth = m.two_sided == 2;
+        leaf = cloth || isLeaf(m);
     }
     return true;
 }
@@ -288,6 +300,7 @@ bool looksFrom(int2 gp, out float3 local, out float3 n, out bool leaf) {
 struct Guide {
     uint ways[LOOK_WAYS / 4];
     float share; // of the rays that go by it, 0 without one
+    float most; // irradiance past which one ray's share is a fluke
 
     uint upTo(int way) { return way < 0 ? 0 : ways[way >> 2] >> 8 * (way & 3) & 255; }
 
@@ -314,12 +327,15 @@ struct Guide {
 /// That of a lookout near `px`, by chance, which stands on the surface at `p` facing `n`.
 Guide guideAt(int2 px, float3 p, float3 n, float dist, float2 u) {
     Guide g = {};
+    g.most = 0;
     int2 size = int2(lookGrid(params));
     int2 tile = clamp(int2(floor((float2(px) + 0.5) / float(lookTile(params)) + u - 0.5)), int2(0), size - 1);
     for (uint slot = 0; slot < LOOK_SLOTS; slot++) {
         uint i = LOOK_WORDS * (LOOK_SLOTS * uint(tile.y * size.x + tile.x) + slot);
         float4 stands = looks[i];
-        if (stands.w == 0 || dot(looks[i + 1].xyz, n) < 0.9 || abs(dot(stands.xyz - p, n)) > 0.02 + 0.01 * dist) continue;
+        if (stands.w == 0) continue;
+        for (uint k = 0; k < 6; k++) g.most = max(g.most, T_FLUKE * luminance(looks[i + 2 + k].rgb));
+        if (dot(looks[i + 1].xyz, n) < 0.9 || abs(dot(stands.xyz - p, n)) > 0.02 + 0.01 * dist) continue;
         for (uint k = 0; k < LOOK_WAYS / 16; k++) {
             uint4 four = asuint(looks[i + 10 + k]);
             for (uint j = 0; j < 4; j++) g.ways[4 * k + j] = four[j];
@@ -327,6 +343,7 @@ Guide guideAt(int2 px, float3 p, float3 n, float dist, float2 u) {
         if (g.upTo(LOOK_WAYS - 1) == 255) g.share = T_GUIDE;
         break;
     }
+    if (g.most == 0) g.most = FLT_MAX;
     return g;
 }
 
@@ -341,8 +358,8 @@ void cs_rays(uint3 group : SV_GroupID, uint of : SV_GroupIndex) {
     uint slot = params.frame & 1;
     Held h = {};
     float3 local, n;
-    bool leaf;
-    if (!looksFrom(gp, local, n, leaf)) {
+    bool leaf, cloth;
+    if (!looksFrom(gp, local, n, leaf, cloth)) {
         holding[heldAt(slot, gp)] = h;
         return;
     }
@@ -357,6 +374,7 @@ void cs_rays(uint3 group : SV_GroupID, uint of : SV_GroupIndex) {
     float brings = 0;
     // Most go where the light was found to come from, the rest wherever it counts most.
     Guide guide = {};
+    guide.most = FLT_MAX;
     if (!leaf) guide = guideAt(min(gp * int(params.factor) + int(params.factor) / 2, int2(view.size) - 1), p, n, dist, float2(chance(seed), chance(seed)));
     for (uint i = 0; i < params.cones; i++) {
         float2 u = frac(turn + r2(params.frame * params.cones + i));
@@ -371,8 +389,12 @@ void cs_rays(uint3 group : SV_GroupID, uint of : SV_GroupIndex) {
         float3 at, facing;
         float past;
         float3 from = rayStart(p, n, dist, d, past);
+        if (cloth && past > 0) past = beyond(from, d);
         float3 light = lightAlong(from, past, d, 0.3, float3(chance(seed), chance(seed), chance(seed)), at, facing);
-        float w = luminance(light) * takesIt / likely / float(params.cones);
+        // A gap a hair wide between a door and its frame lets a ray out to the sky once in a thousand.
+        float w = luminance(light) * takesIt / likely;
+        if (w > guide.most) light *= guide.most / w;
+        w = min(w, guide.most) / float(params.cones);
         sum += w;
         if (chance(seed) * sum >= w) continue;
         h.at = at;

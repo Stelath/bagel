@@ -190,8 +190,8 @@ pub const Rooms = struct {
     }
 
     /// Fills what has to be of one box, then lights a round of each one's faces. `sun` is its illuminance, and
-    /// `changed` when the light outside did.
-    pub fn draw(self: *Rooms, r: *render.Renderer, frame: *gpu.Frame, eye: math.Vec3, grid: gpu.Buffer, sun: f32, changed: bool) !void {
+    /// `changed` when the light outside did, `traced` where rays read them.
+    pub fn draw(self: *Rooms, r: *render.Renderer, frame: *gpu.Frame, eye: math.Vec3, grid: gpu.Buffer, sun: f32, changed: bool, traced: bool) !void {
         const d = r.device;
         try self.bind(r, grid);
         const groups = &self.groups.?;
@@ -209,7 +209,9 @@ pub const Rooms = struct {
             to.* = .{ o[0], o[1], o[2], 1 };
         };
         var spent: [sides.len]u32 = undefined;
-        for (&self.boxes, self.uniforms, &spent, lit, 0..) |*b, uniform, *threads_now, budget, k| {
+        for (&self.boxes, self.uniforms, &spent, lit, 0..) |*b, uniform, *threads_now, whole, k| {
+            // What rays see for themselves the cells need tell only a bounce later.
+            const budget = if (traced) whole / 2 else whole;
             const mine = build != null and built == k;
             b.age +|= 1;
             b.rest -|= 1;

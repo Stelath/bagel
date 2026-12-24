@@ -331,8 +331,10 @@ void cs_share(uint3 id : SV_DispatchThreadID) {
     float plain = 0; // the share of the lookouts about it that stand on the same plane
     float frames = 0; // of light they have together
     float3 middle = 0; // of them all
-    for (uint k = 0; k < LOOK_SLOTS * ABOUT * ABOUT; k++) {
-        int2 c = tile + int2(k / LOOK_SLOTS % ABOUT, k / LOOK_SLOTS / ABOUT) - int(ABOUT / 2);
+    // Where rays carry the light those next to it do.
+    const uint about = params.on == 3 ? 3 : ABOUT;
+    for (uint k = 0; k < LOOK_SLOTS * about * about; k++) {
+        int2 c = tile + int2(k / LOOK_SLOTS % about, k / LOOK_SLOTS / about) - int(about / 2);
         if (any(c < 0) || any(c >= size)) continue;
         uint i = LOOK_SLOTS * uint(c.y * size.x + c.x) + k % LOOK_SLOTS;
         Place q = places[slot + i];
@@ -340,7 +342,7 @@ void cs_share(uint3 id : SV_DispatchThreadID) {
         float off = abs(dot(q.at - p.at, n)) / (0.02 + 0.004 * p.far);
         float w = i == id.x ? 1 : saturate(1.5 - off) * smoothstep(0.7, 0.95, dot(unpackUnit(q.facing), n));
         if (w <= 0) continue;
-        plain += w / (ABOUT * ABOUT);
+        plain += w / (about * about);
         frames += w * float(q.count);
         middle += w * (q.at - p.at);
         others[count] = (slot + i) * LOOK_WAYS;
@@ -393,13 +395,13 @@ void cs_share(uint3 id : SV_DispatchThreadID) {
     // rail lies more of the room.
     for (uint i = 1; i < 6; i++) sides.on[i] = PI * (sides.on[i] + blind[i] * lerp(0.5, 1, narrow) / PI * e) / max(whole[i], 1e-3);
     sides.on[0] = e;
-    looks[LOOK_WORDS * id.x + 1].w = frames / (plain * ABOUT * ABOUT);
+    looks[LOOK_WORDS * id.x + 1].w = frames / (plain * about * about);
     // The cells' light is the steadier: on a plain wall, where it is about the same, as bright as that. Where all is new in
     // sight the lookouts' few rays are only noise, and the cells have known the place for long.
     Kept kept;
     float unsure = saturate(1 - frames / LOOK_ENOUGH);
     // Asked about the middle of them: beside an edge the cells cannot tell its two sides apart.
-    float4 near = roomLight(kept, rooms, p.at + middle / (plain * ABOUT * ABOUT), n, normalize(view.eye.xyz - p.at), ROOM_ANY);
+    float4 near = roomLight(kept, rooms, p.at + middle / (plain * about * about), n, normalize(view.eye.xyz - p.at), ROOM_ANY);
     // Faces shut up inside a wall tell nothing of what stands before it.
     if (luminance(near.rgb) <= rooms.shut) near.w = 0;
     float guess = near.w * unsure;

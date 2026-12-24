@@ -7,6 +7,8 @@ const game = @import("game");
 const Window = bagel.platform.Window;
 
 const bench_frames = 300;
+/// Drawn before those of a view with light indoors, untimed.
+const warm_frames = 90;
 const watchdog_seconds = 20;
 /// A driver that has not met the game yet compiles all its shaders before the first frame.
 const first_frame_seconds = 120;
@@ -563,6 +565,8 @@ fn startBenchView(app: *bagel.App, v: u32, shot: Shot) !void {
         app.environment.exposure = app.environment.meteredExposure();
     }
     try app.loadWorld();
+    // Light indoors begins with every cell at once, which is not what a player's frames cost.
+    if (app.renderer.clipmap.rooms != null) for (0..warm_frames) |_| try app.render();
     app.renderer.cascades.redraws = 0;
     app.renderer.cascades.sweeps = 0;
 }
