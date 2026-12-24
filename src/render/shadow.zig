@@ -1,6 +1,6 @@
 //! The sun's shadows: four square cascades around the camera in the sun's plane, 12 m to 1000 m across either
-//! side, each a layer of one depth array, and the terrain's shadow heights in a fifth. Shading reads them in
-//! shaders/shadow.slang.
+//! side, each a layer of one depth array, and the terrain's shadow heights in a fifth. A sixth holds what the camera sees
+//! of shadows finer than those (`Settings.contact`). Shading reads them in shaders/shadow.slang.
 //!
 //! Casters are the geometry stream's, picked by the camera's own selection (shaders/select.slang) from an eye
 //! `sun_distance` up the sun, so its error is in shadow texels, `error_texels` of them, and drawn depth only, the
@@ -64,6 +64,12 @@ pub const Settings = struct {
     fine_casters: bool = false,
     /// Keeps each cascade until what it was drawn for moves, drawing at most one a frame; off, all four every frame.
     cache: bool = true,
+    /// Shadows of a hand's breadth and less, near the eye, from the depth buffer: a board's lip, blades of grass
+    /// (shaders/nearshadow.slang). Off, they are left out, as nothing coarser shows them.
+    contact: bool = false,
+    /// Edges that blur with the way to what casts them, as the sun's width has it: sharp under a chair, soft under a tree.
+    /// Off, all blur alike.
+    soft: bool = false,
     /// Tints the sun's light by the cascade that shadows it: red, green, blue, yellow from the finest, white past them.
     tint: bool = false,
 };
@@ -83,7 +89,9 @@ pub const Params = extern struct {
     tint: u32 = 0,
     /// From `Taa`: turns the filter's disc anew each frame, so its taps resolve over time; 0 without it.
     frame: u32 = 0,
-    _pad: [2]u32 = @splat(0),
+    /// Pixels of the scene, along each side, to a texel of the near shadows' layer; 0 without them.
+    contact: u32 = 0,
+    soft: u32 = 0,
     wind: shared.Wind = .{},
 };
 
@@ -106,14 +114,14 @@ pub const bindings = [_]gpu.Binding{ .uniform, .texture, .sampler };
 /// The shadows as shading reads them; the sky's, so they come with its resources.
 pub const Maps = struct {
     params: gpu.Buffer,
-    /// `depth32_float`: a layer per cascade, then the terrain's.
+    /// `depth32_float`: a layer per cascade, then the terrain's, then the near shadows'.
     depth: gpu.Texture,
     compare: gpu.Sampler,
 
     pub fn init(d: *gpu.Device) !Maps {
         const m: Maps = .{
             .params = try d.createBuffer(.{ .size = @sizeOf(Params), .usage = .{ .uniform = true, .copy_dst = true } }),
-            .depth = try d.createTexture(.{ .width = resolution, .height = resolution, .dimension = .@"2d_array", .layers = cascade_count + 1, .format = .depth32_float, .usage = .{ .render_target = true, .sampled = true } }),
+            .depth = try d.createTexture(.{ .width = resolution, .height = resolution, .dimension = .@"2d_array", .layers = cascade_count + 2, .format = .depth32_float, .usage = .{ .render_target = true, .sampled = true } }),
             .compare = try d.createSampler(.{ .mip_filter = .nearest, .address_mode = .clamp_to_edge, .compare = .greater_equal }),
         };
         d.writeBuffer(m.params, 0, std.mem.asBytes(&Params{}));
@@ -231,6 +239,7 @@ pub const Cascades = struct {
     voxels: [2]gpu.RenderPipeline,
     sweep: gpu.ComputePipeline,
     layer: gpu.RenderPipeline,
+    contact: gpu.RenderPipeline,
     sweep_buffer: gpu.Buffer,
     views: [cascade_count]gpu.Buffer,
     occlusions: [cascade_count]gpu.Buffer,
@@ -241,6 +250,8 @@ pub const Cascades = struct {
     stream: ?Groups = null,
     /// Built for the renderer's terrain, whose uniform buffer it is: the swept heights and the passes' groups.
     ground: ?struct { uniform: gpu.Buffer, sweep: gpu.BindGroup, layer: gpu.BindGroup } = null,
+    /// Built for the depth buffer the near shadows are read from.
+    seen: ?struct { depth: gpu.Texture, group: gpu.BindGroup } = null,
     drawn: [cascade_count]?Drawn = @splat(null),
     /// The sun the terrain's layer was swept for.
     swept: ?math.Vec3 = null,
@@ -286,6 +297,15 @@ pub const Cascades = struct {
                 .depth = .{ .compare = .always, .write = true },
                 .cull_mode = .none,
                 .bindings = &.{ .uniform, .storage },
+            }),
+            .contact = try d.createRenderPipeline(.{
+                .module = try d.createShaderModule(@embedFile("shaders/nearshadow")),
+                .vertex_entry = "vs_main",
+                .fragment_entry = "fs_main",
+                .color_format = null,
+                .depth = .{ .compare = .always, .write = true },
+                .cull_mode = .none,
+                .bindings = &.{ .uniform, .texture, .uniform },
             }),
             .sweep_buffer = try d.createBuffer(.{ .size = @sizeOf(Sweep), .usage = .{ .uniform = true, .copy_dst = true } }),
             .views = undefined,
@@ -334,11 +354,12 @@ pub const Cascades = struct {
         const d = r.device;
         const l = e.sunDirection();
         const size = r.targets.?.size;
-        var p: Params = .{ .screen = .{ @floatFromInt(size[0]), @floatFromInt(size[1]) }, .tint = @intFromBool(r.shadows.tint), .frame = r.taa.noise()[1], .wind = r.wind_now };
+        var p: Params = .{ .screen = .{ @floatFromInt(size[0]), @floatFromInt(size[1]) }, .tint = @intFromBool(r.shadows.tint), .soft = @intFromBool(r.shadows.soft), .frame = r.taa.noise()[1], .wind = r.wind_now };
         c.redrawn = 0;
         if (r.shadows.enabled and l[1] > lowest_sun) {
             if (r.terrain) |*t| try c.drawTerrain(r, frame, t, l, &p);
             if (r.stream.?.instance_count > 0) try c.drawCascades(r, frame, view, l, &p);
+            if (r.shadows.contact) try c.drawContact(r, frame, size, &p);
         }
         d.writeBuffer(r.sky.shadows.params, 0, std.mem.asBytes(&p));
     }
@@ -519,6 +540,19 @@ pub const Cascades = struct {
         c.drawn = @splat(null);
     }
 
+    fn drawContact(c: *Cascades, r: *render.Renderer, frame: *gpu.Frame, size: [2]u32, p: *Params) !void {
+        const depth = r.targets.?.depth;
+        if (c.seen == null or !std.meta.eql(c.seen.?.depth, depth))
+            c.seen = .{ .depth = depth, .group = try r.device.createBindGroup(c.contact, &.{ .{ .buffer = r.view_buffer }, .{ .texture = depth }, .{ .buffer = r.sky.uniform } }) };
+        p.contact = std.math.divCeil(u32, @max(size[0], size[1]), resolution) catch unreachable;
+        var pass = frame.beginRenderPass(.{ .color = null, .depth = .{ .texture = r.sky.shadows.depth, .layer = cascade_count + 1 } });
+        r.label("near shadows");
+        pass.setPipeline(c.contact);
+        pass.setBindGroup(c.seen.?.group);
+        pass.draw(6, 1);
+        pass.end();
+    }
+
     /// The terrain's layer, swept again when the sun moves.
     fn drawTerrain(c: *Cascades, r: *render.Renderer, frame: *gpu.Frame, t: *const Terrain, l: math.Vec3, p: *Params) !void {
         const d = r.device;
@@ -612,4 +646,13 @@ test "a region holds the view it was made from, a small turn, and not a large on
     try std.testing.expect(!holds(planes, render.View.init(size, eye, eye + turn(0.3), std.math.pi / 3.0, 0.1)));
     // Backing away further than the apex, or stepping aside, leaves it.
     try std.testing.expect(!holds(planes, render.View.init(size, eye + math.Vec3{ 0, 0, 2 }, eye + math.Vec3{ 0, 0, 1 }, std.math.pi / 3.0, 0.1)));
+}
+
+test "a head that leans turns the picture and its rays alike" {
+    const level = render.View.init(.{ 1000, 1000 }, @splat(0), .{ 0, 0, -1 }, std.math.pi / 2.0, 0.1);
+    // A quarter turn to the left: what was to the left is now up.
+    const leant = render.View.tilted(.{ 1000, 1000 }, @splat(0), .{ 0, 0, -1 }, .{ -1, 0, 0 }, std.math.pi / 2.0, 0.1);
+    try std.testing.expectApproxEqAbs(0, math.length(leant.ray[1] + level.ray[0]), 1e-6);
+    const at = math.mulVec(leant.view_proj, .{ -0.5, 0, -1, 1 });
+    try std.testing.expectApproxEqAbs(@as(f32, 0.5), at[1] / at[3], 1e-6);
 }

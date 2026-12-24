@@ -1,4 +1,4 @@
-//! What the camera and the colourist add once the scene is lit (`Environment.lens` and `.grade`), in the renderer's frame
+//! What the camera, the eye and the colourist add once the scene is lit (`Environment.lens`, `.eyes` and `.grade`), in the renderer's frame
 //! only while there is any of it:
 //!
 //! - Depth of field (shaders/blur.slang, blurtiles.slang, blurgather.slang), before the anti-aliasing: four passes, at
@@ -6,6 +6,7 @@
 //! - Glare: the anti-aliased picture halved down to under 16 rows and added up again (shaders/glare.slang), and the
 //!   sun's own, which is too bright for the scene's target, drawn from its true light by the share of its disc in sight
 //!   (shaders/glaresun.slang).
+//! - The eye's regions (`Environment.eyes`, src/render/eyes.zig): three small passes before the anti-aliasing.
 //! - Softness, vignette, the grade and the grain, in the tone pass's variant (shaders/tone.slang built with LENS).
 
 const std = @import("std");
@@ -15,6 +16,7 @@ const shared = @import("shared.zig");
 const render = @import("renderer.zig");
 const environment = @import("environment.zig");
 const Environment = environment.Environment;
+const Eyes = @import("eyes.zig").Eyes;
 
 /// Sizes the glare is spread over at most: enough for a surface 32768 rows tall.
 const max_levels = 12;
@@ -45,6 +47,7 @@ pub const Lens = struct {
     frame: u32 = 0,
     /// The last frame's view, without jitter.
     last: ?math.Mat4 = null,
+    eyes: Eyes,
     glare: ?Glare = null,
     field: ?Field = null,
     /// By the texture each reads.
@@ -76,11 +79,11 @@ pub const Lens = struct {
 
     /// Bind groups by the texture they read, since groups are never freed: the scene with and without water, and the two
     /// histories of the anti-aliasing.
-    const Groups = struct {
+    pub const Groups = struct {
         items: [4]?struct { texture: gpu.Texture, group: gpu.BindGroup } = @splat(null),
         next: usize = 0,
 
-        fn get(self: *Groups, d: *gpu.Device, pipeline: anytype, texture: gpu.Texture, resources: []const gpu.Resource) !gpu.BindGroup {
+        pub fn get(self: *Groups, d: *gpu.Device, pipeline: anytype, texture: gpu.Texture, resources: []const gpu.Resource) !gpu.BindGroup {
             for (self.items) |item| if (item) |i| if (std.meta.eql(i.texture, texture)) return i.group;
             const group = try d.createBindGroup(pipeline, resources);
             self.items[self.next] = .{ .texture = texture, .group = group };
@@ -90,7 +93,7 @@ pub const Lens = struct {
     };
 
     pub fn wanted(e: Environment) bool {
-        return e.lens.on() or !std.meta.eql(e.grade, environment.Grade{});
+        return e.lens.on() or e.eyes != null or !std.meta.eql(e.grade, environment.Grade{});
     }
 
     pub fn init(d: *gpu.Device) !Lens {
@@ -103,7 +106,8 @@ pub const Lens = struct {
             .down = try pass(d, glare, "fs_down", .rgba16_float, .none, &.{ .texture, .sampler }),
             .up = try pass(d, glare, "fs_up", .rgba16_float, .over, &.{ .texture, .sampler }),
             .sun = try d.createComputePipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/glaresun")), .entry = "cs_main", .workgroup_size = 1, .bindings = &.{ .uniform, .texture, .texture, .storage } }),
-            .tone = try pass(d, try d.createShaderModule(@embedFile("shaders/tone_lens")), "fs_main", d.colorFormat(), .none, &.{ .uniform, .texture, .storage, .uniform, .texture, .sampler, .storage }),
+            .tone = try pass(d, try d.createShaderModule(@embedFile("shaders/tone_lens")), "fs_main", d.colorFormat(), .none, &.{ .uniform, .texture, .storage, .uniform, .texture, .sampler, .storage, .storage }),
+            .eyes = try .init(d),
             .coc = try pass(d, field, "fs_coc", .rgba16_float, .none, &.{ .uniform, .texture, .texture }),
             .tiles = try d.createComputePipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/blurtiles")), .entry = "cs_main", .workgroup_size = 64, .bindings = &.{ .uniform, .texture, .storage } }),
             .gather = try pass(d, try d.createShaderModule(@embedFile("shaders/blurgather")), "fs_gather", .rgba16_float, .none, &.{ .uniform, .texture, .storage }),
@@ -128,6 +132,7 @@ pub const Lens = struct {
         self.down_groups = .{};
         self.sun_groups = .{};
         self.tone_groups = .{};
+        self.eyes.sum_groups = .{};
     }
 
     /// Before the frame's other calls: `view` without jitter, `proj_px` and `size` the scene's; `cut` when there is no
@@ -185,6 +190,8 @@ pub const Lens = struct {
             .frame = self.frame,
             // Smears show while the camera moves, and the few samples' noise while it stands.
             .bend = .{ l.distortion, std.math.pow(f32, @as(f32, @floatFromInt(out[0])) / @as(f32, @floatFromInt(out[1])), 2), 0, 0 },
+            // Over a tenth of a second.
+            .eyes = if (e.eyes) |eyes| .{ eyes.bright, eyes.dark, eyes.white, if (cut) 1 else 1 - @exp(-10 * @max(seconds, 0.001)) } else @splat(0),
             .blur_follow = if (self.last) |last| if (std.meta.eql(last, view.unjittered)) 0.2 else 1 else 0,
         }));
         self.last = view.unjittered;
@@ -263,8 +270,8 @@ pub const Lens = struct {
     pub fn toneGroup(self: *Lens, d: *gpu.Device, tone_uniform: gpu.Buffer, picture: gpu.Texture, adapted: gpu.Buffer) !gpu.BindGroup {
         const glare = if (self.glare) |g| g.levels[@min(1, g.count - 1)] else self.black;
         return self.tone_groups.get(d, self.tone, picture, &.{
-            .{ .buffer = tone_uniform }, .{ .texture = picture },      .{ .buffer = adapted },       .{ .buffer = self.uniform },
-            .{ .texture = glare },       .{ .sampler = self.sampler }, .{ .buffer = self.sun_seen },
+            .{ .buffer = tone_uniform }, .{ .texture = picture },      .{ .buffer = adapted },           .{ .buffer = self.uniform },
+            .{ .texture = glare },       .{ .sampler = self.sampler }, .{ .buffer = self.eyes.regions }, .{ .buffer = self.sun_seen },
         });
     }
 };
@@ -295,6 +302,8 @@ test "the sun's glare adds up to the light taken for it, and a lens or grade is 
     e.grade.saturation = 0.9;
     try std.testing.expect(Lens.wanted(e));
     e = .{ .lens = .{ .grain = 0.01 } };
+    try std.testing.expect(Lens.wanted(e));
+    e = .{ .eyes = .{} };
     try std.testing.expect(Lens.wanted(e));
     e = .{ .lens = .{ .distortion = 0.02 } };
     try std.testing.expect(Lens.wanted(e));

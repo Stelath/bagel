@@ -8,6 +8,7 @@ import shared;
 import heightfield;
 import lighting;
 import shading;
+import shadow;
 import sky;
 
 /// Mirrored by `terrain.max_layers`.
@@ -363,6 +364,8 @@ Surface groundSurface(float3 position, float3 normal, float3 p_dx, float3 p_dy, 
     s.metallic = 0;
     s.roughness = clamp(roughness, MIN_ROUGHNESS, 1);
     s.foliage = false;
+    s.cloth = false;
+    s.through = 1;
     s.geo = normal;
 #ifdef WEATHER
     wetGround(s);
@@ -395,7 +398,7 @@ float4 fs_main(VsOut input) : SV_Target {
     float c = ground.contact != 0 ? contact.SampleLevel(sky_sampler, input.position.xy / view.size, 0).r : 1.0;
     float specular;
     Surface s = groundAt(input.position.xy, input.world, specular);
-    return float4(shade(s, view.eye.xyz, c, specular), 1);
+    return float4(shade(s, view.eye.xyz, c * nearShadow(input.position.xy), specular), 1);
 }
 
 /// The visibility pass's: the terrain's id, so the resolve leaves its pixels to fs_main.

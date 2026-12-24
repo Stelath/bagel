@@ -2,7 +2,8 @@
 // surface part (`ISurface`, by default realistic.slang's) answers it, and the air part (`IAir`, by default haze.slang's)
 // lies before what it sends to the eye. shading.slang puts the three together for the passes. The parts are chosen when
 // a game is built (src/parts.zig), so each shader calls them directly.
-// Metallic-roughness materials. Two-sided alpha-tested ones are thin foliage: light from the far side passes through.
+// Metallic-roughness materials. Two-sided alpha-tested ones are thin foliage: light from the far side passes through. So it
+// does through cloth, half of what it sends going each way, without a crown about it.
 // The sun's light, direct and passed through, is shadowed by shadow.slang; the sky's comes through sky.slang.
 // Units: radiance in `light_unit`s (src/render/renderer.zig) of lux per steradian, scene-referred; exposure and
 // the tone curve come later, in tone.slang.
@@ -17,6 +18,8 @@ struct Surface {
     float metallic;
     float roughness; // perceptual, 0 to 1
     bool foliage;
+    bool cloth;
+    float3 through; // of foliage, as `Material.through`
     float3 geo; // unit geometric normal, either way round, for the shadows' offset
 };
 
@@ -88,7 +91,9 @@ Surface materialSurface(Material m, float3 position, float3 normal, bool back, f
     o.metallic = saturate(mr.b * m.metallic_factor);
     o.roughness = clamp(mr.g * m.roughness_factor, MIN_ROUGHNESS, 1);
     o.roughness = min(1,sqrt(sqrt(pow(o.roughness,4) + normalSpread)));
-    o.foliage = m.two_sided != 0 && m.alpha_cutoff != 0;
+    o.foliage = isLeaf(m);
+    o.cloth = m.two_sided == 2;
+    o.through = m.through;
     // The triangle's plane, which the position's derivatives lie in; the normal where they are parallel.
     float3 g = cross(p_dx, p_dy);
     o.geo = dot(g, g) > 1e-30 ? normalize(g) : n;
@@ -208,14 +213,14 @@ float sprayLight(float3 local, float height, uint seed) {
     return lerp(0.17, 1.80, smoothstep(-0.40, 0.52, top)) * lerp(0.62, 1.06, gap);
 }
 
-// A thin sheet passes a broad backlight lobe and a narrow forward peak.
+// A thin sheet passes a broad backlight lobe and a narrow forward peak, in its own colour: `through` as `Material.through`.
 // Use the same response for individual leaves and aggregate normals.
-float3 leafSun(float3 colour, float nl, float viewSun) {
+float3 leafSun(float3 colour, float nl, float viewSun, float3 through = 1) {
     float forward = pow(saturate(viewSun), 6);
     float3 transmission = lerp(colour, sqrt(saturate(colour)), 0.22 * forward);
     float grazing = 1 - abs(nl);
     return colour * (max(nl, 0) + 0.10 * grazing * grazing)
-        + transmission * (max(-nl, 0) * (0.62 + 0.18 * forward));
+        + transmission * through * (max(-nl, 0) * (USUALLY_THROUGH + 0.18 * forward));
 }
 
 // Estimate how much of the crown above this point catches sun. The
@@ -237,8 +242,9 @@ float crownLight(float3 p, uint cascade, float fallback) {
 // Leaves inside a crown see less of the light around it. The gather already carries bounced light: adding more
 // here filled the crowns' shadows.
 float3 leafIndirect(float3 ambient, float openness) {
-    // Deep in a crown that light has been through leaves, which keep its blue.
-    return ambient * (0.19 + 0.73 * openness) * lerp(float3(1.10, 1.0, 0.62), float3(1), openness);
+    float3 among = ambient * (0.19 + 0.73 * openness);
+    // Deep in a crown that light has been through leaves, which keep its blue. With light indoors the gathered light tells.
+    return gi.on == 2 ? among : among * lerp(float3(1.10, 1.0, 0.62), float3(1), openness);
 }
 
 /// How many times over the light that gets in among thin sheets of `albedo` counts there, as they pass it on to each
@@ -335,7 +341,7 @@ struct Light {
 
 /// The light from everywhere else.
 struct Around {
-    float3 light; // irradiance from the sky and what stands around, for foliage on both sides together
+    float3 light; // irradiance from the sky and what stands around, for foliage and cloth on both sides together
     float3 open; // the open sky's as far as the surface sees it, for reflections
 };
 
@@ -357,7 +363,7 @@ struct Far {
 /// How a surface answers light, as radiance towards unit `v`, its highlights times `gloss`. The engine finds the light and
 /// adds up the answers.
 interface ISurface {
-    /// To one light, asked only where the surface faces it or is foliage, which lets light through.
+    /// To one light, asked only where the surface faces it or is foliage or cloth, which let light through.
     static float3 respond(Surface s, Light light, float3 v, float gloss);
 
     /// To the light from everywhere else.
@@ -374,6 +380,8 @@ interface ISurface {
         s.metallic = 0;
         s.roughness = max(f.roughness, MIN_ROUGHNESS);
         s.foliage = f.md.x + f.md.y + f.md.z > 0.75; // half for solid surfaces, 1 for thin ones
+        s.cloth = false;
+        s.through = 1;
         s.geo = sky.sun_direction.xyz;
         return answer<This>(s, screenUv(f.position), v, 1, 1, f.crown, false, f.beyond);
     }
@@ -396,7 +404,7 @@ float3 answer<A : ISurface>(Surface s, float2 uv, float3 v, float gloss, float c
     float3 sent = 0;
     uint cascade = CASCADES;
     // What faces away costs no shadow lookups.
-    if (dot(n, sky.sun_direction.xyz) > 0 || s.foliage) {
+    if (dot(n, sky.sun_direction.xyz) > 0 || s.foliage || s.cloth) {
         Light sun = { sky.sun_direction.xyz, 0, sunVisibilityUv(at, s.geo, at_uv, cascade) * contact };
         if (cascade == CASCADES) sun.seen *= beyond;
         sun.colour = sky.sun_illuminance.rgb * sun.seen * cascadeTint(cascade) * crown;
@@ -404,14 +412,29 @@ float3 answer<A : ISurface>(Surface s, float2 uv, float3 v, float gloss, float c
     }
     Around a;
     a.open = skyIrradiance(n);
-    a.light = s.foliage ? a.open + skyIrradiance(-n) : a.open;
+    a.light = s.foliage || s.cloth ? a.open + skyIrradiance(-n) : a.open;
     if (gi.on != 0) {
         // The gathered light in place of the open sky's; the sky's reflection by the share of it the cones kept.
         bool leaf = s.foliage && !ground_light;
-        float3 e = giAtUv(s.position, uv, leaf);
+        // Blades and leaves stand off the plane their light was gathered on.
+        float3 e = giAtUv(s.position, uv, leaf || s.cloth, s.foliage ? 0 : s.geo);
         float kept = giKept(e, a.light);
         a.light = leaf ? e * passedOn(s.base_color * (1 - s.metallic), kept) : e;
         a.open *= kept;
+        // With reflections of its own a smooth surface mirrors those and a rough one the light about it.
+        if (gi.on == 2 && !leaf) {
+            float smooth = 1 - smoothstep(0.2, 0.45, s.roughness - 0.1 * s.metallic);
+            if (s.cloth) a.open = 0.5 * e;
+            else if (s.foliage) a.open = e;
+            else {
+                // The light was gathered for the surface's own plane; the normal map and a rough mirror look elsewhere.
+                float3x3 ways = { dot(s.geo, v) < 0 ? -s.geo : s.geo, n, reflect(-v, n) };
+                float3x3 turned = giTurned(s.position, uv, ways);
+                a.light = e * turned[0];
+                a.open = e * turned[1];
+            }
+            if (smooth > 0) a.open = lerp(a.open, PI * giGloss(s.position, uv), smooth);
+        }
     }
     if (s.foliage) {
         float3 inside = sqrt(crown);

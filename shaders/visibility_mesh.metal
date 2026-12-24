@@ -84,6 +84,7 @@ struct Material {
     float roughness_factor;
     float alpha_cutoff;
     uint two_sided;
+    float4 through;
     float4 wind;
 };
 

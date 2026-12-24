@@ -7,9 +7,11 @@ ConstantBuffer<Tone> tone;
 Texture2D<float4> scene;
 StructuredBuffer<float> adapted; // shaders/meter.slang's: EV below open ground the scene's light sits, as followed
 #ifdef LENS
+import regions;
 ConstantBuffer<Lens> lens;
 Texture2D<float4> glare; // shaders/glare.slang's, a quarter of the surface's size
 SamplerState lens_sampler; // linear, clamped to the edges
+StructuredBuffer<float4> regions; // shaders/eyeregions.slang's
 StructuredBuffer<float> sun_seen; // shaders/glaresun.slang's: the share of the sun's disc in sight
 
 /// The scene around `uv` as a soft lens draws it: a disc of 8 taps growing towards the corners, where the colours part too.
@@ -92,6 +94,26 @@ float3 agx(float3 c) {
     return saturate(mul(x, outset));
 }
 
+/// The response of the eye's cones (Naka and Rushton 1966), encoded for the display: steeper through the middle than film,
+/// so it suits light whose range `Environment.eyes` has narrowed. Each kind of cone answers a little to all light, which
+/// bleaches what is very bright; the rest of the colour is held by half. The strongest colours, such as the sun through a
+/// leaf, give way before the display's own limit flattens them.
+float3 cones(float3 c) {
+    const float3 luma = float3(0.2126, 0.7152, 0.0722);
+    const float steep = 1.18;
+    const float half_at = 0.1924; // where the response is half its most: middle grey comes out at 0.48
+    float y = max(dot(c, luma), 1e-6);
+    c = max(lerp(c, y.xxx, 0.06), 0);
+    float3 each = 1 / (1 + pow(half_at / max(c, 1e-6), steep));
+    float whole = 1 / (1 + pow(half_at / y, steep));
+    float3 held = whole * sqrt(c / y);
+    float3 seen = (lerp(each, held, 0.4 * (1 - smoothstep(0.7, 0.95, whole))) - 0.006) / 0.955;
+    float grey = dot(seen, luma);
+    float3 off = seen - grey;
+    float strong = max(max(abs(off.r), abs(off.g)), abs(off.b));
+    return saturate(grey + off / (1 + 1.5 * max(strong - 0.28, 0)));
+}
+
 /// The ACES reference rendering and output transforms for an sRGB display, fitted by Hill. Linear output.
 float3 acesFitted(float3 c) {
     const float3x3 input = float3x3(0.59719, 0.35458, 0.04823,
@@ -138,8 +160,10 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     float3 scattered = lens.glare * glare.SampleLevel(lens_sampler, uv, 0).rgb + lens.sun_glare.rgb * (sun_seen[0] / (dot(to_sun, to_sun) + 1e-4));
     scattered *= lens.white.rgb * (tone.exposure * exp2(-adapted[0] - lens.vignette * out2));
     c = c * direct + scattered;
+    if (lens.eyes.w != 0) c = seen(regions, lens.eyes, c, uv);
 #endif
     if (tone.curve == 1) return float4(finish(srgbEncode(acesFitted(c)), position.xy), 1);
+    if (tone.curve == 4) return float4(finish(cones(c), position.xy), 1);
     float3 mapped = agx(c);
     if (tone.curve == 2) {
         // Smooth S curve, preserving both endpoints of the display range.

@@ -1,0 +1,241 @@
+//! The self-test's checks of light indoors (src/render/rooms.zig), after the indirect light's: rooms with walls 0.2 m thick,
+//! under a uniform sky of radiance 1 with no sun, seen from inside once their light has settled.
+//!
+//! (r1) A closed room is black: the most irradiance at any gathered texel within `most_leak` of open ground's. (r2) A room
+//! with one window: at texels of the wall across from it and what is about that, no nearer than `margin` to a corner, the
+//! irradiance against a CPU path tracer's: the mean ratio within `mean_off` of 1, none off by more than `most_off`.
+//! (r3) A walk through it, on which the cells move with the eye, leaves the light that has settled as it is.
+
+const std = @import("std");
+const baked = @import("baked");
+const gpu = @import("../gpu.zig");
+const math = @import("../math/math.zig");
+const render = @import("renderer.zig");
+const gi = @import("gi.zig");
+const rooms = @import("rooms.zig");
+const Environment = @import("environment.zig").Environment;
+
+const most_leak = 0.0005;
+const mean_off = 0.05;
+const most_off = 0.2;
+const margin = 0.3;
+const albedo = 0.6;
+const paths = 65536;
+const bounces = 12;
+const walk_far = 2.5;
+const walk_frames = 30;
+/// Of the inside, about the room's middle, and of the window in its wall towards -z.
+const half: math.Vec3 = .{ 2.03, 1.31, 2.57 };
+const window = [2]f32{ 0.6, 0.5 };
+const thick = 0.2;
+const eye: math.Vec3 = .{ 0.3, 0.2, -2.1 };
+const ahead: math.Vec3 = .{ -0.1, -0.15, 1 };
+const fov = std.math.pi / 3.0;
+/// Where the rooms' middles stand, the closed one's first.
+const places = [2]math.Vec3{ .{ 0, 0, 0 }, .{ 40, 0, 0 } };
+
+const Block = [2]math.Vec3;
+
+/// The room's walls. The last four are about the window; a closed room has one in their place.
+const walls = blk: {
+    const o = half + @as(math.Vec3, @splat(thick));
+    const z = [2]f32{ -o[2], -half[2] };
+    const w = window;
+    break :blk [_]Block{
+        .{ .{ -o[0], -o[1], half[2] }, .{ o[0], o[1], o[2] } },
+        .{ .{ -o[0], -o[1], -half[2] }, .{ -half[0], o[1], half[2] } },
+        .{ .{ half[0], -o[1], -half[2] }, .{ o[0], o[1], half[2] } },
+        .{ .{ -half[0], -o[1], -half[2] }, .{ half[0], -half[1], half[2] } },
+        .{ .{ -half[0], half[1], -half[2] }, .{ half[0], o[1], half[2] } },
+        .{ .{ -o[0], -o[1], z[0] }, .{ -w[0], o[1], z[1] } },
+        .{ .{ w[0], -o[1], z[0] }, .{ o[0], o[1], z[1] } },
+        .{ .{ -w[0], -o[1], z[0] }, .{ w[0], -w[1], z[1] } },
+        .{ .{ -w[0], w[1], z[0] }, .{ w[0], o[1], z[1] } },
+    };
+};
+const shut = walls[0..5].* ++ [_]Block{.{ .{ walls[5][0][0], walls[5][0][1], walls[5][0][2] }, .{ walls[6][1][0], walls[6][1][1], walls[6][1][2] } }};
+
+pub const RoomTest = struct {
+    allocator: std.mem.Allocator,
+    device: *gpu.Device,
+    renderer: render.Renderer,
+    room: usize = 0,
+    index: usize = 0,
+    /// Of the small cells before the walk.
+    origin: ?[3]i32 = null,
+    pending: bool = false,
+    failed: bool = false,
+
+    /// Frames it takes, with some for the readbacks.
+    pub const frame_allowance = places.len * (rooms.settled + 2 * rooms.levels + 8) + walk_frames + 8;
+
+    pub fn init(allocator: std.mem.Allocator, device: *gpu.Device) !RoomTest {
+        var r = try render.Renderer.init(device);
+        errdefer r.deinit(allocator);
+        r.taa.on = false;
+        r.gi.rooms = true;
+        r.clipmap.furnace = .{ .radiance = @splat(1), .albedo = true };
+        inline for (.{ &shut, &walls }, places) |blocks, place| {
+            const id = try addRoom(&r, allocator, blocks);
+            try r.addInstances(allocator, id, &.{.{ .position = place, .scale = 1, .rotation = .{ 0, 0, 0, 1 } }});
+        }
+        return .{ .allocator = allocator, .device = device, .renderer = r };
+    }
+
+    pub fn deinit(self: *RoomTest) void {
+        self.renderer.deinit(self.allocator);
+    }
+
+    /// One frame. Null while checks remain, then whether both passed.
+    pub fn frame(self: *RoomTest) !?bool {
+        const d = self.device;
+        var f = try d.beginFrame() orelse return null;
+        defer f.present();
+        if (self.pending) {
+            const bytes = d.readback() orelse return null;
+            self.pending = false;
+            self.check(std.mem.bytesAsSlice([4]f16, bytes));
+            self.room += 1;
+            self.index = 0;
+        }
+        const r = &self.renderer;
+        const walking = self.room == places.len;
+        const near = if (r.clipmap.rooms) |*x| &x.near else null;
+        if (walking and self.index == walk_frames) {
+            const from = self.origin.?;
+            const to = near.?.boxes[0].origin.?;
+            self.report(!std.meta.eql(from, to) and near.?.boxes[0].since >= rooms.settled, "light indoors (r3): walking {d} m moved the cells from {any} to {any}, and their light has gone {d} frames without starting over ({d} wanted)", .{ walk_far, from, to, near.?.boxes[0].since, rooms.settled });
+            return !self.failed;
+        }
+        if (walking and self.index == 0) self.origin = near.?.boxes[0].origin;
+        const at = places[@min(self.room, places.len - 1)] + eye + @as(math.Vec3, .{ 0, 0, if (walking) walk_far * @as(f32, @floatFromInt(self.index)) / walk_frames else 0 });
+        try r.render(self.allocator, &f, .init(d.size(), at, at + ahead, fov, 0.1), .{});
+        if (self.index == 0) r.clipmap.rooms.?.near.hurry = true;
+        self.index += 1;
+        if (!walking and self.index == rooms.settled + 2 * rooms.levels) {
+            f.readTexture(r.sky.gi.texture);
+            self.pending = true;
+        }
+        return null;
+    }
+
+    fn check(self: *RoomTest, texels: []align(1) const [4]f16) void {
+        const s = self.device.size();
+        const factor = @max(4, std.math.divCeil(u32, s[0], gi.light_size[0] / 2) catch unreachable, std.math.divCeil(u32, s[1], gi.light_size[1]) catch unreachable);
+        const forward = math.normalize(ahead);
+        const right = math.normalize(math.cross(forward, .{ 0, 1, 0 }));
+        const up = math.cross(right, forward);
+        const tall = @tan(fov / 2.0);
+        var rng = std.Random.DefaultPrng.init(3);
+        var most: f32 = 0;
+        var off: f32 = 1;
+        var logs: f32 = 0;
+        var counted: f32 = 0;
+        const grid = [2]u32{ 12, 8 };
+        for (0..grid[1]) |j| for (0..grid[0]) |i| {
+            const x: u32 = @intCast((2 * i + 1) * s[0] / (2 * grid[0] * factor));
+            const y: u32 = @intCast((2 * j + 1) * s[1] / (2 * grid[1] * factor));
+            const got: f32 = texels[y * gi.light_size[0] + x][1];
+            most = @max(most, got);
+            if (self.room == 0) continue;
+            const px = (@as(f32, @floatFromInt(x * factor + factor / 2)) + 0.5) / @as(f32, @floatFromInt(s[0])) * 2 - 1;
+            const py = 1 - (@as(f32, @floatFromInt(y * factor + factor / 2)) + 0.5) / @as(f32, @floatFromInt(s[1])) * 2;
+            const aspect = @as(f32, @floatFromInt(s[0])) / @as(f32, @floatFromInt(s[1]));
+            const h = hit(eye, math.normalize(forward + right * splat(px * tall * aspect) + up * splat(py * tall))) orelse continue;
+            var near: u32 = 0;
+            for (@as([3]f32, h.at), @as([3]f32, half)) |v, edge| near += @intFromBool(edge - @abs(v) < margin);
+            if (near > 1) continue;
+            const want = irradiance(h.at, h.normal, rng.random());
+            logs += @log(got / want);
+            off = @max(off, got / want, want / got);
+            counted += 1;
+        };
+        if (self.room == 0) {
+            self.report(most <= most_leak * std.math.pi, "light indoors (r1): in a closed room the most irradiance is {d:.5} of open ground's ({d} allowed)", .{ most / std.math.pi, most_leak });
+        } else {
+            const mean = @exp(logs / @max(counted, 1));
+            self.report(counted > 20 and @abs(mean - 1) <= mean_off and off <= 1 + most_off, "light indoors (r2): in a room with one window, at {d} places the irradiance {d:.3} times a path tracer's (mean; {d} off allowed), at most {d:.2} times off ({d} allowed)", .{ counted, mean, mean_off, off, 1 + most_off });
+        }
+    }
+
+    fn report(self: *RoomTest, pass: bool, comptime fmt: []const u8, args: anytype) void {
+        std.log.info("self-test " ++ fmt ++ ": {s}", args ++ .{if (pass) "pass" else "FAIL"});
+        if (!pass) self.failed = true;
+    }
+};
+
+/// A mesh of one cluster.
+fn addRoom(r: *render.Renderer, allocator: std.mem.Allocator, blocks: []const Block) !render.MeshId {
+    var vertices: [walls.len * 24]baked.Vertex = undefined;
+    var indices: [walls.len * 36]u32 = undefined;
+    for (blocks, 0..) |block, i| for (0..6) |side| {
+        const b: [2][3]f32 = .{ block[0], block[1] };
+        const k = side / 2;
+        const out: f32 = if (side % 2 == 0) 1 else -1;
+        const first = (6 * i + side) * 4;
+        for (vertices[first..][0..4], [4][2]u1{ .{ 0, 0 }, .{ 1, 0 }, .{ 1, 1 }, .{ 0, 1 } }) |*v, c| {
+            var p: [3]f32 = undefined;
+            p[k] = b[1 - side % 2][k];
+            p[(k + 1) % 3] = b[c[0]][(k + 1) % 3];
+            p[(k + 2) % 3] = b[c[1]][(k + 2) % 3];
+            var n: [3]f32 = @splat(0);
+            n[k] = out;
+            v.* = .{ .position = p, .normal = n };
+        }
+        const order: [6]u32 = if (out > 0) .{ 0, 1, 2, 0, 2, 3 } else .{ 0, 2, 1, 0, 3, 2 };
+        for (indices[(6 * i + side) * 6 ..][0..6], order) |*to, o| to.* = @intCast(first + o);
+    };
+    const sphere: [4]f32 = .{ 0, 0, 0, math.length(half) + 2 * thick };
+    return r.addBakedMesh(allocator, .{
+        .bounds = sphere,
+        .vertices = vertices[0 .. blocks.len * 24],
+        .indices = indices[0 .. blocks.len * 36],
+        .clusters = &.{.{ .self_sphere = sphere, .parent_sphere = sphere, .self_error = 0, .parent_error = std.math.floatMax(f32), .index_offset = 0, .triangle_count_material = baked.Cluster.pack(@intCast(blocks.len * 12), 0) }},
+        .materials = &.{.{ .base_color_factor = .{ albedo, albedo, albedo, 1 }, .metallic_factor = 0 }},
+        .textures = &.{},
+        .texture_data = &.{},
+    });
+}
+
+const Hit = struct { at: math.Vec3, normal: math.Vec3 };
+
+/// The first wall of the room with a window from `o` along unit `d`.
+fn hit(o: math.Vec3, d: math.Vec3) ?Hit {
+    var nearest = std.math.inf(f32);
+    var normal: math.Vec3 = undefined;
+    for (walls) |b| {
+        const a = (b[0] - o) / d;
+        const c = (b[1] - o) / d;
+        const enter: [3]f32 = @min(a, c);
+        const t = @max(enter[0], enter[1], enter[2]);
+        if (t <= 0 or t >= nearest or t > @reduce(.Min, @max(a, c))) continue;
+        nearest = t;
+        normal = @splat(0);
+        for (0..3) |k| if (enter[k] == t) {
+            var n: [3]f32 = @splat(0);
+            n[k] = if (@as([3]f32, d)[k] > 0) -1 else 1;
+            normal = n;
+        };
+    }
+    return if (nearest == std.math.inf(f32)) null else .{ .at = o + d * splat(nearest), .normal = normal };
+}
+
+fn irradiance(at: math.Vec3, normal: math.Vec3, random: std.Random) f32 {
+    var sum: f32 = 0;
+    for (0..paths) |_| {
+        var h: Hit = .{ .at = at, .normal = normal };
+        var share: f32 = 1;
+        for (0..bounces) |_| {
+            h = hit(h.at + h.normal * splat(1e-4), @import("gitest.zig").cosine(h.normal, random)) orelse {
+                sum += share;
+                break;
+            };
+            share *= albedo;
+        }
+    }
+    return sum * std.math.pi / paths;
+}
+
+fn splat(v: f32) math.Vec3 {
+    return @splat(v);
+}

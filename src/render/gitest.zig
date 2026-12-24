@@ -620,7 +620,7 @@ const Tracer = struct {
 };
 
 /// A cosine-distributed unit direction about unit `n`.
-fn cosine(n: math.Vec3, random: std.Random) math.Vec3 {
+pub fn cosine(n: math.Vec3, random: std.Random) math.Vec3 {
     const u = random.float(f32);
     const phi = random.float(f32) * std.math.tau;
     const t = math.normalize(math.cross(if (@abs(n[1]) < 0.9) math.Vec3{ 0, 1, 0 } else math.Vec3{ 1, 0, 0 }, n));

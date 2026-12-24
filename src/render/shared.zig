@@ -152,6 +152,8 @@ pub const Material = extern struct {
     roughness_factor: f32,
     alpha_cutoff: f32,
     two_sided: u32,
+    through: [3]f32,
+    _pad: u32 = 0,
     /// x the bend, y the branches, z the flutter (`wind.Response`), w negative for mineral surfaces.
     wind: [4]f32 = @splat(0),
 };
@@ -254,7 +256,7 @@ pub const Sky = extern struct {
     eye: [4]f32,
     /// xyz: unit vector towards the sun.
     sun_direction: [4]f32,
-    /// rgb: on a surface facing the sun, at the camera.
+    /// rgb: on a surface facing the sun, at the camera; w `Environment.sky_light`.
     sun_illuminance: [4]f32,
     /// Ground reflectance in rgb, foliage variation in w.
     ground_albedo: [4]f32,
@@ -351,6 +353,21 @@ pub const Gi = extern struct {
     probe_origin: [4]i32 = @splat(0),
 };
 
+/// Mirrors `Rooms` in shaders/rooms.slang.
+pub const Rooms = extern struct {
+    origin: [2][4]i32 = @splat(@splat(0)),
+    lo: [4]i32 = @splat(0),
+    hi: [4]i32 = @splat(0),
+    level: u32,
+    first: u32,
+    instances: u32,
+    frame: u32,
+    threads: u32,
+    most: u32,
+    rays: u32,
+    spent: u32,
+};
+
 /// What the tone pass gets.
 pub const Tone = extern struct {
     exposure: f32,
@@ -387,6 +404,7 @@ pub const Lens = extern struct {
     grain_cell: f32,
     frame: u32,
     blur_follow: f32,
+    eyes: [4]f32,
     bend: [4]f32,
 };
 
@@ -513,6 +531,9 @@ test "layouts match slangc's reflection" {
         const gi = try parse("gi", format);
         defer gi.deinit();
         try expectLayout(Gi, gi.value, "params");
+        const rooms = try parse("roomlight", format);
+        defer rooms.deinit();
+        try expectLayout(Rooms, rooms.value, "params");
         const terrain_shadow = try parse("terrainshadow", format);
         defer terrain_shadow.deinit();
         try expectLayout(@import("shadow.zig").Sweep, terrain_shadow.value, "sweep");

@@ -10,7 +10,8 @@
 //! keep at least `min_lit` of their light; the ground behind it, from 0.1 m off its foot, keeps at most
 //! `max_shadowed`, and past its shadow at least `min_lit` again. (s4) At 07:00 the hill shadows the ground behind
 //! it from the sun, and its lit slope and the ground before it keep their light, by the same bounds. (s5) The
-//! resolve and the forward reference keep to WebGPU's 16 sampled textures and 8 storage buffers a stage.
+//! resolve and the forward reference keep to WebGPU's 16 sampled textures and 8 storage buffers a stage. (s6) With soft
+//! and near shadows on (`Settings.soft`, `Settings.contact`), the probes of (s3) keep to its bounds.
 
 const std = @import("std");
 const baked = @import("baked");
@@ -60,7 +61,7 @@ const turn_step = 1.5;
 /// Pixels a side of each probe's window.
 const window = 5;
 
-const Step = enum { counts, acne, acne_off, walk, contact, contact_off, hill, hill_off, done };
+const Step = enum { counts, acne, acne_off, walk, contact, contact_off, hill, hill_off, fine_lit, fine_dark, done };
 
 pub const ShadowTest = struct {
     allocator: std.mem.Allocator,
@@ -78,6 +79,8 @@ pub const ShadowTest = struct {
     walk_redraws: u32 = 0,
     /// The probes' light with shadows, of the step before the one without.
     lit: [3]f32 = undefined,
+    /// Without, of (s3)'s two views.
+    open: [2][3]f32 = undefined,
 
     pub fn init(allocator: std.mem.Allocator, device: *gpu.Device) !ShadowTest {
         var r = try render.Renderer.init(device);
@@ -165,7 +168,9 @@ pub const ShadowTest = struct {
         if (self.pending) return null;
         r.shadows.enabled = !(self.step == .acne_off or self.step == .contact_off or self.step == .hill_off);
         // Each frame of the light draws every cascade for its own camera.
-        r.shadows.cache = self.step != .contact and self.step != .contact_off and self.step != .hill and self.step != .hill_off;
+        r.shadows.cache = @backingInt(self.step) < @backingInt(Step.contact);
+        r.shadows.soft = self.step == .fine_lit or self.step == .fine_dark;
+        r.shadows.contact = r.shadows.soft;
         try r.render(self.allocator, &f, self.view(), if (self.step == .hill or self.step == .hill_off) morning else noon);
         switch (self.step) {
             .counts => {
@@ -203,7 +208,7 @@ pub const ShadowTest = struct {
                 return .init(size, eye, eye + math.rotate(turn, -s), std.math.pi / 3.0, 0.1);
             },
             // From past the nearest wall's shadow, looking back at its foot: its face is culled from behind.
-            .contact, .contact_off => return .init(size, at(s, -bands[0].ahead - 6, across, 0.3, eye_height), at(s, -bands[0].ahead - 0.5, across, 0, 0), std.math.pi / 3.0, 0.1),
+            .contact, .contact_off, .fine_dark => return .init(size, at(s, -bands[0].ahead - 6, across, 0.3, eye_height), at(s, -bands[0].ahead - 0.5, across, 0, 0), std.math.pi / 3.0, 0.1),
             .hill, .hill_off => {
                 const m = horizontal(morning);
                 const top = hillTop();
@@ -223,9 +228,9 @@ pub const ShadowTest = struct {
         const wall = -bands[0].ahead;
         return switch (self.step) {
             // The wall's lit face, a hand off its middle, and the ground before it.
-            .acne, .acne_off => .{ at(s, wall + 0.01, across, 0, wall_side / 2), at(s, wall + 2, across, 0, 0), at(s, wall + 1, across, 0.5, 0) },
+            .acne, .acne_off, .fine_lit => .{ at(s, wall + 0.01, across, 0, wall_side / 2), at(s, wall + 2, across, 0, 0), at(s, wall + 1, across, 0.5, 0) },
             // Off its foot, mid-shadow, and past it.
-            .contact, .contact_off => .{ at(s, wall - 0.1, across, 0, 0), at(s, wall - 0.4, across, 0, 0), at(s, wall - 2, across, 0, 0) },
+            .contact, .contact_off, .fine_dark => .{ at(s, wall - 0.1, across, 0, 0), at(s, wall - 0.4, across, 0, 0), at(s, wall - 2, across, 0, 0) },
             else => {
                 const m = horizontal(morning);
                 const top = hillTop();
@@ -267,19 +272,35 @@ pub const ShadowTest = struct {
                 for (&share, self.lit, off) |*x, on, o| x.* = on / @max(o, 1e-6);
                 switch (self.step) {
                     .acne_off => {
+                        self.open[0] = off;
                         self.report(share[0] >= min_lit and share[1] >= min_lit and share[2] >= min_lit, "shadows (s3): acne: the nearest wall's lit face keeps {d:.3} of its light, the ground before it {d:.3} and {d:.3} (at least {d} allowed)", .{ share[0], share[1], share[2], min_lit });
                         self.report(self.still_redraws == 0, "shadows (s2): with the camera still, {d} cascades redrawn after the first frame (none allowed)", .{self.still_redraws});
                         self.step = .walk;
                     },
                     .contact_off => {
+                        self.open[1] = off;
                         self.report(share[0] <= max_shadowed and share[1] <= max_shadowed and share[2] >= min_lit, "shadows (s3): peter-panning: the ground 0.1 m and 0.4 m behind the nearest wall's foot keeps {d:.3} and {d:.3} of its light (at most {d} allowed), 2 m behind, past its shadow, {d:.3} (at least {d})", .{ share[0], share[1], max_shadowed, share[2], min_lit });
                         self.step = .hill;
                     },
                     else => {
                         self.report(share[0] <= max_shadowed and share[1] >= min_lit and share[2] >= min_lit, "shadows (s4): at 07:00, the ground {d} m behind a {d} m hill from the sun keeps {d:.3} of its light (at most {d} allowed); its lit slope {d:.3} and the ground before it {d:.3} (at least {d})", .{ hill_probe, hill_height, share[0], max_shadowed, share[1], share[2], min_lit });
-                        self.step = .done;
+                        self.step = .fine_lit;
                     },
                 }
+            },
+            .fine_lit => {
+                self.lit = self.light(bytes);
+                self.step = .fine_dark;
+            },
+            .fine_dark => {
+                var share: [2][3]f32 = undefined;
+                for (&share, [_][3]f32{ self.lit, self.light(bytes) }, self.open) |*to, on, open| for (to, on, open) |*x, a, b| {
+                    x.* = a / @max(b, 1e-6);
+                };
+                const lit = @min(@min(share[0][0], share[0][1]), @min(share[0][2], share[1][2]));
+                const dark = @max(share[1][0], share[1][1]);
+                self.report(lit >= min_lit and dark <= max_shadowed, "shadows (s6): soft and near shadows: what the sun reaches of the nearest wall and the ground about it keeps {d:.3} of its light or more (at least {d} allowed), the ground in its shadow {d:.3} or less (at most {d})", .{ lit, min_lit, dark, max_shadowed });
+                self.step = .done;
             },
             .walk, .done => unreachable,
         }

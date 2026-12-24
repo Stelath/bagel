@@ -71,6 +71,7 @@ const ShadowTest = @import("shadowtest.zig").ShadowTest;
 const DepthTest = @import("depthtest.zig").DepthTest;
 const TaaTest = @import("taatest.zig").TaaTest;
 const GiTest = @import("gitest.zig").GiTest;
+const RoomTest = @import("roomtest.zig").RoomTest;
 const WaterTest = @import("watertest.zig").WaterTest;
 const WeatherTest = @import("weathertest.zig").WeatherTest;
 const WindTest = @import("windtest.zig").WindTest;
@@ -292,7 +293,8 @@ fn facing(n: math.Vec3) math.Quat {
 /// The sky's checks look from here, level and away from the sun.
 const sky_eye: math.Vec3 = .{ 0, 1.7, 0 };
 /// Sunset: the sun 1.9 degrees up.
-const sunset: Environment = .{ .time_of_day = 19.5 };
+/// Its stronger light from overhead changes what level ground gets, and nothing that is seen of the sky.
+const sunset: Environment = .{ .time_of_day = 19.5, .sky_light = 3 };
 /// Check (3)'s references, radiance per unit of sun illuminance at the top of the air, from a CPU port of the
 /// reference implementation's model (Hillaire 2020, sebh/UnrealEngineSkyAtmosphere) in f64, with its parameters,
 /// 2000 steps a ray and a 32x32 multiple-scattering table from 256 directions: at the zenith, 5 degrees up towards
@@ -343,7 +345,7 @@ const Read = enum { none, buffer, pixels, ids, scene, probes };
 
 pub const SelfTest = struct {
     // The rest of the suite has a fixed budget. FarTest visits every baked mesh.
-    pub const frame_limit = 2000 + FarTest.frame_allowance;
+    pub const frame_limit = 2000 + FarTest.frame_allowance + RoomTest.frame_allowance;
 
     allocator: std.mem.Allocator,
     device: *gpu.Device,
@@ -400,6 +402,9 @@ pub const SelfTest = struct {
     taa_test: ?TaaTest = null,
     /// The indirect light's checks, after the anti-aliasing's; null once done, or when the game has no baked mesh.
     gi_test: ?GiTest = null,
+    /// Those of light indoors, made after them, as they take memory of their own; null before and once done.
+    room_test: ?*RoomTest = null,
+    roomed: bool = false,
     /// The water's checks, after the indirect light's; null once done. On the heap: one more renderer in this struct
     /// overflows the browser's stack.
     water_test: ?*WaterTest = null,
@@ -594,6 +599,10 @@ pub const SelfTest = struct {
         if (self.shadow_test) |*t| t.deinit();
         if (self.taa_test) |*t| t.deinit();
         if (self.gi_test) |*t| t.deinit();
+        if (self.room_test) |t| {
+            t.deinit();
+            self.allocator.destroy(t);
+        }
         if (self.water_test) |t| {
             t.deinit();
             self.allocator.destroy(t);
@@ -683,6 +692,21 @@ pub const SelfTest = struct {
             self.gi_test = null;
             return null;
         };
+        if (self.step == .done and !self.roomed) {
+            self.roomed = true;
+            const t = try self.allocator.create(RoomTest);
+            errdefer self.allocator.destroy(t);
+            t.* = try .init(self.allocator, self.device);
+            self.room_test = t;
+        }
+        if (self.step == .done) if (self.room_test) |t| {
+            const passed = try t.frame() orelse return null;
+            self.failed = self.failed or !passed;
+            t.deinit();
+            self.allocator.destroy(t);
+            self.room_test = null;
+            return null;
+        };
         if (self.step == .done) if (self.water_test) |t| {
             const passed = try t.frame() orelse return null;
             self.failed = self.failed or !passed;
@@ -761,7 +785,7 @@ pub const SelfTest = struct {
             if (s == .id_args) r.freeze = true;
         }
         f.present();
-        return if (s == .done and self.world_test == null) !self.failed else null;
+        return if (s == .done and self.world_test == null and self.roomed) !self.failed else null;
     }
 
     fn readOf(s: Step) Read {
@@ -1068,7 +1092,7 @@ pub const SelfTest = struct {
                 if (p.instance >= self.lod_instances.len or p.cluster >= self.lod_mesh.clusters.len) break :ok false;
                 const c = self.lod_mesh.clusters[p.cluster & shared.cluster_mask];
                 const m = self.lod_mesh.materials[c.material()];
-                const want_list = @as(u32, if (m.alpha_cutoff != 0) 2 else 0) + m.two_sided;
+                const want_list = @as(u32, if (m.alpha_cutoff != 0) 2 else 0) + @intFromBool(m.two_sided != 0);
                 break :ok id & 127 < c.triangleCount() and list == want_list;
             };
             if (!ok) {
@@ -1193,16 +1217,16 @@ pub const SelfTest = struct {
         const up = got[Probes.up];
         const down = got[Probes.down];
         const level_sun = sun_cpu * top / unit * @as(math.Vec3, @splat(@max(e.sunDirection()[1], 0)));
-        const bounce = e.ground_albedo * (level_sun + up);
+        const bounce = e.ground_albedo * (level_sun + up / @as(math.Vec3, @splat(e.overhead())));
         var seam: f32 = 0;
         for (0..6) |k| seam = @max(seam, relative(got[Probes.seams + 2 * k], got[Probes.seams + 2 * k + 1]));
         // The exposure meter's sky, on the CPU, against the table's.
-        const meter = @abs(e.sun_illuminance * skyIlluminance(e.sunDirection()[1]) / render.light_unit / luminance(up) - 1);
+        const meter = @abs(e.sun_illuminance * skyIlluminance(e.sunDirection()[1]) * e.overhead() / render.light_unit / luminance(up) - 1);
         if (noon) {
             const ratio = luminance(up) / luminance(level_sun);
             self.report(@abs(ratio / sky_reference.sky_to_sun - 1) <= 0.1 and luminance(up + level_sun) > luminance(down) and relative(down, bounce) <= 0.05 and seam <= 0.01 and meter <= 0.05, "sky irradiance at noon: level ground gets {any} lux from the sky, {d:.4} of the sun's (reference port {d}, 10% allowed); facing down {any}, the ground's albedo times sun and sky (5% allowed) and less than up's sun and sky; across its seams at most {d:.2}% apart, 1% allowed; the exposure meter's sky {d:.1}% off it, 5% allowed", .{ up * unit, ratio, sky_reference.sky_to_sun, down * unit, seam * 100, meter * 100 });
             self.sky_irradiance = got[Probes.facing_sun];
-        } else self.report(luminance(up) > luminance(down) and relative(down, bounce) <= 0.05 and seam <= 0.01 and meter <= 0.05, "sky irradiance at sunset: up {any} lux, more than down {any}, the ground's albedo times sun and sky (5% allowed); across its seams at most {d:.2}% apart, 1% allowed; the exposure meter's sky {d:.1}% off it, 5% allowed", .{ up * unit, down * unit, seam * 100, meter * 100 });
+        } else self.report(luminance(up) > luminance(down) and relative(down, bounce) <= 0.05 and seam <= 0.01 and meter <= 0.05, "sky irradiance at sunset, three times as strong overhead: up {any} lux, more than down {any}, the ground's albedo times sun and sky (5% allowed); across its seams at most {d:.2}% apart, 1% allowed; the exposure meter's sky {d:.1}% off it, 5% allowed", .{ up * unit, down * unit, seam * 100, meter * 100 });
     }
 
     /// The probes `checkSky` reads, for environment `e` seen from `sky_eye`.

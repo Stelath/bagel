@@ -51,6 +51,7 @@ const Lens = @import("lens.zig").Lens;
 const wind = @import("wind.zig");
 const water = @import("water.zig");
 const falls = @import("falls.zig");
+const glass = @import("glass.zig");
 const live = @import("live.zig");
 const sea_layer = @import("sea.zig");
 const world_format = @import("world_format");
@@ -126,11 +127,16 @@ pub const View = struct {
 
     /// From `eye` towards `target` with Y up, onto a surface of `size` pixels, at one pixel of error.
     pub fn init(size: [2]u32, eye: math.Vec3, target: math.Vec3, fov_y: f32, near: f32) View {
+        return tilted(size, eye, target, .{ 0, 1, 0 }, fov_y, near);
+    }
+
+    /// As `init`, with `above` up in the picture.
+    pub fn tilted(size: [2]u32, eye: math.Vec3, target: math.Vec3, above: math.Vec3, fov_y: f32, near: f32) View {
         const aspect = @as(f32, @floatFromInt(size[0])) / @as(f32, @floatFromInt(size[1]));
-        const view_proj = math.mul(math.perspective(fov_y, aspect, near), math.lookAt(eye, target, .{ 0, 1, 0 }));
+        const view_proj = math.mul(math.perspective(fov_y, aspect, near), math.lookAt(eye, target, above));
         // The camera's axes, as `math.lookAt` builds them.
         const forward = math.normalize(target - eye);
-        const right = math.normalize(math.cross(forward, .{ 0, 1, 0 }));
+        const right = math.normalize(math.cross(forward, above));
         const up = math.cross(right, forward);
         const t = @tan(fov_y / 2);
         return .{
@@ -284,6 +290,10 @@ pub const Renderer = struct {
     water: ?water.Water = null,
     /// Falling water, from `drawFalls` on.
     falls: ?falls.Falls = null,
+    /// Panes of glass, from `drawPanes` on.
+    glass: ?glass.Glass = null,
+    /// What they bind, made again with the targets and when light indoors goes on or off.
+    glass_group: ?glass.Glass.Group = null,
 
     const GpuMesh = union(enum) {
         plain: struct { vertices: gpu.Buffer, indices: gpu.Buffer, index_count: u32, bounds: math.Vec4, color: [3]f32 },
@@ -641,6 +651,7 @@ pub const Renderer = struct {
         if (self.stream) |s| allocator.destroy(s);
         if (self.canopy) |*c| c.deinit(allocator);
         if (self.water) |*w| w.deinit(allocator);
+        if (self.glass) |*g| g.deinit(self.device, allocator);
         if (self.falls) |*f| f.deinit(allocator);
         if (self.grass) |*g| g.deinit(allocator);
     }
@@ -707,6 +718,14 @@ pub const Renderer = struct {
         self.falls = new;
         self.stirWater();
         if (self.targets) |t| try self.buildTargets(t.size);
+    }
+
+    /// Draws `panes` of glass, in place of any before, from the next frame on; see `Glass.init` for `dirt`.
+    pub fn drawPanes(self: *Renderer, allocator: std.mem.Allocator, panes: []const glass.Pane, dirt: []const u8) !void {
+        const new: glass.Glass = try .init(self.device, allocator, panes, dirt);
+        if (self.glass) |*g| g.deinit(self.device, allocator);
+        self.glass = new;
+        self.dropGlassGroup();
     }
 
     /// Where the strands land in the live water they stir it.
@@ -1033,6 +1052,16 @@ pub const Renderer = struct {
             self.label("grass light");
             g.lightBlades(frame, self.sky.weather);
         }
+        const panes = if (self.glass) |*g| g.prepare(d, v) else false;
+        if (panes) {
+            const near = if (self.gi.enabled and self.gi.rooms) &self.clipmap.rooms.?.near else null;
+            if (self.glass_group == null or self.glass_group.?.rooms != (near != null)) {
+                self.dropGlassGroup();
+                self.glass_group = try self.glass.?.bind(d, self.view_buffer, near, targets.scene, targets.depth, targets.size, self.sky.resources());
+            }
+            self.label("glass mirror");
+            self.glass.?.look(frame, self.glass_group.?);
+        }
         pass = frame.beginRenderPass(.{
             .color = .{ .texture = targets.scene },
             .depth = .{ .texture = targets.depth, .load = .load },
@@ -1066,6 +1095,10 @@ pub const Renderer = struct {
         if (self.falls) |*f| if (f.prepare(d, v, environment.seconds)) {
             self.label("falls");
             f.draw(frame, targets.scene, targets.falls.?, weather);
+        };
+        if (panes) if (self.glass) |*g| {
+            self.label("glass");
+            g.draw(frame, targets.scene, targets.depth, self.glass_group.?);
         };
 
         var scene = targets.scene;
@@ -1101,6 +1134,7 @@ pub const Renderer = struct {
                 scene = try l.blur(d, frame, scene, depth, size);
                 for (0..4) |_| self.label("depth of field");
             }
+            if (environment.eyes != null) for (0..try l.eyes.draw(d, frame, self, scene, size)) |_| self.label("eyes");
             break :lens l;
         } else null;
         if (self.taa.on) {
@@ -1108,8 +1142,7 @@ pub const Renderer = struct {
             const lively: ?*const live.Live = if (self.water) |*w| if (w.live.drawn) &w.live else null else null;
             const moving: ?Taa.Wind = if (lively != null or self.taa.method != .taa or self.taa.transform_count != 0 or wind.on(self.taa.last_wind) or windy or (grass != null and wind.on(self.wind_now))) .{ .wind = self.wind_now, .water = if (lively) |l| l.window(self.frame_seconds) else @splat(0), .opaque_scene = targets.scene, .resources = .{
                 .{ .texture = targets.ids },                                  .{ .buffer = stream.draws },    .{ .buffer = stream.clusters }, .{ .buffer = stream.instances },                        .{ .buffer = stream.materials },
-                .{ .buffer = if (grass) |g| g.blades else stream.instances }, .{ .buffer = stream.vertices }, .{ .buffer = stream.indices },  .{ .buffer = self.taa.transforms orelse stream.draws },
-                .{ .texture = if (lively) |l| l.flow else targets.scene },
+                .{ .buffer = if (grass) |g| g.blades else stream.instances }, .{ .buffer = stream.vertices }, .{ .buffer = stream.indices },  .{ .buffer = self.taa.transforms orelse stream.draws }, .{ .texture = if (lively) |l| l.flow else targets.scene },
             } } else null;
             tone_group = try self.taa.draw(d, frame, unjittered, scene, depth, environment.exposureScale() * light_unit, self.tone_pipeline, self.tone_buffer, self.meter.adapted, moving, self.frame_seconds);
             if (self.taa.native != null) self.label(@tagName(self.taa.method));
@@ -1215,7 +1248,13 @@ pub const Renderer = struct {
         return o;
     }
 
+    fn dropGlassGroup(self: *Renderer) void {
+        if (self.glass_group) |g| self.device.destroyTexture(g.mirrored);
+        self.glass_group = null;
+    }
+
     fn buildTargets(self: *Renderer, size: [2]u32) !void {
+        self.dropGlassGroup();
         const d = self.device;
         if (self.targets) |t| {
             for ([_]gpu.Texture{ t.depth, t.ids, t.scene }) |texture| d.destroyTexture(texture);

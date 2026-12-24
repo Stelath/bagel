@@ -175,7 +175,9 @@ pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
         config.simplify_dilate_borders = dilates(material);
         const weights = attributeWeights(vertices, subset.items);
         out.material = @intCast(m);
-        meshopt.clodBuild(config, clodMesh(work, subset.items, locks, &weights), &out, Output.callback);
+        // Leaves share no vertices, so foliage always ends in the last resort, and one leaf's texture is as good as another's.
+        const build = if (weights[0] > 0 and !dilates(material)) &meshopt.clodBuildTextured else &meshopt.clodBuild;
+        build(config, clodMesh(work, subset.items, locks, &weights), &out, Output.callback);
         if (out.failed) return error.OutOfMemory;
     }
     // Moving triangles keeps these, so they are found once.
@@ -1310,6 +1312,45 @@ test "texture coordinates survive simplification" {
     }
 }
 
+test "planks with places of their own in an atlas keep them while they can be told apart" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const n = 32;
+    const vertices = try gpa.alloc(baked.Vertex, n * n * 4);
+    const indices = try gpa.alloc(u32, n * n * 6);
+    // A flat floor, one unit a plank, each at the place in the atlas `slot` gives it.
+    const slot = struct {
+        fn of(plank: usize) usize {
+            return plank * 389 % (n * n);
+        }
+    }.of;
+    for (0..n * n) |i| {
+        for (0..4) |k| {
+            const x: f32 = @floatFromInt(k & 1);
+            const y: f32 = @floatFromInt(k >> 1);
+            vertices[4 * i + k] = .{
+                .position = .{ @as(f32, @floatFromInt(i % n)) + x, @as(f32, @floatFromInt(i / n)) + y, 0 },
+                .normal = .{ 0, 0, 1 },
+                .u = (@as(f32, @floatFromInt(slot(i) % n)) + 0.1 + 0.8 * x) / n,
+                .v = (@as(f32, @floatFromInt(slot(i) / n)) + 0.1 + 0.8 * y) / n,
+            };
+        }
+        for (indices[6 * i ..][0..6], [_]u32{ 0, 1, 2, 2, 1, 3 }) |*out, k| out.* = @intCast(4 * i + k);
+    }
+    const mesh = try baked.read((try bake(gpa, .{ .vertices = vertices, .indices = indices })).blob);
+    try testing.expect(mesh.clusters[0].self_error > 1);
+    for (mesh.clusters) |c| if (c.self_error < 1) for (0..c.triangleCount()) |t| {
+        var sum: @Vector(4, f32) = @splat(0);
+        for (mesh.indices[c.index_offset + t * 3 ..][0..3]) |i| {
+            const v = mesh.vertices[i];
+            sum += .{ v.position[0], v.position[1], v.u * n, v.v * n };
+        }
+        const at: [4]usize = @as(@Vector(4, usize), @intFromFloat(sum / @as(@Vector(4, f32), @splat(3))));
+        try testing.expectEqual(slot(at[1] * n + at[0]), at[3] * n + at[2]);
+    };
+}
+
 /// The share of 256 x 256 points evenly over the part of `pixels`, `w` x `h`, from texture coordinates `lo` to
 /// `lo` + `size`, where bilinear filtering gives an alpha of 128 or more.
 fn filteredShare(pixels: []const u8, w: u32, h: u32, lo: [2]f32, size: f32) f64 {
@@ -1555,14 +1596,15 @@ fn foliageTestInput(gpa: std.mem.Allocator, foliage_error: f32) !Input {
 
 test "foliage error 1 bakes the same bytes as before it existed" {
     // Taken on arm64 at the commit before foliage errors, again when voxel coverage came from rays, which changes only
-    // the voxel records, and again when foliage clusters were scaled to keep their area and alpha mips their filtered
-    // coverage; the simplifier rounds differently on x86-64.
+    // the voxel records, again when foliage clusters were scaled to keep their area and alpha mips their filtered
+    // coverage, and again when materials gained the colour a leaf lets through, which without it are the same bytes; the
+    // simplifier rounds differently on x86-64.
     if (builtin.cpu.arch != .aarch64) return error.SkipZigTest;
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const gpa = arena.allocator();
     const result = try bake(gpa, try foliageTestInput(gpa, 1));
-    try testing.expectEqual(@as(u64, 0x4067ace245188fec), std.hash.Wyhash.hash(0, result.blob));
+    try testing.expectEqual(@as(u64, 0x9890385a8602feac), std.hash.Wyhash.hash(0, result.blob));
 }
 
 /// A cluster by material and spheres, which name the groups it comes from and is in, with its errors.

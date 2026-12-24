@@ -79,6 +79,8 @@ pub const ToneCurve = enum(u32) {
     agx_contrast,
     /// AgX with a steeper midtone response and restrained local contrast after temporal filtering.
     agx_detail,
+    /// The response of the eye's cones: the steepest through the middle. Made for `Environment.eyes`.
+    cones,
 };
 
 /// What the camera's lens and film do to the light that reaches them. All zero is a perfect lens, which looks and costs
@@ -106,6 +108,17 @@ pub const Lens = struct {
     pub fn on(l: Lens) bool {
         return l.glare > 0 or l.aperture > 0 or l.softness > 0 or l.corner_softness > 0 or l.distortion != 0 or l.vignette > 0 or l.grain > 0;
     }
+};
+
+/// Sees the picture as eyes do in place of a camera, region by region: dark rooms open up and the window in them comes
+/// down, with no halo between, and the colour of the light where it is dim is taken for white. For games that go indoors
+/// by day, with `tone_curve` `.cones`.
+pub const Eyes = struct {
+    /// What is kept of how far a region lies above or below the middle of the picture's range: 1 leaves it as it is.
+    bright: f32 = 0.6,
+    dark: f32 = 0.6,
+    /// The share of the dim light's colour that is taken out: 1 makes a white wall white under any light.
+    white: f32 = 0.6,
 };
 
 /// The camera's white balance, `white`, multiplies the light itself, before the tone curve. The rest is the colourist's
@@ -266,6 +279,9 @@ pub const Environment = struct {
     far_ridges: f32 = 0,
     /// The sun's illuminance outside the atmosphere, in lux.
     sun_illuminance: f32 = 128_000,
+    /// How strongly the sky overhead lights things, against what its air and clouds would, and less towards the horizon; it
+    /// looks the same. For bright clouds out of sight up there, or for a style with softer or harder shade.
+    sky_light: f32 = 1,
     /// Exposure value at ISO 100: 15 suits full sun, lower values brighten the picture.
     exposure: f32 = 15,
     /// Stops added after metering. Positive values brighten the scene.
@@ -277,6 +293,8 @@ pub const Environment = struct {
     tone_curve: ToneCurve = .agx,
     lens: Lens = .{},
     grade: Grade = .{},
+    /// Null is a camera, and costs nothing.
+    eyes: ?Eyes = null,
 
     /// Unit vector from the ground towards the sun.
     pub fn sunDirection(e: Environment) Vec3 {
@@ -309,9 +327,14 @@ pub const Environment = struct {
         const m = e.weather.cloudMean(sun);
         // Under cloud: the sun by its share, the open sky where the clouds are not, their base where they are.
         const base = if (m.cover > 0) luminance(e.cloudBase()) * std.math.pi else 0;
-        const lux = luminance(e.sunLight(0)) * @max(sun, 0) * m.share + e.sun_illuminance * (skyIlluminance(sun) * (1 - m.cover) + base * m.cover);
+        const lux = luminance(e.sunLight(0)) * @max(sun, 0) * m.share + e.sun_illuminance * (skyIlluminance(sun) * (1 - m.cover) + base * m.cover) * e.overhead();
         const metered = @log2(lux / 2.5);
         return std.math.clamp(15 + 0.75 * (metered - 15), 5, 16);
+    }
+
+    /// The sky's light on level ground, as `sky_light` has it, against the air's: see `skyBoost` in shaders/sky.slang.
+    pub fn overhead(e: Environment) f32 {
+        return 0.5 + 0.5 * e.sky_light;
     }
 
     /// What lights the air under cloud and the fog, in lux per steradian: radiance from every direction alike that

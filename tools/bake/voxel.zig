@@ -214,6 +214,9 @@ const Sampler = struct {
             alpha *= @as(f32, @floatFromInt(texel[3])) / 255;
         }
         if (m.alpha_cutoff > 0 and alpha < m.alpha_cutoff) return;
+        if (thin) for (&albedo, m.sends()) |*c, more| {
+            c.* *= more;
+        };
         var roughness = m.roughness_factor;
         if (m.metallic_roughness_texture != baked.no_texture) roughness *= @as(f32, @floatFromInt(fetch(s.input.textures[m.metallic_roughness_texture].image, u, v)[1])) / 255;
         var normal = @as(V, corners[0].normal) * @as(V, @splat(g)) + @as(V, corners[1].normal) * @as(V, @splat(a)) + @as(V, corners[2].normal) * @as(V, @splat(b));

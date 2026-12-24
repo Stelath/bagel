@@ -33,6 +33,9 @@ pub fn main(init: std.process.Init) !u8 {
     var indirect = true;
     var screen_bounce = true;
     var probes = true;
+    var rooms = true;
+    var contact = true;
+    var soft = true;
     var meter = true;
     var antialias = true;
     var canopy = true;
@@ -89,7 +92,7 @@ pub fn main(init: std.process.Init) !u8 {
             while (parts.next()) |v| try views.append(init.arena.allocator(), std.fmt.parseInt(u32, v, 10) catch return usage());
             shot.views = views.items;
         } else if (std.mem.eql(u8, args[i], "--without")) {
-            switch (std.meta.stringToEnum(enum { occlusion, instances, clusters, frustum, cones, shadows, @"shadow-cache", gi, @"screen-bounce", probes, meter, taa, canopy, water, ripples, @"live-water", grass, lens, grade }, value orelse return usage()) orelse return usage()) {
+            switch (std.meta.stringToEnum(enum { occlusion, instances, clusters, frustum, cones, shadows, @"shadow-cache", @"contact-shadows", @"soft-shadows", gi, @"screen-bounce", probes, rooms, meter, taa, canopy, water, ripples, @"live-water", grass, lens, grade }, value orelse return usage()) orelse return usage()) {
                 .occlusion => {
                     culling.instances = false;
                     culling.clusters = false;
@@ -100,9 +103,12 @@ pub fn main(init: std.process.Init) !u8 {
                 .cones => culling.cones = false,
                 .shadows => shadows.enabled = false,
                 .@"shadow-cache" => shadows.cache = false,
+                .@"contact-shadows" => contact = false,
+                .@"soft-shadows" => soft = false,
                 .gi => indirect = false,
                 .@"screen-bounce" => screen_bounce = false,
                 .probes => probes = false,
+                .rooms => rooms = false,
                 .meter => meter = false,
                 .taa => antialias = false,
                 .canopy => canopy = false,
@@ -151,6 +157,8 @@ pub fn main(init: std.process.Init) !u8 {
             var look: [6]f32 = undefined;
             for (&look) |*v| v.* = std.fmt.parseFloat(f32, parts.next() orelse return usage()) catch return usage();
             shot.look = look;
+        } else if (@hasDecl(game, "option") and try game.option(args[i], value orelse return usage())) {
+            // The game's own.
         } else if (!std.mem.eql(u8, args[i], "--size")) {
             // A mistyped option must not turn a self-test into an ordinary windowed run.
             return usage();
@@ -236,6 +244,9 @@ pub fn main(init: std.process.Init) !u8 {
     if (!indirect) app.renderer.gi.enabled = false;
     if (!screen_bounce) app.renderer.gi.screen_bounce = false;
     if (!probes) app.renderer.gi.irradiance_volume = false;
+    if (!rooms) app.renderer.gi.rooms = false;
+    if (!contact) app.renderer.shadows.contact = false;
+    if (!soft) app.renderer.shadows.soft = false;
     if (!meter) app.renderer.meter.on = false;
     if (!lens) app.renderer.lens_on = false;
     if (!grade) app.renderer.grade_on = false;
@@ -356,7 +367,7 @@ const Breakdown = struct {
 const Shot = struct { key: ?bagel.Key = null, path: ?[]const u8 = null, views: []const u32 = &.{}, time: ?f32 = null, wind: ?f32 = null, look: ?[6]f32 = null, sequence: u32 = 0, stop: u32 = std.math.maxInt(u32), move: [4]f32 = @splat(0), reference: bool = false };
 
 fn usage() u8 {
-    std.debug.print("the options are --smoke, --bench, --window, --size WIDTHxHEIGHT, --scale FRACTION, and --frame FILE.ppm with --view N[,N...], --look X,Y,Z,X,Y,Z, --time HOURS, --sequence N, --hold KEY, --stop FRAME, --move DX,DY,DZ,TURN, --sound and --reference, --quality auto|native|high|balanced|fast, --upscaler taa|metalfx|fsr|dlss, --wind 0..20, --handover METRES, --weather clear|partly|overcast|foggy_morning|after_rain for the frame and the benchmark; for diagnostics --passes, --split, --without occlusion|instances|clusters|frustum|cones|shadows|shadow-cache|gi|screen-bounce|probes|meter|taa|canopy|water|ripples|live-water|grass|lens|grade, --tint-cascades, --error PIXELS and --switch PIXELS; --time HOURS and --look also set the benchmark's time of day and camera, and --view N[,N...] the views it measures\n", .{});
+    std.debug.print("the options are --smoke, --bench, --window, --size WIDTHxHEIGHT, --scale FRACTION, and --frame FILE.ppm with --view N[,N...], --look X,Y,Z,X,Y,Z, --time HOURS, --sequence N, --hold KEY, --stop FRAME, --move DX,DY,DZ,TURN, --sound and --reference, --quality auto|native|high|balanced|fast, --upscaler taa|metalfx|fsr|dlss, --wind 0..20, --handover METRES, --weather clear|partly|overcast|foggy_morning|after_rain for the frame and the benchmark; for diagnostics --passes, --split, --without occlusion|instances|clusters|frustum|cones|shadows|shadow-cache|contact-shadows|soft-shadows|gi|screen-bounce|probes|rooms|meter|taa|canopy|water|ripples|live-water|grass|lens|grade, --tint-cascades, --error PIXELS and --switch PIXELS; --time HOURS and --look also set the benchmark's time of day and camera, and --view N[,N...] the views it measures\n", .{});
     return 2;
 }
 
@@ -412,6 +423,11 @@ fn writeFrame(app: *bagel.App, device: *bagel.gpu.Device, io: std.Io, path: []co
     // A few frames first: the sky's tables and the world's uploads settle. Then the anti-aliasing's history starts
     // again and gathers 16 frames, the last read back.
     for (0..4) |_| try app.render();
+    if (app.renderer.clipmap.rooms) |*rooms| if (!shot.reference) {
+        rooms.near.hurry = true;
+        for (0..bagel.settled_frames) |_| try app.render();
+        rooms.near.hurry = false;
+    };
     app.renderer.taa.cut();
     if (app.renderer.taa.on and !shot.reference) for (0..15) |_| try app.render();
     const size = device.size();

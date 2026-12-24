@@ -51,6 +51,8 @@ pub const Culling = shared.Culling;
 pub const Shadows = shadow.Settings;
 /// Indirect light, as `App.renderer.gi` holds it; on by default.
 pub const IndirectLight = @import("render/gi.zig").Settings;
+/// Frames a still waits for the light indoors (`Effects.rooms`) to settle.
+pub const settled_frames = @import("render/rooms.zig").settled + 16;
 /// A mesh added with `App.addMesh` or `App.addBakedMesh`.
 pub const MeshId = @import("render/renderer.zig").MeshId;
 /// The sun, the air, exposure and the tone curve, as `App.environment` holds them.
@@ -64,6 +66,8 @@ pub const ToneCurve = environment.ToneCurve;
 pub const Lens = environment.Lens;
 /// The colour grade after the tone curve, as `Environment.grade` holds it.
 pub const Grade = environment.Grade;
+/// Dark rooms and bright windows seen together, and dim light taken for white, as `Environment.eyes` holds them.
+pub const Eyes = environment.Eyes;
 
 /// A baked world: its index, the ground height on the CPU, and its regions streamed around the camera.
 pub const World = @import("world/world.zig").World;
@@ -80,6 +84,8 @@ pub const shapes = struct {
 pub const Camera = struct {
     position: math.Vec3 = .{ 0, 0, 0 },
     target: math.Vec3 = .{ 0, 0, -1 },
+    /// What is up in the picture, for a head or a camera that leans.
+    up: math.Vec3 = .{ 0, 1, 0 },
     /// Vertical field of view in radians.
     fov_y: f32 = std.math.pi / 3.0,
     /// Distance to the near plane in metres. There is no far plane.
@@ -176,6 +182,9 @@ pub const Strand = @import("render/falls.zig").Strand;
 pub const Sheet = @import("render/falls.zig").Sheet;
 pub const falling = @import("world_format").falling;
 
+/// A pane of glass, for `App.drawPanes`.
+pub const Pane = @import("render/glass.zig").Pane;
+
 /// What stands in the world's water, for `App.setPosts`.
 pub const Post = @import("render/live.zig").Post;
 
@@ -200,9 +209,15 @@ pub const WorldDrawing = struct {
 pub const Effects = struct {
     shadows: ?bool = null,
     fine_casters: ?bool = null,
+    /// Shadows too fine for the shadow maps, near the eye: a board's lip, a blade of grass on the next.
+    contact_shadows: ?bool = null,
+    /// Shadow edges that blur with the way to what casts them.
+    soft_shadows: ?bool = null,
     indirect_light: ?bool = null,
     screen_bounce: ?bool = null,
     irradiance_volume: ?bool = null,
+    /// Bounced light that walls block and that turns corners, within some metres of the eye: for games that go indoors.
+    rooms: ?bool = null,
     temporal_aa: ?bool = null,
     metering: ?bool = null,
     grass: ?bool = null,
@@ -235,9 +250,12 @@ pub const App = struct {
         const r = &self.renderer;
         if (options.shadows) |v| r.shadows.enabled = v;
         if (options.fine_casters) |v| r.shadows.fine_casters = v;
+        if (options.contact_shadows) |v| r.shadows.contact = v;
+        if (options.soft_shadows) |v| r.shadows.soft = v;
         if (options.indirect_light) |v| r.gi.enabled = v;
         if (options.screen_bounce) |v| r.gi.screen_bounce = v;
         if (options.irradiance_volume) |v| r.gi.irradiance_volume = v;
+        if (options.rooms) |v| r.gi.rooms = v;
         if (options.temporal_aa) |v| r.taa.on = v;
         if (options.metering) |v| r.meter.on = v;
         if (options.voxel_switch_px) |v| r.far.switch_px = v;
@@ -289,6 +307,7 @@ pub const App = struct {
         c.last = null;
         c.frame = 0;
         c.probes_valid = false;
+        if (c.rooms) |*rooms| rooms.near.reset();
         r.cascades.drawn = @splat(null);
         r.cascades.swept = null;
         r.cascades.next = 0;
@@ -526,6 +545,17 @@ pub const App = struct {
         try self.renderer.drawFalls(self.allocator, strands, sheets);
     }
 
+    /// Draws panes of glass, in place of any drawn before. `dirt` is a square map of RGBA texels, sRGB, that they share:
+    /// the dirt's colour, and in alpha how much it covers; one clear texel will do.
+    pub fn drawPanes(self: *App, panes: []const Pane, dirt: []const u8) !void {
+        try self.renderer.drawPanes(self.allocator, panes, dirt);
+    }
+
+    /// Puts pane `i` of those `drawPanes` was given elsewhere, as when a door swings.
+    pub fn setPane(self: *App, i: usize, pane: Pane) void {
+        self.renderer.glass.?.panes[i] = pane;
+    }
+
     /// Updates the world until every region within its radius of the camera is loaded and on the GPU. For
     /// benchmarks and loading screens; `render` otherwise loads a few regions a frame without waiting.
     pub fn loadWorld(self: *App) !void {
@@ -603,6 +633,7 @@ pub const App = struct {
     }
 
     fn writeInstance(self: *App, slot: *Slot, value: Instance) void {
+        const last = slot.current;
         slot.current = value;
         const r = &self.renderer;
         if (r.meshes.items[slot.mesh] == .plain) {
@@ -611,8 +642,15 @@ pub const App = struct {
             r.baked_instances.items[slot.index] = value;
             if (!r.stale) r.device.writeBuffer(r.stream.?.instances, slot.index * @sizeOf(Instance), std.mem.asBytes(&value));
             r.cascades.invalidate();
-            r.clipmap.invalidate();
+            const b = r.baked.items[r.meshes.items[slot.mesh].baked].bounds;
+            r.clipmap.moved(.{ sphereOf(b, last), sphereOf(b, value) });
         }
+    }
+
+    /// Mesh-space sphere `b` placed by `at`.
+    fn sphereOf(b: math.Vec4, at: Instance) math.Vec4 {
+        const c = @as(math.Vec3, at.position) + math.rotate(at.rotation, math.Vec3{ b[0], b[1], b[2] }) * @as(math.Vec3, @splat(at.scale));
+        return .{ c[0], c[1], c[2], b[3] * at.scale };
     }
 
     pub fn updateInstance(self: *App, id: InstanceId, value: Instance) !void {
@@ -715,7 +753,7 @@ pub const App = struct {
 
     fn view(self: *const App) View {
         const c = self.camera;
-        var v: View = .init(self.renderer.device.size(), c.position, c.target, c.fov_y, c.near);
+        var v: View = .tilted(self.renderer.device.size(), c.position, c.target, c.up, c.fov_y, c.near);
         v.lod.threshold_px = self.error_px;
         return v;
     }

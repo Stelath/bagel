@@ -187,5 +187,5 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
 #else
     float crown = s.foliage ? crownExposure(s.position, float4(inst.position, inst.scale)) : 1;
 #endif
-    return float4(shade(s, view.eye.xyz, 1, 1, crown), 1);
+    return float4(shade(s, view.eye.xyz, nearShadow(position.xy), 1, crown), 1);
 }

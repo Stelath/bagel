@@ -6,12 +6,15 @@
 // shadows of what gives way to the wind move by moving the lookup: the maps are drawn without wind and kept.
 import shared;
 import sky;
+import air;
 
 /// Mirrored by `shadow.cascade_count`; the terrain's layer follows the cascades'.
 static const uint CASCADES = 4;
 static const uint TAPS = 8;
 /// The disc's radius, in texels.
 static const float RADIUS = 1.5;
+/// Texels from a point within which soft shadows look for what casts one, and the most their edges blur by.
+static const float SOFT_REACH = 8;
 /// Texels a point keeps from its cascade's edge, for the disc, the lookups' own texel and the offsets; mirrored
 /// by `shadow.edge_texels`.
 static const float EDGE = 7;
@@ -103,18 +106,35 @@ float sunVisibilityUv(float3 position, float3 geo, float2 screen_uv, out uint ca
     for (uint k = 0; k < shadow.count; k++) {
         float4 c = shadow.cascade[k];
         float4 p = mul(shadow.proj[k], float4(position + n * c.x * offset, 1));
-        if (any(abs(p.xy) > 1 - 2 * EDGE * c.z)) continue;
+        if (any(abs(p.xy) > 1 - 2 * (shadow.soft != 0 ? EDGE + SOFT_REACH : EDGE) * c.z)) continue;
         float2 uv = p.xy * float2(0.5, -0.5) + 0.5;
         float reference = p.z + c.x / c.y;
         if (shadows_sway && k < SWAYING && shadow.wind.field.y > 0) sway(k, position, n, uv, reference);
+        cascade = k;
+        float wide = 1;
+        // How much nearer the sun the surface is a texel on: a wide disc would find it in its own shadow.
+        float2 slope = 0;
+        if (shadow.soft != 0) {
+            slope = c.x / (c.y * max(abs(n_dot_l), 0.2)) * float2(-dot(n, normalize(shadow.proj[k][0].xyz)), dot(n, normalize(shadow.proj[k][1].xyz)));
+            float above = 0, met = 0;
+            [unroll] for (uint i = 0; i < TAPS; i++) {
+                float2 d = VOGEL[i] * (SOFT_REACH / RADIUS);
+                d = float2(d.x * ca - d.y * sa, d.x * sa + d.y * ca);
+                float off = shadow_maps.Load(int4(int2(uv / c.z + d), int(k), 0)) - reference - dot(slope, d);
+                if (off <= 0) continue;
+                above += off;
+                met++;
+            }
+            if (met == 0) break;
+            wide = clamp(above / met * c.y * SUN_RADIUS / c.x, 1, SOFT_REACH) / RADIUS;
+        }
         float sum = 0;
         [unroll] for (uint i = 0; i < TAPS; i++) {
-            float2 d = VOGEL[i];
-            float2 at = uv + c.z * float2(d.x * ca - d.y * sa, d.x * sa + d.y * ca);
-            sum += shadow_maps.SampleCmpLevelZero(shadow_compare, float3(at, float(k)), reference);
+            float2 d = VOGEL[i] * wide;
+            d = float2(d.x * ca - d.y * sa, d.x * sa + d.y * ca);
+            sum += shadow_maps.SampleCmpLevelZero(shadow_compare, float3(uv + c.z * d, float(k)), reference + dot(slope, d));
         }
         visible = sum / TAPS;
-        cascade = k;
         break;
     }
     if (shadow.terrain != 0) {
@@ -135,6 +155,11 @@ float sunVisibility(float3 position, float3 geo, out uint cascade) {
     float4 s = mul(sky.view_proj, float4(position, 1));
     float2 screen_uv = s.xy / s.w * float2(0.5, -0.5) + 0.5;
     return sunVisibilityUv(position, geo, screen_uv, cascade);
+}
+
+/// The share of the sun that what stands close by leaves pixel `px`, seen in the depth buffer (shaders/nearshadow.slang).
+float nearShadow(float2 px) {
+    return shadow.contact == 0 ? 1 : shadow_maps.Load(int4(int2(px) / int(shadow.contact), CASCADES + 1, 0));
 }
 
 /// A colour per cascade, white for none, for the debugging tint.

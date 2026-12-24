@@ -10,7 +10,7 @@ Texture2D<float> depth;
 float4 vs_main(uint vid : SV_VertexID) : SV_Position {
     float2 size = min(ceil(view.size * 0.5), float2(1024,640));
     float2 uv = float2((vid & 1) * 2, vid & 2) * size;
-    return float4(uv.x / 512 - 1, -uv.y / 640, 0, 1);
+    return float4(2 * uv.x / GI_SIZE.x - 1, -uv.y / GI_SIZE.y, 0, 1);
 }
 
 [shader("fragment")]

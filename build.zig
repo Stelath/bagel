@@ -99,7 +99,7 @@ pub fn build(b: *std.Build) void {
     const meshoptimizer_lib = meshoptimizer(b, b); // before the loop, so both packages are fetched in one pass
     const engine_parts = partsModule(b, &.{}, .{});
     // The shared-struct test compares Zig layouts with slangc's reflection for every format.
-    for ([_][]const u8{ "cull", "select", "visibility", "resolve", "tone", "blur", "atmosphere", "skyprobe", "terrain", "pyramid", "voxel", "terrainshadow", "taa", "canopy", "gi", "water", "sea", "livesides", "falls", "grassgen" }) |name| for ([_]Gpu{ .metal, .vulkan, .webgpu }) |gpu| {
+    for ([_][]const u8{ "cull", "select", "visibility", "resolve", "tone", "blur", "atmosphere", "skyprobe", "terrain", "pyramid", "voxel", "terrainshadow", "taa", "canopy", "gi", "roomlight", "water", "sea", "livesides", "falls", "grassgen" }) |name| for ([_]Gpu{ .metal, .vulkan, .webgpu }) |gpu| {
         const slangc, _ = slangCompile(b, b, name, gpu, null, engine_parts) orelse return;
         slangc.addArg("-reflection-json");
         const json = slangc.addOutputFileArg(b.fmt("{s}.json", .{name}));
@@ -405,7 +405,7 @@ fn addWeb(
 }
 
 /// The engine's shaders, each embedded as "shaders/<name>" in the active backend's format.
-const shaders = [_][]const u8{ "cull", "mesh", "select", "visibility", "resolve", "tone", "reference", "furnace", "sampling", "atmosphere", "skylight", "skyprobe", "terrain", "heightprobe", "pyramid", "far", "voxel", "depthprobe", "terrainshadow", "shadowlayer", "taa", "canopy", "gibuild", "giinject", "gi", "giprobe", "irradiance", "meter", "water", "sea", "seagrid", "seabands", "livebed", "livestep", "livesides", "livedeep", "livesmooth", "livefoam", "livespray", "spray", "livelay", "liveclear", "liveshape", "livestill", "watercopy", "waterprobe", "falls", "grassgen", "grass", "contact", "grasslight", "weatherprobe", "glare", "glaresun", "blur", "blurtiles", "blurgather" };
+const shaders = [_][]const u8{ "cull", "mesh", "select", "visibility", "resolve", "tone", "eyes", "eyeregions", "reference", "furnace", "sampling", "atmosphere", "skylight", "skyprobe", "terrain", "heightprobe", "pyramid", "far", "voxel", "depthprobe", "terrainshadow", "shadowlayer", "nearshadow", "taa", "canopy", "gibuild", "giinject", "gi", "giprobe", "irradiance", "roombuild", "roomlight", "roomsmooth", "lookouts", "meter", "water", "sea", "seagrid", "seabands", "livebed", "livestep", "livesides", "livedeep", "livesmooth", "livefoam", "livespray", "spray", "livelay", "liveclear", "liveshape", "livestill", "watercopy", "waterprobe", "falls", "glass", "grassgen", "grass", "contact", "grasslight", "weatherprobe", "glare", "glaresun", "blur", "blurtiles", "blurgather" };
 
 /// slangc's target name and the output extension for each backend.
 const shader_formats = std.EnumArray(Gpu, [2][]const u8).init(.{
@@ -429,6 +429,17 @@ const variants = [_]Variant{
     .{ .name = "sea", .suffix = "_weather", .defines = &.{"WEATHER"} },
     .{ .name = "spray", .suffix = "_weather", .defines = &.{"WEATHER"} },
     .{ .name = "gi", .suffix = "_weather", .defines = &.{"MEAN_CLOUDS"} },
+    // With light indoors (src/render/rooms.zig): the gather that reads it, and the passes that build it, by what they bind.
+    .{ .name = "gi", .suffix = "_rooms", .defines = &.{ "MEAN_CLOUDS", "ROOMS" } },
+    .{ .name = "glass", .suffix = "_rooms", .defines = &.{ "WEATHER", "ROOMS" } },
+    .{ .name = "glass", .suffix = "_mirror", .defines = &.{"MIRROR"} },
+    .{ .name = "roombuild", .suffix = "_clear", .defines = &.{"CLEAR"} },
+    .{ .name = "roombuild", .suffix = "_find", .defines = &.{"FIND"} },
+    .{ .name = "roombuild", .suffix = "_fill", .defines = &.{"FILL"} },
+    .{ .name = "lookouts", .suffix = "_place", .defines = &.{"PLACE"} },
+    .{ .name = "lookouts", .suffix = "_look", .defines = &.{ "LOOK", "MEAN_CLOUDS" } },
+    .{ .name = "lookouts", .suffix = "_show", .defines = &.{"SHOW"} },
+    .{ .name = "roomlight", .suffix = "_weather", .defines = &.{"MEAN_CLOUDS"} },
     .{ .name = "skylight", .suffix = "_weather", .defines = &.{"WEATHER"} },
     .{ .name = "giinject", .suffix = "_weather", .defines = &.{"MEAN_CLOUDS"} },
     .{ .name = "skyprobe", .suffix = "_weather", .defines = &.{"WEATHER"} },

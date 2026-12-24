@@ -21,7 +21,7 @@ struct Sky {
     float4x4 view_proj; // the frame's, which the haze volume follows
     float4 eye; // xyz world space, w temporal phase
     float4 sun_direction; // xyz: unit vector towards the sun, w: tree height at unit scale
-    float4 sun_illuminance; // rgb: on a surface facing the sun, at the camera
+    float4 sun_illuminance; // rgb: on a surface facing the sun, at the camera; w Environment.sky_light
     float4 ground_albedo; // rgb, w per-instance foliage variation
     float top_illuminance; // the sun's outside the atmosphere, which the tables are per unit of
     float ground_radius; // km
@@ -55,19 +55,33 @@ struct ShadowParams {
     uint terrain; // 1 when the terrain's layer is to be read
     uint tint; // 1 tints each cascade's light
     uint frame; // with temporal anti-aliasing, changing every frame; 0 without it
-    uint _pad0, _pad1;
+    uint contact; // pixels, along each side, to a texel of the near shadows' layer; 0 without them
+    uint soft; // 1 when edges blur with the way to what casts them
     Wind wind; // this frame's, which moves the shadows: the cascades are drawn still
 };
 
 ConstantBuffer<ShadowParams> shadow;
-DepthTexture2DArray shadow_maps; // a layer per cascade, then the terrain's shadow heights
+DepthTexture2DArray shadow_maps; // a layer per cascade, then the terrain's shadow heights, then the near shadows
 SamplerComparisonState shadow_compare; // linear, clamped to the edges, lit where the reference is greater or equal
 
-/// Irradiance from the sky and the ground, not the sun, on a surface facing `normal` (unit, world space).
-float3 skyIrradiance(float3 normal) {
+/// Irradiance from the sky and the ground, not the sun, on a surface facing `normal` (unit, world space), as the air has it:
+/// what lights the ground and the clouds one sees far off.
+float3 airIrradiance(float3 normal) {
     float2 uv = irradianceUv(normal, sunAzimuth(sky.sun_direction.xyz));
     float2 at = float2(uv.x * IRRADIANCE_SIZE / SKY_SIZE.x, (SKY_VIEW_SIZE.y + uv.y * IRRADIANCE_SIZE) / SKY_SIZE.y);
     return sky_tables.SampleLevel(sky_sampler, at, 0).rgb * sky.top_illuminance;
+}
+
+/// How much more the sky lights things from along `direction` than it seems to: `Environment.sky_light` straight up,
+/// nothing at the horizon and below. By the square of the height, so that its irradiance has a plain form.
+float skyBoost(float3 direction) {
+    return 1 + (sky.sun_illuminance.w - 1) * max(direction.y, 0) * max(direction.y, 0);
+}
+
+/// Irradiance as it lights things. On a surface tilted from level ground, the boost of a sky as bright all over.
+float3 skyIrradiance(float3 normal) {
+    float up = 0.5 + 0.5 * normal.y;
+    return airIrradiance(normal) + (sky.sun_illuminance.w - 1) * 0.5 * up * up * airIrradiance(float3(0, 1, 0));
 }
 
 /// Radiance arriving at the camera from the sky along `direction` (unit, world space), but the sun's disc: the
@@ -78,9 +92,9 @@ float3 skyDiffuse(float3 direction, bool volume = true) {
     float2 uv = skyViewUv(sky.ground_radius, sky.camera_radius, direction.y, c);
     float4 t = sky_tables.SampleLevel(sky_sampler, uv * float2(SKY_VIEW_SIZE) / float2(SKY_SIZE), 0);
 #ifdef WEATHER
-    return cloudy(t.rgb * sky.top_illuminance + t.a * sky.ground_albedo.rgb / PI * skyIrradiance(float3(0, 1, 0)), direction, volume);
+    return cloudy(t.rgb * sky.top_illuminance + t.a * sky.ground_albedo.rgb / PI * airIrradiance(float3(0, 1, 0)), direction, volume);
 #else
-    return t.rgb * sky.top_illuminance + t.a * sky.ground_albedo.rgb / PI * skyIrradiance(float3(0, 1, 0));
+    return t.rgb * sky.top_illuminance + t.a * sky.ground_albedo.rgb / PI * airIrradiance(float3(0, 1, 0));
 #endif
 }
 
@@ -124,7 +138,7 @@ float3 ridges(float3 behind, float3 dir) {
         float2 side = float2(-dir.z, dir.x) / level;
         float slope = (valueNoise(p + 0.12 * side + 2.2 * below, 4096, 501 + k) - valueNoise(p - 0.12 * side + 2.2 * below, 4096, 501 + k)) * 4;
         float lit = saturate(sky.sun_direction.y + slope * dot(side, sky.sun_direction.xz));
-        float3 land = float3(0.024, 0.043, 0.014) * (sky.sun_illuminance.rgb * lit + skyIrradiance(float3(0, 1, 0))) / PI;
+        float3 land = float3(0.024, 0.043, 0.014) * (sky.sun_illuminance.rgb * lit + airIrradiance(float3(0, 1, 0))) / PI;
         float reach = dir.y < 0 ? min(away[k], sky.eye.y / -dir.y + 1000) : away[k];
         colour = lerp(colour, applyHaze(land, sky.eye.xyz + dir * reach), smoothstep(0, 0.0012, below));
     }
@@ -199,7 +213,7 @@ float4 fogAlong(float3 dir, float length, float shade = 0) {
     float3 hue = lerp(float3(0.27,0.60,1.30), float3(0.95,1.02,1.10), smoothstep(2500, 15000, length));
     // Under a closed layer the light on the air is the clouds' grey.
     hue = lerp(hue, lerp(float3(0.70, 1, 1.12), 1, smoothstep(2500, 15000, length)), smoothstep(0.5, 1, sky.cloud.x));
-    float3 air = lerp(sky.even.rgb, skyIrradiance(float3(0,1,0)) / PI * hue, haze * 0.95);
+    float3 air = lerp(sky.even.rgb, airIrradiance(float3(0,1,0)) / PI * hue, haze * 0.95);
     return float4((1 - t) * (air * (1 - 0.45 * shade) + sun * (1 - 0.79 * haze) * (1 - shade)), t);
 }
 
@@ -337,7 +351,7 @@ float3 behindCirrus(float3 clear, float3 dir) {
     // A low sun reaches the ice before most of the air dims it, and shines through lone streaks brightest close by.
     float3 l = sky.sun_direction.xyz;
     float3 sun = sky.sun_illuminance.rgb * pow(airThrough(sky.eye.y, 7500, 1), -max(1 / max(l.y, 0.05) - 1.1, 0));
-    float3 lit = skyIrradiance(float3(0, 1, 0)) / PI + max(0.10, (1 - sky.cirrus.y) * hgPhase(0.75, dot(dir, l))) * sun;
+    float3 lit = airIrradiance(float3(0, 1, 0)) / PI + max(0.10, (1 - sky.cirrus.y) * hgPhase(0.75, dot(dir, l))) * sun;
     // Lone streaks are seen lower down than a veil, which would whiten the whole horizon.
     return lerp(clear, lit, sky.cirrus.x * cirrus(dir) * smoothstep(0.03, lerp(0.05, 0.2, sky.cirrus.y), mu) * (1 - 0.9 * smoothstep(0.2, 0.6, mu)));
 }
@@ -349,7 +363,7 @@ float3 cloudVolume(float3 clear, float3 dir, float3 air) {
     float mu = dir.y;
     float3 sun = sky.sun_direction.xyz;
     float3 day = sky.sun_illuminance.rgb;
-    float3 ambient = skyIrradiance(float3(0, 1, 0)) / PI;
+    float3 ambient = airIrradiance(float3(0, 1, 0)) / PI;
     float3 ground = sky.ground_albedo.rgb / PI * (day * max(sun.y, 0) + PI * ambient);
 
     float enter = (sky.cloud.z - sky.eye.y) / mu;
@@ -425,7 +439,7 @@ float3 cloudy(float3 clear, float3 dir, bool volume) {
     base += e * hgPhase(0.8, dot(dir, l)) * tau * exp(-tau);
     // The ground beneath lies in the cloud's own shadow.
     float shadowed = 1 - cover + cover * exp(-tau / ms);
-    base += sky.ground_albedo.rgb / PI * (skyIrradiance(float3(0, 1, 0)) + e * ms * shadowed) * (1 - diffuseThrough(tau));
+    base += sky.ground_albedo.rgb / PI * (airIrradiance(float3(0, 1, 0)) + e * ms * shadowed) * (1 - diffuseThrough(tau));
     float alpha = cover * (1 - exp(-tau / mv));
     // Towards the horizon the layer fades into the air before it, which its far side would stand in.
     float3 through = airThrough(sky.eye.y, sky.cloud.z, mv) * smoothstep(0, 0.2, mv);
@@ -445,8 +459,21 @@ float giKept(float3 gathered, float3 open) {
     return saturate(dot(gathered, w) / max(dot(open, w), 1e-6));
 }
 
+/// How near the light gathered at `texel`, `far` from the eye, lies to the plane through `position` with unit normal `geo`,
+/// `d` from the eye: 1 on it, 0 a texel's width or so off it.
+float onPlane(float3 position, float3 geo, float d, int2 texel, float far) {
+    float2 ndc = (float2(texel) * float(gi.factor) + float(gi.factor / 2) + 0.5 + gi.jitter) / gi.scene * float2(2, -2) + float2(-1, 1);
+    float3 x = sky.view_proj[0].xyz;
+    float3 y = sky.view_proj[1].xyz;
+    float3 ray = normalize(sky.view_proj[3].xyz + ndc.x * x / dot(x, x) + ndc.y * y / dot(y, y));
+    float off = dot(sky.eye.xyz - position + ray * abs(far), geo) / (0.001 * d + 0.001);
+    return 1 / (1 + off * off);
+}
+
 /// `giAt` when the caller already projected `position` through `sky.view_proj` to `uv`.
-float3 giAtUv(float3 position, float2 uv, bool foliage = false) {
+/// With `geo`, the surface's own unit normal, and rooms on, light gathered off its plane counts for little: indoors that is
+/// the light of a side that faces another way.
+float3 giAtUv(float3 position, float2 uv, bool foliage = false, float3 geo = 0) {
     float2 pixel = uv * gi.scene;
     // Texel t gathered for the scene pixel t * factor + factor / 2.
     float2 at = (pixel - gi.jitter - 0.5 - float(gi.factor / 2)) / float(gi.factor);
@@ -455,6 +482,7 @@ float3 giAtUv(float3 position, float2 uv, bool foliage = false) {
     float d = length(position - sky.eye.xyz);
     float3 sum = 0;
     float weight = 0;
+    bool plane = gi.on == 2 && any(geo != 0);
     // A nearest-depth fallback can switch between sky and a shaded trunk
     // every jitter step. Blend all four neighbours with continuous weights.
     [unroll] for (uint k = 0; k < 4; k++) {
@@ -467,6 +495,59 @@ float3 giAtUv(float3 position, float2 uv, bool foliage = false) {
             w *= 0.12;
             t.rgb *= foliage ? 1.7 : 0.58;
         }
+        if (plane) w *= onPlane(position, geo, d, base + o, t.a);
+        sum += w * t.rgb;
+        weight += w;
+    }
+    return sum / max(weight, 1e-15);
+}
+
+/// With light indoors, how the light about `position` on faces turned to unit `ways[1]` (first row) and `ways[2]` (second)
+/// compares with that on one turned to `ways[0]`, from the lookouts about its place on screen (shaders/lookouts.slang).
+float3x3 giTurned(float3 position, float2 uv, float3x3 ways) {
+    int2 size = int2(lookGrid(gi));
+    float2 at = (uv * gi.scene - gi.jitter) / float(lookTile(gi)) - 0.5;
+    int2 base = int2(floor(at));
+    float2 f = at - float2(base);
+    float d = length(position - sky.eye.xyz);
+    float3x4 light = 0;
+    float total = 0;
+    for (uint k = 0; k < 4; k++) {
+        int2 o = int2(k & 1, k >> 1);
+        int2 c = GI_LOOKS + 2 * clamp(base + o, int2(0), size - 1);
+        float4 stands = gi_light.Load(int3(c + 1, 0));
+        float delta = (stands.w - d) / (0.08 * d + 0.04);
+        float w = ((o.x != 0 ? f.x : 1 - f.x) * (o.y != 0 ? f.y : 1 - f.y) + 0.02) * smoothstep(0.5, 0.9, dot(stands.xyz, ways[0])) / (1 + delta * delta);
+        if (stands.w == 0 || w <= 0) continue;
+        light += w * float3x4(gi_light.Load(int3(c, 0)), gi_light.Load(int3(c + int2(1, 0), 0)), gi_light.Load(int3(c + int2(0, 1), 0)));
+        total += w;
+    }
+    float3x3 o = { float3(1), float3(1), float3(1) };
+    if (total <= 0) return o;
+    // Four numbers can give a face turned from the light less than none: a share of the light from all round keeps it whole.
+    float3 all = 0.1 * mul(light, float4(0.282095, 0, 0, 0)) + 1e-6;
+    float3 at_plane = max(mul(light, float4(0.282095, 0.488603 * ways[0].yzx)), 0) + all;
+    const float3 grey = float3(0.2126, 0.7152, 0.0722);
+    for (uint k = 0; k < 2; k++) {
+        float3 turned = max(mul(light, float4(0.282095, 0.488603 * ways[k + 1].yzx)), 0) + all;
+        o[k] = min(dot(turned, grey) / dot(at_plane, grey), 2.5);
+    }
+    return o;
+}
+
+/// The radiance a smooth surface at `position` mirrors, from the four reflections about its place on screen.
+float3 giGloss(float3 position, float2 uv) {
+    float2 at = (uv * gi.scene - gi.jitter - 0.5 - float(gi.factor / 2)) / float(gi.factor);
+    int2 base = int2(floor(at));
+    float2 f = at - float2(base);
+    float d = length(position - sky.eye.xyz);
+    float3 sum = 0;
+    float weight = 0;
+    for (uint k = 0; k < 4; k++) {
+        int2 o = int2(k & 1, k >> 1);
+        float4 t = gi_light.Load(int3(clamp(base + o, int2(0), int2(gi.size) - 1) + int2(GI_GLOSS, 0), 0));
+        float delta = (t.a - d) / (0.04 * d + 0.02);
+        float w = ((o.x != 0 ? f.x : 1 - f.x) * (o.y != 0 ? f.y : 1 - f.y) + 0.01) / (1 + delta * delta);
         sum += w * t.rgb;
         weight += w;
     }

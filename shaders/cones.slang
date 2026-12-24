@@ -100,7 +100,7 @@ float3 openIrradiance(Gi g, float3 n) {
 }
 
 float3 openRadiance(Gi g, float3 d) {
-    return g.furnace.a != 0 ? g.furnace.rgb : skyDiffuse(d);
+    return g.furnace.a != 0 ? g.furnace.rgb : skyDiffuse(d) * skyBoost(d);
 }
 
 /// The sun's illuminance, none under the self-test's furnace.

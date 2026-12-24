@@ -297,7 +297,7 @@ fn cellTops(allocator: std.mem.Allocator, sel: *const terrain.Selection, shape: 
 
 /// A square `rgba8` texture of `side` texels from `texels`, with a mip chain of 2x2 averages; with `shape`, red, the
 /// crown tops, takes the 2x2's highest instead.
-fn mipTexture(d: *gpu.Device, allocator: std.mem.Allocator, texels: []const u8, side: u32, texture_format: gpu.TextureFormat, shape: bool) !gpu.Texture {
+pub fn mipTexture(d: *gpu.Device, allocator: std.mem.Allocator, texels: []const u8, side: u32, texture_format: gpu.TextureFormat, shape: bool) !gpu.Texture {
     const levels = std.math.log2_int(u32, side) + 1;
     const texture = try d.createTexture(.{ .width = side, .height = side, .mip_levels = levels, .format = texture_format, .usage = .{ .sampled = true, .copy_dst = true } });
     const work = try allocator.dupe(u8, texels);

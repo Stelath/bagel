@@ -20,7 +20,7 @@ comptime {
 }
 
 pub const magic = "BGLM".*;
-pub const version: u32 = 4;
+pub const version: u32 = 5;
 /// Most triangles in one cluster.
 pub const max_triangles = 128;
 /// Largest texture width or height.
@@ -84,7 +84,7 @@ pub const Cluster = extern struct {
     }
 };
 
-/// 48 bytes. Texture indices refer to the blob's textures, or are `no_texture`.
+/// 64 bytes. Texture indices refer to the blob's textures, or are `no_texture`.
 pub const Material = extern struct {
     base_color_factor: [4]f32 = .{ 1, 1, 1, 1 },
     /// sRGB; multiplied by `base_color_factor`.
@@ -99,8 +99,21 @@ pub const Material = extern struct {
     /// A pixel whose alpha is below this is discarded; 0 for an opaque material. Negative, on a two-sided
     /// material only: the bake dropped an alpha test that discarded next to nothing; it is still lit as foliage.
     alpha_cutoff: f32 = 0,
-    /// 1 when both faces are drawn, else 0.
+    /// 1 when both faces are drawn, 2 when moreover it is cloth, which sends half of its light to either side; else 0.
     two_sided: u32 = 0,
+    /// Red, green and blue that a leaf lets through, against `usually_through` of what it reflects.
+    through: [3]f32 = .{ 1, 1, 1 },
+    _pad: u32 = 0,
+
+    /// What a leaf lets through for each part it reflects; mirrored by `USUALLY_THROUGH` in shaders/shared.slang.
+    pub const usually_through = 0.62;
+
+    /// What a leaf sends on either way of each colour, against one that lets through the usual.
+    pub fn sends(m: Material) [3]f32 {
+        var o: [3]f32 = undefined;
+        for (&o, m.through) |*x, t| x.* = (1 + usually_through * t) / (1 + usually_through);
+        return o;
+    }
 };
 
 /// How a texture's texels are stored. Which a material may use for each of its textures: base colour
@@ -394,7 +407,8 @@ pub fn readDetailed(blob: []const u8) Error!Mesh {
             if (u[0] >= h.texture_count) return error.InvalidBakedMesh;
             if (std.mem.indexOfScalar(Format, &u[1], textures[u[0]].format) == null) return error.TextureFormatWrongForUse;
         };
-        if (m.two_sided > 1 or !(m.alpha_cutoff >= -1 and m.alpha_cutoff <= 1)) return error.InvalidBakedMesh;
+        if (m.two_sided > 2 or !(m.alpha_cutoff >= -1 and m.alpha_cutoff <= 1)) return error.InvalidBakedMesh;
+        for (m.through) |t| if (!(t >= 0 and std.math.isFinite(t))) return error.InvalidBakedMesh;
     }
     for (textures) |t| if (t.format == .bc7_unorm or t.format == .bc7_srgb) {
         const data = mesh.texture_data[@intCast(t.offset)..][0..@intCast(t.levelOffset(t.mip_count))];
@@ -552,7 +566,7 @@ test "round trip, and read rejects truncated and corrupt blobs" {
     const vertices_end = 56 + 3 * 32;
     const clusters_start = vertices_end + 6 * 4;
     const materials_start = clusters_start + 2 * 48;
-    const textures_start = materials_start + 2 * 48;
+    const textures_start = materials_start + 2 * 64;
     const data_start = textures_start + 3 * 24;
     const levels_start = data_start + 16 + 3 * 16;
     const bricks_start = levels_start + 2 * 48;
@@ -601,7 +615,7 @@ test "round trip, and read rejects truncated and corrupt blobs" {
     const nan: u32 = @bitCast(std.math.nan(f32));
     const corruptions = [_]Corruption{
         .{ .offset = 0, .value = 0x4d4c4742 + 1 }, // magic
-        .{ .offset = 4, .value = 3, .err = error.UnsupportedBakedVersion }, // the version before compressed textures
+        .{ .offset = 4, .value = 4, .err = error.UnsupportedBakedVersion }, // the version before leaves' colours
         .{ .offset = 8, .value = 4, .err = error.TextureMipCountWrong }, // vertex count, so the texture records read shifted
         .{ .offset = 12, .value = 5 }, // index count not a multiple of three
         .{ .offset = 16, .value = 0xffff_ffff }, // cluster count overflowing 32 bits of length
@@ -614,10 +628,11 @@ test "round trip, and read rejects truncated and corrupt blobs" {
         .{ .offset = clusters_start + 44, .value = Cluster.pack(1, 2) }, // material past the table
         .{ .offset = clusters_start + 36, .value = @bitCast(@as(f32, 0.05)) }, // clusters no longer sorted
         .{ .offset = clusters_start + 48 + 36, .value = nan },
-        .{ .offset = materials_start + 48 + 16, .value = 3 }, // base colour texture past the table
-        .{ .offset = materials_start + 48 + 20, .value = 7 }, // normal texture past the table
-        .{ .offset = materials_start + 48 + 44, .value = 2 }, // two-sided flag not 0 or 1
-        .{ .offset = materials_start + 48 + 40, .value = nan }, // alpha cutoff
+        .{ .offset = materials_start + 64 + 16, .value = 3 }, // base colour texture past the table
+        .{ .offset = materials_start + 64 + 20, .value = 7 }, // normal texture past the table
+        .{ .offset = materials_start + 64 + 44, .value = 3 }, // two-sided flag past cloth
+        .{ .offset = materials_start + 64 + 40, .value = nan }, // alpha cutoff
+        .{ .offset = materials_start + 64 + 52, .value = nan }, // green let through
         .{ .offset = textures_start, .value = 4, .err = error.TextureMipCountWrong }, // width, so the chain is one level short
         .{ .offset = textures_start, .value = 0, .err = error.TextureSizeInvalid },
         .{ .offset = textures_start, .value = max_texture_size * 2, .err = error.TextureSizeInvalid },

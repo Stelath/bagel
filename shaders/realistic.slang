@@ -18,7 +18,7 @@ struct Realistic : ISurface {
         float3 l = light.to;
         float n_dot_l = dot(n, l);
         float3 diffuse = s.base_color * (1 - s.metallic);
-        float3 sent = (s.foliage ? leafSun(diffuse, n_dot_l, -dot(v, l)) : diffuse * max(n_dot_l, 0)) * light.colour / PI;
+        float3 sent = (s.foliage ? leafSun(diffuse, n_dot_l, -dot(v, l), s.through) : diffuse * (s.cloth ? abs(n_dot_l) : max(n_dot_l, 0))) * light.colour / PI;
         if (n_dot_l > 0) {
             float3 h = normalize(v + l);
             float alpha = s.roughness * s.roughness;
@@ -32,7 +32,9 @@ struct Realistic : ISurface {
     static float3 respondAround(Surface s, Around around, float3 v, float gloss) {
         float3 f0 = lerp(float3(0.04), s.base_color, s.metallic);
         float n_dot_v = max(dot(s.normal, v), 1e-4);
-        return (s.base_color * (1 - s.metallic) * around.light + specularAlbedo(f0, s.roughness, n_dot_v) * gloss * around.open) / PI;
+        float3 diffuse = s.base_color * (1 - s.metallic);
+        if (s.foliage) diffuse *= leafSends(s.through);
+        return (diffuse * around.light + specularAlbedo(f0, s.roughness, n_dot_v) * gloss * around.open) / PI;
     }
 
     /// Averaged over the normals the viewer sees, `VOXEL_SAMPLES` of them, an SGGX distribution (Heitz et al. 2015) with

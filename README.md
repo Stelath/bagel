@@ -40,6 +40,8 @@ cd examples/places && zig build run -Doptimize=ReleaseFast
 
 The repository holds the code that makes them, not their models and textures (about 540 MB), so this shows bare ground, sky and water. The [places guide](examples/places/README.md) says how to make or get the rest, and how to pack a build that runs by itself.
 
+The [backyard](examples/backyard/README.md) is a house and its garden after a path-traced film, which it plays live through the film's own camera; its models too are made from a download.
+
 ## Build
 
 Needs Zig 0.17.1 or newer.
@@ -81,6 +83,8 @@ Keep the returned `InstanceId` to call `app.updateInstance(id, transform)` or `a
 
 After `drawWorld`, call `app.setQuality` and then `app.setEffects` to override specific settings. Effects include shadows, fine casters, indirect light, screen bounce, metering, temporal AA, grass, water, ripples and live water ([docs/water.md](docs/water.md)). Each call resets history, so change settings on transitions. Use `app.cameraCut()` after teleporting.
 
+Three more are off unless a game asks, and take no time until then: `.rooms` for games that go indoors (bounced light that walls stop and that turns corners), `.soft_shadows` (edges that blur with the way to what casts them, as leaf shadows do) and `.contact_shadows` (those too fine for the shadow maps, near the eye). `examples/backyard` uses all three.
+
 `app.addGroundCover(mask, layers)` copies a single-channel byte map on the world's grid. Each layer supplies a baked mesh ID and a rule for groups per 8 m square, copies per group, seed, scale, spread radius, slope and ground alignment. A 9 × 9 tile window follows the camera. Only newly exposed tiles are populated. A zero mask excludes roots. The scatter pass also rejects roots at or below the conservative stream level after placement. Use `app.addDetailMesh` for small objects with their own pixel thresholds. Set `.landmark = true` to keep a mesh on clusters beyond the canopy handover. Independently, `.mineral = true` opts a mesh into terrain bedding and moss weathering.
 
 A high-polygon mesh is baked into a cluster hierarchy at build time, with its materials and textures, so the triangles drawn follow its size on screen. Name the glTF (or OBJ) file in `build.zig` and add the mesh by name in the game:
@@ -102,7 +106,7 @@ Desktop builds install each baked mesh beside the executable (`zig-out/bin/tree.
 
 Foliage, the mesh's two-sided alpha-tested materials, is drawn at 1.5 times the error of the rest, so leaves switch to coarser levels sooner while wood, rock and terrain keep one pixel; set `.foliage_error` on the mesh to change that (1 for no difference), and `.wood_error` likewise for the other materials. The summer oak and beech use 2 for foliage and 3 for wood. An alpha test that would pass over at least 99.5% of a material's area is dropped by the bake, which prints each material's share.
 
-`app.environment` is what the scene is lit by, read every frame: the time of day, date and latitude place the sun, `exposure` is the exposure value (15 for full sun; `environment.meteredExposure()` gives one that follows the sun and sky), and `tone_curve` picks AgX (the default) or ACES. `lens` adds what a camera does to that light: glare around the sun and bright sky, depth of field (`aperture`, `focus`), softness, straight lines that bow a little near the edges (`distortion`), a vignette and film grain. `grade` colours the finished picture: a mix, slope, offset and power for each channel, and saturation. Left at their defaults, neither changes a pixel or costs anything; `examples/places` sets both for each of its views.
+`app.environment` is what the scene is lit by, read every frame: the time of day, date and latitude place the sun, `exposure` is the exposure value (15 for full sun; `environment.meteredExposure()` gives one that follows the sun and sky), and `tone_curve` picks AgX (the default), ACES or `cones`, which follows how the eye answers light and has more contrast. `lens` adds what a camera does to that light: glare around the sun and bright sky, depth of field (`aperture`, `focus`), softness, straight lines that bow a little near the edges (`distortion`), a vignette and film grain. `grade` colours the finished picture: a mix, slope, offset and power for each channel, and saturation. `eyes` shows a dark room and its bright window together, as someone standing there sees them, and takes dim light for white. `sky_light` makes the sky overhead light things more or less strongly than it looks. Left at their defaults, none of them changes a pixel or costs anything; `examples/places` sets both for each of its views.
 
 A project that bakes a mesh also downloads and compiles meshoptimizer for the bake tool, on the build machine only.
 
@@ -176,7 +180,7 @@ A game picks packages for the parts of the renderer, or writes its own: `.use = 
 | `shaders` | Slang shaders for every backend, and Metal's mesh shaders |
 | `tools/bake` | The mesh, texture and ground baker, run at build time |
 | `web` | The browser page and its host functions |
-| `examples` | [forest](examples/forest/README.md), [places](examples/places/README.md) and [minimal](examples/minimal/game.zig) with no assets |
+| `examples` | [forest](examples/forest/README.md), [places](examples/places/README.md), [backyard](examples/backyard/README.md) and [minimal](examples/minimal/game.zig) with no assets |
 
 ## Docs
 

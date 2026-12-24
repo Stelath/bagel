@@ -348,9 +348,24 @@ struct Material {
     float metallic_factor;
     float roughness_factor;
     float alpha_cutoff; // below it a pixel is discarded; 0 for opaque
-    uint two_sided;
+    uint two_sided; // 1 when both faces are drawn, 2 for cloth
+    float3 through; // of each colour a leaf lets through, against USUALLY_THROUGH of what it reflects
+    uint _pad;
     float4 wind; // how much it moves in the wind (src/render/wind.zig): x the bend, y the branches, z the flutter, w negative for stone weathering
 };
+
+/// What a leaf lets through for each part it reflects.
+static const float USUALLY_THROUGH = 0.62;
+
+/// What a leaf sends on either way of each colour, against one that lets through the usual.
+float3 leafSends(float3 through) {
+    return (1 + USUALLY_THROUGH * through) / (1 + USUALLY_THROUGH);
+}
+
+/// Thin and in a crown: light passes through it, and its fellows shade it.
+bool isLeaf(Material m) {
+    return m.two_sided == 1 && m.alpha_cutoff != 0;
+}
 
 /// The texel of material texture `texture` at `uv`, from its class's array; `none` without a texture. The gradients
 /// are explicit since the class varies from pixel to pixel.
@@ -756,12 +771,17 @@ float grassBlend(Grass g, float d) {
 static const uint GI_LEVELS = 6;
 static const int3 GI_DIM = int3(64, 32, 64);
 static const uint GI_CELLS = 64 * 32 * 64;
+/// Texels of the gathered light (src/render/gi.zig), and its column where with light indoors the reflections beside it start.
+static const int2 GI_SIZE = int2(1536, 640);
+static const int GI_GLOSS = 768;
+/// Where below the reflections the lookouts' light lies (shaders/lookouts.slang), 2 by 2 texels each.
+static const int2 GI_LOOKS = int2(1024, 640);
 
 /// The indirect light's passes' and the shading's: mirrored by `shared.Gi`.
 /// Of the tone pass (shaders/tone.slang) and the exposure meter (shaders/meter.slang).
 struct Tone {
     float exposure; // `Environment.exposureScale()` times `light_unit`
-    uint curve; // `ToneCurve` in src/render/environment.zig: 0 AgX, 1 ACES fitted
+    uint curve; // `ToneCurve` in src/render/environment.zig: 0 AgX, 1 ACES fitted, 2 and 3 AgX with contrast, 4 the eye's cones
     float follow; // `Environment.follow_scene`, or 0 with the renderer's meter off
     float rate; // of the meter's new reading, the share taken this frame
 };
@@ -796,6 +816,7 @@ struct Lens {
     float grain_cell; // pixels
     uint frame;
     float blur_follow; // the share of itself a blurred frame keeps through the anti-aliasing
+    float4 eyes; // `Environment.eyes`: what is kept of bright and of dark regions' distance from the middle, the share of dim light's colour taken out, and the share of this frame's regions taken; all 0 without
     float4 bend; // x: the share by which the corners are drawn smaller, y: the square of the width over the height
 };
 
@@ -815,12 +836,35 @@ struct Gi {
     uint cones; // per side gathered
     uint bounce; // 1 to add the light gathered at a cell to what it scatters
     uint ground; // 1 with a terrain, which `cs_inject` reads
-    uint on; // 1 when shading reads the gathered light
+    uint on; // 1 when shading reads the gathered light, 2 when reflections stand beside it too
     uint screen_bounce;
     float inverse_world;
     float2 jitter; // current scene sample offset in pixels
     int4 probe_origin; // xyz first probe in two-metre cells, w enabled
 };
+
+/// Pixels of the scene along each side of a lookout's tile (shaders/lookouts.slang), and how many tiles there are; mirrored
+/// by src/render/lookouts.zig.
+uint lookTile(Gi g) {
+    return uint(max(16, max(ceil(g.scene.x / 160), ceil(g.scene.y / 90))));
+}
+
+uint2 lookGrid(Gi g) {
+    return uint2(ceil(g.scene / float(lookTile(g))));
+}
+
+/// The first nine spherical harmonics along unit `d`.
+void lookBasis(float3 d, out float y[9]) {
+    y[0] = 0.282095;
+    y[1] = 0.488603 * d.y;
+    y[2] = 0.488603 * d.z;
+    y[3] = 0.488603 * d.x;
+    y[4] = 1.092548 * d.x * d.y;
+    y[5] = 1.092548 * d.y * d.z;
+    y[6] = 0.315392 * (3 * d.z * d.z - 1);
+    y[7] = 1.092548 * d.x * d.z;
+    y[8] = 0.546274 * (d.x * d.x - d.y * d.y);
+}
 
 /// value noise on a lattice of `period` cells, 0 to 1, smooth.
 float hashCell(int2 c, uint period, uint salt) {

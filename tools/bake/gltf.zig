@@ -94,6 +94,10 @@ pub fn load(arena: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, path: []const
     for ([_][]const []const u8{ doc.extensionsRequired, doc.extensionsUsed }) |list| for (list) |name| {
         detail.* = name;
         if (std.mem.eql(u8, name, "KHR_texture_transform")) continue;
+        if (std.mem.eql(u8, name, "KHR_materials_diffuse_transmission")) {
+            try r.note("in part: {s} (without an alpha test such a surface is cloth, which sends half of its base color's light to either side; with one it is a leaf, and lets its base color through times diffuseTransmissionColorFactor)", .{name});
+            continue;
+        }
         if (std.mem.eql(u8, name, "KHR_materials_specular") or std.mem.eql(u8, name, "KHR_materials_ior")) {
             try r.note("ignored: {s} (the material model has no specular or index of refraction terms)", .{name});
             continue;
@@ -260,8 +264,21 @@ const Reader = struct {
         // Cut-out foliage is often marked BLEND; the engine draws no transparency, so it is alpha-tested at glTF's default cutoff.
         if (m.alphaMode == .BLEND) try r.note("changed: {s}: alphaMode BLEND baked as alpha test at cutoff 0.5", .{name});
         const pbr = m.pbrMetallicRoughness;
+        var factor = pbr.baseColorFactor;
+        var through: [3]f32 = @splat(1);
+        var passes = false;
+        if (m.extensions.KHR_materials_diffuse_transmission) |t| {
+            const share = t.diffuseTransmissionFactor;
+            if (!(share >= 0 and share <= 1)) return error.MalformedGltf;
+            passes = share > 0;
+            // The engine's leaf has the colour it reflects, and what it lets through against that.
+            if (passes and share < 1 and m.alphaMode != .OPAQUE) for (factor[0..3], &through, t.diffuseTransmissionColorFactor) |*f, *x, c| {
+                f.* *= 1 - share;
+                x.* = c * share / (1 - share) / baked.Material.usually_through;
+            };
+        }
         return .{
-            .base_color_factor = pbr.baseColorFactor,
+            .base_color_factor = factor,
             .base_color_texture = try r.texture(pbr.baseColorTexture, .color),
             .normal_texture = try r.texture(if (m.normalTexture) |n| .{ .index = n.index, .texCoord = n.texCoord } else null, .normal),
             .metallic_roughness_texture = try r.texture(pbr.metallicRoughnessTexture, .data),
@@ -273,7 +290,8 @@ const Reader = struct {
                 .MASK => m.alphaCutoff,
                 .BLEND => 0.5,
             },
-            .two_sided = @intFromBool(m.doubleSided),
+            .two_sided = if (passes and m.alphaMode == .OPAQUE) 2 else @intFromBool(m.doubleSided or passes),
+            .through = through,
         };
     }
 
@@ -604,6 +622,7 @@ const Material = struct {
     alphaMode: enum { OPAQUE, MASK, BLEND } = .OPAQUE,
     alphaCutoff: f32 = 0.5,
     doubleSided: bool = false,
+    extensions: struct { KHR_materials_diffuse_transmission: ?struct { diffuseTransmissionFactor: f32 = 0, diffuseTransmissionColorFactor: [3]f32 = .{ 1, 1, 1 } } = null } = .{},
 };
 
 /// A material's texture coordinates: set `set`, with (u, v) mapped to (a u + c v + e, b u + d v + f) for `map` [a, b, c, d, e, f].
@@ -930,6 +949,27 @@ test "accepted but not drawn: listed, never silent; occlusion ignored; BLEND alp
     // Scaled by (2, 3), turned a quarter (u to -v, v to u), moved by (0.5, 0.25): (u, v) to (3 v + 0.5, 0.25 - 2 u).
     const v = model.input.vertices;
     try expectClose(&.{ 0.5, 0.25, 0.5, -1.75, 3.5, 0.25 }, &.{ v[0].u, v[0].v, v[1].u, v[1].v, v[2].u, v[2].v });
+}
+
+test "a material that passes light on is cloth, or a leaf where it has an alpha test" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const half = "{\"diffuseTransmissionFactor\": 0.5, \"diffuseTransmissionColorFactor\": [1, 0.62, 0.31]}";
+    inline for (.{ half, "{}", half }, .{ "", "", "\"alphaMode\": \"MASK\", " }, .{ 2, 1, 1 }, .{ 1, 1, 0.5 }, .{ 1, 1, 0.5 }) |through, mask, want, blue, reflected| {
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        try writeTriangle(gpa, tmp.dir, @embedFile("testdata/grey8.png"),
+            \\"extensionsUsed": ["KHR_materials_diffuse_transmission"], "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}],
+            \\"meshes": [{"primitives": [{"attributes": {"POSITION": 0, "NORMAL": 1}, "indices": 3, "material": 0}]}],
+        ++ "\"materials\": [{\"doubleSided\": true, " ++ mask ++ "\"extensions\": {\"KHR_materials_diffuse_transmission\": " ++ through ++ "}}]");
+        var detail: []const u8 = "";
+        const model = try load(gpa, testing.io, tmp.dir, "t.gltf", .{}, &detail);
+        const m = model.input.materials[0];
+        try testing.expectEqual(@as(u32, want), m.two_sided);
+        try testing.expectApproxEqAbs(@as(f32, blue), m.through[2], 1e-6);
+        try testing.expectEqual(@as(f32, reflected), m.base_color_factor[2]);
+    }
 }
 
 test "one node, in its own frame" {

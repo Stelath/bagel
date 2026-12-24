@@ -110,7 +110,7 @@ pub fn print(app: anytype, device: *gpu.Device) !void {
     const size = r.targets.?.size;
     const c = app.camera;
     const aspect = @as(f32, @floatFromInt(size[0])) / @as(f32, @floatFromInt(size[1]));
-    const vp = math.mul(math.perspective(c.fov_y, aspect, c.near), math.lookAt(c.position, c.target, .{ 0, 1, 0 }));
+    const vp = math.mul(math.perspective(c.fov_y, aspect, c.near), math.lookAt(c.position, c.target, c.up));
 
     // By mesh and material; by mesh, foliage or not, and level; by foliage or not and distance.
     const per_material = try gpa.alloc([max_materials]Tally, meshes.len);

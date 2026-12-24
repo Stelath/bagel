@@ -1,7 +1,27 @@
 // The one translation unit that compiles meshoptimizer's clusterlod.h; tools/bake/meshopt.zig declares what it exports.
 #include "meshoptimizer.h"
+
+// clodBuild's last resort joins vertices by place alone, so what is left of a textured group shows parts of the texture
+// from anywhere in it, and a flat one is still said to have no error. A texture's error then is the size of the group.
+static thread_local bool textured = false;
+static size_t simplifySloppy(unsigned int* destination, const unsigned int* indices, size_t index_count, const float* positions, size_t vertex_count, size_t stride, const unsigned char* locks, size_t target_index_count, float target_error, float* error)
+{
+	size_t count = meshopt_simplifySloppy(destination, indices, index_count, positions, vertex_count, stride, locks, target_index_count, target_error, error);
+	if (textured && *error < 1)
+		*error = 1;
+	return count;
+}
+#define meshopt_simplifySloppy simplifySloppy
 #define CLUSTERLOD_IMPLEMENTATION
 #include "clusterlod.h"
+
+// clodBuild for a mesh whose texture must stay in place as it simplifies.
+extern "C" void clodBuildTextured(clodConfig config, clodMesh mesh, void* context, clodOutput output)
+{
+	textured = true;
+	clodBuild(config, mesh, context, output);
+	textured = false;
+}
 
 // The bake's triangle budget: one simplification of a whole mesh by clodBuild's own step, with its UV seam
 // protection and, when config.simplify_dilate_borders is set, its border dilation, which moves positions in
