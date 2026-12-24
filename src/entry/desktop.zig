@@ -603,8 +603,8 @@ fn startBenchView(app: *bagel.App, v: u32, shot: Shot) !void {
         app.environment.exposure = app.environment.meteredExposure();
     }
     try app.loadWorld();
-    // Light indoors begins with every cell at once, which is not what a player's frames cost.
-    if (app.renderer.clipmap.rooms != null) for (0..warm_frames) |_| try app.render();
+    // Light indoors begins with every cell at once and live water with seconds of waves, which is not what a player's frames cost.
+    for (0..warm_frames) |_| try app.render();
     app.renderer.cascades.redraws = 0;
     app.renderer.cascades.sweeps = 0;
 }
