@@ -776,7 +776,7 @@ static const int2 GI_SIZE = int2(1536, 640);
 static const int GI_GLOSS = 768;
 /// Of the light about a crown, what leaves deep in it get.
 static const float DEEP_LEAF = 0.19;
-/// Where below the reflections the lookouts' light lies (shaders/lookouts.slang), 2 by 2 texels each.
+/// Where below the reflections the lookouts' light lies (shaders/lookouts.slang), 2 by 2 texels each, a tile's second ones below its first.
 static const int2 GI_LOOKS = int2(1024, 640);
 
 /// The indirect light's passes' and the shading's: mirrored by `shared.Gi`.
@@ -898,7 +898,8 @@ float3 sidesOn(Sides s, float3x3 axes, float3 n) {
     float3 c = mul(axes, n);
     // Not by a computed index: that has the array kept in memory, a millisecond a frame on Apple's chips.
     float3 e = c.x * c.x * (c.x < 0 ? s.on[1] : s.on[0]) + c.y * c.y * (c.y < 0 ? s.on[3] : s.on[2]) + c.z * c.z * (c.z < 0 ? s.on[5] : s.on[4]);
-    return max(e + max(c.x, 0) * (c.y * s.slope[0] + c.z * s.slope[1]), 0.1 * e);
+    // Far from the lookout's own way the slopes take off more than there is.
+    return max(e + max(c.x, 0) * (c.y * s.slope[0] + c.z * s.slope[1]), 0.25 * e);
 }
 
 /// value noise on a lattice of `period` cells, 0 to 1, smooth.

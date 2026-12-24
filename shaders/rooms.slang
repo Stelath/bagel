@@ -45,13 +45,16 @@ static const uint ROOM_PAIRS = 1 << 18;
 /// Threads that share a walk of either.
 static const uint ROOM_THREADS = 65536;
 
-/// Lookouts (shaders/lookouts.slang), mirrored by src/render/lookouts.zig: how many there may be, the side of the square of
-/// ways each looks, and its `float4`s: where it stands and how far off, its unit normal and the frames of light it has, then
-/// its `Sides`.
-static const uint LOOK_MAX = 14400;
+/// Lookouts (shaders/lookouts.slang), mirrored by src/render/lookouts.zig: how many there may be, how many to a tile, the
+/// side of the square of ways each looks, and its `float4`s: where it stands and how far off, its unit normal and the frames
+/// of light it has, then its `Sides`.
+static const uint LOOK_MAX = 28800;
+static const uint LOOK_SLOTS = 2;
 static const uint LOOK_SIDE = 8;
 static const uint LOOK_WAYS = LOOK_SIDE * LOOK_SIDE;
 static const uint LOOK_WORDS = 10;
+/// Metres within which the light that comes in is about the same.
+static const float LOOK_HAND = 0.15;
 
 /// Mirrored by `shared.Rooms`.
 struct Rooms {

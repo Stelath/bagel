@@ -149,8 +149,9 @@ float3 shadeGrass(Grass g, GrassBlade k, float3 p, float3 face, float3 round, fl
     // The shadows' offset along the ground's up: a blade's own normal would push it out of thin shadows.
     s.geo = up;
     s.round = s.normal;
+    s.bend = 0;
     // Grass uses the ground-facing gather, even when direct light passes through it.
-    return shade(s, eye, contact, lerp(SPECULAR, 0, k.fade), 1, true);
+    return shade(s, eye, float2(contact, 1), lerp(SPECULAR, 0, k.fade), 1, true);
 }
 
 // Half floats by hand: `f32tof16` makes slangc declare 16-bit types, which a Vulkan device need not have.

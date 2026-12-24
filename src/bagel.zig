@@ -211,6 +211,8 @@ pub const Effects = struct {
     fine_casters: ?bool = null,
     /// Shadows too fine for the shadow maps, near the eye: a board's lip, a blade of grass on the next.
     contact_shadows: ?bool = null,
+    /// With `rooms`, on unless told otherwise: what gaps, folds and feet on a floor take of the bounced light.
+    folds: ?bool = null,
     /// Shadow edges that blur with the way to what casts them.
     soft_shadows: ?bool = null,
     indirect_light: ?bool = null,
@@ -251,6 +253,7 @@ pub const App = struct {
         if (options.shadows) |v| r.shadows.enabled = v;
         if (options.fine_casters) |v| r.shadows.fine_casters = v;
         if (options.contact_shadows) |v| r.shadows.contact = v;
+        if (options.folds) |v| r.shadows.folds = v;
         if (options.soft_shadows) |v| r.shadows.soft = v;
         if (options.indirect_light) |v| r.gi.enabled = v;
         if (options.screen_bounce) |v| r.gi.screen_bounce = v;
