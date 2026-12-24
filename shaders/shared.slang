@@ -858,6 +858,8 @@ struct Gi {
     uint turns; // frames in which a lookout looks each of its ways once
     uint lines; // each pixel looks along for folds
     uint gloss_factor; // scene pixels per texel of the reflections along each axis
+    int2 at; // the pixel of a gathered texel's square it is gathered for, and the last frame's
+    int2 last_at;
 };
 
 /// Pixels of the scene along each side of a lookout's tile (shaders/lookouts.slang), and how many tiles there are; mirrored

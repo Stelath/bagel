@@ -225,6 +225,7 @@ void cs_look(uint3 id : SV_DispatchThreadID) {
         ways[at] = old;
         return;
     }
+    Kept kept;
     RoomRay ray = { float3(0), 1, 0 };
     bool clear = true;
     for (uint i = 0; i < 3 && ray.kept > 0; i++) {
@@ -234,7 +235,14 @@ void cs_look(uint3 id : SV_DispatchThreadID) {
         if (is != HIDDEN) continue;
         ray.kept = 0;
         ray.t = NEAR_STEPS[i];
-        float3 q = view.eye.xyz + relativeAt(view, shown, depth.Load(int3(shown, 0)));
+        float3 seen = relativeAt(view, shown, depth.Load(int3(shown, 0)));
+        float3 q = view.eye.xyz + seen;
+        float3 front = planeNormal(depth, view, shown, seen);
+        if (dot(front, d) > 0) {
+            // It meets the back of that, as under a table: not the light on its top.
+            ray.light = roomLight(kept, rooms, q, -front, -d).rgb * (0.5 / PI);
+            continue;
+        }
         float4 clip = mul(params.last_view_proj, float4(q - params.last_eye.xyz, 1));
         float2 uv = clip.xy / clip.w * float2(0.5, -0.5) + 0.5;
         if (params.history != 0 && clip.w > 0 && all(uv > 0) && all(uv < 1)) ray.light = last_lit.Load(int3(int2(uv * params.scene), 0)).rgb;
@@ -242,8 +250,7 @@ void cs_look(uint3 id : SV_DispatchThreadID) {
     // Out of the cell the surface itself lies in, and of those that what stands beside it fills but the picture sees past:
     // towards the eye, since that way is open for certain. Along the normal it could come out behind a door.
     float3 back = (view.eye.xyz - p.at) / p.far;
-    float3 from = p.at + min(0.6 * ROOM_SIDES[0] / max(dot(n, back), 0.25), 0.5 * p.far) * back + (clear ? NEAR_STEPS[2] : 0) * d;
-    Kept kept;
+    float3 from = p.at + min(0.6 * max(roomSide(rooms, p.at), ROOM_SIDES[0]) / max(dot(n, back), 0.25), 0.5 * p.far) * back + (clear ? NEAR_STEPS[2] : 0) * d;
     if (ray.kept > 0) ray = traceRoom(kept, rooms, 0, from, d, true, sunLight(params));
     float3 light = ray.light;
     float t = ray.t;
@@ -331,8 +338,11 @@ void cs_share(uint3 id : SV_DispatchThreadID) {
     float plain = 0; // the share of the lookouts about it that stand on the same plane
     float frames = 0; // of light they have together
     float3 middle = 0; // of them all
+#ifndef T_ABOUT
+#define T_ABOUT 1
+#endif
     // Where rays carry the light those next to it do.
-    const uint about = params.on == 3 ? 3 : ABOUT;
+    const uint about = params.on == 3 ? T_ABOUT : ABOUT;
     for (uint k = 0; k < LOOK_SLOTS * about * about; k++) {
         int2 c = tile + int2(k / LOOK_SLOTS % about, k / LOOK_SLOTS / about) - int(about / 2);
         if (any(c < 0) || any(c >= size)) continue;

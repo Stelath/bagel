@@ -138,7 +138,7 @@ pub const Clipmap = struct {
     filter_pipeline: gpu.RenderPipeline,
     mist_pipeline: gpu.RenderPipeline,
     /// Made when first asked for, with the gather that reads it.
-    rooms: ?struct { near: Rooms, lookouts: Lookouts, rays: ?Rays = null, traced: ?struct { rays: gpu.ComputePipeline, share: gpu.ComputePipeline, gather: gpu.RenderPipeline, gloss: gpu.RenderPipeline, held: gpu.Buffer, given: gpu.Buffer, smooth: gpu.RenderPipeline, finish: gpu.RenderPipeline, light: [3]gpu.Texture } = null, gather: gpu.RenderPipeline, gloss: gpu.RenderPipeline, gloss_filter: gpu.RenderPipeline, reflected: gpu.Texture } = null,
+    rooms: ?struct { near: Rooms, lookouts: Lookouts, rays: ?Rays = null, traced: ?struct { rays: gpu.ComputePipeline, share: gpu.ComputePipeline, gather: gpu.RenderPipeline, gloss: gpu.RenderPipeline, held: gpu.Buffer, given: gpu.Buffer, stats: gpu.RenderPipeline, smooth: gpu.RenderPipeline, finish: gpu.RenderPipeline, uniform: gpu.Buffer, light: [3]gpu.Texture } = null, gather: gpu.RenderPipeline, gloss: gpu.RenderPipeline, gloss_filter: gpu.RenderPipeline, reflected: gpu.Texture } = null,
     /// Bound in place of a terrain's uniform and heights without one.
     no_terrain: struct { uniform: gpu.Buffer, heights: gpu.Texture },
     groups: ?Groups = null,
@@ -155,7 +155,7 @@ pub const Clipmap = struct {
     /// Where the round of levels to build goes on from.
     next: usize = 0,
     /// Last gather projection, eye, scene size and sample spacing.
-    last: ?struct { view_proj: math.Mat4, eye: math.Vec3, size: [2]u32, factor: u32 } = null,
+    last: ?struct { view_proj: math.Mat4, eye: math.Vec3, size: [2]u32, factor: u32, at: [2]i32 } = null,
     frame: u32 = 0,
     /// Levels the last frame built, and levels built in all.
     built_last: u32 = 0,
@@ -251,9 +251,10 @@ pub const Clipmap = struct {
         if (c.rooms) |*r| r.near.reset();
     }
 
-    /// The same for one instance's change, given the bounding spheres (radius in w) it had and has.
-    pub fn moved(c: *Clipmap, spheres: [2]math.Vec4) void {
-        c.stale = @splat(true);
+    /// The same for one instance's change, given the bounding spheres (radius in w) it had and has. Without `voxels` it is in
+    /// no level, so a leaf falls without their light being worked out again; the cells indoors hold it all the same.
+    pub fn moved(c: *Clipmap, spheres: [2]math.Vec4, voxels: bool) void {
+        if (voxels) c.stale = @splat(true);
         if (c.rooms) |*r| for (spheres) |s| r.near.touch(.{ s[0], s[1], s[2] }, s[3]);
     }
 
@@ -287,8 +288,10 @@ pub const Clipmap = struct {
                     .share = try d.createComputePipeline(.{ .module = traced, .entry = "cs_share", .workgroup_size = 64, .bindings = &all }),
                     .gather = try d.createRenderPipeline(.{ .module = traced, .vertex_entry = "vs_main", .fragment_entry = "fs_gather", .color_format = .rgba16_float, .cull_mode = .none, .bindings = &all }),
                     .gloss = try d.createRenderPipeline(.{ .module = traced, .vertex_entry = "vs_gloss", .fragment_entry = "fs_gloss", .color_format = .rgba16_float, .cull_mode = .none, .bindings = &all }),
+                    .stats = try d.createRenderPipeline(.{ .module = traced, .vertex_entry = "vs_gather", .fragment_entry = "fs_stats", .color_format = .rgba16_float, .cull_mode = .none, .bindings = &all }),
                     .smooth = try d.createRenderPipeline(.{ .module = traced, .vertex_entry = "vs_main", .fragment_entry = "fs_smooth", .color_format = .rgba16_float, .cull_mode = .none, .bindings = gather_bindings[0..4] }),
-                    .finish = try d.createRenderPipeline(.{ .module = traced, .vertex_entry = "vs_filter", .fragment_entry = "fs_finish", .color_format = .rgba16_float, .cull_mode = .none, .bindings = gather_bindings[0..4] }),
+                    .finish = try d.createRenderPipeline(.{ .module = traced, .vertex_entry = "vs_finish", .fragment_entry = "fs_finish", .color_format = .rgba16_float, .cull_mode = .none, .bindings = &all }),
+                    .uniform = try d.createBuffer(.{ .size = @sizeOf(shared.Gi), .usage = .{ .uniform = true, .copy_dst = true } }),
                     .light = .{ try d.createTexture(half), try d.createTexture(half), try d.createTexture(half) },
                     .held = try d.createBuffer(.{ .size = 2 * (light_size[0] / 2) * light_size[1] * Rays.held_size, .usage = .{ .storage = true, .copy_dst = true } }),
                     .given = try d.createBuffer(.{ .size = (light_size[0] / 2) * light_size[1] * 8, .usage = .{ .storage = true, .copy_dst = true } }),
@@ -398,12 +401,24 @@ pub const Clipmap = struct {
         g.tile = r.gi.indoors.tile * @as(u32, if (rays != null) 2 else 1);
         // Each pixel's own mirror image, where rays find it.
         g.gloss_factor = if (rays != null) @max(std.math.divCeil(u32, size[0], light_size[0] / 2) catch unreachable, std.math.divCeil(u32, size[1], light_size[1]) catch unreachable) else factor;
+        // Rays look from another pixel of each square every frame, or of a strip a pixel wide only every other bit has light.
+        const turn: i32 = @intCast(c.frame & 3);
+        g.at = if (rays != null and factor == 2) .{ (turn + 1) >> 1 & 1, turn & 1 } else @splat(@intCast(factor / 2));
         if (c.last) |l| if (r.taa.last != null and l.factor == factor and std.meta.eql(l.size, size)) {
             g.history = 1;
             g.last_view_proj = @bitCast(l.view_proj);
             g.last_view_proj[3] = .{ 0, 0, l.view_proj[3][2], 0 };
             g.last_eye = .{ l.eye[0], l.eye[1], l.eye[2], 0 };
+            g.last_at = l.at;
         };
+        const at = g.at;
+        if (rays != null) {
+            d.writeBuffer(c.rooms.?.traced.?.uniform, 0, std.mem.asBytes(&g));
+            // To all others the light is what the last pass lays out.
+            g.factor = g.gloss_factor;
+            g.at = @splat(@intCast(g.factor / 2));
+            for (&g.size, size) |*to, n| to.* = @floatFromInt(std.math.divCeil(u32, n, g.factor) catch unreachable);
+        }
         d.writeBuffer(r.sky.gi.uniform, 0, std.mem.asBytes(&g));
         if (g.probe_origin[3] != 0) {
             if (!c.probes_valid or count > 0) c.dispatch(r, frame, "irradiance volume", c.probe_pipeline, groups.probes, probe_count * 6 / 64);
@@ -437,7 +452,7 @@ pub const Clipmap = struct {
         }
         pass = frame.beginRenderPass(.{ .color = .{ .texture = c.moments[slot] } });
         r.label("gi moments");
-        pass.setPipeline(c.stats_pipeline);
+        pass.setPipeline(if (traced) |x| x.stats else c.stats_pipeline);
         pass.setBindGroup(if (traced != null) groups.clean[slot][0] else groups.stats[slot]);
         pass.draw(3, 1);
         pass.end();
@@ -466,7 +481,7 @@ pub const Clipmap = struct {
             pass.draw(3, 1);
         }
         pass.end();
-        c.last = .{ .view_proj = view.view_proj, .eye = eye, .size = size, .factor = factor };
+        c.last = .{ .view_proj = view.view_proj, .eye = eye, .size = size, .factor = factor, .at = at };
         c.frame +%= 1;
     }
 
@@ -525,6 +540,7 @@ pub const Clipmap = struct {
                 const y = x.traced.?;
                 var own = gather;
                 own[0] = .{ .texture = y.light[1 - slot] };
+                own[1] = .{ .buffer = y.uniform };
                 const all = own ++ x.near.resources() ++ x.lookouts.resources() ++ rays.resources(st, r.sampler, y.held, y.given) ++ air;
                 g.rays[slot] = try d.createBindGroup(y.rays, &all);
                 g.share[slot] = try d.createBindGroup(y.share, &all);
@@ -532,13 +548,18 @@ pub const Clipmap = struct {
                 var mirror = all;
                 mirror[0] = gather[0];
                 g.mirror[slot] = try d.createBindGroup(y.gloss, &mirror);
+                var stats = all;
+                stats[0] = .{ .texture = y.light[slot] };
+                g.clean[slot][0] = try d.createBindGroup(y.stats, &stats);
                 var clean = common;
                 clean[0] = .{ .texture = y.light[slot] };
-                g.clean[slot][0] = try d.createBindGroup(c.stats_pipeline, &clean);
+                clean[1] = .{ .buffer = y.uniform };
                 clean[2] = .{ .texture = c.moments[slot] };
                 g.clean[slot][1] = try d.createBindGroup(y.smooth, clean[0..4]);
-                clean[0] = .{ .texture = y.light[2] };
-                g.clean[slot][2] = try d.createBindGroup(y.finish, clean[0..4]);
+                var finish = all;
+                finish[0] = .{ .texture = y.light[2] };
+                finish[2] = .{ .texture = c.moments[slot] };
+                g.clean[slot][2] = try d.createBindGroup(y.finish, &finish);
             };
             var stats = common;
             stats[0] = .{ .texture = c.history };

@@ -1,6 +1,6 @@
 //! Light indoors, part of the indirect light (gi.zig) and off unless a game asks: the clipmap's metre cells are wider
 //! than a wall is thick, so rooms glow with the sky outside. Within some metres of the eye this keeps cells an eighth of
-//! a metre a side instead, and wider ones round those as far as a garden goes, filled on the GPU from the triangles of
+//! a metre a side instead, and wider ones round those out to 16 m, filled on the GPU from the triangles of
 //! whatever is drawn (shaders/roombuild.slang), so a wall blocks whole. Each side of a cell that faces open air keeps the light arriving at it; rays from it read the
 //! sides they meet, so bounces add up round by round, and go on through the clipmap to the sky
 //! (shaders/roomlight.slang), and sides of one surface share what they found (shaders/roomsmooth.slang). The gather reads
@@ -25,7 +25,7 @@ const sky = @import("sky.zig");
 /// Mirrored by shaders/rooms.slang, as is the rest up to `Rooms`.
 pub const dims = [3]i32{ 128, 64, 128 };
 const cell_count = 128 * 64 * 128;
-const sides = [2]f32{ 0.125, 0.5 };
+const sides = [2]f32{ 0.125, 0.25 };
 const shift: math.Vec3 = .{ 0.047, 0.041, 0.053 };
 const cell_words = sides.len * (3 * cell_count + cell_count / 32);
 const face_capacity = 1 << 19;
@@ -251,8 +251,16 @@ pub const Rooms = struct {
             dispatch(r, frame, "rooms bricks", self.pipelines.bricks, own.bricks, cell_count / 64);
             dispatch(r, frame, "rooms faces", self.pipelines.faces, own.faces, cell_count);
         }
+        // Both boxes at once: each waits for its slowest ray. What one reads of the other's faces is this frame's or the last's.
+        var light = frame.beginComputePass();
+        r.label("rooms light");
+        light.setPipeline(self.pipelines.light[@intFromBool(r.sky.weather)]);
         for (groups.of, spent, self.boxes) |own, n, b| if (b.origin != null) {
-            dispatch(r, frame, "rooms light", self.pipelines.light[@intFromBool(r.sky.weather)], own.light, n);
+            light.setBindGroup(own.light);
+            light.dispatch(std.math.divCeil(u32, n, 64) catch unreachable);
+        };
+        light.end();
+        for (groups.of, spent, self.boxes) |own, n, b| if (b.origin != null) {
             for (self.pipelines.smooth, own.smooth) |pipeline, group| dispatch(r, frame, "rooms smooth", pipeline, group, n);
         };
         self.frame +%= 1;

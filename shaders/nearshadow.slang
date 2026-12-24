@@ -17,8 +17,13 @@ Texture2D<float4> folds;
 static const float LENGTH = 0.12;
 static const uint STEPS = 8;
 static const float THICKNESS = 0.08;
-/// Metres from the eye at which they have faded out.
+/// Metres from the eye at which they have faded out. Indoors the sun would shine through the joint of a wall and a ceiling
+/// past that, by as much as the shadow maps' bias there.
+#ifdef FOLDS
+static const float REACH = 50;
+#else
 static const float REACH = 14;
+#endif
 
 /// Pixels of the scene, along each side, to a texel of the layer.
 int perTexel() {
@@ -41,12 +46,18 @@ float seen(int2 px) {
     float dist = length(local);
     if (dist > REACH) return 1;
     float3 l = sky.sun_direction.xyz;
+    float pixel = dist / view.proj_px;
+#ifdef FOLDS
+    float3 n = planeNormal(depth, view, px, local);
+    float grown = clamp(dist / 5, 1, 4); // with the texels of the maps
+#else
     float3 n = surfaceNormal(depth, view, px, local);
+    const float grown = 1;
+#endif
     // Light that comes through a leaf from behind was never in sight.
     if (dot(n, l) <= 0) return 1;
-    float pixel = dist / view.proj_px;
     float3 start = projectRelative(view, local + n * (0.3 * pixel)).xyw;
-    float3 way = projectRelative(view, local + n * (0.3 * pixel) + l * LENGTH).xyw - start;
+    float3 way = projectRelative(view, local + n * (0.3 * pixel) + l * (LENGTH * grown)).xyw - start;
     float jitter = hash01(uint2(px), 16 + view.frame);
     for (uint k = 0; k < STEPS; k++) {
         float t = (float(k) + jitter) / float(STEPS);
@@ -55,7 +66,7 @@ float seen(int2 px) {
         if (c.z <= view.near || any(at < 0) || any(at >= int2(view.size))) break;
         float there = depth.Load(int3(at, 0));
         float over = c.z - view.near / max(there, 1e-7);
-        if (over > 0 && over < THICKNESS && dot(relativeAt(view, at, there) - local, n) > 0.5 * pixel) return smoothstep(0.6 * REACH, REACH, dist);
+        if (over > 0 && over < THICKNESS * grown && dot(relativeAt(view, at, there) - local, n) > 0.5 * pixel) return smoothstep(0.6 * REACH, REACH, dist);
     }
     return 1;
 }

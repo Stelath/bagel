@@ -726,11 +726,8 @@ pub const App = struct {
             r.baked_instances.items[slot.index] = value;
             if (!r.stale) r.device.writeBuffer(r.stream.?.instances, slot.index * @sizeOf(Instance), std.mem.asBytes(&value));
             r.cascades.invalidate();
-            // What has no voxels is not in there: a leaf falls without the light around being worked out again.
-            if (r.detail.items[r.meshes.items[slot.mesh].baked].voxels) {
-                const b = r.baked.items[r.meshes.items[slot.mesh].baked].bounds;
-                r.clipmap.moved(.{ sphereOf(b, last), sphereOf(b, value) });
-            }
+            const b = r.baked.items[r.meshes.items[slot.mesh].baked].bounds;
+            r.clipmap.moved(.{ sphereOf(b, last), sphereOf(b, value) }, r.detail.items[r.meshes.items[slot.mesh].baked].voxels);
         }
     }
 
