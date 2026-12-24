@@ -40,7 +40,7 @@ cd examples/places && zig build run -Doptimize=ReleaseFast
 
 The repository holds the code that makes them, not their models and textures (about 540 MB), so this shows bare ground, sky and water. The [places guide](examples/places/README.md) says how to make or get the rest, and how to pack a build that runs by itself.
 
-The [backyard](examples/backyard/README.md) is a house and its garden after a path-traced film, which it plays live through the film's own camera; its models too are made from a download.
+The [backyard](examples/backyard/README.md) is a house and its garden after a path-traced film, which it plays live through the film's own camera, and the [classroom](examples/classroom/README.md) a school room lit by its windows alone; their models too are made from downloads.
 
 ## Build
 
@@ -195,7 +195,7 @@ Textures can be made from code instead of downloaded: a short Zig file says how 
 | `tools/bake` | The mesh, texture and ground baker, run at build time |
 | `tools/material` | Textures from code: what a material file imports, run at build time |
 | `web` | The browser page and its host functions |
-| `examples` | [forest](examples/forest/README.md), [places](examples/places/README.md), [backyard](examples/backyard/README.md), [materials](examples/materials/README.md), [squirrel](examples/squirrel/README.md) and [minimal](examples/minimal/game.zig) with no assets |
+| `examples` | [forest](examples/forest/README.md), [places](examples/places/README.md), [backyard](examples/backyard/README.md), [classroom](examples/classroom/README.md), [materials](examples/materials/README.md), [squirrel](examples/squirrel/README.md) and [minimal](examples/minimal/game.zig) with no assets |
 
 ## Docs
 
