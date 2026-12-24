@@ -3,15 +3,16 @@ a cloth simulation has thrown into folds, hands closed round the grips of the bi
 Metres in the bike's own frame, as gear.py has it: x to the rider's left, facing -y, z up, the ground between the wheels at 0."""
 import os
 import sys
+import bmesh
 import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gear as G
-from body import Body, rotation
+from body import MAN, Body, rotation
 
 unit = lambda v: np.asarray(v, float) / np.linalg.norm(v)
-# A man of no one's looks: a mean of the project's three, somewhat strong. Or, for the job `child` by itself, a boy of five or so.
+# Or, for the job `child` by itself, a boy of five or so.
 CHILD = G.ONLY == ['child'] or G.ONLY == ['bare', 'child']
-B = G.B = Body(G.FOLDER, {f'{q}-male-child': 0.334 for q in ('caucasian', 'asian', 'african')} if CHILD else {'caucasian-male-young': 0.34, 'asian-male-young': 0.33, 'african-male-young': 0.33, 'universal-male-young-maxmuscle-averageweight': 0.45})
+B = G.B = Body(G.FOLDER, {f'{q}-male-child': 0.334 for q in ('caucasian', 'asian', 'african')} if CHILD else MAN)
 Z = B.points[:, 2]; TALL = Z[:13380].max() / 1.666  # the heights below are for the woman-man the mesh is without targets
 
 
@@ -125,9 +126,9 @@ def hand_parts(pose, side, radius):
 def smooth(a, b, x): x = np.clip((x - a) / (b - a), 0, 1); return x * x * (3 - 2 * x)
 
 
-def dressed(name, pose, off, radius, boots, short, tight=False):
+def dressed(name, pose, off, radius, boots, short, tight=False, puff=None):
     """The parts of one who rides, for wear.py: his trousers in `boots` or down to his shoes, his sleeves `short` or in his gloves; or,
-    `tight`, in short sleeves and shorts that lie against him."""
+    `tight`, in short sleeves and shorts that lie against him; or in a winged suit with `puff` of air in it."""
     end = 0.33 if boots else 0.52 if tight else 0.10; short = short or tight
     limb = G.limbs; z = Z / TALL; elbow = B.bones['lowerarm01.L'][0][0]; wrist = B.bones['wrist.L'][0][0]
     arms = ('upperarm', 'lowerarm', 'wrist', 'finger', 'metacarpal'); legs = lambda i: (limb(i).startswith(G.LEGS) and z[i] < 1.07 or z[i] < 1.045 and abs(B.points[i, 0]) < 0.24 and not limb(i).startswith(arms)) and end - 0.06 * tight < z[i]; sleeve = elbow - (0.06 if tight else 0.035)
@@ -136,9 +137,9 @@ def dressed(name, pose, off, radius, boots, short, tight=False):
     ease_leg = lambda i: 0.008 + 0.022 * smooth(0.97, 0.80, z[i]) - 0.012 * smooth(end + 0.15, end + 0.03, z[i]) + 0.006 * smooth(0.93, 0.97, z[i])
     ease_top = lambda i: (0.007 + 0.017 * smooth(0.95, 1.1, z[i])) * (1 - arm(i)) + arm(i) * (0.025 - 0.019 * cuff(i))
     if tight: ease_leg, ease_top = (lambda i: 0.0045), (lambda i: 0.0055 + 0.004 * smooth(0.95, 1.05, z[i]) * smooth(1.25, 1.10, z[i]))
-    trousers = G.garment('trousers', legs, pose, ease_leg, lambda p: max(smooth(0.985, 1.015, p[2] / TALL), 0.8 * smooth(end + 0.05, end + 0.02, p[2] / TALL), 0.35 if tight else 0), 1.6, 0.0 if tight else 0.15, 1, bend=3, mass=0.35, trims=[((0, 0, end * TALL), (0, 0, -1))] if tight else ())
-    top = G.garment('top', trunk, pose, ease_top, lambda p: max(smooth(0.95, 0.92, p[2] / TALL), smooth(1.41, 1.44, p[2] / TALL) * (abs(p[0]) < 0.13), 0.35 if tight else 0 if short else 0.9 * smooth(wrist - 0.03, wrist - 0.012, abs(p[0]))), 1.3, 0.0 if tight else 0.12, 1, bend=0.4, trims=[((B.bones['lowerarm01.L'][0] - along * (elbow - sleeve) * 1.4) * [s, 1, 1], along * [s, 1, 1]) for s in (1, -1) for along in [unit(B.bones['lowerarm01.L'][0] - B.bones['upperarm01.L'][0])]] if short else ())
-    parts = dict(trousers=trousers, top=top)
+    if puff is None: trousers = G.garment('trousers', legs, pose, ease_leg, lambda p: max(smooth(0.985, 1.015, p[2] / TALL), 0.8 * smooth(end + 0.05, end + 0.02, p[2] / TALL), 0.35 if tight else 0), 1.6, 0.0 if tight else 0.15, 1, bend=3, mass=0.35, trims=[((0, 0, end * TALL), (0, 0, -1))] if tight else ())
+    if puff is None: top = G.garment('top', trunk, pose, ease_top, lambda p: max(smooth(0.95, 0.92, p[2] / TALL), smooth(1.41, 1.44, p[2] / TALL) * (abs(p[0]) < 0.13), 0.35 if tight else 0 if short else 0.9 * smooth(wrist - 0.03, wrist - 0.012, abs(p[0]))), 1.3, 0.0 if tight else 0.12, 1, bend=0.4, trims=[((B.bones['lowerarm01.L'][0] - along * (elbow - sleeve) * 1.4) * [s, 1, 1], along * [s, 1, 1]) for s in (1, -1) for along in [unit(B.bones['lowerarm01.L'][0] - B.bones['upperarm01.L'][0])]] if short else ())
+    parts = dict(trousers=trousers, top=top) if puff is None else dict(suit=suit(pose, puff))
     posed = B.posed(pose)
     for side in 'LR': parts[f'glove_{side}'] = hand_parts(pose, side, radius)
     used, faces = G.cut('body', lambda i: G.BONE[i] == '' or (z[i] > 1.36 and abs(B.points[i, 0]) < 0.12) or limb(i) in ('head', 'neck03', 'neck02', 'neck01') or limb(i).startswith(('jaw', 'oris', 'levator', 'risorius', 'temporalis', 'orbicularis', 'oculi', 'special', 'eye', 'tongue')))
@@ -161,6 +162,26 @@ def dressed(name, pose, off, radius, boots, short, tight=False):
     G.save(name, **parts, **{f'bone_{k}': dict(points=v) for k, v in bones.items()})
 
 
+def suit(pose, puff):
+    """suit.py's suit on one in `pose`, blown up by `puff`: held at neck, wrists and ankles, and for the rest thrown about by the limbs in it."""
+    cut = np.load(f'{G.OUT}/suit_cut.npz'); G.clear(); G.collider(pose); o = G.mesh('suit', cut['points'], cut['triangles']); wrist, way = cut['cuff']; way = unit(way); neck, hem = float(cut['neck']), float(cut['hem'])
+    b = bmesh.new(); b.from_mesh(o.data); bmesh.ops.join_triangles(b, faces=b.faces[:], angle_face_threshold=0.7, angle_shape_threshold=0.7)
+    # The planes across the wrists would go through the legs as well.
+    for at, out, mine in [((0, 0, neck), (0, 0, 1), lambda x: True), ((0, 0, hem), (0, 0, -1), lambda x: True)] + [(wrist * [s, 1, 1], way * [s, 1, 1], lambda x, s=s: x * s > wrist[0] - 0.12) for s in (1, -1)]:
+        some = {v for v in b.verts if mine(v.co.x)}; bmesh.ops.bisect_plane(b, geom=[*some] + [q for g in (b.edges, b.faces) for q in g if some.issuperset(q.verts)], plane_co=at, plane_no=out, dist=0.003, clear_outer=True)
+    b.to_mesh(o.data); b.free()
+    for q in o.data.polygons: q.use_smooth = True
+    p = np.array([v.co[:] for v in o.data.vertices]); own = [i for i in range(13380) if not G.limbs(i).startswith(('head', 'finger', 'metacarpal', 'toe'))]; limb = np.array([G.limbs(i).startswith(('upperarm', 'lowerarm', 'wrist')) + 2 * G.limbs(i).startswith(G.LEGS) for i in own]) * np.sign(B.points[own, 0] + 1e-9)
+    # Each point goes with the nearest of every limb and the trunk, the nearer the more.
+    kinds = [np.array(own)[limb == k] for k in np.unique(limb)]; who, share = [], []
+    for k in kinds:
+        far = np.concatenate([np.linalg.norm(q[:, None] - B.points[k], axis=2) for q in np.array_split(p, 40)]); who.append(k[far.argmin(1)]); share.append(1 / (far.min(1) + 0.004) ** 4)
+    share = np.array(share) / sum(share); o.shape_key_add(name='rest')
+    for k in range(1, G.KEYS + 1): m = B.moves(pose, k / G.KEYS); m = sum(s[:, None, None] * m[w] for s, w in zip(share, who)); G.keyed(o, k, np.einsum('nij,nj->ni', m[:, :, :3], p) + m[:, :, 3])
+    G.straight(); cuff = lambda q: (np.abs(q[0]) * way[0] + q[2] * way[2]) - (wrist[0] * way[0] + wrist[2] * way[2])
+    return G.draped(o, lambda q: max(smooth(neck - 0.05, neck - 0.02, q[2]), smooth(hem + 0.05, hem + 0.015, q[2]), smooth(-0.05, -0.015, cuff(q))), 1.5, puff, 2, 0.25, 0.18)
+
+
 EYES = np.mean([B.points[[i for q in B.groups[f'helper-{s}-eye'] for i in q]].mean(0) for s in 'lr'], 0)
 print('height', Z[:13380].max().round(3))
 # The middle of each bike's left grip and the way it runs outwards, its pegs, and how thick its grips are, as gear.py makes them.
@@ -168,8 +189,8 @@ MOTO, CYCLE = dict(bars=G.grip_at('moto'), radius=0.0185, pegs=((0.21, 0.09, 0.3
 ROAD = dict(bars=(np.array([0.155, -0.452, 0.941]), np.array([1, 0.06, 0.0])), radius=0.0172, elbow=(0.45, 0.55, -0.72))
 POSES = dict(
     road_ride=(((30, 14, 12), 42, (0, 0.17, 1.035)), ROAD | dict(pegs=((0.115, 0.17, 0.283), (-0.115, -0.17, 0.273)))),
-    # Stood over the frame, both feet down.
-    road_stand=(((12, 8, 6), 14, (0, 0.06, 0.905)), ROAD | dict(pegs=((0.17, -0.02, 0.0), (-0.16, 0.05, 0.0)), knee=(0.25, -1, 0.3))),
+    # Stood over the frame, his weight on the foot that is down, the other on its pedal.
+    road_stand=(((9, 6, 4), 8, (0.05, 0.04, 0.90)), ROAD | dict(pegs=((0.27, -0.06, 0.0), (-0.115, -0.17, 0.273)), knee=(0.12, -1, 0.3))),
     moto_up=(((26, 16, 14), 40, (0, 0.24, 1.11)), MOTO),
     moto_sat=(((8, 9, 9), 16, (0, 0.10, 1.035)), MOTO | dict(elbow=(0.8, 0.6, -0.1))),
     # Sat or stood further back, arms long: for shots from his own head, which wear.py leaves out.
@@ -180,19 +201,22 @@ POSES = dict(
     # He sits on the frame before the man and holds on to the bars' middle.
     child=(((10, 8, 6), 14, (0, -0.05, 0.77)), dict(bars=((0.125, -0.40, 1.034), (1, 0.05, 0.02)), radius=0.0150, pegs=((0.10, -0.22, 0.50), (-0.10, -0.22, 0.50)), knee=(0.7, -1, 0.3))))
 DOWN, HIP, HELD = ((0.20, 0.05, -0.97), (0.05, -0.28, -0.95)), ((0.62, 0.30, -0.72), (-0.68, -0.42, -0.50)), ((0.42, -0.62, 0.66), (-0.05, -0.30, 0.95))
-def free(upper, lower, leg, toes, head, open_=False):
+def free(upper, lower, leg, toes, head):
     """One whose limbs go the ways given, for his left ones, his face turned up by `head`."""
     pose = {'neck02': [((1, 0, 0), -head * 0.5)], 'head': [((1, 0, 0), -head * 0.5)]}
     for side in 'LR':
-        flip = np.array([1 if side == 'L' else -1, 1, 1]); pose |= {} if open_ else closed(side, 0.019)[0]; pose |= {f'upperarm01.{side}': tuple(np.array(upper) * flip), f'lowerarm01.{side}': tuple(np.array(lower) * flip), f'upperleg01.{side}': tuple(np.array(leg) * flip), f'lowerleg01.{side}': tuple(np.array(leg) * flip), f'foot.{side}': tuple(np.array(toes) * flip)}
+        flip = np.array([1 if side == 'L' else -1, 1, 1]); pose |= closed(side, 0.019)[0]; pose |= {f'upperarm01.{side}': tuple(np.array(upper) * flip), f'lowerarm01.{side}': tuple(np.array(lower) * flip), f'upperleg01.{side}': tuple(np.array(leg) * flip), f'lowerleg01.{side}': tuple(np.array(leg) * flip), f'foot.{side}': tuple(np.array(toes) * flip)}
     return pose, np.zeros(3)
 
 
-FREE = dict(suit_fly=((0.80, 0.06, -0.60), (0.84, -0.04, -0.54), (0.27, 0.02, -0.96), (0.10, -0.45, -0.9), 58), suit_stand=((0.46, 0.04, -0.88), (0.34, -0.20, -0.92), (0.07, -0.02, -0.99), (0.15, -1, -0.45), -14), hung=((0.42, -0.52, -0.74), (-0.72, -0.52, 0.34), (0.04, 0.0, -1.0), (0.1, -1, -0.5), 6))
+FREE = dict(suit_fly=((0.80, 0.06, -0.60), (0.84, -0.04, -0.54), (0.27, 0.02, -0.96), (0.10, -0.45, -0.9), 58), suit_stand=((0.36, 0.16, -0.90), (-0.05, -0.42, -0.90), (-0.045, -0.02, -0.99), (0.20, -1, -0.45), -22), hung=((0.42, -0.52, -0.74), (-0.72, -0.52, 0.34), (-0.03, 0.0, -1.0), (0.1, -1, -0.5), 10))
 STANDING = dict(stand_down=(DOWN, DOWN, 8.0), stand_hip=(HIP, DOWN, -14.0), stand_up=(DOWN, HELD, 4.0), stand_both=(HELD, HELD, 0.0))
 if __name__ == '__main__':
     bare = 'bare' in G.ONLY  # no clothes: a look at the poses
     for job in [n for n in G.ONLY if n != 'bare'] or [n for n in POSES if n != 'child'] + list(STANDING) + list(FREE):
-        body, bike = POSES[job] if job in POSES else (None, dict(radius=0.021)); pose, off = astride(*body, toes=0.05, **bike) if body else free(*FREE[job], job == 'hung') if job in FREE else upright(*STANDING[job]); print(job, 'eyes', (B.frames(pose)['head'][:, :3] @ EYES + B.frames(pose)['head'][:, 3] + off).round(3), flush=True)
+        body, bike = POSES[job] if job in POSES else (None, dict(radius=0.021)); pose, off = astride(*body, toes=0.05, **bike) if body else free(*FREE[job]) if job in FREE else upright(*STANDING[job]); print(job, 'eyes', (B.frames(pose)['head'][:, :3] @ EYES + B.frames(pose)['head'][:, 3] + off).round(3), flush=True)
+        # Arms crossed, he holds on to the straps of his harness.
+        if job == 'hung':
+            for side, s in (('L', 1), ('R', -1)): pose = holding(pose, side, (-0.075 * s, -0.215 - 0.035 * (s < 0), 1.355 - 0.03 * s), (0, -0.1, -1), 0.012, (0.8 * s, -0.1, -0.6), 0)
         if bare: used, faces = G.cut('body', lambda i: True); p, n, t = covering(B.posed(pose)[used], faces, 0, 0); G.save(f'bare_{job}', body=dict(points=p + off, normals=n, triangles=t, rest=p))
-        else: dressed(job, pose, off, bike['radius'], job.startswith('moto'), job == 'cycle_tee', job.startswith('road'))
+        else: dressed(job, pose, off, bike['radius'], job.startswith('moto'), job == 'cycle_tee', job.startswith('road'), dict(suit_fly=6.0, suit_stand=0.0).get(job))

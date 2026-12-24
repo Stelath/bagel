@@ -58,37 +58,53 @@ def moving(name, group, keep, pose, ease, levels):
         tmp = mesh('t', p, faces); s = tmp.modifiers.new('s', 'SUBSURF'); s.levels = s.render_levels = levels
         if o is None:
             m = bpy.data.meshes.new_from_object(tmp.evaluated_get(bpy.context.evaluated_depsgraph_get())); o = bpy.data.objects.new(name, m); bpy.context.scene.collection.objects.link(o); o.shape_key_add(name='rest')
-        else:
-            q = evaluated(tmp)[0]; key = o.shape_key_add(name=f'k{k}'); key.data.foreach_set('co', q.ravel())
-            for j in range(1, KEYS + 1):
-                key.value = 1.0 if j == k else 0.0; key.keyframe_insert('value', frame=1 + j * MOVE / KEYS)
-            key.value = 0; key.keyframe_insert('value', frame=1)
+        else: keyed(o, k, evaluated(tmp)[0])
         bpy.data.objects.remove(tmp)
-    # Shape keys go in straight lines from one to the next.
+    straight(); return o
+
+
+def keyed(o, k, points):
+    """Has `o` at `points` when it is `k` of KEYS on its way."""
+    key = o.shape_key_add(name=f'k{k}'); key.data.foreach_set('co', np.asarray(points).ravel())
+    for j in range(1, KEYS + 1):
+        key.value = 1.0 if j == k else 0.0; key.keyframe_insert('value', frame=1 + j * MOVE / KEYS)
+    key.value = 0; key.keyframe_insert('value', frame=1)
+
+
+def straight():
+    """Shape keys go in straight lines from one to the next."""
     for action in bpy.data.actions:
         for layer in getattr(action, 'layers', []):
             for strip in layer.strips:
                 for bag in strip.channelbags:
                     for curve in bag.fcurves:
                         for point in curve.keyframe_points: point.interpolation = 'LINEAR'
-    return o
+
+
+def collider(pose):
+    bpy.context.scene.frame_start, bpy.context.scene.frame_end = 1, MOVE + SETTLE
+    under = moving('body', 'helper-tights', lambda i: True, pose, lambda i: 0.004, 1)
+    under.modifiers.new('c', 'COLLISION'); under.collision.thickness_outer = 0.004; under.collision.cloth_friction = 12
 
 
 def garment(name, keep, pose, ease, pins, stiff, puff, levels=2, bend=0.6, mass=0.25, trims=()):
     """Cloth over the body, thrown into folds by moving into `pose`; `pins(p)` is how much of point `p` goes with the body; cut off beyond
     each of `trims`, a point at rest and the way that falls away."""
-    clear(); scene = bpy.context.scene; scene.frame_start, scene.frame_end = 1, MOVE + SETTLE
-    under = moving('body', 'helper-tights', lambda i: True, pose, lambda i: 0.004, 1)
-    under.modifiers.new('c', 'COLLISION'); under.collision.thickness_outer = 0.004; under.collision.cloth_friction = 12
+    clear(); collider(pose)
     o = moving(name, 'helper-tights', keep, pose, ease, levels)
     b = bmesh.new(); b.from_mesh(o.data)
     for at, way in trims: bmesh.ops.bisect_plane(b, geom=b.verts[:] + b.edges[:] + b.faces[:], plane_co=at, plane_no=way, dist=0.002, clear_outer=True); bmesh.ops.remove_doubles(b, verts=[v for v in b.verts if v.is_boundary], dist=0.005)
-    b.to_mesh(o.data); b.free(); rest = np.array([v.co[:] for v in o.data.vertices])
+    b.to_mesh(o.data); b.free(); return draped(o, pins, stiff, puff, levels, bend, mass)
+
+
+def draped(o, pins, stiff, puff, levels, bend, mass):
+    """The cloth `o` as it falls when its keys have run."""
+    scene = bpy.context.scene; rest = np.array([v.co[:] for v in o.data.vertices])
     group = o.vertex_groups.new(name='pin'); held = 0
     for i, p in enumerate(rest):
         w = pins(p)
         if w > 0: group.add([i], w, 'REPLACE'); held += 1
-    assert held, f'nothing holds the {name} up'
+    assert held, f'nothing holds the {o.name} up'
     c = o.modifiers.new('cloth', 'CLOTH'); s = c.settings
     s.quality = 6; s.mass = mass; s.air_damping = 2
     s.tension_stiffness = s.compression_stiffness = 30 * stiff; s.shear_stiffness = 12 * stiff; s.bending_stiffness = bend * stiff; s.bending_damping = 0.6
@@ -102,7 +118,7 @@ def garment(name, keep, pose, ease, pins, stiff, puff, levels=2, bend=0.6, mass=
     p, n, t = evaluated(o)
     # Where each point was at rest, for the weave: the same modifiers on the cloth as it was cut.
     o.modifiers.remove(o.modifiers['cloth']); scene.frame_set(1); r = evaluated(o)[0]
-    print(name, len(t), 'triangles', p.min(0).round(2), p.max(0).round(2), flush=True)
+    print(o.name, len(t), 'triangles', p.min(0).round(2), p.max(0).round(2), flush=True)
     return dict(points=p, normals=n, triangles=t, rest=r)
 
 

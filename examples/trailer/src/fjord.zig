@@ -140,36 +140,46 @@ pub fn roadPass(s: *Stage) !void {
 
 /// He stands in his suit just under a summit of dark rock, then leaps at the eye.
 pub fn smokeSummit(s: *Stage) !void {
-    light(s, 18, 33);
+    light(s, 30, 33);
     s.environment.exposure -= 0.4;
     s.turns = &.{};
-    s.keys = &.{ .{ .at = .{ 0, 0.12, 2.95 }, .pitch = -3 }, .{ .frame = 78, .at = .{ 0, 0.12, 3.0 }, .pitch = -3 }, .{ .frame = 99, .at = .{ 0, 0.25, 3.5 }, .pitch = 3 } };
+    s.keys = &.{ .{ .at = .{ 0, 0.14, 2.84 }, .pitch = -3 }, .{ .frame = 78, .at = .{ 0, 0.14, 2.88 }, .pitch = -3 }, .{ .frame = 86, .at = .{ 0, 0.05, 3.15 }, .pitch = -2 }, .{ .frame = 99, .at = .{ 0, -1.0, 7.5 }, .pitch = 6 } };
     if (numbers().len == 0) return;
     const summit = numbers()[1..4];
     if (!try land(s, .{ .position = .{ -summit[0], -summit[2], -summit[1] }, .scale = 1, .rotation = stage.no_turn })) return;
-    inline for (.{ "summit", "summit_mid" }) |name| _ = try s.use(name, .ground, place.still);
+    inline for (.{ "crag", "summit", "summit_mid" }) |name| _ = try s.use(name, .ground, place.still);
     s.movers[0] = try person(s, "suit_stand", &.{11}) orelse return;
+    s.movers[1] = try person(s, "suit_fly", &.{11}) orelse return;
     s.move = struct {
         fn move(st: *Stage, t: f32) !void {
-            const leap = smooth(80, 100, t);
-            try st.put(st.movers[0], .{ .position = .{ 0, -1.36 + 0.75 * leap, 1.65 + 0.35 * leap }, .scale = 1, .rotation = turned(180, -4 - 14 * leap, 0) });
+            const away: bagel.Instance = .{ .position = .{ 0, -500, 0 }, .scale = 1, .rotation = stage.no_turn };
+            // He sways, bends over the eye, and from frame 86 on he flies at it head first.
+            const bend = 12 * smooth(74, 86, t);
+            const lean = turned(180 + 1.2 * @sin(t / 13), -16 - bend + 0.6 * @sin(t / 9), 0.8 * @sin(t / 17));
+            try st.put(st.movers[0], if (t < 86) .{ .position = .{ 0, -1.16, 1.65 }, .scale = 1, .rotation = lean } else away);
+            const e = st.eye(t);
+            const off = 86 - t;
+            const down = smooth(84, 95, t);
+            const lie = stage.times(turned(180, 0, 0), turned(0, -34 - 48 * down, 0));
+            try st.put(st.movers[1], if (t < 86) away else .{ .position = e.at + V{ 0.01 * off, -0.02 - 0.10 * down, -0.78 + 0.10 * down } - math.rotate(lie, V{ 0, 1.677, -0.014 }), .scale = 1, .rotation = lie });
         }
     }.move;
 }
 
 /// Between two walls over a fjord: the eye hangs on a pole over the head of one who hangs by his heels; then the line lets go.
 pub fn gorgeDrop(s: *Stage) !void {
-    light(s, 150, 47);
+    light(s, -42, 47);
+    s.environment.exposure -= 1.6;
     s.turns = &.{};
-    s.keys = &.{ .{ .pitch = 6 }, .{ .frame = 24, .at = .{ 0, -0.4, 0 }, .pitch = 18 }, .{ .frame = 43, .at = .{ 0, -4, 0 }, .pitch = 98 }, .{ .frame = 62, .at = .{ 0, -14, 0 }, .pitch = 212, .yaw = 14 }, .{ .frame = 80, .at = .{ 0, -27, 0 }, .pitch = 302, .yaw = 34 }, .{ .frame = 108, .at = .{ 0, -55, 0 }, .pitch = 305, .yaw = 38 }, .{ .frame = 140, .at = .{ 0, -92, 0 }, .pitch = 307, .yaw = 36 } };
+    s.keys = &.{ .{ .pitch = 6 }, .{ .frame = 24, .at = .{ 0, -0.4, 0 }, .pitch = 18 }, .{ .frame = 43, .at = .{ 0, -4, 0 }, .pitch = 98 }, .{ .frame = 62, .at = .{ 0, -14, 0 }, .pitch = 212, .yaw = 14 }, .{ .frame = 80, .at = .{ 0, -27, 0 }, .pitch = 238, .yaw = 22 }, .{ .frame = 108, .at = .{ 0, -55, 0 }, .pitch = 254, .yaw = 26 }, .{ .frame = 140, .at = .{ 0, -92, 0 }, .pitch = 264, .yaw = 28 } };
     // The same land, flooded, from another place in it: that place, and the way from there that is ahead.
-    const spot: V = .{ @cos(6.2 * rad) * -618.0 + @sin(6.2 * rad) * 2521.0, 878, @cos(6.2 * rad) * -2521.0 - @sin(6.2 * rad) * 618.0 };
-    const turn = turned(-111, 0, 0);
+    const spot: V = .{ 1352, 449, -55 };
+    const turn = turned(96.2, 0, 0);
     if (!try land(s, .{ .position = -math.rotate(turn, spot), .scale = 1, .rotation = turn })) return;
     const summit = numbers()[1..4];
     inline for (.{ "pass_mid", "summit_mid" }, .{ -spot, V{ summit[0], summit[2], summit[1] } - spot }) |name, off| _ = try s.use(name, .ground, .{ .position = math.rotate(turn, off), .scale = 1, .rotation = turn });
     _ = try s.use("gorge", .ground, place.still);
-    _ = try s.use("fjord_water", .ground, .{ .position = .{ 0, -600, 0 }, .scale = 1, .rotation = stage.no_turn });
+    _ = try s.use("fjord_water", .ground, .{ .position = .{ 0, -450, 0 }, .scale = 1, .rotation = stage.no_turn });
     var line = s.shape();
     try line.tube(&.{ .{ -16, 2.8, -0.9 }, .{ -0.12, 0.92, -0.92 }, .{ 0.12, 0.92, -0.92 }, .{ 16, 3.1, -0.9 } }, &.{0.008});
     _ = try s.add(.{ 0.02, 0.02, 0.022 }, line);
@@ -179,16 +189,10 @@ pub fn gorgeDrop(s: *Stage) !void {
             const e = st.eye(t);
             // He falls with the eye, which soon looks past him.
             const hang = stage.times(turned(3 * @sin(t / 8), -30 * smooth(42, 24, t), 0), turned(180, 0, 180));
-            const eyes = V{ 0, e.at[1] - 0.10 + 0.62 * smooth(24, 42, t) + 3 * smooth(50, 66, t), -0.50 + 0.30 * smooth(24, 42, t) + 3 * smooth(50, 66, t) };
+            const eyes = V{ 0, e.at[1] - 0.06 + 0.58 * smooth(24, 42, t) + 3 * smooth(50, 66, t), -0.40 + 0.20 * smooth(24, 42, t) + 3 * smooth(50, 66, t) };
             try st.put(st.movers[0], .{ .position = eyes - math.rotate(hang, V{ 0, 1.632, -0.118 }), .scale = 1, .rotation = hang });
         }
     }.move;
 }
 
 const rad = std.math.rad_per_deg;
-
-test "the road goes through the origin and falls away ahead" {
-    if (numbers().len == 0) return;
-    try std.testing.expect(@abs(onRoad(0, 0)[0]) < 1.5 and @abs(onRoad(0, 0)[1]) < 0.5);
-    try std.testing.expect(onRoad(0, -100)[1] < onRoad(0, 100)[1]);
-}

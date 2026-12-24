@@ -72,6 +72,12 @@ pub fn sunAt(right: f32, up: f32) struct { latitude: f32, hour: f32 } {
     return .{ .latitude = -std.math.asin(std.math.clamp(north / @cos(turn), -1, 1)) / rad, .hour = 12 + turn / rad / 15 };
 }
 
+/// Seconds an action camera (f/2.8 at ISO 100) opens for at exposure value `ev`: next to nothing in the sun, and where it is dark
+/// no more than 1/60, for which it turns up its gain.
+pub fn shutter(ev: f32) f32 {
+    return @min(2.8 * 2.8 * @exp2(-ev), 1.0 / 60.0);
+}
+
 test "the camera passes through its keys and looks where they say" {
     const keys = [_]Key{ .{ .at = .{ 1, 2, 3 }, .yaw = 90 }, .{ .frame = 10, .at = .{ 4, 5, 6 }, .pitch = 90 } };
     const a = eye(&keys, &.{}, 0);
@@ -99,6 +105,11 @@ test "a sun asked for is where it was asked" {
         const got: V = .{ -@sin(turn), @cos(s.latitude * rad) * @cos(turn), @sin(s.latitude * rad) * @cos(turn) };
         try expectNear(.{ @cos(to[1] * rad) * @sin(to[0] * rad), @sin(to[1] * rad), -@cos(to[1] * rad) * @cos(to[0] * rad) }, got);
     }
+}
+
+test "a sunlit shot is sharp and a dark one smears" {
+    try std.testing.expect(shutter(15) < 1.0 / 2000.0);
+    try std.testing.expectEqual(@as(f32, 1.0 / 60.0), shutter(5));
 }
 
 fn expectNear(want: V, got: V) !void {

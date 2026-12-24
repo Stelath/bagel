@@ -4,6 +4,7 @@ const std = @import("std");
 const bagel = @import("bagel");
 const shots = @import("shots.zig");
 const Stage = @import("stage.zig").Stage;
+const camera = @import("camera.zig");
 
 /// The film's frame, and whether time runs.
 var frame: f32 = 0;
@@ -34,8 +35,6 @@ pub fn init(app: *bagel.App) !void {
     app.setQuality(.native);
     // The voxels that stand in for what is small know nothing of a finish, such as snow, and make a car a bush.
     app.setEffects(.{ .shadows = true, .soft_shadows = true, .voxel_switch_px = 3 });
-    // All four sun shadow maps every frame: redrawn in turns, a rider's shadow trails him by up to three frames.
-    app.renderer.shadows.cache = false;
     app.camera.near = 0.03;
 }
 
@@ -91,9 +90,10 @@ fn build(app: *bagel.App, i: usize) !*Stage {
     const shot = shots.all[i];
     const known: []const [4]f32 = std.mem.bytesAsSlice([4]f32, turns[0 .. turns.len / 16 * 16]);
     s.* = .{ .app = app, .a = a, .shot = shot, .number = i, .turns = if (known.len >= shots.frames) known[shot.from..shots.end(i)] else &.{} };
-    s.environment.lens = .{ .distortion = shot.bend, .glare = 0.02, .shutter = 1.0 / 90.0, .corner_softness = 0.8 };
+    s.environment.lens = .{ .distortion = shot.bend, .glare = 0.02, .corner_softness = 0.6 };
     s.environment.tone_curve = .agx_contrast;
     s.environment.grade.saturation = 1.1;
     try shot.build(s);
+    s.environment.lens.shutter = camera.shutter(s.environment.exposure);
     return s;
 }

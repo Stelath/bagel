@@ -292,17 +292,27 @@ def hand(d, skin, nail):
     m = smooth(0.0, 0.06, least([along - 2.42, 2.93 - along, 0.85 - np.abs(ang)])) * own; h += 0.0004 * m; p = p + d['normals'] * h[:, None]; q = {**d, 'points': p, 'normals': facing(p, t)}; k = m[t].mean(1) > 0.5; return [plain({**q, 'triangles': t[~k]}, skin, 0.12), plain({**q, 'triangles': t[k]}, nail, 0.12)]
 
 
-def wing(edge, trail, seed, thick=0.085, cells=8, slack=0.0, n=241, m=81):
-    """A panel of a winged suit blown up by the wind: from points `edge` along a limb to `trail` along where it ends, in cells between its ribs."""
-    along = lambda q, u: np.stack([np.interp(u, np.linspace(0, 1, len(q)), np.array(q, float)[:, k]) for k in range(3)], -1); u, v = np.meshgrid(np.linspace(0, 1, n), np.linspace(0, 1, m), indexing='ij'); a, b = along(edge, u), along(trail, u); mid = a + (b - a) * v[..., None]; du, dv = np.gradient(mid, axis=0), np.gradient(mid, axis=1); up = unit(np.cross(du, dv) + 1e-12); up *= np.sign((up * [0, 1, 0]).sum(-1).mean() or 1)
-    rib = np.abs(np.sin(np.pi * cells * u)) ** 0.55; foil = 2.9 * (np.sqrt(np.clip(v, 0, 1)) * 0.52 * (1 - v) + 0.10 * v * (1 - v)); r = lambda k: cv2.resize(lumps(256, [(9, 1), (22, 0.5)], seed + k), (m, n), interpolation=cv2.INTER_CUBIC); out = []
-    long = np.linalg.norm(np.gradient(mid, axis=1), axis=-1).sum(1).max()
-    for k, s in enumerate((1, -1)):
-        h = thick * foil * (0.62 + 0.38 * rib) + 0.0035 * r(k) * np.sqrt(np.clip(4 * v * (1 - v), 0, 1)) * (0.4 + rib) + 0.004 * smooth(0.75, 0.95, v) * smooth(1.0, 0.97, v) * np.sin(u * 2 * np.pi * cells * 3); sag = slack * np.sin(np.pi * v) * (np.sin(u * 17 + 2 * v) + 0.6 * np.sin(u * 41 + 1.0)); p = mid + up * (s * (h * 0.55 + 0.002) + thick * 0.18 * foil + sag)[..., None]
-        i = np.arange(n * m).reshape(n, m); t = np.concatenate([np.stack([i[:-1, :-1], i[1:, :-1], i[1:, 1:]], -1).reshape(-1, 3), np.stack([i[:-1, :-1], i[1:, 1:], i[:-1, 1:]], -1).reshape(-1, 3)]); p = p.reshape(-1, 3); nn = facing(p, t)
-        if ((nn * up.reshape(-1, 3)).sum(1).mean() > 0) != (s > 0): t, nn = t[:, ::-1], -nn
-        out.append((turned_(p), turned_(nn), np.stack([u.ravel(), v.ravel()], 1), t))
-    return out
+def suited(d, joints, front, back):
+    """A winged suit, its pictures laid on from ahead and from behind."""
+    r, t = d['rest'], d['triangles']; f = np.cross(r[t[:, 1]] - r[t[:, 0]], r[t[:, 2]] - r[t[:, 0]]); ahead = f[:, 1] < 0
+    uv = np.stack([r[:, 0] / SUIT[0] + 0.5, 1 - r[:, 2] / SUIT[1]], 1); return [(turned_(d['points']), turned_(d['normals']), uv, t[k], m) for k, m in ((ahead, front), (~ahead, back))]
+
+
+SUIT = (1.30, 1.65)
+def suit(j, base, second, third, words=None):
+    """The picture of one side of it: `j` a body's joints at rest. Dark along the arms, dark seams from the neck to the feet, ribs sewn across the wings."""
+    s = Sheet(*SUIT, 4096, 4096); x, z = np.abs(s.u - SUIT[0] / 2), SUIT[1] - s.v; shoulder, elbow, wrist, hip, knee, ankle = j[:6]
+    def off(line):
+        best = np.full(x.shape, 9.0, np.float32)
+        for a, b in zip(line, line[1:]): a, b = np.array(a)[[0, -1]], np.array(b)[[0, -1]]; w = b - a; t = np.clip(((x - a[0]) * w[0] + (z - a[1]) * w[1]) / (w @ w), 0, 1); best = np.minimum(best, np.hypot(x - a[0] - t * w[0], z - a[1] - t * w[1]))
+        return best
+    s.c[:] = base; arm = off([shoulder + [0, 0, 0.02], elbow, wrist]); s.paint(s.within(0.055 - arm), third); s.paint(s.within(0.008 - arm), second); s.paint(s.within(0.030 - off([shoulder + [-0.03, 0, 0.03], shoulder + [0.02, 0, -0.03]])), second)
+    side = [(0.065, 1.52), (0.070, 1.30), (0.075, 1.02), (0.155, 0.80), (0.135, 0.50)]; inner = off(side); s.paint(s.within(0.009 - inner), second); zip_ = off([(0.022, 1.12), (0.030, 0.90)]); s.paint(s.within(0.007 - zip_), second)
+    s.weave(0.0009, 0.00003)
+    for d in (inner - 0.013, arm - 0.012, arm - 0.056, x, zip_ - 0.010): s.seam(d, 0.0007)
+    s.seam(np.where(x > 0.17, np.abs(np.mod(0.75 * x + 0.66 * z, 1 / 7) - 1 / 14), 1.0), 0.0010); s.seam(np.where((z < 0.80) & (x < 0.17), np.abs(np.mod(x, 1 / 18) - 1 / 36), 1.0), 0.0010)
+    if words: s.words(words, (SUIT[0] / 2 - 0.105, SUIT[1] - 1.235), 0.050, (0.72, 0.72, 0.70))
+    s.h += 0.0010 * s.noise([(14, 1), (5, 0.5)], 51); s.c *= (1 + 0.05 * s.noise([(40, 1), (9, 0.4)], 52))[..., None]; s.r[:] = 0.60; return s
 
 
 def band(d, centre, axis, wide, off=0.004, thick=0.003, n=120):
@@ -389,13 +399,12 @@ def coarser(part, cell=0.009):
     return p[first], n[first], uv[first], t, SMALLER[id(m)][1]
 
 
-def worn(name, gear, legs, arms, body, gloves, feet, head=None, size=1.0, only=False, far=False, more=(), tucked=False):
+def worn(name, gear, legs, arms, body, gloves, feet, head=None, size=1.0, only=False, far=False, more=(), apart=False):
     """One who rides: `legs`, `arms` and `body` pictures, `gloves` the back, palm and pads, `feet` what the feet are in, `head` its kind and paints; `size` of helmet
-    and shoes; `only` the head; `more` parts besides; his shirt `tucked` in.
+    and shoes; `only` the head; `apart` the head as a file of its own, NAME_head; `more` parts besides, for one without trousers and shirt all he wears.
     Its materials, in this order: trousers, sleeves, shirt, glove, palm, pads, then feet and, if there is a head, tube, skin and helmet."""
     j = gear['bone_rest']['points']
-    if tucked: top = gear['top']; top['triangles'] = top['triangles'][top['rest'][top['triangles']].mean(1)[:, 2] > 1.0]
-    parts = lower(gear['trousers'], j, legs) + upper(gear['top'], j, arms, body)
+    parts = lower(gear['trousers'], j, legs) + upper(gear['top'], j, arms, body) if 'top' in gear else []
     for s in 'LR': parts += hand(gear[f'glove_{s}'], *gloves) if len(gloves) == 2 else glove(gear[f'glove_{s}'], *gloves, 1 if s == 'L' else -1)
     if 'legs' in gear: d = gear['legs']; parts.append(plain({**d, 'triangles': d['triangles'][d['rest'][d['triangles']].mean(1)[:, 2] < 0.60]}, Look.skin, 0.12))
     if 'arms' in gear:
@@ -416,10 +425,10 @@ def worn(name, gear, legs, arms, body, gloves, feet, head=None, size=1.0, only=F
         if 'badge' in lid: q = lid['badge']; parts.append((turned_(go['move'](q['points'])), turned_(go['spin'](q['normals'])), np.stack([0.5 + q['rest'][:, 0] / 0.13, 0.5 - (q['rest'][:, 2] - 0.0745) / 0.13], 1), q['triangles'], peak))
         parts += ([plain(lid['peak'], peak, 0.5, **go)] if 'peak' in lid else []) + [plain(lid['lens'], lens, 0.25, **go), plain(lid['frame'], frame, 0.3, **go)] + [plain(lid[k], m, 0.06, **go) for k, m in dict(foam=Look.foam, liner=Look.liner, trim=Look.trim, bolts=Look.steel, strings=Look.trim).items() if k in lid]
         if strap: s = lid['strap']; q = s['rest']; u = 0.5 - np.arctan2(q[:, 0], q[:, 1] - 0.08) / (2 * np.pi); band = {**s, 'points': go['move'](s['points']), 'normals': go['spin'](s['normals'])}; parts.append(laid(band, strap, np.ones(len(s['triangles']), bool), np.stack([u, (0.5 - (q[:, 2] - 0.001 - 0.10 * np.clip(q[:, 1], 0, 1)) / 0.05) / 8], 1)))
-    parts += more
-    if only: parts = parts[was:]
-    if far: parts = [coarser(q) for q in parts]
-    order = list(dict.fromkeys(id(q[4]) for q in parts)); glb.write(f'{OUT}/{name}.glb', parts); print(name, sum(len(q[3]) for q in parts), 'triangles', {k: order.index(id(m)) for k, m in dict(skin=Look.skin, face=Look.face).items() if id(m) in order})
+    files = [(name + '_head', parts[was:]), (name, parts[:was] + list(more))] if apart else [(name, parts[was:] if only else parts + list(more))]
+    for name, parts in files:
+        if far: parts = [coarser(q) for q in parts]
+        order = list(dict.fromkeys(id(q[4]) for q in parts)); glb.write(f'{OUT}/{name}.glb', parts); print(name, sum(len(q[3]) for q in parts), 'triangles', {k: order.index(id(m)) for k, m in dict(skin=Look.skin, face=Look.face).items() if id(m) in order})
 
 
 if __name__ == '__main__':
@@ -434,33 +443,27 @@ if __name__ == '__main__':
     if wants('night_seat', 'night_leap', 'night_first'):
         looks = (leg('work', ink, (0.05, 0.05, 0.055), (0.2, 0.2, 0.2)).done(), sleeve('camo', (0.012, 0.012, 0.014), (0.13, 0.135, 0.145), (0.040, 0.042, 0.047)).done(), trunk('camo', (0.012, 0.012, 0.014), (0.13, 0.135, 0.145), (0.040, 0.042, 0.047), 'BAGEL', 'HIGH AIR').done(), gloves(red, (0.05, 0.05, 0.052), white, ink), boots(coal, (0.05, 0.05, 0.053), (0.10, 0.10, 0.10)))
         lid = lambda kind: (kind, shell_paint(coal, (0.055, 0.058, 0.065), teal, 'BAGEL', '61'), hard(coal), hard(ink, 0.4), strap_print(ink, teal), gold)
-        worn('night_seat', G('moto_sat'), *looks, lid('open')); worn('night_leap', G('moto_up'), *looks, lid('full')); worn('night_first', G('moto_back'), *looks); worn('night_head', G('moto_back'), *looks, lid('full'), only=True)
+        worn('night_seat', G('moto_sat'), *looks, lid('open'), apart=True); worn('night_leap', G('moto_up'), *looks, lid('full')); worn('night_first', G('moto_back'), *looks); worn('night_head', G('moto_back'), *looks, lid('full'), only=True)
     if wants('blue_leap', 'blue_ride'):
         looks = (leg('race', (0.045, 0.05, 0.065), (0.012, 0.055, 0.30), white).done(), sleeve('race', (0.33, 0.34, 0.35), (0.012, 0.055, 0.30), white, 'BAGEL').done(), trunk('race', (0.33, 0.34, 0.35), (0.012, 0.055, 0.30), white, 'BAGEL').done(), gloves((0.45, 0.45, 0.44), coal, (0.012, 0.055, 0.30), ink))
         lid = ('full', shell_paint(white, (0.02, 0.22, 0.10), (0.012, 0.055, 0.30), 'BAGEL', '25'), hard(white), hard(ink, 0.4), strap_print(ink, white), blue); worn('blue_leap', G('moto_up'), *looks, boots((0.42, 0.42, 0.41), (0.50, 0.50, 0.48), (0.012, 0.055, 0.30)), lid); worn('blue_ride', G('cycle_up'), *looks, shoes(coal, Look.pale, white), lid)
-    if wants('sand_ride'): worn('sand_ride', G('cycle_tee'), leg('jeans', (0.045, 0.050, 0.060), ink, ink).done(), sleeve('plain', (0.62, 0.62, 0.60), white, white).done(), trunk('plain', (0.62, 0.62, 0.60), white, white).done(), gloves(coal, (0.05, 0.05, 0.05), white, ink), shoes(coal, Look.gum, white), ('open', shell_paint(coal, ink, (0.10, 0.10, 0.11), 'BAGEL', ''), hard(coal), hard(ink, 0.4), strap_print(ink, orange), gold))
-    if wants('child_ride'): worn('child_ride', G('child'), leg('jeans', (0.04, 0.05, 0.08), ink, ink).done(), sleeve('plain', ink, ink, ink).done(), trunk('plain', (0.62, 0.33, 0.02), ink, ink, 'BAGEL').done(), gloves(coal, (0.05, 0.05, 0.05), white, ink), shoes(red, Look.pale, white), ('open', shell_paint((0.60, 0.44, 0.27), (0.40, 0.10, 0.02), ink, '', ''), hard((0.45, 0.12, 0.02)), hard(ink, 0.4), strap_print(ink, white), smoke), size=0.86)
+    if wants('sand_ride'): worn('sand_ride', G('cycle_tee'), leg('jeans', (0.045, 0.050, 0.060), ink, ink).done(), sleeve('plain', (0.62, 0.62, 0.60), white, white).done(), trunk('plain', (0.62, 0.62, 0.60), white, white).done(), gloves(coal, (0.05, 0.05, 0.05), white, ink), shoes(coal, Look.gum, white), ('open', shell_paint(coal, ink, (0.10, 0.10, 0.11), 'BAGEL', ''), hard(coal), hard(ink, 0.4), strap_print(ink, orange), gold), apart=True)
+    if wants('child_ride'): worn('child_ride', G('child'), leg('jeans', (0.04, 0.05, 0.08), ink, ink).done(), sleeve('plain', ink, ink, ink).done(), trunk('plain', (0.62, 0.33, 0.02), ink, ink, 'BAGEL').done(), gloves(coal, (0.05, 0.05, 0.05), white, ink), shoes(red, Look.pale, white), ('open', shell_paint((0.60, 0.44, 0.27), (0.40, 0.10, 0.02), ink, '', ''), hard((0.45, 0.12, 0.02)), hard(ink, 0.4), strap_print(ink, white), smoke), size=0.86, apart=True)
     if wants('ochre_first'): worn('ochre_first', G('cycle_back'), leg('race', (0.42, 0.10, 0.012), (0.10, 0.02, 0.01), (0.60, 0.42, 0.03), pad=white).done(), sleeve('race', white, navy, orange, 'BAGEL').done(), trunk('race', white, navy, orange, 'BAGEL').done(), gloves(white, navy, ink, navy), shoes(coal, Look.gum, white))
     if wants('red_first'): worn('red_first', G('cycle_back'), leg('work', ink, coal, white).done(), sleeve('bands', (0.32, 0.012, 0.010), white, white).done(), trunk('plain', (0.32, 0.012, 0.010), white, white).done(), gloves(coal, (0.05, 0.05, 0.05), white, (0.25, 0.25, 0.25)), shoes((0.50, 0.13, 0.015), Look.pale, white))
     # The road, the air over it and the gap in the rock: glasses and round helmets.
     helm = lambda kind, base, second, third, words: (kind, shell_paint(base, second, third, words, ''), sticker(base, words) if kind == 'round' else None, hard(ink, 0.3), None, tinted((0.05, 0.05, 0.055), metal=0.5)); bare = (Look.skin, Look.nail)
     for name in ('road_ride', 'road_stand'):
-        if wants(name): worn(name, G(name), leg('plain', (0.012, 0.035, 0.17), navy, white).done(), sleeve('plain', (0.014, 0.045, 0.22), white, white).done(), trunk('plain', (0.014, 0.045, 0.22), white, (0.30, 0.31, 0.32), 'BAGEL').done(), bare, shoes((0.45, 0.45, 0.44), Look.rubber, white), helm('road', ink, coal, (0.16, 0.16, 0.17), ''))
-    for name, slack in (('suit_fly', 0.0), ('suit_stand', 0.016)):
+        if wants(name): worn(name, G(name), leg('plain', (0.012, 0.035, 0.17), navy, white).done(), sleeve('plain', (0.014, 0.045, 0.22), white, white).done(), trunk('plain', (0.014, 0.045, 0.22), white, (0.30, 0.31, 0.32), 'BAGEL').done(), bare, shoes((0.45, 0.45, 0.44), Look.rubber, white), helm('road', ink, coal, (0.16, 0.16, 0.17), ''), apart=True)
+    for name in ('suit_fly', 'suit_stand'):
         if wants(name):
-            g = G(name); sky, dark = (0.014, 0.21, 0.58), (0.012, 0.014, 0.020); w, h = 1.05, 1.05; s = Sheet(w, h, 4096, 4096); s.c[:] = sky; s.paint(s.within(0.055 - s.v), dark); s.paint(s.within(s.v - h + 0.035), dark); s.weave(0.0009, 0.00003); s.h += 0.0010 * s.noise([(26, 1), (9, 0.5)], 51); s.c *= (1 + 0.05 * s.noise([(40, 1), (9, 0.4)], 52))[..., None]; s.r[:] = 0.62
-            for k in range(1, 8): s.seam(s.u - k * w / 8)
-            cloth, more = s.done(), []; q = {k: g[f'bone_line_{k}']['points'] for k in 'LR'}
-            for i, k in enumerate('LR'):
-                shoulder, elbow, wrist, hip, knee, ankle = q[k]; out = hip - q['RL'[i]][3]; out = unit(out); side = lambda a, d: a + out * d; pit = shoulder + (hip - shoulder) * 0.20
-                more += [(*p, cloth) for p in wing([pit + (shoulder - pit) * 0.7, shoulder * 0.45 + elbow * 0.55, elbow, wrist * 0.8 + elbow * 0.2, wrist], [side(hip * 0.75 + pit * 0.25, 0.05), side(hip, 0.09), side(hip * 0.45 + knee * 0.55, 0.10), side(knee, 0.10), side(knee, 0.16) * 0.62 + wrist * 0.38], 60 + i, slack=slack)]
-            mid = (q['L'][3] + q['R'][3]) / 2; l, r = q['L'], q['R']; more += [(*p, cloth) for p in wing([l[5], l[4], l[3] * 0.8 + l[4] * 0.2, mid + (l[4] - l[3]) * 0.12, r[3] * 0.8 + r[4] * 0.2, r[4], r[5]], [l[5] * 0.98 + r[5] * 0.02, l[5] * 0.8 + r[5] * 0.2, l[5] * 0.62 + r[5] * 0.38, (l[5] + r[5]) / 2, l[5] * 0.38 + r[5] * 0.62, l[5] * 0.2 + r[5] * 0.8, l[5] * 0.02 + r[5] * 0.98], 70, thick=0.10, slack=slack)]
-            worn(name, g, leg('plain', sky, dark, dark).done(), sleeve('bands', sky, dark, white).done(), trunk('plain', sky, dark, white, 'BAGEL', 'HIGH AIR').done(), gloves(ink, coal, white, ink), shoes(coal, Look.rubber, white), helm('round', (0.010, 0.27, 0.13), ink, (0.010, 0.27, 0.13), 'BAGEL'), more=more, tucked=True)
+            g = G(name); sky, dark = (0.006, 0.16, 0.56), (0.010, 0.011, 0.014); j = g['bone_rest']['points']; cloth = suited(g['suit'], j, *(suit(j, sky, dark, (0.008, 0.30, 0.60), w).done() for w in ('BAGEL', None)))
+            worn(name, g, None, None, None, gloves(ink, coal, white, ink), shoes(sky, Look.rubber, dark), helm('round', (0.010, 0.27, 0.13), ink, (0.010, 0.27, 0.13), 'BAGEL'), more=cloth, apart=name == 'suit_stand')
     if wants('hung'):
         g = G('hung'); s = Sheet(0.4, 0.4, 1024, 1024); s.c[:] = (0.012, 0.045, 0.26); s.paint(s.within(0.0018 - np.abs(np.mod(s.u, 0.02) - 0.010)), white); s.weave(0.0016, 0.0002); web = s.done(); more = []; mid = (g['bone_line_L']['points'][3] + g['bone_line_R']['points'][3]) / 2
         for k in 'LR': hip, knee = g[f'bone_line_{k}']['points'][3:5]; more.append(band(g['trousers'], hip * 0.72 + knee * 0.28, knee - hip + np.array([0, 0, 0.10 if k == 'L' else 0.10]), 0.060))
-        waist = band(g['top'], mid + [0, 0, 0.13], (0, 0, 1), 0.075, 0.006); more.append(waist); front = mid + [0, -0.17, 0.0]; more += [ribbon([[front + [w, 0.02 - 0.03 * np.sin(np.pi * t), 0.20 - 0.30 * t] for t in np.linspace(0, 1, 16)] for w in np.linspace(-0.013, 0.013, 3)], 0.006), *(ball(front + [0, -0.012, z], (0.016, 0.006, 0.026)) for z in (0.02, 0.10))]
-        worn('hung', g, leg('work', (0.030, 0.030, 0.033), coal, coal).done(), sleeve('plain', ink, ink, ink).done(), trunk('plain', ink, ink, (0.3, 0.3, 0.3), None, 'BAGEL').done(), bare, shoes(coal, Look.rubber, orange), helm('round', ink, ink, (0.45, 0.45, 0.43), 'BAGEL'), more=[plain(d, web if i < 4 else Look.steel, 0.1) for i, d in enumerate(more)])
+        more += [ribbon([[[np.interp(t, (0, 0.62, 1), (0.10, 0.075, 0.115)) * s + w, np.interp(t, (0, 0.3, 0.62, 0.9, 1), (-0.15, -0.20, -0.215 - 0.035 * (s > 0), -0.12, 0.0)), 1.08 + 0.42 * t] for t in np.linspace(0, 1, 40)] for w in np.linspace(-0.02, 0.02, 3)], 0.004) for s in (1, -1)]; waist = band(g['top'], mid + [0, 0, 0.13], (0, 0, 1), 0.075, 0.006); more.append(waist); front = mid + [0, -0.17, 0.0]; more += [ribbon([[front + [w, 0.02 - 0.03 * np.sin(np.pi * t), 0.20 - 0.30 * t] for t in np.linspace(0, 1, 16)] for w in np.linspace(-0.013, 0.013, 3)], 0.006), *(ball(front + [0, -0.012, z], (0.016, 0.006, 0.026)) for z in (0.02, 0.10))]
+        worn('hung', g, leg('work', (0.030, 0.030, 0.033), coal, coal).done(), sleeve('plain', ink, ink, ink).done(), trunk('plain', ink, ink, (0.3, 0.3, 0.3), None, 'BAGEL').done(), bare, shoes(coal, Look.rubber, orange), helm('round', ink, ink, (0.45, 0.45, 0.43), 'BAGEL'), more=[plain(d, web if i < 6 else Look.steel, 0.1) for i, d in enumerate(more)])
     # Those who watch: two outfits for each way to stand.
     if wants('crowd'):
         bare = (Look.skin, Look.skin, Look.skin); tone = lambda c: (sleeve('plain', c, c, c).done(), trunk('plain', c, c, c).done())

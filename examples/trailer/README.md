@@ -18,11 +18,11 @@ Space stops and starts the film; the arrows go a shot back or on. `--view N` is 
 | --- | --- |
 | `alps.py` | The snowed-in range and its closer pieces, from survey heights as square numpy arrays |
 | `gear.py`, then `dress.py` | People in winter clothes, what a skier sees of himself, skis and poles, a sledge, a pack; those who ride and their machines |
-| `rider.py`, then `wear.py` | Those who ride, stand by, fly and hang: a body posed on its machine, hands closed on the grips, cloth thrown into folds; then their helmets, glasses, boots, prints, wings and harness |
+| `suit.py`, `rider.py`, then `wear.py` | Those who ride, stand by, fly and hang: a body posed on its machine, hands closed on the grips, cloth thrown into folds; then their helmets, glasses, boots, prints, wings and harness |
 | `laden.py` | The snow on firs and rocks, and lumps to throw; `test_laden.py` tests it |
 | `lot.py` | The ramps, the lot they stand on, its crane, stands, cars and clutter |
 | `earth.py` | Dirt and ochre earth to ride on, the hills about it, and where its plants grow (`earth.bin`), from survey heights |
-| `fjord.py` | A road along the side of a deep valley, a summit, two walls over a fjord, the land round them, and where the road and its plants are (`fjord.bin`), from survey heights |
+| `fjord.py` | A road along the side of a deep valley, a summit, a bay in a wall of rock over a fjord, the land round them, and where the road and its plants are (`fjord.bin`), from survey heights |
 
 The range's closer pieces are 160 m across. Their middles, in metres east and south of the range's, are where `src/snow.zig` has its shots:
 
