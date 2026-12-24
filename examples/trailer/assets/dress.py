@@ -203,9 +203,26 @@ def printed(dark, pale, ink, words=None):
     c = np.roll(c, n // 2, 1) * (1 + 0.10 * cv2.resize(SCUFF, (n, n)))[..., None]; weave = np.tile(np.indices((4, 4)).sum(0) % 4 < 2, (n // 4, n // 4)); return {'color': glb.png(glb.srgb(c * (0.9 + 0.2 * weave)[..., None])), 'roughness': 0.9}
 
 
+def reach(gear, to=(0.10, 0.62, -0.02)):
+    """His arms made straight from the bars back past his eye, as they look to one who leans over them; `to` outwards, back and up."""
+    j = gear['jacket']; rest, p, normals = j['rest'], j['points'].copy(), j['normals'].copy(); o = gear['joints']['points']; gear = dict(gear)
+    def towards(a, b):
+        v = np.cross(a, b); c = float(a @ b); k = np.array([[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]]); return np.eye(3) + k + k @ k / (1 + c)
+    for k, side in enumerate((1, -1)):
+        arm = np.flatnonzero(rest[:, 0] * side > 0.2); q = rest[arm]; mid = q.mean(0); axis = np.linalg.svd((q - mid)[::7], full_matrices=False)[2][0]; axis *= np.sign(axis[0] * side); u = (q - mid) @ axis; u = (u - u.min()) / np.ptp(u)
+        steps = np.linspace(0, 1, 15); line = np.array([p[arm][np.abs(u - c) < 0.05].mean(0) for c in steps]); fit = [np.polyfit(steps, line[:, i], 5) for i in range(3)]; at = lambda c: np.stack([np.polyval(f, c) for f in fit], -1)
+        c = np.linspace(0, 1, 41); way = np.gradient(at(c), axis=0); long = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(at(c), axis=0), axis=1))]); way /= np.linalg.norm(way, axis=1, keepdims=True)
+        new = -np.float64((to[0] * side, to[1], to[2])); new /= np.linalg.norm(new); wrist = at(1.0); turns = np.array([towards(w, new) for w in way]); b = np.clip((u * 40).round().astype(int), 0, 40)
+        p[arm] = np.einsum('nij,nj->ni', turns[b], p[arm] - at(c)[b]) + wrist - 1.45 * (long[-1] - long[b])[:, None] * new; normals[arm] = np.einsum('nij,nj->ni', turns[b], normals[arm])
+        # The fist goes about the bar with it.
+        g = dict(gear[f'glove_{"LR"[k]}']); hold = (o[4 + k] + o[6 + k]) / 2; a = np.arctan2(new[2], -new[1]) - np.arctan2(way[-1][2], -way[-1][1]); m = np.array([[1, 0, 0], [0, np.cos(a), np.sin(a)], [0, -np.sin(a), np.cos(a)]])
+        shift = lambda v: (v - hold) @ m.T + hold; g['points'], g['normals'] = shift(g['points']), g['normals'] @ m.T; gear[f'glove_{"LR"[k]}'] = g; p[arm] += shift(wrist) - wrist
+    return {**gear, 'jacket': {**j, 'points': p.astype(np.float32), 'normals': normals.astype(np.float32)}}
+
+
 def rider(name, gear, trousers, jersey, sleeves, gloves, boots, *head):
     """One who rides; without a `head` he is the one who looks, of whom only arms and legs are in the way."""
-    out = lambda r: np.abs(r[:, 0]) > 0.235; gear = {**gear, 'jacket': calm(gear['jacket']), 'trousers': calm(gear['trousers'])}; front = lambda r: r[:, 1] < 0.02; wide = 1.0 if 'roughness' in sleeves else 0.06
+    out = lambda r: np.abs(r[:, 0]) > 0.235; gear = {**gear, 'jacket': calm(gear['jacket']), 'trousers': calm(gear['trousers'])}; gear = gear if head else reach(gear); front = lambda r: r[:, 1] < 0.02; wide = 1.0 if 'roughness' in sleeves else 0.06
     glb.write(f'{OUT}/{name}.glb', [part(gear['trousers'], trousers), part(gear['jacket'], sleeves, wide, keep=out)] + ([part(gear['jacket'], jersey, wide, keep=lambda r: ~out(r) & front(r), side=1), part(gear['jacket'], sleeves, wide, keep=lambda r: ~out(r) & ~front(r))] if head else []) + [q for s in 'LR' for q in (part(gear[f'glove_{s}'], gloves), part(gear[f'boot_{s}'], boots))] + (helmeted(gear, *head) if head else []))
 
 
@@ -236,11 +253,12 @@ if __name__ == '__main__':
     for n, g in (('leap', stand), ('seat', sit)):
         rider(f'night_{n}', g, black, camo_front, camo, made((0.20, 0.010, 0.012), 'hide', 0.75), made((0.02, 0.02, 0.022), 'hide', 0.45), coal, made((0.012, 0.16, 0.16), 'hard', 0.25), made((0.4, 0.02, 0.015), 'hard', 0.4), mirror)
     rider('blue_leap', stand, cloth(0.05, 0.055, 0.07), pale_front, pale, made((0.5, 0.5, 0.5), 'hide', 0.6), made((0.45, 0.45, 0.44), 'hide', 0.45), white, made((0.02, 0.22, 0.10), 'hard', 0.25), made((0.02, 0.02, 0.022), 'hard', 0.4), smoke)
-    bone, char = cloth(0.52, 0.51, 0.48), made((0.02, 0.02, 0.022), 'hide', 0.5)
+    smoothest = {**made((0.52, 0.51, 0.48)), 'color': glb.png(glb.srgb(np.full((64, 64, 3), (0.52, 0.51, 0.48), np.float32)))}
+    bone, char = cloth(0.52, 0.51, 0.48), made((0.02, 0.02, 0.022), 'hide', 0.75)
     wearer('bone', skier, bone, bone, made((0.55, 0.55, 0.53), 'hide', 0.6), None)
     rider('sand_leap', stand, black, cloth(0.50, 0.44, 0.37), cloth(0.50, 0.44, 0.37), char, char, coal, coal, black, smoke)
-    rider('child_seat', sit, black, cloth(0.52, 0.27, 0.02), black, char, char, made((0.50, 0.40, 0.30), 'hard', 0.3), made((0.45, 0.12, 0.02), 'hard', 0.3), black, smoke)
+    rider('child_seat', sit, black, cloth(0.52, 0.27, 0.02), black, char, char, made((0.72, 0.55, 0.36), 'hard', 0.3), made((0.45, 0.12, 0.02), 'hard', 0.3), black, smoke)
     rider('night_first', sit, black, camo_front, camo, made((0.20, 0.010, 0.012), 'hide', 0.75), char)
     glb.write(f'{OUT}/night_torso.glb', [part(sit['jacket'], black, keep=lambda r: np.abs(r[:, 0]) <= 0.235)] + helmeted(sit, coal, coal, black, smoke))
-    rider('ochre_first', stand, cloth(0.40, 0.11, 0.015), bone, bone, made((0.55, 0.55, 0.53), 'hide', 0.6), char)
-    rider('red_first', stand, black, bone, bone, char, char)
+    rider('ochre_first', stand, cloth(0.40, 0.11, 0.015), smoothest, smoothest, made((0.55, 0.55, 0.53), 'hide', 0.6), char)
+    rider('red_first', stand, black, smoothest, smoothest, char, char)

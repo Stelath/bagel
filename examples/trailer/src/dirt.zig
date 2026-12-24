@@ -52,12 +52,12 @@ fn under(e: V, turn: math.Quat) bagel.Instance {
     return .{ .position = e - math.rotate(turn, V{ 0, 1.66, -0.05 }), .scale = 1, .rotation = turn };
 }
 const moto: Machine = .{ .ends = .{ "_steer", "_front", "_rear" }, .bars = .{ 0, 1.006, -0.353 }, .front = .{ 0, -0.661, -0.387 }, .rear = .{ 0, 0.335, 0.74 }, .radius = 0.335, .up = .{ 0, 0.20, 0.32 }, .sat = .{ 0, 0.115, 0.155 } };
-const cycle: Machine = .{ .ends = .{ "_steer", "_wheel", "_wheel" }, .bars = .{ 0, 0.95, -0.372 }, .front = .{ 0, -0.578, -0.283 }, .rear = .{ 0, 0.372, 0.565 }, .radius = 0.372, .up = .{ 0, 0.134, 0.331 }, .sat = .{ 0, 0.034, 0.181 } };
+const cycle: Machine = .{ .ends = .{ "_steer", "_wheel", "_wheel" }, .bars = .{ 0, 0.95, -0.372 }, .front = .{ 0, -0.578, -0.283 }, .rear = .{ 0, 0.372, 0.565 }, .radius = 0.372, .up = .{ 0, 0.061, 0.211 }, .sat = .{ 0, -0.043, 0.056 } };
 
 /// What assets/earth.py wrote of its pieces, in this order: for each six numbers, 384 by 384 heights over 120 m and its plants.
 const Piece = enum { jump, hump, edge, trail, ochre };
 const relief align(4) = @embedFile("earth").*;
-const plants = [_][]const u8{ "karoo_l", "karoo_m", "karoo_s", "oak", "tree", "bush_a", "bush_c", "grass_large_b", "grass_mid_a", "hay_d", "hay_e", "rock_a", "rock_b", "stone", "flower_c" };
+const plants = [_][]const u8{ "karoo_l", "karoo_m", "karoo_s", "oak", "tree", "bush_a", "bush_c", "grass_large_b", "grass_mid_a", "hay_d", "hay_e", "rock_a", "rock_b", "stone", "flower_c", "van", "truck", "car_white", "car_dark", "pebble_a", "pebble_b", "pebble_c" };
 const samples = 384;
 /// The heights of the piece the shot stands on.
 var ground: []const f32 = &.{};
@@ -83,7 +83,8 @@ fn earth(s: *Stage, piece: Piece) !bool {
     const soil: bagel.Finish = .{ .vary = 2.5, .specular = 0.5, .cloth_roughness = 4 };
     if (!try s.use(@tagName(piece), .ground, place.still)) return false;
     try s.app.setFinish((try s.model(@tagName(piece))).?, 0, soil);
-    if (piece != .ochre) try s.app.setFinish((try s.model(@tagName(piece))).?, 1, .{ .vary = 1.7, .specular = 0.5 });
+    if (piece != .ochre) try s.app.setFinish((try s.model(@tagName(piece))).?, 1, .{ .vary = 1.7, .specular = 0.12 });
+    if (piece == .edge) try s.app.setFinish((try s.model("edge")).?, 2, .{ .specular = 0.4 });
     const turn = turned(-at[5], 0, 0);
     _ = try s.use("hills", .ground, .{ .position = -math.rotate(turn, V{ at[2], at[3], at[4] }), .scale = 1, .rotation = turn });
     var rest = all[i + 6 + samples * samples ..][0 .. 6 * @as(usize, @intFromFloat(at[1]))];
@@ -118,26 +119,23 @@ fn ride(s: *Stage, comptime aside: Line, comptime level: Height, count: usize, f
 
 /// Feet at a broken lip of red earth, a field shaped for riding far below.
 pub fn dirtEdge(s: *Stage) !void {
-    s.sun(100, 22, .clear);
-    s.keys = &.{ .{ .pitch = -32 }, .{ .frame = 71, .at = .{ 0, 0, -0.35 }, .pitch = -34 } };
+    s.environment.atmosphere.mie_scattering = 25e-6;
+    s.sun(-112, 34, .clear);
+    s.environment.exposure -= 0.2;
+    s.environment.grade.saturation = 1.35;
+    s.environment.grade.power = @splat(1.2);
+    s.keys = &.{ .{ .at = .{ 0, 0, 0.1 }, .pitch = -47 }, .{ .frame = 71, .at = .{ 0, 0, -0.15 }, .pitch = -49 } };
     if (!try earth(s, .edge)) return;
     s.lean = turned(0, 8, 0);
-    inline for (.{ "bone_legs", "bone_left", "bone_right" }, .{ 0, -24, 24 }) |part, out| _ = try s.use(part, .body, .{ .position = @splat(0), .scale = 1, .rotation = turned(out, if (out == 0) 0 else -34, 0) });
-    // A line someone sprayed across the way to the edge.
-    var paint = s.shape();
-    try paint.sheet(60, 4, {}, struct {
-        fn at(_: void, u: f32, v: f32) V {
-            const x = -0.42 + 1.05 * u;
-            const z = -0.98 - 0.10 * u + (v - 0.5) * (0.055 + 0.03 * stage.noise(40 * u, 3)) * smooth(0, 0.06, u) * smooth(1, 0.94, u);
-            return .{ x, height(x, z) + 0.012 + 0.006 * stage.noise(30 * u, 9 * v), z };
-        }
-    }.at);
-    _ = try s.add(.{ 0.55, 0.035, 0.02 }, paint);
+    inline for (.{ "bone_legs", "bone_left", "bone_right" }, .{ 0, -24, 24 }) |part, out| _ = try s.use(part, .body, .{ .position = .{ 0, 0.20, -0.10 }, .scale = 1, .rotation = turned(out, if (out == 0) 0 else -34, 0) });
 }
 
 /// Up an ochre ridge below a cliff on a downhill bike.
 pub fn ochreRidge(s: *Stage) !void {
-    s.sun(60, 50, .{ .cloud_cover = 0.6, .cloud_depth = 10, .cloud_height = 1300, .cloud_thickness = 500 });
+    s.sun(12, 60, .{ .cloud_cover = 0.6, .cloud_depth = 10, .cloud_height = 1300, .cloud_thickness = 500 });
+    s.environment.exposure -= 1.0;
+    s.environment.grade.saturation = 1.25;
+    s.environment.grade.power = @splat(1.2);
     if (!try earth(s, .ochre)) return;
     const W = struct {
         const pace = 0.26;
@@ -148,15 +146,20 @@ pub fn ochreRidge(s: *Stage) !void {
             try cycle.put(st, 0, rolling(aside, height, -pace * t), pace * t, 5 * @sin(t / 7), true);
         }
     };
-    try ride(s, W.aside, height, 18, 0, W.pace, .{ 0, 1.46, -0.10 }, .{ .pitch = -6 });
+    try ride(s, W.aside, height, 18, 0, W.pace, .{ 0, 1.46, 0.08 }, .{ .pitch = -6 });
     if (try cycle.add(s, "ochre_cycle", "ochre_first", 0)) s.move = W.move;
 }
 
 /// Behind one who jumps off a hill, turns over backwards and rides on down the far side.
 pub fn hillJump(s: *Stage) !void {
-    s.sun(-40, 16, .{ .cirrus = 0.7 });
+    // A pale evening sky, and hills that fade into it.
+    s.environment.atmosphere.mie_scattering = 60e-6;
+    s.sun(-105, 26, .{ .cirrus = 0.4, .cirrus_cover = 1 });
+    s.environment.exposure -= 0.35;
+    s.environment.grade.saturation = 1.3;
+    s.environment.grade.power = .{ 1.16, 1.12, 1.06 };
     s.turns = &.{};
-    s.keys = &.{ .{ .at = .{ -0.8, 3.4, 3 }, .pitch = -9 }, .{ .frame = 33, .at = .{ -1.0, 8.6, -12 }, .pitch = -7, .yaw = 2 }, .{ .frame = 63, .at = .{ -0.4, 11.5, -23 }, .pitch = -22, .yaw = 4 }, .{ .frame = 100, .at = .{ 0, 9.5, -35 }, .pitch = -31, .yaw = 3 } };
+    s.keys = &.{ .{ .at = .{ -0.8, 3.0, -1 }, .pitch = -2 }, .{ .frame = 26, .at = .{ -1.2, 6.6, -14 }, .pitch = 0, .roll = 3 }, .{ .frame = 38, .at = .{ -1.4, 8.4, -18 }, .pitch = -1, .yaw = 4, .roll = 5 }, .{ .frame = 63, .at = .{ -1.0, 9.6, -25 }, .pitch = -16, .yaw = 2, .roll = 6 }, .{ .frame = 83, .at = .{ 0.4, 6.0, -36.5 }, .pitch = -22, .roll = 5 }, .{ .frame = 100, .at = .{ 0.4, 5.0, -44 }, .pitch = -24, .roll = 4 } };
     if (!try earth(s, .jump) or !try moto.add(s, "blue_moto", "blue_leap", 0)) return;
     s.move = struct {
         fn aside(z: f32) f32 {
@@ -167,15 +170,15 @@ pub fn hillJump(s: *Stage) !void {
             const land = 88.0;
             const edge = -23.2;
             const far = -46;
-            const pace = (edge - far) / (land - lift);
-            const z = if (t < lift) edge + 0.5 * (lift - t) else if (t < land) edge - pace * (t - lift) else far - 0.42 * (t - land);
+            const z = if (t < lift) edge + 0.5 * (lift - t) else if (t < land) edge + (far - edge) * std.math.pow(f32, (t - lift) / (land - lift), 1.6) else far - 0.42 * (t - land);
             var at = rolling(aside, height, z);
             if (t >= lift and t < land) {
                 const u = (t - lift) / (land - lift);
                 const low = height(aside(edge), edge);
                 const end = height(aside(far), far);
-                at.position = .{ aside(z), low + (end - low) * u + 20 * u * (1 - u), z };
-                at.rotation = turned(0, 36 + (360 - 36 - 4) * smooth(-0.15, 0.95, u), 10 * @sin(std.math.pi * u));
+                at.position = .{ aside(z), low + (end - low) * u + 32 * u * (1 - u), z };
+                // Nose up at first, on his back in the middle, and the bike thrown sideways on the way.
+                at.rotation = turned(62 * smooth(0, 0.16, u) * smooth(0.95, 0.45, u), 36 + 110 * smooth(-0.1, 0.42, u) + (360 - 146 - 4) * smooth(0.3, 0.98, u), 10 * @sin(std.math.pi * u));
             }
             try moto.put(st, 0, at, 0.5 * t, 0, true);
         }
@@ -185,6 +188,9 @@ pub fn hillJump(s: *Stage) !void {
 /// Up a dirt jump on a red bike, over it, and along the ridge behind another.
 pub fn bikeRidge(s: *Stage) !void {
     s.sun(30, 32, .{ .cirrus = 1, .cirrus_cover = 0.6 });
+    s.environment.exposure -= 0.5;
+    s.environment.grade.saturation = 1.5;
+    s.environment.grade.power = @splat(1.2);
     if (!try earth(s, .hump)) return;
     const W = struct {
         const pace = 0.24;
@@ -213,6 +219,10 @@ pub fn bikeRidge(s: *Stage) !void {
 /// Down a stony path on a bike with a child before him, seen from a pole ahead of his bars.
 pub fn dryTrail(s: *Stage) !void {
     s.sun(4, 48, .clear);
+    // The sun is in the picture, and what matters has its back to it.
+    s.environment.exposure -= 1.9;
+    s.environment.grade.saturation = 1.5;
+    s.environment.grade.power = @splat(1.3);
     s.turns = &.{};
     if (!try earth(s, .trail)) return;
     const W = struct {
@@ -227,7 +237,7 @@ pub fn dryTrail(s: *Stage) !void {
             // The way he goes is the other one.
             at.rotation = stage.times(at.rotation, turned(180, 0, 4 * @sin(t / 9)));
             try cycle.put(st, 0, at, pace * t, 5 * @sin(t / 9), true);
-            try st.put(st.movers[5], .{ .position = on(at, .{ 0, 0.40, 0.02 }, stage.no_turn).position, .scale = 0.62, .rotation = at.rotation });
+            try st.put(st.movers[5], .{ .position = on(at, .{ 0, 0.29, -0.19 }, stage.no_turn).position, .scale = 0.60, .rotation = at.rotation });
         }
     };
     const keys = try s.a.alloc(stage.Key, 13);

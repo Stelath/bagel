@@ -34,6 +34,8 @@ pub fn init(app: *bagel.App) !void {
     app.setQuality(.native);
     // The voxels that stand in for what is small know nothing of a finish, such as snow, and make a car a bush.
     app.setEffects(.{ .shadows = true, .soft_shadows = true, .voxel_switch_px = 3 });
+    // All four sun shadow maps every frame: redrawn in turns, a rider's shadow trails him by up to three frames.
+    app.renderer.shadows.cache = false;
     app.camera.near = 0.03;
 }
 
