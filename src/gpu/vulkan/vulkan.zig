@@ -37,7 +37,7 @@ fn ngxExtensions(instance: vk.VkInstance, physical: vk.VkPhysicalDevice, availab
 }
 
 const max_images = 8;
-const max_bindings = 32;
+const max_bindings = 48;
 const max_frames = 2;
 const frame_staging_size: u64 = 4 * 1024 * 1024;
 const max_pending_copies = 64;
@@ -62,6 +62,7 @@ const Fns = struct {
     vkGetPhysicalDeviceSurfacePresentModesKHR: Pfn("vkGetPhysicalDeviceSurfacePresentModesKHR"),
     vkGetPhysicalDeviceMemoryProperties: Pfn("vkGetPhysicalDeviceMemoryProperties"),
     vkGetPhysicalDeviceProperties: Pfn("vkGetPhysicalDeviceProperties"),
+    vkGetPhysicalDeviceProperties2: Pfn("vkGetPhysicalDeviceProperties2"),
     vkGetPhysicalDeviceFeatures: Pfn("vkGetPhysicalDeviceFeatures"),
     vkGetPhysicalDeviceFeatures2: Pfn("vkGetPhysicalDeviceFeatures2"),
     vkEnumerateDeviceExtensionProperties: Pfn("vkEnumerateDeviceExtensionProperties"),
@@ -129,6 +130,12 @@ const Fns = struct {
     vkCmdDraw: Pfn("vkCmdDraw"),
     vkCmdDrawIndexedIndirect: Pfn("vkCmdDrawIndexedIndirect"),
     vkCmdDrawMeshTasksIndirectEXT: ?Pfn("vkCmdDrawMeshTasksIndirectEXT") = null,
+    vkGetBufferDeviceAddress: Pfn("vkGetBufferDeviceAddress"),
+    vkCreateAccelerationStructureKHR: ?Pfn("vkCreateAccelerationStructureKHR") = null,
+    vkDestroyAccelerationStructureKHR: ?Pfn("vkDestroyAccelerationStructureKHR") = null,
+    vkGetAccelerationStructureBuildSizesKHR: ?Pfn("vkGetAccelerationStructureBuildSizesKHR") = null,
+    vkGetAccelerationStructureDeviceAddressKHR: ?Pfn("vkGetAccelerationStructureDeviceAddressKHR") = null,
+    vkCmdBuildAccelerationStructuresKHR: ?Pfn("vkCmdBuildAccelerationStructuresKHR") = null,
     vkCmdDispatch: Pfn("vkCmdDispatch"),
     vkCmdCopyBuffer: Pfn("vkCmdCopyBuffer"),
     vkCmdCopyImageToBuffer: Pfn("vkCmdCopyImageToBuffer"),
@@ -203,6 +210,19 @@ const Compile = struct {
         return self.handle;
     }
 };
+/// What rays meet: a structure for each mesh, and one over the instances of them that each frame builds afresh.
+pub const RayScene = struct {
+    meshes: []const vk.VkDeviceAddress,
+    top: vk.VkAccelerationStructureKHR,
+    scratch: vk.VkDeviceAddress,
+    /// `RayRecord`s, one buffer a frame in flight.
+    instances: [max_frames]Staging,
+    capacity: u32,
+};
+
+/// VkAccelerationStructureInstanceKHR, whose bit fields do not translate.
+const RayRecord = extern struct { transform: [12]f32, id_mask: u32, flags: u32, mesh: vk.VkDeviceAddress };
+
 pub const BindGroup = struct { set: vk.VkDescriptorSet, layout: vk.VkPipelineLayout };
 
 /// A pipeline's one descriptor set (set 0) and what each binding holds.
@@ -224,6 +244,7 @@ const Owned = union(enum) {
     pipeline_layout: vk.VkPipelineLayout,
     pipeline: *Compile,
     pool: vk.VkDescriptorPool,
+    rays: vk.VkAccelerationStructureKHR,
 };
 
 const Staging = struct { buffer: vk.VkBuffer = null, memory: vk.VkDeviceMemory = null, mapped: [*]u8 = undefined, size: u64 = 0 };
@@ -289,6 +310,9 @@ pub const Device = struct {
     bc: bool = false,
     /// Whether VK_EXT_mesh_shader is enabled on this device.
     mesh_shaders: bool = false,
+    /// Whether rays can be traced from any shader: VK_KHR_ray_query and what it needs are on.
+    rays: bool = false,
+    ray_scratch_step: u32 = 1,
     /// Lets as many pipelines compile at once as there are cores.
     compiling: ?*sdl.SDL_Semaphore = null,
     owned: std.ArrayList(Owned) = .empty,
@@ -401,6 +425,21 @@ pub const Device = struct {
                 use_mesh_shaders = true;
             }
         }
+        const ray_extensions = [_][*:0]const u8{ vk.VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME, vk.VK_KHR_RAY_QUERY_EXTENSION_NAME, vk.VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME };
+        var query_feature: vk.VkPhysicalDeviceRayQueryFeaturesKHR = .{ .sType = vk.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR };
+        var structure_feature: vk.VkPhysicalDeviceAccelerationStructureFeaturesKHR = .{ .sType = vk.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR, .pNext = &query_feature };
+        var use_rays = for (ray_extensions) |name| {
+            if (!has(available[0..available_count], name)) break false;
+        } else true;
+        if (use_rays) {
+            var feats2: vk.VkPhysicalDeviceFeatures2 = .{ .sType = vk.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &structure_feature };
+            fns.vkGetPhysicalDeviceFeatures2(physical, &feats2);
+            use_rays = structure_feature.accelerationStructure == vk.VK_TRUE and query_feature.rayQuery == vk.VK_TRUE;
+        }
+        if (use_rays) for (ray_extensions) |name| {
+            dev_exts[dev_ext_count] = name;
+            dev_ext_count += 1;
+        };
         const ngx = ngx_instance and ngxExtensions(instance, physical, available[0..available_count], &dev_exts, &dev_ext_count);
         var offered12: vk.VkPhysicalDeviceVulkan12Features = .{ .sType = vk.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES };
         var offered: vk.VkPhysicalDeviceFeatures2 = .{ .sType = vk.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &offered12 };
@@ -415,7 +454,13 @@ pub const Device = struct {
             .sType = vk.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
             .pNext = if (use_mesh_shaders) &enable_mesh else null,
             .shaderFloat16 = offered12.shaderFloat16,
+            .bufferDeviceAddress = @intFromBool(use_rays),
         };
+        if (use_rays) {
+            structure_feature = .{ .sType = structure_feature.sType, .pNext = &query_feature, .accelerationStructure = vk.VK_TRUE };
+            query_feature.pNext = vk12.pNext;
+            vk12.pNext = &structure_feature;
+        }
         var vk11: vk.VkPhysicalDeviceVulkan11Features = .{
             .sType = vk.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES,
             .pNext = &vk12,
@@ -473,6 +518,13 @@ pub const Device = struct {
         if (features.samplerAnisotropy == vk.VK_TRUE) self.max_anisotropy = props.limits.maxSamplerAnisotropy;
         self.bc = features.textureCompressionBC == vk.VK_TRUE;
         self.mesh_shaders = use_mesh_shaders;
+        self.rays = use_rays;
+        if (use_rays) {
+            var limits: vk.VkPhysicalDeviceAccelerationStructurePropertiesKHR = .{ .sType = vk.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR };
+            var props2: vk.VkPhysicalDeviceProperties2 = .{ .sType = vk.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &limits };
+            fns.vkGetPhysicalDeviceProperties2(physical, &props2);
+            self.ray_scratch_step = limits.minAccelerationStructureScratchOffsetAlignment;
+        }
         self.compiling = sdl.SDL_CreateSemaphore(@intCast(@max(1, sdl.SDL_GetNumLogicalCPUCores()))) orelse return fail("SDL_CreateSemaphore");
         if (timestamp_bits > 0) {
             self.tick_ns = props.limits.timestampPeriod;
@@ -580,10 +632,122 @@ pub const Device = struct {
         if (u.indirect) usage |= vk.VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
         if (u.copy_src) usage |= vk.VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
         if (u.copy_dst) usage |= vk.VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        if (u.rays and self.rays) usage |= vk.VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | vk.VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
         const b = try self.deviceBuffer(desc.size, usage);
         try self.own(.{ .memory = b.memory });
         try self.own(.{ .buffer = b.buffer });
         return .{ .handle = b.buffer };
+    }
+
+    pub fn supportsRays(self: *const Device) bool {
+        return self.rays;
+    }
+
+    /// shortcut: the structures are left as large as they were built, about twice what they need; copy them compacted once
+    /// scenes run a card out of memory.
+    pub fn createRayScene(self: *Device, meshes: []const gpu.RayMesh, capacity: u32) !RayScene {
+        if (!self.rays) return error.Unsupported;
+        const Plan = struct { geometry: [2]vk.VkAccelerationStructureGeometryKHR, ranges: [2]vk.VkAccelerationStructureBuildRangeInfoKHR, count: u32, offset: u64, size: u64, scratch: u64 };
+        const plans = try gpa.alloc(Plan, meshes.len);
+        defer gpa.free(plans);
+        var total: u64 = 0;
+        var most: u64 = 0;
+        for (meshes, plans) |m, *plan| {
+            plan.count = 0;
+            var counts: [2]u32 = undefined;
+            var first = m.first_index;
+            for ([2]u32{ m.opaque_indices, m.masked_indices }, [2]vk.VkGeometryFlagsKHR{ vk.VK_GEOMETRY_OPAQUE_BIT_KHR, 0 }) |n, flags| {
+                // An empty first part stays, so that the second is always geometry 1.
+                plan.geometry[plan.count] = .{
+                    .sType = vk.VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR,
+                    .geometryType = vk.VK_GEOMETRY_TYPE_TRIANGLES_KHR,
+                    .flags = flags,
+                    .geometry = .{ .triangles = .{
+                        .sType = vk.VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR,
+                        .vertexFormat = vk.VK_FORMAT_R32G32B32_SFLOAT,
+                        .vertexData = .{ .deviceAddress = self.addressOf(m.vertices.handle) + @as(u64, m.first_vertex) * m.vertex_stride },
+                        .vertexStride = m.vertex_stride,
+                        .maxVertex = m.vertex_count - 1,
+                        .indexType = vk.VK_INDEX_TYPE_UINT32,
+                        .indexData = .{ .deviceAddress = self.addressOf(m.indices.handle) },
+                    } },
+                };
+                plan.ranges[plan.count] = .{ .primitiveCount = n / 3, .primitiveOffset = first * 4 };
+                counts[plan.count] = n / 3;
+                first += n;
+                plan.count += 1;
+            }
+            const sizes = self.raySizes(vk.VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR, plan.geometry[0..plan.count], &counts);
+            plan.offset = total;
+            plan.size = sizes.accelerationStructureSize;
+            plan.scratch = std.mem.alignForward(u64, sizes.buildScratchSize, self.ray_scratch_step);
+            total += std.mem.alignForward(u64, plan.size, 256);
+            most = @max(most, plan.scratch);
+        }
+        const place = vk.VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | vk.VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+        const work = vk.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | vk.VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+        const store = try self.ownBuffer(@max(256, total), place);
+        const scratch_size = @max(most, 32 << 20);
+        const scratch = std.mem.alignForward(u64, self.addressOf(try self.ownBuffer(scratch_size + self.ray_scratch_step, work)), self.ray_scratch_step);
+
+        const addresses = try gpa.alloc(vk.VkDeviceAddress, meshes.len);
+        // Within a frame the vertices may still be on their way in its commands, so the builds go after them.
+        const cmd = self.active_cmd orelse try self.beginUpload();
+        memoryBarrier(cmd, vk.VK_PIPELINE_STAGE_TRANSFER_BIT, vk.VK_ACCESS_TRANSFER_WRITE_BIT, ray_build, vk.VK_ACCESS_SHADER_READ_BIT);
+        var used: u64 = 0;
+        for (plans, addresses) |*plan, *at| {
+            const made = try self.rayStructure(store, plan.offset, plan.size, vk.VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR);
+            at.* = fns.vkGetAccelerationStructureDeviceAddressKHR.?(self.device, &.{ .sType = vk.VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR, .accelerationStructure = made });
+            if (used + plan.scratch > scratch_size) {
+                memoryBarrier(cmd, ray_build, vk.VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR, ray_build, vk.VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR | vk.VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR);
+                used = 0;
+            }
+            buildRays(cmd, vk.VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR, plan.geometry[0..plan.count], &plan.ranges, made, scratch + used);
+            used += plan.scratch;
+        }
+        memoryBarrier(cmd, ray_build, vk.VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR, ray_build, vk.VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR);
+        if (self.active_cmd == null) try self.endUpload();
+
+        const top_sizes = self.raySizes(vk.VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR, &.{rayInstances(0)}, &.{capacity});
+        const top_store = try self.ownBuffer(top_sizes.accelerationStructureSize, place);
+        const top_scratch = try self.ownBuffer(top_sizes.buildScratchSize + self.ray_scratch_step, work);
+        var scene: RayScene = .{
+            .meshes = addresses,
+            .top = try self.rayStructure(top_store, 0, top_sizes.accelerationStructureSize, vk.VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR),
+            .scratch = std.mem.alignForward(u64, self.addressOf(top_scratch), self.ray_scratch_step),
+            .instances = undefined,
+            .capacity = capacity,
+        };
+        for (&scene.instances) |*s| {
+            s.* = try self.hostBuffer(@max(1, capacity) * @sizeOf(RayRecord), vk.VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR | vk.VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT);
+            try self.own(.{ .memory = s.memory });
+            try self.own(.{ .buffer = s.buffer });
+        }
+        return scene;
+    }
+
+    fn addressOf(self: *Device, buffer: vk.VkBuffer) vk.VkDeviceAddress {
+        return fns.vkGetBufferDeviceAddress(self.device, &.{ .sType = vk.VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, .buffer = buffer });
+    }
+
+    fn ownBuffer(self: *Device, len: u64, usage: vk.VkBufferUsageFlags) !vk.VkBuffer {
+        const b = try self.deviceBuffer(len, usage);
+        try self.own(.{ .memory = b.memory });
+        try self.own(.{ .buffer = b.buffer });
+        return b.buffer;
+    }
+
+    fn raySizes(self: *Device, kind: vk.VkAccelerationStructureTypeKHR, geometry: []const vk.VkAccelerationStructureGeometryKHR, counts: []const u32) vk.VkAccelerationStructureBuildSizesInfoKHR {
+        var sizes: vk.VkAccelerationStructureBuildSizesInfoKHR = .{ .sType = vk.VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR };
+        fns.vkGetAccelerationStructureBuildSizesKHR.?(self.device, vk.VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &rayBuild(kind, geometry), counts.ptr, &sizes);
+        return sizes;
+    }
+
+    fn rayStructure(self: *Device, store: vk.VkBuffer, offset: u64, size_: u64, kind: vk.VkAccelerationStructureTypeKHR) !vk.VkAccelerationStructureKHR {
+        var made: vk.VkAccelerationStructureKHR = null;
+        try check(fns.vkCreateAccelerationStructureKHR.?(self.device, &.{ .sType = vk.VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR, .buffer = store, .offset = offset, .size = size_, .type = kind }, null, &made));
+        try self.own(.{ .rays = made });
+        return made;
     }
 
     pub fn writeBuffer(self: *Device, buffer: Buffer, offset: u64, data: []const u8) void {
@@ -898,11 +1062,13 @@ pub const Device = struct {
         var buffers: [max_bindings]vk.VkDescriptorBufferInfo = undefined;
         var images: [max_bindings]vk.VkDescriptorImageInfo = undefined;
         var writes: [max_bindings]vk.VkWriteDescriptorSet = undefined;
+        var tops: [max_bindings]vk.VkWriteDescriptorSetAccelerationStructureKHR = undefined;
         for (resources, layout.bindings[0..layout.len], 0..) |resource, kind, i| {
             const wanted: std.meta.Tag(gpu.Resource) = switch (kind) {
                 .uniform, .storage => .buffer,
                 .texture => .texture,
                 .sampler => .sampler,
+                .rays => .rays,
             };
             if (resource != wanted) return error.BindingKindMismatch;
             writes[i] = .{
@@ -924,6 +1090,10 @@ pub const Device = struct {
                 .sampler => |x| {
                     images[i] = .{ .sampler = x };
                     writes[i].pImageInfo = &images[i];
+                },
+                .rays => {
+                    tops[i] = .{ .sType = vk.VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR, .accelerationStructureCount = 1, .pAccelerationStructures = &resources[i].rays.top };
+                    writes[i].pNext = &tops[i];
                 },
             }
         }
@@ -1119,6 +1289,7 @@ pub const Device = struct {
         var memory: vk.VkDeviceMemory = null;
         try check(fns.vkAllocateMemory(self.device, &.{
             .sType = vk.VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+            .pNext = if (self.rays) &vk.VkMemoryAllocateFlagsInfo{ .sType = vk.VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO, .flags = vk.VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT } else null,
             .allocationSize = needs.size,
             .memoryTypeIndex = @intCast(memory_type),
         }, null, &memory));
@@ -1334,6 +1505,24 @@ pub const Frame = struct {
         defer transition(cmd, input.output.image, range, compute, resting(input.output));
         if (!bagel_temporal(scaler, cmd, &images, &views, input.jitter[0], input.jitter[1], input.reset, input.near, input.fov_y, input.seconds * 1000))
             return error.TemporalDispatchFailed;
+    }
+
+    pub fn buildRayScene(self: *Frame, scene: RayScene, instances: []const gpu.RayInstance) void {
+        self.device.flushCopyBarrier();
+        const cmd = self.device.slots[self.slot].cmd;
+        const from = scene.instances[self.slot];
+        const n = @min(instances.len, scene.capacity);
+        const records: [*]RayRecord = @ptrCast(@alignCast(from.mapped));
+        for (instances[0..n], records) |i, *r| r.* = .{
+            .transform = i.transform,
+            .id_mask = i.id | 0xff << 24,
+            .flags = @as(u32, vk.VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR) << 24,
+            .mesh = scene.meshes[i.mesh],
+        };
+        // The frame before may still be tracing through it.
+        memoryBarrier(cmd, vk.VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, vk.VK_ACCESS_MEMORY_WRITE_BIT, ray_build, vk.VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR | vk.VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR);
+        buildRays(cmd, vk.VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR, &.{rayInstances(self.device.addressOf(from.buffer))}, &.{.{ .primitiveCount = @intCast(n) }}, scene.top, scene.scratch);
+        memoryBarrier(cmd, ray_build, vk.VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR, vk.VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, vk.VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR);
     }
 
     pub fn beginComputePass(self: *Frame) ComputePass {
@@ -1676,12 +1865,45 @@ fn compareOp(c: gpu.CompareFunction) vk.VkCompareOp {
     };
 }
 
+const ray_build = vk.VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
+
+fn memoryBarrier(cmd: vk.VkCommandBuffer, src_stage: vk.VkPipelineStageFlags, src_access: vk.VkAccessFlags, dst_stage: vk.VkPipelineStageFlags, dst_access: vk.VkAccessFlags) void {
+    fns.vkCmdPipelineBarrier(cmd, src_stage, dst_stage, 0, 1, &.{ .sType = vk.VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = src_access, .dstAccessMask = dst_access }, 0, null, 0, null);
+}
+
+fn rayInstances(at: vk.VkDeviceAddress) vk.VkAccelerationStructureGeometryKHR {
+    return .{
+        .sType = vk.VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR,
+        .geometryType = vk.VK_GEOMETRY_TYPE_INSTANCES_KHR,
+        .geometry = .{ .instances = .{ .sType = vk.VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR, .data = .{ .deviceAddress = at } } },
+    };
+}
+
+fn rayBuild(kind: vk.VkAccelerationStructureTypeKHR, geometry: []const vk.VkAccelerationStructureGeometryKHR) vk.VkAccelerationStructureBuildGeometryInfoKHR {
+    return .{
+        .sType = vk.VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR,
+        .type = kind,
+        .flags = vk.VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR,
+        .mode = vk.VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR,
+        .geometryCount = @intCast(geometry.len),
+        .pGeometries = geometry.ptr,
+    };
+}
+
+fn buildRays(cmd: vk.VkCommandBuffer, kind: vk.VkAccelerationStructureTypeKHR, geometry: []const vk.VkAccelerationStructureGeometryKHR, ranges: [*]const vk.VkAccelerationStructureBuildRangeInfoKHR, into: vk.VkAccelerationStructureKHR, scratch: vk.VkDeviceAddress) void {
+    var build = rayBuild(kind, geometry);
+    build.dstAccelerationStructure = into;
+    build.scratchData = .{ .deviceAddress = scratch };
+    fns.vkCmdBuildAccelerationStructuresKHR.?(cmd, 1, &build, &@as([*c]const vk.VkAccelerationStructureBuildRangeInfoKHR, ranges));
+}
+
 fn descriptorType(kind: gpu.Binding) vk.VkDescriptorType {
     return switch (kind) {
         .uniform => vk.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
         .storage => vk.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
         .texture => vk.VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
         .sampler => vk.VK_DESCRIPTOR_TYPE_SAMPLER,
+        .rays => vk.VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,
     };
 }
 
@@ -1753,6 +1975,7 @@ fn destroy(dev: vk.VkDevice, obj: Owned) void {
             gpa.destroy(o);
         },
         .pool => |o| fns.vkDestroyDescriptorPool(dev, o, null),
+        .rays => |o| fns.vkDestroyAccelerationStructureKHR.?(dev, o, null),
     }
 }
 
