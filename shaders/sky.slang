@@ -371,13 +371,17 @@ float cloudDensity(float3 p, bool fine) {
 float cirrus(float3 dir) {
     float2 q = sky.eye.xz + dir.xz * (7500 / max(dir.y, 0.03));
     q = float2(0.86 * q.x + 0.51 * q.y, 0.86 * q.y - 0.51 * q.x) - sky.cirrus.zw;
-    // An even milkiness, and over it broad soft sheets, bent by a wider swell and combed into strands where they are thick.
-    float swell = cloudTexel(q * 0.05 + 4100).r - 0.5;
-    q.y += 3000 * swell;
+    // An even milkiness, and over it broad soft sheets, bent by two swells and combed into strands: threads and nothing
+    // between them where the ice leaves sky open, a whole sheet where it covers it.
+    float whole = smoothstep(0.7, 1, sky.cirrus.y);
+    q.y += 3000 * (cloudTexel(q * 0.05 + 4100).r - 0.5) + 350 * (1 - whole) * (cloudTexel(q * 0.13 + 700).r - 0.5);
     float sheet = cloudTexel(q * float2(0.08, 0.15) + 2300).r;
-    float strand = cloudTexel(q * float2(0.12, 0.50) + 300 * sheet).r;
-    float fine = cloudTexel(q * float2(0.22, 1.3)).r;
-    return 0.2 * smoothstep(0.5, 1, sky.cirrus.y) + 0.8 * smoothstep(1 - 0.88 * sky.cirrus.y, 1, sheet) * (0.35 + 0.65 * smoothstep(0.1, 1, 0.65 * strand + 0.35 * fine));
+    float strand = cloudTexel(q * lerp(float2(0.07, 0.80), float2(0.12, 0.50), whole) + 300 * sheet).r;
+    float fine = cloudTexel(q * lerp(float2(0.11, 1.9), float2(0.22, 1.3), whole)).r;
+    float hair = cloudTexel(q * float2(0.17, 3.7) + 5200).r;
+    float threads = smoothstep(0.15, 0.95, strand * (0.4 + 0.35 * fine + 0.25 * hair));
+    float combed = 0.35 + 0.65 * smoothstep(0.1, 1, 0.65 * strand + 0.35 * fine);
+    return 0.2 * smoothstep(0.5, 1, sky.cirrus.y) + 0.8 * smoothstep(1 - 0.88 * sky.cirrus.y, 1, sheet) * lerp(threads, combed, whole);
 }
 
 /// `clear`, the sky's radiance along `dir`, behind the cirrus, which gives out towards the horizon and overhead.

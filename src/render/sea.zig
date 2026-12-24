@@ -30,7 +30,20 @@ pub const Settings = struct {
     tide: f32 = 0.2,
     /// Per metre, by colour: clear sea water by default.
     medium: water.Medium = .{ .absorption = .{ 0.35, 0.07, 0.05 }, .scattering = .{ 0.02, 0.03, 0.035 } },
+
+    /// The world height under which ground is too deep to tell how it is lit: half of the light that sets out comes back up.
+    pub fn hides(s: Settings) f32 {
+        const lost = @reduce(.Min, @as(@Vector(3, f32), s.medium.absorption) + @as(@Vector(3, f32), s.medium.scattering));
+        return s.level - @log(2.0) / (2 * @max(lost, 1e-6));
+    }
 };
+
+test "murky water hides the ground sooner than clear" {
+    const clear: Settings = .{ .level = 3 };
+    const murky: Settings = .{ .level = 3, .medium = .{ .absorption = .{ 2, 1.6, 1.8 }, .scattering = .{ 0.4, 0.4, 0.4 } } };
+    try std.testing.expectApproxEqAbs(@as(f32, 3 - 0.1733), murky.hides(), 0.001);
+    try std.testing.expect(clear.hides() < 3 - 4);
+}
 
 pub const wave_count = 84;
 const gravity = 9.81;
