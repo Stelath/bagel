@@ -16,7 +16,7 @@ float4 vs_main(uint vid : SV_VertexID) : SV_Position {
 [shader("fragment")]
 float4 fs_main(float4 pos : SV_Position) : SV_Target {
     float2 size = min(ceil(view.size * 0.5), float2(1024,640));
-    float2 at = pos.xy - float2(0,640);
+    float2 at = pos.xy - float2(0,GI_SIZE.y);
     if (any(at >= size)) discard;
     int2 pixel = int2(at * view.size / size);
     float d = depth.Load(int3(pixel,0));

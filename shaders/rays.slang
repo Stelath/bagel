@@ -21,6 +21,29 @@ struct RayHit {
     float3 albedo;
 };
 
+/// A unit vector in 32 bits, and back.
+uint packWay(float3 n) {
+    uint2 v = uint2((packUnit(n) * 0.5 + 0.5) * 65535 + 0.5);
+    return v.x | v.y << 16;
+}
+
+float3 unpackWay(uint v) {
+    return unpackUnit(float2(v & 0xffff, v >> 16) / 65535 * 2 - 1);
+}
+
+/// Light in 32 bits, 9 a channel and an exponent they share, and back.
+uint packLight(float3 c) {
+    c = clamp(c, 0, 65000);
+    float most = max(max(c.r, max(c.g, c.b)), 1.6e-5);
+    float e = floor(log2(most * 1.002)) + 1;
+    uint3 q = min(uint3(c * exp2(9 - e) + 0.5), 511);
+    return q.r | q.g << 9 | q.b << 18 | uint(e + 15) << 27;
+}
+
+float3 unpackLight(uint v) {
+    return float3(v & 511, v >> 9 & 511, v >> 18 & 511) * exp2(float(v >> 27) - 24);
+}
+
 /// Mip levels up from the finest, for light that has spread over half the room: any texel of it would do.
 static const float SPREAD_LEVEL = 5;
 

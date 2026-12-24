@@ -772,12 +772,16 @@ static const uint GI_LEVELS = 6;
 static const int3 GI_DIM = int3(64, 32, 64);
 static const uint GI_CELLS = 64 * 32 * 64;
 /// Texels of the gathered light (src/render/gi.zig), and its column where with light indoors the reflections beside it start.
+#ifdef WIDE_LIGHT
+static const int2 GI_SIZE = int2(5120, 1440);
+#else
 static const int2 GI_SIZE = int2(1536, 640);
-static const int GI_GLOSS = 768;
+#endif
+static const int GI_GLOSS = GI_SIZE.x / 2;
 /// Of the light about a crown, what leaves deep in it get.
 static const float DEEP_LEAF = 0.19;
 /// Where below the reflections the lookouts' light lies (shaders/lookouts.slang), 2 by 2 texels each.
-static const int2 GI_LOOKS = int2(1024, 640);
+static const int2 GI_LOOKS = int2(1024, GI_SIZE.y);
 
 /// The indirect light's passes' and the shading's: mirrored by `shared.Gi`.
 /// Of the tone pass (shaders/tone.slang) and the exposure meter (shaders/meter.slang).

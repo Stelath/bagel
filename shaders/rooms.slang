@@ -462,6 +462,57 @@ float4 roomLight<R : IRooms>(R r, Rooms g, uint level, float3 world, float3 n, f
     return float4(sum / total, inside);
 }
 
+/// The face on `side` of cell `c`, or of the one before or behind it along that; false where there is none that knows its light.
+bool faceNear<R : IRooms>(R r, uint links, int3 c, uint side, out Face found) {
+    uint k = side >> 1;
+    int out = (side & 1) == 0 ? 1 : -1;
+    found = {};
+    for (uint j = 0; j < 3; j++) {
+        int3 near = c;
+        near[k] += j == 0 ? 0 : (j == 1 ? out : -out);
+        uint face = faceIndex(r.word(links + roomIndex(near)), side);
+        if (face == 0) continue;
+        found = unpackFace(r.face(face));
+        if ((found.cell & BURIED) != 0) {
+            near = c;
+            near[k] += out;
+            uint outer = faceIndex(r.word(links + roomIndex(near)), side);
+            if (outer != 0) found = unpackFace(r.face(outer));
+        }
+        return found.count != 0;
+    }
+    return false;
+}
+
+/// As `roomLight` where a ray has met the surface, but from one face picked by unit random numbers `u`, so that many of them
+/// come to what blending the faces about it gives, at a fraction of the reads. w is 0 where there is none.
+float4 roomLightMet<R : IRooms>(R r, Rooms g, float3 world, float3 n, float3 u) {
+    float3 facing = n * n;
+    uint k = u.x < facing.x ? 0 : (u.x < facing.x + facing.y ? 1 : 2);
+    uint side = 2 * k + (n[k] > 0 ? 0 : 1);
+    uint2 along = uint2((k + 1) % 3, (k + 2) % 3);
+    for (uint level = 0; level < ROOM_LEVELS; level++) {
+        float3 q = roomAt(level, world) - 0.02 * n;
+        float3 edge = min(q - float3(g.origin[level].xyz), float3(g.origin[level].xyz + ROOM_DIM) - q);
+        // Fades into the wider cells by chance, too.
+        if (g.origin[level].w == 0 || min(edge.x, min(edge.y, edge.z)) - 1 <= 8 * frac(u.x * 61)) continue;
+        uint links = level * ROOM_WORDS + ROOM_LINKS;
+        int3 c = int3(floor(q));
+        Face own;
+        if (!faceNear(r, links, c, side, own)) continue;
+        float2 f = float2(frac(q[along.x]), frac(q[along.y]));
+        int2 o = int2(floor(f + u.yz - 0.5));
+        uint2 its = uint2(crossed(own.cell, 0), crossed(own.cell, 1));
+        if (all(o == 0)) return sameSide(its.x, its.x, 0, f.x) && sameSide(its.y, its.y, 0, f.y) ? float4(own.light, 1) : 0;
+        c[along.x] += o.x;
+        c[along.y] += o.y;
+        Face beside;
+        if (faceNear(r, links, c, side, beside) && sameSide(its.x, crossed(beside.cell, 0), o.x, f.x) && sameSide(its.y, crossed(beside.cell, 1), o.y, f.y)) return float4(beside.light, 1);
+        return sameSide(its.x, its.x, 0, f.x) && sameSide(its.y, its.y, 0, f.y) ? float4(own.light, 1) : 0;
+    }
+    return 0;
+}
+
 /// The mean irradiance kept on the faces about `world` in the finest box, whichever way they face, for what is too fine for
 /// the cells; in w how far to trust it.
 float4 roomLightAbout<R : IRooms>(R r, Rooms g, float3 world) {

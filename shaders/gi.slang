@@ -79,37 +79,234 @@ struct Traced : IRayWorld {
 /// How far rays look; past that they see the sky.
 static const float RAY_FAR = 200;
 
-/// The irradiance at `p`, `dist` from the eye, on a surface facing unit `n`, from `count` rays: at what each meets, the sun
-/// if another ray finds it and the light the cells keep there, which holds every further bounce.
-float3 tracedLight(int2 px, float3 p, float3 n, float dist, uint count, uint salt) {
+/// What a gathered texel keeps of its rays, after "ReSTIR GI" (Ouyang et al. 2021): the one that brought most, chosen by
+/// chance in proportion to what each brings, and handed on from frame to frame and to the texels beside.
+struct Held {
+    float3 at; // where it landed
+    uint facing; // the surface there, as `packWay`
+    uint light; // the radiance that sends back, as `packLight`
+    float weight; // one over the chance of holding it
+    uint seen; // half the way from the eye to the surface that looked, 8 bits of how many frames' rays it stands for, 1 for a leaf
+    uint from; // which way that surface faces
+};
+
+StructuredBuffer<Held> held; // the last frame's, then this one's, taking turns
+RWStructuredBuffer<Held> holding; // the same buffer
+
+/// Frames' worth of rays a held one may stand for: more is quieter and slower to follow what moves.
+static const uint HELD_MOST = 20;
+/// Where a ray that met nothing landed.
+static const float SKY_FAR = 10000;
+
+uint heldAt(uint slot, int2 gp) {
+    return (slot * GI_SIZE.y + gp.y) * GI_GLOSS + gp.x;
+}
+
+uint heldCount(Held h) {
+    return h.seen >> 16 & 255;
+}
+
+/// One more unit random number.
+float chance(inout uint seed) {
+    seed = seed * 747796405u + 2891336453u;
+    uint v = ((seed >> ((seed >> 28) + 4)) ^ seed) * 277803737u;
+    return float((v >> 22 ^ v) >> 8) / 16777216.0;
+}
+
+/// What a leaf's two sides or a surface's one takes of light from along unit `d`.
+float takes(float3 n, bool leaf, float3 d) {
+    return leaf ? abs(dot(n, d)) : max(dot(n, d), 0);
+}
+
+/// By what a held ray's weight changes when a surface at `p` takes it over from one at `q`; 0 where they see it too differently.
+float handed(Held h, float3 p, float3 q) {
+    float3 facing = unpackWay(h.facing);
+    float3 a = p - h.at, b = q - h.at;
+    float aa = dot(a, a), bb = dot(b, b);
+    float change = max(dot(facing, a), 0) * bb * sqrt(bb) / max(max(dot(facing, b), 0) * aa * sqrt(aa), 1e-12);
+    return change > 0.5 && change < 2 ? change : 0;
+}
+
+/// Whether a surface at `p` facing `n` may take what one at `q` holds.
+bool alike(Held h, float3 p, float3 n, float dist, bool leaf, float3 q) {
+    return heldCount(h) != 0 && (h.seen >> 24 != 0) == leaf && abs(dot(q - p, n)) < 0.004 + 0.006 * dist && dot(unpackWay(h.from), n) > 0.9;
+}
+
+float3 rayStart(float3 p, float3 n, float dist, float3 d) {
+    return p + (dot(n, d) < 0 ? -1 : 1) * (0.002 + 0.0005 * dist) * n;
+}
+
+/// The radiance that comes along unit `d` to `from`, and where from: at what the ray meets, the sun if another ray finds it
+/// and the light the cells keep there, which holds every further bounce.
+float3 lightAlong(float3 from, float3 d, float3 u, out float3 at, out float3 facing) {
     Traced w;
     Kept kept;
+    RayHit hit = nearest(w, from, d, RAY_FAR);
+    at = from + d * (hit.t < 0 ? SKY_FAR : hit.t);
+    facing = hit.t < 0 ? -d : hit.n;
+    if (hit.t < 0) return openRadiance(params, d);
+    float3 off = at + 0.002 * hit.n;
+    float4 more = roomLightMet(kept, rooms, off, hit.n, u);
+    if (more.w == 0) more = roomLight(kept, rooms, off, hit.n, -d, ROOM_MET);
+    // Past the cells, as open ground has it; what they do not know among them stays dark, or a room would glow.
+    float3 e = more.rgb * more.w;
+    if (roomSide(rooms, off) == 0) e = openIrradiance(params, hit.n);
+    float lit = dot(hit.n, sky.sun_direction.xyz);
+    float3 sun = sunLight(params);
+    if (lit > 0 && any(sun > 0) && !blocked(w, off, sky.sun_direction.xyz, RAY_FAR)) e += lit * sun;
+    return hit.albedo * e / PI;
+}
+
+/// The surface gathered texel `gp` lies on, from the eye in `local`; false for the sky.
+bool looksFrom(int2 gp, out float3 local, out float3 n, out bool leaf) {
+    int2 px = min(gp * int(params.factor) + int(params.factor) / 2, int2(view.size) - 1);
+    float d = depth.Load(int3(px, 0));
+    local = 0;
+    n = 0;
+    leaf = false;
+    if (d <= 0) return false;
+    local = relativeAt(view, px, d);
+    uint id = ids.Load(int3(px, 0));
+    n = isGrass(id) ? float3(0, 1, 0) : surfaceNormal(depth, view, px, local);
+    leaf = id >= VOXEL_BASE && id != TERRAIN_ID && !isGrass(id);
+    if (id < VOXEL_BASE) {
+        Material m = materials[materialIndex(clusters[draws[id >> 7].cluster & CLUSTER_MASK])];
+        leaf = m.two_sided == 2 || isLeaf(m);
+    }
+    return true;
+}
+
+/// Sends out each texel's rays, and keeps one of them and of what it held in the last frame.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void cs_rays(uint3 group : SV_GroupID, uint of : SV_GroupIndex) {
+    // Tiles of 8 by 8, a group each: rays from beside one another meet much the same.
+    uint across = (uint(params.size.x) + 7) / 8;
+    int2 gp = int2(8 * uint2(group.x % across, group.x / across) + uint2(of & 7, of >> 3));
+    if (any(gp >= int2(params.size))) return;
+    uint slot = params.frame & 1;
+    Held h = {};
+    float3 local, n;
+    bool leaf;
+    if (!looksFrom(gp, local, n, leaf)) {
+        holding[heldAt(slot, gp)] = h;
+        return;
+    }
+    float3 p = view.eye.xyz + local;
+    float dist = length(local);
     float3 t, b;
     basis(n, t, b);
-    float3 from = p + (0.002 + 0.0005 * dist) * n;
-    float2 turn = float2(hash(uint2(px), salt), hash(uint2(px), salt + 1));
-    float3 sum = 0;
-    for (uint i = 0; i < count; i++) {
-        float2 u = frac(turn + r2(params.frame * count + i));
+    uint seed = (uint(gp.x) * 1973u + uint(gp.y) * 9277u) ^ (params.frame * 26699u + 0x9e3779b9u);
+    chance(seed);
+    float2 turn = float2(hash(uint2(gp), 41), hash(uint2(gp), 42));
+    float sum = 0;
+    float brings = 0;
+    for (uint i = 0; i < params.cones; i++) {
+        float2 u = frac(turn + r2(params.frame * params.cones + i));
         float s, c;
         sincos(2 * PI * u.y, s, c);
         float3 d = normalize(sqrt(u.x) * (t * c + b * s) + sqrt(1 - u.x) * n);
-        RayHit hit = nearest(w, from, d, RAY_FAR);
-        if (hit.t < 0) {
-            sum += PI * openRadiance(params, d);
-            continue;
-        }
-        float3 at = from + hit.t * d + 0.002 * hit.n;
-        float4 more = roomLight(kept, rooms, at, hit.n, -d, ROOM_MET);
-        // Past the cells, as open ground has it; what they do not know among them stays dark, or a room would glow.
-        float3 e = more.rgb * more.w;
-        if (roomSide(rooms, at) == 0) e = openIrradiance(params, hit.n);
-        float facing = dot(hit.n, sky.sun_direction.xyz);
-        float3 sun = sunLight(params);
-        if (facing > 0 && any(sun > 0) && !blocked(w, at, sky.sun_direction.xyz, RAY_FAR)) e += facing * sun;
-        sum += hit.albedo * e;
+        if (leaf && chance(seed) < 0.5) d = -d;
+        float3 at, facing;
+        float3 light = lightAlong(rayStart(p, n, dist, d), d, float3(chance(seed), chance(seed), chance(seed)), at, facing);
+        float w = luminance(light) * (leaf ? 2 : 1) * PI / float(params.cones);
+        sum += w;
+        if (chance(seed) * sum >= w) continue;
+        h.at = at;
+        h.facing = packWay(facing);
+        h.light = packLight(light);
+        brings = luminance(light) * takes(n, leaf, d);
     }
-    return sum / float(count);
+    float total = 1;
+    float4 was = mul(params.last_view_proj, float4(p - params.last_eye.xyz, 1));
+    float2 uv = float2(was.x / was.w * 0.5 + 0.5, 0.5 - was.y / was.w * 0.5);
+    if (params.history != 0 && was.w > 0 && all(uv >= 0) && all(uv < 1)) {
+        int2 there = clamp(int2(floor((uv * params.scene - 0.5 - float(params.factor / 2)) / float(params.factor) + float2(chance(seed), chance(seed)))), int2(0), int2(params.size) - 1);
+        Held o = held[heldAt(1 - slot, there)];
+        float3 q = params.last_eye.xyz + lastRay(there) * f16tof32(o.seen);
+        if (alike(o, p, n, dist, leaf, q)) {
+            uint count = min(heldCount(o), HELD_MOST);
+            float now = luminance(unpackLight(o.light)) * takes(n, leaf, normalize(o.at - p));
+            float change = handed(o, p, q);
+            float w = now * o.weight * change * float(count);
+            sum += w;
+            if (change > 0) total += float(count);
+            if (chance(seed) * sum < w) {
+                h.at = o.at;
+                h.facing = o.facing;
+                h.light = o.light;
+                brings = now;
+            }
+        }
+    }
+    h.weight = brings > 0 ? sum / (total * brings) : 0;
+    h.seen = f32tof16(dist) | uint(total) << 16 | (leaf ? 1u << 24 : 0);
+    h.from = packWay(n);
+    holding[heldAt(slot, gp)] = h;
+}
+
+/// The texels beside whose rays each texel takes too, and how far off, in texels.
+#ifndef DBG_NEAR
+#define DBG_NEAR 3
+#endif
+static const uint HELD_NEAR = DBG_NEAR;
+static const float HELD_REACH = 20;
+
+/// How much of what `h` sends out a unit of the surface at `p` facing `n` takes, per unit of `h`'s own.
+float between(Held h, float3 p, float3 n, bool leaf) {
+    float3 to = h.at - p;
+    float square = dot(to, to);
+    float3 d = to / sqrt(square);
+    return takes(n, leaf, d) * max(dot(unpackWay(h.facing), -d), 0) / max(square, 1e-8);
+}
+
+/// The irradiance at texel `gp`, from what it holds and what those beside it do, where nothing stands in the way of that.
+/// Each ray counts by how likely this texel was to find it against all of them (the balance heuristic): one that a texel
+/// beside could hardly see is not missed for its sake.
+float3 heldLight(int2 gp, float3 p, float3 n, float dist, bool leaf) {
+    uint slot = params.frame & 1;
+    Held rays[HELD_NEAR + 1];
+    float3 from[HELD_NEAR + 1];
+    float3 way[HELD_NEAR + 1];
+    rays[0] = held[heldAt(slot, gp)];
+    from[0] = p;
+    way[0] = n;
+    uint many = 1;
+    uint seed = (uint(gp.x) * 7919u + uint(gp.y) * 6101u) ^ (params.frame * 31337u + 17u);
+    chance(seed);
+    for (uint i = 0; i < HELD_NEAR; i++) {
+        float s, c;
+        sincos(2 * PI * chance(seed), s, c);
+        int2 there = gp + int2(round(HELD_REACH * sqrt(chance(seed)) * float2(c, s)));
+        if (any(there < 0) || any(there >= int2(params.size)) || (there.x == gp.x && there.y == gp.y)) continue;
+        Held o = held[heldAt(slot, there)];
+        int2 px = min(there * int(params.factor) + int(params.factor) / 2, int2(view.size) - 1);
+        float3 q = view.eye.xyz + viewRay(view, float2(px) + 0.5) * f16tof32(o.seen);
+        if (!alike(o, p, n, dist, leaf, q)) continue;
+        rays[many] = o;
+        from[many] = q;
+        way[many] = unpackWay(o.from);
+        many++;
+    }
+    Traced w;
+    float3 sum = 0;
+    for (uint i = 0; i < many; i++) {
+        Held o = rays[i];
+        if (o.weight <= 0) continue;
+        float mine = between(o, p, n, leaf);
+        if (mine <= 0) continue;
+        float of = 0;
+        for (uint j = 0; j < many; j++) of += max(float(heldCount(rays[j])), 1) * between(o, from[j], way[j], leaf);
+        float3 to = o.at - p;
+        float far = length(to);
+        float3 d = to / far;
+#ifndef DBG_NOVIS
+        if (i > 0 && blocked(w, rayStart(p, n, dist, d), d, min(far, RAY_FAR) - 0.006)) continue;
+#endif
+        float brings = o.weight * float(heldCount(o)) * takes(way[i], leaf, normalize(o.at - from[i])) * mine / of;
+        sum += brings * unpackLight(o.light);
+    }
+    return sum;
 }
 #endif
 
@@ -383,8 +580,7 @@ float4 fs_gather(float4 position : SV_Position) : SV_Target {
     Kept kept;
     float age = 0;
 #ifdef RAYS
-    float4 near = float4(tracedLight(px, p, n, length(local), params.cones, 41), 1);
-    if (foliage) near.rgb += tracedLight(px, p, -n, length(local), params.cones, 43);
+    float4 near = float4(heldLight(gp, p, n, length(local), foliage), 1);
     const bool fine = false; // rays see a leaf as it is
 #else
     float4 near = (cloth || !foliage) && !isGrass(id) ? lookLight(px, p, n, length(local), best, age) : 0;
@@ -549,6 +745,56 @@ float4 fs_filter(float4 position : SV_Position) : SV_Target {
     }
     return float4(sum/total,center.a);
 }
+
+#ifdef RAYS
+/// Light by rays with its grain taken out: the mean of `count` texels within `reach` pixels on the same surface whose light is
+/// alike as far as their own flicker lets one tell. Never fed back, so that no blur builds up.
+float4 smoothed(int2 i, uint count, float reach, uint salt) {
+    float4 center = history.Load(int3(i, 0));
+    if (center.a >= 60000) return center;
+    float4 stat = moments.Load(int3(i, 0));
+    float3 n = decodeNormal(stat.zw);
+    float half_step = float(params.factor / 2) + 0.5;
+    float3 p = viewRay(view, float2(i * int(params.factor)) + half_step) * abs(center.a);
+    // The flicker of those beside it, as its own may not have shown yet.
+    float sigma = 0;
+    for (int k = 0; k < 9; k++) {
+        float2 m = moments.Load(int3(clamp(i + int2(k % 3, k / 3) - 1, int2(0), int2(params.size) - 1), 0)).xy;
+        sigma += sqrt(max(0, m.y - m.x * m.x)) / 9;
+    }
+    float3 sum = center.rgb;
+    float total = 1;
+    float turn = 2 * PI * hash(uint2(i), salt + (params.frame & 63));
+    for (uint k = 0; k < count; k++) {
+        float r = sqrt((float(k) + 0.5) / float(count)), s, c;
+        sincos(turn + 2.3999632 * float(k), s, c);
+        int2 q = i + int2(round(reach / float(params.factor) * r * float2(c, s)));
+        if (any(q < 0) || any(q >= int2(params.size))) continue;
+        float4 light = history.Load(int3(q, 0));
+        float4 other = moments.Load(int3(q, 0));
+        if (light.a >= 60000 || round(other.z * 0.25) != round(stat.z * 0.25)) continue;
+        float agreement = dot(n, decodeNormal(other.zw));
+        float w = center.a < 0 ? 1 : smoothstep(0.85, 0.99, agreement);
+        w *= saturate(1.5 - abs(dot(viewRay(view, float2(q * int(params.factor)) + half_step) * abs(light.a) - p, n)) / (0.004 * abs(center.a) + 0.003));
+        w *= exp(-2 * r * r - abs(stat.x - other.x) / (4 * sigma + 0.01));
+        sum += w * light.rgb;
+        total += w;
+    }
+    return float4(sum / total, center.a);
+}
+
+[shader("fragment")]
+float4 fs_smooth(float4 position : SV_Position) : SV_Target {
+    if (any(int2(position.xy) >= int2(params.size))) discard;
+    return smoothed(int2(position.xy), 16, 24, 51);
+}
+
+[shader("fragment")]
+float4 fs_finish(float4 position : SV_Position) : SV_Target {
+    if (any(int2(position.xy) >= int2(params.size))) discard;
+    return smoothed(int2(position.xy), 8, 7, 52);
+}
+#endif
 
 #ifdef ROOMS
 /// The spread of the ways one texel looks in turn, as the alpha of a fairly smooth surface.

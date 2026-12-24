@@ -25,7 +25,9 @@ pub const Rays = struct {
     meshes: gpu.Buffer,
     placed: std.ArrayList(gpu.RayInstance) = .empty,
 
-    pub const bindings = [_]gpu.Binding{ .rays, .storage, .storage, .storage, .storage, .texture, .texture, .texture, .texture, .sampler };
+    pub const bindings = [_]gpu.Binding{ .rays, .storage, .storage, .storage, .storage, .texture, .texture, .texture, .texture, .sampler, .storage, .storage };
+    /// Of one gathered texel's `Held` in shaders/gi.slang.
+    pub const held_size = 32;
 
     pub fn init(r: *render.Renderer, allocator: std.mem.Allocator) !Rays {
         const d = r.device;
@@ -86,11 +88,12 @@ pub const Rays = struct {
     }
 
     /// Of shaders/gi.slang's RAYS, in order.
-    pub fn resources(self: *const Rays, st: *const render.Renderer.Stream, sampler: gpu.Sampler) [bindings.len]gpu.Resource {
+    pub fn resources(self: *const Rays, st: *const render.Renderer.Stream, sampler: gpu.Sampler, held: gpu.Buffer) [bindings.len]gpu.Resource {
         const c = st.arrays[0];
         return .{
             .{ .rays = self.scene }, .{ .buffer = self.indices }, .{ .buffer = self.materials }, .{ .buffer = self.meshes }, .{ .buffer = st.vertices },
             .{ .texture = c[0] },    .{ .texture = c[1] },        .{ .texture = c[2] },          .{ .texture = c[3] },       .{ .sampler = sampler },
+            .{ .buffer = held },     .{ .buffer = held },
         };
     }
 
