@@ -12,11 +12,11 @@ StructuredBuffer<LiveCell> cells; // shaders/livestep.slang's `from`
 StructuredBuffer<float> bed;
 Texture2D<float4> still;
 // fs_first reads those above alone, as WebGPU's automatic layouts need.
-Texture2D<float4> level1; // the pyramid, in r: 25 cm a texel
+Texture2D<float4> level1; // the pyramid, in r, twice a cell a texel
 Texture2D<float4> level2;
 Texture2D<float4> level3;
 Texture2D<float4> level4;
-Texture2D<float4> level5; // 4 m
+Texture2D<float4> level5;
 SamplerState level_sampler; // linear, clamped to the edges
 RWStructuredBuffer<float> held; // metres by which the surface presses less than it stands
 
@@ -27,8 +27,8 @@ float4 vs_main(uint vid : SV_VertexID) : SV_Position {
 
 /// Metres the surface at `c` stands over the still sea; 0 where there is none or it is a stream's.
 float risen(int2 c) {
-    c = clamp(c, 0, int(LIVE_SIDE) - 1);
-    uint i = liveAt(c);
+    c = clamp(c, 0, int(live.side) - 1);
+    uint i = liveAt(c, live.side);
     return cells[i].h > 0.02 && still.Load(int3(c, 0)).w <= 0 ? bed[i] + cells[i].h - live.map.z : 0;
 }
 
@@ -59,14 +59,14 @@ float smoothed(float2 uv, float own, float wide) {
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void cs_hold(uint3 id : SV_DispatchThreadID) {
-    int2 c = int2(int(id.x % LIVE_SIDE), int(id.x / LIVE_SIDE));
+    int2 c = int2(int(id.x % live.side), int(id.x / live.side));
     float deep = cells[id.x].h;
     if (deep < 0.03 || still.Load(int3(c, 0)).w > 0) {
         held[id.x] = 0;
         return;
     }
     float own = bed[id.x] + deep - live.map.z;
-    float2 uv = (float2(c) + 0.5) / float(LIVE_SIDE);
+    float2 uv = (float2(c) + 0.5) / float(live.side);
     // Broken water is a step, and stays one.
     float whole = 1 - smoothstep(0.05, 0.35, cells[id.x].air);
     held[id.x] = whole * (own - 0.230 * smoothed(uv, own, 0.140 * deep) - 0.361 * smoothed(uv, own, 0.489 * deep) - 0.409 * smoothed(uv, own, 1.128 * deep));

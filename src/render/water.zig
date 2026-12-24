@@ -13,6 +13,7 @@ const format = @import("world_format");
 const lod = @import("lod.zig");
 const Sea = @import("sea.zig").Sea;
 const Live = @import("live.zig").Live;
+const Detail = @import("live.zig").Detail;
 const Terrain = @import("terrain.zig").Terrain;
 const View = @import("renderer.zig").View;
 
@@ -302,7 +303,7 @@ pub const Water = struct {
 
     /// The water along `lines` over `ground`, both of which must outlive it, and `terrain`, which draws that ground; `sky` is the sky's bindings, last in
     /// the water's pipeline. `sea` goes with it; its pass has a depth, which the ribbon neither tests nor writes.
-    pub fn init(d: *gpu.Device, allocator: std.mem.Allocator, lines: []const format.StreamLine, ground: format.Ground, terrain: *const Terrain, medium: Medium, sea: ?Sea, comptime sky: anytype) !Water {
+    pub fn init(d: *gpu.Device, allocator: std.mem.Allocator, lines: []const format.StreamLine, ground: format.Ground, terrain: *const Terrain, medium: Medium, sea: ?Sea, detail: Detail, comptime sky: anytype) !Water {
         const r = try ribbon(allocator, lines);
         defer allocator.free(r.vertices);
         defer allocator.free(r.indices);
@@ -328,7 +329,7 @@ pub const Water = struct {
         shading.module = try d.createShaderModule(@embedFile("shaders/water_weather"));
         const vertices = try upload(d, if (r.vertices.len > 0) std.mem.sliceAsBytes(r.vertices) else &@as([32]u8, @splat(0)), .{ .storage = true, .copy_dst = true });
         return .{
-            .live = try .init(d, ground, .{ .uniform = terrain.uniform_buffer, .heights = terrain.heights }, vertices, if (sea) |s| s.shore_map else null),
+            .live = try .init(d, ground, .{ .uniform = terrain.uniform_buffer, .heights = terrain.heights }, vertices, if (sea) |s| s.shore_map else null, detail),
             .levels = levels,
             .sea = sea,
             .medium = medium,
