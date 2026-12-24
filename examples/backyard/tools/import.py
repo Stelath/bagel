@@ -92,6 +92,7 @@ GROUPS = {
     ],
     "KITCHEN": [
         ("glass$|water_|drops", None),
+        ("pendant", "cook_cloth", "smart", 1024),
         ("cabinets|worktop|tiles|fridge$|range|hood|sink$|micro", "cook_units", "smart", 4096),
         ("", "cook_things", "smart", 4096),
     ],
@@ -109,7 +110,11 @@ GROUPS = {
         ("glass|^ground$", None),
         ("hill", "far_hill", "plan", 512),
         ("far|tuft", "*", "cells", 512),
-        ("house|street|umbrella|trampoline|playset|pole|lamp", "far_houses", "smart", 2048),
+        ("street", "far_street", "plan", 512),
+        ("house_B$", "far_house_right", "smart", 2048),
+        ("house_C2$", "far_house_behind", "smart", 2048),
+        ("house_(A|B4|C1|C3)$|umbrella|trampoline|playset|pole|lamp", "far_houses_near", "smart", 4096),
+        ("house", "far_houses", "smart", 4096),
         ("wire", "far_wires", "cells", 128),
         ("@HORIZON_tree_", "*", "cells", 512),
     ],
@@ -118,7 +123,7 @@ GROUPS = {
 # lap in the chair and his feet on the lawn. Each group's name gets the frame's number.
 POSES = {"BODY": (18, 603)}
 # Cloth that light comes through, which is no leaf; and strands laid as a picture on what they stand on, seen from above.
-CLOTH = {"live_cloth"}
+CLOTH = {"live_cloth", "cook_cloth"}
 STRANDS = {"live_rug": "LIVING_rug_pile"}
 MARGIN = 2  # texels about a piece of a model in its texture
 
@@ -140,6 +145,8 @@ def film(core, out):
             tall = 2 * math.atan(math.tan(math.radians(across) / 2) * 9 / 16)
             f.write(struct.pack("<15f", x, z, -y, -back[0], -back[2], back[1], up[0], up[2], -up[1], tall, focus,
                                 eye["pupil_mm"][i] / 1000, eye["ev"][i] + stops(i + 1), *(math.radians(a) for a in door[i][:2])))
+    one, two, more = (bytes([1]) + n + struct.pack("<I8f", 1, *[x] * 8) for n, x in ((b"a", 1), (b"b", 2), (b"a", 3)))
+    assert joined(one + two, more) == more + two and joined(b"", one) == one and joined(one, b"") == one
     with open(os.path.join(out, "placed.bin"), "wb") as f:
         for name in sorted(os.listdir(out)):
             if name.endswith(".placed"):
@@ -754,9 +761,26 @@ def record(m):
 
 
 def part(folder, out, name, only=None):
-    text = b"".join(made(folder, out, name, only, pose) for pose in POSES.get(name, (None,)))
-    if not only:
-        open(os.path.join(out, name + ".placed"), "wb").write(text)
+    path = os.path.join(out, name + ".placed")
+    # With only some of them made again the rest stand where they did.
+    text = open(path, "rb").read() if only and os.path.exists(path) else b""
+    for pose in POSES.get(name, (None,)):
+        text = joined(text, made(folder, out, name, only, pose))
+    open(path, "wb").write(text)
+
+
+def joined(old, new):
+    """The records of `old`, but for models that `new` has some for, and those of `new`."""
+    def records(text):
+        found, at = {}, 0
+        while at < len(text):
+            to = text[at + 1 : at + 1 + text[at]]
+            end = at + 1 + len(to) + 4
+            end += 32 * struct.unpack_from("<I", text, end - 4)[0]
+            found[to] = text[at:end]
+            at = end
+        return found
+    return b"".join({**records(old), **records(new)}.values())
 
 
 def made(folder, out, name, only, pose):

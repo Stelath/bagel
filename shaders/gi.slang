@@ -40,16 +40,27 @@ struct Kept : IRooms {
 #endif
 
 #ifdef ROOMS
+/// The light one lookout found, from `looks`.
+Sides sidesOf(uint i) {
+    Sides s;
+    for (uint k = 0; k < 6; k++) s.on[k] = looks[i + 2 + k].rgb;
+    for (uint k = 0; k < 2; k++) s.slope[k] = looks[i + 8 + k].rgb;
+    return s;
+}
+
 /// The irradiance at `p`, `dist` from the eye and shown at `px`, on a surface facing unit `n`, from the lookouts about it
-/// that stand on the same one, or for want of those from any close by; in w how far to trust it, 0 where there are none.
-/// `folded` is their light, in nine colours.
-float4 lookLight(int2 px, float3 p, float3 n, float dist, out float3 folded[9]) {
+/// that stand on the same one; in w how far to trust it, 0 where there are none. `best` is the one that counts most, in
+/// `looks`, and `age` the frames of light they have.
+float4 lookLight(int2 px, float3 p, float3 n, float dist, out uint best, out float age) {
     int2 size = int2(lookGrid(params));
     float2 at = (float2(px) + 0.5) / float(lookTile(params)) - 0.5;
     int2 base = int2(floor(at));
     float2 f = at - float2(base);
-    for (uint j = 0; j < 9; j++) folded[j] = 0;
+    float3 e = 0;
     float total = 0;
+    float most = 0;
+    best = 0;
+    age = 0;
     for (uint k = 0; k < 4; k++) {
         int2 o = int2(k & 1, k >> 1);
         int2 c = clamp(base + o, int2(0), size - 1);
@@ -60,22 +71,31 @@ float4 lookLight(int2 px, float3 p, float3 n, float dist, out float3 folded[9]) 
         float off = abs(dot(stands.xyz - p, n)) / (0.02 + 0.004 * dist);
         float w = (o.x != 0 ? f.x : 1 - f.x) * (o.y != 0 ? f.y : 1 - f.y) + 0.02;
         float turn = dot(faces.xyz, n);
-        w *= saturate(1.5 - off) * smoothstep(0.7, 0.95, turn) + 0.02 * saturate(1.5 - 3 * length(stands.xyz - p)) * smoothstep(-0.3, 0.5, turn);
+        w *= saturate(1.5 - off) * smoothstep(0.7, 0.95, turn);
         if (w <= 0) continue;
-        for (uint j = 0; j < 9; j++) folded[j] += w * looks[i + 2 + j].rgb;
+        e += w * sidesOn(sidesOf(i), sideAxes(faces.xyz), n);
         total += w;
+        age += w * faces.w;
+        if (w > most) {
+            most = w;
+            best = i;
+        }
     }
     if (total <= 0) return 0;
-    float y[9];
-    lookBasis(n, y);
-    float3 e = 0;
-    for (uint j = 0; j < 9; j++) {
-        folded[j] /= total;
-        e += folded[j] * y[j];
-    }
-    return float4(max(e, 0), smoothstep(0, 0.004, total));
+    age /= total;
+    return float4(e / total, smoothstep(0, 0.004, total));
 }
 #endif
+
+/// From the eye, how the last frame saw gathered texel `t`.
+float3 lastRay(int2 t) {
+    float3 ahead = params.last_view_proj[3].xyz;
+    float2 shift = float2(dot(params.last_view_proj[0].xyz, ahead), dot(params.last_view_proj[1].xyz, ahead)); // its jitter
+    float3 x = params.last_view_proj[0].xyz - shift.x * ahead;
+    float3 y = params.last_view_proj[1].xyz - shift.y * ahead;
+    float2 ndc = (float2(t * int(params.factor) + int(params.factor) / 2) + 0.5) / params.scene * float2(2, -2) + float2(-1, 1) - shift;
+    return normalize(ahead + ndc.x * x / dot(x, x) + ndc.y * y / dot(y, y));
+}
 
 struct Cells : IGrid {
     float4 cell(uint index) {
@@ -120,9 +140,9 @@ static const float HISTORY_BLEND = 1.0 / 16;
 // Visibility sectors in a view-aligned slice, following Therrien et al.
 // (2023). A thin leaf covers only a short interval behind its front face.
 // Count a sector once, at the closest hit in the outward screen walk.
-// `reach` is the farthest it looks, in metres. What is hidden sent `farLight` evenly, or with `known` over 0 as the light
-// folded into `folded` did (`lookLight`).
-float3 nearbyLight(int2 px, float3 p, float3 n, bool twoSides, float3 farLight, float reach, float known, float3 folded[9]) {
+// `reach` is the farthest it looks, in metres. What is hidden sent `farLight` evenly, or with `known` over 0 as lookout
+// `best` found (`lookLight`).
+float3 nearbyLight(int2 px, float3 p, float3 n, bool twoSides, float3 farLight, float reach, float known, uint best) {
     float3 eye = view.eye.xyz - p;
     float distance = length(eye);
     float radius = min(112.0, view.proj_px * reach / max(distance, 0.01));
@@ -131,6 +151,14 @@ float3 nearbyLight(int2 px, float3 p, float3 n, bool twoSides, float3 farLight, 
     float phase = frac(hash(uint2(px), 23) + float(params.frame) * 0.618034);
     float3 change = 0;
     float weightSum = 0;
+#ifdef ROOMS
+    Sides sides = {};
+    float3x3 axes = {};
+    if (known > 0) {
+        sides = sidesOf(best);
+        axes = sideAxes(looks[best + 1].xyz);
+    }
+#endif
     const int directions = 4;
     [loop] for (int slice = 0; slice < directions; ++slice) {
         float angle = (float(slice) + phase) * (2 * PI / directions);
@@ -145,7 +173,7 @@ float3 nearbyLight(int2 px, float3 p, float3 n, bool twoSides, float3 farLight, 
             float3 q = view.eye.xyz + relativeAt(view, hit,z);
             float3 delta = q - p;
             float len = length(delta);
-            if (len < 0.012 || len >= reach) continue;
+            if (len < (known > 0 ? 0.002 + 0.002 * distance : 0.012) || len >= reach) continue;
             float nv = dot(n, delta) / len;
             float cosine = saturate((twoSides ? abs(nv) : nv) - 0.055);
             if (cosine <= 0) continue;
@@ -183,10 +211,7 @@ float3 nearbyLight(int2 px, float3 p, float3 n, bool twoSides, float3 farLight, 
             float3 reflected = clamp(incoming, 0, 2.5 * estimate);
 #ifdef ROOMS
             if (known > 0) {
-                float y[9];
-                lookBasis(delta / len, y);
-                float3 sent = 0;
-                for (uint j = 0; j < 9; j++) sent += folded[j] * y[j] / (j == 0 ? PI : (j < 4 ? 2 * PI / 3 : PI / 4));
+                float3 sent = sidesOn(sides, axes, delta / len) / PI;
                 estimate = lerp(estimate, clamp(sent, 0.2 * estimate, 4 * estimate), known);
             }
 #endif
@@ -277,13 +302,17 @@ float4 fs_gather(float4 position : SV_Position) : SV_Target {
         foliage = cloth || isLeaf(m);
     }
     float3 e = 0;
-    float3 folded[9] = {};
+    uint best = 0;
     float known = 0;
+    float blend = HISTORY_BLEND;
 #ifdef ROOMS
     Kept kept;
-    float4 near = (cloth || !foliage) && !isGrass(id) ? lookLight(px, p, n, length(local), folded) : 0;
+    float age = 0;
+    float4 near = (cloth || !foliage) && !isGrass(id) ? lookLight(px, p, n, length(local), best, age) : 0;
+    // As young as the lookouts' light is this: the first guess must not stay in it for longer than in theirs.
+    if (near.w > 0) blend = max(blend, 1 / (age + 1));
     if (!cloth) known = near.w;
-    // Leaves and grass are too fine for the cells: they take the cones' light, as without rooms.
+    // Leaves and grass are too fine for the cells: they take the cones' light, as without rooms, but for a plant indoors.
     bool fine = isGrass(id) || (foliage && !cloth);
     if (near.w < 1 && !fine) {
         float4 of = roomLight(kept, rooms, p, n, -local / length(local));
@@ -309,6 +338,14 @@ float4 fs_gather(float4 position : SV_Position) : SV_Target {
         e=lerp(e,groundTransfer(p,n),lerp(0.22,0.56,smoothstep(28,180,length(local))));
     if (params.probe_origin.w != 0) e=volumeLight(p,n,foliage,e);
 #ifdef ROOMS
+    if (fine && !isGrass(id)) {
+        float4 about = roomLightAbout(kept, rooms, p);
+        // The cones see the sky through a wall. Where the cells about it have far less light than that, and less than any
+        // shade out of doors, there is one, and it is what keeps the sun off, not a crown.
+        float bright = luminance(about.rgb);
+        float walled = about.w * (1 - smoothstep(0.3, 0.6, 2 * bright / max(luminance(e), 1e-6))) * (1 - smoothstep(0.5, 1, bright / (OUTSIDE * rooms.shut)));
+        e = lerp(e, 2 * about.rgb / DEEP_LEAF, walled);
+    }
     }
     e = lerp(e, near.rgb, near.w);
 #endif
@@ -319,9 +356,9 @@ float4 fs_gather(float4 position : SV_Position) : SV_Target {
         if (params.screen_bounce != 0 && dist < 32 && !isGrass(id) && id != CANOPY_ID)
 #ifdef ROOMS
             // The cells know what stands farther off.
-            e = nearbyLight(px, p, n, foliage, e, near.w > 0.5 ? 2 * ROOM_SIDES[0] : 1.15, known, folded);
+            e = nearbyLight(px, p, n, foliage, e, near.w > 0.5 ? 2 * ROOM_SIDES[0] : 1.15, known, best);
 #else
-            e = nearbyLight(px, p, n, foliage, e, 1.15, 0, folded);
+            e = nearbyLight(px, p, n, foliage, e, 1.15, 0, best);
 #endif
         float4 c = mul(params.last_view_proj, float4(local + (view.eye.xyz-params.last_eye.xyz), 1));
         float2 uv = float2(c.x / c.w * 0.5 + 0.5, 0.5 - c.y / c.w * 0.5);
@@ -340,6 +377,10 @@ float4 fs_gather(float4 position : SV_Position) : SV_Target {
                 float4 h = history.Load(int3(clamp(base + offset, int2(0), int2(params.size) - 1), 0));
                 float weight = (offset.x == 0 ? 1-f.x : f.x) * (offset.y == 0 ? 1-f.y : f.y);
                 weight *= 1 - smoothstep(0.5 * tolerance, tolerance, abs(h.a * side - last));
+#ifdef ROOMS
+                // Of the same surface: a coat hangs nearer to its wall than depths alone can tell.
+                if (!foliage) weight *= saturate(1.5 - abs(dot(lastRay(clamp(base + offset, int2(0), int2(params.size) - 1)) * h.a - (p - params.last_eye.xyz), n)) / (0.005 * last + 0.005));
+#endif
                 float4 stat=moments.Load(int3(clamp(base+offset,int2(0),int2(params.size)-1),0));
                 float agreement=dot(n,decodeNormal(stat.zw));
                 if (round(stat.z*0.25) != surfaceClass(id,foliage)) weight *= 0.12;
@@ -350,7 +391,7 @@ float4 fs_gather(float4 position : SV_Position) : SV_Target {
             if (confidence > 0.001) {
                 float3 prev = sum/confidence;
                 float change = abs(log2((1+luminance(e))/(1+luminance(prev))));
-                float keep = (1-HISTORY_BLEND) * smoothstep(0,0.24,confidence);
+                float keep = (1-blend) * smoothstep(0,0.24,confidence);
                 if (params.probe_origin.w != 0)
                     keep *= 1 - 0.43*smoothstep(0.72,2.4,change);
                 e = lerp(e,prev,keep);
@@ -403,6 +444,8 @@ float4 fs_filter(float4 position : SV_Position) : SV_Target {
     float3 n=decodeNormal(stat.zw);
     float3 sum=center.rgb;
     float total=1;
+    // The way it looks has turned a little since, for all of them alike.
+    float3 ray = lastRay(i);
     const int2 taps[4]={int2(1,0),int2(-1,0),int2(0,1),int2(0,-1)};
     // Widen only where the log moments still show noise after reprojection.
     int rings = params.probe_origin.w!=0 && sigma>0.055 ? 2 : 1;
@@ -414,6 +457,8 @@ float4 fs_filter(float4 position : SV_Position) : SV_Target {
         float agreement=dot(n,decodeNormal(other.zw));
         float trust=smoothstep(0.45,0.95,center.a<0?abs(agreement):agreement);
         trust*=saturate(1-abs(light.a-center.a)/(0.06*abs(center.a)+0.08));
+        // Indoors a coat hangs nearer to its wall than that.
+        if (params.on == 2 && center.a > 0) trust *= saturate(1.5 - abs(dot(ray * center.a - lastRay(q) * light.a, n)) / (0.004 * center.a + 0.004));
         trust*=saturate(1-abs(stat.x-other.x)/(0.16+2*sigma));
         float w=trust*lerp(0.04,0.38,smoothstep(0.012,0.20,sigma));
         if(k>=4) w*=0.48;
@@ -461,7 +506,8 @@ float4 fs_gloss(float4 position : SV_Position) : SV_Target {
     r = normalize(r + max(0.02 - dot(r, n), 0) * n);
     Kept kept;
     // Along the ray itself out of the cells the surface lies in, so that it does not start past the far side of a gap.
-    float skip = min(0.35 / dot(r, n), 1.5) * ROOM_SIDES[0];
+    float side = roomSide(rooms, p);
+    float skip = min(0.35 / dot(r, n), 1.5) * side;
     float3 from = p + skip * r;
     RoomRay ray = traceRoom(kept, rooms, 0, from, r, true, sunLight(params));
     // What the picture shows to stand nearer than that is met first.
@@ -477,7 +523,7 @@ float4 fs_gloss(float4 position : SV_Position) : SV_Target {
     float reach = ray.t;
     if (ray.kept > 0.01) {
         Cells cells;
-        Cone cone = march(cells, params, from + r * ray.t, r, 0.1, 0.5, 0);
+        Cone cone = march(cells, params, from + r * ray.t, r, 0.1, side > 0 ? 0.5 : finestSide(params, p), 0);
         light += ray.kept * (cone.light + cone.kept * openRadiance(params, r));
         reach += 30 * ray.kept;
     }

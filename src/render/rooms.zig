@@ -40,9 +40,13 @@ pub const settled = samples / (hurried / ray_count);
 pub const levels = sides.len;
 /// Cells the eye strays from the box's middle before the box moves.
 const slack = 8;
-/// Faces of each box lit a frame, and samples a face's average keeps when something has moved or the light changed, so
-/// that it follows within a second or two. A box that only moves with the eye keeps what its faces have.
-const lit = [2]u32{ 8192, 4096 };
+/// Of the turns of a face that is not new, the one it takes, so that the new ones come round sooner; mirrored by
+/// `ROOM_TURNS` in shaders/rooms.slang.
+const turns = 4;
+/// Faces of each box whose turn it is each frame.
+const lit = [2]u32{ 8192 * turns, 4096 * turns };
+/// Samples a face's average keeps when something has moved or the light changed, so that it follows within a second or
+/// two. A box that only moves with the eye keeps what its faces have.
 const kept = 96;
 /// Frames of each box between two fillings for things that move: someone walking about would have it filled every frame.
 const between = [2]u32{ 8, 24 };
@@ -185,8 +189,9 @@ pub const Rooms = struct {
         return .{ .{ .buffer = self.uniforms[0] }, .{ .buffer = self.cells }, .{ .buffer = self.faces } };
     }
 
-    /// Fills what has to be of one box, then lights a round of each one's faces. `changed` when the light outside did.
-    pub fn draw(self: *Rooms, r: *render.Renderer, frame: *gpu.Frame, eye: math.Vec3, grid: gpu.Buffer, changed: bool) !void {
+    /// Fills what has to be of one box, then lights a round of each one's faces. `sun` is its illuminance, and
+    /// `changed` when the light outside did.
+    pub fn draw(self: *Rooms, r: *render.Renderer, frame: *gpu.Frame, eye: math.Vec3, grid: gpu.Buffer, sun: f32, changed: bool) !void {
         const d = r.device;
         try self.bind(r, grid);
         const groups = &self.groups.?;
@@ -218,9 +223,10 @@ pub const Rooms = struct {
                 .frame = self.frame,
                 .threads = threads_now.*,
                 .spent = b.spent,
+                .shut = 1e-4 * sun,
                 .rays = if (self.hurry) hurried else ray_count,
                 // Until every face has had its turn.
-                .most = if (b.since < face_capacity / budget) kept else samples,
+                .most = if (b.since < turns * face_capacity / budget) kept else samples,
             };
             b.spent +%= threads_now.*;
             if (mine) {

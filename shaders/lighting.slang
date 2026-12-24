@@ -21,6 +21,7 @@ struct Surface {
     bool cloth;
     float3 through; // of foliage, as `Material.through`
     float3 geo; // unit geometric normal, either way round, for the shadows' offset
+    float3 round; // `normal` without the bumps of a normal map, for which the light about it was gathered
 };
 
 /// Below this, GGX's highlight is narrower than a pixel and flickers.
@@ -64,6 +65,7 @@ Surface materialSurface(Material m, float3 position, float3 normal, bool back, f
                         Texture2DArray<float4> r0, Texture2DArray<float4> r1, Texture2DArray<float4> r2, Texture2DArray<float4> r3, SamplerState s) {
     Surface o;
     float3 n = normalize(normal) * (back ? -1.0 : 1.0);
+    o.round = n;
     float normalSpread = 0;
     if (m.normal_texture != 0) {
         // Normal maps keep x and y (BC5 has no third channel); z is what makes the normal unit length.
@@ -242,7 +244,7 @@ float crownLight(float3 p, uint cascade, float fallback) {
 // Leaves inside a crown see less of the light around it. The gather already carries bounced light: adding more
 // here filled the crowns' shadows.
 float3 leafIndirect(float3 ambient, float openness) {
-    float3 among = ambient * (0.19 + 0.73 * openness);
+    float3 among = ambient * (DEEP_LEAF + 0.73 * openness);
     // Deep in a crown that light has been through leaves, which keep its blue. With light indoors the gathered light tells.
     return gi.on == 2 ? among : among * lerp(float3(1.10, 1.0, 0.62), float3(1), openness);
 }
@@ -383,6 +385,7 @@ interface ISurface {
         s.cloth = false;
         s.through = 1;
         s.geo = sky.sun_direction.xyz;
+        s.round = s.normal;
         return answer<This>(s, screenUv(f.position), v, 1, 1, f.crown, false, f.beyond);
     }
 }
@@ -427,8 +430,8 @@ float3 answer<A : ISurface>(Surface s, float2 uv, float3 v, float gloss, float c
             if (s.cloth) a.open = 0.5 * e;
             else if (s.foliage) a.open = e;
             else {
-                // The light was gathered for the surface's own plane; the normal map and a rough mirror look elsewhere.
-                float3x3 ways = { dot(s.geo, v) < 0 ? -s.geo : s.geo, n, reflect(-v, n) };
+                // The light was gathered for the surface without its bumps; those and a rough mirror look elsewhere.
+                float3x3 ways = { s.round, n, reflect(-v, n) };
                 float3x3 turned = giTurned(s.position, uv, ways);
                 a.light = e * turned[0];
                 a.open = e * turned[1];

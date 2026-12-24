@@ -349,7 +349,7 @@ pub const Clipmap = struct {
         const slot = c.frame & 1;
         const rooms = if (r.gi.rooms) if (c.rooms) |*x| x else null else null;
         if (rooms) |x| {
-            try x.near.draw(r, frame, eye, c.grid, relit);
+            try x.near.draw(r, frame, eye, c.grid, e.sunLight(0)[1] / render.light_unit, relit);
             x.lookouts.draw(r, frame, size);
         }
         var pass = frame.beginRenderPass(.{ .color = .{ .texture = c.history } });

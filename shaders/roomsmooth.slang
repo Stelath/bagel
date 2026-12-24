@@ -92,7 +92,9 @@ uint turn(uint i) {
     uint n = min(faces[params.first].x, ROOM_FACES - 1);
     if (i >= min(n, params.threads)) return 0;
     uint at = params.first + 1 + (params.spent + i) % n;
-    return (faces[at].z & 0x7ff) == 0 ? 0 : at;
+    Face f = unpackFace(faces[at]);
+    // What was new when it was lit has the samples of that turn by now.
+    return f.count == 0 || (f.count >= newUntil(params, f) + 4 && waits(params, at, n, (params.spent + i) / n)) ? 0 : at;
 }
 
 [shader("compute")]

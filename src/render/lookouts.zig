@@ -12,7 +12,7 @@ const sky = @import("sky.zig");
 /// Mirrored by shaders/rooms.slang, and `tile` by shaders/shared.slang.
 const most = 160 * 90;
 const ways = 64;
-const words = 11;
+const words = 10;
 
 fn tile(scene: [2]u32) u32 {
     return @max(16, std.math.divCeil(u32, scene[0], 160) catch unreachable, std.math.divCeil(u32, scene[1], 90) catch unreachable);
@@ -29,7 +29,7 @@ pub const Lookouts = struct {
 
     const place_bindings = [_]gpu.Binding{ .uniform, .uniform, .texture, .texture, .storage, .storage, .storage, .storage };
     const look_bindings = [_]gpu.Binding{ .uniform, .uniform, .texture, .texture } ++ rooms.Rooms.bindings ++ [_]gpu.Binding{ .storage, .storage, .storage } ++ sky.own_bindings;
-    const share_bindings = [_]gpu.Binding{.uniform} ++ rooms.Rooms.bindings ++ [_]gpu.Binding{ .storage, .storage, .storage };
+    const share_bindings = [_]gpu.Binding{.uniform} ++ rooms.Rooms.bindings ++ [_]gpu.Binding{ .storage, .storage, .uniform, .storage };
     /// What the gather takes, after its own and the cells'.
     pub const bindings = [_]gpu.Binding{.storage};
 
@@ -65,7 +65,7 @@ pub const Lookouts = struct {
         self.groups = .{
             .place = try d.createBindGroup(p.place, &.{ gi, .{ .buffer = r.view_buffer }, .{ .texture = t.depth }, .{ .texture = t.ids }, own[0], .{ .buffer = st.draws }, .{ .buffer = st.clusters }, .{ .buffer = st.materials } }),
             .look = try d.createBindGroup(p.look, &([_]gpu.Resource{ gi, .{ .buffer = r.view_buffer }, .{ .texture = t.depth }, .{ .texture = t.scene } } ++ near.resources() ++ [_]gpu.Resource{ .{ .buffer = grid }, own[0], own[1] } ++ r.sky.resources()[0..sky.own_bindings.len].*)),
-            .share = try d.createBindGroup(p.share, &([_]gpu.Resource{gi} ++ near.resources() ++ own)),
+            .share = try d.createBindGroup(p.share, &([_]gpu.Resource{gi} ++ near.resources() ++ [_]gpu.Resource{ own[0], own[1], .{ .buffer = r.view_buffer }, own[2] })),
             .show = try d.createBindGroup(p.show, &.{ gi, own[2] }),
         };
     }

@@ -28,8 +28,14 @@ static const uint ROOM_SOLID = 1u << 29;
 static const uint ROOM_FACES = 1 << 19;
 /// Rays to a sample of a face.
 static const uint ROOM_RAYS = 4;
-/// Samples below which a face that has just come within reach takes four times the rays, so that it settles in a second or two.
-static const uint ROOM_NEW = 48;
+/// Samples below which a face that has just come within reach takes four times the rays, and ROOM_TURNS turns to every other
+/// face's one, so that it settles in a second or two.
+static const uint ROOM_NEW = 96;
+/// The same where the sky's own light reaches, which hides what noise so few leave.
+static const uint ROOM_NEW_OUTSIDE = 8;
+/// The least light out of doors by day, over `Rooms.shut`.
+static const float OUTSIDE = 100;
+static const uint ROOM_TURNS = 4; // mirrored by src/render/rooms.zig
 /// Samples after which a face rests.
 static const uint ROOM_SAMPLES = 512;
 /// The build's list: how many instances reach the cells it fills and how many of their clusters, then room for so many
@@ -40,12 +46,12 @@ static const uint ROOM_PAIRS = 1 << 18;
 static const uint ROOM_THREADS = 65536;
 
 /// Lookouts (shaders/lookouts.slang), mirrored by src/render/lookouts.zig: how many there may be, the side of the square of
-/// ways each looks, and its `float4`s: where it stands and how far off, its unit normal, then its light folded into nine
-/// colours.
+/// ways each looks, and its `float4`s: where it stands and how far off, its unit normal and the frames of light it has, then
+/// its `Sides`.
 static const uint LOOK_MAX = 14400;
 static const uint LOOK_SIDE = 8;
 static const uint LOOK_WAYS = LOOK_SIDE * LOOK_SIDE;
-static const uint LOOK_WORDS = 11;
+static const uint LOOK_WORDS = 10;
 
 /// Mirrored by `shared.Rooms`.
 struct Rooms {
@@ -56,11 +62,23 @@ struct Rooms {
     uint first; // in the face buffer, of its faces
     uint instances;
     uint frame;
-    uint threads; // faces lit a frame
+    uint threads; // faces whose turn it is this frame, of which those not new wait for one in ROOM_TURNS
     uint most; // samples a face's average counts at most, few after a change
     uint rays; // a face casts each turn, ROOM_RAYS to a sample
-    uint spent; // faces lit in the frames before
+    uint spent; // turns in the frames before
+    float shut; // irradiance below which a face lies shut up inside a wall, but for stray rays
 };
+
+/// Samples below which face `f` counts as new.
+uint newUntil(Rooms g, Face f) {
+    return luminance(f.light) > OUTSIDE * g.shut ? ROOM_NEW_OUTSIDE : ROOM_NEW;
+}
+
+/// Whether the face at `at`, one of the box's `n` and not new, sits out its turn number `turn`; none does while all are lit
+/// every frame.
+bool waits(Rooms g, uint at, uint n, uint turn) {
+    return g.threads < n && (at / 64 + turn) % ROOM_TURNS != 0;
+}
 
 /// One side of a cell: 16 bytes.
 struct Face {
@@ -314,6 +332,13 @@ RoomRay followRoom<R : IRooms>(R r, Rooms g, uint level, float3 p, float3 d, boo
     return o;
 }
 
+/// The side of the cells of the finest box that holds `world`, 0 where none does.
+float roomSide(Rooms g, float3 world) {
+    for (uint level = 0; level < ROOM_LEVELS; level++)
+        if (g.origin[level].w != 0 && inRoom(g, level, int3(floor(roomAt(level, world))))) return ROOM_SIDES[level];
+    return 0;
+}
+
 /// The same from `world`, through box `level` and those round it.
 RoomRay traceRoom<R : IRooms>(R r, Rooms g, uint level, float3 world, float3 d, bool lit, float3 sun) {
     RoomRay o = { float3(0), 1, 0 };
@@ -332,6 +357,11 @@ RoomRay traceRoom<R : IRooms>(R r, Rooms g, uint level, float3 world, float3 d, 
 static const uint ROOM_ANY = 0;
 static const uint ROOM_OWN = 1;
 static const uint ROOM_BEHIND = 2;
+
+/// A face shut up inside a wall counts only where there is no other.
+float inTheLight(Rooms g, Face f) {
+    return luminance(f.light) > g.shut ? 1 : 1e-4;
+}
 
 /// The irradiance kept on the faces of box `level` about `world`, on a surface facing unit `n` and seen from along unit
 /// `toward`, and in w how far to trust it: 0 outside the box or where no face stands. Across a surface it blends between
@@ -389,6 +419,7 @@ float4 roomLight<R : IRooms>(R r, Rooms g, uint level, float3 world, float3 n, f
             uint2 its = uint2(crossed(found.cell, 0), crossed(found.cell, 1));
             if (i == 0) own = its;
             if (found.count == 0 || !sameSide(own.x, its.x, o.x, f.x) || !sameSide(own.y, its.y, o.y, f.y)) continue;
+            w *= inTheLight(g, found);
             sum += w * found.light;
             total += w;
         }
@@ -414,7 +445,7 @@ float4 roomLight<R : IRooms>(R r, Rooms g, uint level, float3 world, float3 n, f
                 // Fades to nothing where these cells end, and for what lies behind the surface.
                 float3 off = float3(c) + 0.5 * out + 0.5 - q;
                 float3 near = max(1.5 - abs(off), 0);
-                w *= near.x * near.x * near.y * near.y * near.z * near.z * smoothstep(-0.8, -0.2, dot(off, n));
+                w *= near.x * near.x * near.y * near.y * near.z * near.z * smoothstep(-0.8, -0.2, dot(off, n)) * inTheLight(g, found);
                 round += w * found.light;
                 found_all += w;
             }
@@ -426,6 +457,34 @@ float4 roomLight<R : IRooms>(R r, Rooms g, uint level, float3 world, float3 n, f
     }
     if (total <= 0) return 0;
     return float4(sum / total, inside);
+}
+
+/// The mean irradiance kept on the faces about `world` in the finest box, whichever way they face, for what is too fine for
+/// the cells; in w how far to trust it.
+float4 roomLightAbout<R : IRooms>(R r, Rooms g, float3 world) {
+    float3 q = roomAt(0, world);
+    float3 edge = min(q - float3(g.origin[0].xyz), float3(g.origin[0].xyz + ROOM_DIM) - q);
+    float inside = saturate((min(edge.x, min(edge.y, edge.z)) - 1) / 8);
+    if (g.origin[0].w == 0 || inside <= 0) return 0;
+    float3 sum = 0;
+    float total = 0;
+    for (uint i = 0; i < 27; i++) {
+        int3 c = int3(floor(q)) + int3(i % 3, i / 3 % 3, i / 9) - 1;
+        uint link = r.word(ROOM_LINKS + roomIndex(c));
+        if (link == 0) continue;
+        float3 near = max(1.5 - abs(float3(c) + 0.5 - q), 0);
+        for (uint side = 0; side < 6; side++) {
+            uint face = faceIndex(link, side);
+            if (face == 0) continue;
+            Face found = unpackFace(r.face(face));
+            if (found.count == 0) continue;
+            float w = near.x * near.y * near.z * inTheLight(g, found);
+            sum += w * found.light;
+            total += w;
+        }
+    }
+    // Of faces that all are new or shut up nothing is known.
+    return float4(sum / max(total, 1e-9), inside * smoothstep(0, 0.05, total));
 }
 
 /// The irradiance kept about `world` in the finest box that knows it, blended into the next at its edge.

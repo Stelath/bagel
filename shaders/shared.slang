@@ -774,6 +774,8 @@ static const uint GI_CELLS = 64 * 32 * 64;
 /// Texels of the gathered light (src/render/gi.zig), and its column where with light indoors the reflections beside it start.
 static const int2 GI_SIZE = int2(1536, 640);
 static const int GI_GLOSS = 768;
+/// Of the light about a crown, what leaves deep in it get.
+static const float DEEP_LEAF = 0.19;
 /// Where below the reflections the lookouts' light lies (shaders/lookouts.slang), 2 by 2 texels each.
 static const int2 GI_LOOKS = int2(1024, 640);
 
@@ -853,17 +855,50 @@ uint2 lookGrid(Gi g) {
     return uint2(ceil(g.scene / float(lookTile(g))));
 }
 
-/// The first nine spherical harmonics along unit `d`.
-void lookBasis(float3 d, out float y[9]) {
-    y[0] = 0.282095;
-    y[1] = 0.488603 * d.y;
-    y[2] = 0.488603 * d.z;
-    y[3] = 0.488603 * d.x;
-    y[4] = 1.092548 * d.x * d.y;
-    y[5] = 1.092548 * d.y * d.z;
-    y[6] = 0.315392 * (3 * d.z * d.z - 1);
-    y[7] = 1.092548 * d.x * d.z;
-    y[8] = 0.546274 * (d.x * d.x - d.y * d.y);
+/// A frame around unit `n`.
+void basis(float3 n, out float3 t, out float3 b) {
+    t = normalize(cross(abs(n.y) < 0.9 ? float3(0, 1, 0) : float3(1, 0, 0), n));
+    b = cross(n, t);
+}
+
+float luminance(float3 c) {
+    return dot(c, float3(0.2126, 0.7152, 0.0722));
+}
+
+/// A unit vector folded into two numbers, and back.
+float2 packUnit(float3 n) {
+    n /= abs(n.x) + abs(n.y) + abs(n.z);
+    return n.z >= 0 ? n.xy : (1 - abs(n.yx)) * float2(n.x < 0 ? -1 : 1, n.y < 0 ? -1 : 1);
+}
+
+float3 unpackUnit(float2 e) {
+    float3 n = float3(e, 1 - abs(e.x) - abs(e.y));
+    if (n.z < 0) n.xy = (1 - abs(n.yx)) * float2(n.x < 0 ? -1 : 1, n.y < 0 ? -1 : 1);
+    return normalize(n);
+}
+
+/// The light about a lookout: on a face turned as it stands, on one turned right away, and on those turned along the two other
+/// axes of its `basis` and against each; then how it grows as a face leans towards either. After Valve's ambient cube
+/// (McTaggart 2004), which can neither go below nothing nor give a face a share of a window behind it, as a few spherical
+/// harmonics do: beside a dim wall that share is more than all the rest. The slopes are what bumps in a surface show by.
+struct Sides {
+    float3 on[6];
+    float3 slope[2];
+};
+
+/// The axes of the sides of a lookout that stands facing unit `own`.
+float3x3 sideAxes(float3 own) {
+    float3 t, b;
+    basis(own, t, b);
+    return float3x3(own, t, b);
+}
+
+/// The irradiance on a face turned to unit `n`.
+float3 sidesOn(Sides s, float3x3 axes, float3 n) {
+    float3 c = mul(axes, n);
+    // Not by a computed index: that has the array kept in memory, a millisecond a frame on Apple's chips.
+    float3 e = c.x * c.x * (c.x < 0 ? s.on[1] : s.on[0]) + c.y * c.y * (c.y < 0 ? s.on[3] : s.on[2]) + c.z * c.z * (c.z < 0 ? s.on[5] : s.on[4]);
+    return max(e + max(c.x, 0) * (c.y * s.slope[0] + c.z * s.slope[1]), 0.1 * e);
 }
 
 /// value noise on a lattice of `period` cells, 0 to 1, smooth.

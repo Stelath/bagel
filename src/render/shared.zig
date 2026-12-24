@@ -366,6 +366,8 @@ pub const Rooms = extern struct {
     most: u32,
     rays: u32,
     spent: u32,
+    shut: f32,
+    _: [3]u32 = @splat(0),
 };
 
 /// What the tone pass gets.

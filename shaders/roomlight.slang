@@ -39,11 +39,13 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
     uint n = min(faces[params.first].x, ROOM_FACES - 1);
     if (id.x >= min(n, params.threads)) return;
     uint at = params.first + 1 + (params.spent + id.x) % n;
+    uint turn = params.threads < n ? (params.spent + id.x) / n : params.frame;
     Face f = unpackFace(faces[at]);
     uint count = min(f.count, params.most);
-    if (count >= ROOM_SAMPLES) return;
+    bool fresh = count < newUntil(params, f);
+    if (count >= ROOM_SAMPLES || (!fresh && waits(params, at, n, turn))) return;
     // At a cold start every face is new, and lit every frame instead.
-    uint rays = count < ROOM_NEW && params.threads < n ? max(params.rays, 4 * ROOM_RAYS) : params.rays;
+    uint rays = fresh && params.threads < n ? max(params.rays, 4 * ROOM_RAYS) : params.rays;
     uint side = f.cell >> 20 & 7;
     float3 normal = sideNormal(side);
     uint2 ways = uint2(side / 2 + 1, side / 2 + 2) % 3;
@@ -54,7 +56,6 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
     int3 cell = roomCell(params, params.level, f.cell & (ROOM_CELLS - 1));
     Kept kept;
     Cells far;
-    uint turn = params.threads < n ? params.spent / n : params.frame;
     float2 spot = 0.05 + 0.9 * r2(turn);
     for (uint k = 0; k < 2; k++) {
         // On the lit side of what stands across it.

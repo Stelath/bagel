@@ -367,6 +367,7 @@ Surface groundSurface(float3 position, float3 normal, float3 p_dx, float3 p_dy, 
     s.cloth = false;
     s.through = 1;
     s.geo = normal;
+    s.round = normal;
 #ifdef WEATHER
     wetGround(s);
     float3 sx = ddx(s.normal), sy = ddy(s.normal);

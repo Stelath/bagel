@@ -472,7 +472,7 @@ float onPlane(float3 position, float3 geo, float d, int2 texel, float far) {
 
 /// `giAt` when the caller already projected `position` through `sky.view_proj` to `uv`.
 /// With `geo`, the surface's own unit normal, and rooms on, light gathered off its plane counts for little: indoors that is
-/// the light of a side that faces another way.
+/// the light of a side that faces another way. Where none was gathered on it, as on a strip of trim, that has to do.
 float3 giAtUv(float3 position, float2 uv, bool foliage = false, float3 geo = 0) {
     float2 pixel = uv * gi.scene;
     // Texel t gathered for the scene pixel t * factor + factor / 2.
@@ -482,6 +482,8 @@ float3 giAtUv(float3 position, float2 uv, bool foliage = false, float3 geo = 0) 
     float d = length(position - sky.eye.xyz);
     float3 sum = 0;
     float weight = 0;
+    float3 any_side = 0;
+    float all = 0;
     bool plane = gi.on == 2 && any(geo != 0);
     // A nearest-depth fallback can switch between sky and a shaded trunk
     // every jitter step. Blend all four neighbours with continuous weights.
@@ -495,44 +497,44 @@ float3 giAtUv(float3 position, float2 uv, bool foliage = false, float3 geo = 0) 
             w *= 0.12;
             t.rgb *= foliage ? 1.7 : 0.58;
         }
+        any_side += w * t.rgb;
+        all += w;
         if (plane) w *= onPlane(position, geo, d, base + o, t.a);
         sum += w * t.rgb;
         weight += w;
     }
-    return sum / max(weight, 1e-15);
+    return lerp(any_side / max(all, 1e-15), sum / max(weight, 1e-15), smoothstep(0.02, 0.15, weight / max(all, 1e-15)));
 }
 
 /// With light indoors, how the light about `position` on faces turned to unit `ways[1]` (first row) and `ways[2]` (second)
-/// compares with that on one turned to `ways[0]`, from the lookouts about its place on screen (shaders/lookouts.slang).
+/// compares with that on one turned to `ways[0]`, from the lookouts about its place on screen that face that way
+/// (shaders/lookouts.slang); 1 where none does, as in the folds of a coat.
 float3x3 giTurned(float3 position, float2 uv, float3x3 ways) {
     int2 size = int2(lookGrid(gi));
     float2 at = (uv * gi.scene - gi.jitter) / float(lookTile(gi)) - 0.5;
     int2 base = int2(floor(at));
     float2 f = at - float2(base);
     float d = length(position - sky.eye.xyz);
-    float3x4 light = 0;
+    float3 light = 0;
     float total = 0;
     for (uint k = 0; k < 4; k++) {
         int2 o = int2(k & 1, k >> 1);
         int2 c = GI_LOOKS + 2 * clamp(base + o, int2(0), size - 1);
-        float4 stands = gi_light.Load(int3(c + 1, 0));
-        float delta = (stands.w - d) / (0.08 * d + 0.04);
-        float w = ((o.x != 0 ? f.x : 1 - f.x) * (o.y != 0 ? f.y : 1 - f.y) + 0.02) * smoothstep(0.5, 0.9, dot(stands.xyz, ways[0])) / (1 + delta * delta);
-        if (stands.w == 0 || w <= 0) continue;
-        light += w * float3x4(gi_light.Load(int3(c, 0)), gi_light.Load(int3(c + int2(1, 0), 0)), gi_light.Load(int3(c + int2(0, 1), 0)));
+        float4 own = gi_light.Load(int3(c, 0));
+        if (own.w == 0) continue;
+        float3 n = unpackUnit(own.xy);
+        float delta = (own.w - d) / (0.08 * d + 0.04);
+        float w = ((o.x != 0 ? f.x : 1 - f.x) * (o.y != 0 ? f.y : 1 - f.y) + 0.02) * smoothstep(0.5, 0.9, dot(n, ways[0])) / (1 + delta * delta);
+        if (w <= 0) continue;
+        float4 about = gi_light.Load(int3(c + int2(1, 0), 0));
+        float3 rest = gi_light.Load(int3(c + int2(0, 1), 0)).xyz;
+        float3x3 axes = sideAxes(n);
+        Sides s = { { own.z + 1e-6, rest.x, about.x, about.y, about.z, about.w }, { rest.y, rest.z } };
+        light += w * float3(sidesOn(s, axes, ways[0]).x, sidesOn(s, axes, ways[1]).x, sidesOn(s, axes, ways[2]).x);
         total += w;
     }
-    float3x3 o = { float3(1), float3(1), float3(1) };
-    if (total <= 0) return o;
-    // Four numbers can give a face turned from the light less than none: a share of the light from all round keeps it whole.
-    float3 all = 0.1 * mul(light, float4(0.282095, 0, 0, 0)) + 1e-6;
-    float3 at_plane = max(mul(light, float4(0.282095, 0.488603 * ways[0].yzx)), 0) + all;
-    const float3 grey = float3(0.2126, 0.7152, 0.0722);
-    for (uint k = 0; k < 2; k++) {
-        float3 turned = max(mul(light, float4(0.282095, 0.488603 * ways[k + 1].yzx)), 0) + all;
-        o[k] = min(dot(turned, grey) / dot(at_plane, grey), 2.5);
-    }
-    return o;
+    float2 turned = lerp(float2(1), min(light.yz / max(light.x, 1e-9), 2.5), smoothstep(0, 0.2, total));
+    return float3x3(float3(turned.x), float3(turned.y), float3(1));
 }
 
 /// The radiance a smooth surface at `position` mirrors, from the four reflections about its place on screen.

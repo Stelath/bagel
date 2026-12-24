@@ -26,6 +26,10 @@ struct Place {
 static const uint LOOK_FRAMES = 24;
 /// Metres from the eye past which the cells and cones do.
 static const float LOOK_FAR = 16;
+/// Metres within which the light that comes in is about the same.
+static const float LOOK_HAND = 0.15;
+/// Frames of light, summed over the lookouts that share theirs, below which what the cells know is the better guess.
+static const float LOOK_ENOUGH = 32;
 
 uint lookSlot(uint frame) {
     return (frame & 1) * LOOK_MAX;
@@ -39,17 +43,6 @@ float3 wayAt(float2 u) {
     float phi = r == 0 ? 0 : ((abs(q.y) - abs(q.x)) / r + 1) * PI / 4;
     float c = r * sqrt(max(2 - r * r, 0));
     return float3((q.x < 0 ? -1 : 1) * cos(phi) * c, (q.y < 0 ? -1 : 1) * sin(phi) * c, (s < 0 ? -1 : 1) * (1 - r * r));
-}
-
-float2 packUnit(float3 n) {
-    n /= abs(n.x) + abs(n.y) + abs(n.z);
-    return n.z >= 0 ? n.xy : (1 - abs(n.yx)) * float2(n.x < 0 ? -1 : 1, n.y < 0 ? -1 : 1);
-}
-
-float3 unpackUnit(float2 e) {
-    float3 n = float3(e, 1 - abs(e.x) - abs(e.y));
-    if (n.z < 0) n.xy = (1 - abs(n.yx)) * float2(n.x < 0 ? -1 : 1, n.y < 0 ? -1 : 1);
-    return normalize(n);
 }
 
 /// The R2 sequence (Roberts 2018), its terms taken in turn.
@@ -115,10 +108,13 @@ void cs_place(uint3 id : SV_DispatchThreadID) {
                 float off = abs(dot(was.at - o.at, n)) / (0.02 + 0.004 * o.far);
                 float2 near = 1.5 - abs(float2(c) - at);
                 float w = near.x * near.y * saturate(1.5 - off) * smoothstep(0.7, 0.95, dot(unpackUnit(was.facing), n));
+                // On a strip of trim there was seldom one. What comes in a hand away is much the same whichever way that faced.
+                bool same = w > 0.01;
+                if (!same) w = 0.01 * saturate(1 - length(was.at - o.at) / LOOK_HAND);
                 if (w <= best) continue;
                 best = w;
                 o.before = i + 1;
-                o.count = min(was.count + 1, LOOK_FRAMES);
+                o.count = min(was.count + 1, same ? LOOK_FRAMES : LOOK_FRAMES / 3);
             }
         }
     }
@@ -193,8 +189,10 @@ void cs_look(uint3 id : SV_DispatchThreadID) {
         float2 uv = clip.xy / clip.w * float2(0.5, -0.5) + 0.5;
         if (params.history != 0 && clip.w > 0 && all(uv > 0) && all(uv < 1)) ray.light = last_lit.Load(int3(int2(uv * params.scene), 0)).rgb;
     }
-    // Out of the cell the surface itself lies in, and of those that what stands beside it fills but the picture sees past.
-    float3 from = p.at + 0.4 * ROOM_SIDES[0] * n + (clear ? NEAR_STEPS[2] : 0.3 * ROOM_SIDES[0]) * d;
+    // Out of the cell the surface itself lies in, and of those that what stands beside it fills but the picture sees past:
+    // towards the eye, since that way is open for certain. Along the normal it could come out behind a door.
+    float3 back = (view.eye.xyz - p.at) / p.far;
+    float3 from = p.at + min(0.6 * ROOM_SIDES[0] / max(dot(n, back), 0.25), 0.5 * p.far) * back + (clear ? NEAR_STEPS[2] : 0) * d;
     Kept kept;
     if (ray.kept > 0) ray = traceRoom(kept, rooms, 0, from, d, true, sunLight(params));
     float3 light = ray.light;
@@ -206,7 +204,8 @@ void cs_look(uint3 id : SV_DispatchThreadID) {
         t += 50 * ray.kept;
     }
     if (f16tof32(old.y >> 16) > 0) {
-        float share = 1.0 / float(p.count);
+        // Half of them look each frame.
+        float share = min(2.0 / float(p.count), 1);
         light = lerp(float3(f16tof32(old.x), f16tof32(old.x >> 16), f16tof32(old.y)), light, share);
         t = lerp(f16tof32(old.y >> 16), t, share);
     }
@@ -222,17 +221,22 @@ float4 vs_show(uint vid : SV_VertexID) : SV_Position {
     return float4(uv.x * 2 - 1, 1 - uv.y * 2, 0, 1);
 }
 
-/// Of each lookout red, green and blue light folded into the first four of its nine colours, then its normal and how far
-/// off it is.
+/// Of each lookout its normal, how bright its own side is and how far off it stands; then how bright its other sides are and
+/// its slopes (`Sides`; `giTurned` in shaders/sky.slang reads them).
 [shader("fragment")]
 float4 fs_show(float4 position : SV_Position) : SV_Target {
     int2 at = int2(position.xy) - GI_LOOKS;
     int2 size = int2(lookGrid(params));
     if (any(at < 0) || any(at >= 2 * size)) discard;
     uint i = LOOK_WORDS * uint((at.y >> 1) * size.x + (at.x >> 1));
-    uint k = uint((at.y & 1) * 2 + (at.x & 1));
-    if (k == 3) return float4(looks[i + 1].xyz, looks[i].w);
-    return float4(looks[i + 2][k], looks[i + 3][k], looks[i + 4][k], looks[i + 5][k]);
+    float bright[8];
+    for (uint k = 0; k < 8; k++) bright[k] = luminance(looks[i + 2 + k].rgb);
+    switch (uint((at.y & 1) * 2 + (at.x & 1))) {
+        case 0: return float4(packUnit(looks[i + 1].xyz), bright[0], looks[i].w);
+        case 1: return float4(bright[2], bright[3], bright[4], bright[5]);
+        case 2: return float4(bright[1], bright[6], bright[7], 0);
+        default: return 0;
+    }
 }
 #else
 ConstantBuffer<Gi> params;
@@ -241,6 +245,7 @@ StructuredBuffer<uint> room_cells;
 StructuredBuffer<uint4> room_faces;
 StructuredBuffer<Place> places;
 StructuredBuffer<uint2> ways;
+ConstantBuffer<View> view;
 RWStructuredBuffer<float4> looks; // LOOK_WORDS to a lookout (see `lookLight` in shaders/gi.slang)
 
 struct Kept : IRooms {
@@ -272,6 +277,7 @@ void cs_share(uint3 id : SV_DispatchThreadID) {
     float3 apart[ABOUT * ABOUT];
     uint count = 0;
     float plain = 0; // the share of the lookouts about it that stand on the same plane
+    float frames = 0; // of light they have together
     for (uint k = 0; k < ABOUT * ABOUT; k++) {
         int2 c = tile + int2(k % ABOUT, k / ABOUT) - int(ABOUT / 2);
         if (any(c < 0) || any(c >= size)) continue;
@@ -282,13 +288,18 @@ void cs_share(uint3 id : SV_DispatchThreadID) {
         float w = k == ABOUT * ABOUT / 2 ? 1 : saturate(1.5 - off) * smoothstep(0.7, 0.95, dot(unpackUnit(q.facing), n));
         if (w <= 0) continue;
         plain += w / (ABOUT * ABOUT);
+        frames += w * float(q.count);
         others[count] = (slot + i) * LOOK_WAYS;
         weights[count] = w * float(q.count);
         apart[count++] = q.at - p.at;
     }
-    float3 folded[9] = {};
-    float blind[9] = {}; // the same of the ways none looked
-    float3 up = 0;
+    float3 axes[6] = { n, -n, 0, 0, 0, 0 };
+    basis(n, axes[2], axes[4]);
+    axes[3] = -axes[2];
+    axes[5] = -axes[4];
+    Sides sides = {};
+    float whole[6] = {}; // what each side has of ways, and of those none looked
+    float blind[6] = {};
     for (uint way = 0; way < LOOK_WAYS; way++) {
         float3 d = wayAt((float2(way % LOOK_SIDE, way / LOOK_SIDE) + 0.5) / LOOK_SIDE);
         float3 sum = 0;
@@ -303,28 +314,38 @@ void cs_share(uint3 id : SV_DispatchThreadID) {
             sum += w * float3(f16tof32(v.x), f16tof32(v.x >> 16), f16tof32(v.y));
             total += w;
         }
-        float y[9];
-        lookBasis(d, y);
-        if (total > 0) {
-            sum /= total;
-            up += sum * max(dot(d, n), 0);
-            for (uint i = 0; i < 9; i++) folded[i] += sum * y[i];
-        } else for (uint i = 0; i < 9; i++) blind[i] += y[i];
+        sum /= max(total, 1e-9);
+        for (uint i = 0; i < 6; i++) {
+            float c = max(dot(d, axes[i]), 0);
+            whole[i] += c;
+            if (total > 0) sides.on[i] += sum * c;
+            else blind[i] += c;
+        }
+        // The next bump shades one from what only grazes them.
+        float over = total > 0 ? smoothstep(0, 0.3, dot(d, n)) * 4 * PI / LOOK_WAYS : 0;
+        for (uint i = 0; i < 2; i++) sides.slope[i] += sum * over * dot(d, axes[2 + 2 * i]);
     }
+    float3 e = PI * sides.on[0] / max(whole[0] - blind[0], 1e-3);
     // Below the surface lies the surface: a dent in it sees about half of what arrives there sent back.
-    up *= 4 * 0.5 / LOOK_WAYS;
-    float3 e = 0;
-    float y[9];
-    lookBasis(n, y);
-    for (uint i = 0; i < 9; i++) {
-        folded[i] = (folded[i] + up * blind[i]) * (4 * PI / LOOK_WAYS) * (i == 0 ? PI : (i < 4 ? 2 * PI / 3 : PI / 4));
-        e += folded[i] * y[i];
-    }
-    // The cells' light is the steadier: on a plain wall, where it is about the same, as bright as that.
+    for (uint i = 1; i < 6; i++) sides.on[i] = PI * (sides.on[i] + blind[i] * 0.5 / PI * e) / max(whole[i], 1e-3);
+    sides.on[0] = e;
+    looks[LOOK_WORDS * id.x + 1].w = frames / (plain * ABOUT * ABOUT);
+    // The cells' light is the steadier: on a plain wall, where it is about the same, as bright as that. Where all is new in
+    // sight the lookouts' few rays are only noise, and the cells have known the place for long.
     Kept kept;
-    float4 near = roomLight(kept, rooms, p.at, n, n, ROOM_OWN);
+    float unsure = saturate(1 - frames / LOOK_ENOUGH);
+    float narrow = 1 - smoothstep(0.15, 0.35, plain);
+    float4 near = roomLight(kept, rooms, p.at, n, normalize(view.eye.xyz - p.at), max(unsure, narrow) > 0 ? ROOM_ANY : ROOM_OWN);
+    // Faces shut up inside a wall tell nothing of what stands before it.
+    if (luminance(near.rgb) <= rooms.shut) near.w = 0;
+    float guess = near.w * unsure;
+    // The few ways a lookout has can put a small window half a stop off: only past that is it the cells that miss something.
     float off = abs(log2((luminance(e) + 1e-5) / (luminance(near.rgb) + 1e-5)));
-    float3 steady = lerp(1, near.rgb / max(e, 0.1 * luminance(e) + 1e-6), near.w * smoothstep(0.35, 0.65, plain) * (1 - smoothstep(0.4, 1, off)));
-    for (uint i = 0; i < 9; i++) looks[LOOK_WORDS * id.x + 2 + i] = float4(steady * folded[i], 0);
+    float3 steady = lerp(1, near.rgb / max(e, 0.1 * luminance(e) + 1e-6), near.w * smoothstep(0.35, 0.65, plain) * (1 - smoothstep(0.6, 1.2, off)));
+    // On a strip narrower than what is between two lookouts, as beside a door, rays that set off a hand above it see over
+    // whatever shades it: no brighter there than the cells know it.
+    steady *= lerp(1, min(1.2 * near.rgb / max(e, 1e-6), 1), near.w * narrow);
+    for (uint i = 0; i < 6; i++) looks[LOOK_WORDS * id.x + 2 + i] = float4(lerp(steady * sides.on[i], near.rgb, guess), 0);
+    for (uint i = 0; i < 2; i++) looks[LOOK_WORDS * id.x + 8 + i] = float4((1 - guess) * steady * sides.slope[i], 0);
 }
 #endif

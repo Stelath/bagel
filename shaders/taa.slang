@@ -169,10 +169,6 @@ static const float CLIP_SIGMAS = 1;
 /// jitter's eight frames and not in others, and at `Taa.blend` it flickers.
 static const float STILL_BLEND = 0.05;
 
-float luminance(float3 c) {
-    return dot(c, float3(0.2126, 0.7152, 0.0722));
-}
-
 float3 compress(float3 c) {
     c = max(c, 0) * taa.exposure;
     return c / (1 + luminance(c));

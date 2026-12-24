@@ -113,16 +113,6 @@ float3 sunLight(Gi g) {
 #endif
 }
 
-/// A frame around unit `n`.
-void basis(float3 n, out float3 t, out float3 b) {
-    t = normalize(cross(abs(n.y) < 0.9 ? float3(0, 1, 0) : float3(1, 0, 0), n));
-    b = cross(n, t);
-}
-
-float luminance(float3 c) {
-    return dot(c, float3(0.2126, 0.7152, 0.0722));
-}
-
 /// Half-width over distance of the gathering cones.
 static const float GATHER_TANGENT = 0.6;
 
