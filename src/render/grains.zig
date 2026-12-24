@@ -27,6 +27,10 @@ pub const Kind = struct {
     bounce: f32 = 0.1,
     /// Of its slide against the way it is pressed: loose snow stays on slopes up to 0.7.
     friction: f32 = 0.6,
+    /// How many grains each stands for, that drift apart as a puff of dust or fine powder: metres round it at birth, and as
+    /// many more for each root of a second.
+    many: f32 = 1,
+    apart: [2]f32 = .{ 0, 0 },
     /// Seconds it is in the air at most, and lies before it is gone; 0 and it goes as it comes to rest.
     flies: f32 = 6,
     lies: f32 = 10,
@@ -77,7 +81,7 @@ const words = 5;
 pub const Grain = extern struct { at: [3]f32, form: u32, flight: [2]u32, seed: u32, mass: f32 };
 pub const Landing = extern struct { at: [3]f32, mass: f32, velocity: [3]f32, kind: u32 };
 const LargeGrain = extern struct { lanes: [8][4]f32 };
-const KindRow = extern struct { colour: [4]f32 = @splat(0), look: [4]f32 = @splat(0), touch: [4]f32 = @splat(0), first: u32 = 0, count: u32 = 0, pad: [2]u32 = @splat(0) };
+const KindRow = extern struct { colour: [4]f32 = @splat(0), look: [4]f32 = @splat(0), touch: [4]f32 = @splat(0), first: u32 = 0, count: u32 = 0, many: f32 = 1, pad: u32 = 0 };
 pub const SourceRow = extern struct { at: [4]f32, along: [4]f32, moved: [4]f32, velocity: [4]f32, size: [2]f32, kind: u32, first: u32, count: u32, seed: u32, pad: [2]u32 = @splat(0) };
 pub const SolidRow = extern struct { at: [4]f32, half: [4]f32, turn: [4]f32, velocity: [4]f32, spin: [4]f32 };
 pub const Flight = extern struct {
@@ -168,7 +172,8 @@ pub const Grains = struct {
             row.* = .{
                 .colour = k.colour ++ .{k.density},
                 .look = .{ k.forward, k.glint, k.flies, k.lies },
-                .touch = .{ k.bounce, k.friction, 0, 0 },
+                .touch = .{ k.bounce, k.friction, k.apart[0], k.apart[1] },
+                .many = k.many,
                 .first = flight.total,
                 .count = k.count,
             };
@@ -181,7 +186,7 @@ pub const Grains = struct {
         const source_rows = try d.createBuffer(.{ .size = max_sources * @sizeOf(SourceRow), .usage = storage });
         const grains = try d.createBuffer(.{ .size = @as(u64, @max(1, flight.total)) * @sizeOf(Grain), .usage = storage });
         const births = try d.createBuffer(.{ .size = max_births * @sizeOf(Grain), .usage = storage });
-        const tally = try d.createBuffer(.{ .size = 64, .usage = storage });
+        const tally = try d.createBuffer(.{ .size = 64, .usage = .{ .storage = true, .indirect = true, .copy_src = true } });
         const born = try compute(d, @embedFile("shaders/grainborn"), 64, &.{ .uniform, .storage, .storage, .storage, .storage });
         const empty = try compute(d, @embedFile("shaders/grainempty"), 64, &.{ .uniform, .storage });
         const draw_bindings = [_]gpu.Binding{ .uniform, .uniform, .uniform, .texture, .storage, .storage, .storage, .storage, .storage, .storage };
@@ -338,9 +343,13 @@ pub const Grains = struct {
         run(frame, self.clear, c.clear, f.tiles[0] * f.tiles[1]);
         const k = @intFromBool(weather);
         run(frame, self.draw_pipelines[k], c.draw[k], groups(f.total, 64));
-        // shortcut: every tile there could be is asked for; dispatch the count the tally holds once the interface can.
-        run(frame, self.front, c.front, max_large_tiles);
-        run(frame, self.large_pipeline, c.large, max_large_tiles);
+        for ([_]gpu.ComputePipeline{ self.front, self.large_pipeline }, [_]gpu.BindGroup{ c.front, c.large }) |pipeline, group| {
+            var pass = frame.beginComputePass();
+            pass.setPipeline(pipeline);
+            pass.setBindGroup(group);
+            pass.dispatchIndirect(self.tally, 3 * 4);
+            pass.end();
+        }
         const lay_group = try c.lay.get(d, self.lay, picture, &.{ .{ .buffer = self.uniform }, .{ .buffer = c.sums }, .{ .buffer = c.reached }, .{ .texture = picture } });
         var pass = frame.beginRenderPass(.{ .color = .{ .texture = c.picture } });
         pass.setPipeline(self.lay);

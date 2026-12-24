@@ -34,8 +34,11 @@ float shows(float2 p, float ahead, float radius) {
 }
 
 void lay(uint2 p, float hidden, float3 light, float loose) {
+    layThick(p, -log(1 - min(hidden, 0.996)), light, loose);
+}
+
+void layThick(uint2 p, float thick, float3 light, float loose) {
     uint i = sumAt(p, flight.tiles);
-    float thick = -log(1 - min(hidden, 0.996));
     // Rounded up or down by the grain's own number, so that the faintest count as much as they should.
     uint t = uint(thick * THICK_UNIT + loose);
     if (t == 0) return;
@@ -90,7 +93,9 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
     float2 was = last.w > NEAREST ? (last.xy / last.w * float2(0.5, -0.5) + 0.5) * view.size : now;
     float2 half = 0.5 * flight.open * (now - was);
     half *= min(1, 0.1 * view.size.y / max(length(half), 1e-3));
-    float px = radius * view.proj_px / ahead;
+    // Many grains that one stands for lie loosely round it.
+    float wide = k.touch.z + k.touch.w * sqrt(age);
+    float px = max(radius, wide) * view.proj_px / ahead;
     float2 lo = now - abs(half) - px - 1;
     float2 hi = now + abs(half) + px + 1;
     if (any(hi < 0) || any(lo >= view.size) || there <= 0) return;
@@ -104,7 +109,7 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
     float3 pale = k.colour.rgb / PI;
     float loose = hash01(uint2(g.seed, 0), 5);
 
-    if (px < 3) {
+    if (px < 3 || wide > 0) {
         float phase = lerp(ball(c) / PI, 0.85 * hgPhase(0.72, -c) + 0.15 * hgPhase(-0.2, -c), k.look.x);
         float3 light = k.colour.rgb * (sun * phase + around / PI);
         if (k.look.y > 0) light += sun * (k.look.y * 0.9 * flash(g, normalize(to_eye + to_sun)));
@@ -112,7 +117,8 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
         if (px < 1) {
             float way = 2 * length(half);
             uint steps = uint(clamp(ceil(way), 1, 96));
-            float share = there * PI * px * px / float(steps);
+            float small = radius * view.proj_px / ahead;
+            float share = there * PI * small * small * k.many / float(steps);
             [loop] for (uint n = 0; n < steps; n++) {
                 float2 p = now + half * ((2 * float(n) + 1) / float(steps) - 1);
                 if (any(p < 1) || any(p >= view.size - 1)) continue;
@@ -130,12 +136,19 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
         }
         int2 from = int2(max(lo, 0));
         int2 to = int2(min(hi, view.size - 1));
+        // shortcut: a cloud of them is no wider than this; leave the near ones to the air's volume.
+        if (any(to - from > 48)) return;
+        float thick = 3 * there * k.many * radius * radius / max(wide * wide, 1e-12);
         [loop] for (int y = from.y; y <= to.y; y++)
             [loop] for (int x = from.x; x <= to.x; x++) {
                 float2 q;
                 float2 p = float2(x, y) + 0.5;
                 float hidden = there * hides(p, now - half, now + half, px, q);
-                if (hidden > 0.002) lay(uint2(x, y), hidden * shows(p, ahead, radius), light, loose);
+                if (wide > 0) {
+                    float bell = max(1 - dot(q, q), 0);
+                    float some = thick * bell * bell * (hidden > 0 ? min(hidden / max(sqrt(bell), 0.2), 1) : 0) * shows(p, ahead, wide);
+                    if (some * THICK_UNIT > 0.5) layThick(uint2(x, y), some, light, loose);
+                } else if (hidden > 0.002) lay(uint2(x, y), hidden * shows(p, ahead, radius), light, loose);
             }
         return;
     }
@@ -152,8 +165,8 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
     l.up = float4(mul(axes, float3(0, 1, 0)), 0);
     int2 from = int2(max(lo, 0));
     int2 to = int2(min(hi, view.size - 1));
-    float2 wide = float2(to - from + 1);
-    if (wide.x * wide.y <= MOST) {
+    float2 extent = float2(to - from + 1);
+    if (extent.x * extent.y <= MOST) {
         [loop] for (int y = from.y; y <= to.y; y++)
             [loop] for (int x = from.x; x <= to.x; x++) {
                 float2 q;
@@ -173,6 +186,7 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
     if (slot >= MAX_LARGE) return;
     large[slot] = l;
     uint base = tally[TALLY_TILES].add(count.x * count.y);
+    if (base + count.x * count.y > MAX_LARGE_TILES) tally[TALLY_TILES].min(MAX_LARGE_TILES);
     [loop] for (uint n = 0; n < count.x * count.y; n++)
         if (base + n < MAX_LARGE_TILES) large_tiles[base + n] = uint2(slot, (first.y + n / count.x) * flight.tiles.x + first.x + n % count.x);
 }

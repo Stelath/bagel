@@ -8,7 +8,7 @@ ConstantBuffer<View> view;
 Texture2D<float> depth;
 StructuredBuffer<LargeGrain> large;
 StructuredBuffer<uint2> large_tiles;
-RWStructuredBuffer<Atomic<uint>> tally;
+StructuredBuffer<uint> tally;
 RWStructuredBuffer<Atomic<uint>> sums;
 #ifndef FRONT
 RWStructuredBuffer<uint> reached;
@@ -17,7 +17,7 @@ RWStructuredBuffer<uint> reached;
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void cs_main(uint3 group : SV_GroupID, uint own : SV_GroupIndex) {
-    if (group.x >= min(tally[TALLY_TILES].load(), MAX_LARGE_TILES)) return;
+    if (group.x >= tally[TALLY_TILES]) return;
     uint2 it = large_tiles[group.x];
     if (it.x >= MAX_LARGE) return;
     LargeGrain g = large[it.x];

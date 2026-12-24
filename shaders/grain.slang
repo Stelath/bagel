@@ -13,10 +13,11 @@ struct Grain {
 struct GrainKind {
     float4 colour; // rgb the share of light it sends on, w kilograms a cubic metre
     float4 look; // x the share of the sun's light it sends on forwards, y how strong its glints are, z seconds it flies at most, w seconds it lies
-    float4 touch; // x bounce, y friction
+    float4 touch; // x bounce, y friction, zw metres round it that those it stands for lie, at birth and more for each root of a second
     uint first; // of its range of the pool
     uint count;
-    uint2 pad;
+    float many; // grains it stands for
+    uint pad;
 };
 
 /// Where grains are born this frame.
@@ -62,12 +63,13 @@ struct Flight {
     uint2 pad;
 };
 
-/// Words of the tally: births asked for by other shaders, landings, large grains and their tiles, then a head a kind.
+/// Words of the tally: births asked for by other shaders, landings, large grains, how to dispatch their tiles (three
+/// words), then a head a kind.
 static const uint TALLY_BIRTHS = 0;
 static const uint TALLY_LANDINGS = 1;
 static const uint TALLY_LARGE = 2;
 static const uint TALLY_TILES = 3;
-static const uint TALLY_HEADS = 4;
+static const uint TALLY_HEADS = 8;
 
 static const uint MAX_BIRTHS = 65536;
 static const uint MAX_LANDINGS = 65536;

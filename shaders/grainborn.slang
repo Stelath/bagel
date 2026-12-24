@@ -53,6 +53,6 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
     g.form = formOf(radius, s.kind, false);
     g.flight = flightOf(v, late);
     g.seed = seed;
-    g.mass = flight.kinds[s.kind].colour.w * 4.0 / 3.0 * PI * radius * radius * radius;
+    g.mass = flight.kinds[s.kind].many * flight.kinds[s.kind].colour.w * 4.0 / 3.0 * PI * radius * radius * radius;
     bear(g);
 }
