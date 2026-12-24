@@ -40,8 +40,13 @@ struct Snowy : ISurface {
             // Rock near the eye has more to it than its texture: it breaks along edges, down to its grains, and lichen grows on it.
             if (ground) {
                 float3 q = float3(p.x + 0.35 * p.y, 1.7 * p.y, p.z);
-                float3 bump = edges(q, 0.75, 0.5) + edges(q, 0.23, 0.55) + edges(q, 0.068, 0.5) + edges(q, 0.021, 0.4) + bumps(p, 0.006, 0.3);
+                float3 bump = edges(q, 0.75, 0.5) + edges(q, 0.23, 0.55) + edges(q, 0.068, 0.5) + edges(q, 0.021, 0.4) + bumps(p, 0.006, 0.3) + edges(q, 21, 0.45) + edges(q, 6.3, 0.5) + edges(q, 2.1, 0.5);
                 s.normal = normalize(s.normal + (1 - snow) * bump);
+                // Down a cliff the texture is drawn out into streaks: there the colour comes from the place in space.
+                float drawn = smoothstep(0.80, 0.50, smooth.y) * (1 - snow);
+                float far_stain = 0.45 * lump(q / 17 + 9) + 0.35 * lump(q / 4.7 + 3) + 0.2 * lump(q / 1.3) * saturate(1.3 / (3 * pixel_size) - 0.5);
+                float far_dents = saturate(5 * abs(lump(q / 6.3) - 0.5)) * saturate(0.3 + 5 * abs(lump(q / 2.1) - 0.5));
+                s.base_color = lerp(s.base_color, lerp(float3(0.115, 0.108, 0.10), float3(0.29, 0.255, 0.215), saturate(2.2 * far_stain - 0.6)) * (0.5 + 0.6 * far_dents), drawn);
                 float near = saturate(0.02 / pixel_size) * (1 - snow);
                 float stain = lump(p / 0.9 + 40) + 0.5 * lump(p / 0.27) + 0.3 * lump(p / 0.06);
                 float lichen = smoothstep(0.95, 1.12, lump(p / 0.31 + 7) + 0.6 * lump(p / 0.045) + 0.25 * lump(p / 0.012));

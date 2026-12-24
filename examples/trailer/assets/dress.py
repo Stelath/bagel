@@ -123,6 +123,7 @@ if __name__ == '__main__':
     hand('night_hand', skier, black, hide)
     wearer('teal', skier, black, teal, hide, alloy)
     glb.write(f'{OUT}/skier.glb', person(skier, black, teal, hide, made((0.02, 0.02, 0.022), 'hard', 0.3)) + pole_parts(skier, 'L', alloy, rubber, 0.35) + pole_parts(skier, 'R', alloy, rubber, 0.35))
+    glb.write(f'{OUT}/mate.glb', person(skier, black, made((0.42, 0.012, 0.008)), hide, made((0.22, 0.23, 0.25), 'hard', 0.3)))
     m = load('sledge'); lacquer = made(BLACK, 'hard', 0.18); lamp = made((0.6, 0.6, 0.62), 'hard', 0.1, 0.6)
     glb.write(f'{OUT}/sledge.glb', [part(m['hood'], lacquer, 0.5), part(m['panel'], made((0.52, 0.10, 0.008), 'hard', 0.22), 0.5), part(m['vents'], rubber), part(m['screen'], glass, 0.5), part(m['lamps'], lamp), part(m['bar'], dark_metal), part(m['grips'], rubber), part(m['skis'], made((0.02, 0.10, 0.09), 'hard', 0.35), 0.3), part(m['arms'], steel, 0.3), part(m['seat'], hide)])
     climber = load('climber'); red, ochre = made((0.36, 0.018, 0.016)), made((0.42, 0.13, 0.012))

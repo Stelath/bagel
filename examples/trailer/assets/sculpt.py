@@ -141,6 +141,21 @@ def crack(textures):
     return [b.mesh(rock, surface(textures, 'lichen_rock', 4096, (1.5, 1.6, 1.4), dye=lichen), 1.5), b.mesh(white, SNOW)]
 
 
+def chute(textures):
+    """The same rock as in `crack`, two walls of it with a steep chute of snow between, seen from inside: the eye is at 0, looking down along -z."""
+    b = Block((-2.9, -3.2, -4.6), (3.0, 2.6, 1.2), 0.02); c, s = np.cos(-0.5), np.sin(-0.5); layers = np.array([[c, s, 0], [-s, c, 0], [0, 0, 1]])
+    rough = 0.03 * b.noise((0.6, 0.9, 0.6), 21, 2) + 0.026 * np.abs(b.noise((0.08, 0.8, 0.5), 22, 2, layers)) + 0.010 * b.noise((0.03, 0.25, 0.2), 23, 1, layers)
+    left = b.cut([((-0.62, 0, -1.2), (1, -0.10, 0.10)), ((-0.42, 0, -2.0), (0.75, -0.12, -1)), ((-1.0, 1.9, -1.5), (0.1, 1, 0))])
+    right = b.cut([((0.95, 0, -1.4), (-1, 0.28, 0.35)), ((0.62, -0.4, -2.2), (-0.6, 0.35, -1)), ((1.2, 1.25, -1.5), (-0.25, 1, 0)), ((0.98, 0, -0.2), (-1, 0.30, 0))])
+    rock = np.maximum(left, right) - rough + 0.03; top = gaussian_filter(b.top(rock), 3)
+    lie = top[:, None, :] + 0.34 * np.clip(1 + 0.4 * b.noise(0.6, 24, 2), 0.3, 2); cap = np.minimum(lie - b.y, b.y - top[:, None, :] + 0.16); cap = np.where(top[:, None, :] > 0.8, cap, -0.2)
+    cap = gaussian_filter(np.clip(cap, -0.12, 0.12), 3) + 0.02
+    lump, grain = b.noise(0.22, 25, 3), b.noise(0.05, 26, 2)
+    ground = -0.95 + 0.62 * b.z * (b.z < 0) + 0.16 * b.x ** 2 + 0.22 * np.exp(-((b.x - 0.75) / 0.3) ** 2) * np.exp(-((b.z + 1.5) / 0.6) ** 2) + 0.12 * b.z * (b.z > 0)
+    snow = ground - b.y + 0.045 * lump + 0.010 * grain
+    return [b.mesh(rock, surface(textures, 'lichen_rock', 4096, (1.5, 1.6, 1.4), dye=lichen), 1.5), b.mesh(np.maximum(snow, cap).astype(np.float32), SNOW)]
+
+
 def chips(b, f, where, sizes, seed):
     """Into `f` broken bits of a wind slab, boxes with sharp edges tumbled any way; `where` rows of centres, `sizes` of half widths."""
     r = np.random.default_rng(seed)
@@ -195,7 +210,7 @@ def tower(textures):
     return [b.mesh(rock, surface(textures, 'lichen_rock', 2048, (0.75, 0.74, 0.72)), 3.0), b.mesh(plaster.astype(np.float32), SNOW)]
 
 
-MADE = dict(crack=crack, lip=lip, tower=tower)
+MADE = dict(crack=crack, chute=chute, lip=lip, tower=tower)
 
 if __name__ == '__main__':
     textures, out = sys.argv[1:3]

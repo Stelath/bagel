@@ -134,8 +134,8 @@ fn wears(s: *Stage, outfit: enum { pine, night, teal }, ski: ?[]const u8, down: 
     return true;
 }
 
-/// Young firs bent under snow about (`x`, `z`), `count` tried within `reach`, where `grows` lets them.
-fn firs(s: *Stage, spot: Spot, count: i32, x: f32, z: f32, reach: f32, comptime grows: fn (f32, f32) bool) !void {
+/// Young firs bent under snow about (`x`, `z`), or tall ones that shook most of it off, `count` tried within `reach`, where `grows` lets them.
+fn firs(s: *Stage, spot: Spot, size: enum { young, tall }, count: i32, x: f32, z: f32, reach: f32, comptime grows: fn (f32, f32) bool) !void {
     const names = [_][2][]const u8{ .{ "sapling_a", "laden_sapling_a" }, .{ "sapling_b", "laden_sapling_b" }, .{ "sapling_c", "laden_sapling_c" } };
     for (names) |pair| {
         for (0..3) |m| try s.app.setFinish(try s.model(pair[0]) orelse return, @intCast(m), settled(0.4));
@@ -147,8 +147,11 @@ fn firs(s: *Stage, spot: Spot, count: i32, x: f32, z: f32, reach: f32, comptime 
         const pz = z + reach * stage.hash(i, 23);
         if (!grows(px, pz)) continue;
         const y = spot.known(px, pz) orelse continue;
-        const at: bagel.Instance = .{ .position = .{ px, y - 0.25, pz }, .scale = 0.85 + 0.4 * stage.hash(i, 37), .rotation = turned(180 * stage.hash(i, 41), 3 * stage.hash(i, 43), 0) };
-        for (names[@intCast(@mod(i, 3))]) |name| _ = try s.use(name, .ground, at);
+        const at: bagel.Instance = .{ .position = .{ px, y - 0.25, pz }, .scale = if (size == .tall) 1.7 + 0.6 * stage.hash(i, 37) else 0.85 + 0.4 * stage.hash(i, 37), .rotation = turned(180 * stage.hash(i, 41), 3 * stage.hash(i, 43), 0) };
+        for (names[@intCast(@mod(i, 3))]) |name| {
+            _ = try s.use(name, .ground, at);
+            if (size == .tall) break;
+        }
     }
 }
 
@@ -275,11 +278,12 @@ pub fn snowVehicle(s: *Stage) !void {
     s.sun(-45, 40, .clear);
     if (try alps(s, -2076, 3450 + 8, 0)) |spot| {
         s.keys = try s.a.dupe(stage.Key, &.{ .{ .at = .{ 0, 1.45, 0 }, .pitch = 4, .roll = -4 }, .{ .frame = 58, .at = .{ 0.3, spot.height(0.3, -14) + 1.45, -14 }, .pitch = 4, .yaw = 8, .roll = -4 } });
-        try firs(s, spot, 260, -42, -62, 34, struct {
+        try firs(s, spot, .young, 260, -42, -62, 34, struct {
             fn at(x: f32, z: f32) bool {
                 return x < -14 and z < -30;
             }
         }.at);
+        _ = try s.use("mate", .body, .{ .position = .{ -0.76, -1.70, -0.38 }, .scale = 1, .rotation = turned(8, 0, 0) });
         if (!try s.use("sledge", .body, .{ .position = .{ 0.05, -1.42, -0.95 }, .scale = 1, .rotation = turned(0, 16, 0) })) try machine(s);
         return;
     }
@@ -555,8 +559,12 @@ pub fn pillowFall(s: *Stage) !void {
         const keys = try s.a.alloc(stage.Key, down.len);
         for (keys, down, looks) |*k, d, l| k.* = .{ .frame = d[0], .at = .{ 0, spot.height(0, d[1]) + d[2], d[1] }, .pitch = l[0], .yaw = l[1] };
         s.keys = keys;
-        try slot(s, spot, 200, 3, 0);
-        try firs(s, spot, 160, 0, -60, 40, struct {
+        const e = s.eye(200);
+        if (try s.use("chute", .ground, .{ .position = e.at, .scale = 1, .rotation = s.upright(e) })) {
+            try s.app.setFinish((try s.model("chute")).?, 0, settled(0.12));
+            try s.app.setFinish((try s.model("chute")).?, 1, all_snow);
+        }
+        try firs(s, spot, .young, 160, 0, -60, 40, struct {
             fn at(_: f32, z: f32) bool {
                 return z < -34 or z > 18;
             }
@@ -647,22 +655,28 @@ pub fn powderForest(s: *Stage) !void {
             return @abs(x) > half and z < 6;
         }
     };
-    s.sun(85, 38, .{ .cloud_cover = 0.3, .cloud_depth = 10, .cloud_height = 1500, .cloud_thickness = 500 });
+    s.sun(85, 38, .{ .cloud_cover = 0.22, .cloud_depth = 10, .cloud_height = 1500, .cloud_thickness = 500 });
     if (try alps(s, 1204 - 39.9, -1196 + 47.5, 40)) |spot| {
         try spot.over(s, 14, 10, 1.7, .{ .pitch = -24 }, struct {
             fn at(f: f32) [2]f32 {
                 return .{ 0.5 * @sin(f / 17), -0.34 * f };
             }
         }.at);
-        try firs(s, spot, 1150, 0, -40, 62, struct {
-            fn at(x: f32, z: f32) bool {
+        const Lane = struct {
+            fn young(x: f32, z: f32) bool {
                 return @abs(x) > 2.7 + 6 * smooth(18, 40, -z) and spotless(x, z);
+            }
+            fn tall(x: f32, z: f32) bool {
+                return @abs(x) > 5.5 + 5 * smooth(18, 40, -z) and spotless(x, z);
             }
             // None on the way to the pillows.
             fn spotless(x: f32, z: f32) bool {
                 return !(x > 22 and x < 54 and z < -36 and z > -84);
             }
-        }.at);
+        };
+        try firs(s, spot, .young, 450, 0, -40, 62, Lane.young);
+        try firs(s, spot, .tall, 1700, 0, -45, 66, Lane.tall);
+        s.environment.exposure -= 0.4;
         _ = try wears(s, .teal, "ski_dark", 30);
         try throws(s, .{ 0, -1.45, -0.9 }, .{ 0, 0.06, -0.30 }, 0.06, 0.03, 480);
         return;
