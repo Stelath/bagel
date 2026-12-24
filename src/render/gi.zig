@@ -391,9 +391,9 @@ pub const Clipmap = struct {
         g.frame = c.frame;
         g.turns = r.gi.indoors.turns;
         g.lines = r.gi.indoors.lines;
-        g.on = if (r.gi.rooms) 2 else 1;
         const rays = if (r.gi.rooms and r.gi.rays > 0) if (c.rooms.?.rays) |*x| x else null else null;
         if (rays != null) g.cones = r.gi.rays;
+        g.on = if (rays != null) 3 else if (r.gi.rooms) 2 else 1;
         // Where rays find the light, lookouts only tell how it changes as a bump turns the surface.
         g.tile = r.gi.indoors.tile * @as(u32, if (rays != null) 2 else 1);
         // Each pixel's own mirror image, where rays find it.

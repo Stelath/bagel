@@ -11,7 +11,7 @@ const shared = @import("shared.zig");
 const render = @import("renderer.zig");
 
 /// The most a mesh's shape may be off, in its own units: finer than the light's texels, and a fraction of the triangles.
-const detail = 0.002;
+const detail = 0.001;
 
 pub const Rays = struct {
     /// The stream's buffer this was made for.
@@ -27,7 +27,7 @@ pub const Rays = struct {
     links: gpu.Buffer,
     placed: std.ArrayList(gpu.RayInstance) = .empty,
 
-    pub const bindings = [_]gpu.Binding{ .rays, .storage, .storage, .storage, .storage, .texture, .texture, .texture, .texture, .sampler, .storage, .storage, .storage, .storage, .storage };
+    pub const bindings = [_]gpu.Binding{ .rays, .storage, .storage, .storage, .storage, .texture, .texture, .texture, .texture, .sampler, .storage, .storage } ++ @as([8]gpu.Binding, @splat(.texture)) ++ [_]gpu.Binding{ .storage, .storage, .storage, .storage, .storage };
     /// Of one gathered texel's `Held` in shaders/gi.slang.
     pub const held_size = 32;
 
@@ -102,10 +102,14 @@ pub const Rays = struct {
     /// Of shaders/gi.slang's RAYS, in order.
     pub fn resources(self: *const Rays, st: *const render.Renderer.Stream, sampler: gpu.Sampler, held: gpu.Buffer, given: gpu.Buffer) [bindings.len]gpu.Resource {
         const c = st.arrays[0];
+        const b = st.arrays[1];
+        const m = st.arrays[2];
         return .{
-            .{ .rays = self.scene }, .{ .buffer = self.indices }, .{ .buffer = self.materials }, .{ .buffer = self.meshes }, .{ .buffer = st.vertices },
-            .{ .texture = c[0] },    .{ .texture = c[1] },        .{ .texture = c[2] },          .{ .texture = c[3] },       .{ .sampler = sampler },
-            .{ .buffer = held },     .{ .buffer = held },         .{ .buffer = self.links },     .{ .buffer = given },       .{ .buffer = given },
+            .{ .rays = self.scene },     .{ .buffer = self.indices }, .{ .buffer = self.materials }, .{ .buffer = self.meshes }, .{ .buffer = st.vertices },
+            .{ .texture = c[0] },        .{ .texture = c[1] },        .{ .texture = c[2] },          .{ .texture = c[3] },       .{ .sampler = sampler },
+            .{ .buffer = st.instances }, .{ .buffer = st.indices },   .{ .texture = b[0] },          .{ .texture = b[1] },       .{ .texture = b[2] },
+            .{ .texture = b[3] },        .{ .texture = m[0] },        .{ .texture = m[1] },          .{ .texture = m[2] },       .{ .texture = m[3] },
+            .{ .buffer = held },         .{ .buffer = held },         .{ .buffer = self.links },     .{ .buffer = given },       .{ .buffer = given },
         };
     }
 

@@ -13,7 +13,7 @@ const sky = @import("sky.zig");
 const slots = 2;
 const most = 160 * 90 * slots;
 const ways = 64;
-const words = 10;
+const words = 14;
 
 fn tileOf(scene: [2]u32, least: u32) u32 {
     return @max(least, std.math.divCeil(u32, scene[0], 160) catch unreachable, std.math.divCeil(u32, scene[1], 90) catch unreachable);

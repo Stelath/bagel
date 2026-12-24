@@ -36,16 +36,6 @@ uint lookSlot(uint frame) {
     return (frame & 1) * LOOK_MAX;
 }
 
-/// The direction of a point of the unit square, areas kept (Clarberg 2008).
-float3 wayAt(float2 u) {
-    float2 q = 2 * u - 1;
-    float s = 1 - (abs(q.x) + abs(q.y));
-    float r = 1 - abs(s);
-    float phi = r == 0 ? 0 : ((abs(q.y) - abs(q.x)) / r + 1) * PI / 4;
-    float c = r * sqrt(max(2 - r * r, 0));
-    return float3((q.x < 0 ? -1 : 1) * cos(phi) * c, (q.y < 0 ? -1 : 1) * sin(phi) * c, (s < 0 ? -1 : 1) * (1 - r * r));
-}
-
 /// The R2 sequence (Roberts 2018), its terms taken in turn.
 float2 r2(uint i) {
     return frac(float(i & 0xffff) * float2(0.7548777, 0.5698403));
@@ -364,6 +354,8 @@ void cs_share(uint3 id : SV_DispatchThreadID) {
     Sides sides = {};
     float whole[6] = {}; // what each side has of ways, and of those none looked
     float blind[6] = {};
+    float bright[LOOK_WAYS];
+    float all = 0;
     for (uint way = 0; way < LOOK_WAYS; way++) {
         float3 d = wayAt((float2(way % LOOK_SIDE, way / LOOK_SIDE) + 0.5) / LOOK_SIDE);
         float3 sum = 0;
@@ -379,6 +371,8 @@ void cs_share(uint3 id : SV_DispatchThreadID) {
             total += w;
         }
         sum /= max(total, 1e-9);
+        all += luminance(sum) * max(dot(d, n), 0);
+        bright[way] = all;
         for (uint i = 0; i < 6; i++) {
             float c = max(dot(d, axes[i]), 0);
             whole[i] += c;
@@ -389,6 +383,10 @@ void cs_share(uint3 id : SV_DispatchThreadID) {
         float over = total > 0 ? smoothstep(0, 0.3, dot(d, n)) * 4 * PI / LOOK_WAYS : 0;
         for (uint i = 0; i < 2; i++) sides.slope[i] += sum * over * dot(d, axes[2 + 2 * i]);
     }
+    // Where rays are best sent from here (`Guide` in shaders/gi.slang).
+    uint guide[LOOK_WAYS / 4] = {};
+    for (uint way = 0; way < LOOK_WAYS && all > 0; way++) guide[way >> 2] |= uint(255 * bright[way] / all + 0.5) << 8 * (way & 3);
+    for (uint i = 0; i < LOOK_WAYS / 16; i++) looks[LOOK_WORDS * id.x + 10 + i] = asfloat(uint4(guide[4 * i], guide[4 * i + 1], guide[4 * i + 2], guide[4 * i + 3]));
     float3 e = PI * sides.on[0] / max(whole[0] - blind[0], 1e-3);
     float narrow = 1 - smoothstep(0.15, 0.35, plain);
     // Below the surface lies the surface: a dent in it sees about half of what arrives there sent back. Behind a pipe or a

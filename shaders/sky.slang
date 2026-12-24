@@ -516,7 +516,7 @@ float4 giOn(float3 position, float2 uv, bool foliage, float3 geo) {
     float weight = 0;
     float3 any_side = 0;
     float all = 0;
-    bool plane = gi.on == 2 && any(geo != 0);
+    bool plane = gi.on >= 2 && any(geo != 0);
     // A nearest-depth fallback can switch between sky and a shaded trunk
     // every jitter step. Blend all four neighbours with continuous weights.
     [unroll] for (uint k = 0; k < 4; k++) {

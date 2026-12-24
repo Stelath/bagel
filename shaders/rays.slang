@@ -21,6 +21,10 @@ struct RayHit {
     float t; // negative where the ray met nothing
     float3 n; // the triangle's, unit, towards where the ray came from
     float3 albedo;
+    float3 sent; // the light it gives off itself
+    float3 through; // what it lets through for each part it reflects, 0 for what is solid
+    bool fine; // a leaf or a blade
+    bool within; // met from inside something solid
 };
 
 /// A unit vector in 32 bits, and back.
@@ -55,25 +59,30 @@ float2 uvOf<W : IRayWorld>(W w, uint triangle, float2 at) {
     return float2(a.u, a.v) * (1 - at.x - at.y) + float2(b.u, b.v) * at.x + float2(c.u, c.v) * at.y;
 }
 
+/// The texel of one of a kind's arrays at `uv` over a footprint of `wide` across them, 1 being all of the map; `none` without one.
+float4 texelAt(uint texture, float4 none, Texture2DArray<float4> c0, Texture2DArray<float4> c1, Texture2DArray<float4> c2, Texture2DArray<float4> c3, SamplerState s, float2 uv, float wide) {
+    return materialTexel(texture, none, c0, c1, c2, c3, s, uv, float2(wide, 0), float2(0, wide));
+}
+
 /// Whether a triangle with holes is there at `at`.
 bool solid<W : IRayWorld>(W w, uint triangle, float2 at) {
     Material m = w.materialOf(w.material(triangle));
     return w.colour(m, uvOf(w, triangle, at), 1).a >= m.alpha_cutoff;
 }
 
-RayDesc rayFrom(float3 from, float3 d, float far) {
+RayDesc rayFrom(float3 from, float3 d, float near, float far) {
     RayDesc ray;
     ray.Origin = from;
     ray.Direction = d;
-    ray.TMin = 0;
+    ray.TMin = near;
     ray.TMax = far;
     return ray;
 }
 
-/// Whether anything stands within `far` of `from` along unit `d`.
-bool blocked<W : IRayWorld>(W w, float3 from, float3 d, float far) {
+/// Whether anything stands from `near` to `far` metres off `from` along unit `d`.
+bool blocked<W : IRayWorld>(W w, float3 from, float3 d, float near, float far) {
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
-    q.TraceRayInline(w.scene(), 0, 0xff, rayFrom(from, d, far));
+    q.TraceRayInline(w.scene(), RAY_FLAG_NONE, 0xff, rayFrom(from, d, near, far));
     while (q.Proceed()) {
         if (solid(w, triangleOf(w, q.CandidateInstanceID(), q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex()), q.CandidateTriangleBarycentrics()))
             q.CommitNonOpaqueTriangleHit();
@@ -82,9 +91,9 @@ bool blocked<W : IRayWorld>(W w, float3 from, float3 d, float far) {
 }
 
 /// `spread` is how wide what the ray stands for grows a metre: maps are read as coarse as that.
-RayHit nearest<W : IRayWorld>(W w, float3 from, float3 d, float far, float spread) {
+RayHit nearest<W : IRayWorld>(W w, float3 from, float3 d, float near, float far, float spread) {
     RayQuery<RAY_FLAG_NONE> q;
-    q.TraceRayInline(w.scene(), 0, 0xff, rayFrom(from, d, far));
+    q.TraceRayInline(w.scene(), RAY_FLAG_NONE, 0xff, rayFrom(from, d, near, far));
     while (q.Proceed()) {
         if (solid(w, triangleOf(w, q.CandidateInstanceID(), q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex()), q.CandidateTriangleBarycentrics()))
             q.CommitNonOpaqueTriangleHit();
@@ -93,6 +102,10 @@ RayHit nearest<W : IRayWorld>(W w, float3 from, float3 d, float far, float sprea
     hit.t = -1;
     hit.n = 0;
     hit.albedo = 0;
+    hit.sent = 0;
+    hit.through = 0;
+    hit.fine = false;
+    hit.within = false;
     if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return hit;
     hit.t = q.CommittedRayT();
     uint triangle = triangleOf(w, q.CommittedInstanceID(), q.CommittedGeometryIndex(), q.CommittedPrimitiveIndex());
@@ -108,5 +121,10 @@ RayHit nearest<W : IRayWorld>(W w, float3 from, float3 d, float far, float sprea
     float3 base = w.colour(m, uv + at.x * along + at.y * up, log2(max(wide, 1))).rgb;
     // Metal sends on its colour too, only not every way alike.
     hit.albedo = base;
+    if (m.glow.w == 0) hit.sent = m.glow.rgb;
+    hit.fine = isLeaf(m);
+    if (isLeaf(m)) hit.through = USUALLY_THROUGH * m.through;
+    else if (m.two_sided == 2) hit.through = 1;
+    else hit.within = m.two_sided == 0 && dot(mul(turn, a.normal + b.normal + c.normal), d) > 0;
     return hit;
 }

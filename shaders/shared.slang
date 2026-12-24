@@ -848,7 +848,7 @@ struct Gi {
     uint cones; // per side gathered
     uint bounce; // 1 to add the light gathered at a cell to what it scatters
     uint ground; // 1 with a terrain, which `cs_inject` reads
-    uint on; // 1 when shading reads the gathered light, 2 when reflections stand beside it too
+    uint on; // 1 when shading reads the gathered light, 2 when reflections stand beside it too, 3 when rays found it, which see every leaf
     uint screen_bounce;
     float inverse_world;
     float2 jitter; // current scene sample offset in pixels

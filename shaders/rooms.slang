@@ -52,7 +52,7 @@ static const uint LOOK_MAX = 28800;
 static const uint LOOK_SLOTS = 2;
 static const uint LOOK_SIDE = 8;
 static const uint LOOK_WAYS = LOOK_SIDE * LOOK_SIDE;
-static const uint LOOK_WORDS = 10;
+static const uint LOOK_WORDS = 14;
 /// Metres within which the light that comes in is about the same.
 static const float LOOK_HAND = 0.15;
 
@@ -160,6 +160,24 @@ Measured unpackMeasured(uint4 v) {
     m.near = f16tof32(v.y >> 16);
     m.across = float3(f16tof32(v.z), f16tof32(v.z >> 16), f16tof32(v.w));
     return m;
+}
+
+/// The direction of a point of the unit square, areas kept (Clarberg 2008).
+float3 wayAt(float2 u) {
+    float2 q = 2 * u - 1;
+    float s = 1 - (abs(q.x) + abs(q.y));
+    float r = 1 - abs(s);
+    float phi = r == 0 ? 0 : ((abs(q.y) - abs(q.x)) / r + 1) * PI / 4;
+    float c = r * sqrt(max(2 - r * r, 0));
+    return float3((q.x < 0 ? -1 : 1) * cos(phi) * c, (q.y < 0 ? -1 : 1) * sin(phi) * c, (s < 0 ? -1 : 1) * (1 - r * r));
+}
+
+/// The point of the unit square that `wayAt` turns into unit `d`.
+float2 wayOf(float3 d) {
+    float r = sqrt(max(1 - abs(d.z), 0));
+    float y = r * atan2(abs(d.y), abs(d.x)) * 2 / PI;
+    float2 q = d.z < 0 ? float2(1 - y, 1 - r + y) : float2(r - y, y);
+    return 0.5 + 0.5 * float2(d.x < 0 ? -q.x : q.x, d.y < 0 ? -q.y : q.y);
 }
 
 /// Point `i` of the plane's R2 sequence, in whole numbers so that it holds however long a game runs.
