@@ -266,6 +266,13 @@ pub const Rooms = struct {
         self.frame +%= 1;
     }
 
+    /// Tells what reads the cells that there are none, where rays find the light in the open.
+    pub fn leaveOut(self: *Rooms, r: *render.Renderer, grid: gpu.Buffer, sun: f32) !void {
+        try self.bind(r, grid);
+        for (self.uniforms, 0..) |uniform, k| r.device.writeBuffer(uniform, 0, std.mem.asBytes(&shared.Rooms{ .level = @intCast(k), .first = 0, .instances = 0, .frame = self.frame, .threads = 0, .spent = 0, .shut = 1e-4 * sun, .rays = 0, .most = 0 }));
+        self.frame +%= 1;
+    }
+
     /// The cell that holds `p`, of cells `side` wide.
     fn inCells(p: math.Vec3, side: f32) [3]f32 {
         const at: math.Vec3 = @floor((p - shift) / @as(math.Vec3, @splat(side)));

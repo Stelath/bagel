@@ -38,6 +38,8 @@ pub const Streamed = struct {
     starts: []u32,
     scratch: []shared.Instance,
     scratch_meshes: []u32,
+    /// Goes up with every change.
+    version: u32 = 0,
 
     pub fn init(allocator: std.mem.Allocator, world: *const World, kinds: []const Kind) !Streamed {
         std.debug.assert(kinds.len == world.index.kinds.count);
@@ -93,6 +95,7 @@ pub const Streamed = struct {
     /// Records `changes` from `World.update` and uploads them into `target`, or only records them when the stream
     /// is about to be built anew (null), which uploads everything.
     pub fn apply(s: *Streamed, d: *gpu.Device, target: ?Target, changes: []const Change) void {
+        s.version += @intCast(changes.len);
         for (changes) |c| {
             const k = s.kinds.len + 1;
             const st = s.starts[c.slot * k ..][0..k];
