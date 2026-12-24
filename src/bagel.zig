@@ -53,6 +53,12 @@ pub const Shadows = shadow.Settings;
 pub const IndirectLight = @import("render/gi.zig").Settings;
 /// Frames a still waits for the light indoors (`Effects.rooms`) to settle.
 pub const settled_frames = @import("render/rooms.zig").settled + 16;
+/// A bottle, a lens, a tinted sheet, for `App.addGlass`: glass that bends light. For windows see `Pane`, which costs less.
+pub const Glass = @import("render/glass.zig").Glass;
+/// A piece added with `App.addGlass`, for `App.moveGlass`.
+pub const GlassId = @import("render/glass.zig").GlassId;
+/// What lies on, in and under a material: coat, cloth, skin, glow. A material made from code brings its own; see `App.setFinish`.
+pub const Finish = baked.Finish;
 /// A mesh added with `App.addMesh` or `App.addBakedMesh`.
 pub const MeshId = @import("render/renderer.zig").MeshId;
 /// The sun, the air, exposure and the tone curve, as `App.environment` holds them.
@@ -62,6 +68,10 @@ pub const Weather = environment.Weather;
 /// What the air is made of, as `Environment.atmosphere` holds it: more haze and a longer way through it pale the sky.
 pub const Atmosphere = environment.Atmosphere;
 pub const ToneCurve = environment.ToneCurve;
+/// A light that stands somewhere, for `Environment.lamps`.
+pub const Lamp = environment.Lamp;
+/// A box of dusty air, for `Environment.dust`.
+pub const Dust = environment.Dust;
 /// Glare, depth of field, softness, vignette and grain, as `Environment.lens` holds them.
 pub const Lens = environment.Lens;
 /// The colour grade after the tone curve, as `Environment.grade` holds it.
@@ -183,7 +193,7 @@ pub const Sheet = @import("render/falls.zig").Sheet;
 pub const falling = @import("world_format").falling;
 
 /// A pane of glass, for `App.drawPanes`.
-pub const Pane = @import("render/glass.zig").Pane;
+pub const Pane = @import("render/panes.zig").Pane;
 
 /// What stands in the world's water, for `App.setPosts`.
 pub const Post = @import("render/live.zig").Post;
@@ -227,6 +237,12 @@ pub const Effects = struct {
     live_water: ?bool = null,
     grass_range: ?f32 = null,
     voxel_switch_px: ?f32 = null,
+    /// How large the world is next to a person's, 1: a quarter for a mouse's. The sun's shadows and the indirect light
+    /// are as much finer and reach as much less far, at the same cost.
+    world_scale: ?f32 = null,
+    /// Metres either side of the eye with the finest shadows, 12 times `world_scale` if not said: less for finer ones there,
+    /// and coarser between there and the furthest.
+    near_shadows: ?f32 = null,
 };
 
 pub const InstanceId = struct { slot: usize, generation: u32 };
@@ -259,6 +275,11 @@ pub const App = struct {
         if (options.temporal_aa) |v| r.taa.on = v;
         if (options.metering) |v| r.meter.on = v;
         if (options.voxel_switch_px) |v| r.far.switch_px = v;
+        if (options.world_scale) |v| {
+            r.shadows.reach = .{ .near = 12 * v, .far = 1000 * v };
+            r.gi.scale = v;
+        }
+        if (options.near_shadows) |v| r.shadows.reach.near = v;
         if (r.grass) |*g| {
             if (options.grass) |v| g.on = v;
             if (options.grass_range) |v| g.range_scale = v;
@@ -376,6 +397,8 @@ pub const App = struct {
 
     slots: std.ArrayList(Slot) = .empty,
     motion: std.ArrayList(shared.Motion) = .empty,
+    /// Whether the log has said that a package is missing.
+    warned: bool = false,
     cover: std.ArrayList(scatter.Layer) = .empty,
     masks: std.ArrayList([]u8) = .empty,
     /// Set to end the run after this frame.
@@ -446,9 +469,58 @@ pub const App = struct {
     pub fn addBakedMesh(self: *App, mesh_name: []const u8) !MeshId {
         const blob = try files.load(self.io, self.allocator, mesh_name);
         defer files.free(self.allocator, blob);
-        const id = try self.renderer.addBakedMesh(self.allocator, baked.read(blob) catch unreachable);
+        const from = baked.read(blob) catch unreachable;
+        const id = try self.renderer.addBakedMesh(self.allocator, from);
+        for (from.materials) |m| if (undrawn(m.finish)) |package| {
+            std.log.warn("{s}: its finish is not drawn without {s} in the game's `use`", .{ mesh_name, package });
+            break;
+        };
         self.renderer.detail.items[self.renderer.meshes.items[id].baked].name = mesh_name;
         return id;
+    }
+
+    /// Draws `instances` of `m` as glass every frame from now on: what is behind shows through, bent, tinted and in the order
+    /// it lies, and what is before it is mirrored. Any package or none will do. It casts no shadow, and the lens's blur takes
+    /// it for as far off as what is behind it. Returns the first instance's id; the others' follow it.
+    pub fn addGlass(self: *App, m: Mesh, glass: Glass, instances: []const Instance) !GlassId {
+        try mesh.validate(m);
+        return self.renderer.addGlass(self.allocator, m, glass, instances);
+    }
+
+    /// Puts one of the instances of `addGlass` elsewhere from the next frame on; one of scale 0 is not drawn.
+    pub fn moveGlass(self: *App, id: GlassId, to: Instance) !void {
+        const g = if (self.renderer.glass) |*g| g else return error.InvalidGlass;
+        if (id >= g.pieces.items.len) return error.InvalidGlass;
+        g.move(self.renderer.device, id, to);
+    }
+
+    /// `addGlass` with a mesh the build baked, in full detail at every distance and without its materials.
+    pub fn addBakedGlass(self: *App, mesh_name: []const u8, glass: Glass, instances: []const Instance) !GlassId {
+        const a = self.allocator;
+        const blob = try files.load(self.io, a, mesh_name);
+        defer files.free(a, blob);
+        const from = baked.read(blob) catch unreachable;
+        const vertices = try a.alloc(Vertex, from.vertices.len);
+        defer a.free(vertices);
+        for (vertices, from.vertices) |*to, v| to.* = .{ .position = v.position, .normal = v.normal };
+        var indices: std.ArrayList(u32) = .empty;
+        defer indices.deinit(a);
+        for (from.clusters) |c| if (c.self_error == 0) {
+            for (from.indices[c.index_offset..][0 .. c.triangleCount() * 3]) |i| try indices.append(a, i);
+        };
+        return self.addGlass(.{ .vertices = vertices, .indices = indices.items }, glass, instances);
+    }
+
+    /// Changes the finish of a baked mesh's material from the next frame on, every frame if need be: a lamp lit, a street
+    /// wet. `material` counts from 0 in the order the mesh's glTF first uses them. Fails in a game without the package that
+    /// draws it (`bagel.layered` or `bagel.varied`).
+    pub fn setFinish(self: *App, m: MeshId, material: u32, finish: Finish) !void {
+        if (undrawn(finish) != null) return error.FinishNotDrawn;
+        if (!finish.valid()) return error.InvalidFinish;
+        const r = &self.renderer;
+        if (m >= r.meshes.items.len or r.meshes.items[m] != .baked) return error.InvalidMesh;
+        if (material >= r.baked.items[r.meshes.items[m].baked].materials.len) return error.InvalidMaterial;
+        r.setFinish(m, material, finish);
     }
 
     /// Load a mesh with screen-space limits. Landmarks keep cluster LOD beyond the canopy. It keeps no voxel form:
@@ -553,7 +625,7 @@ pub const App = struct {
 
     /// Puts pane `i` of those `drawPanes` was given elsewhere, as when a door swings.
     pub fn setPane(self: *App, i: usize, pane: Pane) void {
-        self.renderer.glass.?.panes[i] = pane;
+        self.renderer.panes.?.panes[i] = pane;
     }
 
     /// Updates the world until every region within its radius of the camera is loaded and on the GPU. For
@@ -642,8 +714,11 @@ pub const App = struct {
             r.baked_instances.items[slot.index] = value;
             if (!r.stale) r.device.writeBuffer(r.stream.?.instances, slot.index * @sizeOf(Instance), std.mem.asBytes(&value));
             r.cascades.invalidate();
-            const b = r.baked.items[r.meshes.items[slot.mesh].baked].bounds;
-            r.clipmap.moved(.{ sphereOf(b, last), sphereOf(b, value) });
+            // What has no voxels is not in there: a leaf falls without the light around being worked out again.
+            if (r.detail.items[r.meshes.items[slot.mesh].baked].voxels) {
+                const b = r.baked.items[r.meshes.items[slot.mesh].baked].bounds;
+                r.clipmap.moved(.{ sphereOf(b, last), sphereOf(b, value) });
+            }
         }
     }
 
@@ -708,6 +783,10 @@ pub const App = struct {
             };
         };
         r.frame_seconds = @floatCast(self.frame_seconds);
+        if (!self.warned) if (unlit(self.environment)) |package| {
+            std.log.warn("the environment's {s} not drawn without bagel.{s} in the game's `use`", .{ if (package[0] == 'l') "lamps are" else "dust is", package });
+            self.warned = true;
+        };
         if (r.water) |*water| water.step = r.frame_seconds;
         try r.render(self.allocator, &frame, self.view(), self.environment);
         self.environment.seconds += self.frame_seconds;
@@ -758,3 +837,21 @@ pub const App = struct {
         return v;
     }
 };
+
+/// The package it takes to draw what `e` has standing about, if the game has none that does that part.
+fn unlit(e: Environment) ?[]const u8 {
+    const options = @import("build_options");
+    if (!options.own_lights and e.lamps.len > 0) return "lamps";
+    if (!options.own_air and e.dust.len > 0) return "dust";
+    return null;
+}
+
+/// The package it takes to draw all of `f`, if the game has none that does that part.
+fn undrawn(f: Finish) ?[]const u8 {
+    const options = @import("build_options");
+    var layers = f;
+    layers.vary = 0;
+    if (!options.own_surface and !std.meta.eql(layers, .{})) return "bagel.layered";
+    if (!options.own_textures and f.vary > 0) return "bagel.varied";
+    return null;
+}

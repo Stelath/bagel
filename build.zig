@@ -6,7 +6,13 @@ pub const Package = parts.Package;
 pub const Clashes = parts.Clashes;
 pub const realistic = parts.realistic;
 pub const haze = parts.haze;
+pub const dust = parts.dust;
+pub const daylight = parts.daylight;
+pub const lamps = parts.lamps;
 pub const cel = parts.cel;
+pub const layered = parts.layered;
+pub const plain = parts.plain;
+pub const varied = parts.varied;
 
 pub const Gpu = enum { metal, vulkan, webgpu };
 
@@ -31,8 +37,8 @@ pub const Game = struct {
     ground: []const GroundSource = &.{},
     /// Files a generator of the project's own writes at build time, which the game reads with `@embedFile(name)`.
     data: []const Data = &.{},
-    /// Packages that take over a part of the renderer: how surfaces answer light, what the air does. The engine's own do
-    /// what none of these does. Two for one part stop the build unless `clashes` says what to make of them.
+    /// Packages that take over a part of the renderer: how surfaces answer light, what lamps there are, what the air does.
+    /// The engine's own do what none of these does. Two for one part stop the build unless `clashes` says what to make of them.
     use: []const Package = &.{},
     clashes: Clashes = .{},
 
@@ -45,6 +51,8 @@ pub const GroundSource = struct {
     name: []const u8,
     /// Metres of ground one repeat of the images covers.
     size: f32,
+    /// What says so instead for a material made from code (`Material.ground`).
+    made: ?std.Build.LazyPath = null,
     /// PNG or JPEG, square, all four the same size: the sRGB base colour; the tangent-space normal map, its green
     /// up the image as glTF's; greyscale roughness; greyscale height, white highest.
     base_color: std.Build.LazyPath,
@@ -69,6 +77,8 @@ pub const MeshSource = struct {
     node: ?[]const u8 = null,
     /// glTF only: greyscale images that become the alpha of a material's base colour texture (`--alpha`).
     alpha_masks: []const AlphaMask = &.{},
+    /// glTF only: textures from code that take the place of the ones a material of the file has (`--material`).
+    materials: []const MaterialUse = &.{},
     /// Textures larger than this are halved until they fit (`--max-texture-size`, 4096 by default). The browser
     /// build bakes them again at most `web_max_texture_size`.
     max_texture_size: ?u32 = null,
@@ -82,6 +92,27 @@ pub const MeshSource = struct {
     wood_error: ?f32 = null,
 
     pub const AlphaMask = struct { material: []const u8, image: std.Build.LazyPath };
+    pub const MaterialUse = struct { material: []const u8, textures: Material };
+};
+
+/// A material made from code by `makeMaterial`: color.png, normal.png, roughness.png and height.png, as `GroundSource`
+/// describes them, metal.png and finish.png if it has any, and its size and finish. The ground draws no metal, no holes and
+/// no finish.
+pub const Material = struct {
+    folder: std.Build.LazyPath,
+
+    /// The four as a layer of a world's ground. The material's tile must be square.
+    pub fn ground(m: Material, b: *std.Build, name: []const u8) GroundSource {
+        return .{
+            .name = name,
+            .size = 0,
+            .made = m.folder.path(b, "material.json"),
+            .base_color = m.folder.path(b, "color.png"),
+            .normal = m.folder.path(b, "normal.png"),
+            .roughness = m.folder.path(b, "roughness.png"),
+            .height = m.folder.path(b, "height.png"),
+        };
+    }
 };
 
 /// The browser build's texture limit: game.wasm embeds the meshes, and a browser without BC textures holds them
@@ -99,7 +130,7 @@ pub fn build(b: *std.Build) void {
     const meshoptimizer_lib = meshoptimizer(b, b); // before the loop, so both packages are fetched in one pass
     const engine_parts = partsModule(b, &.{}, .{});
     // The shared-struct test compares Zig layouts with slangc's reflection for every format.
-    for ([_][]const u8{ "cull", "select", "visibility", "resolve", "tone", "blur", "atmosphere", "skyprobe", "terrain", "pyramid", "voxel", "terrainshadow", "taa", "canopy", "gi", "roomlight", "water", "sea", "livesides", "falls", "grassgen" }) |name| for ([_]Gpu{ .metal, .vulkan, .webgpu }) |gpu| {
+    for ([_][]const u8{ "cull", "select", "visibility", "resolve", "tone", "blur", "atmosphere", "skyprobe", "terrain", "pyramid", "voxel", "terrainshadow", "taa", "canopy", "gi", "roomlight", "water", "sea", "livesides", "falls", "glass", "grassgen" }) |name| for ([_]Gpu{ .metal, .vulkan, .webgpu }) |gpu| {
         const slangc, _ = slangCompile(b, b, name, gpu, null, engine_parts) orelse return;
         slangc.addArg("-reflection-json");
         const json = slangc.addOutputFileArg(b.fmt("{s}.json", .{name}));
@@ -119,10 +150,17 @@ pub fn build(b: *std.Build) void {
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = tests })).step);
     // tools/bake/ground.zig's too, which shares bake.zig.
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "bake-test", .root_module = tool })).step);
+    const material = b.createModule(.{ .root_source_file = b.path("tools/material/material.zig"), .target = b.graph.host, .imports = &.{.{ .name = "baked", .module = baked }} });
+    step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "material-test", .root_module = material })).step);
     // Every pass that calls a part, with a package in place of each: one surface for near and far, two airs at once.
-    const packaged = partsModule(b, &.{ cel, haze, haze }, .{ .air = .stack });
-    for (std.enums.values(Gpu)) |gpu| for ([_][]const u8{ "resolve", "canopy", "water", "falls" }) |name| {
+    const packaged = partsModule(b, &.{ cel, lamps, haze, dust }, .{ .air = .stack });
+    for (std.enums.values(Gpu)) |gpu| for ([_][]const u8{ "resolve", "canopy", "water", "falls", "glass" }) |name| {
         const slangc, _ = slangCompile(b, b, name, gpu, null, packaged) orelse return;
+        step.dependOn(&slangc.step);
+    };
+    const finished = partsModule(b, &.{ layered, varied }, .{});
+    for (std.enums.values(Gpu)) |gpu| for ([_][]const u8{ "resolve", "canopy" }) |name| {
+        const slangc, _ = slangCompile(b, b, name, gpu, null, finished) orelse return;
         step.dependOn(&slangc.step);
     };
     // Tests in an imported module do not run, so the format's own get a build of their own.
@@ -186,6 +224,10 @@ fn bakeRun(b: *std.Build, tool: *std.Build.Step.Compile, mesh: MeshSource, max_t
         run.addArg("--alpha");
         run.addPrefixedFileArg(b.fmt("{s}=", .{m.material}), m.image);
     }
+    for (mesh.materials) |m| {
+        run.addArg("--material");
+        run.addPrefixedDirectoryArg(b.fmt("{s}=", .{m.material}), m.textures.folder);
+    }
     if (max_texture_size) |n| run.addArgs(&.{ "--max-texture-size", b.fmt("{d}", .{n}) });
     if (mesh.triangle_budget) |n| run.addArgs(&.{ "--triangle-budget", b.fmt("{d}", .{n}) });
     if (mesh.foliage_error) |e| run.addArgs(&.{ "--foliage-error", b.fmt("{d}", .{e}) });
@@ -195,6 +237,41 @@ fn bakeRun(b: *std.Build, tool: *std.Build.Step.Compile, mesh: MeshSource, max_t
     // Lists the files a glTF refers to, so changing one bakes again.
     _ = run.addDepFileOutputArg(b.fmt("{s}.d", .{mesh.name}));
     return blob;
+}
+
+/// Runs `recipe`, a Zig file of the project's own that says how a surface is made (tools/material/material.zig), on the
+/// build machine, and returns its textures, `texels` a side: for `MeshSource.materials`, or for a world's ground with
+/// `Material.ground`. It runs again only when the recipe changes.
+pub fn makeMaterial(b: *std.Build, recipe: std.Build.LazyPath, texels: u32) Material {
+    const engine = b.dependencyFromBuildZig(@This(), .{}).builder;
+    const kit = materialModuleOf(b, engine);
+    const tool = b.addExecutable(.{
+        .name = "material",
+        .root_module = b.createModule(.{
+            .root_source_file = engine.path("tools/material/main.zig"),
+            .target = b.graph.host,
+            // An index past a field's end should stop the build, not be drawn.
+            .optimize = .ReleaseSafe,
+            .imports = &.{
+                .{ .name = "baked", .module = kit.import_table.get("baked").? },
+                .{ .name = "material", .module = kit },
+                .{ .name = "recipe", .module = b.createModule(.{ .root_source_file = recipe, .imports = &.{.{ .name = "material", .module = kit }} }) },
+            },
+        }),
+    });
+    const run = b.addRunArtifact(tool);
+    run.addArg(b.fmt("{d}", .{texels}));
+    return .{ .folder = run.addOutputDirectoryArg("material") };
+}
+
+/// The module a recipe imports as `material`, for a tool of the project's own that runs one, as to give a mesh the
+/// recipe's relief.
+pub fn materialModule(b: *std.Build) *std.Build.Module {
+    return materialModuleOf(b, b.dependencyFromBuildZig(@This(), .{}).builder);
+}
+
+fn materialModuleOf(b: *std.Build, engine: *std.Build) *std.Build.Module {
+    return b.createModule(.{ .root_source_file = engine.path("tools/material/material.zig"), .imports = &.{.{ .name = "baked", .module = bakedModule(b, engine) }} });
 }
 
 /// Runs tools/bake/ground.zig on each of `sets`, as `bakeMeshes` does the bake tool.
@@ -216,6 +293,10 @@ fn bakeGroundRun(b: *std.Build, tool: *std.Build.Step.Compile, set: GroundSource
     const run = b.addRunArtifact(tool);
     if (max_texture_size) |n| run.addArgs(&.{ "--max-texture-size", b.fmt("{d}", .{n}) });
     if (set.mean) |m| run.addArgs(&.{ "--mean", b.fmt("{d},{d},{d}", .{ m[0], m[1], m[2] }) });
+    if (set.made) |file| {
+        run.addArg("--material");
+        run.addFileArg(file);
+    }
     run.addArg(b.fmt("{d}", .{set.size}));
     for ([_]std.Build.LazyPath{ set.base_color, set.normal, set.roughness, set.height }) |image| run.addFileArg(image);
     return run.addOutputFileArg(set.name);
@@ -405,7 +486,7 @@ fn addWeb(
 }
 
 /// The engine's shaders, each embedded as "shaders/<name>" in the active backend's format.
-const shaders = [_][]const u8{ "cull", "mesh", "select", "visibility", "resolve", "tone", "eyes", "eyeregions", "reference", "furnace", "sampling", "atmosphere", "skylight", "skyprobe", "terrain", "heightprobe", "pyramid", "far", "voxel", "depthprobe", "terrainshadow", "shadowlayer", "nearshadow", "taa", "canopy", "gibuild", "giinject", "gi", "giprobe", "irradiance", "roombuild", "roomlight", "roomsmooth", "lookouts", "meter", "water", "sea", "seagrid", "seabands", "livebed", "livestep", "livesides", "livedeep", "livesmooth", "livefoam", "livespray", "spray", "livelay", "liveclear", "liveshape", "livestill", "watercopy", "waterprobe", "falls", "glass", "grassgen", "grass", "contact", "grasslight", "weatherprobe", "glare", "glaresun", "blur", "blurtiles", "blurgather" };
+const shaders = [_][]const u8{ "cull", "mesh", "select", "visibility", "resolve", "tone", "eyes", "eyeregions", "reference", "furnace", "sampling", "atmosphere", "skylight", "skyprobe", "terrain", "heightprobe", "pyramid", "far", "voxel", "depthprobe", "terrainshadow", "shadowlayer", "nearshadow", "taa", "canopy", "gibuild", "giinject", "gi", "giprobe", "irradiance", "roombuild", "roomlight", "roomsmooth", "lookouts", "meter", "water", "sea", "seagrid", "seabands", "livebed", "livestep", "livesides", "livedeep", "livesmooth", "livefoam", "livespray", "spray", "livelay", "liveclear", "liveshape", "livestill", "watercopy", "waterprobe", "falls", "panes", "glass", "grassgen", "grass", "contact", "grasslight", "weatherprobe", "glare", "glaresun", "blur", "blurtiles", "blurgather", "smear" };
 
 /// slangc's target name and the output extension for each backend.
 const shader_formats = std.EnumArray(Gpu, [2][]const u8).init(.{
@@ -426,13 +507,14 @@ const variants = [_]Variant{
     .{ .name = "canopy", .suffix = "_weather", .defines = &.{"WEATHER"} },
     .{ .name = "water", .suffix = "_weather", .defines = &.{"WEATHER"} },
     .{ .name = "falls", .suffix = "_weather", .defines = &.{"WEATHER"} },
+    .{ .name = "glass", .suffix = "_weather", .defines = &.{"WEATHER"} },
     .{ .name = "sea", .suffix = "_weather", .defines = &.{"WEATHER"} },
     .{ .name = "spray", .suffix = "_weather", .defines = &.{"WEATHER"} },
     .{ .name = "gi", .suffix = "_weather", .defines = &.{"MEAN_CLOUDS"} },
     // With light indoors (src/render/rooms.zig): the gather that reads it, and the passes that build it, by what they bind.
     .{ .name = "gi", .suffix = "_rooms", .defines = &.{ "MEAN_CLOUDS", "ROOMS" } },
-    .{ .name = "glass", .suffix = "_rooms", .defines = &.{ "WEATHER", "ROOMS" } },
-    .{ .name = "glass", .suffix = "_mirror", .defines = &.{"MIRROR"} },
+    .{ .name = "panes", .suffix = "_rooms", .defines = &.{ "WEATHER", "ROOMS" } },
+    .{ .name = "panes", .suffix = "_mirror", .defines = &.{"MIRROR"} },
     .{ .name = "roombuild", .suffix = "_clear", .defines = &.{"CLEAR"} },
     .{ .name = "roombuild", .suffix = "_find", .defines = &.{"FIND"} },
     .{ .name = "roombuild", .suffix = "_fill", .defines = &.{"FILL"} },
@@ -452,6 +534,7 @@ const variants = [_]Variant{
     .{ .name = "tone", .suffix = "_lens", .defines = &.{"LENS"} },
     .{ .name = "taa", .suffix = "_wind", .defines = &.{"WIND"} },
     .{ .name = "taa", .suffix = "_motion", .defines = &.{ "WIND", "MOTION" } },
+    .{ .name = "smear", .suffix = "_tiles", .defines = &.{"TILES"} },
     .{ .name = "grassgen", .suffix = "_wind", .defines = &.{"WIND"} },
     .{ .name = "grass", .suffix = "_wind", .defines = &.{"WIND"} },
     .{ .name = "grass", .suffix = "_weather_wind", .defines = &.{ "WEATHER", "WIND" } },
@@ -555,7 +638,7 @@ fn addImports(engine: *std.Build, slangc: *std.Build.Step.Run, name: []const u8)
         const imported = std.mem.trim(u8, std.mem.sliceTo(line["import ".len..], ';'), " ");
         if (std.mem.eql(u8, imported, "parts")) {
             // `partsModule`'s, which imports any of these; a game's own packages are in its folder's name.
-            for ([_]Package{ realistic, haze, cel }) |p| slangc.addFileInput(engine.path(engine.fmt("shaders/{s}.slang", .{p.module})));
+            for (parts.all) |p| slangc.addFileInput(engine.path(engine.fmt("shaders/{s}.slang", .{p.module})));
             continue;
         }
         slangc.addFileInput(engine.path(engine.fmt("shaders/{s}.slang", .{imported})));
@@ -581,6 +664,9 @@ fn entryModule(
     options.addOption(Gpu, "gpu", gpu);
     options.addOption([]const u8, "name", game.name);
     options.addOption(bool, "loose_shaders", loose_shaders);
+    inline for (.{ "own_surface", "own_textures", "own_air", "own_lights" }, .{ .surface, .textures, .air, .lights }) |option, part| options.addOption(bool, option, for (game.use) |p| {
+        if (p.part == part) break true;
+    } else false);
 
     const bagel = b.createModule(.{
         .root_source_file = engine.path("src/bagel.zig"),

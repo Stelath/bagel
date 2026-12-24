@@ -22,6 +22,7 @@ SamplerState material_sampler;
 struct VsOut {
     float4 position : SV_Position;
     float3 world : POSITION;
+    float3 place : PLACE;
     float3 normal : NORMAL;
     float2 uv : TEXCOORD;
     nointerpolation uint material : MATERIAL;
@@ -34,6 +35,7 @@ VsOut vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     VsOut o;
     o.position = float4(0, 0, 0, 1);
     o.world = 0;
+    o.place = 0;
     o.normal = float3(0, 1, 0);
     o.uv = 0;
     o.origin = 0;
@@ -45,6 +47,7 @@ VsOut vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     Instance inst = instances[p.instance];
     Vertex v = vertices[indices[cl.index_offset + vid]];
     o.origin = float4(inst.position, inst.scale);
+    o.place = v.position * inst.scale;
     o.world = inst.position + rotate(inst.rotation, v.position) * inst.scale;
     o.position = mul(view.view_proj, float4(o.world, 1.0));
     o.normal = rotate(inst.rotation, v.normal);
@@ -59,7 +62,7 @@ float4 fs_main(VsOut input, bool front : SV_IsFrontFace) : SV_Target {
     float2 uv_dx = ddx(input.uv);
     float2 uv_dy = ddy(input.uv);
     if (materialTexel(m.base_color_texture, 1, b0, b1, b2, b3, material_sampler, input.uv, uv_dx, uv_dy).a * m.base_color_factor.a < m.alpha_cutoff) discard;
-    Surface s = materialSurface(m, input.world, input.normal, !front, input.uv, uv_dx, uv_dy, ddx(input.world), ddy(input.world),
+    Surface s = surfaceOf(m, input.place, input.world, input.normal, !front, input.uv, uv_dx, uv_dy, ddx(input.world), ddy(input.world),
                                 b0, b1, b2, b3, n0, n1, n2, n3, r0, r1, r2, r3, material_sampler);
     if (s.foliage) s.base_color *= leafTint(input.origin.xyz);
     float crown = s.foliage ? crownExposure(s.position, input.origin) : 1;

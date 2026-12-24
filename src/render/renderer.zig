@@ -24,6 +24,7 @@
 //!    colour and depth targets, the last two shading only the pixels they won in the visibility passes.
 //! 5. Falling water, while any of it may be seen, over the scene (src/render/falls.zig). Then water, likewise: a copy of
 //!    the scene with the water drawn over it (src/render/water.zig), which everything after reads in the scene's place.
+//!    Glass the same way over both, while there is any in view (src/render/glass.zig).
 //! 6. Tone: exposure and the tone curve, into the surface; with a lens or a grade (`Environment.lens`, `.grade`), its
 //!    variant from src/render/lens.zig, whose depth of field comes before the anti-aliasing and whose glare after it.
 
@@ -50,8 +51,9 @@ const Taa = @import("taa.zig").Taa;
 const Lens = @import("lens.zig").Lens;
 const wind = @import("wind.zig");
 const water = @import("water.zig");
+const glass_layer = @import("glass.zig");
 const falls = @import("falls.zig");
-const glass = @import("glass.zig");
+const pane_layer = @import("panes.zig");
 const live = @import("live.zig");
 const sea_layer = @import("sea.zig");
 const world_format = @import("world_format");
@@ -288,12 +290,14 @@ pub const Renderer = struct {
     last_wind: ?shared.Wind = null,
     /// The world's water, from `drawWater` on: `water.on`, `water.ripples`.
     water: ?water.Water = null,
+    /// Glass, from the first `addGlass` on.
+    glass: ?glass_layer.Layer = null,
     /// Falling water, from `drawFalls` on.
     falls: ?falls.Falls = null,
     /// Panes of glass, from `drawPanes` on.
-    glass: ?glass.Glass = null,
+    panes: ?pane_layer.Panes = null,
     /// What they bind, made again with the targets and when light indoors goes on or off.
-    glass_group: ?glass.Glass.Group = null,
+    pane_group: ?pane_layer.Panes.Group = null,
 
     const GpuMesh = union(enum) {
         plain: struct { vertices: gpu.Buffer, indices: gpu.Buffer, index_count: u32, bounds: math.Vec4, color: [3]f32 },
@@ -386,6 +390,7 @@ pub const Renderer = struct {
         meter_group: gpu.BindGroup,
         /// With water: its target and the groups that read it.
         water: ?water.Water.Target,
+        glass: ?glass_layer.Layer.Target,
         falls: ?falls.Falls.Groups,
         /// Selection's pass one, its walk and pass two, which read the stream and the pyramid.
         select_groups: [3]gpu.BindGroup,
@@ -651,7 +656,8 @@ pub const Renderer = struct {
         if (self.stream) |s| allocator.destroy(s);
         if (self.canopy) |*c| c.deinit(allocator);
         if (self.water) |*w| w.deinit(allocator);
-        if (self.glass) |*g| g.deinit(self.device, allocator);
+        if (self.panes) |*g| g.deinit(self.device, allocator);
+        if (self.glass) |*g| g.deinit(allocator);
         if (self.falls) |*f| f.deinit(allocator);
         if (self.grass) |*g| g.deinit(allocator);
     }
@@ -711,6 +717,14 @@ pub const Renderer = struct {
         try self.drawWater(allocator, lines, ground, medium, sea);
     }
 
+    /// Draws `instances` of `m` as glass from the next frame on; returns the first's number in `glass`.
+    pub fn addGlass(self: *Renderer, allocator: std.mem.Allocator, m: @import("mesh.zig").Mesh, glass: glass_layer.Glass, instances: []const Instance) !glass_layer.GlassId {
+        if (self.glass == null) self.glass = try .init(self.device, sky_bindings);
+        const first = try self.glass.?.add(self.device, allocator, m, glass, instances);
+        if (self.targets) |targets| try self.buildTargets(targets.size);
+        return first;
+    }
+
     /// Draws `strands` and `sheets` of falling water, in place of any before, from the next frame on.
     pub fn drawFalls(self: *Renderer, allocator: std.mem.Allocator, strands: []const falls.Strand, sheets: []const falls.Sheet) !void {
         const new: falls.Falls = try .init(self.device, allocator, strands, sheets, sky_bindings);
@@ -720,12 +734,12 @@ pub const Renderer = struct {
         if (self.targets) |t| try self.buildTargets(t.size);
     }
 
-    /// Draws `panes` of glass, in place of any before, from the next frame on; see `Glass.init` for `dirt`.
-    pub fn drawPanes(self: *Renderer, allocator: std.mem.Allocator, panes: []const glass.Pane, dirt: []const u8) !void {
-        const new: glass.Glass = try .init(self.device, allocator, panes, dirt);
-        if (self.glass) |*g| g.deinit(self.device, allocator);
-        self.glass = new;
-        self.dropGlassGroup();
+    /// Draws `panes` of glass, in place of any before, from the next frame on; see `Panes.init` for `dirt`.
+    pub fn drawPanes(self: *Renderer, allocator: std.mem.Allocator, panes: []const pane_layer.Pane, dirt: []const u8) !void {
+        const new: pane_layer.Panes = try .init(self.device, allocator, panes, dirt);
+        if (self.panes) |*g| g.deinit(self.device, allocator);
+        self.panes = new;
+        self.dropPaneGroup();
     }
 
     /// Where the strands land in the live water they stir it.
@@ -788,7 +802,10 @@ pub const Renderer = struct {
         @memset(responses, .still);
         try self.baked.append(allocator, copy);
         self.bounds.appendAssumeCapacity(bounds);
-        self.detail.appendAssumeCapacity(.{});
+        // Voxels hold no light of their own: what glows keeps its clusters.
+        self.detail.appendAssumeCapacity(.{ .switch_px = for (mesh.materials) |m| {
+            if (m.finish.glows()) break -1;
+        } else 0 });
         self.wind.appendAssumeCapacity(responses);
         self.meshes.appendAssumeCapacity(.{ .baked = @intCast(self.baked.items.len - 1) });
         self.stale = true;
@@ -807,6 +824,25 @@ pub const Renderer = struct {
     pub fn setWind(self: *Renderer, mesh: MeshId, material: u32, response: wind.Response) void {
         self.wind.items[self.meshes.items[mesh].baked][material] = response;
         self.stale = true;
+    }
+
+    /// Gives material `material` of baked mesh `mesh` the finish `f`, from the next frame on; cheap enough for every frame.
+    pub fn setFinish(self: *Renderer, mesh: MeshId, material: u32, f: baked.Finish) void {
+        const at = self.meshes.items[mesh].baked;
+        // The renderer's own copy, which `addBakedMesh` made.
+        const m: *align(1) baked.Material = @constCast(&self.baked.items[at].materials[material]);
+        m.finish = f;
+        // From its first light on, even while it is out: building the stream again takes longer than a lamp may flicker.
+        if (f.glows() and self.detail.items[at].switch_px >= 0) self.setSwitch(mesh, -1);
+        // The stream takes it when it is next built.
+        if (self.stale) return;
+        const stream = self.stream orelse return;
+        var index: usize = material;
+        for (self.baked.items[0..at]) |before| index += before.materials.len;
+        var to: shared.Material = undefined;
+        shared.writeFinish(m.*, &to, light_unit);
+        const start = @offsetOf(shared.Material, "coat");
+        self.device.writeBuffer(stream.materials, index * @sizeOf(shared.Material) + start, std.mem.asBytes(&to)[start..]);
     }
 
     /// Stop submitting fine detail below its apparent diameter in scene pixels.
@@ -1052,15 +1088,15 @@ pub const Renderer = struct {
             self.label("grass light");
             g.lightBlades(frame, self.sky.weather);
         }
-        const panes = if (self.glass) |*g| g.prepare(d, v) else false;
+        const panes = if (self.panes) |*g| g.prepare(d, v) else false;
         if (panes) {
             const near = if (self.gi.enabled and self.gi.rooms) &self.clipmap.rooms.?.near else null;
-            if (self.glass_group == null or self.glass_group.?.rooms != (near != null)) {
-                self.dropGlassGroup();
-                self.glass_group = try self.glass.?.bind(d, self.view_buffer, near, targets.scene, targets.depth, targets.size, self.sky.resources());
+            if (self.pane_group == null or self.pane_group.?.rooms != (near != null)) {
+                self.dropPaneGroup();
+                self.pane_group = try self.panes.?.bind(d, self.view_buffer, near, targets.scene, targets.depth, targets.size, self.sky.resources());
             }
-            self.label("glass mirror");
-            self.glass.?.look(frame, self.glass_group.?);
+            self.label("panes mirror");
+            self.panes.?.look(frame, self.pane_group.?);
         }
         pass = frame.beginRenderPass(.{
             .color = .{ .texture = targets.scene },
@@ -1096,9 +1132,9 @@ pub const Renderer = struct {
             self.label("falls");
             f.draw(frame, targets.scene, targets.falls.?, weather);
         };
-        if (panes) if (self.glass) |*g| {
-            self.label("glass");
-            g.draw(frame, targets.scene, targets.depth, self.glass_group.?);
+        if (panes) if (self.panes) |*g| {
+            self.label("panes");
+            g.draw(frame, targets.scene, targets.depth, self.pane_group.?);
         };
 
         var scene = targets.scene;
@@ -1124,6 +1160,14 @@ pub const Renderer = struct {
             tone_group = t.tone_group;
             meter_group = t.meter_group;
         }
+        if (self.glass) |*g| if (g.prepare(v, math.normalize(view.ray[0]), math.normalize(view.ray[1]), view.ray[2])) {
+            for (0..g.passes()) |_| self.label("glass");
+            const t = targets.glass.?;
+            const drawn = g.draw(frame, t, wet, weather);
+            scene = t.colour[drawn];
+            tone_group = t.tone[drawn];
+            meter_group = t.meter[drawn];
+        };
         self.label("meter");
         self.meter.draw(frame, meter_group);
         const lens = if (Lens.wanted(environment)) lens: {
@@ -1138,9 +1182,11 @@ pub const Renderer = struct {
             break :lens l;
         } else null;
         if (self.taa.on) {
-            self.label(if (self.taa.method == .taa) "taa" else "motion");
+            self.taa.wants_motion = lens != null and environment.lens.shutter > 0;
+            if (self.taa.wants_motion or self.taa.method != .taa) self.label("motion");
+            if (self.taa.method == .taa) self.label("taa");
             const lively: ?*const live.Live = if (self.water) |*w| if (w.live.drawn) &w.live else null else null;
-            const moving: ?Taa.Wind = if (lively != null or self.taa.method != .taa or self.taa.transform_count != 0 or wind.on(self.taa.last_wind) or windy or (grass != null and wind.on(self.wind_now))) .{ .wind = self.wind_now, .water = if (lively) |l| l.window(self.frame_seconds) else @splat(0), .opaque_scene = targets.scene, .resources = .{
+            const moving: ?Taa.Wind = if (lively != null or self.taa.method != .taa or self.taa.wants_motion or self.taa.transform_count != 0 or wind.on(self.taa.last_wind) or windy or (grass != null and wind.on(self.wind_now))) .{ .wind = self.wind_now, .water = if (lively) |l| l.window(self.frame_seconds) else @splat(0), .opaque_scene = targets.scene, .resources = .{
                 .{ .texture = targets.ids },                                  .{ .buffer = stream.draws },    .{ .buffer = stream.clusters }, .{ .buffer = stream.instances },                        .{ .buffer = stream.materials },
                 .{ .buffer = if (grass) |g| g.blades else stream.instances }, .{ .buffer = stream.vertices }, .{ .buffer = stream.indices },  .{ .buffer = self.taa.transforms orelse stream.draws }, .{ .texture = if (lively) |l| l.flow else targets.scene },
             } } else null;
@@ -1148,7 +1194,11 @@ pub const Renderer = struct {
             if (self.taa.native != null) self.label(@tagName(self.taa.method));
         }
         if (lens) |l| {
-            const from = if (self.taa.on) self.taa.resolved() else scene;
+            var from = if (self.taa.on) self.taa.resolved() else scene;
+            if (self.taa.on and self.taa.wants_motion) {
+                from = try l.smear(d, frame, from, self.taa.motion.?.texture, depth, size);
+                for (0..2) |_| self.label("motion blur");
+            }
             if (environment.lens.glare > 0) for (0..try l.spread(d, frame, scene, depth, from)) |_| self.label("glare");
             tone_group = try l.toneGroup(d, self.tone_buffer, from, self.meter.adapted);
         }
@@ -1248,13 +1298,13 @@ pub const Renderer = struct {
         return o;
     }
 
-    fn dropGlassGroup(self: *Renderer) void {
-        if (self.glass_group) |g| self.device.destroyTexture(g.mirrored);
-        self.glass_group = null;
+    fn dropPaneGroup(self: *Renderer) void {
+        if (self.pane_group) |g| self.device.destroyTexture(g.mirrored);
+        self.pane_group = null;
     }
 
     fn buildTargets(self: *Renderer, size: [2]u32) !void {
-        self.dropGlassGroup();
+        self.dropPaneGroup();
         const d = self.device;
         if (self.targets) |t| {
             for ([_]gpu.Texture{ t.depth, t.ids, t.scene }) |texture| d.destroyTexture(texture);
@@ -1262,6 +1312,7 @@ pub const Renderer = struct {
                 d.destroyTexture(w.texture);
                 if (w.sea) |s| for ([_]gpu.Texture{ s.grid, s.moved, s.depth }) |texture| d.destroyTexture(texture);
             }
+            if (t.glass) |g| for ([_]gpu.Texture{ g.colour[0], g.colour[1], g.depth }) |texture| d.destroyTexture(texture);
         }
         self.targets = null;
         self.history = null;
@@ -1297,6 +1348,7 @@ pub const Renderer = struct {
             .tone_group = try d.createBindGroup(self.tone_pipeline, &.{ .{ .buffer = self.tone_buffer }, .{ .texture = scene }, .{ .buffer = self.meter.adapted } }),
             .meter_group = try d.createBindGroup(self.meter.pipeline, &.{ .{ .buffer = self.tone_buffer }, .{ .texture = scene }, .{ .buffer = self.meter.adapted } }),
             .water = if (self.water) |*w| try w.target(d, size, scene, depth, self.view_buffer, self.canopy, self.sky.resources(), .{ .tone = self.tone_pipeline, .meter = self.meter.pipeline, .tone_uniform = self.tone_buffer, .adapted = self.meter.adapted }) else null,
+            .glass = null,
             .falls = if (self.falls) |*f| try f.groups(d, self.view_buffer, depth, self.sky.resources()) else null,
             .select_groups = try self.selectGroups(),
             .levels = levels,
@@ -1305,6 +1357,10 @@ pub const Renderer = struct {
             .pyramid_pass_count = 0,
             .pyramid_groups = undefined,
         };
+        if (self.glass) |*g| {
+            const bare: glass_layer.Layer.Under = .{ .colour = scene, .depth = depth };
+            t.glass = try g.target(d, size, self.view_buffer, .{ bare, if (t.water) |w| .{ .colour = w.texture, .depth = if (w.sea) |s| s.depth else depth } else bare }, self.sky.resources(), water.Water.Readers{ .tone = self.tone_pipeline, .meter = self.meter.pipeline, .tone_uniform = self.tone_buffer, .adapted = self.meter.adapted });
+        }
         var base: usize = 0;
         var pass_i: usize = 0;
         while (base < count) : (pass_i += 1) {
@@ -1660,17 +1716,31 @@ pub const Renderer = struct {
                 side.* = if (c + 1 < size_classes) std.math.floorPowerOfTwo(u32, sides) else sides & (~sides + 1);
                 sides &= side.* - 1;
             }
-            // Each class's layers, and whether every texture in it is baked compressed for the device to sample.
+            // Each class's layers, and whether every texture in it is baked compressed for the device to sample. Meshes that
+            // wear the same material share its layers.
             var layers: [size_classes]u32 = @splat(0);
             var compressed: [size_classes]bool = @splat(d.supports(kind[2]));
             var material_base: usize = 0;
+            var known: std.AutoHashMapUnmanaged(u64, u32) = .empty;
+            defer known.deinit(allocator);
+            const Upload = struct { mesh: baked.Mesh, texture: u32, class: u32, layer: u32 };
+            var uploads: std.ArrayList(Upload) = .empty;
+            defer uploads.deinit(allocator);
             for (self.baked.items) |m| {
                 for (m.textures, 0..) |t, i| if (usedAs(m, field, i)) {
                     const c = classOf(class_sides, @min(t.width, cap));
-                    for (m.materials, materials.items[material_base..][0..m.materials.len]) |source, *gpu_material| {
-                        if (@field(source, field) == i) @field(gpu_material, field) = (layers[c] << 2 | c) + 1;
+                    var hash: std.hash.Wyhash = .init(@backingInt(t.format));
+                    hash.update(std.mem.asBytes(&t.width));
+                    hash.update(m.textureLevel(@intCast(i), std.math.log2_int(u32, t.width / class_sides[c])));
+                    const place = try known.getOrPut(allocator, hash.final());
+                    if (!place.found_existing) {
+                        place.value_ptr.* = (layers[c] << 2 | c) + 1;
+                        try uploads.append(allocator, .{ .mesh = m, .texture = @intCast(i), .class = c, .layer = layers[c] });
+                        layers[c] += 1;
                     }
-                    layers[c] += 1;
+                    for (m.materials, materials.items[material_base..][0..m.materials.len]) |source, *gpu_material| {
+                        if (@field(source, field) == i) @field(gpu_material, field) = place.value_ptr.*;
+                    }
                     if (t.format != kind[3] or class_sides[c] < 4) compressed[c] = false;
                 };
                 material_base += m.materials.len;
@@ -1689,28 +1759,29 @@ pub const Renderer = struct {
             // For compressed textures in uncompressed arrays: where the device has no BC, as WebGPU may not.
             const scratch = try allocator.alloc(u8, @as(usize, largest_decoded) * largest_decoded * 4);
             defer allocator.free(scratch);
-            var next: [size_classes]u32 = @splat(0);
-            for (self.baked.items) |m| for (m.textures, 0..) |t, i| if (usedAs(m, field, i)) {
-                const c = classOf(class_sides, @min(t.width, cap));
-                const side = class_sides[c];
+            for (uploads.items) |u| {
+                const t = u.mesh.textures[u.texture];
+                const side = class_sides[u.class];
                 const skipped = std.math.log2_int(u32, t.width / side);
                 for (0..baked.mipCount(side, side)) |level| {
-                    const data = m.textureLevel(@intCast(i), @intCast(level + skipped));
+                    const data = u.mesh.textureLevel(u.texture, @intCast(level + skipped));
                     const s = side >> @intCast(level);
-                    if (t.format.compressed() and !compressed[c]) {
+                    if (t.format.compressed() and !compressed[u.class]) {
                         baked.decodeLevel(t.format, data, s, s, scratch[0 .. s * s * 4]);
-                        d.writeTexture(class_arrays[c], @intCast(level), next[c], scratch[0 .. s * s * 4]);
-                    } else d.writeTexture(class_arrays[c], @intCast(level), next[c], data);
+                        d.writeTexture(class_arrays[u.class], @intCast(level), u.layer, scratch[0 .. s * s * 4]);
+                    } else d.writeTexture(class_arrays[u.class], @intCast(level), u.layer, data);
                 }
-                next[c] += 1;
-            };
+            }
         }
         return .{ .buffer = try self.upload(std.mem.sliceAsBytes(materials.items), .{ .storage = true, .copy_dst = true }), .arrays = arrays };
     }
 
     fn gpuMaterial(m: baked.Material, r: wind.Response) shared.Material {
         var to: shared.Material = undefined;
-        inline for (@typeInfo(baked.Material).@"struct".field_names) |f| @field(to, f) = @field(m, f);
+        shared.writeFinish(m, &to, light_unit);
+        inline for (@typeInfo(baked.Material).@"struct".field_names) |f| if (@hasField(shared.Material, f)) {
+            @field(to, f) = @field(m, f);
+        };
         to.wind = r.vector();
         return to;
     }

@@ -81,7 +81,7 @@ pub fn update(app: *bagel.App, _: f32) !void {
 
 Keep the returned `InstanceId` to call `app.updateInstance(id, transform)` or `app.removeInstance(id)`. Removal invalidates that handle. The next spawn of the same mesh can reuse the slot. Load baked meshes and large batches at initialization, since growing the baked stream rebuilds its GPU buffers.
 
-After `drawWorld`, call `app.setQuality` and then `app.setEffects` to override specific settings. Effects include shadows, fine casters, indirect light, screen bounce, metering, temporal AA, grass, water, ripples and live water ([docs/water.md](docs/water.md)). Each call resets history, so change settings on transitions. Use `app.cameraCut()` after teleporting.
+After `drawWorld`, call `app.setQuality` and then `app.setEffects` to override specific settings. Effects include shadows, fine casters, indirect light, screen bounce, metering, temporal AA, grass, water, ripples and live water ([docs/water.md](docs/water.md)), and `world_scale` for a player much smaller or larger than a person: at a quarter, shadows and bounced light are four times finer and reach a quarter as far, and `near_shadows` makes those next to the eye finer still. Each call resets history, so change settings on transitions. Use `app.cameraCut()` after teleporting.
 
 Three more are off unless a game asks, and take no time until then: `.rooms` for games that go indoors (bounced light that walls stop and that turns corners), `.soft_shadows` (edges that blur with the way to what casts them, as leaf shadows do) and `.contact_shadows` (those too fine for the shadow maps, near the eye). `examples/backyard` uses all three.
 
@@ -106,7 +106,7 @@ Desktop builds install each baked mesh beside the executable (`zig-out/bin/tree.
 
 Foliage, the mesh's two-sided alpha-tested materials, is drawn at 1.5 times the error of the rest, so leaves switch to coarser levels sooner while wood, rock and terrain keep one pixel; set `.foliage_error` on the mesh to change that (1 for no difference), and `.wood_error` likewise for the other materials. The summer oak and beech use 2 for foliage and 3 for wood. An alpha test that would pass over at least 99.5% of a material's area is dropped by the bake, which prints each material's share.
 
-`app.environment` is what the scene is lit by, read every frame: the time of day, date and latitude place the sun, `exposure` is the exposure value (15 for full sun; `environment.meteredExposure()` gives one that follows the sun and sky), and `tone_curve` picks AgX (the default), ACES or `cones`, which follows how the eye answers light and has more contrast. `lens` adds what a camera does to that light: glare around the sun and bright sky, depth of field (`aperture`, `focus`), softness, straight lines that bow a little near the edges (`distortion`), a vignette and film grain. `grade` colours the finished picture: a mix, slope, offset and power for each channel, and saturation. `eyes` shows a dark room and its bright window together, as someone standing there sees them, and takes dim light for white. `sky_light` makes the sky overhead light things more or less strongly than it looks. Left at their defaults, none of them changes a pixel or costs anything; `examples/places` sets both for each of its views.
+`app.environment` is what the scene is lit by, read every frame: the time of day, date and latitude place the sun, `exposure` is the exposure value (15 for full sun; `environment.meteredExposure()` gives one that follows the sun and sky), and `tone_curve` picks AgX (the default), ACES or `cones`, which follows how the eye answers light and has more contrast. `lens` adds what a camera does to that light: glare around the sun and bright sky, depth of field (`aperture`, `focus`), softness, straight lines that bow a little near the edges (`distortion`), a vignette, the blur of what moves (`shutter`, the seconds it is open: 1/48 for a film's) and film grain. `grade` colours the finished picture: a mix, slope, offset and power for each channel, and saturation. `eyes` shows a dark room and its bright window together, as someone standing there sees them, and takes dim light for white. `sky_light` makes the sky overhead light things more or less strongly than it looks. Left at their defaults, none of them changes a pixel or costs anything; `examples/places` sets both for each of its views, and `examples/squirrel` has the shutter. `lamps` and `dust` list the lamps there are and where the air is dusty, for games that use those [packages](docs/packages.md#lamps-and-dust).
 
 A project that bakes a mesh also downloads and compiles meshoptimizer for the bake tool, on the build machine only.
 
@@ -169,6 +169,8 @@ Far away, a baked mesh is drawn from a voxel form baked beside its clusters, whi
 
 A game picks packages for the parts of the renderer, or writes its own: `.use = &.{bagel.cel}` in `build.zig` shades everything as a cartoon and keeps the engine's shadows, bounced light and fog. Two packages for one part stop the build unless the game says what to make of them. See [docs/packages.md](docs/packages.md).
 
+Textures can be made from code instead of downloaded: a short Zig file says how a surface is built up, and `bagel.makeMaterial` runs it when the game is built. See [docs/materials.md](docs/materials.md).
+
 ## Layout
 
 | Folder | What it holds |
@@ -179,13 +181,15 @@ A game picks packages for the parts of the renderer, or writes its own: `.use = 
 | `src/world`, `src/platform`, `src/math`, `src/entry` | World streaming and scatter, windows and input, maths, the desktop and browser entry points |
 | `shaders` | Slang shaders for every backend, and Metal's mesh shaders |
 | `tools/bake` | The mesh, texture and ground baker, run at build time |
+| `tools/material` | Textures from code: what a material file imports, run at build time |
 | `web` | The browser page and its host functions |
-| `examples` | [forest](examples/forest/README.md), [places](examples/places/README.md), [backyard](examples/backyard/README.md) and [minimal](examples/minimal/game.zig) with no assets |
+| `examples` | [forest](examples/forest/README.md), [places](examples/places/README.md), [backyard](examples/backyard/README.md), [materials](examples/materials/README.md), [squirrel](examples/squirrel/README.md) and [minimal](examples/minimal/game.zig) with no assets |
 
 ## Docs
 
 - [Build plan](docs/plan.md): decisions, layout and milestones.
-- [Packages](docs/packages.md): changing how surfaces and the air look, with yours or the engine's.
+- [Materials](docs/materials.md): textures from code.
+- [Packages](docs/packages.md): changing how surfaces and the air look, with yours or the engine's; lamps and dust.
 - [Forest rendering](docs/forest-rendering.md): how the image is made, measurements and limits.
 - [Water](docs/water.md): the sea, streams and falls, and what moves them.
 - [Audio](docs/audio.md): the mixer, the sounds of the open air and recording them.

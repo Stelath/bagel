@@ -2,6 +2,7 @@
 //! offset and size against slangc's reflection for each shader format.
 
 const std = @import("std");
+const baked = @import("baked");
 
 pub const Instance = extern struct {
     position: [3]f32,
@@ -156,7 +157,25 @@ pub const Material = extern struct {
     _pad: u32 = 0,
     /// x the bend, y the branches, z the flutter (`wind.Response`), w negative for mineral surfaces.
     wind: [4]f32 = @splat(0),
+    coat: [4]f32 = .{ 1, 1, 1, 0 },
+    cloth: [4]f32 = .{ 0, 0, 0, 1 },
+    skin: [4]f32 = .{ 0, 0, 0, 1 },
+    glow: [4]f32 = @splat(0),
+    vary: [4]f32 = @splat(0),
 };
+
+/// `m`'s finish as `to` holds it. `unit` is the renderer's `light_unit`.
+pub fn writeFinish(m: baked.Material, to: *Material, unit: f32) void {
+    const f = m.finish;
+    to.coat = f.coat_tint ++ .{f.coat};
+    to.cloth = f.cloth ++ .{f.cloth_roughness};
+    // A thing is a body or a sheet: one place serves both.
+    const sheet = @reduce(.Max, @as(@Vector(3, f32), f.through)) > 0;
+    to.skin = (if (sheet) f.through else f.skin) ++ .{f.coat_roughness};
+    for (to.glow[0..3], f.glow) |*g, v| g.* = v / unit;
+    to.glow[3] = @floatFromInt(m.finish_masked);
+    to.vary = .{ f.vary, f.skin_depth, @floatFromInt(@intFromBool(sheet)), 1 - f.specular };
+}
 
 /// One voxel level of one baked mesh, with what its splats need of the mesh: three words of the voxel buffer.
 pub const FarLevel = extern struct {
@@ -248,6 +267,33 @@ pub const PyramidLevel = extern struct {
     levels: [4][4]u32 = @splat(@splat(0)),
 };
 
+/// Mirrored by shaders/sky.slang's MAX_LAMPS and MAX_DUST.
+/// shortcut: every pixel asks each of these in turn; sort them into tiles of the view when a game shows more at once.
+pub const max_lamps = 16;
+pub const max_dust = 4;
+
+/// `environment.Lamp` as shaders/lamps.slang reads it.
+pub const Lamp = extern struct {
+    /// xyz, w metres it reaches.
+    at: [4]f32 = @splat(0),
+    /// rgb in candela, in `light_unit`s; w its radius.
+    light: [4]f32 = @splat(0),
+    /// xyz, w the cosine of its spread; below -1 it shines all round.
+    facing: [4]f32 = @splat(0),
+    /// x the share of its highlights to leave out.
+    more: [4]f32 = @splat(0),
+};
+
+/// `environment.Dust` as shaders/dust.slang reads it.
+pub const Dust = extern struct {
+    /// xyz, w what it scatters per metre.
+    centre: [4]f32 = @splat(0),
+    /// xyz, w the side of the cell each mote keeps to, 0 for no motes.
+    half: [4]f32 = @splat(0),
+    /// x the largest mote's radius, y the lens's, z one over the metres it is sharp at.
+    mote: [4]f32 = @splat(0),
+};
+
 /// What shaders/sky.slang gets: lux, and lux per steradian, in `light_unit`s.
 pub const Sky = extern struct {
     /// Column-major, as `math.Mat4`: the frame's, which the haze volume follows.
@@ -285,6 +331,14 @@ pub const Sky = extern struct {
     /// x the haze's extinction per metre at sea level, y the height in metres over which it falls by e, z
     /// `Weather.cloudScale` across the wind, w the open sky's illuminance on the clouds' tops, of the sun's outside the air.
     haze: [4]f32 = .{ 0, 1, 0, 0 },
+    lamp_count: u32 = 0,
+    dust_count: u32 = 0,
+    /// The weather's clock, wrapped every hour.
+    seconds: f32 = 0,
+    /// `Weather.fog_sun`.
+    fog_sun: f32 = 1,
+    lamps: [max_lamps]Lamp = @splat(.{}),
+    dust: [max_dust]Dust = @splat(.{}),
 };
 
 /// What the passes building the sky's tables get (shaders/air.slang): the atmosphere in km and per km.
@@ -351,6 +405,8 @@ pub const Gi = extern struct {
     inverse_world: f32 = 0,
     jitter: [2]f32 = @splat(0),
     probe_origin: [4]i32 = @splat(0),
+    /// Metres a side of the finest level's cells, and 1 over that.
+    cell: [4]f32 = .{ 1, 1, 0, 0 },
 };
 
 /// Mirrors `Rooms` in shaders/rooms.slang.
@@ -468,7 +524,6 @@ pub const Meshlet = extern struct {
 };
 
 test "layouts match slangc's reflection" {
-    const baked = @import("baked");
     inline for (.{ "metal", "spirv", "wgsl" }) |format| {
         const cull = try parse("cull", format);
         defer cull.deinit();
@@ -546,6 +601,9 @@ test "layouts match slangc's reflection" {
         const falls = try parse("falls", format);
         defer falls.deinit();
         try expectLayout(@import("falls.zig").Uniform, falls.value, "falls");
+        const glass = try parse("glass", format);
+        defer glass.deinit();
+        try expectLayout(@import("glass.zig").Uniform, glass.value, "piece");
         const sea = try parse("sea", format);
         defer sea.deinit();
         try expectLayout(@import("sea.zig").Uniform, sea.value, "sea");

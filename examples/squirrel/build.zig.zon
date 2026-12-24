@@ -1,0 +1,7 @@
+.{
+    .name = .squirrel,
+    .version = "0.0.1",
+    .dependencies = .{ .bagel = .{ .path = "../.." } },
+    .paths = .{""},
+    .fingerprint = 0x8e27d73a9385993,
+}

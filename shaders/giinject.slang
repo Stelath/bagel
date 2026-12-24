@@ -42,7 +42,7 @@ struct Cell {
 bool cellOf(uint id, out Cell c) {
     c.index = id;
     c.world = cellAt(params, id);
-    c.side = cellSide(params.level);
+    c.side = cellSide(params, params.level);
     c.centre = (float3(c.world) + 0.5) * c.side;
     return id < GI_CELLS && isNew(params, c.world);
 }

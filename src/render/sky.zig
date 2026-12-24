@@ -176,7 +176,7 @@ pub const Sky = struct {
         held.weather = w;
 
         const unit = splat(1.0 / @as(f32, render.light_unit));
-        self.device.writeBuffer(self.uniform, 0, std.mem.asBytes(&shared.Sky{
+        var values: shared.Sky = .{
             .view_proj = @bitCast(view.view_proj),
             .eye = .{ view.lod.eye[0], view.lod.eye[1], view.lod.eye[2], @floatFromInt(salt & 15) },
             .sun_direction = .{ sun[0], sun[1], sun[2], @max(0, e.tree_height) },
@@ -194,7 +194,22 @@ pub const Sky = struct {
             .cloud_frame = w.cloudFrame(),
             .cirrus = [2]f32{ std.math.clamp(w.cirrus, 0, 1), std.math.clamp(w.cirrus_cover, 0, 1) } ++ e.cirrusDrift(),
             .haze = .{ a.mie_scattering + a.mie_absorption, a.mie_scale_height, w.cloudScale()[1], w.skylit() * environment.skyIlluminance(sun[1]) },
-        }));
+            .seconds = @floatCast(@mod(e.seconds, 3600)),
+            .fog_sun = @max(0, w.fog_sun),
+        };
+        var lamps: [shared.max_lamps]environment.Lamp = undefined;
+        for (environment.nearest(environment.Lamp, e.lamps, view.lod.eye, &lamps)) |l| {
+            const facing = if (l.facing) |f| vec4(math.normalize(f))[0..3].* ++ .{@cos(l.spread)} else [4]f32{ 0, 0, 0, -2 };
+            values.lamps[values.lamp_count] = .{ .at = vec4(l.position)[0..3].* ++ .{@max(l.reach, 1e-4)}, .light = vec4(l.light * unit)[0..3].* ++ .{@max(l.radius, 1e-4)}, .facing = facing, .more = .{ 1 - l.highlight, 0, 0, 0 } };
+            values.lamp_count += 1;
+        }
+        var dust: [shared.max_dust]environment.Dust = undefined;
+        for (environment.nearest(environment.Dust, e.dust, view.lod.eye, &dust)) |x| {
+            const side = if (x.motes > 0) std.math.pow(f32, x.motes, -1.0 / 3.0) else 0;
+            values.dust[values.dust_count] = .{ .centre = vec4(x.centre)[0..3].* ++ .{x.density}, .half = vec4(x.half)[0..3].* ++ .{side}, .mote = .{ x.mote_radius, 0.5 * e.lens.aperture, 1 / e.lens.focus, 0 } };
+            values.dust_count += 1;
+        }
+        self.device.writeBuffer(self.uniform, 0, std.mem.asBytes(&values));
         if (!haze_changed) return;
 
         const km = splat(1000);
