@@ -27,6 +27,11 @@ Texture2D<float4> last_lit;
 Texture2D<float4> horizons;
 StructuredBuffer<float4> probes;
 #ifdef ROOMS
+#define NORMAL planeNormal
+#else
+#define NORMAL surfaceNormal
+#endif
+#ifdef ROOMS
 ConstantBuffer<Rooms> rooms;
 StructuredBuffer<uint> room_cells;
 StructuredBuffer<uint4> room_faces;
@@ -122,6 +127,12 @@ Sides sidesOf(uint i) {
     return s;
 }
 
+/// The tiles about one, the nine nearest first.
+static const int2 LOOK_ROUND[25] = {
+    int2(-1, -1), int2(0, -1), int2(1, -1), int2(-1, 0), int2(0, 0), int2(1, 0), int2(-1, 1), int2(0, 1), int2(1, 1),
+    int2(-2, -2), int2(-1, -2), int2(0, -2), int2(1, -2), int2(2, -2), int2(-2, -1), int2(2, -1), int2(-2, 0), int2(2, 0), int2(-2, 1), int2(2, 1), int2(-2, 2), int2(-1, 2), int2(0, 2), int2(1, 2), int2(2, 2),
+};
+
 /// The irradiance at `p`, `dist` from the eye and shown at `px`, on a surface facing unit `n`, from the lookouts about it
 /// that stand on the same one, or on what is small or curved, where none does, those close by; in w how far to trust it, 0
 /// where there are none. `age` is the frames of light
@@ -132,9 +143,12 @@ float4 lookLight(int2 px, float3 p, float3 n, float dist, out float age) {
     int2 tile = px / int(side);
     float3 e = 0;
     float total = 0;
+    float own = 0;
     age = 0;
-    for (uint k = 0; k < 9 * LOOK_SLOTS; k++) {
-        int2 c = tile + int2(k / LOOK_SLOTS % 3, k / LOOK_SLOTS / 3) - 1;
+    // The nine tiles about it; where none of theirs stands on this surface, as on a strip narrower than a tile, those round them.
+    for (uint k = 0; k < 25 * LOOK_SLOTS && (k < 9 * LOOK_SLOTS || own < 0.02); k++) {
+        bool wide = k >= 9 * LOOK_SLOTS;
+        int2 c = tile + LOOK_ROUND[k / LOOK_SLOTS];
         if (any(c < 0) || any(c >= size)) continue;
         uint i = LOOK_WORDS * (LOOK_SLOTS * uint(c.y * size.x + c.x) + k % LOOK_SLOTS);
         float4 stands = looks[i];
@@ -145,9 +159,15 @@ float4 lookLight(int2 px, float3 p, float3 n, float dist, out float age) {
         float4 clip = projectRelative(view, stands.xyz - view.eye.xyz);
         float2 away = abs((clip.xy / clip.w * float2(0.5, -0.5) + 0.5) * view.size - float2(px) - 0.5) / side;
         float w = max(1 - away.x, 0) * max(1 - away.y, 0) + 0.02 * max(1.5 - away.x, 0) * max(1.5 - away.y, 0);
+        if (wide) w = 0.3 * max(3 - away.x, 0) * max(3 - away.y, 0);
         if (w <= 0) continue;
         float4 faces = looks[i + 1];
-        w *= saturate(1.5 - off) * smoothstep(0.7, 0.95, dot(faces.xyz, n)) + 0.01 / (1 + dot(to, to) / (LOOK_HAND * LOOK_HAND));
+        w *= saturate(1.5 - off) * smoothstep(0.7, 0.95, dot(faces.xyz, n));
+        if (wide) w *= 1 - own / 0.02;
+        else {
+            own += w;
+            w += 0.01 / (1 + dot(to, to) / (LOOK_HAND * LOOK_HAND));
+        }
         e += w * sidesOn(sidesOf(i), sideAxes(faces.xyz), n);
         total += w;
         age += w * faces.w;
@@ -347,7 +367,7 @@ float4 fs_gather(float4 position : SV_Position) : SV_Target {
     // Avoid subtracting kilometre-scale coordinates to recover millimetre gradients.
     float3 local = relativeAt(view, px, d);
     float3 p = view.eye.xyz + local;
-    float3 n = surfaceNormal(depth, view, px,local);
+    float3 n = NORMAL(depth, view, px,local);
     uint id = ids.Load(int3(px, 0));
     // Grass takes the light of the ground it stands on: its blades are too thin for the depth's normal.
     if (isGrass(id)) n = float3(0, 1, 0);
@@ -473,7 +493,7 @@ float4 fs_stats(float4 position : SV_Position) : SV_Target {
     if(d<=0) return 0;
     float3 at=relativeAt(view, px,d);
     uint id=ids.Load(int3(px,0));
-    float3 n=isGrass(id) ? float3(0,1,0) : surfaceNormal(depth, view, px,at);
+    float3 n=isGrass(id) ? float3(0,1,0) : NORMAL(depth, view, px,at);
     float4 light=history.Load(int3(i,0));
     float kind=surfaceClass(id, light.a<0);
     float y=log2(1+max(0,luminance(light.rgb)));
@@ -537,6 +557,30 @@ static const float GLOSS_ALPHA = 0.06;
 /// Of a new frame's reflection, the share blended into the history.
 static const float GLOSS_BLEND = 1.0 / 10;
 
+/// What was mirrored where `local`, from the eye, lay in the last frame, by those of its texels on the plane through `p` with
+/// unit normal `n`; w is their share.
+float4 pastGloss(float3 local, float3 p, float3 n) {
+    float4 clip = mul(params.last_view_proj, float4(local + (view.eye.xyz - params.last_eye.xyz), 1));
+    float2 uv = clip.xy / clip.w * float2(0.5, -0.5) + 0.5;
+    if (clip.w <= 0 || any(uv < 0) || any(uv >= 1)) return 0;
+    float2 at = (uv * params.scene - 0.5 - float(params.factor / 2)) / float(params.factor);
+    int2 base = int2(floor(at));
+    float2 f = at - float2(base);
+    float3 from = p - params.last_eye.xyz;
+    float near = 0.005 * length(from) + 0.005;
+    float4 sum = 0;
+    for (uint k = 0; k < 4; k++) {
+        int2 o = int2(k & 1, k >> 1);
+        int2 q = clamp(base + o, int2(0), int2(params.size) - 1);
+        float4 old = history.Load(int3(q + int2(GI_GLOSS, 0), 0));
+        if (old.a <= 0) continue;
+        float w = (o.x != 0 ? f.x : 1 - f.x) * (o.y != 0 ? f.y : 1 - f.y);
+        w *= saturate(1.5 - abs(dot(lastRay(q) * old.a - from, n)) / near);
+        sum += float4(w * old.rgb, w);
+    }
+    return float4(sum.rgb / max(sum.w, 1e-6), sum.w);
+}
+
 /// What a smooth surface mirrors at each gathered texel: one ray through the cells about it, whose light where it
 /// lands is the last frame's picture if that shows the place, else what the cells keep; past them a cone. In a the distance,
 /// below 0 on what does not mirror.
@@ -559,7 +603,7 @@ float4 fs_gloss(float4 position : SV_Position) : SV_Target {
         if (isLeaf(m) || (m.metallic_roughness_texture == 0 && m.roughness_factor > 0.55)) return float4(0, 0, 0, -dist);
     }
     float3 p = view.eye.xyz + local;
-    float3 n = surfaceNormal(depth, view, px, local);
+    float3 n = NORMAL(depth, view, px, local);
     float3 t, b;
     basis(n, t, b);
     float2 u = frac(float2(hash(uint2(px), 31), hash(uint2(px), 32)) + float(params.frame) * float2(0.7548777, 0.5698403));
@@ -601,19 +645,21 @@ float4 fs_gloss(float4 position : SV_Position) : SV_Target {
             float expected = length(q - params.last_eye.xyz);
             float off = abs(abs(history.Load(int3(last / int(params.factor), 0)).a) - expected);
             float2 rim = min(uv, 1 - uv);
-            light = lerp(light, last_lit.Load(int3(last, 0)).rgb, (1 - ray.kept) * (1 - smoothstep(0.12, 0.3, off)) * smoothstep(0, 0.05, min(rim.x, rim.y)));
+            // Nor the lit side of what it meets from behind, as a table from below.
+            if (dot(decodeNormal(moments.Load(int3(last / int(params.factor), 0)).zw), r) < 0) light = lerp(light, last_lit.Load(int3(last, 0)).rgb, (1 - ray.kept) * (1 - smoothstep(0.12, 0.3, off)) * smoothstep(0, 0.05, min(rim.x, rim.y)));
         }
     }
-    // A reflection moves with what it shows: it lies as far behind the surface as that lies before it.
-    float3 behind = local * (1 + reach / dist);
-    float4 clip = mul(params.last_view_proj, float4(behind + (view.eye.xyz - params.last_eye.xyz), 1));
-    float2 uv = clip.xy / clip.w * float2(0.5, -0.5) + 0.5;
-    if (clip.w > 0 && all(uv >= 0) && all(uv < 1)) {
-        int2 at = min(int2((uv * params.scene) / float(params.factor)), int2(params.size) - 1);
-        float4 old = history.Load(int3(at + int2(GI_GLOSS, 0), 0));
-        float last = length(p - params.last_eye.xyz);
-        light = lerp(light, old.rgb, (1 - GLOSS_BLEND) * (1 - smoothstep(0.03, 0.08, abs(old.a - last) / last)));
+    // A reflection moves with what it shows: it lies as far behind the surface as that lies before it. On a narrow bar there
+    // is none kept there; what the place itself showed does then.
+    float4 past = pastGloss(local * (1 + reach / dist), p, n);
+    if (past.w < 0.24) {
+        float4 here = pastGloss(local, p, n);
+        past = float4(lerp(here.rgb, past.rgb, past.w / 0.24), max(here.w, past.w));
     }
+    // One ray in many that meets the sun would show as a spot.
+    float most = 4 * luminance(past.rgb) + rooms.shut;
+    if (past.w > 0) light *= min(1, most / max(luminance(light), 1e-6));
+    light = lerp(light, past.rgb, (1 - GLOSS_BLEND) * smoothstep(0, 0.24, past.w));
     return float4(light, dist);
 }
 

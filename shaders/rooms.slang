@@ -1,4 +1,4 @@
-// The world about the eye as small cells, and out to where a garden ends as wider ones, for light indoors
+// The world about the eye as small cells, and out to 16 m as wider ones, for light indoors
 // (src/render/rooms.zig): how much of each cell its surfaces block along each axis, and for each side of a cell that
 // faces open air its colour and the light that arrives there. No globals of its own: the cells and faces come in
 // through `IRooms`.
@@ -11,7 +11,7 @@ static const int3 ROOM_DIM = int3(128, 64, 128);
 static const uint ROOM_CELLS = 128 * 64 * 128;
 /// Boxes about the eye, each of so many cells: rays leave the small cells for the wide ones.
 static const uint ROOM_LEVELS = 2;
-static const float ROOM_SIDES[ROOM_LEVELS] = { 0.125, 0.5 };
+static const float ROOM_SIDES[ROOM_LEVELS] = { 0.125, 0.25 };
 /// Walls and floors tend to stand at round numbers, where cells would meet: the lattice is moved off them.
 static const float3 ROOM_SHIFT = float3(0.047, 0.041, 0.053);
 /// Words of the cell buffer, for each box: two a cell (what is blocked along x and y, 16 rays each; along z, and from

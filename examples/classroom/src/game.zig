@@ -37,7 +37,7 @@ pub fn init(app: *bagel.App) !void {
     e.time_of_day = 16.6;
     e.exposure = 12.6;
     app.setQuality(.native);
-    app.setEffects(.{ .rooms = true, .contact_shadows = true, .soft_shadows = true });
+    app.setEffects(.{ .rooms = true, .contact_shadows = true, .soft_shadows = true, .fine_casters = true });
     app.camera.near = 0.02;
     playing = from;
     show(app, 0);

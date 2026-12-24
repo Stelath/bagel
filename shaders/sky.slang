@@ -497,7 +497,8 @@ float onPlane(float3 position, float3 geo, float d, int2 texel, float far) {
     float3 x = sky.view_proj[0].xyz;
     float3 y = sky.view_proj[1].xyz;
     float3 ray = normalize(sky.view_proj[3].xyz + ndc.x * x / dot(x, x) + ndc.y * y / dot(y, y));
-    float off = dot(sky.eye.xyz - position + ray * abs(far), geo) / (0.001 * d + 0.001);
+    // `far` is a half float, out along the ray by up to 0.0005 of itself: that much the more a plane faces the eye.
+    float off = dot(sky.eye.xyz - position + ray * abs(far), geo) / (d * (0.0001 + 0.0005 * abs(dot(ray, geo))) + 0.0002);
     return 1 / (1 + off * off * off * off);
 }
 
