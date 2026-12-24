@@ -32,15 +32,15 @@ static const uint CONE_STEPS = 20;
 
 static const float INV_CELL_SIDE[GI_LEVELS] = { 1.0, 0.5, 0.25, 0.125, 0.0625, 0.03125 };
 
-float cellSide(uint level) {
-    return float(1u << level);
+float cellSide(Gi g, uint level) {
+    return g.cell.x * float(1u << level);
 }
 
 /// The storage index of level `level`'s cell holding `q`; -1 outside the level as last built.
 int cellIndex(Gi g, uint level, float3 q) {
     int4 o = g.origin[level];
     if (o.w == 0) return -1;
-    int3 c = int3(floor(q * INV_CELL_SIDE[level]));
+    int3 c = int3(floor(q * (g.cell.y * INV_CELL_SIDE[level])));
     if (any(c < o.xyz) || any(c >= o.xyz + GI_DIM)) return -1;
     int3 s = c & (GI_DIM - 1); // the dimensions are powers of two, so this is a modulo for negative cells too
     return int(level * GI_CELLS) + (s.z * GI_DIM.y + s.y) * GI_DIM.x + s.x;
@@ -48,8 +48,8 @@ int cellIndex(Gi g, uint level, float3 q) {
 
 /// The side of the cells of the finest level that holds `p`.
 float finestSide(Gi g, float3 p) {
-    for (uint level = 0; level < GI_LEVELS - 1; level++) if (cellIndex(g, level, p) >= 0) return cellSide(level);
-    return cellSide(GI_LEVELS - 1);
+    for (uint level = 0; level < GI_LEVELS - 1; level++) if (cellIndex(g, level, p) >= 0) return cellSide(g, level);
+    return cellSide(g, GI_LEVELS - 1);
 }
 
 /// A cone from `p` along unit `dir`, `tangent` its half-width over distance, from `t0` metres on: each step reads
@@ -59,7 +59,7 @@ Cone march<G : IGrid>(G grid, Gi g, float3 p, float3 dir, float tangent, float t
     float t = t0;
     for (uint step = 0; step < CONE_STEPS && c.kept > CONE_END; step++) {
         float3 q = p + dir * t;
-        uint level = uint(clamp(ceil(log2(max(t * tangent, 0.5))), 0.0, float(GI_LEVELS - 1)));
+        uint level = uint(clamp(ceil(log2(max(t * tangent * g.cell.y, 0.5))), 0.0, float(GI_LEVELS - 1)));
         level = max(level, first);
         int index = -1;
         for (; level < GI_LEVELS; level++) {
@@ -68,7 +68,7 @@ Cone march<G : IGrid>(G grid, Gi g, float3 p, float3 dir, float tangent, float t
         }
         if (index < 0) break;
         float4 v = grid.cell(uint(index));
-        float side = cellSide(level);
+        float side = cellSide(g, level);
         if (v.a > 0) {
             float a = 1 - exp(-v.a * side);
             c.light += c.kept * a * v.rgb;

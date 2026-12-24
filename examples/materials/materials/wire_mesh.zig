@@ -12,11 +12,13 @@ const radius = 0.0028;
 
 pub fn make(m: material.Maker) !material.Surface {
     const grain = try m.noise(.{ .size = .{ 0.004, 0.004 }, .seed = 1, .octaves = 3 });
-    const out: material.Surface = .{ .height = try m.field(), .color = try m.colors(), .roughness = try m.field(), .metal = try m.field(), .opacity = try m.field() };
-    const side = m.grid.side;
-    for (0..side * side) |i| {
-        const x = (@as(f32, @floatFromInt(i % side)) + 0.5) / @as(f32, @floatFromInt(side)) * size[0] / pitch;
-        const y = (@as(f32, @floatFromInt(i / side)) + 0.5) / @as(f32, @floatFromInt(side)) * size[1] / pitch;
+    var out = try m.surface();
+    out.metal = try m.field();
+    out.opacity = try m.field();
+    for (0..m.side * m.side) |i| {
+        const right, const up = m.place(i);
+        const x = right * size[0] / pitch;
+        const y = up * size[1] / pitch;
         // Each wire goes over one and under the next.
         const down = wire(x, y);
         const across = wire(y, x + 1);

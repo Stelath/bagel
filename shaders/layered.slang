@@ -1,6 +1,7 @@
-// Surfaces with more to them than one skin, over the engine's own: a clear coat, tinted or not, fuzz as cloth has, light
-// that spreads under the surface as in skin and wax, and light of their own. What each material has of them is its
-// `Finish` (src/render/shared.zig); one with none is lit as the engine lights it. Far off, as voxels, all are.
+// Surfaces with more to them than one skin, over any other: a clear coat, tinted or not, fuzz as cloth has, light that
+// spreads under the surface as in skin and wax or comes through it as through a leaf, and light of their own. What each
+// material has of them is its `Finish` (src/render/baked.zig); one with none is lit as `Base` lights it. Far off, as
+// voxels, all are. A game's own look takes them on by naming a `Layered<Mine>`, as `bagel.layered` does below.
 import shared;
 import sky;
 import lighting;
@@ -10,31 +11,36 @@ import realistic;
 static float4 coat = 0;
 static float4 cloth = 0;
 static float4 skin = 0;
+static float3 through = 0;
 static float3 glow = 0;
 static float3 coat_normal = 0;
 static float skin_depth = 0;
 
-struct Layered : ISurface {
+struct Layered<Base : ISurface> : ISurface {
     override static void prepare(inout Surface s, Material m, float mask, float3 smooth) {
+        Base.prepare(s, m, mask, smooth);
         float much = m.glow.w > 0 ? mask : 1;
         coat = float4(m.coat.rgb, m.coat.w * much);
         cloth = float4(m.cloth.rgb * much, max(m.cloth.w, 0.3));
-        skin = float4(m.skin.rgb * much, max(m.skin.w, MIN_ROUGHNESS));
+        // A thing is a body or a sheet: one colour serves both.
+        bool sheet = m.vary.z > 0;
+        skin = float4(sheet ? 0 : m.skin.rgb * much, max(m.skin.w, MIN_ROUGHNESS));
+        through = sheet && !s.foliage ? m.skin.rgb * much : 0;
         glow = m.glow.rgb * much;
         coat_normal = smooth;
         skin_depth = any(skin.rgb > 0) ? m.vary.y : 0;
     }
 
-    override static bool lightBehind(Surface s) { return s.foliage || any(skin.rgb > 0); }
+    override static bool lightBehind(Surface s) { return Base.lightBehind(s) || any(skin.rgb > 0) || any(through > 0) || coat.w > 0; }
 
     /// Else a body's own shadow would cut the light under its skin off where it turns from the sun.
     override static float sunReach(Surface s) {
-        return skin_depth * smoothstep(0.35, 0.1, dot(s.normal, sky.sun_direction.xyz));
+        return Base.sunReach(s) + skin_depth * smoothstep(0.35, 0.1, dot(s.normal, sky.sun_direction.xyz));
     }
 
     static float3 respond(Surface s, Light light, float3 v, float gloss) {
         float n_dot_l = dot(s.normal, light.to);
-        float3 sent = Realistic.respond(s, light, v, gloss);
+        float3 sent = Base.respond(s, light, v, gloss) + s.base_color * through * max(-n_dot_l, 0) * light.colour / PI;
         if (any(skin.rgb > 0) && !s.foliage) {
             // Light spreads into the shade, red the furthest, and evens out over the bumps: wrapped round by as much, with
             // the same sum over the sphere (Green 2004 and McAuley's normalisation), on a normal as much smoother.
@@ -45,10 +51,9 @@ struct Layered : ISurface {
             }
             sent += s.base_color * (1 - s.metallic) * (past - max(n_dot_l, 0)) * light.colour / PI;
         }
-        if (n_dot_l <= 0) return sent;
         float3 h = normalize(v + light.to);
         float n_dot_v = max(dot(s.normal, v), 1e-4);
-        if (any(cloth.rgb > 0)) {
+        if (n_dot_l > 0 && any(cloth.rgb > 0)) {
             // Estevez and Kulla 2017's "Charlie" fuzz with Neubelt and Pettineo 2013's visibility.
             float inv = 1 / (cloth.w * cloth.w);
             float d = (2 + inv) * pow(max(1 - pow(dot(s.normal, h), 2), 1e-4), 0.5 * inv) / (2 * PI);
@@ -62,19 +67,21 @@ struct Layered : ISurface {
             float nv = max(dot(coat_normal, v), 1e-4);
             float alpha = skin.w * skin.w;
             float shine = distributionGGX(saturate(dot(coat_normal, h)), alpha) * visibilitySmithGGX(nv, max(nl, 1e-4), alpha) * fresnelSchlick(saturate(dot(v, h)), 0.04).x;
-            sent = sent * under(nl) * under(nv) + coat.w * shine * gloss * light.colour * nl;
+            // Past the coat's own edge what light there is comes in from the side.
+            sent = sent * under(max(nl, 0.3)) * under(nv) + coat.w * shine * gloss * light.colour * nl;
         }
         return sent;
     }
 
     static float3 respondAround(Surface s, Around around, float3 v, float gloss) {
-        float3 sent = Realistic.respondAround(s, around, v, gloss);
+        float3 sent = Base.respondAround(s, around, v, gloss);
         float n_dot_v = max(dot(s.normal, v), 1e-4);
         if (any(cloth.rgb > 0)) {
             float a = fuzzAlbedo(n_dot_v);
             sent = sent * (1 - most(cloth.rgb) * a) + cloth.rgb * a * around.light / PI;
         }
-        sent += glow;
+        // What the sky sends its other side, by the share of it seen from this one.
+        if (any(through > 0)) sent += s.base_color * through * skyIrradiance(-s.normal) * giKept(around.open, skyIrradiance(s.normal)) / PI;
         if (coat.w > 0) {
             float nv = max(dot(coat_normal, v), 1e-4);
             // The sky itself in a smooth coat, the light all round in a rough one; both by the share of the sky seen here.
@@ -82,13 +89,16 @@ struct Layered : ISurface {
             float3 r = reflect(-v, coat_normal);
             float3 mirrored = lerp(skyDiffuse(normalize(r), false), open / PI, saturate(1.6 * skin.w));
             float seen = giKept(around.open, open);
-            sent = sent * under(0.7) * under(nv) + coat.w * specularAlbedo(0.04, skin.w, nv) * gloss * mirrored * seen;
-        }
+            // Its own light crosses the coat once, on the way out.
+            sent = (sent * under(0.7) + glow) * under(nv) + coat.w * specularAlbedo(0.04, skin.w, nv) * gloss * mirrored * seen;
+        } else sent += glow;
         return sent;
     }
 
-    override static float3 respondFar(Far f, float3 v) { return Realistic.respondFar(f, v); }
+    override static float3 respondFar(Far f, float3 v) { return Base.respondFar(f, v); }
 };
+
+typealias LayeredRealistic = Layered<Realistic>;
 
 float most(float3 c) {
     return max(c.r, max(c.g, c.b));

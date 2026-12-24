@@ -3,14 +3,15 @@
 const std = @import("std");
 const field = @import("field.zig");
 const random = @import("noise.zig");
-const Grid = field.Grid;
-const Field = field.Field;
+const Maker = @import("maker.zig").Maker;
+const Field = @import("maker.zig").Field;
 
 pub const TileShape = struct {
     /// Metres from one tile to the next, across and down, gap and all.
     size: [2]f32,
     seed: u32,
-    /// How far each row starts along from the one above, as a share of a tile: 0.5 for a brick wall.
+    /// How far each row starts along from the one above, as a share of a tile: 0.5 for a brick wall. In `rows` only; the tile
+    /// gets the number of rows near the one asked for that brings the shift round.
     shift: f32 = 0,
     lay: enum {
         rows,
@@ -36,23 +37,24 @@ pub const Tiles = struct {
     down: Field,
 };
 
-pub fn tiles(g: Grid, t: TileShape) !Tiles {
-    const out: Tiles = .{ .edge = try g.field(), .id = try g.field(), .tilt = try g.field(), .down = try g.field() };
+pub fn tiles(m: Maker, t: TileShape) !Tiles {
+    const out: Tiles = .{ .edge = try m.field(), .id = try m.field(), .tilt = try m.field(), .down = try m.field() };
+    // Only rows shift.
+    std.debug.assert(t.shift == 0 or t.lay == .rows);
     switch (t.lay) {
         .rows => {},
-        .herringbone => return herringbone(g, t, out),
-        .hexagons => return hexagons(g, t, out),
+        .herringbone => return herringbone(m, t, out),
+        .hexagons => return hexagons(m, t, out),
     }
     @memset(out.down, 0);
-    const across = random.repeats(g.size[0], t.size[0]);
-    // As many rows as bring the shift back to where it began.
-    const cycle: u32 = if (t.shift == 0) 1 else @intFromFloat(@round(1 / @abs(t.shift)));
-    const down = random.repeats(g.size[1], t.size[1] * @as(f32, @floatFromInt(cycle))) * cycle;
-    const size = [2]f32{ g.size[0] / @as(f32, @floatFromInt(across)), g.size[1] / @as(f32, @floatFromInt(down)) };
-    const shift = std.math.sign(t.shift) / @as(f32, @floatFromInt(cycle));
-    for (0..g.side) |y| for (0..g.side) |x| {
-        const i = y * g.side + x;
-        var p = [2]f32{ random.at(x, g.side, across), random.at(y, g.side, down) };
+    const across = random.repeats(m.size[0], t.size[0]);
+    const down = rows(random.repeats(m.size[1], t.size[1]), t.shift);
+    const size = [2]f32{ m.size[0] / @as(f32, @floatFromInt(across)), m.size[1] / @as(f32, @floatFromInt(down)) };
+    const round = @round(t.shift * @as(f32, @floatFromInt(down)));
+    const shift = round / @as(f32, @floatFromInt(down));
+    for (0..m.side) |y| for (0..m.side) |x| {
+        const i = y * m.side + x;
+        var p = [2]f32{ random.at(x, m.side, across), random.at(y, m.side, down) };
         if (t.bend) |b| {
             p[0] += b.x[i] / size[0];
             p[1] += b.y[i] / size[1];
@@ -61,14 +63,29 @@ pub fn tiles(g: Grid, t: TileShape) !Tiles {
         const along = p[0] - shift * row;
         const column = @floor(along);
         const in = [2]f32{ along - column, p[1] - row };
-        // The row from the tile's top, since the shift only comes back after a whole number of cycles.
-        const turns = @floor(row / @as(f32, @floatFromInt(down))) * @round(shift * @as(f32, @floatFromInt(down)));
+        // The row from the tile's top, since the shift only comes back after all of them.
+        const turns = @floor(row / @as(f32, @floatFromInt(down))) * round;
         const h = random.hash(random.wrap(column + turns, across), random.wrap(row, down), t.seed);
         out.edge[i] = @min(@min(in[0], 1 - in[0]) * size[0], @min(in[1], 1 - in[1]) * size[1]);
         out.id[i] = random.unit(h);
         out.tilt[i] = slope(h, 2 * in[0] - 1, 2 * in[1] - 1);
     };
     return out;
+}
+
+/// The number of rows nearest to `want` over which `shift` a row comes to whole tiles, or as near to it as any.
+fn rows(want: u32, shift: f32) u32 {
+    var best = want;
+    var least = std.math.inf(f32);
+    for (@max(want / 2, 1)..2 * want + 1) |n| {
+        const all = shift * @as(f32, @floatFromInt(n));
+        const off = @abs(all - @round(all)) + 0.1 * @abs(@log(@as(f32, @floatFromInt(n)) / @as(f32, @floatFromInt(want))));
+        if (off < least) {
+            least = off;
+            best = @intCast(n);
+        }
+    }
+    return best;
 }
 
 fn slope(h: u32, x: f32, y: f32) f32 {
@@ -78,14 +95,14 @@ fn slope(h: u32, x: f32, y: f32) f32 {
 
 /// On squares a tile's width wide, the tile across in row j begins at each square j + 2nk and is n long; the squares left
 /// over are the tiles down.
-fn herringbone(g: Grid, t: TileShape, out: Tiles) Tiles {
+fn herringbone(m: Maker, t: TileShape, out: Tiles) Tiles {
     const n = @max(@round(t.size[0] / t.size[1]), 1);
     const whole: u32 = @intFromFloat(2 * n);
-    const count = [2]u32{ random.repeats(g.size[0], 2 * n * t.size[1]) * whole, random.repeats(g.size[1], 2 * n * t.size[1]) * whole };
-    const size = [2]f32{ g.size[0] / @as(f32, @floatFromInt(count[0])), g.size[1] / @as(f32, @floatFromInt(count[1])) };
-    for (0..g.side) |y| for (0..g.side) |x| {
-        const i = y * g.side + x;
-        var p = [2]f32{ random.at(x, g.side, count[0]), random.at(y, g.side, count[1]) };
+    const count = [2]u32{ random.repeats(m.size[0], 2 * n * t.size[1]) * whole, random.repeats(m.size[1], 2 * n * t.size[1]) * whole };
+    const size = [2]f32{ m.size[0] / @as(f32, @floatFromInt(count[0])), m.size[1] / @as(f32, @floatFromInt(count[1])) };
+    for (0..m.side) |y| for (0..m.side) |x| {
+        const i = y * m.side + x;
+        var p = [2]f32{ random.at(x, m.side, count[0]), random.at(y, m.side, count[1]) };
         if (t.bend) |b| {
             p[0] += b.x[i] / size[0];
             p[1] += b.y[i] / size[1];
@@ -105,14 +122,14 @@ fn herringbone(g: Grid, t: TileShape, out: Tiles) Tiles {
     return out;
 }
 
-fn hexagons(g: Grid, t: TileShape, out: Tiles) Tiles {
-    const across = random.repeats(g.size[0], t.size[0]);
-    const down = random.repeats(g.size[1], t.size[1] * 2) * 2;
-    const size = [2]f32{ g.size[0] / @as(f32, @floatFromInt(across)), g.size[1] / @as(f32, @floatFromInt(down)) };
+fn hexagons(m: Maker, t: TileShape, out: Tiles) Tiles {
+    const across = random.repeats(m.size[0], t.size[0]);
+    const down = random.repeats(m.size[1], t.size[1] * 2) * 2;
+    const size = [2]f32{ m.size[0] / @as(f32, @floatFromInt(across)), m.size[1] / @as(f32, @floatFromInt(down)) };
     @memset(out.down, 0);
-    for (0..g.side) |y| for (0..g.side) |x| {
-        const i = y * g.side + x;
-        var p = [2]f32{ random.at(x, g.side, across), random.at(y, g.side, down) };
+    for (0..m.side) |y| for (0..m.side) |x| {
+        const i = y * m.side + x;
+        var p = [2]f32{ random.at(x, m.side, across), random.at(y, m.side, down) };
         if (t.bend) |b| {
             p[0] += b.x[i] / size[0];
             p[1] += b.y[i] / size[1];
@@ -160,37 +177,43 @@ pub const Cloth = struct {
 };
 
 pub const Weave = struct {
-    /// How far the thread on top stands up, 0 to 1.
-    height: Field,
+    /// How far the thread on top stands up, 0 to 1 of a thread's thickness.
+    crest: Field,
     /// A random number for that thread, 0 to 1.
     id: Field,
     /// 1 where that thread runs down the image, 0 where across.
     down: Field,
 };
 
-pub fn weave(g: Grid, c: Cloth) !Weave {
-    const out: Weave = .{ .height = try g.field(), .id = try g.field(), .down = try g.field() };
+pub fn weave(m: Maker, c: Cloth) !Weave {
+    const out: Weave = .{ .crest = try m.field(), .id = try m.field(), .down = try m.field() };
     const cycle = c.over + c.under;
-    const count = [2]u32{ random.repeats(g.size[0], c.size[0] * @as(f32, @floatFromInt(cycle))) * cycle, random.repeats(g.size[1], c.size[1] * @as(f32, @floatFromInt(cycle))) * cycle };
-    for (0..g.side) |y| for (0..g.side) |x| {
-        const i = y * g.side + x;
-        var p = [2]f32{ random.at(x, g.side, count[0]), random.at(y, g.side, count[1]) };
+    const count = [2]u32{ random.repeats(m.size[0], c.size[0] * @as(f32, @floatFromInt(cycle))) * cycle, random.repeats(m.size[1], c.size[1] * @as(f32, @floatFromInt(cycle))) * cycle };
+    for (0..m.side) |y| for (0..m.side) |x| {
+        const i = y * m.side + x;
+        var p = [2]f32{ random.at(x, m.side, count[0]), random.at(y, m.side, count[1]) };
         if (c.bend) |b| {
-            p[0] += b.x[i] / g.size[0] * @as(f32, @floatFromInt(count[0]));
-            p[1] += b.y[i] / g.size[1] * @as(f32, @floatFromInt(count[1]));
+            p[0] += b.x[i] / m.size[0] * @as(f32, @floatFromInt(count[0]));
+            p[1] += b.y[i] / m.size[1] * @as(f32, @floatFromInt(count[1]));
         }
         const thread = [2]f32{ @floor(p[0]), @floor(p[1]) };
         const turns: f32 = @floatFromInt(cycle);
         const over: f32 = @floatFromInt(c.over);
-        const phase = @mod(p[1] - thread[0] * @as(f32, @floatFromInt(c.step)), turns);
-        const across_phase = @mod(thread[1] - thread[0] * @as(f32, @floatFromInt(c.step)), turns);
+        const step: f32 = @floatFromInt(c.step);
+        const phase = @mod(p[1] - thread[0] * step, turns);
         // Each thread is round, and arches over those it covers.
         const round = [2]f32{ 1 - std.math.pow(f32, 2 * @abs(p[0] - thread[0] - 0.5), 2), 1 - std.math.pow(f32, 2 * @abs(p[1] - thread[1] - 0.5), 2) };
-        const down = across_phase < over;
-        // Along a crossing thread the arch is over the single thread it covers, or as many as lie under it side by side.
-        const arch = if (down) @sin(std.math.pi * phase / over) else @sin(std.math.pi * (p[0] - thread[0]));
+        const down = phase < over;
+        const arch = if (down) @sin(std.math.pi * phase / over) else crossing: {
+            // Over as many of the others as lie under it side by side.
+            var first = thread[0];
+            var last = first + 1;
+            while (last - first < turns and @mod(thread[1] - (first - 1) * step, turns) >= over) first -= 1;
+            while (last - first < turns and @mod(thread[1] - last * step, turns) >= over) last += 1;
+            break :crossing @sin(std.math.pi * (p[0] - first) / (last - first));
+        };
         const k: usize = if (down) 0 else 1;
-        out.height[i] = @sqrt(@max(round[k], 0)) * (0.55 + 0.45 * @max(arch, 0));
+        out.crest[i] = @sqrt(@max(round[k], 0)) * (0.55 + 0.45 * @max(arch, 0));
         out.down[i] = @floatFromInt(@intFromBool(down));
         out.id[i] = random.unit(random.hash(random.wrap(thread[k], count[k]), @intCast(k), c.seed));
     };
@@ -226,9 +249,9 @@ pub const Spot = struct {
 
 /// Strews pieces over the tile and calls `context.draw(spot)` for each texel under each, piece after piece. `draw` says
 /// what shape a piece has within its box and what it does there: raise a leaf, cut a scratch.
-pub fn scatter(g: Grid, s: Scatter, context: anytype) void {
-    const count: usize = @intFromFloat(@round(s.density * g.size[0] * g.size[1]));
-    const texel = g.texel();
+pub fn scatter(m: Maker, s: Scatter, context: anytype) void {
+    const count: usize = @intFromFloat(@round(s.density * m.size[0] * m.size[1]));
+    const texel = m.texel();
     for (0..count) |piece| {
         var h = random.hash(@intCast(piece), 0, s.seed);
         var r: [8]f32 = undefined;
@@ -236,7 +259,7 @@ pub fn scatter(g: Grid, s: Scatter, context: anytype) void {
             h = random.scramble(h +% 0x9e3779b9);
             v.* = random.unit(h);
         }
-        const middle = [2]f32{ r[0] * g.size[0], r[1] * g.size[1] };
+        const middle = [2]f32{ r[0] * m.size[0], r[1] * m.size[1] };
         const scale = 0.5 * (s.smallest + (1 - s.smallest) * r[2]);
         const half = [2]f32{ s.size[0] * scale, s.size[1] * scale };
         const turn = s.turn * (2 * r[3] - 1);
@@ -245,7 +268,7 @@ pub fn scatter(g: Grid, s: Scatter, context: anytype) void {
         const reach = [2]f32{ @abs(half[0] * cos) + @abs(half[1] * sin), @abs(half[0] * sin) + @abs(half[1] * cos) };
         const first = [2]i64{ @intFromFloat(@floor((middle[0] - reach[0]) / texel[0])), @intFromFloat(@floor((middle[1] - reach[1]) / texel[1])) };
         const last = [2]i64{ @intFromFloat(@ceil((middle[0] + reach[0]) / texel[0])), @intFromFloat(@ceil((middle[1] + reach[1]) / texel[1])) };
-        const under = field.wrap(middle[1] / texel[1], g.side) * g.side + field.wrap(middle[0] / texel[0], g.side);
+        const under = field.wrap(middle[1] / texel[1], m.side) * m.side + field.wrap(middle[0] / texel[0], m.side);
         var y = first[1];
         while (y <= last[1]) : (y += 1) {
             var x = first[0];
@@ -255,7 +278,7 @@ pub fn scatter(g: Grid, s: Scatter, context: anytype) void {
                 const px = (dx * cos + dy * sin) / half[0];
                 const py = (dy * cos - dx * sin) / half[1];
                 if (@abs(px) > 1 or @abs(py) > 1) continue;
-                const side: i64 = @intCast(g.side);
+                const side: i64 = @intCast(m.side);
                 context.draw(Spot{ .texel = @intCast(@mod(y, side) * side + @mod(x, side)), .x = px, .y = py, .random = r[4..8].*, .piece = piece, .middle = under });
             }
         }

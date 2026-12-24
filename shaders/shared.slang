@@ -353,9 +353,9 @@ struct Material {
     // What the package `layered` makes of it (`Finish` in src/render/shared.zig); the other surfaces read none of it.
     float4 coat; // rgb the light its clear coat passes each way, w how much of it there is
     float4 cloth; // rgb the colour of its fuzz, w that fuzz's roughness
-    float4 skin; // rgb how far light spreads under it, w the coat's roughness
+    float4 skin; // rgb how far light spreads under it, or what comes through where `vary.z` is 1; w the coat's roughness
     float4 glow; // rgb its own light, w above 0 where the red of its roughness texture says how much of all this there is
-    float4 vary; // x metres over which the package `varied` moves its textures, 0 for not; y metres of itself the sun shines into where there is `skin`
+    float4 vary; // x metres over which the package `varied` moves its textures, 0 for not; y metres of itself the sun shines into where there is `skin`; z 1 for a thin sheet
 };
 
 /// The texel of material texture `texture` at `uv`, from its class's array; `none` without a texture. The gradients
@@ -825,7 +825,8 @@ struct Gi {
     uint screen_bounce;
     float inverse_world;
     float2 jitter; // current scene sample offset in pixels
-    int4 probe_origin; // xyz first probe in two-metre cells, w enabled
+    int4 probe_origin; // xyz first probe in cells two of the finest wide, w enabled
+    float4 cell; // x metres a side of the finest level's cells, y 1 / x
 };
 
 /// value noise on a lattice of `period` cells, 0 to 1, smooth.

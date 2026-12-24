@@ -8,13 +8,14 @@ const mix = material.mix;
 const shade = material.shade;
 
 pub const size = .{ 1.2, 1.2 };
+pub const finish: material.Finish = .{ .vary = 0.9 };
 
 pub fn make(m: material.Maker) !material.Surface {
     const lumps = try m.noise(.{ .size = .{ 0.12, 0.12 }, .seed = 1, .octaves = 5, .gain = 0.6 });
     const crumbs = try m.cells(.{ .size = .{ 0.008, 0.008 }, .seed = 2 });
     const grain = try m.noise(.{ .size = .{ 0.008, 0.008 }, .seed = 3, .octaves = 4, .gain = 0.8 });
-    const out: material.Surface = .{ .height = try m.field(), .color = try m.colors(), .roughness = try m.field() };
-    for (out.height, out.color, out.roughness, lumps, crumbs.edge, crumbs.id, grain) |*h, *c, *r, l, edge, id, g| {
+    const out = try m.surface();
+    for (out.height, out.color, out.roughness, lumps, crumbs.inside, crumbs.id, grain) |*h, *c, *r, l, edge, id, g| {
         h.* = 0.006 * l + 0.0025 * smooth(0, 0.8, edge) * id + 0.0004 * g;
         c.* = shade(mix(.{ 0.018, 0.011, 0.007 }, .{ 0.07, 0.045, 0.028 }, id * smooth(0, 0.5, edge)), 1 + 0.2 * g);
         r.* = 0.95;

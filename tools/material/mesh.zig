@@ -1,11 +1,10 @@
-//! Builds a mesh of several materials out of tubes, sheets and leaves, and writes it as glTF.
+//! Builds a mesh of several materials out of points, tubes, leaves and turned shapes, and writes it as glTF for
+//! `MeshSource`. `MeshSource.materials` gives each of its materials textures by name.
 
 const std = @import("std");
-const layout = @import("layout");
-const V = layout.V;
-const splat = layout.splat;
-const unit = layout.unit;
-const cross = layout.cross;
+
+/// Metres; y is up.
+pub const V = @Vector(3, f32);
 
 pub const Mesh = struct {
     gpa: std.mem.Allocator,
@@ -15,6 +14,12 @@ pub const Mesh = struct {
     parts: std.ArrayList(Part) = .empty,
 
     const Part = struct { material: []const u8, triangles: std.ArrayList([3]u32) = .empty };
+
+    /// Radians to corner `k` of `sides` round a thing. The last is the first again to the bit: a hair's breadth between
+    /// them, and the bake takes the seam for two open edges, which draw apart with distance.
+    pub fn around(k: usize, sides: usize) f32 {
+        return std.math.tau * @as(f32, @floatFromInt(k % sides)) / @as(f32, @floatFromInt(sides));
+    }
 
     pub fn vertex(m: *Mesh, p: V, n: V, uv: [2]f32) !u32 {
         try m.positions.append(m.gpa, p);
@@ -43,12 +48,12 @@ pub const Mesh = struct {
         var side = unit(cross(points[1] - points[0], if (@abs(unit(points[1] - points[0])[1]) > 0.9) V{ 1, 0, 0 } else V{ 0, 1, 0 }));
         for (points, radii, 0..) |p, r, i| {
             const way = unit(points[@min(i + 1, points.len - 1)] - points[i -| 1]);
-            if (i > 0) along += layout.length(p - points[i - 1]);
-            side = unit(side - way * splat(layout.dot(side, way)));
+            if (i > 0) along += @sqrt(dot(p - points[i - 1], p - points[i - 1]));
+            side = unit(side - way * splat(dot(side, way)));
             const up = cross(way, side);
             for (0..sides + 1) |k| {
                 const u = @as(f32, @floatFromInt(k)) / @as(f32, @floatFromInt(sides));
-                const n = side * splat(@cos(std.math.tau * u)) + up * splat(@sin(std.math.tau * u));
+                const n = side * splat(@cos(around(k, sides))) + up * splat(@sin(around(k, sides)));
                 _ = try m.vertex(p + n * splat(r), n, .{ u, -along * scale });
             }
         }
@@ -91,8 +96,8 @@ pub const Mesh = struct {
             const b = profile[@min(i + 1, profile.len - 1)];
             for (0..sides + 1) |k| {
                 const u = @as(f32, @floatFromInt(k)) / @as(f32, @floatFromInt(sides));
-                const c = @cos(std.math.tau * u);
-                const s = -@sin(std.math.tau * u);
+                const c = @cos(around(k, sides));
+                const s = -@sin(around(k, sides));
                 const slope = [2]f32{ b[1] - a[1], a[0] - b[0] };
                 _ = try m.vertex(.{ p[0] * c, p[1], p[0] * s }, .{ slope[0] * c, slope[1], slope[0] * s }, .{ u * repeat[0], -@as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(profile.len - 1)) * repeat[1] });
             }
@@ -141,3 +146,19 @@ pub const Mesh = struct {
         try dir.writeFile(io, .{ .sub_path = try std.fmt.allocPrint(a, "{s}.gltf", .{name}), .data = json });
     }
 };
+
+fn splat(x: f32) V {
+    return @splat(x);
+}
+
+fn dot(a: V, b: V) f32 {
+    return @reduce(.Add, a * b);
+}
+
+fn cross(a: V, b: V) V {
+    return .{ a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0] };
+}
+
+fn unit(v: V) V {
+    return v / splat(@sqrt(dot(v, v)));
+}

@@ -47,8 +47,9 @@ pub const hole = struct {
     pub const y = 6.60;
     /// Its half width and half height.
     pub const size = 0.072;
-    pub const room: V = axis(y) + V{ -0.01, -0.02, 0 };
-    pub const room_size: V = .{ 0.19, 0.20, 0.19 };
+    /// Its floor lies just below the door, for one who stands on it to look out.
+    pub const room: V = axis(y) + V{ -0.01, 0.03, 0 };
+    pub const room_size: V = .{ 0.19, 0.145, 0.19 };
 };
 
 /// The limb under the hole, `s` metres from the trunk's axis, and the neighbour's that ends across the gap from it.
@@ -81,43 +82,78 @@ pub const log = struct {
 /// Where the acorn lies to begin with, past the log.
 pub const acorn: V = .{ 3.15, 0, -2.0 };
 
+/// Towards the sun, low behind the leaves: the wood stands so that it reaches the limbs, the hollow and the acorn.
+pub const sun: V = unit(.{ 0.730, 0.454, -0.511 });
+
 pub const Tree = struct { x: f32, z: f32, turn: f32, scale: f32, kind: u8 };
+/// How stout each kind of oak is, next to the home oak; the first is the neighbour alone.
+pub const girths = [_]f32{ 0.92, 0.86, 0.66, 0.5 };
 pub const neighbour: Tree = .{ .x = landing_start + landing_length + 0.05, .z = 0.2, .turn = 0, .scale = 1, .kind = 0 };
-/// The oaks around, the neighbour first.
+
+/// Whether something tall may stand at (`x`, `z`), `room` metres from any limb and from the run to the acorn: not where it
+/// would shade them.
+pub fn open(x: f32, z: f32, room: f32) bool {
+    if (x > -0.4 - room and x < 9.6 + room and @abs(z) < room) return false;
+    if (x > -0.4 - room and x < 4 + room and z < 1 and z > -3 - room) return false;
+    // From each of these places so far towards the sun, and so wide.
+    for ([_][4]f32{ .{ 0, 0, 0.20, 19 }, .{ 5, 0, 0.20, 19 }, .{ 7.5, 0, 0.16, 17 }, .{ acorn[0], acorn[2], 0.14, 27 } }) |from| {
+        const dx = x - from[0];
+        const dz = z - from[1];
+        const along = (dx * sun[0] + dz * sun[2]) / std.math.hypot(sun[0], sun[2]);
+        const across = @abs(dx * sun[2] - dz * sun[0]) / std.math.hypot(sun[0], sun[2]);
+        if (along > 0 and along < from[3] and across < 0.4 * room + from[2] * along) return false;
+    }
+    return true;
+}
+
+/// How far `p` is from standing between the sun and any of what it should shine on, metres.
+pub fn shade(p: V) f32 {
+    var least: f32 = 1e9;
+    for ([_][2]V{ .{ hole.room, limb(limb_end) }, .{ landing(0), landing(3) }, .{ acorn + V{ -0.5, 0, 0.3 }, acorn + V{ 0.4, 0, -0.4 } } }) |run| {
+        // Both as seen from the sun.
+        const a = p - run[0] - sun * splat(dot(p - run[0], sun));
+        const b = run[1] - run[0] - sun * splat(dot(run[1] - run[0], sun));
+        const near = std.math.clamp(dot(a, b) / dot(b, b), 0, 1);
+        if (dot(p - run[0], sun) > 0.3) least = @min(least, length(a - b * splat(near)));
+    }
+    return least;
+}
+
+/// The oaks near enough to climb, the neighbour first; src/game.zig plants the rest of the wood behind them.
+pub const near_wood = 42;
 pub const trees = blk: {
-    @setEvalBranchQuota(4_000_000);
-    var out: [300]Tree = undefined;
+    @setEvalBranchQuota(2_000_000);
+    var out: [96]Tree = undefined;
     out[0] = neighbour;
     var n = 1;
-    var i = 0;
-    while (n < out.len) : (i += 1) {
-        // Evenly spread at random (Roberts 2018), thinner far off, where the hills hide the gaps.
-        const u = @mod(0.5 + 0.7548776662 * @as(f64, i), 1);
-        const v = @mod(0.5 + 0.5698402910 * @as(f64, i), 1);
-        const far = 3.4 + 115 * u * (0.35 + 0.65 * u);
-        const x = far * @cos(std.math.tau * v);
-        const z = far * @sin(std.math.tau * v);
-        // Clear of the limbs and of the run to the acorn.
-        if (x > -1.5 and x < 11.5 and @abs(z) < 3.6) continue;
-        const near = for (out[0..n]) |t| {
+    var seed: std.Random.SplitMix64 = .init(3);
+    while (n < out.len) {
+        var u: [4]f32 = undefined;
+        for (&u) |*v| v.* = @as(f32, @floatFromInt(seed.next() >> 40)) / (1 << 24);
+        const far = near_wood * @sqrt(u[0]);
+        const x = far * @cos(std.math.tau * u[1]);
+        const z = far * @sin(std.math.tau * u[1]);
+        if (!open(x, z, 2.4)) continue;
+        const crowded = for (out[0..n]) |t| {
             const dx = t.x - x;
             const dz = t.z - z;
-            if (dx * dx + dz * dz < 3.4 * 3.4) break true;
+            if (dx * dx + dz * dz < 3.2 * 3.2) break true;
         } else false;
-        if (near) continue;
-        out[n] = .{ .x = @floatCast(x), .z = @floatCast(z), .turn = @floatCast(std.math.tau * @mod(7.31 * u + 3.17 * v, 1)), .scale = @floatCast(0.75 + 0.5 * @mod(13.7 * v, 1)), .kind = i % 3 };
+        if (crowded) continue;
+        out[n] = .{ .x = x, .z = z, .turn = std.math.tau * u[2], .scale = 0.85 + 0.4 * u[3], .kind = 1 + n % 3 };
         n += 1;
     }
     break :blk out;
 };
 
-fn trunk(p: V) f32 {
+/// Any oak's trunk, `girth` as stout as the home oak's.
+fn trunk(p: V, girth: f32) f32 {
     const a = axis(p[1]);
     const x = p[0] - a[0];
     const z = p[2] - a[2];
     // The flare leans, so its distance is shorter than the way out from the axis.
     const lean: f32 = if (p[1] < 0.6) 0.75 else 1;
-    return @max((@sqrt(x * x + z * z) - radius(p[1], std.math.atan2(z, x))) * lean, p[1] - top);
+    return @max((@sqrt(x * x + z * z) - girth * radius(p[1], std.math.atan2(z, x))) * lean, p[1] - top);
 }
 
 fn tube(p: V, s: f32, end: f32, comptime at: fn (f32) V, comptime r: fn (f32) f32) f32 {
@@ -134,9 +170,27 @@ fn join(a: f32, b: f32, k: f32) f32 {
     return @min(a, b) - h * h * k * 0.25;
 }
 
+/// How thick moss has grown at `p` on wood that faces `n`, metres: in cushions where the rain stays, with bare bark
+/// between, and none on the thin ends of the limbs. `distance` does not count it.
+pub fn moss(p: V, n: V) f32 {
+    const patch = @sin(9 * p[0] + 2.1 * @sin(5 * p[2] + 1)) * @cos(8 * p[2] - 1.7 * @sin(6 * p[0] + 3 * p[1])) + 0.3 * @sin(37 * p[0] + 11 * p[1]) * @sin(41 * p[2] + 2);
+    const ends = if (p[1] > 5) smooth(4.8, 4.0, p[0]) + smooth(6.2, 7.0, p[0]) else 1;
+    const cover = smooth(0, 0.35, 1.5 * n[1] - 1.12 + 1.0 * patch) * ends;
+    if (cover == 0) return 0;
+    const q = p / splat(0.075);
+    var high: f32 = 0;
+    for (0..27) |k| {
+        const corner = @floor(q) + V{ @floatFromInt(k % 3), @floatFromInt(k / 3 % 3), @floatFromInt(k / 9) } - splat(1);
+        const r = @sin(splat(dot(corner, .{ 127.1, 311.7, 74.7 })) + V{ 0, 1.3, 2.9 }) * splat(4375.85);
+        const to = corner + r - @floor(r) - q;
+        high = @max(high, 1 - 1.1 * dot(to, to));
+    }
+    return cover * (0.002 + 0.023 * high);
+}
+
 /// Metres from `p` to the nearest thing to cling to, below 0 inside it.
 pub fn distance(p: V) f32 {
-    var wood = trunk(p);
+    var wood = trunk(p, 1);
     // The room and its door are cut out of the oak before its limb joins it, whose top runs level with the door.
     const q = (p - hole.room) / hole.room_size;
     const door = @max(length(p * V{ 0, 1, 1 } - V{ 0, hole.y, axis(hole.y)[2] }) - hole.size, -p[0]);
@@ -150,7 +204,7 @@ pub fn distance(p: V) f32 {
         const dx = p[0] - t.x;
         const dz = p[2] - t.z;
         if (dx * dx + dz * dz > 1.5 * 1.5) continue;
-        wood = join(wood, trunk(local(t, p)) * t.scale, 0.04);
+        wood = join(wood, trunk(local(t, p), girths[t.kind]) * t.scale, 0.04);
     }
     const along = std.math.clamp(dot(p - log.from, log.to - log.from) / dot(log.to - log.from, log.to - log.from), 0, 1);
     wood = @min(wood, length(p - log.from - (log.to - log.from) * splat(along)) - log.r);
@@ -185,6 +239,13 @@ test "the squirrel fits through its door, and the room behind it is hollow" {
 test "the limb is whole along its top, right up to the door" {
     var s: f32 = 0.35;
     while (s < limb_end) : (s += 0.05) try std.testing.expect(distance(limb(s) + V{ 0, limbRadius(s) - 0.01, 0 }) < 0);
+}
+
+test "the sun reaches the limb, the landing and the acorn past every trunk" {
+    for ([_]V{ limb(1) + V{ 0, 0.12, 0 }, limb(3) + V{ 0, 0.12, 0 }, limb(4.6) + V{ 0, 0.12, 0 }, landing(1) + V{ 0, 0.12, 0 }, acorn + V{ 0, 0.1, 0 } }) |from| {
+        var t: f32 = 0.05;
+        while (t < 45) : (t += 0.05) try std.testing.expect(distance(from + sun * splat(t)) > 0);
+    }
 }
 
 test "the limbs join their trunks and leave a gap to leap" {

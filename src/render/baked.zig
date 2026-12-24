@@ -20,7 +20,7 @@ comptime {
 }
 
 pub const magic = "BGLM".*;
-pub const version: u32 = 4;
+pub const version: u32 = 5;
 /// Most triangles in one cluster.
 pub const max_triangles = 128;
 /// Largest texture width or height.
@@ -84,7 +84,49 @@ pub const Cluster = extern struct {
     }
 };
 
-/// 48 bytes. Texture indices refer to the blob's textures, or are `no_texture`.
+/// What lies on, in and under a material besides its textures, for the packages `bagel.layered`, which draws all but the
+/// last, and `bagel.varied`, which does that. Without the package a field changes nothing. 80 bytes.
+pub const Finish = extern struct {
+    /// A clear layer over the rest, filling its bumps: lacquer, varnish, wet stone. 0 to 1.
+    coat: f32 = 0,
+    coat_roughness: f32 = 0.05,
+    /// The share of light that gets through the coat each way, straight down: amber for varnish.
+    coat_tint: [3]f32 = .{ 1, 1, 1 },
+    /// Fuzz that catches light at the edges, as velvet's, felt's or a peach's: its colour, black for none.
+    cloth: [3]f32 = .{ 0, 0, 0 },
+    cloth_roughness: f32 = 0.5,
+    /// How far light spreads under the surface before it leaves, 0 to 1 by colour: about 0.5, 0.2, 0.12 for skin.
+    skin: [3]f32 = .{ 0, 0, 0 },
+    /// Metres of itself a thing with `skin` lets the sun into where it turns away: about its radius, a face 0.08.
+    skin_depth: f32 = 0.08,
+    /// The light a thin sheet lets through to its other side, by colour, for each part its own colour sends back: 1 for
+    /// paper, about 1.7, 1.4, 0.6 for a leaf. Not with `skin`, which is for bodies; leaves cut out of a texture have theirs.
+    through: [3]f32 = .{ 0, 0, 0 },
+    /// Light of its own, candela a square metre: a lamp's shade gives 5000, a screen 300.
+    glow: [3]f32 = .{ 0, 0, 0 },
+    /// Metres across the patches in which the textures are shifted, so that their repeat does not show; 0 for none. For
+    /// bark, soil and rust; bricks and planks would break. Not for materials with holes.
+    vary: f32 = 0,
+
+    pub fn glows(f: Finish) bool {
+        return @reduce(.Max, @as(@Vector(3, f32), f.glow)) > 0;
+    }
+
+    /// Whether every number is one that can be drawn: nothing below 0, and `skin` or `through`, not both.
+    pub fn valid(f: Finish) bool {
+        for (@as(*const [20]f32, @ptrCast(&f))) |v| if (!(v >= 0 and v <= std.math.floatMax(f32))) return false;
+        return @reduce(.Max, @as(@Vector(3, f32), f.skin)) == 0 or @reduce(.Max, @as(@Vector(3, f32), f.through)) == 0;
+    }
+};
+
+/// What material.json, beside the images of a material made from code, says of it (tools/material/main.zig).
+pub const Made = struct {
+    /// Metres one tile covers, across and down.
+    size: [2]f32,
+    finish: Finish = .{},
+};
+
+/// 132 bytes. Texture indices refer to the blob's textures, or are `no_texture`.
 pub const Material = extern struct {
     base_color_factor: [4]f32 = .{ 1, 1, 1, 1 },
     /// sRGB; multiplied by `base_color_factor`.
@@ -101,6 +143,9 @@ pub const Material = extern struct {
     alpha_cutoff: f32 = 0,
     /// 1 when both faces are drawn, else 0.
     two_sided: u32 = 0,
+    finish: Finish = .{},
+    /// 1 when the red of the metallic-roughness texture says how much of `finish` there is, texel by texel, else 0.
+    finish_masked: u32 = 0,
 };
 
 /// How a texture's texels are stored. Which a material may use for each of its textures: base colour
@@ -394,7 +439,7 @@ pub fn readDetailed(blob: []const u8) Error!Mesh {
             if (u[0] >= h.texture_count) return error.InvalidBakedMesh;
             if (std.mem.indexOfScalar(Format, &u[1], textures[u[0]].format) == null) return error.TextureFormatWrongForUse;
         };
-        if (m.two_sided > 1 or !(m.alpha_cutoff >= -1 and m.alpha_cutoff <= 1)) return error.InvalidBakedMesh;
+        if (m.two_sided > 1 or m.finish_masked > 1 or !m.finish.valid() or !(m.alpha_cutoff >= -1 and m.alpha_cutoff <= 1)) return error.InvalidBakedMesh;
     }
     for (textures) |t| if (t.format == .bc7_unorm or t.format == .bc7_srgb) {
         const data = mesh.texture_data[@intCast(t.offset)..][0..@intCast(t.levelOffset(t.mip_count))];
@@ -525,7 +570,7 @@ test "round trip, and read rejects truncated and corrupt blobs" {
         .{ .self_sphere = sphere, .parent_sphere = sphere, .self_error = 0.1, .parent_error = std.math.floatMax(f32), .index_offset = 3, .triangle_count_material = Cluster.pack(1, 1) },
         .{ .self_sphere = sphere, .parent_sphere = sphere, .self_error = 0, .parent_error = 0.1, .index_offset = 0, .triangle_count_material = Cluster.pack(1, 0) },
     };
-    const materials = [_]Material{ .{}, .{ .base_color_texture = 1, .normal_texture = 0, .metallic_roughness_texture = 2, .alpha_cutoff = 0.5, .two_sided = 1 } };
+    const materials = [_]Material{ .{}, .{ .base_color_texture = 1, .normal_texture = 0, .metallic_roughness_texture = 2, .alpha_cutoff = 0.5, .two_sided = 1, .finish = .{ .coat = 0.5 }, .finish_masked = 1 } };
     // A 2x1 linear texture (levels 2x1 and 1x1), a 1x1 sRGB one, and a 4x4 BC7 one (levels 4x4, 2x2 and 1x1, a block each).
     const textures = [_]Texture{
         .{ .width = 2, .height = 1, .mip_count = 2, .format = .rgba8_unorm, .offset = 0 },
@@ -552,7 +597,7 @@ test "round trip, and read rejects truncated and corrupt blobs" {
     const vertices_end = 56 + 3 * 32;
     const clusters_start = vertices_end + 6 * 4;
     const materials_start = clusters_start + 2 * 48;
-    const textures_start = materials_start + 2 * 48;
+    const textures_start = materials_start + 2 * 132;
     const data_start = textures_start + 3 * 24;
     const levels_start = data_start + 16 + 3 * 16;
     const bricks_start = levels_start + 2 * 48;
@@ -563,6 +608,7 @@ test "round trip, and read rejects truncated and corrupt blobs" {
     defer gpa.free(again);
     try std.testing.expectEqualSlices(u8, blob, again);
     try std.testing.expectEqual(@as(f32, 0.25), mesh.vertices[0].u);
+    try std.testing.expectEqual(materials[1], mesh.materials[1]);
     try std.testing.expectEqual(@as(u32, 1), mesh.clusters[0].material());
     try std.testing.expectEqual(@as(u32, 1), mesh.clusters[0].triangleCount());
     try std.testing.expectEqualSlices(u8, &.{ 3, 4, 5, 6 }, mesh.textureLevel(0, 1));
@@ -601,7 +647,7 @@ test "round trip, and read rejects truncated and corrupt blobs" {
     const nan: u32 = @bitCast(std.math.nan(f32));
     const corruptions = [_]Corruption{
         .{ .offset = 0, .value = 0x4d4c4742 + 1 }, // magic
-        .{ .offset = 4, .value = 3, .err = error.UnsupportedBakedVersion }, // the version before compressed textures
+        .{ .offset = 4, .value = 4, .err = error.UnsupportedBakedVersion }, // the version before finishes
         .{ .offset = 8, .value = 4, .err = error.TextureMipCountWrong }, // vertex count, so the texture records read shifted
         .{ .offset = 12, .value = 5 }, // index count not a multiple of three
         .{ .offset = 16, .value = 0xffff_ffff }, // cluster count overflowing 32 bits of length
@@ -614,10 +660,12 @@ test "round trip, and read rejects truncated and corrupt blobs" {
         .{ .offset = clusters_start + 44, .value = Cluster.pack(1, 2) }, // material past the table
         .{ .offset = clusters_start + 36, .value = @bitCast(@as(f32, 0.05)) }, // clusters no longer sorted
         .{ .offset = clusters_start + 48 + 36, .value = nan },
-        .{ .offset = materials_start + 48 + 16, .value = 3 }, // base colour texture past the table
-        .{ .offset = materials_start + 48 + 20, .value = 7 }, // normal texture past the table
-        .{ .offset = materials_start + 48 + 44, .value = 2 }, // two-sided flag not 0 or 1
-        .{ .offset = materials_start + 48 + 40, .value = nan }, // alpha cutoff
+        .{ .offset = materials_start + 132 + 16, .value = 3 }, // base colour texture past the table
+        .{ .offset = materials_start + 132 + 20, .value = 7 }, // normal texture past the table
+        .{ .offset = materials_start + 132 + 44, .value = 2 }, // two-sided flag not 0 or 1
+        .{ .offset = materials_start + 132 + 40, .value = nan }, // alpha cutoff
+        .{ .offset = materials_start + 132 + 48, .value = nan }, // coat
+        .{ .offset = materials_start + 132 + 128, .value = 2 }, // masked flag not 0 or 1
         .{ .offset = textures_start, .value = 4, .err = error.TextureMipCountWrong }, // width, so the chain is one level short
         .{ .offset = textures_start, .value = 0, .err = error.TextureSizeInvalid },
         .{ .offset = textures_start, .value = max_texture_size * 2, .err = error.TextureSizeInvalid },

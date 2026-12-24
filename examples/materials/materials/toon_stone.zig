@@ -11,8 +11,8 @@ pub fn make(m: material.Maker) !material.Surface {
     const wave = try m.noise(.{ .size = .{ 0.25, 0.25 }, .seed = 2 });
     const stones = try m.cells(.{ .size = .{ 0.4, 0.33 }, .seed = 3, .jitter = 0.75, .bend = .{ .x = try m.scale(wobble, 0.018), .y = try m.scale(wave, 0.018) } });
     const cracks = try m.noise(.{ .size = .{ 0.3, 0.3 }, .seed = 4, .octaves = 2 });
-    const out: material.Surface = .{ .height = try m.field(), .color = try m.colors(), .roughness = try m.field() };
-    for (out.height, out.color, out.roughness, stones.edge, stones.id, stones.tilt, cracks) |*h, *c, *r, edge, id, tilt, k| {
+    const out = try m.surface();
+    for (out.height, out.color, out.roughness, stones.inside, stones.id, stones.tilt, cracks) |*h, *c, *r, edge, id, tilt, k| {
         const stone = smooth(0.06, 0.24, edge);
         const crack = smooth(0.05, 0.02, @abs(k)) * smooth(0.3, 0.4, edge) * smooth(0.6, 0.62, id);
         h.* = 0.045 * stone + 0.012 * tilt * stone - 0.012 * crack;

@@ -90,7 +90,7 @@ float4 fs_main(VsOut input) : SV_Target {
         float3 met;
         float known;
         trace(view, scene, depth, leaves, out_way, jitter, met, known);
-        through = lerp(skyBehind(out_way), met, known);
+        through = lerp(skyBehind(out_way) * skyKept(p), met, known); // indoors there is no sky to see
     }
     through *= pow(max(piece.colour.rgb, 1e-3), through_length / max(piece.body.x, 1e-6));
 

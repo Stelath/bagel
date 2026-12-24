@@ -35,8 +35,8 @@ pub const realistic: Package = .{ .part = .surface, .name = "Realistic", .module
 pub const haze: Package = .{ .part = .air, .name = "Haze", .module = "haze" };
 /// Light in two flat bands, as a cartoon's.
 pub const cel: Package = .{ .part = .surface, .name = "Cel", .module = "cel" };
-/// `realistic` and, where a material's `Finish` asks for them, clear coats, cloth, skin and glow.
-pub const layered: Package = .{ .part = .surface, .name = "Layered", .module = "layered" };
+/// `realistic` and, where a material's `Finish` asks for them, clear coats, cloth, skin, thin sheets and glow.
+pub const layered: Package = .{ .part = .surface, .name = "LayeredRealistic", .module = "layered" };
 pub const plain: Package = .{ .part = .textures, .name = "Plain", .module = "plain" };
 /// Textures that do not show their repeat, where a material's `Finish.vary` asks for it.
 pub const varied: Package = .{ .part = .textures, .name = "Varied", .module = "varied" };

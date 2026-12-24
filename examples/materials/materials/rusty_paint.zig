@@ -7,6 +7,7 @@ const mix = material.mix;
 const shade = material.shade;
 
 pub const size = .{ 1, 1 };
+pub const finish: material.Finish = .{ .vary = 0.9 };
 
 pub fn make(m: material.Maker) !material.Surface {
     const wear = try m.noise(.{ .size = .{ 0.22, 0.2 }, .seed = 1, .octaves = 7, .gain = 0.62 });
@@ -24,7 +25,8 @@ pub fn make(m: material.Maker) !material.Surface {
     for (wet, bare, wear) |*w, b, n| w.* = b * smooth(1.45, 1.7, n);
     const run = try m.drip(wet, 0.12);
 
-    const out: material.Surface = .{ .height = try m.field(), .color = try m.colors(), .roughness = try m.field(), .metal = try m.field() };
+    var out = try m.surface();
+    out.metal = try m.field();
     for (out.height, out.color, out.roughness, out.metal.?, bare, from, run, wear, grain, bumps, dents, grime) |*h, *c, *r, *metal, b, d, w, n, g, l, dent, gr| {
         // Old chips have rusted through, fresh ones still shine; and rust lifts the paint around it.
         const rust = b * smooth(1.44, 1.62, n + 0.06 * l);

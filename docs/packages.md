@@ -4,7 +4,7 @@ A package takes over one part of the renderer. A game lists the ones it uses in 
 
 | Part | What it decides | The engine's own | Also in the engine |
 | --- | --- | --- | --- |
-| `surface` | How a material answers the light that reaches it | `bagel.realistic` | `bagel.cel`, two flat tones; `bagel.layered`, clear coats, cloth, skin and glow |
+| `surface` | How a material answers the light that reaches it | `bagel.realistic` | `bagel.cel`, two flat tones; `bagel.layered`, clear coats, cloth, skin, thin sheets and glow |
 | `air` | What lies between a surface and the camera | `bagel.haze`: haze, the weather's fog and mist, shafts of sun | |
 | `textures` | Where a material's textures are read | `bagel.plain`: where the mesh says | `bagel.varied`, which hides that they repeat |
 
@@ -16,26 +16,28 @@ bagel.addGame(b, .{ .name = "toon", .root = b.path("game.zig"), .use = &.{bagel.
 
 ## Finishes
 
-`bagel.layered` and `bagel.varied` do nothing until a material asks for it. A game says so with `setFinish`, at any time and as often as it likes:
+`bagel.layered` and `bagel.varied` do nothing until a material asks for it. A [material from code](materials.md) says so in its own file. For any other, and to change one as the game runs, there is `setFinish`:
 
 ```zig
 const table = try app.addBakedMesh("table");
 try app.setFinish(table, 0, .{ .coat = 1, .coat_tint = .{ 0.95, 0.8, 0.55 } }); // varnish
-try app.setFinish(lamp, 1, .{ .glow = .{ 5000, 3800, 2400 } });
+try app.setFinish(lamp, 1, .{ .glow = .{ 5000, 3800, 2400 } }); // switched on
 ```
+
+A mesh whose finish the game has no package for is drawn without, and says so in the log; `setFinish` fails.
 
 | Field | Gives | Needs |
 | --- | --- | --- |
 | `coat`, `coat_roughness`, `coat_tint` | a clear or tinted layer over the rest: lacquer, varnish, glaze | `layered` |
 | `cloth`, `cloth_roughness` | fuzz that catches light at the edges: velvet, felt | `layered` |
 | `skin`, `skin_depth` | light that spreads beneath the surface: skin, wax, fruit | `layered` |
+| `through` | light that comes out of the other side of a thin sheet: paper, a leaf, a hair. Not with `skin` | `layered` |
 | `glow` | light of its own. It lights what is around it only where bounced light is gathered from the screen (`screen_bounce`) | `layered` |
-| `masked` | all the above by the red of the roughness texture, texel by texel (`Surface.finish` in a [material from code](materials.md)) | `layered` |
 | `vary` | textures shifted from patch to patch, for bark, soil and rust; bricks would break | `varied` |
 
 [examples/materials](../examples/materials/README.md) has one of each.
 
-Glass is no package but a pass of its own, which a game has once it calls `addGlass` or `addBakedGlass`. Pieces show through each other, bend, tint and blur what is behind them and mirror what is before them. They cast no shadow, and stay where they are put.
+Glass is no package but a pass of its own, which a game has once it calls `addGlass` or `addBakedGlass`. Pieces show through each other, bend, tint and blur what is behind them and mirror what is before them. `moveGlass` puts one elsewhere, or away. They cast no shadow, and the lens's blur takes them for as far off as what is behind them.
 
 ## Write your own
 
@@ -81,7 +83,7 @@ The choice is made when the game is built. It becomes a line of the shaders' sou
 
 - Water, foam and falls are drawn through the air part, but light themselves; the surface part does not change them.
 - The sky draws its own haze and fog. An air package adds to it with `beyond`.
-- One surface part lights the whole game; what differs by material is its finish.
-- Far off, as voxels, a mesh is lit without its finish. Its glow goes with it.
+- One surface part lights the whole game; what differs by material is its finish. A look of your own can have the finishes too: name a `Layered<Mine>` in your file, as [shaders/layered.slang](../shaders/layered.slang) does with the engine's.
+- Far off, as voxels, a mesh is lit without its finish. One that glows keeps its triangles at every distance instead.
 - A package is one file. It can import the engine's modules, not a second file of its own.
 - A package of your own has no settings at run time but a material's finish, which `ISurface.prepare` is given: it reads the environment's (`sky`), or constants in its file.

@@ -23,6 +23,8 @@ pub const Glass = struct {
     round: bool = false,
 };
 
+pub const GlassId = u32;
+
 /// shaders/glass.slang's `Piece`.
 pub const Uniform = extern struct {
     place: [4]f32,
@@ -35,7 +37,59 @@ pub const Uniform = extern struct {
 pub const max_groups = 6;
 const own_bindings = [_]gpu.Binding{ .uniform, .uniform, .texture, .texture };
 
-const Piece = struct { vertices: gpu.Buffer, indices: gpu.Buffer, args: gpu.Buffer, uniform: gpu.Buffer, centre: math.Vec3, radius: f32, groups: [2][3]gpu.BindGroup = undefined };
+const Piece = struct {
+    vertices: gpu.Buffer,
+    indices: gpu.Buffer,
+    args: gpu.Buffer,
+    uniform: gpu.Buffer,
+    glass: Glass,
+    /// Its mesh's box, and that where it stands.
+    box: Box,
+    placed: Box,
+    groups: [2][3]gpu.BindGroup = undefined,
+};
+
+/// A box turned any way: its middle, and half of each side as a vector.
+pub const Box = struct {
+    middle: math.Vec3,
+    half: [3]math.Vec3,
+
+    fn of(vertices: []const mesh.Vertex) Box {
+        var lo: math.Vec3 = @splat(std.math.inf(f32));
+        var hi: math.Vec3 = @splat(-std.math.inf(f32));
+        for (vertices) |v| {
+            lo = @min(lo, @as(math.Vec3, v.position));
+            hi = @max(hi, @as(math.Vec3, v.position));
+        }
+        const h = (hi - lo) * @as(math.Vec3, @splat(0.5));
+        return .{ .middle = lo + h, .half = .{ .{ h[0], 0, 0 }, .{ 0, h[1], 0 }, .{ 0, 0, h[2] } } };
+    }
+
+    fn at(b: Box, i: shared.Instance) Box {
+        const scale: math.Vec3 = @splat(i.scale);
+        var to: Box = .{ .middle = @as(math.Vec3, i.position) + math.rotate(i.rotation, b.middle) * scale, .half = undefined };
+        for (&to.half, b.half) |*h, from| h.* = math.rotate(i.rotation, from) * scale;
+        return to;
+    }
+
+    fn radius(b: Box) f32 {
+        return @sqrt(math.dot(b.half[0], b.half[0]) + math.dot(b.half[1], b.half[1]) + math.dot(b.half[2], b.half[2]));
+    }
+
+    /// Whether `a` hides some of `b` from `eye`: true or false where a side of either has all of the other beyond it, by
+    /// which of the two the eye is with; null where none has.
+    fn before(a: Box, b: Box, eye: math.Vec3) ?bool {
+        for ([_][2]Box{ .{ a, b }, .{ b, a } }, [_]bool{ true, false }) |two, first| for (two[0].half) |side| for ([_]f32{ 1, -1 }) |way| {
+            const out = side * @as(math.Vec3, @splat(way));
+            const face = math.dot(out, out);
+            var near = math.dot(two[1].middle - two[0].middle, out) - face;
+            for (two[1].half) |h| near -= @abs(math.dot(h, out));
+            if (face == 0 or near < -1e-3 * face) continue;
+            return if (math.dot(eye - two[0].middle, out) > face) !first else first;
+        };
+        return null;
+    }
+};
 
 /// A piece's circle on screen, in pixels from the middle; its distance orders them.
 pub const Seen = struct {
@@ -102,25 +156,31 @@ pub const Layer = struct {
         self.seen.deinit(allocator);
     }
 
-    pub fn add(self: *Layer, d: *gpu.Device, allocator: std.mem.Allocator, m: mesh.Mesh, bounds: [4]f32, glass: Glass, instances: []const shared.Instance) !void {
+    pub fn add(self: *Layer, d: *gpu.Device, allocator: std.mem.Allocator, m: mesh.Mesh, glass: Glass, instances: []const shared.Instance) !GlassId {
         const vertices = try upload(d, std.mem.sliceAsBytes(m.vertices), .{ .vertex = true, .copy_dst = true });
         const indices = try upload(d, std.mem.sliceAsBytes(m.indices), .{ .index = true, .copy_dst = true });
         const args = try upload(d, std.mem.asBytes(&shared.DrawArgs{ .index_count = @intCast(m.indices.len), .instance_count = 1 }), .{ .indirect = true, .copy_dst = true });
         try self.pieces.ensureUnusedCapacity(allocator, instances.len);
-        for (instances) |i| self.pieces.appendAssumeCapacity(.{
-            .vertices = vertices,
-            .indices = indices,
-            .args = args,
-            .uniform = try upload(d, std.mem.asBytes(&Uniform{
-                .place = i.position ++ .{i.scale},
-                .rotation = i.rotation,
-                .colour = glass.colour ++ .{glass.roughness},
-                .body = .{ glass.thickness * i.scale, glass.refraction, @floatFromInt(@intFromBool(glass.round)), 0 },
-            }), .{ .uniform = true, .copy_dst = true }),
-            .centre = @as(math.Vec3, i.position) + math.rotate(i.rotation, .{ bounds[0], bounds[1], bounds[2] }) * @as(math.Vec3, @splat(i.scale)),
-            .radius = bounds[3] * i.scale,
-        });
-        try self.seen.ensureTotalCapacity(allocator, self.pieces.items.len);
+        try self.seen.ensureTotalCapacity(allocator, self.pieces.items.len + instances.len);
+        const first: GlassId = @intCast(self.pieces.items.len);
+        for (instances, first..) |i, id| {
+            const uniform = try d.createBuffer(.{ .size = @sizeOf(Uniform), .usage = .{ .uniform = true, .copy_dst = true } });
+            self.pieces.appendAssumeCapacity(.{ .vertices = vertices, .indices = indices, .args = args, .uniform = uniform, .glass = glass, .box = .of(m.vertices), .placed = undefined });
+            self.move(d, @intCast(id), i);
+        }
+        return first;
+    }
+
+    pub fn move(self: *Layer, d: *gpu.Device, id: GlassId, to: shared.Instance) void {
+        const p = &self.pieces.items[id];
+        const glass = p.glass;
+        d.writeBuffer(p.uniform, 0, std.mem.asBytes(&Uniform{
+            .place = to.position ++ .{to.scale},
+            .rotation = to.rotation,
+            .colour = glass.colour ++ .{glass.roughness},
+            .body = .{ glass.thickness * to.scale, glass.refraction, @floatFromInt(@intFromBool(glass.round)), 0 },
+        }));
+        p.placed = p.box.at(to);
     }
 
     /// `under[0]` without water, `under[1]` with. `readers` as `Water.Readers`.
@@ -146,20 +206,35 @@ pub const Layer = struct {
         self.seen.clearRetainingCapacity();
         if (!self.on) return false;
         pieces: for (self.pieces.items, 0..) |p, i| {
-            for (v.planes) |plane| if (math.dot(math.xyz(plane), p.centre) + plane[3] < -p.radius) continue :pieces;
-            const to = p.centre - v.eye;
+            const radius = p.placed.radius();
+            if (radius == 0) continue;
+            for (v.planes) |plane| if (math.dot(math.xyz(plane), p.placed.middle) + plane[3] < -radius) continue :pieces;
+            const to = p.placed.middle - v.eye;
             const ahead = math.dot(to, forward);
             const px = v.proj_px / @max(ahead, v.near);
             self.seen.appendAssumeCapacity(.{
                 .piece = @intCast(i),
                 .at = .{ math.dot(to, right) * px, math.dot(to, up) * px },
                 // Near the eye a circle says little: it covers all.
-                .radius = if (ahead < 2 * p.radius) std.math.inf(f32) else 1.2 * p.radius * px,
-                .distance = math.length(to) - p.radius,
+                .radius = if (ahead < 2 * radius) std.math.inf(f32) else 1.2 * radius * px,
+                .distance = math.length(to),
             });
         }
         std.mem.sort(Seen, self.seen.items, {}, Seen.farther);
-        return self.seen.items.len > 0;
+        // By its middle a large window can be nearer than the bottle before it: what another hides goes first.
+        // shortcut: looks at every two that remain for each piece drawn; sort by region past a few hundred in view.
+        const all = self.seen.items;
+        for (0..all.len) |done| {
+            const next = for (all[done..], done..) |a, i| {
+                for (all[done..]) |b| {
+                    if (a.piece != b.piece and a.covers(b) and self.pieces.items[a.piece].placed.before(self.pieces.items[b.piece].placed, v.eye) orelse false) break;
+                } else break i;
+            } else done; // each hides another
+            const first = all[next];
+            std.mem.copyBackwards(Seen, all[done + 1 .. next + 1], all[done..next]);
+            all[done] = first;
+        }
+        return all.len > 0;
     }
 
     /// Draws them over the picture and returns which of `t.colour` has it.
@@ -211,6 +286,19 @@ fn upload(d: *gpu.Device, bytes: []const u8, usage: gpu.BufferUsage) !gpu.Buffer
     const b = try d.createBuffer(.{ .size = bytes.len, .usage = usage });
     d.writeBuffer(b, 0, bytes);
     return b;
+}
+
+test "a window is behind the bottle before it, however far to the side" {
+    const window: Box = .{ .middle = .{ 0, 0, 0 }, .half = .{ .{ 3, 0, 0 }, .{ 0, 2, 0 }, .{ 0, 0, 0.004 } } };
+    const eye: math.Vec3 = .{ 0, 0, 2 };
+    for ([_]f32{ 0, 1.5, 2.8 }) |x| {
+        const bottle: Box = .{ .middle = .{ x, 0, 0.3 }, .half = .{ .{ 0.05, 0, 0.05 }, .{ 0, 0.15, 0 }, .{ -0.05, 0, 0.05 } } };
+        try std.testing.expectEqual(false, window.before(bottle, eye));
+        try std.testing.expectEqual(true, bottle.before(window, eye));
+        // From the other side it is the other way round.
+        try std.testing.expectEqual(true, window.before(bottle, -eye));
+    }
+    try std.testing.expectEqual(null, window.before(window, eye));
 }
 
 test "pieces that cover each other are drawn one after the other" {

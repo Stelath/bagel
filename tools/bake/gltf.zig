@@ -54,8 +54,10 @@ pub const Error = error{
     AlphaMaskSizeMismatch,
     /// The mask has colour or transparency; it must be opaque grey.
     AlphaMaskNotGrey,
-    /// metal.png is not the size of roughness.png beside it.
-    MetalSizeMismatch,
+    /// metal.png or finish.png is not the size of roughness.png beside it.
+    MadeImagesDiffer,
+    /// material.json is not a `baked.Made`.
+    MadeMaterialInvalid,
 } || png.Error || jpeg.Error || std.Io.Dir.ReadFileAllocError || std.mem.Allocator.Error;
 
 pub const Options = struct {
@@ -285,19 +287,28 @@ const Reader = struct {
             try r.textures.append(r.arena, .{ .image = try decodeImage(r.arena, bytes), .srgb = i == 0 });
         }
         if (out.alpha_cutoff == 0 and !allOpaque(r.textureImage(out.base_color_texture))) out.alpha_cutoff = 0.5;
+        const roughness = r.textures.items[out.metallic_roughness_texture].image;
         // Roughness is grey, and its blue would be read as metal.
-        out.metallic_factor = 0;
-        const path = try std.fmt.allocPrint(r.arena, "{s}/metal.png", .{folder});
-        const metal = try decodeImage(r.arena, r.readFile(path) catch |err| switch (err) {
-            error.FileNotFound => return out,
+        if (try r.into(roughness, 2, folder, "metal.png")) out.metallic_factor = 1 else out.metallic_factor = 0;
+        if (try r.into(roughness, 0, folder, "finish.png")) out.finish_masked = 1;
+        const json = r.readFile(try std.fmt.allocPrint(r.arena, "{s}/material.json", .{folder})) catch |err| switch (err) {
+            error.FileNotFound => return out, // a scan's
+            else => |e| return e,
+        };
+        const made = std.json.parseFromSliceLeaky(baked.Made, r.arena, json, .{}) catch return error.MadeMaterialInvalid;
+        out.finish = made.finish;
+        return out;
+    }
+
+    /// Puts the grey image `file` of `folder` into a channel of `to`; false where there is none.
+    fn into(r: *Reader, to: png.Image, channel: usize, folder: []const u8, file: []const u8) Error!bool {
+        const grey = try decodeImage(r.arena, r.readFile(try std.fmt.allocPrint(r.arena, "{s}/{s}", .{ folder, file })) catch |err| switch (err) {
+            error.FileNotFound => return false,
             else => |e| return e,
         });
-        const both = r.textures.items[out.metallic_roughness_texture].image;
-        r.detail.* = path;
-        if (metal.width != both.width or metal.height != both.height) return error.MetalSizeMismatch;
-        out.metallic_factor = 1;
-        for (0..both.pixels.len / 4) |p| both.pixels[p * 4 + 2] = metal.pixels[p * 4];
-        return out;
+        if (grey.width != to.width or grey.height != to.height) return error.MadeImagesDiffer;
+        for (0..to.pixels.len / 4) |p| to.pixels[p * 4 + channel] = grey.pixels[p * 4];
+        return true;
     }
 
     fn material(r: *Reader, m: Material, name: []const u8) Error!baked.Material {

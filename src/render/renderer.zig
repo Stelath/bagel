@@ -225,8 +225,6 @@ pub const Renderer = struct {
     canopy_start: f32 = 0,
     /// Per mesh in `baked`, per material: how it moves in the wind (`setWind`).
     wind: std.ArrayList([]wind.Response) = .empty,
-    /// Per mesh in `baked`, per material (`setFinish`).
-    finish: std.ArrayList([]shared.Finish) = .empty,
     /// Metres from the eye at 1080 pixels tall past which nothing moves in the wind (`wind.of`).
     wind_fade: f32 = 120,
     /// The wind of the last `render`, all zero for none.
@@ -636,8 +634,6 @@ pub const Renderer = struct {
         self.baked.deinit(allocator);
         self.detail.deinit(allocator);
         for (self.wind.items) |w| allocator.free(w);
-        for (self.finish.items) |f| allocator.free(f);
-        self.finish.deinit(allocator);
         self.wind.deinit(allocator);
         for (self.bounds.items) |b| allocator.free(b);
         self.bounds.deinit(allocator);
@@ -710,11 +706,12 @@ pub const Renderer = struct {
         try self.drawWater(allocator, lines, ground, medium, sea);
     }
 
-    /// Draws `instances` of `m` as glass from the next frame on. They stay where they are.
-    pub fn addGlass(self: *Renderer, allocator: std.mem.Allocator, m: @import("mesh.zig").Mesh, bounds: [4]f32, glass: glass_layer.Glass, instances: []const Instance) !void {
+    /// Draws `instances` of `m` as glass from the next frame on; returns the first's number in `glass`.
+    pub fn addGlass(self: *Renderer, allocator: std.mem.Allocator, m: @import("mesh.zig").Mesh, glass: glass_layer.Glass, instances: []const Instance) !glass_layer.GlassId {
         if (self.glass == null) self.glass = try .init(self.device, sky_bindings);
-        try self.glass.?.add(self.device, allocator, m, bounds, glass, instances);
+        const first = try self.glass.?.add(self.device, allocator, m, glass, instances);
         if (self.targets) |targets| try self.buildTargets(targets.size);
+        return first;
     }
 
     /// Draws `strands` and `sheets` of falling water, in place of any before, from the next frame on.
@@ -778,21 +775,19 @@ pub const Renderer = struct {
         try self.meshes.ensureUnusedCapacity(allocator, 1);
         try self.detail.ensureUnusedCapacity(allocator, 1);
         try self.wind.ensureUnusedCapacity(allocator, 1);
-        try self.finish.ensureUnusedCapacity(allocator, 1);
         try self.bounds.ensureUnusedCapacity(allocator, 1);
         const bounds = try lod.clusterBounds(allocator, mesh);
         errdefer allocator.free(bounds);
         const responses = try allocator.alloc(wind.Response, mesh.materials.len);
         errdefer allocator.free(responses);
         @memset(responses, .still);
-        const finishes = try allocator.alloc(shared.Finish, mesh.materials.len);
-        errdefer allocator.free(finishes);
-        @memset(finishes, .{});
         try self.baked.append(allocator, copy);
         self.bounds.appendAssumeCapacity(bounds);
-        self.detail.appendAssumeCapacity(.{});
+        // Voxels hold no light of their own: what glows keeps its clusters.
+        self.detail.appendAssumeCapacity(.{ .switch_px = for (mesh.materials) |m| {
+            if (m.finish.glows()) break -1;
+        } else 0 });
         self.wind.appendAssumeCapacity(responses);
-        self.finish.appendAssumeCapacity(finishes);
         self.meshes.appendAssumeCapacity(.{ .baked = @intCast(self.baked.items.len - 1) });
         self.stale = true;
         return @intCast(self.meshes.items.len - 1);
@@ -813,16 +808,20 @@ pub const Renderer = struct {
     }
 
     /// Gives material `material` of baked mesh `mesh` the finish `f`, from the next frame on; cheap enough for every frame.
-    pub fn setFinish(self: *Renderer, mesh: MeshId, material: u32, f: shared.Finish) void {
+    pub fn setFinish(self: *Renderer, mesh: MeshId, material: u32, f: baked.Finish) void {
         const at = self.meshes.items[mesh].baked;
-        self.finish.items[at][material] = f;
+        // The renderer's own copy, which `addBakedMesh` made.
+        const m: *align(1) baked.Material = @constCast(&self.baked.items[at].materials[material]);
+        m.finish = f;
+        // From its first light on, even while it is out: building the stream again takes longer than a lamp may flicker.
+        if (f.glows() and self.detail.items[at].switch_px >= 0) self.setSwitch(mesh, -1);
         // The stream takes it when it is next built.
         if (self.stale) return;
         const stream = self.stream orelse return;
         var index: usize = material;
-        for (self.baked.items[0..at]) |m| index += m.materials.len;
+        for (self.baked.items[0..at]) |before| index += before.materials.len;
         var to: shared.Material = undefined;
-        f.write(&to, light_unit);
+        shared.writeFinish(m.*, &to, light_unit);
         const start = @offsetOf(shared.Material, "coat");
         self.device.writeBuffer(stream.materials, index * @sizeOf(shared.Material) + start, std.mem.asBytes(&to)[start..]);
     }
@@ -1646,10 +1645,9 @@ pub const Renderer = struct {
         if (!std.math.isPowerOfTwo(cap)) return error.InvalidTextureSize;
         var materials: std.ArrayList(shared.Material) = .empty;
         defer materials.deinit(allocator);
-        for (self.baked.items, self.wind.items, self.finish.items, self.detail.items) |m, responses, finishes, detail| {
-            for (m.materials, responses, finishes) |source, r, f| {
+        for (self.baked.items, self.wind.items, self.detail.items) |m, responses, detail| {
+            for (m.materials, responses) |source, r| {
                 var mat = gpuMaterial(source, r);
-                f.write(&mat, light_unit);
                 if (detail.mineral) mat.wind[3] = -1;
                 try materials.append(allocator, mat);
             }
@@ -1723,8 +1721,10 @@ pub const Renderer = struct {
 
     fn gpuMaterial(m: baked.Material, r: wind.Response) shared.Material {
         var to: shared.Material = undefined;
-        (shared.Finish{}).write(&to, light_unit);
-        inline for (@typeInfo(baked.Material).@"struct".field_names) |f| @field(to, f) = @field(m, f);
+        shared.writeFinish(m, &to, light_unit);
+        inline for (@typeInfo(baked.Material).@"struct".field_names) |f| if (@hasField(shared.Material, f)) {
+            @field(to, f) = @field(m, f);
+        };
         to.wind = r.vector();
         return to;
     }

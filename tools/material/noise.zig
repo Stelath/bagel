@@ -1,37 +1,55 @@
-//! Patterns that repeat with the tile: gradient noise and cells. Sizes are in metres, rounded so that a whole number of
-//! them fits the tile. Only the seed picks the pattern, so the same call always gives the same one.
+//! Gradient noise and cells. Sizes are in metres, rounded so that a whole number of them fits the tile. Only the seed picks the pattern, so the same call always gives the same one.
 
 const std = @import("std");
-const field = @import("field.zig");
-const Grid = field.Grid;
-const Field = field.Field;
+const Bend = @import("field.zig").Bend;
+const Maker = @import("maker.zig").Maker;
+const Field = @import("maker.zig").Field;
 
 pub const Noise = struct {
     /// Metres from one bump to the next, across the tile and down it. Unequal for streaks and fibres.
     size: [2]f32,
     seed: u32,
-    /// How many layers, each twice as fine as the one before. Those too fine for the texels are left out.
+    /// How many layers, each twice as fine as the one before.
     octaves: u32 = 1,
     /// Each layer's strength next to the one before.
     gain: f32 = 0.5,
 };
 
-/// Smooth random bumps of mean 0 and standard deviation 1.
-pub fn noise(g: Grid, n: Noise) !Field {
-    const out = try g.gpa.alloc(f32, g.side * g.side);
+/// Smooth random bumps of mean 0 and standard deviation 1. Layers too fine for the texels fade out and take their share of
+/// that with them, so a smaller image of a material is the same one, blurred.
+pub fn noise(m: Maker, n: Noise) !Field {
+    const out = try m.field();
     @memset(out, 0);
-    var period = [2]u32{ repeats(g.size[0], n.size[0]), repeats(g.size[1], n.size[1]) };
+    var period = [2]u32{ repeats(m.size[0], n.size[0]), repeats(m.size[1], n.size[1]) };
     var strength: f32 = 1;
+    var drawn: f32 = 0;
+    var asked: f32 = 0;
     for (0..n.octaves) |o| {
-        // Below two texels a bump there is nothing left to draw.
-        if (o > 0 and @max(period[0], period[1]) * 2 > g.side) break;
-        for (0..g.side) |y| for (out[y * g.side ..][0..g.side], 0..) |*t, x| {
-            t.* += strength * gradient(.{ at(x, g.side, period[0]), at(y, g.side, period[1]) }, period, n.seed +% @as(u32, @intCast(o)) *% 7919);
+        asked += strength * strength;
+        // Whole with two texels a bump, gone with one.
+        const fine = @as(f32, @floatFromInt(m.side)) / @as(f32, @floatFromInt(@max(period[0], period[1])));
+        const seen = strength * std.math.clamp(fine - 1, 0, 1);
+        const seed = n.seed +% @as(u32, @intCast(o)) *% 7919;
+        // This noise is 0 at its corners: moved by its own amount, no layer or other noise has them in the same place.
+        const move = [2]f32{ unit(scramble(seed +% 1)), unit(scramble(seed +% 2)) };
+        if (seen > 0) for (0..m.side) |y| for (out[y * m.side ..][0..m.side], 0..) |*t, x| {
+            t.* += seen * gradient(.{ at(x, m.side, period[0]) + move[0], at(y, m.side, period[1]) + move[1] }, period, seed);
         };
+        drawn += seen * seen;
         strength *= n.gain;
         period = .{ period[0] * 2, period[1] * 2 };
     }
-    field.normalize(out);
+    var sum: f64 = 0;
+    var squares: f64 = 0;
+    for (out) |v| {
+        sum += v;
+        squares += @as(f64, v) * v;
+    }
+    const count: f64 = @floatFromInt(out.len);
+    const mean: f32 = @floatCast(sum / count);
+    const spread: f32 = @floatCast(@sqrt(@max(squares / count - (sum / count) * (sum / count), 0)));
+    const by = if (spread > 1e-6) @sqrt(drawn / asked) / spread else 0;
+    for (out) |*v| v.* = (v.* - mean) * by;
     return out;
 }
 
@@ -42,29 +60,30 @@ pub const CellShape = struct {
     /// 0 for cells all alike in rows, 1 for pieces of every shape.
     jitter: f32 = 1,
     /// Moves the cells' borders, so that they are not straight.
-    bend: ?field.Bend = null,
+    bend: ?Bend = null,
 };
 
 /// The tile broken into irregular pieces, as plates, scales, stones or cracked mud. The three fields describe the
 /// piece each texel lies in.
 pub const Cells = struct {
-    /// 0 on the border with the next piece, growing inwards to about 1.
-    edge: Field,
+    /// 0 on the border with the next piece, growing to about 1 at its middle. A share, not metres: pieces may be longer than
+    /// they are wide.
+    inside: Field,
     /// A random number for the piece, 0 to 1.
     id: Field,
     /// A flat slope across the piece in a direction of its own, about -1 to 1 and 0 at its middle.
     tilt: Field,
 };
 
-pub fn cells(g: Grid, c: CellShape) !Cells {
-    const out: Cells = .{ .edge = try g.field(), .id = try g.field(), .tilt = try g.field() };
-    const period = [2]u32{ repeats(g.size[0], c.size[0]), repeats(g.size[1], c.size[1]) };
-    for (0..g.side) |y| for (0..g.side) |x| {
-        const i = y * g.side + x;
-        var p = [2]f32{ at(x, g.side, period[0]), at(y, g.side, period[1]) };
+pub fn cells(m: Maker, c: CellShape) !Cells {
+    const out: Cells = .{ .inside = try m.field(), .id = try m.field(), .tilt = try m.field() };
+    const period = [2]u32{ repeats(m.size[0], c.size[0]), repeats(m.size[1], c.size[1]) };
+    for (0..m.side) |y| for (0..m.side) |x| {
+        const i = y * m.side + x;
+        var p = [2]f32{ at(x, m.side, period[0]), at(y, m.side, period[1]) };
         if (c.bend) |b| {
-            p[0] += b.x[i] / g.size[0] * @as(f32, @floatFromInt(period[0]));
-            p[1] += b.y[i] / g.size[1] * @as(f32, @floatFromInt(period[1]));
+            p[0] += b.x[i] / m.size[0] * @as(f32, @floatFromInt(period[0]));
+            p[1] += b.y[i] / m.size[1] * @as(f32, @floatFromInt(period[1]));
         }
         const base = [2]f32{ @floor(p[0]), @floor(p[1]) };
         var near: f32 = std.math.inf(f32);
@@ -91,7 +110,7 @@ pub fn cells(g: Grid, c: CellShape) !Cells {
             if (d > 1e-5) edge = @min(edge, (to[0] * to[0] + to[1] * to[1] - near) / d);
         }
         const turn = std.math.tau * unit(scramble(key +% 2));
-        out.edge[i] = edge;
+        out.inside[i] = edge;
         out.id[i] = unit(scramble(key +% 3));
         out.tilt[i] = -(from[0] * @cos(turn) + from[1] * @sin(turn));
     };

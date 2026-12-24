@@ -14,8 +14,8 @@ pub fn make(m: material.Maker) !material.Surface {
     const fuzz = try m.noise(.{ .size = .{ 0.004, 0.004 }, .seed = 53, .octaves = 3, .gain = 0.8 });
 
     const cover = try m.field();
-    const moss: material.Surface = .{ .height = try m.field(), .color = try m.colors(), .roughness = try m.field() };
-    for (cover, moss.height, moss.color, moss.roughness, under.height, open, spread, cushions.edge, cushions.id, fuzz) |*k, *h, *c, *r, base, o, s, edge, id, f| {
+    const moss = try m.surface();
+    for (cover, moss.height, moss.color, moss.roughness, under.height, open, spread, cushions.inside, cushions.id, fuzz) |*k, *h, *c, *r, base, o, s, edge, id, f| {
         k.* = smooth(0.35, 0.75, 0.62 * s + 2.6 * (0.9 - o) + 0.05 * f);
         const dome = smooth(0, 0.9, edge);
         h.* = base + 0.0035 * k.* * (0.4 + dome) + 0.0005 * f;

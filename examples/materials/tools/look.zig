@@ -10,9 +10,9 @@ const side = 1024;
 pub fn main(init: std.process.Init) !void {
     const arena = init.arena.allocator();
     const args = try init.minimal.args.toSlice(arena);
-    const m: material.Maker = .init(arena, side, recipe.size);
+    const m: material.Maker = .{ .gpa = arena, .side = side, .size = recipe.size };
     const s = try recipe.make(m);
-    const made = try material.images(m.grid, s);
+    const made = try material.images(m, s);
     const open = try m.openness(s.height, 0.03);
     const lit = try arena.alloc(material.Color, side * side);
     const sun: material.Color = .{ -0.55, 0.45, 0.7 };

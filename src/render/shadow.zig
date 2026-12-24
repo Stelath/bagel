@@ -1,5 +1,5 @@
 //! The sun's shadows: four square cascades around the camera in the sun's plane, 12 m to 1000 m across either
-//! side, each a layer of one depth array, and the terrain's shadow heights in a fifth. Shading reads them in
+//! side times `Settings.scale`, each a layer of one depth array, and the terrain's shadow heights in a fifth. Shading reads them in
 //! shaders/shadow.slang.
 //!
 //! Casters are the geometry stream's, picked by the camera's own selection (shaders/select.slang) from an eye
@@ -27,7 +27,7 @@ const Environment = @import("environment.zig").Environment;
 pub const cascade_count = 4;
 /// Texels a side of every layer.
 pub const resolution = 2048;
-/// Each cascade's half width before it grows by a snap step, metres: from 12 to 1000 in equal ratios.
+/// Each cascade's half width at scale 1 before it grows by a snap step, metres: from 12 to 1000 in equal ratios.
 pub const radii = blk: {
     var r: [cascade_count]f32 = undefined;
     for (&r, 0..) |*x, k| x.* = 12 * std.math.pow(f32, 1000.0 / 12.0, @as(f32, @floatFromInt(k)) / (cascade_count - 1));
@@ -62,6 +62,8 @@ pub const Settings = struct {
     enabled: bool = true,
     /// Spend a tighter error budget on the two closest shadow cascades.
     fine_casters: bool = false,
+    /// Of the cascades' widths and texels: a quarter gives shadows four times as fine, a quarter as far.
+    scale: f32 = 1,
     /// Keeps each cascade until what it was drawn for moves, drawing at most one a frame; off, all four every frame.
     cache: bool = true,
     /// Tints the sun's light by the cascade that shadows it: red, green, blue, yellow from the finest, white past them.
@@ -141,14 +143,14 @@ pub const Square = struct {
 };
 
 /// Cascade `k`'s square for the sun towards unit `l` around `eye`, its depth spanning casters from height `low` to
-/// `high` over the whole square. The centre snaps to steps of `snap` times the radius, and the square is a step
+/// `high` over the whole square, `scale` times as wide as `radii` says. The centre snaps to steps of `snap` times the radius, and the square is a step
 /// wider than the radius, so the eye's surroundings stay inside it.
-pub fn square(l: math.Vec3, eye: math.Vec3, k: usize, low: f32, high: f32) Square {
+pub fn square(l: math.Vec3, eye: math.Vec3, k: usize, scale: f32, low: f32, high: f32) Square {
     const x = math.normalize(math.cross(if (@abs(l[0]) + @abs(l[2]) > 1e-6) .{ 0, 1, 0 } else .{ 0, 0, 1 }, l));
     const y = math.cross(l, x);
-    const step = radii[k] * snap;
+    const step = scale * radii[k] * snap;
     const centre: [2]f32 = .{ @round(math.dot(eye, x) / step) * step, @round(math.dot(eye, y) / step) * step };
-    const r = radii[k] + step;
+    const r = scale * radii[k] + step;
     // Distance along l from the plane through the origin, of the square's corners at the lowest and highest heights.
     var near: f32 = -std.math.inf(f32);
     var far: f32 = std.math.inf(f32);
@@ -227,6 +229,7 @@ pub const Stats = struct {
 /// The passes that draw the shadows, between the camera's visibility passes and the resolve.
 pub const Cascades = struct {
     fine_casters: bool = false,
+    scale: f32 = 1,
     lists: [render.list_count]gpu.RenderPipeline,
     voxels: [2]gpu.RenderPipeline,
     sweep: gpu.ComputePipeline,
@@ -349,10 +352,11 @@ pub const Cascades = struct {
         const low: f32, const high: f32 = if (r.terrain) |*t| .{ t.selection.uniform.low - below, t.selection.uniform.high + above } else no_ground;
         var squares: [cascade_count]Square = undefined;
         var stale: [cascade_count]bool = undefined;
-        var first = !r.shadows.cache or c.fine_casters != r.shadows.fine_casters;
+        var first = !r.shadows.cache or c.fine_casters != r.shadows.fine_casters or c.scale != r.shadows.scale;
         c.fine_casters = r.shadows.fine_casters;
+        c.scale = r.shadows.scale;
         for (&squares, &stale, c.drawn, 0..) |*s, *stale_k, drawn, k| {
-            s.* = square(l, view.lod.eye, k, low, high);
+            s.* = square(l, view.lod.eye, k, c.scale, low, high);
             const dr = drawn orelse {
                 first = true;
                 stale_k.* = true;
@@ -405,13 +409,13 @@ pub const Cascades = struct {
             .far_positions = st.far_positions,
             .walk_threads = render.walkThreads(r.activeCount()),
         }));
-        const back = radii[k] * snap;
+        const back = c.scale * radii[k] * snap;
         const planes = region(view, back);
         // The finer cascade's square, less its edge, less how far its centre may yet move while this one's stays,
         // less this one's filter: casters wholly inside it cast only on what the finer one shades.
         var finer: f32 = 0;
         if (k > 0) if (c.drawn[k - 1]) |f| if (std.meta.eql(f.sun, l)) {
-            const half = f.square.radius - edge_texels * f.square.texel - (radii[k - 1] * snap + back) / 2 - edge_texels * s.texel;
+            const half = f.square.radius - edge_texels * f.square.texel - (c.scale * radii[k - 1] * snap + back) / 2 - edge_texels * s.texel;
             const apart = @max(@abs(f.square.centre[0] - s.centre[0]), @abs(f.square.centre[1] - s.centre[1]));
             if (half > 0 and apart + half <= f.square.radius - edge_texels * f.square.texel) finer = half;
         };
@@ -577,7 +581,7 @@ test "a cascade's square holds the eye near its centre and the heights it spans 
     const l = math.normalize(.{ 0.3, 0.8, -0.2 });
     for (0..cascade_count) |k| {
         const eye: math.Vec3 = .{ 10, 50, -20 };
-        const s = square(l, eye, k, 0, 200);
+        const s = square(l, eye, k, if (k == 0) 0.25 else 1, 0, 200);
         const at = math.mulVec(s.view_proj, .{ eye[0], eye[1], eye[2], 1 });
         // Within half a snap step of the centre, of a square a step wider than the radius.
         try std.testing.expect(@abs(at[0]) <= 0.5 * snap / (1 + snap) + 1e-5 and @abs(at[1]) <= 0.5 * snap / (1 + snap) + 1e-5);

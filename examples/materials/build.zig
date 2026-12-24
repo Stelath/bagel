@@ -27,7 +27,6 @@ pub fn build(b: *std.Build) void {
     }) catch @panic("OOM");
     const options = b.addOptions();
     options.addOption(bool, "beside", beside != null);
-    options.addOption([]const u8, "material", name);
     bagel.addGame(b, .{ .name = "materials", .root = b.path("game.zig"), .use = &.{ bagel.layered, bagel.varied }, .meshes = meshes.items, .data = &.{.{ .name = "options", .file = options.getOutput() }} });
 }
 
@@ -36,7 +35,7 @@ fn tool(b: *std.Build, name: []const u8, recipe: std.Build.LazyPath) *std.Build.
     return b.addExecutable(.{ .name = name, .root_module = b.createModule(.{
         .root_source_file = b.path(b.fmt("tools/{s}.zig", .{name})),
         .target = b.graph.host,
-        .optimize = .ReleaseFast,
+        .optimize = .ReleaseSafe,
         .imports = &.{
             .{ .name = "material", .module = kit },
             .{ .name = "recipe", .module = b.createModule(.{ .root_source_file = recipe, .imports = &.{.{ .name = "material", .module = kit }} }) },

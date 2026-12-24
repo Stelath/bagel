@@ -542,7 +542,7 @@ fn decibels(mse: f64) f64 {
 const Use = struct { format: baked.Format, encoding: bc.Use = .{} };
 
 /// Each texture's `Use`. A base colour is sRGB BC7, its alpha read only by an alpha test; a normal map BC5 (x
-/// and y); metallic-roughness linear BC7 of green and blue; a texture no material reads BC7 of its colour space.
+/// and y); metallic-roughness linear BC7 of green and blue, and of red where it masks a finish; a texture no material reads BC7 of its colour space.
 fn textureUses(gpa: std.mem.Allocator, input: Input) ![]Use {
     const uses = try gpa.alloc(Use, input.textures.len);
     errdefer gpa.free(uses);
@@ -558,6 +558,7 @@ fn textureUses(gpa: std.mem.Allocator, input: Input) ![]Use {
             if (!read[f[0]]) u.* = .{ .format = f[1], .encoding = .{ .channels = if (k == 2) .{ false, true, true, false } else .{ true, true, true, false } } };
             if (read[f[0]] and u.format != f[1]) return error.InvalidTexture;
             read[f[0]] = true;
+            if (k == 2 and m.finish_masked == 1) u.encoding.channels[0] = true;
             if (k == 0 and input.keep_alpha) u.encoding.channels[3] = true;
             if (k == 0 and m.alpha_cutoff > 0 and u.encoding.alpha_threshold == null) {
                 // The shader discards where alpha times the factor's alpha is below the cutoff.
@@ -1555,14 +1556,14 @@ fn foliageTestInput(gpa: std.mem.Allocator, foliage_error: f32) !Input {
 
 test "foliage error 1 bakes the same bytes as before it existed" {
     // Taken on arm64 at the commit before foliage errors, again when voxel coverage came from rays, which changes only
-    // the voxel records, and again when foliage clusters were scaled to keep their area and alpha mips their filtered
-    // coverage; the simplifier rounds differently on x86-64.
+    // the voxel records, again when foliage clusters were scaled to keep their area and alpha mips their filtered
+    // coverage, and again when materials got a finish, which changes only the materials; the simplifier rounds differently on x86-64.
     if (builtin.cpu.arch != .aarch64) return error.SkipZigTest;
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const gpa = arena.allocator();
     const result = try bake(gpa, try foliageTestInput(gpa, 1));
-    try testing.expectEqual(@as(u64, 0x4067ace245188fec), std.hash.Wyhash.hash(0, result.blob));
+    try testing.expectEqual(@as(u64, 0x17a314b308d4ae42), std.hash.Wyhash.hash(0, result.blob));
 }
 
 /// A cluster by material and spheres, which name the groups it comes from and is in, with its errors.

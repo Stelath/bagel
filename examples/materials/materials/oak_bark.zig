@@ -7,6 +7,7 @@ const mix = material.mix;
 const shade = material.shade;
 
 pub const size = .{ 1, 2 };
+pub const finish: material.Finish = .{ .vary = 1.3 };
 
 pub fn make(m: material.Maker) !material.Surface {
     // Nothing on a tree is straight: these push every other pattern about.
@@ -30,7 +31,7 @@ pub fn make(m: material.Maker) !material.Surface {
 
     const height = try m.field();
     const crest = try m.field();
-    for (height, crest, furrows, breaks, plates.edge, plates.id, plates.tilt, flakes.edge, flakes.id, flakes.tilt, fibres, grain, jitter) |*h, *c, f, b, pe, pi, pt, fe, fi, ft, fib, g, j| {
+    for (height, crest, furrows, breaks, plates.inside, plates.id, plates.tilt, flakes.inside, flakes.id, flakes.tilt, fibres, grain, jitter) |*h, *c, f, b, pe, pi, pt, fe, fi, ft, fib, g, j| {
         c.* = smooth(-1.0, 0.1, f + 0.15 * j + 0.1 * g);
         const crack = 1 - smooth(0.0, 0.2, pe + 0.03 * j + 0.03 * g);
         // Cracks straight across a ridge, where the trunk grew longer than its bark.

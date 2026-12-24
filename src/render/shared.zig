@@ -2,6 +2,7 @@
 //! offset and size against slangc's reflection for each shader format.
 
 const std = @import("std");
+const baked = @import("baked");
 
 pub const Instance = extern struct {
     position: [3]f32,
@@ -161,39 +162,18 @@ pub const Material = extern struct {
     vary: [4]f32 = @splat(0),
 };
 
-/// What lies on, in and under a material besides its textures, for the packages `bagel.layered`, which does all but the
-/// last, and `bagel.varied`, which does that. Without the package a field changes nothing.
-pub const Finish = struct {
-    /// A clear layer over the rest, filling its bumps: lacquer, varnish, wet stone. 0 to 1.
-    coat: f32 = 0,
-    coat_roughness: f32 = 0.05,
-    /// The share of light that gets through the coat each way, straight down: amber for varnish.
-    coat_tint: [3]f32 = .{ 1, 1, 1 },
-    /// Fuzz that catches light at the edges, as velvet's, felt's or a peach's: its colour, black for none.
-    cloth: [3]f32 = .{ 0, 0, 0 },
-    cloth_roughness: f32 = 0.5,
-    /// How far light spreads under the surface before it leaves, 0 to 1 by colour: about 0.5, 0.2, 0.12 for skin.
-    skin: [3]f32 = .{ 0, 0, 0 },
-    /// Metres of itself a thing with `skin` lets the sun into where it turns away: about its radius, a face 0.08.
-    skin_depth: f32 = 0.08,
-    /// Light of its own, candela a square metre: a lamp's shade gives 5000, a screen 300.
-    glow: [3]f32 = .{ 0, 0, 0 },
-    /// True where the red of the material's roughness texture says how much of all the above there is, texel by texel.
-    masked: bool = false,
-    /// Metres across the patches in which the textures are shifted, so that their repeat does not show; 0 for none. For
-    /// bark, soil and rust; bricks and planks would break. Not for materials with holes.
-    vary: f32 = 0,
-
-    /// `unit` is the renderer's `light_unit`.
-    pub fn write(f: Finish, m: *Material, unit: f32) void {
-        m.coat = f.coat_tint ++ .{f.coat};
-        m.cloth = f.cloth ++ .{f.cloth_roughness};
-        m.skin = f.skin ++ .{f.coat_roughness};
-        for (m.glow[0..3], f.glow) |*to, v| to.* = v / unit;
-        m.glow[3] = @floatFromInt(@intFromBool(f.masked));
-        m.vary = .{ f.vary, f.skin_depth, 0, 0 };
-    }
-};
+/// `m`'s finish as `to` holds it. `unit` is the renderer's `light_unit`.
+pub fn writeFinish(m: baked.Material, to: *Material, unit: f32) void {
+    const f = m.finish;
+    to.coat = f.coat_tint ++ .{f.coat};
+    to.cloth = f.cloth ++ .{f.cloth_roughness};
+    // A thing is a body or a sheet: one place serves both.
+    const sheet = @reduce(.Max, @as(@Vector(3, f32), f.through)) > 0;
+    to.skin = (if (sheet) f.through else f.skin) ++ .{f.coat_roughness};
+    for (to.glow[0..3], f.glow) |*g, v| g.* = v / unit;
+    to.glow[3] = @floatFromInt(m.finish_masked);
+    to.vary = .{ f.vary, f.skin_depth, @floatFromInt(@intFromBool(sheet)), 0 };
+}
 
 /// One voxel level of one baked mesh, with what its splats need of the mesh: three words of the voxel buffer.
 pub const FarLevel = extern struct {
@@ -388,6 +368,8 @@ pub const Gi = extern struct {
     inverse_world: f32 = 0,
     jitter: [2]f32 = @splat(0),
     probe_origin: [4]i32 = @splat(0),
+    /// Metres a side of the finest level's cells, and 1 over that.
+    cell: [4]f32 = .{ 1, 1, 0, 0 },
 };
 
 /// What the tone pass gets.
@@ -487,7 +469,6 @@ pub const Meshlet = extern struct {
 };
 
 test "layouts match slangc's reflection" {
-    const baked = @import("baked");
     inline for (.{ "metal", "spirv", "wgsl" }) |format| {
         const cull = try parse("cull", format);
         defer cull.deinit();

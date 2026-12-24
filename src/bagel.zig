@@ -53,8 +53,10 @@ pub const Shadows = shadow.Settings;
 pub const IndirectLight = @import("render/gi.zig").Settings;
 /// A pane, a bottle, a lens, for `App.addGlass`.
 pub const Glass = @import("render/glass.zig").Glass;
-/// What lies on, in and under a material: coat, cloth, skin, glow, as `App.setFinish` takes it.
-pub const Finish = shared.Finish;
+/// A piece added with `App.addGlass`, for `App.moveGlass`.
+pub const GlassId = @import("render/glass.zig").GlassId;
+/// What lies on, in and under a material: coat, cloth, skin, glow. A material made from code brings its own; see `App.setFinish`.
+pub const Finish = baked.Finish;
 /// A mesh added with `App.addMesh` or `App.addBakedMesh`.
 pub const MeshId = @import("render/renderer.zig").MeshId;
 /// The sun, the air, exposure and the tone curve, as `App.environment` holds them.
@@ -216,6 +218,9 @@ pub const Effects = struct {
     live_water: ?bool = null,
     grass_range: ?f32 = null,
     voxel_switch_px: ?f32 = null,
+    /// How large the world is next to a person's, 1: a quarter for a mouse's. The sun's shadows and the indirect light
+    /// are as much finer and reach as much less far, at the same cost.
+    world_scale: ?f32 = null,
 };
 
 pub const InstanceId = struct { slot: usize, generation: u32 };
@@ -245,6 +250,10 @@ pub const App = struct {
         if (options.temporal_aa) |v| r.taa.on = v;
         if (options.metering) |v| r.meter.on = v;
         if (options.voxel_switch_px) |v| r.far.switch_px = v;
+        if (options.world_scale) |v| {
+            r.shadows.scale = v;
+            r.gi.scale = v;
+        }
         if (r.grass) |*g| {
             if (options.grass) |v| g.on = v;
             if (options.grass_range) |v| g.range_scale = v;
@@ -431,20 +440,33 @@ pub const App = struct {
     pub fn addBakedMesh(self: *App, mesh_name: []const u8) !MeshId {
         const blob = try files.load(self.io, self.allocator, mesh_name);
         defer files.free(self.allocator, blob);
-        const id = try self.renderer.addBakedMesh(self.allocator, baked.read(blob) catch unreachable);
+        const from = baked.read(blob) catch unreachable;
+        const id = try self.renderer.addBakedMesh(self.allocator, from);
+        for (from.materials) |m| if (undrawn(m.finish)) |package| {
+            std.log.warn("{s}: its finish is not drawn without {s} in the game's `use`", .{ mesh_name, package });
+            break;
+        };
         self.renderer.detail.items[self.renderer.meshes.items[id].baked].name = mesh_name;
         return id;
     }
 
     /// Draws `instances` of `m` as glass every frame from now on: what is behind shows through, bent, tinted and in the order
-    /// it lies, and what is before it is mirrored. Any package or none will do. It casts no shadow.
-    pub fn addGlass(self: *App, m: Mesh, glass: Glass, instances: []const Instance) !void {
+    /// it lies, and what is before it is mirrored. Any package or none will do. It casts no shadow, and the lens's blur takes
+    /// it for as far off as what is behind it. Returns the first instance's id; the others' follow it.
+    pub fn addGlass(self: *App, m: Mesh, glass: Glass, instances: []const Instance) !GlassId {
         try mesh.validate(m);
-        try self.renderer.addGlass(self.allocator, m, mesh.boundingSphere(m.vertices), glass, instances);
+        return self.renderer.addGlass(self.allocator, m, glass, instances);
+    }
+
+    /// Puts one of the instances of `addGlass` elsewhere from the next frame on; one of scale 0 is not drawn.
+    pub fn moveGlass(self: *App, id: GlassId, to: Instance) !void {
+        const g = if (self.renderer.glass) |*g| g else return error.InvalidGlass;
+        if (id >= g.pieces.items.len) return error.InvalidGlass;
+        g.move(self.renderer.device, id, to);
     }
 
     /// `addGlass` with a mesh the build baked, in full detail at every distance and without its materials.
-    pub fn addBakedGlass(self: *App, mesh_name: []const u8, glass: Glass, instances: []const Instance) !void {
+    pub fn addBakedGlass(self: *App, mesh_name: []const u8, glass: Glass, instances: []const Instance) !GlassId {
         const a = self.allocator;
         const blob = try files.load(self.io, a, mesh_name);
         defer files.free(a, blob);
@@ -457,13 +479,15 @@ pub const App = struct {
         for (from.clusters) |c| if (c.self_error == 0) {
             for (from.indices[c.index_offset..][0 .. c.triangleCount() * 3]) |i| try indices.append(a, i);
         };
-        try self.addGlass(.{ .vertices = vertices, .indices = indices.items }, glass, instances);
+        return self.addGlass(.{ .vertices = vertices, .indices = indices.items }, glass, instances);
     }
 
-    /// Gives a material of a baked mesh a clear coat, fuzz, light under its skin, light of its own, or textures that hide
-    /// their repeat, from the next frame on; it may change every frame. `material` is its place in the mesh's glTF. Draws
-    /// them only in a game built with `bagel.layered` and `bagel.varied`.
+    /// Changes the finish of a baked mesh's material from the next frame on, every frame if need be: a lamp lit, a street
+    /// wet. `material` counts from 0 in the order the mesh's glTF first uses them. Fails in a game without the package that
+    /// draws it (`bagel.layered` or `bagel.varied`).
     pub fn setFinish(self: *App, m: MeshId, material: u32, finish: Finish) !void {
+        if (undrawn(finish) != null) return error.FinishNotDrawn;
+        if (!finish.valid()) return error.InvalidFinish;
         const r = &self.renderer;
         if (m >= r.meshes.items.len or r.meshes.items[m] != .baked) return error.InvalidMesh;
         if (material >= r.baked.items[r.meshes.items[m].baked].materials.len) return error.InvalidMaterial;
@@ -649,7 +673,8 @@ pub const App = struct {
             r.baked_instances.items[slot.index] = value;
             if (!r.stale) r.device.writeBuffer(r.stream.?.instances, slot.index * @sizeOf(Instance), std.mem.asBytes(&value));
             r.cascades.invalidate();
-            r.clipmap.invalidate();
+            // What has no voxels is not in there: a leaf falls without the light around being worked out again.
+            if (r.detail.items[r.meshes.items[slot.mesh].baked].voxels) r.clipmap.invalidate();
         }
     }
 
@@ -758,3 +783,13 @@ pub const App = struct {
         return v;
     }
 };
+
+/// The package it takes to draw all of `f`, if the game has none that does that part.
+fn undrawn(f: Finish) ?[]const u8 {
+    const options = @import("build_options");
+    var layers = f;
+    layers.vary = 0;
+    if (!options.own_surface and !std.meta.eql(layers, .{})) return "bagel.layered";
+    if (!options.own_textures and f.vary > 0) return "bagel.varied";
+    return null;
+}

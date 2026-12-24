@@ -48,6 +48,8 @@ pub const GroundSource = struct {
     name: []const u8,
     /// Metres of ground one repeat of the images covers.
     size: f32,
+    /// What says so instead for a material made from code (`Material.ground`).
+    made: ?std.Build.LazyPath = null,
     /// PNG or JPEG, square, all four the same size: the sRGB base colour; the tangent-space normal map, its green
     /// up the image as glTF's; greyscale roughness; greyscale height, white highest.
     base_color: std.Build.LazyPath,
@@ -90,16 +92,18 @@ pub const MeshSource = struct {
     pub const MaterialUse = struct { material: []const u8, textures: Material };
 };
 
-/// A material's textures, made from code by `makeMaterial`: color.png, normal.png, roughness.png and height.png, as
-/// `GroundSource` describes them, and metal.png if it has any metal. The ground draws no metal and no holes.
+/// A material made from code by `makeMaterial`: color.png, normal.png, roughness.png and height.png, as `GroundSource`
+/// describes them, metal.png and finish.png if it has any, and its size and finish. The ground draws no metal, no holes and
+/// no finish.
 pub const Material = struct {
     folder: std.Build.LazyPath,
 
-    /// The four as a layer of a world's ground, one tile `size` metres across.
-    pub fn ground(m: Material, b: *std.Build, name: []const u8, size: f32) GroundSource {
+    /// The four as a layer of a world's ground. The material's tile must be square.
+    pub fn ground(m: Material, b: *std.Build, name: []const u8) GroundSource {
         return .{
             .name = name,
-            .size = size,
+            .size = 0,
+            .made = m.folder.path(b, "material.json"),
             .base_color = m.folder.path(b, "color.png"),
             .normal = m.folder.path(b, "normal.png"),
             .roughness = m.folder.path(b, "roughness.png"),
@@ -143,11 +147,11 @@ pub fn build(b: *std.Build) void {
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = tests })).step);
     // tools/bake/ground.zig's too, which shares bake.zig.
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "bake-test", .root_module = tool })).step);
-    const material = b.createModule(.{ .root_source_file = b.path("tools/material/material.zig"), .target = b.graph.host });
+    const material = b.createModule(.{ .root_source_file = b.path("tools/material/material.zig"), .target = b.graph.host, .imports = &.{.{ .name = "baked", .module = baked }} });
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "material-test", .root_module = material })).step);
     // Every pass that calls a part, with a package in place of each: one surface for near and far, two airs at once.
     const packaged = partsModule(b, &.{ cel, haze, haze }, .{ .air = .stack });
-    for (std.enums.values(Gpu)) |gpu| for ([_][]const u8{ "resolve", "canopy", "water", "falls" }) |name| {
+    for (std.enums.values(Gpu)) |gpu| for ([_][]const u8{ "resolve", "canopy", "water", "falls", "glass" }) |name| {
         const slangc, _ = slangCompile(b, b, name, gpu, null, packaged) orelse return;
         step.dependOn(&slangc.step);
     };
@@ -238,15 +242,20 @@ fn bakeRun(b: *std.Build, tool: *std.Build.Step.Compile, mesh: MeshSource, max_t
 pub fn makeMaterial(b: *std.Build, recipe: std.Build.LazyPath, texels: u32) Material {
     const engine = b.dependencyFromBuildZig(@This(), .{}).builder;
     const kit = materialModuleOf(b, engine);
-    const tool = b.addExecutable(.{ .name = "material", .root_module = b.createModule(.{
-        .root_source_file = engine.path("tools/material/main.zig"),
-        .target = b.graph.host,
-        .optimize = .ReleaseFast,
-        .imports = &.{
-            .{ .name = "material", .module = kit },
-            .{ .name = "recipe", .module = b.createModule(.{ .root_source_file = recipe, .imports = &.{.{ .name = "material", .module = kit }} }) },
-        },
-    }) });
+    const tool = b.addExecutable(.{
+        .name = "material",
+        .root_module = b.createModule(.{
+            .root_source_file = engine.path("tools/material/main.zig"),
+            .target = b.graph.host,
+            // An index past a field's end should stop the build, not be drawn.
+            .optimize = .ReleaseSafe,
+            .imports = &.{
+                .{ .name = "baked", .module = kit.import_table.get("baked").? },
+                .{ .name = "material", .module = kit },
+                .{ .name = "recipe", .module = b.createModule(.{ .root_source_file = recipe, .imports = &.{.{ .name = "material", .module = kit }} }) },
+            },
+        }),
+    });
     const run = b.addRunArtifact(tool);
     run.addArg(b.fmt("{d}", .{texels}));
     return .{ .folder = run.addOutputDirectoryArg("material") };
@@ -259,7 +268,7 @@ pub fn materialModule(b: *std.Build) *std.Build.Module {
 }
 
 fn materialModuleOf(b: *std.Build, engine: *std.Build) *std.Build.Module {
-    return b.createModule(.{ .root_source_file = engine.path("tools/material/material.zig") });
+    return b.createModule(.{ .root_source_file = engine.path("tools/material/material.zig"), .imports = &.{.{ .name = "baked", .module = bakedModule(b, engine) }} });
 }
 
 /// Runs tools/bake/ground.zig on each of `sets`, as `bakeMeshes` does the bake tool.
@@ -281,6 +290,10 @@ fn bakeGroundRun(b: *std.Build, tool: *std.Build.Step.Compile, set: GroundSource
     const run = b.addRunArtifact(tool);
     if (max_texture_size) |n| run.addArgs(&.{ "--max-texture-size", b.fmt("{d}", .{n}) });
     if (set.mean) |m| run.addArgs(&.{ "--mean", b.fmt("{d},{d},{d}", .{ m[0], m[1], m[2] }) });
+    if (set.made) |file| {
+        run.addArg("--material");
+        run.addFileArg(file);
+    }
     run.addArg(b.fmt("{d}", .{set.size}));
     for ([_]std.Build.LazyPath{ set.base_color, set.normal, set.roughness, set.height }) |image| run.addFileArg(image);
     return run.addOutputFileArg(set.name);
@@ -636,6 +649,9 @@ fn entryModule(
     options.addOption(Gpu, "gpu", gpu);
     options.addOption([]const u8, "name", game.name);
     options.addOption(bool, "loose_shaders", loose_shaders);
+    inline for (.{ "own_surface", "own_textures" }, .{ .surface, .textures }) |option, part| options.addOption(bool, option, for (game.use) |p| {
+        if (p.part == part) break true;
+    } else false);
 
     const bagel = b.createModule(.{
         .root_source_file = engine.path("src/bagel.zig"),

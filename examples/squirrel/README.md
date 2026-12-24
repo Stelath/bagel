@@ -16,18 +16,21 @@ After [Squirrel View](https://github.com/zambrini/squirrel-view-opus-5-6), a sho
 | Space | Leap the way you look |
 | E | Take the acorn, or lay it down |
 | Left, right | Move the sun |
-| 1 to 7 | Go to a place: the hollow, the limb, its end, the next oak, the acorn, the foot of the oak, the wood |
+| 1 to 9 | Go to a place: the hollow, the limb, its end, the next oak, the acorn, the foot of the oak, the wood, over the gap, off with the acorn |
 
-For pictures without a window: `zig-out/bin/squirrel --frame wood.ppm --view 0,1,2,3,4,5,6`.
+For pictures without a window: `zig-out/bin/squirrel --frame wood.ppm --view 0,1,2,3,4,5,6,7,8`.
 
 | | |
 | --- | --- |
 | `src/layout.zig` | The shape of the wood, as a distance to it. The meshes are made from it and the squirrel clings to it, so what you see is what you climb. |
 | `src/squirrel.zig` | How it runs, climbs and leaps |
-| `src/game.zig` | What stands where, the light and the keys |
-| `tools/` | The meshes: trunks with their bark's relief, limbs, leaves, ferns, moss |
+| `src/paws.zig` | Where it puts its paws, and what they hold |
+| `src/wood.zig` | What grows and lies where |
+| `src/place.zig` | Turning things to stand and lie |
+| `src/game.zig` | The light, the lens, the keys and the acorn |
+| `tools/` | The meshes: trunks with their bark's relief, limbs, leaves, ferns, moss, and arms and paws under a coat of separate hairs |
 | `materials/` | The textures (see [docs/materials.md](../../docs/materials.md)). Bark and forest floor are the [materials](../materials/README.md) example's. |
 
-Not here yet: paws and a tail, since the engine has no fur, and sound.
+Not here yet: a tail, sound, and the blur of fast motion, which the film has and the engine does not.
 
-`zig build test` checks that the hole is wide enough, that the leap can be made and that the squirrel gets down to the ground.
+`zig build test` checks that the hole is wide enough, that the leap can be made, that the squirrel gets down to the ground and that its paws keep up with it.

@@ -15,25 +15,6 @@ const views = [_]View{
     .{ .at = .{ 0, 0.5, 2.2 }, .away = 2.6, .up = 0.16 },
 };
 
-/// What lies on a material besides its textures, by its file's name; the rest have nothing.
-const finish: bagel.Finish = finish: {
-    const known = .{
-        .{ "car_paint", bagel.Finish{ .coat = 1, .coat_roughness = 0.04 } },
-        .{ "varnished_wood", bagel.Finish{ .coat = 1, .coat_roughness = 0.12, .coat_tint = .{ 0.95, 0.80, 0.55 } } },
-        .{ "velvet", bagel.Finish{ .cloth = .{ 0.55, 0.12, 0.16 }, .cloth_roughness = 0.45 } },
-        .{ "glazed_tiles", bagel.Finish{ .coat = 1, .coat_roughness = 0.03, .masked = true } },
-        .{ "denim", bagel.Finish{ .cloth = .{ 0.08, 0.10, 0.14 }, .cloth_roughness = 0.6 } },
-        .{ "skin", bagel.Finish{ .skin = .{ 0.55, 0.2, 0.12 }, .skin_depth = 0.4, .coat = 0.35, .coat_roughness = 0.42, .vary = 0.3 } },
-        .{ "lava", bagel.Finish{ .glow = .{ 60_000, 9_000, 700 }, .masked = true } },
-        .{ "rusty_paint", bagel.Finish{ .vary = 0.9 } },
-        .{ "oak_bark", bagel.Finish{ .vary = 1.3 } },
-        .{ "forest_floor", bagel.Finish{ .vary = 0.9 } },
-    };
-    @setEvalBranchQuota(10_000);
-    for (known) |k| if (std.mem.eql(u8, k[0], options.material)) break :finish k[1];
-    break :finish .{};
-};
-
 var view = views[0];
 var shown: ?u32 = null;
 
@@ -50,13 +31,12 @@ pub fn init(app: *bagel.App) !void {
     // With another material to compare with, its trunk stands right of ours, where the panel was.
     for ([_][]const u8{ "trunk", "ball", "panel" }, [_]f32{ 0, -1.7, if (beside) 4 else 2.2 }) |name, x| {
         const mesh = try app.addBakedMesh(name);
-        try app.setFinish(mesh, 0, finish);
         try put(app, mesh, .{ x, 0, 0 });
     }
     // Before the trunk, out of the way of the other views: a ball, three panes in a row and a frosted one.
-    try app.addBakedGlass("smooth_ball", .{ .thickness = 1, .round = true, .colour = @splat(0.97) }, &.{at(.{ -0.75, 0, 2.2 }, 0.55)});
-    try app.addGlass(pane, .{ .colour = .{ 0.55, 0.85, 0.7 } }, &.{ at(.{ 0.25, 0.4, 1.9 }, 1), at(.{ 0.4, 0.4, 2.1 }, 1), at(.{ 0.55, 0.4, 2.3 }, 1) });
-    try app.addGlass(pane, .{ .roughness = 0.45 }, &.{at(.{ 1.15, 0.4, 2.3 }, 1)});
+    _ = try app.addBakedGlass("smooth_ball", .{ .thickness = 1, .round = true, .colour = @splat(0.97) }, &.{at(.{ -0.75, 0, 2.2 }, 0.55)});
+    _ = try app.addGlass(pane, .{ .colour = .{ 0.55, 0.85, 0.7 } }, &.{ at(.{ 0.25, 0.4, 1.9 }, 1), at(.{ 0.4, 0.4, 2.1 }, 1), at(.{ 0.55, 0.4, 2.3 }, 1) });
+    _ = try app.addGlass(pane, .{ .roughness = 0.45 }, &.{at(.{ 1.15, 0.4, 2.3 }, 1)});
     if (beside) try put(app, try app.addBakedMesh("beside"), .{ 1.5, 0, 0 });
     app.environment.latitude = 50;
     app.environment.exposure_compensation = 1.5;
