@@ -90,7 +90,7 @@ const utf8: usize = 4;
 const vertex_buffer_index = 30;
 const max_bindings = 32;
 /// Passes a frame is timed by, one command buffer each; the rest share the last one.
-const max_timed_passes = 64;
+const max_timed_passes = 128;
 /// Frames overlapped between CPU and GPU.
 const max_frames = 2;
 /// Per-frame staging ring for dynamic `writeBuffer` copies (4 MB).
