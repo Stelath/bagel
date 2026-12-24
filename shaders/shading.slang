@@ -31,9 +31,9 @@ Surface surfaceOf(Material m, float3 place, float3 position, float3 normal, bool
     return s;
 }
 
-/// Radiance leaving `s` towards `eye`, as the camera sees it, with the sun's light times `contact` and the specular
-/// times `specular`.
-float3 shade(Surface s, float3 eye, float contact = 1, float specular = 1, float crown = 1, bool groundLight = false) {
+/// Radiance leaving `s` towards `eye`, as the camera sees it, with the sun's light times `contact.x`, light
+/// bounced indoors by what `contact.y` leaves of it, and the specular times `specular`.
+float3 shade(Surface s, float3 eye, float2 contact = 1, float specular = 1, float crown = 1, bool groundLight = false) {
 #ifdef WEATHER
     if (!wetted) wet(s.base_color, s.roughness, s.metallic, s.foliage, s.normal.y);
 #endif

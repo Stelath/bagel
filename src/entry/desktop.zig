@@ -38,6 +38,7 @@ pub fn main(init: std.process.Init) !u8 {
     var rooms = true;
     var rays: ?u32 = null;
     var contact = true;
+    var folds = true;
     var soft = true;
     var meter = true;
     var antialias = true;
@@ -95,7 +96,7 @@ pub fn main(init: std.process.Init) !u8 {
             while (parts.next()) |v| try views.append(init.arena.allocator(), std.fmt.parseInt(u32, v, 10) catch return usage());
             shot.views = views.items;
         } else if (std.mem.eql(u8, args[i], "--without")) {
-            switch (std.meta.stringToEnum(enum { occlusion, instances, clusters, frustum, cones, shadows, @"shadow-cache", @"contact-shadows", @"soft-shadows", gi, @"screen-bounce", probes, rooms, meter, taa, canopy, water, ripples, @"live-water", grass, lens, grade }, value orelse return usage()) orelse return usage()) {
+            switch (std.meta.stringToEnum(enum { occlusion, instances, clusters, frustum, cones, shadows, @"shadow-cache", @"contact-shadows", folds, @"soft-shadows", gi, @"screen-bounce", probes, rooms, meter, taa, canopy, water, ripples, @"live-water", grass, lens, grade }, value orelse return usage()) orelse return usage()) {
                 .occlusion => {
                     culling.instances = false;
                     culling.clusters = false;
@@ -107,6 +108,7 @@ pub fn main(init: std.process.Init) !u8 {
                 .shadows => shadows.enabled = false,
                 .@"shadow-cache" => shadows.cache = false,
                 .@"contact-shadows" => contact = false,
+                .folds => folds = false,
                 .@"soft-shadows" => soft = false,
                 .gi => indirect = false,
                 .@"screen-bounce" => screen_bounce = false,
@@ -252,6 +254,7 @@ pub fn main(init: std.process.Init) !u8 {
     if (!rooms) app.renderer.gi.rooms = false;
     if (rays) |n| app.renderer.gi.rays = n;
     if (!contact) app.renderer.shadows.contact = false;
+    if (!folds) app.renderer.shadows.folds = false;
     if (!soft) app.renderer.shadows.soft = false;
     if (!meter) app.renderer.meter.on = false;
     if (!lens) app.renderer.lens_on = false;
@@ -373,7 +376,7 @@ const Breakdown = struct {
 const Shot = struct { key: ?bagel.Key = null, path: ?[]const u8 = null, views: []const u32 = &.{}, time: ?f32 = null, wind: ?f32 = null, look: ?[6]f32 = null, sequence: u32 = 0, stop: u32 = std.math.maxInt(u32), move: [4]f32 = @splat(0), reference: bool = false };
 
 fn usage() u8 {
-    std.debug.print("the options are --smoke, --bench, --window, --size WIDTHxHEIGHT, --scale FRACTION, and --frame FILE.ppm with --view N[,N...], --look X,Y,Z,X,Y,Z, --time HOURS, --sequence N, --hold KEY, --stop FRAME, --move DX,DY,DZ,TURN, --sound and --reference, --quality auto|native|high|balanced|fast, --upscaler taa|metalfx|fsr|dlss, --wind 0..20, --handover METRES, --weather clear|partly|overcast|foggy_morning|after_rain for the frame and the benchmark; for diagnostics --passes, --split, --without occlusion|instances|clusters|frustum|cones|shadows|shadow-cache|contact-shadows|soft-shadows|gi|screen-bounce|probes|rooms|meter|taa|canopy|water|ripples|live-water|grass|lens|grade, --tint-cascades, --error PIXELS, --switch PIXELS and --rays N, 0 for none; --time HOURS and --look also set the benchmark's time of day and camera, and --view N[,N...] the views it measures\n", .{});
+    std.debug.print("the options are --smoke, --bench, --window, --size WIDTHxHEIGHT, --scale FRACTION, and --frame FILE.ppm with --view N[,N...], --look X,Y,Z,X,Y,Z, --time HOURS, --sequence N, --hold KEY, --stop FRAME, --move DX,DY,DZ,TURN, --sound and --reference, --quality auto|ultra|native|high|balanced|fast, --upscaler taa|metalfx|fsr|dlss, --wind 0..20, --handover METRES, --weather clear|partly|overcast|foggy_morning|after_rain for the frame and the benchmark; for diagnostics --passes, --split, --without occlusion|instances|clusters|frustum|cones|shadows|shadow-cache|contact-shadows|folds|soft-shadows|gi|screen-bounce|probes|rooms|meter|taa|canopy|water|ripples|live-water|grass|lens|grade, --tint-cascades, --error PIXELS, --switch PIXELS and --rays N, 0 for none; --time HOURS and --look also set the benchmark's time of day and camera, and --view N[,N...] the views it measures\n", .{});
     return 2;
 }
 

@@ -407,6 +407,10 @@ pub const Gi = extern struct {
     probe_origin: [4]i32 = @splat(0),
     /// Metres a side of the finest level's cells, and 1 over that.
     cell: [4]f32 = .{ 1, 1, 0, 0 },
+    tile: u32,
+    turns: u32,
+    lines: u32,
+    _: u32 = 0,
 };
 
 /// Mirrors `Rooms` in shaders/rooms.slang.

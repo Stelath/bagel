@@ -42,7 +42,7 @@ const slack = 1;
 /// The gathered texture's texels, fixed so that every group of the sky's seam outlives a change of the surface's
 /// size: one texel per `min_factor` squared pixels of scenes up to 4096 x 2560, fewer past that. Only light indoors
 /// takes all of the width, half of it for reflections.
-pub const light_size = [2]u32{ 1536, 640 };
+pub const light_size = [2]u32{ 1920, 640 };
 const light_columns = 1024;
 const min_factor = 4;
 /// Cones a side each gathered texel casts.
@@ -62,6 +62,22 @@ pub const Settings = struct {
     rays: u32 = 0,
     /// Spacing in render pixels for the near-field gather.
     bounce_stride: u32 = 2,
+    indoors: Indoors = .{},
+};
+
+/// What light indoors may cost: `App.setQuality` picks one of these.
+pub const Indoors = struct {
+    /// Spacing in render pixels of the gather, in place of `bounce_stride`.
+    stride: u32 = 3,
+    /// Pixels along each side of the tiles of the picture that lookouts stand in (lookouts.zig), at least: there are never
+    /// more than 160 by 90 of them.
+    tile: u32 = 16,
+    /// Frames in which a lookout looks each of its ways once.
+    turns: u32 = 2,
+    /// How many times as many rays the cells' faces cast (rooms.zig).
+    rays: u32 = 1,
+    /// Lines along which each pixel looks for what stands close by (shaders/folds.slang).
+    lines: u32 = 1,
 };
 
 /// What shading reads: the sky's (sky.zig), so it comes with its resources, as the shadow maps do.
@@ -267,7 +283,7 @@ pub const Clipmap = struct {
         const size = r.targets.?.size;
         // Reflections indoors lie beside the light, in the other half of its width.
         const columns: u32 = if (r.gi.rooms) light_size[0] / 2 else light_columns;
-        const factor = @max(if (r.gi.screen_bounce) @max(2, r.gi.bounce_stride) else min_factor, std.math.divCeil(u32, size[0], columns) catch unreachable, std.math.divCeil(u32, size[1], light_size[1]) catch unreachable);
+        const factor = @max(if (r.gi.screen_bounce) @max(2, if (r.gi.rooms) r.gi.indoors.stride else r.gi.bounce_stride) else min_factor, std.math.divCeil(u32, size[0], columns) catch unreachable, std.math.divCeil(u32, size[1], light_size[1]) catch unreachable);
         const texels: [2]u32 = .{ std.math.divCeil(u32, size[0], factor) catch unreachable, std.math.divCeil(u32, size[1], factor) catch unreachable };
         const eye = unjittered.lod.eye;
         // The light injected follows the sun, and the clouds' steps.
@@ -357,6 +373,9 @@ pub const Clipmap = struct {
             g.probe_origin[3] = 1;
         }
         g.frame = c.frame;
+        g.tile = r.gi.indoors.tile;
+        g.turns = r.gi.indoors.turns;
+        g.lines = r.gi.indoors.lines;
         g.on = if (r.gi.rooms) 2 else 1;
         const rays = if (r.gi.rooms and r.gi.rays > 0) if (c.rooms.?.rays) |*x| x else null else null;
         if (rays != null) g.cones = r.gi.rays;

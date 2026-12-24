@@ -123,37 +123,34 @@ Sides sidesOf(uint i) {
 }
 
 /// The irradiance at `p`, `dist` from the eye and shown at `px`, on a surface facing unit `n`, from the lookouts about it
-/// that stand on the same one; in w how far to trust it, 0 where there are none. `best` is the one that counts most, in
-/// `looks`, and `age` the frames of light they have.
-float4 lookLight(int2 px, float3 p, float3 n, float dist, out uint best, out float age) {
+/// that stand on the same one, or on what is small or curved, where none does, those close by; in w how far to trust it, 0
+/// where there are none. `age` is the frames of light
+/// they have.
+float4 lookLight(int2 px, float3 p, float3 n, float dist, out float age) {
     int2 size = int2(lookGrid(params));
-    float2 at = (float2(px) + 0.5) / float(lookTile(params)) - 0.5;
-    int2 base = int2(floor(at));
-    float2 f = at - float2(base);
+    float side = lookTile(params);
+    int2 tile = px / int(side);
     float3 e = 0;
     float total = 0;
-    float most = 0;
-    best = 0;
     age = 0;
-    for (uint k = 0; k < 4; k++) {
-        int2 o = int2(k & 1, k >> 1);
-        int2 c = clamp(base + o, int2(0), size - 1);
-        uint i = LOOK_WORDS * uint(c.y * size.x + c.x);
+    for (uint k = 0; k < 9 * LOOK_SLOTS; k++) {
+        int2 c = tile + int2(k / LOOK_SLOTS % 3, k / LOOK_SLOTS / 3) - 1;
+        if (any(c < 0) || any(c >= size)) continue;
+        uint i = LOOK_WORDS * (LOOK_SLOTS * uint(c.y * size.x + c.x) + k % LOOK_SLOTS);
         float4 stands = looks[i];
-        float4 faces = looks[i + 1];
         if (stands.w == 0) continue;
-        float off = abs(dot(stands.xyz - p, n)) / (0.02 + 0.004 * dist);
-        float w = (o.x != 0 ? f.x : 1 - f.x) * (o.y != 0 ? f.y : 1 - f.y) + 0.02;
-        float turn = dot(faces.xyz, n);
-        w *= saturate(1.5 - off) * smoothstep(0.7, 0.95, turn);
+        float3 to = stands.xyz - p;
+        float off = abs(dot(to, n)) / (0.02 + 0.004 * dist);
+        // By where it stands itself, not its tile: then none counts for more or less all at once as they pass from tile to tile.
+        float4 clip = projectRelative(view, stands.xyz - view.eye.xyz);
+        float2 away = abs((clip.xy / clip.w * float2(0.5, -0.5) + 0.5) * view.size - float2(px) - 0.5) / side;
+        float w = max(1 - away.x, 0) * max(1 - away.y, 0) + 0.02 * max(1.5 - away.x, 0) * max(1.5 - away.y, 0);
         if (w <= 0) continue;
+        float4 faces = looks[i + 1];
+        w *= saturate(1.5 - off) * smoothstep(0.7, 0.95, dot(faces.xyz, n)) + 0.01 / (1 + dot(to, to) / (LOOK_HAND * LOOK_HAND));
         e += w * sidesOn(sidesOf(i), sideAxes(faces.xyz), n);
         total += w;
         age += w * faces.w;
-        if (w > most) {
-            most = w;
-            best = i;
-        }
     }
     if (total <= 0) return 0;
     age /= total;
@@ -215,9 +212,8 @@ static const float HISTORY_BLEND = 1.0 / 16;
 // Visibility sectors in a view-aligned slice, following Therrien et al.
 // (2023). A thin leaf covers only a short interval behind its front face.
 // Count a sector once, at the closest hit in the outward screen walk.
-// `reach` is the farthest it looks, in metres. What is hidden sent `farLight` evenly, or with `known` over 0 as lookout
-// `best` found (`lookLight`).
-float3 nearbyLight(int2 px, float3 p, float3 n, bool twoSides, float3 farLight, float reach, float known, uint best) {
+// `reach` is the farthest it looks, in metres.
+float3 nearbyLight(int2 px, float3 p, float3 n, bool twoSides, float3 farLight, float reach) {
     float3 eye = view.eye.xyz - p;
     float distance = length(eye);
     float cell = params.cell.x;
@@ -227,14 +223,6 @@ float3 nearbyLight(int2 px, float3 p, float3 n, bool twoSides, float3 farLight, 
     float phase = frac(hash(uint2(px), 23) + float(params.frame) * 0.618034);
     float3 change = 0;
     float weightSum = 0;
-#ifdef ROOMS
-    Sides sides = {};
-    float3x3 axes = {};
-    if (known > 0) {
-        sides = sidesOf(best);
-        axes = sideAxes(looks[best + 1].xyz);
-    }
-#endif
     const int directions = 4;
     [loop] for (int slice = 0; slice < directions; ++slice) {
         float angle = (float(slice) + phase) * (2 * PI / directions);
@@ -249,7 +237,7 @@ float3 nearbyLight(int2 px, float3 p, float3 n, bool twoSides, float3 farLight, 
             float3 q = view.eye.xyz + relativeAt(view, hit,z);
             float3 delta = q - p;
             float len = length(delta);
-            if (len < (known > 0 ? 0.002 + 0.002 * distance : 0.012 * cell) || len >= reach) continue;
+            if (len < 0.012 * cell || len >= reach) continue;
             float nv = dot(n, delta) / len;
             float cosine = saturate((twoSides ? abs(nv) : nv) - 0.055);
             if (cosine <= 0) continue;
@@ -285,12 +273,6 @@ float3 nearbyLight(int2 px, float3 p, float3 n, bool twoSides, float3 farLight, 
             float3 incoming = last_lit.Load(int3(last,0)).rgb;
             float3 estimate = farLight / (twoSides ? 2 * PI : PI);
             float3 reflected = clamp(incoming, 0, 2.5 * estimate);
-#ifdef ROOMS
-            if (known > 0) {
-                float3 sent = sidesOn(sides, axes, delta / len) / PI;
-                estimate = lerp(estimate, clamp(sent, 0.2 * estimate, 4 * estimate), known);
-            }
-#endif
             weight *= confidence * (thin ? 0.42 : 1);
             weightSum += weight;
             change += (reflected - estimate) * weight;
@@ -299,7 +281,7 @@ float3 nearbyLight(int2 px, float3 p, float3 n, bool twoSides, float3 farLight, 
     float solidAngle = 4 * PI / (32 * directions);
     float covered = weightSum * solidAngle / (twoSides ? 2 * PI : PI);
     float fade = 1 - smoothstep(9, 32, distance * params.cell.y);
-    return max(farLight + change * (solidAngle * fade * lerp(0.65, 1, known) / max(1.0, covered)), 0.05 * farLight);
+    return max(farLight + change * (solidAngle * fade * 0.65 / max(1.0, covered)), 0.05 * farLight);
 }
 
 [shader("vertex")]
@@ -378,8 +360,6 @@ float4 fs_gather(float4 position : SV_Position) : SV_Target {
         foliage = cloth || isLeaf(m);
     }
     float3 e = 0;
-    uint best = 0;
-    float known = 0;
     float blend = HISTORY_BLEND;
 #ifdef ROOMS
     Kept kept;
@@ -389,10 +369,9 @@ float4 fs_gather(float4 position : SV_Position) : SV_Target {
     if (foliage) near.rgb += tracedLight(px, p, -n, length(local), params.cones, 43);
     const bool fine = false; // rays see a leaf as it is
 #else
-    float4 near = (cloth || !foliage) && !isGrass(id) ? lookLight(px, p, n, length(local), best, age) : 0;
+    float4 near = (cloth || !foliage) && !isGrass(id) ? lookLight(px, p, n, length(local), age) : 0;
     // As young as the lookouts' light is this: the first guess must not stay in it for longer than in theirs.
     if (near.w > 0) blend = max(blend, 1 / (age + 1));
-    if (!cloth) known = near.w;
     // Leaves and grass are too fine for the cells: they take the cones' light, as without rooms, but for a plant indoors.
     bool fine = isGrass(id) || (foliage && !cloth);
     if (near.w < 1 && !fine) {
@@ -436,13 +415,13 @@ float4 fs_gather(float4 position : SV_Position) : SV_Target {
     float side = foliage ? -1.0 : 1.0;
     if (params.history != 0) {
 #ifndef RAYS
-        if (params.screen_bounce != 0 && dist < 32 * params.cell.x && !isGrass(id) && id != CANOPY_ID)
+        if (params.screen_bounce != 0 && dist < 32 * params.cell.x && !isGrass(id) && id != CANOPY_ID
 #ifdef ROOMS
-            // The cells know what stands farther off.
-            e = nearbyLight(px, p, n, foliage, e, near.w > 0.5 ? 2 * ROOM_SIDES[0] : 1.15 * params.cell.x, known, best);
-#else
-            e = nearbyLight(px, p, n, foliage, e, 1.15 * params.cell.x, 0, best);
+            // Cells and lookouts know what stands about, and the folds what is nearer (shaders/folds.slang), without the noise.
+            && near.w <= 0.5
 #endif
+        )
+            e = nearbyLight(px, p, n, foliage, e, 1.15 * params.cell.x);
 #endif
         float4 c = mul(params.last_view_proj, float4(local + (view.eye.xyz-params.last_eye.xyz), 1));
         float2 uv = float2(c.x / c.w * 0.5 + 0.5, 0.5 - c.y / c.w * 0.5);
@@ -559,7 +538,8 @@ static const float GLOSS_ALPHA = 0.06;
 static const float GLOSS_BLEND = 1.0 / 10;
 
 /// What a smooth surface mirrors at each gathered texel: one ray through the cells about it, whose light where it
-/// lands is the last frame's picture if that shows the place, else what the cells keep; past them a cone.
+/// lands is the last frame's picture if that shows the place, else what the cells keep; past them a cone. In a the distance,
+/// below 0 on what does not mirror.
 [shader("fragment")]
 float4 fs_gloss(float4 position : SV_Position) : SV_Target {
     int2 gp = int2(position.xy);
@@ -573,10 +553,10 @@ float4 fs_gloss(float4 position : SV_Position) : SV_Target {
     float dist = length(local);
     // What is too rough to mirror, and leaves and grass, take none of it (`answer` in shaders/lighting.slang).
     uint id = ids.Load(int3(px, 0));
-    if (id >= VOXEL_BASE && id != TERRAIN_ID) return float4(0, 0, 0, dist);
+    if (id >= VOXEL_BASE && id != TERRAIN_ID) return float4(0, 0, 0, -dist);
     if (id < VOXEL_BASE) {
         Material m = materials[materialIndex(clusters[draws[id >> 7].cluster & CLUSTER_MASK])];
-        if (isLeaf(m) || (m.metallic_roughness_texture == 0 && m.roughness_factor > 0.55)) return float4(0, 0, 0, dist);
+        if (isLeaf(m) || (m.metallic_roughness_texture == 0 && m.roughness_factor > 0.55)) return float4(0, 0, 0, -dist);
     }
     float3 p = view.eye.xyz + local;
     float3 n = surfaceNormal(depth, view, px, local);
@@ -649,6 +629,7 @@ float4 fs_gloss_filter(float4 position : SV_Position) : SV_Target {
     int2 i = int2(position.xy) - int2(GI_GLOSS, 0);
     if (any(i < 0) || any(i >= int2(params.size))) discard;
     float4 center = history.Load(int3(i, 0));
+    if (center.a < 0) return center;
     float3 sum = 0;
     float total = 0;
     for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {

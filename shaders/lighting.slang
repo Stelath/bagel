@@ -23,6 +23,7 @@ struct Surface {
     float3 through; // of foliage, as `Material.through`
     float3 geo; // unit geometric normal, either way round, for the shadows' offset
     float3 round; // `normal` without the bumps of a normal map, for which the light about it was gathered
+    float bend; // radians it turns within a pixel, as a pipe does
 };
 
 /// Below this, GGX's highlight is narrower than a pixel and flickers.
@@ -91,6 +92,7 @@ Surface materialSurface<T : ITextures>(Material m, float3 place, out float mask,
     Shift shift = T.shift(m, place);
     float3 n = normalize(normal) * (back ? -1.0 : 1.0);
     o.round = n;
+    o.bend = 0;
     float normalSpread = 0;
     if (m.normal_texture != 0) {
         // Normal maps keep x and y (BC5 has no third channel); z is what makes the normal unit length.
@@ -425,14 +427,25 @@ interface ISurface {
         s.through = 1;
         s.geo = sky.sun_direction.xyz;
         s.round = s.normal;
+        s.bend = 0;
         return answer<This>(s, screenUv(f.position), v, 1, 1, f.crown, false, f.beyond);
     }
 }
 
-/// What `s`, at `uv` across the view, sends towards unit `v`, answering light as `A` does. The sun's comes times `contact`,
+/// Of the light about it what a place sees that `open` of its sky is left to, in a fold of its own colour `albedo`, which
+/// passes some on (Jimenez et al. 2016, equation 10).
+float3 inFold(float open, float3 albedo) {
+    float3 a = 2.0404 * albedo - 0.3324;
+    float3 b = -4.7951 * albedo + 0.6417;
+    float3 c = 2.7552 * albedo + 0.6903;
+    return max(open, ((open * a + b) * open + c) * open);
+}
+
+/// What `s`, at `uv` across the view, sends towards unit `v`, answering light as `A` does. The sun's comes times `contact.x`,
+/// light bounced indoors by what `contact.y` leaves of it,
 /// and within a crown as `crown` says (`crownExposure`). `ground_light` is for grass, which is lit as the ground it stands
 /// on. Past the last shadow cascade, `beyond` is the share of the sun that gets through.
-float3 answer<A : ISurface>(Surface s, float2 uv, float3 v, float gloss, float contact, float crown, bool ground_light, float beyond = 1) {
+float3 answer<A : ISurface>(Surface s, float2 uv, float3 v, float gloss, float2 contact, float crown, bool ground_light, float beyond = 1) {
     // The gather sees the current silhouette. Only the cached shadows use rest positions.
     float3 at = s.position;
     float2 at_uv = uv;
@@ -447,7 +460,7 @@ float3 answer<A : ISurface>(Surface s, float2 uv, float3 v, float gloss, float c
     uint cascade = CASCADES;
     // What faces away costs no shadow lookups.
     if (dot(n, sky.sun_direction.xyz) > 0 || A.lightBehind(s)) {
-        Light sun = { sky.sun_direction.xyz, 0, sunVisibilityUv(at + sky.sun_direction.xyz * A.sunReach(s), s.geo, at_uv, cascade) * contact };
+        Light sun = { sky.sun_direction.xyz, 0, sunVisibilityUv(at + sky.sun_direction.xyz * A.sunReach(s), s.geo, at_uv, cascade) * contact.x };
         if (cascade == CASCADES) sun.seen *= beyond;
         sun.open = sky.sun_illuminance.rgb;
         sun.colour = sky.sun_illuminance.rgb * sun.seen * cascadeTint(cascade) * crown;
@@ -460,7 +473,8 @@ float3 answer<A : ISurface>(Surface s, float2 uv, float3 v, float gloss, float c
         // The gathered light in place of the open sky's; the sky's reflection by the share of it the cones kept.
         bool leaf = s.foliage && !ground_light;
         // Blades and leaves stand off the plane their light was gathered on.
-        float3 e = giAtUv(s.position, uv, leaf || s.cloth, s.foliage ? 0 : s.geo);
+        float4 found = giOn(s.position, uv, leaf || s.cloth, s.foliage ? 0 : s.geo);
+        float3 e = found.rgb;
         float kept = giKept(e, a.light);
         a.light = leaf ? e * passedOn(s.base_color * (1 - s.metallic), kept) : e;
         a.open *= kept;
@@ -472,11 +486,17 @@ float3 answer<A : ISurface>(Surface s, float2 uv, float3 v, float gloss, float c
             else {
                 // The light was gathered for the surface without its bumps; those and a rough mirror look elsewhere.
                 float3x3 ways = { s.round, n, reflect(-v, n) };
-                float3x3 turned = giTurned(s.position, uv, ways);
+                float2 turned = giTurned(s.position, uv, ways, found);
                 a.light = e * turned[0];
                 a.open = e * turned[1];
             }
-            if (smooth > 0) a.open = lerp(a.open, PI * giGloss(s.position, uv), smooth);
+            if (smooth > 0) {
+                float4 mirrored = giGloss(s.position, uv, s.geo, smoothstep(0.04, 0.12, s.bend * float(gi.factor)));
+                a.open = lerp(a.open, PI * mirrored.rgb, smooth * mirrored.w);
+            }
+            a.light *= inFold(contact.y, s.base_color * (1 - s.metallic));
+            // A mirror looks one way only, past most of what shades it (Lagarde and de Rousiers 2014).
+            a.open *= saturate(pow(saturate(dot(n, v)) + contact.y, exp2(-16 * s.roughness * s.roughness - 1)) - 1 + contact.y);
         }
     }
     if (s.foliage) {

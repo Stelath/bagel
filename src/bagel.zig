@@ -221,6 +221,8 @@ pub const Effects = struct {
     fine_casters: ?bool = null,
     /// Shadows too fine for the shadow maps, near the eye: a board's lip, a blade of grass on the next.
     contact_shadows: ?bool = null,
+    /// With `rooms`, on unless told otherwise: what gaps, folds and feet on a floor take of the bounced light.
+    folds: ?bool = null,
     /// Shadow edges that blur with the way to what casts them.
     soft_shadows: ?bool = null,
     indirect_light: ?bool = null,
@@ -250,7 +252,8 @@ const Slot = struct { mesh: MeshId, index: usize, previous: Instance, current: I
 
 pub const Upscaler = gpu.Upscaler;
 
-pub const Quality = enum { auto, native, high, balanced, fast };
+/// From the most to the least a frame may cost, but for `auto`, which picks the scene's size by the frame's time.
+pub const Quality = enum { auto, ultra, native, high, balanced, fast };
 
 /// Engine state handed to the game's `init` and `update`. An entry point runs
 /// `App.init`, `game.init` once, then `game.update` and `App.render` each frame.
@@ -267,6 +270,7 @@ pub const App = struct {
         if (options.shadows) |v| r.shadows.enabled = v;
         if (options.fine_casters) |v| r.shadows.fine_casters = v;
         if (options.contact_shadows) |v| r.shadows.contact = v;
+        if (options.folds) |v| r.shadows.folds = v;
         if (options.soft_shadows) |v| r.shadows.soft = v;
         if (options.indirect_light) |v| r.gi.enabled = v;
         if (options.screen_bounce) |v| r.gi.screen_bounce = v;
@@ -352,7 +356,7 @@ pub const App = struct {
         const taa = &self.renderer.taa;
         taa.scale = switch (quality) {
             .auto => null,
-            .native => 1,
+            .ultra, .native => 1,
             .high => 2.0 / 3.0,
             .balanced => 0.85,
             .fast => 2.0 / 3.0,
@@ -368,10 +372,18 @@ pub const App = struct {
             .high, .balanced => 3,
             else => 2,
         };
+        self.renderer.gi.indoors = switch (quality) {
+            .ultra => .{ .stride = 2, .tile = 8, .turns = 1, .rays = 4, .lines = 4 },
+            // As many of them as at `high`, whose picture they are enough for.
+            .native => .{ .stride = 4, .tile = 24 },
+            .fast => .{ .stride = 4, .tile = 24 },
+            else => .{},
+        };
         self.error_px = switch (quality) {
             .high => 1.5,
             .fast => 2,
             .balanced => 1.15,
+            .ultra => 0.75,
             else => 1,
         };
         if (self.renderer.terrain) |*t| t.selection.range_scale = switch (quality) {
