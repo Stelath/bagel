@@ -296,7 +296,13 @@ pub const RayMesh = struct {
 };
 
 /// `mesh` counts from 0 in the scene's; `id`, below 2^24, is what a shader reads as the instance's.
-pub const RayInstance = struct { transform: [12]f32, mesh: u32, id: u32 };
+pub const RayInstance = struct {
+    transform: [12]f32,
+    mesh: u32,
+    id: u32,
+    /// Its triangles, counterclockwise from the front, let through from behind rays that ask for it.
+    one_sided: bool = false,
+};
 
 pub const VertexFormat = enum { float32x3 };
 

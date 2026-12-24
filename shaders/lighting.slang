@@ -274,7 +274,7 @@ float crownLight(float3 p, uint cascade, float fallback) {
 float3 leafIndirect(float3 ambient, float openness) {
     float3 among = ambient * (DEEP_LEAF + 0.73 * openness);
     // Deep in a crown that light has been through leaves, which keep its blue. With light indoors the gathered light tells.
-    return gi.on >= 2 ? among : among * lerp(float3(1.10, 1.0, 0.62), float3(1), openness);
+    return gi.on >= 2 && gi.cell.z == 0 ? among : among * lerp(float3(1.10, 1.0, 0.62), float3(1), openness);
 }
 
 /// How many times over the light that gets in among thin sheets of `albedo` counts there, as they pass it on to each
@@ -469,14 +469,16 @@ float3 answer<A : ISurface>(Surface s, float2 uv, float3 v, float gloss, float2 
     Around a;
     a.open = skyIrradiance(n);
     a.light = s.foliage || s.cloth ? a.open + skyIrradiance(-n) : a.open;
+    // How far it was rays that found the light, which meet the leaves about it: else those are guessed at.
+    float met = gi.on == 3 ? raysFind(gi, length(s.position - sky.eye.xyz)) : 0;
     if (gi.on != 0) {
         // The gathered light in place of the open sky's; the sky's reflection by the share of it the cones kept.
         bool leaf = s.foliage && !ground_light;
         // Blades and leaves stand off the plane their light was gathered on.
-        float4 found = giOn(s.position, uv, leaf || s.cloth, s.foliage ? 0 : s.geo);
+        float4 found = giOn(s.position, uv, leaf || s.cloth, s.foliage ? 0 : s.geo, gi.on == 3 ? s.bend : 0);
         float3 e = found.rgb;
         float kept = giKept(e, a.light);
-        a.light = leaf && gi.on != 3 ? e * passedOn(s.base_color * (1 - s.metallic), kept) : e;
+        a.light = leaf && met < 1 ? e * lerp(passedOn(s.base_color * (1 - s.metallic), kept), 1, met) : e;
         a.open *= kept;
         // With reflections of its own a smooth surface mirrors those and a rough one the light about it.
         if (gi.on >= 2 && !leaf) {
@@ -500,10 +502,10 @@ float3 answer<A : ISurface>(Surface s, float2 uv, float3 v, float gloss, float2 
             a.open *= saturate(pow(saturate(dot(n, v)) + contact.y, exp2(-16 * s.roughness * s.roughness - 1)) - 1 + contact.y);
         }
     }
-    // Rays have met the leaves about it, which else are guessed at.
-    if (s.foliage && gi.on != 3) {
+    if (s.foliage && met < 1) {
         float3 inside = sqrt(crown);
         if (shadow.count > 0) inside = leafIndirect(inside, crownLight(at, cascade, beyond));
+        inside = lerp(inside, 1, met);
         a.light *= inside;
         a.open *= inside;
     }

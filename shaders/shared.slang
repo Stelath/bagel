@@ -863,7 +863,7 @@ struct Gi {
     float inverse_world;
     float2 jitter; // current scene sample offset in pixels
     int4 probe_origin; // xyz first probe in cells two of the finest wide, w enabled
-    float4 cell; // x metres a side of the finest level's cells, y 1 / x
+    float4 cell; // x metres a side of the finest level's cells, y 1 / x, z how far off rays find the light out of doors, 0 indoors
     uint tile; // least pixels along each side of a lookout's tile
     uint turns; // frames in which a lookout looks each of its ways once
     uint lines; // each pixel looks along for folds
@@ -871,6 +871,11 @@ struct Gi {
     int2 at; // the pixel of a gathered texel's square it is gathered for, and the last frame's
     int2 last_at;
 };
+
+/// How much of the light `dist` from the eye rays found, where they find any: out of doors none past their reach.
+float raysFind(Gi g, float dist) {
+    return g.cell.z == 0 ? 1 : 1 - smoothstep(0.7, 1, dist / g.cell.z);
+}
 
 /// Pixels of the scene along each side of a lookout's tile (shaders/lookouts.slang), and how many tiles there are; mirrored
 /// by src/render/lookouts.zig.

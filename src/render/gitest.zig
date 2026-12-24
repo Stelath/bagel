@@ -12,7 +12,9 @@
 //! (i4) Noise: at noon, 2 cones a side with the history after `settle` still frames against 64: root-mean-square
 //! difference over the gathered texels within `max_noise` of their mean. (i5) Stability: with the camera still, the
 //! mean difference between two frames with the indirect light within `max_flicker` times that without. (i6) Builds:
-//! with the camera still, no level built; walking, at most one a frame, and some.
+//! with the camera still, no level built; walking, at most one a frame, and some. (i7) Rays: where the device traces them,
+//! the light they find in place of the cones on the ground under the crown, at those of (i3)'s points in sight, against the
+//! same path tracer's: the mean ratio within `reference_mean`.
 
 const std = @import("std");
 const baked = @import("baked");
@@ -63,7 +65,10 @@ const walk_frames = 120;
 /// Metres a frame: 3 m/s at 60 frames a second.
 const walk_step = 0.05;
 
-const Step = enum { furnace, open, reference, noise_two, noise_many, flicker_on, flicker_off, still, walk, done };
+/// Points of (i7) that must be in sight.
+const least_seen = 8;
+
+const Step = enum { furnace, open, reference, noise_two, noise_many, flicker_on, flicker_off, still, walk, rays, done };
 
 pub const GiTest = struct {
     allocator: std.mem.Allocator,
@@ -93,6 +98,7 @@ pub const GiTest = struct {
         var r = try render.Renderer.init(device);
         errdefer r.deinit(allocator);
         r.taa.on = false;
+        r.gi.rays = 0; // up to (i7)
         const words = try allocator.alloc(u16, samples * samples);
         defer allocator.free(words);
         @memset(words, @intFromFloat(-height_offset / height_scale));
@@ -170,10 +176,11 @@ pub const GiTest = struct {
         const r = &self.renderer;
         const c = &r.clipmap;
         if (self.index == 0) switch (self.step) {
-            .furnace, .open, .reference, .noise_two => {
+            .furnace, .open, .reference, .noise_two, .rays => {
+                if (self.step == .rays) r.gi.rays = 2;
                 c.furnace = switch (self.step) {
                     .furnace => .{ .radiance = furnace, .albedo = false },
-                    .reference => .{ .radiance = @splat(1), .albedo = true },
+                    .reference, .rays => .{ .radiance = @splat(1), .albedo = true },
                     else => null,
                 };
                 c.cones = if (self.step == .open or self.step == .reference) 64 else 2;
@@ -196,6 +203,8 @@ pub const GiTest = struct {
             },
             .still, .walk, .done => {},
         };
+        // Indoors for a frame and out again: each has passes of its own.
+        if (self.step == .rays) r.gi.rooms = self.index == 1;
         const e: Environment = .{};
         try r.render(self.allocator, &f, self.view(), e);
         self.index += 1;
@@ -213,7 +222,7 @@ pub const GiTest = struct {
                 f.readBuffer(self.probe.results, 0, probe_count * 16);
                 self.pending = true;
             },
-            .noise_two, .noise_many => if (self.index == settle) {
+            .noise_two, .noise_many, .rays => if (self.index == settle) {
                 f.readTexture(r.sky.gi.texture);
                 self.pending = true;
             },
@@ -232,6 +241,7 @@ pub const GiTest = struct {
                         self.report(self.most <= 1 and self.builds > 0, "indirect light (i6): walking {d} m over {d} frames, at most {d} level built a frame (at most 1 allowed), {d} in all (some wanted)", .{ walk_step * walk_frames, walk_frames, self.most, self.builds });
                     }
                     self.next();
+                    if (self.step == .rays and !(@import("build_options").gpu == .vulkan and d.supportsRays())) self.next();
                     self.builds = 0;
                     self.most = 0;
                 }
@@ -353,6 +363,25 @@ pub const GiTest = struct {
                     // The levels' checks walk on from here, with the light on.
                     self.renderer.gi.enabled = true;
                 }
+                self.next();
+            },
+            .rays => {
+                const texels = std.mem.bytesAsSlice(f16, bytes);
+                const size = self.device.size();
+                const factor = self.renderer.clipmap.laid(self.renderer.gi, size);
+                var log_sum: f64 = 0;
+                var seen: usize = 0;
+                for (self.reference[0 .. reference_points / 2], self.expected[0 .. reference_points / 2]) |p, want| {
+                    const at: math.Vec3 = .{ p[0][0], p[0][1], p[0][2] };
+                    const px = ground_test.project(self.view(), size, at) orelse continue;
+                    const t = texels[(px[1] / factor * gi.light_size[0] + px[0] / factor) * 4 ..][0..4];
+                    // Behind the trunk or a leaf.
+                    if (@abs(@as(f32, t[3]) / math.length(at - eye) - 1) > 0.01) continue;
+                    log_sum += @log(luminance(.{ t[0], t[1], t[2], 0 }) / @max(want, 1e-6));
+                    seen += 1;
+                }
+                const mean = @exp(log_sum / @as(f64, @floatFromInt(@max(seen, 1))));
+                self.report(seen >= least_seen and mean >= reference_mean[0] and mean <= reference_mean[1], "indirect light (i7): by rays, at {d} points in sight on the ground under the crown (at least {d}), {d:.3} times the path tracer's (geometric mean; {d} to {d} allowed)", .{ seen, least_seen, mean, reference_mean[0], reference_mean[1] });
                 self.next();
             },
             .still, .walk, .done => unreachable,

@@ -1,17 +1,31 @@
-//! What hardware rays meet: every baked mesh once, at one level of detail, and an instance of it wherever one stands.
-//! Made for light indoors (gi.zig) where the device can trace rays, from the geometry stream's own vertices.
+//! What hardware rays meet: every baked mesh once, at one level of detail, and an instance of it wherever one stands, a
+//! world's plants and stones as far as they matter, and its terrain. Made for the indirect light (gi.zig) where the device
+//! can trace rays, from the geometry stream's own vertices.
 //!
-//! shortcut: plain meshes, streamed instances, terrain, grass and the wind's sway are not in it; add them when rays light the
-//! outdoors too.
+//! shortcut: plain meshes, grass, water and the wind's sway are not in it; add what a scene's light is seen to miss.
 
 const std = @import("std");
 const gpu = @import("../gpu.zig");
 const baked = @import("baked");
 const shared = @import("shared.zig");
+const math = @import("../math/math.zig");
 const render = @import("renderer.zig");
 
 /// The most a mesh's shape may be off, in its own units: finer than the light's texels, and a fraction of the triangles.
 const detail = 0.001;
+/// The same out of doors, as a share of the mesh's size: a tree's leaves need not be as fine as a cup. A room may be one mesh.
+const detail_share = 0.001;
+/// How far off rays find the light out of doors, metres; past it the clipmap does (gi.zig).
+pub const reach = 160;
+/// A streamed instance counts up to this many times its radius off, and `near` metres more.
+const spans = 60;
+const near = 10;
+/// Metres the eye goes between two gatherings of them.
+const stride = 4;
+/// The most of them.
+const most_streamed = 1 << 17;
+/// Quads along each side of the terrain's mesh, at most.
+const terrain_quads = 1024;
 
 pub const Rays = struct {
     /// The stream's buffer this was made for.
@@ -29,6 +43,10 @@ pub const Rays = struct {
     placed: std.ArrayList(gpu.RayInstance) = .empty,
     placing: std.ArrayList(gpu.RayInstance) = .empty,
     built: bool = false,
+    /// The world's, as last gathered, and from where.
+    streamed: std.ArrayList(gpu.RayInstance) = .empty,
+    gathered: ?struct { at: [3]i32, version: u32 } = null,
+    terrain: bool,
 
     pub const bindings = [_]gpu.Binding{ .rays, .storage, .storage, .storage, .storage, .texture, .texture, .texture, .texture, .sampler, .storage, .storage } ++ @as([8]gpu.Binding, @splat(.texture)) ++ [_]gpu.Binding{ .storage, .storage, .storage, .storage, .storage };
     /// Of one gathered texel's `Held` in shaders/gi.slang.
@@ -40,19 +58,20 @@ pub const Rays = struct {
         defer indices.deinit(allocator);
         var materials: std.ArrayList(u32) = .empty;
         defer materials.deinit(allocator);
-        const starts = try allocator.alloc([2]u32, @max(1, r.baked.items.len));
+        const starts = try allocator.alloc([2]u32, r.baked.items.len + 1);
         defer allocator.free(starts);
-        const meshes = try allocator.alloc(gpu.RayMesh, r.baked.items.len);
+        const meshes = try allocator.alloc(gpu.RayMesh, r.baked.items.len + @intFromBool(r.terrain != null));
         defer allocator.free(meshes);
         var total: u32 = 0;
         for (r.baked.items) |m| total += @intCast(m.vertices.len);
         var vertex: u32 = 0;
         var material: u32 = 0;
-        for (r.baked.items, starts[0..r.baked.items.len], meshes) |m, *start, *mesh| {
+        for (r.baked.items, starts[0..r.baked.items.len], meshes[0..r.baked.items.len]) |m, *start, *mesh| {
+            const most = if (r.gi.rooms) detail else @max(detail, detail_share * m.bounds[3]);
             for (start, [2]bool{ false, true }) |*s, holes| {
                 s.* = @intCast(materials.items.len);
                 for (m.clusters) |c| {
-                    if (!drawn(c, detail) or (m.materials[c.material()].alpha_cutoff > 0) != holes) continue;
+                    if (!drawn(c, most) or (m.materials[c.material()].alpha_cutoff > 0) != holes) continue;
                     for (m.indices[c.index_offset..][0 .. 3 * c.triangleCount()]) |i| try indices.append(allocator, i + vertex);
                     try materials.appendNTimes(allocator, c.material() + material, c.triangleCount());
                 }
@@ -71,11 +90,39 @@ pub const Rays = struct {
             vertex += @intCast(m.vertices.len);
             material += @intCast(m.materials.len);
         }
+        const usage: gpu.BufferUsage = .{ .storage = true, .copy_dst = true, .rays = true };
+        if (r.terrain) |*t| {
+            const g = t.selection.ground;
+            const step = std.math.divCeil(usize, g.n - 1, terrain_quads) catch unreachable;
+            const side = (g.n - 1) / step + 1;
+            const first: u32 = @intCast(materials.items.len);
+            const points = try allocator.alloc([3]f32, side * side);
+            defer allocator.free(points);
+            for (points, 0..) |*p, i| {
+                const x = i % side * step;
+                const z = i / side * step;
+                p.* = .{ g.origin + @as(f32, @floatFromInt(x)) * g.spacing, g.h[z * g.n + x], g.origin + @as(f32, @floatFromInt(z)) * g.spacing };
+            }
+            for (0..side - 1) |z| for (0..side - 1) |x| {
+                const a: u32 = @intCast(z * side + x);
+                const s: u32 = @intCast(side);
+                // The diagonal the terrain is drawn with.
+                for ([2][3]u32{ .{ a, a + s, a + s + 1 }, .{ a, a + s + 1, a + 1 } }) |tri| {
+                    try indices.appendSlice(allocator, &tri);
+                    const o: math.Vec3 = points[tri[0]];
+                    try materials.append(allocator, packedWay(math.normalize(math.cross(@as(math.Vec3, points[tri[1]]) - o, @as(math.Vec3, points[tri[2]]) - o))));
+                }
+            };
+            const corners = try d.createBuffer(.{ .size = points.len * 12, .usage = usage });
+            d.writeBuffer(corners, 0, std.mem.sliceAsBytes(points));
+            starts[starts.len - 1] = .{ first, std.math.maxInt(u32) };
+            meshes[meshes.len - 1] = .{ .vertices = corners, .vertex_stride = 12, .first_vertex = 0, .vertex_count = @intCast(points.len), .indices = undefined, .first_index = 3 * first, .opaque_indices = @intCast(6 * (side - 1) * (side - 1)), .masked_indices = 0 };
+        } else starts[starts.len - 1] = .{ 0, 0 };
         if (materials.items.len == 0) {
             try indices.appendNTimes(allocator, 0, 3);
             try materials.append(allocator, 0);
         }
-        const usage: gpu.BufferUsage = .{ .storage = true, .copy_dst = true, .rays = true };
+        std.log.info("rays: {d} meshes, {d} triangles", .{ meshes.len, materials.items.len });
         const on_gpu = try d.createBuffer(.{ .size = indices.items.len * 4, .usage = usage });
         d.writeBuffer(on_gpu, 0, std.mem.sliceAsBytes(indices.items));
         for (meshes) |*m| m.indices = on_gpu;
@@ -94,11 +141,12 @@ pub const Rays = struct {
         d.writeBuffer(links_gpu, 0, std.mem.sliceAsBytes(links.items));
         return .{
             .of = r.stream.?.instances,
-            .scene = try d.createRayScene(meshes, @intCast(@max(1, r.baked_instances.items.len))),
+            .scene = try d.createRayScene(meshes, @intCast(r.baked_instances.items.len + 1 + if (r.streamed) |*s| @min(s.capacity(), most_streamed) else 0)),
             .indices = on_gpu,
             .materials = materials_gpu,
             .meshes = starts_gpu,
             .links = links_gpu,
+            .terrain = r.terrain != null,
         };
     }
 
@@ -117,24 +165,59 @@ pub const Rays = struct {
     }
 
     /// Places every instance as it stands now.
-    pub fn place(self: *Rays, allocator: std.mem.Allocator, r: *const render.Renderer, frame: *gpu.Frame) !void {
+    pub fn place(self: *Rays, allocator: std.mem.Allocator, r: *const render.Renderer, frame: *gpu.Frame, eye: math.Vec3) !void {
+        const fresh = try self.gather(allocator, r, eye);
         self.placing.clearRetainingCapacity();
         for (r.baked_instances.items, r.instance_meshes.items) |i, entry| {
             const mesh = entry & ~shared.moves;
             if (i.scale == 0 or mesh >= r.baked.items.len) continue;
             try self.placing.append(allocator, .{ .transform = rows(i), .mesh = mesh, .id = mesh });
         }
+        if (self.terrain) {
+            const mesh: u32 = @intCast(r.baked.items.len);
+            try self.placing.append(allocator, .{ .transform = .{ 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0 }, .mesh = mesh, .id = mesh, .one_sided = true });
+        }
         // Built again only when something moved: it takes 1.5 ms of an RTX 5060 for a house and its garden.
-        const same = self.placed.items.len == self.placing.items.len and for (self.placed.items, self.placing.items) |a, b| {
+        const own = self.placing.items.len;
+        const same = !fresh and self.placed.items.len == own + self.streamed.items.len and for (self.placed.items[0..own], self.placing.items) |a, b| {
             if (!std.meta.eql(a, b)) break false;
         } else true;
         if (same and self.built) return;
+        try self.placing.appendSlice(allocator, self.streamed.items);
         std.mem.swap(std.ArrayList(gpu.RayInstance), &self.placed, &self.placing);
         self.built = true;
         frame.buildRayScene(self.scene, self.placed.items);
     }
 
+    /// The world's plants and stones that matter from `eye`, anew once it has gone some way or the world has changed; whether so.
+    fn gather(self: *Rays, allocator: std.mem.Allocator, r: *const render.Renderer, eye: math.Vec3) !bool {
+        const s = if (r.streamed) |*s| s else return false;
+        const cell: math.Vec3 = @floor(eye / @as(math.Vec3, @splat(stride)));
+        const at: [3]i32 = .{ @intFromFloat(cell[0]), @intFromFloat(cell[1]), @intFromFloat(cell[2]) };
+        if (self.gathered) |g| if (std.meta.eql(g.at, at) and g.version == s.version) return false;
+        self.gathered = .{ .at = at, .version = s.version };
+        self.streamed.clearRetainingCapacity();
+        for (0..s.offsets.len - 1) |slot| {
+            const starts = s.slotStarts(slot);
+            for (s.kinds, 0..) |kind, k| {
+                const mesh = kind.mesh orelse continue;
+                const radius = r.baked.items[mesh].bounds[3] * kind.scale;
+                for (s.instances[starts[k]..starts[k + 1]]) |instance| {
+                    const away = math.length(@as(math.Vec3, instance.position) - eye);
+                    if (instance.scale == 0 or away > @min(reach + 40, near + spans * radius * instance.scale)) continue;
+                    if (self.streamed.items.len == most_streamed) return true;
+                    var i = instance;
+                    i.scale *= kind.scale;
+                    try self.streamed.append(allocator, .{ .transform = rows(i), .mesh = mesh, .id = mesh });
+                }
+            }
+        }
+        std.log.debug("rays: {d} of the world's instances", .{self.streamed.items.len});
+        return true;
+    }
+
     pub fn deinit(self: *Rays, allocator: std.mem.Allocator) void {
+        self.streamed.deinit(allocator);
         self.placed.deinit(allocator);
         self.placing.deinit(allocator);
     }
@@ -208,6 +291,14 @@ test "every link leads back, about as far as it should" {
 /// Whether `c` is part of its mesh at an error of `most`: every point of the surface is in exactly one such cluster.
 fn drawn(c: baked.Cluster, most: f32) bool {
     return c.self_error <= most and c.parent_error > most;
+}
+
+/// Unit `n` as `packWay` in shaders/rays.slang.
+fn packedWay(n: math.Vec3) u32 {
+    const flat = n / @as(math.Vec3, @splat(@reduce(.Add, @abs(n))));
+    var p: [2]f32 = .{ flat[0], flat[1] };
+    if (flat[2] < 0) p = .{ std.math.copysign(1 - @abs(flat[1]), flat[0]), std.math.copysign(1 - @abs(flat[0]), flat[1]) };
+    return @as(u32, @intFromFloat((p[0] * 0.5 + 0.5) * 65535 + 0.5)) | @as(u32, @intFromFloat((p[1] * 0.5 + 0.5) * 65535 + 0.5)) << 16;
 }
 
 /// The three rows of a rotation, scale and place.
