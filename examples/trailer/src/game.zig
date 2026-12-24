@@ -1,0 +1,90 @@
+//! A film of seventy-odd short shots, each a small scene of its own, played live (README.md). Space stops and starts it,
+//! the arrows go a shot back or on; `--view N` is shot N, from 1000 on the film's frame N - 1000, `--film FRAME` starts there and steps a frame a picture.
+const std = @import("std");
+const bagel = @import("bagel");
+const shots = @import("shots.zig");
+const Stage = @import("stage.zig").Stage;
+
+/// The film's frame, and whether time runs.
+var frame: f32 = 0;
+var runs = true;
+/// Set by `--film`: every update is a frame.
+var stepped = false;
+
+var stages: [shots.all.len]?*Stage = @splat(null);
+var showing: ?usize = null;
+var pressed: std.EnumSet(bagel.Key) = .empty;
+/// What the shots are made of; they stay until the end.
+var kept: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+const turns align(4) = @embedFile("turns").*;
+
+/// Called by the entry point for an option that is not the engine's own.
+pub fn option(name: []const u8, value: []const u8) !bool {
+    if (!std.mem.eql(u8, name, "--film")) return false;
+    frame = try std.fmt.parseFloat(f32, value);
+    stepped = true;
+    return true;
+}
+
+pub fn init(app: *bagel.App) !void {
+    _ = try app.openWorld(600);
+    try app.drawWorld(.{ .kinds = &.{}, .ground = &.{.{ .set = "bed", .map = "bed" }} });
+    app.renderer.terrain.?.on = false;
+    app.setQuality(.native);
+    app.setEffects(.{ .shadows = true, .soft_shadows = true });
+    app.camera.near = 0.03;
+}
+
+fn once(in: *const bagel.Input, key: bagel.Key) bool {
+    const now = in.held(key);
+    defer pressed.setPresent(key, now);
+    return now and !pressed.contains(key);
+}
+
+pub fn update(app: *bagel.App, dt: f32) !void {
+    if (app.bench_view) |v| if (dt == 0 and !stepped) {
+        if (v >= 1000 + shots.frames or v >= shots.all.len and v < 1000) return error.InvalidView;
+        frame = @floatFromInt(if (v < 1000) shots.all[v].from else v - 1000);
+        app.frame_seconds = 1.0 / shots.rate;
+    };
+    if (once(&app.input, .space)) runs = !runs;
+    const now = shots.at(frame);
+    if (once(&app.input, .right)) frame = @floatFromInt(shots.end(now) % shots.frames);
+    if (once(&app.input, .left)) frame = @floatFromInt(shots.all[now -| 1].from);
+    if (stepped) {
+        app.frame_seconds = 1.0 / shots.rate;
+        if (dt > 0) frame += 1;
+    } else if (runs) frame += dt * shots.rate;
+    if (frame >= shots.frames) frame = 0;
+    try show(app);
+}
+
+fn show(app: *bagel.App) !void {
+    const i = shots.at(frame);
+    const from = shots.all[i].from;
+    if (showing != i) {
+        if (showing) |last| try stages[last].?.strike();
+        if (stages[i]) |s| try s.raise() else stages[i] = try build(app, i);
+        const s = stages[i].?;
+        try app.setSea(s.sea);
+        app.error_px = 1 - 0.7 * s.shot.bend; // the lens draws the middle that much larger
+        app.cameraCut();
+        showing = i;
+    }
+    app.environment = stages[i].?.environment;
+    app.environment.lamps = stages[i].?.lamps;
+    try stages[i].?.show(frame - @as(f32, @floatFromInt(from)));
+}
+
+fn build(app: *bagel.App, i: usize) !*Stage {
+    const a = kept.allocator();
+    const s = try a.create(Stage);
+    const shot = shots.all[i];
+    const known: []const [4]f32 = std.mem.bytesAsSlice([4]f32, turns[0 .. turns.len / 16 * 16]);
+    s.* = .{ .app = app, .a = a, .shot = shot, .turns = if (known.len >= shots.frames) known[shot.from..shots.end(i)] else &.{} };
+    s.environment.lens = .{ .distortion = shot.bend, .glare = 0.02, .shutter = 1.0 / 90.0, .corner_softness = 0.8 };
+    s.environment.tone_curve = .agx_contrast;
+    s.environment.grade.saturation = 1.1;
+    try shot.build(s);
+    return s;
+}
