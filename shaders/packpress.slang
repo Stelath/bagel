@@ -72,9 +72,9 @@ float lowest(GrainSolid s, float2 xz, float back) {
     float4 un = normalize(float4(s.turn.w * since - s.turn.xyz - cross(s.turn.xyz, since), s.turn.w + dot(s.turn.xyz, since)));
     float3 from = rotate(un, float3(xz.x, 0, xz.y) - (s.at.xyz - s.velocity.xyz * back * pack.seconds) * float3(1, 0, 1));
     float3 up = rotate(un, float3(0, 1, 0));
-    float3 half = s.half.xyz + s.at.w;
+    float3 box = s.half.xyz + s.at.w;
     float3 way = select(abs(up) < 1e-5, float3(1e-5), up);
-    float3 a = (-half - from) / way, b = (half - from) / way;
+    float3 a = (-box - from) / way, b = (box - from) / way;
     float3 lo = min(a, b), hi = max(a, b);
     float enter = max(lo.x, max(lo.y, lo.z));
     return enter < min(hi.x, min(hi.y, hi.z)) ? enter + s.at.y - s.velocity.y * back * pack.seconds : 1e9;

@@ -128,13 +128,13 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
     float2 now = (clip.xy / clip.w * float2(0.5, -0.5) + 0.5) * view.size;
     float2 was = last.w > NEAREST ? (last.xy / last.w * float2(0.5, -0.5) + 0.5) * view.size : now;
     shade(g.at, radius, there * k.many);
-    float2 half = 0.5 * flight.open * (now - was);
-    half *= min(1, 0.1 * view.size.y / max(length(half), 1e-3));
+    float2 swept = 0.5 * flight.open * (now - was);
+    swept *= min(1, 0.1 * view.size.y / max(length(swept), 1e-3));
     // Many grains that one stands for lie loosely round it.
     float wide = wideOf(k, age);
     float px = max(radius, wide) * view.proj_px / ahead;
-    float2 lo = now - abs(half) - px - 1;
-    float2 hi = now + abs(half) + px + 1;
+    float2 lo = now - abs(swept) - px - 1;
+    float2 hi = now + abs(swept) + px + 1;
     if (any(hi < 0) || any(lo >= view.size) || there <= 0) return;
     if (wide > 0 && px > 5) {
         // Wide puffs lie over one another by the hundred: the wider, the fewer are drawn, each for more.
@@ -169,12 +169,12 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
         if (k.look.y > 0) light += sun * (k.look.y * 0.9 * flash(g, normalize(to_eye + to_sun)));
         light = seenThrough(air, light);
         if (px < 1) {
-            float2 far = 2 * abs(half);
+            float2 far = 2 * abs(swept);
             uint steps = uint(clamp(ceil(max(far.x, far.y)), 1, 320));
             float small = radius * view.proj_px / ahead;
             float share = there * PI * small * small * k.many / float(steps);
             [loop] for (uint n = 0; n < steps; n++) {
-                float2 p = now + half * ((2 * float(n) + 1) / float(steps) - 1);
+                float2 p = now + swept * ((2 * float(n) + 1) / float(steps) - 1);
                 if (any(p < 1) || any(p >= view.size - 1)) continue;
                 float some = share * shows(p, ahead, radius);
                 if (some <= 0) continue;
@@ -200,13 +200,13 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
         if (wide > 0 && ahead < 2.2) {
             float share = there * asAir(ahead) * SPECK_PART * PI * k.many * pow(radius * view.proj_px / ahead, 2) / float(SPECKS);
             uint seed = g.seed;
-            float way = 2 * length(half);
+            float way = 2 * length(swept);
             uint steps = uint(clamp(ceil(way), 1, 32));
             [loop] for (uint n = 0; n < SPECKS; n++) {
                 float2 o = anyWay(seed).xy * px * pow(random(seed), 0.6);
                 float some = share * -log(max(random(seed), 1e-3)) / float(steps);
                 [loop] for (uint m = 0; m < steps; m++) {
-                    float2 p = now + o + half * ((2 * float(m) + 1) / float(steps) - 1);
+                    float2 p = now + o + swept * ((2 * float(m) + 1) / float(steps) - 1);
                     if (any(p < 1) || any(p >= view.size - 1)) continue;
                     lay(uint2(p), some * shows(p, ahead, wide), light, loose);
                 }
@@ -222,7 +222,7 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
             [loop] for (int x = from.x; x <= to.x; x++) {
                 float2 q;
                 float2 p = float2(x, y) + 0.5;
-                float hidden = there * hides(p, now - half, now + half, px, q);
+                float hidden = there * hides(p, now - swept, now + swept, px, q);
                 if (wide > 0) {
                     float bell = max(1 - dot(q, q), 0);
                     // Torn, not a ball.
@@ -236,7 +236,7 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
 
     LargeGrain it;
     float3x3 axes = float3x3(normalize(view.ray_x.xyz), normalize(view.ray_y.xyz), -normalize(view.ray_z.xyz));
-    it.way = float4(now - half, now + half);
+    it.way = float4(now - swept, now + swept);
     it.size = float4(px, 1 / ahead, radius, there);
     it.sun = float4(pale * sun, lies(g) ? hash01(uint2(g.seed, 0), 6) * 6.28 : age * (2 + 6 * hash01(uint2(g.seed, 0), 6)));
     it.above = float4(pale * lerp(around, skyIrradiance(float3(0, 1, 0)), 0.5), 0);
