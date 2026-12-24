@@ -105,7 +105,7 @@ pub const Params = extern struct {
     /// Pixels of the scene, along each side, to a texel of the near shadows' layer; 0 without them.
     near: u32 = 0,
     soft: u32 = 0,
-    /// 1 when that layer holds what hides the sun close by, and what hides the light about.
+    /// 1 when that layer holds what hides the sun close by, 2 when rays found it (gi.zig), and what hides the light about.
     contact: u32 = 0,
     folds: u32 = 0,
     _: [2]u32 = @splat(0),
@@ -258,6 +258,8 @@ pub const Cascades = struct {
     sweep: gpu.ComputePipeline,
     layer: gpu.RenderPipeline,
     contact: gpu.RenderPipeline,
+    /// Rays find this frame's near shadows instead, once their scene stands (gi.zig).
+    by_rays: bool = false,
     /// The light in folds, made when first asked for: its passes and what the first leaves.
     folds: ?struct { look: gpu.RenderPipeline, both: gpu.RenderPipeline, seen: ?struct { depth: gpu.Texture, found: gpu.Texture, look: gpu.BindGroup, both: gpu.BindGroup } = null } = null,
     sweep_buffer: gpu.Buffer,
@@ -460,9 +462,15 @@ pub const Cascades = struct {
         }
         p.contact = @intFromBool(lit and r.shadows.contact);
         // Rays find what stands close by themselves.
-        const traced = if (r.clipmap.rooms) |x| x.rays != null and r.gi.rays > 0 else false;
+        const traced = if (r.clipmap.rooms) |x| x.rays != null and r.gi.enabled and r.gi.rays > 0 else false;
+        c.by_rays = traced and p.contact != 0;
+        if (c.by_rays) {
+            p.contact = 2;
+            p.soft = 1;
+            p.near = 2 * (std.math.divCeil(u32, @max(size[0], size[1]), 2 * resolution) catch unreachable);
+        }
         p.folds = @intFromBool(r.shadows.folds and r.gi.enabled and r.gi.rooms and !traced);
-        if (p.contact + p.folds > 0) try c.drawNear(r, frame, size, &p);
+        if (!c.by_rays and p.contact + p.folds > 0) try c.drawNear(r, frame, size, &p);
         d.writeBuffer(r.sky.shadows.params, 0, std.mem.asBytes(&p));
     }
 

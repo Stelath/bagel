@@ -5,6 +5,7 @@
 import shared;
 import cones;
 import sky;
+import air;
 import rooms;
 import fromdepth;
 #ifdef RAYS
@@ -392,6 +393,59 @@ Guide guideAt(int2 px, float3 p, float3 n, float dist, float2 u) {
 }
 
 /// Sends out each texel's rays, and keeps one of them and of what it held in the last frame.
+/// Metres from the eye the sun's rays are traced to; past that its shadow maps are fine enough.
+static const float SUN_REACH = open_air ? 14 : 50;
+
+/// How much of the sun pixel `px` sees past what stands still, in 62nds, and past the blades and leaves right by it, which are
+/// not where rays would meet them; 63 where no ray went.
+uint sunAt(int2 px) {
+    float d = depth.Load(int3(px, 0));
+    if (d <= 0) return 63;
+    float3 local = relativeAt(view, px, d);
+    float dist = length(local);
+    float u = hash01(uint2(px), 16 + params.frame);
+    if (dist > SUN_REACH * (0.8 + 0.2 * u)) return 63;
+    float3 l = sky.sun_direction.xyz;
+    float3 n = NORMAL(depth, view, px, local);
+    // Somewhere on the sun's disc, another place every frame.
+    float2 on = frac(float2(hash(uint2(px), 43), hash(uint2(px), 44)) + r2(params.frame));
+    float3 t, b;
+    basis(l, t, b);
+    float s, c;
+    sincos(2 * PI * on.y, s, c);
+    float3 way = normalize(l + SUN_RADIUS * sqrt(on.x) * (t * c + b * s));
+    float past;
+    float3 from = rayStart(view.eye.xyz + local, n, dist, way, past);
+    Traced w;
+    if (blocked(w, from, way, past, RAY_FAR, STILL)) return 0;
+    int2 at;
+    if (dot(n, l) <= 0 || !marched(depth, view, local, n, 0.12 * l, 0.08, u, at)) return 62;
+    uint id = ids.Load(int3(at, 0));
+    if (!isGrass(id) && (id >= VOXEL_BASE || !any(materials[materialIndex(clusters[draws[id >> 7].cluster & CLUSTER_MASK])].wind.xyz > 0))) return 62;
+    return uint(62 * smoothstep(0.6 * SUN_REACH, SUN_REACH, dist));
+}
+
+/// Pixels along each side of a quarter of a texel of the shadow maps' last layer, which `nearShadow` reads.
+int sunPart() {
+    return int(ceil(max(view.size.x, view.size.y) / 4096));
+}
+
+[shader("vertex")]
+float4 vs_sun(uint vid : SV_VertexID) : SV_Position {
+    float2 at = float2(vid << 1 & 2, vid & 2) * ceil(view.size / float(2 * sunPart())) / 1024;
+    return float4(at.x - 1, 1 - at.y, 0, 1);
+}
+
+/// Four pixels' to a texel, 6 bits each, which a depth holds to the last.
+[shader("fragment")]
+float fs_sun(float4 position : SV_Position) : SV_Depth {
+    float2 most = ceil(view.size / float(2 * sunPart()));
+    if (any(position.xy > most)) discard;
+    uint all = 0;
+    for (uint k = 0; k < 4; k++) all |= sunAt(min((2 * int2(position.xy) + int2(k & 1, k >> 1)) * sunPart(), int2(view.size) - 1)) << (6 * k);
+    return all / 16777216.0;
+}
+
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void cs_rays(uint3 group : SV_GroupID, uint of : SV_GroupIndex) {

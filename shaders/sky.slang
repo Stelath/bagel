@@ -83,7 +83,7 @@ struct ShadowParams {
     uint frame; // with temporal anti-aliasing, changing every frame; 0 without it
     uint near; // pixels, along each side, to a texel of the near shadows' layer; 0 without them
     uint soft; // 1 when edges blur with the way to what casts them
-    uint contact; // 1 when that layer holds what hides the sun close by
+    uint contact; // 1 when that layer holds what hides the sun close by, 2 when rays found it, four pixels to a texel
     uint folds; // 1 when it holds what hides the bounced light too (shaders/folds.slang)
     uint2 _pad;
     Wind wind; // this frame's, which moves the shadows: the cascades are drawn still

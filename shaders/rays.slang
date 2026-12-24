@@ -84,10 +84,13 @@ RayDesc rayFrom(float3 from, float3 d, float near, float far) {
     return ray;
 }
 
-/// Whether anything stands from `near` to `far` metres off `from` along unit `d`.
-bool blocked<W : IRayWorld>(W w, float3 from, float3 d, float near, float far) {
+/// Of what rays meet, what the wind leaves alone, but the ground (src/render/rays.zig).
+static const uint STILL = 2;
+
+/// Whether anything of `kinds` stands from `near` to `far` metres off `from` along unit `d`.
+bool blocked<W : IRayWorld>(W w, float3 from, float3 d, float near, float far, uint kinds = 0xff) {
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
-    q.TraceRayInline(w.scene(), RAY_FLAG_CULL_BACK_FACING_TRIANGLES, 0xff, rayFrom(from, d, near, far));
+    q.TraceRayInline(w.scene(), RAY_FLAG_CULL_BACK_FACING_TRIANGLES, kinds, rayFrom(from, d, near, far));
     while (q.Proceed()) {
         if (solid(w, triangleOf(w, q.CandidateInstanceID(), q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex()), q.CandidateTriangleBarycentrics()))
             q.CommitNonOpaqueTriangleHit();
