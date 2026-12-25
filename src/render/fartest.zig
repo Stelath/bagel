@@ -1,6 +1,6 @@
 //! The self-test's checks of the far field (src/render/renderer.zig), after the occlusion checks on the forest, on
-//! one instance of each of the game's baked meshes, from the smallest up, each 1000 m above the one before so no camera
-//! sees two.
+//! one instance of each of the game's baked meshes, each 1000 m above the one before so no camera sees two. The one
+//! looked at is at height 0, where the shadow maps reach, and in its own shadow.
 //!
 //! (v0) The voxel records and their positions on the GPU are the ones a walk of each level's bricks finds, in
 //! the place its far level says. (v1) As the camera backs away from the first, doubling its distance from 12 m, every voxel draw holds the
@@ -80,26 +80,19 @@ pub const FarTest = struct {
         // Its lines compare single frames drawn at pixel centres.
         r.taa.on = false;
         r.gi.enabled = false;
+        // Each form in the shadows it casts itself: what is kept does not ask which form cast it.
+        r.shadows.cache = false;
         const blobs = try allocator.alloc([]const u8, files.names.len);
         errdefer allocator.free(blobs);
         const meshes = try allocator.alloc(baked.Mesh, files.names.len);
         errdefer allocator.free(meshes);
         const instances = try allocator.alloc(shared.Instance, files.names.len);
         errdefer allocator.free(instances);
-        const order = try allocator.alloc(usize, files.names.len);
-        defer allocator.free(order);
-        for (files.names, blobs, meshes, order, 0..) |name, *blob, *m, *o, k| {
+        for (files.names, blobs, meshes, instances, 0..) |name, *blob, *m, *inst, k| {
             blob.* = try files.load(io, allocator, name);
             m.* = baked.read(blob.*) catch unreachable; // checked by `load`
-            o.* = k;
+            inst.* = .{ .position = .{ 0, @floatFromInt(k * spacing), 0 }, .scale = 1, .rotation = .{ 0, 0, 0, 1 } };
         }
-        std.mem.sortUnstable(usize, order, @as([]const baked.Mesh, meshes), struct {
-            fn less(all: []const baked.Mesh, a: usize, b: usize) bool {
-                return all[a].bounds[3] < all[b].bounds[3];
-            }
-        }.less);
-        // The smallest lowest: 45 km up a float's step is wider than the voxels of a mesh a few centimetres wide.
-        for (order, 0..) |k, n| instances[k] = .{ .position = .{ 0, @floatFromInt(n * spacing), 0 }, .scale = 1, .rotation = .{ 0, 0, 0, 1 } };
         for (meshes, instances) |m, *inst| {
             const id = try r.addBakedMesh(allocator, m);
             try r.addInstances(allocator, id, inst[0..1]);
@@ -134,6 +127,7 @@ pub const FarTest = struct {
         if (self.step == .done) return !self.failed;
         if (self.pending) return null;
         self.pending = true;
+        self.lower();
         const r = &self.renderer;
         r.far = switch (self.step) {
             .data, .distance, .band => .{},
@@ -155,6 +149,18 @@ pub const FarTest = struct {
             else => f.readPixels(),
         }
         return null;
+    }
+
+    /// Has the mesh looked at change places with the one at height 0.
+    fn lower(self: *FarTest) void {
+        const k = self.kind();
+        const from = self.instances[k].position;
+        if (from[1] == 0) return;
+        for (self.instances, 0..) |*other, j| if (other.position[1] == 0) {
+            std.mem.swap([3]f32, &other.position, &self.instances[k].position);
+            for ([_]usize{ j, k }) |i| self.renderer.moveInstance(i, self.instances[i]);
+            return;
+        };
     }
 
     fn environment(self: *const FarTest) Environment {
