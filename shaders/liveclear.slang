@@ -1,7 +1,7 @@
 // Empties what shaders/livefoam.slang laid.
 import live;
 
-RWStructuredBuffer<uint> laid;
+RWStructuredBuffer<uint2> laid;
 
 [shader("compute")]
 [numthreads(256, 1, 1)]

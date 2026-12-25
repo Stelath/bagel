@@ -15,8 +15,6 @@ StructuredBuffer<float> held; // shaders/livedeep.slang's
 RWStructuredBuffer<LiveCell> to;
 
 static const float G = 9.81;
-/// Under this depth the bed is as good as dry: slopes are not trusted and speeds die away.
-static const float THIN = 0.004;
 /// Seconds in which a stream is drawn back to its mapped level and flow.
 static const float STREAM = 2.5;
 /// Manning's roughness squared: n 0.05, of a thin sheet over rippled sand or a stony bed.
@@ -36,7 +34,7 @@ struct State {
 };
 
 float2 speed(float h, float2 q) {
-    float2 u = 2 * h * q / (h * h + max(h * h, THIN * THIN));
+    float2 u = 2 * h * q / (h * h + max(h * h, LIVE_THIN * LIVE_THIN));
     // With the waves on it, no faster than the step can follow: half a cell.
     float most = max(0.48 * live.cell / live.step - sqrt(G * h), 0.5);
     return u * min(1, most / max(length(u), 1e-6));
@@ -82,7 +80,7 @@ Faces halfway(State c, State w, State e, State n, State s) {
     float2 duz = 0;
     float4 dfx = 0;
     float4 dfz = 0;
-    if (min(c.h, min(min(w.h, e.h), min(n.h, s.h))) > THIN) {
+    if (min(c.h, min(min(w.h, e.h), min(n.h, s.h))) > LIVE_THIN) {
         dz = float2(slope(c.z - w.z, e.z - c.z), slope(c.z - n.z, s.z - c.z));
         float2 top = float2(slope(c.h + c.z - w.h - w.z, e.h + e.z - c.h - c.z), slope(c.h + c.z - n.h - n.z, s.h + s.z - c.h - c.z));
         dh = clamp(top - dz, -c.h, c.h);
@@ -283,7 +281,7 @@ void cs_step(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint loca
     o.net_b = since.y < live.step ? 0 : clamp(nets.zw + live.step * u, -16, 16);
     o.qx = q.x;
     o.qz = q.y;
-    float covered = smoothstep(0.0004, 0.002, o.h);
+    float covered = coveredBy(min(was.h, o.h));
     o.film = max(was.film * exp(-live.step / LIVE_DRAIN), covered);
     o.damp = max(was.damp * exp(-live.step / LIVE_DRY), covered);
     to[own] = o;
