@@ -160,8 +160,9 @@ float4 noises(float2 p) {
 
 /// The threads that foam gathers in, as drawn at `rest`: `x` how much of it is there for its share here, `y` the shade of the
 /// creases between heaps, `zw` how it leans. `closed` is how far it has closed to a sheet, `fine` how much of each size of
-/// thread a pixel can show. A sheet with round holes of many sizes, which grow and run into one another as the foam thins.
-float4 net(float2 rest, float closed, float3 fine) {
+/// thread a pixel can show, `frayed` the metres by which bubbles stand out into a hole. A sheet with round holes of many
+/// sizes, which grow and run into one another as the foam thins.
+float4 net(float2 rest, float closed, float3 fine, float frayed) {
     float2 bend = noises(rest / 0.19).xy - 0.5 + 0.5 * (noises(rest / 0.06).zw - 0.5);
     // Here the wide holes are the many, a step on the small ones.
     float wide = smoothstep(0.3, 0.7, noises(rest / 0.7).x);
@@ -184,8 +185,9 @@ float4 net(float2 rest, float closed, float3 fine) {
                 way = off;
             }
         }
+        wall += frayed / NET_CELL[i];
         // Between two holes a wall is thin, or gone where they have run into one; where three meet it is thick.
-        float stands = smoothstep(0, 0.14, wall);
+        float stands = smoothstep(0, 0.22, wall);
         o.x *= lerp(lerp(0.6, 0.9, closed), lerp(0.05, 1.12, stands), fine[i]);
         o.y *= lerp(1, lerp(0.72, 1.1, smoothstep(0.02, 0.35, wall)), fine[i]);
         o.zw += fine[i] * 0.6 * (1 - smoothstep(0.05, 0.3, wall)) * way;
@@ -201,6 +203,11 @@ float raft(float2 rest, float much, float seen) {
     float grain = 0.35 * noises(bent / 0.05).z + 0.35 * noises(bent / 0.017).w + 0.3 * fine.x;
     float held = smoothstep(0.58, 0.8, lerp(0.5, grain, seen) + 0.42 * saturate(much / 1.3));
     return held * lerp(0.35, 1.1, saturate(much / 1.6)) * lerp(1, lerp(0.4, 1.6, fine.y), seen);
+}
+
+/// How high the bubbles stand at `rest`, 0 to 1: from 3 cm down to 5 mm, those as far as `finest` lets them be seen.
+float froth(float2 rest, float finest) {
+    return smoothstep(0.25, 0.75, 0.35 * noises(rest / 0.026).y + 0.3 * noises(rest / 0.011).x + 0.35 * lerp(0.5, noises(rest / 0.005).z, finest));
 }
 
 /// How high whitewater is heaped at `rest`, 0 to 1.
@@ -265,15 +272,20 @@ Foam foamLaid(float2 p, float deep, float2 to, float pixel, float along) {
     float4 drawn = float4(1, 1, 0, 0);
     if (fine.x > 0 && broad > 0) {
         drawn = 0;
-        [loop] for (uint d = 0; d < 3; d++) if (shares[d] > 0.01) drawn += shares[d] * net(rests[d], closed, fine);
-        // Bubbles of a few millimetres, no two alike.
         float bubbles = 1 - smoothstep(0.004, 0.011, pixel);
+        float high = 0.5;
+        float lee = 0.5; // half a bubble towards the sun
         if (bubbles > 0) {
             float2 rest = rests[shares.x > 0.5 ? 0 : shares.y > 0.5 ? 1 : 2];
-            float froth = smoothstep(0.25, 0.75, 0.4 * noises(rest / 0.011).x + 0.6 * noises(rest / 0.026).y);
-            drawn.x *= lerp(1, lerp(0.25, 1.75, froth), bubbles);
-            drawn.y *= lerp(1, lerp(0.55, 1.35, froth), bubbles);
+            float finest = 1 - smoothstep(0.0015, 0.004, pixel);
+            high = froth(rest, finest);
+            lee = froth(rest + sky.sun_direction.xz * (0.004 / max(length(sky.sun_direction.xz), 0.2)), finest);
         }
+        [loop] for (uint d = 0; d < 3; d++) if (shares[d] > 0.01) drawn += shares[d] * net(rests[d], closed, fine, 0.03 * bubbles * (high - 0.5));
+        // Thin foam is fewer bubbles, not a thinner white.
+        float there = much * drawn.x;
+        drawn.x *= lerp(1, smoothstep(0.68, 1.12, high + 0.7 * there) * lerp(0.6, 1.5, high), bubbles);
+        drawn.y *= lerp(1, clamp(lerp(0.6, 1.3, high) + 1.2 * (high - lee), 0.35, 1.5), bubbles);
     }
     much = lerp(loose, much * drawn.x, broad);
     drawn = lerp(float4(1, 1, 0, 0), drawn, broad);
