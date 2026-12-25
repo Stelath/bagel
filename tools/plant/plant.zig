@@ -268,8 +268,6 @@ pub const Plant = struct {
     pub fn wood(p: *Plant, name: []const u8, a: Axis) !void {
         const skin = p.skins.get(name).?;
         const n_ends = a.points.len - 1;
-        // Triangles about this long where one can tell the bark's plates, and longer the further up they are.
-        const cell = 0.018 * @max(1, a.points[0][1] / 1.5);
         const thick = a.radii[0];
         const rough = skin.relief != null and thick > 0.05;
         const round = std.math.tau * thick / skin.size[0];
@@ -277,7 +275,7 @@ pub const Plant = struct {
         const twice = round < 0.6;
         const repeats = if (twice) 0.5 * round / 0.35 else @round(@max(round, 1));
 
-        var sides = sidesFor(a, 0, rough, cell);
+        var sides = sidesFor(a, 0, rough);
         var t: f32 = 0;
         var v: f32 = 0;
         var frame = level(a.way(0));
@@ -293,13 +291,16 @@ pub const Plant = struct {
             const piece = @max(length(a.points[i + 1] - a.points[i]), 1e-5);
             const speed = piece * @as(f32, @floatFromInt(n_ends));
             // Thin wood bends no more than its points say.
-            const step = if (rough and r > 0.035) cell * 1.15 else @min(@max(9 * r, piece), 0.2);
+            var step = if (rough and r > 0.035) 1.15 * cellAt(a, t) else @min(@max(9 * r, piece), 0.2);
+            // Nor does it cut a bend so short that what grows there would hang beside it.
+            const now = a.way(t);
+            while (step * length(a.way(@min(t + step / speed, 1)) - now) / 8 > 0.6 * r) step *= 0.5;
             const next = if (t + 1.4 * step / speed >= 1) 1 else t + step / speed;
             const shrunk = tileScale(r, repeats, twice, skin);
             v -= (next - t) * speed / (shrunk * skin.size[1]);
             t = next;
             frame = turned(frame, a.way(t));
-            const wanted = sidesFor(a, t, rough, cell);
+            const wanted = sidesFor(a, t, rough);
             const after = if (sides % 2 == 0 and sides / 2 >= wanted) sides / 2 else sides;
             const new = try p.ring(a, t, frame, after, repeats, twice, v, skin, rough);
             try p.stitch(name, rim, new);
@@ -319,10 +320,15 @@ pub const Plant = struct {
         return @max((if (twice) 0.5 * round else round) / repeats, 0.02);
     }
 
-    fn sidesFor(a: Axis, t: f32, rough: bool, cell: f32) u32 {
+    /// Triangles about this long where one can tell the bark's plates, and longer the further up they are.
+    fn cellAt(a: Axis, t: f32) f32 {
+        return 0.018 * @max(1, a.at(t)[1] / 1.5);
+    }
+
+    fn sidesFor(a: Axis, t: f32, rough: bool) u32 {
         const r = a.thick(t) * if (a.foot) |f| 1 + 0.5 * f.reach * @exp(-1.5 * a.at(t)[1] / f.high) else 1;
         const smoothly = std.math.pi / std.math.acos(1 - @min((0.0007 + 0.02 * r) / r, 0.5));
-        const wanted: u32 = @intFromFloat(@ceil(if (rough and r > 0.035) @max(std.math.tau * r / cell, smoothly) else smoothly));
+        const wanted: u32 = @intFromFloat(@ceil(if (rough and r > 0.035) @max(std.math.tau * r / cellAt(a, t), smoothly) else smoothly));
         // Even as far as it is likely to be halved.
         return if (wanted > 48) (wanted + 15) / 16 * 16 else if (wanted > 12) (wanted + 7) / 8 * 8 else if (wanted > 6) 8 else if (r > 0.003) 4 else 3;
     }
@@ -506,34 +512,44 @@ test "wood is closed but for its foot, no leaf floats off its twig, and neither 
     const m = p.mesh;
     const wood = m.parts.items[0].triangles.items;
     const sheets = m.parts.items[1].triangles.items;
-    for (m.positions.items, m.normals.items) |q, n| for (q ++ n) |x| try std.testing.expect(std.math.isFinite(x));
+    var high: f32 = 0;
+    for (m.positions.items, m.normals.items) |q, n| {
+        for (q ++ n) |x| try std.testing.expect(std.math.isFinite(x));
+        high = @max(high, q[1]);
+    }
+    try std.testing.expectApproxEqAbs(5, high, 0.6);
 
-    // An edge between two triangles is walked once each way. Those walked one way alone are rims.
+    // Corners less edges and with triangles come to 1 for a sheet with no hole in it: a limb that is open at its foot alone.
     const Edge = [2][3]u32;
     var edges: std.AutoHashMapUnmanaged(Edge, i32) = .empty;
-    for (wood) |t| for (0..3) |k| {
-        const from: [3]u32 = @bitCast(m.positions.items[t[k]]);
-        const to: [3]u32 = @bitCast(m.positions.items[t[(k + 1) % 3]]);
-        if (std.mem.eql(u32, &from, &to)) continue;
-        const ahead = std.mem.lessThan(u32, &from, &to);
-        const e = try edges.getOrPutValue(gpa, if (ahead) .{ from, to } else .{ to, from }, 0);
-        e.value_ptr.* += if (ahead) 1 else -1;
-    };
+    var corners: std.AutoHashMapUnmanaged([3]u32, void) = .empty;
     const of = try pieces(gpa, m, 0);
     var limbs: std.AutoHashMapUnmanaged(u32, void) = .empty;
-    for (wood) |t| try limbs.put(gpa, of[t[0]], {});
-    var rims: usize = 0;
+    for (wood) |t| {
+        try limbs.put(gpa, of[t[0]], {});
+        for (0..3) |k| {
+            const from: [3]u32 = @bitCast(m.positions.items[t[k]]);
+            const to: [3]u32 = @bitCast(m.positions.items[t[(k + 1) % 3]]);
+            try std.testing.expect(!std.mem.eql(u32, &from, &to));
+            try corners.put(gpa, from, {});
+            const ahead = std.mem.lessThan(u32, &from, &to);
+            const e = try edges.getOrPutValue(gpa, if (ahead) .{ from, to } else .{ to, from }, 0);
+            e.value_ptr.* += if (ahead) 1 else -1;
+        }
+    }
+    // Two triangles walk the edge between them once each way.
     var it = edges.valueIterator();
-    while (it.next()) |n| rims += @intCast(@abs(n.*));
+    while (it.next()) |n| try std.testing.expect(@abs(n.*) <= 1);
     try std.testing.expect(limbs.count() > 100);
-    try std.testing.expect(rims >= 3 * limbs.count() and rims <= 6 * limbs.count());
+    try std.testing.expectEqual(limbs.count(), corners.count() + wood.len - edges.count());
 
     const leaf_of = try pieces(gpa, m, 1);
     var gap: std.AutoHashMapUnmanaged(u32, f32) = .empty;
-    for (sheets) |t| for (t) |c| {
-        const near = (try gap.getOrPutValue(gpa, leaf_of[c], 1)).value_ptr;
-        if (near.* < 0.01) continue;
-        const q: V = m.positions.items[c];
+    // At a corner, or in the middle of the edge its stalk crosses.
+    for (sheets) |t| for (0..6) |c| {
+        const near = (try gap.getOrPutValue(gpa, leaf_of[t[0]], 1)).value_ptr;
+        if (near.* < 0.008) continue;
+        const q = splat(0.5) * (@as(V, m.positions.items[t[c % 3]]) + @as(V, m.positions.items[t[(c + c / 3) % 3]]));
         for (wood) |w| for (0..3) |k| {
             const from: V = m.positions.items[w[k]];
             const edge = @as(V, m.positions.items[w[(k + 1) % 3]]) - from;
@@ -542,7 +558,7 @@ test "wood is closed but for its foot, no leaf floats off its twig, and neither 
         };
     };
     var all = gap.valueIterator();
-    while (all.next()) |g| try std.testing.expect(g.* < 0.01);
+    while (all.next()) |g| try std.testing.expect(g.* < 0.008);
 
     try std.testing.expect(sheets.len <= 20 * gap.count());
     try std.testing.expect(wood.len < 60000);

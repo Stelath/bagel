@@ -19,11 +19,11 @@ pub fn make(p: *plant.Plant) !void {
         const bough = try p.grow(.{ .at = b.at, .way = b.lean(1.0 + 0.7 * low), .long = long, .thick = .{ 0.006 + 0.011 * long, 0.003 }, .wander = 0.12, .pull = .{ 0, 0.1 + 0.3 * low, 0 }, .steps = 4 });
         try p.wood("bark", bough);
         // Sprays of sprays, the widest a third of the way out.
-        for (try p.along(bough, .{ .count = @intFromFloat(@max(3, long / 0.16)), .from = 0.12, .each = 2, .turn = 0, .start = 0 })) |t| {
+        for (try p.along(bough, .{ .count = @intFromFloat(@max(3, long / 0.13)), .from = 0.12, .each = 2, .turn = 0, .start = 0 })) |t| {
             const reach = 0.12 + 0.3 * long * (1 - t.t) * @min(t.t / 0.3, 1);
             const twig = try p.grow(.{ .at = t.at, .way = t.lean(if (t.t == 1) 0.4 else 0.95), .long = reach, .thick = .{ 0.003, 0.002 }, .pull = .{ 0, -0.4 * low, 0 }, .steps = 1 });
-            for (try p.along(twig, .{ .count = @intFromFloat(@max(1, reach / 0.13)), .from = 0, .turn = 3.14159, .start = 0, .stray = 0.4 })) |s|
-                try p.leaf("needles", s.at, s.lean(if (s.t > 0.9) 0.1 else 0.6), plant.up + p.stray(0.35), p.between(0.24, 0.34));
+            for (try p.along(twig, .{ .count = @intFromFloat(@max(1, reach / 0.09)), .from = 0, .turn = 3.14159, .start = 0, .stray = 0.4 })) |s|
+                try p.leaf("needles", s.at, s.lean(if (s.t > 0.9) 0.1 else 0.6), plant.up + p.stray(0.35), p.between(0.22, 0.32));
         }
     }
 }

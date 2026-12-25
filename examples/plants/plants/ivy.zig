@@ -31,10 +31,10 @@ pub const materials = .{
 };
 
 pub fn make(p: *plant.Plant) !void {
-    const tree = try p.crown(.{ .high = 9, .wide = 7, .clear = 2.6, .leafy = 3, .trunk = 0.33, .limbs = 4, .mass = 1.3, .gap = 1.2, .apart = 0.8 });
+    const tree = try p.crown(.{ .high = 9, .wide = 7, .clear = 2.6, .leafy = 3, .trunk = 0.33, .limbs = 4, .mass = 1.3, .gap = 1.2, .apart = 0.55 });
     for (tree.wood) |limb| try p.wood("bark", limb);
     // What the wind has not broken off.
-    for (tree.branches) |branch| if (p.random.float(f32) < 0.5) try p.wood("bark", branch);
+    for (tree.branches) |branch| if (p.random.float(f32) < 0.7) try p.wood("bark", branch);
 
     const trunk = tree.wood[0];
     const top = 3.4 / trunk.long();

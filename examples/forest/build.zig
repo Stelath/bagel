@@ -197,10 +197,16 @@ fn localMeshes(b: *std.Build, root: []const u8, stand_ins: []const bagel.MeshSou
             continue;
         }
         std.debug.print("-Dassets: no {s} (made by tools/convert_trees.sh), so the {s} is as before\n", .{ k.converted, k.name });
-        meshes.append(b.allocator, if (std.mem.eql(u8, k.name, "tree"))
-            // The Poly Haven broadleaf trees are a third of the height a forest needs.
-            stand_ins[0]
-        else if (std.mem.eql(u8, k.name, "conifer"))
+        meshes.append(b.allocator, if (std.mem.eql(u8, k.name, "tree")) tree: {
+            // The stand-in with a scan's bark: the Poly Haven broadleaf trees are a third of the height a forest needs.
+            const bark = b.addWriteFiles();
+            inline for (.{ "color", "normal", "roughness" }, .{ "diff", "nor_gl", "arm" }) |as, map|
+                _ = bark.addCopyFile(need(b, root, "polyhaven/textures/bark_brown_02/bark_brown_02_" ++ map ++ "_2k.png"), as ++ ".png");
+            var tree = stand_ins[0];
+            tree.materials = b.allocator.dupe(bagel.MeshSource.MaterialUse, &.{.{ .material = "bark", .textures = .{ .folder = bark.getDirectory() } }}) catch @panic("OOM");
+            tree.max_texture_size = 2048;
+            break :tree tree;
+        } else if (std.mem.eql(u8, k.name, "conifer"))
             // Variant a, 19 m; c cannot bake (its trunk has no texture coordinates). 4.2 million triangles are
             // simplified to 1 million, keeping 76% of the leaf area; 2 million keep 91% at 1.8 times the size and
             // look the same from 30 m out.

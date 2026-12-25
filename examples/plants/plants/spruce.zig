@@ -45,13 +45,13 @@ pub fn make(p: *plant.Plant) !void {
         const low = 1 - b.t;
         const bough = try p.grow(.{ .at = b.at, .way = b.lean(1.05 + 0.75 * low), .long = long, .thick = .{ 0.006 + 0.0075 * long, 0.003 }, .wander = 0.18, .pull = .{ 0, 0.25 + 0.55 * low, 0 }, .steps = 8, .on = &trunk });
         try p.wood("bark", bough);
-        const pairs: u32 = @intFromFloat(@max(3, long / 0.1));
+        const pairs: u32 = @intFromFloat(@max(3, long / 0.12));
         for (try p.along(bough, .{ .count = pairs, .from = @min(0.3, 0.5 / long), .each = 2, .turn = 0, .start = 0 })) |t| {
             // They hang, the more the longer they are.
             const reach = @min(0.16 + 0.55 * long * (1 - t.t) * 0.45, 0.75) * p.between(0.75, 1.15);
             const twig = try p.grow(.{ .at = t.at, .way = t.lean(0.95), .long = reach, .thick = .{ 0.0032, 0.0014 }, .pull = .{ 0, -0.7 * low, 0 }, .steps = 3 });
             try p.wood("bark", twig);
-            const shoots: u32 = @intFromFloat(@max(2, reach / 0.042));
+            const shoots: u32 = @intFromFloat(@max(2, reach / 0.05));
             for (try p.along(twig, .{ .count = shoots, .from = 0.12, .turn = 3.14, .start = 0, .stray = 0.5 })) |s| {
                 const way = s.lean(if (s.t == 1) 0 else 0.75);
                 const size = p.between(0.11, 0.17);

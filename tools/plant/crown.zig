@@ -236,7 +236,9 @@ pub fn crown(p: *plant.Plant, c: Crown) !Tree {
 
     const branches = try gpa.alloc(Axis, n);
     for (branches, ends.items) |*b, e| {
-        const from = s.at.items[e.on];
+        // From just under the bark: a branch that began in a trunk's middle would have a third of its leaves in the wood.
+        const middle = s.at.items[e.on];
+        const from = middle + unit(e.at - middle) * splat(@min(0.8 * thin * std.math.pow(f32, fed[e.on], power), 0.6 * length(e.at - middle)));
         const reach = e.at - from;
         // Off the limb at an angle, then round to the light.
         b.* = try p.grow(.{ .at = from, .way = unit(reach) + e.out * splat(0.25), .long = @max(length(reach), 0.45 * c.branch) + 0.3 * c.branch, .thick = .{ thin, 0.0028 }, .wander = 0.3, .pull = e.out * splat(0.9), .steps = 7, .on = &wood.items[owner[e.on]] });

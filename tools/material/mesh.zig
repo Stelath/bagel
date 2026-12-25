@@ -105,9 +105,10 @@ pub const Mesh = struct {
         for (0..profile.len - 1) |y| for (0..sides) |x| try m.cell(material, first, sides, @intCast(x), @intCast(y));
     }
 
-    /// A closed stone about the origin, `cells` by `cells` cells on each of a cube's six sides, which have the image `tile`
-    /// metres large each their own way up.
+    /// A closed stone about the origin, `cells` by `cells` cells on each of a cube's six sides, over which the image, `tile`
+    /// metres large, is laid as round a ball.
     pub fn boulder(m: *Mesh, material: []const u8, shape: Boulder, cells: u32, tile: [2]f32) !void {
+        const r = 0.25 * std.math.pi * @reduce(.Add, shape.half) / 3;
         for (0..6) |f| {
             const axis = f / 2;
             const e = [3]V{ .{ 1, 0, 0 }, .{ 0, 1, 0 }, .{ 0, 0, 1 } };
@@ -123,9 +124,8 @@ pub const Mesh = struct {
                 const b = 2 * @as(f32, @floatFromInt(y)) / n - 1;
                 const way = face + across * splat(turned(a)) + down * splat(turned(b));
                 const h = splat(1e-3);
-                const p = shape.at(way);
                 const slope = cross(shape.at(way + across * h) - shape.at(way - across * h), shape.at(way + down * h) - shape.at(way - down * h));
-                _ = try m.vertex(p, slope, .{ dot(p, across) / tile[0], dot(p, down) / tile[1] });
+                _ = try m.vertex(shape.at(way), slope, .{ a * r / tile[0], b * r / tile[1] });
             };
             for (0..cells) |y| for (0..cells) |x| try m.cell(material, first, cells, @intCast(x), @intCast(y));
         }

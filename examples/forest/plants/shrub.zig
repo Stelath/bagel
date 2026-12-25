@@ -14,11 +14,11 @@ pub fn make(p: *plant.Plant) !void {
         const out: plant.V = .{ @cos(turn), 0, @sin(turn) };
         const stem = try p.grow(.{ .at = out * plant.splat(0.06) - plant.V{ 0, 0.05, 0 }, .way = plant.up + out * plant.splat(@tan(lean)), .long = p.between(1.3, 1.7), .thick = .{ 0.02, 0.005 }, .wander = 0.3, .pull = .{ 0, 0.2, 0 }, .steps = 6 });
         try p.wood("bark", stem);
-        for (try p.along(stem, .{ .count = 13, .from = 0.2 })) |b| {
+        for (try p.along(stem, .{ .count = 16, .from = 0.15 })) |b| {
             const branch = try p.grow(.{ .at = b.at, .way = b.lean(if (b.t == 1) 0 else 0.9), .long = p.between(0.3, 0.5), .thick = .{ 0.005, 0.002 }, .wander = 0.3, .steps = 3 });
             try p.wood("bark", branch);
-            for (try p.along(branch, .{ .count = 13, .from = 0.15, .turn = 3.14159, .stray = 0.5, .start = 0 })) |l|
-                try p.leaf("leaf", l.at, l.lean(1.1 - 0.5 * l.t), plant.up + p.stray(0.35), p.between(0.08, 0.13));
+            for (try p.along(branch, .{ .count = 20, .from = 0.1, .turn = 3.14159, .stray = 0.5, .start = 0 })) |l|
+                try p.leaf("leaf", l.at, l.lean(1.1 - 0.5 * l.t), plant.up + p.stray(0.35), p.between(0.065, 0.105));
         }
     }
 }
