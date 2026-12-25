@@ -151,7 +151,7 @@ pub const Grower = struct {
         const lock = vec.cells(root * splat(1.0 / 0.017) + splat(0.35 * vec.noise(root * splat(160), seed + 4)), seed);
         const strand = vec.cells(root * splat(1.0 / 0.0048) + splat(0.3 * vec.noise(root * splat(420), seed + 5)), seed + 1);
         const heart = strand.at * splat(0.0048);
-        const top = smooth(-0.015, 0.082, root[1]);
+        const top = smooth(0.0, 0.085, root[1]);
         const stray = g.luck.float(f32) < 0.025;
         const cut = std.math.lerp(g.look.hair.sides, 1, top) * skin.faded(root) * (0.80 + 0.25 * lock.id) * (0.86 + 0.22 * strand.id) * (0.70 + 0.34 * @sqrt(g.luck.float(f32)));
         // Short, fine and pale where the hair begins.
@@ -195,8 +195,8 @@ pub const Grower = struct {
     fn stubble(g: Grower, x: surface.Place, much: f32) !void {
         const own = V{ g.luck.floatNorm(f32), g.luck.floatNorm(f32), g.luck.floatNorm(f32) };
         const way = vec.unit(x.n * splat(0.7) + V{ 0, -0.8, 0 } + own * splat(0.22));
-        const long = (0.0004 + 0.0011 * g.luck.float(f32)) * (0.4 + 0.6 * much);
-        try g.ribbon(&.{ x.p - x.n * splat(0.0001), x.p + way * splat(long) }, 0.00009, x.n, 0.7);
+        const long = (0.0005 + 0.0016 * g.luck.float(f32)) * (0.4 + 0.6 * much);
+        try g.ribbon(&.{ x.p - x.n * splat(0.0001), x.p + way * splat(long) }, 0.00011, x.n, 0.7);
     }
 
     fn onBrow(g: Grower, x: surface.Place, _: f32) !void {
@@ -280,12 +280,12 @@ pub fn paint(gpa: std.mem.Allocator, look: Look, side: u32) !surface.Images {
     for (0..side) |x| {
         if (x % 8 == 0) {
             var h = look.hair;
-            h.melanin *= @exp(0.22 * luck.floatNorm(f32));
+            h.melanin *= @exp(0.38 * luck.floatNorm(f32));
             own = if (luck.float(f32) < h.grey) @splat(0.42 + 0.2 * luck.float(f32)) else h.tint();
         }
         for (0..side) |y| {
             const t = @as(f32, @floatFromInt(y)) / @as(f32, @floatFromInt(side));
-            const color = own * splat(0.85 + 0.35 * t);
+            const color = own * splat(0.75 + 0.75 * t * t);
             inline for (0..3) |c| {
                 out.color[(y * side + x) * 4 + c] = surface.byte(surface.srgb(color[c]));
                 out.normal[(y * side + x) * 4 + c] = if (c == 2) 255 else 128;
