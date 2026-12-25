@@ -257,15 +257,16 @@ pub fn packed9995(c: V) u32 {
     const v = std.math.clamp(c, splat(0), splat(most));
     const m = @reduce(.Max, v);
     var e: i32 = if (m > 0) @max(-16, @as(i32, @intFromFloat(@floor(@log2(m))))) + 16 else 0;
-    if (@round(m / @exp2(@as(f32, @floatFromInt(e - 24)))) >= 512) e += 1;
-    const s = @exp2(@as(f32, @floatFromInt(e - 24)));
+    if (@round(m / std.math.ldexp(@as(f32, 1), e - 24)) >= 512) e += 1;
+    const s = std.math.ldexp(@as(f32, 1), e - 24);
     var o: u32 = @as(u32, @intCast(e)) << 27;
     inline for (0..3) |k| o |= @as(u32, @intFromFloat(@round(v[k] / s))) << @intCast(9 * k);
     return o;
 }
 
 pub fn unpacked9995(x: u32) V {
-    const s = @exp2(@as(f32, @floatFromInt(x >> 27)) - 24);
+    // Not `@exp2`, of which LLVM makes a call to C's `ldexpf`: the baker links no C library.
+    const s = std.math.ldexp(@as(f32, 1), @as(i32, @intCast(x >> 27)) - 24);
     return V{ @floatFromInt(x & 511), @floatFromInt(x >> 9 & 511), @floatFromInt(x >> 18 & 511) } * splat(s);
 }
 
