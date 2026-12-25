@@ -1,25 +1,28 @@
 // Integrate extinction and incident sunlight only as far as the first visible surface. The normal camera
 // history resolves the jittered, half-size march. The fourth channel is transmittance.
 import shared;
+import sky;
 import cascade;
 ConstantBuffer<View> view;
 ConstantBuffer<Basin> b;
 Texture3D<float4> light;
 SamplerState linearClamp;
-Texture2D<float4> noise;
-SamplerState wrap;
 Texture2D<float> depth;
-Texture2D<float> grid;
-Texture2D<float4> front;
-Texture3D<float4> velocity;
+Texture2D<float4> body;
+Texture2D<float4> far;
 
-// Resolve folds below the grid spacing along both the view ray and the short path to sunlight.
-float billow(float3 p) {
-    float4 r=eddy(noise,wrap,p*0.16);
-    float4 f=eddy(noise,wrap,p*0.37+r.xyz);
-    float4 n=eddy(noise,wrap,p*0.91+f.xzw+0.42*r.zxy);
-    float4 m=eddy(noise,wrap,p*2.2+1.3*n.zxy);
-    return 0.54-abs(r.x)-0.58*abs(f.y)-0.33*abs(n.z)-0.18*abs(m.x)+0.57*r.w;
+/// What one metre of the thickest spray dims.
+static const float THICK=0.3;
+
+/// The spray at `p`: how much of it there is in the grid's cells, with its edges worn into billows that go with it.
+float spray(float3 p,float3 drift) {
+    float3 uv=airUv(b,p);
+    if(any(uv<0) || any(uv>1)) return 0;
+    float body=saturate(3.2*light.SampleLevel(linearClamp,uv,0).x);
+    if(body<0.01) return 0;
+    float3 q=p+drift;
+    float lumps=0.56*billow(q/47)+0.30*billow(q.zxy/19)+0.14*billow(q.yzx/7.3);
+    return saturate((body-0.85*(1-lumps))/0.65);
 }
 
 [shader("vertex")]
@@ -31,10 +34,11 @@ float4 fs_main(float4 screen:SV_Position):SV_Target {
     float3 ray=viewRay(view,pixel);
     float3 origin=view.eye.xyz;
     int3 px=int3(int2(pixel),0);
-    float z=max(grid.Load(px),depth.Load(px));
-    float end=min(205,view.near/max(1e-6,z*dot(ray,view.ray_z.xyz)));
-    float4 surface=front.Load(int3(int2(screen.xy),0));
-    if(surface.x>0) end=lerp(end,min(end,surface.x/max(surface.y,0.0001)),smoothstep(0.015,0.23,surface.y));
+    float end=min(2.4*b.rim.z,view.near/max(1e-6,depth.Load(px)*dot(ray,view.ray_z.xyz)));
+    // As far as the falling water, where that hides what is behind it.
+    int3 near=int3(int2(screen.xy),0);
+    float at=far.Load(near).x;
+    if(at>0) end=lerp(min(end,at),end,smoothstep(0.3,0.9,body.Load(near).a));
     float plane=ray.y<0 ? b.pool.x : b.rim.w+6;
     end=min(end,(plane-origin.y)/(ray.y<0 ? min(ray.y,-0.0001) : max(ray.y,0.0001)));
     if(end<=0) return float4(0,0,0,1);
@@ -42,36 +46,30 @@ float4 fs_main(float4 screen:SV_Position):SV_Target {
     float j=0.5+0.26*(frac(52.982*frac(dot(screen.xy,float2(0.06711,0.00584)))+frac(13*b.pool.z))-0.5);
     float tr=1;
     float3 total=0;
-    float forward=pow(saturate(dot(ray,b.sun.xyz)),5);
     float3 drift=float3(-0.82,3.8,0.57)*b.pool.z;
+    float3 sunlight=sky.sun_illuminance.rgb/PI, ambient=0.8*skyIrradiance(float3(0,1,0))/PI+0.06*sunlight;
     [loop] for(float distance=j*step;distance<end && tr>0.01;distance+=step) {
         float3 p=origin+distance*ray;
-        float3 uv=airUv(b,p);
-        if(any(uv<0) || any(uv>1)) continue;
-        float4 roll=eddy(noise,wrap,(p+drift)*0.084);
-        float3 offset=(roll.xyz*6)/float3(BOX)/b.grid.z;
-        float4 data=light.SampleLevel(linearClamp,uv+offset,0);
-        if(data.x<0.0002) continue;
-        float3 flow=velocity.SampleLevel(linearClamp,uv,0).xyz;
-        float3 samplePos=p+drift-0.13*flow;
-        float shape=billow(samplePos);
-        float density=data.x*(0.10+2.45*smoothstep(0.03,0.29,shape+1.41*data.x-0.20));
-        float3 litUv=uv+offset+(b.sun.xyz*3)/float3(BOX)/b.grid.z;
-        float incidence=light.SampleLevel(linearClamp,litUv,0).x;
-        float side=billow(samplePos+1.2*b.sun.xyz);
-        float gradient=saturate(0.52+2.8*(shape-side));
-        float shade=exp(-9*incidence);
-        float scatter=1-exp(-density*min(end-distance+step*0.5,step));
-        float3 ambient=lerp(float3(0.15,0.26,0.32),float3(0.58,0.68,0.71),data.z);
-        ambient*=0.28+0.80*shade+0.17*gradient;
-        ambient+=data.w*float3(0.38,0.41,0.42);
-        float3 sun=float3(1,0.85,0.76)*(0.57+forward*0.42)*sqrt(data.y*shade)*(0.28+1.39*gradient+0.32*roll.x);
-        total+=tr*scatter*(ambient+sun);
-        tr*=1-scatter;
+        float here=spray(p,drift);
+        if(here<0.003) continue;
+        float4 data=light.SampleLevel(linearClamp,airUv(b,p),0);
+        // Its own billows dim the sun first, then the bank as the grid has it.
+        float shade=THICK*(1.2*here+2.5*spray(p+2.5*b.sun.xyz,drift)+4*spray(p+7*b.sun.xyz,drift)+0.5*data.y);
+        float above=THICK*4*spray(p+float3(0,4,0),drift);
+        float3 lit=0;
+        float share=0.24, through=1;
+        [unroll] for(int k=0;k<4;k++) {
+            lit+=share*(sunlight*exp(-through*shade)+ambient*exp(-through*above));
+            // Spray takes next to nothing of the light it throws on, so that much of it comes through a deep bank.
+            share*=0.75; through*=0.3;
+        }
+        float alpha=1-exp(-THICK*here*step);
+        total+=tr*alpha*lit;
+        tr*=1-alpha;
     }
     // Diffuse spray carried clear of the ring still veils distant reflections.
     float low=saturate(-ray.y)*min(end,100);
-    float veil=1-exp(-0.008*low);
-    total+=tr*veil*float3(0.61,0.75,0.78);
+    float veil=1-exp(-0.003*low);
+    total+=tr*veil*(0.3*sunlight+ambient);
     return float4(total,tr*(1-veil));
 }

@@ -1,4 +1,5 @@
-// More vertices per metre near the viewer, with no separate LOD seams.
+// Where the river lies and the fall starts, for the passes that march through it. More vertices per metre near the viewer,
+// with no separate LOD seams.
 import shared;
 import cascade;
 ConstantBuffer<View> view;
@@ -60,19 +61,4 @@ Point vs_main(uint vid:SV_VertexID,uint iid:SV_InstanceID) {
 }
 
 [shader("fragment")]
-float4 fs_main(Point v):SV_Target {
-    float u=v.coord.x*0.5+0.4;
-    float age=v.coord.y;
-    if(age>0.45) {
-        float4 field=river.SampleLevel(linearClamp,stripUv(u,min(159,32+127*age/b.grid.y)),0);
-        float thickness=field.x*field.y/length(float2(field.y,9.81*age));
-        float2 q=float2(u*b.rim.z*ARC,(age-b.pool.z)*b.pool.y);
-        float4 fold=rough(noise,wrap,q*float2(1.75,3.6));
-        float hole=fold.y+0.58*rough(noise,wrap,q*float2(4,12)+1.2*fold.zw).x;
-        // Thin ligaments retract faster at the Taylor-Culick speed.
-        float retreat=sqrt(0.000148/max(0.001,thickness))*age;
-        float shear=smoothstep(0.45,1.9,age)*saturate(0.56+fold.x);
-        if(thickness < retreat*(1.05+hole+shear)) discard;
-    }
-    return float4(v.coord,0,1);
-}
+float4 fs_main(Point v):SV_Target { return float4(v.coord,0,1); }

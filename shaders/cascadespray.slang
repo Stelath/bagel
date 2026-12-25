@@ -25,8 +25,8 @@ Point vs_main(uint vid:SV_VertexID) {
     if(drop.at.w<=0 || drop.velocity.w<=0 || clip.w<0.05) clip=float4(2,2,0,1);
     o.position=clip;
     o.uv=uv;
-    float sun=light.SampleLevel(linearClamp,airUv(b,p),0).y;
-    o.shade=float2(6+16*sun,0.27*min(1,drop.at.w)*radius/r);
+    float sun=exp(-0.3*light.SampleLevel(linearClamp,airUv(b,p),0).y);
+    o.shade=float2(2+16*sun,0.27*min(1,drop.at.w)*radius/r);
     return o;
 }
 

@@ -453,32 +453,35 @@ pub fn kayak(s: *Stage) !void {
 }
 
 pub fn greatFalls(s: *Stage) !void {
+    const wide = 1.6;
     s.sun(-29, 25.5, .clear);
+    // The camera's way was matched in units of `wide` metres; at that size the water falls 54 m, as long as in the film.
     s.keys = &.{
-        .{ .at = .{ 0, 4, 0 }, .pitch = -3.1, .yaw = 13, .roll = -4.4 },
-        .{ .frame = 63, .at = .{ 4.6, 5.55, -9 }, .pitch = -2.65, .yaw = 15, .roll = -3.5 },
+        .{ .at = .{ 0, 4 * wide, 0 }, .pitch = -3.1, .yaw = 13, .roll = -4.4 },
+        .{ .frame = 63, .at = .{ 4.6 * wide, 5.55 * wide, -9 * wide }, .pitch = -2.65, .yaw = 15, .roll = -3.5 },
     };
-    s.sea = .{ .level = -24, .swell = 0, .cascade = .{ .centre = .{ -73, -30 }, .radius = 85, .crest = 10, .speed = 4.2 } };
+    s.sea = .{ .level = -24 * wide, .swell = 0, .cascade = .{ .centre = .{ -73 * wide, -30 * wide }, .radius = 85 * wide, .crest = 10 * wide, .speed = 4.2 } };
     s.environment.exposure_compensation = 0.45;
     s.environment.lens.glare = 0.045;
     const Rim = struct {
         fn at(_: void, u: f32, v: f32) V {
             const a = (105 - 285 * u) * std.math.rad_per_deg;
-            const r = 86 + 1.2 * stage.hills(100 * u, v * 5) + 3 * v;
-            return .{ -73 + r * @cos(a), 8.8 - 36 * v + 0.45 * stage.noise(110 * u, v), -30 + r * @sin(a) };
+            const r = wide * (87.5 + 0.7 * stage.hills(100 * u, v * 5) + 3 * v);
+            return .{ -73 * wide + r * @cos(a), wide * (8.8 - 36 * v + 0.45 * stage.noise(110 * u, v)), -30 * wide + r * @sin(a) };
         }
         fn bank(x: f32, z: f32) f32 {
-            return 10 + 2 * stage.hills(x / 30, z / 20) - 0.01 * (z + 156) * (z + 156);
+            const back = z / wide + 156;
+            return wide * (10 + 2 * stage.hills(x / wide / 30, z / wide / 20) - 0.01 * back * back);
         }
         fn grows(x: f32, z: f32) bool {
-            return bank(x, z) > 8;
+            return bank(x, z) > 8 * wide;
         }
     };
     var stone = s.shape();
     try stone.sheet(460, 32, {}, Rim.at);
-    try stone.ground(-158, -156, 160, 64, Rim.bank);
+    try stone.ground(-158 * wide, -156 * wide, 160 * wide, 64, Rim.bank);
     _ = try s.add(.{ 0.032, 0.036, 0.025 }, stone);
-    try kit.trees(s, .broad, kit.pine, 440, -158, -156, 80, 5, Rim.bank, Rim.grows);
+    try kit.trees(s, .broad, kit.pine, 440, -158 * wide, -156 * wide, 80 * wide, 5 * wide, Rim.bank, Rim.grows);
 }
 
 pub fn forestPool(s: *Stage) !void {

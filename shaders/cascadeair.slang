@@ -42,39 +42,13 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     float2 inward=-(1.4+5*turn+1.6*n.x)*dir;
     float up=-(2.7+6.2*core+2.2*m.y)*(1-turn)+1.2*turn;
     float3 target=float3(inward.x,up,inward.y)+3*n.yzw+1.8*m.xyz;
-    // Start with an established bank of spray. Subsequent frames transport that mass and replenish
-    // it at the impact and the free surface, where the liquid parcels shed fine droplets.
-    float4 roll=eddy(noise,wrap,0.058*q+0.42*n.yzw);
-    float crest=high*(0.52+0.16*saturate(-dir.y))+10*roll.y+7*n.x+4*m.z;
-    float width=8+0.16*h+6*n.y;
-    float r=(d-0.52*h-6*roll.w)/max(3,width);
-    float body=exp(-r*r)*smoothstep(-4,2,crest-h)*smoothstep(-5,6,d);
-    float spray=core*smoothstep(4,19,fall)*smoothstep(-2,2,gap);
-    float source=wall*(body*(0.15+0.18*n.w+0.11*m.x)+spray*(0.13+0.15*m.y));
-    source*=smoothstep(-0.25,0.26,-dir.y);
-    float foot=smoothstep(11,22,fall)*smoothstep(-2,2,gap)*(1-smoothstep(5,12,gap));
-    source+=foot*wall*(0.125+0.12*roll.y+0.15*n.x)*smoothstep(-0.3,0.1,-dir.y);
-    // Flow in the inner part of the bend converges into a lower bank of dense spray.
-    float inland=smoothstep(4,19,d)*smoothstep(0,12,51-d);
-    source+=0.006*inland*smoothstep(0,4,high*0.50+14*roll.w+5*n.w-h);
-    // The spray turns with the current and thins on its way across the open pool.
-    source*=0.27+0.73*smoothstep(0.02,0.63,-dir.y);
-    // The leading edge of the impact cloud breaks into parcels. Downward motion follows
-    // the jet and the rolling edge spreads toward the centre of the pool.
-    float rim=b.rim.z*(1.832596-atan2(dir.y,dir.x));
-    float clumps=0;
-    [unroll] for(int k=0;k<2;k++) {
-        float lane=rim/12+0.5*k;
-        float4 seed=rough(noise,wrap,float2(floor(lane),14*k+3));
-        float life=frac(t*0.16+seed.z+0.27*k);
-        float weight=smoothstep(0,0.21,life)*(1-smoothstep(0.67,1,life));
-        float3 delta=float3(12*(frac(lane)-0.5),gap-1-6*life-3*seed.y,fall-8-high*0.60*life-5*seed.x);
-        float radius=4.6+1.6*n.y+0.93*m.w;
-        float shape=1-smoothstep(radius-1.8,radius+0.6,length(delta*float3(1,0.74,0.73)));
-        clumps+=weight*shape*(1-smoothstep(4.4,6,abs(delta.x)));
-    }
-    source+=wall*0.22*clumps*smoothstep(4,11,fall)*smoothstep(-0.18,0.25,-dir.y);
-    source+=0.31*hit*smoothstep(0,5,10+6*m.y-h);
+    // Spray stands before the fall as a bank, highest at the head of the bend, where the fall throws up spray from three
+    // sides, and thins out over the pool. The grid carries it on, and what lands replenishes it.
+    float4 roll=eddy(noise,wrap,0.024*q+0.3*n.yzw);
+    float away=saturate((d+6+14*roll.w)/58);
+    float top=high*(lerp(0.42,0.94,smoothstep(0.35,0.95,-dir.y))+0.30*roll.x+0.10*n.x)*(1-away*away);
+    float source=0.33*(1-0.5*away)*wall*smoothstep(0,0.3,1-max(h,0)/max(top,1))*smoothstep(-9,-2,d)*(1-smoothstep(0.7,1,away));
+    source=max(source,0.3*hit*smoothstep(0,5,10+6*m.y-h));
     if(c.y<4) {
         float2 turn=dir*(c.y<2 ? 3 : -3)*exp(-0.006*d*d);
         target=float3(turn.x,2*exp(-0.012*(d-9)*(d-9))-6*hit,turn.y)+n.xyz;
@@ -101,13 +75,18 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         float mixMass = c.y<4 ? 85 : 150;
         state.xyz=(mixMass*state.xyz+impulse)/(mixMass+mass);
         state.w+=dt*float(deposit[j+4])*(c.y<4 ? 0.001 : 0.0003);
-        // Optical depth toward the sun, cached once for all sightlines.
-        [unroll] for(int k=0;k<5;k++) shadow+=was(p+b.sun.xyz*(2+4*k)).w*4;
-    } else shadow=source*10;
+        // How much dims the sun on its way here, for all sightlines: as many metres of the thickest spray.
+        float reach=0;
+        [unroll] for(int k=0;k<5;k++) {
+            float further=4.5*(k+1)+1.4*k*k;
+            shadow+=saturate(3.2*was(p+b.sun.xyz*0.5*(reach+further)).w)*(further-reach);
+            reach=further;
+        }
+    } else shadow=30*source;
     [unroll] for(uint k=0;k<5;k++) deposit[id.x*5+k]=0;
     state.w=clamp(state.w,0,c.y<4 ? 2 : 0.45);
     float2 crossing=offset+b.sun.xz*max(b.rim.w-p.y,0)/max(b.sun.y,0.05);
     float shade=smoothstep(b.rim.z-3,b.rim.z+1,length(crossing));
     next.Store(c,state);
-    light.Store(c,float4(c.y<4 ? 0 : state.w,exp(-shadow)*(1-0.83*shade),saturate(h/high),0));
+    light.Store(c,float4(c.y<4 ? 0 : state.w,shadow+3.5*shade,saturate(h/high),0));
 }

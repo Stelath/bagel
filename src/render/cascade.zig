@@ -42,17 +42,15 @@ pub const Uniform = extern struct {
 const particles = 65536;
 const cells = 128 * 40 * 128;
 const strip = 1024 * 288;
-const Groups = struct { drops: gpu.BindGroup, air: gpu.BindGroup, flow: gpu.BindGroup, grid: gpu.BindGroup, mist: gpu.BindGroup, view: gpu.BindGroup, spray: gpu.BindGroup };
+const Groups = struct { drops: gpu.BindGroup, air: gpu.BindGroup, flow: gpu.BindGroup, grid: gpu.BindGroup, body: gpu.BindGroup, mist: gpu.BindGroup, view: gpu.BindGroup, spray: gpu.BindGroup };
 
 pub const Cascade = struct {
     liquid: ?Liquid = null,
     origin: f32 = 0,
-    volume: gpu.RenderPipeline,
-    volume_group: gpu.BindGroup = undefined,
-    front: ?gpu.Texture = null,
-    bounce: gpu.ComputePipeline,
-    bounce_groups: [2]gpu.BindGroup,
-    scattered: gpu.Texture,
+    body: gpu.ComputePipeline,
+    /// At half the picture's size: the falling water's light, and how far off it is.
+    bodies: ?[2]gpu.Texture = null,
+    half: [2]u32 = undefined,
     spectrum: [2]gpu.Texture,
     transforms: [2]gpu.ComputePipeline,
     fft_groups: [2]gpu.BindGroup,
@@ -90,15 +88,10 @@ pub const Cascade = struct {
             .bindings = &.{ .uniform, .uniform, .texture, .sampler, .texture, .sampler, .texture },
         };
         const grid = try d.createRenderPipeline(desc);
-        desc.module = try d.createShaderModule(@embedFile("shaders/cascadevolume"));
-        desc.color_format = .rgba16_float;
-        desc.depth = null;
-        desc.bindings = &.{ .uniform, .uniform, .texture, .sampler, .texture, .texture };
-        const front = try d.createRenderPipeline(desc);
         desc.module = try d.createShaderModule(@embedFile("shaders/cascademist"));
         desc.color_format = .rgba16_float;
         desc.depth = null;
-        desc.bindings = &.{ .uniform, .uniform, .texture, .sampler, .texture, .sampler, .texture, .texture, .texture, .texture };
+        desc.bindings = &.{ .uniform, .uniform, .texture, .sampler, .texture, .texture, .texture, .uniform, .texture, .sampler };
         const mist = try d.createRenderPipeline(desc);
         desc.module = try d.createShaderModule(@embedFile("shaders/cascadeview"));
         desc.depth = .{ .compare = .always, .write = true };
@@ -111,18 +104,13 @@ pub const Cascade = struct {
         const uniform = try d.createBuffer(.{ .size = @sizeOf(Uniform), .usage = .{ .uniform = true, .copy_dst = true } });
         const air = [2]gpu.Texture{ try d.createTexture(volume), try d.createTexture(volume) };
         const light = try d.createTexture(volume);
-        const scattered = try d.createTexture(volume);
-        const bounce = try compute(d, @embedFile("shaders/cascadebounce"), &.{ .texture, .image }, &.{});
         const modes: gpu.TextureDesc = .{ .width = 128, .height = 128, .format = .rgba16_float, .usage = .{ .sampled = true, .storage = true } };
         const spectrum = [2]gpu.Texture{ try d.createTexture(modes), try d.createTexture(modes) };
         const rows = try compute(d, @embedFile("shaders/cascadefft"), &.{ .uniform, .image }, &.{});
         const columns = try compute(d, @embedFile("shaders/cascadefft_column"), &.{ .uniform, .texture, .image }, &.{});
         return .{
-            .volume = front,
+            .body = try compute(d, @embedFile("shaders/cascadevolume"), &.{ .uniform, .uniform, .texture, .sampler, .texture, .sampler, .texture, .texture, .texture, .image, .image }, &.{ .uniform, .texture, .sampler }),
             .light = light,
-            .scattered = scattered,
-            .bounce = bounce,
-            .bounce_groups = .{ try d.createBindGroup(bounce, &.{ .{ .texture = light }, .{ .texture = scattered } }), try d.createBindGroup(bounce, &.{ .{ .texture = scattered }, .{ .texture = light } }) },
             .spectrum = spectrum,
             .transforms = .{ rows, columns },
             .fft_groups = .{ try d.createBindGroup(rows, &.{ .{ .buffer = uniform }, .{ .texture = spectrum[0] } }), try d.createBindGroup(columns, &.{ .{ .buffer = uniform }, .{ .texture = spectrum[0] }, .{ .texture = spectrum[1] } }) },
@@ -146,14 +134,14 @@ pub const Cascade = struct {
     pub fn forget(self: *Cascade, d: *gpu.Device) void {
         if (self.fog) |fog| d.destroyTexture(fog);
         self.fog = null;
-        if (self.front) |front| d.destroyTexture(front);
-        self.front = null;
+        if (self.bodies) |bodies| for (bodies) |t| d.destroyTexture(t);
+        self.bodies = null;
     }
 
     pub fn deinit(self: *Cascade, d: *gpu.Device) void {
         self.forget(d);
         if (self.liquid) |*l| l.deinit(d);
-        for (self.air ++ self.river ++ self.spectrum ++ .{ self.light, self.scattered }) |t| d.destroyTexture(t);
+        for (self.air ++ self.river ++ self.spectrum ++ .{self.light}) |t| d.destroyTexture(t);
         for ([_]gpu.Buffer{ self.uniform, self.drops, self.deposits, self.projection.buffer }) |b| d.destroyBuffer(b);
     }
 
@@ -163,8 +151,11 @@ pub const Cascade = struct {
         if (self.fog == null) {
             const fog = try d.createTexture(.{ .width = (size[0] + 1) / 2, .height = (size[1] + 1) / 2, .format = .rgba16_float, .usage = .{ .sampled = true, .render_target = true } });
             errdefer d.destroyTexture(fog);
-            const front = try d.createTexture(.{ .width = (size[0] + 1) / 2, .height = (size[1] + 1) / 2, .format = .rgba16_float, .usage = .{ .sampled = true, .render_target = true } });
-            errdefer d.destroyTexture(front);
+            const half: gpu.TextureDesc = .{ .width = (size[0] + 1) / 2, .height = (size[1] + 1) / 2, .format = .rgba16_float, .usage = .{ .sampled = true, .storage = true } };
+            const body = try d.createTexture(half);
+            errdefer d.destroyTexture(body);
+            const far = try d.createTexture(half);
+            errdefer d.destroyTexture(far);
             const R = gpu.Resource;
             const u = R{ .buffer = self.uniform };
             const v = R{ .buffer = r.view_buffer };
@@ -176,8 +167,9 @@ pub const Cascade = struct {
             const deposits = R{ .buffer = self.deposits };
             const drops = R{ .buffer = self.drops };
             const lit = R{ .texture = self.light };
-            self.volume_group = try d.createBindGroup(self.volume, &.{ v, u, liquid, linear, .{ .texture = t.grid }, .{ .texture = depth } });
             const seen = [_]R{ .{ .texture = depth }, .{ .texture = t.grid } };
+            const fallen = [_]R{ .{ .texture = body }, .{ .texture = far } };
+            const lights = r.sky.resources()[0..3].*;
             for (&self.groups, 0..) |*g, i| {
                 const old = R{ .texture = self.river[1 - i] };
                 const air = R{ .texture = self.air[0] };
@@ -188,13 +180,15 @@ pub const Cascade = struct {
                     .air = try d.createBindGroup(self.air_step, &([_]R{ u, air, linear } ++ noise ++ .{ deposits, now, lit })),
                     .flow = try d.createBindGroup(self.flow_step, &([_]R{ u, old, linear } ++ noise ++ .{ air, deposits, R{ .texture = self.river[i] }, waves })),
                     .grid = try d.createBindGroup(self.grid, &(field ++ .{waves})),
-                    .mist = try d.createBindGroup(self.mist, &([_]R{ v, u, lit, linear } ++ noise ++ seen ++ .{ R{ .texture = front }, air })),
-                    .view = try d.createBindGroup(self.view, &(field ++ seen ++ .{ R{ .texture = t.moved }, R{ .texture = scene }, R{ .texture = fog }, R{ .texture = front }, liquid, waves, air } ++ r.sky.resources()[0..3].*)),
+                    .body = try d.createBindGroup(self.body, &([_]R{ v, u, liquid, linear } ++ noise ++ .{R{ .texture = self.river[i] }} ++ seen ++ fallen ++ lights)),
+                    .mist = try d.createBindGroup(self.mist, &([_]R{ v, u, lit, linear, R{ .texture = depth } } ++ fallen ++ lights)),
+                    .view = try d.createBindGroup(self.view, &(field ++ seen ++ .{ R{ .texture = t.moved }, R{ .texture = scene }, R{ .texture = fog } } ++ fallen ++ .{ waves, air } ++ lights)),
                     .spray = try d.createBindGroup(self.spray, &.{ v, u, drops, .{ .texture = t.depth }, lit, linear, .{ .texture = fog } }),
                 };
             }
             self.fog = fog;
-            self.front = front;
+            self.bodies = .{ body, far };
+            self.half = .{ half.width, half.height };
         }
         const across = std.math.clamp((size[0] + 31) / 32, 32, 128);
         d.writeBuffer(sea.args, 0, std.mem.asBytes(&[5]u32{ 6 * 16 * 16, across * 10, 0, 0, 0 }));
@@ -217,7 +211,6 @@ pub const Cascade = struct {
         flow.run(frame, r, "falls spray", self.particles_step, g.drops, particles / 64);
         flow.run(frame, r, "falls impact", self.air_step, g.air, cells / 64);
         self.projection.draw(frame, r, cells, "falls pressure");
-        for (self.bounce_groups) |group| flow.run(frame, r, "mist bounce", self.bounce, group, cells / 64);
         flow.run(frame, r, "falls flow", self.flow_step, g.flow, strip / 64);
     }
 
@@ -231,12 +224,7 @@ pub const Cascade = struct {
         grid.setIndexBuffer(sea.indices);
         grid.drawIndexedIndirect(sea.args, 0);
         grid.end();
-        r.label("liquid surface");
-        var volume = frame.beginRenderPass(.{ .color = .{ .texture = self.front.? } });
-        volume.setPipeline(self.volume);
-        volume.setBindGroup(self.volume_group);
-        volume.draw(3, 1);
-        volume.end();
+        flow.run(frame, r, "falling water", self.body, g.body, (self.half[0] * self.half[1] + 63) / 64);
         r.label("falls mist");
         var mist = frame.beginRenderPass(.{ .color = .{ .texture = self.fog.? } });
         mist.setPipeline(self.mist);

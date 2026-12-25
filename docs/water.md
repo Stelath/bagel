@@ -62,9 +62,9 @@ A world with a large waterfall can use the plunge pool in place of the open sea 
 
 ```zig
 try app.setSea(.{
-    .level = -24,
+    .level = -38,
     .swell = 0,
-    .cascade = .{ .centre = .{ -73, -30 }, .radius = 85, .crest = 10, .speed = 4.2 },
+    .cascade = .{ .centre = .{ -117, -48 }, .radius = 136, .crest = 16, .speed = 4.2 },
 });
 ```
 
@@ -74,7 +74,8 @@ Distances are metres. The speed is the river's horizontal speed in metres per se
 - [liquid.zig](../src/render/liquid.zig) places a band around the visible bend at the start of a shot. [cascadeflip](../shaders/cascadeflip.slang) moves 393,216 particles in arc length, downward distance and inward distance. It blends the grid velocity change (FLIP) with the interpolated velocity (PIC). Each particle transfers mass and momentum to eight neighbours. The 384 × 112 × 56 grid stores velocities weighted by mass. [cascademass](../shaders/cascademass.slang) compacts occupied cells into an indirect dispatch. [cascadepressure](../shaders/cascadepressure.slang) solves pressure in that list with atmospheric pressure at free surfaces. Particle impacts feed the plunge pool.
 - [cascadefft](../shaders/cascadefft.slang) synthesizes elevation and vertical velocity from a directional spectrum in two 128-point inverse transforms. The moving core carries that field. Shorter gravity-capillary waves stretch with the jet.
 - [cascadedrops](../shaders/cascadedrops.slang) tracks 65,536 secondary parcels. Fine drops become mist. Larger ones can hit the lens, rebound, or entrain bubbles. [cascadeair](../shaders/cascadeair.slang) advects velocity and density on a 128 × 40 × 128 grid. Four layers lie below the pool. [flowpress](../shaders/flowpress.slang) projects air and submerged flow separately. The spray descends beside the jet, then spreads over the pool. Bubbles rise through water and drain as wet foam.
-- [cascadegrid](../shaders/cascadegrid.slang) concentrates geometry around the eye. [cascadevolume](../shaders/cascadevolume.slang) integrates the 3D liquid density along the view ray and towards the sun. [cascadebounce](../shaders/cascadebounce.slang) gathers two additional scattering orders from neighbouring cells. [cascademist](../shaders/cascademist.slang) integrates extinction and scattered light up to the liquid. [cascadeview](../shaders/cascadeview.slang) shades the water at scene resolution, using the density gradient for surface normals. [cascadespray](../shaders/cascadespray.slang) adds visible drops.
+- [cascadevolume](../shaders/cascadevolume.slang) draws the falling water as what it is, a deep body of water and air, not a surface: it marches through it at half the picture's size. The liquid's cells fill the body where they are simulated and the strip's sheet fills it along the rest of the rim. Rounded lumps ride down with the water, drawn out as it speeds up, and push the body out or hollow it. The same body dims the sun and the open sky, so folds shade one another, and light thrown on many times takes the water's colour in the hollows.
+- [cascademist](../shaders/cascademist.slang) marches through the spray, whose billows fall with it, as far as the water it hides. The air's grid keeps how much spray stands towards the sun. [cascadegrid](../shaders/cascadegrid.slang) finds the river above the lip and where the water starts, [cascadeview](../shaders/cascadeview.slang) draws the pool and the river and lays the water and the spray over them, and [cascadespray](../shaders/cascadespray.slang) adds visible drops.
 - The local solver approximates the curved band as a Cartesian grid. It uses a collocated pressure stencil with a fixed iteration count. Pressure work is sparse, while storage is dense. The model retains a guided core and a prescribed lip outside and behind the band. The pool is a height field. It does not support arbitrary mesh collision, underwater cameras or a free ocean surface. The volume passes use half width and height with the engine's normal temporal antialiasing.
 
 In the built trailer directory, use `./trailer --bench --view 17 --size 2560x1440 --quality native --passes` for timing. Use `./trailer --film 1103 --sequence 64 --hold x --size 2560x1440 --quality native --frame falls.ppm` for the moving camera. Frame export includes readback and file I/O and should be timed separately.
