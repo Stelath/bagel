@@ -823,6 +823,18 @@ pub const Device = struct {
         self.endUpload() catch {};
     }
 
+    pub fn destroyBuffer(self: *Device, buffer: Buffer) void {
+        // What was written to it may still wait to be copied, and an in-flight frame may still use it.
+        self.flushPendingSync();
+        self.waitAll();
+        for (self.owned.items, 0..) |obj, i| if (obj == .buffer and obj.buffer == buffer.handle) {
+            destroy(self.device, self.owned.orderedRemove(i));
+            // `createBuffer` put its memory just before it.
+            destroy(self.device, self.owned.orderedRemove(i - 1));
+            return;
+        };
+    }
+
     pub fn destroyTexture(self: *Device, texture: Texture) void {
         // An in-flight frame may still use it.
         self.waitAll();

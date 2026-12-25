@@ -130,7 +130,7 @@ pub fn build(b: *std.Build) void {
     const meshoptimizer_lib = meshoptimizer(b, b); // before the loop, so both packages are fetched in one pass
     const engine_parts = partsModule(b, &.{}, .{});
     // The shared-struct test compares Zig layouts with slangc's reflection for every format.
-    for ([_][]const u8{ "cull", "select", "visibility", "resolve", "tone", "blur", "atmosphere", "skyprobe", "terrain", "marks", "pyramid", "voxel", "terrainshadow", "taa", "canopy", "gi", "roomlight", "water", "sea", "livesides", "falls", "glass", "grassgen" }) |name| for ([_]Gpu{ .metal, .vulkan, .webgpu }) |gpu| {
+    for ([_][]const u8{ "cull", "select", "visibility", "resolve", "tone", "blur", "atmosphere", "skyprobe", "terrain", "marks", "pyramid", "voxel", "terrainshadow", "taa", "canopy", "gi", "roomlight", "water", "sea", "livesides", "falls", "glass", "grassgen", "grainborn", "grainfly", "flowstep", "packpress" }) |name| for ([_]Gpu{ .metal, .vulkan, .webgpu }) |gpu| {
         const slangc, _ = slangCompile(b, b, name, gpu, null, engine_parts) orelse return;
         slangc.addArg("-reflection-json");
         const json = slangc.addOutputFileArg(b.fmt("{s}.json", .{name}));
@@ -486,7 +486,7 @@ fn addWeb(
 }
 
 /// The engine's shaders, each embedded as "shaders/<name>" in the active backend's format.
-const shaders = [_][]const u8{ "cull", "mesh", "select", "visibility", "resolve", "tone", "eyes", "eyeregions", "reference", "furnace", "sampling", "atmosphere", "skylight", "skyprobe", "terrain", "marks", "heightprobe", "pyramid", "far", "voxel", "depthprobe", "volumeprobe", "terrainshadow", "shadowlayer", "shadowstill", "nearshadow", "taa", "canopy", "gibuild", "giinject", "gi", "folds", "giprobe", "irradiance", "roombuild", "roomlight", "roomsmooth", "lookouts", "meter", "water", "sea", "seagrid", "seabands", "livebed", "livestep", "livesides", "livedeep", "livesmooth", "livefoam", "livespray", "spray", "livelay", "liveclear", "liveshape", "livestill", "watercopy", "waterprobe", "falls", "panes", "glass", "grassgen", "grass", "contact", "grasslight", "weatherprobe", "glare", "glaresun", "blur", "blurtiles", "blurgather", "smear" };
+const shaders = [_][]const u8{ "cull", "mesh", "select", "visibility", "resolve", "tone", "eyes", "eyeregions", "reference", "furnace", "sampling", "atmosphere", "skylight", "skyprobe", "terrain", "marks", "heightprobe", "pyramid", "far", "voxel", "depthprobe", "volumeprobe", "grainprobe", "terrainshadow", "shadowlayer", "shadowstill", "nearshadow", "taa", "canopy", "gibuild", "giinject", "gi", "folds", "giprobe", "irradiance", "roombuild", "roomlight", "roomsmooth", "lookouts", "meter", "water", "sea", "seagrid", "seabands", "livebed", "livestep", "livesides", "livedeep", "livesmooth", "livefoam", "livespray", "spray", "grainborn", "grainempty", "grainfly", "grainclear", "graindraw", "grainlarge", "grainlay", "veilclear", "flowstep", "flowpress", "flowlight", "flowfrost", "packtiles", "packpress", "packflow", "packshape", "packdraw", "packtake", "packlift", "packprobe", "livelay", "liveclear", "liveshape", "livestill", "watercopy", "waterprobe", "falls", "panes", "glass", "grassgen", "grass", "contact", "grasslight", "weatherprobe", "glare", "glaresun", "blur", "blurtiles", "blurgather", "smear" };
 
 /// slangc's target name and the output extension for each backend.
 const shader_formats = std.EnumArray(Gpu, [2][]const u8).init(.{
@@ -510,6 +510,19 @@ const variants = [_]Variant{
     .{ .name = "glass", .suffix = "_weather", .defines = &.{"WEATHER"} },
     .{ .name = "sea", .suffix = "_weather", .defines = &.{"WEATHER"} },
     .{ .name = "spray", .suffix = "_weather", .defines = &.{"WEATHER"} },
+    .{ .name = "graindraw", .suffix = "_weather", .defines = &.{"WEATHER"} },
+    .{ .name = "grainlarge", .suffix = "_front", .defines = &.{"FRONT"} },
+    .{ .name = "flowpress", .suffix = "_first", .defines = &.{"FIRST"} },
+    .{ .name = "flowpress", .suffix = "_turn", .defines = &.{"TURN"} },
+    .{ .name = "flowpress", .suffix = "_last", .defines = &.{"LAST"} },
+    .{ .name = "packtiles", .suffix = "_list", .defines = &.{"LIST"} },
+    .{ .name = "packflow", .suffix = "_move", .defines = &.{"MOVE"} },
+    .{ .name = "packpress", .suffix = "_throw", .defines = &.{"THROW"} },
+    .{ .name = "packtake", .suffix = "_landed", .defines = &.{"LANDED"} },
+    .{ .name = "packshape", .suffix = "_clear", .defines = &.{"CLEAR"} },
+    .{ .name = "packdraw", .suffix = "_weather", .defines = &.{"WEATHER"} },
+    .{ .name = "flowlight", .suffix = "_weather", .defines = &.{"WEATHER"} },
+    .{ .name = "flowfrost", .suffix = "_weather", .defines = &.{"WEATHER"} },
     .{ .name = "gi", .suffix = "_weather", .defines = &.{"MEAN_CLOUDS"} },
     // With light indoors (src/render/rooms.zig): the gather that reads it, and the passes that build it, by what they bind.
     .{ .name = "gi", .suffix = "_rooms", .defines = &.{ "MEAN_CLOUDS", "ROOMS" } },
@@ -522,6 +535,7 @@ const variants = [_]Variant{
     .{ .name = "roombuild", .suffix = "_fill", .defines = &.{"FILL"} },
     .{ .name = "seabands", .suffix = "_fine", .defines = &.{"FINE"} },
     .{ .name = "volumeprobe", .suffix = "_read", .defines = &.{"READ"} },
+    .{ .name = "grainprobe", .suffix = "_take", .defines = &.{"TAKE"} },
     .{ .name = "nearshadow", .suffix = "_folds", .defines = &.{"FOLDS"} },
     .{ .name = "lookouts", .suffix = "_place", .defines = &.{"PLACE"} },
     .{ .name = "lookouts", .suffix = "_look", .defines = &.{ "LOOK", "MEAN_CLOUDS" } },

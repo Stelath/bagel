@@ -45,7 +45,8 @@
 //!
 //! Then the water's: watertest.zig's checks, on a stream of its own.
 //!
-//! Then the weather's: weathertest.zig's checks, on a ground of its own.
+//! Then the weather's: weathertest.zig's checks, on a ground of its own; and graintest.zig's, of grains other shaders bear;
+//! and packtest.zig's, of ploughed ground.
 //!
 //! When the game has a world, grasstest.zig's checks of grass on its ground, after the anti-aliasing's; and with a
 //! baked mesh too, worldtest.zig's checks of the world, last.
@@ -71,6 +72,8 @@ const GrassTest = @import("grasstest.zig").GrassTest;
 const ShadowTest = @import("shadowtest.zig").ShadowTest;
 const DepthTest = @import("depthtest.zig").DepthTest;
 const VolumeTest = @import("volumetest.zig").VolumeTest;
+const GrainTest = @import("graintest.zig").GrainTest;
+const PackTest = @import("packtest.zig").PackTest;
 const TaaTest = @import("taatest.zig").TaaTest;
 const GiTest = @import("gitest.zig").GiTest;
 const RoomTest = @import("roomtest.zig").RoomTest;
@@ -414,6 +417,8 @@ pub const SelfTest = struct {
     weather_test: ?*WeatherTest = null,
     /// On the heap, as the water's and the weather's: it holds two renderers. Null without a baked mesh.
     wind_test: ?*WindTest = null,
+    grain_test: ?*GrainTest = null,
+    pack_test: ?PackTest = null,
     /// The checks of what compute writes, before all others; null once done.
     volume_test: ?VolumeTest = null,
     /// The checks of depth arrays, after it; null once done.
@@ -483,6 +488,10 @@ pub const SelfTest = struct {
             };
         }
         try renderer.addInstances(allocator, box, instances);
+        // Freed with a write still to be copied: nothing after it may notice.
+        const passing = try device.createBuffer(.{ .size = 256, .usage = .{ .storage = true, .copy_dst = true } });
+        device.writeBuffer(passing, 0, &@as([256]u8, @splat(1)));
+        device.destroyBuffer(passing);
 
         self.material_renderer = try render.Renderer.init(device);
         const material_renderer = &self.material_renderer;
@@ -532,6 +541,10 @@ pub const SelfTest = struct {
         errdefer allocator.destroy(water_test);
         water_test.* = try WaterTest.init(allocator, device);
         self.water_test = water_test;
+        const grain_test = try allocator.create(GrainTest);
+        errdefer allocator.destroy(grain_test);
+        grain_test.* = try GrainTest.init(device);
+        self.grain_test = grain_test;
         const weather_test = try allocator.create(WeatherTest);
         errdefer allocator.destroy(weather_test);
         weather_test.* = try WeatherTest.init(allocator, device);
@@ -618,6 +631,10 @@ pub const SelfTest = struct {
         }
         if (self.wind_test) |t| {
             t.deinit();
+            self.allocator.destroy(t);
+        }
+        if (self.grain_test) |t| {
+            t.deinit(self.allocator);
             self.allocator.destroy(t);
         }
         if (self.far_test) |*t| t.deinit();
@@ -740,6 +757,19 @@ pub const SelfTest = struct {
             t.deinit();
             self.allocator.destroy(t);
             self.wind_test = null;
+            return null;
+        };
+        if (self.step == .done) if (self.grain_test) |t| {
+            const passed = try (if (self.pack_test) |*p| p.frame(self.allocator) else t.frame(self.allocator)) orelse return null;
+            self.failed = self.failed or !passed;
+            if (self.pack_test == null and @import("build_options").gpu != .webgpu) {
+                self.pack_test = try PackTest.init(self.device, self.allocator, &t.renderer);
+                return null;
+            }
+            self.pack_test = null;
+            t.deinit(self.allocator);
+            self.allocator.destroy(t);
+            self.grain_test = null;
             return null;
         };
         if (self.step == .done) if (self.world_test) |*w| return if (try w.frame()) |passed| passed and !self.failed else null;
