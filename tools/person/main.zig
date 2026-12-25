@@ -37,7 +37,8 @@ pub fn main(init: std.process.Init) !void {
     for (body.points) |*p| p.*[1] -= floor;
     for (&body.eyes) |*e| e.middle[1] -= floor;
 
-    var all = try (Surface{ .points = body.points, .regions = body.regions, .quads = body.quads, .uvs = body.uvs }).finer(gpa);
+    const coarse = try (Surface{ .points = body.points, .regions = body.regions, .quads = body.quads, .uvs = body.uvs }).finer(gpa);
+    var all = try coarse.finer(gpa);
     var rims: [2][]V = undefined;
     for (&rims, body.eyes) |*r, e| r.* = try person.hair.lids(gpa, all, e);
     try all.soften(gpa, 4);
@@ -51,7 +52,15 @@ pub fn main(init: std.process.Init) !void {
         t.* = .{ o[0] * 2, o[1] * 2 };
     };
     face.uvs = larger;
-    const rest = try all.only(gpa, eyes, onBody);
+    var rest = try all.only(gpa, eyes, onBody);
+    // They share their points with `all`.
+    try person.folds.fold(gpa, face, look.age);
+    try all.findNormals(gpa);
+    try person.folds.open(gpa, &all, body.eyes);
+    for ([_]*Surface{ &face, &rest }) |s| {
+        s.normals = all.normals;
+        s.open = all.open;
+    }
 
     var mesh: material.Mesh = .{ .gpa = gpa };
     try add(&mesh, "face", face);
@@ -60,7 +69,7 @@ pub fn main(init: std.process.Init) !void {
     const grower: person.hair.Grower = try .init(&mesh, look, face, eyes, luck);
     try grower.head();
     for (rims, body.eyes) |rim, e| try grower.lashes(e, rim);
-    try add(&mesh, "shirt", try shirt(gpa, all, eyes));
+    try add(&mesh, "shirt", try shirt(gpa, coarse, eyes));
     try mesh.write(io, to, "person", &.{"hair"});
 
     const Painter = person.skin.Painter;
@@ -70,7 +79,7 @@ pub fn main(init: std.process.Init) !void {
     try write(gpa, io, to, "hair", try person.hair.paint(gpa, look, 512), .{ .hair = 1, .specular = 0.12 });
 }
 
-const skin: baked.Finish = .{ .skin = .{ 0.5, 0.2, 0.12 }, .skin_depth = 0.05, .specular = 0.8 };
+const skin: baked.Finish = .{ .skin = .{ 0.5, 0.175, 0.09 }, .skin_depth = 0.05, .specular = 0.8 };
 
 fn onHead(_: void, s: Surface, i: usize) bool {
     for (s.uvs[i]) |uv| if (uv[0] > 0.4985 or uv[1] > 0.4985) return false;
@@ -79,7 +88,10 @@ fn onHead(_: void, s: Surface, i: usize) bool {
 
 /// shortcut: people end at the waist, until they have more to wear than a shirt.
 fn onBody(eyes: V, s: Surface, i: usize) bool {
-    return !onHead({}, s, i) and s.points[s.quads[i][0]][1] > eyes[1] - 0.6;
+    if (onHead({}, s, i)) return false;
+    const p = s.points[s.quads[i][0]];
+    // Nor what the shirt hides.
+    return p[1] > eyes[1] - 0.6 and (below(eyes, p) < 0.02 or @abs(p[0]) > 0.33);
 }
 
 /// Metres outside the neckline: a ring about the neck, lower in front.
@@ -157,7 +169,11 @@ fn write(gpa: std.mem.Allocator, io: std.Io, to: std.Io.Dir, name: []const u8, i
     var dir = try to.createDirPathOpen(io, name, .{});
     defer dir.close(io);
     inline for (.{ "color", "normal", "roughness" }) |image| try dir.writeFile(io, .{ .sub_path = image ++ ".png", .data = try material.png(gpa, @field(images, image)) });
-    if (@reduce(.Max, @as(@Vector(3, f32), finish.skin)) > 0) try dir.writeFile(io, .{ .sub_path = "finish.png", .data = try material.png(gpa, images.mask) });
+    if (@reduce(.Max, @as(@Vector(3, f32), finish.skin)) > 0) {
+        try dir.writeFile(io, .{ .sub_path = "finish.png", .data = try material.png(gpa, images.mask) });
+        // Skin is no metal: `bagel.people` reads there how much of the light about it a fold shuts out.
+        try dir.writeFile(io, .{ .sub_path = "metal.png", .data = try material.png(gpa, images.shut) });
+    }
     const about: baked.Made = .{ .size = .{ 1, 1 }, .finish = finish };
     try dir.writeFile(io, .{ .sub_path = "material.json", .data = try std.json.Stringify.valueAlloc(gpa, about, .{}) });
 }

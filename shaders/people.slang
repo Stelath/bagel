@@ -12,6 +12,8 @@ static bool is_skin = false;
 static bool is_hair = false;
 static float3 strand = 0;
 static float thin = 0;
+/// Of the sky over the skin, what its folds leave: nostrils, lids and lips are finer than shadows and the light about are.
+static float kept = 1;
 /// The share of a hair's shine that reaches it and leaves past the hairs about it, which are finer than shadows are.
 static float free = 1;
 /// How much of a coat as smooth as an eye's, and its normal.
@@ -26,7 +28,12 @@ struct People<Base : ISurface> : ISurface {
     override static void prepare(inout Surface s, Material m, float mask, float3 smooth) {
         is_hair = m.vary.z == 2;
         is_skin = m.vary.z == 0 && any(m.skin.rgb > 0);
-        if (is_skin) thin = m.glow.w > 0 ? mask : 0;
+        if (is_skin) {
+            thin = m.glow.w > 0 ? mask : 0;
+            // Skin is no metal: tools/person writes there what its folds shut out.
+            kept = 1 - s.metallic;
+            s.metallic = 0;
+        }
         else if (is_hair) {
             // A hair's normals point along it. It faces whoever looks at it.
             strand = smooth;
@@ -56,7 +63,9 @@ struct People<Base : ISurface> : ISurface {
         if (is_hair) return hairSends(s.base_color, s.roughness, strand, light.to, v, light.seen) * light.colour;
         if (!is_skin) return Layered<Base>.respond(s, light, v, gloss);
         float n_dot_l = dot(s.normal, light.to);
-        float3 sent = s.base_color * max(n_dot_l, 0) / PI;
+        // A fold is a cone open to the sky as far as `kept` says, and light from outside it stays out (Chan 2018).
+        float in_reach = saturate(dot(s.round, light.to) + 2 * kept * kept);
+        float3 sent = s.base_color * max(n_dot_l, 0) * in_reach / PI;
         // What comes through is red with the blood it passed.
         sent += thin * float3(0.30, 0.045, 0.018) * saturate(0.25 - 0.75 * n_dot_l) / PI;
         sent *= light.colour;
@@ -68,7 +77,7 @@ struct People<Base : ISurface> : ISurface {
             float tight = 0.36 * broad;
             float lobes = 0.8 * distributionGGX(n_dot_h, broad) * visibilitySmithGGX(n_dot_v, n_dot_l, broad)
                 + 0.2 * distributionGGX(n_dot_h, tight) * visibilitySmithGGX(n_dot_v, n_dot_l, tight);
-            float3 shine = lobes * fresnelSchlick(saturate(dot(v, h)), SKIN_F0) * gloss * light.colour * n_dot_l;
+            float3 shine = lobes * fresnelSchlick(saturate(dot(v, h)), SKIN_F0) * gloss * in_reach * light.colour * n_dot_l;
             mirrored += dot(shine, float3(1.0 / 3));
             sent += shine;
         }
@@ -86,9 +95,9 @@ struct People<Base : ISurface> : ISurface {
         }
         if (!is_skin) return Layered<Base>.respondAround(s, around, v, gloss);
         float n_dot_v = max(dot(s.normal, v), 1e-4);
-        float3 shine = specularAlbedo(SKIN_F0, s.roughness, n_dot_v) * gloss * around.open / PI;
+        float3 shine = specularAlbedo(SKIN_F0, s.roughness, n_dot_v) * gloss * kept * around.open / PI;
         mirrored += dot(shine, float3(1.0 / 3));
-        return s.base_color * around.light / PI + shine;
+        return s.base_color * inFold(kept, s.base_color) * around.light / PI + shine;
     }
 
     override static float3 respondFar(Far f, float3 v) { return Base.respondFar(f, v); }

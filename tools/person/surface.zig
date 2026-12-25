@@ -10,6 +10,8 @@ pub const Surface = struct {
     points: []V,
     regions: []Region,
     normals: []V = &.{},
+    /// Of the sky over each point, the share that nothing near it shuts out (folds.zig).
+    open: []f32 = &.{},
     quads: []const [4]u32,
     /// From the image's top left.
     uvs: []const [4][2]f32,
@@ -121,12 +123,12 @@ fn middleOf(a: [2]f32, b: [2]f32) [2]f32 {
 }
 
 /// Where a texel lies.
-pub const Place = struct { p: V, n: V, uv: [2]f32, region: Region };
-/// What it has there: `height` in metres over the mesh; `mask` is the red of the roughness image.
-pub const Texel = struct { color: V, height: f32, roughness: f32, mask: f32 = 1 };
+pub const Place = struct { p: V, n: V, uv: [2]f32, region: Region, open: f32 = 1 };
+/// What it has there: `height` in metres over the mesh; `mask` is the red of the roughness image, and `shut` its blue.
+pub const Texel = struct { color: V, height: f32, roughness: f32, mask: f32 = 1, shut: f32 = 0 };
 
 /// RGBA images, as tools/material's `png` takes them.
-pub const Images = struct { color: []u8, normal: []u8, roughness: []u8, mask: []u8 };
+pub const Images = struct { color: []u8, normal: []u8, roughness: []u8, mask: []u8, shut: []u8 };
 
 pub fn blank(gpa: std.mem.Allocator, side: u32) !Images {
     var out: Images = undefined;
@@ -179,6 +181,10 @@ pub fn paint(gpa: std.mem.Allocator, s: Surface, side: u32, painter: anytype) !I
                         for (&place.uv, uv[c]) |*o, v| o.* += v * by_;
                         for (&place.region, surface.regions[q[c]]) |*o, v| o.* += v * by_;
                     }
+                    if (surface.open.len > 0) {
+                        place.open = 0;
+                        for (k, w) |c, by_| place.open += surface.open[q[c]] * by_;
+                    }
                     place.n = vec.unit(place.n);
                     to[i] = by.at(place);
                 };
@@ -217,6 +223,7 @@ pub fn paint(gpa: std.mem.Allocator, s: Surface, side: u32, painter: anytype) !I
             out.normal[i * 4 + c] = byte(normal[c] * 0.5 + 0.5);
             out.roughness[i * 4 + c] = byte(t.roughness);
             out.mask[i * 4 + c] = byte(t.mask);
+            out.shut[i * 4 + c] = byte(t.shut);
         }
     };
     // The islands run over their edges, for the smaller levels of the images.

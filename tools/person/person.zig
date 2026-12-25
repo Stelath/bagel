@@ -13,6 +13,7 @@ pub const surface = @import("surface.zig");
 pub const skin = @import("skin.zig");
 pub const eye = @import("eye.zig");
 pub const hair = @import("hair.zig");
+pub const folds = @import("folds.zig");
 
 pub const Look = struct {
     /// Which of all the people with these numbers.
@@ -79,5 +80,5 @@ pub const Look = struct {
 };
 
 test {
-    _ = .{ vec, model, surface, skin, eye, hair };
+    _ = .{ vec, model, surface, skin, eye, hair, folds };
 }

@@ -1,0 +1,264 @@
+//! What the head model leaves out, whose points lie 2.6 mm apart: the folds of the lids, nose, mouth and cheeks, and the bones
+//! and cords that show under the skin. Each is a stroke over the face in its image, as in skin.zig, and pushes the skin in or
+//! out about it by true distances. Then how much of the open each place sees.
+
+const std = @import("std");
+const vec = @import("vec.zig");
+const model = @import("model.zig");
+const surface = @import("surface.zig");
+const V = vec.V;
+const Spot = @import("skin.zig").Spot;
+const smooth = vec.smooth;
+const splat = vec.splat;
+
+/// A valley `deep` at its middle and gone at twice `wide`, or a ridge below 0. The skin rises by `lip` beside it, above it as the
+/// stroke goes out from the face's middle. All in metres. It is as deep at `age` as it says, and less before.
+const Stroke = struct { path: []const Spot, wide: f32, deep: f32, lip: f32 = 0, age: f32 = 0, ends: f32 = 0.2 };
+const strokes = [_]Stroke{
+    // The upper lid folds in under the brow's skin.
+    .{ .path = &.{ .{ 0.047, 0.3640 }, .{ 0.055, 0.3510 }, .{ 0.072, 0.3425 }, .{ 0.089, 0.3465 }, .{ 0.101, 0.3560 }, .{ 0.109, 0.3640 } }, .wide = 0.0008, .deep = 0.0013, .lip = 0.0006, .ends = 0.3 },
+    // The lower one's bulge ends in a finer fold, and the socket below in a furrow.
+    .{ .path = &.{ .{ 0.050, 0.3910 }, .{ 0.070, 0.3985 }, .{ 0.090, 0.3915 }, .{ 0.102, 0.3800 } }, .wide = 0.0010, .deep = 0.00022, .lip = 0.0001, .ends = 0.4 },
+    .{ .path = &.{ .{ 0.041, 0.3860 }, .{ 0.052, 0.4020 }, .{ 0.072, 0.4160 }, .{ 0.095, 0.4120 } }, .wide = 0.0032, .deep = 0.0008, .age = 40, .ends = 0.45 },
+    // Round the wings of the nose.
+    .{ .path = &.{ .{ 0.037, 0.4380 }, .{ 0.047, 0.4490 }, .{ 0.0520, 0.4630 }, .{ 0.047, 0.4760 }, .{ 0.038, 0.4840 } }, .wide = 0.0012, .deep = 0.0013, .ends = 0.4 },
+    // From there to the mouth's corner.
+    .{ .path = &.{ .{ 0.051, 0.4500 }, .{ 0.063, 0.4720 }, .{ 0.071, 0.5000 }, .{ 0.072, 0.5290 } }, .wide = 0.0030, .deep = 0.0008, .lip = 0.0009, .age = 45, .ends = 0.4 },
+    // The groove from the nose to the lip, between its two ridges.
+    .{ .path = &.{ .{ 0, 0.4890 }, .{ 0, 0.5000 }, .{ 0, 0.5130 } }, .wide = 0.0030, .deep = 0.0010, .ends = 0.4 },
+    .{ .path = &.{ .{ 0.0065, 0.4890 }, .{ 0.0085, 0.5000 }, .{ 0.0105, 0.5120 } }, .wide = 0.0020, .deep = -0.0004, .ends = 0.4 },
+    // The lips' own edges stand up a little.
+    .{ .path = &.{ .{ 0, 0.5146 }, .{ 0.0050, 0.5143 }, .{ 0.0110, 0.5130 }, .{ 0.020, 0.5145 }, .{ 0.030, 0.5168 }, .{ 0.039, 0.5215 }, .{ 0.0445, 0.5270 } }, .wide = 0.0009, .deep = 0.00006, .lip = 0.00032, .ends = 0.4 },
+    .{ .path = &.{ .{ 0, 0.5425 }, .{ 0.015, 0.5423 }, .{ 0.028, 0.5405 }, .{ 0.038, 0.5365 } }, .wide = 0.0012, .deep = 0.0003, .lip = 0.0002, .ends = 0.5 },
+    // The mouth's corner, and the hollow between lip and chin.
+    .{ .path = &.{ .{ 0.0430, 0.5275 }, .{ 0.0480, 0.5300 }, .{ 0.0520, 0.5350 } }, .wide = 0.0016, .deep = 0.0008, .lip = 0.0002, .ends = 0.5 },
+    .{ .path = &.{ .{ 0, 0.5530 }, .{ 0.018, 0.5525 }, .{ 0.036, 0.5480 } }, .wide = 0.0042, .deep = 0.0014, .ends = 0.5 },
+    // Bone: the jaw's edge and angle, the cheekbone with the hollow under it, the brow's outer end and the temple behind it.
+    .{ .path = &.{ .{ 0.030, 0.6120 }, .{ 0.080, 0.6030 }, .{ 0.130, 0.5820 }, .{ 0.180, 0.5530 }, .{ 0.220, 0.5220 }, .{ 0.244, 0.4850 } }, .wide = 0.0085, .deep = -0.0019, .ends = 0.3 },
+    .{ .path = &.{ .{ 0.030, 0.6550 }, .{ 0.100, 0.6420 }, .{ 0.170, 0.6080 }, .{ 0.235, 0.5550 } }, .wide = 0.0110, .deep = 0.0036, .ends = 0.3 },
+    .{ .path = &.{ .{ 0.085, 0.4215 }, .{ 0.125, 0.4150 }, .{ 0.165, 0.4060 }, .{ 0.215, 0.3950 } }, .wide = 0.0080, .deep = -0.0014, .ends = 0.5 },
+    .{ .path = &.{ .{ 0.095, 0.4900 }, .{ 0.130, 0.4720 }, .{ 0.175, 0.4500 } }, .wide = 0.0130, .deep = 0.0026, .ends = 0.5 },
+    .{ .path = &.{ .{ 0.098, 0.3180 }, .{ 0.125, 0.3230 }, .{ 0.140, 0.3400 } }, .wide = 0.0070, .deep = -0.0008, .ends = 0.5 },
+    .{ .path = &.{ .{ 0.155, 0.3050 }, .{ 0.170, 0.3350 }, .{ 0.180, 0.3620 } }, .wide = 0.0150, .deep = 0.0010, .ends = 0.5 },
+    // The neck's cords from behind the ears, and its cartilage.
+    .{ .path = &.{ .{ 0.285, 0.5600 }, .{ 0.225, 0.6500 }, .{ 0.140, 0.7350 }, .{ 0.055, 0.8000 } }, .wide = 0.0095, .deep = -0.0023, .ends = 0.3 },
+    .{ .path = &.{ .{ 0, 0.7000 }, .{ 0, 0.7220 }, .{ 0, 0.7450 } }, .wide = 0.0085, .deep = -0.0026, .ends = 0.5 },
+};
+const steps = 24;
+
+/// A stroke laid on one side of a face.
+const Laid = struct { at: [steps + 1]V, out: [steps + 1]V, low: V, high: V };
+
+/// Pushes the strokes into the points of `s`; its normals stay as they were.
+pub fn fold(gpa: std.mem.Allocator, s: surface.Surface, age: f32) !void {
+    const laid = try gpa.alloc([2]Laid, strokes.len);
+    for (laid, strokes) |*both, stroke| for (both, [_]f32{ 1, -1 }) |*l, side| {
+        for (0..steps + 1) |k| {
+            const p = along(stroke.path, @as(f32, @floatFromInt(k)) / steps);
+            const x = on(s, .{ 0.5 + side * p[0], p[1] }) orelse return error.OffTheFace;
+            l.at[k] = x.p;
+            l.out[k] = x.n;
+        }
+        l.low = l.at[0];
+        l.high = l.at[0];
+        for (l.at) |p| {
+            l.low = @min(l.low, p);
+            l.high = @max(l.high, p);
+        }
+        l.low -= splat(4 * stroke.wide);
+        l.high += splat(4 * stroke.wide);
+    };
+    for (s.points, s.normals) |*p, n| {
+        const q = p.*;
+        for (laid, strokes) |both, stroke| {
+            var sum: f32 = 0;
+            for (both, [_]f32{ 1, -1 }) |l, side| {
+                if (@reduce(.Or, q < l.low) or @reduce(.Or, q > l.high)) continue;
+                var near: f32 = 9;
+                var signed: f32 = 0;
+                var t: f32 = 0;
+                var facing: f32 = 0;
+                for (l.at[0..steps], l.at[1..], l.out[0..steps], 0..) |a, b, out, k| {
+                    const e = b - a;
+                    const f = std.math.clamp(vec.dot(q - a, e) / @max(vec.dot(e, e), 1e-12), 0, 1);
+                    const off = q - a - e * splat(f);
+                    const far = vec.length(off);
+                    if (far < near) {
+                        near = far;
+                        signed = std.math.copysign(far, side * vec.dot(off, vec.cross(out, e)));
+                        t = (@as(f32, @floatFromInt(k)) + f) / steps;
+                        facing = vec.dot(out, n);
+                    }
+                }
+                const x = signed / stroke.wide;
+                // One that starts at the face's middle goes on across it.
+                const begins = if (stroke.path[0][0] == 0) 1 else smooth(0, stroke.ends, t);
+                const ends = smooth(1, 1 - stroke.ends, t);
+                const by = begins * ends * smooth(0, 0.5, facing) * smooth(4, 3, @abs(x));
+                const h = by * (stroke.lip * @exp(-(x - 1.7) * (x - 1.7) / 1.4) - stroke.deep * @exp(-x * x));
+                // Where the two sides meet they are one.
+                sum = if (@abs(h) > @abs(sum)) h else sum;
+            }
+            p.* += n * splat(sum * if (stroke.age == 0) 1 else smooth(stroke.age - 35, stroke.age + 10, age));
+        }
+    }
+}
+
+/// The place at `t` of the curve through all of `path` (Catmull and Rom).
+fn along(path: []const Spot, t: f32) Spot {
+    const x = t * @as(f32, @floatFromInt(path.len - 1));
+    const i: usize = @min(@as(usize, @intFromFloat(x)), path.len - 2);
+    const f = x - @as(f32, @floatFromInt(i));
+    var out: Spot = undefined;
+    for (&out, 0..) |*o, c| {
+        const b = path[i][c];
+        const d = path[i + 1][c];
+        const a = if (i > 0) path[i - 1][c] else 2 * b - d;
+        const e = if (i + 2 < path.len) path[i + 2][c] else 2 * d - b;
+        o.* = b + 0.5 * f * (d - a + f * (2 * a - 5 * b + 4 * d - e + f * (3 * (b - d) + e - a)));
+    }
+    return out;
+}
+
+/// Where `s` has `uv` of its image.
+fn on(s: surface.Surface, uv: Spot) ?struct { p: V, n: V } {
+    for (s.quads, s.uvs) |q, c| for (0..2) |half| {
+        const k = [3]usize{ 0, half + 1, half + 2 };
+        const e = Spot{ c[k[1]][0] - c[0][0], c[k[1]][1] - c[0][1] };
+        const g = Spot{ c[k[2]][0] - c[0][0], c[k[2]][1] - c[0][1] };
+        const d = Spot{ uv[0] - c[0][0], uv[1] - c[0][1] };
+        const area = e[0] * g[1] - g[0] * e[1];
+        if (area == 0) continue;
+        const a = (d[0] * g[1] - g[0] * d[1]) / area;
+        const b = (e[0] * d[1] - d[0] * e[1]) / area;
+        if (a < -1e-3 or b < -1e-3 or a + b > 1.001) continue;
+        const w = [3]f32{ 1 - a - b, a, b };
+        var p: V = @splat(0);
+        var n: V = @splat(0);
+        for (k, w) |i, x| {
+            p += s.points[q[i]] * splat(x);
+            n += s.normals[q[i]] * splat(x);
+        }
+        return .{ .p = p, .n = vec.unit(n) };
+    };
+    return null;
+}
+
+/// How far a place looks about for what shuts it in; the engine finds what is further away.
+const reach = 0.014;
+const cell = 0.002;
+const Grid = std.AutoHashMapUnmanaged([3]i32, std.ArrayList(u32));
+
+fn cellOf(p: V) [3]i32 {
+    const c: @Vector(3, i32) = @intFromFloat(@floor(p / splat(cell)));
+    return c;
+}
+
+/// Finds for each point of `s` the share of the sky over it, weighed as light is, that neither `s` nor the eyes shut out.
+pub fn open(gpa: std.mem.Allocator, s: *surface.Surface, eyes: [2]model.Eye) !void {
+    var grid: Grid = .empty;
+    for (s.quads, 0..) |q, i| {
+        const a = @min(s.points[q[0]], s.points[q[1]], s.points[q[2]], s.points[q[3]]);
+        const b = @max(s.points[q[0]], s.points[q[1]], s.points[q[2]], s.points[q[3]]);
+        const lo = cellOf(a);
+        const hi = cellOf(b);
+        var z = lo[2];
+        while (z <= hi[2]) : (z += 1) {
+            var y = lo[1];
+            while (y <= hi[1]) : (y += 1) {
+                var x = lo[0];
+                while (x <= hi[0]) : (x += 1) {
+                    const got = try grid.getOrPut(gpa, .{ x, y, z });
+                    if (!got.found_existing) got.value_ptr.* = .empty;
+                    try got.value_ptr.append(gpa, @intCast(i));
+                }
+            }
+        }
+    }
+    s.open = try gpa.alloc(f32, s.points.len);
+    var next: std.atomic.Value(usize) = .init(0);
+    var threads: [16]std.Thread = undefined;
+    const cores = @min(threads.len, std.Thread.getCpuCount() catch 4);
+    for (threads[0..cores]) |*t| t.* = try .spawn(.{}, look, .{ &next, s.*, &grid, eyes });
+    for (threads[0..cores]) |t| t.join();
+}
+
+const rays = 64;
+
+fn look(next: *std.atomic.Value(usize), s: surface.Surface, grid: *const Grid, eyes: [2]model.Eye) void {
+    while (true) {
+        const from = next.fetchAdd(256, .monotonic);
+        if (from >= s.points.len) return;
+        for (from..@min(from + 256, s.points.len)) |i| {
+            const n = s.normals[i];
+            const side = vec.unit(vec.cross(n, if (@abs(n[1]) < 0.9) V{ 0, 1, 0 } else V{ 1, 0, 0 }));
+            const up = vec.cross(n, side);
+            var shut: f32 = 0;
+            for (0..rays) |k| {
+                const r2 = (@as(f32, @floatFromInt(k)) + 0.5) / rays;
+                const a = @as(f32, @floatFromInt(k)) * 2.399963;
+                const way = side * splat(@sqrt(r2) * @cos(a)) + up * splat(@sqrt(r2) * @sin(a)) + n * splat(@sqrt(1 - r2));
+                const far = hit(s, grid, eyes, s.points[i] + n * splat(0.00012), way);
+                shut += smooth(reach, 0.25 * reach, far) / rays;
+            }
+            s.open[i] = 1 - shut;
+        }
+    }
+}
+
+/// How far `way` goes from `p` before it meets something, or `reach`.
+fn hit(s: surface.Surface, grid: *const Grid, eyes: [2]model.Eye, p: V, way: V) f32 {
+    var best: f32 = reach;
+    for (eyes) |e| {
+        const d = p - e.middle;
+        const b = vec.dot(d, way);
+        const c = vec.dot(d, d) - e.outside[60] * e.outside[60];
+        if (c > 0 and b < 0 and b * b > c) best = @min(best, -b - @sqrt(b * b - c));
+    }
+    const pace = cell * 0.5;
+    var last = [3]i32{ std.math.minInt(i32), 0, 0 };
+    var t: f32 = 0;
+    // shortcut: half a cell a step skips a cell cut at its very corner, which one ray in `rays` may miss.
+    while (t < best + pace) : (t += pace) {
+        const at = cellOf(p + way * splat(t));
+        if (std.meta.eql(at, last)) continue;
+        last = at;
+        const list = grid.get(at) orelse continue;
+        for (list.items) |i| {
+            const q = s.quads[i];
+            for (0..2) |half| best = @min(best, cut(s.points[q[0]], s.points[q[half + 1]], s.points[q[half + 2]], p, way) orelse best);
+        }
+    }
+    return best;
+}
+
+/// Moeller and Trumbore's.
+fn cut(a: V, b: V, c: V, p: V, way: V) ?f32 {
+    const e = b - a;
+    const f = c - a;
+    const h = vec.cross(way, f);
+    const det = vec.dot(e, h);
+    if (@abs(det) < 1e-14) return null;
+    const d = p - a;
+    const u = vec.dot(d, h) / det;
+    if (u < 0 or u > 1) return null;
+    const g = vec.cross(d, e);
+    const v = vec.dot(way, g) / det;
+    if (v < 0 or u + v > 1) return null;
+    const t = vec.dot(f, g) / det;
+    return if (t > 0) t else null;
+}
+
+test "the foot of a wall sees half the sky, and the open floor all of it" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const l = 0.05;
+    var points = [_]V{ .{ -l, 0, 0 }, .{ -l, 0, l }, .{ l, 0, l }, .{ l, 0, 0 }, .{ l, l, 0 }, .{ -l, l, 0 }, .{ 0, 0, 0.0002 }, .{ 0, 0, 0.03 } };
+    var normals: [8]V = @splat(.{ 0, 1, 0 });
+    const far: model.Eye = .{ .middle = .{ 9, 9, 9 }, .outside = @splat(0.01), .iris = 0.005 };
+    var s: surface.Surface = .{ .points = &points, .normals = &normals, .regions = &.{}, .quads = &.{ .{ 0, 1, 2, 3 }, .{ 0, 3, 4, 5 } }, .uvs = &.{} };
+    try open(arena.allocator(), &s, .{ far, far });
+    try std.testing.expect(s.open[7] == 1 and @abs(s.open[6] - 0.5) < 0.06);
+    // A curve goes through its ends.
+    try std.testing.expectEqual(Spot{ 0.3, 0.4 }, along(&.{ .{ 0.1, 0.2 }, .{ 0.2, 0.1 }, .{ 0.3, 0.4 } }, 1));
+}
