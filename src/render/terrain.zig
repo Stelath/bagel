@@ -310,6 +310,8 @@ pub const Selection = struct {
 
 /// The GPU half, drawing a `Selection`'s patches.
 pub const Terrain = struct {
+    /// Off, the ground is not seen; it still shades, and lights, what is under and over it.
+    on: bool = true,
     selection: Selection,
     heights: gpu.Texture,
     view_buffer: gpu.Buffer,
@@ -587,6 +589,7 @@ pub const Terrain = struct {
 
     /// Draws the patches `prepare` chose, with `pipeline` and `group` (the terrain's, or the self-test's).
     pub fn draw(t: *const Terrain, pass: *gpu.RenderPass, pipeline: gpu.RenderPipeline, group: gpu.BindGroup) void {
+        if (!t.on) return;
         pass.setPipeline(pipeline);
         pass.setBindGroup(group);
         pass.setIndexBuffer(t.indices);

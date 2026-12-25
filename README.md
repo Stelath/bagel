@@ -207,7 +207,7 @@ Textures can be made from code instead of downloaded: a short Zig file says how 
 | `tools/bake` | The mesh, texture and ground baker, run at build time |
 | `tools/material` | Textures from code: what a material file imports, run at build time |
 | `web` | The browser page and its host functions |
-| `examples` | [forest](examples/forest/README.md), [places](examples/places/README.md), [backyard](examples/backyard/README.md), [classroom](examples/classroom/README.md), [materials](examples/materials/README.md), [squirrel](examples/squirrel/README.md), and [snow](examples/snow/game.zig) and [minimal](examples/minimal/game.zig) with no assets |
+| `examples` | [forest](examples/forest/README.md), [places](examples/places/README.md), [backyard](examples/backyard/README.md), [classroom](examples/classroom/README.md), [materials](examples/materials/README.md), [squirrel](examples/squirrel/README.md), [trailer](examples/trailer/README.md), and [snow](examples/snow/game.zig) and [minimal](examples/minimal/game.zig) with no assets |
 
 ## Docs
 

@@ -1,0 +1,122 @@
+//! A film of seventy-odd short shots, each a small scene of its own, played live (README.md). Space stops and starts it,
+//! the arrows go a shot back or on; `--view N` is shot N, from 1000 on the film's frame N - 1000, `--film FRAME` starts there and steps a frame a picture,
+//! with `--run-up N` after N pictures of the way there, in which snow gets into the air.
+const std = @import("std");
+const bagel = @import("bagel");
+const shots = @import("shots.zig");
+const Stage = @import("stage.zig").Stage;
+const camera = @import("camera.zig");
+const snow = @import("snow.zig");
+
+/// The film's frame, and whether time runs.
+var frame: f32 = 0;
+var runs = true;
+/// Set by `--film`: every update is a frame.
+var stepped = false;
+/// Frames of `--run-up` still to go.
+var early: f32 = 0;
+/// Whether the shot shown has loose snow.
+var snowed = false;
+
+var showing: ?usize = null;
+var stage: *Stage = undefined;
+var pressed: std.EnumSet(bagel.Key) = .empty;
+/// What the shot is made of, and what the next will be: one at a time is kept.
+var kept: [2]std.heap.ArenaAllocator = @splat(.init(std.heap.page_allocator));
+var next: usize = 0;
+const turns align(4) = @embedFile("turns").*;
+
+/// Called by the entry point for an option that is not the engine's own.
+pub fn option(name: []const u8, value: []const u8) !bool {
+    if (std.mem.eql(u8, name, "--run-up")) {
+        early = try std.fmt.parseFloat(f32, value);
+        return true;
+    }
+    if (!std.mem.eql(u8, name, "--film")) return false;
+    frame = try std.fmt.parseFloat(f32, value);
+    stepped = true;
+    return true;
+}
+
+pub fn init(app: *bagel.App) !void {
+    _ = try app.openWorld(600);
+    try app.drawWorld(.{ .kinds = &.{}, .ground = &.{.{ .set = "bed", .map = "bed" }} });
+    app.renderer.terrain.?.on = false;
+    app.setQuality(.native);
+    // The voxels that stand in for what is small know nothing of a finish, such as snow, and make a car a bush.
+    app.setEffects(.{ .shadows = true, .soft_shadows = true, .voxel_switch_px = 3 });
+    app.camera.near = 0.03;
+    try app.drawGrains(&snow.grains);
+}
+
+fn once(in: *const bagel.Input, key: bagel.Key) bool {
+    const now = in.held(key);
+    defer pressed.setPresent(key, now);
+    return now and !pressed.contains(key);
+}
+
+pub fn update(app: *bagel.App, dt: f32) !void {
+    if (app.bench_view) |v| if (dt == 0 and !stepped) {
+        if (v >= 1000 + shots.frames or v >= shots.all.len and v < 1000) return error.InvalidView;
+        frame = @floatFromInt(if (v < 1000) shots.all[v].from else v - 1000);
+        app.frame_seconds = 1.0 / shots.rate;
+    };
+    if (once(&app.input, .space)) runs = !runs;
+    const now = shots.at(frame);
+    if (once(&app.input, .right)) frame = @floatFromInt(shots.end(now) % shots.frames);
+    if (once(&app.input, .left)) frame = @floatFromInt(shots.all[now -| 1].from);
+    if (stepped) {
+        app.frame_seconds = 1.0 / shots.rate;
+        if (dt > 0) {
+            if (early > 0) early -= 1 else frame += 1;
+        }
+    } else if (runs) frame += dt * shots.rate;
+    // The benchmark of a shot is of that shot alone.
+    if (app.bench_view) |v| if (v < shots.all.len and shots.at(frame) != v) {
+        frame = @floatFromInt(shots.all[v].from);
+    };
+    if (frame >= shots.frames) frame = 0;
+    try show(app);
+}
+
+fn show(app: *bagel.App) !void {
+    const i = shots.at(frame);
+    const from = shots.all[i].from;
+    if (showing != i) {
+        // The next goes up before the last comes down, so that what both have is not loaded again.
+        if (showing != null) try stage.strike();
+        const s = try build(app, i);
+        try s.clear();
+        next = 1 - next;
+        _ = kept[next].reset(.free_all);
+        stage = s;
+        try app.setSea(s.sea);
+        app.error_px = 1 - 0.7 * s.shot.bend; // the lens draws the middle that much larger
+        app.renderer.gi.enabled = s.bounce;
+        if (snowed and !s.snows) {
+            app.setSolids(&.{});
+            try app.layPack(null);
+        }
+        snowed = s.snows;
+        app.cameraCut();
+        showing = i;
+    }
+    app.environment = stage.environment;
+    app.environment.lamps = stage.lamps;
+    try stage.show(frame - @as(f32, @floatFromInt(from)) - early);
+}
+
+fn build(app: *bagel.App, i: usize) !*Stage {
+    const a = kept[next].allocator();
+    const s = try a.create(Stage);
+    const shot = shots.all[i];
+    const known: []const [4]f32 = std.mem.bytesAsSlice([4]f32, turns[0 .. turns.len / 16 * 16]);
+    s.* = .{ .app = app, .a = a, .shot = shot, .number = i, .turns = if (known.len >= shots.frames) known[shot.from..shots.end(i)] else &.{} };
+    s.environment.lens = .{ .distortion = shot.bend, .glare = 0.02, .corner_softness = 0.6 };
+    s.environment.tone_curve = .agx_contrast;
+    s.environment.grade.saturation = 1.1;
+    app.renderer.shadows.reach.near = 12;
+    try shot.build(s);
+    s.environment.lens.shutter = camera.shutter(s.environment.exposure);
+    return s;
+}

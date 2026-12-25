@@ -261,7 +261,7 @@ pub const Effects = struct {
 };
 
 pub const InstanceId = struct { slot: usize, generation: u32 };
-const Slot = struct { mesh: MeshId, index: usize, previous: Instance, current: Instance, generation: u32 = 1, active: bool = true };
+const Slot = struct { mesh: MeshId, index: usize, previous: Instance, current: Instance, generation: u32 = 1, active: bool = true, free: bool = false };
 
 pub const Upscaler = gpu.Upscaler;
 
@@ -559,6 +559,19 @@ pub const App = struct {
         r.setFinish(m, material, finish);
     }
 
+    /// Frees a mesh and takes its individual instances (`addInstance`) away: for what a game is done with. Not for a mesh
+    /// with a static batch, the world's kinds or ground cover.
+    pub fn removeMesh(self: *App, m: MeshId) !void {
+        if (m >= self.renderer.meshes.items.len) return error.InvalidMesh;
+        for (self.slots.items) |*slot| if (slot.mesh == m) {
+            self.writeInstance(slot, .{ .position = @splat(0), .scale = 0, .rotation = .{ 0, 0, 0, 1 } });
+            if (slot.active) slot.generation +%= 1;
+            slot.active = false;
+            slot.free = true;
+        };
+        self.renderer.removeMesh(self.allocator, m);
+    }
+
     /// Load a mesh with screen-space limits. Landmarks keep cluster LOD beyond the canopy. It keeps no voxel form:
     /// thousands of small instances would each cost the indirect light's lists an entry and shade nothing.
     pub fn addDetailMesh(self: *App, name_: []const u8, limits: struct { minimum_px: f32 = 0, landmark: bool = false, mineral: bool = false }) !MeshId {
@@ -752,7 +765,20 @@ pub const App = struct {
         const r = &self.renderer;
         if (m >= r.meshes.items.len) return error.InvalidMesh;
         for (self.slots.items, 0..) |*slot, i| {
-            if (slot.active or slot.mesh != m) continue;
+            if (slot.active or slot.mesh != m and !slot.free) continue;
+            // A slot whose mesh is gone takes any other of its kind.
+            if (slot.free) switch (r.meshes.items[m]) {
+                .plain => if (r.meshes.items[slot.mesh] == .plain) {
+                    r.sets.items[slot.index].mesh = m;
+                } else continue,
+                .baked => |b| if (r.meshes.items[slot.mesh] == .baked) {
+                    r.instance_meshes.items[slot.index] = b;
+                    r.stale = true;
+                } else continue,
+            };
+            slot.free = false;
+            slot.mesh = m;
+            slot.current = value;
             slot.active = true;
             slot.previous = value;
             self.writeInstance(slot, value);
