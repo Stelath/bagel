@@ -309,6 +309,15 @@ pub const Grains = struct {
         self.flow.row.fresh = 1;
     }
 
+    /// As if none had ever been about.
+    pub fn restart(self: *Grains) void {
+        self.sweep();
+        self.forget();
+        self.flight.time = 0;
+        self.until = 0;
+        self.thrown = 0;
+    }
+
     /// Another part of the renderer may bear some this frame.
     pub fn keepUp(self: *Grains) void {
         self.until = self.flight.time + self.lasts;

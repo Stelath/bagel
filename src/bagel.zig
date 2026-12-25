@@ -369,6 +369,14 @@ pub const App = struct {
             w.time = 0;
             w.live.restart();
         }
+        if (r.grains) |*g| g.restart();
+        if (r.pack) |*p| try p.again(r.device, self.allocator, p.desc);
+        r.meter.restart(r.device);
+        if (self.steady != null) {
+            self.steady = .{};
+            self.relax = 0;
+            r.taa.share = 1;
+        }
         for (self.cover.items) |*layer| layer.center = null;
         // From out of the world's reach every region is released, so the next load fills the slots in a first load's order.
         const camera = self.camera.position;
