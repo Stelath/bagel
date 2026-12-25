@@ -220,7 +220,14 @@ pub fn main(init: std.process.Init) !u8 {
     if (smoke) {
         const selftest = try init.gpa.create(bagel.SelfTest);
         defer init.gpa.destroy(selftest);
-        try selftest.init(init.gpa, init.io, &device);
+        const without = without: {
+            var app = try bagel.App.init(init.gpa, init.io, &device);
+            defer app.deinit();
+            try game.init(&app);
+            break :without try app.withoutVoxels(init.gpa);
+        };
+        defer init.gpa.free(without);
+        try selftest.init(init.gpa, init.io, &device, without);
         defer selftest.deinit();
         const limit = @max(bagel.SelfTest.frame_limit, 4000);
         for (0..limit) |_| {

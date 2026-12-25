@@ -175,8 +175,7 @@ pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
         config.simplify_dilate_borders = dilates(material);
         const weights = attributeWeights(vertices, subset.items);
         out.material = @intCast(m);
-        // Leaves share no vertices, so foliage always ends in the last resort, and one leaf's texture is as good as another's.
-        const build = if (weights[0] > 0 and !dilates(material)) &meshopt.clodBuildTextured else &meshopt.clodBuild;
+        const build = if (dilates(material)) &meshopt.clodBuildFoliage else if (weights[0] > 0) &meshopt.clodBuildTextured else &meshopt.clodBuild;
         build(config, clodMesh(work, subset.items, locks, &weights), &out, Output.callback);
         if (out.failed) return error.OutOfMemory;
     }
@@ -1599,14 +1598,15 @@ test "foliage error 1 bakes the same bytes as before it existed" {
     // Taken on arm64 at the commit before foliage errors, again when voxel coverage came from rays, which changes only
     // the voxel records, again when foliage clusters were scaled to keep their area and alpha mips their filtered
     // coverage, again when materials gained the colour a leaf lets through, a finish and that a number, which change only the
-    // materials, and again when a voxel record named its material and which way it faces; the simplifier rounds
+    // materials, again when leaves were thinned evenly over the crown instead of smallest first, which left the top of
+    // a far tree bare, and again when a voxel record named its material and which way it faces; the simplifier rounds
     // differently on x86-64.
     if (builtin.cpu.arch != .aarch64) return error.SkipZigTest;
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const gpa = arena.allocator();
     const result = try bake(gpa, try foliageTestInput(gpa, 1));
-    try testing.expectEqual(@as(u64, 0x167c90df73574177), std.hash.Wyhash.hash(0, result.blob));
+    try testing.expectEqual(@as(u64, 0xa23fcf4eacfe650d), std.hash.Wyhash.hash(0, result.blob));
 }
 
 /// A cluster by material and spheres, which name the groups it comes from and is in, with its errors.
@@ -1769,6 +1769,68 @@ fn cardAtlas(gpa: std.mem.Allocator, cards: usize) !Input {
         .materials = try gpa.dupe(baked.Material, &.{.{ .base_color_texture = 0, .alpha_cutoff = 0.5, .two_sided = 1 }}),
         .textures = try gpa.dupe(Texture, &.{.{ .image = .{ .width = side, .height = side, .pixels = pixels }, .srgb = true }}),
     };
+}
+
+test "leaves become fewer where they stand, small ones and long ones too, and bristle no more than a pixel" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const input = try cardAtlas(gpa, 4000);
+    for ([_]f32{ 1, 0.15 }) |slim| {
+        // A fir's: a fifth as large at the top as at the foot, all of one kind, in a cone 4 m high and 2 m in radius.
+        const vertices = try gpa.dupe(baked.Vertex, input.vertices);
+        for (0..vertices.len / 4) |card| {
+            const V = @Vector(3, f32);
+            const four = vertices[card * 4 ..][0..4];
+            const middle = (@as(V, four[0].position) + @as(V, four[3].position)) * @as(V, @splat(0.5));
+            const narrow = 1 - 0.25 * middle[1];
+            for (four, input.vertices[card * 4 ..][0..4], 0..) |*v, was, i| {
+                const across = (@as(V, was.position) - @as(V, input.vertices[card * 4 + (i ^ 1)].position)) * @as(V, @splat(0.5));
+                const from = @as(V, was.position) - middle - across * @as(V, @splat(1 - slim));
+                v.position = V{ (middle[0] - 2) * narrow, middle[1], (middle[2] - 2) * narrow } + from * @as(V, @splat(1 - 0.2 * middle[1]));
+                v.u = if (i % 2 == 1) 0.5 else 0;
+            }
+        }
+        var leaves = input;
+        leaves.vertices = vertices;
+        const mesh = try baked.read((try bake(gpa, leaves)).blob);
+        // A budget of an eighth keeps the upper half's share too.
+        var fewer = leaves;
+        fewer.triangle_budget = 1000;
+        const budgeted = try baked.read((try bake(gpa, fewer)).blob);
+        var uppers: [2]f64 = @splat(0);
+        for ([_]baked.Mesh{ mesh, budgeted }, &uppers) |m, *upper| for (m.clusters) |c| if (c.self_error == 0) for (0..c.triangleCount()) |t| {
+            const tri = m.indices[c.index_offset + t * 3 ..][0..3];
+            // By its middle: a leaf's corners move as it grows.
+            if (m.vertices[tri[0]].position[1] + m.vertices[tri[1]].position[1] + m.vertices[tri[2]].position[1] > 6) upper.* += surfaceArea(m.vertices, tri);
+        };
+        try testing.expectApproxEqRel(uppers[0], uppers[1], 0.06);
+        // At so many metres of error, the area drawn in the upper half, and how far out it is at each height.
+        var first: f64 = 0;
+        var reach: [23]f32 = @splat(0);
+        for ([_]f32{ 0, 0.1, 0.14, 0.2 }) |e| {
+            var upper: f64 = 0;
+            var drawn: usize = 0;
+            var past: f32 = 0;
+            for (mesh.clusters) |c| if (c.self_error <= e and c.parent_error > e) {
+                drawn += c.triangleCount();
+                for (0..c.triangleCount()) |t| {
+                    const tri = mesh.indices[c.index_offset + t * 3 ..][0..3];
+                    if (mesh.vertices[tri[0]].position[1] > 2) upper += surfaceArea(mesh.vertices, tri);
+                    for (tri) |v| {
+                        const p = mesh.vertices[v].position;
+                        const out = @max(@abs(p[0]), @abs(p[2]));
+                        const band: usize = @intFromFloat(std.math.clamp(p[1] * 5 + 1, 1, 21));
+                        if (e == 0) reach[band] = @max(reach[band], out) else past = @max(past, out - @max(reach[band - 1], reach[band], reach[band + 1]));
+                    }
+                }
+            };
+            if (e == 0) first = upper;
+            try testing.expect(e == 0 or drawn < 8000);
+            try testing.expectApproxEqRel(first, upper, 0.06);
+            try testing.expect(past <= e);
+        }
+    }
 }
 
 test "a card atlas keeps the area its alpha test passes over in every mip level, as compressed and filtered" {

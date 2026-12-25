@@ -556,6 +556,22 @@ pub const App = struct {
         return id;
     }
 
+    /// The baked meshes whose far voxels this game never draws: those it loaded, each time without them.
+    pub fn withoutVoxels(self: *const App, allocator: std.mem.Allocator) ![]const []const u8 {
+        var names: std.ArrayList([]const u8) = .empty;
+        errdefer names.deinit(allocator);
+        for (files.names) |n| {
+            var loaded = false;
+            const drawn = for (self.renderer.detail.items) |d| {
+                if (!std.mem.eql(u8, d.name, n)) continue;
+                if (d.voxels) break true;
+                loaded = true;
+            } else false;
+            if (loaded and !drawn) try names.append(allocator, n);
+        }
+        return names.toOwnedSlice(allocator);
+    }
+
     /// Uses the light the build baked (`.baked_light` in `addGame`) from the next frame on. Called by the entry point.
     pub fn loadLight(self: *App) !void {
         const bytes = try files.loadLight(self.io, self.allocator);
