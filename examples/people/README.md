@@ -8,6 +8,6 @@ Shows somebody made from a few numbers (see [docs/people.md](../../docs/people.m
 | `-Dlook=NAME` | Shows `looks/NAME.zig`. |
 | `-Dtexels=2048` | Coarser textures of the face, made sooner; 4096 by default. |
 
-Keys 1 to 5 look from the front, the side, behind and close up by day, 6 and 7 in the room, 8 against the sun. The arrows go round and nearer, Q and E move the sun, and space stops the turning. For pictures without a window: `zig-out/bin/people --frame someone.ppm --view 0,1,2,3,4,5,6,7`.
+Keys 1 to 5 look from the front, the side, behind and close up by day, 6 and 7 in the room, 8 against the sun, and 9 shows all of them: most to see with `-Dlook=cyclist`, who is dressed and posed. The arrows go round and nearer, Q and E move the sun, and space stops the turning. For pictures without a window: `zig-out/bin/people --frame someone.ppm --view 0,1,2,3,4,5,6,7,8`.
 
 To invent somebody else, copy the file in `looks/`, change its seed and numbers, and run again.

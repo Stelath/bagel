@@ -1,4 +1,4 @@
-//! Somebody made by tools/person, turning slowly: keys 1 to 8, or `--view 0` to `7`, pick from where the camera looks, by
+//! Somebody made by tools/person, turning slowly: keys 1 to 9, or `--view 0` to `8`, pick from where the camera looks, by
 //! day or in a room. The arrows go round and nearer; Q and E move the sun; space stops the turning.
 const std = @import("std");
 const bagel = @import("bagel");
@@ -16,6 +16,8 @@ const views = [_]View{
     .{ .round = 1.15, .away = 0.6, .room = true },
     // The sun comes from behind, through the ear.
     .{ .round = 0.45, .away = 0.62, .turn = -1.05, .hour = 7.7 },
+    // All of them.
+    .{ .round = 0.8, .away = 3.4, .lower = 0.8, .up = 0.15, .hour = 11.5 },
 };
 const eyes = 1.63;
 /// Where tools/set.zig has its room.
@@ -49,7 +51,7 @@ pub fn update(app: *bagel.App, dt: f32) !void {
         turning = false;
     };
     const keys = &app.input;
-    for ([_]bagel.Key{ .@"1", .@"2", .@"3", .@"4", .@"5", .@"6", .@"7", .@"8" }, views) |key, v| if (keys.held(key)) {
+    for ([_]bagel.Key{ .@"1", .@"2", .@"3", .@"4", .@"5", .@"6", .@"7", .@"8", .@"9" }, views) |key, v| if (keys.held(key)) {
         view = v;
     };
     if (keys.held(.left)) view.round -= dt;

@@ -14,6 +14,8 @@ pub const skin = @import("skin.zig");
 pub const eye = @import("eye.zig");
 pub const hair = @import("hair.zig");
 pub const folds = @import("folds.zig");
+pub const pose = @import("pose.zig");
+pub const wear = @import("wear.zig");
 
 pub const Look = struct {
     /// Which of all the people with these numbers.
@@ -29,7 +31,12 @@ pub const Look = struct {
     skin: Skin = .{},
     eyes: Eyes = .{},
     hair: Hair = .{},
+    /// Stands as the model does without one.
+    pose: ?pose.Pose = null,
+    wears: Wears = .{},
 
+    /// Each is of a material by its own name, which the game gives the mesh; without a jacket they wear a shirt.
+    pub const Wears = struct { jacket: ?wear.Garment = null, trousers: ?wear.Garment = null, gloves: ?wear.Garment = null };
     pub const Skin = struct {
         /// 0.1 very pale, 0.35 light, 0.9 olive, 1.5 brown, 2.5 dark.
         melanin: f32 = 0.5,
@@ -77,10 +84,13 @@ pub const Look = struct {
 
     pub fn valid(l: Look) bool {
         const a = l.ancestry;
-        return l.age >= 18 and l.age <= 100 and l.sex >= 0 and l.sex <= 1 and a.middle_eastern + a.asian + a.white + a.black > 0 and l.hair.length >= 0 and l.hair.length <= 0.12 and @abs(l.eyes.apart) <= 0.006;
+        return l.age >= 18 and l.age <= 100 and l.sex >= 0 and l.sex <= 1 and a.middle_eastern + a.asian + a.white + a.black > 0 and l.hair.length >= 0 and l.hair.length <= 0.12 and @abs(l.eyes.apart) <= 0.006 and
+            for ([_]?wear.Garment{ l.wears.jacket, l.wears.trousers, l.wears.gloves }) |g| {
+                if (g != null and !(g.?.tile > 0 and g.?.loose >= 0 and g.?.loose <= 2)) break false;
+            } else true;
     }
 };
 
 test {
-    _ = .{ vec, model, surface, skin, eye, hair, folds };
+    _ = .{ vec, model, surface, skin, eye, hair, folds, pose, wear };
 }

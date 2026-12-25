@@ -5,7 +5,13 @@ pub fn build(b: *std.Build) void {
     const name = b.option([]const u8, "look", "Who to show: a file in looks/, without .zig (default: first)") orelse "first";
     const model = b.option([]const u8, "model", "The folder with the head model's files, an absolute path (docs/people.md)") orelse return b.default_step.dependOn(&b.addFail("say where the head model is with -Dmodel=FOLDER: docs/people.md").step);
     const texels = b.option(u32, "texels", "Texels along each side of the face's textures, a power of two (default: 4096)") orelse 4096;
-    const someone = bagel.makePerson(b, "someone", b.path(b.fmt("looks/{s}.zig", .{name})), .{ .cwd_relative = model }, texels);
+    var someone = bagel.makePerson(b, "someone", b.path(b.fmt("looks/{s}.zig", .{name})), .{ .cwd_relative = model }, texels);
+    const knit = bagel.makeMaterial(b, b.path("../../tools/person/jersey.zig"), 1024);
+    someone.materials = std.mem.concat(b.allocator, bagel.MeshSource.MaterialUse, &.{ someone.materials, &.{
+        .{ .material = "jacket", .textures = knit },
+        .{ .material = "gloves", .textures = knit },
+        .{ .material = "trousers", .textures = bagel.makeMaterial(b, b.path("../materials/materials/denim.zig"), 1024) },
+    } }) catch @panic("OOM");
 
     const tool = b.addExecutable(.{ .name = "set", .root_module = b.createModule(.{
         .root_source_file = b.path("tools/set.zig"),

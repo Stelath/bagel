@@ -169,6 +169,8 @@ pub fn paint(gpa: std.mem.Allocator, e: model.Eye, rim_of_lids: []const V, look:
         const outer: V = look.eyes.outer;
         var iris = vec.mix(inner, outer, smooth(collar - 0.05, collar + 0.13, t + 0.10 * threads));
         iris *= splat(@max(0.72 + 0.42 * threads, 0.15) * (1 - 0.55 * pits));
+        // Light comes from above, and the cornea bends it to the iris's far side.
+        iris *= splat(1.15 - 0.45 * at[1] / edge);
         // A dark border, out of focus as the clear tissue over it is.
         iris *= splat(1 - 0.72 * smooth(0.80, 0.99, t + 0.03 * thick));
         iris = vec.mix(splat(0.0015), iris, smooth(pupil * 0.96, pupil * 1.06, t));
@@ -189,7 +191,7 @@ pub fn paint(gpa: std.mem.Allocator, e: model.Eye, rim_of_lids: []const V, look:
             const upper = smooth(-0.003, 0.001, from[1]);
             shade = @min(shade, vec.length(d) / std.math.lerp(0.0022, 0.0058, upper));
         }
-        color *= splat(0.18 + 0.82 * smooth(-0.1, 1, shade));
+        color *= splat(0.32 + 0.68 * smooth(-0.1, 1, shade));
         heights[i] = if (t < 1) 0.00007 * threads - 0.00016 * pits - 0.0003 * smooth(collar, collar + 0.4, t) - 0.0002 * smooth(pupil * 1.15, pupil, t) else 0;
         inline for (0..3) |c| out.color[i * 4 + c] = surface.byte(surface.srgb(color[c]));
         inline for (0..3) |c| out.roughness[i * 4 + c] = surface.byte(if (t < 1.03) 0.7 else 0.42);

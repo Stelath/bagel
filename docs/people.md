@@ -2,7 +2,7 @@
 
 A game can make its people instead of buying or scanning them. A person is a short Zig file with a seed and a few numbers; the build makes a mesh and textures of it. Nobody real is behind one: the seed draws a face from what a model learned about how thousands of faces differ. All of them are adults.
 
-So far that is a head, a neck and shoulders in a shirt, standing still. There is no skeleton and no expression, and everybody has the same body.
+They stand, or hold one pose, in a shirt or in a jacket, trousers and gloves. Nobody moves yet, there is no expression, and everybody has the same body.
 
 ## Fetch the model
 
@@ -42,6 +42,34 @@ bagel.addGame(b, .{ .name = "game", .root = b.path("game.zig"), .use = &.{bagel.
 
 In the game it is a mesh like any other: `try app.addBakedMesh("someone")`.
 
+## Pose and clothes
+
+```zig
+    .pose = .{
+        .hips = .{ 0, 0.98, 0 },
+        .lean = 22,
+        .bend = 25,
+        .hands = .{ // left, then right; null hangs down
+            .{ .at = .{ 0.27, 1.08, 0.60 }, .along = .{ 1, 0, 0 }, .radius = 0.016, .elbow = .{ 0.6, 1.1, 0.2 } },
+            null,
+        },
+    },
+    .wears = .{ .jacket = .{ .tile = 0.4 }, .trousers = .{ .tile = 0.32, .loose = 0.7 }, .gloves = .{} },
+```
+
+Places are in metres from the ground under them, x to their left, y up, z ahead. A hand closes round a bar of the radius it is given, finger by finger until each touches; the bar itself is the game's. Feet go where their ankles are told. The build says so when an arm or a leg is too short.
+
+A jacket and trousers are cut from the skin, sewn a little too large and too long, and left to settle on the posed body, so they fold where it bends. `loose` says how much too large. Gloves are the hands' own skin made thicker, with seams. Each garment is one material of its own name, for the game to give:
+
+```zig
+var someone = bagel.makePerson(...);
+someone.materials = std.mem.concat(b.allocator, bagel.MeshSource.MaterialUse, &.{ someone.materials, &.{
+    .{ .material = "jacket", .textures = bagel.makeMaterial(b, b.path("materials/shell.zig"), 1024) },
+} }) catch @panic("OOM");
+```
+
+`tile` is that recipe's `size`. Skin under the clothes is left out, and there are no shoes: trousers end above the ankle.
+
 ## How it is drawn
 
 - **Skin** is coloured by its two pigments, so a darker or a flushed one keeps its unevenness. Its light is gathered from around each pixel as far as skin carries it, red the furthest, by a pass of its own: 1.0 millimetre for red on average, 0.35 for green and 0.18 for blue. It does not cross a fold. It shines in two lobes, as wide close up and from afar as they were measured, so that pores and drops of oil sparkle near and spread to a gloss far off. Ears and the wings of the nose let the sun through.
@@ -53,6 +81,7 @@ In the game it is a mesh like any other: `try app.addBakedMesh("someone")`.
 
 - Hair is finer than a pixel at a metre. A little shimmer is left at its outline when a head turns, and it is softer moving than still.
 - Without ray tracing, bounced light indoors is kept in cells about as large as a hand. A face shows their edges as faint patches.
+- Cloth does not feel other cloth, or skin it does not cover: a sleeve can pass through a knee it leans on.
 - The shade of the lids is painted into the eye, so an eye cannot look about yet.
 - Hair is short: up to 12 centimetres, all of one cut, clipped to stubble at the ears and the nape. It stays as it is in the wind.
 

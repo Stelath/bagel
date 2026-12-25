@@ -118,8 +118,9 @@ struct People<Base : ISurface> : ISurface {
         }
         if (!is_skin) return Layered<Base>.respondAround(s, around, v, gloss);
         around.light *= exp(-0.5 * max(0, about.w + 0.6 * dot(about.xyz, s.round)));
-        // Pores that lean away hide behind each other, and mirror no more than the skin they are in. As wide as the sun's broad lobe.
-        float n_dot_v = max(max(dot(s.normal, v), 0.7 * dot(s.round, v)), 1e-4);
+        // Pores that lean away hide behind each other, and mirror no more than the skin they are in; at its very edge skin is rough
+        // enough to mirror little more than before it. As wide as the sun's broad lobe.
+        float n_dot_v = max(max(dot(s.normal, v), 0.7 * dot(s.round, v)), 0.3);
         float broad = pow(s.roughness * s.roughness * s.roughness * s.roughness + unseen, 0.25);
         float3 shine = specularAlbedo(SKIN_F0, broad, n_dot_v) * gloss * kept * around.open / PI;
         mirrored += dot(shine, float3(1.0 / 3));

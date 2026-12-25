@@ -29,7 +29,8 @@ pub fn main(init: std.process.Init) !void {
     for (&draw) |*x| x.* = look.character * std.math.clamp(luck.floatNorm(f32), -2.5, 2.5);
     const a = look.ancestry;
     const numbers = try person.model.sample(try .read(gpa, io, from, "gnm-sampler/identity_decoder_model.npz"), draw, .{ .female = 1 - look.sex, .middle_eastern = a.middle_eastern, .asian = a.asian, .white = a.white, .black = a.black });
-    var body = try person.model.shape(gpa, try .read(gpa, io, from, "gnm-v4/gnm_body.npz"), try .read(gpa, io, from, "gnm-v4/gnm_head.npz"), numbers, look.eyes.open);
+    const whole: person.model.Npz = try .read(gpa, io, from, "gnm-v4/gnm_body.npz");
+    var body = try person.model.shape(gpa, whole, try .read(gpa, io, from, "gnm-v4/gnm_head.npz"), numbers, look.eyes.open);
 
     person.model.correct(&body, 0.001 + look.eyes.apart);
 
@@ -38,8 +39,11 @@ pub fn main(init: std.process.Init) !void {
     for (body.quads) |q| floor = @min(floor, body.points[q[0]][1]);
     for (body.points) |*p| p.*[1] -= floor;
     for (&body.eyes) |*e| e.middle[1] -= floor;
+    const skeleton: person.pose.Skeleton = try .read(whole, floor);
+    const posed: ?person.pose.Moves = if (look.pose) |p| try person.pose.moves(gpa, whole, skeleton, p, if (look.wears.gloves != null) person.wear.glove_thickness else 0) else null;
 
-    const coarse = try (Surface{ .points = body.points, .regions = body.regions, .quads = body.quads, .uvs = body.uvs }).finer(gpa);
+    const bare: Surface = .{ .points = body.points, .regions = body.regions, .moves = if (posed) |p| p.points else &.{}, .quads = body.quads, .uvs = body.uvs };
+    const coarse = try bare.finer(gpa);
     var all = try coarse.finer(gpa);
     var rims: [2][]V = undefined;
     for (&rims, body.eyes) |*r, e| r.* = try person.hair.lids(gpa, all, e);
@@ -65,8 +69,11 @@ pub fn main(init: std.process.Init) !void {
     }
 
     var mesh: material.Mesh = .{ .gpa = gpa };
+    // Whatever they wear, a game can give a material for each.
+    for ([_][]const u8{ "shirt", "jacket", "trousers", "gloves" }) |name| try mesh.parts.append(gpa, .{ .material = name });
     try add(&mesh, "face", face);
     try add(&mesh, "body", rest);
+    const from_here = mesh.positions.items.len;
     for (body.eyes, rims, [_]f32{ 1, -1 }) |e, rim, side| {
         try person.eye.build(&mesh, "eyes", e, -0.03 * side, side);
         try person.eye.tears(gpa, &mesh, "eyes", rim, side);
@@ -80,7 +87,16 @@ pub fn main(init: std.process.Init) !void {
     const grower: person.hair.Grower = try .init(&mesh, look, face, eyes, luck);
     try grower.head();
     for (rims, body.eyes) |rim, e| try grower.lashes(e, rim);
-    try add(&mesh, "shirt", try shirt(gpa, coarse, eyes));
+    // Eyes and hair go with the skull.
+    if (posed) |all_of_it| for (mesh.positions.items[from_here..], mesh.normals.items[from_here..]) |*p, *n| {
+        p.* = person.pose.moved(all_of_it.head, p.*);
+        n.* = person.pose.turned(all_of_it.head, n.*);
+    };
+    const hands = skeleton.hands();
+    const limbs: person.wear.Limbs = .{ .wrists = .{ hands[0][0], hands[1][0] }, .elbows = skeleton.elbows(), .eyes = eyes };
+    if (look.wears.jacket) |g| try add(&mesh, "jacket", try person.wear.jacket(gpa, bare, limbs, g)) else try add(&mesh, "shirt", try person.wear.shirt(gpa, coarse, eyes, @truncate(look.seed)));
+    if (look.wears.trousers) |g| try add(&mesh, "trousers", try person.wear.trousers(gpa, bare, limbs, g));
+    if (look.wears.gloves) |g| try add(&mesh, "gloves", try person.wear.gloves(gpa, coarse, limbs, hands, g));
     try mesh.write(io, to, "person", &.{"hair"});
 
     const Painter = person.skin.Painter;
@@ -97,68 +113,14 @@ fn onHead(_: void, s: Surface, i: usize) bool {
     return true;
 }
 
-/// shortcut: people end at the waist, until they have more to wear than a shirt.
+/// shortcut: people end at the waist where a shirt is all they wear, and at the jacket's cuffs and trousers' hems.
 fn onBody(eyes: V, s: Surface, i: usize) bool {
     if (onHead({}, s, i)) return false;
     const p = s.points[s.quads[i][0]];
+    if (look.wears.gloves != null and @abs(p[0]) > 0.5) return false;
+    if (look.wears.jacket != null) return p[1] > eyes[1] - 0.25 or @abs(p[0]) > 0.5;
     // Nor what the shirt hides.
-    return p[1] > eyes[1] - 0.6 and (below(eyes, p) < 0.02 or @abs(p[0]) > 0.33);
-}
-
-/// Metres outside the neckline: a ring about the neck, lower in front.
-fn below(eyes: V, p: V) f32 {
-    const q = p - eyes;
-    return std.math.hypot(q[0], 0.85 * (q[2] + 0.088)) - 0.078 + 0.9 * (-0.198 - q[1]);
-}
-
-/// A plain shirt with a round neck, a little off the skin.
-fn shirt(gpa: std.mem.Allocator, all: Surface, eyes: V) !Surface {
-    var s = try all.only(gpa, eyes, struct {
-        fn f(e: V, of: Surface, i: usize) bool {
-            const q = of.points[of.quads[i][0]] - e;
-            return q[1] > -0.62 and q[1] < -0.12 and @abs(q[0]) < 0.36 and for (of.quads[i]) |k| {
-                if (below(e, of.points[k]) > 0) break true;
-            } else false;
-        }
-    }.f);
-    s = try s.finer(gpa);
-    try s.findNormals(gpa);
-    const seed: u32 = @truncate(look.seed);
-    for (s.points, s.normals) |*p, n| {
-        const d = below(eyes, p.*);
-        if (d < 0) {
-            // Along the skin to the neckline, whichever way that is nearest.
-            const h = 0.001;
-            var up: V = undefined;
-            inline for (0..3) |c| {
-                var q = p.*;
-                q[c] += h;
-                up[c] = (below(eyes, q) - d) / h;
-            }
-            up -= n * vec.splat(vec.dot(up, n));
-            p.* -= up * vec.splat(d / vec.dot(up, up));
-        }
-        // A ribbed band, thicker than the rest, turned in at its edge; folds hang from the shoulders.
-        const band = vec.smooth(0.021, 0.018, d);
-        const fold = vec.noise(.{ p.*[0] * 22, p.*[1] * 7, p.*[2] * 22 }, seed + 500) * vec.smooth(0.03, 0.12, d);
-        p.* += n * vec.splat((0.0042 + 0.0014 * band + 0.004 * @max(fold, -0.5)) * (0.12 + 0.88 * vec.smooth(-0.001, 0.003, d)));
-    }
-    s.normals = &.{};
-    try s.findNormals(gpa);
-    // The knit repeats by the metre.
-    var area: f64 = 0;
-    var flat: f64 = 0;
-    for (s.quads, s.uvs) |q, uv| {
-        area += vec.length(vec.cross(s.points[q[2]] - s.points[q[0]], s.points[q[3]] - s.points[q[1]]));
-        flat += @abs((uv[2][0] - uv[0][0]) * (uv[3][1] - uv[1][1]) - (uv[2][1] - uv[0][1]) * (uv[3][0] - uv[1][0]));
-    }
-    const by: f32 = @floatCast(@sqrt(area / flat) / 0.032);
-    const uvs = try gpa.alloc([4][2]f32, s.uvs.len);
-    for (uvs, s.uvs) |*o, uv| for (o, uv) |*t, u| {
-        t.* = .{ u[0] * by, u[1] * by };
-    };
-    s.uvs = uvs;
-    return s;
+    return p[1] > eyes[1] - 0.6 and (person.wear.neckline(eyes, p) < 0.02 or @abs(p[0]) > 0.33);
 }
 
 fn add(m: *material.Mesh, name: []const u8, s: Surface) !void {
@@ -168,7 +130,7 @@ fn add(m: *material.Mesh, name: []const u8, s: Surface) !void {
         var v: [4]u32 = undefined;
         for (&v, q, uv) |*to, i, t| {
             const got = try seen.getOrPut(m.gpa, .{ .i = i, .uv = @bitCast(t) });
-            if (!got.found_existing) got.value_ptr.* = try m.vertex(s.points[i], s.normals[i], t);
+            if (!got.found_existing) got.value_ptr.* = if (s.moves.len > 0) try m.vertex(person.pose.moved(s.moves[i], s.points[i]), person.pose.turned(s.moves[i], s.normals[i]), t) else try m.vertex(s.points[i], s.normals[i], t);
             to.* = got.value_ptr.*;
         }
         try m.triangle(name, .{ v[0], v[1], v[2] });

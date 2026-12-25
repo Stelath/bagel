@@ -235,7 +235,7 @@ pub const Painter = struct {
         const flush = s.look.skin.blush;
         // It comes and goes in patches of a few centimetres.
         blood += flush * 0.16 * smooth(0.05, 0.8, noise(q * splat(48), seed + 58)) * (1 - orbit);
-        blood += flush * (0.13 * cheek * (1 + 0.6 * blotch) + 0.12 * nose * smooth(0.40, 0.47, face[1]) + 0.24 * ear + 0.06 * chin);
+        blood += flush * (0.13 * cheek * (1 + 0.6 * blotch) + 0.12 * nose * smooth(0.40, 0.47, face[1]) + 0.42 * ear + 0.06 * chin);
         melanin += s.look.skin.melanin * (0.06 * forehead - 0.05 * chin);
         if (s.head) {
             // Thin skin under the eye and on the lid shows what flows beneath, darker.

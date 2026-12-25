@@ -128,15 +128,19 @@ pub const Mesh = struct {
         var materials: std.ArrayList(u8) = .empty;
         var views: std.ArrayList(u8) = .empty;
         var accessors: std.ArrayList(u8) = .empty;
+        var drawn: usize = 0;
         for (m.parts.items, 0..) |p, i| {
             const comma: []const u8 = if (i == 0) "" else ", ";
             const sheet = for (sheets) |s| {
                 if (std.mem.eql(u8, s, p.material)) break true;
             } else false;
-            try prims.print(a, "{s}{{\"attributes\": {{\"POSITION\": 0, \"NORMAL\": 1, \"TEXCOORD_0\": 2}}, \"indices\": {d}, \"material\": {d}}}", .{ comma, 3 + i, i });
             try materials.print(a, "{s}{{\"name\": \"{s}\", \"doubleSided\": {}}}", .{ comma, p.material, sheet });
+            // One that nothing is made of is only named.
+            if (p.triangles.items.len == 0) continue;
+            defer drawn += 1;
+            try prims.print(a, "{s}{{\"attributes\": {{\"POSITION\": 0, \"NORMAL\": 1, \"TEXCOORD_0\": 2}}, \"indices\": {d}, \"material\": {d}}}", .{ if (drawn == 0) "" else ", ", 3 + drawn, i });
             try views.print(a, ", {{\"buffer\": 0, \"byteOffset\": {d}, \"byteLength\": {d}}}", .{ bytes.items.len, p.triangles.items.len * 12 });
-            try accessors.print(a, ", {{\"bufferView\": {d}, \"componentType\": 5125, \"count\": {d}, \"type\": \"SCALAR\"}}", .{ 3 + i, p.triangles.items.len * 3 });
+            try accessors.print(a, ", {{\"bufferView\": {d}, \"componentType\": 5125, \"count\": {d}, \"type\": \"SCALAR\"}}", .{ 3 + drawn, p.triangles.items.len * 3 });
             try bytes.appendSlice(a, std.mem.sliceAsBytes(p.triangles.items));
         }
         const json = try std.fmt.allocPrint(a,
