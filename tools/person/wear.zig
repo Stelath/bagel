@@ -138,7 +138,12 @@ fn pastWrist(l: Limbs, p: V) f32 {
 /// How a garment hangs, in metres: how far off the skin it is sewn, the least and most it may be from there, and the height, as
 /// he stands, below which its ends hang free instead of being bands, `band` wide. It is `slack` too long down each limb, a share, and
 /// a cord draws a free end in by `cord` of its length, or it is cut wider there by `flare` metres. `within` is as for `cut`.
-const Hang = struct { off: f32, slack: f32, gap: f32, far: f32, loose: f32, band: f32, cord: f32 = 0, flare: f32 = 0, within: fn (Limbs, V) f32 };
+const Hang = struct { off: f32, slack: f32, gap: f32, far: f32, loose: f32, band: f32, cord: f32 = 0, flare: f32 = 0, within: fn (Limbs, V) f32,
+    /// Whether `p` is in a band, which stays where it is put.
+    fn banded(how: Hang, limbs: Limbs, p: V, end: bool) bool {
+        return p[1] > how.loose and (end or how.within(limbs, p) < how.band);
+    }
+};
 
 /// `under` is what he wears beneath it.
 pub fn jacket(gpa: std.mem.Allocator, all: Surface, limbs: Limbs, garment: Garment, under: ?Surface) !Surface {
@@ -207,7 +212,16 @@ fn hang(gpa: std.mem.Allocator, s: *Surface, comptime how: Hang, limbs: Limbs, l
         try skin.findNormals(gpa);
         try settle(gpa, s, skin, sewn, how, limbs, loose, under, rounds);
     }
-    s.* = try turnedIn(gpa, try s.finer(gpa), 0.25 * how.gap, 6);
+    s.* = try s.finer(gpa);
+    // Rounding its corners drew it in again.
+    if (under) |of| {
+        const u: Under = try .init(gpa, of);
+        const sewn_finer = try sewn.finer(gpa);
+        for (0..3) |_| for (s.points, sewn_finer.points) |*p, was| {
+            p.* = u.clear(u.near(p.*) orelse continue, p.*, if (how.banded(limbs, was, false)) 0.25 * how.gap else 0.5 * how.gap);
+        };
+    }
+    s.* = try turnedIn(gpa, s.*, 0.25 * how.gap, 6);
     try s.findNormals(gpa);
 }
 
@@ -278,6 +292,11 @@ const Under = struct {
     }
     fn init(gpa: std.mem.Allocator, of: Surface) !Under {
         var u: Under = .{ .of = of };
+        // What lies on folds is kept off by all of them together: a single one's sides would push it both ways.
+        u.of.points = try gpa.dupe(V, of.points);
+        try u.of.smoothed(gpa, 16);
+        try u.of.findNormals(gpa);
+        u.of.points = of.points;
         for (of.points, 0..) |p, i| {
             const got = try u.cells.getOrPutValue(gpa, at(p), .empty);
             try got.value_ptr.append(gpa, @intCast(i));
@@ -301,6 +320,11 @@ const Under = struct {
             }
         }
         return best;
+    }
+    /// `p` at least `gap` metres clear of its point `i`.
+    fn clear(u: Under, i: u32, p: V, gap: f32) V {
+        const out = vec.dot(p - u.of.points[i], u.of.normals[i]);
+        return if (out < gap and out > -cell) p + u.of.normals[i] * splat(gap - out) else p;
     }
 };
 
@@ -351,8 +375,7 @@ fn settle(gpa: std.mem.Allocator, s: *Surface, skin: Surface, sewn: Surface, com
     // A band round the limb stays where it is put.
     const held = try gpa.alloc(f32, s.points.len);
     for (held, sewn.points, rim) |*h, p, end| {
-        const d = how.within(limbs, p);
-        h.* = if (p[1] > how.loose and (end or d < how.band)) 1.2 * how.gap else 0;
+        h.* = if (how.banded(limbs, p, end)) 1.2 * how.gap else 0;
     }
     // Two threads on from each other hold the cloth out of sharp bends.
     for (nearby, count) |n, c| for (0..c) |i| for (0..i) |k| {
@@ -395,10 +418,8 @@ fn settle(gpa: std.mem.Allocator, s: *Surface, skin: Surface, sewn: Surface, com
                 if (long > how.far) d *= splat(how.far / long);
                 p.* = q + d;
             }
-            if (under) |u| for (s.points, nearest) |*p, at| {
-                const i = at orelse continue;
-                const out = vec.dot(p.* - u.points[i], u.normals[i]);
-                if (out < 0.004 and out > -Under.cell) p.* += u.normals[i] * splat(0.004 - out);
+            if (beneath) |u| for (s.points, nearest, held) |*p, at, h| {
+                p.* = u.clear(at orelse continue, p.*, if (h > 0) 0.25 * how.gap else how.gap);
             };
         }
     }
@@ -515,4 +536,28 @@ test "a hem goes in under the cloth and leaves no edge open but its own" {
         open += 1;
     };
     try std.testing.expectEqual(16, open);
+}
+
+test "cloth is kept off folds by all of them together" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const across = 41;
+    // Folds 10 mm high and 20 mm apart, in a cloth that lies flat.
+    var points: [across * across]V = undefined;
+    for (&points, 0..) |*p, i| {
+        const x = 0.004 * @as(f32, @floatFromInt(i % across));
+        p.* = .{ x, 0.005 * @sin(x * std.math.tau / 0.02), 0.004 * @as(f32, @floatFromInt(i / across)) };
+    }
+    var quads: [(across - 1) * (across - 1)][4]u32 = undefined;
+    for (&quads, 0..) |*q, i| {
+        const a: u32 = @intCast(i / (across - 1) * across + i % (across - 1));
+        q.* = .{ a, a + across, a + across + 1, a + 1 };
+    }
+    const u: Under = try .init(arena.allocator(), .{ .points = &points, .regions = &.{}, .quads = &quads, .uvs = &.{} });
+    // Along the middle, from 4 mm under the folds' mean height.
+    for (0..20) |i| {
+        var p: V = .{ 0.06 + 0.002 * @as(f32, @floatFromInt(i)), -0.004, 0.08 };
+        for (0..3) |_| p = u.clear(u.near(p).?, p, 0.006);
+        try std.testing.expect(p[1] > 0.005 * @sin(p[0] * std.math.tau / 0.02));
+    }
 }
