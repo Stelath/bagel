@@ -42,6 +42,8 @@ CELLS = {
     "shade": ((10, 13, 8), (12, 16, 9), (14, 19, 10), (12, 16, 9), 0.0),
     "evergreen_low": ((24, 36, 18), (40, 55, 27), (58, 76, 36), (48, 64, 36), 0.3),
     "boughs": ((20, 32, 21), (24, 38, 25), (28, 44, 28), (24, 38, 25), 0.0),
+    "reed": ((128, 106, 74), (164, 142, 104), (150, 126, 90), (112, 92, 64), 0.5),
+    "reed_grey": ((92, 82, 68), (112, 101, 84), (98, 88, 72), (76, 68, 56), 0.5),
 }
 NAMES = list(CELLS)
 # Each material is simplified by itself, so the petals keep their share of the picture however far off they are.
@@ -485,12 +487,12 @@ def stick(seed, length, radius, forks):
         way = unit(way + g.rng.normal(0, 0.10, 3) * [1, 1, 0.35])
         q = q + way * length / 7
         q[2] = max(q[2], radius * 0.4)
-    g.tube(path, radius * np.linspace(1, 0.45, 8), "bark", 5)
+    g.tube(path, radius * np.linspace(1, 0.45, 8), "wood", 7)
     for k in range(forks):
         i = 2 + k * 2
         side = 1 if k % 2 else -1
         end = path[i] + np.array([0.7, side * g.u(0.4, 0.9), 0.25]) * length * g.u(0.12, 0.2)
-        g.tube([path[i], (path[i] + end) / 2 + UP * 0.01, end], [radius * 0.5, radius * 0.4, radius * 0.2], "bark", 3)
+        g.tube([path[i], (path[i] + end) / 2 + UP * 0.01, end], [radius * 0.5, radius * 0.4, radius * 0.2], "wood", 5)
     return g
 
 
@@ -504,43 +506,54 @@ def weed(seed, count, reach):
         a = g.rng.normal(0, 0.5) + (math.pi if u() < 0.5 else 0)
         if k % 5 == 0:
             tip = root + flat(a) * u(0.1, 0.28) + UP * u(-0.004, 0.02)
-            g.tube([root, tip], [0.0035, 0.002], "wood" if k % 10 == 0 else "bark", 3)
+            g.tube([root, tip], [0.003, 0.002], "reed" if k % 10 == 0 else "reed_grey", 4)
         else:
             g.leaf(root, flat(a), u(0.0, 0.35), u(0.06, 0.2), u(0.008, 0.022), u(0.1, 0.7), "weed", fold=0.3, segments=3, twist=u(-1.5, 1.5))
     return g
 
 
-def reeds(seed, count, long):
-    """Dead stems of a salt marsh's reeds, washed up side by side, some broken."""
+def reeds(seed, count, long, wide):
+    """Dead stems of a salt marsh's reeds, washed up in a tangle combed one way: broken short, bent, half in the sand, with
+    the thin dry blades that came off them curled in between."""
     g = Plant(seed)
     u = g.u
     for k in range(count):
-        a = g.rng.normal(0, 0.13)
-        length = long * u(0.45, 1)
-        q = np.array([u(-0.3, 0.1) * long, u(-0.05, 0.05) * count, 0.006 + 0.004 * k])
-        path = []
-        for j in range(5):
+        a = g.rng.normal(0, 0.28) if u() < 0.8 else u(0, math.tau)
+        length = 0.05 + 0.5 * u() ** 2.2
+        thick = 0.0007 + 0.0021 * u() ** 2
+        out = math.sqrt(u())
+        q = flat(u(0, math.tau)) * out * [long / 2, wide / 2, 0] - flat(a) * length / 2 + UP * (thick * u(-0.6, 1) + 0.02 * u() * (1 - out))
+        if k % 3 == 0:
+            g.leaf(q, flat(a), u(-0.02, 0.10), 0.5 * length + 0.04, u(0.0025, 0.006), u(-0.15, 0.35), "reed_grey" if k % 2 else "reed", fold=0.5, segments=6, twist=u(-3, 3))
+            continue
+        bend, path = g.rng.normal(0, 0.12), []
+        kink = u(-0.9, 0.9) if u() < 0.3 else 0
+        for j in range(8):
             path.append(q.copy())
-            a += g.rng.normal(0, 0.035) + (u(-0.5, 0.5) if j == 2 and k % 3 == 1 else 0)
-            q = q + flat(a) * length / 4 + UP * u(-0.003, 0.005)
-        g.tube(path, np.linspace(0.0055, 0.003, 5) * u(0.8, 1.25), "wood" if k % 6 == 5 else "bark", 3)
-        if k % 2:
-            g.leaf(path[1], flat(a + u(-0.5, 0.5)), 0.05, u(0.1, 0.25), 0.012, 0.3, "weed", segments=2)
+            a += bend + (kink if j == 3 else 0)
+            q = q + flat(a) * length / 7
+            q[2] = max(-thick, q[2] + u(-0.004, 0.003))
+        g.tube(path, np.linspace(1, 0.35, 8) * thick, "reed_grey" if k % 5 == 0 else "reed", 5)
     return g
 
 
 def flecks(seed, count, reach):
-    """Bits of stem and weed strewn over the sand."""
+    """Bits of stem and shreds of blade strewn over the sand, most of them no longer than a fingernail."""
     g = Plant(seed)
     u = g.u
-    for k in range(count):
-        root = flat(u(0, math.tau)) * reach * math.sqrt(u()) * [1.0, 0.7, 0] + UP * 0.004
-        a = g.rng.normal(0, 0.8)
-        size = 0.008 + 0.055 * u() ** 3
-        if k % 3:
-            g.leaf(root, flat(a), u(0, 0.12), size * 1.3, size * u(0.2, 0.4), u(0, 0.15), "weed", segments=2)
+    for k in range(3 * count):
+        root = flat(u(0, math.tau)) * reach * math.sqrt(u()) * [1.0, 0.7, 0] + UP * 0.0006
+        a = g.rng.normal(0, 0.9)
+        size = 0.006 + 0.07 * u() ** 4
+        cell = "weed" if k % 3 == 0 else "reed" if k % 2 == 0 else "reed_grey"
+        if k % 2:
+            g.leaf(root, flat(a), u(0, 0.12), size, min(0.005, size * u(0.12, 0.3)), u(-0.2, 0.5), cell, fold=0.5, segments=4, twist=u(-2, 2))
         else:
-            g.tube([root, root + flat(a) * size * 1.8 + UP * u(0, 0.006)], [0.0045, 0.003], "wood" if k % 12 == 0 else "bark", 3)
+            turn, path = g.rng.normal(0, 0.25), [root]
+            for _ in range(3):
+                a += turn
+                path.append(path[-1] + flat(a) * size * 0.45 + UP * u(-0.0006, 0.0008))
+            g.tube(path, np.linspace(1, 0.45, 4) * u(0.0005, 0.0013), cell, 4)
     return g
 
 
@@ -557,9 +570,9 @@ def log(seed, length, height):
             a = math.pi * s / sides
             rough = 1 + 0.10 * math.sin(3 * a + 7 * t + phase[2]) + 0.07 * math.sin(7 * a - 17 * t + phase[3])
             points.append(np.array([(t - 0.5) * length, math.cos(a) * height * 1.5 * swell * rough, math.sin(a) * height * swell * rough - 0.02]))
-            uvs.append(uv("bark", 2 * s / sides - 1, t))
+            uvs.append(uv("wood", 2 * s / sides - 1, t))
     m = sides + 1
-    g.add(points, uvs, [(i * m + s, i * m + s + 1, (i + 1) * m + s + 1, (i + 1) * m + s) for i in range(n) for s in range(sides)], "bark")
+    g.add(points, uvs, [(i * m + s, i * m + s + 1, (i + 1) * m + s + 1, (i + 1) * m + s) for i in range(n) for s in range(sides)], "wood")
     for k in range(260):
         i = int(g.u(0, len(points)))
         a = g.u(0, math.tau)
@@ -591,8 +604,8 @@ MODELS = {
     "wrack_stick_b": lambda: stick(32, 0.6, 0.009, 0),
     "wrack_weed": lambda: weed(33, 170, 0.32),
     "wrack_log": lambda: log(34, 2.2, 0.17),
-    "wrack_reed_a": lambda: reeds(35, 3, 1.3),
-    "wrack_reed_b": lambda: reeds(36, 9, 1.0),
+    "wrack_reed_a": lambda: reeds(35, 44, 1.0, 0.35),
+    "wrack_reed_b": lambda: reeds(36, 150, 1.3, 0.5),
     "wrack_flecks_a": lambda: flecks(37, 46, 1.1),
     "wrack_flecks_b": lambda: flecks(38, 26, 1.3),
 }

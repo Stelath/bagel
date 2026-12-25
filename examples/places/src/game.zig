@@ -1,11 +1,13 @@
 //! Three places, each made after a photo: a beach near sunset, a headland in flower under grey cloud, a waterfall in a
-//! wood. `--view 0`, `1` and `2`, or the keys 1 to 3, stand where the photos were taken.
+//! wood. `--view 0`, `1` and `2`, or the keys 1 to 3, stand where the photos were taken; `--walk SECOND`, or the key F,
+//! walks down the beach.
 const std = @import("std");
 const bagel = @import("bagel");
 const math = bagel.math;
 const falls = @import("falls.zig");
 const plants = @import("plants.zig");
 const sound = @import("sound.zig");
+const walk = @import("walk.zig");
 
 /// Where a camera stands, as its site's frame in tools/sites, and the light there.
 const Stop = struct {
@@ -40,7 +42,7 @@ const Look = struct {
 const degrees = std.math.rad_per_deg;
 const stops = [_]Stop{
     // Sea haze lying low, a few streaks of ice cloud.
-    .{ .x = 60, .z = 330, .yaw = -2.478, .eye = 1.65, .pitch = 2.1 * degrees, .fov = 28.4 * degrees, .hour = 18.354, .day = 208, .latitude = 45, .weather = .{ .cirrus = 0.5, .cirrus_cover = 0.1, .cirrus_speed = 13, .wind_speed = 3.2 }, .air = .{ .mie_scattering = 3.2e-5, .mie_absorption = 1.5e-6, .mie_scale_height = 500, .mie_anisotropy = 0.78 }, .albedo = .{ 0.12, 0.13, 0.14 }, .seconds = 29005.1, .sea = .{ .wind_speed = 13, .wind_direction = -0.9, .fetch = 420, .swell = 0.23, .period = 4.8, .tide = 0.7, .medium = .{ .absorption = .{ 1.25, 1.0, 1.75 }, .scattering = .{ 0.21, 0.22, 0.12 } } } },
+    .{ .x = 60, .z = 330, .yaw = -2.478, .eye = 1.65, .pitch = 2.1 * degrees, .fov = 28.4 * degrees, .hour = 18.354, .day = 208, .latitude = 45, .weather = .{ .cirrus = 0.45, .cirrus_cover = 0.7, .cirrus_speed = 13, .wind_speed = 3.2 }, .air = .{ .mie_scattering = 3.2e-5, .mie_absorption = 1.5e-6, .mie_scale_height = 500, .mie_anisotropy = 0.78 }, .albedo = .{ 0.12, 0.13, 0.14 }, .seconds = 29005.1, .sea = .{ .wind_speed = 13, .wind_direction = -0.9, .fetch = 420, .swell = 0.23, .period = 4.8, .tide = 0.7, .medium = .{ .absorption = .{ 1.25, 1.0, 1.75 }, .scattering = .{ 0.21, 0.22, 0.12 } } } },
     // A closed sheet drawn out into bands across the view, haze thickest on the water.
     .{ .x = 40, .z = -330, .yaw = -0.12, .eye = 1.7, .pitch = -0.5 * degrees, .fov = 39 * degrees, .hour = 12.979, .day = 224, .latitude = 45, .weather = .{ .cloud_cover = 1, .cloud_depth = 60, .cloud_height = 1200, .cloud_size = 3, .cloud_stretch = 1.5, .wind_speed = 5, .wind_direction = 1.45, .fog_density = 6e-5, .fog_falloff = 400, .mist_density = 2e-4, .mist_falloff = 25 }, .air = .{ .mie_scattering = 3e-5 }, .albedo = .{ 0.09, 0.12, 0.09 }, .seconds = 3780, .sea = .{ .wind_speed = 2, .wind_direction = -0.6, .fetch = 2500, .swell = 0.05, .medium = .{ .absorption = .{ 0.6, 0.28, 0.34 }, .scattering = .{ 0.055, 0.07, 0.062 } } } },
     // Small broken cloudlets; the bluer air is the forest sample's.
@@ -66,10 +68,29 @@ const looks = [_]Look{
     },
 };
 
+/// The walk's: the photo's own curve swallows what lies in the shade.
+const walk_look: Look = .{
+    .compensation = 0.35,
+    .lens = .{ .glare = 0.008, .corner_softness = 0.8, .distortion = 0.018, .vignette = 0.1, .grain = 0.004 },
+    .grade = .{ .white = .{ 0.88, 1, 1.1 }, .power = .{ 0.85, 0.86, 0.85 } },
+};
+
 var world: *bagel.World = undefined;
 var current: ?usize = null;
 var yaw: f32 = 0;
 var pitch: f32 = 0;
+/// Set by `--walk`: the second it starts at.
+var from: ?f32 = null;
+/// Seconds into the walk while it goes on.
+var walking: ?f32 = null;
+var pressed = false;
+
+/// Called by the entry point for an option that is not the engine's own.
+pub fn option(name: []const u8, value: []const u8) !bool {
+    if (!std.mem.eql(u8, name, "--walk")) return false;
+    from = try std.fmt.parseFloat(f32, value);
+    return true;
+}
 
 pub fn init(app: *bagel.App) !void {
     world = try app.openWorld(700);
@@ -81,8 +102,8 @@ pub fn init(app: *bagel.App) !void {
         k.* = plants.drawing(name) orelse if (std.mem.startsWith(u8, name, "rock_")) .{ .kind = name, .mesh = name, .switch_px = 4, .voxels = std.mem.startsWith(u8, name, "rock_cliff") } else .{ .kind = name, .mesh = name, .wind = .{ .wood = .wood, .foliage = .foliage } };
     }
     try app.drawWorld(.{ .kinds = kinds, .ground = &.{
-        .{ .set = "sand", .map = "ground_sand", .excludes_grass = true },
-        .{ .set = "crust", .map = "ground_crust", .excludes_grass = true },
+        .{ .set = "sand", .map = "ground_sand", .excludes_grass = true, .varied = true },
+        .{ .set = "crust", .map = "ground_crust", .excludes_grass = true, .varied = true },
         .{ .set = "meadow", .map = "ground_meadow", .blades = .{ .density = 500, .height = 0.4, .colour = .{ 0.060, 0.094, 0.022 } } },
         .{ .set = "turf", .map = "ground_turf", .blades = .{ .density = 900, .height = 0.42, .colour = .{ 0.235, 0.330, 0.060 } } },
         .{ .set = "straw", .map = "ground_straw", .blades = .{ .density = 900, .height = 0.48, .colour = .{ 0.400, 0.420, 0.140 } } },
@@ -91,13 +112,20 @@ pub fn init(app: *bagel.App) !void {
         .{ .set = "rock", .map = "ground_rock", .excludes_grass = true, .relief = 0.036 },
     } });
     try app.setSea(stops[0].sea);
+    try @import("prints.zig").press(app, world, photo(0));
     try falls.pour(app, stops[2].yaw);
-    try @import("built.zig").build(app, world, photo(0), photo(1));
+    try @import("built.zig").build(app, photo(0), photo(1));
     var frames: [stops.len]sound.Frame = undefined;
     for (&frames, stops) |*f, s| f.* = .{ .x = s.x, .z = s.z, .yaw = s.yaw };
     try sound.init(app, world, frames);
+    app.setEffects(.{ .contact_shadows = true, .soft_shadows = true });
     app.setQuality(.native);
     try go(app, 0);
+    walking = from;
+    if (from != null) {
+        show(app, walk_look);
+        stroll(app);
+    }
 }
 
 fn photo(stop: usize) @import("built.zig").Photo {
@@ -127,16 +155,32 @@ fn go(app: *bagel.App, index: usize) !void {
     e.atmosphere = s.air;
     e.ground_albedo = s.albedo;
     e.seconds = s.seconds;
-    const l = looks[index];
+    show(app, looks[index]);
+    // In deep shade it opens up, as an eye does; the photos' own views are as bright as open ground.
+    e.follow_scene = 0.7;
+    try app.setSea(s.sea);
+    app.cameraCut();
+}
+
+fn show(app: *bagel.App, l: Look) void {
+    const e = &app.environment;
     e.tone_curve = l.curve;
     e.exposure_compensation = l.compensation;
     e.lens = l.lens;
     e.grade = l.grade;
     e.exposure = e.meteredExposure();
-    // In deep shade it opens up, as an eye does; the photos' own views are as bright as open ground.
-    e.follow_scene = 0.7;
-    try app.setSea(s.sea);
-    app.cameraCut();
+}
+
+/// The walk's view at `walking`; where it ends, a walker goes on.
+fn stroll(app: *bagel.App) void {
+    const p = walk.at(world, .{ stops[0].x, stops[0].z, stops[0].yaw }, walking.?);
+    yaw = p.yaw;
+    pitch = p.pitch;
+    app.camera.position = p.eye;
+    app.camera.fov_y = walk.fov;
+    app.camera.up = .{ -@sin(yaw) * @sin(p.roll), @cos(p.roll), @cos(yaw) * @sin(p.roll) };
+    app.environment.lens.aperture = 0;
+    look(app);
 }
 
 fn look(app: *bagel.App) void {
@@ -149,8 +193,22 @@ fn direction() math.Vec3 {
 }
 
 pub fn update(app: *bagel.App, dt: f32) !void {
-    if (app.bench_view) |v| return if (v < stops.len) try go(app, v) else error.InvalidView;
+    if (app.bench_view) |v| if (walking == null) return if (v < stops.len) try go(app, v) else error.InvalidView;
     const in = &app.input;
+    if (in.held(.f) and !pressed) {
+        try go(app, 0);
+        walking = if (walking == null) from orelse 0 else null;
+        show(app, if (walking == null) looks[0] else walk_look);
+        app.camera.up = .{ 0, 1, 0 };
+        app.cameraCut();
+    }
+    pressed = in.held(.f);
+    if (walking) |*t| {
+        t.* += dt;
+        if (t.* <= walk.seconds) return stroll(app);
+        walking = null;
+        app.camera.up = .{ 0, 1, 0 };
+    }
     for ([_]bagel.Key{ .@"1", .@"2", .@"3" }, 0..) |key, i| if (in.held(key)) {
         current = null;
         return try go(app, i);

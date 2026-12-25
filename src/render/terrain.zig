@@ -63,6 +63,8 @@ pub const Layer = struct {
     flowers: ?[]const u8 = null,
     /// Local height range in metres for parallax mapping. Zero uses the unshifted maps.
     relief: f32 = 0,
+    /// Shift the texture about from place to place, so that no repeat shows; for ground without a pattern, as sand is.
+    varied: bool = false,
     /// Suppress grass where this material covers the surface.
     excludes_grass: bool = false,
     /// What the layer grows, if anything: src/render/grass.zig's.
@@ -81,6 +83,11 @@ pub const GroundUniform = extern struct {
     excludes_grass: u32 = 0,
     /// The layers whose blades are of several species (`grass.Blades.mixed`), a bit each.
     mixed: u32 = 0,
+    /// Of each square of marks (src/render/marks.zig): its corner, one over its side, 0 for none, and how much lighter loose ground is.
+    marks: [2][4]f32 = @splat(@splat(0)),
+    /// The layers with `Layer.varied`, a bit each.
+    varied: u32 = 0,
+    _pad1: [3]u32 = @splat(0),
 };
 
 /// The material fields of a ground set, with each array's format uncompressed and compressed, as the baked set
@@ -321,6 +328,8 @@ pub const Terrain = struct {
     sampler: gpu.Sampler,
     /// The grass's contact shadows (src/render/grass.zig), or a texel of white until it has any.
     contact: gpu.Texture,
+    /// The squares of src/render/marks.zig, or a texel of none.
+    marks: gpu.Texture,
     pipeline: gpu.RenderPipeline,
     /// `pipeline` under weather (shaders/terrain.slang built with WEATHER), with the same group.
     weather_pipeline: gpu.RenderPipeline,
@@ -331,7 +340,7 @@ pub const Terrain = struct {
 
     /// The bindings of shaders/terrain.slang before the sky's; the id and the self-test's depth pipelines take the
     /// first `height_bindings`, the self-test's ground pipeline all of these but the last, which only fs_main reads.
-    pub const bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .texture, .uniform, .texture, .texture, .texture, .texture, .sampler, .texture };
+    pub const bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .texture, .uniform, .texture, .texture, .texture, .texture, .sampler, .texture, .texture };
     pub const height_bindings = 4;
 
     /// `layers` are the ground's, at least one, their weights `index.texels` square, each set's textures drawn at
@@ -354,6 +363,7 @@ pub const Terrain = struct {
             .arrays = undefined,
             .sampler = undefined,
             .contact = undefined,
+            .marks = undefined,
             .pipeline = undefined,
             .weather_pipeline = undefined,
             .group = undefined,
@@ -387,6 +397,7 @@ pub const Terrain = struct {
             if (l.blades) |b| if (b.mixed) {
                 t.ground.mixed |= @as(u32, 1) << @intCast(i);
             };
+            if (l.varied) t.ground.varied |= @as(u32, 1) << @intCast(i);
             if (l.excludes_grass) t.ground.excludes_grass |= @as(u32, 1) << @intCast(i);
             t.ground.tiling[i] = .{ 1 / extent, @as(f32, @floatFromInt(meanTexel(l.set, m.metallic_roughness_texture)[1])) / 255 * m.roughness_factor, if (l.flowers != null) @floatFromInt(plane) else 0, l.relief / extent };
             if (l.flowers != null) plane += 1;
@@ -435,6 +446,8 @@ pub const Terrain = struct {
         t.sampler = try d.createSampler(.{ .max_anisotropy = 8 });
         t.contact = try d.createTexture(.{ .width = 1, .height = 1, .format = .rgba8_unorm, .usage = .{ .sampled = true, .copy_dst = true } });
         d.writeTexture(t.contact, 0, 0, &.{ 255, 255, 255, 255 });
+        t.marks = try d.createTexture(.{ .width = 1, .height = 1, .dimension = .@"2d_array", .layers = 2, .format = .rg16_float, .usage = .{ .sampled = true, .copy_dst = true } });
+        for (0..2) |k| d.writeTexture(t.marks, 0, @intCast(k), &@as([4]u8, @splat(0)));
         const own = t.resources();
         t.group = try d.createBindGroup(t.pipeline, &(own ++ sky_resources));
         t.id_group = try d.createBindGroup(t.id_pipeline, own[0..height_bindings]);
@@ -450,7 +463,7 @@ pub const Terrain = struct {
         return .{
             .{ .buffer = t.view_buffer },   .{ .buffer = t.uniform_buffer }, .{ .buffer = t.patch_buffer }, .{ .texture = t.heights },
             .{ .buffer = t.ground_buffer }, .{ .texture = t.weights },       .{ .texture = t.arrays[0] },   .{ .texture = t.arrays[1] },
-            .{ .texture = t.arrays[2] },    .{ .sampler = t.sampler },       .{ .texture = t.contact },
+            .{ .texture = t.arrays[2] },    .{ .sampler = t.sampler },       .{ .texture = t.marks },       .{ .texture = t.contact },
         };
     }
 
@@ -462,6 +475,12 @@ pub const Terrain = struct {
             t.contact = c;
             t.group = try d.createBindGroup(t.pipeline, &(t.resources() ++ sky_resources));
         }
+    }
+
+    /// Shades with the marks in `squares` from now on, once `GroundUniform.marks` says where they lie; `sky` as for `init`.
+    pub fn setMarks(t: *Terrain, d: *gpu.Device, squares: gpu.Texture, comptime sky: anytype, sky_resources: [sky.len]gpu.Resource) !void {
+        t.marks = squares;
+        t.group = try d.createBindGroup(t.pipeline, &(t.resources() ++ sky_resources));
     }
 
     /// The layers' weights, four to a layer of an `rgba8_unorm` array, with a mip chain of 2x2 averages.

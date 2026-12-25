@@ -1,6 +1,6 @@
 //! The beach's ground sets: `sand <output folder>` writes, for each of `sets`, four tiling 2048x2048 PNGs (base colour,
 //! normal, roughness, height) as the forest's ground.zig does. Six metres a tile, so that a repeat holds a stretch of
-//! walked beach and a texel is still about a coarse grain; the engine blends in a second repeat, larger and turned.
+//! beach and a texel is still about a coarse grain; the engine blends in a second repeat, larger and turned.
 
 const std = @import("std");
 const ground = @import("ground");
@@ -16,22 +16,18 @@ pub const Set = struct {
     roughness: f32,
     /// Metres high.
     ripples: f32,
-    /// Footprints and scraps of weed and shell in the tile.
-    prints: u32,
+    /// Scraps of weed and shell in the tile.
     scraps: u32,
     /// How much of the surface is a thin dry crust, pitted and broken at its edges.
     crust: f32,
 };
 
 pub const sets = [_]Set{
-    .{ .name = "sand", .colour = .{ 0.086, 0.071, 0.063 }, .dry = .{ 0.186, 0.147, 0.118 }, .roughness = 0.98, .ripples = 0.0016, .prints = 260, .scraps = 110, .crust = 0 },
-    .{ .name = "crust", .colour = .{ 0.108, 0.088, 0.075 }, .dry = .{ 0.182, 0.143, 0.112 }, .roughness = 0.98, .ripples = 0.0012, .prints = 80, .scraps = 150, .crust = 1 },
+    .{ .name = "sand", .colour = .{ 0.086, 0.071, 0.063 }, .dry = .{ 0.186, 0.147, 0.118 }, .roughness = 0.98, .ripples = 0.0016, .scraps = 110, .crust = 0 },
+    .{ .name = "crust", .colour = .{ 0.108, 0.088, 0.075 }, .dry = .{ 0.182, 0.143, 0.112 }, .roughness = 0.98, .ripples = 0.0012, .scraps = 150, .crust = 1 },
 };
 
-/// Linear, of sand a foot has scuffed loose from the hard beach: dry through, and nearly white beside it.
-const loose = [3]f32{ 0.37, 0.3, 0.21 };
-
-const Texel = struct { height: f32 = 0, dry: f32 = 0, dark: f32 = 0, loose: f32 = 0 };
+const Texel = struct { height: f32 = 0, dry: f32 = 0, dark: f32 = 0 };
 
 pub fn main(init: std.process.Init) !void {
     const arena = init.arena.allocator();
@@ -65,33 +61,6 @@ fn stamp(field: []Texel, x: f32, y: f32, reach: f32, mark: anytype) void {
         }
     }
 }
-
-/// A print on hard sand: it hardly gives, but its skin breaks and dries pale in crumbs along the edge of the sole, most
-/// where the foot pushed off, and here and there under it.
-const Print = struct {
-    cos: f32,
-    sin: f32,
-    depth: f32,
-    /// 1 where the toes pushed off, -1 where the heel came down hardest.
-    push: f32,
-    seed: u32,
-
-    fn at(p: Print, dx: f32, dy: f32, t: *Texel) void {
-        const u = @mod(dx * 0.7 + 0.5, 1);
-        const v = @mod(dy * 0.7 + 0.5, 1);
-        const slump = 0.09 * (ground.fbm(u, v, 8, 1, 2, p.seed) - 0.5);
-        const along = dx * p.cos + dy * p.sin + slump;
-        const across = dy * p.cos - dx * p.sin + slump;
-        const ball = std.math.hypot((along - 0.065) / 0.085, across / 0.052);
-        const heel = std.math.hypot((along + 0.085) / 0.062, across / 0.043);
-        const d = @min(ball, heel);
-        const bowl = 1 - ground.smooth(0.35, 1.25, d);
-        const rim = ground.smooth(0.95, 1.35, d) * (1 - ground.smooth(1.35, 2.3, d)) * (0.6 + 0.4 * ground.smooth(-0.1, 0.15, along));
-        t.height += p.depth * (0.45 * rim - bowl);
-        const crumbs = ground.smooth(0.44, 0.58, ground.fbm(u, v, 24, 1, 3, p.seed +% 1) + 0.16 * ground.smooth(-0.12, 0.12, along * p.push));
-        t.loose = @max(t.loose, crumbs * @max(ground.smooth(0.55, 0.95, d) * (1 - ground.smooth(1.15, 1.55, d)), 0.4 * bowl));
-    }
-};
 
 /// A scrap of weed, wood or shell.
 const Scrap = struct {
@@ -143,25 +112,6 @@ pub fn generate(gpa: std.mem.Allocator, set: Set, seed: u32) ![4][]u8 {
         };
     };
     const tau = 2 * std.math.pi;
-    // Most prints follow each other in strides; the rest are a few steps left of older walks.
-    var left = set.prints;
-    while (left > 0) {
-        const steps = @min(left, random.intRangeAtMost(u32, 3, 11));
-        left -= steps;
-        var heading = tau * random.float(f32);
-        var x = metres * random.float(f32);
-        var y = metres * random.float(f32);
-        const depth = 0.0006 + 0.0014 * random.float(f32);
-        const push: f32 = if (random.boolean()) 1 else -1;
-        for (0..steps) |k| {
-            heading += 0.16 * (random.float(f32) - 0.5);
-            x += 0.68 * @cos(heading);
-            y += 0.68 * @sin(heading);
-            const foot: f32 = if (k % 2 == 0) 0.09 else -0.09;
-            const turn = heading + 1.2 * foot;
-            stamp(field, x - foot * @sin(heading), y + foot * @cos(heading), 0.3, Print{ .cos = @cos(turn), .sin = @sin(turn), .depth = depth * (0.7 + 0.6 * random.float(f32)), .push = push, .seed = random.int(u16) });
-        }
-    }
     for (0..set.scraps) |_| {
         const a = tau * random.float(f32);
         const size = std.math.pow(f32, random.float(f32), 3);
@@ -183,8 +133,7 @@ pub fn generate(gpa: std.mem.Allocator, set: Set, seed: u32) ![4][]u8 {
         const dry = std.math.clamp(t.dry, 0, 1);
         const shade = 1 - std.math.clamp(t.dark, -0.8, 0.9);
         for (0..3) |c| {
-            const lying = set.colour[c] + (set.dry[c] - set.colour[c]) * dry;
-            images[0][i * 4 + c] = ground.srgb((lying + (loose[c] - lying) * t.loose) * shade);
+            images[0][i * 4 + c] = ground.srgb((set.colour[c] + (set.dry[c] - set.colour[c]) * dry) * shade);
         }
         images[0][i * 4 + 3] = 255;
         const dx = (field[y * side + (x + 1) % side].height - field[y * side + (x + side - 1) % side].height) / (2 * texel);

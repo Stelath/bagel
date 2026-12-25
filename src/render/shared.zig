@@ -411,8 +411,9 @@ pub const Gi = extern struct {
     inverse_world: f32 = 0,
     jitter: [2]f32 = @splat(0),
     probe_origin: [4]i32 = @splat(0),
-    /// Metres a side of the finest level's cells, 1 over that, and how far off rays find the light out of doors, 0 indoors.
-    cell: [4]f32 = .{ 1, 1, 0, 0 },
+    /// Metres a side of the finest level's cells, 1 over that, how far off rays find the light out of doors, 0 indoors, and
+    /// the height under which the sea hides the ground.
+    cell: [4]f32 = .{ 1, 1, 0, -1e9 },
     tile: u32,
     turns: u32,
     lines: u32,
@@ -588,6 +589,10 @@ test "layouts match slangc's reflection" {
         try expectLayout(t.Uniform, terrain.value, "terrain");
         try expectLayout(t.Patch, terrain.value, "patches");
         try expectLayout(t.GroundUniform, terrain.value, "ground");
+        const marks = try parse("marks", format);
+        defer marks.deinit();
+        try expectLayout(@import("marks.zig").Square, marks.value, "square");
+        try expectLayout(@import("marks.zig").Row, marks.value, "marks");
         const canopy = try parse("canopy", format);
         defer canopy.deinit();
         try expectLayout(View, canopy.value, "view");
@@ -619,6 +624,22 @@ test "layouts match slangc's reflection" {
         const sea = try parse("sea", format);
         defer sea.deinit();
         try expectLayout(@import("sea.zig").Uniform, sea.value, "sea");
+        const born = try parse("grainborn", format);
+        defer born.deinit();
+        const grains = @import("grains.zig");
+        try expectLayout(grains.Flight, born.value, "flight");
+        try expectLayout(grains.SourceRow, born.value, "sources");
+        try expectLayout(grains.Grain, born.value, "grains");
+        const fly = try parse("grainfly", format);
+        defer fly.deinit();
+        try expectLayout(grains.SolidRow, fly.value, "solids");
+        try expectLayout(grains.Landing, fly.value, "landings");
+        const step = try parse("flowstep", format);
+        defer step.deinit();
+        try expectLayout(@import("flow.zig").Row, step.value, "flow");
+        const press = try parse("packpress", format);
+        defer press.deinit();
+        try expectLayout(@import("pack.zig").Row, press.value, "pack");
         const sides = try parse("livesides", format);
         defer sides.deinit();
         try expectLayout(@import("live.zig").Uniform, sides.value, "live");

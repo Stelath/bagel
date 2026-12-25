@@ -1,9 +1,8 @@
 // Live water (src/render/live.zig): a square window of water near the eye that moves by the shallow water equations.
 // What shaders/livestep.slang makes of it, as whatever draws water reads it. No globals.
 
-/// Cells a side. Mirrored in src/render/live.zig.
-static const uint LIVE_SIDE = 512;
-static const uint LIVE_CELLS = LIVE_SIDE * LIVE_SIDE;
+/// Metres a side of the window. Mirrored in src/render/live.zig.
+static const float LIVE_WINDOW = 64;
 /// Seconds after the water has gone for its film to drain away, and for the ground to dry.
 static const float LIVE_DRAIN = 7;
 static const float LIVE_DRY = 120;
@@ -13,7 +12,7 @@ static const float LIVE_DRY = 120;
 /// src/audio/shore.zig.
 static const float LIVE_DEEPEST = 2.5;
 
-/// Mirrored by `live.Cell` in src/render/live.zig. A buffer of them holds the steps taken this frame past the last, in h.
+/// Mirrored by `live.Cell` in src/render/live.zig. A buffer of `Live.cells` holds the steps taken this frame past the last, in h.
 struct LiveCell {
     float h; // metres of water
     float qx; // that times its speed along x and z
@@ -24,10 +23,19 @@ struct LiveCell {
     float air; // how full of bubbles a breaking crest has beaten it, 0 to 1
     float curl; // how long the crest here has been breaking, in throws of its lip
     float2 way; // metres along x and z that it has come, less what it has forgotten: what rides on it is drawn from there
+    float2 net_a; // likewise since each of two resets, which take turns (`netShare`): what is drawn on the water is never torn far
+    float2 net_b;
 };
 
-/// Texels a side of the foam's map. Mirrored in src/render/live.zig.
-static const uint FOAM_SIDE = 2048;
+/// Seconds between a net's resets.
+static const float NET_LASTS = 2.5;
+
+/// How much of `LiveCell.net_a` shows at `t`, the rest being `net_b`: neither does while it is reset. `apart`,
+/// from 0 to 1, lets places change over at different times.
+float netShare(float t, float apart) {
+    float since = frac(t / NET_LASTS);
+    return smoothstep(0.17, 0.33, min(since, 1 - since) + 0.2 * (apart - 0.5));
+}
 
 /// A fleck of foam (shaders/livefoam.slang). Mirrored by `live.Fleck` in src/render/live.zig.
 struct Fleck {
@@ -47,10 +55,6 @@ struct Clump {
 /// Seconds a clump flies at most.
 static const float SPRAY_LASTS = 1.4;
 
-uint liveAt(int2 c) {
-    return uint(c.y) * LIVE_SIDE + uint(c.x);
-}
-
 /// Mirrored by `live.Uniform` in src/render/live.zig.
 struct Live {
     float2 corner; // world x and z of the window's corner
@@ -66,11 +70,20 @@ struct Live {
     float tide; // `Sea.tile.z`
     uint posts; // how many of `post` there are
     uint lively; // 1 when the sea there may break: `held`, the foam and `live_way` are kept
-    uint _pad0;
+    uint side; // cells a side
     float2 wind; // metres a second along x and z
+    uint foam_side; // texels a side of the foam's map
+    uint flecks; // how many there may be of these
+    uint clumps;
+    uint cells; // `side` times itself
     float4 pour[32]; // where water falls in: x and z, its radius, and the metres of water its weight comes to
     float4 post[32]; // what stands in the water: x and z, and its radius
 };
+
+/// Where the cell `c` is among those of a window of `side` a side.
+uint liveAt(int2 c, uint side) {
+    return uint(c.y) * side + uint(c.x);
+}
 
 /// Seconds a breaking crest takes to throw its lip over and land it.
 static const float LIVE_THROW = 0.5;
@@ -81,7 +94,7 @@ static const float LIVE_POST = 1000;
 /// How much of the water at `xz` is the window's: all but near its sides, where it runs into the water around it.
 float liveShare(Live live, float2 xz) {
     float2 q = (xz - live.corner) / live.cell;
-    float side = min(min(q.x, q.y), float(LIVE_SIDE) - max(q.x, q.y));
+    float side = min(min(q.x, q.y), float(live.side) - max(q.x, q.y));
     return live.on * smoothstep(8, 28, side);
 }
 
@@ -95,5 +108,5 @@ float2 liveLean(float2 flow, float deep) {
 }
 
 float2 liveUv(Live live, float2 xz) {
-    return (xz - live.corner) / (live.cell * float(LIVE_SIDE));
+    return (xz - live.corner) / LIVE_WINDOW;
 }

@@ -342,7 +342,7 @@ fn draw(frame: *gpu.Frame, to: gpu.Texture, load: gpu.LoadOp, pipeline: gpu.Rend
 }
 
 /// The share of the way since the last frame, `seconds` ago, that is gone while the shutter is open.
-fn smeared(shutter: f32, seconds: f32) f32 {
+pub fn smeared(shutter: f32, seconds: f32) f32 {
     return if (seconds > 0) @min(shutter / seconds, 1) else 0;
 }
 

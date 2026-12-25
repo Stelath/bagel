@@ -5,6 +5,7 @@
 import shared;
 import cones;
 import sky;
+import air;
 import rooms;
 import fromdepth;
 #ifdef RAYS
@@ -38,6 +39,12 @@ struct Cells : IGrid {
         return grid[index];
     }
 };
+
+/// Whether what lies at `local` from the eye is ground so deep under the sea that most of its light is lost on the way back up:
+/// it is lit as if nothing stood about it.
+bool sunken(float3 local) {
+    return open_air && view.eye.y + local.y < params.cell.w;
+}
 
 #ifdef ROOMS
 #define NORMAL planeNormal
@@ -151,7 +158,7 @@ static const float SHARE_FLICKER = 16;
 static const float SHARE_STOPS = 0.3;
 /// Pixels about a texel, and places in them, its light is smoothed over.
 static const float SMOOTH_REACH = 120;
-static const uint SMOOTH_TAPS = 32;
+static const uint SMOOTH_TAPS = open_air ? 16 : 32;
 /// Where a ray that met nothing landed.
 static const float SKY_FAR = 10000;
 
@@ -318,7 +325,7 @@ float3 faceOf(uint id, float3 local, float dist, float3 n) {
     return dot(plane, local) > 0 ? -plane : plane;
 }
 
-/// The surface pixel `px` shows, from the eye in `local`; false for the sky.
+/// The surface pixel `px` shows, from the eye in `local`; false for the sky and for what is `sunken`.
 bool looksFrom(int2 px, out float3 local, out float3 n, out bool leaf, out bool cloth) {
     float d = depth.Load(int3(px, 0));
     local = 0;
@@ -327,6 +334,7 @@ bool looksFrom(int2 px, out float3 local, out float3 n, out bool leaf, out bool 
     cloth = false;
     if (d <= 0) return false;
     local = relativeAt(view, px, d);
+    if (sunken(local)) return false;
     uint id = ids.Load(int3(px, 0));
     n = isGrass(id) ? float3(0, 1, 0) : NORMAL(depth, view, px, local);
     leaf = id >= VOXEL_BASE && id != TERRAIN_ID && !isGrass(id);
@@ -392,6 +400,59 @@ Guide guideAt(int2 px, float3 p, float3 n, float dist, float2 u) {
 }
 
 /// Sends out each texel's rays, and keeps one of them and of what it held in the last frame.
+/// Metres from the eye the sun's rays are traced to; past that its shadow maps are fine enough.
+static const float SUN_REACH = open_air ? 14 : 50;
+
+/// How much of the sun pixel `px` sees past what stands still, in 62nds, and past the blades and leaves right by it, which are
+/// not where rays would meet them; 63 where no ray went.
+uint sunAt(int2 px) {
+    float d = depth.Load(int3(px, 0));
+    if (d <= 0) return 63;
+    float3 local = relativeAt(view, px, d);
+    float dist = length(local);
+    float u = hash01(uint2(px), 16 + params.frame);
+    if (dist > SUN_REACH * (0.8 + 0.2 * u) || sunken(local)) return 63;
+    float3 l = sky.sun_direction.xyz;
+    float3 n = NORMAL(depth, view, px, local);
+    // Somewhere on the sun's disc, another place every frame.
+    float2 on = frac(float2(hash(uint2(px), 43), hash(uint2(px), 44)) + r2(params.frame));
+    float3 t, b;
+    basis(l, t, b);
+    float s, c;
+    sincos(2 * PI * on.y, s, c);
+    float3 way = normalize(l + SUN_RADIUS * sqrt(on.x) * (t * c + b * s));
+    float past;
+    float3 from = rayStart(view.eye.xyz + local, n, dist, way, past);
+    Traced w;
+    if (blocked(w, from, way, past, RAY_FAR, STILL)) return 0;
+    int2 at;
+    if (dot(n, l) <= 0 || !marched(depth, view, local, n, 0.12 * l, 0.08, u, at)) return 62;
+    uint id = ids.Load(int3(at, 0));
+    if (!isGrass(id) && (id >= VOXEL_BASE || !any(materials[materialIndex(clusters[draws[id >> 7].cluster & CLUSTER_MASK])].wind.xyz > 0))) return 62;
+    return uint(62 * smoothstep(0.6 * SUN_REACH, SUN_REACH, dist));
+}
+
+/// Pixels along each side of a quarter of a texel of the shadow maps' last layer, which `nearShadow` reads.
+int sunPart() {
+    return int(ceil(max(view.size.x, view.size.y) / 4096));
+}
+
+[shader("vertex")]
+float4 vs_sun(uint vid : SV_VertexID) : SV_Position {
+    float2 at = float2(vid << 1 & 2, vid & 2) * ceil(view.size / float(2 * sunPart())) / 1024;
+    return float4(at.x - 1, 1 - at.y, 0, 1);
+}
+
+/// Four pixels' to a texel, 6 bits each, which a depth holds to the last.
+[shader("fragment")]
+float fs_sun(float4 position : SV_Position) : SV_Depth {
+    float2 most = ceil(view.size / float(2 * sunPart()));
+    if (any(position.xy > most)) discard;
+    uint all = 0;
+    for (uint k = 0; k < 4; k++) all |= sunAt(min((2 * int2(position.xy) + int2(k & 1, k >> 1)) * sunPart(), int2(view.size) - 1)) << (6 * k);
+    return all / 16777216.0;
+}
+
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void cs_rays(uint3 group : SV_GroupID, uint of : SV_GroupIndex) {
@@ -867,6 +928,7 @@ float4 fs_gather(float4 position : SV_Position) : SV_Target {
     if (d <= 0) return float4(openIrradiance(params, float3(0, 1, 0)) + openIrradiance(params, float3(0, -1, 0)), NO_SURFACE);
     // Avoid subtracting kilometre-scale coordinates to recover millimetre gradients.
     float3 local = relativeAt(view, px, d);
+    if (sunken(local)) return float4(openIrradiance(params, float3(0, 1, 0)), NO_SURFACE);
     float3 p = view.eye.xyz + local;
 #ifdef RAYS
     float3 n = unpackWay(held[heldAt(params.frame & 1, gp)].from);
@@ -1330,7 +1392,7 @@ float4 fs_gloss(float4 position : SV_Position) : SV_Target {
     // What is too rough to mirror, and leaves and grass, take none of it (`answer` in shaders/lighting.slang).
     uint id = ids.Load(int3(px, 0));
     if (id >= VOXEL_BASE && (id != TERRAIN_ID || open_air)) return float4(0, 0, 0, -dist);
-    if (open_air && dist > params.cell.z) return float4(0, 0, 0, -dist);
+    if (open_air && (dist > params.cell.z || sunken(local))) return float4(0, 0, 0, -dist);
     float alpha = GLOSS_ALPHA;
     if (id < VOXEL_BASE) {
         Material m = materials[materialIndex(clusters[draws[id >> 7].cluster & CLUSTER_MASK])];

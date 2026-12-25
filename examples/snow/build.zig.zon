@@ -1,0 +1,7 @@
+.{
+    .name = .snow,
+    .version = "0.0.1",
+    .dependencies = .{ .bagel = .{ .path = "../.." } },
+    .paths = .{""},
+    .fingerprint = 0x3683a5b3cf21c404,
+}

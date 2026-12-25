@@ -32,6 +32,7 @@ struct State {
     float z;
     float2 u;
     float4 foam; // that, the air, and the way it has come
+    float4 nets; // `net_a`, `net_b`
 };
 
 float2 speed(float h, float2 q) {
@@ -163,20 +164,21 @@ groupshared State patch[PATCH * PATCH];
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void cs_step(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint local : SV_GroupIndex) {
-    int2 corner = int(TILE) * int2(int(group.x % (LIVE_SIDE / TILE)), int(group.x / (LIVE_SIDE / TILE)));
+    int2 corner = int(TILE) * int2(int(group.x % (live.side / TILE)), int(group.x / (live.side / TILE)));
     [loop] for (uint k = local; k < PATCH * PATCH; k += TILE * TILE) {
-        uint n = liveAt(clamp(corner + int2(int(k % PATCH), int(k / PATCH)) - 2, 0, int(LIVE_SIDE) - 1));
+        uint n = liveAt(clamp(corner + int2(int(k % PATCH), int(k / PATCH)) - 2, 0, int(live.side) - 1), live.side);
         LiveCell q = from[n];
         patch[k].h = q.h;
         patch[k].z = bed[n];
         patch[k].u = speed(q.h, float2(q.qx, q.qz));
         patch[k].foam = float4(q.foam, q.air, q.way);
+        patch[k].nets = float4(q.net_a, q.net_b);
     }
     GroupMemoryBarrierWithGroupSync();
     int2 inside = int2(int(local % TILE), int(local / TILE));
     int2 c = corner + inside;
-    uint own = liveAt(c);
-    float steps = from[LIVE_CELLS].h;
+    uint own = liveAt(c, live.side);
+    float steps = from[live.cells].h;
     float t = live.shore.x + steps * live.step;
     State s[13];
     LiveCell was = from[own];
@@ -187,8 +189,8 @@ void cs_step(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint loca
         wet += s[i].h;
     }
     if (id.x == 0) {
-        LiveCell count = { steps + 1, 0, 0, 0, 0, 0, 0, 0, float2(0) };
-        to[LIVE_CELLS] = count;
+        LiveCell count = { steps + 1, 0, 0, 0, 0, 0, 0, 0, float2(0), float2(0), float2(0) };
+        to[live.cells] = count;
     }
     float4 stream = still.Load(int3(c, 0));
     if (wet <= 0 && stream.w <= 0) {
@@ -197,6 +199,8 @@ void cs_step(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint loca
         was.curl = 0;
         was.film *= exp(-live.step / LIVE_DRAIN);
         was.damp *= exp(-live.step / LIVE_DRY);
+        // What lies on the ground stays as it is.
+        if (netShare(t, 0.5) > 0.5) was.net_b = was.net_a; else was.net_a = was.net_b;
         to[own] = was;
         return;
     }
@@ -218,18 +222,21 @@ void cs_step(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint loca
     q.y += ratio * (fn.push - fs.push + fs.below + fn.above + 0.5 * G * (here.n.h + here.s.h) * (here.n.z - here.s.z) + fw.shear - fe.shear);
     float4 white = float4(was.foam, was.air, was.way);
     if (o.h > 1e-5) white = (was.h * white + ratio * (fw.foam - fe.foam + fn.foam - fs.foam)) / o.h;
+    float4 nets = s[0].nets;
+    if (o.h > 1e-5) nets = (was.h * nets + ratio * (fw.mass * (fw.mass > 0 ? s[1] : s[0]).nets - fe.mass * (fe.mass > 0 ? s[0] : s[2]).nets + fn.mass * (fn.mass > 0 ? s[3] : s[0]).nets - fs.mass * (fs.mass > 0 ? s[0] : s[4]).nets)) / o.h;
+    float2 since = frac(t / NET_LASTS + float2(0, 0.5)) * NET_LASTS;
     // A wave is held up by the water under it, the shorter for its depth the more.
     float4 hold = live.lively != 0 ? held[own] : 0; // also where there is no water beside it
     [unroll] for (int j = 0; j < 4; j++) {
-        if (live.lively != 0 && s[1 + j].h > 0.03) hold[j] = held[liveAt(clamp(c + AROUND[1 + j], 0, int(LIVE_SIDE) - 1))];
+        if (live.lively != 0 && s[1 + j].h > 0.03) hold[j] = held[liveAt(clamp(c + AROUND[1 + j], 0, int(live.side) - 1), live.side)];
     }
     q += 0.5 * ratio * G * o.h * float2(hold.y - hold.x, hold.w - hold.z);
 
     // What falls on it presses it down, in gusts, and beats it white.
-    float weight = bed[LIVE_CELLS + own];
+    float weight = bed[live.cells + own];
     if (live.pours > 0) {
-        float2 press = float2(bed[LIVE_CELLS + liveAt(clamp(c + int2(1, 0), 0, int(LIVE_SIDE) - 1))] - bed[LIVE_CELLS + liveAt(clamp(c - int2(1, 0), 0, int(LIVE_SIDE) - 1))],
-            bed[LIVE_CELLS + liveAt(clamp(c + int2(0, 1), 0, int(LIVE_SIDE) - 1))] - bed[LIVE_CELLS + liveAt(clamp(c - int2(0, 1), 0, int(LIVE_SIDE) - 1))]);
+        float2 press = float2(bed[live.cells + liveAt(clamp(c + int2(1, 0), 0, int(live.side) - 1), live.side)] - bed[live.cells + liveAt(clamp(c - int2(1, 0), 0, int(live.side) - 1), live.side)],
+            bed[live.cells + liveAt(clamp(c + int2(0, 1), 0, int(live.side) - 1), live.side)] - bed[live.cells + liveAt(clamp(c - int2(0, 1), 0, int(live.side) - 1), live.side)]);
         float2 xz = live.corner + (float2(c) + 0.5) * live.cell;
         float gust = 2 * valueNoise(float2(9 * t, dot(xz, float2(0.31, 0.47))), 4096);
         q -= 0.5 * ratio * G * o.h * press * gust;
@@ -255,7 +262,7 @@ void cs_step(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint loca
         float2 back = float2(c) - ratio * smoothstep(0.05, 0.25, fast) * (sqrt(G * o.h) + fast) * u / max(fast, 1e-3);
         int2 b = int2(floor(back));
         float2 part = back - float2(b);
-        [unroll] for (int k = 0; k < 4; k++) curl += ((k & 1) != 0 ? part.x : 1 - part.x) * ((k >> 1) != 0 ? part.y : 1 - part.y) * from[liveAt(clamp(b + int2(k & 1, k >> 1), 0, int(LIVE_SIDE) - 1))].curl;
+        [unroll] for (int k = 0; k < 4; k++) curl += ((k & 1) != 0 ? part.x : 1 - part.x) * ((k >> 1) != 0 ? part.y : 1 - part.y) * from[liveAt(clamp(b + int2(k & 1, k >> 1), 0, int(live.side) - 1), live.side)].curl;
     }
     if (curl > 0.02 || breaking > 0.3) curl += live.step / LIVE_THROW;
     if (o.air < 0.05 && breaking <= 0) curl *= exp(-live.step / 0.15);
@@ -271,6 +278,9 @@ void cs_step(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint loca
         q = lerp(q, stream.yz * h, k);
     }
     o.way = (white.zw + live.step * u) * exp(-live.step / FORGOTTEN);
+    // No farther than anything moves between resets, whatever a nearly dry cell divides by.
+    o.net_a = since.x < live.step ? 0 : clamp(nets.xy + live.step * u, -16, 16);
+    o.net_b = since.y < live.step ? 0 : clamp(nets.zw + live.step * u, -16, 16);
     o.qx = q.x;
     o.qz = q.y;
     float covered = smoothstep(0.0004, 0.002, o.h);

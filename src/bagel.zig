@@ -160,6 +160,8 @@ pub const GroundLayer = struct {
     flowers: ?[]const u8 = null,
     /// Local height range in metres for parallax mapping. Zero uses the unshifted maps.
     relief: f32 = 0,
+    /// Shift the texture about from place to place, so that no repeat shows; for ground without a pattern, as sand is.
+    varied: bool = false,
     /// Suppress grass where this material covers the surface.
     excludes_grass: bool = false,
 };
@@ -191,6 +193,17 @@ pub const WorldWater = struct {
 pub const Strand = @import("render/falls.zig").Strand;
 pub const Sheet = @import("render/falls.zig").Sheet;
 pub const falling = @import("world_format").falling;
+
+/// A mark pressed into the ground, for `App.drawMarks`.
+pub const Mark = @import("render/marks.zig").Mark;
+
+/// Loose matter that flies, falls and lies about, for `App.drawGrains`, `App.throwGrains` and `App.setSolids`.
+pub const GrainKind = @import("render/grains.zig").Kind;
+pub const GrainSource = @import("render/grains.zig").Source;
+pub const Solid = @import("render/grains.zig").Solid;
+
+/// Loose ground that is ploughed, pressed and piled up, for `App.layPack`.
+pub const Pack = @import("render/pack.zig").Desc;
 
 /// A pane of glass, for `App.drawPanes`.
 pub const Pane = @import("render/panes.zig").Pane;
@@ -377,6 +390,17 @@ pub const App = struct {
             // As many of them as at `high`, whose picture they are enough for.
             .native => .{ .stride = 4, .tile = 24 },
             .fast => .{ .stride = 4, .tile = 24 },
+            else => .{},
+        };
+        self.renderer.live_detail = switch (quality) {
+            .ultra => .{ .side = 768, .foam_side = 3072, .flecks = 9 << 16, .clumps = 1 << 15 },
+            else => .{},
+        };
+        self.renderer.loose = switch (quality) {
+            .ultra => .{ .cell = 0.0075, .grains = 1.6 },
+            .high => .{ .cell = 0.0125, .grains = 0.6 },
+            .balanced => .{ .cell = 0.0125, .grains = 0.75 },
+            .fast => .{ .cell = 0.02, .grains = 0.35 },
             else => .{},
         };
         self.error_px = switch (quality) {
@@ -596,7 +620,7 @@ pub const App = struct {
         };
         for (layers, blobs, d.ground) |*l, *blob, g| {
             blob.* = try files.loadGround(self.io, self.allocator, g.set);
-            l.* = .{ .set = baked.read(blob.*) catch unreachable, .blades = g.blades, .relief = g.relief, .excludes_grass = g.excludes_grass, .weights = w.readMap(self.allocator, g.map) catch |err| {
+            l.* = .{ .set = baked.read(blob.*) catch unreachable, .blades = g.blades, .relief = g.relief, .varied = g.varied, .excludes_grass = g.excludes_grass, .weights = w.readMap(self.allocator, g.map) catch |err| {
                 files.free(self.allocator, blob.*);
                 return err;
             } };
@@ -627,6 +651,37 @@ pub const App = struct {
     /// drawn before; it moves with `environment.seconds`.
     pub fn drawFalls(self: *App, strands: []const Strand, sheets: []const Sheet) !void {
         try self.renderer.drawFalls(self.allocator, strands, sheets);
+    }
+
+    /// Presses `marks` into the ground of `drawWorld`, in place of any before. `stamps` are square pictures of `side` texels,
+    /// RGBA, one after the other: red the height, 128 level with the ground, green how much of it lies loose, which is
+    /// `lighter` times as light.
+    pub fn drawMarks(self: *App, marks: []const Mark, stamps: []const u8, side: u32, lighter: f32) !void {
+        try self.renderer.drawMarks(self.allocator, marks, stamps, side, lighter);
+    }
+
+    /// Makes room for grains of snow, dust, sand and the like of `kinds`, at most 8 and a million grains in all, in place of
+    /// any before. They cost nothing while none are about.
+    pub fn drawGrains(self: *App, kinds: []const GrainKind) !void {
+        try self.renderer.drawGrains(kinds);
+    }
+
+    /// Throws grains in the next frame, from up to 64 sources; a source that keeps throwing is given every frame.
+    pub fn throwGrains(self: *App, source: GrainSource) void {
+        self.renderer.grains.?.throw(source);
+    }
+
+    /// Lays loose ground over the scene, in place of any before: snow, sand or mud that `setSolids`' solids plough and
+    /// press. Not on the web yet.
+    pub fn layPack(self: *App, pack: Pack) !void {
+        try self.renderer.layPack(self.allocator, pack);
+    }
+
+    /// What grains meet besides what is seen, and what goes through loose ground: up to 64 boxes and balls, in place of any
+    /// before.
+    pub fn setSolids(self: *App, solids: []const Solid) void {
+        if (self.renderer.grains) |*g| g.setSolids(solids);
+        if (self.renderer.pack) |*p| p.setSolids(solids);
     }
 
     /// Draws panes of glass, in place of any drawn before. `dirt` is a square map of RGBA texels, sRGB, that they share:

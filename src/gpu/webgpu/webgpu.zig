@@ -17,7 +17,7 @@ const wgpu = struct {
     extern "webgpu" fn configureCanvas(device: Handle, format: [*]const u8, format_len: usize, usage: u32) Handle;
     extern "webgpu" fn createBuffer(device: Handle, size: u32, usage: u32) Handle;
     extern "webgpu" fn writeBuffer(device: Handle, buffer: Handle, offset: u32, data: [*]const u8, len: usize) void;
-    extern "webgpu" fn createTexture(device: Handle, width: u32, height: u32, layers: u32, mip_levels: u32, format: [*]const u8, format_len: usize, usage: u32) Handle;
+    extern "webgpu" fn createTexture(device: Handle, width: u32, height: u32, layers: u32, volume: bool, mip_levels: u32, format: [*]const u8, format_len: usize, usage: u32) Handle;
     /// `dimension` is a GPUTextureViewDimension, such as "2d-array".
     extern "webgpu" fn createView(texture: Handle, dimension: [*]const u8, dimension_len: usize) Handle;
     /// Writes all of mip level `level` of layer `layer`; `data` is that level's tightly packed 4-byte texels.
@@ -43,6 +43,7 @@ const wgpu = struct {
     extern "webgpu" fn setPipeline(pass: Handle, pipeline: Handle) void;
     extern "webgpu" fn setBindGroup(pass: Handle, index: u32, group: Handle) void;
     extern "webgpu" fn dispatchWorkgroups(pass: Handle, x: u32) void;
+    extern "webgpu" fn dispatchWorkgroupsIndirect(pass: Handle, buffer: Handle, offset: u32) void;
     extern "webgpu" fn setVertexBuffer(pass: Handle, slot: u32, buffer: Handle) void;
     extern "webgpu" fn setIndexBuffer(pass: Handle, buffer: Handle, format: [*]const u8, format_len: usize) void;
     extern "webgpu" fn draw(pass: Handle, vertex_count: u32, instance_count: u32) void;
@@ -75,6 +76,7 @@ const buffer_query_resolve = 0x200;
 const texture_copy_src = 0x1;
 const texture_copy_dst = 0x2;
 const texture_binding = 0x4;
+const texture_storage = 0x8;
 const texture_render_attachment = 0x10;
 
 const max_bindings = 32;
@@ -195,24 +197,33 @@ pub const Device = struct {
     }
 
     pub fn createTexture(self: *Device, desc: gpu.TextureDesc) !Texture {
-        if (desc.dimension == .@"2d" and desc.layers != 1) return error.InvalidTexture;
+        const volume = desc.dimension == .@"3d";
+        if (desc.dimension == .@"2d" and desc.layers != 1 or volume and desc.usage.render_target) return error.InvalidTexture;
         var usage: u32 = 0;
         if (desc.usage.sampled) usage |= texture_binding;
+        if (desc.usage.storage) usage |= texture_storage;
         if (desc.usage.render_target) usage |= texture_render_attachment;
         if (desc.usage.copy_dst) usage |= texture_copy_dst;
         if (desc.usage.copy_src) usage |= texture_copy_src;
         const name = formatName(desc.format);
-        const texture = wgpu.createTexture(self.device, desc.width, desc.height, desc.layers, desc.mip_levels, name.ptr, name.len, usage);
+        const texture = wgpu.createTexture(self.device, desc.width, desc.height, desc.layers, volume, desc.mip_levels, name.ptr, name.len, usage);
         // An array needs a "2d-array" view even with one layer, or it binds as a Texture2D.
         const dimension = switch (desc.dimension) {
             .@"2d" => "2d",
             .@"2d_array" => "2d-array",
+            .@"3d" => "3d",
         };
         return .{ .texture = texture, .view = wgpu.createView(texture, dimension.ptr, dimension.len), .width = desc.width, .height = desc.height, .format = desc.format };
     }
 
     pub fn writeTexture(self: *Device, texture: Texture, level: u32, layer: u32, data: []const u8) void {
         wgpu.writeTexture(self.device, texture.texture, level, layer, data.ptr, data.len);
+    }
+
+    /// As `destroyTexture`.
+    pub fn destroyBuffer(self: *Device, buffer: Buffer) void {
+        _ = self;
+        wgpu.destroyBuffer(buffer);
     }
 
     /// WebGPU keeps a destroyed texture until the work already submitted with it is done.
@@ -233,6 +244,7 @@ pub const Device = struct {
             .mipmapFilter = desc.mip_filter,
             .addressModeU = address,
             .addressModeV = address,
+            .addressModeW = address,
             .maxAnisotropy = desc.max_anisotropy,
             .compare = if (desc.compare) |c| compareName(c) else null,
         };
@@ -455,6 +467,10 @@ pub const ComputePass = struct {
         wgpu.dispatchWorkgroups(self.pass, groups);
     }
 
+    pub fn dispatchIndirect(self: *ComputePass, args: Buffer, offset: u64) void {
+        wgpu.dispatchWorkgroupsIndirect(self.pass, args, @intCast(offset));
+    }
+
     pub fn end(self: *ComputePass) void {
         wgpu.end(self.pass);
         wgpu.release(self.pass);
@@ -515,6 +531,7 @@ fn formatName(format: gpu.TextureFormat) []const u8 {
         .rgba8_unorm_srgb => "rgba8unorm-srgb",
         .rgba16_float => "rgba16float",
         .rg16_float => "rg16float",
+        .r32_float => "r32float",
         .r32_uint => "r32uint",
         .r16_uint => "r16uint",
         .depth32_float => "depth32float",

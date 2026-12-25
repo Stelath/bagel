@@ -24,6 +24,11 @@ struct Ground {
     uint contact; // 1 while `contact` holds the contact shadows
     uint excludes_grass;
     uint mixed; // a bit a layer
+    float4 marks[2]; // of each square of marks: xy its corner in x and z, z one over its side, 0 without marks, w how much lighter loose ground is
+    uint varied; // a bit a layer
+    uint _pad0;
+    uint _pad1;
+    uint _pad2;
 };
 
 ConstantBuffer<View> view;
@@ -37,6 +42,7 @@ Texture2DArray<float4> ground_color; // a layer per ground layer: sRGB base colo
 Texture2DArray<float4> ground_normal; // tangent-space x and y, green up the image
 Texture2DArray<float4> ground_roughness; // roughness in green
 SamplerState ground_sampler; // trilinear, repeating, anisotropic
+Texture2DArray<float4> marks; // src/render/marks.zig's two squares: metres over the ground, how much lies loose
 Texture2D<float4> contact; // r the sun's visibility in screen space, contact.slang's; only fs_main reads it
 
 /// The second, larger repeat of each layer: this many times the first, and turned, so the two never line up.
@@ -121,10 +127,123 @@ float2 reliefUv(uint layer, float2 uv, float2 dx, float2 dy, float2 travel) {
     return uv;
 }
 
+/// Where a varied layer's texture is read in place of one repeat after another: shifted by `a`, by `b`, or on the way.
+struct Shifts {
+    float2 a;
+    float2 b;
+    float w;
+};
+
+/// (Quilez 2015, "Texture repetition".) Most of the ground lies in one shift alone, for a single read.
+Shifts shiftsAt(uint layer, float2 uv) {
+    Shifts s = { float2(0), float2(0), 0 };
+    if ((ground.varied & (1u << layer)) == 0) return s;
+    float k = 12 * valueNoise(uv * 0.7, 4096, 61);
+    uint i = uint(k);
+    s.a = float2(hash01(uint2(i, 0), 62), hash01(uint2(i, 1), 62));
+    s.b = float2(hash01(uint2(i + 1, 0), 62), hash01(uint2(i + 1, 1), 62));
+    s.w = smoothstep(0.3, 0.7, k - i);
+    return s;
+}
+
+float4 groundTexel(Texture2DArray<float4> t, uint layer, float2 uv, float2 dx, float2 dy, Shifts s) {
+    float4 c = 0;
+    if (s.w < 1) c += (1 - s.w) * t.SampleGrad(ground_sampler, float3(uv + s.a, layer), dx, dy);
+    if (s.w > 0) c += s.w * t.SampleGrad(ground_sampler, float3(uv + s.b, layer), dx, dy);
+    return c;
+}
+
+/// Where the view ray to a point of the ground meets it as marks have shaped it.
+struct Pressed {
+    float2 at; // world x and z
+    float height; // metres over the ground without them
+    float loose; // how much of what lies there is thrown up
+    float2 slope; // of the height, along x and z
+    float near; // 1 in the fine square, 0 out of it
+};
+
+/// Metres the marks reach over the ground and under it at most.
+static const float MARK_RISE = 0.012;
+static const float MARK_FALL = 0.035;
+
+float2 markAt(float2 xz, uint k) {
+    float2 m = marks.SampleLevel(ground_sampler, float3((xz - ground.marks[k].xy) * ground.marks[k].z, k), 0).rg;
+    return float2(clamp(m.x, -MARK_FALL, MARK_RISE), saturate(m.y));
+}
+
+/// 1 inside square `k`, 0 from its edge on.
+float withinMarks(float2 xz, uint k) {
+    float2 d = abs((xz - ground.marks[k].xy) * ground.marks[k].z - 0.5);
+    return smoothstep(0, 0.2, 0.5 - max(d.x, d.y));
+}
+
+float2 markSlope(float2 xz, uint k) {
+    float e = 1 / (2048 * ground.marks[k].z);
+    return float2(markAt(xz + float2(e, 0), k).x - markAt(xz - float2(e, 0), k).x, markAt(xz + float2(0, e), k).x - markAt(xz - float2(0, e), k).x) / (2 * e);
+}
+
+Pressed pressedAt(float3 position, float3 normal, float footprint) {
+    Pressed p = { position.xz, 0, 0, float2(0), 0 };
+    if (ground.marks[0].z == 0 || normal.y < 0.7) return p;
+    float far = withinMarks(position.xz, 1);
+    if (far <= 0) return p;
+    p.near = withinMarks(position.xz, 0);
+    if (p.near > 0) {
+        // Down the view ray from the highest a mark throws up to the first ground it meets.
+        static const int STEPS = 10;
+        float3 v = view.eye.xyz - position;
+        float2 lean = p.near * v.xz / max(v.y, 0.15 * length(v));
+        float above = MARK_RISE;
+        float gap = above - markAt(position.xz + lean * above, 0).x;
+        [loop] for (int i = 1; i <= STEPS && gap > 0; ++i) {
+            float next = lerp(MARK_RISE, -MARK_FALL, float(i) / STEPS);
+            float under = next - markAt(position.xz + lean * next, 0).x;
+            if (under <= 0) {
+                above = lerp(above, next, gap / (gap - under + 1e-6));
+                break;
+            }
+            above = next;
+            gap = under;
+        }
+        p.at += lean * above;
+        float2 m = markAt(p.at, 0);
+        p.height = p.near * m.x;
+        p.loose = p.near * m.y;
+        p.slope = p.near * markSlope(p.at, 0);
+    }
+    if (p.near < 1) {
+        float2 m = markAt(p.at, 1);
+        float w = far * (1 - p.near);
+        p.height += w * m.x;
+        p.loose += w * m.y;
+        p.slope += w * markSlope(p.at, 1);
+    }
+    p.slope *= 1 - smoothstep(0.04, 0.16, footprint);
+    return p;
+}
+
+/// How much of the sun, towards `sun`, the marks' own edges leave at `p`.
+float pressedSun(Pressed p, float3 sun) {
+    if (p.near <= 0 || sun.y <= 0) return 1;
+    float run = max(length(sun.xz), 1e-4);
+    float rise = sun.y / run;
+    float reach = min((MARK_RISE - p.height) / max(rise, 0.02), 0.35);
+    float hidden = 0;
+    [loop] for (int i = 1; i <= 12; ++i) {
+        float t = reach * (i * i) / 144.0;
+        // Soft by the sun's width in the sky, and by a texel's worth.
+        hidden = max(hidden, (markAt(p.at + sun.xz * (t / run), 0).x - p.height - rise * t) / (0.0007 + 0.0093 * t));
+    }
+    return 1 - p.near * saturate(hidden);
+}
+
 /// The ground's material at `position`, with the height field's unit `normal` there and the screen derivatives
 /// of the position, `p_dx` and `p_dy`, which pick every mip level.
-Surface groundSurface(float3 position, float3 normal, float3 p_dx, float3 p_dy, out float specular) {
+Surface groundSurface(float3 position, float3 normal, float3 p_dx, float3 p_dy, out float specular, out Pressed pressed) {
     specular = 1;
+    float footprint = sqrt(length(p_dx) * length(p_dy));
+    pressed = pressedAt(position, normal, footprint);
+    float3 met = float3(pressed.at.x, position.y, pressed.at.y);
     // Weights at the map texels' centres, as the world's maps put them. shortcut: the uv is clamped in level 0's
     // texels, so past the outermost row of texels coarser levels blend a little of the far edge in; nothing is drawn there.
     float texels = float(terrain.map_texels);
@@ -200,16 +319,16 @@ Surface groundSurface(float3 position, float3 normal, float3 p_dx, float3 p_dy, 
     float2 t_uv[2], t_dx2[2], t_dy2[2];
     [unroll] for (uint p = 0; p < 2; p++) {
         Projection pr = proj[p];
-        p_uv[p] = float2(dot(position, pr.u), -dot(position, pr.up));
-        p_dx2[p] = float2(dot(p_dx, pr.u), -dot(p_dx, pr.up));
-        p_dy2[p] = float2(dot(p_dy, pr.u), -dot(p_dy, pr.up));
+        p_uv[p] = float2(dot(met, pr.u), -dot(met, pr.up));
+        // Half a mip level finer than a pixel: the anti-aliasing adds up what lies between.
+        p_dx2[p] = 0.7 * float2(dot(p_dx, pr.u), -dot(p_dx, pr.up));
+        p_dy2[p] = 0.7 * float2(dot(p_dy, pr.u), -dot(p_dy, pr.up));
         t_uv[p] = mul(SECOND_TURN_MAT, p_uv[p]);
         t_dx2[p] = mul(SECOND_TURN_MAT, p_dx2[p]);
         t_dy2[p] = mul(SECOND_TURN_MAT, p_dy2[p]);
     }
 
     // Each blended layer's colour and height, from its two repeats and its mean, by how many pixels each repeat spans.
-    float footprint = sqrt(length(p_dx) * length(p_dy));
     float weights[BLEND_LAYERS];
     float4 colours[BLEND_LAYERS];
     float fades[BLEND_LAYERS][2];
@@ -243,8 +362,8 @@ Surface groundSurface(float3 position, float3 normal, float3 p_dx, float3 p_dy, 
                     float2 stepUv = depth * float2(dot(tangent, pr.u), -dot(tangent, pr.up));
                     surfaceUv[j][p] = reliefUv(id, uv, dx, dy, stepUv) - uv;
                 }
-                if (near < 1) first += pr.weight * ground_color.SampleGrad(ground_sampler, float3(uv + surfaceUv[j][p], id), dx, dy);
-                if (near > 0 && far < 1) second += pr.weight * ground_color.SampleGrad(ground_sampler, float3(t_uv[p] * r, id), t_dx2[p] * r, t_dy2[p] * r);
+                if (near < 1) first += pr.weight * groundTexel(ground_color, id, uv + surfaceUv[j][p], dx, dy, shiftsAt(id, uv));
+                if (near > 0 && far < 1) second += pr.weight * groundTexel(ground_color, id, t_uv[p] * r, t_dx2[p] * r, t_dy2[p] * r, shiftsAt(id, t_uv[p] * r));
             }
         }
         colours[j] = lerp(lerp(first, second, near), ground.mean[id], far);
@@ -291,15 +410,16 @@ Surface groundSurface(float3 position, float3 normal, float3 p_dx, float3 p_dy, 
                 float2 dx = p_dx2[p] * r;
                 float2 dy = p_dy2[p] * r;
                 float2 at = uv + surfaceUv[j][p];
-                float2 slopes = ground_normal.SampleGrad(ground_sampler, float3(at, id), dx, dy).xy * 2 - 1;
+                Shifts shifts = shiftsAt(id, uv);
+                float2 slopes = groundTexel(ground_normal, id, at, dx, dy, shifts).xy * 2 - 1;
                 slopes *= 1 + 0.45 * saturate(ground.tiling[id].w * 24);
                 first += pr.weight * mapNormal(slopes, normal, pr.u);
-                rough += pr.weight * ground_roughness.SampleGrad(ground_sampler, float3(at, id), dx, dy).g;
+                rough += pr.weight * groundTexel(ground_roughness, id, at, dx, dy, shifts).g;
             }
             if (near > 0 && far < 1) {
                 // The turned texture's x, in world space.
                 float3 u = SECOND_TURN.x * pr.u + SECOND_TURN.y * pr.up;
-                second += pr.weight * mapNormal(ground_normal.SampleGrad(ground_sampler, float3(t_uv[p] * r, id), t_dx2[p] * r, t_dy2[p] * r).xy * 2 - 1, normal, u);
+                second += pr.weight * mapNormal(groundTexel(ground_normal, id, t_uv[p] * r, t_dx2[p] * r, t_dy2[p] * r, shiftsAt(id, t_uv[p] * r)).xy * 2 - 1, normal, u);
             }
         }
         float3 layer = lerp(lerp(first, second, near), normal, far);
@@ -357,6 +477,10 @@ Surface groundSurface(float3 position, float3 normal, float3 p_dx, float3 p_dy, 
         roughness += b * lerp(rough, ground.tiling[id].y, near);
     }
 
+    // Loose ground is dry through.
+    base *= lerp(1, ground.marks[0].w, pressed.loose);
+    n -= length(n) * float3(pressed.slope.x, 0, pressed.slope.y);
+
     Surface s;
     s.position = position;
     s.normal = dot(n,n) > 1e-8 ? normalize(n) : normal;
@@ -381,7 +505,7 @@ Surface groundSurface(float3 position, float3 normal, float3 p_dx, float3 p_dy, 
 /// The ground's surface at the pixel at `pixel` (SV_Position) showing `world`. The screen derivatives of the
 /// position come from the view ray across the plane of the height field's normal, not from the rasterised
 /// triangles, whose slopes differ from patch to patch and across every triangle edge, so mip levels do not jump there.
-Surface groundAt(float2 pixel, float3 world, out float specular) {
+Surface groundAt(float2 pixel, float3 world, out float specular, out Pressed pressed) {
     // Differences over about a pixel's footprint, so distant ground does not sparkle.
     float distance = length(world - view.eye.xyz);
     float3 n = normalAt(heights, terrain, world.xz, distance / view.proj_px);
@@ -392,15 +516,28 @@ Surface groundAt(float2 pixel, float3 world, out float specular) {
     float depth = dot(world - view.eye.xyz, view.ray_z.xyz);
     float3 p_dx = (2 * depth / view.size.x) * (view.ray_x.xyz - q * (dot(n, view.ray_x.xyz) / nq));
     float3 p_dy = (-2 * depth / view.size.y) * (view.ray_y.xyz - q * (dot(n, view.ray_y.xyz) / nq));
-    return groundSurface(world, n, p_dx, p_dy, specular);
+    return groundSurface(world, n, p_dx, p_dy, specular, pressed);
 }
 
 [shader("fragment")]
 float4 fs_main(VsOut input) : SV_Target {
     float c = ground.contact != 0 ? contact.SampleLevel(sky_sampler, input.position.xy / view.size, 0).r : 1.0;
     float specular;
-    Surface s = groundAt(input.position.xy, input.world, specular);
-    return float4(shade(s, view.eye.xyz, float2(c, 1) * nearShadow(input.position.xy), specular), 1);
+    Pressed pressed;
+    Surface s = groundAt(input.position.xy, input.world, specular, pressed);
+    float2 about = nearShadow(input.position.xy);
+    float3 sun = sky.sun_direction.xyz;
+    // The share of what a slope or a dent sees that is ground close by, not sky; in the sun that ground lights it.
+    float walls = min(0.5 * (1 - s.normal.y) + 8 * max(-pressed.height, 0), 0.5);
+    float3 thrown = 0;
+    if (walls > 0.02 && sun.y > 0) {
+        uint cascade;
+        // What faces away from the sun looks at walls that face it.
+        float facing = lerp(sun.y, 0.6, saturate(-dot(s.normal.xz, sun.xz) / max(length(s.normal.xz), 1e-3)) * walls * 2);
+        thrown = s.base_color * s.base_color / PI * sky.sun_illuminance.rgb * (walls * facing * c * about.x * sunVisibility(s.position, s.geo, cascade));
+    }
+    c *= pressedSun(pressed, sun);
+    return float4(shade(s, view.eye.xyz, float2(c, 1 - walls) * about, specular) + thrown, 1);
 }
 
 /// The visibility pass's: the terrain's id, so the resolve leaves its pixels to fs_main.
@@ -419,6 +556,7 @@ uint fs_depth(VsOut input) : SV_Target {
 [shader("fragment")]
 float4 fs_ground(VsOut input) : SV_Target {
     float specular;
-    Surface s = groundAt(input.position.xy, input.world, specular);
+    Pressed pressed;
+    Surface s = groundAt(input.position.xy, input.world, specular, pressed);
     return float4(s.base_color, s.roughness * s.normal.y);
 }

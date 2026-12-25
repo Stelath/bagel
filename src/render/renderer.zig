@@ -54,6 +54,9 @@ const water = @import("water.zig");
 const glass_layer = @import("glass.zig");
 const falls = @import("falls.zig");
 const pane_layer = @import("panes.zig");
+const marks_layer = @import("marks.zig");
+const grain_layer = @import("grains.zig");
+const pack_layer = @import("pack.zig");
 const live = @import("live.zig");
 const sea_layer = @import("sea.zig");
 const world_format = @import("world_format");
@@ -226,6 +229,8 @@ pub const Renderer = struct {
     /// The parts of culling switched on.
     culling: shared.Culling = .{},
     far: Far = .{},
+    /// How finely live water is worked out, from the next frame on.
+    live_detail: live.Detail = .{},
     /// Per-mesh projected diameters. Zero inherits the switch or keeps all detail.
     detail: std.ArrayList(struct { name: []const u8 = "", switch_px: f32 = 0, minimum_px: f32 = 0, mineral: bool = false, voxels: bool = true }) = .empty,
     canopy_start: f32 = 0,
@@ -236,7 +241,7 @@ pub const Renderer = struct {
     /// The wind of the last `render`, all zero for none.
     wind_now: shared.Wind = .{},
     /// What each pass of the last frame did, after the sky's, for `Device.passTimes`.
-    pass_labels: [64][]const u8 = undefined,
+    pass_labels: [128][]const u8 = undefined,
     pass_count: usize = 0,
     sky: Sky,
     /// Null until the first frame, then rebuilt whenever the surface changes size.
@@ -297,6 +302,14 @@ pub const Renderer = struct {
     glass: ?glass_layer.Layer = null,
     /// Falling water, from `drawFalls` on.
     falls: ?falls.Falls = null,
+    /// Marks in the ground, from `drawMarks` on.
+    marks: ?marks_layer.Marks = null,
+    /// Loose matter in the air and lying about, from `drawGrains` on.
+    grains: ?grain_layer.Grains = null,
+    loose: pack_layer.Loose = .{},
+    /// Loose ground, from `layPack` on.
+    pack: ?pack_layer.Pack = null,
+    grain_tone: ?struct { picture: gpu.Texture, group: gpu.BindGroup } = null,
     /// Panes of glass, from `drawPanes` on.
     panes: ?pane_layer.Panes = null,
     /// What they bind, made again with the targets and when light indoors goes on or off.
@@ -655,12 +668,15 @@ pub const Renderer = struct {
         self.meshes.deinit(allocator);
         self.sets.deinit(allocator);
         if (self.terrain) |*t| t.deinit(allocator);
+        if (self.pack) |*p| p.deinit(self.device, allocator);
         if (self.streamed) |*s| s.deinit(allocator);
         if (self.clipmap.rooms) |*x| if (x.rays) |*rays| rays.deinit(allocator);
         if (self.stream) |s| allocator.destroy(s);
         if (self.canopy) |*c| c.deinit(allocator);
         if (self.water) |*w| w.deinit(allocator);
         if (self.panes) |*g| g.deinit(self.device, allocator);
+        if (self.marks) |*m| m.deinit(self.device);
+        if (self.grains) |*g| g.deinit(self.device);
         if (self.glass) |*g| g.deinit(allocator);
         if (self.falls) |*f| f.deinit(allocator);
         if (self.grass) |*g| g.deinit(allocator);
@@ -700,7 +716,7 @@ pub const Renderer = struct {
     /// Draws water of `medium` along the stream `lines` (`World.stream`) of the world `drawWorld` draws, whose
     /// `ground` hides it from the eye, and a sea if given, from the next frame on. Both must outlive the renderer.
     pub fn drawWater(self: *Renderer, allocator: std.mem.Allocator, lines: []const world_format.StreamLine, ground: world_format.Ground, medium: water.Medium, sea: ?sea_layer.Settings) !void {
-        var new: water.Water = try .init(self.device, allocator, lines, ground, &self.terrain.?, medium, if (sea) |s| try .init(self.device, allocator, ground, s, sky_bindings) else null, sky_bindings);
+        var new: water.Water = try .init(self.device, allocator, lines, ground, &self.terrain.?, medium, if (sea) |s| try .init(self.device, allocator, ground, s, sky_bindings) else null, self.live_detail, sky_bindings);
         if (self.water) |*w| {
             new.on = w.on;
             new.ripples = w.ripples;
@@ -744,6 +760,32 @@ pub const Renderer = struct {
         if (self.panes) |*g| g.deinit(self.device, allocator);
         self.panes = new;
         self.dropPaneGroup();
+    }
+
+    pub fn drawMarks(self: *Renderer, allocator: std.mem.Allocator, marks: []const marks_layer.Mark, stamps: []const u8, side: u32, lighter: f32) !void {
+        const t = if (self.terrain) |*t| t else return error.NoWorldDrawn;
+        const new: marks_layer.Marks = try .init(self.device, allocator, marks, stamps, side, lighter);
+        try t.setMarks(self.device, new.squares, sky_bindings, self.sky.resources());
+        if (self.marks) |*m| m.deinit(self.device);
+        self.marks = new;
+    }
+
+    /// Makes room for grains of `kinds`, in place of any before.
+    pub fn layPack(self: *Renderer, allocator: std.mem.Allocator, desc: pack_layer.Desc) !void {
+        const new: pack_layer.Pack = try .init(self.device, allocator, desc, self.view_buffer, &sky_bindings, &self.sky.resources());
+        if (self.pack) |*p| p.deinit(self.device, allocator);
+        self.pack = new;
+        // What rays meet has changed.
+        if (self.clipmap.rooms) |*x| if (x.rays) |*rays| {
+            rays.deinit(allocator);
+            x.rays = null;
+        };
+    }
+
+    pub fn drawGrains(self: *Renderer, grains: []const grain_layer.Kind) !void {
+        const new: grain_layer.Grains = try .init(self.device, grains, &sky_bindings);
+        if (self.grains) |*g| g.deinit(self.device);
+        self.grains = new;
     }
 
     /// Where the strands land in the live water they stir it.
@@ -956,6 +998,16 @@ pub const Renderer = struct {
                 t.select_groups = try self.selectGroups();
             }
         }
+        if (self.water) |*w| if (!std.meta.eql(w.live.detail, self.live_detail)) {
+            const t = &self.terrain.?;
+            var new: live.Live = try .init(d, w.ground, .{ .uniform = t.uniform_buffer, .heights = t.heights }, w.vertices, if (w.sea) |s| s.shore_map else null, self.live_detail);
+            new.on = w.live.on;
+            new.setPosts(w.live.posts[0..w.live.post_count]);
+            w.live.deinit(d);
+            w.live = new;
+            self.stirWater();
+            try self.buildTargets(size);
+        };
         if (self.targets == null or !std.meta.eql(self.targets.?.size, size)) try self.buildTargets(size);
         const stream = self.stream.?;
         const targets = self.targets.?;
@@ -997,7 +1049,13 @@ pub const Renderer = struct {
             // A new history, as after a cut, takes the scene's reading whole, so a still frame needs no settling.
             .rate = if (self.taa.on and self.taa.last != null) Meter.rate(self.frame_seconds) else 1,
         }));
-        if (self.terrain) |*t| t.prepare(d, view.view_proj, v, view.ray, size);
+        if (self.terrain) |*t| {
+            t.prepare(d, view.view_proj, v, view.ray, size);
+            if (self.marks) |*m| if (m.follow(d, frame, v.eye)) |squares| {
+                t.ground.marks = squares;
+                d.writeBuffer(t.ground_buffer, 0, std.mem.asBytes(&t.ground));
+            };
+        }
         if (self.canopy) |*c| c.prepare(d, &self.terrain.?.selection, v, self.far.handover);
         if (self.grass) |*g| {
             try g.prepare(d, &self.terrain.?, v, environment.sunDirection(), self.wind_now, if (self.water) |*w| &w.levels else null, sky_bindings);
@@ -1035,6 +1093,14 @@ pub const Renderer = struct {
             } };
             d.writeBuffer(stream.args, 0, std.mem.asBytes(&args));
         }
+
+        if (self.grains) |*g| if (self.pack) |*p| if (p.throws(environment.weather.wind_speed)) g.keepUp();
+        if (self.grains) |*g| g.detail = self.loose.grains;
+        const grainy = if (self.grains) |*g| g.about() else false;
+        if (self.grains) |*g| if (!grainy) g.forget();
+        if (grainy) try self.grains.?.move(d, frame, self, unjittered, environment, @import("lens.zig").smeared(environment.lens.shutter, self.frame_seconds));
+
+        if (self.pack) |*p| try p.move(d, allocator, frame, self, v, self.frame_seconds, grainy);
 
         // First of all: its passes wait for each other, and here they do so beside the last frame's end.
         const wet = if (self.water) |*w| w.prepare(d, view, environment.seconds) else false;
@@ -1078,6 +1144,7 @@ pub const Renderer = struct {
         });
         self.label("visibility 1");
         if (self.terrain) |*t| t.draw(&pass, t.id_pipeline, t.id_group);
+        if (self.pack) |*p| p.draw(&pass, null);
         if (self.canopy) |*c| c.draw(&pass, c.id_pipeline, c.id_group);
         if (grass) |g| g.draw(&pass, g.pipelines().id, g.id_group);
         // Without pass two its lists are empty, or frozen; either way they draw here.
@@ -1159,6 +1226,7 @@ pub const Renderer = struct {
             pass.drawIndexedIndirect(set.args, 0);
         }
         if (self.terrain) |*t| t.draw(&pass, if (weather) t.weather_pipeline else t.pipeline, t.group);
+        if (self.pack) |*p| p.draw(&pass, weather);
         if (self.canopy) |*c| c.draw(&pass, if (weather) c.weather_pipeline else c.pipeline, c.group);
         if (grass) |g| g.draw(&pass, if (weather) g.pipelines().weather_draw else g.pipelines().draw, g.group);
         pass.end();
@@ -1180,7 +1248,7 @@ pub const Renderer = struct {
             const w = &self.water.?;
             const t = targets.water.?;
             if (w.sea) |*s| {
-                self.label("sea waves");
+                if (s.visible) for (0..2) |_| self.label("sea waves");
                 self.label("sea grid");
                 s.drawWaves(frame, t.sea.?);
                 depth = t.sea.?.depth;
@@ -1189,7 +1257,7 @@ pub const Renderer = struct {
             w.draw(frame, t, weather);
             if (w.sea) |*s| if (s.visible and w.live.drawn and w.live.lively) {
                 self.label("spray");
-                s.drawSpray(frame, t.texture, t.sea.?, weather);
+                s.drawSpray(frame, t.texture, t.sea.?, weather, w.live.detail.clumps);
             };
             scene = t.texture;
             tone_group = t.tone_group;
@@ -1228,14 +1296,19 @@ pub const Renderer = struct {
             tone_group = try self.taa.draw(d, frame, unjittered, scene, depth, environment.exposureScale() * light_unit, self.tone_pipeline, self.tone_buffer, self.meter.adapted, moving, self.frame_seconds);
             if (self.taa.native != null) self.label(@tagName(self.taa.method));
         }
+        var from = if (self.taa.on) self.taa.resolved() else scene;
         if (lens) |l| {
-            var from = if (self.taa.on) self.taa.resolved() else scene;
             if (self.taa.on and self.taa.wants_motion) {
                 from = try l.smear(d, frame, from, self.taa.motion.?.texture, depth, size);
                 for (0..2) |_| self.label("motion blur");
             }
+            if (grainy) from = try self.grains.?.draw(d, frame, self, unjittered, from, targets.depth, size, weather);
             if (environment.lens.glare > 0) for (0..try l.spread(d, frame, scene, depth, from)) |_| self.label("glare");
             tone_group = try l.toneGroup(d, self.tone_buffer, from, self.meter.adapted);
+        } else if (grainy) {
+            from = try self.grains.?.draw(d, frame, self, unjittered, from, targets.depth, size, weather);
+            if (self.grain_tone == null or !std.meta.eql(self.grain_tone.?.picture, from)) self.grain_tone = .{ .picture = from, .group = try d.createBindGroup(self.tone_pipeline, &.{ .{ .buffer = self.tone_buffer }, .{ .texture = from }, .{ .buffer = self.meter.adapted } }) };
+            tone_group = self.grain_tone.?.group;
         }
         pass = frame.beginRenderPass(.{});
         self.label("tone");
