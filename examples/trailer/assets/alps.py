@@ -42,10 +42,10 @@ def snowed(h, d, seed):
     return h + deep * (blur(h, m(3.5)) - h + 0.5 + drift), cover
 
 
-def woods(h, d, seed):
-    """Where conifers stand, 0 to 1: below the tree line, in patches, off the cliffs."""
+def woods(h, d, seed, line=0):
+    """Where conifers stand, 0 to 1: below the tree line, about `line`, in patches, off the cliffs."""
     n = len(h); gy, gx = np.gradient(blur(h, max(8 / d, 0.5)), d); steep = np.hypot(gx, gy)
-    thick = smooth(90, -260, h + 170 * noise(n, n * d / 900, seed, 5)) * smooth(1.15, 0.6, steep) * smooth(-0.9, 0.5, noise(n, n * d / 700, seed + 1, 6, 0.5) + 0.35)
+    thick = smooth(90, -260, h - line + 170 * noise(n, n * d / 900, seed, 5)) * smooth(1.15, 0.6, steep) * smooth(-0.9, 0.5, noise(n, n * d / 700, seed + 1, 6, 0.5) + 0.35)
     crowns = blur(np.random.default_rng(seed + 2).normal(size=(n, n)).astype(np.float32), max(2.2 / d, 0.6)); crowns /= crowns.std()
     return smooth(1.5, 2.3, crowns + 3.2 * thick) if d < 6 else thick
 

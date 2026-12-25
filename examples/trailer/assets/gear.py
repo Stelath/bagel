@@ -336,6 +336,33 @@ def sledge():
     save('sledge', **parts)
 
 
+def tow():
+    """An air tube in a cloth cover to be towed on, the snow at 0, its rider's hips 0.40 m ahead of the origin; and the bar he holds, its
+    cords and the first 15 m of the rope."""
+    a = np.linspace(0, 2 * np.pi, 361); u = np.linspace(0, 2 * np.pi, 57); r = np.random.default_rng(3)
+    waves = sum(w * np.cos(k * a[:, None] + r.uniform(0, 6.3)) for k, w in zip((23, 37, 51, 64, 83, 97), r.uniform(0.6, 1.2, 6)))
+    # Pulled tight over the outside and puckered where it is sewn in inside; a little longer than wide, its nose turned up.
+    def skin(out, u, a, waves):
+        inner = np.exp(-((u - np.pi) / 1.0) ** 2); high = 0.115 + out + 0.0016 * waves * (0.15 + 1.6 * inner) - 0.006 * np.exp(-((u - 2.2) / 0.06) ** 2)
+        round_ = np.stack([np.cos(a), -np.sin(a)], -1); nose = np.maximum(np.sin(a), 0) ** 3
+        c = round_ * [0.255, 0.50] + [0, -0.68]; d = np.cos(u) * high
+        return np.stack([c[:, 0] + round_[:, 0] * d, c[:, 1] + round_[:, 1] * d, 0.118 + np.sin(u) * high * 0.96 + 0.07 * nose], -1)
+    rows = lambda out, us, aa: loft([skin(out, v, aa, np.interp(aa, a, waves[:, 0])) for v in us])
+    band = lambda m: rows(0.003, np.linspace(-0.5, 3.0, 40), np.linspace(m - 0.055, m + 0.055, 9))
+    parts = dict(cover=solid([rows(0, u[::-1], a)]), trim=solid([band(m) for m in (0.35, 1.05, np.pi / 2 + 0.35, np.pi - 0.35, np.pi + 0.6, -0.6)] + [rows(0.004, np.linspace(-0.75, -0.25, 9), a)]))
+    t = np.linspace(0, 2 * np.pi, 73); parts['floor'] = solid([loft([np.stack([0.25 * q * np.cos(t), -0.68 - 0.50 * q * np.sin(t), np.full(73, 0.085 + 0.05 * q ** 4)], -1) for q in np.linspace(0.02, 1, 12)])])
+    left, right = np.array([0.13, -0.765, 0.626]), np.array([-0.13, -0.735, 0.554]); way = (left - right) / np.linalg.norm(left - right); mid = (left + right) / 2; end = lambda x: mid + way * x
+    ahead = np.array([0.0, -1.0, -0.06]); ring = mid + 0.16 * ahead + [0.01, 0, 0.0]
+    parts['bar'] = solid([pipe([end(-0.235), end(0.235)], 0.0135, 24)]); parts['tape'] = solid([pipe([end(-0.05), end(0.03)], 0.0146, 24)])
+    parts['ends'] = solid([pipe([end(x * 0.205), end(x * 0.235), end(x * 0.25) + 0.012 * ahead, end(x * 0.255) + 0.035 * ahead], (0.0165, 0.017, 0.015, 0.009), 16) for x in (-1, 1)])
+    knot = lambda c, size: pipe([c + [size * np.cos(q) * (1 + 0.3 * np.cos(3 * q)), size * 0.7 * np.sin(3 * q), size * np.sin(q)] for q in np.linspace(0, 6.3, 40)], 0.0028, 8)
+    far = ring + 0.35 * ahead; end_ = far + 14.7 * np.array([0.0, -1.0, 0.03])
+    line = [far + (end_ - far) * q + [0, 0, -0.25 * 4 * q * (1 - q)] for q in np.linspace(0, 1, 40)]
+    parts['cords'] = solid([pipe([end(x * 0.253) + 0.032 * ahead, end(x * 0.12) + 0.10 * ahead, ring], 0.0026, 8) for x in (-1, 1)] + [knot(ring, 0.010), knot(ring + 0.07 * ahead, 0.012), knot(far, 0.011)]
+        + [pipe([ring + [q * 0.004, 0, 0], ring + 0.10 * ahead + [q * 0.007, 0, 0], ring + 0.20 * ahead], 0.0026, 8) for q in (-1, 1)] + [pipe([ring + 0.18 * ahead, far], 0.0062, 12), pipe(line, 0.0032, 8), pipe([ring, ring + [0.03, 0.02, -0.05], ring + [0.045, 0.05, -0.12]], 0.0024, 8)])
+    save('tow', **parts)
+
+
 def sheet(rows, thick=0.004, subdivide=2, folds=0.0):
     """A moulded plate through rows of points, `thick` metres."""
     clear(); p, f = loft(rows); o = mesh('sheet', p, f)
@@ -506,6 +533,6 @@ def road():
     u = np.linspace(0, 1, 30)[:, None]; line = lambda a, b, c, d: (1 - u) ** 3 * a + 3 * (1 - u) ** 2 * u * b + 3 * (1 - u) * u ** 2 * c + u ** 3 * d; A = np.array; q['cables'] = solid([pipe(line(A([s * 0.05, -0.10, 0.0]), A([s * 0.05, -0.16, -0.06]), A([s * 0.03, -0.12, -0.14]), A([0.02 * s, -0.04, -0.17])), 0.0025, 8) for s in (1, -1)]); save('road_bike_steer', **q)
 
 
-JOBS = dict(road=road, pack=pack, sledge=sledge, skier=lambda: clothed('skier', SKIING), climber=lambda: clothed('climber', CLIMBING), ski=ski, pole=pole, moto=moto, cycle=cycle)
+JOBS = dict(road=road, pack=pack, sledge=sledge, tow=tow, skier=lambda: clothed('skier', SKIING), climber=lambda: clothed('climber', CLIMBING), ski=ski, pole=pole, moto=moto, cycle=cycle)
 if __name__ == '__main__':
     for job in ONLY or JOBS: JOBS[job]()

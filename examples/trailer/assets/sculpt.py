@@ -204,9 +204,11 @@ def joined(*meshes):
 
 
 def powder(textures, name='Snow010A'):
-    """The grain of photographed snow: a white material with its normals, and its heights about their middle."""
+    """The grain of photographed snow: a white material with its normals, its hollows darker as less of the sky gets into them, and its heights about their middle."""
     read = lambda k: cv2.imread(f'{textures}/../ambientcg/{name}/{name}_2K-JPG_{k}.jpg'); high = read('Displacement')[..., 0].astype(np.float32) / 255
-    return SNOW | {'normal': glb.png(read('NormalGL')[..., ::-1].copy())}, high - high.mean()
+    # Hollows from half a centimetre to four wide: 0.9 m of snow to the picture.
+    within = lambda metres: cv2.GaussianBlur(high, (0, 0), metres / 0.9 * len(high), borderType=cv2.BORDER_REFLECT); deep = sum(k * (lambda q: np.clip(q / q.std(), -3, 1.5))(high - within(m)) for m, k in ((0.004, 0.045), (0.012, 0.055), (0.04, 0.05)))
+    return {'color': glb.png(glb.srgb(np.exp(np.minimum(deep - 0.05, 0.06))[..., None] * np.float32(SNOW['factor']))), 'normal': glb.png(read('NormalGL')[..., ::-1].copy()), 'roughness': SNOW['roughness']}, high - high.mean()
 
 
 def strewn(mesh, high, tile, much):
