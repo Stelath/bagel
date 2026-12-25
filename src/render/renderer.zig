@@ -104,7 +104,7 @@ pub const canopy_id = 0xffff_fffd;
 pub const grass_id = 0xf800_0000;
 
 /// Instances in the stream at most: their indices share a word with flags in selection's lists.
-pub const max_instances = 1 << 24;
+pub const max_instances = 1 << 23;
 /// Far levels at most, two voxel draws each per pass.
 const max_far_levels = shared.far_slots / 2;
 /// Records in one voxel level at most: a splat's vertex index keeps 20 bits for its record and corner.
@@ -1062,7 +1062,7 @@ pub const Renderer = struct {
             .eye = .{ v.eye[0], v.eye[1], v.eye[2], self.far.voxel_limit_px },
             .ray_x = .{ view.ray[0][0], view.ray[0][1], view.ray[0][2], 1.0 / math.length(view.ray[0]) },
             .ray_y = .{ view.ray[1][0], view.ray[1][1], view.ray[1][2], 1.0 / math.length(view.ray[1]) },
-            .ray_z = vec4(view.ray[2]),
+            .ray_z = vec4(view.ray[2])[0..3].* ++ .{v.relax},
             .size = .{ @floatFromInt(size[0]), @floatFromInt(size[1]) },
             .proj_px = v.proj_px,
             .threshold_px = v.threshold_px,
@@ -1222,6 +1222,7 @@ pub const Renderer = struct {
             try g.drawContact(d, frame, &self.terrain.?, targets.depth, targets.ids, size, sky_bindings, self.sky.resources());
         }
         // Unjittered: a cascade is kept for the region the view sees, which must not shake.
+        self.clipmap.weigh(self, environment);
         try self.cascades.draw(self, frame, unjittered, environment);
         try self.clipmap.draw(allocator, self, frame, view, unjittered, environment);
         if (grass) |g| {
@@ -1236,7 +1237,7 @@ pub const Renderer = struct {
                 self.pane_group = try self.panes.?.bind(d, self.view_buffer, near, targets.scene, targets.depth, targets.size, self.sky.resources());
             }
             self.label("panes mirror");
-            self.panes.?.look(frame, self.pane_group.?);
+            if (!self.clipmap.mirrorPanes(self, frame, self.pane_group.?.mirrored, self.panes.?.count)) self.panes.?.look(frame, self.pane_group.?);
         }
         pass = frame.beginRenderPass(.{
             .color = .{ .texture = targets.scene },
@@ -1735,6 +1736,7 @@ pub const Renderer = struct {
             .voxel_groups = undefined,
         };
         const material = self.materialResources(&s);
+        for ([_]gpu.Buffer{ self.list_buffers[0], self.list_buffers[list_count] }) |list| d.writeBuffer(list, @offsetOf(shared.List, "far_slots"), std.mem.asBytes(&(2 * s.far_level_count)));
         for (&s.far_groups, [_]gpu.Buffer{ self.list_buffers[0], self.list_buffers[list_count] }) |*g, p| g.* = try d.createBindGroup(self.far_pipeline, &.{
             .{ .buffer = self.view_buffer }, .{ .buffer = p }, .{ .buffer = args }, .{ .buffer = s.retest }, .{ .buffer = s.far_list },
         });

@@ -46,7 +46,7 @@ struct View {
     // The view ray through the pixel at normalised device coordinates (x, y) is ray_z + x ray_x + y ray_y.
     float4 ray_x;
     float4 ray_y;
-    float4 ray_z;
+    float4 ray_z; // w: how much more error a metre of distance allows, src/render/lod.zig's `relax`
     float2 size; // surface in pixels
     float proj_px; // screen height in pixels / (2 tan(fov_y / 2))
     float threshold_px; // most error a drawn cluster may show, in pixels
@@ -99,7 +99,7 @@ struct FarLevel {
 };
 
 /// Voxel draws per pass: two per far level, outside the band and in it, at most this many far levels.
-static const uint FAR_SLOTS = 256;
+static const uint FAR_SLOTS = 512;
 /// The far list: where each voxel draw's instances start in it, then where its splats start in the order of
 /// their ids (pass one's draws then pass two's), then instance indices sorted by draw.
 static const uint FAR_HEADER = 4 * FAR_SLOTS;
@@ -118,8 +118,9 @@ float3 voxelCentre(FarLevel l, Instance inst, uint position) {
     float3 local = l.origin.xyz + (float3(position & 1023, (position >> 10) & 1023, position >> 20) + 0.5) * l.origin.w;
     return inst.position + rotate(inst.rotation, local) * inst.scale;
 }
-/// Instance indices fit below the flag bits of selection's lists: the dither in bits 28 up, a slot in bits 24 up.
-static const uint INSTANCE_MASK = (1u << 24) - 1;
+/// Instance indices fit below the flag bits of selection's lists: the dither in bits 28 up, a slot from SLOT_BIT up.
+static const uint SLOT_BIT = 23;
+static const uint INSTANCE_MASK = (1u << SLOT_BIT) - 1;
 /// `Pair.cluster` holds the cluster below this, its instance's dither (see `farClass`) above.
 static const uint CLUSTER_MASK = (1u << 28) - 1;
 
@@ -213,7 +214,8 @@ uint bayer(uint2 p) {
 struct List {
     uint index;
     uint top;
-    uint _pad0, _pad1;
+    uint far_slots; // of FAR_SLOTS, those the scene has levels for
+    uint _pad0;
 };
 
 static const uint ALPHA_TESTED_LIST = 2;
@@ -661,12 +663,17 @@ float4 windSphere(WindAt a, float4 mw, float3 c, float r, float3 world) {
     return float4(world + moved, r + spread + a.s * (mw.z * BRANCH_MOST + mw.w * FLUTTER_MOST));
 }
 
-/// `error` (mesh units) projected to pixels at the nearest point of `sphere` (mesh space) on `inst`.
-/// Same arithmetic order as `lod.pixels` in src/render/lod.zig.
+/// How much more error may show `d` metres away. Same as `lod.relaxed`.
+float relaxed(View view, float d) {
+    return 1 + min(d * view.ray_z.w, 3.0);
+}
+
+/// `error` (mesh units) projected to pixels at the nearest point of `sphere` (mesh space) on `inst`, less for what is
+/// far by `View.ray_z.w`. Same arithmetic order as `lod.pixels` in src/render/lod.zig.
 float pixels(View view, Instance inst, float4 sphere, float error) {
     float3 centre = inst.position + rotate(inst.rotation, sphere.xyz) * inst.scale;
     float d = max(length(centre - view.eye.xyz) - sphere.w * inst.scale, view.near);
-    return error * inst.scale * view.proj_px / d;
+    return error * inst.scale * view.proj_px / (d * relaxed(view, d));
 }
 
 /// A full-screen triangle from vertex indices 0, 1 and 2.
@@ -794,6 +801,10 @@ static const int2 GI_SIZE = int2(5120, 1440);
 static const int2 GI_SIZE = int2(1920, 640);
 #endif
 static const int GI_GLOSS = GI_SIZE.x / 2;
+/// Of a new frame's light, the share blended into the history: about 16 frames'.
+static const float HISTORY_BLEND = 1.0 / 16;
+/// The alpha past which one ray no longer tells what a surface mirrors, and it takes the average of many.
+static const float GLOSS_SPREAD = 0.012;
 /// Of the light about a crown, what leaves deep in it get.
 static const float DEEP_LEAF = 0.19;
 /// Where below the reflections the lookouts' light lies (shaders/lookouts.slang), 2 by 2 texels each, a tile's second ones below its first.
@@ -984,3 +995,45 @@ bool seedPlume(float2 p) {
 float bareCover(float2 p, float weight) {
     return smoothstep(0.14, 0.46, weight + 0.16 * (valueNoise(p * 2, 1024, 136) - 0.5));
 }
+
+/// Mirrored by `panes.Row` in src/render/panes.zig.
+struct Pane {
+    float4 corner; // w sheets of glass
+    float4 across; // w the most its dirt covers
+    float4 up; // w the share of light the wires of an insect screen over it stop, seen straight on
+    float4 map; // where the corner lies on the dirt map, and how far across and up reach
+};
+
+/// Of light that comes at cosine `slant` on `sheets` of glass, one behind the other, the share they mirror: both faces of
+/// each (Schlick 1994), with what goes to and fro between them.
+float paneMirrors(float sheets, float slant) {
+    float f = 0.042 + 0.958 * pow(1 - slant, 5);
+    float faces = 2 * sheets;
+    return faces * f / (1 + (faces - 1) * f);
+}
+
+/// The share of it that gets past the wires of an insect screen that stop `share` of light straight on: aslant they close up.
+float screenPasses(float share, float slant) {
+    return pow(1 - share, 1 / max(slant, 0.12));
+}
+
+/// Towards `eye`.
+float3 facing(Pane p, float3 eye) {
+    float3 n = normalize(cross(p.across.xyz, p.up.xyz));
+    return dot(eye - p.corner.xyz, n) < 0 ? -n : n;
+}
+
+/// A corner of the two triangles that cover a pane, for a pass that finds what it mirrors.
+struct MirrorOut {
+    float4 position : SV_Position;
+    float3 world : WORLD;
+    nointerpolation uint pane : PANE;
+
+    __init(View view, StructuredBuffer<Pane> panes, uint vid) {
+        static const float2 corners[6] = { float2(0, 0), float2(1, 0), float2(1, 1), float2(0, 0), float2(1, 1), float2(0, 1) };
+        pane = vid / 6;
+        Pane p = panes[pane];
+        world = p.corner.xyz + corners[vid % 6].x * p.across.xyz + corners[vid % 6].y * p.up.xyz;
+        position = projectRelative(view, world - view.eye.xyz);
+    }
+};

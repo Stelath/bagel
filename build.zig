@@ -41,6 +41,20 @@ pub const Game = struct {
     /// The engine's own do what none of these does. Two for one part stop the build unless `clashes` says what to make of them.
     use: []const Package = &.{},
     clashes: Clashes = .{},
+    /// Light baked on the build machine for what stands still, in place of the live indirect light for as long as the sun
+    /// stands where it does after the game's `init` and first `update`. The build runs the game for that, so it needs a
+    /// graphics card, and bakes again only when what stands about, its light or a mesh has changed. Desktop builds for the
+    /// machine they are made on; `-Dbaked-light=false` leaves it out.
+    baked_light: ?BakedLight = null,
+
+    pub const BakedLight = struct {
+        /// The box the game is played in: its middle, and from there to its sides, in metres. Around it the light is coarser
+        /// the farther out.
+        centre: [3]f32,
+        half: [3]f32,
+        /// Metres between the points it is baked at in there: what is smaller casts no shade in it.
+        detail: f32,
+    };
 
     pub const Data = struct { name: []const u8, file: std.Build.LazyPath };
 };
@@ -127,15 +141,17 @@ pub fn build(b: *std.Build) void {
     const baked = bakedModule(b, b);
     tests.addImport("baked", baked);
     tests.addImport("world_format", worldFormat(b, b));
+    tests.addImport("light", lightModule(b, b));
     const meshoptimizer_lib = meshoptimizer(b, b); // before the loop, so both packages are fetched in one pass
     const engine_parts = partsModule(b, &.{}, .{});
     // The shared-struct test compares Zig layouts with slangc's reflection for every format.
-    for ([_][]const u8{ "cull", "select", "visibility", "resolve", "tone", "blur", "atmosphere", "skyprobe", "terrain", "marks", "pyramid", "voxel", "terrainshadow", "taa", "canopy", "gi", "roomlight", "water", "sea", "livesides", "falls", "glass", "grassgen", "grainborn", "grainfly", "flowstep", "packpress" }) |name| for ([_]Gpu{ .metal, .vulkan, .webgpu }) |gpu| {
+    for ([_][]const u8{ "cull", "select", "visibility", "resolve", "tone", "blur", "atmosphere", "skyprobe", "terrain", "marks", "pyramid", "voxel", "terrainshadow", "taa", "canopy", "gi", "bakedlight", "roomlight", "water", "sea", "livesides", "falls", "glass", "grassgen", "grainborn", "grainfly", "flowstep", "packpress" }) |name| for ([_]Gpu{ .metal, .vulkan, .webgpu }) |gpu| {
         const slangc, _ = slangCompile(b, b, name, gpu, null, engine_parts) orelse return;
         slangc.addArg("-reflection-json");
         const json = slangc.addOutputFileArg(b.fmt("{s}.json", .{name}));
         tests.addAnonymousImport(b.fmt("reflection/{s}/{s}", .{ name, shader_formats.get(gpu)[0] }), .{ .root_source_file = json });
     };
+    tests.addAnonymousImport("voxel_mesh.metal", .{ .root_source_file = b.path("shaders/voxel_mesh.metal") });
     // The baked-mesh tests in src/ call the bake library; the bake tool has tests of its own.
     const bake = b.createModule(.{ .root_source_file = b.path("tools/bake/bake.zig"), .target = b.graph.host, .imports = &.{.{ .name = "baked", .module = baked }} });
     const tool = b.createModule(.{ .root_source_file = b.path("tools/bake/main.zig"), .target = b.graph.host, .imports = &.{.{ .name = "baked", .module = baked }} });
@@ -166,6 +182,9 @@ pub fn build(b: *std.Build) void {
     // Tests in an imported module do not run, so the format's own get a build of their own.
     const format = b.createModule(.{ .root_source_file = b.path("src/render/baked.zig"), .target = b.graph.host });
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "baked-test", .root_module = format })).step);
+    step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "light-format-test", .root_module = b.createModule(.{ .root_source_file = b.path("src/render/light.zig"), .target = b.graph.host }) })).step);
+    const baker = b.createModule(.{ .root_source_file = b.path("tools/light/bake.zig"), .target = b.graph.host, .optimize = .ReleaseSafe, .imports = &.{ .{ .name = "baked", .module = baked }, .{ .name = "light", .module = lightModule(b, b) }, .{ .name = "math", .module = b.createModule(.{ .root_source_file = b.path("src/math/math.zig") }) } } });
+    step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "light-test", .root_module = baker })).step);
     const world_format = b.createModule(.{ .root_source_file = b.path("src/world/format.zig"), .target = b.graph.host });
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "world-format-test", .root_module = world_format })).step);
 }
@@ -352,6 +371,33 @@ fn bakedModule(b: *std.Build, engine: *std.Build) *std.Build.Module {
     return b.createModule(.{ .root_source_file = engine.path("src/render/baked.zig") });
 }
 
+/// Baked light and the scene it is baked from (src/render/light.zig), for the engine and the baker.
+fn lightModule(b: *std.Build, engine: *std.Build) *std.Build.Module {
+    return b.createModule(.{ .root_source_file = engine.path("src/render/light.zig") });
+}
+
+/// The light of the game `exe`, baked as `l` says: `exe` writes the scene, and tools/light bakes it, which takes minutes, only
+/// when that or a mesh has changed.
+fn bakeLight(b: *std.Build, engine: *std.Build, exe: *std.Build.Step.Compile, l: Game.BakedLight, names: []const MeshSource, meshes: []const std.Build.LazyPath) std.Build.LazyPath {
+    const tool = b.addExecutable(.{ .name = "light", .root_module = b.createModule(.{
+        .root_source_file = engine.path("tools/light/main.zig"),
+        .target = b.graph.host,
+        .optimize = .ReleaseFast,
+        .imports = &.{ .{ .name = "baked", .module = bakedModule(b, engine) }, .{ .name = "light", .module = lightModule(b, engine) }, .{ .name = "math", .module = b.createModule(.{ .root_source_file = engine.path("src/math/math.zig") }) } },
+    }) });
+    const look = b.addRunArtifact(exe);
+    look.addArg("--light-scene");
+    const scene = look.addOutputFileArg("scene");
+    const run = b.addRunArtifact(tool);
+    for ([_][3]f32{ l.centre, l.half }) |v| run.addArg(b.fmt("{d},{d},{d}", .{ v[0], v[1], v[2] }));
+    run.addArg(b.fmt("{d}", .{l.detail}));
+    run.addFileArg(scene);
+    const out = run.addOutputFileArg(b.fmt("{s}.light", .{exe.name}));
+    run.addDirectoryArg2(.cache_root, .{ .suffix = b.fmt("/{s}.light", .{exe.name}) });
+    for ([_]*std.Build.Step.Run{ look, run }) |step| for (names[0..meshes.len], meshes) |name, mesh| step.addPrefixedFileArg(b.fmt("{s}=", .{name.name}), mesh);
+    return out;
+}
+
 fn addDesktop(
     b: *std.Build,
     engine: *std.Build.Dependency,
@@ -365,13 +411,18 @@ fn addDesktop(
         if (target.result.os.tag == .macos) Gpu.metal else Gpu.vulkan;
     const loose = b.option(bool, "loose-shaders", "Read the shaders from shaders/ beside the executable instead of embedding them, so editing one relinks nothing (default: false)") orelse false;
 
+    const with_light = b.option(bool, "baked-light", "Bake the light a game asks for with .baked_light (default: true)") orelse true;
+    const light = if (with_light and target.query.isNative()) game.baked_light else null;
+
     const exe = b.addExecutable(.{
         .name = game.name,
-        .root_module = entryModule(b, engine, game, meshes, ground, "src/entry/desktop.zig", target, optimize, gpu, loose),
+        .root_module = entryModule(b, engine, game, meshes, ground, "src/entry/desktop.zig", target, optimize, gpu, loose, light != null),
     });
     // The default 16 MB overflows in a Debug build's self-test, which sets up renderers three frames deep: 25 MB.
     exe.stack_size = 32 << 20;
     b.installArtifact(exe);
+    // With loose shaders only the installed game can run, so it keeps the light of the last build without them.
+    if (light) |l| if (!loose) b.getInstallStep().dependOn(&b.addInstallFileWithDir(bakeLight(b, engine.builder, exe, l, game.meshes, meshes), .bin, b.fmt("{s}.light", .{game.name})).step);
     for (meshes, game.meshes[0..meshes.len]) |blob, mesh|
         b.getInstallStep().dependOn(&b.addInstallFileWithDir(blob, .bin, b.fmt("{s}.bglm", .{mesh.name})).step);
     for (ground, game.ground[0..ground.len]) |blob, set|
@@ -471,7 +522,7 @@ fn addWeb(
     const target = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .freestanding });
     const wasm = b.addExecutable(.{
         .name = game.name,
-        .root_module = entryModule(b, engine, game, meshes, ground, "src/entry/web.zig", target, optimize, .webgpu, false),
+        .root_module = entryModule(b, engine, game, meshes, ground, "src/entry/web.zig", target, optimize, .webgpu, false, false),
     });
     wasm.entry = .disabled; // the page calls the exports; there is no main
     wasm.rdynamic = true;
@@ -486,7 +537,7 @@ fn addWeb(
 }
 
 /// The engine's shaders, each embedded as "shaders/<name>" in the active backend's format.
-const shaders = [_][]const u8{ "cull", "mesh", "select", "visibility", "resolve", "tone", "eyes", "eyeregions", "reference", "furnace", "sampling", "atmosphere", "skylight", "skyprobe", "terrain", "marks", "heightprobe", "pyramid", "far", "voxel", "depthprobe", "volumeprobe", "grainprobe", "terrainshadow", "shadowlayer", "shadowstill", "nearshadow", "taa", "canopy", "gibuild", "giinject", "gi", "folds", "giprobe", "irradiance", "roombuild", "roomlight", "roomsmooth", "lookouts", "meter", "water", "sea", "seagrid", "seabands", "livebed", "livestep", "livesides", "livedeep", "livesmooth", "livefoam", "livespray", "spray", "grainborn", "grainempty", "grainfly", "grainclear", "graindraw", "grainlarge", "grainlay", "veilclear", "flowstep", "flowpress", "flowlight", "flowfrost", "packtiles", "packpress", "packflow", "packshape", "packdraw", "packtake", "packlift", "packprobe", "livelay", "liveclear", "liveshape", "livestill", "watercopy", "waterprobe", "falls", "panes", "glass", "grassgen", "grass", "contact", "grasslight", "weatherprobe", "glare", "glaresun", "blur", "blurtiles", "blurgather", "smear" };
+const shaders = [_][]const u8{ "cull", "mesh", "select", "visibility", "resolve", "tone", "eyes", "eyeregions", "reference", "furnace", "sampling", "atmosphere", "skylight", "skyprobe", "terrain", "marks", "heightprobe", "pyramid", "far", "voxel", "depthprobe", "volumeprobe", "grainprobe", "terrainshadow", "shadowlayer", "shadowstill", "nearshadow", "taa", "canopy", "gibuild", "giinject", "gi", "bakedlight", "folds", "giprobe", "irradiance", "roombuild", "roomlight", "roomsmooth", "lookouts", "meter", "water", "sea", "seagrid", "seabands", "livebed", "livestep", "livesides", "livedeep", "livesmooth", "livefoam", "livespray", "spray", "grainborn", "grainempty", "grainfly", "grainclear", "graindraw", "grainlarge", "grainlay", "veilclear", "flowstep", "flowpress", "flowlight", "flowfrost", "packtiles", "packpress", "packflow", "packshape", "packdraw", "packtake", "packlift", "packprobe", "livelay", "liveclear", "liveshape", "livestill", "watercopy", "waterprobe", "falls", "panes", "glass", "grassgen", "grass", "contact", "grasslight", "weatherprobe", "glare", "glaresun", "blur", "blurtiles", "blurgather", "smear" };
 
 /// slangc's target name and the output extension for each backend.
 const shader_formats = std.EnumArray(Gpu, [2][]const u8).init(.{
@@ -544,6 +595,7 @@ const variants = [_]Variant{
     .{ .name = "skylight", .suffix = "_weather", .defines = &.{"WEATHER"} },
     .{ .name = "giinject", .suffix = "_weather", .defines = &.{"MEAN_CLOUDS"} },
     .{ .name = "skyprobe", .suffix = "_weather", .defines = &.{"WEATHER"} },
+    .{ .name = "skyprobe", .suffix = "_light", .defines = &.{"MEAN_CLOUDS"} },
     .{ .name = "grass", .suffix = "_weather", .defines = &.{"WEATHER"} },
     .{ .name = "grasslight", .suffix = "_weather", .defines = &.{"WEATHER"} },
     .{ .name = "resolve", .suffix = "_wind", .defines = &.{"WIND"} },
@@ -680,11 +732,13 @@ fn entryModule(
     optimize: std.builtin.OptimizeMode,
     gpu: Gpu,
     loose_shaders: bool,
+    baked_light: bool,
 ) *std.Build.Module {
     const options = b.addOptions();
     options.addOption(Gpu, "gpu", gpu);
     options.addOption([]const u8, "name", game.name);
     options.addOption(bool, "loose_shaders", loose_shaders);
+    options.addOption(bool, "baked_light", baked_light);
     inline for (.{ "own_surface", "own_textures", "own_air", "own_lights" }, .{ .surface, .textures, .air, .lights }) |option, part| options.addOption(bool, option, for (game.use) |p| {
         if (p.part == part) break true;
     } else false);
@@ -696,6 +750,7 @@ fn entryModule(
     });
     bagel.addOptions("build_options", options);
     bagel.addImport("baked", bakedModule(b, engine.builder));
+    bagel.addImport("light", lightModule(b, engine.builder));
     addShaders(b, engine, bagel, gpu, loose_shaders, partsModule(b, game.use, game.clashes));
 
     const embedded = gpu == .webgpu;

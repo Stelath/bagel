@@ -23,7 +23,28 @@ pub const Pane = struct {
     map: [4]f32 = .{ 0, 0, 1, 1 },
     /// The share dirt covers where the map's alpha is 1.
     dirt: f32 = 0,
+    /// The share of light the wires of an insect screen over it stop, seen straight on.
+    screen: f32 = 0,
 };
+
+/// What `paneLight` in shaders/rooms.slang reads: how many panes, then for each the plane it lies in, how far across and up
+/// it a place lies, its sheets and its screen.
+/// shortcut: only light by rays and through the cells loses to glass; have shadow.slang ask too once the sun's patches look
+/// too bright on cards without rays.
+pub const LightWords = [1 + max_panes * 14]u32;
+
+pub fn lightWords(panes: []const Pane) LightWords {
+    var words: LightWords = @splat(0);
+    words[0] = @intCast(panes.len);
+    for (panes, 0..) |p, i| {
+        const n = math.normalize(math.cross(p.across, p.up));
+        const across = p.across / @as(math.Vec3, @splat(math.dot(p.across, p.across)));
+        const up = p.up / @as(math.Vec3, @splat(math.dot(p.up, p.up)));
+        const own = at(n, math.dot(n, p.corner)) ++ at(across, math.dot(across, p.corner)) ++ at(up, math.dot(up, p.corner)) ++ [_]f32{ p.sheets, p.screen };
+        words[1 + 14 * i ..][0..14].* = @bitCast(own);
+    }
+    return words;
+}
 
 /// shaders/panes.slang's `Pane`.
 const Row = extern struct { corner: [4]f32, across: [4]f32, up: [4]f32, map: [4]f32 };
@@ -98,7 +119,7 @@ pub const Panes = struct {
             seen[self.count] = .{ .far = math.length((ends[0] + ends[3]) / @as(math.Vec3, @splat(2)) - v.eye), .row = .{
                 .corner = at(p.corner, p.sheets),
                 .across = at(p.across, p.dirt),
-                .up = at(p.up, 0),
+                .up = at(p.up, p.screen),
                 .map = p.map,
             } };
             self.count += 1;

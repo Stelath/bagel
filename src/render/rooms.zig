@@ -21,6 +21,7 @@ const math = @import("../math/math.zig");
 const shared = @import("shared.zig");
 const render = @import("renderer.zig");
 const sky = @import("sky.zig");
+const panes = @import("panes.zig");
 
 /// Mirrored by shaders/rooms.slang, as is the rest up to `Rooms`.
 pub const dims = [3]i32{ 128, 64, 128 };
@@ -153,7 +154,7 @@ pub const Rooms = struct {
         }.pipeline;
         var self: Rooms = .{
             .uniforms = undefined,
-            .cells = try d.createBuffer(.{ .size = cell_words * 4, .usage = storage }),
+            .cells = try d.createBuffer(.{ .size = cell_words * 4 + @sizeOf(panes.LightWords), .usage = storage }),
             .faces = try d.createBuffer(.{ .size = (sides.len + 1) * face_capacity * 16, .usage = storage }),
             .measured = try d.createBuffer(.{ .size = (sides.len + 1) * face_capacity * 16, .usage = storage }),
             .work = try d.createBuffer(.{ .size = work_words * 4, .usage = storage }),
@@ -169,6 +170,7 @@ pub const Rooms = struct {
                 .smooth = .{ try pipeline(d, @embedFile("shaders/roomsmooth"), "cs_across", &smooth_bindings), try pipeline(d, @embedFile("shaders/roomsmooth"), "cs_along", &smooth_bindings) },
             },
         };
+        d.writeBuffer(self.cells, cell_words * 4, &std.mem.zeroes([4]u8));
         for (&self.uniforms) |*u| u.* = try d.createBuffer(.{ .size = @sizeOf(shared.Rooms), .usage = .{ .uniform = true, .copy_dst = true } });
         return self;
     }
@@ -194,6 +196,7 @@ pub const Rooms = struct {
     pub fn draw(self: *Rooms, r: *render.Renderer, frame: *gpu.Frame, eye: math.Vec3, grid: gpu.Buffer, sun: f32, changed: bool, traced: bool) !void {
         const d = r.device;
         try self.bind(r, grid);
+        if (r.panes) |p| d.writeBuffer(self.cells, cell_words * 4, std.mem.sliceAsBytes(panes.lightWords(p.panes)[0 .. 1 + 14 * p.panes.len]));
         const groups = &self.groups.?;
         var build: ?Build = null;
         var built: usize = 0;

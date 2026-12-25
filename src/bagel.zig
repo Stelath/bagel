@@ -8,7 +8,9 @@ const list_count = @import("render/renderer.zig").list_count;
 const mesh = @import("render/mesh.zig");
 const shared = @import("render/shared.zig");
 const shadow = @import("render/shadow.zig");
+const Steady = @import("render/steady.zig").Steady;
 const files = @import("render/files.zig");
+const bakedlight = @import("render/bakedlight.zig");
 const scatter = @import("world/scatter.zig");
 pub const Scatter = struct { mesh: MeshId, rule: scatter.Rule };
 pub const placeOnGround = scatter.placed;
@@ -34,6 +36,8 @@ pub const Input = input.Input;
 pub const Key = input.Key;
 pub const MouseButton = input.MouseButton;
 pub const name: []const u8 = @import("build_options").name;
+/// Whether the build baked light for the game.
+pub const baked_light: bool = @import("build_options").baked_light;
 /// Meshes selected at build time, including any optional assets.
 pub const mesh_names = files.names;
 
@@ -241,6 +245,8 @@ pub const Effects = struct {
     indirect_light: ?bool = null,
     screen_bounce: ?bool = null,
     irradiance_volume: ?bool = null,
+    /// The light the build baked, where the game has any (`.baked_light` in `addGame`) and the sun stands as it did then.
+    baked_light: ?bool = null,
     /// Bounced light that walls block and that turns corners, within some metres of the eye: for games that go indoors.
     rooms: ?bool = null,
     temporal_aa: ?bool = null,
@@ -265,7 +271,13 @@ const Slot = struct { mesh: MeshId, index: usize, previous: Instance, current: I
 
 pub const Upscaler = gpu.Upscaler;
 
-/// From the most to the least a frame may cost, but for `auto`, which picks the scene's size by the frame's time.
+/// NAME=PATH of baked meshes that are not beside the executable. For the entry point.
+pub fn findMeshes(elsewhere: []const [:0]const u8) void {
+    files.elsewhere = elsewhere;
+}
+
+/// From the most to the least a frame may cost, but for `auto`, which holds `App.frame_rate`: when the graphics card is too
+/// slow for it, first what is far is simplified, then the scene is drawn smaller (src/render/steady.zig).
 pub const Quality = enum { auto, ultra, native, high, balanced, fast };
 
 /// Engine state handed to the game's `init` and `update`. An entry point runs
@@ -288,6 +300,7 @@ pub const App = struct {
         if (options.indirect_light) |v| r.gi.enabled = v;
         if (options.screen_bounce) |v| r.gi.screen_bounce = v;
         if (options.irradiance_volume) |v| r.gi.irradiance_volume = v;
+        if (options.baked_light) |v| r.gi.baked = v;
         if (options.rooms) |v| r.gi.rooms = v;
         if (options.temporal_aa) |v| r.taa.on = v;
         if (options.metering) |v| r.meter.on = v;
@@ -367,6 +380,9 @@ pub const App = struct {
     /// Fixed output-independent presets. Apply after opening the world.
     pub fn setQuality(self: *App, quality: Quality) void {
         const taa = &self.renderer.taa;
+        self.steady = if (quality == .auto) .{} else null;
+        self.relax = 0;
+        taa.share = 1;
         taa.scale = switch (quality) {
             .auto => null,
             .ultra, .native => 1,
@@ -456,6 +472,12 @@ pub const App = struct {
     read: ?union(enum) { buffer: struct { gpu.Buffer, u64 }, texture: gpu.Texture } = null,
     /// Most error a drawn cluster may show, in pixels.
     error_px: f32 = 1,
+    /// How much more a metre of distance allows (`lod.View.relax`): what is close stays as fine, what is far is simplified.
+    relax: f32 = 0,
+    /// Frames a second that `Quality.auto` holds.
+    frame_rate: f32 = 60,
+    /// How it does; null for the other qualities.
+    steady: ?Steady = .{},
     /// Actual elapsed time for interactive rendering. Captures use the fixed default.
     frame_seconds: f64 = 1.0 / 60.0,
     /// The engine's allocator, also for the game's own use.
@@ -501,7 +523,6 @@ pub const App = struct {
     /// and textures. Desktop builds read it from `<mesh_name>.bglm` beside the executable; a failure logs which file
     /// and why. Its instances are drawn with clustered LOD: triangles follow each instance's size on screen.
     /// Material textures are drawn at their own size, at most `renderer.texture_size` texels square.
-    /// `mesh_name` must outlive the app.
     pub fn addBakedMesh(self: *App, mesh_name: []const u8) !MeshId {
         const blob = try files.load(self.io, self.allocator, mesh_name);
         defer files.free(self.allocator, blob);
@@ -511,8 +532,35 @@ pub const App = struct {
             std.log.warn("{s}: its finish is not drawn without {s} in the game's `use`", .{ mesh_name, package });
             break;
         };
-        self.renderer.detail.items[self.renderer.meshes.items[id].baked].name = mesh_name;
+        // The build's own, which stays: a game may put a name together on its stack.
+        self.renderer.detail.items[self.renderer.meshes.items[id].baked].name = for (files.names) |n| {
+            if (std.mem.eql(u8, n, mesh_name)) break n;
+        } else unreachable;
         return id;
+    }
+
+    /// Uses the light the build baked (`.baked_light` in `addGame`) from the next frame on. Called by the entry point.
+    pub fn loadLight(self: *App) !void {
+        const bytes = try files.loadLight(self.io, self.allocator);
+        defer self.allocator.free(bytes);
+        self.renderer.clipmap.baked = try .init(self.renderer.device, bytes);
+    }
+
+    /// Writes the scene as the last frame drew it, for the build to bake its light from, to `path`. Called by the entry point.
+    pub fn writeLightScene(self: *App, path: []const u8) !void {
+        const r = &self.renderer;
+        var frame = try r.device.beginFrame() orelse return error.NoFrame;
+        self.read = .{ .texture = try bakedlight.drawSky(r.device, r, &frame) };
+        frame.present();
+        try self.render();
+        const bytes = for (0..10_000) |_| {
+            if (r.device.readback()) |b| break b;
+            platform.sdl.SDL_Delay(1);
+        } else return error.NoReadback;
+        const sky = try self.allocator.alloc([4]f16, bytes.len / 8);
+        defer self.allocator.free(sky);
+        @memcpy(std.mem.sliceAsBytes(sky), bytes[0 .. sky.len * 8]);
+        try bakedlight.writeScene(self.allocator, self.io, r, self.environment, sky, path);
     }
 
     /// Draws `instances` of `m` as glass every frame from now on: what is behind shows through, bent, tinted and in the order
@@ -699,7 +747,8 @@ pub const App = struct {
     }
 
     /// Draws panes of glass, in place of any drawn before. `dirt` is a square map of RGBA texels, sRGB, that they share:
-    /// the dirt's colour, and in alpha how much it covers; one clear texel will do.
+    /// the dirt's colour, and in alpha how much it covers; one clear texel will do. Rooms (`Effects.rooms`) get less light
+    /// through them for it.
     pub fn drawPanes(self: *App, panes: []const Pane, dirt: []const u8) !void {
         try self.renderer.drawPanes(self.allocator, panes, dirt);
     }
@@ -909,10 +958,19 @@ pub const App = struct {
         return self.stats;
     }
 
+    /// For the entry point, after a frame that took the graphics card `seconds`.
+    pub fn keepUp(self: *App, seconds: f64) void {
+        const s = if (self.steady) |*s| s else return;
+        s.frame(@floatCast(seconds), @floatCast(self.frame_seconds), 1 / self.frame_rate);
+        self.relax = s.relax;
+        self.renderer.taa.share = s.scale();
+    }
+
     fn view(self: *const App) View {
         const c = self.camera;
         var v: View = .tilted(self.renderer.device.size(), c.position, c.target, c.up, c.fov_y, c.near);
         v.lod.threshold_px = self.error_px;
+        v.lod.relax = self.relax;
         return v;
     }
 };

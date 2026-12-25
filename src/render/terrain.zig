@@ -534,8 +534,9 @@ pub const Terrain = struct {
             var side = max_side;
             var compressed = d.supports(kind[2]);
             for (layers) |l| {
+                if (l.set.materials.len == 0) return error.GroundSetIncomplete;
                 const i = @field(l.set.materials[0], kind[0]);
-                if (l.set.materials.len == 0 or i == baked.no_texture) return error.GroundSetIncomplete;
+                if (i == baked.no_texture) return error.GroundSetIncomplete;
                 const tex = l.set.textures[i];
                 side = @min(side, tex.width);
                 compressed = compressed and tex.format == kind[3];

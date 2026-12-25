@@ -205,6 +205,13 @@ pub const OcclusionTest = struct {
             .far => {
                 self.allocator.free(self.far_list);
                 self.far_list = try self.allocator.dupe(u32, @alignCast(std.mem.bytesAsSlice(u32, bytes)));
+                // The resolve finds a voxel's draw by searching all of these, in use or not.
+                var splats: u32 = 0;
+                const wrong = for (self.on_counts.far, self.far_list[2 * shared.far_slots ..][0 .. 2 * shared.far_slots], 0..) |a, start, slot| {
+                    if (start != splats) break slot;
+                    splats += a.draw.instance_count * (a.draw.index_count / 3);
+                } else null;
+                self.report(wrong == null, "occlusion, {s}, {s}: of {d} voxels drawn, the first draw whose start is not where the last one's end {?d}", .{ self.scene, shot.name, splats, wrong });
                 self.phase = .depth;
             },
             .depth => {
@@ -293,7 +300,7 @@ pub const OcclusionTest = struct {
             // As `lod.countPairs` walks them.
             const nearest = @max(math.length(centre - v.lod.eye) - mesh.bounds[3] * inst.scale, v.lod.near);
             for (mesh.clusters, r.bounds.items[m], 0..) |c, b, k| {
-                if (!lod.terminal(c) and c.parent_error * inst.scale * v.lod.proj_px / nearest <= v.lod.threshold_px) break;
+                if (!lod.terminal(c) and c.parent_error * inst.scale * v.lod.proj_px / (nearest * lod.relaxed(v.lod, nearest)) <= v.lod.threshold_px) break;
                 if (!lod.drawn(v.lod, inst, c) or !lod.kept(v.lod, inst, b)) continue;
                 const sc = @as(math.Vec3, inst.position) + math.rotate(inst.rotation, b.sphere[0..3].*) * s;
                 if (hidden(v, size, depth, sc, b.sphere[3] * inst.scale)) continue;

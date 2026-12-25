@@ -190,7 +190,7 @@ pub const FarLevel = extern struct {
 };
 
 /// shaders/shared.slang's FAR_SLOTS: voxel draws per pass, two per far level.
-pub const far_slots = 256;
+pub const far_slots = 512;
 /// shaders/shared.slang's FAR_HEADER and FAR_RECORDS.
 pub const far_header = 4 * far_slots;
 pub const far_records = 3 * (far_slots / 2);
@@ -202,7 +202,9 @@ pub const cluster_mask = (1 << 28) - 1;
 pub const List = extern struct {
     index: u32,
     top: u32,
-    _pad: [2]u32 = @splat(0),
+    /// Of `far_slots`, those the scene has levels for.
+    far_slots: u32 = 0,
+    _pad: u32 = 0,
 };
 
 /// What selection reads of one cluster: the baked cluster's level-of-detail fields, then `lod.Bounds` and its list.
@@ -382,7 +384,7 @@ pub const Probe = extern struct {
     kind: Kind,
     _pad: [3]u32 = @splat(0),
 
-    pub const Kind = enum(u32) { transmittance, radiance, irradiance, haze };
+    pub const Kind = enum(u32) { transmittance, radiance, irradiance, haze, open_radiance, sun };
 };
 
 /// Mirrors `Gi` in shaders/shared.slang: what the indirect light's passes (src/render/gi.zig) and shading read.
@@ -536,6 +538,11 @@ pub const Meshlet = extern struct {
     tri_count: u32,
 };
 
+test "the mesh shader written by hand for Metal has as many voxel draws" {
+    const line = comptime std.fmt.comptimePrint("FAR_SLOTS = {d}u;", .{far_slots});
+    try std.testing.expect(std.mem.indexOf(u8, @embedFile("voxel_mesh.metal"), line) != null);
+}
+
 test "layouts match slangc's reflection" {
     inline for (.{ "metal", "spirv", "wgsl" }) |format| {
         const cull = try parse("cull", format);
@@ -570,6 +577,9 @@ test "layouts match slangc's reflection" {
         const atmosphere = try parse("atmosphere", format);
         defer atmosphere.deinit();
         try expectLayout(Air, atmosphere.value, "params");
+        const bakedlight = try parse("bakedlight", format);
+        defer bakedlight.deinit();
+        try expectLayout(@import("bakedlight.zig").Uniform, bakedlight.value, "baked");
         const probe = try parse("skyprobe", format);
         defer probe.deinit();
         try expectLayout(Probe, probe.value, "probes");

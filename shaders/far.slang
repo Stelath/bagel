@@ -32,6 +32,11 @@ void cs_main(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
         uint sum = 0;
         uint splats = 0;
         for (uint s = 0; s < (p + 1) * FAR_SLOTS; s++) {
+            if (s % FAR_SLOTS >= pass.far_slots) {
+                // The resolve searches every slot's start: past the last in use it is to find none.
+                if (id.x == 0 && s >= p * FAR_SLOTS) far_list[2 * FAR_SLOTS + s] = splats;
+                continue;
+            }
             uint cnt = counts[0].far[s].draw.instance_count.load();
             uint recs = counts[0].far[s].draw.index_count / 3;
             if (s >= p * FAR_SLOTS) {
@@ -52,7 +57,7 @@ void cs_main(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
     GroupMemoryBarrierWithGroupSync();
     for (uint i = id.x; i < n; i += RETEST_THREADS) {
         uint entry = retest[2 * view.instance_total + base + i];
-        uint slot = entry >> 24;
+        uint slot = entry >> SLOT_BIT;
         far_list[FAR_HEADER + starts[slot] + counts[0].far[p * FAR_SLOTS + slot].cursor.add(1)] = entry & INSTANCE_MASK;
     }
 }
