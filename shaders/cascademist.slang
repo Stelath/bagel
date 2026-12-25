@@ -21,7 +21,7 @@ float spray(float3 p,float3 drift) {
     float body=saturate(2.6*light.SampleLevel(linearClamp,uv,0).x);
     if(body<0.01) return 0;
     float3 q=p+drift;
-    float lumps=0.7*billow(q/61)+0.3*billow(q.zxy/23);
+    float lumps=0.76*billow(q/61)+0.24*billow(q.zxy/23);
     return saturate((body-0.7*(1-lumps))/0.8);
 }
 

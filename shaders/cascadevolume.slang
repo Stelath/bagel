@@ -20,7 +20,7 @@ Texture2D<float> grid;
 /// What one metre of water that fills its place dims.
 static const float THICK=9;
 /// What light keeps of itself each time it is thrown on: in water full of air, and where the fall has beaten none into it yet.
-static const float3 WHITE=float3(0.44,0.66,0.69);
+static const float3 WHITE=float3(0.41,0.63,0.67);
 static const float3 CLEAR=float3(0.05,0.26,0.25);
 
 /// How much of the smallest lumps a pixel can show at this distance.
@@ -49,23 +49,18 @@ float filled(float3 q) {
     return saturate(lerp(strip,cells,inside));
 }
 
-/// Rounded lumps that fall with the water, `size` metres to the largest three and `tall` times as high. What left the lip
-/// together stays together, so a lump is drawn out as it speeds up; twice as fast, and two have taken its place.
+/// Rounded lumps that fall with the water, `size` metres to the largest three, and `tall` times as high where it falls at
+/// 8 m/s: what left the lip together stays together, so a lump is drawn out as it speeds up.
 float lumps(float3 q,float size,float tall) {
     float age=fallen(q);
-    float k=log2(length(float2(b.pool.y,9.81*age)));
-    float octave=floor(k), f=smoothstep(0,1,k-octave);
-    float3 p=float3(q.x/size+0.37*octave,(b.pool.z-age)*exp2(octave)/(tall*size),(q.z-b.pool.y*age)/size);
-    float a=billow(p), c=billow(float3(p.x+0.37,2*p.y,p.z));
-    // Two that do not agree average out: their contrast given back.
-    return saturate(0.5+(lerp(a,c,f)-0.5)/sqrt(f*f+(1-f)*(1-f)));
+    return billow(float3(q.x,(b.pool.z-age)*8/tall,q.z-b.pool.y*age)/size);
 }
 
 /// The water's density at `q`, its surface pushed out and hollowed by the lumps it falls in, the more the longer it
 /// has fallen; `lump` is how far out of the hollows it is, 0 to 1.
 float dense(float3 q,out float lump) {
     float worn=smoothstep(0.1,1.5,fallen(q));
-    lump=saturate(0.5+1.6*(0.36*lumps(q,11,4)+0.36*lumps(q,4.1,6)+(fine>0 ? 0.28*lerp(0.5,lumps(q,1.35,7),fine) : 0.14)-0.5));
+    lump=saturate(0.5+1.6*(0.36*lumps(q,11,2.6)+0.36*lumps(q,4.1,3.4)+(fine>0 ? 0.28*lerp(0.5,lumps(q,1.35,4),fine) : 0.14)-0.5));
     float full=filled(q-float3(0,0,lerp(0.6,3.2,worn)*(lump-0.7)));
     return saturate((full-lerp(0.1,0.5,worn)*(1-lump))/0.5);
 }
@@ -81,14 +76,15 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     float along=dot(ray,view.ray_z.xyz);
     int3 px=int3(int2(pixel),0);
     float z=grid.Load(px);
-    float t=z>0 ? max(0,view.near/(z*along)-3.5) : 0;
+    // Well before the sheet the river strip knows: seen along the fall, folds stand out far ahead of it.
+    float t=z>0 ? max(0,view.near/(z*along)-20) : 0;
     float end=min(2.4*b.rim.z,view.near/max(1e-6,depth.Load(px)*along));
-    if(z>0) end=min(end,t+18);
+    if(z>0) end=min(end,view.near/(z*along)+14.5);
     if(ray.y!=0) end=min(end,((ray.y>0 ? b.rim.w+1.4 : b.pool.x)-origin.y)/ray.y);
     float seen=0, tr=1, lump, other, air=0;
     float3 total=0;
     // The sky's half of what is about, and what the bright mist and the fall across the pool throw back.
-    float3 sunlight=sky.sun_illuminance.rgb/PI, skylight=0.5*skyIrradiance(float3(0,1,0))/PI+0.05*sunlight;
+    float3 sunlight=sky.sun_illuminance.rgb/PI, skylight=0.42*skyIrradiance(float3(0,1,0))/PI+0.05*sunlight;
     t+=max(0.07,0.004*t)*frac(52.982*frac(dot(float2(c),float2(0.06711,0.00584)))+0.618*(view.frame&63));
     [loop] for(int i=0;i<160 && t<end && tr>0.02;i++) {
         float3 p=origin+t*ray;
@@ -113,10 +109,11 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         }
         float2 n=normalize(p.xz-b.rim.xy);
         float3 light=float3(dot(b.sun.xz,float2(n.y,-n.x)),-b.sun.y,-dot(b.sun.xz,n));
-        // How far the water here faces the sun: thinner towards it than away from it, over what a pixel shows of it.
-        float3 beside=(0.4+0.011*t)*light;
-        float towards=dense(q+beside,other);
-        float facing=saturate(0.3+0.75*(dense(q-beside,other)-towards));
+        // How far the water here faces the sun: thinner and lower towards it than away from it, over what a pixel shows.
+        float3 beside=(1+0.011*t)*light;
+        float low, high;
+        float towards=dense(q+beside,low);
+        float facing=saturate(0.42+0.35*(dense(q-beside,high)-towards)+0.7*(high-low));
         float shade=0.6*towards+1.3*dense(q+1.5*light,other)+2.5*dense(q+4*light,other);
         // Below the crest the ground behind it stands before a sun on that side.
         float over=q.z-light.z/min(light.y,-0.02)*max(q.y,0);
@@ -125,7 +122,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         float open=exp(-1.1*dense(q+float3(0,-0.5,0.7),other)-1.3*dense(q+float3(0,-1,2),other)-dense(q+float3(0,-1.5,4.5),other));
         open*=lerp(0.3,1,smoothstep(0.2,0.65,lump));
         // Out of a hollow light has been thrown on more often, and keeps more of the water's colour.
-        float3 keeps=lerp(CLEAR,WHITE,smoothstep(0.1,1.5,0.2+0.6*fallen(q)+1.8*(lump-0.5)+2*shelf(noise,wrap,q.x).y));
+        float3 keeps=lerp(CLEAR,WHITE,smoothstep(0.1,1.5,0.85*fallen(q)-0.1+1.8*(lump-0.5)+2*shelf(noise,wrap,q.x).y));
         float3 lit=pow(keeps,1+1.2*(1-open*facing))*(sunny+skylight*(0.3+0.7*open));
         float alpha=1-exp(-THICK*here*step);
         total+=tr*alpha*lit;
