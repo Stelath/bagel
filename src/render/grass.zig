@@ -481,3 +481,7 @@ pub const Grass = struct {
         pass.end();
     }
 };
+
+test "shaders repeat these constants" {
+    try shared.expectMirrored("grassgen.slang", .{ .{ "WEIGHT_FROM", weight_from }, .{ "WEIGHT_TO", weight_to }, .{ "TALLEST", tallest } });
+}

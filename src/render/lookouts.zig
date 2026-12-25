@@ -104,3 +104,7 @@ pub const Lookouts = struct {
         pass.draw(3, 1);
     }
 };
+
+test "shaders repeat these constants" {
+    try @import("shared.zig").expectMirrored("rooms.slang", .{ .{ "LOOK_MAX", most }, .{ "LOOK_SLOTS", slots }, .{ "LOOK_WORDS", words } });
+}

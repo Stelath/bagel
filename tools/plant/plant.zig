@@ -18,12 +18,12 @@ const crowns = @import("crown.zig");
 const lerp = std.math.lerp;
 const smooth = material.smooth;
 
-pub const V = material.V;
-pub const splat = material.splat;
-pub const dot = material.dot;
-pub const cross = material.cross;
-pub const length = material.length;
-pub const unit = material.unit;
+pub const V = material.space.V;
+pub const splat = material.space.splat;
+pub const dot = material.space.dot;
+pub const cross = material.space.cross;
+pub const length = material.space.length;
+pub const unit = material.space.unit;
 pub const up: V = .{ 0, 1, 0 };
 /// Radians from one leaf to the next on most plants. `std.math.pi` puts them in two ranks.
 pub const golden = 2.39996;

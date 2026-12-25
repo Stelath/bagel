@@ -41,6 +41,7 @@ export fn bagel_frame(dt: f32) bool {
     app.input.nextFrame();
     app.render() catch |err| return failed("render", err);
     if (device.gpuTime()) |t| {
+        app.keepUp(t);
         gpu_seconds += t;
         gpu_frames += 1;
     }

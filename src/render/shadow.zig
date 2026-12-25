@@ -108,7 +108,9 @@ pub const Params = extern struct {
     /// 1 when that layer holds what hides the sun close by, 2 when rays found it (gi.zig), and what hides the light about.
     contact: u32 = 0,
     folds: u32 = 0,
-    _: [2]u32 = @splat(0),
+    /// How much of the light about is the game's baked one (bakedlight.zig).
+    baked: f32 = 0,
+    _: u32 = 0,
     wind: shared.Wind = .{},
 };
 
@@ -469,6 +471,7 @@ pub const Cascades = struct {
             p.soft = 1;
             p.near = 2 * (std.math.divCeil(u32, @max(size[0], size[1]), 2 * resolution) catch unreachable);
         }
+        p.baked = r.clipmap.share;
         p.folds = @intFromBool(r.shadows.folds and r.gi.enabled and r.gi.rooms and !traced);
         if (!c.by_rays and p.contact + p.folds > 0) try c.drawNear(r, frame, size, &p);
         d.writeBuffer(r.sky.shadows.params, 0, std.mem.asBytes(&p));
@@ -871,4 +874,8 @@ test "a head that leans turns the picture and its rays alike" {
     try std.testing.expectApproxEqAbs(0, math.length(leant.ray[1] + level.ray[0]), 1e-6);
     const at = math.mulVec(leant.view_proj, .{ -0.5, 0, -1, 1 });
     try std.testing.expectApproxEqAbs(@as(f32, 0.5), at[1] / at[3], 1e-6);
+}
+
+test "shaders repeat these constants" {
+    try shared.expectMirrored("shadow.slang", .{ .{ "CASCADES", cascade_count }, .{ "EDGE", edge_texels } });
 }

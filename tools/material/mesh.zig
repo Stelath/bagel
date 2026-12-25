@@ -2,9 +2,15 @@
 //! `MeshSource`. `MeshSource.materials` gives each of its materials textures by name.
 
 const std = @import("std");
+const space = @import("space.zig");
+const splat = space.splat;
+const dot = space.dot;
+const cross = space.cross;
+const length = space.length;
+const unit = space.unit;
 
 /// Metres; y is up.
-pub const V = @Vector(3, f32);
+pub const V = space.V;
 
 pub const Mesh = struct {
     gpa: std.mem.Allocator,
@@ -225,23 +231,3 @@ pub const Boulder = struct {
         return d * splat(near);
     }
 };
-
-pub fn splat(x: f32) V {
-    return @splat(x);
-}
-
-pub fn dot(a: V, b: V) f32 {
-    return @reduce(.Add, a * b);
-}
-
-pub fn cross(a: V, b: V) V {
-    return .{ a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0] };
-}
-
-pub fn length(v: V) f32 {
-    return @sqrt(dot(v, v));
-}
-
-pub fn unit(v: V) V {
-    return v / splat(length(v));
-}

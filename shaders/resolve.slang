@@ -8,6 +8,7 @@
 import shared;
 import lighting;
 import shading;
+import parts;
 import shadow;
 import sky;
 
@@ -26,45 +27,6 @@ Texture2DArray<float4> b0, b1, b2, b3;
 Texture2DArray<float4> n0, n1, n2, n3;
 Texture2DArray<float4> r0, r1, r2, r3;
 SamplerState material_sampler;
-
-/// Perspective-correct barycentric coordinates at one pixel, and how they change one pixel right and one down.
-struct Barycentrics {
-    float3 at;
-    float3 dx;
-    float3 dy;
-};
-
-/// `c0`, `c1`, `c2` are the triangle's corners in clip space, `ndc` the pixel centre in normalised device
-/// coordinates, `size` the surface in pixels.
-Barycentrics barycentrics(float4 c0, float4 c1, float4 c2, float2 ndc, float2 size) {
-    float3 inv_w = 1 / float3(c0.w, c1.w, c2.w);
-    float2 p0 = c0.xy * inv_w.x;
-    float2 p1 = c1.xy * inv_w.y;
-    float2 p2 = c2.xy * inv_w.z;
-    float2 a = p2 - p1;
-    float2 b = p0 - p1;
-    float inv_det = 1 / (a.x * b.y - a.y * b.x);
-    // Each corner's weight divided by its w is linear in screen space; these are its slopes per NDC unit.
-    float3 ddx = float3(p1.y - p2.y, p2.y - p0.y, p0.y - p1.y) * inv_det * inv_w;
-    float3 ddy = float3(p2.x - p1.x, p0.x - p2.x, p1.x - p0.x) * inv_det * inv_w;
-    float ddx_sum = ddx.x + ddx.y + ddx.z;
-    float ddy_sum = ddy.x + ddy.y + ddy.z;
-    float2 d = ndc - p0;
-    float interp_inv_w = inv_w.x + d.x * ddx_sum + d.y * ddy_sum;
-    float interp_w = 1 / interp_inv_w;
-    float3 w_at = float3(inv_w.x, 0, 0) + d.x * ddx + d.y * ddy;
-    Barycentrics o;
-    o.at = interp_w * w_at;
-    // One pixel is 2 / size NDC units, and NDC y runs up while pixels run down.
-    float2 pixel = float2(2, -2) / size;
-    ddx *= pixel.x;
-    ddy *= pixel.y;
-    ddx_sum *= pixel.x;
-    ddy_sum *= pixel.y;
-    o.dx = (w_at + ddx) / (interp_inv_w + ddx_sum) - o.at;
-    o.dy = (w_at + ddy) / (interp_inv_w + ddy_sum) - o.at;
-    return o;
-}
 
 /// The splat numbered `splat` in the order of the far list's splat starts: the last voxel draw starting at or before
 /// it, then its instance and record there.
@@ -191,5 +153,6 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
 #else
     float crown = s.foliage ? crownExposure(s.position, float4(inst.position, inst.scale)) : 1;
 #endif
-    return float4(shade(s, view.eye.xyz, nearShadow(position.xy), 1, crown), 1);
+    float3 sent = shade(s, view.eye.xyz, nearShadow(position.xy), 1, crown);
+    return float4(sent, SurfacePart.apart());
 }

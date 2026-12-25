@@ -13,8 +13,9 @@ const away = 10;
 const ground: @import("pack.zig").Desc = .{ .corner = .{ -60, -60 }, .spacing = 120, .size = .{ 2, 2 }, .heights = &.{ 0, 0, 0, 0 }, .colour = @splat(0.9), .packs = 0 };
 
 pub const PackTest = struct {
+    allocator: std.mem.Allocator,
     device: *gpu.Device,
-    renderer: *render.Renderer,
+    renderer: render.Renderer,
     probe: gpu.ComputePipeline,
     group: gpu.BindGroup,
     found: gpu.Buffer,
@@ -22,16 +23,23 @@ pub const PackTest = struct {
     got: [3][3]i32 = undefined,
     reads: u32 = 0,
 
-    /// On `r`, another check's, since nothing gives a renderer's buffers back.
-    pub fn init(d: *gpu.Device, allocator: std.mem.Allocator, r: *render.Renderer) !PackTest {
+    pub fn init(allocator: std.mem.Allocator, d: *gpu.Device) !PackTest {
+        var r = try render.Renderer.init(d);
+        r.taa.on = false;
+        r.gi.enabled = false;
+        r.meter.on = false;
         try r.layPack(allocator, ground);
         const probe = try d.createComputePipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/packprobe")), .entry = "cs_main", .workgroup_size = 256, .bindings = &.{ .storage, .storage } });
         const found = try d.createBuffer(.{ .size = 12, .usage = .{ .storage = true, .copy_dst = true, .copy_src = true } });
-        return .{ .device = d, .renderer = r, .probe = probe, .group = try d.createBindGroup(probe, &.{ .{ .buffer = r.pack.?.heaps }, .{ .buffer = found } }), .found = found };
+        return .{ .allocator = allocator, .device = d, .renderer = r, .probe = probe, .group = try d.createBindGroup(probe, &.{ .{ .buffer = r.pack.?.heaps }, .{ .buffer = found } }), .found = found };
+    }
+
+    pub fn deinit(self: *PackTest) void {
+        self.renderer.deinit(self.allocator);
     }
 
     /// Renders one frame. Returns null until all three readbacks are checked, then whether the check passed.
-    pub fn frame(self: *PackTest, allocator: std.mem.Allocator) !?bool {
+    pub fn frame(self: *PackTest) !?bool {
         const d = self.device;
         var f = try d.beginFrame() orelse return null;
         defer f.present();
@@ -40,7 +48,7 @@ pub const PackTest = struct {
             self.got[self.reads] = std.mem.bytesToValue([3]i32, (d.readback() orelse return null)[0..12]);
             self.drawn += 1;
             self.reads += 1;
-            if (self.reads == 2) try self.renderer.layPack(allocator, null);
+            if (self.reads == 2) try self.renderer.layPack(self.allocator, null);
             if (self.reads < 3) return null;
             const one, const got, const again = self.got;
             // 5 cm deep, in units of 1/16 mm; and not much of it filled in by what the coarse square rounds off.
@@ -50,10 +58,10 @@ pub const PackTest = struct {
         }
         const t = @as(f32, @floatFromInt(self.drawn)) / 60;
         self.renderer.frame_seconds = 1.0 / 60.0;
-        if (self.drawn == last + 5) try self.renderer.layPack(allocator, ground);
+        if (self.drawn == last + 5) try self.renderer.layPack(self.allocator, ground);
         if (self.renderer.pack) |*p| p.setSolids(if (self.drawn < dragged) &.{.{ .at = .{ 0, 0.05, t * 2 - 1 }, .half = .{ 0.3, 0.1, 0.05 }, .velocity = .{ 0, 0, 2 } }} else &.{});
         const x: f32 = if (self.drawn > settled and self.drawn <= settled + away) 30 else 0;
-        try self.renderer.render(allocator, &f, .init(d.size(), .{ x, 3, -6 }, .{ x, 0, 0 }, std.math.pi / 3.0, 0.1), .{ .weather = .{ .wind_speed = 0 } });
+        try self.renderer.render(self.allocator, &f, .init(d.size(), .{ x, 3, -6 }, .{ x, 0, 0 }, std.math.pi / 3.0, 0.1), .{ .weather = .{ .wind_speed = 0 } });
         self.drawn += 1;
         if (self.drawn == settled or self.drawn == last or self.drawn == last + 8) {
             d.writeBuffer(self.found, 0, std.mem.asBytes(&[3]i32{ 0, 0, 0 }));
