@@ -387,6 +387,16 @@ pub const Device = struct {
         msg(void, self.owned, "removeObjectIdenticalTo:", .{texture});
     }
 
+    pub fn mark(self: *Device) usize {
+        return msg(usize, self.owned, "count", .{});
+    }
+
+    /// As `destroyTexture`.
+    pub fn freeSince(self: *Device, place: usize) void {
+        self.flushPendingSync();
+        while (self.mark() > place) msg(void, self.owned, "removeLastObject", .{});
+    }
+
     pub fn createSampler(self: *Device, desc: gpu.SamplerDesc) !Sampler {
         const d = msg(Id, class("MTLSamplerDescriptor"), "new", .{});
         defer release(d);

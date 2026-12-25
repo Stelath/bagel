@@ -235,6 +235,13 @@ pub const Device = struct {
         wgpu.destroyTexture(texture.texture, texture.view);
     }
 
+    // shortcut: the browser keeps it all until the page closes; free it when a web game changes scenes.
+    pub fn mark(_: *Device) usize {
+        return 0;
+    }
+
+    pub fn freeSince(_: *Device, _: usize) void {}
+
     pub fn createSampler(self: *Device, desc: gpu.SamplerDesc) !Sampler {
         const address = switch (desc.address_mode) {
             .repeat => "repeat",

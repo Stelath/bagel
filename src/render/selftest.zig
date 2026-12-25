@@ -348,6 +348,10 @@ const no_occlusion: shared.Culling = .{ .instances = false, .clusters = false };
 /// What a step reads back.
 const Read = enum { none, buffer, pixels, ids, scene, probes };
 
+/// The checks kept in files of their own, in the order they run. Each is made when its turn comes and then gives the card its
+/// memory back: all of them at once do not fit in 8 GB.
+const turns = [_]type{ FarTest, GroundTest, ShadowTest, TaaTest, GrassTest, GiTest, RoomTest, WaterTest, WeatherTest, WindTest, GrainTest, PackTest, WorldTest };
+
 pub const SelfTest = struct {
     // The rest of the suite has a fixed budget. FarTest visits every baked mesh.
     pub const frame_limit = 2000 + FarTest.frame_allowance + RoomTest.frame_allowance;
@@ -391,34 +395,14 @@ pub const SelfTest = struct {
     failed: bool = false,
     /// Check (g).
     quads: struct { pipeline: gpu.RenderPipeline, group: gpu.BindGroup, blend: gpu.RenderPipeline, blend_group: gpu.BindGroup, screen: gpu.Buffer, indices: gpu.Buffer, args: gpu.Buffer },
-    /// The checks of the game's world, after these; null when the game has no world or no baked mesh.
-    world_test: ?WorldTest = null,
-    grass_test: ?GrassTest = null,
     /// The occlusion checks on the forest, before the world's; null when the game has no baked mesh.
     occlusion: ?occlusion_test.OcclusionTest = null,
     occlusion_shots: []occlusion_test.Shot = &.{},
-    /// The far field's checks, after the occlusion checks; null when the game has no baked mesh.
-    far_test: ?FarTest = null,
-    /// The ground layers' checks, after the far field's; null once done.
-    ground_test: ?GroundTest = null,
-    /// The sun shadows' checks, after the ground's; null once done.
-    shadow_test: ?ShadowTest = null,
-    /// Temporal anti-aliasing's checks, after the ground's; null once done.
-    taa_test: ?TaaTest = null,
-    /// The indirect light's checks, after the anti-aliasing's; null once done, or when the game has no baked mesh.
-    gi_test: ?GiTest = null,
-    /// Those of light indoors, made after them, as they take memory of their own; null before and once done.
-    room_test: ?*RoomTest = null,
-    roomed: bool = false,
-    /// The water's checks, after the indirect light's; null once done. On the heap: one more renderer in this struct
-    /// overflows the browser's stack.
-    water_test: ?*WaterTest = null,
-    /// The weather's checks, after the water's; null once done. On the heap, as the water's.
-    weather_test: ?*WeatherTest = null,
-    /// On the heap, as the water's and the weather's: it holds two renderers. Null without a baked mesh.
-    wind_test: ?*WindTest = null,
-    grain_test: ?*GrainTest = null,
-    pack_test: ?PackTest = null,
+    /// Which of `turns` it is, that check once made, and what the card held before it.
+    turn: usize = 0,
+    running: ?*anyopaque = null,
+    held: usize = 0,
+    io: std.Io,
     /// The checks of what compute writes, before all others; null once done.
     volume_test: ?VolumeTest = null,
     /// The checks of depth arrays, after it; null once done.
@@ -465,7 +449,7 @@ pub const SelfTest = struct {
     /// In place: this struct holds a dozen renderers, and made on the stack and returned by value its copies
     /// overflowed the browser's.
     pub fn init(self: *SelfTest, allocator: std.mem.Allocator, io: std.Io, device: *gpu.Device) !void {
-        self.* = .{ .allocator = allocator, .device = device, .renderer = undefined, .instances = undefined, .material_renderer = undefined, .raster_renderer = undefined, .probe_renderer = undefined, .quads = undefined, .furnace = undefined, .probe = undefined, .depth_test = null };
+        self.* = .{ .allocator = allocator, .io = io, .device = device, .renderer = undefined, .instances = undefined, .material_renderer = undefined, .raster_renderer = undefined, .probe_renderer = undefined, .quads = undefined, .furnace = undefined, .probe = undefined, .depth_test = null };
         // Every renderer here draws without temporal anti-aliasing: its lines compare pixels and ids drawn at pixel
         // centres, one frame at a time. The occlusion checks turn it on for theirs, and taatest.zig has its own.
         // Nor with indirect light, whose lines are gitest.zig's.
@@ -536,21 +520,6 @@ pub const SelfTest = struct {
         self.volume_test = try .init(device);
         self.depth_test = try .init(device);
         self.probe = try initProbe(device, &self.probe_renderer.sky);
-        self.ground_test = try GroundTest.init(allocator, device);
-        self.shadow_test = try ShadowTest.init(allocator, device);
-        self.taa_test = try TaaTest.init(allocator, device);
-        const water_test = try allocator.create(WaterTest);
-        errdefer allocator.destroy(water_test);
-        water_test.* = try WaterTest.init(allocator, device);
-        self.water_test = water_test;
-        const grain_test = try allocator.create(GrainTest);
-        errdefer allocator.destroy(grain_test);
-        grain_test.* = try GrainTest.init(device);
-        self.grain_test = grain_test;
-        const weather_test = try allocator.create(WeatherTest);
-        errdefer allocator.destroy(weather_test);
-        weather_test.* = try WeatherTest.init(allocator, device);
-        self.weather_test = weather_test;
 
         if (files.names.len == 0) {
             std.log.info("self-test clustered LOD: skipped: the game has no baked mesh", .{});
@@ -602,44 +571,10 @@ pub const SelfTest = struct {
         self.lod_blob = blob;
         self.lod_instances = trees;
         self.occlusion_shots = try forestShots(allocator, trees[forest_side * forest_side / 2]);
-        self.far_test = try FarTest.init(allocator, io, device);
-        self.gi_test = try GiTest.init(allocator, device, self.lod_mesh);
-        const wind_test = try allocator.create(WindTest);
-        errdefer allocator.destroy(wind_test);
-        try wind_test.init(allocator, device, self.lod_mesh);
-        self.wind_test = wind_test;
-        self.world_test = try WorldTest.init(allocator, io, device, self.lod_mesh);
-        self.grass_test = try GrassTest.init(allocator, io, device);
     }
 
     pub fn deinit(self: *SelfTest) void {
-        if (self.world_test) |*w| w.deinit();
-        if (self.grass_test) |*g| g.deinit();
-        if (self.ground_test) |*g| g.deinit();
-        if (self.shadow_test) |*t| t.deinit();
-        if (self.taa_test) |*t| t.deinit();
-        if (self.gi_test) |*t| t.deinit();
-        if (self.room_test) |t| {
-            t.deinit();
-            self.allocator.destroy(t);
-        }
-        if (self.water_test) |t| {
-            t.deinit();
-            self.allocator.destroy(t);
-        }
-        if (self.weather_test) |t| {
-            t.deinit();
-            self.allocator.destroy(t);
-        }
-        if (self.wind_test) |t| {
-            t.deinit();
-            self.allocator.destroy(t);
-        }
-        if (self.grain_test) |t| {
-            t.deinit(self.allocator);
-            self.allocator.destroy(t);
-        }
-        if (self.far_test) |*t| t.deinit();
+        self.end();
         if (self.occlusion) |*o| o.deinit();
         self.allocator.free(self.occlusion_shots);
         self.allocator.free(self.first_pixels);
@@ -680,101 +615,7 @@ pub const SelfTest = struct {
             self.occlusion_shots = &.{};
             return null;
         }
-        if (files.names.len != 0 and self.step == .done) if (self.far_test) |*t| {
-            const passed = try t.frame() orelse return null;
-            self.failed = self.failed or !passed;
-            t.deinit();
-            self.far_test = null;
-            return null;
-        };
-        if (self.step == .done) if (self.ground_test) |*g| {
-            const passed = try g.frame() orelse return null;
-            self.failed = self.failed or !passed;
-            g.deinit();
-            self.ground_test = null;
-            return null;
-        };
-        if (self.step == .done) if (self.shadow_test) |*t| {
-            const passed = try t.frame() orelse return null;
-            self.failed = self.failed or !passed;
-            t.deinit();
-            self.shadow_test = null;
-            return null;
-        };
-        if (self.step == .done) if (self.taa_test) |*t| {
-            const passed = try t.frame() orelse return null;
-            self.failed = self.failed or !passed;
-            t.deinit();
-            self.taa_test = null;
-            return null;
-        };
-        if (self.step == .done) if (self.grass_test) |*t| {
-            const passed = try t.frame() orelse return null;
-            self.failed = self.failed or !passed;
-            t.deinit();
-            self.grass_test = null;
-            return null;
-        };
-        if (self.step == .done) if (self.gi_test) |*t| {
-            const passed = try t.frame() orelse return null;
-            self.failed = self.failed or !passed;
-            t.deinit();
-            self.gi_test = null;
-            return null;
-        };
-        if (self.step == .done and !self.roomed) {
-            self.roomed = true;
-            const t = try self.allocator.create(RoomTest);
-            errdefer self.allocator.destroy(t);
-            t.* = try .init(self.allocator, self.device);
-            self.room_test = t;
-        }
-        if (self.step == .done) if (self.room_test) |t| {
-            const passed = try t.frame() orelse return null;
-            self.failed = self.failed or !passed;
-            t.deinit();
-            self.allocator.destroy(t);
-            self.room_test = null;
-            return null;
-        };
-        if (self.step == .done) if (self.water_test) |t| {
-            const passed = try t.frame() orelse return null;
-            self.failed = self.failed or !passed;
-            t.deinit();
-            self.allocator.destroy(t);
-            self.water_test = null;
-            return null;
-        };
-        if (self.step == .done) if (self.weather_test) |t| {
-            const passed = try t.frame() orelse return null;
-            self.failed = self.failed or !passed;
-            t.deinit();
-            self.allocator.destroy(t);
-            self.weather_test = null;
-            return null;
-        };
-        if (self.step == .done) if (self.wind_test) |t| {
-            const passed = try t.frame() orelse return null;
-            self.failed = self.failed or !passed;
-            t.deinit();
-            self.allocator.destroy(t);
-            self.wind_test = null;
-            return null;
-        };
-        if (self.step == .done) if (self.grain_test) |t| {
-            const passed = try (if (self.pack_test) |*p| p.frame(self.allocator) else t.frame(self.allocator)) orelse return null;
-            self.failed = self.failed or !passed;
-            if (self.pack_test == null and @import("build_options").gpu != .webgpu) {
-                self.pack_test = try PackTest.init(self.device, self.allocator, &t.renderer);
-                return null;
-            }
-            self.pack_test = null;
-            t.deinit(self.allocator);
-            self.allocator.destroy(t);
-            self.grain_test = null;
-            return null;
-        };
-        if (self.step == .done) if (self.world_test) |*w| return if (try w.frame()) |passed| passed and !self.failed else null;
+        if (self.step == .done) return self.takeTurn();
         var f = try self.device.beginFrame() orelse return null;
         if (self.pending) if (self.device.readback()) |bytes| {
             self.pending = false;
@@ -828,7 +669,71 @@ pub const SelfTest = struct {
             if (s == .id_args) r.freeze = true;
         }
         f.present();
-        return if (s == .done and self.world_test == null and self.roomed) !self.failed else null;
+        return null;
+    }
+
+    /// One frame of the check whose turn it is. Null until the last has ended.
+    fn takeTurn(self: *SelfTest) !?bool {
+        switch (self.turn) {
+            inline 0...turns.len - 1 => |i| {
+                // Where the game lacks what it looks at, it does not even compile.
+                if (comptime switch (turns[i]) {
+                    FarTest, GrassTest, GiTest, WindTest, WorldTest => files.names.len == 0,
+                    PackTest => @import("build_options").gpu == .webgpu,
+                    else => false,
+                }) {
+                    self.turn += 1;
+                    return null;
+                }
+                const t: *turns[i] = if (self.running) |p| @ptrCast(@alignCast(p)) else {
+                    self.held = self.device.mark();
+                    if (try self.make(turns[i])) |made| self.running = made else self.turn += 1;
+                    return null;
+                };
+                const passed = try t.frame() orelse return null;
+                self.failed = self.failed or !passed;
+                self.end();
+                return null;
+            },
+            else => return !self.failed,
+        }
+    }
+
+    /// Null where the game has no world to check. On the heap, as one more renderer in this struct overflows the browser's stack.
+    fn make(self: *SelfTest, comptime T: type) !?*T {
+        const a = self.allocator;
+        const t = try a.create(T);
+        errdefer a.destroy(t);
+        switch (T) {
+            FarTest, GrassTest => t.* = try T.init(a, self.io, self.device) orelse {
+                a.destroy(t);
+                return null;
+            },
+            WorldTest => t.* = try T.init(a, self.io, self.device, self.lod_mesh) orelse {
+                a.destroy(t);
+                return null;
+            },
+            GiTest => t.* = try T.init(a, self.device, self.lod_mesh),
+            WindTest => try t.init(a, self.device, self.lod_mesh),
+            else => t.* = try T.init(a, self.device),
+        }
+        return t;
+    }
+
+    /// Ends the check that is running, if one is, and frees all it made.
+    fn end(self: *SelfTest) void {
+        const p = self.running orelse return;
+        switch (self.turn) {
+            inline 0...turns.len - 1 => |i| {
+                const t: *turns[i] = @ptrCast(@alignCast(p));
+                t.deinit();
+                self.allocator.destroy(t);
+            },
+            else => unreachable,
+        }
+        self.running = null;
+        self.turn += 1;
+        self.device.freeSince(self.held);
     }
 
     fn readOf(s: Step) Read {

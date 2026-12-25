@@ -12,6 +12,7 @@ const frames = 90;
 const falling = 20;
 
 pub const GrainTest = struct {
+    allocator: std.mem.Allocator,
     device: *gpu.Device,
     renderer: render.Renderer,
     ask: gpu.ComputePipeline,
@@ -22,7 +23,7 @@ pub const GrainTest = struct {
     drawn: u32 = 0,
     black: ?u32 = null,
 
-    pub fn init(d: *gpu.Device) !GrainTest {
+    pub fn init(allocator: std.mem.Allocator, d: *gpu.Device) !GrainTest {
         var r = try render.Renderer.init(d);
         r.taa.on = false;
         r.gi.enabled = false;
@@ -40,6 +41,7 @@ pub const GrainTest = struct {
         const found = try d.createBuffer(.{ .size = 8, .usage = .{ .storage = true, .copy_dst = true, .copy_src = true } });
         d.writeBuffer(found, 0, &@as([8]u8, @splat(0)));
         return .{
+            .allocator = allocator,
             .device = d,
             .ask = ask,
             .ask_group = try d.createBindGroup(ask, &.{ .{ .buffer = g.births }, .{ .buffer = g.tally } }),
@@ -50,12 +52,12 @@ pub const GrainTest = struct {
         };
     }
 
-    pub fn deinit(self: *GrainTest, allocator: std.mem.Allocator) void {
-        self.renderer.deinit(allocator);
+    pub fn deinit(self: *GrainTest) void {
+        self.renderer.deinit(self.allocator);
     }
 
     /// Renders one frame. Returns null until the readback is checked, then whether the check passed.
-    pub fn frame(self: *GrainTest, allocator: std.mem.Allocator) !?bool {
+    pub fn frame(self: *GrainTest) !?bool {
         const d = self.device;
         var f = try d.beginFrame() orelse return null;
         defer f.present();
@@ -75,7 +77,7 @@ pub const GrainTest = struct {
         if (self.drawn == falling / 2) self.renderer.grains.?.throw(.{ .kind = 1, .count = 200, .at = .{ 0, 1.5, 0 }, .round = 0.5, .size = .{ 0.0001, 0.0002 } });
         // The first frame has no depth yet, and moves nothing.
         if (self.drawn == 2) run(&f, self.ask, self.ask_group, std.math.divCeil(u32, clods, 64) catch unreachable);
-        try self.renderer.render(allocator, &f, .init(d.size(), .{ 0, 3, -6 }, .{ 0, 0, 0 }, std.math.pi / 3.0, 0.1), .{ .weather = .{ .wind_speed = 0 } });
+        try self.renderer.render(self.allocator, &f, .init(d.size(), .{ 0, 3, -6 }, .{ 0, 0, 0 }, std.math.pi / 3.0, 0.1), .{ .weather = .{ .wind_speed = 0 } });
         run(&f, self.take, self.take_group, 16);
         self.drawn += 1;
         if (self.drawn == falling) f.readPixels();

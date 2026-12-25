@@ -847,6 +847,16 @@ pub const Device = struct {
         };
     }
 
+    pub fn mark(self: *Device) usize {
+        return self.owned.items.len;
+    }
+
+    pub fn freeSince(self: *Device, place: usize) void {
+        self.flushPendingSync();
+        self.waitAll();
+        while (self.owned.items.len > place) destroy(self.device, self.owned.pop().?);
+    }
+
     pub fn createSampler(self: *Device, desc: gpu.SamplerDesc) !Sampler {
         const address: vk.VkSamplerAddressMode = switch (desc.address_mode) {
             .repeat => vk.VK_SAMPLER_ADDRESS_MODE_REPEAT,
