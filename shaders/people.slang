@@ -68,7 +68,8 @@ struct People<Base : ISurface> : ISurface {
     }
 
     static float3 respondAround(Surface s, Around around, float3 v, float gloss) {
-        if (is_hair) return s.base_color * around.light / PI * 0.9;
+        // By what passes from hair to hair, and by the shine of all about.
+        if (is_hair) return (0.12 * sqrt(s.base_color) * around.light + 0.12 * free * around.open) / PI;
         if (!is_skin) return Layered<Base>.respondAround(s, around, v, gloss);
         float n_dot_v = max(dot(s.normal, v), 1e-4);
         float3 shine = specularAlbedo(SKIN_F0, s.roughness, n_dot_v) * gloss * around.open / PI;

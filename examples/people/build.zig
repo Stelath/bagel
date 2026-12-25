@@ -16,7 +16,7 @@ pub fn build(b: *std.Build) void {
         .name = "set",
         .source = b.addRunArtifact(tool).addOutputDirectoryArg("set").path(b, "set.gltf"),
         .materials = b.allocator.dupe(bagel.MeshSource.MaterialUse, &.{
-            .{ .material = "ground", .textures = bagel.makeMaterial(b, b.path("../materials/materials/forest_floor.zig"), 1024) },
+            .{ .material = "ground", .textures = bagel.makeMaterial(b, b.path("materials/paving.zig"), 1024) },
             .{ .material = "boards", .textures = bagel.makeMaterial(b, b.path("../materials/materials/varnished_wood.zig"), 1024) },
             .{ .material = "plaster", .textures = bagel.makeMaterial(b, b.path("materials/plaster.zig"), 1024) },
         }) catch @panic("OOM"),

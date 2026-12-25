@@ -134,6 +134,27 @@ fn creased(p: Spot, q: V, age: f32, seed: u32) f32 {
     return sum;
 }
 
+/// How much `r` has of the model's part `name`.
+fn of(r: model.Region, comptime name: []const u8) f32 {
+    return r[
+        comptime for (model.regions, 0..) |n, i| {
+            if (std.mem.eql(u8, n, name)) break i;
+        } else unreachable
+    ];
+}
+
+fn sides(r: model.Region, comptime name: []const u8) f32 {
+    return @max(of(r, "left_" ++ name), of(r, "right_" ++ name));
+}
+
+fn lips(r: model.Region) f32 {
+    return @max(of(r, "upper_lip"), of(r, "lower_lip"));
+}
+
+pub fn mouth(r: model.Region) f32 {
+    return @max(lips(r), of(r, "mouth_sock"));
+}
+
 pub const Painter = struct {
     look: Look,
     /// Between the eyes.
@@ -145,31 +166,17 @@ pub const Painter = struct {
         const seed: u32 = @truncate(s.look.seed *% 7919 +% 13);
         const age = s.look.age;
         const q = x.p - s.eyes;
-        const name = struct {
-            fn of(r: model.Region, comptime wanted: []const u8) f32 {
-                return r[
-                    comptime for (model.regions, 0..) |n, i| {
-                        if (std.mem.eql(u8, n, wanted)) break i;
-                    } else unreachable
-                ];
-            }
-        };
-        const both = struct {
-            fn of(r: model.Region, comptime wanted: []const u8) f32 {
-                return @max(name.of(r, "left_" ++ wanted), name.of(r, "right_" ++ wanted));
-            }
-        };
         const r = x.region;
-        const lip = if (s.head) smooth(0.25, 0.8, @max(name.of(r, "upper_lip"), name.of(r, "lower_lip"))) else 0;
-        const inner = name.of(r, "mouth_sock");
-        const nose = name.of(r, "nose_region");
-        const cheek = @min(both.of(r, "infraorbital_region") + both.of(r, "zygomatic_region") + 0.7 * both.of(r, "cheek_region"), 1);
-        const orbit = both.of(r, "orbital_region");
-        const forehead = name.of(r, "forehead_region");
-        const chin = name.of(r, "chin_region");
-        const ear = name.of(r, "ears");
+        const lip = if (s.head) smooth(0.25, 0.8, lips(r)) else 0;
+        const inner = of(r, "mouth_sock");
+        const nose = of(r, "nose_region");
+        const cheek = @min(sides(r, "infraorbital_region") + sides(r, "zygomatic_region") + 0.7 * sides(r, "cheek_region"), 1);
+        const orbit = sides(r, "orbital_region");
+        const forehead = of(r, "forehead_region");
+        const chin = of(r, "chin_region");
+        const ear = of(r, "ears");
         const face = Spot{ @abs(x.uv[0] - 0.5), x.uv[1] };
-        const hair: Growth = if (s.head) growth(x.uv, ragged(q, s.look)) else .{ .scalp = 0, .beard = 0, .brow = 0 };
+        const hair: Growth = if (s.head and mouth(r) < 0.5) growth(x.uv, ragged(q, s.look)) else .{ .scalp = 0, .beard = 0, .brow = 0 };
 
         // Pores: open on the nose and beside it, fewer and finer to the sides, none on lips and lids.
         const soft = std.math.clamp(orbit + lip, 0, 1);
@@ -251,7 +258,7 @@ pub const Painter = struct {
         const own = s.look.hair.tint();
         color = vec.mix(color, color * V{ 0.62, 0.70, 0.78 }, 0.55 * shaved);
         color = vec.mix(color, own * splat(0.8) + color * splat(0.12), 0.55 * shaved * dots);
-        color = vec.mix(color, vec.mix(color, own, 0.55), 0.85 * hair.scalp);
+        color = vec.mix(color, vec.mix(color, own, 0.8), 0.9 * hair.scalp);
         color = vec.mix(color, vec.mix(color, own, 0.35), 0.8 * hair.brow);
         height += 0.00002 * shaved * dots;
 

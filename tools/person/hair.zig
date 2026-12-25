@@ -101,6 +101,7 @@ pub const Grower = struct {
             out.p += g.s.points[i] * splat(x);
             out.n += g.s.normals[i] * splat(x);
             for (&out.uv, t) |*o, v| o.* += v * x;
+            for (&out.region, g.s.regions[i]) |*o, v| o.* += v * x;
         }
         out.n = vec.unit(out.n);
         return out;
@@ -111,6 +112,8 @@ pub const Grower = struct {
         for (g.s.quads, 0..) |q, i| {
             const area = 0.5 * vec.length(vec.cross(g.s.points[q[2]] - g.s.points[q[0]], g.s.points[q[3]] - g.s.points[q[1]]));
             const middle = g.place(i, 0.5, 0.5);
+            // The mouth's lining has its image among the scalp's.
+            if (skin.mouth(middle.region) > 0.1) continue;
             const here = much(skin.growth(middle.uv, skin.ragged(middle.p - g.eyes, g.look)));
             const want = area * density * here;
             var n: usize = @intFromFloat(want);
@@ -120,7 +123,7 @@ pub const Grower = struct {
     }
 
     pub fn head(g: Grower) !void {
-        try g.strew(700_000, struct {
+        try g.strew(1_300_000, struct {
             fn f(x: skin.Growth) f32 {
                 return x.scalp * (0.4 + 0.6 * x.scalp);
             }
@@ -167,7 +170,7 @@ pub const Grower = struct {
             const t = @as(f32, @floatFromInt(i)) / (points.len - 1);
             p.* += flat * splat(t * @sqrt(t));
         }
-        try g.ribbon(&points, 0.00015 + 0.00004 * much, x.n, 0.45);
+        try g.ribbon(&points, 0.00017 + 0.00004 * much, x.n, 0.45);
     }
 
     fn stubble(g: Grower, x: surface.Place, much: f32) !void {
