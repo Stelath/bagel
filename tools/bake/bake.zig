@@ -20,10 +20,6 @@ pub const Texture = struct {
 pub const default_max_texture_size = 4096;
 /// What `Input.foliage_error` is unless a game sets it.
 pub const default_foliage_error = 1.5;
-/// The same for hair, whatever the game sets: strands left standing grow wider to keep the area, which no error counts.
-/// Measured on a head: at 1 one strand in a hundred is two pixels wide at arm's length and most are at 3 m; at a half
-/// all but one in a hundred stay within about a pixel up to 6 m.
-const hair_error = 0.5;
 
 pub const Input = struct {
     /// Counter-clockwise seen from outside, unit normals.
@@ -38,7 +34,7 @@ pub const Input = struct {
     max_texture_size: u32 = default_max_texture_size,
     /// A mesh with more triangles is simplified to about this many before its hierarchy is built; see `simplify`.
     triangle_budget: ?usize = null,
-    /// The errors stored for clusters of foliage (`dilates`, hair aside) are their own divided by this, so foliage switches to
+    /// The errors stored for clusters of foliage (`dilates`, but not hair) are their own divided by this, so foliage switches to
     /// coarser levels sooner than the rest of the mesh: at 1.5, foliage drawn at one pixel of error shows up to 1.5.
     /// 1 bakes foliage like everything else.
     foliage_error: f32 = default_foliage_error,
@@ -198,7 +194,7 @@ pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
         // A material's clusters are all of its own hierarchy, so scaling every error of one keeps a parent's at
         // least its children's and each group's error the same where it is a parent and where it is replaced.
         const m = input.materials[p.material];
-        const scale = if (m.finish.hair > 0) hair_error else if (dilates(m)) input.foliage_error else input.wood_error;
+        const scale = if (m.finish.hair > 0) 1 else if (dilates(m)) input.foliage_error else input.wood_error;
         c.* = .{
             .self_sphere = sphere(self),
             .parent_sphere = sphere(parent),
@@ -346,6 +342,14 @@ fn keepFoliageArea(gpa: std.mem.Allocator, input: Input, out: *Output, locks: []
             try pieces.scale(gpa, out, simplified, s, locks, borders, g.depth);
             for (simplified) |c| area[c] = clusterArea(out, clusters[c], fractions);
         }
+        if (!(input.materials[clusters[replaced[0]].material].finish.hair > 0)) continue;
+        // Strands grown to keep their area show once they are wider than a pixel, which the simplifier's error does not know.
+        // Measured on a head: with all but a hundredth under about a pixel, 412,000 triangles at 0.6 m and 48,000 at 3.4 m.
+        const e = &groups[id].simplified.@"error";
+        e.* = @max(e.*, try strandsWidth(gpa, out, simplified));
+        for (replaced) |c| if (clusters[c].refined >= 0) {
+            e.* = @max(e.*, groups[@intCast(clusters[c].refined)].simplified.@"error");
+        };
     }
 }
 
@@ -514,6 +518,44 @@ const Pieces = struct {
         }
     }
 };
+
+/// How wide three quarters of the hair in `clusters` is at most, by area.
+fn strandsWidth(gpa: std.mem.Allocator, out: *const Output, clusters: []const u32) !f32 {
+    const Strand = struct {
+        wide: f32,
+        area: f64,
+        fn narrower(_: void, a: @This(), b: @This()) bool {
+            return a.wide < b.wide;
+        }
+    };
+    var strands: std.ArrayList(Strand) = .empty;
+    defer strands.deinit(gpa);
+    var left: f64 = 0;
+    for (clusters) |c| {
+        const p = out.clusters.items[c];
+        for (0..p.triangle_count) |t| {
+            const triangle = out.indices.items[p.index_offset + t * 3 ..][0..3];
+            const area = surfaceArea(out.vertices.items, triangle);
+            try strands.append(gpa, .{ .wide = strandWidth(out.vertices.items, triangle), .area = area });
+            left += 0.75 * area;
+        }
+    }
+    std.mem.sort(Strand, strands.items, {}, Strand.narrower);
+    return for (strands.items) |s| {
+        left -= s.area;
+        if (left <= 0) break s.wide;
+    } else 0;
+}
+
+/// How wide a triangle of a strand is across its longest side.
+fn strandWidth(vertices: []const baked.Vertex, triangle: *const [3]u32) f32 {
+    var long: f32 = 0;
+    for (0..3) |k| {
+        const side = @as(@Vector(3, f32), vertices[triangle[k]].position) - @as(@Vector(3, f32), vertices[triangle[(k + 1) % 3]].position);
+        long = @max(long, @sqrt(@reduce(.Add, side * side)));
+    }
+    return if (long > 0) @floatCast(2 * surfaceArea(vertices, triangle) / long) else 0;
+}
 
 /// `Result.coverage`, from the hierarchies in `out`.
 fn coverageByLevel(gpa: std.mem.Allocator, input: Input, out: *const Output, fractions: []const f64) ![]Coverage {
@@ -1666,7 +1708,7 @@ test "foliage error scales exactly the foliage clusters' errors, and keeps the h
     try testing.expect(foliage > 100);
 }
 
-test "hair keeps its area when simplified, and takes no foliage error" {
+test "hair keeps its area, takes no foliage error, and is mostly no wider than its own" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const gpa = arena.allocator();
@@ -1676,6 +1718,21 @@ test "hair keeps its area when simplified, and takes no foliage error" {
     input.foliage_error = 1.5;
     try testing.expectEqualSlices(u8, one.blob, (try bake(gpa, input)).blob);
     for (one.coverage) |c| if (c.material == 0) try testing.expectApproxEqAbs(1, c.share, 0.1);
+    // Of what is drawn instead of finer strands, most is no wider than its error, so than a pixel.
+    const mesh = try baked.read(one.blob);
+    var all: f64 = 0;
+    var wide: f64 = 0;
+    for (mesh.clusters) |c| if (c.material() == 0 and c.self_error > 0) {
+        try testing.expect(c.parent_error >= c.self_error);
+        for (0..c.triangleCount()) |t| {
+            var corners: [3]baked.Vertex = undefined;
+            for (&corners, mesh.indices[c.index_offset + t * 3 ..][0..3]) |*to, i| to.* = mesh.vertices[i];
+            const area = surfaceArea(&corners, &.{ 0, 1, 2 });
+            all += area;
+            if (strandWidth(&corners, &.{ 0, 1, 2 }) > c.self_error * 1.0001) wide += area;
+        }
+    };
+    try testing.expect(all > 0 and wide <= 0.25 * all);
 }
 
 test "wood error scales exactly the other materials' clusters' errors" {
