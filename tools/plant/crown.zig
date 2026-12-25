@@ -91,9 +91,10 @@ pub fn crown(p: *plant.Plant, c: Crown) !Tree {
     };
     var masses: std.ArrayList(Mass) = .empty;
     const squash: V = .{ 1, 1 / c.flat, 1 };
-    for (0..6000) |_| {
+    for (0..6000) |k| {
         const q = low + (high - low) * V{ p.random.float(f32), p.random.float(f32), p.random.float(f32) };
-        const r = c.mass * p.between(0.7, 1.35);
+        // The large ones first, then ever smaller ones into the gaps between them, or the sky shows through.
+        const r = c.mass * lerp(1.35, 0.6, @as(f32, @floatFromInt(k)) / 6000) * p.between(0.8, 1);
         const wide = @max(0.5 * c.wide * c.outline((q[1] - c.leafy) / (c.high - c.leafy)), 0.01);
         const inside = depth(c, q, lean) + 0.75 * r / wide;
         if (inside > 1.05 or (inside < 0.72 and q[1] + r * c.flat < c.high - 0.3)) continue;

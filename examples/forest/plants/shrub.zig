@@ -4,7 +4,7 @@ const plant = @import("plant");
 
 pub const materials = .{
     .bark = plant.Bark(.{ .size = .{ 0.4, 0.8 }, .texels = 512, .ridge = .{ 0.02, 0.1 }, .deep = 0.0008, .plate = .{ 0.012, 0.03 }, .lift = 0.0006, .furrow = .{ 0.05, 0.036, 0.024 }, .side = .{ 0.12, 0.09, 0.062 }, .crest = .{ 0.18, 0.15, 0.115 }, .lichen = 0.3 }),
-    .leaf = plant.Leaf(.{ .long = 0.12, .texels = 512, .wide = 0.8, .widest = 0.5, .foot = 0.4, .tip = 0.7, .stalk = 0.1, .teeth = 11, .bite = 0.1, .rows = 2, .across = 1, .tones = &.{ .{}, .{ .young = .{ 0.036, 0.086, 0.016 }, .old = .{ 0.060, 0.118, 0.02 } } } }),
+    .leaf = plant.Leaf(.{ .long = 0.12, .texels = 512, .wide = 0.8, .widest = 0.5, .foot = 0.4, .tip = 0.7, .stalk = 0.1, .teeth = 11, .bite = 0.1, .rows = 2, .across = 1, .tones = &.{ .{}, .{ .young = .{ 0.034, 0.086, 0.025 }, .old = .{ 0.053, 0.118, 0.034 } } } }),
 };
 
 pub fn make(p: *plant.Plant) !void {

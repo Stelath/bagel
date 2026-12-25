@@ -169,6 +169,7 @@ pub fn build(b: *std.Build) void {
 fn standIn(b: *std.Build, name: []const u8, recipe: []const u8, triangles: u32) bagel.MeshSource {
     var mesh = bagel.makePlant(b, name, b.path(recipe), 1);
     mesh.foliage_error = 2;
+    mesh.wood_error = 3;
     mesh.max_texture_size = 512;
     mesh.triangle_budget = triangles;
     return mesh;

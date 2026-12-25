@@ -304,6 +304,11 @@ const Reader = struct {
         };
         const made = std.json.parseFromSliceLeaky(baked.Made, r.arena, json, .{}) catch return error.MadeMaterialInvalid;
         out.finish = made.finish;
+        // What is cut out of its texture is lit as a leaf, which has a colour of its own for what it lets through.
+        if (out.alpha_cutoff != 0 and !std.mem.eql(f32, &made.finish.through, &.{ 0, 0, 0 })) {
+            for (&out.through, made.finish.through) |*x, share| x.* = share / baked.Material.usually_through;
+            out.finish.through = @splat(0);
+        }
         return out;
     }
 
@@ -1130,13 +1135,16 @@ test "textures from code take the place of a material's own, which are not read"
     try testing.expect(model.input.textures[wood.base_color_texture].srgb);
     try testing.expect(!model.input.textures[wood.normal_texture].srgb);
     try testing.expectEqualStrings("bark/roughness.png", model.files[model.files.len - 1]);
-    // Metal goes in beside the roughness, and holes in the colour are cut out.
+    // Metal goes in beside the roughness, and holes in the colour are cut out, of a leaf then, which lets through what its finish says.
     try tmp.dir.writeFile(io, .{ .sub_path = "bark/metal.png", .data = @embedFile("testdata/grey8.png") });
     try tmp.dir.writeFile(io, .{ .sub_path = "bark/color.png", .data = @embedFile("testdata/rgba8.png") });
+    try tmp.dir.writeFile(io, .{ .sub_path = "bark/material.json", .data = "{\"size\": [1, 1], \"finish\": {\"through\": [0.31, 0.62, 0]}}" });
     const plated = try load(gpa, io, tmp.dir, "t.gltf", .{ .made = &.{.{ .material = "wood", .folder = "bark" }} }, &detail);
     const plate = plated.input.materials[0];
     try testing.expectEqual(@as(f32, 1), plate.metallic_factor);
     try testing.expectEqual(@as(f32, 0.5), plate.alpha_cutoff);
+    try testing.expectEqual([3]f32{ 0.5, 1, 0 }, plate.through);
+    try testing.expectEqual([3]f32{ 0, 0, 0 }, plate.finish.through);
     const grey = try png.decode(gpa, @embedFile("testdata/grey8.png"));
     const both = plated.input.textures[plate.metallic_roughness_texture].image;
     for (0..25) |i| try testing.expectEqual(grey.pixels[i * 4], both.pixels[i * 4 + 2]);

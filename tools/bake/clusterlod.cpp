@@ -17,7 +17,7 @@ static thread_local bool foliage = false;
 
 // Leaves too small for fewer triangles each: every so many of them whole, evenly over the group, and larger, for the area
 // they had together (Cook et al. 2007, "Stochastic Simplification of Aggregate Detail"). Collapsing edges takes the smallest
-// first and joining vertices by place lets them drift, so that a fir is bare at the top from afar. The error is a quarter
+// first and joining vertices by place lets them drift, so that a fir is bare at the top from afar. The error is half
 // of a leaf's new size. 0 while the target leaves each leaf two triangles, and for a group of a few large pieces.
 static size_t thinLeaves(unsigned int* destination, const unsigned int* indices, size_t index_count, const float* positions, size_t stride, const unsigned char* locks, size_t target_index_count, float* error)
 {
@@ -101,7 +101,7 @@ static size_t thinLeaves(unsigned int* destination, const unsigned int* indices,
 			grown.push_back({indices[i], {{m.x[0] + (points[i].x[0] - m.x[0]) * by, m.x[1] + (points[i].x[1] - m.x[1]) * by, m.x[2] + (points[i].x[2] - m.x[2]) * by}}});
 		destination[count++] = indices[i];
 	}
-	*error = 0.25f * sqrtf(area / float(left));
+	*error = 0.5f * sqrtf(area / float(left));
 	return count;
 }
 

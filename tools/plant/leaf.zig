@@ -17,8 +17,8 @@ const pow = std.math.pow;
 
 /// How old a leaf looks. Linear colours.
 pub const Tone = struct {
-    young: Color = .{ 0.045, 0.100, 0.016 },
-    old: Color = .{ 0.075, 0.135, 0.020 },
+    young: Color = .{ 0.042, 0.100, 0.028 },
+    old: Color = .{ 0.066, 0.135, 0.036 },
     vein: Color = .{ 0.150, 0.200, 0.065 },
     edge: Color = .{ 0.110, 0.080, 0.022 },
     /// How far in from the edge that colour goes, a share of its length, and how much of it is spotted, 0 to 1.
@@ -120,6 +120,8 @@ pub fn Leaf(comptime s: Shape) type {
         pub const texels = s.texels;
         const grid = cells(s);
         pub const size = .{ s.long * grid.wide * grid.across, s.long * tall * grid.down };
+        // A thin leaf lets through as much green as it sends back, less red and little blue; a shoot's needles are thick.
+        pub const finish: material.Finish = .{ .through = if (s.needles > 0) @splat(0.1) else .{ 0.75, 1.05, 0.25 } };
 
         pub fn make(m: material.Maker) !material.Surface {
             return if (s.needles > 0) paintNeedles(m, s, grid) else paint(m, s, grid);

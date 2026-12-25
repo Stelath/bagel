@@ -5,8 +5,8 @@ const plant = @import("plant");
 pub const materials = .{
     .bark = plant.Bark(.{ .texels = 512, .ridge = .{ 0.05, 0.09 }, .deep = 0.003, .plate = .{ 0.022, 0.028 }, .furrow = .{ 0.035, 0.024, 0.017 }, .side = .{ 0.095, 0.068, 0.05 }, .crest = .{ 0.145, 0.118, 0.095 }, .algae = 0.2, .lichen = 0.45 }),
     .needles = plant.Leaf(.{ .long = 0.3, .texels = 512, .wide = 0.26, .stalk = 0.03, .needles = 62, .needle = 0.0115, .slant = 0.85, .curl = 0.3, .roll = 0, .fold = 0, .wave = 0, .rows = 1, .across = 1, .tones = &.{
-        .{ .young = .{ 0.018, 0.045, 0.014 }, .old = .{ 0.032, 0.066, 0.018 }, .vein = .{ 0.12, 0.07, 0.035 } },
-        .{ .young = .{ 0.024, 0.056, 0.018 }, .old = .{ 0.045, 0.085, 0.022 }, .vein = .{ 0.13, 0.08, 0.04 } },
+        .{ .young = .{ 0.018, 0.045, 0.021 }, .old = .{ 0.029, 0.066, 0.028 }, .vein = .{ 0.12, 0.07, 0.035 } },
+        .{ .young = .{ 0.023, 0.056, 0.024 }, .old = .{ 0.039, 0.085, 0.033 }, .vein = .{ 0.13, 0.08, 0.04 } },
     } }),
 };
 

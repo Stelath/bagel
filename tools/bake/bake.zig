@@ -1790,7 +1790,7 @@ test "leaves become fewer where they stand, small ones too" {
     const mesh = try baked.read((try bake(gpa, leaves)).blob);
     // At so many metres of error, the area drawn in the upper half.
     var first: f64 = 0;
-    for ([_]f32{ 0, 0.05, 0.1, 0.2 }) |e| {
+    for ([_]f32{ 0, 0.1, 0.14, 0.2 }) |e| {
         var upper: f64 = 0;
         var drawn: usize = 0;
         for (mesh.clusters) |c| if (c.self_error <= e and c.parent_error > e) {
