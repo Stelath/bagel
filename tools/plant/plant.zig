@@ -5,7 +5,8 @@
 //!
 //! `bagel.makePlant` in a build.zig runs it on the build machine and bakes the mesh. Everything is an `Axis`, from a trunk
 //! to the rib of a fern: `Plant.grow` makes one, `along` gives the places on it where the next ones or the leaves go,
-//! `wood` and `leaf` draw them, and `crown` makes a whole tree's worth at once. Nothing here is in the game that ships.
+//! `over` those on what is drawn already, `wood` and `leaf` draw them, and `crown` makes a whole tree's worth at once.
+//! Nothing here is in the game that ships.
 //!
 //! How a limb's foot is fitted onto what bears it, and the ridges of a trunk's foot, follow ProcThreeTree's junction.js
 //! and grow.js (licenses/ProcThreeTree.txt).
@@ -159,6 +160,13 @@ pub const Along = struct {
     start: ?f32 = null,
 };
 
+pub const Over = struct {
+    /// Metres from each to the next, at least.
+    apart: f32,
+    /// How far up it must face there: 1 only on what is level, -1 underneath as well.
+    up: f32 = -1,
+};
+
 pub const Shoot = struct {
     at: V = @splat(0),
     way: V = up,
@@ -252,6 +260,51 @@ pub const Plant = struct {
             turn += s.turn;
         }
         return places;
+    }
+
+    /// The places all over what is drawn so far in the material `name` where things grow, moss on a stone or grass on a bank:
+    /// `way` is straight out of it, `out` any way along it.
+    pub fn over(p: *Plant, name: []const u8, o: Over) ![]Place {
+        const triangles = for (p.mesh.parts.items) |part| {
+            if (std.mem.eql(u8, part.material, name)) break part.triangles.items;
+        } else return error.NothingToGrowOn;
+        var places: std.ArrayList(Place) = .empty;
+        // Those near each other, by cells as wide as they are apart: at most a few in one.
+        var near: std.AutoHashMapUnmanaged([3]i32, std.ArrayList(u32)) = .empty;
+        // Thrown five times as thick as they may lie, which leaves few gaps.
+        var owed: f32 = 0;
+        for (triangles) |t| {
+            const a: V = p.mesh.positions.items[t[0]];
+            const b = @as(V, p.mesh.positions.items[t[1]]) - a;
+            const c = @as(V, p.mesh.positions.items[t[2]]) - a;
+            const face = cross(b, c);
+            owed += 5 * 0.5 * length(face) / (o.apart * o.apart);
+            while (owed > p.random.float(f32)) : (owed -= 1) {
+                var u = p.random.float(f32);
+                var v = p.random.float(f32);
+                if (u + v > 1) {
+                    u = 1 - u;
+                    v = 1 - v;
+                }
+                var way: V = @splat(0);
+                for (t, [3]f32{ 1 - u - v, u, v }) |k, w| way += @as(V, p.mesh.normals.items[k]) * splat(w);
+                way = unit(way);
+                if (way[1] < o.up) continue;
+                const at = a + b * splat(u) + c * splat(v);
+                const home: [3]i32 = @as(@Vector(3, i32), @intFromFloat(@floor(at / splat(o.apart))));
+                const free = search: for (0..27) |k| {
+                    const cell = near.get(.{ home[0] + @as(i32, @intCast(k % 3)) - 1, home[1] + @as(i32, @intCast(k / 3 % 3)) - 1, home[2] + @as(i32, @intCast(k / 9)) - 1 }) orelse continue;
+                    for (cell.items) |i| if (length(places.items[i].at - at) < o.apart) break :search false;
+                } else true;
+                if (!free) continue;
+                const cell = try near.getOrPutValue(p.gpa, home, .empty);
+                try cell.value_ptr.append(p.gpa, @intCast(places.items.len));
+                const turn = p.between(0, std.math.tau);
+                const right = level(way);
+                try places.append(p.gpa, .{ .at = at, .way = way, .out = right * splat(@cos(turn)) + cross(right, way) * splat(@sin(turn)), .thick = 0, .t = 0 });
+            }
+        }
+        return places.items;
     }
 
     pub fn crown(p: *Plant, c: Crown) !Tree {
@@ -562,4 +615,27 @@ test "wood is closed but for its foot, no leaf floats off its twig, and neither 
 
     try std.testing.expect(sheets.len <= 20 * gap.count());
     try std.testing.expect(wood.len < 60000);
+}
+
+test "what grows over a stone stands on it, apart, and where it faces up" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var random: std.Random.DefaultPrng = .init(1);
+    var p: Plant = .{ .gpa = arena.allocator(), .random = random.random(), .mesh = .{ .gpa = arena.allocator() } };
+    try std.testing.expectError(error.NothingToGrowOn, p.over("rock", .{ .apart = 0.1 }));
+    // A ball a metre across.
+    var profile: [33][2]f32 = undefined;
+    for (&profile, 0..) |*q, i| {
+        const a = std.math.pi * (@as(f32, @floatFromInt(i)) / 32 - 0.5);
+        q.* = .{ 0.5 * @cos(a), 0.5 * @sin(a) };
+    }
+    try p.mesh.lathe("rock", &profile, 64, .{ 1, 1 });
+    const places = try p.over("rock", .{ .apart = 0.05, .up = 0.5 });
+    // A quarter of it faces up as far as that, and discs that size thrown at random fill a little over half of it.
+    try std.testing.expect(places.len > 200 and places.len < 400);
+    for (places, 0..) |a, i| {
+        try std.testing.expectApproxEqAbs(0.5, length(a.at), 0.002);
+        try std.testing.expect(a.way[1] >= 0.5 and @abs(dot(a.way, a.out)) < 1e-4);
+        for (places[0..i]) |b| try std.testing.expect(length(a.at - b.at) >= 0.05);
+    }
 }

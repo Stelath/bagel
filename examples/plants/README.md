@@ -16,11 +16,13 @@ Keys 1 to 9 pick a plant, the arrows go round it and nearer, W and S look up and
 | `oak_young`, `oak_autumn` | make other ages and seasons of a tree out of the same file |
 | `spruce` | set boughs in whorls, and draw needles |
 | `scrub_oak` | grow a thicket with the same crown |
+| `oak_thicket` | grow a clump of tall bare stems with tufts of leaves |
 | `scrub`, `sumac` | build bushes of the dry coast from their stems |
 | `ivy` | let one plant climb another, here a dead tree |
 | `fern` | cut leaflets deep and set them in two ranks |
 | `mustard` | make flowers and pods |
 | `grass` | bend long blades, some of them dry |
 | `boulder` | shape a stone, and grow lichen on it |
+| `mossy_stone` | grow one thing all over another |
 
 To write one, copy the file nearest to it, change its numbers and run again.
