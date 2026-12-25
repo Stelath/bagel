@@ -131,7 +131,7 @@ pub const Made = struct {
     finish: Finish = .{},
 };
 
-/// 152 bytes. Texture indices refer to the blob's textures, or are `no_texture`.
+/// 156 bytes. Texture indices refer to the blob's textures, or are `no_texture`.
 pub const Material = extern struct {
     base_color_factor: [4]f32 = .{ 1, 1, 1, 1 },
     /// sRGB; multiplied by `base_color_factor`.
@@ -616,7 +616,7 @@ test "round trip, and read rejects truncated and corrupt blobs" {
     const vertices_end = 56 + 3 * 32;
     const clusters_start = vertices_end + 6 * 4;
     const materials_start = clusters_start + 2 * 48;
-    const textures_start = materials_start + 2 * 152;
+    const textures_start = materials_start + 2 * 156;
     const data_start = textures_start + 3 * 24;
     const levels_start = data_start + 16 + 3 * 16;
     const bricks_start = levels_start + 2 * 48;
@@ -679,13 +679,13 @@ test "round trip, and read rejects truncated and corrupt blobs" {
         .{ .offset = clusters_start + 44, .value = Cluster.pack(1, 2) }, // material past the table
         .{ .offset = clusters_start + 36, .value = @bitCast(@as(f32, 0.05)) }, // clusters no longer sorted
         .{ .offset = clusters_start + 48 + 36, .value = nan },
-        .{ .offset = materials_start + 152 + 16, .value = 3 }, // base colour texture past the table
-        .{ .offset = materials_start + 152 + 20, .value = 7 }, // normal texture past the table
-        .{ .offset = materials_start + 152 + 44, .value = 3 }, // two-sided flag past cloth
-        .{ .offset = materials_start + 152 + 40, .value = nan }, // alpha cutoff
-        .{ .offset = materials_start + 152 + 52, .value = nan }, // green let through
-        .{ .offset = materials_start + 152 + 64, .value = nan }, // coat
-        .{ .offset = materials_start + 152 + 148, .value = 2 }, // masked flag not 0 or 1
+        .{ .offset = materials_start + 156 + 16, .value = 3 }, // base colour texture past the table
+        .{ .offset = materials_start + 156 + 20, .value = 7 }, // normal texture past the table
+        .{ .offset = materials_start + 156 + 44, .value = 3 }, // two-sided flag past cloth
+        .{ .offset = materials_start + 156 + 40, .value = nan }, // alpha cutoff
+        .{ .offset = materials_start + 156 + 52, .value = nan }, // green let through
+        .{ .offset = materials_start + 156 + 64, .value = nan }, // coat
+        .{ .offset = materials_start + 156 + 152, .value = 2 }, // masked flag not 0 or 1
         .{ .offset = textures_start, .value = 4, .err = error.TextureMipCountWrong }, // width, so the chain is one level short
         .{ .offset = textures_start, .value = 0, .err = error.TextureSizeInvalid },
         .{ .offset = textures_start, .value = max_texture_size * 2, .err = error.TextureSizeInvalid },

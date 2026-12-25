@@ -252,3 +252,49 @@ pub fn shape(gpa: std.mem.Allocator, body: Npz, head: Npz, numbers: [head_number
 fn splatted(by: f32, v: [3]f32) V {
     return @as(V, v) * vec.splat(by);
 }
+
+test "arrays and names are read from a .npz, and a broken one is refused" {
+    const gpa = std.testing.allocator;
+    const Made = struct {
+        fn npz(to: std.mem.Allocator) ![]u8 {
+            const about = "{'descr': '<U2', 'fortran_order': False, 'shape': (2,), }\n";
+            var data: std.ArrayList(u8) = .empty;
+            defer data.deinit(to);
+            try data.appendSlice(to, "\x93NUMPY\x01\x00");
+            try data.appendSlice(to, &.{ about.len, 0 });
+            try data.appendSlice(to, about);
+            for ([_]u32{ 'a', 0, 'b', 'c' }) |c| try data.appendSlice(to, std.mem.asBytes(&std.mem.nativeToLittle(u32, c)));
+            const name = "names.npy";
+            var out: std.ArrayList(u8) = .empty;
+            var local: [30]u8 = @splat(0);
+            std.mem.writeInt(u16, local[26..28], name.len, .little);
+            try out.appendSlice(to, &local);
+            try out.appendSlice(to, name);
+            try out.appendSlice(to, data.items);
+            var entry: [46]u8 = @splat(0);
+            std.mem.writeInt(u32, entry[0..4], 0x02014b50, .little);
+            for ([_]usize{ 20, 24 }) |at| std.mem.writeInt(u32, entry[at..][0..4], @intCast(data.items.len), .little);
+            std.mem.writeInt(u16, entry[28..30], name.len, .little);
+            var end: [22]u8 = @splat(0);
+            end[0..4].* = "PK\x05\x06".*;
+            std.mem.writeInt(u16, end[10..12], 1, .little);
+            std.mem.writeInt(u32, end[16..20], @intCast(out.items.len), .little);
+            try out.appendSlice(to, &entry);
+            try out.appendSlice(to, name);
+            try out.appendSlice(to, &end);
+            return out.toOwnedSlice(to);
+        }
+    };
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const bytes = try Made.npz(a);
+    const z: Npz = .{ .gpa = a, .bytes = bytes };
+    try std.testing.expectEqualSlices(u32, &.{ 'a', 0, 'b', 'c' }, try z.array(u32, "names"));
+    try std.testing.expectEqual(1, try z.row("names", 2, "bc"));
+    try std.testing.expectEqual(0, try z.row("names", 2, "a"));
+    try std.testing.expectError(error.NoSuchName, z.row("names", 2, "b"));
+    try std.testing.expectError(error.NoSuchArray, z.array(u32, "name"));
+    try std.testing.expectError(error.BadNumpy, z.array(f32, "names"));
+    try std.testing.expectError(error.BadZip, (Npz{ .gpa = a, .bytes = bytes[40..] }).array(u32, "names"));
+}

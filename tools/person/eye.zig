@@ -150,3 +150,13 @@ pub fn paint(gpa: std.mem.Allocator, e: model.Eye, rim_of_lids: []const V, look:
     };
     return out;
 }
+
+test "a round eye's normals point from its middle, and the iris ends where it does" {
+    const e: model.Eye = .{ .middle = @splat(0), .outside = @splat(0.012), .iris = 0.0053 };
+    for ([_]f32{ 0, 1, 20, 60, 85 }) |angle| {
+        const n = normal(e, angle);
+        try std.testing.expectApproxEqAbs(@sin(angle * deg), n[0], 0.03);
+        try std.testing.expectApproxEqAbs(@cos(angle * deg), n[1], 0.03);
+    }
+    try std.testing.expectApproxEqAbs(0.0053 * 1.03, reach(e, rim(e)) * @sin(rim(e) * deg), 1e-6);
+}

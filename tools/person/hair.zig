@@ -277,3 +277,14 @@ pub fn paint(gpa: std.mem.Allocator, look: Look, side: u32) !surface.Images {
     }
     return out;
 }
+
+test "a hair that would dip into the skin is pushed out of it" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var points = [_]V{ .{ 0, 0, 0 }, .{ 0.004, 0, 0 } };
+    var normals: [2]V = @splat(.{ 0, 1, 0 });
+    var regions: [2]model.Region = @splat(@splat(0));
+    const near: Near = try .init(arena.allocator(), .{ .points = &points, .normals = &normals, .regions = &regions, .quads = &.{}, .uvs = &.{} }, &.{ true, true });
+    try std.testing.expectApproxEqAbs(0.001, near.outside(.{ 0.001, -0.002, 0 }, 0.001)[1], 1e-6);
+    try std.testing.expectEqual(V{ 0.001, 0.003, 0 }, near.outside(.{ 0.001, 0.003, 0 }, 0.001));
+}

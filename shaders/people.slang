@@ -107,7 +107,8 @@ float3 glint(Surface s, float3 v) {
     // From several lookouts, which stand on lids and lashes that turn all ways.
     float2 apart = float(lookTile(gi)) / gi.scene;
     for (uint i = 0; i < 12; i++) {
-        float3 axis = float3(i % 3 == 0, i % 3 == 1, i % 3 == 2);
+        float3 axis = 0;
+        axis[i % 3] = 1;
         float3x3 ways = { normalize(sky.eye.xyz - at), axis, -axis };
         float2 to = giTurned(at, uv + apart * (float2(i / 3 & 1, i / 6) * 2 - 1), ways, found);
         way += 0.25 * axis * (to[0] - to[1]);
