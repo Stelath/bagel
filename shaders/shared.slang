@@ -214,7 +214,8 @@ uint bayer(uint2 p) {
 struct List {
     uint index;
     uint top;
-    uint _pad0, _pad1;
+    uint far_slots; // of FAR_SLOTS, those the scene has levels for
+    uint _pad0;
 };
 
 static const uint ALPHA_TESTED_LIST = 2;
