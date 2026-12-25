@@ -21,6 +21,8 @@
 //! without: it floods the banks to its level, and there, where short waves are slower than long ones, what falls in
 //! leaves its highest ring at most `short_share` of sqrt(g depth)'s way out. Turned off, the window holds none of it.
 //! (w8) Spray: where a swell breaks on the ridge, clumps of it fly, none further than `spray_highest` over the sea, and are drawn.
+//! (w9) A waterfall (src/render/cascade.zig): after one flight from its lip to the pool its liquid is still in the air,
+//! none of it astray, and falls as fast as gravity has made it by then, within `fall_tolerance`; and it is drawn.
 
 const std = @import("std");
 const baked = @import("baked");
@@ -32,6 +34,8 @@ const mesh = @import("mesh.zig");
 const sky = @import("sky.zig");
 const water = @import("water.zig");
 const live = @import("live.zig");
+const cascade = @import("cascade.zig");
+const liquid = @import("liquid.zig");
 const ground_test = @import("groundtest.zig");
 const Environment = @import("environment.zig").Environment;
 
@@ -94,8 +98,15 @@ const spray_swell = 0.45;
 /// Seconds it runs, and the most a clump may rise over the sea: what threw it fell less than a metre.
 const spray_seconds = 4;
 const spray_highest = 3;
+/// Over the plain, its opening to the camera; a drop of 12 m takes 1.56 s.
+const fall: cascade.Settings = .{ .centre = .{ -60, 60 }, .radius = 30, .crest = 14, .speed = 4 };
+const fall_level = 2;
+const fall_eye: math.Vec3 = .{ -62, 8, 60 };
+const fall_target: math.Vec3 = .{ -40, 8, 62 };
+const fall_seconds = 1.6;
+const fall_tolerance = 0.12;
 
-const Step = enum { probe, away, chunks, bare, mirror, frozen, running, dry, still, ring, sea_still, sea_ring, sea_spray, sea_off, done };
+const Step = enum { probe, away, chunks, bare, mirror, frozen, running, dry, still, ring, sea_still, sea_ring, sea_spray, sea_off, falling, fallen, done };
 
 pub const WaterTest = struct {
     allocator: std.mem.Allocator,
@@ -118,6 +129,7 @@ pub const WaterTest = struct {
     running: f64 = 0,
     /// (w8): the clumps in the air, those of them where none should be, and whether they were drawn.
     flown: u32 = 0,
+    landed: u32 = 0,
     astray: u32 = 0,
     sprayed: bool = false,
 
@@ -258,14 +270,15 @@ pub const WaterTest = struct {
                 w.live.setPours(&.{});
                 try r.setSea(self.allocator, self.ground, .{ .level = sea_level, .swell = spray_swell });
             },
-            .sea_off => try r.setSea(self.allocator, self.ground, null),
+            .sea_off, .fallen => try r.setSea(self.allocator, self.ground, null),
+            .falling => try r.setSea(self.allocator, self.ground, .{ .level = fall_level, .swell = 0, .cascade = fall }),
             else => {},
         };
         // Stopped, the clock is set back by the step `prepare` takes.
         if (self.step == .frozen or self.step == .dry) w.time = 0;
         w.on = self.step != .dry;
         const v = self.view();
-        try r.render(self.allocator, &f, v, .{ .seconds = if (self.step == .ring or self.step == .sea_ring or self.step == .sea_spray) @as(f64, @floatFromInt(self.index)) / 60 else 0 });
+        try r.render(self.allocator, &f, v, .{ .seconds = if (self.step == .ring or self.step == .sea_ring or self.step == .sea_spray or self.step == .falling) @as(f64, @floatFromInt(self.index)) / 60 else 0 });
         self.index += 1;
         switch (self.step) {
             .probe => {
@@ -278,9 +291,7 @@ pub const WaterTest = struct {
                 self.pending = true;
             },
             .away => {
-                const drawn = for (r.passLabels()) |l| {
-                    if (std.mem.eql(u8, l, "water")) break true;
-                } else false;
+                const drawn = passed(r, "water");
                 self.report(w.visible_count == 0 and !drawn, "water (w3): looking away from the stream, {d} chunks kept (none allowed), the pass {s}", .{ w.visible_count, if (drawn) "drawn" else "not drawn" });
                 self.next();
             },
@@ -304,9 +315,7 @@ pub const WaterTest = struct {
                 self.pending = true;
             },
             .sea_spray => {
-                self.sprayed = self.sprayed or for (r.passLabels()) |l| {
-                    if (std.mem.eql(u8, l, "spray")) break true;
-                } else false;
+                self.sprayed = self.sprayed or passed(r, "spray");
                 if (self.index >= spray_seconds * 60) {
                     // Between two throws there may be none in the air: every frame read back for a second.
                     f.readBuffer(w.live.spray, 0, w.live.detail.clumps * @sizeOf(live.Clump));
@@ -315,6 +324,14 @@ pub const WaterTest = struct {
             },
             .sea_off => {
                 self.report(!w.sea.?.visible and !w.live.salt and w.chunks.len == 8, "water (w7): with the sea turned off, it is {s}, the live water {s} it, and {d} chunks of the stream are left (8 wanted)", .{ if (w.sea.?.visible) "drawn" else "not drawn", if (w.live.salt) "holds" else "is free of", w.chunks.len });
+                self.next();
+            },
+            .falling => if (self.index >= fall_seconds * 60) {
+                f.readBuffer(r.cascade.?.liquid.?.particles, 0, liquid.parcels * @sizeOf(liquid.Parcel));
+                self.pending = true;
+            },
+            .fallen => {
+                self.report(!passed(r, "falls optics"), "water (w9): with the sea turned off, the waterfall is {s}", .{if (passed(r, "falls optics")) "drawn" else "not drawn"});
                 self.next();
             },
             .done => unreachable,
@@ -335,6 +352,7 @@ pub const WaterTest = struct {
             .bare, .mirror => .init(size, mirror_eye, mirror_target, std.math.pi / 3.0, 0.1),
             .sea_spray => .init(size, spray_eye, spray_target, std.math.pi / 3.0, 0.1),
             .sea_still, .sea_ring => .init(size, sea_eye, sea_target, std.math.pi / 3.0, 0.1),
+            .falling, .fallen => .init(size, fall_eye, fall_target, std.math.pi / 3.0, 0.1),
             .frozen, .running, .dry, .still, .ring, .sea_off, .done => .init(size, still_eye, still_target, std.math.pi / 3.0, 0.1),
         };
     }
@@ -360,6 +378,16 @@ pub const WaterTest = struct {
                     off = @max(off, @abs(g[c] - @exp(-(medium.absorption[c] + medium.scattering[c]) * path)));
                 };
                 self.report(off <= transmittance_tolerance, "water (w2): transmittance through 0.1, 0.3 and 1 m of water at most {d:.6} from exp(-(absorption + scattering) d) ({d} allowed)", .{ off, transmittance_tolerance });
+                var contact = got[6][0] < -0.05 and got[0][3] < 0 and got[0][3] > -0.02 and got[32][3] == 0 and got[40][3] == 1;
+                for (got[0..32], got[32..64]) |surface, wet| {
+                    if (wet[3] > 0 and surface[3] <= 0) contact = false;
+                }
+                self.report(contact, "water (w2): wetting starts under visible water and is complete at 8 mm, and dry ground away from it hides the water's sheet 5 cm down", .{});
+                const x = got[3];
+                const z = got[4];
+                const lean = std.math.hypot(got[5][0], got[5][1]);
+                self.report(@abs(x[0] - 0.0316) < 1e-5 and @abs(x[1] - 0.0222) < 1e-5 and x[0] == z[1] and x[1] == z[0] and x[2] == 0 and z[2] == 0, "water (w2): slope variance rotates with a 10 m/s wind", .{});
+                self.report(lean > 0 and lean < 0.125 / @sqrt(8.0), "water (w2): fast current leans {d:.4} m without folding a 0.125 m cell", .{lean});
                 self.next();
             },
             .bare => {
@@ -405,7 +433,11 @@ pub const WaterTest = struct {
                 self.next();
             },
             .sea_spray => self.checkSpray(std.mem.bytesAsSlice(live.Clump, bytes)),
-            .away, .chunks, .sea_off, .done => unreachable,
+            .falling => {
+                self.checkFall(std.mem.bytesAsSlice(liquid.Parcel, bytes));
+                self.next();
+            },
+            .away, .chunks, .sea_off, .fallen, .done => unreachable,
         }
     }
 
@@ -441,15 +473,46 @@ pub const WaterTest = struct {
         const l = &self.renderer.water.?.live;
         for (clumps) |c| {
             if (c.age == 0) continue;
-            self.flown += 1;
+            if (c.age < 0) self.landed += 1 else self.flown += 1;
             const x = c.at[0] / l.detail.cell() - @as(f32, @floatFromInt(l.corner[0]));
             const z = c.at[2] / l.detail.cell() - @as(f32, @floatFromInt(l.corner[1]));
             // Not a number is astray too.
             if (!(@min(x, z) >= 0 and @max(x, z) <= @as(f32, @floatFromInt(l.detail.side)) and c.at[1] > sea_level - 2 and c.at[1] < sea_level + spray_highest)) self.astray += 1;
         }
         if (self.index < (spray_seconds + 1) * 60) return;
+        self.report(self.landed > 0, "water (w8): {d} spray clumps landed in water to feed bubbles", .{self.landed});
         self.report(self.sprayed and self.flown > 0 and self.astray == 0, "water (w8): where a swell breaks, {d} clumps of spray were seen in the air (some wanted), {d} of them astray (none allowed), and they were {s}", .{ self.flown, self.astray, if (self.sprayed) "drawn" else "not drawn" });
         self.next();
+    }
+
+    /// (w9): the middle speed downwards of what is within half a metre of 8 m under the lip, and what is nowhere it can be.
+    fn checkFall(self: *WaterTest, parcels: []align(1) const liquid.Parcel) void {
+        const height = fall.crest - fall_level;
+        const depth = 8;
+        var at_depth: u32 = 0;
+        var sum: f64 = 0;
+        var flying: u32 = 0;
+        var astray: u32 = 0;
+        for (parcels) |p| {
+            // Not a number is astray too.
+            if (!(p.at[1] > -3 and p.at[1] < height + 2 and p.at[2] > -4 and p.at[2] < fall.radius)) {
+                astray += 1;
+                continue;
+            }
+            if (p.at[1] > 1 and p.at[1] < height) flying += 1;
+            // What bounced off the pool flies up.
+            if (@abs(p.at[1] - depth) > 0.5 or p.velocity[1] < 0) continue;
+            at_depth += 1;
+            sum += p.velocity[1];
+        }
+        const speed = sum / @as(f64, @floatFromInt(@max(at_depth, 1)));
+        const free = @sqrt(2 * 9.81 * @as(f64, depth));
+        self.report(passed(&self.renderer, "falls optics") and flying > parcels.len / 3 and astray <= parcels.len / 1000 and @abs(speed / free - 1) <= fall_tolerance, "water (w9): after {d} s of a waterfall {d} of its {d} parcels are in the air (a third wanted), {d} astray (a thousandth allowed), and {d} m down it falls at {d:.1} m/s, {d:.2} of free fall's (within {d})", .{ fall_seconds, flying, parcels.len, astray, depth, speed, speed / free, fall_tolerance });
+    }
+
+    fn passed(r: *const render.Renderer, name: []const u8) bool {
+        for (r.passLabels()) |l| if (std.mem.eql(u8, l, name)) return true;
+        return false;
     }
 
     /// (w6): `texels` are shaders/liveshape.slang's.
