@@ -250,7 +250,11 @@ pub const WaterTest = struct {
                 w.live.setPours(&.{});
                 try r.setSea(self.allocator, self.ground, .{ .level = sea_level, .swell = spray_swell });
             },
-            .sea_off => try r.setSea(self.allocator, self.ground, null),
+            .sea_off => {
+                try r.setSea(self.allocator, self.ground, null);
+                // Rebuilds the live water while it runs, which nothing of this step's picture may show.
+                r.live_detail.clumps /= 2;
+            },
             else => {},
         };
         // Stopped, the clock is set back by the step `prepare` takes.

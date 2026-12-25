@@ -722,6 +722,7 @@ pub const Renderer = struct {
             new.ripples = w.ripples;
             new.live.on = w.live.on;
             new.live.setPosts(w.live.posts[0..w.live.post_count]);
+            w.live.deinit(self.device);
             w.deinit(allocator);
         }
         self.water = new;
