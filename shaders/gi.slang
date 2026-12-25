@@ -153,8 +153,6 @@ static const float GUIDED = 0.6;
 static const float FLUKE = 100;
 /// Of reflections: from this much blur on every other square of pixels looks for its own, in turns.
 static const float BLURRY = 0.05;
-/// Past this one ray no longer tells what a texel mirrors, and flickers until many have been averaged.
-static const float SPREAD = 0.012;
 /// How far apart, in flickers and in stops, the light of two texels may be to be shared.
 static const float SHARE_FLICKER = 16;
 static const float SHARE_STOPS = 0.3;
@@ -232,16 +230,25 @@ float3 farLight(float3 from, float3 d, float tangent, float side) {
     return cone.light + cone.kept * openRadiance(params, d);
 }
 
-/// Whether the sun reaches `at`, on a surface whose side to it faces `n`: out of doors the shadow maps know, for less than a
-/// ray past all the leaves on the way.
-bool sunReaches(float3 at, float3 n) {
+/// The way to a place on the sun's disc by chance `u`, for shadows with soft edges.
+float3 sunward(float2 u) {
+    float3 t, b;
+    basis(sky.sun_direction.xyz, t, b);
+    float s, c;
+    sincos(2 * PI * u.y, s, c);
+    return normalize(sky.sun_direction.xyz + SUN_RADIUS * sqrt(u.x) * (t * c + b * s));
+}
+
+/// Whether the sun's disc at chance `u` reaches `at`, on a surface whose side to it faces `n`: out of doors the shadow maps
+/// know, for less than a ray past all the leaves on the way.
+bool sunReaches(float3 at, float3 n, float2 u) {
     if (open_air) for (uint k = 0; k < shadow.count; k++) {
         float4 c = shadow.cascade[k];
         float3 p = mul(shadow.proj[k], float4(at + 2 * c.x * n, 1)).xyz;
         if (all(abs(p.xy) < 1 - 4 * c.z)) return shadow_maps.SampleCmpLevelZero(shadow_compare, float3(p.xy * float2(0.5, -0.5) + 0.5, float(k)), p.z) > 0.5;
     }
     Traced w;
-    return !blocked(w, at + 0.002 * n, sky.sun_direction.xyz, 0, RAY_FAR);
+    return !blocked(w, at + 0.002 * n, sunward(u), 0, RAY_FAR);
 }
 
 /// What comes to a surface facing `n`, by one wide cone to a side of it by chance `u`.
@@ -255,6 +262,8 @@ float3 aboutLight(float3 at, float3 n, float2 u) {
 
 /// Set where `history` is the light as laid out for shading (`fs_finish`), not as gathered.
 static bool for_gloss = false;
+/// Rays to the sun from where one lands: more for what no history averages.
+static uint sun_rays = 1;
 
 /// The radiance that comes along unit `d` to `from`, and where from. What the last picture showed is as bright as it was
 /// there; elsewhere it answers the sun, if another ray finds that, and the light the cells keep there, which holds every
@@ -294,7 +303,11 @@ float3 lightMet(float3 from, float past, float3 d, float spread, float3 u, out f
     float3 sun = sunLight(params);
     float faces = dot(hit.n, sky.sun_direction.xyz);
     float3 lit = faces > 0 ? faces : -faces * hit.through;
-    if (any(lit * sun > 0)) lit *= !sunReaches(at, faces > 0 ? hit.n : -hit.n) ? 0 : (open_air ? 1 : paneLight(kept, at, sky.sun_direction.xyz, RAY_FAR));
+    if (any(lit * sun > 0)) {
+        uint seen = 0;
+        for (uint i = 0; i < sun_rays; i++) seen += sunReaches(at, faces > 0 ? hit.n : -hit.n, frac(u.yz + r2(i))) ? 1 : 0;
+        lit *= seen == 0 ? 0 : float(seen) / float(sun_rays) * (open_air ? 1 : paneLight(kept, at, sky.sun_direction.xyz, RAY_FAR));
+    }
     // The uniform is asked though it is always so in the open build: with what follows left out, NVIDIA's compiler makes these
     // rays a third slower.
     if (hit.fine || (open_air && params.cell.z != 0)) {
@@ -430,12 +443,7 @@ uint sunAt(int2 px, uint turn) {
     float3 l = sky.sun_direction.xyz;
     float3 n = NORMAL(depth, view, px, local);
     // Somewhere on the sun's disc, another place every frame.
-    float2 on = frac(float2(hash(uint2(px), 43), hash(uint2(px), 44)) + r2(4 * params.frame + turn));
-    float3 t, b;
-    basis(l, t, b);
-    float s, c;
-    sincos(2 * PI * on.y, s, c);
-    float3 way = normalize(l + SUN_RADIUS * sqrt(on.x) * (t * c + b * s));
+    float3 way = sunward(frac(float2(hash(uint2(px), 43), hash(uint2(px), 44)) + r2(4 * params.frame + turn)));
     float past;
     float3 from = rayStart(view.eye.xyz + local, n, dist, way, past);
     Traced w;
@@ -1272,10 +1280,11 @@ float4 fs_smooth(float4 position : SV_Position) : SV_Target {
 }
 
 /// The share of its light that what stands within a hand's breadth or two leaves pixel `px`. Smoothing would lose it: the light
-/// is kept without it (`fs_gather`) and gets it back last (`fs_finish`), so that none is lost or counted twice. `place` moves
-/// on with the frames, through all sixteen of its square, or the lines looked along would show as a pattern.
+/// is kept without it (`fs_gather`) and gets it back last (`fs_finish`), so that none is lost or counted twice. The lines looked
+/// along start by chance at each `place`: a square's own order would show as a pattern.
 float unfolded(int2 px, float3 local, float3 n, uint lines, uint2 place) {
-    return max(openAbout(depth, view, px, local, n, lines, place + uint2(params.frame, params.frame >> 2)), 0.2);
+    uint2 start = uint2(4 * float2(hash(place, 51), hash(place, 52)));
+    return max(openAbout(depth, view, px, local, n, lines, start, params.frame), 0.2);
 }
 
 /// The light laid out for shading, as finely as the reflections: from the gathered texels about each pixel that lie on its own
@@ -1483,7 +1492,7 @@ float4 fs_gloss(float4 position : SV_Position) : SV_Target {
 #ifdef RAYS
     if (id < VOXEL_BASE && !mirrors(id, local, dist, n, alpha)) return float4(0, 0, 0, -dist);
     // Where it blurs what it shows, every other square of pixels looks, in turns.
-    float4 kept = params.history != 0 && alpha > SPREAD ? pastGloss(local, p, plane) : 0;
+    float4 kept = params.history != 0 && alpha > GLOSS_SPREAD ? pastGloss(local, p, plane) : 0;
     if (alpha > BLURRY && kept.w > 0.5 && ((gp.x >> 1) + (gp.y >> 1) + int(params.frame)) & 1) return float4(kept.rgb, f16tof32(f32tof16(dist) & ~1u | (past_new ? 1 : 0)));
 #endif
     float3 t, b;
@@ -1497,7 +1506,7 @@ float4 fs_gloss(float4 position : SV_Position) : SV_Target {
 #ifdef RAYS
     // What has just come into view has no past to steady one ray: more of them, the brightest of which count for less.
     // Out of doors little mirrors the light of a lamp or a window, and one does.
-    uint many = alpha > SPREAD && kept.w < 0.24 && !open_air ? 8 : 1;
+    uint many = alpha > GLOSS_SPREAD && kept.w < 0.24 && !open_air ? 8 : 1;
     float usual = 0, age;
     if (many > 1) usual = luminance(lookLight(px, p, n, dist, age).rgb) + rooms.shut;
     float3 light = 0;
@@ -1574,7 +1583,7 @@ float4 fs_gloss(float4 position : SV_Position) : SV_Target {
     light = lerp(light, past.rgb, (1 - GLOSS_BLEND) * smoothstep(0, 0.24, past.w));
 #ifdef RAYS
     // The last bit of the distance tells `fs_gloss_filter` what has had few rays: it stays set for sixteen frames or so.
-    bool fresh = alpha > SPREAD && !open_air && (past.w < 0.24 || (past_new && hash01(uint2(gp), 48 + params.frame) > 0.06));
+    bool fresh = alpha > GLOSS_SPREAD && !open_air && (past.w < 0.24 || (past_new && hash01(uint2(gp), 48 + params.frame) > 0.06));
     return float4(light, f16tof32(f32tof16(dist) & ~1u | (fresh ? 1 : 0)));
 #else
     return float4(light, dist);
@@ -1596,6 +1605,7 @@ float4 fs_panes(MirrorOut input) : SV_Target {
     float3 d = reflect(normalize(input.world - view.eye.xyz), facing(panes[input.pane], view.eye.xyz));
     float3 at, met;
     float3 u = frac(float3(hash(uint2(px), 31), hash(uint2(px), 32), hash(uint2(px), 33)) + float(params.frame) * float3(0.8191725, 0.6710436, 0.5497005));
+    sun_rays = 4;
     return float4(lightAlong(input.world, 0.002, d, 2 / view.proj_px, u, at, met), 1);
 }
 #endif

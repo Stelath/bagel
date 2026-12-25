@@ -99,7 +99,7 @@ struct FarLevel {
 };
 
 /// Voxel draws per pass: two per far level, outside the band and in it, at most this many far levels.
-static const uint FAR_SLOTS = 256;
+static const uint FAR_SLOTS = 512;
 /// The far list: where each voxel draw's instances start in it, then where its splats start in the order of
 /// their ids (pass one's draws then pass two's), then instance indices sorted by draw.
 static const uint FAR_HEADER = 4 * FAR_SLOTS;
@@ -118,8 +118,9 @@ float3 voxelCentre(FarLevel l, Instance inst, uint position) {
     float3 local = l.origin.xyz + (float3(position & 1023, (position >> 10) & 1023, position >> 20) + 0.5) * l.origin.w;
     return inst.position + rotate(inst.rotation, local) * inst.scale;
 }
-/// Instance indices fit below the flag bits of selection's lists: the dither in bits 28 up, a slot in bits 24 up.
-static const uint INSTANCE_MASK = (1u << 24) - 1;
+/// Instance indices fit below the flag bits of selection's lists: the dither in bits 28 up, a slot from SLOT_BIT up.
+static const uint SLOT_BIT = 23;
+static const uint INSTANCE_MASK = (1u << SLOT_BIT) - 1;
 /// `Pair.cluster` holds the cluster below this, its instance's dither (see `farClass`) above.
 static const uint CLUSTER_MASK = (1u << 28) - 1;
 
@@ -794,6 +795,8 @@ static const int2 GI_SIZE = int2(5120, 1440);
 static const int2 GI_SIZE = int2(1920, 640);
 #endif
 static const int GI_GLOSS = GI_SIZE.x / 2;
+/// The alpha past which one ray no longer tells what a surface mirrors, and it takes the average of many.
+static const float GLOSS_SPREAD = 0.012;
 /// Of the light about a crown, what leaves deep in it get.
 static const float DEEP_LEAF = 0.19;
 /// Where below the reflections the lookouts' light lies (shaders/lookouts.slang), 2 by 2 texels each, a tile's second ones below its first.

@@ -79,7 +79,7 @@ pub fn build(app: *bagel.App) !void {
 /// How a model is drawn, by the start of its name.
 const Look = struct {
     prefix: []const u8,
-    /// Whether it dims and colours the bounced light; the renderer has room for a score of such models.
+    /// Whether it dims and colours the bounced light; the renderer has room for 50 such models.
     voxels: bool = false,
     /// Whether those voxels are also drawn in its place once it is small.
     far: bool = false,

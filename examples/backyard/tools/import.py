@@ -140,10 +140,12 @@ def film(core, out):
     """Every frame of the film as the 15 numbers of `Moment`."""
     read = lambda name: json.load(open(os.path.join(core, name + ".json")))
     camera, eye, door = read("camera")["data"], read("eye"), read("door")["data"]
-    # Stops the film's finish adds as he comes back in (post/adapt.py's RETURN), which eye.json is too old to have.
-    back_in = ((1497, 0), (1505, .10), (1511, .30), (1521, .67), (1531, .92), (1546, .93), (1561, .90), (1576, .80), (1591, .70), (1606, .60),
+    # Stops the film's finish adds as he goes out, measured from the film itself, and as he comes back in (post/adapt.py's
+    # RETURN), which eye.json is too old to have.
+    adapted = ((276, 0), (286, .15), (291, .24), (301, .41), (311, .50), (321, .68), (331, .84), (346, .93), (356, 1.10), (376, 1.15),
+               (391, .85), (401, .70), (421, .54), (521, .50), (541, .45), (561, .15), (581, 0), (1497, 0), (1505, .10), (1511, .30), (1521, .67), (1531, .92), (1546, .93), (1561, .90), (1576, .80), (1591, .70), (1606, .60),
                (1621, .50), (1651, .36), (1681, .25), (1711, .18), (1741, .16), (1771, .14), (1800, .12))
-    stops = lambda n: next((a + (b - a) * (n - m) / (o - m) for (m, a), (o, b) in zip(back_in, back_in[1:]) if m <= n <= o), 0)
+    stops = lambda n: next((a + (b - a) * (n - m) / (o - m) for (m, a), (o, b) in zip(adapted, adapted[1:]) if m <= n <= o), 0)
     with open(os.path.join(out, "film.bin"), "wb") as f:
         for i, c in enumerate(camera):
             x, y, z, w, i_, j, k, across, focus = c[:9]

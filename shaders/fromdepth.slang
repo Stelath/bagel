@@ -100,8 +100,8 @@ static const float FOLD_THICKNESS = 0.06;
 static const float FOLD_FAR = 16;
 
 /// The share of the light about it that what stands close by leaves pixel `px`, which shows `p` from the eye facing `n`, along
-/// `lines` lines through it (shaders/folds.slang); which ones, `place` in a square of four by four says.
-float openAbout(Texture2D<float> depth, View view, int2 px, float3 p, float3 n, uint lines, uint2 place) {
+/// `lines` lines through it (shaders/folds.slang); which ones, `place` in a square of four by four says, others each `turn`.
+float openAbout(Texture2D<float> depth, View view, int2 px, float3 p, float3 n, uint lines, uint2 place, uint turn) {
     float dist = length(p);
     if (dist > FOLD_FAR) return 1;
     float3 v = -p / dist;
@@ -109,10 +109,11 @@ float openAbout(Texture2D<float> depth, View view, int2 px, float3 p, float3 n, 
     float reach = radius * dist / view.proj_px;
     uint2 q = place & 3;
     uint way = reversebits((q.x ^ q.y) << 2 | q.y) >> 28;
+    float2 on = frac(float(turn & 1023) * float2(0.6180340, 0.7548777));
     float gone = 0;
     for (uint l = 0; l < lines; l++) {
-        float start = (float((way * 5 + 7 * l) & 15) + 0.5) / 16;
-        float angle = ((float(way) + 0.5) / 16 + l) / lines * PI;
+        float start = frac((float((way * 5 + 7 * l) & 15) + 0.5) / 16 + on.y);
+        float angle = (frac((float(way) + 0.5) / 16 + on.x) + l) / lines * PI;
         float2 axis = float2(cos(angle), sin(angle));
         // The plane through the eye and the line on screen, the normal's share in it, and across that.
         float3 across = normalize(cross(v, axis.x / view.size.x * view.ray_x.xyz - axis.y / view.size.y * view.ray_y.xyz));

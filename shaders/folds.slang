@@ -26,5 +26,5 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     float3 p = relativeAt(view, px, z);
     float3 n = surfaceNormal(depth, view, px, p);
     // One of sixteen lines and one of sixteen starts, by its place in the square; with more lines the rest evenly between.
-    return openAbout(depth, view, px, p, n, max(params.lines, 1), uint2(px)); // the last frame's, and none before the first
+    return openAbout(depth, view, px, p, n, max(params.lines, 1), uint2(px), 0); // the last frame's, and none before the first
 }
