@@ -31,8 +31,7 @@ const Near = struct {
         };
         return out;
     }
-    /// `p`, moved out to `over` metres above the skin where it was lower.
-    fn outside(n: Near, p: V, over: f32) V {
+    fn vertex(n: Near, p: V) ?u32 {
         const c = cell(p);
         var best: f32 = 1;
         var found: ?u32 = null;
@@ -48,7 +47,11 @@ const Near = struct {
                 }
             }
         }
-        const i = found orelse return p;
+        return found;
+    }
+    /// `p`, moved out to `over` metres above the skin where it was lower.
+    fn outside(n: Near, p: V, over: f32) V {
+        const i = n.vertex(p) orelse return p;
         const h = vec.dot(p - n.s.points[i], n.s.normals[i]);
         return if (h < over) p + n.s.normals[i] * splat(over - h) else p;
     }
@@ -133,45 +136,60 @@ pub const Grower = struct {
                 return x.beard;
             }
         }.f, stubble);
-        try g.strew(1_300_000, struct {
+        try g.strew(1_250_000, struct {
             fn f(x: skin.Growth) f32 {
                 return x.brow;
             }
         }.f, onBrow);
     }
 
+    /// Hair is combed over the scalp and lies in layers: each rises from its root to its own height in the mass and then follows
+    /// the head. Locks part, and within one the hairs of a strand close up towards their tips.
     fn onHead(g: Grower, x: surface.Place, much: f32) !void {
-        const q = x.p - g.eyes;
         const seed: u32 = @truncate(g.look.seed +% 900);
+        const root = x.p - g.eyes;
+        const lock = vec.cells(root * splat(1.0 / 0.017) + splat(0.35 * vec.noise(root * splat(160), seed + 4)), seed);
+        const strand = vec.cells(root * splat(1.0 / 0.0048) + splat(0.3 * vec.noise(root * splat(420), seed + 5)), seed + 1);
+        const heart = strand.at * splat(0.0048);
+        const top = smooth(-0.015, 0.082, root[1]);
+        const stray = g.luck.float(f32) < 0.025;
+        const cut = std.math.lerp(g.look.hair.sides, 1, top) * skin.faded(root) * (0.80 + 0.25 * lock.id) * (0.86 + 0.22 * strand.id) * (0.70 + 0.34 * @sqrt(g.luck.float(f32)));
+        // Short, fine and pale where the hair begins.
+        const long = @max(g.look.hair.length * cut * std.math.lerp(0.30, 1, much), 0.002);
+        // Away from the crown: forward on top and to one side, down and back at the sides. Each lock has its own mind.
         const whorl = V{ 0.012, 0.088, -0.135 };
-        const top = smooth(0.035, 0.085, q[1]);
-        const lock = vec.cells(q * splat(1.0 / 0.010), seed);
-        const long = g.look.hair.length * std.math.lerp(g.look.hair.sides, 1, top) * (0.72 + 0.4 * g.luck.float(f32)) * (0.45 + 0.55 * much) * (0.85 + 0.3 * lock.id);
-        // Away from the crown: forward on top and a little to one side, down and back at the sides.
-        const sway = V{ vec.noise(q * splat(34), seed + 1), vec.noise(q * splat(34), seed + 2), vec.noise(q * splat(34), seed + 3) };
-        const own = V{ g.luck.floatNorm(f32), g.luck.floatNorm(f32), g.luck.floatNorm(f32) };
-        var way = vec.unit(q - whorl) + V{ 0.35 * top, -0.5 * (1 - top), -0.25 * (1 - top) } + sway * splat(0.42) + own * splat(0.13);
-        way = vec.unit(way - x.n * splat(vec.dot(way, x.n)));
-        const rise = std.math.lerp(0.22, 0.62, top) + 0.12 * g.luck.floatNorm(f32);
-        var points: [6]V = undefined;
+        const about = lock.at * splat(0.017);
+        const sway = V{ vec.noise(about * splat(41), seed + 1), vec.noise(about * splat(41), seed + 2), vec.noise(about * splat(41), seed + 3) } * splat(0.36) +
+            V{ vec.noise(heart * splat(230), seed + 6), vec.noise(heart * splat(230), seed + 7), vec.noise(heart * splat(230), seed + 8) } * splat(0.30);
+        const own = V{ g.luck.floatNorm(f32), g.luck.floatNorm(f32), g.luck.floatNorm(f32) } * splat(if (stray) 0.45 else 0.07);
+        // It turns about the crown.
+        const away = root - whorl;
+        const swirl = vec.unit(vec.cross(x.n, away)) * splat(1.3 * smooth(0.045, 0.004, vec.length(away)));
+        const comb = vec.unit(away) + swirl + V{ 0.55 * top, -0.9 * (1 - top), -0.35 * (1 - top) } + sway + own;
+        // How high over the scalp it comes to lie.
+        const layer = g.luck.float(f32);
+        const height = long * std.math.lerp(0.10, 0.20 + 0.10 * lock.id, top) * (0.15 + 0.85 * layer) * (if (stray) @as(f32, 1.5) else 1);
+        var points: [7]V = undefined;
         points[0] = x.p - x.n * splat(0.0004);
-        var dir = vec.unit(way + x.n * splat(rise));
+        var n = x.n;
         const step = long / @as(f32, points.len - 1);
-        const over = 0.0006 + 0.006 * top * g.luck.float(f32) * @min(long / 0.03, 1);
         for (points[1..], points[0 .. points.len - 1], 1..) |*p, before, i| {
             const t = @as(f32, @floatFromInt(i)) / (points.len - 1);
-            p.* = g.near.outside(before + dir * splat(step), over * t + 0.0003);
-            dir = vec.unit(vec.unit(p.* - before) + way * splat(0.34) + V{ 0, -0.12 - 4 * step, 0 } + sway * splat(0.1));
+            const rise = height * (@exp(-3.2 * (t - 1.0 / @as(f32, points.len - 1))) - @exp(-3.2 * t));
+            const flat = vec.unit(comb - n * splat(vec.dot(comb, n)));
+            p.* = g.near.outside(before + flat * splat(@sqrt(@max(step * step - rise * rise, 0))) + n * splat(rise), 0.0003 + 0.6 * height * (1 - @exp(-3.2 * t)));
+            if (g.near.vertex(p.*)) |v| n = vec.unit(vec.mix(n, g.s.normals[v], 0.6));
         }
-        // Locks: neighbours end nearer to each other than they begin.
-        const pull = (lock.at * splat(0.010) - q) * splat(0.6 * g.luck.float(f32) + 0.22);
-        const flat = pull - x.n * splat(vec.dot(pull, x.n));
-        for (points[1..], 1..) |*p, i| {
-            const t = @as(f32, @floatFromInt(i)) / (points.len - 1);
-            p.* += flat * splat(t * @sqrt(t));
+        if (!stray) {
+            const pull = (heart - root) * splat((0.45 + 0.35 * g.luck.float(f32)) * smooth(0, 0.028, long));
+            const flat = pull - x.n * splat(vec.dot(pull, x.n));
+            for (points[1..], 1..) |*p, i| {
+                const t = @as(f32, @floatFromInt(i)) / (points.len - 1);
+                p.* += flat * splat(t * @sqrt(t));
+            }
         }
         // Fewer than there are, and wider by as much.
-        try g.ribbon(&points, 0.00020 + 0.00005 * much, x.n, 0.45);
+        try g.ribbon(&points, std.math.lerp(0.00009, 0.00021, much), x.n, 0.4);
     }
 
     fn stubble(g: Grower, x: surface.Place, much: f32) !void {
@@ -189,14 +207,14 @@ pub const Grower = struct {
         var way = V{ side * std.math.lerp(0.25, 1.0, t), std.math.lerp(1.0, -0.30 + 0.55 * under, t), -0.25 * t };
         way += V{ g.luck.floatNorm(f32), g.luck.floatNorm(f32), g.luck.floatNorm(f32) } * splat(0.16);
         way = vec.unit(way - x.n * splat(vec.dot(way, x.n)));
-        const long = 0.0085 * (0.6 + 0.5 * g.luck.float(f32)) * (1 - 0.45 * smooth(0.10, 0.145, @abs(x.uv[0] - 0.5)));
+        const long = 0.0074 * (0.6 + 0.5 * g.luck.float(f32)) * (1 - 0.45 * smooth(0.10, 0.145, @abs(x.uv[0] - 0.5)));
         var points: [4]V = undefined;
         points[0] = x.p - x.n * splat(0.0002);
         for (points[1..], 1..) |*p, i| {
             const s = @as(f32, @floatFromInt(i)) / 3;
             p.* = g.near.outside(x.p + (way + x.n * splat(0.45 * (1 - 0.75 * s))) * splat(long * s) - V{ 0, 0.0012 * s * s, 0 }, 0.0002);
         }
-        try g.ribbon(&points, 0.00010, x.n, 0.35);
+        try g.ribbon(&points, 0.00012, x.n, 0.35);
     }
 
     /// Along the lids' rims, `rim` being one eye's in order round it.
@@ -208,7 +226,7 @@ pub const Grower = struct {
             if (p[0] > right[0]) right = p;
         }
         const outer: f32 = if (e.middle[0] > 0) 1 else -1;
-        for ([_]struct { n: usize, long: f32, up: f32 }{ .{ .n = 260, .long = 0.0092, .up = 1 }, .{ .n = 110, .long = 0.0058, .up = -1 } }) |row| {
+        for ([_]struct { n: usize, long: f32, up: f32 }{ .{ .n = 240, .long = 0.0085, .up = 1 }, .{ .n = 90, .long = 0.0052, .up = -1 } }) |row| {
             for (0..row.n) |_| {
                 const f = g.luck.float(f32) * @as(f32, @floatFromInt(rim.len));
                 const i: usize = @min(@as(usize, @intFromFloat(f)), rim.len - 1);
@@ -221,13 +239,13 @@ pub const Grower = struct {
                 // Fanned about the eye; the upper ones bend up, the lower down.
                 const fan = (along - 0.5) * 1.5 + 0.10 * g.luck.floatNorm(f32);
                 var points: [6]V = undefined;
-                const from = root + V{ 0, row.up * 0.0003, 0.0009 + 0.0005 * g.luck.float(f32) };
+                const from = root + V{ 0, row.up * 0.0001, 0.0005 + 0.0006 * g.luck.float(f32) };
                 const lift = 0.25 * g.luck.floatNorm(f32) * 0.5;
                 for (&points, 0..) |*p, k| {
                     const t = @as(f32, @floatFromInt(k)) / (points.len - 1);
-                    p.* = from + V{ fan * t * 0.75, row.up * (-0.28 * t + (1.05 + lift) * t * t), 0.95 * t - 0.42 * t * t } * splat(long);
+                    p.* = from + V{ fan * t * 0.75, row.up * (-0.45 * t + (0.95 + lift) * t * t), 1.05 * t - 0.40 * t * t } * splat(long);
                 }
-                try g.ribbon(&points, 0.00014, .{ 0, row.up, 0.4 }, 0.3);
+                try g.ribbon(&points, 0.00010, .{ 0, row.up, 0.4 }, 0.3);
             }
         }
     }

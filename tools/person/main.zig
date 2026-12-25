@@ -65,7 +65,15 @@ pub fn main(init: std.process.Init) !void {
     var mesh: material.Mesh = .{ .gpa = gpa };
     try add(&mesh, "face", face);
     try add(&mesh, "body", rest);
-    for (body.eyes, [_]f32{ 1, -1 }) |e, side| try person.eye.build(&mesh, "eyes", e, -0.03 * side, side);
+    for (body.eyes, rims, [_]f32{ 1, -1 }) |e, rim, side| {
+        try person.eye.build(&mesh, "eyes", e, -0.03 * side, side);
+        var inmost = rim[0];
+        for (rim) |p| {
+            if (@abs(p[0]) < @abs(inmost[0])) inmost = p;
+        }
+        // The lower lip's red.
+        try person.eye.corner(&mesh, "face", inmost + V{ 0.0022 * side, 0.0001, -0.0008 }, .{ 0.5, 0.534 });
+    }
     const grower: person.hair.Grower = try .init(&mesh, look, face, eyes, luck);
     try grower.head();
     for (rims, body.eyes) |rim, e| try grower.lashes(e, rim);
@@ -76,7 +84,7 @@ pub fn main(init: std.process.Init) !void {
     try write(gpa, io, to, "face", try person.surface.paint(gpa, face, texels, Painter{ .look = look, .eyes = eyes, .head = true }), skin);
     try write(gpa, io, to, "body", try person.surface.paint(gpa, rest, texels / 2, Painter{ .look = look, .eyes = eyes, .head = false }), skin);
     try write(gpa, io, to, "eyes", try person.eye.paint(gpa, body.eyes[0], rims[0], look, 1024), .{ .coat = 0.6, .coat_roughness = 0.04 });
-    try write(gpa, io, to, "hair", try person.hair.paint(gpa, look, 512), .{ .hair = 1, .specular = 0.12 });
+    try write(gpa, io, to, "hair", try person.hair.paint(gpa, look, 512), .{ .hair = 1, .specular = 0.07 });
 }
 
 const skin: baked.Finish = .{ .skin = .{ 0.5, 0.175, 0.09 }, .skin_depth = 0.05, .specular = 0.8 };

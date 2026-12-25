@@ -48,14 +48,17 @@ struct People<Base : ISurface> : ISurface {
         }
     }
 
-    /// Under 1: to the anti-aliasing more than that is water, or blurred.
-    override static float apart() { return is_skin ? 1 / (2 + mirrored) : 1; }
+    /// Under 1: to the anti-aliasing more than that is water, or blurred. Between 1/2 and 1 is hair, of which it keeps more.
+    override static float apart() { return is_skin ? 1 / (2 + mirrored) : is_hair ? 0.75 : 1; }
+
+    override static bool folds() { return !is_hair; }
 
     override static bool lightBehind(Surface s) { return is_hair || (is_skin ? thin > 0 : Layered<Base>.lightBehind(s)); }
 
     /// An ear is that thick.
     override static float sunReach(Surface s) {
-        if (is_hair) return 0;
+        // The sun gets this far between hairs.
+        if (is_hair) return 0.007;
         return is_skin ? 0.014 * thin * smoothstep(0.2, -0.1, dot(s.normal, sky.sun_direction.xyz)) : Layered<Base>.sunReach(s);
     }
 
@@ -75,8 +78,8 @@ struct People<Base : ISurface> : ISurface {
             float n_dot_v = max(dot(s.normal, v), 1e-4);
             float broad = s.roughness * s.roughness;
             float tight = 0.36 * broad;
-            float lobes = 0.8 * distributionGGX(n_dot_h, broad) * visibilitySmithGGX(n_dot_v, n_dot_l, broad)
-                + 0.2 * distributionGGX(n_dot_h, tight) * visibilitySmithGGX(n_dot_v, n_dot_l, tight);
+            float lobes = 0.72 * distributionGGX(n_dot_h, broad) * visibilitySmithGGX(n_dot_v, n_dot_l, broad)
+                + 0.28 * distributionGGX(n_dot_h, tight) * visibilitySmithGGX(n_dot_v, n_dot_l, tight);
             float3 shine = lobes * fresnelSchlick(saturate(dot(v, h)), SKIN_F0) * gloss * in_reach * light.colour * n_dot_l;
             mirrored += dot(shine, float3(1.0 / 3));
             sent += shine;
@@ -86,7 +89,7 @@ struct People<Base : ISurface> : ISurface {
 
     static float3 respondAround(Surface s, Around around, float3 v, float gloss) {
         // By what passes from hair to hair, and by the shine of all about.
-        if (is_hair) return (0.35 * sqrt(s.base_color) * around.light + 0.12 * free * around.open) / PI;
+        if (is_hair) return (0.7 * sqrt(s.base_color) * around.light + 0.12 * free * around.open) / PI;
         if (!is_skin && damp > 0) {
             // The sky by the share of it seen here, else the room about it: as a coat it would mirror the sky indoors as well.
             float seen = giKept(around.open, skyIrradiance(s.normal));

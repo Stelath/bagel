@@ -406,8 +406,11 @@ interface ISurface {
     /// How many metres of itself the sun shines through at `s` before it counts as shaded by them.
     static float sunReach(Surface s) { return 0; }
 
+    /// Whether the folds found from depth shade it. Not what counts its own, as hair does.
+    static bool folds() { return true; }
+
     /// What the camera's scene keeps in its alpha, asked once it is lit: 1, or less but above 0
-    /// for a package's own passes. More would tell the anti-aliasing that it is water, or blurred.
+    /// for a package's own passes. More would tell the anti-aliasing that it is water, or blurred; between 1/2 and 1, hair.
     static float apart() { return 1; }
 
     /// To one light, asked only where the surface faces it or `lightBehind` says so.
@@ -501,9 +504,10 @@ float3 answer<A : ISurface>(Surface s, float2 uv, float3 v, float gloss, float2 
                 float4 mirrored = giGloss(s.position, uv, s.geo, smoothstep(0.04, 0.12, s.bend * float(gi.gloss_factor)));
                 a.open = lerp(a.open, PI * mirrored.rgb, smooth * mirrored.w);
             }
-            a.light *= inFold(contact.y, s.base_color * (1 - s.metallic));
+            float open = A.folds() ? contact.y : 1;
+            a.light *= inFold(open, s.base_color * (1 - s.metallic));
             // A mirror looks one way only, past most of what shades it (Lagarde and de Rousiers 2014).
-            a.open *= saturate(pow(saturate(dot(n, v)) + contact.y, exp2(-16 * s.roughness * s.roughness - 1)) - 1 + contact.y);
+            a.open *= saturate(pow(saturate(dot(n, v)) + open, exp2(-16 * s.roughness * s.roughness - 1)) - 1 + open);
         }
     }
     if (s.foliage && met < 1) {

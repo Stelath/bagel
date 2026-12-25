@@ -18,7 +18,7 @@ const strokes = [_]Stroke{
     // The upper lid folds in under the brow's skin.
     .{ .path = &.{ .{ 0.047, 0.3640 }, .{ 0.055, 0.3510 }, .{ 0.072, 0.3425 }, .{ 0.089, 0.3465 }, .{ 0.101, 0.3560 }, .{ 0.109, 0.3640 } }, .wide = 0.0008, .deep = 0.0013, .lip = 0.0006, .ends = 0.3 },
     // The lower one's bulge ends in a finer fold, and the socket below in a furrow.
-    .{ .path = &.{ .{ 0.050, 0.3910 }, .{ 0.070, 0.3985 }, .{ 0.090, 0.3915 }, .{ 0.102, 0.3800 } }, .wide = 0.0010, .deep = 0.00022, .lip = 0.0001, .ends = 0.4 },
+    .{ .path = &.{ .{ 0.050, 0.3910 }, .{ 0.070, 0.3985 }, .{ 0.090, 0.3915 }, .{ 0.102, 0.3800 } }, .wide = 0.0016, .deep = 0.00016, .ends = 0.5 },
     .{ .path = &.{ .{ 0.041, 0.3860 }, .{ 0.052, 0.4020 }, .{ 0.072, 0.4160 }, .{ 0.095, 0.4120 } }, .wide = 0.0032, .deep = 0.0008, .age = 40, .ends = 0.45 },
     // Round the wings of the nose.
     .{ .path = &.{ .{ 0.037, 0.4380 }, .{ 0.047, 0.4490 }, .{ 0.0520, 0.4630 }, .{ 0.047, 0.4760 }, .{ 0.038, 0.4840 } }, .wide = 0.0012, .deep = 0.0013, .ends = 0.4 },
@@ -29,7 +29,7 @@ const strokes = [_]Stroke{
     .{ .path = &.{ .{ 0.0065, 0.4890 }, .{ 0.0085, 0.5000 }, .{ 0.0105, 0.5120 } }, .wide = 0.0020, .deep = -0.0004, .ends = 0.4 },
     // The lips' own edges stand up a little.
     .{ .path = &.{ .{ 0, 0.5146 }, .{ 0.0050, 0.5143 }, .{ 0.0110, 0.5130 }, .{ 0.020, 0.5145 }, .{ 0.030, 0.5168 }, .{ 0.039, 0.5215 }, .{ 0.0445, 0.5270 } }, .wide = 0.0009, .deep = 0.00006, .lip = 0.00032, .ends = 0.4 },
-    .{ .path = &.{ .{ 0, 0.5425 }, .{ 0.015, 0.5423 }, .{ 0.028, 0.5405 }, .{ 0.038, 0.5365 } }, .wide = 0.0012, .deep = 0.0003, .lip = 0.0002, .ends = 0.5 },
+    .{ .path = &.{ .{ 0, 0.5425 }, .{ 0.015, 0.5423 }, .{ 0.028, 0.5405 }, .{ 0.038, 0.5365 } }, .wide = 0.0014, .deep = 0.00015, .lip = 0.0002, .ends = 0.5 },
     // The mouth's corner, and the hollow between lip and chin.
     .{ .path = &.{ .{ 0.0430, 0.5275 }, .{ 0.0480, 0.5300 }, .{ 0.0520, 0.5350 } }, .wide = 0.0016, .deep = 0.0008, .lip = 0.0002, .ends = 0.5 },
     .{ .path = &.{ .{ 0, 0.5530 }, .{ 0.018, 0.5525 }, .{ 0.036, 0.5480 } }, .wide = 0.0042, .deep = 0.0014, .ends = 0.5 },
@@ -113,7 +113,8 @@ fn along(path: []const Spot, t: f32) Spot {
     for (&out, 0..) |*o, c| {
         const b = path[i][c];
         const d = path[i + 1][c];
-        const a = if (i > 0) path[i - 1][c] else 2 * b - d;
+        // One from the face's middle meets its other half there without a corner.
+        const a = if (i > 0) path[i - 1][c] else if (path[0][0] == 0) (if (c == 0) -d else d) else 2 * b - d;
         const e = if (i + 2 < path.len) path[i + 2][c] else 2 * d - b;
         o.* = b + 0.5 * f * (d - a + f * (2 * a - 5 * b + 4 * d - e + f * (3 * (b - d) + e - a)));
     }

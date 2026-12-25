@@ -66,6 +66,25 @@ pub fn build(m: anytype, material: []const u8, e: model.Eye, turn: f32, side: f3
     };
 }
 
+/// The small lump of flesh in the corner by the nose, about `at`, coloured as the image is at `uv`.
+pub fn corner(m: anytype, material: []const u8, at: V, uv: [2]f32) !void {
+    const sides = 16;
+    const rings = 10;
+    const first: u32 = @intCast(m.positions.items.len);
+    for (0..rings + 1) |r| for (0..sides + 1) |k| {
+        const down = @as(f32, @floatFromInt(r)) / rings * std.math.pi;
+        const a = @as(f32, @floatFromInt(k % sides)) / sides * std.math.tau;
+        const way = V{ @sin(down) * @cos(a), @cos(down), @sin(down) * @sin(a) };
+        const size = V{ 0.0024, 0.0017, 0.0018 };
+        _ = try m.vertex(at + way * size, vec.unit(way / size), .{ uv[0] + 0.004 * way[0], uv[1] - 0.002 * way[1] });
+    };
+    for (0..rings) |y| for (0..sides) |x| {
+        const a = first + @as(u32, @intCast(y * (sides + 1) + x));
+        try m.triangle(material, .{ a, a + 1, a + sides + 2 });
+        try m.triangle(material, .{ a, a + sides + 2, a + sides + 1 });
+    };
+}
+
 fn turned(p: V, by: f32) V {
     return .{ p[0] * @cos(by) + p[2] * @sin(by), p[1], p[2] * @cos(by) - p[0] * @sin(by) };
 }

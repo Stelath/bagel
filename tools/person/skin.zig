@@ -79,6 +79,11 @@ pub fn growth(uv: Spot, wobble: f32) Growth {
     };
 }
 
+/// How far the hair is from being cut down to the skin at `q`, metres from between the eyes: the nape and round the ears are.
+pub fn faded(q: V) f32 {
+    return std.math.lerp(0.45, 1, smooth(-0.075, 0.015, q[1]));
+}
+
 /// A crease from one place of the face to another, bent through a third, `wide` and `deep` in metres.
 const Line = struct { from: Spot, by: Spot, to: Spot, wide: f32, deep: f32, age: f32 };
 const lines = [_]Line{
@@ -214,7 +219,7 @@ pub const Painter = struct {
         var blood: f32 = 0.42 * s.look.skin.blush + 0.10;
         const uneven = s.look.skin.uneven;
         melanin *= 1 + uneven * (0.07 * cloud + 0.06 * blotch + 0.06 * fleck + 0.06 * mottle);
-        blood *= 1 + uneven * (0.14 * cloud + 0.18 * blotch + 0.20 * fleck + 0.16 * mottle);
+        blood *= 1 + uneven * (0.10 * cloud + 0.13 * blotch + 0.20 * fleck + 0.16 * mottle);
         const flush = s.look.skin.blush;
         blood += flush * (0.13 * cheek * (1 + 0.6 * blotch) + 0.12 * nose * smooth(0.40, 0.47, face[1]) + 0.24 * ear + 0.06 * chin);
         melanin += s.look.skin.melanin * (0.06 * forehead - 0.05 * chin);
@@ -248,7 +253,7 @@ pub const Painter = struct {
         melanin = std.math.lerp(melanin, 0.16 + 0.72 * s.look.skin.melanin, lip);
         // Lids' rims are bare, wet and red, and so are the nose and mouth inside.
         const rim = if (s.head) smooth(0.05, 0.3, of(r, "eye_sockets")) else 0;
-        const within = @max(inner, if (s.head) smooth(0.60, 0.35, x.open) * (1 - ear) else 0);
+        const within = @max(inner, if (s.head) smooth(0.60, 0.35, x.open) * (1 - @max(ear, 0.6 * orbit)) else 0);
         blood = std.math.lerp(blood, 1.0, 0.7 * rim);
         blood = std.math.lerp(blood, 2.2, within);
 
@@ -258,13 +263,13 @@ pub const Painter = struct {
         const dots = smooth(0.30, 0.12, root.near);
         const shaved = hair.beard * (1 - lip) * s.look.hair.beard;
         const own = s.look.hair.tint();
-        // The lips meet in a dark line.
-        color *= splat(1 - 0.8 * @max(smooth(0.1, 0.5, inner), smooth(0.60, 0.30, x.open) * (1 - ear) * (1 - rim)));
+        // The lips meet in a dark line, and the nostrils are black: light that gets in there does not come back.
+        color *= splat(1 - @max(0.8 * smooth(0.1, 0.5, inner), 0.96 * smooth(0.60, 0.42, x.open) * (1 - ear) * (1 - @max(rim, orbit))));
         color = vec.mix(color, color * V{ 0.62, 0.70, 0.78 }, 0.55 * shaved);
         color = vec.mix(color, own * splat(0.8) + color * splat(0.12), 0.55 * shaved * dots);
         // Between hairs, which are finer than shadows are, little light reaches it.
-        color = vec.mix(color, own * splat(0.7) + color * splat(0.06), 0.95 * hair.scalp);
-        color = vec.mix(color, vec.mix(color, own, 0.35), 0.8 * hair.brow);
+        color = vec.mix(color, own * splat(0.7) + color * splat(0.06), 0.95 * hair.scalp * faded(q));
+        color = vec.mix(color, color * splat(0.25) + own * splat(0.5), 0.75 * hair.brow);
         height += 0.00002 * shaved * dots;
 
         // Oil lies on the forehead's middle and the nose; the furrows break the shine.
