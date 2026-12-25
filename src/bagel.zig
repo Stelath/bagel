@@ -34,6 +34,7 @@ const input = @import("platform/input.zig");
 pub const Input = input.Input;
 /// A key by its position on the keyboard (USB HID usage ID).
 pub const Key = input.Key;
+pub const Walker = @import("walker.zig").Walker;
 pub const MouseButton = input.MouseButton;
 pub const name: []const u8 = @import("build_options").name;
 /// Whether the build baked light for the game.
@@ -368,6 +369,14 @@ pub const App = struct {
         if (r.water) |*w| {
             w.time = 0;
             w.live.restart();
+        }
+        if (r.grains) |*g| g.restart();
+        if (r.pack) |*p| try p.again(r.device, self.allocator, p.desc);
+        r.meter.restart(r.device);
+        if (self.steady != null) {
+            self.steady = .{};
+            self.relax = 0;
+            r.taa.share = 1;
         }
         for (self.cover.items) |*layer| layer.center = null;
         // From out of the world's reach every region is released, so the next load fills the slots in a first load's order.
@@ -989,6 +998,7 @@ fn undrawn(f: Finish) ?[]const u8 {
     var layers = f;
     layers.vary = 0;
     if (!options.own_surface and !std.meta.eql(layers, .{})) return "bagel.layered";
+    if (!options.spreads and f.hair > 0) return "bagel.people";
     if (!options.own_textures and f.vary > 0) return "bagel.varied";
     return null;
 }

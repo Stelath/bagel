@@ -15,9 +15,7 @@ const film_exposure = 10.35;
 var from: ?f32 = null;
 /// Seconds into the film while it plays.
 var playing: ?f32 = null;
-var pressed = false;
-var yaw: f32 = -std.math.pi / 2.0;
-var pitch: f32 = 0;
+var me: bagel.Walker = .{ .yaw = -std.math.pi / 2.0 };
 
 /// Called by the entry point for an option that is not the engine's own.
 pub fn option(name: []const u8, value: []const u8) !bool {
@@ -71,11 +69,10 @@ pub fn update(app: *bagel.App, dt: f32) !void {
     if (app.bench_view) |v| if (dt == 0) {
         playing = @as(f32, @floatFromInt(v)) / film.rate;
     };
-    if (app.input.held(.f) and !pressed) {
+    if (app.input.pressed(.f)) {
         playing = if (playing == null) from orelse 0 else null;
         app.cameraCut();
     }
-    pressed = app.input.held(.f);
     if (playing) |*t| {
         t.* += dt;
         if (t.* < film.seconds()) return show(app);
@@ -87,23 +84,12 @@ pub fn update(app: *bagel.App, dt: f32) !void {
     app.environment.follow_scene = 0.8;
     app.camera.up = .{ 0, 1, 0 };
     app.camera.fov_y = std.math.rad_per_deg * 60;
-    if (in.buttonHeld(.right)) {
-        yaw += in.mouse_delta[0] * 0.003;
-        pitch = std.math.clamp(pitch - in.mouse_delta[1] * 0.003, -1.5, 1.5);
-    }
-    const ahead: math.Vec3 = .{ @cos(yaw), 0, @sin(yaw) };
-    const right: math.Vec3 = .{ -@sin(yaw), 0, @cos(yaw) };
-    var move: math.Vec3 = @splat(0);
-    if (in.held(.w)) move += ahead;
-    if (in.held(.s)) move -= ahead;
-    if (in.held(.d)) move += right;
-    if (in.held(.a)) move -= right;
     const p = &app.camera.position;
-    if (math.length(move) > 0) p.* += math.normalize(move) * @as(math.Vec3, @splat((if (in.held(.left_shift)) @as(f32, 4) else 1.3) * @min(dt, 0.1)));
+    p.* += me.step(in, dt);
     // Up and down the step at the door without a jolt.
     const floor = house.floor(p[0], p[2]) + 1.68;
     p[1] += (floor - p[1]) * (1 - @exp(-12 * dt));
-    app.camera.target = p.* + math.Vec3{ @cos(pitch) * @cos(yaw), @sin(pitch), @cos(pitch) * @sin(yaw) };
+    app.camera.target = p.* + me.look();
     try house.swing(app, 97 * std.math.rad_per_deg, 0);
     try house.pose(app, null);
 }
@@ -119,8 +105,8 @@ fn show(app: *bagel.App) !void {
     c.up = m.up;
     c.fov_y = m.fov;
     // Where the film leaves him, a walker goes on.
-    yaw = std.math.atan2(m.ahead[2], m.ahead[0]);
-    pitch = std.math.asin(std.math.clamp(m.ahead[1], -1, 1));
+    me.yaw = std.math.atan2(m.ahead[2], m.ahead[0]);
+    me.pitch = std.math.asin(std.math.clamp(m.ahead[1], -1, 1));
     const e = &app.environment;
     e.follow_scene = 0;
     e.exposure = film_exposure - m.stops;

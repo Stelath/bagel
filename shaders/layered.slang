@@ -25,7 +25,7 @@ struct Layered<Base : ISurface> : ISurface {
         coat = float4(m.coat.rgb, m.coat.w * much);
         cloth = float4(m.cloth.rgb * much, max(m.cloth.w, 0.3));
         // A thing is a body or a sheet: one colour serves both.
-        bool sheet = m.vary.z > 0;
+        bool sheet = m.vary.z == 1;
         skin = float4(sheet ? 0 : m.skin.rgb * much, max(m.skin.w, MIN_ROUGHNESS));
         through = sheet && !s.foliage ? m.skin.rgb * much : 0;
         glow = m.glow.rgb * much;

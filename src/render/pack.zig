@@ -449,3 +449,7 @@ fn passOf(d: *gpu.Device, code: []const u8, size: u32, bindings: []const gpu.Bin
     const pipeline = try d.createComputePipeline(.{ .module = try d.createShaderModule(code), .entry = "cs_main", .workgroup_size = size, .bindings = bindings });
     return .{ .pipeline = pipeline, .group = try d.createBindGroup(pipeline, resources) };
 }
+
+test "shaders repeat these constants" {
+    try shared.expectMirrored("pack.slang", .{ .{ "PACK_SIDE", side }, .{ "PACK_TILE", tile }, .{ "PACK_MOVING", moving } });
+}

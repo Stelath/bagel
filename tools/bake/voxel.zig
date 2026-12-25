@@ -254,7 +254,8 @@ const Sampler = struct {
         var q: [3]u32 = undefined;
         for (&q, f) |*c, x| c.* = @intFromFloat(std.math.clamp(x, 0, cells - 1));
         const w: f32 = if (thin) 1 else 0.5;
-        const o: f32 = if (m.two_sided != 0) 0 else 1;
+        // A hair's normals point along it.
+        const o: f32 = if (m.two_sided != 0 or m.finish.hair != 0) 0 else 1;
         const x = normal[0];
         const y = normal[1];
         const z = normal[2];
