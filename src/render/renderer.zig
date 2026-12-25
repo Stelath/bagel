@@ -1222,6 +1222,7 @@ pub const Renderer = struct {
             try g.drawContact(d, frame, &self.terrain.?, targets.depth, targets.ids, size, sky_bindings, self.sky.resources());
         }
         // Unjittered: a cascade is kept for the region the view sees, which must not shake.
+        self.clipmap.weigh(self, environment);
         try self.cascades.draw(self, frame, unjittered, environment);
         try self.clipmap.draw(allocator, self, frame, view, unjittered, environment);
         if (grass) |g| {

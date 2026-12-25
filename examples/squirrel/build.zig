@@ -109,7 +109,7 @@ pub fn build(b: *std.Build) void {
     const ages = [_][]const u8{ "leaf_green", "leaf_deep_green", "leaf_turning", "leaf_yellow", "leaf_orange", "leaf_brown", "leaf_dark", "leaf_tan" };
     for (@import("src/layout.zig").fallen, 0..) |age, i| add(b, &meshes, files, &uses, b.fmt("fallen_{d}", .{i}), ages[age..][0..1]);
     for (0..3) |i| add(b, &meshes, files, &uses, b.fmt("carpet_{d}", .{i}), ages[2..]);
-    bagel.addGame(b, .{ .name = "squirrel", .root = b.path("src/game.zig"), .use = &.{ bagel.layered, bagel.varied, bagel.lamps, bagel.dust, bagel.haze }, .clashes = .{ .air = .stack }, .meshes = meshes.items });
+    bagel.addGame(b, .{ .name = "squirrel", .root = b.path("src/game.zig"), .use = &.{ bagel.layered, bagel.varied, bagel.lamps, bagel.dust, bagel.haze }, .clashes = .{ .air = .stack }, .meshes = meshes.items, .baked_light = .{ .centre = .{ 4.2, 3.7, -1.0 }, .half = .{ 5.4, 4.2, 3.0 }, .detail = 0.1 } });
 
     const tests = b.step("test", "Test the wood's shape and how the squirrel climbs it");
     for ([_][]const u8{ "src/layout.zig", "src/squirrel.zig", "src/paws.zig" }) |file| tests.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path(file), .target = b.graph.host }) })).step);

@@ -85,7 +85,8 @@ struct ShadowParams {
     uint soft; // 1 when edges blur with the way to what casts them
     uint contact; // 1 when that layer holds what hides the sun close by, 2 when rays found it, four pixels to a texel
     uint folds; // 1 when it holds what hides the bounced light too (shaders/folds.slang)
-    uint2 _pad;
+    float baked; // how much of the light about is a game's baked one (shaders/bakedlight.slang), 0 to 1
+    uint _pad;
     Wind wind; // this frame's, which moves the shadows: the cascades are drawn still
 };
 
@@ -528,7 +529,7 @@ float4 giOn(float3 position, float2 uv, bool foliage, float3 geo, float bend = 0
     float weight = 0;
     float3 any_side = 0;
     float all = 0;
-    bool plane = gi.on >= 2 && any(geo != 0);
+    bool plane = (gi.on >= 2 || shadow.baked > 0) && any(geo != 0);
     // A nearest-depth fallback can switch between sky and a shaded trunk
     // every jitter step. Blend all four neighbours with continuous weights.
     [unroll] for (uint k = 0; k < 4; k++) {
@@ -553,6 +554,25 @@ float4 giOn(float3 position, float2 uv, bool foliage, float3 geo, float bend = 0
 
 float3 giAtUv(float3 position, float2 uv, bool foliage = false, float3 geo = 0) {
     return giOn(position, uv, foliage, geo).rgb;
+}
+
+/// Which way baked light at `position` mostly comes from, for `facingShare`.
+float3 giWay(float3 position, float2 uv) {
+    float2 at = (uv * gi.scene - gi.jitter - 0.5 - float2(gi.at)) / float(gi.factor);
+    int2 base = int2(floor(at));
+    float2 f = at - float2(base);
+    float d = length(position - sky.eye.xyz);
+    float3 sum = 0;
+    float weight = 0;
+    for (uint k = 0; k < 4; k++) {
+        int2 o = int2(k & 1, k >> 1);
+        float4 t = gi_light.Load(int3(clamp(base + o, int2(0), int2(gi.size) - 1) + int2(GI_GLOSS, 0), 0));
+        float delta = (t.a - d) / (0.08 * d + 0.04);
+        float w = ((o.x != 0 ? f.x : 1 - f.x) * (o.y != 0 ? f.y : 1 - f.y) + 0.025) / (1 + delta * delta);
+        sum += w * t.rgb;
+        weight += w;
+    }
+    return sum / max(weight, 1e-15);
 }
 
 /// With light indoors, what to multiply light `e` (`giOn`) at `position` by for faces turned to unit `ways[1]` (x) and

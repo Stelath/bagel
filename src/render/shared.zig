@@ -382,7 +382,7 @@ pub const Probe = extern struct {
     kind: Kind,
     _pad: [3]u32 = @splat(0),
 
-    pub const Kind = enum(u32) { transmittance, radiance, irradiance, haze };
+    pub const Kind = enum(u32) { transmittance, radiance, irradiance, haze, open_radiance, sun };
 };
 
 /// Mirrors `Gi` in shaders/shared.slang: what the indirect light's passes (src/render/gi.zig) and shading read.
@@ -570,6 +570,9 @@ test "layouts match slangc's reflection" {
         const atmosphere = try parse("atmosphere", format);
         defer atmosphere.deinit();
         try expectLayout(Air, atmosphere.value, "params");
+        const bakedlight = try parse("bakedlight", format);
+        defer bakedlight.deinit();
+        try expectLayout(@import("bakedlight.zig").Uniform, bakedlight.value, "baked");
         const probe = try parse("skyprobe", format);
         defer probe.deinit();
         try expectLayout(Probe, probe.value, "probes");

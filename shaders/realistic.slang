@@ -124,7 +124,7 @@ struct Realistic : ISurface {
             float front = dot(sf, 1);
             float back = dot(sb, 1);
             float kept = giKept(e, (sf + sb) / samples);
-            e *= lerp(1, passedOn(f.albedo, kept), seen_thin);
+            e *= lerp(1, passedOn(f.albedo, kept), seen_thin * (1 - shadow.baked));
             colour = (sun * lit / PI + sun * (fresnel * highlight) + ss / PI * kept) / samples + f.albedo / PI * e * (front + seen_thin * back) / max(front + back, 1e-6);
         } else {
             colour = ((sun * lit + f.albedo * (sf + seen_thin * sb)) / PI + sun * (fresnel * highlight) + ss / PI) / samples;
@@ -133,7 +133,7 @@ struct Realistic : ISurface {
             float c_open = crownLight(f.position, cascade, f.beyond);
             float3 direct = (sun * lit / PI + sun * (fresnel * highlight)) / samples;
             float3 indirect = leafIndirect(colour - direct, c_open);
-            colour = lerp(colour, direct + sqrt(f.crown) * indirect, seen_thin);
+            colour = lerp(colour, direct + sqrt(f.crown) * indirect, seen_thin * (1 - shadow.baked));
         }
         return colour;
     }

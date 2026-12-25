@@ -9,6 +9,7 @@ test {
     _ = @import("math/math.zig");
     _ = @import("parts.zig");
     _ = @import("platform/input.zig");
+    _ = @import("render/bakedlight.zig");
     _ = @import("render/canopy.zig");
     _ = @import("render/clouds.zig");
     _ = @import("render/cull.zig");

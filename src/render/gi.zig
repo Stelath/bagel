@@ -27,6 +27,7 @@ const Environment = @import("environment.zig").Environment;
 const Rooms = @import("rooms.zig").Rooms;
 const Lookouts = @import("lookouts.zig").Lookouts;
 const Rays = @import("rays.zig").Rays;
+const BakedLight = @import("bakedlight.zig").BakedLight;
 
 /// Mirrored by shaders/shared.slang's GI_LEVELS and GI_DIM.
 pub const level_count = 6;
@@ -87,6 +88,8 @@ const Tracing = struct {
 
 pub const Settings = struct {
     enabled: bool = true,
+    /// Use the light the game baked, where it has any and the sun stands as it did (bakedlight.zig).
+    baked: bool = true,
     /// Replace occluded directions in the cone estimate with nearby reflected light.
     screen_bounce: bool = false,
     irradiance_volume: bool = false,
@@ -199,6 +202,9 @@ pub const Clipmap = struct {
     furnace: ?struct { radiance: math.Vec3, albedo: bool } = null,
     /// The self-test's: cones a side each gathered texel casts.
     cones: u32 = cones,
+    /// The light the game baked, if any, and how much of the light it is: 1 for all, when nothing here is built.
+    baked: ?BakedLight = null,
+    share: f32 = 0,
 
     const Groups = struct {
         instances: gpu.Buffer,
@@ -342,6 +348,7 @@ pub const Clipmap = struct {
         const factor = c.spacing(r.gi, size);
         const texels: [2]u32 = .{ std.math.divCeil(u32, size[0], factor) catch unreachable, std.math.divCeil(u32, size[1], factor) catch unreachable };
         const eye = unjittered.lod.eye;
+        if (c.share == 1) return c.drawBaked(r, frame, size, e);
         // The light injected follows the sun, and the clouds' steps.
         const lit: @TypeOf(c.lit.?) = .{ e.sunDirection(), r.sky.clouds, e.sky_light };
         const relit = c.lit == null or !std.meta.eql(c.lit.?, lit);
@@ -522,6 +529,7 @@ pub const Clipmap = struct {
             pass.draw(3, 1);
             x.lookouts.show(&pass);
         }
+        if (c.share > 0) try c.baked.?.draw(r, &pass);
         if (weather and e.weather.fog_shadow_range > 0) {
             pass.setPipeline(c.mist_pipeline);
             pass.setBindGroup(groups.mist);
@@ -529,6 +537,39 @@ pub const Clipmap = struct {
         }
         pass.end();
         c.last = .{ .view_proj = view.view_proj, .eye = eye, .size = size, .factor = factor, .at = at };
+        c.frame +%= 1;
+    }
+
+    /// Settles `share` for the frame. Where rays find the light that is as good, and follows all that moves.
+    pub fn weigh(c: *Clipmap, r: *const render.Renderer, e: Environment) void {
+        c.share = if (c.baked) |*b| if (r.gi.enabled and r.gi.baked and !c.traces(r.gi)) b.weigh(r.device, e, r.sky.clouds) else 0 else 0;
+    }
+
+    /// A frame whose light is all baked: one lookup, and nothing kept from frame to frame.
+    fn drawBaked(c: *Clipmap, r: *render.Renderer, frame: *gpu.Frame, size: [2]u32, e: Environment) !void {
+        const factor = @max(2, std.math.divCeil(u32, size[0], light_size[0] / 2) catch unreachable, std.math.divCeil(u32, size[1], light_size[1]) catch unreachable);
+        var g = std.mem.zeroes(shared.Gi);
+        g.size = .{ @floatFromInt(std.math.divCeil(u32, size[0], factor) catch unreachable), @floatFromInt(std.math.divCeil(u32, size[1], factor) catch unreachable) };
+        g.scene = .{ @floatFromInt(size[0]), @floatFromInt(size[1]) };
+        g.factor = factor;
+        g.gloss_factor = factor;
+        g.at = @splat(@intCast(factor / 2));
+        g.jitter = r.taa.jitter();
+        g.cell = .{ r.gi.scale, 1 / r.gi.scale, 0, -1e9 };
+        g.tile = r.gi.indoors.tile;
+        g.lines = r.gi.indoors.lines;
+        g.on = 1;
+        r.device.writeBuffer(r.sky.gi.uniform, 0, std.mem.asBytes(&g));
+        var pass = frame.beginRenderPass(.{ .color = .{ .texture = r.sky.gi.texture } });
+        r.label("baked light");
+        try c.baked.?.draw(r, &pass);
+        if (r.sky.weather and e.weather.fog_shadow_range > 0) {
+            pass.setPipeline(c.mist_pipeline);
+            pass.setBindGroup(c.groups.?.mist);
+            pass.draw(3, 1);
+        }
+        pass.end();
+        c.last = null;
         c.frame +%= 1;
     }
 
