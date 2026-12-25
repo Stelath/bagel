@@ -129,7 +129,7 @@ struct Realistic : ISurface {
         } else {
             colour = ((sun * lit + f.albedo * (sf + seen_thin * sb)) / PI + sun * (fresnel * highlight) + ss / PI) / samples;
         }
-        if (seen_thin > 0 && shadow.count > 0) {
+        if (seen_thin > 0 && shadow.count > 0 && shadow.baked < 1) {
             float c_open = crownLight(f.position, cascade, f.beyond);
             float3 direct = (sun * lit / PI + sun * (fresnel * highlight)) / samples;
             float3 indirect = leafIndirect(colour - direct, c_open);

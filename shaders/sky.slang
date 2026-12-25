@@ -556,23 +556,11 @@ float3 giAtUv(float3 position, float2 uv, bool foliage = false, float3 geo = 0) 
     return giOn(position, uv, foliage, geo).rgb;
 }
 
-/// Which way baked light at `position` mostly comes from, for `facingShare`.
-float3 giWay(float3 position, float2 uv) {
-    float2 at = (uv * gi.scene - gi.jitter - 0.5 - float2(gi.at)) / float(gi.factor);
-    int2 base = int2(floor(at));
-    float2 f = at - float2(base);
-    float d = length(position - sky.eye.xyz);
-    float3 sum = 0;
-    float weight = 0;
-    for (uint k = 0; k < 4; k++) {
-        int2 o = int2(k & 1, k >> 1);
-        float4 t = gi_light.Load(int3(clamp(base + o, int2(0), int2(gi.size) - 1) + int2(GI_GLOSS, 0), 0));
-        float delta = (t.a - d) / (0.08 * d + 0.04);
-        float w = ((o.x != 0 ? f.x : 1 - f.x) * (o.y != 0 ? f.y : 1 - f.y) + 0.025) / (1 + delta * delta);
-        sum += w * t.rgb;
-        weight += w;
-    }
-    return sum / max(weight, 1e-15);
+/// Which way baked light at `uv` mostly comes from, for `facingShare`: a texel for each two of the light's along each axis.
+float3 giWay(float2 uv) {
+    float2 at = (uv * gi.scene - gi.jitter - 0.5) / float(2 * gi.factor);
+    at = clamp(at, 0.5, ceil(gi.size / 2) - 0.5);
+    return gi_light.SampleLevel(sky_sampler, (at + float2(GI_GLOSS, 0)) / float2(GI_SIZE), 0).rgb;
 }
 
 /// With light indoors, what to multiply light `e` (`giOn`) at `position` by for faces turned to unit `ways[1]` (x) and

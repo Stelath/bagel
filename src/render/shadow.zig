@@ -472,7 +472,7 @@ pub const Cascades = struct {
             p.near = 2 * (std.math.divCeil(u32, @max(size[0], size[1]), 2 * resolution) catch unreachable);
         }
         p.baked = r.clipmap.share;
-        p.folds = @intFromBool(r.shadows.folds and r.gi.enabled and (r.gi.rooms or r.clipmap.share > 0) and !traced);
+        p.folds = @intFromBool(r.shadows.folds and r.gi.enabled and r.gi.rooms and !traced);
         if (!c.by_rays and p.contact + p.folds > 0) try c.drawNear(r, frame, size, &p);
         d.writeBuffer(r.sky.shadows.params, 0, std.mem.asBytes(&p));
     }
