@@ -243,19 +243,23 @@ test "a four-region world carves a stream and respects a custom tree count" {
     try testing.expectEqual(5800, w.requested_trees);
 }
 
-test "mixing broadleaf species only changes the tree kind" {
+test "mixing broadleaf species and forms only changes the tree kind" {
     const a = testing.allocator;
     const w = try world.generate(a, testing.io, .{ .size = 512 });
     defer w.deinit(a);
-    const mixed = try placement.place(a, .{ .size = w.size, .seed = w.seed, .ground = w.ground, .water = w.water, .maps = w.densityMaps(), .trees = w.requested_trees, .mixed = true });
+    const mixed = try placement.place(a, .{ .size = w.size, .seed = w.seed, .ground = w.ground, .water = w.water, .maps = w.densityMaps(), .trees = w.requested_trees, .mixed = true, .tall = true });
     defer mixed.deinit(a);
     try testing.expectEqualSlices(u8, std.mem.sliceAsBytes(w.placed.instances), std.mem.sliceAsBytes(mixed.instances));
     var beeches: usize = 0;
+    var tall: usize = 0;
     for (w.placed.kinds, mixed.kinds) |before, after| {
         if (after == .beech) {
             try testing.expectEqual(placement.Kind.broadleaf, before);
             beeches += 1;
+        } else if (after == .tall_tree) {
+            try testing.expectEqual(placement.Kind.broadleaf, before);
+            tall += 1;
         } else try testing.expectEqual(before, after);
     }
-    try testing.expect(beeches > 0 and beeches < w.requested_trees);
+    try testing.expect(beeches > 0 and tall > 0 and beeches + tall < w.requested_trees);
 }

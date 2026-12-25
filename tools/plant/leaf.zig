@@ -17,8 +17,8 @@ const pow = std.math.pow;
 
 /// How old a leaf looks. Linear colours.
 pub const Tone = struct {
-    young: Color = .{ 0.042, 0.100, 0.028 },
-    old: Color = .{ 0.066, 0.135, 0.036 },
+    young: Color = .{ 0.040, 0.100, 0.036 },
+    old: Color = .{ 0.060, 0.135, 0.048 },
     vein: Color = .{ 0.150, 0.200, 0.065 },
     edge: Color = .{ 0.110, 0.080, 0.022 },
     /// How far in from the edge that colour goes, a share of its length, and how much of it is spotted, 0 to 1.

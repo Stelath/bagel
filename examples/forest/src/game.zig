@@ -42,10 +42,16 @@ pub fn init(app: *bagel.App) !void {
         .{ .kind = "layered_tree", .mesh = "layered_tree", .wind = .{ .wood = .wood, .foliage = .foliage } },
         .{ .kind = "airy_tree", .mesh = "airy_tree", .wind = .{ .wood = .wood, .foliage = .foliage } },
         .{ .kind = "bush_tree", .mesh = "bush_tree", .wind = .{ .wood = .wood, .foliage = .foliage } },
+        .{ .kind = "tall_tree", .mesh = "tall_tree", .wind = .{ .wood = .wood, .foliage = .foliage } },
     };
-    const used: usize = if (reference) kinds.len else if (world.populated("beech")) kinds.len - 8 else kinds.len - 9;
+    var used: [kinds.len]bagel.WorldKind = undefined;
+    var count: usize = 0;
+    for (kinds) |k| if (world.populated(k.kind)) {
+        used[count] = k;
+        count += 1;
+    };
     try app.drawWorld(.{
-        .kinds = kinds[0..used],
+        .kinds = used[0..count],
         // The ground sets build.zig bakes, each over the weight map the world tool writes for it (tools/world/cover.zig).
         .ground = &.{
             .{ .set = "litter", .map = "ground_litter", .relief = if (reference) 0.026 else 0, .blades = if (reference) .{ .rosettes = true, .density = 14, .height = 0.185, .colour = .{ 0.056, 0.138, 0.026 } } else .{ .rosettes = true, .density = 32, .height = 0.32, .colour = .{ 0.074, 0.148, 0.033 } } },

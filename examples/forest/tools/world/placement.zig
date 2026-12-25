@@ -28,9 +28,11 @@ pub const Kind = enum(u8) {
     layered_tree,
     airy_tree,
     bush_tree,
+    /// A broad-leaved tree of a closed wood, its crown high up.
+    tall_tree,
     pub fn isTree(kind: Kind) bool {
         return kind == .broadleaf or kind == .conifer or kind == .beech or kind == .birch or kind == .pasture_oak or kind == .field_beech or
-            kind == .alder or kind == .dome_tree or kind == .layered_tree or kind == .airy_tree or kind == .bush_tree;
+            kind == .alder or kind == .dome_tree or kind == .layered_tree or kind == .airy_tree or kind == .bush_tree or kind == .tall_tree;
     }
 };
 pub const kind_count = std.enums.values(Kind).len;
@@ -52,6 +54,7 @@ pub const rules = std.enums.EnumArray(Kind, Rule).init(.{
     .birch = .{ .radius = 3.2, .max_slope = 0.577, .water = 1.5 },
     .dome_tree = .{ .radius = 3.2, .max_slope = 0.7, .water = 1.5 },
     .bush_tree = .{ .radius = 3.2, .max_slope = 0.7, .water = 1.5 },
+    .tall_tree = .{ .radius = 3.2, .max_slope = 0.577, .water = 1.5 },
     .layered_tree = .{ .radius = 3.2, .max_slope = 0.7, .water = 1.5 },
     .airy_tree = .{ .radius = 3.2, .max_slope = 0.7, .water = 1.5 },
     .field_beech = .{ .radius = 3.2, .max_slope = 0.577, .water = 1.5 },
@@ -124,6 +127,7 @@ pub const World = struct {
     maps: Maps,
     trees: usize,
     mixed: bool = false,
+    tall: bool = false,
     reference: bool = false,
 
     fn allowed(w: World, kind: Kind, x: f32, z: f32) bool {
@@ -337,6 +341,13 @@ fn isBeech(p: [2]f32, h: u32, seed: u32) bool {
     return noise.unit(noise.mix(h +% 416)) < fraction;
 }
 
+/// Whether a wood stands all round, so that no light reaches the low boughs. Like `isBeech` it moves no tree.
+fn crowded(w: World, x: f32, z: f32) bool {
+    return for ([_][2]f32{ .{ 0, 0 }, .{ 10, 0 }, .{ -10, 0 }, .{ 0, 10 }, .{ 0, -10 } }) |d| {
+        if (w.maps.at(.broadleaf, x + d[0], z + d[1]) + w.maps.at(.conifer, x + d[0], z + d[1]) < 0.5) break false;
+    } else true;
+}
+
 /// The share of trees leafy to the ground: most of a wood's sunlit edge, where nothing shades the low branches off,
 /// and some of its inside. The reserve plants its own edge.
 fn bushy(w: World, x: f32, z: f32) f32 {
@@ -398,6 +409,7 @@ fn selectTrees(gpa: std.mem.Allocator, w: World, trees: poisson.Layer, kinds: *s
         if (wood and (kind == .broadleaf or w.ground.slope(p[0], p[1]) > rules.get(.conifer).max_slope)) kind = woodland(w, p, h, scale);
         if (kind == .broadleaf and w.reference and noise.unit(noise.mix(h +% 28)) < bushy(w, p[0], p[1])) kind = .field_beech;
         if (kind == .broadleaf and w.mixed and isBeech(p, h, w.seed)) kind = .beech;
+        if (kind == .broadleaf and w.tall and crowded(w, p[0], p[1])) kind = .tall_tree;
         try kinds.append(gpa, kind);
         // Conifers grow straighter.
         try list.append(gpa, instance(w, p, h, scale * if (wood) fitted(kind) else 1, if (kind == .conifer) 0.026 else 0.044));

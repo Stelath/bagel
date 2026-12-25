@@ -24,6 +24,8 @@ pub const Crown = struct {
     /// Heavy limbs off the trunk, and how far up into the crown it stays one trunk.
     limbs: u32 = 5,
     leader: f32 = 0.12,
+    /// How crooked the trunk is.
+    wander: f32 = 0.09,
     /// Radians off upright of the lowest limbs and of the highest.
     spread: [2]f32 = .{ 1.15, 0.3 },
     /// Radius of the masses its leaves stand in, how flat those are, and how far apart, 1 for touching.
@@ -132,7 +134,7 @@ pub fn crown(p: *plant.Plant, c: Crown) !Tree {
     var top = try s.add(gpa, @splat(0), 0);
     const leader = c.clear + c.leader * (c.high - c.clear);
     while (s.at.items[top][1] < leader) {
-        way = unit(way + p.stray(0.09) + V{ 0, 0.12, 0 });
+        way = unit(way + p.stray(c.wander) + V{ 0, 0.12, 0 });
         top = try s.add(gpa, s.at.items[top] + way * splat(step), top);
     }
     var turn = p.between(0, std.math.tau);

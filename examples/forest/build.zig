@@ -33,13 +33,14 @@ pub fn build(b: *std.Build) void {
     const undergrowth = [_][]const u8{ "burdock", "thicket", "strapleaf", "mugwort", "cushion", "elder" };
     // The meadow's flowers and seed heads, modelled by tools/meadow_plants.py.
     const meadow = [_][]const u8{ "meadow_foxtail", "meadow_bloom", "meadow_lily", "meadow_buttercup", "meadow_panicle" };
-    const count = base.len + 2 + @as(usize, @intFromBool(mixed)) + @as(usize, if (reference) 24 else 0);
+    const count = base.len + 2 + @as(usize, @intFromBool(mixed or assets == null)) + @as(usize, if (reference) 24 else 0);
     const all = b.allocator.alloc(bagel.MeshSource, count + extra.len + undergrowth.len + 1 + meadow.len) catch @panic("OOM");
     var meshes = all[0..count];
     @memcpy(meshes[0..base.len], base);
     meshes[base.len] = standIn(b, "fern", "../plants/plants/fern.zig", 25_000);
     meshes[base.len + 1] = stand_in_meshes[3];
     meshes[base.len + 1].name = "stump";
+    if (assets == null) meshes[base.len + 2] = standIn(b, "tall_tree", "plants/tall_tree.zig", 100_000);
     if (assets) |root| {
         if (mixed) meshes[base.len + 2] = .{ .name = "beech", .source = need(b, root, beech), .wood_error = 3, .foliage_error = 2, .max_texture_size = 2048 };
         const fern = "polyhaven/models/fern_02/fern_02_2k.gltf";
@@ -142,7 +143,7 @@ pub fn build(b: *std.Build) void {
     }
     // Baked here, since the world bake reads the trees' and shrubs' voxel forms for the canopy.
     const blobs = bagel.bakeMeshes(b, meshes);
-    const world = worldBake(b, tests, blobs.desktop, reference);
+    const world = worldBake(b, tests, blobs.desktop, reference, assets == null);
     const desktop_world = world.generate(b, world.size)[1];
     // The browser holds its whole world in memory.
     var browser = world;
@@ -364,12 +365,12 @@ fn need(b: *std.Build, root: []const u8, file: []const u8) std.Build.LazyPath {
 /// both of that seed, with canopy maps from the voxel forms of `blobs`, the meshes' in `stand_in_meshes`'s order.
 /// `zig build test` runs the tool's tests in Debug and ReleaseFast and `water_check` over the game's worlds, and
 /// `zig build world-pictures -- <folder> [--seed N] [--size metres]` draws trial pictures.
-fn worldBake(b: *std.Build, tests: *std.Build.Step, blobs: []const std.Build.LazyPath, reference: bool) WorldBake {
+fn worldBake(b: *std.Build, tests: *std.Build.Step, blobs: []const std.Build.LazyPath, reference: bool, tall: bool) WorldBake {
     const seed = b.option(u32, "world-seed", "Seed of the generated world (default 1)") orelse 1;
     const size = b.option(u32, "world-size", "Desktop world side in metres (default 8192)") orelse 8192;
     const format = bagel.worldFormatModule(b);
     const imports: []const std.Build.Module.Import = &.{ .{ .name = "world_format", .module = format }, .{ .name = "baked", .module = bagel.bakedFormatModule(b) } };
-    const bake: WorldBake = .{ .reference = reference, .size = size, .trees = b.option(u32, "trees", "Exact desktop tree count, subject to spacing"), .seed = seed, .blobs = blobs, .tool = b.addExecutable(.{ .name = "world", .root_module = b.createModule(.{
+    const bake: WorldBake = .{ .reference = reference, .tall = tall, .size = size, .trees = b.option(u32, "trees", "Exact desktop tree count, subject to spacing"), .seed = seed, .blobs = blobs, .tool = b.addExecutable(.{ .name = "world", .root_module = b.createModule(.{
         .root_source_file = b.path("tools/world/main.zig"),
         .target = b.graph.host,
         .optimize = .ReleaseFast,
@@ -404,6 +405,8 @@ fn worldBake(b: *std.Build, tests: *std.Build.Step, blobs: []const std.Build.Laz
 
 const WorldBake = struct {
     reference: bool,
+    /// Whether the seventh mesh is the wood's own look of the first, or a scanned beech.
+    tall: bool,
     size: u32,
     trees: ?u32,
     seed: u32,
@@ -415,7 +418,7 @@ const WorldBake = struct {
 
     /// The world's kinds in its canopy, each with its mesh's index in `blobs`: not shrubs and rocks, which instances
     /// beyond the hand-over draw at under a pixel, so in the canopy would cover meadows as forest.
-    const canopy_kinds = [_]struct { []const u8, usize }{ .{ "broadleaf", 0 }, .{ "conifer", 1 }, .{ "beech", 6 }, .{ "birch", 7 }, .{ "pasture_oak", 8 }, .{ "field_beech", 11 }, .{ "alder", 26 }, .{ "dome_tree", 27 }, .{ "layered_tree", 28 }, .{ "airy_tree", 29 }, .{ "bush_tree", 30 } };
+    const canopy_kinds = [_]struct { []const u8, usize }{ .{ "broadleaf", 0 }, .{ "conifer", 1 }, .{ "beech", 6 }, .{ "tall_tree", 6 }, .{ "birch", 7 }, .{ "pasture_oak", 8 }, .{ "field_beech", 11 }, .{ "alder", 26 }, .{ "dome_tree", 27 }, .{ "layered_tree", 28 }, .{ "airy_tree", 29 }, .{ "bush_tree", 30 } };
 
     /// Generates a world `size` metres a side; returns the step and the folder.
     fn generate(w: WorldBake, b: *std.Build, size: u32) struct { *std.Build.Step.Run, std.Build.LazyPath } {
@@ -425,7 +428,7 @@ const WorldBake = struct {
         if (w.reference) run.addArgs(&.{ "--reference", "1" });
         if (w.trees) |trees| run.addArgs(&.{ "--trees", b.fmt("{d}", .{trees}) });
         for (canopy_kinds) |k| {
-            if (k[1] >= w.blobs.len) continue;
+            if (k[1] >= w.blobs.len or w.tall != std.mem.eql(u8, k[0], "tall_tree") and k[1] == 6) continue;
             run.addArg("--voxels");
             run.addPrefixedFileArg(b.fmt("{s}=", .{k[0]}), w.blobs[k[1]]);
         }
