@@ -286,6 +286,77 @@ float3 clouds(float3 ray,float3 skyColour) {
     return lerp(skyColour*float3(0.42,1.15,1.63),lit,cloud*0.54)+sky.sun_illuminance.rgb*(0.12*pow(forward,85)+3*pow(forward,650));
 }
 
+/// How much of a place the liquid's cells fill with falling water, 0 to 1. It thins as it speeds up, and spreads.
+float filled(float3 q) {
+    float3 uv=jetUv(b,q);
+    if(any(uv<0.004) || any(uv>0.996)) return 0;
+    float speed=sqrt(b.pool.y*b.pool.y+19.62*max(q.y,0));
+    return liquid.SampleLevel(linearClamp,uv,0).w/(0.35+5*b.pool.y/speed);
+}
+
+/// Rounded lumps that fall with the water, `size` metres to the largest three. What left the lip together stays together,
+/// so a lump is drawn out as it speeds up; twice as fast, and two have taken its place.
+float lumps(float3 q,float size) {
+    float age=sqrt(max(q.y,0)/4.905);
+    float k=log2(length(float2(b.pool.y,9.81*age)));
+    float octave=floor(k), f=smoothstep(0,1,k-octave);
+    float3 p=float3(q.x/size+0.37*octave,(b.pool.z-age)*exp2(octave)/(2.3*size),(q.z-b.pool.y*age)/size);
+    float a=billow(p), c=billow(float3(p.x+0.37,2*p.y,p.z));
+    // Two that do not agree average out: their contrast given back.
+    return saturate(0.5+(lerp(a,c,f)-0.5)/sqrt(f*f+(1-f)*(1-f)));
+}
+
+/// The falling water along a ray up to `end` metres: light and what is seen through it, and where it is.
+float4 falling(float3 ray,float end,out float seen) {
+    float3 origin=view.eye.xyz;
+    seen=0;
+    float3 total=0;
+    float tr=1;
+    float t=0;
+    float3 sunlight=sky.sun_illuminance.rgb/PI, skylight=skyIrradiance(float3(0,1,0))/PI;
+    if(ray.y>0) end=min(end,(b.rim.w+1.4-origin.y)/ray.y);
+    [loop] for(int i=0;i<110 && t<end && tr>0.02;i++) {
+        float3 p=origin+t*ray;
+        float3 q=toJet(b,p);
+        float age=sqrt(max(q.y,0)/4.905);
+        // Clear of what falls: on to where it could begin.
+        float clear=q.z-(1.5*b.pool.y*age+2.2);
+        if(clear>0.5) { t+=0.7*clear; continue; }
+        if(q.z<-1.7) { if(t>2) break; t+=0.5; continue; }
+        float body=filled(q);
+        float step=max(0.13,0.0055*t)*lerp(2.6,1,saturate(3*body));
+        if(body>0.02) {
+            float lump=0.62*lumps(q,4.5)+0.38*lumps(q,1.35);
+            float wear=lerp(0.12,0.85,smoothstep(0.05,1.1,age));
+            float dense=saturate((body-wear*(1-lump))/0.55);
+            if(dense>0.004) {
+                float2 n=normalize(p.xz-b.rim.xy);
+                float3 light=float3(dot(b.sun.xz,float2(n.y,-n.x)),-b.sun.y,-dot(b.sun.xz,n));
+                float depth=0;
+                float before=0;
+                [unroll] for(int k=0;k<4;k++) {
+                    float s=0.4*exp2(float(k));
+                    depth+=saturate(filled(q+light*s))*(s-before);
+                    before=s;
+                }
+                float beside=0.62*lumps(q+0.45*light,4.5)+0.38*lumps(q+0.2*light,1.35);
+                depth=1.5*depth+3.2*max(0,wear*(beside-lump)+0.10);
+                float open=exp(-1.3*saturate(filled(q+float3(0,-0.4,0.9))));
+                float direct=0.62*exp(-depth)+0.26*exp(-0.35*depth)+0.12*exp(-0.1*depth);
+                float3 tint=pow(float3(0.72,0.95,0.93),1+2.2*(1-direct)*(1-0.5*open));
+                float3 lit=tint*(sunlight*direct+skylight*open*lerp(0.45,1,lump));
+                float alpha=1-exp(-9*dense*step);
+                total+=tr*alpha*lit;
+                seen+=tr*alpha*t;
+                tr*=1-alpha;
+            }
+        }
+        t+=step;
+    }
+    seen=tr<0.995 ? seen/(1-tr) : 0;
+    return float4(total,tr);
+}
+
 struct Out { float4 colour:SV_Target; float depth:SV_Depth; };
 
 [shader("vertex")]
@@ -327,7 +398,20 @@ Out fs_main(float4 screen:SV_Position) {
         o.depth=poolZ;
         o.colour=float4(pool(origin+ray*distance,ray),2);
     } else if(o.depth==0) o.colour.rgb=clouds(ray,o.colour.rgb);
+#ifdef BODY
+    float at;
+    float4 body=falling(ray,view.near/max(1e-6,max(depth.Load(px),poolZ)*along),at);
+    o.colour=scene.Load(px);
+    o.depth=depth.Load(px);
+    if(poolZ>o.depth) { o.depth=poolZ; o.colour.rgb=pool(origin+ray*distance,ray); }
+    else if(o.depth==0) o.colour.rgb=clouds(ray,o.colour.rgb);
+    o.colour=float4(o.colour.rgb*body.a+body.rgb,2);
+    if(body.a<0.5) o.depth=view.near/max(view.near,at*along);
+#endif
     float4 fog=mist.SampleLevel(linearClamp,pixel/view.size,0);
+#ifdef NOFOG
+    fog=float4(0,0,0,1);
+#endif
     float3 incident=sky.sun_illuminance.rgb*0.118+skyIrradiance(float3(0,1,0))*0.31;
     float farMist=smoothstep(102,191,view.near/max(o.depth*along,0.00001))*smoothstep(-0.08,0.02,ray.y);
     o.colour.rgb=lerp(o.colour.rgb,incident*1.12,farMist*(1-smoothstep(0.04,0.22,ray.y))*0.65);

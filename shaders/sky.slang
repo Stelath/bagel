@@ -214,6 +214,18 @@ float3 applyHaze(float3 colour, float3 world_position) {
     return colour * haze.a + haze.rgb;
 }
 
+static const float BILLOWS = 40; // clouds.billow_side
+static const float BILLOW_SLICES = 36; // clouds.billow_slices
+
+/// The tiling volume of billows at `p`, in tiles: 0 between them to 1 in their middles, every value equally common.
+float billow(float3 p) {
+    float z = frac(p.y) * BILLOW_SLICES;
+    float slice = min(floor(z), BILLOW_SLICES - 1);
+    float2 cell = float2(fmod(slice, 6), floor(slice / 6)) * (BILLOWS + 2) + 1;
+    float2 v = sky_tables.SampleLevel(sky_sampler, (float2(1, CLOUD_ROW + 1) + cell + frac(p.xz) * BILLOWS) / float2(SKY_SIZE), 0).ba;
+    return lerp(v.x, v.y, z - slice);
+}
+
 #ifdef WEATHER
 /// The cloud layer (src/render/clouds.zig's map), fog and mist, in the variants built with WEATHER defined.
 
@@ -332,18 +344,6 @@ bool cloudSeen(float3 dir, out float cover, out float tau) {
 }
 
 #ifndef MEAN_CLOUDS
-static const float BILLOWS = 40; // clouds.billow_side
-static const float BILLOW_SLICES = 36; // clouds.billow_slices
-
-/// The tiling volume of billows at `p`, in tiles: 0 between them to 1 in their middles, every value equally common.
-float billow(float3 p) {
-    float z = frac(p.y) * BILLOW_SLICES;
-    float slice = min(floor(z), BILLOW_SLICES - 1);
-    float2 cell = float2(fmod(slice, 6), floor(slice / 6)) * (BILLOWS + 2) + 1;
-    float2 v = sky_tables.SampleLevel(sky_sampler, (float2(1, CLOUD_ROW + 1) + cell + frac(p.xz) * BILLOWS) / float2(SKY_SIZE), 0).ba;
-    return lerp(v.x, v.y, z - slice);
-}
-
 /// Cloud at `p`, xz in the map's metres and y in metres over the layer's base, 0 to 1. The map gives each cloud its
 /// footprint, which the shadows on the land share, and its height; billows round its sides, and with `fine` fray them.
 float cloudDensity(float3 p, bool fine) {
