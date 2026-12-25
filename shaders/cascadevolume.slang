@@ -19,9 +19,6 @@ Texture2D<float> grid;
 
 /// What one metre of water that fills its place dims.
 static const float THICK=9;
-/// What light keeps of itself each time it is thrown on: in water full of air, and where the fall has beaten none into it yet.
-static const float3 WHITE=float3(0.41,0.63,0.67);
-static const float3 CLEAR=float3(0.05,0.26,0.25);
 
 /// How much of the smallest lumps a pixel can show at this distance.
 static float fine=1;
@@ -39,7 +36,7 @@ float filled(float3 q) {
     float3 beside=float3(0.6/384,1.1/112,0);
     if(inside>0 && all(uv>0.004) && all(uv<0.996)) cells=0.5*(liquid.SampleLevel(linearClamp,uv+beside,0).w+liquid.SampleLevel(linearClamp,uv-beside,0).w)/(0.35+5*b.pool.y/length(float2(b.pool.y,9.81*age)));
     if(inside<1) {
-        float u=frac((q.x/b.rim.z+1.832596-b.grid.w)/(2*PI))*2*PI/ARC;
+        float u=frac((q.x/b.rim.z+b.arc.x-b.grid.w)/(2*PI))*2*PI/b.arc.y;
         if(u<1) {
             float4 field=river.SampleLevel(linearClamp,stripUv(u,clamp(32+127*age/b.grid.y,32,159)),0);
             float reach=0.5*field.x+0.35+0.55*age;
@@ -123,7 +120,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         float open=exp(-1.1*dense(q+float3(0,-0.5,0.7),other)-1.3*dense(q+float3(0,-1,2),other)-dense(q+float3(0,-1.5,4.5),other));
         open*=lerp(0.3,1,smoothstep(0.2,0.65,lump));
         // Out of a hollow light has been thrown on more often, and keeps more of the water's colour.
-        float3 keeps=lerp(CLEAR,WHITE,smoothstep(0.1,1.5,0.85*fallen(q)-0.1+1.8*(lump-0.5)+2*shelf(noise,wrap,q.x).y*exp(-1.5*fallen(q))));
+        float3 keeps=lerp(b.clear.rgb,b.foam.rgb,smoothstep(0.1,1.5,0.85*fallen(q)-0.1+1.8*(lump-0.5)+2*shelf(noise,wrap,q.x).y*exp(-1.5*fallen(q))));
         float3 lit=pow(keeps,1+1.2*(1-open*facing))*(sunny+skylight*(0.3+0.7*open));
         float alpha=1-exp(-THICK*here*step);
         total+=tr*alpha*lit;

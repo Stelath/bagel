@@ -56,18 +56,18 @@ float2 bentSun(float2 q) {
 
 float3 pool(float3 p,float3 ray) {
     float2 delta=p.xz-b.rim.xy;
-    float u=saturate((1.832596-atan2(delta.y,delta.x))/ARC);
+    float u=saturate((b.arc.x-atan2(delta.y,delta.x))/b.arc.y);
     float4 jet=river.SampleLevel(linearClamp,stripUv(u,159),0);
     float d=b.rim.z-b.grid.y*jet.y-length(delta);
     float row=clamp(160+d/0.9,160,222);
     float4 flow=river.SampleLevel(linearClamp,stripUv(u,row),0);
     float slope=(river.SampleLevel(linearClamp,stripUv(u,row+1),0).x-flow.x)/0.9;
-    float2 q=p.xz+radial(u)*b.pool.z*0.65;
+    float2 q=p.xz+radial(b,u)*b.pool.z*0.65;
     float4 a=rough(noise,wrap,q*0.64);
     float4 m=rough(noise,wrap,q*1.8+a.xy-b.pool.z*0.52);
     float4 n=rough(noise,wrap,q*5.3+m.zw);
     float4 fft=waves.SampleLevel(wrap,q/5,0);
-    float2 grad=0.09*fft.xy+0.27*a.xy+0.18*m.zw+0.09*n.yz+radial(u)*slope;
+    float2 grad=0.09*fft.xy+0.27*a.xy+0.18*m.zw+0.09*n.yz+radial(b,u)*slope;
     float3 normal=normalize(float3(grad.x,1,grad.y));
     float2 origin=bentSun(q);
     float2 dx=bentSun(q+float2(0.12,0))-origin;

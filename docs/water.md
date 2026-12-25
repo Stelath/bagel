@@ -58,7 +58,7 @@ The self-test (`--smoke`) checks the depth at first wetting, wind-aligned slope 
 
 ## Horseshoe waterfall
 
-A world with a large waterfall can use the plunge pool in place of the open sea and stream pass. Set the camera above the pool and inside the bend. The curved lip runs clockwise in the xz plane from 105 degrees to −180 degrees. Its opening faces the negative x axis. The game supplies the rock and vegetation.
+A world with a large waterfall can use the plunge pool in place of the open sea and stream pass. Set the camera above the pool and inside the bend. The curved lip starts at `from` degrees, counted from +x towards +z, and goes round the other way by `sweep` degrees: 105 and 285 unless the game says otherwise, a horseshoe open towards −x. `foam` and `clear` are the colours light takes on in the falling water, where it is full of air and where it is not yet. The game supplies the rock and vegetation.
 
 ```zig
 try app.setSea(.{

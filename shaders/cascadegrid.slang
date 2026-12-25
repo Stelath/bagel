@@ -21,7 +21,7 @@ Point vs_main(uint vid:SV_VertexID,uint iid:SV_InstanceID) {
     float u=float((iid%across)*16+vid%17)/(16*across);
     float row=float((iid/across)*16+vid/17);
     float2 offset=view.eye.xz-b.rim.xy;
-    float centre=saturate((1.832596-atan2(offset.y,offset.x))/ARC);
+    float centre=saturate((b.arc.x-atan2(offset.y,offset.x))/b.arc.y);
     float scale=0.76*saturate(length(offset)/b.rim.z);
     u-=scale*(sin(6.283185*(u-centre))+sin(6.283185*centre))/6.283185;
     float age=(row-16)/143*b.grid.y;
@@ -34,8 +34,8 @@ Point vs_main(uint vid:SV_VertexID,uint iid:SV_InstanceID) {
     field=0.46*field+0.27*sides;
     field.y=lerp(b.pool.y,field.y,0.74);
     float3 p=sheetPoint(b,u,max(0,age),field);
-    float2 n=radial(u);
-    float2 q=float2(u*b.rim.z*ARC,(age-b.pool.z)*b.pool.y);
+    float2 n=radial(b,u);
+    float2 q=float2(u*b.rim.z*b.arc.y,(age-b.pool.z)*b.pool.y);
     float4 coarse=rough(noise,wrap,q*0.75);
     float4 fine=rough(noise,wrap,q*2.1+coarse.xy);
     float spectrum=waves.SampleLevel(wrap,q/5,0).x;

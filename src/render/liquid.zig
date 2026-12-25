@@ -6,7 +6,7 @@ const Renderer = @import("renderer.zig").Renderer;
 const flow = @import("flow.zig");
 const R = gpu.Resource;
 
-const extent = [3]u32{ 384, 112, 56 };
+pub const extent = [3]u32{ 384, 112, 56 };
 const cells = extent[0] * extent[1] * extent[2];
 pub const parcels = 384 * 1024;
 /// Mirrored by shaders/cascade.slang's: in the jet's own coordinates, along the lip, down and inwards, and its weight; its

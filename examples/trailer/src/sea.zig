@@ -460,7 +460,7 @@ pub fn greatFalls(s: *Stage) !void {
         .{ .at = .{ 0, 4 * wide, 0 }, .pitch = -3.1, .yaw = 13, .roll = -4.4 },
         .{ .frame = 63, .at = .{ 4.6 * wide, 5.55 * wide, -9 * wide }, .pitch = -2.65, .yaw = 15, .roll = -3.5 },
     };
-    s.sea = .{ .level = -24 * wide, .swell = 0, .cascade = .{ .centre = .{ -73 * wide, -30 * wide }, .radius = 85 * wide, .crest = 10 * wide, .speed = 4.2 } };
+    s.sea = .{ .level = -24 * wide, .swell = 0, .cascade = .{ .centre = .{ -73 * wide, -30 * wide }, .radius = 85 * wide, .crest = 10 * wide, .speed = 4.2, .foam = .{ 0.41, 0.63, 0.67 }, .clear = .{ 0.05, 0.26, 0.25 } } };
     s.environment.exposure_compensation = 0.45;
     s.environment.lens.glare = 0.045;
     const Rim = struct {

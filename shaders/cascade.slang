@@ -4,6 +4,9 @@ struct Basin {
     float4 pool; // level, discharge speed, clock, dt
     float4 sun; // direction, reset
     float4 grid; // lots across, time to impact, cell width, liquid domain start angle
+    float4 arc; // where the rim starts and how far it goes round from there, clockwise from above, in radians
+    float4 foam; // what light keeps of itself each time it is thrown on, in water full of air
+    float4 clear; // and in water that the fall has beaten none into yet
 };
 struct Parcel {
     float4 at; // xyz, diameter in mm (negative for entrained air)
@@ -11,9 +14,8 @@ struct Parcel {
 };
 static const uint3 BOX = uint3(128,40,128);
 static const uint GLASS = 128*40*128*5;
-static const float ARC = 4.974188;
-float2 radial(float u) {
-    float a = 1.832596 - ARC*u;
+float2 radial(Basin b, float u) {
+    float a = b.arc.x - b.arc.y*u;
     return float2(cos(a),sin(a));
 }
 float2 stripUv(float u, float row) {
@@ -35,7 +37,7 @@ float4 eddy(Texture2D<float4> noise, SamplerState wrap, float3 q) {
     return lerp(rough(noise,wrap,uv),rough(noise,wrap,uv+float2(37,17)),f*f*(3-2*f));
 }
 float3 sheetPoint(Basin b, float u, float age, float4 field) {
-    float2 dir = radial(u);
+    float2 dir = radial(b,u);
     float r = b.rim.z - age*field.y - field.z;
     float y = b.rim.w - 4.905*age*age + (field.x-1)*0.42/(1+age);
     return float3(b.rim.x+r*dir.x,y,b.rim.y+r*dir.y);

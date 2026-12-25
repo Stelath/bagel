@@ -20,7 +20,7 @@ float4 neighbour(int2 c) {
 float4 evolve(int2 c) {
     float dt = b.pool.w;
     float u = (c.x+0.5)/1024;
-    float arc = u*ARC*b.rim.z;
+    float arc = u*b.arc.y*b.rim.z;
     bool start = b.sun.w>0;
     // Coalescing drops on the front element. Gravity drains larger beads faster.
     if (c.y>=224) {
@@ -43,7 +43,7 @@ float4 evolve(int2 c) {
     float t = b.pool.z;
     if(c.y<32) {
         // Hydrostatic pressure gradient over the uneven bed, with semi-Lagrangian velocity advection.
-        float2 cell = float2(ARC*b.rim.z/1024,0.45);
+        float2 cell = float2(b.arc.y*b.rim.z/1024,0.45);
         float2 p = float2(arc,c.y*cell.y-t*b.pool.y);
         float4 n = rough(noise,wrap,p*0.44) + 0.45*rough(noise,wrap,p*1.15);
         float4 surface=waves.SampleLevel(wrap,p*0.2,0);
@@ -84,12 +84,12 @@ float4 evolve(int2 c) {
     float dist = (c.y-160)*0.9;
     float4 jet = start ? float4(1-bed,b.pool.y,0,0.5) : sampleRow(u,159);
     float r = b.rim.z-b.grid.y*jet.y-dist;
-    float2 xz = b.rim.xy + r*radial(u);
+    float2 xz = b.rim.xy + r*radial(b,u);
     float4 below = air.SampleLevel(linearClamp,airUv(b,float3(xz.x,b.pool.x-0.6*b.grid.z,xz.y)),0);
     float power = jet.x*jet.y/b.pool.y;
     float impact = exp(-dist*dist*0.06)*power;
     float4 n = rough(noise,wrap,float2(arc,dist-4*t)*0.33);
-    float velocity = 3.4*power*exp(-dist*0.085) + n.y-dot(below.xz,radial(u))*0.18;
+    float velocity = 3.4*power*exp(-dist*0.085) + n.y-dot(below.xz,radial(b,u))*0.18;
     if(start) return float4(n.z*0.3,velocity,impact,power*exp(-0.13*dist));
     float4 s = sampleRow(u+0.001*n.x*dt,clamp(c.y-velocity*dt/0.9,160,223));
     float4 back = sampleRow(u,max(160,c.y-1)), front = sampleRow(u,min(223,c.y+1));

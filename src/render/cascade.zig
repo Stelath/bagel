@@ -9,19 +9,37 @@ const flow = @import("flow.zig");
 const compute = flow.compute;
 
 pub const Settings = struct {
-    /// Centre (x,z), lip radius and elevation in metres. The opening faces -x.
+    /// Centre (x,z), lip radius and elevation in metres.
     centre: [2]f32,
     radius: f32,
     crest: f32,
+    /// Where the lip starts, in degrees from +x towards +z, and how far it goes round from there the other way.
+    from: f32 = 105,
+    sweep: f32 = 285,
     /// River velocity in metres per second.
     speed: f32,
+    /// What light keeps of itself each time the falling water throws it on: full of air, and before the fall has beaten any
+    /// into it.
+    foam: [3]f32 = .{ 0.6, 0.74, 0.76 },
+    clear: [3]f32 = .{ 0.05, 0.22, 0.24 },
 
     pub fn flight(c: Settings, level: f32) !f32 {
-        for (c.centre ++ [_]f32{ c.radius, c.crest, c.speed, level }) |x| if (!std.math.isFinite(x)) return error.InvalidCascade;
-        if (c.crest <= level or c.speed <= 0) return error.InvalidCascade;
+        for (c.centre ++ [_]f32{ c.radius, c.crest, c.from, c.speed, level }) |x| if (!std.math.isFinite(x)) return error.InvalidCascade;
+        for (c.foam ++ c.clear) |x| if (!(x >= 0 and x <= 1)) return error.InvalidCascade;
+        if (c.crest <= level or c.speed <= 0 or !(c.sweep > 0 and c.sweep <= 360)) return error.InvalidCascade;
         const seconds = @sqrt(2 * (c.crest - level) / 9.81);
         if (!(c.radius > c.speed * seconds)) return error.InvalidCascade;
         return seconds;
+    }
+
+    /// The angle at which the simulated water starts, for a viewer at (x,z): a little before them, and all of it on the rim.
+    fn begins(c: Settings, eye: [2]f32, level: f32, seconds: f32) f32 {
+        const from = std.math.degreesToRadians(c.from);
+        const sweep = std.math.degreesToRadians(c.sweep);
+        const across = @as(f32, @floatFromInt(@import("liquid.zig").extent[0])) * @max(0.16, (c.crest - level) / 96, c.speed * seconds / 34) / c.radius;
+        var along = @mod(from - std.math.atan2(eye[1] - c.centre[1], eye[0] - c.centre[0]), std.math.tau);
+        if (along > (sweep + std.math.tau) / 2) along -= std.math.tau; // nearer the start than the end
+        return from - std.math.clamp(along - 0.18, 0, @max(0, sweep - across));
     }
 };
 
@@ -33,11 +51,28 @@ test "a cascade lands inside the rim before opposing jets cross" {
     try std.testing.expectError(error.InvalidCascade, c.flight(std.math.nan(f32)));
 }
 
+test "the simulated water starts before the viewer and stays on the rim" {
+    const c: Settings = .{ .centre = .{ 0, 0 }, .crest = 16, .radius = 136, .speed = 4.2, .from = 90, .sweep = 180 };
+    const seconds = try c.flight(-38);
+    const at = struct {
+        fn at(s: Settings, t: f32, degrees: f32) f32 {
+            const a = std.math.degreesToRadians(degrees);
+            return std.math.radiansToDegrees(s.begins(.{ @cos(a), @sin(a) }, -38, t));
+        }
+    }.at;
+    try std.testing.expectApproxEqAbs(@as(f32, 20 + 0.18 * std.math.deg_per_rad), at(c, seconds, 20), 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 90), at(c, seconds, 100), 0.01); // off its start
+    try std.testing.expect(at(c, seconds, -100) < 10 and at(c, seconds, -100) > -90); // off its end: all of it still fits
+}
+
 pub const Uniform = extern struct {
     rim: [4]f32,
     pool: [4]f32,
     sun: [4]f32,
     grid: [4]f32,
+    arc: [4]f32,
+    foam: [4]f32,
+    clear: [4]f32,
 };
 const particles = 65536;
 const cells = 128 * 40 * 128;
@@ -194,12 +229,16 @@ pub const Cascade = struct {
         d.writeBuffer(sea.args, 0, std.mem.asBytes(&[5]u32{ 6 * 16 * 16, across * 10, 0, 0, 0 }));
         const dt: f32 = @floatCast(std.math.clamp(seconds - self.last, 0, 0.05));
         const reset = self.fresh or seconds < self.last or seconds - self.last > 0.25;
-        if (reset) self.origin = std.math.clamp(std.math.atan2(eye[2] - c.centre[1], eye[0] - c.centre[0]) + 0.18, -1.2, 1.83);
+        const flight = try c.flight(level);
+        if (reset) self.origin = c.begins(.{ eye[0], eye[2] }, level, flight);
         const u: Uniform = .{
             .rim = c.centre ++ .{ c.radius, c.crest },
             .pool = .{ level, c.speed, @floatCast(@mod(seconds, 4096)), dt },
             .sun = .{ sun[0], sun[1], sun[2], if (reset) 1 else 0 },
-            .grid = .{ @floatFromInt(across), try c.flight(level), @max(1, c.radius / 58, (c.crest - level + 6) / 36), self.origin },
+            .grid = .{ @floatFromInt(across), flight, @max(1, c.radius / 58, (c.crest - level + 6) / 36), self.origin },
+            .arc = .{ std.math.degreesToRadians(c.from), std.math.degreesToRadians(c.sweep), 0, 0 },
+            .foam = c.foam ++ .{0},
+            .clear = c.clear ++ .{0},
         };
         d.writeBuffer(self.uniform, 0, std.mem.asBytes(&u));
         self.last = seconds;

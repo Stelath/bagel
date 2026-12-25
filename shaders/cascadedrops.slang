@@ -39,7 +39,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         }
         float size=clamp(-0.75*log(max(0.0001,hash01(seed,3))),0.02,5);
         float2 h=float2(hash01(seed,4),hash01(seed,5))-0.5;
-        float2 v=-(jet.y+1.5*chance)*radial(u)+h*4;
+        float2 v=-(jet.y+1.5*chance)*radial(b,u)+h*4;
         p.at=float4(pos,size);
         p.velocity=float4(v.x,-9.81*age+h.y*3,v.y,3);
         if(hash01(seed,6)>chance*clamp(75/max(1,length(pos-view.eye.xyz)),0.24,1)) p.velocity.w=0;
@@ -76,7 +76,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         if(pos.y+v.y*dt<=b.pool.x) {
             if(hash01(seed,7)<0.35 && v.y< -3) {
                 v.y=-v.y*0.48;
-                v.xz-=radial(saturate((1.832596-atan2(pos.z-b.rim.y,pos.x-b.rim.x))/ARC))*3;
+                v.xz-=radial(b,saturate((b.arc.x-atan2(pos.z-b.rim.y,pos.x-b.rim.x))/b.arc.y))*3;
                 p.at.w*=0.65;
             } else {
                 p.at.w=-diameter;

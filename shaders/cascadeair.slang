@@ -27,8 +27,10 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     float high=b.rim.w-b.pool.x;
     bool start=b.sun.w>0;
     float dt=b.pool.w;
-    float sector=smoothstep(-0.35,-0.15,dir.x)+(1-smoothstep(-0.15,0.05,dir.y));
-    float hit=exp(-d*d/28)*saturate(sector);
+    // Where the rim ends, so does its spray.
+    float along=frac((b.arc.x-atan2(dir.y,dir.x))/6.283185)*6.283185;
+    float wall=1-smoothstep(0,0.3,along>b.arc.y ? min(along-b.arc.y,6.283185-along) : 0);
+    float hit=exp(-d*d/28)*wall;
     float t=b.pool.z;
     float3 q=p+float3(-0.82,3.8,0.57)*t;
     float4 n=eddy(noise,wrap,q*0.096);
@@ -37,16 +39,15 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     float fall=max(high-h,0);
     float gap=b.rim.z-radius-b.pool.y*sqrt(2*fall/9.81);
     float core=exp(-0.027*gap*gap);
-    float wall=saturate(sector);
     float turn=exp(-0.13*max(0,h));
     float2 inward=-(1.4+5*turn+1.6*n.x)*dir;
     float up=-(2.7+6.2*core+2.2*m.y)*(1-turn)+1.2*turn;
     float3 target=float3(inward.x,up,inward.y)+3*n.yzw+1.8*m.xyz;
-    // Spray stands before the fall as a bank, highest at the head of the bend, where the fall throws up spray from three
-    // sides, and thins out over the pool. The grid carries it on, and what lands replenishes it.
+    // Spray stands before the fall as a bank and thins out over the pool. The grid carries it on, and what lands
+    // replenishes it.
     float4 roll=eddy(noise,wrap,0.024*q+0.3*n.yzw);
     float away=saturate((d+6+24*roll.w)/125);
-    float top=high*(lerp(0.75,1.12,smoothstep(0,0.6,-dir.y))+0.30*roll.x+0.10*n.x)*(1-away*away);
+    float top=high*(0.92+0.30*roll.x+0.10*n.x)*(1-away*away);
     float source=0.33*(1-0.5*away)*wall*smoothstep(0,1,1-max(h,0)/max(top,1))*smoothstep(-9,-2,d)*(1-smoothstep(0.5,1,away));
     source=max(source,0.3*hit*smoothstep(0,5,10+6*m.y-h));
     if(c.y<4) {
