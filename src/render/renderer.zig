@@ -1579,8 +1579,9 @@ pub const Renderer = struct {
         const s = self.stream.?;
         const all = self.materialResources(s);
         return .{
-            .{ .texture = depth },    .{ .texture = ids },     .{ .buffer = s.instances }, .{ .buffer = s.clusters },  .{ .buffer = s.draws },
-            .{ .buffer = s.indices }, .{ .buffer = s.vertices }, .{ .buffer = s.materials }, all[0], all[1], all[2], all[3], all[all.len - 1],
+            .{ .texture = depth },    .{ .texture = ids },       .{ .buffer = s.instances }, .{ .buffer = s.clusters }, .{ .buffer = s.draws },
+            .{ .buffer = s.indices }, .{ .buffer = s.vertices }, .{ .buffer = s.materials }, all[0],                    all[1],
+            all[2],                   all[3],                    all[all.len - 1],
         };
     }
 
