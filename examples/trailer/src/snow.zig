@@ -469,20 +469,20 @@ const Tow = struct {
         last = t;
         const z = -pace * t;
         const way: V = .{ 0, 0, -30 * pace };
-        // A blade that sheds to the left, as far ahead as loose snow gives way, and the tube he sits on.
+        // A blade that sheds to the left, as far ahead as loose snow gives way, and the tube he sits on, which skims it.
         s.app.setSolids(&.{
-            .{ .at = on(-2.4, z - 8.5) + V{ 0, 0.03, 0 }, .half = .{ 0.5, 0.15, 0.05 }, .turn = turned(-35, 0, 0), .velocity = way },
-            .{ .at = on(0, z - 0.9) + V{ 0, 0.02, 0 }, .half = .{ 0.4, 0.09, 0.5 }, .velocity = way },
+            .{ .at = on(-3.6, z - 8.5) + V{ 0, 0.03, 0 }, .half = .{ 0.36, 0.13, 0.05 }, .turn = turned(40, 0, 0), .velocity = way },
+            .{ .at = on(0, z - 0.5) + V{ 0, 0.08, 0 }, .half = .{ 0.4, 0.09, 0.5 }, .velocity = way },
         });
-        // Beyond that the same is thrown from the air, by the machine that tows.
-        for ([_]f32{ 1400, 7000, 90 }, 0..) |many, kind| s.app.throwGrains(.{ .kind = @intCast(kind), .count = @intFromFloat(many * frames), .at = on(-2.6, z - 24), .along = .{ 0.4, 0, 0.3 }, .round = 0.15, .moved = .{ 0, 0, -pace * frames }, .velocity = .{ -2.5, 6.5, -6 }, .scatter = 2.5, .size = sizes[kind], .uneven = 0.8 });
+        // Most of the wall is dust, and that is thrown from the air: by the blade, and far beyond it by the machine that tows.
+        for ([_]f32{ 8.5, 24 }, [_][3]f32{ .{ 1500, 2500, 0 }, .{ 2500, 7000, 40 } }) |ahead, lots| for (lots, 0..) |many, kind| if (many > 0) s.app.throwGrains(.{ .kind = @intCast(kind), .count = @intFromFloat(many * frames), .at = on(-3.6, z - ahead), .along = .{ 0.4, 0, 0.3 }, .round = 0.15, .moved = .{ 0, 0, -pace * frames }, .velocity = .{ -5, 6, -5 }, .scatter = 2.5, .size = sizes[kind], .uneven = 0.8 });
     }
 };
 
 // Towed over a snowfield, the cloud his runners throw up standing between him and the sun.
 pub fn snowTow(s: *Stage) !void {
-    s.sun(-32, 24, .clear);
-    if (try alps(s, -2076, 3450 + 62, 20)) |spot| {
+    s.sun(-45, 15, .{ .cirrus = 0.4, .cirrus_cover = 0.3, .wind_speed = 1.5, .wind_direction = std.math.pi });
+    if (try alps(s, -2086, 3440, 120)) |spot| {
         const keys = try s.a.alloc(stage.Key, 32);
         for (keys, 0..) |*k, i| {
             const f = 3 * @as(f32, @floatFromInt(i)) - 60;
@@ -496,8 +496,14 @@ pub fn snowTow(s: *Stage) !void {
         Tow.last = -std.math.inf(f32);
         s.move = Tow.move;
         s.bounce = true;
+        s.environment.exposure += 0.35;
+        s.environment.grade.saturation = 1.5;
+        s.environment.grade.slope = @splat(1.08);
+        s.environment.grade.power = @splat(1.45);
         _ = try wears(s, .pine, null, 0);
         s.lean = turned(0, 48, 0); // he sits, his legs ahead of him
+        const worn = s.parts.items[s.parts.items.len - 3 ..];
+        for (worn, [_]V{ .{ 0, 0.12, -0.06 }, .{ 0.12, 0.10, -0.10 }, .{ -0.12, 0.10, -0.10 } }) |*p, by| p.from.position = @as(V, p.from.position) + by;
         try tube(s);
         return;
     }
@@ -528,7 +534,7 @@ fn sled(s: *Stage) !void {
 
 fn tube(s: *Stage) !void {
     var ring = s.shape();
-    try ring.ring(.{ 0, -0.62, -0.92 }, .{ 0, 1, 0 }, 0.31, 0.13);
+    try ring.ring(.{ 0, -0.86, -0.72 }, .{ 0, 1, 0 }, 0.42, 0.15);
     var line = s.shape();
     try line.tube(&.{ .{ 0, -0.5, -1.3 }, .{ 0, -0.6, -8 }, .{ 0, -0.25, -15 } }, &.{0.012});
     try s.hold(kit.black, line);
