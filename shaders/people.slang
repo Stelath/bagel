@@ -1,5 +1,5 @@
 // People: skin and hair, over any other surface part. Skin shines in two lobes and keeps its light apart from its shine
-// (`shine`, in the scene's alpha), for shaders/skin.slang to spread under it afterwards; where the mask says it is thin, as
+// (in the scene's alpha), for shaders/skin.slang to spread under it afterwards; where the mask says it is thin, as
 // an ear, the sun comes through. Hair is lit along itself. All else is as `Layered` has it.
 import shared;
 import sky;
@@ -41,7 +41,8 @@ struct People<Base : ISurface> : ISurface {
         }
     }
 
-    override static float apart() { return is_skin ? 2 + mirrored : 1; }
+    /// Under 1: to the anti-aliasing more than that is water, or blurred.
+    override static float apart() { return is_skin ? 1 / (2 + mirrored) : 1; }
 
     override static bool lightBehind(Surface s) { return is_hair || (is_skin ? thin > 0 : Layered<Base>.lightBehind(s)); }
 
@@ -113,7 +114,8 @@ float3 glint(Surface s, float3 v) {
     }
     float much = length(way);
     if (much < 0.05) return 0;
-    float inside = smoothstep(0.95, 0.985, dot(reflect(-v, film), normalize(way / much + 1.2 * v)));
+    // On the cornea alone, whose iris is painted rough: the white is too flat to show the light as small.
+    float inside = smoothstep(0.5, 0.6, s.roughness) * smoothstep(0.95, 0.985, dot(reflect(-v, film), normalize(way / much + 1.8 * v)));
     // The light spread over that part of the sphere.
     return found.rgb * much * inside / 0.2;
 }

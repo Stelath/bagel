@@ -135,7 +135,8 @@ pub const Body = struct {
 /// About its middle, looking along z: how far its outside is from there at angles of 0 to 90 degrees from that way.
 pub const Eye = struct { middle: V, outside: [91]f32, iris: f32 };
 
-pub fn shape(gpa: std.mem.Allocator, body: Npz, head: Npz, numbers: [head_numbers]f32) !Body {
+/// `open` is how far the lids are, 0 as half asleep and 1 as in surprise.
+pub fn shape(gpa: std.mem.Allocator, body: Npz, head: Npz, numbers: [head_numbers]f32, open: f32) !Body {
     // shortcut: everybody has the model's middle body, until bodies are varied too.
     const rest_of_body = try body.array(f32, "template_vertex_positions");
     const points = try gpa.alloc(V, body_vertices);
@@ -148,6 +149,12 @@ pub fn shape(gpa: std.mem.Allocator, body: Npz, head: Npz, numbers: [head_number
         for (numbers, 0..) |n, k| for (faces, 0..) |*p, i| {
             p.* += splatted(n, basis[(k * head_vertices + i) * 3 ..][0..3].*);
         };
+        // Of the ways the model has a face move, those that open and close each eye.
+        const moves = try head.array(f32, "expression_basis");
+        for ([_][]const u8{ "left_eye_region_001", "right_eye_region_001" }) |name| {
+            const k = try head.row("expression_names", moves.len / (head_vertices * 3), name);
+            for (faces, 0..) |*p, i| p.* += splatted(open, moves[(k * head_vertices + i) * 3 ..][0..3].*);
+        }
     }
     const quads = std.mem.bytesAsSlice([4]u32, std.mem.sliceAsBytes(try body.array(i32, "quads")));
     const uvs = std.mem.bytesAsSlice([4][2]f32, std.mem.sliceAsBytes(try body.array(f32, "quad_uvs")));

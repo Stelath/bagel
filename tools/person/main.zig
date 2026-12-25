@@ -29,7 +29,7 @@ pub fn main(init: std.process.Init) !void {
     for (&draw) |*x| x.* = look.character * std.math.clamp(luck.floatNorm(f32), -2.5, 2.5);
     const a = look.ancestry;
     const numbers = try person.model.sample(try .read(gpa, io, from, "gnm-sampler/identity_decoder_model.npz"), draw, .{ .female = 1 - look.sex, .middle_eastern = a.middle_eastern, .asian = a.asian, .white = a.white, .black = a.black });
-    var body = try person.model.shape(gpa, try .read(gpa, io, from, "gnm-v4/gnm_body.npz"), try .read(gpa, io, from, "gnm-v4/gnm_head.npz"), numbers);
+    var body = try person.model.shape(gpa, try .read(gpa, io, from, "gnm-v4/gnm_body.npz"), try .read(gpa, io, from, "gnm-v4/gnm_head.npz"), numbers, look.eyes.open);
 
     // They stand on 0.
     var floor: f32 = 9;

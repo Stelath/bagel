@@ -41,6 +41,8 @@ pub const Look = struct {
         freckles: f32 = 0,
     };
     pub const Eyes = struct {
+        /// How far the lids are open: 0 half asleep, 1 surprised.
+        open: f32 = 0.6,
         /// The middle of the iris and its rim, linear.
         inner: [3]f32 = .{ 0.17, 0.082, 0.026 },
         outer: [3]f32 = .{ 0.075, 0.040, 0.017 },

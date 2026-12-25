@@ -123,7 +123,7 @@ pub const Grower = struct {
     }
 
     pub fn head(g: Grower) !void {
-        try g.strew(1_300_000, struct {
+        try g.strew(850_000, struct {
             fn f(x: skin.Growth) f32 {
                 return x.scalp * (0.4 + 0.6 * x.scalp);
             }
@@ -170,7 +170,8 @@ pub const Grower = struct {
             const t = @as(f32, @floatFromInt(i)) / (points.len - 1);
             p.* += flat * splat(t * @sqrt(t));
         }
-        try g.ribbon(&points, 0.00017 + 0.00004 * much, x.n, 0.45);
+        // Fewer than there are, and wider by as much.
+        try g.ribbon(&points, 0.00020 + 0.00005 * much, x.n, 0.45);
     }
 
     fn stubble(g: Grower, x: surface.Place, much: f32) !void {

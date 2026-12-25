@@ -406,7 +406,8 @@ interface ISurface {
     /// How many metres of itself the sun shines through at `s` before it counts as shaded by them.
     static float sunReach(Surface s) { return 0; }
 
-    /// What the camera's scene keeps in its alpha, asked once `s` is lit: 1, or more for a package's own passes.
+    /// What the camera's scene keeps in its alpha, asked once it is lit: 1, or less but above 0
+    /// for a package's own passes. More would tell the anti-aliasing that it is water, or blurred.
     static float apart() { return 1; }
 
     /// To one light, asked only where the surface faces it or `lightBehind` says so.

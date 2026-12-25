@@ -1,6 +1,6 @@
 // Light under skin, after the resolve. `fs_light` takes from each pixel of skin its shine and its colour, which leaves the
 // light that fell on it; `fs_spread` gathers that light from about each pixel as far as skin carries it, further the redder,
-// and adds what this changes. A pixel is skin where the scene's alpha is 2 and more, by its shine (shaders/people.slang).
+// and adds what this changes. A pixel is skin where the scene's alpha is 1/2 and less, by its shine (shaders/people.slang).
 // The profile is Burley's (Christensen and Burley 2015), gathered over distances in space, not on the picture.
 import shared;
 import fromdepth;
@@ -51,9 +51,9 @@ float4 skinAt(float2 position) {
 [shader("fragment")]
 float4 fs_light(float4 position : SV_Position) : SV_Target {
     float4 s = picture.Load(int3(int2(position.xy), 0));
-    if (s.a < 2) discard;
+    if (s.a <= 0 || s.a > 0.5) discard;
     float4 skin = skinAt(position.xy);
-    return float4(max(s.rgb - (s.a - 2), 0) / skin.rgb, skin.a);
+    return float4(max(s.rgb - (1 / s.a - 2), 0) / skin.rgb, skin.a);
 }
 
 static const uint TAPS = 20;
