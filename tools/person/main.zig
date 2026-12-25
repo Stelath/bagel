@@ -118,7 +118,7 @@ fn shirt(gpa: std.mem.Allocator, all: Surface, eyes: V) !Surface {
         // A ribbed band, thicker than the rest, turned in at its edge; folds hang from the shoulders.
         const band = vec.smooth(0.021, 0.018, d);
         const fold = vec.noise(.{ p.*[0] * 22, p.*[1] * 7, p.*[2] * 22 }, seed + 500) * vec.smooth(0.03, 0.12, d);
-        p.* += n * vec.splat((0.0042 + 0.0014 * band + 0.004 * @max(fold, -0.5)) * (0.35 + 0.65 * vec.smooth(-0.001, 0.003, d)));
+        p.* += n * vec.splat((0.0042 + 0.0014 * band + 0.004 * @max(fold, -0.5)) * (0.12 + 0.88 * vec.smooth(-0.001, 0.003, d)));
     }
     s.normals = &.{};
     try s.findNormals(gpa);
