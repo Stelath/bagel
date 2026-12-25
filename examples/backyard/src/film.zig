@@ -29,6 +29,7 @@ pub fn seconds() f32 {
 
 /// Between the frames on either side of `time`.
 pub fn at(time: f32) Moment {
+    if (moments.len == 0) return std.mem.zeroes(Moment);
     const t = std.math.clamp(time * rate, 0, @as(f32, @floatFromInt(moments.len - 1)));
     const i: usize = @intFromFloat(t);
     return blend(moments[i], moments[@min(i + 1, moments.len - 1)], t - @floor(t));
@@ -51,4 +52,8 @@ test "a moment between two frames is between them" {
     const m = blend(a, b, 0.25);
     try std.testing.expectEqual([3]f32{ 0.25, 0.5, 0.75 }, m.eye);
     try std.testing.expectEqual(0.25, m.door);
+}
+
+test "a game without the film still builds" {
+    try std.testing.expectEqual(0, at(1).fov);
 }
