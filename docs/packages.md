@@ -4,7 +4,7 @@ A package takes over one part of the renderer. A game lists the ones it uses in 
 
 | Part | What it decides | The engine's own | Also in the engine |
 | --- | --- | --- | --- |
-| `surface` | How a material answers the light that reaches it | `bagel.realistic` | `bagel.cel`, two flat tones; `bagel.layered`, clear coats, cloth, skin, thin sheets and glow |
+| `surface` | How a material answers the light that reaches it | `bagel.realistic` | `bagel.cel`, two flat tones; `bagel.layered`, clear coats, cloth, skin, thin sheets and glow; `bagel.people`, the same with skin and hair fit for faces |
 | `lights` | What lights there are besides the sun and the sky | `bagel.daylight`: none | `bagel.lamps`: bulbs, spotlights, soft panels |
 | `air` | What lies between a surface and the camera | `bagel.haze`: haze, the weather's fog and mist, shafts of sun | `bagel.dust`, to stand before the haze: dusty rooms, where the sun shows as a shaft with motes in it |
 | `textures` | Where a material's textures are read | `bagel.plain`: where the mesh says | `bagel.varied`, which hides that they repeat |
@@ -31,10 +31,11 @@ A mesh whose finish the game has no package for is drawn without, and says so in
 | --- | --- | --- |
 | `coat`, `coat_roughness`, `coat_tint` | a clear or tinted layer over the rest: lacquer, varnish, glaze | `layered` |
 | `cloth`, `cloth_roughness` | fuzz that catches light at the edges: velvet, felt | `layered` |
-| `skin`, `skin_depth` | light that spreads beneath the surface: skin, wax, fruit | `layered` |
+| `skin`, `skin_depth` | light that spreads beneath the surface: skin, wax, fruit | `layered`, or `people` for a finer spread in a pass of its own |
 | `through` | light that comes out of the other side of a thin sheet: paper, a leaf, a hair. Not with `skin` | `layered` |
 | `glow` | light of its own. It lights what is around it only where bounced light is gathered from the screen (`screen_bounce`) | `layered` |
 | `specular` | how much it mirrors, 1 for as much as others as rough: less for dry, hairy and porous things, a third for leaves | `layered` |
+| `hair` | hairs, lit along their length; the mesh's normals have to point along them | `people` |
 | `vary` | textures shifted from patch to patch, for bark, soil and rust; bricks would break | `varied` |
 
 [examples/materials](../examples/materials/README.md) has one of each.

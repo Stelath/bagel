@@ -989,6 +989,7 @@ fn undrawn(f: Finish) ?[]const u8 {
     var layers = f;
     layers.vary = 0;
     if (!options.own_surface and !std.meta.eql(layers, .{})) return "bagel.layered";
+    if (!options.spreads and f.hair > 0) return "bagel.people";
     if (!options.own_textures and f.vary > 0) return "bagel.varied";
     return null;
 }

@@ -31,17 +31,14 @@ pub const Surface = surfaces.Surface;
 pub const Images = surfaces.Images;
 pub const images = surfaces.images;
 pub const png = surfaces.png;
+/// Vectors, and noise in space for a mesh whose images are its own and do not tile.
+pub const space = @import("space.zig");
 /// A mesh from code to wear materials.
 pub const Mesh = @import("mesh.zig").Mesh;
 /// A clear coat, fuzz, light under the surface or of its own: what lies on a material besides its textures.
 pub const Finish = @import("baked").Finish;
 
-/// 0 up to `from`, 1 past `to`, a smooth step between.
-pub fn smooth(from: f32, to: f32, x: f32) f32 {
-    const t = std.math.clamp((x - from) / (to - from), 0, 1);
-    return t * t * (3 - 2 * t);
-}
-
+pub const smooth = space.smooth;
 pub const lerp = std.math.lerp;
 
 /// `a` at 0, `b` at 1.
@@ -79,6 +76,10 @@ fn expectTiles(f: Field, side: usize) !void {
         if (next == 0) edge = @max(edge, step) else inside = @max(inside, step);
     };
     try std.testing.expect(edge <= inside * 1.05);
+}
+
+test {
+    _ = space;
 }
 
 test "every pattern repeats with the tile, whatever its shape and theirs" {

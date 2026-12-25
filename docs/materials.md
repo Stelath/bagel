@@ -59,7 +59,7 @@ const bark = bagel.makeMaterial(b, b.path("materials/oak_bark.zig"), 2048);
 .ground = &.{soil.ground(b, "soil")},
 ```
 
-A tile for the ground is square, and has no finish there. A tool of the game's own can make meshes for materials too, with `material.Mesh`, and run a recipe to shape one by its height: `bagel.materialModule`, and [examples/materials/tools/shapes.zig](../examples/materials/tools/shapes.zig).
+A tile for the ground is square, and has no finish there. A tool of the game's own can make meshes for materials too, with `material.Mesh`, paint one without seams by the noise of `material.space`, and run a recipe to shape one by its height: `bagel.materialModule`, and [examples/materials/tools/shapes.zig](../examples/materials/tools/shapes.zig).
 
 ## What it does not do
 
