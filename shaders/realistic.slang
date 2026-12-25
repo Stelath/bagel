@@ -89,14 +89,16 @@ struct Realistic : ISurface {
         uint samples = shadow.frame == 0 ? VOXEL_SAMPLES : 4;
         if (shadow.frame != 0) shift = frac(shift + float(shadow.frame & 7u) * float2(0.125, 0.375));
         float view_sun = -dot(v, l);
+        // Surfaces seen from behind are not drawn up close, so they have no say, unless there is nothing else: such a voxel
+        // shows between those before it, which leave holes, and does as one of them.
+        float fronts = saturate(facesIt(f.facing, f.md / tr, v));
         float3 wrapped = 1 / ((1 + f.wrap) * (1 + f.wrap)); // as `Layered.respond`'s
         SggxBasis basis = sggxBasis(s, v);
         for (uint k = 0; k < samples; k++) {
             float3 m = visibleNormal(basis, frac((k + 0.5) / samples + shift.x), frac(k * 0.618034 + shift.y));
             float nl = dot(m, l);
             float nv = max(dot(m, v), 1e-4);
-            // A surface seen from behind is not drawn.
-            float w = facesIt(f.facing, f.md / tr, m);
+            float w = lerp(1, facesIt(f.facing, f.md / tr, m), fronts);
             seen += w;
             lit += w * lerp(albedo * (saturate((nl + f.wrap) * wrapped) + f.through * max(-nl, 0)), leafSun(albedo, nl, view_sun), seen_thin);
             if (nl > 0) {

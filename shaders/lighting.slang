@@ -316,15 +316,13 @@ float facesIt(float3 facing, float3 md, float3 way) {
 /// sparse leaves seen along a diagonal up to sqrt(3) times over. How the normals along two axes go together, `lean`, tells
 /// a sheet that leans, whose areas cancel seen along it, from a corner, whose add up; and no more is blocked than those come
 /// to, which is all there is of one flat sheet: as flakes it would block several times as much seen near its edge.
-/// One-sided surfaces are drawn from their front only, where the bake counts them from both: seen from behind they block
-/// nothing, and twice their depth from the front, so that all the layers a line crosses block as much as they were baked to.
 float blockedArea(uint4 r, float3 v) {
+    float3 c = min(float3(unorm8(r.x, 24), unorm8(r.y, 0), unorm8(r.y, 8)), 0.99);
+    float3 tau = -log(1 - c);
+    float shadow = dot(abs(v), 1);
     float3 m = float3(unorm8(r.y, 16), unorm8(r.y, 24), unorm8(r.z, 0)) + 1e-3;
     float3 lean = clamp(0.5 * float3(snorm8(r.z, 8), snorm8(r.z, 16), snorm8(r.z, 24)) * rsqrt(m.xxy * m.yzz), -1, 1); // xy, xz, yz
     float3 across = v.xxy * v.yzz;
-    float3 tau = -log(1 - min(float3(unorm8(r.x, 24), unorm8(r.y, 0), unorm8(r.y, 8)), 0.99)) * facesIt(voxelFacing(r), m / (m.x + m.y + m.z), v);
-    float3 c = 1 - exp(-tau);
-    float shadow = dot(abs(v), 1);
     float flakes = dot(tau * tau, v * v) + 2 * dot(lean * tau.xxy * tau.yzz, across);
     float most = dot(c * c, v * v) + 2 * dot(c.xxy * c.yzz, lean * across + (1 - abs(lean)) * abs(across));
     return min(shadow * (1 - exp(-sqrt(max(flakes, 0)) / shadow)), sqrt(max(most, 0)));
