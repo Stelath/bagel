@@ -8,7 +8,8 @@ const render = @import("renderer.zig");
 const Lens = @import("lens.zig").Lens;
 
 /// Mirrored by shaders/regions.slang's REGIONS.
-const count = 48 * 27 * 12;
+const regions = [3]u32{ 48, 27, 12 };
+const count = regions[0] * regions[1] * regions[2];
 
 pub const Eyes = struct {
     clear: gpu.ComputePipeline,
@@ -54,3 +55,7 @@ pub const Eyes = struct {
         pass.end();
     }
 };
+
+test "shaders repeat these constants" {
+    try @import("shared.zig").expectMirrored("regions.slang", .{.{ "REGIONS", regions }});
+}

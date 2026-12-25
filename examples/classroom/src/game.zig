@@ -12,9 +12,7 @@ const way = 1.25;
 var from: ?f32 = null;
 /// Seconds into the walk while it goes on.
 var playing: ?f32 = null;
-var pressed = false;
-var yaw: f32 = 0;
-var pitch: f32 = 0;
+var me: bagel.Walker = .{};
 var door: ?bagel.InstanceId = null;
 var open: f32 = -1;
 
@@ -49,31 +47,19 @@ pub fn update(app: *bagel.App, dt: f32) !void {
         playing = @as(f32, @floatFromInt(v)) / 30;
     };
     const in = &app.input;
-    if (in.held(.f) and !pressed) {
+    if (in.pressed(.f)) {
         playing = if (playing == null) from orelse 0 else null;
         app.cameraCut();
     }
-    pressed = in.held(.f);
     if (playing) |*t| {
         t.* += dt;
         if (t.* >= walk.seconds) playing = null else show(app, t.*);
         return slide(app, walk.door(playing orelse walk.seconds));
     }
-    if (in.buttonHeld(.right)) {
-        yaw += in.mouse_delta[0] * 0.003;
-        pitch = std.math.clamp(pitch - in.mouse_delta[1] * 0.003, -1.5, 1.5);
-    }
-    const ahead: math.Vec3 = .{ @cos(yaw), 0, @sin(yaw) };
-    const right: math.Vec3 = .{ -@sin(yaw), 0, @cos(yaw) };
-    var move: math.Vec3 = @splat(0);
-    if (in.held(.w)) move += ahead;
-    if (in.held(.s)) move -= ahead;
-    if (in.held(.d)) move += right;
-    if (in.held(.a)) move -= right;
     const p = &app.camera.position;
-    if (math.length(move) > 0) p.* += math.normalize(move) * @as(math.Vec3, @splat((if (in.held(.left_shift)) @as(f32, 4) else 1.3) * @min(dt, 0.1)));
+    p.* += me.step(in, dt);
     p[1] += (1.6 - p[1]) * (1 - @exp(-12 * dt));
-    app.camera.target = p.* + math.Vec3{ @cos(pitch) * @cos(yaw), @sin(pitch), @cos(pitch) * @sin(yaw) };
+    app.camera.target = p.* + me.look();
     app.camera.fov_y = std.math.rad_per_deg * 60;
     // The door opens to who comes near.
     const near = math.length(p.* - math.Vec3{ 4, 1.6, -4.9 }) < 1.8;
@@ -86,9 +72,9 @@ fn show(app: *bagel.App, t: f32) void {
     app.camera.position = s.eye;
     app.camera.fov_y = s.fov;
     // Where the walk leaves off one goes on alone.
-    yaw = s.yaw;
-    pitch = s.pitch;
-    app.camera.target = app.camera.position + math.Vec3{ @cos(pitch) * @cos(yaw), @sin(pitch), @cos(pitch) * @sin(yaw) };
+    me.yaw = s.yaw;
+    me.pitch = s.pitch;
+    app.camera.target = app.camera.position + me.look();
 }
 
 /// Opens the door by the share `to`.

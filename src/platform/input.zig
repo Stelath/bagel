@@ -66,6 +66,8 @@ pub const MouseButton = enum { left, middle, right };
 
 pub const Input = struct {
     keys: std.StaticBitSet(256) = .empty,
+    /// Those that went down since the last frame.
+    fresh: std.StaticBitSet(256) = .empty,
     buttons: std.EnumSet(MouseButton) = .empty,
     /// Pointer movement since the last frame in window coordinates, x right and y down.
     mouse_delta: [2]f32 = .{ 0, 0 },
@@ -76,13 +78,20 @@ pub const Input = struct {
         return self.keys.isSet(@backingInt(key));
     }
 
+    /// Whether it went down in this frame: true for one frame, however long it is held.
+    pub fn pressed(self: *const Input, key: Key) bool {
+        return self.fresh.isSet(@backingInt(key));
+    }
+
     pub fn buttonHeld(self: *const Input, button: MouseButton) bool {
         return self.buttons.contains(button);
     }
 
     /// `code` is a USB HID usage ID; keys past the table are ignored.
     pub fn setKey(self: *Input, code: u32, down: bool) void {
-        if (code < 256) self.keys.setValue(code, down);
+        if (code >= 256) return;
+        if (down and !self.keys.isSet(code)) self.fresh.set(code);
+        self.keys.setValue(code, down);
     }
 
     pub fn setButton(self: *Input, button: MouseButton, down: bool) void {
@@ -98,14 +107,15 @@ pub const Input = struct {
         self.wheel += steps;
     }
 
-    /// Starts a new frame: movement and wheel count from zero, keys and buttons stay held.
+    /// Starts a new frame: presses, movement and wheel count from zero, keys and buttons stay held.
     pub fn nextFrame(self: *Input) void {
+        self.fresh = .empty;
         self.mouse_delta = .{ 0, 0 };
         self.wheel = 0;
     }
 };
 
-test "held state lasts across frames, movement and wheel count per frame" {
+test "held state lasts across frames, presses, movement and wheel count per frame" {
     var input: Input = .{};
     input.setKey(@backingInt(Key.w), true);
     input.setKey(@backingInt(Key.left_shift), true);
@@ -115,12 +125,14 @@ test "held state lasts across frames, movement and wheel count per frame" {
     input.moveMouse(1, 1);
     input.scroll(1);
     try std.testing.expect(input.held(.w) and input.held(.left_shift) and !input.held(.s));
+    try std.testing.expect(input.pressed(.w) and !input.pressed(.s));
     try std.testing.expect(input.buttonHeld(.right) and !input.buttonHeld(.left));
     try std.testing.expectEqual([2]f32{ 4, -1 }, input.mouse_delta);
     try std.testing.expectEqual(1, input.wheel);
 
     input.nextFrame();
-    try std.testing.expect(input.held(.w) and input.buttonHeld(.right));
+    input.setKey(@backingInt(Key.w), true); // the system repeats a key that is held
+    try std.testing.expect(input.held(.w) and !input.pressed(.w) and input.buttonHeld(.right));
     try std.testing.expectEqual([2]f32{ 0, 0 }, input.mouse_delta);
     try std.testing.expectEqual(0, input.wheel);
 

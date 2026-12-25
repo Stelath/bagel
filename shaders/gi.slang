@@ -431,6 +431,11 @@ Guide guideAt(int2 px, float3 p, float3 n, float dist, float2 u) {
 /// Metres from the eye the sun's rays are traced to; past that its shadow maps are fine enough.
 static const float SUN_REACH = open_air ? 14 : 50;
 
+/// Whether triangle `id` is of a blade or a leaf, which the wind moves: too small and restless for anyone to see grain on.
+bool stirs(uint id) {
+    return isGrass(id) || (id < VOXEL_BASE && any(materials[materialIndex(clusters[draws[id >> 7].cluster & CLUSTER_MASK])].wind.xyz > 0));
+}
+
 /// How much of the sun pixel `px` sees past what stands still, in 62nds, and past the blades and leaves right by it, which are
 /// not where rays would meet them; 63 where no ray went. Another ray for each `turn`, 0 to 3.
 uint sunAt(int2 px, uint turn) {
@@ -452,8 +457,7 @@ uint sunAt(int2 px, uint turn) {
     float glass = open_air ? 1 : paneLight(kept, from, l, RAY_FAR);
     int2 at;
     if (dot(n, l) <= 0 || !marched(depth, view, local, n, 0.12 * l, 0.08, u, at)) return uint(62 * glass);
-    uint id = ids.Load(int3(at, 0));
-    if (!isGrass(id) && (id >= VOXEL_BASE || !any(materials[materialIndex(clusters[draws[id >> 7].cluster & CLUSTER_MASK])].wind.xyz > 0))) return uint(62 * glass);
+    if (!stirs(ids.Load(int3(at, 0)))) return uint(62 * glass);
     return uint(62 * glass * smoothstep(0.6 * SUN_REACH, SUN_REACH, dist));
 }
 
@@ -475,17 +479,20 @@ float fs_sun(float4 position : SV_Position) : SV_Depth {
     if (any(position.xy > most)) discard;
     uint4 seen;
     int2 at[4];
-    uint dark = 0, lit = 0, all = 0;
+    uint dark = 0, lit = 0, all = 0, sum = 0;
     for (uint k = 0; k < 4; k++) {
         at[k] = min((2 * int2(position.xy) + int2(k & 1, k >> 1)) * sunPart(), int2(view.size) - 1);
         seen[k] = sunAt(at[k], 0);
         dark += seen[k] == 0 ? 1 : 0;
         lit += seen[k] != 0 && seen[k] != 63 ? 1 : 0;
+        sum += seen[k] != 63 ? seen[k] : 0;
     }
     // At a shadow's edge one ray a pixel is a scatter of dots until many frames have been averaged; far off it is too thin to show.
     bool edge = !open_air && dark != 0 && lit != 0 && depth.Load(int3(at[0], 0)) > view.near / 6;
+    // Leaves and blades are most of what is in sight out of doors: there the four share what they found.
+    bool shared = edge && stirs(ids.Load(int3(at[0], 0)));
     for (uint k = 0; k < 4; k++) {
-        if (edge && seen[k] != 63) seen[k] = (seen[k] + sunAt(at[k], 1) + sunAt(at[k], 2) + sunAt(at[k], 3)) / 4;
+        if (edge && seen[k] != 63) seen[k] = shared ? sum / (dark + lit) : (seen[k] + sunAt(at[k], 1) + sunAt(at[k], 2) + sunAt(at[k], 3)) / 4;
         all |= min(seen[k], 63) << (6 * k);
     }
     return all / 16777216.0;
@@ -814,9 +821,6 @@ float3 volumeLight(float3 p, float3 n, bool foliage, float3 fallback) {
     return lerp(fallback,total/max(0.001,support),blend*0.68*smoothstep(0.04,0.48,support));
 }
 
-/// Of a new frame's light, the share blended into the history: about 16 frames'.
-static const float HISTORY_BLEND = 1.0 / 16;
-
 // Visibility sectors in a view-aligned slice, following Therrien et al.
 // (2023). A thin leaf covers only a short interval behind its front face.
 // Count a sector once, at the closest hit in the outward screen walk.
@@ -994,7 +998,7 @@ float4 fs_gather(float4 position : SV_Position) : SV_Target {
     float4 near = float4(heldLight(gp, p, n, foliage), open_air ? raysFind(params, length(local)) : 1);
     blend = lerp(blend, 1 / float(max(heldAge(held[heldAt(params.frame & 1, gp)]), 1)), near.w);
     const bool fine = false; // rays see a leaf as it is
-    if (!foliage && !isGrass(id)) near.rgb /= unfolded(px, local, planeNormal(depth, view, px, local), 2 * FOLD_LINES, uint2(gp));
+    if (!foliage && !isGrass(id)) near.rgb /= unfolded(px, local, planeNormal(depth, view, px, local), FOLD_LINES, uint2(gp));
 #else
     float4 near = (cloth || !foliage) && !isGrass(id) ? lookLight(px, p, n, length(local), age) : 0;
     // As young as the lookouts' light is this: the first guess must not stay in it for longer than in theirs.
@@ -1256,7 +1260,7 @@ float4 fs_smooth(float4 position : SV_Position) : SV_Target {
     up = dot(up, up) > 1e-6 ? normalize(up) : float2(0, 1);
     float turn = 2 * PI * hash(uint2(i), 51 + (params.frame & 63));
     // The more it flickers the more it takes: what has just come into view shows one ray's finds.
-    uint taps = open_air ? SMOOTH_TAPS : SMOOTH_TAPS * uint(clamp(ceil(c.sigma / 0.1), 1, 4));
+    uint taps = open_air || c.center.a < 0 ? SMOOTH_TAPS : SMOOTH_TAPS * uint(clamp(ceil(c.sigma / 0.1), 1, 4));
     for (uint k = 0; k < taps; k++) {
         float r = sqrt((float(k) + 0.5) / float(taps)), s, a;
         sincos(turn + 2.3999632 * float(k), s, a);
@@ -1505,8 +1509,9 @@ float4 fs_gloss(float4 position : SV_Position) : SV_Target {
     r = normalize(r + max(0.02 - dot(r, n), 0) * n);
 #ifdef RAYS
     // What has just come into view has no past to steady one ray: more of them, the brightest of which count for less.
-    // Out of doors little mirrors the light of a lamp or a window, and one does.
-    uint many = alpha > GLOSS_SPREAD && kept.w < 0.24 && !open_air ? 8 : 1;
+    // Out of doors little mirrors the light of a lamp or a window, and one does, as for leaves.
+    bool few = open_air || stirs(id);
+    uint many = alpha > GLOSS_SPREAD && kept.w < 0.24 && !few ? 4 : 1;
     float usual = 0, age;
     if (many > 1) usual = luminance(lookLight(px, p, n, dist, age).rgb) + rooms.shut;
     float3 light = 0;
@@ -1531,6 +1536,7 @@ float4 fs_gloss(float4 position : SV_Position) : SV_Target {
     light /= max(all, 1e-6);
     reach /= max(all, 1e-6);
 #else
+    const bool few = true;
     Kept kept;
     // Along the ray itself out of the cells the surface lies in, so that it does not start past the far side of a gap.
     float side = roomSide(rooms, p);
@@ -1579,11 +1585,11 @@ float4 fs_gloss(float4 position : SV_Position) : SV_Target {
     // One ray in many that meets the sun would show as a spot. Rays in rooms find a window often enough, and without its light
     // metal goes dull.
     float most = 4 * luminance(past.rgb) + rooms.shut;
-    if (past.w > 0 && (open_air || params.on != 3)) light *= min(1, most / max(luminance(light), 1e-6));
+    if (past.w > 0 && (few || params.on != 3)) light *= min(1, most / max(luminance(light), 1e-6));
     light = lerp(light, past.rgb, (1 - GLOSS_BLEND) * smoothstep(0, 0.24, past.w));
 #ifdef RAYS
     // The last bit of the distance tells `fs_gloss_filter` what has had few rays: it stays set for sixteen frames or so.
-    bool fresh = alpha > GLOSS_SPREAD && !open_air && (past.w < 0.24 || (past_new && hash01(uint2(gp), 48 + params.frame) > 0.06));
+    bool fresh = alpha > GLOSS_SPREAD && !few && (past.w < 0.24 || (past_new && hash01(uint2(gp), 48 + params.frame) > 0.06));
     return float4(light, f16tof32(f32tof16(dist) & ~1u | (fresh ? 1 : 0)));
 #else
     return float4(light, dist);

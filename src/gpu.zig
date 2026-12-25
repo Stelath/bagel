@@ -57,6 +57,9 @@
 //!       `copy_dst` and a colour format. May wait for earlier frames to finish.
 //!   destroyTexture(*Device, Texture) void   frees the texture now; frames already submitted may still use it. For
 //!       textures rebuilt at run time, such as a depth texture that follows the surface size.
+//!   mark(*Device) usize   a place in the order things are made, for `freeSince`.
+//!   freeSince(*Device, usize) void   frees all that was made since that `mark`, by whoever made it: for a scene, or a check,
+//!       that comes and goes whole. Nothing that stays may be made, or made anew at another size, in between.
 //!   createSampler(*Device, SamplerDesc) !Sampler
 //!   createShaderModule(*Device, code: []const u8) !ShaderModule
 //!       `code` is `@embedFile("shaders/<name>")`: Metal source, SPIR-V words or WGSL, per backend.
@@ -426,7 +429,7 @@ pub const DepthTarget = struct {
 };
 
 const required = .{
-    .{ "Device", .{ "init", "deinit", "size", "colorFormat", "supports", "supportsMeshShaders", "supportsRays", "createRayScene", "resize", "createBuffer", "writeBuffer", "destroyBuffer", "createTexture", "writeTexture", "destroyTexture", "createSampler", "createShaderModule", "createRenderPipeline", "createMeshPipeline", "createComputePipeline", "createBindGroup", "beginFrame", "readback", "gpuTime", "timePasses", "passTimes" } },
+    .{ "Device", .{ "init", "deinit", "size", "colorFormat", "supports", "supportsMeshShaders", "supportsRays", "createRayScene", "resize", "createBuffer", "writeBuffer", "destroyBuffer", "createTexture", "writeTexture", "destroyTexture", "mark", "freeSince", "createSampler", "createShaderModule", "createRenderPipeline", "createMeshPipeline", "createComputePipeline", "createBindGroup", "beginFrame", "readback", "gpuTime", "timePasses", "passTimes" } },
     .{ "Buffer", .{} },
     .{ "Texture", .{} },
     .{ "Sampler", .{} },

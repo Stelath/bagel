@@ -43,8 +43,8 @@ const Tally = struct {
         if (t.triangles == 0) return;
         const n: f64 = @floatFromInt(t.triangles);
         std.debug.print("  {s}: {d} triangles, {d} pixels won ({d:.1} triangles a pixel); no pixel {d:.0}%, of them a pixel or more {d:.0}%; area under 1/4, 1, 4, 16 px and over: {d:.0} {d:.0} {d:.0} {d:.0} {d:.0}%\n", .{
-            name, t.triangles, t.pixels, n / @as(f64, @floatFromInt(@max(t.pixels, 1))), pct(t.hidden, n), pct(t.occluded, n),
-            pct(t.by_area[0], n), pct(t.by_area[1], n), pct(t.by_area[2], n), pct(t.by_area[3], n), pct(t.by_area[4], n),
+            name,                 t.triangles,          t.pixels,             n / @as(f64, @floatFromInt(@max(t.pixels, 1))), pct(t.hidden, n),     pct(t.occluded, n),
+            pct(t.by_area[0], n), pct(t.by_area[1], n), pct(t.by_area[2], n), pct(t.by_area[3], n),                           pct(t.by_area[4], n),
         });
     }
 };

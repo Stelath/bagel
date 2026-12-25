@@ -258,6 +258,7 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
 #endif
     float responsive = 0;
     float blurred = 0;
+    float hairs = 0;
     [unroll] for (int y = -1; y <= 1; y++) {
         [unroll] for (int x = -1; x <= 1; x++) {
             int3 p = int3(clamp(i + int2(x, y), int2(0, 0), last_texel), 0);
@@ -271,6 +272,8 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
             m2 += c * c;
             low = min(low, c);
             high = max(high, c);
+            // Between 1/2 and 1: hair (shaders/people.slang).
+            hairs += sc.a > 0.5 && sc.a < 1 ? 1.0 / 9 : 0;
             if (x == 0 && y == 0) {
                 current = c;
                 own = d;
@@ -344,7 +347,11 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     // Motion makes nearest-sample changes visible in fine, high-contrast detail.
     current = lerp(current, filtered, hfloat((taa.sharpness > 0 ? 0.72 : 0.46) * smoothstep(0, 1.2, motion)));
     current = lerp(current, filtered, hfloat(blurred));
-    hfloat sigmas = hfloat(lerp(STILL_SIGMAS, CLIP_SIGMAS, speed));
+    // A hair is thinner than a pixel, which it is in for some frames and not for others: on the move it is averaged over its
+    // neighbours and over more frames, so that it covers its share of the pixel instead of flickering.
+    float strands = smoothstep(0, 0.3, hairs) * smoothstep(0, 0.3, max(motion, leafMotion));
+    current = lerp(current, mean, hfloat(0.75 * strands));
+    hfloat sigmas = hfloat(lerp(lerp(STILL_SIGMAS, CLIP_SIGMAS, speed), 2.5, strands));
     low = max(low, mean - sigmas * sigma);
     high = min(high, mean + sigmas * sigma);
     if (taa.valid != 0 && last.w > 0 && all(last_uv >= 0) && all(last_uv <= 1)) {
@@ -373,7 +380,7 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
         }
         // Mixed coverage at twigs must survive jitter. Trust depth-matched
         // taps gradually and retain the clipped reconstruction at thin edges.
-        if ((taa.valid == 2 && leafMotion < 0.05) || farthest <= expected * (1 + DEPTH_TOLERANCE) + 1e-7) {
+        if ((taa.valid == 2 && leafMotion < 0.05) || strands > 0.5 || farthest <= expected * (1 + DEPTH_TOLERANCE) + 1e-7) {
             float3 prev = lerp(catmullRom(last_px), matched/max(0.001,confidence),
                                0.22 * speed * smoothstep(0.12,0.6,confidence) * (1-confidence));
             hfloat3 raw = ycocg(hfloat3(compress(prev)));
@@ -390,6 +397,7 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
             // only when it exceeds variation in the current footprint.
             float lighting = abs(float(h.x-current.x)) / (0.025 + 2.5*float(sigma.x));
             responsive = max(responsive, 0.26*smoothstep(1.0,2.5,lighting));
+            responsive = lerp(responsive, min(responsive, 0.09), strands);
             result = lerp(h, current, hfloat(max(responsive * exp(-taa.sharpness * apart), taa.accumulate)));
         }
     }

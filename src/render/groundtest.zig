@@ -229,11 +229,14 @@ pub const GroundTest = struct {
         // (g2): one colour, three heights, weights that add up to 60 to 600.
         for (0..3) |l| {
             const set = try self.addSet(.{ .colour = .{ 0.12, 0.09, 0.05 }, .pattern = 0, .metres = 1 + 1.25 * @as(f32, @floatFromInt(l)), .height = .{ @intCast(40 * l), @intCast(120 + 60 * l) }, .phase = @floatFromInt(l) });
-            layers[l] = .{ .set = set.mesh(), .weights = try self.addMap(struct {
-                fn f(i: usize, k: usize, layer: usize) u8 {
-                    return @intCast(20 + @as(u64, i * 7 + k * 13 + layer * 101) * 2654435761 % 181); // 64 bits: wasm's usize is 32
-                }
-            }.f, l) };
+            layers[l] = .{
+                .set = set.mesh(),
+                .weights = try self.addMap(struct {
+                    fn f(i: usize, k: usize, layer: usize) u8 {
+                        return @intCast(20 + @as(u64, i * 7 + k * 13 + layer * 101) * 2654435761 % 181); // 64 bits: wasm's usize is 32
+                    }
+                }.f, l),
+            };
             self.sum_colour = set.mean();
         }
         try self.addTerrain(layers[0..3]);

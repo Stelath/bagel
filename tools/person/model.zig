@@ -1,0 +1,332 @@
+//! Google's GNM v4 (Apache 2.0): a body, a head and eyes as meshes, shaped by numbers. It is read from its own .npz
+//! files, which are not in this repository.
+
+const std = @import("std");
+const vec = @import("material").space;
+const V = vec.V;
+const smooth = vec.smooth;
+
+/// A .npz: a ZIP of numpy arrays.
+pub const Npz = struct {
+    gpa: std.mem.Allocator,
+    bytes: []const u8,
+
+    pub fn read(gpa: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, name: []const u8) !Npz {
+        return .{ .gpa = gpa, .bytes = try dir.readFileAlloc(io, name, gpa, .limited(1 << 30)) };
+    }
+
+    fn int(z: Npz, comptime T: type, at: usize) !T {
+        if (at + @sizeOf(T) > z.bytes.len) return error.BadZip;
+        return std.mem.readInt(T, z.bytes[at..][0..@sizeOf(T)], .little);
+    }
+
+    /// The array `name` as it lies in the file, less numpy's header.
+    pub fn array(z: Npz, comptime T: type, name: []const u8) ![]align(16) T {
+        if (z.bytes.len < 22) return error.BadZip;
+        const end = std.mem.lastIndexOf(u8, z.bytes, "PK\x05\x06") orelse return error.BadZip;
+        var at: usize = try z.int(u32, end + 16);
+        for (0..try z.int(u16, end + 10)) |_| {
+            if (try z.int(u32, at) != 0x02014b50) return error.BadZip;
+            const method = try z.int(u16, at + 10);
+            const packed_size: usize = try z.int(u32, at + 20);
+            const size: usize = try z.int(u32, at + 24);
+            const long = try z.int(u16, at + 28);
+            const local: usize = try z.int(u32, at + 42);
+            const file = z.bytes[@min(at + 46, z.bytes.len)..@min(at + 46 + long, z.bytes.len)];
+            at += 46 + @as(usize, long) + try z.int(u16, at + 30) + try z.int(u16, at + 32);
+            if (!std.mem.endsWith(u8, file, ".npy") or !std.mem.eql(u8, file[0 .. file.len - 4], name)) continue;
+            const from = local + 30 + try z.int(u16, local + 26) + try z.int(u16, local + 28);
+            if (from + packed_size > z.bytes.len) return error.BadZip;
+            var in: std.Io.Reader = .fixed(z.bytes[from..][0..packed_size]);
+            const window = try z.gpa.alloc(u8, std.compress.flate.max_window_len);
+            defer z.gpa.free(window);
+            var unpack: std.compress.flate.Decompress = undefined;
+            const r = switch (method) {
+                0 => &in,
+                8 => blk: {
+                    unpack = .init(&in, .raw, window);
+                    break :blk &unpack.reader;
+                },
+                else => return error.BadZip,
+            };
+            var head: [10]u8 = undefined;
+            try r.readSliceAll(&head);
+            if (!std.mem.startsWith(u8, &head, "\x93NUMPY\x01")) return error.BadNumpy;
+            const skip = std.mem.readInt(u16, head[8..10], .little);
+            const about = try z.gpa.alloc(u8, skip);
+            defer z.gpa.free(about);
+            try r.readSliceAll(about);
+            const kind = if (@typeInfo(T) == .float) "<f" else if (T == i32) "<i" else "<U";
+            if (std.mem.indexOf(u8, about, kind) == null or std.mem.indexOf(u8, about, "'fortran_order': False") == null) return error.BadNumpy;
+            if (size < 10 + skip or (size - 10 - skip) % @sizeOf(T) != 0) return error.BadNumpy;
+            const out = try z.gpa.alignedAlloc(T, .@"16", (size - 10 - skip) / @sizeOf(T));
+            try r.readSliceAll(std.mem.sliceAsBytes(out));
+            return out;
+        }
+        return error.NoSuchArray;
+    }
+
+    /// Which row of `count` names in the array `name` is `wanted`.
+    pub fn row(z: Npz, name: []const u8, count: usize, wanted: []const u8) !usize {
+        const all = try z.array(u32, name);
+        const wide = all.len / count;
+        for (0..count) |i| {
+            const s = all[i * wide ..][0..wide];
+            const same = for (s, 0..) |c, k| {
+                if (c != if (k < wanted.len) wanted[k] else 0) break false;
+            } else wanted.len <= wide;
+            if (same) return i;
+        }
+        return error.NoSuchName;
+    }
+};
+
+pub const body_vertices = 37105;
+pub const head_vertices = 17821;
+const head_numbers = 253;
+
+/// What a head is drawn from: how much of each sex and of each ancestry the model's sampler knows, and its own luck.
+pub const Blend = struct { female: f32, middle_eastern: f32 = 0, asian: f32 = 0, white: f32 = 0, black: f32 = 0 };
+
+/// The numbers of a head, by the network that came with the model.
+pub fn sample(z: Npz, luck: [64]f32, blend: Blend) ![head_numbers]f32 {
+    const all = blend.middle_eastern + blend.asian + blend.white + blend.black;
+    if (!(all > 0)) return error.NoAncestry;
+    var x: [512]f32 = undefined;
+    x[0..64].* = luck;
+    x[64..70].* = .{ blend.female, 1 - blend.female, blend.middle_eastern / all, blend.asian / all, blend.white / all, blend.black / all };
+    var wide: usize = 70;
+    for (0..5) |l| {
+        var name: [16]u8 = undefined;
+        const k = try z.array(f32, try std.fmt.bufPrint(&name, "kernel_{d}", .{l}));
+        const b = try z.array(f32, try std.fmt.bufPrint(&name, "bias_{d}", .{l}));
+        if (b.len > x.len or k.len != wide * b.len) return error.BadSampler;
+        var y: [512]f32 = undefined;
+        for (y[0..b.len], b, 0..) |*o, off, j| {
+            o.* = off;
+            for (x[0..wide], 0..) |v, i| o.* += v * k[i * b.len + j];
+            if (l < 4) o.* = @max(o.*, 0);
+        }
+        wide = b.len;
+        x = y;
+    }
+    return x[0..head_numbers].*;
+}
+
+/// Parts of the face the model names, each with a weight at every vertex.
+pub const regions = [_][]const u8{
+    "upper_lip",             "lower_lip",              "nose_region",              "forehead_region",
+    "left_orbital_region",   "right_orbital_region",   "left_infraorbital_region", "right_infraorbital_region",
+    "left_zygomatic_region", "right_zygomatic_region", "left_cheek_region",        "right_cheek_region",
+    "chin_region",           "ears",                   "left_brow_region",         "right_brow_region",
+    "mouth_sock",            "eye_sockets",            "upper_lip_region",         "lower_lip_region",
+};
+pub const Region = [regions.len]f32;
+
+/// A person's skin and what lies in it, as the model has it, standing with arms a little out.
+pub const Body = struct {
+    points: []V,
+    /// Those of the skin, `uvs` from the image's top left, where the head has a half of its width and height.
+    quads: [][4]u32,
+    uvs: [][4][2]f32,
+    regions: []Region,
+    eyes: [2]Eye,
+};
+
+/// Sets right what the model has wrong against 2,544 men measured with callipers (Zhuang and Bradtmiller 2005): the noses of all
+/// its people came out two standard deviations flat and nearly as much too broad, and the eyes a little near each other, here moved
+/// `apart` metres further. Points far from both stay.
+pub fn correct(b: *Body, apart: f32) void {
+    const eyes = (b.eyes[0].middle + b.eyes[1].middle) * vec.splat(0.5);
+    const out = @abs(b.eyes[0].middle[0] - eyes[0]);
+    for (b.points) |*p| {
+        const q = p.* - eyes;
+        const wide = @abs(q[0]);
+        const by_eye = smooth(0.042, 0.019, vec.length(V{ wide - out, q[1], q[2] })) * smooth(0, 0.014, wide);
+        const wing = smooth(0.034, 0.020, wide) * smooth(-0.012, -0.028, q[1]) * smooth(-0.064, -0.052, q[1]) * smooth(0.004, 0.014, q[2]);
+        const bridge = @exp(-(wide / 0.011) * (wide / 0.011)) * smooth(0.012, -0.004, q[1]) * smooth(-0.052, -0.042, q[1]) * smooth(0.012, 0.024, q[2]);
+        p.*[0] += std.math.copysign(0.5 * apart * by_eye, q[0]) - 0.10 * q[0] * wing;
+        p.*[2] += 0.003 * bridge;
+    }
+    for (&b.eyes) |*e| e.middle[0] += std.math.copysign(0.5 * apart, e.middle[0] - eyes[0]);
+}
+
+test "a corrected face stays alike on both sides, its eyes move whole, and what is far off stays" {
+    var points = [_]V{ .{ 0.03, 0.01, 0.01 }, .{ -0.03, 0.01, 0.01 }, .{ 0, -0.03, 0.045 }, .{ 0.018, -0.045, 0.02 }, .{ -0.018, -0.045, 0.02 }, .{ 0.07, -0.02, -0.1 } };
+    const was = points;
+    var b: Body = .{ .points = &points, .quads = &.{}, .uvs = &.{}, .regions = &.{}, .eyes = undefined };
+    for (&b.eyes, [_]f32{ 0.03, -0.03 }) |*e, x| e.* = .{ .middle = .{ x, 0, 0 }, .outside = @splat(0.012), .iris = 0.006 };
+    correct(&b, 0.002);
+    try std.testing.expectApproxEqAbs(0.031, points[0][0], 1e-6);
+    try std.testing.expectApproxEqAbs(0.031, b.eyes[0].middle[0], 1e-6);
+    try std.testing.expect(points[1][0] == -points[0][0] and points[4][0] == -points[3][0]);
+    try std.testing.expect(points[2][2] > was[2][2] + 0.0029 and points[2][0] == 0 and points[3][0] < was[3][0]);
+    try std.testing.expectEqual(was[5], points[5]);
+}
+
+/// About its middle, looking along z: how far its outside is from there at angles of 0 to 90 degrees from that way.
+pub const Eye = struct { middle: V, outside: [91]f32, iris: f32 };
+
+/// `open` is how far the lids are, 0 as half asleep and 1 as in surprise.
+pub fn shape(gpa: std.mem.Allocator, body: Npz, head: Npz, numbers: [head_numbers]f32, open: f32) !Body {
+    // shortcut: everybody has the model's middle body, until bodies are varied too.
+    const rest_of_body = try body.array(f32, "template_vertex_positions");
+    const points = try gpa.alloc(V, body_vertices);
+    for (points, 0..) |*p, i| p.* = rest_of_body[i * 3 ..][0..3].*;
+    const faces = try gpa.alloc(V, head_vertices);
+    {
+        const rest = try head.array(f32, "template_vertex_positions");
+        const basis = try head.array(f32, "vertex_identity_basis");
+        for (faces, 0..) |*p, i| p.* = rest[i * 3 ..][0..3].*;
+        for (numbers, 0..) |n, k| for (faces, 0..) |*p, i| {
+            p.* += splatted(n, basis[(k * head_vertices + i) * 3 ..][0..3].*);
+        };
+        // Of the ways the model has a face move, those that open and close each eye.
+        const moves = try head.array(f32, "expression_basis");
+        for ([_][]const u8{ "left_eye_region_001", "right_eye_region_001" }) |name| {
+            const k = try head.row("expression_names", moves.len / (head_vertices * 3), name);
+            for (faces, 0..) |*p, i| p.* += splatted(open, moves[(k * head_vertices + i) * 3 ..][0..3].*);
+        }
+    }
+    const quads = std.mem.bytesAsSlice([4]u32, std.mem.sliceAsBytes(try body.array(i32, "quads")));
+    const uvs = std.mem.bytesAsSlice([4][2]f32, std.mem.sliceAsBytes(try body.array(f32, "quad_uvs")));
+    const head_quads = std.mem.bytesAsSlice([4]u32, std.mem.sliceAsBytes(try head.array(i32, "quads")));
+    const head_uvs = std.mem.bytesAsSlice([4][2]f32, std.mem.sliceAsBytes(try head.array(f32, "quad_uvs")));
+    const groups = try body.array(f32, "vertex_groups");
+    const count = groups.len / body_vertices;
+    const group = struct {
+        fn of(z: Npz, all: []const f32, n: usize, name: []const u8) ![]const f32 {
+            const r = try z.row("vertex_group_names", n, name);
+            return all[r * body_vertices ..][0..body_vertices];
+        }
+    }.of;
+    const skin = try group(body, groups, count, "skin");
+    const of_head = try group(body, groups, count, "head");
+    const head_groups = try head.array(f32, "vertex_groups");
+    const head_skin = head_groups[try head.row("vertex_group_names", head_groups.len / head_vertices, "skin") * head_vertices ..][0..head_vertices];
+
+    // The head's vertices are the body's in another order: each is where its place in the image says.
+    var by_uv: std.AutoHashMapUnmanaged([2]i32, u32) = .empty;
+    for (head_quads, head_uvs) |q, uv| for (q, uv) |i, t| if (head_skin[i] > 0.5) {
+        try by_uv.put(gpa, .{ @intFromFloat(@round(t[0] * 20000)), @intFromFloat(@round(t[1] * 20000)) }, i);
+    };
+    const twin = try gpa.alloc(u32, body_vertices);
+    @memset(twin, std.math.maxInt(u32));
+    for (quads, uvs) |q, uv| if (@min(of_head[q[0]], of_head[q[1]], of_head[q[2]], of_head[q[3]]) > 0.5) for (q, uv) |i, t| if (skin[i] > 0.5 and twin[i] == std.math.maxInt(u32)) {
+        const x: i32 = @intFromFloat(@round(t[0] * 40000));
+        const y: i32 = @intFromFloat(@round((t[1] - 0.5) * 40000));
+        search: for ([_]i32{ 0, -1, 1 }) |dy| for ([_]i32{ 0, -1, 1 }) |dx| if (by_uv.get(.{ x + dx, y + dy })) |j| {
+            twin[i] = j;
+            break :search;
+        };
+        if (twin[i] == std.math.maxInt(u32)) return error.HeadAndBodyDiffer;
+    };
+    // The head on the body: moved to where its skull is, and into the body's own neck lower down.
+    const lift = move: {
+        var sum: V = @splat(0);
+        var n: f32 = 0;
+        for (twin, points) |j, p| if (j != std.math.maxInt(u32) and faces[j][1] > 0.22) {
+            sum += p - faces[j];
+            n += 1;
+        };
+        break :move sum / vec.splat(n);
+    };
+    for (twin, points) |j, *p| if (j != std.math.maxInt(u32)) {
+        p.* = vec.mix(p.*, faces[j] + lift, vec.smooth(0.085, 0.165, faces[j][1]));
+    };
+
+    var out: Body = .{ .points = points, .quads = undefined, .uvs = undefined, .regions = try gpa.alloc(Region, body_vertices), .eyes = undefined };
+    for (regions, 0..) |name, r| for (try group(body, groups, count, name), out.regions) |w, *to| {
+        to[r] = w;
+    };
+    var skin_quads: std.ArrayList([4]u32) = .empty;
+    var skin_uvs: std.ArrayList([4][2]f32) = .empty;
+    for (quads, uvs) |q, uv| if (skin[q[0]] > 0.5) {
+        try skin_quads.append(gpa, q);
+        var from_top = uv;
+        for (&from_top) |*t| t[1] = 1 - t[1];
+        try skin_uvs.append(gpa, from_top);
+    };
+    out.quads = skin_quads.items;
+    out.uvs = skin_uvs.items;
+
+    const n = head_groups.len / head_vertices;
+    const joints = try head.array(f32, "template_joint_positions");
+    const joint_basis = try head.array(f32, "joint_identity_basis");
+    const outer = head_groups[try head.row("vertex_group_names", n, "eye_exteriors") * head_vertices ..][0..head_vertices];
+    const irises = head_groups[try head.row("vertex_group_names", n, "irises") * head_vertices ..][0..head_vertices];
+    for (&out.eyes, [_][]const u8{ "left_eye", "right_eye" }) |*e, name| {
+        const joint = try head.row("joint_names", 4, name);
+        const of = head_groups[try head.row("vertex_group_names", n, name) * head_vertices ..][0..head_vertices];
+        var middle: V = joints[joint * 3 ..][0..3].*;
+        for (numbers, 0..) |x, k| middle += splatted(x, joint_basis[(k * 4 + joint) * 3 ..][0..3].*);
+        e.middle = middle + lift;
+        var sum: [91]f32 = @splat(0);
+        var weight: [91]f32 = @splat(0);
+        e.iris = 0;
+        for (faces, of, outer, irises) |p, a, b, c| if (a > 0.5) {
+            const d = p - middle;
+            if (c > 0.5) e.iris = @max(e.iris, @sqrt(d[0] * d[0] + d[1] * d[1]));
+            if (b < 0.5) continue;
+            const angle = std.math.radiansToDegrees(std.math.acos(std.math.clamp(d[2] / vec.length(d), -1, 1)));
+            for (&sum, &weight, 0..) |*s, *w, k| {
+                const away = (angle - @as(f32, @floatFromInt(k))) / 2.5;
+                const near = @exp(-away * away);
+                s.* += near * vec.length(d);
+                w.* += near;
+            }
+        };
+        for (&e.outside, sum, weight) |*o, s, w| o.* = s / w;
+    }
+    return out;
+}
+
+fn splatted(by: f32, v: [3]f32) V {
+    return @as(V, v) * vec.splat(by);
+}
+
+test "arrays and names are read from a .npz, and a broken one is refused" {
+    const gpa = std.testing.allocator;
+    const Made = struct {
+        fn npz(to: std.mem.Allocator) ![]u8 {
+            const about = "{'descr': '<U2', 'fortran_order': False, 'shape': (2,), }\n";
+            var data: std.ArrayList(u8) = .empty;
+            defer data.deinit(to);
+            try data.appendSlice(to, "\x93NUMPY\x01\x00");
+            try data.appendSlice(to, &.{ about.len, 0 });
+            try data.appendSlice(to, about);
+            for ([_]u32{ 'a', 0, 'b', 'c' }) |c| try data.appendSlice(to, std.mem.asBytes(&std.mem.nativeToLittle(u32, c)));
+            const name = "names.npy";
+            var out: std.ArrayList(u8) = .empty;
+            var local: [30]u8 = @splat(0);
+            std.mem.writeInt(u16, local[26..28], name.len, .little);
+            try out.appendSlice(to, &local);
+            try out.appendSlice(to, name);
+            try out.appendSlice(to, data.items);
+            var entry: [46]u8 = @splat(0);
+            std.mem.writeInt(u32, entry[0..4], 0x02014b50, .little);
+            for ([_]usize{ 20, 24 }) |at| std.mem.writeInt(u32, entry[at..][0..4], @intCast(data.items.len), .little);
+            std.mem.writeInt(u16, entry[28..30], name.len, .little);
+            var end: [22]u8 = @splat(0);
+            end[0..4].* = "PK\x05\x06".*;
+            std.mem.writeInt(u16, end[10..12], 1, .little);
+            std.mem.writeInt(u32, end[16..20], @intCast(out.items.len), .little);
+            try out.appendSlice(to, &entry);
+            try out.appendSlice(to, name);
+            try out.appendSlice(to, &end);
+            return out.toOwnedSlice(to);
+        }
+    };
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const bytes = try Made.npz(a);
+    const z: Npz = .{ .gpa = a, .bytes = bytes };
+    try std.testing.expectEqualSlices(u32, &.{ 'a', 0, 'b', 'c' }, try z.array(u32, "names"));
+    try std.testing.expectEqual(1, try z.row("names", 2, "bc"));
+    try std.testing.expectEqual(0, try z.row("names", 2, "a"));
+    try std.testing.expectError(error.NoSuchName, z.row("names", 2, "b"));
+    try std.testing.expectError(error.NoSuchArray, z.array(u32, "name"));
+    try std.testing.expectError(error.BadNumpy, z.array(f32, "names"));
+    try std.testing.expectError(error.BadZip, (Npz{ .gpa = a, .bytes = bytes[40..] }).array(u32, "names"));
+}

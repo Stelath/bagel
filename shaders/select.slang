@@ -160,7 +160,7 @@ void walk(uint index, uint lane, Instance inst, BakedMesh mesh, float3 centre, f
         Selectable cl = clusters[c];
         // Tested apart: FLT_MAX times anything overflows, and WGSL lets implementations assume no infinities.
         bool terminal = cl.parent_error >= FLT_MAX;
-        if (!terminal && cl.parent_error * inst.scale * view.proj_px / nearest <= view.threshold_px) break;
+        if (!terminal && cl.parent_error * inst.scale * view.proj_px / (nearest * relaxed(view, nearest)) <= view.threshold_px) break;
         if (!terminal && pixels(view, inst, cl.parent_sphere, cl.parent_error) <= view.threshold_px) continue;
         if (pixels(view, inst, cl.self_sphere, cl.self_error) > view.threshold_px) continue;
         float3 sc = inst.position + rotate(inst.rotation, cl.sphere.xyz) * inst.scale;

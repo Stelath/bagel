@@ -1,5 +1,6 @@
 //! The self-test's checks of the far field (src/render/renderer.zig), after the occlusion checks on the forest, on
-//! one instance of each of the game's baked meshes, each 1000 m above the one before so no camera sees two.
+//! one instance of each of the game's baked meshes, from the smallest up, each 1000 m above the one before so no camera
+//! sees two.
 //!
 //! (v0) The voxel records and their positions on the GPU are the ones a walk of each level's bricks finds, in
 //! the place its far level says. (v1) As the camera backs away from the first, doubling its distance from 12 m, every voxel draw holds the
@@ -85,11 +86,22 @@ pub const FarTest = struct {
         errdefer allocator.free(meshes);
         const instances = try allocator.alloc(shared.Instance, files.names.len);
         errdefer allocator.free(instances);
-        for (files.names, blobs, meshes, instances, 0..) |name, *blob, *m, *inst, k| {
+        const order = try allocator.alloc(usize, files.names.len);
+        defer allocator.free(order);
+        for (files.names, blobs, meshes, order, 0..) |name, *blob, *m, *o, k| {
             blob.* = try files.load(io, allocator, name);
             m.* = baked.read(blob.*) catch unreachable; // checked by `load`
-            inst.* = .{ .position = .{ 0, @floatFromInt(k * spacing), 0 }, .scale = 1, .rotation = .{ 0, 0, 0, 1 } };
-            const id = try r.addBakedMesh(allocator, m.*);
+            o.* = k;
+        }
+        std.mem.sortUnstable(usize, order, @as([]const baked.Mesh, meshes), struct {
+            fn less(all: []const baked.Mesh, a: usize, b: usize) bool {
+                return all[a].bounds[3] < all[b].bounds[3];
+            }
+        }.less);
+        // The smallest lowest: 45 km up a float's step is wider than the voxels of a mesh a few centimetres wide.
+        for (order, 0..) |k, n| instances[k] = .{ .position = .{ 0, @floatFromInt(n * spacing), 0 }, .scale = 1, .rotation = .{ 0, 0, 0, 1 } };
+        for (meshes, instances) |m, *inst| {
+            const id = try r.addBakedMesh(allocator, m);
             try r.addInstances(allocator, id, inst[0..1]);
         }
         r.culling = .{ .instances = false, .clusters = false };

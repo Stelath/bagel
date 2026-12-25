@@ -39,6 +39,8 @@ pub const Marks = struct {
     lighter: f32,
     /// rg16_float, a layer per square: metres over the ground, and how much of it lies loose.
     squares: gpu.Texture,
+    rows: gpu.Buffer,
+    pictures: gpu.Texture,
     uniforms: [2]gpu.Buffer,
     groups: [2]gpu.BindGroup,
     pipeline: gpu.RenderPipeline,
@@ -81,6 +83,8 @@ pub const Marks = struct {
         var self: Marks = .{
             .count = @intCast(marks.len),
             .lighter = lighter,
+            .rows = buffer,
+            .pictures = pictures,
             .squares = try d.createTexture(.{ .width = texels, .height = texels, .dimension = .@"2d_array", .layers = 2, .format = .rg16_float, .usage = .{ .render_target = true, .sampled = true } }),
             .uniforms = undefined,
             .groups = undefined,
@@ -104,6 +108,9 @@ pub const Marks = struct {
 
     pub fn deinit(self: *Marks, d: *gpu.Device) void {
         d.destroyTexture(self.squares);
+        d.destroyTexture(self.pictures);
+        d.destroyBuffer(self.rows);
+        for (self.uniforms) |u| d.destroyBuffer(u);
     }
 
     /// Draws the squares the eye has left the middle of; what `GroundUniform.marks` takes when any was, else null.

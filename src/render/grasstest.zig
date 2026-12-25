@@ -322,7 +322,7 @@ pub const GrassTest = struct {
         const limit = [4]u32{ core_limits.uniforms, core_limits.storage, core_limits.textures, core_limits.samplers };
         inline for (pipelines) |p| {
             var n: [4]u32 = @splat(0);
-            for (p[1]) |b| n[@intFromEnum(b)] += 1;
+            for (p[1]) |b| n[@backingInt(b)] += 1;
             self.report(n[0] <= limit[0] and n[1] <= limit[1] and n[2] <= limit[2] and n[3] <= limit[3], "grass (g6): the " ++ p[0] ++ " pipeline binds {d} uniform buffers, {d} storage buffers, {d} textures and {d} samplers (core WebGPU allows {d}, {d}, {d} and {d} a stage)", .{ n[0], n[1], n[2], n[3], limit[0], limit[1], limit[2], limit[3] });
         }
     }

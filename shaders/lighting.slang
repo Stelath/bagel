@@ -406,6 +406,13 @@ interface ISurface {
     /// How many metres of itself the sun shines through at `s` before it counts as shaded by them.
     static float sunReach(Surface s) { return 0; }
 
+    /// Whether the folds found from depth shade it. Not what counts its own, as hair does.
+    static bool folds() { return true; }
+
+    /// What the camera's scene keeps in its alpha, asked once it is lit: 1, or less but above 0
+    /// for a package's own passes. More would tell the anti-aliasing that it is water, or blurred; between 1/2 and 1, hair.
+    static float apart() { return 1; }
+
     /// To one light, asked only where the surface faces it or `lightBehind` says so.
     static float3 respond(Surface s, Light light, float3 v, float gloss);
 
@@ -430,6 +437,16 @@ interface ISurface {
         s.bend = 0;
         return answer<This>(s, screenUv(f.position), v, 1, 1, f.crown, false, f.beyond);
     }
+}
+
+/// Light from ways of mean `way`, 0 for all round and 1 long for one way only, on a face turned to unit `n`, against the mean
+/// on all faces: nearly Hazel's fit (Geomerics 2015, "Reconstructing Diffuse Lighting from Spherical Harmonic Data"), with a
+/// whole power in place of his.
+float facingShare(float3 way, float3 n) {
+    float r = length(way);
+    float q = 0.5 + 0.5 * dot(way, n) / max(r, 1e-4);
+    r = min(r, 1);
+    return lerp(1, q * q * lerp(3, 4 * q, r), 2 * r / (1 + r));
 }
 
 /// Of the light about it what a place sees that `open` of its sky is left to, in a fold of its own colour `albedo`, which
@@ -469,8 +486,9 @@ float3 answer<A : ISurface>(Surface s, float2 uv, float3 v, float gloss, float2 
     Around a;
     a.open = skyIrradiance(n);
     a.light = s.foliage || s.cloth ? a.open + skyIrradiance(-n) : a.open;
-    // How far it was rays that found the light, which meet the leaves about it: else those are guessed at.
-    float met = gi.on == 3 ? raysFind(gi, length(s.position - sky.eye.xyz)) : 0;
+    // How far it was rays that found the light, now or when it was baked, which meet the leaves about it: else those are
+    // guessed at.
+    float met = gi.on == 3 ? raysFind(gi, length(s.position - sky.eye.xyz)) : shadow.baked;
     if (gi.on != 0) {
         // The gathered light in place of the open sky's; the sky's reflection by the share of it the cones kept.
         bool leaf = s.foliage && !ground_light;
@@ -480,6 +498,7 @@ float3 answer<A : ISurface>(Surface s, float2 uv, float3 v, float gloss, float2 
         float kept = giKept(e, a.light);
         a.light = leaf && met < 1 ? e * lerp(passedOn(s.base_color * (1 - s.metallic), kept), 1, met) : e;
         a.open *= kept;
+        float folded = A.folds() ? contact.y : 1;
         // With reflections of its own a smooth surface mirrors those and a rough one the light about it.
         if (gi.on >= 2 && !leaf) {
             float smooth = 1 - smoothstep(0.2, 0.45, s.roughness - 0.1 * s.metallic);
@@ -499,9 +518,22 @@ float3 answer<A : ISurface>(Surface s, float2 uv, float3 v, float gloss, float2 
                 float4 mirrored = giGloss(s.position, uv, s.geo, bent);
                 a.open = lerp(a.open, PI * mirrored.rgb, smooth * mirrored.w);
             }
-            a.light *= inFold(contact.y, s.base_color * (1 - s.metallic));
+            a.light *= inFold(folded, s.base_color * (1 - s.metallic));
             // A mirror looks one way only, past most of what shades it (Lagarde and de Rousiers 2014).
-            a.open *= saturate(pow(saturate(dot(n, v)) + contact.y, exp2(-16 * s.roughness * s.roughness - 1)) - 1 + contact.y);
+            a.open *= saturate(pow(saturate(dot(n, v)) + folded, exp2(-16 * s.roughness * s.roughness - 1)) - 1 + folded);
+        } else if (shadow.baked > 0) {
+            // Of a thin thing's both sides together, each has about half.
+            float3 light = e;
+            float3 open = 0.5 * e;
+            if (!s.foliage && !s.cloth) {
+                // Found for the bare surface: bumps and what mirrors look elsewhere.
+                float3 way = giWay(uv);
+                float3 ahead = e / max(facingShare(way, faceforward(s.geo, -v, s.geo)), 0.05);
+                light = min(ahead * facingShare(way, n), 4 * e);
+                open = min(ahead * facingShare(way, reflect(-v, n)), 4 * e);
+            }
+            a.light = lerp(a.light, light * inFold(folded, s.base_color * (1 - s.metallic)), shadow.baked);
+            a.open = lerp(a.open, open * folded, shadow.baked);
         }
     }
     if (s.foliage && met < 1) {

@@ -160,11 +160,6 @@ pub const Lens = struct {
     /// Before the frame's other calls: `view` without jitter, `proj_px` and `size` the scene's; `cut` when there is no
     /// frame before this one to follow on from.
     pub fn prepare(self: *Lens, d: *gpu.Device, view: render.View, proj_px: f32, e: Environment, size: [2]u32, seconds: f32, cut: bool) !void {
-        // The anti-aliasing may have made its textures again under the same handles.
-        if (cut) {
-            self.down_groups = .{};
-            self.tone_groups = .{};
-        }
         const l = e.lens;
         const g = e.grade;
         const out = d.size();
@@ -377,4 +372,8 @@ test "the sun's glare adds up to the light taken for it, and a lens or grade is 
     // A frame shorter than the shutter's time smears all the way from the last, and one that takes no time not at all.
     try std.testing.expectEqual(@as(f32, 1), smeared(1.0 / 48.0, 1.0 / 60.0));
     try std.testing.expectEqual(@as(f32, 0), smeared(1.0 / 48.0, 0));
+}
+
+test "shaders repeat these constants" {
+    try shared.expectMirrored("air.slang", .{.{ "SUN_RADIUS", sun_radius }});
 }

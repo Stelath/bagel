@@ -95,6 +95,8 @@ Three more are off unless a game asks, and take no time until then: `.rooms` for
 
 One call to `app.setQuality` sizes everything that has a grain: how closely meshes follow their shape, the sea's own mesh, the live water's cells, foam and drops, and the cells and grains of snow and other loose ground. The meshes and the sea also follow the picture's pixels, so a larger picture gets finer ones without any setting.
 
+Without that call, or with `.auto`, the engine holds `app.frame_rate`, 60 a second unless the game says otherwise. When the graphics card is too slow for it, what is far is simplified first, little by little and never what is near; if that is not enough, the scene is drawn smaller, in three steps down to two thirds. It comes back in the opposite order ([src/render/steady.zig](src/render/steady.zig)).
+
 The quality also sets what light indoors may cost, through `app.renderer.gi.indoors`, whose parts a game can set by itself after `setQuality`:
 
 | | `ultra` | `high`, `balanced` | `native`, `fast` |
@@ -108,6 +110,14 @@ The quality also sets what light indoors may cost, through `app.renderer.gi.indo
 On a card that traces rays (Vulkan with ray queries, such as any GeForce RTX) rays find the bounced light instead, indoors and out, from the scene's own triangles; `app.renderer.gi.rays = 0` or `--rays 0` turns them off.
 
 `native` has more pixels than `high`, so its sparser tiles come to about as many probes. `ultra` is meant for graphics cards well above a laptop's.
+
+A game whose surroundings and sun stand still can have its bounced light baked while it is built, with one line in `build.zig`:
+
+```zig
+.baked_light = .{ .centre = .{ 0, 1.5, 0 }, .half = .{ 6, 2, 6 }, .detail = 0.1 },
+```
+
+The box is where the game is played; in it light is found every `detail` metres, and coarser the farther out ([src/render/light.zig](src/render/light.zig)). The build runs the game to see what stands about, which needs a graphics card, traces the light's paths on the processor ([tools/light](tools/light)), and installs `<name>.light` beside the executable. It bakes again only when the scene, its light or a mesh has changed. Bake for better light, not for speed: in the squirrel sample on an M1 Pro the lookup takes 0.6 ms where finding the light live took 2.8 ms, but a whole frame of 21 ms gets at most about 0.3 ms shorter, as its time goes to shading, shadows and geometry. The sun, lamps and all shadows stay live, and what moves takes the baked light where it is but casts none of its own back. When the sun has moved by half a degree the live light starts to come in, and by three degrees, or in other weather, it does all the work, as in a game with nothing baked. `-Dbaked-light=false` builds without it and `--without baked-light` runs without it. Only what `addInstances` places is baked: not `drawWorld`'s ground, which games with it cannot bake yet. Browser builds and builds for another machine have the live light.
 
 `app.addGroundCover(mask, layers)` copies a single-channel byte map on the world's grid. Each layer supplies a baked mesh ID and a rule for groups per 8 m square, copies per group, seed, scale, spread radius, slope and ground alignment. A 9 × 9 tile window follows the camera. Only newly exposed tiles are populated. A zero mask excludes roots. The scatter pass also rejects roots at or below the conservative stream level after placement. Use `app.addDetailMesh` for small objects with their own pixel thresholds. Set `.landmark = true` to keep a mesh on clusters beyond the canopy handover. Independently, `.mineral = true` opts a mesh into terrain bedding and moss weathering.
 
@@ -195,6 +205,8 @@ A game picks packages for the parts of the renderer, or writes its own: `.use = 
 
 Textures can be made from code instead of downloaded: a short Zig file says how a surface is built up, and `bagel.makeMaterial` runs it when the game is built. See [docs/materials.md](docs/materials.md).
 
+So can people: `bagel.makePerson` makes a head and shoulders with skin, eyes and hair from a seed and a few numbers. See [docs/people.md](docs/people.md).
+
 ## Layout
 
 | Folder | What it holds |
@@ -206,13 +218,15 @@ Textures can be made from code instead of downloaded: a short Zig file says how 
 | `shaders` | Slang shaders for every backend, and Metal's mesh shaders |
 | `tools/bake` | The mesh, texture and ground baker, run at build time |
 | `tools/material` | Textures from code: what a material file imports, run at build time |
+| `tools/person` | People from a few numbers, run at build time |
 | `web` | The browser page and its host functions |
-| `examples` | [forest](examples/forest/README.md), [places](examples/places/README.md), [backyard](examples/backyard/README.md), [classroom](examples/classroom/README.md), [materials](examples/materials/README.md), [squirrel](examples/squirrel/README.md), [trailer](examples/trailer/README.md), and [snow](examples/snow/game.zig) and [minimal](examples/minimal/game.zig) with no assets |
+| `examples` | [forest](examples/forest/README.md), [places](examples/places/README.md), [backyard](examples/backyard/README.md), [classroom](examples/classroom/README.md), [materials](examples/materials/README.md), [people](examples/people/README.md), [squirrel](examples/squirrel/README.md), [trailer](examples/trailer/README.md), and [snow](examples/snow/game.zig) and [minimal](examples/minimal/game.zig) with no assets |
 
 ## Docs
 
 - [Build plan](docs/plan.md): decisions, layout and milestones.
 - [Materials](docs/materials.md): textures from code.
+- [People](docs/people.md): faces from a seed and a few numbers.
 - [Packages](docs/packages.md): changing how surfaces and the air look, with yours or the engine's; lamps and dust.
 - [Forest rendering](docs/forest-rendering.md): how the image is made, measurements and limits.
 - [Water](docs/water.md): the sea, streams and falls, and what moves them.
