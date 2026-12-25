@@ -22,5 +22,5 @@ pub const look: person.Look = .{
             .{ .at = .{ -0.12, 0.20, 0.02 }, .knee = .{ -0.16, 0.7, 1 }, .toes = .{ 0, -0.2, 1 } },
         },
     },
-    .wears = .{ .jacket = .{ .tile = 0.24 }, .trousers = .{ .tile = 0.32, .loose = 0.7 }, .gloves = .{ .tile = 0.16 } },
+    .wears = .{ .jacket = .{ .tile = 0.24 }, .trousers = .{ .tile = 0.32, .loose = 0.7 }, .gloves = .{ .tile = 0.16 }, .shoes = .{ .tile = 0.16 } },
 };

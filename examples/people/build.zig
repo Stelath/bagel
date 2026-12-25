@@ -11,6 +11,8 @@ pub fn build(b: *std.Build) void {
         .{ .material = "jacket", .textures = bagel.makeMaterial(b, b.path(made ++ "shell_cloth.zig"), 2048) },
         .{ .material = "gloves", .textures = bagel.makeMaterial(b, b.path(made ++ "glove_leather.zig"), 2048) },
         .{ .material = "trousers", .textures = bagel.makeMaterial(b, b.path(made ++ "denim.zig"), 1024) },
+        .{ .material = "shoes", .textures = bagel.makeMaterial(b, b.path(made ++ "shoe_leather.zig"), 1024) },
+        .{ .material = "soles", .textures = bagel.makeMaterial(b, b.path(made ++ "sole_rubber.zig"), 1024) },
     } }) catch @panic("OOM");
 
     const tool = b.addExecutable(.{ .name = "set", .root_module = b.createModule(.{

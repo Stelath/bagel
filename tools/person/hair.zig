@@ -57,8 +57,10 @@ const Near = struct {
     }
 };
 
-/// The share of the hairs' image that is for brows, lashes and beard, which are darker than what grows on the head.
-const of_face = 0.125;
+/// Which part of the hairs' image is for each kind: brows, lashes and beard are darker than what grows on the head, and the down
+/// on the face is nearly clear.
+const Kind = enum { face, down, head };
+const columns = std.enums.EnumArray(Kind, [2]f32).init(.{ .face = .{ 0, 0.125 }, .down = .{ 0.125, 0.1875 }, .head = .{ 0.1875, 1 } });
 
 pub const Grower = struct {
     mesh: *@import("material").Mesh,
@@ -79,10 +81,11 @@ pub const Grower = struct {
     }
 
     /// A ribbon along `points`, `wide` at its root and `tip` of that at its end, coloured as the hair of the `kind` is.
-    fn ribbon(g: Grower, kind: enum { head, face }, points: []const V, wide: f32, face: V, tip: f32) !void {
+    fn ribbon(g: Grower, kind: Kind, points: []const V, wide: f32, face: V, tip: f32) !void {
         const m = g.mesh;
         const first: u32 = @intCast(m.positions.items.len);
-        const column = if (kind == .face) 0.99 * of_face * g.luck.float(f32) else of_face + 0.99 * (1 - of_face) * g.luck.float(f32);
+        const from, const to = columns.get(kind);
+        const column = std.math.lerp(from, to, 0.99 * g.luck.float(f32));
         const turn = (g.luck.float(f32) - 0.5) * 1.8;
         for (points, 0..) |p, i| {
             const way = vec.unit(points[@min(i + 1, points.len - 1)] - points[i -| 1]);
@@ -139,6 +142,11 @@ pub const Grower = struct {
                 return x.beard;
             }
         }.f, stubble);
+        if (g.look.hair.down > 0) try g.strew(240_000 * g.look.hair.down, struct {
+            fn f(x: skin.Growth) f32 {
+                return (1 - x.scalp) * (1 - x.brow);
+            }
+        }.f, onSkin);
         try g.strew(1_250_000, struct {
             fn f(x: skin.Growth) f32 {
                 return x.brow;
@@ -207,6 +215,19 @@ pub const Grower = struct {
         }
         // Fewer than there are, and wider by as much.
         try g.ribbon(.head, points, std.math.lerp(0.00009, std.math.lerp(0.00017, 0.00020, kept), much), x.n, 0.4);
+    }
+
+    /// The down that skin has where it looks bare: seen against the light and along its edge.
+    fn onSkin(g: Grower, x: surface.Place, _: f32) !void {
+        const q = x.p - g.eyes;
+        // Not on the lids' insides, nor where nobody comes near enough.
+        if (skin.of(x.region, "eye_sockets") > 0.02 or q[2] < -0.11 or q[1] < -0.16) return;
+        const own = V{ g.luck.floatNorm(f32), g.luck.floatNorm(f32), g.luck.floatNorm(f32) } * splat(0.25);
+        // Away from the middle of the face, and down.
+        const way = V{ std.math.copysign(smooth(0, 0.03, @abs(q[0])), q[0]), -0.7, -0.4 } + own;
+        const flat = vec.unit(way - x.n * splat(vec.dot(way, x.n)));
+        const long = 0.0010 + 0.0018 * g.luck.float(f32) * g.luck.float(f32) + 0.0010 * smooth(0.045, 0.065, @abs(q[0]));
+        try g.ribbon(.down, &.{ x.p - x.n * splat(0.0001), x.p + (flat * splat(0.45) + x.n * splat(0.32)) * splat(long), x.p + (flat * splat(0.95) + x.n * splat(0.40)) * splat(long) }, 0.00003, x.n, 0.5);
     }
 
     fn stubble(g: Grower, x: surface.Place, much: f32) !void {
@@ -297,9 +318,10 @@ pub fn paint(gpa: std.mem.Allocator, look: Look, side: u32) !surface.Images {
     var sleek: f32 = undefined;
     for (0..side) |x| {
         if (x % 8 == 0) {
+            const at = @as(f32, @floatFromInt(x)) / @as(f32, @floatFromInt(side));
             var h = look.hair;
             // No two are alike, and the sun has bleached some.
-            h.melanin *= @exp(0.5 * luck.floatNorm(f32)) * @as(f32, if (@as(f32, @floatFromInt(x)) < of_face * @as(f32, @floatFromInt(side))) 1.8 else if (luck.float(f32) < 0.10) 0.6 else 1);
+            h.melanin *= @exp(0.5 * luck.floatNorm(f32)) * @as(f32, if (at < columns.get(.face)[1]) 1.8 else if (at < columns.get(.down)[1]) 0.25 else if (luck.float(f32) < 0.10) 0.6 else 1);
             sleek = 0.26 + 0.24 * luck.float(f32);
             own = if (luck.float(f32) < h.grey) @splat(0.42 + 0.2 * luck.float(f32)) else h.tint();
         }

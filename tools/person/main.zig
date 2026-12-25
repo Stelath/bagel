@@ -37,6 +37,7 @@ pub fn main(init: std.process.Init) !void {
     // They stand on 0.
     var floor: f32 = 9;
     for (body.quads) |q| floor = @min(floor, body.points[q[0]][1]);
+    if (look.wears.shoes != null) floor -= person.shoe.sole;
     for (body.points) |*p| p.*[1] -= floor;
     for (&body.eyes) |*e| e.middle[1] -= floor;
     const skeleton: person.pose.Skeleton = try .read(whole, floor);
@@ -70,7 +71,7 @@ pub fn main(init: std.process.Init) !void {
 
     var mesh: material.Mesh = .{ .gpa = gpa };
     // Whatever is shown and worn, a game can give a material for each.
-    for ([_][]const u8{ "face", "body", "eyes", "hair", "shirt", "jacket", "trousers", "gloves" }) |name| try mesh.parts.append(gpa, .{ .material = name });
+    for ([_][]const u8{ "face", "body", "eyes", "hair", "shirt", "jacket", "trousers", "gloves", "shoes", "soles" }) |name| try mesh.parts.append(gpa, .{ .material = name });
     if (look.shows != .body) {
         try add(&mesh, "face", face);
         const from_here = mesh.positions.items.len;
@@ -97,8 +98,15 @@ pub fn main(init: std.process.Init) !void {
         try add(&mesh, "body", rest);
         const hands = skeleton.hands();
         const limbs: person.wear.Limbs = .{ .wrists = .{ hands[0][0], hands[1][0] }, .elbows = skeleton.elbows(), .eyes = eyes };
-        if (look.wears.jacket) |g| try add(&mesh, "jacket", try person.wear.jacket(gpa, bare, limbs, g)) else try add(&mesh, "shirt", try person.wear.shirt(gpa, coarse, eyes, @truncate(look.seed)));
-        if (look.wears.trousers) |g| try add(&mesh, "trousers", try person.wear.trousers(gpa, bare, limbs, g));
+        // From the feet up, each over the one before.
+        const shoes: ?person.shoe.Pair = if (look.wears.shoes) |g| try person.shoe.pair(gpa, bare, g) else null;
+        if (shoes) |pair| {
+            try add(&mesh, "shoes", pair.uppers);
+            try add(&mesh, "soles", pair.soles);
+        }
+        const trousers: ?Surface = if (look.wears.trousers) |g| try person.wear.trousers(gpa, bare, limbs, g, if (shoes) |pair| pair.outside else null) else null;
+        if (trousers) |s| try add(&mesh, "trousers", s);
+        if (look.wears.jacket) |g| try add(&mesh, "jacket", try person.wear.jacket(gpa, bare, limbs, g, trousers)) else try add(&mesh, "shirt", try person.wear.shirt(gpa, coarse, eyes, @truncate(look.seed)));
         if (look.wears.gloves) |g| try add(&mesh, "gloves", try person.wear.gloves(gpa, coarse, limbs, hands, g));
     }
     try mesh.write(io, to, "person", &.{ "hair", "jacket", "trousers" });
@@ -107,7 +115,7 @@ pub fn main(init: std.process.Init) !void {
     try write(gpa, io, to, "face", try person.surface.paint(gpa, face, if (look.shows == .body) 8 else texels, Painter{ .look = look, .eyes = eyes, .head = true }), skin);
     try write(gpa, io, to, "body", try person.surface.paint(gpa, rest, if (look.shows == .head) 8 else texels / 2, Painter{ .look = look, .eyes = eyes, .head = false }), skin);
     try write(gpa, io, to, "eyes", try person.eye.paint(gpa, body.eyes[0], rims[0], look, 1024), .{ .coat = 0.6, .coat_roughness = 0.04 });
-    try write(gpa, io, to, "hair", try person.hair.paint(gpa, look, 512), .{ .hair = 1, .specular = 0.4 });
+    try write(gpa, io, to, "hair", try person.hair.paint(gpa, look, 512), .{ .hair = 1, .specular = 0.6 });
 }
 
 const skin: baked.Finish = .{ .skin = .{ 0.5, 0.175, 0.09 }, .skin_depth = 0.05, .specular = 0.8 };
@@ -117,11 +125,12 @@ fn onHead(_: void, s: Surface, i: usize) bool {
     return true;
 }
 
-/// shortcut: people end at the waist where a shirt is all they wear, and at the jacket's cuffs and trousers' hems.
+/// shortcut: people end at the waist where a shirt is all they wear.
 fn onBody(eyes: V, s: Surface, i: usize) bool {
     if (onHead({}, s, i)) return false;
     const p = s.points[s.quads[i][0]];
     if (look.wears.gloves != null and @abs(p[0]) > 0.5) return false;
+    if (look.wears.trousers != null and look.wears.shoes == null and p[1] < 0.16) return true;
     if (look.wears.jacket != null) return p[1] > eyes[1] - 0.25 or @abs(p[0]) > 0.5;
     // Nor what the shirt hides.
     return p[1] > eyes[1] - 0.6 and (person.wear.neckline(eyes, p) < 0.02 or @abs(p[0]) > 0.33);

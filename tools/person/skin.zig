@@ -141,7 +141,7 @@ fn creased(p: Spot, q: V, age: f32, seed: u32) f32 {
 }
 
 /// How much `r` has of the model's part `name`.
-fn of(r: model.Region, comptime name: []const u8) f32 {
+pub fn of(r: model.Region, comptime name: []const u8) f32 {
     return r[
         comptime for (model.regions, 0..) |n, i| {
             if (std.mem.eql(u8, n, name)) break i;

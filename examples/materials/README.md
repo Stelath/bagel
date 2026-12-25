@@ -27,6 +27,8 @@ Keys 1 to 5 pick what to look at, the arrows go round it and nearer, Q and E mov
 | `denim` | weave |
 | `shell_cloth` | crumple a weave, with a thicker thread every few millimetres |
 | `glove_leather` | crease a hide and rub its crests |
+| `shoe_leather` | let dust stay in the creases of a white one |
+| `sole_rubber` | scuff a plain surface |
 | `skin` | let light under the surface |
 | `lava` | make cracks glow |
 | `toon_stone` | make a drawn look |

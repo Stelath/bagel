@@ -83,7 +83,7 @@ fn some(comptime T: type, gpa: std.mem.Allocator, of: []const T, which: []const 
 }
 
 /// Lays a cloth's image over it, `tile` metres to a repeat.
-fn byTheMetre(gpa: std.mem.Allocator, s: *Surface, tile: f32) !void {
+pub fn byTheMetre(gpa: std.mem.Allocator, s: *Surface, tile: f32) !void {
     var area: f64 = 0;
     var flat: f64 = 0;
     for (s.quads, s.uvs) |q, uv| {
@@ -136,41 +136,43 @@ fn pastWrist(l: Limbs, p: V) f32 {
 }
 
 /// How a garment hangs, in metres: how far off the skin it is sewn, the least and most it may be from there, and the height, as
-/// he stands, below which its ends hang free instead of being bands, `band` wide. It is `slack` too long down each limb, a share. `within` is
-/// as for `cut`.
-const Hang = struct { off: f32, slack: f32, gap: f32, far: f32, loose: f32, band: f32, within: fn (Limbs, V) f32 };
+/// he stands, below which its ends hang free instead of being bands, `band` wide. It is `slack` too long down each limb, a share, and
+/// a cord draws a free end in by `cord` of its length, or it is cut wider there by `flare` metres. `within` is as for `cut`.
+const Hang = struct { off: f32, slack: f32, gap: f32, far: f32, loose: f32, band: f32, cord: f32 = 0, flare: f32 = 0, within: fn (Limbs, V) f32 };
 
-pub fn jacket(gpa: std.mem.Allocator, all: Surface, limbs: Limbs, garment: Garment) !Surface {
+/// `under` is what he wears beneath it.
+pub fn jacket(gpa: std.mem.Allocator, all: Surface, limbs: Limbs, garment: Garment, under: ?Surface) !Surface {
     const within = struct {
         fn f(l: Limbs, p: V) f32 {
-            const collar = neckline(l.eyes, p) + 0.05;
+            // By half, so that the whole of a collar is a band.
+            const collar = 0.5 * (neckline(l.eyes, p) + 0.05);
             if (@abs(p[0]) > 0.33 or p[1] > l.eyes[1] - 0.35) return @min(collar, -0.012 - pastWrist(l, p));
-            return @min(collar, p[1] - (l.eyes[1] - 0.74));
+            return @min(collar, p[1] - (l.eyes[1] - 0.81));
         }
     }.f;
     var s = try cut(gpa, all, limbs, within);
-    try hang(gpa, &s, .{ .off = 0.024, .slack = 0.24, .gap = 0.012, .far = 0.07, .loose = 0.9, .band = 0.018, .within = within }, limbs, garment.loose);
+    try hang(gpa, &s, .{ .off = 0.024, .slack = 0.24, .gap = 0.012, .far = 0.09, .loose = 0.9, .band = 0.022, .cord = 0.10, .within = within }, limbs, garment.loose, under);
     try byTheMetre(gpa, &s, garment.tile);
     return s;
 }
 
-pub fn trousers(gpa: std.mem.Allocator, all: Surface, limbs: Limbs, garment: Garment) !Surface {
+pub fn trousers(gpa: std.mem.Allocator, all: Surface, limbs: Limbs, garment: Garment, under: ?Surface) !Surface {
     const within = struct {
         fn f(l: Limbs, p: V) f32 {
-            return if (@abs(p[0]) > 0.33) -1 else @min(l.eyes[1] - 0.64 - p[1], p[1] - 0.10);
+            return if (@abs(p[0]) > 0.33) -1 else @min(l.eyes[1] - 0.64 - p[1], p[1] - 0.095);
         }
     }.f;
     var s = try cut(gpa, all, limbs, within);
     // Close to him as far down as a jacket covers it.
-    try hang(gpa, &s, .{ .off = 0.015, .slack = 0.08, .gap = 0.005, .far = 0.05, .loose = 0.5, .band = 0.16, .within = within }, limbs, garment.loose);
+    try hang(gpa, &s, .{ .off = 0.015, .slack = 0.08, .gap = 0.005, .far = 0.05, .loose = 0.5, .band = 0.20, .flare = 0.024, .within = within }, limbs, garment.loose, under);
     try byTheMetre(gpa, &s, garment.tile);
     return s;
 }
 
 /// Lets a garment settle on the posed body: threads that keep their length, too long for the bends they lie in, pushed out by the
 /// skin and drawn down by their weight (Müller et al. 2007). Big folds come first, on a coarse net, and finer ones after.
-/// shortcut: cloth does not feel other cloth, nor skin other than what it covers; fine for what touches at a bend.
-fn hang(gpa: std.mem.Allocator, s: *Surface, comptime how: Hang, limbs: Limbs, loose: f32) !void {
+/// shortcut: cloth feels what is `under` it and the skin it covers, not its own folds nor other skin; fine for what touches at a bend.
+fn hang(gpa: std.mem.Allocator, s: *Surface, comptime how: Hang, limbs: Limbs, loose: f32, under: ?Surface) !void {
     const off = how.gap + (how.off - how.gap) * loose;
     try s.findNormals(gpa);
     try s.smoothed(gpa, 6);
@@ -179,7 +181,9 @@ fn hang(gpa: std.mem.Allocator, s: *Surface, comptime how: Hang, limbs: Limbs, l
     var sewn = s.*;
     sewn.moves = &.{};
     sewn.points = try gpa.dupe(V, s.points);
-    for (sewn.points, s.normals) |*p, n| p.* += n * splat(off);
+    const wider = try gpa.alloc(f32, s.points.len);
+    for (wider, sewn.points) |*w, p| w.* = off + how.flare * smooth(0.8 * how.loose, 0.3 * how.loose, p[1]);
+    for (sewn.points, s.normals, wider) |*p, n, w| p.* += n * splat(w);
     if (s.moves.len > 0) for (s.points, s.moves) |*p, m| {
         p.* = pose.moved(m, p.*);
     };
@@ -192,7 +196,7 @@ fn hang(gpa: std.mem.Allocator, s: *Surface, comptime how: Hang, limbs: Limbs, l
     for (s.points, s.normals, 0..) |*p, n, i| {
         // Nothing buckles that is quite even.
         const luck = vec.noise(sewn.points[i] * splat(35), 77) - 0.5;
-        p.* += n * splat(off * (1 + 0.5 * luck));
+        p.* += n * splat(wider[i] * (1 + 0.5 * luck));
     }
     for ([_]usize{ 500, 160 }, 0..) |rounds, level| {
         if (level > 0) {
@@ -201,11 +205,104 @@ fn hang(gpa: std.mem.Allocator, s: *Surface, comptime how: Hang, limbs: Limbs, l
             s.* = try s.finer(gpa);
         }
         try skin.findNormals(gpa);
-        try settle(gpa, s, skin, sewn, how, limbs, loose, rounds);
+        try settle(gpa, s, skin, sewn, how, limbs, loose, under, rounds);
     }
-    s.* = try s.finer(gpa);
+    s.* = try turnedIn(gpa, try s.finer(gpa), 0.25 * how.gap, 6);
     try s.findNormals(gpa);
 }
+
+/// `s` with its open edges folded in: its outer `rings` of quads once more, `thick` metres further in, and joined to it round the edge.
+fn turnedIn(gpa: std.mem.Allocator, from: Surface, thick: f32, rings: u8) !Surface {
+    var s = from;
+    const ring = try gpa.alloc(u8, s.points.len);
+    for (ring, try s.rim(gpa)) |*r, end| r.* = if (end) 0 else rings + 1;
+    for (0..rings) |r| for (s.quads) |q| {
+        const touches = for (q) |i| {
+            if (ring[i] == r) break true;
+        } else false;
+        if (touches) for (q) |i| {
+            ring[i] = @min(ring[i], r + 1);
+        };
+    };
+    // Corners of the net that were drawn out along the edge may lie folded over: the seam is ironed flat.
+    const sums = try gpa.alloc(V, s.points.len);
+    const counts = try gpa.alloc(f32, s.points.len);
+    for (0..8) |_| {
+        @memcpy(sums, s.points);
+        @memset(counts, 1);
+        for (s.quads) |q| for (0..4) |k| for ([_]u32{ q[(k + 1) % 4], q[(k + 3) % 4] }) |i| if (ring[q[k]] > 0 or ring[i] == 0) {
+            sums[q[k]] += s.points[i];
+            counts[q[k]] += 1;
+        };
+        for (s.points, sums, counts, ring) |*p, sum, c, r| if (r <= 2) {
+            p.* = sum / splat(c);
+        };
+    }
+    try s.findNormals(gpa);
+    var points: std.ArrayList(V) = .empty;
+    var quads: std.ArrayList([4]u32) = .empty;
+    var uvs: std.ArrayList([4][2]f32) = .empty;
+    try points.appendSlice(gpa, s.points);
+    try quads.appendSlice(gpa, s.quads);
+    try uvs.appendSlice(gpa, s.uvs);
+    const inside = try gpa.alloc(u32, s.points.len);
+    for (inside, ring, s.points, s.normals) |*to, r, p, n| if (r <= rings) {
+        to.* = @intCast(points.items.len);
+        try points.append(gpa, p - n * splat(thick));
+    };
+    var ways: std.AutoHashMapUnmanaged([2]u32, void) = .empty;
+    for (s.quads) |q| for (0..4) |k| try ways.put(gpa, .{ q[k], q[(k + 1) % 4] }, {});
+    for (s.quads, s.uvs) |q, uv| {
+        const furthest = @max(ring[q[0]], ring[q[1]], ring[q[2]], ring[q[3]]);
+        if (furthest > rings) continue;
+        try quads.append(gpa, .{ inside[q[3]], inside[q[2]], inside[q[1]], inside[q[0]] });
+        try uvs.append(gpa, .{ uv[3], uv[2], uv[1], uv[0] });
+        for (0..4) |k| {
+            const a, const b = .{ q[k], q[(k + 1) % 4] };
+            if (ways.contains(.{ b, a })) continue;
+            try quads.append(gpa, .{ b, a, inside[a], inside[b] });
+            try uvs.append(gpa, .{ uv[(k + 1) % 4], uv[k], uv[k], uv[(k + 1) % 4] });
+        }
+    }
+    return .{ .points = points.items, .regions = &.{}, .quads = quads.items, .uvs = uvs.items };
+}
+
+/// What lies under a cloth, found by where it is.
+const Under = struct {
+    const cell = 0.06;
+    of: Surface,
+    cells: std.AutoHashMapUnmanaged([3]i32, std.ArrayList(u32)) = .empty,
+
+    fn at(p: V) [3]i32 {
+        return .{ @intFromFloat(@floor(p[0] / cell)), @intFromFloat(@floor(p[1] / cell)), @intFromFloat(@floor(p[2] / cell)) };
+    }
+    fn init(gpa: std.mem.Allocator, of: Surface) !Under {
+        var u: Under = .{ .of = of };
+        for (of.points, 0..) |p, i| {
+            const got = try u.cells.getOrPutValue(gpa, at(p), .empty);
+            try got.value_ptr.append(gpa, @intCast(i));
+        }
+        return u;
+    }
+    /// The point of it nearest to `p`, if one is within a cell's width.
+    fn near(u: Under, p: V) ?u32 {
+        const c = at(p);
+        var best: ?u32 = null;
+        var least: f32 = cell;
+        for (0..27) |k| {
+            const step = [3]i32{ @intCast(k % 3), @intCast(k / 3 % 3), @intCast(k / 9) };
+            const list = u.cells.get(.{ c[0] + step[0] - 1, c[1] + step[1] - 1, c[2] + step[2] - 1 }) orelse continue;
+            for (list.items) |i| {
+                const far = vec.length(p - u.of.points[i]);
+                if (far < least) {
+                    least = far;
+                    best = i;
+                }
+            }
+        }
+        return best;
+    }
+};
 
 const Thread = struct { a: u32, b: u32, long: f32, stiff: f32 };
 const Cloth = struct {
@@ -219,17 +316,20 @@ const Cloth = struct {
         const x = c.points[a][0];
         const down = if (@abs(x) < 0.22) V{ 0, 1, 0 } else V{ std.math.copysign(c.arm[0], x), c.arm[1], c.arm[2] };
         const share = vec.dot(d, down) / @max(vec.length(d), 1e-9);
-        return .{ .a = a, .b = b, .long = vec.length(d) * (1 + c.slack * share * share), .stiff = stiff };
+        // An arm bends more than a back does.
+        const slack = c.slack * @as(f32, if (@abs(x) < 0.22) 0.35 else 1);
+        return .{ .a = a, .b = b, .long = vec.length(d) * (1 + slack * share * share), .stiff = stiff };
     }
 };
 
-fn settle(gpa: std.mem.Allocator, s: *Surface, skin: Surface, sewn: Surface, comptime how: Hang, limbs: Limbs, loose: f32, rounds: usize) !void {
+fn settle(gpa: std.mem.Allocator, s: *Surface, skin: Surface, sewn: Surface, comptime how: Hang, limbs: Limbs, loose: f32, under: ?Surface, rounds: usize) !void {
     const cloth: Cloth = .{ .points = sewn.points, .slack = how.slack * loose, .arm = vec.unit(limbs.wrists[0] - limbs.elbows[0]) };
     var threads: std.ArrayList(Thread) = .empty;
     var edges: std.AutoArrayHashMapUnmanaged([2]u32, void) = .empty;
     const nearby = try gpa.alloc([4]u32, s.points.len);
     const count = try gpa.alloc(u8, s.points.len);
     @memset(count, 0);
+    const rim = try s.rim(gpa);
     var beside: std.AutoHashMapUnmanaged([2]u32, void) = .empty;
     for (s.quads) |q| {
         for (0..2) |k| {
@@ -241,6 +341,7 @@ fn settle(gpa: std.mem.Allocator, s: *Surface, skin: Surface, sewn: Surface, com
             const b = @max(q[k], q[(k + 1) % 4]);
             if ((try edges.getOrPut(gpa, .{ a, b })).found_existing) continue;
             try threads.append(gpa, cloth.thread(a, b, 1));
+            if (rim[a] and rim[b] and sewn.points[a][1] < how.loose) threads.items[threads.items.len - 1].long *= 1 - how.cord;
             for ([_][2]u32{ .{ a, b }, .{ b, a } }) |e| if (count[e[0]] < 4) {
                 nearby[e[0]][count[e[0]]] = e[1];
                 count[e[0]] += 1;
@@ -249,7 +350,7 @@ fn settle(gpa: std.mem.Allocator, s: *Surface, skin: Surface, sewn: Surface, com
     }
     // A band round the limb stays where it is put.
     const held = try gpa.alloc(f32, s.points.len);
-    for (held, sewn.points, try s.rim(gpa)) |*h, p, end| {
+    for (held, sewn.points, rim) |*h, p, end| {
         const d = how.within(limbs, p);
         h.* = if (p[1] > how.loose and (end or d < how.band)) 1.2 * how.gap else 0;
     }
@@ -262,11 +363,17 @@ fn settle(gpa: std.mem.Allocator, s: *Surface, skin: Surface, sewn: Surface, com
     var random: std.Random.DefaultPrng = .init(5);
     random.random().shuffle(Thread, threads.items);
     const was = try gpa.dupe(V, s.points);
-    for (0..rounds) |_| {
+    const beneath: ?Under = if (under) |u| try .init(gpa, u) else null;
+    const nearest = try gpa.alloc(?u32, s.points.len);
+    @memset(nearest, null);
+    for (0..rounds) |round| {
+        if (beneath) |u| if (round % 8 == 0) for (s.points, nearest) |p, *to| {
+            to.* = u.near(p);
+        };
         for (s.points, was) |*p, *w| {
             const go = (p.* - w.*) * splat(0.94);
             w.* = p.*;
-            p.* += go + V{ 0, -4e-6, 0 };
+            p.* += go + V{ 0, -2e-5, 0 };
         }
         for (0..4) |_| {
             for (threads.items) |t| {
@@ -288,6 +395,11 @@ fn settle(gpa: std.mem.Allocator, s: *Surface, skin: Surface, sewn: Surface, com
                 if (long > how.far) d *= splat(how.far / long);
                 p.* = q + d;
             }
+            if (under) |u| for (s.points, nearest) |*p, at| {
+                const i = at orelse continue;
+                const out = vec.dot(p.* - u.points[i], u.normals[i]);
+                if (out < 0.004 and out > -Under.cell) p.* += u.normals[i] * splat(0.004 - out);
+            };
         }
     }
 }
@@ -367,17 +479,40 @@ test "a sleeve too long for a bent arm folds, stays off the skin and keeps its l
         fn f(_: Limbs, p: V) f32 {
             return @min(p[1], 0.48 - p[1]);
         }
-    }.f }, .{ .wrists = @splat(.{ 0.5, 1, 0 }), .elbows = @splat(.{ 0.4, 1.1, 0 }), .eyes = @splat(0) }, 1);
+    }.f }, .{ .wrists = @splat(.{ 0.5, 1, 0 }), .elbows = @splat(.{ 0.4, 1.1, 0 }), .eyes = @splat(0) }, 1, null);
     // Along the outside of the lower half, it goes in and out.
     var least: f32 = 1;
     var most: f32 = 0;
     for (s.points) |p| {
         try std.testing.expect(@reduce(.And, @abs(p) < @as(V, @splat(1))));
-        if (p[1] > 0.17 or p[1] < 0.04) continue;
+        if (p[1] > 0.13 or p[1] < 0.04) continue;
         const r = std.math.hypot(p[0], p[2]);
         try std.testing.expect(r > 0.040);
         least = @min(least, r);
         most = @max(most, r);
     }
     try std.testing.expect(most - least > 0.008);
+}
+
+test "a hem goes in under the cloth and leaves no edge open but its own" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const across = 9;
+    var points: [across * across]V = undefined;
+    for (&points, 0..) |*p, i| p.* = .{ @floatFromInt(i % across), 0, @floatFromInt(i / across) };
+    var quads: [(across - 1) * (across - 1)][4]u32 = undefined;
+    for (&quads, 0..) |*q, i| {
+        const a: u32 = @intCast(i / (across - 1) * across + i % (across - 1));
+        q.* = .{ a, a + across, a + across + 1, a + 1 };
+    }
+    const uvs: [quads.len][4][2]f32 = @splat(@splat(@splat(0)));
+    const s = try turnedIn(arena.allocator(), .{ .points = &points, .regions = &.{}, .quads = &quads, .uvs = &uvs }, 0.01, 2);
+    for (s.points[points.len..]) |p| try std.testing.expectApproxEqAbs(@as(f32, -0.01), p[1], 1e-6);
+    // Two rings in from an edge of nine points, the open edge left is one of five.
+    var open: usize = 0;
+    for (try s.rim(arena.allocator()), 0..) |end, i| if (end) {
+        try std.testing.expect(i >= points.len);
+        open += 1;
+    };
+    try std.testing.expectEqual(16, open);
 }

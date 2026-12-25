@@ -2,7 +2,7 @@
 
 A game can make its people instead of buying or scanning them. A person is a short Zig file with a seed and a few numbers; the build makes a mesh and textures of it. Nobody real is behind one: the seed draws a face from what a model learned about how thousands of faces differ. All of them are adults.
 
-They stand, or hold one pose, in a shirt or in a jacket, trousers and gloves. Nobody moves yet, there is no expression, and everybody has the same body.
+They stand, or hold one pose, in a shirt or in a jacket, trousers, gloves and shoes. Nobody moves yet, there is no expression, and everybody has the same body.
 
 ## Fetch the model
 
@@ -54,12 +54,12 @@ In the game it is a mesh like any other: `try app.addBakedMesh("someone")`.
             null,
         },
     },
-    .wears = .{ .jacket = .{ .tile = 0.4 }, .trousers = .{ .tile = 0.32, .loose = 0.7 }, .gloves = .{} },
+    .wears = .{ .jacket = .{ .tile = 0.4 }, .trousers = .{ .tile = 0.32, .loose = 0.7 }, .gloves = .{}, .shoes = .{} },
 ```
 
 Places are in metres from the ground under them, x to their left, y up, z ahead. A hand closes round a bar of the radius it is given, finger by finger until each touches; the bar itself is the game's. Feet go where their ankles are told. The build says so when an arm or a leg is too short.
 
-A jacket and trousers are cut from the skin, sewn a little too large and too long, and left to settle on the posed body, so they fold where it bends. `loose` says how much too large. Gloves are the hands' own skin made thicker, with seams. Each garment is one material of its own name, for the game to give:
+A jacket and trousers are cut from the skin, sewn a little too large and too long, and left to settle on the posed body, so they fold where it bends. Each lies on what is worn beneath it: trousers on the shoes, the jacket on the trousers. `loose` says how much too large. Gloves are the hands' own skin made thicker, with seams. Shoes are laced over a tongue and stand on a sole two centimetres thick, by which whoever wears them is taller. Each garment is one material of its own name, for the game to give, and the soles are another, `soles`:
 
 ```zig
 var someone = bagel.makePerson(...);
@@ -68,7 +68,7 @@ someone.materials = std.mem.concat(b.allocator, bagel.MeshSource.MaterialUse, &.
 } }) catch @panic("OOM");
 ```
 
-`tile` is that recipe's `size`. Skin under the clothes is left out, and there are no shoes: trousers end above the ankle.
+`tile` is that recipe's `size`. Skin under the clothes is left out; with trousers and no shoes the feet are bare.
 
 For somebody seen from their own eyes, make them twice, with `.shows = .body` and `.shows = .head`: the head then is a mesh of its own, which a game can put where only its shadow is seen.
 
@@ -76,14 +76,15 @@ For somebody seen from their own eyes, make them twice, with `.shows = .body` an
 
 - **Skin** is coloured by its two pigments, so a darker or a flushed one keeps its unevenness. Its light is gathered from around each pixel as far as skin carries it, red the furthest, by a pass of its own: 1.0 millimetre for red on average, 0.35 for green and 0.18 for blue. It does not cross a fold. It shines in two lobes, as wide close up and from afar as they were measured, so that pores and drops of oil sparkle near and spread to a gloss far off. Ears and the wings of the nose let the sun through.
 - **Folds** the model is too coarse for are cut into the shape after it: lids, lips, nostrils, the corners of the mouth, the jaw. How much of the sky each place sees is traced once and kept in the blue channel of the roughness texture, where other materials keep metal. It darkens creases that shadow maps are too coarse for.
-- **Hair** is thin ribbons lit along their length: mirrored on the outside, through the hair, and back from its far side. How many hairs lie about each place, each way, is counted once when the mesh is loaded, so hair is dark at its roots and lets more light through the fairer it is. Anti-aliasing averages it with its neighbours while it moves, so that strands finer than a pixel do not flicker.
+- **Hair** is thin ribbons lit along their length: mirrored on the outside, through the hair, and back from its far side. How many hairs lie about each place, each way, is counted once when the mesh is loaded, so hair is dark at its roots and lets more light through the fairer it is. Anti-aliasing averages it with its neighbours while it moves, so that strands finer than a pixel do not flicker. From further off fewer are drawn, each as much wider, but no wider than about a pixel. Skin that looks bare has a down of its own, which shows against the light; `.hair.down` says how much.
 - **Eyes** have a wet coat over an iris that lies flat behind it. Out of doors they mirror the sky and the sun, indoors one soft light from the side the room is brightest. Tears stand along the lower lid.
 
 ## Limits
 
 - Hair is finer than a pixel at a metre. A little shimmer is left at its outline when a head turns, and it is softer moving than still.
 - Without ray tracing, bounced light indoors is kept in cells about as large as a hand. A face shows their edges as faint patches.
-- Cloth does not feel other cloth, or skin it does not cover: a sleeve can pass through a knee it leans on.
+- Cloth feels the skin it covers and what is worn beneath it, not its own folds or other limbs: a sleeve can pass through a knee it leans on.
+- A shoe does not bend at the toes.
 - The shade of the lids is painted into the eye, so an eye cannot look about yet.
 - Hair is short: up to 12 centimetres, all of one cut, clipped to stubble at the ears and the nape. It stays as it is in the wind.
 
