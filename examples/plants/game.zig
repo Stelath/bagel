@@ -36,7 +36,7 @@ pub fn init(app: *bagel.App) !void {
         const grows = for (baked.materials) |m| {
             if (m.two_sided != 0) break true;
         } else false;
-        if (grows) for (baked.materials, 0..) |m, k| app.renderer.setWind(mesh, @intCast(k), .{ .bend = bend, .branch = 1, .flutter = if (m.two_sided != 0) 1 else 0 });
+        if (grows) app.setWind(mesh, .{ .bend = bend, .branch = 1 }, .{ .bend = bend, .branch = 1, .flutter = 1 });
         _ = try app.addInstance(mesh, .{ .position = .{ b.x, 0, 0 }, .scale = 1, .rotation = .{ 0, 0, 0, 1 } });
     }
     app.environment.latitude = 50;
