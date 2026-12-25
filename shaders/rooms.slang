@@ -21,6 +21,9 @@ static const uint ROOM_BRICKS = 2 * ROOM_CELLS;
 static const uint ROOM_LINKS = ROOM_BRICKS + ROOM_CELLS / 32;
 static const uint ROOM_LINK = (1u << 24) - 1;
 static const uint ROOM_WORDS = ROOM_LINKS + ROOM_CELLS;
+/// After all boxes: how many panes of glass there are, and ROOM_PANE words for each as src/render/panes.zig lays them out.
+static const uint ROOM_PANES = ROOM_LEVELS * ROOM_WORDS;
+static const uint ROOM_PANE = 14;
 static const uint ROOM_LEAF = 1u << 28;
 static const uint ROOM_SOLID = 1u << 29;
 /// Faces a box has room for, after a first whose x counts them. The face buffer holds one lot more than there are boxes,
@@ -360,7 +363,28 @@ float roomSide(Rooms g, float3 world) {
     return 0;
 }
 
-/// The same from `world`, through box `level` and those round it.
+/// The share of light that the panes of glass between `from` and `far` along unit `d` let through.
+float paneLight<R : IRooms>(R r, float3 from, float3 d, float far) {
+    float kept = 1;
+    uint count = r.word(ROOM_PANES);
+    for (uint i = 0; i < count; i++) {
+        uint at = ROOM_PANES + 1 + ROOM_PANE * i;
+        // The plane it lies in, then how far across and up it a place lies.
+        float4 own[3];
+        own[0] = asfloat(uint4(r.word(at), r.word(at + 1), r.word(at + 2), r.word(at + 3)));
+        float slant = dot(own[0].xyz, d);
+        float t = (own[0].w - dot(own[0].xyz, from)) / slant;
+        if (!(t > 0.002 && t < far)) continue;
+        float4 p = float4(from + t * d, -1);
+        for (uint k = 1; k < 3; k++) own[k] = asfloat(uint4(r.word(at + 4 * k), r.word(at + 4 * k + 1), r.word(at + 4 * k + 2), r.word(at + 4 * k + 3)));
+        float2 on = float2(dot(own[1], p), dot(own[2], p));
+        if (any(on < 0) || any(on > 1)) continue;
+        kept *= (1 - paneMirrors(asfloat(r.word(at + 12)), abs(slant))) * screenPasses(asfloat(r.word(at + 13)), abs(slant));
+    }
+    return kept;
+}
+
+/// The same from `world`, through box `level` and those round it, and through any glass on the way.
 RoomRay traceRoom<R : IRooms>(R r, Rooms g, uint level, float3 world, float3 d, bool lit, float3 sun) {
     RoomRay o = { float3(0), 1, 0 };
     for (; level < ROOM_LEVELS && o.kept > 0.01; level++) {
@@ -370,6 +394,9 @@ RoomRay traceRoom<R : IRooms>(R r, Rooms g, uint level, float3 world, float3 d, 
         o.kept *= part.kept;
         o.t += part.t * ROOM_SIDES[level];
     }
+    float glass = paneLight(r, world, d, o.t);
+    o.light *= glass;
+    o.kept *= glass;
     return o;
 }
 

@@ -4,7 +4,8 @@
 //! (r1) A closed room is black: the most irradiance at any gathered texel within `most_leak` of open ground's. (r2) A room
 //! with one window: at texels of the wall across from it and what is about that, no nearer than `margin` to a corner, the
 //! irradiance against a CPU path tracer's: the mean ratio within `mean_off` of 1, none off by more than `most_off`.
-//! (r3) A walk through it, on which the cells move with the eye, leaves the light that has settled as it is.
+//! (r4) The same with two sheets of glass and an insect screen in the window. (r3) A walk through that, on which the cells
+//! move with the eye, leaves the light that has settled as it is.
 
 const std = @import("std");
 const baked = @import("baked");
@@ -31,8 +32,16 @@ const thick = 0.2;
 const eye: math.Vec3 = .{ 0.3, 0.2, -2.1 };
 const ahead: math.Vec3 = .{ -0.1, -0.15, 1 };
 const fov = std.math.pi / 3.0;
-/// Where the rooms' middles stand, the closed one's first.
-const places = [2]math.Vec3{ .{ 0, 0, 0 }, .{ 40, 0, 0 } };
+/// Where the rooms' middles stand: the closed one's, that with a window, and that with a pane in it.
+const places = [3]math.Vec3{ .{ 0, 0, 0 }, .{ 40, 0, 0 }, .{ 80, 0, 0 } };
+const pane: @import("panes.zig").Pane = .{
+    .corner = places[2] + math.Vec3{ -window[0], -window[1], pane_z },
+    .across = .{ 2 * window[0], 0, 0 },
+    .up = .{ 0, 2 * window[1], 0 },
+    .sheets = 2,
+    .screen = 0.3,
+};
+const pane_z = -half[2] - thick / 2.0;
 
 const Block = [2]math.Vec3;
 
@@ -82,10 +91,11 @@ pub const RoomTest = struct {
         r.gi.rooms = true;
         r.gi.bounce_stride = 3;
         r.clipmap.furnace = .{ .radiance = @splat(1), .albedo = true };
-        inline for (.{ &shut, &walls }, places) |blocks, place| {
+        inline for (.{ &shut, &walls, &walls }, places) |blocks, place| {
             const id = try addRoom(&r, allocator, blocks);
             try r.addInstances(allocator, id, &.{.{ .position = place, .scale = 1, .rotation = .{ 0, 0, 0, 1 } }});
         }
+        try r.drawPanes(allocator, &.{pane}, &.{ 255, 255, 255, 0 });
         return .{ .allocator = allocator, .device = device, .renderer = r };
     }
 
@@ -165,7 +175,7 @@ pub const RoomTest = struct {
             var near: u32 = 0;
             for (@as([3]f32, h.at), @as([3]f32, half)) |v, edge| near += @intFromBool(edge - @abs(v) < margin);
             if (near > 1) continue;
-            const want = irradiance(h.at, h.normal, rng.random());
+            const want = irradiance(h.at, h.normal, self.room == 2, rng.random());
             logs += @log(got / want);
             off = @max(off, got / want, want / got);
             counted += 1;
@@ -174,7 +184,7 @@ pub const RoomTest = struct {
             self.report(most <= most_leak * std.math.pi, "light indoors (r1): in a closed room the most irradiance is {d:.5} of open ground's ({d} allowed)", .{ most / std.math.pi, most_leak });
         } else {
             const mean = @exp(logs / @max(counted, 1));
-            self.report(counted > 20 and @abs(mean - 1) <= mean_off and off <= 1 + most_off, "light indoors (r2): in a room with one window, at {d} places the irradiance {d:.3} times a path tracer's (mean; {d} off allowed), at most {d:.2} times off ({d} allowed)", .{ counted, mean, mean_off, off, 1 + most_off });
+            self.report(counted > 20 and @abs(mean - 1) <= mean_off and off <= 1 + most_off, "light indoors (r{d}): in a room with one window{s}, at {d} places the irradiance {d:.3} times a path tracer's (mean; {d} off allowed), at most {d:.2} times off ({d} allowed)", .{ @as(u32, if (self.room == 1) 2 else 4), if (self.room == 1) "" else " of glass behind a screen", counted, mean, mean_off, off, 1 + most_off });
         }
     }
 
@@ -240,13 +250,17 @@ fn hit(o: math.Vec3, d: math.Vec3) ?Hit {
     return if (nearest == std.math.inf(f32)) null else .{ .at = o + d * splat(nearest), .normal = normal };
 }
 
-fn irradiance(at: math.Vec3, normal: math.Vec3, random: std.Random) f32 {
+fn irradiance(at: math.Vec3, normal: math.Vec3, glass: bool, random: std.Random) f32 {
     var sum: f32 = 0;
     for (0..paths) |_| {
         var h: Hit = .{ .at = at, .normal = normal };
         var share: f32 = 1;
         for (0..bounces) |_| {
-            h = hit(h.at + h.normal * splat(1e-4), @import("gitest.zig").cosine(h.normal, random)) orelse {
+            const d = @import("gitest.zig").cosine(h.normal, random);
+            const next = hit(h.at + h.normal * splat(1e-4), d);
+            const inside = h.at[2] > pane_z;
+            if (glass and inside != if (next) |n| n.at[2] > pane_z else d[2] > 0) share *= passes(@abs(d[2]));
+            h = next orelse {
                 sum += share;
                 break;
             };
@@ -254,6 +268,12 @@ fn irradiance(at: math.Vec3, normal: math.Vec3, random: std.Random) f32 {
         }
     }
     return sum * std.math.pi / paths;
+}
+
+/// Of light at cosine `slant` to `pane`, what passes its four faces, each mirroring some back to the others, and its screen.
+fn passes(slant: f32) f32 {
+    const f = 0.042 + 0.958 * std.math.pow(f32, 1 - slant, 5);
+    return (1 - f) / (1 + 3 * f) * std.math.pow(f32, 1 - pane.screen, 1 / @max(slant, 0.12));
 }
 
 fn splat(v: f32) math.Vec3 {

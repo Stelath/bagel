@@ -88,3 +88,67 @@ float3 planeNormal(Texture2D<float> depth, View view, int2 px, float3 local) {
     if (!(dot(n, n) > 0.5)) n = normalize(-local);
     return dot(n, -local) < 0 ? -n : n;
 }
+
+/// Metres `openAbout` looks.
+static const float FOLD_REACH = 0.3;
+/// Of the picture's height, how far it looks at most.
+static const float FOLD_WIDEST = 0.12;
+static const uint FOLD_STEPS = 5;
+/// Metres things are thick.
+static const float FOLD_THICKNESS = 0.06;
+/// Metres from the eye at which it has faded out.
+static const float FOLD_FAR = 16;
+
+/// The share of the light about it that what stands close by leaves pixel `px`, which shows `p` from the eye facing `n`, along
+/// `lines` lines through it (shaders/folds.slang); which ones, `place` in a square of four by four says, others each `turn`.
+float openAbout(Texture2D<float> depth, View view, int2 px, float3 p, float3 n, uint lines, uint2 place, uint turn) {
+    float dist = length(p);
+    if (dist > FOLD_FAR) return 1;
+    float3 v = -p / dist;
+    float radius = min(view.proj_px * FOLD_REACH / dist, FOLD_WIDEST * view.size.y);
+    float reach = radius * dist / view.proj_px;
+    uint2 q = place & 3;
+    uint way = reversebits((q.x ^ q.y) << 2 | q.y) >> 28;
+    float2 on = frac(float(turn & 1023) * float2(0.6180340, 0.7548777));
+    float gone = 0;
+    for (uint l = 0; l < lines; l++) {
+        float start = frac((float((way * 5 + 7 * l) & 15) + 0.5) / 16 + on.y);
+        float angle = (frac((float(way) + 0.5) / 16 + on.x) + l) / lines * PI;
+        float2 axis = float2(cos(angle), sin(angle));
+        // The plane through the eye and the line on screen, the normal's share in it, and across that.
+        float3 across = normalize(cross(v, axis.x / view.size.x * view.ray_x.xyz - axis.y / view.size.y * view.ray_y.xyz));
+        float3 up = n - dot(n, across) * across;
+        float share = length(up);
+        if (share < 0.05) continue;
+        up /= share;
+        float3 side = cross(across, up);
+        uint hidden = 0;
+        for (uint k = 0; k < FOLD_STEPS; k++) {
+            float t = (float(k) + start) / FOLD_STEPS;
+            float2 far = axis * (1.5 + (radius - 1.5) * t * t);
+            for (int on = -1; on <= 1; on += 2) {
+                int2 at = px + int2(round(on * far));
+                if (any(at < 0) || any(at >= int2(view.size))) continue;
+                float there = depth.Load(int3(at, 0));
+                if (there <= 0) continue;
+                float3 d = relativeAt(view, at, there) - p;
+                float len = length(d);
+                // Not the pixel's own plane, which the depth's rounding would raise.
+                if (len > reach || dot(d, n) < 0.02 * len + 0.0005 * dist) continue;
+                // Where its front and its back lie in the half circle about `up`, from 0 to 1 so that equal steps let in equal
+                // light. A back under the horizon went down on the thing's own half: by its place alone a crease of a millimetre
+                // could reach over the pixel and hide the whole sky.
+                float3 back = normalize(d - FOLD_THICKNESS * v);
+                float a = 0.5 + 0.5 * dot(d, side) / len;
+                float b = dot(back, up) > 0 ? 0.5 + 0.5 * dot(back, side) : float(on > 0);
+                int first = int(round(32 * min(a, b)));
+                int last = int(round(32 * max(a, b)));
+                if (last <= first) continue;
+                uint mask = (last - first >= 32 ? 0xffffffffu : (1u << (last - first)) - 1) << first;
+                gone += float(countbits(mask & ~hidden)) * (1 - smoothstep(0.4, 1, len / reach));
+                hidden |= mask;
+            }
+        }
+    }
+    return lerp(1 - gone / (32 * lines), 1, smoothstep(0.6 * FOLD_FAR, FOLD_FAR, dist));
+}

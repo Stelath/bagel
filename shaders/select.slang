@@ -23,7 +23,7 @@ StructuredBuffer<BakedMesh> meshes;
 RWStructuredBuffer<Counts> counts;
 StructuredBuffer<float> pyramid; // every level of `occlusion`'s, in turn
 // `view.instance_total` words each: the instances pass one left for pass two; the walk list (instance, dither
-// above CLUSTER_MASK); the far entries, pass one's then pass two's (instance, slot from bit 24). Then the pairs left
+// above CLUSTER_MASK); the far entries, pass one's then pass two's (instance, slot from SLOT_BIT). Then the pairs left
 // for pass two, two words each (as `Pair`), at most four lists' worth.
 RWStructuredBuffer<uint> retest;
 StructuredBuffer<Selectable> clusters;
@@ -190,7 +190,7 @@ void walk(uint index, uint lane, Instance inst, BakedMesh mesh, float3 centre, f
 void appendFar(uint index, BakedMesh mesh, FarClass f, bool first) {
     uint slot = 2 * (mesh.far_base + f.level) + (f.dither != 0 ? 1 : 0);
     uint k = first ? counts[0].far_first.add(1) : counts[0].far_first.load() + counts[0].far_second.add(1);
-    retest[2 * view.instance_total + k] = index | slot << 24;
+    retest[2 * view.instance_total + k] = index | slot << SLOT_BIT;
     counts[0].far[(first ? 0 : FAR_SLOTS) + slot].draw.instance_count.add(1);
 }
 

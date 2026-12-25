@@ -37,7 +37,7 @@ fn ngxExtensions(instance: vk.VkInstance, physical: vk.VkPhysicalDevice, availab
 }
 
 const max_images = 8;
-const max_bindings = 48;
+const max_bindings = 64;
 const max_timed_passes = 128;
 const slot_queries = 2 + max_timed_passes;
 const max_frames = 2;
