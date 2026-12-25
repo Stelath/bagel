@@ -1,0 +1,13 @@
+# People
+
+Shows somebody made from a few numbers (see [docs/people.md](../../docs/people.md)), turning slowly, by day and in a room. The model the shapes come from has to be fetched first; that page says from where.
+
+| | |
+| --- | --- |
+| `zig build run -Dmodel=FOLDER` | Shows `looks/first.zig`. `FOLDER` holds the model's files, as an absolute path. |
+| `-Dlook=NAME` | Shows `looks/NAME.zig`. |
+| `-Dtexels=2048` | Coarser textures of the face, made sooner; 4096 by default. |
+
+Keys 1 to 5 look from the front, the side, behind and close up by day, 6 and 7 in the room. The arrows go round and nearer, Q and E move the sun, and space stops the turning. For pictures without a window: `zig-out/bin/people --frame someone.ppm --view 0,1,2,3,4,5,6`.
+
+To invent somebody else, copy the file in `looks/`, change its seed and numbers, and run again.
