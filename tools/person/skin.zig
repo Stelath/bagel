@@ -182,18 +182,18 @@ pub const Painter = struct {
         const soft = std.math.clamp(orbit + lip, 0, 1);
         const wing = if (s.head) @exp(-square((face[0] - 0.075) / 0.045) - square((face[1] - 0.44) / 0.045)) else 0;
         const open = std.math.clamp(0.42 + 0.63 * nose + 0.55 * wing + 0.35 * cheek + 0.25 * chin + 0.18 * forehead - 0.45 * ear, 0, 1.2) * (1 - 0.9 * soft) * s.look.skin.pores;
-        const pore = vec.cells(q * splat(1.0 / 0.00115), seed + 20);
-        const wide = 0.13 + 0.16 * open * (0.5 + pore.id);
-        const hole = smooth(wide * 1.5, wide * 0.35, pore.near) * smooth(0.12, 0.5, open * (0.45 + 0.9 * pore.id));
+        const pore = vec.cells(q * splat(1.0 / 0.00082), seed + 20);
+        const wide = 0.15 + 0.07 * open * pore.id;
+        const hole = @exp(-square(pore.near / wide)) * (0.35 + 0.65 * pore.id);
         // The net of furrows between them, drawn out across the pull of the skin.
         const pull = V{ 1, 1 + 0.9 * forehead + 0.5 * orbit, 1 };
-        const net = vec.cells(q * pull * splat(1.0 / 0.00072) + splat(0.35 * noise(q * splat(900), seed + 30)), seed + 21);
-        const furrow = smooth(0.17, 0.0, net.next - net.near);
+        const net = vec.cells(q * pull * splat(1.0 / 0.00095) + splat(0.35 * noise(q * splat(900), seed + 30)), seed + 21);
+        const furrow = smooth(0.24, 0.0, net.next - net.near);
         const coarse = vec.cells(q * pull * splat(1.0 / 0.0021) + splat(0.4 * noise(q * splat(400), seed + 31)), seed + 22);
         const fold = smooth(0.12, 0.0, coarse.next - coarse.near);
         const bumps = noise(q * splat(420), seed + 23);
         const swell = noise(q * splat(160), seed + 24);
-        var height: f32 = -0.00013 * open * hole - 0.000026 * (1 - lip) * furrow - 0.000022 * (1 - lip) * (0.5 + age / 60) * fold;
+        var height: f32 = -0.00012 * open * hole - 0.000038 * (1 - lip) * furrow - 0.000030 * (1 - lip) * (0.5 + age / 60) * fold;
         height += 0.000022 * bumps * (1 - 0.5 * lip) + 0.000045 * swell * (1 - 0.6 * soft) * (0.6 + 0.6 * cheek + 0.5 * chin);
         // Lips fold up and down, all along them.
         const pleat = noise(.{ q[0] * 820, q[1] * 120, q[2] * 150 }, seed + 25);

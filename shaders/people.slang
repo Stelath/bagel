@@ -14,6 +14,9 @@ static float3 strand = 0;
 static float thin = 0;
 /// The share of a hair's shine that reaches it and leaves past the hairs about it, which are finer than shadows are.
 static float free = 1;
+/// How much of a coat as smooth as an eye's, and its normal.
+static float damp = 0;
+static float3 film = 0;
 /// What of the light sent was mirrored, before anything went under the skin.
 static float mirrored = 0;
 
@@ -31,7 +34,11 @@ struct People<Base : ISurface> : ISurface {
             float3 v = normalize(sky.eye.xyz - s.position);
             s.normal = normalize(v - strand * dot(v, strand) + 1e-4 * v);
             s.round = s.normal;
-        } else Layered<Base>.prepare(s, m, mask, smooth);
+        } else {
+            Layered<Base>.prepare(s, m, mask, smooth);
+            damp = m.skin.w < 0.05 ? m.coat.w : 0;
+            film = smooth;
+        }
     }
 
     override static float apart() { return is_skin ? 2 + mirrored : 1; }
@@ -70,7 +77,7 @@ struct People<Base : ISurface> : ISurface {
     static float3 respondAround(Surface s, Around around, float3 v, float gloss) {
         // By what passes from hair to hair, and by the shine of all about.
         if (is_hair) return (0.12 * sqrt(s.base_color) * around.light + 0.12 * free * around.open) / PI;
-        if (!is_skin) return Layered<Base>.respondAround(s, around, v, gloss);
+        if (!is_skin) return Layered<Base>.respondAround(s, around, v, gloss) + (damp > 0 ? damp * glint(s, v) : 0);
         float n_dot_v = max(dot(s.normal, v), 1e-4);
         float3 shine = specularAlbedo(SKIN_F0, s.roughness, n_dot_v) * gloss * around.open / PI;
         mirrored += dot(shine, float3(1.0 / 3));
@@ -79,6 +86,32 @@ struct People<Base : ISurface> : ISurface {
 
     override static float3 respondFar(Far f, float3 v) { return Base.respondFar(f, v); }
 };
+
+/// What a wet eye mirrors of the light indoors: as much as comes from one side more than from the other, as if through a window
+/// there. Without it eyes look dead.
+/// shortcut: one soft square whatever the room has, until such small things get rays of their own.
+float3 glint(Surface s, float3 v) {
+    if (gi.on < 2) return 0;
+    float2 uv = screenUv(s.position);
+    float4 found = giOn(s.position, uv, false, s.geo, 0);
+    float3 way = 0;
+    for (uint i = 0; i < 3; i++) {
+        float3 axis = float3(i == 0, i == 1, i == 2);
+        float3x3 ways = { v, axis, -axis }; // the same all over the eye
+        float2 to = giTurned(s.position, uv, ways, found);
+        way += axis * (to[0] - to[1]);
+    }
+    float much = length(way);
+    if (much < 0.05) return 0;
+    // As wide as a window is, its near side reaches round to where the eye still mirrors it.
+    way = normalize(way / much + 0.5 * v);
+    float3 r = reflect(-v, film);
+    float3 across = normalize(cross(float3(0, 1, 0), way) + float3(1e-4, 0, 0));
+    float2 off = float2(dot(r, across), dot(r, cross(way, across)));
+    float inside = smoothstep(0.26, 0.2, abs(off.x)) * smoothstep(0.34, 0.28, abs(off.y)) * step(0, dot(r, way));
+    // The light spread over the square's part of the sphere.
+    return found.rgb * much * inside / 0.38 * fresnelSchlick(saturate(dot(film, v)), 0.04);
+}
 
 typealias RealisticPeople = People<Realistic>;
 

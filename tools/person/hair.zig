@@ -207,7 +207,7 @@ pub const Grower = struct {
             if (p[0] > right[0]) right = p;
         }
         const outer: f32 = if (e.middle[0] > 0) 1 else -1;
-        for ([_]struct { n: usize, long: f32, up: f32 }{ .{ .n = 150, .long = 0.0092, .up = 1 }, .{ .n = 75, .long = 0.0058, .up = -1 } }) |row| {
+        for ([_]struct { n: usize, long: f32, up: f32 }{ .{ .n = 260, .long = 0.0092, .up = 1 }, .{ .n = 110, .long = 0.0058, .up = -1 } }) |row| {
             for (0..row.n) |_| {
                 const f = g.luck.float(f32) * @as(f32, @floatFromInt(rim.len));
                 const i: usize = @min(@as(usize, @intFromFloat(f)), rim.len - 1);

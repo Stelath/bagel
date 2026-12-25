@@ -11,7 +11,7 @@ const views = [_]View{
     .{ .round = 1.0, .away = 0.6 },
     .{ .round = 1.6 },
     .{ .round = -2.3, .hour = 17 },
-    .{ .round = 0.3, .away = 0.34, .lower = 0.03 },
+    .{ .round = 0.3, .away = 0.34, .lower = 0.03, .hour = 11.5 },
     .{ .round = 0.35, .room = true },
     .{ .round = 1.15, .away = 0.6, .room = true },
 };

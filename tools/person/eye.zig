@@ -113,7 +113,7 @@ pub fn paint(gpa: std.mem.Allocator, e: model.Eye, rim_of_lids: []const V, look:
         const line = V{ at[0] * 260, at[1] * 900, 1 } + splat(1.1) * V{ 0, vec.noise(at * splat(420), seed + 7), 0 };
         const vein = smooth(0.075, 0.0, @abs(vec.noise(line, seed + 8))) * smooth(-0.1, 0.5, vec.noise(at * splat(330), seed + 9));
         const fine = smooth(0.09, 0.0, @abs(vec.noise(line * splat(2.3), seed + 10))) * smooth(0.0, 0.5, vec.noise(at * splat(500), seed + 11));
-        white = vec.mix(white, .{ 0.38, 0.09, 0.06 }, (0.5 * vein + 0.25 * fine) * smooth(1.15, 2.1, t) * (0.35 + 0.65 * smooth(0.3, 0.8, @abs(at[0]) / radius)));
+        white = vec.mix(white, .{ 0.38, 0.09, 0.06 }, (0.75 * vein + 0.45 * fine) * smooth(1.1, 1.8, t) * (0.35 + 0.65 * smooth(0.3, 0.8, @abs(at[0]) / radius)));
         var color = vec.mix(iris, white, smooth(0.955, 1.075, t));
         // The upper lid and its lashes shade the most.
         var shade: f32 = 1;
