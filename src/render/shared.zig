@@ -202,7 +202,9 @@ pub const cluster_mask = (1 << 28) - 1;
 pub const List = extern struct {
     index: u32,
     top: u32,
-    _pad: [2]u32 = @splat(0),
+    /// Of `far_slots`, those the scene has levels for.
+    far_slots: u32 = 0,
+    _pad: u32 = 0,
 };
 
 /// What selection reads of one cluster: the baked cluster's level-of-detail fields, then `lod.Bounds` and its list.
@@ -535,6 +537,11 @@ pub const Meshlet = extern struct {
     vert_count: u32,
     tri_count: u32,
 };
+
+test "the mesh shader written by hand for Metal has as many voxel draws" {
+    const line = comptime std.fmt.comptimePrint("FAR_SLOTS = {d}u;", .{far_slots});
+    try std.testing.expect(std.mem.indexOf(u8, @embedFile("voxel_mesh.metal"), line) != null);
+}
 
 test "layouts match slangc's reflection" {
     inline for (.{ "metal", "spirv", "wgsl" }) |format| {
