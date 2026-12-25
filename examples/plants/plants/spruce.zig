@@ -1,0 +1,63 @@
+//! A spruce with room about it: whorls of boughs that dip and rise again, down to the ground, hung with needled shoots.
+
+const plant = @import("plant");
+
+pub const materials = .{
+    .bark = plant.Bark(.{
+        .size = .{ 0.8, 1.6 },
+        .ridge = .{ 0.05, 0.09 },
+        .deep = 0.003,
+        .plate = .{ 0.022, 0.028 },
+        .furrow = .{ 0.035, 0.022, 0.015 },
+        .side = .{ 0.095, 0.062, 0.043 },
+        .crest = .{ 0.145, 0.112, 0.088 },
+        .algae = 0.2,
+        .lichen = 0.45,
+    }),
+    .shoot = plant.Leaf(.{
+        .long = 0.16,
+        .texels = 1024,
+        .wide = 0.24,
+        .foot = 0.3,
+        .tip = 0.35,
+        .stalk = 0.03,
+        .needles = 34,
+        .needle = 0.011,
+        .slant = 0.8,
+        .curl = 0.25,
+        .roll = 0,
+        .fold = 0,
+        .wave = 0,
+        .rows = 2,
+        .tones = &.{
+            .{ .young = .{ 0.018, 0.045, 0.014 }, .old = .{ 0.032, 0.066, 0.018 }, .vein = .{ 0.12, 0.07, 0.035 } },
+            .{ .young = .{ 0.024, 0.056, 0.018 }, .old = .{ 0.045, 0.085, 0.022 }, .vein = .{ 0.13, 0.08, 0.04 } },
+        },
+    }),
+};
+
+pub fn make(p: *plant.Plant) !void {
+    const high = 15;
+    const trunk = try p.grow(.{ .at = .{ 0, -0.3, 0 }, .long = high, .thick = .{ 0.19, 0.012 }, .wander = 0.05, .pull = .{ 0, 0.5, 0 }, .steps = 24, .gnarl = 0.04, .foot = .{ .reach = 0.8, .high = 0.35 } });
+    try p.wood("bark", trunk);
+    for (try p.along(trunk, .{ .count = 38, .from = 0.05, .to = 0.985, .each = 5, .turn = 0.6 })) |b| {
+        const long = 3.1 * @sqrt(1 - b.t) * (1.15 - 0.5 * b.t) * p.between(0.7, 1.1) + 0.12;
+        const low = 1 - b.t;
+        const bough = try p.grow(.{ .at = b.at, .way = b.lean(1.05 + 0.75 * low), .long = long, .thick = .{ 0.006 + 0.0075 * long, 0.003 }, .wander = 0.18, .pull = .{ 0, 0.25 + 0.55 * low, 0 }, .steps = 8, .on = &trunk });
+        try p.wood("bark", bough);
+        const pairs: u32 = @intFromFloat(@max(3, long / 0.12));
+        for (try p.along(bough, .{ .count = pairs, .from = @min(0.3, 0.5 / long), .each = 2, .turn = 0, .start = 0 })) |t| {
+            // They hang, the more the longer they are.
+            const reach = @min(0.16 + 0.55 * long * (1 - t.t) * 0.45, 0.75) * p.between(0.75, 1.15);
+            const twig = try p.grow(.{ .at = t.at, .way = t.lean(0.95), .long = reach, .thick = .{ 0.0032, 0.0014 }, .pull = .{ 0, -0.7 * low, 0 }, .steps = 3 });
+            try p.wood("bark", twig);
+            const shoots: u32 = @intFromFloat(@max(2, reach / 0.05));
+            for (try p.along(twig, .{ .count = shoots, .from = 0.12, .turn = 3.14, .start = 0, .stray = 0.5 })) |s| {
+                const way = s.lean(if (s.t == 1) 0 else 0.75);
+                const size = p.between(0.11, 0.17);
+                try p.leaf("shoot", s.at, way, plant.up + p.stray(0.3), size);
+                try p.leaf("shoot", s.at, way, s.out + p.stray(0.3), size);
+            }
+        }
+    }
+}

@@ -1,4 +1,4 @@
-//! Builds a mesh of several materials out of points, tubes, leaves and turned shapes, and writes it as glTF for
+//! Builds a mesh of several materials out of points, tubes, leaves, turned shapes and boulders, and writes it as glTF for
 //! `MeshSource`. `MeshSource.materials` gives each of its materials textures by name.
 
 const std = @import("std");
@@ -105,6 +105,37 @@ pub const Mesh = struct {
         for (0..profile.len - 1) |y| for (0..sides) |x| try m.cell(material, first, sides, @intCast(x), @intCast(y));
     }
 
+    /// A closed stone about the origin, `cells` by `cells` cells on each of a cube's six sides, over which the image, `tile`
+    /// metres large, is laid as round a ball.
+    pub fn boulder(m: *Mesh, material: []const u8, shape: Boulder, cells: u32, tile: [2]f32) !void {
+        const r = 0.25 * std.math.pi * @reduce(.Add, shape.half) / 3;
+        for (0..6) |f| {
+            const axis = f / 2;
+            const e = [3]V{ .{ 1, 0, 0 }, .{ 0, 1, 0 }, .{ 0, 0, 1 } };
+            const face = e[axis] * splat(if (f % 2 == 0) 1 else -1);
+            // across x down = face, so triangles wind counter-clockwise seen from outside.
+            const across = if (f % 2 == 0) e[(axis + 1) % 3] else e[(axis + 2) % 3];
+            const down = if (f % 2 == 0) e[(axis + 2) % 3] else e[(axis + 1) % 3];
+            const first: u32 = @intCast(m.positions.items.len);
+            for (0..cells + 1) |y| for (0..cells + 1) |x| {
+                const n: f32 = @floatFromInt(cells);
+                // By angle, so that the cells at the corners are about as large as those in the middle.
+                const a = 2 * @as(f32, @floatFromInt(x)) / n - 1;
+                const b = 2 * @as(f32, @floatFromInt(y)) / n - 1;
+                const way = face + across * splat(turned(a)) + down * splat(turned(b));
+                const h = splat(1e-3);
+                const slope = cross(shape.at(way + across * h) - shape.at(way - across * h), shape.at(way + down * h) - shape.at(way - down * h));
+                _ = try m.vertex(shape.at(way), slope, .{ a * r / tile[0], b * r / tile[1] });
+            };
+            for (0..cells) |y| for (0..cells) |x| try m.cell(material, first, cells, @intCast(x), @intCast(y));
+        }
+    }
+
+    fn turned(a: f32) f32 {
+        // The ends exactly, so that two sides meet without a gap.
+        return if (@abs(a) == 1) a else @tan(0.25 * std.math.pi * a);
+    }
+
     /// `sheets` names the materials seen from both sides.
     pub fn write(m: Mesh, io: std.Io, dir: std.Io.Dir, name: []const u8, sheets: []const []const u8) !void {
         const a = m.gpa;
@@ -147,18 +178,70 @@ pub const Mesh = struct {
     }
 };
 
-fn splat(x: f32) V {
+/// The shape of a stone: an egg cut to facets by planes, which meet at rounded edges, with dents all over.
+pub const Boulder = struct {
+    /// Half its extents before the cuts.
+    half: V,
+    /// The way out of each cut and its distance from the middle.
+    cuts: [12]struct { V, f32 },
+    /// Depth, how many in 2 pi metres, across which way and from where.
+    dents: [16]struct { f32, f32, V, f32 },
+
+    pub fn init(r: std.Random, half: V) Boulder {
+        var s: Boulder = .{ .half = half, .cuts = undefined, .dents = undefined };
+        const size = @reduce(.Add, half) / 3;
+        for (&s.cuts, 0..) |*c, i| {
+            // The first is a flat underside.
+            const n = if (i == 0) V{ 0, -1, 0 } else unit(.{ r.float(f32) * 2 - 1, r.float(f32) * 1.4 - 0.4, r.float(f32) * 2 - 1 });
+            c.* = .{ n, if (i == 0) 0.53 * half[1] else s.egg(n) * (0.6 + 0.25 * r.float(f32)) };
+        }
+        for (&s.dents, 0..) |*d, i| {
+            const k: f32 = @floatFromInt(i);
+            d.* = .{ 0.025 * size / (1 + 0.5 * k), (2.5 + 1.7 * k) / size, unit(.{ r.floatNorm(f32), r.floatNorm(f32), r.floatNorm(f32) }), std.math.tau * r.float(f32) };
+        }
+        return s;
+    }
+
+    fn egg(s: Boulder, way: V) f32 {
+        return 1 / length(way / s.half);
+    }
+
+    /// The point of its surface that lies in the direction `way` from its middle.
+    pub fn at(s: Boulder, way: V) V {
+        const d = unit(way);
+        const soft = 0.04 * @reduce(.Add, s.half) / 3;
+        const egg_at = s.egg(d);
+        var far: [12]f32 = undefined;
+        for (s.cuts, &far) |c, *x| {
+            const by = dot(d, c[0]);
+            x.* = if (by > 0.02) c[1] / by else 1e3;
+        }
+        // A smooth minimum of the egg and the cuts.
+        const least = @min(egg_at, @reduce(.Min, @as(@Vector(12, f32), far)));
+        var sum = @exp((least - egg_at) / soft);
+        for (far) |x| sum += @exp((least - x) / soft);
+        var near = least - soft * @log(sum);
+        for (s.dents) |x| near += x[0] * @sin(x[1] * near * dot(d, x[2]) + x[3]);
+        return d * splat(near);
+    }
+};
+
+pub fn splat(x: f32) V {
     return @splat(x);
 }
 
-fn dot(a: V, b: V) f32 {
+pub fn dot(a: V, b: V) f32 {
     return @reduce(.Add, a * b);
 }
 
-fn cross(a: V, b: V) V {
+pub fn cross(a: V, b: V) V {
     return .{ a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0] };
 }
 
-fn unit(v: V) V {
-    return v / splat(@sqrt(dot(v, v)));
+pub fn length(v: V) f32 {
+    return @sqrt(dot(v, v));
+}
+
+pub fn unit(v: V) V {
+    return v / splat(length(v));
 }

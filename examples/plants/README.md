@@ -1,0 +1,26 @@
+# Plants
+
+Shows plants made from code (see [docs/plants.md](../../docs/plants.md)): each is a short Zig file in `plants/` that the build grows into a mesh with its own bark and leaves. Nothing is downloaded.
+
+| | |
+| --- | --- |
+| `zig build run` | Shows `plants/oak.zig`. |
+| `zig build run -Dplant=NAME,NAME` | Shows those of `plants/`, in a row. |
+| `-Dseed=2` | Another of each kind. |
+
+Keys 1 to 9 pick a plant, the arrows go round it and nearer, W and S look up and down it, Q and E move the sun, Z and X the wind. For pictures without a window: `zig-out/bin/plants --frame oak.ppm --view 0,1,2`, three views of each plant.
+
+| Plant | Shows how to |
+| --- | --- |
+| `oak` | grow a tree's crown, with twigs and leaves on its branches |
+| `oak_young`, `oak_autumn` | make other ages and seasons of a tree out of the same file |
+| `spruce` | set boughs in whorls, and draw needles |
+| `scrub_oak` | grow a thicket with the same crown |
+| `scrub`, `sumac` | build bushes of the dry coast from their stems |
+| `ivy` | let one plant climb another, here a dead tree |
+| `fern` | cut leaflets deep and set them in two ranks |
+| `mustard` | make flowers and pods |
+| `grass` | bend long blades, some of them dry |
+| `boulder` | shape a stone, and grow lichen on it |
+
+To write one, copy the file nearest to it, change its numbers and run again.

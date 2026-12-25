@@ -9,10 +9,12 @@
 //! them from downloaded ones. Nothing here is in the game that ships.
 
 const std = @import("std");
+const baked = @import("baked");
 const fields = @import("field.zig");
 const noises = @import("noise.zig");
 const patterns = @import("pattern.zig");
 const surfaces = @import("surface.zig");
+const meshes = @import("mesh.zig");
 
 pub const Maker = @import("maker.zig").Maker;
 pub const Field = @import("maker.zig").Field;
@@ -32,9 +34,30 @@ pub const Images = surfaces.Images;
 pub const images = surfaces.images;
 pub const png = surfaces.png;
 /// A mesh from code to wear materials.
-pub const Mesh = @import("mesh.zig").Mesh;
+pub const Mesh = meshes.Mesh;
+pub const Boulder = meshes.Boulder;
+/// Metres; y is up.
+pub const V = meshes.V;
+pub const splat = meshes.splat;
+pub const dot = meshes.dot;
+pub const cross = meshes.cross;
+pub const length = meshes.length;
+pub const unit = meshes.unit;
 /// A clear coat, fuzz, light under the surface or of its own: what lies on a material besides its textures.
-pub const Finish = @import("baked").Finish;
+pub const Finish = baked.Finish;
+
+/// Makes the material of `recipe`, `texels` a side, and writes it into `dir`: color.png, normal.png, roughness.png and
+/// height.png, metal.png and finish.png where it has some, and material.json, a `baked.Made`.
+pub fn write(arena: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, comptime recipe: type, texels: usize) !void {
+    const about: baked.Made = .{ .size = recipe.size, .finish = if (@hasDecl(recipe, "finish")) recipe.finish else .{} };
+    if (!about.finish.valid()) return error.InvalidFinish;
+    const m: Maker = .{ .gpa = arena, .side = texels, .size = recipe.size };
+    const made = try images(m, try recipe.make(m));
+    inline for (.{ "color", "normal", "roughness", "height", "metal", "finish" }) |name| {
+        if (@as(?[]u8, @field(made, name))) |image| try dir.writeFile(io, .{ .sub_path = name ++ ".png", .data = try png(arena, image) });
+    }
+    try dir.writeFile(io, .{ .sub_path = "material.json", .data = try std.json.Stringify.valueAlloc(arena, about, .{}) });
+}
 
 /// 0 up to `from`, 1 past `to`, a smooth step between.
 pub fn smooth(from: f32, to: f32, x: f32) f32 {
@@ -177,6 +200,34 @@ test "a tube closes on itself to the bit" {
     var mesh: Mesh = .{ .gpa = t.arena.allocator() };
     try mesh.tube("bark", &.{ .{ 0.3, 0, 0.1 }, .{ 0.4, 1, 0 }, .{ 0.2, 2, 0.3 } }, &.{ 0.3, 0.2, 0.1 }, 7, 1);
     for (0..3) |row| try std.testing.expectEqual(mesh.positions.items[row * 8], mesh.positions.items[row * 8 + 7]);
+}
+
+test "a boulder is closed and faces outwards" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var random: std.Random.DefaultPrng = .init(1);
+    var m: Mesh = .{ .gpa = arena.allocator() };
+    try m.boulder("rock", .init(random.random(), .{ 1.2, 0.85, 1 }), 12, .{ 1, 1 });
+    // An edge between two triangles is walked once each way, the seams between its six sides too.
+    var edges: std.AutoHashMapUnmanaged([2][3]i32, i32) = .empty;
+    for (m.parts.items[0].triangles.items) |t| {
+        const a: V = m.positions.items[t[0]];
+        const b: V = m.positions.items[t[1]];
+        const c: V = m.positions.items[t[2]];
+        try std.testing.expect(dot(cross(b - a, c - a), a + b + c) > 0);
+        for (0..3) |k| {
+            var e: [2][3]i32 = undefined;
+            for ([_]u32{ t[k], t[(k + 1) % 3] }, &e) |i, *q| for (q, m.positions.items[i]) |*x, y| {
+                x.* = @intFromFloat(@round(y * 1e4));
+            };
+            const ahead = std.mem.lessThan(i32, &e[0], &e[1]);
+            if (!ahead) std.mem.swap([3]i32, &e[0], &e[1]);
+            const entry = try edges.getOrPutValue(arena.allocator(), e, 0);
+            entry.value_ptr.* += if (ahead) 1 else -1;
+        }
+    }
+    var it = edges.valueIterator();
+    while (it.next()) |n| try std.testing.expectEqual(0, n.*);
 }
 
 test "a brick is one brick all over, across the tile's edge too" {

@@ -1,0 +1,341 @@
+//! Leaves: a shape by a few numbers, the image of it by age, and the bent sheet that carries it. The sheet follows the
+//! outline roughly and the image cuts the rest, so lobes and teeth are as sharp as the image and cost no triangles.
+//! After the squirrel example's oak leaves and the outlines of ProcThreeTree's leaf-design.js
+//! (licenses/ProcThreeTree.txt).
+
+const std = @import("std");
+const material = @import("material");
+const plant = @import("plant.zig");
+const V = plant.V;
+const Color = material.Color;
+const splat = plant.splat;
+const smooth = material.smooth;
+const mix = material.mix;
+const shade = material.shade;
+const lerp = std.math.lerp;
+const pow = std.math.pow;
+
+/// How old a leaf looks. Linear colours.
+pub const Tone = struct {
+    young: Color = .{ 0.045, 0.100, 0.016 },
+    old: Color = .{ 0.075, 0.135, 0.020 },
+    vein: Color = .{ 0.150, 0.200, 0.065 },
+    edge: Color = .{ 0.110, 0.080, 0.022 },
+    /// How far in from the edge that colour goes, a share of its length, and how much of it is spotted, 0 to 1.
+    dry: f32 = 0.008,
+    spots: f32 = 0.05,
+};
+
+/// Lengths are shares of the leaf's own, stalk and all.
+pub const Shape = struct {
+    /// Metres the leaf is that the image is of. Its size on a plant is `Plant.leaf`'s.
+    long: f32 = 0.1,
+    /// Texels a side of the image, which holds several leaves side by side.
+    texels: u32 = 2048,
+    /// Its width, where that is from 0 at the foot of its blade to 1 at the tip, and how blunt it is there: 0.5 round, 1 a
+    /// straight point, 1.5 drawn out.
+    wide: f32 = 0.5,
+    widest: f32 = 0.45,
+    foot: f32 = 0.6,
+    tip: f32 = 0.8,
+    stalk: f32 = 0.12,
+    /// Lobes on each side and how deep between them, and as much for teeth.
+    lobes: f32 = 0,
+    cut: f32 = 0.6,
+    teeth: f32 = 0,
+    bite: f32 = 0.06,
+    /// Veins on each side and the radians they leave the rib at.
+    veins: f32 = 7,
+    slant: f32 = 0.85,
+    /// A conifer's shoot in place of a blade: how many needles it has on each side, `wide` from tip to tip, and how thick
+    /// one is. They stand round the shoot, so cross two sheets for one. The stalk is the shoot, and is as its `vein`.
+    needles: f32 = 0,
+    needle: f32 = 0.008,
+    /// Its sides up from the rib; radians it bends down from foot to tip and from side to side; how far it is wrung; how wavy.
+    fold: f32 = 0.2,
+    curl: f32 = 0.5,
+    roll: f32 = -0.3,
+    twist: f32 = 0,
+    wave: f32 = 0.02,
+    /// How far each differs from that, 0 for a drawn leaf.
+    stray: f32 = 1,
+    rows: u32 = 4,
+    across: u32 = 2,
+    tones: []const Tone = &.{.{}},
+    roughness: f32 = 0.5,
+
+    /// Half the blade's width at `x` along the leaf, lobes and teeth left out.
+    fn half(s: Shape, x: f32) f32 {
+        const t = (x - s.stalk) / (1 - s.stalk);
+        if (t <= 0 or t >= 1) return 0;
+        const q = if (t < s.widest) t / s.widest else (1 - t) / (1 - s.widest);
+        return 0.5 * s.wide * pow(f32, 1 - pow(f32, 1 - q, 2.0), if (t < s.widest) s.foot else s.tip);
+    }
+
+    /// How far in from the leaf's edge, across it, less than 0 outside; `odd` for no two alike.
+    fn inside(s: Shape, x: f32, y: f32, odd: f32) f32 {
+        const w = s.half(x);
+        const stalk = if (x > 0.004 and x < s.stalk + 0.06) 0.008 - @abs(y) else -1;
+        if (w <= 0) return stalk;
+        const side: f32 = if (y < 0) -1 else 1;
+        // Lobes and teeth lie along the veins, which slant forward.
+        const from = std.math.clamp((x - s.stalk - @abs(y) * s.forward()) / (1 - s.stalk), 0, 1);
+        var out = w;
+        if (s.lobes > 0) {
+            const gap = pow(f32, 0.5 + 0.5 * @cos(std.math.tau * s.count(s.lobes, from, side, odd)), 1.7);
+            out *= 1 - s.cut * @min(from / 0.2, 1) * (1 - 0.5 * from * from * from) * gap;
+        }
+        if (s.teeth > 0) {
+            const at = s.teeth * from + 0.2 * side + 0.1 * @sin(7 * from + 2 * odd);
+            out -= s.bite * w * 2 * (at - @floor(at)) * @min((1 - from) * 8, 1);
+        }
+        return @max(out - @abs(y), stalk);
+    }
+
+    fn forward(s: Shape) f32 {
+        return 0.55 / @tan(s.slant);
+    }
+
+    /// How many of its `n` lobes or veins it has passed at `from` on the blade.
+    fn count(_: Shape, n: f32, from: f32, side: f32, odd: f32) f32 {
+        return n * pow(f32, from, 1.05) + 0.1 * side + 0.05 * @sin(9 * from + odd + side);
+    }
+};
+
+/// The image holds a few leaves side by side, tips up, each of its own tone and outline.
+const Cells = struct { across: u32, down: u32, wide: f32 };
+const tall = 1.02;
+
+fn cells(s: Shape) Cells {
+    const wide = s.wide * 1.06 + 0.01;
+    // Texels about square.
+    return .{ .down = 2, .across = @max(1, @as(u32, @intFromFloat(@round(2 * tall / wide)))), .wide = wide };
+}
+
+/// The material of a leaf of this shape, for a recipe's `materials`.
+pub fn Leaf(comptime s: Shape) type {
+    return struct {
+        pub const shape = s;
+        pub const texels = s.texels;
+        const grid = cells(s);
+        pub const size = .{ s.long * grid.wide * grid.across, s.long * tall * grid.down };
+
+        pub fn make(m: material.Maker) !material.Surface {
+            return if (s.needles > 0) paintNeedles(m, s, grid) else paint(m, s, grid);
+        }
+    };
+}
+
+fn paint(m: material.Maker, s: Shape, grid: Cells) !material.Surface {
+    const slow = try m.noise(.{ .size = .{ 0.35 * s.long, 0.35 * s.long }, .seed = 11, .octaves = 5, .gain = 0.45 });
+    const patchy = try m.noise(.{ .size = .{ 0.07 * s.long, 0.07 * s.long }, .seed = 12, .octaves = 4, .gain = 0.5 });
+    const grain = try m.noise(.{ .size = .{ 0.012 * s.long, 0.012 * s.long }, .seed = 13, .octaves = 3, .gain = 0.7 });
+    const wander: material.Bend = .{ .x = try m.scale(patchy, 0.006 * s.long), .y = try m.scale(grain, 0.004 * s.long) };
+    const net = try m.cells(.{ .size = .{ 0.026 * s.long, 0.032 * s.long }, .seed = 5, .bend = wander });
+    const mesh = try m.cells(.{ .size = .{ 0.0095 * s.long, 0.011 * s.long }, .seed = 6, .bend = wander });
+    var out = try m.surface();
+    out.opacity = try m.field();
+    const across: f32 = @floatFromInt(grid.across);
+    const down: f32 = @floatFromInt(grid.down);
+    const texel = m.texel()[0] / s.long;
+    for (out.color, out.height, out.roughness, out.opacity.?, 0..) |*c, *h, *r, *o, i| {
+        const u, const v = m.place(i);
+        const cell = [2]f32{ @floor(u * across), @floor(v * down) };
+        const which: usize = @intFromFloat(cell[0] + cell[1] * across);
+        const odd = 2.4 * @as(f32, @floatFromInt(which));
+        const tone = s.tones[which % s.tones.len];
+        const y = (u * across - cell[0] - 0.5) * grid.wide;
+        const x = (v * down - cell[1]) * tall;
+
+        const in = s.inside(x, y, odd);
+        // Where the outline runs askew, the way in is shorter than it is straight across.
+        const e = 0.002;
+        const slope = std.math.hypot((s.inside(x + e, y, odd) - s.inside(x - e, y, odd)) / (2 * e), (s.inside(x, y + e, odd) - s.inside(x, y - e, odd)) / (2 * e));
+        const from_edge = in / std.math.clamp(slope, 1, 8);
+        o.* = std.math.clamp(0.5 + from_edge / texel, 0, 1);
+
+        // The rib, a vein to each lobe or as many as asked, and the net between them.
+        const side: f32 = if (y < 0) -1 else 1;
+        const t = std.math.clamp((x - s.stalk) / (1 - s.stalk), 0, 1);
+        const rib = line(@abs(y), lerp(0.0065, 0.0012, t), texel);
+        const w = @max(s.half(x), 0.02);
+        // Veins bow forward on their way out.
+        const back = (@abs(y) + 0.35 * y * y / w) / @tan(s.slant);
+        const n = if (s.lobes > 0) s.lobes else s.veins;
+        const f = std.math.clamp((x - s.stalk - back) / (1 - s.stalk), 0, 1);
+        // Gaps are at whole numbers, lobes half way between.
+        const k = s.count(n, f, side, odd) + @as(f32, if (s.lobes > 0) 0.5 else 0);
+        const off = @abs(k - @round(k)) * (1 - s.stalk) / n * @sin(s.slant);
+        const reach = std.math.clamp(@abs(y) / w, 0, 1);
+        const vein = if (f > 0.01 and in > 0) line(off, lerp(0.0036, 0.0008, reach), texel) else 0;
+        const main = @max(rib, 0.85 * vein);
+        const fine = 0.5 * smooth(0.12, 0.02, net.inside[i]);
+        const beside = @max(smooth(0.035, 0, @abs(y)), 0.7 * smooth(0.03, 0, off));
+
+        var color = mix(tone.young, tone.old, 0.5 + 0.33 * slow[i] + 0.22 * patchy[i]);
+        // It stays green the longest beside its veins.
+        color = mix(color, tone.young, 0.6 * beside);
+        const thin = smooth(0.30, 0.03, mesh.inside[i]);
+        color = shade(color, 1 + 0.10 * grain[i] + 0.13 * (mesh.id[i] - 0.5) - 0.10 * thin);
+        const dried = @max(tone.dry * (1 + 0.7 * patchy[i] + 0.5 * slow[i]), 0.002);
+        color = mix(color, shade(tone.edge, 1 + 0.16 * grain[i]), 0.9 * pow(f32, std.math.clamp(1 - from_edge / dried, 0, 1), 0.8));
+        const spot = smooth(0, 0.2, 0.9 * patchy[i] + 0.35 * grain[i] - 2.0 + tone.spots);
+        color = mix(color, shade(tone.edge, 0.55), 0.85 * spot);
+        color = mix(color, tone.vein, @min(0.8 * main + 0.28 * fine, 0.85));
+        if (x < s.stalk) color = mix(tone.vein, tone.edge, 0.35 + 0.2 * grain[i]);
+        c.* = @max(color, splat(0.002));
+        // Sunk above its veins, swollen between them.
+        const sunk = @max(main, 0.5 * fine) + 0.2 * thin;
+        h.* = 0.0035 * s.long * (0.8 * smooth(0, 0.028, off) * smooth(0, 0.03, @abs(y)) - 0.7 * sunk) + 0.00012 * s.long * grain[i];
+        r.* = s.roughness + 0.05 * grain[i] + 0.3 * spot;
+    }
+    return out;
+}
+
+fn paintNeedles(m: material.Maker, s: Shape, grid: Cells) !material.Surface {
+    const patchy = try m.noise(.{ .size = .{ 0.1 * s.long, 0.1 * s.long }, .seed = 12, .octaves = 4, .gain = 0.5 });
+    const grain = try m.noise(.{ .size = .{ 0.01 * s.long, 0.02 * s.long }, .seed = 13, .octaves = 3, .gain = 0.7 });
+    var out = try m.surface();
+    out.opacity = try m.field();
+    const across: f32 = @floatFromInt(grid.across);
+    const down: f32 = @floatFromInt(grid.down);
+    const texel = m.texel()[0] / s.long;
+    for (out.color, out.height, out.roughness, out.opacity.?, 0..) |*c, *h, *r, *o, i| {
+        const u, const v = m.place(i);
+        const cell = [2]f32{ @floor(u * across), @floor(v * down) };
+        const which: u32 = @intFromFloat(cell[0] + cell[1] * across);
+        const tone = s.tones[which % s.tones.len];
+        const y = (u * across - cell[0] - 0.5) * grid.wide;
+        const x = (v * down - cell[1]) * tall;
+        const side: u32 = if (y < 0) 1 else 0;
+
+        const stem = 0.5 * lerp(0.016, 0.007, std.math.clamp(x, 0, 1)) - @abs(y);
+        o.* = if (x < 0.985) std.math.clamp(0.5 + stem / texel, 0, 1) else 0;
+        c.* = shade(tone.vein, 0.7 + 25 * @max(stem, 0) + 0.15 * grain[i]);
+        h.* = 0.3 * @max(stem, 0);
+        r.* = 0.8;
+        // Three rows of them, from those that lie flat to those that point at the eye: shorter, higher, lighter.
+        for ([_][3]f32{ .{ 1, 0, 0.8 }, .{ 0.72, 0.33, 1 }, .{ 0.4, 0.66, 1.15 } }, 0..) |row, high| {
+            const lean = s.slant * lerp(1, 0.75, row[1]);
+            const at = (x - @abs(y) / @tan(lean) - s.stalk * 0.3) * s.needles / (1 - s.stalk * 0.3) - row[1];
+            for (0..3) |near| {
+                const k = @floor(at) + @as(f32, @floatFromInt(near)) - 0.5;
+                if (k < 0 or k > s.needles) continue;
+                var random: std.Random.DefaultPrng = .init(@as(u64, @intFromFloat(k * 2)) *% 64 + which * 16 + side * 4 + high);
+                const chance = random.random();
+                const place = k + 0.35 * chance.floatNorm(f32) / 2;
+                const angle = lean * (1 + 0.13 * chance.floatNorm(f32));
+                // The last of them close round the bud.
+                const from_tip = 1 - place / s.needles;
+                const reach = 0.5 * s.wide / @sin(s.slant) * row[0] * (0.8 + 0.3 * chance.float(f32)) * lerp(0.75, 1, smooth(0, 0.2, from_tip)) * lerp(0.6, 1, smooth(0, 0.12, 1 - from_tip));
+                const turned = angle * lerp(0.45, 1, smooth(0, 0.18, from_tip));
+                const from = x - s.stalk * 0.3 - (place + row[1]) * (1 - s.stalk * 0.3) / s.needles;
+                const along = from * @cos(turned) + @abs(y) * @sin(turned);
+                const off = @abs(from * @sin(turned) - @abs(y) * @cos(turned));
+                if (along < 0 or along > reach) continue;
+                const t = along / reach;
+                const thick = @max(0.5 * s.needle * (1 - 0.7 * t * t * t * t), 0.75 * texel);
+                const cover = std.math.clamp(0.5 + (thick - off) / texel, 0, 1);
+                if (cover < 0.5) continue;
+                // Dark in their sockets, light at their tips.
+                const lit = row[2] * lerp(0.6, 1.15, t) * (0.85 + 0.3 * chance.float(f32));
+                const ridge = 1 - off / thick;
+                c.* = @max(shade(mix(tone.young, tone.old, 0.5 + 0.4 * patchy[i] + 0.3 * chance.floatNorm(f32)), lit * (0.9 + 0.25 * ridge)), splat(0.002));
+                if (chance.float(f32) < tone.spots) c.* = tone.edge;
+                h.* = 0.004 * (1 + row[1]) + 0.5 * thick * @sqrt(@max(ridge * (2 - ridge), 0));
+                r.* = s.roughness;
+                o.* = 1;
+            }
+        }
+        h.* *= s.long;
+    }
+    return out;
+}
+
+/// How much of a line `thick` wide covers a texel `off` its middle.
+fn line(off: f32, thick: f32, texel: f32) f32 {
+    return std.math.clamp((0.5 * thick - off) / texel + 0.5, 0, 1) * @min(1, thick / texel + 0.3);
+}
+
+const most_rows = 15;
+/// Where along the leaf each row of its sheet is, and half how wide that is there.
+const Rows = struct { cells: u32, across: u32, at: [most_rows + 2]f32 = undefined, half: [most_rows + 2]f32 = undefined };
+
+/// The sheet of a leaf within reach of an eye that walks by, whose stalk has a row of its own, and of one above it.
+pub const Sheet = struct { shape: Shape, grid: Cells, near: Rows, high: Rows };
+/// Metres up to which leaves are drawn as if held.
+const in_reach = 3.2;
+
+pub fn sheet(comptime s: Shape) Sheet {
+    if (s.rows > most_rows) @compileError("a leaf has 15 rows at the most");
+    var near: Rows = .{ .cells = s.rows + 1, .across = s.across };
+    near.at[0] = 0;
+    for (1..near.cells + 1) |i| {
+        const f = @as(f32, @floatFromInt(i - 1)) / @as(f32, @floatFromInt(s.rows));
+        near.at[i] = s.stalk + (1 - s.stalk) * lerp(f, 0.5 - 0.5 * @cos(std.math.pi * f), 0.4);
+    }
+    var high: Rows = .{ .cells = 2, .across = 1 };
+    high.at[0..3].* = .{ 0, s.stalk + (1 - s.stalk) * 0.5, 1 };
+    for ([_]*Rows{ &near, &high }) |r| for (r.half[0 .. r.cells + 1], 0..) |*h, i| {
+        // Wide enough for all of the blade half way to the rows beside it.
+        const lo = if (i > 0) 0.5 * (r.at[i - 1] + r.at[i]) else 0;
+        const hi = if (i < r.cells) 0.5 * (r.at[i] + r.at[i + 1]) else r.at[i];
+        h.* = 0.012;
+        if (r == &high or i > 0) for (0..17) |k| {
+            h.* = @max(h.*, s.half(lerp(lo, hi, @as(f32, @floatFromInt(k)) / 16)) * 1.03);
+        };
+    };
+    return .{ .shape = s, .grid = cells(s), .near = near, .high = high };
+}
+
+/// `x` along and `y` up from a line bent by `by` radians a unit.
+fn arc(x: f32, y: f32, by: f32) [2]f32 {
+    const k = if (@abs(by) < 1e-3) 1e-3 else by;
+    return .{ @sin(x * k) / k - y * @sin(x * k), (1 - @cos(x * k)) / k + y * @cos(x * k) };
+}
+
+const Bent = struct {
+    s: Shape,
+    phase: f32,
+
+    /// Along the leaf from its foot, across, and up from its face.
+    fn at(b: Bent, x: f32, y: f32) V {
+        const s = b.s;
+        const edge = @abs(y) / (0.5 * s.wide);
+        const t = @max(x - s.stalk, 0);
+        const lift = s.fold * @abs(y) + s.wave * edge * edge * @sin(11 * x + b.phase + std.math.sign(y)) * @min(8 * t, 1);
+        const across = arc(y, lift, 4 * s.roll);
+        const turn = s.twist * t;
+        const wrung = [2]f32{ across[0] * @cos(turn) - across[1] * @sin(turn), across[0] * @sin(turn) + across[1] * @cos(turn) };
+        const along = arc(x, wrung[1], -s.curl);
+        return .{ along[0], wrung[0], along[1] };
+    }
+};
+
+pub fn put(p: *plant.Plant, name: []const u8, of: Sheet, foot: V, way: V, face: V, long: f32) !void {
+    var b: Bent = .{ .s = of.shape, .phase = p.between(0, std.math.tau) };
+    const s = &b.s;
+    s.curl += s.stray * 0.35 * p.random.floatNorm(f32);
+    s.fold += s.stray * 0.08 * p.random.floatNorm(f32);
+    s.roll += s.stray * 0.15 * p.random.floatNorm(f32);
+    s.twist += s.stray * 0.35 * p.random.floatNorm(f32);
+    const x = plant.unit(way);
+    const y = plant.unit(plant.cross(face, x));
+    const z = plant.cross(x, y);
+    const rows = if (foot[1] < in_reach) of.near else of.high;
+    const n = rows.cells;
+    const cell = [2]u32{ p.random.uintLessThan(u32, of.grid.across), p.random.uintLessThan(u32, of.grid.down) };
+    const m = &p.mesh;
+    const first: u32 = @intCast(m.positions.items.len);
+    for (0..n + 1) |j| for (0..rows.across + 1) |i| {
+        const share = 1 - 2 * @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(rows.across));
+        const q = [2]f32{ rows.at[j], share * rows.half[j] };
+        const e = 0.02;
+        const slope = plant.cross(b.at(q[0] + e, q[1]) - b.at(q[0] - e, q[1]), b.at(q[0], q[1] + e) - b.at(q[0], q[1] - e));
+        const at = b.at(q[0], q[1]);
+        const u = (@as(f32, @floatFromInt(cell[0])) + 0.5 - q[1] / of.grid.wide) / @as(f32, @floatFromInt(of.grid.across));
+        const v = 1 - (@as(f32, @floatFromInt(cell[1])) + q[0] / tall) / @as(f32, @floatFromInt(of.grid.down));
+        _ = try m.vertex(foot + (x * splat(at[0]) + y * splat(at[1]) + z * splat(at[2])) * splat(long), x * splat(slope[0]) + y * splat(slope[1]) + z * splat(slope[2]), .{ u, v });
+    };
+    for (0..n) |j| for (0..rows.across) |i| try m.cell(name, first, rows.across, @intCast(i), @intCast(j));
+}
