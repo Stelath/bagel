@@ -215,6 +215,14 @@ Foam foamLaid(float2 p, float deep, float2 to, float pixel, float along) {
     float2 found = 0;
     float4 ways = live_nets.SampleLevel(sky_sampler, uv, 0);
     float first = netShare(live.shore.x, noises(p / 1.7).x);
+    // A path that differs much from its neighbours' would draw the foam out to dashes: there it lies by the ground's own place.
+    float2 cell = float2(1.0 / float(live.side), 0);
+    float4 along_x = live_nets.SampleLevel(sky_sampler, uv + cell, 0) - ways;
+    float4 along_z = live_nets.SampleLevel(sky_sampler, uv + cell.yx, 0) - ways;
+    float2 torn = sqrt(float2(dot(along_x.xy, along_x.xy) + dot(along_z.xy, along_z.xy), dot(along_x.zw, along_x.zw) + dot(along_z.zw, along_z.zw))) / live.cell;
+    float3 shares = float3(first, 1 - first, 0) * float3(1 - smoothstep(0.35, 0.9, torn), 0);
+    shares.z = 1 - shares.x - shares.y;
+    float2 rests[3] = { p - ways.xy, p - ways.zw, p };
     // Foam is drawn out along the way it drifts.
     float2 drawn_out = lerp(ways.zw, ways.xy, first);
     drawn_out *= 0.16 / max(length(drawn_out), 0.4);
@@ -229,8 +237,7 @@ Foam foamLaid(float2 p, float deep, float2 to, float pixel, float along) {
     if (max(white, bank) > 0) {
         float2 sun = sky.sun_direction.xz * (0.05 / max(length(sky.sun_direction.xz), 0.2));
         float2 high = 0; // here, and a hand towards the sun
-        if (first > 0) high += first * float2(heaps(p - ways.xy, seen), heaps(p - ways.xy + sun, seen));
-        if (first < 1) high += (1 - first) * float2(heaps(p - ways.zw, seen), heaps(p - ways.zw + sun, seen));
+        [loop] for (uint h = 0; h < 3; h++) if (shares[h] > 0.01) high += shares[h] * float2(heaps(rests[h], seen), heaps(rests[h] + sun, seen));
         float heaped = high.x;
         found.g = found.g * lerp(1, lerp(0.05, 1.1, smoothstep(0.36, 0.62, heaped)), bank) + 2.2 * white * smoothstep(0.38, 0.72, heaped + 0.12 * white);
         lit = lerp(1, clamp(0.55 + 0.7 * heaped + 1.6 * (heaped - high.y), 0.4, 1.2), max(white, bank));
@@ -250,18 +257,16 @@ Foam foamLaid(float2 p, float deep, float2 to, float pixel, float along) {
         broad = max(broad * smoothstep(0.25, 0.8, round_about), white);
     }
     float loose = 0;
-    if (broad < 1 && first > 0) loose += first * raft(p - ways.xy, found.g, seen);
-    if (broad < 1 && first < 1) loose += (1 - first) * raft(p - ways.zw, found.g, seen);
+    if (broad < 1) [loop] for (uint l = 0; l < 3; l++) if (shares[l] > 0.01) loose += shares[l] * raft(rests[l], found.g, seen);
     float3 fine = 1 - smoothstep(0.15, 0.5, sqrt(pixel * along) / NET_CELL);
     float4 drawn = float4(1, 1, 0, 0);
     if (fine.x > 0 && broad > 0) {
-        float4 a = first > 0 ? net(p - ways.xy, closed, fine) : 0;
-        float4 b = first < 1 ? net(p - ways.zw, closed, fine) : 0;
-        drawn = lerp(b, a, first);
+        drawn = 0;
+        [loop] for (uint d = 0; d < 3; d++) if (shares[d] > 0.01) drawn += shares[d] * net(rests[d], closed, fine);
         // Bubbles of a few millimetres, no two alike.
         float bubbles = 1 - smoothstep(0.004, 0.011, pixel);
         if (bubbles > 0) {
-            float2 rest = p - (first > 0.5 ? ways.xy : ways.zw);
+            float2 rest = rests[shares.x > 0.5 ? 0 : shares.y > 0.5 ? 1 : 2];
             float froth = smoothstep(0.25, 0.75, 0.4 * noises(rest / 0.011).x + 0.6 * noises(rest / 0.026).y);
             drawn.x *= lerp(1, lerp(0.25, 1.75, froth), bubbles);
             drawn.y *= lerp(1, lerp(0.55, 1.35, froth), bubbles);
