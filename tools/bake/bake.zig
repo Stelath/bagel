@@ -1769,40 +1769,54 @@ fn cardAtlas(gpa: std.mem.Allocator, cards: usize) !Input {
     };
 }
 
-test "leaves become fewer where they stand, small ones too" {
+test "leaves become fewer where they stand, small ones and long ones too, and bristle no more than a pixel" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const gpa = arena.allocator();
     const input = try cardAtlas(gpa, 4000);
-    // A fir's: a fifth as large at the top as at the foot, and all of one kind.
-    const vertices = try gpa.dupe(baked.Vertex, input.vertices);
-    for (0..vertices.len / 4) |card| {
-        const V = @Vector(3, f32);
-        const middle = (@as(V, vertices[card * 4].position) + @as(V, vertices[card * 4 + 3].position)) * @as(V, @splat(0.5));
-        for (vertices[card * 4 ..][0..4], 0..) |*v, i| {
-            v.position = middle + (@as(V, v.position) - middle) * @as(V, @splat(1 - 0.2 * middle[1]));
-            v.u = @floatFromInt(i % 2);
-            v.u *= 0.5;
-        }
-    }
-    var leaves = input;
-    leaves.vertices = vertices;
-    const mesh = try baked.read((try bake(gpa, leaves)).blob);
-    // At so many metres of error, the area drawn in the upper half.
-    var first: f64 = 0;
-    for ([_]f32{ 0, 0.1, 0.14, 0.2 }) |e| {
-        var upper: f64 = 0;
-        var drawn: usize = 0;
-        for (mesh.clusters) |c| if (c.self_error <= e and c.parent_error > e) {
-            drawn += c.triangleCount();
-            for (0..c.triangleCount()) |t| {
-                const tri = mesh.indices[c.index_offset + t * 3 ..][0..3];
-                if (mesh.vertices[tri[0]].position[1] > 2) upper += surfaceArea(mesh.vertices, tri);
+    for ([_]f32{ 1, 0.15 }) |slim| {
+        // A fir's: a fifth as large at the top as at the foot, all of one kind, in a cone 4 m high and 2 m in radius.
+        const vertices = try gpa.dupe(baked.Vertex, input.vertices);
+        for (0..vertices.len / 4) |card| {
+            const V = @Vector(3, f32);
+            const four = vertices[card * 4 ..][0..4];
+            const middle = (@as(V, four[0].position) + @as(V, four[3].position)) * @as(V, @splat(0.5));
+            const narrow = 1 - 0.25 * middle[1];
+            for (four, input.vertices[card * 4 ..][0..4], 0..) |*v, was, i| {
+                const across = (@as(V, was.position) - @as(V, input.vertices[card * 4 + (i ^ 1)].position)) * @as(V, @splat(0.5));
+                const from = @as(V, was.position) - middle - across * @as(V, @splat(1 - slim));
+                v.position = V{ (middle[0] - 2) * narrow, middle[1], (middle[2] - 2) * narrow } + from * @as(V, @splat(1 - 0.2 * middle[1]));
+                v.u = if (i % 2 == 1) 0.5 else 0;
             }
-        };
-        if (e == 0) first = upper;
-        try testing.expect(e == 0 or drawn < 8000);
-        try testing.expectApproxEqRel(first, upper, 0.06);
+        }
+        var leaves = input;
+        leaves.vertices = vertices;
+        const mesh = try baked.read((try bake(gpa, leaves)).blob);
+        // At so many metres of error, the area drawn in the upper half, and how far out it is at each height.
+        var first: f64 = 0;
+        var reach: [23]f32 = @splat(0);
+        for ([_]f32{ 0, 0.1, 0.14, 0.2 }) |e| {
+            var upper: f64 = 0;
+            var drawn: usize = 0;
+            var past: f32 = 0;
+            for (mesh.clusters) |c| if (c.self_error <= e and c.parent_error > e) {
+                drawn += c.triangleCount();
+                for (0..c.triangleCount()) |t| {
+                    const tri = mesh.indices[c.index_offset + t * 3 ..][0..3];
+                    if (mesh.vertices[tri[0]].position[1] > 2) upper += surfaceArea(mesh.vertices, tri);
+                    for (tri) |v| {
+                        const p = mesh.vertices[v].position;
+                        const out = @max(@abs(p[0]), @abs(p[2]));
+                        const band: usize = @intFromFloat(std.math.clamp(p[1] * 5 + 1, 1, 21));
+                        if (e == 0) reach[band] = @max(reach[band], out) else past = @max(past, out - @max(reach[band - 1], reach[band], reach[band + 1]));
+                    }
+                }
+            };
+            if (e == 0) first = upper;
+            try testing.expect(e == 0 or drawn < 8000);
+            try testing.expectApproxEqRel(first, upper, 0.06);
+            try testing.expect(past <= e);
+        }
     }
 }
 

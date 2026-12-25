@@ -1,6 +1,6 @@
 //! The forest's broad-leaved tree, light enough to stand there by the thousand and to go to the browser: 12 m high, its leaves
-//! large and right on the branches. Its crown is as wide as a closed wood leaves room for, so that a real wood's 2 to 5 % of the
-//! sky's light reaches the floor.
+//! large and right on the branches. Its crown is as wide as a closed wood leaves room for, so that a few per cent of
+//! the sky's light reach the floor (docs/plants.md).
 
 const plant = @import("plant");
 

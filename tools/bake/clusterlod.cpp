@@ -17,8 +17,9 @@ static thread_local bool foliage = false;
 
 // Leaves too small for fewer triangles each: every so many of them whole, evenly over the group, and larger, for the area
 // they had together (Cook et al. 2007, "Stochastic Simplification of Aggregate Detail"). Collapsing edges takes the smallest
-// first and joining vertices by place lets them drift, so that a fir is bare at the top from afar. The error is half
-// of a leaf's new size. 0 while the target leaves each leaf two triangles, and for a group of a few large pieces.
+// first and joining vertices by place lets them drift, so that a fir is bare at the top from afar. A long one, a needle's
+// shoot, widens before it lengthens, and none leaves the box the group filled, or the tree's outline would bristle. The error
+// is half a leaf's new width. 0 while the target leaves each leaf two triangles, and for a group of a few large pieces.
 static size_t thinLeaves(unsigned int* destination, const unsigned int* indices, size_t index_count, const float* positions, size_t stride, const unsigned char* locks, size_t target_index_count, float* error)
 {
 	std::vector<Point> points(index_count);
@@ -37,9 +38,10 @@ static size_t thinLeaves(unsigned int* destination, const unsigned int* indices,
 
 	struct Leaf
 	{
-		Point middle;
+		Point middle, way, low, high; // `way` is to the vertex farthest from its middle; from `low` to `high` once grown
 		unsigned int size; // in indices
-		float area;
+		float area, along, across, longer, wider; // half its length and width, and by how much each grows
+		bool locked; // where it meets its part in another group
 	};
 	std::vector<Leaf> leaves;
 	std::vector<unsigned int> leaf(index_count, ~0u), number(index_count);
@@ -69,6 +71,33 @@ static size_t thinLeaves(unsigned int* destination, const unsigned int* indices,
 		for (float& a : l.middle.x)
 			a /= float(l.size);
 
+	Point low = points[0], high = points[0];
+	// How far point `i` is along its leaf, and across it.
+	auto along = [&](unsigned int i) {
+		const Leaf& l = leaves[number[i]];
+		return (points[i].x[0] - l.middle.x[0]) * l.way.x[0] + (points[i].x[1] - l.middle.x[1]) * l.way.x[1] + (points[i].x[2] - l.middle.x[2]) * l.way.x[2];
+	};
+	auto across = [&](unsigned int i, float t) {
+		const Leaf& l = leaves[number[i]];
+		float x = points[i].x[0] - l.middle.x[0] - l.way.x[0] * t, y = points[i].x[1] - l.middle.x[1] - l.way.x[1] * t, z = points[i].x[2] - l.middle.x[2] - l.way.x[2] * t;
+		return sqrtf(x * x + y * y + z * z);
+	};
+	for (unsigned int i = 0; i < index_count; ++i)
+	{
+		Leaf& l = leaves[number[i]];
+		l.locked |= (locks[indices[i]] & meshopt_SimplifyVertex_Lock) != 0;
+		float far = across(i, 0);
+		if (far > l.along)
+			l.along = far, l.way = points[i];
+		for (size_t a = 0; a < 3; ++a)
+			low.x[a] = std::min(low.x[a], points[i].x[a]), high.x[a] = std::max(high.x[a], points[i].x[a]);
+	}
+	for (Leaf& l : leaves)
+		for (size_t a = 0; a < 3; ++a)
+			l.way.x[a] = l.along > 0 ? (l.way.x[a] - l.middle.x[a]) / l.along : 0;
+	for (unsigned int i = 0; i < index_count; ++i)
+		leaves[number[i]].across = std::max(leaves[number[i]].across, across(i, along(i)));
+
 	std::vector<unsigned int> place(leaves.size()), order(leaves.size());
 	meshopt_spatialSortRemap(place.data(), leaves[0].middle.x, leaves.size(), sizeof(Leaf));
 	for (unsigned int n = 0; n < place.size(); ++n)
@@ -89,19 +118,43 @@ static size_t thinLeaves(unsigned int* destination, const unsigned int* indices,
 	}
 	if (!(kept_area > 0))
 		return 0;
-	float by = sqrtf(area / kept_area);
+	float by = area / kept_area, width = 0;
+	for (Leaf& l : leaves)
+	{
+		float slim = l.across > 0 ? l.along / l.across : 1;
+		l.wider = std::min(by, sqrtf(by * slim));
+		l.longer = by / l.wider;
+		width += l.area * sqrtf(l.area * by * l.wider / (slim * l.longer)) / area;
+		l.low.x[0] = l.low.x[1] = l.low.x[2] = INFINITY;
+		l.high.x[0] = l.high.x[1] = l.high.x[2] = -INFINITY;
+	}
+	for (unsigned int i = 0; i < index_count; ++i)
+	{
+		Leaf& l = leaves[number[i]];
+		float t = along(i);
+		for (size_t a = 0; a < 3; ++a)
+		{
+			float on = l.way.x[a] * t, off = points[i].x[a] - l.middle.x[a] - on;
+			points[i].x[a] = l.middle.x[a] + on * l.longer + off * l.wider;
+			l.low.x[a] = std::min(l.low.x[a], points[i].x[a]);
+			l.high.x[a] = std::max(l.high.x[a], points[i].x[a]);
+		}
+	}
 	size_t count = 0;
 	for (unsigned int i = 0; i < index_count; ++i)
 	{
+		const Leaf& l = leaves[number[i]];
 		if (!keep[number[i]])
 			continue;
-		const Point& m = leaves[number[i]].middle;
-		// A leaf in two groups is held together where they meet.
+		for (size_t a = 0; a < 3 && !l.locked; ++a)
+			points[i].x[a] += std::max(low.x[a] - l.low.x[a], 0.f) - std::max(l.high.x[a] - high.x[a], 0.f);
+		for (size_t a = 0; a < 3; ++a)
+			points[i].x[a] = std::min(std::max(points[i].x[a], low.x[a]), high.x[a]);
 		if (!(locks[indices[i]] & meshopt_SimplifyVertex_Lock))
-			grown.push_back({indices[i], {{m.x[0] + (points[i].x[0] - m.x[0]) * by, m.x[1] + (points[i].x[1] - m.x[1]) * by, m.x[2] + (points[i].x[2] - m.x[2]) * by}}});
+			grown.push_back({indices[i], points[i]});
 		destination[count++] = indices[i];
 	}
-	*error = 0.5f * sqrtf(area / float(left));
+	*error = 0.5f * width;
 	return count;
 }
 
