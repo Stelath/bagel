@@ -1062,7 +1062,7 @@ pub const Renderer = struct {
             .eye = .{ v.eye[0], v.eye[1], v.eye[2], self.far.voxel_limit_px },
             .ray_x = .{ view.ray[0][0], view.ray[0][1], view.ray[0][2], 1.0 / math.length(view.ray[0]) },
             .ray_y = .{ view.ray[1][0], view.ray[1][1], view.ray[1][2], 1.0 / math.length(view.ray[1]) },
-            .ray_z = vec4(view.ray[2]),
+            .ray_z = vec4(view.ray[2])[0..3].* ++ .{v.relax},
             .size = .{ @floatFromInt(size[0]), @floatFromInt(size[1]) },
             .proj_px = v.proj_px,
             .threshold_px = v.threshold_px,
@@ -1222,6 +1222,7 @@ pub const Renderer = struct {
             try g.drawContact(d, frame, &self.terrain.?, targets.depth, targets.ids, size, sky_bindings, self.sky.resources());
         }
         // Unjittered: a cascade is kept for the region the view sees, which must not shake.
+        self.clipmap.weigh(self, environment);
         try self.cascades.draw(self, frame, unjittered, environment);
         try self.clipmap.draw(allocator, self, frame, view, unjittered, environment);
         if (grass) |g| {
