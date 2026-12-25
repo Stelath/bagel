@@ -4,7 +4,7 @@ struct Basin {
     float4 pool; // level, discharge speed, clock, dt
     float4 sun; // direction, reset
     float4 grid; // lots across, time to impact, cell width, liquid domain start angle
-    float4 arc; // where the rim starts and how far it goes round from there, clockwise from above, in radians
+    float4 arc; // where the rim starts and how far it goes round from there, clockwise from above, in radians; zw the wind, metres a second
     float4 foam; // what light keeps of itself each time it is thrown on, in water full of air
     float4 clear; // and in water that the fall has beaten none into yet
 };
@@ -27,6 +27,8 @@ float3 corner(Basin b) {
 float3 airUv(Basin b, float3 p) {
     return (p-corner(b))/(b.grid.z*float3(BOX));
 }
+/// What a place in the spray is moved by each second to stay with its billows: they sink, and the wind takes them along.
+float3 drifting(Basin b) { return float3(-0.2*b.arc.z,3.8,-0.2*b.arc.w); }
 float4 rough(Texture2D<float4> noise, SamplerState wrap, float2 q) {
     float2 f = frac(q);
     return noise.SampleLevel(wrap,(floor(q)+f*f*(3-2*f)+0.5)/256,0)-0.5;

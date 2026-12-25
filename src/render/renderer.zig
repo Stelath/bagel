@@ -1156,7 +1156,7 @@ pub const Renderer = struct {
         if (cascade) |c| {
             if (self.cascade == null) self.cascade = try .init(d);
             self.water.?.live.drawn = false;
-            try self.cascade.?.advance(self, frame, c, v.eye, self.water.?.sea.?.settings.level, environment.seconds, environment.sunDirection(), targets.size, targets.scene, targets.depth, targets.water.?.sea.?);
+            try self.cascade.?.advance(self, frame, c, v.eye, self.water.?.sea.?.settings.level, self.water.?.sea.?.settings.wind(), environment.seconds, environment.sunDirection(), targets.size, targets.scene, targets.depth, targets.water.?.sea.?);
         } else if (self.cascade) |*c| c.fresh = true;
         const wet = if (cascade != null) true else if (self.water) |*w| w.prepare(d, view, environment.seconds) else false;
         if (wet and cascade == null) self.water.?.live.draw(self, frame, self.water.?.indices, self.water.?.args, self.water.?.chunks.len);

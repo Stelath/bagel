@@ -35,6 +35,11 @@ pub const Settings = struct {
     /// Per metre, by colour: clear sea water by default.
     medium: water.Medium = .{ .absorption = .{ 0.35, 0.07, 0.05 }, .scattering = .{ 0.02, 0.03, 0.035 } },
 
+    /// Metres a second along x and z.
+    pub fn wind(s: Settings) [2]f32 {
+        return .{ s.wind_speed * @cos(s.wind_direction), s.wind_speed * @sin(s.wind_direction) };
+    }
+
     /// The world height under which ground is too deep to tell how it is lit: half of the light that sets out comes back up.
     pub fn hides(s: Settings) f32 {
         const lost = @reduce(.Min, @as(@Vector(3, f32), s.medium.absorption) + @as(@Vector(3, f32), s.medium.scattering));
@@ -420,7 +425,7 @@ pub const Sea = struct {
             .map = .{ self.ground.origin, 1 / (self.ground.spacing * @as(f32, @floatFromInt(self.ground.n - 1))), if (self.on) s.level else -1e6, earth_radius },
             .shore = .{ @floatCast(@mod(time, 4096 * @as(f64, s.period))), s.period, s.swell, 0.6 * s.swell },
             .tide = s.tide,
-            .wind = .{ s.wind_speed * @cos(s.wind_direction), s.wind_speed * @sin(s.wind_direction) },
+            .wind = s.wind(),
         };
     }
 

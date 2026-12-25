@@ -127,19 +127,25 @@ Out fs_main(float4 screen:SV_Position) {
     float upstream=-moved.Load(px).y*b.pool.y;
     Out o;
     o.depth=depth.Load(px);
-    o.colour=float4(scene.Load(px).rgb,2);
+    o.colour=scene.Load(px);
+    float moves=0; // how much of this frame the anti-aliasing takes at least: what is no water keeps its history
     if(z>max(o.depth,poolZ) && upstream>0) {
         o.depth=z;
         o.colour.rgb=above(ray,view.near/(z*along),upstream);
+        moves=1;
     } else if(poolZ>o.depth) {
         o.depth=poolZ;
         o.colour.rgb=pool(origin+ray*distance,ray);
+        moves=0.6;
     } else if(o.depth==0) o.colour.rgb=clouds(ray,o.colour.rgb);
     float4 fall=body.SampleLevel(linearClamp,pixel/view.size,0);
     o.colour.rgb=o.colour.rgb*fall.a+fall.rgb;
+    moves=lerp(1,moves,fall.a);
     float at=far.Load(int3(px.xy/2,0)).x;
     if(fall.a<0.5 && at>0) o.depth=max(o.depth,min(1,view.near/(at*along)));
     float4 fog=mist.SampleLevel(linearClamp,pixel/view.size,0);
     o.colour.rgb=o.colour.rgb*fog.a+fog.rgb;
+    moves=lerp(0.3,moves,fog.a);
+    if(moves>0) o.colour.a=1+moves;
     return o;
 }

@@ -32,7 +32,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     float wall=1-smoothstep(0,0.3,along>b.arc.y ? min(along-b.arc.y,6.283185-along) : 0);
     float hit=exp(-d*d/28)*wall;
     float t=b.pool.z;
-    float3 q=p+float3(-0.82,3.8,0.57)*t;
+    float3 q=p+drifting(b)*t;
     float4 n=eddy(noise,wrap,q*0.096);
     float4 m=eddy(noise,wrap,q*0.205+1.2*n.xyz);
     // Entrain air down the face, turn it outwards at the pool and roll the margins around that jet.
@@ -44,12 +44,14 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     float up=-(2.7+6.2*core+2.2*m.y)*(1-turn)+1.2*turn;
     float3 target=float3(inward.x,up,inward.y)+3*n.yzw+1.8*m.xyz;
     // Spray stands before the fall as a bank and thins out over the pool. The grid carries it on, and what lands
-    // replenishes it.
+    // replenishes it. The wind heaps it up on the far side.
     float4 roll=eddy(noise,wrap,0.024*q+0.3*n.yzw);
     float away=saturate((d+6+24*roll.w)/125);
-    float top=high*(0.92+0.30*roll.x+0.10*n.x)*(1-away*away);
+    float top=high*(0.92+0.30*roll.x+0.10*n.x)*(1-away*away)*(1+0.05*clamp(dot(dir,b.arc.zw),-10,10));
     float source=0.33*(1-0.5*away)*wall*smoothstep(0,1,1-max(h,0)/max(top,1))*smoothstep(-9,-2,d)*(1-smoothstep(0.5,1,away));
     source=max(source,0.3*hit*smoothstep(0,5,10+6*m.y-h));
+    // What the air tears off the falling water hides its foot.
+    source=max(source,0.32*wall*exp(-gap*gap/170)*smoothstep(0.3,0.85,fall/high+0.25*roll.y));
     if(c.y<4) {
         float2 turn=dir*(c.y<2 ? 3 : -3)*exp(-0.006*d*d);
         target=float3(turn.x,2*exp(-0.012*(d-9)*(d-9))-6*hit,turn.y)+n.xyz;

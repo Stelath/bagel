@@ -180,7 +180,7 @@ pub const Cascade = struct {
         for ([_]gpu.Buffer{ self.uniform, self.drops, self.deposits, self.projection.buffer }) |b| d.destroyBuffer(b);
     }
 
-    pub fn advance(self: *Cascade, r: *render.Renderer, frame: *gpu.Frame, c: Settings, eye: @Vector(3, f32), level: f32, seconds: f64, sun: @Vector(3, f32), size: [2]u32, scene: gpu.Texture, depth: gpu.Texture, t: Sea.Target) !void {
+    pub fn advance(self: *Cascade, r: *render.Renderer, frame: *gpu.Frame, c: Settings, eye: @Vector(3, f32), level: f32, wind: [2]f32, seconds: f64, sun: @Vector(3, f32), size: [2]u32, scene: gpu.Texture, depth: gpu.Texture, t: Sea.Target) !void {
         const d = r.device;
         const sea = &r.water.?.sea.?;
         if (self.fog == null) {
@@ -236,7 +236,7 @@ pub const Cascade = struct {
             .pool = .{ level, c.speed, @floatCast(@mod(seconds, 4096)), dt },
             .sun = .{ sun[0], sun[1], sun[2], if (reset) 1 else 0 },
             .grid = .{ @floatFromInt(across), flight, @max(1, c.radius / 58, (c.crest - level + 6) / 36), self.origin },
-            .arc = .{ std.math.degreesToRadians(c.from), std.math.degreesToRadians(c.sweep), 0, 0 },
+            .arc = .{ std.math.degreesToRadians(c.from), std.math.degreesToRadians(c.sweep) } ++ wind,
             .foam = c.foam ++ .{0},
             .clear = c.clear ++ .{0},
         };
