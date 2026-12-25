@@ -39,7 +39,8 @@ float4 splatClip(uint vid, uint iid, out uint slot, out FarLevel l, out uint loc
     float inv_dist = rsqrt(max(d2, 1e-12));
     float dist = d2 * inv_dist;
     float voxel = l.origin.w * inst.scale;
-    float side = voxel * sqrt(blockedArea(r, rotate(conjugate(inst.rotation), to_eye * inv_dist)));
+    float3 way = rotate(conjugate(inst.rotation), to_eye * inv_dist);
+    float side = voxel * sqrt(blockedArea(r, way));
     float px = side * view.proj_px * inv_dist;
     if (px < 1) {
         if (hash01(uint2(index, record), 7 + 16 * view.frame) >= px * px) return float4(0, 0, -1, 1);
@@ -53,7 +54,12 @@ float4 splatClip(uint vid, uint iid, out uint slot, out FarLevel l, out uint loc
     float2 c = float2(corner == 1 ? 2.0 / 3 : -1.0 / 3, corner == 2 ? 2.0 / 3 : -1.0 / 3) * (side * 1.41421356) + shift;
     float3 rx = view.ray_x.xyz * view.ray_x.w;
     float3 ry = view.ray_y.xyz * view.ray_y.w;
-    return mul(view.view_proj, float4(world + rx * c.x + ry * c.y, 1));
+    float4 clip = mul(view.view_proj, float4(world + rx * c.x + ry * c.y, 1));
+    if (turnsBack(r, way)) {
+        float4 back = mul(view.view_proj, float4(world - to_eye * (inv_dist * l.size * inst.scale), 1));
+        clip.z = back.z / back.w * clip.w;
+    }
+    return clip;
 }
 
 [shader("vertex")]

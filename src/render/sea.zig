@@ -18,6 +18,10 @@ const View = @import("renderer.zig").View;
 pub const Settings = struct {
     /// World height of the still water.
     level: f32 = 0,
+    /// A horseshoe waterfall and its plunge pool in place of the open ocean.
+    cascade: ?@import("cascade.zig").Settings = null,
+    /// A plunging wave over the sea, rolling with the wind. The mouth opens to the left of the wind.
+    barrel: ?struct { centre: [2]f32, radius: f32, length: f32 } = null,
     /// The wind over it: metres a second, and the direction it blows towards in radians from +x towards +z.
     wind_speed: f32 = 5,
     wind_direction: f32 = 0,
@@ -68,6 +72,7 @@ pub const Uniform = extern struct {
     grid: [4]f32,
     tile: [4]f32,
     mesh: [4]f32,
+    barrel: [4]f32,
 };
 
 /// Cells a side of the lots the grid is drawn in, few enough that a row's vertices are still at hand for the next. As
@@ -255,6 +260,7 @@ pub const Sea = struct {
 
     /// `ground` must outlive it; `sky` is the sky's bindings, last in its pipelines.
     pub fn init(d: *gpu.Device, allocator: std.mem.Allocator, ground: format.Ground, settings: Settings, comptime sky: anytype) !Sea {
+        if (settings.cascade) |c| _ = try c.flight(settings.level);
         var index: [lot * lot][6]u32 = undefined;
         for (&index, 0..) |*cell, i| {
             const a: u32 = @intCast(i / lot * (lot + 1) + i % lot);
@@ -341,6 +347,9 @@ pub const Sea = struct {
 
     /// Another sea from the next frame on, null for none. Another level solves the shore anew, which takes a while.
     pub fn set(self: *Sea, d: *gpu.Device, allocator: std.mem.Allocator, new: ?Settings) !void {
+        if (new) |s| if (s.cascade) |c| {
+            _ = try c.flight(s.level);
+        };
         self.on = new != null;
         const settings = new orelse return;
         if (settings.level != self.settings.level) try writeShoreMap(d, allocator, self.shore_map, self.ground, settings.level);
@@ -387,6 +396,7 @@ pub const Sea = struct {
             .grid = .{ (@floor(from / step) - lot) * step, step, 1.5 * @sqrt(2 * earth_radius * @max(eye[1] - s.level, 0.5)) + 2000, if (moving) 1 else 0 },
             .tile = .{ @mod(eye[0], tile), @mod(eye[2], tile), s.tide, 0 },
             .mesh = .{ mesh.finer, @floatFromInt(mesh.lots[0]), if (mesh.closed) 0 else 1, 0 },
+            .barrel = if (s.barrel) |b| b.centre ++ .{ b.radius, b.length } else @splat(0),
         };
         const near = self.state(time);
         u.map = near.map;

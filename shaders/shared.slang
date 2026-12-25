@@ -88,7 +88,8 @@ struct BakedMesh {
     float4 wind; // over its materials' `Material.wind`: the bend's middle and half its range, the most branch and flutter
 };
 
-/// One voxel level of one baked mesh, with what its splats need of the mesh: three words of the voxel buffer.
+/// One voxel level of one baked mesh, with what its splats need of the mesh: four words of the voxel buffer, the
+/// last where the mesh's materials start (`farMaterials`).
 struct FarLevel {
     float4 origin; // xyz the mesh-space corner of voxel (0, 0, 0), w the voxel's side
     float4 bounds; // the mesh's bounding sphere
@@ -105,12 +106,16 @@ static const uint FAR_SLOTS = 512;
 static const uint FAR_HEADER = 4 * FAR_SLOTS;
 /// The voxel buffer: a `FarLevel` per far level, then from here the voxel records of every level, then their
 /// positions, four to a word, from `View.far_positions`.
-static const uint FAR_RECORDS = 3 * (FAR_SLOTS / 2);
+static const uint FAR_RECORDS = 4 * (FAR_SLOTS / 2);
 
 FarLevel farLevel(StructuredBuffer<uint4> voxels, uint i) {
-    uint4 c = voxels[3 * i + 2];
-    FarLevel l = { asfloat(voxels[3 * i]), asfloat(voxels[3 * i + 1]), c.x, c.y, asfloat(c.z), asfloat(c.w) };
+    uint4 c = voxels[4 * i + 2];
+    FarLevel l = { asfloat(voxels[4 * i]), asfloat(voxels[4 * i + 1]), c.x, c.y, asfloat(c.z), asfloat(c.w) };
     return l;
+}
+
+uint farMaterials(StructuredBuffer<uint4> voxels, uint i) {
+    return voxels[4 * i + 3].x;
 }
 
 /// World space, the centre of the voxel at `position` (x | y << 10 | z << 20) of level `l` of `inst`.
@@ -329,6 +334,13 @@ struct PyramidLevel {
 static const uint RETEST_THREADS = 65536;
 /// Threads that share the walk of one instance's clusters in selection.
 static const uint WALK_LANES = 32;
+/// A mesh of more clusters than this is walked in parts, each by as many threads: at most 32, which fit below the dither in
+/// a walk entry.
+static const uint PART_CLUSTERS = 8192;
+
+uint walkParts(uint clusters) {
+    return min((clusters + PART_CLUSTERS - 1) / PART_CLUSTERS, 32);
+}
 
 /// The layouts of src/render/baked.zig.
 struct Cluster {
@@ -863,8 +875,8 @@ struct Tone {
 /// What the lens's passes and the tone pass's variant with LENS get: mirrored by `shared.Lens`.
 struct Lens {
     // An output pixel's view ray is ray_z + x ray_x + y ray_y, x and y from -1 to 1 with y up.
-    float4 ray_x;
-    float4 ray_y;
+    float4 ray_x; // w: spray on the lens
+    float4 ray_y; // w: seconds
     float4 ray_z;
     float4 sun; // xyz: unit vector towards it, w: what its disc's luminance is in the scene
     float4 sun_glare; // rgb: its light spread by the glare, times the angle's square; w: the share seen through cloud outside the frame

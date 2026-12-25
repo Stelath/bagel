@@ -68,7 +68,7 @@ struct FarArgs {
 
 constant uint FAR_SLOTS = 512u;
 constant uint FAR_HEADER = 4u * FAR_SLOTS;
-constant uint FAR_RECORDS = 3u * (FAR_SLOTS / 2u);
+constant uint FAR_RECORDS = 4u * (FAR_SLOTS / 2u);
 constant uint VOXEL_BASE = 1u << 29;
 
 struct Counts {
@@ -93,10 +93,10 @@ struct FarLevel {
 };
 
 static inline FarLevel loadFarLevel(device const uint4* voxels, uint i) {
-    uint4 c = voxels[3u * i + 2u];
+    uint4 c = voxels[4u * i + 2u];
     FarLevel l;
-    l.origin = as_type<float4>(voxels[3u * i]);
-    l.bounds = as_type<float4>(voxels[3u * i + 1u]);
+    l.origin = as_type<float4>(voxels[4u * i]);
+    l.bounds = as_type<float4>(voxels[4u * i + 1u]);
     l.first = c.x;
     l.count = c.y;
     l.size = as_type<float>(c.z);
@@ -128,11 +128,30 @@ static inline float unorm8(uint x, uint shift) {
     return float((x >> shift) & 0xffu) / 255.0f;
 }
 
+static inline float snorm8(uint x, uint shift) {
+    int v = int((x >> shift) & 0xffu);
+    if (v > 127) v -= 256;
+    return max(float(v) / 127.0f, -1.0f);
+}
+
+/// As shaders/lighting.slang's.
 static inline float blockedArea(uint4 r, float3 v) {
     float3 c = min(float3(unorm8(r.x, 24u), unorm8(r.y, 0u), unorm8(r.y, 8u)), 0.99f);
     float3 tau = -log(1.0f - c);
     float shadow = dot(abs(v), float3(1.0f));
-    return shadow * (1.0f - exp(-length(tau * v) / shadow));
+    float3 m = float3(unorm8(r.y, 16u), unorm8(r.y, 24u), unorm8(r.z, 0u)) + 1e-3f;
+    float3 lean = clamp(0.5f * float3(snorm8(r.z, 8u), snorm8(r.z, 16u), snorm8(r.z, 24u)) * rsqrt(m.xxy * m.yzz), -1.0f, 1.0f);
+    float3 across = v.xxy * v.yzz;
+    float flakes = dot(tau * tau, v * v) + 2.0f * dot(lean * tau.xxy * tau.yzz, across);
+    float most = dot(c * c, v * v) + 2.0f * dot(c.xxy * c.yzz, lean * across + (1.0f - abs(lean)) * abs(across));
+    return min(shadow * (1.0f - exp(-sqrt(max(flakes, 0.0f)) / shadow)), sqrt(max(most, 0.0f)));
+}
+
+/// As shaders/lighting.slang's.
+static inline bool turnsBack(uint4 r, float3 v) {
+    float3 md = float3(unorm8(r.y, 16u), unorm8(r.y, 24u), unorm8(r.z, 0u));
+    float3 facing = float3(int3(uint3(r.w << 16u, r.w << 12u, r.w << 8u)) >> 28) / 7.0f;
+    return 1.0f + dot(facing, v) * max(md.x + md.y + md.z, 1e-3f) / max(dot(md, abs(v)), 1e-3f) < 0.5f;
 }
 
 static inline float switchOf(constant View& view, float own) {
@@ -208,7 +227,8 @@ void ms_voxel(
         float dist = d2 * inv_dist;
         float voxel = l.origin.w * inst.pos_scale.w;
         float4 qc = float4(-inst.rotation.xyz, inst.rotation.w);
-        float side = voxel * sqrt(blockedArea(r, rotate_q(qc, to_eye * inv_dist)));
+        float3 way = rotate_q(qc, to_eye * inv_dist);
+        float side = voxel * sqrt(blockedArea(r, way));
         float px = side * view.proj_px * inv_dist;
         bool survived = true;
         if (px < 1.0f) {
@@ -228,6 +248,12 @@ void ms_voxel(
             c0 = view.view_proj * float4(world + rx * o0.x + ry * o0.y, 1.0f);
             c1 = view.view_proj * float4(world + rx * o1.x + ry * o1.y, 1.0f);
             c2 = view.view_proj * float4(world + rx * o2.x + ry * o2.y, 1.0f);
+            if (turnsBack(r, way)) {
+                float4 back = view.view_proj * float4(world - to_eye * (inv_dist * l.size * inst.pos_scale.w), 1.0f);
+                c0.z = back.z / back.w * c0.w;
+                c1.z = back.z / back.w * c1.w;
+                c2.z = back.z / back.w * c2.w;
+            }
             // Conservative frustum & pixel-center culling.
             bool in_frust = !((c0.x < -c0.w && c1.x < -c1.w && c2.x < -c2.w) ||
                               (c0.x >  c0.w && c1.x >  c1.w && c2.x >  c2.w) ||

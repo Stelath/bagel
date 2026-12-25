@@ -403,6 +403,7 @@ pub const SelfTest = struct {
     running: ?*anyopaque = null,
     held: usize = 0,
     io: std.Io,
+    without_voxels: []const []const u8,
     /// The checks of what compute writes, before all others; null once done.
     volume_test: ?VolumeTest = null,
     /// The checks of depth arrays, after it; null once done.
@@ -447,9 +448,9 @@ pub const SelfTest = struct {
     };
 
     /// In place: this struct holds a dozen renderers, and made on the stack and returned by value its copies
-    /// overflowed the browser's.
-    pub fn init(self: *SelfTest, allocator: std.mem.Allocator, io: std.Io, device: *gpu.Device) !void {
-        self.* = .{ .allocator = allocator, .io = io, .device = device, .renderer = undefined, .instances = undefined, .material_renderer = undefined, .raster_renderer = undefined, .probe_renderer = undefined, .quads = undefined, .furnace = undefined, .probe = undefined, .depth_test = null };
+    /// overflowed the browser's. `without` names the baked meshes the game never draws as far voxels.
+    pub fn init(self: *SelfTest, allocator: std.mem.Allocator, io: std.Io, device: *gpu.Device, without: []const []const u8) !void {
+        self.* = .{ .allocator = allocator, .io = io, .device = device, .without_voxels = without, .renderer = undefined, .instances = undefined, .material_renderer = undefined, .raster_renderer = undefined, .probe_renderer = undefined, .quads = undefined, .furnace = undefined, .probe = undefined, .depth_test = null };
         // Every renderer here draws without temporal anti-aliasing: its lines compare pixels and ids drawn at pixel
         // centres, one frame at a time. The occlusion checks turn it on for theirs, and taatest.zig has its own.
         // Nor with indirect light, whose lines are gitest.zig's.
@@ -705,7 +706,11 @@ pub const SelfTest = struct {
         const t = try a.create(T);
         errdefer a.destroy(t);
         switch (T) {
-            FarTest, GrassTest => t.* = try T.init(a, self.io, self.device) orelse {
+            FarTest => t.* = try T.init(a, self.io, self.device, self.without_voxels) orelse {
+                a.destroy(t);
+                return null;
+            },
+            GrassTest => t.* = try T.init(a, self.io, self.device) orelse {
                 a.destroy(t);
                 return null;
             },

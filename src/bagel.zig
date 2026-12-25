@@ -373,6 +373,7 @@ pub const App = struct {
         r.sky.clouds = .{ 0, 0 };
         r.sky.clouds_at = null;
         r.sky.built = null;
+        if (r.cascade) |*fall| fall.fresh = true;
         if (r.water) |*w| {
             w.time = 0;
             w.live.restart();
@@ -553,6 +554,22 @@ pub const App = struct {
             if (std.mem.eql(u8, n, mesh_name)) break n;
         } else unreachable;
         return id;
+    }
+
+    /// The baked meshes whose far voxels this game never draws: those it loaded, each time without them.
+    pub fn withoutVoxels(self: *const App, allocator: std.mem.Allocator) ![]const []const u8 {
+        var names: std.ArrayList([]const u8) = .empty;
+        errdefer names.deinit(allocator);
+        for (files.names) |n| {
+            var loaded = false;
+            const drawn = for (self.renderer.detail.items) |d| {
+                if (!std.mem.eql(u8, d.name, n)) continue;
+                if (d.voxels) break true;
+                loaded = true;
+            } else false;
+            if (loaded and !drawn) try names.append(allocator, n);
+        }
+        return names.toOwnedSlice(allocator);
     }
 
     /// Uses the light the build baked (`.baked_light` in `addGame`) from the next frame on. Called by the entry point.

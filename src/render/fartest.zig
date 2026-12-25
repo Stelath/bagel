@@ -1,6 +1,6 @@
 //! The self-test's checks of the far field (src/render/renderer.zig), after the occlusion checks on the forest, on
-//! one instance of each of the game's baked meshes, from the smallest up, each 1000 m above the one before so no camera
-//! sees two.
+//! one instance of each of the game's baked meshes it may draw as voxels, each 1000 m above the one before so no
+//! camera sees two. The one looked at is at height 0, where the shadow maps reach, and in its own shadow.
 //!
 //! (v0) The voxel records and their positions on the GPU are the ones a walk of each level's bricks finds, in
 //! the place its far level says. (v1) As the camera backs away from the first, doubling its distance from 12 m, every voxel draw holds the
@@ -46,6 +46,7 @@ pub const FarTest = struct {
 
     allocator: std.mem.Allocator,
     device: *gpu.Device,
+    names: [][]const u8,
     renderer: render.Renderer,
     meshes: []baked.Mesh,
     blobs: [][]const u8,
@@ -72,34 +73,42 @@ pub const FarTest = struct {
 
     const Step = enum { data, distance, band, background, mesh, mesh_light, voxels, voxels_light, zoomed_background, reference, reference_light, done };
 
-    /// Null when the game has no baked mesh.
-    pub fn init(allocator: std.mem.Allocator, io: std.Io, device: *gpu.Device) !?FarTest {
-        if (files.names.len == 0) return null;
+    /// Of the game's baked meshes but those in `without`. Null when none is left.
+    pub fn init(allocator: std.mem.Allocator, io: std.Io, device: *gpu.Device, without: []const []const u8) !?FarTest {
+        const names = try allocator.alloc([]const u8, files.names.len - without.len);
+        errdefer allocator.free(names);
+        var kept: usize = 0;
+        for (files.names) |n| {
+            for (without) |w| {
+                if (std.mem.eql(u8, n, w)) break;
+            } else {
+                names[kept] = n;
+                kept += 1;
+            }
+        }
+        if (without.len > 0) std.log.info("self-test far field: {d} meshes looked at, {d} left out, as the game draws them without voxels", .{ names.len, without.len });
+        if (names.len == 0) {
+            allocator.free(names);
+            return null;
+        }
         var r = try render.Renderer.init(device);
         errdefer r.deinit(allocator);
         // Its lines compare single frames drawn at pixel centres.
         r.taa.on = false;
         r.gi.enabled = false;
-        const blobs = try allocator.alloc([]const u8, files.names.len);
+        // Each form in the shadows it casts itself: what is kept does not ask which form cast it.
+        r.shadows.cache = false;
+        const blobs = try allocator.alloc([]const u8, names.len);
         errdefer allocator.free(blobs);
-        const meshes = try allocator.alloc(baked.Mesh, files.names.len);
+        const meshes = try allocator.alloc(baked.Mesh, names.len);
         errdefer allocator.free(meshes);
-        const instances = try allocator.alloc(shared.Instance, files.names.len);
+        const instances = try allocator.alloc(shared.Instance, names.len);
         errdefer allocator.free(instances);
-        const order = try allocator.alloc(usize, files.names.len);
-        defer allocator.free(order);
-        for (files.names, blobs, meshes, order, 0..) |name, *blob, *m, *o, k| {
+        for (names, blobs, meshes, instances, 0..) |name, *blob, *m, *inst, k| {
             blob.* = try files.load(io, allocator, name);
             m.* = baked.read(blob.*) catch unreachable; // checked by `load`
-            o.* = k;
+            inst.* = .{ .position = .{ 0, @floatFromInt(k * spacing), 0 }, .scale = 1, .rotation = .{ 0, 0, 0, 1 } };
         }
-        std.mem.sortUnstable(usize, order, @as([]const baked.Mesh, meshes), struct {
-            fn less(all: []const baked.Mesh, a: usize, b: usize) bool {
-                return all[a].bounds[3] < all[b].bounds[3];
-            }
-        }.less);
-        // The smallest lowest: 45 km up a float's step is wider than the voxels of a mesh a few centimetres wide.
-        for (order, 0..) |k, n| instances[k] = .{ .position = .{ 0, @floatFromInt(n * spacing), 0 }, .scale = 1, .rotation = .{ 0, 0, 0, 1 } };
         for (meshes, instances) |m, *inst| {
             const id = try r.addBakedMesh(allocator, m);
             try r.addInstances(allocator, id, inst[0..1]);
@@ -107,7 +116,7 @@ pub const FarTest = struct {
         r.culling = .{ .instances = false, .clusters = false };
         var linear: [256]f32 = undefined;
         for (&linear, 0..) |*l, c| l.* = srgbToLinear(@intCast(c));
-        return .{ .linear = linear, .allocator = allocator, .device = device, .renderer = r, .meshes = meshes, .blobs = blobs, .instances = instances };
+        return .{ .linear = linear, .allocator = allocator, .device = device, .names = names, .renderer = r, .meshes = meshes, .blobs = blobs, .instances = instances };
     }
 
     pub fn deinit(self: *FarTest) void {
@@ -117,6 +126,7 @@ pub const FarTest = struct {
         self.allocator.free(self.covered);
         for (self.blobs) |b| files.free(self.allocator, b);
         self.allocator.free(self.blobs);
+        self.allocator.free(self.names);
         self.allocator.free(self.meshes);
         self.allocator.free(self.instances);
         self.renderer.deinit(self.allocator);
@@ -134,6 +144,7 @@ pub const FarTest = struct {
         if (self.step == .done) return !self.failed;
         if (self.pending) return null;
         self.pending = true;
+        self.lower();
         const r = &self.renderer;
         r.far = switch (self.step) {
             .data, .distance, .band => .{},
@@ -155,6 +166,18 @@ pub const FarTest = struct {
             else => f.readPixels(),
         }
         return null;
+    }
+
+    /// Has the mesh looked at change places with the one at height 0.
+    fn lower(self: *FarTest) void {
+        const k = self.kind();
+        const from = self.instances[k].position;
+        if (from[1] == 0) return;
+        for (self.instances, 0..) |*other, j| if (other.position[1] == 0) {
+            std.mem.swap([3]f32, &other.position, &self.instances[k].position);
+            for ([_]usize{ j, k }) |i| self.renderer.moveInstance(i, self.instances[i]);
+            return;
+        };
     }
 
     fn environment(self: *const FarTest) Environment {
@@ -417,7 +440,7 @@ pub const FarTest = struct {
     /// what one sample a pixel of the mean light would show, and what the voxels draw.
     fn measure(self: *FarTest, reference_light: []const f32) void {
         if (!self.renderer.hasFarLevels(self.kind())) {
-            self.report(std.mem.eql(u8, self.images[1], self.images[2]), "far field: {s} stays on clusters when the level table is full at {d} pixels", .{ files.names[self.kind()], self.pixels() });
+            self.report(std.mem.eql(u8, self.images[1], self.images[2]), "far field: {s} stays on clusters when the level table is full at {d} pixels", .{ self.names[self.kind()], self.pixels() });
             return;
         }
         const n = self.window;
@@ -455,7 +478,7 @@ pub const FarTest = struct {
         const ss = self.supersample();
         covered[2] /= @floatFromInt(ss * ss);
         const fmt = "far field, {s} at {d} pixels, {s}: blurred difference from {d}x{d} samples a pixel: mesh {d:.2}, voxels {d:.2} of 255; brightness of the voxels' {d} pixels against the mesh's {d}: {d:.1}%, against the samples': {d:.1}%; in the scene's light {d:.1}% and {d:.1}%; the samples cover {d:.0} pixels";
-        const args = .{ files.names[self.kind()], self.pixels(), suns[self.index % suns.len].name, ss, ss, errors[0], errors[1], covered[1], covered[0], (display[1] / display[0] - 1) * 100, (display[1] / display[2] - 1) * 100, (light[1] / light[0] - 1) * 100, (light[1] / light[2] - 1) * 100, covered[2] };
+        const args = .{ self.names[self.kind()], self.pixels(), suns[self.index % suns.len].name, ss, ss, errors[0], errors[1], covered[1], covered[0], (display[1] / display[0] - 1) * 100, (display[1] / display[2] - 1) * 100, (light[1] / light[0] - 1) * 100, (light[1] / light[2] - 1) * 100, covered[2] };
         const cover = covered[1] / @max(covered[2], 1) - 1;
         if (self.pixels() == 32) {
             self.report(covered[2] > 0 and @abs(cover) <= max_cover, fmt ++ "; cover within {d:.0}%", args ++ .{max_cover * 100});
