@@ -11,6 +11,7 @@ pub const daylight = parts.daylight;
 pub const lamps = parts.lamps;
 pub const cel = parts.cel;
 pub const layered = parts.layered;
+pub const people = parts.people;
 pub const plain = parts.plain;
 pub const varied = parts.varied;
 
@@ -163,6 +164,11 @@ pub fn build(b: *std.Build) void {
     const finished = partsModule(b, &.{ layered, varied }, .{});
     for (std.enums.values(Gpu)) |gpu| for ([_][]const u8{ "resolve", "canopy" }) |name| {
         const slangc, _ = slangCompile(b, b, name, gpu, null, finished) orelse return;
+        step.dependOn(&slangc.step);
+    };
+    const living = partsModule(b, &.{people}, .{});
+    for (std.enums.values(Gpu)) |gpu| for ([_][]const u8{ "resolve", "canopy", "skin" }) |name| {
+        const slangc, _ = slangCompile(b, b, name, gpu, null, living) orelse return;
         step.dependOn(&slangc.step);
     };
     // Tests in an imported module do not run, so the format's own get a build of their own.
@@ -516,7 +522,7 @@ fn addWeb(
 }
 
 /// The engine's shaders, each embedded as "shaders/<name>" in the active backend's format.
-const shaders = [_][]const u8{ "cull", "mesh", "select", "visibility", "resolve", "tone", "eyes", "eyeregions", "reference", "furnace", "sampling", "atmosphere", "skylight", "skyprobe", "terrain", "marks", "heightprobe", "pyramid", "far", "voxel", "depthprobe", "volumeprobe", "grainprobe", "terrainshadow", "shadowlayer", "shadowstill", "nearshadow", "taa", "canopy", "gibuild", "giinject", "gi", "folds", "giprobe", "irradiance", "roombuild", "roomlight", "roomsmooth", "lookouts", "meter", "water", "sea", "seagrid", "seabands", "livebed", "livestep", "livesides", "livedeep", "livesmooth", "livefoam", "livespray", "spray", "grainborn", "grainempty", "grainfly", "grainclear", "graindraw", "grainlarge", "grainlay", "veilclear", "flowstep", "flowpress", "flowlight", "flowfrost", "packtiles", "packpress", "packflow", "packshape", "packdraw", "packtake", "packlift", "packprobe", "livelay", "liveclear", "liveshape", "livestill", "watercopy", "waterprobe", "falls", "panes", "glass", "grassgen", "grass", "contact", "grasslight", "weatherprobe", "glare", "glaresun", "blur", "blurtiles", "blurgather", "smear" };
+const shaders = [_][]const u8{ "cull", "mesh", "select", "visibility", "resolve", "tone", "eyes", "eyeregions", "reference", "furnace", "sampling", "atmosphere", "skylight", "skyprobe", "terrain", "marks", "heightprobe", "pyramid", "far", "voxel", "depthprobe", "volumeprobe", "grainprobe", "terrainshadow", "shadowlayer", "shadowstill", "nearshadow", "taa", "canopy", "gibuild", "giinject", "gi", "folds", "giprobe", "irradiance", "roombuild", "roomlight", "roomsmooth", "lookouts", "meter", "water", "sea", "seagrid", "seabands", "livebed", "livestep", "livesides", "livedeep", "livesmooth", "livefoam", "livespray", "spray", "grainborn", "grainempty", "grainfly", "grainclear", "graindraw", "grainlarge", "grainlay", "veilclear", "flowstep", "flowpress", "flowlight", "flowfrost", "packtiles", "packpress", "packflow", "packshape", "packdraw", "packtake", "packlift", "packprobe", "livelay", "liveclear", "liveshape", "livestill", "watercopy", "waterprobe", "falls", "panes", "glass", "grassgen", "grass", "contact", "grasslight", "weatherprobe", "glare", "glaresun", "blur", "blurtiles", "blurgather", "smear", "skin" };
 
 /// slangc's target name and the output extension for each backend.
 const shader_formats = std.EnumArray(Gpu, [2][]const u8).init(.{
@@ -717,6 +723,10 @@ fn entryModule(
     options.addOption(bool, "loose_shaders", loose_shaders);
     inline for (.{ "own_surface", "own_textures", "own_air", "own_lights" }, .{ .surface, .textures, .air, .lights }) |option, part| options.addOption(bool, option, for (game.use) |p| {
         if (p.part == part) break true;
+    } else false);
+
+    options.addOption(bool, "spreads", for (game.use) |p| {
+        if (p.spreads) break true;
     } else false);
 
     const bagel = b.createModule(.{

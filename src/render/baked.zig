@@ -20,7 +20,7 @@ comptime {
 }
 
 pub const magic = "BGLM".*;
-pub const version: u32 = 7;
+pub const version: u32 = 8;
 /// Most triangles in one cluster.
 pub const max_triangles = 128;
 /// Largest texture width or height.
@@ -110,6 +110,8 @@ pub const Finish = extern struct {
 
     /// How much it mirrors of what something as rough does: less for what is dry, hairy or porous, a third for leaves.
     specular: f32 = 1,
+    /// 1 for hairs, whose normals point along them, for `bagel.people` to light them by.
+    hair: f32 = 0,
 
     pub fn glows(f: Finish) bool {
         return @reduce(.Max, @as(@Vector(3, f32), f.glow)) > 0;
@@ -117,7 +119,7 @@ pub const Finish = extern struct {
 
     /// Whether every number is one that can be drawn: nothing below 0, and `skin` or `through`, not both.
     pub fn valid(f: Finish) bool {
-        for (@as(*const [21]f32, @ptrCast(&f))) |v| if (!(v >= 0 and v <= std.math.floatMax(f32))) return false;
+        for (@as(*const [22]f32, @ptrCast(&f))) |v| if (!(v >= 0 and v <= std.math.floatMax(f32))) return false;
         return @reduce(.Max, @as(@Vector(3, f32), f.skin)) == 0 or @reduce(.Max, @as(@Vector(3, f32), f.through)) == 0;
     }
 };
@@ -664,7 +666,7 @@ test "round trip, and read rejects truncated and corrupt blobs" {
     const nan: u32 = @bitCast(std.math.nan(f32));
     const corruptions = [_]Corruption{
         .{ .offset = 0, .value = 0x4d4c4742 + 1 }, // magic
-        .{ .offset = 4, .value = 6, .err = error.UnsupportedBakedVersion }, // an older version
+        .{ .offset = 4, .value = 7, .err = error.UnsupportedBakedVersion }, // an older version
         .{ .offset = 8, .value = 4, .err = error.TextureMipCountWrong }, // vertex count, so the texture records read shifted
         .{ .offset = 12, .value = 5 }, // index count not a multiple of three
         .{ .offset = 16, .value = 0xffff_ffff }, // cluster count overflowing 32 bits of length

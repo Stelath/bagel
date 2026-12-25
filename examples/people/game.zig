@@ -37,9 +37,10 @@ pub fn init(app: *bagel.App) !void {
         .{ .{ 2.1, 0.4, 0 }, .{ 0.2, 1.0, 5.4 } },     .{ .{ 2.1, 2.5, 0 }, .{ 0.2, 0.5, 5.4 } },
         .{ .{ 2.1, 1.5, -1.6 }, .{ 0.2, 1.6, 2.2 } },  .{ .{ 2.1, 1.5, 2.2 }, .{ 0.2, 1.6, 1.0 } },
     }) |piece| try box(app, wall, indoors + piece[0], piece[1]);
-    app.setEffects(.{ .rooms = true });
+    app.setEffects(.{ .rooms = true, .near_shadows = 1.5 });
     app.environment.latitude = 45;
     app.camera.fov_y = 0.5;
+    app.environment.exposure_compensation = 1.6;
 }
 
 fn box(app: *bagel.App, color: V, at: V, size: V) !void {

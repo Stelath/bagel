@@ -67,7 +67,7 @@ pub fn main(init: std.process.Init) !void {
     try write(gpa, io, to, "face", try person.surface.paint(gpa, face, texels, Painter{ .look = look, .eyes = eyes, .head = true }), skin);
     try write(gpa, io, to, "body", try person.surface.paint(gpa, rest, texels / 2, Painter{ .look = look, .eyes = eyes, .head = false }), skin);
     try write(gpa, io, to, "eyes", try person.eye.paint(gpa, body.eyes[0], look, 1024), .{ .coat = 1, .coat_roughness = 0.04 });
-    try write(gpa, io, to, "hair", try person.hair.paint(gpa, look, 512), .{ .specular = 0.5 });
+    try write(gpa, io, to, "hair", try person.hair.paint(gpa, look, 512), .{ .hair = 1 });
 }
 
 const skin: baked.Finish = .{ .skin = .{ 0.5, 0.2, 0.12 }, .skin_depth = 0.05, .specular = 0.8 };
@@ -82,10 +82,10 @@ fn onBody(eyes: V, s: Surface, i: usize) bool {
     return !onHead({}, s, i) and s.points[s.quads[i][0]][1] > eyes[1] - 0.6;
 }
 
-/// Metres below the neckline.
+/// Metres outside the neckline: a ring about the neck, lower in front.
 fn below(eyes: V, p: V) f32 {
     const q = p - eyes;
-    return -0.232 - 0.43 * q[2] - q[1];
+    return std.math.hypot(q[0], 0.85 * (q[2] + 0.088)) - 0.078 + 0.9 * (-0.198 - q[1]);
 }
 
 /// A plain shirt with a round neck, a little off the skin.
@@ -93,7 +93,7 @@ fn shirt(gpa: std.mem.Allocator, all: Surface, eyes: V) !Surface {
     var s = try all.only(gpa, eyes, struct {
         fn f(e: V, of: Surface, i: usize) bool {
             const q = of.points[of.quads[i][0]] - e;
-            return q[1] > -0.62 and @abs(q[0]) < 0.36 and for (of.quads[i]) |k| {
+            return q[1] > -0.62 and q[1] < -0.12 and @abs(q[0]) < 0.36 and for (of.quads[i]) |k| {
                 if (below(e, of.points[k]) > 0) break true;
             } else false;
         }
@@ -103,7 +103,18 @@ fn shirt(gpa: std.mem.Allocator, all: Surface, eyes: V) !Surface {
     const seed: u32 = @truncate(look.seed);
     for (s.points, s.normals) |*p, n| {
         const d = below(eyes, p.*);
-        if (d < 0) p.*[1] += d;
+        if (d < 0) {
+            // Along the skin to the neckline, whichever way that is nearest.
+            const h = 0.001;
+            var up: V = undefined;
+            inline for (0..3) |c| {
+                var q = p.*;
+                q[c] += h;
+                up[c] = (below(eyes, q) - d) / h;
+            }
+            up -= n * vec.splat(vec.dot(up, n));
+            p.* -= up * vec.splat(d / vec.dot(up, up));
+        }
         // A ribbed band, thicker than the rest, turned in at its edge; folds hang from the shoulders.
         const band = vec.smooth(0.021, 0.018, d);
         const fold = vec.noise(.{ p.*[0] * 22, p.*[1] * 7, p.*[2] * 22 }, seed + 500) * vec.smooth(0.03, 0.12, d);

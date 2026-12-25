@@ -53,6 +53,7 @@ const wind = @import("wind.zig");
 const water = @import("water.zig");
 const glass_layer = @import("glass.zig");
 const falls = @import("falls.zig");
+const skin_layer = @import("skin.zig");
 const pane_layer = @import("panes.zig");
 const marks_layer = @import("marks.zig");
 const grain_layer = @import("grains.zig");
@@ -298,6 +299,8 @@ pub const Renderer = struct {
     last_wind: ?shared.Wind = null,
     /// The world's water, from `drawWater` on: `water.on`, `water.ripples`.
     water: ?water.Water = null,
+    /// Light under skin, in a game with a package that leaves it to this.
+    skin: ?skin_layer.Skin = null,
     /// Glass, from the first `addGlass` on.
     glass: ?glass_layer.Layer = null,
     /// Falling water, from `drawFalls` on.
@@ -410,6 +413,7 @@ pub const Renderer = struct {
         water: ?water.Water.Target,
         glass: ?glass_layer.Layer.Target,
         falls: ?falls.Falls.Groups,
+        skin: ?skin_layer.Skin.Target,
         /// Selection's pass one, its walk and pass two, which read the stream and the pyramid.
         select_groups: [3]gpu.BindGroup,
         /// The pyramid's levels at this size, and its batched 4-level compute passes.
@@ -461,6 +465,7 @@ pub const Renderer = struct {
 
         var self: Renderer = .{
             .device = d,
+            .skin = if (@import("build_options").spreads) try .init(d) else null,
             .cull_pipeline = try d.createComputePipeline(.{
                 .module = try d.createShaderModule(@embedFile("shaders/cull")),
                 .entry = "cs_main",
@@ -1033,6 +1038,7 @@ pub const Renderer = struct {
             try self.buildStream(allocator);
             if (self.targets) |*t| {
                 t.resolve_group = try self.resolveGroup(t.ids);
+                if (self.skin) |s| t.skin = try s.target(self.device, t.skin.?.light, self.view_buffer, t.scene, &self.skinResources(t.depth, t.ids));
                 t.select_groups = try self.selectGroups();
             }
         }
@@ -1270,6 +1276,10 @@ pub const Renderer = struct {
         if (grass) |g| g.draw(&pass, if (weather) g.pipelines().weather_draw else g.pipelines().draw, g.group);
         pass.end();
 
+        if (self.skin) |s| if (self.hasSkin()) {
+            for (0..2) |_| self.label("skin");
+            s.draw(frame, targets.scene, targets.skin.?);
+        };
         if (self.falls) |*f| if (f.prepare(d, v, environment.seconds)) {
             self.label("falls");
             f.draw(frame, targets.scene, targets.falls.?, weather);
@@ -1459,6 +1469,7 @@ pub const Renderer = struct {
                 d.destroyTexture(w.texture);
                 if (w.sea) |s| for ([_]gpu.Texture{ s.grid, s.moved, s.depth }) |texture| d.destroyTexture(texture);
             }
+            if (t.skin) |s| d.destroyTexture(s.light);
             if (t.glass) |g| for ([_]gpu.Texture{ g.colour[0], g.colour[1], g.depth }) |texture| d.destroyTexture(texture);
         }
         self.targets = null;
@@ -1496,6 +1507,7 @@ pub const Renderer = struct {
             .meter_group = try d.createBindGroup(self.meter.pipeline, &.{ .{ .buffer = self.tone_buffer }, .{ .texture = scene }, .{ .buffer = self.meter.adapted } }),
             .water = if (self.water) |*w| try w.target(d, size, scene, depth, self.view_buffer, self.canopy, self.sky.resources(), .{ .tone = self.tone_pipeline, .meter = self.meter.pipeline, .tone_uniform = self.tone_buffer, .adapted = self.meter.adapted }) else null,
             .glass = null,
+            .skin = if (self.skin) |s| try s.target(d, try d.createTexture(.{ .width = size[0], .height = size[1], .format = .rgba16_float, .usage = .{ .render_target = true, .sampled = true } }), self.view_buffer, scene, &self.skinResources(depth, ids)) else null,
             .falls = if (self.falls) |*f| try f.groups(d, self.view_buffer, depth, self.sky.resources()) else null,
             .select_groups = try self.selectGroups(),
             .levels = levels,
@@ -1554,6 +1566,21 @@ pub const Renderer = struct {
             .{ .buffer = s.draws },          .{ .buffer = s.indices }, .{ .buffer = s.vertices },  .{ .buffer = s.materials },
             .{ .buffer = s.far_list },       .{ .buffer = s.voxels },
         } ++ self.materialResources(s) ++ self.sky.resources()));
+    }
+
+    fn hasSkin(self: *const Renderer) bool {
+        for (self.baked.items) |mesh| for (mesh.materials) |m| if (@reduce(.Max, @as(@Vector(3, f32), m.finish.skin)) > 0) return true;
+        return false;
+    }
+
+    /// What shaders/skin.slang reads after the picture.
+    fn skinResources(self: *const Renderer, depth: gpu.Texture, ids: gpu.Texture) [13]gpu.Resource {
+        const s = self.stream.?;
+        const all = self.materialResources(s);
+        return .{
+            .{ .texture = depth },    .{ .texture = ids },     .{ .buffer = s.instances }, .{ .buffer = s.clusters },  .{ .buffer = s.draws },
+            .{ .buffer = s.indices }, .{ .buffer = s.vertices }, .{ .buffer = s.materials }, all[0], all[1], all[2], all[3], all[all.len - 1],
+        };
     }
 
     /// Every material texture array, kind by kind, and the sampler: `material_bindings`.

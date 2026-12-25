@@ -22,6 +22,8 @@ pub const Package = struct {
     module: []const u8,
     /// The game's own file; null for one of the engine's, in shaders/.
     file: ?std.Build.LazyPath = null,
+    /// Whether it leaves the light under skin to the renderer (src/render/skin.zig).
+    spreads: bool = false,
 };
 
 /// What becomes of a part when more than one of a game's packages does it. Without a word from the game, the build stops.
@@ -45,10 +47,12 @@ pub const lamps: Package = .{ .part = .lights, .name = "Lamps", .module = "lamps
 pub const cel: Package = .{ .part = .surface, .name = "Cel", .module = "cel" };
 /// `realistic` and, where a material's `Finish` asks for them, clear coats, cloth, skin, thin sheets and glow.
 pub const layered: Package = .{ .part = .surface, .name = "LayeredRealistic", .module = "layered" };
+/// `layered` and people: skin that light spreads under, over the picture as far as over the skin, and hair lit along itself.
+pub const people: Package = .{ .part = .surface, .name = "RealisticPeople", .module = "people", .spreads = true };
 pub const plain: Package = .{ .part = .textures, .name = "Plain", .module = "plain" };
 /// Textures that do not show their repeat, where a material's `Finish.vary` asks for it.
 pub const varied: Package = .{ .part = .textures, .name = "Varied", .module = "varied" };
-pub const all = [_]Package{ realistic, haze, dust, daylight, lamps, cel, layered, plain, varied };
+pub const all = [_]Package{ realistic, haze, dust, daylight, lamps, cel, layered, people, plain, varied };
 
 /// The first two of `use` that do the same part where the game has not said what that should mean.
 pub fn clash(use: []const Package, clashes: Clashes) ?[2]Package {
