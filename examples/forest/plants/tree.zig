@@ -13,11 +13,11 @@ pub const materials = .{
 };
 
 pub fn make(p: *plant.Plant) !void {
-    const tree = try p.crown(.{ .high = 12, .wide = 9.5, .clear = 3.6, .leafy = 3.2, .trunk = 0.24, .leader = 0.4, .limbs = 6, .mass = 1.3, .apart = 0.72, .branch = 1 });
+    const tree = try p.crown(.{ .high = 12, .wide = 9.5, .clear = 3.6, .leafy = 3.2, .trunk = 0.24, .leader = 0.4, .limbs = 6, .mass = 1.3, .apart = 0.6, .branch = 0.8 });
     for (tree.wood) |limb| try p.wood("bark", limb);
     for (tree.branches) |branch| {
         try p.wood("bark", branch);
-        for (try p.along(branch, .{ .count = 44, .from = 0.15 })) |l|
-            try p.leaf("leaf", l.at, l.lean(1.2 - 0.6 * l.t), plant.up + p.stray(0.4), p.between(0.14, 0.2));
+        for (try p.along(branch, .{ .count = 32, .from = 0.15 })) |l|
+            try p.leaf("leaf", l.at, l.lean(1.3 - 0.7 * l.t) + p.stray(0.25), plant.up + p.stray(0.5), p.between(0.14, 0.2));
     }
 }

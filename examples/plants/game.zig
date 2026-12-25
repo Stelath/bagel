@@ -6,7 +6,7 @@ const V = bagel.math.Vec3;
 
 /// Where one stands, and the sphere about it.
 const Bed = struct { x: f32, middle: V, radius: f32 };
-var beds: [bagel.mesh_names.len]Bed = undefined;
+var beds: [bagel.mesh_names.len - 1]Bed = undefined;
 
 var shown: ?u32 = null;
 var bed: usize = 0;
@@ -19,17 +19,9 @@ var hour: f32 = 10.5;
 var wind: f32 = 5;
 
 pub fn init(app: *bagel.App) !void {
-    const ground = try app.addMesh(.{
-        .vertices = &.{
-            .{ .position = .{ -400, 0, -400 }, .normal = .{ 0, 1, 0 } }, .{ .position = .{ -400, 0, 400 }, .normal = .{ 0, 1, 0 } },
-            .{ .position = .{ 400, 0, 400 }, .normal = .{ 0, 1, 0 } },   .{ .position = .{ 400, 0, -400 }, .normal = .{ 0, 1, 0 } },
-        },
-        .indices = &.{ 0, 1, 2, 0, 2, 3 },
-        .color = .{ 0.10, 0.115, 0.05 },
-    });
-    _ = try app.addInstance(ground, .{ .position = @splat(0), .scale = 1, .rotation = .{ 0, 0, 0, 1 } });
+    _ = try app.addInstance(try app.addBakedMesh(bagel.mesh_names[0]), .{ .position = @splat(0), .scale = 1, .rotation = .{ 0, 0, 0, 1 } });
     var x: f32 = 0;
-    for (bagel.mesh_names, &beds, 0..) |name, *b, i| {
+    for (bagel.mesh_names[1..], &beds, 0..) |name, *b, i| {
         const mesh = try app.addBakedMesh(name);
         const baked = app.renderer.baked.items[app.renderer.meshes.items[mesh].baked];
         const s = baked.bounds;
@@ -41,6 +33,7 @@ pub fn init(app: *bagel.App) !void {
         _ = try app.addInstance(mesh, .{ .position = .{ b.x, 0, 0 }, .scale = 1, .rotation = .{ 0, 0, 0, 1 } });
     }
     app.environment.latitude = 50;
+    app.environment.exposure_compensation = 1.2;
     app.camera.fov_y = 0.8;
     app.camera.near = 0.03;
     look(0);
@@ -52,7 +45,7 @@ fn look(view: u32) void {
     at = b.middle;
     switch (view % 3) {
         0 => {
-            away = 2.4 * b.radius;
+            away = 1.9 * b.radius;
             up = 0;
         },
         1 => {

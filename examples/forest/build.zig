@@ -14,10 +14,10 @@ pub fn build(b: *std.Build) void {
     // The tree first: the self-test draws the game's first mesh. Foliage at 2 pixels of error: under temporal
     // anti-aliasing the canopy keeps its brightness and detail and draws a quarter fewer triangles (docs/plan.md).
     const stand_in_meshes = [_]bagel.MeshSource{
-        standIn(b, "tree", "plants/tree.zig"),
-        standIn(b, "conifer", "plants/conifer.zig"),
-        standIn(b, "shrub", "plants/shrub.zig"),
-        standIn(b, "rock", "../plants/plants/boulder.zig"),
+        standIn(b, "tree", "plants/tree.zig", 100_000),
+        standIn(b, "conifer", "plants/conifer.zig", 100_000),
+        standIn(b, "shrub", "plants/shrub.zig", 25_000),
+        standIn(b, "rock", "../plants/plants/boulder.zig", 25_000),
     };
     const assets = b.option([]const u8, "assets", "A folder of downloaded models that replace the stand-in meshes (see README.md)");
     const reference = b.option(bool, "reference", "Build the 1 km² summer reference site with the local scans") orelse false;
@@ -37,7 +37,7 @@ pub fn build(b: *std.Build) void {
     const all = b.allocator.alloc(bagel.MeshSource, count + extra.len + undergrowth.len + 1 + meadow.len) catch @panic("OOM");
     var meshes = all[0..count];
     @memcpy(meshes[0..base.len], base);
-    meshes[base.len] = standIn(b, "fern", "../plants/plants/fern.zig");
+    meshes[base.len] = standIn(b, "fern", "../plants/plants/fern.zig", 25_000);
     meshes[base.len + 1] = stand_in_meshes[3];
     meshes[base.len + 1].name = "stump";
     if (assets) |root| {
@@ -166,11 +166,11 @@ pub fn build(b: *std.Build) void {
 }
 
 /// A plant from code, small enough for the browser.
-fn standIn(b: *std.Build, name: []const u8, recipe: []const u8) bagel.MeshSource {
+fn standIn(b: *std.Build, name: []const u8, recipe: []const u8, triangles: u32) bagel.MeshSource {
     var mesh = bagel.makePlant(b, name, b.path(recipe), 1);
     mesh.foliage_error = 2;
     mesh.max_texture_size = 512;
-    mesh.triangle_budget = 120_000;
+    mesh.triangle_budget = triangles;
     return mesh;
 }
 
