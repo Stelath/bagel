@@ -33,7 +33,7 @@ pub fn bake(gpa: std.mem.Allocator, io: std.Io, scene: light.Scene, meshes: []co
     var levels: std.ArrayList(light.Level) = .empty;
     var cells: std.ArrayList(u32) = .empty;
     for (0..light.max_levels) |i| {
-        const wide = splat(@exp2(@as(f32, @floatFromInt(i))));
+        const wide = splat(std.math.ldexp(@as(f32, 1), @intCast(i)));
         const spacing = o.detail * if (i == 0) 1 else 2 * wide[0];
         var level: light.Level = .{ .origin = undefined, .spacing = spacing, .dims = undefined, .first = @intCast(cells.items.len) };
         const cell = level.cell();

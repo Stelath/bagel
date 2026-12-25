@@ -296,7 +296,7 @@ pub const World = struct {
                 while (true) {
                     const i = n.fetchAdd(1, .monotonic);
                     if (i >= keys.len) return;
-                    to[i].* = shapeOf(a, all[@intCast(keys[i][0])], @exp2(@as(f32, @floatFromInt(keys[i][1])))) catch {
+                    to[i].* = shapeOf(a, all[@intCast(keys[i][0])], std.math.ldexp(@as(f32, 1), @intCast(keys[i][1]))) catch {
                         bad.store(true, .monotonic);
                         return;
                     };
