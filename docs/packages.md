@@ -62,7 +62,7 @@ app.environment.dust = &dust;
 
 Every surface answers a lamp as it does the sun, so finishes and cartoons work under them. The 16 lamps whose light is nearest the camera are lit and the 4 nearest boxes of dust drawn. A lamp casts no shadow: give it no more `reach` than its room, or a way to face. The shaft and the motes follow the sun's own shadows, through whatever window or hole there is.
 
-Glass is no package but a pass of its own, which a game has once it calls `addGlass` or `addBakedGlass`. Pieces show through each other, bend, tint and blur what is behind them and mirror what is before them. `moveGlass` puts one elsewhere, or away. They cast no shadow, and the lens's blur takes them for as far off as what is behind them. For flat windows, `drawPanes` costs less: a pane mirrors the light about it and carries dirt, but bends nothing.
+Glass is no package but a pass of its own, which a game has once it calls `addGlass` or `addBakedGlass`. Pieces show through each other, bend, tint and blur what is behind them and mirror what is before them. `moveGlass` puts one elsewhere, or away. They cast no shadow, and the lens's blur takes them for as far off as what is behind them. For flat windows, `drawPanes` costs less: a pane mirrors the light about it and carries dirt, but bends nothing. Rooms get the less light through one for its sheets and for an insect screen before it (`Pane.screen`); without ray tracing the sun's own patches on the floor do not, yet.
 
 ## Write your own
 

@@ -190,7 +190,7 @@ pub const FarLevel = extern struct {
 };
 
 /// shaders/shared.slang's FAR_SLOTS: voxel draws per pass, two per far level.
-pub const far_slots = 256;
+pub const far_slots = 512;
 /// shaders/shared.slang's FAR_HEADER and FAR_RECORDS.
 pub const far_header = 4 * far_slots;
 pub const far_records = 3 * (far_slots / 2);

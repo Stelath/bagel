@@ -501,7 +501,9 @@ float3 answer<A : ISurface>(Surface s, float2 uv, float3 v, float gloss, float2 
                 a.open = e * turned[1];
             }
             if (smooth > 0) {
-                float4 mirrored = giGloss(s.position, uv, s.geo, smoothstep(0.04, 0.12, s.bend * float(gi.gloss_factor)));
+                // Rays steady what is rough enough to blur what it shows, however round it is.
+                float bent = gi.on == 3 && s.roughness * s.roughness > GLOSS_SPREAD ? 0 : smoothstep(0.04, 0.12, s.bend * float(gi.gloss_factor));
+                float4 mirrored = giGloss(s.position, uv, s.geo, bent);
                 a.open = lerp(a.open, PI * mirrored.rgb, smooth * mirrored.w);
             }
             float open = A.folds() ? contact.y : 1;
