@@ -49,6 +49,7 @@ pub const Shape = struct {
     slant: f32 = 0.85,
     /// A conifer's shoot in place of a blade: how many needles it has on each side, `wide` from tip to tip, and how thick
     /// one is. They stand round the shoot, so cross two sheets for one. The stalk is the shoot, and is as its `vein`.
+    /// Under two thirds of the sheet covered, `needles` times `needle`, a tree of them is seen through from afar.
     needles: f32 = 0,
     needle: f32 = 0.008,
     /// Its sides up from the rib; radians it bends down from foot to tip and from side to side; how far it is wrung; how wavy.

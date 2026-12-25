@@ -31,15 +31,15 @@ pub const materials = .{
 };
 
 pub fn make(p: *plant.Plant) !void {
-    const bush = try p.crown(.{ .high = 2.6, .wide = 3.2, .clear = 0.12, .leafy = 0.35, .trunk = 0.085, .limbs = 8, .spread = .{ 1.1, 0.2 }, .leader = 0.05, .mass = 0.42, .gap = 0.95, .apart = 0.25, .branch = 0.34, .gnarl = 0.1, .foot = .{ .reach = 0.5, .high = 0.08 } });
+    const bush = try p.crown(.{ .high = 2.6, .wide = 3.2, .clear = 0.12, .leafy = 0.35, .trunk = 0.085, .limbs = 8, .spread = .{ 1.1, 0.2 }, .leader = 0.05, .mass = 0.42, .gap = 0.88, .apart = 0.25, .branch = 0.34, .gnarl = 0.1, .foot = .{ .reach = 0.5, .high = 0.08 } });
     for (bush.wood) |limb| try p.wood("bark", limb);
     for (bush.branches) |branch| {
         try p.wood("bark", branch);
         for (try p.along(branch, .{ .count = 9, .from = 0.15 })) |b| {
             const twig = try p.grow(.{ .at = b.at, .way = b.lean(if (b.t == 1) 0.1 else 0.9), .long = p.between(0.08, 0.17), .thick = .{ 0.0016, 0.001 }, .steps = 1 });
             try p.wood("bark", twig);
-            for (try p.along(twig, .{ .count = 13, .from = 0.05 })) |l|
-                try p.leaf("leaf", l.at, l.lean(1.0), plant.up + l.way + p.stray(0.4), p.between(0.03, 0.05));
+            for (try p.along(twig, .{ .count = 19, .from = 0.05 })) |l|
+                try p.leaf("leaf", l.at, l.lean(1.0), plant.up + l.way + p.stray(0.4), p.between(0.032, 0.052));
         }
     }
 }

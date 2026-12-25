@@ -9,7 +9,7 @@ const V = plant.V;
 pub const materials = .{
     .rock = @import("lichen_rock.zig"),
     .cushion = Cushion,
-    .shoot = plant.Leaf(.{ .long = 0.01, .texels = 256, .wide = 0.4, .widest = 0.55, .foot = 0.5, .tip = 0.45, .stalk = 0.02, .needles = 9, .needle = 0.07, .slant = 0.75, .curl = 0.3, .roll = 0, .fold = 0, .wave = 0, .rows = 2, .across = 1, .roughness = 0.8, .tones = &.{
+    .shoot = plant.Leaf(.{ .long = 0.01, .texels = 256, .wide = 0.4, .widest = 0.55, .foot = 0.5, .tip = 0.45, .stalk = 0.02, .needles = 9, .needle = 0.07, .slant = 0.75, .curl = 0, .roll = 0, .fold = 0, .wave = 0, .rows = 1, .across = 1, .roughness = 0.8, .tones = &.{
         .{ .young = .{ 0.052, 0.078, 0.010 }, .old = .{ 0.078, 0.108, 0.014 }, .vein = .{ 0.08, 0.08, 0.018 } },
         .{ .young = .{ 0.034, 0.056, 0.008 }, .old = .{ 0.056, 0.082, 0.011 }, .vein = .{ 0.06, 0.06, 0.016 } },
         .{ .young = .{ 0.085, 0.092, 0.014 }, .old = .{ 0.13, 0.125, 0.022 }, .vein = .{ 0.13, 0.09, 0.03 } },
