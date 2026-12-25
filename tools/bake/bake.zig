@@ -1598,14 +1598,14 @@ fn foliageTestInput(gpa: std.mem.Allocator, foliage_error: f32) !Input {
 test "foliage error 1 bakes the same bytes as before it existed" {
     // Taken on arm64 at the commit before foliage errors, again when voxel coverage came from rays, which changes only
     // the voxel records, again when foliage clusters were scaled to keep their area and alpha mips their filtered
-    // coverage, and again when materials gained the colour a leaf lets through and a finish, which change only the
-    // materials; the simplifier rounds differently on x86-64.
+    // coverage, again when materials gained the colour a leaf lets through and a finish, which change only the
+    // materials, and again when a voxel record named its material in place of a mean normal; the simplifier rounds differently on x86-64.
     if (builtin.cpu.arch != .aarch64) return error.SkipZigTest;
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const gpa = arena.allocator();
     const result = try bake(gpa, try foliageTestInput(gpa, 1));
-    try testing.expectEqual(@as(u64, 0x474c7fd36571e5a7), std.hash.Wyhash.hash(0, result.blob));
+    try testing.expectEqual(@as(u64, 0x8a2935dfd163663a), std.hash.Wyhash.hash(0, result.blob));
 }
 
 /// A cluster by material and spheres, which name the groups it comes from and is in, with its errors.

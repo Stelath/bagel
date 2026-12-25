@@ -68,7 +68,7 @@ struct FarArgs {
 
 constant uint FAR_SLOTS = 512u;
 constant uint FAR_HEADER = 4u * FAR_SLOTS;
-constant uint FAR_RECORDS = 3u * (FAR_SLOTS / 2u);
+constant uint FAR_RECORDS = 4u * (FAR_SLOTS / 2u);
 constant uint VOXEL_BASE = 1u << 29;
 
 struct Counts {
@@ -93,10 +93,10 @@ struct FarLevel {
 };
 
 static inline FarLevel loadFarLevel(device const uint4* voxels, uint i) {
-    uint4 c = voxels[3u * i + 2u];
+    uint4 c = voxels[4u * i + 2u];
     FarLevel l;
-    l.origin = as_type<float4>(voxels[3u * i]);
-    l.bounds = as_type<float4>(voxels[3u * i + 1u]);
+    l.origin = as_type<float4>(voxels[4u * i]);
+    l.bounds = as_type<float4>(voxels[4u * i + 1u]);
     l.first = c.x;
     l.count = c.y;
     l.size = as_type<float>(c.z);
@@ -128,11 +128,23 @@ static inline float unorm8(uint x, uint shift) {
     return float((x >> shift) & 0xffu) / 255.0f;
 }
 
+static inline float snorm8(uint x, uint shift) {
+    int v = int((x >> shift) & 0xffu);
+    if (v > 127) v -= 256;
+    return max(float(v) / 127.0f, -1.0f);
+}
+
+/// As shaders/lighting.slang's.
 static inline float blockedArea(uint4 r, float3 v) {
     float3 c = min(float3(unorm8(r.x, 24u), unorm8(r.y, 0u), unorm8(r.y, 8u)), 0.99f);
     float3 tau = -log(1.0f - c);
     float shadow = dot(abs(v), float3(1.0f));
-    return shadow * (1.0f - exp(-length(tau * v) / shadow));
+    float3 m = float3(unorm8(r.y, 16u), unorm8(r.y, 24u), unorm8(r.z, 0u)) + 1e-3f;
+    float3 lean = clamp(0.5f * float3(snorm8(r.z, 8u), snorm8(r.z, 16u), snorm8(r.z, 24u)) * rsqrt(m.xxy * m.yzz), -1.0f, 1.0f);
+    float3 across = v.xxy * v.yzz;
+    float flakes = dot(tau * tau, v * v) + 2.0f * dot(lean * tau.xxy * tau.yzz, across);
+    float most = dot(c * c, v * v) + 2.0f * dot(c.xxy * c.yzz, lean * across + (1.0f - abs(lean)) * abs(across));
+    return min(shadow * (1.0f - exp(-sqrt(max(flakes, 0.0f)) / shadow)), sqrt(max(most, 0.0f)));
 }
 
 static inline float switchOf(constant View& view, float own) {

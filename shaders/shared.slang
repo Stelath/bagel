@@ -88,7 +88,8 @@ struct BakedMesh {
     float4 wind; // over its materials' `Material.wind`: the bend's middle and half its range, the most branch and flutter
 };
 
-/// One voxel level of one baked mesh, with what its splats need of the mesh: three words of the voxel buffer.
+/// One voxel level of one baked mesh, with what its splats need of the mesh: four words of the voxel buffer, the
+/// last where the mesh's materials start (`farMaterials`).
 struct FarLevel {
     float4 origin; // xyz the mesh-space corner of voxel (0, 0, 0), w the voxel's side
     float4 bounds; // the mesh's bounding sphere
@@ -105,12 +106,16 @@ static const uint FAR_SLOTS = 512;
 static const uint FAR_HEADER = 4 * FAR_SLOTS;
 /// The voxel buffer: a `FarLevel` per far level, then from here the voxel records of every level, then their
 /// positions, four to a word, from `View.far_positions`.
-static const uint FAR_RECORDS = 3 * (FAR_SLOTS / 2);
+static const uint FAR_RECORDS = 4 * (FAR_SLOTS / 2);
 
 FarLevel farLevel(StructuredBuffer<uint4> voxels, uint i) {
-    uint4 c = voxels[3 * i + 2];
-    FarLevel l = { asfloat(voxels[3 * i]), asfloat(voxels[3 * i + 1]), c.x, c.y, asfloat(c.z), asfloat(c.w) };
+    uint4 c = voxels[4 * i + 2];
+    FarLevel l = { asfloat(voxels[4 * i]), asfloat(voxels[4 * i + 1]), c.x, c.y, asfloat(c.z), asfloat(c.w) };
     return l;
+}
+
+uint farMaterials(StructuredBuffer<uint4> voxels, uint i) {
+    return voxels[4 * i + 3].x;
 }
 
 /// World space, the centre of the voxel at `position` (x | y << 10 | z << 20) of level `l` of `inst`.

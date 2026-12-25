@@ -1,7 +1,7 @@
 // Surfaces with more to them than one skin, over any other: a clear coat, tinted or not, fuzz as cloth has, light that
 // spreads under the surface as in skin and wax or comes through it as through a leaf, light of their own, and less of a
 // shine than others. What each material has of them is its `Finish` (src/render/baked.zig); one with none is lit as
-// `Base` lights it. Far off, as voxels, all are. A game's own look takes them on by naming a `Layered<Mine>`, as
+// `Base` lights it. Far off, as voxels, what comes through, the coat's tint and the shine are left of them. A game's own look takes them on by naming a `Layered<Mine>`, as
 // `bagel.layered` does below.
 import shared;
 import sky;
@@ -98,7 +98,13 @@ struct Layered<Base : ISurface> : ISurface {
         return sent;
     }
 
-    override static float3 respondFar(Far f, float3 v) { return Base.respondFar(f, v); }
+    override static float3 respondFar(Far f, float3 v) {
+        f.through += through;
+        f.dull = dull;
+        // In through the coat and out again, somewhat aslant.
+        f.albedo *= under(0.7) * under(0.7);
+        return Base.respondFar(f, v);
+    }
 };
 
 typealias LayeredRealistic = Layered<Realistic>;

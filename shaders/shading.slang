@@ -71,14 +71,31 @@ float3 shadeFar(Far f, float3 eye) {
 }
 
 /// Radiance leaving voxel record `r` (`baked.Voxel`) of an instance turned by `q`, at `world`, towards `eye`, through
-/// the air; `seed` shifts the samples.
-float3 shadeVoxel(uint4 r, uint seed, float4 q, float3 world, float3 eye, float4 origin) {
+/// the air; `seed` shifts the samples. `m` is the material most of its surfaces have: they are prepared as the mesh's are up
+/// close, as one that faces as those seen do on average.
+float3 shadeVoxel(uint4 r, Material m, uint seed, float4 q, float3 world, float3 eye, float4 origin) {
     float3 albedo = float3(unorm8(r.x, 0), unorm8(r.x, 8), unorm8(r.x, 16));
     albedo = select(albedo <= 0.04045, albedo / 12.92, pow((albedo + 0.055) / 1.055, 2.4));
     float3 md = float3(unorm8(r.y, 16), unorm8(r.y, 24), unorm8(r.z, 0));
     float3 mo = 0.5 * float3(snorm8(r.z, 8), snorm8(r.z, 16), snorm8(r.z, 24)); // xy, xz, yz
-    float thin = saturate(2 * dot(md, float3(1)) - 1);
-    albedo *= lerp(float3(1), leafTint(origin.xyz), thin);
-    Far f = { world, albedo, unorm8(r.w, 24), md, mo, q, seed, 1, lerp(1, crownExposure(world, origin), thin) };
+    Surface s;
+    s.position = world;
+    float3 v = rotate(conjugate(q), normalize(eye - world));
+    s.normal = normalize(rotate(q, mul(float3x3(md.x, mo.x, mo.y, mo.x, md.y, mo.z, mo.y, mo.z, md.z), v) + 1e-4 * v));
+    s.base_color = albedo;
+    s.metallic = unorm8(r.w, 8);
+    s.roughness = max(unorm8(r.w, 24), MIN_ROUGHNESS);
+    s.cloth = m.two_sided == 2;
+    s.foliage = isLeaf(m);
+    s.through = m.through;
+    s.geo = s.normal;
+    s.round = s.normal;
+    s.bend = 0;
+    SurfacePart.prepare(s, m, unorm8(r.w, 16), s.normal);
+    // What is thin among solid things is their leaves.
+    float sheets = m.two_sided != 0 && !isLeaf(m) ? 1 : 0;
+    float leaves = saturate(2 * dot(md, float3(1)) - 1) * (1 - sheets);
+    s.base_color *= lerp(float3(1), leafTint(origin.xyz), leaves);
+    Far f = { world, s.base_color, s.roughness, md, mo, q, seed, 1, lerp(1, crownExposure(world, origin), leaves), s.metallic, 0, s.cloth ? 1 : 0, sheets };
     return shadeFar(f, eye);
 }

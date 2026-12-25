@@ -226,7 +226,7 @@ pub const Leaves = struct {
 };
 
 test "the mean leaf weighs kinds by number and size, and leaves out wood" {
-    const leaf: baked.Voxel = .{ .albedo = @splat(0), .coverage = @splat(255), .moment_diagonal = .{ 50, 100, 90 }, .moment_off_diagonal = @splat(0), .mean_normal = @splat(0), .roughness = 200 };
+    const leaf: baked.Voxel = .{ .albedo = @splat(0), .coverage = @splat(255), .moment_diagonal = .{ 50, 100, 90 }, .moment_off_diagonal = @splat(0), .material = 0, .metallic = 0, .mask = 0, .roughness = 200 };
     var flat = leaf;
     flat.moment_diagonal = .{ 20, 200, 20 };
     flat.roughness = 100;

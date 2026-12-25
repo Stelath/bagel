@@ -20,7 +20,7 @@ comptime {
 }
 
 pub const magic = "BGLM".*;
-pub const version: u32 = 7;
+pub const version: u32 = 8;
 /// Most triangles in one cluster.
 pub const max_triangles = 128;
 /// Largest texture width or height.
@@ -331,10 +331,15 @@ pub const Voxel = extern struct {
     moment_diagonal: [3]u8,
     /// Snorm: twice the second moment's xy, xz and yz.
     moment_off_diagonal: [3]i8,
-    /// Snorm: E[o n] with o 1 for surfaces other than thin ones and 0 for thin ones: their mean normal times their share.
-    mean_normal: [3]i8,
+    /// Into the mesh's materials: the one most of its surfaces have, by area. `no_material` for one past the last a byte holds.
+    material: u8,
+    /// Unorm: mean metalness, and mean red of the metallic-roughness texture, which `Material.finish_masked` goes by.
+    metallic: u8,
+    mask: u8,
     /// Unorm: mean roughness.
     roughness: u8,
+
+    pub const no_material = 255;
 };
 
 /// Typed views into a blob. Not aligned, since `@embedFile` data is not.
@@ -572,9 +577,9 @@ const test_levels = [_]VoxelLevel{
 };
 const test_bricks = [_]Brick{ .{ .mask = .{ 0b11, 0 }, .base = 0 }, .{ .mask = .{ 1, 0 }, .base = 2 } };
 const test_voxels = [_]Voxel{
-    .{ .albedo = .{ 1, 2, 3 }, .coverage = .{ 4, 5, 6 }, .moment_diagonal = .{ 7, 8, 9 }, .moment_off_diagonal = .{ -1, -2, -3 }, .mean_normal = .{ 10, -11, 12 }, .roughness = 13 },
-    .{ .albedo = .{ 255, 0, 0 }, .coverage = .{ 255, 255, 255 }, .moment_diagonal = .{ 0, 0, 0 }, .moment_off_diagonal = .{ 0, 0, 0 }, .mean_normal = .{ 0, 0, 0 }, .roughness = 0 },
-    .{ .albedo = .{ 9, 9, 9 }, .coverage = .{ 1, 1, 1 }, .moment_diagonal = .{ 1, 1, 1 }, .moment_off_diagonal = .{ 127, -127, 0 }, .mean_normal = .{ -127, 0, 127 }, .roughness = 255 },
+    .{ .albedo = .{ 1, 2, 3 }, .coverage = .{ 4, 5, 6 }, .moment_diagonal = .{ 7, 8, 9 }, .moment_off_diagonal = .{ -1, -2, -3 }, .material = 10, .metallic = 11, .mask = 12, .roughness = 13 },
+    .{ .albedo = .{ 255, 0, 0 }, .coverage = .{ 255, 255, 255 }, .moment_diagonal = .{ 0, 0, 0 }, .moment_off_diagonal = .{ 0, 0, 0 }, .material = 0, .metallic = 0, .mask = 0, .roughness = 0 },
+    .{ .albedo = .{ 9, 9, 9 }, .coverage = .{ 1, 1, 1 }, .moment_diagonal = .{ 1, 1, 1 }, .moment_off_diagonal = .{ 127, -127, 0 }, .material = 255, .metallic = 0, .mask = 127, .roughness = 255 },
 };
 
 test "round trip, and read rejects truncated and corrupt blobs" {

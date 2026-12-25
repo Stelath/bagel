@@ -302,12 +302,19 @@ float4 conjugate(float4 q) {
 /// coverage along each axis is an optical depth across the voxel, tau = -ln(1 - c); along v the depth over a side's
 /// length is sqrt(sum tau_i^2 v_i^2), as the projected area of a microflake distribution goes, and the cube's
 /// shadow, sum |v_i| faces, is crossed by a mean chord of 1 / sum |v_i| sides. Summing c |v_i| instead counted
-/// sparse leaves seen along a diagonal up to sqrt(3) times over.
+/// sparse leaves seen along a diagonal up to sqrt(3) times over. How the normals along two axes go together, `lean`, tells
+/// a sheet that leans, whose areas cancel seen along it, from a corner, whose add up; and no more is blocked than those come
+/// to, which is all there is of one flat sheet: as flakes it would block several times as much seen near its edge.
 float blockedArea(uint4 r, float3 v) {
     float3 c = min(float3(unorm8(r.x, 24), unorm8(r.y, 0), unorm8(r.y, 8)), 0.99);
     float3 tau = -log(1 - c);
     float shadow = dot(abs(v), 1);
-    return shadow * (1 - exp(-length(tau * v) / shadow));
+    float3 m = float3(unorm8(r.y, 16), unorm8(r.y, 24), unorm8(r.z, 0)) + 1e-3;
+    float3 lean = clamp(0.5 * float3(snorm8(r.z, 8), snorm8(r.z, 16), snorm8(r.z, 24)) * rsqrt(m.xxy * m.yzz), -1, 1); // xy, xz, yz
+    float3 across = v.xxy * v.yzz;
+    float flakes = dot(tau * tau, v * v) + 2 * dot(lean * tau.xxy * tau.yzz, across);
+    float most = dot(c * c, v * v) + 2 * dot(c.xxy * c.yzz, lean * across + (1 - abs(lean)) * abs(across));
+    return min(shadow * (1 - exp(-sqrt(max(flakes, 0)) / shadow)), sqrt(max(most, 0)));
 }
 
 /// Loop-invariant SGGX orthonormal basis and Cholesky factors for sampling visible normals from `s` seen from `v`
@@ -391,6 +398,10 @@ struct Far {
     uint seed; // shifts samples
     float beyond; // as `answer`'s
     float crown;
+    float metallic;
+    float dull; // how much less than usual it mirrors
+    float3 through; // what thin surfaces other than leaves let through of what they reflect
+    float sheets; // how much of what is thin is such, not leaves
 };
 
 /// How a surface answers light, as radiance towards unit `v`, its highlights times `gloss`. The engine finds the light and
@@ -420,9 +431,9 @@ interface ISurface {
         s.position = f.position;
         s.normal = normalize(rotate(f.q, mul(m, rotate(conjugate(f.q), v))) + 1e-4 * v);
         s.base_color = f.albedo;
-        s.metallic = 0;
+        s.metallic = f.metallic;
         s.roughness = max(f.roughness, MIN_ROUGHNESS);
-        s.foliage = f.md.x + f.md.y + f.md.z > 0.75; // half for solid surfaces, 1 for thin ones
+        s.foliage = f.sheets < 0.5 && f.md.x + f.md.y + f.md.z > 0.75; // half for solid surfaces, 1 for thin ones
         s.cloth = false;
         s.through = 1;
         s.geo = sky.sun_direction.xyz;

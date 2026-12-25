@@ -177,7 +177,7 @@ pub fn writeFinish(m: baked.Material, to: *Material, unit: f32) void {
     to.vary = .{ f.vary, f.skin_depth, @floatFromInt(@intFromBool(sheet)), 1 - f.specular };
 }
 
-/// One voxel level of one baked mesh, with what its splats need of the mesh: three words of the voxel buffer.
+/// One voxel level of one baked mesh, with what its splats need of the mesh: four words of the voxel buffer.
 pub const FarLevel = extern struct {
     /// xyz the mesh-space corner of voxel (0, 0, 0), w the voxel's side.
     origin: [4]f32,
@@ -187,13 +187,16 @@ pub const FarLevel = extern struct {
     count: u32,
     size: f32,
     switch_px: f32,
+    /// Where the mesh's materials start.
+    materials: u32,
+    _pad: [3]u32 = @splat(0),
 };
 
 /// shaders/shared.slang's FAR_SLOTS: voxel draws per pass, two per far level.
 pub const far_slots = 512;
 /// shaders/shared.slang's FAR_HEADER and FAR_RECORDS.
 pub const far_header = 4 * far_slots;
-pub const far_records = 3 * (far_slots / 2);
+pub const far_records = 4 * (far_slots / 2);
 /// shaders/shared.slang's CLUSTER_MASK: `Pair.cluster` holds its instance's dither above it.
 pub const cluster_mask = (1 << 28) - 1;
 

@@ -1629,7 +1629,10 @@ pub const Renderer = struct {
         var positions: std.ArrayList(u32) = .empty;
         defer positions.deinit(allocator);
         var far_records: [max_far_levels]u32 = @splat(0);
+        var first_material: u32 = 0;
         for (self.baked.items, self.detail.items, meshes[0..self.baked.items.len]) |m, detail, *gpu_mesh| {
+            const own_materials = first_material;
+            first_material += @intCast(m.materials.len);
             gpu_mesh.minimum_px = detail.minimum_px;
             const px = detail.switch_px;
             gpu_mesh.switch_px = px;
@@ -1658,6 +1661,7 @@ pub const Renderer = struct {
                     .count = count,
                     .size = gpu_mesh.size,
                     .switch_px = px,
+                    .materials = own_materials,
                 });
                 // Records follow their bricks, and each brick's its mask's bits, in order.
                 const b = l.brickDims();
