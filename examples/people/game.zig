@@ -16,7 +16,7 @@ const views = [_]View{
     .{ .round = 1.15, .away = 0.6, .room = true },
 };
 const eyes = 1.63;
-/// Where the room is.
+/// Where tools/set.zig has its room.
 const indoors = V{ 40, 0, 0 };
 
 var view = views[0];
@@ -27,27 +27,11 @@ var people: [2]bagel.InstanceId = undefined;
 pub fn init(app: *bagel.App) !void {
     const mesh = try app.addBakedMesh("someone");
     for (&people, [_]V{ .{ 0, 0, 0 }, indoors }) |*p, at| p.* = try app.addInstance(mesh, standing(at, 0));
-    try box(app, .{ 0.20, 0.19, 0.17 }, .{ 0, -0.5, 0 }, .{ 80, 1, 80 });
-    // A room 4 by 5 metres, its window on the person's left.
-    const wall = V{ 0.62, 0.59, 0.54 };
-    try box(app, .{ 0.22, 0.13, 0.075 }, .{ 0, -0.04, 0 }, .{ 4.2, 0.1, 5.2 });
-    for ([_][2]V{
-        .{ .{ 0, 2.75, 0 }, .{ 4.4, 0.2, 5.4 } },      .{ .{ -2.1, 1.3, 0 }, .{ 0.2, 2.8, 5.4 } },
-        .{ .{ 0, 1.3, -2.6 }, .{ 4.4, 2.8, 0.2 } },    .{ .{ 0, 1.3, 2.6 }, .{ 4.4, 2.8, 0.2 } },
-        .{ .{ 2.1, 0.4, 0 }, .{ 0.2, 1.0, 5.4 } },     .{ .{ 2.1, 2.5, 0 }, .{ 0.2, 0.5, 5.4 } },
-        .{ .{ 2.1, 1.5, -1.6 }, .{ 0.2, 1.6, 2.2 } },  .{ .{ 2.1, 1.5, 2.2 }, .{ 0.2, 1.6, 1.0 } },
-    }) |piece| try box(app, wall, indoors + piece[0], piece[1]);
+    _ = try app.addInstance(try app.addBakedMesh("set"), standing(.{ 0, 0, 0 }, 0));
     app.setEffects(.{ .rooms = true, .near_shadows = 1.5 });
     app.environment.latitude = 45;
     app.camera.fov_y = 0.5;
-    app.environment.exposure_compensation = 1.6;
-}
-
-fn box(app: *bagel.App, color: V, at: V, size: V) !void {
-    var corners = bagel.shapes.box.vertices[0..24].*;
-    for (&corners) |*c| c.position = @as(V, c.position) * size + at;
-    const mesh = try app.addMesh(.{ .vertices = &corners, .indices = bagel.shapes.box.indices, .color = color });
-    _ = try app.addInstance(mesh, .{ .position = @splat(0), .scale = 1, .rotation = .{ 0, 0, 0, 1 } });
+    app.environment.exposure_compensation = 1.0;
 }
 
 fn standing(at: V, turn: f32) bagel.Instance {

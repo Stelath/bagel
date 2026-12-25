@@ -42,8 +42,8 @@ pub const Look = struct {
     };
     pub const Eyes = struct {
         /// The middle of the iris and its rim, linear.
-        inner: [3]f32 = .{ 0.20, 0.10, 0.035 },
-        outer: [3]f32 = .{ 0.10, 0.052, 0.022 },
+        inner: [3]f32 = .{ 0.115, 0.052, 0.016 },
+        outer: [3]f32 = .{ 0.050, 0.026, 0.011 },
         /// Metres.
         pupil: f32 = 0.0017,
     };
@@ -65,9 +65,8 @@ pub const Look = struct {
             const dark = vec.V{ 0.419, 0.697, 1.37 } * vec.splat(h.melanin * (1 - 0.7 * h.red));
             const red = vec.V{ 0.187, 0.4, 1.05 } * vec.splat(h.melanin * h.red * 2);
             const s = @sqrt(dark + red);
-            // Chiang et al. 2016's fit from absorption to colour, for rough hair.
-            const c = s / vec.splat(5.969 - 0.215 * 0.3 + 2.532 * 0.09 - 10.73 * 0.027 + 5.574 * 0.0081);
-            return @exp(-c * vec.splat(5.2));
+            // Chiang et al. 2016's fit from absorption to colour.
+            return @exp(-s * vec.splat(5.9));
         }
     };
 

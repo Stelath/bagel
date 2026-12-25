@@ -56,17 +56,18 @@ pub fn main(init: std.process.Init) !void {
     var mesh: material.Mesh = .{ .gpa = gpa };
     try add(&mesh, "face", face);
     try add(&mesh, "body", rest);
-    for (body.eyes, [_]f32{ -0.03, 0.03 }) |e, turn| try person.eye.build(&mesh, "eyes", e, turn);
+    for (body.eyes, [_]f32{ 1, -1 }) |e, side| try person.eye.build(&mesh, "eyes", e, -0.03 * side, side);
     const grower: person.hair.Grower = try .init(&mesh, look, face, eyes, luck);
     try grower.head();
     for (rims, body.eyes) |rim, e| try grower.lashes(e, rim);
     try add(&mesh, "shirt", try shirt(gpa, all, eyes));
+    std.debug.print("hairs {d}, rims {d} {d}\n", .{ mesh.positions.items.len, rims[0].len, rims[1].len });
     try mesh.write(io, to, "person", &.{"hair"});
 
     const Painter = person.skin.Painter;
     try write(gpa, io, to, "face", try person.surface.paint(gpa, face, texels, Painter{ .look = look, .eyes = eyes, .head = true }), skin);
     try write(gpa, io, to, "body", try person.surface.paint(gpa, rest, texels / 2, Painter{ .look = look, .eyes = eyes, .head = false }), skin);
-    try write(gpa, io, to, "eyes", try person.eye.paint(gpa, body.eyes[0], look, 1024), .{ .coat = 1, .coat_roughness = 0.04 });
+    try write(gpa, io, to, "eyes", try person.eye.paint(gpa, body.eyes[0], rims[0], look, 1024), .{ .coat = 1, .coat_roughness = 0.04 });
     try write(gpa, io, to, "hair", try person.hair.paint(gpa, look, 512), .{ .hair = 1 });
 }
 

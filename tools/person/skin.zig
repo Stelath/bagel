@@ -17,7 +17,7 @@ const splat = vec.splat;
 pub fn tint(melanin: f32, blood: f32) V {
     const m = @max(melanin, 0);
     const b = @max(blood, 0);
-    return .{ 0.72 * @exp(-0.75 * m - 0.05 * b), 0.55 * @exp(-1.0 * m - 0.62 * b), 0.46 * @exp(-1.22 * m - 0.50 * b) };
+    return .{ 0.72 * @exp(-0.75 * m - 0.05 * b), 0.55 * @exp(-1.0 * m - 0.62 * b), 0.42 * @exp(-1.25 * m - 0.50 * b) };
 }
 
 /// The sides of the face are alike: `a` from its middle, half the image's width out, and `v` down from the top.
@@ -129,7 +129,7 @@ fn creased(p: Spot, q: V, age: f32, seed: u32) f32 {
         }
         const x = best * image_metres / l.wide;
         const fades = smooth(0, 0.2, at) * smooth(1, 0.75, at) * (0.65 + 0.5 * noise(q * splat(70), seed + 9 + @as(u32, @intCast(i))));
-        sum += l.deep * much * @max(fades, 0) * (@exp(-x * x) - 0.35 * @exp(-(x - 2.2) * (x - 2.2)));
+        sum += 0.6 * l.deep * much * @max(fades, 0) * (@exp(-x * x) - 0.35 * @exp(-(x - 2.2) * (x - 2.2)));
     }
     return sum;
 }
@@ -209,9 +209,9 @@ pub const Painter = struct {
         var blood: f32 = 0.42 * s.look.skin.blush + 0.10;
         const uneven = s.look.skin.uneven;
         melanin *= 1 + uneven * (0.07 * cloud + 0.05 * blotch + 0.035 * mottle);
-        blood *= 1 + uneven * (0.16 * cloud + 0.22 * blotch + 0.10 * mottle);
+        blood *= 1 + uneven * (0.12 * cloud + 0.14 * blotch + 0.08 * mottle);
         const flush = s.look.skin.blush;
-        blood += flush * (0.20 * cheek * (1 + 0.5 * blotch) + 0.17 * nose * smooth(0.40, 0.47, face[1]) + 0.24 * ear + 0.06 * chin);
+        blood += flush * (0.13 * cheek * (1 + 0.6 * blotch) + 0.12 * nose * smooth(0.40, 0.47, face[1]) + 0.24 * ear + 0.06 * chin);
         melanin += s.look.skin.melanin * (0.06 * forehead - 0.05 * chin);
         if (s.head) {
             // Thin skin under the eye and on the lid shows what flows beneath, darker.
@@ -225,8 +225,8 @@ pub const Painter = struct {
         // Small veins on the nose and beside it.
         const vein = smooth(0.10, 0.0, @abs(noise(q * splat(260), seed + 53))) * smooth(0.1, 0.7, noise(q * splat(110), seed + 54));
         blood += 0.16 * vein * flush * (nose + 0.6 * wing) * smooth(20, 55, age);
-        blood += 0.10 * hole * open;
-        melanin += (0.08 + 0.10 * s.look.skin.melanin) * hole * open + 0.03 * furrow;
+        blood += 0.03 * hole * open;
+        melanin += (0.05 + 0.08 * s.look.skin.melanin) * hole * open + 0.03 * furrow;
         // Freckles, sun spots and a few moles.
         const sun = std.math.clamp(0.25 + cheek + 0.9 * nose + 0.6 * forehead, 0, 1) * (1 - soft);
         const freckle = vec.cells(q * splat(1.0 / 0.0036) + splat(0.3 * noise(q * splat(800), seed + 60)), seed + 61);

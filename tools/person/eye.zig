@@ -35,8 +35,8 @@ fn rim(e: model.Eye) f32 {
     return std.math.asin(@min(e.iris * 1.03 / e.outside[40], 1)) / deg;
 }
 
-/// Adds one to `m`, turned by `turn` radians to its left.
-pub fn build(m: anytype, material: []const u8, e: model.Eye, turn: f32) !void {
+/// Adds one to `m`, turned by `turn` radians to its left; `side` is 1 for the left eye, whose image it is, -1 for the other.
+pub fn build(m: anytype, material: []const u8, e: model.Eye, turn: f32, side: f32) !void {
     const sides = 64;
     const rings = 48;
     const edge = rim(e);
@@ -56,7 +56,7 @@ pub fn build(m: anytype, material: []const u8, e: model.Eye, turn: f32) !void {
             const p = V{ out * @cos(a), out * @sin(a), along };
             const way = if (angle > 88) vec.unit(p) else V{ n[0] * @cos(a), n[0] * @sin(a), n[1] };
             const w = @min(angle, 90) * deg;
-            _ = try m.vertex(e.middle + turned(p, turn), turned(way, turn), .{ 0.5 + 0.49 * @sin(w) * @cos(a), 0.5 - 0.49 * @sin(w) * @sin(a) });
+            _ = try m.vertex(e.middle + turned(p, turn), turned(way, turn), .{ 0.5 + side * 0.49 * @sin(w) * @cos(a), 0.5 - 0.49 * @sin(w) * @sin(a) });
         }
     }
     for (0..rings) |y| for (0..sides) |x| {
@@ -70,8 +70,9 @@ fn turned(p: V, by: f32) V {
     return .{ p[0] * @cos(by) + p[2] * @sin(by), p[1], p[2] * @cos(by) - p[0] * @sin(by) };
 }
 
-/// Its images, for either eye.
-pub fn paint(gpa: std.mem.Allocator, e: model.Eye, look: Look, side: u32) !surface.Images {
+/// Its images. `rim` is the lids' about it, in whose shade it lies.
+/// shortcut: the shade stays where it is painted, so an eye that looks about needs it drawn from the lids instead.
+pub fn paint(gpa: std.mem.Allocator, e: model.Eye, rim_of_lids: []const V, look: Look, side: u32) !surface.Images {
     const n = @as(usize, side) * side;
     const out = try surface.blank(gpa, side);
     const seed: u32 = @truncate(look.seed *% 104729 +% 5);
@@ -107,13 +108,22 @@ pub fn paint(gpa: std.mem.Allocator, e: model.Eye, look: Look, side: u32) !surfa
         iris = vec.mix(splat(0.0015), iris, smooth(pupil * 0.96, pupil * 1.06, t));
         // The white is none: yellow, pink to the corners, its veins from there in.
         const away = smooth(1.0, 2.6, t);
-        var white = vec.mix(.{ 0.62, 0.57, 0.52 }, .{ 0.54, 0.41, 0.35 }, smooth(0.55, 1.0, @abs(at[0]) / radius) * 0.75 + 0.12 * away);
+        var white = vec.mix(.{ 0.47, 0.42, 0.37 }, .{ 0.42, 0.29, 0.24 }, smooth(0.55, 1.0, @abs(at[0]) / radius) * 0.75 + 0.12 * away);
         white *= splat(1 + 0.05 * vec.layers(at * splat(500), seed + 6, 3));
         const line = V{ at[0] * 260, at[1] * 900, 1 } + splat(1.1) * V{ 0, vec.noise(at * splat(420), seed + 7), 0 };
         const vein = smooth(0.075, 0.0, @abs(vec.noise(line, seed + 8))) * smooth(-0.1, 0.5, vec.noise(at * splat(330), seed + 9));
         const fine = smooth(0.09, 0.0, @abs(vec.noise(line * splat(2.3), seed + 10))) * smooth(0.0, 0.5, vec.noise(at * splat(500), seed + 11));
-        white = vec.mix(white, .{ 0.50, 0.13, 0.09 }, (0.5 * vein + 0.25 * fine) * smooth(1.15, 2.1, t) * (0.35 + 0.65 * smooth(0.3, 0.8, @abs(at[0]) / radius)));
-        const color = vec.mix(iris, white, smooth(0.955, 1.075, t));
+        white = vec.mix(white, .{ 0.38, 0.09, 0.06 }, (0.5 * vein + 0.25 * fine) * smooth(1.15, 2.1, t) * (0.35 + 0.65 * smooth(0.3, 0.8, @abs(at[0]) / radius)));
+        var color = vec.mix(iris, white, smooth(0.955, 1.075, t));
+        // The upper lid and its lashes shade the most.
+        var shade: f32 = 1;
+        for (rim_of_lids) |p| {
+            const from = p - e.middle;
+            const d = V{ at[0] - from[0], at[1] - from[1], 0 };
+            const upper = smooth(-0.003, 0.001, from[1]);
+            shade = @min(shade, vec.length(d) / std.math.lerp(0.0022, 0.0058, upper));
+        }
+        color *= splat(0.18 + 0.82 * smooth(-0.1, 1, shade));
         heights[i] = if (t < 1) 0.00007 * threads - 0.00016 * pits - 0.0003 * smooth(collar, collar + 0.4, t) - 0.0002 * smooth(pupil * 1.15, pupil, t) else 0;
         inline for (0..3) |c| out.color[i * 4 + c] = surface.byte(surface.srgb(color[c]));
         inline for (0..3) |c| out.roughness[i * 4 + c] = surface.byte(if (t < 1.03) 0.7 else 0.42);
