@@ -12,26 +12,29 @@ pub const materials = .{
 };
 
 pub fn make(p: *plant.Plant) !void {
-    const trunk = try p.grow(.{ .at = .{ 0, -0.3, 0 }, .long = 20.5, .thick = .{ 0.3, 0.012 }, .wander = 0.03, .pull = .{ 0, 0.5, 0 }, .steps = 16, .foot = .{ .reach = 0.6, .high = 0.4 } });
+    const trunk = try p.grow(.{ .at = .{ 0, -0.3, 0 }, .long = 20.5, .thick = .{ 0.25, 0.012 }, .wander = 0.03, .pull = .{ 0, 0.5, 0 }, .steps = 16, .foot = .{ .reach = 0.6, .high = 0.4 } });
     try p.wood("bark", trunk);
-    for (try p.along(trunk, .{ .count = 72, .from = 0.09, .to = 0.985, .each = 6, .turn = 0.5 })) |b|
+    for (try p.along(trunk, .{ .count = 32, .from = 0.09, .to = 0.985, .each = 7, .turn = 0.45 })) |b|
         try fan(p, b, 0.3 + 3.9 * (1 - b.t) * p.between(0.88, 1.05));
-    for (try p.along(trunk, .{ .count = 30, .from = 0.1, .to = 0.9 })) |b|
-        try fan(p, b, 0.3 + 0.9 * (1 - b.t) * p.between(0.7, 1.1));
+    // Shorter ones between them, so that the trunk is seen low down only.
+    for (try p.along(trunk, .{ .count = 20, .from = 0.35, .to = 0.96, .each = 6, .turn = 0.7 })) |b|
+        try fan(p, b, 0.3 + 2.4 * (1 - b.t) * p.between(0.85, 1.05));
+    for (try p.along(trunk, .{ .count = 110, .from = 0.1, .to = 0.95 })) |b|
+        try fan(p, b, 0.45 + 1.3 * (1 - b.t) * p.between(0.7, 1.1));
 }
 
 /// A bough at `b`, `long` metres: twigs in its own plane, the longest a third of the way out, and more that hang from it.
 fn fan(p: *plant.Plant, b: plant.Place, long: f32) !void {
     const low = 1 - b.t;
     const size = @min(0.45, 0.27 + 0.1 * long);
-    const bough = try p.grow(.{ .at = b.at, .way = b.lean(1.05 + 0.6 * @sqrt(low)), .long = long, .thick = .{ 0.006 + 0.011 * long, 0.003 }, .wander = 0.08, .pull = .{ 0, -0.1 - 0.2 * low, 0 }, .steps = 4 });
+    const bough = try p.grow(.{ .at = b.at, .way = b.lean(p.between(0.95, 1.15) + 0.6 * @sqrt(low)), .long = long, .thick = .{ 0.006 + 0.011 * long, 0.003 }, .wander = 0.08, .pull = .{ 0, -0.1 - 0.2 * low, 0 }, .steps = 4 });
     try p.wood("bark", bough);
-    for (try p.along(bough, .{ .count = @intFromFloat(@max(2, long / 0.22)), .from = 0.06, .to = 0.96, .each = 2, .turn = 0, .start = 0, .stray = 0.12 })) |t| {
+    for (try p.along(bough, .{ .count = @intFromFloat(@max(2, long / 0.13)), .from = 0.06, .to = 0.96, .each = 2, .turn = 0, .start = 0, .stray = 0.12 })) |t| {
         const reach = 0.3 * long * (1 - t.t) * @min(0.4 + t.t / 0.5, 1);
         const twig = try p.grow(.{ .at = t.at, .way = t.lean(0.95), .long = @max(reach, 0.05), .thick = .{ 0.003, 0.002 }, .pull = .{ 0, -0.25, 0 }, .steps = 1 });
         for (try p.along(twig, .{ .count = @intFromFloat(@max(1, reach / 0.18)), .from = 0, .to = if (reach < 0.15) 0 else 1, .turn = 3.14159, .start = 0, .stray = 0.15 })) |s| {
             try p.leaf("needles", s.at, s.lean(if (s.t > 0.9 or reach < 0.15) 0 else 0.55), plant.up + p.stray(0.22), size * p.between(0.8, 1.2));
-            if (p.random.float(f32) < 0.5) try p.leaf("needles", s.at, s.way * plant.splat(0.5) - plant.up + p.stray(0.2), b.out + p.stray(0.5), size * p.between(0.6, 1.1));
+            if (p.random.float(f32) < 0.4) try p.leaf("needles", s.at, s.way * plant.splat(0.5) - plant.up + p.stray(0.2), b.out + p.stray(0.5), size * p.between(0.5, 0.9));
         }
     }
     const tip = bough.points[bough.points.len - 1];
