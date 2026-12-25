@@ -36,7 +36,8 @@ pub const Far = struct {
     /// Coarsest allowed projected voxel width, unless the finest level already exceeds it.
     voxel_limit_px: f32 = 2,
     /// Metres past the switch over which both are drawn, each keeping its share of an ordered dither. 30 cost
-    /// a millisecond from the air at 1920x1080, 15 seven tenths.
+    /// a millisecond from the air at 1920x1080, 15 seven tenths. Never over a quarter of the switch's distance (`bandAt`):
+    /// a mushroom turns within the metre, not from under your nose to across the room.
     band: f32 = 15,
     /// Past this distance instances give way to a canopy (src/render/canopy.zig) over `handover_band` metres, each
     /// keeping its share of the dither, and are not drawn past the band; 0 for no canopy.
@@ -70,16 +71,22 @@ pub fn farClass(view: View, mesh: baked.Mesh, far: Far, instance: Instance) FarC
     return f;
 }
 
+/// How long the band is, in metres, for what turns at distance `from`.
+pub fn bandAt(far: Far, from: f32) f32 {
+    return @min(far.band, 0.25 * from);
+}
+
 fn switchClass(view: View, mesh: baked.Mesh, far: Far, instance: Instance, d: f32) FarClass {
     var f: FarClass = .{};
     const levels = mesh.voxel_levels;
     if (levels.len == 0 or !(far.switch_px > 0)) return f;
     const l0 = levels[0];
     const size = l0.voxel_size * @as(f32, @floatFromInt(@max(l0.dims[0], l0.dims[1], l0.dims[2])));
-    const into = d - size * instance.scale * view.proj_px / far.switch_px;
-    if (into < 0) return f;
+    const from = size * instance.scale * view.proj_px / far.switch_px;
+    if (d < from) return f;
+    const band = bandAt(far, from);
     f.voxels = true;
-    if (far.band > 0 and into < far.band) f.dither = 1 + @as(u32, @intFromFloat(into / far.band * 15)) else f.clusters = false;
+    if (band > 0 and d - from < band) f.dither = 1 + @as(u32, @intFromFloat((d - from) / band * 15)) else f.clusters = false;
     var voxel_px = l0.voxel_size * instance.scale * view.proj_px / d;
     while (f.level + 1 < levels.len and voxel_px <= @max(1, far.voxel_limit_px * 0.5)) {
         voxel_px *= 2;

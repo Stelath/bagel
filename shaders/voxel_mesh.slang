@@ -104,7 +104,7 @@ void ms_voxel(
                 if ((slot & 1) != 0) {
                     float3 centre = inst.position + rotate(inst.rotation, l.bounds.xyz) * inst.scale;
                     float d = length(centre - view.eye.xyz);
-                    uint into = view.band > 0 ? min(ditherOf(view, d - switchDistance(view, l.size, switchOf(view, l.switch_px), inst.scale)), 16u) : 16;
+                    uint into = ditherOf(view, d, switchDistance(view, l.size, switchOf(view, l.switch_px), inst.scale));
                     out_dither = into | handoverOf(view, d) << 8;
                 }
             }

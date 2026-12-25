@@ -143,8 +143,9 @@ static inline float switchDistance(constant View& view, float size, float switch
     return size * scale * view.proj_px / switch_px;
 }
 
-static inline uint ditherOf(constant View& view, float into) {
-    return 1u + uint(into / view.band * 15.0f);
+static inline uint ditherOf(constant View& view, float d, float from) {
+    float band = min(view.band, 0.25f * from);
+    return band > 0.0f && d - from < band ? 1u + uint((d - from) / band * 15.0f) : 16u;
 }
 
 static inline uint handoverOf(constant View& view, float d) {
@@ -250,7 +251,7 @@ void ms_voxel(
                 if ((slot & 1u) != 0u) {
                     float3 centre = inst.pos_scale.xyz + rotate_q(inst.rotation, l.bounds.xyz) * inst.pos_scale.w;
                     float d = length(centre - view.eye.xyz);
-                    uint into = view.band > 0.0f ? min(ditherOf(view, d - switchDistance(view, l.size, switchOf(view, l.switch_px), inst.pos_scale.w)), 16u) : 16u;
+                    uint into = ditherOf(view, d, switchDistance(view, l.size, switchOf(view, l.switch_px), inst.pos_scale.w));
                     out_dither = into | (handoverOf(view, d) << 8);
                 }
             }

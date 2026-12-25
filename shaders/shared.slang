@@ -142,9 +142,10 @@ float switchDistance(View view, float size, float switch_px, float scale) {
     return size * scale * view.proj_px / switch_px;
 }
 
-/// The band's dither at distance `d`, `into` metres past the switch, `into` under `view.band`.
-uint ditherOf(View view, float into) {
-    return 1 + uint(into / view.band * 15);
+/// The band's dither `d` from the eye, at or past the switch at distance `from`: under 16 in the band, `lod.bandAt` metres long.
+uint ditherOf(View view, float d, float from) {
+    float band = min(view.band, 0.25 * from);
+    return band > 0 && d - from < band ? 1 + uint((d - from) / band * 15) : 16;
 }
 
 /// The instance of `m` at `scale` whose sphere centre is `d` from the eye: clusters nearer than the switch, where
@@ -159,10 +160,11 @@ FarClass farClass(View view, BakedMesh m, float scale, float d) {
     }
     float px = switchOf(view, m.switch_px);
     if (m.switch_px < 0 || m.far_levels == 0 || !(px > 0)) return f;
-    float into = d - switchDistance(view, m.size, px, scale);
-    if (into < 0) return f;
+    float from = switchDistance(view, m.size, px, scale);
+    if (d < from) return f;
     f.voxels = true;
-    if (view.band > 0 && into < view.band) f.dither = ditherOf(view, into);
+    uint dither = ditherOf(view, d, from);
+    if (dither < 16) f.dither = dither;
     else f.clusters = false;
     float voxel_px = m.voxel * scale * view.proj_px / d;
     while (f.level + 1 < m.far_levels && voxel_px <= max(1.0, view.eye.w * 0.5)) {

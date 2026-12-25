@@ -87,7 +87,7 @@ VsOut vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     float3 centre = inst.position + rotate(inst.rotation, l.bounds.xyz) * inst.scale;
     float d = length(centre - view.eye.xyz);
     // The switch's share in the low byte (16 or more past its band), the hand-over's (`handOver`) above.
-    uint into = view.band > 0 ? min(ditherOf(view, d - switchDistance(view, l.size, switchOf(view, l.switch_px), inst.scale)), 16u) : 16;
+    uint into = ditherOf(view, d, switchDistance(view, l.size, switchOf(view, l.switch_px), inst.scale));
     o.dither = into | handoverOf(view, d) << 8;
     return o;
 }

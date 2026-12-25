@@ -200,7 +200,7 @@ pub const FarTest = struct {
             .band => band: {
                 const far: lod.Far = .{};
                 const switch_d = self.sizeOf(0) * proj / far.switch_px;
-                break :band switch_d + far.band * (band_dither - 1 + 0.5) / 15;
+                break :band switch_d + lod.bandAt(far, switch_d) * (band_dither - 1 + 0.5) / 15;
             },
             else => self.sizeOf(k) * proj / self.pixels(),
         };
