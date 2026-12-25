@@ -259,7 +259,7 @@ fn line(off: f32, thick: f32, texel: f32) f32 {
 
 const most_rows = 15;
 /// Where along the leaf each row of its sheet is, and half how wide that is there.
-const Rows = struct { cells: u32, at: [most_rows + 2]f32 = undefined, half: [most_rows + 2]f32 = undefined };
+const Rows = struct { cells: u32, across: u32, at: [most_rows + 2]f32 = undefined, half: [most_rows + 2]f32 = undefined };
 
 /// The sheet of a leaf within reach of an eye that walks by, whose stalk has a row of its own, and of one above it.
 pub const Sheet = struct { shape: Shape, grid: Cells, near: Rows, high: Rows };
@@ -268,13 +268,13 @@ const in_reach = 3.2;
 
 pub fn sheet(comptime s: Shape) Sheet {
     if (s.rows > most_rows) @compileError("a leaf has 15 rows at the most");
-    var near: Rows = .{ .cells = s.rows + 1 };
+    var near: Rows = .{ .cells = s.rows + 1, .across = s.across };
     near.at[0] = 0;
     for (1..near.cells + 1) |i| {
         const f = @as(f32, @floatFromInt(i - 1)) / @as(f32, @floatFromInt(s.rows));
         near.at[i] = s.stalk + (1 - s.stalk) * lerp(f, 0.5 - 0.5 * @cos(std.math.pi * f), 0.4);
     }
-    var high: Rows = .{ .cells = 2 };
+    var high: Rows = .{ .cells = 2, .across = 1 };
     high.at[0..3].* = .{ 0, s.stalk + (1 - s.stalk) * 0.5, 1 };
     for ([_]*Rows{ &near, &high }) |r| for (r.half[0 .. r.cells + 1], 0..) |*h, i| {
         // Wide enough for all of the blade half way to the rows beside it.
@@ -327,8 +327,8 @@ pub fn put(p: *plant.Plant, name: []const u8, of: Sheet, foot: V, way: V, face: 
     const cell = [2]u32{ p.random.uintLessThan(u32, of.grid.across), p.random.uintLessThan(u32, of.grid.down) };
     const m = &p.mesh;
     const first: u32 = @intCast(m.positions.items.len);
-    for (0..n + 1) |j| for (0..s.across + 1) |i| {
-        const share = 1 - 2 * @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(s.across));
+    for (0..n + 1) |j| for (0..rows.across + 1) |i| {
+        const share = 1 - 2 * @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(rows.across));
         const q = [2]f32{ rows.at[j], share * rows.half[j] };
         const e = 0.02;
         const slope = plant.cross(b.at(q[0] + e, q[1]) - b.at(q[0] - e, q[1]), b.at(q[0], q[1] + e) - b.at(q[0], q[1] - e));
@@ -337,5 +337,5 @@ pub fn put(p: *plant.Plant, name: []const u8, of: Sheet, foot: V, way: V, face: 
         const v = 1 - (@as(f32, @floatFromInt(cell[1])) + q[0] / tall) / @as(f32, @floatFromInt(of.grid.down));
         _ = try m.vertex(foot + (x * splat(at[0]) + y * splat(at[1]) + z * splat(at[2])) * splat(long), x * splat(slope[0]) + y * splat(slope[1]) + z * splat(slope[2]), .{ u, v });
     };
-    for (0..n) |j| for (0..s.across) |i| try m.cell(name, first, s.across, @intCast(i), @intCast(j));
+    for (0..n) |j| for (0..rows.across) |i| try m.cell(name, first, rows.across, @intCast(i), @intCast(j));
 }

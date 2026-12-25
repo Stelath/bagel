@@ -268,8 +268,8 @@ pub const Plant = struct {
     pub fn wood(p: *Plant, name: []const u8, a: Axis) !void {
         const skin = p.skins.get(name).?;
         const n_ends = a.points.len - 1;
-        // Triangles about this long where one can tell the bark's plates.
-        const cell = 0.018;
+        // Triangles about this long where one can tell the bark's plates, and longer the further up they are.
+        const cell = 0.018 * @max(1, a.points[0][1] / 1.5);
         const thick = a.radii[0];
         const rough = skin.relief != null and thick > 0.05;
         const round = std.math.tau * thick / skin.size[0];
@@ -384,8 +384,8 @@ pub const Plant = struct {
     /// The foot of a limb, spread over the side of what bears it, whose way out it takes on there. Returns the last ring,
     /// where on the limb that is and how far the bark has run.
     fn fitted(p: *Plant, name: []const u8, a: Axis, on: Axis, sides: u32, repeats: f32, twice: bool, skin: Skin, right: V) !struct { Ring, f32, f32 } {
-        const rows = 5;
         const r = a.radii[0];
+        const rows: u32 = if (r > 0.02) 5 else 3;
         const way = a.way(0);
         const run = a.long();
         const wide = 0.75 * r;
@@ -416,7 +416,7 @@ pub const Plant = struct {
         var rim: Ring = undefined;
         for (0..rows + 1) |j| {
             const first: u32 = @intCast(p.mesh.positions.items.len);
-            const f = @as(f32, @floatFromInt(j)) / rows;
+            const f = @as(f32, @floatFromInt(j)) / @as(f32, @floatFromInt(rows));
             for (0..sides + 1) |k| {
                 const n = side(k, sides, right, way);
                 const corner = a.at(0) + way * splat(leaves_at[k]) + n * splat(r);

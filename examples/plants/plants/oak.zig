@@ -24,11 +24,11 @@ pub fn make(p: *plant.Plant) !void {
     for (tree.wood) |limb| try p.wood("bark", limb);
     for (tree.branches) |branch| {
         try p.wood("bark", branch);
-        for (try p.along(branch, .{ .count = 8, .from = 0.3 })) |b| {
-            const twig = try p.grow(.{ .at = b.at, .way = b.lean(if (b.t == 1) 0.1 else 0.9), .long = p.between(0.22, 0.4), .thick = .{ 0.0026, 0.0014 }, .steps = 3 });
+        for (try p.along(branch, .{ .count = 10, .from = 0.25 })) |b| {
+            const twig = try p.grow(.{ .at = b.at, .way = b.lean(if (b.t == 1) 0.1 else 0.9), .long = p.between(0.22, 0.4), .thick = .{ 0.0026, 0.0014 }, .steps = 2 });
             try p.wood("bark", twig);
             // An oak's leaves crowd at the ends of its twigs.
-            for (try p.along(twig, .{ .count = 7, .from = 0.35 })) |l|
+            for (try p.along(twig, .{ .count = 9, .from = 0.3 })) |l|
                 try p.leaf("leaf", l.at, l.lean(1.25 - 0.5 * l.t), plant.up + p.stray(0.4), p.between(0.09, 0.14));
         }
     }
