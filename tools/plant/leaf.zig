@@ -120,13 +120,23 @@ pub fn Leaf(comptime s: Shape) type {
         pub const texels = s.texels;
         const grid = cells(s);
         pub const size = .{ s.long * grid.wide * grid.across, s.long * tall * grid.down };
-        // A thin leaf lets through as much green as it sends back, less red and little blue; a shoot's needles are thick.
-        pub const finish: material.Finish = .{ .through = if (s.needles > 0) @splat(0.1) else .{ 0.75, 1.05, 0.25 } };
+        pub const finish: material.Finish = .{ .through = through(s) };
 
         pub fn make(m: material.Maker) !material.Surface {
-            return if (s.needles > 0) paintNeedles(m, s, grid) else paint(m, s, grid);
+            const out = try if (s.needles > 0) paintNeedles(m, s, grid) else paint(m, s, grid);
+            for (out.color) |*c| c.* = @min(c.*, splat(1) / (splat(1) + @as(Color, finish.through)));
+            return out;
         }
     };
+}
+
+/// The light a leaf lets through for each part it sends back. By the green leaves measured for ANGERS (2003) and LOPEX93,
+/// whose medians are 1.24, 1.14, 0.01 and 0.84, 0.92, 0.04. A needle is thick and lets through far less; 0.1 is a guess.
+fn through(comptime s: Shape) [3]f32 {
+    var most: Color = splat(0);
+    for (s.tones) |t| most = @max(most, t.young, t.old, t.vein, t.edge);
+    // A petal that sends back nearly all it gets has little left to let through.
+    return @min(if (s.needles > 0) splat(0.1) else Color{ 1, 1, 0.03 }, splat(0.9) / most - splat(1));
 }
 
 fn paint(m: material.Maker, s: Shape, grid: Cells) !material.Surface {
@@ -341,4 +351,16 @@ pub fn put(p: *plant.Plant, name: []const u8, of: Sheet, foot: V, way: V, face: 
         _ = try m.vertex(foot + (x * splat(at[0]) + y * splat(at[1]) + z * splat(at[2])) * splat(long), x * splat(slope[0]) + y * splat(slope[1]) + z * splat(slope[2]), .{ u, v });
     };
     for (0..n) |j| for (0..rows.across) |i| try m.cell(name, first, rows.across, @intCast(i), @intCast(j));
+}
+
+test "a leaf sends on no more light than falls on it, the brightest petal too" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const green = Leaf(.{});
+    try std.testing.expectEqual([3]f32{ 1, 1, 0.03 }, green.finish.through);
+    inline for (.{ green, Leaf(.{ .tones = &.{.{ .young = .{ 0.78, 0.56, 0.012 }, .old = .{ 0.85, 0.66, 0.02 } }} }) }) |leaf| {
+        try std.testing.expect(leaf.finish.valid());
+        const made = try leaf.make(.{ .gpa = arena.allocator(), .side = 64, .size = leaf.size });
+        for (made.color) |c| for (@as([3]f32, c), leaf.finish.through) |back, on| try std.testing.expect(back * (1 + on) <= 1.0001);
+    }
 }

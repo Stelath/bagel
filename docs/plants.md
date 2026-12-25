@@ -49,7 +49,7 @@ Bark runs a whole number of times round a limb and shrinks as the limb thins, so
 
 Leaves are most of a plant: one within reach of an eye that walks by has some ten triangles, one higher up four. See what the bake prints. `triangle_budget` and `max_texture_size` of the `MeshSource` cut a plant down for a crowd or the browser; fewer and larger leaves do it better.
 
-How many leaves a wood wants follows from the light under it. A closed one has 5 to 8 m² of leaf over each m² of ground, and 2 to 5 % of the sky's light on its floor. Trees that stand 5 m apart have 25 m² each, so a crown some 6 m wide and 200 m² of leaf; wider or thicker ones make night under them.
+How many leaves a wood wants follows from the light under it. A closed beech wood has about 7 m² of leaf over each m² of ground (5.6 to 9.5 in 23 of them, Leuschner and others 2006), and a few per cent of the sky's light on its floor or less. Trees that stand 5 m apart have 25 m² each, so a crown some 6 m wide and 200 m² of leaf; wider or thicker ones make night under them.
 
 ## Wind
 
