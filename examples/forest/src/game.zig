@@ -77,13 +77,13 @@ pub fn init(app: *bagel.App) !void {
         sky.cloud_depth *= 0.55;
     }
     app.environment.weather.mist_base += world.index.low;
+    app.environment.foliage_variation = 0.80;
     if (reference) {
         try reserve.dress(app, world);
         app.setQuality(.native);
         app.environment.tone_curve = .agx_detail;
         app.error_px = 0.74;
         app.setEffects(.{ .screen_bounce = true, .irradiance_volume = true, .fine_casters = true, .voxel_switch_px = 28, .grass_range = 2.4 });
-        app.environment.foliage_variation = 0.80;
         app.environment.tree_height = 15;
         app.environment.far_ridges = 1050;
         // A clearer noon blue than the standard air's, which AgX turns towards violet.

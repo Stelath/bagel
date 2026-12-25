@@ -52,6 +52,8 @@ pub const Shape = struct {
     /// Under two thirds of the sheet covered, `needles` times `needle`, a tree of them is seen through from afar.
     needles: f32 = 0,
     needle: f32 = 0.008,
+    /// Side shoots on each side, for a sheet that is a whole flat spray, `wide` from the tip of one to another's.
+    shoots: u32 = 0,
     /// Its sides up from the rib; radians it bends down from foot to tip and from side to side; how far it is wrung; how wavy.
     fold: f32 = 0.2,
     curl: f32 = 0.5,
@@ -205,7 +207,30 @@ fn paint(m: material.Maker, s: Shape, grid: Cells) !material.Surface {
     return out;
 }
 
-fn paintNeedles(m: material.Maker, s: Shape, grid: Cells) !material.Surface {
+/// A shoot of a spray: its foot, the way it goes, its length and the reach of its needles to a side.
+const Needled = struct { foot: f32 = 0, side: f32 = 0, cos: f32 = 1, sin: f32 = 0, long: f32, reach: f32 };
+
+/// The shoots of a sheet's spray `which`: the main one first.
+fn spray(comptime s: Shape, which: u32) [1 + 2 * s.shoots]Needled {
+    var out: [1 + 2 * s.shoots]Needled = undefined;
+    const foot = s.stalk * 0.3;
+    const slant = 0.85;
+    const reach = if (s.shoots == 0) 0.5 * s.wide else 0.42 * (1 - s.stalk) / @as(f32, @floatFromInt(s.shoots)) * @sin(slant);
+    out[0] = .{ .foot = foot, .long = 1 - foot, .reach = reach };
+    var random: std.Random.DefaultPrng = .init(which +% 977);
+    const chance = random.random();
+    for (out[1..], 0..) |*o, i| {
+        const t = (@as(f32, @floatFromInt(i / 2)) + 0.5 * @as(f32, @floatFromInt(i % 2)) + 0.4 * chance.float(f32)) / @as(f32, @floatFromInt(@max(s.shoots, 1)));
+        const angle = slant * lerp(1.1, 0.75, t) * (1 + 0.12 * chance.floatNorm(f32));
+        o.* = .{ .foot = lerp(s.stalk, 1, t * 0.94), .side = if (i % 2 == 0) -1 else 1, .cos = @cos(angle), .sin = @sin(angle), .long = 0, .reach = reach };
+        // As long as the outline leaves it room, there where it ends.
+        for (0..12) |_| o.long = lerp(o.long, 0.95 * s.half(o.foot + o.long * o.cos) / o.sin, 0.5);
+        o.long *= 0.6 + 0.4 * chance.float(f32);
+    }
+    return out;
+}
+
+fn paintNeedles(m: material.Maker, comptime s: Shape, grid: Cells) !material.Surface {
     const patchy = try m.noise(.{ .size = .{ 0.1 * s.long, 0.1 * s.long }, .seed = 12, .octaves = 4, .gain = 0.5 });
     const grain = try m.noise(.{ .size = .{ 0.01 * s.long, 0.02 * s.long }, .seed = 13, .octaves = 3, .gain = 0.7 });
     var out = try m.surface();
@@ -213,51 +238,66 @@ fn paintNeedles(m: material.Maker, s: Shape, grid: Cells) !material.Surface {
     const across: f32 = @floatFromInt(grid.across);
     const down: f32 = @floatFromInt(grid.down);
     const texel = m.texel()[0] / s.long;
+    const sprays = try m.gpa.alloc([1 + 2 * s.shoots]Needled, grid.across * grid.down);
+    for (sprays, 0..) |*q, which| q.* = spray(s, @intCast(which));
+    const apart = (1 - s.stalk * 0.3) / s.needles;
     for (out.color, out.height, out.roughness, out.opacity.?, 0..) |*c, *h, *r, *o, i| {
         const u, const v = m.place(i);
         const cell = [2]f32{ @floor(u * across), @floor(v * down) };
         const which: u32 = @intFromFloat(cell[0] + cell[1] * across);
         const tone = s.tones[which % s.tones.len];
-        const y = (u * across - cell[0] - 0.5) * grid.wide;
-        const x = (v * down - cell[1]) * tall;
-        const side: u32 = if (y < 0) 1 else 0;
-
-        const stem = 0.5 * lerp(0.016, 0.007, std.math.clamp(x, 0, 1)) - @abs(y);
-        o.* = if (x < 0.985) std.math.clamp(0.5 + stem / texel, 0, 1) else 0;
-        c.* = shade(tone.vein, 0.7 + 25 * @max(stem, 0) + 0.15 * grain[i]);
-        h.* = 0.3 * @max(stem, 0);
+        const cell_y = (u * across - cell[0] - 0.5) * grid.wide;
+        const cell_x = (v * down - cell[1]) * tall;
+        c.* = tone.young;
+        h.* = 0;
         r.* = 0.8;
-        // Three rows of them, from those that lie flat to those that point at the eye: shorter, higher, lighter.
-        for ([_][3]f32{ .{ 1, 0, 0.8 }, .{ 0.72, 0.33, 1 }, .{ 0.4, 0.66, 1.15 } }, 0..) |row, high| {
-            const lean = s.slant * lerp(1, 0.75, row[1]);
-            const at = (x - @abs(y) / @tan(lean) - s.stalk * 0.3) * s.needles / (1 - s.stalk * 0.3) - row[1];
-            for (0..3) |near| {
-                const k = @floor(at) + @as(f32, @floatFromInt(near)) - 0.5;
-                if (k < 0 or k > s.needles) continue;
-                var random: std.Random.DefaultPrng = .init(@as(u64, @intFromFloat(k * 2)) *% 64 + which * 16 + side * 4 + high);
-                const chance = random.random();
-                const place = k + 0.35 * chance.floatNorm(f32) / 2;
-                const angle = lean * (1 + 0.13 * chance.floatNorm(f32));
-                // The last of them close round the bud.
-                const from_tip = 1 - place / s.needles;
-                const reach = 0.5 * s.wide / @sin(s.slant) * row[0] * (0.8 + 0.3 * chance.float(f32)) * lerp(0.75, 1, smooth(0, 0.2, from_tip)) * lerp(0.6, 1, smooth(0, 0.12, 1 - from_tip));
-                const turned = angle * lerp(0.45, 1, smooth(0, 0.18, from_tip));
-                const from = x - s.stalk * 0.3 - (place + row[1]) * (1 - s.stalk * 0.3) / s.needles;
-                const along = from * @cos(turned) + @abs(y) * @sin(turned);
-                const off = @abs(from * @sin(turned) - @abs(y) * @cos(turned));
-                if (along < 0 or along > reach) continue;
-                const t = along / reach;
-                const thick = @max(0.5 * s.needle * (1 - 0.7 * t * t * t * t), 0.75 * texel);
-                const cover = std.math.clamp(0.5 + (thick - off) / texel, 0, 1);
-                if (cover < 0.5) continue;
-                // Dark in their sockets, light at their tips.
-                const lit = row[2] * lerp(0.6, 1.15, t) * (0.85 + 0.3 * chance.float(f32));
-                const ridge = 1 - off / thick;
-                c.* = @max(shade(mix(tone.young, tone.old, 0.5 + 0.4 * patchy[i] + 0.3 * chance.floatNorm(f32)), lit * (0.9 + 0.25 * ridge)), splat(0.002));
-                if (chance.float(f32) < tone.spots) c.* = tone.edge;
-                h.* = 0.004 * (1 + row[1]) + 0.5 * thick * @sqrt(@max(ridge * (2 - ridge), 0));
-                r.* = s.roughness;
-                o.* = 1;
+        o.* = 0;
+        for (sprays[which], 0..) |q, shoot| {
+            // Along this shoot and across it.
+            const from_foot = cell_x - q.foot;
+            const x = if (shoot == 0) from_foot else from_foot * q.cos + cell_y * q.side * q.sin;
+            const y = if (shoot == 0) cell_y else cell_y * q.side * q.cos - from_foot * q.sin;
+            if (@abs(y) > 1.6 * q.reach or x > q.long or x < -q.reach) continue;
+            const side: u32 = if (y < 0) 1 else 0;
+
+            const stem = 0.5 * lerp(0.016, 0.007, std.math.clamp(x / q.long, 0, 1)) * @as(f32, if (shoot == 0) 1 else 0.6) - @abs(y);
+            if (stem > -texel and x > (if (shoot == 0) -q.foot else 0) and x < q.long - 0.015 and o.* < 1) {
+                o.* = @max(o.*, std.math.clamp(0.5 + stem / texel, 0, 1));
+                c.* = shade(tone.vein, 0.7 + 25 * @max(stem, 0) + 0.15 * grain[i]);
+                h.* = 0.3 * @max(stem, 0);
+            }
+            // Three rows of them, from those that lie flat to those that point at the eye: shorter, higher, lighter.
+            for ([_][3]f32{ .{ 1, 0, 0.8 }, .{ 0.72, 0.33, 1 }, .{ 0.4, 0.66, 1.15 } }, 0..) |row, high| {
+                const lean = s.slant * lerp(1, 0.75, row[1]);
+                const at = (x - @abs(y) / @tan(lean)) / apart - row[1];
+                for (0..3) |near| {
+                    const k = @floor(at) + @as(f32, @floatFromInt(near)) - 0.5;
+                    if (k < 0 or k * apart > q.long) continue;
+                    var random: std.Random.DefaultPrng = .init(@as(u64, @intFromFloat(k * 2)) *% 64 + which * 16 + side * 4 + high + (shoot << 32));
+                    const chance = random.random();
+                    const place = k + 0.35 * chance.floatNorm(f32) / 2;
+                    const angle = lean * (1 + 0.13 * chance.floatNorm(f32));
+                    // The last of them close round the bud.
+                    const from_tip = 1 - place * apart / q.long;
+                    const reach = q.reach / @sin(s.slant) * row[0] * (0.8 + 0.3 * chance.float(f32)) * lerp(0.75, 1, smooth(0, 0.2, from_tip)) * lerp(0.6, 1, smooth(0, 0.12, 1 - from_tip));
+                    const turned = angle * lerp(0.45, 1, smooth(0, 0.18, from_tip));
+                    const from = x - (place + row[1]) * apart;
+                    const along = from * @cos(turned) + @abs(y) * @sin(turned);
+                    const off = @abs(from * @sin(turned) - @abs(y) * @cos(turned));
+                    if (along < 0 or along > reach) continue;
+                    const t = along / reach;
+                    const thick = @max(0.5 * s.needle * (1 - 0.7 * t * t * t * t), 0.75 * texel);
+                    const cover = std.math.clamp(0.5 + (thick - off) / texel, 0, 1);
+                    if (cover < 0.5) continue;
+                    // Dark in their sockets, light at their tips.
+                    const lit = row[2] * lerp(0.6, 1.15, t) * (0.85 + 0.3 * chance.float(f32));
+                    const ridge = 1 - off / thick;
+                    c.* = @max(shade(mix(tone.young, tone.old, 0.5 + 0.4 * patchy[i] + 0.3 * chance.floatNorm(f32)), lit * (0.9 + 0.25 * ridge)), splat(0.002));
+                    if (chance.float(f32) < tone.spots) c.* = tone.edge;
+                    h.* = 0.004 * (1 + row[1]) + 0.5 * thick * @sqrt(@max(ridge * (2 - ridge), 0));
+                    r.* = s.roughness;
+                    o.* = 1;
+                }
             }
         }
         h.* *= s.long;

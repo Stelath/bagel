@@ -37,6 +37,8 @@ pub fn build(b: *std.Build) void {
     const all = b.allocator.alloc(bagel.MeshSource, count + extra.len + undergrowth.len + 1 + meadow.len) catch @panic("OOM");
     var meshes = all[0..count];
     @memcpy(meshes[0..base.len], base);
+    // Its needles are two texels thick at this size.
+    if (assets == null) meshes[1].max_texture_size = 1024;
     meshes[base.len] = standIn(b, "fern", "../plants/plants/fern.zig", 25_000);
     meshes[base.len + 1] = stand_in_meshes[3];
     meshes[base.len + 1].name = "stump";
