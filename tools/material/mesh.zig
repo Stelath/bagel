@@ -111,10 +111,12 @@ pub const Mesh = struct {
         for (0..profile.len - 1) |y| for (0..sides) |x| try m.cell(material, first, sides, @intCast(x), @intCast(y));
     }
 
-    /// A closed stone about the origin, `cells` by `cells` cells on each of a cube's six sides, over which the image, `tile`
-    /// metres large, is laid as round a ball.
+    /// A closed stone about the origin, `cells` by `cells` cells on each of a cube's six sides. The image, `tile` metres
+    /// large, is laid over it from the top as one sheet, so that no seam shows: larger on top than on the sides, unstretched
+    /// down to the widest part and gathered under the flat underside.
     pub fn boulder(m: *Mesh, material: []const u8, shape: Boulder, cells: u32, tile: [2]f32) !void {
-        const r = 0.25 * std.math.pi * @reduce(.Add, shape.half) / 3;
+        // The image has its own size, by area, over the upper half as a whole.
+        const r = 1.44 * @reduce(.Add, shape.half) / 3;
         for (0..6) |f| {
             const axis = f / 2;
             const e = [3]V{ .{ 1, 0, 0 }, .{ 0, 1, 0 }, .{ 0, 0, 1 } };
@@ -131,7 +133,9 @@ pub const Mesh = struct {
                 const way = face + across * splat(turned(a)) + down * splat(turned(b));
                 const h = splat(1e-3);
                 const slope = cross(shape.at(way + across * h) - shape.at(way - across * h), shape.at(way + down * h) - shape.at(way - down * h));
-                _ = try m.vertex(shape.at(way), slope, .{ a * r / tile[0], b * r / tile[1] });
+                const d = unit(way);
+                const out = if (d[1] >= 0) 1 / (1 + d[1]) else (1 + std.math.asin(@min(-d[1], 1))) / @max(std.math.hypot(d[0], d[2]), 1e-3);
+                _ = try m.vertex(shape.at(way), slope, .{ d[2] * out * r / tile[0], d[0] * out * r / tile[1] });
             };
             for (0..cells) |y| for (0..cells) |x| try m.cell(material, first, cells, @intCast(x), @intCast(y));
         }
