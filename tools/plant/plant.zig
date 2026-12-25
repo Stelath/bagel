@@ -518,7 +518,7 @@ const Sapling = struct {
     fn grow(gpa: std.mem.Allocator, seed: u64) !Plant {
         var random: std.Random.DefaultPrng = .init(seed);
         var p: Plant = try .init(gpa, random.random(), materials);
-        const tree = try p.crown(.{ .high = 5, .wide = 4, .clear = 1.2, .leafy = 1, .trunk = 0.12, .mass = 0.8 });
+        const tree = try p.crown(.{ .high = 3, .wide = 2.2, .clear = 0.8, .leafy = 0.7, .trunk = 0.07, .mass = 0.5 });
         for (tree.wood) |limb| try p.wood("bark", limb);
         for (tree.branches) |b| {
             try p.wood("bark", b);
@@ -570,7 +570,7 @@ test "wood is closed but for its foot, no leaf floats off its twig, and neither 
         for (q ++ n) |x| try std.testing.expect(std.math.isFinite(x));
         high = @max(high, q[1]);
     }
-    try std.testing.expectApproxEqAbs(5, high, 0.6);
+    try std.testing.expectApproxEqAbs(3, high, 0.6);
 
     // Corners less edges and with triangles come to 1 for a sheet with no hole in it: a limb that is open at its foot alone.
     const Edge = [2][3]u32;
@@ -593,7 +593,7 @@ test "wood is closed but for its foot, no leaf floats off its twig, and neither 
     // Two triangles walk the edge between them once each way.
     var it = edges.valueIterator();
     while (it.next()) |n| try std.testing.expect(@abs(n.*) <= 1);
-    try std.testing.expect(limbs.count() > 100);
+    try std.testing.expect(limbs.count() > 25);
     try std.testing.expectEqual(limbs.count(), corners.count() + wood.len - edges.count());
 
     const leaf_of = try pieces(gpa, m, 1);
@@ -614,7 +614,7 @@ test "wood is closed but for its foot, no leaf floats off its twig, and neither 
     while (all.next()) |g| try std.testing.expect(g.* < 0.008);
 
     try std.testing.expect(sheets.len <= 20 * gap.count());
-    try std.testing.expect(wood.len < 60000);
+    try std.testing.expect(wood.len < 20000);
 }
 
 test "what grows over a stone stands on it, apart, and where it faces up" {
