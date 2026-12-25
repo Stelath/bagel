@@ -1,16 +1,22 @@
 //! A film of seventy-odd short shots, each a small scene of its own, played live (README.md). Space stops and starts it,
-//! the arrows go a shot back or on; `--view N` is shot N, from 1000 on the film's frame N - 1000, `--film FRAME` starts there and steps a frame a picture.
+//! the arrows go a shot back or on; `--view N` is shot N, from 1000 on the film's frame N - 1000, `--film FRAME` starts there and steps a frame a picture,
+//! with `--run-up N` after N pictures of the way there, in which snow gets into the air.
 const std = @import("std");
 const bagel = @import("bagel");
 const shots = @import("shots.zig");
 const Stage = @import("stage.zig").Stage;
 const camera = @import("camera.zig");
+const snow = @import("snow.zig");
 
 /// The film's frame, and whether time runs.
 var frame: f32 = 0;
 var runs = true;
 /// Set by `--film`: every update is a frame.
 var stepped = false;
+/// Frames of `--run-up` still to go.
+var early: f32 = 0;
+/// Whether loose snow lies about.
+var snowed = false;
 
 var showing: ?usize = null;
 var stage: *Stage = undefined;
@@ -22,6 +28,10 @@ const turns align(4) = @embedFile("turns").*;
 
 /// Called by the entry point for an option that is not the engine's own.
 pub fn option(name: []const u8, value: []const u8) !bool {
+    if (std.mem.eql(u8, name, "--run-up")) {
+        early = try std.fmt.parseFloat(f32, value);
+        return true;
+    }
     if (!std.mem.eql(u8, name, "--film")) return false;
     frame = try std.fmt.parseFloat(f32, value);
     stepped = true;
@@ -36,6 +46,7 @@ pub fn init(app: *bagel.App) !void {
     // The voxels that stand in for what is small know nothing of a finish, such as snow, and make a car a bush.
     app.setEffects(.{ .shadows = true, .soft_shadows = true, .voxel_switch_px = 3 });
     app.camera.near = 0.03;
+    try app.drawGrains(&snow.grains);
 }
 
 fn once(in: *const bagel.Input, key: bagel.Key) bool {
@@ -56,7 +67,9 @@ pub fn update(app: *bagel.App, dt: f32) !void {
     if (once(&app.input, .left)) frame = @floatFromInt(shots.all[now -| 1].from);
     if (stepped) {
         app.frame_seconds = 1.0 / shots.rate;
-        if (dt > 0) frame += 1;
+        if (dt > 0) {
+            if (early > 0) early -= 1 else frame += 1;
+        }
     } else if (runs) frame += dt * shots.rate;
     // The benchmark of a shot is of that shot alone.
     if (app.bench_view) |v| if (v < shots.all.len and shots.at(frame) != v) {
@@ -80,12 +93,22 @@ fn show(app: *bagel.App) !void {
         try app.setSea(s.sea);
         app.error_px = 1 - 0.7 * s.shot.bend; // the lens draws the middle that much larger
         app.renderer.gi.enabled = s.bounce;
+        if (snowed and !s.snows) {
+            app.setSolids(&.{});
+            // shortcut: far under everything; until the engine can take a pack away.
+            try snow.lay(s, struct {
+                pub fn at(_: @This(), _: f32, _: f32) f32 {
+                    return -5000;
+                }
+            }{});
+        }
+        snowed = s.snows;
         app.cameraCut();
         showing = i;
     }
     app.environment = stage.environment;
     app.environment.lamps = stage.lamps;
-    try stage.show(frame - @as(f32, @floatFromInt(from)));
+    try stage.show(frame - @as(f32, @floatFromInt(from)) - early);
 }
 
 fn build(app: *bagel.App, i: usize) !*Stage {

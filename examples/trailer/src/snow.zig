@@ -158,6 +158,38 @@ fn firs(s: *Stage, spot: Spot, size: enum { young, tall }, count: i32, x: f32, z
 /// Snow thrown up by something at `from` of the way the camera goes: lumps that fly `way` metres a frame, give or take
 /// `wide`, for as long as they fall. It starts before the shot, so that some is in the air.
 /// shortcut: lumps alone, no dust that hangs and fills the picture; when the engine has powder, use that.
+/// What flies off loose snow: dust that hangs in the air, powder, clods.
+pub const grains = [_]bagel.GrainKind{
+    .{ .count = 160_000, .colour = .{ 0.95, 0.97, 0.99 }, .density = 700, .forward = 0.5, .many = 16000, .apart = .{ 0.015, 0.06 }, .bounce = 0, .friction = 0.8, .flies = 4, .lies = 0 },
+    .{ .count = 700_000, .colour = .{ 0.93, 0.95, 0.97 }, .density = 700, .forward = 0.6, .glint = 1, .bounce = 0.05, .friction = 0.7, .flies = 5, .lies = 0 },
+    .{ .count = 60_000, .colour = .{ 0.88, 0.9, 0.93 }, .density = 280, .forward = 0.05, .bounce = 0.12, .friction = 0.62, .flies = 5, .lies = 6 },
+};
+const sizes = [_][2]f32{ .{ 0.00004, 0.0002 }, .{ 0.0004, 0.003 }, .{ 0.007, 0.035 } };
+/// How much higher loose snow lies than the snow it is laid on.
+const loose = 0.35;
+const pack_side = 257;
+const pack_wide = 64.0;
+
+/// Loose snow as high as `at` over the 64 m square about x = 0, z = -10. Always as many heights, so that it stays in the same memory.
+pub fn lay(s: *Stage, at: anytype) !void {
+    const heights = try s.a.alloc(f32, pack_side * pack_side);
+    const step = pack_wide / @as(f32, pack_side - 1);
+    for (heights, 0..) |*h, i| h.* = at.at(@as(f32, @floatFromInt(i % pack_side)) * step - pack_wide / 2, @as(f32, @floatFromInt(i / pack_side)) * step - pack_wide / 2 - 10);
+    try s.app.layPack(.{ .corner = .{ -pack_wide / 2, -pack_wide / 2 - 10 }, .spacing = step, .size = @splat(pack_side), .heights = heights, .deep = loose - 0.02, .colour = .{ 0.86, 0.88, 0.9 }, .uneven = 0.004, .stands = 4, .flies = &.{
+        .{ .kind = 0, .part = 0.008, .size = sizes[0] },
+        .{ .kind = 1, .part = 0.12, .size = sizes[1] },
+        .{ .kind = 2, .part = 0.2, .size = sizes[2] },
+    } });
+}
+
+/// Loose snow over what lies there already, sunk into it towards its rim.
+const Loose = struct {
+    spot: Spot,
+    pub fn at(l: Loose, x: f32, z: f32) f32 {
+        return l.spot.height(x, z) - 0.1 + (loose + 0.1) * smooth(30, 22, @abs(x)) * smooth(30, 24, @abs(z + 10));
+    }
+};
+
 const Thrown = struct { from: V, way: V, wide: f32, size: f32, first: usize, count: usize, every: f32 };
 var thrown: [stage.shots]Thrown = undefined;
 
@@ -422,19 +454,50 @@ pub fn couloir(s: *Stage) !void {
     try kit.skier(s, .{ 0.012, 0.03, 0.02 }, .{ 0.25, 0.32, 0.16 }, kit.black, kit.black, .{ .{ -0.62, -0.5, -0.35 }, .{ 0.62, -0.5, -0.35 } });
 }
 
+/// What goes through the snow in `snowTow`, throwing it up on his left, between him and the sun.
+const Tow = struct {
+    /// Metres a frame.
+    const pace = 14.0 / 30.0;
+    var spot: Spot = undefined;
+    var last: f32 = 0;
+
+    fn on(x: f32, z: f32) V {
+        return .{ x, spot.height(x, z) + loose, z };
+    }
+    fn move(s: *Stage, t: f32) !void {
+        const frames = std.math.clamp(t - last, 0, 2);
+        last = t;
+        const z = -pace * t;
+        const way: V = .{ 0, 0, -30 * pace };
+        // A blade that sheds to the left, as far ahead as loose snow gives way, and the tube he sits on.
+        s.app.setSolids(&.{
+            .{ .at = on(-2.4, z - 8.5) + V{ 0, 0.03, 0 }, .half = .{ 0.5, 0.15, 0.05 }, .turn = turned(-35, 0, 0), .velocity = way },
+            .{ .at = on(0, z - 0.9) + V{ 0, 0.02, 0 }, .half = .{ 0.4, 0.09, 0.5 }, .velocity = way },
+        });
+        // Beyond that the same is thrown from the air, by the machine that tows.
+        for ([_]f32{ 1400, 7000, 90 }, 0..) |many, kind| s.app.throwGrains(.{ .kind = @intCast(kind), .count = @intFromFloat(many * frames), .at = on(-2.6, z - 24), .along = .{ 0.4, 0, 0.3 }, .round = 0.15, .moved = .{ 0, 0, -pace * frames }, .velocity = .{ -2.5, 6.5, -6 }, .scatter = 2.5, .size = sizes[kind], .uneven = 0.8 });
+    }
+};
+
 // Towed over a snowfield, the cloud his runners throw up standing between him and the sun.
 pub fn snowTow(s: *Stage) !void {
     s.sun(-32, 24, .clear);
     if (try alps(s, -2076, 3450 + 62, 20)) |spot| {
-        try spot.over(s, 11, 3, 0.95, .{ .pitch = -3 }, struct {
-            fn at(f: f32) [2]f32 {
-                return .{ 0, -14 * f / 30 };
-            }
-        }.at);
+        const keys = try s.a.alloc(stage.Key, 32);
+        for (keys, 0..) |*k, i| {
+            const f = 3 * @as(f32, @floatFromInt(i)) - 60;
+            const z = -Tow.pace * f;
+            k.* = .{ .frame = f, .at = .{ 0, spot.height(0, z) + loose + 0.95, z }, .pitch = -3 };
+        }
+        s.keys = keys;
+        try lay(s, Loose{ .spot = spot });
+        s.snows = true;
+        Tow.spot = spot;
+        Tow.last = -std.math.inf(f32);
+        s.move = Tow.move;
+        s.bounce = true;
         _ = try wears(s, .pine, null, 0);
         s.lean = turned(0, 48, 0); // he sits, his legs ahead of him
-        // What the runners throw up on the left, between him and the sun.
-        try throws(s, .{ -1.6, -0.6, -3.5 }, .{ -0.05, 0.10, -0.10 }, 0.17, 0.05, 1200);
         try tube(s);
         return;
     }

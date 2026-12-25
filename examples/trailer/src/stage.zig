@@ -192,6 +192,8 @@ pub const Stage = struct {
     sea: ?bagel.WorldSea = null,
     lamps: []const bagel.Lamp = &.{},
     /// Whether the light that comes off things lights others.
+    /// It has loose snow of its own.
+    snows: bool = false,
     bounce: bool = true,
     /// Moves what moves, by frames into the shot.
     move: ?*const fn (*Stage, f32) anyerror!void = null,
