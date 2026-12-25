@@ -12,17 +12,17 @@ Texture2D<float4> body;
 Texture2D<float4> far;
 
 /// What one metre of the thickest spray dims.
-static const float THICK=0.3;
+static const float THICK=0.16;
 
 /// The spray at `p`: how much of it there is in the grid's cells, with its edges worn into billows that go with it.
 float spray(float3 p,float3 drift) {
     float3 uv=airUv(b,p);
     if(any(uv<0) || any(uv>1)) return 0;
-    float body=saturate(3.2*light.SampleLevel(linearClamp,uv,0).x);
+    float body=saturate(2.6*light.SampleLevel(linearClamp,uv,0).x);
     if(body<0.01) return 0;
     float3 q=p+drift;
-    float lumps=0.56*billow(q/47)+0.30*billow(q.zxy/19)+0.14*billow(q.yzx/7.3);
-    return saturate((body-0.85*(1-lumps))/0.65);
+    float lumps=0.7*billow(q/61)+0.3*billow(q.zxy/23);
+    return saturate((body-0.7*(1-lumps))/0.8);
 }
 
 [shader("vertex")]
@@ -47,21 +47,22 @@ float4 fs_main(float4 screen:SV_Position):SV_Target {
     float tr=1;
     float3 total=0;
     float3 drift=float3(-0.82,3.8,0.57)*b.pool.z;
-    float3 sunlight=sky.sun_illuminance.rgb/PI, ambient=0.8*skyIrradiance(float3(0,1,0))/PI+0.06*sunlight;
+    // From all about: the sky, and what the pool and the falls throw back of the sun.
+    float3 sunlight=sky.sun_illuminance.rgb/PI, ambient=1.15*skyIrradiance(float3(0,1,0))/PI+float3(0.02,0.05,0.05)*sunlight;
     [loop] for(float distance=j*step;distance<end && tr>0.01;distance+=step) {
         float3 p=origin+distance*ray;
         float here=spray(p,drift);
         if(here<0.003) continue;
         float4 data=light.SampleLevel(linearClamp,airUv(b,p),0);
         // Its own billows dim the sun first, then the bank as the grid has it.
-        float shade=THICK*(1.2*here+2.5*spray(p+2.5*b.sun.xyz,drift)+4*spray(p+7*b.sun.xyz,drift)+0.5*data.y);
-        float above=THICK*4*spray(p+float3(0,4,0),drift);
+        float shade=THICK*(2*here+5*spray(p+4*b.sun.xyz,drift)+9*spray(p+12*b.sun.xyz,drift)+0.4*data.y);
+        float above=THICK*12*spray(p+float3(0,8,0),drift);
         float3 lit=0;
-        float share=0.24, through=1;
+        float share=0.26, through=1;
         [unroll] for(int k=0;k<4;k++) {
             lit+=share*(sunlight*exp(-through*shade)+ambient*exp(-through*above));
             // Spray takes next to nothing of the light it throws on, so that much of it comes through a deep bank.
-            share*=0.75; through*=0.3;
+            share*=0.6; through*=0.35;
         }
         float alpha=1-exp(-THICK*here*step);
         total+=tr*alpha*lit;
@@ -70,6 +71,6 @@ float4 fs_main(float4 screen:SV_Position):SV_Target {
     // Diffuse spray carried clear of the ring still veils distant reflections.
     float low=saturate(-ray.y)*min(end,100);
     float veil=1-exp(-0.003*low);
-    total+=tr*veil*(0.3*sunlight+ambient);
+    total+=tr*veil*(0.1*sunlight+ambient);
     return float4(total,tr*(1-veil));
 }
