@@ -152,6 +152,8 @@ pub fn build(b: *std.Build) void {
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "bake-test", .root_module = tool })).step);
     const material = b.createModule(.{ .root_source_file = b.path("tools/material/material.zig"), .target = b.graph.host, .imports = &.{.{ .name = "baked", .module = baked }} });
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "material-test", .root_module = material })).step);
+    const person = b.createModule(.{ .root_source_file = b.path("tools/person/person.zig"), .target = b.graph.host, .imports = &.{.{ .name = "material", .module = material }} });
+    step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "person-test", .root_module = person })).step);
     // Every pass that calls a part, with a package in place of each: one surface for near and far, two airs at once.
     const packaged = partsModule(b, &.{ cel, lamps, haze, dust }, .{ .air = .stack });
     for (std.enums.values(Gpu)) |gpu| for ([_][]const u8{ "resolve", "canopy", "water", "falls", "glass" }) |name| {
@@ -262,6 +264,34 @@ pub fn makeMaterial(b: *std.Build, recipe: std.Build.LazyPath, texels: u32) Mate
     const run = b.addRunArtifact(tool);
     run.addArg(b.fmt("{d}", .{texels}));
     return .{ .folder = run.addOutputDirectoryArg("material") };
+}
+
+/// Runs tools/person on the build machine for `look`, a Zig file of the project's own that describes somebody invented
+/// (tools/person/person.zig), and returns that person as a mesh called `name`, the face's textures `texels` a side. `model` is
+/// the folder with the files of the head model, which the project has to fetch: docs/people.md.
+pub fn makePerson(b: *std.Build, name: []const u8, look: std.Build.LazyPath, model: std.Build.LazyPath, texels: u32) MeshSource {
+    const engine = b.dependencyFromBuildZig(@This(), .{}).builder;
+    const kit = materialModuleOf(b, engine);
+    const person = b.createModule(.{ .root_source_file = engine.path("tools/person/person.zig"), .imports = &.{.{ .name = "material", .module = kit }} });
+    const tool = b.addExecutable(.{ .name = "person", .root_module = b.createModule(.{
+        .root_source_file = engine.path("tools/person/main.zig"),
+        .target = b.graph.host,
+        .optimize = .ReleaseSafe,
+        .imports = &.{
+            .{ .name = "baked", .module = kit.import_table.get("baked").? },
+            .{ .name = "material", .module = kit },
+            .{ .name = "person", .module = person },
+            .{ .name = "look", .module = b.createModule(.{ .root_source_file = look, .imports = &.{.{ .name = "person", .module = person }} }) },
+        },
+    }) });
+    const run = b.addRunArtifact(tool);
+    run.addDirectoryArg(model);
+    run.addArg(b.fmt("{d}", .{texels}));
+    const made = run.addOutputDirectoryArg(name);
+    var worn: std.ArrayList(MeshSource.MaterialUse) = .empty;
+    for ([_][]const u8{ "face", "body", "eyes", "hair" }) |m| worn.append(b.allocator, .{ .material = m, .textures = .{ .folder = made.path(b, m) } }) catch @panic("OOM");
+    worn.append(b.allocator, .{ .material = "shirt", .textures = makeMaterial(b, engine.path("tools/person/jersey.zig"), 1024) }) catch @panic("OOM");
+    return .{ .name = name, .source = made.path(b, "person.gltf"), .materials = worn.items };
 }
 
 /// The module a recipe imports as `material`, for a tool of the project's own that runs one, as to give a mesh the

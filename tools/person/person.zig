@@ -1,0 +1,82 @@
+//! Invented people from a few numbers and a seed. A person is a Zig file of the project's own:
+//!
+//!     const person = @import("person");
+//!     pub const look: person.Look = .{ .seed = 7, .sex = 1, .age = 38, .skin = .{ .melanin = 0.4 } };
+//!
+//! `bagel.makePerson` makes a mesh of it. Nobody real is behind one: the seed draws from what a model of thousands of heads
+//! has learned about how faces differ.
+
+const std = @import("std");
+pub const vec = @import("vec.zig");
+pub const model = @import("model.zig");
+pub const surface = @import("surface.zig");
+pub const skin = @import("skin.zig");
+pub const eye = @import("eye.zig");
+pub const hair = @import("hair.zig");
+
+pub const Look = struct {
+    /// Which of all the people with these numbers.
+    seed: u64,
+    /// 0 a woman's face, 1 a man's.
+    sex: f32 = 0.5,
+    /// How much of each group of faces the model knows by these names; any mix.
+    ancestry: struct { middle_eastern: f32 = 0, asian: f32 = 0, white: f32 = 0, black: f32 = 0 } = .{ .middle_eastern = 1, .asian = 1, .white = 1, .black = 1 },
+    /// Years, 18 or more.
+    age: f32 = 35,
+    /// 0 for the middle face of its kind, 1 for as far from it as people are.
+    character: f32 = 1,
+    skin: Skin = .{},
+    eyes: Eyes = .{},
+    hair: Hair = .{},
+
+    pub const Skin = struct {
+        /// 0.1 very pale, 0.35 light, 0.9 olive, 1.5 brown, 2.5 dark.
+        melanin: f32 = 0.5,
+        /// 1 is usual, for these four too.
+        blush: f32 = 1,
+        uneven: f32 = 1,
+        pores: f32 = 1,
+        oil: f32 = 0.7,
+        /// 0 to 1.
+        freckles: f32 = 0,
+    };
+    pub const Eyes = struct {
+        /// The middle of the iris and its rim, linear.
+        inner: [3]f32 = .{ 0.20, 0.10, 0.035 },
+        outer: [3]f32 = .{ 0.10, 0.052, 0.022 },
+        /// Metres.
+        pupil: f32 = 0.0017,
+    };
+    pub const Hair = struct {
+        /// 0 white, 0.3 blond, 1 brown, 3 black.
+        melanin: f32 = 1.5,
+        /// 0 to 1.
+        red: f32 = 0.1,
+        /// Metres, on top; the sides are cut to `sides` of it.
+        length: f32 = 0.035,
+        sides: f32 = 0.35,
+        /// How much of a beard shows on the shaved face, 0 to 1.
+        beard: f32 = 0,
+        /// The share of hairs gone grey.
+        grey: f32 = 0,
+
+        /// Its colour, by what two pigments leave of light on its way through (d'Eon et al. 2011's absorption).
+        pub fn tint(h: Hair) vec.V {
+            const dark = vec.V{ 0.419, 0.697, 1.37 } * vec.splat(h.melanin * (1 - 0.7 * h.red));
+            const red = vec.V{ 0.187, 0.4, 1.05 } * vec.splat(h.melanin * h.red * 2);
+            const s = @sqrt(dark + red);
+            // Chiang et al. 2016's fit from absorption to colour, for rough hair.
+            const c = s / vec.splat(5.969 - 0.215 * 0.3 + 2.532 * 0.09 - 10.73 * 0.027 + 5.574 * 0.0081);
+            return @exp(-c * vec.splat(5.2));
+        }
+    };
+
+    pub fn valid(l: Look) bool {
+        const a = l.ancestry;
+        return l.age >= 18 and l.age <= 100 and l.sex >= 0 and l.sex <= 1 and a.middle_eastern + a.asian + a.white + a.black > 0 and l.hair.length >= 0 and l.hair.length <= 0.12;
+    }
+};
+
+test {
+    _ = .{ vec, model, surface, skin, eye, hair };
+}
