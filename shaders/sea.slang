@@ -30,13 +30,17 @@ Texture2D<float4> live_flow;
 Texture2D<float4> live_way;
 Texture2D<float4> live_nets;
 Texture2D<float4> live_foam; // shaders/livelay.slang's
+Texture2D<float4> speckle; // four channels of chance, NOISE_SIDE texels a side
 Texture2D<float2> sea_moved; // shaders/seagrid.slang's: metres along x and z the live water is drawn from where it is
 
 /// The share of a wave a pixel's footprint leaves: exp(-FILTER radians^2 across it), a Gaussian about half a pixel wide.
 static const float FILTER = 0.035;
 /// The film's glint: its GGX alpha while it is whole, and once it has sunk in between the grains.
-static const float FILM_ALPHA = 0.045;
+static const float FILM_ALPHA = 0.03;
 static const float SUNK_ALPHA = 0.3;
+/// Metres a second the film runs back down the beach, and for how many seconds its ripples are followed before new ones take over.
+static const float FILM_RUNS = 0.25;
+static const float FILM_LASTS = 1.6;
 /// Tiled waves the grid cannot carry are met by a march along the view ray in this many steps: at the shore's angles the
 /// eye sees only crests, each hiding the trough behind it. Past RELIEF_END metres they are under a pixel.
 static const uint RELIEF_STEPS = 9;
@@ -46,8 +50,9 @@ static const float FAR_GROUPS = 1.2;
 /// Slope variance and area, in square metres, of one of the ripples' facets that flash in the sun.
 static const float FACET_SPREAD = 0.0012;
 static const float FACET_AREA = 0.000025;
-/// Metres across the cells of the foam's net.
-static const float3 NET_CELL = float3(0.21, 0.075, 0.024);
+static const float NOISE_SIDE = 256;
+/// Metres across the cells of the foam's net, one hole in each.
+static const float3 NET_CELL = float3(0.34, 0.13, 0.045);
 /// Metres from the eye past which reflections are the sky's alone.
 static const float TRACE_END = 160;
 
@@ -141,38 +146,66 @@ float foamAmount(float breaker, float ring, float behind) {
     return saturate(max(max(breaker, 0.5 * ring) * sea.grid.w, edge));
 }
 
+/// Three numbers from one hash, in steps of 1/256 but the last.
+float3 threeOf(int2 c, uint salt) {
+    return frac(hashCell(c, 4096, salt) * float3(1, 256, 65536));
+}
+
+/// Four channels of smooth noise, 1 a cell, at the price of one look: worked out, foam's took 2 ms at 2560x1440 on an RTX 5060.
+float4 noises(float2 p) {
+    float2 i = floor(p);
+    float2 f = p - i;
+    return speckle.SampleLevel(band_sampler, (i + f * f * (3 - 2 * f) + 0.5) / NOISE_SIDE, 0);
+}
+
 /// The threads that foam gathers in, as drawn at `rest`: `x` how much of it is there for its share here, `y` the shade of the
 /// creases between heaps, `zw` how it leans. `closed` is how far it has closed to a sheet, `fine` how much of each size of
-/// thread a pixel can show. The edges of cells of three sizes, thick and thin.
+/// thread a pixel can show. A sheet with round holes of many sizes, which grow and run into one another as the foam thins.
 float4 net(float2 rest, float closed, float3 fine) {
-    float2 bend = float2(valueNoise(rest / 0.19, 4096, 87), valueNoise(rest / 0.19, 4096, 88)) - 0.5 + 0.5 * (float2(valueNoise(rest / 0.06, 4096, 89), valueNoise(rest / 0.06, 4096, 97)) - 0.5);
-    float uneven = smoothstep(0.25, 0.75, valueNoise(rest / 0.33, 4096, 98));
+    float2 bend = noises(rest / 0.19).xy - 0.5 + 0.5 * (noises(rest / 0.06).zw - 0.5);
+    // Here the wide holes are the many, a step on the small ones.
+    float wide = smoothstep(0.3, 0.7, noises(rest / 0.7).x);
+    float3 much = float3(lerp(0.5, 1.15, wide), lerp(0.95, 0.75, wide), lerp(1.3, 0.95, wide)) * lerp(1.35, float3(0.5, 0.6, 0.75), closed);
     float4 o = float4(1, 1, 0, 0);
     [unroll] for (uint i = 0; i < 3; i++) {
         if (fine[i] <= 0) continue;
-        float2 q = rest / NET_CELL[i] + bend * (i == 0 ? 0.5 : 1.1);
+        float2 q = rest / NET_CELL[i] + bend * (i == 0 ? 0.6 : 1);
         int2 at = int2(floor(q - 0.5));
-        float near = 9;
-        float next = 9;
+        float wall = 9;
         float2 way = 0;
-        // Their middles keep off the cells' edges, so the four nearest cells hold the two nearest.
         [unroll] for (int c = 0; c < 4; c++) {
             int2 cell = at + int2(c & 1, c >> 1);
-            float2 off = q - float2(cell) - 0.5 - 0.62 * (float2(hashCell(cell, 4096, 75 + 3 * i), hashCell(cell, 4096, 76 + 3 * i)) - 0.5);
-            // No two bubbles are of a size, so their walls are curved.
-            float d = length(off) * lerp(0.8, 1.25, hashCell(cell, 4096, 77 + 3 * i));
-            if (d < near) {
-                next = near;
-                near = d;
+            float3 lot = threeOf(cell, 75 + i);
+            float2 off = q - float2(cell) - 0.5 - 0.5 * (lot.xy - 0.5);
+            float size = lot.z;
+            float from = length(off) - much[i] * lerp(0.1, 0.62, size * size);
+            if (from < wall) {
+                wall = from;
                 way = off;
-            } else next = min(next, d);
+            }
         }
-        float thread = exp(-(next - near) * (next - near) / lerp(0.02, 0.09, uneven)) * lerp(0.5, 1, uneven);
-        o.x *= lerp(1, lerp(lerp(0.3, 0.75, closed), 1.9, thread), fine[i]);
-        o.zw += fine[i] * lerp(0.5, 0.65, closed) * way;
-        o.y *= 1 - 0.22 * fine[i] * closed * (1 - smoothstep(0, 0.35, next - near));
+        // Between two holes a wall is thin, or gone where they have run into one; where three meet it is thick.
+        float stands = smoothstep(0, 0.14, wall);
+        o.x *= lerp(lerp(0.6, 0.9, closed), lerp(0.05, 1.12, stands), fine[i]);
+        o.y *= lerp(1, lerp(0.72, 1.1, smoothstep(0.02, 0.35, wall)), fine[i]);
+        o.zw += fine[i] * 0.6 * (1 - smoothstep(0.05, 0.3, wall)) * way;
     }
     return o;
+}
+
+/// How much of `rest` a raft of loose bubbles covers where `much` foam lies: all of its middle, ever fewer bubbles outwards.
+/// `seen` is 1 where a pixel shows single bubbles.
+float raft(float2 rest, float much, float seen) {
+    float2 bent = rest + 0.02 * noises(rest / 0.07).xy;
+    float2 fine = noises(rest / 0.0065).xy;
+    float grain = 0.35 * noises(bent / 0.05).z + 0.35 * noises(bent / 0.017).w + 0.3 * fine.x;
+    float held = smoothstep(0.58, 0.8, lerp(0.5, grain, seen) + 0.42 * saturate(much / 1.3));
+    return held * lerp(0.35, 1.1, saturate(much / 1.6)) * lerp(1, lerp(0.4, 1.6, fine.y), seen);
+}
+
+/// How high whitewater is heaped at `rest`, 0 to 1.
+float heaps(float2 rest, float seen) {
+    return 0.35 * noises(rest / 0.43).x + 0.35 * noises(rest / 0.15).y + 0.3 * lerp(0.5, noises(rest / 0.05).z, seen);
 }
 
 /// The live water's foam at `p`, `deep` metres over the ground, seen along `to` by a pixel that covers `pixel` metres across
@@ -183,28 +216,67 @@ Foam foamLaid(float2 p, float deep, float2 to, float pixel, float along) {
     Foam o = { 0, 0, 1 };
     if (live.lively == 0) return o;
     float2 found = 0;
-    [unroll] for (int i = 0; i < 4; i++) found += 0.25 * live_foam.SampleLevel(sky_sampler, uv + to * (along * (float(i) - 1.5) / 4 / side), 0).rg;
-    if (found.r < 0.004) return o;
+    float4 ways = live_nets.SampleLevel(sky_sampler, uv, 0);
+    float first = netShare(live.shore.x, noises(p / 1.7).x);
+    // Foam is drawn out along the way it drifts.
+    float2 drawn_out = lerp(ways.zw, ways.xy, first);
+    drawn_out *= 0.16 / max(length(drawn_out), 0.4);
+    [unroll] for (int i = 0; i < 4; i++) found += 0.25 * live_foam.SampleLevel(sky_sampler, uv + (to * (along * (float(i) - 1.5) / 4) + drawn_out * (float(i ^ 1) - 1.5) / 4) / side, 0).rg;
+    // Behind the lip the water itself is white, until its bubbles have come up and the flecks are what is left.
+    float white = smoothstep(0.15, 0.9, live_way.SampleLevel(sky_sampler, uv, 0).b);
+    if (max(found.g, white) < 0.004) return o;
+    float seen = 1 - smoothstep(0.012, 0.04, sqrt(pixel * along));
+    float lit = 1;
+    // So is it where a front has pushed a bank of it together: that swells and thins, and is broken through.
+    float bank = smoothstep(1.5, 4, found.g);
+    if (max(white, bank) > 0) {
+        float2 sun = sky.sun_direction.xz * (0.05 / max(length(sky.sun_direction.xz), 0.2));
+        float2 high = 0; // here, and a hand towards the sun
+        if (first > 0) high += first * float2(heaps(p - ways.xy, seen), heaps(p - ways.xy + sun, seen));
+        if (first < 1) high += (1 - first) * float2(heaps(p - ways.zw, seen), heaps(p - ways.zw + sun, seen));
+        float heaped = high.x;
+        found.g = found.g * lerp(1, lerp(0.05, 1.1, smoothstep(0.36, 0.62, heaped)), bank) + 2.2 * white * smoothstep(0.38, 0.72, heaped + 0.12 * white);
+        lit = lerp(1, clamp(0.55 + 0.7 * heaped + 1.6 * (heaped - high.y), 0.4, 1.2), max(white, bank));
+    }
     // The front of a wash carries it in lobes, with next to none between.
-    float lobes = lerp(0.1, 1.6, smoothstep(0.35, 0.65, 0.65 * valueNoise(p / 0.9, 4096, 111) + 0.35 * valueNoise(p / 0.23, 4096, 112)));
+    float lobes = lerp(0.1, 1.6, smoothstep(0.35, 0.65, 0.65 * noises(p / 0.9).y + 0.35 * noises(p / 0.23).z));
     found.g *= lerp(lobes, 1, smoothstep(0.02, 0.08, deep));
     float much = found.g * smoothstep(0.1, 1, found.g); // lone flecks are a bubble or two
-    float closed = smoothstep(1, 4, found.g);
+    float closed = smoothstep(0.3, 2.6, found.g);
+    // Towards a patch's edge its holes grow till the walls break; the walls themselves stay white.
+    much = lerp(much, lerp(1, 1.7, closed) * smoothstep(0.08, 0.45, found.g), 0.7);
+    // A net wants foam a few of its cells across, and enough of it: a smaller patch, or what is left of a net, is a raft of bubbles.
+    float broad = max(smoothstep(0.4, 1.2, found.g), white);
+    if (broad > white) {
+        float round_about = 0;
+        [unroll] for (int n = 0; n < 4; n++) round_about += 0.25 * min(live_foam.SampleLevel(sky_sampler, uv + 0.28 * float2(n < 2 ? n * 2 - 1 : 0, n < 2 ? 0 : n * 2 - 5) / side, 0).g, 1.5);
+        broad = max(broad * smoothstep(0.25, 0.8, round_about), white);
+    }
+    float loose = 0;
+    if (broad < 1 && first > 0) loose += first * raft(p - ways.xy, found.g, seen);
+    if (broad < 1 && first < 1) loose += (1 - first) * raft(p - ways.zw, found.g, seen);
     float3 fine = 1 - smoothstep(0.15, 0.5, sqrt(pixel * along) / NET_CELL);
     float4 drawn = float4(1, 1, 0, 0);
-    if (fine.x > 0) {
-        float4 ways = live_nets.SampleLevel(sky_sampler, uv, 0);
-        float first = netShare(live.shore.x, valueNoise(p / 1.7, 4096, 98));
+    if (fine.x > 0 && broad > 0) {
         float4 a = first > 0 ? net(p - ways.xy, closed, fine) : 0;
         float4 b = first < 1 ? net(p - ways.zw, closed, fine) : 0;
         drawn = lerp(b, a, first);
         // Bubbles of a few millimetres, no two alike.
-        float bubbles = 1 - smoothstep(0.003, 0.009, pixel);
-        if (bubbles > 0) drawn.x *= lerp(1, lerp(0.5, 1.5, valueNoise((p - (first > 0.5 ? ways.xy : ways.zw)) / 0.007, 4096, 99)), bubbles);
+        float bubbles = 1 - smoothstep(0.004, 0.011, pixel);
+        if (bubbles > 0) {
+            float2 rest = p - (first > 0.5 ? ways.xy : ways.zw);
+            float froth = smoothstep(0.25, 0.75, 0.4 * noises(rest / 0.011).x + 0.6 * noises(rest / 0.026).y);
+            drawn.x *= lerp(1, lerp(0.25, 1.75, froth), bubbles);
+            drawn.y *= lerp(1, lerp(0.55, 1.35, froth), bubbles);
+        }
     }
-    much *= drawn.x;
+    much = lerp(loose, much * drawn.x, broad);
+    drawn = lerp(float4(1, 1, 0, 0), drawn, broad);
     o.cover = 1 - exp(-1.4 * much);
-    o.thick = lerp(0.45, 1.1, 1 - exp(-0.5 * much)) * drawn.y;
+    // It stands the higher the more of it there is, and a low sun leaves the side of a raft that looks away from it in shade.
+    float2 sunward = sky.sun_direction.xz * (0.07 / max(length(sky.sun_direction.xz), 0.2));
+    float before_sun = live_foam.SampleLevel(sky_sampler, uv + sunward / side, 0).g - found.g;
+    o.thick = lerp(0.35, 1.15, 1 - exp(-0.5 * much)) * drawn.y * lerp(1, 0.6, saturate(0.45 * before_sun)) * lit;
     o.lean = drawn.zw;
     float texel = 1.0 / float(live.foam_side);
     float near = 1 - smoothstep(0.4, 1.2, pixel / (side * texel));
@@ -615,11 +687,11 @@ float4 wetted(float2 at, float4 c, float3 q) {
     if (share > 0) {
         float2 at_live = liveUv(live, q.xz);
         // Its edge is ragged, not the cells' steps.
-        float2 off = 1.5 * (float2(valueNoise(q.xz / 0.21, 4096, 103), valueNoise(q.xz / 0.21, 4096, 104)) - 0.5);
+        float2 off = 2.4 * (noises(q.xz / 0.6).xy - 0.5) + 0.8 * (noises(q.xz / 0.13).zw - 0.5);
         float4 flow = 0;
         [unroll] for (int i = 0; i < 4; i++) flow += 0.25 * live_flow.SampleLevel(sky_sampler, at_live + (off + float2(i & 1, i >> 1) * 1.6 - 0.8) / float(live.side), 0);
         left = lerp(left, flow.b, share);
-        damp = lerp(damp, flow.a, share);
+        damp = max(damp, share * flow.a);
     }
     float3 v = normalize(view.eye.xyz - q);
     float3 bg = soaked(c.rgb, q, damp);
@@ -655,19 +727,32 @@ float4 wetted(float2 at, float4 c, float3 q) {
     float2 crest = float2(line, dot(q.xz, float2(0.8, 0.6)) / 0.6);
     float ripple = valueNoise(crest, 4096, 103) - 0.5;
     float hollow = 0.6 * valueNoise(bent * 0.55 + 31, 4096, 104) + 0.4 * lerp(0.5, valueNoise(crest + float2(0.5, 0), 4096, 103), ripples);
-    float film = smoothstep(0.32, 0.4, left + 0.4 * (hollow - 0.5)) * (1 - dry) * (1 - smoothstep(0.05, 0.12, abs(h - ground)));
+    // It thins for some seconds, so its edge draws back down the beach after the water and leaves dark sand behind.
+    float film = smoothstep(0.42, 0.72, left + 0.3 * (hollow - 0.5)) * (1 - dry) * (1 - smoothstep(0.05, 0.12, abs(h - ground)));
     if (film > 0.01) {
         // What it mirrors is that of the level sheet: bent by the ripples, thin clouds and the steps to what stands near show as rings.
         float3 level = reflect(-v, normalize(float3(-fall.x, 1, -fall.y)));
         level = normalize(float3(level.x, max(level.y, 0.02), level.z));
-        // The sun's glints come off lumps of a few centimetres; those too small for the pixel make the film rougher.
-        float2 lumps = float2(1 - smoothstep(0.012, 0.035, covers), 1 - smoothstep(0.004, 0.012, covers)) * sea.grid.w;
-        fall += fall / steep * (0.13 * ripples * ripple) + 15 * seen * rim;
+        // While it is whole it is all but a mirror, and as it sinks it takes on the shape of what is under it.
+        float shaped = lerp(0.13, 0.045, smoothstep(0.3, 0.65, left));
+        // The sun's glints come off lumps of a centimetre or two, which run down the beach with it: two sets by turns, each new
+        // while the other shows. Those too small for the pixel make the film rougher.
+        float4 runs = 0;
+        float evens = 0;
+        [unroll] for (uint i = 0; i < 2; i++) {
+            float turn = frac(water.time / FILM_LASTS + 0.5 * float(i));
+            float shown = 1 - abs(2 * turn - 1);
+            float2 from = q.xz + fall / steep * FILM_RUNS * FILM_LASTS * (turn - 0.5) + 7.3 * float(i);
+            runs += shown * (float4(noises(from / 0.022).xy, noises(from / 0.008).zw) - 0.5);
+            evens += shown * shown;
+        }
+        runs *= shaped * rsqrt(evens);
+        float2 lumps = float2(1 - smoothstep(0.006, 0.016, covers), 1 - smoothstep(0.002, 0.006, covers)) * sea.grid.w;
+        fall += fall / steep * (shaped * ripples * ripple) + 15 * seen * rim;
         // Its share of the sky is the smooth sheet's, or it would be mottled.
         float fresnel = fresnelSchlick(saturate(dot(v, normalize(float3(-fall.x, 1, -fall.y)))), float3(0.02)).x * film;
-        fall += 0.13 * lumps.x * (float2(valueNoise(q.xz / 0.035 + bent, 4096, 105), valueNoise(q.xz / 0.035 + bent, 4096, 106)) - 0.5)
-            + 0.13 * lumps.y * (float2(valueNoise(q.xz / 0.012, 4096, 109), valueNoise(q.xz / 0.012, 4096, 110)) - 0.5);
-        float hidden = 0.0007 * (1 - ripples) + 0.0007 * (1 - lumps.x) + 0.0007 * (1 - lumps.y);
+        fall += lumps.x * runs.xy + lumps.y * runs.zw;
+        float hidden = 0.041 * shaped * shaped * (3 - ripples - lumps.x - lumps.y);
         float3 up = normalize(float3(-fall.x, 1, -fall.y));
         float cosine = saturate(dot(v, up));
         float3 reflected = skyDiffuse(level, false) * skyKept(q);
@@ -684,7 +769,7 @@ float4 wetted(float2 at, float4 c, float3 q) {
         float3 sun = sky.sun_illuminance.rgb * sunlit * facing;
         float3 mid = normalize(v + l);
         // Grains stand through it everywhere, and more as it sinks.
-        float sunk = lerp(SUNK_ALPHA, FILM_ALPHA, smoothstep(0.2, 0.7, left));
+        float sunk = lerp(SUNK_ALPHA, FILM_ALPHA, smoothstep(0.2, 0.55, left));
         float alpha = sqrt(sunk * sunk + 2 * hidden);
         float3 glint = distributionGGX(saturate(dot(mid, up)), alpha) * visibilitySmithGGX(max(cosine, 1e-3), facing, alpha) * fresnelSchlick(saturate(dot(v, mid)), float3(0.02)) * sun * film;
         // A thin line of foam at the water's edge, and what the water left lying.

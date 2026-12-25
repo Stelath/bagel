@@ -109,8 +109,8 @@ void cs_flecks(uint3 id : SV_DispatchThreadID) {
     drive = drive * stirred - 0.12 * saturate(crowd - 0.6) * press / max(length(press), 0.5);
     f.at += (flow + drive * wet) * dt;
     f.age += dt;
-    // A lone bubble bursts sooner than one among others, and on sand they all do.
-    f.life -= dt * lerp(2.2, 0.75, saturate(crowd)) * lerp(6, 1, wet);
+    // A lone bubble bursts sooner than one among others, and on sand all do a little.
+    f.life -= dt * lerp(2.2, 0.75, saturate(crowd)) * lerp(1.8, 1, wet);
     if (f.life <= 0) f.life = -1;
     flecks[id.x] = f;
     if (f.life <= 0) return;

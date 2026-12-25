@@ -220,6 +220,7 @@ pub const Sea = struct {
     uniform: gpu.Buffer,
     medium: gpu.Buffer,
     shore_map: gpu.Texture,
+    speckle: gpu.Texture,
     indices: gpu.Buffer,
     /// One `shared.DrawArgs`.
     args: gpu.Buffer,
@@ -237,7 +238,7 @@ pub const Sea = struct {
     fine_pipeline: gpu.RenderPipeline,
     bands_group: gpu.BindGroup,
 
-    const own_bindings = [_]gpu.Binding{ .uniform, .uniform, .uniform, .texture, .texture, .texture, .texture, .texture, .texture, .sampler, .uniform, .texture, .texture, .texture, .texture, .texture, .texture };
+    const own_bindings = [_]gpu.Binding{ .uniform, .uniform, .uniform, .texture, .texture, .texture, .texture, .texture, .texture, .sampler, .uniform, .texture, .texture, .texture, .texture, .texture, .texture, .texture };
 
     /// What the renderer keeps for it at the scene's size.
     pub const Target = struct {
@@ -290,6 +291,12 @@ pub const Sea = struct {
         const side: u32 = @intCast(mapSide(ground));
         const shore_map = try d.createTexture(.{ .width = side, .height = side, .format = .rgba16_float, .usage = .{ .sampled = true, .copy_dst = true } });
         try writeShoreMap(d, allocator, shore_map, ground, settings.level);
+        const speckle = try d.createTexture(.{ .width = speckle_side, .height = speckle_side, .format = .rgba8_unorm, .usage = .{ .sampled = true, .copy_dst = true } });
+        const chances = try allocator.alloc(u8, 4 * speckle_side * speckle_side);
+        defer allocator.free(chances);
+        var chance: std.Random.DefaultPrng = .init(1);
+        chance.random().bytes(chances);
+        d.writeTexture(speckle, 0, 0, chances);
         var band_pipelines: [2]gpu.RenderPipeline = undefined;
         inline for (&band_pipelines, .{ "", "_fine" }) |*p, suffix| p.* = try d.createRenderPipeline(.{
             .module = try d.createShaderModule(@embedFile("shaders/seabands" ++ suffix)),
@@ -314,6 +321,7 @@ pub const Sea = struct {
             .uniform = uniform,
             .medium = try d.createBuffer(.{ .size = @sizeOf(water.Uniform), .usage = .{ .uniform = true, .copy_dst = true } }),
             .shore_map = shore_map,
+            .speckle = speckle,
             .indices = indices,
             .args = args,
             .pipelines = pipelines,
@@ -357,7 +365,7 @@ pub const Sea = struct {
                 .{ .buffer = view },         .{ .buffer = self.medium },     .{ .buffer = self.uniform }, .{ .texture = scene },           .{ .texture = depth },
                 .{ .texture = grid },        .{ .texture = self.shore_map }, .{ .texture = self.bands },  .{ .texture = self.fine_bands }, .{ .sampler = self.bands_sampler },
                 .{ .buffer = live.uniform }, .{ .texture = live.shape },     .{ .texture = live.flow },   .{ .texture = live.way },        .{ .texture = live.nets },
-                .{ .texture = live.foam },   .{ .texture = moved },
+                .{ .texture = live.foam },   .{ .texture = self.speckle },   .{ .texture = moved },
             } ++ sky)),
         };
     }
@@ -462,6 +470,9 @@ pub const Sea = struct {
 fn mapSide(ground: format.Ground) usize {
     return @min(ground.n, map_side);
 }
+
+/// Texels a side of shaders/sea.slang's `speckle`, its NOISE_SIDE.
+const speckle_side = 256;
 
 /// What shaders/sea.slang's `shore_map` holds, over the whole of `ground`.
 fn writeShoreMap(d: *gpu.Device, allocator: std.mem.Allocator, map: gpu.Texture, ground: format.Ground, level: f32) !void {
