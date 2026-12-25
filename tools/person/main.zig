@@ -69,39 +69,43 @@ pub fn main(init: std.process.Init) !void {
     }
 
     var mesh: material.Mesh = .{ .gpa = gpa };
-    // Whatever they wear, a game can give a material for each.
-    for ([_][]const u8{ "shirt", "jacket", "trousers", "gloves" }) |name| try mesh.parts.append(gpa, .{ .material = name });
-    try add(&mesh, "face", face);
-    try add(&mesh, "body", rest);
-    const from_here = mesh.positions.items.len;
-    for (body.eyes, rims, [_]f32{ 1, -1 }) |e, rim, side| {
-        try person.eye.build(&mesh, "eyes", e, -0.03 * side, side);
-        try person.eye.tears(gpa, &mesh, "eyes", rim, side);
-        var inmost = rim[0];
-        for (rim) |p| {
-            if (@abs(p[0]) < @abs(inmost[0])) inmost = p;
+    // Whatever is shown and worn, a game can give a material for each.
+    for ([_][]const u8{ "face", "body", "eyes", "hair", "shirt", "jacket", "trousers", "gloves" }) |name| try mesh.parts.append(gpa, .{ .material = name });
+    if (look.shows != .body) {
+        try add(&mesh, "face", face);
+        const from_here = mesh.positions.items.len;
+        for (body.eyes, rims, [_]f32{ 1, -1 }) |e, rim, side| {
+            try person.eye.build(&mesh, "eyes", e, -0.03 * side, side);
+            try person.eye.tears(gpa, &mesh, "eyes", rim, side);
+            var inmost = rim[0];
+            for (rim) |p| {
+                if (@abs(p[0]) < @abs(inmost[0])) inmost = p;
+            }
+            // The lower lip's red.
+            try person.eye.corner(&mesh, "face", inmost + V{ 0.0022 * side, 0.0001, -0.0008 }, .{ 0.5, 0.534 });
         }
-        // The lower lip's red.
-        try person.eye.corner(&mesh, "face", inmost + V{ 0.0022 * side, 0.0001, -0.0008 }, .{ 0.5, 0.534 });
+        const grower: person.hair.Grower = try .init(&mesh, look, face, eyes, luck);
+        try grower.head();
+        for (rims, body.eyes) |rim, e| try grower.lashes(e, rim);
+        // Eyes and hair go with the skull.
+        if (posed) |all_of_it| for (mesh.positions.items[from_here..], mesh.normals.items[from_here..]) |*p, *n| {
+            p.* = person.pose.moved(all_of_it.head, p.*);
+            n.* = person.pose.turned(all_of_it.head, n.*);
+        };
     }
-    const grower: person.hair.Grower = try .init(&mesh, look, face, eyes, luck);
-    try grower.head();
-    for (rims, body.eyes) |rim, e| try grower.lashes(e, rim);
-    // Eyes and hair go with the skull.
-    if (posed) |all_of_it| for (mesh.positions.items[from_here..], mesh.normals.items[from_here..]) |*p, *n| {
-        p.* = person.pose.moved(all_of_it.head, p.*);
-        n.* = person.pose.turned(all_of_it.head, n.*);
-    };
-    const hands = skeleton.hands();
-    const limbs: person.wear.Limbs = .{ .wrists = .{ hands[0][0], hands[1][0] }, .elbows = skeleton.elbows(), .eyes = eyes };
-    if (look.wears.jacket) |g| try add(&mesh, "jacket", try person.wear.jacket(gpa, bare, limbs, g)) else try add(&mesh, "shirt", try person.wear.shirt(gpa, coarse, eyes, @truncate(look.seed)));
-    if (look.wears.trousers) |g| try add(&mesh, "trousers", try person.wear.trousers(gpa, bare, limbs, g));
-    if (look.wears.gloves) |g| try add(&mesh, "gloves", try person.wear.gloves(gpa, coarse, limbs, hands, g));
+    if (look.shows != .head) {
+        try add(&mesh, "body", rest);
+        const hands = skeleton.hands();
+        const limbs: person.wear.Limbs = .{ .wrists = .{ hands[0][0], hands[1][0] }, .elbows = skeleton.elbows(), .eyes = eyes };
+        if (look.wears.jacket) |g| try add(&mesh, "jacket", try person.wear.jacket(gpa, bare, limbs, g)) else try add(&mesh, "shirt", try person.wear.shirt(gpa, coarse, eyes, @truncate(look.seed)));
+        if (look.wears.trousers) |g| try add(&mesh, "trousers", try person.wear.trousers(gpa, bare, limbs, g));
+        if (look.wears.gloves) |g| try add(&mesh, "gloves", try person.wear.gloves(gpa, coarse, limbs, hands, g));
+    }
     try mesh.write(io, to, "person", &.{"hair"});
 
     const Painter = person.skin.Painter;
-    try write(gpa, io, to, "face", try person.surface.paint(gpa, face, texels, Painter{ .look = look, .eyes = eyes, .head = true }), skin);
-    try write(gpa, io, to, "body", try person.surface.paint(gpa, rest, texels / 2, Painter{ .look = look, .eyes = eyes, .head = false }), skin);
+    try write(gpa, io, to, "face", try person.surface.paint(gpa, face, if (look.shows == .body) 8 else texels, Painter{ .look = look, .eyes = eyes, .head = true }), skin);
+    try write(gpa, io, to, "body", try person.surface.paint(gpa, rest, if (look.shows == .head) 8 else texels / 2, Painter{ .look = look, .eyes = eyes, .head = false }), skin);
     try write(gpa, io, to, "eyes", try person.eye.paint(gpa, body.eyes[0], rims[0], look, 1024), .{ .coat = 0.6, .coat_roughness = 0.04 });
     try write(gpa, io, to, "hair", try person.hair.paint(gpa, look, 512), .{ .hair = 1, .specular = 0.4 });
 }

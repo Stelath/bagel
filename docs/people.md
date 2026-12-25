@@ -70,6 +70,8 @@ someone.materials = std.mem.concat(b.allocator, bagel.MeshSource.MaterialUse, &.
 
 `tile` is that recipe's `size`. Skin under the clothes is left out, and there are no shoes: trousers end above the ankle.
 
+For somebody seen from their own eyes, make them twice, with `.shows = .body` and `.shows = .head`: the head then is a mesh of its own, which a game can put where only its shadow is seen.
+
 ## How it is drawn
 
 - **Skin** is coloured by its two pigments, so a darker or a flushed one keeps its unevenness. Its light is gathered from around each pixel as far as skin carries it, red the furthest, by a pass of its own: 1.0 millimetre for red on average, 0.35 for green and 0.18 for blue. It does not cross a fold. It shines in two lobes, as wide close up and from afar as they were measured, so that pores and drops of oil sparkle near and spread to a gloss far off. Ears and the wings of the nose let the sun through.

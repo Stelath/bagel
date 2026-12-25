@@ -34,6 +34,8 @@ pub const Look = struct {
     /// Stands as the model does without one.
     pose: ?pose.Pose = null,
     wears: Wears = .{},
+    /// One seen from their own eyes is made twice: the body, and the head as a mesh of its own for shadows and mirrors.
+    shows: enum { all, body, head } = .all,
 
     /// Each is of a material by its own name, which the game gives the mesh; without a jacket they wear a shirt.
     pub const Wears = struct { jacket: ?wear.Garment = null, trousers: ?wear.Garment = null, gloves: ?wear.Garment = null };
