@@ -557,9 +557,10 @@ void cs_rays(uint3 group : SV_GroupID, uint of : SV_GroupIndex) {
     }
     // How many frames' worth of rays it sends at once: several where it lay outside the last picture. A fast turn brings such
     // a strip into view every frame, hundreds of pixels wide by the time the first of it has lost its grain. The faster the
-    // fewer, so that all of them together cost the same. Not out of doors, where leaves make rays dear.
+    // fewer, so that all of them together cost the same. Not blades and leaves, nor in the open air,
+    // where rays cost most and the grain does not show.
     uint worth = 1;
-    if (!open_air && params.history != 0 && was.w > 0 && (any(uv < 0) || any(uv >= 1))) worth = uint(clamp(EDGE_WORTH / max(length(uv * params.scene - float2(px)), 1), 1, YOUNG));
+    if (!open_air && !stirs(ids.Load(int3(px, 0))) && params.history != 0 && was.w > 0 && (any(uv < 0) || any(uv >= 1))) worth = uint(clamp(EDGE_WORTH / max(length(uv * params.scene - float2(px)), 1), 1, YOUNG));
     float sum = 0;
     float brings = 0;
     // Where light has been gathered for a while one ray a frame keeps it up.
