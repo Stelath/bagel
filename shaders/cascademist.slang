@@ -21,7 +21,7 @@ float spray(float3 p,float3 drift) {
     float2 held=light.SampleLevel(linearClamp,uv,0).xw;
     float3 q=p+drift;
     // Fine spray before the falling water, in wisps: the rolls of the bank would cut it off at their edge.
-    float wisps=held.y<0.01 ? 0 : 1.6*held.y*saturate(2.2*billow(q*float3(1,0.45,1)/21)-0.45);
+    float wisps=held.y<0.01 ? 0 : 1.6*held.y*saturate(1.8*billow(q*float3(1,0.45,1)/21)-0.25);
     float body=saturate(2.6*held.x);
     if(body<0.01) return wisps;
     float lumps=0.83*billow(q/97)+0.17*billow(q.zxy/37);
@@ -52,7 +52,7 @@ float4 fs_main(float4 screen:SV_Position):SV_Target {
     float3 total=0;
     float3 drift=drifting(b)*b.pool.z;
     // From all about: the sky, and what the pool and the falls throw back of the sun.
-    float3 sunlight=sky.sun_illuminance.rgb/PI, open=2.1*skyIrradiance(float3(0,1,0))/PI, thrown=float3(0.03,0.065,0.07)*sunlight;
+    float3 sunlight=sky.sun_illuminance.rgb/PI, open=3.4*skyIrradiance(float3(0,1,0))/PI, thrown=float3(0.03,0.1,0.13)*sunlight;
     // Drops throw light on mostly ahead: the bank is brightest towards the sun, the less so the more often it was thrown.
     float towards=dot(ray,b.sun.xyz);
     float4 bend=float4(0.6,0.3,0.15,0.07);
@@ -63,16 +63,20 @@ float4 fs_main(float4 screen:SV_Position):SV_Target {
         if(here<0.003) continue;
         float4 data=light.SampleLevel(linearClamp,airUv(b,p),0);
         // Its own billows dim the sun first, then the bank as the grid has it.
-        float shade=THICK*(2*here+6*spray(p+4*b.sun.xyz,drift)+11*spray(p+13*b.sun.xyz,drift)+0.6*data.y+5*(1-data.z));
+        float behind=spray(p+13*b.sun.xyz,drift);
+        float shade=THICK*(2*here+6*spray(p+4*b.sun.xyz,drift)+11*behind+0.9*data.y+12*(1-data.z));
         // The sky's light comes from over it, and little of it reaches the foot.
-        float above=THICK*(12*spray(p+float3(0,8,0),drift)+9*(1-data.z));
+        float above=THICK*(12*spray(p+float3(0,8,0),drift)+20*(1-data.z));
         float3 lit=0;
         float share=0.26, through=1;
         [unroll] for(int k=0;k<4;k++) {
-            lit+=share*(phase[k]*sunlight*exp(-through*shade)+open*exp(-through*above)+thrown);
+            lit+=share*(0.8*phase[k]*sunlight*exp(-through*shade)+open*exp(-through*above)+thrown);
             // Spray takes next to nothing of the light it throws on, so that much of it comes through a deep bank.
             share*=0.6; through*=0.35;
         }
+        // However often it was thrown, more light leaves a billow on the sun's side. Close before the falling water it is lit
+        // through that.
+        lit*=lerp(0.5,1.25,saturate(0.5+1.1*(here-behind)))*lerp(1,b.foam.rgb,0.8*saturate(5*data.w));
         float alpha=1-exp(-THICK*here*step);
         total+=tr*alpha*lit;
         tr*=1-alpha;
