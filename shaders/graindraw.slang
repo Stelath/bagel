@@ -158,9 +158,10 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
         air = float4(air.rgb * hangs.a + hangs.rgb, air.a * hangs.a);
     }
     float3 sun = sky.sun_illuminance.rgb * l.seen * exp(-l.deep);
-    float3 around = giAt(g.at) * lerp(1, l.open, 0.45) + sky.sun_illuminance.rgb * PI * (scattered(l, 0));
+    float3 around = giAt(g.at) * lerp(1, l.open, 0.8) + sky.sun_illuminance.rgb * PI * (scattered(l, 0));
     float3 pale = k.colour.rgb / PI;
-    if (wide > 0) there *= 1 - goneOver(wide, at);
+    // Out of the box most thins out as well: puffs that flew alike would stand there as one smooth ball.
+    if (wide > 0) there *= 1 - goneOver(wide, at, 0.75);
     float loose = hash01(uint2(g.seed, 0), 5);
 
     if (px < 3 || wide > 0) {
