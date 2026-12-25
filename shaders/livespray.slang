@@ -45,8 +45,8 @@ void cs_spray(uint3 id : SV_DispatchThreadID) {
         if (flies) {
             uint i = liveAt(at, live.side);
             flies = bed[i] >= LIVE_POST || c.at.y > bed[i] + cells[i].h - 0.02 || c.velocity.y > 0;
-        }
-        if (!flies) c.age = 0;
+            if (!flies) c.age = cells[i].h > LIVE_THIN ? -dt : 0;
+        } else c.age = 0;
         clumps[id.x] = c;
         return;
     }
@@ -77,7 +77,7 @@ void cs_spray(uint3 id : SV_DispatchThreadID) {
         c.velocity = float3(out_way.x, up, out_way.y);
         // At any moment since the last step, so they do not leave in sheets.
         c.age = dt * random(seed) + 1e-4;
-        c.at.xz = at + liveLean(flow * fast, w.h) + flow * ahead * 1.2 * drop + c.velocity.xz * c.age;
+        c.at.xz = at + liveLean(flow * fast, w.h, live.cell) + flow * ahead * 1.2 * drop + c.velocity.xz * c.age;
         c.at.y = here - ahead * drop + up * c.age;
         // The same water in more of them is in smaller ones.
         c.size = lerp(0.02, 0.07, random(seed)) * lerp(0.7, 1.3, burst) * pow(16384 / float(live.clumps), 1.0 / 3);

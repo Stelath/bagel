@@ -302,6 +302,7 @@ pub const Renderer = struct {
     glass: ?glass_layer.Layer = null,
     /// Falling water, from `drawFalls` on.
     falls: ?falls.Falls = null,
+    cascade: ?@import("cascade.zig").Cascade = null,
     /// Marks in the ground, from `drawMarks` on.
     marks: ?marks_layer.Marks = null,
     /// Loose matter in the air and lying about, from `drawGrains` on.
@@ -682,6 +683,7 @@ pub const Renderer = struct {
         if (self.grains) |*g| g.deinit(self.device);
         if (self.glass) |*g| g.deinit(allocator);
         if (self.falls) |*f| f.deinit(allocator);
+        if (self.cascade) |*c| c.deinit(self.device);
         if (self.grass) |*g| g.deinit(allocator);
     }
 
@@ -751,11 +753,14 @@ pub const Renderer = struct {
 
     /// Draws `strands` and `sheets` of falling water, in place of any before, from the next frame on.
     pub fn drawFalls(self: *Renderer, allocator: std.mem.Allocator, strands: []const falls.Strand, sheets: []const falls.Sheet) !void {
-        const new: falls.Falls = try .init(self.device, allocator, strands, sheets, sky_bindings);
-        if (self.falls) |*f| f.deinit(allocator);
-        self.falls = new;
+        if (self.falls) |*f| {
+            try f.set(self.device, allocator, strands, sheets);
+        } else {
+            if (strands.len + sheets.len == 0) return;
+            self.falls = try .init(self.device, allocator, strands, sheets, sky_bindings);
+            if (self.targets) |t| try self.buildTargets(t.size);
+        }
         self.stirWater();
-        if (self.targets) |t| try self.buildTargets(t.size);
     }
 
     /// Draws `panes` of glass, in place of any before, from the next frame on; see `Panes.init` for `dirt`.
@@ -1141,8 +1146,14 @@ pub const Renderer = struct {
         if (self.pack) |*p| try p.move(d, allocator, frame, self, v, self.frame_seconds, grainy);
 
         // First of all: its passes wait for each other, and here they do so beside the last frame's end.
-        const wet = if (self.water) |*w| w.prepare(d, view, environment.seconds) else false;
-        if (wet) self.water.?.live.draw(self, frame, self.water.?.indices, self.water.?.args, self.water.?.chunks.len);
+        const cascade = if (self.water) |*w| if (w.on and w.sea != null and w.sea.?.on) w.sea.?.settings.cascade else null else null;
+        if (cascade) |c| {
+            if (self.cascade == null) self.cascade = try .init(d);
+            self.water.?.live.drawn = false;
+            try self.cascade.?.advance(self, frame, c, v.eye, self.water.?.sea.?.settings.level, environment.seconds, environment.sunDirection(), targets.size, targets.scene, targets.depth, targets.water.?.sea.?);
+        } else if (self.cascade) |*c| c.fresh = true;
+        const wet = if (cascade != null) true else if (self.water) |*w| w.prepare(d, view, environment.seconds) else false;
+        if (wet and cascade == null) self.water.?.live.draw(self, frame, self.water.?.indices, self.water.?.args, self.water.?.chunks.len);
 
         // Unjittered: the haze volume is rebuilt whenever the view changes.
         self.sky.update(frame, environment, unjittered, salt);
@@ -1286,18 +1297,23 @@ pub const Renderer = struct {
         if (wet) {
             const w = &self.water.?;
             const t = targets.water.?;
-            if (w.sea) |*s| {
-                if (s.visible) for (0..2) |_| self.label("sea waves");
-                self.label("sea grid");
-                s.drawWaves(frame, t.sea.?);
+            if (cascade != null) {
+                self.cascade.?.draw(self, frame, t.texture, t.sea.?);
                 depth = t.sea.?.depth;
+            } else {
+                if (w.sea) |*s| {
+                    if (s.visible) for (0..2) |_| self.label("sea waves");
+                    self.label("sea grid");
+                    s.drawWaves(frame, t.sea.?);
+                    depth = t.sea.?.depth;
+                }
+                self.label("water");
+                w.draw(frame, t, weather);
+                if (w.sea) |*s| if (s.visible and w.live.drawn and w.live.lively) {
+                    self.label("spray");
+                    s.drawSpray(frame, t.texture, t.sea.?, weather, w.live.detail.clumps);
+                };
             }
-            self.label("water");
-            w.draw(frame, t, weather);
-            if (w.sea) |*s| if (s.visible and w.live.drawn and w.live.lively) {
-                self.label("spray");
-                s.drawSpray(frame, t.texture, t.sea.?, weather, w.live.detail.clumps);
-            };
             scene = t.texture;
             tone_group = t.tone_group;
             meter_group = t.meter_group;
@@ -1453,6 +1469,7 @@ pub const Renderer = struct {
     fn buildTargets(self: *Renderer, size: [2]u32) !void {
         self.dropPaneGroup();
         const d = self.device;
+        if (self.cascade) |*c| c.forget(d);
         if (self.targets) |t| {
             for ([_]gpu.Texture{ t.depth, t.ids, t.scene }) |texture| d.destroyTexture(texture);
             if (t.water) |w| {

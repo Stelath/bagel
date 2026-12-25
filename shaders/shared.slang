@@ -814,8 +814,8 @@ struct Tone {
 /// What the lens's passes and the tone pass's variant with LENS get: mirrored by `shared.Lens`.
 struct Lens {
     // An output pixel's view ray is ray_z + x ray_x + y ray_y, x and y from -1 to 1 with y up.
-    float4 ray_x;
-    float4 ray_y;
+    float4 ray_x; // w: spray on the lens
+    float4 ray_y; // w: seconds
     float4 ray_z;
     float4 sun; // xyz: unit vector towards it, w: what its disc's luminance is in the scene
     float4 sun_glare; // rgb: its light spread by the glare, times the angle's square; w: the share seen through cloud outside the frame

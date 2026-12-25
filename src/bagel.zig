@@ -352,6 +352,7 @@ pub const App = struct {
         r.sky.clouds = .{ 0, 0 };
         r.sky.clouds_at = null;
         r.sky.built = null;
+        if (r.cascade) |*fall| fall.fresh = true;
         if (r.water) |*w| {
             w.time = 0;
             w.live.restart();

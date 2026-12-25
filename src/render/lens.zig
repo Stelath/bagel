@@ -184,8 +184,8 @@ pub const Lens = struct {
         const y = math.dot(ray[1], sun) / math.dot(ray[1], ray[1]) / @max(ahead, 1e-6);
         const half_px = proj_px / 2;
         d.writeBuffer(self.uniform, 0, std.mem.asBytes(&shared.Lens{
-            .ray_x = vec4(ray[0], 0),
-            .ray_y = vec4(ray[1], 0),
+            .ray_x = vec4(ray[0], std.math.clamp(l.droplets, 0, 1)),
+            .ray_y = vec4(ray[1], @floatCast(@mod(e.seconds, 3600))),
             .ray_z = vec4(ray[2], 0),
             .sun = vec4(sun, @max(shown * (0.2126 * disc[0] + 0.7152 * disc[1] + 0.0722 * disc[2]), 1e-6)),
             .sun_glare = vec4(scattered, if (l.glare > 0) e.weather.cloudMean(sun[1]).share else 0),
@@ -368,6 +368,8 @@ test "the sun's glare adds up to the light taken for it, and a lens or grade is 
     e = .{ .eyes = .{} };
     try std.testing.expect(Lens.wanted(e));
     e = .{ .lens = .{ .distortion = 0.02 } };
+    try std.testing.expect(Lens.wanted(e));
+    e = .{ .lens = .{ .droplets = 0.5 } };
     try std.testing.expect(Lens.wanted(e));
     e = .{ .lens = .{ .shutter = 1.0 / 48.0 } };
     try std.testing.expect(Lens.wanted(e));

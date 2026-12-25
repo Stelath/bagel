@@ -118,6 +118,7 @@ pub const WaterTest = struct {
     running: f64 = 0,
     /// (w8): the clumps in the air, those of them where none should be, and whether they were drawn.
     flown: u32 = 0,
+    landed: u32 = 0,
     astray: u32 = 0,
     sprayed: bool = false,
 
@@ -360,6 +361,16 @@ pub const WaterTest = struct {
                     off = @max(off, @abs(g[c] - @exp(-(medium.absorption[c] + medium.scattering[c]) * path)));
                 };
                 self.report(off <= transmittance_tolerance, "water (w2): transmittance through 0.1, 0.3 and 1 m of water at most {d:.6} from exp(-(absorption + scattering) d) ({d} allowed)", .{ off, transmittance_tolerance });
+                var contact = got[0][3] < 0 and got[32][3] == 0 and got[40][3] == 1;
+                for (got[0..32], got[32..64]) |surface, wet| {
+                    if (wet[3] > 0 and surface[3] <= 0) contact = false;
+                }
+                self.report(contact, "water (w2): wetting starts under visible water and is complete at 8 mm", .{});
+                const x = got[3];
+                const z = got[4];
+                const lean = std.math.hypot(got[5][0], got[5][1]);
+                self.report(@abs(x[0] - 0.0316) < 1e-5 and @abs(x[1] - 0.0222) < 1e-5 and x[0] == z[1] and x[1] == z[0] and x[2] == 0 and z[2] == 0, "water (w2): slope variance rotates with a 10 m/s wind", .{});
+                self.report(lean > 0 and lean < 0.125 / @sqrt(8.0), "water (w2): fast current leans {d:.4} m without folding a 0.125 m cell", .{lean});
                 self.next();
             },
             .bare => {
@@ -441,13 +452,14 @@ pub const WaterTest = struct {
         const l = &self.renderer.water.?.live;
         for (clumps) |c| {
             if (c.age == 0) continue;
-            self.flown += 1;
+            if (c.age < 0) self.landed += 1 else self.flown += 1;
             const x = c.at[0] / l.detail.cell() - @as(f32, @floatFromInt(l.corner[0]));
             const z = c.at[2] / l.detail.cell() - @as(f32, @floatFromInt(l.corner[1]));
             // Not a number is astray too.
             if (!(@min(x, z) >= 0 and @max(x, z) <= @as(f32, @floatFromInt(l.detail.side)) and c.at[1] > sea_level - 2 and c.at[1] < sea_level + spray_highest)) self.astray += 1;
         }
         if (self.index < (spray_seconds + 1) * 60) return;
+        self.report(self.landed > 0, "water (w8): {d} spray clumps landed in water to feed bubbles", .{self.landed});
         self.report(self.sprayed and self.flown > 0 and self.astray == 0, "water (w8): where a swell breaks, {d} clumps of spray were seen in the air (some wanted), {d} of them astray (none allowed), and they were {s}", .{ self.flown, self.astray, if (self.sprayed) "drawn" else "not drawn" });
         self.next();
     }
