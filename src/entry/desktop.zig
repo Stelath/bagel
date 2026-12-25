@@ -487,6 +487,7 @@ fn writeFrame(app: *bagel.App, device: *bagel.gpu.Device, io: std.Io, path: []co
     const start = app.camera;
     for (0..@max(shot.sequence, 1)) |n| {
         if (shot.key) |key| {
+            app.input.nextFrame();
             app.input.setKey(@backingInt(key), n < shot.stop);
             try game.update(app, if (n == 0) 0 else 1.0 / 60.0);
         } else moveCamera(&app.camera, start, shot, n);
@@ -516,6 +517,7 @@ fn writeTimes(app: *bagel.App, device: *bagel.gpu.Device, io: std.Io, path: []co
     for (0..shot.sequence) |n| {
         const began = bagel.platform.now();
         if (shot.key) |key| {
+            app.input.nextFrame();
             app.input.setKey(@backingInt(key), n < shot.stop);
             try game.update(app, if (n == 0) 0 else 1.0 / 60.0);
         } else moveCamera(&app.camera, start, shot, n);

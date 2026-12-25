@@ -34,6 +34,7 @@ const input = @import("platform/input.zig");
 pub const Input = input.Input;
 /// A key by its position on the keyboard (USB HID usage ID).
 pub const Key = input.Key;
+pub const Walker = @import("walker.zig").Walker;
 pub const MouseButton = input.MouseButton;
 pub const name: []const u8 = @import("build_options").name;
 /// Whether the build baked light for the game.

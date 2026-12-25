@@ -61,14 +61,10 @@ pub fn init(app: *bagel.App, w: *bagel.World, reference: bool) !void {
     forest = try .init(a, m, .{ .ground = w.ground, .maps = maps, .runs = runs.items, .pools = pools.items });
 }
 
-var mute_held = false;
-
 /// Once a frame, after the camera has moved.
 pub fn update(app: *bagel.App, walking: bool, dt: f32) void {
     const m = app.audio orelse return;
-    const mute = app.input.held(.m);
-    if (mute and !mute_held) m.muted.store(!m.muted.raw, .monotonic);
-    mute_held = mute;
+    if (app.input.pressed(.m)) m.muted.store(!m.muted.raw, .monotonic);
     const turn = 0.5 * dt * @as(f32, if (app.input.held(.up)) 1 else if (app.input.held(.down)) -1 else 0);
     if (turn != 0) m.volume.store(std.math.clamp(m.volume.raw + turn, 0, 1), .monotonic);
     forest.update(m, app.camera.position, app.camera.target, app.environment, walking, dt);

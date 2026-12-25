@@ -160,11 +160,6 @@ pub const Lens = struct {
     /// Before the frame's other calls: `view` without jitter, `proj_px` and `size` the scene's; `cut` when there is no
     /// frame before this one to follow on from.
     pub fn prepare(self: *Lens, d: *gpu.Device, view: render.View, proj_px: f32, e: Environment, size: [2]u32, seconds: f32, cut: bool) !void {
-        // The anti-aliasing may have made its textures again under the same handles.
-        if (cut) {
-            self.down_groups = .{};
-            self.tone_groups = .{};
-        }
         const l = e.lens;
         const g = e.grade;
         const out = d.size();

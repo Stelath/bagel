@@ -68,13 +68,3 @@ float4 fs_main(VsOut input, bool front : SV_IsFrontFace) : SV_Target {
     float crown = s.foliage ? crownExposure(s.position, input.origin) : 1;
     return float4(shade(s, view.eye.xyz, 1, 1, crown), 1);
 }
-
-[shader("vertex")]
-float4 vs_sky(uint vid : SV_VertexID) : SV_Position {
-    return fullScreen(vid);
-}
-
-[shader("fragment")]
-float4 fs_sky(float4 position : SV_Position) : SV_Target {
-    return float4(skyBehind(viewRay(view, position.xy)), 1);
-}

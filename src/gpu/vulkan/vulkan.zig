@@ -175,6 +175,8 @@ pub const Texture = struct {
     layers: u32,
     format: gpu.TextureFormat,
     usage: gpu.TextureUsage,
+    /// Drivers give a new texture the handles of one that is gone; this tells them apart where a group is kept by its texture.
+    serial: u32,
 };
 pub const Sampler = vk.VkSampler;
 pub const ShaderModule = vk.VkShaderModule;
@@ -319,6 +321,7 @@ pub const Device = struct {
     /// Whether rays can be traced from any shader: VK_KHR_ray_query and what it needs are on.
     rays: bool = false,
     ray_scratch_step: u32 = 1,
+    textures_made: u32 = 0,
     /// Lets as many pipelines compile at once as there are cores.
     compiling: ?*sdl.SDL_Semaphore = null,
     owned: std.ArrayList(Owned) = .empty,
@@ -1423,7 +1426,8 @@ pub const Device = struct {
             v.* = try imageView(dev, image, vk.VK_IMAGE_VIEW_TYPE_2D, format, .{ .aspectMask = aspect, .baseMipLevel = @intCast(i / desc.layers), .levelCount = 1, .baseArrayLayer = @intCast(i % desc.layers), .layerCount = 1 });
             made += 1;
         }
-        return .{ .image = image, .view = view, .attachments = attachments, .memory = memory, .width = desc.width, .height = desc.height, .layers = desc.layers, .format = desc.format, .usage = desc.usage };
+        self.textures_made +%= 1;
+        return .{ .image = image, .view = view, .attachments = attachments, .memory = memory, .width = desc.width, .height = desc.height, .layers = desc.layers, .format = desc.format, .usage = desc.usage, .serial = self.textures_made };
     }
 
     /// Starts commands that `endUpload` runs to completion at once, so they may be recorded mid-frame.
