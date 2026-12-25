@@ -32,6 +32,7 @@ void cs_main(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
         uint sum = 0;
         uint splats = 0;
         for (uint s = 0; s < (p + 1) * FAR_SLOTS; s++) {
+            if (s % FAR_SLOTS >= pass.far_slots) continue;
             uint cnt = counts[0].far[s].draw.instance_count.load();
             uint recs = counts[0].far[s].draw.index_count / 3;
             if (s >= p * FAR_SLOTS) {

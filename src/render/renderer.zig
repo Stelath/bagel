@@ -1736,6 +1736,7 @@ pub const Renderer = struct {
             .voxel_groups = undefined,
         };
         const material = self.materialResources(&s);
+        for ([_]gpu.Buffer{ self.list_buffers[0], self.list_buffers[list_count] }) |list| d.writeBuffer(list, @offsetOf(shared.List, "far_slots"), std.mem.asBytes(&(2 * s.far_level_count)));
         for (&s.far_groups, [_]gpu.Buffer{ self.list_buffers[0], self.list_buffers[list_count] }) |*g, p| g.* = try d.createBindGroup(self.far_pipeline, &.{
             .{ .buffer = self.view_buffer }, .{ .buffer = p }, .{ .buffer = args }, .{ .buffer = s.retest }, .{ .buffer = s.far_list },
         });
