@@ -12,7 +12,7 @@ Texture2D<float4> still;
 /// The surface at `c`, or `here` where it is dry.
 float top(int2 c, float here) {
     uint i = liveAt(clamp(c, 0, int(live.side) - 1), live.side);
-    return cells[i].h > 0.004 ? cells[i].h + bed[i] : here;
+    return cells[i].h > LIVE_THIN ? cells[i].h + bed[i] : here;
 }
 
 /// The surface where a post stands: as it is about it.
@@ -20,7 +20,7 @@ float beside(int2 c, float level) {
     float2 sum = float2(level, 1) * 1e-3;
     for (int k = 0; k < 25; k++) {
         uint i = liveAt(clamp(c + int2(k % 5, k / 5) - 2, 0, int(live.side) - 1), live.side);
-        if (cells[i].h > 0.004) sum += float2(cells[i].h + bed[i], 1);
+        if (cells[i].h > LIVE_THIN) sum += float2(cells[i].h + bed[i], 1);
     }
     return sum.x / sum.y;
 }
@@ -28,7 +28,7 @@ float beside(int2 c, float level) {
 /// Where the sea's water at `c` is drawn, from its cell.
 float2 lean(int2 c) {
     LiveCell q = cells[liveAt(clamp(c, 0, int(live.side) - 1), live.side)];
-    return liveLean(float2(q.qx, q.qz) / max(q.h, 0.01), q.h);
+    return liveLean(float2(q.qx, q.qz) / max(q.h, 0.01), q.h, live.cell);
 }
 
 [shader("vertex")]
@@ -42,12 +42,16 @@ float4 fs_shape(float4 position : SV_Position) : SV_Target {
     int2 c = int2(position.xy);
     uint i = liveAt(c, live.side);
     float h = cells[i].h;
-    float here = bed[i] + h;
+    float about = h;
+    if (h < LIVE_THIN) {
+        for (int k = 0; k < 9; k++) about = max(about, cells[liveAt(clamp(c + int2(k % 3, k / 3) - 1, 0, int(live.side) - 1), live.side)].h);
+    }
+    float here = bed[i] + drawnDepth(h, about);
     float4 s = still.Load(int3(c, 0));
     float level = s.w > 0 ? s.x + live.level : live.map.z;
     if (bed[i] >= LIVE_POST) here = beside(c, level);
     float2 rise = 0;
-    if (h > 0.004) {
+    if (h > LIVE_THIN) {
         // Sobel's, which leaves no single cell's corner in a reflection.
         static const float SHARE[3] = { 0.25, 0.5, 0.25 };
         [unroll] for (int k = 0; k < 3; k++) {
@@ -63,8 +67,7 @@ float4 fs_shape(float4 position : SV_Position) : SV_Target {
             rise = float2((1 + dz.y) * rise.x - dx.y * rise.y, (1 + dx.x) * rise.y - dz.x * rise.x) / area;
         }
     }
-    // Where it thins to a film it goes under the ground, which is then drawn wet.
-    return float4(clamp(here - level - (bed[i] >= LIVE_POST ? 0 : 0.05 * (1 - smoothstep(0.004, 0.02, h))), -50, 50), rise, cells[i].foam);
+    return float4(clamp(here - level, -50, 50), rise, cells[i].foam);
 }
 
 /// rg the water's speed along x and z, b the film on it or on the ground it has left, a how damp that ground is.

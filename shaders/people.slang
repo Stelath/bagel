@@ -127,7 +127,7 @@ struct People<Base : ISurface> : ISurface {
         return s.base_color * inFold(kept, s.base_color) * around.light / PI + shine;
     }
 
-    override static float3 respondFar(Far f, float3 v) { return Base.respondFar(f, v); }
+    override static float3 respondFar(Far f, float3 v) { return Layered<Base>.respondFar(f, v); }
 };
 
 /// The light a wet eye mirrors indoors besides the room's as a whole: as much as comes from one side more than

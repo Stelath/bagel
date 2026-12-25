@@ -100,6 +100,8 @@ pub const Lens = struct {
     /// How much smaller things are drawn in the corners than in the middle, as a share: straight lines near the edges bow
     /// out. A good wide lens has 0.01 to 0.03, an action camera 0.2.
     distortion: f32 = 0,
+    /// How much spray lies on the lens, from 0 (dry) to 1.
+    droplets: f32 = 0,
     /// Stops the corners are darker than the middle.
     vignette: f32 = 0,
     /// Seconds the shutter is open for each picture, and what moves smears over the way it goes meanwhile, at most from one
@@ -109,7 +111,7 @@ pub const Lens = struct {
     grain: f32 = 0,
 
     pub fn on(l: Lens) bool {
-        return l.glare > 0 or l.aperture > 0 or l.softness > 0 or l.corner_softness > 0 or l.distortion != 0 or l.vignette > 0 or l.shutter > 0 or l.grain > 0;
+        return l.glare > 0 or l.aperture > 0 or l.softness > 0 or l.corner_softness > 0 or l.distortion != 0 or l.droplets > 0 or l.vignette > 0 or l.shutter > 0 or l.grain > 0;
     }
 };
 

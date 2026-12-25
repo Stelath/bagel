@@ -82,8 +82,10 @@ pub const MeshId = u32;
 const workgroup_size = 64;
 /// shaders/shared.slang's RETEST_THREADS: selection's pass two is this many threads, whatever it has to test.
 pub const retest_threads = 65536;
-/// shaders/shared.slang's WALK_LANES: threads of selection's pass one per instance.
+/// shaders/shared.slang's WALK_LANES and PART_CLUSTERS: threads of selection's walk per part of an instance, and the most
+/// clusters of one, up to 32 parts.
 const walk_lanes = 32;
+const part_clusters = 8192;
 /// Depth pyramid levels at most: enough for a surface 65536 pixels wide.
 const max_levels = 16;
 
@@ -306,6 +308,7 @@ pub const Renderer = struct {
     glass: ?glass_layer.Layer = null,
     /// Falling water, from `drawFalls` on.
     falls: ?falls.Falls = null,
+    cascade: ?@import("cascade.zig").Cascade = null,
     /// Marks in the ground, from `drawMarks` on.
     marks: ?marks_layer.Marks = null,
     /// Loose matter in the air and lying about, from `drawGrains` on.
@@ -355,6 +358,8 @@ pub const Renderer = struct {
         instances: gpu.Buffer,
         instance_meshes: gpu.Buffer,
         instance_count: u32,
+        /// Entries the walk list may hold past one an instance.
+        more_parts: u32,
         /// `baked.Material`s, each mesh's in turn, with texture indices turned into size classes and layers.
         materials: gpu.Buffer,
         /// One per size class of each entry of `kinds`; a class no texture is in gets a 1x1 array.
@@ -688,6 +693,7 @@ pub const Renderer = struct {
         if (self.grains) |*g| g.deinit(self.device);
         if (self.glass) |*g| g.deinit(allocator);
         if (self.falls) |*f| f.deinit(allocator);
+        if (self.cascade) |*c| c.deinit(self.device);
         if (self.grass) |*g| g.deinit(allocator);
     }
 
@@ -757,11 +763,14 @@ pub const Renderer = struct {
 
     /// Draws `strands` and `sheets` of falling water, in place of any before, from the next frame on.
     pub fn drawFalls(self: *Renderer, allocator: std.mem.Allocator, strands: []const falls.Strand, sheets: []const falls.Sheet) !void {
-        const new: falls.Falls = try .init(self.device, allocator, strands, sheets, sky_bindings);
-        if (self.falls) |*f| f.deinit(allocator);
-        self.falls = new;
+        if (self.falls) |*f| {
+            try f.set(self.device, allocator, strands, sheets);
+        } else {
+            if (strands.len + sheets.len == 0) return;
+            self.falls = try .init(self.device, allocator, strands, sheets, sky_bindings);
+            if (self.targets) |t| try self.buildTargets(t.size);
+        }
         self.stirWater();
-        if (self.targets) |t| try self.buildTargets(t.size);
     }
 
     /// Draws `panes` of glass, in place of any before, from the next frame on; see `Panes.init` for `dirt`.
@@ -1025,6 +1034,12 @@ pub const Renderer = struct {
         return @max(1, capacity_now - s.capacity() + s.activeEnd());
     }
 
+    /// Threads of selection's walk: enough to keep the GPU busy, and few enough that a frame with little to walk costs little.
+    pub fn walkThreads(self: *const Renderer) u32 {
+        const entries = self.activeCount() + self.stream.?.more_parts;
+        return std.mem.alignForward(u32, @intCast(std.math.clamp(@as(u64, entries) * walk_lanes, workgroup_size, 1 << 21)), workgroup_size);
+    }
+
     /// Culls, selects and draws the scene, building targets and buffers on demand.
     pub fn render(self: *Renderer, allocator: std.mem.Allocator, frame: *gpu.Frame, unjittered: View, wanted: Environment) !void {
         var environment = wanted;
@@ -1080,7 +1095,7 @@ pub const Renderer = struct {
             .band = self.far.band,
             .switch_px = self.far.switch_px,
             .far_positions = stream.far_positions,
-            .walk_threads = walkThreads(self.activeCount()),
+            .walk_threads = self.walkThreads(),
             .dither = dither,
             .frame = salt,
             .handover = self.far.handover,
@@ -1148,8 +1163,14 @@ pub const Renderer = struct {
         if (self.pack) |*p| try p.move(d, allocator, frame, self, v, self.frame_seconds, grainy);
 
         // First of all: its passes wait for each other, and here they do so beside the last frame's end.
-        const wet = if (self.water) |*w| w.prepare(d, view, environment.seconds) else false;
-        if (wet) self.water.?.live.draw(self, frame, self.water.?.indices, self.water.?.args, self.water.?.chunks.len);
+        const cascade = if (self.water) |*w| if (w.on and w.sea != null and w.sea.?.on) w.sea.?.settings.cascade else null else null;
+        if (cascade) |c| {
+            if (self.cascade == null) self.cascade = try .init(d);
+            self.water.?.live.drawn = false;
+            try self.cascade.?.advance(self, frame, c, v.eye, self.water.?.sea.?.settings.level, environment.seconds, environment.sunDirection(), targets.size, targets.scene, targets.depth, targets.water.?.sea.?);
+        } else if (self.cascade) |*c| c.fresh = true;
+        const wet = if (cascade != null) true else if (self.water) |*w| w.prepare(d, view, environment.seconds) else false;
+        if (wet and cascade == null) self.water.?.live.draw(self, frame, self.water.?.indices, self.water.?.args, self.water.?.chunks.len);
 
         // Unjittered: the haze volume is rebuilt whenever the view changes.
         self.sky.update(frame, environment, unjittered, salt);
@@ -1171,7 +1192,7 @@ pub const Renderer = struct {
             self.label("walk");
             compute.setPipeline(select_pipelines[1]);
             compute.setBindGroup(targets.select_groups[1]);
-            compute.dispatch(walkThreads(self.activeCount()) / workgroup_size);
+            compute.dispatch(self.walkThreads() / workgroup_size);
             compute.end();
             self.sortFar(frame, 0);
             // Pass two's voxel draws start after pass one's, which the resolve needs whether or not it runs.
@@ -1298,18 +1319,23 @@ pub const Renderer = struct {
         if (wet) {
             const w = &self.water.?;
             const t = targets.water.?;
-            if (w.sea) |*s| {
-                if (s.visible) for (0..2) |_| self.label("sea waves");
-                self.label("sea grid");
-                s.drawWaves(frame, t.sea.?);
+            if (cascade != null) {
+                self.cascade.?.draw(self, frame, t.texture, t.sea.?);
                 depth = t.sea.?.depth;
+            } else {
+                if (w.sea) |*s| {
+                    if (s.visible) for (0..2) |_| self.label("sea waves");
+                    self.label("sea grid");
+                    s.drawWaves(frame, t.sea.?);
+                    depth = t.sea.?.depth;
+                }
+                self.label("water");
+                w.draw(frame, t, weather);
+                if (w.sea) |*s| if (s.visible and w.live.drawn and w.live.lively) {
+                    self.label("spray");
+                    s.drawSpray(frame, t.texture, t.sea.?, weather, w.live.detail.clumps);
+                };
             }
-            self.label("water");
-            w.draw(frame, t, weather);
-            if (w.sea) |*s| if (s.visible and w.live.drawn and w.live.lively) {
-                self.label("spray");
-                s.drawSpray(frame, t.texture, t.sea.?, weather, w.live.detail.clumps);
-            };
             scene = t.texture;
             tone_group = t.tone_group;
             meter_group = t.meter_group;
@@ -1465,6 +1491,7 @@ pub const Renderer = struct {
     fn buildTargets(self: *Renderer, size: [2]u32) !void {
         self.dropPaneGroup();
         const d = self.device;
+        if (self.cascade) |*c| c.forget(d);
         if (self.targets) |t| {
             for ([_]gpu.Texture{ t.depth, t.ids, t.scene }) |texture| d.destroyTexture(texture);
             if (t.water) |w| {
@@ -1730,6 +1757,14 @@ pub const Renderer = struct {
         // The world's slots follow the renderer's own instances.
         const count = own + if (self.streamed) |w| w.capacity() else 0;
         if (count > max_instances) return error.TooManyInstances;
+        // The walk list's entries past one an instance; the world's slots may come to hold any mesh.
+        var more_parts: u32 = 0;
+        for (self.instance_meshes.items) |entry| more_parts += moreParts(self.baked.items[entry & ~shared.moves].clusters.len);
+        if (count > own) {
+            var most: u32 = 0;
+            for (self.baked.items) |m| most = @max(most, moreParts(m.clusters.len));
+            more_parts += (count - own) * most;
+        }
         const instances = try d.createBuffer(.{ .size = @max(1, count) * @sizeOf(Instance), .usage = storage });
         const instance_meshes = try d.createBuffer(.{ .size = @max(1, count) * 4, .usage = storage });
         if (own > 0) {
@@ -1748,11 +1783,12 @@ pub const Renderer = struct {
             .instances = instances,
             .instance_meshes = instance_meshes,
             .instance_count = count,
+            .more_parts = more_parts,
             .materials = materials.buffer,
             .arrays = materials.arrays,
             .draws = draws,
             .args = args,
-            .retest = try d.createBuffer(.{ .size = (3 * @as(u64, count) + 2 * list_count * pair_capacity) * 4, .usage = .{ .storage = true } }),
+            .retest = try d.createBuffer(.{ .size = (3 * @as(u64, count) + more_parts + 2 * list_count * pair_capacity) * 4, .usage = .{ .storage = true } }),
             .voxels = try self.upload(voxel_bytes, .{ .storage = true, .copy_src = true, .copy_dst = true }),
             .far_positions = far_positions,
             .far_list = try d.createBuffer(.{ .size = (shared.far_header + @as(u64, count)) * 4, .usage = .{ .storage = true, .copy_src = true } }),
@@ -2010,9 +2046,13 @@ pub const Renderer = struct {
     }
 };
 
-/// Threads of selection's walk: enough to keep the GPU busy, and few enough that a frame with little to walk costs little.
-pub fn walkThreads(instances: u32) u32 {
-    return std.mem.alignForward(u32, std.math.clamp(instances * walk_lanes, workgroup_size, 1 << 21), workgroup_size);
+/// shaders/shared.slang's `walkParts`, less the first.
+fn moreParts(clusters: usize) u32 {
+    return @intCast(@min(clusters -| 1, 32 * part_clusters - 1) / part_clusters);
+}
+
+test "a mesh takes a part for every 8192 clusters, up to 32" {
+    for ([_]usize{ 0, 1, 8192, 8193, 202_178, 262_144, 1 << 24 }, [_]u32{ 0, 0, 0, 1, 24, 31, 31 }) |clusters, more| try std.testing.expectEqual(more, moreParts(clusters));
 }
 
 fn splat(x: f32) math.Vec3 {
@@ -2024,5 +2064,5 @@ fn vec4(v: math.Vec3) [4]f32 {
 }
 
 test "shaders repeat these constants" {
-    try shared.expectMirrored("shared.slang", .{ .{ "RETEST_THREADS", retest_threads }, .{ "WALK_LANES", walk_lanes }, .{ "NO_ID", no_id }, .{ "VOXEL_BASE", voxel_base }, .{ "TERRAIN_ID", terrain_id }, .{ "CANOPY_ID", canopy_id }, .{ "GRASS_ID", grass_id }, .{ "SLOT_BIT", @ctz(@as(u32, max_instances)) } });
+    try shared.expectMirrored("shared.slang", .{ .{ "RETEST_THREADS", retest_threads }, .{ "WALK_LANES", walk_lanes }, .{ "PART_CLUSTERS", part_clusters }, .{ "NO_ID", no_id }, .{ "VOXEL_BASE", voxel_base }, .{ "TERRAIN_ID", terrain_id }, .{ "CANOPY_ID", canopy_id }, .{ "GRASS_ID", grass_id }, .{ "SLOT_BIT", @ctz(@as(u32, max_instances)) } });
 }
