@@ -37,7 +37,7 @@ pub const Far = struct {
     voxel_limit_px: f32 = 2,
     /// Metres past the switch over which both are drawn, each keeping its share of an ordered dither. 30 cost
     /// a millisecond from the air at 1920x1080, 15 seven tenths. Never over a quarter of the switch's distance (`bandAt`):
-    /// a mushroom turns within the metre, not from under your nose to across the room.
+    /// what turns near the eye is through in a few steps.
     band: f32 = 15,
     /// Past this distance instances give way to a canopy (src/render/canopy.zig) over `handover_band` metres, each
     /// keeping its share of the dither, and are not drawn past the band; 0 for no canopy.
