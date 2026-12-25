@@ -11,6 +11,17 @@ const list = @import("baked_meshes");
 /// Every baked mesh of the game, in the order of `.meshes`.
 pub const names: []const []const u8 = list.names;
 
+/// NAME=PATH of meshes that lie elsewhere than beside the executable: a run in the middle of a build has them in its cache.
+pub var elsewhere: []const [:0]const u8 = &.{};
+
+/// The baked light, `<game>.light` beside the executable. Not in the browser.
+pub fn loadLight(io: std.Io, allocator: std.mem.Allocator) ![]const u8 {
+    var buffer: [std.fs.max_path_bytes]u8 = undefined;
+    const dir = try std.process.executableDirPath(io, &buffer);
+    const file = std.fmt.bufPrint(buffer[dir..], "{c}{s}.light", .{ std.fs.path.sep, @import("build_options").name }) catch return error.NameTooLong;
+    return std.Io.Dir.cwd().readFileAlloc(io, buffer[0 .. dir + file.len], allocator, .unlimited);
+}
+
 /// The blob of baked mesh `name`, checked by `baked.read` and against what the renderer can draw. Give it
 /// back with `free`. On failure, logs which file and why.
 pub fn load(io: std.Io, allocator: std.mem.Allocator, name: []const u8) ![]const u8 {
@@ -37,7 +48,9 @@ fn loadFrom(io: std.Io, allocator: std.mem.Allocator, name: []const u8, all: []c
             return err;
         };
         const file = std.fmt.bufPrint(buffer[dir..], "{c}{s}{s}.bglm", .{ std.fs.path.sep, folder, name }) catch return error.NameTooLong;
-        const path = buffer[0 .. dir + file.len];
+        const path = for (elsewhere) |e| {
+            if (e.len > name.len and e[name.len] == '=' and std.mem.startsWith(u8, e, name)) break e[name.len + 1 ..];
+        } else buffer[0 .. dir + file.len];
         const blob = std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .unlimited) catch |err| {
             std.log.err("{s} '{s}': cannot read {s}: {t}", .{ what, name, path, err });
             return err;

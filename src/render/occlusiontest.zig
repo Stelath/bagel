@@ -300,7 +300,7 @@ pub const OcclusionTest = struct {
             // As `lod.countPairs` walks them.
             const nearest = @max(math.length(centre - v.lod.eye) - mesh.bounds[3] * inst.scale, v.lod.near);
             for (mesh.clusters, r.bounds.items[m], 0..) |c, b, k| {
-                if (!lod.terminal(c) and c.parent_error * inst.scale * v.lod.proj_px / nearest <= v.lod.threshold_px) break;
+                if (!lod.terminal(c) and c.parent_error * inst.scale * v.lod.proj_px / (nearest * lod.relaxed(v.lod, nearest)) <= v.lod.threshold_px) break;
                 if (!lod.drawn(v.lod, inst, c) or !lod.kept(v.lod, inst, b)) continue;
                 const sc = @as(math.Vec3, inst.position) + math.rotate(inst.rotation, b.sphere[0..3].*) * s;
                 if (hidden(v, size, depth, sc, b.sphere[3] * inst.scale)) continue;
