@@ -48,6 +48,15 @@ Bark runs a whole number of times round a limb and shrinks as the limb thins, so
 
 Leaves are most of a plant: one within reach of an eye that walks by has some ten triangles, one higher up four. See what the bake prints. `triangle_budget` and `max_texture_size` of the `MeshSource` cut a plant down for a crowd or the browser; fewer and larger leaves do it better.
 
-For the wind each limb, twig and leaf is a piece of its own that touches what bears it. Draw a twig so that it starts inside its branch, as the places of `along` do.
+## Wind
+
+Nothing moves until the game says how each of the mesh's materials gives way, the leaves and the wood alike, or the leaves come off their twigs:
+
+```zig
+app.renderer.setWind(mesh, 0, .wood); // the materials are in the order they were first drawn in
+app.renderer.setWind(mesh, 1, .foliage);
+```
+
+Something low takes more `bend` than a tree's 1, up to 6 for a herb. Each limb, twig and leaf is a piece of its own that touches what bears it: draw a twig so that it starts inside its branch, as the places of `along` do.
 
 [examples/plants](../examples/plants/README.md) has a dozen, and [the forest](../examples/forest/README.md) is planted with some.

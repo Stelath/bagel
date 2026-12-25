@@ -1,6 +1,7 @@
 //! Plants made from code, in a row. Keys 1 to 9 pick one; the arrows go round it and nearer, W and S look up and down it;
 //! Q and E move the sun, Z and X the wind. `--view 0` and on do the same, three views of each: all of it, from three metres
 //! at eye height, and from afar.
+const std = @import("std");
 const bagel = @import("bagel");
 const V = bagel.math.Vec3;
 
@@ -30,8 +31,12 @@ pub fn init(app: *bagel.App) !void {
         if (i > 0) x += s[3];
         b.* = .{ .x = x, .middle = .{ s[0], s[1], s[2] }, .radius = s[3] };
         x += s[3] + 1;
-        // The leaves flutter, and the wood bends as they do.
-        for (baked.materials, 0..) |m, k| if (m.two_sided == 0) app.renderer.setWind(mesh, @intCast(k), .{ .bend = 1, .branch = 1 });
+        // All of a plant bends together, a small one further for its height, and its leaves flutter as well. A stone has none.
+        const bend = std.math.clamp(8 / (s[1] + s[3]), 1, 6);
+        const grows = for (baked.materials) |m| {
+            if (m.two_sided != 0) break true;
+        } else false;
+        if (grows) for (baked.materials, 0..) |m, k| app.renderer.setWind(mesh, @intCast(k), .{ .bend = bend, .branch = 1, .flutter = if (m.two_sided != 0) 1 else 0 });
         _ = try app.addInstance(mesh, .{ .position = .{ b.x, 0, 0 }, .scale = 1, .rotation = .{ 0, 0, 0, 1 } });
     }
     app.environment.latitude = 50;
