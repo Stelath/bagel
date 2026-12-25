@@ -47,11 +47,11 @@ float filled(float3 q) {
 }
 
 /// Rounded lumps that fall with the water, a third of `size` metres wide with smaller ones on them, and `tall` times as high where it falls at
-/// 8 m/s: what left the lip together stays together, so a lump is drawn out as it speeds up.
-float lumps(float3 q,float size,float tall) {
+/// 8 m/s: what left the lip together stays together, so a lump is drawn out as it speeds up. `up` looks that far above `q`.
+float lumps(float3 q,float size,float tall,float up=0) {
     float age=fallen(q);
     // Slow across the sheet, so that a lump stays itself while the water about it stirs.
-    float2 at=float2(q.x,(b.pool.z-age)*8/tall);
+    float2 at=float2(q.x,(b.pool.z-age)*8/tall+up);
     // Aslant, or the table's rows show as tiers along the rim.
     return billow(float3(0.83*at.x+0.56*at.y,0.83*at.y-0.56*at.x,0.35*(q.z-b.pool.y*age))/size);
 }
@@ -68,13 +68,15 @@ float stream(float3 q) {
 /// has fallen; `lump` is how far out of the hollows it is, 0 to 1.
 float dense(float3 q,out float lump) {
     float worn=smoothstep(0.1,1.5,fallen(q));
-    float small=0.28;
+    float small=0.33;
     if(fine>0) {
         // Torn into strands as it falls.
         float strands=0.5+rough(noise,wrap,float2(q.x/0.42,(b.pool.z-fallen(q))*2.6)).z;
-        small=lerp(small,0.26*lumps(q,1.35,2.8)+0.18*lumps(q,0.5,3.4)+0.12*strands,fine);
+        // Clumps with a crisp top that trail off below, where the air takes from them.
+        float clumps=smoothstep(0.25,1,max(lumps(q,1.45,2.4),0.8*lumps(q,1.45,2.4,0.3)));
+        small=lerp(small,0.38*clumps+0.24*lumps(q,0.5,3.4)+0.12*strands,fine);
     }
-    lump=saturate(0.5+1.5*(0.14*lumps(q,9.7,2)+0.30*lumps(q,4.1,2.4)+small-0.5)+0.5*stream(q));
+    lump=saturate(0.5+1.5*(0.26*lumps(q,9.7,2)+small-0.5)+0.5*stream(q));
     float full=filled(q-float3(0,0,lerp(0.35,1.2,worn)*(lump-0.7)));
     return saturate((full-lerp(0.1,0.5,worn)*(1-lump))/0.5);
 }
@@ -100,6 +102,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     bool anew=true;
     // The sky's half of what is about, and what the bright mist and the fall across the pool throw back, in their colour.
     float3 sunlight=sky.sun_illuminance.rgb/PI, skylight=0.3*skyIrradiance(float3(0,1,0))/PI+0.09*b.foam.rgb*sunlight;
+    float3 pale=b.foam.rgb*(0.2*sunlight+skylight);
     t+=max(0.07,0.004*t)*frac(52.982*frac(dot(float2(c),float2(0.06711,0.00584)))+0.618*(view.frame&63));
     [loop] for(int i=0;i<160 && t<end && tr>0.02;i++) {
         float3 p=origin+t*ray;
@@ -111,7 +114,19 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         float step=max(0.07,0.004*t);
         fine=saturate(1.5-0.01*t);
         float here=dense(q,lump);
-        if(here<0.004) { anew=true; air=2*step; t+=air; continue; }
+        if(here<0.004) {
+            anew=true;
+            air=2*step;
+            // There is spray between the streams, so that nothing behind them shows dark.
+            if(q.z<b.pool.y*fallen(q)) {
+                float between=1-exp(-0.25*air*saturate(2*fallen(q)-0.4));
+                total+=tr*between*pale;
+                seen+=tr*between*t;
+                tr*=1-between;
+            }
+            t+=air;
+            continue;
+        }
         if(air>0) {
             // Out of the air into water: back to its very edge, or where the steps happen to fall shows as dots.
             float from=t-air;
@@ -139,14 +154,14 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
             // Below the crest the ground behind it stands before a sun on that side.
             float over=q.z-light.z/min(light.y,-0.02)*max(q.y,0);
             float reached=smoothstep(-0.03,0.03,over/b.rim.z);
-            float3 sunny=sunlight*reached*(0.34*facing*exp(-1.1*shade)+0.16*exp(-0.2*shade));
+            float3 sunny=sunlight*reached*(0.27*facing*exp(-1.1*shade)+0.2*exp(-0.15*shade));
             // The open sky is on its pool's side only.
             float open=exp(-1.1*dense(q+float3(0,-0.5,0.7),other)-1.3*dense(q+float3(0,-1,2),other)-dense(q+float3(0,-1.5,4.5),other));
             fine=near;
             open*=lerp(0.3,1,smoothstep(0.2,0.65,lump));
             // Out of a hollow light has been thrown on more often, and keeps more of the water's colour, and in the shade, which
             // looks at what stands in the sun, all has come through some of it. So does the thin water between the streams, which beats less air into itself.
-            float3 keeps=lerp(b.clear.rgb,b.foam.rgb,smoothstep(0.1,1.5,0.15+0.75*fallen(q)-0.5*(1-reached)+1.4*(lump-0.5)+lerp(2.2,0.8,reached)*stream(q)+2*shelf(noise,wrap,q.x).y*exp(-1.5*fallen(q))));
+            float3 keeps=lerp(b.clear.rgb,b.foam.rgb,max(0.65*smoothstep(0.2,1.1,fallen(q)),smoothstep(0.1,1.5,0.15+0.75*fallen(q)-0.5*(1-reached)+1.4*(lump-0.5)+lerp(2.2,0.8,reached)*stream(q)+2*shelf(noise,wrap,q.x).y*exp(-1.5*fallen(q)))));
             lit=pow(keeps,lerp(1.7,1+1.2*(1-open*facing),reached))*(sunny+(skylight+0.14*(1-reached)*b.foam.rgb*sunlight)*(0.3+0.7*open));
         }
         float alpha=1-exp(-THICK*here*step);

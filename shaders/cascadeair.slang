@@ -50,8 +50,9 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     float top=high*(0.68+0.30*roll.x+0.10*n.x)*(1-away*away)*(1+0.14*clamp(dot(dir,b.arc.zw),0,10));
     float source=0.33*(1-0.5*away)*wall*smoothstep(0,0.6,1-max(h,0)/max(top,1))*smoothstep(-9,-2,d)*(1-smoothstep(0.5,1,away));
     source=max(source,0.3*hit*smoothstep(0,5,10+6*m.y-h));
-    // What the air tears off the falling water hides its foot.
-    source=max(source,0.32*wall*exp(-gap*gap/300)*smoothstep(0.3,0.85,fall/high+0.25*roll.y));
+    // What the air tears off the falling water: fine spray that falls before it, in tongues, most where the wind blows away from it.
+    float from=lerp(0.2,0.55,saturate(0.5+1.6*roll.y+0.6*n.y));
+    float torn=wall*saturate(0.15-0.11*dot(dir,b.arc.zw))*exp(-gap*gap/120)*smoothstep(from,from+0.25,fall/high);
     if(c.y<4) {
         float2 turn=dir*(c.y<2 ? 3 : -3)*exp(-0.006*d*d);
         target=float3(turn.x,2*exp(-0.012*(d-9)*(d-9))-6*hit,turn.y)+n.xyz;
@@ -91,5 +92,5 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     float2 crossing=offset+b.sun.xz*max(b.rim.w-p.y,0)/max(b.sun.y,0.05);
     float shade=smoothstep(b.rim.z-3,b.rim.z+1,length(crossing));
     next.Store(c,state);
-    light.Store(c,float4(c.y<4 ? 0 : state.w,shadow+3.5*shade,saturate(h/high),0));
+    light.Store(c,float4(c.y<4 ? 0 : state.w,shadow+3.5*shade,saturate(h/high),torn));
 }

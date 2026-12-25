@@ -18,12 +18,15 @@ static const float THICK=0.2;
 float spray(float3 p,float3 drift) {
     float3 uv=airUv(b,p);
     if(any(uv<0) || any(uv>1)) return 0;
-    float body=saturate(2.6*light.SampleLevel(linearClamp,uv,0).x);
-    if(body<0.01) return 0;
+    float2 held=light.SampleLevel(linearClamp,uv,0).xw;
     float3 q=p+drift;
+    // Fine spray before the falling water, in wisps: the rolls of the bank would cut it off at their edge.
+    float wisps=held.y<0.01 ? 0 : 1.6*held.y*saturate(2.2*billow(q*float3(1,0.45,1)/21)-0.45);
+    float body=saturate(2.6*held.x);
+    if(body<0.01) return wisps;
     float lumps=0.83*billow(q/97)+0.17*billow(q.zxy/37);
     // Rolls in a haze that thins out far beyond them.
-    return lerp(body*body,saturate((body-0.85*(1-lumps))/0.95),0.95);
+    return wisps+lerp(body*body,saturate((body-0.85*(1-lumps))/0.95),0.95);
 }
 
 [shader("vertex")]

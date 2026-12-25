@@ -95,6 +95,7 @@ pub const Cascade = struct {
     air: [2]gpu.Texture,
     projection: flow.Projection,
     river: [2]gpu.Texture,
+    /// The spray: how much, what dims the sun on its way there, how high, and what the wind tears off the falling water.
     light: gpu.Texture,
     clamp: gpu.Sampler,
     particles_step: gpu.ComputePipeline,
