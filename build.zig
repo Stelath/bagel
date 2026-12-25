@@ -533,6 +533,7 @@ const variants = [_]Variant{
     .{ .name = "roombuild", .suffix = "_clear", .defines = &.{"CLEAR"} },
     .{ .name = "roombuild", .suffix = "_find", .defines = &.{"FIND"} },
     .{ .name = "roombuild", .suffix = "_fill", .defines = &.{"FILL"} },
+    .{ .name = "seabands", .suffix = "_fine", .defines = &.{"FINE"} },
     .{ .name = "volumeprobe", .suffix = "_read", .defines = &.{"READ"} },
     .{ .name = "grainprobe", .suffix = "_take", .defines = &.{"TAKE"} },
     .{ .name = "nearshadow", .suffix = "_folds", .defines = &.{"FOLDS"} },

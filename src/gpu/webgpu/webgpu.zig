@@ -220,6 +220,12 @@ pub const Device = struct {
         wgpu.writeTexture(self.device, texture.texture, level, layer, data.ptr, data.len);
     }
 
+    /// As `destroyTexture`.
+    pub fn destroyBuffer(self: *Device, buffer: Buffer) void {
+        _ = self;
+        wgpu.destroyBuffer(buffer);
+    }
+
     /// WebGPU keeps a destroyed texture until the work already submitted with it is done.
     pub fn destroyTexture(self: *Device, texture: Texture) void {
         _ = self;

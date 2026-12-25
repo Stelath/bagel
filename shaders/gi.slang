@@ -40,6 +40,12 @@ struct Cells : IGrid {
     }
 };
 
+/// Whether what lies at `local` from the eye is ground so deep under the sea that most of its light is lost on the way back up:
+/// it is lit as if nothing stood about it.
+bool sunken(float3 local) {
+    return open_air && view.eye.y + local.y < params.cell.w;
+}
+
 #ifdef ROOMS
 #define NORMAL planeNormal
 #else
@@ -152,7 +158,7 @@ static const float SHARE_FLICKER = 16;
 static const float SHARE_STOPS = 0.3;
 /// Pixels about a texel, and places in them, its light is smoothed over.
 static const float SMOOTH_REACH = 120;
-static const uint SMOOTH_TAPS = 32;
+static const uint SMOOTH_TAPS = open_air ? 16 : 32;
 /// Where a ray that met nothing landed.
 static const float SKY_FAR = 10000;
 
@@ -319,7 +325,7 @@ float3 faceOf(uint id, float3 local, float dist, float3 n) {
     return dot(plane, local) > 0 ? -plane : plane;
 }
 
-/// The surface pixel `px` shows, from the eye in `local`; false for the sky.
+/// The surface pixel `px` shows, from the eye in `local`; false for the sky and for what is `sunken`.
 bool looksFrom(int2 px, out float3 local, out float3 n, out bool leaf, out bool cloth) {
     float d = depth.Load(int3(px, 0));
     local = 0;
@@ -328,6 +334,7 @@ bool looksFrom(int2 px, out float3 local, out float3 n, out bool leaf, out bool 
     cloth = false;
     if (d <= 0) return false;
     local = relativeAt(view, px, d);
+    if (sunken(local)) return false;
     uint id = ids.Load(int3(px, 0));
     n = isGrass(id) ? float3(0, 1, 0) : NORMAL(depth, view, px, local);
     leaf = id >= VOXEL_BASE && id != TERRAIN_ID && !isGrass(id);
@@ -404,7 +411,7 @@ uint sunAt(int2 px) {
     float3 local = relativeAt(view, px, d);
     float dist = length(local);
     float u = hash01(uint2(px), 16 + params.frame);
-    if (dist > SUN_REACH * (0.8 + 0.2 * u)) return 63;
+    if (dist > SUN_REACH * (0.8 + 0.2 * u) || sunken(local)) return 63;
     float3 l = sky.sun_direction.xyz;
     float3 n = NORMAL(depth, view, px, local);
     // Somewhere on the sun's disc, another place every frame.
@@ -921,6 +928,7 @@ float4 fs_gather(float4 position : SV_Position) : SV_Target {
     if (d <= 0) return float4(openIrradiance(params, float3(0, 1, 0)) + openIrradiance(params, float3(0, -1, 0)), NO_SURFACE);
     // Avoid subtracting kilometre-scale coordinates to recover millimetre gradients.
     float3 local = relativeAt(view, px, d);
+    if (sunken(local)) return float4(openIrradiance(params, float3(0, 1, 0)), NO_SURFACE);
     float3 p = view.eye.xyz + local;
 #ifdef RAYS
     float3 n = unpackWay(held[heldAt(params.frame & 1, gp)].from);
@@ -1384,7 +1392,7 @@ float4 fs_gloss(float4 position : SV_Position) : SV_Target {
     // What is too rough to mirror, and leaves and grass, take none of it (`answer` in shaders/lighting.slang).
     uint id = ids.Load(int3(px, 0));
     if (id >= VOXEL_BASE && (id != TERRAIN_ID || open_air)) return float4(0, 0, 0, -dist);
-    if (open_air && dist > params.cell.z) return float4(0, 0, 0, -dist);
+    if (open_air && (dist > params.cell.z || sunken(local))) return float4(0, 0, 0, -dist);
     float alpha = GLOSS_ALPHA;
     if (id < VOXEL_BASE) {
         Material m = materials[materialIndex(clusters[draws[id >> 7].cluster & CLUSTER_MASK])];

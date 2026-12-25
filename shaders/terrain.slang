@@ -241,7 +241,8 @@ float pressedSun(Pressed p, float3 sun) {
 /// of the position, `p_dx` and `p_dy`, which pick every mip level.
 Surface groundSurface(float3 position, float3 normal, float3 p_dx, float3 p_dy, out float specular, out Pressed pressed) {
     specular = 1;
-    pressed = pressedAt(position, normal, sqrt(length(p_dx) * length(p_dy)));
+    float footprint = sqrt(length(p_dx) * length(p_dy));
+    pressed = pressedAt(position, normal, footprint);
     float3 met = float3(pressed.at.x, position.y, pressed.at.y);
     // Weights at the map texels' centres, as the world's maps put them. shortcut: the uv is clamped in level 0's
     // texels, so past the outermost row of texels coarser levels blend a little of the far edge in; nothing is drawn there.
@@ -319,15 +320,15 @@ Surface groundSurface(float3 position, float3 normal, float3 p_dx, float3 p_dy, 
     [unroll] for (uint p = 0; p < 2; p++) {
         Projection pr = proj[p];
         p_uv[p] = float2(dot(met, pr.u), -dot(met, pr.up));
-        p_dx2[p] = float2(dot(p_dx, pr.u), -dot(p_dx, pr.up));
-        p_dy2[p] = float2(dot(p_dy, pr.u), -dot(p_dy, pr.up));
+        // Half a mip level finer than a pixel: the anti-aliasing adds up what lies between.
+        p_dx2[p] = 0.7 * float2(dot(p_dx, pr.u), -dot(p_dx, pr.up));
+        p_dy2[p] = 0.7 * float2(dot(p_dy, pr.u), -dot(p_dy, pr.up));
         t_uv[p] = mul(SECOND_TURN_MAT, p_uv[p]);
         t_dx2[p] = mul(SECOND_TURN_MAT, p_dx2[p]);
         t_dy2[p] = mul(SECOND_TURN_MAT, p_dy2[p]);
     }
 
     // Each blended layer's colour and height, from its two repeats and its mean, by how many pixels each repeat spans.
-    float footprint = sqrt(length(p_dx) * length(p_dy));
     float weights[BLEND_LAYERS];
     float4 colours[BLEND_LAYERS];
     float fades[BLEND_LAYERS][2];

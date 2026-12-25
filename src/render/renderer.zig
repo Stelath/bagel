@@ -229,6 +229,8 @@ pub const Renderer = struct {
     /// The parts of culling switched on.
     culling: shared.Culling = .{},
     far: Far = .{},
+    /// How finely live water is worked out, from the next frame on.
+    live_detail: live.Detail = .{},
     /// Per-mesh projected diameters. Zero inherits the switch or keeps all detail.
     detail: std.ArrayList(struct { name: []const u8 = "", switch_px: f32 = 0, minimum_px: f32 = 0, mineral: bool = false, voxels: bool = true }) = .empty,
     canopy_start: f32 = 0,
@@ -717,7 +719,7 @@ pub const Renderer = struct {
     /// Draws water of `medium` along the stream `lines` (`World.stream`) of the world `drawWorld` draws, whose
     /// `ground` hides it from the eye, and a sea if given, from the next frame on. Both must outlive the renderer.
     pub fn drawWater(self: *Renderer, allocator: std.mem.Allocator, lines: []const world_format.StreamLine, ground: world_format.Ground, medium: water.Medium, sea: ?sea_layer.Settings) !void {
-        var new: water.Water = try .init(self.device, allocator, lines, ground, &self.terrain.?, medium, if (sea) |s| try .init(self.device, allocator, ground, s, sky_bindings) else null, sky_bindings);
+        var new: water.Water = try .init(self.device, allocator, lines, ground, &self.terrain.?, medium, if (sea) |s| try .init(self.device, allocator, ground, s, sky_bindings) else null, self.live_detail, sky_bindings);
         if (self.water) |*w| {
             new.on = w.on;
             new.ripples = w.ripples;
@@ -1010,6 +1012,16 @@ pub const Renderer = struct {
                 t.select_groups = try self.selectGroups();
             }
         }
+        if (self.water) |*w| if (!std.meta.eql(w.live.detail, self.live_detail)) {
+            const t = &self.terrain.?;
+            var new: live.Live = try .init(d, w.ground, .{ .uniform = t.uniform_buffer, .heights = t.heights }, w.vertices, if (w.sea) |s| s.shore_map else null, self.live_detail);
+            new.on = w.live.on;
+            new.setPosts(w.live.posts[0..w.live.post_count]);
+            w.live.deinit(d);
+            w.live = new;
+            self.stirWater();
+            try self.buildTargets(size);
+        };
         if (self.targets == null or !std.meta.eql(self.targets.?.size, size)) try self.buildTargets(size);
         const stream = self.stream.?;
         const targets = self.targets.?;
@@ -1250,7 +1262,7 @@ pub const Renderer = struct {
             const w = &self.water.?;
             const t = targets.water.?;
             if (w.sea) |*s| {
-                self.label("sea waves");
+                if (s.visible) for (0..2) |_| self.label("sea waves");
                 self.label("sea grid");
                 s.drawWaves(frame, t.sea.?);
                 depth = t.sea.?.depth;
@@ -1259,7 +1271,7 @@ pub const Renderer = struct {
             w.draw(frame, t, weather);
             if (w.sea) |*s| if (s.visible and w.live.drawn and w.live.lively) {
                 self.label("spray");
-                s.drawSpray(frame, t.texture, t.sea.?, weather);
+                s.drawSpray(frame, t.texture, t.sea.?, weather, w.live.detail.clumps);
             };
             scene = t.texture;
             tone_group = t.tone_group;

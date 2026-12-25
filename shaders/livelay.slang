@@ -2,6 +2,7 @@
 import shared;
 import live;
 
+ConstantBuffer<Live> live;
 StructuredBuffer<uint> laid;
 
 [shader("vertex")]
@@ -12,6 +13,6 @@ float4 vs_main(uint vid : SV_VertexID) : SV_Position {
 [shader("fragment")]
 float4 fs_main(float4 position : SV_Position) : SV_Target {
     uint2 c = uint2(position.xy);
-    float layers = float(laid[c.y * FOAM_SIDE + c.x]) / 256;
+    float layers = float(laid[c.y * live.foam_side + c.x]) / 256;
     return float4(1 - exp(-1.4 * layers), layers, 0, 1);
 }

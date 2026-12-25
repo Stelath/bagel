@@ -38,8 +38,8 @@ const gravity = 9.81;
 /// shaders/seawaves.slang, and what follows is `swellAt` there: change them together, or waves are heard when they are not
 /// seen.
 const trains = [_][4]f32{
-    .{ 1, 0.26, 0.11, -0.07 },    .{ 1.1875, 0.22, -0.19, 0.12 }, .{ 0.875, 0.19, 0.04, 0.21 },
-    .{ 1.4375, 0.16, 0.27, 0.2 }, .{ 1.75, 0.13, -0.3, -0.26 },   .{ 2.1875, 0.1, 0.16, -0.46 },
+    .{ 1, 0.24, 0.1, -0.09 },     .{ 1.1875, 0.21, -0.15, 0.2 }, .{ 0.875, 0.19, 0.04, 0.24 },
+    .{ 1.4375, 0.17, 0.2, 0.38 }, .{ 1.75, 0.14, -0.2, -0.46 },  .{ 2.1875, 0.1, 0.1, -0.6 },
 };
 
 /// The swell at x, z, `arrival` seconds before the shore, to `Sea.swell`: its height, and how fast it rises, per second.

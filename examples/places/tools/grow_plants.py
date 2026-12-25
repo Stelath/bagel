@@ -513,40 +513,47 @@ def weed(seed, count, reach):
 
 
 def reeds(seed, count, long, wide):
-    """Dead stems of a salt marsh's reeds, washed up in a tangle combed one way: broken short, bent, half in the sand."""
+    """Dead stems of a salt marsh's reeds, washed up in a tangle combed one way: broken short, bent, half in the sand, with
+    the thin dry blades that came off them curled in between."""
     g = Plant(seed)
     u = g.u
     for k in range(count):
         a = g.rng.normal(0, 0.28) if u() < 0.8 else u(0, math.tau)
         length = 0.05 + 0.5 * u() ** 2.2
-        thick = u(0.0016, 0.0036) * (1 if length > 0.15 else 1.4)
+        thick = 0.0007 + 0.0021 * u() ** 2
         out = math.sqrt(u())
         q = flat(u(0, math.tau)) * out * [long / 2, wide / 2, 0] - flat(a) * length / 2 + UP * (thick * u(-0.6, 1) + 0.02 * u() * (1 - out))
-        bend, path = g.rng.normal(0, 0.09), []
-        kink = u(-0.9, 0.9) if u() < 0.25 else 0
-        for j in range(6):
+        if k % 3 == 0:
+            g.leaf(q, flat(a), u(-0.02, 0.10), 0.5 * length + 0.04, u(0.0025, 0.006), u(-0.15, 0.35), "reed_grey" if k % 2 else "reed", fold=0.5, segments=6, twist=u(-3, 3))
+            continue
+        bend, path = g.rng.normal(0, 0.12), []
+        kink = u(-0.9, 0.9) if u() < 0.3 else 0
+        for j in range(8):
             path.append(q.copy())
-            a += bend + (kink if j == 2 else 0)
-            q = q + flat(a) * length / 5
+            a += bend + (kink if j == 3 else 0)
+            q = q + flat(a) * length / 7
             q[2] = max(-thick, q[2] + u(-0.004, 0.003))
-        g.tube(path, np.linspace(1, 0.7, 6) * thick, "reed_grey" if k % 5 == 0 else "reed", 4)
-        if k % 4 == 0:
-            g.leaf(path[1], flat(a + u(-0.5, 0.5)), u(0, 0.12), u(0.05, 0.16), u(0.004, 0.009), u(0, 0.3), "reed", segments=3, twist=u(-1, 1))
+        g.tube(path, np.linspace(1, 0.35, 8) * thick, "reed_grey" if k % 5 == 0 else "reed", 5)
     return g
 
 
 def flecks(seed, count, reach):
-    """Bits of stem and weed strewn over the sand."""
+    """Bits of stem and shreds of blade strewn over the sand, most of them no longer than a fingernail."""
     g = Plant(seed)
     u = g.u
-    for k in range(count):
-        root = flat(u(0, math.tau)) * reach * math.sqrt(u()) * [1.0, 0.7, 0] + UP * 0.001
-        a = g.rng.normal(0, 0.8)
-        size = 0.008 + 0.055 * u() ** 3
-        if k % 3:
-            g.leaf(root, flat(a), u(0, 0.03), size * 1.3, size * u(0.2, 0.4), u(0, 0.15), "weed", segments=2)
+    for k in range(3 * count):
+        root = flat(u(0, math.tau)) * reach * math.sqrt(u()) * [1.0, 0.7, 0] + UP * 0.0006
+        a = g.rng.normal(0, 0.9)
+        size = 0.006 + 0.07 * u() ** 4
+        cell = "weed" if k % 3 == 0 else "reed" if k % 2 == 0 else "reed_grey"
+        if k % 2:
+            g.leaf(root, flat(a), u(0, 0.12), size, min(0.005, size * u(0.12, 0.3)), u(-0.2, 0.5), cell, fold=0.5, segments=4, twist=u(-2, 2))
         else:
-            g.tube([root, root + flat(a) * size * 1.8 + UP * u(0, 0.003)], [0.0032, 0.0022], "reed" if k % 2 == 0 else "reed_grey", 4)
+            turn, path = g.rng.normal(0, 0.25), [root]
+            for _ in range(3):
+                a += turn
+                path.append(path[-1] + flat(a) * size * 0.45 + UP * u(-0.0006, 0.0008))
+            g.tube(path, np.linspace(1, 0.45, 4) * u(0.0005, 0.0013), cell, 4)
     return g
 
 
@@ -597,8 +604,8 @@ MODELS = {
     "wrack_stick_b": lambda: stick(32, 0.6, 0.009, 0),
     "wrack_weed": lambda: weed(33, 170, 0.32),
     "wrack_log": lambda: log(34, 2.2, 0.17),
-    "wrack_reed_a": lambda: reeds(35, 24, 1.0, 0.35),
-    "wrack_reed_b": lambda: reeds(36, 70, 1.3, 0.5),
+    "wrack_reed_a": lambda: reeds(35, 44, 1.0, 0.35),
+    "wrack_reed_b": lambda: reeds(36, 150, 1.3, 0.5),
     "wrack_flecks_a": lambda: flecks(37, 46, 1.1),
     "wrack_flecks_b": lambda: flecks(38, 26, 1.3),
 }

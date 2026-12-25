@@ -93,6 +93,8 @@ After `drawWorld`, call `app.setQuality` and then `app.setEffects` to override s
 
 Three more are off unless a game asks, and take no time until then: `.rooms` for games that go indoors (bounced light that walls stop and that turns corners), `.soft_shadows` (edges that blur with the way to what casts them, as leaf shadows do) and `.contact_shadows` (those too fine for the shadow maps, near the eye; where a card traces rays, all shadows there but those of what the wind moves are traced, as sharp and as soft as real ones). `examples/backyard` and `examples/classroom` use them, the classroom with `.fine_casters` too, or the sun would show through the joints of its ceiling as a line of dashes. Indoors, `.folds` darkens gaps, folds and where things touch; it is on with `.rooms` and can be switched off for a flatter look.
 
+One call to `app.setQuality` sizes everything that has a grain: how closely meshes follow their shape, the sea's own mesh, the live water's cells, foam and drops, and the cells and grains of snow and other loose ground. The meshes and the sea also follow the picture's pixels, so a larger picture gets finer ones without any setting.
+
 The quality also sets what light indoors may cost, through `app.renderer.gi.indoors`, whose parts a game can set by itself after `setQuality`:
 
 | | `ultra` | `high`, `balanced` | `native`, `fast` |
