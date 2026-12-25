@@ -9,9 +9,10 @@ static const float LIVE_DRY = 120;
 /// Below this depth the solver damps motion and the surface drains into the film.
 static const float LIVE_THIN = 0.004;
 
-/// Keep dry cells below the terrain even where its triangles cut across the bed.
-float drawnDepth(float h) {
-    return h - 0.012 * (1 - smoothstep(0, LIVE_THIN, h));
+/// Keep dry cells below the terrain even where its triangles cut across the bed, and those deeper with no water `about`
+/// them, the deepest of the cells beside them: far off the triangles are coarser.
+float drawnDepth(float h, float about) {
+    return h - 0.012 * (1 - smoothstep(0, LIVE_THIN, h)) - 0.04 * (1 - smoothstep(0, LIVE_THIN, max(h, about)));
 }
 
 /// The shallow tail of a numerical front must not wet sand ahead of the visible sheet.
