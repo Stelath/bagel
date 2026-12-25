@@ -646,6 +646,16 @@ float windReach(float s, float4 mw, float top) {
     return most * bendAt(max(top, 0)) + dropAt(most * bendAt(peak), peak) + s * (mw.z * BRANCH_MOST + mw.w * FLUTTER_MOST);
 }
 
+/// How often a second the fastest point goes the way it can be moved, at a response of 1: its bend's `bendAt`, its boughs'
+/// and its leaves' BRANCH. Half of them go a fifth as fast or less. Not worked out from the beats, whose peaks seldom meet,
+/// but measured up to 20 m/s; the wind's self-test fails where a point goes faster (shaders/windprobe.slang).
+static const float3 FASTEST = float3(2.5, 15, 3.5);
+
+/// Metres a second that `windOffset` moves nothing faster than at height `h`, at strength `s`.
+float windSpeed(float s, float4 r, float h) {
+    return s * (FASTEST.x * r.x * bendAt(h) + (FASTEST.y * r.y + FASTEST.z * r.z) * BRANCH);
+}
+
 /// A cluster's sphere under the wind: centre `c` in its mesh's axes times the instance's scale, radius `r`, its centre
 /// `world` in world space. Moved by the bend at its centre at the middle of its mesh's bend responses (`mw`), and grown
 /// by how far a point's bend can differ from that across the sphere and the responses' range (the bend grows with

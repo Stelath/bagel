@@ -34,8 +34,8 @@ struct Taa {
 ConstantBuffer<Taa> taa;
 /// At least this of the current frame where the wind moves the surface.
 static const float SWAY_BLEND = 0.25;
-/// Output pixels a frame.
-static const float SLOW = 0.25;
+/// Output pixels a frame up to which the fastest point of a plant may go without its history following it.
+static const float SLOW = 0.6;
 Texture2D<float4> scene; // this frame, linear scene-referred light
 Texture2D<float> depth; // this frame's, reversed
 #ifndef MOTION
@@ -114,12 +114,10 @@ float4 windMotion(int2 p, float2 ndc, float d, out bool is_grass) {
     float4 r = materials[materialIndex(clusters[pair.cluster & CLUSTER_MASK])].wind;
     if (!movedInstance && !any(r > 0)) return 0;
     float3 at = q.xyz / max(d, 1e-12) - (inst.position - eye);
-    // Nothing on it goes faster than about its reach a second: where that is under SLOW pixels a frame the history may
-    // stay where it is.
-    float reach = max(taa.wind.field.y, taa.last_wind.field.y) * (r.x * bendAt(max(at.y, 0)) + (r.y + 0.1 * r.z) * BRANCH);
+    float speed = windSpeed(max(taa.wind.field.y, taa.last_wind.field.y), r, max(at.y, 0));
     float seconds = frac(taa.wind.drift.z - taa.last_wind.drift.z + 1) * 64;
     float focal = length(taa.last_view_proj[1].xyz) * taa.size.y * 0.5;
-    if (!movedInstance && reach * seconds * focal * d < SLOW * taa.near) return 0;
+    if (!movedInstance && speed * seconds * focal * d < SLOW * taa.near) return 0;
     WindAt now = windAt(taa.wind, inst.position);
     WindAt old = windAt(taa.last_wind, previous.position);
     // The point itself, not its triangle's three corners: where it stood at rest, by the bend and the boughs, which are
