@@ -35,6 +35,7 @@ pub const images = surfaces.images;
 pub const png = surfaces.png;
 /// A mesh from code to wear materials.
 pub const Mesh = meshes.Mesh;
+pub const Boulder = meshes.Boulder;
 /// Metres; y is up.
 pub const V = meshes.V;
 pub const splat = meshes.splat;
@@ -199,6 +200,34 @@ test "a tube closes on itself to the bit" {
     var mesh: Mesh = .{ .gpa = t.arena.allocator() };
     try mesh.tube("bark", &.{ .{ 0.3, 0, 0.1 }, .{ 0.4, 1, 0 }, .{ 0.2, 2, 0.3 } }, &.{ 0.3, 0.2, 0.1 }, 7, 1);
     for (0..3) |row| try std.testing.expectEqual(mesh.positions.items[row * 8], mesh.positions.items[row * 8 + 7]);
+}
+
+test "a boulder is closed and faces outwards" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var random: std.Random.DefaultPrng = .init(1);
+    var m: Mesh = .{ .gpa = arena.allocator() };
+    try m.boulder("rock", .init(random.random(), .{ 1.2, 0.85, 1 }), 12, .{ 1, 1 });
+    // An edge between two triangles is walked once each way, the seams between its six sides too.
+    var edges: std.AutoHashMapUnmanaged([2][3]i32, i32) = .empty;
+    for (m.parts.items[0].triangles.items) |t| {
+        const a: V = m.positions.items[t[0]];
+        const b: V = m.positions.items[t[1]];
+        const c: V = m.positions.items[t[2]];
+        try std.testing.expect(dot(cross(b - a, c - a), a + b + c) > 0);
+        for (0..3) |k| {
+            var e: [2][3]i32 = undefined;
+            for ([_]u32{ t[k], t[(k + 1) % 3] }, &e) |i, *q| for (q, m.positions.items[i]) |*x, y| {
+                x.* = @intFromFloat(@round(y * 1e4));
+            };
+            const ahead = std.mem.lessThan(i32, &e[0], &e[1]);
+            if (!ahead) std.mem.swap([3]i32, &e[0], &e[1]);
+            const entry = try edges.getOrPutValue(arena.allocator(), e, 0);
+            entry.value_ptr.* += if (ahead) 1 else -1;
+        }
+    }
+    var it = edges.valueIterator();
+    while (it.next()) |n| try std.testing.expectEqual(0, n.*);
 }
 
 test "a brick is one brick all over, across the tile's edge too" {

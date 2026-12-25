@@ -91,8 +91,8 @@ pub const Axis = struct {
         return .{ i, x - @as(f32, @floatFromInt(i)) };
     }
 
-    /// Metres from its middle to its side towards `n`, at `t`.
-    fn reach(a: Axis, t: f32, n: V) f32 {
+    /// Metres from its middle to its side towards `n`, at `t`: more than `thick` where its foot spreads.
+    pub fn reach(a: Axis, t: f32, n: V) f32 {
         const p = a.at(t);
         var r = a.thick(t);
         if (a.gnarl > 0) {

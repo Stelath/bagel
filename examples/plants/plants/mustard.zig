@@ -12,8 +12,8 @@ pub const materials = .{
 pub fn make(p: *plant.Plant) !void {
     const stem = try p.grow(.{ .at = .{ 0, -0.03, 0 }, .long = p.between(1.0, 1.25), .thick = .{ 0.0055, 0.002 }, .wander = 0.2, .steps = 9 });
     try p.wood("stem", stem);
-    for (try p.along(stem, .{ .count = 9, .from = 0.04, .to = 0.42 })) |l| {
-        const size = 0.21 * (1.15 - l.t * 1.6);
+    for (try p.along(stem, .{ .count = 14, .from = 0.015, .to = 0.5 })) |l| {
+        const size = 0.24 * (1.15 - l.t * 1.5);
         try p.leaf("leaf", l.at, l.lean(1.05), plant.up + p.stray(0.15), size * p.between(0.8, 1.1));
     }
     try raceme(p, stem);
@@ -36,11 +36,13 @@ fn raceme(p: *plant.Plant, a: plant.Axis) !void {
         const pod = try p.grow(.{ .at = f.at, .way = f.lean(0.45), .long = p.between(0.018, 0.028), .thick = .{ 0.0007, 0.0004 }, .pull = f.way * plant.splat(1), .steps = 2 });
         try p.wood("stem", pod);
     }
-    for (try p.along(a, .{ .count = 13, .from = 0.9 })) |f| {
-        const open = f.t < 0.985;
+    for (try p.along(a, .{ .count = 17, .from = 0.9 })) |f| {
+        const open = f.t < 0.972;
         const stalk = try p.grow(.{ .at = f.at, .way = f.lean(if (open) 1.0 else 0.5), .long = if (open) p.between(0.010, 0.016) else 0.006, .thick = .{ 0.0005, if (open) 0.0005 else 0.0014 }, .pull = f.way * plant.splat(0.6), .steps = 2 });
         try p.wood("stem", stalk);
         if (open) for (try p.along(stalk, .{ .count = 1, .from = 1, .to = 1, .each = 4, .stray = 0.1 })) |c|
             try p.leaf("petal", stalk.at(1), c.lean(1.25), c.way, p.between(0.0085, 0.0105));
+        // The pistil and what stands round it.
+        if (open) try p.wood("stem", try p.grow(.{ .at = stalk.at(1), .way = stalk.way(1), .long = 0.0035, .thick = .{ 0.0006, 0.0009 }, .steps = 2 }));
     }
 }

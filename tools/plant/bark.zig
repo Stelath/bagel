@@ -59,6 +59,9 @@ fn paint(m: material.Maker, b: Look) !material.Surface {
     const fibres = try m.bend(try m.noise(.{ .size = .{ 0.11 * wide, 0.11 * tall }, .seed = 7, .octaves = 5, .gain = 0.8 }), by);
     const grain = try m.noise(.{ .size = .{ 0.009, 0.012 }, .seed = 8, .octaves = 6, .gain = 0.82 });
 
+    // Smooth bark and green stems have no old plates to have weathered.
+    const worn = @min((b.deep + b.lift) / 0.006, 1);
+
     const out = try m.surface();
     const crest = try m.field();
     for (out.height, crest, furrows, breaks, plates.inside, plates.id, plates.tilt, flakes.inside, flakes.id, flakes.tilt, fibres, grain, jitter) |*h, *c, f, k, pe, pi, pt, fe, fi, ft, fib, g, j| {
@@ -69,7 +72,7 @@ fn paint(m: material.Maker, b: Look) !material.Surface {
         const chip = 1 - smooth(0.0, 0.25, fe + 0.05 * g);
         const plate = 0.75 * pi + 0.55 * pt - crack - 0.75 * split * smooth(0.3, 0.8, pi);
         const flake = 0.38 * fi + 0.3 * ft - 0.15 * chip;
-        h.* = b.deep * c.* + (0.45 + 0.55 * c.*) * b.lift * (plate + flake) + 0.00024 * fib + 0.0003 * g;
+        h.* = b.deep * c.* + (0.45 + 0.55 * c.*) * b.lift * (plate + flake) + @max(worn, 0.15) * (0.00024 * fib + 0.0003 * g);
     }
 
     const near = try m.blur(out.height, 0.0025);
@@ -82,9 +85,9 @@ fn paint(m: material.Maker, b: Look) !material.Surface {
         var bark = mix(b.furrow, b.side, smooth(0, 0.55, lie));
         bark = mix(bark, b.crest, smooth(0.5, 1, lie));
         // Each plate has weathered in its own way: some red where the outer layer fell, some grey.
-        bark = mix(bark, bark * Color{ 1.35, 0.95, 0.7 }, smooth(0.6, 1, fi) * 0.6);
-        bark = mix(bark, mix(b.crest, .{ 0.10, 0.12, 0.12 }, 0.5), smooth(0.6, 1, pi) * 0.6 * top);
-        bark = shade(bark, 1 + 0.09 * fib + 0.17 * g + 0.3 * (fi - 0.5) + 110 * @max(@min(h - n, 0.0012), -0.003));
+        bark = mix(bark, bark * Color{ 1.35, 0.95, 0.7 }, smooth(0.6, 1, fi) * 0.6 * worn);
+        bark = mix(bark, mix(b.crest, .{ 0.10, 0.12, 0.12 }, 0.5), smooth(0.6, 1, pi) * 0.6 * top * worn);
+        bark = shade(bark, 1 + @max(worn, 0.4) * (0.09 * fib + 0.17 * g) + 0.3 * worn * (fi - 0.5) + 110 * @max(@min(h - n, 0.0012), -0.003));
         const green = smooth(1.1 - 2 * b.algae, 2.6 - 2 * b.algae, p + 0.5 * s) * (0.35 + 0.65 * lie);
         bark = mix(bark, bark * Color{ 0.78, 0.95, 0.35 } + Color{ 0.003, 0.008, 0 }, green * 0.85);
         const crust = smooth(3 - 3 * b.lichen, 3.2 - 3 * b.lichen, s + 0.35 * p + 0.1 * g) * smooth(0.45, 0.75, lie);
