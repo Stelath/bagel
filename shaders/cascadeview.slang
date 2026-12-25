@@ -140,7 +140,7 @@ Out fs_main(float4 screen:SV_Position) {
     } else if(o.depth==0) o.colour.rgb=clouds(ray,o.colour.rgb);
     float4 fall=body.SampleLevel(linearClamp,pixel/view.size,0);
     o.colour.rgb=o.colour.rgb*fall.a+fall.rgb;
-    moves=lerp(1,moves,fall.a);
+    moves=lerp(0.2,moves,fall.a); // it takes its history along (shaders/taa.slang)
     float at=far.Load(int3(px.xy/2,0)).x;
     if(fall.a<0.5 && at>0) o.depth=max(o.depth,min(1,view.near/(at*along)));
     float4 fog=mist.SampleLevel(linearClamp,pixel/view.size,0);

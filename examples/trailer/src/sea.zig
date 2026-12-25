@@ -463,6 +463,7 @@ pub fn greatFalls(s: *Stage) !void {
     s.sea = .{ .level = -24 * wide, .swell = 0, .wind_speed = 8, .wind_direction = 195 * std.math.rad_per_deg, .cascade = .{ .centre = .{ -73 * wide, -30 * wide }, .radius = 85 * wide, .crest = 10 * wide, .speed = 4.2, .foam = .{ 0.41, 0.63, 0.67 }, .clear = .{ 0.05, 0.26, 0.25 } } };
     s.environment.exposure_compensation = 0.45;
     s.environment.lens.glare = 0.045;
+    s.environment.lens.shutter = 1.0 / 60.0; // behind a dark filter
     const Rim = struct {
         fn at(_: void, u: f32, v: f32) V {
             const a = (105 - 285 * u) * std.math.rad_per_deg;

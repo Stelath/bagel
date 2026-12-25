@@ -28,7 +28,7 @@ struct Taa {
     Wind wind; // this frame's and last frame's
     Wind last_wind;
     uint4 motion_count;
-    float4 water; // the live water's window: xy its corner, z 1 / its side in metres, w seconds since last frame, 0 where there is none
+    float4 water; // the live water's window: xy its corner, z 1 / its side in metres, w seconds since last frame, 0 where there is none, under 0 with a great waterfall
 };
 
 ConstantBuffer<Taa> taa;
@@ -57,7 +57,12 @@ struct Motion {
     Instance previous;
 };
 StructuredBuffer<Motion> objects;
-Texture2D<float4> live_flow; // shaders/liveshape.slang's
+Texture2D<float4> live_flow; // shaders/liveshape.slang's, or shaders/cascadevolume.slang's `far`
+
+/// What the falling water of a great waterfall at pixel `p` and depth `d` adds to where the scene there was last frame.
+float4 fellFrom(int2 p, float d) {
+    return mul(taa.last_view_proj, float4(-live_flow.Load(int3(p / 2, 0)).yzw * d, 0));
+}
 
 uint findMotion(uint key) {
     uint lo=0, hi=taa.motion_count.x;
@@ -153,6 +158,7 @@ float2 fs_main(float4 position : SV_Position) : SV_Target {
     bool grass = false;
     if (d > 0 && (taa.motion_count.x > 0 || taa.wind.field.y > 0 || taa.last_wind.field.y > 0))
         last += windMotion(p,ndc,d,grass);
+    if (taa.water.w < 0) last += fellFrom(p,d);
     if (last.w <= 1e-6) return 0;
     return clamp((last.xy / last.w - ndc) * float2(0.5,-0.5) * taa.scene_size, -taa.scene_size, taa.scene_size);
 }
@@ -327,6 +333,10 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
             swaying = mul(taa.last_view_proj, float4(-flow.x, 0, -flow.y, 0) * own);
             leafMotion = length(((last.xy + swaying.xy) / (last.w + swaying.w) - last.xy / last.w) * taa.size * 0.5);
         }
+    }
+    if (responsive > 0 && taa.water.w < 0) {
+        swaying = fellFrom(i, own);
+        leafMotion = length(((last.xy + swaying.xy) / (last.w + swaying.w) - last.xy / last.w) * taa.size * 0.5);
     }
     last += swaying;
 #endif

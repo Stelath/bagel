@@ -12,7 +12,7 @@ Texture2D<float4> body;
 Texture2D<float4> far;
 
 /// What one metre of the thickest spray dims.
-static const float THICK=0.16;
+static const float THICK=0.2;
 
 /// The spray at `p`: how much of it there is in the grid's cells, with its edges worn into billows that go with it.
 float spray(float3 p,float3 drift) {
@@ -21,9 +21,9 @@ float spray(float3 p,float3 drift) {
     float body=saturate(2.6*light.SampleLevel(linearClamp,uv,0).x);
     if(body<0.01) return 0;
     float3 q=p+drift;
-    float lumps=0.72*billow(q/61)+0.28*billow(q.zxy/23);
+    float lumps=0.83*billow(q/97)+0.17*billow(q.zxy/37);
     // Rolls in a haze that thins out far beyond them.
-    return lerp(body*body,saturate((body-0.8*(1-lumps))/0.7),0.9);
+    return lerp(body*body,saturate((body-0.85*(1-lumps))/0.95),0.9);
 }
 
 [shader("vertex")]
@@ -49,7 +49,7 @@ float4 fs_main(float4 screen:SV_Position):SV_Target {
     float3 total=0;
     float3 drift=drifting(b)*b.pool.z;
     // From all about: the sky, and what the pool and the falls throw back of the sun.
-    float3 sunlight=sky.sun_illuminance.rgb/PI, open=1.15*skyIrradiance(float3(0,1,0))/PI, thrown=float3(0.03,0.065,0.07)*sunlight;
+    float3 sunlight=sky.sun_illuminance.rgb/PI, open=1.8*skyIrradiance(float3(0,1,0))/PI, thrown=float3(0.03,0.065,0.07)*sunlight;
     // Drops throw light on mostly ahead: the bank is brightest towards the sun, the less so the more often it was thrown.
     float towards=dot(ray,b.sun.xyz);
     float4 bend=float4(0.6,0.3,0.15,0.07);
@@ -60,7 +60,7 @@ float4 fs_main(float4 screen:SV_Position):SV_Target {
         if(here<0.003) continue;
         float4 data=light.SampleLevel(linearClamp,airUv(b,p),0);
         // Its own billows dim the sun first, then the bank as the grid has it.
-        float shade=THICK*(2*here+7*spray(p+4*b.sun.xyz,drift)+16*spray(p+13*b.sun.xyz,drift)+0.7*data.y+9*(1-data.z));
+        float shade=THICK*(2*here+6*spray(p+4*b.sun.xyz,drift)+11*spray(p+13*b.sun.xyz,drift)+0.6*data.y+5*(1-data.z));
         // The sky's light comes from over it, and little of it reaches the foot.
         float above=THICK*(12*spray(p+float3(0,8,0),drift)+9*(1-data.z));
         float3 lit=0;
@@ -75,7 +75,7 @@ float4 fs_main(float4 screen:SV_Position):SV_Target {
         tr*=1-alpha;
     }
     // Fine spray carried clear of the bank hangs over all of it, thinner upwards.
-    float veil=1-exp(-0.0007*min(end,250)*exp(-9*max(ray.y,0)));
+    float veil=1-exp(-0.0003*min(end,250)*exp(-9*max(ray.y,0)));
     total+=tr*veil*(0.1*sunlight+open+thrown);
     return float4(total,tr*(1-veil));
 }
