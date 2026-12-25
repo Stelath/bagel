@@ -97,7 +97,9 @@ const lifts = 24576;
 /// Quads along each square drawn, and the most pixels one may be wide for each that `threshold_px` allows to be off.
 const quads = 32;
 const quad_px = 2.4;
-const levels = 9;
+const levels = 11;
+/// Of a cell, the narrowest quad: the surface runs smoothly from cell to cell, and steep walls show the quads.
+const finest = 0.25;
 const max_nodes = 4096;
 
 /// A square drawn: its first corner, metres between vertices, how far off the next coarser takes over.
@@ -155,6 +157,8 @@ pub const Pack = struct {
     places: gpu.Buffer,
     listed: gpu.Buffer,
     tile_args: gpu.Buffer,
+    /// What only its passes know.
+    inner: [3]gpu.Buffer,
     wake: Pass,
     list: Pass,
     press: Pass,
@@ -260,6 +264,7 @@ pub const Pack = struct {
             .places = places,
             .listed = list,
             .tile_args = tile_args,
+            .inner = .{ stirred, runs, flows },
             .wake = try passOf(d, @embedFile("shaders/packtiles"), 64, &.{ .uniform, .texture, .storage, .storage, .storage, .storage, .storage }, &.{ .{ .buffer = uniform }, .{ .texture = heights }, .{ .buffer = solid_rows }, .{ .buffer = places }, .{ .buffer = lively }, .{ .buffer = stirred }, .{ .buffer = fallen } }),
             .list = try passOf(d, @embedFile("shaders/packtiles_list"), 64, &.{ .uniform, .storage, .storage, .storage, .storage }, &.{ .{ .buffer = uniform }, .{ .buffer = stirred }, .{ .buffer = runs }, .{ .buffer = list }, .{ .buffer = tile_args } }),
             .press = try passOf(d, @embedFile("shaders/packpress"), 256, &.{ .uniform, .texture, .texture, .storage, .storage, .storage, .storage, .storage, .storage }, &.{ .{ .buffer = uniform }, .{ .texture = heights }, .{ .texture = farther }, .{ .buffer = solid_rows }, .{ .buffer = places }, .{ .buffer = list }, .{ .buffer = heaps }, .{ .buffer = fallen }, .{ .buffer = lively } }),
@@ -294,6 +299,7 @@ pub const Pack = struct {
 
     pub fn deinit(self: *Pack, d: *gpu.Device, allocator: std.mem.Allocator) void {
         for ([_]gpu.Texture{ self.heights, self.shape, self.farther }) |t| d.destroyTexture(t);
+        for ([_]gpu.Buffer{ self.uniform, self.solid_rows, self.heaps, self.fallen, self.lively, self.places, self.listed, self.tile_args, self.node_rows, self.indices, self.args } ++ self.inner) |b| d.destroyBuffer(b);
         allocator.free(self.desc.heights);
         self.nodes.deinit(allocator);
     }
@@ -385,7 +391,7 @@ pub const Pack = struct {
 
     fn select(self: *Pack, allocator: std.mem.Allocator, view: lod.View, cell: f32) !void {
         self.nodes.clearRetainingCapacity();
-        const s = quads * cell * @as(f32, 1 << (levels - 1));
+        const s = quads * cell * finest * @as(f32, 1 << (levels - 1));
         const a = self.desc;
         const wide = [2]f32{ @as(f32, @floatFromInt(a.size[0] - 1)) * a.spacing, @as(f32, @floatFromInt(a.size[1] - 1)) * a.spacing };
         var z = @floor(a.corner[1] / s) * s;
@@ -397,7 +403,7 @@ pub const Pack = struct {
 
     fn descend(self: *Pack, allocator: std.mem.Allocator, view: lod.View, cell: f32, x: f32, z: f32, level: u5) !void {
         const a = self.desc;
-        const between = cell * @as(f32, @floatFromInt(@as(u32, 1) << level));
+        const between = cell * finest * @as(f32, @floatFromInt(@as(u32, 1) << level));
         const s = quads * between;
         for ([_]f32{ x, z }, a.corner, a.size) |at, first, n| if (at + s <= first or at >= first + @as(f32, @floatFromInt(n - 1)) * a.spacing) return;
         const middle: math.Vec3 = .{ x + s / 2, self.height(x + s / 2, z + s / 2), z + s / 2 };

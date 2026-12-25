@@ -185,6 +185,11 @@ pub const Grains = struct {
         draw: [2]gpu.BindGroup = undefined,
         front: gpu.BindGroup = undefined,
         large: gpu.BindGroup = undefined,
+
+        fn deinit(c: Canvas, d: *gpu.Device) void {
+            d.destroyTexture(c.picture);
+            for ([_]gpu.Buffer{ c.sums, c.reached }) |b| d.destroyBuffer(b);
+        }
     };
 
     pub fn init(d: *gpu.Device, kinds: []const Kind, sky_bindings: []const gpu.Binding) !Grains {
@@ -266,7 +271,8 @@ pub const Grains = struct {
     }
 
     pub fn deinit(self: *Grains, d: *gpu.Device) void {
-        if (self.canvas) |c| d.destroyTexture(c.picture);
+        if (self.canvas) |c| c.deinit(d);
+        for ([_]gpu.Buffer{ self.uniform, self.view, self.before_view, self.source_rows, self.solid_rows, self.grains, self.births, self.landings, self.tally, self.large, self.large_tiles, self.veil }) |b| d.destroyBuffer(b);
         self.flow.deinit(d);
     }
 
@@ -362,10 +368,9 @@ pub const Grains = struct {
         d.writeBuffer(self.view, 0, std.mem.asBytes(&now));
         if (self.before == null) d.writeBuffer(self.before_view, 0, std.mem.asBytes(&now));
         if (self.canvas == null or !std.meta.eql(self.canvas.?.size, out)) {
-            if (self.canvas) |c| d.destroyTexture(c.picture);
+            if (self.canvas) |c| c.deinit(d);
             self.canvas = null;
             const count = f.tiles[0] * f.tiles[1];
-            // shortcut: the old size's buffers stay until the device goes; free them once the interface frees buffers.
             const sums = try d.createBuffer(.{ .size = @as(u64, count) * tile * tile * words * 4, .usage = .{ .storage = true } });
             const reached = try d.createBuffer(.{ .size = @as(u64, count) * 4, .usage = .{ .storage = true } });
             self.canvas = .{
