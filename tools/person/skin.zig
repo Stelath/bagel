@@ -260,7 +260,8 @@ pub const Painter = struct {
         color *= splat(1 - 0.75 * smooth(0.06, 0.45, inner));
         color = vec.mix(color, color * V{ 0.62, 0.70, 0.78 }, 0.55 * shaved);
         color = vec.mix(color, own * splat(0.8) + color * splat(0.12), 0.55 * shaved * dots);
-        color = vec.mix(color, vec.mix(color, own, 0.8), 0.9 * hair.scalp);
+        // Between hairs, which are finer than shadows are, little light reaches it.
+        color = vec.mix(color, own * splat(0.7) + color * splat(0.06), 0.95 * hair.scalp);
         color = vec.mix(color, vec.mix(color, own, 0.35), 0.8 * hair.brow);
         height += 0.00002 * shaved * dots;
 
@@ -269,6 +270,7 @@ pub const Painter = struct {
         var roughness = 0.56 - 0.17 * oil + 0.045 * swell + 0.05 * mottle + 0.10 * furrow + 0.16 * hole * open + 0.05 * cheek * (1 - oil);
         roughness = std.math.lerp(roughness, 0.40 + 0.08 * fine_pleat + 0.10 * @abs(pleat), lip);
         roughness = std.math.lerp(roughness, 0.25, inner);
+        roughness = std.math.lerp(roughness, 0.9, hair.scalp);
         // How thin it is, for the sun behind it: ears and the wings of the nose.
         const wings = if (s.head) @exp(-square((face[0] - 0.044) / 0.014) - square((face[1] - 0.462) / 0.018)) else 0;
         return .{ .color = color, .height = height, .roughness = roughness, .mask = std.math.clamp(ear + 0.55 * wings, 0, 1) };

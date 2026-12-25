@@ -152,7 +152,7 @@ pub const Grower = struct {
         const own = V{ g.luck.floatNorm(f32), g.luck.floatNorm(f32), g.luck.floatNorm(f32) };
         var way = vec.unit(q - whorl) + V{ 0.35 * top, -0.5 * (1 - top), -0.25 * (1 - top) } + sway * splat(0.42) + own * splat(0.13);
         way = vec.unit(way - x.n * splat(vec.dot(way, x.n)));
-        const rise = std.math.lerp(0.45, 1.0, top) + 0.12 * g.luck.floatNorm(f32);
+        const rise = std.math.lerp(0.22, 0.62, top) + 0.12 * g.luck.floatNorm(f32);
         var points: [6]V = undefined;
         points[0] = x.p - x.n * splat(0.0004);
         var dir = vec.unit(way + x.n * splat(rise));
@@ -161,7 +161,7 @@ pub const Grower = struct {
         for (points[1..], points[0 .. points.len - 1], 1..) |*p, before, i| {
             const t = @as(f32, @floatFromInt(i)) / (points.len - 1);
             p.* = g.near.outside(before + dir * splat(step), over * t + 0.0003);
-            dir = vec.unit(vec.unit(p.* - before) + way * splat(0.28) + V{ 0, -0.1 - 3 * step, 0 } + sway * splat(0.1));
+            dir = vec.unit(vec.unit(p.* - before) + way * splat(0.34) + V{ 0, -0.12 - 4 * step, 0 } + sway * splat(0.1));
         }
         // Locks: neighbours end nearer to each other than they begin.
         const pull = (lock.at * splat(0.010) - q) * splat(0.6 * g.luck.float(f32) + 0.22);

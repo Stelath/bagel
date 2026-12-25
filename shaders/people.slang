@@ -76,8 +76,14 @@ struct People<Base : ISurface> : ISurface {
 
     static float3 respondAround(Surface s, Around around, float3 v, float gloss) {
         // By what passes from hair to hair, and by the shine of all about.
-        if (is_hair) return (0.2 * sqrt(s.base_color) * around.light + 0.12 * free * around.open) / PI;
-        if (!is_skin) return Layered<Base>.respondAround(s, around, v, gloss) + (damp > 0 ? damp * glint(s, v) : 0);
+        if (is_hair) return (0.35 * sqrt(s.base_color) * around.light + 0.12 * free * around.open) / PI;
+        if (!is_skin && damp > 0) {
+            // The sky by the share of it seen here, else the room about it: as a coat it would mirror the sky indoors as well.
+            float seen = giKept(around.open, skyIrradiance(s.normal));
+            float3 mirrored = lerp(around.open / PI + glint(s, v), skyDiffuse(reflect(-v, film), false), smoothstep(0.3, 0.8, seen));
+            return Layered<Base>.respondAround(s, around, v, 0) + damp * fresnelSchlick(saturate(dot(film, v)), 0.04) * mirrored;
+        }
+        if (!is_skin) return Layered<Base>.respondAround(s, around, v, gloss);
         float n_dot_v = max(dot(s.normal, v), 1e-4);
         float3 shine = specularAlbedo(SKIN_F0, s.roughness, n_dot_v) * gloss * around.open / PI;
         mirrored += dot(shine, float3(1.0 / 3));
@@ -87,9 +93,9 @@ struct People<Base : ISurface> : ISurface {
     override static float3 respondFar(Far f, float3 v) { return Base.respondFar(f, v); }
 };
 
-/// What a wet eye mirrors of the light indoors: as much as comes from one side more than from the other, as if through a window
-/// there. Without it eyes look dead.
-/// shortcut: one soft square whatever the room has, until such small things get rays of their own.
+/// The light a wet eye mirrors indoors besides the room's as a whole: as much as comes from one side more than
+/// from the other, as if from a lamp there. Without it eyes look dead.
+/// shortcut: one soft round light nearer to the viewer than the real one, until such small things get rays of their own.
 float3 glint(Surface s, float3 v) {
     if (gi.on < 2) return 0;
     // At the middle of the cornea's sphere, so that all of the eye agrees where the window is.
@@ -97,22 +103,19 @@ float3 glint(Surface s, float3 v) {
     float2 uv = screenUv(at);
     float4 found = giOn(at, uv, false, 0);
     float3 way = 0;
-    for (uint i = 0; i < 3; i++) {
-        float3 axis = float3(i == 0, i == 1, i == 2);
+    // From several lookouts, which stand on lids and lashes that turn all ways.
+    float2 apart = float(lookTile(gi)) / gi.scene;
+    for (uint i = 0; i < 12; i++) {
+        float3 axis = float3(i % 3 == 0, i % 3 == 1, i % 3 == 2);
         float3x3 ways = { normalize(sky.eye.xyz - at), axis, -axis };
-        float2 to = giTurned(at, uv, ways, found);
-        way += axis * (to[0] - to[1]);
+        float2 to = giTurned(at, uv + apart * (float2(i / 3 & 1, i / 6) * 2 - 1), ways, found);
+        way += 0.25 * axis * (to[0] - to[1]);
     }
     float much = length(way);
     if (much < 0.05) return 0;
-    // As wide as a window is, its near side reaches round to where the eye still mirrors it.
-    way = normalize(way / much + 0.5 * v);
-    float3 r = reflect(-v, film);
-    float3 across = normalize(cross(float3(0, 1, 0), way) + float3(1e-4, 0, 0));
-    float2 off = float2(dot(r, across), dot(r, cross(way, across)));
-    float inside = smoothstep(0.26, 0.2, abs(off.x)) * smoothstep(0.34, 0.28, abs(off.y)) * step(0, dot(r, way));
-    // The light spread over the square's part of the sphere.
-    return found.rgb * much * inside / 0.38 * fresnelSchlick(saturate(dot(film, v)), 0.04);
+    float inside = smoothstep(0.95, 0.985, dot(reflect(-v, film), normalize(way / much + 1.2 * v)));
+    // The light spread over that part of the sphere.
+    return found.rgb * much * inside / 0.2;
 }
 
 typealias RealisticPeople = People<Realistic>;
@@ -143,8 +146,8 @@ float3 hairSends(float3 c, float roughness, float3 t, float3 l, float3 v, float 
     sent *= free;
     // From hair to hair.
     float3 n = normalize(v - t * sin_v + 1e-4 * v);
-    float around = saturate((dot(n, l) + 1) * 0.25) / PI;
-    sent += sqrt(c) * around * pow(c / dot(c, float3(0.2126, 0.7152, 0.0722)), 1 - seen);
+    float around = 0.5 * saturate((dot(n, l) + 1) * 0.25) / PI;
+    sent += sqrt(c) * around * pow(c / dot(c, float3(0.2126, 0.7152, 0.0722)), 0.5 * (1 - seen));
     return sent;
 }
 
