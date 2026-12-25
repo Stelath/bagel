@@ -193,7 +193,7 @@ Far away, a baked mesh is drawn from a voxel form baked beside its clusters, whi
 
 A game picks packages for the parts of the renderer, or writes its own: `.use = &.{bagel.cel}` in `build.zig` shades everything as a cartoon and keeps the engine's shadows, bounced light and fog. Two packages for one part stop the build unless the game says what to make of them. See [docs/packages.md](docs/packages.md).
 
-Textures can be made from code instead of downloaded: a short Zig file says how a surface is built up, and `bagel.makeMaterial` runs it when the game is built. See [docs/materials.md](docs/materials.md).
+Textures can be made from code instead of downloaded: a short Zig file says how a surface is built up, and `bagel.makeMaterial` runs it when the game is built. See [docs/materials.md](docs/materials.md). Plants can be too, with their leaves and bark: `bagel.makePlant`, and [examples/plants](examples/plants/game.zig).
 
 ## Layout
 
@@ -206,8 +206,10 @@ Textures can be made from code instead of downloaded: a short Zig file says how 
 | `shaders` | Slang shaders for every backend, and Metal's mesh shaders |
 | `tools/bake` | The mesh, texture and ground baker, run at build time |
 | `tools/material` | Textures from code: what a material file imports, run at build time |
+| `tools/plant` | Trees, bushes and flowers from code: what a plant file imports, run at build time |
+| `licenses` | The licences of others' work that parts of this repo are rewritten from |
 | `web` | The browser page and its host functions |
-| `examples` | [forest](examples/forest/README.md), [places](examples/places/README.md), [backyard](examples/backyard/README.md), [classroom](examples/classroom/README.md), [materials](examples/materials/README.md), [squirrel](examples/squirrel/README.md), [trailer](examples/trailer/README.md), and [snow](examples/snow/game.zig) and [minimal](examples/minimal/game.zig) with no assets |
+| `examples` | [forest](examples/forest/README.md), [places](examples/places/README.md), [backyard](examples/backyard/README.md), [classroom](examples/classroom/README.md), [materials](examples/materials/README.md), [plants](examples/plants/game.zig), [squirrel](examples/squirrel/README.md), [trailer](examples/trailer/README.md), and [snow](examples/snow/game.zig) and [minimal](examples/minimal/game.zig) with no assets |
 
 ## Docs
 

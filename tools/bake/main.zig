@@ -7,6 +7,7 @@
 //!   --node NAME              glTF: only this node and its children, standing at the origin (see gltf.Options.node)
 //!   --alpha MATERIAL=IMAGE   glTF: a greyscale PNG or JPEG becomes the alpha of the material's base colour; repeatable
 //!   --material MATERIAL=FOLDER  glTF: the folder's color.png, normal.png and roughness.png become the material's textures; repeatable
+//!   --materials FOLDER       glTF: the same for every material of the file, from the folder of its name in this one
 //!   --max-texture-size N     textures larger than N are halved until they fit (default 4096)
 //!   --triangle-budget N      a mesh of more triangles is simplified to about N before its hierarchy is built
 //!   --foliage-error X        foliage clusters' errors are divided by X, so they draw coarser sooner (default 1.5)
@@ -18,7 +19,7 @@ const bake = @import("bake.zig");
 const gltf = @import("gltf.zig");
 const obj = @import("obj.zig");
 
-const usage = "usage: bake [--node NAME] [--alpha MATERIAL=IMAGE]... [--material MATERIAL=FOLDER]... [--max-texture-size N] [--triangle-budget N] [--foliage-error X] [--wood-error X] <input.gltf|input.glb|input.obj> <output> [depfile]\n";
+const usage = "usage: bake [--node NAME] [--alpha MATERIAL=IMAGE]... [--material MATERIAL=FOLDER]... [--materials FOLDER] [--max-texture-size N] [--triangle-budget N] [--foliage-error X] [--wood-error X] <input.gltf|input.glb|input.obj> <output> [depfile]\n";
 
 pub fn main(init: std.process.Init) !u8 {
     const arena = init.arena.allocator();
@@ -36,6 +37,8 @@ pub fn main(init: std.process.Init) !u8 {
         const value = all[at + 1];
         if (std.mem.eql(u8, name, "--node")) {
             options.node = value;
+        } else if (std.mem.eql(u8, name, "--materials")) {
+            options.made_in = value;
         } else if (std.mem.eql(u8, name, "--alpha") or std.mem.eql(u8, name, "--material")) {
             // The first '=' splits, so the path may hold one.
             const split = std.mem.indexOfScalar(u8, value, '=') orelse {
@@ -82,8 +85,8 @@ pub fn main(init: std.process.Init) !u8 {
     var notes: []const []const u8 = &.{};
     var material_names: []const []const u8 = &.{};
     var input: bake.Input = if (std.ascii.eqlIgnoreCase(extension, ".obj")) blk: {
-        if (options.node != null or options.alpha_masks.len > 0 or options.made.len > 0) {
-            std.debug.print("bake: {s}: --node, --alpha and --material are for glTF only\n", .{path});
+        if (options.node != null or options.alpha_masks.len > 0 or options.made.len > 0 or options.made_in != null) {
+            std.debug.print("bake: {s}: --node, --alpha, --material and --materials are for glTF only\n", .{path});
             return 2;
         }
         const text = cwd.readFileAlloc(io, path, arena, .unlimited) catch |err| {

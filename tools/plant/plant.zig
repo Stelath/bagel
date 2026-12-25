@@ -1,0 +1,549 @@
+//! Plants from code. A plant is a Zig file of the game's own that imports this as `plant`, names its materials and grows:
+//!
+//!     pub const materials = .{ .bark = plant.Bark(.{}), .leaf = plant.Leaf(.{ .wide = 0.3 }) };
+//!     pub fn make(p: *plant.Plant) !void { ... }
+//!
+//! `bagel.makePlant` in a build.zig runs it on the build machine and bakes the mesh. Everything is an `Axis`, from a trunk
+//! to the rib of a fern: `Plant.grow` makes one, `along` gives the places on it where the next ones or the leaves go,
+//! `wood` and `leaf` draw them, and `crown` makes a whole tree's worth at once. Nothing here is in the game that ships.
+//!
+//! How a limb's foot is fitted onto what bears it, and the ridges of a trunk's foot, follow ProcThreeTree's junction.js
+//! and grow.js (licenses/ProcThreeTree.txt).
+
+const std = @import("std");
+const material = @import("material");
+const leaves = @import("leaf.zig");
+const crowns = @import("crown.zig");
+const lerp = std.math.lerp;
+const smooth = material.smooth;
+
+pub const V = material.V;
+pub const splat = material.splat;
+pub const dot = material.dot;
+pub const cross = material.cross;
+pub const length = material.length;
+pub const unit = material.unit;
+pub const up: V = .{ 0, 1, 0 };
+/// Radians from one leaf to the next on most plants. `std.math.pi` puts them in two ranks.
+pub const golden = 2.39996;
+
+/// The recipe's materials may also be files of its own, as `bagel.makeMaterial` takes them, that import `material`.
+pub const Bark = @import("bark.zig").Bark;
+pub const Leaf = leaves.Leaf;
+pub const Shape = leaves.Shape;
+pub const Tone = leaves.Tone;
+pub const Crown = crowns.Crown;
+pub const Tree = crowns.Tree;
+
+/// Anything long that bears something: a trunk, a twig, the rib of a fern, the stem of a flower.
+pub const Axis = struct {
+    points: []V,
+    /// Metres, one for each point.
+    radii: []f32,
+    /// What it grew out of, on which `Plant.wood` fits its foot.
+    on: ?*const Axis = null,
+    /// How far from round it is, a share of its radius.
+    gnarl: f32 = 0,
+    foot: ?Foot = null,
+    phase: V = @splat(0),
+
+    /// A trunk's foot, spread over the ground on ridges that go down into its roots.
+    pub const Foot = struct {
+        roots: f32 = 6,
+        /// How much further out than the trunk the ridges reach at the ground, in its radii.
+        reach: f32 = 1.3,
+        /// Metres up by which most of it is gone.
+        high: f32 = 0.45,
+    };
+
+    /// The place `t`, 0 at the foot to 1 at the tip, on a smooth curve through the points.
+    pub fn at(a: Axis, t: f32) V {
+        const i, const f = a.split(t);
+        const n = a.points.len;
+        const p1 = a.points[i];
+        const p2 = a.points[i + 1];
+        const p0 = if (i > 0) a.points[i - 1] else p1 + p1 - p2;
+        const p3 = if (i + 2 < n) a.points[i + 2] else p2 + p2 - p1;
+        const b = p2 - p0;
+        const c = splat(2) * p0 - splat(5) * p1 + splat(4) * p2 - p3;
+        const d = splat(3) * (p1 - p2) + p3 - p0;
+        return p1 + splat(0.5 * f) * (b + splat(f) * (c + splat(f) * d));
+    }
+
+    pub fn way(a: Axis, t: f32) V {
+        return unit(a.at(@min(t + 0.01, 1)) - a.at(@max(t - 0.01, 0)));
+    }
+
+    pub fn thick(a: Axis, t: f32) f32 {
+        const i, const f = a.split(t);
+        return lerp(a.radii[i], a.radii[i + 1], f);
+    }
+
+    pub fn long(a: Axis) f32 {
+        var sum: f32 = 0;
+        for (a.points[1..], a.points[0 .. a.points.len - 1]) |p, q| sum += length(p - q);
+        return sum;
+    }
+
+    fn split(a: Axis, t: f32) struct { usize, f32 } {
+        const x = std.math.clamp(t, 0, 1) * @as(f32, @floatFromInt(a.points.len - 1));
+        const i = @min(@as(usize, @intFromFloat(x)), a.points.len - 2);
+        return .{ i, x - @as(f32, @floatFromInt(i)) };
+    }
+
+    /// Metres from its middle to its side towards `n`, at `t`.
+    fn reach(a: Axis, t: f32, n: V) f32 {
+        const p = a.at(t);
+        var r = a.thick(t);
+        if (a.gnarl > 0) {
+            const q = (p + n * splat(r)) / splat(a.radii[0]) + a.phase;
+            r *= 1 + a.gnarl * (0.5 * @sin(1.1 * q[0] + 0.5 * q[1] + 0.8 * @sin(0.9 * q[2])) + 0.5 * @sin(1.3 * q[2] - 0.6 * q[1] + 0.7 * @sin(1.2 * q[0])) + 0.35 * @sin(2.3 * q[0] - 1.9 * q[2] + 0.35 * q[1]));
+        }
+        if (a.foot) |f| {
+            const y = @max(p[1], -0.4 * f.high);
+            const round = std.math.atan2(n[2], n[0]);
+            // No two ridges alike: their angles are pulled about, and each has its own reach.
+            const wave = f.roots * (round + 0.35 * @sin(round + a.phase[0]) + 0.16 * @sin(2 * round + a.phase[1])) + 0.5 * p[1] / f.high;
+            const ridge = std.math.pow(f32, 0.5 + 0.5 * @cos(wave), 1.6) * (0.75 + 0.35 * @sin(round * 2 + a.phase[2]));
+            r += a.radii[0] * f.reach * (0.22 * @exp(-1.2 * y / f.high) + 0.78 * ridge * @exp(-2.4 * y / f.high));
+        }
+        return r;
+    }
+
+    /// Metres from `q` to its side, less than 0 inside, and the way out there.
+    fn outside(a: Axis, q: V) struct { f32, V } {
+        var best: f32 = std.math.inf(f32);
+        var t: f32 = 0;
+        for (a.points[0 .. a.points.len - 1], a.points[1..], 0..) |b, c, i| {
+            const d = c - b;
+            const f = std.math.clamp(dot(q - b, d) / dot(d, d), 0, 1);
+            const off = length(q - b - d * splat(f));
+            if (off >= best) continue;
+            best = off;
+            t = (@as(f32, @floatFromInt(i)) + f) / @as(f32, @floatFromInt(a.points.len - 1));
+        }
+        const w = a.way(t);
+        const arm = q - a.at(t);
+        const n = unit(arm - w * splat(dot(arm, w)));
+        return .{ dot(arm, n) - a.reach(t, n), n };
+    }
+};
+
+/// A place on an axis where something grows.
+pub const Place = struct {
+    at: V,
+    /// Along the axis, and out of it on the side this one is on.
+    way: V,
+    out: V,
+    /// The axis' radius.
+    thick: f32,
+    /// 0 at the axis' foot, 1 at its tip.
+    t: f32,
+
+    /// `by` radians off the axis towards this side.
+    pub fn lean(p: Place, by: f32) V {
+        return p.way * splat(@cos(by)) + p.out * splat(@sin(by));
+    }
+};
+
+pub const Along = struct {
+    count: u32,
+    from: f32 = 0,
+    to: f32 = 1,
+    /// Radians from one to the next round the axis, and how far each may stray.
+    turn: f32 = golden,
+    stray: f32 = 0.2,
+    /// How many at one height: 2 for pairs, more for a whorl.
+    each: u32 = 1,
+    /// Where the first is: 0 is level, on the axis' right. Anywhere if null.
+    start: ?f32 = null,
+};
+
+pub const Shoot = struct {
+    at: V = @splat(0),
+    way: V = up,
+    long: f32,
+    /// Radii at its foot and its tip.
+    thick: [2]f32,
+    /// How crooked it is: about the radians it strays by its tip.
+    wander: f32 = 0.2,
+    /// What it turns to as it grows: up to the light, down by its weight. At 1 it has turned half way by its tip.
+    pull: V = .{ 0, 0.3, 0 },
+    steps: u32 = 5,
+    on: ?*const Axis = null,
+    gnarl: f32 = 0,
+    foot: ?Axis.Foot = null,
+};
+
+/// What a recipe's `make` is given.
+pub const Plant = struct {
+    /// An arena: nothing made is freed before it is.
+    gpa: std.mem.Allocator,
+    random: std.Random,
+    mesh: material.Mesh,
+    skins: std.StringArrayHashMapUnmanaged(Skin) = .empty,
+
+    /// What a mesh has to know of a material of the recipe's.
+    const Skin = struct {
+        size: [2]f32,
+        /// A leaf's, its sheet and the shape on it.
+        sheet: ?leaves.Sheet = null,
+        /// A bark's relief, coarse, for the mesh to have too.
+        relief: ?struct { maker: material.Maker, height: material.Field } = null,
+    };
+
+    /// `materials` is the recipe's.
+    pub fn init(gpa: std.mem.Allocator, random: std.Random, comptime materials: anytype) !Plant {
+        var p: Plant = .{ .gpa = gpa, .random = random, .mesh = .{ .gpa = gpa } };
+        inline for (@typeInfo(@TypeOf(materials)).@"struct".field_names) |name| {
+            const M = @field(materials, name);
+            var skin: Skin = .{ .size = M.size };
+            if (@hasDecl(M, "shape")) skin.sheet = leaves.sheet(M.shape) else {
+                const m: material.Maker = .{ .gpa = gpa, .side = 256, .size = M.size };
+                const s = try M.make(m);
+                const h = try m.blur(s.height, 0.006);
+                var mean: f32 = 0;
+                for (h) |x| mean += x / @as(f32, @floatFromInt(h.len));
+                for (h) |*x| x.* -= mean;
+                skin.relief = .{ .maker = m, .height = h };
+            }
+            try p.skins.put(gpa, name, skin);
+        }
+        return p;
+    }
+
+    pub fn between(p: *Plant, lo: f32, hi: f32) f32 {
+        return lerp(lo, hi, p.random.float(f32));
+    }
+
+    /// A small step anywhere, about `by` long each way.
+    pub fn stray(p: *Plant, by: f32) V {
+        return splat(by) * V{ p.random.floatNorm(f32), p.random.floatNorm(f32), p.random.floatNorm(f32) };
+    }
+
+    pub fn grow(p: *Plant, s: Shoot) !Axis {
+        const n = s.steps + 1;
+        const a: Axis = .{ .points = try p.gpa.alloc(V, n), .radii = try p.gpa.alloc(f32, n), .on = s.on, .gnarl = s.gnarl, .foot = s.foot, .phase = p.stray(3) };
+        const step = 1 / @as(f32, @floatFromInt(s.steps));
+        var way = unit(s.way);
+        var at = s.at;
+        for (a.points, a.radii, 0..) |*q, *r, i| {
+            q.* = at;
+            r.* = lerp(s.thick[0], s.thick[1], std.math.pow(f32, @as(f32, @floatFromInt(i)) * step, 0.85));
+            way = unit(way + p.stray(s.wander * @sqrt(step)) + s.pull * splat(step));
+            at += way * splat(s.long * step);
+        }
+        return a;
+    }
+
+    /// The places on `a` where things grow, from its foot up.
+    pub fn along(p: *Plant, a: Axis, s: Along) ![]Place {
+        const places = try p.gpa.alloc(Place, s.count * s.each);
+        var turn = s.start orelse p.between(0, std.math.tau);
+        for (0..s.count) |i| {
+            const t = lerp(s.from, s.to, if (s.count > 1) @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(s.count - 1)) else 0.5);
+            const way = a.way(t);
+            const right = level(way);
+            const top = cross(right, way);
+            for (0..s.each) |k| {
+                const r = turn + std.math.tau * @as(f32, @floatFromInt(k)) / @as(f32, @floatFromInt(s.each)) + s.stray * p.random.floatNorm(f32);
+                places[i * s.each + k] = .{ .at = a.at(t), .way = way, .out = right * splat(@cos(r)) + top * splat(@sin(r)), .thick = a.thick(t), .t = t };
+            }
+            turn += s.turn;
+        }
+        return places;
+    }
+
+    pub fn crown(p: *Plant, c: Crown) !Tree {
+        return crowns.crown(p, c);
+    }
+
+    /// A leaf of the material `name`, `long` metres, its stalk at `at` and its rib along `way`, facing about `face`.
+    pub fn leaf(p: *Plant, name: []const u8, at: V, way: V, face: V, long: f32) !void {
+        try leaves.put(p, name, p.skins.get(name).?.sheet orelse return error.NotALeaf, at, way, face, long);
+    }
+
+    /// Draws `a` as a closed limb in the bark `name`. The bark runs a whole number of times round it and shrinks evenly as the
+    /// limb thins, so it neither stretches nor has a seam, and where the limb is thick its relief is in the mesh too.
+    pub fn wood(p: *Plant, name: []const u8, a: Axis) !void {
+        const skin = p.skins.get(name).?;
+        const n_ends = a.points.len - 1;
+        // Triangles about this long where one can tell the bark's plates.
+        const cell = 0.018;
+        const thick = a.radii[0];
+        const rough = skin.relief != null and thick > 0.05;
+        const round = std.math.tau * thick / skin.size[0];
+        // Too thin for one tile: half round and back again, so that no seam shows.
+        const twice = round < 0.6;
+        const repeats = if (twice) 0.5 * round / 0.35 else @round(@max(round, 1));
+
+        var sides = sidesFor(a, 0, rough, cell);
+        var t: f32 = 0;
+        var v: f32 = 0;
+        var frame = level(a.way(0));
+        var rim: Ring = undefined;
+        if (a.on != null and thick > 0.006) {
+            rim, t, v = try p.fitted(name, a, a.on.?.*, sides, repeats, twice, skin, frame);
+            frame = turned(frame, a.way(t));
+        } else rim = try p.ring(a, 0, frame, sides, repeats, twice, v, skin, rough);
+
+        while (t < 1) {
+            const r = a.thick(t);
+            const i: usize = @min(@as(usize, @intFromFloat(t * @as(f32, @floatFromInt(n_ends)))), n_ends - 1);
+            const piece = @max(length(a.points[i + 1] - a.points[i]), 1e-5);
+            const speed = piece * @as(f32, @floatFromInt(n_ends));
+            // Thin wood bends no more than its points say.
+            const step = if (rough and r > 0.035) cell * 1.15 else @min(@max(9 * r, piece), 0.2);
+            const next = if (t + 1.4 * step / speed >= 1) 1 else t + step / speed;
+            const shrunk = tileScale(r, repeats, twice, skin);
+            v -= (next - t) * speed / (shrunk * skin.size[1]);
+            t = next;
+            frame = turned(frame, a.way(t));
+            const wanted = sidesFor(a, t, rough, cell);
+            const after = if (sides % 2 == 0 and sides / 2 >= wanted) sides / 2 else sides;
+            const new = try p.ring(a, t, frame, after, repeats, twice, v, skin, rough);
+            try p.stitch(name, rim, new);
+            rim = new;
+            sides = after;
+        }
+        // Its tip.
+        const tip = try p.mesh.vertex(a.at(1) + a.way(1) * splat(1.5 * a.thick(1)), a.way(1), .{ 0.5 * repeats, v });
+        for (0..sides) |k| try p.mesh.triangle(name, .{ rim.first + @as(u32, @intCast(k)), rim.first + @as(u32, @intCast(k + 1)), tip });
+    }
+
+    const Ring = struct { first: u32, sides: u32 };
+
+    /// What `skin`'s tile is shrunk by on wood `r` thick.
+    fn tileScale(r: f32, repeats: f32, twice: bool, skin: Skin) f32 {
+        const round = std.math.tau * r / skin.size[0];
+        return @max((if (twice) 0.5 * round else round) / repeats, 0.02);
+    }
+
+    fn sidesFor(a: Axis, t: f32, rough: bool, cell: f32) u32 {
+        const r = a.thick(t) * if (a.foot) |f| 1 + 0.5 * f.reach * @exp(-1.5 * a.at(t)[1] / f.high) else 1;
+        const smoothly = std.math.pi / std.math.acos(1 - @min((0.0007 + 0.02 * r) / r, 0.5));
+        const wanted: u32 = @intFromFloat(@ceil(if (rough and r > 0.035) @max(std.math.tau * r / cell, smoothly) else smoothly));
+        // Even as far as it is likely to be halved.
+        return if (wanted > 48) (wanted + 15) / 16 * 16 else if (wanted > 12) (wanted + 7) / 8 * 8 else if (wanted > 6) 8 else if (r > 0.003) 4 else 3;
+    }
+
+    fn side(k: usize, sides: u32, right: V, way: V) V {
+        const angle = material.Mesh.around(k, sides);
+        return right * splat(@cos(angle)) + cross(way, right) * splat(@sin(angle));
+    }
+
+    fn uv(k: usize, sides: u32, repeats: f32, twice: bool, v: f32) [2]f32 {
+        const u = @as(f32, @floatFromInt(k)) / @as(f32, @floatFromInt(sides));
+        return .{ repeats * if (twice) 1 - @abs(1 - 2 * u) else u, v };
+    }
+
+    fn relief(skin: Skin, at: [2]f32, shrunk: f32) f32 {
+        const it = skin.relief orelse return 0;
+        const s: f32 = @floatFromInt(it.maker.side);
+        return shrunk * it.maker.sample(it.height, .{ at[0] * s, at[1] * s });
+    }
+
+    fn ring(p: *Plant, a: Axis, t: f32, right: V, sides: u32, repeats: f32, twice: bool, v: f32, skin: Skin, rough: bool) !Ring {
+        const at = a.at(t);
+        const way = a.way(t);
+        const shrunk = tileScale(a.thick(t), repeats, twice, skin);
+        const first: u32 = @intCast(p.mesh.positions.items.len);
+        for (0..sides + 1) |k| {
+            const n = side(k, sides, right, way);
+            const where = uv(k, sides, repeats, twice, v);
+            const r = a.reach(t, n);
+            const e = 0.12;
+            const across = cross(way, n);
+            const before = a.reach(t, unit(n - across * splat(e)));
+            const after = a.reach(t, unit(n + across * splat(e)));
+            const below = a.reach(@max(t - 0.01, 0), n);
+            const above = a.reach(@min(t + 0.01, 1), n);
+            const run = @max(length(a.at(@min(t + 0.01, 1)) - a.at(@max(t - 0.01, 0))), 1e-5);
+            const facing = n - across * splat((after - before) / (2 * e * r)) - way * splat(std.math.clamp((above - below) / run, -2, 2));
+            const bumps = if (rough and skin.relief != null) relief(skin, where, shrunk) * smooth(0.02, 0.05, r) else 0;
+            _ = try p.mesh.vertex(at + n * splat(r + bumps), facing, where);
+        }
+        return .{ .first = first, .sides = sides };
+    }
+
+    /// Joins two rings of which the second has as many sides or half as many.
+    fn stitch(p: *Plant, name: []const u8, a: Ring, b: Ring) !void {
+        for (0..b.sides) |k| {
+            const i: u32 = @intCast(k);
+            if (a.sides == b.sides) {
+                try p.mesh.triangle(name, .{ a.first + i, a.first + i + 1, b.first + i + 1 });
+                try p.mesh.triangle(name, .{ a.first + i, b.first + i + 1, b.first + i });
+            } else {
+                try p.mesh.triangle(name, .{ a.first + 2 * i, a.first + 2 * i + 1, b.first + i });
+                try p.mesh.triangle(name, .{ a.first + 2 * i + 1, b.first + i + 1, b.first + i });
+                try p.mesh.triangle(name, .{ a.first + 2 * i + 1, a.first + 2 * i + 2, b.first + i + 1 });
+            }
+        }
+    }
+
+    /// The foot of a limb, spread over the side of what bears it, whose way out it takes on there. Returns the last ring,
+    /// where on the limb that is and how far the bark has run.
+    fn fitted(p: *Plant, name: []const u8, a: Axis, on: Axis, sides: u32, repeats: f32, twice: bool, skin: Skin, right: V) !struct { Ring, f32, f32 } {
+        const rows = 5;
+        const r = a.radii[0];
+        const way = a.way(0);
+        const run = a.long();
+        const wide = 0.75 * r;
+        const leaves_at = try p.gpa.alloc(f32, sides + 1);
+        var last: f32 = 0;
+        for (leaves_at, 0..) |*s, k| {
+            const n = side(k, sides, right, way);
+            // Out of the wood for good.
+            var inside: f32 = 0;
+            var x: f32 = 0;
+            while (x < 6 * on.radii[0] and x < 0.6 * run) : (x += 0.2 * r) if (on.outside(a.at(0) + way * splat(x) + n * splat(r))[0] < 0) {
+                inside = x;
+            };
+            var beyond = inside + 0.2 * r;
+            for (0..8) |_| {
+                const mid = 0.5 * (inside + beyond);
+                if (on.outside(a.at(0) + way * splat(mid) + n * splat(r))[0] < 0) inside = mid else beyond = mid;
+            }
+            s.* = inside;
+            last = @max(last, inside);
+        }
+        leaves_at[sides] = leaves_at[0];
+        const end = @min((last + 1.6 * wide) / run, 0.8);
+        const shrunk = tileScale(r, repeats, twice, skin);
+        const to = a.at(end);
+        const to_way = a.way(end);
+        const to_right = turned(right, to_way);
+        var rim: Ring = undefined;
+        for (0..rows + 1) |j| {
+            const first: u32 = @intCast(p.mesh.positions.items.len);
+            const f = @as(f32, @floatFromInt(j)) / rows;
+            for (0..sides + 1) |k| {
+                const n = side(k, sides, right, way);
+                const corner = a.at(0) + way * splat(leaves_at[k]) + n * splat(r);
+                const facing = on.outside(corner)[1];
+                var foot = corner + unit(n - facing * splat(dot(n, facing)) + way * splat(1e-4)) * splat(wide);
+                const gap, const foot_facing = on.outside(foot);
+                // A little under the bark of what bears it.
+                foot -= foot_facing * splat(gap + 0.004 + 0.04 * r);
+                const n_to = side(k, sides, to_right, to_way);
+                const top = to + n_to * splat(a.reach(end, n_to));
+                const at = foot * splat((1 - f) * (1 - f)) + corner * splat(2 * f * (1 - f)) + top * splat(f * f);
+                const where = uv(k, sides, repeats, twice, -(f * end * run) / (shrunk * skin.size[1]));
+                _ = try p.mesh.vertex(at, foot_facing * splat(1 - smooth(0, 1, f)) + n_to * splat(smooth(0, 1, f)), where);
+            }
+            const new: Ring = .{ .first = first, .sides = sides };
+            if (j > 0) try p.stitch(name, rim, new);
+            rim = new;
+        }
+        return .{ rim, end, -(end * run) / (shrunk * skin.size[1]) };
+    }
+};
+
+/// Level, and square to `way`.
+fn level(way: V) V {
+    return unit(cross(way, if (@abs(way[1]) > 0.995) V{ 0, 0, 1 } else up));
+}
+
+/// `right` brought along to an axis that now goes `way`.
+fn turned(right: V, way: V) V {
+    return unit(right - way * splat(dot(right, way)));
+}
+
+test {
+    _ = leaves;
+}
+
+const Sapling = struct {
+    const materials = .{ .bark = Bark(.{ .texels = 64 }), .leaf = Leaf(.{ .texels = 64 }) };
+
+    fn grow(gpa: std.mem.Allocator, seed: u64) !Plant {
+        var random: std.Random.DefaultPrng = .init(seed);
+        var p: Plant = try .init(gpa, random.random(), materials);
+        const tree = try p.crown(.{ .high = 5, .wide = 4, .clear = 1.2, .leafy = 1, .trunk = 0.12, .mass = 0.8 });
+        for (tree.wood) |limb| try p.wood("bark", limb);
+        for (tree.branches) |b| {
+            try p.wood("bark", b);
+            for (try p.along(b, .{ .count = 6, .from = 0.3 })) |l| try p.leaf("leaf", l.at, l.lean(0.9), up, 0.1);
+        }
+        return p;
+    }
+};
+
+/// The connected pieces of a part: for each vertex, one that stands for all of its piece. Corners at one place are one.
+fn pieces(gpa: std.mem.Allocator, m: material.Mesh, part: usize) ![]u32 {
+    const of = try gpa.alloc(u32, m.positions.items.len);
+    var places: std.AutoHashMapUnmanaged([3]u32, u32) = .empty;
+    for (of, m.positions.items, 0..) |*o, q, i| o.* = (try places.getOrPutValue(gpa, @bitCast(q), @intCast(i))).value_ptr.*;
+    for (m.parts.items[part].triangles.items) |t| for (t[1..]) |c| {
+        const a = root(of, t[0]);
+        of[root(of, c)] = a;
+    };
+    for (0..of.len) |i| of[i] = root(of, @intCast(i));
+    return of;
+}
+
+fn root(of: []u32, from: u32) u32 {
+    var i = from;
+    while (of[i] != i) i = of[i];
+    return i;
+}
+
+test "one seed grows one plant, to the bit, and another another" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = try Sapling.grow(arena.allocator(), 3);
+    const b = try Sapling.grow(arena.allocator(), 3);
+    const c = try Sapling.grow(arena.allocator(), 4);
+    try std.testing.expectEqualSlices(u8, std.mem.sliceAsBytes(a.mesh.positions.items), std.mem.sliceAsBytes(b.mesh.positions.items));
+    try std.testing.expect(!std.mem.eql(u8, std.mem.sliceAsBytes(a.mesh.positions.items), std.mem.sliceAsBytes(c.mesh.positions.items)));
+}
+
+test "wood is closed but for its foot, no leaf floats off its twig, and neither costs more than it should" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const p = try Sapling.grow(gpa, 1);
+    const m = p.mesh;
+    const wood = m.parts.items[0].triangles.items;
+    const sheets = m.parts.items[1].triangles.items;
+    for (m.positions.items, m.normals.items) |q, n| for (q ++ n) |x| try std.testing.expect(std.math.isFinite(x));
+
+    // An edge between two triangles is walked once each way. Those walked one way alone are rims.
+    const Edge = [2][3]u32;
+    var edges: std.AutoHashMapUnmanaged(Edge, i32) = .empty;
+    for (wood) |t| for (0..3) |k| {
+        const from: [3]u32 = @bitCast(m.positions.items[t[k]]);
+        const to: [3]u32 = @bitCast(m.positions.items[t[(k + 1) % 3]]);
+        if (std.mem.eql(u32, &from, &to)) continue;
+        const ahead = std.mem.lessThan(u32, &from, &to);
+        const e = try edges.getOrPutValue(gpa, if (ahead) .{ from, to } else .{ to, from }, 0);
+        e.value_ptr.* += if (ahead) 1 else -1;
+    };
+    const of = try pieces(gpa, m, 0);
+    var limbs: std.AutoHashMapUnmanaged(u32, void) = .empty;
+    for (wood) |t| try limbs.put(gpa, of[t[0]], {});
+    var rims: usize = 0;
+    var it = edges.valueIterator();
+    while (it.next()) |n| rims += @intCast(@abs(n.*));
+    try std.testing.expect(limbs.count() > 100);
+    try std.testing.expect(rims >= 3 * limbs.count() and rims <= 6 * limbs.count());
+
+    const leaf_of = try pieces(gpa, m, 1);
+    var gap: std.AutoHashMapUnmanaged(u32, f32) = .empty;
+    for (sheets) |t| for (t) |c| {
+        const near = (try gap.getOrPutValue(gpa, leaf_of[c], 1)).value_ptr;
+        if (near.* < 0.01) continue;
+        const q: V = m.positions.items[c];
+        for (wood) |w| for (0..3) |k| {
+            const from: V = m.positions.items[w[k]];
+            const edge = @as(V, m.positions.items[w[(k + 1) % 3]]) - from;
+            const along_it = std.math.clamp(dot(q - from, edge) / @max(dot(edge, edge), 1e-12), 0, 1);
+            near.* = @min(near.*, length(q - from - edge * splat(along_it)));
+        };
+    };
+    var all = gap.valueIterator();
+    while (all.next()) |g| try std.testing.expect(g.* < 0.01);
+
+    try std.testing.expect(sheets.len <= 20 * gap.count());
+    try std.testing.expect(wood.len < 60000);
+}

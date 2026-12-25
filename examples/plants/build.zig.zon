@@ -1,0 +1,7 @@
+.{
+    .name = .plants,
+    .version = "0.0.1",
+    .dependencies = .{ .bagel = .{ .path = "../.." } },
+    .paths = .{""},
+    .fingerprint = 0xa5aedc16ed6bf292,
+}

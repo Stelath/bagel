@@ -79,6 +79,8 @@ pub const MeshSource = struct {
     alpha_masks: []const AlphaMask = &.{},
     /// glTF only: textures from code that take the place of the ones a material of the file has (`--material`).
     materials: []const MaterialUse = &.{},
+    /// glTF only: a folder with a folder of such textures for every other material, by its name (`--materials`).
+    materials_in: ?std.Build.LazyPath = null,
     /// Textures larger than this are halved until they fit (`--max-texture-size`, 4096 by default). The browser
     /// build bakes them again at most `web_max_texture_size`.
     max_texture_size: ?u32 = null,
@@ -153,6 +155,8 @@ pub fn build(b: *std.Build) void {
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "bake-test", .root_module = tool })).step);
     const material = b.createModule(.{ .root_source_file = b.path("tools/material/material.zig"), .target = b.graph.host, .imports = &.{.{ .name = "baked", .module = baked }} });
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "material-test", .root_module = material })).step);
+    const plant = b.createModule(.{ .root_source_file = b.path("tools/plant/plant.zig"), .target = b.graph.host, .imports = &.{.{ .name = "material", .module = material }} });
+    step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "plant-test", .root_module = plant })).step);
     // Every pass that calls a part, with a package in place of each: one surface for near and far, two airs at once.
     const packaged = partsModule(b, &.{ cel, lamps, haze, dust }, .{ .air = .stack });
     for (std.enums.values(Gpu)) |gpu| for ([_][]const u8{ "resolve", "canopy", "water", "falls", "glass" }) |name| {
@@ -229,6 +233,10 @@ fn bakeRun(b: *std.Build, tool: *std.Build.Step.Compile, mesh: MeshSource, max_t
         run.addArg("--material");
         run.addPrefixedDirectoryArg(b.fmt("{s}=", .{m.material}), m.textures.folder);
     }
+    if (mesh.materials_in) |folder| {
+        run.addArg("--materials");
+        run.addDirectoryArg(folder);
+    }
     if (max_texture_size) |n| run.addArgs(&.{ "--max-texture-size", b.fmt("{d}", .{n}) });
     if (mesh.triangle_budget) |n| run.addArgs(&.{ "--triangle-budget", b.fmt("{d}", .{n}) });
     if (mesh.foliage_error) |e| run.addArgs(&.{ "--foliage-error", b.fmt("{d}", .{e}) });
@@ -263,6 +271,27 @@ pub fn makeMaterial(b: *std.Build, recipe: std.Build.LazyPath, texels: u32) Mate
     const run = b.addRunArtifact(tool);
     run.addArg(b.fmt("{d}", .{texels}));
     return .{ .folder = run.addOutputDirectoryArg("material") };
+}
+
+/// Runs `recipe`, a Zig file of the project's own that says how a plant grows (tools/plant/plant.zig), on the build
+/// machine, and returns the mesh with its materials, for `Game.meshes`. Another `seed` grows another of its kind, which
+/// shares the first one's textures.
+pub fn makePlant(b: *std.Build, name: []const u8, recipe: std.Build.LazyPath, seed: u64) MeshSource {
+    const engine = b.dependencyFromBuildZig(@This(), .{}).builder;
+    const kit = materialModuleOf(b, engine);
+    const plant = b.createModule(.{ .root_source_file = engine.path("tools/plant/plant.zig"), .imports = &.{.{ .name = "material", .module = kit }} });
+    const imports = [_]std.Build.Module.Import{ .{ .name = "material", .module = kit }, .{ .name = "plant", .module = plant } };
+    const tool = b.addExecutable(.{ .name = "plant", .root_module = b.createModule(.{
+        .root_source_file = engine.path("tools/plant/main.zig"),
+        .target = b.graph.host,
+        .optimize = .ReleaseSafe,
+        .imports = &(imports ++ .{std.Build.Module.Import{ .name = "recipe", .module = b.createModule(.{ .root_source_file = recipe, .imports = &imports }) }}),
+    }) });
+    const paint = b.addRunArtifact(tool);
+    paint.addArg("materials");
+    const grow = b.addRunArtifact(tool);
+    grow.addArgs(&.{ "mesh", b.fmt("{d}", .{seed}) });
+    return .{ .name = name, .source = grow.addOutputDirectoryArg("plant").path(b, "plant.gltf"), .materials_in = paint.addOutputDirectoryArg("materials") };
 }
 
 /// The module a recipe imports as `material`, for a tool of the project's own that runs one, as to give a mesh the

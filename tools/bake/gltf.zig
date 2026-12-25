@@ -67,6 +67,8 @@ pub const Options = struct {
     node: ?[]const u8 = null,
     alpha_masks: []const AlphaMask = &.{},
     made: []const Made = &.{},
+    /// A folder with one of those for every other material, by its name.
+    made_in: ?[]const u8 = null,
 };
 
 /// Textures from code (tools/material) for a material, in place of any it has: color.png, normal.png and roughness.png in
@@ -93,7 +95,7 @@ pub const Model = struct {
 /// in `arena`. On failure `detail` names the extension, file or JSON path at fault, when there is one.
 pub fn load(arena: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, path: []const u8, options: Options, detail: *[]const u8) Error!Model {
     detail.* = path;
-    var r: Reader = .{ .arena = arena, .io = io, .dir = dir, .base = std.fs.path.dirname(path), .made = options.made, .detail = detail, .doc = undefined };
+    var r: Reader = .{ .arena = arena, .io = io, .dir = dir, .base = std.fs.path.dirname(path), .made = options.made, .made_in = options.made_in, .detail = detail, .doc = undefined };
     const bytes = try r.readFile(path);
     var json: []const u8 = bytes;
     var bin: ?[]const u8 = null;
@@ -200,6 +202,7 @@ const Reader = struct {
     /// The folder URIs are relative to.
     base: ?[]const u8,
     made: []const Made,
+    made_in: ?[]const u8,
     detail: *[]const u8,
     doc: Document,
     buffers: [][]const u8 = &.{},
@@ -264,9 +267,9 @@ const Reader = struct {
         // The transform first, so a material it refuses decodes no image.
         const uv = try uvMap(&.{ pbr.baseColorTexture, pbr.metallicRoughnessTexture, normal });
         const made = for (r.made) |x| {
-            if (std.mem.eql(u8, x.material, name)) break x;
-        } else null;
-        try r.addMaterial(if (made) |x| try r.madeMaterial(m, name, x.folder) else try r.material(m, name), name, uv);
+            if (std.mem.eql(u8, x.material, name)) break x.folder;
+        } else if (r.made_in) |all| try std.fmt.allocPrint(r.arena, "{s}/{s}", .{ all, name }) else null;
+        try r.addMaterial(if (made) |folder| try r.madeMaterial(m, name, folder) else try r.material(m, name), name, uv);
         r.detail.* = saved;
         return r.material_of[i].?;
     }
@@ -1138,4 +1141,7 @@ test "textures from code take the place of a material's own, which are not read"
     const both = plated.input.textures[plate.metallic_roughness_texture].image;
     for (0..25) |i| try testing.expectEqual(grey.pixels[i * 4], both.pixels[i * 4 + 2]);
     try testing.expectError(error.MaterialNotFound, load(gpa, io, tmp.dir, "t.gltf", .{ .made = &.{.{ .material = "stone", .folder = "bark" }} }, &detail));
+    // From a folder that has one for each, by name.
+    try testing.expectError(error.FileNotFound, load(gpa, io, tmp.dir, "t.gltf", .{ .made_in = "all" }, &detail));
+    try testing.expectEqualStrings("all/wood/color.png", detail);
 }

@@ -9,10 +9,12 @@
 //! them from downloaded ones. Nothing here is in the game that ships.
 
 const std = @import("std");
+const baked = @import("baked");
 const fields = @import("field.zig");
 const noises = @import("noise.zig");
 const patterns = @import("pattern.zig");
 const surfaces = @import("surface.zig");
+const meshes = @import("mesh.zig");
 
 pub const Maker = @import("maker.zig").Maker;
 pub const Field = @import("maker.zig").Field;
@@ -32,9 +34,29 @@ pub const Images = surfaces.Images;
 pub const images = surfaces.images;
 pub const png = surfaces.png;
 /// A mesh from code to wear materials.
-pub const Mesh = @import("mesh.zig").Mesh;
+pub const Mesh = meshes.Mesh;
+/// Metres; y is up.
+pub const V = meshes.V;
+pub const splat = meshes.splat;
+pub const dot = meshes.dot;
+pub const cross = meshes.cross;
+pub const length = meshes.length;
+pub const unit = meshes.unit;
 /// A clear coat, fuzz, light under the surface or of its own: what lies on a material besides its textures.
-pub const Finish = @import("baked").Finish;
+pub const Finish = baked.Finish;
+
+/// Makes the material of `recipe`, `texels` a side, and writes it into `dir`: color.png, normal.png, roughness.png and
+/// height.png, metal.png and finish.png where it has some, and material.json, a `baked.Made`.
+pub fn write(arena: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, comptime recipe: type, texels: usize) !void {
+    const about: baked.Made = .{ .size = recipe.size, .finish = if (@hasDecl(recipe, "finish")) recipe.finish else .{} };
+    if (!about.finish.valid()) return error.InvalidFinish;
+    const m: Maker = .{ .gpa = arena, .side = texels, .size = recipe.size };
+    const made = try images(m, try recipe.make(m));
+    inline for (.{ "color", "normal", "roughness", "height", "metal", "finish" }) |name| {
+        if (@as(?[]u8, @field(made, name))) |image| try dir.writeFile(io, .{ .sub_path = name ++ ".png", .data = try png(arena, image) });
+    }
+    try dir.writeFile(io, .{ .sub_path = "material.json", .data = try std.json.Stringify.valueAlloc(arena, about, .{}) });
+}
 
 /// 0 up to `from`, 1 past `to`, a smooth step between.
 pub fn smooth(from: f32, to: f32, x: f32) f32 {

@@ -147,18 +147,22 @@ pub const Mesh = struct {
     }
 };
 
-fn splat(x: f32) V {
+pub fn splat(x: f32) V {
     return @splat(x);
 }
 
-fn dot(a: V, b: V) f32 {
+pub fn dot(a: V, b: V) f32 {
     return @reduce(.Add, a * b);
 }
 
-fn cross(a: V, b: V) V {
+pub fn cross(a: V, b: V) V {
     return .{ a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0] };
 }
 
-fn unit(v: V) V {
-    return v / splat(@sqrt(dot(v, v)));
+pub fn length(v: V) f32 {
+    return @sqrt(dot(v, v));
+}
+
+pub fn unit(v: V) V {
+    return v / splat(length(v));
 }

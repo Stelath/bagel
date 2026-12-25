@@ -1,0 +1,35 @@
+//! An oak that grew in the open: a short trunk, a few heavy limbs, a crown as wide as it is high.
+
+const plant = @import("plant");
+
+pub const materials = .{ .bark = plant.Bark(.{}), .leaf = plant.Leaf(.{
+    .long = 0.12,
+    .wide = 0.62,
+    .widest = 0.62,
+    .foot = 0.95,
+    .tip = 0.5,
+    .stalk = 0.07,
+    .lobes = 4.6,
+    .cut = 0.55,
+    .slant = 0.75,
+    .tones = &.{
+        .{},
+        .{ .young = .{ 0.032, 0.078, 0.015 }, .old = .{ 0.055, 0.110, 0.018 } },
+        .{ .young = .{ 0.058, 0.110, 0.016 }, .old = .{ 0.100, 0.150, 0.022 }, .spots = 0.2 },
+    },
+}) };
+
+pub fn make(p: *plant.Plant) !void {
+    const tree = try p.crown(.{ .high = 12, .wide = 12, .clear = 2, .leafy = 1.8, .trunk = 0.42 });
+    for (tree.wood) |limb| try p.wood("bark", limb);
+    for (tree.branches) |branch| {
+        try p.wood("bark", branch);
+        for (try p.along(branch, .{ .count = 8, .from = 0.3 })) |b| {
+            const twig = try p.grow(.{ .at = b.at, .way = b.lean(if (b.t == 1) 0.1 else 0.9), .long = p.between(0.22, 0.4), .thick = .{ 0.0026, 0.0014 }, .steps = 3 });
+            try p.wood("bark", twig);
+            // An oak's leaves crowd at the ends of its twigs.
+            for (try p.along(twig, .{ .count = 7, .from = 0.35 })) |l|
+                try p.leaf("leaf", l.at, l.lean(1.25 - 0.5 * l.t), plant.up + p.stray(0.4), p.between(0.09, 0.14));
+        }
+    }
+}
