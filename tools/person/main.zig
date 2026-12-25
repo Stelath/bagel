@@ -69,6 +69,7 @@ pub fn main(init: std.process.Init) !void {
     try add(&mesh, "body", rest);
     for (body.eyes, rims, [_]f32{ 1, -1 }) |e, rim, side| {
         try person.eye.build(&mesh, "eyes", e, -0.03 * side, side);
+        try person.eye.tears(gpa, &mesh, "eyes", rim, side);
         var inmost = rim[0];
         for (rim) |p| {
             if (@abs(p[0]) < @abs(inmost[0])) inmost = p;

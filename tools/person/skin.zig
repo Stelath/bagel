@@ -74,7 +74,8 @@ pub fn growth(uv: Spot, wobble: f32) Growth {
         on = smooth(1.15, 0.45, @abs(off) + wobble * 120) * smooth(0.024, 0.036, p[0]);
     };
     return .{
-        .scalp = smooth(-0.004, 0.017, inside(&scalp, p) * image_metres + wobble),
+        // No straight line, and thin to begin with.
+        .scalp = smooth(-0.006, 0.026, inside(&scalp, p) * image_metres + 1.8 * wobble),
         .beard = smooth(-0.004, 0.012, inside(&beard, p) * image_metres + wobble),
         .brow = on,
     };
@@ -291,7 +292,7 @@ pub const Painter = struct {
         const clipped = hair.scalp * (1 - faded(q));
         color = vec.mix(color, color * V{ 0.70, 0.74, 0.78 }, 0.6 * clipped);
         color = vec.mix(color, own * splat(0.8) + color * splat(0.12), 0.7 * clipped * dots);
-        color = vec.mix(color, own * splat(0.7) + color * splat(0.06), 0.95 * hair.scalp * faded(q));
+        color = vec.mix(color, own * splat(0.7) + color * splat(0.06), 0.95 * hair.scalp * hair.scalp * faded(q));
         color = vec.mix(color, color * splat(0.25) + own * splat(0.5), 0.75 * hair.brow);
         height += 0.00002 * shaved * dots;
 

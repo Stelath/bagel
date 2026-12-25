@@ -85,6 +85,53 @@ pub fn corner(m: anytype, material: []const u8, at: V, uv: [2]f32) !void {
     };
 }
 
+/// The tears that stand along the lower lid, where it meets the eye: a wet thread, which mirrors the sky from wherever one looks.
+/// `rim` is the lids' in order round the eye.
+pub fn tears(gpa: std.mem.Allocator, m: anytype, material: []const u8, rim_of_lids: []const V, side: f32) !void {
+    const sides = 8;
+    const n = rim_of_lids.len;
+    var left = rim_of_lids[0];
+    var right = left;
+    for (rim_of_lids) |p| {
+        if (p[0] < left[0]) left = p;
+        if (p[0] > right[0]) right = p;
+    }
+    const at = try gpa.alloc(V, n);
+    for (at, 0..) |*p, i| {
+        p.* = V{ 0, 0, 0.0001 };
+        for (0..5) |k| p.* += rim_of_lids[(i + n + k - 2) % n] * splat(0.2);
+    }
+    var before: ?u32 = null;
+    for (0..n + 1) |i| {
+        const p = at[i % n];
+        const along = (p[0] - left[0]) / (right[0] - left[0]);
+        const below = std.math.lerp(left[1], right[1], along) - p[1];
+        if (below < 0.0006) {
+            before = null;
+            continue;
+        }
+        const way = vec.unit(at[(i + 1) % n] - at[(i + n - 1) % n]);
+        const out = vec.unit(vec.cross(way, V{ 0, 1, 0 }));
+        const up = vec.cross(out, way);
+        const thick = 0.00013 * smooth(0.0006, 0.0018, below);
+        const first: u32 = @intCast(m.positions.items.len);
+        for (0..sides + 1) |k| {
+            const a = @as(f32, @floatFromInt(k % sides)) / sides * std.math.tau;
+            const n_out = out * splat(@cos(a)) + up * splat(@sin(a));
+            _ = try m.vertex(p + n_out * splat(thick), n_out, .{ 0.5 + side * 0.44, 0.5 });
+        }
+        if (before) |b| for (0..sides) |k| {
+            const x = b + @as(u32, @intCast(k));
+            const y = first + @as(u32, @intCast(k));
+            // Whichever way round the rim goes, they face out.
+            const q = [3]V{ m.positions.items[x], m.positions.items[y], m.positions.items[x + 1] };
+            const faces = vec.dot(vec.cross(q[1] - q[0], q[2] - q[0]), q[0] - at[(i + n - 1) % n]) > 0;
+            for ([_][3]u32{ .{ x, y, x + 1 }, .{ y, y + 1, x + 1 } }) |t| try m.triangle(material, if (faces) t else .{ t[0], t[2], t[1] });
+        };
+        before = first;
+    }
+}
+
 fn turned(p: V, by: f32) V {
     return .{ p[0] * @cos(by) + p[2] * @sin(by), p[1], p[2] * @cos(by) - p[0] * @sin(by) };
 }

@@ -57,6 +57,9 @@ const Near = struct {
     }
 };
 
+/// The share of the hairs' image that is for brows, lashes and beard, which are darker than what grows on the head.
+const of_face = 0.125;
+
 pub const Grower = struct {
     mesh: *@import("material").Mesh,
     look: Look,
@@ -75,11 +78,11 @@ pub const Grower = struct {
         return .{ .mesh = mesh, .look = look, .s = s, .near = try .init(mesh.gpa, s, used), .eyes = eyes, .luck = luck };
     }
 
-    /// A ribbon along `points`, `wide` at its root and `tip` of that at its end.
-    fn ribbon(g: Grower, points: []const V, wide: f32, face: V, tip: f32) !void {
+    /// A ribbon along `points`, `wide` at its root and `tip` of that at its end, coloured as the hair of the `kind` is.
+    fn ribbon(g: Grower, kind: enum { head, face }, points: []const V, wide: f32, face: V, tip: f32) !void {
         const m = g.mesh;
         const first: u32 = @intCast(m.positions.items.len);
-        const column = 0.99 * g.luck.float(f32);
+        const column = if (kind == .face) 0.99 * of_face * g.luck.float(f32) else of_face + 0.99 * (1 - of_face) * g.luck.float(f32);
         const turn = (g.luck.float(f32) - 0.5) * 1.8;
         for (points, 0..) |p, i| {
             const way = vec.unit(points[@min(i + 1, points.len - 1)] - points[i -| 1]);
@@ -203,14 +206,14 @@ pub const Grower = struct {
             p.* = g.near.outside(p.* + bend * splat(t * t) + curl * splat(@sin(6 * t)), 0.0002);
         }
         // Fewer than there are, and wider by as much.
-        try g.ribbon(points, std.math.lerp(0.00009, std.math.lerp(0.00017, 0.00020, kept), much), x.n, 0.4);
+        try g.ribbon(.head, points, std.math.lerp(0.00009, std.math.lerp(0.00017, 0.00020, kept), much), x.n, 0.4);
     }
 
     fn stubble(g: Grower, x: surface.Place, much: f32) !void {
         const own = V{ g.luck.floatNorm(f32), g.luck.floatNorm(f32), g.luck.floatNorm(f32) };
         const way = vec.unit(x.n * splat(0.7) + V{ 0, -0.8, 0 } + own * splat(0.22));
         const long = (0.0005 + 0.0016 * g.luck.float(f32)) * (0.4 + 0.6 * much);
-        try g.ribbon(&.{ x.p - x.n * splat(0.0001), x.p + way * splat(long) }, 0.00011, x.n, 0.7);
+        try g.ribbon(.face, &.{ x.p - x.n * splat(0.0001), x.p + way * splat(long) }, 0.00011, x.n, 0.7);
     }
 
     fn onBrow(g: Grower, x: surface.Place, _: f32) !void {
@@ -228,7 +231,7 @@ pub const Grower = struct {
             const s = @as(f32, @floatFromInt(i)) / 3;
             p.* = g.near.outside(x.p + (way + x.n * splat(0.45 * (1 - 0.75 * s))) * splat(long * s) - V{ 0, 0.0012 * s * s, 0 }, 0.0002);
         }
-        try g.ribbon(&points, 0.00012, x.n, 0.35);
+        try g.ribbon(.face, &points, 0.00012, x.n, 0.35);
     }
 
     /// Along the lids' rims, `rim` being one eye's in order round it.
@@ -259,7 +262,7 @@ pub const Grower = struct {
                     const t = @as(f32, @floatFromInt(k)) / (points.len - 1);
                     p.* = from + V{ fan * t * 0.75, row.up * (-0.45 * t + (0.95 + lift) * t * t), 1.05 * t - 0.40 * t * t } * splat(long);
                 }
-                try g.ribbon(&points, 0.00010, .{ 0, row.up, 0.4 }, 0.3);
+                try g.ribbon(.face, &points, 0.00010, .{ 0, row.up, 0.4 }, 0.3);
             }
         }
     }
@@ -296,7 +299,7 @@ pub fn paint(gpa: std.mem.Allocator, look: Look, side: u32) !surface.Images {
         if (x % 8 == 0) {
             var h = look.hair;
             // No two are alike, and the sun has bleached some.
-            h.melanin *= @exp(0.5 * luck.floatNorm(f32)) * @as(f32, if (luck.float(f32) < 0.10) 0.6 else 1);
+            h.melanin *= @exp(0.5 * luck.floatNorm(f32)) * @as(f32, if (@as(f32, @floatFromInt(x)) < of_face * @as(f32, @floatFromInt(side))) 1.8 else if (luck.float(f32) < 0.10) 0.6 else 1);
             sleek = 0.26 + 0.24 * luck.float(f32);
             own = if (luck.float(f32) < h.grey) @splat(0.42 + 0.2 * luck.float(f32)) else h.tint();
         }
