@@ -58,7 +58,7 @@ pub fn init(app: *bagel.App) !void {
     for (vertices, laid) |v, *h| h.* = v.position[1] + deep;
     try app.layPack(.{ .corner = @splat(-cells / 2 * cell), .spacing = cell, .size = @splat(side), .heights = laid, .deep = deep - 0.02, .colour = .{ 0.86, 0.88, 0.9 }, .uneven = 0.004, .stands = 4, .flies = &.{
         .{ .kind = smoke, .part = 0.008, .size = .{ 0.00004, 0.0002 } },
-        .{ .kind = powder, .part = 0.12, .size = .{ 0.00025, 0.002 } },
+        .{ .kind = powder, .part = 0.12, .size = .{ 0.0004, 0.003 } },
         .{ .kind = clods, .part = 0.2, .size = .{ 0.007, 0.035 } },
     } });
     _ = try app.addInstance(try app.addMesh(.{ .vertices = vertices, .indices = indices, .color = .{ 0.86, 0.88, 0.9 } }), .{ .position = .{ 0, 0, 0 }, .scale = 1, .rotation = .{ 0, 0, 0, 1 } });

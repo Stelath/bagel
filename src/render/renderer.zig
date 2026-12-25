@@ -309,6 +309,8 @@ pub const Renderer = struct {
     loose: pack_layer.Loose = .{},
     /// Loose ground, from `layPack` on.
     pack: ?pack_layer.Pack = null,
+    /// The last one taken away, whose memory the next takes over.
+    spare_pack: ?pack_layer.Pack = null,
     grain_tone: ?struct { picture: gpu.Texture, group: gpu.BindGroup } = null,
     /// Panes of glass, from `drawPanes` on.
     panes: ?pane_layer.Panes = null,
@@ -669,6 +671,7 @@ pub const Renderer = struct {
         self.sets.deinit(allocator);
         if (self.terrain) |*t| t.deinit(allocator);
         if (self.pack) |*p| p.deinit(self.device, allocator);
+        if (self.spare_pack) |*p| p.deinit(self.device, allocator);
         if (self.streamed) |*s| s.deinit(allocator);
         if (self.clipmap.rooms) |*x| if (x.rays) |*rays| rays.deinit(allocator);
         if (self.stream) |s| allocator.destroy(s);
@@ -770,11 +773,21 @@ pub const Renderer = struct {
         self.marks = new;
     }
 
-    /// Makes room for grains of `kinds`, in place of any before.
-    pub fn layPack(self: *Renderer, allocator: std.mem.Allocator, desc: pack_layer.Desc) !void {
-        const new: pack_layer.Pack = try .init(self.device, allocator, desc, self.view_buffer, &sky_bindings, &self.sky.resources());
-        if (self.pack) |*p| p.deinit(self.device, allocator);
-        self.pack = new;
+    /// Lays loose ground in place of any before; null takes it away.
+    pub fn layPack(self: *Renderer, allocator: std.mem.Allocator, desc: ?pack_layer.Desc) !void {
+        if (self.pack) |p| self.spare_pack = p;
+        self.pack = null;
+        if (desc) |new| {
+            if (self.spare_pack != null and std.meta.eql(self.spare_pack.?.desc.size, new.size)) {
+                try self.spare_pack.?.again(self.device, allocator, new);
+                self.pack = self.spare_pack;
+            } else {
+                self.pack = try .init(self.device, allocator, new, self.view_buffer, &sky_bindings, &self.sky.resources());
+                if (self.spare_pack) |*p| p.deinit(self.device, allocator);
+            }
+            self.spare_pack = null;
+        }
+        if (self.grains) |*g| g.sweep();
         // What rays meet has changed.
         if (self.clipmap.rooms) |*x| if (x.rays) |*rays| {
             rays.deinit(allocator);
@@ -782,10 +795,14 @@ pub const Renderer = struct {
         };
     }
 
+    /// Makes room for grains of `kinds`, in place of any before.
     pub fn drawGrains(self: *Renderer, grains: []const grain_layer.Kind) !void {
         const new: grain_layer.Grains = try .init(self.device, grains, &sky_bindings);
         if (self.grains) |*g| g.deinit(self.device);
         self.grains = new;
+        for ([_]*?pack_layer.Pack{ &self.pack, &self.spare_pack }) |pack| if (pack.*) |*p| {
+            p.traded = null; // it knew the old ones' buffers
+        };
     }
 
     /// Where the strands land in the live water they stir it.
