@@ -145,6 +145,8 @@ pub const Live = struct {
     /// The surface smoothed, and what shaders/livedeep.slang's cs_hold makes of it.
     smoothed: [levels_smoothed]gpu.Texture,
     held: gpu.Buffer,
+    flecks: gpu.Buffer,
+    laid: gpu.Buffer,
     /// What shaders/liveshape.slang's fs_shape, fs_flow, fs_way and fs_nets draw.
     shape: gpu.Texture,
     flow: gpu.Texture,
@@ -250,6 +252,8 @@ pub const Live = struct {
             .still = still,
             .smoothed = smoothed,
             .held = held,
+            .flecks = foam_flecks,
+            .laid = laid,
             .first_pipeline = first_pipeline,
             .smooth_pipeline = smooth_pipeline,
             .hold_pipeline = hold_pipeline,
@@ -291,9 +295,9 @@ pub const Live = struct {
         return self;
     }
 
-    /// shortcut: its buffers, 50 MB of them, stay for good, as no device destroys buffers; free them once one does.
     pub fn deinit(self: *Live, d: *gpu.Device) void {
         for ([_]gpu.Texture{ self.still, self.shape, self.flow, self.way, self.nets, self.foam } ++ self.smoothed) |t| d.destroyTexture(t);
+        for ([_]gpu.Buffer{ self.uniform, self.bed, self.held, self.flecks, self.laid, self.spray } ++ self.states) |b| d.destroyBuffer(b);
     }
 
     /// What falls into the water from now on, in place of any before; past `max_pours` the rest are left out.
