@@ -326,7 +326,7 @@ pub const WaterTest = struct {
                 self.report(!w.sea.?.visible and !w.live.salt and w.chunks.len == 8, "water (w7): with the sea turned off, it is {s}, the live water {s} it, and {d} chunks of the stream are left (8 wanted)", .{ if (w.sea.?.visible) "drawn" else "not drawn", if (w.live.salt) "holds" else "is free of", w.chunks.len });
                 self.next();
             },
-            .falling => if (self.index == fall_seconds * 60) {
+            .falling => if (self.index >= fall_seconds * 60) {
                 f.readBuffer(r.cascade.?.liquid.?.particles, 0, liquid.parcels * @sizeOf(liquid.Parcel));
                 self.pending = true;
             },
