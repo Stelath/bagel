@@ -19,7 +19,9 @@ var hour: f32 = 10.5;
 var wind: f32 = 5;
 
 pub fn init(app: *bagel.App) !void {
-    _ = try app.addInstance(try app.addBakedMesh(bagel.mesh_names[0]), .{ .position = @splat(0), .scale = 1, .rotation = .{ 0, 0, 0, 1 } });
+    var turf: [71 * 71]bagel.Instance = undefined;
+    for (&turf, 0..) |*t, i| t.* = .{ .position = .{ 6.4 * (@as(f32, @floatFromInt(i % 71)) - 35), 0, 6.4 * (@as(f32, @floatFromInt(i / 71)) - 35) }, .scale = 1, .rotation = .{ 0, 0, 0, 1 } };
+    try app.addInstances(try app.addBakedMesh(bagel.mesh_names[0]), &turf);
     var x: f32 = 0;
     for (bagel.mesh_names[1..], &beds, 0..) |name, *b, i| {
         const mesh = try app.addBakedMesh(name);

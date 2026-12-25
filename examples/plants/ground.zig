@@ -1,4 +1,4 @@
-//! The field the plants stand in: short dry turf on level ground.
+//! What the plants stand on: short dry turf.
 
 const plant = @import("plant");
 const material = @import("material");
@@ -7,14 +7,15 @@ const shade = material.shade;
 
 pub const materials = .{ .turf = Turf };
 
+/// A sod of four tiles a side, for the game to lay one beside another: the indirect light sees any mesh as 16 blocks along
+/// its longest side, so a whole field would be blocks taller than what stands on it, and a flat sheet's lie half above it.
 pub fn make(p: *plant.Plant) !void {
-    const across = 50;
-    const cell = 16.0;
-    for (0..across + 1) |z| for (0..across + 1) |x| {
-        const at: plant.V = .{ cell * (@as(f32, @floatFromInt(x)) - across / 2), 0, cell * (across / 2 - @as(f32, @floatFromInt(z))) };
-        _ = try p.mesh.vertex(at, plant.up, .{ at[0] / Turf.size[0], at[2] / Turf.size[1] });
+    const half = 2 * Turf.size[0];
+    for ([_]f32{ 0.5, -0.5 }) |z| for ([_]f32{ -0.5, 0.5 }) |x| {
+        _ = try p.mesh.vertex(.{ 2 * half * x, 0, 2 * half * z }, plant.up, .{ 4 * x, 4 * z });
     };
-    for (0..across) |z| for (0..across) |x| try p.mesh.cell("turf", 0, across, @intCast(x), @intCast(z));
+    try p.mesh.cell("turf", 0, 1, 0, 0);
+    try p.mesh.lathe("turf", &.{ .{ half, -0.6 }, .{ half, -0.01 } }, 4, .{ 16, 0.4 });
 }
 
 const Turf = struct {
