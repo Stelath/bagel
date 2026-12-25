@@ -1203,7 +1203,21 @@ float4 fs_smooth(float4 position : SV_Position) : SV_Target {
         sincos(turn + 2.3999632 * float(k), s, a);
         c.take(int2(round(SMOOTH_REACH / float(params.factor) * r * (a * float2(-up.y, up.x) + s * flat * up))), exp(-2 * r * r));
     }
-    return float4(c.sum / c.total, c.center.a);
+    float3 light = c.sum / c.total;
+    // A strip too narrow to share with enough others would keep one ray's find as a speck: the light about it, on whatever
+    // surface, bounds it.
+    float few = 1 - smoothstep(4, 9, c.total);
+    if (few > 0) {
+        float2 about = 0;
+        for (int k = 0; k < 9; k++) {
+            int2 q = i + 3 * (int2(k % 3, k / 3) - 1);
+            if (k == 4 || any(q < 0) || any(q >= int2(params.size))) continue;
+            float4 l = history.Load(int3(q, 0));
+            if (abs(l.a) < 60000) about += float2(luminance(l.rgb), 1);
+        }
+        if (about.y > 0) light *= lerp(1, min(1, 1.2 * about.x / (about.y * max(luminance(light), 1e-6))), few);
+    }
+    return float4(light, c.center.a);
 }
 
 /// The light laid out for shading, as finely as the reflections: from the gathered texels about each pixel that lie on its own

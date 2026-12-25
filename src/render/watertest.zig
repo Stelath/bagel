@@ -17,7 +17,7 @@
 //! line gives it, and the bound is measured on the game's stream instead. (w6) Live water (src/render/live.zig): over a
 //! bed with bumps and between banks it raises no waves of its own, at most `at_rest` metres off its level after the
 //! seconds it starts with; then water falls in, and `ring_seconds` later the first ring has run as far as sqrt(g depth) takes it, within
-//! `ring_tolerance` of that way, and it is white where it lands. (w7) The sea, turned on over this world that was drawn
+//! `ring_tolerance` of that way, and it is white where it lands; all this once its cells have been changed and changed back. (w7) The sea, turned on over this world that was drawn
 //! without: it floods the banks to its level, and there, where short waves are slower than long ones, what falls in
 //! leaves its highest ring at most `short_share` of sqrt(g depth)'s way out. Turned off, the window holds none of it.
 //! (w8) Spray: where a swell breaks on the ridge, clumps of it fly, none further than `spray_highest` over the sea, and are drawn.
@@ -241,8 +241,16 @@ pub const WaterTest = struct {
                 r.taa.on = true;
                 r.taa.cut();
             },
-            .running, .dry => r.taa.cut(),
-            .still => w.live.restart(),
+            .running => r.taa.cut(),
+            // Built anew in other cells and back, freeing what was there: the checks from here on are of the second.
+            .dry => {
+                r.taa.cut();
+                r.live_detail = .{ .side = 256, .foam_side = 1024 };
+            },
+            .still => {
+                r.live_detail = .{};
+                w.live.restart();
+            },
             .ring => w.live.setPours(&.{.{ .at = .{ pour[0], pour[2] }, .radius = pour_radius, .weight = 0.1 }}),
             .sea_still => try r.setSea(self.allocator, self.ground, .{ .level = sea_level, .swell = 0 }),
             .sea_ring => w.live.setPours(&.{.{ .at = .{ sea_pour[0], sea_pour[2] }, .radius = pour_radius, .weight = 0.1 }}),

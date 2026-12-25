@@ -42,6 +42,14 @@ The repository holds the code that makes them, not their models and textures (ab
 
 The [backyard](examples/backyard/README.md) is a house and its garden after a path-traced film, which it plays live through the film's own camera, and the [classroom](examples/classroom/README.md) a school room lit by its windows alone; their models too are made from downloads.
 
+## Plough some snow
+
+```bash
+cd examples/snow && zig build run -Doptimize=ReleaseFast
+```
+
+The [snow sample](examples/snow/game.zig) is a slope and a board that carves down it, in one file with no assets: tracks that stay, banks of what fell, and powder in the sun. [Loose ground and grains](docs/loose-ground.md) says how it works.
+
 ## Build
 
 Needs Zig 0.17.1 or newer.
@@ -199,7 +207,7 @@ Textures can be made from code instead of downloaded: a short Zig file says how 
 | `tools/bake` | The mesh, texture and ground baker, run at build time |
 | `tools/material` | Textures from code: what a material file imports, run at build time |
 | `web` | The browser page and its host functions |
-| `examples` | [forest](examples/forest/README.md), [places](examples/places/README.md), [backyard](examples/backyard/README.md), [classroom](examples/classroom/README.md), [materials](examples/materials/README.md), [squirrel](examples/squirrel/README.md), [trailer](examples/trailer/README.md) and [minimal](examples/minimal/game.zig) with no assets |
+| `examples` | [forest](examples/forest/README.md), [places](examples/places/README.md), [backyard](examples/backyard/README.md), [classroom](examples/classroom/README.md), [materials](examples/materials/README.md), [squirrel](examples/squirrel/README.md), [trailer](examples/trailer/README.md), and [snow](examples/snow/game.zig) and [minimal](examples/minimal/game.zig) with no assets |
 
 ## Docs
 
@@ -208,4 +216,5 @@ Textures can be made from code instead of downloaded: a short Zig file says how 
 - [Packages](docs/packages.md): changing how surfaces and the air look, with yours or the engine's; lamps and dust.
 - [Forest rendering](docs/forest-rendering.md): how the image is made, measurements and limits.
 - [Water](docs/water.md): the sea, streams and falls, and what moves them.
+- [Loose ground and grains](docs/loose-ground.md): snow, sand and mud that keep their tracks, what flies from them, and what it costs.
 - [Audio](docs/audio.md): the mixer, the sounds of the open air and recording them.
