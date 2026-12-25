@@ -205,6 +205,13 @@ pub const OcclusionTest = struct {
             .far => {
                 self.allocator.free(self.far_list);
                 self.far_list = try self.allocator.dupe(u32, @alignCast(std.mem.bytesAsSlice(u32, bytes)));
+                // The resolve finds a voxel's draw by searching all of these, in use or not.
+                var splats: u32 = 0;
+                const wrong = for (self.on_counts.far, self.far_list[2 * shared.far_slots ..][0 .. 2 * shared.far_slots], 0..) |a, start, slot| {
+                    if (start != splats) break slot;
+                    splats += a.draw.instance_count * (a.draw.index_count / 3);
+                } else null;
+                self.report(wrong == null, "occlusion, {s}, {s}: of {d} voxels drawn, the first draw whose start is not where the last one's end {?d}", .{ self.scene, shot.name, splats, wrong });
                 self.phase = .depth;
             },
             .depth => {
