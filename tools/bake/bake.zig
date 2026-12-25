@@ -102,12 +102,13 @@ pub const Budget = struct {
     leaf_area: ?f32,
 };
 
-/// Whether a material is foliage: two-sided and alpha-tested, as the file has it (scanned assets mark bark and
+/// Whether a material is foliage or hair: two-sided and alpha-tested, as the file has it (scanned assets mark bark and
 /// rock two-sided too). Its simplified clusters grow their open borders to keep their area, which thin open
 /// surfaces such as leaves need and other meshes must not get, and the voxel form treats it as thin. A leaf whose
 /// alpha test the bake drops keeps its cutoff negated until it is written, so it stays foliage.
 pub fn dilates(m: baked.Material) bool {
-    return m.two_sided == 1 and m.alpha_cutoff != 0;
+    // Hair too: strands left out without it would leave a head bald from afar.
+    return m.two_sided == 1 and (m.alpha_cutoff != 0 or m.finish.hair > 0);
 }
 
 /// An alpha-tested material whose alpha test passes over at least this share of its full-detail area is baked

@@ -101,7 +101,7 @@ pub fn main(init: std.process.Init) !void {
         if (look.wears.trousers) |g| try add(&mesh, "trousers", try person.wear.trousers(gpa, bare, limbs, g));
         if (look.wears.gloves) |g| try add(&mesh, "gloves", try person.wear.gloves(gpa, coarse, limbs, hands, g));
     }
-    try mesh.write(io, to, "person", &.{"hair"});
+    try mesh.write(io, to, "person", &.{ "hair", "jacket", "trousers" });
 
     const Painter = person.skin.Painter;
     try write(gpa, io, to, "face", try person.surface.paint(gpa, face, if (look.shows == .body) 8 else texels, Painter{ .look = look, .eyes = eyes, .head = true }), skin);

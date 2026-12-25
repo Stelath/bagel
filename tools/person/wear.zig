@@ -136,7 +136,7 @@ fn pastWrist(l: Limbs, p: V) f32 {
 }
 
 /// How a garment hangs, in metres: how far off the skin it is sewn, the least and most it may be from there, and the height, as
-/// he stands, below which its ends hang loose instead of being bands, `band` wide. It is `slack` too long down each limb, a share. `within` is
+/// he stands, below which its ends hang free instead of being bands, `band` wide. It is `slack` too long down each limb, a share. `within` is
 /// as for `cut`.
 const Hang = struct { off: f32, slack: f32, gap: f32, far: f32, loose: f32, band: f32, within: fn (Limbs, V) f32 };
 
@@ -145,11 +145,11 @@ pub fn jacket(gpa: std.mem.Allocator, all: Surface, limbs: Limbs, garment: Garme
         fn f(l: Limbs, p: V) f32 {
             const collar = neckline(l.eyes, p) + 0.05;
             if (@abs(p[0]) > 0.33 or p[1] > l.eyes[1] - 0.35) return @min(collar, -0.012 - pastWrist(l, p));
-            return @min(collar, p[1] - (l.eyes[1] - 0.80));
+            return @min(collar, p[1] - (l.eyes[1] - 0.74));
         }
     }.f;
     var s = try cut(gpa, all, limbs, within);
-    try hang(gpa, &s, .{ .off = 0.024, .slack = 0.24, .gap = 0.009, .far = 0.07, .loose = 0.9, .band = 0.018, .within = within }, limbs, garment.loose);
+    try hang(gpa, &s, .{ .off = 0.024, .slack = 0.24, .gap = 0.012, .far = 0.07, .loose = 0.9, .band = 0.018, .within = within }, limbs, garment.loose);
     try byTheMetre(gpa, &s, garment.tile);
     return s;
 }
@@ -162,7 +162,7 @@ pub fn trousers(gpa: std.mem.Allocator, all: Surface, limbs: Limbs, garment: Gar
     }.f;
     var s = try cut(gpa, all, limbs, within);
     // Close to him as far down as a jacket covers it.
-    try hang(gpa, &s, .{ .off = 0.015, .slack = 0.08, .gap = 0.005, .far = 0.05, .loose = 0.5, .band = 0.14, .within = within }, limbs, garment.loose);
+    try hang(gpa, &s, .{ .off = 0.015, .slack = 0.08, .gap = 0.005, .far = 0.05, .loose = 0.5, .band = 0.16, .within = within }, limbs, garment.loose);
     try byTheMetre(gpa, &s, garment.tile);
     return s;
 }
@@ -184,6 +184,8 @@ fn hang(gpa: std.mem.Allocator, s: *Surface, comptime how: Hang, limbs: Limbs, l
         p.* = pose.moved(m, p.*);
     };
     s.moves = &.{};
+    // Skin moved by bones has corners at an elbow; flesh has none.
+    try s.smoothed(gpa, 4);
     try s.findNormals(gpa);
     var skin = s.*;
     skin.points = try gpa.dupe(V, s.points);
@@ -245,11 +247,11 @@ fn settle(gpa: std.mem.Allocator, s: *Surface, skin: Surface, sewn: Surface, com
             };
         }
     }
-    // Its ends stay where they are put: a band round the limb, or a hem that stands off it.
+    // A band round the limb stays where it is put.
     const held = try gpa.alloc(f32, s.points.len);
     for (held, sewn.points, try s.rim(gpa)) |*h, p, end| {
         const d = how.within(limbs, p);
-        h.* = if (p[1] < how.loose) (if (end) 1.5 * how.off else 0) else if (end or d < how.band) 1.2 * how.gap else 0;
+        h.* = if (p[1] > how.loose and (end or d < how.band)) 1.2 * how.gap else 0;
     }
     // Two threads on from each other hold the cloth out of sharp bends.
     for (nearby, count) |n, c| for (0..c) |i| for (0..i) |k| {
