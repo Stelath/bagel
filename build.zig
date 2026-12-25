@@ -316,7 +316,7 @@ pub fn makePerson(b: *std.Build, name: []const u8, look: std.Build.LazyPath, mod
     run.addArg(b.fmt("{d}", .{texels}));
     const made = run.addOutputDirectoryArg(name);
     var worn: std.ArrayList(MeshSource.MaterialUse) = .empty;
-    for ([_][]const u8{ "face", "body", "eyes", "hair" }) |m| worn.append(b.allocator, .{ .material = m, .textures = .{ .folder = made.path(b, m) } }) catch @panic("OOM");
+    for ([_][]const u8{ "face", "body", "eyes", "hair", "brows" }) |m| worn.append(b.allocator, .{ .material = m, .textures = .{ .folder = made.path(b, m) } }) catch @panic("OOM");
     worn.append(b.allocator, .{ .material = "shirt", .textures = makeMaterial(b, engine.path("tools/person/jersey.zig"), 1024) }) catch @panic("OOM");
     return .{ .name = name, .source = made.path(b, "person.gltf"), .materials = worn.items };
 }

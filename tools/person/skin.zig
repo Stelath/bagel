@@ -293,7 +293,7 @@ pub const Painter = struct {
         color = vec.mix(color, color * V{ 0.70, 0.74, 0.78 }, 0.6 * clipped);
         color = vec.mix(color, own * splat(0.8) + color * splat(0.12), 0.7 * clipped * dots);
         color = vec.mix(color, own * splat(0.7) + color * splat(0.06), 0.95 * hair.scalp * hair.scalp * faded(q));
-        color = vec.mix(color, color * splat(0.25) + own * splat(0.5), 0.75 * hair.brow);
+        color = vec.mix(color, color * splat(0.18) + own * splat(0.4), 0.78 * hair.brow);
         height += 0.00002 * shaved * dots;
 
         // Oil lies on the forehead's middle and the nose; the furrows break the shine.

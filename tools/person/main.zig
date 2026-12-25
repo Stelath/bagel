@@ -71,7 +71,7 @@ pub fn main(init: std.process.Init) !void {
 
     var mesh: material.Mesh = .{ .gpa = gpa };
     // Whatever is shown and worn, a game can give a material for each.
-    for ([_][]const u8{ "face", "body", "eyes", "hair", "shirt", "jacket", "trousers", "gloves", "shoes", "soles" }) |name| try mesh.parts.append(gpa, .{ .material = name });
+    for ([_][]const u8{ "face", "body", "eyes", "hair", "brows", "shirt", "jacket", "trousers", "gloves", "shoes", "soles" }) |name| try mesh.parts.append(gpa, .{ .material = name });
     if (look.shows != .body) {
         try add(&mesh, "face", face);
         const from_here = mesh.positions.items.len;
@@ -109,13 +109,16 @@ pub fn main(init: std.process.Init) !void {
         if (look.wears.jacket) |g| try add(&mesh, "jacket", try person.wear.jacket(gpa, bare, limbs, g, trousers)) else try add(&mesh, "shirt", try person.wear.shirt(gpa, coarse, eyes, @truncate(look.seed)));
         if (look.wears.gloves) |g| try add(&mesh, "gloves", try person.wear.gloves(gpa, coarse, limbs, hands, g));
     }
-    try mesh.write(io, to, "person", &.{ "hair", "jacket", "trousers" });
+    try mesh.write(io, to, "person", &.{ "hair", "brows", "jacket", "trousers" });
 
     const Painter = person.skin.Painter;
     try write(gpa, io, to, "face", try person.surface.paint(gpa, face, if (look.shows == .body) 8 else texels, Painter{ .look = look, .eyes = eyes, .head = true }), skin);
     try write(gpa, io, to, "body", try person.surface.paint(gpa, rest, if (look.shows == .head) 8 else texels / 2, Painter{ .look = look, .eyes = eyes, .head = false }), skin);
     try write(gpa, io, to, "eyes", try person.eye.paint(gpa, body.eyes[0], rims[0], look, 1024), .{ .coat = 0.6, .coat_roughness = 0.04 });
-    try write(gpa, io, to, "hair", try person.hair.paint(gpa, look, 512), .{ .hair = 1, .specular = 0.6 });
+    const hairs = try person.hair.paint(gpa, look, 512);
+    try write(gpa, io, to, "hair", hairs, .{ .hair = 1, .specular = 0.6 });
+    // The skin has these painted on it, and the down is not seen from afar.
+    try write(gpa, io, to, "brows", hairs, .{ .hair = 0.5, .specular = 0.6 });
 }
 
 const skin: baked.Finish = .{ .skin = .{ 0.5, 0.175, 0.09 }, .skin_depth = 0.05, .specular = 0.8 };

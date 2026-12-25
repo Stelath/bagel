@@ -110,7 +110,8 @@ pub const Finish = extern struct {
 
     /// How much it mirrors of what something as rough does: less for what is dry, hairy or porous, a third for leaves.
     specular: f32 = 1,
-    /// 1 for hairs, whose normals point along them, for `bagel.people` to light them by.
+    /// 1 for hairs, whose normals point along them, for `bagel.people` to light them by. From afar fewer are drawn, and wider. 1/2 for
+    /// those that are painted on the skin beneath them too: afar they are left out.
     hair: f32 = 0,
 
     pub fn glows(f: Finish) bool {

@@ -84,6 +84,7 @@ pub const Grower = struct {
     fn ribbon(g: Grower, kind: Kind, points: []const V, wide: f32, face: V, tip: f32) !void {
         const m = g.mesh;
         const first: u32 = @intCast(m.positions.items.len);
+        const part = if (kind == .head) "hair" else "brows";
         const from, const to = columns.get(kind);
         const column = std.math.lerp(from, to, 0.99 * g.luck.float(f32));
         const turn = (g.luck.float(f32) - 0.5) * 1.8;
@@ -98,8 +99,8 @@ pub const Grower = struct {
         }
         for (0..points.len - 1) |i| {
             const a = first + @as(u32, @intCast(i * 2));
-            try m.triangle("hair", .{ a, a + 1, a + 3 });
-            try m.triangle("hair", .{ a, a + 3, a + 2 });
+            try m.triangle(part, .{ a, a + 1, a + 3 });
+            try m.triangle(part, .{ a, a + 3, a + 2 });
         }
     }
 
