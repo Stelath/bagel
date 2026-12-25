@@ -1945,7 +1945,7 @@ Ideas from shipped engines and published work, filed under the milestone that wo
 
 | Milestone | Technique | Source | Why it matters here |
 |---|---|---|---|
-| 3 | Keep leaf area as leaves are removed, by enlarging the ones that remain | Unreal's Nanite "preserve area"; meshoptimizer's `simplify_dilate_borders` | Stops distant canopies thinning out. |
+| 3 | Keep leaf area as leaves are removed, by enlarging the ones that remain | Unreal's Nanite "preserve area"; Cook and others 2007, "Stochastic Simplification of Aggregate Detail"; meshoptimizer's `simplify_dilate_borders` | Stops distant canopies thinning out. Leaves use the second (`thinLeaves` in tools/bake/clusterlod.cpp): collapsing edges took a fir's smallest shoots first, and left its top bare from 200 m. |
 | 4 | Test bounding spheres against a depth pyramid built from the previous frame, then retest what failed against the current frame | Greene et al. 1993, "Hierarchical Z-buffer visibility"; Haar and Aaltonen, SIGGRAPH 2015, "GPU-Driven Rendering Pipelines"; Nanite; Unity 6 GPU occlusion culling | At ground level most of a forest is hidden behind nearer trees. Fits the existing selection pass. |
 | 4 | Per-cluster frustum test and normal-cone back-face test | Haar and Aaltonen 2015; meshoptimizer computes the cones | Cheap extra rejection for trunks and terrain. Little help for two-sided leaves. |
 | 5 | Visibility buffer: draw only ids, then shade each pixel once | Burns and Hunt, JCGT 2013, "The Visibility Buffer"; Nanite | Caps the shading cost of foliage overdraw and separates materials from geometry. Changes the whole shading path, so decide before materials are built. |
