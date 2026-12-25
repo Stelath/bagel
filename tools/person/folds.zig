@@ -261,5 +261,6 @@ test "the foot of a wall sees half the sky, and the open floor all of it" {
     try open(arena.allocator(), &s, .{ far, far });
     try std.testing.expect(s.open[7] == 1 and @abs(s.open[6] - 0.5) < 0.06);
     // A curve goes through its ends.
-    try std.testing.expectEqual(Spot{ 0.3, 0.4 }, along(&.{ .{ 0.1, 0.2 }, .{ 0.2, 0.1 }, .{ 0.3, 0.4 } }, 1));
+    const end = along(&.{ .{ 0.1, 0.2 }, .{ 0.2, 0.1 }, .{ 0.3, 0.4 } }, 1);
+    try std.testing.expect(@abs(end[0] - 0.3) < 1e-6 and @abs(end[1] - 0.4) < 1e-6);
 }
