@@ -21,7 +21,7 @@ float spray(float3 p,float3 drift) {
     float2 held=light.SampleLevel(linearClamp,uv,0).xw;
     float3 q=p+drift;
     // Fine spray before the falling water, in wisps: the rolls of the bank would cut it off at their edge.
-    float wisps=held.y<0.01 ? 0 : 1.6*held.y*saturate(1.8*billow(q*float3(1,0.45,1)/21)-0.25);
+    float wisps=held.y<0.01 ? 0 : 0.75*held.y*saturate(2.8*billow(q*float3(1,0.35,1)/21)-0.75);
     float body=saturate(2.6*held.x);
     if(body<0.01) return wisps;
     float lumps=0.83*billow(q/97)+0.17*billow(q.zxy/37);
@@ -76,7 +76,7 @@ float4 fs_main(float4 screen:SV_Position):SV_Target {
         }
         // However often it was thrown, more light leaves a billow on the sun's side. Close before the falling water it is lit
         // through that.
-        lit*=lerp(0.5,1.25,saturate(0.5+1.1*(here-behind)))*lerp(1,b.foam.rgb,0.8*saturate(5*data.w));
+        lit*=lerp(0.35,1.4,saturate(0.5+1.5*(here-behind)))*lerp(1,b.foam.rgb,saturate(5*data.w));
         float alpha=1-exp(-THICK*here*step);
         total+=tr*alpha*lit;
         tr*=1-alpha;
