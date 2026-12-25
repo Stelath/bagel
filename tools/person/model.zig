@@ -173,7 +173,7 @@ pub fn shape(gpa: std.mem.Allocator, body: Npz, head: Npz, numbers: [head_number
     };
     const twin = try gpa.alloc(u32, body_vertices);
     @memset(twin, std.math.maxInt(u32));
-    for (quads, uvs) |q, uv| for (q, uv) |i, t| if (skin[i] > 0.5 and of_head[i] > 0.5 and twin[i] == std.math.maxInt(u32)) {
+    for (quads, uvs) |q, uv| if (@min(of_head[q[0]], of_head[q[1]], of_head[q[2]], of_head[q[3]]) > 0.5) for (q, uv) |i, t| if (skin[i] > 0.5 and twin[i] == std.math.maxInt(u32)) {
         const x: i32 = @intFromFloat(@round(t[0] * 40000));
         const y: i32 = @intFromFloat(@round((t[1] - 0.5) * 40000));
         search: for ([_]i32{ 0, -1, 1 }) |dy| for ([_]i32{ 0, -1, 1 }) |dx| if (by_uv.get(.{ x + dx, y + dy })) |j| {
