@@ -76,7 +76,9 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
         float gone = k.touch.z > 0 ? goneOver(wideOf(k, age), flowUv(flow, g.at)) : 0;
         handed[i + 4].add(uint(face * (1 - gone)));
         if (gone > 0) {
-            handed[i + 5].add(uint(face * max(gone - goneOver(wideOf(k, age - dt), flowUv(flow, g.at)), 0)));
+            // All but what had gone over a frame ago, by where it and the box were then; one just born had given nothing.
+            float had = ageOf(g) < dt || flow.fresh != 0 ? 0 : goneOver(wideOf(k, age - dt), uv - v * dt / (FLOW_CELL * float3(FLOW_SIZE)));
+            handed[i + 5].add(uint(face * max(gone - had, 0)));
             if (gone >= 1) {
                 g.form = 0;
                 grains[id.x] = g;
