@@ -174,3 +174,7 @@ test "baked light gives way as the sun moves" {
     try std.testing.expectEqual(0, shareOf(lit, turned(0), .{ 0.7, 8 }, 1));
     try std.testing.expectEqual(0, shareOf(lit, turned(0), .{ 0.4, 8 }, 0.5));
 }
+
+test "shaders repeat these constants" {
+    try shared.expectMirrored("bakedlight.slang", .{ .{ "BAKED_LEVELS", light.max_levels }, .{ "BAKED_SIDE", light.side } });
+}

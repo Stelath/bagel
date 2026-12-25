@@ -53,9 +53,7 @@ pub fn build(app: *bagel.App) !void {
         const look = Look.of(name);
         const mesh = if (look.voxels) try app.addBakedMesh(name) else try app.addDetailMesh(name, .{ .minimum_px = look.minimum_px });
         if (look.voxels and !look.far) app.renderer.setSwitch(mesh, -1);
-        if (look.wind) |w| for (app.renderer.baked.items[app.renderer.meshes.items[mesh].baked].materials, 0..) |m, i| {
-            app.renderer.setWind(mesh, @intCast(i), if (m.alpha_cutoff != 0 or m.two_sided != 0) w[1] else w[0]);
-        };
+        if (look.wind) |w| app.setWind(mesh, w[0], w[1]);
         const part = for (&poses) |*p| {
             if (std.mem.eql(u8, name, p.name)) break &p.part;
         } else if (std.mem.eql(u8, name, "door_leaf")) &leaf else if (std.mem.eql(u8, name, "door_lever_in")) &levers[0] else if (std.mem.eql(u8, name, "door_lever_out")) &levers[1] else {

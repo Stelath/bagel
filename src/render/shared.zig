@@ -174,7 +174,7 @@ pub fn writeFinish(m: baked.Material, to: *Material, unit: f32) void {
     to.skin = (if (sheet) f.through else f.skin) ++ .{f.coat_roughness};
     for (to.glow[0..3], f.glow) |*g, v| g.* = v / unit;
     to.glow[3] = @floatFromInt(m.finish_masked);
-    to.vary = .{ f.vary, f.skin_depth, @floatFromInt(@intFromBool(sheet)), 1 - f.specular };
+    to.vary = .{ f.vary, f.skin_depth, if (f.hair > 0) 2 else @floatFromInt(@intFromBool(sheet)), 1 - f.specular };
 }
 
 /// One voxel level of one baked mesh, with what its splats need of the mesh: three words of the voxel buffer.
@@ -538,9 +538,54 @@ pub const Meshlet = extern struct {
     tri_count: u32,
 };
 
-test "the mesh shader written by hand for Metal has as many voxel draws" {
-    const line = comptime std.fmt.comptimePrint("FAR_SLOTS = {d}u;", .{far_slots});
-    try std.testing.expect(std.mem.indexOf(u8, @embedFile("voxel_mesh.metal"), line) != null);
+/// Fails unless the shader `file` gives each name in `rows` the value beside it: a number, or an array for a vector.
+pub fn expectMirrored(comptime file: []const u8, rows: anytype) !void {
+    inline for (rows) |row| {
+        const text = try written(@embedFile(file), row[0]);
+        const plain = @typeInfo(@TypeOf(row[1])) != .array;
+        const values = if (plain) .{row[1]} else row[1];
+        var parts = std.mem.splitScalar(u8, if (plain) text else text[std.mem.indexOfScalar(u8, text, '(').? + 1 .. text.len - 1], ',');
+        inline for (0..values.len) |i| {
+            const got = try number(parts.next() orelse "");
+            const same = if (@TypeOf(values[i]) == f32) @as(f32, @floatCast(got)) == values[i] else got == @as(f64, values[i]);
+            if (!same) {
+                std.debug.print("{s}: {s} is {d}, and {d} in Zig\n", .{ file, row[0], got, @as(f64, values[i]) });
+                return error.TestExpectedEqual;
+            }
+        }
+        try std.testing.expect(parts.next() == null);
+    }
+}
+
+/// What shader `source` sets the constant `name` to.
+fn written(source: []const u8, name: []const u8) ![]const u8 {
+    var from: usize = 0;
+    while (std.mem.indexOfPos(u8, source, from, name)) |at| : (from = at + 1) {
+        const rest = source[at + name.len ..];
+        if (source[at - 1] == ' ' and std.mem.startsWith(u8, rest, " = ")) return rest[3..std.mem.indexOfScalar(u8, rest, ';').?];
+    }
+    std.debug.print("no constant {s}\n", .{name});
+    return error.TestUnexpectedResult;
+}
+
+/// A shader's number: plain, or numbers with `*` or `<<` between, or (1u << n) - 1.
+fn number(text: []const u8) !f64 {
+    if (std.mem.indexOf(u8, text, ") - ")) |at| return try number(std.mem.trimStart(u8, text[0..at], " (")) - try number(text[at + 4 ..]);
+    if (std.mem.indexOf(u8, text, "<<")) |at| return try number(text[0..at]) * @exp2(try number(text[at + 2 ..]));
+    if (std.mem.indexOfScalar(u8, text, '*')) |at| return try number(text[0..at]) * try number(text[at + 1 ..]);
+    const t = std.mem.trim(u8, text, " ");
+    if (std.mem.startsWith(u8, t, "0x")) return @floatFromInt(try std.fmt.parseInt(u32, std.mem.trimEnd(u8, t[2..], "u"), 16));
+    return std.fmt.parseFloat(f64, std.mem.trimEnd(u8, t, "uf"));
+}
+
+test "shaders repeat these constants" {
+    try expectMirrored("shared.slang", .{ .{ "FAR_SLOTS", far_slots }, .{ "CLUSTER_MASK", cluster_mask }, .{ "MOVES", moves } });
+    try expectMirrored("sky.slang", .{ .{ "MAX_LAMPS", max_lamps }, .{ "MAX_DUST", max_dust } });
+    // The mesh shaders written by hand for Metal.
+    try expectMirrored("voxel_mesh.metal", .{.{ "FAR_SLOTS", far_slots }});
+    inline for (.{ .{ "voxel_mesh.metal", &.{"VOXEL_BASE"} }, .{ "visibility_mesh.metal", &.{ "CLUSTER_MASK", "PI", "GUST_CELL", "GUST_PERIOD", "BEND", "GUST_HEIGHT", "BRANCH", "BRANCH_REACH", "FLUTTER", "TWIG" } } }) |mesh| inline for (mesh[1]) |name| {
+        try std.testing.expectEqual(try number(try written(@embedFile("shared.slang"), name)), try number(try written(@embedFile(mesh[0]), name)));
+    };
 }
 
 test "layouts match slangc's reflection" {
@@ -625,6 +670,9 @@ test "layouts match slangc's reflection" {
         defer water.deinit();
         try expectLayout(View, water.value, "view");
         try expectLayout(@import("water.zig").Uniform, water.value, "water");
+        const cascade = try parse("cascadeflow", format);
+        defer cascade.deinit();
+        try expectLayout(@import("cascade.zig").Uniform, cascade.value, "b");
         const falls = try parse("falls", format);
         defer falls.deinit();
         try expectLayout(@import("falls.zig").Uniform, falls.value, "falls");

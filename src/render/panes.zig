@@ -155,3 +155,7 @@ pub const Panes = struct {
 fn at(v: math.Vec3, w: f32) [4]f32 {
     return .{ v[0], v[1], v[2], w };
 }
+
+test "shaders repeat these constants" {
+    try @import("shared.zig").expectMirrored("panes.slang", .{.{ "GRID", grid }});
+}

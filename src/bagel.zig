@@ -34,6 +34,7 @@ const input = @import("platform/input.zig");
 pub const Input = input.Input;
 /// A key by its position on the keyboard (USB HID usage ID).
 pub const Key = input.Key;
+pub const Walker = @import("walker.zig").Walker;
 pub const MouseButton = input.MouseButton;
 pub const name: []const u8 = @import("build_options").name;
 /// Whether the build baked light for the game.
@@ -338,6 +339,13 @@ pub const App = struct {
         w.live.setPosts(posts);
     }
 
+    /// Moves a baked mesh in the wind: what is cut out or two-sided as `foliage`, the rest as `wood`.
+    pub fn setWind(self: *App, id: MeshId, wood: WindResponse, foliage: WindResponse) void {
+        for (self.renderer.baked.items[self.renderer.meshes.items[id].baked].materials, 0..) |m, i| {
+            self.renderer.setWind(id, @intCast(i), if (m.alpha_cutoff > 0 or m.two_sided != 0) foliage else wood);
+        }
+    }
+
     /// Discard temporal history after a teleport or abrupt change in lighting.
     pub fn cameraCut(self: *App) void {
         self.renderer.taa.cut();
@@ -365,9 +373,18 @@ pub const App = struct {
         r.sky.clouds = .{ 0, 0 };
         r.sky.clouds_at = null;
         r.sky.built = null;
+        if (r.cascade) |*fall| fall.fresh = true;
         if (r.water) |*w| {
             w.time = 0;
             w.live.restart();
+        }
+        if (r.grains) |*g| g.restart();
+        if (r.pack) |*p| try p.again(r.device, self.allocator, p.desc);
+        r.meter.restart(r.device);
+        if (self.steady != null) {
+            self.steady = .{};
+            self.relax = 0;
+            r.taa.share = 1;
         }
         for (self.cover.items) |*layer| layer.center = null;
         // From out of the world's reach every region is released, so the next load fills the slots in a first load's order.
@@ -663,9 +680,7 @@ pub const App = struct {
             if (!entry.found_existing) entry.value_ptr.* = try self.addBakedMesh(k.mesh);
             if (!k.voxels) self.renderer.detail.items[self.renderer.meshes.items[entry.value_ptr.*].baked].voxels = false;
             if (k.switch_px) |px| self.renderer.setSwitch(entry.value_ptr.*, px);
-            if (k.wind) |wind| for (self.renderer.baked.items[self.renderer.meshes.items[entry.value_ptr.*].baked].materials, 0..) |m, material| {
-                self.renderer.setWind(entry.value_ptr.*, @intCast(material), if (m.alpha_cutoff > 0 or m.two_sided != 0) wind.foliage else wind.wood);
-            };
+            if (k.wind) |wind| self.setWind(entry.value_ptr.*, wind.wood, wind.foliage);
             if (k.minimum_px > 0) self.renderer.setMinimum(entry.value_ptr.*, k.minimum_px);
             kinds[i] = .{ .mesh = self.renderer.meshes.items[entry.value_ptr.*].baked, .scale = k.scale };
         }
@@ -989,6 +1004,7 @@ fn undrawn(f: Finish) ?[]const u8 {
     var layers = f;
     layers.vary = 0;
     if (!options.own_surface and !std.meta.eql(layers, .{})) return "bagel.layered";
+    if (!options.spreads and f.hair > 0) return "bagel.people";
     if (!options.own_textures and f.vary > 0) return "bagel.varied";
     return null;
 }

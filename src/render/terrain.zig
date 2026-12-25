@@ -686,3 +686,7 @@ test "patch selection covers the world once, finer near the eye, and morphs clos
         }
     }
 }
+
+test "shaders repeat these constants" {
+    try shared.expectMirrored("terrain.slang", .{.{ "MAX_LAYERS", max_layers }});
+}

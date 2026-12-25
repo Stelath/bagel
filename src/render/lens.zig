@@ -160,11 +160,6 @@ pub const Lens = struct {
     /// Before the frame's other calls: `view` without jitter, `proj_px` and `size` the scene's; `cut` when there is no
     /// frame before this one to follow on from.
     pub fn prepare(self: *Lens, d: *gpu.Device, view: render.View, proj_px: f32, e: Environment, size: [2]u32, seconds: f32, cut: bool) !void {
-        // The anti-aliasing may have made its textures again under the same handles.
-        if (cut) {
-            self.down_groups = .{};
-            self.tone_groups = .{};
-        }
         const l = e.lens;
         const g = e.grade;
         const out = d.size();
@@ -184,8 +179,8 @@ pub const Lens = struct {
         const y = math.dot(ray[1], sun) / math.dot(ray[1], ray[1]) / @max(ahead, 1e-6);
         const half_px = proj_px / 2;
         d.writeBuffer(self.uniform, 0, std.mem.asBytes(&shared.Lens{
-            .ray_x = vec4(ray[0], 0),
-            .ray_y = vec4(ray[1], 0),
+            .ray_x = vec4(ray[0], std.math.clamp(l.droplets, 0, 1)),
+            .ray_y = vec4(ray[1], @floatCast(@mod(e.seconds, 3600))),
             .ray_z = vec4(ray[2], 0),
             .sun = vec4(sun, @max(shown * (0.2126 * disc[0] + 0.7152 * disc[1] + 0.0722 * disc[2]), 1e-6)),
             .sun_glare = vec4(scattered, if (l.glare > 0) e.weather.cloudMean(sun[1]).share else 0),
@@ -369,10 +364,16 @@ test "the sun's glare adds up to the light taken for it, and a lens or grade is 
     try std.testing.expect(Lens.wanted(e));
     e = .{ .lens = .{ .distortion = 0.02 } };
     try std.testing.expect(Lens.wanted(e));
+    e = .{ .lens = .{ .droplets = 0.5 } };
+    try std.testing.expect(Lens.wanted(e));
     e = .{ .lens = .{ .shutter = 1.0 / 48.0 } };
     try std.testing.expect(Lens.wanted(e));
     try std.testing.expectApproxEqAbs(@as(f32, 0.625), smeared(1.0 / 48.0, 1.0 / 30.0), 1e-6);
     // A frame shorter than the shutter's time smears all the way from the last, and one that takes no time not at all.
     try std.testing.expectEqual(@as(f32, 1), smeared(1.0 / 48.0, 1.0 / 60.0));
     try std.testing.expectEqual(@as(f32, 0), smeared(1.0 / 48.0, 0));
+}
+
+test "shaders repeat these constants" {
+    try shared.expectMirrored("air.slang", .{.{ "SUN_RADIUS", sun_radius }});
 }

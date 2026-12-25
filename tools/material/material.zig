@@ -33,16 +33,11 @@ pub const Surface = surfaces.Surface;
 pub const Images = surfaces.Images;
 pub const images = surfaces.images;
 pub const png = surfaces.png;
+/// Vectors, and noise in space for a mesh whose images are its own and do not tile.
+pub const space = @import("space.zig");
 /// A mesh from code to wear materials.
 pub const Mesh = meshes.Mesh;
 pub const Boulder = meshes.Boulder;
-/// Metres; y is up.
-pub const V = meshes.V;
-pub const splat = meshes.splat;
-pub const dot = meshes.dot;
-pub const cross = meshes.cross;
-pub const length = meshes.length;
-pub const unit = meshes.unit;
 /// A clear coat, fuzz, light under the surface or of its own: what lies on a material besides its textures.
 pub const Finish = baked.Finish;
 
@@ -59,12 +54,7 @@ pub fn write(arena: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, comptime rec
     try dir.writeFile(io, .{ .sub_path = "material.json", .data = try std.json.Stringify.valueAlloc(arena, about, .{}) });
 }
 
-/// 0 up to `from`, 1 past `to`, a smooth step between.
-pub fn smooth(from: f32, to: f32, x: f32) f32 {
-    const t = std.math.clamp((x - from) / (to - from), 0, 1);
-    return t * t * (3 - 2 * t);
-}
-
+pub const smooth = space.smooth;
 pub const lerp = std.math.lerp;
 
 /// `a` at 0, `b` at 1.
@@ -102,6 +92,10 @@ fn expectTiles(f: Field, side: usize) !void {
         if (next == 0) edge = @max(edge, step) else inside = @max(inside, step);
     };
     try std.testing.expect(edge <= inside * 1.05);
+}
+
+test {
+    _ = space;
 }
 
 test "every pattern repeats with the tile, whatever its shape and theirs" {
@@ -211,10 +205,10 @@ test "a boulder is closed and faces outwards" {
     // An edge between two triangles is walked once each way, the seams between its six sides too.
     var edges: std.AutoHashMapUnmanaged([2][3]i32, i32) = .empty;
     for (m.parts.items[0].triangles.items) |t| {
-        const a: V = m.positions.items[t[0]];
-        const b: V = m.positions.items[t[1]];
-        const c: V = m.positions.items[t[2]];
-        try std.testing.expect(dot(cross(b - a, c - a), a + b + c) > 0);
+        const a: space.V = m.positions.items[t[0]];
+        const b: space.V = m.positions.items[t[1]];
+        const c: space.V = m.positions.items[t[2]];
+        try std.testing.expect(space.dot(space.cross(b - a, c - a), a + b + c) > 0);
         for (0..3) |k| {
             var e: [2][3]i32 = undefined;
             for ([_]u32{ t[k], t[(k + 1) % 3] }, &e) |i, *q| for (q, m.positions.items[i]) |*x, y| {

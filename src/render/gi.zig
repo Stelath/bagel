@@ -63,6 +63,7 @@ const Tracing = struct {
     share: gpu.ComputePipeline,
     gather: gpu.RenderPipeline,
     gloss: gpu.RenderPipeline,
+    gloss_filter: gpu.RenderPipeline,
     stats: gpu.RenderPipeline,
     smooth: gpu.RenderPipeline,
     finish: gpu.RenderPipeline,
@@ -79,6 +80,7 @@ const Tracing = struct {
             .share = try d.createComputePipeline(.{ .module = module, .entry = "cs_share", .workgroup_size = 64, .bindings = &all }),
             .gather = try d.createRenderPipeline(.{ .module = module, .vertex_entry = "vs_main", .fragment_entry = "fs_gather", .color_format = .rgba16_float, .cull_mode = .none, .bindings = &all }),
             .gloss = try d.createRenderPipeline(.{ .module = module, .vertex_entry = "vs_gloss", .fragment_entry = "fs_gloss", .color_format = .rgba16_float, .cull_mode = .none, .bindings = &all }),
+            .gloss_filter = try d.createRenderPipeline(.{ .module = module, .vertex_entry = "vs_gloss_filter", .fragment_entry = "fs_gloss_filter", .color_format = .rgba16_float, .cull_mode = .none, .bindings = Clipmap.gather_bindings[0..2] }),
             .stats = try d.createRenderPipeline(.{ .module = module, .vertex_entry = "vs_gather", .fragment_entry = "fs_stats", .color_format = .rgba16_float, .cull_mode = .none, .bindings = &all }),
             .smooth = try d.createRenderPipeline(.{ .module = module, .vertex_entry = "vs_main", .fragment_entry = "fs_smooth", .color_format = .rgba16_float, .cull_mode = .none, .bindings = Clipmap.gather_bindings[0..4] }),
             .finish = try d.createRenderPipeline(.{ .module = module, .vertex_entry = "vs_finish", .fragment_entry = "fs_finish", .color_format = .rgba16_float, .cull_mode = .none, .bindings = &all }),
@@ -527,7 +529,7 @@ pub const Clipmap = struct {
         pass.setBindGroup(if (traced != null) groups.clean[slot][2] else groups.filter[slot]);
         pass.draw(3, 1);
         if (rooms) |x| {
-            pass.setPipeline(x.gloss_filter);
+            pass.setPipeline(if (traced) |y| y.passes.gloss_filter else x.gloss_filter);
             pass.setBindGroup(groups.gloss);
             pass.draw(3, 1);
             x.lookouts.show(&pass);
@@ -693,3 +695,9 @@ pub const Clipmap = struct {
         c.groups = g;
     }
 };
+
+test "shaders repeat these constants" {
+    try shared.expectMirrored("shared.slang", .{ .{ "GI_LEVELS", level_count }, .{ "GI_DIM", dims }, .{ "GI_CELLS", cells } });
+    try shared.expectMirrored("cones.slang", .{.{ "GI_ACCUM", accum_words }});
+    try shared.expectMirrored("gibuild.slang", .{ .{ "LIST_CAPACITY", list_capacity }, .{ "SPLAT_THREADS", splat_threads } });
+}

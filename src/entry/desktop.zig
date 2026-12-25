@@ -9,9 +9,8 @@ const Window = bagel.platform.Window;
 const bench_frames = 300;
 /// Drawn before those of a view with light indoors, untimed.
 const warm_frames = 90;
-const watchdog_seconds = 20;
-/// A driver that has not met the game yet compiles all its shaders before the first frame.
-const first_frame_seconds = 120;
+/// A driver that has not met the game yet compiles all its shaders before the first frame, as the self-test's checks do before theirs.
+const watchdog_seconds = 120;
 
 /// Frames the self-test or the benchmark has finished, for `watchdog`.
 var finished = std.atomic.Value(u32).init(0);
@@ -34,23 +33,11 @@ pub fn main(init: std.process.Init) !u8 {
     var split = false;
     var culling: bagel.Culling = .{};
     var shadows: bagel.Shadows = .{};
-    var indirect = true;
-    var screen_bounce = true;
-    var probes = true;
-    var rooms = true;
+    var effects: bagel.Effects = .{};
     var rays: ?u32 = null;
-    var contact = true;
-    var folds = true;
-    var soft = true;
-    var meter = true;
-    var antialias = true;
     var canopy = true;
-    var grass = true;
     var lens = true;
     var grade = true;
-    var water = true;
-    var ripples = true;
-    var live_water = true;
     var scale: ?f32 = null;
     var error_px: ?f32 = null;
     var relax: ?f32 = null;
@@ -61,7 +48,6 @@ pub fn main(init: std.process.Init) !u8 {
     var switch_px: ?f32 = null;
     var weather: ?bagel.Weather = null;
     var light_scene: ?[]const u8 = null;
-    var baked_light = true;
     var i: usize = 1;
     while (i < args.len) : (i += 1) {
         if (std.mem.eql(u8, args[i], "--window")) {
@@ -125,23 +111,23 @@ pub fn main(init: std.process.Init) !u8 {
                 .clusters => culling.clusters = false,
                 .frustum => culling.frustum = false,
                 .cones => culling.cones = false,
-                .shadows => shadows.enabled = false,
+                .shadows => effects.shadows = false,
                 .@"shadow-cache" => shadows.cache = false,
-                .@"contact-shadows" => contact = false,
-                .folds => folds = false,
-                .@"soft-shadows" => soft = false,
-                .gi => indirect = false,
-                .@"baked-light" => baked_light = false,
-                .@"screen-bounce" => screen_bounce = false,
-                .probes => probes = false,
-                .rooms => rooms = false,
-                .meter => meter = false,
-                .taa => antialias = false,
+                .@"contact-shadows" => effects.contact_shadows = false,
+                .folds => effects.folds = false,
+                .@"soft-shadows" => effects.soft_shadows = false,
+                .gi => effects.indirect_light = false,
+                .@"baked-light" => effects.baked_light = false,
+                .@"screen-bounce" => effects.screen_bounce = false,
+                .probes => effects.irradiance_volume = false,
+                .rooms => effects.rooms = false,
+                .meter => effects.metering = false,
+                .taa => effects.temporal_aa = false,
                 .canopy => canopy = false,
-                .water => water = false,
-                .ripples => ripples = false,
-                .@"live-water" => live_water = false,
-                .grass => grass = false,
+                .water => effects.water = false,
+                .ripples => effects.ripples = false,
+                .@"live-water" => effects.live_water = false,
+                .grass => effects.grass = false,
                 .lens => lens = false,
                 .grade => grade = false,
             }
@@ -265,7 +251,7 @@ pub fn main(init: std.process.Init) !u8 {
         try app.writeLightScene(path);
         return 0;
     }
-    if (bagel.baked_light and baked_light) app.loadLight() catch |err| std.log.warn("the baked light is not there, so the live light does it all: {t}", .{err});
+    if (bagel.baked_light and effects.baked_light != false) app.loadLight() catch |err| std.log.warn("the baked light is not there, so the live light does it all: {t}", .{err});
     // An explicit clear-sky capture overrides a sample's default weather.
     if (weather) |w| if (!w.on()) {
         app.environment.weather = w;
@@ -279,27 +265,13 @@ pub fn main(init: std.process.Init) !u8 {
         app.renderer.far.handover = metres;
     }
     app.renderer.culling = culling;
-    if (!shadows.enabled) app.renderer.shadows.enabled = false;
+    app.setEffects(effects);
     if (!shadows.cache) app.renderer.shadows.cache = false;
     if (shadows.tint) app.renderer.shadows.tint = true;
-    if (!indirect) app.renderer.gi.enabled = false;
-    if (!screen_bounce) app.renderer.gi.screen_bounce = false;
-    if (!probes) app.renderer.gi.irradiance_volume = false;
-    if (!rooms) app.renderer.gi.rooms = false;
     if (rays) |n| app.renderer.gi.rays = n;
-    if (!contact) app.renderer.shadows.contact = false;
-    if (!folds) app.renderer.shadows.folds = false;
-    if (!soft) app.renderer.shadows.soft = false;
-    if (!meter) app.renderer.meter.on = false;
     if (!lens) app.renderer.lens_on = false;
     if (!grade) app.renderer.grade_on = false;
-    if (!antialias) app.renderer.taa.on = false;
     if (scale) |s| app.renderer.taa.scale = s;
-    if (app.renderer.water) |*w| {
-        if (!water) w.on = false;
-        if (!ripples) w.ripples = false;
-        if (!live_water) w.live.on = false;
-    }
     if (error_px) |px| app.error_px = px;
     if (relax) |r| {
         app.steady = null;
@@ -307,9 +279,6 @@ pub fn main(init: std.process.Init) !u8 {
     }
     if (switch_px) |px| app.renderer.far.switch_px = px;
     if (passes) device.timePasses(true);
-    if (!grass) if (app.renderer.grass) |*g| {
-        g.on = false;
-    };
 
     if (shot.path) |path| return writeFrames(&app, &device, init.io, path, shot);
     // The benchmark measures views 0 to 2 of `App.bench_view`, one after the other, or `--view`'s, once its world is
@@ -487,6 +456,7 @@ fn writeFrame(app: *bagel.App, device: *bagel.gpu.Device, io: std.Io, path: []co
     const start = app.camera;
     for (0..@max(shot.sequence, 1)) |n| {
         if (shot.key) |key| {
+            app.input.nextFrame();
             app.input.setKey(@backingInt(key), n < shot.stop);
             try game.update(app, if (n == 0) 0 else 1.0 / 60.0);
         } else moveCamera(&app.camera, start, shot, n);
@@ -516,6 +486,7 @@ fn writeTimes(app: *bagel.App, device: *bagel.gpu.Device, io: std.Io, path: []co
     for (0..shot.sequence) |n| {
         const began = bagel.platform.now();
         if (shot.key) |key| {
+            app.input.nextFrame();
             app.input.setKey(@backingInt(key), n < shot.stop);
             try game.update(app, if (n == 0) 0 else 1.0 / 60.0);
         } else moveCamera(&app.camera, start, shot, n);
@@ -659,9 +630,8 @@ fn watchdog(mode: []const u8) void {
             since = bagel.platform.now();
             continue;
         }
-        const patience: u64 = if (n == 0) first_frame_seconds else watchdog_seconds;
-        if (bagel.platform.now() - since > patience * std.time.ns_per_s) {
-            std.debug.print("{s}: no frame finished in {d} s, after {d} frames; most likely the frame is waiting in Device.beginFrame for the GPU to finish the last one (or, with --window, for the window system to hand out a drawable or swapchain image). Giving up.\n", .{ mode, patience, n });
+        if (bagel.platform.now() - since > watchdog_seconds * std.time.ns_per_s) {
+            std.debug.print("{s}: no frame finished in {d} s, after {d} frames; most likely the frame is waiting in Device.beginFrame for the GPU to finish the last one (or, with --window, for the window system to hand out a drawable or swapchain image). Giving up.\n", .{ mode, watchdog_seconds, n });
             std.process.exit(1);
         }
     }

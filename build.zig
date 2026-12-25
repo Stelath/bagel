@@ -11,6 +11,7 @@ pub const daylight = parts.daylight;
 pub const lamps = parts.lamps;
 pub const cel = parts.cel;
 pub const layered = parts.layered;
+pub const people = parts.people;
 pub const plain = parts.plain;
 pub const varied = parts.varied;
 
@@ -147,13 +148,15 @@ pub fn build(b: *std.Build) void {
     const meshoptimizer_lib = meshoptimizer(b, b); // before the loop, so both packages are fetched in one pass
     const engine_parts = partsModule(b, &.{}, .{});
     // The shared-struct test compares Zig layouts with slangc's reflection for every format.
-    for ([_][]const u8{ "cull", "select", "visibility", "resolve", "tone", "blur", "atmosphere", "skyprobe", "terrain", "marks", "pyramid", "voxel", "terrainshadow", "taa", "canopy", "gi", "bakedlight", "roomlight", "water", "sea", "livesides", "falls", "glass", "grassgen", "grainborn", "grainfly", "flowstep", "packpress" }) |name| for ([_]Gpu{ .metal, .vulkan, .webgpu }) |gpu| {
+    for ([_][]const u8{ "cull", "select", "visibility", "resolve", "tone", "blur", "atmosphere", "skyprobe", "terrain", "marks", "pyramid", "voxel", "terrainshadow", "taa", "canopy", "gi", "bakedlight", "roomlight", "water", "sea", "livesides", "falls", "cascadeflow", "glass", "grassgen", "grainborn", "grainfly", "flowstep", "packpress" }) |name| for ([_]Gpu{ .metal, .vulkan, .webgpu }) |gpu| {
         const slangc, _ = slangCompile(b, b, name, gpu, null, engine_parts) orelse return;
         slangc.addArg("-reflection-json");
         const json = slangc.addOutputFileArg(b.fmt("{s}.json", .{name}));
         tests.addAnonymousImport(b.fmt("reflection/{s}/{s}", .{ name, shader_formats.get(gpu)[0] }), .{ .root_source_file = json });
     };
-    tests.addAnonymousImport("voxel_mesh.metal", .{ .root_source_file = b.path("shaders/voxel_mesh.metal") });
+    // Those whose constants src/ repeats: `shared.expectMirrored`.
+    for ([_][]const u8{ "shared.slang", "gibuild.slang", "cones.slang", "rooms.slang", "lookouts.slang", "panes.slang", "shadow.slang", "regions.slang", "air.slang", "sky.slang", "terrain.slang", "grassgen.slang", "grain.slang", "flow.slang", "pack.slang", "bakedlight.slang", "voxel_mesh.metal", "visibility_mesh.metal" }) |name|
+        tests.addAnonymousImport(name, .{ .root_source_file = b.path(b.fmt("shaders/{s}", .{name})) });
     // The baked-mesh tests in src/ call the bake library; the bake tool has tests of its own.
     const bake = b.createModule(.{ .root_source_file = b.path("tools/bake/bake.zig"), .target = b.graph.host, .imports = &.{.{ .name = "baked", .module = baked }} });
     const tool = b.createModule(.{ .root_source_file = b.path("tools/bake/main.zig"), .target = b.graph.host, .imports = &.{.{ .name = "baked", .module = baked }} });
@@ -172,6 +175,8 @@ pub fn build(b: *std.Build) void {
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "material-test", .root_module = material })).step);
     const plant = b.createModule(.{ .root_source_file = b.path("tools/plant/plant.zig"), .target = b.graph.host, .imports = &.{.{ .name = "material", .module = material }} });
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "plant-test", .root_module = plant })).step);
+    const person = b.createModule(.{ .root_source_file = b.path("tools/person/person.zig"), .target = b.graph.host, .imports = &.{.{ .name = "material", .module = material }} });
+    step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "person-test", .root_module = person })).step);
     // Every pass that calls a part, with a package in place of each: one surface for near and far, two airs at once.
     const packaged = partsModule(b, &.{ cel, lamps, haze, dust }, .{ .air = .stack });
     for (std.enums.values(Gpu)) |gpu| for ([_][]const u8{ "resolve", "canopy", "water", "falls", "glass" }) |name| {
@@ -181,6 +186,11 @@ pub fn build(b: *std.Build) void {
     const finished = partsModule(b, &.{ layered, varied }, .{});
     for (std.enums.values(Gpu)) |gpu| for ([_][]const u8{ "resolve", "canopy" }) |name| {
         const slangc, _ = slangCompile(b, b, name, gpu, null, finished) orelse return;
+        step.dependOn(&slangc.step);
+    };
+    const living = partsModule(b, &.{people}, .{});
+    for (std.enums.values(Gpu)) |gpu| for ([_][]const u8{ "resolve", "canopy", "skin" }) |name| {
+        const slangc, _ = slangCompile(b, b, name, gpu, null, living) orelse return;
         step.dependOn(&slangc.step);
     };
     // Tests in an imported module do not run, so the format's own get a build of their own.
@@ -310,6 +320,34 @@ pub fn makePlant(b: *std.Build, name: []const u8, recipe: std.Build.LazyPath, se
     const grow = b.addRunArtifact(tool);
     grow.addArgs(&.{ "mesh", b.fmt("{d}", .{seed}) });
     return .{ .name = name, .source = grow.addOutputDirectoryArg("plant").path(b, "plant.gltf"), .materials_in = paint.addOutputDirectoryArg("materials") };
+}
+
+/// Runs tools/person on the build machine for `look`, a Zig file of the project's own that describes somebody invented
+/// (tools/person/person.zig), and returns that person as a mesh called `name`, the face's textures `texels` a side. `model` is
+/// the folder with the files of the head model, which the project has to fetch: docs/people.md.
+pub fn makePerson(b: *std.Build, name: []const u8, look: std.Build.LazyPath, model: std.Build.LazyPath, texels: u32) MeshSource {
+    const engine = b.dependencyFromBuildZig(@This(), .{}).builder;
+    const kit = materialModuleOf(b, engine);
+    const person = b.createModule(.{ .root_source_file = engine.path("tools/person/person.zig"), .imports = &.{.{ .name = "material", .module = kit }} });
+    const tool = b.addExecutable(.{ .name = "person", .root_module = b.createModule(.{
+        .root_source_file = engine.path("tools/person/main.zig"),
+        .target = b.graph.host,
+        .optimize = .ReleaseSafe,
+        .imports = &.{
+            .{ .name = "baked", .module = kit.import_table.get("baked").? },
+            .{ .name = "material", .module = kit },
+            .{ .name = "person", .module = person },
+            .{ .name = "look", .module = b.createModule(.{ .root_source_file = look, .imports = &.{.{ .name = "person", .module = person }} }) },
+        },
+    }) });
+    const run = b.addRunArtifact(tool);
+    run.addDirectoryArg(model);
+    run.addArg(b.fmt("{d}", .{texels}));
+    const made = run.addOutputDirectoryArg(name);
+    var worn: std.ArrayList(MeshSource.MaterialUse) = .empty;
+    for ([_][]const u8{ "face", "body", "eyes", "hair" }) |m| worn.append(b.allocator, .{ .material = m, .textures = .{ .folder = made.path(b, m) } }) catch @panic("OOM");
+    worn.append(b.allocator, .{ .material = "shirt", .textures = makeMaterial(b, engine.path("tools/person/jersey.zig"), 1024) }) catch @panic("OOM");
+    return .{ .name = name, .source = made.path(b, "person.gltf"), .materials = worn.items };
 }
 
 /// The module a recipe imports as `material`, for a tool of the project's own that runs one, as to give a mesh the
@@ -566,7 +604,7 @@ fn addWeb(
 }
 
 /// The engine's shaders, each embedded as "shaders/<name>" in the active backend's format.
-const shaders = [_][]const u8{ "cull", "mesh", "select", "visibility", "resolve", "tone", "eyes", "eyeregions", "reference", "furnace", "sampling", "atmosphere", "skylight", "skyprobe", "terrain", "marks", "heightprobe", "pyramid", "far", "voxel", "depthprobe", "volumeprobe", "grainprobe", "terrainshadow", "shadowlayer", "shadowstill", "nearshadow", "taa", "canopy", "gibuild", "giinject", "gi", "bakedlight", "folds", "giprobe", "irradiance", "roombuild", "roomlight", "roomsmooth", "lookouts", "meter", "water", "sea", "seagrid", "seabands", "livebed", "livestep", "livesides", "livedeep", "livesmooth", "livefoam", "livespray", "spray", "grainborn", "grainempty", "grainfly", "grainclear", "graindraw", "grainlarge", "grainlay", "veilclear", "flowstep", "flowpress", "flowlight", "flowfrost", "packtiles", "packpress", "packflow", "packshape", "packdraw", "packtake", "packlift", "packprobe", "livelay", "liveclear", "liveshape", "livestill", "watercopy", "waterprobe", "falls", "panes", "glass", "grassgen", "grass", "contact", "grasslight", "weatherprobe", "glare", "glaresun", "blur", "blurtiles", "blurgather", "smear" };
+const shaders = [_][]const u8{ "cull", "mesh", "select", "visibility", "resolve", "tone", "eyes", "eyeregions", "reference", "furnace", "sampling", "atmosphere", "skylight", "skyprobe", "terrain", "marks", "heightprobe", "pyramid", "far", "voxel", "depthprobe", "volumeprobe", "grainprobe", "terrainshadow", "shadowlayer", "shadowstill", "nearshadow", "taa", "canopy", "gibuild", "giinject", "gi", "bakedlight", "folds", "giprobe", "irradiance", "roombuild", "roomlight", "roomsmooth", "lookouts", "meter", "water", "sea", "cascadeflow", "cascadeair", "cascadefft", "cascadeflip", "cascademass", "cascadepressure", "cascadevolume", "cascadebounce", "cascadedrops", "cascadegrid", "cascademist", "cascadeview", "cascadespray", "seagrid", "seabands", "livebed", "livestep", "livesides", "livedeep", "livesmooth", "livefoam", "livespray", "spray", "grainborn", "grainempty", "grainfly", "grainclear", "graindraw", "grainlarge", "grainlay", "veilclear", "flowstep", "flowpress", "flowlight", "flowfrost", "packtiles", "packpress", "packflow", "packshape", "packdraw", "packtake", "packlift", "packprobe", "livelay", "liveclear", "liveshape", "livestill", "watercopy", "waterprobe", "falls", "panes", "glass", "grassgen", "grass", "contact", "grasslight", "weatherprobe", "glare", "glaresun", "blur", "blurtiles", "blurgather", "smear", "skin" };
 
 /// slangc's target name and the output extension for each backend.
 const shader_formats = std.EnumArray(Gpu, [2][]const u8).init(.{
@@ -580,6 +618,11 @@ const shader_formats = std.EnumArray(Gpu, [2][]const u8).init(.{
 /// grade. The indirect light's inject takes the clouds' mean share.
 const Variant = struct { name: []const u8, suffix: []const u8, defines: []const []const u8, only: ?Gpu = null };
 const variants = [_]Variant{
+    .{ .name = "cascademass", .suffix = "_clear", .defines = &.{"CLEAR"} },
+    .{ .name = "cascadepressure", .suffix = "_divergence", .defines = &.{"DIVERGENCE"} },
+    .{ .name = "cascadepressure", .suffix = "_black", .defines = &.{"BLACK"} },
+    .{ .name = "cascadepressure", .suffix = "_apply", .defines = &.{"APPLY"} },
+    .{ .name = "cascadefft", .suffix = "_column", .defines = &.{"COLUMN"} },
     .{ .name = "mist", .suffix = "_weather", .defines = &.{"WEATHER"} },
     .{ .name = "resolve", .suffix = "_weather", .defines = &.{"WEATHER"} },
     .{ .name = "mesh", .suffix = "_weather", .defines = &.{"WEATHER"} },
@@ -592,6 +635,10 @@ const variants = [_]Variant{
     .{ .name = "spray", .suffix = "_weather", .defines = &.{"WEATHER"} },
     .{ .name = "graindraw", .suffix = "_weather", .defines = &.{"WEATHER"} },
     .{ .name = "grainlarge", .suffix = "_front", .defines = &.{"FRONT"} },
+    .{ .name = "flowpress", .suffix = "_basin", .defines = &.{"BASIN"} },
+    .{ .name = "flowpress", .suffix = "_basin_first", .defines = &.{ "BASIN", "FIRST" } },
+    .{ .name = "flowpress", .suffix = "_basin_turn", .defines = &.{ "BASIN", "TURN" } },
+    .{ .name = "flowpress", .suffix = "_basin_last", .defines = &.{ "BASIN", "LAST" } },
     .{ .name = "flowpress", .suffix = "_first", .defines = &.{"FIRST"} },
     .{ .name = "flowpress", .suffix = "_turn", .defines = &.{"TURN"} },
     .{ .name = "flowpress", .suffix = "_last", .defines = &.{"LAST"} },
@@ -770,6 +817,10 @@ fn entryModule(
     options.addOption(bool, "baked_light", baked_light);
     inline for (.{ "own_surface", "own_textures", "own_air", "own_lights" }, .{ .surface, .textures, .air, .lights }) |option, part| options.addOption(bool, option, for (game.use) |p| {
         if (p.part == part) break true;
+    } else false);
+
+    options.addOption(bool, "spreads", for (game.use) |p| {
+        if (p.spreads) break true;
     } else false);
 
     const bagel = b.createModule(.{

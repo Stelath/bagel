@@ -3,7 +3,6 @@
 import shared;
 
 static const uint3 FLOW_SIZE = uint3(128, 64, 128);
-static const uint FLOW_CELLS = 128 * 64 * 128;
 /// Metres.
 static const float FLOW_CELL = 0.125;
 /// Kilograms a cubic metre.

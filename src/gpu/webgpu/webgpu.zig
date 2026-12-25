@@ -89,7 +89,8 @@ const color_format: gpu.TextureFormat = .bgra8_unorm;
 
 pub const Buffer = Handle;
 /// The texture, the one view of it that shaders use, and what a readback needs.
-pub const Texture = struct { texture: Handle, view: Handle, width: u32, height: u32, format: gpu.TextureFormat };
+/// `serial` tells a new texture from one that is gone and had the same handles.
+pub const Texture = struct { texture: Handle, view: Handle, width: u32, height: u32, format: gpu.TextureFormat, serial: u32 = 0 };
 pub const Sampler = Handle;
 pub const ShaderModule = Handle;
 pub const RenderPipeline = Handle;
@@ -120,6 +121,7 @@ pub const Device = struct {
     timing: bool = false,
     /// The device has `texture-compression-bc`.
     bc: bool = false,
+    textures_made: u32 = 0,
 
     /// The page has already requested the device; `bagel.js` hands it over.
     pub fn init() !Device {
@@ -206,6 +208,7 @@ pub const Device = struct {
         if (desc.usage.copy_dst) usage |= texture_copy_dst;
         if (desc.usage.copy_src) usage |= texture_copy_src;
         const name = formatName(desc.format);
+        self.textures_made +%= 1;
         const texture = wgpu.createTexture(self.device, desc.width, desc.height, desc.layers, volume, desc.mip_levels, name.ptr, name.len, usage);
         // An array needs a "2d-array" view even with one layer, or it binds as a Texture2D.
         const dimension = switch (desc.dimension) {
@@ -213,7 +216,7 @@ pub const Device = struct {
             .@"2d_array" => "2d-array",
             .@"3d" => "3d",
         };
-        return .{ .texture = texture, .view = wgpu.createView(texture, dimension.ptr, dimension.len), .width = desc.width, .height = desc.height, .format = desc.format };
+        return .{ .texture = texture, .view = wgpu.createView(texture, dimension.ptr, dimension.len), .width = desc.width, .height = desc.height, .format = desc.format, .serial = self.textures_made };
     }
 
     pub fn writeTexture(self: *Device, texture: Texture, level: u32, layer: u32, data: []const u8) void {
@@ -231,6 +234,13 @@ pub const Device = struct {
         _ = self;
         wgpu.destroyTexture(texture.texture, texture.view);
     }
+
+    // shortcut: the browser keeps it all until the page closes; free it when a web game changes scenes.
+    pub fn mark(_: *Device) usize {
+        return 0;
+    }
+
+    pub fn freeSince(_: *Device, _: usize) void {}
 
     pub fn createSampler(self: *Device, desc: gpu.SamplerDesc) !Sampler {
         const address = switch (desc.address_mode) {

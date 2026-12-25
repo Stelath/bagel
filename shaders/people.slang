@@ -1,0 +1,177 @@
+// People: skin and hair, over any other surface part. Skin shines in two lobes and keeps its light apart from its shine
+// (in the scene's alpha), for shaders/skin.slang to spread under it afterwards; where the mask says it is thin, as
+// an ear, the sun comes through. Hair is lit along itself. All else is as `Layered` has it.
+import shared;
+import sky;
+import lighting;
+import realistic;
+import layered;
+
+/// The material's at the pixel being shaded, set by `prepare`.
+static bool is_skin = false;
+static bool is_hair = false;
+static float3 strand = 0;
+static float thin = 0;
+/// Of the sky over the skin, what its folds leave: nostrils, lids and lips are finer than shadows and the light about are.
+static float kept = 1;
+/// The share of a hair's shine that reaches it and leaves past the hairs about it, which are finer than shadows are.
+static float free = 1;
+/// How much of a coat as smooth as an eye's, and its normal.
+static float damp = 0;
+static float3 film = 0;
+/// How much further the shine spreads, squared, for what lies finer than a pixel: the plates and beads that sparkle close up.
+static float unseen = 0;
+/// What of the light sent was mirrored, before anything went under the skin.
+static float mirrored = 0;
+
+static const float SKIN_F0 = 0.028;
+
+struct People<Base : ISurface> : ISurface {
+    override static void prepare(inout Surface s, Material m, float mask, float3 smooth) {
+        is_hair = m.vary.z == 2;
+        is_skin = m.vary.z == 0 && any(m.skin.rgb > 0);
+        if (is_skin) {
+            thin = m.glow.w > 0 ? mask : 0;
+            // Skin is no metal: tools/person writes there what its folds shut out.
+            kept = 1 - s.metallic;
+            s.metallic = 0;
+            float pixel = 2 * length(s.position - sky.eye.xyz) / (length(sky.view_proj[1].xyz) * shadow.screen.y);
+            unseen = 0.04 * smoothstep(0.0001, 0.0010, pixel);
+        }
+        else if (is_hair) {
+            // A hair's normals point along it. It faces whoever looks at it.
+            strand = smooth;
+            free = 1 - m.vary.w;
+            float3 v = normalize(sky.eye.xyz - s.position);
+            s.normal = normalize(v - strand * dot(v, strand) + 1e-4 * v);
+            s.round = s.normal;
+        } else {
+            Layered<Base>.prepare(s, m, mask, smooth);
+            damp = m.skin.w < 0.05 ? m.coat.w : 0;
+            film = smooth;
+        }
+    }
+
+    /// Under 1: to the anti-aliasing more than that is water, or blurred. Between 1/2 and 1 is hair, of which it keeps more.
+    override static float apart() { return is_skin ? 1 / (2 + mirrored) : is_hair ? 0.75 : 1; }
+
+    override static bool folds() { return !is_hair; }
+
+    override static bool lightBehind(Surface s) { return is_hair || (is_skin ? thin > 0 : Layered<Base>.lightBehind(s)); }
+
+    /// An ear is that thick.
+    override static float sunReach(Surface s) {
+        // The sun gets this far between hairs.
+        if (is_hair) return 0.007;
+        return is_skin ? 0.014 * thin * smoothstep(0.2, -0.1, dot(s.normal, sky.sun_direction.xyz)) : Layered<Base>.sunReach(s);
+    }
+
+    static float3 respond(Surface s, Light light, float3 v, float gloss) {
+        if (is_hair) return hairSends(s.base_color, s.roughness, strand, light.to, v, light.seen) * light.colour;
+        if (!is_skin) return Layered<Base>.respond(s, light, v, gloss);
+        float n_dot_l = dot(s.normal, light.to);
+        // A fold is a cone open to the sky as far as `kept` says, and light from outside it stays out (Chan 2018).
+        float in_reach = saturate(dot(s.round, light.to) + 2 * kept * kept);
+        float3 sent = s.base_color * max(n_dot_l, 0) * in_reach / PI;
+        // What comes through is red with the blood it passed.
+        sent += thin * float3(0.26, 0.018, 0.014) * saturate(0.25 - 0.75 * n_dot_l) / PI;
+        sent *= light.colour;
+        if (n_dot_l > 0) {
+            float3 h = normalize(v + light.to);
+            float n_dot_h = saturate(dot(s.normal, h));
+            float n_dot_v = max(dot(s.normal, v), 1e-4);
+            float rough = s.roughness * s.roughness;
+            float broad = sqrt(rough * rough + unseen);
+            float tight = sqrt(0.09 * rough * rough + 0.3 * unseen);
+            // Two lobes, as wide near and far as Graham et al. 2013 measured them on foreheads and cheeks.
+            float lobes = 0.75 * distributionGGX(n_dot_h, broad) * visibilitySmithGGX(n_dot_v, n_dot_l, broad)
+                + 0.25 * distributionGGX(n_dot_h, tight) * visibilitySmithGGX(n_dot_v, n_dot_l, tight);
+            float3 shine = lobes * fresnelSchlick(saturate(dot(v, h)), SKIN_F0) * gloss * in_reach * light.colour * n_dot_l;
+            mirrored += dot(shine, float3(1.0 / 3));
+            sent += shine;
+        }
+        return sent;
+    }
+
+    static float3 respondAround(Surface s, Around around, float3 v, float gloss) {
+        // By what passes from hair to hair, and by the shine of all about.
+        if (is_hair) return (0.7 * sqrt(s.base_color) * around.light + 0.12 * free * around.open) / PI;
+        if (!is_skin && damp > 0) {
+            // The sky by the share of it seen here, else the room about it: as a coat it would mirror the sky indoors as well.
+            float seen = giKept(around.open, skyIrradiance(s.normal));
+            float3 mirrored = lerp(around.open / PI + glint(s, v), skyDiffuse(reflect(-v, film), false), smoothstep(0.3, 0.8, seen));
+            return Layered<Base>.respondAround(s, around, v, 0) + damp * fresnelSchlick(saturate(dot(film, v)), 0.04) * mirrored;
+        }
+        if (!is_skin) return Layered<Base>.respondAround(s, around, v, gloss);
+        float n_dot_v = max(dot(s.normal, v), 1e-4);
+        float3 shine = specularAlbedo(SKIN_F0, s.roughness, n_dot_v) * gloss * kept * around.open / PI;
+        mirrored += dot(shine, float3(1.0 / 3));
+        return s.base_color * inFold(kept, s.base_color) * around.light / PI + shine;
+    }
+
+    override static float3 respondFar(Far f, float3 v) { return Layered<Base>.respondFar(f, v); }
+};
+
+/// The light a wet eye mirrors indoors besides the room's as a whole: as much as comes from one side more than
+/// from the other, as if from a lamp there. Without it eyes look dead.
+/// shortcut: one soft round light nearer to the viewer than the real one, until such small things get rays of their own.
+float3 glint(Surface s, float3 v) {
+    if (gi.on < 2) return 0;
+    // At the middle of the cornea's sphere, so that all of the eye agrees where the window is.
+    float3 at = s.position - 0.0078 * film;
+    float2 uv = screenUv(at);
+    float4 found = giOn(at, uv, false, 0);
+    float3 way = 0;
+    // From several lookouts, which stand on lids and lashes that turn all ways.
+    float2 apart = float(lookTile(gi)) / gi.scene;
+    for (uint i = 0; i < 12; i++) {
+        float3 axis = 0;
+        axis[i % 3] = 1;
+        float3x3 ways = { normalize(sky.eye.xyz - at), axis, -axis };
+        float2 to = giTurned(at, uv + apart * (float2(i / 3 & 1, i / 6) * 2 - 1), ways, found);
+        way += 0.25 * axis * (to[0] - to[1]);
+    }
+    float much = length(way);
+    if (much < 0.05) return 0;
+    // On the cornea alone, whose iris is painted rough: the white is too flat to show the light as small.
+    float inside = smoothstep(0.5, 0.6, s.roughness) * smoothstep(0.95, 0.985, dot(reflect(-v, film), normalize(way / much + 1.8 * v)));
+    // The light spread over that part of the sphere.
+    return found.rgb * much * inside / 0.2;
+}
+
+typealias RealisticPeople = People<Realistic>;
+
+/// Light sent along `v` by a hair of colour `c` along `t`, for one on it from `l`: Marschner et al. 2003's three ways, mirrored
+/// on its outside, through it, and back from its far side, in Karis 2016's fits,
+/// without the tilt of its scales, and what the hairs about it pass on, less in the shade as `seen` says.
+float3 hairSends(float3 c, float roughness, float3 t, float3 l, float3 v, float seen) {
+    c = max(c, 1e-3);
+    float sin_l = clamp(dot(t, l), -1, 1);
+    float sin_v = clamp(dot(t, v), -1, 1);
+    float cos_d = cos(0.5 * abs(asin(sin_v) - asin(sin_l)));
+    float3 lp = l - sin_l * t;
+    float3 vp = v - sin_v * t;
+    float cos_phi = dot(lp, vp) * rsqrt(dot(lp, lp) * dot(vp, vp) + 1e-4);
+    float cos_half = sqrt(saturate(0.5 + 0.5 * cos_phi));
+    float b = roughness * roughness;
+    float across = sin_l + sin_v;
+    float3 sent = lengthwise(b, across) * 0.25 * cos_half * fresnelSchlick(sqrt(saturate(0.5 + 0.5 * dot(v, l))), 0.0465).x;
+    // Through it.
+    float a = 1 / (1.19 / cos_d + 0.36 * cos_d);
+    float h = cos_half * (1 + a * (0.6 - 0.8 * cos_phi));
+    float f = fresnelSchlick(cos_d * sqrt(saturate(1 - h * h)), 0.0465).x;
+    sent += lengthwise(0.5 * b, across) * exp(-3.65 * cos_phi - 3.98) * (1 - f) * (1 - f) * pow(c, 0.5 * sqrt(max(1 - h * h * a * a, 0)) / cos_d);
+    // And back.
+    f = fresnelSchlick(cos_d * 0.5, 0.0465).x;
+    sent += lengthwise(2 * b, across) * exp(17 * cos_phi - 16.78) * (1 - f) * (1 - f) * f * pow(c, 0.8 / cos_d);
+    sent *= free;
+    // From hair to hair.
+    float3 n = normalize(v - t * sin_v + 1e-4 * v);
+    float around = 0.5 * saturate((dot(n, l) + 1) * 0.25) / PI;
+    sent += sqrt(c) * around * pow(c / dot(c, float3(0.2126, 0.7152, 0.0722)), 0.5 * (1 - seen));
+    return sent;
+}
+
+float lengthwise(float b, float x) {
+    return exp(-0.5 * x * x / (b * b)) / (sqrt(2 * PI) * b);
+}

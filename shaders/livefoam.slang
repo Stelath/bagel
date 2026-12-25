@@ -11,7 +11,8 @@ StructuredBuffer<LiveCell> cells; // shaders/livestep.slang's, with its count pa
 Texture2D<float4> before; // that map as it was last
 SamplerState before_sampler; // linear, clamped to the edges
 RWStructuredBuffer<Fleck> flecks;
-RWStructuredBuffer<Atomic<uint>> laid; // 256 for each layer of foam
+RWStructuredBuffer<Atomic<uint>> laid; // two counters per texel, 256 per layer
+StructuredBuffer<Clump> clumps;
 
 /// Steps of the water a step of the foam. Mirrored in src/render/live.zig.
 static const float STEPS = 2;
@@ -47,6 +48,21 @@ float2 outward(float2 p, uint salt) {
     return way / max(near, 1e-3) * saturate(1.6 * (sqrt(next) - near));
 }
 
+void lay(Fleck f, uint id, bool submerged) {
+    // Laid over the nine texels about it.
+    float2 p = (f.at - live.corner) / LIVE_WINDOW * float(live.foam_side) - 0.5;
+    int2 middle = int2(floor(p + 0.5));
+    if (any(middle < 1) || any(middle > int(live.foam_side) - 2)) return;
+    float size = lerp(0.65, 1.1, frac(float(id) * 0.618034));
+    float much = 300 * lerp(0.3, 1, frac(float(id) * 0.754878)) * saturate(f.life / 1.2) * (submerged ? 1 : saturate(0.4 + 4 * f.age));
+    [unroll] for (int j = 0; j < 9; j++) {
+        int2 at = middle + int2(j % 3, j / 3) - 1;
+        float2 off = float2(at) - p;
+        uint n = uint(much * exp(-dot(off, off) / (2 * size * size)));
+        if (n > 0) laid[2 * (uint(at.y) * live.foam_side + uint(at.x)) + (submerged ? 0 : 1)].add(n);
+    }
+}
+
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void cs_flecks(uint3 id : SV_DispatchThreadID) {
@@ -59,17 +75,24 @@ void cs_flecks(uint3 id : SV_DispatchThreadID) {
     if (f.life <= 0) {
         // Each of these looks at a cell, all cells equally often: whether foam comes up there now.
         uint i = (id.x * 40503u + asuint(t) * 2654435u) % live.cells;
+        // One landing can seed several bubbles without taking a live fleck away.
+        Clump impact = clumps[id.x % live.clumps];
+        bool landed = impact.age < 0 && random(seed) < 0.35;
         float air = cells[i].air;
-        if (cells[i].h < 0.01 || random(seed) >= BORN * float(live.foam_side * live.foam_side) / float(live.flecks) * dt * air * air) {
+        if (!landed && (cells[i].h < 0.01 || random(seed) >= BORN * float(live.foam_side * live.foam_side) / float(live.flecks) * dt * air * air)) {
             if (f.life < 0) return;
             f.life = -1;
             flecks[id.x] = f;
             return;
         }
         f.at = live.corner + (float2(float(i % live.side), float(i / live.side)) + float2(random(seed), random(seed))) * live.cell;
+        if (landed) f.at = impact.at.xz + impact.size * (2 * float2(random(seed), random(seed)) - 1);
         float lasts = random(seed);
         f.life = 1.5 + 9 * lasts * lasts * lasts;
-        f.age = 0;
+        // Entrained bubbles follow the bulk flow until they rise to the surface.
+        float depth = random(seed) * min(0.12, 0.35 * cells[i].h);
+        if (landed) depth = random(seed) * min(0.12, -impact.velocity.y * dt);
+        f.age = -depth / lerp(0.12, 0.3, random(seed));
     }
     float2 q = (f.at - live.corner) / live.cell - 0.5;
     if (any(q < 2) || any(q > float(live.side) - 4)) {
@@ -91,7 +114,15 @@ void cs_flecks(uint3 id : SV_DispatchThreadID) {
         way += share * n.h * n.way;
         beaten += share * n.air;
     }
-    flow /= max(deep, 0.004);
+    flow /= max(deep, LIVE_THIN);
+    f.age += dt;
+    if (f.age < 0 && deep > LIVE_THIN) {
+        f.at += flow * dt;
+        lay(f, id.x, true);
+        flecks[id.x] = f;
+        return;
+    }
+    f.age = max(f.age, 0);
     // In a roller the foam on top runs with the wave, faster than the water under it.
     float fast = length(flow);
     flow *= lerp(1, (fast + sqrt(9.81 * max(deep, 0))) / max(fast, 0.3), smoothstep(0.35, 0.8, beaten) * smoothstep(0.1, 0.4, fast));
@@ -108,23 +139,11 @@ void cs_flecks(uint3 id : SV_DispatchThreadID) {
         before.SampleLevel(before_sampler, uv + float2(0, texel), 0).g - before.SampleLevel(before_sampler, uv - float2(0, texel), 0).g);
     drive = drive * stirred - 0.12 * saturate(crowd - 0.6) * press / max(length(press), 0.5);
     f.at += (flow + drive * wet) * dt;
-    f.age += dt;
     // A lone bubble bursts sooner than one among others, and on sand all do a little.
     f.life -= dt * lerp(2.2, 0.75, saturate(crowd)) * lerp(1.8, 1, wet);
     if (f.life <= 0) f.life = -1;
     flecks[id.x] = f;
     if (f.life <= 0) return;
 
-    // Laid over the nine texels about it.
-    float2 p = (f.at - live.corner) / LIVE_WINDOW * float(live.foam_side) - 0.5;
-    int2 middle = int2(floor(p + 0.5));
-    if (any(middle < 1) || any(middle > int(live.foam_side) - 2)) return;
-    float size = lerp(0.65, 1.1, frac(float(id.x) * 0.618034));
-    float much = 300 * lerp(0.3, 1, frac(float(id.x) * 0.754878)) * saturate(f.life / 1.2) * saturate(0.4 + 4 * f.age);
-    [unroll] for (int j = 0; j < 9; j++) {
-        int2 at = middle + int2(j % 3, j / 3) - 1;
-        float2 off = float2(at) - p;
-        uint n = uint(much * exp(-dot(off, off) / (2 * size * size)));
-        if (n > 0) laid[uint(at.y) * live.foam_side + uint(at.x)].add(n);
-    }
+    lay(f, id.x, false);
 }

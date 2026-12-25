@@ -10,35 +10,50 @@ const smooth = stage.smooth;
 const turned = stage.turned;
 const splat = stage.splat;
 
-/// The inside of a wave that breaks over the eye, its face at the left, its lip coming down at the right, open ahead.
-fn barrel(s: *Stage, colour: Colour, foam: Colour) !void {
-    const Tube = struct {
-        fn at(_: void, u: f32, v: f32) V {
-            const z = 4 - 13 * v;
-            const a = (-385 + 235 * u) * std.math.rad_per_deg;
-            const r = (1.75 + 0.5 * smooth(0.2, 0, v)) * (1 + 0.012 * @sin(60 * u + 9 * v));
-            // It turns to the right as it runs, and its lip hangs lower the nearer it is.
-            const bend = 0.012 * (z - 4) * (z - 4);
-            return .{ bend * 0.4 - 0.2 + 1.35 * r * @cos(a), 0.35 + r * @sin(a) + 0.03 * stage.hills(9 * u, 14 * v), z };
+pub const spray = [_]bagel.GrainKind{
+    .{ .count = 56000, .colour = .{ 0.9, 0.95, 1 }, .density = 1000, .forward = 0.55, .glint = 1, .bounce = 0, .flies = 1.8, .lies = 0 },
+    .{ .count = 20000, .colour = .{ 0.95, 0.98, 1 }, .density = 1000, .forward = 0.35, .many = 64000, .apart = .{ 0.035, 0.18 }, .bounce = 0, .flies = 2.5, .lies = 0 },
+    .{ .count = 30000, .colour = .{ 0.92, 0.95, 0.98 }, .density = 1000, .forward = 0.32, .many = 260000, .apart = .{ 0.15, 0.46 }, .bounce = 0, .flies = 2.3, .lies = 0 },
+};
+
+fn splash(s: *Stage, at: V, along: V, speed: f32, rate: f32) void {
+    const first = @import("snow.zig").grains.len;
+    const count: u32 = @intFromFloat(rate * @min(0.05, s.app.frame_seconds));
+    s.app.throwGrains(.{ .kind = first, .count = count, .at = at, .along = along, .round = 0.06, .velocity = .{ 0, speed, 0 }, .scatter = speed * 0.65, .size = .{ 0.001, 0.012 }, .uneven = 0.85 });
+    s.app.throwGrains(.{ .kind = first + 1, .count = count / 4, .at = at, .along = along, .round = 0.1, .velocity = .{ 0, speed * 0.9, 0 }, .scatter = speed * 0.6, .size = .{ 0.00008, 0.0004 } });
+}
+
+/// Trace the spray once at shot setup. The GPU advances the drops and lights their mist.
+fn pour(s: *Stage, lip: bagel.falling.Lip, level: f32, drops: u32, mist: f32, seed: u64) !bagel.Strand {
+    const Pool = struct {
+        y: f32,
+        pub fn hit(pool: @This(), a: V, b: V) ?bagel.falling.Hit {
+            if (a[1] <= pool.y or b[1] > pool.y) return null;
+            return .{ .share = (a[1] - pool.y) / (a[1] - b[1]), .normal = .{ 0, 1, 0 } };
         }
     };
-    var wall = s.shape();
-    try wall.sheet(120, 90, {}, Tube.at);
-    _ = try s.add(colour, wall);
-    var out = s.shape();
-    try out.ground(0, -120, 1200, 160, struct {
-        fn at(x: f32, z: f32) f32 {
-            return -1.25 + 0.12 * stage.hills(x / 2, z / 2) + 0.5 * stage.noise(x / 30, z / 14);
+    var random = std.Random.DefaultPrng.init(seed);
+    const paths = try s.a.create(bagel.falling.Paths);
+    paths.* = bagel.falling.trace(lip, random.random(), Pool{ .y = level });
+    return .{ .paths = paths, .velocity = .{ lip.velocity[0], lip.velocity[2] }, .width = lip.width, .spread = lip.spread, .threads = lip.threads, .drops = drops, .mist = mist };
+}
+
+fn barrel(s: *Stage, bright: bool) void {
+    s.environment.lens.droplets = 0.38;
+    if (bright) s.environment.exposure_compensation = 0.8;
+    s.sea = .{
+        .level = -1.2,
+        .wind_speed = 5.5,
+        .fetch = 600,
+        .swell = 0,
+        .barrel = .{ .centre = .{ -0.15, 0 }, .radius = 1.7, .length = if (bright) 7 else 10 },
+        .medium = if (bright) .{ .absorption = .{ 1.5, 0.22, 0.2 }, .scattering = .{ 0.08, 0.38, 0.4 } } else .{ .absorption = .{ 1.6, 0.54, 0.32 }, .scattering = .{ 0.02, 0.09, 0.14 } },
+    };
+    s.move = struct {
+        fn move(st: *Stage, _: f32) !void {
+            splash(st, .{ 1.55, -1.1, -2 }, .{ 0, 0, 3 }, 4, 21000);
         }
-    }.at);
-    _ = try s.add(colour, out);
-    var white = s.shape();
-    var i: i32 = 0;
-    while (i < 160) : (i += 1) {
-        const z = 1.5 - 9 * (1 + stage.hash(i, 1));
-        try white.ball(.{ 1.7 + 0.5 * stage.hash(i, 2) - 0.02 * z, -1.15 + 0.3 * (1 + stage.hash(i, 3)), z }, splat(0.1 + 0.08 * stage.hash(i, 4)));
-    }
-    _ = try s.add(foam, white);
+    }.move;
 }
 
 /// A surfer's board seen from on it: nose at `nose` in the camera's frame.
@@ -59,7 +74,7 @@ pub fn duskBarrel(s: *Stage) !void {
     s.environment.exposure_compensation = -1.2;
     s.environment.grade.white = .{ 0.55, 0.85, 1.5 };
     s.keys = &.{ .{ .at = .{ 0.1, 0, 0 }, .yaw = -2, .pitch = -2 }, .{ .frame = 55, .at = .{ 0.1, 0, -0.6 }, .yaw = -2, .pitch = -2 } };
-    try barrel(s, .{ 0.02, 0.05, 0.09 }, .{ 0.5, 0.55, 0.6 });
+    barrel(s, false);
     const surfer = try kit.person(s, .{ .top = kit.black, .legs = kit.black, .bare = true }, .crouched);
     const at = s.seen(0, 0.385, 0.62, 5.5);
     try surfer.put(s, .{ .position = at, .scale = 0.95, .rotation = turned(150, 0, 0) });
@@ -71,8 +86,8 @@ pub fn duskBarrel(s: *Stage) !void {
 pub fn brightBarrel(s: *Stage) !void {
     s.sun(150, 50, .{ .cloud_cover = 0.4, .cloud_depth = 6, .cloud_height = 1800, .cloud_size = 0.5 });
     s.keys = &.{ .{ .at = .{ 0, 0.2, 0 }, .yaw = -4, .pitch = -8 }, .{ .frame = 67, .at = .{ 0, 0.2, -1.5 }, .yaw = -4, .pitch = -8 } };
-    try barrel(s, .{ 0.03, 0.36, 0.34 }, .{ 0.7, 0.8, 0.8 });
-    try board(s, .{ -0.02, -0.75, -1.35 }, .{ 0.75, 0.85, 0.82 });
+    barrel(s, true);
+    try board(s, .{ -0.02, -0.70, -1.75 }, .{ 0.75, 0.85, 0.82 });
     try kit.arms(s, .{ 0.28, 0.15, 0.09 }, .{ 0.28, 0.15, 0.09 }, .{ .{ -0.75, 0.1, -0.7 }, .{ 0.05, -0.72, -0.7 } });
 }
 
@@ -103,7 +118,8 @@ fn fish(it: *stage.Shape, comptime long: f32, comptime thick: f32, arch: f32) !v
 }
 
 pub fn dolphinSurf(s: *Stage) !void {
-    s.sun(22, 9, low_sun);
+    s.sun(29, 7, low_sun);
+    s.environment.lens.droplets = 0.23;
     s.environment.exposure_compensation = -0.8;
     s.sea = .{ .wind_speed = 7, .fetch = 9000, .swell = 0 };
     s.keys = &.{ .{ .at = .{ 0, 1.0, 0 }, .roll = -4 }, .{ .frame = 60, .at = .{ 0, 0.9, -0.7 }, .roll = 7, .yaw = -12, .pitch = 3 }, .{ .frame = 127, .at = .{ 0, 0.8, -1.5 }, .roll = 3, .yaw = -20, .pitch = 2 } };
@@ -129,26 +145,20 @@ pub fn dolphinSurf(s: *Stage) !void {
             const u = @mod(t - 74, 26) / 26;
             const up = t > 74 and t < 120;
             const from = st.seen(82, 0.37, 0.5, 26);
+            if (up and (u < 0.14 or u > 0.8)) splash(st, .{ from[0] + 5 * u + (if (t > 100) @as(f32, 6) else 0), 0, from[2] }, .{ 0.65, 0, 0.2 }, 3, 9000);
             try st.put(st.movers[1], .{ .position = .{ from[0] + 5 * u + (if (t > 100) @as(f32, 6) else 0), -1.6 + 9.6 * u * (1 - u), from[2] }, .scale = if (up) 1 else 0, .rotation = turned(-90, 60 - 120 * u, 0) });
         }
     }.move;
 }
 
-/// Water all about the eye, lit from above: its colour, metres one sees, and the sea floor's height if there is one.
-fn below(s: *Stage, colour: Colour, clear: f32) void {
+fn below(s: *Stage, level: f32, absorption: Colour, scattering: Colour) void {
     s.sun(10, 62, .clear);
-    const w = &s.environment.weather;
-    w.fog_density = 1.1 / clear;
-    w.fog_falloff = 4000;
-    w.fog_tint = colour;
-    s.environment.exposure = 15.3;
-    s.environment.lens.shutter = 0;
-    // shortcut: water's own colour laid over the picture, until the engine has light under water.
-    s.environment.grade.white = colour * splat(1.5 / colour[2]);
+    s.sea = .{ .level = level, .wind_speed = 3, .fetch = 400, .swell = 0, .medium = .{ .absorption = absorption, .scattering = scattering } };
+    s.environment.exposure = 14.3;
 }
 
 pub fn sharkSchool(s: *Stage) !void {
-    below(s, .{ 0.02, 0.5, 0.75 }, 34);
+    below(s, 15, .{ 0.27, 0.026, 0.016 }, .{ 0.003, 0.028, 0.038 });
     s.keys = &.{ .{ .pitch = 24 }, .{ .frame = 61, .at = .{ 0.4, 0, -0.6 }, .pitch = 24 } };
     var one = s.shape();
     try shark(&one);
@@ -186,7 +196,7 @@ fn shark(it: *stage.Shape) !void {
 }
 
 pub fn orca(s: *Stage) !void {
-    below(s, .{ 0.05, 0.75, 0.75 }, 16);
+    below(s, 8, .{ 0.47, 0.038, 0.043 }, .{ 0.009, 0.083, 0.07 });
     s.keys = &.{ .{ .pitch = 2 }, .{ .frame = 119, .at = .{ 0.6, 0.1, -0.6 }, .pitch = 4 } };
     // Head to the right.
     var i: usize = 0;
@@ -250,14 +260,14 @@ fn humpback(s: *Stage, dark: usize, white: usize) !void {
 }
 
 pub fn whaleBelow(s: *Stage) !void {
-    below(s, .{ 0.015, 0.16, 0.85 }, 42);
-    s.environment.exposure = 12.6;
-    s.keys = &.{ .{ .pitch = 6 }, .{ .frame = 48, .at = .{ 0, 0.4, -2 }, .pitch = 6 } };
+    below(s, 5.0, .{ 0.26, 0.07, 0.013 }, .{ 0.004, 0.017, 0.033 });
+    s.environment.exposure = 14.0;
+    s.keys = &.{ .{ .pitch = 6 }, .{ .frame = 48, .at = .{ 0, 4.7, -2 }, .pitch = 12 } };
     try humpback(s, 0, 1);
     s.move = struct {
         fn move(st: *Stage, t: f32) !void {
             const u = t / 48;
-            const at = V{ 0.5 - 0.6 * u, 0.6 + 1.2 * u, -19 + 7.5 * u };
+            const at = V{ 0.5 - 0.6 * u, 0.6 + 4.5 * u, -15 + 5 * u };
             for (st.movers[0..2]) |part| try st.put(part, .{ .position = at, .scale = 0.62, .rotation = turned(40, 48 + 26 * u, 0) });
         }
     }.move;
@@ -268,19 +278,12 @@ const grey: bagel.Weather = .{ .cloud_cover = 0.92, .cloud_depth = 22, .cloud_he
 pub fn whaleBreach(s: *Stage) !void {
     s.sun(15, 38, grey);
     s.environment.grade.saturation = 0.35;
+    s.environment.lens.droplets = 0.5;
     s.sea = .{ .wind_speed = 9, .fetch = 12000, .swell = 0 };
     s.keys = &.{ .{ .at = .{ 0, 0.35, 0 }, .pitch = 4 }, .{ .frame = 60, .at = .{ 0.2, 0.4, -0.4 }, .pitch = 5, .roll = -2 }, .{ .frame = 193, .at = .{ 0.5, 0.45, -1 }, .pitch = 4, .roll = 3 } };
     s.turns = &.{};
     try humpback(s, 0, 1);
     try humpback(s, 2, 3);
-    var burst = s.shape();
-    var i: i32 = 0;
-    while (i < 90) : (i += 1) {
-        const a = 3.14159 * (0.5 + 0.5 * stage.hash(i, 1));
-        const r = 3.2 + 2.6 * stage.hash(i, 2);
-        try burst.ball(.{ 1.6 * r * @cos(a), 0.9 * r * @sin(a), 1.4 * stage.hash(i, 3) }, splat(0.7 + 0.4 * stage.hash(i, 4)));
-    }
-    s.movers[4] = try s.add(.{ 0.8, 0.82, 0.84 }, burst);
     s.move = struct {
         /// Out of the water and over on its back, `long` frames in all, seen `far` away towards `x` of the picture at `when`.
         fn leap(st: *Stage, first: usize, t: f32, when: f32, x: f32, far: f32) !void {
@@ -292,16 +295,29 @@ pub fn whaleBreach(s: *Stage) !void {
         fn move(st: *Stage, t: f32) !void {
             try leap(st, 0, t, -10, 0.45, 17);
             try leap(st, 2, t, 76, 0.13, 40);
-            const u = std.math.clamp((t - 52) / 46, 0, 1);
+            const force = smooth(47, 64, t) * smooth(104, 73, t);
             const at = st.seen(60, 0.55, 0.55, 17);
-            try st.put(st.movers[4], .{ .position = .{ at[0], -1.5 + 2.2 * u - 2 * u * u, at[2] }, .scale = if (u > 0 and u < 1) 0.3 + 1.0 * @sqrt(u) else 0, .rotation = stage.no_turn });
+            const impact = V{ at[0], 0, at[2] };
+            if (force > 0) {
+                splash(st, impact, .{ 4.5, 0, 1.3 }, 13, 51000 * force);
+                // The sheet throws off fine drops as it rises and spreads out under gravity.
+                const age = @max(0, (t - 48) / @import("shots.zig").rate);
+                for (0..9) |j| {
+                    const side = @as(f32, @floatFromInt(j)) / 4 - 1;
+                    const launch = 11 - 3 * side * side + 2 * stage.hash(@intCast(j), 42);
+                    const h = @max(0, launch * age - 4.905 * age * age);
+                    const centre = impact + V{ side * (4 + age * 5), 0.6 + 0.55 * h, age * 3 };
+                    st.app.throwGrains(.{ .kind = @import("snow.zig").grains.len + 2, .count = @intFromFloat(3400 * force * @min(st.app.frame_seconds, 0.05)), .at = centre, .along = .{ side * 0.7, h * 0.55, 0.7 }, .round = 1.2, .velocity = .{ side * 4, launch - 9.81 * age, 3 }, .scatter = 3, .size = .{ 0.00016, 0.00065 } });
+                }
+                st.app.renderer.water.?.live.setPours(&.{.{ .at = .{ impact[0], impact[2] }, .radius = 2.3, .weight = 0.65 * force }});
+            } else st.app.renderer.water.?.live.setPours(&.{});
         }
     }.move;
 }
 
 pub fn dolphinPod(s: *Stage) !void {
     s.sun(8, 38, .clear);
-    s.sea = .{ .wind_speed = 3.5, .fetch = 5000, .swell = 0 };
+    s.sea = .{ .wind_speed = 2.5, .fetch = 8500, .swell = 0, .medium = .{ .absorption = .{ 0.32, 0.07, 0.12 }, .scattering = .{ 0.009, 0.041, 0.04 } } };
     s.keys = &.{ .{ .at = .{ 0, 2.1, 0 }, .pitch = -8 }, .{ .frame = 123, .at = .{ 0.5, 1.6, -26 }, .pitch = -8 } };
     const rider = try kit.person(s, .{ .top = .{ 0.02, 0.02, 0.025 }, .legs = .{ 0.06, 0.07, 0.1 }, .head = .{ 0.05, 0.06, 0.1 } }, .crouched);
     @memcpy(s.movers[0..4], &rider.parts);
@@ -317,10 +333,13 @@ pub fn dolphinPod(s: *Stage) !void {
             const at = V{ e.at[0] - 1.55 - 2.2 * away, 0.55, e.at[2] - 1.75 + 1.9 * away };
             for (st.movers[0..4]) |part| try st.put(part, .{ .position = at, .scale = 1, .rotation = turned(160, 0, -6) });
             try st.put(st.movers[4], .{ .position = at - V{ 0, 0.02, 0 }, .scale = 1, .rotation = turned(20, 4, -6) });
+            splash(st, .{ at[0], 0, at[2] + 0.75 }, .{ 0.22, 0, 0.18 }, 1.2, 3000);
+            st.app.renderer.water.?.live.setPours(&.{.{ .at = .{ at[0], at[2] + 0.75 }, .radius = 0.2, .weight = 0.08 }});
             for (st.movers[5..11], 0..) |part, i| {
                 const n: i32 = @intCast(i);
                 const u = @mod(t / 30 + 0.5 + 0.5 * stage.hash(n, 1), 1);
                 const x = 0.5 + 4.2 * stage.hash(n, 2);
+                if (u > 0.72 and u < 0.9) splash(st, .{ x, 0, e.at[2] - 10 - 3.5 * stage.hash(n, 3) - 3 * u }, .{ 0.14, 0, 0.4 }, 1.7, 3000);
                 try st.put(part, .{ .position = .{ x, -1.0 + 5.2 * u * (1 - u), e.at[2] - 10 - 3.5 * stage.hash(n, 3) - 3 * u }, .scale = 0.8, .rotation = turned(180 + 10 * stage.hash(n, 4), 38 - 76 * u, 0) });
             }
         }
@@ -328,7 +347,7 @@ pub fn dolphinPod(s: *Stage) !void {
 }
 
 pub fn seabed(s: *Stage) !void {
-    below(s, .{ 0.04, 0.8, 0.72 }, 15);
+    below(s, 1.35, .{ 0.43, 0.046, 0.077 }, .{ 0.016, 0.09, 0.074 });
     s.keys = &.{ .{ .pitch = 3 }, .{ .frame = 56, .at = .{ 0.1, 0.05, 0.1 }, .pitch = 3 } };
     var sand = s.shape();
     try sand.ground(0, -10, 120, 160, struct {
@@ -360,18 +379,26 @@ fn stick(s: *Stage, a: V, b: V) !stage.Shape {
 
 pub fn surfLaugh(s: *Stage) !void {
     s.sun(-60, 40, .{ .cirrus = 0.3 });
-    s.sea = .{ .wind_speed = 6, .fetch = 6000, .swell = 0 };
+    s.environment.lens.droplets = 0.72;
+    s.sea = .{ .wind_speed = 8, .fetch = 6000, .swell = 0 };
+    s.move = struct {
+        fn move(st: *Stage, _: f32) !void {
+            splash(st, .{ -0.4, 0, -1.4 }, .{ 1.1, 0, 0.3 }, 2.8, 8500);
+            st.app.renderer.water.?.live.setPours(&.{.{ .at = .{ 0, -1.8 }, .radius = 0.65, .weight = 0.28 }});
+        }
+    }.move;
     s.keys = &.{ .{ .at = .{ 0, 0.75, 0 }, .roll = 14, .pitch = 2 }, .{ .frame = 24, .at = .{ 0, 0.7, 0.2 }, .roll = 10, .pitch = 2 } };
     const man = try kit.person(s, .{ .top = kit.skin, .legs = kit.black, .head = kit.skin, .bare = true }, .{ .elbow = .{ .{ 0.45, 1.25, 0.15 }, .{ -0.3, 1.2, 0.2 } }, .hand = .{ .{ 0.42, 1.6, 0.45 }, .{ -0.3, 1.1, 0.7 } } });
     try man.put(s, .{ .position = .{ 0.0, -0.95, -0.85 }, .scale = 1, .rotation = turned(0, 6, 0) });
 }
 
 pub fn kayak(s: *Stage) !void {
+    s.environment.lens.droplets = 0.53;
     s.sun(20, 40, .{ .cloud_cover = 0.8, .cloud_depth = 14, .cloud_height = 900, .cloud_thickness = 500 });
     s.keys = &.{ .{ .at = .{ 0, 0, 0 }, .pitch = -12, .yaw = 6 }, .{ .frame = 26, .at = .{ 0.4, -0.6, -4.5 }, .pitch = -12, .yaw = 6 }, .{ .frame = 48, .at = .{ 0.6, -1.9, -8.5 }, .pitch = -24, .yaw = 6 } };
     const H = struct {
         fn water(x: f32, z: f32) f32 {
-            return -0.85 + 0.16 * z * smooth(0, 20, -z) + 0.3 * stage.hills(x / 1.6, z / 1.6);
+            return -0.93 + 0.14 * z - 0.85 * smooth(-5, -9, z) + 0.14 * stage.hills(x / 1.4, z / 1.4);
         }
         fn banks(x: f32, z: f32) f32 {
             const side = @max(-x - 2.8, x - 5.5);
@@ -384,8 +411,21 @@ pub fn kayak(s: *Stage) !void {
         }
     };
     var foam = s.shape();
-    try foam.ground(0, -8, 90, 200, H.water);
-    _ = try s.add(.{ 0.72, 0.76, 0.76 }, foam);
+    try foam.ground(0, -11, 32, 320, H.water);
+    _ = try s.add(.{ 0.44, 0.53, 0.55 }, foam);
+    const rapids = try s.a.alloc(bagel.Sheet, 28);
+    for (rapids, 0..) |*strip, i| {
+        const x = -2.0 + @as(f32, @floatFromInt(i % 4)) * 1.9;
+        const z = 2 - @as(f32, @floatFromInt(i / 4)) * 3.3;
+        strip.* = .{ .from = .{ x, H.water(x, z), z }, .to = .{ x, H.water(x, z - 4), z - 4 }, .outward = .{ 0, 1, 0 }, .width = 2.8, .foam = 1, .depth = 0.32 };
+    }
+    s.sheets = rapids;
+    s.move = struct {
+        fn move(st: *Stage, t: f32) !void {
+            const bow = st.eye(t).at + V{ 0, -0.7, -1.6 };
+            splash(st, bow, .{ 0.53, 0, 0.15 }, 2.8, 6500);
+        }
+    }.move;
     var stone = s.shape();
     try stone.ground(0, -20, 220, 240, H.banks);
     _ = try s.add(.{ 0.07, 0.05, 0.035 }, stone);
@@ -413,39 +453,37 @@ pub fn kayak(s: *Stage) !void {
 }
 
 pub fn greatFalls(s: *Stage) !void {
-    s.sun(-140, 48, .{ .cloud_cover = 0.35, .cloud_depth = 8, .cloud_height = 1400, .cloud_thickness = 300, .cloud_size = 0.7 });
-    s.keys = &.{ .{ .pitch = 6, .yaw = 4 }, .{ .frame = 63, .at = .{ -1, 0.5, -7 }, .pitch = 6, .yaw = 4 } };
-    // A horseshoe of falling water round the right and the far end, mist below.
-    const Curtain = struct {
+    s.sun(-29, 25.5, .clear);
+    s.keys = &.{
+        .{ .at = .{ 0, 4, 0 }, .pitch = -3.1, .yaw = 13, .roll = -4.4 },
+        .{ .frame = 63, .at = .{ 4.6, 5.55, -9 }, .pitch = -2.65, .yaw = 15, .roll = -3.5 },
+    };
+    s.sea = .{ .level = -24, .swell = 0, .cascade = .{ .centre = .{ -73, -30 }, .radius = 85, .crest = 10, .speed = 4.2 } };
+    s.environment.exposure_compensation = 0.45;
+    s.environment.lens.glare = 0.045;
+    const Rim = struct {
         fn at(_: void, u: f32, v: f32) V {
-            const a = (-95 + 200 * u) * std.math.rad_per_deg;
-            const rib = 0.35 * stage.hills(60 * u, 1.5 * v) + 0.2 * stage.noise(200 * u, 4 * v);
-            const fall = 1.8 * @sqrt(std.math.clamp(v, 0, 1));
-            const r = 78 - fall - rib;
-            return .{ -65 + r * @cos(a), 9 - 42 * v, -34 + r * @sin(a) };
+            const a = (105 - 285 * u) * std.math.rad_per_deg;
+            const r = 86 + 1.2 * stage.hills(100 * u, v * 5) + 3 * v;
+            return .{ -73 + r * @cos(a), 8.8 - 36 * v + 0.45 * stage.noise(110 * u, v), -30 + r * @sin(a) };
+        }
+        fn bank(x: f32, z: f32) f32 {
+            return 10 + 2 * stage.hills(x / 30, z / 20) - 0.01 * (z + 156) * (z + 156);
+        }
+        fn grows(x: f32, z: f32) bool {
+            return bank(x, z) > 8;
         }
     };
-    var sheet = s.shape();
-    try sheet.sheet(600, 60, {}, Curtain.at);
-    try sheet.sheet(200, 6, {}, struct {
-        fn at(_: void, u: f32, v: f32) V {
-            const a = (-95 + 200 * (1 - u)) * std.math.rad_per_deg;
-            const r = 78 + 160 * v;
-            return .{ -65 + r * @cos(a), 9 + 0.25 * stage.hills(r / 6, 40 * u), -34 + r * @sin(a) };
-        }
-    }.at);
-    _ = try s.add(.{ 0.22, 0.5, 0.44 }, sheet);
-    var mist = s.shape();
-    try mist.ground(-40, -40, 400, 200, struct {
-        fn at(x: f32, z: f32) f32 {
-            return -5.5 + 3.2 * @abs(stage.hills(x / 14, z / 14)) + 1.2 * stage.hills(x / 4, z / 4);
-        }
-    }.at);
-    _ = try s.add(.{ 0.85, 0.87, 0.87 }, mist);
+    var stone = s.shape();
+    try stone.sheet(460, 32, {}, Rim.at);
+    try stone.ground(-158, -156, 160, 64, Rim.bank);
+    _ = try s.add(.{ 0.032, 0.036, 0.025 }, stone);
+    try kit.trees(s, .broad, kit.pine, 440, -158, -156, 80, 5, Rim.bank, Rim.grows);
 }
 
 pub fn forestPool(s: *Stage) !void {
     s.sun(120, 55, .clear);
+    s.environment.exposure_compensation = 0.75;
     s.keys = &.{ .{ .pitch = -10, .yaw = 4 }, .{ .frame = 26, .at = .{ 0, 0.4, -2.4 }, .pitch = -20, .yaw = 4 }, .{ .frame = 61, .at = .{ 0, 0.2, -2.8 }, .pitch = -30, .yaw = 4 } };
     const H = struct {
         fn at(x: f32, z: f32) f32 {
@@ -461,20 +499,12 @@ pub fn forestPool(s: *Stage) !void {
     var bank = s.shape();
     try bank.ground(0, -6, 80, 240, H.at);
     _ = try s.add(.{ 0.13, 0.1, 0.07 }, bank);
-    var pool = s.shape();
-    try pool.ground(0.6, -8.5, 13, 60, struct {
-        fn at(x: f32, z: f32) f32 {
-            return -8.3 + 0.03 * stage.hills(x * 2, z * 2);
-        }
-    }.at);
-    _ = try s.add(.{ 0.012, 0.035, 0.04 }, pool);
+    s.sea = .{ .level = -8.3, .wind_speed = 1.8, .fetch = 25, .swell = 0, .medium = .{ .absorption = .{ 0.81, 0.45, 0.35 }, .scattering = .{ 0.045, 0.09, 0.08 } } };
+    s.strands = try s.a.dupe(bagel.Strand, &.{try pour(s, .{ .from = .{ 2.8, -2.2, -2.4 }, .velocity = .{ -1.6, 0, -3.8 }, .width = 0.9, .spread = 1.15, .threads = 6 }, -8.3, 85000, 0.45, 53)});
     var ledge = s.shape();
     try ledge.ball(.{ -0.3, -2.4, 0.1 }, .{ 1.5, 0.75, 1.1 });
     _ = try s.add(.{ 0.2, 0.17, 0.12 }, ledge);
     try kit.trees(s, .broad, .{ 0.035, 0.085, 0.015 }, 900, 0, -8, 26, 3, H.at, H.grows);
-    var fall = s.shape();
-    try fall.tube(&.{ .{ 2.8, -2.2, -2.4 }, .{ 2.3, -4, -4.2 }, .{ 1.6, -8.2, -6 } }, &.{ 0.35, 0.5, 0.9 });
-    _ = try s.add(.{ 0.8, 0.84, 0.86 }, fall);
     const boy = try kit.person(s, .{ .top = kit.skin, .legs = .{ 0.03, 0.03, 0.035 }, .head = .{ 0.25, 0.15, 0.08 }, .bare = true }, .spread);
     @memcpy(s.movers[0..4], &boy.parts);
     s.move = struct {

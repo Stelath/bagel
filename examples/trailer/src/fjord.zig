@@ -175,11 +175,11 @@ pub fn gorgeDrop(s: *Stage) !void {
     // The same land, flooded, from another place in it: that place, and the way from there that is ahead.
     const spot: V = .{ 1352, 449, -55 };
     const turn = turned(96.2, 0, 0);
+    s.sea = .{ .level = -450, .wind_speed = 2, .swell = 0 };
     if (!try land(s, .{ .position = -math.rotate(turn, spot), .scale = 1, .rotation = turn })) return;
     const summit = numbers()[1..4];
     inline for (.{ "pass_mid", "summit_mid" }, .{ -spot, V{ summit[0], summit[2], summit[1] } - spot }) |name, off| _ = try s.use(name, .ground, .{ .position = math.rotate(turn, off), .scale = 1, .rotation = turn });
     _ = try s.use("gorge", .ground, place.still);
-    _ = try s.use("fjord_water", .ground, .{ .position = .{ 0, -450, 0 }, .scale = 1, .rotation = stage.no_turn });
     var line = s.shape();
     try line.tube(&.{ .{ -16, 2.8, -0.9 }, .{ -0.12, 0.92, -0.92 }, .{ 0.12, 0.92, -0.92 }, .{ 16, 3.1, -0.9 } }, &.{0.008});
     _ = try s.add(.{ 0.02, 0.02, 0.022 }, line);
