@@ -3,6 +3,7 @@
 const std = @import("std");
 const bagel = @import("bagel");
 const math = bagel.math;
+const film = @import("film.zig");
 
 const upright: math.Quat = .{ 0, 0, 0, 1 };
 /// By the importer: for each mesh the length of its name, its name, how many of it there are and their `bagel.Instance`s.
@@ -15,9 +16,10 @@ const Part = struct { id: bagel.InstanceId, rest: bagel.Instance };
 var leaf: ?Part = null;
 var levers: [2]?Part = @splat(null);
 var swung = [2]f32{ -1, -1 };
-/// The man as he is about a frame of the film, put out of sight under the ground at any other time.
-const Pose = struct { name: []const u8, from: f32, to: f32, part: ?Part = null, shown: bool = true };
-var poses = [_]Pose{ .{ .name = "body_18", .from = 0, .to = 2.5 }, .{ .name = "body_603", .from = 19, .to = 22.2 } };
+/// The man as he is in a frame of the film, put out of sight under the ground but about that time. On his feet
+/// he keeps under his own eyes, which stand over him so in `frame`: they would pass through his hips on their way there.
+const Pose = struct { name: []const u8, frame: ?f32 = null, from: f32, to: f32, part: ?Part = null, shown: bool = true };
+var poses = [_]Pose{ .{ .name = "body_18", .from = 0, .to = 2.5 }, .{ .name = "body_603", .frame = 603, .from = 19, .to = 22.2 } };
 
 /// Whether the build found any of the models.
 pub fn present() bool {
@@ -122,10 +124,15 @@ const Look = struct {
 pub fn pose(app: *bagel.App, time: ?f32) !void {
     for (&poses) |*p| if (p.part) |part| {
         const shown = if (time) |t| t >= p.from and t < p.to else false;
-        if (shown == p.shown) continue;
+        if (shown == p.shown and (!shown or p.frame == null)) continue;
         p.shown = shown;
         var now = part.rest;
-        if (!shown) now.position[1] -= 50;
+        if (!shown) now.position[1] -= 50 else if (p.frame) |frame| {
+            const eye = film.at(time.?).eye;
+            const then = film.at(frame / film.rate).eye;
+            now.position[0] += eye[0] - then[0];
+            now.position[2] += eye[2] - then[2];
+        }
         try app.updateInstance(part.id, now);
     };
 }
