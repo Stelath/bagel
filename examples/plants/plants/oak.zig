@@ -23,7 +23,7 @@ pub const leaf: plant.Shape = .{
 pub const materials = .{ .bark = bark, .leaf = plant.Leaf(leaf) };
 
 pub fn make(p: *plant.Plant) !void {
-    try grown(p, .{ .high = 12, .wide = 12, .clear = 2, .leafy = 1.8, .trunk = 0.42, .mass = 1.35, .gap = 1.32, .apart = 0.44 }, 9);
+    try grown(p, .{ .high = 12, .wide = 12, .clear = 2, .leafy = 1.8, .trunk = 0.42, .mass = 1.35, .gap = 1.3, .apart = 0.5 }, 9);
 }
 
 /// One with this crown and so many leaves to a twig.

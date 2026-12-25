@@ -31,7 +31,7 @@ pub const materials = .{
 };
 
 pub fn make(p: *plant.Plant) !void {
-    const bush = try p.crown(.{ .high = 2.6, .wide = 3.2, .clear = 0.12, .leafy = 0.35, .trunk = 0.085, .limbs = 8, .spread = .{ 1.1, 0.2 }, .leader = 0.05, .mass = 0.42, .gap = 0.88, .apart = 0.25, .branch = 0.34, .gnarl = 0.1, .foot = .{ .reach = 0.5, .high = 0.08 } });
+    const bush = try p.crown(.{ .high = 2.6, .wide = 3.2, .clear = 0.12, .leafy = 0.35, .trunk = 0.085, .limbs = 8, .spread = .{ 1.1, 0.2 }, .leader = 0.05, .mass = 0.42, .gap = 0.95, .apart = 0.3, .branch = 0.34, .gnarl = 0.1, .foot = .{ .reach = 0.5, .high = 0.08 } });
     for (bush.wood) |limb| try p.wood("bark", limb);
     for (bush.branches) |branch| {
         try p.wood("bark", branch);

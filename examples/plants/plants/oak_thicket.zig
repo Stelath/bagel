@@ -24,5 +24,5 @@ const leaf: plant.Shape = shape: {
 };
 
 pub fn make(p: *plant.Plant) !void {
-    try oak.grown(p, .{ .high = p.between(3.6, 4.6), .wide = 3.4, .clear = 0.1, .leafy = 1.55, .trunk = 0.08, .limbs = 7, .spread = .{ 0.55, 0.12 }, .leader = 0.02, .mass = 0.42, .gap = 1.45, .apart = 0.26, .branch = 0.36, .gnarl = 0.13, .foot = .{ .reach = 0.5, .high = 0.08 } }, 6);
+    try oak.grown(p, .{ .high = p.between(3.6, 4.6), .wide = 3.4, .clear = 0.1, .leafy = 1.55, .trunk = 0.08, .limbs = 7, .spread = .{ 0.55, 0.12 }, .leader = 0.02, .mass = 0.42, .gap = 1.75, .apart = 0.28, .branch = 0.36, .gnarl = 0.13, .foot = .{ .reach = 0.5, .high = 0.08 } }, 6);
 }

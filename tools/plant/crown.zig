@@ -78,19 +78,29 @@ pub fn crown(p: *plant.Plant, c: Crown) !Tree {
     const high: V = .{ 0.6 * c.wide, c.high, 0.6 * c.wide };
 
     // The masses, just under the surface, so that the crown's outline swells and shade gathers between them.
-    const Mass = struct { at: V, r: f32 };
+    const Mass = struct {
+        at: V,
+        r: f32,
+        phase: V,
+
+        /// Its surface from its middle, towards `d`: swollen here and there, and flat underneath, where it is dark.
+        fn side(m: @This(), d: V) V {
+            const swell = 1 + 0.17 * (@sin(3.1 * d[0] + m.phase[0] + 1.2 * @sin(2.3 * d[2] + m.phase[1])) + @sin(3.7 * d[2] + m.phase[2] + 1.1 * @sin(2.9 * d[1] + m.phase[0])));
+            return d * splat(m.r * swell) * V{ 1, if (d[1] < 0) 0.5 else 1, 1 };
+        }
+    };
     var masses: std.ArrayList(Mass) = .empty;
     const squash: V = .{ 1, 1 / c.flat, 1 };
     for (0..6000) |_| {
         const q = low + (high - low) * V{ p.random.float(f32), p.random.float(f32), p.random.float(f32) };
-        const r = c.mass * p.between(0.75, 1.25);
+        const r = c.mass * p.between(0.7, 1.35);
         const wide = @max(0.5 * c.wide * c.outline((q[1] - c.leafy) / (c.high - c.leafy)), 0.01);
         const inside = depth(c, q, lean) + 0.75 * r / wide;
         if (inside > 1.05 or (inside < 0.72 and q[1] + r * c.flat < c.high - 0.3)) continue;
         if (q[1] + 0.8 * r * c.flat > c.high) continue;
         for (masses.items) |m| {
             if (length((m.at - q) * squash) < c.gap * (m.r + r)) break;
-        } else try masses.append(gpa, .{ .at = q, .r = r });
+        } else try masses.append(gpa, .{ .at = q, .r = r, .phase = p.stray(3) });
     }
     if (masses.items.len == 0) return error.CrownTooSmall;
 
@@ -101,8 +111,9 @@ pub fn crown(p: *plant.Plant, c: Crown) !Tree {
     for (0..200000) |_| {
         const m = masses.items[p.random.uintLessThan(usize, masses.items.len)];
         const d = unit(p.stray(1));
-        const r = p.between(0.62, 1);
-        const q = m.at + d * splat(r * m.r) / squash;
+        // One in twelve strays into the sky between them.
+        const r = if (p.random.uintLessThan(u32, 12) == 0) p.between(1, 1.5) else p.between(0.62, 1);
+        const q = m.at + m.side(d) * splat(r) / squash;
         if (q[1] < 0.8 * c.leafy or q[1] < 0.25) continue;
         // Nothing grows in the shade inside a mass.
         const shaded = for (masses.items) |o| {
