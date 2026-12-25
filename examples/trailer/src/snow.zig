@@ -168,7 +168,7 @@ pub const grains = [_]bagel.GrainKind{
     .{ .count = 700_000, .colour = .{ 0.93, 0.95, 0.97 }, .density = 700, .forward = 0.6, .glint = 1, .bounce = 0.05, .friction = 0.7, .flies = 5, .lies = 0 },
     .{ .count = 60_000, .colour = .{ 0.88, 0.9, 0.93 }, .density = 280, .forward = 0.05, .bounce = 0.12, .friction = 0.62, .flies = 5, .lies = 6 },
     // A wall of it: puffs of a hand's width and more, so many grains in each that a few hide what is behind.
-    .{ .count = 100_000, .colour = .{ 0.95, 0.97, 0.99 }, .density = 700, .forward = 0.5, .many = 200_000, .apart = .{ 0.08, 0.1 }, .bounce = 0, .friction = 0.8, .flies = 4, .lies = 0 },
+    .{ .count = 160_000, .colour = .{ 0.95, 0.97, 0.99 }, .density = 700, .forward = 0.5, .many = 1_000_000, .apart = .{ 0.08, 0.1 }, .bounce = 0, .friction = 0.8, .flies = 4, .lies = 0 },
 };
 const sizes = [_][2]f32{ .{ 0.00004, 0.0002 }, .{ 0.0004, 0.003 }, .{ 0.007, 0.035 }, .{ 0.00004, 0.0002 } };
 /// How much higher loose snow lies than the snow it is laid on.
@@ -466,7 +466,7 @@ const Tow = struct {
     const pace = 14.0 / 30.0;
     const rope = 30.0;
     /// Where the wall of snow it throws up begins, to the left of its way.
-    const foot = -3.5;
+    const foot = -2.2;
     /// Where the camera on his helmet is, over the snow and ahead of what he sits on.
     const eye: V = .{ 0, 1.05, -0.42 };
     var spot: Spot = undefined;
@@ -486,14 +486,16 @@ const Tow = struct {
         const z = -pace * t;
         const x = side(t);
         const way: V = .{ 30 * (x - side(t - 1)), 0, -30 * pace };
-        s.app.setSolids(&.{.{ .at = on(x, z - 0.5) + V{ 0, 0.08, 0 }, .half = .{ 0.4, 0.09, 0.5 }, .velocity = way }});
+        s.app.setSolids(&.{.{ .at = on(x, z - 0.5) + V{ 0, 0.1, 0 }, .half = .{ 0.4, 0.09, 0.5 }, .velocity = way }});
         if (puller) |i| try s.put(i, .{ .position = on(0, z - rope) - V{ 0, 0.15, 0 }, .scale = 1, .rotation = turned(0, 0, 0) });
         const at = on(foot, z - rope);
         const moved: V = .{ 0, 0, -pace * frames };
+        // It throws higher and higher, as he sees it two seconds later.
+        const up = 1 + smooth(-70, -34, t);
         // The wall stands as high as it is thrown from the first, for so fine a powder hardly flies; then what falls out of it, and lumps.
-        s.app.throwGrains(.{ .kind = 3, .count = @intFromFloat(1100 * frames), .at = at + V{ -1.2, 1.0, 0 }, .along = .{ -0.5, 0.75, 0 }, .round = 0.55, .moved = moved, .velocity = .{ -0.8, 1.2, -3 }, .scatter = 1.2, .size = sizes[3], .uneven = 0.9 });
-        s.app.throwGrains(.{ .kind = 1, .count = @intFromFloat(5000 * frames), .at = at + V{ -0.6, 0.5, 0 }, .along = .{ 0.4, 0.3, 0.3 }, .round = 0.3, .moved = moved, .velocity = .{ -3, 6, -6 }, .scatter = 2.5, .size = sizes[1], .uneven = 0.9 });
-        s.app.throwGrains(.{ .kind = 2, .count = @intFromFloat(50 * frames), .at = at + V{ -0.4, 0.3, 0 }, .along = .{ 0.4, 0.1, 0.3 }, .round = 0.2, .moved = moved, .velocity = .{ -2.5, 5, -7 }, .scatter = 2, .size = sizes[2], .uneven = 0.8 });
+        s.app.throwGrains(.{ .kind = 3, .count = @intFromFloat(1700 * frames), .at = at + V{ -1.1, 0.9 * up, 0 }, .along = .{ -0.6, 0.8 * up, 0 }, .round = 0.6, .moved = moved, .velocity = .{ -0.8, 1.6 * up, -3 }, .scatter = 1.2, .size = sizes[3], .uneven = 0.9 });
+        s.app.throwGrains(.{ .kind = 1, .count = @intFromFloat(4000 * frames), .at = at + V{ -1.4, 1.6 * up, 0 }, .along = .{ -0.8, 0.8 * up, 0 }, .round = 0.6, .moved = moved, .velocity = .{ -1, 3 * up, -4 }, .scatter = 1.5, .size = sizes[1], .uneven = 0.9 });
+        s.app.throwGrains(.{ .kind = 2, .count = @intFromFloat(4 * frames), .at = at + V{ -0.8, 0.6, 0 }, .along = .{ 0.4, 0.1, 0.3 }, .round = 0.2, .moved = moved, .velocity = .{ -1.5, 3, -6 }, .scatter = 1.2, .size = sizes[2], .uneven = 0.8 });
     }
 };
 
@@ -668,49 +670,45 @@ pub fn pillowFall(s: *Stage) !void {
 
 // Out of the snow beside a rock with moss on it, and up at the gap he came down.
 pub fn rockGully(s: *Stage) !void {
-    s.sun(-95, 34, .{ .cirrus = 0.3 });
+    s.sun(-73, 51, .{ .cirrus = 0.3 });
     const spot = try alps(s, 1204 + 39.4, -1196 + 12.2, 220);
-    if (try s.use("crack", .ground, .{ .position = .{ 0.2, 1.9, 0 }, .scale = 1, .rotation = turned(60, 0, 0) })) {
-        // Where the reel's own stood and how it turned, found from what moves how far from one picture to the next.
+    if (try s.use("crack", .ground, .{ .position = .{ 0.2, 1.9, 0 }, .scale = 1, .rotation = turned(64.3, -25.5, -8.6) })) {
+        // Where the reel's own stood and how it turned, found from what moves how far from one picture to the next, and level by the far skyline.
         s.turns = &.{};
         s.keys = &.{
-            .{ .frame = 0, .at = .{ 0.344, 2.274, -0.484 }, .yaw = -39.3, .pitch = -21.2, .roll = -5.8 },
-            .{ .frame = 2, .at = .{ 0.399, 2.266, -0.527 }, .yaw = -36.3, .pitch = -20.3, .roll = -6.4 },
-            .{ .frame = 4, .at = .{ 0.439, 2.253, -0.569 }, .yaw = -33.7, .pitch = -19.0, .roll = -6.7 },
-            .{ .frame = 6, .at = .{ 0.463, 2.237, -0.595 }, .yaw = -31.4, .pitch = -18.5, .roll = -6.0 },
-            .{ .frame = 8, .at = .{ 0.480, 2.230, -0.567 }, .yaw = -29.2, .pitch = -18.2, .roll = -5.4 },
-            .{ .frame = 10, .at = .{ 0.507, 2.255, -0.452 }, .yaw = -26.6, .pitch = -16.7, .roll = -5.8 },
-            .{ .frame = 12, .at = .{ 0.556, 2.322, -0.256 }, .yaw = -23.6, .pitch = -15.0, .roll = -6.3 },
-            .{ .frame = 14, .at = .{ 0.619, 2.403, -0.044 }, .yaw = -19.8, .pitch = -12.7, .roll = -7.0 },
-            .{ .frame = 16, .at = .{ 0.685, 2.458, 0.093 }, .yaw = -16.1, .pitch = -10.7, .roll = -6.8 },
-            .{ .frame = 18, .at = .{ 0.755, 2.491, 0.156 }, .yaw = -11.1, .pitch = -8.6, .roll = -5.9 },
-            .{ .frame = 19, .at = .{ 0.783, 2.500, 0.173 }, .yaw = -8.2, .pitch = -7.8, .roll = -4.7 },
-            .{ .frame = 20, .at = .{ 0.795, 2.499, 0.185 }, .yaw = -3.0, .pitch = -6.4, .roll = -3.5 },
-            .{ .frame = 21, .at = .{ 0.785, 2.479, 0.190 }, .yaw = 4.8, .pitch = -4.9, .roll = -2.4 },
-            .{ .frame = 22, .at = .{ 0.755, 2.436, 0.183 }, .yaw = 13.5, .pitch = -3.2, .roll = -2.0 },
-            .{ .frame = 23, .at = .{ 0.710, 2.370, 0.164 }, .yaw = 23.7, .pitch = 1.2, .roll = -2.4 },
-            .{ .frame = 24, .at = .{ 0.665, 2.295, 0.135 }, .yaw = 33.4, .pitch = 6.1, .roll = -1.8 },
-            .{ .frame = 25, .at = .{ 0.628, 2.228, 0.105 }, .yaw = 39.6, .pitch = 9.2, .roll = -0.6 },
-            .{ .frame = 26, .at = .{ 0.604, 2.177, 0.080 }, .yaw = 42.6, .pitch = 10.8, .roll = 0.4 },
-            .{ .frame = 27, .at = .{ 0.590, 2.141, 0.062 }, .yaw = 45.1, .pitch = 12.1, .roll = 1.3 },
-            .{ .frame = 28, .at = .{ 0.579, 2.116, 0.050 }, .yaw = 47.3, .pitch = 13.3, .roll = 2.1 },
-            .{ .frame = 32, .at = .{ 0.544, 2.060, 0.038 }, .yaw = 52.7, .pitch = 16.2, .roll = 4.2 },
-            .{ .frame = 36, .at = .{ 0.499, 2.030, 0.043 }, .yaw = 54.4, .pitch = 17.7, .roll = 4.9 },
-            .{ .frame = 40, .at = .{ 0.471, 2.004, 0.031 }, .yaw = 55.7, .pitch = 18.7, .roll = 5.2 },
-            .{ .frame = 44, .at = .{ 0.474, 1.987, 0.016 }, .yaw = 56.6, .pitch = 19.9, .roll = 5.5 },
-            .{ .frame = 48, .at = .{ 0.463, 1.977, -0.000 }, .yaw = 57.8, .pitch = 21.0, .roll = 5.8 },
-            .{ .frame = 56, .at = .{ 0.393, 1.954, -0.045 }, .yaw = 59.4, .pitch = 23.9, .roll = 6.6 },
-            .{ .frame = 64, .at = .{ 0.304, 1.930, -0.054 }, .yaw = 60.1, .pitch = 27.0, .roll = 7.5 },
-            .{ .frame = 72, .at = .{ 0.199, 1.900, 0.000 }, .yaw = 60.0, .pitch = 30.0, .roll = 8.0 },
-            .{ .frame = 80, .at = .{ 0.062, 1.847, 0.082 }, .yaw = 59.6, .pitch = 33.3, .roll = 8.6 },
-            .{ .frame = 88, .at = .{ 0.015, 1.799, 0.148 }, .yaw = 58.6, .pitch = 36.5, .roll = 8.7 },
-            .{ .frame = 96, .at = .{ -0.001, 1.781, 0.173 }, .yaw = 58.0, .pitch = 37.7, .roll = 8.6 },
-            .{ .frame = 104, .at = .{ 0.003, 1.779, 0.182 }, .yaw = 57.1, .pitch = 38.5, .roll = 8.5 },
-            .{ .frame = 112, .at = .{ 0.005, 1.778, 0.190 }, .yaw = 56.3, .pitch = 38.9, .roll = 8.3 },
-            .{ .frame = 120, .at = .{ -0.000, 1.778, 0.197 }, .yaw = 55.7, .pitch = 39.2, .roll = 8.2 },
-            .{ .frame = 128, .at = .{ -0.001, 1.774, 0.206 }, .yaw = 55.4, .pitch = 39.5, .roll = 8.1 },
-            .{ .frame = 136, .at = .{ 0.000, 1.770, 0.216 }, .yaw = 55.0, .pitch = 39.8, .roll = 8.0 },
-            .{ .frame = 142, .at = .{ 0.007, 1.772, 0.218 }, .yaw = 54.7, .pitch = 39.9, .roll = 8.0 },
+            .{ .frame = 0, .at = .{ -0.078, 1.661, -1.103 }, .yaw = 7.3, .pitch = -23.7, .roll = -2.1 },
+            .{ .frame = 2, .at = .{ -0.005, 1.656, -1.079 }, .yaw = 10.0, .pitch = -22.8, .roll = -2.4 },
+            .{ .frame = 4, .at = .{ 0.051, 1.644, -1.075 }, .yaw = 12.5, .pitch = -21.9, .roll = -2.7 },
+            .{ .frame = 6, .at = .{ 0.090, 1.618, -1.086 }, .yaw = 15.1, .pitch = -20.9, .roll = -3.0 },
+            .{ .frame = 8, .at = .{ 0.090, 1.594, -1.075 }, .yaw = 17.8, .pitch = -19.8, .roll = -3.5 },
+            .{ .frame = 10, .at = .{ 0.052, 1.607, -1.025 }, .yaw = 20.6, .pitch = -18.8, .roll = -3.7 },
+            .{ .frame = 12, .at = .{ 0.015, 1.662, -0.952 }, .yaw = 23.4, .pitch = -18.4, .roll = -3.3 },
+            .{ .frame = 14, .at = .{ -0.015, 1.732, -0.863 }, .yaw = 26.6, .pitch = -17.7, .roll = -3.1 },
+            .{ .frame = 16, .at = .{ -0.047, 1.795, -0.769 }, .yaw = 30.0, .pitch = -16.7, .roll = -2.9 },
+            .{ .frame = 18, .at = .{ -0.070, 1.839, -0.682 }, .yaw = 34.5, .pitch = -15.3, .roll = -2.4 },
+            .{ .frame = 20, .at = .{ -0.018, 1.883, -0.568 }, .yaw = 38.6, .pitch = -14.4, .roll = -1.9 },
+            .{ .frame = 22, .at = .{ 0.139, 1.935, -0.403 }, .yaw = 41.4, .pitch = -14.4, .roll = -1.2 },
+            .{ .frame = 24, .at = .{ 0.415, 1.995, -0.182 }, .yaw = 43.2, .pitch = -15.4, .roll = -0.2 },
+            .{ .frame = 26, .at = .{ 0.621, 2.025, -0.020 }, .yaw = 45.1, .pitch = -15.6, .roll = 0.2 },
+            .{ .frame = 28, .at = .{ 0.641, 2.004, 0.014 }, .yaw = 48.9, .pitch = -13.9, .roll = -0.1 },
+            .{ .frame = 30, .at = .{ 0.609, 1.972, 0.010 }, .yaw = 52.5, .pitch = -11.8, .roll = -0.4 },
+            .{ .frame = 32, .at = .{ 0.583, 1.955, 0.016 }, .yaw = 54.4, .pitch = -10.5, .roll = -0.4 },
+            .{ .frame = 36, .at = .{ 0.531, 1.936, 0.024 }, .yaw = 56.5, .pitch = -8.6, .roll = -0.5 },
+            .{ .frame = 40, .at = .{ 0.496, 1.920, 0.022 }, .yaw = 57.4, .pitch = -7.4, .roll = -0.7 },
+            .{ .frame = 44, .at = .{ 0.480, 1.904, 0.014 }, .yaw = 58.2, .pitch = -6.3, .roll = -0.9 },
+            .{ .frame = 48, .at = .{ 0.471, 1.890, 0.001 }, .yaw = 59.0, .pitch = -5.1, .roll = -1.0 },
+            .{ .frame = 56, .at = .{ 0.404, 1.875, -0.038 }, .yaw = 60.2, .pitch = -2.0, .roll = -1.0 },
+            .{ .frame = 64, .at = .{ 0.313, 1.877, -0.052 }, .yaw = 60.5, .pitch = 1.1, .roll = -0.4 },
+            .{ .frame = 72, .at = .{ 0.204, 1.899, -0.004 }, .yaw = 60.0, .pitch = 4.1, .roll = 0.2 },
+            .{ .frame = 80, .at = .{ 0.061, 1.920, 0.079 }, .yaw = 59.1, .pitch = 7.4, .roll = 0.9 },
+            .{ .frame = 88, .at = .{ -0.006, 1.916, 0.152 }, .yaw = 58.0, .pitch = 10.4, .roll = 1.4 },
+            .{ .frame = 96, .at = .{ -0.024, 1.912, 0.182 }, .yaw = 57.3, .pitch = 11.7, .roll = 1.6 },
+            .{ .frame = 104, .at = .{ -0.024, 1.912, 0.192 }, .yaw = 56.5, .pitch = 12.3, .roll = 1.8 },
+            .{ .frame = 112, .at = .{ -0.020, 1.914, 0.199 }, .yaw = 55.8, .pitch = 12.7, .roll = 2.0 },
+            .{ .frame = 120, .at = .{ -0.025, 1.917, 0.207 }, .yaw = 55.3, .pitch = 13.0, .roll = 2.2 },
+            .{ .frame = 128, .at = .{ -0.027, 1.918, 0.215 }, .yaw = 55.0, .pitch = 13.2, .roll = 2.2 },
+            .{ .frame = 136, .at = .{ -0.027, 1.917, 0.226 }, .yaw = 54.7, .pitch = 13.5, .roll = 2.3 },
+            .{ .frame = 142, .at = .{ -0.020, 1.916, 0.229 }, .yaw = 54.4, .pitch = 13.6, .roll = 2.4 },
         };
         s.bounce = true;
         s.environment.atmosphere.mie_scattering = 30e-6;
