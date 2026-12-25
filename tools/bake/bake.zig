@@ -175,8 +175,7 @@ pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
         config.simplify_dilate_borders = dilates(material);
         const weights = attributeWeights(vertices, subset.items);
         out.material = @intCast(m);
-        // Leaves share no vertices, so foliage always ends in the last resort, and one leaf's texture is as good as another's.
-        const build = if (weights[0] > 0 and !dilates(material)) &meshopt.clodBuildTextured else &meshopt.clodBuild;
+        const build = if (dilates(material)) &meshopt.clodBuildFoliage else if (weights[0] > 0) &meshopt.clodBuildTextured else &meshopt.clodBuild;
         build(config, clodMesh(work, subset.items, locks, &weights), &out, Output.callback);
         if (out.failed) return error.OutOfMemory;
     }
@@ -1768,6 +1767,43 @@ fn cardAtlas(gpa: std.mem.Allocator, cards: usize) !Input {
         .materials = try gpa.dupe(baked.Material, &.{.{ .base_color_texture = 0, .alpha_cutoff = 0.5, .two_sided = 1 }}),
         .textures = try gpa.dupe(Texture, &.{.{ .image = .{ .width = side, .height = side, .pixels = pixels }, .srgb = true }}),
     };
+}
+
+test "leaves become fewer where they stand, small ones too" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const input = try cardAtlas(gpa, 4000);
+    // A fir's: a fifth as large at the top as at the foot, and all of one kind.
+    const vertices = try gpa.dupe(baked.Vertex, input.vertices);
+    for (0..vertices.len / 4) |card| {
+        const V = @Vector(3, f32);
+        const middle = (@as(V, vertices[card * 4].position) + @as(V, vertices[card * 4 + 3].position)) * @as(V, @splat(0.5));
+        for (vertices[card * 4 ..][0..4], 0..) |*v, i| {
+            v.position = middle + (@as(V, v.position) - middle) * @as(V, @splat(1 - 0.2 * middle[1]));
+            v.u = @floatFromInt(i % 2);
+            v.u *= 0.5;
+        }
+    }
+    var leaves = input;
+    leaves.vertices = vertices;
+    const mesh = try baked.read((try bake(gpa, leaves)).blob);
+    // At so many metres of error, the area drawn in the upper half.
+    var first: f64 = 0;
+    for ([_]f32{ 0, 0.05, 0.1, 0.2 }) |e| {
+        var upper: f64 = 0;
+        var drawn: usize = 0;
+        for (mesh.clusters) |c| if (c.self_error <= e and c.parent_error > e) {
+            drawn += c.triangleCount();
+            for (0..c.triangleCount()) |t| {
+                const tri = mesh.indices[c.index_offset + t * 3 ..][0..3];
+                if (mesh.vertices[tri[0]].position[1] > 2) upper += surfaceArea(mesh.vertices, tri);
+            }
+        };
+        if (e == 0) first = upper;
+        try testing.expect(e == 0 or drawn < 8000);
+        try testing.expectApproxEqRel(first, upper, 0.06);
+    }
 }
 
 test "a card atlas keeps the area its alpha test passes over in every mip level, as compressed and filtered" {

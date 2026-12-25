@@ -1,6 +1,118 @@
 // The one translation unit that compiles meshoptimizer's clusterlod.h; tools/bake/meshopt.zig declares what it exports.
 #include "meshoptimizer.h"
 
+#include <algorithm>
+#include <math.h>
+#include <string.h>
+#include <utility>
+#include <vector>
+
+struct Point
+{
+	float x[3];
+};
+// Vertices of leaves that grow, and where to, once clodBuild has told of the group they grow from.
+static thread_local std::vector<std::pair<unsigned int, Point> > grown;
+static thread_local bool foliage = false;
+
+// Leaves too small for fewer triangles each: every so many of them whole, evenly over the group, and larger, for the area
+// they had together (Cook et al. 2007, "Stochastic Simplification of Aggregate Detail"). Collapsing edges takes the smallest
+// first and joining vertices by place lets them drift, so that a fir is bare at the top from afar. The error is a quarter
+// of a leaf's new size. 0 while the target leaves each leaf two triangles, and for a group of a few large pieces.
+static size_t thinLeaves(unsigned int* destination, const unsigned int* indices, size_t index_count, const float* positions, size_t stride, const unsigned char* locks, size_t target_index_count, float* error)
+{
+	std::vector<Point> points(index_count);
+	for (size_t i = 0; i < index_count; ++i)
+		memcpy(points[i].x, positions + indices[i] * (stride / sizeof(float)), sizeof(Point));
+	std::vector<unsigned int> piece(index_count);
+	meshopt_generatePositionRemap(piece.data(), points[0].x, index_count, sizeof(Point));
+	auto root = [&](unsigned int v) {
+		while (piece[v] != v)
+			v = piece[v] = piece[piece[v]];
+		return v;
+	};
+	for (unsigned int i = 0; i < index_count; i += 3)
+		for (unsigned int k = 1; k < 3; ++k)
+			piece[root(i + k)] = root(i);
+
+	struct Leaf
+	{
+		Point middle;
+		unsigned int size; // in indices
+		float area;
+	};
+	std::vector<Leaf> leaves;
+	std::vector<unsigned int> leaf(index_count, ~0u), number(index_count);
+	for (unsigned int i = 0; i < index_count; ++i)
+	{
+		unsigned int& n = leaf[root(i)];
+		if (n == ~0u)
+		{
+			n = unsigned(leaves.size());
+			leaves.push_back({});
+		}
+		number[i] = n;
+		leaves[n].size++;
+		for (size_t a = 0; a < 3; ++a)
+			leaves[n].middle.x[a] += points[i].x[a];
+		if (i % 3 == 0)
+		{
+			const float *p = points[i].x, *q = points[i + 1].x, *r = points[i + 2].x;
+			float u[3] = {q[0] - p[0], q[1] - p[1], q[2] - p[2]}, v[3] = {r[0] - p[0], r[1] - p[1], r[2] - p[2]};
+			float x = u[1] * v[2] - u[2] * v[1], y = u[2] * v[0] - u[0] * v[2], z = u[0] * v[1] - u[1] * v[0];
+			leaves[n].area += 0.5f * sqrtf(x * x + y * y + z * z);
+		}
+	}
+	if (leaves.size() < 16 || target_index_count >= leaves.size() * 6)
+		return 0;
+	for (Leaf& l : leaves)
+		for (float& a : l.middle.x)
+			a /= float(l.size);
+
+	std::vector<unsigned int> place(leaves.size()), order(leaves.size());
+	meshopt_spatialSortRemap(place.data(), leaves[0].middle.x, leaves.size(), sizeof(Leaf));
+	for (unsigned int n = 0; n < place.size(); ++n)
+		order[place[n]] = n;
+	std::vector<bool> keep(leaves.size());
+	size_t seen = 0, kept = 0, left = 0;
+	float area = 0, kept_area = 0;
+	for (unsigned int n : order)
+	{
+		seen += leaves[n].size;
+		area += leaves[n].area;
+		keep[n] = (kept + leaves[n].size) * index_count <= seen * target_index_count;
+		if (!keep[n])
+			continue;
+		kept += leaves[n].size;
+		kept_area += leaves[n].area;
+		left++;
+	}
+	if (!(kept_area > 0))
+		return 0;
+	float by = sqrtf(area / kept_area);
+	size_t count = 0;
+	for (unsigned int i = 0; i < index_count; ++i)
+	{
+		if (!keep[number[i]])
+			continue;
+		const Point& m = leaves[number[i]].middle;
+		// A leaf in two groups is held together where they meet.
+		if (!(locks[indices[i]] & meshopt_SimplifyVertex_Lock))
+			grown.push_back({indices[i], {{m.x[0] + (points[i].x[0] - m.x[0]) * by, m.x[1] + (points[i].x[1] - m.x[1]) * by, m.x[2] + (points[i].x[2] - m.x[2]) * by}}});
+		destination[count++] = indices[i];
+	}
+	*error = 0.25f * sqrtf(area / float(left));
+	return count;
+}
+
+static size_t simplifyWithAttributes(unsigned int* destination, const unsigned int* indices, size_t index_count, const float* positions, size_t vertex_count, size_t stride, const float* attributes, size_t attribute_stride, const float* weights, size_t weight_count, const unsigned char* locks, size_t target_index_count, float target_error, unsigned int options, float* error)
+{
+	if (foliage)
+		if (size_t count = thinLeaves(destination, indices, index_count, positions, stride, locks, target_index_count, error))
+			return count;
+	return meshopt_simplifyWithAttributes(destination, indices, index_count, positions, vertex_count, stride, attributes, attribute_stride, weights, weight_count, locks, target_index_count, target_error, options, error);
+}
+
 // clodBuild's last resort joins vertices by place alone, so what is left of a textured group shows parts of the texture
 // from anywhere in it, and a flat one is still said to have no error. A texture's error then is the size of the group.
 static thread_local bool textured = false;
@@ -11,6 +123,7 @@ static size_t simplifySloppy(unsigned int* destination, const unsigned int* indi
 		*error = 1;
 	return count;
 }
+#define meshopt_simplifyWithAttributes simplifyWithAttributes
 #define meshopt_simplifySloppy simplifySloppy
 #define CLUSTERLOD_IMPLEMENTATION
 #include "clusterlod.h"
@@ -21,6 +134,26 @@ extern "C" void clodBuildTextured(clodConfig config, clodMesh mesh, void* contex
 	textured = true;
 	clodBuild(config, mesh, context, output);
 	textured = false;
+}
+
+// clodBuild for foliage (`thinLeaves`). Without its border dilation, which grows small leaves by as much as large ones and
+// takes those that have grown already for lost area; `keepFoliageArea` sees to the rest.
+extern "C" void clodBuildFoliage(clodConfig config, clodMesh mesh, void* context, clodOutput output)
+{
+	static thread_local clodOutput told;
+	static thread_local const clodMesh* moving;
+	told = output;
+	moving = &mesh;
+	config.simplify_dilate_borders = false;
+	foliage = true;
+	clodBuild(config, mesh, context, [](void* to, clodGroup group, const clodCluster* clusters, size_t count) {
+		int id = told(to, group, clusters, count);
+		for (const std::pair<unsigned int, Point>& g : grown)
+			memcpy(const_cast<float*>(moving->vertex_positions) + g.first * (moving->vertex_positions_stride / sizeof(float)), g.second.x, sizeof(Point));
+		grown.clear();
+		return id;
+	});
+	foliage = false;
 }
 
 // The bake's triangle budget: one simplification of a whole mesh by clodBuild's own step, with its UV seam
