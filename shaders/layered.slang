@@ -101,6 +101,8 @@ struct Layered<Base : ISurface> : ISurface {
     override static float3 respondFar(Far f, float3 v) {
         f.through += through;
         f.dull = dull;
+        f.wrap = skin.rgb;
+        f.deep = skin_depth;
         // In through the coat and out again, somewhat aslant.
         f.albedo *= under(0.7) * under(0.7);
         return Base.respondFar(f, v);

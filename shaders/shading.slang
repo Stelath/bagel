@@ -73,7 +73,7 @@ float3 shadeFar(Far f, float3 eye) {
 /// Radiance leaving voxel record `r` (`baked.Voxel`) of an instance turned by `q`, at `world`, towards `eye`, through
 /// the air; `seed` shifts the samples. `m` is the material most of its surfaces have: they are prepared as the mesh's are up
 /// close, as one that faces as those seen do on average.
-float3 shadeVoxel(uint4 r, Material m, uint seed, float4 q, float3 world, float3 eye, float4 origin) {
+float3 shadeVoxel(uint4 r, Material m, uint seed, float4 q, float3 world, float side, float3 eye, float4 origin) {
     float3 albedo = float3(unorm8(r.x, 0), unorm8(r.x, 8), unorm8(r.x, 16));
     albedo = select(albedo <= 0.04045, albedo / 12.92, pow((albedo + 0.055) / 1.055, 2.4));
     float3 md = float3(unorm8(r.y, 16), unorm8(r.y, 24), unorm8(r.z, 0));
@@ -96,6 +96,6 @@ float3 shadeVoxel(uint4 r, Material m, uint seed, float4 q, float3 world, float3
     float sheets = m.two_sided != 0 && !isLeaf(m) ? 1 : 0;
     float leaves = saturate(2 * dot(md, float3(1)) - 1) * (1 - sheets);
     s.base_color *= lerp(float3(1), leafTint(origin.xyz), leaves);
-    Far f = { world, s.base_color, s.roughness, md, mo, q, seed, 1, lerp(1, crownExposure(world, origin), leaves), s.metallic, 0, s.cloth ? 1 : 0, sheets, float3(int3(r.w << 16, r.w << 12, r.w << 8) >> 28) / 7 };
+    Far f = { world, s.base_color, s.roughness, md, mo, q, seed, 1, lerp(1, crownExposure(world, origin), leaves), s.metallic, 0, s.cloth ? 1 : 0, sheets, voxelFacing(r), side };
     return shadeFar(f, eye);
 }

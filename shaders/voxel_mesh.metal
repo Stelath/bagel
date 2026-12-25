@@ -136,12 +136,13 @@ static inline float snorm8(uint x, uint shift) {
 
 /// As shaders/lighting.slang's.
 static inline float blockedArea(uint4 r, float3 v) {
-    float3 c = min(float3(unorm8(r.x, 24u), unorm8(r.y, 0u), unorm8(r.y, 8u)), 0.99f);
-    float3 tau = -log(1.0f - c);
-    float shadow = dot(abs(v), float3(1.0f));
     float3 m = float3(unorm8(r.y, 16u), unorm8(r.y, 24u), unorm8(r.z, 0u)) + 1e-3f;
     float3 lean = clamp(0.5f * float3(snorm8(r.z, 8u), snorm8(r.z, 16u), snorm8(r.z, 24u)) * rsqrt(m.xxy * m.yzz), -1.0f, 1.0f);
     float3 across = v.xxy * v.yzz;
+    float3 facing = float3(int3(uint3(r.w << 16u, r.w << 12u, r.w << 8u)) >> 28) / 7.0f;
+    float3 tau = -log(1.0f - min(float3(unorm8(r.x, 24u), unorm8(r.y, 0u), unorm8(r.y, 8u)), 0.99f)) * clamp(1.0f + dot(facing, v) * (m.x + m.y + m.z) / max(dot(m, abs(v)), 1e-3f), 0.0f, 2.0f);
+    float3 c = 1.0f - exp(-tau);
+    float shadow = dot(abs(v), float3(1.0f));
     float flakes = dot(tau * tau, v * v) + 2.0f * dot(lean * tau.xxy * tau.yzz, across);
     float most = dot(c * c, v * v) + 2.0f * dot(c.xxy * c.yzz, lean * across + (1.0f - abs(lean)) * abs(across));
     return min(shadow * (1.0f - exp(-sqrt(max(flakes, 0.0f)) / shadow)), sqrt(max(most, 0.0f)));

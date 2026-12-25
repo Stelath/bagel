@@ -51,7 +51,7 @@ float3 voxel(uint splat) {
     uint kind = r.w & 63;
     Material m = (Material)0; // `Look.no_material`
     if (kind != 63) m = materials[farMaterials(voxels, (lo % FAR_SLOTS) / 2) + kind];
-    return shadeVoxel(r, m, record + index * 7919u, inst.rotation, world, view.eye.xyz, float4(inst.position, inst.scale));
+    return shadeVoxel(r, m, record + index * 7919u, inst.rotation, world, l.origin.w * inst.scale, view.eye.xyz, float4(inst.position, inst.scale));
 }
 
 [shader("vertex")]

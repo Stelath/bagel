@@ -89,15 +89,16 @@ struct Realistic : ISurface {
         uint samples = shadow.frame == 0 ? VOXEL_SAMPLES : 4;
         if (shadow.frame != 0) shift = frac(shift + float(shadow.frame & 7u) * float2(0.125, 0.375));
         float view_sun = -dot(v, l);
+        float3 wrapped = 1 / ((1 + f.wrap) * (1 + f.wrap)); // as `Layered.respond`'s
         SggxBasis basis = sggxBasis(s, v);
         for (uint k = 0; k < samples; k++) {
             float3 m = visibleNormal(basis, frac((k + 0.5) / samples + shift.x), frac(k * 0.618034 + shift.y));
             float nl = dot(m, l);
             float nv = max(dot(m, v), 1e-4);
-            // A normal turned from the way they face is that of a surface seen from behind, which is not drawn.
-            float w = max(1 + dot(m, f.facing), 0);
+            // A surface seen from behind is not drawn.
+            float w = facesIt(f.facing, f.md / tr, m);
             seen += w;
-            lit += w * lerp(albedo * (max(nl, 0) + f.through * max(-nl, 0)), leafSun(albedo, nl, view_sun), seen_thin);
+            lit += w * lerp(albedo * (saturate((nl + f.wrap) * wrapped) + f.through * max(-nl, 0)), leafSun(albedo, nl, view_sun), seen_thin);
             if (nl > 0) {
                 float nh = saturate(dot(m, h));
                 float denom = nh * nh * (a2 - 1) + 1;
@@ -115,11 +116,12 @@ struct Realistic : ISurface {
             sky_specular += hfloat(ab.x) * front;
             sky_mirror += hfloat(ab.y) * front;
         }
-        // Shadowed as seen from the voxel's centre, the light its thin surfaces pass on too.
+        // Shadowed as seen from the voxel's centre, the light its thin surfaces pass on too: solid ones from outside the voxels
+        // beside it, whose splats stand out of a wall that the sun grazes.
         // Not before the loop above, which would have to hold it in registers.
         float2 uv = screenUv(f.position);
         uint cascade;
-        float3 sun = sky.sun_illuminance.rgb * sunVisibilityUv(f.position, sky.sun_direction.xyz, uv, cascade);
+        float3 sun = sky.sun_illuminance.rgb * sunVisibilityUv(f.position + sky.sun_direction.xyz * ((f.side + f.deep) * (1 - seen_thin)), sky.sun_direction.xyz, uv, cascade);
         // The proxy steps in only beyond the last shadow cascade.
         if (cascade == CASCADES) sun *= f.beyond;
         sun *= cascadeTint(cascade) * f.crown;

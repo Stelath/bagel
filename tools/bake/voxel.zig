@@ -551,7 +551,7 @@ fn box(gpa: std.mem.Allocator) !bake.Input {
         .vertices = vertices.items,
         .indices = indices.items,
         .triangle_materials = materials.items,
-        .materials = &.{ .{ .base_color_factor = .{ 0.8, 0.1, 0.1, 1 }, .roughness_factor = 0.3 }, .{ .base_color_factor = .{ 0.1, 0.5, 0.2, 1 }, .roughness_factor = 0.9 } },
+        .materials = &.{ .{ .base_color_factor = .{ 0.8, 0.1, 0.1, 1 }, .roughness_factor = 0.3 }, .{ .base_color_factor = .{ 0.1, 0.5, 0.2, 1 }, .metallic_factor = 0, .roughness_factor = 0.9 } },
     };
 }
 
@@ -614,7 +614,7 @@ test "an opaque box: coverage, normals and moments at two levels, and the coarse
     try expectNear([3]u8{ unorm8(0.81 / 4.0), unorm8(1.8 / 4.0), unorm8(1.8 / 4.0) }, all.coverage, 2);
     try expectNear([3]u8{ unorm8(0.5 * 1.62 / 8.82), unorm8(0.5 * 3.6 / 8.82), unorm8(0.5 * 3.6 / 8.82) }, all.moment_diagonal, 1);
     // Its sides face every way alike.
-    try testing.expectEqual([4]i32{ 1, 0, 0, 0 }, [4]i32{ all.look.material, all.look.normal_x, all.look.normal_y, all.look.normal_z });
+    try testing.expectEqual([5]i32{ 1, 1, 0, 0, 0 }, [5]i32{ all.look.material, all.look.metallic, all.look.normal_x, all.look.normal_y, all.look.normal_z });
     try expectNear([1]u8{unorm8((1.62 * 0.3 + 7.2 * 0.9) / 8.82)}, .{all.look.roughness}, 1);
 }
 
@@ -671,7 +671,7 @@ test "the same bytes every time, on every machine" {
     defer arena.deinit();
     const gpa = arena.allocator();
     // Taken on arm64, and the same on x86-64 with and without FMA, in Debug and ReleaseFast.
-    for ([_]bake.Input{ try box(gpa), try leaf(gpa) }, [_]u64{ 0xfd0d1c0934ab5cc1, 0x544294549e555191 }) |input, want| {
+    for ([_]bake.Input{ try box(gpa), try leaf(gpa) }, [_]u64{ 0x2338816381d55f1e, 0x1487bb026595232a }) |input, want| {
         const blob = (try bake.bake(gpa, input)).blob;
         try testing.expectEqualSlices(u8, blob, (try bake.bake(gpa, input)).blob);
         const mesh = try baked.readDetailed(blob);
