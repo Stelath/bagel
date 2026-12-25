@@ -145,8 +145,6 @@ pub const Live = struct {
     /// The surface smoothed, and what shaders/livedeep.slang's cs_hold makes of it.
     smoothed: [levels_smoothed]gpu.Texture,
     held: gpu.Buffer,
-    flecks: gpu.Buffer,
-    laid: gpu.Buffer,
     /// What shaders/liveshape.slang's fs_shape, fs_flow, fs_way and fs_nets draw.
     shape: gpu.Texture,
     flow: gpu.Texture,
@@ -156,6 +154,10 @@ pub const Live = struct {
     foam: gpu.Texture,
     /// What flies over it (shaders/livespray.slang).
     spray: gpu.Buffer,
+    flecks: gpu.Buffer,
+    laid: gpu.Buffer,
+    /// Stands in for the shore's map where there is no sea.
+    none: gpu.Texture,
     spray_pipeline: gpu.ComputePipeline,
     foam_pipeline: gpu.ComputePipeline,
     clear_pipeline: gpu.ComputePipeline,
@@ -236,6 +238,9 @@ pub const Live = struct {
         var self: Live = .{
             .detail = detail,
             .foam = foam,
+            .flecks = foam_flecks,
+            .laid = laid,
+            .none = none,
             .spray = try d.createBuffer(.{ .size = detail.clumps * @sizeOf(Clump), .usage = .{ .storage = true, .copy_src = true } }),
             .spray_pipeline = spray_pipeline,
             .spray_groups = undefined,
@@ -252,8 +257,6 @@ pub const Live = struct {
             .still = still,
             .smoothed = smoothed,
             .held = held,
-            .flecks = foam_flecks,
-            .laid = laid,
             .first_pipeline = first_pipeline,
             .smooth_pipeline = smooth_pipeline,
             .hold_pipeline = hold_pipeline,
@@ -295,9 +298,10 @@ pub const Live = struct {
         return self;
     }
 
+    /// Not while a frame that uses it is being recorded.
     pub fn deinit(self: *Live, d: *gpu.Device) void {
-        for ([_]gpu.Texture{ self.still, self.shape, self.flow, self.way, self.nets, self.foam } ++ self.smoothed) |t| d.destroyTexture(t);
-        for ([_]gpu.Buffer{ self.uniform, self.bed, self.held, self.flecks, self.laid, self.spray } ++ self.states) |b| d.destroyBuffer(b);
+        for ([_]gpu.Texture{ self.still, self.shape, self.flow, self.way, self.nets, self.foam, self.none } ++ self.smoothed) |t| d.destroyTexture(t);
+        for ([_]gpu.Buffer{ self.uniform, self.bed, self.held, self.spray, self.flecks, self.laid } ++ self.states) |b| d.destroyBuffer(b);
     }
 
     /// What falls into the water from now on, in place of any before; past `max_pours` the rest are left out.
