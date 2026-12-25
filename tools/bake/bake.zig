@@ -20,6 +20,10 @@ pub const Texture = struct {
 pub const default_max_texture_size = 4096;
 /// What `Input.foliage_error` is unless a game sets it.
 pub const default_foliage_error = 1.5;
+/// The same for hair, whatever the game sets: strands left standing grow wider to keep the area, which no error counts.
+/// Measured on a head: at 1 one strand in a hundred is two pixels wide at arm's length and most are at 3 m; at a half
+/// all but one in a hundred stay within about a pixel up to 6 m.
+const hair_error = 0.5;
 
 pub const Input = struct {
     /// Counter-clockwise seen from outside, unit normals.
@@ -34,7 +38,7 @@ pub const Input = struct {
     max_texture_size: u32 = default_max_texture_size,
     /// A mesh with more triangles is simplified to about this many before its hierarchy is built; see `simplify`.
     triangle_budget: ?usize = null,
-    /// The errors stored for clusters of foliage (`dilates`) are their own divided by this, so foliage switches to
+    /// The errors stored for clusters of foliage (`dilates`, hair aside) are their own divided by this, so foliage switches to
     /// coarser levels sooner than the rest of the mesh: at 1.5, foliage drawn at one pixel of error shows up to 1.5.
     /// 1 bakes foliage like everything else.
     foliage_error: f32 = default_foliage_error,
@@ -193,7 +197,8 @@ pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
         const self = if (p.refined >= 0) out.groups.items[@intCast(p.refined)].simplified else p.bounds;
         // A material's clusters are all of its own hierarchy, so scaling every error of one keeps a parent's at
         // least its children's and each group's error the same where it is a parent and where it is replaced.
-        const scale = if (dilates(input.materials[p.material])) input.foliage_error else input.wood_error;
+        const m = input.materials[p.material];
+        const scale = if (m.finish.hair > 0) hair_error else if (dilates(m)) input.foliage_error else input.wood_error;
         c.* = .{
             .self_sphere = sphere(self),
             .parent_sphere = sphere(parent),
@@ -1659,6 +1664,18 @@ test "foliage error scales exactly the foliage clusters' errors, and keeps the h
         foliage += @intFromBool(x.material == 0 and x.errors[0] > 0);
     }
     try testing.expect(foliage > 100);
+}
+
+test "hair keeps its area when simplified, and takes no foliage error" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    var input = try foliageTestInput(gpa, 1);
+    input.materials = &.{ .{ .two_sided = 1, .finish = .{ .hair = 1 } }, .{} };
+    const one = try bake(gpa, input);
+    input.foliage_error = 1.5;
+    try testing.expectEqualSlices(u8, one.blob, (try bake(gpa, input)).blob);
+    for (one.coverage) |c| if (c.material == 0) try testing.expectApproxEqAbs(1, c.share, 0.1);
 }
 
 test "wood error scales exactly the other materials' clusters' errors" {
