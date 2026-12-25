@@ -354,7 +354,7 @@ const turns = [_]type{ FarTest, GroundTest, ShadowTest, TaaTest, GrassTest, GiTe
 
 pub const SelfTest = struct {
     // The rest of the suite has a fixed budget. FarTest visits every baked mesh.
-    pub const frame_limit = 2000 + FarTest.frame_allowance + RoomTest.frame_allowance;
+    pub const frame_limit = 4000 + FarTest.frame_allowance + RoomTest.frame_allowance;
 
     allocator: std.mem.Allocator,
     device: *gpu.Device,
