@@ -8,7 +8,10 @@ const R = gpu.Resource;
 
 const extent = [3]u32{ 384, 112, 56 };
 const cells = extent[0] * extent[1] * extent[2];
-const parcels = 384 * 1024;
+pub const parcels = 384 * 1024;
+/// Mirrored by shaders/cascade.slang's: in the jet's own coordinates, along the lip, down and inwards, and its weight; its
+/// velocity in them, and its age.
+pub const Parcel = extern struct { at: [4]f32, velocity: [4]f32 };
 
 pub const Liquid = struct {
     particles: gpu.Buffer,
@@ -35,7 +38,7 @@ pub const Liquid = struct {
         errdefer d.destroyTexture(before);
         const after = try d.createTexture(volume);
         errdefer d.destroyTexture(after);
-        const particles = try d.createBuffer(.{ .size = parcels * 32, .usage = .{ .storage = true } });
+        const particles = try d.createBuffer(.{ .size = parcels * @sizeOf(Parcel), .usage = .{ .storage = true, .copy_src = true } });
         errdefer d.destroyBuffer(particles);
         const mass = try d.createBuffer(.{ .size = cells * 16, .usage = .{ .storage = true } });
         errdefer d.destroyBuffer(mass);
