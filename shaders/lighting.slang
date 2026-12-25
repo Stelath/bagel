@@ -400,6 +400,10 @@ interface ISurface {
     /// `smooth` its normal without the normal map. For what a package keeps of the material or changes in `s`.
     static void prepare(inout Surface s, Material m, float mask, float3 smooth) {}
 
+    /// Then, of a mesh with hairs: light from unit `w` meets `hairs.w + dot(hairs.xyz, w)` of them on its way, none where that is
+    /// below 0 (src/render/hairs.zig). Of any other mesh it means nothing.
+    static void among(float4 hairs) {}
+
     /// Whether light from behind `s` matters to it, as to a leaf or a curtain.
     static bool lightBehind(Surface s) { return s.foliage || s.cloth; }
 

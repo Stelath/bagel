@@ -50,6 +50,7 @@ const world = @import("../world/world.zig");
 const Taa = @import("taa.zig").Taa;
 const Lens = @import("lens.zig").Lens;
 const wind = @import("wind.zig");
+const hairs = @import("hairs.zig");
 const water = @import("water.zig");
 const glass_layer = @import("glass.zig");
 const falls = @import("falls.zig");
@@ -1614,6 +1615,7 @@ pub const Renderer = struct {
             if (m.vertices.len > 0) {
                 const uploaded = try wind.attachments(allocator, m, responses);
                 defer allocator.free(uploaded);
+                try hairs.shade(allocator, m, uploaded);
                 d.writeBuffer(vertices, base[0] * @sizeOf(shared.FoliageVertex), std.mem.sliceAsBytes(uploaded));
             }
             const moved_indices = try allocator.alloc(u32, m.indices.len);

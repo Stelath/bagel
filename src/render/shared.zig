@@ -23,7 +23,8 @@ pub const Motion = extern struct {
     }
 };
 
-/// Runtime geometry adds a common attachment point to each connected leaf or twig.
+/// Runtime geometry adds a common attachment point to each connected leaf or twig. Of a mesh with hairs, which wind does not
+/// move, `pivot` says how many hairs lie about it (hairs.zig).
 /// The baked file format stays unchanged.
 pub const FoliageVertex = extern struct {
     position: [3]f32,

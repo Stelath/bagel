@@ -151,13 +151,14 @@ pub const Grower = struct {
         const lock = vec.cells(root * splat(1.0 / 0.017) + splat(0.35 * vec.noise(root * splat(160), seed + 4)), seed);
         const strand = vec.cells(root * splat(1.0 / 0.0048) + splat(0.3 * vec.noise(root * splat(420), seed + 5)), seed + 1);
         const heart = strand.at * splat(0.0048);
-        const top = smooth(0.0, 0.085, root[1]);
+        // The scissors take over from the clipper where the head rounds off, not all along one line.
+        const top = smooth(0.046, 0.108, root[1] + 0.012 * vec.noise(root * splat(45), seed + 9));
         const front = top * smooth(-0.035, 0.010, root[2]);
         // Clipped short there, it is thin as well, and the skin shows.
-        const kept = skin.faded(root);
-        if (g.luck.float(f32) > std.math.lerp(0.75, 1, kept)) return;
+        const kept = std.math.clamp(skin.faded(root) + 0.12 * vec.noise(root * splat(60), seed + 10), 0, 1);
+        if (g.luck.float(f32) > std.math.lerp(0.9, 1, kept)) return;
         const stray = g.luck.float(f32) < 0.025;
-        const cut = std.math.lerp(g.look.hair.sides, 1, top) * std.math.pow(f32, 0.07, 1 - kept) * (0.80 + 0.25 * lock.id) * (0.86 + 0.22 * strand.id) * (0.70 + 0.34 * @sqrt(g.luck.float(f32)));
+        const cut = std.math.pow(f32, g.look.hair.sides, 1 - top) * std.math.pow(f32, 0.07, 1 - kept) * (0.80 + 0.25 * lock.id) * (0.86 + 0.22 * strand.id) * (0.70 + 0.34 * @sqrt(g.luck.float(f32)));
         // Short, fine and pale where the hair begins.
         const long = @max(g.look.hair.length * cut * std.math.lerp(0.30, 1, much), 0.0008);
         // Away from the crown: forward on top and to one side, down and back at the sides. Each lock has its own mind.
@@ -169,11 +170,11 @@ pub const Grower = struct {
         // It turns about the crown.
         const away = root - whorl;
         const swirl = vec.unit(vec.cross(x.n, away)) * splat(1.3 * smooth(0.045, 0.004, vec.length(away)));
-        const comb = vec.unit(away) + swirl + V{ 0.55 * top + 0.7 * front, 0.3 * front - 0.9 * (1 - top), -0.35 * (1 - top) - 0.9 * front } + sway + own;
+        const comb = vec.unit(away) + swirl + V{ 0.55 * top + 0.5 * front, 0.6 * front - 0.9 * (1 - top), -0.35 * (1 - top) - 1.7 * front } + sway + own;
         // How high over the scalp it comes to lie.
         const layer = g.luck.float(f32);
         // Cut short it stands.
-        const height = long * std.math.lerp(std.math.lerp(0.10, 0.20 + 0.10 * lock.id + 0.16 * front, top), 0.6, smooth(0.012, 0.002, long)) * (0.15 + 0.85 * layer) * (if (stray) @as(f32, 1.5) else 1);
+        const height = long * std.math.lerp(std.math.lerp(0.22, 0.24 + 0.14 * lock.id + 0.26 * front, top), 0.68, smooth(0.024, 0.004, long)) * (0.15 + 0.85 * layer) * (if (stray) @as(f32, 1.5) else 1);
         var most: [7]V = undefined;
         const points = most[0..if (long < 0.005) 3 else 7];
         points[0] = x.p - x.n * splat(0.0004);
@@ -194,8 +195,15 @@ pub const Grower = struct {
                 p.* += flat * splat(t * @sqrt(t));
             }
         }
+        // No hair is straight.
+        const bend = V{ g.luck.floatNorm(f32), g.luck.floatNorm(f32), g.luck.floatNorm(f32) } * splat(0.06 * long);
+        const curl = V{ g.luck.floatNorm(f32), g.luck.floatNorm(f32), g.luck.floatNorm(f32) } * splat(0.02 * long);
+        for (points[1..], 1..) |*p, i| {
+            const t = @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(points.len - 1));
+            p.* = g.near.outside(p.* + bend * splat(t * t) + curl * splat(@sin(6 * t)), 0.0002);
+        }
         // Fewer than there are, and wider by as much.
-        try g.ribbon(points, std.math.lerp(0.00009, std.math.lerp(0.00013, 0.00020, kept), much), x.n, 0.4);
+        try g.ribbon(points, std.math.lerp(0.00009, std.math.lerp(0.00017, 0.00020, kept), much), x.n, 0.4);
     }
 
     fn stubble(g: Grower, x: surface.Place, much: f32) !void {

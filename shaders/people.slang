@@ -16,6 +16,8 @@ static float thin = 0;
 static float kept = 1;
 /// The share of a hair's shine that reaches it and leaves past the hairs about it, which are finer than shadows are.
 static float free = 1;
+/// Hairs in the way of light: `ISurface.among`'s.
+static float4 about = 0;
 /// How much of a coat as smooth as an eye's, and its normal.
 static float damp = 0;
 static float3 film = 0;
@@ -52,6 +54,8 @@ struct People<Base : ISurface> : ISurface {
         }
     }
 
+    override static void among(float4 hairs) { about = hairs; }
+
     /// Under 1: to the anti-aliasing more than that is water, or blurred. Between 1/2 and 1 is hair, of which it keeps more.
     override static float apart() { return is_skin ? 1 / (2 + mirrored) : is_hair ? 0.75 : 1; }
 
@@ -61,13 +65,18 @@ struct People<Base : ISurface> : ISurface {
 
     /// An ear is that thick.
     override static float sunReach(Surface s) {
-        // The sun gets this far between hairs.
-        if (is_hair) return 0.007;
+        // Past the hairs about it, which `among` has counted, to what else is in the way.
+        if (is_hair) return 0.035;
+        // An eye's lids and lashes are painted on it as shade: the sun they would hide glints in it.
+        if (!is_skin && damp > 0) return 0.006;
         return is_skin ? 0.014 * thin * smoothstep(0.2, -0.1, dot(s.normal, sky.sun_direction.xyz)) : Layered<Base>.sunReach(s);
     }
 
     static float3 respond(Surface s, Light light, float3 v, float gloss) {
-        if (is_hair) return hairSends(s.base_color, s.roughness, strand, light.to, v, light.seen) * light.colour;
+        if (is_hair) {
+            float past = max(0, about.w + dot(about.xyz, light.to));
+            return hairSends(s.base_color, s.roughness, strand, light.to, v, light.seen * exp(-past)) * light.colour * getsPast(past, s.base_color);
+        }
         if (!is_skin) return Layered<Base>.respond(s, light, v, gloss);
         float n_dot_l = dot(s.normal, light.to);
         // A fold is a cone open to the sky as far as `kept` says, and light from outside it stays out (Chan 2018).
@@ -95,16 +104,24 @@ struct People<Base : ISurface> : ISurface {
 
     static float3 respondAround(Surface s, Around around, float3 v, float gloss) {
         // By what passes from hair to hair, and by the shine of all about.
-        if (is_hair) return (0.7 * sqrt(s.base_color) * around.light + 0.12 * free * around.open) / PI;
+        // Most of it comes from where the fewest hairs are.
+        if (is_hair) {
+            float past = max(0, about.w - 0.6 * length(about.xyz));
+            return (0.7 * sqrt(s.base_color) * around.light * getsPast(past, s.base_color) + 0.12 * free * around.open * exp(-past)) / PI;
+        }
         if (!is_skin && damp > 0) {
-            // The sky by the share of it seen here, else the room about it: as a coat it would mirror the sky indoors as well.
+            // The sky out of doors, of which brows leave an eye half, else the room about it: as a coat it would mirror the sky
+            // indoors as well.
             float seen = giKept(around.open, skyIrradiance(s.normal));
-            float3 mirrored = lerp(around.open / PI + glint(s, v), skyDiffuse(reflect(-v, film), false), smoothstep(0.3, 0.8, seen));
+            float3 mirrored = lerp(around.open / PI + glint(s, v), skyDiffuse(reflect(-v, film), false), smoothstep(0.08, 0.3, seen));
             return Layered<Base>.respondAround(s, around, v, 0) + damp * fresnelSchlick(saturate(dot(film, v)), 0.04) * mirrored;
         }
         if (!is_skin) return Layered<Base>.respondAround(s, around, v, gloss);
-        float n_dot_v = max(dot(s.normal, v), 1e-4);
-        float3 shine = specularAlbedo(SKIN_F0, s.roughness, n_dot_v) * gloss * kept * around.open / PI;
+        around.light *= exp(-0.5 * max(0, about.w + 0.6 * dot(about.xyz, s.round)));
+        // Pores that lean away hide behind each other, and mirror no more than the skin they are in. As wide as the sun's broad lobe.
+        float n_dot_v = max(max(dot(s.normal, v), 0.7 * dot(s.round, v)), 1e-4);
+        float broad = pow(s.roughness * s.roughness * s.roughness * s.roughness + unseen, 0.25);
+        float3 shine = specularAlbedo(SKIN_F0, broad, n_dot_v) * gloss * kept * around.open / PI;
         mirrored += dot(shine, float3(1.0 / 3));
         return s.base_color * inFold(kept, s.base_color) * around.light / PI + shine;
     }
@@ -170,6 +187,11 @@ float3 hairSends(float3 c, float roughness, float3 t, float3 l, float3 v, float 
     float around = 0.5 * saturate((dot(n, l) + 1) * 0.25) / PI;
     sent += sqrt(c) * around * pow(c / dot(c, float3(0.2126, 0.7152, 0.0722)), 0.5 * (1 - seen));
     return sent;
+}
+
+/// The light left past `hairs` of colour `c`: each passes some of it on ahead, the more the paler (after Zinke et al. 2008).
+float3 getsPast(float hairs, float3 c) {
+    return exp(-hairs * (1 - 0.9 * sqrt(c)));
 }
 
 float lengthwise(float b, float x) {
