@@ -60,7 +60,7 @@ static const float TRACE_END = 160;
 float gusts(float2 xz) {
     float2 w = normalize(sea.waves[0].xy);
     float2 q = float2(dot(xz, w), dot(xz, float2(-w.y, w.x)));
-    float n = 0.6 * valueNoise(q / float2(46, 120), 4096, 78) + 0.4 * valueNoise(q / float2(13, 31), 4096, 79);
+    float n = 0.6 * noises(q / float2(46, 120)).x + 0.4 * noises(q / float2(13, 31)).y;
     return lerp(0.8, 1.12, smoothstep(0.2, 0.8, n));
 }
 
@@ -160,8 +160,9 @@ float4 noises(float2 p) {
 
 /// The threads that foam gathers in, as drawn at `rest`: `x` how much of it is there for its share here, `y` the shade of the
 /// creases between heaps, `zw` how it leans. `closed` is how far it has closed to a sheet, `fine` how much of each size of
-/// thread a pixel can show. A sheet with round holes of many sizes, which grow and run into one another as the foam thins.
-float4 net(float2 rest, float closed, float3 fine) {
+/// thread a pixel can show, `frayed` the metres by which bubbles stand out into a hole. A sheet with round holes of many
+/// sizes, which grow and run into one another as the foam thins.
+float4 net(float2 rest, float closed, float3 fine, float frayed) {
     float2 bend = noises(rest / 0.19).xy - 0.5 + 0.5 * (noises(rest / 0.06).zw - 0.5);
     // Here the wide holes are the many, a step on the small ones.
     float wide = smoothstep(0.3, 0.7, noises(rest / 0.7).x);
@@ -184,8 +185,9 @@ float4 net(float2 rest, float closed, float3 fine) {
                 way = off;
             }
         }
+        wall += frayed / NET_CELL[i];
         // Between two holes a wall is thin, or gone where they have run into one; where three meet it is thick.
-        float stands = smoothstep(0, 0.14, wall);
+        float stands = smoothstep(0, 0.22, wall);
         o.x *= lerp(lerp(0.6, 0.9, closed), lerp(0.05, 1.12, stands), fine[i]);
         o.y *= lerp(1, lerp(0.72, 1.1, smoothstep(0.02, 0.35, wall)), fine[i]);
         o.zw += fine[i] * 0.6 * (1 - smoothstep(0.05, 0.3, wall)) * way;
@@ -203,6 +205,11 @@ float raft(float2 rest, float much, float seen) {
     return held * lerp(0.35, 1.1, saturate(much / 1.6)) * lerp(1, lerp(0.4, 1.6, fine.y), seen);
 }
 
+/// How high the bubbles stand at `rest`, 0 to 1: from 3 cm down to 5 mm, those as far as `finest` lets them be seen.
+float froth(float2 rest, float finest) {
+    return smoothstep(0.25, 0.75, 0.35 * noises(rest / 0.026).y + 0.3 * noises(rest / 0.011).x + 0.35 * lerp(0.5, noises(rest / 0.005).z, finest));
+}
+
 /// How high whitewater is heaped at `rest`, 0 to 1.
 float heaps(float2 rest, float seen) {
     return 0.35 * noises(rest / 0.43).x + 0.35 * noises(rest / 0.15).y + 0.3 * lerp(0.5, noises(rest / 0.05).z, seen);
@@ -218,6 +225,14 @@ Foam foamLaid(float2 p, float deep, float2 to, float pixel, float along) {
     float2 found = 0;
     float4 ways = live_nets.SampleLevel(sky_sampler, uv, 0);
     float first = netShare(live.shore.x, noises(p / 1.7).x);
+    // A path that differs much from its neighbours' would draw the foam out to dashes: there it lies by the ground's own place.
+    float2 cell = float2(1.0 / float(live.side), 0);
+    float4 along_x = live_nets.SampleLevel(sky_sampler, uv + cell, 0) - ways;
+    float4 along_z = live_nets.SampleLevel(sky_sampler, uv + cell.yx, 0) - ways;
+    float2 torn = sqrt(float2(dot(along_x.xy, along_x.xy) + dot(along_z.xy, along_z.xy), dot(along_x.zw, along_x.zw) + dot(along_z.zw, along_z.zw))) / live.cell;
+    float3 shares = float3(first, 1 - first, 0) * float3(1 - smoothstep(0.35, 0.9, torn), 0);
+    shares.z = 1 - shares.x - shares.y;
+    float2 rests[3] = { p - ways.xy, p - ways.zw, p };
     // Foam is drawn out along the way it drifts.
     float2 drawn_out = lerp(ways.zw, ways.xy, first);
     drawn_out *= 0.16 / max(length(drawn_out), 0.4);
@@ -232,8 +247,7 @@ Foam foamLaid(float2 p, float deep, float2 to, float pixel, float along) {
     if (max(white, bank) > 0) {
         float2 sun = sky.sun_direction.xz * (0.05 / max(length(sky.sun_direction.xz), 0.2));
         float2 high = 0; // here, and a hand towards the sun
-        if (first > 0) high += first * float2(heaps(p - ways.xy, seen), heaps(p - ways.xy + sun, seen));
-        if (first < 1) high += (1 - first) * float2(heaps(p - ways.zw, seen), heaps(p - ways.zw + sun, seen));
+        [loop] for (uint h = 0; h < 3; h++) if (shares[h] > 0.01) high += shares[h] * float2(heaps(rests[h], seen), heaps(rests[h] + sun, seen));
         float heaped = high.x;
         found.g = found.g * lerp(1, lerp(0.05, 1.1, smoothstep(0.36, 0.62, heaped)), bank) + 2.2 * white * smoothstep(0.38, 0.72, heaped + 0.12 * white);
         lit = lerp(1, clamp(0.55 + 0.7 * heaped + 1.6 * (heaped - high.y), 0.4, 1.2), max(white, bank));
@@ -253,22 +267,25 @@ Foam foamLaid(float2 p, float deep, float2 to, float pixel, float along) {
         broad = max(broad * smoothstep(0.25, 0.8, round_about), white);
     }
     float loose = 0;
-    if (broad < 1 && first > 0) loose += first * raft(p - ways.xy, found.g, seen);
-    if (broad < 1 && first < 1) loose += (1 - first) * raft(p - ways.zw, found.g, seen);
+    if (broad < 1) [loop] for (uint l = 0; l < 3; l++) if (shares[l] > 0.01) loose += shares[l] * raft(rests[l], found.g, seen);
     float3 fine = 1 - smoothstep(0.15, 0.5, sqrt(pixel * along) / NET_CELL);
     float4 drawn = float4(1, 1, 0, 0);
     if (fine.x > 0 && broad > 0) {
-        float4 a = first > 0 ? net(p - ways.xy, closed, fine) : 0;
-        float4 b = first < 1 ? net(p - ways.zw, closed, fine) : 0;
-        drawn = lerp(b, a, first);
-        // Bubbles of a few millimetres, no two alike.
+        drawn = 0;
         float bubbles = 1 - smoothstep(0.004, 0.011, pixel);
+        float high = 0.5;
+        float lee = 0.5; // half a bubble towards the sun
         if (bubbles > 0) {
-            float2 rest = p - (first > 0.5 ? ways.xy : ways.zw);
-            float froth = smoothstep(0.25, 0.75, 0.4 * noises(rest / 0.011).x + 0.6 * noises(rest / 0.026).y);
-            drawn.x *= lerp(1, lerp(0.25, 1.75, froth), bubbles);
-            drawn.y *= lerp(1, lerp(0.55, 1.35, froth), bubbles);
+            float2 rest = rests[shares.x > 0.5 ? 0 : shares.y > 0.5 ? 1 : 2];
+            float finest = 1 - smoothstep(0.0015, 0.004, pixel);
+            high = froth(rest, finest);
+            lee = froth(rest + sky.sun_direction.xz * (0.004 / max(length(sky.sun_direction.xz), 0.2)), finest);
         }
+        [loop] for (uint d = 0; d < 3; d++) if (shares[d] > 0.01) drawn += shares[d] * net(rests[d], closed, fine, 0.03 * bubbles * (high - 0.5));
+        // Thin foam is fewer bubbles, not a thinner white.
+        float there = much * drawn.x;
+        drawn.x *= lerp(1, smoothstep(0.68, 1.12, high + 0.7 * there) * lerp(0.6, 1.5, high), bubbles);
+        drawn.y *= lerp(1, clamp(lerp(0.6, 1.3, high) + 1.2 * (high - lee), 0.35, 1.5), bubbles);
     }
     much = lerp(loose, much * drawn.x, broad);
     drawn = lerp(float4(1, 1, 0, 0), drawn, broad);
@@ -379,10 +396,11 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
     float under = max(p.y - bed.y, 0);
 
     // The waves that run in, where the water seen here comes from.
-    ShoreWave s = shoreWave(sea.shore, p.xz, m.r, deep);
+    float share = liveShare(live, p.xz);
+    ShoreWave s = {};
+    if (share < 1) s = shoreWave(sea.shore, p.xz, m.r, deep);
     float2 rise = s.slope * m.ba;
     float2 drift = 0;
-    float share = liveShare(live, p.xz);
     float2 from = p.xz;
     float uneven = 0; // the variance of its slope along the view within the pixel
     if (share > 0) {
@@ -405,7 +423,7 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
     // The slopes a pixel resolves, and the variance of those it does not. Breaking waves leave slicks in the shallows, and
     // short waves draw together on a crest that runs under them and apart in the trough.
     float chop = lerp(gusts(p.xz), 0.95, smoothstep(8, 40, level_along)) * sea.grid.w;
-    chop *= lerp(lerp(0.7, 1, smoothstep(0.3, 0.7, valueNoise(p.xz / 5, 4096, 92))), 1, smoothstep(1.5, 7, m.r));
+    chop *= lerp(lerp(0.7, 1, smoothstep(0.3, 0.7, noises(p.xz / 5).z)), 1, smoothstep(1.5, 7, m.r));
     chop *= clamp(1.15 + 1.8 * s.height / max(deep, 0.2), 0.6, 2);
     float thin = carries(s.height - m.g);
     chop *= thin;
@@ -520,7 +538,7 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
         [unroll] for (uint i = 0; i < 2; i++) {
             float size = i == 0 ? 0.034 : 0.016;
             float2 q = rest / size + float2(2.6, 1.9) * water.time * (i == 0 ? 1 : -1.3);
-            tiny += (1 - smoothstep(0.25, 1, sqrt(pixel * along) / size)) * (float2(valueNoise(q, 4096, 105 + 2 * i), valueNoise(q, 4096, 106 + 2 * i)) - 0.5);
+            tiny += (1 - smoothstep(0.25, 1, sqrt(pixel * along) / size)) * ((i == 0 ? noises(q).xy : noises(q).zw) - 0.5);
         }
         slope += 0.2 * close * tiny;
         spread *= 1 - 0.5 * close;
@@ -539,7 +557,7 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
         [unroll] for (uint i = 0; i < 3; i++) {
             float size = i == 0 ? 0.22 : i == 1 ? 0.08 : 0.03;
             float kept = 1 - smoothstep(0.5, 2, facing / size);
-            float2 lump = float2(valueNoise(c / size, 4096, 93 + 2 * i), valueNoise(c / size, 4096, 94 + 2 * i)) - 0.5;
+            float2 lump = noises(c / size).xy - 0.5;
             slope += (i == 0 ? 0.8 : 1.1) * churn * kept * lump;
             spread.xy += 0.05 * churn * (1 - kept);
         }
@@ -679,11 +697,15 @@ float4 wetted(float2 at, float4 c, float3 q) {
     float top = max(1.4 * sea.tile.z, 4 * sea.shore.w) + 0.05;
     if (h > top || h < -0.3 || any(uv < 0) || any(uv > 1)) return c;
     float ground = shore_map.SampleLevel(sky_sampler, uv, 0).g;
-    float2 edge = runUp(sea.shore, q.xz, h);
     float damp = dampAt(sea.tile.z, q.xz, h);
-    float left = exp(-edge.y / LIVE_DRAIN);
-    float white = foamAmount(0, 0, edge.x - h);
     float share = liveShare(live, q.xz);
+    float left = 0;
+    float white = 0;
+    if (share < 1) {
+        float2 edge = runUp(sea.shore, q.xz, h);
+        left = exp(-edge.y / LIVE_DRAIN);
+        white = foamAmount(0, 0, edge.x - h);
+    }
     if (share > 0) {
         float2 at_live = liveUv(live, q.xz);
         // Its edge is ragged, not the cells' steps.
@@ -723,10 +745,10 @@ float4 wetted(float2 at, float4 c, float3 q) {
     float steep = max(length(fall), 0.015);
     float2 bent = q.xz / 0.7;
     float ripples = (1 - smoothstep(0.03, 0.08, covers)) * sea.grid.w;
-    float line = ground / (0.075 * steep) + 7 * valueNoise(bent, 4096, 101) + 2 * valueNoise(q.xz / 0.17, 4096, 102);
+    float line = ground / (0.075 * steep) + 7 * noises(bent).x + 2 * noises(q.xz / 0.17).y;
     float2 crest = float2(line, dot(q.xz, float2(0.8, 0.6)) / 0.6);
-    float ripple = valueNoise(crest, 4096, 103) - 0.5;
-    float hollow = 0.6 * valueNoise(bent * 0.55 + 31, 4096, 104) + 0.4 * lerp(0.5, valueNoise(crest + float2(0.5, 0), 4096, 103), ripples);
+    float ripple = noises(crest).z - 0.5;
+    float hollow = 0.6 * noises(bent * 0.55 + 31).w + 0.4 * lerp(0.5, noises(crest + float2(0.5, 0)).z, ripples);
     // It thins for some seconds, so its edge draws back down the beach after the water and leaves dark sand behind.
     float film = smoothstep(0.42, 0.72, left + 0.3 * (hollow - 0.5)) * (1 - dry) * (1 - smoothstep(0.05, 0.12, abs(h - ground)));
     if (film > 0.01) {
@@ -782,6 +804,8 @@ float4 wetted(float2 at, float4 c, float3 q) {
             foam.lean = lerp(foam.lean, laid.lean, share);
             foam.thick = lerp(1, laid.thick, share);
         }
+        // It goes with the film, not at one line.
+        foam.cover *= smoothstep(0.01, 0.25, film);
         float3 surface = lerp(fresnel * reflected + glint, foamLight(foam, up, l, sky.sun_illuminance.rgb * sunlit, light), foam.cover);
         float4 before = airTo(q);
         bg = seenThrough(before, surface) + (1 - fresnel) * (1 - foam.cover) * (bg - before.rgb);

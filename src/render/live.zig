@@ -154,6 +154,10 @@ pub const Live = struct {
     foam: gpu.Texture,
     /// What flies over it (shaders/livespray.slang).
     spray: gpu.Buffer,
+    flecks: gpu.Buffer,
+    laid: gpu.Buffer,
+    /// Stands in for the shore's map where there is no sea.
+    none: gpu.Texture,
     spray_pipeline: gpu.ComputePipeline,
     foam_pipeline: gpu.ComputePipeline,
     clear_pipeline: gpu.ComputePipeline,
@@ -234,6 +238,9 @@ pub const Live = struct {
         var self: Live = .{
             .detail = detail,
             .foam = foam,
+            .flecks = foam_flecks,
+            .laid = laid,
+            .none = none,
             .spray = try d.createBuffer(.{ .size = detail.clumps * @sizeOf(Clump), .usage = .{ .storage = true, .copy_src = true } }),
             .spray_pipeline = spray_pipeline,
             .spray_groups = undefined,
@@ -291,9 +298,10 @@ pub const Live = struct {
         return self;
     }
 
-    /// shortcut: its buffers, 50 MB of them, stay for good, as no device destroys buffers; free them once one does.
+    /// Not while a frame that uses it is being recorded.
     pub fn deinit(self: *Live, d: *gpu.Device) void {
-        for ([_]gpu.Texture{ self.still, self.shape, self.flow, self.way, self.nets, self.foam } ++ self.smoothed) |t| d.destroyTexture(t);
+        for ([_]gpu.Texture{ self.still, self.shape, self.flow, self.way, self.nets, self.foam, self.none } ++ self.smoothed) |t| d.destroyTexture(t);
+        for ([_]gpu.Buffer{ self.uniform, self.bed, self.held, self.spray, self.flecks, self.laid } ++ self.states) |b| d.destroyBuffer(b);
     }
 
     /// What falls into the water from now on, in place of any before; past `max_pours` the rest are left out.

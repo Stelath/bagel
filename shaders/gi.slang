@@ -146,8 +146,6 @@ RWStructuredBuffer<Held> holding; // the same buffer
 static const uint HELD_MOST = 8;
 /// Frames a place's light looks young for, and then sends all the rays asked for; one a frame after that.
 static const float YOUNG = 8;
-/// How many times those a place sends in its first frame.
-static const uint FIRST = 4;
 /// The share of rays sent where the lookouts found most light.
 static const float GUIDED = 0.6;
 /// How often brighter than what the lookouts see one ray's find may count: a rarer fluke would stand out as a speck. Much
@@ -512,15 +510,12 @@ void cs_rays(uint3 group : SV_GroupID, uint of : SV_GroupIndex) {
     }
     float sum = 0;
     float brings = 0;
-    // Where light has been gathered for a while one ray a frame keeps it up, and what has just come into view has nothing yet.
-    uint many = age == 0 ? FIRST * params.cones : (age < YOUNG ? params.cones : 1);
-    float total = age == 0 ? FIRST : 1; // frames' worth of rays
+    // Where light has been gathered for a while one ray a frame keeps it up.
+    uint many = age < YOUNG ? params.cones : 1;
     // Most go where the light was found to come from, the rest wherever it counts most.
     Guide guide = {};
     guide.most = FLT_MAX;
     if (!leaf) guide = guideAt(px, p, n, dist, float2(chance(seed), chance(seed)));
-    // What has just come into view has nothing to weigh a rare bright ray against, so one counts for less: a little dark for a few frames, not speckled.
-    if (age == 0) guide.most *= 0.1;
     for (uint i = 0; i < many; i++) {
         float2 u = frac(turn + r2(params.frame * params.cones + i));
         float s, c;
@@ -539,7 +534,7 @@ void cs_rays(uint3 group : SV_GroupID, uint of : SV_GroupIndex) {
         // A gap a hair wide between a door and its frame lets a ray out to the sky once in a thousand.
         float w = luminance(light) * takesIt / likely;
         if (w > guide.most) light *= guide.most / w;
-        w = min(w, guide.most) * total / float(many);
+        w = min(w, guide.most) / float(many);
         sum += w;
         if (chance(seed) * sum >= w) continue;
         h.at = at;
@@ -547,6 +542,7 @@ void cs_rays(uint3 group : SV_GroupID, uint of : SV_GroupIndex) {
         h.light = packLight(light);
         brings = luminance(light) * takesIt;
     }
+    float total = 1;
     if (heldCount(o) != 0) {
         uint count = min(heldCount(o), HELD_MOST);
         float now = luminance(unpackLight(o.light)) * takes(n, leaf, normalize(o.at - p));
