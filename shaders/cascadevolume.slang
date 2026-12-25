@@ -114,7 +114,8 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         float clear=max(q.z-1.25*b.pool.y*fallen(q)-2.5,-q.y-1.6);
         if(clear>0.3) { anew=true; air=0.7*clear; t+=air; continue; }
         if(q.z<-2.5) { if(t>3) break; t+=0.5; continue; }
-        float step=max(0.07,0.004*t);
+        // Little of what lies deeper in is seen: longer steps do.
+        float step=max(0.07,0.004*t)*(tr>0.4 ? 1 : 2);
         fine=saturate(1.5-0.01*t);
         float here=dense(q,lump);
         if(here<0.004) {

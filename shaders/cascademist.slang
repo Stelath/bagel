@@ -74,9 +74,9 @@ float4 fs_main(float4 screen:SV_Position):SV_Target {
             // Spray takes next to nothing of the light it throws on, so that much of it comes through a deep bank.
             share*=0.6; through*=0.35;
         }
-        // However often it was thrown, more light leaves a billow on the sun's side. Close before the falling water it is lit
-        // through that.
-        lit*=lerp(0.35,1.4,saturate(0.5+1.5*(here-behind)))*lerp(1,b.foam.rgb,saturate(5*data.w));
+        // However often it was thrown, more light leaves a billow on the sun's side. The nearer the falling water, the more of
+        // its light came through that.
+        lit*=lerp(0.4,1.75,saturate(0.5+1.5*(here-behind)))*lerp(1,b.foam.rgb,exp(-0.06*max(0,b.rim.z-b.grid.y*b.pool.y-length(p.xz-b.rim.xy))));
         float alpha=1-exp(-THICK*here*step);
         total+=tr*alpha*lit;
         tr*=1-alpha;
