@@ -800,6 +800,9 @@ pub const Renderer = struct {
         const new: grain_layer.Grains = try .init(self.device, grains, &sky_bindings);
         if (self.grains) |*g| g.deinit(self.device);
         self.grains = new;
+        for ([_]*?pack_layer.Pack{ &self.pack, &self.spare_pack }) |pack| if (pack.*) |*p| {
+            p.traded = null; // it knew the old ones' buffers
+        };
     }
 
     /// Where the strands land in the live water they stir it.

@@ -25,7 +25,16 @@ void cs_main(uint3 group : SV_GroupID, uint own : SV_GroupIndex) {
     int2 cell = places[slot] * PACK_TILE + int2(int(own & 15), int(own >> 4));
     uint i = slot * PACK_IN_TILE + own;
     Heap h = heapOf(heaps[i]);
-    shape.Store(uint2(cell & (PACK_SIDE - 1)), float4(float(h.firm + int(h.loose)) * PACK_UNIT, h.churned, h.pressed, float(h.loose) * PACK_UNIT));
+    // Drawn smoothed over its neighbours: a wall that crosses the cells aslant would show them as teeth.
+    float drawn = 0;
+    [unroll] for (uint n = 0; n < 9; n++) {
+        int2 by = int2(int(n % 3), int(n / 3)) - 1;
+        int2 k = cell + by;
+        Heap o = h;
+        if (all(places[slotAt(k)] == k >> 4)) o = heapOf(heaps[heapAt(k)]);
+        drawn += float(o.firm + int(o.loose)) * PACK_UNIT / float(4 << (abs(by.x) + abs(by.y)));
+    }
+    shape.Store(uint2(cell & (PACK_SIDE - 1)), float4(drawn, h.churned, h.pressed, float(h.loose) * PACK_UNIT));
     if (((own | own >> 4) & 3) != 0) return;
     float3 sum = 0;
     [unroll] for (uint k = 0; k < 16; k++) {

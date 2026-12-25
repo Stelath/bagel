@@ -104,6 +104,7 @@ pub const Flow = struct {
 
     pub fn deinit(self: *Flow, d: *gpu.Device) void {
         for ([_]gpu.Texture{ self.air, self.next, self.thick, self.lit, self.frost }) |t| d.destroyTexture(t);
+        for ([_]gpu.Buffer{ self.uniform, self.handed, self.pressure }) |b| d.destroyBuffer(b);
     }
 
     /// Sets the box about `eye`, most of it ahead, for this frame.
