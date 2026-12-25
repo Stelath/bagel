@@ -256,6 +256,8 @@ pub const Painter = struct {
         const dots = smooth(0.30, 0.12, root.near);
         const shaved = hair.beard * (1 - lip) * s.look.hair.beard;
         const own = s.look.hair.tint();
+        // The lips meet in a dark line.
+        color *= splat(1 - 0.75 * smooth(0.06, 0.45, inner));
         color = vec.mix(color, color * V{ 0.62, 0.70, 0.78 }, 0.55 * shaved);
         color = vec.mix(color, own * splat(0.8) + color * splat(0.12), 0.55 * shaved * dots);
         color = vec.mix(color, vec.mix(color, own, 0.8), 0.9 * hair.scalp);

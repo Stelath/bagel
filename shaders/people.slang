@@ -76,7 +76,7 @@ struct People<Base : ISurface> : ISurface {
 
     static float3 respondAround(Surface s, Around around, float3 v, float gloss) {
         // By what passes from hair to hair, and by the shine of all about.
-        if (is_hair) return (0.12 * sqrt(s.base_color) * around.light + 0.12 * free * around.open) / PI;
+        if (is_hair) return (0.2 * sqrt(s.base_color) * around.light + 0.12 * free * around.open) / PI;
         if (!is_skin) return Layered<Base>.respondAround(s, around, v, gloss) + (damp > 0 ? damp * glint(s, v) : 0);
         float n_dot_v = max(dot(s.normal, v), 1e-4);
         float3 shine = specularAlbedo(SKIN_F0, s.roughness, n_dot_v) * gloss * around.open / PI;
@@ -92,13 +92,15 @@ struct People<Base : ISurface> : ISurface {
 /// shortcut: one soft square whatever the room has, until such small things get rays of their own.
 float3 glint(Surface s, float3 v) {
     if (gi.on < 2) return 0;
-    float2 uv = screenUv(s.position);
-    float4 found = giOn(s.position, uv, false, s.geo, 0);
+    // At the middle of the cornea's sphere, so that all of the eye agrees where the window is.
+    float3 at = s.position - 0.0078 * film;
+    float2 uv = screenUv(at);
+    float4 found = giOn(at, uv, false, 0);
     float3 way = 0;
     for (uint i = 0; i < 3; i++) {
         float3 axis = float3(i == 0, i == 1, i == 2);
-        float3x3 ways = { v, axis, -axis }; // the same all over the eye
-        float2 to = giTurned(s.position, uv, ways, found);
+        float3x3 ways = { normalize(sky.eye.xyz - at), axis, -axis };
+        float2 to = giTurned(at, uv, ways, found);
         way += axis * (to[0] - to[1]);
     }
     float much = length(way);
