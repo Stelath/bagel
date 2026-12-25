@@ -104,7 +104,7 @@ pub const canopy_id = 0xffff_fffd;
 pub const grass_id = 0xf800_0000;
 
 /// Instances in the stream at most: their indices share a word with flags in selection's lists.
-pub const max_instances = 1 << 24;
+pub const max_instances = 1 << 23;
 /// Far levels at most, two voxel draws each per pass.
 const max_far_levels = shared.far_slots / 2;
 /// Records in one voxel level at most: a splat's vertex index keeps 20 bits for its record and corner.
@@ -1236,7 +1236,7 @@ pub const Renderer = struct {
                 self.pane_group = try self.panes.?.bind(d, self.view_buffer, near, targets.scene, targets.depth, targets.size, self.sky.resources());
             }
             self.label("panes mirror");
-            self.panes.?.look(frame, self.pane_group.?);
+            if (!self.clipmap.mirrorPanes(self, frame, self.pane_group.?.mirrored, self.panes.?.count)) self.panes.?.look(frame, self.pane_group.?);
         }
         pass = frame.beginRenderPass(.{
             .color = .{ .texture = targets.scene },

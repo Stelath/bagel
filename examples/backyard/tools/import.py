@@ -39,16 +39,20 @@ GROUPS = {
         ("glow|panes|screens", None),
         ("floor", "shell_floor", "plan", 4096),
         ("core|bed_walls", "shell_core", "smart", 128),
-        ("wall|ceil|hall_(left|right|near|end)", "shell_walls", "smart", 4096),
+        ("ceil", "shell_ceiling", "smart", 4096),
+        ("wall_(far|back)", "shell_walls", "smart", 4096),
+        ("wall_(left|right)", "shell_walls_side", "smart", 4096),
+        ("hall_(left|right|near|end)", "shell_walls_hall", "smart", 4096),
         ("crumbs", "shell_crumbs", "cells", 128),
-        ("", "shell_trim", "smart", 2048),
+        ("hall", "shell_trim_hall", "smart", 4096),
+        ("", "shell_trim", "smart", 4096),
     ],
     "DOOR": [
         ("glass_|crumbs|straws", None),
-        ("<DOOR_PIVOT_lever_in", "door_lever_in", "smart", 512),
+        ("<DOOR_PIVOT_lever_in", "door_lever_in", "smart", 2048),
         ("<DOOR_PIVOT_lever_out", "door_lever_out", "smart", 512),
-        ("<DOOR_PIVOT_leaf", "door_leaf", "smart", 2048),
-        ("", "door_frame", "smart", 2048),
+        ("<DOOR_PIVOT_leaf", "door_leaf", "smart", 4096),
+        ("", "door_frame", "smart", 4096),
     ],
     "EXTERIOR": [
         ("meterglass|web", None),
@@ -88,12 +92,16 @@ GROUPS = {
         ("curtain_[LR]|lamp_shade", "live_cloth", "smart", 2048),
         ("sofa|pillow|throw", "live_sofa", "smart", 4096),
         ("chair", "live_chair", "smart", 4096),
-        ("", "live_things", "smart", 2048),
+        ("", "live_things", "smart", 4096),
     ],
     "KITCHEN": [
         ("glass$|water_|drops", None),
         ("pendant", "cook_cloth", "smart", 1024),
-        ("cabinets|worktop|tiles|fridge$|range|hood|sink$|micro", "cook_units", "smart", 4096),
+        ("wall_cabinets", "cook_units_wall", "smart", 4096),
+        ("cabinets", "cook_units", "smart", 4096),
+        ("worktop|tiles", "cook_units_tiles", "smart", 4096),
+        ("fridge$|range|hood|sink$|micro", "cook_units_white", "smart", 4096),
+        ("table$|chair|seat", "cook_table", "smart", 4096),
         ("", "cook_things", "smart", 4096),
     ],
     "PROPS": [
@@ -101,9 +109,9 @@ GROUPS = {
         ("coir|fibre|straw|grit|toast", "*", "cells", 128),
         ("plant|pachira", "prop_plants", "cells", 2048),
         ("book|catalogue|magazine", "prop_books", "smart", 4096),
-        ("_(art|frame|mat)$|clock|calendar|rail|hook|calwire|postcard", "prop_wall", "smart", 2048),
+        ("_(art|frame|mat)$|clock|calendar|rail|hook|calwire|postcard", "prop_wall", "smart", 4096),
         ("hoodie|backpack|cap|chukka|sneaker|slipper|umbrella|lead|mat_back|basket", "prop_worn", "smart", 4096),
-        ("", "prop_things", "smart", 2048),
+        ("", "prop_things", "smart", 4096),
     ],
     "BODY": [("jeans|shoe|sock", "body", "smart", 2048), ("", None)],
     "HORIZON": [
@@ -132,10 +140,12 @@ def film(core, out):
     """Every frame of the film as the 15 numbers of `Moment`."""
     read = lambda name: json.load(open(os.path.join(core, name + ".json")))
     camera, eye, door = read("camera")["data"], read("eye"), read("door")["data"]
-    # Stops the film's finish adds as he comes back in (post/adapt.py's RETURN), which eye.json is too old to have.
-    back_in = ((1497, 0), (1505, .10), (1511, .30), (1521, .67), (1531, .92), (1546, .93), (1561, .90), (1576, .80), (1591, .70), (1606, .60),
+    # Stops the film's finish adds as he goes out, measured from the film itself, and as he comes back in (post/adapt.py's
+    # RETURN), which eye.json is too old to have.
+    adapted = ((276, 0), (286, .15), (291, .24), (301, .41), (311, .50), (321, .68), (331, .84), (346, .93), (356, 1.10), (376, 1.15),
+               (391, .85), (401, .70), (421, .54), (521, .50), (541, .45), (561, .15), (581, 0), (1497, 0), (1505, .10), (1511, .30), (1521, .67), (1531, .92), (1546, .93), (1561, .90), (1576, .80), (1591, .70), (1606, .60),
                (1621, .50), (1651, .36), (1681, .25), (1711, .18), (1741, .16), (1771, .14), (1800, .12))
-    stops = lambda n: next((a + (b - a) * (n - m) / (o - m) for (m, a), (o, b) in zip(back_in, back_in[1:]) if m <= n <= o), 0)
+    stops = lambda n: next((a + (b - a) * (n - m) / (o - m) for (m, a), (o, b) in zip(adapted, adapted[1:]) if m <= n <= o), 0)
     with open(os.path.join(out, "film.bin"), "wb") as f:
         for i, c in enumerate(camera):
             x, y, z, w, i_, j, k, across, focus = c[:9]
@@ -402,6 +412,9 @@ def lay(o, how, side):
         bpy.ops.object.mode_set(mode="EDIT")
         bpy.ops.mesh.select_all(action="SELECT")
         bpy.ops.uv.smart_project(angle_limit=math.radians(66), margin_method="ADD", island_margin=MARGIN / side, area_weight=0, correct_aspect=False)
+        # Again, by their outlines: long boards and frames leave most of the texture empty as boxes.
+        bpy.ops.uv.select_all(action="SELECT")
+        bpy.ops.uv.pack_islands(udim_source="ACTIVE_UDIM", rotate=True, scale=True, margin_method="ADD", margin=MARGIN / side, shape_method="CONCAVE")
         bpy.ops.object.mode_set(mode="OBJECT")
         return
     if how == "cells":
@@ -915,6 +928,7 @@ def means(depsgraph):
 
 DUST = (0.66, 0.635, 0.56)  # between what the film's dirt sends back and lets through, linear
 SMUDGED = 0.25  # the cover the map's alpha of 1 stands for
+WOVEN = 0.27  # of light that comes straight on, what an insect screen stops
 
 
 def glass(folder, out):
@@ -936,10 +950,16 @@ def glass(folder, out):
         atlas[at[1] : at[1] + size[1], at[0] : at[0] + size[0]] = cover
         inset = 0.5 / side
         spot = (at[0] / side + inset, at[1] / side + inset, size[0] / side - 2 * inset, size[1] / side - 2 * inset)
-        panes.append((low[0], low[2], -y, high[0] - low[0], 0, 0, 0, high[2] - low[2], 0, 2, *spot, SMUDGED))
+        middle = ((low[0] + high[0]) / 2, (low[2] + high[2]) / 2)
+        screened = any(a[0] < middle[0] < b[0] and a[2] < middle[1] < b[2] for a, b in screens)
+        panes.append((low[0], low[2], -y, high[0] - low[0], 0, 0, 0, high[2] - low[2], 0, 2, *spot, SMUDGED, WOVEN * screened))
 
     picture = lambda m: next(n.image for n in m.node_tree.nodes if n.type == "TEX_IMAGE")
     bpy.ops.wm.open_mainfile(filepath=os.path.join(folder, "SHELL.blend"), load_ui=False)
+    o = bpy.data.objects["SHELL_screens"]
+    own = pieces(o.data)
+    at = np.array([o.matrix_world @ v.co for v in o.data.vertices])
+    screens = [(at[own == k].min(0), at[own == k].max(0)) for k in range(own.max() + 1)]
     o = bpy.data.objects["SHELL_panes"]
     uv = o.data.uv_layers.active.data
     # A sheet to every loose piece; the two of a pane follow each other.
@@ -970,7 +990,7 @@ def glass(folder, out):
     texels[..., :3] = encoded
     texels[..., 3] = (255 * atlas / SMUDGED).round().clip(0, 255)
     with open(os.path.join(out, "panes.bin"), "wb") as f:
-        f.write(struct.pack("<I", len(panes)) + b"".join(struct.pack("<15f", *p) for p in panes) + texels.tobytes())
+        f.write(struct.pack("<I", len(panes)) + b"".join(struct.pack("<16f", *p) for p in panes) + texels.tobytes())
     print("PANES", len(panes), "cover, mean and most", atlas[atlas > 0].mean(), atlas.max())
     for p in panes:
         print("PANE", [round(x, 3) for x in p])
