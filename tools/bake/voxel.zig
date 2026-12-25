@@ -32,6 +32,8 @@ const samples_per_cell = 1.25;
 /// One voxel's sums over its samples, in units of 2^-32 of the finest voxel's face area: area, then area
 /// times linear albedo (rgb), second moment (xx, yy, zz, xy, xz, yz), roughness, metalness, the finish's mask and
 /// the one-sided surfaces' normal (xyz).
+/// shortcut: one mean colour whichever way its surfaces face: pale flakes lying on dark soil are 18 to 32% too dark under a
+/// low sun ahead. Leaving out what is hidden moved the flakes' share by 1%; a colour per side would mend it, if a scene shows it.
 const Sum = [16]i64;
 const fixed_one = 1 << 32;
 /// Coverage bitmaps: along each axis, for each finest voxel along it, which sub-cells of the face across
