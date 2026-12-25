@@ -261,3 +261,8 @@ fn splat(x: f32) math.Vec3 {
 fn vec4(v: math.Vec3) [4]f32 {
     return .{ v[0], v[1], v[2], 0 };
 }
+
+test "shaders repeat these constants" {
+    try shared.expectMirrored("air.slang", .{ .{ "TRANSMITTANCE_SIZE", @as([2]u32, transmittance_size) }, .{ "MULTISCATTERING_SIZE", multiscattering_size }, .{ "SKY_VIEW_SIZE", @as([2]u32, sky_view_size) }, .{ "IRRADIANCE_SIZE", irradiance_size }, .{ "CLOUD_TEXELS", clouds.texels } });
+    try shared.expectMirrored("sky.slang", .{ .{ "CLOUD_TILE", clouds.tile }, .{ "CLOUD_EDGE", environment.Weather.cloud_edge }, .{ "BILLOWS", clouds.billow_side }, .{ "BILLOW_SLICES", clouds.billow_slices } });
+}

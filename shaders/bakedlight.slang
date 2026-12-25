@@ -4,6 +4,10 @@
 import shared;
 import fromdepth;
 
+static const uint BAKED_LEVELS = 6;
+/// Points along a brick, on a cell's corners too: those between two bricks are in both.
+static const uint BAKED_SIDE = 5;
+
 /// Mirrored by `Level` in src/render/light.zig.
 struct BakedLevel {
     float4 origin; // xyz the corner of cell (0, 0, 0), w metres between points, of which a cell is four wide
@@ -12,7 +16,7 @@ struct BakedLevel {
 
 /// Mirrored by `Uniform` in src/render/bakedlight.zig.
 struct BakedLight {
-    BakedLevel levels[6];
+    BakedLevel levels[BAKED_LEVELS];
     uint count;
     float lift; // how far off a face its light is looked up, in spacings, and at most in metres
     float most_lift;
@@ -38,13 +42,13 @@ float3 unpacked(uint x) {
 /// instead which way its light comes from, 1 long for one way only. w 0 where it has no brick or all is solid.
 float4 brick(BakedLevel level, float3 at, float3 n, bool both, bool ways) {
     float3 q = (at - level.origin.xyz) / level.origin.w;
-    uint3 cell = uint3(q / 4);
+    uint3 cell = uint3(q / (BAKED_SIDE - 1));
     uint which = cells[level.dims.w + (cell.z * level.dims.y + cell.y) * level.dims.x + cell.x];
     if (which == 0) return 0;
-    float3 f = q - float3(cell * 4);
-    float3 low = min(floor(f), 3);
+    float3 f = q - float3(cell * (BAKED_SIDE - 1));
+    float3 low = min(floor(f), BAKED_SIDE - 2);
     float3 part = f - low;
-    uint first = (which - 1) * 125 + uint(dot(low, float3(1, 5, 25)));
+    uint first = (which - 1) * BAKED_SIDE * BAKED_SIDE * BAKED_SIDE + uint(dot(low, float3(1, BAKED_SIDE, BAKED_SIDE * BAKED_SIDE)));
     // Of the six faces the three this one is turned to, by how much.
     uint3 sides = uint3(n.x < 0 ? 1 : 0, n.y < 0 ? 3 : 2, n.z < 0 ? 5 : 4);
     float3 sum = 0;
@@ -52,7 +56,7 @@ float4 brick(BakedLevel level, float3 at, float3 n, bool both, bool ways) {
     float total = 0;
     for (uint k = 0; k < 8; k++) {
         uint3 far = uint3(k & 1, k >> 1 & 1, k >> 2);
-        uint word = 6 * (first + far.x + 5 * far.y + 25 * far.z);
+        uint word = 6 * (first + far.x + BAKED_SIDE * far.y + BAKED_SIDE * BAKED_SIDE * far.z);
         if (points[word] == 0xffffffffu) continue;
         float3 share = lerp(1 - part, part, float3(far));
         float w = share.x * share.y * share.z + 1e-4;

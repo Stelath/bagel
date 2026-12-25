@@ -53,9 +53,7 @@ pub fn init(app: *bagel.App, w: *bagel.World, frames: [3]Frame) !void {
 /// Once a frame, after the camera has moved; `sea` is the one drawn. M mutes. Holding R brings rain on, harder the longer, with thunder once it pours.
 pub fn update(app: *bagel.App, sea: bagel.WorldSea, dt: f32) void {
     const m = app.audio orelse return;
-    const mute = app.input.held(.m);
-    if (mute and !mute_held) m.muted.store(!m.muted.raw, .monotonic);
-    mute_held = mute;
+    if (app.input.pressed(.m)) m.muted.store(!m.muted.raw, .monotonic);
     air.sea = .{ .swell = sea.swell, .period = sea.period };
     air.rain = if (app.input.held(.r)) @min(60, @max(air.rain, 1) * @exp(0.13 * dt)) else if (air.rain < 0.1) 0 else air.rain * @exp(-0.4 * dt);
     if (air.rain > 12) {
@@ -68,7 +66,6 @@ pub fn update(app: *bagel.App, sea: bagel.WorldSea, dt: f32) void {
     air.update(m, app.camera.position, app.camera.target, app.environment, true, dt);
 }
 var next_flash: f32 = 2;
-var mute_held = false;
 
 /// `patches` laid on the world's maps: how much they cover, or how high they are in `canopy_height_unit`s.
 fn map(a: std.mem.Allocator, w: *const bagel.World, frames: [3]Frame, patches: [3][]const Patch, conifers: bool, comptime what: enum { cover, height }) ![]const u8 {

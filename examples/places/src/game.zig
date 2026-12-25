@@ -77,13 +77,11 @@ const walk_look: Look = .{
 
 var world: *bagel.World = undefined;
 var current: ?usize = null;
-var yaw: f32 = 0;
-var pitch: f32 = 0;
+var me: bagel.Walker = .{ .walks = 1.6, .hurries = 6 };
 /// Set by `--walk`: the second it starts at.
 var from: ?f32 = null;
 /// Seconds into the walk while it goes on.
 var walking: ?f32 = null;
-var pressed = false;
 
 /// Called by the entry point for an option that is not the engine's own.
 pub fn option(name: []const u8, value: []const u8) !bool {
@@ -142,8 +140,8 @@ fn go(app: *bagel.App, index: usize) !void {
     const s = stops[index];
     if (current == index) return;
     current = index;
-    yaw = s.yaw;
-    pitch = s.pitch;
+    me.yaw = s.yaw;
+    me.pitch = s.pitch;
     app.camera.fov_y = s.fov;
     app.camera.position = .{ s.x, world.ground.height(s.x, s.z) + s.eye, s.z };
     look(app);
@@ -174,35 +172,29 @@ fn show(app: *bagel.App, l: Look) void {
 /// The walk's view at `walking`; where it ends, a walker goes on.
 fn stroll(app: *bagel.App) void {
     const p = walk.at(world, .{ stops[0].x, stops[0].z, stops[0].yaw }, walking.?);
-    yaw = p.yaw;
-    pitch = p.pitch;
+    me.yaw = p.yaw;
+    me.pitch = p.pitch;
     app.camera.position = p.eye;
     app.camera.fov_y = walk.fov;
-    app.camera.up = .{ -@sin(yaw) * @sin(p.roll), @cos(p.roll), @cos(yaw) * @sin(p.roll) };
+    app.camera.up = .{ -@sin(me.yaw) * @sin(p.roll), @cos(p.roll), @cos(me.yaw) * @sin(p.roll) };
     app.environment.lens.aperture = 0;
     look(app);
 }
 
 fn look(app: *bagel.App) void {
-    app.camera.target = app.camera.position + direction() * @as(math.Vec3, @splat(128));
-}
-
-/// Yaw 0 looks east (+x), turning towards south (+z).
-fn direction() math.Vec3 {
-    return .{ @cos(pitch) * @cos(yaw), @sin(pitch), @cos(pitch) * @sin(yaw) };
+    app.camera.target = app.camera.position + me.look() * @as(math.Vec3, @splat(128));
 }
 
 pub fn update(app: *bagel.App, dt: f32) !void {
     if (app.bench_view) |v| if (walking == null) return if (v < stops.len) try go(app, v) else error.InvalidView;
     const in = &app.input;
-    if (in.held(.f) and !pressed) {
+    if (in.pressed(.f)) {
         try go(app, 0);
         walking = if (walking == null) from orelse 0 else null;
         show(app, if (walking == null) looks[0] else walk_look);
         app.camera.up = .{ 0, 1, 0 };
         app.cameraCut();
     }
-    pressed = in.held(.f);
     if (walking) |*t| {
         t.* += dt;
         if (t.* <= walk.seconds) return stroll(app);
@@ -213,21 +205,10 @@ pub fn update(app: *bagel.App, dt: f32) !void {
         current = null;
         return try go(app, i);
     };
-    if (in.buttonHeld(.right)) {
-        yaw += in.mouse_delta[0] * 0.003;
-        pitch = std.math.clamp(pitch - in.mouse_delta[1] * 0.003, -1.5, 1.5);
-    }
-    const ahead: math.Vec3 = .{ @cos(yaw), 0, @sin(yaw) };
-    const right: math.Vec3 = .{ -@sin(yaw), 0, @cos(yaw) };
-    var move: math.Vec3 = @splat(0);
-    if (in.held(.w)) move += ahead;
-    if (in.held(.s)) move -= ahead;
-    if (in.held(.d)) move += right;
-    if (in.held(.a)) move -= right;
-    if (math.length(move) > 0) {
-        const speed: f32 = if (in.held(.left_shift)) 6 else 1.6;
+    const step = me.step(in, dt);
+    if (math.length(step) > 0) {
         const p = &app.camera.position;
-        p.* += math.normalize(move) * @as(math.Vec3, @splat(speed * @min(dt, 0.1)));
+        p.* += step;
         // On the ground, and no deeper than wading.
         p[1] = @max(world.ground.height(p[0], p[2]), -0.6) + 1.65;
         // The photo's focus is for its own spot: a walker sees all of it sharp.

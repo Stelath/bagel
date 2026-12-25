@@ -4,8 +4,6 @@ const bagel = @import("bagel");
 const math = bagel.math;
 const reserve = @import("reference.zig");
 var reference = false;
-var stop_held = false;
-var toggle_held = false;
 pub var walking = false;
 var current: ?usize = null;
 
@@ -66,8 +64,6 @@ pub fn init(app: *bagel.App, scene: *bagel.World, use_reserve: bool) void {
     world = scene;
     reference = use_reserve;
     walking = false;
-    stop_held = false;
-    toggle_held = false;
     views = if (world.index.size > 4096) desktop_views else web_views;
     if (reference) {
         current = null;
@@ -103,22 +99,19 @@ pub fn update(app: *bagel.App, dt: f32) !void {
     if (reference) {
         const chosen = for ([_]bagel.Key{ .@"1", .@"2", .@"3", .@"4", .@"5", .@"6", .@"7", .@"8", .@"9", .@"0", .minus }, 0..) |button, k| {
             // 0 is the hilltop, minus the flowering bank.
-            if (in.held(button)) break @as(?usize, if (k == 10) 16 else k);
+            if (in.pressed(button)) break @as(?usize, if (k == 10) 16 else k);
         } else null;
-        defer stop_held = chosen != null;
-        if (chosen) |k| if (!stop_held) {
+        if (chosen) |k| {
             current = null;
             goToStop(app, k);
             app.cameraCut();
             return;
-        };
+        }
     }
-    const toggle = in.held(.f);
-    if (toggle and !toggle_held) {
+    if (in.pressed(.f)) {
         walking = !walking;
         if (walking) app.cameraCut();
     }
-    toggle_held = toggle;
     const e = &app.environment;
     if (in.held(.right)) e.time_of_day = @mod(e.time_of_day + hours_per_second * dt, 24);
     if (in.held(.left)) e.time_of_day = @mod(e.time_of_day - hours_per_second * dt, 24);

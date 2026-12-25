@@ -9,6 +9,9 @@ const handles = new Map();
 let nextHandle = 1;
 const add = (object) => (handles.set(nextHandle, object), nextHandle++);
 const get = (handle) => handles.get(handle);
+// An automatic layout leaves out what the shader does not use, and refuses a group that has it.
+const bindGroup = (device, pipeline, entries) =>
+  device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: entries.filter((e) => pipeline.bound.has(e.binding)) });
 
 let memory;
 // The last pipeline set, in the one pass open: the one a bind group set next is for.
@@ -66,20 +69,25 @@ async function main() {
     },
     destroyTexture: (texture, view) => (get(texture).destroy(), handles.delete(texture), handles.delete(view)),
     createSampler: (device, desc, descLen) => add(get(device).createSampler(JSON.parse(str(desc, descLen)))),
-    createShaderModule: (device, code, codeLen) => add(get(device).createShaderModule({ code: str(code, codeLen) })),
+    createShaderModule(device, code, codeLen) {
+      const text = str(code, codeLen);
+      const module = get(device).createShaderModule({ code: text });
+      module.bound = new Set([...text.matchAll(/@binding\((\d+)\)/g)].map((m) => Number(m[1])));
+      return add(module);
+    },
     createRenderPipeline(device, module, desc, descLen) {
       const d = JSON.parse(str(desc, descLen));
       d.vertex.module = d.fragment.module = get(module);
-      return add(get(device).createRenderPipeline(d));
+      return add(Object.assign(get(device).createRenderPipeline(d), { bound: get(module).bound }));
     },
     createComputePipeline: (device, module, entry, entryLen) =>
-      add(get(device).createComputePipeline({ layout: "auto", compute: { module: get(module), entryPoint: str(entry, entryLen) } })),
+      add(Object.assign(get(device).createComputePipeline({ layout: "auto", compute: { module: get(module), entryPoint: str(entry, entryLen) } }), { bound: get(module).bound })),
     createBindGroup(device, pipeline, resources, count) {
       const entries = [...new Uint32Array(memory.buffer, resources, count)].map(get).map((r, i) => ({ binding: i, resource: r instanceof GPUBuffer ? { buffer: r } : r }));
       const made = get(pipeline);
       // An automatic layout fits only the pipeline that made it: for another with the same bindings (a shader's
       // variant), setBindGroup makes the group again from the same entries, once.
-      return add({ device: get(device), entries, groups: new Map([[made, get(device).createBindGroup({ layout: made.getBindGroupLayout(0), entries })]]) });
+      return add({ device: get(device), entries, groups: new Map([[made, bindGroup(get(device), made, entries)]]) });
     },
     currentTexture(context, width, height) {
       // Assigning a canvas dimension replaces its image even when the value is the same.
@@ -112,7 +120,7 @@ async function main() {
     setBindGroup(pass, index, group) {
       const g = get(group);
       let made = g.groups.get(pipelineSet);
-      if (!made) g.groups.set(pipelineSet, made = g.device.createBindGroup({ layout: pipelineSet.getBindGroupLayout(0), entries: g.entries }));
+      if (!made) g.groups.set(pipelineSet, made = bindGroup(g.device, pipelineSet, g.entries));
       get(pass).setBindGroup(index, made);
     },
     dispatchWorkgroups: (pass, x) => get(pass).dispatchWorkgroups(x),
