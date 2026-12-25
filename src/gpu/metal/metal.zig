@@ -52,7 +52,6 @@ fn class(comptime name: [:0]const u8) Id {
 const MTLClearColor = extern struct { r: f64, g: f64, b: f64, a: f64 };
 const MTLOrigin = extern struct { x: usize, y: usize, z: usize };
 const MTLSize = extern struct { w: usize, h: usize, d: usize };
-const MTLRegion = extern struct { origin: MTLOrigin, size: MTLSize };
 const CGSize = extern struct { w: f64, h: f64 };
 
 const pixel_bgra8_unorm: usize = 80;
@@ -386,6 +385,16 @@ pub const Device = struct {
     /// Command buffers retain what they use, so a frame in flight keeps the texture alive.
     pub fn destroyTexture(self: *Device, texture: Texture) void {
         msg(void, self.owned, "removeObjectIdenticalTo:", .{texture});
+    }
+
+    pub fn mark(self: *Device) usize {
+        return msg(usize, self.owned, "count", .{});
+    }
+
+    /// As `destroyTexture`.
+    pub fn freeSince(self: *Device, place: usize) void {
+        self.flushPendingSync();
+        while (self.mark() > place) msg(void, self.owned, "removeLastObject", .{});
     }
 
     pub fn createSampler(self: *Device, desc: gpu.SamplerDesc) !Sampler {

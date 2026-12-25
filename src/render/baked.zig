@@ -20,7 +20,7 @@ comptime {
 }
 
 pub const magic = "BGLM".*;
-pub const version: u32 = 7;
+pub const version: u32 = 8;
 /// Most triangles in one cluster.
 pub const max_triangles = 128;
 /// Largest texture width or height.
@@ -110,6 +110,8 @@ pub const Finish = extern struct {
 
     /// How much it mirrors of what something as rough does: less for what is dry, hairy or porous, a third for leaves.
     specular: f32 = 1,
+    /// 1 for hairs, whose normals point along them, for `bagel.people` to light them by.
+    hair: f32 = 0,
 
     pub fn glows(f: Finish) bool {
         return @reduce(.Max, @as(@Vector(3, f32), f.glow)) > 0;
@@ -117,7 +119,7 @@ pub const Finish = extern struct {
 
     /// Whether every number is one that can be drawn: nothing below 0, and `skin` or `through`, not both.
     pub fn valid(f: Finish) bool {
-        for (@as(*const [21]f32, @ptrCast(&f))) |v| if (!(v >= 0 and v <= std.math.floatMax(f32))) return false;
+        for (@as(*const [22]f32, @ptrCast(&f))) |v| if (!(v >= 0 and v <= std.math.floatMax(f32))) return false;
         return @reduce(.Max, @as(@Vector(3, f32), f.skin)) == 0 or @reduce(.Max, @as(@Vector(3, f32), f.through)) == 0;
     }
 };
@@ -129,7 +131,7 @@ pub const Made = struct {
     finish: Finish = .{},
 };
 
-/// 152 bytes. Texture indices refer to the blob's textures, or are `no_texture`.
+/// 156 bytes. Texture indices refer to the blob's textures, or are `no_texture`.
 pub const Material = extern struct {
     base_color_factor: [4]f32 = .{ 1, 1, 1, 1 },
     /// sRGB; multiplied by `base_color_factor`.
@@ -614,7 +616,7 @@ test "round trip, and read rejects truncated and corrupt blobs" {
     const vertices_end = 56 + 3 * 32;
     const clusters_start = vertices_end + 6 * 4;
     const materials_start = clusters_start + 2 * 48;
-    const textures_start = materials_start + 2 * 152;
+    const textures_start = materials_start + 2 * 156;
     const data_start = textures_start + 3 * 24;
     const levels_start = data_start + 16 + 3 * 16;
     const bricks_start = levels_start + 2 * 48;
@@ -664,7 +666,7 @@ test "round trip, and read rejects truncated and corrupt blobs" {
     const nan: u32 = @bitCast(std.math.nan(f32));
     const corruptions = [_]Corruption{
         .{ .offset = 0, .value = 0x4d4c4742 + 1 }, // magic
-        .{ .offset = 4, .value = 6, .err = error.UnsupportedBakedVersion }, // an older version
+        .{ .offset = 4, .value = 7, .err = error.UnsupportedBakedVersion }, // an older version
         .{ .offset = 8, .value = 4, .err = error.TextureMipCountWrong }, // vertex count, so the texture records read shifted
         .{ .offset = 12, .value = 5 }, // index count not a multiple of three
         .{ .offset = 16, .value = 0xffff_ffff }, // cluster count overflowing 32 bits of length
@@ -677,13 +679,13 @@ test "round trip, and read rejects truncated and corrupt blobs" {
         .{ .offset = clusters_start + 44, .value = Cluster.pack(1, 2) }, // material past the table
         .{ .offset = clusters_start + 36, .value = @bitCast(@as(f32, 0.05)) }, // clusters no longer sorted
         .{ .offset = clusters_start + 48 + 36, .value = nan },
-        .{ .offset = materials_start + 152 + 16, .value = 3 }, // base colour texture past the table
-        .{ .offset = materials_start + 152 + 20, .value = 7 }, // normal texture past the table
-        .{ .offset = materials_start + 152 + 44, .value = 3 }, // two-sided flag past cloth
-        .{ .offset = materials_start + 152 + 40, .value = nan }, // alpha cutoff
-        .{ .offset = materials_start + 152 + 52, .value = nan }, // green let through
-        .{ .offset = materials_start + 152 + 64, .value = nan }, // coat
-        .{ .offset = materials_start + 152 + 148, .value = 2 }, // masked flag not 0 or 1
+        .{ .offset = materials_start + 156 + 16, .value = 3 }, // base colour texture past the table
+        .{ .offset = materials_start + 156 + 20, .value = 7 }, // normal texture past the table
+        .{ .offset = materials_start + 156 + 44, .value = 3 }, // two-sided flag past cloth
+        .{ .offset = materials_start + 156 + 40, .value = nan }, // alpha cutoff
+        .{ .offset = materials_start + 156 + 52, .value = nan }, // green let through
+        .{ .offset = materials_start + 156 + 64, .value = nan }, // coat
+        .{ .offset = materials_start + 156 + 152, .value = 2 }, // masked flag not 0 or 1
         .{ .offset = textures_start, .value = 4, .err = error.TextureMipCountWrong }, // width, so the chain is one level short
         .{ .offset = textures_start, .value = 0, .err = error.TextureSizeInvalid },
         .{ .offset = textures_start, .value = max_texture_size * 2, .err = error.TextureSizeInvalid },

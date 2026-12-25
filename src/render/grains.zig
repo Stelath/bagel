@@ -309,6 +309,15 @@ pub const Grains = struct {
         self.flow.row.fresh = 1;
     }
 
+    /// As if none had ever been about.
+    pub fn restart(self: *Grains) void {
+        self.sweep();
+        self.forget();
+        self.flight.time = 0;
+        self.until = 0;
+        self.thrown = 0;
+    }
+
     /// Another part of the renderer may bear some this frame.
     pub fn keepUp(self: *Grains) void {
         self.until = self.flight.time + self.lasts;
@@ -482,4 +491,8 @@ test "grains fall as fast as they do in still air" {
         for (0..600) |_| v = (v + 9.81 / 60.0) / (1 + dragOn(c[0], c[1], v) / 60.0);
         try std.testing.expectApproxEqRel(c[2], v, 0.12);
     }
+}
+
+test "shaders repeat these constants" {
+    try shared.expectMirrored("grain.slang", .{ .{ "GRAIN_KINDS", max_kinds }, .{ "MAX_BIRTHS", max_births }, .{ "MAX_LANDINGS", max_landings }, .{ "MAX_LARGE", max_large }, .{ "MAX_LARGE_TILES", max_large_tiles }, .{ "GRAIN_TILE", tile }, .{ "GRAIN_WORDS", words }, .{ "VEIL_SIDE", veil_side } });
 }

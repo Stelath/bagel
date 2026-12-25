@@ -18,8 +18,13 @@ pub const Meter = struct {
             .pipeline = try d.createComputePipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/meter")), .entry = "cs_meter", .workgroup_size = 256, .bindings = &bindings }),
             .adapted = try d.createBuffer(.{ .size = 4, .usage = .{ .storage = true, .copy_dst = true } }),
         };
-        d.writeBuffer(m.adapted, 0, &.{ 0, 0, 0, 0 });
+        m.restart(d);
         return m;
+    }
+
+    /// Follows from open ground again.
+    pub fn restart(m: *const Meter, d: *gpu.Device) void {
+        d.writeBuffer(m.adapted, 0, &.{ 0, 0, 0, 0 });
     }
 
     pub fn draw(m: *const Meter, frame: *gpu.Frame, group: gpu.BindGroup) void {
