@@ -23,7 +23,7 @@ float spray(float3 p,float3 drift) {
     float3 q=p+drift;
     float lumps=0.83*billow(q/97)+0.17*billow(q.zxy/37);
     // Rolls in a haze that thins out far beyond them.
-    return lerp(body*body,saturate((body-0.85*(1-lumps))/0.95),0.9);
+    return lerp(body*body,saturate((body-0.85*(1-lumps))/0.95),0.95);
 }
 
 [shader("vertex")]
@@ -49,7 +49,7 @@ float4 fs_main(float4 screen:SV_Position):SV_Target {
     float3 total=0;
     float3 drift=drifting(b)*b.pool.z;
     // From all about: the sky, and what the pool and the falls throw back of the sun.
-    float3 sunlight=sky.sun_illuminance.rgb/PI, open=1.8*skyIrradiance(float3(0,1,0))/PI, thrown=float3(0.03,0.065,0.07)*sunlight;
+    float3 sunlight=sky.sun_illuminance.rgb/PI, open=2.1*skyIrradiance(float3(0,1,0))/PI, thrown=float3(0.03,0.065,0.07)*sunlight;
     // Drops throw light on mostly ahead: the bank is brightest towards the sun, the less so the more often it was thrown.
     float towards=dot(ray,b.sun.xyz);
     float4 bend=float4(0.6,0.3,0.15,0.07);

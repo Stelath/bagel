@@ -60,7 +60,8 @@ float lumps(float3 q,float size,float tall) {
 /// which wander slowly, with thin water between them.
 float stream(float3 q) {
     float left=0.12*(b.pool.z-fallen(q));
-    return 0.45*rough(noise,wrap,float2(q.x/8.3,left)).x+0.55*rough(noise,wrap,float2(q.x/2.9,1.7*left+40)).y;
+    float4 wide=rough(noise,wrap,float2(q.x/8.3,left));
+    return 0.45*wide.x+0.55*rough(noise,wrap,float2(q.x/3.3+2*wide.y,1.7*left+40)).y;
 }
 
 /// The water's density at `q`, its surface pushed out and hollowed by the lumps it falls in, the more the longer it
@@ -143,10 +144,10 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
             float open=exp(-1.1*dense(q+float3(0,-0.5,0.7),other)-1.3*dense(q+float3(0,-1,2),other)-dense(q+float3(0,-1.5,4.5),other));
             fine=near;
             open*=lerp(0.3,1,smoothstep(0.2,0.65,lump));
-            // Out of a hollow, and in the shade, light has been thrown on more often, and keeps more of the water's colour. So
-            // does the thin water between the streams, which beats less air into itself.
-            float3 keeps=lerp(b.clear.rgb,b.foam.rgb,smoothstep(0.1,1.5,0.15+0.75*fallen(q)+1.4*(lump-0.5)+0.8*stream(q)+2*shelf(noise,wrap,q.x).y*exp(-1.5*fallen(q))));
-            lit=pow(keeps,1+1.2*(1-open*facing*reached))*(sunny+skylight*(0.3+0.7*open));
+            // Out of a hollow light has been thrown on more often, and keeps more of the water's colour, and in the shade, which
+            // looks at what stands in the sun, all has come through some of it. So does the thin water between the streams, which beats less air into itself.
+            float3 keeps=lerp(b.clear.rgb,b.foam.rgb,smoothstep(0.1,1.5,0.15+0.75*fallen(q)-0.5*(1-reached)+1.4*(lump-0.5)+lerp(2.2,0.8,reached)*stream(q)+2*shelf(noise,wrap,q.x).y*exp(-1.5*fallen(q))));
+            lit=pow(keeps,lerp(1.7,1+1.2*(1-open*facing),reached))*(sunny+(skylight+0.14*(1-reached)*b.foam.rgb*sunlight)*(0.3+0.7*open));
         }
         float alpha=1-exp(-THICK*here*step);
         total+=tr*alpha*lit;
