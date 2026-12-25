@@ -6,7 +6,7 @@ const baked = @import("baked");
 const trace = @import("trace.zig");
 const V = light.V;
 const splat = trace.splat;
-const dot = trace.dot;
+const dot = @import("math").dot;
 
 pub const Options = struct {
     /// The box the game is played in, and metres between points there.
@@ -164,8 +164,8 @@ fn wayOf(i: u32, by: [2]f32) V {
 }
 
 fn pointAt(w: *const trace.World, at: V, seed: u64, o: *const Options, sent: *std.atomic.Value(u64), known: ?*const light.Light) light.Point {
-    var random: trace.Random = .{ .state = seed };
-    const by = [2]f32{ random.next(), random.next() };
+    var random: trace.Random = .init(seed);
+    const by = [2]f32{ trace.number(&random), trace.number(&random) };
     var faces: [6]V = @splat(@splat(0));
     var inside: u32 = 0;
     var n: u32 = 0;

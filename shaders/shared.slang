@@ -800,6 +800,8 @@ static const int2 GI_SIZE = int2(5120, 1440);
 static const int2 GI_SIZE = int2(1920, 640);
 #endif
 static const int GI_GLOSS = GI_SIZE.x / 2;
+/// Of a new frame's light, the share blended into the history: about 16 frames'.
+static const float HISTORY_BLEND = 1.0 / 16;
 /// The alpha past which one ray no longer tells what a surface mirrors, and it takes the average of many.
 static const float GLOSS_SPREAD = 0.012;
 /// Of the light about a crown, what leaves deep in it get.

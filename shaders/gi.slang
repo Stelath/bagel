@@ -814,9 +814,6 @@ float3 volumeLight(float3 p, float3 n, bool foliage, float3 fallback) {
     return lerp(fallback,total/max(0.001,support),blend*0.68*smoothstep(0.04,0.48,support));
 }
 
-/// Of a new frame's light, the share blended into the history: about 16 frames'.
-static const float HISTORY_BLEND = 1.0 / 16;
-
 // Visibility sectors in a view-aligned slice, following Therrien et al.
 // (2023). A thin leaf covers only a short interval behind its front face.
 // Count a sector once, at the closest hit in the outward screen walk.

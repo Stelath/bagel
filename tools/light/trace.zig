@@ -5,6 +5,11 @@
 const std = @import("std");
 const baked = @import("baked");
 const light = @import("light");
+const math = @import("math");
+const dot = math.dot;
+const cross = math.cross;
+const unit = math.normalize;
+const rotate = math.rotate;
 const V = light.V;
 const F4 = @Vector(4, f32);
 
@@ -445,14 +450,14 @@ pub const World = struct {
                 return .{ .light = sum + kept * (front * back + behind * through) / splat(std.math.pi) };
             };
             const share = greatest(back) / @max(greatest(back) + greatest(through), 1e-9);
-            const on = random.next() >= share;
+            const on = number(random) >= share;
             kept *= if (on) through / splat(1 - share) else back / splat(@max(share, 1e-9));
             if (on) n = -n;
             // What carries little light goes on seldom, and then for the rest of its kind.
             const most = @min(4 * greatest(kept), 1);
-            if (random.next() >= most) return .{ .light = sum };
+            if (number(random) >= most) return .{ .light = sum };
             kept /= splat(most);
-            d = matt(n, random.next(), random.next());
+            d = matt(n, number(random), number(random));
             o = at + n * off;
         }
         return .{ .light = sum };
@@ -497,18 +502,12 @@ pub const World = struct {
 /// Light through a dozen of the palest surfaces is all but gone.
 const most_bounces = 12;
 
-pub const Random = struct {
-    state: u64,
+pub const Random = std.Random.SplitMix64;
 
-    pub fn next(r: *Random) f32 {
-        // SplitMix64 (Steele et al. 2014).
-        r.state +%= 0x9e3779b97f4a7c15;
-        var z = r.state;
-        z = (z ^ z >> 30) *% 0xbf58476d1ce4e5b9;
-        z = (z ^ z >> 27) *% 0x94d049bb133111eb;
-        return @as(f32, @floatFromInt((z ^ z >> 31) >> 40)) / (1 << 24);
-    }
-};
+/// The next number, from 0 up to 1.
+pub fn number(r: *Random) f32 {
+    return @as(f32, @floatFromInt(r.next() >> 40)) / (1 << 24);
+}
 
 /// Runs `f` with `args` on all cores but two, which are left for the rest of the machine.
 pub fn each(gpa: std.mem.Allocator, _: std.Io, comptime f: anytype, args: anytype) !void {
@@ -634,22 +633,4 @@ fn smoothstep(a: f32, b: f32, x: f32) f32 {
 
 pub fn splat(x: f32) V {
     return @splat(x);
-}
-
-pub fn dot(a: V, b: V) f32 {
-    return @reduce(.Add, a * b);
-}
-
-pub fn cross(a: V, b: V) V {
-    return .{ a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0] };
-}
-
-pub fn unit(v: V) V {
-    return v / splat(@max(@sqrt(dot(v, v)), 1e-20));
-}
-
-fn rotate(q: [4]f32, v: V) V {
-    const u = V{ q[0], q[1], q[2] };
-    const t = cross(u, v) * splat(2);
-    return v + t * splat(q[3]) + cross(u, t);
 }

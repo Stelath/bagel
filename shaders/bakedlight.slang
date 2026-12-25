@@ -101,6 +101,14 @@ float3 lightOn(float3 p, float3 n, bool both, bool ways) {
     return sum / max(1 - left, 1e-4);
 }
 
+/// What to lay over the live light for it to be `baked.share` of the two. The live light's history is the last frame's of
+/// both, so only as much as a new frame brings to that: laid over whole each time it would soon be all there is.
+/// shortcut: indoors the history also goes by its age (`Held`), and the share is a little off; give it that one's when a room fades.
+float laidOver() {
+    float fresh = params.history != 0 ? baked.share * HISTORY_BLEND : baked.share;
+    return fresh / (1 - baked.share + fresh);
+}
+
 [shader("vertex")]
 float4 vs_main(uint vid : SV_VertexID) : SV_Position {
     // The light's place, and beside it the ways'.
@@ -118,7 +126,7 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     if (any(gp >= int2(params.size) + int(ways)) || (ways && params.on != 1)) discard;
     int2 px = min(gp * int(params.factor) + params.at, int2(view.size) - 1);
     float d = depth.Load(int3(px, 0));
-    if (d <= 0) return ways ? float4(0, 0, 0, 1) : float4(lightOn(view.eye.xyz, float3(0, 1, 0), true, false), baked.share < 1 ? baked.share : NO_SURFACE);
+    if (d <= 0) return ways ? float4(0, 0, 0, 1) : float4(lightOn(view.eye.xyz, float3(0, 1, 0), true, false), baked.share < 1 ? laidOver() : NO_SURFACE);
     float3 local = relativeAt(view, px, d);
     float3 p = view.eye.xyz + local;
     uint id = ids.Load(int3(px, 0));
@@ -132,5 +140,5 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     float dist = length(local);
     if (ways) return float4(e, 1);
     // Laid over the live light, the target keeps its own distance.
-    return float4(e, baked.share < 1 ? baked.share : (thin ? -dist : dist));
+    return float4(e, baked.share < 1 ? laidOver() : (thin ? -dist : dist));
 }

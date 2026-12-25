@@ -351,7 +351,7 @@ pub const Clipmap = struct {
         const factor = c.spacing(r.gi, size);
         const texels: [2]u32 = .{ std.math.divCeil(u32, size[0], factor) catch unreachable, std.math.divCeil(u32, size[1], factor) catch unreachable };
         const eye = unjittered.lod.eye;
-        if (c.share == 1) return c.drawBaked(r, frame, size, e);
+        if (c.share == 1) return c.drawBaked(r, frame, view, size, e);
         // The light injected follows the sun, and the clouds' steps.
         const lit: @TypeOf(c.lit.?) = .{ e.sunDirection(), r.sky.clouds, e.sky_light };
         const relit = c.lit == null or !std.meta.eql(c.lit.?, lit);
@@ -549,8 +549,8 @@ pub const Clipmap = struct {
     }
 
     /// A frame whose light is all baked: one lookup, and nothing kept from frame to frame.
-    fn drawBaked(c: *Clipmap, r: *render.Renderer, frame: *gpu.Frame, size: [2]u32, e: Environment) !void {
-        const factor = @max(2, std.math.divCeil(u32, size[0], light_size[0] / 2) catch unreachable, std.math.divCeil(u32, size[1], light_size[1]) catch unreachable);
+    fn drawBaked(c: *Clipmap, r: *render.Renderer, frame: *gpu.Frame, view: render.View, size: [2]u32, e: Environment) !void {
+        const factor = c.spacing(r.gi, size);
         var g = std.mem.zeroes(shared.Gi);
         g.size = .{ @floatFromInt(std.math.divCeil(u32, size[0], factor) catch unreachable), @floatFromInt(std.math.divCeil(u32, size[1], factor) catch unreachable) };
         g.scene = .{ @floatFromInt(size[0]), @floatFromInt(size[1]) };
@@ -572,7 +572,8 @@ pub const Clipmap = struct {
             pass.draw(3, 1);
         }
         pass.end();
-        c.last = null;
+        // The live light, once the sun has moved, starts from this.
+        c.last = .{ .view_proj = view.view_proj, .eye = view.lod.eye, .size = size, .factor = factor, .at = g.at };
         c.frame +%= 1;
     }
 
@@ -615,7 +616,7 @@ pub const Clipmap = struct {
     /// The least spacing whose light the texture holds.
     fn fits(c: *const Clipmap, s: Settings, size: [2]u32) u32 {
         // Reflections indoors lie beside the light, in the other half of its width.
-        const most: [2]u32 = if (c.traces(s)) .{ light_size[0] / 2, light_size[1] } else .{ if (s.rooms) 960 else light_columns, 640 };
+        const most: [2]u32 = if (c.traces(s)) .{ light_size[0] / 2, light_size[1] } else .{ if (s.rooms or c.share > 0) 960 else light_columns, 640 };
         return @max(std.math.divCeil(u32, size[0], most[0]) catch unreachable, std.math.divCeil(u32, size[1], most[1]) catch unreachable);
     }
 

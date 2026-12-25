@@ -182,7 +182,7 @@ pub fn build(b: *std.Build) void {
     const format = b.createModule(.{ .root_source_file = b.path("src/render/baked.zig"), .target = b.graph.host });
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "baked-test", .root_module = format })).step);
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "light-format-test", .root_module = b.createModule(.{ .root_source_file = b.path("src/render/light.zig"), .target = b.graph.host }) })).step);
-    const baker = b.createModule(.{ .root_source_file = b.path("tools/light/bake.zig"), .target = b.graph.host, .optimize = .ReleaseSafe, .imports = &.{ .{ .name = "baked", .module = baked }, .{ .name = "light", .module = lightModule(b, b) } } });
+    const baker = b.createModule(.{ .root_source_file = b.path("tools/light/bake.zig"), .target = b.graph.host, .optimize = .ReleaseSafe, .imports = &.{ .{ .name = "baked", .module = baked }, .{ .name = "light", .module = lightModule(b, b) }, .{ .name = "math", .module = b.createModule(.{ .root_source_file = b.path("src/math/math.zig") }) } } });
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "light-test", .root_module = baker })).step);
     const world_format = b.createModule(.{ .root_source_file = b.path("src/world/format.zig"), .target = b.graph.host });
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "world-format-test", .root_module = world_format })).step);
@@ -382,7 +382,7 @@ fn bakeLight(b: *std.Build, engine: *std.Build, exe: *std.Build.Step.Compile, l:
         .root_source_file = engine.path("tools/light/main.zig"),
         .target = b.graph.host,
         .optimize = .ReleaseFast,
-        .imports = &.{ .{ .name = "baked", .module = bakedModule(b, engine) }, .{ .name = "light", .module = lightModule(b, engine) } },
+        .imports = &.{ .{ .name = "baked", .module = bakedModule(b, engine) }, .{ .name = "light", .module = lightModule(b, engine) }, .{ .name = "math", .module = b.createModule(.{ .root_source_file = engine.path("src/math/math.zig") }) } },
     }) });
     const look = b.addRunArtifact(exe);
     look.addArg("--light-scene");
@@ -392,6 +392,7 @@ fn bakeLight(b: *std.Build, engine: *std.Build, exe: *std.Build.Step.Compile, l:
     run.addArg(b.fmt("{d}", .{l.detail}));
     run.addFileArg(scene);
     const out = run.addOutputFileArg(b.fmt("{s}.light", .{exe.name}));
+    run.addDirectoryArg2(.cache_root, .{ .suffix = b.fmt("/{s}.light", .{exe.name}) });
     for ([_]*std.Build.Step.Run{ look, run }) |step| for (names[0..meshes.len], meshes) |name, mesh| step.addPrefixedFileArg(b.fmt("{s}=", .{name.name}), mesh);
     return out;
 }

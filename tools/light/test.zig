@@ -5,6 +5,10 @@ const std = @import("std");
 const baked = @import("baked");
 const light = @import("light");
 const bake = @import("bake.zig");
+const math = @import("math");
+const dot = math.dot;
+const cross = math.cross;
+const unit = math.normalize;
 const V = light.V;
 
 const Quad = struct { V, V, V, V };
@@ -144,13 +148,4 @@ fn matt(n: V, r: std.Random) V {
 
 fn splat(x: f32) V {
     return @splat(x);
-}
-fn dot(a: V, b: V) f32 {
-    return @reduce(.Add, a * b);
-}
-fn cross(a: V, b: V) V {
-    return .{ a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0] };
-}
-fn unit(v: V) V {
-    return v / splat(@sqrt(dot(v, v)));
 }
