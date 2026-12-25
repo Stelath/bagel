@@ -309,6 +309,13 @@ float facesIt(float3 facing, float3 md, float3 way) {
     return clamp(1 + dot(facing, way) / max(dot(md, abs(way)), 1e-3), 0, 2);
 }
 
+/// Whether most of voxel record `r`'s surfaces turn their back on mesh-space `v`. Up close those are not drawn. Far off they
+/// are, as far back as the whole mesh is large, to close the holes that the splats of what does face `v` leave.
+bool turnsBack(uint4 r, float3 v) {
+    float3 md = float3(unorm8(r.y, 16), unorm8(r.y, 24), unorm8(r.z, 0));
+    return facesIt(voxelFacing(r), md / max(md.x + md.y + md.z, 1e-3), v) < 0.5;
+}
+
 /// The area, in voxel faces, that voxel record `r`'s surfaces block along unit mesh-space direction `v`. Its
 /// coverage along each axis is an optical depth across the voxel, tau = -ln(1 - c); along v the depth over a side's
 /// length is sqrt(sum tau_i^2 v_i^2), as the projected area of a microflake distribution goes, and the cube's
