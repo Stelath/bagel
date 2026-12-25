@@ -46,7 +46,7 @@ struct View {
     // The view ray through the pixel at normalised device coordinates (x, y) is ray_z + x ray_x + y ray_y.
     float4 ray_x;
     float4 ray_y;
-    float4 ray_z;
+    float4 ray_z; // w: how much more error a metre of distance allows, src/render/lod.zig's `relax`
     float2 size; // surface in pixels
     float proj_px; // screen height in pixels / (2 tan(fov_y / 2))
     float threshold_px; // most error a drawn cluster may show, in pixels
@@ -661,12 +661,17 @@ float4 windSphere(WindAt a, float4 mw, float3 c, float r, float3 world) {
     return float4(world + moved, r + spread + a.s * (mw.z * BRANCH_MOST + mw.w * FLUTTER_MOST));
 }
 
-/// `error` (mesh units) projected to pixels at the nearest point of `sphere` (mesh space) on `inst`.
-/// Same arithmetic order as `lod.pixels` in src/render/lod.zig.
+/// How much more error may show `d` metres away. Same as `lod.relaxed`.
+float relaxed(View view, float d) {
+    return 1 + min(d * view.ray_z.w, 3.0);
+}
+
+/// `error` (mesh units) projected to pixels at the nearest point of `sphere` (mesh space) on `inst`, less for what is
+/// far by `View.ray_z.w`. Same arithmetic order as `lod.pixels` in src/render/lod.zig.
 float pixels(View view, Instance inst, float4 sphere, float error) {
     float3 centre = inst.position + rotate(inst.rotation, sphere.xyz) * inst.scale;
     float d = max(length(centre - view.eye.xyz) - sphere.w * inst.scale, view.near);
-    return error * inst.scale * view.proj_px / d;
+    return error * inst.scale * view.proj_px / (d * relaxed(view, d));
 }
 
 /// A full-screen triangle from vertex indices 0, 1 and 2.

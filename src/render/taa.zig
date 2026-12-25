@@ -59,6 +59,8 @@ pub const Taa = struct {
     /// With `on`, the scene is drawn at this fraction of the surface's size, at most 1. Null: 1, or 2/3 on a surface
     /// of more than 4 million pixels, taken for a dense screen's, where it halves the frame (docs/plan.md, part 3).
     scale: ?f32 = null,
+    /// The share of that size `Quality.auto` keeps.
+    share: f32 = 1,
     /// Frames since the last cut: this frame's jitter is `offsets[index % 8]`. The self-test sets it after a cut.
     index: u32 = 0,
     /// Draws every frame alone, its projection moved by this many pixels instead of the next offset, for a
@@ -160,7 +162,7 @@ pub const Taa = struct {
     /// The scene's size for a surface of `out` pixels.
     pub fn sceneSize(self: *const Taa, out: [2]u32) [2]u32 {
         if (!self.on) return out;
-        const s = std.math.clamp(self.scale orelse @as(f32, if (@as(u64, out[0]) * out[1] > 4_000_000) 2.0 / 3.0 else 1), 0.01, 1);
+        const s = std.math.clamp(self.scale orelse self.share * @as(f32, if (@as(u64, out[0]) * out[1] > 4_000_000) 2.0 / 3.0 else 1), 0.01, 1);
         return .{ @max(1, @as(u32, @intFromFloat(@round(@as(f32, @floatFromInt(out[0])) * s)))), @max(1, @as(u32, @intFromFloat(@round(@as(f32, @floatFromInt(out[1])) * s)))) };
     }
 

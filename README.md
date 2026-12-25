@@ -95,6 +95,8 @@ Three more are off unless a game asks, and take no time until then: `.rooms` for
 
 One call to `app.setQuality` sizes everything that has a grain: how closely meshes follow their shape, the sea's own mesh, the live water's cells, foam and drops, and the cells and grains of snow and other loose ground. The meshes and the sea also follow the picture's pixels, so a larger picture gets finer ones without any setting.
 
+Without that call, or with `.auto`, the engine holds `app.frame_rate`, 60 a second unless the game says otherwise. When the graphics card is too slow for it, what is far is simplified first, little by little and never what is near; if that is not enough, the scene is drawn smaller, in three steps down to two thirds. It comes back in the opposite order ([src/render/steady.zig](src/render/steady.zig)).
+
 The quality also sets what light indoors may cost, through `app.renderer.gi.indoors`, whose parts a game can set by itself after `setQuality`:
 
 | | `ultra` | `high`, `balanced` | `native`, `fast` |

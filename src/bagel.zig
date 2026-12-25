@@ -8,6 +8,7 @@ const list_count = @import("render/renderer.zig").list_count;
 const mesh = @import("render/mesh.zig");
 const shared = @import("render/shared.zig");
 const shadow = @import("render/shadow.zig");
+const Steady = @import("render/steady.zig").Steady;
 const files = @import("render/files.zig");
 const scatter = @import("world/scatter.zig");
 pub const Scatter = struct { mesh: MeshId, rule: scatter.Rule };
@@ -265,7 +266,8 @@ const Slot = struct { mesh: MeshId, index: usize, previous: Instance, current: I
 
 pub const Upscaler = gpu.Upscaler;
 
-/// From the most to the least a frame may cost, but for `auto`, which picks the scene's size by the frame's time.
+/// From the most to the least a frame may cost, but for `auto`, which holds `App.frame_rate`: when the graphics card is too
+/// slow for it, first what is far is simplified, then the scene is drawn smaller (src/render/steady.zig).
 pub const Quality = enum { auto, ultra, native, high, balanced, fast };
 
 /// Engine state handed to the game's `init` and `update`. An entry point runs
@@ -367,6 +369,9 @@ pub const App = struct {
     /// Fixed output-independent presets. Apply after opening the world.
     pub fn setQuality(self: *App, quality: Quality) void {
         const taa = &self.renderer.taa;
+        self.steady = if (quality == .auto) .{} else null;
+        self.relax = 0;
+        taa.share = 1;
         taa.scale = switch (quality) {
             .auto => null,
             .ultra, .native => 1,
@@ -456,6 +461,12 @@ pub const App = struct {
     read: ?union(enum) { buffer: struct { gpu.Buffer, u64 }, texture: gpu.Texture } = null,
     /// Most error a drawn cluster may show, in pixels.
     error_px: f32 = 1,
+    /// How much more a metre of distance allows (`lod.View.relax`): what is close stays as fine, what is far is simplified.
+    relax: f32 = 0,
+    /// Frames a second that `Quality.auto` holds.
+    frame_rate: f32 = 60,
+    /// How it does; null for the other qualities.
+    steady: ?Steady = .{},
     /// Actual elapsed time for interactive rendering. Captures use the fixed default.
     frame_seconds: f64 = 1.0 / 60.0,
     /// The engine's allocator, also for the game's own use.
@@ -909,10 +920,19 @@ pub const App = struct {
         return self.stats;
     }
 
+    /// For the entry point, after a frame that took the graphics card `seconds`.
+    pub fn keepUp(self: *App, seconds: f64) void {
+        const s = if (self.steady) |*s| s else return;
+        s.frame(@floatCast(seconds), @floatCast(self.frame_seconds), 1 / self.frame_rate);
+        self.relax = s.relax;
+        self.renderer.taa.share = s.scale();
+    }
+
     fn view(self: *const App) View {
         const c = self.camera;
         var v: View = .tilted(self.renderer.device.size(), c.position, c.target, c.up, c.fov_y, c.near);
         v.lod.threshold_px = self.error_px;
+        v.lod.relax = self.relax;
         return v;
     }
 };

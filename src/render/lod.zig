@@ -20,6 +20,8 @@ pub const View = struct {
     proj_px: f32,
     /// Most error, in pixels, a drawn cluster may show.
     threshold_px: f32,
+    /// How much more of it each metre of distance allows: at 0.05 twice as much 20 m away, and at most four times.
+    relax: f32 = 0,
     /// Distances are clamped to at least this, the near plane's distance.
     near: f32,
 };
@@ -86,11 +88,16 @@ fn switchClass(view: View, mesh: baked.Mesh, far: Far, instance: Instance, d: f3
     return f;
 }
 
+/// How much more error may show `d` metres away. It never falls with distance, so a group is still replaced whole.
+pub fn relaxed(view: View, d: f32) f32 {
+    return 1 + @min(d * view.relax, 3);
+}
+
 /// `err` (mesh units) projected to pixels at the nearest point of `sphere` (mesh space) on `instance`.
 pub fn pixels(view: View, instance: Instance, sphere: [4]f32, err: f32) f32 {
     const centre = @as(math.Vec3, instance.position) + math.rotate(instance.rotation, sphere[0..3].*) * @as(math.Vec3, @splat(instance.scale));
     const d = @max(math.length(centre - view.eye) - sphere[3] * instance.scale, view.near);
-    return err * instance.scale * view.proj_px / d;
+    return err * instance.scale * view.proj_px / (d * relaxed(view, d));
 }
 
 /// Whether nothing replaces `cluster`'s group. Tested apart, as in the shader: `floatMax` times anything
@@ -189,7 +196,7 @@ pub fn countPairs(view: View, mesh: baked.Mesh, far: Far, bounds: []const Bounds
         // No cluster of this instance is nearer than this, so it bounds every projected error from above.
         const nearest = @max(math.length(centre - view.eye) - mesh.bounds[3] * instance.scale, view.near);
         for (mesh.clusters, bounds) |c, b| {
-            if (!terminal(c) and c.parent_error * instance.scale * view.proj_px / nearest <= view.threshold_px) break;
+            if (!terminal(c) and c.parent_error * instance.scale * view.proj_px / (nearest * relaxed(view, nearest)) <= view.threshold_px) break;
             pairs += @intFromBool(drawn(view, instance, c) and kept(view, instance, b));
         }
     }
@@ -364,8 +371,8 @@ test "early stop gives the same pairs as the full walk" {
     }
     const eye: math.Vec3 = .{ 0, 2, 0 };
     const vp = math.mul(math.perspective(std.math.pi / 3.0, 16.0 / 9.0, 0.1), math.lookAt(eye, .{ 1, 1, 0.3 }, .{ 0, 1, 0 }));
-    for ([_]f32{ 0.5, 1, 4, 30 }) |threshold| {
-        const view: View = .{ .planes = math.frustumPlanes(vp), .eye = eye, .proj_px = proj_px, .threshold_px = threshold, .near = 0.1 };
+    for ([_]f32{ 0.5, 1, 4, 30 }, [_]f32{ 0, 0.05, 0.05, 0 }) |threshold, relax| {
+        const view: View = .{ .planes = math.frustumPlanes(vp), .eye = eye, .proj_px = proj_px, .threshold_px = threshold, .relax = relax, .near = 0.1 };
         var full: u32 = 0;
         var visible: u32 = 0;
         for (instances.items) |inst| if (cull.visible(view.planes, mesh.bounds, inst)) {
