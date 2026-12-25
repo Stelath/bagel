@@ -532,10 +532,10 @@ pub const App = struct {
             std.log.warn("{s}: its finish is not drawn without {s} in the game's `use`", .{ mesh_name, package });
             break;
         };
-        // The build's own, which stays: a game may put a name together on its stack.
+        // The build's own, which stays: a game may put a name together on its stack. None for a file put there after the build.
         self.renderer.detail.items[self.renderer.meshes.items[id].baked].name = for (files.names) |n| {
             if (std.mem.eql(u8, n, mesh_name)) break n;
-        } else unreachable;
+        } else "";
         return id;
     }
 

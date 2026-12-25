@@ -68,7 +68,9 @@ struct Snowy : ISurface {
         if (snow <= 0) return;
         float3 even = normalize(lerp(s.normal, smooth, ground ? 0 : 0.75));
         // Wind ripples and grains.
-        even = normalize(even + bumps(p, 0.6, 0.10) + bumps(p, 0.17, 0.12) + bumps(p, 0.05, 0.12) + bumps(p, 0.016, 0.14) + bumps(p, 0.0045, 0.18));
+        // What is snow all through has its larger lumps in its shape.
+        float wide = lies >= 2 ? 0.2 : 1;
+        even = normalize(even + wide * (bumps(p, 0.6, 0.10) + bumps(p, 0.17, 0.12)) + bumps(p, 0.05, 0.12) + bumps(p, 0.016, 0.14) + bumps(p, 0.0045, 0.18));
         s.normal = normalize(lerp(s.normal, even, snow));
         s.base_color = lerp(s.base_color, float3(0.86, 0.885, 0.91), snow);
         s.roughness = lerp(s.roughness, 0.62, snow);

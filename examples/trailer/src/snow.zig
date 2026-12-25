@@ -674,11 +674,10 @@ pub fn rockGully(s: *Stage) !void {
         s.bounce = true;
         s.environment.atmosphere.mie_scattering = 30e-6;
         s.environment.ground_albedo = .{ 0.26, 0.33, 0.46 }; // the snow below lies in the shade too and throws back the sky's light alone
-        s.environment.grade.white = .{ 1.01, 1, 0.97 };
-        s.environment.grade.power = .{ 1.42, 1.22, 1.15 };
-        s.environment.grade.offset = @splat(0.008);
-        s.environment.grade.saturation = 1.18;
-        s.environment.exposure -= 1.35; // most of it lies in the shade, and the camera opens as the bright slope leaves its picture
+        // A bright sky, as the reel's camera took it, against snow in the shade.
+        s.environment.atmosphere.rayleigh_scattering = .{ 9e-6, 22e-6, 54e-6 };
+        s.environment.grade = .{ .white = .{ 0.79, 1, 1.35 }, .mix = .{ .{ 0.96, 0, 0.04 }, .{ -0.44, 1, 0.44 }, .{ -0.31, 0, 1.31 } }, .power = @splat(1.05), .saturation = 1.06 };
+        s.environment.exposure = 12.07; // most of it lies in the shade, and the camera opens as the bright slope leaves its picture
         s.move = struct {
             fn move(st: *Stage, t: f32) !void {
                 st.app.environment.exposure = st.environment.exposure + 0.6 * smooth(58, 24, t);
@@ -691,8 +690,8 @@ pub fn rockGully(s: *Stage) !void {
             _ = try s.use(name, .ground, .{ .position = fir[0], .scale = fir[1][0], .rotation = turned(fir[1][1], 0, 0) });
         };
         const rock = (try s.model("crack")).?;
-        for (0..2) |m| try s.app.setFinish(rock, @intCast(m), .{ .specular = 0.6 });
-        try s.app.setFinish(rock, 2, all_snow);
+        for (0..3) |m| try s.app.setFinish(rock, @intCast(m), .{ .specular = 0.6 });
+        try s.app.setFinish(rock, 3, all_snow);
         return;
     }
     if (spot) |there| {

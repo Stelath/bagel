@@ -1,6 +1,6 @@
 //! A film of seventy-odd short shots, each a small scene of its own, played live (README.md). Space stops and starts it,
 //! the arrows go a shot back or on; `--view N` is shot N, from 1000 on the film's frame N - 1000, `--film FRAME` starts there and steps a frame a picture,
-//! with `--run-up N` after N pictures of the way there, in which snow gets into the air.
+//! with `--run-up N` after N pictures of the way there, in which snow gets into the air. `--set NAME=VALUE,…` tries values of a shot's light (`sets`).
 const std = @import("std");
 const bagel = @import("bagel");
 const shots = @import("shots.zig");
@@ -26,10 +26,51 @@ var kept: [2]std.heap.ArenaAllocator = @splat(.init(std.heap.page_allocator));
 var next: usize = 0;
 const turns align(4) = @embedFile("turns").*;
 
+/// Set by `--set grade.power.2=0.9,sun_illuminance=9e4`: values of a shot's environment to try without a build.
+var sets: []const u8 = "";
+
+fn set(target: anytype, path: []const u8, value: f32) !void {
+    const T = @TypeOf(target.*);
+    const dot = std.mem.indexOfScalar(u8, path, '.') orelse path.len;
+    const rest = path[@min(dot + 1, path.len)..];
+    switch (@typeInfo(T)) {
+        .float => target.* = value,
+        .array => |a| {
+            const i = try std.fmt.parseInt(usize, path[0..dot], 10);
+            if (i >= a.len) return error.NoSuchValue;
+            try set(&target[i], rest, value);
+        },
+        .vector => |v| {
+            var all: [v.len]v.child = target.*;
+            try set(&all, path, value);
+            target.* = all;
+        },
+        .@"struct" => |t| inline for (t.field_names) |f| {
+            if (std.mem.eql(u8, f, path[0..dot])) return set(&@field(target, f), rest, value);
+        } else return error.NoSuchValue,
+        else => return error.NoSuchValue,
+    }
+}
+
+test set {
+    var e: bagel.Environment = .{};
+    try set(&e, "grade.power.2", 0.5);
+    try set(&e, "atmosphere.rayleigh_scattering.0", 2);
+    try set(&e, "exposure", 9);
+    try std.testing.expectEqual([3]f32{ 1, 1, 0.5 }, e.grade.power);
+    try std.testing.expectEqual(2, e.atmosphere.rayleigh_scattering[0]);
+    try std.testing.expectEqual(9, e.exposure);
+    try std.testing.expectError(error.NoSuchValue, set(&e, "grade.none", 1));
+}
+
 /// Called by the entry point for an option that is not the engine's own.
 pub fn option(name: []const u8, value: []const u8) !bool {
     if (std.mem.eql(u8, name, "--run-up")) {
         early = try std.fmt.parseFloat(f32, value);
+        return true;
+    }
+    if (std.mem.eql(u8, name, "--set")) {
+        sets = value;
         return true;
     }
     if (!std.mem.eql(u8, name, "--film")) return false;
@@ -117,6 +158,11 @@ fn build(app: *bagel.App, i: usize) !*Stage {
     s.environment.grade.saturation = 1.1;
     app.renderer.shadows.reach.near = 12;
     try shot.build(s);
+    var all = std.mem.tokenizeScalar(u8, sets, ',');
+    while (all.next()) |one| {
+        const is = std.mem.indexOfScalar(u8, one, '=') orelse return error.NoSuchValue;
+        try set(&s.environment, one[0..is], try std.fmt.parseFloat(f32, one[is + 1 ..]));
+    }
     s.environment.lens.shutter = camera.shutter(s.environment.exposure);
     return s;
 }

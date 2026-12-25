@@ -204,6 +204,8 @@ POSES = dict(
     cycle_back=(((22, 12, 10), 30, (0, 0.57, 1.00)), CYCLE),
     cycle_up=(((30, 15, 13), 42, (0, 0.26, 1.01)), CYCLE),
     cycle_tee=(((20, 10, 8), 26, (0, 0.32, 1.02)), CYCLE),
+    # Sat in a sled that is towed, his feet up in its nose, both hands on the bar at the end of the rope; the snow under his seat at 0.
+    sled_sat=(((-14, 13, 13), 14, (0, 0.05, 0.17)), dict(bars=((0.130, -0.79, 0.64), (1, 0, 0)), radius=0.014, pegs=((0.055, -0.95, 0.36), (-0.055, -0.95, 0.36)), toes=-1.15, elbow=(0.7, 0.5, -0.5), knee=(0.30, -0.2, 1))),
     # He sits on the frame before the man and holds on to the bars' middle.
     child=(((10, 8, 6), 14, (0, -0.05, 0.77)), dict(bars=((0.125, -0.40, 1.034), (1, 0.05, 0.02)), radius=0.0150, pegs=((0.10, -0.22, 0.50), (-0.10, -0.22, 0.50)), knee=(0.7, -1, 0.3))))
 DOWN, HIP, HELD = ((0.20, 0.05, -0.97), (0.05, -0.28, -0.95)), ((0.62, 0.30, -0.72), (-0.68, -0.42, -0.50)), ((0.42, -0.62, 0.66), (-0.05, -0.30, 0.95))
@@ -220,7 +222,7 @@ STANDING = dict(stand_down=(DOWN, DOWN, 8.0), stand_hip=(HIP, DOWN, -14.0), stan
 if __name__ == '__main__':
     bare = 'bare' in G.ONLY  # no clothes: a look at the poses
     for job in [n for n in G.ONLY if n != 'bare'] or [n for n in POSES if n != 'child'] + list(STANDING) + list(FREE):
-        body, bike = POSES[job] if job in POSES else (None, dict(radius=0.021)); pose, off = astride(*body, toes=0.05, **bike) if body else free(*FREE[job]) if job in FREE else upright(*STANDING[job]); print(job, 'eyes', (B.frames(pose)['head'][:, :3] @ EYES + B.frames(pose)['head'][:, 3] + off).round(3), flush=True)
+        body, bike = POSES[job] if job in POSES else (None, dict(radius=0.021)); pose, off = astride(*body, **dict(toes=0.05) | bike) if body else free(*FREE[job]) if job in FREE else upright(*STANDING[job]); print(job, 'eyes', (B.frames(pose)['head'][:, :3] @ EYES + B.frames(pose)['head'][:, 3] + off).round(3), flush=True)
         # Arms crossed, he holds on to the straps of his harness.
         if job == 'hung':
             for side, s in (('L', 1), ('R', -1)): pose = holding(pose, side, (-0.075 * s, -0.215 - 0.035 * (s < 0), 1.355 - 0.03 * s), (0, -0.1, -1), 0.012, (0.8 * s, -0.1, -0.6), 0)
