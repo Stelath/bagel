@@ -21,8 +21,9 @@ float spray(float3 p,float3 drift) {
     float body=saturate(2.6*light.SampleLevel(linearClamp,uv,0).x);
     if(body<0.01) return 0;
     float3 q=p+drift;
-    float lumps=0.76*billow(q/61)+0.24*billow(q.zxy/23);
-    return saturate((body-0.7*(1-lumps))/0.8);
+    float lumps=0.85*billow(q/61)+0.15*billow(q.zxy/23);
+    // Rolls in a haze that thins out far beyond them.
+    return lerp(body*body,saturate((body-0.7*(1-lumps))/0.8),0.65);
 }
 
 [shader("vertex")]
@@ -49,6 +50,10 @@ float4 fs_main(float4 screen:SV_Position):SV_Target {
     float3 drift=float3(-0.82,3.8,0.57)*b.pool.z;
     // From all about: the sky, and what the pool and the falls throw back of the sun.
     float3 sunlight=sky.sun_illuminance.rgb/PI, ambient=1.15*skyIrradiance(float3(0,1,0))/PI+float3(0.02,0.05,0.05)*sunlight;
+    // Drops throw light on mostly ahead: the bank is brightest towards the sun, the less so the more often it was thrown.
+    float towards=dot(ray,b.sun.xyz);
+    float4 bend=float4(0.6,0.3,0.15,0.07);
+    float4 phase=min((1-bend*bend)/pow(1+bend*bend-2*bend*towards,1.5),3);
     [loop] for(float distance=j*step;distance<end && tr>0.01;distance+=step) {
         float3 p=origin+distance*ray;
         float here=spray(p,drift);
@@ -60,7 +65,7 @@ float4 fs_main(float4 screen:SV_Position):SV_Target {
         float3 lit=0;
         float share=0.26, through=1;
         [unroll] for(int k=0;k<4;k++) {
-            lit+=share*(sunlight*exp(-through*shade)+ambient*exp(-through*above));
+            lit+=share*(phase[k]*sunlight*exp(-through*shade)+ambient*exp(-through*above));
             // Spray takes next to nothing of the light it throws on, so that much of it comes through a deep bank.
             share*=0.6; through*=0.35;
         }
@@ -68,9 +73,8 @@ float4 fs_main(float4 screen:SV_Position):SV_Target {
         total+=tr*alpha*lit;
         tr*=1-alpha;
     }
-    // Diffuse spray carried clear of the ring still veils distant reflections.
-    float low=saturate(-ray.y)*min(end,100);
-    float veil=1-exp(-0.003*low);
+    // Fine spray carried clear of the bank hangs over all of it, thinner upwards.
+    float veil=1-exp(-0.0015*min(end,250)*exp(-9*max(ray.y,0)));
     total+=tr*veil*(0.1*sunlight+ambient);
     return float4(total,tr*(1-veil));
 }

@@ -53,15 +53,16 @@ float filled(float3 q) {
 /// 8 m/s: what left the lip together stays together, so a lump is drawn out as it speeds up.
 float lumps(float3 q,float size,float tall) {
     float age=fallen(q);
-    return billow(float3(q.x,(b.pool.z-age)*8/tall,q.z-b.pool.y*age)/size);
+    // Slow across the sheet, so that a lump stays itself while the water about it stirs.
+    return billow(float3(q.x,(b.pool.z-age)*8/tall,0.35*(q.z-b.pool.y*age))/size);
 }
 
 /// The water's density at `q`, its surface pushed out and hollowed by the lumps it falls in, the more the longer it
 /// has fallen; `lump` is how far out of the hollows it is, 0 to 1.
 float dense(float3 q,out float lump) {
     float worn=smoothstep(0.1,1.5,fallen(q));
-    lump=saturate(0.5+1.6*(0.36*lumps(q,11,2.6)+0.36*lumps(q,4.1,3.4)+(fine>0 ? 0.28*lerp(0.5,lumps(q,1.35,4),fine) : 0.14)-0.5));
-    float full=filled(q-float3(0,0,lerp(0.6,3.2,worn)*(lump-0.7)));
+    lump=saturate(0.5+1.6*(0.26*lumps(q,11,2)+0.42*lumps(q,4.1,2)+(fine>0 ? 0.32*lerp(0.5,lumps(q,1.35,2),fine) : 0.16)-0.5));
+    float full=filled(q-float3(0,0,lerp(0.4,1.7,worn)*(lump-0.7)));
     return saturate((full-lerp(0.1,0.5,worn)*(1-lump))/0.5);
 }
 
@@ -84,7 +85,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     float seen=0, tr=1, lump, other, air=0;
     float3 total=0;
     // The sky's half of what is about, and what the bright mist and the fall across the pool throw back.
-    float3 sunlight=sky.sun_illuminance.rgb/PI, skylight=0.42*skyIrradiance(float3(0,1,0))/PI+0.05*sunlight;
+    float3 sunlight=sky.sun_illuminance.rgb/PI, skylight=0.3*skyIrradiance(float3(0,1,0))/PI+0.08*sunlight;
     t+=max(0.07,0.004*t)*frac(52.982*frac(dot(float2(c),float2(0.06711,0.00584)))+0.618*(view.frame&63));
     [loop] for(int i=0;i<160 && t<end && tr>0.02;i++) {
         float3 p=origin+t*ray;
@@ -117,12 +118,12 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         float shade=0.6*towards+1.3*dense(q+1.5*light,other)+2.5*dense(q+4*light,other);
         // Below the crest the ground behind it stands before a sun on that side.
         float over=q.z-light.z/min(light.y,-0.02)*max(q.y,0);
-        float3 sunny=sunlight*smoothstep(-0.03,0.03,over/b.rim.z)*(0.34*facing*exp(-1.1*shade)+0.16*exp(-0.2*shade));
+        float3 sunny=sunlight*smoothstep(-0.01,0.01,over/b.rim.z)*(0.34*facing*exp(-1.1*shade)+0.16*exp(-0.2*shade));
         // The open sky is on its pool's side only.
         float open=exp(-1.1*dense(q+float3(0,-0.5,0.7),other)-1.3*dense(q+float3(0,-1,2),other)-dense(q+float3(0,-1.5,4.5),other));
         open*=lerp(0.3,1,smoothstep(0.2,0.65,lump));
         // Out of a hollow light has been thrown on more often, and keeps more of the water's colour.
-        float3 keeps=lerp(CLEAR,WHITE,smoothstep(0.1,1.5,0.85*fallen(q)-0.1+1.8*(lump-0.5)+2*shelf(noise,wrap,q.x).y));
+        float3 keeps=lerp(CLEAR,WHITE,smoothstep(0.1,1.5,0.85*fallen(q)-0.1+1.8*(lump-0.5)+2*shelf(noise,wrap,q.x).y*exp(-1.5*fallen(q))));
         float3 lit=pow(keeps,1+1.2*(1-open*facing))*(sunny+skylight*(0.3+0.7*open));
         float alpha=1-exp(-THICK*here*step);
         total+=tr*alpha*lit;

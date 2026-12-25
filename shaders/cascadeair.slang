@@ -45,9 +45,9 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     // Spray stands before the fall as a bank, highest at the head of the bend, where the fall throws up spray from three
     // sides, and thins out over the pool. The grid carries it on, and what lands replenishes it.
     float4 roll=eddy(noise,wrap,0.024*q+0.3*n.yzw);
-    float away=saturate((d+6+18*roll.w)/105);
-    float top=high*(lerp(0.5,1.1,smoothstep(0.35,0.95,-dir.y))+0.30*roll.x+0.10*n.x)*(1-away*away);
-    float source=0.33*(1-0.5*away)*wall*smoothstep(0,0.7,1-max(h,0)/max(top,1))*smoothstep(-9,-2,d)*(1-smoothstep(0.45,1,away));
+    float away=saturate((d+6+24*roll.w)/125);
+    float top=high*(lerp(0.75,1.12,smoothstep(0,0.6,-dir.y))+0.30*roll.x+0.10*n.x)*(1-away*away);
+    float source=0.33*(1-0.5*away)*wall*smoothstep(0,1,1-max(h,0)/max(top,1))*smoothstep(-9,-2,d)*(1-smoothstep(0.5,1,away));
     source=max(source,0.3*hit*smoothstep(0,5,10+6*m.y-h));
     if(c.y<4) {
         float2 turn=dir*(c.y<2 ? 3 : -3)*exp(-0.006*d*d);
