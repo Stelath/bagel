@@ -1,5 +1,6 @@
 //! The self-test's check of grains that other shaders bear and take up again (shaders/grainprobe.slang): a square of clods laid
 //! in `Grains.births` falls a metre onto a slab, and each must come to rest once, in `Grains.landings`, under where it was.
+//! Bounced light is off, and no pixel may be black for it while they fall through dust.
 
 const std = @import("std");
 const gpu = @import("../gpu.zig");
@@ -7,6 +8,8 @@ const render = @import("renderer.zig");
 
 const clods = 20 * 20;
 const frames = 90;
+/// The frame looked at, all of them in the air.
+const falling = 20;
 
 pub const GrainTest = struct {
     device: *gpu.Device,
@@ -17,6 +20,7 @@ pub const GrainTest = struct {
     take_group: gpu.BindGroup,
     found: gpu.Buffer,
     drawn: u32 = 0,
+    black: ?u32 = null,
 
     pub fn init(d: *gpu.Device) !GrainTest {
         var r = try render.Renderer.init(d);
@@ -24,7 +28,10 @@ pub const GrainTest = struct {
         r.gi.enabled = false;
         r.meter.on = false;
         // Heavy as they are made to be, the slab stops them dead.
-        try r.drawGrains(&.{.{ .count = 1024, .colour = @splat(0.9), .density = 900, .bounce = 0, .friction = 1 }});
+        try r.drawGrains(&.{
+            .{ .count = 1024, .colour = @splat(0.9), .density = 900, .bounce = 0, .friction = 1 },
+            .{ .count = 1024, .colour = @splat(0.9), .density = 900, .many = 16000, .apart = .{ 0.015, 0.06 }, .flies = 0.5 },
+        });
         const g = &r.grains.?;
         g.setSolids(&.{.{ .at = .{ 0, -0.5, 0 }, .half = .{ 4, 0.5, 4 } }});
         g.fed = true;
@@ -52,17 +59,26 @@ pub const GrainTest = struct {
         const d = self.device;
         var f = try d.beginFrame() orelse return null;
         defer f.present();
+        if (self.drawn == falling and self.black == null) {
+            const pixels = d.readback() orelse return null;
+            var black: u32 = 0;
+            var i: usize = 0;
+            while (i < pixels.len) : (i += 4) black += @intFromBool(std.mem.allEqual(u8, pixels[i..][0..3], 0));
+            self.black = black;
+        }
         if (self.drawn == frames) {
             const got = std.mem.bytesToValue([2]u32, (d.readback() orelse return null)[0..8]);
-            const pass = got[0] == clods and got[1] == clods;
-            std.log.info("self-test grains: of {d} clods laid in births {d} came to rest in landings, {d} under where they were: {s}", .{ clods, got[0], got[1], if (pass) "pass" else "FAIL" });
+            const pass = got[0] == clods and got[1] == clods and self.black.? == 0;
+            std.log.info("self-test grains: of {d} clods laid in births {d} came to rest in landings, {d} under where they were; {d} pixels black without bounced light: {s}", .{ clods, got[0], got[1], self.black.?, if (pass) "pass" else "FAIL" });
             return pass;
         }
+        if (self.drawn == falling / 2) self.renderer.grains.?.throw(.{ .kind = 1, .count = 200, .at = .{ 0, 1.5, 0 }, .round = 0.5, .size = .{ 0.0001, 0.0002 } });
         // The first frame has no depth yet, and moves nothing.
         if (self.drawn == 2) run(&f, self.ask, self.ask_group, std.math.divCeil(u32, clods, 64) catch unreachable);
         try self.renderer.render(allocator, &f, .init(d.size(), .{ 0, 3, -6 }, .{ 0, 0, 0 }, std.math.pi / 3.0, 0.1), .{ .weather = .{ .wind_speed = 0 } });
         run(&f, self.take, self.take_group, 16);
         self.drawn += 1;
+        if (self.drawn == falling) f.readPixels();
         if (self.drawn == frames) f.readBuffer(self.found, 0, 8);
         return null;
     }

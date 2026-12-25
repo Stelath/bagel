@@ -100,7 +100,7 @@ const quad_px = 2.4;
 const levels = 11;
 /// Of a cell, the narrowest quad: the surface runs smoothly from cell to cell, and steep walls show the quads.
 const finest = 0.25;
-const max_nodes = 4096;
+const max_nodes = 16384;
 
 /// A square drawn: its first corner, metres between vertices, how far off the next coarser takes over.
 const Node = [4]f32;
