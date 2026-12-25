@@ -1,8 +1,8 @@
 // Clustered LOD selection over the geometry stream, with culling, in two passes (Haar and Aaltonen 2015; Nanite).
 // Pass one (cs_first, one thread per baked instance) keeps for pass two what fails last frame's depth pyramid, and
 // sorts the rest by distance (`farClass`): near instances go to the walk list, far ones to the far entries, those
-// in the band between to both. cs_walk then has WALK_LANES threads per instance of the walk list, each walking every
-// WALK_LANES-th of its clusters, so a near instance's long walk is shared: each cluster its level of detail picks
+// in the band between to both. cs_walk then has WALK_LANES threads per entry of the walk list, one for each of
+// an instance's `walkParts`, each walking its even share of the clusters, so a near instance's long walk is shared: each cluster its level of detail picks
 // that passes the frustum, faces the eye and was not hidden either is appended to the pair list of its material's
 // kind (see `listOf`). What last frame's pyramid hid, instances and clusters, is kept for pass two (cs_second),
 // which runs once this frame's pass-one geometry, voxels and the terrain are drawn and built into a new pyramid,
@@ -22,9 +22,9 @@ StructuredBuffer<uint> instance_meshes; // the mesh of each instance, and whethe
 StructuredBuffer<BakedMesh> meshes;
 RWStructuredBuffer<Counts> counts;
 StructuredBuffer<float> pyramid; // every level of `occlusion`'s, in turn
-// `view.instance_total` words each: the instances pass one left for pass two; the walk list (instance, dither
-// above CLUSTER_MASK); the far entries, pass one's then pass two's (instance, slot from SLOT_BIT). Then the pairs left
-// for pass two, two words each (as `Pair`), at most four lists' worth.
+// `view.instance_total` words each: the instances pass one left for pass two; the far entries, pass one's then pass
+// two's (instance, slot from SLOT_BIT). Then the pairs left for pass two, two words each (as `Pair`), at most four lists'
+// worth. Then the walk list (instance, part from SLOT_BIT, dither above CLUSTER_MASK).
 RWStructuredBuffer<uint> retest;
 StructuredBuffer<Selectable> clusters;
 RWStructuredBuffer<Pair> draws; // four lists of `view.stride` pairs
@@ -146,9 +146,13 @@ void emit(uint instance, uint c, Selectable cl, uint dither, bool first) {
     counts[0].lists[args].triangles.add(cl.triangles);
 }
 
-/// Selects `inst`'s clusters `lane`, `lane + WALK_LANES` and so on, and draws those that pass. In pass one a cluster
+uint walkList() {
+    return 2 * view.instance_total + 8 * view.stride;
+}
+
+/// Selects `inst`'s clusters `lane`, `lane + lanes` and so on, and draws those that pass. In pass one a cluster
 /// last frame's pyramid hides is left for pass two, or drawn now if pass two has no room for it.
-void walk(uint index, uint lane, Instance inst, BakedMesh mesh, float3 centre, float radius, uint dither, bool first) {
+void walk(uint index, uint lane, uint lanes, Instance inst, BakedMesh mesh, float3 centre, float radius, uint dither, bool first) {
     // No cluster of this instance is nearer than this, so it bounds every projected error from above. Clusters
     // are sorted by parent error, every lane's share too, so a lane stops at its first cluster under the bound.
     float nearest = max(length(centre - view.eye.xyz) - radius, view.near);
@@ -156,7 +160,7 @@ void walk(uint index, uint lane, Instance inst, BakedMesh mesh, float3 centre, f
     WindAt a = windOf(inst, mesh);
     wind_tilt = a.s * (mesh.wind.x + mesh.wind.y) * TILT_BEND + a.s * (mesh.wind.z * TILT_BRANCH + mesh.wind.w * 0.28);
 #endif
-    for (uint c = mesh.cluster_base + lane; c < mesh.cluster_base + mesh.cluster_count; c += WALK_LANES) {
+    for (uint c = mesh.cluster_base + lane; c < mesh.cluster_base + mesh.cluster_count; c += lanes) {
         Selectable cl = clusters[c];
         // Tested apart: FLT_MAX times anything overflows, and WGSL lets implementations assume no infinities.
         bool terminal = cl.parent_error >= FLT_MAX;
@@ -177,8 +181,8 @@ void walk(uint index, uint lane, Instance inst, BakedMesh mesh, float3 centre, f
             if (!first) continue;
             uint slot = counts[0].retest_pairs.add(1);
             if (slot < 4 * view.stride) {
-                retest[3 * view.instance_total + 2 * slot] = index;
-                retest[3 * view.instance_total + 2 * slot + 1] = c | dither << 28;
+                retest[2 * view.instance_total + 2 * slot] = index;
+                retest[2 * view.instance_total + 2 * slot + 1] = c | dither << 28;
                 continue;
             }
         }
@@ -190,7 +194,7 @@ void walk(uint index, uint lane, Instance inst, BakedMesh mesh, float3 centre, f
 void appendFar(uint index, BakedMesh mesh, FarClass f, bool first) {
     uint slot = 2 * (mesh.far_base + f.level) + (f.dither != 0 ? 1 : 0);
     uint k = first ? counts[0].far_first.add(1) : counts[0].far_first.load() + counts[0].far_second.add(1);
-    retest[2 * view.instance_total + k] = index | slot << SLOT_BIT;
+    retest[view.instance_total + k] = index | slot << SLOT_BIT;
     counts[0].far[(first ? 0 : FAR_SLOTS) + slot].draw.instance_count.add(1);
 }
 
@@ -222,7 +226,9 @@ void cs_first(uint3 id : SV_DispatchThreadID) {
     FarClass f = farClass(view, mesh, inst.scale, d);
     if (mesh.switch_px >= 0) f = handOver(view, f, d);
     if (f.voxels) appendFar(index, mesh, f, true);
-    if (f.clusters) retest[view.instance_total + counts[0].walk_instances.add(1)] = index | f.dither << 28;
+    if (!f.clusters) return;
+    for (uint part = walkParts(mesh.cluster_count); part-- > 0;)
+        retest[walkList() + counts[0].walk_instances.add(1)] = index | part << SLOT_BIT | f.dither << 28;
 }
 
 [shader("compute")]
@@ -230,13 +236,14 @@ void cs_first(uint3 id : SV_DispatchThreadID) {
 void cs_walk(uint3 id : SV_DispatchThreadID) {
     uint n = counts[0].walk_instances.load() * WALK_LANES;
     for (uint i = id.x; i < n; i += view.walk_threads) {
-        uint entry = retest[view.instance_total + i / WALK_LANES];
+        uint entry = retest[walkList() + i / WALK_LANES];
         uint index = entry & INSTANCE_MASK;
         BakedMesh mesh = meshes[meshOf(instance_meshes[index])];
         Instance inst = instances[index];
         float3 centre = inst.position + rotate(inst.rotation, mesh.bounds.xyz) * inst.scale;
         float radius = mesh.bounds.w * inst.scale;
-        walk(index, i % WALK_LANES, inst, mesh, centre, radius + view.wind.field.w, entry >> 28, true);
+        uint part = (entry & CLUSTER_MASK) >> SLOT_BIT;
+        walk(index, part * WALK_LANES + i % WALK_LANES, walkParts(mesh.cluster_count) * WALK_LANES, inst, mesh, centre, radius + view.wind.field.w, entry >> 28, true);
     }
 }
 
@@ -259,12 +266,13 @@ void cs_second(uint3 id : SV_DispatchThreadID) {
         FarClass f = farClass(view, mesh, inst.scale, d);
         if (mesh.switch_px >= 0) f = handOver(view, f, d);
         if (f.voxels && i % WALK_LANES == 0) appendFar(index, mesh, f, false);
-        if (f.clusters) walk(index, i % WALK_LANES, inst, mesh, centre, radius, f.dither, false);
+        // shortcut: a large mesh that was wholly hidden is walked whole by WALK_LANES, in parts when that shows in a frame.
+        if (f.clusters) walk(index, i % WALK_LANES, WALK_LANES, inst, mesh, centre, radius, f.dither, false);
     }
     uint m = min(counts[0].retest_pairs.load(), 4 * view.stride);
     for (uint i = id.x; i < m; i += RETEST_THREADS) {
-        uint instance = retest[3 * view.instance_total + 2 * i];
-        uint c = retest[3 * view.instance_total + 2 * i + 1];
+        uint instance = retest[2 * view.instance_total + 2 * i];
+        uint c = retest[2 * view.instance_total + 2 * i + 1];
         Selectable cl = clusters[c & CLUSTER_MASK];
         Instance inst = instances[instance];
         float3 sc = inst.position + rotate(inst.rotation, cl.sphere.xyz) * inst.scale;
