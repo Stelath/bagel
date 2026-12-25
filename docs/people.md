@@ -46,14 +46,14 @@ In the game it is a mesh like any other: `try app.addBakedMesh("someone")`.
 
 - **Skin** is coloured by its two pigments, so a darker or a flushed one keeps its unevenness. Its light is gathered from around each pixel as far as skin carries it, red the furthest, by a pass of its own: 1.0 millimetre for red on average, 0.35 for green and 0.18 for blue. It does not cross a fold. It shines in two lobes, as wide close up and from afar as they were measured, so that pores and drops of oil sparkle near and spread to a gloss far off. Ears and the wings of the nose let the sun through.
 - **Folds** the model is too coarse for are cut into the shape after it: lids, lips, nostrils, the corners of the mouth, the jaw. How much of the sky each place sees is traced once and kept in the blue channel of the roughness texture, where other materials keep metal. It darkens creases that shadow maps are too coarse for.
-- **Hair** is thin ribbons lit along their length: mirrored on the outside, through the hair, and back from its far side. Anti-aliasing averages it with its neighbours while it moves, so that strands finer than a pixel do not flicker.
-- **Eyes** have a wet coat over an iris that lies flat behind it. Indoors they mirror one soft light from the side the room is brightest.
+- **Hair** is thin ribbons lit along their length: mirrored on the outside, through the hair, and back from its far side. How many hairs lie about each place, each way, is counted once when the mesh is loaded, so hair is dark at its roots and lets more light through the fairer it is. Anti-aliasing averages it with its neighbours while it moves, so that strands finer than a pixel do not flicker.
+- **Eyes** have a wet coat over an iris that lies flat behind it. Out of doors they mirror the sky and the sun, indoors one soft light from the side the room is brightest. Tears stand along the lower lid.
 
 ## Limits
 
 - Hair is finer than a pixel at a metre. A little shimmer is left at its outline when a head turns, and it is softer moving than still.
 - Without ray tracing, bounced light indoors is kept in cells about as large as a hand. A face shows their edges as faint patches.
 - The shade of the lids is painted into the eye, so an eye cannot look about yet.
-- Hair is short: up to 12 centimetres, all of one cut, clipped to stubble at the ears and the nape. It shades itself too little, so it can look like a cap.
+- Hair is short: up to 12 centimetres, all of one cut, clipped to stubble at the ears and the nape. It stays as it is in the wind.
 
 [examples/people](../examples/people/README.md) shows somebody by day and in a room.
