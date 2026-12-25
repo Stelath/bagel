@@ -73,7 +73,7 @@ pub fn growth(uv: Spot, wobble: f32) Growth {
         on = smooth(1.15, 0.45, @abs(off) + wobble * 120) * smooth(0.024, 0.036, p[0]);
     };
     return .{
-        .scalp = smooth(-0.004, 0.010, inside(&scalp, p) * image_metres + wobble),
+        .scalp = smooth(-0.004, 0.017, inside(&scalp, p) * image_metres + wobble),
         .beard = smooth(-0.004, 0.012, inside(&beard, p) * image_metres + wobble),
         .brow = on,
     };
@@ -129,7 +129,7 @@ fn creased(p: Spot, q: V, age: f32, seed: u32) f32 {
         }
         const x = best * image_metres / l.wide;
         const fades = smooth(0, 0.2, at) * smooth(1, 0.75, at) * (0.65 + 0.5 * noise(q * splat(70), seed + 9 + @as(u32, @intCast(i))));
-        sum += 0.6 * l.deep * much * @max(fades, 0) * (@exp(-x * x) - 0.35 * @exp(-(x - 2.2) * (x - 2.2)));
+        sum += 0.4 * l.deep * much * @max(fades, 0) * (@exp(-x * x) - 0.1 * @exp(-(x - 2.2) * (x - 2.2)));
     }
     return sum;
 }
@@ -174,7 +174,7 @@ pub const Painter = struct {
         // Pores: open on the nose and beside it, fewer and finer to the sides, none on lips and lids.
         const soft = std.math.clamp(orbit + lip, 0, 1);
         const wing = if (s.head) @exp(-square((face[0] - 0.075) / 0.045) - square((face[1] - 0.44) / 0.045)) else 0;
-        const open = std.math.clamp(0.30 + 0.75 * nose + 0.65 * wing + 0.25 * cheek + 0.25 * chin + 0.18 * forehead - 0.45 * ear, 0, 1.2) * (1 - 0.9 * soft) * s.look.skin.pores;
+        const open = std.math.clamp(0.42 + 0.63 * nose + 0.55 * wing + 0.35 * cheek + 0.25 * chin + 0.18 * forehead - 0.45 * ear, 0, 1.2) * (1 - 0.9 * soft) * s.look.skin.pores;
         const pore = vec.cells(q * splat(1.0 / 0.00115), seed + 20);
         const wide = 0.13 + 0.16 * open * (0.5 + pore.id);
         const hole = smooth(wide * 1.5, wide * 0.35, pore.near) * smooth(0.12, 0.5, open * (0.45 + 0.9 * pore.id));
@@ -186,8 +186,8 @@ pub const Painter = struct {
         const fold = smooth(0.12, 0.0, coarse.next - coarse.near);
         const bumps = noise(q * splat(420), seed + 23);
         const swell = noise(q * splat(160), seed + 24);
-        var height: f32 = -0.000085 * open * hole - 0.000014 * (1 - lip) * furrow - 0.000012 * (1 - lip) * (0.5 + age / 60) * fold;
-        height += 0.000013 * bumps * (1 - 0.5 * lip) + 0.000045 * swell * (1 - 0.6 * soft) * (0.6 + 0.6 * cheek + 0.5 * chin);
+        var height: f32 = -0.00013 * open * hole - 0.000026 * (1 - lip) * furrow - 0.000022 * (1 - lip) * (0.5 + age / 60) * fold;
+        height += 0.000022 * bumps * (1 - 0.5 * lip) + 0.000045 * swell * (1 - 0.6 * soft) * (0.6 + 0.6 * cheek + 0.5 * chin);
         // Lips fold up and down, all along them.
         const pleat = noise(.{ q[0] * 820, q[1] * 120, q[2] * 150 }, seed + 25);
         const fine_pleat = noise(.{ q[0] * 1900, q[1] * 260, q[2] * 300 }, seed + 26);

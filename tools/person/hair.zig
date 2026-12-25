@@ -122,7 +122,7 @@ pub const Grower = struct {
     pub fn head(g: Grower) !void {
         try g.strew(700_000, struct {
             fn f(x: skin.Growth) f32 {
-                return x.scalp;
+                return x.scalp * (0.4 + 0.6 * x.scalp);
             }
         }.f, onHead);
         if (g.look.hair.beard > 0) try g.strew(320_000 * g.look.hair.beard, struct {
@@ -142,7 +142,7 @@ pub const Grower = struct {
         const seed: u32 = @truncate(g.look.seed +% 900);
         const whorl = V{ 0.012, 0.088, -0.135 };
         const top = smooth(0.035, 0.085, q[1]);
-        const lock = vec.cells(q * splat(1.0 / 0.0075), seed);
+        const lock = vec.cells(q * splat(1.0 / 0.010), seed);
         const long = g.look.hair.length * std.math.lerp(g.look.hair.sides, 1, top) * (0.72 + 0.4 * g.luck.float(f32)) * (0.45 + 0.55 * much) * (0.85 + 0.3 * lock.id);
         // Away from the crown: forward on top and a little to one side, down and back at the sides.
         const sway = V{ vec.noise(q * splat(34), seed + 1), vec.noise(q * splat(34), seed + 2), vec.noise(q * splat(34), seed + 3) };
@@ -161,7 +161,7 @@ pub const Grower = struct {
             dir = vec.unit(vec.unit(p.* - before) + way * splat(0.28) + V{ 0, -0.1 - 3 * step, 0 } + sway * splat(0.1));
         }
         // Locks: neighbours end nearer to each other than they begin.
-        const pull = (lock.at * splat(0.0075) - q) * splat(0.62 * g.luck.float(f32) + 0.12);
+        const pull = (lock.at * splat(0.010) - q) * splat(0.6 * g.luck.float(f32) + 0.22);
         const flat = pull - x.n * splat(vec.dot(pull, x.n));
         for (points[1..], 1..) |*p, i| {
             const t = @as(f32, @floatFromInt(i)) / (points.len - 1);
@@ -223,7 +223,7 @@ pub const Grower = struct {
                     const t = @as(f32, @floatFromInt(k)) / (points.len - 1);
                     p.* = from + V{ fan * t * 0.75, row.up * (-0.28 * t + (1.05 + lift) * t * t), 0.95 * t - 0.42 * t * t } * splat(long);
                 }
-                try g.ribbon(&points, 0.00011, .{ 0, row.up, 0.4 }, 0.25);
+                try g.ribbon(&points, 0.00014, .{ 0, row.up, 0.4 }, 0.3);
             }
         }
     }

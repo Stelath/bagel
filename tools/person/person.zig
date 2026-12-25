@@ -42,8 +42,8 @@ pub const Look = struct {
     };
     pub const Eyes = struct {
         /// The middle of the iris and its rim, linear.
-        inner: [3]f32 = .{ 0.115, 0.052, 0.016 },
-        outer: [3]f32 = .{ 0.050, 0.026, 0.011 },
+        inner: [3]f32 = .{ 0.17, 0.082, 0.026 },
+        outer: [3]f32 = .{ 0.075, 0.040, 0.017 },
         /// Metres.
         pupil: f32 = 0.0017,
     };

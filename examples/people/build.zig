@@ -21,5 +21,5 @@ pub fn build(b: *std.Build) void {
             .{ .material = "plaster", .textures = bagel.makeMaterial(b, b.path("materials/plaster.zig"), 1024) },
         }) catch @panic("OOM"),
     };
-    bagel.addGame(b, .{ .name = "people", .root = b.path("game.zig"), .use = &.{bagel.people}, .meshes = &.{ someone, set } });
+    bagel.addGame(b, .{ .name = "people", .root = b.path("game.zig"), .use = &.{ bagel.people, bagel.varied }, .meshes = &.{ someone, set } });
 }

@@ -12,6 +12,8 @@ static bool is_skin = false;
 static bool is_hair = false;
 static float3 strand = 0;
 static float thin = 0;
+/// The share of a hair's shine that reaches it and leaves past the hairs about it, which are finer than shadows are.
+static float free = 1;
 /// What of the light sent was mirrored, before anything went under the skin.
 static float mirrored = 0;
 
@@ -25,6 +27,7 @@ struct People<Base : ISurface> : ISurface {
         else if (is_hair) {
             // A hair's normals point along it. It faces whoever looks at it.
             strand = smooth;
+            free = 1 - m.vary.w;
             float3 v = normalize(sky.eye.xyz - s.position);
             s.normal = normalize(v - strand * dot(v, strand) + 1e-4 * v);
             s.round = s.normal;
@@ -101,6 +104,7 @@ float3 hairSends(float3 c, float roughness, float3 t, float3 l, float3 v, float 
     // And back.
     f = fresnelSchlick(cos_d * 0.5, 0.0465).x;
     sent += lengthwise(2 * b, across) * exp(17 * cos_phi - 16.78) * (1 - f) * (1 - f) * f * pow(c, 0.8 / cos_d);
+    sent *= free;
     // From hair to hair.
     float3 n = normalize(v - t * sin_v + 1e-4 * v);
     float around = saturate((dot(n, l) + 1) * 0.25) / PI;
