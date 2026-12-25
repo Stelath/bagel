@@ -617,8 +617,9 @@ float4 giGloss(float3 position, float2 uv, float3 geo, float bent) {
 }
 
 /// The gathered irradiance at `position`, from the four texels around its place on screen, weighted by
-/// screen position and distance to the shaded surface.
+/// screen position and distance to the shaded surface; the open sky's with bounced light off, when there are none.
 float3 giAt(float3 position) {
+    if (gi.on == 0) return skyIrradiance(float3(0, 1, 0));
     float4 clip = mul(sky.view_proj, float4(position, 1));
     float2 uv = float2(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5);
     return giAtUv(position, uv);
