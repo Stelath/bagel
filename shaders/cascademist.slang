@@ -70,7 +70,7 @@ float4 fs_main(float4 screen:SV_Position):SV_Target {
         float3 lit=0;
         float share=0.26, through=1;
         [unroll] for(int k=0;k<4;k++) {
-            lit+=share*(0.8*phase[k]*sunlight*exp(-through*shade)+open*exp(-through*above)+thrown);
+            lit+=share*(phase[k]*sunlight*exp(-through*shade)+open*exp(-through*above)+thrown);
             // Spray takes next to nothing of the light it throws on, so that much of it comes through a deep bank.
             share*=0.6; through*=0.35;
         }

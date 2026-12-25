@@ -482,7 +482,7 @@ pub fn greatFalls(s: *Stage) !void {
     try stone.sheet(460, 32, {}, Rim.at);
     try stone.ground(-158 * wide, -156 * wide, 160 * wide, 64, Rim.bank);
     _ = try s.add(.{ 0.032, 0.036, 0.025 }, stone);
-    try kit.trees(s, .broad, kit.pine, 440, -158 * wide, -156 * wide, 80 * wide, 2.4 * wide, Rim.bank, Rim.grows);
+    try kit.trees(s, .broad, .{ 0.07, 0.085, 0.055 }, 440, -158 * wide, -156 * wide, 80 * wide, 3.4 * wide, Rim.bank, Rim.grows);
 }
 
 pub fn forestPool(s: *Stage) !void {

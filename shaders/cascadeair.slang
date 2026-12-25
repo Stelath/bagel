@@ -47,8 +47,8 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     // replenishes it. The wind heaps it up on the far side.
     float4 roll=eddy(noise,wrap,0.024*q+0.3*n.yzw);
     float heaped=clamp(dot(dir,b.arc.zw),0,10);
-    float away=saturate((d+6+30*roll.w)/(105+5*heaped));
-    float top=high*(0.68+0.30*roll.x+0.10*n.x)*(1-away*away)*(1+0.14*heaped);
+    float away=saturate((d+6+30*roll.w)/(118+5*heaped));
+    float top=high*(0.72+0.30*roll.x+0.10*n.x)*(1-away*away)*(1+0.14*heaped);
     float source=0.33*(1-0.5*away)*wall*smoothstep(0,0.6,1-max(h,0)/max(top,1))*smoothstep(-9,-2,d)*(1-smoothstep(0.5,1,away));
     source=max(source,0.3*hit*smoothstep(0,5,10+6*m.y-h));
     // What the air tears off the falling water, most where the wind blows away from it: a thin veil before all of it, and
