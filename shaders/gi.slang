@@ -146,6 +146,8 @@ RWStructuredBuffer<Held> holding; // the same buffer
 static const uint HELD_MOST = 8;
 /// Frames a place's light looks young for, and then sends all the rays asked for; one a frame after that.
 static const float YOUNG = 8;
+/// Pixels a turn may move the picture in a frame, times the frames' worth of rays sent at once for what that brings into view.
+static const float EDGE_WORTH = 400;
 /// The share of rays sent where the lookouts found most light.
 static const float GUIDED = 0.6;
 /// How often brighter than what the lookouts see one ray's find may count: a rarer fluke would stand out as a speck. Much
@@ -553,10 +555,15 @@ void cs_rays(uint3 group : SV_GroupID, uint of : SV_GroupIndex) {
         }
         age /= max(all, 0.01);
     }
+    // How many frames' worth of rays it sends at once: several where it lay outside the last picture. A fast turn brings such
+    // a strip into view every frame, hundreds of pixels wide by the time the first of it has lost its grain. The faster the
+    // fewer, so that all of them together cost the same. Not out of doors, where leaves make rays dear.
+    uint worth = 1;
+    if (!open_air && params.history != 0 && was.w > 0 && (any(uv < 0) || any(uv >= 1))) worth = uint(clamp(EDGE_WORTH / max(length(uv * params.scene - float2(px)), 1), 1, YOUNG));
     float sum = 0;
     float brings = 0;
     // Where light has been gathered for a while one ray a frame keeps it up.
-    uint many = age < YOUNG ? params.cones : 1;
+    uint many = age < YOUNG ? params.cones * worth : 1;
     // Most go where the light was found to come from, the rest wherever it counts most.
     Guide guide = {};
     guide.most = FLT_MAX;
@@ -603,7 +610,7 @@ void cs_rays(uint3 group : SV_GroupID, uint of : SV_GroupIndex) {
         }
     }
     h.weight = brings > 0 ? sum / (total * brings) : 0;
-    h.seen = f32tof16(dist) | uint(total) << 16 | (leaf ? 1u << 24 : 0) | min(uint(age + 0.5) + 1, LIGHT_FRAMES) << 25;
+    h.seen = f32tof16(dist) | uint(total) * worth << 16 | (leaf ? 1u << 24 : 0) | min(uint(age + 0.5) + worth, LIGHT_FRAMES) << 25;
     h.from = packWay(n);
     holding[heldAt(slot, gp)] = h;
 }
@@ -1129,7 +1136,7 @@ float4 fs_stats(float4 position : SV_Position) : SV_Target {
 #ifdef RAYS
     // In sight too briefly for its own flicker to show, it takes that of the texels about it on its surface for its own ("SVGF",
     // Schied et al. 2017): held to be steady, what one ray found would be shared with none and stand out as a speck.
-    if (light.a > 0 && heldAge(held[heldAt(params.frame & 1, i)]) < YOUNG) {
+    if (light.a > 0 && heldAge(held[heldAt(params.frame & 1, i)]) < (open_air ? 1 : 2) * YOUNG) {
         float3 about = float3(y, y * y, 1);
         for (int k = 0; k < 25; k++) {
             int2 q = i + int2(k % 5, k / 5) - 2;

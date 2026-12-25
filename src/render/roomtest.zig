@@ -5,7 +5,8 @@
 //! with one window: at texels of the wall across from it and what is about that, no nearer than `margin` to a corner, the
 //! irradiance against a CPU path tracer's: the mean ratio within `mean_off` of 1, none off by more than `most_off`.
 //! (r4) The same with two sheets of glass and an insect screen in the window. (r3) A walk through that, on which the cells
-//! move with the eye, leaves the light that has settled as it is.
+//! move with the eye, leaves the light that has settled as it is. (r5) Where rays find the light, a turn does not bring grain
+//! into view: at the picture's edge, in places that lay outside the last one, it strays from its mean by `most_grain` at most.
 
 const std = @import("std");
 const baked = @import("baked");
@@ -25,6 +26,10 @@ const paths = 65536;
 const bounces = 12;
 const walk_far = 2.5;
 const walk_frames = 30;
+const most_grain = 0.1;
+/// How far the eye turns to and fro, about in radians, and how often.
+const turn = 0.06;
+const turns = 32;
 /// Of the inside, about the room's middle, and of the window in its wall towards -z.
 const half: math.Vec3 = .{ 2.03, 1.31, 2.57 };
 const window = [2]f32{ 0.6, 0.5 };
@@ -76,13 +81,15 @@ pub const RoomTest = struct {
     /// Of the light at each place looked at, over the frames so far.
     sums: [grid[1]][grid[0]]f32 = @splat(@splat(0)),
     taken: u32 = 0,
+    /// Of the light down the picture's edge while the eye turns: its sum and that of its squares.
+    edge: [16][2]f32 = @splat(@splat(0)),
     failed: bool = false,
 
     /// Places looked at across and down, and frames whose mean is judged where light is by rays, which are right on average.
     const grid = [2]u32{ 12, 8 };
     const traced_frames = 48;
     /// Frames it takes, with some for the readbacks.
-    pub const frame_allowance = places.len * (rooms.settled + 2 * rooms.levels + 4 * traced_frames + 8) + walk_frames + 8;
+    pub const frame_allowance = places.len * (rooms.settled + 2 * rooms.levels + 4 * traced_frames + 8) + 2 * (turns + 1) + walk_frames + 8;
 
     pub fn init(allocator: std.mem.Allocator, device: *gpu.Device) !RoomTest {
         var r = try render.Renderer.init(device);
@@ -114,11 +121,18 @@ pub const RoomTest = struct {
             const texels = std.mem.bytesAsSlice([4]f16, bytes);
             const s = d.size();
             const factor = self.renderer.clipmap.laid(self.renderer.gi, s);
-            for (&self.sums, 0..) |*row, j| for (row, 0..) |*sum, i| {
+            if (self.room == places.len) {
+                for (&self.edge, 0..) |*e, j| {
+                    const light: f32 = texels[(2 * j + 1) * s[1] / (2 * self.edge.len * factor) * gi.light_size[0] + 16 / factor][1];
+                    e.* = .{ e[0] + light, e[1] + light * light };
+                }
+            } else for (&self.sums, 0..) |*row, j| for (row, 0..) |*sum, i| {
                 sum.* += texels[(2 * j + 1) * s[1] / (2 * grid[1] * factor) * gi.light_size[0] + (2 * i + 1) * s[0] / (2 * grid[0] * factor)][1];
             };
             self.taken += 1;
-            if (self.taken < @as(u32, if (d.supportsRays()) traced_frames else 1)) {
+            if (self.room == places.len) {
+                if (self.taken == turns) self.checkEdge();
+            } else if (self.taken < @as(u32, if (d.supportsRays()) traced_frames else 1)) {
                 self.index -= 1;
             } else {
                 self.check();
@@ -129,7 +143,9 @@ pub const RoomTest = struct {
             }
         }
         const r = &self.renderer;
-        const walking = self.room == places.len;
+        if (self.room == places.len and !d.supportsRays()) self.room += 1;
+        const turning = self.room == places.len;
+        const walking = self.room > places.len;
         const near = if (r.clipmap.rooms) |*x| &x.near else null;
         if (walking and self.index == walk_frames) {
             const from = self.origin.?;
@@ -139,15 +155,34 @@ pub const RoomTest = struct {
         }
         if (walking and self.index == 0) self.origin = near.?.boxes[0].origin;
         const at = places[@min(self.room, places.len - 1)] + eye + @as(math.Vec3, .{ 0, 0, if (walking) walk_far * @as(f32, @floatFromInt(self.index)) / walk_frames else 0 });
+        // Only with anti-aliasing is there a last picture, which no place in the first of the turn was in.
+        r.taa.on = turning;
+        const way = if (turning and self.index & 1 == 0) ahead + math.Vec3{ turn, 0, 0 } else ahead;
         r.gi.rays = if (!walking and self.index == rooms.settled + 2 * rooms.levels - 1) 32 else 1;
-        try r.render(self.allocator, &f, .init(d.size(), at, at + ahead, fov, 0.1), .{});
-        if (self.index == 0) r.clipmap.rooms.?.near.hurry = true;
+        try r.render(self.allocator, &f, .init(d.size(), at, at + way, fov, 0.1), .{});
+        if (self.index == 0 and !turning) r.clipmap.rooms.?.near.hurry = true;
         self.index += 1;
-        if (!walking and self.index == rooms.settled + 2 * rooms.levels) {
+        if (turning) {
+            if (self.index & 1 == 1 and self.index > 1) {
+                f.readTexture(r.sky.gi.texture);
+                self.pending = true;
+            }
+        } else if (!walking and self.index == rooms.settled + 2 * rooms.levels) {
             f.readTexture(r.sky.gi.texture);
             self.pending = true;
         }
         return null;
+    }
+
+    fn checkEdge(self: *RoomTest) void {
+        var grain: f32 = 0;
+        for (self.edge) |e| {
+            const mean = e[0] / turns;
+            grain += @sqrt(@max(e[1] / turns - mean * mean, 0)) / mean / self.edge.len;
+        }
+        self.report(grain <= most_grain, "light indoors (r5): as the eye turns, what comes into view strays by {d:.3} from its mean light ({d} allowed)", .{ grain, most_grain });
+        self.room += 1;
+        self.index = 0;
     }
 
     fn check(self: *RoomTest) void {
