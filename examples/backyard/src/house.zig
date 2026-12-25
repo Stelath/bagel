@@ -8,7 +8,7 @@ const film = @import("film.zig");
 const upright: math.Quat = .{ 0, 0, 0, 1 };
 /// By the importer: for each mesh the length of its name, its name, how many of it there are and their `bagel.Instance`s.
 const placed = @embedFile("placed");
-/// By the importer: how many panes there are, the door's last, each as 15 numbers in the order of `bagel.Pane`, then the map of their dirt.
+/// By the importer: how many panes there are, the door's last, each as 16 numbers in the order of `bagel.Pane`, then the map of their dirt.
 const panes = @embedFile("panes");
 var door_pane: struct { i: usize, rest: bagel.Pane } = undefined;
 
@@ -68,11 +68,11 @@ pub fn build(app: *bagel.App) !void {
     const list = try app.allocator.alloc(bagel.Pane, count);
     defer app.allocator.free(list);
     for (list, 0..) |*p, i| {
-        var v: [15]f32 = undefined;
-        @memcpy(std.mem.asBytes(&v), panes[4 + 60 * i ..][0..60]);
-        p.* = .{ .corner = v[0..3].*, .across = v[3..6].*, .up = v[6..9].*, .sheets = v[9], .map = v[10..14].*, .dirt = v[14] };
+        var v: [16]f32 = undefined;
+        @memcpy(std.mem.asBytes(&v), panes[4 + 64 * i ..][0..64]);
+        p.* = .{ .corner = v[0..3].*, .across = v[3..6].*, .up = v[6..9].*, .sheets = v[9], .map = v[10..14].*, .dirt = v[14], .screen = v[15] };
     }
-    try app.drawPanes(list, panes[4 + 60 * count ..]);
+    try app.drawPanes(list, panes[4 + 64 * count ..]);
     door_pane = .{ .i = count - 1, .rest = list[count - 1] };
 }
 
@@ -106,6 +106,7 @@ const Look = struct {
         .{ .prefix = "live_chair", .voxels = true },
         .{ .prefix = "live_things", .voxels = true },
         .{ .prefix = "cook_units", .voxels = true },
+        .{ .prefix = "cook_table", .voxels = true },
         .{ .prefix = "plants_t_", .minimum_px = 3 },
         .{ .prefix = "plants_chip", .minimum_px = 3 },
         .{ .prefix = "plants_", .wind = .{ .{ .bend = 12, .branch = 0.5 }, .{ .bend = 12, .branch = 0.5, .flutter = 0.5 } } },

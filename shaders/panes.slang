@@ -1,7 +1,8 @@
 // Panes of glass (src/render/panes.zig), drawn over the shaded scene from the farthest to the nearest. What a pane mirrors
 // and what lights the dirt on it change little across it, so rays for both leave the corners of a coarse grid and the
 // picture blends between them; the sun on the dirt is looked up where it is drawn. What they mirror that is also in the
-// picture is taken from the last one, in a pass of its own before the scene is shaded (vs_mirror, fs_mirror).
+// picture is taken from the last one, in a pass of its own before the scene is shaded (vs_mirror, fs_mirror); where the device
+// traces rays, each pixel's own finds all of it (fs_panes in shaders/gi.slang).
 import shared;
 import sky;
 import shadow;
@@ -11,14 +12,6 @@ import drops;
 #ifdef ROOMS
 import rooms;
 #endif
-
-/// Mirrored by `panes.Row` in src/render/panes.zig.
-struct Pane {
-    float4 corner; // w sheets of glass
-    float4 across; // w the most its dirt covers
-    float4 up;
-    float4 map; // where the corner lies on the dirt map, and how far across and up reach
-};
 
 ConstantBuffer<View> view;
 StructuredBuffer<Pane> panes;
@@ -44,28 +37,10 @@ struct Kept : IRooms {
 };
 #endif
 
-/// Towards the eye.
-float3 facing(Pane p) {
-    float3 n = normalize(cross(p.across.xyz, p.up.xyz));
-    return dot(view.eye.xyz - p.corner.xyz, n) < 0 ? -n : n;
-}
-
 #ifdef MIRROR
-struct MirrorOut {
-    float4 position : SV_Position;
-    float3 world : WORLD;
-    nointerpolation uint pane : PANE;
-};
-
 [shader("vertex")]
 MirrorOut vs_mirror(uint vid : SV_VertexID) {
-    static const float2 corners[6] = { float2(0, 0), float2(1, 0), float2(1, 1), float2(0, 0), float2(1, 1), float2(0, 1) };
-    MirrorOut o;
-    o.pane = vid / 6;
-    Pane p = panes[o.pane];
-    o.world = p.corner.xyz + corners[vid % 6].x * p.across.xyz + corners[vid % 6].y * p.up.xyz;
-    o.position = projectRelative(view, o.world - view.eye.xyz);
-    return o;
+    return MirrorOut(view, panes, vid);
 }
 
 static const uint MIRROR_STEPS = 28;
@@ -92,7 +67,7 @@ float4 fs_mirror(MirrorOut input) : SV_Target {
     if (gi.history == 0) return 0;
     Pane p = panes[input.pane];
     float3 local = input.world - view.eye.xyz;
-    float3 d = reflect(normalize(local), facing(p));
+    float3 d = reflect(normalize(local), facing(p, view.eye.xyz));
     float jitter = frac(52.9829189 * frac(dot(floor(input.position.xy) + 5.588238 * float(gi.frame & 63), float2(0.06711056, 0.00583715))));
     float grow = pow(MIRROR_FAR / MIRROR_NEAR, 1.0 / MIRROR_STEPS);
     float last = 0.02;
@@ -125,8 +100,6 @@ float4 fs_mirror(MirrorOut input) : SV_Target {
 #else
 /// Mirrored in src/render/panes.zig.
 static const uint GRID = 8;
-/// Of light at right angles to one face of the glass (Schlick 1994).
-static const float F0 = 0.042;
 /// Of what dirt scatters, the share that goes on through.
 static const float THROUGH = 0.65;
 /// Rays for the light on each side.
@@ -179,7 +152,7 @@ PaneOut vs_main(uint vid : SV_VertexID) {
     float2 at = float2(uint2(cell % GRID, cell / GRID) + corners[vid % 6]) / GRID;
     o.world = p.corner.xyz + at.x * p.across.xyz + at.y * p.up.xyz;
     o.uv = p.map.xy + at * p.map.zw;
-    float3 n = facing(p);
+    float3 n = facing(p, view.eye.xyz);
 #ifdef ROOMS
     float clear = 0.7 * ROOM_SIDES[0];
 #else
@@ -211,19 +184,16 @@ float4 mirroredAt(float2 px) {
 [shader("fragment")]
 float4 fs_main(PaneOut input) : SV_Target {
     Pane p = panes[input.pane];
-    float3 n = facing(p);
+    float3 n = facing(p, view.eye.xyz);
     float3 v = normalize(view.eye.xyz - input.world);
     float slant = saturate(dot(n, v));
-    float f = F0 + (1 - F0) * pow(1 - slant, 5);
-    // Both faces of each sheet, with what goes to and fro between them.
-    float faces = 2 * p.corner.w;
-    float mirror = faces * f / (1 + (faces - 1) * f);
+    float mirror = paneMirrors(p.corner.w, slant);
     float4 d = dirt.Sample(sky_sampler, input.uv);
     float cover = min(d.a * p.across.w / max(slant, 0.2), 0.7);
     float toward = dot(n, sky.sun_direction.xyz);
     float sun = cover > 0 ? sunAt(view.eye.xyz, input.world) : 0;
     float3 dust = d.rgb * (input.scattered + sky.sun_illuminance.rgb * sun * abs(toward) * (toward > 0 ? 1 - THROUGH : THROUGH) / PI);
-    float a = 1 - (1 - mirror) * (1 - cover);
+    float a = 1 - (1 - mirror) * (1 - cover) * screenPasses(p.up.w, slant);
     float4 shown = mirroredAt(input.position.xy);
     float3 mirrored = shown.rgb + (1 - shown.a) * input.mirrored;
     return float4(seenThrough(airTo(input.world), (mirror * mirrored + (1 - mirror) * cover * dust) / a), a);

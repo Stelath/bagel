@@ -984,3 +984,45 @@ bool seedPlume(float2 p) {
 float bareCover(float2 p, float weight) {
     return smoothstep(0.14, 0.46, weight + 0.16 * (valueNoise(p * 2, 1024, 136) - 0.5));
 }
+
+/// Mirrored by `panes.Row` in src/render/panes.zig.
+struct Pane {
+    float4 corner; // w sheets of glass
+    float4 across; // w the most its dirt covers
+    float4 up; // w the share of light the wires of an insect screen over it stop, seen straight on
+    float4 map; // where the corner lies on the dirt map, and how far across and up reach
+};
+
+/// Of light that comes at cosine `slant` on `sheets` of glass, one behind the other, the share they mirror: both faces of
+/// each (Schlick 1994), with what goes to and fro between them.
+float paneMirrors(float sheets, float slant) {
+    float f = 0.042 + 0.958 * pow(1 - slant, 5);
+    float faces = 2 * sheets;
+    return faces * f / (1 + (faces - 1) * f);
+}
+
+/// The share of it that gets past the wires of an insect screen that stop `share` of light straight on: aslant they close up.
+float screenPasses(float share, float slant) {
+    return pow(1 - share, 1 / max(slant, 0.12));
+}
+
+/// Towards `eye`.
+float3 facing(Pane p, float3 eye) {
+    float3 n = normalize(cross(p.across.xyz, p.up.xyz));
+    return dot(eye - p.corner.xyz, n) < 0 ? -n : n;
+}
+
+/// A corner of the two triangles that cover a pane, for a pass that finds what it mirrors.
+struct MirrorOut {
+    float4 position : SV_Position;
+    float3 world : WORLD;
+    nointerpolation uint pane : PANE;
+
+    __init(View view, StructuredBuffer<Pane> panes, uint vid) {
+        static const float2 corners[6] = { float2(0, 0), float2(1, 0), float2(1, 1), float2(0, 0), float2(1, 1), float2(0, 1) };
+        pane = vid / 6;
+        Pane p = panes[pane];
+        world = p.corner.xyz + corners[vid % 6].x * p.across.xyz + corners[vid % 6].y * p.up.xyz;
+        position = projectRelative(view, world - view.eye.xyz);
+    }
+};

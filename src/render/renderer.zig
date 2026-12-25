@@ -1236,7 +1236,7 @@ pub const Renderer = struct {
                 self.pane_group = try self.panes.?.bind(d, self.view_buffer, near, targets.scene, targets.depth, targets.size, self.sky.resources());
             }
             self.label("panes mirror");
-            self.panes.?.look(frame, self.pane_group.?);
+            if (!self.clipmap.mirrorPanes(self, frame, self.pane_group.?.mirrored, self.panes.?.count)) self.panes.?.look(frame, self.pane_group.?);
         }
         pass = frame.beginRenderPass(.{
             .color = .{ .texture = targets.scene },

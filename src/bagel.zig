@@ -699,7 +699,8 @@ pub const App = struct {
     }
 
     /// Draws panes of glass, in place of any drawn before. `dirt` is a square map of RGBA texels, sRGB, that they share:
-    /// the dirt's colour, and in alpha how much it covers; one clear texel will do.
+    /// the dirt's colour, and in alpha how much it covers; one clear texel will do. Rooms (`Effects.rooms`) get less light
+    /// through them for it.
     pub fn drawPanes(self: *App, panes: []const Pane, dirt: []const u8) !void {
         try self.renderer.drawPanes(self.allocator, panes, dirt);
     }

@@ -153,12 +153,16 @@ static const float GUIDED = 0.6;
 static const float FLUKE = 100;
 /// Of reflections: from this much blur on every other square of pixels looks for its own, in turns.
 static const float BLURRY = 0.05;
+/// Past this one ray no longer tells what a texel mirrors, and flickers until many have been averaged.
+static const float SPREAD = 0.012;
 /// How far apart, in flickers and in stops, the light of two texels may be to be shared.
 static const float SHARE_FLICKER = 16;
 static const float SHARE_STOPS = 0.3;
 /// Pixels about a texel, and places in them, its light is smoothed over.
 static const float SMOOTH_REACH = 120;
 static const uint SMOOTH_TAPS = open_air ? 16 : 32;
+/// Lines along which `unfolded` looks.
+static const uint FOLD_LINES = 2;
 /// Where a ray that met nothing landed.
 static const float SKY_FAR = 10000;
 
@@ -256,6 +260,13 @@ static bool for_gloss = false;
 /// there; elsewhere it answers the sun, if another ray finds that, and the light the cells keep there, which holds every
 /// further bounce. `spread` as for `nearest`.
 float3 lightAlong(float3 from, float past, float3 d, float spread, float3 u, out float3 at, out float3 facing) {
+    float3 light = lightMet(from, past, d, spread, u, at, facing);
+    Kept kept;
+    return open_air ? light : light * paneLight(kept, from, d, length(at - from));
+}
+
+/// That but for the panes of glass on the way.
+float3 lightMet(float3 from, float past, float3 d, float spread, float3 u, out float3 at, out float3 facing) {
     Traced w;
     Kept kept;
     RayHit hit = nearest(w, from, d, past, RAY_FAR, spread);
@@ -273,13 +284,17 @@ float3 lightAlong(float3 from, float past, float3 d, float spread, float3 u, out
         if (clip.w > 0 && all(uv > 0) && all(uv < 1)) {
             int2 last = int2(uv * params.scene);
             float far = length(at - params.last_eye.xyz);
-            if (abs(abs(history.Load(int3(last / int(for_gloss ? params.gloss_factor : params.factor), 0)).a) - far) < 0.01 + 0.005 * far) return last_lit.Load(int3(last, 0)).rgb;
+            if (abs(abs(history.Load(int3(last / int(for_gloss ? params.gloss_factor : params.factor), 0)).a) - far) < 0.01 + 0.005 * far) {
+                float3 shown = last_lit.Load(int3(last, 0)).rgb;
+                // As it is there, and not as glass before the eye let it through.
+                return open_air ? shown : shown / max(paneLight(kept, params.last_eye.xyz, (at - params.last_eye.xyz) / far, far), 0.1);
+            }
         }
     }
     float3 sun = sunLight(params);
     float faces = dot(hit.n, sky.sun_direction.xyz);
     float3 lit = faces > 0 ? faces : -faces * hit.through;
-    if (any(lit * sun > 0) && !sunReaches(at, faces > 0 ? hit.n : -hit.n)) lit = 0;
+    if (any(lit * sun > 0)) lit *= !sunReaches(at, faces > 0 ? hit.n : -hit.n) ? 0 : (open_air ? 1 : paneLight(kept, at, sky.sun_direction.xyz, RAY_FAR));
     // The uniform is asked though it is always so in the open build: with what follows left out, NVIDIA's compiler makes these
     // rays a third slower.
     if (hit.fine || (open_air && params.cell.z != 0)) {
@@ -404,18 +419,18 @@ Guide guideAt(int2 px, float3 p, float3 n, float dist, float2 u) {
 static const float SUN_REACH = open_air ? 14 : 50;
 
 /// How much of the sun pixel `px` sees past what stands still, in 62nds, and past the blades and leaves right by it, which are
-/// not where rays would meet them; 63 where no ray went.
-uint sunAt(int2 px) {
+/// not where rays would meet them; 63 where no ray went. Another ray for each `turn`, 0 to 3.
+uint sunAt(int2 px, uint turn) {
     float d = depth.Load(int3(px, 0));
     if (d <= 0) return 63;
     float3 local = relativeAt(view, px, d);
     float dist = length(local);
-    float u = hash01(uint2(px), 16 + params.frame);
+    float u = hash01(uint2(px), 16 + 4 * params.frame + turn);
     if (dist > SUN_REACH * (0.8 + 0.2 * u) || sunken(local)) return 63;
     float3 l = sky.sun_direction.xyz;
     float3 n = NORMAL(depth, view, px, local);
     // Somewhere on the sun's disc, another place every frame.
-    float2 on = frac(float2(hash(uint2(px), 43), hash(uint2(px), 44)) + r2(params.frame));
+    float2 on = frac(float2(hash(uint2(px), 43), hash(uint2(px), 44)) + r2(4 * params.frame + turn));
     float3 t, b;
     basis(l, t, b);
     float s, c;
@@ -425,11 +440,13 @@ uint sunAt(int2 px) {
     float3 from = rayStart(view.eye.xyz + local, n, dist, way, past);
     Traced w;
     if (blocked(w, from, way, past, RAY_FAR, STILL)) return 0;
+    Kept kept;
+    float glass = open_air ? 1 : paneLight(kept, from, l, RAY_FAR);
     int2 at;
-    if (dot(n, l) <= 0 || !marched(depth, view, local, n, 0.12 * l, 0.08, u, at)) return 62;
+    if (dot(n, l) <= 0 || !marched(depth, view, local, n, 0.12 * l, 0.08, u, at)) return uint(62 * glass);
     uint id = ids.Load(int3(at, 0));
-    if (!isGrass(id) && (id >= VOXEL_BASE || !any(materials[materialIndex(clusters[draws[id >> 7].cluster & CLUSTER_MASK])].wind.xyz > 0))) return 62;
-    return uint(62 * smoothstep(0.6 * SUN_REACH, SUN_REACH, dist));
+    if (!isGrass(id) && (id >= VOXEL_BASE || !any(materials[materialIndex(clusters[draws[id >> 7].cluster & CLUSTER_MASK])].wind.xyz > 0))) return uint(62 * glass);
+    return uint(62 * glass * smoothstep(0.6 * SUN_REACH, SUN_REACH, dist));
 }
 
 /// Pixels along each side of a quarter of a texel of the shadow maps' last layer, which `nearShadow` reads.
@@ -448,8 +465,21 @@ float4 vs_sun(uint vid : SV_VertexID) : SV_Position {
 float fs_sun(float4 position : SV_Position) : SV_Depth {
     float2 most = ceil(view.size / float(2 * sunPart()));
     if (any(position.xy > most)) discard;
-    uint all = 0;
-    for (uint k = 0; k < 4; k++) all |= sunAt(min((2 * int2(position.xy) + int2(k & 1, k >> 1)) * sunPart(), int2(view.size) - 1)) << (6 * k);
+    uint4 seen;
+    int2 at[4];
+    uint dark = 0, lit = 0, all = 0;
+    for (uint k = 0; k < 4; k++) {
+        at[k] = min((2 * int2(position.xy) + int2(k & 1, k >> 1)) * sunPart(), int2(view.size) - 1);
+        seen[k] = sunAt(at[k], 0);
+        dark += seen[k] == 0 ? 1 : 0;
+        lit += seen[k] != 0 && seen[k] != 63 ? 1 : 0;
+    }
+    // At a shadow's edge one ray a pixel is a scatter of dots until many frames have been averaged; far off it is too thin to show.
+    bool edge = !open_air && dark != 0 && lit != 0 && depth.Load(int3(at[0], 0)) > view.near / 6;
+    for (uint k = 0; k < 4; k++) {
+        if (edge && seen[k] != 63) seen[k] = (seen[k] + sunAt(at[k], 1) + sunAt(at[k], 2) + sunAt(at[k], 3)) / 4;
+        all |= min(seen[k], 63) << (6 * k);
+    }
     return all / 16777216.0;
 }
 
@@ -570,6 +600,7 @@ StructuredBuffer<uint> ray_links;
 /// something stands in the way, negative where there is no such partner.
 StructuredBuffer<uint2> shares;
 RWStructuredBuffer<uint2> sharing; // the same buffer
+StructuredBuffer<Pane> panes; // of glass (src/render/panes.zig), after all that rays.zig binds
 
 static const uint PARTNERS = 3;
 
@@ -955,6 +986,7 @@ float4 fs_gather(float4 position : SV_Position) : SV_Target {
     float4 near = float4(heldLight(gp, p, n, foliage), open_air ? raysFind(params, length(local)) : 1);
     blend = lerp(blend, 1 / float(max(heldAge(held[heldAt(params.frame & 1, gp)]), 1)), near.w);
     const bool fine = false; // rays see a leaf as it is
+    if (!foliage && !isGrass(id)) near.rgb /= unfolded(px, local, planeNormal(depth, view, px, local), 2 * FOLD_LINES, uint2(gp));
 #else
     float4 near = (cloth || !foliage) && !isGrass(id) ? lookLight(px, p, n, length(local), age) : 0;
     // As young as the lookouts' light is this: the first guess must not stay in it for longer than in theirs.
@@ -1082,6 +1114,23 @@ float4 fs_stats(float4 position : SV_Position) : SV_Target {
             }
         }
     }
+#ifdef RAYS
+    // In sight too briefly for its own flicker to show, it takes that of the texels about it on its surface for its own ("SVGF",
+    // Schied et al. 2017): held to be steady, what one ray found would be shared with none and stand out as a speck.
+    if (light.a > 0 && heldAge(held[heldAt(params.frame & 1, i)]) < YOUNG) {
+        float3 about = float3(y, y * y, 1);
+        for (int k = 0; k < 25; k++) {
+            int2 q = i + int2(k % 5, k / 5) - 2;
+            if (k == 12 || any(q < 0) || any(q >= int2(params.size))) continue;
+            float4 other = history.Load(int3(q, 0));
+            if (other.a <= 0 || other.a >= 60000 || abs(dot(viewRay(view, float2(q * int(params.factor) + params.at) + 0.5) * other.a - at, n)) > 0.004 * light.a + 0.003) continue;
+            float x = log2(1 + max(0, luminance(other.rgb)));
+            about += float3(x, x * x, 1);
+        }
+        about /= about.z;
+        m.y = max(m.y, m.x * m.x + about.y - about.x * about.x);
+    }
+#endif
     float2 oct=n.xy/max(dot(abs(n),1),1e-5);
     if (n.z<0) oct=foldOct(oct);
     return float4(m,oct.x+4*kind,oct.y);
@@ -1198,8 +1247,10 @@ float4 fs_smooth(float4 position : SV_Position) : SV_Target {
     float flat = c.center.a < 0 ? 1 : clamp(abs(dot(c.p, c.n)) / dist, 0.02, 1);
     up = dot(up, up) > 1e-6 ? normalize(up) : float2(0, 1);
     float turn = 2 * PI * hash(uint2(i), 51 + (params.frame & 63));
-    for (uint k = 0; k < SMOOTH_TAPS; k++) {
-        float r = sqrt((float(k) + 0.5) / float(SMOOTH_TAPS)), s, a;
+    // The more it flickers the more it takes: what has just come into view shows one ray's finds.
+    uint taps = open_air ? SMOOTH_TAPS : SMOOTH_TAPS * uint(clamp(ceil(c.sigma / 0.1), 1, 4));
+    for (uint k = 0; k < taps; k++) {
+        float r = sqrt((float(k) + 0.5) / float(taps)), s, a;
         sincos(turn + 2.3999632 * float(k), s, a);
         c.take(int2(round(SMOOTH_REACH / float(params.factor) * r * (a * float2(-up.y, up.x) + s * flat * up))), exp(-2 * r * r));
     }
@@ -1220,6 +1271,13 @@ float4 fs_smooth(float4 position : SV_Position) : SV_Target {
     return float4(light, c.center.a);
 }
 
+/// The share of its light that what stands within a hand's breadth or two leaves pixel `px`. Smoothing would lose it: the light
+/// is kept without it (`fs_gather`) and gets it back last (`fs_finish`), so that none is lost or counted twice. `place` moves
+/// on with the frames, through all sixteen of its square, or the lines looked along would show as a pattern.
+float unfolded(int2 px, float3 local, float3 n, uint lines, uint2 place) {
+    return max(openAbout(depth, view, px, local, n, lines, place + uint2(params.frame, params.frame >> 2)), 0.2);
+}
+
 /// The light laid out for shading, as finely as the reflections: from the gathered texels about each pixel that lie on its own
 /// surface, however narrow, and whose light is alike as far as their flicker lets one tell. Where the surface turns between
 /// them, as a pipe does, each tells of its own way only, and a line fitted through them of this pixel's: a mean would swing
@@ -1236,6 +1294,7 @@ float4 fs_finish(float4 position : SV_Position) : SV_Target {
     float dist = length(local);
     uint id = ids.Load(int3(px, 0));
     float kind = surfaceClass(id, leaf);
+    float open = leaf || isGrass(id) ? 1 : unfolded(px, local, planeNormal(depth, view, px, local), FOLD_LINES, uint2(position.xy));
     float4 light[9];
     float weights[9];
     float4 near = 0;
@@ -1298,7 +1357,7 @@ float4 fs_finish(float4 position : SV_Position) : SV_Target {
         float age;
         float4 told = leaf || isGrass(id) ? 0 : lookLight(px, view.eye.xyz + local, n, dist, age);
         near.rgb = lerp(near.rgb, told.rgb, told.w);
-        if (found == 0) return float4(near.rgb, side * dist);
+        if (found == 0) return float4(near.rgb * open, side * dist);
     }
     like /= all;
     float3 sum = 0;
@@ -1309,7 +1368,7 @@ float4 fs_finish(float4 position : SV_Position) : SV_Target {
         sum += w * light[k].rgb;
         total += w;
     }
-    return float4(lerp(near.rgb, lerp(sum / total, round_mean.rgb, turns), found), side * dist);
+    return float4(lerp(near.rgb, lerp(sum / total, round_mean.rgb, turns), found) * open, side * dist);
 }
 
 /// Covers the pixels `fs_finish` lays light out for.
@@ -1365,6 +1424,9 @@ bool mirrors(uint id, float3 local, float dist, inout float3 n, out float alpha)
 }
 #endif
 
+/// Whether what `pastGloss` found last had only just come into view: the last bit of its distance.
+static bool past_new = false;
+
 /// What was mirrored where `local`, from the eye, lay in the last frame, by those of its texels on the plane through `p` with
 /// unit normal `n`; w is their share.
 float4 pastGloss(float3 local, float3 p, float3 n) {
@@ -1377,6 +1439,7 @@ float4 pastGloss(float3 local, float3 p, float3 n) {
     float3 from = p - params.last_eye.xyz;
     float near = 0.005 * length(from) + 0.005;
     float4 sum = 0;
+    float most = 0;
     for (uint k = 0; k < 4; k++) {
         int2 o = int2(k & 1, k >> 1);
         int2 q = clamp(base + o, int2(0), int2(glossSize()) - 1);
@@ -1385,6 +1448,8 @@ float4 pastGloss(float3 local, float3 p, float3 n) {
         float w = (o.x != 0 ? f.x : 1 - f.x) * (o.y != 0 ? f.y : 1 - f.y);
         w *= saturate(1.5 - abs(dot(lastRay(q * int(params.gloss_factor) + int(params.gloss_factor) / 2) * old.a - from, n)) / near);
         sum += float4(w * old.rgb, w);
+        if (w > most) past_new = (f32tof16(old.a) & 1) != 0;
+        most = max(most, w);
     }
     return float4(sum.rgb / max(sum.w, 1e-6), sum.w);
 }
@@ -1418,8 +1483,8 @@ float4 fs_gloss(float4 position : SV_Position) : SV_Target {
 #ifdef RAYS
     if (id < VOXEL_BASE && !mirrors(id, local, dist, n, alpha)) return float4(0, 0, 0, -dist);
     // Where it blurs what it shows, every other square of pixels looks, in turns.
-    float4 kept = params.history != 0 && alpha > BLURRY ? pastGloss(local, p, plane) : 0;
-    if (kept.w > 0.5 && ((gp.x >> 1) + (gp.y >> 1) + int(params.frame)) & 1) return float4(kept.rgb, dist);
+    float4 kept = params.history != 0 && alpha > SPREAD ? pastGloss(local, p, plane) : 0;
+    if (alpha > BLURRY && kept.w > 0.5 && ((gp.x >> 1) + (gp.y >> 1) + int(params.frame)) & 1) return float4(kept.rgb, f16tof32(f32tof16(dist) & ~1u | (past_new ? 1 : 0)));
 #endif
     float3 t, b;
     basis(n, t, b);
@@ -1432,7 +1497,7 @@ float4 fs_gloss(float4 position : SV_Position) : SV_Target {
 #ifdef RAYS
     // What has just come into view has no past to steady one ray: more of them, the brightest of which count for less.
     // Out of doors little mirrors the light of a lamp or a window, and one does.
-    uint many = alpha > BLURRY && kept.w < 0.24 && !open_air ? 8 : 1;
+    uint many = alpha > SPREAD && kept.w < 0.24 && !open_air ? 8 : 1;
     float usual = 0, age;
     if (many > 1) usual = luminance(lookLight(px, p, n, dist, age).rgb) + rooms.shut;
     float3 light = 0;
@@ -1502,12 +1567,38 @@ float4 fs_gloss(float4 position : SV_Position) : SV_Target {
         float4 here = pastGloss(local, p, plane);
         past = float4(lerp(here.rgb, past.rgb, past.w / 0.24), max(here.w, past.w));
     }
-    // One ray in many that meets the sun would show as a spot.
+    // One ray in many that meets the sun would show as a spot. Rays in rooms find a window often enough, and without its light
+    // metal goes dull.
     float most = 4 * luminance(past.rgb) + rooms.shut;
-    if (past.w > 0) light *= min(1, most / max(luminance(light), 1e-6));
+    if (past.w > 0 && (open_air || params.on != 3)) light *= min(1, most / max(luminance(light), 1e-6));
     light = lerp(light, past.rgb, (1 - GLOSS_BLEND) * smoothstep(0, 0.24, past.w));
+#ifdef RAYS
+    // The last bit of the distance tells `fs_gloss_filter` what has had few rays: it stays set for sixteen frames or so.
+    bool fresh = alpha > SPREAD && !open_air && (past.w < 0.24 || (past_new && hash01(uint2(gp), 48 + params.frame) > 0.06));
+    return float4(light, f16tof32(f32tof16(dist) & ~1u | (fresh ? 1 : 0)));
+#else
     return float4(light, dist);
+#endif
 }
+
+#ifdef RAYS
+[shader("vertex")]
+MirrorOut vs_panes(uint vid : SV_VertexID) {
+    return MirrorOut(view, panes, vid);
+}
+
+/// What panes of glass mirror (shaders/panes.slang), by a ray from every other pixel each way. In alpha that it is known.
+[shader("fragment")]
+float4 fs_panes(MirrorOut input) : SV_Target {
+    int2 px = int2(input.position.xy) * 2;
+    // The pane itself hidden.
+    if (view.near / input.position.z > view.near / max(depth.Load(int3(px, 0)), 1e-7) + 0.02) discard;
+    float3 d = reflect(normalize(input.world - view.eye.xyz), facing(panes[input.pane], view.eye.xyz));
+    float3 at, met;
+    float3 u = frac(float3(hash(uint2(px), 31), hash(uint2(px), 32), hash(uint2(px), 33)) + float(params.frame) * float3(0.8191725, 0.6710436, 0.5497005));
+    return float4(lightAlong(input.world, 0.002, d, 2 / view.proj_px, u, at, met), 1);
+}
+#endif
 
 [shader("vertex")]
 float4 vs_gloss_filter(uint vid : SV_VertexID) : SV_Position {
@@ -1524,13 +1615,32 @@ float4 fs_gloss_filter(float4 position : SV_Position) : SV_Target {
     float4 center = history.Load(int3(i, 0));
     if (center.a < 0) return center;
     float3 sum = 0;
-    float total = 0;
+    float total = 0, square = 0;
     for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
         float4 v = history.Load(int3(clamp(i + int2(x, y), int2(0), most - 1), 0));
         float w = (2 - abs(x)) * (2 - abs(y)) * saturate(1 - abs(v.a - center.a) / (0.05 * center.a + 0.02));
         sum += w * v.rgb;
+        square += w * luminance(v.rgb) * luminance(v.rgb);
         total += w;
     }
-    return float4(sum / max(total, 1e-4), center.a);
+    float3 mean = sum / max(total, 1e-4);
+#ifdef RAYS
+    // A blurred reflection has little detail this fine: in what just came into view it is the few rays that stand out.
+    float y = luminance(mean), rough = sqrt(max(square / max(total, 1e-4) - y * y, 0)) / max(y, 1e-6);
+    float wide = (f32tof16(center.a) & 1) != 0 ? smoothstep(0.05, 0.2, rough) : 0;
+    if (wide > 0) {
+        float3 about = total * mean;
+        for (int k = 0; k < 24; k++) {
+            float r = 9 * sqrt((float(k) + 0.5) / 24), s, c;
+            sincos(2.3999632 * float(k) + 6.2831853 * hash01(uint2(i), params.frame), s, c);
+            float4 v = history.Load(int3(clamp(i + int2(round(r * float2(c, s))), int2(0), most - 1), 0));
+            float w = 4 * exp(-r * r / 40) * saturate(1 - abs(v.a - center.a) / (0.02 * center.a + 0.01)) * float(f32tof16(v.a) & 1);
+            about += w * v.rgb;
+            total += w;
+        }
+        mean = lerp(mean, about / total, wide);
+    }
+#endif
+    return float4(mean, center.a);
 }
 #endif
