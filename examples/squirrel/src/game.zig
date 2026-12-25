@@ -55,7 +55,6 @@ var held_off: V = @splat(0);
 var shown: ?u32 = null;
 var paws: Paws = .{};
 var limbs: Paws.Limbs = undefined;
-var pressed: std.EnumSet(bagel.Key) = .empty;
 /// The acorn, where it lies, and how far it has come from there into its paws: 0 to 1.
 var acorn: struct { id: bagel.InstanceId, at: V, lies: V, carried: bool = false, lifted: f32 = 0, tipped: f32 = 1.35 } = undefined;
 
@@ -160,12 +159,6 @@ fn held(e: Squirrel.Eye) V {
     return e.at + held_off + e.ahead * splat(0.0605) - e.up * splat(0.011);
 }
 
-fn once(in: *const bagel.Input, key: bagel.Key) bool {
-    const now = in.held(key);
-    defer pressed.setPresent(key, now);
-    return now and !pressed.contains(key);
-}
-
 pub fn update(app: *bagel.App, dt0: f32) !void {
     const dt = @min(dt0, 0.05);
     const in = &app.input;
@@ -175,7 +168,7 @@ pub fn update(app: *bagel.App, dt0: f32) !void {
         if (shown != v) look(views[v]);
         shown = v;
     } else {
-        for ([_]bagel.Key{ .@"1", .@"2", .@"3", .@"4", .@"5", .@"6", .@"7", .@"8", .@"9", .@"0" }, views) |key, v| if (once(in, key)) {
+        for ([_]bagel.Key{ .@"1", .@"2", .@"3", .@"4", .@"5", .@"6", .@"7", .@"8", .@"9", .@"0" }, views) |key, v| if (in.pressed(key)) {
             look(v);
             app.cameraCut();
         };
@@ -189,7 +182,7 @@ pub fn update(app: *bagel.App, dt0: f32) !void {
         if (in.held(.s)) want -= me.ahead;
         if (in.held(.d)) want += right;
         if (in.held(.a)) want -= right;
-        if (once(in, .space)) me.leap(me.ahead);
+        if (in.pressed(.space)) me.leap(me.ahead);
         me.move(want, if (in.held(.left_shift)) Squirrel.hurry else 1, dt);
         if (me.airborne or dot(want, want) > 0) held_off *= splat(@exp(-6 * dt));
     }
@@ -203,7 +196,7 @@ pub fn update(app: *bagel.App, dt0: f32) !void {
     app.camera.target = at + ahead * splat(16);
     app.camera.up = sight.up;
 
-    if (once(in, .e)) {
+    if (in.pressed(.e)) {
         if (acorn.carried) {
             acorn.carried = false;
             acorn.lies = at + ahead * splat(0.05);

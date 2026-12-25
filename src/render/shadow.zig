@@ -875,3 +875,7 @@ test "a head that leans turns the picture and its rays alike" {
     const at = math.mulVec(leant.view_proj, .{ -0.5, 0, -1, 1 });
     try std.testing.expectApproxEqAbs(@as(f32, 0.5), at[1] / at[3], 1e-6);
 }
+
+test "shaders repeat these constants" {
+    try shared.expectMirrored("shadow.slang", .{ .{ "CASCADES", cascade_count }, .{ "EDGE", edge_texels } });
+}

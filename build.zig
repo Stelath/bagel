@@ -152,7 +152,9 @@ pub fn build(b: *std.Build) void {
         const json = slangc.addOutputFileArg(b.fmt("{s}.json", .{name}));
         tests.addAnonymousImport(b.fmt("reflection/{s}/{s}", .{ name, shader_formats.get(gpu)[0] }), .{ .root_source_file = json });
     };
-    tests.addAnonymousImport("voxel_mesh.metal", .{ .root_source_file = b.path("shaders/voxel_mesh.metal") });
+    // Those whose constants src/ repeats: `shared.expectMirrored`.
+    for ([_][]const u8{ "shared.slang", "gibuild.slang", "cones.slang", "rooms.slang", "lookouts.slang", "panes.slang", "shadow.slang", "regions.slang", "air.slang", "sky.slang", "terrain.slang", "grassgen.slang", "grain.slang", "flow.slang", "pack.slang", "bakedlight.slang", "voxel_mesh.metal", "visibility_mesh.metal" }) |name|
+        tests.addAnonymousImport(name, .{ .root_source_file = b.path(b.fmt("shaders/{s}", .{name})) });
     // The baked-mesh tests in src/ call the bake library; the bake tool has tests of its own.
     const bake = b.createModule(.{ .root_source_file = b.path("tools/bake/bake.zig"), .target = b.graph.host, .imports = &.{.{ .name = "baked", .module = baked }} });
     const tool = b.createModule(.{ .root_source_file = b.path("tools/bake/main.zig"), .target = b.graph.host, .imports = &.{.{ .name = "baked", .module = baked }} });

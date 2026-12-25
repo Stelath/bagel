@@ -175,3 +175,7 @@ fn run(frame: *gpu.Frame, r: *render.Renderer, name: []const u8, pipeline: gpu.C
     pass.dispatch(count);
     pass.end();
 }
+
+test "shaders repeat these constants" {
+    try @import("shared.zig").expectMirrored("flow.slang", .{ .{ "FLOW_SIZE", size }, .{ "FLOW_CELL", cell }, .{ "FLOW_WORDS", words }, .{ "FROST_SIZE", frost } });
+}
