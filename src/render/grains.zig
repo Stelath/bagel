@@ -492,3 +492,7 @@ test "grains fall as fast as they do in still air" {
         try std.testing.expectApproxEqRel(c[2], v, 0.12);
     }
 }
+
+test "shaders repeat these constants" {
+    try shared.expectMirrored("grain.slang", .{ .{ "GRAIN_KINDS", max_kinds }, .{ "MAX_BIRTHS", max_births }, .{ "MAX_LANDINGS", max_landings }, .{ "MAX_LARGE", max_large }, .{ "MAX_LARGE_TILES", max_large_tiles }, .{ "GRAIN_TILE", tile }, .{ "GRAIN_WORDS", words }, .{ "VEIL_SIDE", veil_side } });
+}

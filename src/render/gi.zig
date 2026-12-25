@@ -693,3 +693,9 @@ pub const Clipmap = struct {
         c.groups = g;
     }
 };
+
+test "shaders repeat these constants" {
+    try shared.expectMirrored("shared.slang", .{ .{ "GI_LEVELS", level_count }, .{ "GI_DIM", dims }, .{ "GI_CELLS", cells } });
+    try shared.expectMirrored("cones.slang", .{.{ "GI_ACCUM", accum_words }});
+    try shared.expectMirrored("gibuild.slang", .{ .{ "LIST_CAPACITY", list_capacity }, .{ "SPLAT_THREADS", splat_threads } });
+}

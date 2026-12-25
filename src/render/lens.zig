@@ -376,3 +376,7 @@ test "the sun's glare adds up to the light taken for it, and a lens or grade is 
     try std.testing.expectEqual(@as(f32, 1), smeared(1.0 / 48.0, 1.0 / 60.0));
     try std.testing.expectEqual(@as(f32, 0), smeared(1.0 / 48.0, 0));
 }
+
+test "shaders repeat these constants" {
+    try shared.expectMirrored("air.slang", .{.{ "SUN_RADIUS", sun_radius }});
+}

@@ -340,3 +340,7 @@ test "a box is filled at once where the eye goes, and in turns where things move
     b.moved = moved;
     try std.testing.expect(b.next(.{ 9, 0, 0 }, 0.5, 8).?.fresh);
 }
+
+test "shaders repeat these constants" {
+    try shared.expectMirrored("rooms.slang", .{ .{ "ROOM_DIM", dims }, .{ "ROOM_CELLS", cell_count }, .{ "ROOM_LEVELS", sides.len }, .{ "ROOM_SHIFT", @as([3]f32, shift) }, .{ "ROOM_FACES", face_capacity }, .{ "ROOM_RAYS", ray_count }, .{ "ROOM_TURNS", turns }, .{ "ROOM_SAMPLES", samples }, .{ "ROOM_THREADS", threads } });
+}
