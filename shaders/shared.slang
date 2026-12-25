@@ -332,6 +332,13 @@ struct PyramidLevel {
 static const uint RETEST_THREADS = 65536;
 /// Threads that share the walk of one instance's clusters in selection.
 static const uint WALK_LANES = 32;
+/// A mesh of more clusters than this is walked in parts, each by as many threads: at most 32, which fit below the dither in
+/// a walk entry.
+static const uint PART_CLUSTERS = 8192;
+
+uint walkParts(uint clusters) {
+    return min((clusters + PART_CLUSTERS - 1) / PART_CLUSTERS, 32);
+}
 
 /// The layouts of src/render/baked.zig.
 struct Cluster {
