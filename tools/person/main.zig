@@ -31,6 +31,8 @@ pub fn main(init: std.process.Init) !void {
     const numbers = try person.model.sample(try .read(gpa, io, from, "gnm-sampler/identity_decoder_model.npz"), draw, .{ .female = 1 - look.sex, .middle_eastern = a.middle_eastern, .asian = a.asian, .white = a.white, .black = a.black });
     var body = try person.model.shape(gpa, try .read(gpa, io, from, "gnm-v4/gnm_body.npz"), try .read(gpa, io, from, "gnm-v4/gnm_head.npz"), numbers, look.eyes.open);
 
+    person.model.correct(&body, 0.001 + look.eyes.apart);
+
     // They stand on 0.
     var floor: f32 = 9;
     for (body.quads) |q| floor = @min(floor, body.points[q[0]][1]);
@@ -84,7 +86,7 @@ pub fn main(init: std.process.Init) !void {
     try write(gpa, io, to, "face", try person.surface.paint(gpa, face, texels, Painter{ .look = look, .eyes = eyes, .head = true }), skin);
     try write(gpa, io, to, "body", try person.surface.paint(gpa, rest, texels / 2, Painter{ .look = look, .eyes = eyes, .head = false }), skin);
     try write(gpa, io, to, "eyes", try person.eye.paint(gpa, body.eyes[0], rims[0], look, 1024), .{ .coat = 0.6, .coat_roughness = 0.04 });
-    try write(gpa, io, to, "hair", try person.hair.paint(gpa, look, 512), .{ .hair = 1, .specular = 0.07 });
+    try write(gpa, io, to, "hair", try person.hair.paint(gpa, look, 512), .{ .hair = 1, .specular = 0.12 });
 }
 
 const skin: baked.Finish = .{ .skin = .{ 0.5, 0.175, 0.09 }, .skin_depth = 0.05, .specular = 0.8 };

@@ -3,7 +3,7 @@
 //! the hair, which is what `bagel.people` lights it by.
 
 const std = @import("std");
-const vec = @import("vec.zig");
+const vec = @import("material").space;
 const model = @import("model.zig");
 const surface = @import("surface.zig");
 const skin = @import("skin.zig");
@@ -152,30 +152,36 @@ pub const Grower = struct {
         const strand = vec.cells(root * splat(1.0 / 0.0048) + splat(0.3 * vec.noise(root * splat(420), seed + 5)), seed + 1);
         const heart = strand.at * splat(0.0048);
         const top = smooth(0.0, 0.085, root[1]);
+        const front = top * smooth(-0.035, 0.010, root[2]);
+        // Clipped short there, it is thin as well, and the skin shows.
+        const kept = skin.faded(root);
+        if (g.luck.float(f32) > std.math.lerp(0.75, 1, kept)) return;
         const stray = g.luck.float(f32) < 0.025;
-        const cut = std.math.lerp(g.look.hair.sides, 1, top) * skin.faded(root) * (0.80 + 0.25 * lock.id) * (0.86 + 0.22 * strand.id) * (0.70 + 0.34 * @sqrt(g.luck.float(f32)));
+        const cut = std.math.lerp(g.look.hair.sides, 1, top) * std.math.pow(f32, 0.07, 1 - kept) * (0.80 + 0.25 * lock.id) * (0.86 + 0.22 * strand.id) * (0.70 + 0.34 * @sqrt(g.luck.float(f32)));
         // Short, fine and pale where the hair begins.
-        const long = @max(g.look.hair.length * cut * std.math.lerp(0.30, 1, much), 0.002);
+        const long = @max(g.look.hair.length * cut * std.math.lerp(0.30, 1, much), 0.0008);
         // Away from the crown: forward on top and to one side, down and back at the sides. Each lock has its own mind.
         const whorl = V{ 0.012, 0.088, -0.135 };
         const about = lock.at * splat(0.017);
         const sway = V{ vec.noise(about * splat(41), seed + 1), vec.noise(about * splat(41), seed + 2), vec.noise(about * splat(41), seed + 3) } * splat(0.36) +
             V{ vec.noise(heart * splat(230), seed + 6), vec.noise(heart * splat(230), seed + 7), vec.noise(heart * splat(230), seed + 8) } * splat(0.30);
-        const own = V{ g.luck.floatNorm(f32), g.luck.floatNorm(f32), g.luck.floatNorm(f32) } * splat(if (stray) 0.45 else 0.07);
+        const own = V{ g.luck.floatNorm(f32), g.luck.floatNorm(f32), g.luck.floatNorm(f32) } * splat(if (stray) 0.30 else 0.07);
         // It turns about the crown.
         const away = root - whorl;
         const swirl = vec.unit(vec.cross(x.n, away)) * splat(1.3 * smooth(0.045, 0.004, vec.length(away)));
-        const comb = vec.unit(away) + swirl + V{ 0.55 * top, -0.9 * (1 - top), -0.35 * (1 - top) } + sway + own;
+        const comb = vec.unit(away) + swirl + V{ 0.55 * top + 0.7 * front, 0.3 * front - 0.9 * (1 - top), -0.35 * (1 - top) - 0.9 * front } + sway + own;
         // How high over the scalp it comes to lie.
         const layer = g.luck.float(f32);
-        const height = long * std.math.lerp(0.10, 0.20 + 0.10 * lock.id, top) * (0.15 + 0.85 * layer) * (if (stray) @as(f32, 1.5) else 1);
-        var points: [7]V = undefined;
+        // Cut short it stands.
+        const height = long * std.math.lerp(std.math.lerp(0.10, 0.20 + 0.10 * lock.id + 0.16 * front, top), 0.6, smooth(0.012, 0.002, long)) * (0.15 + 0.85 * layer) * (if (stray) @as(f32, 1.5) else 1);
+        var most: [7]V = undefined;
+        const points = most[0..if (long < 0.005) 3 else 7];
         points[0] = x.p - x.n * splat(0.0004);
         var n = x.n;
-        const step = long / @as(f32, points.len - 1);
+        const step = long / @as(f32, @floatFromInt(points.len - 1));
         for (points[1..], points[0 .. points.len - 1], 1..) |*p, before, i| {
-            const t = @as(f32, @floatFromInt(i)) / (points.len - 1);
-            const rise = height * (@exp(-3.2 * (t - 1.0 / @as(f32, points.len - 1))) - @exp(-3.2 * t));
+            const t = @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(points.len - 1));
+            const rise = height * (@exp(-3.2 * (t - 1.0 / @as(f32, @floatFromInt(points.len - 1)))) - @exp(-3.2 * t));
             const flat = vec.unit(comb - n * splat(vec.dot(comb, n)));
             p.* = g.near.outside(before + flat * splat(@sqrt(@max(step * step - rise * rise, 0))) + n * splat(rise), 0.0003 + 0.6 * height * (1 - @exp(-3.2 * t)));
             if (g.near.vertex(p.*)) |v| n = vec.unit(vec.mix(n, g.s.normals[v], 0.6));
@@ -184,12 +190,12 @@ pub const Grower = struct {
             const pull = (heart - root) * splat((0.45 + 0.35 * g.luck.float(f32)) * smooth(0, 0.028, long));
             const flat = pull - x.n * splat(vec.dot(pull, x.n));
             for (points[1..], 1..) |*p, i| {
-                const t = @as(f32, @floatFromInt(i)) / (points.len - 1);
+                const t = @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(points.len - 1));
                 p.* += flat * splat(t * @sqrt(t));
             }
         }
         // Fewer than there are, and wider by as much.
-        try g.ribbon(&points, std.math.lerp(0.00009, 0.00021, much), x.n, 0.4);
+        try g.ribbon(points, std.math.lerp(0.00009, std.math.lerp(0.00013, 0.00020, kept), much), x.n, 0.4);
     }
 
     fn stubble(g: Grower, x: surface.Place, much: f32) !void {
@@ -277,19 +283,22 @@ pub fn paint(gpa: std.mem.Allocator, look: Look, side: u32) !surface.Images {
     const luck = random.random();
     // Hairs lie eight texels wide, so that the smaller images still hold their colours apart.
     var own: V = undefined;
+    var sleek: f32 = undefined;
     for (0..side) |x| {
         if (x % 8 == 0) {
             var h = look.hair;
-            h.melanin *= @exp(0.38 * luck.floatNorm(f32));
+            // No two are alike, and the sun has bleached some.
+            h.melanin *= @exp(0.5 * luck.floatNorm(f32)) * @as(f32, if (luck.float(f32) < 0.10) 0.6 else 1);
+            sleek = 0.26 + 0.24 * luck.float(f32);
             own = if (luck.float(f32) < h.grey) @splat(0.42 + 0.2 * luck.float(f32)) else h.tint();
         }
         for (0..side) |y| {
             const t = @as(f32, @floatFromInt(y)) / @as(f32, @floatFromInt(side));
-            const color = own * splat(0.75 + 0.75 * t * t);
+            const color = own * splat(0.72 + 0.65 * t * t);
             inline for (0..3) |c| {
                 out.color[(y * side + x) * 4 + c] = surface.byte(surface.srgb(color[c]));
                 out.normal[(y * side + x) * 4 + c] = if (c == 2) 255 else 128;
-                out.roughness[(y * side + x) * 4 + c] = surface.byte(0.38);
+                out.roughness[(y * side + x) * 4 + c] = surface.byte(sleek);
             }
         }
     }

@@ -3,7 +3,7 @@
 //! shortcut: from the side the cornea does not stand out, until it is a glass of its own.
 
 const std = @import("std");
-const vec = @import("vec.zig");
+const vec = @import("material").space;
 const model = @import("model.zig");
 const surface = @import("surface.zig");
 const Look = @import("person.zig").Look;

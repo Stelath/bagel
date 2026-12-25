@@ -1,7 +1,7 @@
 //! A surface of quads with an image laid over it: made finer, and painted texel by texel where it lies in space.
 
 const std = @import("std");
-const vec = @import("vec.zig");
+const vec = @import("material").space;
 const model = @import("model.zig");
 const V = vec.V;
 const Region = model.Region;

@@ -7,7 +7,7 @@
 //! has learned about how faces differ.
 
 const std = @import("std");
-pub const vec = @import("vec.zig");
+pub const vec = @import("material").space;
 pub const model = @import("model.zig");
 pub const surface = @import("surface.zig");
 pub const skin = @import("skin.zig");
@@ -44,6 +44,8 @@ pub const Look = struct {
     pub const Eyes = struct {
         /// How far the lids are open: 0 half asleep, 1 surprised.
         open: f32 = 0.6,
+        /// Metres further from each other than the seed has them, or nearer below 0.
+        apart: f32 = 0,
         /// The middle of the iris and its rim, linear.
         inner: [3]f32 = .{ 0.17, 0.082, 0.026 },
         outer: [3]f32 = .{ 0.075, 0.040, 0.017 },
@@ -75,7 +77,7 @@ pub const Look = struct {
 
     pub fn valid(l: Look) bool {
         const a = l.ancestry;
-        return l.age >= 18 and l.age <= 100 and l.sex >= 0 and l.sex <= 1 and a.middle_eastern + a.asian + a.white + a.black > 0 and l.hair.length >= 0 and l.hair.length <= 0.12;
+        return l.age >= 18 and l.age <= 100 and l.sex >= 0 and l.sex <= 1 and a.middle_eastern + a.asian + a.white + a.black > 0 and l.hair.length >= 0 and l.hair.length <= 0.12 and @abs(l.eyes.apart) <= 0.006;
     }
 };
 

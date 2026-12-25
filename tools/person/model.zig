@@ -2,8 +2,9 @@
 //! files, which are not in this repository.
 
 const std = @import("std");
-const vec = @import("vec.zig");
+const vec = @import("material").space;
 const V = vec.V;
+const smooth = vec.smooth;
 
 /// A .npz: a ZIP of numpy arrays.
 pub const Npz = struct {
@@ -114,11 +115,11 @@ pub fn sample(z: Npz, luck: [64]f32, blend: Blend) ![head_numbers]f32 {
 
 /// Parts of the face the model names, each with a weight at every vertex.
 pub const regions = [_][]const u8{
-    "upper_lip",                 "lower_lip",                  "nose_region",                "forehead_region",
-    "left_orbital_region",       "right_orbital_region",       "left_infraorbital_region",   "right_infraorbital_region",
-    "left_zygomatic_region",     "right_zygomatic_region",     "left_cheek_region",          "right_cheek_region",
-    "chin_region",               "ears",                       "left_brow_region",           "right_brow_region",
-    "mouth_sock",                "eye_sockets",                      "upper_lip_region",           "lower_lip_region",
+    "upper_lip",             "lower_lip",              "nose_region",              "forehead_region",
+    "left_orbital_region",   "right_orbital_region",   "left_infraorbital_region", "right_infraorbital_region",
+    "left_zygomatic_region", "right_zygomatic_region", "left_cheek_region",        "right_cheek_region",
+    "chin_region",           "ears",                   "left_brow_region",         "right_brow_region",
+    "mouth_sock",            "eye_sockets",            "upper_lip_region",         "lower_lip_region",
 };
 pub const Region = [regions.len]f32;
 
@@ -131,6 +132,37 @@ pub const Body = struct {
     regions: []Region,
     eyes: [2]Eye,
 };
+
+/// Sets right what the model has wrong against 2,544 men measured with callipers (Zhuang and Bradtmiller 2005): the noses of all
+/// its people came out two standard deviations flat and nearly as much too broad, and the eyes a little near each other, here moved
+/// `apart` metres further. Points far from both stay.
+pub fn correct(b: *Body, apart: f32) void {
+    const eyes = (b.eyes[0].middle + b.eyes[1].middle) * vec.splat(0.5);
+    const out = @abs(b.eyes[0].middle[0] - eyes[0]);
+    for (b.points) |*p| {
+        const q = p.* - eyes;
+        const wide = @abs(q[0]);
+        const by_eye = smooth(0.042, 0.019, vec.length(V{ wide - out, q[1], q[2] })) * smooth(0, 0.014, wide);
+        const wing = smooth(0.034, 0.020, wide) * smooth(-0.012, -0.028, q[1]) * smooth(-0.064, -0.052, q[1]) * smooth(0.004, 0.014, q[2]);
+        const bridge = @exp(-(wide / 0.011) * (wide / 0.011)) * smooth(0.012, -0.004, q[1]) * smooth(-0.052, -0.042, q[1]) * smooth(0.012, 0.024, q[2]);
+        p.*[0] += std.math.copysign(0.5 * apart * by_eye, q[0]) - 0.10 * q[0] * wing;
+        p.*[2] += 0.003 * bridge;
+    }
+    for (&b.eyes) |*e| e.middle[0] += std.math.copysign(0.5 * apart, e.middle[0] - eyes[0]);
+}
+
+test "a corrected face stays alike on both sides, its eyes move whole, and what is far off stays" {
+    var points = [_]V{ .{ 0.03, 0.01, 0.01 }, .{ -0.03, 0.01, 0.01 }, .{ 0, -0.03, 0.045 }, .{ 0.018, -0.045, 0.02 }, .{ -0.018, -0.045, 0.02 }, .{ 0.07, -0.02, -0.1 } };
+    const was = points;
+    var b: Body = .{ .points = &points, .quads = &.{}, .uvs = &.{}, .regions = &.{}, .eyes = undefined };
+    for (&b.eyes, [_]f32{ 0.03, -0.03 }) |*e, x| e.* = .{ .middle = .{ x, 0, 0 }, .outside = @splat(0.012), .iris = 0.006 };
+    correct(&b, 0.002);
+    try std.testing.expectApproxEqAbs(0.031, points[0][0], 1e-6);
+    try std.testing.expectApproxEqAbs(0.031, b.eyes[0].middle[0], 1e-6);
+    try std.testing.expect(points[1][0] == -points[0][0] and points[4][0] == -points[3][0]);
+    try std.testing.expect(points[2][2] > was[2][2] + 0.0029 and points[2][0] == 0 and points[3][0] < was[3][0]);
+    try std.testing.expectEqual(was[5], points[5]);
+}
 
 /// About its middle, looking along z: how far its outside is from there at angles of 0 to 90 degrees from that way.
 pub const Eye = struct { middle: V, outside: [91]f32, iris: f32 };

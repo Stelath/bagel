@@ -19,6 +19,8 @@ static float free = 1;
 /// How much of a coat as smooth as an eye's, and its normal.
 static float damp = 0;
 static float3 film = 0;
+/// How much further the shine spreads, squared, for what lies finer than a pixel: the plates and beads that sparkle close up.
+static float unseen = 0;
 /// What of the light sent was mirrored, before anything went under the skin.
 static float mirrored = 0;
 
@@ -33,6 +35,8 @@ struct People<Base : ISurface> : ISurface {
             // Skin is no metal: tools/person writes there what its folds shut out.
             kept = 1 - s.metallic;
             s.metallic = 0;
+            float pixel = 2 * length(s.position - sky.eye.xyz) / (length(sky.view_proj[1].xyz) * shadow.screen.y);
+            unseen = 0.04 * smoothstep(0.0001, 0.0010, pixel);
         }
         else if (is_hair) {
             // A hair's normals point along it. It faces whoever looks at it.
@@ -70,16 +74,18 @@ struct People<Base : ISurface> : ISurface {
         float in_reach = saturate(dot(s.round, light.to) + 2 * kept * kept);
         float3 sent = s.base_color * max(n_dot_l, 0) * in_reach / PI;
         // What comes through is red with the blood it passed.
-        sent += thin * float3(0.30, 0.045, 0.018) * saturate(0.25 - 0.75 * n_dot_l) / PI;
+        sent += thin * float3(0.26, 0.018, 0.014) * saturate(0.25 - 0.75 * n_dot_l) / PI;
         sent *= light.colour;
         if (n_dot_l > 0) {
             float3 h = normalize(v + light.to);
             float n_dot_h = saturate(dot(s.normal, h));
             float n_dot_v = max(dot(s.normal, v), 1e-4);
-            float broad = s.roughness * s.roughness;
-            float tight = 0.36 * broad;
-            float lobes = 0.72 * distributionGGX(n_dot_h, broad) * visibilitySmithGGX(n_dot_v, n_dot_l, broad)
-                + 0.28 * distributionGGX(n_dot_h, tight) * visibilitySmithGGX(n_dot_v, n_dot_l, tight);
+            float rough = s.roughness * s.roughness;
+            float broad = sqrt(rough * rough + unseen);
+            float tight = sqrt(0.09 * rough * rough + 0.3 * unseen);
+            // Two lobes, as wide near and far as Graham et al. 2013 measured them on foreheads and cheeks.
+            float lobes = 0.75 * distributionGGX(n_dot_h, broad) * visibilitySmithGGX(n_dot_v, n_dot_l, broad)
+                + 0.25 * distributionGGX(n_dot_h, tight) * visibilitySmithGGX(n_dot_v, n_dot_l, tight);
             float3 shine = lobes * fresnelSchlick(saturate(dot(v, h)), SKIN_F0) * gloss * in_reach * light.colour * n_dot_l;
             mirrored += dot(shine, float3(1.0 / 3));
             sent += shine;

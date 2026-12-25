@@ -3,7 +3,7 @@
 //! out about it by true distances. Then how much of the open each place sees.
 
 const std = @import("std");
-const vec = @import("vec.zig");
+const vec = @import("material").space;
 const model = @import("model.zig");
 const surface = @import("surface.zig");
 const V = vec.V;
@@ -35,7 +35,7 @@ const strokes = [_]Stroke{
     .{ .path = &.{ .{ 0, 0.5530 }, .{ 0.018, 0.5525 }, .{ 0.036, 0.5480 } }, .wide = 0.0042, .deep = 0.0014, .ends = 0.5 },
     // Bone: the jaw's edge and angle, the cheekbone with the hollow under it, the brow's outer end and the temple behind it.
     .{ .path = &.{ .{ 0.030, 0.6120 }, .{ 0.080, 0.6030 }, .{ 0.130, 0.5820 }, .{ 0.180, 0.5530 }, .{ 0.220, 0.5220 }, .{ 0.244, 0.4850 } }, .wide = 0.0085, .deep = -0.0014, .ends = 0.3 },
-    .{ .path = &.{ .{ 0.030, 0.6550 }, .{ 0.100, 0.6420 }, .{ 0.170, 0.6080 }, .{ 0.235, 0.5550 } }, .wide = 0.0110, .deep = 0.0036, .ends = 0.3 },
+    .{ .path = &.{ .{ 0.030, 0.6550 }, .{ 0.100, 0.6420 }, .{ 0.170, 0.6080 }, .{ 0.235, 0.5550 } }, .wide = 0.0110, .deep = 0.0024, .ends = 0.3 },
     .{ .path = &.{ .{ 0.085, 0.4215 }, .{ 0.125, 0.4150 }, .{ 0.165, 0.4060 }, .{ 0.215, 0.3950 } }, .wide = 0.0080, .deep = -0.0010, .ends = 0.5 },
     .{ .path = &.{ .{ 0.095, 0.4900 }, .{ 0.130, 0.4720 }, .{ 0.175, 0.4500 } }, .wide = 0.0130, .deep = 0.0017, .ends = 0.5 },
     .{ .path = &.{ .{ 0.098, 0.3180 }, .{ 0.125, 0.3230 }, .{ 0.140, 0.3400 } }, .wide = 0.0070, .deep = -0.0008, .ends = 0.5 },

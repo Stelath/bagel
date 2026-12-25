@@ -1,9 +1,9 @@
-//! Vectors, and noise in space: what is painted on a surface is worked out where the surface lies, so that no seam of its
-//! images shows.
+//! Vectors, and noise in space, where `noise.zig` has it on a tile: what is painted on a mesh with images of its own is
+//! worked out where the surface lies, so that no seam of them shows.
 
 const std = @import("std");
 
-/// Metres; y is up, z the way the face looks.
+/// Metres; y is up.
 pub const V = @Vector(3, f32);
 
 pub fn splat(x: f32) V {

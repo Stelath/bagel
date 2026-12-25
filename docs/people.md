@@ -27,7 +27,7 @@ pub const look: person.Look = .{
     .ancestry = .{ .white = 1, .middle_eastern = 0.4 },
     .age = 37,
     .skin = .{ .melanin = 0.42, .freckles = 0.25 },
-    .hair = .{ .melanin = 1.5, .length = 0.042, .sides = 0.27, .beard = 0.7 },
+    .hair = .{ .melanin = 1.2, .length = 0.042, .sides = 0.22, .beard = 0.7 },
 };
 ```
 
@@ -44,7 +44,7 @@ In the game it is a mesh like any other: `try app.addBakedMesh("someone")`.
 
 ## How it is drawn
 
-- **Skin** is coloured by its two pigments, so a darker or a flushed one keeps its unevenness. Its light is gathered from around each pixel as far as skin carries it, red the furthest, by a pass of its own: 1.0 millimetre for red on average, 0.35 for green and 0.18 for blue. It does not cross a fold. Ears and the wings of the nose let the sun through.
+- **Skin** is coloured by its two pigments, so a darker or a flushed one keeps its unevenness. Its light is gathered from around each pixel as far as skin carries it, red the furthest, by a pass of its own: 1.0 millimetre for red on average, 0.35 for green and 0.18 for blue. It does not cross a fold. It shines in two lobes, as wide close up and from afar as they were measured, so that pores and drops of oil sparkle near and spread to a gloss far off. Ears and the wings of the nose let the sun through.
 - **Folds** the model is too coarse for are cut into the shape after it: lids, lips, nostrils, the corners of the mouth, the jaw. How much of the sky each place sees is traced once and kept in the blue channel of the roughness texture, where other materials keep metal. It darkens creases that shadow maps are too coarse for.
 - **Hair** is thin ribbons lit along their length: mirrored on the outside, through the hair, and back from its far side. Anti-aliasing averages it with its neighbours while it moves, so that strands finer than a pixel do not flicker.
 - **Eyes** have a wet coat over an iris that lies flat behind it. Indoors they mirror one soft light from the side the room is brightest.
@@ -54,6 +54,6 @@ In the game it is a mesh like any other: `try app.addBakedMesh("someone")`.
 - Hair is finer than a pixel at a metre. A little shimmer is left at its outline when a head turns, and it is softer moving than still.
 - Without ray tracing, bounced light indoors is kept in cells about as large as a hand. A face shows their edges as faint patches.
 - The shade of the lids is painted into the eye, so an eye cannot look about yet.
-- Hair is short: up to 12 centimetres, all of one cut.
+- Hair is short: up to 12 centimetres, all of one cut, clipped to stubble at the ears and the nape. It shades itself too little, so it can look like a cap.
 
 [examples/people](../examples/people/README.md) shows somebody by day and in a room.

@@ -2,7 +2,7 @@
 //! on the face is said in the model's own image, which is the same for everybody; how large it is, in metres.
 
 const std = @import("std");
-const vec = @import("vec.zig");
+const vec = @import("material").space;
 const model = @import("model.zig");
 const surface = @import("surface.zig");
 const Look = @import("person.zig").Look;
@@ -25,15 +25,16 @@ pub const Spot = [2]f32;
 
 /// Where hair grows on the head, cut short.
 const scalp = [_]Spot{
-    .{ -0.1, 0.205 },  .{ 0, 0.207 },      .{ 0.05, 0.205 },   .{ 0.095, 0.197 }, .{ 0.128, 0.190 }, .{ 0.150, 0.204 }, .{ 0.160, 0.232 },
+    .{ -0.1, 0.205 },  .{ 0, 0.207 },     .{ 0.05, 0.205 },  .{ 0.095, 0.197 }, .{ 0.128, 0.190 }, .{ 0.150, 0.204 }, .{ 0.160, 0.232 },
     .{ 0.178, 0.255 }, .{ 0.204, 0.272 }, .{ 0.212, 0.295 }, .{ 0.215, 0.330 }, .{ 0.216, 0.390 }, .{ 0.254, 0.394 }, .{ 0.260, 0.335 },
     .{ 0.272, 0.302 }, .{ 0.305, 0.284 }, .{ 0.338, 0.292 }, .{ 0.358, 0.325 }, .{ 0.368, 0.370 }, .{ 0.380, 0.420 }, .{ 0.42, 0.455 },
-    .{ 0.49, 0.475 },  .{ 0.7, 0.475 },   .{ 0.7, -0.3 },     .{ -0.1, -0.3 },
+    .{ 0.49, 0.475 },  .{ 0.7, 0.475 },   .{ 0.7, -0.3 },    .{ -0.1, -0.3 },
 };
 /// And a beard, and the moustache.
 const beard = [_]Spot{
     .{ 0.234, 0.370 }, .{ 0.226, 0.420 }, .{ 0.200, 0.462 }, .{ 0.150, 0.492 }, .{ 0.100, 0.505 }, .{ 0.072, 0.500 }, .{ 0.050, 0.488 },
-    .{ 0.020, 0.492 }, .{ -0.1, 0.493 },  .{ -0.1, 0.700 },  .{ 0.080, 0.695 }, .{ 0.160, 0.665 }, .{ 0.225, 0.610 }, .{ 0.262, 0.520 }, .{ 0.256, 0.370 },
+    .{ 0.020, 0.492 }, .{ -0.1, 0.493 },  .{ -0.1, 0.700 },  .{ 0.080, 0.695 }, .{ 0.160, 0.665 }, .{ 0.225, 0.610 }, .{ 0.262, 0.520 },
+    .{ 0.256, 0.370 },
 };
 /// A brow's middle line from the nose out, and how wide it is there.
 const brow = [_][3]f32{ .{ 0.026, 0.3435, 0.0085 }, .{ 0.050, 0.3325, 0.0105 }, .{ 0.080, 0.3225, 0.0095 }, .{ 0.105, 0.3195, 0.0070 }, .{ 0.126, 0.3260, 0.0045 }, .{ 0.143, 0.3360, 0.0020 } };
@@ -79,9 +80,11 @@ pub fn growth(uv: Spot, wobble: f32) Growth {
     };
 }
 
-/// How far the hair is from being cut down to the skin at `q`, metres from between the eyes: the nape and round the ears are.
+/// 0 where the hair is clipped to the skin, 1 above that, at `q` metres from between the eyes: evenly over seven centimetres above
+/// the ears, and lower down at the nape.
 pub fn faded(q: V) f32 {
-    return std.math.lerp(0.28, 1, smooth(-0.075, 0.045, q[1]));
+    const from = std.math.lerp(-0.006, -0.062, smooth(-0.120, -0.175, q[2]));
+    return std.math.clamp((q[1] - from) / 0.070, 0, 1);
 }
 
 /// A crease from one place of the face to another, bent through a third, `wide` and `deep` in metres.
@@ -169,7 +172,8 @@ pub const Painter = struct {
         const age = s.look.age;
         const q = x.p - s.eyes;
         const r = x.region;
-        const lip = if (s.head) smooth(0.38, 0.62, lips(r) + 0.10 * noise(q * splat(900), seed + 19)) else 0;
+        const near_lip = if (s.head) lips(r) + 0.10 * noise(q * splat(900), seed + 19) else 0;
+        const lip = smooth(0.38, 0.62, near_lip);
         const inner = of(r, "mouth_sock");
         const nose = of(r, "nose_region");
         const cheek = @min(sides(r, "infraorbital_region") + sides(r, "zygomatic_region") + 0.7 * sides(r, "cheek_region"), 1);
@@ -193,14 +197,21 @@ pub const Painter = struct {
         const furrow = smooth(0.24, 0.0, net.next - net.near);
         const coarse = vec.cells(q * pull * splat(1.0 / 0.0021) + splat(0.4 * noise(q * splat(400), seed + 31)), seed + 22);
         const fold = smooth(0.12, 0.0, coarse.next - coarse.near);
+        // Each plate of the net is a dome, which mirrors the light in one bright point; some lean further than others.
+        const dome = @max(1 - square(net.near / 0.6), 0) * (0.3 + 0.7 * net.id) * (1 - lip) * (1 - 0.6 * soft);
+        // Beads of oil and sweat.
+        const drop = vec.cells(q * splat(1.0 / 0.0015), seed + 28);
+        const bead = smooth(0.20, 0.05, drop.near) * smooth(0.30, 0.40, drop.id) * s.look.skin.oil * (1 - soft) * (1 - ear);
         const bumps = noise(q * splat(420), seed + 23);
         const swell = noise(q * splat(160), seed + 24);
         var height: f32 = -0.00015 * open * hole - 0.000065 * (1 - lip) * furrow - 0.000065 * (1 - lip) * (0.5 + age / 60) * fold;
+        height += 0.000065 * dome + 0.00012 * bead;
         height += 0.000034 * bumps * (1 - 0.7 * soft) + 0.000045 * swell * (1 - 0.6 * soft) * (0.6 + 0.6 * cheek + 0.5 * chin);
         // Lips fold up and down, all along them.
         const pleat = noise(.{ q[0] * 820, q[1] * 120, q[2] * 150 }, seed + 25);
         const fine_pleat = noise(.{ q[0] * 1900, q[1] * 260, q[2] * 300 }, seed + 26);
-        height += lip * (0.00008 * -@abs(pleat) + 0.00003 * fine_pleat);
+        const crack = smooth(0.24, 0, @abs(pleat));
+        height += lip * (-0.00008 * crack + 0.00003 * fine_pleat);
         var deep: f32 = 0;
         if (s.head and ear < 0.5 and inner < 0.5) {
             deep = creased(face, q, age, seed + 40);
@@ -216,7 +227,7 @@ pub const Painter = struct {
         const fleck = noise(q * splat(270), seed + 56);
         const mottle = noise(q * splat(620), seed + 52);
         var melanin = s.look.skin.melanin;
-        var blood: f32 = 0.42 * s.look.skin.blush + 0.10;
+        var blood: f32 = 0.34 * s.look.skin.blush + 0.08;
         const uneven = s.look.skin.uneven;
         melanin *= 1 + uneven * (0.07 * cloud + 0.06 * blotch + 0.06 * fleck + 0.06 * mottle);
         blood *= 1 + uneven * (0.10 * cloud + 0.13 * blotch + 0.20 * fleck + 0.16 * mottle);
@@ -247,17 +258,20 @@ pub const Painter = struct {
         melanin += 0.42 * s.look.skin.freckles * sun * smooth(0.42 * freckle.id + 0.05, 0.10 * freckle.id, freckle.near) * smooth(1 - s.look.skin.freckles, 1.15 - s.look.skin.freckles, freckle.id + 0.3 * blotch);
         const spot = vec.cells(q * splat(1.0 / 0.012), seed + 62);
         melanin += 0.20 * smooth(25, 75, age) * sun * smooth(0.30, 0.05, spot.near + 0.08 * blotch) * smooth(0.55, 0.9, spot.id);
-        const mole = vec.cells(q * splat(1.0 / 0.034) + splat(0.02 * noise(q * splat(900), seed + 63)), seed + 64);
-        const on_mole = smooth(0.036 + 0.03 * mole.id, 0.02, mole.near) * smooth(0.80, 0.82, mole.id) * (1 - lip);
+        const mole = vec.cells(q * splat(1.0 / 0.034) + splat(0.008 * noise(q * splat(900), seed + 63)), seed + 64);
+        const on_mole = smooth(0.036 + 0.03 * mole.id, 0.02, mole.near) * smooth(0.86, 0.88, mole.id) * (1 - lip);
         melanin += 1.3 * on_mole;
         height += 0.0002 * on_mole;
         // Lips.
         const pale = noise(q * splat(300), seed + 55);
-        blood = std.math.lerp(blood, 1.38 + 0.22 * pale + 0.15 * @abs(pleat), lip * 0.88);
-        melanin = std.math.lerp(melanin, 0.24 + 0.80 * s.look.skin.melanin, lip);
+        // Their colour ends less sharply than their shape.
+        const red = smooth(0.12, 0.88, near_lip);
+        blood = std.math.lerp(blood, 1.12 + 0.20 * pale, red);
+        melanin = std.math.lerp(melanin, 0.16 + 0.60 * s.look.skin.melanin, red);
         // Lids' rims are bare, wet and red, and so are the nose and mouth inside.
         const rim = if (s.head) smooth(0.05, 0.3, of(r, "eye_sockets")) else 0;
-        const within = @max(inner, if (s.head) smooth(0.60, 0.35, x.open) * (1 - @max(ear, 0.6 * orbit)) else 0);
+        const holes = if (s.head) smooth(0.075, 0.06, face[0]) * smooth(0.42, 0.44, face[1]) * smooth(0.57, 0.55, face[1]) else 0;
+        const within = @max(inner, smooth(0.60, 0.35, x.open) * holes);
         blood = std.math.lerp(blood, 1.0, 0.7 * rim);
         blood = std.math.lerp(blood, 2.2, within);
 
@@ -268,10 +282,15 @@ pub const Painter = struct {
         const shaved = hair.beard * (1 - lip) * s.look.hair.beard;
         const own = s.look.hair.tint();
         // The lips meet in a dark line, and the nostrils are black: light that gets in there does not come back.
-        color *= splat(1 - @max(0.8 * smooth(0.1, 0.5, inner), 0.96 * smooth(0.68, 0.38, x.open) * (1 - ear) * (1 - @max(rim, orbit))));
+        color *= splat(1 - @max(0.8 * smooth(0.1, 0.5, inner), 0.96 * smooth(0.68, 0.38, x.open) * holes));
+        // Moister than skin, so less light comes back, least where they meet and in their lines.
+        color *= splat((1 - 0.22 * red) * (1 - red * (0.45 * smooth(0.95, 0.60, x.open) + 0.13 * crack)));
         color = vec.mix(color, color * V{ 0.62, 0.70, 0.78 }, 0.55 * shaved);
         color = vec.mix(color, own * splat(0.8) + color * splat(0.12), 0.55 * shaved * dots);
         // Between hairs, which are finer than shadows are, little light reaches it.
+        const clipped = hair.scalp * (1 - faded(q));
+        color = vec.mix(color, color * V{ 0.70, 0.74, 0.78 }, 0.6 * clipped);
+        color = vec.mix(color, own * splat(0.8) + color * splat(0.12), 0.7 * clipped * dots);
         color = vec.mix(color, own * splat(0.7) + color * splat(0.06), 0.95 * hair.scalp * faded(q));
         color = vec.mix(color, color * splat(0.25) + own * splat(0.5), 0.75 * hair.brow);
         height += 0.00002 * shaved * dots;
@@ -279,13 +298,15 @@ pub const Painter = struct {
         // Oil lies on the forehead's middle and the nose; the furrows break the shine.
         const oil = s.look.skin.oil * std.math.clamp(0.75 * nose + 0.55 * forehead * smooth(0.14, 0.02, face[0]) + 0.3 * chin + 0.2 * wing, 0, 1);
         const patch = noise(q * splat(130), seed + 57);
-        var roughness = 0.53 - 0.20 * oil + 0.05 * patch + 0.045 * fleck + 0.05 * mottle + 0.10 * furrow + 0.16 * hole * open + 0.06 * cheek * (1 - oil);
-        roughness = std.math.lerp(roughness, 0.40 + 0.08 * fine_pleat + 0.10 * @abs(pleat), lip);
+        var roughness = 0.46 - 0.14 * oil + 0.05 * patch + 0.045 * fleck + 0.05 * mottle + 0.10 * furrow + 0.16 * hole * open + 0.06 * cheek * (1 - oil);
+        roughness += 0.16 * (@mod(net.id * 17.3, 1) - 0.5);
+        roughness = std.math.lerp(roughness, 0.18, 0.8 * bead);
+        roughness = std.math.lerp(roughness, 0.42 + 0.08 * fine_pleat + 0.14 * crack, lip);
         roughness = std.math.lerp(roughness, 0.25, @max(inner, rim));
-        roughness = std.math.lerp(roughness, 0.9, hair.scalp);
+        roughness = std.math.lerp(roughness, 0.9, hair.scalp * faded(q));
         // How thin it is, for the sun behind it: ears and the wings of the nose.
         const wings = if (s.head) @exp(-square((face[0] - 0.044) / 0.014) - square((face[1] - 0.462) / 0.018)) else 0;
-        return .{ .color = color, .height = height, .roughness = roughness, .mask = std.math.clamp(ear + 0.55 * wings, 0, 1), .shut = 1 - x.open };
+        return .{ .color = color, .height = height, .roughness = roughness, .mask = std.math.clamp(ear * (0.75 + 0.35 * noise(q * splat(110), seed + 65)) + 0.55 * wings, 0, 1), .shut = 1 - x.open };
     }
 };
 
