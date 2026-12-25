@@ -327,6 +327,13 @@ struct PyramidLevel {
 static const uint RETEST_THREADS = 65536;
 /// Threads that share the walk of one instance's clusters in selection.
 static const uint WALK_LANES = 32;
+/// A mesh of more clusters than this is walked in parts, each by as many threads: at most 32, which fit below the dither in
+/// a walk entry.
+static const uint PART_CLUSTERS = 8192;
+
+uint walkParts(uint clusters) {
+    return min((clusters + PART_CLUSTERS - 1) / PART_CLUSTERS, 32);
+}
 
 /// The layouts of src/render/baked.zig.
 struct Cluster {
@@ -861,8 +868,8 @@ struct Tone {
 /// What the lens's passes and the tone pass's variant with LENS get: mirrored by `shared.Lens`.
 struct Lens {
     // An output pixel's view ray is ray_z + x ray_x + y ray_y, x and y from -1 to 1 with y up.
-    float4 ray_x;
-    float4 ray_y;
+    float4 ray_x; // w: spray on the lens
+    float4 ray_y; // w: seconds
     float4 ray_z;
     float4 sun; // xyz: unit vector towards it, w: what its disc's luminance is in the scene
     float4 sun_glare; // rgb: its light spread by the glare, times the angle's square; w: the share seen through cloud outside the frame

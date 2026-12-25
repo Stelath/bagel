@@ -52,6 +52,21 @@ float3 between(float2 uv, float2 size) {
     return max(sum.rgb / max(sum.w, 1e-4), 0);
 }
 
+/// A drop stuck to the glass bends the scene behind it and throws it out of focus.
+float3 bead(float2 p, float seconds, float wet) {
+    int2 cell = int2(floor(p));
+    float2 centre = 0.5 + 0.54 * (float2(hashCell(cell, 4096, 21), hashCell(cell, 4096, 23)) - 0.5);
+    float large = hashCell(cell, 4096, 25);
+    float life = frac(seconds * 0.125 + hashCell(cell, 4096, 28));
+    centre.y += 0.10 * life * life * large;
+    float2 d = frac(p) - centre;
+    d.y *= 1 - 0.12 * large;
+    float radius = 0.035 + 0.11 * large * large;
+    float amount = smoothstep(0, 0.08, wet - hashCell(cell, 4096, 26)) * smoothstep(0, 0.12, min(life, 1 - life));
+    amount *= 1 - smoothstep(0.5, 1, length(d) / radius);
+    return float3(-d * amount, radius * amount);
+}
+
 /// Display values through the grade, then the grain.
 float3 finish(float3 c, float2 pixel) {
     const float3 luma = float3(0.2126, 0.7152, 0.0722);
@@ -152,7 +167,13 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     // Of the way to the corners, squared.
     float out2 = dot(ndc, ndc) * 0.5;
     float radius = lerp(lens.softness, lens.corner_softness, out2);
-    if (lens.bend.x != 0 && radius < 0.7) c = between(uv, lens_size) * (tone.exposure * exp2(-adapted[0]));
+    if (lens.ray_x.w > 0) {
+        float2 p = position.xy / lens_size.y;
+        float3 drop = bead(p * 4.5, lens.ray_y.w, lens.ray_x.w) / 4.5 + bead(p * 13, lens.ray_y.w, lens.ray_x.w) / 13;
+        uv = saturate(uv + drop.xy * lens_size.y / lens_size);
+        radius += 0.48 * drop.z * lens_size.y;
+    }
+    if ((lens.bend.x != 0 || lens.ray_x.w > 0) && radius < 0.7) c = between(uv, lens_size) * (tone.exposure * exp2(-adapted[0]));
     if (radius > 0) c = lerp(c, softened(uv, lens_size, float2(ndc.x, -ndc.y), radius) * (tone.exposure * exp2(-adapted[0])), saturate(radius / 0.7));
     // What reaches the film: the share not scattered, and what is scattered here from elsewhere.
     float3 direct = lens.white.rgb * ((1 - lens.glare) * exp2(-lens.vignette * out2));

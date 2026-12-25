@@ -6,6 +6,7 @@ const bagel = @import("bagel");
 const shots = @import("shots.zig");
 const Stage = @import("stage.zig").Stage;
 const camera = @import("camera.zig");
+const sea = @import("sea.zig");
 const snow = @import("snow.zig");
 
 /// The film's frame, and whether time runs.
@@ -46,7 +47,7 @@ pub fn init(app: *bagel.App) !void {
     // The voxels that stand in for what is small know nothing of a finish, such as snow, and make a car a bush.
     app.setEffects(.{ .shadows = true, .soft_shadows = true, .voxel_switch_px = 3 });
     app.camera.near = 0.03;
-    try app.drawGrains(&snow.grains);
+    try app.drawGrains(&(snow.grains ++ sea.spray));
 }
 
 fn once(in: *const bagel.Input, key: bagel.Key) bool {
@@ -82,15 +83,26 @@ pub fn update(app: *bagel.App, dt: f32) !void {
 fn show(app: *bagel.App) !void {
     const i = shots.at(frame);
     const from = shots.all[i].from;
-    if (showing != i) {
+    const cut = showing != i;
+    if (cut) {
         // The next goes up before the last comes down, so that what both have is not loaded again.
-        if (showing != null) try stage.strike();
+        if (showing != null) {
+            if (stage.strands.len + stage.sheets.len > 0) try app.drawFalls(&.{}, &.{});
+            app.renderer.grains.?.sweep();
+            try stage.strike();
+        }
         const s = try build(app, i);
         try s.clear();
         next = 1 - next;
         _ = kept[next].reset(.free_all);
         stage = s;
         try app.setSea(s.sea);
+        if (s.sea != null) {
+            const live = &app.renderer.water.?.live;
+            live.setPours(&.{});
+            live.restart();
+        }
+        if (s.strands.len + s.sheets.len > 0) try app.drawFalls(s.strands, s.sheets);
         app.error_px = 1 - 0.7 * s.shot.bend; // the lens draws the middle that much larger
         app.renderer.gi.enabled = s.bounce;
         if (snowed and !s.snows) {
@@ -101,9 +113,12 @@ fn show(app: *bagel.App) !void {
         app.cameraCut();
         showing = i;
     }
+    const elapsed = app.environment.seconds;
     app.environment = stage.environment;
     app.environment.lamps = stage.lamps;
-    try stage.show(frame - @as(f32, @floatFromInt(from)) - early);
+    const t = frame - @as(f32, @floatFromInt(from)) - early;
+    if (stage.sea != null or stage.strands.len + stage.sheets.len > 0) app.environment.seconds = if (cut) @max(0, t) / shots.rate else elapsed;
+    try stage.show(t);
 }
 
 fn build(app: *bagel.App, i: usize) !*Stage {
