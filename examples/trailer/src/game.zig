@@ -15,7 +15,7 @@ var runs = true;
 var stepped = false;
 /// Frames of `--run-up` still to go.
 var early: f32 = 0;
-/// Whether loose snow lies about.
+/// Whether the shot shown has loose snow.
 var snowed = false;
 
 var showing: ?usize = null;
@@ -95,12 +95,7 @@ fn show(app: *bagel.App) !void {
         app.renderer.gi.enabled = s.bounce;
         if (snowed and !s.snows) {
             app.setSolids(&.{});
-            // shortcut: far under everything; until the engine can take a pack away.
-            try snow.lay(s, struct {
-                pub fn at(_: @This(), _: f32, _: f32) f32 {
-                    return -5000;
-                }
-            }{});
+            try app.layPack(null);
         }
         snowed = s.snows;
         app.cameraCut();

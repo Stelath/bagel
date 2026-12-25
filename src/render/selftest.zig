@@ -488,6 +488,10 @@ pub const SelfTest = struct {
             };
         }
         try renderer.addInstances(allocator, box, instances);
+        // Freed with a write still to be copied: nothing after it may notice.
+        const passing = try device.createBuffer(.{ .size = 256, .usage = .{ .storage = true, .copy_dst = true } });
+        device.writeBuffer(passing, 0, &@as([256]u8, @splat(1)));
+        device.destroyBuffer(passing);
 
         self.material_renderer = try render.Renderer.init(device);
         const material_renderer = &self.material_renderer;

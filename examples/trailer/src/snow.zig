@@ -171,7 +171,7 @@ const pack_side = 257;
 const pack_wide = 64.0;
 
 /// Loose snow as high as `at` over the 64 m square about x = 0, z = -10. Always as many heights, so that it stays in the same memory.
-pub fn lay(s: *Stage, at: anytype) !void {
+fn lay(s: *Stage, at: Loose) !void {
     const heights = try s.a.alloc(f32, pack_side * pack_side);
     const step = pack_wide / @as(f32, pack_side - 1);
     for (heights, 0..) |*h, i| h.* = at.at(@as(f32, @floatFromInt(i % pack_side)) * step - pack_wide / 2, @as(f32, @floatFromInt(i / pack_side)) * step - pack_wide / 2 - 10);

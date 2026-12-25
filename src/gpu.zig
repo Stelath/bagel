@@ -42,6 +42,8 @@
 //!   writeBuffer(*Device, Buffer, offset: u64, data: []const u8) void
 //!       copies `data` now; every frame presented after the call sees it. May wait for earlier frames to finish.
 //!       Offset and length are multiples of 4. The buffer needs `copy_dst`.
+//!   destroyBuffer(*Device, Buffer) void   frees the buffer now; frames already submitted may still use it, the one
+//!       being recorded may not.
 //!   createTexture(*Device, TextureDesc) !Texture   contents start undefined. A depth texture is
 //!       `.{ .width, .height, .format = .depth32_float, .usage = .{ .render_target = true } }`, with `.sampled = true`
 //!       also when a later pass reads it; a colour texture that one pass draws into and a later pass reads is
@@ -424,7 +426,7 @@ pub const DepthTarget = struct {
 };
 
 const required = .{
-    .{ "Device", .{ "init", "deinit", "size", "colorFormat", "supports", "supportsMeshShaders", "supportsRays", "createRayScene", "resize", "createBuffer", "writeBuffer", "createTexture", "writeTexture", "destroyTexture", "createSampler", "createShaderModule", "createRenderPipeline", "createMeshPipeline", "createComputePipeline", "createBindGroup", "beginFrame", "readback", "gpuTime", "timePasses", "passTimes" } },
+    .{ "Device", .{ "init", "deinit", "size", "colorFormat", "supports", "supportsMeshShaders", "supportsRays", "createRayScene", "resize", "createBuffer", "writeBuffer", "destroyBuffer", "createTexture", "writeTexture", "destroyTexture", "createSampler", "createShaderModule", "createRenderPipeline", "createMeshPipeline", "createComputePipeline", "createBindGroup", "beginFrame", "readback", "gpuTime", "timePasses", "passTimes" } },
     .{ "Buffer", .{} },
     .{ "Texture", .{} },
     .{ "Sampler", .{} },

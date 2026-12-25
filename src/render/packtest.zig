@@ -1,6 +1,6 @@
 //! The self-test's check of loose ground (pack.zig, shaders/packprobe.slang): a bar dragged through ground that does not pack
 //! down leaves a groove with banks and loses nothing; the groove is still there when the eye comes back from afar, and gone
-//! when the ground is laid again.
+//! when the ground is taken away and laid again, in the memory it had.
 
 const std = @import("std");
 const gpu = @import("../gpu.zig");
@@ -36,25 +36,26 @@ pub const PackTest = struct {
         var f = try d.beginFrame() orelse return null;
         defer f.present();
         const last = settled + 2 * away;
-        if (self.drawn == settled or self.drawn == last or self.drawn == last + 5) {
+        if (self.drawn == settled or self.drawn == last or self.drawn == last + 8) {
             self.got[self.reads] = std.mem.bytesToValue([3]i32, (d.readback() orelse return null)[0..12]);
             self.drawn += 1;
             self.reads += 1;
-            if (self.reads == 2) try self.renderer.layPack(allocator, ground);
+            if (self.reads == 2) try self.renderer.layPack(allocator, null);
             if (self.reads < 3) return null;
             const one, const got, const again = self.got;
             // 5 cm deep, in units of 1/16 mm; and not much of it filled in by what the coarse square rounds off.
             const pass = one[0] == 0 and one[1] < -500 and one[1] >= -800 and one[2] > 100 and got[1] < @divTrunc(one[1] * 6, 10) and again[1] == 0;
-            std.log.info("self-test loose ground: ploughed {d} deep and {d} high with {d} lost, {d} deep on return and {d} when laid again: {s}", .{ -one[1], one[2], -one[0], -got[1], -again[1], if (pass) "pass" else "FAIL" });
+            std.log.info("self-test loose ground: ploughed {d} deep and {d} high with {d} lost, {d} deep on return and {d} when taken away and laid again: {s}", .{ -one[1], one[2], -one[0], -got[1], -again[1], if (pass) "pass" else "FAIL" });
             return pass;
         }
         const t = @as(f32, @floatFromInt(self.drawn)) / 60;
         self.renderer.frame_seconds = 1.0 / 60.0;
-        self.renderer.pack.?.setSolids(if (self.drawn < dragged) &.{.{ .at = .{ 0, 0.05, t * 2 - 1 }, .half = .{ 0.3, 0.1, 0.05 }, .velocity = .{ 0, 0, 2 } }} else &.{});
+        if (self.drawn == last + 5) try self.renderer.layPack(allocator, ground);
+        if (self.renderer.pack) |*p| p.setSolids(if (self.drawn < dragged) &.{.{ .at = .{ 0, 0.05, t * 2 - 1 }, .half = .{ 0.3, 0.1, 0.05 }, .velocity = .{ 0, 0, 2 } }} else &.{});
         const x: f32 = if (self.drawn > settled and self.drawn <= settled + away) 30 else 0;
         try self.renderer.render(allocator, &f, .init(d.size(), .{ x, 3, -6 }, .{ x, 0, 0 }, std.math.pi / 3.0, 0.1), .{ .weather = .{ .wind_speed = 0 } });
         self.drawn += 1;
-        if (self.drawn == settled or self.drawn == last or self.drawn == last + 5) {
+        if (self.drawn == settled or self.drawn == last or self.drawn == last + 8) {
             d.writeBuffer(self.found, 0, std.mem.asBytes(&[3]i32{ 0, 0, 0 }));
             var pass = f.beginComputePass();
             pass.setPipeline(self.probe);

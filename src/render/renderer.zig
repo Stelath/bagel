@@ -309,6 +309,8 @@ pub const Renderer = struct {
     loose: pack_layer.Loose = .{},
     /// Loose ground, from `layPack` on.
     pack: ?pack_layer.Pack = null,
+    /// The last one taken away, whose memory the next takes over.
+    spare_pack: ?pack_layer.Pack = null,
     grain_tone: ?struct { picture: gpu.Texture, group: gpu.BindGroup } = null,
     /// Panes of glass, from `drawPanes` on.
     panes: ?pane_layer.Panes = null,
@@ -669,6 +671,7 @@ pub const Renderer = struct {
         self.sets.deinit(allocator);
         if (self.terrain) |*t| t.deinit(allocator);
         if (self.pack) |*p| p.deinit(self.device, allocator);
+        if (self.spare_pack) |*p| p.deinit(self.device, allocator);
         if (self.streamed) |*s| s.deinit(allocator);
         if (self.clipmap.rooms) |*x| if (x.rays) |*rays| rays.deinit(allocator);
         if (self.stream) |s| allocator.destroy(s);
@@ -770,14 +773,19 @@ pub const Renderer = struct {
         self.marks = new;
     }
 
-    /// Makes room for grains of `kinds`, in place of any before.
-    pub fn layPack(self: *Renderer, allocator: std.mem.Allocator, desc: pack_layer.Desc) !void {
-        if (self.pack != null and std.meta.eql(self.pack.?.desc.size, desc.size)) {
-            try self.pack.?.again(self.device, allocator, desc);
-        } else {
-            const new: pack_layer.Pack = try .init(self.device, allocator, desc, self.view_buffer, &sky_bindings, &self.sky.resources());
-            if (self.pack) |*p| p.deinit(self.device, allocator);
-            self.pack = new;
+    /// Lays loose ground in place of any before; null takes it away.
+    pub fn layPack(self: *Renderer, allocator: std.mem.Allocator, desc: ?pack_layer.Desc) !void {
+        if (self.pack) |p| self.spare_pack = p;
+        self.pack = null;
+        if (desc) |new| {
+            if (self.spare_pack != null and std.meta.eql(self.spare_pack.?.desc.size, new.size)) {
+                try self.spare_pack.?.again(self.device, allocator, new);
+                self.pack = self.spare_pack;
+            } else {
+                self.pack = try .init(self.device, allocator, new, self.view_buffer, &sky_bindings, &self.sky.resources());
+                if (self.spare_pack) |*p| p.deinit(self.device, allocator);
+            }
+            self.spare_pack = null;
         }
         if (self.grains) |*g| g.sweep();
         // What rays meet has changed.
@@ -787,6 +795,7 @@ pub const Renderer = struct {
         };
     }
 
+    /// Makes room for grains of `kinds`, in place of any before.
     pub fn drawGrains(self: *Renderer, grains: []const grain_layer.Kind) !void {
         const new: grain_layer.Grains = try .init(self.device, grains, &sky_bindings);
         if (self.grains) |*g| g.deinit(self.device);
@@ -867,8 +876,8 @@ pub const Renderer = struct {
     pub fn removeMesh(self: *Renderer, allocator: std.mem.Allocator, mesh: MeshId) void {
         switch (self.meshes.items[mesh]) {
             .plain => |*m| {
-                self.destroyBuffer(m.vertices);
-                self.destroyBuffer(m.indices);
+                self.device.destroyBuffer(m.vertices);
+                self.device.destroyBuffer(m.indices);
                 m.index_count = 0;
             },
             .baked => |i| {
@@ -881,11 +890,6 @@ pub const Renderer = struct {
                 self.stale = true;
             },
         }
-    }
-
-    /// shortcut: Vulkan and the web keep theirs until the device goes; give them `destroyBuffer` too.
-    fn destroyBuffer(self: *Renderer, buffer: gpu.Buffer) void {
-        if (@hasDecl(gpu.Device, "destroyBuffer")) self.device.destroyBuffer(buffer);
     }
 
     /// Puts instance `index` of the baked ones at `to`; one of scale 0 is not there.
@@ -1816,8 +1820,8 @@ pub const Renderer = struct {
         }
         if (self.stream) |old| {
             inline for (@typeInfo(Stream).@"struct".field_names) |name| switch (@TypeOf(@field(old, name))) {
-                gpu.Buffer => self.destroyBuffer(@field(old, name)),
-                ?gpu.Buffer => if (@field(old, name)) |b| self.destroyBuffer(b),
+                gpu.Buffer => self.device.destroyBuffer(@field(old, name)),
+                ?gpu.Buffer => if (@field(old, name)) |b| self.device.destroyBuffer(b),
                 else => {},
             };
         } else self.stream = try allocator.create(Stream);
