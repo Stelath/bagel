@@ -36,8 +36,11 @@ Texture2D<float2> sea_moved; // shaders/seagrid.slang's: metres along x and z th
 /// The share of a wave a pixel's footprint leaves: exp(-FILTER radians^2 across it), a Gaussian about half a pixel wide.
 static const float FILTER = 0.035;
 /// The film's glint: its GGX alpha while it is whole, and once it has sunk in between the grains.
-static const float FILM_ALPHA = 0.045;
+static const float FILM_ALPHA = 0.03;
 static const float SUNK_ALPHA = 0.3;
+/// Metres a second the film runs back down the beach, and for how many seconds its ripples are followed before new ones take over.
+static const float FILM_RUNS = 0.25;
+static const float FILM_LASTS = 1.6;
 /// Tiled waves the grid cannot carry are met by a march along the view ray in this many steps: at the shore's angles the
 /// eye sees only crests, each hiding the trough behind it. Past RELIEF_END metres they are under a pixel.
 static const uint RELIEF_STEPS = 9;
@@ -684,11 +687,11 @@ float4 wetted(float2 at, float4 c, float3 q) {
     if (share > 0) {
         float2 at_live = liveUv(live, q.xz);
         // Its edge is ragged, not the cells' steps.
-        float2 off = 1.5 * (float2(valueNoise(q.xz / 0.21, 4096, 103), valueNoise(q.xz / 0.21, 4096, 104)) - 0.5);
+        float2 off = 2.4 * (noises(q.xz / 0.6).xy - 0.5) + 0.8 * (noises(q.xz / 0.13).zw - 0.5);
         float4 flow = 0;
         [unroll] for (int i = 0; i < 4; i++) flow += 0.25 * live_flow.SampleLevel(sky_sampler, at_live + (off + float2(i & 1, i >> 1) * 1.6 - 0.8) / float(live.side), 0);
         left = lerp(left, flow.b, share);
-        damp = lerp(damp, flow.a, share);
+        damp = max(damp, share * flow.a);
     }
     float3 v = normalize(view.eye.xyz - q);
     float3 bg = soaked(c.rgb, q, damp);
@@ -724,19 +727,32 @@ float4 wetted(float2 at, float4 c, float3 q) {
     float2 crest = float2(line, dot(q.xz, float2(0.8, 0.6)) / 0.6);
     float ripple = valueNoise(crest, 4096, 103) - 0.5;
     float hollow = 0.6 * valueNoise(bent * 0.55 + 31, 4096, 104) + 0.4 * lerp(0.5, valueNoise(crest + float2(0.5, 0), 4096, 103), ripples);
-    float film = smoothstep(0.32, 0.4, left + 0.4 * (hollow - 0.5)) * (1 - dry) * (1 - smoothstep(0.05, 0.12, abs(h - ground)));
+    // It thins for some seconds, so its edge draws back down the beach after the water and leaves dark sand behind.
+    float film = smoothstep(0.42, 0.72, left + 0.3 * (hollow - 0.5)) * (1 - dry) * (1 - smoothstep(0.05, 0.12, abs(h - ground)));
     if (film > 0.01) {
         // What it mirrors is that of the level sheet: bent by the ripples, thin clouds and the steps to what stands near show as rings.
         float3 level = reflect(-v, normalize(float3(-fall.x, 1, -fall.y)));
         level = normalize(float3(level.x, max(level.y, 0.02), level.z));
-        // The sun's glints come off lumps of a few centimetres; those too small for the pixel make the film rougher.
-        float2 lumps = float2(1 - smoothstep(0.012, 0.035, covers), 1 - smoothstep(0.004, 0.012, covers)) * sea.grid.w;
-        fall += fall / steep * (0.13 * ripples * ripple) + 15 * seen * rim;
+        // While it is whole it is all but a mirror, and as it sinks it takes on the shape of what is under it.
+        float shaped = lerp(0.13, 0.045, smoothstep(0.3, 0.65, left));
+        // The sun's glints come off lumps of a centimetre or two, which run down the beach with it: two sets by turns, each new
+        // while the other shows. Those too small for the pixel make the film rougher.
+        float4 runs = 0;
+        float evens = 0;
+        [unroll] for (uint i = 0; i < 2; i++) {
+            float turn = frac(water.time / FILM_LASTS + 0.5 * float(i));
+            float shown = 1 - abs(2 * turn - 1);
+            float2 from = q.xz + fall / steep * FILM_RUNS * FILM_LASTS * (turn - 0.5) + 7.3 * float(i);
+            runs += shown * (float4(noises(from / 0.022).xy, noises(from / 0.008).zw) - 0.5);
+            evens += shown * shown;
+        }
+        runs *= shaped * rsqrt(evens);
+        float2 lumps = float2(1 - smoothstep(0.006, 0.016, covers), 1 - smoothstep(0.002, 0.006, covers)) * sea.grid.w;
+        fall += fall / steep * (shaped * ripples * ripple) + 15 * seen * rim;
         // Its share of the sky is the smooth sheet's, or it would be mottled.
         float fresnel = fresnelSchlick(saturate(dot(v, normalize(float3(-fall.x, 1, -fall.y)))), float3(0.02)).x * film;
-        fall += 0.13 * lumps.x * (float2(valueNoise(q.xz / 0.035 + bent, 4096, 105), valueNoise(q.xz / 0.035 + bent, 4096, 106)) - 0.5)
-            + 0.13 * lumps.y * (float2(valueNoise(q.xz / 0.012, 4096, 109), valueNoise(q.xz / 0.012, 4096, 110)) - 0.5);
-        float hidden = 0.0007 * (1 - ripples) + 0.0007 * (1 - lumps.x) + 0.0007 * (1 - lumps.y);
+        fall += lumps.x * runs.xy + lumps.y * runs.zw;
+        float hidden = 0.041 * shaped * shaped * (3 - ripples - lumps.x - lumps.y);
         float3 up = normalize(float3(-fall.x, 1, -fall.y));
         float cosine = saturate(dot(v, up));
         float3 reflected = skyDiffuse(level, false) * skyKept(q);
@@ -753,7 +769,7 @@ float4 wetted(float2 at, float4 c, float3 q) {
         float3 sun = sky.sun_illuminance.rgb * sunlit * facing;
         float3 mid = normalize(v + l);
         // Grains stand through it everywhere, and more as it sinks.
-        float sunk = lerp(SUNK_ALPHA, FILM_ALPHA, smoothstep(0.2, 0.7, left));
+        float sunk = lerp(SUNK_ALPHA, FILM_ALPHA, smoothstep(0.2, 0.55, left));
         float alpha = sqrt(sunk * sunk + 2 * hidden);
         float3 glint = distributionGGX(saturate(dot(mid, up)), alpha) * visibilitySmithGGX(max(cosine, 1e-3), facing, alpha) * fresnelSchlick(saturate(dot(v, mid)), float3(0.02)) * sun * film;
         // A thin line of foam at the water's edge, and what the water left lying.

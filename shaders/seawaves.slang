@@ -138,8 +138,8 @@ float2 runUp(float4 shore, float2 xz, float h) {
 float dampAt(float tide, float2 xz, float h) {
     float ragged = 0.16 * (valueNoise(xz / 2.3, 4096, 80) - 0.5) + 0.08 * (valueNoise(xz / 0.6, 4096, 86) - 0.5);
     float left = 1 - h / max(tide, 0.01) + ragged;
-    // Dark at a small share of water already, so most of the change comes at one line (Nolet 2014).
-    return 0.35 * smoothstep(0, 0.6, left) + 0.65 * smoothstep(0.32, 0.44, left);
+    // Dark at a small share of water already, so most of the change comes at one line (Nolet 2014). What a wave has just left is darker still.
+    return 0.3 * smoothstep(0, 0.6, left) + 0.55 * smoothstep(0.32, 0.44, left);
 }
 
 struct Foam {

@@ -146,6 +146,8 @@ RWStructuredBuffer<Held> holding; // the same buffer
 static const uint HELD_MOST = 8;
 /// Frames a place's light looks young for, and then sends all the rays asked for; one a frame after that.
 static const float YOUNG = 8;
+/// How many times those a place sends in its first frame.
+static const uint FIRST = 4;
 /// The share of rays sent where the lookouts found most light.
 static const float GUIDED = 0.6;
 /// How often brighter than what the lookouts see one ray's find may count: a rarer fluke would stand out as a speck. Much
@@ -510,12 +512,15 @@ void cs_rays(uint3 group : SV_GroupID, uint of : SV_GroupIndex) {
     }
     float sum = 0;
     float brings = 0;
-    // Where light has been gathered for a while one ray a frame keeps it up.
-    uint many = age < YOUNG ? params.cones : 1;
+    // Where light has been gathered for a while one ray a frame keeps it up, and what has just come into view has nothing yet.
+    uint many = age == 0 ? FIRST * params.cones : (age < YOUNG ? params.cones : 1);
+    float total = age == 0 ? FIRST : 1; // frames' worth of rays
     // Most go where the light was found to come from, the rest wherever it counts most.
     Guide guide = {};
     guide.most = FLT_MAX;
     if (!leaf) guide = guideAt(px, p, n, dist, float2(chance(seed), chance(seed)));
+    // What has just come into view has nothing to weigh a rare bright ray against, so one counts for less: a little dark for a few frames, not speckled.
+    if (age == 0) guide.most *= 0.1;
     for (uint i = 0; i < many; i++) {
         float2 u = frac(turn + r2(params.frame * params.cones + i));
         float s, c;
@@ -534,7 +539,7 @@ void cs_rays(uint3 group : SV_GroupID, uint of : SV_GroupIndex) {
         // A gap a hair wide between a door and its frame lets a ray out to the sky once in a thousand.
         float w = luminance(light) * takesIt / likely;
         if (w > guide.most) light *= guide.most / w;
-        w = min(w, guide.most) / float(many);
+        w = min(w, guide.most) * total / float(many);
         sum += w;
         if (chance(seed) * sum >= w) continue;
         h.at = at;
@@ -542,7 +547,6 @@ void cs_rays(uint3 group : SV_GroupID, uint of : SV_GroupIndex) {
         h.light = packLight(light);
         brings = luminance(light) * takesIt;
     }
-    float total = 1;
     if (heldCount(o) != 0) {
         uint count = min(heldCount(o), HELD_MOST);
         float now = luminance(unpackLight(o.light)) * takes(n, leaf, normalize(o.at - p));
@@ -1203,7 +1207,21 @@ float4 fs_smooth(float4 position : SV_Position) : SV_Target {
         sincos(turn + 2.3999632 * float(k), s, a);
         c.take(int2(round(SMOOTH_REACH / float(params.factor) * r * (a * float2(-up.y, up.x) + s * flat * up))), exp(-2 * r * r));
     }
-    return float4(c.sum / c.total, c.center.a);
+    float3 light = c.sum / c.total;
+    // A strip too narrow to share with enough others would keep one ray's find as a speck: the light about it, on whatever
+    // surface, bounds it.
+    float few = 1 - smoothstep(4, 9, c.total);
+    if (few > 0) {
+        float2 about = 0;
+        for (int k = 0; k < 9; k++) {
+            int2 q = i + 3 * (int2(k % 3, k / 3) - 1);
+            if (k == 4 || any(q < 0) || any(q >= int2(params.size))) continue;
+            float4 l = history.Load(int3(q, 0));
+            if (abs(l.a) < 60000) about += float2(luminance(l.rgb), 1);
+        }
+        if (about.y > 0) light *= lerp(1, min(1, 1.2 * about.x / (about.y * max(luminance(light), 1e-6))), few);
+    }
+    return float4(light, c.center.a);
 }
 
 /// The light laid out for shading, as finely as the reflections: from the gathered texels about each pixel that lie on its own
