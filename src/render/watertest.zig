@@ -378,11 +378,11 @@ pub const WaterTest = struct {
                     off = @max(off, @abs(g[c] - @exp(-(medium.absorption[c] + medium.scattering[c]) * path)));
                 };
                 self.report(off <= transmittance_tolerance, "water (w2): transmittance through 0.1, 0.3 and 1 m of water at most {d:.6} from exp(-(absorption + scattering) d) ({d} allowed)", .{ off, transmittance_tolerance });
-                var contact = got[0][3] < 0 and got[32][3] == 0 and got[40][3] == 1;
+                var contact = got[6][0] < -0.05 and got[0][3] < 0 and got[0][3] > -0.02 and got[32][3] == 0 and got[40][3] == 1;
                 for (got[0..32], got[32..64]) |surface, wet| {
                     if (wet[3] > 0 and surface[3] <= 0) contact = false;
                 }
-                self.report(contact, "water (w2): wetting starts under visible water and is complete at 8 mm", .{});
+                self.report(contact, "water (w2): wetting starts under visible water and is complete at 8 mm, and dry ground away from it hides the water's sheet 5 cm down", .{});
                 const x = got[3];
                 const z = got[4];
                 const lean = std.math.hypot(got[5][0], got[5][1]);

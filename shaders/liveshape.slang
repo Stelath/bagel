@@ -42,7 +42,11 @@ float4 fs_shape(float4 position : SV_Position) : SV_Target {
     int2 c = int2(position.xy);
     uint i = liveAt(c, live.side);
     float h = cells[i].h;
-    float here = bed[i] + drawnDepth(h);
+    float about = h;
+    if (h < LIVE_THIN) {
+        for (int k = 0; k < 9; k++) about = max(about, cells[liveAt(clamp(c + int2(k % 3, k / 3) - 1, 0, int(live.side) - 1), live.side)].h);
+    }
+    float here = bed[i] + drawnDepth(h, about);
     float4 s = still.Load(int3(c, 0));
     float level = s.w > 0 ? s.x + live.level : live.map.z;
     if (bed[i] >= LIVE_POST) here = beside(c, level);
