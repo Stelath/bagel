@@ -33,23 +33,11 @@ pub fn main(init: std.process.Init) !u8 {
     var split = false;
     var culling: bagel.Culling = .{};
     var shadows: bagel.Shadows = .{};
-    var indirect = true;
-    var screen_bounce = true;
-    var probes = true;
-    var rooms = true;
+    var effects: bagel.Effects = .{};
     var rays: ?u32 = null;
-    var contact = true;
-    var folds = true;
-    var soft = true;
-    var meter = true;
-    var antialias = true;
     var canopy = true;
-    var grass = true;
     var lens = true;
     var grade = true;
-    var water = true;
-    var ripples = true;
-    var live_water = true;
     var scale: ?f32 = null;
     var error_px: ?f32 = null;
     var relax: ?f32 = null;
@@ -60,7 +48,6 @@ pub fn main(init: std.process.Init) !u8 {
     var switch_px: ?f32 = null;
     var weather: ?bagel.Weather = null;
     var light_scene: ?[]const u8 = null;
-    var baked_light = true;
     var i: usize = 1;
     while (i < args.len) : (i += 1) {
         if (std.mem.eql(u8, args[i], "--window")) {
@@ -124,23 +111,23 @@ pub fn main(init: std.process.Init) !u8 {
                 .clusters => culling.clusters = false,
                 .frustum => culling.frustum = false,
                 .cones => culling.cones = false,
-                .shadows => shadows.enabled = false,
+                .shadows => effects.shadows = false,
                 .@"shadow-cache" => shadows.cache = false,
-                .@"contact-shadows" => contact = false,
-                .folds => folds = false,
-                .@"soft-shadows" => soft = false,
-                .gi => indirect = false,
-                .@"baked-light" => baked_light = false,
-                .@"screen-bounce" => screen_bounce = false,
-                .probes => probes = false,
-                .rooms => rooms = false,
-                .meter => meter = false,
-                .taa => antialias = false,
+                .@"contact-shadows" => effects.contact_shadows = false,
+                .folds => effects.folds = false,
+                .@"soft-shadows" => effects.soft_shadows = false,
+                .gi => effects.indirect_light = false,
+                .@"baked-light" => effects.baked_light = false,
+                .@"screen-bounce" => effects.screen_bounce = false,
+                .probes => effects.irradiance_volume = false,
+                .rooms => effects.rooms = false,
+                .meter => effects.metering = false,
+                .taa => effects.temporal_aa = false,
                 .canopy => canopy = false,
-                .water => water = false,
-                .ripples => ripples = false,
-                .@"live-water" => live_water = false,
-                .grass => grass = false,
+                .water => effects.water = false,
+                .ripples => effects.ripples = false,
+                .@"live-water" => effects.live_water = false,
+                .grass => effects.grass = false,
                 .lens => lens = false,
                 .grade => grade = false,
             }
@@ -264,7 +251,7 @@ pub fn main(init: std.process.Init) !u8 {
         try app.writeLightScene(path);
         return 0;
     }
-    if (bagel.baked_light and baked_light) app.loadLight() catch |err| std.log.warn("the baked light is not there, so the live light does it all: {t}", .{err});
+    if (bagel.baked_light and effects.baked_light != false) app.loadLight() catch |err| std.log.warn("the baked light is not there, so the live light does it all: {t}", .{err});
     // An explicit clear-sky capture overrides a sample's default weather.
     if (weather) |w| if (!w.on()) {
         app.environment.weather = w;
@@ -278,27 +265,13 @@ pub fn main(init: std.process.Init) !u8 {
         app.renderer.far.handover = metres;
     }
     app.renderer.culling = culling;
-    if (!shadows.enabled) app.renderer.shadows.enabled = false;
+    app.setEffects(effects);
     if (!shadows.cache) app.renderer.shadows.cache = false;
     if (shadows.tint) app.renderer.shadows.tint = true;
-    if (!indirect) app.renderer.gi.enabled = false;
-    if (!screen_bounce) app.renderer.gi.screen_bounce = false;
-    if (!probes) app.renderer.gi.irradiance_volume = false;
-    if (!rooms) app.renderer.gi.rooms = false;
     if (rays) |n| app.renderer.gi.rays = n;
-    if (!contact) app.renderer.shadows.contact = false;
-    if (!folds) app.renderer.shadows.folds = false;
-    if (!soft) app.renderer.shadows.soft = false;
-    if (!meter) app.renderer.meter.on = false;
     if (!lens) app.renderer.lens_on = false;
     if (!grade) app.renderer.grade_on = false;
-    if (!antialias) app.renderer.taa.on = false;
     if (scale) |s| app.renderer.taa.scale = s;
-    if (app.renderer.water) |*w| {
-        if (!water) w.on = false;
-        if (!ripples) w.ripples = false;
-        if (!live_water) w.live.on = false;
-    }
     if (error_px) |px| app.error_px = px;
     if (relax) |r| {
         app.steady = null;
@@ -306,9 +279,6 @@ pub fn main(init: std.process.Init) !u8 {
     }
     if (switch_px) |px| app.renderer.far.switch_px = px;
     if (passes) device.timePasses(true);
-    if (!grass) if (app.renderer.grass) |*g| {
-        g.on = false;
-    };
 
     if (shot.path) |path| return writeFrames(&app, &device, init.io, path, shot);
     // The benchmark measures views 0 to 2 of `App.bench_view`, one after the other, or `--view`'s, once its world is
