@@ -175,7 +175,7 @@ fn lay(s: *Stage, at: Loose) !void {
     const heights = try s.a.alloc(f32, pack_side * pack_side);
     const step = pack_wide / @as(f32, pack_side - 1);
     for (heights, 0..) |*h, i| h.* = at.at(@as(f32, @floatFromInt(i % pack_side)) * step - pack_wide / 2, @as(f32, @floatFromInt(i / pack_side)) * step - pack_wide / 2 - 10);
-    try s.app.layPack(.{ .corner = .{ -pack_wide / 2, -pack_wide / 2 - 10 }, .spacing = step, .size = @splat(pack_side), .heights = heights, .deep = loose - 0.02, .colour = .{ 0.86, 0.88, 0.9 }, .uneven = 0.004, .stands = 4, .flies = &.{
+    try s.app.layPack(.{ .corner = .{ -pack_wide / 2, -pack_wide / 2 - 10 }, .spacing = step, .size = @splat(pack_side), .heights = heights, .deep = loose - 0.05, .colour = .{ 0.86, 0.88, 0.9 }, .uneven = 0.004, .stands = 4, .flies = &.{
         .{ .kind = 0, .part = 0.008, .size = sizes[0] },
         .{ .kind = 1, .part = 0.12, .size = sizes[1] },
         .{ .kind = 2, .part = 0.2, .size = sizes[2] },
