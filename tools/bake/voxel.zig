@@ -2,7 +2,7 @@
 //! src/render/baked.zig's `VoxelLevel`, `Brick` and `Voxel` lay them out. Built from point samples of the
 //! triangles, alpha-tested against their material's base colour, so a voxel holds what its surfaces look like
 //! from afar (Loubet and Neyret 2017): their colour, how much of each face they cover, their normals' second
-//! moment, their roughness and metalness, and which material most of them have. Surfaces are thin, like leaves, or
+//! moment, which way the one-sided ones face, their roughness and metalness, and which material most of them have. Surfaces are thin, like leaves, or
 //! close a volume, like bark and rock, by `thinMaterials`.
 //!
 //! Deterministic on every machine: every sample's share is rounded to a fixed-point integer, so sums do not
@@ -30,8 +30,9 @@ const cells = finest_side * mask_side;
 const samples_per_cell = 1.25;
 
 /// One voxel's sums over its samples, in units of 2^-32 of the finest voxel's face area: area, then area
-/// times linear albedo (rgb), second moment (xx, yy, zz, xy, xz, yz), roughness, metalness and the finish's mask.
-const Sum = [13]i64;
+/// times linear albedo (rgb), second moment (xx, yy, zz, xy, xz, yz), roughness, metalness, the finish's mask and
+/// the one-sided surfaces' normal (xyz).
+const Sum = [16]i64;
 const fixed_one = 1 << 32;
 /// Coverage bitmaps: along each axis, for each finest voxel along it, which sub-cells of the face across
 /// the grid have their centre's ray along the axis cross a triangle inside that voxel where the alpha test
@@ -253,10 +254,11 @@ const Sampler = struct {
         var q: [3]u32 = undefined;
         for (&q, f) |*c, x| c.* = @intFromFloat(std.math.clamp(x, 0, cells - 1));
         const w: f32 = if (thin) 1 else 0.5;
+        const o: f32 = if (m.two_sided != 0) 0 else 1;
         const x = normal[0];
         const y = normal[1];
         const z = normal[2];
-        const values = [13]f32{ 1, albedo[0], albedo[1], albedo[2], w * x * x, w * y * y, w * z * z, w * x * y, w * x * z, w * y * z, roughness, metallic, mask };
+        const values = [16]f32{ 1, albedo[0], albedo[1], albedo[2], w * x * x, w * y * y, w * z * z, w * x * y, w * x * z, w * y * z, roughness, metallic, mask, o * x, o * y, o * z };
         const at = ((q[2] / mask_side) * finest_side + q[1] / mask_side) * finest_side + q[0] / mask_side;
         s.areas[at * s.input.materials.len + material] += @intFromFloat(@round(weight));
         for (&s.sums[at], values) |*total, value| total.* += @intFromFloat(@round(weight * value));
@@ -425,22 +427,35 @@ fn correct(covers: [][3]f64, side: usize, k: usize, total: *const [3]Plane) void
 /// `areas` by material.
 fn record(sum: Sum, areas: []const i64, cover: [3]u8) baked.Voxel {
     const area: f64 = @floatFromInt(sum[0]);
-    var mean: [13]f64 = undefined;
+    var mean: [16]f64 = undefined;
     for (&mean, sum) |*m, s| m.* = @as(f64, @floatFromInt(s)) / area;
     return .{
         .albedo = .{ srgb8(mean[1]), srgb8(mean[2]), srgb8(mean[3]) },
         .coverage = cover,
         .moment_diagonal = .{ unorm8(mean[4]), unorm8(mean[5]), unorm8(mean[6]) },
         .moment_off_diagonal = .{ snorm8(2 * mean[7]), snorm8(2 * mean[8]), snorm8(2 * mean[9]) },
-        .material = std.math.cast(u8, std.mem.findMax(i64, areas)) orelse baked.Voxel.no_material,
-        .metallic = unorm8(mean[11]),
-        .mask = unorm8(mean[12]),
-        .roughness = unorm8(mean[10]),
+        .look = .{
+            .material = std.math.cast(u6, std.mem.findMax(i64, areas)) orelse baked.Voxel.Look.no_material,
+            .metallic = unorm3(mean[11]),
+            .mask = unorm3(mean[12]),
+            .normal_x = snorm4(mean[13]),
+            .normal_y = snorm4(mean[14]),
+            .normal_z = snorm4(mean[15]),
+            .roughness = unorm8(mean[10]),
+        },
     };
 }
 
 fn unorm8(x: f64) u8 {
     return @intFromFloat(@round(std.math.clamp(x, 0, 1) * 255));
+}
+
+fn unorm3(x: f64) u3 {
+    return @intFromFloat(@round(std.math.clamp(x, 0, 1) * 7));
+}
+
+fn snorm4(x: f64) i4 {
+    return @intFromFloat(@round(std.math.clamp(x, -1, 1) * 7));
 }
 
 fn snorm8(x: f64) i8 {
@@ -577,13 +592,12 @@ test "an opaque box: coverage, normals and moments at two levels, and the coarse
         const top = lookup(mesh, k, .{ s, if (k == 0) 11 else 5, s }).?;
         const bottom = lookup(mesh, k, .{ s, if (k == 0) 4 else 2, s }).?;
         // The face covers the voxel seen along y, and nothing seen edge-on along x and z.
-        for ([_]baked.Voxel{ top, bottom }) |v| {
+        for ([_]baked.Voxel{ top, bottom }, [_]i4{ 7, -7 }) |v, ny| {
             try testing.expectEqual(side, v.albedo);
             try expectNear([3]u8{ 0, 255, 0 }, v.coverage, 1);
             try expectNear([3]u8{ 0, 128, 0 }, v.moment_diagonal, 1);
             try testing.expectEqual([3]i8{ 0, 0, 0 }, v.moment_off_diagonal);
-            try testing.expectEqual(1, v.material);
-            try testing.expectEqual(unorm8(0.9), v.roughness);
+            try testing.expectEqual(baked.Voxel.Look{ .material = 1, .metallic = 0, .mask = 7, .normal_x = 0, .normal_y = ny, .normal_z = 0, .roughness = unorm8(0.9) }, v.look);
         }
         // The box is hollow.
         try testing.expect(lookup(mesh, k, .{ s, s, s }) == null);
@@ -598,8 +612,9 @@ test "an opaque box: coverage, normals and moments at two levels, and the coarse
     // Seen along x the box covers 0.81 of 4 m^2, along y and z 1.8 of 4; 2 for the sub-cells at its border.
     try expectNear([3]u8{ unorm8(0.81 / 4.0), unorm8(1.8 / 4.0), unorm8(1.8 / 4.0) }, all.coverage, 2);
     try expectNear([3]u8{ unorm8(0.5 * 1.62 / 8.82), unorm8(0.5 * 3.6 / 8.82), unorm8(0.5 * 3.6 / 8.82) }, all.moment_diagonal, 1);
-    try testing.expectEqual(1, all.material);
-    try expectNear([1]u8{unorm8((1.62 * 0.3 + 7.2 * 0.9) / 8.82)}, .{all.roughness}, 1);
+    // Its sides face every way alike.
+    try testing.expectEqual([4]i32{ 1, 0, 0, 0 }, [4]i32{ all.look.material, all.look.normal_x, all.look.normal_y, all.look.normal_z });
+    try expectNear([1]u8{unorm8((1.62 * 0.3 + 7.2 * 0.9) / 8.82)}, .{all.look.roughness}, 1);
 }
 
 test "a two-sided alpha-tested leaf: coverage only where the alpha test passes, and no opaque normal" {
@@ -617,7 +632,8 @@ test "a two-sided alpha-tested leaf: coverage only where the alpha test passes, 
         // Foliage weighs 1, so the moment of normals along z is 1.
         try testing.expectEqual([3]u8{ 0, 0, 255 }, v.moment_diagonal);
         try testing.expectEqual([3]i8{ 0, 0, 0 }, v.moment_off_diagonal);
-        try testing.expectEqual(unorm8(0.6), v.roughness);
+        try testing.expectEqual(unorm8(0.6), v.look.roughness);
+        try testing.expectEqual([3]i4{ 0, 0, 0 }, [3]i4{ v.look.normal_x, v.look.normal_y, v.look.normal_z });
         // x above 0, where alpha is 0: nothing.
         for (0..n) |z| try testing.expect(lookup(mesh, k, .{ n * 3 / 4, n / 2, @intCast(z) }) == null);
     }

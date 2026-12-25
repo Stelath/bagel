@@ -83,7 +83,7 @@ float3 shadeVoxel(uint4 r, Material m, uint seed, float4 q, float3 world, float3
     float3 v = rotate(conjugate(q), normalize(eye - world));
     s.normal = normalize(rotate(q, mul(float3x3(md.x, mo.x, mo.y, mo.x, md.y, mo.z, mo.y, mo.z, md.z), v) + 1e-4 * v));
     s.base_color = albedo;
-    s.metallic = unorm8(r.w, 8);
+    s.metallic = float(r.w >> 6 & 7) / 7;
     s.roughness = max(unorm8(r.w, 24), MIN_ROUGHNESS);
     s.cloth = m.two_sided == 2;
     s.foliage = isLeaf(m);
@@ -91,11 +91,11 @@ float3 shadeVoxel(uint4 r, Material m, uint seed, float4 q, float3 world, float3
     s.geo = s.normal;
     s.round = s.normal;
     s.bend = 0;
-    SurfacePart.prepare(s, m, unorm8(r.w, 16), s.normal);
+    SurfacePart.prepare(s, m, float(r.w >> 9 & 7) / 7, s.normal);
     // What is thin among solid things is their leaves.
     float sheets = m.two_sided != 0 && !isLeaf(m) ? 1 : 0;
     float leaves = saturate(2 * dot(md, float3(1)) - 1) * (1 - sheets);
     s.base_color *= lerp(float3(1), leafTint(origin.xyz), leaves);
-    Far f = { world, s.base_color, s.roughness, md, mo, q, seed, 1, lerp(1, crownExposure(world, origin), leaves), s.metallic, 0, s.cloth ? 1 : 0, sheets };
+    Far f = { world, s.base_color, s.roughness, md, mo, q, seed, 1, lerp(1, crownExposure(world, origin), leaves), s.metallic, 0, s.cloth ? 1 : 0, sheets, float3(int3(r.w << 16, r.w << 12, r.w << 8) >> 28) / 7 };
     return shadeFar(f, eye);
 }

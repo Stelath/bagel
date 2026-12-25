@@ -39,8 +39,8 @@ struct Realistic : ISurface {
 
     /// Averaged over the normals the viewer sees, `VOXEL_SAMPLES` of them, an SGGX distribution (Heitz et al. 2015) with
     /// `f`'s second moment, thin surfaces weighed twice as both their sides face out: thin ones lit by |n.l| and from both
-    /// sides, solid ones by max(n.l, 0) and from their own side, with what `through` lets through of the other's, and each its GGX highlight where the sun is on the side
-    /// the viewer sees, so the highlight is the surfaces' lobe spread by their normals and shadowed where they turn
+    /// sides, solid ones by max(n.l, 0) and from their own side, with what `through` lets through of the other's, and each
+    /// its GGX highlight where the sun is on the side the viewer sees, so the highlight is the surfaces' lobe spread by their normals and shadowed where they turn
     /// away. The sky is six irradiance samples along the frame's axes.
     override static float3 respondFar(Far f, float3 to_eye) {
         float roughness = max(f.roughness, MIN_ROUGHNESS);
@@ -78,6 +78,7 @@ struct Realistic : ISurface {
         float4 r_spec = roughness * float4(-1, -0.0275, -0.572, 0.022) + float4(1, 0.0425, 1.04, -0.04);
         float rx2 = r_spec.x * r_spec.x;
         float3 lit = 0;
+        float seen = 1e-3;
         float highlight = 0;
         hfloat3 sky_front = hfloat3(0);
         hfloat3 sky_back = hfloat3(0);
@@ -93,15 +94,18 @@ struct Realistic : ISurface {
             float3 m = visibleNormal(basis, frac((k + 0.5) / samples + shift.x), frac(k * 0.618034 + shift.y));
             float nl = dot(m, l);
             float nv = max(dot(m, v), 1e-4);
-            lit += lerp(albedo * (max(nl, 0) + f.through * max(-nl, 0)), leafSun(albedo, nl, view_sun), seen_thin);
+            // A normal turned from the way they face is that of a surface seen from behind, which is not drawn.
+            float w = max(1 + dot(m, f.facing), 0);
+            seen += w;
+            lit += w * lerp(albedo * (max(nl, 0) + f.through * max(-nl, 0)), leafSun(albedo, nl, view_sun), seen_thin);
             if (nl > 0) {
                 float nh = saturate(dot(m, h));
                 float denom = nh * nh * (a2 - 1) + 1;
                 float D = a2 / (PI * denom * denom);
                 float V = 0.5 / (nl * sqrt(nv * nv * one_minus_a2 + a2) + nv * sqrt(nl * nl * one_minus_a2 + a2));
-                highlight += D * V * nl;
+                highlight += w * D * V * nl;
             }
-            hfloat3 m2v = hfloat3(m * m);
+            hfloat3 m2v = hfloat3(w * m * m);
             hfloat3 front = m2v.x * (m.x > 0 ? ep0 : em0) + m2v.y * (m.y > 0 ? ep1 : em1) + m2v.z * (m.z > 0 ? ep2 : em2);
             hfloat3 back = m2v.x * (m.x > 0 ? em0 : ep0) + m2v.y * (m.y > 0 ? em1 : ep1) + m2v.z * (m.z > 0 ? em2 : ep2);
             sky_front += front;
@@ -128,15 +132,15 @@ struct Realistic : ISurface {
             float3 e = giAtUv(f.position, uv, true);
             float front = dot(sf, 1);
             float back = dot(sb, 1);
-            float kept = giKept(e, (sf + sb) / samples);
+            float kept = giKept(e, (sf + sb) / seen);
             e *= lerp(1, passedOn(albedo, kept), seen_thin * (1 - shadow.baked));
-            colour = (sun * lit / PI + sun * (fresnel * highlight) + ss / PI * kept) / samples + albedo / PI * e * (front + passes * back) / max(front + back, 1e-6);
+            colour = (sun * lit / PI + sun * (fresnel * highlight) + ss / PI * kept) / seen + albedo / PI * e * (front + passes * back) / max(front + back, 1e-6);
         } else {
-            colour = ((sun * lit + albedo * (sf + passes * sb)) / PI + sun * (fresnel * highlight) + ss / PI) / samples;
+            colour = ((sun * lit + albedo * (sf + passes * sb)) / PI + sun * (fresnel * highlight) + ss / PI) / seen;
         }
         if (seen_thin > 0 && shadow.count > 0 && shadow.baked < 1) {
             float c_open = crownLight(f.position, cascade, f.beyond);
-            float3 direct = (sun * lit / PI + sun * (fresnel * highlight)) / samples;
+            float3 direct = (sun * lit / PI + sun * (fresnel * highlight)) / seen;
             float3 indirect = leafIndirect(colour - direct, c_open);
             colour = lerp(colour, direct + sqrt(f.crown) * indirect, seen_thin * (1 - shadow.baked));
         }

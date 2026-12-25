@@ -86,8 +86,9 @@ float3 voxel(uint splat) {
     float3 world = voxelCentre(l, inst, voxels[view.far_positions + record / 4][record % 4]);
     // By instance and record, not by splat: culling renumbers the splats.
     uint4 r = voxels[FAR_RECORDS + record];
-    Material m = (Material)0; // `Voxel.no_material`
-    if ((r.w & 0xff) != 0xff) m = materials[farMaterials(voxels, (lo % FAR_SLOTS) / 2) + (r.w & 0xff)];
+    uint kind = r.w & 63;
+    Material m = (Material)0; // `Look.no_material`
+    if (kind != 63) m = materials[farMaterials(voxels, (lo % FAR_SLOTS) / 2) + kind];
     return shadeVoxel(r, m, record + index * 7919u, inst.rotation, world, view.eye.xyz, float4(inst.position, inst.scale));
 }
 

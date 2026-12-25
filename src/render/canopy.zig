@@ -211,7 +211,7 @@ pub const Leaves = struct {
             const trace = @as(u32, m[0]) + m[1] + m[2];
             if (trace < 192) continue;
             const w = @as(f64, @floatFromInt(v.coverage[1])) * finest.voxel_size * finest.voxel_size * @as(f64, @floatFromInt(count));
-            for (&l.sum, [3]u32{ m[1], trace, v.roughness }) |*s, x| s.* += w * @as(f64, @floatFromInt(x));
+            for (&l.sum, [3]u32{ m[1], trace, v.look.roughness }) |*s, x| s.* += w * @as(f64, @floatFromInt(x));
             l.weight += w;
         }
     }
@@ -226,10 +226,10 @@ pub const Leaves = struct {
 };
 
 test "the mean leaf weighs kinds by number and size, and leaves out wood" {
-    const leaf: baked.Voxel = .{ .albedo = @splat(0), .coverage = @splat(255), .moment_diagonal = .{ 50, 100, 90 }, .moment_off_diagonal = @splat(0), .material = 0, .metallic = 0, .mask = 0, .roughness = 200 };
+    const leaf: baked.Voxel = .{ .albedo = @splat(0), .coverage = @splat(255), .moment_diagonal = .{ 50, 100, 90 }, .moment_off_diagonal = @splat(0), .look = .{ .material = 0, .metallic = 0, .mask = 0, .normal_x = 0, .normal_y = 0, .normal_z = 0, .roughness = 200 } };
     var flat = leaf;
     flat.moment_diagonal = .{ 20, 200, 20 };
-    flat.roughness = 100;
+    flat.look.roughness = 100;
     var wood = leaf;
     wood.moment_diagonal = .{ 60, 8, 60 };
     var mesh: baked.Mesh = undefined;

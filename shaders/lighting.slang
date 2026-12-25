@@ -402,6 +402,7 @@ struct Far {
     float dull; // how much less than usual it mirrors
     float3 through; // what thin surfaces other than leaves let through of what they reflect
     float sheets; // how much of what is thin is such, not leaves
+    float3 facing; // the mean normal of one-sided surfaces times their share: the moment is the same for its opposite
 };
 
 /// How a surface answers light, as radiance towards unit `v`, its highlights times `gloss`. The engine finds the light and
