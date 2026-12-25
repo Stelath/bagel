@@ -876,6 +876,26 @@ pub const Renderer = struct {
         return @intCast(self.meshes.items.len - 1);
     }
 
+    /// Frees `mesh`, which has no instances any more; its id draws nothing from then on.
+    pub fn removeMesh(self: *Renderer, allocator: std.mem.Allocator, mesh: MeshId) void {
+        switch (self.meshes.items[mesh]) {
+            .plain => |*m| {
+                self.device.destroyBuffer(m.vertices);
+                self.device.destroyBuffer(m.indices);
+                m.index_count = 0;
+            },
+            .baked => |i| {
+                freeMesh(allocator, self.baked.items[i]);
+                self.baked.items[i] = .{ .bounds = @splat(0), .vertices = &.{}, .indices = &.{}, .clusters = &.{}, .materials = &.{}, .textures = &.{}, .texture_data = &.{}, .voxel_levels = &.{}, .bricks = &.{}, .voxels = &.{} };
+                allocator.free(self.bounds.items[i]);
+                self.bounds.items[i] = &.{};
+                allocator.free(self.wind.items[i]);
+                self.wind.items[i] = &.{};
+                self.stale = true;
+            },
+        }
+    }
+
     /// Puts instance `index` of the baked ones at `to`; one of scale 0 is not there.
     pub fn moveInstance(self: *Renderer, index: usize, to: Instance) void {
         const at = &self.baked_instances.items[index];
@@ -1237,6 +1257,7 @@ pub const Renderer = struct {
         }
         for (self.sets.items) |set| {
             const plain = self.meshes.items[set.mesh].plain;
+            if (plain.index_count == 0) continue;
             pass.setPipeline(if (weather) self.weather_pipelines.forward else self.forward_pipeline);
             pass.setBindGroup(set.draw_group);
             pass.setVertexBuffer(plain.vertices);
@@ -1801,7 +1822,13 @@ pub const Renderer = struct {
                 s.mesh_voxel_groups = vox_g;
             };
         }
-        if (self.stream == null) self.stream = try allocator.create(Stream);
+        if (self.stream) |old| {
+            inline for (@typeInfo(Stream).@"struct".field_names) |name| switch (@TypeOf(@field(old, name))) {
+                gpu.Buffer => self.device.destroyBuffer(@field(old, name)),
+                ?gpu.Buffer => if (@field(old, name)) |b| self.device.destroyBuffer(b),
+                else => {},
+            };
+        } else self.stream = try allocator.create(Stream);
         self.stream.?.* = s;
         self.stale = false;
         if (self.streamed) |*w| w.uploadAll(d, self.worldTarget());
