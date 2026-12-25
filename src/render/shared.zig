@@ -174,7 +174,7 @@ pub fn writeFinish(m: baked.Material, to: *Material, unit: f32) void {
     to.skin = (if (sheet) f.through else f.skin) ++ .{f.coat_roughness};
     for (to.glow[0..3], f.glow) |*g, v| g.* = v / unit;
     to.glow[3] = @floatFromInt(m.finish_masked);
-    to.vary = .{ f.vary, f.skin_depth, @floatFromInt(@intFromBool(sheet)), 1 - f.specular };
+    to.vary = .{ f.vary, f.skin_depth, if (f.hair > 0) 2 else @floatFromInt(@intFromBool(sheet)), 1 - f.specular };
 }
 
 /// One voxel level of one baked mesh, with what its splats need of the mesh: three words of the voxel buffer.

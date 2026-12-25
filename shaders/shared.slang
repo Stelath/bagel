@@ -369,7 +369,7 @@ struct Material {
     float4 cloth; // rgb the colour of its fuzz, w that fuzz's roughness
     float4 skin; // rgb how far light spreads under it, or what comes through where `vary.z` is 1; w the coat's roughness
     float4 glow; // rgb its own light, w above 0 where the red of its roughness texture says how much of all this there is
-    float4 vary; // x metres over which the package `varied` moves its textures, 0 for not; y metres of itself the sun shines into where there is `skin`; z 1 for a thin sheet; w how much less than usual it mirrors
+    float4 vary; // x metres over which the package `varied` moves its textures, 0 for not; y metres of itself the sun shines into where there is `skin`; z 1 for a thin sheet, 2 for hair; w how much less than usual it mirrors
 };
 
 /// What a leaf lets through for each part it reflects.
@@ -679,6 +679,45 @@ float pixels(View view, Instance inst, float4 sphere, float error) {
 /// A full-screen triangle from vertex indices 0, 1 and 2.
 float4 fullScreen(uint vid) {
     return float4(vid == 1 ? 3.0 : -1.0, vid == 2 ? 3.0 : -1.0, 0, 1);
+}
+
+/// Perspective-correct barycentric coordinates at one pixel, and how they change one pixel right and one down.
+struct Barycentrics {
+    float3 at;
+    float3 dx;
+    float3 dy;
+};
+
+/// `c0`, `c1`, `c2` are the triangle's corners in clip space, `ndc` the pixel centre in normalised device
+/// coordinates, `size` the surface in pixels.
+Barycentrics barycentrics(float4 c0, float4 c1, float4 c2, float2 ndc, float2 size) {
+    float3 inv_w = 1 / float3(c0.w, c1.w, c2.w);
+    float2 p0 = c0.xy * inv_w.x;
+    float2 p1 = c1.xy * inv_w.y;
+    float2 p2 = c2.xy * inv_w.z;
+    float2 a = p2 - p1;
+    float2 b = p0 - p1;
+    float inv_det = 1 / (a.x * b.y - a.y * b.x);
+    // Each corner's weight divided by its w is linear in screen space; these are its slopes per NDC unit.
+    float3 ddx = float3(p1.y - p2.y, p2.y - p0.y, p0.y - p1.y) * inv_det * inv_w;
+    float3 ddy = float3(p2.x - p1.x, p0.x - p2.x, p1.x - p0.x) * inv_det * inv_w;
+    float ddx_sum = ddx.x + ddx.y + ddx.z;
+    float ddy_sum = ddy.x + ddy.y + ddy.z;
+    float2 d = ndc - p0;
+    float interp_inv_w = inv_w.x + d.x * ddx_sum + d.y * ddy_sum;
+    float interp_w = 1 / interp_inv_w;
+    float3 w_at = float3(inv_w.x, 0, 0) + d.x * ddx + d.y * ddy;
+    Barycentrics o;
+    o.at = interp_w * w_at;
+    // One pixel is 2 / size NDC units, and NDC y runs up while pixels run down.
+    float2 pixel = float2(2, -2) / size;
+    ddx *= pixel.x;
+    ddy *= pixel.y;
+    ddx_sum *= pixel.x;
+    ddy_sum *= pixel.y;
+    o.dx = (w_at + ddx) / (interp_inv_w + ddx_sum) - o.at;
+    o.dy = (w_at + ddy) / (interp_inv_w + ddy_sum) - o.at;
+    return o;
 }
 
 /// The unit view ray through the pixel whose centre is at `pixel` (SV_Position.xy).
