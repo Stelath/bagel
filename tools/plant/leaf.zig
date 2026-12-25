@@ -208,24 +208,25 @@ fn paint(m: material.Maker, s: Shape, grid: Cells) !material.Surface {
 }
 
 /// A shoot of a spray: its foot, the way it goes, its length and the reach of its needles to a side.
-const Needled = struct { foot: f32 = 0, side: f32 = 0, cos: f32 = 1, sin: f32 = 0, long: f32, reach: f32 };
+const Needled = struct { foot: f32 = 0, side: f32 = 0, cos: f32 = 1, sin: f32 = 0, long: f32, reach: f32, lit: f32 = 1 };
 
 /// The shoots of a sheet's spray `which`: the main one first.
 fn spray(comptime s: Shape, which: u32) [1 + 2 * s.shoots]Needled {
     var out: [1 + 2 * s.shoots]Needled = undefined;
     const foot = s.stalk * 0.3;
-    const slant = 0.85;
-    const reach = if (s.shoots == 0) 0.5 * s.wide else 0.42 * (1 - s.stalk) / @as(f32, @floatFromInt(s.shoots)) * @sin(slant);
+    const slant = 0.75;
+    // Narrow enough that the sky shows between two shoots.
+    const reach = if (s.shoots == 0) 0.5 * s.wide else 0.36 * (1 - s.stalk) / @as(f32, @floatFromInt(s.shoots)) * @sin(slant);
     out[0] = .{ .foot = foot, .long = 1 - foot, .reach = reach };
     var random: std.Random.DefaultPrng = .init(which +% 977);
     const chance = random.random();
     for (out[1..], 0..) |*o, i| {
         const t = (@as(f32, @floatFromInt(i / 2)) + 0.5 * @as(f32, @floatFromInt(i % 2)) + 0.4 * chance.float(f32)) / @as(f32, @floatFromInt(@max(s.shoots, 1)));
-        const angle = slant * lerp(1.1, 0.75, t) * (1 + 0.12 * chance.floatNorm(f32));
-        o.* = .{ .foot = lerp(s.stalk, 1, t * 0.94), .side = if (i % 2 == 0) -1 else 1, .cos = @cos(angle), .sin = @sin(angle), .long = 0, .reach = reach };
+        const angle = slant * lerp(1.1, 0.75, t) * (1 + 0.2 * chance.floatNorm(f32));
+        o.* = .{ .foot = lerp(s.stalk, 1, t * 0.94), .side = if (i % 2 == 0) -1 else 1, .cos = @cos(angle), .sin = @sin(angle), .long = 0, .reach = reach, .lit = lerp(0.7, 1.25, chance.float(f32)) };
         // As long as the outline leaves it room, there where it ends.
         for (0..12) |_| o.long = lerp(o.long, 0.95 * s.half(o.foot + o.long * o.cos) / o.sin, 0.5);
-        o.long *= 0.6 + 0.4 * chance.float(f32);
+        o.long *= lerp(0.4, 1, @sqrt(chance.float(f32)));
     }
     return out;
 }
@@ -290,7 +291,8 @@ fn paintNeedles(m: material.Maker, comptime s: Shape, grid: Cells) !material.Sur
                     const cover = std.math.clamp(0.5 + (thick - off) / texel, 0, 1);
                     if (cover < 0.5) continue;
                     // Dark in their sockets, light at their tips.
-                    const lit = row[2] * lerp(0.6, 1.15, t) * (0.85 + 0.3 * chance.float(f32));
+                    // So are the shoots of a spray where they leave it, which is still seen from afar.
+                    const lit = row[2] * lerp(0.6, 1.15, t) * (0.85 + 0.3 * chance.float(f32)) * q.lit * if (shoot == 0) 1 else lerp(0.45, 1.15, smooth(0, 0.7, x / q.long));
                     const ridge = 1 - off / thick;
                     c.* = @max(shade(mix(tone.young, tone.old, 0.5 + 0.4 * patchy[i] + 0.3 * chance.floatNorm(f32)), lit * (0.9 + 0.25 * ridge)), splat(0.002));
                     if (chance.float(f32) < tone.spots) c.* = tone.edge;
@@ -403,4 +405,19 @@ test "a leaf sends on no more light than falls on it, the brightest petal too" {
         const made = try leaf.make(.{ .gpa = arena.allocator(), .side = 64, .size = leaf.size });
         for (made.color) |c| for (@as([3]f32, c), leaf.finish.through) |back, on| try std.testing.expect(back * (1 + on) <= 1.0001);
     }
+}
+
+test "the shoots of a spray end within its outline, and the sky shows between them" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const s: Shape = .{ .long = 0.5, .wide = 0.4, .widest = 0.3, .foot = 0.7, .stalk = 0.06, .needles = 110, .needle = 0.0055, .shoots = 8 };
+    for (0..4) |which| for (spray(s, @intCast(which))[1..]) |q| {
+        try std.testing.expect(q.long > 0);
+        try std.testing.expect(q.long * q.sin <= s.half(q.foot + q.long * q.cos) + 1e-3);
+    };
+    const leaf = Leaf(s);
+    const made = try leaf.make(.{ .gpa = arena.allocator(), .side = 512, .size = leaf.size });
+    var covered: f32 = 0;
+    for (made.opacity.?) |o| covered += o / @as(f32, @floatFromInt(made.opacity.?.len));
+    try std.testing.expect(covered > 0.15 and covered < 0.5);
 }

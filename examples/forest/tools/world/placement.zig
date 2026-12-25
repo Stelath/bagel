@@ -28,11 +28,14 @@ pub const Kind = enum(u8) {
     layered_tree,
     airy_tree,
     bush_tree,
-    /// A broad-leaved tree of a closed wood, its crown high up.
+    // Broad-leaved trees of a closed wood, their crowns high up, in three greens.
     tall_tree,
+    tall_tree_light,
+    tall_tree_dark,
     pub fn isTree(kind: Kind) bool {
         return kind == .broadleaf or kind == .conifer or kind == .beech or kind == .birch or kind == .pasture_oak or kind == .field_beech or
-            kind == .alder or kind == .dome_tree or kind == .layered_tree or kind == .airy_tree or kind == .bush_tree or kind == .tall_tree;
+            kind == .alder or kind == .dome_tree or kind == .layered_tree or kind == .airy_tree or kind == .bush_tree or
+            kind == .tall_tree or kind == .tall_tree_light or kind == .tall_tree_dark;
     }
 };
 pub const kind_count = std.enums.values(Kind).len;
@@ -55,6 +58,8 @@ pub const rules = std.enums.EnumArray(Kind, Rule).init(.{
     .dome_tree = .{ .radius = 3.2, .max_slope = 0.7, .water = 1.5 },
     .bush_tree = .{ .radius = 3.2, .max_slope = 0.7, .water = 1.5 },
     .tall_tree = .{ .radius = 3.2, .max_slope = 0.577, .water = 1.5 },
+    .tall_tree_light = .{ .radius = 3.2, .max_slope = 0.577, .water = 1.5 },
+    .tall_tree_dark = .{ .radius = 3.2, .max_slope = 0.577, .water = 1.5 },
     .layered_tree = .{ .radius = 3.2, .max_slope = 0.7, .water = 1.5 },
     .airy_tree = .{ .radius = 3.2, .max_slope = 0.7, .water = 1.5 },
     .field_beech = .{ .radius = 3.2, .max_slope = 0.577, .water = 1.5 },
@@ -409,7 +414,7 @@ fn selectTrees(gpa: std.mem.Allocator, w: World, trees: poisson.Layer, kinds: *s
         if (wood and (kind == .broadleaf or w.ground.slope(p[0], p[1]) > rules.get(.conifer).max_slope)) kind = woodland(w, p, h, scale);
         if (kind == .broadleaf and w.reference and noise.unit(noise.mix(h +% 28)) < bushy(w, p[0], p[1])) kind = .field_beech;
         if (kind == .broadleaf and w.mixed and isBeech(p, h, w.seed)) kind = .beech;
-        if (kind == .broadleaf and w.tall and crowded(w, p[0], p[1])) kind = .tall_tree;
+        if (kind == .broadleaf and w.tall and crowded(w, p[0], p[1])) kind = ([_]Kind{ .tall_tree, .tall_tree_light, .tall_tree_dark })[noise.mix(h +% 29) % 3];
         try kinds.append(gpa, kind);
         // Conifers grow straighter.
         try list.append(gpa, instance(w, p, h, scale * if (wood) fitted(kind) else 1, if (kind == .conifer) 0.026 else 0.044));

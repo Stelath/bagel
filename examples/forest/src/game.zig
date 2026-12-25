@@ -43,6 +43,8 @@ pub fn init(app: *bagel.App) !void {
         .{ .kind = "airy_tree", .mesh = "airy_tree", .wind = .{ .wood = .wood, .foliage = .foliage } },
         .{ .kind = "bush_tree", .mesh = "bush_tree", .wind = .{ .wood = .wood, .foliage = .foliage } },
         .{ .kind = "tall_tree", .mesh = "tall_tree", .wind = .{ .wood = .wood, .foliage = .foliage } },
+        .{ .kind = "tall_tree_light", .mesh = "tall_tree_light", .wind = .{ .wood = .wood, .foliage = .foliage } },
+        .{ .kind = "tall_tree_dark", .mesh = "tall_tree_dark", .wind = .{ .wood = .wood, .foliage = .foliage } },
     };
     var used: [kinds.len]bagel.WorldKind = undefined;
     var count: usize = 0;

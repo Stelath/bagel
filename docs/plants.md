@@ -39,7 +39,7 @@ Everything long is an `Axis`, from a trunk to the rib of a fern, and there are s
 
 ## Bark and leaves
 
-`plant.Bark` and `plant.Leaf` are [materials from code](materials.md) by a few numbers: for a bark how wide its ridges are, how deep, how it breaks into plates, its colours, algae and lichen; for a leaf its outline, lobes and teeth, veins, how it folds and curls, and the tones it comes in, from young to dead. `needles` makes it a conifer's shoot. Any other material file does as well: `.bark = @import("my_bark.zig")`.
+`plant.Bark` and `plant.Leaf` are [materials from code](materials.md) by a few numbers: for a bark how wide its ridges are, how deep, how it breaks into plates, its colours, algae and lichen; for a leaf its outline, lobes and teeth, veins, how it folds and curls, and the tones it comes in, from young to dead. `needles` makes it a conifer's shoot, `shoots` as well a whole flat spray of them. Any other material file does as well: `.bark = @import("my_bark.zig")`.
 
 Several leaves, each of its own outline and tone, share one image, whose alpha cuts them out; the sheet under it is bent. For drawn, clean leaves set `stray` to 0 and give them one tone.
 

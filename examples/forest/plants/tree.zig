@@ -4,14 +4,19 @@
 
 const plant = @import("plant");
 
-pub const materials = .{
-    .bark = plant.Bark(.{ .texels = 512 }),
-    .leaf = plant.Leaf(.{ .long = 0.15, .texels = 512, .wide = 0.6, .widest = 0.45, .tip = 0.75, .stalk = 0.1, .teeth = 9, .bite = 0.1, .tones = &.{
-        .{ .young = .{ 0.056, 0.135, 0.058 }, .old = .{ 0.085, 0.182, 0.077 } },
-        .{ .young = .{ 0.039, 0.105, 0.047 }, .old = .{ 0.062, 0.149, 0.065 } },
-        .{ .young = .{ 0.065, 0.149, 0.061 }, .old = .{ 0.104, 0.203, 0.081 }, .spots = 0.2 },
-    } }),
-};
+pub const materials = dressed(.{ 1, 1, 1 });
+
+/// Its bark, and its leaves with so much of the usual red, green and blue.
+pub fn dressed(comptime of: plant.V) struct { bark: type, leaf: type } {
+    return .{
+        .bark = plant.Bark(.{ .texels = 512 }),
+        .leaf = plant.Leaf(.{ .long = 0.15, .texels = 512, .wide = 0.6, .widest = 0.45, .tip = 0.75, .stalk = 0.1, .teeth = 9, .bite = 0.1, .tones = &.{
+            .{ .young = of * plant.V{ 0.062, 0.135, 0.058 }, .old = of * plant.V{ 0.094, 0.182, 0.077 } },
+            .{ .young = of * plant.V{ 0.043, 0.105, 0.047 }, .old = of * plant.V{ 0.069, 0.149, 0.065 } },
+            .{ .young = of * plant.V{ 0.072, 0.149, 0.061 }, .old = of * plant.V{ 0.115, 0.203, 0.081 }, .spots = 0.2 },
+        } }),
+    };
+}
 
 pub fn make(p: *plant.Plant) !void {
     _ = try grown(p, .{ .high = 12, .wide = 8.5, .clear = 2.7, .leafy = 2.0, .trunk = 0.24, .leader = 0.4, .limbs = 6, .mass = 1.4, .apart = 0.7, .branch = 0.8 });

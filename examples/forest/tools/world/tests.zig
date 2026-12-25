@@ -30,7 +30,7 @@ const size = 1024;
 /// SHA-256 over every output of the 1024 m world for seed 1 (see world.Written). Both Debug and
 /// ReleaseFast run this test, so a match here means every mode and thread count writes the same bytes.
 /// It changes whenever the generator does: print the new one with `zig build world -Dworld-size=1024`.
-const expected = "abb9f0e4e58db8da4772ef55140672e1b9f8771c1672d23d0d775cab06ba51b1";
+const expected = "8ab30e3933dfe0ca13619c528e248c0ba45a03966ad539f072bd9534e93ae01c";
 
 test "same seed, same bytes, for 1, 3 and 10 threads" {
     const gpa = testing.allocator;
@@ -256,7 +256,7 @@ test "mixing broadleaf species and forms only changes the tree kind" {
         if (after == .beech) {
             try testing.expectEqual(placement.Kind.broadleaf, before);
             beeches += 1;
-        } else if (after == .tall_tree) {
+        } else if (after == .tall_tree or after == .tall_tree_light or after == .tall_tree_dark) {
             try testing.expectEqual(placement.Kind.broadleaf, before);
             tall += 1;
         } else try testing.expectEqual(before, after);
