@@ -1,7 +1,6 @@
 //! Plants made from code, in a row. Keys 1 to 9 pick one; the arrows go round it and nearer, W and S look up and down it;
 //! Q and E move the sun, Z and X the wind. `--view 0` and on do the same, three views of each: all of it, from three metres
 //! at eye height, and from afar.
-const std = @import("std");
 const bagel = @import("bagel");
 const V = bagel.math.Vec3;
 
