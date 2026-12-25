@@ -215,7 +215,7 @@ def powder(textures, name='Snow010A'):
     """The grain of photographed snow: a white material with its normals, its hollows darker as less of the sky gets into them, and its heights about their middle."""
     read = lambda k: cv2.imread(f'{textures}/../ambientcg/{name}/{name}_2K-JPG_{k}.jpg'); high = read('Displacement')[..., 0].astype(np.float32) / 255
     # Hollows from half a centimetre to four wide: 0.9 m of snow to the picture.
-    within = lambda metres: cv2.GaussianBlur(high, (0, 0), metres / 0.9 * len(high), borderType=cv2.BORDER_REFLECT); deep = sum(k * (lambda q: np.clip(q / q.std(), -3, 1.5))(high - within(m)) for m, k in ((0.004, 0.045), (0.012, 0.055), (0.04, 0.05)))
+    within = lambda metres: cv2.GaussianBlur(high, (0, 0), metres / 0.9 * len(high), borderType=cv2.BORDER_REFLECT); deep = sum(k * (lambda q: np.clip(q / q.std(), -3, 1.5))(high - within(m)) for m, k in ((0.004, 0.015), (0.012, 0.018), (0.04, 0.016)))
     return {'color': glb.png(glb.srgb(np.exp(np.minimum(deep - 0.05, 0.06))[..., None] * np.float32(SNOW['factor']))), 'normal': glb.png(read('NormalGL')[..., ::-1].copy()), 'roughness': SNOW['roughness']}, high - high.mean()
 
 
@@ -287,17 +287,20 @@ def drift():
     late = turned(0, 30, 8); at = lambda p: BESIDE[0] + seen(BESIDE[1], *LENS, *p)
     q = np.array([at(p) for p in (
         # The near bank from its brow down, and the ground before it.
-        (980, 125, 2.40), (930, 220, 1.80), (900, 300, 1.42), (900, 380, 1.22), (900, 460, 1.12), (900, 540, 1.13), (900, 620, 1.22), (890, 700, 1.30), (840, 420, 1.38), (840, 540, 1.20), (830, 640, 1.08), (780, 460, 1.72), (780, 560, 1.30), (770, 660, 1.06),
+        (1000, 110, 2.05), (930, 220, 1.80), (780, 330, 2.05), (830, 250, 2.05), (720, 350, 2.40), (860, 150, 2.45), (780, 200, 2.90), (900, 300, 1.42), (900, 380, 1.22), (900, 460, 1.12), (900, 540, 1.13), (900, 620, 1.22), (890, 700, 1.30), (840, 420, 1.38), (840, 540, 1.20), (830, 640, 1.08), (780, 460, 1.72), (780, 560, 1.30), (770, 660, 1.06),
         (720, 440, 2.05), (720, 540, 1.42), (720, 640, 1.20), (720, 740, 0.92), (660, 460, 2.28), (660, 540, 1.59), (660, 620, 1.50), (660, 740, 1.00), (600, 420, 2.73), (600, 500, 2.17), (600, 580, 1.96), (600, 660, 1.74), (600, 740, 1.27), (640, 345, 2.80),
-        (720, 860, 0.80), (780, 860, 0.74), (840, 900, 0.80), (660, 900, 0.95), (940, 835, 1.50), (1060, 835, 1.66), (940, 920, 1.05), (1060, 930, 1.28), (1180, 930, 1.45), (1240, 980, 1.27), (900, 1000, 0.85), (1100, 1050, 1.00),
+        (720, 860, 0.88), (780, 860, 0.92), (840, 900, 0.98), (660, 900, 0.96), (940, 835, 1.56), (1060, 835, 1.75), (940, 880, 1.25), (880, 940, 0.98), (1000, 920, 1.28), (1060, 930, 1.38), (1180, 930, 1.55), (1240, 980, 1.35), (820, 980, 0.88), (1000, 980, 1.08), (900, 1000, 0.92), (1100, 1050, 1.08),
         # The slope that runs down and away behind it, and the hillside above.
         (540, 420, 2.95), (540, 540, 2.63), (540, 620, 2.24), (540, 700, 2.04), (480, 460, 3.10), (480, 580, 2.87), (480, 660, 2.54), (480, 740, 2.34), (420, 540, 3.40), (420, 620, 3.25), (420, 700, 2.82), (420, 770, 2.62), (300, 640, 4.05), (300, 740, 3.92), (180, 660, 5.00), (180, 740, 4.75),
-        (540, 900, 1.50), (460, 980, 1.70), (700, 260, 8.88), (700, 200, 14.00), (740, 110, 16.50), (860, 60, 17.50), (620, 150, 15.00))]
-        + [seen(late, *LENS, *p) for p in ((10, 352, 3.20), (135, 338, 3.30), (245, 362, 3.40), (270, 425, 3.20), (300, 335, 7.0), (120, 310, 7.0), (100, 250, 12.0), (20, 60, 16.0), (180, 20, 18.0), (300, 190, 17.0), (420, 300, 15.0))]
+        (540, 900, 1.50), (460, 980, 1.70), (20, 560, 5.80), (60, 620, 5.60), (-150, 620, 5.40), (-300, 680, 5.20),
+        # Past its edge it falls to the valley: hidden, a little under the lines of sight.
+        (20, 660, 9.0), (200, 700, 9.0), (-150, 730, 9.0), (-300, 800, 9.0), (20, 780, 18.0), (200, 800, 18.0), (-150, 900, 18.0), (-300, 960, 18.0), (380, 600, 9.0), (380, 640, 18.0),
+        (690, 290, 4.20), (700, 250, 6.50), (700, 200, 12.00), (740, 110, 16.50), (860, 60, 17.50), (620, 150, 15.00))]
+        + [seen(late, *LENS, *p) for p in ((300, 335, 7.0), (120, 310, 7.0), (100, 250, 12.0), (20, 60, 16.0), (180, 20, 18.0), (300, 190, 17.0), (420, 300, 15.0))]
         # Under the rocks and to the right, where nothing of it is seen; and all about behind the eye.
         + [(0.3, -1.7, -2.0), (1.0, -1.7, -1.0), (0.2, -1.7, -4.5), (3.5, -1.7, -3.5), (1.5, -1.8, 1.5), (0, -1.6, 2.5), (-1.5, -1.6, 2.2), (-5, -2.4, 4.0), (-9, -3.0, 6.0), (0, -2.5, 9.0), (6, -2.5, 4.0), (3.0, 0.5, -14.0)])
     way = lambda x, z: np.stack([1.6 * np.arctan2(x, -z), np.log(np.maximum(np.hypot(x, z), 0.35))], -1); flat = way(q[:, 0], q[:, 2]); wrap = np.concatenate([flat, flat + [1.6 * 2 * np.pi, 0], flat - [1.6 * 2 * np.pi, 0]])
-    a, l = np.meshgrid(np.linspace(-np.pi, np.pi, 721), np.linspace(np.log(0.35), np.log(24), 460), indexing='ij'); h = RBFInterpolator(wrap, np.tile(q[:, 1] / np.exp(flat[:, 1]), 3), kernel='thin_plate_spline', smoothing=2e-3)(np.stack([1.6 * a.ravel(), l.ravel()], 1)).reshape(a.shape) * np.exp(l)
+    a, l = np.meshgrid(np.linspace(-np.pi, np.pi, 721), np.linspace(np.log(0.35), np.log(24), 460), indexing='ij'); h = RBFInterpolator(wrap, np.tile(q[:, 1] / np.exp(flat[:, 1]), 3), kernel='thin_plate_spline', smoothing=6e-3)(np.stack([1.6 * a.ravel(), l.ravel()], 1)).reshape(a.shape) * np.exp(l)
     # Blown into long waves and lumps, each as large as it is far off, and a slide's crumbs on the hillside.
     r = np.random.default_rng(31); wave = lambda n, m: zoom(np.concatenate([w := r.normal(size=(n, m)), w[:1]]), (a.shape[0] / (n + 1), a.shape[1] / m), order=3)[:a.shape[0], :a.shape[1]]
     h += np.exp(l) * (0.012 * wave(26, 9) + 0.003 * wave(50, 34) + 0.0022 * wave(150, 90)); mid = at((740, 90, 16.0)); far = np.hypot(np.exp(l) * np.sin(a) - mid[0], (-np.exp(l) * np.cos(a) - mid[2]) * 0.8)
@@ -360,6 +363,10 @@ def crack_shapes():
     a, l, h = drift(); p = np.stack([np.exp(l) * np.sin(a), h, -np.exp(l) * np.cos(a)], -1); d = np.cross(np.gradient(p, axis=0), np.gradient(p, axis=1)); d *= np.sign(d[..., 1:2]); d /= np.linalg.norm(d, axis=2, keepdims=True)
     n, m = a.shape; k = np.arange(n * m).reshape(n, m); t = np.concatenate([np.stack([k[:-1, :-1], k[1:, 1:], k[1:, :-1]], 2).reshape(-1, 3), np.stack([k[:-1, :-1], k[:-1, 1:], k[1:, 1:]], 2).reshape(-1, 3)]); p, d = p.reshape(-1, 3), d.reshape(-1, 3); q = t[len(t) // 3]
     slope = (p, d, p[:, [0, 2]], t if np.cross(p[q[1]] - p[q[0]], p[q[2]] - p[q[0]]) @ d[q[0]] > 0 else t[:, ::-1], None)
+    # Close by it is cut from a volume instead: on the steep side of the bank the rings' triangles are long and thin, and the grain of the snow combs them into hair.
+    c = Block((-4.0, -2.0, -4.0), (0.7, 2.6, 1.0), 0.016); x, z = c.x[0], c.z[:, 0]; far = np.log(np.clip(np.hypot(x, z), 0.35, 24))
+    top = map_coordinates(h, [(np.arctan2(x, -z) + np.pi) / (2 * np.pi) * (n - 1), (far - np.log(0.35)) / np.log(24 / 0.35) * (m - 1)], order=1, mode='nearest')[:, None, :]; steep = 1 / np.sqrt(1 + sum(g ** 2 for g in np.gradient(top, c.d, axis=(0, 2))))
+    bank = [c.mesh(((top - c.y) * steep).astype(np.float32), None), outside(slope, [(c.low + 0.03, np.array((0.67, 2.57, 0.97)))])]
     # What stands behind the eye, up the sun's way (155 degrees to the left, 34 up), and keeps the sun off all but the bank and the slope.
     m = turned(-155, 34, 0); w, u = np.linspace(-7, 9, 65)[:, None] * [[1.0]] * np.ones((1, 41)), np.linspace(0, 1, 41)[None]
     w = np.where(np.abs(w) < 3, w ** 3 / 9, w); u = -7.6 + u * (np.interp(w, (-0.62, -0.45, -0.28, 0, 0.5, 0.8), (0.3, 0.95, 1.40, 1.80, 2.05, 2.40)) + 7.6); p = np.stack([u, w, np.full_like(u, -45.0)], -1).reshape(-1, 3) @ m.T; k = np.arange(65 * 41).reshape(65, 41); t = np.concatenate([np.stack([k[:-1, :-1], k[:-1, 1:], k[1:, 1:]], 2).reshape(-1, 3), np.stack([k[:-1, :-1], k[1:, 1:], k[1:, :-1]], 2).reshape(-1, 3)]); shade = (np.concatenate([p, p + 0.5 * m[:, 2] * -1]), np.concatenate([np.broadcast_to(m[:, 2], p.shape), np.broadcast_to(-m[:, 2], p.shape)]), np.zeros((2 * len(p), 2)), np.concatenate([t, t[:, ::-1] + len(p)]), None)
@@ -367,7 +374,7 @@ def crack_shapes():
     for k, d in dict(lead=0.014, foot=0.009, sill=0.009, nub=0.03, slab=0.012, strip=0.014, right=0.012, rib_a=0.012, rib_b=0.012, stop=0.016, tower=0.045, spire=0.02).items():
         if k in beyond: blocks[k] = hewn(far_off, beyond[k], layers[k], 73, d, np.full(far_off.shape, -1, np.float32))
         else: blocks[k] = hewn(b, planes[k], layers[k], 40 + 5 * list(planes).index(k), d, np.maximum.reduce([white - 0.05] + [v - 0.04 for j, v in cut.items() if j != k]))
-    snow = [outside(b.mesh(white, None), near), *(c.mesh(f, None) for c, f in parts), slope]; bare = lambda m: (np.float32(m[0]), np.float32(m[1]), np.int32(m[3])); return blocks | {f'snow{i}': bare(m) for i, m in enumerate(snow)} | {'shade': bare(shade)}
+    snow = [outside(b.mesh(white, None), near), *(c.mesh(f, None) for c, f in parts)]; bare = lambda m: (np.float32(m[0]), np.float32(m[1]), np.int32(m[3])); return blocks | {f'snow{i}': bare(m) for i, m in enumerate(snow)} | {f'bank{i}': bare(m) for i, m in enumerate(bank)} | {'shade': bare(shade)}
 
 
 def crack_beds(at, planes):
@@ -384,7 +391,7 @@ def crack(textures):
     for path, seed, k in (('a', 9, dict(tint=(0.93, 0.80, 0.67), tone=0.105, cracks=0.7, pale=0.17, flakes=-0.22, rounds=0.40, dark=0.28, few=0.5, long=1.3, stone=(1.0, 1.0, 0.88))), ('b', 4, dict(tint=(0.50, 0.46, 0.41), tone=0.018, pale=0.20, rounds=0.20, wide=3.6, flakes=0.0, dark=0.80, cracks=0.9, long=1.8, few=1.0, hue_=(1.0, 0.98, 1.0), stone=(1.0, 1.0, 0.98))), ('b', 7, dict(tint=(0.88, 0.84, 0.65), tone=0.100, pale=0.17, rounds=0.25, wide=2.0, flakes=-0.7, long=1.5, few=1.0, dark=0.45, cracks=0.8, stone=(0.90, 1.05, 0.80), yellow=1.1))): lay[path, seed] = scanned(f'{SCANS}/{path}.npz', photo, seed, **k)
     block = lambda k, key, much: clad(shapes.pop(k), lay[key], planes[k], np.array(beds[k][0], float) / np.linalg.norm(beds[k][0]), much); one, two = ('a', 9), ('b', 4)
     left = joined(block('lead', one, 0.35), block('foot', one, 0.5), block('sill', one, 0.5), block('nub', one, 0.6)); right = joined(*(block(k, two, 0.6) for k in ('strip', 'right', 'rib_a', 'rib_b', 'stop', 'tower', 'spire'))); print('blocks', len(left[3]), len(right[3]), flush=True)
-    snow, high = powder(textures); return [left, right, block('slab', ('b', 7), 0.5), joined(*(strewn((v, n, None, t, snow), high, 0.9, 0.034) if k != 'shade' else (v, n, v[:, :2], t, snow) for k, (v, n, t) in shapes.items()))]
+    snow, high = powder(textures); return [left, right, block('slab', ('b', 7), 0.5), joined(*(strewn((v, n, None, t, snow), high, 0.9, 0.012 if k.startswith('bank') else 0.034) if k != 'shade' else (v, n, v[:, :2], t, snow) for k, (v, n, t) in shapes.items()))]
 
 
 def chute(textures):

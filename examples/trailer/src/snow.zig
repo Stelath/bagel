@@ -727,8 +727,8 @@ pub fn rockGully(s: *Stage) !void {
                 st.app.environment.exposure = st.environment.exposure + std.math.lerp(a[1], b[1], std.math.clamp((t - a[0]) / (b[0] - a[0]), 0, 1));
             }
         }.move;
-        // Two young firs under snow, up the hillside.
-        for ([_][2]V{ .{ .{ -3.6, 4.5, -5.2 }, .{ 0.30, 20, 0 } }, .{ .{ -5.3, 5.5, -5.7 }, .{ 0.42, 130, 0 } } }) |fir| for ([_][]const u8{ "sapling_a", "laden_sapling_a" }) |name| {
+        // A young fir bowed under snow on the bank's edge, one behind it, and two by themselves on the slope below.
+        for ([_][2]V{ .{ .{ -1.6, 0.1, -6.0 }, .{ 0.42, 20, 0 } }, .{ .{ -2.6, 0.5, -6.6 }, .{ 0.22, 130, 0 } }, .{ .{ -15.5, -6.5, -20.8 }, .{ 0.86, 70, 0 } }, .{ .{ -19.5, -8.0, -36.1 }, .{ 0.5, 200, 0 } } }) |fir| for ([_][]const u8{ "sapling_a", "laden_sapling_a" }) |name| {
             const mesh = try s.model(name) orelse continue;
             for (0..3) |m| if (name[0] == 's' or m == 0) try s.app.setFinish(mesh, @intCast(m), if (name[0] == 's') settled(0.4) else all_snow);
             _ = try s.use(name, .ground, .{ .position = fir[0], .scale = fir[1][0], .rotation = turned(fir[1][1], 0, 0) });

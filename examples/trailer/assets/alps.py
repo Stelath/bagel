@@ -59,6 +59,12 @@ def rock(n, d, h, seed):
     return v[..., None] * ((1 - warm) * np.float32([0.95, 1.0, 1.05]) + warm * np.float32([1.28, 1.0, 0.68]))
 
 
+def snowed(colour, cover):
+    """`colour` with the snow itself where it lies thick: snow.slang lays it there anyway, but bounced light sees textures alone, and took open snow for brown earth."""
+    thick = smooth(0.75, 1.0, cover)[..., None]
+    return colour * (1 - thick) + np.float32([0.86, 0.885, 0.91]) * thick
+
+
 def maps(h, d, shape, cover, colour):
     """The textures of ground `h` drawn on the plainer `shape`."""
     fy, fx = np.gradient(h, d); cy, cx = np.gradient(shape, d)
@@ -68,7 +74,7 @@ def maps(h, d, shape, cover, colour):
     f = np.stack([-fx, np.ones_like(fx), -fy], -1); f /= np.linalg.norm(f, axis=-1, keepdims=True)
     ts = np.stack([(f * t).sum(-1), (f * b).sum(-1), np.maximum((f * n).sum(-1), 0.05)], -1); ts /= np.linalg.norm(ts, axis=-1, keepdims=True)
     rough = np.zeros((*h.shape, 3), np.uint8); rough[..., 1] = 215; rough[..., 2] = cover * 255 + 0.5
-    return {'color': glb.png(glb.srgb(colour)), 'normal': glb.png((ts * 127.5 + 128).astype(np.uint8)), 'rough': glb.png(rough)}
+    return {'color': glb.png(glb.srgb(snowed(colour, cover))), 'normal': glb.png((ts * 127.5 + 128).astype(np.uint8)), 'rough': glb.png(rough)}
 
 
 def grid(at, h, d, keep=None):
