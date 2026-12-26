@@ -31,7 +31,8 @@ Keys 1 to 6 pick what to look at, the last the material as ground, the arrows go
 | `glazed_tiles` | lay hexagons, with a coat on the tiles alone |
 | `car_paint` | put flakes under a clear coat |
 | `velvet` | give cloth its fuzz |
-| `denim`, `cap_twill` | weave |
+| `denim`, `cap_twill`, `work_trousers` | weave, and lay dust in the weave |
+| `gaiter_jersey` | knit |
 | `shirt_cotton` | print over a weave |
 | `skin` | let light under the surface |
 | `lava` | make cracks glow |
