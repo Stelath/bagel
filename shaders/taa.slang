@@ -265,7 +265,7 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
 #endif
     float responsive = 0;
     float blurred = 0;
-    float hairs = 0;
+    float hairs = 0, lost = 0;
     [unroll] for (int y = -1; y <= 1; y++) {
         [unroll] for (int x = -1; x <= 1; x++) {
             int3 p = int3(clamp(i + int2(x, y), int2(0, 0), last_texel), 0);
@@ -279,8 +279,11 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
             m2 += c * c;
             low = min(low, c);
             high = max(high, c);
-            // Between 1/2 and 1: hair (shaders/people.slang).
-            hairs += sc.a > 0.5 && sc.a < 1 ? 1.0 / 9 : 0;
+            // Between 1/2 and 1: hair, the lower the further it is finer than a pixel (shaders/people.slang).
+            if (sc.a > 0.5 && sc.a < 1) {
+                hairs += 1.0 / 9;
+                lost += saturate((0.95 - sc.a) / 0.4) / 9;
+            }
             if (x == 0 && y == 0) {
                 current = c;
                 own = d;
@@ -354,9 +357,9 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     // Motion makes nearest-sample changes visible in fine, high-contrast detail.
     current = lerp(current, filtered, hfloat((taa.sharpness > 0 ? 0.72 : 0.46) * smoothstep(0, 1.2, motion)));
     current = lerp(current, filtered, hfloat(blurred));
-    // A hair is thinner than a pixel, which it is in for some frames and not for others: on the move it is averaged over its
+    // A hair is thinner than a pixel, which it is in for some frames and not for others: on the move, or far off, it is averaged over its
     // neighbours and over more frames, so that it covers its share of the pixel instead of flickering.
-    float strands = smoothstep(0, 0.3, hairs) * smoothstep(0, 0.3, max(motion, leafMotion));
+    float strands = smoothstep(0, 0.3, hairs) * max(lost / max(hairs, 0.1), smoothstep(0, 0.3, max(motion, leafMotion)));
     current = lerp(current, mean, hfloat(0.75 * strands));
     hfloat sigmas = hfloat(lerp(lerp(STILL_SIGMAS, CLIP_SIGMAS, speed), 2.5, strands));
     low = max(low, mean - sigmas * sigma);
