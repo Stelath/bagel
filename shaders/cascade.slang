@@ -7,6 +7,8 @@ struct Basin {
     float4 arc; // where the rim starts and how far it goes round from there, clockwise from above, in radians; zw the wind, metres a second
     float4 foam; // what light keeps of itself each time it is thrown on, in water full of air
     float4 clear; // and in water that the fall has beaten none into yet
+    float4 turn; // xy which of every four pixels the falling water is marched through this frame, zw how far the frame is drawn off its pixels
+    float4x4 was; // the last frame's view, drawn on its pixels; all 0 for none
 };
 struct Parcel {
     float4 at; // xyz, diameter in mm (negative for entrained air)

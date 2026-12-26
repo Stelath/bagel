@@ -10,6 +10,7 @@ SamplerState linearClamp;
 Texture2D<float> depth;
 Texture2D<float4> body;
 Texture2D<float4> far;
+Texture3D<float4> glow;
 
 /// What one metre of the thickest spray dims.
 static const float THICK=0.2;
@@ -51,12 +52,11 @@ float4 fs_main(float4 screen:SV_Position):SV_Target {
     float tr=1;
     float3 total=0;
     float3 drift=drifting(b)*b.pool.z;
-    // From all about: the sky, and what the pool and the falls throw back of the sun.
-    float3 sunlight=sky.sun_illuminance.rgb/PI, open=3.4*skyIrradiance(float3(0,1,0))/PI, thrown=float3(0.03,0.1,0.13)*sunlight;
+    float3 sunlight=sky.sun_illuminance.rgb/PI, open=skyIrradiance(float3(0,1,0))/PI;
     // Drops throw light on mostly ahead: the bank is brightest towards the sun, the less so the more often it was thrown.
     float towards=dot(ray,b.sun.xyz);
-    float4 bend=float4(0.6,0.3,0.15,0.07);
-    float4 phase=min((1-bend*bend)/pow(1+bend*bend-2*bend*towards,1.5),3);
+    float3 bend=float3(0.7,0.4,0.2);
+    float3 phase=min((1-bend*bend)/pow(1+bend*bend-2*bend*towards,1.5),4);
     [loop] for(float distance=j*step;distance<end && tr>0.01;distance+=step) {
         float3 p=origin+distance*ray;
         float here=spray(p,drift);
@@ -65,24 +65,19 @@ float4 fs_main(float4 screen:SV_Position):SV_Target {
         // Its own billows dim the sun first, then the bank as the grid has it.
         float behind=spray(p+13*b.sun.xyz,drift);
         float shade=THICK*(2*here+6*spray(p+4*b.sun.xyz,drift)+11*behind+0.9*data.y+12*(1-data.z));
-        // The sky's light comes from over it, and little of it reaches the foot.
-        float above=THICK*(12*spray(p+float3(0,8,0),drift)+20*(1-data.z));
-        float3 lit=0;
-        float share=0.26, through=1;
-        [unroll] for(int k=0;k<4;k++) {
-            lit+=share*(phase[k]*sunlight*exp(-through*shade)+open*exp(-through*above)+thrown);
-            // Spray takes next to nothing of the light it throws on, so that much of it comes through a deep bank.
-            share*=0.6; through*=0.35;
-        }
+        // The first throws keep to the sun's way. Spray takes next to nothing of the light it throws on, so that much of it
+        // comes through a deep bank, from everywhere: that the grid has (shaders/cascadebounce.slang).
+        float2 many=glow.SampleLevel(linearClamp,airUv(b,p),0).xy;
+        float3 lit=sunlight*(0.25*dot(phase,float3(1,0.7,0.5)*exp(-shade*float3(1,0.35,0.12)))+many.x)+open*many.y;
         // However often it was thrown, more light leaves a billow on the sun's side. The nearer the falling water, the more of
         // its light came through that.
-        lit*=lerp(0.4,1.75,saturate(0.5+1.5*(here-behind)))*lerp(1,b.foam.rgb,exp(-0.06*max(0,b.rim.z-b.grid.y*b.pool.y-length(p.xz-b.rim.xy))));
+        lit*=lerp(0.65,1.35,saturate(0.5+1.5*(here-behind)))*lerp(1,b.foam.rgb,exp(-0.06*max(0,b.rim.z-b.grid.y*b.pool.y-length(p.xz-b.rim.xy))));
         float alpha=1-exp(-THICK*here*step);
         total+=tr*alpha*lit;
         tr*=1-alpha;
     }
     // Fine spray carried clear of the bank hangs over all of it, thinner upwards.
     float veil=1-exp(-0.0003*min(end,250)*exp(-9*max(ray.y,0)));
-    total+=tr*veil*(0.1*sunlight+open+thrown);
+    total+=tr*veil*(0.25*sunlight+open);
     return float4(total,tr*(1-veil));
 }

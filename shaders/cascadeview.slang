@@ -15,10 +15,11 @@ Texture2D<float> grid;
 Texture2D<float2> moved;
 Texture2D<float4> scene;
 Texture2D<float4> mist;
-Texture2D<float4> body;
+Texture2D<float4> body; // shaders/cascadesettle.slang's
 Texture2D<float4> far;
 Texture2D<float4> waves;
 Texture3D<float4> air;
+Texture3D<float4> light;
 
 float3 rayLight(float3 n,float3 ray,float alpha,float visibility) {
     float3 h=normalize(b.sun.xyz-ray);
@@ -82,7 +83,10 @@ float3 pool(float3 p,float3 ray) {
     float foam=1-exp(-max(0,flow.w+flow.z*0.4+gas*0.32-0.09)*(1.3+a.x+m.y+n.z));
     foam*=smoothstep(-9,-2,d);
     float2 crossing=delta+b.sun.xz*(b.rim.w-b.pool.x)/max(0.03,b.sun.y);
+    // Behind the crest, and under the bank of spray, which lets through what it only turned a little.
     float visibility=1-smoothstep(b.rim.z-22,b.rim.z+1,length(crossing));
+    float3 over=airUv(b,p+float3(0,b.grid.z,0));
+    if(all(over>0) && all(over<1)) visibility*=exp(-0.06*light.SampleLevel(linearClamp,over,0).y);
     float shade=0.25+0.75*visibility;
     float3 glitter=rayLight(normal,ray,0.16,0.03*visibility);
     float3 reflection;
