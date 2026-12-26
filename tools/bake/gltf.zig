@@ -150,12 +150,13 @@ pub fn load(arena: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, path: []const
         try r.node(index, mul(trs(.{ -world[12], 0, -world[14] }, .{ 0, 0, 0, 1 }, .{ 1, 1, 1 }), parent));
     } else for (scene.nodes) |n| try r.node(n, identity);
     if (r.indices.items.len == 0) return error.MalformedGltf;
+    try r.keepUsed();
     for (options.alpha_masks) |mask| try r.alphaMask(mask);
     for (r.materials.items, r.names.items) |m, name| if (m.alpha_cutoff > 0 and m.base_color_factor[3] == 1 and allOpaque(r.textureImage(m.base_color_texture))) {
         try r.note("warning: {s} is alpha-tested, but its base colour is opaque everywhere (give it an alpha mask)", .{name});
     };
     return .{
-        .input = .{ .vertices = r.vertices.items, .follows = try r.allFollows(), .indices = r.indices.items, .triangle_materials = r.triangle_materials.items, .materials = r.materials.items, .textures = r.textures.items },
+        .input = .{ .vertices = r.vertices.items, .follows = r.follows.items, .indices = r.indices.items, .triangle_materials = r.triangle_materials.items, .materials = r.materials.items, .textures = r.textures.items },
         .files = r.files.items,
         .notes = r.notes.keys(),
         .material_names = r.names.items,
@@ -540,10 +541,25 @@ const Reader = struct {
         }
     }
 
-    /// One for each vertex, or none if no primitive had any.
-    fn allFollows(r: *Reader) ![]const baked.Follow {
-        if (r.follows.items.len > 0) try r.follows.appendNTimes(r.arena, .{}, r.vertices.items.len - r.follows.items.len);
-        return r.follows.items;
+    /// Primitives that share their vertices have read all of them each: only those that triangles use stay. Then there is one of
+    /// `follows` for each vertex, or none if no primitive had any.
+    fn keepUsed(r: *Reader) !void {
+        const vertices = r.vertices.items;
+        if (r.follows.items.len > 0) try r.follows.appendNTimes(r.arena, .{}, vertices.len - r.follows.items.len);
+        const follows = r.follows.items;
+        const to = try r.arena.alloc(?u32, vertices.len);
+        @memset(to, null);
+        for (r.indices.items) |i| to[i] = 0;
+        var kept: u32 = 0;
+        for (to, 0..) |*t, i| if (t.* != null) {
+            vertices[kept] = vertices[i];
+            if (follows.len > 0) follows[kept] = follows[i];
+            t.* = kept;
+            kept += 1;
+        };
+        for (r.indices.items) |*i| i.* = to[i.*].?;
+        r.vertices.shrinkRetainingCapacity(kept);
+        if (follows.len > 0) r.follows.shrinkRetainingCapacity(kept);
     }
 
     /// A checked view of accessor `index`, which must have `n` components of one of `types`.
@@ -889,6 +905,26 @@ fn glb(gpa: std.mem.Allocator, json: []const u8, bin: []const u8) ![]u8 {
 
 fn expectClose(want: []const f32, got: []const f32) !void {
     for (want, got) |w, g| try testing.expectApproxEqAbs(w, g, 1e-6);
+}
+
+test "vertices no triangle uses go, with what they go with" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var r: Reader = undefined;
+    r.arena = arena.allocator();
+    r.vertices = .empty;
+    r.follows = .empty;
+    r.indices = .empty;
+    for (0..6) |i| try r.vertices.append(r.arena, .{ .position = .{ @floatFromInt(i), 0, 0 }, .normal = .{ 0, 0, 1 } });
+    for (0..4) |i| try r.follows.append(r.arena, followOf(@splat(@intCast(i)), .{ 1, 0, 0, 0 }));
+    try r.indices.appendSlice(r.arena, &.{ 5, 1, 3, 3, 1, 5 });
+    try r.keepUsed();
+    try testing.expectEqualSlices(u32, &.{ 2, 0, 1, 1, 0, 2 }, r.indices.items);
+    try testing.expectEqual(@as(usize, 3), r.follows.items.len);
+    for ([_]f32{ 1, 3, 5 }, [_]u16{ 1, 3, 0 }, r.vertices.items, r.follows.items) |x, at, v, f| {
+        try testing.expectEqual(x, v.position[0]);
+        try testing.expectEqual(at, f.at[0]);
+    }
 }
 
 test "a scene as .gltf with external files and as .glb, flattened into world space" {
