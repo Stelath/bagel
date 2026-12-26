@@ -119,12 +119,28 @@ pub fn shirt(gpa: std.mem.Allocator, all: Surface, limbs: Limbs, under: ?Surface
         }
     }.f;
     var s = try cut(gpa, all, limbs, within);
-    const sewn = try hang(gpa, &s, .{ .off = 0.013, .slack = 0.09, .gap = 0.0035, .far = 0.05, .loose = 0.9, .band = 0.018, .within = within }, limbs, 1, under);
+    const sewn = try hang(gpa, &s, .{ .off = 0.013, .slack = 0.05, .gap = 0.0035, .far = 0.05, .loose = 0.9, .band = 0.018, .within = within }, limbs, 1, under);
+    var outer = s;
+    outer.points = s.points[0..sewn.points.len];
+    outer.quads = s.quads[0..sewn.quads];
+    outer.uvs = s.uvs[0..sewn.quads];
+    // About the neck it is pressed: a knit gives there, where cloth would pucker.
+    const hung = try gpa.dupe(V, outer.points);
+    try outer.smoothed(gpa, 30);
+    for (outer.points, hung, sewn.points) |*p, was_at, was| p.* = vec.mix(was_at, p.*, smooth(0.060, 0.030, neckline(limbs.eyes, was)));
+    try outer.findNormals(gpa);
     // Its edges are bands sewn on, thicker than the rest, and drawn in along the seam.
-    for (s.points[0..sewn.points.len], s.normals[0..sewn.points.len], sewn.points) |*p, n, was| {
+    for (outer.points, outer.normals, sewn.points) |*p, n, was| {
         const in = within(limbs, was) - 0.013;
-        p.* += n * splat(0.0008 * smooth(0.0150, 0.0135, in) - 0.0010 * smooth(0.0130, 0.0150, in) * smooth(0.0195, 0.0165, in));
+        p.* += n * splat(0.0008 * smooth(0.0150, 0.0135, in) - 0.0006 * smooth(0.0130, 0.0150, in) * smooth(0.0195, 0.0165, in));
     }
+    // What is turned in at the edges goes with that.
+    var next = outer.points.len;
+    for (outer.points, outer.normals, try rings(gpa, outer, turned)) |p, n, r| if (r <= turned) {
+        s.points[next] = p - n * splat(0.0009);
+        next += 1;
+    };
+    std.debug.assert(next == s.points.len);
     try s.findNormals(gpa);
     try byTheMetre(gpa, &s, 0.032);
     return s;
@@ -247,6 +263,9 @@ pub fn trousers(gpa: std.mem.Allocator, all: Surface, limbs: Limbs, garment: Gar
     return s;
 }
 
+/// Quads from its edges in a garment is double.
+const turned = 6;
+
 /// Lets a garment settle on the posed body: threads that keep their length, too long for the bends they lie in, pushed out by the
 /// skin and drawn down by their weight (Müller et al. 2007). Big folds come first, on a coarse net, and finer ones after.
 /// Returned is where its first points were as it was sewn, and how many quads those have before the hems'.
@@ -298,7 +317,7 @@ fn hang(gpa: std.mem.Allocator, s: *Surface, comptime how: Hang, limbs: Limbs, l
         };
     }
     const quads = s.quads.len;
-    s.* = try turnedIn(gpa, s.*, 0.25 * how.gap, 6);
+    s.* = try turnedIn(gpa, s.*, 0.25 * how.gap, turned);
     try s.findNormals(gpa);
     return .{ .points = sewn_finer.points, .quads = quads };
 }

@@ -341,7 +341,7 @@ pub const Grower = struct {
             if (p[0] > right[0]) right = p;
         }
         const outer: f32 = if (e.middle[0] > 0) 1 else -1;
-        for ([_]struct { n: usize, long: f32, up: f32, clumps: f32 }{ .{ .n = 360, .long = 0.0098, .up = 1, .clumps = 48 }, .{ .n = 130, .long = 0.0056, .up = -1, .clumps = 21 } }) |row| {
+        for ([_]struct { n: usize, long: f32, up: f32, clumps: f32 }{ .{ .n = 560, .long = 0.0095, .up = 1, .clumps = 48 }, .{ .n = 190, .long = 0.0054, .up = -1, .clumps = 21 } }) |row| {
             for (0..row.n) |_| {
                 const f = g.luck.float(f32) * @as(f32, @floatFromInt(rim.len));
                 const i: usize = @min(@as(usize, @intFromFloat(f)), rim.len - 1);
@@ -364,7 +364,7 @@ pub const Grower = struct {
                     const t = @as(f32, @floatFromInt(k)) / (points.len - 1);
                     p.* = from + V{ 0.8 * pulled * t, 0, 0 } + V{ fan * t * 0.75, row.up * (-0.50 * t + (0.80 + lift) * t * t), 1.10 * t - 0.35 * t * t } * splat(long);
                 }
-                try g.ribbon(.lash, &points, 0.00027, .{ 0, row.up, 0.4 }, 0.3, null);
+                try g.ribbon(.lash, &points, 0.00016, .{ 0, row.up, 0.4 }, 0.3, null);
             }
         }
     }

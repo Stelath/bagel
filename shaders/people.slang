@@ -60,9 +60,11 @@ struct People<Base : ISurface> : ISurface {
     /// Nagano et al. 2015).
     override static void strained(inout Surface s, float much) {
         if (!is_skin) return;
-        float pressed = saturate(-2.2 * much), drawn = saturate(1.6 * much);
+        float pressed = 1 - exp(min(0, 1.4 * much)), drawn = saturate(1.6 * much);
+        // A fold drawn open, as a lid's when it shuts, has no shade of its own; pressed shut it has more.
+        kept = lerp(pow(kept, 1 + 2 * pressed), 1, drawn);
         s.base_color *= lerp(float3(1), float3(1.0, 0.88, 0.87), pressed) * lerp(float3(1), float3(1.03, 1.10, 1.08), drawn);
-        s.normal = normalize(s.round + (s.normal - s.round) * (1 + 2.2 * pressed) * (1 - 0.6 * drawn));
+        s.normal = normalize(s.round + (s.normal - s.round) * (1 + 0.8 * pressed) * (1 - 0.6 * drawn));
     }
 
     /// Under 1: to the anti-aliasing more than that is water, or blurred. Between 1/2 and 1 is hair, of which it keeps more.

@@ -111,7 +111,7 @@ pub fn update(app: *bagel.App, dt: f32) !void {
     // The meter reads the daylight outside; indoors it is several stops darker.
     app.environment.exposure = app.environment.meteredExposure() - @as(f32, if (view.room) 4 else if (view.studio) 5 else 0);
     // As a portrait lens at f/4 has it, sharp from the lashes back.
-    app.environment.lens = if (view.fov < 0.5) .{ .aperture = if (view.away < 1) 0.007 else 0.021, .focus = view.away - 0.075, .grain = 0.010 } else .{};
+    app.environment.lens = if (view.fov < 0.5) .{ .aperture = if (view.away < 1) 0.007 else 0.021, .focus = view.away - 0.075, .grain = 0.006 } else .{};
 }
 
 /// He looks at whoever holds the camera and now and then past him, smiles at him, and moves his head as one who stands easy.
