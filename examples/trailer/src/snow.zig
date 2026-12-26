@@ -734,8 +734,9 @@ pub fn rockGully(s: *Stage) !void {
             _ = try s.use(name, .ground, .{ .position = fir[0], .scale = fir[1][0], .rotation = turned(fir[1][1], 0, 0) });
         };
         const rock = (try s.model("crack")).?;
-        for (0..3) |m| try s.app.setFinish(rock, @intCast(m), .{ .specular = 0.6 });
-        try s.app.setFinish(rock, 3, all_snow);
+        var packed_snow = all_snow;
+        packed_snow.vary = 0.8;
+        try s.app.setFinish(rock, 2, packed_snow);
         return;
     }
     if (spot) |there| {

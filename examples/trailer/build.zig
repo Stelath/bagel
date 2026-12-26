@@ -21,7 +21,9 @@ pub fn build(b: *std.Build) void {
         if (std.Io.Dir.cwd().openDir(io, folder, .{ .iterate = true })) |dir| {
             var files = dir.iterate();
             while (files.next(io) catch null) |file| if (std.mem.endsWith(u8, file.name, ".glb")) {
-                meshes.append(b.allocator, .{ .name = b.dupe(file.name[0 .. file.name.len - 4]), .source = .{ .cwd_relative = b.pathJoin(&.{ folder, file.name }) } }) catch @panic("OOM");
+                var mesh: bagel.MeshSource = .{ .name = b.dupe(file.name[0 .. file.name.len - 4]), .source = .{ .cwd_relative = b.pathJoin(&.{ folder, file.name }) } };
+                if (std.mem.eql(u8, mesh.name, "crack")) mesh.materials = ours(b, &.{ "lichen_rock", "lichen_rock_dark", "packed_snow" });
+                meshes.append(b.allocator, mesh) catch @panic("OOM");
             };
         } else |_| std.debug.print("-Dassets: no {s}, so every shot is plain shapes\n", .{folder});
         for (scans) |scan| {
@@ -63,6 +65,13 @@ pub fn build(b: *std.Build) void {
     const vectors = b.createModule(.{ .root_source_file = written.add("vectors.zig", "pub const math = @import(\"math\");"), .imports = &.{.{ .name = "math", .module = b.createModule(.{ .root_source_file = b.path("../../src/math/math.zig") }) }} });
     const camera = b.createModule(.{ .root_source_file = b.path("src/camera.zig"), .target = b.graph.host, .imports = &.{.{ .name = "bagel", .module = vectors }} });
     b.step("test", "Test the film's camera and sun").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = camera })).step);
+}
+
+/// Materials made from code, by the names assets/sculpt.py gives them.
+fn ours(b: *std.Build, names: []const []const u8) []const bagel.MeshSource.MaterialUse {
+    const all = b.allocator.alloc(bagel.MeshSource.MaterialUse, names.len) catch @panic("OOM");
+    for (all, names) |*m, name| m.* = .{ .material = name, .textures = bagel.makeMaterial(b, b.path(b.fmt("../materials/materials/{s}.zig", .{name})), 4096) };
+    return all;
 }
 
 /// Models used as they come, where the assets' folder has them.

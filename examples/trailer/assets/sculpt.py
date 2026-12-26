@@ -1,5 +1,6 @@
 """sculpt.py TEXTURES OUT_FOLDER NAME…: rocks, dug snow and dirt as volumes, cut and heaped by hand, for what the camera
-nearly touches. TEXTURES holds a folder for each surface with color.jpg, normal.jpg and arm.jpg."""
+nearly touches. TEXTURES holds a folder for each surface with color.jpg, normal.jpg and arm.jpg; for `crack`, one for each of ours."""
+import json
 import os
 import sys
 import cv2
@@ -8,8 +9,6 @@ from scipy.ndimage import gaussian_filter, map_coordinates, zoom
 import glb
 from laden import nets
 
-# What scan.py saw of scanned rocks.
-SCANS = os.environ.get('SCANS', '')
 SNOW = {'factor': (0.86, 0.885, 0.91), 'roughness': 0.6}
 
 
@@ -115,62 +114,15 @@ def lichen(c, metres=1.5):
     return out
 
 
-def wrapped(a):
-    """A square picture whose edges run over into the opposite ones."""
-    n = len(a); band = np.clip(np.abs(np.arange(n) / n - 0.5) * 2 / 0.10 - 9, 0, 1); band = (0.5 * band * band * (3 - 2 * band)).astype(np.float32); a = a.astype(np.float32)
-    w = band.reshape(-1, 1, *([1] * (a.ndim - 2))); a = a * (1 - w) + a[::-1] * w; w = band.reshape(1, -1, *([1] * (a.ndim - 2))); return a * (1 - w) + a[:, ::-1] * w
-
-
-def wrapped_(a): return wrapped(cv2.resize(a, (len(a), len(a)), interpolation=cv2.INTER_CUBIC))
-
-
-def grown(c, metres, photo, seed=9, tone=0.07, pale=0.25, wide=1.8, flakes=-0.4, rounds=1.0, dark=0.72, long=1.0, few=0.0, hue_=(0.97, 1.0, 0.90), stone=(1.0, 1.0, 0.93), yellow=0.0, cracks=0.0):
-    """A scanned stone's colour made that of dark schist, `tone` bright on average, and grown over with lichen; and how far that stands out, 0 to 1. The small pale crusts are
-    those of `photo`, a photographed rock 2 m wide, `wide` times as large and `pale` bright. Under them lie crusts that have grown into each other, more with `flakes`, and
-    about them single round ones with a raised rim, `rounds` as many: most grey, some green or black, yellow and a few orange where those keep together. `dark` is how
-    black the stone gets in places, `long` how much longer than high all but the round ones are, `few` how much of the photograph's is left out and `hue_` its colour;
-    `stone` the stone's, `yellow` how much more there is of that, and `cracks` how many run along the stone's layers, across the picture."""
-    n = len(c); r = np.random.default_rng(seed); px = n / metres; grey = c.mean(2, keepdims=True)
-    out = np.clip((grey / grey.mean()) ** 1.2, 0.05, 3.5) * tone * (0.92 + 0.08 * c / np.maximum(grey, 1e-3)) * np.float32(stone); lift = np.zeros((n, n), np.float32)
-    def lump(size, k, long=long): h, w = (max(int(metres / v), 2) for v in (size, size * long)); q = np.pad(np.random.default_rng(k + 100 * seed).normal(size=(h, w)).astype(np.float32), 2, mode='wrap'); g = np.arange(n, dtype=np.float32) / n; return cv2.remap(q, *np.meshgrid(g * w + 1.5, g * h + 1.5), cv2.INTER_CUBIC)
-    wave = 0.55 * lump(0.020, 1) + 0.35 * lump(0.008, 2) + 0.2 * lump(0.0035, 3); fine = 0.6 * lump(0.002, 4) + 0.5 * lump(0.0012, 5); where = lump(0.45, 6) + 0.5 * lump(0.16, 7); gold = lump(0.6, 8) + 0.5 * lump(0.2, 9)
-    out = out * (1 - dark * np.clip((lump(0.4, 10) + 0.6 * lump(0.12, 11) + 0.4 * wave - 0.5) * 1.6, 0, 0.8)[..., None])
-    for k, (size, hue, cut) in enumerate(((0.11, (0.075, 0.082, 0.072), 0.55), (0.045, (0.010, 0.010, 0.011), 0.75), (0.050, (0.17, 0.18, 0.165), 0.95), (0.028, (0.012, 0.012, 0.012), 1.0), (0.022, (0.24, 0.25, 0.235), 1.15), (0.075, (0.008, 0.008, 0.009), 1.25))):
-        q = lump(size, 20 + k) + 0.5 * lump(size * 0.4, 30 + k) + 0.45 * wave + 0.35 * where * (1 if k % 2 == 0 else -1); edge = (q - cut + flakes - (2 * (0.72 - dark) if max(hue) < 0.05 else 0)) * size * px * 0.30; a = np.clip(edge + 0.5, 0, 1) * np.clip(0.88 + 0.3 * fine, 0, 0.97); light = hue[0] > 0.1
-        hue = np.float32(hue) * (pale / 0.25 if light else 1); shade = 0.85 + 0.16 * fine + 0.12 * wave + 0.22 * light * np.exp(-((edge - 1.5) / 1.5) ** 2); out = out * (1 - a[..., None]) + np.maximum(np.float32(hue) * shade[..., None], 0.004) * a[..., None]; lift = np.maximum(lift * (1 - 0.4 * a), 0.5 * a * light)
-    def rounds_(count, small, large, kinds):
-        # Each kind: its share, colour, how much brighter its rim is, how much of the stone it hides, and whether it keeps together.
-        chance = np.array([q[0] * (dark / 0.72 if max(q[1]) < 0.05 else 1) for q in kinds]); chance /= chance.sum()
-        for _ in range(int(count * rounds * metres ** 2)):
-            size = np.clip(r.lognormal(np.log(small), 0.55), 0.003, large) * px; y0, x0 = r.integers(0, n, 2); _, hue, rim, fill, close = kinds[r.choice(len(kinds), p=chance)]; hue = np.float32(hue) * (1 if close or max(hue) < 0.05 else pale / 0.25)
-            if (gold[y0, x0] < r.normal(1.3 - yellow, 0.3)) if close else (where[y0, x0] < r.normal(0, 0.6)): continue
-            m = int(size * 1.6) + 3; g = np.ix_(np.arange(y0 - m, y0 + m) % n, np.arange(x0 - m, x0 + m) % n); v, u = np.mgrid[-m:m, -m:m]; q = r.uniform(0, np.pi); e = r.uniform(0.65, 1.0); way = np.arctan2(v, u)
-            far = np.hypot(u * np.cos(q) + v * np.sin(q), (v * np.cos(q) - u * np.sin(q)) / e) / size * (1 + 0.05 * np.sin(way * r.integers(2, 5) + r.uniform(0, 6)) + 0.025 * np.sin(way * r.integers(5, 11) + r.uniform(0, 6))) + 0.13 * wave[g]
-            edge = (1 - far) * size; band = np.exp(-((edge - 0.0022 * px) / (0.0018 * px)) ** 2); rings = 0.10 * np.sin(far * size / px / 0.001 + 0.8 * wave[g]) * (size > 0.02 * px)
-            a = np.clip(edge / 1.6 + 0.5, 0, 1) * np.clip(np.clip(fill + 0.25 * fine[g] + 0.25 * wave[g], 0, 1) + rim * band, 0, 1) * 0.97; shade = 0.86 + 0.22 * fine[g] + 0.10 * wave[g] + rings
-            out[g] = out[g] * (1 - a[..., None]) + np.maximum(np.float32(hue) * r.uniform(0.7, 1.15) * shade[..., None], 0.004) * (1 + 0.35 * rim * band[..., None]) * a[..., None]; lift[g] = np.maximum(lift[g] * (1 - 0.5 * a), a * (0.5 + 0.8 * band))
-    rounds_(520, 0.024, 0.060, ((0.55, (0.12, 0.125, 0.11), 1.3, 0.4, 0), (0.25, (0.21, 0.215, 0.195), 0.6, 0.75, 0), (0.20, (0.012, 0.012, 0.013), 0, 0.9, 0)))
-    m = min(int(len(photo) * metres / (2.0 * wide)), len(photo)); q = cv2.resize(wrapped_((photo[:m, :int(m / long)] / 255.0).astype(np.float32)).clip(0) ** 2.2, (n, n), interpolation=cv2.INTER_CUBIC); light = q.mean(2)
-    # Lichen is the only thing in the photograph that is not brown.
-    a = np.clip((q[..., 2] + 0.5 * (q[..., 1] - q[..., 0]) - 0.065 - 0.05 * few + 0.025 * np.clip(where, -1, 1)) / 0.05, 0, 1); out = out * (1 - a[..., None]) + np.clip(light / 0.16, 0.45, 1.6)[..., None] * pale * np.float32(hue_) * a[..., None]; lift = np.maximum(lift, a * np.clip(light / 0.2, 0, 1.2))
-    rounds_(1500, 0.0075, 0.030, ((0.40, (0.33, 0.34, 0.30), 0.5, 0.75, 0), (0.24, (0.26, 0.28, 0.19), 0.5, 0.8, 0), (0.22, (0.010, 0.010, 0.011), 0, 0.95, 0), (0.125, (0.40, 0.40, 0.06), 0.1, 0.9, 1), (0.015, (0.30, 0.09, 0.02), 0, 0.9, 1)))
-    if cracks:
-        # Hairlines, two millimetres wide at most: where a drawn-out noise passes through nothing, and does so steeply, or they would close into rings; they come and go.
-        for size, k in ((0.10, 50), (0.035, 52)):
-            q = lump(size, k, 9) + 0.04 * wave; steep = np.gradient(q, axis=0); a = np.exp(-(q / (np.abs(steep) + 1e-5) / px / 0.0009) ** 2) * np.clip(2.5 * (lump(3 * size, k + 1, 3) + cracks - 1), 0, 1) * np.clip(np.abs(steep) * size * px - 0.5, 0, 1); out = out * (1 - 0.92 * a[..., None]); lift = lift * (1 - a) - 1.5 * a
-    return out, lift
-
-
-def scanned(path, photo, seed=9, n=4096, tint=(1, 1, 1), **k):
-    """What scan.py saw of a rock, grown over (see `grown`), as a stuff that repeats: its material, and how far it stands out by the place in the picture, in metres."""
-    q = np.load(path); size = float(q['size'])
-    c = wrapped((q['color'] / np.float32(255)) ** 2.2); arm = wrapped(q['arm']); normal = wrapped(q['normal'] / np.float32(127.5) - 1); high = q['high']; small = cv2.resize(high, (512, 512), interpolation=cv2.INTER_AREA); wide = cv2.resize(cv2.GaussianBlur(small, (0, 0), 0.55 / size * 512, borderType=cv2.BORDER_REFLECT), (n, n), interpolation=cv2.INTER_CUBIC); close = cv2.resize(cv2.GaussianBlur(cv2.resize(high, (1024, 1024), interpolation=cv2.INTER_AREA), (0, 0), 0.09 / size * 1024, borderType=cv2.BORDER_REFLECT), (n, n), interpolation=cv2.INTER_CUBIC); high = wrapped(0.10 * np.clip(high - wide, -0.16, 0.16) + 0.8 * np.clip(high - close, -0.025, 0.02))
-    # The picture's own slant goes, as the shape it is laid on has its own.
-    normal[..., :2] -= cv2.resize(cv2.GaussianBlur(cv2.resize(normal, (512, 512), interpolation=cv2.INTER_AREA), (0, 0), 0.3 / size * 512), (n, n))[..., :2]; normal[..., 2] = np.maximum(normal[..., 2], 0.25); normal /= np.linalg.norm(normal, axis=2, keepdims=True)
-    c, lift = grown(c, size, photo, seed, **k); c = c * np.float32(tint) * (0.35 + 0.65 * arm[..., :1] / 255.0); arm[..., 1] = np.clip(arm[..., 1], 150, 245); arm[..., 2] = 0
-    # Lichen lies a millimetre thick.
-    lift = cv2.GaussianBlur(lift, (0, 0), 0.8); step = 2 * size / n; normal[..., 0] -= 0.0011 * (np.roll(lift, -1, 1) - np.roll(lift, 1, 1)) / step; normal[..., 1] += 0.0011 * (np.roll(lift, -1, 0) - np.roll(lift, 1, 0)) / step; normal /= np.linalg.norm(normal, axis=2, keepdims=True)
-    return {'color': glb.png(glb.srgb(c)), 'normal': glb.png((normal * 127.5 + 128).astype(np.uint8)), 'rough': glb.png(arm.astype(np.uint8))}, high, size
+def made(folder):
+    """A material of tools/material as `clad` takes it: its name in build.zig, metres it stands out by the place in its picture, and how many it covers."""
+    read = lambda k: cv2.imread(f'{folder}/{k}.png')[..., ::-1].astype(np.float32) / 255
+    with open(f'{folder}/material.json') as f: size = json.load(f)['size'][0]
+    high = read('height')[..., 0]; n = read('normal') * 2 - 1; n = n[..., 0] / np.maximum(n[..., 2], 0.2)
+    # The picture goes from its lowest to its highest: its slopes tell how far that is.
+    run = (np.roll(high, -1, 1) - np.roll(high, 1, 1)) * len(high) / (2 * size); high *= -(run * n).sum() / (run * run).sum()
+    # What is finer than the triangles is left to its normals.
+    return {'name': os.path.basename(folder)}, gaussian_filter(high - high.mean(), 0.003 / size * len(high), mode='wrap'), size
 
 
 def halved(v, n, t, some=None):
@@ -211,21 +163,13 @@ def joined(*meshes):
     v, n, uv, t, material = zip(*meshes); start = np.cumsum([0] + [len(q) for q in v]); return np.concatenate(v), np.concatenate(n), np.concatenate(uv), np.concatenate([q + i for q, i in zip(t, start)]), material[0]
 
 
-def powder(textures, name='Snow010A'):
-    """The grain of photographed snow: a white material with its normals, its hollows darker as less of the sky gets into them, and its heights about their middle."""
-    read = lambda k: cv2.imread(f'{textures}/../ambientcg/{name}/{name}_2K-JPG_{k}.jpg'); high = read('Displacement')[..., 0].astype(np.float32) / 255
-    # Hollows from half a centimetre to four wide: 0.9 m of snow to the picture.
-    within = lambda metres: cv2.GaussianBlur(high, (0, 0), metres / 0.9 * len(high), borderType=cv2.BORDER_REFLECT); deep = sum(k * (lambda q: np.clip(q / q.std(), -3, 1.5))(high - within(m)) for m, k in ((0.004, 0.015), (0.012, 0.018), (0.04, 0.016)))
-    return {'color': glb.png(glb.srgb(np.exp(np.minimum(deep - 0.05, 0.06))[..., None] * np.float32(SNOW['factor']))), 'normal': glb.png(read('NormalGL')[..., ::-1].copy()), 'roughness': SNOW['roughness']}, high - high.mean()
-
-
 def outside(mesh, boxes):
     """What of a mesh lies in none of `boxes`, each from its lowest corner to its highest."""
     v, n, uv, t, material = mesh; c = v[t].mean(1); return v, n, uv, t[~np.any([((c > low) & (c < high)).all(1) for low, high in boxes], 0)], material
 
 
 def strewn(mesh, high, tile, much):
-    """A mesh in four times the triangles, moved out by the snow's own unevenness, `much` from its lowest to its highest."""
+    """A mesh in four times the triangles, moved out by the snow's own unevenness, `much` times."""
     v, n, _, t, material = mesh; v, n, t = halved(v, n, t); w = np.abs(n) ** 4; w /= w.sum(1, keepdims=True); m = len(high)
     out = sum(w[:, k] * map_coordinates(high, np.mod(np.stack([flip * v[:, c] / tile + 0.61 * k, v[:, a] / tile + 0.37 * k]), 1) * m, order=1, mode='grid-wrap') for k, (a, c, flip) in enumerate(((2, 1, -1), (0, 2, 1), (0, 1, -1))))
     v = v + n * (much * out)[:, None]; q = np.zeros_like(v); face = np.cross(v[t[:, 1]] - v[t[:, 0]], v[t[:, 2]] - v[t[:, 0]]); [np.add.at(q, t[:, j], face) for j in range(3)]; return boxed(v, q / (np.linalg.norm(q, axis=1, keepdims=True) + 1e-9), t, material, tile)
@@ -383,15 +327,14 @@ def crack_beds(at, planes):
     return dict(lead=((-0.085, 0.349, 0.933), 0.10, 0.014), foot=((-0.085, 0.349, 0.933), 0.10, 0.014), sill=((-0.085, 0.349, 0.933), 0.10, 0.014), slab=((0.1, 1, 0.2), 0.05, 0.005), strip=(across('strip', 1, down, 0.6), 0.07, 0.022), right=(across('right', 1, down, 0.6), 0.13, 0.030), rib_a=(across('right', 1, down, 0.6), 0.06, 0.014), rib_b=(across('right', 1, down, 0.6), 0.06, 0.014), stop=((0.35, 1, 0.2), 0.07, 0.016), tower=((-0.45, 1, 0.3), 0.16, 0.050), spire=((1, 0.5, 0.2), 0.07, 0.020), nub=((0.3, 1, 0), 0.10, 0.020))
 
 
-def crack(textures):
+def crack(materials):
     """Blocks of dark schist grown over with lichen, a gap between them stopped by another, snow on top and dug out in front. The eye is at 0 and looks up at the gap along -z.
-    Its shapes come from the file SHAPES names, if it does: `sculpt.py shapes FILE` makes that, on a machine with 10 GB to spare."""
-    lay = {}; shapes = os.environ.get('SHAPES'); file = np.load(shapes) if shapes else None; shapes = {k[:-2]: [file[f'{k[:-1]}{i}'] for i in range(3)] for k in file if k.endswith('/0')} if shapes else crack_shapes(); at, planes = crack_planes(); beds = crack_beds(at, planes)
-    photo = cv2.imread(f'{textures}/lichen_rock/color.jpg')[..., ::-1]
-    for path, seed, k in (('a', 9, dict(tint=(0.93, 0.80, 0.67), tone=0.105, cracks=0.7, pale=0.17, flakes=-0.22, rounds=0.40, dark=0.28, few=0.5, long=1.3, stone=(1.0, 1.0, 0.88))), ('b', 4, dict(tint=(0.50, 0.46, 0.41), tone=0.018, pale=0.20, rounds=0.20, wide=3.6, flakes=0.0, dark=0.80, cracks=0.9, long=1.8, few=1.0, hue_=(1.0, 0.98, 1.0), stone=(1.0, 1.0, 0.98))), ('b', 7, dict(tint=(0.88, 0.84, 0.65), tone=0.100, pale=0.17, rounds=0.25, wide=2.0, flakes=-0.7, long=1.5, few=1.0, dark=0.45, cracks=0.8, stone=(0.90, 1.05, 0.80), yellow=1.1))): lay[path, seed] = scanned(f'{SCANS}/{path}.npz', photo, seed, **k)
-    block = lambda k, key, much: clad(shapes.pop(k), lay[key], planes[k], np.array(beds[k][0], float) / np.linalg.norm(beds[k][0]), much); one, two = ('a', 9), ('b', 4)
-    left = joined(block('lead', one, 0.35), block('foot', one, 0.5), block('sill', one, 0.5), block('nub', one, 0.6)); right = joined(*(block(k, two, 0.6) for k in ('strip', 'right', 'rib_a', 'rib_b', 'stop', 'tower', 'spire'))); print('blocks', len(left[3]), len(right[3]), flush=True)
-    snow, high = powder(textures); return [left, right, block('slab', ('b', 7), 0.5), joined(*(strewn((v, n, None, t, snow), high, 0.9, 0.012 if k.startswith('bank') else 0.034) if k != 'shade' else (v, n, v[:, :2], t, snow) for k, (v, n, t) in shapes.items()))]
+    `materials` holds what examples/materials/materials makes of these three. Its shapes come from the file SHAPES names, if it does: `sculpt.py shapes FILE` makes that, on a machine with 10 GB to spare."""
+    shapes = os.environ.get('SHAPES'); file = np.load(shapes) if shapes else None; shapes = {k[:-2]: [file[f'{k[:-1]}{i}'] for i in range(3)] for k in file if k.endswith('/0')} if shapes else crack_shapes(); at, planes = crack_planes(); beds = crack_beds(at, planes)
+    sunny, shady, (snow, high, tile) = (made(f'{materials}/{k}') for k in ('lichen_rock', 'lichen_rock_dark', 'packed_snow'))
+    block = lambda k, stuff: clad(shapes.pop(k), stuff, planes[k], np.array(beds[k][0], float) / np.linalg.norm(beds[k][0]))
+    left = joined(*(block(k, sunny) for k in ('lead', 'foot', 'sill', 'nub', 'slab'))); right = joined(*(block(k, shady) for k in ('strip', 'right', 'rib_a', 'rib_b', 'stop', 'tower', 'spire'))); print('blocks', len(left[3]), len(right[3]), flush=True)
+    return [left, right, joined(*(strewn((v, n, None, t, snow), high, tile, 1) if k != 'shade' else (v, n, v[:, :2], t, snow) for k, (v, n, t) in shapes.items()))]
 
 
 def chute(textures):
