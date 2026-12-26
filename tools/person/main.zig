@@ -36,6 +36,7 @@ pub fn main(init: std.process.Init) !void {
     var body = try person.model.shape(gpa, whole, try .read(gpa, io, from, "gnm-v4/gnm_head.npz"), numbers, frame, look.eyes.open);
 
     person.model.correct(&body, 0.001 + look.eyes.apart);
+    person.model.slender(&body, std.math.lerp(0.20, 0.05, look.sex));
 
     // They stand on 0.
     var floor: f32 = 9;
@@ -70,6 +71,10 @@ pub fn main(init: std.process.Init) !void {
     var rest = try all.only(gpa, limbs, onBody);
     // They share their points with `all`.
     try person.folds.fold(gpa, face, look.age, look.sex);
+    // Seen past the shirt's edge skin goes on beneath it, deep enough to stay there.
+    if (look.wears.jacket == null) for (all.points, all.normals) |*p, n| {
+        if (@abs(p[0]) < 0.2) p.* -= n * vec.splat(0.005 * vec.smooth(0.010, 0.025, person.wear.neckline(eyes, p.*)));
+    };
     try all.findNormals(gpa);
     try person.folds.open(gpa, &all, body.eyes);
     for ([_]*Surface{ &face, &rest }) |s| {
@@ -89,7 +94,7 @@ pub fn main(init: std.process.Init) !void {
         const grower: person.hair.Grower = try .init(&mesh, look, face, eyes, luck);
         for (body.eyes, rims, [_]f32{ 1, -1 }, 0..) |e, rim, side, which| {
             mesh.follow = .whole(person.model.body_vertices + which);
-            try person.eye.build(&mesh, "eyes", e, -0.03 * side, side);
+            try person.eye.build(&mesh, "eyes", e, 0, side);
             const from_lids = mesh.positions.items.len;
             try person.eye.tears(gpa, &mesh, "eyes", rim, side);
             var inmost = rim[0];
@@ -188,7 +193,7 @@ fn onBody(limbs: person.wear.Limbs, s: Surface, i: usize) bool {
     if (look.wears.gloves != null and @abs(p[0]) > wrist) return false;
     if (look.wears.trousers != null and look.wears.shoes == null and p[1] < 0.16) return true;
     // Nor what the shirt hides.
-    if (look.wears.jacket == null) return person.wear.neckline(eyes, p) < 0.012 or (@abs(p[0]) > 0.2 and limbs.bare(p) > -0.03);
+    if (look.wears.jacket == null) return person.wear.neckline(eyes, p) < 0.045 or (@abs(p[0]) > 0.2 and limbs.bare(p) > -0.03);
     return p[1] > eyes[1] - 0.25 or (@abs(p[0]) > 0.2 and limbs.bare(p) > -0.10);
 }
 

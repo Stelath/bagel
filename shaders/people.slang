@@ -23,6 +23,8 @@ static float damp = 0;
 static float3 film = 0;
 /// How much further the shine spreads, squared, for what lies finer than a pixel: the plates and beads that sparkle close up.
 static float unseen = 0;
+/// How far a hair is finer than a pixel, 0 to 1.
+static float lost = 0;
 /// What of the light sent was mirrored, before anything went under the skin.
 static float mirrored = 0;
 
@@ -32,18 +34,19 @@ struct People<Base : ISurface> : ISurface {
     override static void prepare(inout Surface s, Material m, float mask, float3 smooth) {
         is_hair = m.vary.z == 2;
         is_skin = m.vary.z == 0 && any(m.skin.rgb > 0);
+        float pixel = 2 * length(s.position - sky.eye.xyz) / (length(sky.view_proj[1].xyz) * shadow.screen.y);
         if (is_skin) {
             thin = m.glow.w > 0 ? mask : 0;
             // Skin is no metal: tools/person writes there what its folds shut out.
             kept = 1 - s.metallic;
             s.metallic = 0;
-            float pixel = 2 * length(s.position - sky.eye.xyz) / (length(sky.view_proj[1].xyz) * shadow.screen.y);
             unseen = 0.04 * smoothstep(0.0001, 0.0010, pixel);
         }
         else if (is_hair) {
             // A hair's normals point along it. It faces whoever looks at it.
             strand = smooth;
             free = 1 - m.vary.w;
+            lost = smoothstep(0.0004, 0.0012, pixel);
             float3 v = normalize(sky.eye.xyz - s.position);
             s.normal = normalize(v - strand * dot(v, strand) + 1e-4 * v);
             s.round = s.normal;
@@ -70,7 +73,7 @@ struct People<Base : ISurface> : ISurface {
     /// Under 1: to the anti-aliasing more than that is water, or blurred. Between 1/2 and 1 is hair, of which it keeps more.
     override static float polish(float roughness) { return !is_skin ? Layered<Base>.polish(roughness) : gi.on == 3 ? 1 - smoothstep(0.5, 0.7, roughness) : 1 - smoothstep(0.2, 0.45, roughness); }
 
-    override static float apart() { return is_skin ? 1 / (2 + mirrored) : is_hair ? 0.75 : 1; }
+    override static float apart() { return is_skin ? 1 / (2 + mirrored) : is_hair ? 0.95 - 0.4 * lost : 1; }
 
     override static bool folds() { return !is_hair; }
 
@@ -96,7 +99,7 @@ struct People<Base : ISurface> : ISurface {
         float in_reach = saturate(dot(s.round, light.to) + 2 * kept * kept);
         float3 sent = s.base_color * max(n_dot_l, 0) * in_reach / PI;
         // What comes through is red with the blood it passed.
-        sent += thin * float3(0.26, 0.018, 0.014) * saturate(0.25 - 0.75 * n_dot_l) / PI;
+        sent += thin * float3(0.17, 0.014, 0.011) * saturate(0.25 - 0.75 * n_dot_l) / PI;
         sent *= light.colour;
         if (n_dot_l > 0) {
             float3 h = normalize(v + light.to);

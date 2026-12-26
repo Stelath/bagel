@@ -413,9 +413,10 @@ test "his eyes come where they are told, and his neck turns half as far as his h
     for (s.rest[0..6], 0..) |*r, i| r.* = .{ 0, @floatFromInt(i), 0 };
     s.rest[6..8].* = .{ .{ 0.03, 5.1, 0.1 }, .{ -0.03, 5.1, 0.1 } };
     const pose: Pose = .{ .lean = 20, .bend = 30, .aside = -15, .twist = 10, .face = .{ -1, -0.3, 1 }, .tilt = 5, .eyes = .{ 0.4, 3, 1 } };
-    s.trunk(pose, pose.hips);
+    const at: V = .{ 0, 1, 0 };
+    s.trunk(pose, at);
     const off = pose.eyes.? - (s.places[6] + s.places[7]) * splat(0.5);
-    s.trunk(pose, pose.hips + off);
+    s.trunk(pose, at + off);
     try std.testing.expect(vec.length((s.places[6] + s.places[7]) * splat(0.5) - pose.eyes.?) < 1e-5);
     try std.testing.expect(vec.length(on(s.turns[head], .{ 0, 0, 1 }) - unit(pose.face.?)) < 1e-5);
     const first = after(s.turns[neck], back(s.turns[spine + 2]));

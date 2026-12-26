@@ -40,11 +40,9 @@ const across = 0.04 * std.math.tau / 4.0;
 const high = 0.066;
 
 fn drawn(q: Q, seed: u32) f32 {
-    // The nearest picture hides what is behind it.
     const row = @floor(q[1] / high);
-    var ink: f32 = 0;
-    var clear: f32 = 1;
-    for (ways) |w| {
+    var all: [ways.len]Laid = undefined;
+    for (ways, &all) |w, *to| {
         const j = row + w[1];
         const shift: f32 = if (@mod(j, 2) == 0) 0 else 0.5;
         const i = @floor(q[0] / across - shift) + w[0];
@@ -56,18 +54,31 @@ fn drawn(q: Q, seed: u32) f32 {
         const d = Q{ q[0] - c[0], q[1] - c[1] };
         const t = Q{ (d[0] * @cos(a) + d[1] * @sin(a)) / r, (d[1] * @cos(a) - d[0] * @sin(a)) / r };
         const kind: u32 = @intFromFloat(@mod(@mod(i, 4) + 3 * j + 5 * @floor(4 * luck[0]), 3));
-        const got = switch (kind) {
+        to.* = .{ .order = any(cell, seed + 4), .got = switch (kind) {
             0 => flower(t, r),
             1 => star(t, r),
             else => leaves(t, r),
-        };
-        ink += clear * got.ink;
-        clear *= 1 - got.over;
+        } };
     }
-    return ink + clear * waves(q, seed);
+    // Each hides those that come after it, in the same order from wherever one asks.
+    std.mem.sort(Laid, &all, {}, Laid.before);
+    var ink: f32 = 0;
+    var clear: f32 = 1;
+    for (all) |l| {
+        ink += clear * l.got.ink;
+        clear *= 1 - l.got.over;
+    }
+    return @min(ink + clear * waves(q, seed), 1);
 }
 
 const Got = struct { ink: f32, over: f32 };
+const Laid = struct {
+    order: f32,
+    got: Got,
+    fn before(_: void, a: Laid, b: Laid) bool {
+        return a.order < b.order;
+    }
+};
 
 /// Petals in three rounds, each shaded towards the one over it.
 fn flower(t: Q, r: f32) Got {

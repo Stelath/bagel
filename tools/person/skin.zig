@@ -315,11 +315,11 @@ pub const Painter = struct {
         color = vec.mix(color, own * splat(0.8) + color * splat(0.12), 0.55 * shaved * dots);
         // Between hairs, which are finer than shadows are, little light reaches it.
         const falls = s.look.hair.length >= tresses.least;
-        const kept = if (falls) 0.72 + 0.28 * smooth(0.0001, 0.0011, @abs(tresses.parted(q, s.look) + 0.0006 * noise(q * splat(800), seed + 71)) + 0.01 * (1 - tresses.onTop(q))) else faded(q, s.look);
+        const kept = if (falls) 0.35 + 0.65 * smooth(0.0002, 0.0045, @abs(tresses.parted(q, s.look) + 0.0006 * noise(q * splat(800), seed + 71)) + 0.01 * (1 - tresses.onTop(q))) else faded(q, s.look);
         const clipped = if (falls) 0 else hair.scalp * (1 - kept);
         color = vec.mix(color, color * V{ 0.70, 0.74, 0.78 }, 0.6 * clipped);
         color = vec.mix(color, own * splat(0.8) + color * splat(0.12), 0.7 * clipped * dots);
-        color = vec.mix(color, own * splat(0.7) + color * splat(0.06), 0.95 * hair.scalp * hair.scalp * kept);
+        color = vec.mix(color, own * splat(0.7) + color * splat(0.06), 0.95 * (if (falls) smooth(0.30, 0.95, hair.scalp) else hair.scalp * hair.scalp) * kept);
         // Brows, and where the head's hair begins: hairs hide it, and keep as much light again from what lies between them.
         var dark = s.look.hair;
         if (hair.brow > 0) dark.melanin = @max(2.4 * dark.melanin, 1.1);

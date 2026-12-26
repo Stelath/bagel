@@ -82,7 +82,7 @@ const Tresses = struct {
                 const n = t.body.s.normals[i];
                 const high = vec.dot(p - t.body.s.points[i], n);
                 // Hair from higher up lies over what grows lower down; below the neck there is a shirt.
-                const over = 0.0012 + @min(0.20 * went, 0.0145) * (0.45 + 0.9 * id) + 0.009 * smooth(-0.135, -0.165, q[1]);
+                const over = 0.0012 + @min(0.30 * went, 0.0205) * (0.45 + 0.9 * id) + 0.009 * smooth(-0.135, -0.165, q[1]);
                 if (high < over) {
                     p += n * splat(@max((over - high) * 0.4, 0.0012 - high));
                     way = vec.unit(way - n * splat(@min(vec.dot(way, n), 0)));
@@ -138,18 +138,25 @@ const Tresses = struct {
         for (&led.points, its.points, 0..) |*p, to, i| {
             const u = @as(f32, @floatFromInt(i)) / (along - 1);
             // A lock closes up on its way down.
-            p.* = vec.mix(p.*, to, 0.62 * smooth(0.12, 0.75, u));
+            p.* = vec.mix(p.*, to, 0.45 * smooth(0.12, 0.75, u));
             const ahead = its.points[@min(i + 1, along - 1)] - its.points[i -| 1];
             const flat = vec.unit(vec.cross(ahead, V{ 0, 0.01, 1 }));
-            const turn = std.math.tau * (u * led.long / (0.085 + 0.03 * its.tone) + 0.8 * its.tone) + 0.9 * vec.noise(about, s + 6);
-            const wide = look.hair.wave * 0.016 * smooth(0.10, 0.75, u);
-            p.* += (flat * splat(@sin(turn)) + vec.unit(vec.cross(ahead, flat)) * splat(0.7 * @cos(turn))) * splat(wide);
+            // Hair that grows close together waves together, in sweeps of its own length and width.
+            const turn = std.math.tau * (u * led.long / (0.120 + 0.045 * vec.noise(from * splat(11), s + 10)) + 0.6 * vec.noise(from * splat(9), s + 6) + 0.12 * its.tone);
+            const wide = look.hair.wave * 0.020 * smooth(0.10, 0.75, u) * (0.55 + 0.9 * its.tone);
+            p.* += (flat * splat(@sin(turn)) + vec.unit(vec.cross(ahead, flat)) * splat(0.4 * @cos(turn))) * splat(wide);
             p.* += (V{ vec.noise(about + splat(9 * u), s + 7), vec.noise(about + splat(9 * u), s + 8), vec.noise(about + splat(9 * u), s + 9) }) * splat(0.006 * smooth(0.05, 0.8, u));
         }
         led.points[0] = from;
         led.tone = std.math.clamp(0.55 * its.tone + 0.45 * @mod(cell.id * 5.3, 1), 0, 1);
         got.value_ptr.* = led;
         return led;
+    }
+
+    /// Elsewhere hairs from further up hide the skin; beside the parting only its own do, so there are all that grow on a real head.
+    fn beside(t: *Tresses, x: surface.Place, much: f32) !void {
+        const q = x.p - t.g.eyes;
+        if (@abs(parted(q, t.g.look)) < 0.014 * t.g.luck.float(f32) and onTop(q) > 0.5) try t.one(x, much);
     }
 
     fn one(t: *Tresses, x: surface.Place, much: f32) !void {
@@ -164,13 +171,13 @@ const Tresses = struct {
         // Where hair begins no strands show yet: there each goes with one near by.
         const grown = smooth(0.05, 0.50, much);
         const led = try t.strand(q + normal(luck) * V{ 1, 0, 1 } * splat(0.004 * (1 - grown)), side);
-        const stray = luck.float(f32) < 0.025;
+        const stray = luck.float(f32) < 0.035;
         const broken = luck.float(f32) < 0.05;
         // It is short and fine there too.
         const cut = (if (broken) 0.06 + 0.30 * luck.float(f32) else 0.80 + 0.20 * @sqrt(luck.float(f32))) * std.math.lerp(0.05 + 0.10 * luck.float(f32), 1, grown);
         const n: usize = @max(5, @as(usize, @intFromFloat(@ceil(cut * (along - 1)))) + 1);
         const from = x.p - led.points[0];
-        const loose: f32 = if (stray or broken) 4.5 else 1;
+        const loose: f32 = if (stray) 8 else if (broken) 4.5 else 1;
         const a = normal(luck) * splat(loose);
         const b = normal(luck) * splat(loose);
         const thick = normal(luck);
@@ -209,11 +216,13 @@ pub fn grow(g: hair.Grower, body: surface.Surface) !void {
         used[i] = true;
     };
     var t: Tresses = .{ .g = g, .body = try .init(g.mesh.gpa, body, used, 0.014) };
-    try g.strew(800_000, struct {
+    const much = struct {
         fn f(x: skin.Growth) f32 {
             return x.scalp * (0.35 + 0.65 * x.scalp);
         }
-    }.f, &t, Tresses.one);
+    }.f;
+    try g.strew(800_000, much, &t, Tresses.one);
+    try g.strew(2_400_000, much, &t, Tresses.beside);
 }
 
 test "long hair falls past the skin it grows on and stays out of it" {

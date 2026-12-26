@@ -100,7 +100,12 @@ pub fn update(app: *bagel.App, dt: f32) !void {
     const back = bagel.math.axisAngle(.{ 0, 1, 0 }, -view.turn);
     switch (view.pose) {
         .blink => life.blink = 0.08 - dt,
-        .still, .smile => life.blink = -1,
+        .still, .smile => {
+            life.blink = -1;
+            // Into the lens, not at the points about it that eyes rest on.
+            life.aside = @splat(0);
+            life.rests = 1;
+        },
         .alive => {},
     }
     app.stand(someone, if (view.alive) life.advance(&someone.rig, mood(bagel.math.rotate(back, app.camera.position - at)), dt) else .{});

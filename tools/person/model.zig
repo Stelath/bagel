@@ -202,6 +202,30 @@ pub fn correct(b: *Body, apart: f32) void {
     for (&b.eyes) |*e| e.middle[0] += std.math.copysign(0.5 * apart, e.middle[0] - eyes[0]);
 }
 
+/// Makes the neck narrower by the share `by`, and what of the shoulders slopes up to it; the jaw and all above it stay. The model's
+/// women have necks nearly as wide as their faces, whose real ones are two thirds of that.
+pub fn slender(b: *Body, by: f32) void {
+    const eyes = (b.eyes[0].middle + b.eyes[1].middle) * vec.splat(0.5);
+    for (b.points) |*p| {
+        const q = p.* - eyes;
+        const jaw = -0.070 - 0.5 * (q[2] + 0.12);
+        const share = by * smooth(jaw, jaw - 0.035, q[1]) * smooth(-0.27, -0.185, q[1]);
+        p.*[0] -= share * q[0];
+        p.*[2] -= 0.5 * share * (q[2] + 0.09) * smooth(0.12, 0.08, @abs(q[0]));
+    }
+}
+
+test "a slender neck is narrower, and the jaw and the arms stay" {
+    var points = [_]V{ .{ 0.06, -0.16, -0.09 }, .{ -0.06, -0.16, -0.09 }, .{ 0.05, -0.09, -0.05 }, .{ 0, -0.115, -0.005 }, .{ 0.2, -0.30, -0.1 } };
+    const was = points;
+    var b: Body = .{ .points = &points, .quads = &.{}, .uvs = &.{}, .regions = &.{}, .eyes = undefined };
+    for (&b.eyes, [_]f32{ 0.03, -0.03 }) |*e, x| e.* = .{ .middle = .{ x, 0, 0 }, .outside = @splat(0.012), .iris = 0.006 };
+    slender(&b, 0.2);
+    try std.testing.expectApproxEqAbs(0.048, points[0][0], 1e-6);
+    try std.testing.expect(points[1][0] == -points[0][0]);
+    for (was[2..], points[2..]) |before, after| try std.testing.expectEqual(before, after);
+}
+
 test "a corrected face stays alike on both sides, its eyes move whole, and what is far off stays" {
     var points = [_]V{ .{ 0.03, 0.01, 0.01 }, .{ -0.03, 0.01, 0.01 }, .{ 0, -0.03, 0.045 }, .{ 0.018, -0.045, 0.02 }, .{ -0.018, -0.045, 0.02 }, .{ 0.07, -0.02, -0.1 } };
     const was = points;
