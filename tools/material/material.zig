@@ -15,6 +15,7 @@ const noises = @import("noise.zig");
 const patterns = @import("pattern.zig");
 const surfaces = @import("surface.zig");
 const meshes = @import("mesh.zig");
+const growths = @import("growth.zig");
 
 pub const Maker = @import("maker.zig").Maker;
 pub const Field = @import("maker.zig").Field;
@@ -28,6 +29,10 @@ pub const Cloth = patterns.Cloth;
 pub const Weave = patterns.Weave;
 pub const Scatter = patterns.Scatter;
 pub const Spot = patterns.Spot;
+pub const PatchShape = patterns.PatchShape;
+pub const Patches = patterns.Patches;
+pub const Crust = growths.Crust;
+pub const Moss = growths.Moss;
 pub const Color = surfaces.Color;
 pub const Surface = surfaces.Surface;
 pub const Images = surfaces.Images;
@@ -114,6 +119,9 @@ test "every pattern repeats with the tile, whatever its shape and theirs" {
         for ([_]f32{ 0.5, 0.4, -0.3 }) |shift| try expectTiles((try m.tiles(.{ .size = size, .shift = shift, .seed = 4, .bend = by })).edge, 128);
         try expectTiles((try m.tiles(.{ .size = size, .lay = .herringbone, .seed = 4, .bend = by })).edge, 128);
         try expectTiles((try m.tiles(.{ .size = size, .lay = .hexagons, .seed = 4 })).edge, 128);
+        const spread = try m.patches(.{ .density = 40, .size = size, .corners = 0.5, .seed = 4, .bend = by });
+        for (spread.inside) |*v| v.* = @max(v.*, 0);
+        try expectTiles(spread.inside, 128);
         try expectTiles((try m.weave(.{ .size = .{ 0.5 * size[0], 0.5 * size[1] }, .over = 3, .under = 2, .seed = 4 })).crest, 128);
     }
 }
@@ -321,6 +329,28 @@ test "strewn pieces cover their share, those across the edge whole" {
     m.scatter(.{ .density = 50, .size = .{ 0.2, 0.1 }, .seed = 5 }, &count);
     // 200 pieces of 0.02 square metres, on texels of 1/128 metre.
     try std.testing.expectApproxEqRel(@as(f32, 200 * 0.02 * 128 * 128), @as(f32, @floatFromInt(count.texels)), 0.02);
+}
+
+test "a patch covers its ellipse, a larger lies whole on a smaller, and none settles where it has no chance" {
+    var t: Try = .{ .arena = .init(std.testing.allocator) };
+    defer t.arena.deinit();
+    const m = t.maker(256, .{ 1, 1 });
+    // Two, of 0.75 and 0.25 of that size.
+    const two = try m.patches(.{ .density = 2, .size = .{ 0.8, 0.6 }, .smallest = 0, .over = 1, .seed = 3 });
+    const large = std.mem.max(f32, two.half);
+    try std.testing.expectApproxEqAbs(0.225, large, 1e-5);
+    var texels: f32 = 0;
+    for (two.half) |v| texels += @floatFromInt(@intFromBool(v == large));
+    try std.testing.expectApproxEqRel(std.math.pi * 0.3 * 0.225, texels / 65536, 0.01);
+    const never = try m.field();
+    @memset(never, 0);
+    var fell: struct {
+        pub fn draw(_: *@This(), _: Spot) void {
+            unreachable;
+        }
+    } = .{};
+    m.scatter(.{ .density = 50, .size = .{ 0.2, 0.2 }, .where = never, .seed = 3 }, &fell);
+    try std.testing.expect(std.mem.max(f32, (try m.patches(.{ .density = 50, .size = .{ 0.2, 0.2 }, .where = never, .seed = 3 })).inside) < 0);
 }
 
 test "a slope's normal leans down it by its true angle, on a tile of any shape" {

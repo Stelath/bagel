@@ -227,8 +227,12 @@ pub const Scatter = struct {
     size: [2]f32,
     /// The smallest is this share of that size, and the largest that size.
     smallest: f32 = 1,
+    /// 1 for as many of each size; above it, more small ones and few large.
+    fine: f32 = 1,
     /// The most a piece is turned either way, in radians. All ways by default.
     turn: f32 = std.math.pi,
+    /// The chance, 0 to 1, that one falls where its middle would. Everywhere by default.
+    where: ?Field = null,
     seed: u32,
 };
 
@@ -245,42 +249,212 @@ pub const Spot = struct {
     piece: usize,
     /// The texel under the piece's middle.
     middle: usize,
+    /// Metres from its middle to its sides, across and down it.
+    half: [2]f32,
 };
 
 /// Strews pieces over the tile and calls `context.draw(spot)` for each texel under each, piece after piece. `draw` says
 /// what shape a piece has within its box and what it does there: raise a leaf, cut a scratch.
 pub fn scatter(m: Maker, s: Scatter, context: anytype) void {
     const count: usize = @intFromFloat(@round(s.density * m.size[0] * m.size[1]));
-    const texel = m.texel();
     for (0..count) |piece| {
-        var h = random.hash(@intCast(piece), 0, s.seed);
-        var r: [8]f32 = undefined;
-        for (&r) |*v| {
-            h = random.scramble(h +% 0x9e3779b9);
-            v.* = random.unit(h);
-        }
-        const middle = [2]f32{ r[0] * m.size[0], r[1] * m.size[1] };
-        const scale = 0.5 * (s.smallest + (1 - s.smallest) * r[2]);
-        const half = [2]f32{ s.size[0] * scale, s.size[1] * scale };
-        const turn = s.turn * (2 * r[3] - 1);
-        const cos = @cos(turn);
-        const sin = @sin(turn);
-        const reach = [2]f32{ @abs(half[0] * cos) + @abs(half[1] * sin), @abs(half[0] * sin) + @abs(half[1] * cos) };
-        const first = [2]i64{ @intFromFloat(@floor((middle[0] - reach[0]) / texel[0])), @intFromFloat(@floor((middle[1] - reach[1]) / texel[1])) };
-        const last = [2]i64{ @intFromFloat(@ceil((middle[0] + reach[0]) / texel[0])), @intFromFloat(@ceil((middle[1] + reach[1]) / texel[1])) };
-        const under = field.wrap(middle[1] / texel[1], m.side) * m.side + field.wrap(middle[0] / texel[0], m.side);
+        const r = draws(9, piece, s.seed);
+        const scale = 0.5 * (s.smallest + (1 - s.smallest) * std.math.pow(f32, r[2], s.fine));
+        const lie: Lie = .init(m, .{ r[0], r[1] }, .{ s.size[0] * scale, s.size[1] * scale }, s.turn * (2 * r[3] - 1));
+        const under = lie.under(m);
+        if (s.where) |w| if (w[under] <= r[8]) continue;
+        const first, const last = lie.box(m, 0);
         var y = first[1];
         while (y <= last[1]) : (y += 1) {
             var x = first[0];
             while (x <= last[0]) : (x += 1) {
-                const dx = (@as(f32, @floatFromInt(x)) + 0.5) * texel[0] - middle[0];
-                const dy = (@as(f32, @floatFromInt(y)) + 0.5) * texel[1] - middle[1];
-                const px = (dx * cos + dy * sin) / half[0];
-                const py = (dy * cos - dx * sin) / half[1];
-                if (@abs(px) > 1 or @abs(py) > 1) continue;
-                const side: i64 = @intCast(m.side);
-                context.draw(Spot{ .texel = @intCast(@mod(y, side) * side + @mod(x, side)), .x = px, .y = py, .random = r[4..8].*, .piece = piece, .middle = under });
+                const p = lie.within(lie.off(m, x, y));
+                if (@abs(p[0]) > 1 or @abs(p[1]) > 1) continue;
+                context.draw(Spot{ .texel = texelAt(m, x, y), .x = p[0], .y = p[1], .random = r[4..8].*, .piece = piece, .middle = under, .half = lie.half });
             }
         }
     }
+}
+
+pub const PatchShape = struct {
+    /// Patches on each square metre, as many as find a place.
+    density: f32,
+    /// Metres the largest covers, across and down before it is turned.
+    size: [2]f32,
+    /// The smallest is this share of the largest.
+    smallest: f32 = 0.2,
+    /// 1 for as many of each size; above it, more small ones and few large.
+    fine: f32 = 1,
+    /// 0 for round ones, towards 1 for the corners of a broken stone.
+    corners: f32 = 0,
+    /// The most one is turned either way, in radians. All ways by default.
+    turn: f32 = std.math.pi,
+    /// Two that meet share the ground between them at 0; at 1 one twice as large lies whole on the other.
+    over: f32 = 0,
+    /// The share of a patch, from its middle out, that no larger one may lie on already. 0 lets it settle anywhere.
+    room: f32 = 0,
+    /// The chance, 0 to 1, that one settles where its middle falls. Everywhere by default.
+    where: ?Field = null,
+    /// Moves their outlines, so that they are not smooth.
+    bend: ?field.Bend = null,
+    seed: u32,
+};
+
+/// Patches of many sizes, with gaps: stones in a bed, lichens, puddles, flaked paint. The fields describe the one each
+/// texel lies in.
+pub const Patches = struct {
+    /// Metres in from its outline, or from the one beside it; below 0 where there is none, and the rest 0.
+    inside: Field,
+    /// A random number for it, 0 to 1.
+    id: Field,
+    /// Where in it, -1 to 1 across and down it.
+    x: Field,
+    y: Field,
+    /// Metres from its middle to its nearest side.
+    half: Field,
+};
+
+pub fn patches(m: Maker, s: PatchShape) !Patches {
+    const out: Patches = .{ .inside = try m.field(), .id = try m.field(), .x = try m.field(), .y = try m.field(), .half = try m.field() };
+    for ([_]Field{ out.id, out.x, out.y, out.half }) |f| @memset(f, 0);
+    @memset(out.inside, -m.size[0]);
+    // How deep each texel lies in the patch that has it, and in the next that would; lower is deeper.
+    const mine = try m.field();
+    const next = try m.field();
+    for ([_]Field{ mine, next }) |f| @memset(f, std.math.inf(f32));
+    var loose: f32 = 0;
+    if (s.bend) |b| for (b.x, b.y) |x, y| {
+        loose = @max(loose, @max(@abs(x), @abs(y)));
+    };
+    const count: usize = @intFromFloat(@round(s.density * m.size[0] * m.size[1]));
+    // The largest first, so that the smaller find where there is room.
+    piece: for (0..count) |piece| {
+        const r = draws(25, piece, s.seed);
+        const share = 1 - (@as(f32, @floatFromInt(piece)) + 0.5) / @as(f32, @floatFromInt(count));
+        const scale = 0.5 * (s.smallest + (1 - s.smallest) * std.math.pow(f32, share, s.fine));
+        const half = [2]f32{ s.size[0] * scale, s.size[1] * scale };
+        const lie = for (0..4) |go| {
+            const at: Lie = .init(m, .{ r[3 + 2 * go], r[4 + 2 * go] }, half, s.turn * (2 * r[0] - 1));
+            if (s.where) |w| if (w[at.under(m)] <= r[1]) continue;
+            if (s.room > 0 and at.taken(m, out.inside, s.room)) continue;
+            break at;
+        } else continue :piece;
+        // Flat sides, for corners where they meet.
+        var sides: [7][2]f32 = undefined;
+        for (&sides, 0..) |*side, k| {
+            const turn = std.math.tau * (@as(f32, @floatFromInt(k)) + 0.8 * r[11 + 2 * k]) / sides.len;
+            const far = 0.6 + 0.4 * r[12 + 2 * k];
+            side.* = .{ @cos(turn) / far, @sin(turn) / far };
+        }
+        const low = @min(half[0], half[1]);
+        const first, const last = lie.box(m, loose);
+        var y = first[1];
+        while (y <= last[1]) : (y += 1) {
+            var x = first[0];
+            while (x <= last[0]) : (x += 1) {
+                const i = texelAt(m, x, y);
+                var d = lie.off(m, x, y);
+                if (s.bend) |b| {
+                    d[0] += b.x[i];
+                    d[1] += b.y[i];
+                }
+                const p = lie.within(d);
+                var round = @sqrt(p[0] * p[0] + p[1] * p[1]);
+                var flat = round;
+                for (sides) |side| flat = @max(flat, p[0] * side[0] + p[1] * side[1]);
+                round += s.corners * (flat - round);
+                if (round >= 1) continue;
+                const deep = low * (round - 1 - s.over);
+                if (deep >= mine[i]) {
+                    next[i] = @min(next[i], deep);
+                    continue;
+                }
+                next[i] = mine[i];
+                mine[i] = deep;
+                out.inside[i] = low * (1 - round);
+                out.id[i] = r[2];
+                out.x[i] = p[0];
+                out.y[i] = p[1];
+                out.half[i] = low;
+            }
+        }
+    }
+    for (out.inside, mine, next) |*in, a, b| {
+        // Not half of it, which would jump where the hidden one ends.
+        if (in.* > 0) in.* = @min(in.*, b - a);
+    }
+    return out;
+}
+
+/// The first `n` random numbers of a piece, 0 to 1.
+fn draws(comptime n: usize, piece: usize, seed: u32) [n]f32 {
+    var h = random.hash(@intCast(piece), 0, seed);
+    var r: [n]f32 = undefined;
+    for (&r) |*v| {
+        h = random.scramble(h +% 0x9e3779b9);
+        v.* = random.unit(h);
+    }
+    return r;
+}
+
+/// Where a piece lies on the tile and which way.
+const Lie = struct {
+    middle: [2]f32,
+    /// Metres from its middle to its sides.
+    half: [2]f32,
+    cos: f32,
+    sin: f32,
+
+    /// `place` is 0 to 1 across the tile and down.
+    fn init(m: Maker, place: [2]f32, half: [2]f32, turn: f32) Lie {
+        return .{ .middle = .{ place[0] * m.size[0], place[1] * m.size[1] }, .half = half, .cos = @cos(turn), .sin = @sin(turn) };
+    }
+
+    /// The texel under its middle.
+    fn under(l: Lie, m: Maker) usize {
+        const texel = m.texel();
+        return field.wrap(l.middle[1] / texel[1], m.side) * m.side + field.wrap(l.middle[0] / texel[0], m.side);
+    }
+
+    /// The first and the last texel across and down that it can cover, `loose` metres round it with it. They may lie past
+    /// the tile's edge.
+    fn box(l: Lie, m: Maker, loose: f32) [2][2]i64 {
+        const texel = m.texel();
+        const reach = [2]f32{ @abs(l.half[0] * l.cos) + @abs(l.half[1] * l.sin) + loose, @abs(l.half[0] * l.sin) + @abs(l.half[1] * l.cos) + loose };
+        return .{
+            .{ @intFromFloat(@floor((l.middle[0] - reach[0]) / texel[0])), @intFromFloat(@floor((l.middle[1] - reach[1]) / texel[1])) },
+            .{ @intFromFloat(@ceil((l.middle[0] + reach[0]) / texel[0])), @intFromFloat(@ceil((l.middle[1] + reach[1]) / texel[1])) },
+        };
+    }
+
+    /// Metres from its middle to a texel, across the tile and down.
+    fn off(l: Lie, m: Maker, x: i64, y: i64) [2]f32 {
+        const texel = m.texel();
+        return .{ (@as(f32, @floatFromInt(x)) + 0.5) * texel[0] - l.middle[0], (@as(f32, @floatFromInt(y)) + 0.5) * texel[1] - l.middle[1] };
+    }
+
+    /// The same in its own axes, 1 at its sides.
+    fn within(l: Lie, d: [2]f32) [2]f32 {
+        return .{ (d[0] * l.cos + d[1] * l.sin) / l.half[0], (d[1] * l.cos - d[0] * l.sin) / l.half[1] };
+    }
+
+    /// Whether `inside` has a patch at its middle or at eight places round it, `room` of the way out.
+    fn taken(l: Lie, m: Maker, inside: Field, room: f32) bool {
+        const texel = m.texel();
+        for (0..9) |k| {
+            const turn = std.math.tau * @as(f32, @floatFromInt(k)) / 8;
+            const far: f32 = if (k == 8) 0 else room;
+            const d = [2]f32{ @cos(turn) * far * l.half[0], @sin(turn) * far * l.half[1] };
+            const x = l.middle[0] + d[0] * l.cos - d[1] * l.sin;
+            const y = l.middle[1] + d[0] * l.sin + d[1] * l.cos;
+            if (inside[field.wrap(y / texel[1], m.side) * m.side + field.wrap(x / texel[0], m.side)] > 0) return true;
+        }
+        return false;
+    }
+};
+
+/// The texel `x` across and `y` down, round the tile's edges.
+fn texelAt(m: Maker, x: i64, y: i64) usize {
+    const side: i64 = @intCast(m.side);
+    return @intCast(@mod(y, side) * side + @mod(x, side));
 }
