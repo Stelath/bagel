@@ -36,7 +36,9 @@ float at(int3 c) { c=clamp(c,0,int3(SIZE)-1); return float(counts[c.x+SIZE.x*(c.
 [numthreads(256,1,1)]
 void cs_main(uint3 id:SV_DispatchThreadID) {
     int3 c=int3(id.x%SIZE.x,id.x/SIZE.x%SIZE.y,id.x/(SIZE.x*SIZE.y));
-    float sum=0.4*at(c)+0.1*(at(c+int3(1,0,0))+at(c-int3(1,0,0))+at(c+int3(0,1,0))+at(c-int3(0,1,0))+at(c+int3(0,0,1))+at(c-int3(0,0,1)));
+    // Smoother along the fall and through it: a surface that slants across the rows would show them as steps.
+    float sum=0.07*(at(c+int3(1,0,0))+at(c-int3(1,0,0))-2*at(c));
+    [unroll] for(int k=0;k<9;k++) { int2 to=int2(k%3,k/3)-1; sum+=(to.x==0 ? 0.5 : 0.25)*(to.y==0 ? 0.5 : 0.25)*at(c+int3(0,to)); }
     float off=((c.x+0.5)*WIDE-b.weft.y)/WIDENS, row=(c.y+0.5)*WIDE*weaveRow(b)+sqrt(ABOVE);
     float3 cell=WIDE*weaveSize(b,b.weft,float3(b.weft.x+FINEST*WIDENS*sinh(off),row*row-2*ABOVE,0));
     cloth[uint3(c)]=sum/(COUNTED*cell.x*cell.y*cell.z);

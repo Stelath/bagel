@@ -36,6 +36,16 @@ static float covers=0;
 /// How much of what is `across` metres wide a pixel can show: all from four pixels on, nothing of a single one.
 float shown(float across) { return saturate(across/(3*max(covers,1e-4))-0.33); }
 
+/// Rounded lumps that fall with the water, a third of `size` metres wide with smaller ones on them, and `tall` times as high where it falls at
+/// 8 m/s: what left the lip together stays together, so a lump is drawn out as it speeds up. `up` looks that far above `q`.
+float lumps(float3 q,float size,float tall,float up=0) {
+    float age=fallen(q);
+    // Slow across the sheet, so that a lump stays itself while the water about it stirs.
+    float2 at=float2(q.x,(b.pool.z-age)*8/tall+up);
+    // Aslant, or the table's rows show as tiers along the rim.
+    return billow(float3(0.83*at.x+0.56*at.y,0.83*at.y-0.56*at.x,0.35*(q.z-b.pool.y*age))/size);
+}
+
 #ifdef PARCELS
 /// How much of a place is water, and `about` it.
 float wet(float3 q,out float about) {
@@ -45,10 +55,16 @@ float wet(float3 q,out float about) {
     about=veer.SampleLevel(linearClamp,uv,0).w;
     return cloth.SampleLevel(linearClamp,uv,0);
 }
+/// Where the water is that small lumps have pushed out to `q`: they ride down with it, finer than its cells are.
+float3 pushedBy(float3 q) {
+    float out_=0.33*shown(0.4)*(lumps(q,1.3,2)-0.5);
+    if(covers<0.1) out_+=0.16*shown(0.15)*(lumps(q,0.5,2.2)-0.5);
+    return q-float3(0,0,smoothstep(0.1,1,fallen(q))*out_);
+}
 float dense(float3 q,out float lump) {
-    float about, here=wet(q,about);
+    float about, here=wet(pushedBy(q),about);
     lump=saturate(0.5+0.3*log2((here+0.004)/(about+0.004)));
-    return saturate(12*(here-0.002));
+    return saturate(10*(here-0.008));
 }
 /// What a metre of the drops dims that the air has torn off: they are small, and so many.
 float veil(float3 q) {
@@ -91,16 +107,6 @@ float filled(float3 q) {
         }
     }
     return saturate(lerp(strip,cells,inside));
-}
-
-/// Rounded lumps that fall with the water, a third of `size` metres wide with smaller ones on them, and `tall` times as high where it falls at
-/// 8 m/s: what left the lip together stays together, so a lump is drawn out as it speeds up. `up` looks that far above `q`.
-float lumps(float3 q,float size,float tall,float up=0) {
-    float age=fallen(q);
-    // Slow across the sheet, so that a lump stays itself while the water about it stirs.
-    float2 at=float2(q.x,(b.pool.z-age)*8/tall+up);
-    // Aslant, or the table's rows show as tiers along the rim.
-    return billow(float3(0.83*at.x+0.56*at.y,0.83*at.y-0.56*at.x,0.35*(q.z-b.pool.y*age))/size);
 }
 
 /// How much more water than the mean comes down here, -0.5 to 0.5: the lip's shelves part it into streams metres wide,
@@ -254,7 +260,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
             float e=max(0.03,1.5*covers);
 #ifdef PARCELS
             e=max(0.09,2*covers);
-            float3 rise=float3(wet(q+float3(e,0,0),other)-wet(q-float3(e,0,0),other),wet(q+float3(0,2*e,0),other)-wet(q-float3(0,2*e,0),other),wet(q+float3(0,0,e),other)-wet(q-float3(0,0,e),other));
+            float3 rise=float3(wet(pushedBy(q+float3(e,0,0)),other)-wet(pushedBy(q-float3(e,0,0)),other),wet(pushedBy(q+float3(0,2*e,0)),other)-wet(pushedBy(q-float3(0,2*e,0)),other),wet(pushedBy(q+float3(0,0,e)),other)-wet(pushedBy(q-float3(0,0,e)),other));
             float3 face=normalize(0.6*(out_+float3(slant,0,0))-rise/(length(rise)+0.02));
 #else
             float2 fold=pushed(q)*(float2(raised(q+float3(e,0,0)),raised(q+e*down))-lump)/e;
