@@ -42,7 +42,8 @@ void cs_shape(uint3 id : SV_DispatchThreadID) {
     for (uint k = points[id.x].first; k < end; k++) {
         Delta d = deltas[k];
         uint shape = d.shape_x & 0xffff;
-        float much = stance.shapes[shape >> 2][shape & 3];
+        float4 four = stance.shapes[shape >> 2];
+        float much = four[shape & 3];
         if (much == 0) continue;
         float3 by = float3(f16tof32(d.shape_x >> 16), f16tof32(d.yz), f16tof32(d.yz >> 16));
         at += much * by;
@@ -60,12 +61,17 @@ void cs_shape(uint3 id : SV_DispatchThreadID) {
 void cs_move(uint3 id : SV_DispatchThreadID) {
     uint count = stance.count.x;
     if (id.x >= count + 2) return;
+    Move j;
     if (id.x >= count) {
-        moves[id.x] = stance.joints[LEFT_EYE + id.x - count];
+        // By its rows: slangc cannot copy the whole from a uniform for WebGPU.
+        Move eye = stance.joints[LEFT_EYE + id.x - count];
+        j.x = eye.x;
+        j.y = eye.y;
+        j.z = eye.z;
+        moves[id.x] = j;
         return;
     }
     Point p = points[id.x];
-    Move j;
     j.x = 0;
     j.y = 0;
     j.z = 0;
@@ -83,18 +89,20 @@ void cs_move(uint3 id : SV_DispatchThreadID) {
     float3 a_now = shaped[r].xyz - shaped[l].xyz, b_now = shaped[u].xyz - shaped[d].xyz;
     float3 c = cross(a, b), c_now = cross(a_now, b_now);
     float area = dot(c, c);
-    float3 rows[3] = { float3(1, 0, 0), float3(0, 1, 0), float3(0, 0, 1) };
+    float3 x = float3(1, 0, 0), y = float3(0, 1, 0), z = float3(0, 0, 1);
     if (area > 1e-16) {
         c_now *= sqrt(area / max(dot(c_now, c_now), 1e-20));
         float3 to_a = cross(b, c) / area, to_b = cross(c, a) / area, to_c = c / area;
-        for (int i = 0; i < 3; i++) rows[i] = a_now[i] * to_a + b_now[i] * to_b + c_now[i] * to_c;
+        x = a_now.x * to_a + b_now.x * to_b + c_now.x * to_c;
+        y = a_now.y * to_a + b_now.y * to_b + c_now.y * to_c;
+        z = a_now.z * to_a + b_now.z * to_b + c_now.z * to_c;
     }
     float3 now = shaped[id.x].xyz;
-    float3 shift = now - float3(dot(rows[0], p.rest), dot(rows[1], p.rest), dot(rows[2], p.rest));
-    float4 full[3] = { float4(rows[0], shift.x), float4(rows[1], shift.y), float4(rows[2], shift.z) };
+    float3 shift = now - float3(dot(x, p.rest), dot(y, p.rest), dot(z, p.rest));
+    float4 to_x = float4(x, shift.x), to_y = float4(y, shift.y), to_z = float4(z, shift.z);
     Move o;
-    o.x = j.x.x * full[0] + j.x.y * full[1] + j.x.z * full[2] + float4(0, 0, 0, j.x.w);
-    o.y = j.y.x * full[0] + j.y.y * full[1] + j.y.z * full[2] + float4(0, 0, 0, j.y.w);
-    o.z = j.z.x * full[0] + j.z.y * full[1] + j.z.z * full[2] + float4(0, 0, 0, j.z.w);
+    o.x = j.x.x * to_x + j.x.y * to_y + j.x.z * to_z + float4(0, 0, 0, j.x.w);
+    o.y = j.y.x * to_x + j.y.y * to_y + j.y.z * to_z + float4(0, 0, 0, j.y.w);
+    o.z = j.z.x * to_x + j.z.y * to_y + j.z.z * to_z + float4(0, 0, 0, j.z.w);
     moves[id.x] = o;
 }

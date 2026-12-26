@@ -179,15 +179,15 @@ fn about(place: [3]f32, axes: [9]f32, by: [3]f32) Move {
     const down = math.axisAngle(turned(axes, .{ 1, 0, 0 }), by[1]);
     const tilt = math.axisAngle(turned(axes, .{ 0, 0, 1 }), -by[2]);
     var out: Move = undefined;
-    for (0..3) |c| {
+    inline for (0..3) |c| {
         var v: V = @splat(0);
         v[c] = 1;
         v = math.rotate(left, math.rotate(down, math.rotate(tilt, v)));
-        for (0..3) |r| out[r * 4 + c] = v[r];
+        inline for (0..3) |r| out[r * 4 + c] = v[r];
     }
     const p: V = place;
     const goes = turned(.{ out[0], out[1], out[2], out[4], out[5], out[6], out[8], out[9], out[10] }, p);
-    for (0..3) |r| out[r * 4 + 3] = p[r] - goes[r];
+    inline for (0..3) |r| out[r * 4 + 3] = p[r] - goes[r];
     return out;
 }
 

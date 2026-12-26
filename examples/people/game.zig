@@ -1,11 +1,12 @@
 //! Somebody made by tools/person, turning slowly: keys 1 to 9, or `--view 0` to `10`, pick from where the camera looks, by
-//! day or in a room. The arrows go round and nearer; Q and E move the sun; space stops the turning.
+//! day or in a room. The arrows go round and nearer; Q and E move the sun; space stops the turning; L brings him to life, as
+//! views 11 and 12 do.
 const std = @import("std");
 const bagel = @import("bagel");
 const V = bagel.math.Vec3;
 
 /// Metres from the face and radians round it and up; `turn` is how far the head has turned.
-const View = struct { away: f32 = 0.75, round: f32 = 0, up: f32 = 0.02, lower: f32 = 0.05, turn: f32 = 0, hour: f32 = 15.5, room: bool = false };
+const View = struct { away: f32 = 0.75, round: f32 = 0, up: f32 = 0.02, lower: f32 = 0.05, turn: f32 = 0, hour: f32 = 15.5, room: bool = false, alive: bool = false };
 const views = [_]View{
     .{ .round = 0.35, .hour = 11.5 },
     .{ .round = 1.0, .away = 0.6 },
@@ -21,6 +22,9 @@ const views = [_]View{
     // Across a table, and across a street.
     .{ .round = 0.5, .away = 2, .lower = 0.15, .hour = 11.5 },
     .{ .round = 0.5, .away = 6, .lower = 0.6, .hour = 11.5 },
+    // Alive, in high sun: at arm's length, and near.
+    .{ .round = 0.3, .away = 0.8, .lower = 0.04, .hour = 12.5, .alive = true },
+    .{ .round = 0.25, .away = 0.38, .lower = 0.02, .hour = 12.5, .alive = true },
 };
 const eyes = 1.63;
 /// Where tools/set.zig has its room.
@@ -30,10 +34,12 @@ var view = views[0];
 var shown: ?u32 = null;
 var turning = true;
 var people: [2]bagel.InstanceId = undefined;
+var someone: bagel.Person = undefined;
+var life: bagel.Life = .init(5);
 
 pub fn init(app: *bagel.App) !void {
-    const mesh = try app.addBakedMesh("someone");
-    for (&people, [_]V{ .{ 0, 0, 0 }, indoors }) |*p, at| p.* = try app.addInstance(mesh, standing(at, 0));
+    someone = try app.addPerson("someone", 0.06);
+    for (&people, [_]V{ .{ 0, 0, 0 }, indoors }) |*p, at| p.* = try app.addInstance(someone.mesh, standing(at, 0));
     _ = try app.addInstance(try app.addBakedMesh("set"), standing(.{ 0, 0, 0 }, 0));
     app.setEffects(.{ .rooms = true, .near_shadows = 1.5 });
     app.environment.latitude = 45;
@@ -64,6 +70,7 @@ pub fn update(app: *bagel.App, dt: f32) !void {
     if (keys.held(.q)) view.hour = @max(6, view.hour - dt);
     if (keys.held(.e)) view.hour = @min(19, view.hour + dt);
     if (keys.held(.space)) turning = false;
+    if (keys.held(.l)) view.alive = true;
     if (turning) view.turn += 0.25 * dt;
     const at: V = if (view.room) indoors else .{ 0, 0, 0 };
     for (people, [_]V{ .{ 0, 0, 0 }, indoors }) |p, place| try app.updateInstance(p, standing(place, view.turn));
@@ -71,7 +78,27 @@ pub fn update(app: *bagel.App, dt: f32) !void {
     app.camera.target = target;
     app.camera.position = target + V{ @sin(view.round) * @cos(view.up), @sin(view.up), @cos(view.round) * @cos(view.up) } * @as(V, @splat(view.away));
     app.camera.near = 0.02;
+    // The mesh's own space: he stands turned.
+    const back = bagel.math.axisAngle(.{ 0, 1, 0 }, -view.turn);
+    app.stand(someone, if (view.alive) life.advance(&someone.rig, mood(bagel.math.rotate(back, app.camera.position - at)), dt) else .{});
     app.environment.time_of_day = view.hour;
     // The meter reads the daylight outside; indoors it is four stops less.
     app.environment.exposure = app.environment.meteredExposure() - @as(f32, if (view.room) 4 else 0);
+}
+
+/// He looks at whoever holds the camera and now and then past him, smiles at him, and moves his head as one who stands easy.
+fn mood(eye: V) bagel.Mood {
+    const t = life.seconds;
+    const past = @mod(t, 7.3) > 5.6;
+    const glad = 0.5 - 0.5 * @cos(std.math.tau * @min(1, @mod(t, 6.1) / 5));
+    return .{
+        .smile = 0.15 + 0.75 * glad,
+        .squint = 0.35,
+        .head = .{
+            0.10 * @sin(0.9 * t) + 0.05 * @sin(2.3 * t + 1) + (if (past) @as(f32, 0.12) else 0) * @min(1, 4 * (@mod(t, 7.3) - 5.6)),
+            0.03 * @sin(1.3 * t + 2) - 0.03 * glad,
+            0.04 * @sin(0.7 * t) + 0.05 * glad,
+        },
+        .at = if (past) .{ 1.6, 1.5, 2.5 } else eye,
+    };
 }
