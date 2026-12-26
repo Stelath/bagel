@@ -1429,13 +1429,17 @@ bool mirrors(uint id, float3 local, float dist, inout float3 n, out float alpha)
     float wide = dist / view.proj_px * sqrt(abs(turned) * rsqrt(square));
     float4 mr = texelAt(m.metallic_roughness_texture, 1, roughs0, roughs1, roughs2, roughs3, colour_sampler, uv, wide);
     float rough = saturate(mr.g * m.roughness_factor);
-    if (rough - 0.1 * saturate(mr.b * m.metallic_factor) > 0.45) return false;
+    bool skin = any(m.skin.rgb > 0) && m.vary.z == 0;
+    // Skin's soft shine is an image of the room too, and a wet eye's lies on its coat.
+    bool coated = m.coat.w > 0.5 && m.skin.w < 0.05;
+    if (coated) rough = m.skin.w;
+    if (rough - (skin ? 0 : 0.1 * saturate(mr.b * m.metallic_factor)) > (skin ? 0.7 : 0.45)) return false;
     alpha = max(rough * rough, 0.002);
     float3 smooth = rotate(i.rotation, v[0].normal + x * (v[1].normal - v[0].normal) + y * (v[2].normal - v[0].normal));
     smooth = normalize(dot(smooth, local) > 0 ? -smooth : smooth);
     // Moved by the wind or bent by bones it faces as the picture shows.
     if (dot(smooth, n) > 0.5) n = smooth;
-    if (m.normal_texture != 0 && turned != 0) {
+    if (m.normal_texture != 0 && turned != 0 && !coated) {
         float2 xy = texelAt(m.normal_texture, 0.5, bumps0, bumps1, bumps2, bumps3, colour_sampler, uv, wide).xy * 2 - 1;
         float3 along = normalize((across * b.y - up * a.y) * sign(turned)), down = normalize((up * a.x - across * b.x) * sign(turned));
         // glTF's v runs down the image and its normal maps' green runs up it.

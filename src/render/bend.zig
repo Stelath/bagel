@@ -26,8 +26,8 @@ pub const Stance = extern struct {
 /// Mirrors `Bent` in shaders/bend.slang.
 pub const Uniform = extern struct { first: u32, count: u32, fresh: u32, pad: u32 = 0 };
 
-const width = 64;
-/// WebGPU dispatches no more than 65535 groups.
+/// The most WebGPU allows, of which it dispatches no more than 65535 groups.
+const width = 256;
 pub const max_vertices = 65535 * width;
 
 const Bent = struct {

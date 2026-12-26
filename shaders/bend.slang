@@ -1,6 +1,6 @@
 // Bends baked meshes as the game runs (src/render/bend.zig): writes a mesh's vertices into the geometry stream, where all passes
 // read them, each moved by the four moves it goes with. Next to each it leaves the way back to where it was in the frame
-// before, for the motion vectors (`wayBack`).
+// before, for the motion vectors (`wayBack`), and how much larger the surface about it has become (`drawnOut`).
 import shared;
 
 struct Bent {
@@ -22,7 +22,7 @@ StructuredBuffer<Move> moves;
 RWStructuredBuffer<Vertex> vertices;
 
 [shader("compute")]
-[numthreads(64, 1, 1)]
+[numthreads(256, 1, 1)]
 void cs_main(uint3 id : SV_DispatchThreadID) {
     if (id.x >= bent.count) return;
     Vertex v = rest[id.x];
@@ -42,9 +42,10 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
     // As its faces turn: what is drawn out one way leans the other.
     float3 n = v.normal;
     n = float3(dot(cross(y.xyz, z.xyz), n), dot(cross(z.xyz, x.xyz), n), dot(cross(x.xyz, y.xyz), n));
-    v.normal = n * rsqrt(max(dot(n, n), 1e-12));
+    float area = sqrt(max(dot(n, n), 1e-12));
+    v.normal = n / area;
     float3 back = bent.fresh != 0 ? float3(0) : vertices[bent.first + id.x].position - v.position;
     v.pivot.z = asfloat(f32tof16(back.x) | f32tof16(back.y) << 16);
-    v.pivot.w = asfloat(f32tof16(back.z));
+    v.pivot.w = asfloat(f32tof16(back.z) | f32tof16(log2(area)) << 16);
     vertices[bent.first + id.x] = v;
 }

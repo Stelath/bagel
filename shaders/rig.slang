@@ -34,7 +34,7 @@ float4 nearer(float3 p) {
 }
 
 [shader("compute")]
-[numthreads(64, 1, 1)]
+[numthreads(256, 1, 1)]
 void cs_shape(uint3 id : SV_DispatchThreadID) {
     if (id.x >= stance.count.x) return;
     float3 rest = points[id.x].rest;
@@ -61,7 +61,7 @@ void cs_shape(uint3 id : SV_DispatchThreadID) {
 }
 
 [shader("compute")]
-[numthreads(64, 1, 1)]
+[numthreads(256, 1, 1)]
 void cs_move(uint3 id : SV_DispatchThreadID) {
     uint count = stance.count.x;
     bool hair = id.x >= count + 2;

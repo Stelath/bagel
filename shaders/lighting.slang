@@ -404,6 +404,9 @@ interface ISurface {
     /// below 0 (src/render/hairs.zig). Of any other mesh it means nothing.
     static void among(float4 hairs) {}
 
+    /// And of a mesh that bends, how much larger the surface is than at rest, in powers of two (`drawnOut`).
+    static void strained(inout Surface s, float much) {}
+
     /// Whether light from behind `s` matters to it, as to a leaf or a curtain.
     static bool lightBehind(Surface s) { return s.foliage || s.cloth; }
 
@@ -416,6 +419,10 @@ interface ISurface {
     /// What the camera's scene keeps in its alpha, asked once it is lit: 1, or less but above 0
     /// for a package's own passes. More would tell the anti-aliasing that it is water, or blurred; between 1/2 and 1, hair.
     static float apart() { return 1; }
+
+    /// The share of what it mirrors that is its own image, found along its own ways where reflections stand beside the light; the
+    /// rest is the light about it. Must be 0 where `mirrors` in shaders/gi.slang looks for none.
+    static float polish(float roughness) { return 1 - smoothstep(0.2, 0.45, roughness); }
 
     /// To one light, asked only where the surface faces it or `lightBehind` says so.
     static float3 respond(Surface s, Light light, float3 v, float gloss);
@@ -505,7 +512,7 @@ float3 answer<A : ISurface>(Surface s, float2 uv, float3 v, float gloss, float2 
         float folded = A.folds() ? contact.y : 1;
         // With reflections of its own a smooth surface mirrors those and a rough one the light about it.
         if (gi.on >= 2 && !leaf) {
-            float smooth = 1 - smoothstep(0.2, 0.45, s.roughness - 0.1 * s.metallic);
+            float smooth = A.polish(s.roughness - 0.1 * s.metallic);
             if (s.cloth) a.open = 0.5 * e;
             else if (s.foliage) a.open = e;
             else {

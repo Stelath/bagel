@@ -420,6 +420,9 @@ float4 hairsOf(Vertex v) {
     return float4(f16tof32(h.x), f16tof32(h.x >> 16), f16tof32(h.y), f16tof32(h.y >> 16));
 }
 
+/// Of a vertex of a bent mesh (bend.slang): by how many powers of two its surface is larger than at rest, below 0 where it is pressed together.
+float drawnOut(Vertex v) { return f16tof32(asuint(v.pivot.w) >> 16); }
+
 /// Of a vertex of a bent mesh (bend.slang): from where it is to where it was a frame before, in the mesh's space.
 float3 wayBack(Vertex v) {
     uint2 h = asuint(v.pivot.zw);
