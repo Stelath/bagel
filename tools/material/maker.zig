@@ -6,6 +6,7 @@ const fields = @import("field.zig");
 const noises = @import("noise.zig");
 const patterns = @import("pattern.zig");
 const surfaces = @import("surface.zig");
+const growths = @import("growth.zig");
 
 /// One number for each texel of a square tile that repeats, row after row from the top: a height, a mask, how rough.
 pub const Field = []f32;
@@ -51,6 +52,7 @@ pub const Maker = struct {
     pub const tiles = patterns.tiles;
     pub const weave = patterns.weave;
     pub const scatter = patterns.scatter;
+    pub const patches = patterns.patches;
     pub const scale = fields.scale;
     pub const bend = fields.bend;
     pub const blur = fields.blur;
@@ -60,4 +62,6 @@ pub const Maker = struct {
     pub const drip = fields.drip;
     pub const sample = fields.sample;
     pub const layer = surfaces.layer;
+    pub const crust = growths.crust;
+    pub const moss = growths.moss;
 };
