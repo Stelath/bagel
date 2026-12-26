@@ -57,7 +57,6 @@ pub fn init(app: *bagel.App) !void {
     app.environment.latitude = 45;
     app.environment.tone_curve = .agx_contrast;
     app.environment.exposure_compensation = 1.2;
-    app.environment.grade.saturation = 1.12;
 }
 
 fn standing(at: V, turn: f32) bagel.Instance {
@@ -107,7 +106,10 @@ pub fn update(app: *bagel.App, dt: f32) !void {
     app.stand(someone, if (view.alive) life.advance(&someone.rig, mood(bagel.math.rotate(back, app.camera.position - at)), dt) else .{});
     app.environment.time_of_day = view.hour;
     // The meter reads the daylight outside; indoors it is four stops less, and in the studio, too.
-    app.environment.exposure = app.environment.meteredExposure() - @as(f32, if (view.room) 4 else if (view.studio) 4.5 else 0);
+    // A portrait's grade: white is the light on the face, and the curve is a little steeper than the engine's own.
+    const portrait = view.studio or view.pose != .still;
+    app.environment.grade = if (portrait) .{ .white = if (view.studio) .{ 1.10, 1, 0.80 } else .{ 1.04, 1, 0.92 }, .slope = @splat(1.12), .power = @splat(1.16), .saturation = 1.12 } else .{};
+    app.environment.exposure = app.environment.meteredExposure() - @as(f32, if (view.room) 4 else if (view.studio) 5 else 0);
     // As a portrait lens at f/4 has it, sharp from the lashes back.
     app.environment.lens = if (view.fov < 0.5) .{ .aperture = if (view.away < 1) 0.007 else 0.021, .focus = view.away - 0.075 } else .{};
 }

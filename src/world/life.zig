@@ -100,10 +100,10 @@ pub const Life = struct {
             const smile = mood.smile * ([2]f32{ 1, 0.88 })[s] * (1 + 0.05 * wander(l.seconds * 0.6, 3 + @as(f32, @floatFromInt(s))));
             const narrow = mood.squint * (1 + 0.12 * wander(l.seconds * 0.5, 5));
             set(&out, ([2]Shape{ .lip_corner_puller_l, .lip_corner_puller_r })[s], 0.8 * smile);
-            set(&out, ([2]Shape{ .dimpler_l, .dimpler_r })[s], 0.25 * smile);
+            set(&out, ([2]Shape{ .dimpler_l, .dimpler_r })[s], 0.12 * smile);
             const parted = smooth((mood.smile - 0.3) / 0.7);
             // Whoever means it smiles with cheeks and lids too.
-            set(&out, ([2]Shape{ .upper_lip_raiser_l, .upper_lip_raiser_r })[s], 0.12 * smile + 0.45 * parted);
+            set(&out, ([2]Shape{ .upper_lip_raiser_l, .upper_lip_raiser_r })[s], 0.10 * smile + 0.24 * parted);
             set(&out, ([2]Shape{ .lower_lip_depressor_l, .lower_lip_depressor_r })[s], 0.55 * parted);
             set(&out, ([2]Shape{ .cheek_raiser_l, .cheek_raiser_r })[s], (0.4 + 0.6 * open) * @min(1, smile + 0.3 * narrow));
             set(&out, ([2]Shape{ .lid_tightener_l, .lid_tightener_r })[s], open * @min(1, 0.3 * smile + 0.5 * narrow));

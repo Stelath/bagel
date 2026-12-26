@@ -36,7 +36,7 @@ pub const Painter = struct {
         const dark = smooth(0.013, 0.020, @abs(x.p[0]));
         // No two are of quite the same white.
         const own = vec.noise(.{ x.p[0] * 125, if (x.p[1] > s.meet) 3.5 else 9.5, 0.5 }, seed + 4);
-        var color = V{ 0.50, 0.445, 0.345 } * splat(1 + 0.05 * stain + 0.10 * own);
+        var color = V{ 0.47, 0.405, 0.295 } * splat(1 + 0.05 * stain + 0.10 * own);
         color = vec.mix(color, V{ 0.42, 0.32, 0.19 }, 0.45 * neck + 0.25 * dark + 0.4 * old);
         const flesh = V{ 0.46, 0.155, 0.135 } * splat(1 + 0.12 * vec.noise(x.p * splat(520), seed + 1));
         color = vec.mix(flesh, color, tooth);

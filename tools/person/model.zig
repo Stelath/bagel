@@ -334,6 +334,7 @@ pub fn shape(gpa: std.mem.Allocator, body: Npz, head: Npz, numbers: [head_number
             try mouth_uvs.append(gpa, to);
         };
     }
+    for (regions, 0..) |name, r| if (std.mem.eql(u8, name, "teeth")) try closed(gpa, out.points, mouth_quads.items, out.regions, r);
     out.mouth = .{ .quads = mouth_quads.items, .uvs = mouth_uvs.items };
 
     const n = head_groups.len / head_vertices;
@@ -365,6 +366,39 @@ pub fn shape(gpa: std.mem.Allocator, body: Npz, head: Npz, numbers: [head_number
         for (&e.outside, sum, weight) |*o, s, w| o.* = s / w;
     }
     return out;
+}
+
+/// The model's teeth stand apart: widens each along the arch until it all but touches the next. `r` is the teeth among `parts`.
+fn closed(gpa: std.mem.Allocator, points: []V, quads: []const [4]u32, parts: []const Region, r: usize) !void {
+    const whose = try gpa.alloc(u32, points.len);
+    for (whose, 0..) |*w, i| w.* = @intCast(i);
+    var going = true;
+    while (going) {
+        going = false;
+        for (quads) |q| {
+            if (@min(parts[q[0]][r], parts[q[1]][r], parts[q[2]][r], parts[q[3]][r]) < 0.5) continue;
+            const least = @min(whose[q[0]], whose[q[1]], whose[q[2]], whose[q[3]]);
+            for (q) |i| {
+                going = going or whose[i] != least;
+                whose[i] = least;
+            }
+        }
+    }
+    const sums = try gpa.alloc(@Vector(4, f32), points.len);
+    @memset(sums, @splat(0));
+    var all: @Vector(4, f32) = @splat(0);
+    for (points, whose, parts) |p, w, part| if (part[r] >= 0.5) {
+        const one = @Vector(4, f32){ p[0], p[1], p[2], 1 };
+        sums[w] += one;
+        all += one;
+    };
+    const middle = V{ all[0], all[1], all[2] } / vec.splat(@max(all[3], 1));
+    for (points, whose, parts) |*p, w, part| if (part[r] >= 0.5) {
+        const its = V{ sums[w][0], sums[w][1], sums[w][2] } / vec.splat(sums[w][3]);
+        const out = its - middle;
+        const way = vec.unit(V{ out[2], 0, -out[0] });
+        p.* += way * vec.splat(0.11 * vec.dot(p.* - its, way));
+    };
 }
 
 /// Points of the body with its flesh on, and how each moves as all bones grow and as the shoulders do.

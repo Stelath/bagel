@@ -54,6 +54,8 @@ void cs_shape(uint3 id : SV_DispatchThreadID) {
         far += much * (distance(rest + by, eye.xyz) - before);
     }
     // A lid slides round the eye, where the straight way would go through it.
+    // Nor does it ever go into the white.
+    far = max(far, min(before, 1.04 * eye.w));
     float slides = 1 - smoothstep(1.15, 1.4, before / eye.w);
     float3 way = at - eye.xyz;
     float now = max(length(way), 1e-4);

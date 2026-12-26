@@ -328,8 +328,8 @@ pub const Grower = struct {
             const s = @as(f32, @floatFromInt(i)) / 3;
             p.* = g.near.outside(x.p + (way + x.n * splat(0.45 * (1 - 0.75 * s))) * splat(long * s) - V{ 0, 0.0012 * s * s, 0 }, 0.0002);
         }
-        g.covers(&points, 0.00010, 0.3);
-        try g.ribbon(.face, &points, 0.00010, x.n, 0.3, null);
+        g.covers(&points, 0.00012, 0.3);
+        try g.ribbon(.face, &points, 0.00012, x.n, 0.3, null);
     }
 
     /// Along the lids' rims, `rim` being one eye's in order round it.
@@ -341,7 +341,7 @@ pub const Grower = struct {
             if (p[0] > right[0]) right = p;
         }
         const outer: f32 = if (e.middle[0] > 0) 1 else -1;
-        for ([_]struct { n: usize, long: f32, up: f32, clumps: f32 }{ .{ .n = 360, .long = 0.0098, .up = 1, .clumps = 34 }, .{ .n = 130, .long = 0.0056, .up = -1, .clumps = 21 } }) |row| {
+        for ([_]struct { n: usize, long: f32, up: f32, clumps: f32 }{ .{ .n = 360, .long = 0.0098, .up = 1, .clumps = 48 }, .{ .n = 130, .long = 0.0056, .up = -1, .clumps = 21 } }) |row| {
             for (0..row.n) |_| {
                 const f = g.luck.float(f32) * @as(f32, @floatFromInt(rim.len));
                 const i: usize = @min(@as(usize, @intFromFloat(f)), rim.len - 1);
@@ -362,9 +362,9 @@ pub const Grower = struct {
                 const lift = 0.25 * g.luck.floatNorm(f32) * 0.5;
                 for (&points, 0..) |*p, k| {
                     const t = @as(f32, @floatFromInt(k)) / (points.len - 1);
-                    p.* = from + V{ 0.8 * pulled * t, 0, 0 } + V{ fan * t * 0.75, row.up * (-0.45 * t + (0.95 + lift) * t * t), 1.05 * t - 0.40 * t * t } * splat(long);
+                    p.* = from + V{ 0.8 * pulled * t, 0, 0 } + V{ fan * t * 0.75, row.up * (-0.50 * t + (0.80 + lift) * t * t), 1.10 * t - 0.35 * t * t } * splat(long);
                 }
-                try g.ribbon(.lash, &points, 0.00017, .{ 0, row.up, 0.4 }, 0.3, null);
+                try g.ribbon(.lash, &points, 0.00027, .{ 0, row.up, 0.4 }, 0.3, null);
             }
         }
     }
@@ -405,7 +405,7 @@ pub fn paint(gpa: std.mem.Allocator, look: Look, side: u32) !surface.Images {
             var h = look.hair;
             // No two are alike, and the sun has bleached some.
             const head = columns.get(.head);
-            h.melanin *= if (at < columns.get(.face)[1]) 1.8 * @exp(0.5 * luck.floatNorm(f32)) else if (at < columns.get(.lash)[1]) @max(2.2, 3 / @max(h.melanin, 0.1)) else if (at < columns.get(.down)[1]) 0.25 * @exp(0.5 * luck.floatNorm(f32)) else @exp(1.6 * (0.45 - (at - head[0]) / (head[1] - head[0])) + 0.2 * luck.floatNorm(f32));
+            h.melanin *= if (at < columns.get(.face)[1]) @max(2.4, 1.1 / @max(h.melanin, 0.1)) * @exp(0.4 * luck.floatNorm(f32)) else if (at < columns.get(.lash)[1]) @max(3, 5 / @max(h.melanin, 0.1)) else if (at < columns.get(.down)[1]) 0.25 * @exp(0.5 * luck.floatNorm(f32)) else @exp(1.1 * (0.45 - (at - head[0]) / (head[1] - head[0])) + 0.2 * luck.floatNorm(f32));
             shade = h;
             sleek = 0.26 + 0.24 * luck.float(f32);
             grey = if (luck.float(f32) < h.grey) 0.42 + 0.2 * luck.float(f32) else null;

@@ -61,7 +61,7 @@ struct People<Base : ISurface> : ISurface {
     override static void strained(inout Surface s, float much) {
         if (!is_skin) return;
         float pressed = saturate(-2.2 * much), drawn = saturate(1.6 * much);
-        s.base_color *= lerp(float3(1), float3(1.0, 0.80, 0.80), pressed) * lerp(float3(1), float3(1.03, 1.10, 1.08), drawn);
+        s.base_color *= lerp(float3(1), float3(1.0, 0.88, 0.87), pressed) * lerp(float3(1), float3(1.03, 1.10, 1.08), drawn);
         s.normal = normalize(s.round + (s.normal - s.round) * (1 + 2.2 * pressed) * (1 - 0.6 * drawn));
     }
 
@@ -132,7 +132,7 @@ struct People<Base : ISurface> : ISurface {
                 shine = found.rgb * dot(turned, turned) / max(turned.x + turned.y, 1e-3);
             }
             // Off its outside, and once more through it from its far side, in its own colour.
-            return (0.7 * sqrt(s.base_color) * around.light * getsPast(past, s.base_color) + (0.13 + 0.12 * pow(s.base_color, 0.6)) * free * shine * exp(-past)) / PI;
+            return (0.7 * sqrt(s.base_color) * around.light * getsPast(past, s.base_color) + (0.07 + 0.10 * pow(s.base_color, 0.6)) * free * shine * exp(-past)) / PI;
         }
         if (!is_skin && damp > 0) {
             // The sky out of doors, of which brows leave an eye half, else the room about it: as a coat it would mirror the sky

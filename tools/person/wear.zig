@@ -106,7 +106,7 @@ pub fn byTheMetre(gpa: std.mem.Allocator, s: *Surface, tile: f32) !void {
 /// Metres outside the neckline: a ring about the neck, lower in front.
 pub fn neckline(eyes: V, p: V) f32 {
     const q = p - eyes;
-    return std.math.hypot(q[0], 0.85 * (q[2] + 0.088)) - 0.078 + 0.9 * (-0.198 - q[1]);
+    return std.math.hypot(q[0], 0.85 * (q[2] + 0.088)) - 0.076 + 0.9 * (-0.184 - q[1]);
 }
 
 /// A plain knitted shirt with a round neck and short sleeves; `under` is what they wear beneath it.
@@ -119,7 +119,13 @@ pub fn shirt(gpa: std.mem.Allocator, all: Surface, limbs: Limbs, under: ?Surface
         }
     }.f;
     var s = try cut(gpa, all, limbs, within);
-    _ = try hang(gpa, &s, .{ .off = 0.013, .slack = 0.09, .gap = 0.0035, .far = 0.05, .loose = 0.9, .band = 0.018, .within = within }, limbs, 1, under);
+    const sewn = try hang(gpa, &s, .{ .off = 0.013, .slack = 0.09, .gap = 0.0035, .far = 0.05, .loose = 0.9, .band = 0.018, .within = within }, limbs, 1, under);
+    // Its edges are bands sewn on, thicker than the rest, and drawn in along the seam.
+    for (s.points[0..sewn.points.len], s.normals[0..sewn.points.len], sewn.points) |*p, n, was| {
+        const in = within(limbs, was) - 0.013;
+        p.* += n * splat(0.0008 * smooth(0.0150, 0.0135, in) - 0.0010 * smooth(0.0130, 0.0150, in) * smooth(0.0195, 0.0165, in));
+    }
+    try s.findNormals(gpa);
     try byTheMetre(gpa, &s, 0.032);
     return s;
 }

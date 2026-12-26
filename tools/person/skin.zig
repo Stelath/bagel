@@ -233,12 +233,12 @@ pub const Painter = struct {
         var melanin = s.look.skin.melanin;
         var blood: f32 = 0.27 * s.look.skin.blush + 0.08;
         const uneven = s.look.skin.uneven;
-        melanin *= 1 + uneven * (0.10 * cloud + 0.05 * blotch + 0.09 * fleck + 0.10 * mottle);
+        melanin *= 1 + uneven * (0.13 * cloud + 0.10 * blotch + 0.11 * fleck + 0.10 * mottle);
         blood *= 1 + uneven * (0.08 * cloud + 0.09 * blotch + 0.24 * fleck + 0.24 * mottle);
         const flush = s.look.skin.blush;
         // It comes and goes in patches of a few centimetres.
         blood += flush * 0.05 * smooth(0.05, 0.8, noise(q * splat(48), seed + 58)) * (1 - orbit);
-        blood += flush * 0.42 * ear;
+        blood += flush * 0.30 * ear;
         if (s.head) {
             // Redness has its places: the cheeks, the end of the nose and beside its wings, the chin. The brow and about the mouth are paler.
             const apple = @exp(-square((face[0] - 0.100) / 0.042) - square((face[1] - 0.440) / 0.036));
@@ -256,7 +256,7 @@ pub const Painter = struct {
         if (s.head) {
             // Thin skin under the eye and on the lid shows what flows beneath, darker.
             const under = @exp(-square((face[0] - 0.066) / 0.034) - square((face[1] - 0.397) / 0.016));
-            blood += 0.10 * under + 0.12 * orbit;
+            blood += 0.08 * under + 0.05 * orbit;
             melanin += (0.03 + 0.06 * s.look.skin.melanin) * under * (0.6 + age / 80) + 0.04 * orbit;
             // The rim of the lid is bare and wet.
             const nostril = @exp(-square((face[0] - 0.026) / 0.020) - square((face[1] - 0.482) / 0.010));
@@ -268,7 +268,7 @@ pub const Painter = struct {
         blood += 0.10 * hole * open;
         // Those of the nose are filled, and dark.
         const plug = nose * smooth(0.36, 0.44, face[1]) * smooth(0.55, 0.80, pore.id) * @exp(-square(pore.near / 0.17));
-        melanin += (0.08 + 0.16 * s.look.skin.melanin) * hole * open + 0.03 * furrow + 0.55 * plug;
+        melanin += (0.04 + 0.08 * s.look.skin.melanin) * hole * open + 0.03 * furrow + 0.55 * plug;
         // Freckles, sun spots and a few moles.
         const sun = std.math.clamp(0.25 + cheek + 0.9 * nose + 0.6 * forehead, 0, 1) * (1 - soft);
         const freckle = vec.cells(q * splat(1.0 / 0.0036) + splat(0.3 * noise(q * splat(800), seed + 60)), seed + 61);
@@ -310,28 +310,28 @@ pub const Painter = struct {
         // Pores and furrows are deeper than they are wide, and hold some of the light.
         color *= splat(1 - (1 - lip) * (0.34 * hole * open + 0.10 * furrow + 0.10 * fold) * (1 - 0.5 * soft));
         // Moister than skin, so less light comes back, least where they meet and in their lines.
-        color *= splat((1 - 0.22 * red) * (1 - red * (0.45 * smooth(0.95, 0.60, x.open) + 0.13 * crack)));
+        color *= splat((1 - 0.36 * red) * (1 - red * (0.45 * smooth(0.95, 0.60, x.open) + 0.13 * crack)));
         color = vec.mix(color, color * V{ 0.62, 0.70, 0.78 }, 0.55 * shaved);
         color = vec.mix(color, own * splat(0.8) + color * splat(0.12), 0.55 * shaved * dots);
         // Between hairs, which are finer than shadows are, little light reaches it.
         const falls = s.look.hair.length >= tresses.least;
-        const kept = if (falls) smooth(0.0002, 0.0020, @abs(tresses.parted(q, s.look)) + 0.01 * (1 - tresses.onTop(q))) else faded(q, s.look);
+        const kept = if (falls) 0.72 + 0.28 * smooth(0.0002, 0.0020, @abs(tresses.parted(q, s.look)) + 0.01 * (1 - tresses.onTop(q))) else faded(q, s.look);
         const clipped = if (falls) 0 else hair.scalp * (1 - kept);
         color = vec.mix(color, color * V{ 0.70, 0.74, 0.78 }, 0.6 * clipped);
         color = vec.mix(color, own * splat(0.8) + color * splat(0.12), 0.7 * clipped * dots);
         color = vec.mix(color, own * splat(0.7) + color * splat(0.06), 0.95 * hair.scalp * hair.scalp * kept);
         // Brows, and where the head's hair begins: hairs hide it, and keep as much light again from what lies between them.
         var dark = s.look.hair;
-        dark.melanin *= if (hair.brow > 0) 1.8 else 1;
-        color = vec.mix(color, color * splat(0.20) + dark.tint() * splat(0.4), 1 - @exp(-1.6 * x.hairs));
+        if (hair.brow > 0) dark.melanin = @max(2.4 * dark.melanin, 1.1);
+        color = vec.mix(color, color * splat(0.12) + dark.tint() * splat(0.3), 1 - @exp(-1.8 * x.hairs));
         // Lashes stand close along the upper lid's edge, a dark line from any further off.
-        color *= splat(1 - 0.55 * smooth(0.02, 0.2, of(r, "eye_sockets")) * smooth(0.372, 0.362, face[1]) * @as(f32, if (s.head) 1 else 0));
+        color *= splat(1 - 0.75 * smooth(0.02, 0.2, of(r, "eye_sockets")) * smooth(0.372, 0.362, face[1]) * @as(f32, if (s.head) 1 else 0));
         height += 0.00002 * shaved * dots;
 
         // Oil lies on the forehead's middle and the nose; the furrows break the shine.
         const oil = s.look.skin.oil * std.math.clamp(0.75 * nose + 0.55 * forehead * smooth(0.14, 0.02, face[0]) + 0.3 * chin + 0.2 * wing, 0, 1);
         const patch = noise(q * splat(130), seed + 57);
-        var roughness = 0.44 - 0.17 * oil + 0.05 * patch + 0.045 * fleck + 0.05 * mottle + 0.10 * furrow + 0.16 * hole * open + 0.06 * cheek * (1 - oil);
+        var roughness = 0.44 - 0.17 * oil + 0.05 * patch + 0.045 * fleck + 0.05 * mottle + 0.10 * furrow + 0.16 * hole * open + 0.03 * cheek * (1 - oil);
         roughness += 0.16 * (@mod(net.id * 17.3, 1) - 0.5);
         roughness = std.math.lerp(roughness, 0.18, 0.8 * bead);
         roughness = std.math.lerp(roughness, 0.36 + 0.07 * fine_pleat + 0.14 * crack, lip);

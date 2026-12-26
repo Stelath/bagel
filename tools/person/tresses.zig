@@ -22,7 +22,7 @@ pub const least = 0.15;
 
 /// Metres from the parting to `q`, which is from between the eyes, below 0 on her right.
 pub fn parted(q: V, look: Look) f32 {
-    return q[0] - look.hair.parting - 0.0016 * vec.noise(.{ q[2] * 90, 0.5, 0.5 }, 71);
+    return q[0] - look.hair.parting - 0.0025 * vec.noise(.{ q[2] * 32, 0.5, 0.5 }, 71);
 }
 /// 1 where hair is parted: on top, before the crown.
 pub fn onTop(q: V) f32 {
@@ -78,7 +78,7 @@ const Tresses = struct {
                 const n = t.body.s.normals[i];
                 const high = vec.dot(p - t.body.s.points[i], n);
                 // Hair from higher up lies over what grows lower down; below the neck there is a shirt.
-                const over = 0.0012 + @min(0.11 * went, 0.0085) * (0.45 + 0.9 * id) + 0.009 * smooth(-0.135, -0.165, q[1]);
+                const over = 0.0012 + @min(0.20 * went, 0.0145) * (0.45 + 0.9 * id) + 0.009 * smooth(-0.135, -0.165, q[1]);
                 if (high < over) {
                     p += n * splat(@max((over - high) * 0.4, 0.0012 - high));
                     way = vec.unit(way - n * splat(@min(vec.dot(way, n), 0)));
@@ -153,13 +153,14 @@ const Tresses = struct {
         const luck = g.luck;
         const q = x.p - g.eyes;
         const off = parted(q, g.look);
-        const side: f32 = if (off > 0) 1 else -1;
+        // Some beside it go over to the other side.
+        const side: f32 = if (off + 0.0011 * luck.floatNorm(f32) > 0) 1 else -1;
         // The parting is bare, and not as straight as a ruler.
         if (@abs(off) < 0.0003 + 0.0005 * luck.float(f32) and onTop(q) > 0.5) return;
         // Where hair begins no strands show yet: there each goes with one near by.
         const grown = smooth(0.05, 0.50, much);
         const led = try t.strand(q + normal(luck) * V{ 1, 0, 1 } * splat(0.004 * (1 - grown)), side);
-        const stray = luck.float(f32) < 0.035;
+        const stray = luck.float(f32) < 0.025;
         const broken = luck.float(f32) < 0.05;
         // It is short and fine there too.
         const cut = (if (broken) 0.06 + 0.30 * luck.float(f32) else 0.80 + 0.20 * @sqrt(luck.float(f32))) * std.math.lerp(0.05 + 0.10 * luck.float(f32), 1, grown);
@@ -178,7 +179,7 @@ const Tresses = struct {
             const k: usize = @min(@as(usize, @intFromFloat(f)), along - 2);
             const spread = std.math.lerp(std.math.lerp(1, 0.40, smooth(0, 0.40, u)), 0.75, smooth(0.55, 1, u));
             p.* = vec.mix(led.points[k], led.points[k + 1], f - @as(f32, @floatFromInt(k))) + from * splat(spread);
-            p.* += thick * splat(0.0014 * smooth(0, 0.15, u)) + (a * splat(@sin(pace * u + phase)) + b * splat(@sin(2.7 * pace * u + phase) * 0.35)) * splat(0.0016 * @sqrt(u));
+            p.* += thick * splat(0.0014 * smooth(0, 0.15, u)) + (a * splat(@sin(pace * u + phase)) + b * splat(@sin(2.7 * pace * u + phase) * 0.35)) * splat(0.0011 * @sqrt(u));
             if (u * led.long < 0.12) p.* = g.near.outside(p.*, 0.0003);
         }
         points[0] = x.p - x.n * splat(0.0004);

@@ -204,6 +204,26 @@ pub const Skeleton = struct {
         s.follow(a + 2);
     }
 
+    /// Has the fingers of the hand at joint `h` hang a little bent, the last most, and its thumb come to them.
+    fn loosen(s: *Skeleton, h: usize, much: f32) void {
+        const j = s.rest[h..][0..21];
+        const a = unit(j[17] - j[5]);
+        const mid = (j[5] + j[9] + j[13] + j[17]) * splat(0.25);
+        const f = unit(mid - j[0] - a * splat(dot(mid - j[0], a)));
+        const n = palm(j.*, a, f);
+        const bend: f32 = if (dot(cross(a, f), n) > 0) 1 else -1;
+        for (1..5) |finger| for ([_]f32{ 16, 42, 58, 58 }, 0..) |degrees, bone| {
+            const by = degrees + 5 * @as(f32, @floatFromInt(finger - 1));
+            // Together, too: they stand spread as the model was made.
+            const way = j[2 + finger * 4] - j[1 + finger * 4];
+            const fan = between(way, way - a * splat(0.7 * dot(way, a)));
+            s.set(h + 1 + finger * 4 + bone, after(s.turns[h], after(about(a, much * bend * by), fan)));
+        };
+        const thumb = j[4] - j[1];
+        const to_them: f32 = if (dot(cross(n, thumb), f) > 0) 1 else -1;
+        for (1..5) |k| s.set(h + k, after(s.turns[h], after(about(n, much * to_them * 24), about(f, much * bend * 12))));
+    }
+
     /// Closes hand `side` round what it holds; the finger joints as if the hand itself stood still.
     fn close(s: *Skeleton, side: usize, hand: Pose.Hand, skin: f32) Fist {
         const h = arms[side] + 3;
@@ -310,9 +330,10 @@ pub fn moves(gpa: std.mem.Allocator, body: model.Npz, standing: Skeleton, pose: 
             const in = V{ 0, 1, 0 };
             s.set(shoulder, after(about(.{ 0, 0, 1 }, 0.12 * side_of * pose.drop), s.turns[shoulder]));
             s.set(a, after(about(.{ 0, 0, 1 }, 0.88 * side_of * pose.drop), s.turns[shoulder]));
-            s.set(a + 1, after(about(in, 28 * side_of * down), after(about(.{ 1, 0, 0 }, -0.5 * pose.drop), s.turns[a])));
-            s.set(a + 2, after(about(in, 34 * side_of * down), s.turns[a + 1]));
+            s.set(a + 1, after(about(in, 18 * side_of * down), after(about(.{ 1, 0, 0 }, -0.5 * pose.drop), s.turns[a])));
+            s.set(a + 2, after(about(in, 12 * side_of * down), s.turns[a + 1]));
             for (a + 3..shoulder + 24) |j| s.follow(j);
+            if (pose.drop > 0) s.loosen(h, down);
             continue;
         };
         const fist = s.close(side, hand, glove);
