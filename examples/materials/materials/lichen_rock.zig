@@ -7,7 +7,7 @@ const mix = material.mix;
 const shade = material.shade;
 
 pub const size = .{ 1.5, 1.5 };
-pub const finish: material.Finish = .{ .vary = 0.9, .specular = 0.6 };
+pub const finish: material.Finish = .{ .vary = 0.9, .specular = 0.15 };
 
 pub fn make(m: material.Maker) !material.Surface {
     return grown(m, .{});
@@ -30,10 +30,10 @@ pub fn grown(m: material.Maker, much: Kinds) !material.Surface {
         d.* = smooth(-1, 1, -v);
     }
     try m.crust(out, .{ .density = 70 * much.black, .size = 0.18, .fine = 1.5, .where = wet, .colors = .{ .{ 0.007, 0.0065, 0.0055 }, .{ 0.016, 0.0145, 0.0115 } }, .rim = .{ 0.024, 0.022, 0.017 }, .edge = 0.002, .rise = 0.0004, .grain = 0.0022, .split = 0.5, .wander = 1.6, .gone = 0.18, .seed = 100 });
-    try m.crust(out, .{ .density = 170 * much.brown, .size = 0.16, .smallest = 0.12, .fine = 1.8, .where = dry, .colors = .{ .{ 0.030, 0.029, 0.018 }, .{ 0.118, 0.110, 0.070 } }, .rim = .{ 0.25, 0.248, 0.180 }, .edge = 0.0024, .rise = 0.0011, .grain = 0.0016, .split = 0.12, .wander = 0.7, .seed = 110 });
+    try m.crust(out, .{ .density = 170 * much.brown, .size = 0.16, .smallest = 0.12, .fine = 1.8, .where = dry, .colors = .{ .{ 0.066, 0.062, 0.043 }, .{ 0.190, 0.176, 0.124 } }, .rim = .{ 0.25, 0.248, 0.180 }, .edge = 0.0024, .rise = 0.0011, .grain = 0.0016, .split = 0.12, .wander = 0.7, .seed = 110 });
     try m.crust(out, .{ .density = 700 * much.ash, .size = 0.10, .smallest = 0.10, .fine = 2.4, .where = try some(m, .{ 0.30, 0.16 }, 21, 4, -0.2, 1.1, open), .colors = .{ .{ 0.13, 0.132, 0.096 }, .{ 0.265, 0.266, 0.202 } }, .rim = .{ 0.38, 0.38, 0.300 }, .edge = 0.0012, .rise = 0.0013, .grain = 0.0024, .split = 0.25, .wander = 1.4, .gone = 0.36, .seed = 120 });
     try m.crust(out, .{ .density = 45 * much.green, .size = 0.085, .smallest = 0.2, .fine = 1.6, .where = try some(m, .{ 0.4, 0.3 }, 22, 2, 0, 0.9, open), .colors = .{ .{ 0.10, 0.12, 0.066 }, .{ 0.25, 0.28, 0.165 } }, .rim = .{ 0.21, 0.23, 0.15 }, .edge = 0.004, .rise = 0.0032, .grain = 0.0030, .split = 0.6, .wander = 0.8, .gone = 0.05, .seed = 130 });
-    try m.crust(out, .{ .density = 1700 * much.rings, .size = 0.030, .smallest = 0.12, .fine = 2.8, .where = try some(m, .{ 0.35, 0.3 }, 23, 3, -0.3, 0.9, null), .colors = .{ .{ 0.060, 0.060, 0.041 }, .{ 0.13, 0.127, 0.092 } }, .rim = .{ 0.28, 0.28, 0.215 }, .edge = 0.0013, .rise = 0.0009, .grain = 0.0012, .split = 0.1, .wander = 0.35, .seed = 140 });
+    try m.crust(out, .{ .density = 1700 * much.rings, .size = 0.030, .smallest = 0.12, .fine = 2.8, .where = try some(m, .{ 0.35, 0.3 }, 23, 3, -0.3, 0.9, null), .colors = .{ .{ 0.095, 0.092, 0.066 }, .{ 0.19, 0.184, 0.138 } }, .rim = .{ 0.28, 0.28, 0.215 }, .edge = 0.0013, .rise = 0.0009, .grain = 0.0012, .split = 0.1, .wander = 0.35, .seed = 140 });
     try m.crust(out, .{ .density = 60 * much.gold, .size = 0.035, .smallest = 0.2, .where = try some(m, .{ 0.5, 0.4 }, 24, 2, 0.9, 1.7, null), .colors = .{ .{ 0.24, 0.20, 0.022 }, .{ 0.38, 0.32, 0.045 } }, .rim = .{ 0.32, 0.28, 0.05 }, .edge = 0.001, .rise = 0.0016, .grain = 0.0022, .split = 0.4, .wander = 0.9, .gone = 0.18, .seed = 150 });
     try m.crust(out, .{ .density = 70 * much.rust, .size = 0.030, .smallest = 0.2, .where = try some(m, .{ 0.5, 0.4 }, 25, 2, 0.7, 1.6, null), .colors = .{ .{ 0.11, 0.028, 0.010 }, .{ 0.24, 0.066, 0.018 } }, .rim = .{ 0.15, 0.045, 0.016 }, .edge = 0.001, .rise = 0.0008, .grain = 0.0016, .split = 0.4, .wander = 0.9, .gone = 0.24, .seed = 160 });
 
@@ -70,7 +70,7 @@ pub fn stone(m: material.Maker) !material.Surface {
     for (out.height, plates.inside, plates.id, plates.tilt, splinters.id, splinters.tilt, layers, grain) |*h, in, id, tilt, sid, st, l, g|
         h.* += 0.0030 * id + 0.0030 * tilt * smooth(0, 0.3, in) + 0.0012 * sid + 0.0008 * st + 0.0009 * l + 0.00016 * g;
     for (out.color, out.roughness, layers, splinters.id, veins, folds, rust, cracks, grain) |*c, *r, l, sid, v, f, u, crack, g| {
-        c.* = mix(.{ 0.012, 0.012, 0.009 }, .{ 0.047, 0.045, 0.032 }, 0.5 + 0.22 * l + 0.35 * (sid - 0.5));
+        c.* = mix(.{ 0.022, 0.021, 0.016 }, .{ 0.084, 0.079, 0.059 }, 0.5 + 0.22 * l + 0.35 * (sid - 0.5));
         c.* = mix(c.*, .{ 0.26, 0.25, 0.22 }, 0.7 * smooth(0.10, 0.03, @abs(v - 0.9)) * smooth(0.3, 1.2, f));
         c.* = mix(c.*, .{ 0.085, 0.042, 0.018 }, 0.6 * smooth(0.9, 2, u + 0.9 * crack));
         c.* = shade(c.*, 1 + 0.16 * g);

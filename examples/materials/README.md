@@ -29,7 +29,7 @@ Keys 1 to 6 pick what to look at, the last the material as ground, the arrows go
 | `creek_mud` | dry and crack a surface where it is high, and wet it where it is low |
 | `lichen_rock`, `lichen_rock_dark` | split rock along its layers and grow lichens on it |
 | `lichen_ledge` | break it into sheets, and let lichen grow in crumbs |
-| `packed_snow` | lay thin slabs with sharp edges over each other |
+| `packed_snow` | dent it all over, and lay a slab with a soft edge here and there |
 | `spruce_bark`, `rotten_wood` | overlap lifted scales, and crack one surface out of another |
 | `wire_mesh` | cut holes, in metal |
 | `varnished_wood` | lay a herringbone, under a tinted coat |

@@ -20,11 +20,11 @@ pub fn make(m: material.Maker) !material.Surface {
         .{ .count = 16000, .long = .{ 0.018, 0.045 }, .age = .{ 0.4, 0.9 }, .torn = 1, .drape = 0.6, .curl = 0.7 },
         .{ .count = 12000, .long = .{ 0.030, 0.060 }, .age = .{ 0.2, 0.7 }, .torn = 0.7, .drape = 0.5 },
         .{ .count = 15000, .long = .{ 0.030, 0.066 }, .age = .{ 0, 0.45 }, .torn = 0.45, .drape = 0.45, .twigs = 160 },
-        .{ .count = 420, .long = .{ 0.050, 0.095 }, .age = .{ 0, 0.2 }, .torn = 0.2, .drape = 0.35, .twigs = 12, .curl = 1.1, .colors = .{ .{ 0.265, 0.178, 0.122 }, .{ 0.165, 0.104, 0.070 } } },
+        .{ .count = 620, .long = .{ 0.050, 0.095 }, .age = .{ 0, 0.2 }, .torn = 0.2, .drape = 0.35, .twigs = 12, .curl = 1.1, .colors = .{ .{ 0.320, 0.222, 0.158 }, .{ 0.190, 0.124, 0.086 } } },
     }, 1);
     // Rain and their own weight laid them down.
     const broad = try m.blur(out.height, 0.026);
-    for (out.height, broad) |*h, b| h.* = 0.72 * (h.* - 0.88 * b);
+    for (out.height, broad) |*h, b| h.* = 0.84 * (h.* - 0.88 * b);
     // Little light gets down between them, and dust and rot stay there.
     const open = try m.openness(out.height, 0.012);
     for (out.color, open) |*c, o| c.* = shade(c.*, 0.58 + 0.42 * smooth(0.25, 0.85, o));
@@ -38,7 +38,7 @@ pub fn soil(m: material.Maker) !material.Surface {
     const out = try m.surface();
     for (out.height, out.color, out.roughness, swell, crumb) |*h, *c, *r, s, g| {
         h.* = 0.010 * s + 0.0014 * g;
-        c.* = shade(.{ 0.078, 0.050, 0.034 }, 1 + 0.25 * g);
+        c.* = shade(.{ 0.086, 0.057, 0.040 }, 1 + 0.25 * g);
         r.* = 0.92;
     }
     return out;
@@ -61,7 +61,7 @@ pub const Falls = struct {
     /// The chance of each kind: lobed as an oak's, oval as a beech's, with fingers as a maple's.
     kinds: [3]f32 = .{ 0.84, 0.08, 0.08 },
     /// Dry from the palest to the darkest, for `age` 0; the old go black.
-    colors: [2]Color = .{ .{ 0.212, 0.135, 0.092 }, .{ 0.143, 0.088, 0.060 } },
+    colors: [2]Color = .{ .{ 0.246, 0.162, 0.114 }, .{ 0.158, 0.101, 0.071 } },
 };
 
 const Kind = enum { oak, beech, maple, twig };
