@@ -7,7 +7,7 @@ const material = @import("material");
 
 pub const materials = .{
     .bit = plant.Leaf(.{ .long = 0.02, .texels = 512, .wide = 0.75, .widest = 0.5, .foot = 0.35, .tip = 0.4, .stalk = 0, .teeth = 3, .bite = 0.35, .veins = 3, .curl = 0.7, .roll = -0.4, .fold = 0.1, .wave = 0.06, .stray = 2, .rows = 2, .across = 2, .roughness = 0.5, .through = plant.dead, .tones = &.{
-        .{ .young = .{ 0.46, 0.41, 0.34 }, .old = .{ 0.58, 0.54, 0.47 }, .vein = .{ 0.40, 0.33, 0.25 }, .edge = .{ 0.30, 0.22, 0.14 }, .dry = 0.03, .spots = 0.3 },
+        .{ .young = .{ 0.54, 0.50, 0.44 }, .old = .{ 0.62, 0.59, 0.54 }, .vein = .{ 0.40, 0.33, 0.25 }, .edge = .{ 0.30, 0.22, 0.14 }, .dry = 0.03, .spots = 0.3 },
         .{ .young = .{ 0.38, 0.31, 0.22 }, .old = .{ 0.48, 0.42, 0.33 }, .vein = .{ 0.30, 0.23, 0.15 }, .edge = .{ 0.22, 0.15, 0.08 }, .dry = 0.03, .spots = 0.5 },
         .{ .young = .{ 0.17, 0.10, 0.05 }, .old = .{ 0.25, 0.16, 0.085 }, .vein = .{ 0.13, 0.08, 0.04 }, .edge = .{ 0.08, 0.05, 0.025 }, .dry = 0.05, .spots = 0.6 },
         .{ .young = .{ 0.07, 0.042, 0.024 }, .old = .{ 0.11, 0.065, 0.035 }, .vein = .{ 0.05, 0.03, 0.02 }, .edge = .{ 0.035, 0.022, 0.014 }, .dry = 0.05, .spots = 0.6 },
@@ -16,7 +16,7 @@ pub const materials = .{
 };
 
 pub fn make(p: *plant.Plant) !void {
-    for (0..85) |i| {
+    for (0..170) |i| {
         const turn = p.between(0, std.math.tau);
         const out = plant.V{ @cos(turn), 0, @sin(turn) } * plant.splat(0.55 * @sqrt(p.random.float(f32)));
         const first = p.mesh.positions.items.len;

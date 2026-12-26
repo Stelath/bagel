@@ -41,10 +41,13 @@ pub fn grow(p: *plant.Plant, first: usize, where: Where) !void {
     }
     for (try p.over("cushion", .{ .apart = where.apart, .up = -0.5 })) |s| {
         // On the cushion's side `way` leans off its bearer's, but by little.
-        if (moss.thick(s.at, s.way) < 0.001) continue;
-        const long = p.between(0.006, 0.014) * (where.apart / Where.close);
+        const thrives, _ = moss.thrives(s.at, s.way);
+        // Round the cushion they stand ever further apart, straight out of what bears it.
+        const ring = material.smooth(-0.6, 0.05, thrives);
+        if (p.random.float(f32) > ring * ring) continue;
+        const long = p.between(0.006, 0.014) * (where.apart / Where.close) * (0.5 + 0.5 * ring);
         const way = s.way + p.stray(0.6) + V{ 0, 0.25, 0 };
-        const from = s.at - s.way * plant.splat(0.003);
+        const from = s.at + s.way * plant.splat(moss.sunk(thrives) - 0.003);
         try p.leaf("shoot", from, way, s.out, long);
         try p.leaf("shoot", from, way, plant.cross(s.way, s.out), long);
     }
@@ -68,14 +71,23 @@ const Moss = struct {
 
     /// Metres it stands above what bears it at `q`, whose side there faces `out`: less than 0 where none grows.
     fn thick(m: Moss, q: V, out: V) f32 {
+        const well, const lumps = m.thrives(q, out);
+        return m.where.thick * material.smooth(0, 0.7, well) * lumps - m.sunk(well);
+    }
+
+    fn sunk(m: Moss, well: f32) f32 {
+        return m.where.under * material.smooth(0.08, -0.05, well);
+    }
+
+    /// How well it does there, from 0 on so well that it makes a cushion, and how lumpy that is, about 1.
+    fn thrives(m: Moss, q: V, out: V) struct { f32, f32 } {
         const a = q * plant.splat(7) + m.phase;
         const b = q * plant.splat(31) + m.phase;
         const c = q * plant.splat(110) + m.phase;
         const patch = @sin(a[0] + 1.3 * @sin(a[2])) + @sin(1.2 * a[2] + @sin(a[1] + a[0]));
         const hump = @sin(b[0] + 1.1 * @sin(b[2])) * @sin(1.1 * b[2] + 0.9 * @sin(b[1] + 0.7 * b[0]));
         const fray = @sin(c[0] + 1.4 * @sin(c[1])) * @sin(1.1 * c[2] + 1.2 * @sin(0.8 * c[0]));
-        const thrives = 0.8 * out[1] + 0.32 * patch + 0.2 * hump + 0.09 * fray + m.where.wet - 2 * material.smooth(0.4 * m.where.top, m.where.top, q[1]);
-        return m.where.thick * material.smooth(0, 0.7, thrives) * (0.8 + 0.35 * hump + 0.08 * fray) - m.where.under * material.smooth(0.08, -0.05, thrives);
+        return .{ 0.8 * out[1] + 0.32 * patch + 0.2 * hump + 0.09 * fray + m.where.wet - 2 * material.smooth(0.4 * m.where.top, m.where.top, q[1]), 0.8 + 0.35 * hump + 0.08 * fray };
     }
 };
 

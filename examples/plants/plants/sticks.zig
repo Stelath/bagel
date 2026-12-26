@@ -4,7 +4,7 @@ const std = @import("std");
 const plant = @import("plant");
 
 pub const materials = .{
-    .dead = plant.Bark(.{ .size = .{ 0.1, 0.2 }, .texels = 512, .ridge = .{ 0.006, 0.03 }, .deep = 0.0003, .plate = .{ 0.005, 0.012 }, .lift = 0.0003, .furrow = .{ 0.040, 0.028, 0.020 }, .side = .{ 0.10, 0.075, 0.053 }, .crest = .{ 0.17, 0.14, 0.108 }, .algae = 0.35, .lichen = 0.4 }),
+    .dead = plant.Bark(.{ .size = .{ 0.1, 0.2 }, .texels = 512, .ridge = .{ 0.006, 0.03 }, .deep = 0.0003, .plate = .{ 0.005, 0.012 }, .lift = 0.0003, .furrow = .{ 0.032, 0.022, 0.015 }, .side = .{ 0.080, 0.060, 0.040 }, .crest = .{ 0.136, 0.112, 0.081 }, .algae = 0.35, .lichen = 0.4 }),
 };
 
 pub fn make(p: *plant.Plant) !void {
