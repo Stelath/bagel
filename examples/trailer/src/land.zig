@@ -245,7 +245,7 @@ pub fn dogTrail(s: *Stage) !void {
         .{ .tries = 4, .grows = Wood.sticks, .lies = true },
         .{ .tries = 18, .grows = Wood.litter, .lies = true, .clump = 1.2 },
         .{ .tries = 24, .grows = Wood.crumbs, .lies = true, .clump = 0.8 },
-        .{ .tries = 5, .grows = Wood.green, .clump = 1.7, .scale = .{ 0.3, 0.8 } },
+        .{ .tries = 5, .grows = Wood.green, .clump = 1.7, .scale = .{ 0.35, 0.85 } },
         .{ .tries = 1.4, .grows = Wood.green, .clump = 2.6, .scale = .{ 0.7, 1.3 } },
         .{ .tries = 7, .grows = Wood.straw, .clump = 2, .scale = .{ 0.6, 1.6 } },
     };

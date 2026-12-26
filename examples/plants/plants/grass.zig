@@ -1,4 +1,5 @@
-//! A tuft of meadow grass, some of it dry, with a few heads of seed. `-Dwilt=1` is last year's, bleached and laid over.
+//! A tuft of meadow grass, some of it dry, with a few heads of seed. `-Dwilt=1` is last year's, bleached and laid over,
+//! and `-Dage=2` how it grows in shade: loose, thin and limp.
 
 const plant = @import("plant");
 
@@ -16,12 +17,13 @@ pub const materials = .{
 };
 
 pub fn make(p: *plant.Plant) !void {
-    for (0..150) |i| {
-        const f = @sqrt(@as(f32, @floatFromInt(i)) / 150);
+    const blades: u32 = @intFromFloat(150 / p.age);
+    for (0..blades) |i| {
+        const f = @sqrt(@as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(blades)));
         const turn = plant.golden * @as(f32, @floatFromInt(i));
         const out: plant.V = .{ @cos(turn), 0, @sin(turn) };
-        const at = out * plant.splat(0.07 * f) + p.stray(0.006) * plant.V{ 1, 0, 1 };
-        const way = plant.up + out * plant.splat(0.75 * f + 0.9 * p.wilt) + p.stray(0.14 + 0.25 * p.wilt);
+        const at = out * plant.splat(0.07 * p.age * p.age * f) + p.stray(0.006 * p.age * p.age) * plant.V{ 1, 0, 1 };
+        const way = plant.up + out * plant.splat(0.75 * f + 0.9 * p.wilt) + p.stray(0.14 * p.age * p.age + 0.25 * p.wilt);
         try p.leaf("blade", at - plant.V{ 0, 0.01, 0 }, way, plant.up * plant.splat(0.5) - out + p.stray(0.3), p.between(0.2, 0.46));
     }
     for (0..7) |_| {

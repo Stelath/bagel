@@ -74,5 +74,5 @@ pub fn make(p: *plant.Plant) !void {
     if (p.age <= 1.2) return;
     const first = p.mesh.positions.items.len;
     try p.wood("cushion", moss.foot(trunk, 2.6));
-    try moss.grow(p, first, .{ .apart = 0.007, .wet = 0.3, .top = 2.2, .under = 0.008, .thick = 0.011 });
+    try moss.grow(p, first, .{ .apart = 0.007, .wet = 0.12, .top = 2, .under = 0.008, .thick = 0.011 });
 }

@@ -100,7 +100,7 @@ const wood = [_]struct { []const u8, []const u8, bagel.Life }{
     .{ "sticks", "sticks", .{} },
     .{ "litter", "litter", .{} },
     .{ "crumbs", "crumbs", .{} },
-    .{ "grass", "grass", .{ .wilt = 0.04 } },
+    .{ "grass", "grass", .{ .age = 2 } },
     .{ "grass_dead", "grass", .{ .seed = 2, .wilt = 0.95 } },
 };
 
