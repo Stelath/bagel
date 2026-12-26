@@ -338,7 +338,7 @@ const Cut = struct {
                 continue;
             }
             const step = (far - 1) / slope;
-            z = if (z - step < -high) high else z - step;
+            z = if (z - step < -high) high else @min(z - step, high);
             if (@abs(step) * space.length(c.egg[2]) < 1e-3) return z;
         }
         return null;
@@ -370,4 +370,32 @@ fn solve(a0: [3][3]f64, c0: [3]f64) [3]f32 {
 fn texelAt(m: Maker, x: i64, y: i64) usize {
     const side: i64 = @intCast(m.side);
     return @intCast(@mod(y, side) * side + @mod(x, side));
+}
+
+test "a stone comes to rest on the ground, whole across the tile's edge, and nothing stands up from its face" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const m: Maker = .{ .gpa = arena.allocator(), .side = 64, .size = .{ 0.25, 0.25 } };
+    var random: std.Random.DefaultPrng = .init(3);
+    const r = random.random();
+    for (0..3000) |k| {
+        const p: Pile = try .init(m, try m.field());
+        defer _ = arena.reset(.retain_capacity);
+        var pile = p;
+        const half: V = .{ 0.05, 0.05 * (0.4 + 0.6 * r.float(f32)), 0.05 * (0.2 + 0.6 * r.float(f32)) };
+        try std.testing.expectEqual(0, (try pile.stone(.{ .half = half, .worn = r.float(f32), .lumps = 0, .seed = @intCast(k) }, .{ .at = .{ 0, 0.01 }, .turn = 6 * r.float(f32), .sunk = 0 })).?);
+        var most: f32 = 0;
+        var seen: usize = 0;
+        for (p.height, p.piece, p.on) |h, id, on| {
+            if (id == Pile.none) continue;
+            seen += 1;
+            most = @max(most, h);
+            try std.testing.expect(@abs(on[0]) < 1.3 * half[0] and @abs(on[1]) < 1.3 * half[0] and @abs(on[2]) < 1.3 * half[0]);
+        }
+        const area = @as(f32, @floatFromInt(seen)) / (64 * 64) * 0.0625 / (std.math.pi * half[0] * half[1]);
+        errdefer std.debug.print("{d} {d} {d} {any}\n", .{ k, most, area, half });
+        try std.testing.expect(most > 1.2 * half[2] and most < 2.6 * half[0] and area > 0.5 and area < 1.5);
+        // On both sides of the edge.
+        try std.testing.expect(p.piece[2 * 64 + 1] == 0 and p.piece[2 * 64 + 62] == 0);
+    }
 }

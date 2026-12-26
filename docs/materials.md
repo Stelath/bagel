@@ -39,7 +39,7 @@ A field is one number for each texel, so anything that looks at one texel at a t
 | `drip` | Runs a field down the tile, as rust and water do. |
 | `sample` | A field between its texels, for a mesh shaped by a material's height. |
 | `layer` | One material over another by a mask; either can be another file's. |
-| `crust`, `moss` | Grow lichens or cushions of moss on a surface that is there: rock, bark, roofs, soil. |
+| `crust`, `crumbs`, `moss` | Grow lichens, as skins or in crumbs and heaps, or cushions of moss on a surface that is there: rock, bark, roofs, soil. |
 
 `smooth`, `mix`, `lerp`, `ramp` and `shade` are the usual helpers for one texel. A surface can also have `metal` (1 where it is bare metal) and `opacity` (cut out below a half, for leaves and wire).
 

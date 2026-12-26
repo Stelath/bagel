@@ -16,16 +16,15 @@ pub const finish: material.Finish = .{ .vary = 1.2, .specular = 0.7 };
 pub fn make(m: material.Maker) !material.Surface {
     const out = try bed(m);
     try stones(m, out, &.{
-        .{ .count = 14, .long = .{ 0.13, 0.32 }, .sunk = 1.1 },
-        .{ .count = 150, .long = .{ 0.07, 0.14 }, .sunk = 0.8 },
-        .{ .count = 1500, .long = .{ 0.032, 0.075 }, .sunk = 0.6 },
-        .{ .count = 9000, .long = .{ 0.014, 0.034 }, .sunk = 0.4, .perch = 0.03 },
-        .{ .count = 50000, .long = .{ 0.006, 0.015 }, .sunk = 0.3, .perch = 0.012 },
-        .{ .count = 120000, .long = .{ 0.0028, 0.0065 }, .sunk = 0.3, .perch = 0.004 },
-        .{ .count = 260, .long = .{ 0.022, 0.08 }, .sunk = 0.2, .perch = 0.3 },
-        .{ .count = 3000, .long = .{ 0.007, 0.022 }, .sunk = 0.2, .perch = 0.02 },
+        .{ .count = 34, .long = .{ 0.13, 0.27 }, .sunk = 1.0, .worn = .{ 0.45, 0.95 } },
+        .{ .count = 330, .long = .{ 0.070, 0.145 }, .sunk = 0.85, .worn = .{ 0.35, 0.95 }, .perch = 0.08 },
+        .{ .count = 1000, .long = .{ 0.034, 0.075 }, .sunk = 0.65, .worn = .{ 0.25, 0.95 }, .perch = 0.05 },
+        .{ .count = 6000, .long = .{ 0.016, 0.036 }, .sunk = 0.45, .worn = .{ 0.15, 0.9 }, .perch = 0.01 },
+        .{ .count = 26000, .long = .{ 0.007, 0.017 }, .sunk = 0.3, .perch = 0.002 },
+        .{ .count = 70000, .long = .{ 0.0028, 0.0070 }, .sunk = 0.3, .perch = 0.0005 },
+        .{ .count = 150, .long = .{ 0.030, 0.085 }, .sunk = 0.25, .worn = .{ 0.2, 0.9 }, .perch = 0.4 },
     }, 1);
-    try silt(m, out, 0.5);
+    try silt(m, out, 0.3);
     return out;
 }
 
@@ -80,7 +79,7 @@ pub fn stones(m: material.Maker, out: material.Surface, ranges: []const Range, s
         if (try pile.stone(.{
             .half = .{ half, half * wide, half * wide * (flat + 0.35 * r.float(f32)) },
             .worn = s.worn[0] + (s.worn[1] - s.worn[0]) * round,
-            .lumps = if (long > 0.008) 0.04 + 0.14 * r.float(f32) else 0,
+            .lumps = if (long > 0.008) 0.03 + 0.11 * r.float(f32) * (1.2 - round) else 0,
             .lump = @max(0.45 * long, 0.004),
             .octaves = if (long > 0.03) 5 else if (long > 0.012) 3 else 1,
             .seed = r.int(u32),
@@ -119,7 +118,7 @@ fn describe(r: std.Random, rock: Rock, long: f32) Stone {
         .rock = rock,
         .light = pair[0] * cast,
         .dark = pair[1] * cast,
-        .tone = @exp(0.24 * r.floatNorm(f32)),
+        .tone = @exp(0.33 * r.floatNorm(f32) - 0.10),
         .way = space.unit(.{ r.floatNorm(f32), r.floatNorm(f32), 1.5 * r.floatNorm(f32) }),
         .vein = if (r.float(f32) < 0.16) (2 * r.float(f32) - 1) * 0.25 * long else 9,
         .stain = r.float(f32),
@@ -141,7 +140,7 @@ fn paint(s: Stone, on: space.V, id: u32) Look {
     var rough: f32 = 0.80;
     // It is worn as a field of small pits, deeper on a coarse stone.
     const coarse = 0.4 + 1.2 * @mod(s.stain * 13, 1);
-    var high: f32 = coarse * (0.00004 * speck + 0.00009 * fine + 0.00012 * mid) - 0.0005 * coarse * smooth(0.55, 1.0, space.noise(q * space.splat(210), 32)) * smooth(-0.1, 0.6, slow);
+    var high: f32 = coarse * (0.00004 * speck + 0.00009 * fine + 0.00008 * mid) - 0.0004 * coarse * smooth(0.55, 1.0, space.noise(q * space.splat(210), 32)) * smooth(-0.1, 0.6, slow);
     switch (s.rock) {
         .granite => {
             // Crystals two or three millimetres across: feldspar, grey quartz and black mica.

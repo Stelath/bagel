@@ -5,6 +5,7 @@ const std = @import("std");
 const Maker = @import("maker.zig").Maker;
 const Field = @import("maker.zig").Field;
 const lerp = std.math.lerp;
+const space = @import("space.zig");
 
 /// Linear red, green and blue: the share of light given back, 0 to 1. Bark is about 0.1, snow 0.9.
 pub const Color = @Vector(3, f32);
@@ -88,9 +89,10 @@ pub fn images(m: Maker, s: Surface) !Images {
     for (0..m.side) |y| for (0..m.side) |x| {
         const i = y * m.side + x;
         const row = y * m.side;
-        const right = s.height[row + (x + 1) % m.side] - s.height[row + (x + m.side - 1) % m.side];
-        const up = s.height[(y + m.side - 1) % m.side * m.side + x] - s.height[(y + 1) % m.side * m.side + x];
-        const slope = Color{ -right / (2 * texel[0]), -up / (2 * texel[1]), 1 };
+        const h = s.height[i];
+        const right = slopeOf(h - s.height[row + (x + m.side - 1) % m.side], s.height[row + (x + 1) % m.side] - h, texel[0]);
+        const up = slopeOf(h - s.height[(y + 1) % m.side * m.side + x], s.height[(y + m.side - 1) % m.side * m.side + x] - h, texel[1]);
+        const slope = Color{ -right, -up, 1 };
         const normal = slope / @as(Color, @splat(@sqrt(@reduce(.Add, slope * slope))));
         inline for (0..3) |c| {
             out.color[i * 4 + c] = byte(srgb(s.color[i][c]));
@@ -102,6 +104,17 @@ pub fn images(m: Maker, s: Surface) !Images {
         if (s.opacity) |o| out.color[i * 4 + 3] = byte(o[i]);
     };
     return out;
+}
+
+/// The slope between two steps of a `texel` each. Where one of them falls off an edge, it is the other's: the rim of a stone is
+/// not turned towards its side.
+fn slopeOf(before: f32, after: f32, texel: f32) f32 {
+    const a = before / texel;
+    const b = after / texel;
+    const less = if (@abs(a) < @abs(b)) a else b;
+    // Down in a crack both are steep, and it faces up.
+    const edge = space.smooth(1.5, 4, @abs(a - b)) * space.smooth(0.5, 0.25, @abs(less) / @max(@abs(a - b + less), 1e-6));
+    return lerp(0.5 * (a + b), less, edge);
 }
 
 fn byte(x: f32) u8 {

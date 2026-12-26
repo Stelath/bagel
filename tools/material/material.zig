@@ -30,6 +30,7 @@ pub const Spot = patterns.Spot;
 pub const PatchShape = patterns.PatchShape;
 pub const Patches = patterns.Patches;
 pub const Crust = growths.Crust;
+pub const Crumbs = growths.Crumbs;
 pub const Moss = growths.Moss;
 pub const Color = surfaces.Color;
 pub const Surface = surfaces.Surface;
@@ -89,6 +90,7 @@ fn expectTiles(f: Field, side: usize) !void {
 
 test {
     _ = space;
+    _ = @import("pile.zig");
 }
 
 test "every pattern repeats with the tile, whatever its shape and theirs" {

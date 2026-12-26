@@ -11,10 +11,11 @@ pub fn main(init: std.process.Init) !void {
     const arena = init.arena.allocator();
     const args = try init.minimal.args.toSlice(arena);
     if (args.len != 3) return error.Usage;
-    const about: baked.Made = .{ .size = recipe.size, .finish = if (@hasDecl(recipe, "finish")) recipe.finish else .{} };
+    var about: baked.Made = .{ .size = recipe.size, .finish = if (@hasDecl(recipe, "finish")) recipe.finish else .{} };
     if (!about.finish.valid()) return error.InvalidFinish;
     const m: material.Maker = .{ .gpa = arena, .side = try std.fmt.parseInt(u32, args[1], 10), .size = recipe.size };
     const made = try material.images(m, try recipe.make(m));
+    about.relief = made.relief;
     var dir = try std.Io.Dir.cwd().createDirPathOpen(init.io, args[2], .{});
     defer dir.close(init.io);
     try dir.writeFile(init.io, .{ .sub_path = "height.png", .data = try material.png16(arena, made.height) });

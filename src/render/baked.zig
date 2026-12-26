@@ -129,6 +129,8 @@ pub const Made = struct {
     /// Metres one tile covers, across and down.
     size: [2]f32,
     finish: Finish = .{},
+    /// Metres from the lowest of its height.png to the highest.
+    relief: f32 = 0,
 };
 
 /// 156 bytes. Texture indices refer to the blob's textures, or are `no_texture`.

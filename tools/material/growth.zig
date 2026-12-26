@@ -81,6 +81,53 @@ pub fn crust(made: Maker, on: Surface, c: Crust) !void {
     }
 }
 
+/// Lichen that never closes to a skin: crumbs of it, single at its edges, run together and heaped where it thrives.
+pub const Crumbs = struct {
+    /// The share of each place it covers, 0 to 1.
+    where: Field,
+    /// Metres across the largest heaps and one crumb, and how far the heaps stand up.
+    heap: f32 = 0.05,
+    grain: f32 = 0.0025,
+    rise: f32 = 0.003,
+    /// From the darkest to the lightest.
+    colors: [2]Color,
+    seed: u32,
+};
+
+pub fn crumbs(made: Maker, on: Surface, c: Crumbs) !void {
+    var scratch: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+    defer scratch.deinit();
+    var m = made;
+    m.gpa = scratch.allocator();
+
+    const octaves: u32 = @intFromFloat(@ceil(@log2(c.heap / c.grain)) + 1);
+    const thrives = try m.ranked(try m.noise(.{ .size = .{ c.heap, 0.8 * c.heap }, .seed = c.seed +% 1, .octaves = octaves, .gain = 0.74 }));
+    const lump = try m.noise(.{ .size = .{ 3 * c.grain, 3 * c.grain }, .seed = c.seed +% 2, .octaves = 4, .gain = 0.7 });
+    const other = try m.noise(.{ .size = .{ 3 * c.grain, 3 * c.grain }, .seed = c.seed +% 3, .octaves = 4, .gain = 0.7 });
+    const tone = try m.noise(.{ .size = .{ 2 * c.heap, 2 * c.heap }, .seed = c.seed +% 4, .octaves = 5, .gain = 0.6 });
+    const bend: kit.Bend = .{ .x = try m.scale(lump, 0.22 * c.grain), .y = try m.scale(other, 0.22 * c.grain) };
+    const large = try m.cells(.{ .size = .{ 1.6 * c.grain, 1.5 * c.grain }, .seed = c.seed +% 5, .bend = bend });
+    const small = try m.cells(.{ .size = .{ 0.7 * c.grain, 0.7 * c.grain }, .seed = c.seed +% 6, .bend = bend });
+    const bed = try m.blur(on.height, 0.5 * c.grain);
+    for (thrives, c.where, lump, tone, large.inside, large.id, small.inside, small.id, bed, 0..) |rank, where, l, t, inside, id, si, sid, under, i| {
+        // How far within it a place is, a whole crumb being there or not.
+        const within = rank - 1 + where + 0.30 * (id - 0.5) * smooth(0, 0.15, where);
+        if (within <= 0) continue;
+        const thick = smooth(0, 0.45, within);
+        const crumb = smooth(0.30 * (1 - smooth(0, 0.10, within)) - 0.25 * smooth(0, 0.2, within), 0.55, inside + 0.10 * l);
+        const cover = smooth(0.02, 0.16, crumb);
+        if (cover == 0) continue;
+        const dome = @sqrt(crumb);
+        const fine = @sqrt(smooth(0, 0.6, si)) * (0.4 + sid);
+        const high = c.rise * (1.0 * thick + 0.28 * dome * (0.4 + 0.9 * id) + 0.09 * fine + 0.10 * l);
+        on.height[i] = kit.lerp(on.height[i], @max(on.height[i], under) + high, cover);
+        const light = std.math.clamp(0.42 + 0.22 * t + 0.30 * (id - 0.5) + 0.25 * thick + 0.10 * l, 0, 1.15);
+        const color = shade(mix(c.colors[0], c.colors[1], light), (0.68 + 0.32 * smooth(0, 0.8, crumb)) * (0.84 + 0.20 * fine));
+        on.color[i] = mix(on.color[i], color, cover);
+        on.roughness[i] = kit.lerp(on.roughness[i], 0.90, cover);
+    }
+}
+
 /// Cushions of moss.
 pub const Moss = struct {
     /// The chance, 0 to 1, that a cushion settles there.
