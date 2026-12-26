@@ -299,7 +299,8 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     }
     hfloat3 mean = m1 * hfloat(1.0 / 9.0);
     hfloat3 sigma = sqrt(max(m2 * hfloat(1.0 / 9.0) - mean * mean, hfloat3(0)));
-    hfloat3 result = current;
+    // What something moving off has just uncovered has no history: its neighbours' mean, or one sample that met the sky shines.
+    hfloat3 result = taa.valid == 0 ? current : mean;
     float age = 1;
     float4 last = mul(taa.reproject, float4(uv.x * 2 - 1, 1 - uv.y * 2, nearest, 1));
     float leafMotion = 0;
