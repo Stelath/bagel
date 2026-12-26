@@ -65,7 +65,8 @@ float lumps(float3 q,float size,float tall,float up=0) {
 float stream(float3 q) {
     float left=0.12*(b.pool.z-fallen(q));
     float4 wide=rough(noise,wrap,float2(q.x/8.3,left));
-    return 0.45*wide.x+0.55*rough(noise,wrap,float2(q.x/3.3+2*wide.y,1.7*left+40)).y;
+    float strands=0.4*wide.x+0.45*rough(noise,wrap,float2(q.x/3.3+2*wide.y,1.7*left+40)).y+0.3*shown(0.9)*rough(noise,wrap,float2(q.x/1.3+wide.z,2.3*left+80)).x;
+    return clamp(2*strands,-0.5,0.5);
 }
 
 /// How far out of the hollows the water at `q` is, 0 to 1: lumps on lumps, and the strands it is torn into as it falls, each
@@ -73,9 +74,9 @@ float stream(float3 q) {
 /// water is as thick from far off as from near.
 float raised(float3 q) {
     float left=b.pool.z-fallen(q);
-    float sum=0.30*(lumps(q,9.7,1.6)-0.5);
+    float sum=0.12*(lumps(q,9.7,1.6)-0.5);
     float much=shown(1.3);
-    if(much>0) sum+=0.26*much*(lumps(q,3.9,1.6)-0.5);
+    if(much>0) sum+=0.15*much*(lumps(q,3.9,2)-0.5);
     much=shown(0.5);
     if(much>0) {
         // Clumps with a crisp top that trail off below, where the air takes from them.
@@ -88,7 +89,7 @@ float raised(float3 q) {
     // Threads, which the shutter leaves standing where all else runs together along the fall.
     much=shown(0.06);
     if(much>0) sum+=much*(0.04*(lumps(q,0.18,3)-0.5)+0.02*rough(noise,wrap,float2(q.x/0.07,left*4.1+19)).x);
-    return saturate(0.55+1.5*sum+0.7*stream(q));
+    return saturate(0.55+1.5*sum+0.8*stream(q));
 }
 
 /// How far its lumps push the water's surface out, metres.

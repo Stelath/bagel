@@ -76,7 +76,7 @@ float3 pool(float3 p,float3 ray) {
     float2 dx=bentSun(q+float2(0.12,0))-origin;
     float2 dy=bentSun(q+float2(0,0.12))-origin;
     float caustic=min(2,0.0144/max(0.002,abs(dx.x*dy.y-dx.y*dy.x)));
-    float3 clear=float3(0.03,0.105,0.142)*(0.86+0.27*caustic)*sky.sun_illuminance.rgb/PI;
+    float3 clear=float3(0.017,0.048,0.062)*(0.86+0.27*caustic)*sky.sun_illuminance.rgb/PI;
     float gas=0;
     [unroll] for(int layer=0;layer<4;layer++) {
         float3 uv=airUv(b,p-float3(0,(layer+0.5)*b.grid.z,0));

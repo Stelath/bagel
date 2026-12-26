@@ -45,8 +45,8 @@ float3 corner(Basin b) {
 float3 airUv(Basin b, float3 p) {
     return (p-corner(b))/(b.grid.z*float3(BOX));
 }
-/// What a place in the spray is moved by each second to stay with its billows: they rise, and the wind takes them along.
-float3 drifting(Basin b) { return float3(-0.2*b.arc.z,-1.8,-0.2*b.arc.w); }
+/// What a place in the spray is moved by each second to stay with its billows: they sink, and the wind takes them along.
+float3 drifting(Basin b) { return float3(-0.2*b.arc.z,2.6,-0.2*b.arc.w); }
 float4 rough(Texture2D<float4> noise, SamplerState wrap, float2 q) {
     float2 f = frac(q);
     return noise.SampleLevel(wrap,(floor(q)+f*f*(3-2*f)+0.5)/256,0)-0.5;

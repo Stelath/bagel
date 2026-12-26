@@ -27,9 +27,9 @@ float spray(float3 p,float3 drift) {
     float wisps=held.y<0.01 ? 0 : 0.75*held.y*saturate(2.8*billow(q*float3(1,0.35,1)/21)-0.75);
     float body=saturate(2.6*held.x);
     if(body<0.01) return wisps;
-    float lumps=0.42*billow(q/97)+0.27*billow(q.zxy/37)+0.19*billow(q.yzx/14)+0.12*billow(q/5.7);
+    float lumps=0.56*billow(q/67)+0.29*billow(q.zxy/29)+0.11*billow(q.yzx/11)+0.04*billow(q/4.3);
     // Rolls in a haze that thins out far beyond them.
-    return wisps+lerp(body*body,saturate((body-1.2*(1-lumps))/0.4),0.95);
+    return wisps+lerp(body*body,smoothstep(0,0.85,body-1.05*(1-lumps)),0.95);
 }
 
 [shader("compute")]
@@ -67,16 +67,17 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         float4 data=light.SampleLevel(linearClamp,airUv(b,p),0);
         // Its own billows dim the sun first, then the bank as the grid has it.
         float behind=spray(p+13*b.sun.xyz,drift);
-        float shade=THICK*(2*here+6*spray(p+4*b.sun.xyz,drift)+11*behind+0.9*data.y+12*(1-data.z));
+        float beside=spray(p+4*b.sun.xyz,drift);
+        float shade=THICK*(2*here+6*beside+11*behind+0.9*data.y+12*(1-data.z));
         // The first throws keep to the sun's way. Spray takes next to nothing of the light it throws on, so that much of it
         // comes through a deep bank, from everywhere: that the grid has (shaders/cascadebounce.slang).
         float2 many=glow.SampleLevel(linearClamp,airUv(b,p),0).xy;
         float3 lit=sunlight*(0.25*dot(phase,float3(1,0.7,0.5)*exp(-shade*float3(1,0.35,0.12)))+many.x)+open*many.y;
         // However often it was thrown, more light leaves a billow on the sun's side. The nearer the falling water, the more of
         // its light came through that.
-        // What reaches its hollows has come through water and from the blue above.
-        lit*=lerp(float3(0.72,0.94,1.02),1,exp(-0.35*shade));
-        lit*=lerp(0.65,1.35,saturate(0.5+1.5*(here-behind)))*lerp(1,b.foam.rgb,exp(-0.06*max(0,lipAt(b,alongRim(b,p.xz-b.rim.xy))-b.grid.y*b.pool.y-length(p.xz-b.rim.xy))));
+        // A hollow gets its light from the few sides that are open, much of it off water, and so does the foot of the bank.
+        float open_=exp(-0.8*beside-0.9*behind-0.9*spray(p+float3(0,8,0),drift));
+        lit*=lerp(0.55,1.3,open_)*lerp(float3(0.8,0.98,1.03),1,saturate(2*open_))*lerp(float3(0.52,0.68,0.72),1.2,smoothstep(0.35,1,data.z))*lerp(1,b.foam.rgb,exp(-0.15*max(0,lipAt(b,alongRim(b,p.xz-b.rim.xy))-b.grid.y*b.pool.y-length(p.xz-b.rim.xy))));
         float alpha=1-exp(-THICK*here*step);
         total+=tr*alpha*lit;
         seen+=tr*alpha*distance;
