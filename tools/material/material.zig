@@ -36,10 +36,14 @@ pub const Surface = surfaces.Surface;
 pub const Images = surfaces.Images;
 pub const images = surfaces.images;
 pub const png = surfaces.png;
+pub const png16 = surfaces.png16;
 /// Vectors, and noise in space for a mesh whose images are its own and do not tile.
 pub const space = @import("space.zig");
 /// A mesh from code to wear materials.
 pub const Mesh = @import("mesh.zig").Mesh;
+pub const Pile = @import("pile.zig").Pile;
+pub const Body = @import("pile.zig").Body;
+pub const Fall = @import("pile.zig").Fall;
 /// A clear coat, fuzz, light under the surface or of its own: what lies on a material besides its textures.
 pub const Finish = @import("baked").Finish;
 

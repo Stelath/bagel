@@ -17,7 +17,8 @@ pub fn main(init: std.process.Init) !void {
     const made = try material.images(m, try recipe.make(m));
     var dir = try std.Io.Dir.cwd().createDirPathOpen(init.io, args[2], .{});
     defer dir.close(init.io);
-    inline for (.{ "color", "normal", "roughness", "height", "metal", "finish" }) |name| {
+    try dir.writeFile(init.io, .{ .sub_path = "height.png", .data = try material.png16(arena, made.height) });
+    inline for (.{ "color", "normal", "roughness", "metal", "finish" }) |name| {
         if (@as(?[]u8, @field(made, name))) |image| try dir.writeFile(init.io, .{ .sub_path = name ++ ".png", .data = try material.png(arena, image) });
     }
     try dir.writeFile(init.io, .{ .sub_path = "material.json", .data = try std.json.Stringify.valueAlloc(arena, about, .{}) });

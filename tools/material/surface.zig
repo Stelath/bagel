@@ -53,7 +53,8 @@ pub const Images = struct {
     normal: []u8,
     /// These are grey.
     roughness: []u8,
-    /// Black at the lowest point, white at the highest, `relief` metres above it.
+    /// Black at the lowest point, white at the highest, `relief` metres above it. One number of 16 bits a texel, for `png16`: 8
+    /// would put steps on whatever it moves.
     height: []u8,
     metal: ?[]u8 = null,
     finish: ?[]u8 = null,
@@ -76,7 +77,8 @@ pub fn images(m: Maker, s: Surface) !Images {
         hi = @max(hi, h);
     }
     var out: Images = .{ .color = undefined, .normal = undefined, .roughness = undefined, .height = undefined, .relief = hi - lo };
-    inline for (.{ "color", "normal", "roughness", "height" }) |name| @field(out, name) = try m.gpa.alloc(u8, n * 4);
+    inline for (.{ "color", "normal", "roughness" }) |name| @field(out, name) = try m.gpa.alloc(u8, n * 4);
+    out.height = try m.gpa.alloc(u8, n * 2);
     inline for (.{ "metal", "finish" }) |name| if (@field(s, name)) |f| {
         const grey = try m.gpa.alloc(u8, n * 4);
         for (f, 0..) |v, i| grey[i * 4 ..][0..4].* = .{ byte(v), byte(v), byte(v), 255 };
@@ -94,9 +96,9 @@ pub fn images(m: Maker, s: Surface) !Images {
             out.color[i * 4 + c] = byte(srgb(s.color[i][c]));
             out.normal[i * 4 + c] = byte(normal[c] * 0.5 + 0.5);
             out.roughness[i * 4 + c] = byte(s.roughness[i]);
-            out.height[i * 4 + c] = byte((s.height[i] - lo) / @max(hi - lo, 1e-9));
         }
-        inline for (.{ "color", "normal", "roughness", "height" }) |name| @field(out, name)[i * 4 + 3] = 255;
+        std.mem.writeInt(u16, out.height[i * 2 ..][0..2], @intFromFloat(@round((s.height[i] - lo) / @max(hi - lo, 1e-9) * 65535)), .big);
+        inline for (.{ "color", "normal", "roughness" }) |name| @field(out, name)[i * 4 + 3] = 255;
         if (s.opacity) |o| out.color[i * 4 + 3] = byte(o[i]);
     };
     return out;
@@ -112,24 +114,34 @@ fn srgb(linear: f32) f32 {
 
 /// A square RGBA image as a PNG file.
 pub fn png(gpa: std.mem.Allocator, rgba: []const u8) ![]const u8 {
-    const side = std.math.sqrt(rgba.len / 4);
+    return write(gpa, rgba, 4, .{ 8, 6 });
+}
+
+/// A square grey image of 16 bits a texel, the high byte first, as a PNG file.
+pub fn png16(gpa: std.mem.Allocator, grey: []const u8) ![]const u8 {
+    return write(gpa, grey, 2, .{ 16, 0 });
+}
+
+/// `kind` is PNG's own: bits to a sample, and which samples there are.
+fn write(gpa: std.mem.Allocator, image: []const u8, bytes: usize, kind: [2]u8) ![]const u8 {
+    const side = std.math.sqrt(image.len / bytes);
     var file: std.Io.Writer.Allocating = .init(gpa);
     const w = &file.writer;
     try w.writeAll("\x89PNG\r\n\x1a\n");
     var header: [13]u8 = undefined;
     std.mem.writeInt(u32, header[0..4], @intCast(side), .big);
     std.mem.writeInt(u32, header[4..8], @intCast(side), .big);
-    header[8..].* = .{ 8, 6, 0, 0, 0 };
+    header[8..].* = .{ kind[0], kind[1], 0, 0, 0 };
     try chunk(w, "IHDR", &header);
     // Each row less the one above it, which packs smaller.
-    var data: std.Io.Writer.Allocating = try .initCapacity(gpa, rgba.len / 2 + 1024);
+    var data: std.Io.Writer.Allocating = try .initCapacity(gpa, image.len / 2 + 1024);
     const window = try gpa.alloc(u8, std.compress.flate.max_window_len);
     var pack: std.compress.flate.Compress = try .init(&data.writer, window, .zlib, .fastest);
-    const row = try gpa.alloc(u8, side * 4 + 1);
+    const row = try gpa.alloc(u8, side * bytes + 1);
     row[0] = 2;
     for (0..side) |y| {
-        const line = rgba[y * side * 4 ..][0 .. side * 4];
-        if (y == 0) @memcpy(row[1..], line) else for (row[1..], line, rgba[(y - 1) * side * 4 ..][0 .. side * 4]) |*r, a, b| {
+        const line = image[y * side * bytes ..][0 .. side * bytes];
+        if (y == 0) @memcpy(row[1..], line) else for (row[1..], line, image[(y - 1) * side * bytes ..][0 .. side * bytes]) |*r, a, b| {
             r.* = a -% b;
         }
         try pack.writer.writeAll(row);

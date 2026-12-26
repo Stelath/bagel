@@ -1,127 +1,212 @@
-//! A river's gravel at low water: stones of many kinds and all sizes, the larger on the smaller, worn round but for where
-//! they broke, with the last flood's silt in the hollows and thinly over all. Dry: the engine wets what is near water.
+//! A river's gravel at low water: stones of many rocks and all sizes, worn round but for a few that broke late, the small in
+//! the gaps of the large, on coarse sand. Dry: the engine wets what is near water.
 
 const std = @import("std");
 const material = @import("material");
+const space = material.space;
 const smooth = material.smooth;
 const mix = material.mix;
 const shade = material.shade;
+const lerp = material.lerp;
+const Color = material.Color;
 
 pub const size = .{ 2, 2 };
 pub const finish: material.Finish = .{ .vary = 1.2, .specular = 0.7 };
 
 pub fn make(m: material.Maker) !material.Surface {
-    const swell = try m.noise(.{ .size = .{ 0.7, 0.7 }, .seed = 1, .octaves = 3 });
-    const across = try m.noise(.{ .size = .{ 0.05, 0.05 }, .seed = 2, .octaves = 4, .gain = 0.55 });
-    const down = try m.noise(.{ .size = .{ 0.05, 0.05 }, .seed = 3, .octaves = 4, .gain = 0.55 });
-    const grain = try m.noise(.{ .size = .{ 0.006, 0.006 }, .seed = 4, .octaves = 5, .gain = 0.8 });
-    const grit = try m.cells(.{ .size = .{ 0.007, 0.007 }, .seed = 5, .bend = .{ .x = try m.scale(across, 0.0015), .y = try m.scale(down, 0.0015) } });
-
-    // The bed: coarse sand and silt.
-    const out = try m.surface();
-    for (out.height, out.color, out.roughness, swell, across, grain, grit.inside, grit.id) |*h, *c, *r, s, a, g, in, id| {
-        h.* = 0.010 * s + 0.0022 * a + 0.0022 * id * smooth(0.05, 0.6, in) + 0.0003 * g;
-        c.* = mix(.{ 0.085, 0.066, 0.044 }, .{ 0.190, 0.152, 0.106 }, 0.35 + 0.45 * id * smooth(0, 0.4, in) + 0.12 * a);
-        r.* = 0.93;
-    }
+    const out = try bed(m);
     try stones(m, out, &.{
-        .{ .density = 15000, .size = .{ 0.026, 0.014 }, .smallest = 0.22, .fine = 1.5, .room = 0, .sunk = 0.10, .seed = 10 },
-        .{ .density = 2300, .size = .{ 0.060, 0.036 }, .smallest = 0.34, .fine = 1.9, .room = 0.30, .sunk = 0.16, .seed = 20 },
-        .{ .density = 150, .size = .{ 0.13, 0.080 }, .smallest = 0.42, .fine = 1.8, .room = 0.65, .sunk = 0.24, .seed = 30 },
-        .{ .density = 5, .size = .{ 0.26, 0.17 }, .smallest = 0.5, .fine = 1.4, .room = 0.9, .sunk = 0.34, .seed = 40 },
-    });
+        .{ .count = 14, .long = .{ 0.13, 0.32 }, .sunk = 1.1 },
+        .{ .count = 150, .long = .{ 0.07, 0.14 }, .sunk = 0.8 },
+        .{ .count = 1500, .long = .{ 0.032, 0.075 }, .sunk = 0.6 },
+        .{ .count = 9000, .long = .{ 0.014, 0.034 }, .sunk = 0.4, .perch = 0.03 },
+        .{ .count = 50000, .long = .{ 0.006, 0.015 }, .sunk = 0.3, .perch = 0.012 },
+        .{ .count = 120000, .long = .{ 0.0028, 0.0065 }, .sunk = 0.3, .perch = 0.004 },
+        .{ .count = 260, .long = .{ 0.022, 0.08 }, .sunk = 0.2, .perch = 0.3 },
+        .{ .count = 3000, .long = .{ 0.007, 0.022 }, .sunk = 0.2, .perch = 0.02 },
+    }, 1);
+    try silt(m, out, 0.5);
+    return out;
+}
 
-    const open = try m.openness(out.height, 0.03);
-    const deep = try m.openness(out.height, 0.012);
-    const level = try m.blur(out.height, 0.03);
-    for (out.height, out.color, out.roughness, open, deep, level, swell, across, grain) |h, *c, *r, o, d, l, s, a, g| {
-        const hollow = std.math.clamp(smooth(0.85, 0.35, o) + 0.32 + 0.16 * s + 0.14 * a, 0, 0.94) * smooth(0.016, -0.002, h - l - 0.003 * a);
-        const lies = @max(hollow, 0.24 + 0.08 * a);
-        const silt = shade(mix(.{ 0.112, 0.083, 0.052 }, .{ 0.235, 0.184, 0.122 }, 0.5 + 0.18 * s + 0.1 * a), 1 + 0.10 * g);
-        c.* = shade(mix(c.*, silt, 0.80 * lies), 0.50 + 0.50 * smooth(0.30, 0.90, 0.5 * (d + o)));
-        r.* = material.lerp(r.*, 0.95, std.math.clamp(lies, 0, 1));
+/// Coarse sand, blown and washed into low swells.
+pub fn bed(m: material.Maker) !material.Surface {
+    const swell = try m.noise(.{ .size = .{ 0.5, 0.5 }, .seed = 1, .octaves = 4 });
+    const grit = try m.noise(.{ .size = .{ 0.004, 0.004 }, .seed = 2, .octaves = 3, .gain = 0.8 });
+    const tone = try m.noise(.{ .size = .{ 0.08, 0.08 }, .seed = 3, .octaves = 6, .gain = 0.7 });
+    const out = try m.surface();
+    for (out.height, out.color, out.roughness, swell, grit, tone) |*h, *c, *r, s, g, t| {
+        h.* = 0.012 * s + 0.0006 * g;
+        c.* = shade(mix(.{ 0.13, 0.105, 0.078 }, .{ 0.235, 0.195, 0.148 }, 0.5 + 0.2 * t), 1 + 0.2 * g);
+        r.* = 0.92;
     }
     return out;
 }
 
 /// Stones of one range of sizes.
-pub const Stones = struct {
-    /// On each square metre, and metres the largest is across and down.
-    density: f32,
-    size: [2]f32,
-    /// As in `material.PatchShape`.
-    smallest: f32,
-    fine: f32,
-    room: f32,
-    /// How deep they lie in what is under them, as a share of their half.
-    sunk: f32,
-    seed: u32,
+pub const Range = struct {
+    /// On the tile, and metres the smallest and the largest are long.
+    count: u32,
+    long: [2]f32,
+    sunk: f32 = 0.2,
+    /// The chance that one stays on a larger one.
+    perch: f32 = 0.5,
+    /// How round they are, from and to.
+    worn: [2]f32 = .{ 0.05, 0.7 },
+    /// The chance, 0 to 1, that one falls where it would. Everywhere by default.
+    where: ?material.Field = null,
 };
 
-const kinds = [_]material.Stop{
-    .{ 0, .{ 0.105, 0.108, 0.108 } }, // slate
-    .{ 0.14, .{ 0.158, 0.146, 0.124 } },
-    .{ 0.40, .{ 0.215, 0.180, 0.132 } }, // sandstone
-    .{ 0.65, .{ 0.165, 0.142, 0.112 } },
-    .{ 0.80, .{ 0.235, 0.172, 0.110 } },
-    .{ 0.90, .{ 0.165, 0.112, 0.090 } }, // iron in it
-    .{ 0.96, .{ 0.235, 0.215, 0.180 } },
-    .{ 1, .{ 0.40, 0.38, 0.33 } }, // quartz
-};
+const Rock = enum { granite, sandstone, limestone, slate, greenstone, quartzite, red };
+/// What each has of its own: its rock, two colours and a tone, and a number to turn its grain by.
+const Stone = struct { rock: Rock, light: Color, dark: Color, tone: f32, way: space.V, vein: f32, stain: f32, long: f32 };
 
-/// Drops stones on a surface, each of `ranges` on those before.
-pub fn stones(m: material.Maker, out: material.Surface, ranges: []const Stones) !void {
-    const grain = try m.noise(.{ .size = .{ 0.006, 0.006 }, .seed = 4, .octaves = 5, .gain = 0.8 });
-    const flecks = try m.noise(.{ .size = .{ 0.0035, 0.0035 }, .seed = 6, .octaves = 2, .gain = 0.8 });
-    for (ranges) |s| {
-        const wide = 0.8 * s.size[1];
-        const lump = try m.noise(.{ .size = .{ wide, wide }, .seed = s.seed + 1, .octaves = 3, .gain = 0.4 });
-        const other = try m.noise(.{ .size = .{ wide, wide }, .seed = s.seed + 2, .octaves = 3, .gain = 0.4 });
-        const rust = try m.noise(.{ .size = .{ 0.05, 0.04 }, .seed = s.seed + 6, .octaves = 5, .gain = 0.6 });
-        const stone = try m.patches(.{
-            .density = s.density,
-            .size = s.size,
-            .smallest = s.smallest,
-            .fine = s.fine,
-            .corners = 0.9,
-            .over = 1,
-            .room = s.room,
-            .bend = .{ .x = try m.scale(lump, 0.03 * s.size[1]), .y = try m.scale(other, 0.03 * s.size[1]) },
-            .seed = s.seed,
-        });
-        const bed = try m.blur(out.height, 0.9 * s.size[1]);
-        for (stone.inside, stone.id, stone.x, stone.y, stone.half, bed, lump, other, rust, grain, flecks, 0..) |in, id, x, y, half, under, b, o, stain, g, f, i| {
-            if (in <= 0) continue;
-            // More random numbers of its own.
-            const j = @mod(id * 61, 1);
-            const p = @mod(id * 1511, 1);
-            const q = @mod(id * 337, 1);
-            const edge = std.math.clamp(in / (half * (0.12 + 0.7 * j * j)), 0, 1);
-            const dome = @sqrt(1 - (1 - edge) * (1 - edge));
-            // Broken, it has flat faces, and above it is the lowest of them; the river wears it round.
-            var broken: f32 = in / (half * (0.10 + 0.25 * p));
-            for (0..5) |k| {
-                const way = std.math.tau * (0.2 * @as(f32, @floatFromInt(k)) + 0.16 * @mod(q * (3 + 5 * @as(f32, @floatFromInt(k))), 1));
-                const steep = @mod(p * (7 + 11 * @as(f32, @floatFromInt(k))), 1);
-                broken = @min(broken, 0.55 + 0.35 * steep - (0.10 + 0.85 * steep * steep) * (x * @cos(way) + y * @sin(way) + 0.03 * b));
-            }
-            const round = smooth(0.35, 0.95, j);
-            const shape = material.lerp(@max(broken, 0), (0.50 + 0.45 * q) * dome, round);
-            // A few show their layers.
-            const bands = @sin((y + 0.12 * b + 0.5 * p * x) * (6 + 14 * j) + 0.8 * o) * smooth(0.86, 0.90, q);
-            const top = under + half * (shape + 0.035 * b + 0.008 * bands - s.sunk * (0.6 + 0.9 * p)) + (0.00010 + 0.00025 * p) * g;
-            const shows = smooth(0, 0.0015, top - out.height[i]);
-            if (shows == 0) continue;
+/// Drops stones on a surface, one range after another.
+pub fn stones(m: material.Maker, out: material.Surface, ranges: []const Range, seed: u32) !void {
+    var prng: std.Random.DefaultPrng = .init(seed);
+    const r = prng.random();
+    var pile: material.Pile = try .init(m, out.height);
+    var all: std.ArrayList(Stone) = .empty;
+    for (ranges) |s| for (0..s.count) |_| {
+        const at = [2]f32{ r.float(f32) * m.size[0], r.float(f32) * m.size[1] };
+        if (s.where) |w| if (m.sample(w, .{ at[0] / m.size[0], at[1] / m.size[1] }) < r.float(f32)) continue;
+        // Many small ones to a large one.
+        const long = s.long[0] * std.math.pow(f32, s.long[1] / s.long[0], std.math.pow(f32, r.float(f32), 1.6));
+        const wide = 0.62 + 0.33 * r.float(f32);
+        const rock = pick(r);
+        const flat: f32 = if (rock == .slate) 0.30 else 0.50;
+        const half = 0.5 * long;
+        const round = r.float(f32);
+        if (try pile.stone(.{
+            .half = .{ half, half * wide, half * wide * (flat + 0.35 * r.float(f32)) },
+            .worn = s.worn[0] + (s.worn[1] - s.worn[0]) * round,
+            .lumps = if (long > 0.008) 0.04 + 0.14 * r.float(f32) else 0,
+            .lump = @max(0.45 * long, 0.004),
+            .octaves = if (long > 0.03) 5 else if (long > 0.012) 3 else 1,
+            .seed = r.int(u32),
+        }, .{ .at = at, .turn = std.math.tau * r.float(f32), .roam = 0.8 * long, .tries = if (long > 0.006) 5 else 2, .sunk = s.sunk * (0.4 + 1.2 * r.float(f32)), .perch = s.perch }) == null) continue;
+        try all.append(m.gpa, describe(r, rock, long));
+    };
+    for (pile.piece, pile.on, out.height, out.color, out.roughness) |id, on, *h, *c, *rough| {
+        if (id == material.Pile.none) continue;
+        const look = paint(all.items[id], on, id);
+        c.* = look.color;
+        rough.* = look.roughness;
+        h.* += look.height;
+    }
+}
 
-            const salt = (smooth(1.2, 2.2, f) - smooth(1.2, 2.2, -f)) * smooth(0.55, 0.95, p);
-            var c = shade(material.ramp(id, &kinds), (0.92 + 0.46 * j) * (1 + 0.09 * g * (0.4 + p) + 0.45 * salt + 0.10 * bands + 0.09 * b));
-            // A vein of quartz straight through one in fifteen.
-            const vein = smooth(0.08, 0.03, @abs(x * @cos(std.math.tau * j) + y * @sin(std.math.tau * j) + 0.10 * b + 0.6 * (p - 0.5)));
-            c = mix(c, .{ 0.42, 0.40, 0.36 }, 0.55 * vein * smooth(0.93, 0.94, @mod(q * 7, 1)) * smooth(-0.8, 0.6, o));
-            c = mix(c, c * material.Color{ 1.15, 0.74, 0.44 }, 0.45 * smooth(0.6, 1.9, stain + 1.6 * (j - 0.7)));
-            out.height[i] = top;
-            out.color[i] = mix(out.color[i], c, shows);
-            out.roughness[i] = material.lerp(out.roughness[i], 0.74 + 0.10 * p, shows);
-        }
+fn pick(r: std.Random) Rock {
+    const x = r.float(f32);
+    for ([_]struct { f32, Rock }{ .{ 0.22, .granite }, .{ 0.47, .sandstone }, .{ 0.62, .limestone }, .{ 0.72, .slate }, .{ 0.81, .greenstone }, .{ 0.92, .quartzite } }) |k| if (x < k[0]) return k[1];
+    return .red;
+}
+
+fn describe(r: std.Random, rock: Rock, long: f32) Stone {
+    const pair: [2]Color = switch (rock) {
+        .granite => .{ .{ 0.36, 0.31, 0.26 }, .{ 0.045, 0.042, 0.040 } },
+        .sandstone => .{ .{ 0.31, 0.245, 0.170 }, .{ 0.195, 0.140, 0.090 } },
+        .limestone => .{ .{ 0.30, 0.285, 0.255 }, .{ 0.165, 0.158, 0.145 } },
+        .slate => .{ .{ 0.105, 0.108, 0.112 }, .{ 0.050, 0.052, 0.056 } },
+        .greenstone => .{ .{ 0.185, 0.190, 0.160 }, .{ 0.085, 0.092, 0.078 } },
+        .quartzite => .{ .{ 0.52, 0.475, 0.40 }, .{ 0.36, 0.295, 0.215 } },
+        .red => .{ .{ 0.215, 0.158, 0.143 }, .{ 0.110, 0.074, 0.070 } },
+    };
+    // No two of a rock are quite of a colour.
+    const warm = 0.06 * r.floatNorm(f32);
+    const cast: Color = .{ 1 + warm + 0.02 * r.floatNorm(f32), 1, 1 - 1.3 * warm };
+    return .{
+        .rock = rock,
+        .light = pair[0] * cast,
+        .dark = pair[1] * cast,
+        .tone = @exp(0.24 * r.floatNorm(f32)),
+        .way = space.unit(.{ r.floatNorm(f32), r.floatNorm(f32), 1.5 * r.floatNorm(f32) }),
+        .vein = if (r.float(f32) < 0.16) (2 * r.float(f32) - 1) * 0.25 * long else 9,
+        .stain = r.float(f32),
+        .long = long,
+    };
+}
+
+const Look = struct { color: Color, roughness: f32, height: f32 };
+
+/// What a stone looks like `on` metres from its middle.
+fn paint(s: Stone, on: space.V, id: u32) Look {
+    const q = on + space.splat(@as(f32, @floatFromInt(id % 4096)) * 0.173);
+    // Its grains, half a millimetre and one across, what they bunch into, and its larger parts.
+    const speck = 0.6 * space.noise(q * space.splat(2300), 20) + 0.6 * space.noise(q * space.splat(1100), 21);
+    const fine = space.layers(q * space.splat(420), 21, 2);
+    const mid = space.layers(q * space.splat(120), 22, 3);
+    const slow = space.layers(q * space.splat(1.7 / s.long), 23, 4);
+    var c: Color = undefined;
+    var rough: f32 = 0.80;
+    // It is worn as a field of small pits, deeper on a coarse stone.
+    const coarse = 0.4 + 1.2 * @mod(s.stain * 13, 1);
+    var high: f32 = coarse * (0.00004 * speck + 0.00009 * fine + 0.00012 * mid) - 0.0005 * coarse * smooth(0.55, 1.0, space.noise(q * space.splat(210), 32)) * smooth(-0.1, 0.6, slow);
+    switch (s.rock) {
+        .granite => {
+            // Crystals two or three millimetres across: feldspar, grey quartz and black mica.
+            const k = space.cells(q * space.splat(420), 24);
+            c = if (k.id < 0.52) mix(s.light, s.light * Color{ 1.12, 0.92, 0.80 }, 5 * (k.id - 0.3)) else if (k.id < 0.80) mix(s.light, s.dark, 0.45 + 0.2 * k.id) else s.dark;
+            c = shade(mix(c, mix(s.light, s.dark, 0.35), 0.45), 1 + 0.18 * speck + 0.10 * mid);
+            high -= 0.00005 * smooth(0.7, 0.9, k.id);
+        },
+        .sandstone, .red => {
+            // Laid down in beds, some of them darker.
+            const beds = space.dot(q, s.way) + 0.004 * slow;
+            const bed_tone = space.layers(.{ beds * 60, slow * 0.4, 0.5 }, 25, 4) * (0.10 + 0.9 * smooth(0.75, 0.95, @mod(s.stain * 7, 1)));
+            c = shade(mix(s.dark, s.light, std.math.clamp(0.66 + 0.45 * bed_tone + 0.10 * slow, 0, 1.2)), 1 + 0.30 * speck + 0.12 * fine + 0.10 * mid);
+            high += 0.00010 * bed_tone;
+            rough = 0.88;
+        },
+        .limestone, .greenstone => {
+            c = shade(mix(s.dark, s.light, std.math.clamp(0.66 + 0.40 * slow + 0.25 * mid + 0.1 * fine, 0, 1.2)), 1 + 0.12 * speck);
+            // Hairs of calcite.
+            const hair = @abs(space.layers(q * space.splat(38), 26, 2));
+            c = mix(c, shade(s.light, 1.5), 0.5 * smooth(0.035, 0.005, hair) * smooth(0.1, 0.7, space.noise(q * space.splat(22), 27)));
+            rough = 0.74;
+        },
+        .slate => {
+            const leafs = space.dot(q, .{ 0, 0.1, 1 });
+            c = shade(mix(s.dark, s.light, std.math.clamp(0.55 + 0.35 * space.layers(.{ q[0] * 30, q[1] * 30, leafs * 500 }, 28, 3) + 0.25 * slow, 0, 1.2)), 1 + 0.13 * speck + 0.08 * fine);
+            high += 0.00010 * space.noise(.{ q[0] * 40, q[1] * 40, leafs * 700 }, 29);
+            rough = 0.68;
+        },
+        .quartzite => {
+            c = shade(mix(s.dark, s.light, std.math.clamp(0.75 + 0.45 * slow + 0.15 * mid, 0, 1.1)), 1 + 0.08 * speck + 0.05 * fine);
+            rough = 0.66;
+        },
+    }
+    // One vein of quartz straight through some, standing out a little.
+    const off = @abs(space.dot(on, s.way) - s.vein + 0.0015 * mid) - 0.012 * s.long * (1 + 0.6 * slow);
+    const vein = smooth(0.0004, -0.0002, off);
+    c = mix(c, .{ 0.50, 0.47, 0.41 }, 0.85 * vein);
+    high += 0.0002 * vein;
+    // A crack or two in one of three, dark with dirt.
+    if (@mod(s.stain * 31, 1) < 0.33) {
+        const along = space.noise(q * space.splat(1.1 / s.long), 33) + 0.05 * mid;
+        const crack = smooth(0.030, 0.0, @abs(along)) * smooth(0.0, 0.35, space.noise(q * space.splat(2.0 / s.long), 34));
+        c = shade(c, 1 - 0.55 * crack);
+        high -= 0.02 * s.long * crack;
+    }
+    // Iron that seeped in, a darker skin where it lay under water, and knocks that show the fresh stone.
+    c = mix(c, c * Color{ 1.10, 0.68, 0.36 }, 0.8 * smooth(0.35, 1.2, slow + 0.25 * fine + 1.6 * (s.stain - 0.62)));
+    c = shade(c, s.tone * (1 - 0.30 * smooth(0.1, 1.1, space.layers(q * space.splat(2.6 / s.long), 30, 4) + 0.5 * (s.stain - 0.5))));
+    const knock = smooth(0.62, 0.95, space.noise(q * space.splat(85), 31)) * smooth(0.0, 0.6, mid);
+    c = mix(c, shade(c, 1.45), 0.6 * knock);
+    high -= 0.00012 * knock;
+    return .{ .color = @max(c, @as(Color, @splat(0.004))), .roughness = rough + 0.05 * mid, .height = high };
+}
+
+/// What the last flood left: a film of silt on all of it, thicker where it is low and shut in.
+pub fn silt(m: material.Maker, out: material.Surface, much: f32) !void {
+    const lies = try m.noise(.{ .size = .{ 0.25, 0.25 }, .seed = 7, .octaves = 6, .gain = 0.65 });
+    const speck = try m.noise(.{ .size = .{ 0.005, 0.005 }, .seed = 8, .octaves = 3, .gain = 0.8 });
+    const open = try m.openness(out.height, 0.02);
+    const level = try m.blur(out.height, 0.02);
+    for (out.height, out.color, out.roughness, lies, speck, open, level) |h, *c, *r, l, s, o, v| {
+        const low = smooth(0.004, -0.006, h - v) * smooth(0.95, 0.55, o);
+        const t = std.math.clamp(much * (0.10 + 0.09 * l + 0.05 * s + 0.9 * low), 0, 0.9);
+        c.* = shade(mix(c.*, shade(.{ 0.185, 0.148, 0.106 }, 1 + 0.12 * s), t), 0.45 + 0.55 * smooth(0.15, 0.75, o));
+        r.* = lerp(r.*, 0.93, t);
     }
 }
