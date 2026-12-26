@@ -1,5 +1,5 @@
 //! `set <output folder>`: where people stand in the example. set.gltf is a piece of ground, and 40 metres along x a room of 4 by
-//! 5 metres with a window on its +x side.
+//! 5 metres with a window on its +x side, and another 40 metres on a studio open to its +z side.
 const std = @import("std");
 const material = @import("material");
 const V = @Vector(3, f32);
@@ -19,6 +19,11 @@ pub fn main(init: std.process.Init) !void {
         .{ .{ 2.1, 0.4, 0 }, .{ 0.2, 1.0, 5.4 } },    .{ .{ 2.1, 2.5, 0 }, .{ 0.2, 0.5, 5.4 } },
         .{ .{ 2.1, 1.5, -1.6 }, .{ 0.2, 1.6, 2.2 } }, .{ .{ 2.1, 1.5, 2.2 }, .{ 0.2, 1.6, 1.0 } },
     }) |piece| try box(&m, "plaster", c + piece[0], piece[1]);
+    const d = V{ 80, 0, 0 };
+    for ([_][2]V{
+        .{ .{ 0, -0.05, 0 }, .{ 5.2, 0.1, 4 } },  .{ .{ 0, 3.1, 0 }, .{ 5.4, 0.2, 4 } },   .{ .{ 0, 1.5, -2.1 }, .{ 5.4, 3.2, 0.2 } },
+        .{ .{ -2.7, 1.5, 0 }, .{ 0.2, 3.2, 4 } }, .{ .{ 2.7, 1.5, 0 }, .{ 0.2, 3.2, 4 } },
+    }) |piece| try box(&m, "plaster", d + piece[0], piece[1]);
     try m.write(init.io, dir, "set", &.{});
 }
 
