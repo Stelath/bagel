@@ -26,6 +26,7 @@ test {
     _ = @import("render/grains.zig");
     _ = @import("render/pack.zig");
     _ = @import("render/lens.zig");
+    _ = @import("render/liquid.zig");
     _ = @import("render/lod.zig");
     _ = @import("render/lookouts.zig");
     _ = @import("render/steady.zig");

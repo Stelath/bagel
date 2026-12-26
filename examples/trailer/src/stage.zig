@@ -190,6 +190,8 @@ pub const Stage = struct {
     parts: std.ArrayList(Part) = .empty,
     environment: bagel.Environment = .{},
     sea: ?bagel.WorldSea = null,
+    strands: []const bagel.Strand = &.{},
+    sheets: []const bagel.Sheet = &.{},
     lamps: []const bagel.Lamp = &.{},
     /// Whether the light that comes off things lights others.
     /// It has loose snow of its own.

@@ -6,6 +6,19 @@ static const float LIVE_WINDOW = 64;
 /// Seconds after the water has gone for its film to drain away, and for the ground to dry.
 static const float LIVE_DRAIN = 7;
 static const float LIVE_DRY = 120;
+/// Below this depth the solver damps motion and the surface drains into the film.
+static const float LIVE_THIN = 0.004;
+
+/// Keep dry cells below the terrain even where its triangles cut across the bed, and those deeper with no water `about`
+/// them, the deepest of the cells beside them: far off the triangles are coarser.
+float drawnDepth(float h, float about) {
+    return h - 0.012 * (1 - smoothstep(0, LIVE_THIN, h)) - 0.04 * (1 - smoothstep(0, LIVE_THIN, max(h, about)));
+}
+
+/// The shallow tail of a numerical front must not wet sand ahead of the visible sheet.
+float coveredBy(float h) {
+    return smoothstep(LIVE_THIN, 2 * LIVE_THIN, h);
+}
 
 /// Deeper water moves as if it were this deep, metres: longer waves than a wind sea's would feel the bottom there, and
 /// they would cross more than half a cell a step, past which the steps blow up. Mirrored in src/render/live.zig and
@@ -41,13 +54,13 @@ float netShare(float t, float apart) {
 struct Fleck {
     float2 at; // world x and z
     float life; // seconds it has left among others; below 0 for none
-    float age; // seconds
+    float age; // seconds at the surface, negative while a bubble is rising
 };
 
 /// A clump of drops in the air (shaders/livespray.slang). Mirrored by `live.Clump` in src/render/live.zig.
 struct Clump {
     float3 at; // in the world
-    float age; // seconds it has flown; 0 for none
+    float age; // seconds it has flown, negative on landing in water, 0 for none
     float3 velocity;
     float size; // half its width in metres as it leaves the water
 };
@@ -103,8 +116,11 @@ float liveShare(Live live, float2 xz) {
 static const float LIVE_LEAN = 0.2;
 
 /// How far from its cell water that is `deep` metres deep and moves at `flow` is drawn.
-float2 liveLean(float2 flow, float deep) {
-    return LIVE_LEAN * smoothstep(0.03, 0.15, deep) * flow;
+float2 liveLean(float2 flow, float deep, float cell) {
+    // Opposing currents must not fold a cell over its neighbour. Only the breaking lip may overturn.
+    float2 shift = LIVE_LEAN * smoothstep(0.03, 0.15, deep) * flow;
+    float limit = 0.34 * cell;
+    return shift * (limit * rsqrt(limit * limit + dot(shift, shift)));
 }
 
 float2 liveUv(Live live, float2 xz) {

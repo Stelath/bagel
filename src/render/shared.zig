@@ -670,6 +670,9 @@ test "layouts match slangc's reflection" {
         defer water.deinit();
         try expectLayout(View, water.value, "view");
         try expectLayout(@import("water.zig").Uniform, water.value, "water");
+        const cascade = try parse("cascadeflow", format);
+        defer cascade.deinit();
+        try expectLayout(@import("cascade.zig").Uniform, cascade.value, "b");
         const falls = try parse("falls", format);
         defer falls.deinit();
         try expectLayout(@import("falls.zig").Uniform, falls.value, "falls");

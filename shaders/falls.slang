@@ -337,6 +337,7 @@ struct Sheet {
     float flow;
     float3 across;
     float seed;
+    float depth;
 };
 
 Sheet sheetOf(uint i) {
@@ -350,15 +351,13 @@ Sheet sheetOf(uint i) {
     s.flow = c.w;
     s.across = cross(s.outward, s.along);
     s.seed = data[SHEETS + 4 * i + 3].x;
+    s.depth = data[SHEETS + 4 * i + 3].y;
     return s;
 }
 
-/// Metres off its line a sheet looks for a surface.
-static const float SHEET_DEPTH = 1.6;
-
 float3 sheetCorner(Sheet s, uint vid) {
     float3 c = boxCorner(vid);
-    return s.from + s.along * (s.reach * (0.5 + 0.5 * c.x)) + s.across * (s.half_width * c.y) + s.outward * (SHEET_DEPTH * c.z);
+    return s.from + s.along * (s.reach * (0.5 + 0.5 * c.x)) + s.across * (s.half_width * c.y) + s.outward * (s.depth * c.z);
 }
 
 [shader("vertex")]
@@ -463,7 +462,7 @@ float insideOf(Sheet s, float3 p) {
     float3 q = p - s.from;
     float x = dot(q, s.across) / s.half_width;
     float y = dot(q, s.along) / s.reach;
-    float o = dot(q, s.outward) / SHEET_DEPTH;
+    float o = dot(q, s.outward) / s.depth;
     return (1 - smoothstep(0.55, 1, abs(x))) * smoothstep(0, 0.12, y) * (1 - smoothstep(0.75, 1, y)) * (1 - smoothstep(0.6, 1, abs(o)));
 }
 

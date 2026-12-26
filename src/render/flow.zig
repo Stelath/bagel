@@ -49,31 +49,19 @@ pub const Flow = struct {
     sampler: gpu.Sampler,
     next: gpu.Texture,
     thick: gpu.Texture,
-    pressure: gpu.Buffer,
+    projection: Projection,
     step: gpu.ComputePipeline,
-    first: gpu.ComputePipeline,
-    turn: [2]gpu.ComputePipeline,
-    last: gpu.ComputePipeline,
     /// Without and with weather.
     light_pipelines: [2]gpu.ComputePipeline,
     frost_pipelines: [2]gpu.ComputePipeline,
     step_group: ?gpu.BindGroup = null,
-    first_group: gpu.BindGroup,
-    turn_groups: [2]gpu.BindGroup,
-    last_group: gpu.BindGroup,
     light_groups: ?[2]gpu.BindGroup = null,
     frost_groups: ?[2]gpu.BindGroup = null,
 
     pub fn init(d: *gpu.Device, sky_bindings: []const gpu.Binding) !Flow {
         const uniform = try d.createBuffer(.{ .size = @sizeOf(Row), .usage = .{ .uniform = true, .copy_dst = true } });
-        const pressure = try d.createBuffer(.{ .size = cells * 8, .usage = .{ .storage = true } });
         const next = try volume(d, size);
         const air = try volume(d, size);
-        const press_bindings = [_]gpu.Binding{ .uniform, .texture, .storage };
-        const first = try compute(d, @embedFile("shaders/flowpress_first"), &press_bindings, &.{});
-        const turn = [2]gpu.ComputePipeline{ try compute(d, @embedFile("shaders/flowpress"), &press_bindings, &.{}), try compute(d, @embedFile("shaders/flowpress_turn"), &press_bindings, &.{}) };
-        const last = try compute(d, @embedFile("shaders/flowpress_last"), &(press_bindings ++ .{.image}), &.{});
-        const press = [_]gpu.Resource{ .{ .buffer = uniform }, .{ .texture = next }, .{ .buffer = pressure } };
         var light_pipelines: [2]gpu.ComputePipeline = undefined;
         var frost_pipelines: [2]gpu.ComputePipeline = undefined;
         inline for (&light_pipelines, &frost_pipelines, .{ "", "_weather" }) |*l, *f, suffix| {
@@ -89,22 +77,16 @@ pub const Flow = struct {
             .lit = try volume(d, size),
             .frost = try volume(d, frost),
             .sampler = try d.createSampler(.{ .mip_filter = .nearest, .address_mode = .clamp_to_edge }),
-            .pressure = pressure,
+            .projection = try .init(d, uniform, next, air, cells, ""),
             .step = try compute(d, @embedFile("shaders/flowstep"), &.{ .uniform, .uniform, .texture, .storage, .texture, .sampler, .storage, .image, .image }, &.{}),
-            .first = first,
-            .turn = turn,
-            .last = last,
             .light_pipelines = light_pipelines,
             .frost_pipelines = frost_pipelines,
-            .first_group = try d.createBindGroup(first, &press),
-            .turn_groups = .{ try d.createBindGroup(turn[0], &press), try d.createBindGroup(turn[1], &press) },
-            .last_group = try d.createBindGroup(last, &(press ++ .{gpu.Resource{ .texture = air }})),
         };
     }
 
     pub fn deinit(self: *Flow, d: *gpu.Device) void {
         for ([_]gpu.Texture{ self.air, self.next, self.thick, self.lit, self.frost }) |t| d.destroyTexture(t);
-        for ([_]gpu.Buffer{ self.uniform, self.handed, self.pressure }) |b| d.destroyBuffer(b);
+        for ([_]gpu.Buffer{ self.uniform, self.handed, self.projection.buffer }) |b| d.destroyBuffer(b);
     }
 
     /// Sets the box about `eye`, most of it ahead, for this frame.
@@ -132,9 +114,7 @@ pub const Flow = struct {
         if (self.step_group == null or depth_new)
             self.step_group = try d.createBindGroup(self.step, &.{ .{ .buffer = self.uniform }, .{ .buffer = before }, .{ .texture = depth }, .{ .buffer = solids }, .{ .texture = self.air }, .{ .sampler = self.sampler }, .{ .buffer = self.handed }, .{ .texture = self.next }, .{ .texture = self.thick } });
         run(frame, r, "air step", self.step, self.step_group.?, cells / 64);
-        run(frame, r, "air pressure", self.first, self.first_group, cells / 64);
-        for (0..turns) |k| run(frame, r, "air pressure", self.turn[k & 1], self.turn_groups[k & 1], cells / 128);
-        run(frame, r, "air pressure", self.last, self.last_group, cells / 64);
+        self.projection.draw(frame, r, cells, "air pressure");
         self.row.fresh = 0;
     }
 
@@ -167,7 +147,37 @@ pub fn compute(d: *gpu.Device, code: []const u8, own: []const gpu.Binding, sky_b
     return d.createComputePipeline(.{ .module = try d.createShaderModule(code), .entry = "cs_main", .workgroup_size = 64, .bindings = all[0 .. own.len + sky_bindings.len] });
 }
 
-fn run(frame: *gpu.Frame, r: *render.Renderer, name: []const u8, pipeline: gpu.ComputePipeline, group: gpu.BindGroup, count: u32) void {
+/// Red-black pressure solve shared by the camera air box and the waterfall's larger grid.
+pub const Projection = struct {
+    buffer: gpu.Buffer,
+    pipelines: [4]gpu.ComputePipeline,
+    groups: [4]gpu.BindGroup,
+
+    pub fn init(d: *gpu.Device, uniform: gpu.Buffer, next: gpu.Texture, air: gpu.Texture, count: u32, comptime variant: []const u8) !Projection {
+        const buffer = try d.createBuffer(.{ .size = count * 8, .usage = .{ .storage = true } });
+        errdefer d.destroyBuffer(buffer);
+        const bindings = [_]gpu.Binding{ .uniform, .texture, .storage, .image };
+        const resources = [_]gpu.Resource{ .{ .buffer = uniform }, .{ .texture = next }, .{ .buffer = buffer }, .{ .texture = air } };
+        var self: Projection = .{ .buffer = buffer, .pipelines = undefined, .groups = undefined };
+        inline for (.{ "_first", "", "_turn", "_last" }, 0..) |suffix, i| {
+            const n = if (i == 3) 4 else 3;
+            self.pipelines[i] = try compute(d, @embedFile("shaders/flowpress" ++ variant ++ suffix), bindings[0..n], &.{});
+            self.groups[i] = try d.createBindGroup(self.pipelines[i], resources[0..n]);
+        }
+        return self;
+    }
+
+    pub fn draw(self: *const Projection, frame: *gpu.Frame, r: *render.Renderer, count: u32, name: []const u8) void {
+        run(frame, r, name, self.pipelines[0], self.groups[0], count / 64);
+        for (0..turns) |k| {
+            const i = 1 + (k & 1);
+            run(frame, r, name, self.pipelines[i], self.groups[i], count / 128);
+        }
+        run(frame, r, name, self.pipelines[3], self.groups[3], count / 64);
+    }
+};
+
+pub fn run(frame: *gpu.Frame, r: *render.Renderer, name: []const u8, pipeline: gpu.ComputePipeline, group: gpu.BindGroup, count: u32) void {
     var pass = frame.beginComputePass();
     r.label(name);
     pass.setPipeline(pipeline);

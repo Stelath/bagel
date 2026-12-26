@@ -24,7 +24,7 @@ pub const maps: [read.maps.count][]const u8 = blk: {
 
 /// Region (x, z) is `regions[z * side + x]`.
 pub const regions: [side * side][]const u8 = blk: {
-    @setEvalBranchQuota(100 * side * side + 1000);
+    @setEvalBranchQuota(500 * side * side + 1000);
     var list: [side * side][]const u8 = undefined;
     for (0..side) |z| for (0..side) |x| {
         list[z * side + x] = @embedFile(std.fmt.comptimePrint("world/regions/" ++ format.region_file, .{ z, x }));

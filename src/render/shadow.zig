@@ -534,7 +534,7 @@ pub const Cascades = struct {
             .band = r.far.band,
             .switch_px = r.far.switch_px / voxel_texels,
             .far_positions = st.far_positions,
-            .walk_threads = render.walkThreads(r.activeCount()),
+            .walk_threads = r.walkThreads(),
         }));
         const back = c.reach.radius(k) * snap;
         const planes = region(view, back, turn_margin[k]);
@@ -597,7 +597,7 @@ pub const Cascades = struct {
         r.label(label[0]);
         compute.setPipeline(r.select_pipelines[1]);
         compute.setBindGroup(groups.select[i][1]);
-        compute.dispatch(render.walkThreads(r.activeCount()) / 64);
+        compute.dispatch(r.walkThreads() / 64);
         compute.end();
         if (st.far_level_count > 0) {
             compute = frame.beginComputePass();

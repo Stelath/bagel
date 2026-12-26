@@ -28,6 +28,7 @@ pub fn gildedClouds(s: *Stage) !void {
     s.turns = &.{};
     s.keys = &.{ .{ .at = .{ 0, 60, 0 }, .pitch = -9 }, .{ .frame = 62, .at = .{ 8, 60, -40 }, .pitch = -9, .yaw = 2 } };
     try snow.clouds(s, -30, 2600);
+    s.sea = .{ .level = -100, .wind_speed = 4, .swell = 0 };
     var land = s.shape();
     try land.ground(0, -1300, 3600, 200, struct {
         fn at(x: f32, z: f32) f32 {
@@ -172,9 +173,7 @@ pub fn palmIsland(s: *Stage) !void {
     s.turns = &.{};
     s.keys = &.{ .{ .pitch = -20 }, .{ .frame = 57, .at = .{ 0, 0, 0 }, .pitch = -21 } };
     const level = -2300.0;
-    var water = s.shape();
-    try water.box(.{ 0, level, 0 }, .{ 90000, 1, 90000 }, stage.no_turn);
-    _ = try s.add(.{ 0.008, 0.05, 0.12 }, water);
+    s.sea = .{ .level = level, .wind_speed = 5, .swell = 0, .medium = .{ .absorption = .{ 0.44, 0.11, 0.035 }, .scattering = .{ 0.012, 0.025, 0.05 } } };
     var sand = s.shape();
     const m = V{ -1900, level + 6, -3300 };
     // A trunk, fronds to both sides, and a broken ring round them.
@@ -393,9 +392,7 @@ fn plane(s: *Stage, paint: Colour) !void {
 pub fn planeOverPier(s: *Stage) !void {
     s.sun(60, 50, .{ .cirrus = 0.3 });
     s.keys = &.{.{ .pitch = -34, .roll = 62, .at = .{ 0, 330, 0 } }};
-    var water = s.shape();
-    try water.box(.{ -6000, 0, 0 }, .{ 12400, 1, 40000 }, stage.no_turn);
-    _ = try s.add(.{ 0.02, 0.4, 0.27 }, water);
+    s.sea = .{ .wind_speed = 3.2, .fetch = 800, .swell = 0, .medium = .{ .absorption = .{ 0.48, 0.064, 0.12 }, .scattering = .{ 0.025, 0.15, 0.105 } } };
     var sand = s.shape();
     try sand.box(.{ 330, 0.5, 0 }, .{ 260, 2, 9000 }, turned(3, 0, 0));
     _ = try s.add(.{ 0.55, 0.45, 0.32 }, sand);

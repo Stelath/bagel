@@ -18,6 +18,7 @@ static const uint SPLIT = 3;
 static const float IOR = 1.33;
 /// What is left of the light of a soaked porous surface (Lagarde 2013).
 static const float SOAKED = 0.6;
+static const float WET_SAND = 0.34;
 
 /// The world position of the scene's pixel at `pixel` with reversed depth `d`.
 float3 worldAt(ConstantBuffer<View> view, float2 pixel, float d) {
@@ -45,7 +46,7 @@ float3 soaked(float3 c, float3 p) {
 /// The same of ground that is `damp`, 0 to 1: sand full of water is a third as light as dry (Nolet 2014).
 float3 soaked(float3 c, float3 p, float damp) {
     float3 air = airTo(p).rgb;
-    return (c - air) * lerp(1, 0.34, damp) + air;
+    return (c - air) * lerp(1, WET_SAND, damp) + air;
 }
 
 /// Whether the point at clip position `c` is behind the scene there, by less than `thickness` metres a metre away
@@ -63,11 +64,14 @@ bool behindWithin(ConstantBuffer<View> view, Texture2D<float> depth, float4 c, f
 bool trace(ConstantBuffer<View> view, Texture2D<float4> scene, Texture2D<float> depth, float3 p, float3 r, float jitter, out float3 colour, out float fade) {
     colour = 0;
     fade = 0;
+    // Projection is linear before the perspective divide, including in the refinement steps.
+    float4 start = mul(view.view_proj, float4(p, 1));
+    float4 direction = mul(view.view_proj, float4(r, 0));
     float last = 0;
     for (uint i = 1; i <= STEPS; i++) {
         float u = (float(i) - jitter) / float(STEPS);
         float s = u * u * REACH;
-        float4 c = mul(view.view_proj, float4(p + r * s, 1));
+        float4 c = start + direction * s;
         if (c.w < view.near) return false;
         float2 at = toPixel(view, c);
         if (any(at < 0) || any(at >= view.size)) return false;
@@ -78,7 +82,7 @@ bool trace(ConstantBuffer<View> view, Texture2D<float4> scene, Texture2D<float> 
             float prev = last;
             [unroll] for (uint q = 1; q <= SPLIT; q++) {
                 float m = lerp(last, s, float(q) / SPLIT);
-                if (!behindWithin(view, depth, mul(view.view_proj, float4(p + r * m, 1)), LOOSE)) {
+                if (!behindWithin(view, depth, start + direction * m, LOOSE)) {
                     prev = m;
                     continue;
                 }
@@ -86,9 +90,9 @@ bool trace(ConstantBuffer<View> view, Texture2D<float4> scene, Texture2D<float> 
                 float hi = m;
                 [unroll] for (uint j = 0; j < REFINE; j++) {
                     float mid = 0.5 * (lo + hi);
-                    if (behindWithin(view, depth, mul(view.view_proj, float4(p + r * mid, 1)), LOOSE)) hi = mid; else lo = mid;
+                    if (behindWithin(view, depth, start + direction * mid, LOOSE)) hi = mid; else lo = mid;
                 }
-                float4 ch = mul(view.view_proj, float4(p + r * hi, 1));
+                float4 ch = start + direction * hi;
                 if (behindWithin(view, depth, ch, TIGHT)) {
                     at = toPixel(view, ch);
                     colour = scene.SampleLevel(sky_sampler, at / view.size, 0).rgb;

@@ -34,7 +34,7 @@ Point vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     float2 moved = 0;
     if (share > 0) {
         height = lerp(height, live_shape.SampleLevel(shore_sampler, liveUv(live, xz), 0).r, share);
-        moved = share * liveLean(live_flow.SampleLevel(shore_sampler, liveUv(live, xz), 0).rg, height - m.g);
+        moved = share * liveLean(live_flow.SampleLevel(shore_sampler, liveUv(live, xz), 0).rg, height - m.g, live.cell);
         Lip lip = lipAt(live, live_shape, live_way, shore_sampler, xz, -m.ba, m.g, spacing);
         height += share * lip.raised;
         moved += share * lip.moved;
@@ -42,19 +42,20 @@ Point vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     // Its sides stay where they are, just out of view: a wave that leans would leave a gap there.
     float loose = sea.grid.w * (sea.mesh.z > 0 ? min(float(min(column, across * LOT - column)) / float(LOT), 1) : 1);
     Point o;
-    o.moved = moved * loose;
-    float carried = carries(height - m.g);
+    float deep = height - m.g;
+    float carried = carries(deep);
     // Under the land there is nothing to lift.
-    for (uint i = 0; i < (m.g < 0.5 ? LIFTING : 0); i++) {
+    for (uint i = 0; i < (deep > 0 ? LIFTING : 0); i++) {
         float4 w = sea.waves[i];
         float k = length(w.xy);
         if (spacing * k > 2.4) break; // the rest are shorter: `lifted` has them at 0
-        float a = carried * w.z * shallow(k, -m.g) * lifted(k, spacing);
+        float a = carried * w.z * shallow(k, deep) * lifted(k, spacing);
         float phase = dot(w.xy, rest) + w.w;
         height += a * cos(phase);
         moved -= w.xy / k * a * sin(phase);
     }
     moved *= loose;
+    o.moved = moved;
     height *= sea.grid.w;
     float3 offset = float3(rest.x + moved.x, sea.map.z - view.eye.y + height - r * r / (2 * sea.map.w), rest.y + moved.y);
     o.position = projectRelative(view, offset);

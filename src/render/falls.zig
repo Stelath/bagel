@@ -45,7 +45,7 @@ pub const Strand = struct {
 };
 
 /// Water running from one point to another over whatever surface lies within `width` / 2 to each side of the line and
-/// 1.6 m of it along `outward`: a veil down a rock face, or on level ground a wet hollow with standing water.
+/// `depth` metres of it along `outward`: a veil down a rock face, or on level ground a wet hollow with standing water.
 pub const Sheet = struct {
     from: math.Vec3,
     to: math.Vec3,
@@ -54,6 +54,7 @@ pub const Sheet = struct {
     width: f32,
     /// 0 for only wet, 1 for white all over.
     foam: f32 = 0.5,
+    depth: f32 = 1.6,
 };
 
 /// shaders/falls.slang's `Falls`.
@@ -110,31 +111,44 @@ pub const Falls = struct {
     /// The groups that read the scene's depth, rebuilt with the renderer's targets.
     pub const Groups = struct { sheet: gpu.BindGroup, haze: gpu.BindGroup, drop: gpu.BindGroup, mark: gpu.BindGroup };
 
-    /// `sky` is the sky's bindings, last in the pipelines.
-    pub fn init(d: *gpu.Device, allocator: std.mem.Allocator, strands: []const Strand, sheets: []const Sheet, comptime sky: anytype) !Falls {
+    /// Reuse the path buffer and pipelines as one scene gives way to another.
+    pub fn set(self: *Falls, d: *gpu.Device, allocator: std.mem.Allocator, strands: []const Strand, sheets: []const Sheet) !void {
         var blocks: usize = 0;
         for (strands) |s| blocks += std.math.divCeil(usize, s.drops, block) catch unreachable;
         if (strands.len > max_strands or sheets.len > max_sheets or blocks > max_blocks) return error.TooMuchWater;
+        for (sheets) |s| if (!(s.depth > 0) or !std.math.isFinite(s.depth)) return error.InvalidSheetDepth;
+        const streams = try allocator.dupe(Strand, strands);
+        errdefer allocator.free(streams);
+        const veils = try allocator.dupe(Sheet, sheets);
+        errdefer allocator.free(veils);
+        const bounds = try allocator.alloc([2]math.Vec3, strands.len);
+        for (streams, bounds, 0..) |s, *box, i| {
+            d.writeBuffer(self.data, paths_at * 16 + i * @sizeOf(falling.Paths), std.mem.asBytes(s.paths));
+            box.* = boundsOf(s);
+        }
+        self.deinit(allocator);
+        self.strands = streams;
+        self.sheets = veils;
+        self.bounds = bounds;
+    }
+
+    /// `sky` is the sky's bindings, last in the pipelines.
+    pub fn init(d: *gpu.Device, allocator: std.mem.Allocator, strands: []const Strand, sheets: []const Sheet, comptime sky: anytype) !Falls {
         var self: Falls = .{
-            .strands = try allocator.dupe(Strand, strands),
-            .bounds = undefined,
-            .sheets = undefined,
+            .strands = &.{},
+            .bounds = &.{},
+            .sheets = &.{},
             .uniform = undefined,
             .data = undefined,
             .pipelines = undefined,
             .mark = undefined,
         };
-        errdefer allocator.free(self.strands);
-        self.sheets = try allocator.dupe(Sheet, sheets);
-        errdefer allocator.free(self.sheets);
-        self.bounds = try allocator.alloc([2]math.Vec3, strands.len);
-        errdefer allocator.free(self.bounds);
         self.uniform = try d.createBuffer(.{ .size = @sizeOf(Uniform), .usage = .{ .uniform = true, .copy_dst = true } });
-        self.data = try d.createBuffer(.{ .size = paths_at * 16 + strands.len * @sizeOf(falling.Paths), .usage = .{ .storage = true, .copy_dst = true } });
-        for (strands, self.bounds, 0..) |s, *box, i| {
-            d.writeBuffer(self.data, paths_at * 16 + i * @sizeOf(falling.Paths), std.mem.asBytes(s.paths));
-            box.* = boundsOf(s);
-        }
+        errdefer d.destroyBuffer(self.uniform);
+        self.data = try d.createBuffer(.{ .size = paths_at * 16 + max_strands * @sizeOf(falling.Paths), .usage = .{ .storage = true, .copy_dst = true } });
+        errdefer d.destroyBuffer(self.data);
+        try self.set(d, allocator, strands, sheets);
+        errdefer self.deinit(allocator);
         for (&self.pipelines, [_][]const u8{ @embedFile("shaders/falls"), @embedFile("shaders/falls_weather") }) |*p, code| {
             var desc: gpu.RenderPipelineDesc = .{
                 .module = try d.createShaderModule(code),
@@ -210,7 +224,7 @@ pub const Falls = struct {
             const line = s.to - s.from;
             const length = math.length(line);
             const along = line / @as(math.Vec3, @splat(length));
-            const pad: math.Vec3 = @splat(s.width / 2 + 1.6);
+            const pad: math.Vec3 = @splat(s.width / 2 + s.depth);
             if (!inFrustum(@min(s.from, s.to) - pad, @max(s.from, s.to) + pad, v.planes)) continue;
             // Square to the line.
             const outward = math.normalize(s.outward - along * @as(math.Vec3, @splat(math.dot(s.outward, along))));
@@ -218,7 +232,7 @@ pub const Falls = struct {
                 .{ s.from[0], s.from[1], s.from[2], s.width / 2 },
                 .{ along[0], along[1], along[2], length },
                 .{ outward[0], outward[1], outward[2], s.foam },
-                .{ @floatFromInt(i), 0, 0, 0 },
+                .{ @floatFromInt(i), s.depth, 0, 0 },
             };
             self.sheet_count += 1;
         }

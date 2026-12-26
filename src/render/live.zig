@@ -230,8 +230,8 @@ pub const Live = struct {
         const sampler = try d.createSampler(.{ .mip_filter = .nearest, .address_mode = .clamp_to_edge });
         const foam = try d.createTexture(.{ .width = foam_side, .height = foam_side, .format = .rg16_float, .usage = .{ .render_target = true, .sampled = true } });
         const foam_flecks = try d.createBuffer(.{ .size = detail.flecks * @sizeOf(Fleck), .usage = .{ .storage = true } });
-        const laid = try d.createBuffer(.{ .size = foam_side * foam_side * 4, .usage = .{ .storage = true } });
-        const foam_pipeline = try d.createComputePipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/livefoam")), .entry = "cs_flecks", .workgroup_size = 64, .bindings = &.{ .uniform, .storage, .texture, .sampler, .storage, .storage } });
+        const laid = try d.createBuffer(.{ .size = foam_side * foam_side * @sizeOf([2]u32), .usage = .{ .storage = true } });
+        const foam_pipeline = try d.createComputePipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/livefoam")), .entry = "cs_flecks", .workgroup_size = 64, .bindings = &.{ .uniform, .storage, .texture, .sampler, .storage, .storage, .storage } });
         const spray_pipeline = try d.createComputePipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/livespray")), .entry = "cs_spray", .workgroup_size = 64, .bindings = &.{ .uniform, .storage, .storage, .storage } });
         const clear_pipeline = try d.createComputePipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/liveclear")), .entry = "cs_main", .workgroup_size = 256, .bindings = &.{.storage} });
         const lay_pipeline = try d.createRenderPipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/livelay")), .vertex_entry = "vs_main", .fragment_entry = "fs_main", .color_format = .rg16_float, .cull_mode = .none, .bindings = &.{ .uniform, .storage } });
@@ -286,7 +286,7 @@ pub const Live = struct {
             for (deep_resources[4..][0..levels_smoothed], smoothed) |*o, t| o.* = .{ .texture = t };
             self.first_groups[i] = try d.createBindGroup(first_pipeline, deep_resources[0..4]);
             self.hold_groups[i] = try d.createBindGroup(hold_pipeline, &deep_resources);
-            self.foam_groups[i] = try d.createBindGroup(foam_pipeline, &.{ .{ .buffer = uniform }, .{ .buffer = states[i] }, .{ .texture = foam }, .{ .sampler = sampler }, .{ .buffer = foam_flecks }, .{ .buffer = laid } });
+            self.foam_groups[i] = try d.createBindGroup(foam_pipeline, &.{ .{ .buffer = uniform }, .{ .buffer = states[i] }, .{ .texture = foam }, .{ .sampler = sampler }, .{ .buffer = foam_flecks }, .{ .buffer = laid }, .{ .buffer = self.spray } });
             self.spray_groups[i] = try d.createBindGroup(spray_pipeline, &.{ .{ .buffer = uniform }, .{ .buffer = states[i] }, .{ .buffer = bed }, .{ .buffer = self.spray } });
             self.step_groups[i] = try d.createBindGroup(step_pipeline, &.{ .{ .buffer = uniform }, .{ .buffer = states[i] }, .{ .buffer = bed }, .{ .texture = still }, .{ .buffer = held }, .{ .buffer = states[1 - i] } });
             const sides_resources = [_]gpu.Resource{ .{ .buffer = uniform }, .{ .buffer = bed }, .{ .texture = still }, .{ .texture = shore_map orelse none }, .{ .sampler = sampler } };
@@ -465,8 +465,8 @@ pub const Live = struct {
             self.foamed = self.lively;
             self.dispatch(r, frame, self.clear_pipeline, self.clear_group, self.detail.foam_side * self.detail.foam_side / 256);
             if (self.lively) {
-                self.dispatch(r, frame, self.foam_pipeline, self.foam_groups[self.current], self.detail.flecks / 64);
                 self.dispatch(r, frame, self.spray_pipeline, self.spray_groups[self.current], self.detail.clumps / 64);
+                self.dispatch(r, frame, self.foam_pipeline, self.foam_groups[self.current], self.detail.flecks / 64);
             }
             self.fill(r, frame, self.foam, self.lay_pipeline, self.lay_group);
         }
