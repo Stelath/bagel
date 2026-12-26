@@ -7,6 +7,7 @@ const vec = @import("material").space;
 const model = @import("model.zig");
 const surface = @import("surface.zig");
 const skin = @import("skin.zig");
+const cap = @import("cap.zig");
 const Look = @import("person.zig").Look;
 const V = vec.V;
 const smooth = vec.smooth;
@@ -207,6 +208,8 @@ pub const Grower = struct {
     fn onHead(g: Grower, x: surface.Place, much: f32) !void {
         const seed: u32 = @truncate(g.look.seed +% 900);
         const root = x.p - g.eyes;
+        const capped = g.look.wears.cap != null;
+        if (capped and root[1] > cap.edge + 0.012) return;
         const lock = vec.cells(root * splat(1.0 / 0.017) + splat(0.35 * vec.noise(root * splat(160), seed + 4)), seed);
         const strand = vec.cells(root * splat(1.0 / 0.0048) + splat(0.3 * vec.noise(root * splat(420), seed + 5)), seed + 1);
         const heart = strand.at * splat(0.0048);
@@ -261,6 +264,12 @@ pub const Grower = struct {
             const t = @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(points.len - 1));
             p.* = g.near.outside(p.* + bend * splat(t * t) + curl * splat(@sin(6 * t)), 0.0002);
         }
+        // A cap presses it flat.
+        if (capped) for (points) |*p| {
+            const i = g.near.vertex(p.*) orelse continue;
+            const high = vec.dot(p.* - g.s.points[i], g.s.normals[i]);
+            p.* -= g.s.normals[i] * splat(@max(high - cap.room, 0) * smooth(cap.edge - 0.030, cap.edge - 0.010, p.*[1] - g.eyes[1]));
+        };
         // Fewer than there are, and wider by as much.
         const wide = std.math.lerp(0.00009, std.math.lerp(0.00017, 0.00020, kept), much);
         const edge = much < 0.45;

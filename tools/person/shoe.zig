@@ -92,7 +92,7 @@ fn measured(gpa: std.mem.Allocator, s: Surface, up: f32) !Surface {
     return out;
 }
 
-fn joined(gpa: std.mem.Allocator, parts: []const Surface) !Surface {
+pub fn joined(gpa: std.mem.Allocator, parts: []const Surface) !Surface {
     var points: std.ArrayList(V) = .empty;
     var quads: std.ArrayList([4]u32) = .empty;
     var uvs: std.ArrayList([4][2]f32) = .empty;

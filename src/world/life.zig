@@ -101,8 +101,10 @@ pub const Life = struct {
             const narrow = mood.squint * (1 + 0.12 * wander(l.seconds * 0.5, 5));
             set(&out, ([2]Shape{ .lip_corner_puller_l, .lip_corner_puller_r })[s], 0.5 * smile);
             set(&out, ([2]Shape{ .dimpler_l, .dimpler_r })[s], 0.15 * smile);
-            set(&out, ([2]Shape{ .cheek_raiser_l, .cheek_raiser_r })[s], (0.4 + 0.6 * open) * @min(1, 0.4 * smile + 0.3 * narrow));
-            set(&out, ([2]Shape{ .lid_tightener_l, .lid_tightener_r })[s], open * @min(1, 0.12 * smile + 0.5 * narrow));
+            // Whoever means it smiles with cheeks and lids too.
+            set(&out, ([2]Shape{ .upper_lip_raiser_l, .upper_lip_raiser_r })[s], 0.12 * smile);
+            set(&out, ([2]Shape{ .cheek_raiser_l, .cheek_raiser_r })[s], (0.4 + 0.6 * open) * @min(1, 0.75 * smile + 0.3 * narrow));
+            set(&out, ([2]Shape{ .lid_tightener_l, .lid_tightener_r })[s], open * @min(1, 0.3 * smile + 0.5 * narrow));
             set(&out, ([2]Shape{ .brow_lowerer_l, .brow_lowerer_r })[s], 0.4 * narrow + 0.02 * (1 + wander(l.seconds * 0.4, 6)));
             set(&out, ([2]Shape{ .outer_brow_raiser_l, .outer_brow_raiser_r })[s], 0.03 * (1 + wander(l.seconds * 0.35, 7)));
         }

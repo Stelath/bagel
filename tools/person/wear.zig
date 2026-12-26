@@ -5,6 +5,8 @@ const std = @import("std");
 const vec = @import("material").space;
 const surface = @import("surface.zig");
 const pose = @import("pose.zig");
+const trim = @import("trim.zig");
+const joined = @import("shoe.zig").joined;
 const V = vec.V;
 const splat = vec.splat;
 const smooth = vec.smooth;
@@ -15,6 +17,8 @@ pub const Garment = struct {
     tile: f32 = 1,
     /// 0 lies close, 1 is an outdoor jacket, 2 far too large. Gloves have none.
     loose: f32 = 1,
+    /// For a jacket: it is a shirt with a collar, snaps and pockets, whose sleeves end wide above the elbow.
+    shirt: bool = false,
 };
 
 /// The quads of `all` where `within`, the metres to the garment's edge, is above 0, and that edge made even. -1 is nowhere near.
@@ -128,7 +132,35 @@ pub fn shirt(gpa: std.mem.Allocator, all: Surface, eyes: V, seed: u32) !Surface 
 }
 
 /// Where the garments end, in metres as he stands: his wrists and elbows, left and right.
-pub const Limbs = struct { wrists: [2]V, elbows: [2]V, eyes: V };
+pub const Limbs = struct {
+    wrists: [2]V,
+    elbows: [2]V,
+    eyes: V,
+    /// The end of each short sleeve, and the way the arm runs there.
+    sleeves: ?[2][2]V = null,
+
+    /// With sleeves that end above the elbow, whose arms hang from `shoulders`.
+    pub fn short(l: Limbs, shoulders: [2]V) Limbs {
+        var out = l;
+        out.sleeves = undefined;
+        for (&out.sleeves.?, l.elbows, shoulders) |*s, elbow, shoulder| {
+            const way = vec.unit(elbow - shoulder);
+            s.* = .{ elbow - way * splat(0.035), way };
+        }
+        return out;
+    }
+    /// Metres past a jacket's sleeve, down the arm on the side `p` is on.
+    pub fn bare(l: Limbs, p: V) f32 {
+        const s = (l.sleeves orelse return pastWrist(l, p) + 0.012)[if (p[0] > 0) 0 else 1];
+        return vec.dot(p - s[0], s[1]);
+    }
+    /// Whether that is what ends a jacket there: on the arm, or above it.
+    /// shortcut: by where that is on people of usual weight; a chest over 44 cm wide in a short sleeve would be cut.
+    fn arm(l: Limbs, p: V) bool {
+        const large = size(l.eyes);
+        return @abs(p[0]) > 0.33 * large or p[1] > l.eyes[1] - 0.35 * large or (l.sleeves != null and @abs(p[0]) > 0.22 * large and p[1] > l.elbows[0][1] - 0.06);
+    }
+};
 /// How large somebody is whose eyes these are; the places of seams are for 1.
 pub fn size(eyes: V) f32 {
     return eyes[1] / 1.604;
@@ -174,25 +206,31 @@ const Hang = struct {
     within: fn (Limbs, V) f32,
     /// Whether `p` is in a band, which stays where it is put.
     fn banded(how: Hang, limbs: Limbs, p: V, end: bool) bool {
-        return p[1] > how.loose and (end or how.within(limbs, p) < how.band);
+        return p[1] > how.loose and (end or how.within(limbs, p) < how.band) and (limbs.sleeves == null or @abs(p[0]) < 0.2);
     }
 };
 
-/// `under` is what he wears beneath it.
-pub fn jacket(gpa: std.mem.Allocator, all: Surface, limbs: Limbs, garment: Garment, under: ?Surface) !Surface {
+/// `under` is what he wears beneath it. A shirt has snaps too.
+pub fn jacket(gpa: std.mem.Allocator, all: Surface, limbs: Limbs, garment: Garment, under: ?Surface) !struct { cloth: Surface, buttons: ?Surface = null } {
     const within = struct {
         fn f(l: Limbs, p: V) f32 {
             // By half, so that the whole of a collar is a band.
             const collar = 0.5 * (neckline(l.eyes, p) + 0.05);
             const large = size(l.eyes);
-            if (@abs(p[0]) > 0.33 * large or p[1] > l.eyes[1] - 0.35 * large) return @min(collar, -0.012 - pastWrist(l, p));
+            if (l.arm(p)) return @min(collar, -l.bare(p));
             return @min(collar, p[1] - (l.eyes[1] - 0.81 * large));
         }
     }.f;
     var s = try cut(gpa, all, limbs, within);
-    try hang(gpa, &s, .{ .off = 0.024, .slack = 0.24, .gap = 0.012, .far = 0.09, .loose = 0.9, .band = 0.022, .cord = 0.10, .within = within }, limbs, garment.loose, under);
+    if (garment.shirt) {
+        const sewn = try hang(gpa, &s, .{ .off = 0.022, .slack = 0.12, .gap = 0.006, .far = 0.08, .loose = 0.9, .band = 0.012, .within = within }, limbs, garment.loose, under);
+        try byTheMetre(gpa, &s, garment.tile);
+        const sewn_on = try trim.shirt(gpa, s, sewn.points, sewn.quads, limbs.eyes, garment.tile);
+        return .{ .cloth = try joined(gpa, &.{ s, sewn_on.cloth }), .buttons = sewn_on.buttons };
+    }
+    _ = try hang(gpa, &s, .{ .off = 0.024, .slack = 0.24, .gap = 0.012, .far = 0.09, .loose = 0.9, .band = 0.022, .cord = 0.10, .within = within }, limbs, garment.loose, under);
     try byTheMetre(gpa, &s, garment.tile);
-    return s;
+    return .{ .cloth = s };
 }
 
 pub fn trousers(gpa: std.mem.Allocator, all: Surface, limbs: Limbs, garment: Garment, under: ?Surface) !Surface {
@@ -204,15 +242,16 @@ pub fn trousers(gpa: std.mem.Allocator, all: Surface, limbs: Limbs, garment: Gar
     }.f;
     var s = try cut(gpa, all, limbs, within);
     // Close to him as far down as a jacket covers it.
-    try hang(gpa, &s, .{ .off = 0.015, .slack = 0.08, .gap = 0.005, .far = 0.05, .loose = 0.5, .band = 0.20, .flare = 0.024, .within = within }, limbs, garment.loose, under);
+    _ = try hang(gpa, &s, .{ .off = 0.015, .slack = 0.08, .gap = 0.005, .far = 0.05, .loose = 0.5, .band = 0.20, .flare = 0.024, .within = within }, limbs, garment.loose, under);
     try byTheMetre(gpa, &s, garment.tile);
     return s;
 }
 
 /// Lets a garment settle on the posed body: threads that keep their length, too long for the bends they lie in, pushed out by the
 /// skin and drawn down by their weight (Müller et al. 2007). Big folds come first, on a coarse net, and finer ones after.
+/// Returned is where its first points were as it was sewn, and how many quads those have before the hems'.
 /// shortcut: cloth feels what is `under` it and the skin it covers, not its own folds nor other skin; fine for what touches at a bend.
-fn hang(gpa: std.mem.Allocator, s: *Surface, comptime how: Hang, limbs: Limbs, loose: f32, under: ?Surface) !void {
+fn hang(gpa: std.mem.Allocator, s: *Surface, comptime how: Hang, limbs: Limbs, loose: f32, under: ?Surface) !struct { points: []const V, quads: usize } {
     const off = how.gap + (how.off - how.gap) * loose;
     try s.findNormals(gpa);
     try s.smoothed(gpa, 6);
@@ -251,15 +290,17 @@ fn hang(gpa: std.mem.Allocator, s: *Surface, comptime how: Hang, limbs: Limbs, l
     try iron(gpa, s.*, try rings(gpa, s.*, 2), 6);
     s.* = try s.finer(gpa);
     // Rounding its corners drew it in again.
+    const sewn_finer = try sewn.finer(gpa);
     if (under) |of| {
         const u: Under = try .init(gpa, of);
-        const sewn_finer = try sewn.finer(gpa);
         for (0..3) |_| for (s.points, sewn_finer.points) |*p, was| {
             p.* = u.clear(u.near(p.*) orelse continue, p.*, if (how.banded(limbs, was, false)) 0.25 * how.gap else 0.5 * how.gap);
         };
     }
+    const quads = s.quads.len;
     s.* = try turnedIn(gpa, s.*, 0.25 * how.gap, 6);
     try s.findNormals(gpa);
+    return .{ .points = sewn_finer.points, .quads = quads };
 }
 
 /// How many quads each point lies in from an open edge, up to `most`; past that, one more.
@@ -296,7 +337,7 @@ fn iron(gpa: std.mem.Allocator, s: Surface, ring: []const u8, rounds: usize) !vo
 }
 
 /// `s` with its open edges folded in: its outer `count` rings of quads once more, `thick` metres further in, and joined to it round the edge.
-fn turnedIn(gpa: std.mem.Allocator, from: Surface, thick: f32, count: u8) !Surface {
+pub fn turnedIn(gpa: std.mem.Allocator, from: Surface, thick: f32, count: u8) !Surface {
     var s = from;
     const ring = try rings(gpa, s, count);
     try iron(gpa, s, ring, 8);
@@ -333,7 +374,7 @@ fn turnedIn(gpa: std.mem.Allocator, from: Surface, thick: f32, count: u8) !Surfa
 }
 
 /// What lies under a cloth, found by where it is.
-const Under = struct {
+pub const Under = struct {
     const cell = 0.06;
     of: Surface,
     cells: std.AutoHashMapUnmanaged([3]i32, std.ArrayList(u32)) = .empty,
@@ -341,7 +382,7 @@ const Under = struct {
     fn at(p: V) [3]i32 {
         return .{ @intFromFloat(@floor(p[0] / cell)), @intFromFloat(@floor(p[1] / cell)), @intFromFloat(@floor(p[2] / cell)) };
     }
-    fn init(gpa: std.mem.Allocator, of: Surface) !Under {
+    pub fn init(gpa: std.mem.Allocator, of: Surface) !Under {
         var u: Under = .{ .of = of };
         // What lies on folds is kept off by all of them together: a single one's sides would push it both ways.
         u.of.points = try gpa.dupe(V, of.points);
@@ -355,7 +396,7 @@ const Under = struct {
         return u;
     }
     /// The point of it nearest to `p`, if one is within a cell's width.
-    fn near(u: Under, p: V) ?u32 {
+    pub fn near(u: Under, p: V) ?u32 {
         const c = at(p);
         var best: ?u32 = null;
         var least: f32 = cell;
@@ -373,7 +414,7 @@ const Under = struct {
         return best;
     }
     /// `p` at least `gap` metres clear of its point `i`.
-    fn clear(u: Under, i: u32, p: V, gap: f32) V {
+    pub fn clear(u: Under, i: u32, p: V, gap: f32) V {
         const out = vec.dot(p - u.of.points[i], u.of.normals[i]);
         return if (out < gap and out > -cell) p + u.of.normals[i] * splat(gap - out) else p;
     }
@@ -547,7 +588,7 @@ test "a sleeve too long for a bent arm folds, stays off the skin and keeps its l
     }
     var regions: [rows * sides]@import("model.zig").Region = @splat(@splat(0));
     var s: Surface = .{ .points = &points, .regions = &regions, .moves = &moves, .quads = &quads, .uvs = &uvs };
-    try hang(gpa, &s, .{ .off = 0.015, .slack = 0.1, .gap = 0.004, .far = 0.05, .loose = 0, .band = 0.018, .within = struct {
+    _ = try hang(gpa, &s, .{ .off = 0.015, .slack = 0.1, .gap = 0.004, .far = 0.05, .loose = 0, .band = 0.018, .within = struct {
         fn f(_: Limbs, p: V) f32 {
             return @min(p[1], 0.48 - p[1]);
         }

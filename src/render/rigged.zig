@@ -5,7 +5,7 @@
 const std = @import("std");
 
 pub const magic = "BRIG".*;
-pub const version: u32 = 1;
+pub const version: u32 = 2;
 
 /// The model's joints. Arms and legs follow the same order: collar bone, shoulder, elbow, wrist and four for each finger from
 /// the thumb on; hip, knee, ankle, ball of the foot.
@@ -91,6 +91,9 @@ pub const Header = extern struct {
     version: u32 = version,
     points: u32,
     deltas: u32,
+    /// How many of the net's points hairs stand on: those have moves of their own, after the net's and the eyes', that turn a hair and
+    /// do not draw it out.
+    hairs: u32 = 0,
     joint: [joints]Joint,
     /// Left and right: the middle, then how far the white is from there.
     eyes: [2][4]f32,
@@ -112,7 +115,8 @@ pub const Point = extern struct {
 /// Where a shape at 1 takes a point; 8 bytes, the layout the shader reads.
 pub const Delta = extern struct { shape: u16, by: [3]f16 };
 
-/// Slices into the file's bytes. `points` has one more than the header counts, which only ends the last one's deltas.
+/// Slices into the file's bytes. `points` has one more than the header counts, which only ends the last one's deltas, and after it
+/// one for each that hairs stand on, whose `first` is its number.
 pub const Rig = struct {
     header: Header,
     points: []align(1) const Point,
@@ -121,8 +125,8 @@ pub const Rig = struct {
     pub fn read(bytes: []const u8) error{InvalidRig}!Rig {
         if (bytes.len < @sizeOf(Header)) return error.InvalidRig;
         const h = std.mem.bytesToValue(Header, bytes[0..@sizeOf(Header)]);
-        if (!std.mem.eql(u8, &h.magic, &magic) or h.version != version or h.points == 0 or h.points > std.math.maxInt(u16) - 2) return error.InvalidRig;
-        const points_end = @sizeOf(Header) + (@as(u64, h.points) + 1) * @sizeOf(Point);
+        if (!std.mem.eql(u8, &h.magic, &magic) or h.version != version or h.points == 0 or @as(u64, h.points) + h.hairs > std.math.maxInt(u16) - 2) return error.InvalidRig;
+        const points_end = @sizeOf(Header) + (@as(u64, h.points) + 1 + h.hairs) * @sizeOf(Point);
         if (bytes.len != points_end + @as(u64, h.deltas) * @sizeOf(Delta)) return error.InvalidRig;
         const rig: Rig = .{
             .header = h,
@@ -130,11 +134,12 @@ pub const Rig = struct {
             .deltas = std.mem.bytesAsSlice(Delta, bytes[@intCast(points_end)..]),
         };
         for (h.joint, 0..) |j, i| if (j.parent < -1 or j.parent >= @as(i32, @intCast(i))) return error.InvalidRig;
-        for (rig.points[0..h.points], rig.points[1..]) |p, next| {
+        for (rig.points[0..h.points], rig.points[1..][0..h.points]) |p, next| {
             if (p.first > next.first) return error.InvalidRig;
             for (p.beside, p.bones) |b, bone| if (b >= h.points or bone >= joints) return error.InvalidRig;
         }
         if (rig.points[0].first != 0 or rig.points[h.points].first != h.deltas) return error.InvalidRig;
+        for (rig.points[h.points + 1 ..]) |p| if (p.first >= h.points) return error.InvalidRig;
         for (rig.deltas) |d| if (d.shape >= shapes) return error.InvalidRig;
         return rig;
     }

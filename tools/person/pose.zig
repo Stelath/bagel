@@ -17,8 +17,15 @@ pub const Pose = struct {
     /// Degrees his hips tip ahead, or back below 0, and how much further his back bends from there to the shoulders.
     lean: f32 = 0,
     bend: f32 = 0,
-    /// Degrees his face looks down from level.
+    /// Degrees his back leans over to his left from there to the shoulders, and turns to his left.
+    aside: f32 = 0,
+    twist: f32 = 0,
+    /// Degrees his face looks down from level, or the way it looks, and degrees it tips to his left shoulder.
     nod: f32 = 0,
+    face: ?[3]f32 = null,
+    tilt: f32 = 0,
+    /// Where the middle of his eyes is to be: his hips go where that takes them.
+    eyes: ?[3]f32 = null,
     /// One that is null hangs or stands as the model has it.
     hands: [2]?Hand = @splat(null),
     feet: [2]?Foot = @splat(null),
@@ -87,6 +94,12 @@ fn square(a: V, b: V) Turn {
     const y = unit(b - x * splat(dot(b, x)));
     return .{ x, y, cross(x, y) };
 }
+/// The turn that lies in the middle between two.
+fn halfway(a: Turn, b: Turn) Turn {
+    const d = after(b, back(a));
+    const axis = V{ d[1][2] - d[2][1], d[2][0] - d[0][2], d[0][1] - d[1][0] };
+    return if (vec.length(axis) < 1e-6) a else after(about(axis, 0.5 * std.math.radiansToDegrees(std.math.atan2(vec.length(axis), d[0][0] + d[1][1] + d[2][2] - 1))), a);
+}
 /// Degrees `t` turns about `axis`, whatever else it does.
 fn twist(t: Turn, axis: V) f32 {
     const v = V{ t[1][2] - t[2][1], t[2][0] - t[0][2], t[0][1] - t[1][0] };
@@ -100,7 +113,7 @@ const hips = 0;
 const spine = 1;
 const neck = 4;
 pub const head = 5;
-const shoulders = [2]usize{ 32, 8 };
+const arms = [2]usize{ 32, 8 };
 const legs = [2]usize{ 60, 56 };
 
 pub const Skeleton = struct {
@@ -131,10 +144,13 @@ pub const Skeleton = struct {
 
     /// Each hand as it stands: its wrist, then four joints for the thumb and each finger to its tip.
     pub fn hands(s: Skeleton) [2][21]V {
-        return .{ s.rest[shoulders[0] + 3 ..][0..21].*, s.rest[shoulders[1] + 3 ..][0..21].* };
+        return .{ s.rest[arms[0] + 3 ..][0..21].*, s.rest[arms[1] + 3 ..][0..21].* };
+    }
+    pub fn shoulders(s: Skeleton) [2]V {
+        return .{ s.rest[arms[0] + 1], s.rest[arms[1] + 1] };
     }
     pub fn elbows(s: Skeleton) [2]V {
-        return .{ s.rest[shoulders[0] + 2], s.rest[shoulders[1] + 2] };
+        return .{ s.rest[arms[0] + 2], s.rest[arms[1] + 2] };
     }
 
     /// Joint `j` turned by `t` from how it stands.
@@ -147,6 +163,21 @@ pub const Skeleton = struct {
     }
     fn follow(s: *Skeleton, j: usize) void {
         s.set(j, s.turns[@intCast(s.parents[j])]);
+    }
+
+    /// The hips at `at`, and all on them up to the eyes.
+    fn trunk(s: *Skeleton, pose: Pose, at: V) void {
+        const x = V{ 1, 0, 0 };
+        s.set(hips, about(x, pose.lean));
+        s.places[hips] = at;
+        for (spine..spine + 3, 1..) |j, k| {
+            const share = @as(f32, @floatFromInt(k)) / 3;
+            s.set(j, after(about(.{ 0, 1, 0 }, pose.twist * share), after(about(.{ 0, 0, 1 }, -pose.aside * share), about(x, pose.lean + pose.bend * share))));
+        }
+        const looks = if (pose.face) |way| carrying(.{ 0, 0, 1 }, .{ 0, 1, 0 }, way, .{ 0, 1, 0 }) else about(x, pose.nod);
+        const facing = after(looks, about(.{ 0, 0, 1 }, -pose.tilt));
+        s.set(neck, halfway(s.turns[spine + 2], facing));
+        for (head..head + 3) |j| s.set(j, facing);
     }
 
     /// Bends the arm or leg whose first joint is `a` so that its end lies at `target`, its middle joint towards `hint`; `crook` is
@@ -172,7 +203,7 @@ pub const Skeleton = struct {
 
     /// Closes hand `side` round what it holds; the finger joints as if the hand itself stood still.
     fn close(s: *Skeleton, side: usize, hand: Pose.Hand, skin: f32) Fist {
-        const h = shoulders[side] + 3;
+        const h = arms[side] + 3;
         const j = s.rest[h..][0..21];
         // Its thumb's four joints come first, then four for each finger.
         const a = unit(j[17] - j[5]);
@@ -262,13 +293,9 @@ pub const Moves = struct { points: []Move, head: Move, stands: Skeleton };
 /// wear is.
 pub fn moves(gpa: std.mem.Allocator, body: model.Npz, standing: Skeleton, pose: Pose, glove: f32) !Moves {
     var s = standing;
-    const x = V{ 1, 0, 0 };
-    s.set(hips, about(x, pose.lean));
-    s.places[hips] = pose.hips;
-    for (spine..spine + 3, 1..) |j, k| s.set(j, about(x, pose.lean + pose.bend * @as(f32, @floatFromInt(k)) / 3));
-    s.set(neck, about(x, 0.5 * (pose.lean + pose.bend + pose.nod)));
-    for (head..head + 3) |j| s.set(j, about(x, pose.nod));
-    for (pose.hands, shoulders, 0..) |held, shoulder, side| {
+    s.trunk(pose, pose.hips);
+    if (pose.eyes) |at| s.trunk(pose, @as(V, pose.hips) + @as(V, at) - (s.places[head + 1] + s.places[head + 2]) * splat(0.5));
+    for (pose.hands, arms, 0..) |held, shoulder, side| {
         s.follow(shoulder);
         const a = shoulder + 1;
         const h = shoulder + 3;
@@ -346,6 +373,21 @@ test "turns add up, and a twist is found under a swing" {
     for (after(t, back(t)), still) |c, e| try std.testing.expect(vec.length(c - e) < 1e-5);
     const m = asMove(t, .{ 1, 2, 3 });
     try std.testing.expect(vec.length(moved(m, .{ 0.3, 0.4, 0.5 }) - on(t, .{ 0.3, 0.4, 0.5 }) - V{ 1, 2, 3 }) < 1e-5);
+}
+
+test "his eyes come where they are told, and his neck turns half as far as his head" {
+    var s: Skeleton = .{ .rest = undefined, .parents = &.{ -1, 0, 1, 2, 3, 4, 5, 5 } };
+    for (s.rest[0..6], 0..) |*r, i| r.* = .{ 0, @floatFromInt(i), 0 };
+    s.rest[6..8].* = .{ .{ 0.03, 5.1, 0.1 }, .{ -0.03, 5.1, 0.1 } };
+    const pose: Pose = .{ .lean = 20, .bend = 30, .aside = -15, .twist = 10, .face = .{ -1, -0.3, 1 }, .tilt = 5, .eyes = .{ 0.4, 3, 1 } };
+    s.trunk(pose, pose.hips);
+    const off = pose.eyes.? - (s.places[6] + s.places[7]) * splat(0.5);
+    s.trunk(pose, pose.hips + off);
+    try std.testing.expect(vec.length((s.places[6] + s.places[7]) * splat(0.5) - pose.eyes.?) < 1e-5);
+    try std.testing.expect(vec.length(on(s.turns[head], .{ 0, 0, 1 }) - unit(pose.face.?)) < 1e-5);
+    const first = after(s.turns[neck], back(s.turns[spine + 2]));
+    const second = after(s.turns[head], back(s.turns[neck]));
+    for (first, second) |a, b| try std.testing.expect(vec.length(a - b) < 1e-5);
 }
 
 test "a limb ends where it is told, keeps its length and bends to its side" {

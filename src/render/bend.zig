@@ -50,7 +50,7 @@ const Bent = struct {
     stirred: bool = false,
 
     const changed = 2;
-    const Person = struct { eyes: [2][4]f32, points: u32, stance: gpu.Buffer, stands: Stance = .{}, shape: gpu.BindGroup, move: gpu.BindGroup };
+    const Person = struct { eyes: [2][4]f32, points: u32, hairs: u32, stance: gpu.Buffer, stands: Stance = .{}, shape: gpu.BindGroup, move: gpu.BindGroup };
 };
 
 pub const Bender = struct {
@@ -105,7 +105,7 @@ pub const Bender = struct {
             b.rig = pipelines;
         }
         const count = r.header.points;
-        const index = try b.add(d, gpa, mesh, m, count + 2);
+        const index = try b.add(d, gpa, mesh, m, count + 2 + r.header.hairs);
         const x = &b.bent.items[index];
         const stance = try d.createBuffer(.{ .size = @sizeOf(Stance), .usage = .{ .uniform = true, .copy_dst = true } });
         const parts = [_]gpu.Resource{
@@ -116,7 +116,7 @@ pub const Bender = struct {
             .{ .buffer = try d.createBuffer(.{ .size = @as(u64, count) * 16, .usage = .{ .storage = true } }) },
             .{ .buffer = x.moves },
         };
-        x.person = .{ .eyes = r.header.eyes, .points = count, .stance = stance, .shape = try d.createBindGroup(b.rig.?[0], parts[0..4]), .move = try d.createBindGroup(b.rig.?[1], &parts) };
+        x.person = .{ .eyes = r.header.eyes, .points = count, .hairs = r.header.hairs, .stance = stance, .shape = try d.createBindGroup(b.rig.?[0], parts[0..4]), .move = try d.createBindGroup(b.rig.?[1], &parts) };
         b.stand(d, index, .{});
         return index;
     }
@@ -127,7 +127,7 @@ pub const Bender = struct {
         const p = &x.person.?;
         var full = stance;
         full.eyes = p.eyes;
-        full.count[0] = p.points;
+        full.count[0..2].* = .{ p.points, p.hairs };
         if (std.meta.eql(full, p.stands)) return;
         p.stands = full;
         x.due = Bent.changed;
@@ -178,7 +178,7 @@ pub const Bender = struct {
                 const pipeline, const group, const count = switch (step) {
                     .shape, .move => |s| from: {
                         const p = x.person orelse continue;
-                        break :from .{ b.rig.?[@intFromBool(s == .move)], if (s == .move) p.move else p.shape, p.points + 2 };
+                        break :from .{ b.rig.?[@intFromBool(s == .move)], if (s == .move) p.move else p.shape, if (s == .move) p.points + 2 + p.hairs else p.points };
                     },
                     .bend => .{ b.pipeline, x.group orelse continue, x.count },
                 };

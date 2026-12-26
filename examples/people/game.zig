@@ -24,7 +24,7 @@ const views = [_]View{
     .{ .round = 0.5, .away = 6, .lower = 0.6, .hour = 11.5 },
     // Alive, in high sun: at arm's length, and near.
     .{ .round = 0.3, .away = 0.8, .lower = 0.04, .hour = 12.5, .alive = true },
-    .{ .round = 0.25, .away = 0.38, .lower = 0.02, .hour = 12.5, .alive = true },
+    .{ .round = 0.25, .away = 0.56, .lower = 0.045, .hour = 12.5, .alive = true },
 };
 const eyes = 1.63;
 /// Where tools/set.zig has its room.

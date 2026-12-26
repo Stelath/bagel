@@ -5,6 +5,8 @@ const std = @import("std");
 const vec = @import("material").space;
 const model = @import("model.zig");
 const surface = @import("surface.zig");
+const wear = @import("wear.zig");
+const ink = @import("ink.zig");
 const Look = @import("person.zig").Look;
 const V = vec.V;
 const smooth = vec.smooth;
@@ -163,15 +165,14 @@ pub fn mouth(r: model.Region) f32 {
 
 pub const Painter = struct {
     look: Look,
-    /// Between the eyes.
-    eyes: V,
+    limbs: wear.Limbs,
     /// Whether the image is the head's; the rest of the body has none of the face's marks.
     head: bool,
 
     pub fn at(s: Painter, x: surface.Place) surface.Texel {
         const seed: u32 = @truncate(s.look.seed *% 7919 +% 13);
         const age = s.look.age;
-        const q = x.p - s.eyes;
+        const q = x.p - s.limbs.eyes;
         const r = x.region;
         const near_lip = if (s.head) lips(r) + 0.10 * noise(q * splat(900), seed + 19) else 0;
         const lip = smooth(0.38, 0.62, near_lip);
@@ -277,6 +278,8 @@ pub const Painter = struct {
         blood = std.math.lerp(blood, 2.2, within);
 
         var color = tint(melanin, blood);
+        // It lies under the skin, whose own colour it keeps a little of.
+        if (!s.head and s.look.skin.ink > 0) color = vec.mix(color, color * V{ 0.085, 0.105, 0.125 }, 0.92 * s.look.skin.ink * ink.at(s.limbs, x.p, seed));
         // A shaved beard shows blue-grey through the skin; under hair the scalp lies dark.
         const root = vec.cells(q * splat(1.0 / 0.00085), seed + 70);
         const dots = smooth(0.30, 0.12, root.near);

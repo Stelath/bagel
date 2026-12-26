@@ -1,5 +1,5 @@
 // Moves the net that a person's mesh goes with (src/render/rigged.zig): by the shapes of the face, then by the joints. Out come
-// the moves shaders/bend.slang bends the mesh by, one for each of the net's points and after them the two eyes'.
+// the moves shaders/bend.slang bends the mesh by, one for each of the net's points, after them the two eyes', and then those of hairs.
 import shared;
 
 static const uint JOINTS = 64;
@@ -7,7 +7,7 @@ static const uint LEFT_EYE = 6;
 
 struct Point {
     float3 rest;
-    uint first; // of its deltas, which end where the next point's begin
+    uint first; // of its deltas, which end where the next point's begin; of those past the net's last, the point a hair stands on
     uint2 beside; // points across it, 16 bits each: two one way and two the other
     uint bones;
     uint shares;
@@ -20,7 +20,7 @@ struct Stance {
     Move joints[JOINTS];
     float4 shapes[18]; // four to each
     float4 eyes[2]; // the middle, then how far the white is from there
-    uint4 count; // x the net's points
+    uint4 count; // x the net's points, y those hairs stand on
 };
 
 ConstantBuffer<Stance> stance;
@@ -29,13 +29,17 @@ StructuredBuffer<Delta> deltas;
 RWStructuredBuffer<float4> shaped;
 RWStructuredBuffer<Move> moves;
 
+float4 nearer(float3 p) {
+    return stance.eyes[distance(p, stance.eyes[0].xyz) < distance(p, stance.eyes[1].xyz) ? 0 : 1];
+}
+
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void cs_shape(uint3 id : SV_DispatchThreadID) {
     if (id.x >= stance.count.x) return;
     float3 rest = points[id.x].rest;
     uint end = points[id.x + 1].first;
-    float4 eye = stance.eyes[distance(rest, stance.eyes[0].xyz) < distance(rest, stance.eyes[1].xyz) ? 0 : 1];
+    float4 eye = nearer(rest);
     float3 at = rest;
     float before = distance(rest, eye.xyz);
     float far = before;
@@ -60,9 +64,10 @@ void cs_shape(uint3 id : SV_DispatchThreadID) {
 [numthreads(64, 1, 1)]
 void cs_move(uint3 id : SV_DispatchThreadID) {
     uint count = stance.count.x;
-    if (id.x >= count + 2) return;
+    bool hair = id.x >= count + 2;
+    if (id.x >= count + 2 + stance.count.y) return;
     Move j;
-    if (id.x >= count) {
+    if (id.x >= count && !hair) {
         // By its rows: slangc cannot copy the whole from a uniform for WebGPU.
         Move eye = stance.joints[LEFT_EYE + id.x - count];
         j.x = eye.x;
@@ -71,7 +76,8 @@ void cs_move(uint3 id : SV_DispatchThreadID) {
         moves[id.x] = j;
         return;
     }
-    Point p = points[id.x];
+    uint which = hair ? points[id.x - 1].first : id.x;
+    Point p = points[which];
     j.x = 0;
     j.y = 0;
     j.z = 0;
@@ -88,9 +94,28 @@ void cs_move(uint3 id : SV_DispatchThreadID) {
     float3 a = points[r].rest - points[l].rest, b = points[u].rest - points[d].rest;
     float3 a_now = shaped[r].xyz - shaped[l].xyz, b_now = shaped[u].xyz - shaped[d].xyz;
     float3 c = cross(a, b), c_now = cross(a_now, b_now);
+    float3 now = shaped[which].xyz;
+    float4 eye = nearer(p.rest);
+    if (hair && distance(p.rest, eye.xyz) < 1.4 * eye.w) {
+        // Lashes go round the eye with the lid's edge, whose skin folds in under it.
+        a = p.rest - eye.xyz;
+        a_now = now - eye.xyz;
+        c = cross(a, float3(1, 0, 0));
+        c_now = cross(a_now, float3(1, 0, 0));
+    }
     float area = dot(c, c);
     float3 x = float3(1, 0, 0), y = float3(0, 1, 0), z = float3(0, 0, 1);
     if (area > 1e-16) {
+        if (hair) {
+            // It turns with the skin and is not drawn out with it.
+            a = normalize(a);
+            a_now = normalize(a_now);
+            c = normalize(c);
+            c_now = normalize(c_now);
+            b = cross(c, a);
+            b_now = cross(c_now, a_now);
+            area = 1;
+        }
         c_now *= sqrt(area / max(dot(c_now, c_now), 1e-20));
         // Points that lay folded on each other come far apart, as in a lid that shuts: their own places say so, and more here
         // would throw what lies between them out.
@@ -101,7 +126,6 @@ void cs_move(uint3 id : SV_DispatchThreadID) {
         y = a_now.y * to_a + b_now.y * to_b + c_now.y * to_c;
         z = a_now.z * to_a + b_now.z * to_b + c_now.z * to_c;
     }
-    float3 now = shaped[id.x].xyz;
     float3 shift = now - float3(dot(x, p.rest), dot(y, p.rest), dot(z, p.rest));
     float4 to_x = float4(x, shift.x), to_y = float4(y, shift.y), to_z = float4(z, shift.z);
     Move o;

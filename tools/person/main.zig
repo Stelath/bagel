@@ -58,13 +58,16 @@ pub fn main(init: std.process.Init) !void {
     const eyes = (body.eyes[0].middle + body.eyes[1].middle) * vec.splat(0.5);
 
     // The head has a quarter of the model's image: here it gets one of its own.
+    const hands = skeleton.hands();
+    const long: person.wear.Limbs = .{ .wrists = .{ hands[0][0], hands[1][0] }, .elbows = skeleton.elbows(), .eyes = eyes };
+    const limbs = if (look.wears.jacket != null and look.wears.jacket.?.shirt) long.short(skeleton.shoulders()) else long;
     var face = try all.only(gpa, {}, onHead);
     const larger = try gpa.alloc([4][2]f32, face.uvs.len);
     for (larger, face.uvs) |*to_uv, uv| for (to_uv, uv) |*t, o| {
         t.* = .{ o[0] * 2, o[1] * 2 };
     };
     face.uvs = larger;
-    var rest = try all.only(gpa, eyes, onBody);
+    var rest = try all.only(gpa, limbs, onBody);
     // They share their points with `all`.
     try person.folds.fold(gpa, face, look.age);
     try all.findNormals(gpa);
@@ -76,7 +79,7 @@ pub fn main(init: std.process.Init) !void {
 
     var mesh: material.Mesh = .{ .gpa = gpa };
     // Whatever is shown and worn, a game can give a material for each.
-    for ([_][]const u8{ "face", "body", "eyes", "hair", "brows", "shirt", "jacket", "trousers", "gloves", "shoes", "soles" }) |name| try mesh.parts.append(gpa, .{ .material = name });
+    for ([_][]const u8{ "face", "body", "eyes", "hair", "brows", "shirt", "jacket", "trousers", "gloves", "shoes", "soles", "buttons", "cap", "badge" }) |name| try mesh.parts.append(gpa, .{ .material = name });
     if (look.shows != .body) {
         try add(&mesh, "face", face);
         const from_here = mesh.positions.items.len;
@@ -100,6 +103,20 @@ pub fn main(init: std.process.Init) !void {
         try grower.head();
         face.hairs = try grower.cover();
         for (rims, body.eyes) |rim, e| try grower.lashes(e, rim);
+        if (look.wears.cap) |g| {
+            // It goes with the top of his head.
+            var top: usize = 0;
+            for (bare.points, 0..) |p, i| {
+                if (p[1] > bare.points[top][1]) top = i;
+            }
+            mesh.follow = .whole(top);
+            const made = try person.cap.make(gpa, all, eyes, g.tile);
+            for ([_][]const u8{ "cap", "badge" }, [_]Surface{ made.cloth, made.badge }) |name, s| {
+                var out = s;
+                try out.findNormals(gpa);
+                try add(&mesh, name, out);
+            }
+        }
         // Eyes and hair go with the skull.
         if (posed) |all_of_it| for (mesh.positions.items[from_here..], mesh.normals.items[from_here..]) |*p, *n| {
             p.* = person.pose.moved(all_of_it.head, p.*);
@@ -108,8 +125,6 @@ pub fn main(init: std.process.Init) !void {
     }
     if (look.shows != .head) {
         try add(&mesh, "body", rest);
-        const hands = skeleton.hands();
-        const limbs: person.wear.Limbs = .{ .wrists = .{ hands[0][0], hands[1][0] }, .elbows = skeleton.elbows(), .eyes = eyes };
         // From the feet up, each over the one before.
         const shoes: ?person.shoe.Pair = if (look.wears.shoes) |g| try person.shoe.pair(gpa, bare, g) else null;
         if (shoes) |pair| {
@@ -118,16 +133,25 @@ pub fn main(init: std.process.Init) !void {
         }
         const trousers: ?Surface = if (look.wears.trousers) |g| try person.wear.trousers(gpa, bare, limbs, g, if (shoes) |pair| pair.outside else null) else null;
         if (trousers) |s| try add(&mesh, "trousers", s);
-        if (look.wears.jacket) |g| try add(&mesh, "jacket", try person.wear.jacket(gpa, bare, limbs, g, trousers)) else try add(&mesh, "shirt", try person.wear.shirt(gpa, coarse, eyes, @truncate(look.seed)));
+        if (look.wears.jacket) |g| {
+            var made = try person.wear.jacket(gpa, bare, limbs, g, trousers);
+            try made.cloth.findNormals(gpa);
+            try add(&mesh, "jacket", made.cloth);
+            if (made.buttons) |*s| {
+                try s.findNormals(gpa);
+                try add(&mesh, "buttons", s.*);
+            }
+        } else try add(&mesh, "shirt", try person.wear.shirt(gpa, coarse, eyes, @truncate(look.seed)));
         if (look.wears.gloves) |g| try add(&mesh, "gloves", try person.wear.gloves(gpa, coarse, limbs, hands, g));
     }
+    const roots = try person.rig.rooted(gpa, mesh, &.{ "hair", "brows" });
     try mesh.write(io, to, "person", &.{ "hair", "brows", "jacket", "trousers" });
-    const rig = try person.rig.make(gpa, whole, try .read(gpa, io, from, "gnm-openxr/gnm_openxr_head.npz"), body, if (posed) |p| p.stands else skeleton.standing(), if (posed) |p| p.points else null);
+    const rig = try person.rig.make(gpa, whole, try .read(gpa, io, from, "gnm-openxr/gnm_openxr_head.npz"), body, if (posed) |p| p.stands else skeleton.standing(), if (posed) |p| p.points else null, roots);
     try to.writeFile(io, .{ .sub_path = "person.rig", .data = try rig.write(gpa) });
 
     const Painter = person.skin.Painter;
-    try write(gpa, io, to, "face", try person.surface.paint(gpa, face, if (look.shows == .body) 8 else texels, Painter{ .look = look, .eyes = eyes, .head = true }), skin);
-    try write(gpa, io, to, "body", try person.surface.paint(gpa, rest, if (look.shows == .head) 8 else texels / 2, Painter{ .look = look, .eyes = eyes, .head = false }), skin);
+    try write(gpa, io, to, "face", try person.surface.paint(gpa, face, if (look.shows == .body) 8 else texels, Painter{ .look = look, .limbs = limbs, .head = true }), skin);
+    try write(gpa, io, to, "body", try person.surface.paint(gpa, rest, if (look.shows == .head) 8 else if (limbs.sleeves != null) texels else texels / 2, Painter{ .look = look, .limbs = limbs, .head = false }), skin);
     try write(gpa, io, to, "eyes", try person.eye.paint(gpa, body.eyes[0], rims[0], look, 1024), .{ .coat = 0.6, .coat_roughness = 0.04 });
     const hairs = try person.hair.paint(gpa, look, 512);
     try write(gpa, io, to, "hair", hairs, .{ .hair = 1, .specular = 0.6 });
@@ -143,13 +167,14 @@ fn onHead(_: void, s: Surface, i: usize) bool {
 }
 
 /// shortcut: people end at the waist where a shirt is all they wear.
-fn onBody(eyes: V, s: Surface, i: usize) bool {
+fn onBody(limbs: person.wear.Limbs, s: Surface, i: usize) bool {
     if (onHead({}, s, i)) return false;
+    const eyes = limbs.eyes;
     const p = s.points[s.quads[i][0]];
     const wrist = 0.5 * person.wear.size(eyes);
     if (look.wears.gloves != null and @abs(p[0]) > wrist) return false;
     if (look.wears.trousers != null and look.wears.shoes == null and p[1] < 0.16) return true;
-    if (look.wears.jacket != null) return p[1] > eyes[1] - 0.25 or @abs(p[0]) > wrist;
+    if (look.wears.jacket != null) return p[1] > eyes[1] - 0.25 or (@abs(p[0]) > 0.2 and limbs.bare(p) > -0.10);
     // Nor what the shirt hides.
     return p[1] > eyes[1] - 0.6 and (person.wear.neckline(eyes, p) < 0.02 or @abs(p[0]) > 0.33);
 }

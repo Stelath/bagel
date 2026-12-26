@@ -2,8 +2,9 @@
 //! was baked, the joints they hang on, and where the shapes of a face take them.
 
 const std = @import("std");
-const vec = @import("material").space;
-const rigged = @import("material").rigged;
+const material = @import("material");
+const vec = material.space;
+const rigged = material.rigged;
 const model = @import("model.zig");
 const pose = @import("pose.zig");
 const Surface = @import("surface.zig").Surface;
@@ -13,10 +14,10 @@ const splat = vec.splat;
 /// A shape moves no point of it by less, metres.
 const least = 3e-5;
 
-/// `named` is the head with a shape for each name OpenXR has; `stands` is how he was baked, by `moves` if he poses.
-pub fn make(gpa: std.mem.Allocator, whole: model.Npz, named: model.Npz, body: model.Body, stands: pose.Skeleton, moves: ?[]const pose.Move) !rigged.Rig {
+/// `named` is the head with a shape for each name OpenXR has; `stands` is how he was baked, by `moves` if he poses; `hairs` are from `rooted`.
+pub fn make(gpa: std.mem.Allocator, whole: model.Npz, named: model.Npz, body: model.Body, stands: pose.Skeleton, moves: ?[]const pose.Move, hairs: []const u16) !rigged.Rig {
     const count = model.body_vertices;
-    var header: rigged.Header = .{ .points = count, .deltas = undefined, .joint = undefined, .eyes = undefined };
+    var header: rigged.Header = .{ .points = count, .hairs = @intCast(hairs.len), .deltas = undefined, .joint = undefined, .eyes = undefined };
     for (&header.joint, stands.places, stands.turns, stands.parents) |*j, place, t, parent| {
         j.* = .{ .place = place, .parent = parent, .turn = .{ t[0][0], t[1][0], t[2][0], t[0][1], t[1][1], t[2][1], t[0][2], t[1][2], t[2][2] } };
     }
@@ -29,7 +30,7 @@ pub fn make(gpa: std.mem.Allocator, whole: model.Npz, named: model.Npz, body: mo
     const net: Net = try .init(gpa, body);
     const rest = try net.settled(gpa, body.points);
     const beside = try across(gpa, body.quads, rest);
-    const points = try gpa.alloc(rigged.Point, count + 1);
+    const points = try gpa.alloc(rigged.Point, count + 1 + hairs.len);
     const torso = try gpa.alloc(f32, count);
     for (points[0..count], torso, rest, beside, 0..) |*p, *of_torso, at, near, i| {
         var shares: [rigged.joints]f32 = @splat(0);
@@ -38,7 +39,8 @@ pub fn make(gpa: std.mem.Allocator, whole: model.Npz, named: model.Npz, body: mo
         p.* = .{ .rest = if (moves) |m| pose.moved(m[i], at) else at, .first = 0, .beside = near, .bones = undefined, .shares = undefined };
         most(shares, &p.bones, &p.shares);
     }
-    points[count] = std.mem.zeroes(rigged.Point);
+    @memset(points[count..], std.mem.zeroes(rigged.Point));
+    for (points[count + 1 ..], hairs) |*p, i| p.first = i;
 
     for (&header.eyes, body.eyes) |*to, e| {
         // The white itself, clear of the cornea's bulge.
@@ -81,6 +83,22 @@ pub fn make(gpa: std.mem.Allocator, whole: model.Npz, named: model.Npz, body: mo
     header.deltas = @intCast(deltas.items.len);
     points[count].first = header.deltas;
     return .{ .header = header, .points = points, .deltas = deltas.items };
+}
+
+/// Has the vertices of `mesh` in its parts `names` go with moves of hairs, and says which points of the net those are of.
+pub fn rooted(gpa: std.mem.Allocator, mesh: material.Mesh, names: []const []const u8) ![]const u16 {
+    var roots: std.AutoArrayHashMapUnmanaged(u16, void) = .empty;
+    const done = try gpa.alloc(bool, mesh.positions.items.len);
+    @memset(done, false);
+    for (mesh.parts.items) |part| for (names) |name| if (std.mem.eql(u8, part.material, name)) for (part.triangles.items) |t| for (t) |v| {
+        if (done[v]) continue;
+        done[v] = true;
+        const f = &mesh.follows.items[v];
+        for (&f.at, f.share) |*at, share| if (share > 0) {
+            at.* = @intCast(model.body_vertices + 2 + (try roots.getOrPut(gpa, at.*)).index);
+        };
+    };
+    return roots.keys();
 }
 
 /// Where a full breath takes the point `at` of the trunk, all of whose weight hangs on it at `share` 1: out, in front most.
@@ -185,6 +203,20 @@ fn across(gpa: std.mem.Allocator, quads: []const [4]u32, points: []const V) ![][
         };
     }
     return out;
+}
+
+test "hairs go with moves of their own" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var mesh: material.Mesh = .{ .gpa = arena.allocator() };
+    for ([_]u16{ 5, 9, 5, 9 }) |i| {
+        mesh.follow = .whole(i);
+        _ = try mesh.vertex(@splat(0), .{ 0, 1, 0 }, @splat(0));
+    }
+    try mesh.triangle("skin", .{ 0, 1, 0 });
+    try mesh.triangle("hair", .{ 3, 2, 3 });
+    try std.testing.expectEqualSlices(u16, &.{ 9, 5 }, try rooted(arena.allocator(), mesh, &.{"hair"}));
+    for ([_]u16{ 5, 9, model.body_vertices + 3, model.body_vertices + 2 }, mesh.follows.items) |at, f| try std.testing.expectEqual(at, f.at[0]);
 }
 
 test "a point's neighbours lie across it both ways, and its bones share all of it" {
