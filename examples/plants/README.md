@@ -30,6 +30,7 @@ Keys 1 to 9 pick a plant, the arrows go round it and nearer, W and S look up and
 | `hazel` | build a shrub that turns, sheds its leaves and ends as bare brush |
 | `archangel` | make a carpet for a wood's floor out of patches |
 | `log`, `snag` | break wood, with `broken.zig`, and let moss climb it |
-| `sticks`, `litter` | strew what has fallen |
+| `ground_ivy` | lay a creeper on the ground, in another file's leaves |
+| `sticks`, `litter`, `crumbs` | strew what has fallen, and what feet leave of it |
 
 To write one, copy the file nearest to it, change its numbers and run again.
