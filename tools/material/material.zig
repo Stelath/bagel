@@ -300,6 +300,12 @@ test "a patch covers its ellipse, a larger lies whole on a smaller, and none set
     try std.testing.expectApproxEqRel(std.math.pi * 0.3 * 0.225, texels / 65536, 0.01);
     const never = try m.field();
     @memset(never, 0);
+    var fell: struct {
+        pub fn draw(_: *@This(), _: Spot) void {
+            unreachable;
+        }
+    } = .{};
+    m.scatter(.{ .density = 50, .size = .{ 0.2, 0.2 }, .where = never, .seed = 3 }, &fell);
     try std.testing.expect(std.mem.max(f32, (try m.patches(.{ .density = 50, .size = .{ 0.2, 0.2 }, .where = never, .seed = 3 })).inside) < 0);
 }
 

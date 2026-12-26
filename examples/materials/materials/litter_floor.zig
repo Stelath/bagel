@@ -41,7 +41,7 @@ pub fn make(m: material.Maker) !material.Surface {
     return out;
 }
 
-const Stick = struct {
+pub const Stick = struct {
     s: material.Surface,
     bed: material.Field,
     grain: material.Field,
@@ -59,9 +59,10 @@ const Stick = struct {
     }
 };
 
-const Needle = struct {
+pub const Needle = struct {
     s: material.Surface,
     bed: material.Field,
+    bright: f32 = 1,
 
     pub fn draw(n: Needle, at: material.Spot) void {
         const q = at.random;
@@ -71,13 +72,14 @@ const Needle = struct {
         if (h <= n.s.height[at.texel]) return;
         n.s.height[at.texel] = h;
         const color = material.ramp(q[1], &.{ .{ 0, .{ 0.060, 0.032, 0.017 } }, .{ 0.5, .{ 0.150, 0.080, 0.038 } }, .{ 0.85, .{ 0.260, 0.150, 0.070 } }, .{ 1, .{ 0.34, 0.23, 0.12 } } });
-        n.s.color[at.texel] = shade(color, 1 - 0.3 * @abs(off));
+        n.s.color[at.texel] = shade(color, n.bright * (1 - 0.3 * @abs(off)));
         n.s.roughness[at.texel] = 0.7;
     }
 };
 
-/// A beech's or a birch's: an egg shape with straight ribs.
-const Leaf = struct {
+/// Those of several trees: long or broad, widest near the stalk or the tip, with straight ribs, one in three lobed, and bowed
+/// along the middle one.
+pub const Leaf = struct {
     s: material.Surface,
     bed: material.Field,
     grain: material.Field,
@@ -87,18 +89,23 @@ const Leaf = struct {
 
     pub fn draw(l: Leaf, at: material.Spot) void {
         const q = at.random;
-        const side = @abs(at.y);
+        const slim = @mod(q[3] * 13, 1);
+        const across = at.y * (1.1 + 0.9 * slim) - 0.7 * (@mod(q[0] * 7, 1) - 0.5) * (at.x * at.x - 0.35);
+        const side = @abs(across);
         const wear = l.wear[at.texel];
-        const width = 0.92 * std.math.pow(f32, 1 - at.x * at.x, 0.62) * (1 - 0.22 * at.x) * (1 - 0.05 * @abs(@sin(26 * at.x)));
+        const lobes = 0.55 * smooth(0.66, 0.68, @mod(q[1] * 5, 1)) * @abs(@sin(6.5 * at.x - 1.6 * side));
+        const width = 0.92 * std.math.pow(f32, 1 - at.x * at.x, 0.45 + 0.5 * @mod(q[0] * 5, 1)) * (1 - (0.8 * @mod(q[2] * 3, 1) - 0.3) * at.x) * (1 - 0.05 * @abs(@sin(26 * at.x))) * (1 - lobes);
+        // One in four is a torn piece.
+        if (@mod(q[2] * 11, 1) < 0.25 and at.x + 0.12 * wear > 0.1) return;
         // Eaten through in places, the old ones more.
         if (side >= width or wear + 2.2 * q[3] > 3.5 - 1.1 * l.age) return;
         const ribs = smooth(0.07, 0, side) + 0.55 * smooth(0.10, 0.02, @abs(@mod((at.x - 0.45 * side) * 5.5, 1) - 0.5));
-        const curl = (0.3 + q[0]) * (1 - 0.8 * l.age);
-        const h = l.bed[at.texel] + 0.0012 + curl * at.half[1] * (0.35 * at.y * at.y + 0.16 * at.x * at.x) + 0.0006 * ribs + 0.0010 * wear * (1 - l.age);
+        const curl = (0.3 + 1.6 * q[0] * q[0]) * (1 - 0.8 * l.age);
+        const h = l.bed[at.texel] + 0.0012 + curl * at.half[1] * (0.42 * across * across + (0.7 * q[3] - 0.15) * at.x * at.x) + 0.0006 * ribs + 0.0010 * wear * (1 - l.age);
         // One lying well above keeps its place.
         if (h <= l.s.height[at.texel] - 0.002) return;
         l.s.height[at.texel] = h;
-        const new = material.ramp(q[1], &.{ .{ 0, .{ 0.110, 0.055, 0.027 } }, .{ 0.4, .{ 0.205, 0.110, 0.050 } }, .{ 0.75, .{ 0.300, 0.180, 0.085 } }, .{ 1, .{ 0.36, 0.27, 0.15 } } });
+        const new = material.ramp(q[1], &.{ .{ 0, .{ 0.110, 0.055, 0.027 } }, .{ 0.4, .{ 0.205, 0.110, 0.050 } }, .{ 0.75, .{ 0.265, 0.155, 0.072 } }, .{ 1, .{ 0.31, 0.22, 0.12 } } });
         const old = mix(.{ 0.060, 0.042, 0.031 }, .{ 0.125, 0.105, 0.085 }, q[2]);
         const spots = smooth(0.8, 1.6, wear + q[2] - 0.5);
         const color = shade(mix(new, old, 0.85 * l.age), (0.8 + 0.4 * q[2]) * (1 + 0.10 * l.grain[at.texel]) * (1 - 0.35 * spots));

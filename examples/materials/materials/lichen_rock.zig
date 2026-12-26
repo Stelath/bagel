@@ -10,6 +10,13 @@ pub const size = .{ 1.5, 1.5 };
 pub const finish: material.Finish = .{ .vary = 0.9, .specular = 0.6 };
 
 pub fn make(m: material.Maker) !material.Surface {
+    return grown(m, .{});
+}
+
+/// How much of each kind there is, 1 for what this rock has.
+pub const Kinds = struct { black: f32 = 1, brown: f32 = 1, ash: f32 = 1, green: f32 = 1, rings: f32 = 1, gold: f32 = 1, rust: f32 = 1 };
+
+pub fn grown(m: material.Maker, much: Kinds) !material.Surface {
     const out = try stone(m);
     const damp = try m.noise(.{ .size = .{ 0.6, 0.45 }, .seed = 20, .octaves = 4 });
     // The pale ones want light, and keep out of the cracks.
@@ -22,13 +29,13 @@ pub fn make(m: material.Maker) !material.Surface {
         w.* = smooth(-1.3, 0.3, v);
         d.* = smooth(-1, 1, -v);
     }
-    try m.crust(out, .{ .density = 70, .size = 0.18, .fine = 1.5, .where = wet, .colors = .{ .{ 0.007, 0.007, 0.007 }, .{ 0.016, 0.015, 0.013 } }, .rim = .{ 0.024, 0.023, 0.020 }, .edge = 0.002, .rise = 0.0004, .grain = 0.0022, .split = 0.5, .wander = 1.6, .gone = 0.18, .seed = 100 });
-    try m.crust(out, .{ .density = 170, .size = 0.16, .smallest = 0.12, .fine = 1.8, .where = dry, .colors = .{ .{ 0.028, 0.029, 0.021 }, .{ 0.118, 0.113, 0.087 } }, .rim = .{ 0.25, 0.255, 0.215 }, .edge = 0.0024, .rise = 0.0011, .grain = 0.0016, .split = 0.12, .wander = 0.7, .seed = 110 });
-    try m.crust(out, .{ .density = 700, .size = 0.10, .smallest = 0.10, .fine = 2.4, .where = try some(m, .{ 0.30, 0.16 }, 21, 4, -0.2, 1.1, open), .colors = .{ .{ 0.13, 0.135, 0.115 }, .{ 0.27, 0.275, 0.24 } }, .rim = .{ 0.40, 0.405, 0.365 }, .edge = 0.0012, .rise = 0.0013, .grain = 0.0024, .split = 0.25, .wander = 1.4, .gone = 0.36, .seed = 120 });
-    try m.crust(out, .{ .density = 45, .size = 0.085, .smallest = 0.2, .fine = 1.6, .where = try some(m, .{ 0.4, 0.3 }, 22, 2, 0, 0.9, open), .colors = .{ .{ 0.10, 0.12, 0.066 }, .{ 0.25, 0.28, 0.165 } }, .rim = .{ 0.21, 0.23, 0.15 }, .edge = 0.004, .rise = 0.0032, .grain = 0.0030, .split = 0.6, .wander = 0.8, .gone = 0.05, .seed = 130 });
-    try m.crust(out, .{ .density = 1700, .size = 0.030, .smallest = 0.12, .fine = 2.8, .where = try some(m, .{ 0.35, 0.3 }, 23, 3, -0.3, 0.9, null), .colors = .{ .{ 0.060, 0.062, 0.050 }, .{ 0.13, 0.13, 0.112 } }, .rim = .{ 0.29, 0.295, 0.265 }, .edge = 0.0013, .rise = 0.0009, .grain = 0.0012, .split = 0.1, .wander = 0.35, .seed = 140 });
-    try m.crust(out, .{ .density = 60, .size = 0.035, .smallest = 0.2, .where = try some(m, .{ 0.5, 0.4 }, 24, 2, 0.9, 1.7, null), .colors = .{ .{ 0.24, 0.20, 0.022 }, .{ 0.38, 0.32, 0.045 } }, .rim = .{ 0.32, 0.28, 0.05 }, .edge = 0.001, .rise = 0.0016, .grain = 0.0022, .split = 0.4, .wander = 0.9, .gone = 0.18, .seed = 150 });
-    try m.crust(out, .{ .density = 70, .size = 0.030, .smallest = 0.2, .where = try some(m, .{ 0.5, 0.4 }, 25, 2, 0.7, 1.6, null), .colors = .{ .{ 0.11, 0.028, 0.010 }, .{ 0.24, 0.066, 0.018 } }, .rim = .{ 0.15, 0.045, 0.016 }, .edge = 0.001, .rise = 0.0008, .grain = 0.0016, .split = 0.4, .wander = 0.9, .gone = 0.24, .seed = 160 });
+    try m.crust(out, .{ .density = 70 * much.black, .size = 0.18, .fine = 1.5, .where = wet, .colors = .{ .{ 0.007, 0.007, 0.007 }, .{ 0.016, 0.015, 0.013 } }, .rim = .{ 0.024, 0.023, 0.020 }, .edge = 0.002, .rise = 0.0004, .grain = 0.0022, .split = 0.5, .wander = 1.6, .gone = 0.18, .seed = 100 });
+    try m.crust(out, .{ .density = 170 * much.brown, .size = 0.16, .smallest = 0.12, .fine = 1.8, .where = dry, .colors = .{ .{ 0.028, 0.029, 0.021 }, .{ 0.118, 0.113, 0.087 } }, .rim = .{ 0.25, 0.255, 0.215 }, .edge = 0.0024, .rise = 0.0011, .grain = 0.0016, .split = 0.12, .wander = 0.7, .seed = 110 });
+    try m.crust(out, .{ .density = 700 * much.ash, .size = 0.10, .smallest = 0.10, .fine = 2.4, .where = try some(m, .{ 0.30, 0.16 }, 21, 4, -0.2, 1.1, open), .colors = .{ .{ 0.13, 0.135, 0.115 }, .{ 0.27, 0.275, 0.24 } }, .rim = .{ 0.40, 0.405, 0.365 }, .edge = 0.0012, .rise = 0.0013, .grain = 0.0024, .split = 0.25, .wander = 1.4, .gone = 0.36, .seed = 120 });
+    try m.crust(out, .{ .density = 45 * much.green, .size = 0.085, .smallest = 0.2, .fine = 1.6, .where = try some(m, .{ 0.4, 0.3 }, 22, 2, 0, 0.9, open), .colors = .{ .{ 0.10, 0.12, 0.066 }, .{ 0.25, 0.28, 0.165 } }, .rim = .{ 0.21, 0.23, 0.15 }, .edge = 0.004, .rise = 0.0032, .grain = 0.0030, .split = 0.6, .wander = 0.8, .gone = 0.05, .seed = 130 });
+    try m.crust(out, .{ .density = 1700 * much.rings, .size = 0.030, .smallest = 0.12, .fine = 2.8, .where = try some(m, .{ 0.35, 0.3 }, 23, 3, -0.3, 0.9, null), .colors = .{ .{ 0.060, 0.062, 0.050 }, .{ 0.13, 0.13, 0.112 } }, .rim = .{ 0.29, 0.295, 0.265 }, .edge = 0.0013, .rise = 0.0009, .grain = 0.0012, .split = 0.1, .wander = 0.35, .seed = 140 });
+    try m.crust(out, .{ .density = 60 * much.gold, .size = 0.035, .smallest = 0.2, .where = try some(m, .{ 0.5, 0.4 }, 24, 2, 0.9, 1.7, null), .colors = .{ .{ 0.24, 0.20, 0.022 }, .{ 0.38, 0.32, 0.045 } }, .rim = .{ 0.32, 0.28, 0.05 }, .edge = 0.001, .rise = 0.0016, .grain = 0.0022, .split = 0.4, .wander = 0.9, .gone = 0.18, .seed = 150 });
+    try m.crust(out, .{ .density = 70 * much.rust, .size = 0.030, .smallest = 0.2, .where = try some(m, .{ 0.5, 0.4 }, 25, 2, 0.7, 1.6, null), .colors = .{ .{ 0.11, 0.028, 0.010 }, .{ 0.24, 0.066, 0.018 } }, .rim = .{ 0.15, 0.045, 0.016 }, .edge = 0.001, .rise = 0.0008, .grain = 0.0016, .split = 0.4, .wander = 0.9, .gone = 0.24, .seed = 160 });
 
     const deep = try m.openness(out.height, 0.012);
     for (out.color, deep) |*c, o| c.* = shade(c.*, 0.35 + 0.65 * smooth(0.35, 0.95, o));
@@ -50,7 +57,6 @@ pub fn stone(m: material.Maker) !material.Surface {
     const plates = try m.cells(.{ .size = .{ 0.26, 0.045 }, .seed = 4, .bend = by });
     const splinters = try m.cells(.{ .size = .{ 0.07, 0.016 }, .seed = 5, .bend = by });
     const joints = try m.cells(.{ .size = .{ 0.55, 0.38 }, .seed = 6, .bend = across });
-    const split = try m.bend(try m.noise(.{ .size = .{ 0.8, 0.10 }, .seed = 7, .octaves = 2 }), by);
     const grain = try m.noise(.{ .size = .{ 0.005, 0.0035 }, .seed = 8, .octaves = 5, .gain = 0.8 });
     const swell = try m.noise(.{ .size = .{ 0.6, 0.4 }, .seed = 9, .octaves = 3 });
     const veins = try m.bend(try m.noise(.{ .size = .{ 0.5, 0.07 }, .seed = 10, .octaves = 2 }), by);
@@ -58,8 +64,8 @@ pub fn stone(m: material.Maker) !material.Surface {
 
     const out = try m.surface();
     const cracks = try m.field();
-    for (cracks, out.height, joints.inside, joints.tilt, split, swell, rough) |*crack, *h, in, tilt, s, w, r| {
-        crack.* = @max(1 - smooth(0.002, 0.012, in), (1 - smooth(0, 0.05, @abs(s) + 0.012 * r)) * smooth(0.2, 0.9, w));
+    for (cracks, out.height, joints.inside, joints.tilt, plates.inside, plates.id, swell) |*crack, *h, in, tilt, between, id, w| {
+        crack.* = @max(1 - smooth(0.002, 0.012, in), (1 - smooth(0.006, 0.05, between)) * smooth(-0.6, 0.6, w + 2 * (id - 0.5)));
         h.* = 0.006 * w + 0.004 * tilt - 0.007 * crack.*;
     }
     for (out.height, plates.inside, plates.id, plates.tilt, splinters.id, splinters.tilt, layers, grain) |*h, in, id, tilt, sid, st, l, g|

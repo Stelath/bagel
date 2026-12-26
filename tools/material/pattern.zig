@@ -231,6 +231,8 @@ pub const Scatter = struct {
     fine: f32 = 1,
     /// The most a piece is turned either way, in radians. All ways by default.
     turn: f32 = std.math.pi,
+    /// The chance, 0 to 1, that one falls where its middle would. Everywhere by default.
+    where: ?Field = null,
     seed: u32,
 };
 
@@ -256,10 +258,11 @@ pub const Spot = struct {
 pub fn scatter(m: Maker, s: Scatter, context: anytype) void {
     const count: usize = @intFromFloat(@round(s.density * m.size[0] * m.size[1]));
     for (0..count) |piece| {
-        const r = draws(8, piece, s.seed);
+        const r = draws(9, piece, s.seed);
         const scale = 0.5 * (s.smallest + (1 - s.smallest) * std.math.pow(f32, r[2], s.fine));
         const lie: Lie = .init(m, .{ r[0], r[1] }, .{ s.size[0] * scale, s.size[1] * scale }, s.turn * (2 * r[3] - 1));
         const under = lie.under(m);
+        if (s.where) |w| if (w[under] <= r[8]) continue;
         const first, const last = lie.box(m, 0);
         var y = first[1];
         while (y <= last[1]) : (y += 1) {

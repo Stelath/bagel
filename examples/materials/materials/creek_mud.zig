@@ -59,9 +59,12 @@ pub fn make(m: material.Maker) !material.Surface {
     const rise = try m.field();
     for (rise, base, out.height) |*v, b, h| v.* = 0.75 * b + 0.25 * h;
     const above = try m.ranked(rise);
+    const smoothed = try m.blur(out.height, 0.004);
     const water = lowest(out.height, try m.ranked(out.height), 0.11);
-    for (out.height, out.color, out.roughness, above, lump) |*h, *c, *r, a, l| {
+    for (out.height, out.color, out.roughness, above, lump, smoothed) |*h, *c, *r, a, l, film| {
         const wet = smooth(0.80, 0.35, a + 0.05 * l);
+        // A film of water fills its grain.
+        h.* = lerp(h.*, film, 0.85 * wet);
         const pool = smooth(-0.0003, 0.0006, water - h.*);
         c.* = shade(c.*, (1 - 0.52 * wet) * (1 - 0.30 * smooth(0, 0.012, water - h.*)));
         r.* = lerp(lerp(r.*, 0.30 + 0.04 * l, 0.9 * wet), 0.06, pool);

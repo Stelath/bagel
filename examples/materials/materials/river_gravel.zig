@@ -25,19 +25,19 @@ pub fn make(m: material.Maker) !material.Surface {
         r.* = 0.93;
     }
     try stones(m, out, &.{
-        .{ .density = 7500, .size = .{ 0.024, 0.017 }, .smallest = 0.30, .fine = 1.5, .room = 0, .sunk = 0.10, .seed = 10 },
-        .{ .density = 1700, .size = .{ 0.056, 0.038 }, .smallest = 0.40, .fine = 1.6, .room = 0.40, .sunk = 0.16, .seed = 20 },
-        .{ .density = 190, .size = .{ 0.13, 0.088 }, .smallest = 0.42, .fine = 1.6, .room = 0.65, .sunk = 0.24, .seed = 30 },
-        .{ .density = 9, .size = .{ 0.27, 0.19 }, .smallest = 0.5, .fine = 1.4, .room = 0.9, .sunk = 0.34, .seed = 40 },
+        .{ .density = 15000, .size = .{ 0.026, 0.014 }, .smallest = 0.22, .fine = 1.5, .room = 0, .sunk = 0.10, .seed = 10 },
+        .{ .density = 2300, .size = .{ 0.060, 0.036 }, .smallest = 0.34, .fine = 1.9, .room = 0.30, .sunk = 0.16, .seed = 20 },
+        .{ .density = 150, .size = .{ 0.13, 0.080 }, .smallest = 0.42, .fine = 1.8, .room = 0.65, .sunk = 0.24, .seed = 30 },
+        .{ .density = 5, .size = .{ 0.26, 0.17 }, .smallest = 0.5, .fine = 1.4, .room = 0.9, .sunk = 0.34, .seed = 40 },
     });
 
     const open = try m.openness(out.height, 0.03);
     const deep = try m.openness(out.height, 0.012);
     const level = try m.blur(out.height, 0.03);
     for (out.height, out.color, out.roughness, open, deep, level, swell, across, grain) |h, *c, *r, o, d, l, s, a, g| {
-        const hollow = std.math.clamp(smooth(0.85, 0.35, o) + 0.42 + 0.16 * s + 0.14 * a, 0, 0.94) * smooth(0.016, -0.002, h - l - 0.003 * a);
-        const lies = @max(hollow, 0.26 + 0.10 * a);
-        const silt = shade(mix(.{ 0.100, 0.078, 0.053 }, .{ 0.215, 0.176, 0.126 }, 0.5 + 0.18 * s + 0.1 * a), 1 + 0.10 * g);
+        const hollow = std.math.clamp(smooth(0.85, 0.35, o) + 0.32 + 0.16 * s + 0.14 * a, 0, 0.94) * smooth(0.016, -0.002, h - l - 0.003 * a);
+        const lies = @max(hollow, 0.24 + 0.08 * a);
+        const silt = shade(mix(.{ 0.112, 0.083, 0.052 }, .{ 0.235, 0.184, 0.122 }, 0.5 + 0.18 * s + 0.1 * a), 1 + 0.10 * g);
         c.* = shade(mix(c.*, silt, 0.80 * lies), 0.50 + 0.50 * smooth(0.30, 0.90, 0.5 * (d + o)));
         r.* = material.lerp(r.*, 0.95, std.math.clamp(lies, 0, 1));
     }
@@ -60,10 +60,10 @@ pub const Stones = struct {
 
 const kinds = [_]material.Stop{
     .{ 0, .{ 0.105, 0.108, 0.108 } }, // slate
-    .{ 0.20, .{ 0.150, 0.146, 0.132 } },
-    .{ 0.45, .{ 0.195, 0.172, 0.138 } }, // sandstone
-    .{ 0.65, .{ 0.150, 0.136, 0.118 } },
-    .{ 0.80, .{ 0.205, 0.160, 0.115 } },
+    .{ 0.14, .{ 0.158, 0.146, 0.124 } },
+    .{ 0.40, .{ 0.215, 0.180, 0.132 } }, // sandstone
+    .{ 0.65, .{ 0.165, 0.142, 0.112 } },
+    .{ 0.80, .{ 0.235, 0.172, 0.110 } },
     .{ 0.90, .{ 0.165, 0.112, 0.090 } }, // iron in it
     .{ 0.96, .{ 0.235, 0.215, 0.180 } },
     .{ 1, .{ 0.40, 0.38, 0.33 } }, // quartz
@@ -83,7 +83,7 @@ pub fn stones(m: material.Maker, out: material.Surface, ranges: []const Stones) 
             .size = s.size,
             .smallest = s.smallest,
             .fine = s.fine,
-            .corners = 0.75,
+            .corners = 0.9,
             .over = 1,
             .room = s.room,
             .bend = .{ .x = try m.scale(lump, 0.03 * s.size[1]), .y = try m.scale(other, 0.03 * s.size[1]) },
@@ -96,14 +96,20 @@ pub fn stones(m: material.Maker, out: material.Surface, ranges: []const Stones) 
             const j = @mod(id * 61, 1);
             const p = @mod(id * 1511, 1);
             const q = @mod(id * 337, 1);
-            const edge = std.math.clamp(in / (half * (0.30 + 0.6 * j)), 0, 1);
+            const edge = std.math.clamp(in / (half * (0.12 + 0.7 * j * j)), 0, 1);
             const dome = @sqrt(1 - (1 - edge) * (1 - edge));
-            const lean = x * @cos(std.math.tau * q) + y * @sin(std.math.tau * q);
-            // One side broken off flat.
-            const chip = @max(x * @cos(std.math.tau * p) + y * @sin(std.math.tau * p) - 0.25 - 0.4 * j, 0);
+            // Broken, it has flat faces, and above it is the lowest of them; the river wears it round.
+            var broken: f32 = in / (half * (0.10 + 0.25 * p));
+            for (0..5) |k| {
+                const way = std.math.tau * (0.2 * @as(f32, @floatFromInt(k)) + 0.16 * @mod(q * (3 + 5 * @as(f32, @floatFromInt(k))), 1));
+                const steep = @mod(p * (7 + 11 * @as(f32, @floatFromInt(k))), 1);
+                broken = @min(broken, 0.55 + 0.35 * steep - (0.10 + 0.85 * steep * steep) * (x * @cos(way) + y * @sin(way) + 0.03 * b));
+            }
+            const round = smooth(0.35, 0.95, j);
+            const shape = material.lerp(@max(broken, 0), (0.50 + 0.45 * q) * dome, round);
             // A few show their layers.
             const bands = @sin((y + 0.12 * b + 0.5 * p * x) * (6 + 14 * j) + 0.8 * o) * smooth(0.86, 0.90, q);
-            const top = under + half * ((0.50 + 0.45 * q) * dome + 0.24 * lean * dome - 0.55 * chip + 0.045 * b + 0.008 * bands - s.sunk * (0.6 + 0.9 * p)) + (0.00006 + 0.00016 * p) * g;
+            const top = under + half * (shape + 0.035 * b + 0.008 * bands - s.sunk * (0.6 + 0.9 * p)) + (0.00010 + 0.00025 * p) * g;
             const shows = smooth(0, 0.0015, top - out.height[i]);
             if (shows == 0) continue;
 

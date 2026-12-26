@@ -10,7 +10,7 @@ Shows a material made from code (see [docs/materials.md](../../docs/materials.md
 | `-Dtexels=4096` | Sharper textures; 2048 by default. |
 | `-Dbeside=FOLDER` | A second trunk, of `color.png`, `normal.png` and `roughness.png` in the folder (an absolute path), to compare with. Only its normal map has relief, not its shape. |
 
-Keys 1 to 5 pick what to look at, the arrows go round it and nearer, Q and E move the sun. For pictures without a window: `zig-out/bin/materials --frame bark.ppm --view 0,1,2,3,4`.
+Keys 1 to 6 pick what to look at, the last the material as ground, the arrows go round it and nearer, Q and E move the sun. For pictures without a window: `zig-out/bin/materials --frame bark.ppm --view 0,1,2,3,4,5`.
 
 | Material | Shows how to |
 | --- | --- |
@@ -19,12 +19,20 @@ Keys 1 to 5 pick what to look at, the arrows go round it and nearer, Q and E mov
 | `mossy_brick` | lay one material over another |
 | `rusty_paint` | chip paint to bare metal and let it rust |
 | `forest_floor` | strew leaves over each other |
+| `litter_floor` | strew leaves, needles and twigs, and let moss grow over them |
+| `needle_floor`, `trodden_path` | make other floors of the same pieces |
+| `river_gravel` | bed stones of all sizes, the larger on the smaller |
+| `creek_mud` | dry and crack a surface where it is high, and wet it where it is low |
+| `lichen_rock`, `lichen_rock_dark` | split rock along its layers and grow lichens on it |
+| `packed_snow` | lay thin slabs with sharp edges over each other |
+| `spruce_bark`, `rotten_wood` | overlap lifted scales, and crack one surface out of another |
 | `wire_mesh` | cut holes, in metal |
 | `varnished_wood` | lay a herringbone, under a tinted coat |
 | `glazed_tiles` | lay hexagons, with a coat on the tiles alone |
 | `car_paint` | put flakes under a clear coat |
 | `velvet` | give cloth its fuzz |
-| `denim` | weave |
+| `denim`, `cap_twill` | weave |
+| `shirt_cotton` | print over a weave |
 | `skin` | let light under the surface |
 | `lava` | make cracks glow |
 | `toon_stone` | make a drawn look |

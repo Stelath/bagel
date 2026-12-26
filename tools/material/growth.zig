@@ -53,15 +53,19 @@ pub fn crust(made: Maker, on: Surface, c: Crust) !void {
     const other = try m.noise(.{ .size = .{ 3 * c.grain, 3 * c.grain }, .seed = c.seed +% 5, .octaves = 3, .gain = 0.6 });
     const grains = try m.cells(.{ .size = .{ c.grain, c.grain }, .seed = c.seed +% 6, .bend = .{ .x = try m.scale(lump, 0.5 * c.grain), .y = try m.scale(other, 0.5 * c.grain) } });
     // Flakes fall in patches of their own, with ragged edges.
-    const hold = try m.noise(.{ .size = .{ 0.32 * c.size, 0.24 * c.size }, .seed = c.seed +% 7, .octaves = 3, .gain = 0.55 });
-    for (hold, fine) |*h, f| h.* += 0.15 * f;
-    const kept = try m.ranked(hold);
+    const kept = try m.field();
+    @memset(kept, 1);
+    if (c.gone > 0) {
+        const hold = try m.noise(.{ .size = .{ 0.32 * c.size, 0.24 * c.size }, .seed = c.seed +% 7, .octaves = 3, .gain = 0.55 });
+        for (hold, fine) |*h, f| h.* += 0.15 * f;
+        for (kept, try m.ranked(hold)) |*k, share| k.* = share - c.gone;
+    }
 
-    for (patch.inside, patch.id, patch.half, kept, across, fine, lump, grains.inside, grains.id, 0..) |inside, id, half, k, a, f, l, in, own, i| {
-        const left: f32 = if (c.gone > 0) k - c.gone else 1;
+    for (patch.inside, patch.id, patch.half, kept, across, fine, lump, grains.inside, grains.id, 0..) |inside, id, half, left, a, f, l, in, own, i| {
         const cover = smooth(-0.0004, 0.0006, inside) * smooth(-0.04, 0.04, left);
         if (cover == 0) continue;
-        const rim = @max(smooth(c.edge, 0.3 * c.edge, inside), 0.7 * smooth(0.16, 0.07, left));
+        // Not every one is growing at its rim.
+        const rim = @max(smooth(c.edge, 0.3 * c.edge, inside) * smooth(0.15, 0.85, @mod(id * 17, 1) + 0.25 * a), 0.7 * smooth(0.16, 0.07, left));
         const piece = smooth(0, 0.35, in);
         // It grows outwards year by year, which leaves faint rings.
         const ring = 0.10 * @sin(std.math.tau * inside / (0.0045 + 0.004 * id)) * smooth(0.02, 0.004, inside);
