@@ -7,6 +7,7 @@ const model = @import("model.zig");
 const surface = @import("surface.zig");
 const wear = @import("wear.zig");
 const ink = @import("ink.zig");
+const tresses = @import("tresses.zig");
 const Look = @import("person.zig").Look;
 const V = vec.V;
 const smooth = vec.smooth;
@@ -27,7 +28,7 @@ pub const Spot = [2]f32;
 
 /// Where hair grows on the head, cut short.
 const scalp = [_]Spot{
-    .{ -0.1, 0.205 },  .{ 0, 0.207 },     .{ 0.05, 0.205 },  .{ 0.095, 0.197 }, .{ 0.128, 0.190 }, .{ 0.150, 0.204 }, .{ 0.160, 0.232 },
+    .{ -0.1, 0.226 },  .{ 0, 0.229 },     .{ 0.05, 0.226 },  .{ 0.085, 0.217 }, .{ 0.118, 0.205 }, .{ 0.142, 0.213 }, .{ 0.156, 0.236 },
     .{ 0.178, 0.255 }, .{ 0.204, 0.272 }, .{ 0.212, 0.295 }, .{ 0.215, 0.330 }, .{ 0.216, 0.390 }, .{ 0.254, 0.394 }, .{ 0.260, 0.335 },
     .{ 0.272, 0.302 }, .{ 0.305, 0.284 }, .{ 0.338, 0.292 }, .{ 0.358, 0.325 }, .{ 0.368, 0.370 }, .{ 0.380, 0.420 }, .{ 0.42, 0.455 },
     .{ 0.49, 0.475 },  .{ 0.7, 0.475 },   .{ 0.7, -0.3 },    .{ -0.1, -0.3 },
@@ -83,9 +84,10 @@ pub fn growth(uv: Spot, wobble: f32) Growth {
     };
 }
 
-/// 0 where the hair is clipped to the skin, 1 above that, at `q` metres from between the eyes: evenly over seven centimetres above
+/// 0 where the hair is clipped to the skin, if the sides are cut to less than half, 1 above that, at `q` metres from between the eyes: evenly over seven centimetres above
 /// the ears, and lower down at the nape.
-pub fn faded(q: V) f32 {
+pub fn faded(q: V, look: Look) f32 {
+    if (look.hair.sides > 0.5) return 1;
     const from = std.math.lerp(-0.006, -0.062, smooth(-0.120, -0.175, q[2]));
     return std.math.clamp((q[1] - from) / 0.070, 0, 1);
 }
@@ -229,14 +231,18 @@ pub const Painter = struct {
         const fleck = noise(q * splat(270), seed + 56);
         const mottle = noise(q * splat(620), seed + 52);
         var melanin = s.look.skin.melanin;
-        var blood: f32 = 0.34 * s.look.skin.blush + 0.08;
+        var blood: f32 = 0.27 * s.look.skin.blush + 0.08;
         const uneven = s.look.skin.uneven;
-        melanin *= 1 + uneven * (0.07 * cloud + 0.06 * blotch + 0.06 * fleck + 0.06 * mottle);
-        blood *= 1 + uneven * (0.10 * cloud + 0.13 * blotch + 0.20 * fleck + 0.16 * mottle);
+        melanin *= 1 + uneven * (0.13 * cloud + 0.12 * blotch + 0.10 * fleck + 0.09 * mottle);
+        blood *= 1 + uneven * (0.16 * cloud + 0.24 * blotch + 0.30 * fleck + 0.22 * mottle);
         const flush = s.look.skin.blush;
         // It comes and goes in patches of a few centimetres.
-        blood += flush * 0.16 * smooth(0.05, 0.8, noise(q * splat(48), seed + 58)) * (1 - orbit);
-        blood += flush * (0.13 * cheek * (1 + 0.6 * blotch) + 0.12 * nose * smooth(0.40, 0.47, face[1]) + 0.42 * ear + 0.06 * chin);
+        blood += flush * 0.20 * smooth(0.05, 0.8, noise(q * splat(48), seed + 58)) * (1 - orbit);
+        blood += flush * (0.30 * cheek * (1 + 0.6 * blotch) * smooth(0.16, 0.09, face[0]) + 0.34 * nose * smooth(0.40, 0.47, face[1]) + 0.42 * ear + 0.14 * chin);
+        // Spots that come and go: red, and a few with a pale head.
+        const pimple = vec.cells(q * splat(1.0 / 0.017), seed + 66);
+        const sore = smooth(0.17, 0.02, pimple.near + 0.03 * fleck) * smooth(0.72, 0.80, pimple.id) * (1 - soft) * (0.35 + 0.65 * smooth(0.10, 0.02, @abs(face[0] - 0.09)));
+        blood += 0.55 * uneven * sore;
         melanin += s.look.skin.melanin * (0.06 * forehead - 0.05 * chin);
         if (s.head) {
             // Thin skin under the eye and on the lid shows what flows beneath, darker.
@@ -263,7 +269,7 @@ pub const Painter = struct {
         const mole = vec.cells(q * splat(1.0 / 0.034) + splat(0.008 * noise(q * splat(900), seed + 63)), seed + 64);
         const on_mole = smooth(0.036 + 0.03 * mole.id, 0.02, mole.near) * smooth(0.86, 0.88, mole.id) * (1 - lip);
         melanin += 1.3 * on_mole;
-        height += 0.0002 * on_mole;
+        height += 0.0002 * on_mole + 0.00022 * uneven * sore;
         // Lips.
         const pale = noise(q * splat(300), seed + 55);
         // Their colour ends less sharply than their shape.
@@ -292,10 +298,12 @@ pub const Painter = struct {
         color = vec.mix(color, color * V{ 0.62, 0.70, 0.78 }, 0.55 * shaved);
         color = vec.mix(color, own * splat(0.8) + color * splat(0.12), 0.55 * shaved * dots);
         // Between hairs, which are finer than shadows are, little light reaches it.
-        const clipped = hair.scalp * (1 - faded(q));
+        const falls = s.look.hair.length >= tresses.least;
+        const kept = if (falls) smooth(0.0005, 0.0045, @abs(tresses.parted(q, s.look)) + 0.01 * (1 - tresses.onTop(q))) else faded(q, s.look);
+        const clipped = if (falls) 0 else hair.scalp * (1 - kept);
         color = vec.mix(color, color * V{ 0.70, 0.74, 0.78 }, 0.6 * clipped);
         color = vec.mix(color, own * splat(0.8) + color * splat(0.12), 0.7 * clipped * dots);
-        color = vec.mix(color, own * splat(0.7) + color * splat(0.06), 0.95 * hair.scalp * hair.scalp * faded(q));
+        color = vec.mix(color, own * splat(0.7) + color * splat(0.06), 0.95 * hair.scalp * hair.scalp * kept);
         // Brows, and where the head's hair begins: hairs hide it, and keep as much light again from what lies between them.
         color = vec.mix(color, color * splat(0.18) + own * splat(0.4), 1 - @exp(-2 * x.hairs));
         height += 0.00002 * shaved * dots;
@@ -308,7 +316,7 @@ pub const Painter = struct {
         roughness = std.math.lerp(roughness, 0.18, 0.8 * bead);
         roughness = std.math.lerp(roughness, 0.42 + 0.08 * fine_pleat + 0.14 * crack, lip);
         roughness = std.math.lerp(roughness, 0.25, @max(inner, rim));
-        roughness = std.math.lerp(roughness, 0.9, hair.scalp * faded(q));
+        roughness = std.math.lerp(roughness, 0.9, hair.scalp * kept);
         // How thin it is, for the sun behind it: ears and the wings of the nose.
         const wings = if (s.head) @exp(-square((face[0] - 0.044) / 0.014) - square((face[1] - 0.462) / 0.018)) else 0;
         return .{ .color = color, .height = height, .roughness = roughness, .mask = std.math.clamp(ear * (0.75 + 0.35 * noise(q * splat(110), seed + 65)) + 0.55 * wings, 0, 1), .shut = 1 - x.open };

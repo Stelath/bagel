@@ -120,6 +120,7 @@ pub const regions = [_][]const u8{
     "left_zygomatic_region", "right_zygomatic_region", "left_cheek_region",        "right_cheek_region",
     "chin_region",           "ears",                   "left_brow_region",         "right_brow_region",
     "mouth_sock",            "eye_sockets",            "upper_lip_region",         "lower_lip_region",
+    "teeth",                 "gums",                   "tongue",
 };
 pub const Region = [regions.len]f32;
 
@@ -136,6 +137,8 @@ pub const Body = struct {
     from_head: []From = &.{},
     /// How far the lids of each eye were opened, for the head's own vertices.
     opened: [2][]V = @splat(&.{}),
+    /// Teeth, gums and tongue, whose image is their own.
+    mouth: struct { quads: []const [4]u32 = &.{}, uvs: []const [4][2]f32 = &.{} } = .{},
 
     pub const From = struct { vertex: u32 = 0, share: f32 = 0 };
 };
@@ -309,6 +312,29 @@ pub fn shape(gpa: std.mem.Allocator, body: Npz, head: Npz, numbers: [head_number
     };
     out.quads = skin_quads.items;
     out.uvs = skin_uvs.items;
+
+    // Teeth, gums and tongue follow each other in the head as in the body. Each has all of the image: here a quarter.
+    var mouth_quads: std.ArrayList([4]u32) = .empty;
+    var mouth_uvs: std.ArrayList([4][2]f32) = .empty;
+    for ([_][]const u8{ "upper_teeth_and_gums", "lower_teeth_and_gums", "tongue" }, [_][2]f32{ .{ 0, 0 }, .{ 0.5, 0 }, .{ 0, 0.5 } }) |name, corner| {
+        const here = try group(body, groups, count, name);
+        const there = head_groups[try head.row("vertex_group_names", head_groups.len / head_vertices, name) * head_vertices ..][0..head_vertices];
+        const first = std.mem.indexOfScalar(f32, here, 1) orelse return error.HeadAndBodyDiffer;
+        const first_there = std.mem.indexOfScalar(f32, there, 1) orelse return error.HeadAndBodyDiffer;
+        for (here[first..], first..) |w, i| if (w > 0.5) {
+            const j = first_there + i - first;
+            if (j >= head_vertices or there[j] < 0.5) return error.HeadAndBodyDiffer;
+            out.points[i] = faces[j] + lift;
+            from_head[i] = .{ .vertex = @intCast(j), .share = 1 };
+        };
+        for (quads, uvs) |q, uv| if (here[q[0]] > 0.5) {
+            try mouth_quads.append(gpa, q);
+            var to = uv;
+            for (&to) |*t| t.* = .{ corner[0] + 0.5 * t[0], corner[1] + 0.5 * (1 - t[1]) };
+            try mouth_uvs.append(gpa, to);
+        };
+    }
+    out.mouth = .{ .quads = mouth_quads.items, .uvs = mouth_uvs.items };
 
     const n = head_groups.len / head_vertices;
     const joints = try head.array(f32, "template_joint_positions");

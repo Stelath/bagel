@@ -8,32 +8,33 @@ const model = @import("model.zig");
 const surface = @import("surface.zig");
 const skin = @import("skin.zig");
 const cap = @import("cap.zig");
+const tresses = @import("tresses.zig");
 const Look = @import("person.zig").Look;
 const V = vec.V;
 const smooth = vec.smooth;
 const splat = vec.splat;
 
-/// Finds the skin's nearest vertex.
-const Near = struct {
-    const size = 0.006;
+/// Finds the skin's nearest vertex, no further off than `size` metres.
+pub const Near = struct {
+    size: f32 = 0.006,
     s: surface.Surface,
     map: std.AutoHashMapUnmanaged([3]i32, std.ArrayList(u32)) = .empty,
 
-    fn cell(p: V) [3]i32 {
-        const c: @Vector(3, i32) = @intFromFloat(@floor(p / splat(size)));
+    fn cell(n: Near, p: V) [3]i32 {
+        const c: @Vector(3, i32) = @intFromFloat(@floor(p / splat(n.size)));
         return c;
     }
-    fn init(gpa: std.mem.Allocator, s: surface.Surface, used: []const bool) !Near {
-        var out: Near = .{ .s = s };
+    pub fn init(gpa: std.mem.Allocator, s: surface.Surface, used: []const bool, size: f32) !Near {
+        var out: Near = .{ .s = s, .size = size };
         for (s.points, used, 0..) |p, u, i| if (u) {
-            const got = try out.map.getOrPut(gpa, cell(p));
+            const got = try out.map.getOrPut(gpa, out.cell(p));
             if (!got.found_existing) got.value_ptr.* = .empty;
             try got.value_ptr.append(gpa, @intCast(i));
         };
         return out;
     }
-    fn vertex(n: Near, p: V) ?u32 {
-        const c = cell(p);
+    pub fn vertex(n: Near, p: V) ?u32 {
+        const c = n.cell(p);
         var best: f32 = 1;
         var found: ?u32 = null;
         for (0..27) |k| {
@@ -51,7 +52,7 @@ const Near = struct {
         return found;
     }
     /// `p`, moved out to `over` metres above the skin where it was lower.
-    fn outside(n: Near, p: V, over: f32) V {
+    pub fn outside(n: Near, p: V, over: f32) V {
         const i = n.vertex(p) orelse return p;
         const h = vec.dot(p - n.s.points[i], n.s.normals[i]);
         return if (h < over) p + n.s.normals[i] * splat(over - h) else p;
@@ -82,7 +83,7 @@ pub const Grower = struct {
         };
         const painted = try mesh.gpa.alloc(f32, s.points.len);
         @memset(painted, 0);
-        return .{ .mesh = mesh, .look = look, .s = s, .near = try .init(mesh.gpa, s, used), .eyes = eyes, .luck = luck, .painted = painted };
+        return .{ .mesh = mesh, .look = look, .s = s, .near = try .init(mesh.gpa, s, used, 0.006), .eyes = eyes, .luck = luck, .painted = painted };
     }
 
     /// Has the vertices made next go with the skin nearest to `p`.
@@ -92,15 +93,20 @@ pub const Grower = struct {
         };
     }
 
+    /// What sets a long hair apart: how pale it is among its kind, 0 to 1, and the point of the net that its end goes with.
+    pub const Long = struct { tone: f32, low: u16 };
+
     /// A ribbon along `points`, `wide` at its root and `tip` of that at its end, coloured as the hair of the `kind` is.
-    fn ribbon(g: Grower, kind: Kind, points: []const V, wide: f32, face: V, tip: f32) !void {
+    pub fn ribbon(g: Grower, kind: Kind, points: []const V, wide: f32, face: V, tip: f32, long: ?Long) !void {
         const m = g.mesh;
         const first: u32 = @intCast(m.positions.items.len);
         g.on(points[0]);
         // Whatever grows apart is painted on the skin too, and left out from afar.
         const part = if (kind == .head) "hair" else "brows";
         const from, const to = columns.get(kind);
-        const column = std.math.lerp(from, to, 0.99 * g.luck.float(f32));
+        const column = std.math.lerp(from, to, 0.99 * if (long) |l| l.tone else g.luck.float(f32));
+        const root = m.follow;
+        var went: f32 = 0;
         const turn = (g.luck.float(f32) - 0.5) * 1.8;
         for (points, 0..) |p, i| {
             const way = vec.unit(points[@min(i + 1, points.len - 1)] - points[i -| 1]);
@@ -108,6 +114,13 @@ pub const Grower = struct {
             const side = across * splat(@cos(turn)) + vec.cross(way, across) * splat(@sin(turn));
             const t = @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(points.len - 1));
             const half = 0.5 * wide * std.math.lerp(1, tip, t * t);
+            // A head that turns leaves what lies on the shoulders there.
+            if (i > 0) went += vec.length(p - points[i - 1]);
+            if (long) |l| if (root) |r| {
+                const low = smooth(0.12, 0.30, went);
+                const all = r.share[0] + r.share[1] + r.share[2];
+                m.follow = .{ .at = .{ r.at[0], r.at[1], r.at[2], l.low }, .share = .{ r.share[0] / all * (1 - low), r.share[1] / all * (1 - low), r.share[2] / all * (1 - low), low } };
+            };
             _ = try m.vertex(p - side * splat(half), way, .{ column, t });
             _ = try m.vertex(p + side * splat(half), way, .{ column + 0.004, t });
         }
@@ -119,7 +132,7 @@ pub const Grower = struct {
     }
 
     /// Has the skin under the hair along `points` painted with it.
-    fn covers(g: Grower, points: []const V, wide: f32, tip: f32) void {
+    pub fn covers(g: Grower, points: []const V, wide: f32, tip: f32) void {
         for (points[1..], points[0 .. points.len - 1], 0..) |b, a, i| {
             const v = g.near.vertex((a + b) * splat(0.5)) orelse continue;
             const t = (@as(f32, @floatFromInt(i)) + 0.5) / @as(f32, @floatFromInt(points.len - 1));
@@ -165,8 +178,8 @@ pub const Grower = struct {
         return out;
     }
 
-    /// Calls `each` at places on the skin, `density` to a square metre where `much` is 1.
-    fn strew(g: Grower, density: f32, much: fn (skin.Growth) f32, each: fn (Grower, surface.Place, f32) anyerror!void) !void {
+    /// Calls `each` with `to` at places on the skin, `density` to a square metre where `much` is 1.
+    pub fn strew(g: Grower, density: f32, much: fn (skin.Growth) f32, to: anytype, each: fn (@TypeOf(to), surface.Place, f32) anyerror!void) !void {
         for (g.s.quads, 0..) |q, i| {
             const area = 0.5 * vec.length(vec.cross(g.s.points[q[2]] - g.s.points[q[0]], g.s.points[q[3]] - g.s.points[q[1]]));
             const middle = g.place(i, 0.5, 0.5);
@@ -176,31 +189,31 @@ pub const Grower = struct {
             const want = area * density * here;
             var n: usize = @intFromFloat(want);
             if (g.luck.float(f32) < want - @floor(want)) n += 1;
-            for (0..n) |_| try each(g, g.place(i, g.luck.float(f32), g.luck.float(f32)), here);
+            for (0..n) |_| try each(to, g.place(i, g.luck.float(f32), g.luck.float(f32)), here);
         }
     }
 
     pub fn head(g: Grower) !void {
-        try g.strew(850_000, struct {
+        if (g.look.hair.length < tresses.least) try g.strew(850_000, struct {
             fn f(x: skin.Growth) f32 {
                 return x.scalp * (0.4 + 0.6 * x.scalp);
             }
-        }.f, onHead);
+        }.f, g, onHead);
         if (g.look.hair.beard > 0) try g.strew(320_000 * g.look.hair.beard, struct {
             fn f(x: skin.Growth) f32 {
                 return x.beard;
             }
-        }.f, stubble);
+        }.f, g, stubble);
         if (g.look.hair.down > 0) try g.strew(240_000 * g.look.hair.down, struct {
             fn f(x: skin.Growth) f32 {
                 return (1 - x.scalp) * (1 - x.brow);
             }
-        }.f, onSkin);
+        }.f, g, onSkin);
         try g.strew(1_250_000, struct {
             fn f(x: skin.Growth) f32 {
                 return x.brow;
             }
-        }.f, onBrow);
+        }.f, g, onBrow);
     }
 
     /// Hair is combed over the scalp and lies in layers: each rises from its root to its own height in the mass and then follows
@@ -217,7 +230,7 @@ pub const Grower = struct {
         const top = smooth(0.046, 0.108, root[1] + 0.012 * vec.noise(root * splat(45), seed + 9));
         const front = top * smooth(-0.035, 0.010, root[2]);
         // Clipped short there, it is thin as well, and the skin shows.
-        const kept = std.math.clamp(skin.faded(root) + 0.12 * vec.noise(root * splat(60), seed + 10), 0, 1);
+        const kept = std.math.clamp(skin.faded(root, g.look) + 0.12 * vec.noise(root * splat(60), seed + 10), 0, 1);
         if (g.luck.float(f32) > std.math.lerp(0.9, 1, kept)) return;
         const stray = g.luck.float(f32) < 0.025;
         const cut = std.math.pow(f32, g.look.hair.sides, 1 - top) * std.math.pow(f32, 0.07, 1 - kept) * (0.80 + 0.25 * lock.id) * (0.86 + 0.22 * strand.id) * (0.70 + 0.34 * @sqrt(g.luck.float(f32)));
@@ -274,7 +287,7 @@ pub const Grower = struct {
         const wide = std.math.lerp(0.00009, std.math.lerp(0.00017, 0.00020, kept), much);
         const edge = much < 0.45;
         if (edge) g.covers(points, wide, 0.4);
-        try g.ribbon(if (edge) .edge else .head, points, wide, x.n, 0.4);
+        try g.ribbon(if (edge) .edge else .head, points, wide, x.n, 0.4, null);
     }
 
     /// The down that skin has where it looks bare: seen against the light and along its edge.
@@ -287,14 +300,14 @@ pub const Grower = struct {
         const way = V{ std.math.copysign(smooth(0, 0.03, @abs(q[0])), q[0]), -0.7, -0.4 } + own;
         const flat = vec.unit(way - x.n * splat(vec.dot(way, x.n)));
         const long = 0.0010 + 0.0018 * g.luck.float(f32) * g.luck.float(f32) + 0.0010 * smooth(0.045, 0.065, @abs(q[0]));
-        try g.ribbon(.down, &.{ x.p - x.n * splat(0.0001), x.p + (flat * splat(0.45) + x.n * splat(0.32)) * splat(long), x.p + (flat * splat(0.95) + x.n * splat(0.40)) * splat(long) }, 0.00003, x.n, 0.5);
+        try g.ribbon(.down, &.{ x.p - x.n * splat(0.0001), x.p + (flat * splat(0.45) + x.n * splat(0.32)) * splat(long), x.p + (flat * splat(0.95) + x.n * splat(0.40)) * splat(long) }, 0.00003, x.n, 0.5, null);
     }
 
     fn stubble(g: Grower, x: surface.Place, much: f32) !void {
         const own = V{ g.luck.floatNorm(f32), g.luck.floatNorm(f32), g.luck.floatNorm(f32) };
         const way = vec.unit(x.n * splat(0.7) + V{ 0, -0.8, 0 } + own * splat(0.22));
         const long = (0.0005 + 0.0016 * g.luck.float(f32)) * (0.4 + 0.6 * much);
-        try g.ribbon(.face, &.{ x.p - x.n * splat(0.0001), x.p + way * splat(long) }, 0.00011, x.n, 0.7);
+        try g.ribbon(.face, &.{ x.p - x.n * splat(0.0001), x.p + way * splat(long) }, 0.00011, x.n, 0.7, null);
     }
 
     fn onBrow(g: Grower, x: surface.Place, _: f32) !void {
@@ -313,7 +326,7 @@ pub const Grower = struct {
             p.* = g.near.outside(x.p + (way + x.n * splat(0.45 * (1 - 0.75 * s))) * splat(long * s) - V{ 0, 0.0012 * s * s, 0 }, 0.0002);
         }
         g.covers(&points, 0.00012, 0.35);
-        try g.ribbon(.face, &points, 0.00012, x.n, 0.35);
+        try g.ribbon(.face, &points, 0.00012, x.n, 0.35, null);
     }
 
     /// Along the lids' rims, `rim` being one eye's in order round it.
@@ -325,7 +338,7 @@ pub const Grower = struct {
             if (p[0] > right[0]) right = p;
         }
         const outer: f32 = if (e.middle[0] > 0) 1 else -1;
-        for ([_]struct { n: usize, long: f32, up: f32 }{ .{ .n = 240, .long = 0.0085, .up = 1 }, .{ .n = 90, .long = 0.0052, .up = -1 } }) |row| {
+        for ([_]struct { n: usize, long: f32, up: f32, clumps: f32 }{ .{ .n = 260, .long = 0.0088, .up = 1, .clumps = 30 }, .{ .n = 100, .long = 0.0050, .up = -1, .clumps = 19 } }) |row| {
             for (0..row.n) |_| {
                 const f = g.luck.float(f32) * @as(f32, @floatFromInt(rim.len));
                 const i: usize = @min(@as(usize, @intFromFloat(f)), rim.len - 1);
@@ -334,17 +347,21 @@ pub const Grower = struct {
                 const middle = std.math.lerp(left[1], right[1], along);
                 const outward = if (outer > 0) along else 1 - along;
                 if ((root[1] - middle) * row.up < 0.0006 or outward < 0.10) continue;
-                const long = row.long * (0.55 + 0.45 * g.luck.float(f32)) * (0.55 + 0.55 * outward) * smooth(1.02, 0.93, outward);
+                // Wet, they stand together in points.
+                const clump = @floor(along * row.clumps);
+                const own = @mod(@sin(clump * 12.99 + row.up * 4.1 + outer) * 437.58, 1);
+                const pulled = ((clump + 0.3 + 0.4 * own) / row.clumps - along) * (right[0] - left[0]);
+                const long = row.long * (0.7 + 0.3 * g.luck.float(f32)) * (0.75 + 0.35 * own) * (0.55 + 0.55 * outward) * smooth(1.02, 0.93, outward);
                 // Fanned about the eye; the upper ones bend up, the lower down.
-                const fan = (along - 0.5) * 1.5 + 0.10 * g.luck.floatNorm(f32);
+                const fan = (along - 0.5) * 1.5 + 0.05 * g.luck.floatNorm(f32) + 0.14 * (own - 0.5);
                 var points: [6]V = undefined;
                 const from = root + V{ 0, row.up * 0.0001, 0.0005 + 0.0006 * g.luck.float(f32) };
                 const lift = 0.25 * g.luck.floatNorm(f32) * 0.5;
                 for (&points, 0..) |*p, k| {
                     const t = @as(f32, @floatFromInt(k)) / (points.len - 1);
-                    p.* = from + V{ fan * t * 0.75, row.up * (-0.45 * t + (0.95 + lift) * t * t), 1.05 * t - 0.40 * t * t } * splat(long);
+                    p.* = from + V{ 0.8 * pulled * t, 0, 0 } + V{ fan * t * 0.75, row.up * (-0.45 * t + (0.95 + lift) * t * t), 1.05 * t - 0.40 * t * t } * splat(long);
                 }
-                try g.ribbon(.face, &points, 0.00010, .{ 0, row.up, 0.4 }, 0.3);
+                try g.ribbon(.face, &points, 0.00010, .{ 0, row.up, 0.4 }, 0.3, null);
             }
         }
     }
@@ -375,20 +392,26 @@ pub fn paint(gpa: std.mem.Allocator, look: Look, side: u32) !surface.Images {
     var random: std.Random.DefaultPrng = .init(look.seed +% 77);
     const luck = random.random();
     // Hairs lie eight texels wide, so that the smaller images still hold their colours apart.
-    var own: V = undefined;
+    // Along the head's they go from dark to pale.
+    var shade: Look.Hair = undefined;
+    var grey: ?f32 = undefined;
     var sleek: f32 = undefined;
     for (0..side) |x| {
         if (x % 8 == 0) {
             const at = @as(f32, @floatFromInt(x)) / @as(f32, @floatFromInt(side));
             var h = look.hair;
             // No two are alike, and the sun has bleached some.
-            h.melanin *= @exp(0.5 * luck.floatNorm(f32)) * @as(f32, if (at < columns.get(.face)[1]) 1.8 else if (at < columns.get(.down)[1]) 0.25 else if (luck.float(f32) < 0.10) 0.6 else 1);
+            const head = columns.get(.head);
+            h.melanin *= if (at < columns.get(.face)[1]) 1.8 * @exp(0.5 * luck.floatNorm(f32)) else if (at < columns.get(.down)[1]) 0.25 * @exp(0.5 * luck.floatNorm(f32)) else @exp(1.6 * (0.45 - (at - head[0]) / (head[1] - head[0])) + 0.2 * luck.floatNorm(f32));
+            shade = h;
             sleek = 0.26 + 0.24 * luck.float(f32);
-            own = if (luck.float(f32) < h.grey) @splat(0.42 + 0.2 * luck.float(f32)) else h.tint();
+            grey = if (luck.float(f32) < h.grey) 0.42 + 0.2 * luck.float(f32) else null;
         }
         for (0..side) |y| {
             const t = @as(f32, @floatFromInt(y)) / @as(f32, @floatFromInt(side));
-            const color = own * splat(0.72 + 0.65 * t * t);
+            var h = shade;
+            h.melanin *= 1 + look.hair.roots * @exp(-t / 0.10);
+            const color = (if (grey) |pale| splat(pale) else h.tint()) * splat(0.72 + 0.65 * t * t);
             inline for (0..3) |c| {
                 out.color[(y * side + x) * 4 + c] = surface.byte(surface.srgb(color[c]));
                 out.normal[(y * side + x) * 4 + c] = if (c == 2) 255 else 128;
@@ -431,7 +454,7 @@ test "a hair that would dip into the skin is pushed out of it" {
     var points = [_]V{ .{ 0, 0, 0 }, .{ 0.004, 0, 0 } };
     var normals: [2]V = @splat(.{ 0, 1, 0 });
     var regions: [2]model.Region = @splat(@splat(0));
-    const near: Near = try .init(arena.allocator(), .{ .points = &points, .normals = &normals, .regions = &regions, .quads = &.{}, .uvs = &.{} }, &.{ true, true });
+    const near: Near = try .init(arena.allocator(), .{ .points = &points, .normals = &normals, .regions = &regions, .quads = &.{}, .uvs = &.{} }, &.{ true, true }, 0.006);
     try std.testing.expectApproxEqAbs(0.001, near.outside(.{ 0.001, -0.002, 0 }, 0.001)[1], 1e-6);
     try std.testing.expectEqual(V{ 0.001, 0.003, 0 }, near.outside(.{ 0.001, 0.003, 0 }, 0.001));
 }

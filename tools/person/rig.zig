@@ -68,6 +68,14 @@ pub fn make(gpa: std.mem.Allocator, whole: model.Npz, named: model.Npz, body: mo
                 const d_head: V = changes[(k * model.head_vertices + from.vertex) * 3 ..][0..3].*;
                 d.* = (if (less) |l| d_head - l[from.vertex] else d_head) * splat(from.share);
             }
+            const side: ?usize = switch (shape) {
+                .cheek_raiser_l => 0,
+                .cheek_raiser_r => 1,
+                else => null,
+            };
+            if (side) |i| for (raw, rest) |*d, at| {
+                d.* += bunched(at, body.eyes[i].middle);
+            };
         }
         of.* = try net.settled(gpa, raw);
     }
@@ -106,6 +114,16 @@ fn breath(at: V, chest: V, share: f32) V {
     const out = V{ at[0], 0, at[2] - chest[2] };
     const way = out / splat(@max(vec.length(out), 1e-4));
     return (way * splat(0.007 * (0.35 + 0.65 * vec.smooth(-0.3, 0.7, way[2]))) + V{ 0, 0.0025, 0 }) * splat(vec.smooth(0.2, 1, share));
+}
+
+/// What the model's raised cheeks leave out: the pad of flesh under the eye whose middle is `eye` comes up and forward.
+fn bunched(at: V, eye: V) V {
+    const side: f32 = if (eye[0] > 0) 1 else -1;
+    const q = (at - eye) * V{ side, 1, 1 };
+    const x = (q[0] - 0.013) / 0.018;
+    const y = (q[1] + 0.036 - 0.25 * (q[0] - 0.013)) / 0.013;
+    const pad = @exp(-x * x - y * y) * vec.smooth(-0.035, -0.015, q[2]);
+    return V{ side * 0.0008, 0.0022, 0.0036 } * splat(pad);
 }
 
 /// The four largest of `shares`, of 255 together.

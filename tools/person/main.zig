@@ -79,7 +79,10 @@ pub fn main(init: std.process.Init) !void {
 
     var mesh: material.Mesh = .{ .gpa = gpa };
     // Whatever is shown and worn, a game can give a material for each.
-    for ([_][]const u8{ "face", "body", "eyes", "hair", "brows", "shirt", "jacket", "trousers", "gloves", "shoes", "soles", "buttons", "cap", "badge" }) |name| try mesh.parts.append(gpa, .{ .material = name });
+    for ([_][]const u8{ "face", "body", "eyes", "hair", "brows", "shirt", "jacket", "trousers", "gloves", "shoes", "soles", "buttons", "cap", "badge", "teeth" }) |name| try mesh.parts.append(gpa, .{ .material = name });
+    var teeth = bare;
+    teeth.quads = body.mouth.quads;
+    teeth.uvs = body.mouth.uvs;
     if (look.shows != .body) {
         try add(&mesh, "face", face);
         const from_here = mesh.positions.items.len;
@@ -101,8 +104,16 @@ pub fn main(init: std.process.Init) !void {
             }
         }
         try grower.head();
+        if (look.hair.length >= person.tresses.least) {
+            var net = bare;
+            try net.findNormals(gpa);
+            try person.tresses.grow(grower, net);
+        }
         face.hairs = try grower.cover();
         for (rims, body.eyes) |rim, e| try grower.lashes(e, rim);
+        teeth = try (try teeth.finer(gpa)).finer(gpa);
+        try teeth.findNormals(gpa);
+        try add(&mesh, "teeth", teeth);
         if (look.wears.cap) |g| {
             // It goes with the top of his head.
             var top: usize = 0;
@@ -153,7 +164,8 @@ pub fn main(init: std.process.Init) !void {
     try write(gpa, io, to, "face", try person.surface.paint(gpa, face, if (look.shows == .body) 8 else texels, Painter{ .look = look, .limbs = limbs, .head = true }), skin);
     try write(gpa, io, to, "body", try person.surface.paint(gpa, rest, if (look.shows == .head) 8 else if (limbs.sleeves != null) texels else texels / 2, Painter{ .look = look, .limbs = limbs, .head = false }), skin);
     try write(gpa, io, to, "eyes", try person.eye.paint(gpa, body.eyes[0], rims[0], look, 1024), .{ .coat = 0.6, .coat_roughness = 0.04 });
-    const hairs = try person.hair.paint(gpa, look, 512);
+    if (look.shows != .body) try write(gpa, io, to, "teeth", try person.surface.paint(gpa, teeth, 1024, person.mouth.Painter.of(teeth, look)), .{ .skin = .{ 0.3, 0.22, 0.15 }, .specular = 1 });
+    const hairs = try person.hair.paint(gpa, look, 1024);
     try write(gpa, io, to, "hair", hairs, .{ .hair = 1, .specular = 0.6 });
     // The skin has these painted on it, and the down is not seen from afar.
     try write(gpa, io, to, "brows", hairs, .{ .hair = 0.5, .specular = 0.6 });

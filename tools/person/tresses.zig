@@ -1,0 +1,237 @@
+//! Long hair. It leaves a parting, lies over the head and falls on the shoulders, wherever there is room for it. The middle of each
+//! lock and of each strand in it is led over the skin step by step; the strand's hairs go along beside it, each with a mind of
+//! its own, and some stray.
+
+const std = @import("std");
+const vec = @import("material").space;
+const surface = @import("surface.zig");
+const hair = @import("hair.zig");
+const skin = @import("skin.zig");
+const Look = @import("person.zig").Look;
+const V = vec.V;
+const smooth = vec.smooth;
+const splat = vec.splat;
+
+/// Points along each hair.
+const along = 36;
+/// Metres across a lock and a strand.
+const lock_size = 0.021;
+const strand_size = 0.0055;
+/// Longer than this it is not cut to stand but falls.
+pub const least = 0.15;
+
+/// Metres from the parting to `q`, which is from between the eyes, below 0 on her right.
+pub fn parted(q: V, look: Look) f32 {
+    return q[0] - look.hair.parting - 0.0016 * vec.noise(.{ q[2] * 90, 0.5, 0.5 }, 71);
+}
+/// 1 where hair is parted: on top, before the crown.
+pub fn onTop(q: V) f32 {
+    return smooth(0.045, 0.065, q[1]) * smooth(-0.115, -0.095, q[2]);
+}
+
+const Led = struct { points: [along]V, long: f32, tone: f32, low: u16 };
+
+const Tresses = struct {
+    g: hair.Grower,
+    /// The whole body's, to lie on.
+    body: hair.Near,
+    locks: std.AutoHashMapUnmanaged([4]u32, Led) = .empty,
+    strands: std.AutoHashMapUnmanaged([4]u32, Led) = .empty,
+
+    fn seed(t: *const Tresses) u32 {
+        return @truncate(t.g.look.seed +% 1300);
+    }
+
+    /// Combed away from the parting, and back past the crown.
+    fn comb(q: V, side: f32) V {
+        const back = smooth(-0.04, -0.12, q[2]);
+        return .{ side * std.math.lerp(1.0, 0.35, back), 0, std.math.lerp(-0.38, -1.0, back) };
+    }
+
+    /// The way of a hair from the skin at `from`, `id` of all there are, 0 to 1.
+    fn lead(t: *const Tresses, from: V, side: f32, id: f32) Led {
+        const eyes = t.g.eyes;
+        const start = t.body.vertex(from).?;
+        const step = 0.004;
+        const long = t.g.look.hair.length * (0.84 + 0.2 * id);
+        // From the temples forward it comes to lie on the breast, and what grows further back stays there.
+        const ahead = std.math.lerp(-0.45, 0.5, smooth(-0.085, -0.055, from[2] - eyes[2]));
+        var out: Led = .{ .points = undefined, .long = long, .tone = undefined, .low = 0 };
+        var p = from;
+        var way = vec.unit(comb(from - eyes, side) * splat(0.7) + t.body.s.normals[start] * splat(1.0));
+        var went: f32 = 0;
+        out.points[0] = p;
+        var next: usize = 1;
+        while (next < along) {
+            const q = p - eyes;
+            var to = V{ 0, -1, 0 } + comb(q, side) * splat(2.4 * smooth(0.015, 0.085, q[1]));
+            // Not into the face, and out over the shoulders.
+            to[0] += side * 2.2 * smooth(0.070, 0.050, side * q[0]) * smooth(-0.02, 0.03, q[2]) * smooth(0.085, 0.045, q[1]);
+            to[2] += ahead * smooth(-0.10, -0.15, q[1]);
+            way = vec.unit(way * splat(0.88) + vec.unit(to) * splat(0.12));
+            p += way * splat(step);
+            went += step;
+            if (t.body.vertex(p)) |i| {
+                const n = t.body.s.normals[i];
+                const high = vec.dot(p - t.body.s.points[i], n);
+                // Hair from higher up lies over what grows lower down; below the neck there is a shirt.
+                const over = 0.0012 + @min(0.11 * went, 0.0085) * (0.45 + 0.9 * id) + 0.009 * smooth(-0.135, -0.165, q[1]);
+                if (high < over) {
+                    p += n * splat(@max((over - high) * 0.4, 0.0012 - high));
+                    way = vec.unit(way - n * splat(@min(vec.dot(way, n), 0)));
+                }
+            }
+            while (next < along and went >= long * @as(f32, @floatFromInt(next)) / (along - 1)) : (next += 1) out.points[next] = p;
+        }
+        var best: f32 = 9;
+        for (t.body.s.quads) |quad| {
+            const d = t.body.s.points[quad[0]] - p;
+            if (vec.dot(d, d) < best) {
+                best = vec.dot(d, d);
+                out.low = @intCast(quad[0]);
+            }
+        }
+        return out;
+    }
+
+    /// The middle of the cell of `size` metres that `p` is in, on the skin and on that side of the parting.
+    fn heart(t: *const Tresses, at: V, side: f32) V {
+        var p = t.g.eyes + at;
+        const off = side * parted(at, t.g.look);
+        if (off < 0.002 and onTop(at) > 0) p[0] += side * (0.002 - off);
+        const i = t.g.near.vertex(p) orelse t.body.vertex(p).?;
+        return if (t.g.near.vertex(p) != null) t.g.s.points[i] else t.body.s.points[i];
+    }
+
+    fn lock(t: *Tresses, q: V, side: f32) !Led {
+        const cell = vec.cells(q * splat(1.0 / lock_size), t.seed());
+        const got = try t.locks.getOrPut(t.g.mesh.gpa, key(cell.at, side));
+        if (!got.found_existing) {
+            got.value_ptr.* = t.lead(t.heart(cell.at * splat(lock_size), side), side, cell.id);
+            got.value_ptr.tone = @mod(cell.id * 7.7, 1);
+        }
+        return got.value_ptr.*;
+    }
+
+    fn strand(t: *Tresses, q: V, side: f32) !Led {
+        const cell = vec.cells(q * splat(1.0 / strand_size) + splat(0.3 * vec.noise(q * splat(420), t.seed() + 5)), t.seed() + 1);
+        const got = try t.strands.getOrPut(t.g.mesh.gpa, key(cell.at, side));
+        if (got.found_existing) return got.value_ptr.*;
+        const from = t.heart(cell.at * splat(strand_size), side);
+        var led = t.lead(from, side, cell.id);
+        const its = try t.lock(from - t.g.eyes, side);
+        const look = t.g.look;
+        const about = from * splat(26);
+        const s = t.seed();
+        for (&led.points, its.points, 0..) |*p, to, i| {
+            const u = @as(f32, @floatFromInt(i)) / (along - 1);
+            // A lock closes up on its way down.
+            p.* = vec.mix(p.*, to, 0.62 * smooth(0.12, 0.75, u));
+            const ahead = its.points[@min(i + 1, along - 1)] - its.points[i -| 1];
+            const flat = vec.unit(vec.cross(ahead, V{ 0, 0.01, 1 }));
+            const turn = std.math.tau * (u * led.long / (0.085 + 0.03 * its.tone) + 0.8 * its.tone) + 0.9 * vec.noise(about, s + 6);
+            const wide = look.hair.wave * 0.016 * smooth(0.10, 0.75, u);
+            p.* += (flat * splat(@sin(turn)) + vec.unit(vec.cross(ahead, flat)) * splat(0.7 * @cos(turn))) * splat(wide);
+            p.* += (V{ vec.noise(about + splat(9 * u), s + 7), vec.noise(about + splat(9 * u), s + 8), vec.noise(about + splat(9 * u), s + 9) }) * splat(0.006 * smooth(0.05, 0.8, u));
+        }
+        led.points[0] = from;
+        led.tone = std.math.clamp(0.55 * its.tone + 0.45 * @mod(cell.id * 5.3, 1), 0, 1);
+        got.value_ptr.* = led;
+        return led;
+    }
+
+    fn one(t: *Tresses, x: surface.Place, much: f32) !void {
+        const g = t.g;
+        const luck = g.luck;
+        const q = x.p - g.eyes;
+        const off = parted(q, g.look);
+        const side: f32 = if (off > 0) 1 else -1;
+        // The parting is bare, and not as straight as a ruler.
+        if (@abs(off) < 0.0009 + 0.0004 * luck.float(f32) and onTop(q) > 0.5) return;
+        const led = try t.strand(q, side);
+        const stray = luck.float(f32) < 0.035;
+        const broken = luck.float(f32) < 0.05;
+        // Where hair begins it is short and fine.
+        const grown = smooth(0.05, 0.50, much);
+        const cut = (if (broken) 0.06 + 0.30 * luck.float(f32) else 0.80 + 0.20 * @sqrt(luck.float(f32))) * std.math.lerp(0.05 + 0.10 * luck.float(f32), 1, grown);
+        const n: usize = @max(5, @as(usize, @intFromFloat(@ceil(cut * (along - 1)))) + 1);
+        const from = x.p - led.points[0];
+        const loose: f32 = if (stray or broken) 4.5 else 1;
+        const a = normal(luck) * splat(loose);
+        const b = normal(luck) * splat(loose);
+        const thick = normal(luck);
+        const pace = (1.5 + luck.float(f32)) * std.math.tau;
+        const phase = luck.float(f32) * std.math.tau;
+        var points: [along]V = undefined;
+        for (points[0..n], 0..) |*p, i| {
+            const u = cut * @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(n - 1));
+            const f = u * (along - 1);
+            const k: usize = @min(@as(usize, @intFromFloat(f)), along - 2);
+            const spread = std.math.lerp(std.math.lerp(1, 0.40, smooth(0, 0.40, u)), 0.75, smooth(0.55, 1, u));
+            p.* = vec.mix(led.points[k], led.points[k + 1], f - @as(f32, @floatFromInt(k))) + from * splat(spread);
+            p.* += thick * splat(0.0014 * smooth(0, 0.15, u)) + (a * splat(@sin(pace * u + phase)) + b * splat(@sin(2.7 * pace * u + phase) * 0.35)) * splat(0.0016 * @sqrt(u));
+            if (u * led.long < 0.12) p.* = g.near.outside(p.*, 0.0003);
+        }
+        points[0] = x.p - x.n * splat(0.0004);
+        const wide = 0.000105 * (0.75 + 0.5 * luck.float(f32)) * std.math.lerp(0.6, 1, grown);
+        if (much < 0.45) g.covers(points[0..@min(n, 4)], wide, 1);
+        try g.ribbon(.head, points[0..n], wide, x.n, 0.35, .{ .tone = std.math.clamp(0.65 * led.tone + 0.35 * luck.float(f32), 0, 0.999), .low = led.low });
+    }
+};
+
+fn key(at: V, side: f32) [4]u32 {
+    const p: [3]f32 = at;
+    return @as([3]u32, @bitCast(p)) ++ [1]u32{if (side > 0) 1 else 0};
+}
+fn normal(luck: std.Random) V {
+    return .{ luck.floatNorm(f32), luck.floatNorm(f32), luck.floatNorm(f32) };
+}
+
+/// On all of the scalp; `body` is the model's own net with its normals.
+pub fn grow(g: hair.Grower, body: surface.Surface) !void {
+    const used = try g.mesh.gpa.alloc(bool, body.points.len);
+    @memset(used, false);
+    for (body.quads) |q| for (q) |i| {
+        used[i] = true;
+    };
+    var t: Tresses = .{ .g = g, .body = try .init(g.mesh.gpa, body, used, 0.014) };
+    try g.strew(800_000, struct {
+        fn f(x: skin.Growth) f32 {
+            return x.scalp * (0.35 + 0.65 * x.scalp);
+        }
+    }.f, &t, Tresses.one);
+}
+
+test "long hair falls past the skin it grows on and stays out of it" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    // A ball for a head, whose eyes look along z.
+    const rows = 60;
+    const around = 90;
+    const r = 0.09;
+    const middle = V{ 0, 1.6, 0 };
+    var points: [rows * around]V = undefined;
+    var normals: [points.len]V = undefined;
+    var quads: std.ArrayList([4]u32) = .empty;
+    for (0..rows) |i| for (0..around) |j| {
+        const a = std.math.pi * (@as(f32, @floatFromInt(i)) + 0.5) / rows;
+        const b = std.math.tau * @as(f32, @floatFromInt(j)) / around;
+        const n = V{ @sin(a) * @sin(b), @cos(a), @sin(a) * @cos(b) };
+        normals[i * around + j] = n;
+        points[i * around + j] = middle + n * splat(r);
+        if (i + 1 < rows) try quads.append(gpa, .{ @intCast(i * around + j), @intCast((i + 1) * around + j), @intCast((i + 1) * around + (j + 1) % around), @intCast(i * around + (j + 1) % around) });
+    };
+    const ball: surface.Surface = .{ .points = &points, .normals = &normals, .regions = &.{}, .quads = quads.items, .uvs = &.{} };
+    var mesh: @import("material").Mesh = .{ .gpa = gpa };
+    var random: std.Random.DefaultPrng = .init(1);
+    const eyes = V{ 0, 1.6, 0.09 };
+    const g: hair.Grower = try .init(&mesh, .{ .seed = 1, .hair = .{ .length = 0.4 } }, ball, eyes, random.random());
+    const used: [points.len]bool = @splat(true);
+    const t: Tresses = .{ .g = g, .body = try .init(gpa, ball, &used, 0.014) };
+    for ([_]f32{ 1, -1 }) |side| {
+        const led = t.lead(middle + V{ side * 0.02, @sqrt(r * r - 0.0004), 0 }, side, 0.5);
+        for (led.points) |p| try std.testing.expect(vec.length(p - middle) > r - 0.001);
+        try std.testing.expect(led.points[along - 1][1] < 1.42 and side * led.points[along - 1][0] > 0.05);
+    }
+}
