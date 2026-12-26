@@ -87,6 +87,7 @@ pub fn main(init: std.process.Init) !void {
         }
         const grower: person.hair.Grower = try .init(&mesh, look, face, eyes, luck);
         try grower.head();
+        face.hairs = try grower.cover();
         for (rims, body.eyes) |rim, e| try grower.lashes(e, rim);
         // Eyes and hair go with the skull.
         if (posed) |all_of_it| for (mesh.positions.items[from_here..], mesh.normals.items[from_here..]) |*p, *n| {

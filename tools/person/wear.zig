@@ -135,10 +135,38 @@ fn pastWrist(l: Limbs, p: V) f32 {
     return vec.dot(p - l.wrists[side], vec.unit(l.wrists[side] - l.elbows[side]));
 }
 
+/// Has the end of each sleeve go with the forearm, as a ring does, whichever way the hand turns in it: moved as the skin there is,
+/// it would crumple in the wrist's own creases.
+fn cuffs(s: *Surface, l: Limbs) void {
+    const Row = @Vector(12, f32);
+    for ([_]f32{ 1, -1 }) |side| {
+        var sum: Row = @splat(0);
+        var n: f32 = 0;
+        for (s.points, s.moves) |p, m| if (p[0] * side > 0.33 and @abs(pastWrist(l, p) + 0.045) < 0.012) {
+            sum += @as(Row, m);
+            n += 1;
+        };
+        if (n == 0) continue;
+        for (s.points, s.moves) |p, *m| if (p[0] * side > 0.33) {
+            const much = smooth(-0.055, -0.035, pastWrist(l, p));
+            m.* = @as(Row, m.*) * @as(Row, @splat(1 - much)) + sum * @as(Row, @splat(much / n));
+        };
+    }
+}
+
 /// How a garment hangs, in metres: how far off the skin it is sewn, the least and most it may be from there, and the height, as
 /// he stands, below which its ends hang free instead of being bands, `band` wide. It is `slack` too long down each limb, a share, and
 /// a cord draws a free end in by `cord` of its length, or it is cut wider there by `flare` metres. `within` is as for `cut`.
-const Hang = struct { off: f32, slack: f32, gap: f32, far: f32, loose: f32, band: f32, cord: f32 = 0, flare: f32 = 0, within: fn (Limbs, V) f32,
+const Hang = struct {
+    off: f32,
+    slack: f32,
+    gap: f32,
+    far: f32,
+    loose: f32,
+    band: f32,
+    cord: f32 = 0,
+    flare: f32 = 0,
+    within: fn (Limbs, V) f32,
     /// Whether `p` is in a band, which stays where it is put.
     fn banded(how: Hang, limbs: Limbs, p: V, end: bool) bool {
         return p[1] > how.loose and (end or how.within(limbs, p) < how.band);
@@ -189,9 +217,10 @@ fn hang(gpa: std.mem.Allocator, s: *Surface, comptime how: Hang, limbs: Limbs, l
     const wider = try gpa.alloc(f32, s.points.len);
     for (wider, sewn.points) |*w, p| w.* = off + how.flare * smooth(0.8 * how.loose, 0.3 * how.loose, p[1]);
     for (sewn.points, s.normals, wider) |*p, n, w| p.* += n * splat(w);
-    if (s.moves.len > 0) for (s.points, s.moves) |*p, m| {
-        p.* = pose.moved(m, p.*);
-    };
+    if (s.moves.len > 0) {
+        cuffs(s, limbs);
+        for (s.points, s.moves) |*p, m| p.* = pose.moved(m, p.*);
+    }
     s.moves = &.{};
     // Skin moved by bones has corners at an elbow; flesh has none.
     try s.smoothed(gpa, 4);
@@ -212,6 +241,7 @@ fn hang(gpa: std.mem.Allocator, s: *Surface, comptime how: Hang, limbs: Limbs, l
         try skin.findNormals(gpa);
         try settle(gpa, s, skin, sewn, how, limbs, loose, under, rounds);
     }
+    try iron(gpa, s.*, try rings(gpa, s.*, 2), 6);
     s.* = try s.finer(gpa);
     // Rounding its corners drew it in again.
     if (under) |of| {
@@ -225,12 +255,11 @@ fn hang(gpa: std.mem.Allocator, s: *Surface, comptime how: Hang, limbs: Limbs, l
     try s.findNormals(gpa);
 }
 
-/// `s` with its open edges folded in: its outer `rings` of quads once more, `thick` metres further in, and joined to it round the edge.
-fn turnedIn(gpa: std.mem.Allocator, from: Surface, thick: f32, rings: u8) !Surface {
-    var s = from;
+/// How many quads each point lies in from an open edge, up to `most`; past that, one more.
+fn rings(gpa: std.mem.Allocator, s: Surface, most: u8) ![]u8 {
     const ring = try gpa.alloc(u8, s.points.len);
-    for (ring, try s.rim(gpa)) |*r, end| r.* = if (end) 0 else rings + 1;
-    for (0..rings) |r| for (s.quads) |q| {
+    for (ring, try s.rim(gpa)) |*r, end| r.* = if (end) 0 else most + 1;
+    for (0..most) |r| for (s.quads) |q| {
         const touches = for (q) |i| {
             if (ring[i] == r) break true;
         } else false;
@@ -238,10 +267,15 @@ fn turnedIn(gpa: std.mem.Allocator, from: Surface, thick: f32, rings: u8) !Surfa
             ring[i] = @min(ring[i], r + 1);
         };
     };
-    // Corners of the net that were drawn out along the edge may lie folded over: the seam is ironed flat.
+    return ring;
+}
+
+/// Irons the cloth along its open edges flat, whose points move along the edge alone: corners of the net that were drawn out along
+/// it may lie folded over.
+fn iron(gpa: std.mem.Allocator, s: Surface, ring: []const u8, rounds: usize) !void {
     const sums = try gpa.alloc(V, s.points.len);
     const counts = try gpa.alloc(f32, s.points.len);
-    for (0..8) |_| {
+    for (0..rounds) |_| {
         @memcpy(sums, s.points);
         @memset(counts, 1);
         for (s.quads) |q| for (0..4) |k| for ([_]u32{ q[(k + 1) % 4], q[(k + 3) % 4] }) |i| if (ring[q[k]] > 0 or ring[i] == 0) {
@@ -252,6 +286,13 @@ fn turnedIn(gpa: std.mem.Allocator, from: Surface, thick: f32, rings: u8) !Surfa
             p.* = sum / splat(c);
         };
     }
+}
+
+/// `s` with its open edges folded in: its outer `count` rings of quads once more, `thick` metres further in, and joined to it round the edge.
+fn turnedIn(gpa: std.mem.Allocator, from: Surface, thick: f32, count: u8) !Surface {
+    var s = from;
+    const ring = try rings(gpa, s, count);
+    try iron(gpa, s, ring, 8);
     try s.findNormals(gpa);
     var points: std.ArrayList(V) = .empty;
     var quads: std.ArrayList([4]u32) = .empty;
@@ -260,7 +301,7 @@ fn turnedIn(gpa: std.mem.Allocator, from: Surface, thick: f32, rings: u8) !Surfa
     try quads.appendSlice(gpa, s.quads);
     try uvs.appendSlice(gpa, s.uvs);
     const inside = try gpa.alloc(u32, s.points.len);
-    for (inside, ring, s.points, s.normals) |*to, r, p, n| if (r <= rings) {
+    for (inside, ring, s.points, s.normals) |*to, r, p, n| if (r <= count) {
         to.* = @intCast(points.items.len);
         try points.append(gpa, p - n * splat(thick));
     };
@@ -268,7 +309,7 @@ fn turnedIn(gpa: std.mem.Allocator, from: Surface, thick: f32, rings: u8) !Surfa
     for (s.quads) |q| for (0..4) |k| try ways.put(gpa, .{ q[k], q[(k + 1) % 4] }, {});
     for (s.quads, s.uvs) |q, uv| {
         const furthest = @max(ring[q[0]], ring[q[1]], ring[q[2]], ring[q[3]]);
-        if (furthest > rings) continue;
+        if (furthest > count) continue;
         try quads.append(gpa, .{ inside[q[3]], inside[q[2]], inside[q[1]], inside[q[0]] });
         try uvs.append(gpa, .{ uv[3], uv[2], uv[1], uv[0] });
         for (0..4) |k| {
@@ -513,6 +554,18 @@ test "a sleeve too long for a bent arm folds, stays off the skin and keeps its l
         most = @max(most, r);
     }
     try std.testing.expect(most - least > 0.008);
+}
+
+test "a cuff stays a ring when the hand turns in it" {
+    const l: Limbs = .{ .wrists = .{ .{ 0.7, 1, 0 }, .{ -0.7, 1, 0 } }, .elbows = .{ .{ 0.45, 1, 0 }, .{ -0.45, 1, 0 } }, .eyes = @splat(0) };
+    const still: pose.Move = .{ 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0 };
+    const lifted: pose.Move = .{ 1, 0, 0, 0, 0, 1, 0, 0.05, 0, 0, 1, 0 };
+    // Half way up, by where the edge is to be, by it, and as far on the other arm, which nothing holds still.
+    var points = [_]V{ .{ 0.655, 1, 0 }, .{ 0.688, 1.03, 0 }, .{ 0.688, 0.97, 0 }, .{ -0.688, 1, 0 } };
+    var moves = [_]pose.Move{ still, lifted, still, lifted };
+    var s: Surface = .{ .points = &points, .regions = &.{}, .moves = &moves, .quads = &.{}, .uvs = &.{} };
+    cuffs(&s, l);
+    try std.testing.expectEqual([_]pose.Move{ still, still, still, lifted }, moves);
 }
 
 test "a hem goes in under the cloth and leaves no edge open but its own" {

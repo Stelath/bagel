@@ -58,9 +58,9 @@ const Near = struct {
 };
 
 /// Which part of the hairs' image is for each kind: brows, lashes and beard are darker than what grows on the head, and the down
-/// on the face is nearly clear.
-const Kind = enum { face, down, head };
-const columns = std.enums.EnumArray(Kind, [2]f32).init(.{ .face = .{ 0, 0.125 }, .down = .{ 0.125, 0.1875 }, .head = .{ 0.1875, 1 } });
+/// on the face is nearly clear. `edge` is where the head's hair begins.
+const Kind = enum { face, down, head, edge };
+const columns = std.enums.EnumArray(Kind, [2]f32).init(.{ .face = .{ 0, 0.125 }, .down = .{ 0.125, 0.1875 }, .head = .{ 0.1875, 1 }, .edge = .{ 0.1875, 1 } });
 
 pub const Grower = struct {
     mesh: *@import("material").Mesh,
@@ -70,6 +70,8 @@ pub const Grower = struct {
     /// Between the eyes.
     eyes: V,
     luck: std.Random,
+    /// The area of the hairs that are painted on the skin as well as grown, by the skin's vertex nearest to them.
+    painted: []f32,
 
     pub fn init(mesh: *@import("material").Mesh, look: Look, s: surface.Surface, eyes: V, luck: std.Random) !Grower {
         const used = try mesh.gpa.alloc(bool, s.points.len);
@@ -77,13 +79,16 @@ pub const Grower = struct {
         for (s.quads) |q| for (q) |i| {
             used[i] = true;
         };
-        return .{ .mesh = mesh, .look = look, .s = s, .near = try .init(mesh.gpa, s, used), .eyes = eyes, .luck = luck };
+        const painted = try mesh.gpa.alloc(f32, s.points.len);
+        @memset(painted, 0);
+        return .{ .mesh = mesh, .look = look, .s = s, .near = try .init(mesh.gpa, s, used), .eyes = eyes, .luck = luck, .painted = painted };
     }
 
     /// A ribbon along `points`, `wide` at its root and `tip` of that at its end, coloured as the hair of the `kind` is.
     fn ribbon(g: Grower, kind: Kind, points: []const V, wide: f32, face: V, tip: f32) !void {
         const m = g.mesh;
         const first: u32 = @intCast(m.positions.items.len);
+        // Whatever grows apart is painted on the skin too, and left out from afar.
         const part = if (kind == .head) "hair" else "brows";
         const from, const to = columns.get(kind);
         const column = std.math.lerp(from, to, 0.99 * g.luck.float(f32));
@@ -102,6 +107,40 @@ pub const Grower = struct {
             try m.triangle(part, .{ a, a + 1, a + 3 });
             try m.triangle(part, .{ a, a + 3, a + 2 });
         }
+    }
+
+    /// Has the skin under the hair along `points` painted with it.
+    fn covers(g: Grower, points: []const V, wide: f32, tip: f32) void {
+        for (points[1..], points[0 .. points.len - 1], 0..) |b, a, i| {
+            const v = g.near.vertex((a + b) * splat(0.5)) orelse continue;
+            const t = (@as(f32, @floatFromInt(i)) + 0.5) / @as(f32, @floatFromInt(points.len - 1));
+            // Turned any way about itself, a ribbon hides 2 / pi of its width.
+            g.painted[v] += 0.64 * wide * std.math.lerp(1, tip, t * t) * vec.length(b - a);
+        }
+    }
+
+    /// The hairs' area over a square metre of the skin at each of its points, evened out over what is near.
+    pub fn cover(g: Grower) ![]f32 {
+        const gpa = g.mesh.gpa;
+        const skin_area = try gpa.alloc(f32, g.painted.len);
+        @memset(skin_area, 0);
+        for (g.s.quads) |q| {
+            const area = 0.5 * vec.length(vec.cross(g.s.points[q[2]] - g.s.points[q[0]], g.s.points[q[3]] - g.s.points[q[1]]));
+            for (q) |i| skin_area[i] += 0.25 * area;
+        }
+        // Both by the same rule, so that what is spread stays as much as it was.
+        const next = try gpa.alloc([2]f32, g.painted.len);
+        for (0..2) |_| {
+            for (next, g.painted, skin_area) |*n, hairs, area| n.* = .{ hairs, area };
+            for (g.s.quads) |q| for (0..4) |k| {
+                next[q[k]][0] += 0.25 * g.painted[q[(k + 1) % 4]];
+                next[q[k]][1] += 0.25 * skin_area[q[(k + 1) % 4]];
+            };
+            for (next, g.painted, skin_area) |n, *hairs, *area| hairs.*, area.* = n;
+        }
+        const out = try gpa.alloc(f32, g.painted.len);
+        for (out, g.painted, skin_area) |*o, hairs, area| o.* = hairs / @max(area, 1e-9);
+        return out;
     }
 
     fn place(g: Grower, quad: usize, a: f32, b: f32) surface.Place {
@@ -215,7 +254,10 @@ pub const Grower = struct {
             p.* = g.near.outside(p.* + bend * splat(t * t) + curl * splat(@sin(6 * t)), 0.0002);
         }
         // Fewer than there are, and wider by as much.
-        try g.ribbon(.head, points, std.math.lerp(0.00009, std.math.lerp(0.00017, 0.00020, kept), much), x.n, 0.4);
+        const wide = std.math.lerp(0.00009, std.math.lerp(0.00017, 0.00020, kept), much);
+        const edge = much < 0.45;
+        if (edge) g.covers(points, wide, 0.4);
+        try g.ribbon(if (edge) .edge else .head, points, wide, x.n, 0.4);
     }
 
     /// The down that skin has where it looks bare: seen against the light and along its edge.
@@ -253,6 +295,7 @@ pub const Grower = struct {
             const s = @as(f32, @floatFromInt(i)) / 3;
             p.* = g.near.outside(x.p + (way + x.n * splat(0.45 * (1 - 0.75 * s))) * splat(long * s) - V{ 0, 0.0012 * s * s, 0 }, 0.0002);
         }
+        g.covers(&points, 0.00012, 0.35);
         try g.ribbon(.face, &points, 0.00012, x.n, 0.35);
     }
 
@@ -337,6 +380,32 @@ pub fn paint(gpa: std.mem.Allocator, look: Look, side: u32) !surface.Images {
         }
     }
     return out;
+}
+
+test "skin is painted with as much hair as grows over it" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const across = 21;
+    // A level net of a millimetre, a hair along each of its lines a tenth as wide as they are apart.
+    var points: [across * across]V = undefined;
+    var normals: [points.len]V = @splat(.{ 0, 1, 0 });
+    var regions: [points.len]model.Region = @splat(@splat(0));
+    for (&points, 0..) |*p, i| p.* = .{ 0.001 * @as(f32, @floatFromInt(i % across)), 0, 0.001 * @as(f32, @floatFromInt(i / across)) };
+    var quads: [(across - 1) * (across - 1)][4]u32 = undefined;
+    for (&quads, 0..) |*q, i| {
+        const a: u32 = @intCast(i / (across - 1) * across + i % (across - 1));
+        q.* = .{ a, a + across, a + across + 1, a + 1 };
+    }
+    var mesh: @import("material").Mesh = .{ .gpa = arena.allocator() };
+    var random: std.Random.DefaultPrng = .init(1);
+    const g: Grower = try .init(&mesh, .{ .seed = 1 }, .{ .points = &points, .normals = &normals, .regions = &regions, .quads = &quads, .uvs = &.{} }, @splat(0), random.random());
+    for (0..across) |z| {
+        var hair: [across]V = undefined;
+        for (&hair, 0..) |*p, x| p.* = .{ 0.001 * @as(f32, @floatFromInt(x)), 0.0002, 0.001 * @as(f32, @floatFromInt(z)) };
+        g.covers(&hair, 0.0001, 1);
+    }
+    const over = try g.cover();
+    try std.testing.expectApproxEqAbs(0.064, over[across * (across / 2) + across / 2], 0.02);
 }
 
 test "a hair that would dip into the skin is pushed out of it" {

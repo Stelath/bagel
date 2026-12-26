@@ -15,6 +15,8 @@ pub const Surface = struct {
     normals: []V = &.{},
     /// Of the sky over each point, the share that nothing near it shuts out (folds.zig).
     open: []f32 = &.{},
+    /// The area of hairs over a square metre of it (hair.zig).
+    hairs: []f32 = &.{},
     quads: []const [4]u32,
     /// From the image's top left.
     uvs: []const [4][2]f32,
@@ -169,7 +171,7 @@ fn middleOf(a: [2]f32, b: [2]f32) [2]f32 {
 }
 
 /// Where a texel lies.
-pub const Place = struct { p: V, n: V, uv: [2]f32, region: Region, open: f32 = 1 };
+pub const Place = struct { p: V, n: V, uv: [2]f32, region: Region, open: f32 = 1, hairs: f32 = 0 };
 /// What it has there: `height` in metres over the mesh; `mask` is the red of the roughness image, and `shut` its blue.
 pub const Texel = struct { color: V, height: f32, roughness: f32, mask: f32 = 1, shut: f32 = 0 };
 
@@ -231,6 +233,9 @@ pub fn paint(gpa: std.mem.Allocator, s: Surface, side: u32, painter: anytype) !I
                         place.open = 0;
                         for (k, w) |c, by_| place.open += surface.open[q[c]] * by_;
                     }
+                    if (surface.hairs.len > 0) for (k, w) |c, by_| {
+                        place.hairs += surface.hairs[q[c]] * by_;
+                    };
                     place.n = vec.unit(place.n);
                     to[i] = by.at(place);
                 };
