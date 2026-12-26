@@ -53,7 +53,8 @@ const Torn = struct {
         const q = out * splat(share);
         const bundle = material.space.cells(q * splat(4) + s.phase, 1);
         const splinter = material.space.cells(q * splat(11) + s.phase, 2);
-        const high = (0.3 + 0.7 * bundle.id) * (0.6 + 0.4 * splinter.id) * (0.55 + 0.45 * share * @cos(angle - s.tall));
+        // Most snap short, a few on one side late.
+        const high = (0.1 + 0.9 * bundle.id * bundle.id) * (0.6 + 0.4 * splinter.id) * (0.55 + 0.45 * share * @cos(angle - s.tall));
         const split = smooth(0.14, 0, bundle.next - bundle.near);
         const edge = smooth(0.95, 1, share);
         const h = std.math.lerp(s.long * high * (1 - 0.5 * split), -0.02 * s.of.thick(s.t), edge);

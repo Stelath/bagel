@@ -17,15 +17,15 @@ pub const materials = .{
 };
 
 pub fn make(p: *plant.Plant) !void {
-    const shoots = 19;
+    const shoots = 34;
     for (0..shoots) |i| {
         const turn = plant.golden * @as(f32, @floatFromInt(i));
         const out: plant.V = .{ @cos(turn), 0, @sin(turn) };
         const at = out * plant.splat(0.27 * @sqrt((@as(f32, @floatFromInt(i)) + 0.5) / shoots)) + p.stray(0.02) * plant.V{ 1, 0, 1 };
-        const shoot = try p.grow(.{ .at = at - plant.V{ 0, 0.015, 0 }, .way = plant.up + out * plant.splat(0.3) + p.stray(0.25), .long = p.between(0.05, 0.13) * p.age + 0.015, .thick = .{ 0.0015, 0.0009 }, .wander = 0.3, .steps = 3 });
+        const shoot = try p.grow(.{ .at = at - plant.V{ 0, 0.015, 0 }, .way = plant.up + out * plant.splat(0.3) + p.stray(0.25), .long = p.between(0.025, 0.075) * p.age + 0.015, .thick = .{ 0.0011, 0.0007 }, .wander = 0.3, .steps = 3 });
         try p.wood("stem", shoot);
         // Each pair stands across the one below it, the largest at the foot.
-        for (try p.along(shoot, .{ .count = 3, .from = 0.4, .each = 2, .turn = 0.5 * std.math.pi })) |l|
-            try p.leaf("leaf", l.at, l.lean(1.35 - 0.4 * l.t), plant.up + p.stray(0.25), p.between(0.034, 0.056) * (1.25 - 0.4 * l.t));
+        for (try p.along(shoot, .{ .count = 3, .from = 0.45, .each = 2, .turn = 0.5 * std.math.pi })) |l|
+            try p.leaf("leaf", l.at, l.lean(1.35 - 0.4 * l.t), plant.up + p.stray(0.25), p.between(0.036, 0.062) * (1.25 - 0.4 * l.t));
     }
 }

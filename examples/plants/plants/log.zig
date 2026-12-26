@@ -18,16 +18,16 @@ pub fn make(p: *plant.Plant) !void {
     var trunk = try p.grow(.{ .at = .{ -0.5 * long, 0.65 * r, 0 }, .way = .{ 1, 0, 0 }, .long = long, .thick = .{ r, 0.8 * r }, .wander = 0.06, .pull = .{ 0, 0, 0 }, .steps = 8, .gnarl = 0.05 });
     trunk.open = true;
     try p.wood("bark", trunk);
-    try broken.end(p, trunk, 0, p.between(0.8, 2) * r);
-    try broken.end(p, trunk, 1, p.between(1, 3) * r);
+    try broken.end(p, trunk, 0, p.between(2, 4) * r);
+    try broken.end(p, trunk, 1, p.between(2, 6) * r);
     for (try p.along(trunk, .{ .count = 6, .from = 0.12, .to = 0.92 })) |b| {
         // Those underneath broke as it fell.
         if (b.out[1] < -0.2) continue;
         const thick = r * p.between(0.12, 0.22);
-        var stub = try p.grow(.{ .at = b.at, .way = b.lean(p.between(0.9, 1.3)), .long = b.thick + p.between(0.04, 0.4), .thick = .{ thick, 0.8 * thick }, .steps = 3, .on = &trunk });
+        var stub = try p.grow(.{ .at = b.at, .way = b.lean(p.between(0.9, 1.3)), .long = b.thick + p.between(0.02, 0.16), .thick = .{ thick, 0.8 * thick }, .steps = 3, .on = &trunk });
         stub.open = true;
         try p.wood("bark", stub);
-        try broken.end(p, stub, 1, 2.5 * thick);
+        try broken.end(p, stub, 1, 4 * thick);
     }
     const first = p.mesh.positions.items.len;
     try p.wood("cushion", trunk);
