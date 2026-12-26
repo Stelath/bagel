@@ -68,13 +68,14 @@ float3 pool(float3 p,float3 ray) {
     float4 m=rough(noise,wrap,q*1.8+a.xy-b.pool.z*0.52);
     float4 n=rough(noise,wrap,q*5.3+m.zw);
     float4 fft=waves.SampleLevel(wrap,q/5,0);
-    float2 grad=0.09*fft.xy+0.27*a.xy+0.18*m.zw+0.09*n.yz+radial(b,u)*slope;
+    float4 swell=rough(noise,wrap,q*float2(0.11,0.17)+0.3*a.xy);
+    float2 grad=0.09*fft.xy+0.16*swell.xy+0.2*a.xy+0.12*m.zw+0.04*n.yz+radial(b,u)*slope;
     float3 normal=normalize(float3(grad.x,1,grad.y));
     float2 origin=bentSun(q);
     float2 dx=bentSun(q+float2(0.12,0))-origin;
     float2 dy=bentSun(q+float2(0,0.12))-origin;
     float caustic=min(2,0.0144/max(0.002,abs(dx.x*dy.y-dx.y*dy.x)));
-    float3 clear=float3(0.023,0.081,0.103)*(0.86+0.27*caustic)*sky.sun_illuminance.rgb/PI;
+    float3 clear=float3(0.03,0.105,0.142)*(0.86+0.27*caustic)*sky.sun_illuminance.rgb/PI;
     float gas=0;
     [unroll] for(int layer=0;layer<4;layer++) {
         float3 uv=airUv(b,p-float3(0,(layer+0.5)*b.grid.z,0));

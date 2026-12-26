@@ -25,9 +25,9 @@ float spray(float3 p,float3 drift) {
     float wisps=held.y<0.01 ? 0 : 0.75*held.y*saturate(2.8*billow(q*float3(1,0.35,1)/21)-0.75);
     float body=saturate(2.6*held.x);
     if(body<0.01) return wisps;
-    float lumps=0.83*billow(q/97)+0.17*billow(q.zxy/37);
+    float lumps=0.56*billow(q/97)+0.26*billow(q.zxy/37)+0.18*billow(q.yzx/14);
     // Rolls in a haze that thins out far beyond them.
-    return wisps+lerp(body*body,saturate((body-0.85*(1-lumps))/0.95),0.95);
+    return wisps+lerp(body*body,saturate((body-0.9*(1-lumps))/0.6),0.95);
 }
 
 [shader("vertex")]
@@ -71,13 +71,15 @@ float4 fs_main(float4 screen:SV_Position):SV_Target {
         float3 lit=sunlight*(0.25*dot(phase,float3(1,0.7,0.5)*exp(-shade*float3(1,0.35,0.12)))+many.x)+open*many.y;
         // However often it was thrown, more light leaves a billow on the sun's side. The nearer the falling water, the more of
         // its light came through that.
+        // What reaches its hollows has come through water and from the blue above.
+        lit*=lerp(float3(0.72,0.94,1.02),1,exp(-0.35*shade));
         lit*=lerp(0.65,1.35,saturate(0.5+1.5*(here-behind)))*lerp(1,b.foam.rgb,exp(-0.06*max(0,b.rim.z-b.grid.y*b.pool.y-length(p.xz-b.rim.xy))));
         float alpha=1-exp(-THICK*here*step);
         total+=tr*alpha*lit;
         tr*=1-alpha;
     }
     // Fine spray carried clear of the bank hangs over all of it, thinner upwards.
-    float veil=1-exp(-0.0003*min(end,250)*exp(-9*max(ray.y,0)));
+    float veil=1-exp(-0.0001*min(end,250)*exp(-9*max(ray.y,0)));
     total+=tr*veil*(0.25*sunlight+open);
     return float4(total,tr*(1-veil));
 }

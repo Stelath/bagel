@@ -44,7 +44,7 @@ float filled(float3 q) {
         if(u<1) {
             float4 field=river.SampleLevel(linearClamp,stripUv(u,clamp(32+127*age/b.grid.y,32,159)),0);
             float reach=0.5*field.x+0.35+0.55*age;
-            strip=saturate(1.6-1.6*abs(q.z-age*field.y-field.z)/reach)*saturate(0.25+field.x)*step(-0.6,q.y);
+            strip=saturate(1.6-1.6*abs(q.z-age*field.y-field.z)/reach)*saturate(0.6+0.6*field.x)*step(-0.6,q.y);
         }
     }
     return saturate(lerp(strip,cells,inside));
@@ -73,26 +73,26 @@ float stream(float3 q) {
 /// water is as thick from far off as from near.
 float raised(float3 q) {
     float left=b.pool.z-fallen(q);
-    float sum=0.26*(lumps(q,9.7,2)-0.5);
+    float sum=0.30*(lumps(q,9.7,1.6)-0.5);
     float much=shown(1.3);
-    if(much>0) sum+=0.17*much*(lumps(q,3.9,3)-0.5);
+    if(much>0) sum+=0.26*much*(lumps(q,3.9,1.6)-0.5);
     much=shown(0.5);
     if(much>0) {
         // Clumps with a crisp top that trail off below, where the air takes from them.
-        float clumps=smoothstep(0.25,1,max(lumps(q,1.45,4),0.8*lumps(q,1.45,4,0.3)));
+        float clumps=smoothstep(0.25,1,max(lumps(q,1.45,1.7),0.8*lumps(q,1.45,1.7,0.3)));
         float4 torn=rough(noise,wrap,float2(q.x/0.8,left*1.1));
-        sum+=much*(0.30*(clumps-0.45)+0.20*(torn.z+0.4*torn.x));
+        sum+=much*(0.28*(clumps-0.45)+0.05*(torn.z+0.4*torn.x));
     }
     much=shown(0.17);
-    if(much>0) sum+=much*(0.24*(lumps(q,0.5,4)-0.5)+0.16*rough(noise,wrap,float2(q.x/0.21,left*2.3+7)).y);
+    if(much>0) sum+=much*(0.09*(lumps(q,0.5,2.6)-0.5)+0.03*rough(noise,wrap,float2(q.x/0.21,left*2.3+7)).y);
     // Threads, which the shutter leaves standing where all else runs together along the fall.
     much=shown(0.06);
-    if(much>0) sum+=much*(0.10*(lumps(q,0.18,5)-0.5)+0.12*rough(noise,wrap,float2(q.x/0.07,left*4.1+19)).x);
-    return saturate(0.5+1.5*sum+0.5*stream(q));
+    if(much>0) sum+=much*(0.04*(lumps(q,0.18,3)-0.5)+0.02*rough(noise,wrap,float2(q.x/0.07,left*4.1+19)).x);
+    return saturate(0.55+1.5*sum+0.7*stream(q));
 }
 
 /// How far its lumps push the water's surface out, metres.
-float pushed(float3 q) { return lerp(0.35,1.2,smoothstep(0.1,1.5,fallen(q))); }
+float pushed(float3 q) { return lerp(0.25,1.9,smoothstep(0.1,1.5,fallen(q))); }
 
 /// The water's density at `q`, its surface pushed out and hollowed by the lumps it falls in, the more the longer it
 /// has fallen; `lump` is `raised` there.
@@ -100,7 +100,7 @@ float dense(float3 q,out float lump) {
     float worn=smoothstep(0.1,1.5,fallen(q));
     lump=raised(q);
     float full=filled(q-float3(0,0,pushed(q)*(lump-0.7)));
-    return saturate((full-lerp(0.1,0.5,worn)*(1-lump))/0.5);
+    return saturate((full-lerp(0.1,0.4,worn)*(1-lump))/lerp(0.2,0.5,worn));
 }
 
 /// A direction of the world's in the jet's own: along the lip, down and inwards, `n` being out from the middle. And back.
@@ -197,20 +197,21 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
             open*=lerp(0.3,1,smoothstep(0.2,0.65,lump))*saturate(1+0.7*dot(face-out_,float3(0,-0.82,0.57)));
             // Out of a hollow light has been thrown on more often, and keeps more of the water's colour, and in the shade, which
             // looks at what stands in the sun, all has come through some of it. So does the thin water between the streams, which beats less air into itself.
-            float white=max(0.62*smoothstep(0.2,1.1,fallen(q)),smoothstep(0.1,1.5,0.15+0.75*fallen(q)-0.5*(1-reached)+1.4*(lump-0.5)+lerp(2.2,0.8,reached)*stream(q)+2*shelf(noise,wrap,q.x).y*exp(-1.5*fallen(q))));
-            float3 keeps=lerp(b.clear.rgb,b.foam.rgb,white);
+            float full=stream(q), age=fallen(q);
+            float white=smoothstep(0.1,1.1,age+0.8*full)*smoothstep(-0.35,0.35,1.1*full+0.7*(lump-0.5)+0.14*(age-1.2)-0.12*(1-reached));
+            float3 keeps=lerp(lerp(b.clear.rgb,b.foam.rgb,0.8*smoothstep(0.3,1.6,age)),b.foam.rgb,white);
             // Before the fullest streams hangs what they throw off, nearly white.
-            keeps=lerp(keeps,0.5+0.5*b.foam.rgb,0.6*smoothstep(0.05,0.3,stream(q))*smoothstep(0.3,1,fallen(q)));
+            keeps=lerp(keeps,0.5+0.5*b.foam.rgb,0.8*smoothstep(-0.05,0.35,full+0.5*(lump-0.5))*smoothstep(0.3,1,age));
             // In the shade its ridges, full of air, stand out white from dark water.
-            keeps=lerp(keeps,1,(1-reached)*smoothstep(0.55,0.85,lump+0.3*stream(q)));
-            lit=pow(keeps,lerp(2.6,1+1.2*(1-open*facing),reached))*(sunny+(skylight+0.09*(1-reached)*b.foam.rgb*sunlight)*(0.3+0.7*open));
+            keeps=lerp(keeps,1,0.7*(1-reached)*smoothstep(0.6,0.95,lump+0.3*full));
+            lit=pow(keeps,lerp(1.35,1+0.8*(1-open*facing),reached))*(sunny+(skylight+0.09*(1-reached)*b.foam.rgb*sunlight)*(0.3+0.7*open));
             // While it is still whole and clear it is glass: the sky lies on it, and the sun on its folds.
             float glass=1-white;
             if(glass>0.02) {
                 float3 at=toSheet(ray,n);
                 float3 back=reflect(at,face), half_=normalize(sun-at);
                 float grazing=0.02+0.98*pow(1-saturate(-dot(at,face)),5), nh=saturate(dot(half_,face)), den=1-0.96*nh*nh;
-                lit+=glass*(grazing*open*skyDiffuse(fromSheet(back,n))+reached*exp(-shade)*sky.sun_illuminance.rgb*saturate(dot(sun,face))
+                lit+=0.35*glass*(grazing*open*skyDiffuse(fromSheet(back,n))+reached*exp(-shade)*sky.sun_illuminance.rgb*saturate(dot(sun,face))
                     *(0.02+0.98*pow(1-saturate(-dot(at,half_)),5))*0.04/(PI*den*den)/(4*max(0.15,-dot(at,face))));
             }
         }

@@ -460,7 +460,7 @@ pub fn greatFalls(s: *Stage) !void {
         .{ .at = .{ 0, 4 * wide, 0 }, .pitch = -3.1, .yaw = 13, .roll = -4.4 },
         .{ .frame = 63, .at = .{ 4.6 * wide, 5.55 * wide, -9 * wide }, .pitch = -2.65, .yaw = 15, .roll = -3.5 },
     };
-    s.sea = .{ .level = -24 * wide, .swell = 0, .wind_speed = 8, .wind_direction = 195 * std.math.rad_per_deg, .cascade = .{ .centre = .{ -73 * wide, -30 * wide }, .radius = 85 * wide, .crest = 10 * wide, .speed = 4.2, .foam = .{ 0.41, 0.63, 0.67 }, .clear = .{ 0.05, 0.26, 0.25 } } };
+    s.sea = .{ .level = -24 * wide, .swell = 0, .wind_speed = 8, .wind_direction = 195 * std.math.rad_per_deg, .cascade = .{ .centre = .{ -73 * wide, -30 * wide }, .radius = 85 * wide, .crest = 10 * wide, .speed = 4.2, .foam = .{ 0.47, 0.66, 0.67 }, .clear = .{ 0.05, 0.26, 0.25 } } };
     s.environment.exposure_compensation = 0.45;
     s.environment.lens.glare = 0.045;
     s.environment.lens.shutter = 1.0 / 60.0; // behind a dark filter
@@ -482,8 +482,8 @@ pub fn greatFalls(s: *Stage) !void {
     try stone.sheet(460, 32, {}, Rim.at);
     try stone.ground(-158 * wide, -156 * wide, 160 * wide, 64, Rim.bank);
     _ = try s.add(.{ 0.032, 0.036, 0.025 }, stone);
-    try kit.trees(s, .broad, .{ 0.07, 0.085, 0.055 }, 440, -158 * wide, -156 * wide, 80 * wide, 3.4 * wide, Rim.bank, Rim.grows);
-    try kit.trees(s, .broad, .{ 0.07, 0.085, 0.055 }, 640, -158 * wide, -156 * wide, 80 * wide, 8.5 * wide, Rim.bank, Rim.grows);
+    try kit.trees(s, .broad, .{ 0.10, 0.125, 0.06 }, 2600, -158 * wide, -156 * wide, 80 * wide, 2.6 * wide, Rim.bank, Rim.grows);
+    try kit.trees(s, .broad, .{ 0.08, 0.105, 0.05 }, 1300, -158 * wide, -156 * wide, 80 * wide, 4.4 * wide, Rim.bank, Rim.grows);
 }
 
 pub fn forestPool(s: *Stage) !void {
