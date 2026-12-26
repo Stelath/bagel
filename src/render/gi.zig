@@ -104,6 +104,8 @@ pub const Settings = struct {
     /// Rays each gathered texel sends out in hardware, where the device can trace them, indoors and out; elsewhere, and at 0,
     /// the cells and the clipmap do it alone. Set it before the first frame.
     rays: u32 = 2,
+    /// Leaves too lose light to what stands within a hand's breadth or two, as solid things do where rays find the light.
+    leaf_folds: bool = false,
     /// Spacing in render pixels for the near-field gather.
     bounce_stride: u32 = 2,
     indoors: Indoors = .{},
@@ -443,6 +445,7 @@ pub const Clipmap = struct {
         g.frame = c.frame;
         g.turns = r.gi.indoors.turns;
         g.lines = r.gi.indoors.lines;
+        g.last_eye[3] = @floatFromInt(@intFromBool(r.gi.leaf_folds));
         const rays = if ((r.gi.rooms or open) and r.gi.rays > 0) if (c.rooms.?.rays) |*x| x else null else null;
         g.cell[2] = if (open) @import("rays.zig").reach else 0;
         if (rays != null) g.cones = r.gi.rays;
@@ -458,7 +461,7 @@ pub const Clipmap = struct {
             g.history = 1;
             g.last_view_proj = @bitCast(l.view_proj);
             g.last_view_proj[3] = .{ 0, 0, l.view_proj[3][2], 0 };
-            g.last_eye = .{ l.eye[0], l.eye[1], l.eye[2], 0 };
+            g.last_eye = .{ l.eye[0], l.eye[1], l.eye[2], g.last_eye[3] };
             g.last_at = l.at;
         };
         const at = g.at;

@@ -391,6 +391,7 @@ pub const Probe = extern struct {
 pub const Gi = extern struct {
     /// Column-major: last jittered view relative to last_eye.
     last_view_proj: [4][4]f32,
+    /// w 1 where leaves too lose light to what stands close by.
     last_eye: [4]f32,
     /// Each level's cell (0, 0, 0) in its world cells, w 1 once built.
     origin: [6][4]i32,

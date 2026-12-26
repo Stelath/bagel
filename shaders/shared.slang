@@ -911,7 +911,7 @@ struct Lens {
 
 struct Gi {
     float4x4 last_view_proj; // last jittered projection from eye-relative coordinates
-    float4 last_eye; // xyz
+    float4 last_eye; // xyz; w 1 where leaves too lose light to what stands close by
     int4 origin[GI_LEVELS]; // xyz each level's cell (0, 0, 0) in its world cells, as last built; w 1 once built
     int4 old_origin; // level `level`'s before this frame's build; w 0 when it is built whole
     float4 planes[6]; // the frame's view, as `View.planes`: the build lights by the sun's cascades only what it sees
