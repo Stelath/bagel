@@ -55,7 +55,7 @@ const Tresses = struct {
         const step = 0.004;
         const long = t.g.look.hair.length * (0.84 + 0.2 * id);
         // From the temples forward it comes to lie on the breast, and what grows further back stays there.
-        const ahead = std.math.lerp(-1.1, 0.5, smooth(-0.072, -0.068, from[2] - eyes[2] + 0.012 * (id - 0.5)));
+        const ahead = std.math.lerp(-1.1, 0.5, smooth(-0.108, -0.100, from[2] - eyes[2] + 0.012 * (id - 0.5)));
         var out: Led = .{ .points = undefined, .long = long, .tone = undefined, .low = 0 };
         var p = from;
         var way = vec.unit(comb(from - eyes, side) * splat(0.7) + t.body.s.normals[start] * splat(1.0));
@@ -75,6 +75,8 @@ const Tresses = struct {
             to[2] += 1.3 * ahead * smooth(-0.10, -0.15, q[1]) * (if (ahead > 0) 1 else smooth(-0.205, -0.165, q[2]));
             way = vec.unit(way * splat(0.82) + vec.unit(to) * splat(0.18));
             p += way * splat(step);
+            // Behind, what lies on the shoulder slides in to the back.
+            if (ahead < 0) p[0] -= side * 0.6 * step * smooth(0.090, 0.130, side * q[0]) * smooth(-0.09, -0.13, q[1]);
             went += step;
             if (t.body.vertex(p)) |i| {
                 const n = t.body.s.normals[i];

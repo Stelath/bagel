@@ -129,10 +129,10 @@ pub fn shirt(gpa: std.mem.Allocator, all: Surface, limbs: Limbs, under: ?Surface
     try outer.smoothed(gpa, 30);
     for (outer.points, hung, sewn.points) |*p, was_at, was| p.* = vec.mix(was_at, p.*, smooth(0.060, 0.030, neckline(limbs.eyes, was)));
     try outer.findNormals(gpa);
-    // Its edges are bands sewn on, thicker than the rest, and drawn in along the seam.
+    // Its edges are bands sewn on, thicker than the rest.
     for (outer.points, outer.normals, sewn.points) |*p, n, was| {
         const in = within(limbs, was) - 0.013;
-        p.* += n * splat(0.0008 * smooth(0.0150, 0.0135, in) - 0.0006 * smooth(0.0130, 0.0150, in) * smooth(0.0195, 0.0165, in));
+        p.* += n * splat(0.0008 * smooth(0.0190, 0.0130, in));
     }
     // What is turned in at the edges goes with that.
     var next = outer.points.len;
