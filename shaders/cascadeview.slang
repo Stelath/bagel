@@ -70,13 +70,25 @@ float3 pool(float3 p,float3 ray) {
     float4 n=rough(noise,wrap,q*5.3+m.zw);
     float4 fft=waves.SampleLevel(wrap,q/5,0);
     float4 swell=rough(noise,wrap,q*float2(0.11,0.17)+0.3*a.xy);
-    float2 grad=0.09*fft.xy+0.16*swell.xy+0.2*a.xy+0.12*m.zw+0.04*n.yz+radial(b,u)*slope;
+    // Long swells run out through the gap in the rim, dark and smooth, with foam drawn out along the current between them.
+    float gap=b.arc.x+0.5*(6.283185-b.arc.y);
+    float2 way=float2(cos(gap),sin(gap)), run=float2(dot(p.xz,way)-1.6*b.pool.z,dot(p.xz,float2(way.y,-way.x)));
+    float4 long_=rough(noise,wrap,float2(run.x/5.5,run.y/23)+0.35*a.xy), streaks=rough(noise,wrap,float2(run.x/2.1,run.y/14)+long_.zw+0.2*m.xy);
+    // What is narrower than a pixel is not drawn: it would sparkle.
+    float covers=length(p-view.eye.xyz)/(view.proj_px*max(0.15,-ray.y));
+    a*=saturate(1.5/(3*covers)-0.33);
+    m*=saturate(0.55/(3*covers)-0.33);
+    n*=saturate(0.19/(3*covers)-0.33);
+    fft*=saturate(0.4/(3*covers)-0.33);
+    streaks*=saturate(2.1/(3*covers)-0.33);
+    long_*=saturate(5.5/(3*covers)-0.33);
+    float2 grad=way*0.5*long_.x+float2(way.y,-way.x)*0.1*long_.y+way*0.25*streaks.y+0.09*fft.xy+0.16*swell.xy+0.2*a.xy+0.12*m.zw+0.04*n.yz+radial(b,u)*slope;
     float3 normal=normalize(float3(grad.x,1,grad.y));
     float2 origin=bentSun(q);
     float2 dx=bentSun(q+float2(0.12,0))-origin;
     float2 dy=bentSun(q+float2(0,0.12))-origin;
     float caustic=min(2,0.0144/max(0.002,abs(dx.x*dy.y-dx.y*dy.x)));
-    float3 clear=float3(0.017,0.048,0.062)*(0.86+0.27*caustic)*sky.sun_illuminance.rgb/PI;
+    float3 clear=float3(0.013,0.045,0.06)*(0.86+0.27*caustic)*sky.sun_illuminance.rgb/PI;
     float gas=0;
     [unroll] for(int layer=0;layer<4;layer++) {
         float3 uv=airUv(b,p-float3(0,(layer+0.5)*b.grid.z,0));
@@ -84,6 +96,7 @@ float3 pool(float3 p,float3 ray) {
     }
     float foam=1-exp(-max(0,flow.w+flow.z*0.4+gas*0.32-0.09)*(1.3+a.x+m.y+n.z));
     foam*=smoothstep(-9,-2,d);
+    foam=max(foam,0.5*smoothstep(0.02,0.5,streaks.x+0.6*long_.z)*(0.6+m.x));
     float2 crossing=delta+b.sun.xz*(b.rim.w-b.pool.x)/max(0.03,b.sun.y);
     // Behind the crest, and under the bank of spray, which lets through what it only turned a little.
     float visibility=1-smoothstep(-22,1,length(crossing)-lipAt(b,alongRim(b,crossing)));
@@ -98,7 +111,7 @@ float3 pool(float3 p,float3 ray) {
         float fresnel=0.0204+0.9796*pow(1-saturate(-dot(normal,ray)),5);
         glitter+=confidence*fresnel*(reflection-skyDiffuse(r));
     }
-    return lerp(clear*shade+glitter,0.16*(shade*sky.sun_illuminance.rgb+skyIrradiance(normal)),foam);
+    return lerp(clear*shade+glitter,0.16*float3(0.78,1,1.03)*(shade*sky.sun_illuminance.rgb+skyIrradiance(normal)),foam);
 }
 
 float3 clouds(float3 ray,float3 skyColour) {
@@ -112,7 +125,7 @@ float3 clouds(float3 ray,float3 skyColour) {
     float cloud=smoothstep(0.10,0.61,body)*smoothstep(0,0.16,ray.y);
     float forward=saturate(dot(ray,b.sun.xyz));
     float3 lit=sky.sun_illuminance.rgb*(0.23+0.09*n.y+0.065*f.z+0.2*pow(forward,5));
-    return lerp(skyColour*float3(0.42,1.15,1.63),lit,cloud*0.54)+sky.sun_illuminance.rgb*(0.12*pow(forward,85)+3*pow(forward,650));
+    return lerp(skyColour*lerp(float3(0.36,1.02,1.32),float3(0.75,1.13,1.4),exp(-6*max(ray.y,0))),lit,cloud*0.54)+sky.sun_illuminance.rgb*(0.006*pow(forward,4)+0.02*pow(forward,20)+0.12*pow(forward,85)+3*pow(forward,650));
 }
 
 struct Out { float4 colour:SV_Target; float depth:SV_Depth; };
@@ -147,7 +160,7 @@ Out fs_main(float4 screen:SV_Position) {
     float4 fall=body.SampleLevel(linearClamp,pixel/view.size,0);
     o.colour.rgb=o.colour.rgb*fall.a+fall.rgb;
     moves=lerp(0.2,moves,fall.a); // it takes its history along (shaders/taa.slang)
-    float at=far.Load(int3(px.xy/2,0)).x;
+    float at=far.Load(int3(px.xy/int(b.weft.w),0)).x;
     if(fall.a<0.5 && at>0) o.depth=max(o.depth,min(1,view.near/(at*along)));
     float4 fog=mist.SampleLevel(linearClamp,pixel/view.size,0);
     o.colour.rgb=o.colour.rgb*fog.a+fog.rgb;

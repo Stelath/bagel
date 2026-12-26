@@ -7,6 +7,8 @@ struct Basin {
     float4 arc; // where the rim starts and how far it goes round from there, clockwise from above, in radians; zw the wind, metres a second
     float4 foam; // what light keeps of itself each time it is thrown on, in water full of air
     float4 clear; // and in water that the fall has beaten none into yet
+    float4 weft; // the falling water's own cells: x where along the rim they are finest, in the jet's metres, y how many lie before it, z how many parcels there are, w how many pixels wide those are that it is marched through
+    float4 weft_was; // xy the last frame's
     float4 bends[16]; // how far the rim stands out beyond its radius, metres, at 64 even steps along it
     float4 turn; // xy which of every four pixels the falling water is marched through this frame, zw how far the frame is drawn off its pixels
     float4x4 was; // the last frame's view, drawn on its pixels; all 0 for none
@@ -94,3 +96,42 @@ float2 shelf(Texture2D<float4> noise, SamplerState wrap, float arc) {
     float rill=rough(noise,wrap,float2(arc*1.26+ridge,21)).x;
     return float2(0.88*shoulder+0.73*ridge+0.34*rill,ridge+0.37*rill);
 }
+
+/// Seconds since the water at `q` left the lip.
+float fallen(float3 q) { return sqrt(max(q.y,0)/4.905); }
+
+// The cells that the falling water's parcels are counted into (shaders/cascadeparcel.slang). They lie along the sheet that
+// water thrown from the lip at the river's speed makes: across the rim finest next to the eye and wider with distance, down
+// it closer where it still falls slowly, and through it spreading as it does.
+static const uint3 WEAVE = uint3(3072,360,80);
+static const uint WOVEN=WEAVE.x*WEAVE.y*WEAVE.z;
+static const float FINEST = 0.06; // metres
+static const float WIDENS = 860; // how many cells from the finest they are half as wide again
+static const float BEFORE=33; // how many lie behind the sheet
+/// What a cubic metre of water counts for.
+static const float COUNTED=16777216;
+/// Water above the crest still has cells, up to here.
+static const float ABOVE=1.5;
+float weaveRow(Basin b) { return (sqrt(b.rim.w-b.pool.x+2*ABOVE)-sqrt(ABOVE))/float(WEAVE.y); }
+/// How thick a cell is.
+float weaveDeep(float3 q) { return 0.04*(1+0.45*fallen(q)); }
+float3 weaveSize(Basin b,float4 weft,float3 q) {
+    float off=(q.x-weft.x)/(FINEST*WIDENS);
+    return float3(FINEST*sqrt(1+off*off),2*sqrt(max(q.y,-ABOVE)+2*ABOVE)*weaveRow(b),weaveDeep(q));
+}
+/// Where `q` lies among the cells; cell i goes from i to i+1.
+float3 weaveAt(Basin b,float4 weft,float3 q) {
+    float off=(q.x-weft.x)/(FINEST*WIDENS);
+    return float3(weft.y+WIDENS*sign(off)*log(abs(off)+sqrt(1+off*off)),
+        (sqrt(max(q.y,-ABOVE)+2*ABOVE)-sqrt(ABOVE))/weaveRow(b),
+        BEFORE+(q.z-b.pool.y*fallen(q))/weaveDeep(q));
+}
+uint weaveIndex(uint3 c) { return c.x+WEAVE.x*(c.y+WEAVE.y*c.z); }
+/// The lip's shelves of rock at a place along it, wide ones, steps on them and rills on those.
+void ledges(Texture2D<float4> noise,SamplerState wrap,float along,out float4 shelves,out float4 steps,out float4 rills) {
+    shelves=rough(noise,wrap,float2(along/7.3,61));
+    steps=rough(noise,wrap,float2(along/2.1+shelves.x,83));
+    rills=rough(noise,wrap,float2(along/0.7+steps.x,97));
+}
+/// How smooth the water leaves them, 0 to 1: so it stays whole and clear for longer, and hangs green between the white strands.
+float calm(float4 shelves,float4 steps,float4 rills) { float a=saturate(0.45+1.8*(0.5*shelves.w+steps.x+0.7*rills.w)); return a*a; }

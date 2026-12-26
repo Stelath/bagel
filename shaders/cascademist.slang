@@ -24,12 +24,14 @@ float spray(float3 p,float3 drift) {
     float2 held=light.SampleLevel(linearClamp,uv,0).xw;
     float3 q=p+drift;
     // Fine spray before the falling water, in wisps: the rolls of the bank would cut it off at their edge.
-    float wisps=held.y<0.01 ? 0 : 0.75*held.y*saturate(2.8*billow(q*float3(1,0.35,1)/21)-0.75);
-    float body=saturate(2.6*held.x);
+    float wisps=held.y<0.01 ? 0 : 0.45*held.y*saturate(2.8*billow(q*float3(1,0.35,1)/21)-0.75);
+    float body=saturate(3.4*held.x);
     if(body<0.01) return wisps;
     float lumps=0.56*billow(q/67)+0.29*billow(q.zxy/29)+0.11*billow(q.yzx/11)+0.04*billow(q/4.3);
     // Rolls in a haze that thins out far beyond them.
-    return wisps+lerp(body*body,smoothstep(0,0.85,body-1.05*(1-lumps)),0.95);
+    // What was thrown up last stands in crisp heads before the rest.
+    float heads=smoothstep(0.62,0.85,billow(q.yzx/37+0.37))*smoothstep(0.25,0.7,body)*saturate(1.6-length(p-view.eye.xyz)/110);
+    return wisps+lerp(body*body,smoothstep(0,lerp(0.85,0.3,heads),body-1.05*(1-lumps))*(1+3*heads),0.95);
 }
 
 [shader("compute")]
@@ -44,7 +46,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     int3 px=int3(int2(pixel),0);
     float end=min(3*b.rim.z,view.near/max(1e-6,depth.Load(px)*dot(ray,view.ray_z.xyz)));
     // As far as the falling water, where that hides what is behind it.
-    int3 near=int3(int2(c),0);
+    int3 near=int3(int2(2*c/uint(b.weft.w)),0);
     float at=far.Load(near).x;
     if(at>0) end=lerp(min(end,at),end,smoothstep(0.3,0.9,body.Load(near).a));
     float plane=ray.y<0 ? b.pool.x : b.rim.w+6;
@@ -77,7 +79,9 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         // its light came through that.
         // A hollow gets its light from the few sides that are open, much of it off water, and so does the foot of the bank.
         float open_=exp(-0.8*beside-0.9*behind-0.9*spray(p+float3(0,8,0),drift));
-        lit*=lerp(0.55,1.3,open_)*lerp(float3(0.8,0.98,1.03),1,saturate(2*open_))*lerp(float3(0.52,0.68,0.72),1.2,smoothstep(0.35,1,data.z))*lerp(1,b.foam.rgb,exp(-0.15*max(0,lipAt(b,alongRim(b,p.xz-b.rim.xy))-b.grid.y*b.pool.y-length(p.xz-b.rim.xy))));
+        // Where it is thin, it is the sky that is seen in it.
+        lit*=lerp(float3(0.8,0.97,1),1,smoothstep(0,0.15,here));
+        lit*=lerp(float3(0.93,0.99,1.02),float3(1.06,0.97,1),smoothstep(0.2,0.9,open_))*lerp(0.6,1.2,open_)*lerp(float3(0.8,0.98,1.03),1,saturate(2*open_))*lerp(float3(0.72,0.79,0.8),1.15,smoothstep(0.35,1,data.z))*lerp(1,b.foam.rgg,exp(-0.15*max(0,lipAt(b,alongRim(b,p.xz-b.rim.xy))-b.grid.y*b.pool.y-length(p.xz-b.rim.xy))));
         float alpha=1-exp(-THICK*here*step);
         total+=tr*alpha*lit;
         seen+=tr*alpha*distance;

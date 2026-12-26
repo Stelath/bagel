@@ -30,9 +30,10 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     uint2 size=uint2(view.size);
     uint2 p=uint2(id.x%size.x,id.x/size.x);
     if(p.y>=size.y) return;
-    int2 last=int2((size+1)/2)-1;
-    // Texel c of the march went through pixel 2c + turn.xy, which was drawn turn.zw off its place.
-    float2 at=(float2(p)-b.turn.xy-b.turn.zw)/2;
+    float each=b.weft.w;
+    int2 last=int2((size+uint(each)-1)/uint(each))-1;
+    // Texel c of the march went through pixel each*c + turn.xy, which was drawn turn.zw off its place.
+    float2 at=(float2(p)-b.turn.xy-b.turn.zw)/each;
     int2 c=int2(floor(at+0.5));
     float4 now=0, low=1e9, high=0;
     float nearest=1e9;
@@ -60,7 +61,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
             float4 then=clamp(sharp(uv*view.size),low-more,high+more);
             // Marched through this very pixel it counts, and else it is a guess from its neighbours.
             float2 own=saturate(1-2*abs(float2(c)-at));
-            now=lerp(then,now,lerp(0.05,0.45,own.x*own.y));
+            now=lerp(then,now,each<2 ? 0.4 : lerp(0.05,0.45,own.x*own.y));
         }
     }
     kept.Store(p,max(now,0));
