@@ -33,6 +33,7 @@ pub const Bark = @import("bark.zig").Bark;
 pub const Leaf = leaves.Leaf;
 pub const Shape = leaves.Shape;
 pub const Tone = leaves.Tone;
+pub const dead = leaves.dead;
 pub const Crown = crowns.Crown;
 pub const Tree = crowns.Tree;
 
@@ -203,8 +204,9 @@ pub const Plant = struct {
         size: [2]f32,
         /// A leaf's, its sheet and the shape on it.
         sheet: ?leaves.Sheet = null,
-        /// A bark's relief, coarse, for the mesh to have too.
+        /// A bark's relief, for the mesh to have too, and the metres between corners near the ground that show it.
         relief: ?struct { maker: material.Maker, height: material.Field } = null,
+        cell: f32 = 0.018,
     };
 
     /// `materials` is the recipe's.
@@ -214,9 +216,10 @@ pub const Plant = struct {
             const M = @field(materials, name);
             var skin: Skin = .{ .size = M.size };
             if (@hasDecl(M, "shape")) skin.sheet = try leaves.sheet(gpa, name, M.shape) else {
-                const m: material.Maker = .{ .gpa = gpa, .side = 256, .size = M.size };
+                if (@hasDecl(M, "cell")) skin.cell = M.cell;
+                const m: material.Maker = .{ .gpa = gpa, .side = std.math.clamp(std.math.ceilPowerOfTwoAssert(u32, @intFromFloat(2.2 * @max(M.size[0], M.size[1]) / skin.cell)), 256, 2048), .size = M.size };
                 const s = try M.make(m);
-                const h = try m.blur(s.height, 0.006);
+                const h = try m.blur(s.height, skin.cell / 3);
                 var mean: f32 = 0;
                 for (h) |x| mean += x / @as(f32, @floatFromInt(h.len));
                 for (h) |*x| x.* -= mean;
@@ -329,13 +332,13 @@ pub const Plant = struct {
         const skin = p.skins.get(name).?;
         const n_ends = a.points.len - 1;
         const thick = a.radii[0];
-        const rough = skin.relief != null and thick > 0.05;
+        const rough = skin.relief != null and thick > 2.8 * skin.cell;
         const round = std.math.tau * thick / skin.size[0];
         // Too thin for one tile: half round and back again, so that no seam shows.
         const twice = round < 0.6;
         const repeats = if (twice) 0.5 * round / 0.35 else @round(@max(round, 1));
 
-        var sides = sidesFor(a, 0, rough);
+        var sides = sidesFor(a, 0, rough, skin);
         var t: f32 = 0;
         var v: f32 = 0;
         var frame = level(a.way(0));
@@ -351,7 +354,7 @@ pub const Plant = struct {
             const piece = @max(length(a.points[i + 1] - a.points[i]), 1e-5);
             const speed = piece * @as(f32, @floatFromInt(n_ends));
             // Thin wood bends no more than its points say.
-            var step = if (rough and r > 0.035) 1.15 * cellAt(a, t) else @min(@max(9 * r, piece), 0.2);
+            var step = if (rough and r > 2 * skin.cell) 1.15 * cellAt(a, t, skin) else @min(@max(9 * r, piece), 0.2);
             // Nor does it cut a bend so short that what grows there would hang beside it.
             const now = a.way(t);
             while (step * length(a.way(@min(t + step / speed, 1)) - now) / 8 > 0.6 * r) step *= 0.5;
@@ -360,7 +363,7 @@ pub const Plant = struct {
             v -= (next - t) * speed / (shrunk * skin.size[1]);
             t = next;
             frame = turned(frame, a.way(t));
-            const wanted = sidesFor(a, t, rough);
+            const wanted = sidesFor(a, t, rough, skin);
             const after = if (sides % 2 == 0 and sides / 2 >= wanted) sides / 2 else sides;
             const new = try p.ring(a, t, frame, after, repeats, twice, v, skin, rough);
             try p.stitch(name, rim, new);
@@ -382,14 +385,14 @@ pub const Plant = struct {
     }
 
     /// Triangles about this long where one can tell the bark's plates, and longer the further up they are.
-    fn cellAt(a: Axis, t: f32) f32 {
-        return 0.018 * @max(1, a.at(t)[1] / 1.5);
+    fn cellAt(a: Axis, t: f32, skin: Skin) f32 {
+        return skin.cell * @max(1, a.at(t)[1] / 1.5);
     }
 
-    fn sidesFor(a: Axis, t: f32, rough: bool) u32 {
+    fn sidesFor(a: Axis, t: f32, rough: bool, skin: Skin) u32 {
         const r = a.thick(t) * if (a.foot) |f| 1 + 0.5 * f.reach * @exp(-1.5 * a.at(t)[1] / f.high) else 1;
         const smoothly = std.math.pi / std.math.acos(1 - @min((0.0007 + 0.02 * r) / r, 0.5));
-        const wanted: u32 = @intFromFloat(@ceil(if (rough and r > 0.035) @max(std.math.tau * r / cellAt(a, t), smoothly) else smoothly));
+        const wanted: u32 = @intFromFloat(@ceil(if (rough and r > 2 * skin.cell) @max(std.math.tau * r / cellAt(a, t, skin), smoothly) else smoothly));
         // Even as far as it is likely to be halved.
         return if (wanted > 48) (wanted + 15) / 16 * 16 else if (wanted > 12) (wanted + 7) / 8 * 8 else if (wanted > 6) 8 else if (r > 0.003) 4 else 3;
     }
@@ -427,7 +430,7 @@ pub const Plant = struct {
             const above = a.reach(@min(t + 0.01, 1), n);
             const run = @max(length(a.at(@min(t + 0.01, 1)) - a.at(@max(t - 0.01, 0))), 1e-5);
             const facing = n - across * splat((after - before) / (2 * e * r)) - way * splat(std.math.clamp((above - below) / run, -2, 2));
-            const bumps = if (rough and skin.relief != null) relief(skin, where, shrunk) * smooth(0.02, 0.05, r) else 0;
+            const bumps = if (rough and skin.relief != null) relief(skin, where, shrunk) * smooth(1.1 * skin.cell, 2.8 * skin.cell, r) else 0;
             _ = try p.mesh.vertex(at + n * splat(r + bumps), facing, where);
         }
         return .{ .first = first, .sides = sides };

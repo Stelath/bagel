@@ -65,6 +65,9 @@ pub const Shape = struct {
     rows: u32 = 4,
     across: u32 = 2,
     tones: []const Tone = &.{.{}},
+    /// The light it lets through for each part it sends back. By the green leaves measured for ANGERS (2003) and LOPEX93, whose
+    /// medians are 1.24, 1.14, 0.01 and 0.84, 0.92, 0.04. `dead` for one that is dry from the start.
+    through: Color = .{ 1, 1, 0.03 },
     /// What it goes through as it dies (`Plant.wilt`), from the first yellow to the last brown, in the image beside `tones`.
     fading: []const Tone = &.{},
     roughness: f32 = 0.5,
@@ -143,13 +146,15 @@ pub fn Leaf(comptime s: Shape) type {
     };
 }
 
-/// The light a leaf lets through for each part it sends back. By the green leaves measured for ANGERS (2003) and LOPEX93,
-/// whose medians are 1.24, 1.14, 0.01 and 0.84, 0.92, 0.04. A needle is thick and lets through far less; 0.1 is a guess.
+/// `Shape.through` of a dry brown leaf. A guess: a little less than it sends back, and that browner.
+pub const dead: Color = .{ 0.7, 0.5, 0.25 };
+
+/// `s.through`. A needle is thick and lets through far less; 0.1 is a guess.
 fn through(comptime s: Shape) [3]f32 {
     var most: Color = splat(0);
     for (s.tones ++ s.fading) |t| most = @max(most, t.young, t.old, t.vein, t.edge);
     // A petal that sends back nearly all it gets has little left to let through.
-    return @min(if (s.needles > 0) splat(0.1) else Color{ 1, 1, 0.03 }, splat(0.9) / most - splat(1));
+    return @min(if (s.needles > 0) splat(0.1) else s.through, splat(0.9) / most - splat(1));
 }
 
 fn paint(m: material.Maker, s: Shape, grid: Cells) !material.Surface {
