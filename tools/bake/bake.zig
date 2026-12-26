@@ -106,6 +106,8 @@ pub const Budget = struct {
 
 /// Hair's stored errors are its own divided by this: a strand as wide as a pixel shows as blocks, one of half that does not.
 const hair_error = 0.5;
+/// A mesh that bends shows this many times the error: a triangle that lies on the resting shape need not lie on the bent one.
+const bent_error = 5;
 
 /// Whether a material is foliage or hair: two-sided and alpha-tested, as the file has it (scanned assets mark bark and
 /// rock two-sided too). Its simplified clusters grow their open borders to keep their area, which thin open
@@ -202,7 +204,7 @@ pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
         // A material's clusters are all of its own hierarchy, so scaling every error of one keeps a parent's at
         // least its children's and each group's error the same where it is a parent and where it is replaced.
         const m = input.materials[p.material];
-        const scale = if (m.finish.hair > 0) hair_error else if (dilates(m)) input.foliage_error else input.wood_error;
+        const scale = if (m.finish.hair > 0) hair_error else if (dilates(m)) input.foliage_error else if (input.follows.len > 0) input.wood_error / bent_error else input.wood_error;
         c.* = .{
             .self_sphere = sphere(self),
             .parent_sphere = sphere(parent),
