@@ -32,7 +32,7 @@ pub fn make(m: material.Maker) !material.Surface {
         b.* = smooth(-0.55, 0.35, w + 0.25 * t);
         const plate = sheet(t * 1.5 + 0.10 * r);
         const flake = sheet(n * 1.3 + 0.10 * r);
-        h.* = 0.0060 * w + b.* * (0.0058 * plate[0] + 0.0020 * flake[0] + 0.0012 * r) + 0.0005 * (1 - b.*) * r + 0.0003 * g + 0.0004 * s;
+        h.* = 0.0060 * w + b.* * (0.0062 * plate[0] + 0.0013 * flake[0] + 0.0006 * r) + 0.0003 * (1 - b.*) * r + 0.00016 * g + 0.00025 * s;
         e.* = b.* * @max(plate[1], 0.6 * flake[1]);
     }
     // A few joints stand across the sheets.
@@ -46,7 +46,7 @@ pub fn make(m: material.Maker) !material.Surface {
         // A dark skin of manganese where water sat.
         c.* = mix(c.*, .{ 0.021, 0.016, 0.012 }, 0.75 * smooth(0.1, 1.1, k + 0.35 * s));
         c.* = mix(c.*, .{ 0.088, 0.036, 0.013 }, 0.40 * smooth(1.1, 2.1, u + 0.5 * s + 0.25 * g));
-        c.* = shade(c.*, (1 + 0.16 * g + 0.10 * p) * (1 + 0.25 * e));
+        c.* = shade(c.*, (1 + 0.13 * g + 0.12 * p + 0.10 * s) * (1 + 0.25 * e));
         c.* = shade(c.*, 0.30 + 0.70 * smooth(0.30, 0.95, o));
         q.* = 0.80 + 0.05 * k;
     }
@@ -54,9 +54,9 @@ pub fn make(m: material.Maker) !material.Surface {
     const shelter = try m.noise(.{ .size = .{ 0.28, 0.12 }, .seed = 13, .octaves = 5, .gain = 0.7 });
     const where = try m.field();
     for (where, broken, wide, shelter, open) |*w, b, a, s, o| w.* = std.math.clamp((0.17 + 0.36 * b + 0.08 * a + 0.18 * s) * smooth(0.10, 0.75, o), 0.045, 0.85);
-    try m.crumbs(out, .{ .where = where, .colors = .{ .{ 0.135, 0.128, 0.096 }, .{ 0.245, 0.236, 0.182 } }, .seed = 20 });
+    try m.crumbs(out, .{ .where = where, .heap = 0.055, .colors = .{ .{ 0.120, 0.112, 0.080 }, .{ 0.290, 0.282, 0.222 } }, .seed = 20 });
     for (where, rust, skin) |*w, u, k| w.* = 0.10 * smooth(0.6, 1.8, 0.7 * u - 0.7 * k);
-    try m.crumbs(out, .{ .where = where, .heap = 0.03, .rise = 0.002, .colors = .{ .{ 0.17, 0.115, 0.070 }, .{ 0.31, 0.225, 0.140 } }, .seed = 30 });
+    try m.crumbs(out, .{ .where = where, .heap = 0.03, .large = 0.007, .rise = 0.001, .colors = .{ .{ 0.17, 0.115, 0.070 }, .{ 0.31, 0.225, 0.140 } }, .seed = 40 });
 
     const deep = try m.openness(out.height, 0.006);
     for (out.color, deep) |*c, o| c.* = shade(c.*, 0.45 + 0.55 * smooth(0.35, 0.95, o));

@@ -198,7 +198,7 @@ pub const Pile = struct {
             }
         }
         const fit = solve(a, c);
-        const lean = [2]f32{ std.math.clamp(fit[0], -0.8, 0.8), std.math.clamp(fit[1], -0.8, 0.8) };
+        const lean = [2]f32{ std.math.clamp(0.6 * fit[0], -0.6, 0.6), std.math.clamp(0.6 * fit[1], -0.6, 0.6) };
         for (points, ground) |*q, g| {
             const plane = fit[2] + lean[0] * q[0] + lean[1] * q[1];
             q[2] += plane + f.drape * std.math.clamp(g - plane, -0.02, 0.02);

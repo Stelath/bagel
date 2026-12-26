@@ -17,18 +17,17 @@ pub const finish: material.Finish = .{ .vary = 0.8, .specular = 0.7 };
 pub fn make(m: material.Maker) !material.Surface {
     const out = try soil(m);
     try leaves(m, out, &.{
-        .{ .count = 9000, .long = .{ 0.018, 0.045 }, .age = .{ 0.4, 0.9 }, .torn = 1, .drape = 0.4, .curl = 0.7 },
-        .{ .count = 9000, .long = .{ 0.030, 0.060 }, .age = .{ 0.2, 0.7 }, .torn = 0.7, .drape = 0.2 },
-        .{ .count = 12000, .long = .{ 0.030, 0.066 }, .age = .{ 0, 0.45 }, .torn = 0.45, .drape = 0.15, .twigs = 160, .curl = 1.15 },
-        .{ .count = 500, .long = .{ 0.055, 0.085 }, .age = .{ 0, 0.2 }, .torn = 0.2, .drape = 0.3, .twigs = 12, .curl = 0.7 },
+        .{ .count = 16000, .long = .{ 0.018, 0.045 }, .age = .{ 0.4, 0.9 }, .torn = 1, .drape = 0.6, .curl = 0.7 },
+        .{ .count = 12000, .long = .{ 0.030, 0.060 }, .age = .{ 0.2, 0.7 }, .torn = 0.7, .drape = 0.5 },
+        .{ .count = 15000, .long = .{ 0.030, 0.066 }, .age = .{ 0, 0.45 }, .torn = 0.45, .drape = 0.45, .twigs = 160 },
+        .{ .count = 600, .long = .{ 0.055, 0.085 }, .age = .{ 0, 0.2 }, .torn = 0.2, .drape = 0.45, .twigs = 12, .curl = 0.8 },
     }, 1);
     // Rain and their own weight laid them down.
-    const broad = try m.blur(out.height, 0.035);
-    const near = try m.blur(out.height, 0.012);
-    for (out.height, broad, near) |*h, b, n| h.* = 0.62 * (h.* - 0.85 * b - 0.10 * n);
+    const broad = try m.blur(out.height, 0.018);
+    for (out.height, broad) |*h, b| h.* = 0.55 * (h.* - 0.9 * b);
     // Little light gets down between them, and dust and rot stay there.
     const open = try m.openness(out.height, 0.012);
-    for (out.color, open) |*c, o| c.* = shade(c.*, 0.65 + 0.35 * smooth(0.25, 0.85, o));
+    for (out.color, open) |*c, o| c.* = shade(c.*, 0.72 + 0.28 * smooth(0.25, 0.85, o));
     return out;
 }
 
@@ -62,7 +61,7 @@ pub const Falls = struct {
     /// The chance of each kind: lobed as an oak's, oval as a beech's, with fingers as a maple's.
     kinds: [3]f32 = .{ 0.84, 0.08, 0.08 },
     /// Dry from the palest to the darkest, for `age` 0; the old go black.
-    colors: [2]Color = .{ .{ 0.225, 0.138, 0.090 }, .{ 0.125, 0.072, 0.045 } },
+    colors: [2]Color = .{ .{ 0.212, 0.135, 0.092 }, .{ 0.143, 0.088, 0.060 } },
 };
 
 const Kind = enum { oak, beech, maple, twig };
@@ -162,8 +161,8 @@ const Leaf = struct {
         // Its back is paler and dull, with the veins standing out; its face has them sunk.
         const back = on[2] < 0;
         var c = if (back) mix(l.color, .{ 0.235, 0.165, 0.115 }, 0.30) else l.color;
-        c = shade(c, 1 + 0.10 * slow + 0.10 * blot + 0.05 * fine - 0.10 * smooth(0.12, 0, net));
-        c = mix(c, shade(c, 0.45), (0.25 + 0.55 * l.age) * smooth(0.45, 1.3, blot + 0.5 * edge));
+        c = shade(c, 1 + 0.15 * slow + 0.08 * blot + 0.04 * fine - 0.10 * smooth(0.12, 0, net));
+        c = mix(c, shade(c, 0.45), (0.12 + 0.5 * l.age) * smooth(0.55, 1.4, blot + 0.4 * edge));
         c = mix(c, shade(c * Color{ 0.95, 1, 1.05 }, 1.35), 0.5 * smooth(0.6, 1.4, slow - 0.3 * blot));
         c = mix(c, shade(c, if (back) 1.35 else 1.18), 0.7 * vein[0]);
         const face: f32 = if (back) 1 else -1;
@@ -181,7 +180,7 @@ pub fn leaves(m: material.Maker, out: material.Surface, falls: []const Falls, se
     var pile: material.Pile = try .init(m, out.height);
     var all: std.ArrayList(Leaf) = .empty;
     for (falls) |f| for (0..f.count + f.twigs) |k| {
-        const fall: material.Fall = .{ .at = .{ r.float(f32) * m.size[0], r.float(f32) * m.size[1] }, .turn = std.math.tau * r.float(f32), .roam = 0.03, .tries = 6, .sunk = 0.34 + 0.25 * r.float(f32), .drape = f.drape * (0.4 + 1.2 * r.float(f32)) };
+        const fall: material.Fall = .{ .at = .{ r.float(f32) * m.size[0], r.float(f32) * m.size[1] }, .turn = std.math.tau * r.float(f32), .roam = 0.03, .tries = 6, .sunk = 0.33 + 0.2 * r.float(f32), .drape = f.drape * (0.4 + 1.2 * r.float(f32)) };
         // Twigs come between the leaves, not after them.
         if (r.float(f32) * @as(f32, @floatFromInt(f.count + f.twigs)) < @as(f32, @floatFromInt(f.twigs)) and k > 0) {
             const long = 0.06 * @exp(0.6 * r.floatNorm(f32));
@@ -195,7 +194,7 @@ pub fn leaves(m: material.Maker, out: material.Surface, falls: []const Falls, se
         const kind: Kind = if (x < f.kinds[0]) .oak else if (x < f.kinds[0] + f.kinds[1]) .beech else .maple;
         const long = f.long[0] + (f.long[1] - f.long[0]) * r.float(f32);
         const age = std.math.clamp(f.age[0] + (f.age[1] - f.age[0]) * r.float(f32), 0, 1);
-        const warm = 0.05 * r.floatNorm(f32);
+        const warm = 0.06 * r.floatNorm(f32);
         const leaf: Leaf = .{
             .kind = kind,
             .long = long,
@@ -204,12 +203,12 @@ pub fn leaves(m: material.Maker, out: material.Surface, falls: []const Falls, se
                 .beech => 0.24 + 0.08 * r.float(f32),
                 else => 0.52,
             },
-            .color = shade(mix(f.colors[0], f.colors[1], std.math.pow(f32, r.float(f32), 0.9)) * Color{ 1 + warm, 1, 1 - warm }, @exp(0.11 * r.floatNorm(f32) - 0.7 * age * age)),
+            .color = shade(mix(f.colors[0], f.colors[1], std.math.pow(f32, r.float(f32), 0.9)) * Color{ 1 + warm, 1, 1 - warm + 0.06 * r.floatNorm(f32) }, @exp(0.11 * r.floatNorm(f32) - 0.7 * age * age)),
             .age = age,
             .torn = if (r.float(f32) < 0.35 + f.torn) f.torn * (0.3 + 0.7 * r.float(f32)) else 0.06,
             .own = at(r),
-            .lobes = 3.0 + 1.4 * r.float(f32),
-            .deep = 0.50 + 0.30 * r.float(f32),
+            .lobes = 2.6 + 1.2 * r.float(f32),
+            .deep = 0.62 + 0.30 * r.float(f32),
             .lean = 0.35 + 0.3 * r.float(f32),
         };
         const mesh = try sheet(m.gpa, leaf, f.curl * (0.5 + 0.8 * r.float(f32)), r);
@@ -231,8 +230,8 @@ fn at(r: std.Random) V {
 
 /// A leaf as it dried: bent along its rib, rolled across it, and buckled between its veins.
 fn sheet(gpa: std.mem.Allocator, leaf: Leaf, curl: f32, r: std.Random) !material.Mesh {
-    const rows = 24;
-    const columns = 14;
+    const rows = 40;
+    const columns = 26;
     var mesh: material.Mesh = .{ .gpa = gpa };
     const up: f32 = if (r.float(f32) < 0.72) 1 else -1;
     const roll = up * curl * (0.45 + 1.4 * r.float(f32)) / leaf.wide;
@@ -240,7 +239,7 @@ fn sheet(gpa: std.mem.Allocator, leaf: Leaf, curl: f32, r: std.Random) !material
     const bow = curl * 1.1 * r.floatNorm(f32) / leaf.long;
     const hook = up * curl * 1.6 * r.float(f32) / leaf.long;
     const twist = curl * 0.7 * r.floatNorm(f32);
-    const buckle = 0.17 * leaf.wide * curl * (0.4 + r.float(f32));
+    const buckle = 0.24 * leaf.wide * curl * (0.4 + r.float(f32));
     var x: f32 = 0;
     var y: f32 = 0;
     for (0..rows + 1) |i| {
@@ -258,7 +257,7 @@ fn sheet(gpa: std.mem.Allocator, leaf: Leaf, curl: f32, r: std.Random) !material
             const bend = roll * (1 + tight * @max(0, u));
             const turn = std.math.clamp(bend * w, -2.4, 2.4);
             const k = if (@abs(bend) < 1e-3) 1e-3 else bend;
-            const wave = buckle * space.layers(V{ 2.6 * u, 1.3 * v, 0 } + leaf.own, 3, 2) * smooth(0, 0.35, @abs(v));
+            const wave = buckle * space.layers(V{ 3.4 * u, 1.7 * v, 0 } + leaf.own, 3, 2) * smooth(0, 0.35, @abs(v));
             const side = @sin(turn) / k;
             const rise = (1 - @cos(turn)) / k + wave;
             const lean = twist * u;

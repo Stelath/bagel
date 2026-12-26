@@ -16,14 +16,17 @@ pub const finish: material.Finish = .{ .vary = 1.2, .specular = 0.7 };
 pub fn make(m: material.Maker) !material.Surface {
     const out = try bed(m);
     try stones(m, out, &.{
-        .{ .count = 34, .long = .{ 0.13, 0.27 }, .sunk = 1.0, .worn = .{ 0.45, 0.95 } },
-        .{ .count = 330, .long = .{ 0.070, 0.145 }, .sunk = 0.85, .worn = .{ 0.35, 0.95 }, .perch = 0.08 },
-        .{ .count = 1000, .long = .{ 0.034, 0.075 }, .sunk = 0.65, .worn = .{ 0.25, 0.95 }, .perch = 0.05 },
-        .{ .count = 6000, .long = .{ 0.016, 0.036 }, .sunk = 0.45, .worn = .{ 0.15, 0.9 }, .perch = 0.01 },
-        .{ .count = 26000, .long = .{ 0.007, 0.017 }, .sunk = 0.3, .perch = 0.002 },
+        .{ .count = 28, .long = .{ 0.13, 0.27 }, .sunk = 1.25, .worn = .{ 0.45, 0.95 } },
+        .{ .count = 270, .long = .{ 0.070, 0.145 }, .sunk = 1.2, .worn = .{ 0.35, 0.95 }, .perch = 0.08 },
+        .{ .count = 1000, .long = .{ 0.034, 0.075 }, .sunk = 1.05, .worn = .{ 0.25, 0.95 }, .perch = 0.05 },
+        .{ .count = 6000, .long = .{ 0.016, 0.036 }, .sunk = 0.8, .worn = .{ 0.15, 0.9 }, .perch = 0.01 },
+        .{ .count = 26000, .long = .{ 0.007, 0.017 }, .sunk = 0.45, .perch = 0.002 },
         .{ .count = 70000, .long = .{ 0.0028, 0.0070 }, .sunk = 0.3, .perch = 0.0005 },
-        .{ .count = 150, .long = .{ 0.030, 0.085 }, .sunk = 0.25, .worn = .{ 0.2, 0.9 }, .perch = 0.4 },
+        .{ .count = 150, .long = .{ 0.030, 0.085 }, .sunk = 0.5, .worn = .{ 0.2, 0.9 }, .perch = 0.4 },
     }, 1);
+    // The flood left it level.
+    const broad = try m.blur(out.height, 0.12);
+    for (out.height, broad) |*h, b| h.* -= 0.7 * b;
     try silt(m, out, 0.3);
     return out;
 }
@@ -83,7 +86,7 @@ pub fn stones(m: material.Maker, out: material.Surface, ranges: []const Range, s
             .lump = @max(0.45 * long, 0.004),
             .octaves = if (long > 0.03) 5 else if (long > 0.012) 3 else 1,
             .seed = r.int(u32),
-        }, .{ .at = at, .turn = std.math.tau * r.float(f32), .roam = 0.8 * long, .tries = if (long > 0.006) 5 else 2, .sunk = s.sunk * (0.4 + 1.2 * r.float(f32)), .perch = s.perch }) == null) continue;
+        }, .{ .at = at, .turn = std.math.tau * r.float(f32), .roam = 0.8 * long, .tries = if (long > 0.006) 5 else 2, .sunk = s.sunk * (0.7 + 0.6 * r.float(f32)), .perch = s.perch }) == null) continue;
         try all.append(m.gpa, describe(r, rock, long));
     };
     for (pile.piece, pile.on, out.height, out.color, out.roughness) |id, on, *h, *c, *rough| {
@@ -185,7 +188,7 @@ fn paint(s: Stone, on: space.V, id: u32) Look {
         const along = space.noise(q * space.splat(1.1 / s.long), 33) + 0.05 * mid;
         const crack = smooth(0.030, 0.0, @abs(along)) * smooth(0.0, 0.35, space.noise(q * space.splat(2.0 / s.long), 34));
         c = shade(c, 1 - 0.55 * crack);
-        high -= 0.02 * s.long * crack;
+        high -= 0.005 * s.long * crack;
     }
     // Iron that seeped in, a darker skin where it lay under water, and knocks that show the fresh stone.
     c = mix(c, c * Color{ 1.10, 0.68, 0.36 }, 0.8 * smooth(0.35, 1.2, slow + 0.25 * fine + 1.6 * (s.stain - 0.62)));
