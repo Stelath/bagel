@@ -6,7 +6,7 @@ const moss = @import("moss.zig");
 const broken = @import("broken.zig");
 
 pub const materials = .{
-    .bark = plant.Bark(.{ .ridge = .{ 0.03, 0.12 }, .deep = 0.006, .lift = 0.005, .furrow = .{ 0.028, 0.019, 0.012 }, .side = .{ 0.085, 0.060, 0.038 }, .crest = .{ 0.14, 0.112, 0.082 }, .algae = 0.8, .lichen = 0.25 }),
+    .bark = plant.Bark(.{ .cell = 0.007, .ridge = .{ 0.03, 0.12 }, .deep = 0.006, .lift = 0.005, .furrow = .{ 0.028, 0.019, 0.012 }, .side = .{ 0.085, 0.060, 0.038 }, .crest = .{ 0.14, 0.112, 0.082 }, .algae = 0.8, .lichen = 0.25 }),
     .heart = broken.Heart,
     .cushion = moss.Cushion,
     .shoot = plant.Leaf(moss.shoot),

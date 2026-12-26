@@ -12,6 +12,9 @@ pub fn build(b: *std.Build) void {
     meshes.append(b.allocator, bagel.makePlant(b, "ground", b.path("ground.zig"), .{})) catch @panic("OOM");
     var names = std.mem.splitScalar(u8, shown, ',');
     while (names.next()) |name|
-        meshes.append(b.allocator, bagel.makePlant(b, name, b.path(b.fmt("plants/{s}.zig", .{name})), life)) catch @panic("OOM");
+        meshes.append(b.allocator, bagel.makePlantWith(b, name, b.path(b.fmt("plants/{s}.zig", .{name})), life, &.{
+            .{ "spruce_bark", b.path("../materials/materials/spruce_bark.zig") },
+            .{ "rotten_wood", b.path("../materials/materials/rotten_wood.zig") },
+        })) catch @panic("OOM");
     bagel.addGame(b, .{ .name = "plants", .root = b.path("game.zig"), .use = &.{bagel.varied}, .meshes = meshes.items });
 }

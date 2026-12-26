@@ -1,0 +1,39 @@
+//! What feet and frost leave of fallen leaves on a path: torn bits, most of them bleached, and small stones among them. A
+//! metre of it.
+
+const std = @import("std");
+const plant = @import("plant");
+const material = @import("material");
+
+pub const materials = .{
+    .bit = plant.Leaf(.{ .long = 0.02, .texels = 512, .wide = 0.75, .widest = 0.5, .foot = 0.35, .tip = 0.4, .stalk = 0, .teeth = 3, .bite = 0.35, .veins = 3, .curl = 0.7, .roll = -0.4, .fold = 0.1, .wave = 0.06, .stray = 2, .rows = 2, .across = 2, .roughness = 0.5, .through = plant.dead, .tones = &.{
+        .{ .young = .{ 0.46, 0.41, 0.34 }, .old = .{ 0.58, 0.54, 0.47 }, .vein = .{ 0.40, 0.33, 0.25 }, .edge = .{ 0.30, 0.22, 0.14 }, .dry = 0.03, .spots = 0.3 },
+        .{ .young = .{ 0.38, 0.31, 0.22 }, .old = .{ 0.48, 0.42, 0.33 }, .vein = .{ 0.30, 0.23, 0.15 }, .edge = .{ 0.22, 0.15, 0.08 }, .dry = 0.03, .spots = 0.5 },
+        .{ .young = .{ 0.17, 0.10, 0.05 }, .old = .{ 0.25, 0.16, 0.085 }, .vein = .{ 0.13, 0.08, 0.04 }, .edge = .{ 0.08, 0.05, 0.025 }, .dry = 0.05, .spots = 0.6 },
+        .{ .young = .{ 0.07, 0.042, 0.024 }, .old = .{ 0.11, 0.065, 0.035 }, .vein = .{ 0.05, 0.03, 0.02 }, .edge = .{ 0.035, 0.022, 0.014 }, .dry = 0.05, .spots = 0.6 },
+    } }),
+    .stone = plant.Bark(.{ .size = .{ 0.1, 0.1 }, .texels = 256, .ridge = .{ 0.02, 0.02 }, .deep = 0.0003, .plate = .{ 0.012, 0.012 }, .lift = 0.0002, .furrow = .{ 0.12, 0.11, 0.095 }, .side = .{ 0.20, 0.19, 0.17 }, .crest = .{ 0.30, 0.29, 0.265 }, .algae = 0, .lichen = 0 }),
+};
+
+pub fn make(p: *plant.Plant) !void {
+    for (0..85) |i| {
+        const turn = p.between(0, std.math.tau);
+        const out = plant.V{ @cos(turn), 0, @sin(turn) } * plant.splat(0.55 * @sqrt(p.random.float(f32)));
+        const first = p.mesh.positions.items.len;
+        // Many small and few large, as with all that breaks.
+        const size = std.math.pow(f32, p.random.float(f32), 2.2);
+        const stone = i % 6 == 0;
+        if (stone) {
+            const half = 0.003 + 0.011 * size;
+            try p.mesh.boulder("stone", .init(p.random, .{ half, half * p.between(0.45, 0.8), half * p.between(0.6, 1) }), 5, .{ 0.1, 0.1 });
+        } else {
+            const way = p.between(0, std.math.tau);
+            try p.leaf("bit", .{ 0, 0, 0 }, .{ @cos(way), 0.1 * p.random.floatNorm(f32), @sin(way) }, plant.up + p.stray(0.2), 0.009 + 0.028 * size);
+        }
+        var low: f32 = 1;
+        for (p.mesh.positions.items[first..]) |q| low = @min(low, q[1]);
+        // Stones are trodden in.
+        const lift = if (stone) 0.6 * low else 0.0008 - low;
+        for (p.mesh.positions.items[first..]) |*q| q.* = @as(plant.V, q.*) + out + plant.V{ 0, lift, 0 };
+    }
+}

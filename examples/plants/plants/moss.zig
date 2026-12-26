@@ -21,6 +21,8 @@ pub const Where = struct {
     top: f32 = 1000,
     /// Metres it is sunk where none grows: more than the furrows of what bears it are deep.
     under: f32 = 0.004,
+    /// Metres it stands off where it does best.
+    thick: f32 = 0.026,
 
     const close = 0.0042;
 };
@@ -73,13 +75,14 @@ const Moss = struct {
         const hump = @sin(b[0] + 1.1 * @sin(b[2])) * @sin(1.1 * b[2] + 0.9 * @sin(b[1] + 0.7 * b[0]));
         const fray = @sin(c[0] + 1.4 * @sin(c[1])) * @sin(1.1 * c[2] + 1.2 * @sin(0.8 * c[0]));
         const thrives = 0.8 * out[1] + 0.32 * patch + 0.2 * hump + 0.09 * fray + m.where.wet - 2 * material.smooth(0.4 * m.where.top, m.where.top, q[1]);
-        return 0.026 * material.smooth(0, 0.7, thrives) * (0.8 + 0.35 * hump + 0.08 * fray) - m.where.under * material.smooth(0.08, -0.05, thrives);
+        return m.where.thick * material.smooth(0, 0.7, thrives) * (0.8 + 0.35 * hump + 0.08 * fray) - m.where.under * material.smooth(0.08, -0.05, thrives);
     }
 };
 
 /// Between the shoots and beyond where they can be told apart.
 pub const Cushion = struct {
     pub const size = .{ 0.4, 0.4 };
+    pub const cell = 0.008;
 
     pub fn make(m: material.Maker) !material.Surface {
         const tufts = try m.cells(.{ .size = .{ 0.0045, 0.0045 }, .seed = 1 });

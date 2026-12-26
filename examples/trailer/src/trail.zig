@@ -28,6 +28,11 @@ pub fn trodden(x: f32, z: f32) f32 {
     return height(x, z) + 0.012 - 0.09 * smooth(0.42, 0.78, off(x, z) + 0.1 * bumps(7 * x, 7 * z) + 0.05 * bumps(31 * x, 31 * z));
 }
 
+/// What lies there lies on this.
+pub fn top(x: f32, z: f32) f32 {
+    return @max(height(x, z), trodden(x, z));
+}
+
 /// Within 1 of 0, a bump about every 6.
 fn bumps(x: f32, z: f32) f32 {
     return 0.5 * (@sin(x + 1.3 * @sin(0.7 * z + 1)) + @sin(0.83 * z + 1.1 * @sin(0.9 * x + 2)));

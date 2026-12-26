@@ -8,7 +8,7 @@ const splat = plant.splat;
 const smooth = material.smooth;
 
 /// Bare wood gone brown, split along its grain.
-pub const Heart = plant.Bark(.{ .size = .{ 0.3, 0.6 }, .texels = 1024, .ridge = .{ 0.005, 0.12 }, .deep = 0.0016, .plate = .{ 0.006, 0.06 }, .lift = 0.0008, .furrow = .{ 0.055, 0.032, 0.017 }, .side = .{ 0.17, 0.105, 0.055 }, .crest = .{ 0.29, 0.20, 0.12 }, .algae = 0.2, .lichen = 0 });
+pub const Heart = @import("rotten_wood");
 
 /// The end of `a` at its foot, `t` 0, or its tip, 1, left `open` there: torn off up to `long` metres past its bark. In the
 /// material `heart`.

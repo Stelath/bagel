@@ -16,11 +16,14 @@ pub fn build(b: *std.Build) void {
     // The wood of the dog's trail: its ground, and what grows on it by the recipes of examples/plants.
     var floor = bagel.makePlant(b, "trail_floor", b.path("src/trail_floor.zig"), .{});
     floor.materials = b.allocator.dupe(bagel.MeshSource.MaterialUse, &.{
-        .{ .material = "floor", .textures = bagel.makeMaterial(b, b.path("../materials/materials/forest_floor.zig"), 2048) },
-        .{ .material = "path", .textures = bagel.makeMaterial(b, b.path("../squirrel/materials/humus.zig"), 2048) },
+        .{ .material = "floor", .textures = bagel.makeMaterial(b, b.path("../materials/materials/needle_floor.zig"), 2048) },
+        .{ .material = "path", .textures = bagel.makeMaterial(b, b.path("../materials/materials/trodden_path.zig"), 2048) },
     }) catch @panic("OOM");
     meshes.append(b.allocator, floor) catch @panic("OOM");
-    for (wood) |w| meshes.append(b.allocator, bagel.makePlant(b, w[0], b.path(b.fmt("../plants/plants/{s}.zig", .{w[1]})), w[2])) catch @panic("OOM");
+    for (wood) |w| meshes.append(b.allocator, bagel.makePlantWith(b, w[0], b.path(b.fmt("../plants/plants/{s}.zig", .{w[1]})), w[2], &.{
+        .{ "spruce_bark", b.path("../materials/materials/spruce_bark.zig") },
+        .{ "rotten_wood", b.path("../materials/materials/rotten_wood.zig") },
+    })) catch @panic("OOM");
 
     // Every model the scripts in assets/ have made, by its file's name.
     if (assets) |root| {
@@ -84,13 +87,16 @@ const wood = [_]struct { []const u8, []const u8, bagel.Life }{
     .{ "stump", "snag", .{ .seed = 2, .age = 2, .wilt = 0.6 } },
     .{ "log", "log", .{ .wilt = 0.7 } },
     .{ "brush", "hazel", .{ .wilt = 1 } },
-    .{ "brush_other", "hazel", .{ .seed = 2, .age = 0.7, .wilt = 0.9 } },
+    .{ "brush_other", "hazel", .{ .seed = 2, .age = 0.7, .wilt = 1 } },
     .{ "fern", "fern", .{ .wilt = 0.35 } },
     .{ "fern_dead", "fern", .{ .seed = 2, .wilt = 0.95 } },
     .{ "archangel", "archangel", .{ .wilt = 0.08 } },
     .{ "archangel_pale", "archangel", .{ .seed = 2, .age = 1.2, .wilt = 0.45 } },
     .{ "sticks", "sticks", .{} },
     .{ "litter", "litter", .{} },
+    .{ "crumbs", "crumbs", .{} },
+    .{ "grass", "grass", .{ .wilt = 0.15 } },
+    .{ "grass_dead", "grass", .{ .seed = 2, .wilt = 0.95 } },
 };
 
 /// Models used as they come, where the assets' folder has them.

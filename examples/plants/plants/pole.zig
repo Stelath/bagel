@@ -7,7 +7,14 @@ const moss = @import("moss.zig");
 const broken = @import("broken.zig");
 
 pub const materials = .{
-    .bark = plant.Bark(.{ .size = .{ 0.6, 1.2 }, .ridge = .{ 0.04, 0.07 }, .deep = 0.0022, .plate = .{ 0.018, 0.024 }, .lift = 0.004, .furrow = .{ 0.026, 0.018, 0.013 }, .side = .{ 0.075, 0.054, 0.040 }, .crest = .{ 0.125, 0.103, 0.083 }, .algae = 0.7, .lichen = 0.35 }),
+    .bark = struct {
+        const scales = @import("spruce_bark");
+        pub const size = scales.size;
+        pub const finish = scales.finish;
+        pub const make = scales.make;
+        /// The mesh has its scales too.
+        pub const cell = 0.005;
+    },
     .dead = plant.Bark(.{ .size = .{ 0.1, 0.2 }, .texels = 512, .ridge = .{ 0.006, 0.03 }, .deep = 0.0003, .plate = .{ 0.005, 0.012 }, .lift = 0.0003, .furrow = .{ 0.045, 0.036, 0.028 }, .side = .{ 0.11, 0.092, 0.074 }, .crest = .{ 0.18, 0.165, 0.14 }, .algae = 0.3, .lichen = 0.6 }),
     .heart = broken.Heart,
     .needles = plant.Leaf(.{ .long = 0.45, .texels = 1024, .wide = 0.42, .widest = 0.3, .foot = 0.7, .tip = 0.8, .stalk = 0.06, .needles = 90, .needle = 0.005, .shoots = 8, .slant = 0.85, .curl = 0.45, .roll = 0, .fold = 0, .wave = 0, .rows = 1, .across = 1, .roughness = 0.6, .tones = &.{
@@ -22,7 +29,7 @@ pub const materials = .{
 };
 
 /// The share of its height that is bare.
-const bare = 0.55;
+const bare = 0.42;
 
 pub fn make(p: *plant.Plant) !void {
     const high = 19 * std.math.pow(f32, p.age, 0.6);
@@ -45,7 +52,7 @@ pub fn make(p: *plant.Plant) !void {
         for (try p.along(limb, .{ .count = 3 + @as(u32, @intFromFloat(6 * long)), .from = 0.15 + b.thick / long, .to = 0.95, .turn = std.math.pi, .start = 0 })) |t|
             try p.wood("dead", try p.grow(.{ .at = t.at, .way = t.lean(0.9), .long = p.between(0.12, 0.42) * (1.15 - t.t), .thick = .{ 0.0022, 0.0007 }, .wander = 0.4, .pull = .{ 0, -0.3, 0 }, .steps = 3 }));
     }
-    for (try p.along(trunk, .{ .count = 30, .from = bare, .to = 0.985, .each = 5, .turn = 0.6 })) |b| {
+    for (try p.along(trunk, .{ .count = 44, .from = bare, .to = 0.985, .each = 5, .turn = 0.6 })) |b| {
         const low = (1 - b.t) / (1 - bare);
         const long = 0.3 + 2.1 * @sqrt(low * p.age) * p.between(0.7, 1.1);
         const bough = try p.grow(.{ .at = b.at, .way = b.lean(1.1 + 0.5 * low), .long = long, .thick = .{ 0.006 + 0.007 * long, 0.003 }, .wander = 0.15, .pull = .{ 0, 0.25, 0 }, .steps = 5 });
@@ -59,6 +66,6 @@ pub fn make(p: *plant.Plant) !void {
     }
     if (p.age <= 1.2) return;
     const first = p.mesh.positions.items.len;
-    try p.wood("cushion", moss.foot(trunk, 2.6));
-    try moss.grow(p, first, .{ .apart = 0.0085, .wet = 0.45, .top = 2.2, .under = 0.008 });
+    try p.wood("cushion", moss.foot(trunk, 1.7));
+    try moss.grow(p, first, .{ .apart = 0.007, .wet = 0.15, .top = 1.4, .under = 0.008, .thick = 0.011 });
 }

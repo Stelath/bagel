@@ -1,4 +1,4 @@
-//! A tuft of meadow grass, some of it dry, with a few heads of seed.
+//! A tuft of meadow grass, some of it dry, with a few heads of seed. `-Dwilt=1` is last year's, bleached and laid over.
 
 const plant = @import("plant");
 
@@ -9,6 +9,9 @@ pub const materials = .{
         .{ .young = .{ 0.050, 0.095, 0.018 }, .old = .{ 0.080, 0.130, 0.026 }, .dry = 0 },
         .{ .young = .{ 0.105, 0.135, 0.028 }, .old = .{ 0.19, 0.185, 0.055 }, .dry = 0.002, .spots = 0.2 },
         .{ .young = .{ 0.26, 0.20, 0.085 }, .old = .{ 0.38, 0.29, 0.13 }, .vein = .{ 0.42, 0.33, 0.17 }, .edge = .{ 0.25, 0.17, 0.08 }, .dry = 0.002, .spots = 0.3 },
+    }, .fading = &.{
+        .{ .young = .{ 0.24, 0.19, 0.085 }, .old = .{ 0.36, 0.28, 0.13 }, .vein = .{ 0.38, 0.30, 0.16 }, .edge = .{ 0.22, 0.15, 0.07 }, .dry = 0.002, .spots = 0.4 },
+        .{ .young = .{ 0.17, 0.125, 0.065 }, .old = .{ 0.27, 0.21, 0.12 }, .vein = .{ 0.28, 0.22, 0.13 }, .edge = .{ 0.14, 0.09, 0.05 }, .dry = 0.002, .spots = 0.5 },
     } }),
 };
 
@@ -18,7 +21,7 @@ pub fn make(p: *plant.Plant) !void {
         const turn = plant.golden * @as(f32, @floatFromInt(i));
         const out: plant.V = .{ @cos(turn), 0, @sin(turn) };
         const at = out * plant.splat(0.07 * f) + p.stray(0.006) * plant.V{ 1, 0, 1 };
-        const way = plant.up + out * plant.splat(0.75 * f) + p.stray(0.14);
+        const way = plant.up + out * plant.splat(0.75 * f + 0.9 * p.wilt) + p.stray(0.14 + 0.25 * p.wilt);
         try p.leaf("blade", at - plant.V{ 0, 0.01, 0 }, way, plant.up * plant.splat(0.5) - out + p.stray(0.3), p.between(0.2, 0.46));
     }
     for (0..7) |_| {

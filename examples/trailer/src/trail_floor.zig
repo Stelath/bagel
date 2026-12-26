@@ -8,8 +8,8 @@ const trail = @import("trail.zig");
 pub const materials = .{};
 
 pub fn make(p: *plant.Plant) !void {
-    try sheet(p, "floor", 240, trail.wide, 1.2, trail.height);
-    try sheet(p, "path", 48, 1.2, 1, trail.trodden);
+    try sheet(p, "floor", 240, trail.wide, 2, trail.height);
+    try sheet(p, "path", 48, 1.2, 2, trail.trodden);
 }
 
 /// `across` cells from side to side, `wide` metres to either side of the trail, with an image every `tile` metres.
