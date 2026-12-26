@@ -16,6 +16,8 @@ pub const Settings = struct {
     /// Where the lip starts, in degrees from +x towards +z, and how far it goes round from there the other way.
     from: f32 = 105,
     sweep: f32 = 285,
+    /// How far the lip stands out beyond `radius`, metres, at even steps from its start to its end: it goes round smoothly.
+    bends: [64]f32 = @splat(0),
     /// River velocity in metres per second.
     speed: f32,
     /// What light keeps of itself each time the falling water throws it on: full of air, and before the fall has beaten any
@@ -28,8 +30,17 @@ pub const Settings = struct {
         for (c.foam ++ c.clear) |x| if (!(x >= 0 and x <= 1)) return error.InvalidCascade;
         if (c.crest <= level or c.speed <= 0 or !(c.sweep > 0 and c.sweep <= 360)) return error.InvalidCascade;
         const seconds = @sqrt(2 * (c.crest - level) / 9.81);
-        if (!(c.radius > c.speed * seconds)) return error.InvalidCascade;
+        for (c.bends) |out| if (!(c.radius + out > c.speed * seconds)) return error.InvalidCascade;
         return seconds;
+    }
+
+    /// How far from the centre the lip is `u` of its way round, as `lipAt` of shaders/cascade.slang has it.
+    pub fn lip(c: Settings, u: f32) f32 {
+        const at = std.math.clamp(u, 0, 1) * 63;
+        const i: usize = @min(62, @as(usize, @intFromFloat(at)));
+        const f = at - @as(f32, @floatFromInt(i));
+        const a, const b, const d, const e = .{ c.bends[i -| 1], c.bends[i], c.bends[i + 1], c.bends[@min(i + 2, 63)] };
+        return c.radius + b + 0.5 * f * (d - a + f * (2 * a - 5 * b + 4 * d - e + f * (3 * (b - d) + e - a)));
     }
 
     /// The angle at which the simulated water starts, for a viewer at (x,z): a little before them, and all of it on the rim.
@@ -49,6 +60,18 @@ test "a cascade lands inside the rim before opposing jets cross" {
     try std.testing.expectError(error.InvalidCascade, c.flight(20));
     try std.testing.expectError(error.InvalidCascade, c.flight(-20));
     try std.testing.expectError(error.InvalidCascade, c.flight(std.math.nan(f32)));
+}
+
+test "a bent lip goes through its steps, smoothly, and a straight one stays a circle" {
+    var c: Settings = .{ .centre = .{ 0, 0 }, .crest = 16, .radius = 50, .speed = 4 };
+    try std.testing.expectEqual(@as(f32, 50), c.lip(0.37));
+    c.bends[10] = 6;
+    c.bends[63] = -3;
+    try std.testing.expectApproxEqAbs(@as(f32, 56), c.lip(10.0 / 63.0), 0.001);
+    try std.testing.expectApproxEqAbs(@as(f32, 47), c.lip(1.2), 0.001);
+    try std.testing.expectApproxEqAbs(c.lip(9.999 / 63.0), c.lip(10.001 / 63.0), 0.01);
+    c.bends[3] = -49;
+    try std.testing.expectError(error.InvalidCascade, c.flight(0));
 }
 
 test "the simulated water starts before the viewer and stays on the rim" {
@@ -73,6 +96,7 @@ pub const Uniform = extern struct {
     arc: [4]f32,
     foam: [4]f32,
     clear: [4]f32,
+    bends: [64]f32,
     turn: [4]f32,
     was: [4][4]f32,
 };
@@ -116,10 +140,11 @@ pub const Cascade = struct {
     air_step: gpu.ComputePipeline,
     flow_step: gpu.ComputePipeline,
     grid: gpu.RenderPipeline,
-    mist: gpu.RenderPipeline,
+    mist: gpu.ComputePipeline,
     view: gpu.RenderPipeline,
     spray: gpu.RenderPipeline,
-    fog: ?gpu.Texture = null,
+    /// The spray's light at half the picture's size, and how far off it is.
+    fog: ?[2]gpu.Texture = null,
     groups: [2]Groups = undefined,
     side: u1 = 0,
     fresh: bool = true,
@@ -138,14 +163,10 @@ pub const Cascade = struct {
             .bindings = &.{ .uniform, .uniform, .texture, .sampler, .texture, .sampler, .texture },
         };
         const grid = try d.createRenderPipeline(desc);
-        desc.module = try d.createShaderModule(@embedFile("shaders/cascademist"));
-        desc.color_format = .rgba16_float;
-        desc.depth = null;
-        desc.bindings = &.{ .uniform, .uniform, .texture, .sampler, .texture, .texture, .texture, .texture, .uniform, .texture, .sampler };
-        const mist = try d.createRenderPipeline(desc);
         desc.module = try d.createShaderModule(@embedFile("shaders/cascadeview"));
+        desc.color_format = .rgba16_float;
         desc.depth = .{ .compare = .always, .write = true };
-        desc.bindings = &.{ .uniform, .uniform, .texture, .sampler, .texture, .sampler, .texture, .texture, .texture, .texture, .texture, .texture, .texture, .texture, .texture, .texture, .uniform, .texture, .sampler };
+        desc.bindings = &.{ .uniform, .uniform, .texture, .sampler, .texture, .sampler, .texture, .texture, .texture, .texture, .texture, .texture, .texture, .texture, .texture, .texture, .texture, .uniform, .texture, .sampler };
         const view = try d.createRenderPipeline(desc);
         desc.module = try d.createShaderModule(@embedFile("shaders/cascadespray"));
         desc.depth = null;
@@ -159,6 +180,7 @@ pub const Cascade = struct {
         const rows = try compute(d, @embedFile("shaders/cascadefft"), &.{ .uniform, .image }, &.{});
         const columns = try compute(d, @embedFile("shaders/cascadefft_column"), &.{ .uniform, .texture, .image }, &.{});
         return .{
+            .mist = try compute(d, @embedFile("shaders/cascademist"), &.{ .uniform, .uniform, .texture, .sampler, .texture, .texture, .texture, .texture, .image, .image }, &.{ .uniform, .texture, .sampler }),
             .body = try compute(d, @embedFile("shaders/cascadevolume"), &.{ .uniform, .uniform, .texture, .sampler, .texture, .sampler, .texture, .texture, .texture, .texture, .image, .image }, &.{ .uniform, .texture, .sampler }),
             .settle = try d.createComputePipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/cascadesettle")), .entry = "cs_main", .workgroup_size = 256, .bindings = &.{ .uniform, .uniform, .texture, .texture, .texture, .sampler, .image } }),
             .light = light,
@@ -178,14 +200,13 @@ pub const Cascade = struct {
             .air_step = try compute(d, @embedFile("shaders/cascadeair"), &.{ .uniform, .texture, .sampler, .texture, .sampler, .storage, .image, .image }, &.{}),
             .flow_step = try compute(d, @embedFile("shaders/cascadeflow"), &.{ .uniform, .texture, .sampler, .texture, .sampler, .texture, .storage, .image, .texture }, &.{}),
             .grid = grid,
-            .mist = mist,
             .view = view,
             .spray = try d.createRenderPipeline(desc),
         };
     }
 
     pub fn forget(self: *Cascade, d: *gpu.Device) void {
-        if (self.fog) |fog| d.destroyTexture(fog);
+        if (self.fog) |fog| for (fog) |x| d.destroyTexture(x);
         self.fog = null;
         if (self.bodies) |bodies| for (bodies) |t| d.destroyTexture(t);
         self.bodies = null;
@@ -205,9 +226,12 @@ pub const Cascade = struct {
         const sea = &r.water.?.sea.?;
         const anew = self.fog == null;
         if (anew) {
-            const fog = try d.createTexture(.{ .width = (size[0] + 1) / 2, .height = (size[1] + 1) / 2, .format = .rgba16_float, .usage = .{ .sampled = true, .render_target = true } });
-            errdefer d.destroyTexture(fog);
             const half: gpu.TextureDesc = .{ .width = (size[0] + 1) / 2, .height = (size[1] + 1) / 2, .format = .rgba16_float, .usage = .{ .sampled = true, .storage = true } };
+            var fog: [2]gpu.Texture = undefined;
+            fog[0] = try d.createTexture(half);
+            errdefer d.destroyTexture(fog[0]);
+            fog[1] = try d.createTexture(half);
+            errdefer d.destroyTexture(fog[1]);
             const body = try d.createTexture(half);
             errdefer d.destroyTexture(body);
             const far = try d.createTexture(half);
@@ -245,9 +269,9 @@ pub const Cascade = struct {
                     .grid = try d.createBindGroup(self.grid, &(field ++ .{waves})),
                     .body = try d.createBindGroup(self.body, &([_]R{ v, u, liquid, linear } ++ noise ++ .{R{ .texture = self.river[i] }} ++ seen ++ .{lit} ++ fallen ++ lights)),
                     .settle = try d.createBindGroup(self.settle, &([_]R{ v, u } ++ fallen ++ .{ R{ .texture = kept[1 - i] }, linear, R{ .texture = kept[i] } })),
-                    .mist = try d.createBindGroup(self.mist, &([_]R{ v, u, lit, linear, R{ .texture = depth } } ++ fallen ++ .{R{ .texture = self.glow[i] }} ++ lights)),
-                    .view = try d.createBindGroup(self.view, &(field ++ seen ++ .{ R{ .texture = t.moved }, R{ .texture = scene }, R{ .texture = fog }, R{ .texture = kept[i] }, R{ .texture = far }, waves, air, lit } ++ lights)),
-                    .spray = try d.createBindGroup(self.spray, &.{ v, u, drops, .{ .texture = t.depth }, lit, linear, .{ .texture = fog } }),
+                    .mist = try d.createBindGroup(self.mist, &([_]R{ v, u, lit, linear, R{ .texture = depth } } ++ fallen ++ .{ R{ .texture = self.glow[i] }, R{ .texture = fog[0] }, R{ .texture = fog[1] } } ++ lights)),
+                    .view = try d.createBindGroup(self.view, &(field ++ seen ++ .{ R{ .texture = t.moved }, R{ .texture = scene }, R{ .texture = fog[0] }, R{ .texture = kept[i] }, R{ .texture = far }, R{ .texture = fog[1] }, waves, air, lit } ++ lights)),
+                    .spray = try d.createBindGroup(self.spray, &.{ v, u, drops, .{ .texture = t.depth }, lit, linear, .{ .texture = fog[0] } }),
                 };
             }
             self.fog = fog;
@@ -265,10 +289,11 @@ pub const Cascade = struct {
             .rim = c.centre ++ .{ c.radius, c.crest },
             .pool = .{ level, c.speed, @floatCast(@mod(seconds, 4096)), dt },
             .sun = .{ sun[0], sun[1], sun[2], if (reset) 1 else 0 },
-            .grid = .{ @floatFromInt(across), flight, @max(1, c.radius / 58, (c.crest - level + 6) / 36), self.origin },
+            .grid = .{ @floatFromInt(across), flight, @max(1, (c.radius + std.mem.max(f32, &c.bends)) / 58, (c.crest - level + 6) / 36), self.origin },
             .arc = .{ std.math.degreesToRadians(c.from), std.math.degreesToRadians(c.sweep) } ++ wind,
             .foam = c.foam ++ .{0},
             .clear = c.clear ++ .{0},
+            .bends = c.bends,
             .turn = turns[self.count % turns.len] ++ r.taa.jitter(),
             .was = if (reset or anew) @splat(@splat(0)) else if (r.taa.last) |last| @bitCast(last) else @splat(@splat(0)),
         };
@@ -298,14 +323,10 @@ pub const Cascade = struct {
         grid.setIndexBuffer(sea.indices);
         grid.drawIndexedIndirect(sea.args, 0);
         grid.end();
-        flow.run(frame, r, "falling water", self.body, g.body, ((self.whole[0] + 1) / 2 * ((self.whole[1] + 1) / 2) + 63) / 64);
+        const half = ((self.whole[0] + 1) / 2 * ((self.whole[1] + 1) / 2) + 63) / 64;
+        flow.run(frame, r, "falling water", self.body, g.body, half);
         flow.run(frame, r, "falls settle", self.settle, g.settle, (self.whole[0] * self.whole[1] + 255) / 256);
-        r.label("falls mist");
-        var mist = frame.beginRenderPass(.{ .color = .{ .texture = self.fog.? } });
-        mist.setPipeline(self.mist);
-        mist.setBindGroup(g.mist);
-        mist.draw(3, 1);
-        mist.end();
+        flow.run(frame, r, "falls mist", self.mist, g.mist, half);
         r.label("falls optics");
         var view = frame.beginRenderPass(.{ .color = .{ .texture = colour }, .depth = .{ .texture = t.depth } });
         view.setPipeline(self.view);

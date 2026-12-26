@@ -50,7 +50,7 @@ Point vs_main(uint vid:SV_VertexID,uint iid:SV_InstanceID) {
     if(row<16) {
         // Outside the simulated inflow, stretch the last four rings to the atmospheric horizon.
         float upstream=0.9*(16-row)+max(0,exp2(3*(4-row))-1);
-        p.xz=b.rim.xy+n*(b.rim.z+upstream);
+        p.xz=b.rim.xy+n*(lipAt(b,u)+upstream);
         age=-upstream/b.pool.y;
         p.y=b.rim.w+(field.x+field.w-1)*0.42+0.13*relief;
     }

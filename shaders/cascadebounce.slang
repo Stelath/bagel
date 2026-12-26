@@ -29,7 +29,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         float3 uv=airUv(b,q);
         // Water throws back little, the falling water about half of what falls on it.
         if(q.y<b.pool.x) sum+=0.12*float2(sun,old.y);
-        else if(q.y<b.rim.w && length(q.xz-b.rim.xy)>b.rim.z-2) sum+=0.5*float2(sun,old.y);
+        else if(q.y<b.rim.w && length(q.xz-b.rim.xy)>lipAt(b,alongRim(b,q.xz-b.rim.xy))-2) sum+=0.5*float2(sun,old.y);
         else {
             float2 open=float2(0.05,k==0 ? 1 : 0.5);
             if(all(uv>0) && all(uv<1)) {

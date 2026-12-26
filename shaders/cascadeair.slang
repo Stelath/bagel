@@ -22,7 +22,8 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     float2 offset = p.xz-b.rim.xy;
     float radius=length(offset);
     float2 dir = offset/max(radius,0.01);
-    float d=b.rim.z-b.grid.y*b.pool.y-radius;
+    float lip=lipAt(b,alongRim(b,offset));
+    float d=lip-b.grid.y*b.pool.y-radius;
     float h=p.y-b.pool.x;
     float high=b.rim.w-b.pool.x;
     bool start=b.sun.w>0;
@@ -37,7 +38,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     float4 m=eddy(noise,wrap,q*0.205+1.2*n.xyz);
     // Entrain air down the face, turn it outwards at the pool and roll the margins around that jet.
     float fall=max(high-h,0);
-    float gap=b.rim.z-radius-b.pool.y*sqrt(2*fall/9.81);
+    float gap=lip-radius-b.pool.y*sqrt(2*fall/9.81);
     float core=exp(-0.027*gap*gap);
     float turn=exp(-0.13*max(0,h));
     float2 inward=-(1.4+5*turn+1.6*n.x)*dir;
@@ -48,7 +49,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     float4 roll=eddy(noise,wrap,0.024*q+0.3*n.yzw);
     float heaped=clamp(dot(dir,b.arc.zw),0,10);
     float away=saturate((d+6+30*roll.w)/(132+8*heaped));
-    float top=high*(0.66+0.36*roll.x+0.12*n.x)*(1-away*away)*(1+0.31*heaped);
+    float top=high*(0.86+0.3*roll.x+0.12*n.x)*(1-away*away)*(1+0.31*heaped);
     float source=0.33*(1-0.5*away)*wall*smoothstep(0,0.6,1-max(h,0)/max(top,1))*smoothstep(-9,-2,d)*(1-smoothstep(0.5,1,away));
     source=max(source,0.3*hit*smoothstep(0,5,10+6*m.y-h));
     // What the air tears off the falling water, most where the wind blows away from it: a thin veil before all of it, and
@@ -92,7 +93,8 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     [unroll] for(uint k=0;k<5;k++) deposit[id.x*5+k]=0;
     state.w=clamp(state.w,0,c.y<4 ? 2 : 0.45);
     float2 crossing=offset+b.sun.xz*max(b.rim.w-p.y,0)/max(b.sun.y,0.05);
-    float shade=smoothstep(b.rim.z-3,b.rim.z+1,length(crossing));
+    float over=length(crossing)-lipAt(b,alongRim(b,crossing));
+    float shade=smoothstep(-3,1,over);
     next.Store(c,state);
     light.Store(c,float4(c.y<4 ? 0 : state.w,shadow+3.5*shade,saturate(h/high),torn));
 }

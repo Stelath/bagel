@@ -11,6 +11,8 @@ Texture2D<float> depth;
 Texture2D<float4> body;
 Texture2D<float4> far;
 Texture3D<float4> glow;
+[format("rgba16f")] WTexture2D<float4> fog;
+[format("rgba16f")] WTexture2D<float4> away; // x how far off the spray is that is seen, in metres
 
 /// What one metre of the thickest spray dims.
 static const float THICK=0.2;
@@ -25,31 +27,32 @@ float spray(float3 p,float3 drift) {
     float wisps=held.y<0.01 ? 0 : 0.75*held.y*saturate(2.8*billow(q*float3(1,0.35,1)/21)-0.75);
     float body=saturate(2.6*held.x);
     if(body<0.01) return wisps;
-    float lumps=0.56*billow(q/97)+0.26*billow(q.zxy/37)+0.18*billow(q.yzx/14);
+    float lumps=0.42*billow(q/97)+0.27*billow(q.zxy/37)+0.19*billow(q.yzx/14)+0.12*billow(q/5.7);
     // Rolls in a haze that thins out far beyond them.
-    return wisps+lerp(body*body,saturate((body-0.9*(1-lumps))/0.6),0.95);
+    return wisps+lerp(body*body,saturate((body-1.2*(1-lumps))/0.4),0.95);
 }
 
-[shader("vertex")]
-float4 vs_main(uint vid:SV_VertexID):SV_Position { return fullScreen(vid); }
-
-[shader("fragment")]
-float4 fs_main(float4 screen:SV_Position):SV_Target {
-    float2 pixel=min(2*screen.xy,view.size-0.5);
+[shader("compute")]
+[numthreads(64,1,1)]
+void cs_main(uint3 id:SV_DispatchThreadID) {
+    uint2 size=(uint2(view.size)+1)/2;
+    uint2 c=uint2(id.x%size.x,id.x/size.x);
+    if(c.y>=size.y) return;
+    float2 screen=float2(c)+0.5, pixel=min(2*screen,view.size-0.5);
     float3 ray=viewRay(view,pixel);
     float3 origin=view.eye.xyz;
     int3 px=int3(int2(pixel),0);
-    float end=min(2.4*b.rim.z,view.near/max(1e-6,depth.Load(px)*dot(ray,view.ray_z.xyz)));
+    float end=min(3*b.rim.z,view.near/max(1e-6,depth.Load(px)*dot(ray,view.ray_z.xyz)));
     // As far as the falling water, where that hides what is behind it.
-    int3 near=int3(int2(screen.xy),0);
+    int3 near=int3(int2(c),0);
     float at=far.Load(near).x;
     if(at>0) end=lerp(min(end,at),end,smoothstep(0.3,0.9,body.Load(near).a));
     float plane=ray.y<0 ? b.pool.x : b.rim.w+6;
     end=min(end,(plane-origin.y)/(ray.y<0 ? min(ray.y,-0.0001) : max(ray.y,0.0001)));
-    if(end<=0) return float4(0,0,0,1);
+    if(end<=0) { fog.Store(c,float4(0,0,0,1)); away.Store(c,0); return; }
     float step=min(1.65,max(0.23,end/86));
-    float j=0.5+0.26*(frac(52.982*frac(dot(screen.xy,float2(0.06711,0.00584)))+frac(13*b.pool.z))-0.5);
-    float tr=1;
+    float j=0.5+0.26*(frac(52.982*frac(dot(screen,float2(0.06711,0.00584)))+frac(13*b.pool.z))-0.5);
+    float tr=1, seen=0;
     float3 total=0;
     float3 drift=drifting(b)*b.pool.z;
     float3 sunlight=sky.sun_illuminance.rgb/PI, open=skyIrradiance(float3(0,1,0))/PI;
@@ -73,13 +76,16 @@ float4 fs_main(float4 screen:SV_Position):SV_Target {
         // its light came through that.
         // What reaches its hollows has come through water and from the blue above.
         lit*=lerp(float3(0.72,0.94,1.02),1,exp(-0.35*shade));
-        lit*=lerp(0.65,1.35,saturate(0.5+1.5*(here-behind)))*lerp(1,b.foam.rgb,exp(-0.06*max(0,b.rim.z-b.grid.y*b.pool.y-length(p.xz-b.rim.xy))));
+        lit*=lerp(0.65,1.35,saturate(0.5+1.5*(here-behind)))*lerp(1,b.foam.rgb,exp(-0.06*max(0,lipAt(b,alongRim(b,p.xz-b.rim.xy))-b.grid.y*b.pool.y-length(p.xz-b.rim.xy))));
         float alpha=1-exp(-THICK*here*step);
         total+=tr*alpha*lit;
+        seen+=tr*alpha*distance;
         tr*=1-alpha;
     }
     // Fine spray carried clear of the bank hangs over all of it, thinner upwards.
+    float met=tr<0.999 ? seen/(1-tr) : 0;
     float veil=1-exp(-0.0001*min(end,250)*exp(-9*max(ray.y,0)));
     total+=tr*veil*(0.25*sunlight+open);
-    return float4(total,tr*(1-veil));
+    fog.Store(c,float4(total,tr*(1-veil)));
+    away.Store(c,float4(met,0,0,0));
 }

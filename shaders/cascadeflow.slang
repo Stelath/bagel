@@ -83,7 +83,7 @@ float4 evolve(int2 c) {
     // Surface height, radial speed, bubbles and wet foam. The return current is in the submerged grid.
     float dist = (c.y-160)*0.9;
     float4 jet = start ? float4(1-bed,b.pool.y,0,0.5) : sampleRow(u,159);
-    float r = b.rim.z-b.grid.y*jet.y-dist;
+    float r = lipAt(b,u)-b.grid.y*jet.y-dist;
     float2 xz = b.rim.xy + r*radial(b,u);
     float4 below = air.SampleLevel(linearClamp,airUv(b,float3(xz.x,b.pool.x-0.6*b.grid.z,xz.y)),0);
     float power = jet.x*jet.y/b.pool.y;

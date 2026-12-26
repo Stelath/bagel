@@ -40,7 +40,7 @@ float filled(float3 q) {
     float3 beside=float3(0.6/384,1.1/112,0);
     if(inside>0 && all(uv>0.004) && all(uv<0.996)) cells=0.5*(liquid.SampleLevel(linearClamp,uv+beside,0).w+liquid.SampleLevel(linearClamp,uv-beside,0).w)/(0.35+5*b.pool.y/length(float2(b.pool.y,9.81*age)));
     if(inside<1) {
-        float u=frac((q.x/b.rim.z+b.arc.x-b.grid.w)/(2*PI))*2*PI/b.arc.y;
+        float u=alongJet(b,q.x);
         if(u<1) {
             float4 field=river.SampleLevel(linearClamp,stripUv(u,clamp(32+127*age/b.grid.y,32,159)),0);
             float reach=0.5*field.x+0.35+0.55*age;
@@ -122,7 +122,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     // Just above its edge that is where the sheet below starts, or a ray that grazes near water runs out of steps on its way.
     float first=z>0 ? z : grid.Load(int3(px.x,min(px.y+int(view.size.y)/20,int(view.size.y)-1),0));
     float t=first>0 ? max(0,view.near/(first*along)-(z>0 ? 20 : 5)) : 0;
-    float end=min(2.4*b.rim.z,view.near/max(1e-6,depth.Load(px)*along));
+    float end=min(3*b.rim.z,view.near/max(1e-6,depth.Load(px)*along));
     if(z>0) end=min(end,view.near/(z*along)+14.5);
     if(ray.y!=0) end=min(end,((ray.y>0 ? b.rim.w+1.4 : b.pool.x)-origin.y)/ray.y);
     float seen=0, tr=1, lump, other, air=0;
@@ -171,8 +171,11 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
             anew=false;
             float2 n=normalize(p.xz-b.rim.xy);
             float3 sun=toSheet(b.sun.xyz,n);
+            // Where the rim slants, so does the sheet: `across` is the sun's way through it.
+            float u=alongJet(b,q.x), slant=(lipAt(b,u+0.01)-lipAt(b,u-0.01))/(0.02*b.arc.y*b.rim.z);
+            float3 across=sun+float3(0,0,slant*sun.x);
             // How far the water here faces the sun: thinner and lower towards it than away from it, over what a pixel shows.
-            float3 beside=(1+0.011*t)*sun;
+            float3 beside=(1+0.011*t)*across;
             float low, high;
             float towards=dense(q+beside,low);
             float facing=0.42+0.35*(dense(q-beside,high)-towards)+0.7*(high-low);
@@ -180,14 +183,14 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
             float3 down=normalize(float3(0,9.81*fallen(q),b.pool.y)), out_=float3(0,-down.z,down.y);
             float e=max(0.03,1.5*covers);
             float2 fold=pushed(q)*(float2(raised(q+float3(e,0,0)),raised(q+e*down))-lump)/e;
-            float3 face=normalize(out_-float3(fold.x,0,0)-fold.y*down);
+            float3 face=normalize(out_-float3(fold.x-slant,0,0)-fold.y*down);
             facing=saturate(facing+0.5*dot(face-out_,sun));
             // What dims the light is further off: without the smallest lumps.
             covers=max(covers,0.51);
-            float shade=0.6*towards+1.3*dense(q+1.5*sun,other)+2.5*dense(q+4*sun,other);
+            float shade=0.6*towards+1.3*dense(q+1.5*across,other)+2.5*dense(q+4*across,other);
             // Below the crest the ground behind it stands before a sun on that side, and the bank of spray before any.
-            float over=q.z-sun.z/min(sun.y,-0.02)*max(q.y,0);
-            float reached=smoothstep(-0.03,0.03,over/b.rim.z);
+            float2 crossing=p.xz-b.rim.xy+b.sun.xz*max(q.y,0)/max(b.sun.y,0.02);
+            float reached=smoothstep(-0.03,0.03,(lipAt(b,alongRim(b,crossing))-length(crossing))/b.rim.z);
             float3 dims=airUv(b,p);
             if(all(dims>0) && all(dims<1)) shade+=0.06*light.SampleLevel(linearClamp,dims,0).y;
             float3 sunny=sunlight*reached*(0.22*facing*exp(-1.1*shade)+0.16*exp(-0.15*shade));

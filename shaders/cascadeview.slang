@@ -17,6 +17,7 @@ Texture2D<float4> scene;
 Texture2D<float4> mist;
 Texture2D<float4> body; // shaders/cascadesettle.slang's
 Texture2D<float4> far;
+Texture2D<float4> away; // shaders/cascademist.slang's
 Texture2D<float4> waves;
 Texture3D<float4> air;
 Texture3D<float4> light;
@@ -59,7 +60,7 @@ float3 pool(float3 p,float3 ray) {
     float2 delta=p.xz-b.rim.xy;
     float u=saturate((b.arc.x-atan2(delta.y,delta.x))/b.arc.y);
     float4 jet=river.SampleLevel(linearClamp,stripUv(u,159),0);
-    float d=b.rim.z-b.grid.y*jet.y-length(delta);
+    float d=lipAt(b,u)-b.grid.y*jet.y-length(delta);
     float row=clamp(160+d/0.9,160,222);
     float4 flow=river.SampleLevel(linearClamp,stripUv(u,row),0);
     float slope=(river.SampleLevel(linearClamp,stripUv(u,row+1),0).x-flow.x)/0.9;
@@ -85,7 +86,7 @@ float3 pool(float3 p,float3 ray) {
     foam*=smoothstep(-9,-2,d);
     float2 crossing=delta+b.sun.xz*(b.rim.w-b.pool.x)/max(0.03,b.sun.y);
     // Behind the crest, and under the bank of spray, which lets through what it only turned a little.
-    float visibility=1-smoothstep(b.rim.z-22,b.rim.z+1,length(crossing));
+    float visibility=1-smoothstep(-22,1,length(crossing)-lipAt(b,alongRim(b,crossing)));
     float3 over=airUv(b,p+float3(0,b.grid.z,0));
     if(all(over>0) && all(over<1)) visibility*=exp(-0.06*light.SampleLevel(linearClamp,over,0).y);
     float shade=0.25+0.75*visibility;
@@ -151,6 +152,9 @@ Out fs_main(float4 screen:SV_Position) {
     float4 fog=mist.SampleLevel(linearClamp,pixel/view.size,0);
     o.colour.rgb=o.colour.rgb*fog.a+fog.rgb;
     moves=lerp(0.3,moves,fog.a);
+    // Where the spray hides what is behind it, the picture's memory goes by how the spray went by.
+    float off=away.Load(int3(px.xy/2,0)).x;
+    if(fog.a<0.5 && off>0) o.depth=max(o.depth,min(1,view.near/(off*along)));
     if(moves>0) o.colour.a=1+moves;
     return o;
 }
