@@ -8,10 +8,13 @@ pub fn build(b: *std.Build) void {
     var someone = bagel.makePerson(b, "someone", b.path(b.fmt("looks/{s}.zig", .{name})), .{ .cwd_relative = model }, texels);
     const made = "../materials/materials/";
     someone.materials = std.mem.concat(b.allocator, bagel.MeshSource.MaterialUse, &.{ someone.materials, &.{
-        .{ .material = "jacket", .textures = bagel.makeMaterial(b, b.path(made ++ "shell_cloth.zig"), 2048) },
+        if (std.mem.eql(u8, name, "rider")) .{ .material = "jacket", .textures = bagel.makeMaterial(b, b.path(made ++ "shirt_cotton.zig"), 4096) } else .{ .material = "jacket", .textures = bagel.makeMaterial(b, b.path(made ++ "shell_cloth.zig"), 2048) },
         .{ .material = "gloves", .textures = bagel.makeMaterial(b, b.path(made ++ "glove_leather.zig"), 2048) },
         .{ .material = "trousers", .textures = bagel.makeMaterial(b, b.path(made ++ "denim.zig"), 1024) },
         .{ .material = "shoes", .textures = bagel.makeMaterial(b, b.path(made ++ "shoe_leather.zig"), 1024) },
+        .{ .material = "cap", .textures = bagel.makeMaterial(b, b.path(made ++ "cap_twill.zig"), 2048) },
+        .{ .material = "badge", .textures = bagel.makeMaterial(b, b.path("materials/plaster.zig"), 256) },
+        .{ .material = "buttons", .textures = bagel.makeMaterial(b, b.path(made ++ "sole_rubber.zig"), 256) },
         .{ .material = "soles", .textures = bagel.makeMaterial(b, b.path(made ++ "sole_rubber.zig"), 1024) },
     } }) catch @panic("OOM");
 
