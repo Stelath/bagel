@@ -109,12 +109,11 @@ pub const Skeleton = struct {
     turns: [joints]Turn = @splat(still),
     places: [joints]V = undefined,
 
-    /// `floor` is how high the model's own ground lies.
-    pub fn read(body: model.Npz, floor: f32) !Skeleton {
+    /// `rest` as he stands, on a ground that lies `floor` high.
+    pub fn read(body: model.Npz, rest: []const V, floor: f32) !Skeleton {
         var s: Skeleton = .{ .rest = undefined, .parents = try body.array(i32, "joint_parent_indices") };
-        const rest = try body.array(f32, "template_joint_positions");
-        if (s.parents.len != joints or rest.len != 3 * joints) return error.BadSkeleton;
-        for (&s.rest, 0..) |*j, i| j.* = @as(V, rest[i * 3 ..][0..3].*) - V{ 0, floor, 0 };
+        if (s.parents.len != joints or rest.len != joints) return error.BadSkeleton;
+        for (&s.rest, rest) |*j, r| j.* = r - V{ 0, floor, 0 };
         return s;
     }
 

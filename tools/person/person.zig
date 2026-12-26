@@ -27,8 +27,11 @@ pub const Look = struct {
     ancestry: struct { middle_eastern: f32 = 0, asian: f32 = 0, white: f32 = 0, black: f32 = 0 } = .{ .middle_eastern = 1, .asian = 1, .white = 1, .black = 1 },
     /// Years, 18 or more.
     age: f32 = 35,
-    /// 0 for the middle face of its kind, 1 for as far from it as people are.
+    /// 0 for the middle face and body of its kind, 1 for as far from it as people are.
     character: f32 = 1,
+    /// Metres, and his weight for that: 0 is usual, 2 very heavy, -2 thin. The seed's, unless given.
+    tall: ?f32 = null,
+    heavy: ?f32 = null,
     skin: Skin = .{},
     eyes: Eyes = .{},
     hair: Hair = .{},
@@ -90,7 +93,7 @@ pub const Look = struct {
 
     pub fn valid(l: Look) bool {
         const a = l.ancestry;
-        return l.age >= 18 and l.age <= 100 and l.sex >= 0 and l.sex <= 1 and a.middle_eastern + a.asian + a.white + a.black > 0 and l.hair.length >= 0 and l.hair.length <= 0.12 and l.hair.down >= 0 and @abs(l.eyes.apart) <= 0.006 and
+        return l.age >= 18 and l.age <= 100 and (l.tall orelse 1.7) >= 1.4 and (l.tall orelse 1.7) <= 2.1 and @abs(l.heavy orelse 0) <= 3 and l.sex >= 0 and l.sex <= 1 and a.middle_eastern + a.asian + a.white + a.black > 0 and l.hair.length >= 0 and l.hair.length <= 0.12 and l.hair.down >= 0 and @abs(l.eyes.apart) <= 0.006 and
             for ([_]?wear.Garment{ l.wears.jacket, l.wears.trousers, l.wears.gloves, l.wears.shoes }) |g| {
                 if (g != null and !(g.?.tile > 0 and g.?.loose >= 0 and g.?.loose <= 2)) break false;
             } else true;

@@ -128,6 +128,10 @@ pub fn shirt(gpa: std.mem.Allocator, all: Surface, eyes: V, seed: u32) !Surface 
 
 /// Where the garments end, in metres as he stands: his wrists and elbows, left and right.
 pub const Limbs = struct { wrists: [2]V, elbows: [2]V, eyes: V };
+/// How large somebody is whose eyes these are; the places of seams are for 1.
+pub fn size(eyes: V) f32 {
+    return eyes[1] / 1.604;
+}
 
 /// Metres past the wrist on the hand of the side `p` is on.
 fn pastWrist(l: Limbs, p: V) f32 {
@@ -179,8 +183,9 @@ pub fn jacket(gpa: std.mem.Allocator, all: Surface, limbs: Limbs, garment: Garme
         fn f(l: Limbs, p: V) f32 {
             // By half, so that the whole of a collar is a band.
             const collar = 0.5 * (neckline(l.eyes, p) + 0.05);
-            if (@abs(p[0]) > 0.33 or p[1] > l.eyes[1] - 0.35) return @min(collar, -0.012 - pastWrist(l, p));
-            return @min(collar, p[1] - (l.eyes[1] - 0.81));
+            const large = size(l.eyes);
+            if (@abs(p[0]) > 0.33 * large or p[1] > l.eyes[1] - 0.35 * large) return @min(collar, -0.012 - pastWrist(l, p));
+            return @min(collar, p[1] - (l.eyes[1] - 0.81 * large));
         }
     }.f;
     var s = try cut(gpa, all, limbs, within);
@@ -192,7 +197,8 @@ pub fn jacket(gpa: std.mem.Allocator, all: Surface, limbs: Limbs, garment: Garme
 pub fn trousers(gpa: std.mem.Allocator, all: Surface, limbs: Limbs, garment: Garment, under: ?Surface) !Surface {
     const within = struct {
         fn f(l: Limbs, p: V) f32 {
-            return if (@abs(p[0]) > 0.33) -1 else @min(l.eyes[1] - 0.64 - p[1], p[1] - 0.095);
+            const large = size(l.eyes);
+            return if (@abs(p[0]) > 0.33 * large) -1 else @min(l.eyes[1] - 0.64 * large - p[1], p[1] - 0.095);
         }
     }.f;
     var s = try cut(gpa, all, limbs, within);

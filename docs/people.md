@@ -2,7 +2,7 @@
 
 A game can make its people instead of buying or scanning them. A person is a short Zig file with a seed and a few numbers; the build makes a mesh and textures of it. Nobody real is behind one: the seed draws a face from what a model learned about how thousands of faces differ. All of them are adults.
 
-They stand, or hold one pose, in a shirt or in a jacket, trousers, gloves and shoes. Nobody moves yet, there is no expression, and everybody has the same body.
+They stand, or hold one pose, in a shirt or in a jacket, trousers, gloves and shoes. The seed draws their bodies too: height, weight and frame, unless `tall` and `heavy` say otherwise. Nobody moves yet, and there is no expression.
 
 ## Fetch the model
 

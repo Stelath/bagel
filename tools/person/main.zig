@@ -29,8 +29,11 @@ pub fn main(init: std.process.Init) !void {
     for (&draw) |*x| x.* = look.character * std.math.clamp(luck.floatNorm(f32), -2.5, 2.5);
     const a = look.ancestry;
     const numbers = try person.model.sample(try .read(gpa, io, from, "gnm-sampler/identity_decoder_model.npz"), draw, .{ .female = 1 - look.sex, .middle_eastern = a.middle_eastern, .asian = a.asian, .white = a.white, .black = a.black });
+    // Luck of its own, so that a face stays when bodies change.
+    var bodily: std.Random.DefaultPrng = .init(look.seed +% 0xb0d1);
+    const frame: person.model.Frame = .draw(bodily.random(), look.sex, look.age, look.character, look.tall, look.heavy);
     const whole: person.model.Npz = try .read(gpa, io, from, "gnm-v4/gnm_body.npz");
-    var body = try person.model.shape(gpa, whole, try .read(gpa, io, from, "gnm-v4/gnm_head.npz"), numbers, look.eyes.open);
+    var body = try person.model.shape(gpa, whole, try .read(gpa, io, from, "gnm-v4/gnm_head.npz"), numbers, frame, look.eyes.open);
 
     person.model.correct(&body, 0.001 + look.eyes.apart);
 
@@ -40,7 +43,7 @@ pub fn main(init: std.process.Init) !void {
     if (look.wears.shoes != null) floor -= person.shoe.sole;
     for (body.points) |*p| p.*[1] -= floor;
     for (&body.eyes) |*e| e.middle[1] -= floor;
-    const skeleton: person.pose.Skeleton = try .read(whole, floor);
+    const skeleton: person.pose.Skeleton = try .read(whole, body.joints, floor);
     const posed: ?person.pose.Moves = if (look.pose) |p| try person.pose.moves(gpa, whole, skeleton, p, if (look.wears.gloves != null) person.wear.glove_thickness else 0) else null;
 
     const bare: Surface = .{ .points = body.points, .regions = body.regions, .moves = if (posed) |p| p.points else &.{}, .quads = body.quads, .uvs = body.uvs };
@@ -133,9 +136,10 @@ fn onHead(_: void, s: Surface, i: usize) bool {
 fn onBody(eyes: V, s: Surface, i: usize) bool {
     if (onHead({}, s, i)) return false;
     const p = s.points[s.quads[i][0]];
-    if (look.wears.gloves != null and @abs(p[0]) > 0.5) return false;
+    const wrist = 0.5 * person.wear.size(eyes);
+    if (look.wears.gloves != null and @abs(p[0]) > wrist) return false;
     if (look.wears.trousers != null and look.wears.shoes == null and p[1] < 0.16) return true;
-    if (look.wears.jacket != null) return p[1] > eyes[1] - 0.25 or @abs(p[0]) > 0.5;
+    if (look.wears.jacket != null) return p[1] > eyes[1] - 0.25 or @abs(p[0]) > wrist;
     // Nor what the shirt hides.
     return p[1] > eyes[1] - 0.6 and (person.wear.neckline(eyes, p) < 0.02 or @abs(p[0]) > 0.33);
 }

@@ -131,7 +131,49 @@ pub const Body = struct {
     uvs: [][4][2]f32,
     regions: []Region,
     eyes: [2]Eye,
+    joints: []V = &.{},
 };
+
+/// How a body is built. Of `flesh` the first is his weight and the second his frame, a man's below 0 and a woman's above; people
+/// lie within 2 of 0 in each.
+pub const Frame = struct {
+    tall: f32,
+    flesh: [100]f32,
+    /// How much wider his shoulders are for his height than most people's.
+    shoulders: f32 = 0,
+
+    /// By a seed, with what is wanted instead of its luck. Heights are those of the United States' army (ANSUR II, 2012).
+    pub fn draw(luck: std.Random, sex: f32, age: f32, character: f32, tall: ?f32, heavy: ?f32) Frame {
+        var f: Frame = .{ .tall = undefined, .flesh = undefined, .shoulders = 0.06 * (sex - 0.5) };
+        for (&f.flesh) |*x| x.* = 0.7 * character * std.math.clamp(luck.floatNorm(f32), -2, 2);
+        const height = 1.629 + 0.127 * sex + 0.05 * character * std.math.clamp(luck.floatNorm(f32), -2, 2);
+        f.tall = tall orelse height;
+        f.flesh[0] = heavy orelse f.flesh[0] + 0.015 * std.math.clamp(age - 35, -15, 30);
+        f.flesh[1] = 0.4 * f.flesh[1] + 1.1 * (1 - 2 * sex);
+        return f;
+    }
+};
+/// The model's numbers for bones, each the share by which one is longer than most people's; those of the upper arms' starts.
+const bones = 61;
+const broad = [2]usize{ 6, 30 };
+
+/// By what share his bones must grow, each point then moving by that times its `longer`, for him to be as `tall` as this.
+fn growth(points: []const V, longer: []const V, tall: f32) f32 {
+    var low: usize = 0;
+    var high: usize = 0;
+    for (points, 0..) |p, i| {
+        if (p[1] < points[low][1]) low = i;
+        if (p[1] > points[high][1]) high = i;
+    }
+    return (tall - (points[high][1] - points[low][1])) / (longer[high][1] - longer[low][1]);
+}
+
+test "bones grow until he is as tall as wanted" {
+    const points = [_]V{ .{ 0, -0.1, 0 }, .{ 0, 0.8, 0 }, .{ 0, 1.6, 0 } };
+    const longer = [_]V{ .{ 0, -0.8, 0 }, .{ 0, 0.1, 0 }, .{ 0, 0.7, 0 } };
+    const by = growth(&points, &longer, 1.85);
+    try std.testing.expectApproxEqAbs(@as(f32, 1.85), points[2][1] - points[0][1] + by * (longer[2][1] - longer[0][1]), 1e-6);
+}
 
 /// Sets right what the model has wrong against 2,544 men measured with callipers (Zhuang and Bradtmiller 2005): the noses of all
 /// its people came out two standard deviations flat and nearly as much too broad, and the eyes a little near each other, here moved
@@ -168,11 +210,15 @@ test "a corrected face stays alike on both sides, its eyes move whole, and what 
 pub const Eye = struct { middle: V, outside: [91]f32, iris: f32 };
 
 /// `open` is how far the lids are, 0 as half asleep and 1 as in surprise.
-pub fn shape(gpa: std.mem.Allocator, body: Npz, head: Npz, numbers: [head_numbers]f32, open: f32) !Body {
-    // shortcut: everybody has the model's middle body, until bodies are varied too.
-    const rest_of_body = try body.array(f32, "template_vertex_positions");
-    const points = try gpa.alloc(V, body_vertices);
-    for (points, 0..) |*p, i| p.* = rest_of_body[i * 3 ..][0..3].*;
+pub fn shape(gpa: std.mem.Allocator, body: Npz, head: Npz, numbers: [head_numbers]f32, frame: Frame, open: f32) !Body {
+    const points = try grown(gpa, body, "template_vertex_positions", "vertex_identity_basis", frame.flesh);
+    const joints_of_body = try grown(gpa, body, "template_joint_positions", "joint_identity_basis", frame.flesh);
+    {
+        const by = growth(points[0], points[1], frame.tall);
+        for ([_][3][]V{ points, joints_of_body }) |all| for (all[0], all[1], all[2]) |*p, longer, broader| {
+            p.* += longer * vec.splat(by) + broader * vec.splat(frame.shoulders);
+        };
+    }
     const faces = try gpa.alloc(V, head_vertices);
     {
         const rest = try head.array(f32, "template_vertex_positions");
@@ -225,17 +271,17 @@ pub fn shape(gpa: std.mem.Allocator, body: Npz, head: Npz, numbers: [head_number
     const lift = move: {
         var sum: V = @splat(0);
         var n: f32 = 0;
-        for (twin, points) |j, p| if (j != std.math.maxInt(u32) and faces[j][1] > 0.22) {
+        for (twin, points[0]) |j, p| if (j != std.math.maxInt(u32) and faces[j][1] > 0.22) {
             sum += p - faces[j];
             n += 1;
         };
         break :move sum / vec.splat(n);
     };
-    for (twin, points) |j, *p| if (j != std.math.maxInt(u32)) {
+    for (twin, points[0]) |j, *p| if (j != std.math.maxInt(u32)) {
         p.* = vec.mix(p.*, faces[j] + lift, vec.smooth(0.085, 0.165, faces[j][1]));
     };
 
-    var out: Body = .{ .points = points, .quads = undefined, .uvs = undefined, .regions = try gpa.alloc(Region, body_vertices), .eyes = undefined };
+    var out: Body = .{ .joints = joints_of_body[0], .points = points[0], .quads = undefined, .uvs = undefined, .regions = try gpa.alloc(Region, body_vertices), .eyes = undefined };
     for (regions, 0..) |name, r| for (try group(body, groups, count, name), out.regions) |w, *to| {
         to[r] = w;
     };
@@ -278,6 +324,29 @@ pub fn shape(gpa: std.mem.Allocator, body: Npz, head: Npz, numbers: [head_number
         };
         for (&e.outside, sum, weight) |*o, s, w| o.* = s / w;
     }
+    return out;
+}
+
+/// Points of the body with its flesh on, and how each moves as all bones grow and as the shoulders do.
+fn grown(gpa: std.mem.Allocator, body: Npz, middle: []const u8, basis: []const u8, flesh: [100]f32) ![3][]V {
+    const rest = try body.array(f32, middle);
+    const change = try body.array(f32, basis);
+    defer gpa.free(change);
+    const count = rest.len / 3;
+    if (change.len < (bones + flesh.len) * rest.len) return error.BadModel;
+    var out: [3][]V = undefined;
+    for (&out) |*o| {
+        o.* = try gpa.alloc(V, count);
+        @memset(o.*, @splat(0));
+    }
+    for (out[0], 0..) |*p, i| p.* = rest[i * 3 ..][0..3].*;
+    for (0..bones + flesh.len) |k| {
+        const to = if (k < bones) out[1] else out[0];
+        for (to, 0..) |*p, i| p.* += splatted(if (k < bones) 1 else flesh[k - bones], change[(k * count + i) * 3 ..][0..3].*);
+    }
+    for (broad) |k| for (out[2], 0..) |*p, i| {
+        p.* += splatted(1, change[(k * count + i) * 3 ..][0..3].*);
+    };
     return out;
 }
 
