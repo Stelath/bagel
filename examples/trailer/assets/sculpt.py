@@ -116,11 +116,8 @@ def lichen(c, metres=1.5):
 
 def made(folder):
     """A material of tools/material as `clad` takes it: its name in build.zig, metres it stands out by the place in its picture, and how many it covers."""
-    read = lambda k: cv2.imread(f'{folder}/{k}.png')[..., ::-1].astype(np.float32) / 255
-    with open(f'{folder}/material.json') as f: size = json.load(f)['size'][0]
-    high = cv2.imread(f'{folder}/height.png', cv2.IMREAD_UNCHANGED).astype(np.float32) / 65535; n = read('normal') * 2 - 1; n = n[..., 0] / np.maximum(n[..., 2], 0.2)
-    # The picture goes from its lowest to its highest: its slopes tell how far that is.
-    run = (np.roll(high, -1, 1) - np.roll(high, 1, 1)) * len(high) / (2 * size); high *= -(run * n).sum() / (run * run).sum()
+    with open(f'{folder}/material.json') as f: about = json.load(f)
+    size = about['size'][0]; high = cv2.imread(f'{folder}/height.png', cv2.IMREAD_UNCHANGED).astype(np.float32) / 65535 * about['relief']
     # What is finer than the triangles is left to its normals.
     return {'name': os.path.basename(folder)}, gaussian_filter(high - high.mean(), 0.003 / size * len(high), mode='wrap'), size
 

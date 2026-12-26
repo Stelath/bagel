@@ -713,10 +713,10 @@ pub fn rockGully(s: *Stage) !void {
         s.bounce = true;
         s.environment.atmosphere.mie_scattering = 30e-6;
         s.environment.ground_albedo = .{ 0.26, 0.33, 0.46 }; // the snow below lies in the shade too and throws back the sky's light alone
-        // A bright sky, as the reel's camera took it, against snow in the shade.
-        s.environment.atmosphere.rayleigh_scattering = .{ 9e-6, 22e-6, 54e-6 };
-        s.environment.grade = .{ .white = .{ 0.79, 1, 1.35 }, .mix = .{ .{ 0.96, 0, 0.04 }, .{ -0.44, 1, 0.44 }, .{ -0.31, 0, 1.31 } }, .power = @splat(1.05), .saturation = 1.06 };
-        s.environment.exposure = 12.07; // most of it lies in the shade, and the camera opens as the bright slope leaves its picture
+        // The reel's camera gives blue its full strength and takes the sky for cyan; the snow gets its blue from the sky alone.
+        s.environment.atmosphere.rayleigh_scattering = .{ 5e-6, 20e-6, 48e-6 };
+        s.environment.grade = .{ .power = @splat(1.1), .saturation = 1.2 };
+        s.environment.exposure = 12.35; // most of it lies in the shade, and the camera opens as the bright slope leaves its picture
         s.move = struct {
             /// The reel's camera sets itself anew all the while: frames, and stops darker than 72 frames in.
             const stops = [_][2]f32{ .{ 0, 2.4 }, .{ 8, 2.2 }, .{ 16, 1.6 }, .{ 28, 1.4 }, .{ 32, 0.9 }, .{ 40, 0.33 }, .{ 48, 0.07 }, .{ 60, -0.07 }, .{ 72, 0 }, .{ 80, 0.1 }, .{ 88, 0.33 }, .{ 104, 0.65 }, .{ 142, 0.8 } };
@@ -733,10 +733,9 @@ pub fn rockGully(s: *Stage) !void {
             for (0..3) |m| if (name[0] == 's' or m == 0) try s.app.setFinish(mesh, @intCast(m), if (name[0] == 's') settled(0.4) else all_snow);
             _ = try s.use(name, .ground, .{ .position = fir[0], .scale = fir[1][0], .rotation = turned(fir[1][1], 0, 0) });
         };
+        // Its shape has its materials' own relief: nothing may shift them on it, as their recipes ask for elsewhere.
         const rock = (try s.model("crack")).?;
-        var packed_snow = all_snow;
-        packed_snow.vary = 0.8;
-        try s.app.setFinish(rock, 2, packed_snow);
+        for ([_]bagel.Finish{ .{ .specular = 0.6 }, .{ .specular = 0.6 }, all_snow }, 0..) |f, i| try s.app.setFinish(rock, @intCast(i), f);
         return;
     }
     if (spot) |there| {
