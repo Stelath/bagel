@@ -19,6 +19,10 @@ pub const Mesh = struct {
     uvs: std.ArrayList([2]f32) = .empty,
     parts: std.ArrayList(Part) = .empty,
 
+    /// Ends the name of a part whose material is what stands before it, on sheets without holes: its image may be cut out, but
+    /// must be left 0.02 opaque there.
+    pub const solid = "/solid";
+
     const Part = struct { material: []const u8, triangles: std.ArrayList([3]u32) = .empty };
 
     /// Radians to corner `k` of `sides` round a thing. The last is the first again to the bit: a hair's breadth between
@@ -166,11 +170,15 @@ pub const Mesh = struct {
         var accessors: std.ArrayList(u8) = .empty;
         for (m.parts.items, 0..) |p, i| {
             const comma: []const u8 = if (i == 0) "" else ", ";
+            const whole = std.mem.endsWith(u8, p.material, solid);
+            const material = p.material[0 .. p.material.len - if (whole) solid.len else 0];
             const sheet = for (sheets) |s| {
-                if (std.mem.eql(u8, s, p.material)) break true;
+                if (std.mem.eql(u8, s, material)) break true;
             } else false;
             try prims.print(a, "{s}{{\"attributes\": {{\"POSITION\": 0, \"NORMAL\": 1, \"TEXCOORD_0\": 2}}, \"indices\": {d}, \"material\": {d}}}", .{ comma, 3 + i, i });
-            try materials.print(a, "{s}{{\"name\": \"{s}\", \"doubleSided\": {}}}", .{ comma, p.material, sheet });
+            // The bake drops a test that all of a sheet passes.
+            const test_of: []const u8 = if (whole) ", \"alphaMode\": \"MASK\", \"alphaCutoff\": 0.01" else "";
+            try materials.print(a, "{s}{{\"name\": \"{s}\", \"doubleSided\": {}{s}}}", .{ comma, material, sheet, test_of });
             try views.print(a, ", {{\"buffer\": 0, \"byteOffset\": {d}, \"byteLength\": {d}}}", .{ bytes.items.len, p.triangles.items.len * 12 });
             try accessors.print(a, ", {{\"bufferView\": {d}, \"componentType\": 5125, \"count\": {d}, \"type\": \"SCALAR\"}}", .{ 3 + i, p.triangles.items.len * 3 });
             try bytes.appendSlice(a, std.mem.sliceAsBytes(p.triangles.items));
