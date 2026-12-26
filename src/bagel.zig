@@ -14,6 +14,10 @@ const bakedlight = @import("render/bakedlight.zig");
 const scatter = @import("world/scatter.zig");
 pub const Scatter = struct { mesh: MeshId, rule: scatter.Rule };
 pub const placeOnGround = scatter.placed;
+/// Fills a piece of ground with kinds of things, each where it finds what it wants.
+pub const settle = scatter.settle;
+pub const Settler = scatter.Settler;
+pub const Site = scatter.Site;
 const world_files = @import("world/files.zig");
 const environment = @import("render/environment.zig");
 
