@@ -55,6 +55,13 @@ pub const Vertex = extern struct {
     v: f32 = 0,
 };
 
+/// What a vertex goes with where its mesh is bent as the game runs (bend.zig): four of the moves it is bent by, and their shares
+/// of it, 255 together. 12 bytes, the layout the shaders read from a storage buffer.
+pub const Follow = extern struct {
+    at: [4]u16 = @splat(0),
+    share: [4]u8 = .{ 255, 0, 0, 0 },
+};
+
 /// 48 bytes, the layout the shaders read from a storage buffer.
 pub const Cluster = extern struct {
     /// The group this cluster was simplified from: xyz centre, w radius. For original geometry, the cluster's own bounds.
@@ -357,6 +364,8 @@ pub const Mesh = struct {
     bricks: []align(1) const Brick = &.{},
     /// Every level's, in brick order, and within a brick by bit.
     voxels: []align(1) const Voxel = &.{},
+    /// One for each vertex, or none for a mesh that is never bent.
+    follows: []align(1) const Follow = &.{},
 
     /// The texels or blocks of one level of one texture.
     pub fn textureLevel(m: Mesh, texture: u32, level: u32) []const u8 {
@@ -434,7 +443,8 @@ pub fn readDetailed(blob: []const u8) Error!Mesh {
     const brick_end = level_end + @as(u64, h.brick_count) * @sizeOf(Brick);
     const voxel_end = brick_end + @as(u64, h.voxel_count) * @sizeOf(Voxel);
     if (voxel_end > blob.len) return error.VoxelCountsPastEnd;
-    if (voxel_end != blob.len) return error.InvalidBakedMesh;
+    // Last, where there are any, so that every other blob stays as it was.
+    if (blob.len != voxel_end and blob.len != voxel_end + @as(u64, h.vertex_count) * @sizeOf(Follow)) return error.InvalidBakedMesh;
 
     const mesh: Mesh = .{
         .bounds = h.bounds,
@@ -447,6 +457,7 @@ pub fn readDetailed(blob: []const u8) Error!Mesh {
         .voxel_levels = std.mem.bytesAsSlice(VoxelLevel, blob[@intCast(data_end)..@intCast(level_end)]),
         .bricks = std.mem.bytesAsSlice(Brick, blob[@intCast(level_end)..@intCast(brick_end)]),
         .voxels = std.mem.bytesAsSlice(Voxel, blob[@intCast(brick_end)..@intCast(voxel_end)]),
+        .follows = std.mem.bytesAsSlice(Follow, blob[@intCast(voxel_end)..]),
     };
     for (mesh.materials) |m| {
         const uses = [_]struct { u32, [2]Format }{
@@ -550,7 +561,7 @@ pub fn write(gpa: std.mem.Allocator, mesh: Mesh) ![]u8 {
         std.mem.asBytes(&header),            std.mem.sliceAsBytes(mesh.vertices),     std.mem.sliceAsBytes(mesh.indices),
         std.mem.sliceAsBytes(mesh.clusters), std.mem.sliceAsBytes(mesh.materials),    std.mem.sliceAsBytes(mesh.textures),
         mesh.texture_data,                   std.mem.sliceAsBytes(mesh.voxel_levels), std.mem.sliceAsBytes(mesh.bricks),
-        std.mem.sliceAsBytes(mesh.voxels),
+        std.mem.sliceAsBytes(mesh.voxels),   std.mem.sliceAsBytes(mesh.follows),
     };
     return std.mem.concat(gpa, u8, &parts);
 }

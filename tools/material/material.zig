@@ -35,6 +35,7 @@ pub const png = surfaces.png;
 pub const space = @import("space.zig");
 /// A mesh from code to wear materials.
 pub const Mesh = @import("mesh.zig").Mesh;
+pub const Follow = @import("mesh.zig").Follow;
 /// A clear coat, fuzz, light under the surface or of its own: what lies on a material besides its textures.
 pub const Finish = @import("baked").Finish;
 

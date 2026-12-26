@@ -25,6 +25,8 @@ pub const Input = struct {
     /// Counter-clockwise seen from outside, unit normals.
     vertices: []const baked.Vertex,
     indices: []const u32,
+    /// One for each vertex, or none: `baked.Mesh.follows`.
+    follows: []const baked.Follow = &.{},
     /// Material of each triangle, indexing `materials`; empty when every triangle uses material 0.
     triangle_materials: []const u32 = &.{},
     /// Texture indices refer to `textures`.
@@ -129,6 +131,8 @@ pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
     defer if (budget) |b| b.deinit(gpa);
     var input = source;
     if (source.triangle_budget) |limit| if (source.indices.len / 3 > limit) {
+        // shortcut: the budget's vertices do not say which of these they were; have `simplify` keep `follows` once a mesh needs both.
+        if (source.follows.len > 0) return error.InvalidMesh;
         budget = try simplify(gpa, source, config, limit);
         input.vertices = budget.?.vertices;
         input.indices = budget.?.indices;
@@ -172,6 +176,7 @@ pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
     var out: Output = .{ .gpa = gpa, .original = vertices, .work = work };
     defer out.deinit();
     try out.vertices.appendSlice(gpa, vertices);
+    try out.follows.appendSlice(gpa, input.follows);
     for (input.materials, 0..) |material, m| {
         try materialTriangles(gpa, input, m, &subset);
         if (subset.items.len == 0) continue;
@@ -283,6 +288,7 @@ pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
         .voxel_levels = voxels.levels,
         .bricks = voxels.bricks,
         .voxels = voxels.voxels,
+        .follows = out.follows.items,
     }), .levels = levels, .triangles = triangles, .budget = if (budget) |b| b.budget else null, .voxel_seconds = voxel_seconds, .texture_psnr = psnr, .alpha_shares = alpha_shares, .coverage = coverage, .mip_coverage = mips };
 }
 
@@ -518,7 +524,7 @@ const Pieces = struct {
                 var v = out.vertices.items[i];
                 v.position = centre + (position - centre) * @as(V, @splat(s));
                 const copy: u32 = if (i < out.original.len) @intCast(out.vertices.items.len) else i;
-                if (copy == i) out.vertices.items[i] = v else try out.vertices.append(gpa, v);
+                if (copy == i) out.vertices.items[i] = v else try out.copied(v, i);
                 try p.moved.put(gpa, i, copy);
                 index.* = copy;
             }
@@ -633,6 +639,7 @@ fn validate(input: Input) !void {
     const indices = input.indices;
     const triangles = indices.len / 3;
     if (indices.len == 0 or indices.len % 3 != 0 or vertices.len >= std.math.maxInt(u32)) return error.InvalidMesh;
+    if (input.follows.len > 0 and input.follows.len != vertices.len) return error.InvalidMesh;
     for (indices) |i| if (i >= vertices.len) return error.InvalidMesh;
     for (vertices) |v| for (v.position ++ v.normal ++ [2]f32{ v.u, v.v }) |x| if (!std.math.isFinite(x)) return error.InvalidMesh;
     if (input.triangle_materials.len != 0 and input.triangle_materials.len != triangles) return error.InvalidMesh;
@@ -1208,6 +1215,8 @@ const Output = struct {
     material: u32 = 0,
     /// The original vertices, then a copy of each vertex a cluster saw moved, one per cluster.
     vertices: std.ArrayList(baked.Vertex) = .empty,
+    /// One for each of `vertices`, if the mesh has them.
+    follows: std.ArrayList(baked.Follow) = .empty,
     /// Within one cluster: original index to its copy.
     copies: std.AutoHashMapUnmanaged(u32, u32) = .empty,
     /// An allocation failed inside the callback, which cannot return an error through C++.
@@ -1220,7 +1229,14 @@ const Output = struct {
         o.clusters.deinit(o.gpa);
         o.indices.deinit(o.gpa);
         o.vertices.deinit(o.gpa);
+        o.follows.deinit(o.gpa);
         o.copies.deinit(o.gpa);
+    }
+
+    /// Appends `v`, a copy of vertex `i` that lies elsewhere.
+    fn copied(o: *Output, v: baked.Vertex, i: u32) !void {
+        try o.vertices.append(o.gpa, v);
+        if (o.follows.items.len > 0) try o.follows.append(o.gpa, o.follows.items[i]);
     }
 
     /// Group ids run on across materials, so `refined` always names a group of the same build.
@@ -1253,7 +1269,7 @@ const Output = struct {
                 const copy = try o.copies.getOrPut(o.gpa, i);
                 if (!copy.found_existing) {
                     copy.value_ptr.* = @intCast(o.vertices.items.len);
-                    try o.vertices.append(o.gpa, o.work[i]);
+                    try o.copied(o.work[i], i);
                 }
                 try o.indices.append(o.gpa, copy.value_ptr.*);
             }
