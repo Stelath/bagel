@@ -52,7 +52,7 @@ StructuredBuffer<uint4> blades;
 StructuredBuffer<Vertex> wind_vertices;
 StructuredBuffer<uint> wind_indices;
 struct Motion {
-    uint4 key;
+    uint4 key; // y is 1 for a mesh that is bent (bend.slang)
     Instance current;
     Instance previous;
 };
@@ -128,6 +128,13 @@ float4 windMotion(int2 p, float2 ndc, float d, out bool is_grass) {
     float3 rest = at - windOffsetAt(taa.wind, now, r, (WindJoint)0, at);
     float3 was = rest;
     if (movedInstance) was = rotate(previous.rotation, rotate(float4(-inst.rotation.xyz, inst.rotation.w), rest)) * (previous.scale / inst.scale);
+    if (movedInstance && objects[index].key.y != 0) {
+        uint first = clusters[pair.cluster & CLUSTER_MASK].index_offset + (id & 127) * 3;
+        float3 back = 0;
+        // Its middle's: a triangle of a bent mesh is a pixel or two.
+        for (int k = 0; k < 3; k++) back += wayBack(wind_vertices[wind_indices[first + k]]) / 3;
+        was += rotate(previous.rotation, back) * previous.scale;
+    }
     float3 moved = (previous.position - inst.position) + (was - rest)
                  + windOffsetAt(taa.last_wind, old, r, windJoint(taa.last_wind, old, r, previous.rotation, previous.scale, pivot), was)
                  - windOffsetAt(taa.wind, now, r, windJoint(taa.wind, now, r, inst.rotation, inst.scale, pivot), rest);

@@ -96,13 +96,15 @@ fn joined(gpa: std.mem.Allocator, parts: []const Surface) !Surface {
     var points: std.ArrayList(V) = .empty;
     var quads: std.ArrayList([4]u32) = .empty;
     var uvs: std.ArrayList([4][2]f32) = .empty;
+    var follows: std.ArrayList(@import("material").Follow) = .empty;
     for (parts) |s| {
         const first: u32 = @intCast(points.items.len);
         try points.appendSlice(gpa, s.points);
         for (s.quads) |q| try quads.append(gpa, .{ q[0] + first, q[1] + first, q[2] + first, q[3] + first });
         try uvs.appendSlice(gpa, s.uvs);
+        try follows.appendSlice(gpa, s.follows);
     }
-    return .{ .points = points.items, .regions = &.{}, .quads = quads.items, .uvs = uvs.items };
+    return .{ .points = points.items, .regions = &.{}, .follows = follows.items, .quads = quads.items, .uvs = uvs.items };
 }
 
 /// The rings of the upper up to its collar, and those that turn in there.
@@ -230,15 +232,21 @@ pub fn pair(gpa: std.mem.Allocator, all: Surface, garment: wear.Garment) !Pair {
         }.at);
         to.* = .{ .uppers = try joined(gpa, parts.items), .soles = try soles(gpa, foot), .outside = try outside.finer(gpa) };
         // A shoe goes as the middle of the foot in it does.
-        if (all.moves.len == 0) continue;
+        if (all.moves.len == 0 and all.follows.len == 0) continue;
         const middle = foot.place(0.4, 0, sole + 0.04);
         var near: usize = 0;
         for (all.points, 0..) |p, i| if (vec.length(p - middle) < vec.length(all.points[near] - middle)) {
             near = i;
         };
-        inline for (.{ &to.uppers, &to.soles, &to.outside }) |s| for (s.points) |*p| {
-            p.* = @import("pose.zig").moved(all.moves[near], p.*);
-        };
+        inline for (.{ &to.uppers, &to.soles, &to.outside }) |s| {
+            if (all.moves.len > 0) for (s.points) |*p| {
+                p.* = @import("pose.zig").moved(all.moves[near], p.*);
+            };
+            if (all.follows.len > 0) {
+                s.follows = try gpa.alloc(@import("material").Follow, s.points.len);
+                @memset(s.follows, all.follows[near]);
+            }
+        }
     }
     var both: Pair = .{ .uppers = try joined(gpa, &.{ made[0].uppers, made[1].uppers }), .soles = try joined(gpa, &.{ made[0].soles, made[1].soles }), .outside = try joined(gpa, &.{ made[0].outside, made[1].outside }) };
     try both.outside.findNormals(gpa);

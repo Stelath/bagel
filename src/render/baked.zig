@@ -1,6 +1,7 @@
 //! The baked mesh format: one little-endian blob, written by the bake tool (tools/bake) and read by
 //! the engine, usually straight from `@embedFile`. A header, then vertices, indices, clusters, materials,
-//! texture records, texture data, voxel levels, bricks and voxel records, packed in that order with no gaps. No GPU code and no imports
+//! texture records, texture data, voxel levels, bricks, voxel records and, of a mesh that can be bent, what each vertex goes with,
+//! packed in that order with no gaps. No GPU code and no imports
 //! beyond std: the build makes this file its own module, so import it as `@import("baked")`, never by path.
 //!
 //! What a valid blob guarantees, because selection at run time relies on it:
@@ -14,6 +15,8 @@
 
 const std = @import("std");
 const builtin = @import("builtin");
+/// What moves a mesh of somebody, in a file of its own; it is here for the build's tools to share.
+pub const rigged = @import("rigged.zig");
 
 comptime {
     std.debug.assert(builtin.cpu.arch.endian() == .little);

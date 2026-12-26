@@ -14,7 +14,9 @@ pub const Instance = extern struct {
 /// Only objects changed since the last presented frame. High bit selects a plain draw set.
 pub const Motion = extern struct {
     key: u32,
-    padding: [3]u32 = @splat(0),
+    /// 1 for a mesh that is bent (bend.zig): how its vertices went lies beside them.
+    bent: u32 = 0,
+    padding: [2]u32 = @splat(0),
     current: Instance,
     previous: Instance,
 
@@ -24,7 +26,7 @@ pub const Motion = extern struct {
 };
 
 /// Runtime geometry adds a common attachment point to each connected leaf or twig. Of a mesh with hairs, which wind does not
-/// move, `pivot` says how many hairs lie about it (hairs.zig).
+/// move, `pivot` says how many hairs lie about it (hairs.zig), and of a bent one the way back too (bend.zig).
 /// The baked file format stays unchanged.
 pub const FoliageVertex = extern struct {
     position: [3]f32,
@@ -649,6 +651,12 @@ test "layouts match slangc's reflection" {
         defer marks.deinit();
         try expectLayout(@import("marks.zig").Square, marks.value, "square");
         try expectLayout(@import("marks.zig").Row, marks.value, "marks");
+        const bend = try parse("bend", format);
+        defer bend.deinit();
+        try expectLayout(@import("bend.zig").Uniform, bend.value, "bent");
+        const rig = try parse("rig", format);
+        defer rig.deinit();
+        try expectLayout(@import("bend.zig").Stance, rig.value, "stance");
         const canopy = try parse("canopy", format);
         defer canopy.deinit();
         try expectLayout(View, canopy.value, "view");

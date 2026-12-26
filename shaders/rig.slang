@@ -1,0 +1,100 @@
+// Moves the net that a person's mesh goes with (src/render/rigged.zig): by the shapes of the face, then by the joints. Out come
+// the moves shaders/bend.slang bends the mesh by, one for each of the net's points and after them the two eyes'.
+import shared;
+
+static const uint JOINTS = 64;
+static const uint LEFT_EYE = 6;
+
+struct Point {
+    float3 rest;
+    uint first; // of its deltas, which end where the next point's begin
+    uint2 beside; // points across it, 16 bits each: two one way and two the other
+    uint bones;
+    uint shares;
+};
+struct Delta {
+    uint shape_x; // the shape, and a half
+    uint yz;
+};
+struct Stance {
+    Move joints[JOINTS];
+    float4 shapes[18]; // four to each
+    float4 eyes[2]; // the middle, then how far the white is from there
+    uint4 count; // x the net's points
+};
+
+ConstantBuffer<Stance> stance;
+StructuredBuffer<Point> points;
+StructuredBuffer<Delta> deltas;
+RWStructuredBuffer<float4> shaped;
+RWStructuredBuffer<Move> moves;
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void cs_shape(uint3 id : SV_DispatchThreadID) {
+    if (id.x >= stance.count.x) return;
+    float3 rest = points[id.x].rest;
+    uint end = points[id.x + 1].first;
+    float4 eye = stance.eyes[distance(rest, stance.eyes[0].xyz) < distance(rest, stance.eyes[1].xyz) ? 0 : 1];
+    float3 at = rest;
+    float before = distance(rest, eye.xyz);
+    float far = before;
+    for (uint k = points[id.x].first; k < end; k++) {
+        Delta d = deltas[k];
+        uint shape = d.shape_x & 0xffff;
+        float much = stance.shapes[shape >> 2][shape & 3];
+        if (much == 0) continue;
+        float3 by = float3(f16tof32(d.shape_x >> 16), f16tof32(d.yz), f16tof32(d.yz >> 16));
+        at += much * by;
+        far += much * (distance(rest + by, eye.xyz) - before);
+    }
+    // A lid slides round the eye, where the straight way would go through it.
+    float slides = 1 - smoothstep(1.15, 1.4, before / eye.w);
+    float3 way = at - eye.xyz;
+    float now = max(length(way), 1e-4);
+    shaped[id.x] = float4(at + way * ((far - now) / now * slides), 0);
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void cs_move(uint3 id : SV_DispatchThreadID) {
+    uint count = stance.count.x;
+    if (id.x >= count + 2) return;
+    if (id.x >= count) {
+        moves[id.x] = stance.joints[LEFT_EYE + id.x - count];
+        return;
+    }
+    Point p = points[id.x];
+    Move j;
+    j.x = 0;
+    j.y = 0;
+    j.z = 0;
+    for (int k = 0; k < 4; k++) {
+        float share = float((p.shares >> (8 * k)) & 255) / 255;
+        if (share == 0) continue;
+        Move m = stance.joints[(p.bones >> (8 * k)) & 255];
+        j.x += share * m.x;
+        j.y += share * m.y;
+        j.z += share * m.z;
+    }
+    // How the skin about it is drawn out and turned: two ways along it, and out of it, where it stays as thick as it was.
+    uint l = p.beside.x & 0xffff, r = p.beside.x >> 16, d = p.beside.y & 0xffff, u = p.beside.y >> 16;
+    float3 a = points[r].rest - points[l].rest, b = points[u].rest - points[d].rest;
+    float3 a_now = shaped[r].xyz - shaped[l].xyz, b_now = shaped[u].xyz - shaped[d].xyz;
+    float3 c = cross(a, b), c_now = cross(a_now, b_now);
+    float area = dot(c, c);
+    float3 rows[3] = { float3(1, 0, 0), float3(0, 1, 0), float3(0, 0, 1) };
+    if (area > 1e-16) {
+        c_now *= sqrt(area / max(dot(c_now, c_now), 1e-20));
+        float3 to_a = cross(b, c) / area, to_b = cross(c, a) / area, to_c = c / area;
+        for (int i = 0; i < 3; i++) rows[i] = a_now[i] * to_a + b_now[i] * to_b + c_now[i] * to_c;
+    }
+    float3 now = shaped[id.x].xyz;
+    float3 shift = now - float3(dot(rows[0], p.rest), dot(rows[1], p.rest), dot(rows[2], p.rest));
+    float4 full[3] = { float4(rows[0], shift.x), float4(rows[1], shift.y), float4(rows[2], shift.z) };
+    Move o;
+    o.x = j.x.x * full[0] + j.x.y * full[1] + j.x.z * full[2] + float4(0, 0, 0, j.x.w);
+    o.y = j.y.x * full[0] + j.y.y * full[1] + j.y.z * full[2] + float4(0, 0, 0, j.y.w);
+    o.z = j.z.x * full[0] + j.z.y * full[1] + j.z.z * full[2] + float4(0, 0, 0, j.z.w);
+    moves[id.x] = o;
+}

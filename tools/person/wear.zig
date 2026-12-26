@@ -43,6 +43,7 @@ fn cut(gpa: std.mem.Allocator, all: Surface, context: anytype, within: fn (@Type
     s.points = try some(V, gpa, s.points, kept.items);
     s.regions = try some(@typeInfo(@TypeOf(s.regions)).pointer.child, gpa, s.regions, kept.items);
     if (s.moves.len > 0) s.moves = try some(pose.Move, gpa, s.moves, kept.items);
+    if (s.follows.len > 0) s.follows = try some(@import("material").Follow, gpa, s.follows, kept.items);
     s.normals = &.{};
     s.open = &.{};
     try s.findNormals(gpa);
@@ -306,10 +307,13 @@ fn turnedIn(gpa: std.mem.Allocator, from: Surface, thick: f32, count: u8) !Surfa
     try points.appendSlice(gpa, s.points);
     try quads.appendSlice(gpa, s.quads);
     try uvs.appendSlice(gpa, s.uvs);
+    var follows: std.ArrayList(@import("material").Follow) = .empty;
+    try follows.appendSlice(gpa, s.follows);
     const inside = try gpa.alloc(u32, s.points.len);
-    for (inside, ring, s.points, s.normals) |*to, r, p, n| if (r <= count) {
+    for (inside, ring, s.points, s.normals, 0..) |*to, r, p, n, i| if (r <= count) {
         to.* = @intCast(points.items.len);
         try points.append(gpa, p - n * splat(thick));
+        if (s.follows.len > 0) try follows.append(gpa, s.follows[i]);
     };
     var ways: std.AutoHashMapUnmanaged([2]u32, void) = .empty;
     for (s.quads) |q| for (0..4) |k| try ways.put(gpa, .{ q[k], q[(k + 1) % 4] }, {});
@@ -325,7 +329,7 @@ fn turnedIn(gpa: std.mem.Allocator, from: Surface, thick: f32, count: u8) !Surfa
             try uvs.append(gpa, .{ uv[(k + 1) % 4], uv[k], uv[k], uv[(k + 1) % 4] });
         }
     }
-    return .{ .points = points.items, .regions = &.{}, .quads = quads.items, .uvs = uvs.items };
+    return .{ .points = points.items, .regions = &.{}, .follows = follows.items, .quads = quads.items, .uvs = uvs.items };
 }
 
 /// What lies under a cloth, found by where it is.

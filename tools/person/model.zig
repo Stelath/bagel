@@ -132,6 +132,12 @@ pub const Body = struct {
     regions: []Region,
     eyes: [2]Eye,
     joints: []V = &.{},
+    /// Which of the head's own vertices each point is, and how much it goes with that instead of the body's neck.
+    from_head: []From = &.{},
+    /// How far the lids of each eye were opened, for the head's own vertices.
+    opened: [2][]V = @splat(&.{}),
+
+    pub const From = struct { vertex: u32 = 0, share: f32 = 0 };
 };
 
 /// How a body is built. Of `flesh` the first is his weight and the second his frame, a man's below 0 and a woman's above; people
@@ -220,6 +226,7 @@ pub fn shape(gpa: std.mem.Allocator, body: Npz, head: Npz, numbers: [head_number
         };
     }
     const faces = try gpa.alloc(V, head_vertices);
+    var opened: [2][]V = undefined;
     {
         const rest = try head.array(f32, "template_vertex_positions");
         const basis = try head.array(f32, "vertex_identity_basis");
@@ -229,9 +236,13 @@ pub fn shape(gpa: std.mem.Allocator, body: Npz, head: Npz, numbers: [head_number
         };
         // Of the ways the model has a face move, those that open and close each eye.
         const moves = try head.array(f32, "expression_basis");
-        for ([_][]const u8{ "left_eye_region_001", "right_eye_region_001" }) |name| {
+        for ([_][]const u8{ "left_eye_region_001", "right_eye_region_001" }, &opened) |name, *by| {
+            by.* = try gpa.alloc(V, head_vertices);
             const k = try head.row("expression_names", moves.len / (head_vertices * 3), name);
-            for (faces, 0..) |*p, i| p.* += splatted(open, moves[(k * head_vertices + i) * 3 ..][0..3].*);
+            for (faces, by.*, 0..) |*p, *d, i| {
+                d.* = splatted(open, moves[(k * head_vertices + i) * 3 ..][0..3].*);
+                p.* += d.*;
+            }
         }
     }
     const quads = std.mem.bytesAsSlice([4]u32, std.mem.sliceAsBytes(try body.array(i32, "quads")));
@@ -277,11 +288,14 @@ pub fn shape(gpa: std.mem.Allocator, body: Npz, head: Npz, numbers: [head_number
         };
         break :move sum / vec.splat(n);
     };
-    for (twin, points[0]) |j, *p| if (j != std.math.maxInt(u32)) {
-        p.* = vec.mix(p.*, faces[j] + lift, vec.smooth(0.085, 0.165, faces[j][1]));
+    const from_head = try gpa.alloc(Body.From, body_vertices);
+    @memset(from_head, .{});
+    for (twin, points[0], from_head) |j, *p, *from| if (j != std.math.maxInt(u32)) {
+        from.* = .{ .vertex = j, .share = vec.smooth(0.085, 0.165, faces[j][1]) };
+        p.* = vec.mix(p.*, faces[j] + lift, from.share);
     };
 
-    var out: Body = .{ .joints = joints_of_body[0], .points = points[0], .quads = undefined, .uvs = undefined, .regions = try gpa.alloc(Region, body_vertices), .eyes = undefined };
+    var out: Body = .{ .joints = joints_of_body[0], .from_head = from_head, .opened = opened, .points = points[0], .quads = undefined, .uvs = undefined, .regions = try gpa.alloc(Region, body_vertices), .eyes = undefined };
     for (regions, 0..) |name, r| for (try group(body, groups, count, name), out.regions) |w, *to| {
         to[r] = w;
     };

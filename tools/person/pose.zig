@@ -99,7 +99,7 @@ const joints = 64;
 const hips = 0;
 const spine = 1;
 const neck = 4;
-const head = 5;
+pub const head = 5;
 const shoulders = [2]usize{ 32, 8 };
 const legs = [2]usize{ 60, 56 };
 
@@ -115,6 +115,18 @@ pub const Skeleton = struct {
         if (s.parents.len != joints or rest.len != joints) return error.BadSkeleton;
         for (&s.rest, rest) |*j, r| j.* = r - V{ 0, floor, 0 };
         return s;
+    }
+
+    /// As the model stands.
+    pub fn standing(s: Skeleton) Skeleton {
+        var out = s;
+        out.places = s.rest;
+        return out;
+    }
+
+    /// Where a point that goes with joint `j` alone lies.
+    pub fn carried(s: Skeleton, j: usize, p: V) V {
+        return s.places[j] + on(s.turns[j], p - s.rest[j]);
     }
 
     /// Each hand as it stands: its wrist, then four joints for the thumb and each finger to its tip.
@@ -244,8 +256,8 @@ pub fn palm(hand: [21]V, across: V, ahead: V) V {
 /// In the hand as it stands: the middle of what it holds, the way that runs to the little finger, and the way the knuckles lie.
 const Fist = struct { at: V, along: V, ahead: V };
 
-/// How each of the body's points goes from standing into a pose, and the head as a whole.
-pub const Moves = struct { points: []Move, head: Move };
+/// How each of the body's points goes from standing into a pose, and the head as a whole; and the joints there.
+pub const Moves = struct { points: []Move, head: Move, stands: Skeleton };
 /// `glove` is how thick what his hands
 /// wear is.
 pub fn moves(gpa: std.mem.Allocator, body: model.Npz, standing: Skeleton, pose: Pose, glove: f32) !Moves {
@@ -320,7 +332,7 @@ pub fn moves(gpa: std.mem.Allocator, body: model.Npz, standing: Skeleton, pose: 
             to.* += w * v;
         };
     }
-    return .{ .points = points, .head = asMove(s.turns[head], s.places[head] - on(s.turns[head], s.rest[head])) };
+    return .{ .points = points, .head = asMove(s.turns[head], s.places[head] - on(s.turns[head], s.rest[head])), .stands = s };
 }
 
 fn asMove(t: Turn, shift: V) Move {

@@ -414,6 +414,25 @@ struct Vertex {
     float4 pivot;
 };
 
+/// Hairs in the way of light at `v` of a mesh with hairs (src/render/hairs.zig): `ISurface.among`'s.
+float4 hairsOf(Vertex v) {
+    uint2 h = asuint(v.pivot.xy);
+    return float4(f16tof32(h.x), f16tof32(h.x >> 16), f16tof32(h.y), f16tof32(h.y >> 16));
+}
+
+/// Of a vertex of a bent mesh (bend.slang): from where it is to where it was a frame before, in the mesh's space.
+float3 wayBack(Vertex v) {
+    uint2 h = asuint(v.pivot.zw);
+    return float3(f16tof32(h.x), f16tof32(h.x >> 16), f16tof32(h.y));
+}
+
+/// Where a point goes, as rows: a turn and then a shift.
+struct Move {
+    float4 x;
+    float4 y;
+    float4 z;
+};
+
 /// What selection reads of one cluster: the baked cluster's level-of-detail fields, then what the renderer computes
 /// from its triangles and material when the stream is built (`lod.Bounds`).
 struct Selectable {

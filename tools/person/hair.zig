@@ -84,10 +84,18 @@ pub const Grower = struct {
         return .{ .mesh = mesh, .look = look, .s = s, .near = try .init(mesh.gpa, s, used), .eyes = eyes, .luck = luck, .painted = painted };
     }
 
+    /// Has the vertices made next go with the skin nearest to `p`.
+    pub fn on(g: Grower, p: V) void {
+        if (g.s.follows.len > 0) if (g.near.vertex(p)) |i| {
+            g.mesh.follow = g.s.follows[i];
+        };
+    }
+
     /// A ribbon along `points`, `wide` at its root and `tip` of that at its end, coloured as the hair of the `kind` is.
     fn ribbon(g: Grower, kind: Kind, points: []const V, wide: f32, face: V, tip: f32) !void {
         const m = g.mesh;
         const first: u32 = @intCast(m.positions.items.len);
+        g.on(points[0]);
         // Whatever grows apart is painted on the skin too, and left out from afar.
         const part = if (kind == .head) "hair" else "brows";
         const from, const to = columns.get(kind);

@@ -54,7 +54,8 @@ const Grid = struct {
 };
 
 /// Sets `pivot` of the vertices of `out`, `m`'s own: hairs in the way of light from unit `w`, on average, are
-/// `pivot[3] + dot(pivot[0..3], w)`, none where that is below 0. Does nothing without hairs.
+/// `n[3] + dot(n[0..3], w)`, none where that is below 0, and `n` lies in the first half of `pivot`, packed; the other half is 0.
+/// Does nothing without hairs.
 pub fn shade(gpa: std.mem.Allocator, m: baked.Mesh, out: []shared.FoliageVertex) !void {
     var low: V = @splat(std.math.floatMax(f32));
     var high: V = -low;
@@ -118,10 +119,12 @@ pub fn shade(gpa: std.mem.Allocator, m: baked.Mesh, out: []shared.FoliageVertex)
     }
     for (m.vertices, out) |v, *o| {
         const cells, const shares = g.around(v.position);
-        o.pivot = @splat(0);
-        for (cells, shares) |c, s| for (&o.pivot, found[c]) |*p, f| {
+        var n: [4]f32 = @splat(0);
+        for (cells, shares) |c, s| for (&n, found[c]) |*p, f| {
             p.* += s * f;
         };
+        const halves: [4]f16 = @as(@Vector(4, f16), @floatCast(@as(@Vector(4, f32), n)));
+        o.pivot = @as([2]f32, @bitCast(halves)) ++ [2]f32{ 0, 0 };
     }
 }
 
@@ -180,8 +183,8 @@ test "hair is open to the side it ends on and shut to the other, deeper in the m
     material.finish.hair = 1;
     mesh.materials = (&material)[0..1];
     try shade(gpa, mesh, out);
-    const edge = out[3 * n].pivot;
-    const middle = out[3 * n + 1].pivot;
+    const edge: [4]f16 = @bitCast(out[3 * n].pivot[0..2].*);
+    const middle: [4]f16 = @bitCast(out[3 * n + 1].pivot[0..2].*);
     try std.testing.expect(edge[3] + edge[2] < 0.3 and edge[3] - edge[2] > 0.6);
     try std.testing.expect(middle[3] > edge[3] and @abs(middle[2]) < 0.3 * @abs(edge[2]));
 }

@@ -6,12 +6,15 @@ const model = @import("model.zig");
 const V = vec.V;
 const Region = model.Region;
 const Move = @import("pose.zig").Move;
+const Follow = @import("material").Follow;
 
 pub const Surface = struct {
     points: []V,
     regions: []Region,
     /// Where each point goes from standing, if they pose (pose.zig).
     moves: []Move = &.{},
+    /// The points of the model's own net that each goes with as the game runs (rig.zig).
+    follows: []Follow = &.{},
     normals: []V = &.{},
     /// Of the sky over each point, the share that nothing near it shuts out (folds.zig).
     open: []f32 = &.{},
@@ -71,7 +74,16 @@ pub const Surface = struct {
                 uvs[i * 4 + k] = .{ uv[k], middleOf(uv[k], uv[(k + 1) % 4]), centre, middleOf(uv[k], uv[(k + 3) % 4]) };
             }
         }
-        return .{ .points = points, .regions = try between(Region, gpa, s.regions, s.quads, edges.keys()), .moves = try between(Move, gpa, s.moves, s.quads, edges.keys()), .quads = quads, .uvs = uvs };
+        return .{ .points = points, .regions = try between(Region, gpa, s.regions, s.quads, edges.keys()), .moves = try between(Move, gpa, s.moves, s.quads, edges.keys()), .follows = try mean(gpa, s.follows, s.quads, edges.keys()), .quads = quads, .uvs = uvs };
+    }
+
+    fn mean(gpa: std.mem.Allocator, rows: []const Follow, quads: []const [4]u32, edges: []const [2]u32) ![]Follow {
+        if (rows.len == 0) return &.{};
+        const out = try gpa.alloc(Follow, rows.len + quads.len + edges.len);
+        @memcpy(out[0..rows.len], rows);
+        for (quads, out[rows.len..][0..quads.len]) |q, *to| to.* = .mean(&.{ rows[q[0]], rows[q[1]], rows[q[2]], rows[q[3]] });
+        for (edges, out[rows.len + quads.len ..]) |e, *to| to.* = .mean(&.{ rows[e[0]], rows[e[1]] });
+        return out;
     }
 
     /// What the points have, with that of the quads' middles and the edges' after it.

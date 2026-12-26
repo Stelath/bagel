@@ -6,11 +6,12 @@ They stand, or hold one pose, in a shirt or in a jacket, trousers, gloves and sh
 
 ## Fetch the model
 
-The shapes come from Google's GNM v4, under the Apache 2.0 licence. It is not in this repository. Put four files in a folder of your own:
+The shapes come from Google's GNM v4, under the Apache 2.0 licence. It is not in this repository. Put five files in a folder of your own:
 
 | File | From |
 | --- | --- |
 | `gnm-v4/gnm_body.npz`, `gnm-v4/gnm_head.npz` | [huggingface.co/google/gnm-v4](https://huggingface.co/google/gnm-v4) |
+| `gnm-openxr/gnm_openxr_head.npz` | the same, in `v4_0/` |
 | `gnm-sampler/identity_decoder_model.npz` | [github.com/google/GNM](https://github.com/google/GNM), in `gnm/shape/data/semantic_sampler` |
 | `gnm-sampler/LICENSE` | the same repository |
 

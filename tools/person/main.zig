@@ -46,7 +46,9 @@ pub fn main(init: std.process.Init) !void {
     const skeleton: person.pose.Skeleton = try .read(whole, body.joints, floor);
     const posed: ?person.pose.Moves = if (look.pose) |p| try person.pose.moves(gpa, whole, skeleton, p, if (look.wears.gloves != null) person.wear.glove_thickness else 0) else null;
 
-    const bare: Surface = .{ .points = body.points, .regions = body.regions, .moves = if (posed) |p| p.points else &.{}, .quads = body.quads, .uvs = body.uvs };
+    const follows = try gpa.alloc(material.Follow, body.points.len);
+    for (follows, 0..) |*f, i| f.* = .whole(i);
+    const bare: Surface = .{ .points = body.points, .follows = follows, .regions = body.regions, .moves = if (posed) |p| p.points else &.{}, .quads = body.quads, .uvs = body.uvs };
     const coarse = try bare.finer(gpa);
     var all = try coarse.finer(gpa);
     var rims: [2][]V = undefined;
@@ -78,8 +80,11 @@ pub fn main(init: std.process.Init) !void {
     if (look.shows != .body) {
         try add(&mesh, "face", face);
         const from_here = mesh.positions.items.len;
-        for (body.eyes, rims, [_]f32{ 1, -1 }) |e, rim, side| {
+        const grower: person.hair.Grower = try .init(&mesh, look, face, eyes, luck);
+        for (body.eyes, rims, [_]f32{ 1, -1 }, 0..) |e, rim, side, which| {
+            mesh.follow = .whole(person.model.body_vertices + which);
             try person.eye.build(&mesh, "eyes", e, -0.03 * side, side);
+            const from_lids = mesh.positions.items.len;
             try person.eye.tears(gpa, &mesh, "eyes", rim, side);
             var inmost = rim[0];
             for (rim) |p| {
@@ -87,8 +92,11 @@ pub fn main(init: std.process.Init) !void {
             }
             // The lower lip's red.
             try person.eye.corner(&mesh, "face", inmost + V{ 0.0022 * side, 0.0001, -0.0008 }, .{ 0.5, 0.534 });
+            for (mesh.positions.items[from_lids..], mesh.follows.items[from_lids..]) |p, *f| {
+                grower.on(p);
+                f.* = mesh.follow.?;
+            }
         }
-        const grower: person.hair.Grower = try .init(&mesh, look, face, eyes, luck);
         try grower.head();
         face.hairs = try grower.cover();
         for (rims, body.eyes) |rim, e| try grower.lashes(e, rim);
@@ -114,6 +122,8 @@ pub fn main(init: std.process.Init) !void {
         if (look.wears.gloves) |g| try add(&mesh, "gloves", try person.wear.gloves(gpa, coarse, limbs, hands, g));
     }
     try mesh.write(io, to, "person", &.{ "hair", "brows", "jacket", "trousers" });
+    const rig = try person.rig.make(gpa, whole, try .read(gpa, io, from, "gnm-openxr/gnm_openxr_head.npz"), body, if (posed) |p| p.stands else skeleton.standing(), if (posed) |p| p.points else null);
+    try to.writeFile(io, .{ .sub_path = "person.rig", .data = try rig.write(gpa) });
 
     const Painter = person.skin.Painter;
     try write(gpa, io, to, "face", try person.surface.paint(gpa, face, if (look.shows == .body) 8 else texels, Painter{ .look = look, .eyes = eyes, .head = true }), skin);
@@ -151,6 +161,7 @@ fn add(m: *material.Mesh, name: []const u8, s: Surface) !void {
         var v: [4]u32 = undefined;
         for (&v, q, uv) |*to, i, t| {
             const got = try seen.getOrPut(m.gpa, .{ .i = i, .uv = @bitCast(t) });
+            if (s.follows.len > 0) m.follow = s.follows[i];
             if (!got.found_existing) got.value_ptr.* = if (s.moves.len > 0) try m.vertex(person.pose.moved(s.moves[i], s.points[i]), person.pose.turned(s.moves[i], s.normals[i]), t) else try m.vertex(s.points[i], s.normals[i], t);
             to.* = got.value_ptr.*;
         }

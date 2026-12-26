@@ -15,6 +15,7 @@ pub const eye = @import("eye.zig");
 pub const hair = @import("hair.zig");
 pub const folds = @import("folds.zig");
 pub const pose = @import("pose.zig");
+pub const rig = @import("rig.zig");
 pub const wear = @import("wear.zig");
 pub const shoe = @import("shoe.zig");
 
@@ -101,5 +102,5 @@ pub const Look = struct {
 };
 
 test {
-    _ = .{ vec, model, surface, skin, eye, hair, folds, pose, wear, shoe };
+    _ = .{ vec, model, surface, skin, eye, hair, folds, pose, rig, wear, shoe };
 }
