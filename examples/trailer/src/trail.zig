@@ -1,0 +1,39 @@
+//! The ground of the trail through the wood, for the game to stand things on and for the build to make a mesh of
+//! (trail_floor.zig). Metres; the trail goes along -z from the origin.
+
+/// The mesh reaches this far to either side of the trail, and along it from `begin` to `end`.
+pub const wide = 38;
+pub const begin = 8;
+pub const end = -80;
+
+/// Where the middle of the trail is.
+pub fn aside(z: f32) f32 {
+    return 0.16 * @sin(z / 6.5);
+}
+
+/// Metres from the middle of the trail.
+pub fn off(x: f32, z: f32) f32 {
+    return @abs(x - aside(z));
+}
+
+pub fn height(x: f32, z: f32) f32 {
+    const d = off(x, z);
+    const rough = 0.03 * bumps(9 * x, 9 * z) + 0.06 * bumps(2.3 * x, 2.3 * z) + 0.2 * bumps(0.5 * x, 0.5 * z);
+    // It climbs a little, on a dam that falls away to the left.
+    return -0.015 * z + 0.11 * smooth(0.4, 1.2, d) + rough * smooth(0.2, 1.8, d) + 0.01 * bumps(5 * x, 5 * z) - 8 * smooth(3, 24, -x);
+}
+
+/// The trodden earth: a little above the rest in the middle, under it to the sides, with a frayed edge between.
+pub fn trodden(x: f32, z: f32) f32 {
+    return height(x, z) + 0.012 - 0.09 * smooth(0.42, 0.78, off(x, z) + 0.1 * bumps(7 * x, 7 * z) + 0.05 * bumps(31 * x, 31 * z));
+}
+
+/// Within 1 of 0, a bump about every 6.
+fn bumps(x: f32, z: f32) f32 {
+    return 0.5 * (@sin(x + 1.3 * @sin(0.7 * z + 1)) + @sin(0.83 * z + 1.1 * @sin(0.9 * x + 2)));
+}
+
+pub fn smooth(a: f32, b: f32, x: f32) f32 {
+    const t = @min(@max((x - a) / (b - a), 0), 1);
+    return t * t * (3 - 2 * t);
+}

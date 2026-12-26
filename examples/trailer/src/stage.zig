@@ -229,8 +229,17 @@ pub const Stage = struct {
 
     /// A model of the assets, given once to the engine however many shots in a row have it; null without it.
     pub fn model(s: *Stage, name: []const u8) !?bagel.MeshId {
+        return s.load(name, null);
+    }
+
+    /// The same for something small that lies or grows about by the thousand, left out where it is under `minimum_px` tall.
+    pub fn detail(s: *Stage, name: []const u8, minimum_px: f32) !?bagel.MeshId {
+        return s.load(name, minimum_px);
+    }
+
+    fn load(s: *Stage, name: []const u8, minimum_px: ?f32) !?bagel.MeshId {
         const known = try models.getOrPut(std.heap.page_allocator, name);
-        if (!known.found_existing) known.value_ptr.id = s.app.addBakedMesh(name) catch |e| if (e == error.FileNotFound) null else return e;
+        if (!known.found_existing) known.value_ptr.id = (if (minimum_px) |px| s.app.addDetailMesh(name, .{ .minimum_px = px }) else s.app.addBakedMesh(name)) catch |e| if (e == error.FileNotFound) null else return e;
         known.value_ptr.user = s.number;
         return known.value_ptr.id;
     }

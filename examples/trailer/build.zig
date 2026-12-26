@@ -13,6 +13,15 @@ pub fn build(b: *std.Build) void {
         meshes.append(b.allocator, .{ .name = b.fmt("glow_rod_{d}", .{i}), .source = rod }) catch @panic("OOM");
     }
 
+    // The wood of the dog's trail: its ground, and what grows on it by the recipes of examples/plants.
+    var floor = bagel.makePlant(b, "trail_floor", b.path("src/trail_floor.zig"), .{});
+    floor.materials = b.allocator.dupe(bagel.MeshSource.MaterialUse, &.{
+        .{ .material = "floor", .textures = bagel.makeMaterial(b, b.path("../materials/materials/forest_floor.zig"), 2048) },
+        .{ .material = "path", .textures = bagel.makeMaterial(b, b.path("../squirrel/materials/humus.zig"), 2048) },
+    }) catch @panic("OOM");
+    meshes.append(b.allocator, floor) catch @panic("OOM");
+    for (wood) |w| meshes.append(b.allocator, bagel.makePlant(b, w[0], b.path(b.fmt("../plants/plants/{s}.zig", .{w[1]})), w[2])) catch @panic("OOM");
+
     // Every model the scripts in assets/ have made, by its file's name.
     if (assets) |root| {
         const folder = b.pathJoin(&.{ root, "made" });
@@ -64,6 +73,25 @@ pub fn build(b: *std.Build) void {
     const camera = b.createModule(.{ .root_source_file = b.path("src/camera.zig"), .target = b.graph.host, .imports = &.{.{ .name = "bagel", .module = vectors }} });
     b.step("test", "Test the film's camera and sun").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = camera })).step);
 }
+
+/// What grows in the wood: its name, its recipe and how it does.
+const wood = [_]struct { []const u8, []const u8, bagel.Life }{
+    .{ "pole_old", "pole", .{ .age = 1.5 } },
+    .{ "pole", "pole", .{} },
+    .{ "pole_other", "pole", .{ .seed = 2, .age = 1.15 } },
+    .{ "pole_thin", "pole", .{ .seed = 3, .age = 0.5 } },
+    .{ "snag", "snag", .{ .age = 0.6 } },
+    .{ "stump", "snag", .{ .seed = 2, .age = 2, .wilt = 0.6 } },
+    .{ "log", "log", .{ .wilt = 0.7 } },
+    .{ "brush", "hazel", .{ .wilt = 1 } },
+    .{ "brush_other", "hazel", .{ .seed = 2, .age = 0.7, .wilt = 0.9 } },
+    .{ "fern", "fern", .{ .wilt = 0.35 } },
+    .{ "fern_dead", "fern", .{ .seed = 2, .wilt = 0.95 } },
+    .{ "archangel", "archangel", .{ .wilt = 0.08 } },
+    .{ "archangel_pale", "archangel", .{ .seed = 2, .age = 1.2, .wilt = 0.45 } },
+    .{ "sticks", "sticks", .{} },
+    .{ "litter", "litter", .{} },
+};
 
 /// Models used as they come, where the assets' folder has them.
 const Scan = struct { name: []const u8, folder: []const u8, file: []const u8, node: ?[]const u8 = null, leaves: []const u8 = "", twigs: []const u8 = "", mask: ?[]const u8 = null, budget: ?u32 = null };
