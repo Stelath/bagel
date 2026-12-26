@@ -40,21 +40,21 @@ pub fn make(m: material.Maker) !material.Surface {
     for (out.height, joints.inside, broken, rough) |*h, in, b, r| h.* -= 0.006 * (1 - smooth(0.001, 0.010, in + 0.0015 * r)) * b;
     const open = try m.openness(out.height, 0.02);
     for (out.color, out.roughness, broken, edge, rust, skin, streak, grain, speck, open) |*c, *q, b, e, u, k, s, g, p, o| {
-        const sound = mix(.{ 0.044, 0.028, 0.019 }, .{ 0.060, 0.031, 0.017 }, smooth(-0.8, 1.4, u + 0.5 * s));
-        const fresh = mix(.{ 0.028, 0.014, 0.008 }, .{ 0.068, 0.028, 0.011 }, smooth(-0.6, 1.5, 0.8 * u + 0.7 * s));
+        const sound = mix(.{ 0.044, 0.027, 0.0215 }, .{ 0.062, 0.030, 0.0195 }, smooth(-0.8, 1.4, u + 0.5 * s));
+        const fresh = mix(.{ 0.028, 0.0145, 0.0105 }, .{ 0.066, 0.026, 0.0130 }, smooth(-0.6, 1.5, 0.8 * u + 0.7 * s));
         c.* = mix(sound, fresh, 0.85 * b);
         // A dark skin of manganese where water sat.
-        c.* = mix(c.*, .{ 0.021, 0.016, 0.012 }, 0.75 * smooth(0.1, 1.1, k + 0.35 * s));
-        c.* = mix(c.*, .{ 0.088, 0.036, 0.013 }, 0.40 * smooth(1.1, 2.1, u + 0.5 * s + 0.25 * g));
+        c.* = mix(c.*, .{ 0.0225, 0.0165, 0.0155 }, 0.75 * smooth(0.1, 1.1, k + 0.35 * s));
+        c.* = mix(c.*, .{ 0.086, 0.034, 0.0140 }, 0.36 * smooth(1.1, 2.1, u + 0.5 * s + 0.25 * g));
         c.* = shade(c.*, (1 + 0.13 * g + 0.12 * p + 0.10 * s) * (1 + 0.25 * e));
         c.* = shade(c.*, 0.30 + 0.70 * smooth(0.30, 0.95, o));
         q.* = 0.80 + 0.05 * k;
     }
 
-    const shelter = try m.noise(.{ .size = .{ 0.28, 0.12 }, .seed = 13, .octaves = 5, .gain = 0.7 });
+    const shelter = try m.noise(.{ .size = .{ 0.55, 0.13 }, .seed = 13, .octaves = 6, .gain = 0.72 });
     const where = try m.field();
-    for (where, broken, wide, shelter, open) |*w, b, a, s, o| w.* = std.math.clamp((0.17 + 0.36 * b + 0.08 * a + 0.18 * s) * smooth(0.10, 0.75, o), 0.045, 0.85);
-    try m.crumbs(out, .{ .where = where, .heap = 0.055, .colors = .{ .{ 0.120, 0.112, 0.080 }, .{ 0.290, 0.282, 0.222 } }, .seed = 20 });
+    for (where, broken, wide, shelter, open) |*w, b, a, s, o| w.* = std.math.clamp((0.07 + 0.30 * b + 0.06 * a + 0.20 * s) * smooth(0.10, 0.75, o), 0.03, 0.72);
+    try m.crumbs(out, .{ .where = where, .heap = 0.045, .large = 0.0095, .colors = .{ .{ 0.120, 0.112, 0.080 }, .{ 0.290, 0.282, 0.222 } }, .seed = 20 });
     for (where, rust, skin) |*w, u, k| w.* = 0.10 * smooth(0.6, 1.8, 0.7 * u - 0.7 * k);
     try m.crumbs(out, .{ .where = where, .heap = 0.03, .large = 0.007, .rise = 0.001, .colors = .{ .{ 0.17, 0.115, 0.070 }, .{ 0.31, 0.225, 0.140 } }, .seed = 40 });
 

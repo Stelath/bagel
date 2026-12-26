@@ -7,5 +7,5 @@ pub const size = rock.size;
 pub const finish = rock.finish;
 
 pub fn make(m: material.Maker) !material.Surface {
-    return rock.grown(m, .{ .black = 3, .brown = 0.35, .ash = 0.45, .green = 0.6, .rings = 0.5, .gold = 0.3 });
+    return rock.grown(m, .{ .black = 4, .brown = 0.35, .ash = 0.22, .green = 0.6, .rings = 0.35, .gold = 0.3 });
 }

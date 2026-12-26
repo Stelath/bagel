@@ -61,7 +61,7 @@ pub const Range = struct {
 
 const Rock = enum { granite, sandstone, limestone, slate, greenstone, quartzite, red };
 /// What each has of its own: its rock, two colours and a tone, and a number to turn its grain by.
-const Stone = struct { rock: Rock, light: Color, dark: Color, tone: f32, way: space.V, vein: f32, stain: f32, long: f32 };
+pub const Stone = struct { rock: Rock, light: Color, dark: Color, tone: f32, way: space.V, vein: f32, stain: f32, long: f32 };
 
 /// Drops stones on a surface, one range after another.
 pub fn stones(m: material.Maker, out: material.Surface, ranges: []const Range, seed: u32) !void {
@@ -72,22 +72,10 @@ pub fn stones(m: material.Maker, out: material.Surface, ranges: []const Range, s
     for (ranges) |s| for (0..s.count) |_| {
         const at = [2]f32{ r.float(f32) * m.size[0], r.float(f32) * m.size[1] };
         if (s.where) |w| if (m.sample(w, .{ at[0] / m.size[0], at[1] / m.size[1] }) < r.float(f32)) continue;
-        // Many small ones to a large one.
-        const long = s.long[0] * std.math.pow(f32, s.long[1] / s.long[0], std.math.pow(f32, r.float(f32), 1.6));
-        const wide = 0.62 + 0.33 * r.float(f32);
-        const rock = pick(r);
-        const flat: f32 = if (rock == .slate) 0.30 else 0.50;
-        const half = 0.5 * long;
-        const round = r.float(f32);
-        if (try pile.stone(.{
-            .half = .{ half, half * wide, half * wide * (flat + 0.35 * r.float(f32)) },
-            .worn = s.worn[0] + (s.worn[1] - s.worn[0]) * round,
-            .lumps = if (long > 0.008) 0.03 + 0.11 * r.float(f32) * (1.2 - round) else 0,
-            .lump = @max(0.45 * long, 0.004),
-            .octaves = if (long > 0.03) 5 else if (long > 0.012) 3 else 1,
-            .seed = r.int(u32),
-        }, .{ .at = at, .turn = std.math.tau * r.float(f32), .roam = 0.8 * long, .tries = if (long > 0.006) 5 else 2, .sunk = s.sunk * (0.7 + 0.6 * r.float(f32)), .perch = s.perch }) == null) continue;
-        try all.append(m.gpa, describe(r, rock, long));
+        const one = form(r, s);
+        const long = one[1].long;
+        if (try pile.stone(one[0], .{ .at = at, .turn = std.math.tau * r.float(f32), .roam = 0.8 * long, .tries = if (long > 0.006) 5 else 2, .sunk = s.sunk * (0.7 + 0.6 * r.float(f32)), .perch = s.perch }) == null) continue;
+        try all.append(m.gpa, one[1]);
     };
     for (pile.piece, pile.on, out.height, out.color, out.roughness) |id, on, *h, *c, *rough| {
         if (id == material.Pile.none) continue;
@@ -96,6 +84,25 @@ pub fn stones(m: material.Maker, out: material.Surface, ranges: []const Range, s
         rough.* = look.roughness;
         h.* += look.height;
     }
+}
+
+/// One stone of a range: its shape and its rock.
+pub fn form(r: std.Random, s: Range) struct { material.Body, Stone } {
+    // Many small ones to a large one.
+    const long = s.long[0] * std.math.pow(f32, s.long[1] / s.long[0], std.math.pow(f32, r.float(f32), 1.6));
+    const wide = 0.62 + 0.33 * r.float(f32);
+    const rock = pick(r);
+    const flat: f32 = if (rock == .slate) 0.30 else 0.50;
+    const half = 0.5 * long;
+    const round = r.float(f32);
+    return .{ .{
+        .half = .{ half, half * wide, half * wide * (flat + 0.35 * r.float(f32)) },
+        .worn = s.worn[0] + (s.worn[1] - s.worn[0]) * round,
+        .lumps = if (long > 0.008) 0.04 + 0.17 * r.float(f32) * (1.2 - round) else 0,
+        .lump = @max(0.38 * long, 0.004),
+        .octaves = if (long > 0.03) 5 else if (long > 0.012) 3 else 1,
+        .seed = r.int(u32),
+    }, describe(r, rock, long) };
 }
 
 fn pick(r: std.Random) Rock {
@@ -132,7 +139,7 @@ fn describe(r: std.Random, rock: Rock, long: f32) Stone {
 const Look = struct { color: Color, roughness: f32, height: f32 };
 
 /// What a stone looks like `on` metres from its middle.
-fn paint(s: Stone, on: space.V, id: u32) Look {
+pub fn paint(s: Stone, on: space.V, id: u32) Look {
     const q = on + space.splat(@as(f32, @floatFromInt(id % 4096)) * 0.173);
     // Its grains, half a millimetre and one across, what they bunch into, and its larger parts.
     const speck = 0.6 * space.noise(q * space.splat(2300), 20) + 0.6 * space.noise(q * space.splat(1100), 21);
@@ -142,8 +149,13 @@ fn paint(s: Stone, on: space.V, id: u32) Look {
     var c: Color = undefined;
     var rough: f32 = 0.80;
     // It is worn as a field of small pits, deeper on a coarse stone.
-    const coarse = 0.4 + 1.2 * @mod(s.stain * 13, 1);
-    var high: f32 = coarse * (0.00004 * speck + 0.00009 * fine + 0.00008 * mid) - 0.0004 * coarse * smooth(0.55, 1.0, space.noise(q * space.splat(210), 32)) * smooth(-0.1, 0.6, slow);
+    const dense: f32 = switch (s.rock) {
+        .slate, .greenstone => 0.35,
+        .limestone, .quartzite => 0.6,
+        else => 1,
+    };
+    const coarse = dense * (0.5 + 1.1 * @mod(s.stain * 13, 1));
+    var high: f32 = coarse * (0.00006 * speck + 0.00020 * fine + 0.00022 * mid) - 0.0004 * coarse * smooth(0.55, 1.0, space.noise(q * space.splat(210), 32)) * smooth(-0.1, 0.6, slow);
     switch (s.rock) {
         .granite => {
             // Crystals two or three millimetres across: feldspar, grey quartz and black mica.
@@ -184,12 +196,15 @@ fn paint(s: Stone, on: space.V, id: u32) Look {
     c = mix(c, .{ 0.50, 0.47, 0.41 }, 0.85 * vein);
     high += 0.0002 * vein;
     // A crack or two in one of three, dark with dirt.
-    if (@mod(s.stain * 31, 1) < 0.33) {
-        const along = space.noise(q * space.splat(1.1 / s.long), 33) + 0.05 * mid;
-        const crack = smooth(0.030, 0.0, @abs(along)) * smooth(0.0, 0.35, space.noise(q * space.splat(2.0 / s.long), 34));
-        c = shade(c, 1 - 0.55 * crack);
+    if (@mod(s.stain * 31, 1) < 0.30) {
+        const across = space.unit(space.cross(s.way, .{ 0.31, 0.83, 0.47 }));
+        const along = space.dot(on, across) / s.long + 0.10 * (s.stain - 0.5) + 0.05 * slow + 0.006 * mid;
+        const crack = smooth(0.012, 0.0, @abs(along)) * smooth(-0.1, 0.35, space.noise(q * space.splat(1.6 / s.long), 34));
+        c = shade(c, 1 - 0.6 * crack);
         high -= 0.005 * s.long * crack;
     }
+    // Dirt stays in the pits, and what stands out is rubbed pale.
+    c = shade(c, 1 + dense * std.math.clamp(0.07 * fine + 0.08 * mid, -0.3, 0.3));
     // Iron that seeped in, a darker skin where it lay under water, and knocks that show the fresh stone.
     c = mix(c, c * Color{ 1.10, 0.68, 0.36 }, 0.8 * smooth(0.35, 1.2, slow + 0.25 * fine + 1.6 * (s.stain - 0.62)));
     c = shade(c, s.tone * (1 - 0.30 * smooth(0.1, 1.1, space.layers(q * space.splat(2.6 / s.long), 30, 4) + 0.5 * (s.stain - 0.5))));

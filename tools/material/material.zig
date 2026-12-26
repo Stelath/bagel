@@ -45,6 +45,8 @@ pub const Mesh = @import("mesh.zig").Mesh;
 pub const Pile = @import("pile.zig").Pile;
 pub const Body = @import("pile.zig").Body;
 pub const Fall = @import("pile.zig").Fall;
+pub const Solid = @import("pile.zig").Solid;
+pub const unrolled = @import("pile.zig").unrolled;
 /// A clear coat, fuzz, light under the surface or of its own: what lies on a material besides its textures.
 pub const Finish = @import("baked").Finish;
 

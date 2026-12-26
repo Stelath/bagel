@@ -97,5 +97,11 @@ fn write(gpa: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, s: Shape, m: mater
         _ = try mesh.vertex(point + normal * @as(V, @splat(high)), normal, uv);
     };
     for (0..up) |y| for (0..across) |x| try mesh.cell("shown", 0, across, @intCast(x), @intCast(y));
+    // What lies on it as shapes of its own, on each tile of the patch.
+    if (@hasDecl(recipe, "strew") and std.mem.eql(u8, s.name, "ground")) {
+        const x = m.size[0];
+        const z = m.size[1];
+        try recipe.strew(m, height, &mesh, &.{ .{ -1.2, -mean, 1.2 - z }, .{ x - 1.2, -mean, 1.2 - z }, .{ -1.2, -mean, 1.2 - 2 * z }, .{ x - 1.2, -mean, 1.2 - 2 * z } }, 1.2);
+    }
     try mesh.write(io, dir, s.name, &.{});
 }

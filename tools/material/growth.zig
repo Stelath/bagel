@@ -64,17 +64,21 @@ pub fn crust(made: Maker, on: Surface, c: Crust) !void {
     for (patch.inside, patch.id, patch.half, kept, across, fine, lump, grains.inside, grains.id, 0..) |inside, id, half, left, a, f, l, in, own, i| {
         const cover = smooth(-0.0004, 0.0006, inside) * smooth(-0.04, 0.04, left);
         if (cover == 0) continue;
-        // Not every one is growing at its rim.
-        const rim = @max(smooth(c.edge, 0.3 * c.edge, inside) * smooth(0.15, 0.85, @mod(id * 17, 1) + 0.25 * a), 0.7 * smooth(0.16, 0.07, left));
+        // Not every one is growing at its rim, nor all round it: here a hair's breadth, there a broad pale seam.
+        const grows = @mod(id * 17, 1) + 0.35 * a + 0.12 * l;
+        const wide = c.edge * (0.35 + 2.1 * smooth(0.1, 1.3, grows));
+        const rim = @max(smooth(wide, 0.2 * wide, inside) * smooth(0.05, 1.1, grows), 0.6 * smooth(0.16, 0.07, left));
+        // The old middle is thick and has dried into pieces.
+        const old = smooth(0.12, 0.8, inside / half);
+        const split = c.split * (0.55 + 1.3 * old);
         const piece = smooth(0, 0.35, in);
         // It grows outwards year by year, which leaves faint rings.
         const ring = 0.10 * @sin(std.math.tau * inside / (0.0045 + 0.004 * id)) * smooth(0.02, 0.004, inside);
         var color = shade(mix(c.colors[0], c.colors[1], 0.15 + 0.7 * id + 0.12 * a + 0.10 * f), 1 + ring);
         color = mix(color, c.rim, 0.85 * rim);
-        color = shade(color, (1 + 0.10 * f + c.split * (0.7 * (own - 0.5) + 0.35 * l)) * (1 - 1.4 * c.split * (1 - piece) * (1 - rim)));
-        // Thickest near the rim, where it is young.
-        const body = (0.55 + 0.45 * smooth(1, 0, inside / half)) * smooth(0, 1, inside / c.edge);
-        const grainy = c.split * (0.6 * piece * (0.3 + own) + 0.35 * std.math.clamp(l, -1.5, 1.5));
+        color = shade(color, (1 + 0.10 * f + split * (0.7 * (own - 0.5) + 0.35 * l)) * (1 - @min(0.85, 1.4 * split * (1 - piece) * (1 - rim))));
+        const body = (0.5 + 0.7 * old + 0.25 * rim) * smooth(0, 1, inside / wide);
+        const grainy = split * (0.6 * piece * (0.3 + own) + 0.35 * std.math.clamp(l, -1.5, 1.5));
         on.height[i] += cover * c.rise * (body + grainy);
         on.color[i] = mix(on.color[i], color, 0.96 * cover);
         on.roughness[i] = kit.lerp(on.roughness[i], 0.93, cover);

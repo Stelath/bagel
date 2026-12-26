@@ -24,7 +24,67 @@ pub const Body = struct {
     /// The most it leans of itself, in radians.
     lean: f32 = 0.25,
     seed: u32,
+
+    fn shift(b: Body) V {
+        return splat(@as(f32, @floatFromInt(b.seed % 977)) * 1.37);
+    }
 };
+
+/// A body whole, its underside too, for one that lies free: the pile's own surface has one height for each place.
+pub const Solid = struct {
+    body: Body,
+    cut: Cut,
+
+    pub fn init(b: Body) Solid {
+        return .{ .body = b, .cut = .init(b, .{}) };
+    }
+
+    /// The point of its face that lies `way` from its middle, in metres along its own axes.
+    pub fn at(s: Solid, way: V) V {
+        const b = s.body;
+        const on = way * splat(s.cut.out(way));
+        if (b.lumps == 0) return on;
+        return on + space.unit(way) * splat(b.lumps * b.half[2] * space.layers(on * splat(1 / b.lump) + b.shift(), 13, b.octaves));
+    }
+
+    /// Adds it to a mesh as it lies, moved by `by`, all of it unrolled on the square `cell` of the image: its left, its top and its
+    /// side. `across` squares of triangles to a side, an even number.
+    pub fn raise(s: Solid, mesh: *Mesh, part: []const u8, lie: Lie, by: V, cell: [3]f32, across: u32) !void {
+        const first: u32 = @intCast(mesh.positions.items.len);
+        const n: f32 = @floatFromInt(across);
+        for (0..across + 1) |y| for (0..across + 1) |x| {
+            const fx = (2 * @as(f32, @floatFromInt(x)) - n) / n;
+            const fy = (2 * @as(f32, @floatFromInt(y)) - n) / n;
+            const way = unrolled(fx, fy);
+            const a = space.unit(space.cross(way, if (@abs(way[2]) < 0.7) V{ 0, 0, 1 } else V{ 1, 0, 0 }));
+            const b = space.cross(way, a);
+            const step = splat(1.5 / n);
+            const normal = space.cross(s.at(space.unit(way + a * step)) - s.at(space.unit(way - a * step)), s.at(space.unit(way + b * step)) - s.at(space.unit(way - b * step)));
+            _ = try mesh.vertex(upright(lie.turn.out(s.at(way)) + lie.at) + by, upright(lie.turn.out(normal)), .{ cell[0] + 0.5 * (fx + 1) * cell[2], cell[1] + 0.5 * (fy + 1) * cell[2] });
+        };
+        for (0..across) |y| for (0..across) |x| {
+            const a = first + @as(u32, @intCast(y * (across + 1) + x));
+            const b = a + across + 1;
+            // Cut along the image's folds, never over them: that would leave a fin.
+            const down = (2 * x < across) == (2 * y < across);
+            try mesh.triangle(part, if (down) .{ a, b, a + 1 } else .{ a, b + 1, a + 1 });
+            try mesh.triangle(part, if (down) .{ a + 1, b, b + 1 } else .{ a, b, b + 1 });
+        };
+    }
+};
+
+/// The tile's across, down and up as a mesh has them, whose y is up.
+fn upright(p: V) V {
+    return .{ p[0], p[2], p[1] };
+}
+
+/// The way from a body's middle that `x` and `y`, -1 to 1, of its image show: its top in the middle, its underside at the corners.
+/// The two halves of each edge are one, to the bit.
+pub fn unrolled(x: f32, y: f32) V {
+    const z = 1 - @abs(x) - @abs(y);
+    const fold = @max(-z, 0);
+    return space.unit(.{ x + (if (x >= 0) -fold else fold) + 0.0, y + (if (y >= 0) -fold else fold) + 0.0, z });
+}
 
 /// Where a thing falls.
 pub const Fall = struct {
@@ -43,6 +103,10 @@ pub const Fall = struct {
     perch: f32 = 1,
 };
 
+/// How a body came to rest: metres from its middle to its farthest side, 0 for a mesh; where its middle is, across the tile, down
+/// and up; and how it is turned.
+pub const Lie = struct { long: f32 = 0, at: V = splat(0), turn: Turn = .{} };
+
 pub const Pile = struct {
     m: Maker,
     /// Metres; the surface's own, raised where something lies.
@@ -52,8 +116,7 @@ pub const Pile = struct {
     /// Where on it: on a body metres from its middle along its own axes, on a mesh its image's two numbers, and 1 on the front
     /// or -1 on the back.
     on: []V,
-    /// Metres from the middle of each body to its farthest side, 0 for a mesh.
-    long: std.ArrayList(f32) = .empty,
+    lies: std.ArrayList(Lie) = .empty,
 
     pub const none = std.math.maxInt(u32);
 
@@ -75,7 +138,7 @@ pub const Pile = struct {
 
     /// Lets a stone fall. Returns its number, or null where it did not stay.
     pub fn stone(p: *Pile, b: Body, f: Fall) !?u32 {
-        const id: u32 = @intCast(p.long.items.len);
+        const id: u32 = @intCast(p.lies.items.len);
         var random: std.Random.DefaultPrng = .init(b.seed);
         const r = random.random();
         const own = Turn.about(.{ 0, 0, 1 }, f.turn);
@@ -89,7 +152,7 @@ pub const Pile = struct {
             const way = std.math.tau * r.float(f32);
             const at = [2]f32{ f.at[0] + far * @cos(way), f.at[1] + far * @sin(way) };
             const on = p.piece[p.index(at[0], at[1])];
-            const up = on != none and p.long.items[on] > 1.3 * b.half[0];
+            const up = on != none and p.lies.items[on].long > 1.3 * b.half[0];
             if (up and !perched) continue;
             var high: [rings.len]f32 = undefined;
             var plane: V = splat(0);
@@ -118,18 +181,18 @@ pub const Pile = struct {
             }
         }
         if (perched and r.float(f32) > f.perch) return null;
-        try p.long.append(p.m.gpa, b.half[0]);
         rest -= f.sunk * b.half[2];
         const steep = @sqrt(slope[0] * slope[0] + slope[1] * slope[1]);
         const lean = Turn.about(space.unit(.{ slope[1] + 1e-9, -slope[0], 0 }), -std.math.atan(@min(0.7 * steep, 0.8)));
         const tip = std.math.tau * r.float(f32);
         const turn = lean.after(Turn.about(.{ @cos(tip), @sin(tip), 0 }, b.lean * (2 * r.float(f32) - 1))).after(own);
-        const cut: Cut = .init(b, turn, r);
+        try p.lies.append(p.m.gpa, .{ .long = b.half[0], .at = .{ place[0], place[1], rest }, .turn = turn });
+        const cut: Cut = .init(b, turn);
         const texel = p.m.texel();
         const reach = 1.25 * @max(b.half[0], @max(b.half[1], b.half[2]));
         const first = [2]i64{ @intFromFloat(@floor((place[0] - reach) / texel[0])), @intFromFloat(@floor((place[1] - reach) / texel[1])) };
         const last = [2]i64{ @intFromFloat(@ceil((place[0] + reach) / texel[0])), @intFromFloat(@ceil((place[1] + reach) / texel[1])) };
-        const shift = splat(@as(f32, @floatFromInt(b.seed % 977)) * 1.37);
+        const shift = b.shift();
         const by = splat(1 / b.lump);
         const deep = b.lumps * b.half[2];
         var y = first[1];
@@ -162,8 +225,8 @@ pub const Pile = struct {
     /// Lays a mesh, whose y is up, on what is there. `whole.has(on)` says whether there is anything at a point of it, for holes
     /// and torn edges. Returns its number.
     pub fn lay(p: *Pile, mesh: Mesh, f: Fall, whole: anytype) !u32 {
-        const id: u32 = @intCast(p.long.items.len);
-        try p.long.append(p.m.gpa, 0);
+        const id: u32 = @intCast(p.lies.items.len);
+        try p.lies.append(p.m.gpa, .{});
         const n = mesh.positions.items.len;
         const points = try p.m.gpa.alloc(V, n);
         defer p.m.gpa.free(points);
@@ -264,9 +327,9 @@ const rings = blk: {
 
 /// A turn in space, by its three axes.
 const Turn = struct {
-    x: V,
-    y: V,
-    z: V,
+    x: V = .{ 1, 0, 0 },
+    y: V = .{ 0, 1, 0 },
+    z: V = .{ 0, 0, 1 },
 
     fn about(axis: V, by: f32) Turn {
         const c = @cos(by);
@@ -293,6 +356,8 @@ const Turn = struct {
 /// to every plane, mixed with the egg's: so it grows evenly outwards, and Newton's steps from above reach its top.
 const Cut = struct {
     const planes = 16;
+    /// Ways in which `init` looks for its farthest corners.
+    const reaches = 160;
     const P = @Vector(planes, f32);
     x: P,
     y: P,
@@ -300,18 +365,48 @@ const Cut = struct {
     egg: [3]V,
     worn: f32,
 
-    fn init(b: Body, turn: Turn, r: std.Random) Cut {
+    fn init(b: Body, turn: Turn) Cut {
+        var random: std.Random.DefaultPrng = .init(b.seed +% 1);
+        const r = random.random();
         const egg = [3]V{ turn.in(.{ 1, 0, 0 }) / b.half, turn.in(.{ 0, 1, 0 }) / b.half, turn.in(.{ 0, 0, 1 }) / b.half };
-        var ways: [3][planes]f32 = undefined;
+        // Each plane by its way and one over how far it is, in halves of the body.
+        var own: [planes]V = undefined;
         for (0..planes) |k| {
             // Six close it on every side; the others break it.
             const sides = [_]V{ .{ 1, 0, 0 }, .{ -1, 0, 0 }, .{ 0, 1, 0 }, .{ 0, -1, 0 }, .{ 0, 0, 1 }, .{ 0, 0, -1 } };
             const loose: V = .{ r.floatNorm(f32), r.floatNorm(f32), r.floatNorm(f32) };
             const n = space.unit(if (k < 6) sides[k] + loose * splat(0.16) else loose * V{ 1, 1, 0.7 });
             const far = if (k < 6) 0.80 + 0.22 * r.float(f32) else 0.62 + 0.42 * r.float(f32);
-            for (&ways, egg) |*w, e| w[k] = space.dot(e, n) / far;
+            own[k] = n / splat(far);
         }
+        // Its corners reach as far as its halves and no farther.
+        var most: V = splat(0);
+        for (0..reaches) |k| {
+            const z = 1 - (2 * @as(f32, @floatFromInt(k)) + 1) / reaches;
+            const round = 2.39996 * @as(f32, @floatFromInt(k));
+            const way: V = .{ @sqrt(1 - z * z) * @cos(round), @sqrt(1 - z * z) * @sin(round), z };
+            var near: f32 = 0;
+            for (own) |o| near = @max(near, space.dot(o, way));
+            most = @max(most, @abs(way) / splat(near));
+        }
+        var ways: [3][planes]f32 = undefined;
+        for (&ways, egg) |*w, e| for (w, own) |*o, n| {
+            o.* = space.dot(e, n * most);
+        };
         return .{ .x = ways[0], .y = ways[1], .z = ways[2], .egg = egg, .worn = b.worn };
+    }
+
+    /// How many times `way` its face is from its middle.
+    fn out(c: Cut, way: V) f32 {
+        // From where the egg's face is: a metre is so many times a pebble that the powers below would not hold it.
+        const egg = 1 / space.length(c.egg[0] * splat(way[0]) + c.egg[1] * splat(way[1]) + c.egg[2] * splat(way[2]));
+        const p = way * splat(egg);
+        const s = @max(c.x * @as(P, @splat(p[0])) + c.y * @as(P, @splat(p[1])) + c.z * @as(P, @splat(p[2])), @as(P, @splat(0)));
+        const s2 = s * s;
+        const s4 = s2 * s2;
+        const s8 = s4 * s4;
+        const cut = @sqrt(@sqrt(@sqrt(@sqrt(@reduce(.Add, s8 * s8)))));
+        return egg / (cut + (1 - cut) * c.worn);
     }
 
     /// The highest point of the body over `d`, from a first guess.
@@ -390,6 +485,7 @@ test "a stone comes to rest on the ground, whole across the tile's edge, and not
             if (id == Pile.none) continue;
             seen += 1;
             most = @max(most, h);
+            errdefer std.debug.print("{d}: {any} of {any}\n", .{ k, on, half });
             try std.testing.expect(@abs(on[0]) < 1.3 * half[0] and @abs(on[1]) < 1.3 * half[0] and @abs(on[2]) < 1.3 * half[0]);
         }
         const area = @as(f32, @floatFromInt(seen)) / (64 * 64) * 0.0625 / (std.math.pi * half[0] * half[1]);
@@ -398,4 +494,33 @@ test "a stone comes to rest on the ground, whole across the tile's edge, and not
         // On both sides of the edge.
         try std.testing.expect(p.piece[2 * 64 + 1] == 0 and p.piece[2 * 64 + 62] == 0);
     }
+}
+
+test "a body whole has the face its fall has, looks outwards and closes on itself" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const m: Maker = .{ .gpa = arena.allocator(), .side = 128, .size = .{ 0.25, 0.25 } };
+    const b: Body = .{ .half = .{ 0.05, 0.04, 0.03 }, .worn = 0.4, .lumps = 0, .seed = 5 };
+    var pile: Pile = try .init(m, try m.field());
+    _ = try pile.stone(b, .{ .at = .{ 0.12, 0.12 }, .turn = 1, .sunk = 0 });
+    const solid: Solid = .init(b);
+    for (pile.piece, pile.on) |id, on| if (id == 0) {
+        try std.testing.expectApproxEqAbs(space.length(on), space.length(solid.at(on)), 0.0002);
+    };
+    const pebble: Solid = .init(.{ .half = .{ 0.002, 0.0015, 0.001 }, .worn = 0.1, .lumps = 0, .seed = 6 });
+    const top = pebble.at(.{ 0, 0, 1 })[2];
+    try std.testing.expect(top > 0.0004 and top < 0.0011);
+    var mesh: Mesh = .{ .gpa = arena.allocator() };
+    const n = 16;
+    try solid.raise(&mesh, "stone", pile.lies.items[0], splat(0), .{ 0, 0, 1 }, n);
+    const at = pile.lies.items[0].at;
+    for (mesh.parts.items[0].triangles.items) |t| {
+        const p = [3]V{ mesh.positions.items[t[0]], mesh.positions.items[t[1]], mesh.positions.items[t[2]] };
+        const face = space.cross(p[1] - p[0], p[2] - p[0]);
+        try std.testing.expect(space.dot(face, p[0] - upright(at)) > 0);
+        try std.testing.expect(space.dot(mesh.normals.items[t[0]], p[0] - upright(at)) > 0);
+    }
+    for (0..n + 1) |k| for ([_][2]usize{ .{ k, n - k }, .{ n * (n + 1) + k, n * (n + 1) + n - k }, .{ k * (n + 1), (n - k) * (n + 1) } }) |two| {
+        try std.testing.expectEqual(mesh.positions.items[two[0]], mesh.positions.items[two[1]]);
+    };
 }

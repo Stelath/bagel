@@ -31,6 +31,7 @@ A field is one number for each texel, so anything that looks at one texel at a t
 | `weave` | Threads over and under each other: linen, denim, baskets. |
 | `scatter` | Strews leaves, pebbles or scratches, everywhere or where a field lets them: calls a `draw` of yours for every texel under each. |
 | `patches` | Patches of many sizes with gaps between them, or the larger lying on the smaller: stones in a bed, blots, puddles. Metres `inside`, a random number, and where in it a texel lies. |
+| `Pile` | Lets stones and meshes, such as bent leaves, fall one after another: each looks for a low place, leans, and hides what it lies on. You paint them afterwards, from the point `on` the piece that each texel shows. `Solid` puts the same stone in a mesh, whole and undercut. |
 | `bend` | Pushes a pattern about, so that straight lines wander. |
 | `blur` | A field less its blur is what stands out or lies deep: where edges wear and dirt gathers. |
 | `openness` | How much sky each texel sees, less in cracks: for dirt, moss and darker depths. |

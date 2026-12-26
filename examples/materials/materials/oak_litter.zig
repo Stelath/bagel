@@ -20,25 +20,25 @@ pub fn make(m: material.Maker) !material.Surface {
         .{ .count = 16000, .long = .{ 0.018, 0.045 }, .age = .{ 0.4, 0.9 }, .torn = 1, .drape = 0.6, .curl = 0.7 },
         .{ .count = 12000, .long = .{ 0.030, 0.060 }, .age = .{ 0.2, 0.7 }, .torn = 0.7, .drape = 0.5 },
         .{ .count = 15000, .long = .{ 0.030, 0.066 }, .age = .{ 0, 0.45 }, .torn = 0.45, .drape = 0.45, .twigs = 160 },
-        .{ .count = 600, .long = .{ 0.055, 0.085 }, .age = .{ 0, 0.2 }, .torn = 0.2, .drape = 0.45, .twigs = 12, .curl = 0.8 },
+        .{ .count = 420, .long = .{ 0.050, 0.095 }, .age = .{ 0, 0.2 }, .torn = 0.2, .drape = 0.35, .twigs = 12, .curl = 1.1, .colors = .{ .{ 0.265, 0.178, 0.122 }, .{ 0.165, 0.104, 0.070 } } },
     }, 1);
     // Rain and their own weight laid them down.
-    const broad = try m.blur(out.height, 0.018);
-    for (out.height, broad) |*h, b| h.* = 0.55 * (h.* - 0.9 * b);
+    const broad = try m.blur(out.height, 0.026);
+    for (out.height, broad) |*h, b| h.* = 0.72 * (h.* - 0.88 * b);
     // Little light gets down between them, and dust and rot stay there.
     const open = try m.openness(out.height, 0.012);
-    for (out.color, open) |*c, o| c.* = shade(c.*, 0.72 + 0.28 * smooth(0.25, 0.85, o));
+    for (out.color, open) |*c, o| c.* = shade(c.*, 0.58 + 0.42 * smooth(0.25, 0.85, o));
     return out;
 }
 
-/// Black soil in crumbs.
+/// Soil in crumbs, half of it last year's leaves.
 pub fn soil(m: material.Maker) !material.Surface {
     const swell = try m.noise(.{ .size = .{ 0.5, 0.5 }, .seed = 1, .octaves = 4 });
     const crumb = try m.noise(.{ .size = .{ 0.012, 0.012 }, .seed = 2, .octaves = 5, .gain = 0.75 });
     const out = try m.surface();
     for (out.height, out.color, out.roughness, swell, crumb) |*h, *c, *r, s, g| {
         h.* = 0.010 * s + 0.0014 * g;
-        c.* = shade(.{ 0.050, 0.034, 0.024 }, 1 + 0.25 * g);
+        c.* = shade(.{ 0.078, 0.050, 0.034 }, 1 + 0.25 * g);
         r.* = 0.92;
     }
     return out;
