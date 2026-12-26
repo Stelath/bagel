@@ -19,10 +19,18 @@ pub fn make(p: *plant.Plant) !void {
 ```
 
 ```zig
-.meshes = &.{bagel.makePlant(b, "bush", b.path("plants/bush.zig"), 1)}, // in the game's build.zig
+.meshes = &.{bagel.makePlant(b, "bush", b.path("plants/bush.zig"), .{})}, // in the game's build.zig
 ```
 
-The last number is the seed: the same one grows the same plant to the bit, another one another of its kind, which shares the first one's textures.
+The last argument says which of its kind it is and how it does. All of a kind share their textures.
+
+| | |
+| --- | --- |
+| `.seed = 2` | Another one. The same seed grows the same plant to the bit. |
+| `.age = 0.5` | 1 is grown, less is younger, more is older. The recipe reads `p.age` and makes of it what is right for the plant: a taller fir, a snag rotted down to a stump. |
+| `.wilt = 0.4` | From 0, green, to 1, dead. |
+
+A leaf wilts by itself if its shape has `fading`, the tones it goes through from the first yellow to the last brown: about as many turn as `p.wilt` says, no two alike, and they curl and hang as they dry. A recipe may set `p.wilt` anew for each frond or branch, so that the oldest go first, and draw fewer leaves where they have fallen.
 
 Everything long is an `Axis`, from a trunk to the rib of a fern, and there are six things to do:
 
@@ -43,13 +51,31 @@ Everything long is an `Axis`, from a trunk to the rib of a fern, and there are s
 
 Several leaves, each of its own outline and tone, share one image, whose alpha cuts them out; the sheet under it is bent. For drawn, clean leaves set `stray` to 0 and give them one tone.
 
-Bark runs a whole number of times round a limb and shrinks as the limb thins, so that it has no seam and does not stretch. A limb with `.on = &trunk` has its foot fitted to the trunk's side, and where wood is thick its bark is in the mesh as well.
+Bark runs a whole number of times round a limb and shrinks as the limb thins, so that it has no seam and does not stretch. A limb with `.on = &trunk` has its foot fitted to the trunk's side, and where wood is thick its bark is in the mesh as well. One that is `open` has no tip, for the break or the cut that you draw there: `examples/plants/plants/broken.zig` tears one off.
 
 ## Cost
 
 Leaves are most of a plant: one within reach of an eye that walks by has some ten triangles, one higher up four. See what the bake prints. `triangle_budget` and `max_texture_size` of the `MeshSource` cut a plant down for a crowd or the browser; fewer and larger leaves do it better.
 
 How many leaves a wood wants follows from the light under it. A closed beech wood has about 7 m² of leaf over each m² of ground (5.6 to 9.5 in 23 of them, Leuschner and others 2006), and a few per cent of the sky's light on its floor or less. Trees that stand 5 m apart have 25 m² each, so a crown some 6 m wide and 200 m² of leaf; wider or thicker ones make night under them.
+
+## Where they grow
+
+`bagel.settle` strews kinds of things over a piece of ground, each where it finds what it wants. They come in turn, the large ones first, and each kind has a function that says of a place, from 0 to 1, how likely it grows there:
+
+```zig
+fn fern(s: bagel.Site) f32 {
+    return @max(0, s.hollow + s.patch) * (1 - s.light); // in clumps, in hollows, in the shade of the kinds before it
+}
+
+const found = try bagel.settle(arena, .{ -50, -50 }, .{ 50, 50 }, {}, height, &.{
+    .{ .tries = 0.1, .apart = 2, .foot = 0.3, .crown = 3, .shade = 0.7 }, // trees: 2 m apart, each 0.3 m thick
+    .{ .tries = 0.5, .grows = fern, .apart = 0.6 },
+}, 1);
+for (found[1]) |at| _ = try app.addInstance(fern_mesh, at);
+```
+
+A `Site` knows its height, slope and hollow, how much light the kinds before leave it, how far it is to the nearest of them, and a noise for clumps. What you put somewhere by hand goes into `by_hand`, and the rest makes room for it. For a whole landscape that streams in round the camera use `addGroundCover`.
 
 ## Wind
 

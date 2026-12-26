@@ -7,6 +7,8 @@ Shows plants made from code (see [docs/plants.md](../../docs/plants.md)): each i
 | `zig build run` | Shows `plants/oak.zig`. |
 | `zig build run -Dplant=NAME,NAME` | Shows those of `plants/`, in a row. |
 | `-Dseed=2` | Another of each kind. |
+| `-Dage=0.5` | Younger ones, or older over 1, of those that go by it: `pole`, `snag`, `log`, `hazel`, `fern`, `archangel`. |
+| `-Dwilt=0.4` | Wilting ones, up to 1 for dead: `fern`, `hazel`, `archangel`, `pole`. On `log` and `snag` it is how far moss has taken them. |
 
 Keys 1 to 9 pick a plant, the arrows go round it and nearer, W and S look up and down it, Q and E move the sun, Z and X the wind. For pictures without a window: `zig-out/bin/plants --frame oak.ppm --view 0,1,2`, three views of each plant.
 
@@ -23,6 +25,11 @@ Keys 1 to 9 pick a plant, the arrows go round it and nearer, W and S look up and
 | `mustard` | make flowers and pods |
 | `grass` | bend long blades, some of them dry |
 | `boulder` | shape a stone, and grow lichen on it |
-| `mossy_stone` | grow one thing all over another |
+| `mossy_stone` | grow one thing all over another, with `moss.zig` |
+| `pole` | grow a spruce of a close wood, bare and with dead twigs up to where the light begins |
+| `hazel` | build a shrub that turns, sheds its leaves and ends as bare brush |
+| `archangel` | make a carpet for a wood's floor out of patches |
+| `log`, `snag` | break wood, with `broken.zig`, and let moss climb it |
+| `sticks`, `litter` | strew what has fallen |
 
 To write one, copy the file nearest to it, change its numbers and run again.
