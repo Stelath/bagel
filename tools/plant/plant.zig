@@ -47,6 +47,8 @@ pub const Axis = struct {
     gnarl: f32 = 0,
     foot: ?Foot = null,
     phase: V = @splat(0),
+    /// Its tip is left open, for the break or the cut that is drawn there.
+    open: bool = false,
 
     /// A trunk's foot, spread over the ground on ridges that go down into its roots.
     pub const Foot = struct {
@@ -190,6 +192,11 @@ pub const Plant = struct {
     random: std.Random,
     mesh: material.Mesh,
     skins: std.StringArrayHashMapUnmanaged(Skin) = .empty,
+    /// 1 for grown, less for young, more for old: the recipe makes of it what it likes.
+    age: f32 = 1,
+    /// How far gone the leaves drawn from here on are, 0 for green to 1 for dead: about so many, no two alike, take on the
+    /// `fading` of their shape, curl up and hang. A recipe may set it for each frond or branch.
+    wilt: f32 = 0,
 
     /// What a mesh has to know of a material of the recipe's.
     const Skin = struct {
@@ -360,6 +367,7 @@ pub const Plant = struct {
             rim = new;
             sides = after;
         }
+        if (a.open) return;
         // Its tip.
         const tip = try p.mesh.vertex(a.at(1) + a.way(1) * splat(1.5 * a.thick(1)), a.way(1), .{ 0.5 * repeats, v });
         for (0..sides) |k| try p.mesh.triangle(name, .{ rim.first + @as(u32, @intCast(k)), rim.first + @as(u32, @intCast(k + 1)), tip });

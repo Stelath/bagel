@@ -172,7 +172,7 @@ pub fn build(b: *std.Build) void {
 
 /// A plant from code, small enough for the browser.
 fn standIn(b: *std.Build, name: []const u8, recipe: []const u8, seed: u64, triangles: u32) bagel.MeshSource {
-    var mesh = bagel.makePlant(b, name, b.path(recipe), seed);
+    var mesh = bagel.makePlant(b, name, b.path(recipe), .{ .seed = seed });
     mesh.foliage_error = 2;
     mesh.wood_error = 3;
     mesh.max_texture_size = 512;

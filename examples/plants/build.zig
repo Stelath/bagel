@@ -3,11 +3,15 @@ const bagel = @import("bagel");
 
 pub fn build(b: *std.Build) void {
     const shown = b.option([]const u8, "plant", "What to grow, one or more files of plants/ without .zig: oak,fern (default: oak)") orelse "oak";
-    const seed = b.option(u64, "seed", "Which of its kind each is (default: 1)") orelse 1;
+    const life: bagel.Life = .{
+        .seed = b.option(u64, "seed", "Which of its kind each is (default: 1)") orelse 1,
+        .age = b.option(f32, "age", "How old each is: 1 for grown (default), less for young, more for old") orelse 1,
+        .wilt = b.option(f32, "wilt", "How far gone each is, from 0 for green (default) to 1 for dead") orelse 0,
+    };
     var meshes: std.ArrayList(bagel.MeshSource) = .empty;
-    meshes.append(b.allocator, bagel.makePlant(b, "ground", b.path("ground.zig"), 1)) catch @panic("OOM");
+    meshes.append(b.allocator, bagel.makePlant(b, "ground", b.path("ground.zig"), .{})) catch @panic("OOM");
     var names = std.mem.splitScalar(u8, shown, ',');
     while (names.next()) |name|
-        meshes.append(b.allocator, bagel.makePlant(b, name, b.path(b.fmt("plants/{s}.zig", .{name})), seed)) catch @panic("OOM");
+        meshes.append(b.allocator, bagel.makePlant(b, name, b.path(b.fmt("plants/{s}.zig", .{name})), life)) catch @panic("OOM");
     bagel.addGame(b, .{ .name = "plants", .root = b.path("game.zig"), .use = &.{bagel.varied}, .meshes = meshes.items });
 }

@@ -65,6 +65,8 @@ pub const Shape = struct {
     rows: u32 = 4,
     across: u32 = 2,
     tones: []const Tone = &.{.{}},
+    /// What it goes through as it dies (`Plant.wilt`), from the first yellow to the last brown, in the image beside `tones`.
+    fading: []const Tone = &.{},
     roughness: f32 = 0.5,
 
     /// Half the blade's width at `x` along the leaf, lobes and teeth left out.
@@ -95,6 +97,12 @@ pub const Shape = struct {
         return @max(out - @abs(y), stalk);
     }
 
+    /// Of the image's leaf `which`.
+    fn tone(s: Shape, which: usize) Tone {
+        const i = which % (s.tones.len + s.fading.len);
+        return if (i < s.tones.len) s.tones[i] else s.fading[i - s.tones.len];
+    }
+
     fn forward(s: Shape) f32 {
         return 0.55 / @tan(s.slant);
     }
@@ -110,9 +118,12 @@ const Cells = struct { across: u32, down: u32, wide: f32 };
 const tall = 1.02;
 
 fn cells(s: Shape) Cells {
-    const wide = s.wide * 1.06 + 0.01;
-    // Texels about square.
-    return .{ .down = 2, .across = @max(1, @as(u32, @intFromFloat(@round(2 * tall / wide)))), .wide = wide };
+    var c: Cells = .{ .down = 2, .across = 0, .wide = s.wide * 1.06 + 0.01 };
+    // Texels about square, and as many leaves as there are tones for a plant to pick from.
+    while (true) : (c.down += 1) {
+        c.across = @max(1, @as(u32, @intFromFloat(@round(@as(f32, @floatFromInt(c.down)) * tall / c.wide))));
+        if (s.fading.len == 0 or c.across * c.down >= s.tones.len + s.fading.len) return c;
+    }
 }
 
 /// The material of a leaf of this shape, for a recipe's `materials`.
@@ -136,7 +147,7 @@ pub fn Leaf(comptime s: Shape) type {
 /// whose medians are 1.24, 1.14, 0.01 and 0.84, 0.92, 0.04. A needle is thick and lets through far less; 0.1 is a guess.
 fn through(comptime s: Shape) [3]f32 {
     var most: Color = splat(0);
-    for (s.tones) |t| most = @max(most, t.young, t.old, t.vein, t.edge);
+    for (s.tones ++ s.fading) |t| most = @max(most, t.young, t.old, t.vein, t.edge);
     // A petal that sends back nearly all it gets has little left to let through.
     return @min(if (s.needles > 0) splat(0.1) else Color{ 1, 1, 0.03 }, splat(0.9) / most - splat(1));
 }
@@ -158,7 +169,7 @@ fn paint(m: material.Maker, s: Shape, grid: Cells) !material.Surface {
         const cell = [2]f32{ @floor(u * across), @floor(v * down) };
         const which: usize = @intFromFloat(cell[0] + cell[1] * across);
         const odd = 2.4 * @as(f32, @floatFromInt(which));
-        const tone = s.tones[which % s.tones.len];
+        const tone = s.tone(which);
         const y = (u * across - cell[0] - 0.5) * grid.wide;
         const x = (v * down - cell[1]) * tall;
 
@@ -246,7 +257,7 @@ fn paintNeedles(m: material.Maker, comptime s: Shape, grid: Cells) !material.Sur
         const u, const v = m.place(i);
         const cell = [2]f32{ @floor(u * across), @floor(v * down) };
         const which: u32 = @intFromFloat(cell[0] + cell[1] * across);
-        const tone = s.tones[which % s.tones.len];
+        const tone = s.tone(which);
         const cell_y = (u * across - cell[0] - 0.5) * grid.wide;
         const cell_x = (v * down - cell[1]) * tall;
         c.* = tone.young;
@@ -343,6 +354,17 @@ pub fn sheet(comptime s: Shape) Sheet {
     return .{ .shape = s, .grid = cells(s), .near = near, .high = high };
 }
 
+/// One of the image's leaves, any of those as far `gone`, 0 for green to 1 for dead.
+fn pick(of: Sheet, random: std.Random, gone: f32) u32 {
+    const all = of.grid.across * of.grid.down;
+    const green: u32 = @intCast(of.shape.tones.len);
+    const fading: u32 = @intCast(of.shape.fading.len);
+    const faded: u32 = @intFromFloat(gone * @as(f32, @floatFromInt(fading + 1)));
+    const tone = if (faded == 0) random.uintLessThan(u32, green) else green - 1 + @min(faded, fading);
+    const every = green + fading;
+    return tone + every * random.uintLessThan(u32, (all - tone + every - 1) / every);
+}
+
 /// `x` along and `y` up from a line bent by `by` radians a unit.
 fn arc(x: f32, y: f32, by: f32) [2]f32 {
     const k = if (@abs(by) < 1e-3) 1e-3 else by;
@@ -374,12 +396,21 @@ pub fn put(p: *plant.Plant, name: []const u8, of: Sheet, foot: V, way: V, face: 
     s.fold += s.stray * 0.08 * p.random.floatNorm(f32);
     s.roll += s.stray * 0.15 * p.random.floatNorm(f32);
     s.twist += s.stray * 0.35 * p.random.floatNorm(f32);
-    const x = plant.unit(way);
-    const y = plant.unit(plant.cross(face, x));
-    const z = plant.cross(x, y);
     const rows = if (foot[1] < in_reach) of.near else of.high;
     const n = rows.cells;
-    const cell = [2]u32{ p.random.uintLessThan(u32, of.grid.across), p.random.uintLessThan(u32, of.grid.down) };
+    var cell: [2]u32 = undefined;
+    var dry: f32 = 0;
+    if (s.fading.len == 0) cell = .{ p.random.uintLessThan(u32, of.grid.across), p.random.uintLessThan(u32, of.grid.down) } else {
+        const gone = std.math.clamp(p.wilt + p.wilt * (1 - p.wilt) * p.random.floatNorm(f32), 0, 1);
+        const which = pick(of, p.random, gone);
+        cell = .{ which % of.grid.across, which / of.grid.across };
+        dry = gone * gone;
+    }
+    s.curl += 1.2 * dry;
+    s.roll -= 0.35 * dry;
+    const x = plant.unit(way - plant.up * splat(0.7 * dry * plant.length(way)));
+    const y = plant.unit(plant.cross(face, x));
+    const z = plant.cross(x, y);
     const m = &p.mesh;
     const first: u32 = @intCast(m.positions.items.len);
     for (0..n + 1) |j| for (0..rows.across + 1) |i| {
@@ -420,4 +451,22 @@ test "the shoots of a spray end within its outline, and the sky shows between th
     var covered: f32 = 0;
     for (made.opacity.?) |o| covered += o / @as(f32, @floatFromInt(made.opacity.?.len));
     try std.testing.expect(covered > 0.15 and covered < 0.5);
+}
+
+test "a green plant shows no fading leaf, a dead one only the last" {
+    var random: std.Random.DefaultPrng = .init(1);
+    const s: Shape = .{ .wide = 0.8, .tones = &.{ .{}, .{ .dry = 0.1 } }, .fading = &.{ .{ .dry = 0.2 }, .{ .dry = 0.3 }, .{ .dry = 0.4 } } };
+    const of = sheet(s);
+    var seen: u32 = 0;
+    for (0..400) |_| {
+        const green = pick(of, random.random(), 0);
+        seen |= @as(u32, 1) << @intCast(green);
+        try std.testing.expect(green < of.grid.across * of.grid.down and s.tone(green).dry <= 0.1);
+        try std.testing.expectEqual(0.2, s.tone(pick(of, random.random(), 0.3)).dry);
+        try std.testing.expectEqual(0.4, s.tone(pick(of, random.random(), 1)).dry);
+    }
+    // Every green one there is.
+    var green: u32 = 0;
+    for (0..of.grid.across * of.grid.down) |i| green += @intFromBool(s.tone(i).dry <= 0.1);
+    try std.testing.expectEqual(green, @popCount(seen));
 }

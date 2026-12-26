@@ -301,10 +301,20 @@ pub fn makeMaterial(b: *std.Build, recipe: std.Build.LazyPath, texels: u32) Mate
     return .{ .folder = run.addOutputDirectoryArg("material") };
 }
 
+/// Which of its kind a plant is and how it does. All of them share their textures.
+pub const Life = struct {
+    /// The same grows the same plant to the bit, another one another.
+    seed: u64 = 1,
+    /// 1 for grown, near 0 for just up, over 1 for old, as its recipe takes it (`Plant.age`).
+    age: f32 = 1,
+    /// From 0, green, through yellow to 1, dead (`Plant.wilt`).
+    wilt: f32 = 0,
+};
+
 /// Runs `recipe`, a Zig file of the project's own that says how a plant grows (tools/plant/plant.zig), on the build
 /// machine, and returns the mesh with its materials, for `Game.meshes`. Another `seed` grows another of its kind, which
 /// shares the first one's textures.
-pub fn makePlant(b: *std.Build, name: []const u8, recipe: std.Build.LazyPath, seed: u64) MeshSource {
+pub fn makePlant(b: *std.Build, name: []const u8, recipe: std.Build.LazyPath, life: Life) MeshSource {
     const engine = b.dependencyFromBuildZig(@This(), .{}).builder;
     const kit = materialModuleOf(b, engine);
     const plant = b.createModule(.{ .root_source_file = engine.path("tools/plant/plant.zig"), .imports = &.{.{ .name = "material", .module = kit }} });
@@ -318,7 +328,7 @@ pub fn makePlant(b: *std.Build, name: []const u8, recipe: std.Build.LazyPath, se
     const paint = b.addRunArtifact(tool);
     paint.addArg("materials");
     const grow = b.addRunArtifact(tool);
-    grow.addArgs(&.{ "mesh", b.fmt("{d}", .{seed}) });
+    grow.addArgs(&.{ "mesh", b.fmt("{d}", .{life.seed}), b.fmt("{d}", .{life.age}), b.fmt("{d}", .{life.wilt}) });
     return .{ .name = name, .source = grow.addOutputDirectoryArg("plant").path(b, "plant.gltf"), .materials_in = paint.addOutputDirectoryArg("materials") };
 }
 
