@@ -207,23 +207,23 @@ pub fn flowerTrail(s: *Stage) !void {
 }
 
 pub fn dogTrail(s: *Stage) !void {
-    s.sun(40, 35, .{ .cloud_cover = 1, .cloud_depth = 16, .fog_density = 0.0004, .fog_falloff = 80, .fog_tint = .{ 0.88, 1.02, 1.06 }, .wind_speed = 1 });
+    s.sun(40, 35, .{ .cloud_cover = 1, .cloud_depth = 16, .fog_density = 0.0007, .fog_falloff = 80, .fog_tint = .{ 0.93, 1.02, 1.04 }, .wetness = 0.5, .wind_speed = 1 });
     // The wood's own light, not that over it: the sky between the crowns goes white.
-    s.environment.exposure -= 3.8;
+    s.environment.exposure -= 3.55;
     s.environment.grade.saturation = 0.83;
-    s.environment.grade.slope = @splat(1.13);
-    s.environment.grade.offset = @splat(-0.075);
+    s.environment.grade.slope = .{ 1.11, 1.13, 1.25 };
+    s.environment.grade.offset = .{ -0.084, -0.084, -0.082 };
     s.environment.grade.power = @splat(1.12);
-    try ride(s, trail.height, trail.aside, 8, 0.26, 1.5, -14);
+    try ride(s, trail.height, trail.aside, 8, 0.21, 1.5, -23);
     inline for (0..trail.stretches + 1) |i| _ = try s.addAt((try s.detail(std.fmt.comptimePrint("trail_floor_{d}", .{i}), 0)).?, stage.place.still);
 
     // First what one walks round, over all that is seen of the wood, then what grows about its feet beside the trail.
     var kinds = [_]bagel.Settler{
         .{ .by_hand = &.{ on(-1.75, -1.5, 40, 1), on(1.0, -21, 200, 0.8) }, .tries = 0.012, .grows = Wood.stands, .apart = 6, .foot = 0.4, .crown = 2, .shade = 0.3 },
-        .{ .tries = 0.12, .grows = Wood.stands, .apart = 1.9, .foot = 0.25, .crown = 1.6, .shade = 0.3, .scale = .{ 0.85, 1.1 } },
-        .{ .tries = 0.12, .grows = Wood.stands, .apart = 1.9, .foot = 0.25, .crown = 1.6, .shade = 0.3, .scale = .{ 0.85, 1.1 } },
+        .{ .tries = 0.1, .grows = Wood.stands, .apart = 1.9, .foot = 0.25, .crown = 1.6, .shade = 0.3, .scale = .{ 0.85, 1.1 } },
+        .{ .tries = 0.1, .grows = Wood.stands, .apart = 1.9, .foot = 0.25, .crown = 1.6, .shade = 0.3, .scale = .{ 0.85, 1.1 } },
         .{ .tries = 0.12, .grows = Wood.squeezed, .apart = 0.9, .foot = 0.1, .scale = .{ 0.7, 1.2 } },
-        .{ .tries = 0.1, .grows = Wood.outer, .apart = 2.8, .foot = 0.4, .crown = 2.4, .shade = 0.5, .scale = .{ 0.4, 0.95 } },
+        .{ .tries = 0.07, .grows = Wood.outer, .apart = 2.6, .foot = 0.4, .crown = 2.4, .shade = 0.5, .scale = .{ 0.5, 1.1 } },
         .{ .tries = 0.006, .grows = Wood.stands, .apart = 5, .foot = 0.3 },
         .{ .tries = 0.012, .grows = Wood.stands, .apart = 4, .foot = 0.35 },
         .{ .by_hand = &.{ on(-1.35, -21.5, 25, 0.35), on(-1.7, -23.6, 70, 0.3) }, .tries = 0.03, .grows = Wood.fell, .apart = 3, .foot = 0.2, .lies = true, .sink = 0.03, .scale = .{ 0.3, 0.6 } },
@@ -240,14 +240,14 @@ pub fn dogTrail(s: *Stage) !void {
         k.by_hand = those;
     }
     const low = [_]bagel.Settler{
-        .{ .tries = 10, .grows = Wood.green, .clump = 1.3, .scale = .{ 0.7, 1.3 } },
+        .{ .tries = 8, .grows = Wood.green, .clump = 1.3, .scale = .{ 0.7, 1.3 } },
         .{ .tries = 2, .grows = Wood.pale, .clump = 1.4, .scale = .{ 0.7, 1.2 } },
         .{ .tries = 4, .grows = Wood.sticks, .lies = true },
         .{ .tries = 18, .grows = Wood.litter, .lies = true, .clump = 1.2 },
-        .{ .tries = 8, .grows = Wood.crumbs, .lies = true, .clump = 0.8 },
-        .{ .tries = 1.2, .grows = Wood.green, .clump = 1.7, .scale = .{ 0.35, 0.8 } },
+        .{ .tries = 24, .grows = Wood.crumbs, .lies = true, .clump = 0.8 },
+        .{ .tries = 5, .grows = Wood.green, .clump = 1.7, .scale = .{ 0.3, 0.8 } },
         .{ .tries = 1.4, .grows = Wood.green, .clump = 2.6, .scale = .{ 0.7, 1.3 } },
-        .{ .tries = 3, .grows = Wood.straw, .clump = 2, .scale = .{ 0.6, 1.6 } },
+        .{ .tries = 7, .grows = Wood.straw, .clump = 2, .scale = .{ 0.6, 1.6 } },
     };
     const lowest = try bagel.settle(s.a, .{ -9, trail.end + 2 }, .{ 11, trail.begin - 1 }, {}, Wood.height, &(kinds ++ low), 21);
     try Wood.put(s, &.{ .{ "archangel", 6, 3 }, .{ "archangel_pale", 6, 3 }, .{ "sticks", 6, 0 }, .{ "litter", 8, 0 }, .{ "crumbs", 8, 0 }, .{ "grass", 6, 3 }, .{ "ground_ivy", 6, 1 }, .{ "grass_dead", 6, 2 } }, lowest[kinds.len..]);
@@ -277,15 +277,19 @@ const Wood = struct {
     }
 
     fn stands(s: bagel.Site) f32 {
-        return smooth(2.1, 2.6, trail.off(s.x, s.z)) * smooth(0.6, 1.4, s.clear) * belt(s);
+        return @max(smooth(2.1, 2.6, trail.off(s.x, s.z)), across(s)) * smooth(0.6, 1.4, s.clear) * belt(s);
+    }
+    /// Far off the wood closes over the trail.
+    fn across(s: bagel.Site) f32 {
+        return smooth(-54, -58, s.z);
     }
     /// The wood is a belt along the dam, with the sky behind it.
     fn belt(s: bagel.Site) f32 {
-        return if (s.x < 0) smooth(22, 13, -s.x) else smooth(16, 9, s.x);
+        return if (s.x < 0) smooth(19, 10, -s.x) else smooth(14, 8, s.x);
     }
     /// Where light comes in from the side they keep their boughs down to the ground.
     fn outer(s: bagel.Site) f32 {
-        return (if (s.x < 0) smooth(10, 13, -s.x) * smooth(23, 19, -s.x) else smooth(8, 10, s.x) * smooth(16, 13, s.x)) * smooth(0.5, 1.2, s.clear);
+        return (if (s.x < 0) 0.2 * smooth(9, 12, -s.x) * smooth(19, 15, -s.x) else smooth(8, 10, s.x) * smooth(18, 15, s.x)) * smooth(0.5, 1.2, s.clear);
     }
     /// The thin ones are those that got too little light.
     fn squeezed(s: bagel.Site) f32 {
@@ -296,7 +300,7 @@ const Wood = struct {
     }
     /// A tangle to the right, and a thinner one down on the left.
     fn brush(s: bagel.Site) f32 {
-        return (if (s.x > 0) smooth(3.6, 5, s.x) else 0.7 * smooth(3.5, 5.5, -s.x)) * smooth(-1, -0.1, s.patch);
+        return (if (s.x > 0) smooth(2.9, 4.2, s.x) else 0.7 * smooth(3.5, 5.5, -s.x)) * smooth(-1, -0.1, s.patch);
     }
     fn fern(s: bagel.Site) f32 {
         return smooth(2.6, 3.8, trail.off(s.x, s.z)) * smooth(-0.1, 0.6, s.patch + 0.8 * s.hollow) * smooth(0.25, 0.6, s.light);
@@ -304,8 +308,8 @@ const Wood = struct {
     /// The carpet on either side, thin at the trail, frayed where the brown begins.
     fn green(s: bagel.Site) f32 {
         const d = trail.off(s.x, s.z);
-        const edge: f32 = if (s.x < 0) 2.2 else 3.4;
-        return smooth(0.45, 0.95, d) * smooth(edge + 1.6, edge, d - 0.8 * s.patch) * smooth(-0.6, 0.35, s.patch);
+        const edge: f32 = if (s.x < 0) 1.8 else 2.6;
+        return smooth(0.6, 1.15, d) * smooth(edge + 1.6, edge, d - 0.8 * s.patch) * smooth(-0.45, 0.55, s.patch);
     }
     fn pale(s: bagel.Site) f32 {
         return green(s) * smooth(0.45, 0.7, s.patch);
@@ -316,7 +320,7 @@ const Wood = struct {
     /// Thinning out where the ground's own picture will do.
     fn litter(s: bagel.Site) f32 {
         const d = trail.off(s.x, s.z);
-        return (0.75 + 0.25 * s.patch - 0.45 * green(s)) * smooth(9, 5, d) * (0.06 + 0.94 * smooth(0.4, 1, d));
+        return (0.75 + 0.25 * s.patch - 0.45 * green(s)) * smooth(9, 5, d) * (0.04 + 0.96 * smooth(0.55, 1.2, d));
     }
     /// Where people walk, and down to the left where the wind has it.
     fn crumbs(s: bagel.Site) f32 {

@@ -22,13 +22,13 @@ pub fn off(x: f32, z: f32) f32 {
 pub fn height(x: f32, z: f32) f32 {
     const d = off(x, z);
     const rough = 0.03 * bumps(9 * x, 9 * z) + 0.06 * bumps(2.3 * x, 2.3 * z) + 0.2 * bumps(0.5 * x, 0.5 * z);
-    // It climbs a little, on a dam that falls away to the left.
-    return -0.015 * z + 0.11 * smooth(0.4, 1.2, d) + rough * smooth(0.2, 1.8, d) + 0.01 * bumps(5 * x, 5 * z) - 8 * smooth(3, 24, -x);
+    // It climbs a little, along a slope that falls away to the left.
+    return -0.015 * z + 0.11 * smooth(0.4, 1.2, d) + rough * smooth(0.2, 1.8, d) + 0.01 * bumps(5 * x, 5 * z) + 0.6 * smooth(0.7, 3.6, x) - 0.3 * smooth(0.8, 2.6, -x) - 8 * smooth(3, 24, -x);
 }
 
 /// The trodden earth: a little above the rest in the middle, under it to the sides, with a frayed edge between.
 pub fn trodden(x: f32, z: f32) f32 {
-    return height(x, z) + 0.012 - 0.09 * smooth(0.42, 0.78, off(x, z) + 0.1 * bumps(7 * x, 7 * z) + 0.05 * bumps(31 * x, 31 * z));
+    return height(x, z) + 0.012 - 0.09 * smooth(0.55, 0.95, off(x, z) + 0.1 * bumps(7 * x, 7 * z) + 0.05 * bumps(31 * x, 31 * z));
 }
 
 /// What lies there lies on this.
