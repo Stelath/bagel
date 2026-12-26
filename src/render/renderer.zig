@@ -939,10 +939,7 @@ pub const Renderer = struct {
 
     /// Whether baked mesh `mesh` is bent.
     pub fn bends(self: *const Renderer, mesh: u32) bool {
-        const b = self.bender orelse return false;
-        return for (b.bent.items) |x| {
-            if (x.mesh == mesh) break true;
-        } else false;
+        return if (self.bender) |*b| b.of(mesh) != null else false;
     }
 
     /// Has the shadows and the gathered light of instance `index`, whose mesh was bent, drawn again though it stands where it did.

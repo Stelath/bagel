@@ -893,10 +893,12 @@ pub const App = struct {
         }
     }
 
+    /// Whether its mesh is bent in the frame to come.
     fn isBent(self: *const App, slot: Slot) bool {
+        const bender = if (self.renderer.bender) |*b| b else return false;
         return switch (self.renderer.meshes.items[slot.mesh]) {
             .plain => false,
-            .baked => |b| self.renderer.bends(b),
+            .baked => |mesh_index| if (bender.of(mesh_index)) |x| x.due > 0 else false,
         };
     }
 

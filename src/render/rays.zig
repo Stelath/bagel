@@ -190,7 +190,7 @@ pub const Rays = struct {
         for (r.baked_instances.items, r.instance_meshes.items) |i, entry| {
             const mesh = entry & ~shared.moves;
             if (i.scale == 0 or mesh >= r.baked.items.len) continue;
-            bent = bent or r.bends(mesh);
+            bent = bent or if (r.bender) |*b| if (b.of(mesh)) |x| x.stirred else false else false;
             try self.placing.append(allocator, .{ .transform = rows(i), .mesh = mesh, .id = mesh, .mask = mask(r, mesh) });
         }
         for (0..self.lands) |k| {

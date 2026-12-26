@@ -44,8 +44,13 @@ const Bent = struct {
     group: ?gpu.BindGroup = null,
     first: u32 = 0,
     fresh: bool = true,
+    /// Frames left to bend it in: the one that brings a change, and one more, after which nothing is on its way any longer.
+    due: u32 = changed,
+    /// Whether this frame bent it.
+    stirred: bool = false,
 
-    const Person = struct { eyes: [2][4]f32, points: u32, stance: gpu.Buffer, shape: gpu.BindGroup, move: gpu.BindGroup };
+    const changed = 2;
+    const Person = struct { eyes: [2][4]f32, points: u32, stance: gpu.Buffer, stands: Stance = .{}, shape: gpu.BindGroup, move: gpu.BindGroup };
 };
 
 pub const Bender = struct {
@@ -118,18 +123,28 @@ pub const Bender = struct {
 
     /// From the next frame on.
     pub fn stand(b: *Bender, d: *gpu.Device, index: usize, stance: Stance) void {
-        const p = b.bent.items[index].person.?;
+        const x = &b.bent.items[index];
+        const p = &x.person.?;
         var full = stance;
         full.eyes = p.eyes;
         full.count[0] = p.points;
+        if (std.meta.eql(full, p.stands)) return;
+        p.stands = full;
+        x.due = Bent.changed;
         d.writeBuffer(p.stance, 0, std.mem.asBytes(&full));
     }
 
     /// From the next frame on, by the game's own moves.
     pub fn move(b: *Bender, d: *gpu.Device, index: usize, moves: []const Move) void {
-        const x = b.bent.items[index];
+        const x = &b.bent.items[index];
         std.debug.assert(moves.len == x.move_count and x.person == null);
         d.writeBuffer(x.moves, 0, std.mem.sliceAsBytes(moves));
+        x.due = Bent.changed;
+    }
+
+    pub fn of(b: *const Bender, mesh: u32) ?*const Bent {
+        for (b.bent.items) |*x| if (x.mesh == mesh) return x;
+        return null;
     }
 
     /// Takes over the vertices of the bent mesh `mesh`, if it is one, which start at `first` in the new stream's `vertices`.
@@ -143,14 +158,23 @@ pub const Bender = struct {
         }
         x.first = first;
         x.fresh = true;
+        x.due = Bent.changed;
         x.group = try d.createBindGroup(b.pipeline, &.{ .{ .buffer = x.uniform }, .{ .buffer = x.rest.? }, .{ .buffer = x.follows.? }, .{ .buffer = x.moves }, .{ .buffer = vertices } });
     }
 
     pub fn draw(b: *Bender, d: *gpu.Device, frame: *gpu.Frame) void {
+        var any = false;
+        for (b.bent.items) |*x| {
+            x.stirred = x.due > 0 and x.group != null;
+            x.due -|= @intFromBool(x.stirred);
+            any = any or x.stirred;
+        }
+        if (!any) return;
         // A pass waits for the one before it.
         for ([_]enum { shape, move, bend }{ .shape, .move, .bend }) |step| {
             var pass = frame.beginComputePass();
             for (b.bent.items) |*x| {
+                if (!x.stirred) continue;
                 const pipeline, const group, const count = switch (step) {
                     .shape, .move => |s| from: {
                         const p = x.person orelse continue;
