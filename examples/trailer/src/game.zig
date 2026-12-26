@@ -45,7 +45,7 @@ pub fn init(app: *bagel.App) !void {
     app.renderer.terrain.?.on = false;
     app.setQuality(.native);
     // The voxels that stand in for what is small know nothing of a finish, such as snow, and make a car a bush.
-    app.setEffects(.{ .shadows = true, .soft_shadows = true, .voxel_switch_px = 3 });
+    app.setEffects(.{ .shadows = true, .soft_shadows = true, .leaf_folds = true, .voxel_switch_px = 3 });
     app.camera.near = 0.03;
     try app.drawGrains(&(snow.grains ++ sea.spray));
 }

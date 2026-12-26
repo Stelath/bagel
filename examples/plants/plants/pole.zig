@@ -59,12 +59,12 @@ pub fn make(p: *plant.Plant) !void {
         for (try p.along(limb, .{ .count = 3 + @as(u32, @intFromFloat(6 * long)), .from = 0.15 + b.thick / long, .to = 0.95, .turn = std.math.pi, .start = 0 })) |t|
             try p.wood("dead", try p.grow(.{ .at = t.at, .way = t.lean(0.9), .long = p.between(0.12, 0.42) * (1.15 - t.t), .thick = .{ 0.0022, 0.0007 }, .wander = 0.4, .pull = .{ 0, -0.3, 0 }, .steps = 3 }));
     }
-    for (try p.along(trunk, .{ .count = 38, .from = bare, .to = 0.985, .each = 5, .turn = 0.6 })) |b| {
+    for (try p.along(trunk, .{ .count = 34, .from = bare, .to = 0.985, .each = 5, .turn = 0.6 })) |b| {
         const low = (1 - b.t) / (1 - bare);
-        const long = 0.3 + 2.1 * @sqrt(low * p.age) * p.between(0.7, 1.1);
+        const long = 0.3 + 1.7 * @sqrt(low * p.age) * p.between(0.7, 1.1);
         const bough = try p.grow(.{ .at = b.at, .way = b.lean(1.1 + 0.5 * low), .long = long, .thick = .{ 0.006 + 0.007 * long, 0.003 }, .wander = 0.15, .pull = .{ 0, 0.25, 0 }, .steps = 5 });
         try p.wood("dead", bough);
-        for (try p.along(bough, .{ .count = @intFromFloat(@max(3, long / 0.15)), .from = 0.12, .each = 2, .turn = 0, .start = 0, .stray = 0.12 })) |s| {
+        for (try p.along(bough, .{ .count = @intFromFloat(@max(3, long / 0.18)), .from = 0.12, .each = 2, .turn = 0, .start = 0, .stray = 0.12 })) |s| {
             const size = p.between(0.36, 0.56) * (1.1 - 0.35 * s.t);
             try p.leaf("needles", s.at, s.lean(if (s.t > 0.99) 0.25 else 0.8), plant.up + p.stray(0.25), size);
             // What hangs hides the bough from below.

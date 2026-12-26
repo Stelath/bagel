@@ -14,12 +14,15 @@ pub fn build(b: *std.Build) void {
     }
 
     // The wood of the dog's trail: its ground, and what grows on it by the recipes of examples/plants.
-    var floor = bagel.makePlant(b, "trail_floor", b.path("src/trail_floor.zig"), .{});
-    floor.materials = b.allocator.dupe(bagel.MeshSource.MaterialUse, &.{
+    const soils = b.allocator.dupe(bagel.MeshSource.MaterialUse, &.{
         .{ .material = "floor", .textures = bagel.makeMaterial(b, b.path("../materials/materials/needle_floor.zig"), 2048) },
         .{ .material = "path", .textures = bagel.makeMaterial(b, b.path("../materials/materials/trodden_path.zig"), 2048) },
     }) catch @panic("OOM");
-    meshes.append(b.allocator, floor) catch @panic("OOM");
+    for (0..@import("src/trail.zig").stretches + 1) |i| {
+        var floor = bagel.makePlant(b, b.fmt("trail_floor_{d}", .{i}), b.path("src/trail_floor.zig"), .{ .age = @floatFromInt(i) });
+        floor.materials = if (i == 0) soils[0..1] else soils;
+        meshes.append(b.allocator, floor) catch @panic("OOM");
+    }
     for (wood) |w| meshes.append(b.allocator, bagel.makePlantWith(b, w[0], b.path(b.fmt("../plants/plants/{s}.zig", .{w[1]})), w[2], &.{
         .{ "spruce_bark", b.path("../materials/materials/spruce_bark.zig") },
         .{ "rotten_wood", b.path("../materials/materials/rotten_wood.zig") },
@@ -83,6 +86,7 @@ const wood = [_]struct { []const u8, []const u8, bagel.Life }{
     .{ "pole", "pole", .{} },
     .{ "pole_other", "pole", .{ .seed = 2, .age = 1.15 } },
     .{ "pole_thin", "pole", .{ .seed = 3, .age = 0.5 } },
+    .{ "spruce", "spruce", .{} },
     .{ "snag", "snag", .{ .age = 0.6 } },
     .{ "stump", "snag", .{ .seed = 2, .age = 2, .wilt = 0.6 } },
     .{ "log", "log", .{ .wilt = 0.7 } },
@@ -92,6 +96,7 @@ const wood = [_]struct { []const u8, []const u8, bagel.Life }{
     .{ "fern_dead", "fern", .{ .seed = 2, .wilt = 0.95 } },
     .{ "archangel", "archangel", .{ .wilt = 0.08 } },
     .{ "archangel_pale", "archangel", .{ .seed = 2, .age = 1.2, .wilt = 0.45 } },
+    .{ "ground_ivy", "ground_ivy", .{} },
     .{ "sticks", "sticks", .{} },
     .{ "litter", "litter", .{} },
     .{ "crumbs", "crumbs", .{} },

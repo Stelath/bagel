@@ -1,5 +1,5 @@
 //! A hazel of the shrub layer: arching stems from one stool, thin branches and big toothed leaves. `-Dwilt` turns them and
-//! lets them fall; at 1 it is winter's bare brush with a few brown ones left.
+//! lets them fall; at 1 it is winter's bare brush.
 
 const std = @import("std");
 const plant = @import("plant");
@@ -20,7 +20,7 @@ pub const materials = .{
 
 pub fn make(p: *plant.Plant) !void {
     const stems: u32 = @intFromFloat(4 + 8 * @min(p.age, 1.5));
-    const fallen = 0.999 * material.smooth(0.3, 1, p.wilt);
+    const fallen = material.smooth(0.3, 1, p.wilt);
     for (0..stems) |i| {
         const turn = plant.golden * @as(f32, @floatFromInt(i));
         const lean = 0.12 + 0.8 * @sqrt(@as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(stems)));

@@ -5,13 +5,16 @@ const std = @import("std");
 const plant = @import("plant");
 const material = @import("material");
 
+const tones = [_]plant.Tone{
+    .{ .young = .{ 0.54, 0.50, 0.44 }, .old = .{ 0.62, 0.59, 0.54 }, .vein = .{ 0.40, 0.33, 0.25 }, .edge = .{ 0.30, 0.22, 0.14 }, .dry = 0.03, .spots = 0.3 },
+    .{ .young = .{ 0.38, 0.31, 0.22 }, .old = .{ 0.48, 0.42, 0.33 }, .vein = .{ 0.30, 0.23, 0.15 }, .edge = .{ 0.22, 0.15, 0.08 }, .dry = 0.03, .spots = 0.5 },
+    .{ .young = .{ 0.17, 0.10, 0.05 }, .old = .{ 0.25, 0.16, 0.085 }, .vein = .{ 0.13, 0.08, 0.04 }, .edge = .{ 0.08, 0.05, 0.025 }, .dry = 0.05, .spots = 0.6 },
+    .{ .young = .{ 0.07, 0.042, 0.024 }, .old = .{ 0.11, 0.065, 0.035 }, .vein = .{ 0.05, 0.03, 0.02 }, .edge = .{ 0.035, 0.022, 0.014 }, .dry = 0.05, .spots = 0.6 },
+};
+
 pub const materials = .{
-    .bit = plant.Leaf(.{ .long = 0.02, .texels = 512, .wide = 0.75, .widest = 0.5, .foot = 0.35, .tip = 0.4, .stalk = 0, .teeth = 3, .bite = 0.35, .veins = 3, .curl = 0.7, .roll = -0.4, .fold = 0.1, .wave = 0.06, .stray = 2, .rows = 2, .across = 2, .roughness = 0.5, .through = plant.dead, .tones = &.{
-        .{ .young = .{ 0.54, 0.50, 0.44 }, .old = .{ 0.62, 0.59, 0.54 }, .vein = .{ 0.40, 0.33, 0.25 }, .edge = .{ 0.30, 0.22, 0.14 }, .dry = 0.03, .spots = 0.3 },
-        .{ .young = .{ 0.38, 0.31, 0.22 }, .old = .{ 0.48, 0.42, 0.33 }, .vein = .{ 0.30, 0.23, 0.15 }, .edge = .{ 0.22, 0.15, 0.08 }, .dry = 0.03, .spots = 0.5 },
-        .{ .young = .{ 0.17, 0.10, 0.05 }, .old = .{ 0.25, 0.16, 0.085 }, .vein = .{ 0.13, 0.08, 0.04 }, .edge = .{ 0.08, 0.05, 0.025 }, .dry = 0.05, .spots = 0.6 },
-        .{ .young = .{ 0.07, 0.042, 0.024 }, .old = .{ 0.11, 0.065, 0.035 }, .vein = .{ 0.05, 0.03, 0.02 }, .edge = .{ 0.035, 0.022, 0.014 }, .dry = 0.05, .spots = 0.6 },
-    } }),
+    .bit = plant.Leaf(.{ .long = 0.02, .texels = 512, .wide = 0.62, .widest = 0.42, .foot = 0.35, .tip = 0.3, .stalk = 0, .teeth = 1, .bite = 0.22, .veins = 3, .curl = 0.8, .roll = -0.5, .fold = 0.15, .wave = 0.14, .stray = 3, .rows = 2, .across = 2, .roughness = 0.5, .through = plant.dead, .tones = &tones }),
+    .strip = plant.Leaf(.{ .long = 0.03, .texels = 512, .wide = 0.16, .widest = 0.6, .foot = 0.3, .tip = 0.5, .stalk = 0, .veins = 0.6, .slant = 0.05, .curl = 0.9, .roll = -0.2, .fold = 0.2, .wave = 0.05, .stray = 3, .rows = 3, .across = 1, .roughness = 0.5, .through = plant.dead, .tones = &tones }),
     .stone = plant.Bark(.{ .size = .{ 0.1, 0.1 }, .texels = 256, .ridge = .{ 0.02, 0.02 }, .deep = 0.0003, .plate = .{ 0.012, 0.012 }, .lift = 0.0002, .furrow = .{ 0.12, 0.11, 0.095 }, .side = .{ 0.20, 0.19, 0.17 }, .crest = .{ 0.30, 0.29, 0.265 }, .algae = 0, .lichen = 0 }),
 };
 
@@ -28,7 +31,7 @@ pub fn make(p: *plant.Plant) !void {
             try p.mesh.boulder("stone", .init(p.random, .{ half, half * p.between(0.45, 0.8), half * p.between(0.6, 1) }), 5, .{ 0.1, 0.1 });
         } else {
             const way = p.between(0, std.math.tau);
-            try p.leaf("bit", .{ 0, 0, 0 }, .{ @cos(way), 0.1 * p.random.floatNorm(f32), @sin(way) }, plant.up + p.stray(0.2), 0.009 + 0.028 * size);
+            try p.leaf(if (i % 3 == 0) "strip" else "bit", .{ 0, 0, 0 }, .{ @cos(way), 0.1 * p.random.floatNorm(f32), @sin(way) }, plant.up + p.stray(0.2), 0.009 + 0.028 * size);
         }
         var low: f32 = 1;
         for (p.mesh.positions.items[first..]) |q| low = @min(low, q[1]);

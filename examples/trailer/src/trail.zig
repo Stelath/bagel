@@ -1,10 +1,13 @@
-//! The ground of the trail through the wood, for the game to stand things on and for the build to make a mesh of
+//! The ground of the trail through the wood, for the game to stand things on and for the build to make meshes of
 //! (trail_floor.zig). Metres; the trail goes along -z from the origin.
 
 /// The mesh reaches this far to either side of the trail, and along it from `begin` to `end`.
 pub const wide = 38;
 pub const begin = 8;
 pub const end = -80;
+/// Metres along the trail to each of the meshes near it, and how many there are.
+pub const stretch = 8;
+pub const stretches = (begin - end) / stretch;
 
 /// Where the middle of the trail is.
 pub fn aside(z: f32) f32 {
