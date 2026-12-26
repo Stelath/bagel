@@ -1034,6 +1034,8 @@ struct Gi {
     uint gloss_factor; // scene pixels per texel of the reflections along each axis
     int2 at; // the pixel of a gathered texel's square it is gathered for, and the last frame's
     int2 last_at;
+    uint leaf_folds; // 1 where leaves too lose light to what stands close by
+    uint moved; // instances that have moved since the last frame
 };
 
 /// How much of the light `dist` from the eye rays found, where they find any: out of doors none past their reach.

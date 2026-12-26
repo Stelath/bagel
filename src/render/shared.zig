@@ -427,6 +427,11 @@ pub const Gi = extern struct {
     gloss_factor: u32,
     at: [2]i32,
     last_at: [2]i32 = @splat(0),
+    /// 1 where leaves too lose light to what stands close by.
+    leaf_folds: u32 = 0,
+    /// Instances that have moved since the last frame.
+    moved: u32 = 0,
+    _: [2]u32 = @splat(0),
 };
 
 /// Mirrors `Rooms` in shaders/rooms.slang.

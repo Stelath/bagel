@@ -412,6 +412,11 @@ float3 faceOf(uint id, float3 local, float dist, float3 n) {
     return dot(plane, local) > 0 ? -plane : plane;
 }
 
+/// Whether what stands close by takes no light from the surface of triangle `id`.
+bool foldless(uint id, bool leaf) {
+    return raw || (leaf && params.leaf_folds == 0) || isGrass(id);
+}
+
 /// The surface pixel `px` shows, from the eye in `local`; false for the sky and for what is `sunken`.
 bool looksFrom(int2 px, out float3 local, out float3 n, out bool leaf, out bool cloth) {
     float d = depth.Load(int3(px, 0));
@@ -1064,7 +1069,7 @@ float4 fs_gather(float4 position : SV_Position) : SV_Target {
     float age = 0;
 #ifdef RAYS
     // Kept beside the light, in its signs, for `fs_smooth`.
-    float open = raw || foliage || isGrass(id) ? 1 : unfolded(px, local, planeNormal(depth, view, px, local), FOLD_LINES, uint2(gp));
+    float open = foldless(id, foliage) ? 1 : unfolded(px, local, planeNormal(depth, view, px, local), FOLD_LINES, uint2(gp));
     float4 near = float4(heldLight(gp, p, n, foliage), open_air ? raysFind(params, length(local)) : 1);
     blend = lerp(blend, 1 / float(max(heldAge(held[heldAt(params.frame & 1, gp)]), 1)), near.w);
     const bool fine = false; // rays see a leaf as it is
@@ -1420,7 +1425,7 @@ float4 fs_finish(float4 position : SV_Position) : SV_Target {
     float dist = length(local);
     uint id = ids.Load(int3(px, 0));
     float kind = surfaceClass(id, leaf);
-    float open = raw || leaf || isGrass(id) ? 1 : unfolded(px, local, planeNormal(depth, view, px, local), FOLD_LINES, uint2(position.xy));
+    float open = foldless(id, leaf) ? 1 : unfolded(px, local, planeNormal(depth, view, px, local), FOLD_LINES, uint2(position.xy));
     float4 light[9];
     float weights[9];
     float4 near = 0;
