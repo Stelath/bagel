@@ -194,7 +194,7 @@ pub const Grower = struct {
     }
 
     pub fn head(g: Grower) !void {
-        if (g.look.hair.length < tresses.least) try g.strew(850_000, struct {
+        if (g.look.hair.length < tresses.least) try g.strew(1_900_000, struct {
             fn f(x: skin.Growth) f32 {
                 return x.scalp * (0.4 + 0.6 * x.scalp);
             }
@@ -287,7 +287,7 @@ pub const Grower = struct {
             p.* -= g.s.normals[i] * splat(@max(high - cap.room, 0) * smooth(cap.edge - 0.030, cap.edge - 0.010, p.*[1] - g.eyes[1]));
         };
         // Fewer than there are, and wider by as much.
-        const wide = std.math.lerp(0.00009, std.math.lerp(0.00017, 0.00020, kept), much);
+        const wide = std.math.lerp(0.00007, std.math.lerp(0.00011, 0.00013, kept), much);
         const edge = much < 0.45;
         if (edge) g.covers(points, wide, 0.4);
         try g.ribbon(if (edge) .edge else .head, points, wide, x.n, 0.4, null);

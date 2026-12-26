@@ -37,7 +37,7 @@ const portraits = [_]View{
     .{ .away = 3.2, .lower = 0.72, .fov = 0.62, .turn = -0.35, .up = 0.05 },
 };
 const eyes = 1.63;
-/// Where tools/set.zig has its room, and its studio, a room open to its +z side.
+/// Where tools/set.zig has its room, and its studio, a room with one wide window.
 const indoors = V{ 40, 0, 0 };
 const studio = V{ 80, 0, 0 };
 const places = [_]V{ .{ 0, 0, 0 }, indoors, studio };
@@ -105,13 +105,13 @@ pub fn update(app: *bagel.App, dt: f32) !void {
     }
     app.stand(someone, if (view.alive) life.advance(&someone.rig, mood(bagel.math.rotate(back, app.camera.position - at)), dt) else .{});
     app.environment.time_of_day = view.hour;
-    // The meter reads the daylight outside; indoors it is four stops less, and in the studio, too.
     // A portrait's grade: white is the light on the face, and the curve is a little steeper than the engine's own.
     const portrait = view.studio or view.pose != .still;
     app.environment.grade = if (portrait) .{ .white = if (view.studio) .{ 1.10, 1, 0.80 } else .{ 1.04, 1, 0.92 }, .slope = @splat(1.12), .power = @splat(1.16), .saturation = 1.12 } else .{};
+    // The meter reads the daylight outside; indoors it is several stops darker.
     app.environment.exposure = app.environment.meteredExposure() - @as(f32, if (view.room) 4 else if (view.studio) 5 else 0);
     // As a portrait lens at f/4 has it, sharp from the lashes back.
-    app.environment.lens = if (view.fov < 0.5) .{ .aperture = if (view.away < 1) 0.007 else 0.021, .focus = view.away - 0.075 } else .{};
+    app.environment.lens = if (view.fov < 0.5) .{ .aperture = if (view.away < 1) 0.007 else 0.021, .focus = view.away - 0.075, .grain = 0.010 } else .{};
 }
 
 /// He looks at whoever holds the camera and now and then past him, smiles at him, and moves his head as one who stands easy.

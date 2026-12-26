@@ -283,8 +283,8 @@ pub const Painter = struct {
         const pale = noise(q * splat(300), seed + 55);
         // Their colour ends less sharply than their shape.
         const red = smooth(0.12, 0.88, near_lip);
-        blood = std.math.lerp(blood, 1.12 + 0.20 * pale, red);
-        melanin = std.math.lerp(melanin, 0.16 + 0.60 * s.look.skin.melanin, red);
+        blood = std.math.lerp(blood, 0.92 + 0.20 * pale, red);
+        melanin = std.math.lerp(melanin, 0.24 + 0.70 * s.look.skin.melanin, red);
         // Lids' rims are bare, wet and red, and so are the nose and mouth inside.
         const rim = if (s.head) smooth(0.05, 0.3, of(r, "eye_sockets")) else 0;
         const holes = if (s.head) smooth(0.075, 0.06, face[0]) * smooth(0.42, 0.44, face[1]) * smooth(0.57, 0.55, face[1]) else 0;
@@ -315,7 +315,7 @@ pub const Painter = struct {
         color = vec.mix(color, own * splat(0.8) + color * splat(0.12), 0.55 * shaved * dots);
         // Between hairs, which are finer than shadows are, little light reaches it.
         const falls = s.look.hair.length >= tresses.least;
-        const kept = if (falls) 0.72 + 0.28 * smooth(0.0002, 0.0020, @abs(tresses.parted(q, s.look)) + 0.01 * (1 - tresses.onTop(q))) else faded(q, s.look);
+        const kept = if (falls) 0.72 + 0.28 * smooth(0.0001, 0.0011, @abs(tresses.parted(q, s.look) + 0.0006 * noise(q * splat(800), seed + 71)) + 0.01 * (1 - tresses.onTop(q))) else faded(q, s.look);
         const clipped = if (falls) 0 else hair.scalp * (1 - kept);
         color = vec.mix(color, color * V{ 0.70, 0.74, 0.78 }, 0.6 * clipped);
         color = vec.mix(color, own * splat(0.8) + color * splat(0.12), 0.7 * clipped * dots);

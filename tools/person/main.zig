@@ -69,7 +69,7 @@ pub fn main(init: std.process.Init) !void {
     face.uvs = larger;
     var rest = try all.only(gpa, limbs, onBody);
     // They share their points with `all`.
-    try person.folds.fold(gpa, face, look.age);
+    try person.folds.fold(gpa, face, look.age, look.sex);
     try all.findNormals(gpa);
     try person.folds.open(gpa, &all, body.eyes);
     for ([_]*Surface{ &face, &rest }) |s| {
