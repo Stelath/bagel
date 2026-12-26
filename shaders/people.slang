@@ -56,7 +56,18 @@ struct People<Base : ISurface> : ISurface {
 
     override static void among(float4 hairs) { about = hairs; }
 
+    /// Pressed together skin reddens, and its lines and pores deepen; drawn out it pales and grows smooth (Jimenez et al. 2010,
+    /// Nagano et al. 2015).
+    override static void strained(inout Surface s, float much) {
+        if (!is_skin) return;
+        float pressed = saturate(-2.2 * much), drawn = saturate(1.6 * much);
+        s.base_color *= lerp(float3(1), float3(1.0, 0.80, 0.80), pressed) * lerp(float3(1), float3(1.03, 1.10, 1.08), drawn);
+        s.normal = normalize(s.round + (s.normal - s.round) * (1 + 2.2 * pressed) * (1 - 0.6 * drawn));
+    }
+
     /// Under 1: to the anti-aliasing more than that is water, or blurred. Between 1/2 and 1 is hair, of which it keeps more.
+    override static float polish(float roughness) { return !is_skin ? Layered<Base>.polish(roughness) : gi.on == 3 ? 1 - smoothstep(0.5, 0.7, roughness) : 1 - smoothstep(0.2, 0.45, roughness); }
+
     override static float apart() { return is_skin ? 1 / (2 + mirrored) : is_hair ? 0.75 : 1; }
 
     override static bool folds() { return !is_hair; }
@@ -107,13 +118,35 @@ struct People<Base : ISurface> : ISurface {
         // Most of it comes from where the fewest hairs are.
         if (is_hair) {
             float past = max(0, about.w - 0.6 * length(about.xyz));
-            return (0.7 * sqrt(s.base_color) * around.light * getsPast(past, s.base_color) + 0.12 * free * around.open * exp(-past)) / PI;
+            float3 shine = around.open;
+            if (gi.on == 3) {
+                // It mirrors what lies round a cone about itself: from both sides, the brighter of which counts for more, as the cone is
+                // far narrower than what a lookout tells apart.
+                float sin_v = dot(strand, v);
+                float3 to = normalize(v - sin_v * strand + 1e-4 * s.normal), beside = cross(strand, to);
+                float2 cone = sqrt(saturate(1 - sin_v * sin_v)) * float2(0.36, 0.93);
+                float3x3 ways = { s.normal, -sin_v * strand + cone.x * to + cone.y * beside, -sin_v * strand + cone.x * to - cone.y * beside };
+                float2 uv = screenUv(s.position);
+                float4 found = giOn(s.position, uv, false, 0);
+                float2 turned = giTurned(s.position, uv, ways, found);
+                shine = found.rgb * dot(turned, turned) / max(turned.x + turned.y, 1e-3);
+            }
+            // Off its outside, and once more through it from its far side, in its own colour.
+            return (0.7 * sqrt(s.base_color) * around.light * getsPast(past, s.base_color) + (0.13 + 0.12 * pow(s.base_color, 0.6)) * free * shine * exp(-past)) / PI;
         }
         if (!is_skin && damp > 0) {
             // The sky out of doors, of which brows leave an eye half, else the room about it: as a coat it would mirror the sky
             // indoors as well.
             float seen = giKept(around.open, skyIrradiance(s.normal));
-            float3 mirrored = lerp(around.open / PI + glint(s, v), skyDiffuse(reflect(-v, film), false), smoothstep(0.08, 0.3, seen));
+            float3 mirrored = 0;
+            float known = 0;
+            if (gi.on == 3) {
+                // What stands about it, lids and lashes too, by rays of its own.
+                float4 found = giGloss(s.position, screenUv(s.position), s.geo, 0);
+                mirrored = found.rgb;
+                known = found.w;
+            }
+            if (known < 1) mirrored = lerp(lerp(around.open / PI + glint(s, v), skyDiffuse(reflect(-v, film), false), smoothstep(0.08, 0.3, seen)), mirrored, known);
             return Layered<Base>.respondAround(s, around, v, 0) + damp * fresnelSchlick(saturate(dot(film, v)), 0.04) * mirrored;
         }
         if (!is_skin) return Layered<Base>.respondAround(s, around, v, gloss);

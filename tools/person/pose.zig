@@ -13,7 +13,10 @@ const cross = vec.cross;
 /// Places in metres from the ground under him as he would stand: x to his left, y up, z ahead. Pairs are left, then right.
 pub const Pose = struct {
     /// Where the middle of his hips is.
-    hips: [3]f32 = .{ 0, 0.9, 0.013 },
+    /// As the model stands, unless given.
+    hips: ?[3]f32 = null,
+    /// Degrees his arms are let down to his sides where his hands are told nothing.
+    drop: f32 = 0,
     /// Degrees his hips tip ahead, or back below 0, and how much further his back bends from there to the shoulders.
     lean: f32 = 0,
     bend: f32 = 0,
@@ -293,14 +296,23 @@ pub const Moves = struct { points: []Move, head: Move, stands: Skeleton };
 /// wear is.
 pub fn moves(gpa: std.mem.Allocator, body: model.Npz, standing: Skeleton, pose: Pose, glove: f32) !Moves {
     var s = standing;
-    s.trunk(pose, pose.hips);
-    if (pose.eyes) |at| s.trunk(pose, @as(V, pose.hips) + @as(V, at) - (s.places[head + 1] + s.places[head + 2]) * splat(0.5));
+    const at_hips: V = pose.hips orelse s.rest[hips];
+    s.trunk(pose, at_hips);
+    if (pose.eyes) |at| s.trunk(pose, at_hips + @as(V, at) - (s.places[head + 1] + s.places[head + 2]) * splat(0.5));
     for (pose.hands, arms, 0..) |held, shoulder, side| {
         s.follow(shoulder);
         const a = shoulder + 1;
         const h = shoulder + 3;
         const hand = held orelse {
-            for (a..shoulder + 24) |j| s.follow(j);
+            const side_of: f32 = if (side == 0) -1 else 1;
+            // The collar bone gives a little, the forearm hangs forward, and the thumbs turn to the front.
+            const down = pose.drop / 34;
+            const in = V{ 0, 1, 0 };
+            s.set(shoulder, after(about(.{ 0, 0, 1 }, 0.12 * side_of * pose.drop), s.turns[shoulder]));
+            s.set(a, after(about(.{ 0, 0, 1 }, 0.88 * side_of * pose.drop), s.turns[shoulder]));
+            s.set(a + 1, after(about(in, 28 * side_of * down), after(about(.{ 1, 0, 0 }, -0.5 * pose.drop), s.turns[a])));
+            s.set(a + 2, after(about(in, 34 * side_of * down), s.turns[a + 1]));
+            for (a + 3..shoulder + 24) |j| s.follow(j);
             continue;
         };
         const fist = s.close(side, hand, glove);

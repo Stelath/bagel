@@ -57,6 +57,7 @@ pub fn init(app: *bagel.App) !void {
     app.environment.latitude = 45;
     app.environment.tone_curve = .agx_contrast;
     app.environment.exposure_compensation = 1.2;
+    app.environment.grade.saturation = 1.12;
 }
 
 fn standing(at: V, turn: f32) bagel.Instance {
@@ -105,10 +106,10 @@ pub fn update(app: *bagel.App, dt: f32) !void {
     }
     app.stand(someone, if (view.alive) life.advance(&someone.rig, mood(bagel.math.rotate(back, app.camera.position - at)), dt) else .{});
     app.environment.time_of_day = view.hour;
-    // The meter reads the daylight outside; indoors it is four stops less, and in the studio two and a half.
-    app.environment.exposure = app.environment.meteredExposure() - @as(f32, if (view.room) 4 else if (view.studio) 2.6 else 0);
+    // The meter reads the daylight outside; indoors it is four stops less, and in the studio, too.
+    app.environment.exposure = app.environment.meteredExposure() - @as(f32, if (view.room) 4 else if (view.studio) 4.5 else 0);
     // As a portrait lens at f/4 has it, sharp from the lashes back.
-    app.environment.lens = if (view.fov < 0.5) .{ .aperture = 0.021, .focus = view.away - 0.075 } else .{};
+    app.environment.lens = if (view.fov < 0.5) .{ .aperture = if (view.away < 1) 0.007 else 0.021, .focus = view.away - 0.075 } else .{};
 }
 
 /// He looks at whoever holds the camera and now and then past him, smiles at him, and moves his head as one who stands easy.

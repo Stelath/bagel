@@ -60,7 +60,7 @@ pub fn main(init: std.process.Init) !void {
     // The head has a quarter of the model's image: here it gets one of its own.
     const hands = skeleton.hands();
     const long: person.wear.Limbs = .{ .wrists = .{ hands[0][0], hands[1][0] }, .elbows = skeleton.elbows(), .eyes = eyes };
-    const limbs = if (look.wears.jacket != null and look.wears.jacket.?.shirt) long.short(skeleton.shoulders()) else long;
+    const limbs = if (look.wears.jacket == null) long.short(skeleton.shoulders(), 0.10) else if (look.wears.jacket.?.shirt) long.short(skeleton.shoulders(), 0.035) else long;
     var face = try all.only(gpa, {}, onHead);
     const larger = try gpa.alloc([4][2]f32, face.uvs.len);
     for (larger, face.uvs) |*to_uv, uv| for (to_uv, uv) |*t, o| {
@@ -113,6 +113,7 @@ pub fn main(init: std.process.Init) !void {
         for (rims, body.eyes) |rim, e| try grower.lashes(e, rim);
         teeth = try (try teeth.finer(gpa)).finer(gpa);
         try teeth.findNormals(gpa);
+        try person.folds.open(gpa, &teeth, body.eyes);
         try add(&mesh, "teeth", teeth);
         if (look.wears.cap) |g| {
             // It goes with the top of his head.
@@ -152,7 +153,7 @@ pub fn main(init: std.process.Init) !void {
                 try s.findNormals(gpa);
                 try add(&mesh, "buttons", s.*);
             }
-        } else try add(&mesh, "shirt", try person.wear.shirt(gpa, coarse, eyes, @truncate(look.seed)));
+        } else try add(&mesh, "shirt", try person.wear.shirt(gpa, bare, limbs, trousers));
         if (look.wears.gloves) |g| try add(&mesh, "gloves", try person.wear.gloves(gpa, coarse, limbs, hands, g));
     }
     const roots = try person.rig.rooted(gpa, mesh, &.{ "hair", "brows" });
@@ -186,9 +187,9 @@ fn onBody(limbs: person.wear.Limbs, s: Surface, i: usize) bool {
     const wrist = 0.5 * person.wear.size(eyes);
     if (look.wears.gloves != null and @abs(p[0]) > wrist) return false;
     if (look.wears.trousers != null and look.wears.shoes == null and p[1] < 0.16) return true;
-    if (look.wears.jacket != null) return p[1] > eyes[1] - 0.25 or (@abs(p[0]) > 0.2 and limbs.bare(p) > -0.10);
     // Nor what the shirt hides.
-    return p[1] > eyes[1] - 0.6 and (person.wear.neckline(eyes, p) < 0.02 or @abs(p[0]) > 0.33);
+    if (look.wears.jacket == null) return person.wear.neckline(eyes, p) < 0.012 or (@abs(p[0]) > 0.2 and limbs.bare(p) > -0.03);
+    return p[1] > eyes[1] - 0.25 or (@abs(p[0]) > 0.2 and limbs.bare(p) > -0.10);
 }
 
 fn add(m: *material.Mesh, name: []const u8, s: Surface) !void {

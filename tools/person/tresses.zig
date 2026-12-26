@@ -64,11 +64,14 @@ const Tresses = struct {
         var next: usize = 1;
         while (next < along) {
             const q = p - eyes;
-            var to = V{ 0, -1, 0 } + comb(q, side) * splat(2.4 * smooth(0.015, 0.085, q[1]));
+            const over_head = t.body.vertex(p);
+            const above = if (over_head) |i| vec.dot(p - t.body.s.points[i], t.body.s.normals[i]) else 1;
+            // Combed as long as it lies on the head; off it, it falls.
+            var to = V{ 0, -1, 0 } + comb(q, side) * splat(2.4 * smooth(0.015, 0.085, q[1]) * smooth(0.030, 0.014, above));
             // Not into the face, and out over the shoulders.
             to[0] += side * 2.2 * smooth(0.070, 0.050, side * q[0]) * smooth(-0.02, 0.03, q[2]) * smooth(0.085, 0.045, q[1]);
             to[2] += ahead * smooth(-0.10, -0.15, q[1]);
-            way = vec.unit(way * splat(0.88) + vec.unit(to) * splat(0.12));
+            way = vec.unit(way * splat(0.82) + vec.unit(to) * splat(0.18));
             p += way * splat(step);
             went += step;
             if (t.body.vertex(p)) |i| {
@@ -79,6 +82,11 @@ const Tresses = struct {
                 if (high < over) {
                     p += n * splat(@max((over - high) * 0.4, 0.0012 - high));
                     way = vec.unit(way - n * splat(@min(vec.dot(way, n), 0)));
+                } else {
+                    // Its own weight and what lies over it hold it down.
+                    const held = smooth(-0.06, 0.01, q[1]);
+                    p -= n * splat(@min(high - over, step) * 0.45 * held);
+                    way = vec.unit(way - n * splat(@max(vec.dot(way, n), 0) * 0.5 * held));
                 }
             }
             while (next < along and went >= long * @as(f32, @floatFromInt(next)) / (along - 1)) : (next += 1) out.points[next] = p;
@@ -98,7 +106,7 @@ const Tresses = struct {
     fn heart(t: *const Tresses, at: V, side: f32) V {
         var p = t.g.eyes + at;
         const off = side * parted(at, t.g.look);
-        if (off < 0.002 and onTop(at) > 0) p[0] += side * (0.002 - off);
+        if (off < 0.001 and onTop(at) > 0) p[0] += side * (0.001 - off);
         const i = t.g.near.vertex(p) orelse t.body.vertex(p).?;
         return if (t.g.near.vertex(p) != null) t.g.s.points[i] else t.body.s.points[i];
     }
@@ -147,12 +155,13 @@ const Tresses = struct {
         const off = parted(q, g.look);
         const side: f32 = if (off > 0) 1 else -1;
         // The parting is bare, and not as straight as a ruler.
-        if (@abs(off) < 0.0009 + 0.0004 * luck.float(f32) and onTop(q) > 0.5) return;
-        const led = try t.strand(q, side);
+        if (@abs(off) < 0.0003 + 0.0005 * luck.float(f32) and onTop(q) > 0.5) return;
+        // Where hair begins no strands show yet: there each goes with one near by.
+        const grown = smooth(0.05, 0.50, much);
+        const led = try t.strand(q + normal(luck) * V{ 1, 0, 1 } * splat(0.004 * (1 - grown)), side);
         const stray = luck.float(f32) < 0.035;
         const broken = luck.float(f32) < 0.05;
-        // Where hair begins it is short and fine.
-        const grown = smooth(0.05, 0.50, much);
+        // It is short and fine there too.
         const cut = (if (broken) 0.06 + 0.30 * luck.float(f32) else 0.80 + 0.20 * @sqrt(luck.float(f32))) * std.math.lerp(0.05 + 0.10 * luck.float(f32), 1, grown);
         const n: usize = @max(5, @as(usize, @intFromFloat(@ceil(cut * (along - 1)))) + 1);
         const from = x.p - led.points[0];

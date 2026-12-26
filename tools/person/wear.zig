@@ -109,24 +109,17 @@ pub fn neckline(eyes: V, p: V) f32 {
     return std.math.hypot(q[0], 0.85 * (q[2] + 0.088)) - 0.078 + 0.9 * (-0.198 - q[1]);
 }
 
-/// A plain shirt with a round neck, a little off the skin.
-pub fn shirt(gpa: std.mem.Allocator, all: Surface, eyes: V, seed: u32) !Surface {
-    var s = try cut(gpa, all, eyes, struct {
-        fn f(e: V, p: V) f32 {
-            const q = p - e;
-            return if (q[1] < -0.62 or q[1] > -0.12 or @abs(q[0]) > 0.36) -1 else neckline(e, p);
+/// A plain knitted shirt with a round neck and short sleeves; `under` is what they wear beneath it.
+pub fn shirt(gpa: std.mem.Allocator, all: Surface, limbs: Limbs, under: ?Surface) !Surface {
+    const within = struct {
+        fn f(l: Limbs, p: V) f32 {
+            const neck = neckline(l.eyes, p) + 0.013;
+            if (l.arm(p)) return @min(neck, -l.bare(p));
+            return @min(neck, p[1] - (l.eyes[1] - 0.73 * size(l.eyes)));
         }
-    }.f);
-    s = try s.finer(gpa);
-    try s.findNormals(gpa);
-    for (s.points, s.normals) |*p, n| {
-        const d = neckline(eyes, p.*);
-        // A ribbed band, thicker than the rest, turned in at its edge; folds hang from the shoulders.
-        const band = smooth(0.021, 0.018, d);
-        const fold = vec.noise(.{ p.*[0] * 22, p.*[1] * 7, p.*[2] * 22 }, seed + 500) * smooth(0.03, 0.12, d);
-        p.* += n * splat((0.0042 + 0.0014 * band + 0.004 * @max(fold, -0.5)) * (0.12 + 0.88 * smooth(-0.001, 0.003, d)));
-    }
-    try s.findNormals(gpa);
+    }.f;
+    var s = try cut(gpa, all, limbs, within);
+    _ = try hang(gpa, &s, .{ .off = 0.013, .slack = 0.09, .gap = 0.0035, .far = 0.05, .loose = 0.9, .band = 0.018, .within = within }, limbs, 1, under);
     try byTheMetre(gpa, &s, 0.032);
     return s;
 }
@@ -139,14 +132,15 @@ pub const Limbs = struct {
     /// The end of each short sleeve, and the way the arm runs there.
     sleeves: ?[2][2]V = null,
 
-    /// With sleeves that end above the elbow, whose arms hang from `shoulders`.
-    pub fn short(l: Limbs, shoulders: [2]V) Limbs {
-        var out = l;
-        out.sleeves = undefined;
-        for (&out.sleeves.?, l.elbows, shoulders) |*s, elbow, shoulder| {
+    /// With sleeves that end `above` metres above the elbow, whose arms hang from `shoulders`.
+    pub fn short(l: Limbs, shoulders: [2]V, above: f32) Limbs {
+        var ends: [2][2]V = undefined;
+        for (&ends, l.elbows, shoulders) |*s, elbow, shoulder| {
             const way = vec.unit(elbow - shoulder);
-            s.* = .{ elbow - way * splat(0.035), way };
+            s.* = .{ elbow - way * splat(above), way };
         }
+        var out = l;
+        out.sleeves = ends;
         return out;
     }
     /// Metres past a jacket's sleeve, down the arm on the side `p` is on.

@@ -61,8 +61,8 @@ pub const Near = struct {
 
 /// Which part of the hairs' image is for each kind: brows, lashes and beard are darker than what grows on the head, and the down
 /// on the face is nearly clear. `edge` is where the head's hair begins.
-const Kind = enum { face, down, head, edge };
-const columns = std.enums.EnumArray(Kind, [2]f32).init(.{ .face = .{ 0, 0.125 }, .down = .{ 0.125, 0.1875 }, .head = .{ 0.1875, 1 }, .edge = .{ 0.1875, 1 } });
+const Kind = enum { face, lash, down, head, edge };
+const columns = std.enums.EnumArray(Kind, [2]f32).init(.{ .face = .{ 0, 0.09375 }, .lash = .{ 0.09375, 0.125 }, .down = .{ 0.125, 0.1875 }, .head = .{ 0.1875, 1 }, .edge = .{ 0.1875, 1 } });
 
 pub const Grower = struct {
     mesh: *@import("material").Mesh,
@@ -209,7 +209,7 @@ pub const Grower = struct {
                 return (1 - x.scalp) * (1 - x.brow);
             }
         }.f, g, onSkin);
-        try g.strew(1_250_000, struct {
+        try g.strew(1_700_000 * g.look.hair.brows, struct {
             fn f(x: skin.Growth) f32 {
                 return x.brow;
             }
@@ -227,7 +227,9 @@ pub const Grower = struct {
         const strand = vec.cells(root * splat(1.0 / 0.0048) + splat(0.3 * vec.noise(root * splat(420), seed + 5)), seed + 1);
         const heart = strand.at * splat(0.0048);
         // The scissors take over from the clipper where the head rounds off, not all along one line.
-        const top = smooth(0.046, 0.108, root[1] + 0.012 * vec.noise(root * splat(45), seed + 9));
+        // Above the forehead it starts lower.
+        const brow = smooth(-0.050, -0.010, root[2]) * smooth(0.075, 0.045, @abs(root[0]));
+        const top = smooth(0.046, 0.108, root[1] + 0.055 * brow + 0.012 * vec.noise(root * splat(45), seed + 9));
         const front = top * smooth(-0.035, 0.010, root[2]);
         // Clipped short there, it is thin as well, and the skin shows.
         const kept = std.math.clamp(skin.faded(root, g.look) + 0.12 * vec.noise(root * splat(60), seed + 10), 0, 1);
@@ -235,7 +237,8 @@ pub const Grower = struct {
         const stray = g.luck.float(f32) < 0.025;
         const cut = std.math.pow(f32, g.look.hair.sides, 1 - top) * std.math.pow(f32, 0.07, 1 - kept) * (0.80 + 0.25 * lock.id) * (0.86 + 0.22 * strand.id) * (0.70 + 0.34 * @sqrt(g.luck.float(f32)));
         // Short, fine and pale where the hair begins.
-        const long = @max(g.look.hair.length * cut * std.math.lerp(0.30, 1, much), 0.0008);
+        const nape = smooth(-0.020, -0.075, root[1]) * smooth(-0.09, -0.13, root[2]);
+        const long = @max(g.look.hair.length * cut * std.math.lerp(0.22, 1, much) * std.math.lerp(1, 0.45, nape), 0.0008);
         // Away from the crown: forward on top and to one side, down and back at the sides. Each lock has its own mind.
         const whorl = V{ 0.012, 0.088, -0.135 };
         const about = lock.at * splat(0.017);
@@ -318,15 +321,15 @@ pub const Grower = struct {
         var way = V{ side * std.math.lerp(0.25, 1.0, t), std.math.lerp(1.0, -0.30 + 0.55 * under, t), -0.25 * t };
         way += V{ g.luck.floatNorm(f32), g.luck.floatNorm(f32), g.luck.floatNorm(f32) } * splat(0.16);
         way = vec.unit(way - x.n * splat(vec.dot(way, x.n)));
-        const long = 0.0074 * (0.6 + 0.5 * g.luck.float(f32)) * (1 - 0.45 * smooth(0.10, 0.145, @abs(x.uv[0] - 0.5)));
+        const long = 0.0086 * (0.6 + 0.5 * g.luck.float(f32)) * (1 - 0.45 * smooth(0.10, 0.145, @abs(x.uv[0] - 0.5)));
         var points: [4]V = undefined;
         points[0] = x.p - x.n * splat(0.0002);
         for (points[1..], 1..) |*p, i| {
             const s = @as(f32, @floatFromInt(i)) / 3;
             p.* = g.near.outside(x.p + (way + x.n * splat(0.45 * (1 - 0.75 * s))) * splat(long * s) - V{ 0, 0.0012 * s * s, 0 }, 0.0002);
         }
-        g.covers(&points, 0.00012, 0.35);
-        try g.ribbon(.face, &points, 0.00012, x.n, 0.35, null);
+        g.covers(&points, 0.00010, 0.3);
+        try g.ribbon(.face, &points, 0.00010, x.n, 0.3, null);
     }
 
     /// Along the lids' rims, `rim` being one eye's in order round it.
@@ -338,7 +341,7 @@ pub const Grower = struct {
             if (p[0] > right[0]) right = p;
         }
         const outer: f32 = if (e.middle[0] > 0) 1 else -1;
-        for ([_]struct { n: usize, long: f32, up: f32, clumps: f32 }{ .{ .n = 260, .long = 0.0088, .up = 1, .clumps = 30 }, .{ .n = 100, .long = 0.0050, .up = -1, .clumps = 19 } }) |row| {
+        for ([_]struct { n: usize, long: f32, up: f32, clumps: f32 }{ .{ .n = 360, .long = 0.0098, .up = 1, .clumps = 34 }, .{ .n = 130, .long = 0.0056, .up = -1, .clumps = 21 } }) |row| {
             for (0..row.n) |_| {
                 const f = g.luck.float(f32) * @as(f32, @floatFromInt(rim.len));
                 const i: usize = @min(@as(usize, @intFromFloat(f)), rim.len - 1);
@@ -361,7 +364,7 @@ pub const Grower = struct {
                     const t = @as(f32, @floatFromInt(k)) / (points.len - 1);
                     p.* = from + V{ 0.8 * pulled * t, 0, 0 } + V{ fan * t * 0.75, row.up * (-0.45 * t + (0.95 + lift) * t * t), 1.05 * t - 0.40 * t * t } * splat(long);
                 }
-                try g.ribbon(.face, &points, 0.00010, .{ 0, row.up, 0.4 }, 0.3, null);
+                try g.ribbon(.lash, &points, 0.00017, .{ 0, row.up, 0.4 }, 0.3, null);
             }
         }
     }
@@ -402,7 +405,7 @@ pub fn paint(gpa: std.mem.Allocator, look: Look, side: u32) !surface.Images {
             var h = look.hair;
             // No two are alike, and the sun has bleached some.
             const head = columns.get(.head);
-            h.melanin *= if (at < columns.get(.face)[1]) 1.8 * @exp(0.5 * luck.floatNorm(f32)) else if (at < columns.get(.down)[1]) 0.25 * @exp(0.5 * luck.floatNorm(f32)) else @exp(1.6 * (0.45 - (at - head[0]) / (head[1] - head[0])) + 0.2 * luck.floatNorm(f32));
+            h.melanin *= if (at < columns.get(.face)[1]) 1.8 * @exp(0.5 * luck.floatNorm(f32)) else if (at < columns.get(.lash)[1]) @max(2.2, 3 / @max(h.melanin, 0.1)) else if (at < columns.get(.down)[1]) 0.25 * @exp(0.5 * luck.floatNorm(f32)) else @exp(1.6 * (0.45 - (at - head[0]) / (head[1] - head[0])) + 0.2 * luck.floatNorm(f32));
             shade = h;
             sleek = 0.26 + 0.24 * luck.float(f32);
             grey = if (luck.float(f32) < h.grey) 0.42 + 0.2 * luck.float(f32) else null;
