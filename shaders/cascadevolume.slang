@@ -284,7 +284,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
             shade=before(q,across,6);
             if(all(dims>0) && all(dims<1)) shade+=0.06*light.SampleLevel(linearClamp,dims,0).y;
             // The more aslant it comes to the whole sheet, the less of it there is for a metre of that.
-            float slanting=smoothstep(0,0.4,dot(normalize(out_+float3(slant,0,0)),sun));
+            float slanting=smoothstep(0.1,0.5,dot(normalize(out_+float3(slant,0,0)),sun));
             sunny=sunlight*reached*(lerp(0.4,1,slanting)*0.24*facing*exp(-shade)+slanting*(0.12*exp(-0.22*shade)+0.075*exp(-0.04*shade)));
 #endif
             // The open sky is on its pool's side only.
@@ -306,7 +306,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
             ledges(noise,wrap,q.x,shelves,steps,rills);
             // In the shade little of the foam shows yet.
             float whole=calm(shelves,steps,rills)+0.5*(1-reached*slanting);
-            float white=smoothstep(whole,whole+0.6,age+1.4*(lump-0.5)+0.5*full);
+            float white=smoothstep(whole,whole+0.6,age+1.4*(lump-0.5)+lerp(2,0.5,reached*slanting)*full);
 #else
             float white=smoothstep(0.1,1.1,age+0.8*full)*smoothstep(-0.35,0.35,1.1*full+0.7*(lump-0.5)+0.14*(age-1.2)-0.12*(1-reached));
 #endif
@@ -330,11 +330,11 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
             float stands=smoothstep(0.4,0.95,open);
             often=lerp(lerp(2.4,0.7,stands)+0.5*(1-white),often,reached);
             open=lerp(lerp(0.45,1,stands),open,reached);
-            float3 about_=lerp(0.4*skylight+0.13*b.foam.rgg*sunlight,0.7*skylight+0.05*b.foam.rgg*sunlight,reached);
+            float3 about_=lerp(0.4*skylight+0.13*b.foam.rgg*sunlight,0.45*skylight+0.09*b.foam.rgg*sunlight,reached);
             // What the open sky does not reach is lit by the white water about it.
-            lit=pow(keeps,often)*(sunny+about_*open+lerp(0.012,0.09,reached)*(1-open)*b.foam.rgb*sunlight);
+            lit=pow(keeps,often)*(sunny+about_*open+lerp(0.012,0.1,reached)*(1-open)*b.foam.rgg*sunlight);
             // Without air in it, it is lit through from the sky behind the crest as well.
-            lit*=lerp(lerp(2.6,1,white*stands),1,reached);
+            lit*=lerp(lerp(1.2,1.4,white*stands),1,reached);
 #else
             lit=pow(keeps,often)*(sunny+(skylight+0.09*(1-reached)*b.foam.rgb*sunlight)*(0.3+0.7*open));
 #endif

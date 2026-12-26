@@ -80,8 +80,10 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         // A hollow gets its light from the few sides that are open, much of it off water, and so does the foot of the bank.
         float open_=exp(-0.8*beside-0.9*behind-0.9*spray(p+float3(0,8,0),drift));
         // Where it is thin, it is the sky that is seen in it.
-        lit*=lerp(float3(0.8,0.97,1),1,smoothstep(0,0.15,here));
-        lit*=lerp(float3(0.93,0.99,1.02),float3(1.06,0.97,1),smoothstep(0.2,0.9,open_))*lerp(0.6,1.2,open_)*lerp(float3(0.8,0.98,1.03),1,saturate(2*open_))*lerp(float3(0.72,0.79,0.8),1.15,smoothstep(0.35,1,data.z))*lerp(1,b.foam.rgg,exp(-0.15*max(0,lipAt(b,alongRim(b,p.xz-b.rim.xy))-b.grid.y*b.pool.y-length(p.xz-b.rim.xy))));
+        lit*=lerp(float3(0.5,0.9,1),1,smoothstep(0,0.1,here));
+        lit*=lerp(0.6,1.2,open_)*lerp(float3(0.8,0.98,1.03),1,saturate(2*open_))*lerp(float3(0.72,0.79,0.8),1.15,smoothstep(0.35,1,data.z))*lerp(1,b.foam.rgg,exp(-0.15*max(0,lipAt(b,alongRim(b,p.xz-b.rim.xy))-b.grid.y*b.pool.y-length(p.xz-b.rim.xy))));
+        // The darker, the more often its light has been through the fall's water.
+        lit*=lerp(float3(0.74,1,1.05),float3(1.03,0.98,1),smoothstep(0.1,0.45,lit.g/sunlight.g));
         float alpha=1-exp(-THICK*here*step);
         total+=tr*alpha*lit;
         seen+=tr*alpha*distance;
@@ -90,7 +92,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     // Fine spray carried clear of the bank hangs over all of it, thinner upwards.
     float met=tr<0.999 ? seen/(1-tr) : 0;
     float veil=1-exp(-0.0001*min(end,250)*exp(-9*max(ray.y,0)));
-    total+=tr*veil*(0.25*sunlight+open);
+    total+=tr*veil*(0.12*sunlight*float3(0.7,1,1)+open);
     fog.Store(c,float4(total,tr*(1-veil)));
     away.Store(c,float4(met,0,0,0));
 }

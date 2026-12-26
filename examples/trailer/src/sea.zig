@@ -468,7 +468,7 @@ pub fn greatFalls(s: *Stage) !void {
             .radius = 130,
             .crest = 16,
             .speed = 4.2,
-            .foam = .{ 0.46, 0.665, 0.745 },
+            .foam = .{ 0.46, 0.665, 0.77 },
             .clear = .{ 0.13, 0.36, 0.38 },
             .parcels = 32 << 20,
             .bends = .{ 45, 45, 45, 45, 45, 45, 45, 45, 45, 45, 44.7, 38.2, 31.5, 24.4, 17, 9.2, 0.9, -7.9, -12.9, -14.8, -16.8, -18.5, -19, -17.9, -18.1, -18, -18.9, -18.8, -18.5, -19.2, -19.7, -18.7, -15.4, -11.3, -6.5, -1, 3.8, 8.1, 11.6, 14.4, 18, 22.1, 26.4, 30.9, 35.5, 40.2, 44.7, 48.9, 52.3, 54.7, 55.8, 55.6, 54.2, 52.1, 49.6, 47.2, 44.8, 42.5, 40.2, 37.9, 35.6, 33.4, 31.2, 28.9 },
@@ -496,7 +496,7 @@ pub fn greatFalls(s: *Stage) !void {
     };
     s.sea = .{ .level = -38.4, .swell = 0, .wind_speed = 8, .wind_direction = 195 * std.math.rad_per_deg, .cascade = Rim.falls };
     s.environment.exposure_compensation = 0.45;
-    s.environment.lens.glare = 0.045;
+    s.environment.lens.glare = 0.02;
     s.environment.lens.shutter = 1.0 / 60.0; // behind a dark filter
     var stone = s.shape();
     try stone.sheet(700, 32, {}, Rim.at);
