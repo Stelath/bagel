@@ -223,6 +223,24 @@ pub const RayScene = struct {
     /// `RayRecord`s, one buffer a frame in flight.
     instances: [max_frames]Staging,
     capacity: u32,
+    moving: []const Moving,
+
+    const Moving = struct { mesh: RayTriangles, made: vk.VkAccelerationStructureKHR, scratch: vk.VkDeviceAddress };
+};
+
+const RayTriangles = struct {
+    geometry: [2]vk.VkAccelerationStructureGeometryKHR,
+    ranges: [2]vk.VkAccelerationStructureBuildRangeInfoKHR,
+    count: u32 = 0,
+    moves: bool,
+
+    fn build(t: *const RayTriangles, from: vk.VkAccelerationStructureKHR) vk.VkAccelerationStructureBuildGeometryInfoKHR {
+        var b = rayBuild(vk.VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR, t.geometry[0..t.count]);
+        if (t.moves) b.flags |= vk.VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR;
+        if (from != null) b.mode = vk.VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR;
+        b.srcAccelerationStructure = from;
+        return b;
+    }
 };
 
 /// VkAccelerationStructureInstanceKHR, whose bit fields do not translate.
@@ -660,18 +678,20 @@ pub const Device = struct {
     /// scenes run a card out of memory.
     pub fn createRayScene(self: *Device, meshes: []const gpu.RayMesh, capacity: u32) !RayScene {
         if (!self.rays) return error.Unsupported;
-        const Plan = struct { geometry: [2]vk.VkAccelerationStructureGeometryKHR, ranges: [2]vk.VkAccelerationStructureBuildRangeInfoKHR, count: u32, offset: u64, size: u64, scratch: u64 };
+        const Plan = struct { mesh: RayTriangles, offset: u64, size: u64, scratch: u64, again: u64 };
         const plans = try gpa.alloc(Plan, meshes.len);
         defer gpa.free(plans);
         var total: u64 = 0;
         var most: u64 = 0;
+        var again: u64 = 0;
         for (meshes, plans) |m, *plan| {
-            plan.count = 0;
+            const t = &plan.mesh;
+            t.* = .{ .geometry = undefined, .ranges = undefined, .moves = m.moves };
             var counts: [2]u32 = undefined;
             var first = m.first_index;
             for ([2]u32{ m.opaque_indices, m.masked_indices }, [2]vk.VkGeometryFlagsKHR{ vk.VK_GEOMETRY_OPAQUE_BIT_KHR, 0 }) |n, flags| {
                 // An empty first part stays, so that the second is always geometry 1.
-                plan.geometry[plan.count] = .{
+                t.geometry[t.count] = .{
                     .sType = vk.VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR,
                     .geometryType = vk.VK_GEOMETRY_TYPE_TRIANGLES_KHR,
                     .flags = flags,
@@ -685,17 +705,19 @@ pub const Device = struct {
                         .indexData = .{ .deviceAddress = self.addressOf(m.indices.handle) },
                     } },
                 };
-                plan.ranges[plan.count] = .{ .primitiveCount = n / 3, .primitiveOffset = first * 4 };
-                counts[plan.count] = n / 3;
+                t.ranges[t.count] = .{ .primitiveCount = n / 3, .primitiveOffset = first * 4 };
+                counts[t.count] = n / 3;
                 first += n;
-                plan.count += 1;
+                t.count += 1;
             }
-            const sizes = self.raySizes(vk.VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR, plan.geometry[0..plan.count], &counts);
+            const sizes = self.raySizes(t.build(null), &counts);
             plan.offset = total;
             plan.size = sizes.accelerationStructureSize;
             plan.scratch = std.mem.alignForward(u64, sizes.buildScratchSize, self.ray_scratch_step);
             total += std.mem.alignForward(u64, plan.size, 256);
             most = @max(most, plan.scratch);
+            plan.again = if (m.moves) std.mem.alignForward(u64, sizes.updateScratchSize, self.ray_scratch_step) else 0;
+            again += plan.again;
         }
         const place = vk.VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | vk.VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
         const work = vk.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | vk.VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
@@ -704,6 +726,8 @@ pub const Device = struct {
         const scratch = std.mem.alignForward(u64, self.addressOf(try self.ownBuffer(scratch_size + self.ray_scratch_step, work)), self.ray_scratch_step);
 
         const addresses = try gpa.alloc(vk.VkDeviceAddress, meshes.len);
+        var moving: std.ArrayList(RayScene.Moving) = .empty;
+        var next: u64 = if (again == 0) 0 else std.mem.alignForward(u64, self.addressOf(try self.ownBuffer(again + self.ray_scratch_step, work)), self.ray_scratch_step);
         // Within a frame the vertices may still be on their way in its commands, so the builds go after them.
         const cmd = self.active_cmd orelse try self.beginUpload();
         memoryBarrier(cmd, vk.VK_PIPELINE_STAGE_TRANSFER_BIT, vk.VK_ACCESS_TRANSFER_WRITE_BIT, ray_build, vk.VK_ACCESS_SHADER_READ_BIT);
@@ -715,13 +739,16 @@ pub const Device = struct {
                 memoryBarrier(cmd, ray_build, vk.VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR, ray_build, vk.VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR | vk.VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR);
                 used = 0;
             }
-            buildRays(cmd, vk.VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR, plan.geometry[0..plan.count], &plan.ranges, made, scratch + used);
+            buildRays(cmd, plan.mesh.build(null), &plan.mesh.ranges, made, scratch + used);
             used += plan.scratch;
+            if (!plan.mesh.moves) continue;
+            try moving.append(gpa, .{ .mesh = plan.mesh, .made = made, .scratch = next });
+            next += plan.again;
         }
         memoryBarrier(cmd, ray_build, vk.VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR, ray_build, vk.VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR);
         if (self.active_cmd == null) try self.endUpload();
 
-        const top_sizes = self.raySizes(vk.VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR, &.{rayInstances(0)}, &.{capacity});
+        const top_sizes = self.raySizes(rayBuild(vk.VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR, &.{rayInstances(0)}), &.{capacity});
         const top_store = try self.ownBuffer(top_sizes.accelerationStructureSize, place);
         const top_scratch = try self.ownBuffer(top_sizes.buildScratchSize + self.ray_scratch_step, work);
         var scene: RayScene = .{
@@ -730,6 +757,7 @@ pub const Device = struct {
             .scratch = std.mem.alignForward(u64, self.addressOf(top_scratch), self.ray_scratch_step),
             .instances = undefined,
             .capacity = capacity,
+            .moving = try moving.toOwnedSlice(gpa),
         };
         for (&scene.instances) |*s| {
             s.* = try self.hostBuffer(@max(1, capacity) * @sizeOf(RayRecord), vk.VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR | vk.VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT);
@@ -750,9 +778,9 @@ pub const Device = struct {
         return b.buffer;
     }
 
-    fn raySizes(self: *Device, kind: vk.VkAccelerationStructureTypeKHR, geometry: []const vk.VkAccelerationStructureGeometryKHR, counts: []const u32) vk.VkAccelerationStructureBuildSizesInfoKHR {
+    fn raySizes(self: *Device, build: vk.VkAccelerationStructureBuildGeometryInfoKHR, counts: []const u32) vk.VkAccelerationStructureBuildSizesInfoKHR {
         var sizes: vk.VkAccelerationStructureBuildSizesInfoKHR = .{ .sType = vk.VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR };
-        fns.vkGetAccelerationStructureBuildSizesKHR.?(self.device, vk.VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &rayBuild(kind, geometry), counts.ptr, &sizes);
+        fns.vkGetAccelerationStructureBuildSizesKHR.?(self.device, vk.VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &build, counts.ptr, &sizes);
         return sizes;
     }
 
@@ -1575,8 +1603,12 @@ pub const Frame = struct {
             .mesh = scene.meshes[i.mesh],
         };
         // The frame before may still be tracing through it.
-        memoryBarrier(cmd, vk.VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, vk.VK_ACCESS_MEMORY_WRITE_BIT, ray_build, vk.VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR | vk.VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR);
-        buildRays(cmd, vk.VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR, &.{rayInstances(self.device.addressOf(from.buffer))}, &.{.{ .primitiveCount = @intCast(n) }}, scene.top, scene.scratch);
+        memoryBarrier(cmd, vk.VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, vk.VK_ACCESS_MEMORY_WRITE_BIT, ray_build, vk.VK_ACCESS_SHADER_READ_BIT | vk.VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR | vk.VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR);
+        if (scene.moving.len > 0) {
+            for (scene.moving) |*m| buildRays(cmd, m.mesh.build(m.made), &m.mesh.ranges, m.made, m.scratch);
+            memoryBarrier(cmd, ray_build, vk.VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR, ray_build, vk.VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR);
+        }
+        buildRays(cmd, rayBuild(vk.VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR, &.{rayInstances(self.device.addressOf(from.buffer))}), &.{.{ .primitiveCount = @intCast(n) }}, scene.top, scene.scratch);
         memoryBarrier(cmd, ray_build, vk.VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR, vk.VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, vk.VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR);
     }
 
@@ -1956,8 +1988,8 @@ fn rayBuild(kind: vk.VkAccelerationStructureTypeKHR, geometry: []const vk.VkAcce
     };
 }
 
-fn buildRays(cmd: vk.VkCommandBuffer, kind: vk.VkAccelerationStructureTypeKHR, geometry: []const vk.VkAccelerationStructureGeometryKHR, ranges: [*]const vk.VkAccelerationStructureBuildRangeInfoKHR, into: vk.VkAccelerationStructureKHR, scratch: vk.VkDeviceAddress) void {
-    var build = rayBuild(kind, geometry);
+fn buildRays(cmd: vk.VkCommandBuffer, how: vk.VkAccelerationStructureBuildGeometryInfoKHR, ranges: [*]const vk.VkAccelerationStructureBuildRangeInfoKHR, into: vk.VkAccelerationStructureKHR, scratch: vk.VkDeviceAddress) void {
+    var build = how;
     build.dstAccelerationStructure = into;
     build.scratchData = .{ .deviceAddress = scratch };
     fns.vkCmdBuildAccelerationStructuresKHR.?(cmd, 1, &build, &@as([*c]const vk.VkAccelerationStructureBuildRangeInfoKHR, ranges));
