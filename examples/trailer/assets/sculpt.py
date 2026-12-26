@@ -118,7 +118,7 @@ def made(folder):
     """A material of tools/material as `clad` takes it: its name in build.zig, metres it stands out by the place in its picture, and how many it covers."""
     read = lambda k: cv2.imread(f'{folder}/{k}.png')[..., ::-1].astype(np.float32) / 255
     with open(f'{folder}/material.json') as f: size = json.load(f)['size'][0]
-    high = read('height')[..., 0]; n = read('normal') * 2 - 1; n = n[..., 0] / np.maximum(n[..., 2], 0.2)
+    high = cv2.imread(f'{folder}/height.png', cv2.IMREAD_UNCHANGED).astype(np.float32) / 65535; n = read('normal') * 2 - 1; n = n[..., 0] / np.maximum(n[..., 2], 0.2)
     # The picture goes from its lowest to its highest: its slopes tell how far that is.
     run = (np.roll(high, -1, 1) - np.roll(high, 1, 1)) * len(high) / (2 * size); high *= -(run * n).sum() / (run * run).sum()
     # What is finer than the triangles is left to its normals.
@@ -168,11 +168,11 @@ def outside(mesh, boxes):
     v, n, uv, t, material = mesh; c = v[t].mean(1); return v, n, uv, t[~np.any([((c > low) & (c < high)).all(1) for low, high in boxes], 0)], material
 
 
-def strewn(mesh, high, tile, much):
-    """A mesh in four times the triangles, moved out by the snow's own unevenness, `much` times."""
+def strewn(mesh, high, tile, scales):
+    """A mesh in four times the triangles, moved out by the snow's own unevenness, once for each of `scales`, so many times as large: broken snow is broken at every size."""
     v, n, _, t, material = mesh; v, n, t = halved(v, n, t); w = np.abs(n) ** 4; w /= w.sum(1, keepdims=True); m = len(high)
-    out = sum(w[:, k] * map_coordinates(high, np.mod(np.stack([flip * v[:, c] / tile + 0.61 * k, v[:, a] / tile + 0.37 * k]), 1) * m, order=1, mode='grid-wrap') for k, (a, c, flip) in enumerate(((2, 1, -1), (0, 2, 1), (0, 1, -1))))
-    v = v + n * (much * out)[:, None]; q = np.zeros_like(v); face = np.cross(v[t[:, 1]] - v[t[:, 0]], v[t[:, 2]] - v[t[:, 0]]); [np.add.at(q, t[:, j], face) for j in range(3)]; return boxed(v, q / (np.linalg.norm(q, axis=1, keepdims=True) + 1e-9), t, material, tile)
+    out = sum(z * w[:, k] * map_coordinates(high, np.mod(np.stack([flip * v[:, c] / (z * tile) + 0.61 * k, v[:, a] / (z * tile) + 0.37 * k]), 1) * m, order=1, mode='grid-wrap') for z in scales for k, (a, c, flip) in enumerate(((2, 1, -1), (0, 2, 1), (0, 1, -1))))
+    v = v + n * out[:, None]; q = np.zeros_like(v); face = np.cross(v[t[:, 1]] - v[t[:, 0]], v[t[:, 2]] - v[t[:, 0]]); [np.add.at(q, t[:, j], face) for j in range(3)]; return boxed(v, q / (np.linalg.norm(q, axis=1, keepdims=True) + 1e-9), t, material, tile)
 
 
 def turned(yaw, pitch, roll):
@@ -334,7 +334,7 @@ def crack(materials):
     sunny, shady, (snow, high, tile) = (made(f'{materials}/{k}') for k in ('lichen_rock', 'lichen_rock_dark', 'packed_snow'))
     block = lambda k, stuff: clad(shapes.pop(k), stuff, planes[k], np.array(beds[k][0], float) / np.linalg.norm(beds[k][0]))
     left = joined(*(block(k, sunny) for k in ('lead', 'foot', 'sill', 'nub', 'slab'))); right = joined(*(block(k, shady) for k in ('strip', 'right', 'rib_a', 'rib_b', 'stop', 'tower', 'spire'))); print('blocks', len(left[3]), len(right[3]), flush=True)
-    return [left, right, joined(*(strewn((v, n, None, t, snow), high, tile, 1) if k != 'shade' else (v, n, v[:, :2], t, snow) for k, (v, n, t) in shapes.items()))]
+    return [left, right, joined(*(strewn((v, n, None, t, snow), high, tile, (1, 4) if k == 'snow0' else (1,)) if k != 'shade' else (v, n, v[:, :2], t, snow) for k, (v, n, t) in shapes.items()))]
 
 
 def chute(textures):
