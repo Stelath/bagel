@@ -6,7 +6,7 @@ const plant = @import("plant");
 const material = @import("material");
 
 const tones = [_]plant.Tone{
-    .{ .young = .{ 0.54, 0.50, 0.44 }, .old = .{ 0.62, 0.59, 0.54 }, .vein = .{ 0.40, 0.33, 0.25 }, .edge = .{ 0.30, 0.22, 0.14 }, .dry = 0.03, .spots = 0.3 },
+    .{ .young = .{ 0.43, 0.39, 0.335 }, .old = .{ 0.52, 0.485, 0.43 }, .vein = .{ 0.33, 0.27, 0.20 }, .edge = .{ 0.30, 0.22, 0.14 }, .dry = 0.03, .spots = 0.3 },
     .{ .young = .{ 0.38, 0.31, 0.22 }, .old = .{ 0.48, 0.42, 0.33 }, .vein = .{ 0.30, 0.23, 0.15 }, .edge = .{ 0.22, 0.15, 0.08 }, .dry = 0.03, .spots = 0.5 },
     .{ .young = .{ 0.17, 0.10, 0.05 }, .old = .{ 0.25, 0.16, 0.085 }, .vein = .{ 0.13, 0.08, 0.04 }, .edge = .{ 0.08, 0.05, 0.025 }, .dry = 0.05, .spots = 0.6 },
     .{ .young = .{ 0.07, 0.042, 0.024 }, .old = .{ 0.11, 0.065, 0.035 }, .vein = .{ 0.05, 0.03, 0.02 }, .edge = .{ 0.035, 0.022, 0.014 }, .dry = 0.05, .spots = 0.6 },
@@ -31,7 +31,7 @@ pub fn make(p: *plant.Plant) !void {
             try p.mesh.boulder("stone", .init(p.random, .{ half, half * p.between(0.45, 0.8), half * p.between(0.6, 1) }), 5, .{ 0.1, 0.1 });
         } else {
             const way = p.between(0, std.math.tau);
-            try p.leaf(if (i % 3 == 0) "strip" else "bit", .{ 0, 0, 0 }, .{ @cos(way), 0.1 * p.random.floatNorm(f32), @sin(way) }, plant.up + p.stray(0.2), 0.009 + 0.028 * size);
+            try p.leaf(if (i % 3 == 0) "strip" else "bit", .{ 0, 0, 0 }, .{ @cos(way), 0.1 * p.random.floatNorm(f32), @sin(way) }, plant.up + p.stray(0.2), 0.008 + 0.024 * size);
         }
         var low: f32 = 1;
         for (p.mesh.positions.items[first..]) |q| low = @min(low, q[1]);

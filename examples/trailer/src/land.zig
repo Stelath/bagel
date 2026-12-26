@@ -211,7 +211,7 @@ pub fn dogTrail(s: *Stage) !void {
     // The wood's own light, not that over it: the sky between the crowns goes white.
     s.environment.exposure -= 3.55;
     s.environment.grade.saturation = 0.83;
-    s.environment.grade.slope = .{ 1.11, 1.13, 1.25 };
+    s.environment.grade.slope = .{ 1.11, 1.15, 1.23 };
     s.environment.grade.offset = .{ -0.084, -0.084, -0.082 };
     s.environment.grade.power = @splat(1.12);
     try ride(s, trail.height, trail.aside, 8, 0.21, 1.5, -23);
@@ -300,7 +300,7 @@ const Wood = struct {
     }
     /// A tangle to the right, and a thinner one down on the left.
     fn brush(s: bagel.Site) f32 {
-        return (if (s.x > 0) smooth(2.9, 4.2, s.x) else 0.7 * smooth(3.5, 5.5, -s.x)) * smooth(-1, -0.1, s.patch);
+        return (if (s.x > 0) smooth(2.3, 3.6, s.x) else 0.7 * smooth(3.5, 5.5, -s.x)) * smooth(-1, -0.1, s.patch);
     }
     fn fern(s: bagel.Site) f32 {
         return smooth(2.6, 3.8, trail.off(s.x, s.z)) * smooth(-0.1, 0.6, s.patch + 0.8 * s.hollow) * smooth(0.25, 0.6, s.light);
