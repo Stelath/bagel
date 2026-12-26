@@ -6,6 +6,7 @@ const vec = @import("material").space;
 const rigged = @import("material").rigged;
 const model = @import("model.zig");
 const pose = @import("pose.zig");
+const Surface = @import("surface.zig").Surface;
 const V = vec.V;
 const splat = vec.splat;
 
@@ -25,10 +26,12 @@ pub fn make(gpa: std.mem.Allocator, whole: model.Npz, named: model.Npz, body: mo
     const controls = try whole.array(i32, "deformation_rig/control_joint_indices");
     const weights = try whole.array(f32, "deformation_rig/skinning_weights");
     if (weights.len != controls.len * count) return error.BadSkeleton;
-    const beside = try across(gpa, body);
+    const net: Net = try .init(gpa, body);
+    const rest = try net.settled(gpa, body.points);
+    const beside = try across(gpa, body.quads, rest);
     const points = try gpa.alloc(rigged.Point, count + 1);
     const torso = try gpa.alloc(f32, count);
-    for (points[0..count], torso, body.points, beside, 0..) |*p, *of_torso, at, near, i| {
+    for (points[0..count], torso, rest, beside, 0..) |*p, *of_torso, at, near, i| {
         var shares: [rigged.joints]f32 = @splat(0);
         for (controls, 0..) |c, r| shares[@intCast(c)] += weights[r * count + i];
         of_torso.* = shares[1] + shares[2] + shares[3];
@@ -46,21 +49,30 @@ pub fn make(gpa: std.mem.Allocator, whole: model.Npz, named: model.Npz, body: mo
     const changes = try named.array(f32, "expression_basis");
     const rows = changes.len / (model.head_vertices * 3);
     var deltas: std.ArrayList(rigged.Delta) = .empty;
-    var row: [rigged.shapes]?usize = @splat(null);
-    for (std.enums.values(rigged.Shape), &row) |shape, *r| if (shape != .breath) {
-        r.* = try named.row("expression_names", rows, @tagName(shape));
-    };
-    for (points[0..count], body.points, body.from_head, torso, 0..) |*p, at, from, of_torso, i| {
+    var by_shape: [rigged.shapes][]V = undefined;
+    const raw = try gpa.alloc(V, count);
+    for (std.enums.values(rigged.Shape), &by_shape) |shape, *of| {
+        if (shape == .breath) {
+            for (raw, rest, torso) |*d, at, of_torso| d.* = breath(at, stands.rest[3], of_torso);
+        } else {
+            const k = try named.row("expression_names", rows, @tagName(shape));
+            // Shut is shut, however far the lids were open as he was made.
+            const less: ?[]const V = switch (shape) {
+                .eyes_closed_l => body.opened[0],
+                .eyes_closed_r => body.opened[1],
+                else => null,
+            };
+            for (raw, body.from_head) |*d, from| {
+                const d_head: V = changes[(k * model.head_vertices + from.vertex) * 3 ..][0..3].*;
+                d.* = (if (less) |l| d_head - l[from.vertex] else d_head) * splat(from.share);
+            }
+        }
+        of.* = try net.settled(gpa, raw);
+    }
+    for (points[0..count], 0..) |*p, i| {
         p.first = @intCast(deltas.items.len);
-        for (row, 0..) |r, shape| {
-            const by: V = if (r) |k| of: {
-                if (from.share == 0) break :of @splat(0);
-                var d: V = changes[(k * model.head_vertices + from.vertex) * 3 ..][0..3].*;
-                // Shut is shut, however far the lids were open as he was made.
-                if (shape == @backingInt(rigged.Shape.eyes_closed_l)) d -= body.opened[0][from.vertex];
-                if (shape == @backingInt(rigged.Shape.eyes_closed_r)) d -= body.opened[1][from.vertex];
-                break :of d * splat(from.share);
-            } else breath(at, stands.rest[3], of_torso);
+        for (by_shape, 0..) |of, shape| {
+            const by = of[i];
             if (vec.length(by) < least) continue;
             const turned = if (moves) |m| pose.turned(m[i], by) else by;
             try deltas.append(gpa, .{ .shape = @intCast(shape), .by = @as(@Vector(3, f16), @floatCast(turned)) });
@@ -98,21 +110,63 @@ fn most(shares: [rigged.joints]f32, bones: *[4]u8, of: *[4]u8) void {
     of[0] = rest;
 }
 
+/// The model's net, and where its points come to lie once `Surface.finer` has rounded it: what of the mesh goes with a point
+/// then lies on it, folds and all.
+const Net = struct {
+    quads: []const [4]u32,
+    faces: []f32,
+    /// The points beside each along an open edge: two, or none.
+    ends: []std.ArrayList(u32),
+
+    fn init(gpa: std.mem.Allocator, body: model.Body) !Net {
+        const n: Net = .{ .quads = body.quads, .faces = try gpa.alloc(f32, body.points.len), .ends = try gpa.alloc(std.ArrayList(u32), body.points.len) };
+        @memset(n.faces, 0);
+        @memset(n.ends, .empty);
+        var ways: std.AutoHashMapUnmanaged([2]u32, void) = .empty;
+        for (body.quads) |q| for (0..4) |k| {
+            n.faces[q[k]] += 1;
+            try ways.put(gpa, .{ q[k], q[(k + 1) % 4] }, {});
+        };
+        for (body.quads) |q| for (0..4) |k| {
+            const a = q[k];
+            const b = q[(k + 1) % 4];
+            // The quad across an edge goes along it the other way.
+            if (ways.contains(.{ b, a })) continue;
+            try n.ends[a].append(gpa, b);
+            try n.ends[b].append(gpa, a);
+        };
+        return n;
+    }
+
+    /// The limit of Catmull and Clark's rules, which is as good for changes of place as for places.
+    fn settled(n: Net, gpa: std.mem.Allocator, at: []const V) ![]V {
+        const sums = try gpa.alloc(V, at.len);
+        @memset(sums, @splat(0));
+        for (n.quads) |q| for (0..4) |k| {
+            sums[q[k]] += (at[q[(k + 1) % 4]] + at[q[(k + 3) % 4]]) * splat(2) + at[q[(k + 2) % 4]];
+        };
+        for (sums, at, n.faces, n.ends) |*s, p, f, ends| {
+            s.* = if (f == 0 or ends.items.len > 2) p else if (ends.items.len == 2) (p * splat(4) + at[ends.items[0]] + at[ends.items[1]]) / splat(6) else (s.* + p * splat(f * f)) / splat(f * (f + 5));
+        }
+        return sums;
+    }
+};
+
 /// For each point of the skin two of its neighbours that lie across it from each other, as nearly as may be, and two across the
 /// other way. Where there are none it is its own, and it goes only with its joints.
-fn across(gpa: std.mem.Allocator, body: model.Body) ![][4]u16 {
-    const around = try gpa.alloc(std.ArrayList(u16), body.points.len);
+fn across(gpa: std.mem.Allocator, quads: []const [4]u32, points: []const V) ![][4]u16 {
+    const around = try gpa.alloc(std.ArrayList(u16), points.len);
     @memset(around, .empty);
-    for (body.quads) |q| for (0..4) |k| for ([_]u32{ q[(k + 1) % 4], q[(k + 3) % 4] }) |i| {
+    for (quads) |q| for (0..4) |k| for ([_]u32{ q[(k + 1) % 4], q[(k + 3) % 4] }) |i| {
         if (std.mem.indexOfScalar(u16, around[q[k]].items, @intCast(i)) == null) try around[q[k]].append(gpa, @intCast(i));
     };
-    const out = try gpa.alloc([4]u16, body.points.len);
+    const out = try gpa.alloc([4]u16, points.len);
     for (out, around, 0..) |*o, *near, i| {
         o.* = @splat(@intCast(i));
         if (near.items.len < 2) continue;
         var furthest: f32 = 0;
         for (near.items, 0..) |a, n| for (near.items[n + 1 ..]) |b| {
-            const far = vec.length(vec.unit(body.points[a] - body.points[i]) - vec.unit(body.points[b] - body.points[i]));
+            const far = vec.length(vec.unit(points[a] - points[i]) - vec.unit(points[b] - points[i]));
             if (far > furthest) {
                 furthest = far;
                 o[0..2].* = .{ a, b };
@@ -120,10 +174,10 @@ fn across(gpa: std.mem.Allocator, body: model.Body) ![][4]u16 {
         };
         // On an open edge the point itself is one end of the other way.
         try near.append(gpa, @intCast(i));
-        const one = vec.unit(body.points[o[1]] - body.points[o[0]]);
+        const one = vec.unit(points[o[1]] - points[o[0]]);
         var widest: f32 = 0;
         for (near.items, 0..) |a, n| for (near.items[n + 1 ..]) |b| {
-            const wide = vec.length(vec.cross(one, body.points[b] - body.points[a]));
+            const wide = vec.length(vec.cross(one, points[b] - points[a]));
             if (wide > widest) {
                 widest = wide;
                 o[2..4].* = .{ a, b };
@@ -141,12 +195,21 @@ test "a point's neighbours lie across it both ways, and its bones share all of i
     for (&points, 0..) |*p, i| p.* = .{ @floatFromInt(i % 3), @floatFromInt(i / 3), 0 };
     var quads: [4][4]u32 = undefined;
     for (&quads, [_]u32{ 0, 1, 3, 4 }) |*q, a| q.* = .{ a, a + 1, a + 4, a + 3 };
-    const near = try across(arena.allocator(), .{ .points = &points, .quads = &quads, .uvs = &.{}, .regions = &.{}, .eyes = undefined });
+    const near = try across(arena.allocator(), &quads, &points);
     const a = points[near[4][1]] - points[near[4][0]];
     const b = points[near[4][3]] - points[near[4][2]];
     try std.testing.expectApproxEqAbs(@as(f32, 4), vec.length(vec.cross(a, b)), 1e-5);
     // A corner's two neighbours are one way, and from it to one of them the other.
     try std.testing.expect(vec.length(vec.cross(points[near[0][1]] - points[near[0][0]], points[near[0][3]] - points[near[0][2]])) > 0.9);
+
+    // Rounded over and over the net's points come to lie where they settle.
+    points[4][2] = 1;
+    points[8][2] = 1;
+    var uvs: [4][4][2]f32 = @splat(@splat(@splat(0)));
+    const body: model.Body = .{ .points = &points, .quads = &quads, .uvs = &uvs, .regions = &.{}, .eyes = undefined };
+    var fine: Surface = .{ .points = body.points, .regions = &.{}, .quads = body.quads, .uvs = body.uvs };
+    for (0..5) |_| fine = try fine.finer(arena.allocator());
+    for (try (try Net.init(arena.allocator(), body)).settled(arena.allocator(), &points), fine.points[0..9]) |a_, b_| try std.testing.expect(vec.length(a_ - b_) < 0.002);
 
     var shares: [rigged.joints]f32 = @splat(0);
     shares[5] = 0.7;

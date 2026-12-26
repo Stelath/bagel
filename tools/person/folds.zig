@@ -13,10 +13,12 @@ const splat = vec.splat;
 
 /// A valley `deep` at its middle and gone at twice `wide`, or a ridge below 0. The skin rises by `lip` beside it, above it as the
 /// stroke goes out from the face's middle. All in metres. It is as deep at `age` as it says, and less before.
-const Stroke = struct { path: []const Spot, wide: f32, deep: f32, lip: f32 = 0, age: f32 = 0, ends: f32 = 0.2 };
+/// `image` is how much skin there is to a unit of the image: where skin lies folded on itself, what is within is as far off as
+/// the skin between is long.
+const Stroke = struct { path: []const Spot, wide: f32, deep: f32, lip: f32 = 0, age: f32 = 0, ends: f32 = 0.2, image: f32 = 0 };
 const strokes = [_]Stroke{
     // The upper lid folds in under the brow's skin.
-    .{ .path = &.{ .{ 0.047, 0.3640 }, .{ 0.055, 0.3510 }, .{ 0.072, 0.3425 }, .{ 0.089, 0.3465 }, .{ 0.101, 0.3560 }, .{ 0.109, 0.3640 } }, .wide = 0.0008, .deep = 0.0013, .lip = 0.0006, .ends = 0.3 },
+    .{ .path = &.{ .{ 0.047, 0.3640 }, .{ 0.055, 0.3510 }, .{ 0.072, 0.3425 }, .{ 0.089, 0.3465 }, .{ 0.101, 0.3560 }, .{ 0.109, 0.3640 } }, .wide = 0.0008, .deep = 0.0013, .lip = 0.0006, .ends = 0.3, .image = 0.45 },
     // The lower one's bulge ends in a finer fold, and the socket below in a furrow.
     .{ .path = &.{ .{ 0.050, 0.3910 }, .{ 0.070, 0.3985 }, .{ 0.090, 0.3915 }, .{ 0.102, 0.3800 } }, .wide = 0.0016, .deep = 0.00016, .ends = 0.5 },
     .{ .path = &.{ .{ 0.041, 0.3860 }, .{ 0.052, 0.4020 }, .{ 0.072, 0.4160 }, .{ 0.095, 0.4120 } }, .wide = 0.0032, .deep = 0.0008, .age = 40, .ends = 0.45 },
@@ -75,7 +77,11 @@ pub fn fold(gpa: std.mem.Allocator, s: surface.Surface, age: f32) !void {
         l.low -= splat(4 * stroke.wide);
         l.high += splat(4 * stroke.wide);
     };
-    for (s.points, s.normals) |*p, n| {
+    const spots = try gpa.alloc(Spot, s.points.len);
+    for (s.quads, s.uvs) |q, uv| for (q, uv) |i, t| {
+        spots[i] = .{ @abs(t[0] - 0.5), t[1] };
+    };
+    for (s.points, s.normals, spots) |*p, n, spot| {
         const q = p.*;
         for (laid, strokes) |both, stroke| {
             var sum: f32 = 0;
@@ -97,7 +103,8 @@ pub fn fold(gpa: std.mem.Allocator, s: surface.Surface, age: f32) !void {
                         facing = vec.dot(out, n);
                     }
                 }
-                const x = signed / stroke.wide;
+                const seen = along(stroke.path, t);
+                const x = std.math.copysign(@max(near, stroke.image * std.math.hypot(spot[0] - seen[0], spot[1] - seen[1])), signed) / stroke.wide;
                 // One that starts at the face's middle goes on across it.
                 const begins = if (stroke.path[0][0] == 0) 1 else smooth(0, stroke.ends, t);
                 const ends = smooth(1, 1 - stroke.ends, t);

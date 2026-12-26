@@ -92,6 +92,10 @@ void cs_move(uint3 id : SV_DispatchThreadID) {
     float3 x = float3(1, 0, 0), y = float3(0, 1, 0), z = float3(0, 0, 1);
     if (area > 1e-16) {
         c_now *= sqrt(area / max(dot(c_now, c_now), 1e-20));
+        // Points that lay folded on each other come far apart, as in a lid that shuts: their own places say so, and more here
+        // would throw what lies between them out.
+        a_now *= min(1, 2 * length(a) / max(length(a_now), 1e-9));
+        b_now *= min(1, 2 * length(b) / max(length(b_now), 1e-9));
         float3 to_a = cross(b, c) / area, to_b = cross(c, a) / area, to_c = c / area;
         x = a_now.x * to_a + b_now.x * to_b + c_now.x * to_c;
         y = a_now.y * to_a + b_now.y * to_b + c_now.y * to_c;
