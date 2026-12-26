@@ -213,7 +213,7 @@ pub const Plant = struct {
         inline for (@typeInfo(@TypeOf(materials)).@"struct".field_names) |name| {
             const M = @field(materials, name);
             var skin: Skin = .{ .size = M.size };
-            if (@hasDecl(M, "shape")) skin.sheet = leaves.sheet(M.shape) else {
+            if (@hasDecl(M, "shape")) skin.sheet = try leaves.sheet(gpa, name, M.shape) else {
                 const m: material.Maker = .{ .gpa = gpa, .side = 256, .size = M.size };
                 const s = try M.make(m);
                 const h = try m.blur(s.height, 0.006);

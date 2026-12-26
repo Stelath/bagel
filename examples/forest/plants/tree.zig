@@ -11,9 +11,9 @@ pub fn dressed(comptime of: plant.V) struct { bark: type, leaf: type } {
     return .{
         .bark = plant.Bark(.{ .texels = 512 }),
         .leaf = plant.Leaf(.{ .long = 0.15, .texels = 512, .wide = 0.6, .widest = 0.45, .tip = 0.75, .stalk = 0.1, .teeth = 9, .bite = 0.1, .tones = &.{
-            .{ .young = of * plant.V{ 0.062, 0.135, 0.058 }, .old = of * plant.V{ 0.094, 0.182, 0.077 } },
-            .{ .young = of * plant.V{ 0.043, 0.105, 0.047 }, .old = of * plant.V{ 0.069, 0.149, 0.065 } },
-            .{ .young = of * plant.V{ 0.072, 0.149, 0.061 }, .old = of * plant.V{ 0.115, 0.203, 0.081 }, .spots = 0.2 },
+            .{ .young = of * plant.V{ 0.067, 0.133, 0.052 }, .old = of * plant.V{ 0.102, 0.179, 0.069 } },
+            .{ .young = of * plant.V{ 0.046, 0.103, 0.042 }, .old = of * plant.V{ 0.075, 0.147, 0.059 } },
+            .{ .young = of * plant.V{ 0.078, 0.147, 0.055 }, .old = of * plant.V{ 0.124, 0.200, 0.073 }, .spots = 0.2 },
         } }),
     };
 }
