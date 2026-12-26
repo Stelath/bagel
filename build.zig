@@ -315,15 +315,22 @@ pub const Life = struct {
 /// machine, and returns the mesh with its materials, for `Game.meshes`. Another `seed` grows another of its kind, which
 /// shares the first one's textures.
 pub fn makePlant(b: *std.Build, name: []const u8, recipe: std.Build.LazyPath, life: Life) MeshSource {
+    return makePlantWith(b, name, recipe, life, &.{});
+}
+
+/// `makePlant` for a recipe that imports `surfaces`, files as `makeMaterial` takes them, by those names, for its `materials`.
+pub fn makePlantWith(b: *std.Build, name: []const u8, recipe: std.Build.LazyPath, life: Life, surfaces: []const struct { []const u8, std.Build.LazyPath }) MeshSource {
     const engine = b.dependencyFromBuildZig(@This(), .{}).builder;
     const kit = materialModuleOf(b, engine);
     const plant = b.createModule(.{ .root_source_file = engine.path("tools/plant/plant.zig"), .imports = &.{.{ .name = "material", .module = kit }} });
     const imports = [_]std.Build.Module.Import{ .{ .name = "material", .module = kit }, .{ .name = "plant", .module = plant } };
+    const own = b.createModule(.{ .root_source_file = recipe, .imports = &imports });
+    for (surfaces) |s| own.addImport(s[0], b.createModule(.{ .root_source_file = s[1], .imports = imports[0..1] }));
     const tool = b.addExecutable(.{ .name = "plant", .root_module = b.createModule(.{
         .root_source_file = engine.path("tools/plant/main.zig"),
         .target = b.graph.host,
         .optimize = .ReleaseSafe,
-        .imports = &(imports ++ .{std.Build.Module.Import{ .name = "recipe", .module = b.createModule(.{ .root_source_file = recipe, .imports = &imports }) }}),
+        .imports = &(imports ++ .{std.Build.Module.Import{ .name = "recipe", .module = own }}),
     }) });
     const paint = b.addRunArtifact(tool);
     paint.addArg("materials");
