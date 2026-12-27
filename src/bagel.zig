@@ -259,6 +259,9 @@ pub const Effects = struct {
     live_water: ?bool = null,
     grass_range: ?f32 = null,
     voxel_switch_px: ?f32 = null,
+    /// How far off, in a mesh's own units, the shapes that rays meet may be; without it a thousandth of the mesh's size. Where a
+    /// surface is raised finer than that, flat pieces of the coarse shape shade it. Costs memory. Set it before the first frame.
+    ray_detail: ?f32 = null,
     /// How large the world is next to a person's, 1: a quarter for a mouse's. The sun's shadows and the indirect light
     /// are as much finer and reach as much less far, at the same cost.
     world_scale: ?f32 = null,
@@ -306,6 +309,7 @@ pub const App = struct {
         if (options.temporal_aa) |v| r.taa.on = v;
         if (options.metering) |v| r.meter.on = v;
         if (options.voxel_switch_px) |v| r.far.switch_px = v;
+        if (options.ray_detail) |v| r.gi.ray_detail = v;
         if (options.world_scale) |v| {
             r.shadows.reach = .{ .near = 12 * v, .far = 1000 * v };
             r.gi.scale = v;
