@@ -1,6 +1,6 @@
 //! Somebody made by tools/person, turning slowly: keys 1 to 9, or `--view 0` to `10`, pick from where the camera looks, by
 //! day or in a room. The arrows go round and nearer; Q and E move the sun; space stops the turning; L brings him to life, as
-//! views 11 and 12 do. `--view 1LPF` is one of a portrait's set: light L soft (0) or sun (1); still (0), eyes shut (1),
+//! views 11 to 13 do. `--view 1LPF` is one of a portrait's set: light L soft (0) or sun (1); still (0), eyes shut (1),
 //! smiling (2) or alive (3); framing F of `portraits`.
 const std = @import("std");
 const bagel = @import("bagel");
@@ -26,6 +26,8 @@ const views = [_]View{
     // Alive, in high sun: at arm's length, and near.
     .{ .round = 0.3, .away = 0.8, .lower = 0.04, .hour = 12.5, .alive = true },
     .{ .round = 0.25, .away = 0.56, .lower = 0.045, .hour = 12.5, .alive = true },
+    // One who sits on a motorbike, from beside its bars.
+    .{ .round = -0.85, .away = 1.0, .up = -0.124, .lower = 0.41, .hour = 12.5, .fov = 0.9, .alive = true },
 };
 /// A portrait's framings: from before, turned by 40 degrees, from the side, an eye, the ear and hairline, and whole.
 const portraits = [_]View{

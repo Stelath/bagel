@@ -1,6 +1,6 @@
 // People: skin and hair, over any other surface part. Skin shines in two lobes and keeps its light apart from its shine
 // (in the scene's alpha), for shaders/skin.slang to spread under it afterwards; where the mask says it is thin, as
-// an ear, the sun comes through. Hair is lit along itself. All else is as `Layered` has it.
+// an ear, the sun comes through. Hair is lit along itself. All else is as the part beneath has it.
 import shared;
 import sky;
 import lighting;
@@ -51,7 +51,7 @@ struct People<Base : ISurface> : ISurface {
             s.normal = normalize(v - strand * dot(v, strand) + 1e-4 * v);
             s.round = s.normal;
         } else {
-            Layered<Base>.prepare(s, m, mask, smooth);
+            Base.prepare(s, m, mask, smooth);
             damp = m.skin.w < 0.05 ? m.coat.w : 0;
             film = smooth;
         }
@@ -71,13 +71,13 @@ struct People<Base : ISurface> : ISurface {
     }
 
     /// Under 1: to the anti-aliasing more than that is water, or blurred. Between 1/2 and 1 is hair, of which it keeps more.
-    override static float polish(float roughness) { return !is_skin ? Layered<Base>.polish(roughness) : gi.on == 3 ? 1 - smoothstep(0.5, 0.7, roughness) : 1 - smoothstep(0.2, 0.45, roughness); }
+    override static float polish(float roughness) { return !is_skin ? Base.polish(roughness) : gi.on == 3 ? 1 - smoothstep(0.5, 0.7, roughness) : 1 - smoothstep(0.2, 0.45, roughness); }
 
     override static float apart() { return is_skin ? 1 / (2 + mirrored) : is_hair ? 0.95 - 0.4 * lost : 1; }
 
     override static bool folds() { return !is_hair; }
 
-    override static bool lightBehind(Surface s) { return is_hair || (is_skin ? thin > 0 : Layered<Base>.lightBehind(s)); }
+    override static bool lightBehind(Surface s) { return is_hair || (is_skin ? thin > 0 : Base.lightBehind(s)); }
 
     /// An ear is that thick.
     override static float sunReach(Surface s) {
@@ -85,7 +85,7 @@ struct People<Base : ISurface> : ISurface {
         if (is_hair) return 0.035;
         // An eye's lids and lashes are painted on it as shade: the sun they would hide glints in it.
         if (!is_skin && damp > 0) return 0.006;
-        return is_skin ? 0.014 * thin * smoothstep(0.2, -0.1, dot(s.normal, sky.sun_direction.xyz)) : Layered<Base>.sunReach(s);
+        return is_skin ? 0.014 * thin * smoothstep(0.2, -0.1, dot(s.normal, sky.sun_direction.xyz)) : Base.sunReach(s);
     }
 
     static float3 respond(Surface s, Light light, float3 v, float gloss) {
@@ -93,7 +93,7 @@ struct People<Base : ISurface> : ISurface {
             float past = max(0, about.w + dot(about.xyz, light.to));
             return (hairShines(s.base_color, s.roughness, strand, light.to, v) + hairPasses(s.base_color, strand, light.to, v, light.seen * exp(-past))) * light.colour * getsPast(past, s.base_color);
         }
-        if (!is_skin) return Layered<Base>.respond(s, light, v, gloss);
+        if (!is_skin) return Base.respond(s, light, v, gloss);
         float n_dot_l = dot(s.normal, light.to);
         // A fold is a cone open to the sky as far as `kept` says, and light from outside it stays out (Chan 2018).
         float in_reach = saturate(dot(s.round, light.to) + 2 * kept * kept);
@@ -168,9 +168,9 @@ struct People<Base : ISurface> : ISurface {
                 known = found.w;
             }
             if (known < 1) mirrored = lerp(lerp(around.open / PI + glint(s, v), skyDiffuse(reflect(-v, film), false), smoothstep(0.08, 0.3, seen)), mirrored, known);
-            return Layered<Base>.respondAround(s, around, v, 0) + damp * fresnelSchlick(saturate(dot(film, v)), 0.04) * mirrored;
+            return Base.respondAround(s, around, v, 0) + damp * fresnelSchlick(saturate(dot(film, v)), 0.04) * mirrored;
         }
-        if (!is_skin) return Layered<Base>.respondAround(s, around, v, gloss);
+        if (!is_skin) return Base.respondAround(s, around, v, gloss);
         around.light *= exp(-0.5 * max(0, about.w + 0.6 * dot(about.xyz, s.round)));
         // Pores that lean away hide behind each other, and mirror no more than the skin they are in; at its very edge skin is rough
         // enough to mirror little more than before it. As wide as the sun's broad lobe.
@@ -181,7 +181,7 @@ struct People<Base : ISurface> : ISurface {
         return s.base_color * inFold(kept, s.base_color) * around.light / PI + shine;
     }
 
-    override static float3 respondFar(Far f, float3 v) { return Layered<Base>.respondFar(f, v); }
+    override static float3 respondFar(Far f, float3 v) { return Base.respondFar(f, v); }
 };
 
 /// The light a wet eye mirrors indoors besides the room's as a whole: as much as comes from one side more than
@@ -211,7 +211,7 @@ float3 glint(Surface s, float3 v) {
     return found.rgb * much * inside / 0.2;
 }
 
-typealias RealisticPeople = People<Realistic>;
+typealias RealisticPeople = People<LayeredRealistic>;
 
 /// Light sent along `v` by a hair of colour `c` along `t`, for one on it from `l`: Marschner et al. 2003's three ways, mirrored
 /// on its outside, through it, and back from its far side, in Karis 2016's fits, without the tilt of its scales.

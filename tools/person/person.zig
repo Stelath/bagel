@@ -48,7 +48,7 @@ pub const Look = struct {
 
     /// Each is of a material by its own name, which the game gives the mesh, and shoes of `soles` too, a jacket that is a shirt of
     /// `buttons` and a cap of `badge`; without a jacket they wear a shirt.
-    pub const Wears = struct { jacket: ?wear.Garment = null, trousers: ?wear.Garment = null, gloves: ?wear.Garment = null, shoes: ?wear.Garment = null, cap: ?wear.Garment = null };
+    pub const Wears = struct { jacket: ?wear.Garment = null, trousers: ?wear.Garment = null, gloves: ?wear.Garment = null, shoes: ?wear.Garment = null, cap: ?wear.Garment = null, gaiter: ?wear.Garment = null };
     pub const Skin = struct {
         /// 0.1 very pale, 0.35 light, 0.9 olive, 1.5 brown, 2.5 dark.
         melanin: f32 = 0.5,
@@ -108,7 +108,7 @@ pub const Look = struct {
     pub fn valid(l: Look) bool {
         const a = l.ancestry;
         return l.age >= 18 and l.age <= 100 and (l.tall orelse 1.7) >= 1.4 and (l.tall orelse 1.7) <= 2.1 and @abs(l.heavy orelse 0) <= 3 and l.sex >= 0 and l.sex <= 1 and a.middle_eastern + a.asian + a.white + a.black > 0 and l.hair.length >= 0 and l.hair.length <= 0.7 and @abs(l.hair.parting) <= 0.04 and l.hair.wave >= 0 and l.hair.roots >= 0 and l.hair.brows >= 0 and l.hair.down >= 0 and @abs(l.eyes.apart) <= 0.006 and
-            for ([_]?wear.Garment{ l.wears.jacket, l.wears.trousers, l.wears.gloves, l.wears.shoes, l.wears.cap }) |g| {
+            for ([_]?wear.Garment{ l.wears.jacket, l.wears.trousers, l.wears.gloves, l.wears.shoes, l.wears.cap, l.wears.gaiter }) |g| {
                 if (g != null and !(g.?.tile > 0 and g.?.loose >= 0 and g.?.loose <= 2)) break false;
             } else true;
     }

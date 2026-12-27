@@ -84,7 +84,7 @@ pub fn main(init: std.process.Init) !void {
 
     var mesh: material.Mesh = .{ .gpa = gpa };
     // Whatever is shown and worn, a game can give a material for each.
-    for ([_][]const u8{ "face", "body", "eyes", "hair", "brows", "shirt", "jacket", "trousers", "gloves", "shoes", "soles", "buttons", "cap", "badge", "teeth" }) |name| try mesh.parts.append(gpa, .{ .material = name });
+    for ([_][]const u8{ "face", "body", "eyes", "hair", "brows", "shirt", "jacket", "trousers", "gloves", "shoes", "soles", "buttons", "cap", "badge", "gaiter", "teeth" }) |name| try mesh.parts.append(gpa, .{ .material = name });
     var teeth = bare;
     teeth.quads = body.mouth.quads;
     teeth.uvs = body.mouth.uvs;
@@ -150,8 +150,11 @@ pub fn main(init: std.process.Init) !void {
         }
         const trousers: ?Surface = if (look.wears.trousers) |g| try person.wear.trousers(gpa, bare, limbs, g, if (shoes) |pair| pair.outside else null) else null;
         if (trousers) |s| try add(&mesh, "trousers", s);
+        const gaiter: ?Surface = if (look.wears.gaiter) |g| try person.wear.gaiter(gpa, bare, limbs, g) else null;
+        if (gaiter) |s| try add(&mesh, "gaiter", s);
         if (look.wears.jacket) |g| {
-            var made = try person.wear.jacket(gpa, bare, limbs, g, trousers);
+            const beneath = if (trousers) |t| if (gaiter) |n| try person.shoe.joined(gpa, &.{ t, n }) else t else gaiter;
+            var made = try person.wear.jacket(gpa, bare, limbs, g, beneath);
             try made.cloth.findNormals(gpa);
             try add(&mesh, "jacket", made.cloth);
             if (made.buttons) |*s| {
@@ -162,7 +165,7 @@ pub fn main(init: std.process.Init) !void {
         if (look.wears.gloves) |g| try add(&mesh, "gloves", try person.wear.gloves(gpa, coarse, limbs, hands, g));
     }
     const roots = try person.rig.rooted(gpa, mesh, &.{ "hair", "brows" });
-    try mesh.write(io, to, "person", &.{ "hair", "brows", "shirt", "jacket", "trousers" });
+    try mesh.write(io, to, "person", &.{ "hair", "brows", "shirt", "jacket", "trousers", "gaiter" });
     const rig = try person.rig.make(gpa, whole, try .read(gpa, io, from, "gnm-openxr/gnm_openxr_head.npz"), body, if (posed) |p| p.stands else skeleton.standing(), if (posed) |p| p.points else null, roots);
     try to.writeFile(io, .{ .sub_path = "person.rig", .data = try rig.write(gpa) });
 
@@ -194,7 +197,7 @@ fn onBody(limbs: person.wear.Limbs, s: Surface, i: usize) bool {
     if (look.wears.trousers != null and p[1] < 0.16) return look.wears.shoes == null;
     // Nor what the shirt hides.
     if (look.wears.jacket == null) return person.wear.neckline(eyes, p) < 0.045 or (@abs(p[0]) > 0.2 and limbs.bare(p) > -0.03);
-    return p[1] > eyes[1] - 0.25 or (@abs(p[0]) > 0.2 and limbs.bare(p) > -0.10);
+    return person.wear.neckline(eyes, p) < 0.060 or (@abs(p[0]) > 0.2 and limbs.bare(p) > -0.10);
 }
 
 fn add(m: *material.Mesh, name: []const u8, s: Surface) !void {

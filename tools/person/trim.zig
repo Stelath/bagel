@@ -12,6 +12,9 @@ const splat = vec.splat;
 const smooth = vec.smooth;
 const Follow = material.Follow;
 
+/// Where it is closed up to, metres over the eyes of one of size 1.
+pub const top = -0.243;
+
 pub const Trim = struct { cloth: Surface, buttons: Surface };
 
 /// For `hung`, which `sewn` says of where each of its first points was before it hung; `quads` are how many of its own it has, before
@@ -21,14 +24,14 @@ pub fn shirt(gpa: std.mem.Allocator, hung: Surface, sewn: []const V, quads: usiz
     const large = wear.size(eyes);
     var cloth: std.ArrayList(Surface) = .empty;
     var buttons: std.ArrayList(Surface) = .empty;
-    const top = eyes + V{ 0, -0.200 * large, 0.02 };
-    const long = 0.60 * large;
-    try cloth.append(gpa, try w.patch(gpa, top + V{ -0.017, 0, 0 }, .{ 0.034, long }, .{ 24, 260 }, tile, struct {
+    const first = eyes + V{ 0, top * large, 0.02 };
+    const long = 0.557 * large;
+    try cloth.append(gpa, try w.patch(gpa, first + V{ -0.017, 0, 0 }, .{ 0.034, long }, .{ 24, 260 }, tile, struct {
         fn at(u: f32, v: f32) V {
             return .{ u, v, 0.0016 };
         }
     }.at));
-    for (0..7) |i| try buttons.append(gpa, try snap(gpa, w.at(w.on(top - V{ 0, (0.035 + 0.088 * @as(f32, @floatFromInt(i))) * large, 0 })), 0.0021));
+    for (0..6) |i| try buttons.append(gpa, try snap(gpa, w.at(w.on(first - V{ 0, (0.045 + 0.088 * @as(f32, @floatFromInt(i))) * large, 0 })), 0.0021));
     for ([_]f32{ 1, -1 }) |side| {
         const corner = eyes + V{ (if (side > 0) @as(f32, 0.042) else -0.172) * large, -0.325 * large, 0 };
         const size = [2]f32{ 0.130 * large, 0.140 * large };

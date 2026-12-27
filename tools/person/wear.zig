@@ -237,13 +237,21 @@ pub fn jacket(gpa: std.mem.Allocator, all: Surface, limbs: Limbs, garment: Garme
             return @min(collar, p[1] - (l.eyes[1] - 0.81 * large));
         }
     }.f;
-    var s = try cut(gpa, all, limbs, within);
     if (garment.shirt) {
-        const sewn = try hang(gpa, &s, .{ .off = 0.022, .slack = 0.12, .gap = 0.006, .far = 0.08, .loose = 0.9, .band = 0.012, .within = within }, limbs, garment.loose, under);
+        const open = struct {
+            fn f(l: Limbs, p: V) f32 {
+                const q = p - l.eyes;
+                // Its top snap is undone, or a chin that bows would squeeze it out.
+                return @min(within(l, p), if (q[2] < -0.07) 1 else @abs(q[0]) - 0.5 * (q[1] - trim.top * size(l.eyes)));
+            }
+        }.f;
+        var s = try cut(gpa, all, limbs, open);
+        const sewn = try hang(gpa, &s, .{ .off = 0.022, .slack = 0.12, .gap = 0.006, .far = 0.08, .loose = 0.9, .band = 0.012, .within = open }, limbs, garment.loose, under);
         try byTheMetre(gpa, &s, garment.tile);
         const sewn_on = try trim.shirt(gpa, s, sewn.points, sewn.quads, limbs.eyes, garment.tile);
         return .{ .cloth = try joined(gpa, &.{ s, sewn_on.cloth }), .buttons = sewn_on.buttons };
     }
+    var s = try cut(gpa, all, limbs, within);
     _ = try hang(gpa, &s, .{ .off = 0.024, .slack = 0.24, .gap = 0.012, .far = 0.09, .loose = 0.9, .band = 0.022, .cord = 0.10, .within = within }, limbs, garment.loose, under);
     try byTheMetre(gpa, &s, garment.tile);
     return .{ .cloth = s };
@@ -259,6 +267,21 @@ pub fn trousers(gpa: std.mem.Allocator, all: Surface, limbs: Limbs, garment: Gar
     var s = try cut(gpa, all, limbs, within);
     // Close to him as far down as a jacket covers it.
     _ = try hang(gpa, &s, .{ .off = 0.015, .slack = 0.08, .gap = 0.005, .far = 0.05, .loose = 0.5, .band = 0.20, .flare = 0.024, .within = within }, limbs, garment.loose, under);
+    try byTheMetre(gpa, &s, garment.tile);
+    return s;
+}
+
+/// A tube of thin jersey about the neck, half as long again as that, so it lies in rings. It ends beneath a shirt's collar.
+pub fn gaiter(gpa: std.mem.Allocator, all: Surface, limbs: Limbs, garment: Garment) !Surface {
+    const within = struct {
+        fn f(l: Limbs, p: V) f32 {
+            const q = p - l.eyes;
+            // From under the chin up to the nape.
+            return @min(0.012 - neckline(l.eyes, p), -0.138 - 0.42 * (q[2] + 0.04) - q[1]);
+        }
+    }.f;
+    var s = try cut(gpa, all, limbs, within);
+    _ = try hang(gpa, &s, .{ .off = 0.006, .slack = 1.4, .gap = 0.002, .far = 0.013, .loose = 0.9, .band = 0, .within = within }, limbs, garment.loose, null);
     try byTheMetre(gpa, &s, garment.tile);
     return s;
 }
@@ -280,7 +303,8 @@ fn hang(gpa: std.mem.Allocator, s: *Surface, comptime how: Hang, limbs: Limbs, l
     sewn.moves = &.{};
     sewn.points = try gpa.dupe(V, s.points);
     const wider = try gpa.alloc(f32, s.points.len);
-    for (wider, sewn.points) |*w, p| w.* = off + how.flare * smooth(0.8 * how.loose, 0.3 * how.loose, p[1]);
+    // About the neck it is cut as narrow as the band there, or the rest would pucker away from it.
+    for (wider, sewn.points) |*w, p| w.* = std.math.lerp(@min(off, 1.2 * how.gap), off, smooth(-0.02, 0.09, neckline(limbs.eyes, p))) + how.flare * smooth(0.8 * how.loose, 0.3 * how.loose, p[1]);
     for (sewn.points, s.normals, wider) |*p, n, w| p.* += n * splat(w);
     if (s.moves.len > 0) {
         cuffs(s, limbs);

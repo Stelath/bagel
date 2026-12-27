@@ -449,6 +449,19 @@ fn closed(gpa: std.mem.Allocator, points: []V, quads: []const [4]u32, parts: []c
     };
 }
 
+test "a tooth shorter than its fellow across the mouth gets its length, from the gum on" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var points: [12]V = undefined;
+    // Two above, of which the left one ends 2 mm short, and one below.
+    for ([_][3]f32{ .{ -0.01, 0.020, 0.012 }, .{ 0.01, 0.020, 0.010 }, .{ 0, -0.020, -0.010 } }, 0..) |tooth, i| {
+        for (points[4 * i ..][0..4], [_]f32{ -0.003, 0.003, 0.003, -0.003 }, [_]f32{ tooth[1], tooth[1], tooth[2], tooth[2] }) |*p, x, y| p.* = .{ tooth[0] + x, y, 0 };
+    }
+    const parts: [12]Region = @splat(@splat(1));
+    try closed(arena.allocator(), &points, &.{ .{ 0, 1, 2, 3 }, .{ 4, 5, 6, 7 }, .{ 8, 9, 10, 11 } }, &parts, 0);
+    for ([_]usize{ 0, 2, 4, 6, 8, 10 }, [_]f32{ 0.020, 0.010, 0.020, 0.010, -0.020, -0.010 }) |i, y| try std.testing.expectApproxEqAbs(y, points[i][1], 1e-6);
+}
+
 /// Points of the body with its flesh on, and how each moves as all bones grow and as the shoulders do.
 fn grown(gpa: std.mem.Allocator, body: Npz, middle: []const u8, basis: []const u8, flesh: [100]f32) ![3][]V {
     const rest = try body.array(f32, middle);

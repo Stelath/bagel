@@ -10,7 +10,8 @@ pub fn build(b: *std.Build) void {
     someone.materials = std.mem.concat(b.allocator, bagel.MeshSource.MaterialUse, &.{ someone.materials, &.{
         if (std.mem.eql(u8, name, "rider")) .{ .material = "jacket", .textures = bagel.makeMaterial(b, b.path(made ++ "shirt_cotton.zig"), 4096) } else .{ .material = "jacket", .textures = bagel.makeMaterial(b, b.path(made ++ "shell_cloth.zig"), 2048) },
         .{ .material = "gloves", .textures = bagel.makeMaterial(b, b.path(made ++ "glove_leather.zig"), 2048) },
-        .{ .material = "trousers", .textures = bagel.makeMaterial(b, b.path(made ++ "denim.zig"), 1024) },
+        .{ .material = "trousers", .textures = if (std.mem.eql(u8, name, "rider")) bagel.makeMaterial(b, b.path(made ++ "work_trousers.zig"), 2048) else bagel.makeMaterial(b, b.path(made ++ "denim.zig"), 1024) },
+        .{ .material = "gaiter", .textures = bagel.makeMaterial(b, b.path(made ++ "gaiter_jersey.zig"), 1024) },
         .{ .material = "shoes", .textures = bagel.makeMaterial(b, b.path(made ++ "shoe_leather.zig"), 1024) },
         .{ .material = "cap", .textures = bagel.makeMaterial(b, b.path(made ++ "cap_twill.zig"), 2048) },
         .{ .material = "badge", .textures = bagel.makeMaterial(b, b.path("materials/plaster.zig"), 256) },

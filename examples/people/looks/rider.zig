@@ -28,5 +28,5 @@ pub const look: person.Look = .{
             .{ .at = .{ -0.21, 0.49, -0.22 }, .knee = .{ -0.28, 0.9, 1 }, .toes = .{ -0.08, -0.5, 1 } },
         },
     },
-    .wears = .{ .jacket = .{ .tile = 0.45, .shirt = true }, .trousers = .{ .tile = 0.32, .loose = 0.9 }, .shoes = .{ .tile = 0.16 }, .cap = .{ .tile = 0.086 } },
+    .wears = .{ .jacket = .{ .tile = 0.45, .shirt = true }, .gaiter = .{ .tile = 0.1008 }, .trousers = .{ .tile = 0.30, .loose = 0.9 }, .shoes = .{ .tile = 0.16 }, .cap = .{ .tile = 0.086 } },
 };
