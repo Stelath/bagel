@@ -1,6 +1,6 @@
-// The volume the clouds of planet.slang are cut from, filled once (src/render/planet.zig) and tiling on every side: red
-// billows, rounded lobes in three sizes; green finer ones; blue and alpha two soft fractal noises. All about 0 to 1, their
-// middle at a half.
+// The waves of cloud too short for planetweather.slang's maps, a volume filled once (src/render/planet.zig) that tiles on every
+// side: Perlin's gradient noise with lumps of a quarter of it in red, an eighth, a sixteenth and a thirty-second in alpha, a half
+// their middle and a sixth their spread.
 import shared;
 
 static const uint VOLUME = 128;
@@ -20,19 +20,6 @@ float3 scatter(uint3 v, uint salt) {
     return float3(v) * 2.3283064e-10;
 }
 
-/// As clouds.zig's `billows`: 1 at the points of a jittered lattice of `period` cells, falling away from the nearest.
-float billows(float3 at, uint period, uint salt) {
-    float3 u = at * period;
-    int3 cell = int3(floor(u));
-    float nearest = 9;
-    for (int k = 0; k < 27; k++) {
-        int3 o = int3(k % 3, k / 3 % 3, k / 9) - 1;
-        float3 d = o + scatter(uint3((cell + o + int(period)) % int(period)), salt) - (u - cell);
-        nearest = min(nearest, dot(d, d));
-    }
-    return 1 - sqrt(nearest);
-}
-
 /// Perlin's gradient noise, -1 to 1 at the outside.
 float gradient(float3 at, uint period, uint salt) {
     float3 u = at * period;
@@ -49,19 +36,10 @@ float gradient(float3 at, uint period, uint salt) {
     return sum;
 }
 
-/// Four octaves of it from `period` cells across, each half the last.
-float soft(float3 at, uint period, uint salt) {
-    float sum = 0;
-    for (uint i = 0; i < 4; i++) sum += gradient(at, period << i, salt + i) * exp2(-float(i));
-    return saturate(0.5 + 0.8 * sum);
-}
-
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void cs_main(uint3 id : SV_DispatchThreadID) {
     uint3 cell = uint3(id.x % VOLUME, id.x / VOLUME % VOLUME, id.x / (VOLUME * VOLUME));
     float3 at = (float3(cell) + 0.5) / VOLUME;
-    float coarse = 0.625 * billows(at, 4, 1) + 0.25 * billows(at, 9, 2) + 0.125 * billows(at, 18, 3);
-    float fine = 0.625 * billows(at, 10, 4) + 0.25 * billows(at, 21, 5) + 0.125 * billows(at, 42, 6);
-    volume.Store(cell, float4(saturate(coarse), saturate(fine), soft(at, 4, 11), soft(at, 4, 21)));
+    volume.Store(cell, 0.5 + 0.87 * float4(gradient(at, 4, 1), gradient(at, 8, 2), gradient(at, 16, 3), gradient(at, 32, 4)));
 }

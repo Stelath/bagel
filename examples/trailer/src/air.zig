@@ -81,8 +81,8 @@ fn about(spin: V, t: f32) math.Quat {
 pub fn orbit(s: *Stage) !void {
     s.turns = &.{};
     s.keys = &.{.{ .pitch = -24.33, .roll = 156.5 }};
-    s.sun(18, 1, .clear);
-    s.environment.exposure = 13.2;
+    s.sun(18, 0, .clear);
+    s.environment.exposure = 12.66;
     // Sea haze, and the high haze of a quiet year.
     const air = &s.environment.atmosphere;
     air.* = .measured;
@@ -93,14 +93,18 @@ pub fn orbit(s: *Stage) !void {
     air.high_haze = 6e-7;
     // A print near neutral, its shadows lifted to teal as through a pane.
     s.environment.tone_curve = .aces;
-    s.environment.grade = .{ .white = .{ 0.97, 1, 1.08 }, .slope = splat(0.98), .offset = .{ 0.069, 0.12, 0.12 }, .power = splat(1.19), .saturation = 0.84 };
+    s.environment.grade = .{ .white = .{ 1.11, 1, 0.91 }, .slope = splat(0.923), .offset = .{ 0.035, 0.097, 0.12 }, .power = splat(1.11), .saturation = 0.9 };
     s.environment.lens.glare = 0;
-    s.environment.lens.vignette = 0.65;
+    s.environment.lens.vignette = 0.55;
+    // Soft all over, as through a thick pane.
+    s.environment.lens.softness = 3;
+    s.environment.lens.corner_softness = 3;
     s.environment.ground_albedo = .{ 0.2, 0.24, 0.3 };
     s.environment.planet = .{
         .altitude = 165_000,
         .turn = .{ -0.2136, 0.5410, -0.0923, -0.8082 },
-        .weather = .{ .cloud_cover = 0.72, .cloud_height = 700, .cloud_thickness = 1800, .cloud_depth = 60, .cirrus = 0.08, .cirrus_cover = 0.4, .wind_speed = 9 },
+        .weather = .{ .cloud_cover = 0.72, .cloud_height = 700, .cloud_thickness = 2800, .cloud_depth = 92, .cirrus = 0.02, .cirrus_cover = 0.4, .wind_speed = 9 },
+        .stillness = 1.5,
     };
     // The ship's own slow roll, as measured, and the ground going by at 7.7 km a second.
     const seen = try s.a.alloc([4]f32, 300);

@@ -77,9 +77,12 @@ bagel.addGame(b, .{ .name = "orbit", .root = b.path("game.zig"), .use = &.{bagel
 app.environment.planet = .{
     .altitude = 400_000, // metres from its ground to the world's height 0
     .turn = bagel.math.axisAngle(.{ 1, 0, 0 }, flown / app.environment.atmosphere.ground_radius), // what lies below
-    .weather = .{ .cloud_cover = 0.5, .cloud_height = 700, .cloud_thickness = 2600, .cloud_depth = 60 },
+    .weather = .{ .cloud_cover = 0.5, .cloud_height = 700, .cloud_thickness = 2600, .cloud_depth = 60, .wind_speed = 7 },
+    .stillness = 0.5, // with the wind, what kind of cloud: heaps, gust rings, patches, lanes, closed sheets
 };
 ```
+
+Where clouds stand is worked out once, on maps about the place below the eye ([shaders/planetweather.slang](../shaders/planetweather.slang)), and again when it has gone some 160 km. What is too small for them comes from a volume of noise, read at the true height, so sides are steep and tops bulge. A cloud is the same from the ground and from space, and what is smaller than a pixel only softens it.
 
 Its middle is straight below the camera, however far down. Left null, the sky is the engine's own. A sky of your own can stand on the same planet and paint it differently: [examples/toyworld](../examples/toyworld/toy_world.slang) asks it where the ground and the clouds are, in twenty lines. Its `Package` sets `.planet = true`.
 
@@ -128,7 +131,7 @@ Lamps and dust cost what they cover. In the hollow of [examples/squirrel](../exa
 ## Not yet
 
 - Water, foam and falls are drawn through the air part, but light themselves; the surface part does not change them.
-- The planet draws in none of the browsers, and has not been tried on Metal. Its sea has no land in it, its wind blows one way all over, its haze does not lie over what stands on the ground, and mirrors and bounced light see the plain sky and one colour of ground. It is marched whole for every pixel: some milliseconds a million of them.
+- The planet draws in none of the browsers, and has not been tried on Metal. Its sea has no land in it, its maps are made whole in one frame, its haze does not lie over what stands on the ground, and mirrors and bounced light see the plain sky and one colour of ground. It is marched whole for every pixel: some milliseconds a million of them.
 - The sky draws its own haze and fog. An air package adds to it with `beyond`.
 - One surface part lights the whole game; what differs by material is its finish. A look of your own can have the finishes too: name a `Layered<Mine>` in your file, as [shaders/layered.slang](../shaders/layered.slang) does with the engine's.
 - Lamps light what is drawn as triangles, grass and ground included, and not water, falls, glass, far trees or the air. What they light passes light on only where bounced light is gathered from the screen (`screen_bounce`).
