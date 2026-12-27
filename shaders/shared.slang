@@ -573,6 +573,8 @@ static const float UNREST = 0.3;
 static const float BOUGH_UNREST = 0.1;
 /// Of what a bough's tip bobs, how much the thick limbs that carry it sway, and slowly.
 static const float LIMB_SWAY = 0.8;
+/// How far limbs stream with the wind, whichever way they grow, beside a swing of 0.5: a gust pushes all of a crown one way.
+static const float LIMB_STREAM = 0.6;
 /// A bend past which a thing is grass or a herb and no tree: it lies over and rises with the gusts as they come.
 static const float LIMP = 30;
 /// By the class of a limb's length: its longest in metres, the share of BRANCH its tip bobs by, for long ones are slender, and
@@ -584,13 +586,13 @@ static const float LIMB_USUAL = 0.667;
 static const float4 LIMB_GIVES = float4(0.07, 0.3, 0.8, 1);
 static const float4 LIMB_BEAT = float4(2, 1.7, 1.15, 0.75);
 /// Bounds on what `windOffset` adds, at strength 1 and a response of 1: `WindAt.lean`'s length (a push of 1.41, a sway of
-/// 0.42 by 1.22 by WANDERS), its `bob`, and at a bob of 1 the branches' (spins of 0.95, 0.65 and 0.59, square to each other).
+/// 0.42 by 1.22 by WANDERS), its `bob`, and at a bob of 1 the branches' (spins of 1.25, 0.65 and 0.59, square to each other).
 static const float LEAN_MOST = 2.08;
 static const float BOB_MOST = 1.5;
-static const float BRANCH_MOST = (1.29 * (1 + LIMB_SWAY) + WANDERS * TWIG) * BRANCH;
+static const float BRANCH_MOST = (1.53 * (1 + LIMB_SWAY) + WANDERS * TWIG) * BRANCH;
 /// Radians the wind may turn a surface's normal at strength 1, its bend's and, at a bob of 1, its branches' share: for the cones.
 static const float TILT_BEND = 4 * BEND / GUST_HEIGHT * LEAN_MOST;
-static const float TILT_BRANCH = WANDERS * BRANCH * (2 / BRANCH_REACH + 1.21);
+static const float TILT_BRANCH = WANDERS * BRANCH * (2 / BRANCH_REACH + 1.44);
 
 /// The wind at one instance, which every point of it shares.
 struct WindAt {
@@ -667,6 +669,21 @@ float cyclesOf(float often, uint seed) {
     return floor(64 * often * (0.85 + 0.3 * share(seed, 0)));
 }
 
+/// How hard the wind presses on grass at `at`, 0 to 1. It lies down under a gust as that comes over the field; within it patches
+/// a few metres wide swell and die where they are, as in films of a field, each a mix of its own of the same two swings. `own`,
+/// -1 to 1, is what one tuft or blade does by itself; `wide` how many metres a pixel spans, for what is smaller fades out.
+float grassPress(Wind w, float2 at, float own, float wide = 0) {
+    float gust = lerp(valueNoise((at - w.drift.xy) / GUST_CELL, GUST_PERIOD), 0.5, smoothstep(0.3 * GUST_CELL, GUST_CELL, wide));
+    float2 spot = 2 * float2(valueNoise(at / 5, 512), valueNoise(at / 5 + 77, 512)) - 1;
+    float swell = saturate(0.5 + 0.7 * dot(spot, wander(w, 27, 1).xy) * (1 - smoothstep(1.5, 5, wide)));
+    return (0.12 + 0.88 * gust) * (0.15 + 0.65 * swell + 0.15 * own);
+}
+
+/// How much lighter grass is that lies over, its long sides to the sky, than as it usually stands in a wind of strength `s`.
+float grassSheen(float press, float s) {
+    return 1 + 0.8 * min(s, 1) * (press - 0.27);
+}
+
 /// The wind at an instance that stands at `base`, for what bends by `bends` (a response's).
 WindAt windAt(Wind w, float3 base, float bends) {
     WindAt a;
@@ -689,12 +706,9 @@ WindAt windAt(Wind w, float3 base, float bends) {
     a.lean = w.field.xz * push + float2(cos(turn) * sway.x - sin(turn) * sway.y, sin(turn) * sway.x + cos(turn) * sway.y);
     a.bob = min(0.15 + 1.1 * blow * blow, BOB_MOST);
     if (bends > LIMP) {
-        // Grass lies down under a gust as it comes over the field. Within it patches a few metres wide swell and die where they
-        // are, each a mix of its own of the same two swings, and every tuft stirs by itself.
-        float2 spot = 2 * float2(valueNoise(base.xz / 5, 512), valueNoise(base.xz / 5 + 77, 512)) - 1;
-        float swell = saturate(0.5 + 0.7 * dot(spot, wander(w, 27, 1).xy));
+        // Every tuft stirs by itself too.
         float2 own = wander(w, cyclesOf(1.4, a.seed), a.seed).xy;
-        float press = (0.12 + 0.88 * gust) * (0.15 + 0.65 * swell + 0.15 * own.x);
+        float press = grassPress(w, base.xz, own.x);
         a.lean = 1.5 * press * (w.field.xz + 0.25 * own.y * float2(w.field.z, -w.field.x));
     }
     return a;
@@ -846,6 +860,7 @@ float3 windOffsetAt(Wind w, WindAt a, float4 r, WindJoint j, float3 m) {
     float3 o = windBend(a, r.x, h);
     float strength = a.s * a.bob * smoothstep(0.0, 0.65, h);
     float3 across = float3(w.field.z, 0, -w.field.x);
+    float3 along = float3(w.field.x, 0, w.field.z);
     float3 tip = m;
     if (j.shiver != 0) {
         float3 arm = m - j.leaf;
@@ -860,7 +875,7 @@ float3 windOffsetAt(Wind w, WindAt a, float4 r, WindJoint j, float3 m) {
     if (j.heave != 0) {
         float3 arm = tip - j.bough.xyz;
         float far = length(arm);
-        float3 spin = across * (0.30 + 0.50 * j.waves.x) + float3(w.field.x, 0, w.field.z) * (0.50 * j.waves.y) + float3(0, 0.45 * j.waves.z, 0);
+        float3 spin = cross(arm, along) * (LIMB_STREAM / max(far, 1e-3)) + across * (0.50 * j.waves.x) + along * (0.50 * j.waves.y) + float3(0, 0.45 * j.waves.z, 0);
         tip += hinge(arm, spin * (j.heave * strength * min(far * j.bough.w, 1 / max(far, 1e-3))));
     }
     if (j.limb <= 0) return o + (tip - m);
@@ -872,7 +887,7 @@ float3 windOffsetAt(Wind w, WindAt a, float4 r, WindJoint j, float3 m) {
     float3 arm = foot - float3(0, max(0.0, foot.y - 0.35 * reach), 0);
     float3 at = float3(dot(foot, float3(0.55, 0.40, -0.35)), dot(foot, float3(-0.50, 0.30, 0.65)), dot(foot, float3(0.25, 0.60, 0.30)));
     float3 wave = tamed(sin(at) * j.sway + cos(at) * j.turned);
-    float3 spin = across * (0.30 + 0.50 * wave.x) + float3(foot.z, 0, -foot.x) * (0.50 * wave.y / max(reach, 1.0)) + float3(0, 0.45 * wave.z, 0);
+    float3 spin = cross(arm, along) * (LIMB_STREAM / max(length(arm), 1e-3)) + across * (0.50 * wave.x) + float3(foot.z, 0, -foot.x) * (0.50 * wave.y / max(reach, 1.0)) + float3(0, 0.45 * wave.z, 0);
     // Two of the three may add up: 0.73 keeps them within BRANCH_MOST.
     spin *= 0.73 * j.limb * strength * saturate(reach / BRANCH_REACH) / max(length(arm), 3.5);
     float3 moved = cross(spin, arm);
@@ -1062,20 +1077,12 @@ uint grassSway(Wind w, uint4 b) {
     float3 root = asfloat(b.xyz);
     float strength = w.field.y;
     if (strength <= 0) return 0;
-    float2 q = root.xz - w.drift.xy;
-    // The three wavelengths tile at the same wrap distance as tree gusts.
-    float gust = valueNoise(q / GUST_CELL, GUST_PERIOD);
-    float eddy = valueNoise(q / 5.0, 512);
     float flutter = valueNoise((root.xz - w.drift.xy * 0.5) / 0.625, 2048);
     uint kind = bladeVariant(b.w);
     float flex = kind == BLADE_ROSETTE ? 0.12 : (kind == BLADE_FLOWER || kind == BLADE_STALK ? 0.62 : 1.0);
     flex *= 0.7 + 0.6 * hash01(b.xz, 37);
     flex *= 1 - 0.24 * float((b.w >> 16) & 3);
-    // Flexible stems travel farther and trail a passing gust. Sample
-    // the advected field at the earlier time for the damped response.
-    float lag = valueNoise((q+w.field.xz*(1.6*w.field.y*flex))/5.0,512);
-    float response = lerp(eddy,lag,0.48);
-    float pressure = (0.12 + 0.88 * gust) * (0.12 + 0.72 * response * response + 0.16 * flutter);
+    float pressure = grassPress(w, root.xz, 2 * flutter - 1);
     return uint(saturate(strength * flex * pressure / GRASS_SWAY) * 255 + 0.5);
 }
 

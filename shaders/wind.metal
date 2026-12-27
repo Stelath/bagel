@@ -21,6 +21,7 @@ constant float TWIG = 0.3f;
 constant float UNREST = 0.3f;
 constant float BOUGH_UNREST = 0.1f;
 constant float LIMB_SWAY = 0.8f;
+constant float LIMB_STREAM = 0.6f;
 constant float BOB_MOST = 1.5f;
 constant float LIMP = 30.0f;
 constant float4 LIMB_LONG = float4(0.6, 1.5, 3, 6);
@@ -255,6 +256,7 @@ static inline float3 windOffsetAt(Wind w, WindAt a, float4 r, WindJoint j, float
     float3 o = windBend(a, r.x, h);
     float strength = a.s * a.bob * smoothstep(0.0, 0.65, h);
     float3 across = float3(w.field.z, 0, -w.field.x);
+    float3 along = float3(w.field.x, 0, w.field.z);
     float3 tip = m;
     if (j.shiver != 0) {
         float3 arm = m - j.leaf;
@@ -269,7 +271,7 @@ static inline float3 windOffsetAt(Wind w, WindAt a, float4 r, WindJoint j, float
     if (j.heave != 0) {
         float3 arm = tip - j.bough.xyz;
         float far = length(arm);
-        float3 spin = across * (0.30 + 0.50 * j.waves.x) + float3(w.field.x, 0, w.field.z) * (0.50 * j.waves.y) + float3(0, 0.45 * j.waves.z, 0);
+        float3 spin = cross(arm, along) * (LIMB_STREAM / max(far, 1e-3f)) + across * (0.50 * j.waves.x) + along * (0.50 * j.waves.y) + float3(0, 0.45 * j.waves.z, 0);
         tip += hinge(arm, spin * (j.heave * strength * min(far * j.bough.w, 1 / max(far, 1e-3))));
     }
     if (j.limb <= 0) return o + (tip - m);
@@ -281,7 +283,7 @@ static inline float3 windOffsetAt(Wind w, WindAt a, float4 r, WindJoint j, float
     float3 arm = foot - float3(0, max(0.0, foot.y - 0.35 * reach), 0);
     float3 at = float3(dot(foot, float3(0.55, 0.40, -0.35)), dot(foot, float3(-0.50, 0.30, 0.65)), dot(foot, float3(0.25, 0.60, 0.30)));
     float3 wave = tamed(sin(at) * j.sway + cos(at) * j.turned);
-    float3 spin = across * (0.30 + 0.50 * wave.x) + float3(foot.z, 0, -foot.x) * (0.50 * wave.y / max(reach, 1.0)) + float3(0, 0.45 * wave.z, 0);
+    float3 spin = cross(arm, along) * (LIMB_STREAM / max(length(arm), 1e-3f)) + across * (0.50 * wave.x) + float3(foot.z, 0, -foot.x) * (0.50 * wave.y / max(reach, 1.0)) + float3(0, 0.45 * wave.z, 0);
     // Two of the three may add up: 0.73 keeps them within BRANCH_MOST.
     spin *= 0.73 * j.limb * strength * saturate(reach / BRANCH_REACH) / max(length(arm), 3.5);
     float3 moved = cross(spin, arm);
