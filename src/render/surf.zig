@@ -16,7 +16,7 @@ const R = gpu.Resource;
 const brick = 8;
 const finer = 2;
 const pool = [3]u32{ 128, 32, 32 };
-const tall = 32;
+const tall = 48;
 const held = pool[0] * pool[1] * pool[2] * brick * brick * brick;
 /// Words of its `tally`, and where each indirect dispatch's three are, in bytes.
 const slots = 16;
