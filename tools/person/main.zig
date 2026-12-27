@@ -55,7 +55,10 @@ pub fn main(init: std.process.Init) !void {
     for (body.quads) |q| floor = @min(floor, body.points[q[0]][1]);
     if (look.wears.shoes != null) floor -= person.shoe.sole;
     for (body.points) |*p| p.*[1] -= floor;
-    for (&body.eyes) |*e| e.middle[1] -= floor;
+    for (&body.eyes) |*e| {
+        e.middle[1] -= floor;
+        e.iris *= look.eyes.iris;
+    }
     const skeleton: person.pose.Skeleton = try .read(whole, body.joints, floor);
     const posed: ?person.pose.Moves = if (look.pose) |p| try person.pose.moves(gpa, whole, skeleton, p, if (look.wears.gloves != null) person.wear.glove_thickness else 0) else null;
 
@@ -71,6 +74,8 @@ pub fn main(init: std.process.Init) !void {
         o.* = person.hair.opening(e, try all.placed(gpa, r.*));
     }
     try all.soften(gpa, 4);
+    // The folds are finer than the net: cut twice more it has a point to about every 0.2 mm there.
+    for ([_]f32{ 0.0045, 0.0028 }) |far| all = try all.finerWhere(gpa, try person.folds.beside(gpa, all, 2, far, known));
     try all.findNormals(gpa);
     const eyes = (body.eyes[0].middle + body.eyes[1].middle) * vec.splat(0.5);
 
@@ -122,7 +127,7 @@ pub fn main(init: std.process.Init) !void {
     if (look.shows != .body) {
         try add(&mesh, "face", face);
         const from_here = mesh.positions.items.len;
-        const grower: person.hair.Grower = try .init(&mesh, look, face, eyes, luck);
+        const grower: person.hair.Grower = try .init(&mesh, look, face, eyes, luck, known);
         for (body.eyes, rims, [_]f32{ 1, -1 }, 0..) |e, rim, side, which| {
             mesh.follow = .whole(person.model.body_vertices + which);
             try person.eye.build(&mesh, "eyes", e, 0, side);
@@ -137,7 +142,10 @@ pub fn main(init: std.process.Init) !void {
             }
         }
         try grower.head();
-        if (look.hair.length >= person.tresses.least) {
+        if (look.hair.groom) |bytes| {
+            const groom: person.groom.Groom = try .read(bytes);
+            try groom.grow(grower);
+        } else if (look.hair.length >= person.tresses.least) {
             var net = bare;
             try net.findNormals(gpa);
             try person.tresses.grow(grower, net);
@@ -171,7 +179,7 @@ pub fn main(init: std.process.Init) !void {
     if (look.shows != .head) {
         try add(&mesh, "body", rest);
         if (look.hair.arms > 0) {
-            const grower: person.hair.Grower = try .init(&mesh, look, rest, eyes, luck);
+            const grower: person.hair.Grower = try .init(&mesh, look, rest, eyes, luck, known);
             try grower.arms(limbs, hands);
         }
         // From the feet up, each over the one before.
@@ -202,7 +210,7 @@ pub fn main(init: std.process.Init) !void {
     try to.writeFile(io, .{ .sub_path = "person.rig", .data = try rig.write(gpa) });
 
     const Painter = person.skin.Painter;
-    try write(gpa, io, to, "face", try person.surface.paint(gpa, face, if (look.shows == .body) 8 else texels, Painter{ .look = look, .limbs = limbs, .head = true }), skin);
+    try write(gpa, io, to, "face", try person.surface.paint(gpa, face, if (look.shows == .body) 8 else texels, Painter{ .look = look, .limbs = limbs, .head = true, .brows = try person.skin.brows(gpa, known) }), skin);
     try write(gpa, io, to, "body", try person.surface.paint(gpa, rest, if (look.shows == .head) 8 else if (limbs.sleeves != null) texels else texels / 2, Painter{ .look = look, .limbs = limbs, .hands = &detailed, .feet = &feet, .head = false }), skin);
     try write(gpa, io, to, "eyes", try person.eye.paint(gpa, body.eyes[0], rims[0], look, 1024), .{ .coat = 1, .coat_roughness = 0.04 });
     if (look.shows != .body) try write(gpa, io, to, "teeth", try person.surface.paint(gpa, teeth, 1024, person.mouth.Painter.of(teeth, look)), .{ .skin = .{ 0.3, 0.22, 0.15 }, .specular = 1 });
@@ -249,7 +257,7 @@ fn add(m: *material.Mesh, name: []const u8, s: Surface) !void {
             to.* = got.value_ptr.*;
         }
         try m.triangle(name, .{ v[0], v[1], v[2] });
-        try m.triangle(name, .{ v[0], v[2], v[3] });
+        if (v[2] != v[3]) try m.triangle(name, .{ v[0], v[2], v[3] });
     }
 }
 

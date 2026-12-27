@@ -6,8 +6,8 @@ const std = @import("std");
 const model = @import("model.zig");
 const V = @import("material").space.V;
 
-/// Folds finer than the net, whose way over the face is this one's own.
-pub const Fold = enum { crease, wing };
+/// Folds finer than the net, whose way over the face is this one's own, and the lower and upper edge of a brow.
+pub const Fold = enum { crease, wing, lip_up, lip_low, corner, groove, ridge, brow_low, brow_up };
 const Way = [8][2]f32;
 const folds = std.enums.values(Fold).len;
 
@@ -51,10 +51,10 @@ test "a face's file" {
     const f: Face = try .read(&bytes);
     try std.testing.expectEqual(-1.5, f.numbers[0]);
     try std.testing.expectEqual(V{ 0, 0, -0.001 }, f.shift(model.head_vertices - 1));
-    try std.testing.expect(f.way(.wing, 0) != null);
+    try std.testing.expect(f.way(.brow_up, 0) != null);
     std.mem.writeInt(u32, bytes[size - 4 ..][0..4], @bitCast(std.math.nan(f32)), .little);
     const g: Face = try .read(&bytes);
-    try std.testing.expect(g.way(.wing, 1) == null and g.way(.wing, 0) != null);
+    try std.testing.expect(g.way(.brow_up, 1) == null and g.way(.brow_up, 0) != null);
     try std.testing.expectError(error.BadFace, Face.read(bytes[0 .. size - 1]));
     bytes[4] = 2;
     try std.testing.expectError(error.BadFace, Face.read(&bytes));

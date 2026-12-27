@@ -164,6 +164,8 @@ curves = {
     "lip_line": [("upper lip", "any", -1, 0.7), ("lower lip", "any", 1, 0.7)],
     "nostril": [(None, None, 0, 1.0)], "nose_base": [(None, None, 0, 1.0)], "jaw": [(None, None, 0, 1.0)], "profile": [(None, None, 0, 0.7)], "neck": [(None, None, 0, 3.0)],
     "ear_rim": [(None, None, 0, 2.0)], "ear_lobe": [(None, None, 0, 2.0)],
+    # Under hair, drawn as far within its outline as hair is thick: a guess.
+    "skull": [(None, None, 0, 6.0)],
 }
 corners = (4900, 580)  # of the left eye, inner and outer, points of the net
 
@@ -181,7 +183,7 @@ def bow(line):
     return (a, dip, b) if up[dip] + 0.02 * up.max() < min(up[a], up[b]) else None
 
 
-folds = {"crease": (1, 0), "wing": (0, 1)}  # as in tools/person/face.zig, and which way over the image each is told
+folds = ("crease", "wing", "lip_up", "lip_low", "corner", "groove", "ridge", "brow_low", "brow_up")  # as in tools/person/face.zig
 apart = 2  # pixels between two points of a curve; three of them are worth one, for they were drawn in one stroke
 
 
@@ -259,23 +261,34 @@ class Drawn:
         return out
 
     def ways(s, p, views):
-        """Where in the model's image each of `folds` goes, left and right, by the first picture that has it: eight places each."""
-        out, done = np.full((len(folds), 2, 8, 2), np.nan), {}
+        """Where in the model's image each of `folds` goes, left and right, by the first picture that has it: eight places each, from
+        the face's middle out or from above down."""
+        out = np.full((len(folds), 2, 8, 2), np.nan)
         for v, marks in enumerate(views):
             _, _, q, _, inside = s.draw(p, v)
-            near = np.flatnonzero(inside & (s.part == 0))
+            near = np.flatnonzero(inside & (s.part != 1))
             tree = cKDTree(q[near, :2])
-            for i, (fold, to) in enumerate(folds.items()):
-                for k, e in enumerate(("_L", "_R")):
-                    if fold + e in marks and k not in done.setdefault(i, set()):
-                        done[i].add(k)
-                        line = compare.evenly(marks[fold + e], 0.5)
-                        d, j = tree.query(line[np.linspace(0, len(line) - 1, 8).round().astype(int)], 4)
-                        w = 1 / (d + 0.05)
-                        uv = (s.image[near[j]] * w[:, :, None]).sum(1) / w.sum(1)[:, None]
-                        # Marks may be named left as the picture has it; a way counts from the face's middle and the image's top.
-                        way = np.c_[np.abs(uv[:, 0] - 0.5), 1 - uv[:, 1]]
-                        out[i, 0 if uv[:, 0].mean() > 0.5 else 1] = way if (way[-1] - way[0]) @ to > 0 else way[::-1]
+            for fold, line in told(marks):
+                d, j = tree.query(compare.evenly(line, 0.5), 4)
+                w = 1 / (d + 0.05)
+                uv = (s.image[near[j]] * w[:, :, None]).sum(1) / w.sum(1)[:, None]
+                # Marks may be named left as the picture has it; a way counts from the face's middle and the image's top.
+                way = np.c_[uv[:, 0] - 0.5, 1 - uv[:, 1]]
+                for side, sign in enumerate((1, -1)):
+                    half = way * [sign, 1]
+                    if fold == "groove":
+                        half[:, 0] = 0
+                    elif fold in ("lip_up", "lip_low"):
+                        half = half[half[:, 0] > 0]
+                    elif np.median(half[:, 0]) < 0:
+                        continue
+                    if len(half) < 8 or not np.isnan(out[folds.index(fold), side]).any():
+                        continue
+                    along = half[:, 0] if fold in ("crease", "lip_up", "lip_low", "corner", "brow_low", "brow_up") else half[:, 1]
+                    half = half if along[-1] > along[0] else half[::-1]
+                    if fold in ("lip_up", "lip_low"):
+                        half[0, 0] = 0
+                    out[folds.index(fold), side] = half[np.linspace(0, len(half) - 1, 8).round().astype(int)]
         return out
 
     def terms(s, p, v, marks, reach=12):
@@ -293,7 +306,7 @@ class Drawn:
                 n = straight * np.sign(straight[:, 1:] * side + 1e-9) if side else straight
                 t = cKDTree(where)
                 for i, (q, e) in enumerate(zip(c, n)):
-                    j = np.array(t.query_ball_point(q, reach), int)
+                    j = np.array(t.query_ball_point(q, 5 * reach if kind == "skull" else reach), int)
                     cos = across[j] @ e
                     j = j[(cos if side else np.abs(cos)) > np.cos(np.radians(40))]
                     if not len(j):
@@ -328,6 +341,29 @@ class Drawn:
         return [lines, (Places(p.head, sparse.vstack(hung, format="csr")), np.array(ends) + 0.5, None, np.full(len(ends), 0.25))], watched
 
 
+def told(marks):
+    """The folds that a picture's curves tell of, as lines on it."""
+    for name in marks:
+        if name[:-2] in ("crease", "wing", "brow_low", "brow_up") or name in ("lip_up", "lip_low"):
+            yield name.removesuffix("_L").removesuffix("_R"), marks[name]
+    if "lip_line" in marks and "lip_up" in marks:
+        line = compare.evenly(marks["lip_line"], 0.5)
+        ends = np.array(marks["lip_up"])[[0, -1]]
+        # The mouth goes on past the ends of the lips.
+        for part, end in ((line[: len(line) // 2], ends), (line[len(line) // 2 :], ends)):
+            off = np.abs(part[:, 0] - end[:, 0].mean()) - np.ptp(end[:, 0]) / 2
+            if (off > -4).sum() > 8:
+                yield "corner", part[off > -4]
+        dip = bow(compare.evenly(marks["lip_up"], 0.5))
+        holes = [np.array(marks[k]) for k in ("nostril_L", "nostril_R") if k in marks]
+        if dip and len(holes) == 2 and "nose_base" in marks:
+            up = compare.evenly(marks["lip_up"], 0.5)
+            base = np.array(marks["nose_base"])
+            yield "groove", np.array([base[base[:, 1].argmax()], up[dip[1]]])
+            for hole, peak in zip(sorted(holes, key=lambda k: k[:, 0].mean()), sorted((up[dip[0]], up[dip[2]]), key=lambda k: k[0])):
+                yield "ridge", np.array([hole[np.abs(hole[:, 0] - base[:, 0].mean()).argmin()], peak])
+
+
 class Skin:
     """What holds the points of the net together when they move by themselves, in metres."""
 
@@ -355,7 +391,7 @@ class Skin:
             one = sparse.csr_matrix(([1.0], ([k], [k])), (3, 3))
             F = sparse.identity(n) - sign * at(n, mirror)
             s.hold = s.hold + sparse.kron(F.T @ F / 0.0007**2, one, format="csr")
-        # Lids slide on the eye, and lips that touch stay together.
+        # Lids slide on the eye, and lips with one line drawn between them touch.
         eyes, rows, slides = head.eyes(p.x), [], ~loose
         slides[net.ducts(head)] = False
         for c in eyes:
@@ -365,16 +401,23 @@ class Skin:
             rows.append(sparse.csr_matrix(((d[i] / l[i, None]).ravel() / 0.0001, (np.repeat(np.arange(len(i)), 3), (3 * i[:, None] + np.arange(3)).ravel())), (len(i), 3 * n)))
         up, low = (np.flatnonzero(g[k] > 0.5) for k in ("upper_lip", "lower_lip"))
         d, j = cKDTree(P[low]).query(P[up])
-        m = d < 0.0008
-        rows.append(sparse.kron((at(n, up[m]) - at(n, low[j[m]])) / 0.0001, sparse.identity(3), format="csr"))
-        for R in rows:
+        N = np.zeros((n, 3))
+        a, b = P[head.quads[:, 2]] - P[head.quads[:, 0]], P[head.quads[:, 3]] - P[head.quads[:, 1]]
+        for k in range(4):
+            np.add.at(N, head.quads[:, k], np.cross(a, b))
+        N /= np.linalg.norm(N, axis=1)[:, None] + 1e-15
+        m = (d < 0.0015) & ((N[up] * N[low[j]]).sum(1) < -0.3)
+        up, low = up[m], low[j[m]]
+        lips = sparse.kron((at(n, up) - at(n, low)) / 0.0001, sparse.identity(3), format="csr")
+        for R in rows + [lips]:
             s.hold = s.hold + R.T @ R
+        s.shut = lips.T @ (-N[up] * ((P[up] - P[low]) * N[up]).sum(1)[:, None] / 0.0001).ravel()
         s.keep = (3 * s.free[:, None] + np.arange(3)).ravel()
 
     def round(s, p, terms):
         from scipy.sparse.linalg import splu
 
-        A, b = s.hold, -(s.hold @ p.off.ravel())
+        A, b = s.hold, s.shut - s.hold @ p.off.ravel()
         for v, some in enumerate(terms):
             for places, goal, along, sigma in some:
                 P = (places.rest + places.basis @ p.x + places.weights @ p.off) @ p.R[v].T + p.t[v]

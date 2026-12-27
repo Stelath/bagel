@@ -293,7 +293,7 @@ test "long hair falls past the skin it grows on and stays out of it" {
     var mesh: @import("material").Mesh = .{ .gpa = gpa };
     var random: std.Random.DefaultPrng = .init(1);
     const eyes = V{ 0, 1.6, 0.09 };
-    const g: hair.Grower = try .init(&mesh, .{ .seed = 1, .hair = .{ .length = 0.4 } }, ball, eyes, random.random());
+    const g: hair.Grower = try .init(&mesh, .{ .seed = 1, .hair = .{ .length = 0.4 } }, ball, eyes, random.random(), null);
     const used: [points.len]bool = @splat(true);
     const t: Tresses = .{ .g = g, .body = try .init(gpa, ball, &used, 0.014) };
     for ([_]f32{ 1, -1 }) |side| {

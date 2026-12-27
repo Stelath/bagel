@@ -15,6 +15,7 @@ pub const skin = @import("skin.zig");
 pub const eye = @import("eye.zig");
 pub const hair = @import("hair.zig");
 pub const tresses = @import("tresses.zig");
+pub const groom = @import("groom.zig");
 pub const mouth = @import("mouth.zig");
 pub const folds = @import("folds.zig");
 pub const pose = @import("pose.zig");
@@ -78,6 +79,8 @@ pub const Look = struct {
         /// The middle of the iris and its rim, linear.
         inner: [3]f32 = .{ 0.17, 0.082, 0.026 },
         outer: [3]f32 = .{ 0.075, 0.040, 0.017 },
+        /// How large the iris is: people's lie within a tenth of 1.
+        iris: f32 = 1,
         /// Metres.
         pupil: f32 = 0.0017,
     };
@@ -89,6 +92,9 @@ pub const Look = struct {
         /// Metres, on top; the sides are cut to `sides` of it. From 0.15 on it is parted and falls instead.
         length: f32 = 0.035,
         sides: f32 = 0.35,
+        /// The file of a head of hair grown elsewhere (groom.zig), by `@embedFile`, in place of one from these numbers; its colour is
+        /// still theirs, and `length` says what falls and what does not.
+        groom: ?[]const u8 = null,
         /// Where long hair is parted, metres to their left of the middle; how it waves, 0 for straight; and how much darker it is at the
         /// root than further out, 0 for as dark.
         parting: f32 = 0.006,
@@ -119,7 +125,7 @@ pub const Look = struct {
 
     pub fn valid(l: Look) bool {
         const a = l.ancestry;
-        return l.age >= 18 and l.age <= 100 and (l.tall orelse 1.7) >= 1.4 and (l.tall orelse 1.7) <= 2.1 and @abs(l.heavy orelse 0) <= 3 and l.sex >= 0 and l.sex <= 1 and a.middle_eastern + a.asian + a.white + a.black > 0 and l.hair.length >= 0 and l.hair.length <= 0.7 and @abs(l.hair.parting) <= 0.04 and l.hair.wave >= 0 and l.hair.tucked >= 0 and l.hair.tucked <= 1 and l.hair.roots >= 0 and l.hair.brows >= 0 and l.hair.down >= 0 and l.hair.arms >= 0 and l.skin.wet >= 0 and l.skin.wet <= 1 and (l.wears.shirt or l.wears.jacket != null or l.wears.trousers != null) and @abs(l.eyes.apart) <= 0.006 and
+        return l.age >= 18 and l.age <= 100 and (l.tall orelse 1.7) >= 1.4 and (l.tall orelse 1.7) <= 2.1 and @abs(l.heavy orelse 0) <= 3 and l.sex >= 0 and l.sex <= 1 and a.middle_eastern + a.asian + a.white + a.black > 0 and l.hair.length >= 0 and l.hair.length <= 0.7 and @abs(l.hair.parting) <= 0.04 and l.hair.wave >= 0 and l.hair.tucked >= 0 and l.hair.tucked <= 1 and l.hair.roots >= 0 and l.hair.brows >= 0 and l.hair.down >= 0 and l.hair.arms >= 0 and l.skin.wet >= 0 and l.skin.wet <= 1 and (l.wears.shirt or l.wears.jacket != null or l.wears.trousers != null) and @abs(l.eyes.apart) <= 0.006 and @abs(l.eyes.iris - 1) <= 0.2 and
             for ([_]?wear.Garment{ l.wears.jacket, l.wears.trousers, l.wears.gloves, l.wears.shoes, l.wears.cap, l.wears.gaiter }) |g| {
                 if (g != null and !(g.?.tile > 0 and g.?.loose >= 0 and g.?.loose <= 2)) break false;
             } else true;
@@ -127,5 +133,5 @@ pub const Look = struct {
 };
 
 test {
-    _ = .{ vec, model, face, surface, skin, eye, hair, folds, pose, rig, hand, foot, wear, shoe, cap, ink, tresses, mouth };
+    _ = .{ vec, model, face, surface, skin, eye, hair, folds, pose, rig, hand, foot, wear, shoe, cap, ink, tresses, groom, mouth };
 }
