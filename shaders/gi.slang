@@ -344,10 +344,11 @@ float3 lightMet(float3 from, float past, float3 d, float spread, float3 u, out f
 /// tell by. Where the wind or bones have moved it away from there, `n`, its depth's.
 float3 faceOf(uint id, float3 local, float dist, float3 n) {
     Pair pair = draws[id >> 7];
-    uint first = clusters[pair.cluster & CLUSTER_MASK].index_offset + 3 * (id & 127);
+    Cluster c = clusters[pair.cluster & CLUSTER_MASK];
+    uint first = c.index_offset + 3 * (id & 127);
     Instance i = instances[pair.instance];
-    float3 a = vertices[indices[first]].position;
-    float3 across = cross(vertices[indices[first + 1]].position - a, vertices[indices[first + 2]].position - a);
+    float3 a = standing(c, vertices[indices[first]]).position;
+    float3 across = cross(standing(c, vertices[indices[first + 1]]).position - a, standing(c, vertices[indices[first + 2]]).position - a);
     float square = dot(across, across);
     if (square == 0) return n;
     float3 plane = rotate(i.rotation, across * rsqrt(square));
@@ -1417,7 +1418,7 @@ bool mirrors(uint id, float3 local, float dist, inout float3 n, out float alpha)
     if (isLeaf(m)) return false;
     Instance i = instances[pair.instance];
     Vertex v[3];
-    for (uint k = 0; k < 3; k++) v[k] = vertices[indices[c.index_offset + 3 * (id & 127) + k]];
+    for (uint k = 0; k < 3; k++) v[k] = standing(c, vertices[indices[c.index_offset + 3 * (id & 127) + k]]);
     float3 across = rotate(i.rotation, v[1].position - v[0].position) * i.scale, up = rotate(i.rotation, v[2].position - v[0].position) * i.scale;
     float3 at = local - (i.position - view.eye.xyz) - rotate(i.rotation, v[0].position) * i.scale;
     float3 plane = cross(across, up);

@@ -335,14 +335,13 @@ uint walkParts(uint clusters) {
     return min((clusters + PART_CLUSTERS - 1) / PART_CLUSTERS, 32);
 }
 
-/// The layouts of src/render/baked.zig.
 struct Cluster {
-    float4 self_sphere;
-    float4 parent_sphere;
-    float self_error;
-    float parent_error; // FLT_MAX when nothing replaces the cluster's group
+    float3 position; // where the part it is of stands in the mesh (see `standing`), as an `Instance`
+    float scale; // 0 for a cluster of the mesh's own
+    float4 rotation;
     uint index_offset;
     uint triangle_count_material; // triangles in the low 8 bits, the material index in the high 24
+    uint2 _pad;
 };
 
 static const float PI = 3.14159265358979;
@@ -586,6 +585,16 @@ float3 hinge(float3 v, float3 axis, float angle) {
 float3 branchRoot(float code) {
     uint bits = asuint(code) - 0x10000000u;
     return (float3(bits >> 20, (bits >> 10) & 1023u, bits & 1023u) - float3(512,128,512)) * 0.04;
+}
+
+/// `v` of `cl` in its mesh's space, where a part's own is scaled, turned and moved to its place.
+Vertex standing(Cluster cl, Vertex v) {
+    if (cl.scale == 0) return v;
+    v.position = cl.position + rotate(cl.rotation, v.position) * cl.scale;
+    v.normal = rotate(cl.rotation, v.normal);
+    uint3 joint = uint3(clamp(round((cl.position + rotate(cl.rotation, branchRoot(v.pivot.w)) * cl.scale) * 25) + float3(512, 128, 512), 0, 1023));
+    v.pivot = float4(cl.position + rotate(cl.rotation, v.pivot.xyz) * cl.scale, asfloat((joint.x << 20 | joint.y << 10 | joint.z) + 0x10000000u));
+    return v;
 }
 
 /// Where a leaf and its twig hinge (src/render/wind.zig, `attachments`) and how they turn there, at strength 1: what all of

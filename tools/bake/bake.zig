@@ -339,7 +339,7 @@ pub fn bake(gpa: std.mem.Allocator, given: Input) !Result {
     var sphere_of_all = bounds(if (parts.len == 0) drawn.items else whole.vertices, clusters[0..ends[0]]);
     for (input.places) |p| {
         const b = parts[p.part].bounds;
-        const centre = @as(@Vector(3, f32), placed(p, b[0..3].*));
+        const centre = @as(@Vector(3, f32), p.point(b[0..3].*));
         sphere_of_all[3] = @max(sphere_of_all[3], 1.0001 * (length(centre - @as(@Vector(3, f32), sphere_of_all[0..3].*)) + p.scale * b[3]));
     }
     return .{ .blob = try baked.write(gpa, .{
@@ -685,21 +685,6 @@ fn validate(input: Input) !void {
 }
 
 /// `p` where `at` puts it.
-fn placed(at: baked.Place, p: [3]f32) [3]f32 {
-    return @as(@Vector(3, f32), at.position) + @as(@Vector(3, f32), turned(at.rotation, p)) * @as(@Vector(3, f32), @splat(at.scale));
-}
-
-fn turned(q: [4]f32, p: [3]f32) [3]f32 {
-    const V = @Vector(3, f32);
-    const u: V = q[0..3].*;
-    const t = cross(u, p) * @as(V, @splat(2));
-    return @as(V, p) + t * @as(V, @splat(q[3])) + cross(u, t);
-}
-
-fn cross(a: @Vector(3, f32), b: @Vector(3, f32)) @Vector(3, f32) {
-    return .{ a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0] };
-}
-
 /// `input` with its parts written out at each of their places; `input` itself if it has none.
 pub fn unfolded(arena: std.mem.Allocator, input: Input) !Input {
     if (input.parts.len == 0) return input;
@@ -714,8 +699,8 @@ pub fn unfolded(arena: std.mem.Allocator, input: Input) !Input {
         for (input.vertices[lo .. hi + 1]) |given| {
             var v = given;
             if (n > 0) {
-                v.position = placed(input.places[n - 1], v.position);
-                v.normal = turned(input.places[n - 1].rotation, v.normal);
+                v.position = input.places[n - 1].point(v.position);
+                v.normal = input.places[n - 1].way(v.normal);
             }
             try vertices.append(arena, v);
         }

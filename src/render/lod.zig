@@ -159,6 +159,63 @@ pub fn clusterBounds(allocator: std.mem.Allocator, mesh: baked.Mesh) ![]Bounds {
     return bounds;
 }
 
+/// What selection walks of a mesh.
+pub const Walk = struct {
+    /// Its own and, at every place, its parts', in one order. Their offsets are into its own indices and then its parts'.
+    clusters: []baked.Cluster,
+    bounds: []Bounds,
+    /// Where the part each cluster is of stands, of scale 0 for the mesh's own; none for a mesh without parts.
+    places: []baked.Place,
+};
+
+pub fn walkOf(allocator: std.mem.Allocator, mesh: baked.Mesh) !Walk {
+    const Step = struct { cluster: baked.Cluster, bounds: Bounds, place: baked.Place };
+    var steps: std.ArrayList(Step) = .empty;
+    defer steps.deinit(allocator);
+    {
+        const own = try clusterBounds(allocator, mesh);
+        defer allocator.free(own);
+        for (mesh.clusters, own) |c, b| try steps.append(allocator, .{ .cluster = c, .bounds = b, .place = .{ .position = @splat(0), .scale = 0, .rotation = @splat(0), .part = 0 } });
+    }
+    var first: u32 = @intCast(mesh.indices.len);
+    for (mesh.parts, 0..) |p, i| {
+        const part = mesh.part(i);
+        const bounds = try clusterBounds(allocator, part);
+        defer allocator.free(bounds);
+        for (mesh.places) |place| if (place.part == i) for (part.clusters, bounds) |c, b| {
+            var cluster = c;
+            cluster.self_sphere = sphereAt(place, c.self_sphere);
+            cluster.parent_sphere = sphereAt(place, c.parent_sphere);
+            cluster.self_error *= place.scale;
+            if (!terminal(c)) cluster.parent_error *= place.scale;
+            cluster.index_offset += first;
+            try steps.append(allocator, .{ .cluster = cluster, .bounds = .{ .sphere = sphereAt(place, b.sphere), .cone = place.way(b.cone[0..3].*) ++ [1]f32{b.cone[3]} }, .place = place });
+        };
+        first += p.index_count;
+    }
+    // Stable, so a mesh without parts keeps its order.
+    std.mem.sort(Step, steps.items, {}, struct {
+        fn before(_: void, a: Step, b: Step) bool {
+            return a.cluster.parent_error > b.cluster.parent_error;
+        }
+    }.before);
+    const clusters = try allocator.alloc(baked.Cluster, steps.items.len);
+    errdefer allocator.free(clusters);
+    const bounds = try allocator.alloc(Bounds, steps.items.len);
+    errdefer allocator.free(bounds);
+    const places = try allocator.alloc(baked.Place, if (mesh.places.len > 0) steps.items.len else 0);
+    for (steps.items, clusters, bounds) |s, *c, *b| {
+        c.* = s.cluster;
+        b.* = s.bounds;
+    }
+    for (places, steps.items[0..places.len]) |*p, s| p.* = s.place;
+    return .{ .clusters = clusters, .bounds = bounds, .places = places };
+}
+
+fn sphereAt(place: baked.Place, s: [4]f32) [4]f32 {
+    return place.point(s[0..3].*) ++ [1]f32{s[3] * place.scale};
+}
+
 /// The unit normal of a counter-clockwise triangle, or null for one with no area, which draws nothing.
 fn triangleNormal(mesh: baked.Mesh, t: [3]u32) ?math.Vec3 {
     const a: math.Vec3 = mesh.vertices[t[0]].position;
@@ -457,6 +514,48 @@ test "open leaves keep their area as they simplify" {
         try testing.expect(area(mesh, cut) > 0.7 * full);
         break;
     } else return error.NeverCoarseEnough;
+}
+
+test "a mesh with parts is walked as if they were written out" {
+    const bake = @import("bake");
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const vertices, const indices = try torus(gpa, 32);
+    const half = @sqrt(0.5);
+    const parted: bake.Input = .{
+        .vertices = vertices,
+        .indices = indices,
+        .parts = &.{.{ .triangles = @intCast(indices.len / 3) }},
+        .places = &.{
+            .{ .position = .{ 20, 1, 0 }, .scale = 2, .rotation = .{ 0, half, 0, half }, .part = 0 },
+            .{ .position = .{ -9, 0, 3 }, .scale = 0.5, .rotation = .{ half, 0, 0, half }, .part = 0 },
+        },
+    };
+    const mesh = try baked.read((try bake.bake(gpa, parted)).blob);
+    const walk = try walkOf(gpa, mesh);
+    try testing.expectEqual(2 * mesh.part_clusters.len, walk.clusters.len);
+    try testing.expectEqual(walk.clusters.len, walk.places.len);
+    const whole = try bake.unfolded(gpa, parted);
+    var middle: [2][3]f64 = @splat(@splat(0));
+    for (whole.indices) |i| for (&middle[0], whole.vertices[i].position) |*m, x| {
+        m.* += x;
+    };
+    var last = std.math.floatMax(f32);
+    for (walk.clusters, walk.bounds, walk.places) |c, b, place| {
+        try testing.expect(c.parent_error <= last);
+        last = c.parent_error;
+        try testing.expect(distance(c.self_sphere, c.parent_sphere) + c.self_sphere[3] <= c.parent_sphere[3] * 1.0001);
+        try testing.expect(distance(c.self_sphere, mesh.bounds) + c.self_sphere[3] <= mesh.bounds[3] * 1.0001);
+        for (mesh.part_indices[c.index_offset..][0 .. 3 * c.triangleCount()]) |i| {
+            const at = place.point(mesh.part_vertices[i].position);
+            try testing.expect(distance(at ++ [1]f32{0}, b.sphere) <= b.sphere[3] * 1.0001);
+            if (c.self_error == 0) for (&middle[1], at) |*m, x| {
+                m.* += x;
+            };
+        }
+    }
+    for (middle[0], middle[1]) |a, b| try testing.expectApproxEqAbs(a / @as(f64, @floatFromInt(whole.indices.len)), b / @as(f64, @floatFromInt(whole.indices.len)), 1e-4);
 }
 
 fn area(mesh: baked.Mesh, tris: []const [3]u32) f32 {

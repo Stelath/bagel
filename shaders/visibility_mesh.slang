@@ -89,14 +89,14 @@ void ms_opaque(
     uint pair = list.index * view.stride + (list.top != 0 ? view.stride - 1 - iid : iid);
     Pair p = draws[pair];
     uint cluster_idx = p.cluster & CLUSTER_MASK;
+    Cluster cl = clusters[cluster_idx];
     Meshlet ml = meshlets[cluster_idx];
     Instance inst = instances[p.instance];
 
     if (tid == 0) {
         s_prim_count = 0;
 #ifdef WIND
-        uint mat = materialIndex(clusters[cluster_idx]);
-        float4 r = materials[mat].wind;
+        float4 r = materials[materialIndex(cl)].wind;
         bool moves = any(r > 0) && windStrength(view.wind, inst.position) > 0;
         s_moves = moves ? 1 : 0;
         s_resp = r;
@@ -106,7 +106,7 @@ void ms_opaque(
     GroupMemoryBarrierWithGroupSync();
 
     for (uint i = tid; i < ml.vert_count; i += 64) {
-        Vertex v = vertices[meshlet_verts[ml.vert_offset + i]];
+        Vertex v = standing(cl, vertices[meshlet_verts[ml.vert_offset + i]]);
         float3 world = (inst.position - view.eye.xyz) + rotate(inst.rotation, v.position) * inst.scale;
 #ifdef WIND
         if (s_moves != 0) world += windOffset(view.wind, s_wind, s_resp, inst.rotation, inst.scale, v.position, v.pivot);
@@ -173,7 +173,8 @@ void ms_alpha(
     uint pair = list.index * view.stride + (list.top != 0 ? view.stride - 1 - iid : iid);
     Pair p = draws[pair];
     uint cluster_idx = p.cluster & CLUSTER_MASK;
-    uint mat = materialIndex(clusters[cluster_idx]);
+    Cluster cl = clusters[cluster_idx];
+    uint mat = materialIndex(cl);
     uint mat_dither = mat | ((p.cluster >> 28) << 24);
     Meshlet ml = meshlets[cluster_idx];
     Instance inst = instances[p.instance];
@@ -191,7 +192,7 @@ void ms_alpha(
     GroupMemoryBarrierWithGroupSync();
 
     for (uint i = tid; i < ml.vert_count; i += 64) {
-        Vertex v = vertices[meshlet_verts[ml.vert_offset + i]];
+        Vertex v = standing(cl, vertices[meshlet_verts[ml.vert_offset + i]]);
         float3 world = (inst.position - view.eye.xyz) + rotate(inst.rotation, v.position) * inst.scale;
 #ifdef WIND
         if (s_moves != 0) world += windOffset(view.wind, s_wind, s_resp, inst.rotation, inst.scale, v.position, v.pivot);

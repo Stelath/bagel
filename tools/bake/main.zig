@@ -24,7 +24,7 @@ const usage = "usage: bake [--node NAME] [--alpha MATERIAL=IMAGE]... [--material
 pub fn main(init: std.process.Init) !u8 {
     const arena = init.arena.allocator();
     const all = try init.minimal.args.toSlice(arena);
-    var options: gltf.Options = .{};
+    var options: gltf.Options = .{ .parts = true };
     var masks: std.ArrayList(gltf.AlphaMask) = .empty;
     var made: std.ArrayList(gltf.Made) = .empty;
     var max_texture_size: u32 = bake.default_max_texture_size;

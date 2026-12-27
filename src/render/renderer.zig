@@ -259,8 +259,9 @@ pub const Renderer = struct {
     instance_meshes: std.ArrayList(u32) = .empty,
     /// Whether any has.
     moving: bool = false,
-    /// `lod.clusterBounds` of each mesh in `baked`.
+    /// `lod.Walk.bounds` and `places` of each mesh in `baked`.
     bounds: std.ArrayList([]lod.Bounds) = .empty,
+    places: std.ArrayList([]baked.Place) = .empty,
     /// Built before the first frame and again before the frame after any baked mesh or instance is added.
     stream: ?*Stream = null, // apart: it is most of the renderer, which a Debug build copies about as it sets up
     stale: bool = true,
@@ -675,6 +676,8 @@ pub const Renderer = struct {
         self.wind.deinit(allocator);
         for (self.bounds.items) |b| allocator.free(b);
         self.bounds.deinit(allocator);
+        for (self.places.items) |p| allocator.free(p);
+        self.places.deinit(allocator);
         self.baked_instances.deinit(allocator);
         self.instance_meshes.deinit(allocator);
         self.meshes.deinit(allocator);
@@ -860,9 +863,23 @@ pub const Renderer = struct {
         if (unsupportedTexture(mesh) != null) return error.TextureNotSquarePowerOfTwo;
         var copy: baked.Mesh = .{ .bounds = mesh.bounds, .vertices = &.{}, .indices = &.{}, .clusters = &.{}, .materials = &.{}, .textures = &.{}, .texture_data = &.{}, .voxel_levels = &.{}, .bricks = &.{}, .voxels = &.{} };
         errdefer freeMesh(allocator, copy);
-        copy.vertices = try dupe(allocator, baked.Vertex, mesh.vertices);
-        copy.indices = try dupe(allocator, u32, mesh.indices);
-        copy.clusters = try dupe(allocator, baked.Cluster, mesh.clusters);
+        // The parts' vertices, indices and clusters follow the mesh's own, as `lod.walkOf` counts them.
+        copy.vertices = try joined(allocator, baked.Vertex, mesh.vertices, mesh.part_vertices);
+        const indices = try joined(allocator, u32, mesh.indices, mesh.part_indices);
+        copy.indices = indices;
+        var at: [2]usize = .{ mesh.vertices.len, mesh.indices.len };
+        for (mesh.parts) |p| {
+            for (indices[at[1]..][0..p.index_count]) |*i| i.* += @intCast(at[0]);
+            at[0] += p.vertex_count;
+            at[1] += p.index_count;
+        }
+        const walk = try lod.walkOf(allocator, mesh);
+        copy.clusters = walk.clusters;
+        errdefer allocator.free(walk.bounds);
+        errdefer allocator.free(walk.places);
+        copy.part_clusters = try dupe(allocator, baked.Cluster, mesh.part_clusters);
+        copy.parts = try dupe(allocator, baked.Part, mesh.parts);
+        copy.places = try dupe(allocator, baked.Place, mesh.places);
         copy.materials = try dupe(allocator, baked.Material, mesh.materials);
         copy.textures = try dupe(allocator, baked.Texture, mesh.textures);
         copy.texture_data = try dupe(allocator, u8, mesh.texture_data);
@@ -873,13 +890,13 @@ pub const Renderer = struct {
         try self.detail.ensureUnusedCapacity(allocator, 1);
         try self.wind.ensureUnusedCapacity(allocator, 1);
         try self.bounds.ensureUnusedCapacity(allocator, 1);
-        const bounds = try lod.clusterBounds(allocator, mesh);
-        errdefer allocator.free(bounds);
+        try self.places.ensureUnusedCapacity(allocator, 1);
         const responses = try allocator.alloc(wind.Response, mesh.materials.len);
         errdefer allocator.free(responses);
         @memset(responses, .still);
         try self.baked.append(allocator, copy);
-        self.bounds.appendAssumeCapacity(bounds);
+        self.bounds.appendAssumeCapacity(walk.bounds);
+        self.places.appendAssumeCapacity(walk.places);
         // Voxels hold no light of their own: what glows keeps its clusters.
         self.detail.appendAssumeCapacity(.{ .switch_px = for (mesh.materials) |m| {
             if (m.finish.glows()) break -1;
@@ -903,6 +920,8 @@ pub const Renderer = struct {
                 self.baked.items[i] = .{ .bounds = @splat(0), .vertices = &.{}, .indices = &.{}, .clusters = &.{}, .materials = &.{}, .textures = &.{}, .texture_data = &.{}, .voxel_levels = &.{}, .bricks = &.{}, .voxels = &.{} };
                 allocator.free(self.bounds.items[i]);
                 self.bounds.items[i] = &.{};
+                allocator.free(self.places.items[i]);
+                self.places.items[i] = &.{};
                 allocator.free(self.wind.items[i]);
                 self.wind.items[i] = &.{};
                 self.stale = true;
@@ -1629,7 +1648,7 @@ pub const Renderer = struct {
         const storage: gpu.BufferUsage = .{ .storage = true, .copy_dst = true };
         const vertices = try d.createBuffer(.{ .size = @max(1, totals[0]) * @sizeOf(shared.FoliageVertex), .usage = .{ .storage = true, .copy_dst = true, .rays = true } });
         const indices = try d.createBuffer(.{ .size = @max(1, totals[1]) * 4, .usage = storage });
-        const clusters = try d.createBuffer(.{ .size = @max(1, totals[2]) * @sizeOf(baked.Cluster), .usage = storage });
+        const clusters = try d.createBuffer(.{ .size = @max(1, totals[2]) * @sizeOf(shared.Cluster), .usage = storage });
         const selectables = try d.createBuffer(.{ .size = @max(1, totals[2]) * @sizeOf(shared.Selectable), .usage = storage });
         // One more, with no clusters, for the world's entries that draw nothing (see `worldTarget`).
         const meshes = try allocator.alloc(shared.BakedMesh, self.baked.items.len + 1);
@@ -1637,7 +1656,7 @@ pub const Renderer = struct {
         meshes[self.baked.items.len] = .{ .bounds = @splat(0), .cluster_base = 0, .cluster_count = 0 };
         // Where each mesh starts in the vertices, indices, clusters and materials.
         var base: @Vector(4, u32) = @splat(0);
-        for (self.baked.items, self.bounds.items, self.wind.items, meshes[0..self.baked.items.len]) |m, bounds, responses, *gpu_mesh| {
+        for (self.baked.items, self.bounds.items, self.places.items, self.wind.items, meshes[0..self.baked.items.len]) |m, bounds, places, responses, *gpu_mesh| {
             if (m.vertices.len > 0) {
                 const uploaded = try wind.attachments(allocator, m, responses);
                 defer allocator.free(uploaded);
@@ -1647,14 +1666,16 @@ pub const Renderer = struct {
             defer allocator.free(moved_indices);
             for (moved_indices, m.indices) |*to, from| to.* = from + base[0];
             if (m.indices.len > 0) d.writeBuffer(indices, base[1] * 4, std.mem.sliceAsBytes(moved_indices));
-            const moved_clusters = try allocator.alloc(baked.Cluster, m.clusters.len);
+            const moved_clusters = try allocator.alloc(shared.Cluster, m.clusters.len);
             defer allocator.free(moved_clusters);
-            for (moved_clusters, m.clusters) |*to, from| {
-                to.* = from;
-                to.index_offset += base[1];
-                to.triangle_count_material = baked.Cluster.pack(from.triangleCount(), from.material() + base[3]);
+            for (moved_clusters, m.clusters, 0..) |*to, from, k| {
+                to.* = .{ .index_offset = from.index_offset + base[1], .triangle_count_material = baked.Cluster.pack(from.triangleCount(), from.material() + base[3]) };
+                if (places.len == 0) continue;
+                to.position = places[k].position;
+                to.scale = places[k].scale;
+                to.rotation = places[k].rotation;
             }
-            if (m.clusters.len > 0) d.writeBuffer(clusters, base[2] * @sizeOf(baked.Cluster), std.mem.sliceAsBytes(moved_clusters));
+            if (m.clusters.len > 0) d.writeBuffer(clusters, base[2] * @sizeOf(shared.Cluster), std.mem.sliceAsBytes(moved_clusters));
             const select = try allocator.alloc(shared.Selectable, m.clusters.len);
             defer allocator.free(select);
             for (select, m.clusters, bounds) |*to, c, b| {
@@ -1825,8 +1846,16 @@ pub const Renderer = struct {
             defer mtris_cpu.deinit(allocator);
             var all_fit = true;
             var vbase: u32 = 0;
+            // By their first index: a part's are the same at each of its places.
+            var known: std.AutoHashMapUnmanaged(u32, shared.Meshlet) = .empty;
+            defer known.deinit(allocator);
             outer: for (self.baked.items) |m| {
+                known.clearRetainingCapacity();
                 for (m.clusters) |cl| {
+                    if (m.places.len > 0) if (known.get(cl.index_offset)) |same| {
+                        try meshlets_cpu.append(allocator, same);
+                        continue;
+                    };
                     const tris = cl.triangleCount();
                     const v_off: u32 = @intCast(mverts_cpu.items.len);
                     const t_off: u32 = @intCast(mtris_cpu.items.len);
@@ -1852,6 +1881,7 @@ pub const Renderer = struct {
                     }
                     try mverts_cpu.appendSlice(allocator, local_verts[0..v_count]);
                     try meshlets_cpu.append(allocator, .{ .vert_offset = v_off, .tri_offset = t_off, .vert_count = v_count, .tri_count = tris });
+                    if (m.places.len > 0) try known.put(allocator, cl.index_offset, meshlets_cpu.getLast());
                 }
                 vbase += @intCast(m.vertices.len);
             }
@@ -2019,8 +2049,13 @@ pub const Renderer = struct {
 
     /// `allocator.dupe` for the unaligned views of a baked blob.
     fn dupe(allocator: std.mem.Allocator, comptime T: type, items: []align(1) const T) ![]T {
-        const copy = try allocator.alloc(T, items.len);
-        @memcpy(copy, items);
+        return joined(allocator, T, items, &.{});
+    }
+
+    fn joined(allocator: std.mem.Allocator, comptime T: type, items: []align(1) const T, more: []align(1) const T) ![]T {
+        const copy = try allocator.alloc(T, items.len + more.len);
+        @memcpy(copy[0..items.len], items);
+        @memcpy(copy[items.len..], more);
         return copy;
     }
 
@@ -2035,6 +2070,9 @@ pub const Renderer = struct {
         allocator.free(@as([]const baked.VoxelLevel, @alignCast(m.voxel_levels)));
         allocator.free(@as([]const baked.Brick, @alignCast(m.bricks)));
         allocator.free(@as([]const baked.Voxel, @alignCast(m.voxels)));
+        allocator.free(@as([]const baked.Cluster, @alignCast(m.part_clusters)));
+        allocator.free(@as([]const baked.Part, @alignCast(m.parts)));
+        allocator.free(@as([]const baked.Place, @alignCast(m.places)));
     }
 
     fn upload(self: *Renderer, bytes: []const u8, usage: gpu.BufferUsage) !gpu.Buffer {

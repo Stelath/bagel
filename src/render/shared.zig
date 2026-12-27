@@ -207,6 +207,17 @@ pub const List = extern struct {
     _pad: u32 = 0,
 };
 
+/// What drawing reads of one cluster: its triangles, and where the part it is of stands in the mesh, of scale 0 for the mesh's own.
+pub const Cluster = extern struct {
+    position: [3]f32 = @splat(0),
+    scale: f32 = 0,
+    rotation: [4]f32 = @splat(0),
+    index_offset: u32,
+    /// As in `baked.Cluster`, with the material's place among every mesh's.
+    triangle_count_material: u32,
+    _pad: [2]u32 = @splat(0),
+};
+
 /// What selection reads of one cluster: the baked cluster's level-of-detail fields, then `lod.Bounds` and its list.
 pub const Selectable = extern struct {
     self_sphere: [4]f32,
@@ -610,7 +621,7 @@ test "layouts match slangc's reflection" {
         defer visibility.deinit();
         try expectLayout(List, visibility.value, "list");
         try expectLayout(FoliageVertex, visibility.value, "vertices");
-        try expectLayout(baked.Cluster, visibility.value, "clusters");
+        try expectLayout(Cluster, visibility.value, "clusters");
         try expectLayout(Material, visibility.value, "materials");
         const pyramid = try parse("pyramid", format);
         defer pyramid.deinit();

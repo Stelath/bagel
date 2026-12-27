@@ -360,6 +360,24 @@ pub const Place = extern struct {
     rotation: [4]f32,
     /// Into `Mesh.parts`.
     part: u32,
+
+    /// Point `p` of the part, in the mesh.
+    pub fn point(at: Place, p: [3]f32) [3]f32 {
+        const V = @Vector(3, f32);
+        return @as(V, at.position) + @as(V, at.way(p)) * @as(V, @splat(at.scale));
+    }
+
+    /// Direction `d` of the part, in the mesh.
+    pub fn way(at: Place, d: [3]f32) [3]f32 {
+        const V = @Vector(3, f32);
+        const u: V = at.rotation[0..3].*;
+        const t = cross(u, d) * @as(V, @splat(2));
+        return @as(V, d) + t * @as(V, @splat(at.rotation[3])) + cross(u, t);
+    }
+
+    fn cross(a: @Vector(3, f32), b: @Vector(3, f32)) @Vector(3, f32) {
+        return .{ a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0] };
+    }
 };
 
 /// Typed views into a blob. Not aligned, since `@embedFile` data is not.

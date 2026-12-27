@@ -122,7 +122,8 @@ float4 windMotion(int2 p, float2 ndc, float d, out bool is_grass) {
     WindAt old = windAt(taa.last_wind, previous.position);
     // The point itself, not its triangle's three corners: where it stood at rest, by the bend and the boughs, which are
     // smooth, and then what each wind adds to that. A leaf's corners all hinge at one place.
-    float4 pivot = wind_vertices[wind_indices[clusters[pair.cluster & CLUSTER_MASK].index_offset + (id & 127) * 3]].pivot;
+    Cluster cl = clusters[pair.cluster & CLUSTER_MASK];
+    float4 pivot = standing(cl, wind_vertices[wind_indices[cl.index_offset + (id & 127) * 3]]).pivot;
     float3 rest = at - windOffsetAt(taa.wind, now, r, (WindJoint)0, at);
     float3 was = rest;
     if (movedInstance) was = rotate(previous.rotation, rotate(float4(-inst.rotation.xyz, inst.rotation.w), rest)) * (previous.scale / inst.scale);
