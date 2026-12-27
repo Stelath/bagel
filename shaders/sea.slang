@@ -263,14 +263,18 @@ Froth frothLaid(float2 p, float2 to, float pixel, float along) {
     // have come up and the flecks are what is left.
     found = lerp(found, layersAbout(uv).y, 0.75) + 2.2 * smoothstep(0.15, 0.9, live_way.SampleLevel(sky_sampler, uv, 0).b);
     o.amount = frothOf(found);
-    o.piled = 0.022 * smoothstep(0.1, 0.8, -dot(flow.rg, o.inward)) * smoothstep(-1.1, -0.2, o.amount);
-    float4 along_x = live_nets.SampleLevel(sky_sampler, inside + 1.5 * cell, 0) - live_nets.SampleLevel(sky_sampler, inside - 1.5 * cell, 0);
-    float4 along_z = live_nets.SampleLevel(sky_sampler, inside + 1.5 * cell.yx, 0) - live_nets.SampleLevel(sky_sampler, inside - 1.5 * cell.yx, 0);
-    // Drawn out to three times its length foam looks as it does; a fold, or more than that, would tear it.
+    o.piled = 0.03 * smoothstep(-0.25, 0.3, -dot(flow.rg, o.inward)) * smoothstep(-2.4, -1.4, o.amount);
+    float4 sides[4];
+    [unroll] for (int s = 0; s < 4; s++) sides[s] = live_nets.SampleLevel(sky_sampler, inside + (s & 1 ? -1.5 : 1.5) * (s < 2 ? cell : cell.yx), 0);
+    float4 along_x = sides[0] - sides[1];
+    float4 along_z = sides[2] - sides[3];
+    // Drawn out to twice its length foam looks as it does; more than that, a fold or a bend would comb it.
     float2x2 bent_a = float2x2(1, 0, 0, 1) - float2x2(along_x.xy, along_z.xy) / (3 * live.cell);
     float2x2 bent_b = float2x2(1, 0, 0, 1) - float2x2(along_x.zw, along_z.zw) / (3 * live.cell);
     float2 size_of = float2(length(float2(length(bent_a[0]), length(bent_a[1]))), length(float2(length(bent_b[0]), length(bent_b[1]))));
-    float2 whole = smoothstep(0.15, 0.35, float2(determinant(bent_a), determinant(bent_b)) / max(size_of, 1e-3)) * (1 - smoothstep(3, 4.5, size_of));
+    float4 bend = abs(sides[0] + sides[1] - 2 * ways) + abs(sides[2] + sides[3] - 2 * ways);
+    float2 whole = smoothstep(0.22, 0.45, float2(determinant(bent_a), determinant(bent_b)) / max(size_of, 1e-3)) * (1 - smoothstep(3, 4.5, size_of))
+        * (1 - smoothstep(0.3, 0.8, float2(length(bend.xy), length(bend.zw)) / (1.5 * live.cell)));
     o.shows = float3(float2(first, 1 - first) * whole, 0);
     o.shows.z = 1 - o.shows.x - o.shows.y;
     o.rest[0] = p - ways.xy;
@@ -754,7 +758,8 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
 #ifdef THROWS
     // Froth beats bubbles into the first hands of water, which take no light and send much of it back: two streams through a
     // layer 20 deep, where one ray in seven is turned. Milk, tinted by the water it goes through.
-    float milk = share * 1.5 * air / (1 + 1.5 * air);
+    float milk = share * 1.5 * air * saturate(under / 0.25);
+    milk /= 1 + milk;
     body = lerp(body, 0.9 / PI * (sun * saturate(l.y) + around) * exp(-0.4 * here.absorption.rgb), milk);
 #endif
     // What lies on the bottom is lit through the water, in the net of light that the waves above it make.
@@ -772,9 +777,12 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
     Foam foam = { 0, 0, 1 };
     if (share < 1) foam = foamOn(from, drift, water.time, foamAmount(s.foam, ring, -1), pixel / sqrt(max(dot(n, v), 0.05)));
 #ifdef THROWS
-    FrothSeen froth_ = { 0, float3(0), 1, 1, 0 };
-    if (share > 0) froth_ = seeFroth(speckle, band_sampler, frothLaid(from, to, pixel, along), rise, n, v, pixel, l, sun, around);
+    FrothSeen froth_ = { 0, float3(0), 1, 1, 0, 0 };
+    // It lies over the ripples.
+    if (share > 0) froth_ = seeFroth(speckle, band_sampler, frothLaid(from, to, pixel, along), rise, normalize(float3(-rise.x, 1, -rise.y)), v, pixel, l, sun, around);
     foam.cover *= 1 - share;
+    reflected = lerp(reflected, froth_.light, share * froth_.rims);
+    glint *= 1 - share * froth_.rims;
 #else
     if (share > 0) {
         Foam laid = foamLaid(from, under, to, pixel, along);
@@ -928,6 +936,10 @@ float4 wetted(float2 at, float4 c, float3 q, float under) {
         float3 mid = normalize(v + l);
         // Grains stand through it everywhere, and more as it sinks.
         float sunk = lerp(SUNK_ALPHA, FILM_ALPHA, smoothstep(0.2, 0.55, left));
+#ifdef THROWS
+        // Where it ends grains stand through it one by one: the sun's glare grows dull there before it ends.
+        sunk = max(sunk, lerp(0.25, FILM_ALPHA, sqrt(film)));
+#endif
         float alpha = sqrt(sunk * sunk + 2 * hidden);
         float3 glint = distributionGGX(saturate(dot(mid, up)), alpha) * visibilitySmithGGX(max(cosine, 1e-3), facing, alpha) * fresnelSchlick(saturate(dot(v, mid)), float3(0.02)) * sun * film;
         // A thin line of foam at the water's edge, and what the water left lying.
@@ -956,7 +968,7 @@ float4 wetted(float2 at, float4 c, float3 q, float under) {
         float pixel = length(view.eye.xyz - q) / view.proj_px;
         float2 to = normalize(v.xz + 1e-6);
         Froth froth_ = frothLaid(q.xz + v.xz / max(v.y, 0.1) * max(under, 0), to, pixel, pixel / max(v.y, 0.05));
-        if (froth_.amount > -1.3) {
+        if (froth_.amount > -4) {
             float2 rise = groundRise(uv);
             float3 n = normalize(float3(-rise.x, 1, -rise.y));
             uint cascade;
