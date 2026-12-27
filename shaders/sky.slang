@@ -623,7 +623,7 @@ float4 giGloss(float3 position, float2 uv, float3 geo, float bent) {
         // Three times as strictly as for light: a pipe near the eye leaves it by a millimetre from one to the next.
         if (bent > 0) flat = min(flat, onPlane(position, 3 * geo, d, base + o, t.a, gi.gloss_factor, int(gi.gloss_factor / 2)));
         if (t.a < 0) continue;
-        sum += w * t.rgb;
+        sum += w * abs(t.rgb); // its signs hold how blurred it is
         weight += w;
     }
     // Only where nearly all do: a few in between that happen to lie flat would stand out as spots.

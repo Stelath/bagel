@@ -12,6 +12,7 @@
 
 const std = @import("std");
 const gpu = @import("../gpu.zig");
+const Shading = @import("shading.zig").Shading;
 const math = @import("../math/math.zig");
 const lod = @import("lod.zig");
 const render = @import("renderer.zig");
@@ -175,7 +176,7 @@ pub const Pack = struct {
     id: gpu.RenderPipeline,
     id_group: gpu.BindGroup,
     /// Without and with weather.
-    shade: [2]gpu.RenderPipeline,
+    shade: [2]Shading,
     shade_group: gpu.BindGroup,
     solids: [grains.max_solids]grains.SolidRow = undefined,
     /// Frames left to run.
@@ -232,7 +233,7 @@ pub const Pack = struct {
             .cull_mode = .back,
             .bindings = &drawn,
         });
-        var shading: gpu.RenderPipelineDesc = .{
+        const shading: gpu.RenderPipelineDesc = .{
             .module = module,
             .vertex_entry = "vs_main",
             .fragment_entry = "fs_main",
@@ -242,8 +243,7 @@ pub const Pack = struct {
             .cull_mode = .back,
             .bindings = bindings[0 .. drawn.len + sky_bindings.len],
         };
-        const plain = try d.createRenderPipeline(shading);
-        shading.module = try d.createShaderModule(@embedFile("shaders/packdraw_weather"));
+        const plain: Shading = try .init(d, shading, "packdraw");
         var resources: [32]gpu.Resource = undefined;
         const own = [_]gpu.Resource{ .{ .buffer = view }, .{ .buffer = uniform }, .{ .texture = heights }, .{ .texture = shape }, .{ .texture = farther }, .{ .sampler = try d.createSampler(.{}) }, .{ .buffer = node_rows } };
         @memcpy(resources[0..own.len], &own);
@@ -277,8 +277,8 @@ pub const Pack = struct {
             .args = args,
             .id = id,
             .id_group = try d.createBindGroup(id, &own),
-            .shade = .{ plain, try d.createRenderPipeline(shading) },
-            .shade_group = try d.createBindGroup(plain, resources[0 .. own.len + sky.len]),
+            .shade = .{ plain, try .init(d, shading, "packdraw_weather") },
+            .shade_group = try d.createBindGroup(plain.light, resources[0 .. own.len + sky.len]),
         };
     }
 
@@ -382,8 +382,8 @@ pub const Pack = struct {
     }
 
     /// With its id, or shaded: `weather` then.
-    pub fn draw(self: *const Pack, pass: *gpu.RenderPass, weather: ?bool) void {
-        pass.setPipeline(if (weather) |w| self.shade[@intFromBool(w)] else self.id);
+    pub fn draw(self: *const Pack, pass: *gpu.RenderPass, weather: ?bool, guides: bool) void {
+        pass.setPipeline(if (weather) |w| self.shade[@intFromBool(w)].of(guides) else self.id);
         pass.setBindGroup(if (weather != null) self.shade_group else self.id_group);
         pass.setIndexBuffer(self.indices);
         pass.drawIndexedIndirect(self.args, 0);

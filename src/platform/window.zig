@@ -69,6 +69,11 @@ pub fn now() u64 {
     return sdl.SDL_GetTicksNS();
 }
 
+/// Returns at once if `time` of `now` has passed.
+pub fn sleepUntil(time: u64) void {
+    sdl.SDL_DelayPrecise(time -| now());
+}
+
 fn fail(what: []const u8) error{Sdl} {
     std.log.err("{s}: {s}", .{ what, sdl.SDL_GetError() });
     return error.Sdl;
