@@ -110,6 +110,13 @@ pub const Surface = struct {
         for (s.normals) |*n| n.* = vec.unit(n.*);
     }
 
+    /// Where the points `which` lie now.
+    pub fn placed(s: Surface, gpa: std.mem.Allocator, which: []const u32) ![]V {
+        const out = try gpa.alloc(V, which.len);
+        for (out, which) |*p, i| p.* = s.points[i];
+        return out;
+    }
+
     /// Which points lie on an open edge.
     pub fn rim(s: Surface, gpa: std.mem.Allocator) ![]bool {
         var ways: std.AutoHashMapUnmanaged([2]u32, void) = .empty;

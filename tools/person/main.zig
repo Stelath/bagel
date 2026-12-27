@@ -58,8 +58,12 @@ pub fn main(init: std.process.Init) !void {
     const bare: Surface = .{ .points = body.points, .follows = follows, .regions = body.regions, .moves = if (posed) |p| p.points else &.{}, .quads = body.quads, .uvs = body.uvs };
     const coarse = try bare.finer(gpa);
     var all = try coarse.finer(gpa);
-    var rims: [2][]V = undefined;
-    for (&rims, body.eyes) |*r, e| r.* = try person.hair.lids(gpa, all, e);
+    var along_lids: [2][]u32 = undefined;
+    var opened: [2]f32 = undefined;
+    for (&along_lids, &opened, body.eyes) |*r, *o, e| {
+        r.* = try person.hair.lids(gpa, all, e);
+        o.* = person.hair.opening(e, try all.placed(gpa, r.*));
+    }
     try all.soften(gpa, 4);
     try all.findNormals(gpa);
     const eyes = (body.eyes[0].middle + body.eyes[1].middle) * vec.splat(0.5);
@@ -77,6 +81,12 @@ pub fn main(init: std.process.Init) !void {
     var rest = try all.only(gpa, limbs, onBody);
     // They share their points with `all`.
     try person.folds.fold(gpa, face, look.age, look.sex, character, look.seed +% 0xf01d);
+    var rims: [2][]V = undefined;
+    for (&rims, along_lids, opened, body.eyes) |*r, i, before, e| {
+        r.* = try all.placed(gpa, i);
+        const now = person.hair.opening(e, r.*);
+        if (@abs(now - before) > 0.0004) std.log.warn("an eye that was {d:.1} mm open is {d:.1} mm after its folds", .{ before * 1000, now * 1000 });
+    }
     // Seen past the shirt's edge skin goes on beneath it, deep enough to stay there.
     if (look.wears.jacket == null) for (all.points, all.normals) |*p, n| {
         if (@abs(p[0]) < 0.2) p.* -= n * vec.splat(0.005 * vec.smooth(0.010, 0.025, person.wear.neckline(eyes, p.*)));
@@ -110,7 +120,7 @@ pub fn main(init: std.process.Init) !void {
                 if (@abs(p[0]) < @abs(inmost[0])) inmost = p;
             }
             // The lower lip's red.
-            try person.eye.corner(&mesh, "face", inmost + V{ 0.0022 * side, 0.0001, -0.0013 }, .{ 0.5, 0.534 });
+            try person.eye.corner(&mesh, "face", inmost + V{ -0.0010 * side, -0.0006, 0.0002 }, .{ 0.5, 0.534 });
             for (mesh.positions.items[from_lids..], mesh.follows.items[from_lids..]) |p, *f| {
                 grower.on(p);
                 f.* = mesh.follow.?;

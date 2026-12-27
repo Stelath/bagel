@@ -372,23 +372,42 @@ pub const Grower = struct {
     }
 };
 
-/// The rims of the lids of the eye `e`: where the skin turns into its socket, in order round it.
-pub fn lids(gpa: std.mem.Allocator, s: surface.Surface, e: model.Eye) ![]V {
+/// The points of `s` along the rims of the lids of the eye `e`: where the skin turns into its socket, in order round it.
+pub fn lids(gpa: std.mem.Allocator, s: surface.Surface, e: model.Eye) ![]u32 {
     const socket = comptime for (model.regions, 0..) |n, i| {
         if (std.mem.eql(u8, n, "eye_sockets")) break i;
     } else unreachable;
-    var out: std.ArrayList(V) = .empty;
-    for (s.points, s.regions) |p, r| if (r[socket] == 0.5 and vec.length(p - e.middle) < 0.03) try out.append(gpa, p);
+    var out: std.ArrayList(u32) = .empty;
+    for (s.points, s.regions, 0..) |p, r, i| if (r[socket] == 0.5 and vec.length(p - e.middle) < 0.03) try out.append(gpa, @intCast(i));
     if (out.items.len < 8) return error.NoLids;
     var middle: V = @splat(0);
-    for (out.items) |p| middle += p / splat(@floatFromInt(out.items.len));
-    std.mem.sort(V, out.items, middle, struct {
-        fn f(c: V, a: V, b: V) bool {
+    for (out.items) |i| middle += s.points[i] / splat(@floatFromInt(out.items.len));
+    std.mem.sort(u32, out.items, .{ s.points, middle }, struct {
+        fn f(c: struct { []const V, V }, a: u32, b: u32) bool {
+            return round(c[0][a] - c[1]) < round(c[0][b] - c[1]);
+        }
+        fn round(d: V) f32 {
             // Wide and low as an eye is, the corners would crowd together.
-            return std.math.atan2((a[1] - c[1]) * 2.5, a[0] - c[0]) < std.math.atan2((b[1] - c[1]) * 2.5, b[0] - c[0]);
+            return std.math.atan2(d[1] * 2.5, d[0]);
         }
     }.f);
     return out.items;
+}
+
+/// How far the lids whose rims are `rim` stand open before the middle of the eye `e`, metres.
+pub fn opening(e: model.Eye, rim: []const V) f32 {
+    var low: f32 = 9;
+    var high: f32 = -9;
+    for (rim) |p| if (@abs(p[0] - e.middle[0]) < 0.002) {
+        low = @min(low, p[1]);
+        high = @max(high, p[1]);
+    };
+    return high - low;
+}
+
+test "an eye is as open as its lids are apart before its middle" {
+    const e: model.Eye = .{ .middle = .{ 0.03, 1.6, 0 }, .outside = @splat(0.012), .iris = 0.006 };
+    try std.testing.expectApproxEqAbs(0.010, opening(e, &.{ .{ 0.030, 1.604, 0 }, .{ 0.031, 1.594, 0 }, .{ 0.018, 1.62, 0 }, .{ 0.042, 1.58, 0 } }), 1e-6);
 }
 
 /// Its images: each column is another hair, from the root down to the tip.
