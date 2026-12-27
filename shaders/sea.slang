@@ -318,11 +318,6 @@ float thrown(float c) {
     return (1 + AHEAD) / (4 * PI) * pow(1 + AHEAD * AHEAD - 2 * AHEAD * c, -1.5);
 }
 
-/// What sand full in the water takes from each colour a metre and what it sends back: a cloud that hides the ground half a
-/// metre down.
-static const float3 SAND_TAKES = float3(0.1, 0.25, 0.65);
-static const float3 SAND_SENDS = float3(2.6, 2.1, 1.4);
-
 /// How full of sand the water at `p` is, 0 to 1, over a ground `ground` metres above the still sea. A wave breaks where the
 /// water is 1.3 times as deep as it is high, about 2.2 times the swell, and beats the ground up from there to the shore; the
 /// sand has not sunk when the next one comes.
@@ -335,8 +330,8 @@ float stirred(float2 p, float ground) {
 /// The sea's water that is `sandy`, 0 to 1.
 Water carrying(float sandy) {
     Water w = water;
-    w.absorption.rgb += sandy * SAND_TAKES;
-    w.scattering.rgb += sandy * SAND_SENDS;
+    w.absorption.rgb += sandy * sea.silt_absorption.rgb;
+    w.scattering.rgb += sandy * sea.silt_scattering.rgb;
     return w;
 }
 

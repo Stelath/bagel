@@ -37,6 +37,9 @@ pub const Settings = struct {
     tide: f32 = 0.2,
     /// Per metre, by colour: clear sea water by default.
     medium: water.Medium = .{ .absorption = .{ 0.35, 0.07, 0.05 }, .scattering = .{ 0.02, 0.03, 0.035 } },
+    /// What the ground adds to that where breaking waves with white water (`parcels`) have it whirled up in full: pale sand by
+    /// default, a cloud that hides the ground half a metre down.
+    silt: water.Medium = .{ .absorption = .{ 0.1, 0.25, 0.65 }, .scattering = .{ 2.6, 2.1, 1.4 } },
 
     /// Metres a second along x and z.
     pub fn wind(s: Settings) [2]f32 {
@@ -81,6 +84,8 @@ pub const Uniform = extern struct {
     tile: [4]f32,
     mesh: [4]f32,
     barrel: [4]f32,
+    silt_absorption: [4]f32,
+    silt_scattering: [4]f32,
 };
 
 /// Cells a side of the lots the grid is drawn in, few enough that a row's vertices are still at hand for the next. As
@@ -408,6 +413,8 @@ pub const Sea = struct {
             .tile = .{ @mod(eye[0], tile), @mod(eye[2], tile), s.tide, 0 },
             .mesh = .{ mesh.finer, @floatFromInt(mesh.lots[0]), if (mesh.closed) 0 else 1, 0 },
             .barrel = if (s.barrel) |b| b.centre ++ .{ b.radius, b.length } else @splat(0),
+            .silt_absorption = s.silt.absorption ++ [1]f32{0},
+            .silt_scattering = s.silt.scattering ++ [1]f32{0},
         };
         const near = self.state(time);
         u.map = near.map;
