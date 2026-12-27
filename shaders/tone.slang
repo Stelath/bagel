@@ -192,9 +192,8 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     scene.GetDimensions(lens_size.x, lens_size.y);
     float2 uv = position.xy / lens_size;
     float2 ndc = float2(uv.x * 2 - 1, 1 - uv.y * 2);
-    // Where the glass bends this pixel's light from: the corners stay, the middle is drawn larger.
     if (lens.bend.x != 0) {
-        ndc *= 1 + lens.bend.x * ((ndc.x * ndc.x * lens.bend.y + ndc.y * ndc.y) / (1 + lens.bend.y) - 1);
+        ndc = unbent(lens.bend, ndc);
         uv = float2(ndc.x, -ndc.y) * 0.5 + 0.5;
     }
     // Of the way to the corners, squared.
@@ -214,7 +213,7 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     }
     // What reaches the film: the share not scattered, and what is scattered here from elsewhere.
     float3 direct = lens.white.rgb * ((1 - lens.glare) * exp2(-lens.vignette * out2));
-    float3 to_sun = normalize(lensRay(lens.ray_z.w, lens.ray_z.xyz, ndc.x * lens.ray_x.xyz + ndc.y * lens.ray_y.xyz)) - lens.sun.xyz;
+    float3 to_sun = normalize(lensRay(lens.ray_z.w, lens.ray_z.xyz, lens.ray_z.xyz + ndc.x * lens.ray_x.xyz + ndc.y * lens.ray_y.xyz)) - lens.sun.xyz;
     float3 scattered = lens.glare * glare.SampleLevel(lens_sampler, uv, 0).rgb + lens.sun_glare.rgb * (sun_seen[0] / (dot(to_sun, to_sun) + 1e-4));
     scattered *= lens.white.rgb * (tone.exposure * exp2(-adapted[0] - lens.vignette * out2));
     c = c * direct + scattered;

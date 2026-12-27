@@ -41,7 +41,7 @@ static float3 came_from;
 float3 wayTo(float2 ndc) {
     float wide = wideOf(taa.last_view_proj);
     float3 across = mul(taa.from_screen, float4(ndc, 0, 0)).xyz, ahead = mul(taa.from_screen, float4(0, 0, 0, 1)).xyz;
-    return wide == 0 ? ahead + across : lensRay(wide, ahead / taa.near, across / taa.near) * taa.near;
+    return lensRay(wide, ahead / taa.near, (ahead + across) / taa.near) * taa.near;
 }
 
 /// Last frame's clip position of what is seen at `ndc` at depth `d`, times the depth.

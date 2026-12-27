@@ -101,9 +101,11 @@ float4 projected(float4x4 view_proj, float3 eye, float3 world) {
     return throughLens(view_proj, clip, p);
 }
 
-/// What `ahead + across` is through the lens `wide`: the way to a pixel, as long as makes near over depth times it the place.
-float3 lensRay(float wide, float3 ahead, float3 across) {
-    if (wide == 0) return ahead + across;
+/// What `way`, the flat picture's through a pixel, is through the lens `wide` that looks along `ahead`: as long as makes near
+/// over depth times it the place.
+float3 lensRay(float wide, float3 ahead, float3 way) {
+    if (wide == 0) return way;
+    float3 across = way - ahead;
     float c = 1 - wide;
     float r = length(across);
     float angle = c > 1e-3 ? atan(c * r) / c : (c < -1e-3 ? asin(min(-c * r, 1)) / -c : r);
@@ -802,7 +804,7 @@ Barycentrics barycentrics(float4 c0, float4 c1, float4 c2, float2 ndc, float2 si
 float3 viewWay(View view, float2 ndc) {
     float wide = wideOf(view.view_proj);
     float3 way = view.ray_z.xyz + ndc.x * view.ray_x.xyz + ndc.y * view.ray_y.xyz;
-    return wide == 0 ? way : lensRay(wide, view.view_proj[3].xyz, way - view.view_proj[3].xyz);
+    return lensRay(wide, view.view_proj[3].xyz, way);
 }
 
 /// The unit view ray through the pixel whose centre is at `pixel` (SV_Position.xy).
@@ -929,6 +931,58 @@ static const int GI_GLOSS = GI_SIZE.x / 2;
 static const float HISTORY_BLEND = 1.0 / 16;
 /// The alpha past which one ray no longer tells what a surface mirrors, and it takes the average of many.
 static const float GLOSS_SPREAD = 0.012;
+/// Of a new frame's reflection, the share blended into the history at least.
+static const float GLOSS_BLEND = 1.0 / 10;
+/// Texels a surface blurs what it mirrors by, from which its reflection is blended with those about it as much as ever.
+static const float GLOSS_WIDEST = 7.65;
+
+/// How wide a smooth surface blurs what it mirrors, as a share of GLOSS_WIDEST: half its rays land within that. `alpha` is its roughness squared, times the cosine it is seen at, `reach` how far off it finds what it mirrors,
+/// `dist` how far it is from the eye, `bend` how much it turns in a metre, `texel` how far one is from the next, in radians.
+float glossBlur(float alpha, float reach, float dist, float bend, float texel) {
+    float turn = 2 * bend * dist * texel; // of the way it looks, from one texel to the next
+    float blur = 2 * alpha / (texel * (1 + dist / max(reach, 1e-6)) + turn);
+    // On a thin pipe one ray does not tell what a texel mirrors, and it would sparkle (`giGloss` in shaders/sky.slang).
+    return lerp(min(blur / GLOSS_WIDEST, 1), 1, smoothstep(0.04, 0.12, turn));
+}
+
+/// How much of the blending with the texels about it and with the past a reflection gets that is `blur` wide (`glossBlur`): 0
+/// for a mirror, so that it stays sharp, and else what blends it over a third of its own blur. The square of that width is
+/// 2 s + 4.5 s^2, as the blended one is the next frame's past (shaders/glosstest.slang).
+float glossShare(float blur) {
+    float third = blur * GLOSS_WIDEST / 3;
+    return min((sqrt(4 + 18 * third * third) - 2) / 9, 1);
+}
+
+/// Of the past, and of each texel next to one along an axis against its own, what share `s` (`glossShare`) takes.
+float glossPast(float s) {
+    float h = s * (1 / GLOSS_BLEND - 1);
+    return h / (1 + h);
+}
+
+float glossBeside(float s) {
+    return s / (4 - 2 * s);
+}
+
+/// Light with a share kept in its signs, in sevenths, rounded up or down by `chance`; and that share.
+float3 withShare(float3 light, float share, float chance) {
+    uint level = uint(7 * share + chance);
+    return asfloat(asuint(light) | uint3(level & 1, level >> 1 & 1, level >> 2) << 31);
+}
+
+float shareIn(float3 light) {
+    return dot(float3(asuint(light) >> 31), float3(1, 2, 4)) / 7;
+}
+
+/// Of what stands close by, how much it darkens the light of a surface, 0 to 1, from the means over places on it: `y` of their
+/// light, `left` of the share they have left open (`unfolded` in shaders/gi.slang), of its square and of its product with the
+/// light. Under a dark thing the light goes with that share; next to a wall as bright as itself it does not change.
+float foldShare(float3 left, float y) {
+    // The line through light over share, and with too little spread to tell, the one on which nothing comes back.
+    float most = y / max(left.x, 0.2);
+    float slope = clamp((left.z - left.x * y + 0.001 * most) / (left.y - left.x * left.x + 0.001), 0, most);
+    return slope / max(y + slope * (1 - left.x), 1e-6);
+}
+
 
 /// Skin shines twice (Graham et al. 2013): its own rough surface, and from this share of it, the more the smoother it is, the
 /// film of oil or water on that, whose shine is 0.3 as wide.
@@ -980,6 +1034,11 @@ struct Lens {
     float4 eyes; // `Environment.eyes`: what is kept of bright and of dark regions' distance from the middle, the share of dim light's colour taken out, and the share of this frame's regions taken; all 0 without
     float4 bend; // x: the share by which the corners are drawn smaller, y: the square of the width over the height; z: the share of a frame's motion the shutter sees, w: half the longest smear, in the scene's pixels
 };
+
+/// Where the glass bends this point's light from (-1 to 1, y up): the corners stay, the middle is drawn larger. `Lens.bend`.
+float2 unbent(float4 bend, float2 ndc) {
+    return ndc * (1 + bend.x * ((ndc.x * ndc.x * bend.y + ndc.y * ndc.y) / (1 + bend.y) - 1));
+}
 
 struct Gi {
     float4x4 last_view_proj; // last jittered projection from eye-relative coordinates

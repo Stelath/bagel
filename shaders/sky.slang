@@ -508,9 +508,7 @@ float onPlane(float3 position, float3 geo, float d, int2 texel, float far, uint 
     float3 x = sky.view_proj[0].xyz;
     float3 y = sky.view_proj[1].xyz;
     float3 ray = sky.view_proj[3].xyz + ndc.x * x / dot(x, x) + ndc.y * y / dot(y, y);
-    float wide = wideOf(sky.view_proj);
-    if (wide != 0) ray = lensRay(wide, sky.view_proj[3].xyz, ray - sky.view_proj[3].xyz);
-    ray = normalize(ray);
+    ray = normalize(lensRay(wideOf(sky.view_proj), sky.view_proj[3].xyz, ray));
     // `far` is a half float, out along the ray by up to 0.0005 of itself: that much the more a plane faces the eye.
     float off = dot(sky.eye.xyz - position + ray * abs(far), geo) / (d * (0.0001 + 0.0005 * abs(dot(ray, geo))) + 0.0002);
     off /= 1 + bend * float(factor * factor) * 2 * d / (gi.scene.y * length(y) * (0.0001 * d + 0.0002));
@@ -620,7 +618,7 @@ float4 giGloss(float3 position, float2 uv, float3 geo, float bent) {
         // Three times as strictly as for light: a pipe near the eye leaves it by a millimetre from one to the next.
         if (bent > 0) flat = min(flat, onPlane(position, 3 * geo, d, base + o, t.a, gi.gloss_factor, int(gi.gloss_factor / 2)));
         if (t.a < 0) continue;
-        sum += w * t.rgb;
+        sum += w * abs(t.rgb); // its signs hold how blurred it is
         weight += w;
     }
     // Only where nearly all do: a few in between that happen to lie flat would stand out as spots.

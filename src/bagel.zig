@@ -280,7 +280,11 @@ pub const Effects = struct {
 pub const InstanceId = struct { slot: usize, generation: u32 };
 const Slot = struct { mesh: MeshId, index: usize, previous: Instance, current: Instance, generation: u32 = 1, active: bool = true, free: bool = false };
 
-pub const Upscaler = gpu.Upscaler;
+const steps = @import("steps.zig");
+const Pace = @import("render/between.zig").Pace;
+/// What a package exports that does one of the picture's last steps (docs/packages.md), and the frame it is given.
+pub const Step = steps.Step;
+pub const Picture = steps.Picture;
 
 /// NAME=PATH of baked meshes that are not beside the executable. For the entry point.
 pub fn findMeshes(elsewhere: []const [:0]const u8) void {
@@ -294,11 +298,23 @@ pub const Quality = enum { auto, ultra, native, high, balanced, fast };
 /// Engine state handed to the game's `init` and `update`. An entry point runs
 /// `App.init`, `game.init` once, then `game.update` and `App.render` each frame.
 pub const App = struct {
-    /// Select the temporal resolve. If unavailable, the renderer reports the fallback to TAA.
-    pub fn setUpscaler(self: *App, method: Upscaler) void {
-        if (self.renderer.taa.method == method) return;
-        self.renderer.taa.method = method;
+    /// Which of the game's packages makes the picture from the one drawn, by its name, or "taa" for the engine's own. Without
+    /// this it is the first that runs. One that does not run leaves it to the engine's own, and the log says so.
+    pub fn setUpscaler(self: *App, name_of: []const u8) error{NoSuchUpscaler}!void {
+        self.renderer.taa.packages = if (std.mem.eql(u8, name_of, "taa")) &.{} else named(steps.rebuild, name_of) orelse return error.NoSuchUpscaler;
         self.cameraCut();
+    }
+
+    /// Which of the game's packages makes pictures between the drawn ones, by its name, or "none". Without this it is the
+    /// first that runs. It makes the picture smoother and the answer to the player's hand a little later (src/render/between.zig).
+    pub fn setBetween(self: *App, name_of: []const u8) error{NoSuchPackage}!void {
+        self.renderer.between.packages = if (std.mem.eql(u8, name_of, "none")) &.{} else named(steps.between, name_of) orelse return error.NoSuchPackage;
+    }
+
+    fn named(list: []const Step, name_of: []const u8) ?[]const Step {
+        return for (list, 0..) |s, i| {
+            if (std.mem.eql(u8, s.name, name_of)) break list[i..][0..1];
+        } else null;
     }
 
     pub fn setEffects(self: *App, options: Effects) void {
@@ -513,6 +529,8 @@ pub const App = struct {
     frame_rate: f32 = 60,
     /// How it does; null for the other qualities.
     steady: ?Steady = .{},
+    /// When drawn pictures are shown, if others are made between them.
+    pace: Pace = .{},
     /// Actual elapsed time for interactive rendering. Captures use the fixed default.
     frame_seconds: f64 = 1.0 / 60.0,
     /// The engine's allocator, also for the game's own use.
@@ -534,7 +552,10 @@ pub const App = struct {
 
     /// Called by the entry point; `device` must outlive the App.
     pub fn init(allocator: std.mem.Allocator, io: std.Io, device: *gpu.Device) !App {
-        return .{ .allocator = allocator, .io = io, .renderer = try .init(device) };
+        var self: App = .{ .allocator = allocator, .io = io, .renderer = try .init(device) };
+        self.renderer.taa.packages = steps.rebuild;
+        self.renderer.between.packages = steps.between;
+        return self;
     }
 
     /// Called by the entry point. GPU memory goes with the device.
@@ -995,8 +1016,20 @@ pub const App = struct {
             .texture => |t| frame.readTexture(t),
         };
         self.read = null;
-        frame.present();
+        self.present(&frame);
         for (self.slots.items) |*slot| slot.previous = slot.current;
+    }
+
+    /// Shows the frame; with a picture made before it, first the last frame's own at its time, then the made one.
+    fn present(self: *App, frame: *gpu.Frame) void {
+        if (steps.between.len == 0) return frame.present();
+        const made = self.renderer.between.made() orelse return frame.present();
+        if (!frame.hold(made)) return;
+        const d = self.renderer.device;
+        const waited = d.waitHeld();
+        platform.sleepUntil(self.pace.due(platform.now(), waited));
+        d.showHeld();
+        d.showMade();
     }
 
     /// Starts reading back what the GPU draws, one instance set per frame from the next `render` on.

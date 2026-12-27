@@ -23,7 +23,7 @@ def run(binary, log, *options):
                             stderr=subprocess.STDOUT, text=True)
     log.write_text(result.stdout)
     result.check_returncode()
-    if "using Bagel TAA" in result.stdout:
+    if "engine's own anti-aliasing does it" in result.stdout:
         raise RuntimeError(f"Requested upscaler was unavailable. See {log}")
     if re.search(r"OVERFLOWED|\b[1-9]\d* dropped|Validation Error", result.stdout):
         raise RuntimeError(f"Check draw limits and validation in {log}")

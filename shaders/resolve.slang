@@ -56,11 +56,11 @@ float4 vs_main(uint vid : SV_VertexID) : SV_Position {
 }
 
 [shader("fragment")]
-float4 fs_main(float4 position : SV_Position) : SV_Target {
+Shaded fs_main(float4 position : SV_Position) : SV_Target {
     uint id = ids.Load(int3(int2(position.xy), 0));
-    if (id == NO_ID) return float4(skyBehind(viewRay(view, position.xy)), 1);
+    if (id == NO_ID) return shaded(skyBehind(viewRay(view, position.xy)));
     if (id == TERRAIN_ID || id == CANOPY_ID || isGrass(id)) discard; // their own passes shade them
-    if (id >= VOXEL_BASE) return float4(voxel(id - VOXEL_BASE), 1);
+    if (id >= VOXEL_BASE) return shaded(voxel(id - VOXEL_BASE));
     Pair p = draws[id >> 7];
     Cluster cl = clusters[p.cluster & CLUSTER_MASK];
     Instance inst = instances[p.instance];
@@ -157,5 +157,5 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     float crown = s.foliage ? crownExposure(s.position, float4(inst.position, inst.scale)) : 1;
 #endif
     float3 sent = shade(s, view.eye.xyz, nearShadow(position.xy), 1, crown);
-    return float4(sent, SurfacePart.apart());
+    return shaded(sent, SurfacePart.apart());
 }
