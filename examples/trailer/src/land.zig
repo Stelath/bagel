@@ -208,7 +208,7 @@ pub fn flowerTrail(s: *Stage) !void {
 }
 
 pub fn dogTrail(s: *Stage) !void {
-    s.sun(40, 35, .{ .cloud_cover = 1, .cloud_depth = 16, .fog_density = 0.0008, .fog_falloff = 80, .fog_shade = .{ 0.25, 0.45, 0.47 }, .wetness = 0.5, .snow = 0.018, .wind_speed = 1 });
+    s.sun(40, 35, .{ .cloud_cover = 1, .cloud_depth = 16, .fog_density = 0.0008, .fog_falloff = 80, .wetness = 0.5, .snow = 0.018, .wind_speed = 1 });
     // The wood's own light, not that over it: the sky between the crowns goes white.
     s.environment.exposure -= 3.2;
     s.environment.lens.shutter = 1.0 / 100.0; // darker under the trees than the exposure says, for the grade lifts it

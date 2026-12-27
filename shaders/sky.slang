@@ -55,7 +55,7 @@ struct Sky {
     float4 cloud_frame; // rows of the 2x2 that takes metres on the layer to the cloud map's
     float4 cirrus; // x the opacity, y the cover, zw the drift in metres
     float4 haze; // x the haze's extinction per metre at sea level, y the height in metres over which it falls by e, z one over the clouds' size, w the open sky's illuminance on their tops, of the sun's outside
-    float4 snow; // x Weather.snow, yzw Weather.fog_shade
+    float4 snow; // x Weather.snow, the rest unused
     // What stands near the camera, for the packages that draw it.
     uint lamp_count;
     uint dust_count;
@@ -251,7 +251,7 @@ float4 fogAlong(float3 dir, float length, float shade = 0) {
     float3 hue = lerp(float3(0.27,0.60,1.30), float3(0.95,1.02,1.10), smoothstep(2500, 15000, length));
     // Under a closed layer the light on the air is the clouds' grey.
     hue = lerp(hue, lerp(float3(0.70, 1, 1.12), 1, smoothstep(2500, 15000, length)), smoothstep(0.5, 1, sky.cloud.x));
-    float3 air = lerp(sky.even.rgb, airIrradiance(float3(0,1,0)) / PI * hue, haze * 0.95) * (1 - sky.snow.yzw);
+    float3 air = lerp(sky.even.rgb, airIrradiance(float3(0,1,0)) / PI * hue, haze * 0.95);
     return float4((1 - t) * (air * (1 - 0.45 * shade) + sun * (1 - 0.79 * haze) * (1 - shade)), t);
 }
 

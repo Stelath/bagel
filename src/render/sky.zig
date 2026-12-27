@@ -194,7 +194,7 @@ pub const Sky = struct {
             .cloud_frame = w.cloudFrame(),
             .cirrus = [2]f32{ std.math.clamp(w.cirrus, 0, 1), std.math.clamp(w.cirrus_cover, 0, 1) } ++ e.cirrusDrift(),
             .haze = .{ a.mie_scattering + a.mie_absorption, a.mie_scale_height, w.cloudScale()[1], w.skylit() * environment.skyIlluminance(sun[1]) },
-            .snow = .{ std.math.clamp(w.snow, 0, 1), std.math.clamp(w.fog_shade[0], 0, 1), std.math.clamp(w.fog_shade[1], 0, 1), std.math.clamp(w.fog_shade[2], 0, 1) },
+            .snow = .{ std.math.clamp(w.snow, 0, 1), 0, 0, 0 },
             .seconds = @floatCast(@mod(e.seconds, 3600)),
             .fog_sun = @max(0, w.fog_sun),
         };
