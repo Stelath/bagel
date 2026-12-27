@@ -344,9 +344,9 @@ def heap():
     def height(x, z):
         e, b = edge(x, z), broken(x, z); lump = lambda size, k: np.clip(f(size, k, x + 0.3 * f(size * 2, k + 9, x, z) * size, z) + 0.15, 0, 9) ** 0.7
         rough = 0.10 * lump(0.42, 23) + 0.075 * lump(0.19, 24) + 0.045 * lump(0.085, 25) + 0.030 * lump(0.045, 26); slid = 0.020 * f(0.7, 27, x, z) + 0.006 * f(0.10, 28, x * 0.35, z) + 0.0025 * f(0.03, 29, x, z); ruts = 0.022 * f(0.22, 30, x, z * 0.12) + 0.010 * f(0.06, 31, x, z * 0.2)
-        on = np.clip(np.maximum(LOWER['left'] - 0.02 - x, z - front) / 0.25, 0, 1); return mound(x, z) + np.where((x < LOWER['left'] + 0.02) | (z > front), (b * (rough - 0.045) + (1 - b) * np.where(e > 0, slid, ruts)) * (0.25 + 0.75 * on), -0.03)
+        on = np.clip(np.maximum(LOWER['left'] - 0.02 - x, z - front) / 0.25, 0, 1); return mound(x, z) + np.where((x < LOWER['left'] + 0.02) | (z > front), (b * (rough * (1 + 0.2 * np.clip((z + 1.2) / 1.2, 0, 1)) - 0.052) + (1 - b) * np.where(e > 0, slid, ruts)) * (0.25 + 0.75 * on), -0.03)
     h = height(x, z); print('heap', x.shape, h.min(), h.max()); keep = (x < LOWER['left'] + 0.10) | (z > front); g = np.stack([x, h, z], -1); uv = np.stack([x, z], -1) / 2.07; v, n, t, w = sheet(g, uv, flip=True); t = t[(keep.reshape(-1)[t]).all(1)]
-    p = Parts(); earth, damp = surface(TEXTURES, 'dirt_floor', 4096, (1.45, 1.04, 0.92), 0.7), surface(TEXTURES, 'dirt_floor', 4096, (1.12, 0.78, 0.68), 0.7); wet = (broken(x, z) - 0.55 * f(0.5, 32, x, z) > 0.75).reshape(-1)[t].mean(1) > 0.5
+    p = Parts(); earth, damp = surface(TEXTURES, 'dirt_floor', 4096, (1.50, 0.80, 0.64), 0.7), surface(TEXTURES, 'dirt_floor', 4096, (1.27, 0.68, 0.54), 0.7); wet = (broken(x, z) - 0.55 * f(0.5, 32, x, z) > 0.75).reshape(-1)[t].mean(1) > 0.5
     for m_, k in ((earth, ~wet), (damp, wet)): used, index = np.unique(t[k], return_inverse=True); p.add(m_, (v[used], n[used], index.reshape(-1, 3), w[used]))
     r = np.random.default_rng(62); kinds = [pebble(r, 3 if k < 10 else 2 if k < 20 else 1) for k in range(36)]; many = [[], []]
     torn = broken(x, z); look = lambda q, a, b: float(map_coordinates(q, [[np.interp(b, z[:, 0], np.arange(len(z)))], [np.interp(a, x[0], np.arange(x.shape[1]))]], order=1, mode='nearest')[0])

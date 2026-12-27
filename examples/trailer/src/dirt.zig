@@ -402,13 +402,11 @@ pub fn rampFoot(s: *Stage) !void {
     const up = 5.1;
     try ramps(s, right, up);
     // The reel's white and its colourist's hand, fitted to sky, paint, earth and mat at once.
-    s.environment.exposure -= 0.66;
-    s.environment.grade = .{ .white = .{ 0.698, 1, 0.874 }, .mix = .{ .{ 0.537, 0.312, 0.151 }, .{ -0.223, 1.046, 0.177 }, .{ -0.244, 0.243, 1.002 } }, .slope = .{ 1.096, 1.15, 1.343 }, .offset = .{ 0.0276, 0.0117, 0 }, .power = @splat(2.087), .saturation = 1.056 };
-    // Such a camera opens the shade and holds the bright part by part.
-    s.environment.eyes = .{ .bright = 0.8, .dark = 0.8, .white = 0 };
+    s.environment.exposure -= 0.55;
+    s.environment.grade = .{ .white = .{ 0.524, 1, 0.44 }, .mix = .{ .{ 0.848, 0.215, -0.062 }, .{ 0.054, 0.985, -0.04 }, .{ -0.146, 0.308, 0.839 } }, .slope = .{ 1.053, 1.087, 1.361 }, .offset = .{ 0.0203, -0.0084, 0.0201 }, .power = @splat(1.811), .saturation = 1.045 };
     // As the reel's own camera went, found from its picture.
     s.turns = &.{};
-    s.keys = &.{ .{ .frame = 0, .at = .{ 1.403, 1.714, 2.420 }, .yaw = -23.29, .pitch = -5.36, .roll = -5.02 }, .{ .frame = 5, .at = .{ 1.212, 1.721, 2.085 }, .yaw = -22.93, .pitch = -3.58, .roll = -4.86 }, .{ .frame = 9, .at = .{ 1.037, 1.720, 1.762 }, .yaw = -22.60, .pitch = -1.82, .roll = -4.68 }, .{ .frame = 13, .at = .{ 0.868, 1.718, 1.467 }, .yaw = -22.17, .pitch = 0.07, .roll = -4.56 }, .{ .frame = 17, .at = .{ 0.712, 1.725, 1.199 }, .yaw = -21.73, .pitch = 2.01, .roll = -4.38 }, .{ .frame = 21, .at = .{ 0.561, 1.722, 0.943 }, .yaw = -21.21, .pitch = 3.99, .roll = -4.23 }, .{ .frame = 25, .at = .{ 0.424, 1.714, 0.702 }, .yaw = -20.81, .pitch = 5.60, .roll = -4.10 }, .{ .frame = 29, .at = .{ 0.297, 1.700, 0.477 }, .yaw = -20.49, .pitch = 6.94, .roll = -4.02 }, .{ .frame = 33, .at = .{ 0.185, 1.686, 0.277 }, .yaw = -20.20, .pitch = 8.20, .roll = -3.91 } };
+    s.keys = &.{ .{ .frame = 0, .at = .{ 1.403, 1.714, 2.420 }, .yaw = -23.29, .pitch = -5.36, .roll = -5.02 }, .{ .frame = 4, .at = .{ 1.212, 1.721, 2.085 }, .yaw = -22.93, .pitch = -3.58, .roll = -4.86 }, .{ .frame = 8, .at = .{ 1.037, 1.720, 1.762 }, .yaw = -22.60, .pitch = -1.82, .roll = -4.68 }, .{ .frame = 12, .at = .{ 0.868, 1.718, 1.467 }, .yaw = -22.17, .pitch = 0.07, .roll = -4.56 }, .{ .frame = 16, .at = .{ 0.712, 1.725, 1.199 }, .yaw = -21.73, .pitch = 2.01, .roll = -4.38 }, .{ .frame = 20, .at = .{ 0.561, 1.722, 0.943 }, .yaw = -21.21, .pitch = 3.99, .roll = -4.23 }, .{ .frame = 24, .at = .{ 0.424, 1.714, 0.702 }, .yaw = -20.81, .pitch = 5.60, .roll = -4.10 }, .{ .frame = 28, .at = .{ 0.297, 1.700, 0.477 }, .yaw = -20.49, .pitch = 6.94, .roll = -4.02 }, .{ .frame = 32, .at = .{ 0.185, 1.686, 0.277 }, .yaw = -20.20, .pitch = 8.20, .roll = -3.91 }, .{ .frame = 33, .at = .{ 0.159, 1.684, 0.230 }, .yaw = -20.13, .pitch = 8.51, .roll = -3.88 } };
     if (!try moto.add(s, "night_moto", "night_first", 0)) return;
     s.movers[5] = try s.addAt(try s.model("night_head") orelse return, place.still);
     // His body only casts its shadow, for the camera is on him: before it are his hands on the bars.
@@ -421,7 +419,10 @@ pub fn rampFoot(s: *Stage) !void {
             const back = math.rotate(turn, V{ -0.174, 0, 0.239 });
             const bike: bagel.Instance = .{ .position = .{ e[0] - back[0], 0.01, e[2] - back[2] }, .scale = 1, .rotation = turn };
             try moto.put(st, 0, bike, 2.4 * t / 33, 0);
-            for (st.movers[4..6]) |m| try shadowed(st, m, bike, right, up);
+            try shadowed(st, st.movers[4], bike, right, up);
+            const look = turned(50, 0, 0);
+            const neck: V = .{ 0, 1.6, 0.08 };
+            try shadowed(st, st.movers[5], on(bike, neck - math.rotate(look, neck), look), right, up);
             for (st.movers[6..8]) |m| try st.put(m, on(bike, .{ 0, 1.035, -0.371 }, stage.no_turn));
         }
     }.move;

@@ -44,14 +44,14 @@ pub fn lay(m: material.Maker, strands: bool) !material.Surface {
         const crest = smooth(0.76, 0.90, rise);
         const pit = smooth(0.68, 0.50, rise);
         var dust = 0.46 + 0.04 * big[i] + 0.02 * ridden[i] + 0.035 * spots[i] + 0.05 * grain[i] + 0.30 * crest + 0.5 * runs[i];
-        var bare: material.Color = mix(.{ 0.020, 0.018, 0.017 }, .{ 0.055, 0.050, 0.046 }, crest * smooth(-0.6, 1.2, spots[i]));
-        const painted = smooth(line[0] - 0.003, line[0] + 0.003, x) * smooth(line[1] + 0.003, line[1] - 0.003, x) * (1 - 0.8 * smooth(1.7, 2.6, spots[i] + 0.4 * grain[i]));
+        var bare: material.Color = mix(.{ 0.020, 0.018, 0.017 }, .{ 0.055, 0.044, 0.040 }, crest * smooth(-0.6, 1.2, spots[i]));
+        const painted = smooth(line[0] - 0.003, line[0] + 0.003, x) * smooth(line[1] + 0.003, line[1] - 0.003, x) * (1 - 0.35 * smooth(1.7, 2.6, spots[i] + 0.4 * grain[i]));
         // Boots and tyres go up the line's middle.
         const middle = smooth(0.34, 0.05, @abs(x - (line[0] + line[1]) / 2));
         const stain = smooth(0.4, 3.2, 0.5 * spots[i] + 0.9 * ridden[i] + 1.2 * middle);
-        bare = mix(bare, .{ 0.74, 0.735, 0.68 }, painted);
+        bare = mix(bare, .{ 0.46, 0.456, 0.42 }, painted);
         dust = lerp(dust, 0.04 + 0.45 * stain + 0.02 * grain[i], painted);
-        c.* = mix(bare, .{ 0.26, 0.168, 0.150 }, smooth(0, 1, dust) * 0.62);
+        c.* = mix(bare, .{ 0.180, 0.088, 0.088 }, smooth(0, 1, dust) * 0.62);
         // Nothing lights the bottom of a hole; the paint has filled those of the line.
         c.* = shade(c.*, 1 - lerp(0.90 * pit, 0.75 * smooth(0.16, 0.06, rise), painted));
         h.* = if (strands) deep * lerp(smooth(0.35, 0.80, rise), 0.7 + 0.3 * crest, 0.8 * painted) else 0;
