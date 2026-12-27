@@ -51,25 +51,8 @@ StructuredBuffer<Material> materials;
 StructuredBuffer<uint4> blades;
 StructuredBuffer<Vertex> wind_vertices;
 StructuredBuffer<uint> wind_indices;
-struct Motion {
-    uint4 key;
-    Instance current;
-    Instance previous;
-};
 StructuredBuffer<Motion> objects;
 Texture2D<float4> live_flow; // shaders/liveshape.slang's
-
-uint findMotion(uint key) {
-    uint lo=0, hi=taa.motion_count.x;
-    while (lo<hi) {
-        uint mid=(lo+hi)/2;
-        uint id=objects[mid].key.x;
-        if (id==key) return mid;
-        if (id<key) lo=mid+1;
-        else hi=mid;
-    }
-    return taa.motion_count.x;
-}
 
 // Compare the same point on the winning triangle in both deformed poses.
 float4 windMotion(int2 p, float2 ndc, float d, out bool is_grass) {
@@ -83,7 +66,7 @@ float4 windMotion(int2 p, float2 ndc, float d, out bool is_grass) {
         if (marker <= 0) {
             is_grass = false;
             if (marker == 0) return 0;
-            uint index = findMotion(0x80000000u | uint(-marker-1));
+            uint index = findMotion(objects, taa.motion_count.x, 0x80000000u | uint(-marker-1));
             if (index == taa.motion_count.x) return 0;
             Motion obj = objects[index];
             float3 rel = q.xyz/d - (obj.current.position-eye);
@@ -106,7 +89,7 @@ float4 windMotion(int2 p, float2 ndc, float d, out bool is_grass) {
     if (id >= VOXEL_BASE) return 0;
     Pair pair = draws[id >> 7];
     Instance inst = instances[pair.instance];
-    uint index = findMotion(pair.instance);
+    uint index = findMotion(objects, taa.motion_count.x, pair.instance);
     bool movedInstance = index != taa.motion_count.x;
     Instance previous = inst;
     if (movedInstance) previous = objects[index].previous;
