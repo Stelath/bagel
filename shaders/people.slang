@@ -191,7 +191,8 @@ struct People<Base : ISurface> : ISurface {
             return Base.respondAround(s, around, v, 0) + damp * fresnelSchlick(saturate(dot(film, v)), 0.04) * mirrored;
         }
         if (!is_skin) return Base.respondAround(s, around, v, gloss);
-        around.light *= exp(-0.5 * max(0, about.w + 0.6 * dot(about.xyz, s.round)));
+        // What gets in under them goes to and fro between them and the skin, and reddens.
+        around.light *= inFold(exp(-0.5 * max(0, about.w + 0.6 * dot(about.xyz, s.round))), s.base_color);
         // Pores that lean away hide behind each other, and mirror no more than the skin they are in; at its very edge skin is rough
         // enough to mirror little more than before it. As wide as the sun's broad lobe.
         float n_dot_v = max(max(dot(s.normal, v), 0.7 * dot(s.round, v)), 0.3);
