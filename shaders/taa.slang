@@ -376,12 +376,8 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
         }
     }
     // Rough ground is nearer in one neighbour or another: only what stands before it takes its edge along.
-    if (nearest < own * 1.05) {
-        nearest = own;
-#ifdef WIND
-        nearest_at = i;
-#endif
-    }
+    const float front = nearest;
+    if (nearest < own * 1.05) nearest = own;
     hfloat3 mean = m1 * hfloat(1.0 / 9.0);
     hfloat3 sigma = sqrt(max(m2 * hfloat(1.0 / 9.0) - mean * mean, hfloat3(0)));
     // What something moving off has just uncovered has no history: its neighbours' mean, or one sample that met the sky shines.
@@ -392,7 +388,7 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
 #ifdef WIND
     bool is_grass = false;
     bool wet = responsive > 0;
-    float4 swaying = windMotion(nearest_at, ((float2(nearest_at) + 0.5 + taa.jitter) / taa.scene_size) * float2(2,-2) + float2(-1,1), nearest, is_grass);
+    float4 swaying = windMotion(nearest_at, ((float2(nearest_at) + 0.5 + taa.jitter) / taa.scene_size) * float2(2,-2) + float2(-1,1), front, is_grass);
     if (is_grass && nearest > 0) {
         // A distant blade travels a fraction of a pixel. Keep more of its history than fluttering blades near the eye.
         float distance = taa.near / nearest;
