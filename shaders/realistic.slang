@@ -33,7 +33,8 @@ struct Realistic : ISurface {
         float3 f0 = lerp(float3(0.04), s.base_color, s.metallic);
         float n_dot_v = max(dot(s.normal, v), 1e-4);
         float3 diffuse = s.base_color * (1 - s.metallic);
-        if (s.foliage) diffuse *= leafSends(s.through);
+        // As `leafSends` on the mean of both sides.
+        if (s.foliage) diffuse *= lerp(USUALLY_THROUGH * s.through, 1, around.front) * 2 / (1 + USUALLY_THROUGH);
         return (diffuse * around.light + specularAlbedo(f0, s.roughness, n_dot_v) * gloss * around.open) / PI;
     }
 

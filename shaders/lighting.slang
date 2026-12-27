@@ -448,6 +448,7 @@ struct Light {
 struct Around {
     float3 light; // irradiance from the sky and what stands around, for foliage and cloth on both sides together
     float3 open; // the open sky's as far as the surface sees it, for reflections
+    float front; // the share of `light` on foliage that falls on the side seen, bumps and all: half where it is not known
 };
 
 /// Surfaces too small to see apart, in a voxel or a far crown: `albedo` and `roughness` are linear, and the weighted
@@ -558,6 +559,8 @@ float3 answer<A : ISurface>(Surface s, float2 uv, float3 v, float gloss, float2 
     Around a;
     a.open = skyIrradiance(n);
     a.light = s.foliage || s.cloth ? a.open + skyIrradiance(-n) : a.open;
+    // What is gathered below is of both sides together and without the bumps: it falls on them as the open sky's light does.
+    a.front = ground_light ? 0.5 : dot(a.open, 1) / max(dot(a.light, 1), 1e-6);
     // How far it was rays that found the light, now or when it was baked, which meet the leaves about it: else those are
     // guessed at.
     float met = gi.on == 3 ? raysFind(gi, length(s.position - sky.eye.xyz)) : shadow.baked;
