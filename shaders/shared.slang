@@ -84,8 +84,8 @@ float4 throughLens(float4x4 view_proj, float4 clip, float3 p) {
     float z = dot(ahead, p);
     float across = sqrt(max(dot(p, p) - z * z, 0));
     float angle = atan2(across, z);
-    // Straight behind is on all sides at once: what lies near it is left out.
-    if (angle > 2.7) return float4(0, 0, -1, 1);
+    // Straight behind is on all sides at once: what lies near it is left out, cut off at the triangle's other corners.
+    if (angle > 2.7) return float4(0, 0, -1, 0);
     float c = 1 - wide;
     float r = c > 1e-3 ? tan(min(c * angle, 1.5)) / c : (c < -1e-3 ? sin(min(-c * angle, 0.5 * PI)) / -c : angle);
     float w = angle < 1e-3 ? z : across / r;
