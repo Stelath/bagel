@@ -19,6 +19,13 @@ struct Instance {
     float4 rotation; // unit quaternion, xyz then w
 };
 
+/// An instance changed since the last frame, in a list in the order of `key.x`, its slot.
+struct Motion {
+    uint4 key;
+    Instance current;
+    Instance previous;
+};
+
 /// Per instance set of a plain mesh, rewritten each frame.
 struct Camera {
     float4x4 view_proj;
@@ -498,6 +505,19 @@ uint listOf(Material m) {
 
 float3 rotate(float4 q, float3 v) {
     return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
+}
+
+/// Where in the first `count` of `objects` the one of slot `key` is; `count` if it has not moved.
+uint findMotion(StructuredBuffer<Motion> objects, uint count, uint key) {
+    uint lo = 0, hi = count;
+    while (lo < hi) {
+        uint mid = (lo + hi) / 2;
+        uint id = objects[mid].key.x;
+        if (id == key) return mid;
+        if (id < key) lo = mid + 1;
+        else hi = mid;
+    }
+    return count;
 }
 
 /// Value noise on a lattice tiling every `period` cells, 0 to 1.

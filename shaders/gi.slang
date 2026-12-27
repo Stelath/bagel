@@ -694,6 +694,7 @@ StructuredBuffer<uint> ray_links;
 /// something stands in the way, negative where there is no such partner.
 StructuredBuffer<uint2> shares;
 RWStructuredBuffer<uint2> sharing; // the same buffer
+StructuredBuffer<Motion> movers; // the instances that have moved since the last frame
 StructuredBuffer<Pane> panes; // of glass (src/render/panes.zig), after all that rays.zig binds
 
 static const uint PARTNERS = 3;
@@ -1615,6 +1616,25 @@ float leans(float x, float alpha, bool skin) {
     return alpha * sqrt(x / (1.1 - x));
 }
 
+#ifdef RAYS
+/// Takes `at` and `image`, from the eye, on the surface of triangle `id` and in the mirror it is, back to where they were in
+/// the last frame if its instance has moved since, and the unit normals `plane` and `n`, by which it mirrors, with them.
+///
+/// shortcut: as in a flat mirror; on a curved one what lies far off trails a little, for which its curvature is wanted.
+void goBack(uint id, inout float3 at, inout float3 image, inout float3 plane, float3 n) {
+    if (params.moved == 0 || id >= VOXEL_BASE) return;
+    uint k = findMotion(movers, params.moved, draws[id >> 7].instance);
+    if (k == params.moved) return;
+    Instance now = movers[k].current, was = movers[k].previous;
+    float4 undo = float4(-now.rotation.xyz, now.rotation.w);
+    float3 shown = image - 2 * dot(image - at, n) * n;
+    at = was.position - view.eye.xyz + rotate(was.rotation, rotate(undo, at - (now.position - view.eye.xyz))) * (was.scale / now.scale);
+    plane = rotate(was.rotation, rotate(undo, plane));
+    n = rotate(was.rotation, rotate(undo, n));
+    image = shown - 2 * dot(shown - at, n) * n;
+}
+#endif
+
 /// What a smooth surface mirrors at each texel: one ray, through the cells about it or in hardware, whose light where it
 /// lands is the last frame's picture if that shows the place, else what the cells keep; past them a cone. In a the distance,
 /// below 0 on what does not mirror.
@@ -1645,7 +1665,9 @@ float4 fs_gloss(float4 position : SV_Position) : SV_Target {
 #ifdef RAYS
     if (id < VOXEL_BASE && !mirrors(id, local, dist, n, alpha, bend, skin)) return float4(0, 0, 0, -dist);
     // Where it blurs what it shows, every other square of pixels looks, in turns.
-    float4 kept = !raw && params.history != 0 && alpha > GLOSS_SPREAD ? pastGloss(local, p, plane) : 0;
+    float3 stood = local, self = local, faced = plane;
+    if (params.history != 0) goBack(id, stood, self, faced, n);
+    float4 kept = !raw && params.history != 0 && alpha > GLOSS_SPREAD ? pastGloss(stood, view.eye.xyz + stood, faced) : 0;
     if (alpha > BLURRY && kept.w > 0.5 && (((gp.x >> 1) + (gp.y >> 1) + int(params.frame)) & 1) != 0) return float4(withShare(kept.rgb, past_blur, hash01(uint2(gp), 64 + params.frame)), f16tof32(f32tof16(dist) & ~1u | (past_new ? 1 : 0)));
 #endif
     float3 t, b;
@@ -1734,9 +1756,13 @@ float4 fs_gloss(float4 position : SV_Position) : SV_Target {
 #endif
     // A reflection moves with what it shows: it lies as far behind the surface as that lies before it. On a narrow bar there
     // is none kept there; what the place itself showed does then.
-    float4 past = pastGloss(local * (1 + reach / dist), p, plane);
+    float3 image = local * (1 + reach / dist), at = local;
+#ifdef RAYS
+    goBack(id, at, image, plane, n);
+#endif
+    float4 past = pastGloss(image, view.eye.xyz + at, plane);
     if (past.w < 0.24) {
-        float4 here = pastGloss(local, p, plane);
+        float4 here = pastGloss(at, view.eye.xyz + at, plane);
         past = float4(lerp(here.rgb, past.rgb, past.w / 0.24), max(here.w, past.w));
     }
     // One ray in many that meets the sun would show as a spot. Rays in rooms find a window often enough, and without its light
