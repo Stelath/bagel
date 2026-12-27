@@ -362,6 +362,9 @@ fn paintNeedles(m: material.Maker, comptime s: Shape, grid: Cells) !material.Sur
     const grain = try m.noise(.{ .size = .{ 0.01 * s.long, 0.02 * s.long }, .seed = 13, .octaves = 3, .gain = 0.7 });
     var out = try m.surface();
     out.opacity = try m.field();
+    // Its needles are there one by one, and gloss as they do.
+    out.finish = try m.field();
+    @memset(out.finish.?, 0.8);
     const across: f32 = @floatFromInt(grid.across);
     const down: f32 = @floatFromInt(grid.down);
     const texel = m.texel()[0] / s.long;
