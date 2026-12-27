@@ -148,7 +148,7 @@ pub const Sky = struct {
 
     /// Writes the seam's uniform for `e` and `view`, and draws into `frame`, before anything that shades, the
     /// tables they have made stale.
-    pub fn update(self: *Sky, frame: *gpu.Frame, e: environment.Environment, view: render.View) void {
+    pub fn update(self: *Sky, frame: *gpu.Frame, e: environment.Environment, view: render.View, salt: u32) void {
         const a = e.atmosphere;
         const sun = e.sunDirection();
         const height = std.math.clamp(view.lod.eye[1] / 1000, 0, (a.top_radius - a.ground_radius) / 1000 - 1);
@@ -178,17 +178,18 @@ pub const Sky = struct {
         const unit = splat(1.0 / @as(f32, render.light_unit));
         self.device.writeBuffer(self.uniform, 0, std.mem.asBytes(&shared.Sky{
             .view_proj = @bitCast(view.view_proj),
-            .eye = vec4(view.lod.eye),
-            .sun_direction = vec4(sun),
+            .eye = .{ view.lod.eye[0], view.lod.eye[1], view.lod.eye[2], @floatFromInt(salt & 15) },
+            .sun_direction = .{ sun[0], sun[1], sun[2], @max(0, e.tree_height) },
             .sun_illuminance = vec4(e.sunLight(height * 1000) * unit),
-            .ground_albedo = vec4(e.ground_albedo),
+            .ground_albedo = .{ e.ground_albedo[0], e.ground_albedo[1], e.ground_albedo[2], std.math.clamp(e.foliage_variation, 0, 1) },
             .top_illuminance = e.sun_illuminance / render.light_unit,
             .ground_radius = a.ground_radius / 1000,
             .camera_radius = sky_radius,
+            .fog_shadow_range = @max(0, w.fog_shadow_range),
             .cloud = .{ w.cloud_cover, w.cloud_depth, w.cloud_height, mean.share },
             .cloud_drift = e.cloudOffset(clouds.tile) ++ [2]f32{ mean.cover, mean.depth },
             .fog = .{ w.fog_density, w.fog_base, @max(w.fog_falloff, 0.01), w.wetness },
-            .mist = .{ w.mist_density, w.mist_base, @max(w.mist_falloff, 0.01), 0 },
+            .mist = .{ w.mist_density, w.mist_base, @max(w.mist_falloff, 0.01), @max(0, w.cloud_thickness) },
             .even = vec4(held.evenField() * unit),
         }));
         if (!haze_changed) return;

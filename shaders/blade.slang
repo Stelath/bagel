@@ -34,7 +34,7 @@ GrassBlade grassBlade(Grass g, uint4 b, float3 eye) {
     float angle = float((b.w >> 11) & 255) / 256 * 2 * PI;
     k.lean = float3(cos(angle), 0, sin(angle));
     k.across = float3(-k.lean.z, 0, k.lean.x);
-    k.bend = 0.17 + 0.64 * hash01(b.xz, 12);
+    k.bend = 0.27 + 0.73 * hash01(b.xz, 12);
     float d = length(k.root - eye);
     k.width = WIDTH * (0.7 + 0.6 * hash01(b.xz, 13)) * max(d, g.near) / g.near / grassKept(g, d);
     k.hue = hash01(b.xz, 14);
@@ -78,6 +78,13 @@ float3 shadeGrass(Grass g, GrassBlade k, float3 p, float3 face, float3 round, fl
     s.position = p;
     s.normal = normalize(lerp(normalize(f + round + up * UP), up, k.fade));
     s.base_color = lerp(l.colour.rgb * tint * lerp(ROOT_COLOUR, 1, t), l.far.rgb, k.fade);
+    if (l.flowers.x > 0) {
+        float swath = valueNoise(k.root.xz * float2(0.11,0.19), 1024, 195);
+        float clump = valueNoise(k.root.xz * 2.7, 1024, 196);
+        float tip = smoothstep(0, 0.82, t);
+        float3 variation = lerp(float3(0.76,0.86,0.85), float3(1.19,1.13,1.04), swath);
+        s.base_color *= lerp(variation * (0.31 + 0.68 * tip + 0.33 * clump), float3(1), k.fade);
+    }
     if (k.variant == 2) {
         float3 petal = lerp(float3(1, 0.52, 0.035), float3(1, 0.94, 0.66), k.hue);
         float h = (t - 0.86) / 0.14;

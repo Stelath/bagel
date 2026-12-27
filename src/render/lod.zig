@@ -30,6 +30,8 @@ pub const Far = struct {
     /// switch of its own; 0 for clusters at every distance, whatever a mesh's own.
     switch_px: f32 = 32,
     minimum_px: f32 = 0,
+    /// Coarsest allowed projected voxel width, unless the finest level already exceeds it.
+    voxel_limit_px: f32 = 2,
     /// Metres past the switch over which both are drawn, each keeping its share of an ordered dither. 30 cost
     /// a millisecond from the air at 1920x1080, 15 seven tenths.
     band: f32 = 15,
@@ -75,7 +77,7 @@ fn switchClass(view: View, mesh: baked.Mesh, far: Far, instance: Instance, d: f3
     f.voxels = true;
     if (far.band > 0 and into < far.band) f.dither = 1 + @as(u32, @intFromFloat(into / far.band * 15)) else f.clusters = false;
     var voxel_px = l0.voxel_size * instance.scale * view.proj_px / d;
-    while (f.level + 1 < levels.len and voxel_px <= 1) {
+    while (f.level + 1 < levels.len and voxel_px <= @max(1, far.voxel_limit_px * 0.5)) {
         voxel_px *= 2;
         f.level += 1;
     }
@@ -472,4 +474,16 @@ test "minimum detail diameter is opt-in and respects projection and scale" {
     var large = identity;
     large.scale = 2;
     try testing.expect(farClass(view, mesh, detail, large).clusters);
+}
+
+test "voxel levels obey the view footprint independently of the mesh switch" {
+    var mesh = std.mem.zeroes(baked.Mesh);
+    var levels = std.mem.zeroes([3]baked.VoxelLevel);
+    levels[0].voxel_size = 1;
+    levels[0].dims = .{ 16, 16, 16 };
+    mesh.voxel_levels = &levels;
+    const view: View = .{ .planes = undefined, .eye = .{ 0, 0, 800 }, .proj_px = 1000, .threshold_px = 1, .near = 0.1 };
+    try testing.expectEqual(0, farClass(view, mesh, .{}, identity).level);
+    try testing.expectEqual(1, farClass(view, mesh, .{ .voxel_limit_px = 2.5 }, identity).level);
+    try testing.expect(farClass(view, mesh, .{ .voxel_limit_px = 3, .switch_px = 18 }, identity).clusters);
 }

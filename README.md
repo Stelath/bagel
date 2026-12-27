@@ -50,8 +50,11 @@ zig build run -Doptimize=ReleaseFast -- --bench --size 1920x1080 --weather partl
 |---|---:|---:|---:|---:|---:|
 | auto | 1 up to 4 million pixels, then 2/3 | 1 | 100% | 100% | 1000 m |
 | native | 1 | 1 | 100% | 100% | 1000 m |
+| high (laptop) | 2/3 | 1.5 | 115% | 82% | 500 m |
 | balanced | 0.85 | 1.15 | 90% | 82% | 850 m |
 | fast | 2/3 | 2 | 75% | 62% | 680 m |
+
+High targets laptop play at 1920×1080 output. It uses 1280×720 internal rendering with temporal reconstruction, longer grass range and the reference scene's detailed shadows. It moves to voxel trees at 50 projected pixels and allows voxels up to three pixels wide where the available levels permit it. Balanced favours higher internal resolution. The default reference scene remains available for full-detail comparisons.
 
 The canopy distances above are for the desktop forest. To compare transitions use `--handover METRES` between zero (exclusive) and the original handover distance. The renderer still streams the original radius, so changing this value does not require a new world.
 
@@ -71,7 +74,45 @@ zig build -Doptimize=ReleaseFast "-Dassets=$HOME/3D Assets"
 zig-out/bin/forest --time 11 --weather partly --quality fast --size 1920x1080
 ```
 
-The sample selects the summer oak if present and mixes in beech where a beech scan is available. The beech uses hazel leaves as a temporary substitute. For the scanned meshes the bake allows more projected error on wood than foliage. Small ferns, stumps and rocks stop drawing below their minimum apparent diameter. The canopy bake uses the same species assignments as the streamed forest.
+The sample selects the summer oak if present and mixes in beech where a beech scan is available. The beech uses hazel leaves when a beech atlas is unavailable. For the scanned meshes the bake allows more projected error on wood than foliage. Small ferns, stumps and rocks stop drawing below their minimum apparent diameter. The canopy bake uses the same species assignments as the streamed forest.
+
+### Summer reference environment
+
+The optional desktop scene places a 500 m square meadow, woodland terrace, path and stream bend in the default million-tree world. Wooded ridges extend beyond the site. Keep the default world size and seed and omit `-Dtrees`. The browser retains the smaller procedural world. Build the desktop scene from `samples/forest` with local scans.
+
+```sh
+# Run these conversions only once or when the source art changes.
+tools/convert_summer.sh "$HOME/3D Assets" --reference
+tools/convert_reference.sh "$HOME/3D Assets"
+zig build run -Dreference=true -Doptimize=ReleaseFast "-Dassets=$HOME/3D Assets"
+```
+
+Press 1 through 7 for the meadow, woodland, stream, pasture oak, valley path, woodland clearing and open pasture. Hold the right mouse button to look, use WASD and Q/E to fly, and use the left and right arrows for time of day. The matching capture indices are 0 through 6. For example, run `zig-out/bin/forest --frame slope.ppm --view 3 --size 1920x1080`. The default reference scene renders at full size with 0.74 pixels of cluster error, a longer grass range and a 28-pixel voxel switch. The near-field indirect light samples every second render pixel on each axis by default, every third on Balanced and every fourth on High and Fast. Both High and Fast use two indirect lighting cones per side.
+
+For laptop play after conversion, run this from `samples/forest`.
+
+```sh
+zig build run -Dreference=true -Doptimize=ReleaseFast "-Dassets=$HOME/3D Assets" -- --quality high --size 1920x1080
+```
+
+The reference conversion widens the canopy and writes its own oak and beech under `converted/reference`. It retains more lower trunk geometry and uses 2K leaf maps. Keep the same original summer scans and add the English Oak C and Silver Birch A USD files named in `tools/convert_reference.sh`, the high glTF sets for Mossy Tree Log (rdkeg) and Mossy Rock Formation (plfhy), Stones and Pebbles Pack (ukhkbediw), and the 2K Poly Haven models below. Unpack the pebble glTF into `fab/stones_and_pebbles_pack_ukhkbediw_gltf_high/`, keeping its buffer and texture paths intact. If present, the fern and Mossy Tree Stump (qdyf7) replace stand-ins. Optional texture folders under `fab/` are `silver_birch_bark`, `birch_leaves` and `beech_leaves`. Supply PNG or JPEG maps, including opacity for leaves. The defaults use beech bark and hazel leaves.
+
+```sh
+dl3d fetch polyhaven:fern_02 polyhaven:celandine_01 polyhaven:nettle_plant polyhaven:grass_medium_02 --res 2k
+dl3d fetch polyhaven:dry_branches_medium_01 polyhaven:root_cluster_02 polyhaven:rock_face_02 --res 2k
+dl3d fetch polyhaven:bark_debris_01 polyhaven:tree_stump_01 polyhaven:dead_tree_trunk_02 polyhaven:coastal_cliff_04 polyhaven:shrub_sorrel_01 polyhaven:rock_moss_set_02 --res 2k --format gltf
+dl3d fetch polyhaven:forest_leaves_03 polyhaven:leafy_grass --res 2k --format jpg
+```
+
+The two conversion commands above recalibrate opaque leaf texels in linear light before baking. Rerun them for an older reference conversion. The new default is 08:09 solar time. Use the same view and time to compare the nearby bounce with the voxel estimate alone.
+
+```sh
+zig-out/bin/forest --frame woodland.ppm --size 1920x1080 --view 1
+zig-out/bin/forest --frame voxel-only.ppm --size 1920x1080 --view 1 --without screen-bounce
+zig-out/bin/forest --frame gravel.ppm --size 1920x1080 --look "-2862,127.79,-2432.25,-2860,127.10,-2431.90"
+```
+
+The sample checks manually installed files first, then `dl3d/sources/<provider>/<id>/files` under the asset root for matching Poly Haven and Fab files. Use the listed folder names as Fab IDs for optional textures. Keep acquired art, manifests and generated binaries outside Git. The sample bakes its own node selections and budgets. To bake independent assets from another project, run `zig build bakers` at the engine root, then point `dl3d bake` at the resulting `zig-out/bin` with `--bin`.
 
 ### Reproduce measurements
 

@@ -149,11 +149,17 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     float3 result = current;
     // Reproject the nearest sample, correcting for leaf deformation below.
     float4 last = mul(taa.reproject, float4(uv.x * 2 - 1, 1 - uv.y * 2, nearest, 1));
+    float leafMotion = 0;
     if (nearest > 0 && (taa.wind.field.y > 0 || taa.last_wind.field.y > 0)) {
         // where the wind had the nearest surface last frame, recomputed from its id: its instance, and its point
         // without wind found from where it is now by one step back.
         uint id = ids.Load(int3(near_texel, 0));
-        if (id == GRASS_ID) responsive = max(responsive, 0.45);
+        if (id == GRASS_ID) {
+            // A distant blade travels a fraction of a pixel. Keep more
+            // of its history than the fluttering blades next to the eye.
+            float distance = taa.near / nearest;
+            responsive = max(responsive, lerp(0.45, 0.13, smoothstep(5, 32, distance)));
+        }
         if (id < VOXEL_BASE && (id >> 27) == (ALPHA_TESTED_LIST | TWO_SIDED_LIST)) {
             Instance inst = instances[draws[id >> 7].instance];
             float4 q = mul(taa.from_screen, float4(uv.x * 2 - 1, 1 - uv.y * 2, nearest, 1));
@@ -163,17 +169,29 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
             float3 now = windOffset(taa.wind, inst, local, true);
             float3 rest = local - rotate(qc, now) / inst.scale;
             float3 moved = windOffset(taa.last_wind, inst, rest, true) - windOffset(taa.wind, inst, rest, true);
-            last += mul(taa.last_view_proj, float4(moved * q.w, 0));
+            float4 delta = mul(taa.last_view_proj, float4(moved * q.w, 0));
+            if (last.w > 0 && last.w + delta.w > 0) {
+                float2 shift = (last.xy + delta.xy) / (last.w + delta.w) - last.xy / last.w;
+                leafMotion = length(shift * taa.size * 0.5);
+            }
+            last += delta;
         }
     }
     float2 last_uv = float2(last.x / last.w * 0.5 + 0.5, 0.5 - last.y / last.w * 0.5);
     // Reduce repeated resampling blur during a pan. Stay inside the
     // neighbourhood bounds and preserve still-camera accumulation.
+    float motion = 0;
     if (taa.valid == 1 && last.w > 0) {
-        float motion = length((last_uv - uv) * taa.size);
+        motion = length((last_uv - uv) * taa.size);
         responsive = max(responsive, 0.23 * smoothstep(0.5, 3, motion));
     }
-    float sigmas = taa.valid == 2 ? STILL_SIGMAS : CLIP_SIGMAS;
+    // A stationary camera can still see fast-moving leaves over bright sky.
+    float flutter = smoothstep(0.28, 1.8, leafMotion);
+    responsive = max(responsive, 0.34 * flutter);
+    // Preserve accumulated light through a slow pan. Tighten the
+    // neighbourhood continuously as reprojection moves across pixels.
+    float speed = max(flutter, smoothstep(0, 2.5, motion));
+    float sigmas = lerp(STILL_SIGMAS, CLIP_SIGMAS, speed);
     low = max(low, mean - sigmas * sigma);
     high = min(high, mean + sigmas * sigma);
     if (taa.valid != 0 && last.w > 0 && all(last_uv >= 0) && all(last_uv <= 1)) {

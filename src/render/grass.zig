@@ -166,9 +166,12 @@ pub const Grass = struct {
             const m = t.ground.mean[i];
             params.layers[i] = .{ .colour = .{ b.colour[0], b.colour[1], b.colour[2], b.height }, .flowers = .{ t.ground.tiling[i][2], @floatFromInt(@intFromBool(b.rosettes)), 0, 0 }, .far = .{ m[0], m[1], m[2], b.density } };
             params.density = @max(params.density, b.density);
-            high = @max(high, b.height * tallest * @as(f32, if (l.flowers != null) 1.35 else 1));
+            high = @max(high, b.height * tallest * @as(f32, if (l.flowers != null) 1.52 else 1));
         };
         if (growing.items.len == 0) return null;
+        for (layers, 0..) |l, i| if (l.excludes_grass) {
+            params.layers[i].flowers[2] = 1;
+        };
         const texels = t.selection.uniform.map_texels;
         const n = @as(usize, texels) * texels;
         const ramps = try allocator.alloc(u8, n * growing.items.len);
@@ -282,7 +285,7 @@ pub const Grass = struct {
         g.picked = 0;
         const scale = @min(2, v.proj_px / reference_px);
         g.params.first = offsets(scale);
-        g.params.radius = radius * scale * std.math.clamp(g.range_scale, 0.5, 1);
+        g.params.radius = radius * scale * std.math.clamp(g.range_scale, 0.5, 1.6);
         g.params.lod1 = lod1 * scale;
         g.params.lod2 = lod2 * scale;
         g.params.sun = .{ sun[0], sun[1], sun[2], 0 };

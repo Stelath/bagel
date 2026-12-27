@@ -27,6 +27,9 @@ pub fn main(init: std.process.Init) !u8 {
         const value = args[i + 1];
         if (std.mem.eql(u8, args[i], "--seed")) {
             params.seed = try std.fmt.parseInt(u32, value, 10);
+        } else if (std.mem.eql(u8, args[i], "--reference")) {
+            if (!std.mem.eql(u8, value, "1")) return error.InvalidReference;
+            params.reference = true;
         } else if (std.mem.eql(u8, args[i], "--size")) {
             params.size = @floatFromInt(try std.fmt.parseInt(u32, value, 10));
         } else if (std.mem.eql(u8, args[i], "--trees")) {

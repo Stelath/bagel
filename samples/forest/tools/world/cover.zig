@@ -29,7 +29,14 @@ pub fn cover(in: density.Inputs, i: usize, grass: f32, rock: f32, conifer: f32, 
     const open = noise.smoothstep(0.05, 0.45, grass);
     // Moss where it is wet, and in patches under the conifers.
     const patches = noise.smoothstep(0, 0.4, noise.fbm(wx * (1.0 / 60.0), wz * (1.0 / 60.0), in.seed +% 42, 3, 0.5));
-    const wet = std.math.clamp(noise.smoothstep(0.45, 0.7, moisture) + 0.5 * conifer * patches * (1 - open), 0, 1);
+    var wet = std.math.clamp(noise.smoothstep(0.45, 0.7, moisture) + 0.5 * conifer * patches * (1 - open), 0, 1);
+    if (in.reference) {
+        // A wet, shaded soil can support moss under scattered litter.
+        // Keep the bank saturated but break up solid carpets on the terrace.
+        const damp = noise.smoothstep(4, 14, water) * (1 - open);
+        const mottling = noise.fbm(wx / 11, wz / 9, 523, 3, 0.5);
+        wet *= 1 - damp * (0.85 - 0.20 * mottling);
+    }
     var out: [layers.len]f32 = undefined;
     const soil = (1 - pebbles) * (1 - bare);
     out[@backingInt(Layer.pebbles)] = pebbles;

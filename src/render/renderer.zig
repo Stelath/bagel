@@ -590,15 +590,22 @@ pub const Renderer = struct {
         self.stale = true;
     }
 
-    /// The rule by which the stream draws baked mesh `i` (into `baked`) as voxels, for the CPU references.
-    pub fn farOf(self: *const Renderer, i: usize) lod.Far {
+    /// Match the whole-mesh admission rule used when packing the GPU stream.
+    /// A mesh which does not fit keeps its cluster path at every distance.
+    pub fn hasFarLevels(self: *const Renderer, i: usize) bool {
         var levels: usize = 0;
         for (self.baked.items[0..i]) |m| {
             if (m.voxel_levels.len > 0 and levels + m.voxel_levels.len <= max_far_levels) levels += m.voxel_levels.len;
         }
+        const count = self.baked.items[i].voxel_levels.len;
+        return count != 0 and levels + count <= max_far_levels;
+    }
+
+    /// The rule by which the stream draws baked mesh `i` (into `baked`) as voxels, for the CPU references.
+    pub fn farOf(self: *const Renderer, i: usize) lod.Far {
         const own = self.detail.items[i].switch_px;
-        const fits = levels + self.baked.items[i].voxel_levels.len <= max_far_levels;
-        return .{ .minimum_px = self.detail.items[i].minimum_px, .switch_px = if (!fits or !(self.far.switch_px > 0)) 0 else if (own > 0) own else self.far.switch_px, .band = self.far.band, .handover = self.far.handover, .handover_band = self.far.handover_band };
+        const fits = self.hasFarLevels(i);
+        return .{ .minimum_px = self.detail.items[i].minimum_px, .switch_px = if (!fits or !(self.far.switch_px > 0)) 0 else if (own > 0) own else self.far.switch_px, .band = self.far.band, .voxel_limit_px = self.far.voxel_limit_px, .handover = self.far.handover, .handover_band = self.far.handover_band };
     }
 
     /// Copies `instances` to the GPU, to be drawn with `mesh` every frame from the next one on.
@@ -661,7 +668,7 @@ pub const Renderer = struct {
         d.writeBuffer(self.view_buffer, 0, std.mem.asBytes(&shared.View{
             .view_proj = @bitCast(view.view_proj),
             .planes = @bitCast(v.planes),
-            .eye = vec4(v.eye),
+            .eye = .{ v.eye[0], v.eye[1], v.eye[2], self.far.voxel_limit_px },
             .ray_x = vec4(view.ray[0]),
             .ray_y = vec4(view.ray[1]),
             .ray_z = vec4(view.ray[2]),
@@ -727,7 +734,7 @@ pub const Renderer = struct {
         }
 
         // Unjittered: the haze volume is rebuilt whenever the view changes.
-        self.sky.update(frame, environment, unjittered);
+        self.sky.update(frame, environment, unjittered, salt);
         var compute = frame.beginComputePass();
         self.label("select 1");
         for (self.sets.items) |set| {
@@ -1056,7 +1063,8 @@ pub const Renderer = struct {
                     .parent_error = c.parent_error,
                     .triangles = c.triangleCount(),
                     // shaders/shared.slang's `listOf`.
-                    .list = @as(u32, if (material.alpha_cutoff > 0) 2 else 0) + @intFromBool(material.two_sided != 0),
+                    // A negative cutoff still denotes leaves for wind and motion vectors.
+                    .list = @as(u32, if (material.alpha_cutoff != 0) 2 else 0) + @intFromBool(material.two_sided != 0),
                     .sphere = b.sphere,
                     .cone = b.cone,
                 };

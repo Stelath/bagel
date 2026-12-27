@@ -48,6 +48,9 @@ bool hidden(float3 centre, float radius) {
     uint extent = max(pb.x - pa.x, pb.y - pa.y) + 1;
     // The level whose texels are 2^(k+1) pixels wide, at least `extent`, so the rectangle meets two texels a side at most.
     uint k = min(extent <= 2 ? 0 : firstbithigh(extent - 1), occlusion.levels - 1);
+    // Often the same four reads cover the entire rectangle one mip
+    // finer. Check both axes before dropping the coarser border.
+    if (k > 0 && all((pb >> k) - (pa >> k) <= 1u)) --k;
     uint4 l = occlusion.level[k];
     uint2 ta = pa >> (k + 1);
     uint2 tb = pb >> (k + 1);

@@ -92,6 +92,9 @@ pub fn build(b: *std.Build) void {
     const bake = b.createModule(.{ .root_source_file = b.path("tools/bake/bake.zig"), .target = b.graph.host, .imports = &.{.{ .name = "baked", .module = baked }} });
     const tool = b.createModule(.{ .root_source_file = b.path("tools/bake/main.zig"), .target = b.graph.host, .imports = &.{.{ .name = "baked", .module = baked }} });
     const lib = meshoptimizer_lib orelse return;
+    const bakers = b.step("bakers", "Install standalone mesh and terrain asset bakers");
+    bakers.dependOn(&b.addInstallArtifact(bakeTool(b, b, lib, "bake", "main"), .{}).step);
+    bakers.dependOn(&b.addInstallArtifact(bakeTool(b, b, lib, "bake-ground", "ground"), .{}).step);
     bake.linkLibrary(lib);
     tool.linkLibrary(lib);
     tests.addImport("bake", bake);
@@ -128,17 +131,22 @@ pub fn bakeMeshes(b: *std.Build, meshes: []const MeshSource) Blobs {
     return bakeMeshesOf(b, b.dependencyFromBuildZig(@This(), .{}).builder, meshes);
 }
 
-fn bakeMeshesOf(b: *std.Build, engine: *std.Build, meshes: []const MeshSource) Blobs {
-    if (meshes.len == 0) return .{}; // so a project that bakes nothing never fetches meshoptimizer
-    const lib = meshoptimizer(b, engine) orelse return .{};
-    // For the build machine whatever the game's target, and optimised.
-    const tool = b.addExecutable(.{ .name = "bake", .root_module = b.createModule(.{
-        .root_source_file = engine.path("tools/bake/main.zig"),
+fn bakeTool(b: *std.Build, engine: *std.Build, lib: *std.Build.Step.Compile, name: []const u8, comptime source: []const u8) *std.Build.Step.Compile {
+    const tool = b.addExecutable(.{ .name = name, .root_module = b.createModule(.{
+        .root_source_file = engine.path("tools/bake/" ++ source ++ ".zig"),
         .target = b.graph.host,
         .optimize = .ReleaseSafe,
         .imports = &.{.{ .name = "baked", .module = bakedModule(b, engine) }},
     }) });
     tool.root_module.linkLibrary(lib);
+    return tool;
+}
+
+fn bakeMeshesOf(b: *std.Build, engine: *std.Build, meshes: []const MeshSource) Blobs {
+    if (meshes.len == 0) return .{}; // so a project that bakes nothing never fetches meshoptimizer
+    const lib = meshoptimizer(b, engine) orelse return .{};
+    // For the build machine whatever the game's target, and optimised.
+    const tool = bakeTool(b, engine, lib, "bake", "main");
     const desktop = b.allocator.alloc(std.Build.LazyPath, meshes.len) catch @panic("OOM");
     const web = b.allocator.alloc(std.Build.LazyPath, meshes.len) catch @panic("OOM");
     for (meshes, desktop, web) |mesh, *blob, *web_blob| {
@@ -172,13 +180,7 @@ fn bakeRun(b: *std.Build, tool: *std.Build.Step.Compile, mesh: MeshSource, max_t
 fn bakeGround(b: *std.Build, engine: *std.Build, sets: []const GroundSource) Blobs {
     if (sets.len == 0) return .{};
     const lib = meshoptimizer(b, engine) orelse return .{};
-    const tool = b.addExecutable(.{ .name = "bake-ground", .root_module = b.createModule(.{
-        .root_source_file = engine.path("tools/bake/ground.zig"),
-        .target = b.graph.host,
-        .optimize = .ReleaseSafe,
-        .imports = &.{.{ .name = "baked", .module = bakedModule(b, engine) }},
-    }) });
-    tool.root_module.linkLibrary(lib);
+    const tool = bakeTool(b, engine, lib, "bake-ground", "ground");
     const desktop = b.allocator.alloc(std.Build.LazyPath, sets.len) catch @panic("OOM");
     const web = b.allocator.alloc(std.Build.LazyPath, sets.len) catch @panic("OOM");
     for (sets, desktop, web) |set, *blob, *web_blob| {

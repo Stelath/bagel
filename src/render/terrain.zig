@@ -59,6 +59,10 @@ pub const Layer = struct {
     /// layer. Each texel's weights are divided by their sum, so they need not add up to 255.
     weights: []const u8,
     flowers: ?[]const u8 = null,
+    /// Local height range in metres for parallax mapping. Zero uses the unshifted maps.
+    relief: f32 = 0,
+    /// Suppress grass where this material covers the surface.
+    excludes_grass: bool = false,
     /// What the layer grows, if anything: src/render/grass.zig's.
     blades: ?@import("grass.zig").Blades = null,
 };
@@ -67,12 +71,13 @@ pub const Layer = struct {
 pub const GroundUniform = extern struct {
     /// Per layer: its mean base colour, linear, in rgb; its mean height in a.
     mean: [max_layers][4]f32,
-    /// Per layer: repeats per metre, mean roughness.
+    /// Per layer: repeats per metre, mean roughness, flower plane and relief in repeats.
     tiling: [max_layers][4]f32,
     layers: u32,
     /// 1 while `Terrain.contact` holds contact shadows.
     contact: u32 = 0,
-    _pad: [2]u32 = @splat(0),
+    excludes_grass: u32 = 0,
+    _pad: u32 = 0,
 };
 
 /// The material fields of a ground set, with each array's format uncompressed and compressed, as the baked set
@@ -376,7 +381,8 @@ pub const Terrain = struct {
             for (l.set.vertices) |v| extent = @max(extent, v.position[0]);
             const base = meanTexel(l.set, m.base_color_texture);
             t.ground.mean[i] = .{ srgbToLinear(base[0]), srgbToLinear(base[1]), srgbToLinear(base[2]), @as(f32, @floatFromInt(base[3])) / 255 };
-            t.ground.tiling[i] = .{ 1 / extent, @as(f32, @floatFromInt(meanTexel(l.set, m.metallic_roughness_texture)[1])) / 255 * m.roughness_factor, if (l.flowers != null) @floatFromInt(plane) else 0, 0 };
+            if (l.excludes_grass) t.ground.excludes_grass |= @as(u32, 1) << @intCast(i);
+            t.ground.tiling[i] = .{ 1 / extent, @as(f32, @floatFromInt(meanTexel(l.set, m.metallic_roughness_texture)[1])) / 255 * m.roughness_factor, if (l.flowers != null) @floatFromInt(plane) else 0, l.relief / extent };
             if (l.flowers != null) plane += 1;
         }
         t.ground_buffer = try d.createBuffer(.{ .size = @sizeOf(GroundUniform), .usage = .{ .uniform = true, .copy_dst = true } });

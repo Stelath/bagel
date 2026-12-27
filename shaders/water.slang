@@ -191,7 +191,7 @@ float4 fs_main(VsOut input) : SV_Target {
         float wet = source * (1 - smoothstep(0, WET_OVER, h)) * step(-WET_UNDER, h) * (1 - saturate(length(q.xz - p.xz) / WET_REACH)) * saturate(input.edge / EDGE_FADE);
         if (wet <= 0) discard;
         float3 vq = normalize(eye - q);
-        float3 sheen = fresnelSchlick(saturate(vq.y), float3(0.02)) * skyDiffuse(reflect(-vq, float3(0, 1, 0))) * skyKept(q);
+        float3 sheen = fresnelSchlick(saturate(vq.y), float3(0.02)) * skyDiffuse(reflect(-vq, float3(0, 1, 0)), false) * skyKept(q);
         return float4(lerp(bg, soaked(bg, q), wet) + SHEEN * wet * sheen, 1);
     }
     float3 v = normalize(eye - p);
@@ -225,7 +225,8 @@ float4 fs_main(VsOut input) : SV_Target {
     // In shade a missing ray near the horizon is more likely to see a
     // bank than the open sky. Use the local indirect light as a diffuse proxy.
     float kept = skyKept(p);
-    float3 reflected = skyDiffuse(r) * kept;
+    // Ripple-filtered fallback reflections use the single cloud layer.
+    float3 reflected = skyDiffuse(r, false) * kept;
     if (gi.on != 0) reflected = lerp(reflected, giAt(p) / PI, (1 - kept) * (1 - smoothstep(0.0, 0.45, r.y)));
     if (fresnel > TRACE_FRESNEL) {
         float3 hit;

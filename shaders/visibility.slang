@@ -50,7 +50,7 @@ VsOut vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
 /// The alpha test's cutoff at `pixel`: the material's, or with `view.frame` set, hashed by pixel and frame within half
 /// its distance to 0 or 1 of it, so the edges of what passes resolve to coverage over frames (Wyman and McGuire 2017).
 float cutoffAt(float cutoff, uint2 pixel) {
-    if (view.frame == 0) return cutoff;
+    if (view.frame == 0 || cutoff <= 0) return cutoff;
     uint h = pixel.x * 0x8da6b343u ^ pixel.y * 0xd8163841u ^ view.frame * 0xcb1ab31fu;
     h ^= h >> 16;
     h *= 0x7feb352du;

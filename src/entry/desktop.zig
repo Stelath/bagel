@@ -28,7 +28,8 @@ pub fn main(init: std.process.Init) !u8 {
     var split = false;
     var culling: bagel.Culling = .{};
     var shadows: bagel.Shadows = .{};
-    var indirect: bagel.IndirectLight = .{};
+    var indirect = true;
+    var screen_bounce = true;
     var meter = true;
     var antialias = true;
     var canopy = true;
@@ -41,7 +42,7 @@ pub fn main(init: std.process.Init) !u8 {
     var wind: ?f32 = null;
     var handover: ?f32 = null;
     var switch_px: ?f32 = null;
-    var weather: bagel.Weather = .clear;
+    var weather: ?bagel.Weather = null;
     var i: usize = 1;
     while (i < args.len) : (i += 1) {
         if (std.mem.eql(u8, args[i], "--window")) {
@@ -74,7 +75,7 @@ pub fn main(init: std.process.Init) !u8 {
         } else if (std.mem.eql(u8, args[i], "--view")) {
             shot.view = std.fmt.parseInt(u32, value orelse return usage(), 10) catch return usage();
         } else if (std.mem.eql(u8, args[i], "--without")) {
-            switch (std.meta.stringToEnum(enum { occlusion, instances, clusters, frustum, cones, shadows, @"shadow-cache", gi, meter, taa, canopy, water, ripples, grass }, value orelse return usage()) orelse return usage()) {
+            switch (std.meta.stringToEnum(enum { occlusion, instances, clusters, frustum, cones, shadows, @"shadow-cache", gi, @"screen-bounce", meter, taa, canopy, water, ripples, grass }, value orelse return usage()) orelse return usage()) {
                 .occlusion => {
                     culling.instances = false;
                     culling.clusters = false;
@@ -85,7 +86,8 @@ pub fn main(init: std.process.Init) !u8 {
                 .cones => culling.cones = false,
                 .shadows => shadows.enabled = false,
                 .@"shadow-cache" => shadows.cache = false,
-                .gi => indirect.enabled = false,
+                .gi => indirect = false,
+                .@"screen-bounce" => screen_bounce = false,
                 .meter => meter = false,
                 .taa => antialias = false,
                 .canopy => canopy = false,
@@ -162,12 +164,12 @@ pub fn main(init: std.process.Init) !u8 {
         defer init.gpa.destroy(selftest);
         try selftest.init(init.gpa, init.io, &device);
         defer selftest.deinit();
-        for (0..2000) |_| {
+        for (0..bagel.SelfTest.frame_limit) |_| {
             _ = window.pump(&ignored);
             if (try selftest.frame()) |passed| return if (passed) 0 else 1;
             _ = finished.fetchAdd(1, .monotonic);
         }
-        std.debug.print("self-test did not finish within 2000 frames\n", .{});
+        std.debug.print("self-test did not finish within {d} frames\n", .{bagel.SelfTest.frame_limit});
         return 1;
     }
 
@@ -175,17 +177,26 @@ pub fn main(init: std.process.Init) !u8 {
     defer app.deinit();
     app.canopy = canopy;
     // Before the game's `init`, which may fit it to its world.
-    app.environment.weather = weather;
+    if (weather) |w| app.environment.weather = w;
     if (wind) |speed| app.environment.weather.wind_speed = speed;
     try game.init(&app);
+    // An explicit clear-sky capture overrides a sample's default weather.
+    if (weather) |w| if (!w.on()) {
+        app.environment.weather = w;
+        app.environment.exposure = app.environment.meteredExposure();
+    };
+    if (wind) |speed| app.environment.weather.wind_speed = speed;
     if (preset != .auto) app.setQuality(preset);
     if (handover) |metres| {
         if (metres > app.renderer.canopy_start) return usage();
         app.renderer.far.handover = metres;
     }
     app.renderer.culling = culling;
-    app.renderer.shadows = shadows;
-    app.renderer.gi = indirect;
+    if (!shadows.enabled) app.renderer.shadows.enabled = false;
+    if (!shadows.cache) app.renderer.shadows.cache = false;
+    if (shadows.tint) app.renderer.shadows.tint = true;
+    if (!indirect) app.renderer.gi.enabled = false;
+    if (!screen_bounce) app.renderer.gi.screen_bounce = false;
     app.renderer.meter.on = meter;
     app.renderer.taa.on = antialias;
     if (scale) |s| app.renderer.taa.scale = s;
@@ -297,7 +308,7 @@ const Breakdown = struct {
 const Shot = struct { path: ?[]const u8 = null, view: ?u32 = null, time: ?f32 = null, look: ?[6]f32 = null, sequence: u32 = 0, move: [4]f32 = @splat(0), reference: bool = false };
 
 fn usage() u8 {
-    std.debug.print("the options are --smoke, --bench, --window, --size WIDTHxHEIGHT, --scale FRACTION, and --frame FILE.ppm with --view N, --look X,Y,Z,X,Y,Z, --time HOURS, --sequence N, --move DX,DY,DZ,TURN and --reference, --quality auto|native|balanced|fast, --wind 0..20, --handover METRES, --weather clear|partly|overcast|foggy_morning|after_rain for the frame and the benchmark; for diagnostics --passes, --split, --without occlusion|instances|clusters|frustum|cones|shadows|shadow-cache|gi|meter|taa|canopy|water|ripples|grass, --tint-cascades, --error PIXELS and --switch PIXELS; --time HOURS and --look also set the benchmark's time of day and camera\n", .{});
+    std.debug.print("the options are --smoke, --bench, --window, --size WIDTHxHEIGHT, --scale FRACTION, and --frame FILE.ppm with --view N, --look X,Y,Z,X,Y,Z, --time HOURS, --sequence N, --move DX,DY,DZ,TURN and --reference, --quality auto|native|high|balanced|fast, --wind 0..20, --handover METRES, --weather clear|partly|overcast|foggy_morning|after_rain for the frame and the benchmark; for diagnostics --passes, --split, --without occlusion|instances|clusters|frustum|cones|shadows|shadow-cache|gi|screen-bounce|meter|taa|canopy|water|ripples|grass, --tint-cascades, --error PIXELS and --switch PIXELS; --time HOURS and --look also set the benchmark's time of day and camera\n", .{});
     return 2;
 }
 

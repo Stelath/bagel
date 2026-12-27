@@ -25,7 +25,7 @@ const Environment = @import("environment.zig").Environment;
 
 const distance_steps = 10;
 const first_distance = 12;
-// About the switch: ten frames a measurement, so more sizes would not fit the desktop self-test's 1000 frames.
+// Sample both sides of the switch.
 const sizes = [_]f32{ 16, 32, 48, 64 };
 const max_cover = 0.5;
 const spacing = 1000;
@@ -40,6 +40,9 @@ const suns = [_]struct { name: []const u8, hours: f32, turn: f32 }{
 };
 
 pub const FarTest = struct {
+    // Allow ten frames per measurement plus two for asynchronous readbacks.
+    pub const frame_allowance = files.names.len * sizes.len * suns.len * 12;
+
     allocator: std.mem.Allocator,
     device: *gpu.Device,
     renderer: render.Renderer,
@@ -125,9 +128,10 @@ pub const FarTest = struct {
         try r.render(self.allocator, &f, self.view(), self.environment());
         switch (self.step) {
             .data => {
-                var records: usize = 0;
-                for (self.meshes) |m| records += m.voxels.len;
-                f.readBuffer(r.stream.?.voxels, 0, r.stream.?.far_positions * 16 + records * 4);
+                // The position array follows only the records actually packed
+                // on the device. The scene may contain more levels than fit.
+                const positions: u64 = r.stream.?.far_positions;
+                f.readBuffer(r.stream.?.voxels, 0, positions * 16 + (positions - shared.far_records) * 4);
             },
             .distance => f.readBuffer(r.stream.?.args, 0, @sizeOf(shared.Counts)),
             .band => f.readTexture(r.targets.?.ids),
@@ -262,24 +266,31 @@ pub const FarTest = struct {
         var level: usize = 0;
         var checked: usize = 0;
         var wrong: usize = 0;
-        for (self.meshes) |m| for (m.voxel_levels) |l| {
-            const far = std.mem.bytesToValue(shared.FarLevel, bytes[level * @sizeOf(shared.FarLevel) ..][0..@sizeOf(shared.FarLevel)]);
-            level += 1;
-            const b = l.brickDims();
-            for (0..l.dims[2]) |z| for (0..l.dims[1]) |y| for (0..l.dims[0]) |x| {
-                const brick = m.bricks[l.first_brick + (z / 4 * b[1] + y / 4) * b[0] + x / 4];
-                const bit: u6 = @intCast(x % 4 + y % 4 * 4 + z % 4 * 16);
-                const mask = brick.bits();
-                if (mask >> bit & 1 == 0) continue;
-                const record = brick.base + @popCount(mask & ((@as(u64, 1) << bit) - 1));
-                const at = far.first + (record - l.first_voxel);
-                checked += 1;
-                const position = std.mem.readInt(u32, bytes[positions + at * 4 ..][0..4], .little);
-                const same = std.mem.eql(u8, bytes[(shared.far_records + at) * 16 ..][0..16], std.mem.asBytes(&m.voxels[record]));
-                wrong += @intFromBool(!same or position != x | y << 10 | z << 20);
-            };
-        };
-        self.report(checked > 0 and wrong == 0, "far field: voxel records and positions on the GPU against a walk of every level's bricks: {d} voxels, {d} wrong", .{ checked, wrong });
+        const count = self.renderer.stream.?.far_positions - shared.far_records;
+        if (bytes.len != @as(usize, positions) + @as(usize, count) * 4) return self.report(false, "far field: wrong readback size {d}", .{bytes.len});
+        for (self.meshes, 0..) |m, i| {
+            if (!self.renderer.hasFarLevels(i)) continue;
+            for (m.voxel_levels) |l| {
+                if (level >= self.renderer.stream.?.far_level_count) return self.report(false, "far field: missing level {d}", .{level});
+                const far = std.mem.bytesToValue(shared.FarLevel, bytes[level * @sizeOf(shared.FarLevel) ..][0..@sizeOf(shared.FarLevel)]);
+                level += 1;
+                const b = l.brickDims();
+                for (0..l.dims[2]) |z| for (0..l.dims[1]) |y| for (0..l.dims[0]) |x| {
+                    const brick = m.bricks[l.first_brick + (z / 4 * b[1] + y / 4) * b[0] + x / 4];
+                    const bit: u6 = @intCast(x % 4 + y % 4 * 4 + z % 4 * 16);
+                    const mask = brick.bits();
+                    if (mask >> bit & 1 == 0) continue;
+                    const record = brick.base + @popCount(mask & ((@as(u64, 1) << bit) - 1));
+                    const at = @as(usize, far.first) + (record - l.first_voxel);
+                    if (at >= count) return self.report(false, "far field: record {d} outside the {d} packed records", .{ at, count });
+                    checked += 1;
+                    const position = std.mem.readInt(u32, bytes[positions + at * 4 ..][0..4], .little);
+                    const same = std.mem.eql(u8, bytes[(shared.far_records + at) * 16 ..][0..16], std.mem.asBytes(&m.voxels[record]));
+                    wrong += @intFromBool(!same or position != x | y << 10 | z << 20);
+                };
+            }
+        }
+        self.report(checked == count and level == self.renderer.stream.?.far_level_count and checked > 0 and wrong == 0, "far field: voxel records and positions on the GPU against a walk of every level's bricks: {d} voxels, {d} wrong", .{ checked, wrong });
     }
 
     /// (v1) Every voxel draw's instances and the pairs against the CPU's.
@@ -387,6 +398,10 @@ pub const FarTest = struct {
     /// after the tone curve, which darkens a mesh whose highlights fall in a few of them; the scene's light is
     /// what one sample a pixel of the mean light would show, and what the voxels draw.
     fn measure(self: *FarTest, reference_light: []const f32) void {
+        if (!self.renderer.hasFarLevels(self.kind())) {
+            self.report(std.mem.eql(u8, self.images[1], self.images[2]), "far field: {s} stays on clusters when the level table is full at {d} pixels", .{ files.names[self.kind()], self.pixels() });
+            return;
+        }
         const n = self.window;
         const a = self.allocator;
         const blurred = [_]?[]f32{ blur(a, self.images[1], n), blur(a, self.images[2], n), blur(a, self.reference, n) };

@@ -28,7 +28,7 @@ struct Wind {
 struct View {
     float4x4 view_proj;
     float4 planes[6];
-    float4 eye;
+    float4 eye; // xyz eye, w maximum voxel width in pixels (zero uses two)
     // The view ray through the pixel at normalised device coordinates (x, y) is ray_z + x ray_x + y ray_y.
     float4 ray_x;
     float4 ray_y;
@@ -125,7 +125,7 @@ uint ditherOf(View view, float into) {
 }
 
 /// The instance of `m` at `scale` whose sphere centre is `d` from the eye: clusters nearer than the switch, where
-/// its voxel form's cube is `switchOf` pixels tall, voxels beyond it, both over the band. The level is the coarsest whose voxel is at most the larger of two pixels and the
+/// its voxel form's cube is `switchOf` pixels tall, voxels beyond it, both over the band. The level is the coarsest whose voxel is at most the larger of the configured width and the
 /// finest voxel, a sixteenth of the object for the default bake: at one pixel it drew twice the splats for no measured gain at 8 and 16 pixels tall.
 /// Same arithmetic order as `lod.farClass`.
 FarClass farClass(View view, BakedMesh m, float scale, float d) {
@@ -142,7 +142,7 @@ FarClass farClass(View view, BakedMesh m, float scale, float d) {
     if (view.band > 0 && into < view.band) f.dither = ditherOf(view, into);
     else f.clusters = false;
     float voxel_px = m.voxel * scale * view.proj_px / d;
-    while (f.level + 1 < m.far_levels && voxel_px <= 1) {
+    while (f.level + 1 < m.far_levels && voxel_px <= max(1.0, view.eye.w * 0.5)) {
         voxel_px *= 2;
         f.level++;
     }
@@ -366,7 +366,7 @@ struct Pair {
 static const float FLT_MAX = 3.402823466e+38;
 
 uint listOf(Material m) {
-    return (m.alpha_cutoff > 0 ? ALPHA_TESTED_LIST : 0) + (m.two_sided != 0 ? TWO_SIDED_LIST : 0);
+    return (m.alpha_cutoff != 0 ? ALPHA_TESTED_LIST : 0) + (m.two_sided != 0 ? TWO_SIDED_LIST : 0);
 }
 
 float3 rotate(float4 q, float3 v) {
@@ -396,7 +396,7 @@ float3 viewRay(View view, float2 pixel) {
 struct GrassLayer {
     float4 colour; // rgb the blades' colour, linear; a their mean height, metres
     float4 far; // rgb the ground layer's mean colour, which blades turn to where grass ends; a blades a square metre near, 0 for none
-    float4 flowers; // x is an optional flower density plane; y selects rosettes
+    float4 flowers; // x is an optional flower density plane; y selects rosettes, z marks non-growing ground
 };
 
 /// Grass, for shaders/grassgen.slang, grass.slang and contact.slang; mirrored by `grass.Params`.
@@ -448,7 +448,7 @@ struct Tone {
 };
 
 struct Gi {
-    float4x4 last_view_proj; // last frame's, unjittered, for the gathered light's history
+    float4x4 last_view_proj; // last frame's jittered projection for the gathered light's history
     float4 last_eye; // xyz
     int4 origin[GI_LEVELS]; // xyz each level's cell (0, 0, 0) in its world cells, as last built; w 1 once built
     int4 old_origin; // level `level`'s before this frame's build; w 0 when it is built whole
@@ -464,7 +464,9 @@ struct Gi {
     uint bounce; // 1 to add the light gathered at a cell to what it scatters
     uint ground; // 1 with a terrain, which `cs_inject` reads
     uint on; // 1 when shading reads the gathered light
-    uint _pad0, _pad1, _pad2, _pad3;
+    uint screen_bounce;
+    uint _pad0;
+    float2 jitter; // current scene sample offset in pixels
 };
 
 /// value noise on a lattice of `period` cells, 0 to 1, smooth.
@@ -489,6 +491,12 @@ float valueNoise(float2 p, uint period, uint salt) {
     float d = hashCell(c + int2(0, 1), period, salt);
     float e = hashCell(c + int2(1, 1), period, salt);
     return lerp(lerp(a, b, f.x), lerp(d, e, f.x), f.y);
+}
+
+// Wind-blown soil breaks up the border of a non-growing material.
+// Terrain and grass generation must agree on the same world-space edge.
+float bareCover(float2 p, float weight) {
+    return smoothstep(0.14, 0.46, weight + 0.16 * (valueNoise(p * 2, 1024, 136) - 0.5));
 }
 
 /// the gust field's lattice: cells of GUST_CELL metres, GUST_PERIOD a side, scrolled by the CPU modulo the tile.

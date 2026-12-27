@@ -15,7 +15,7 @@ StructuredBuffer<uint4> voxels;
 RWStructuredBuffer<Atomic<uint>> accum; // GI_ACCUM words per cell of the level, by storage index (see giinject.slang)
 
 /// Entries `list` has room for after its count: src/render/gi.zig's `list_capacity`.
-static const uint LIST_CAPACITY = 1 << 18;
+static const uint LIST_CAPACITY = 1 << 19;
 static const uint SPLAT_THREADS = 65536;
 /// Threads splatting one instance.
 static const uint LANES = 32;

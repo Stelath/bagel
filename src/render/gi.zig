@@ -28,7 +28,8 @@ pub const cells = 64 * 32 * 64;
 /// shaders/cones.slang's GI_ACCUM: words per cell of a build's sums.
 const accum_words = 8;
 /// shaders/gibuild.slang's LIST_CAPACITY: instances one build splats.
-const list_capacity = 1 << 18;
+// The outer level reaches 270k contributors in the dense reference site.
+const list_capacity = 1 << 19;
 const splat_threads = 65536;
 /// Of a level's cells up, those below the eye's.
 const below = 12;
@@ -44,6 +45,10 @@ const cones = 2;
 
 pub const Settings = struct {
     enabled: bool = true,
+    /// Replace occluded directions in the cone estimate with nearby reflected light.
+    screen_bounce: bool = false,
+    /// Spacing in render pixels for the near-field gather.
+    bounce_stride: u32 = 2,
 };
 
 /// What shading reads: the sky's (sky.zig), so it comes with its resources, as the shadow maps do.
@@ -105,8 +110,8 @@ pub const Clipmap = struct {
     resweep: bool = true,
     /// Where the round of levels to build goes on from.
     next: usize = 0,
-    /// The last frame's gather: its view without jitter, eye and scene size.
-    last: ?struct { view_proj: math.Mat4, eye: math.Vec3, size: [2]u32 } = null,
+    /// Last gather projection, eye, scene size and sample spacing.
+    last: ?struct { view_proj: math.Mat4, eye: math.Vec3, size: [2]u32, factor: u32 } = null,
     frame: u32 = 0,
     /// Levels the last frame built, and levels built in all.
     built_last: u32 = 0,
@@ -173,7 +178,7 @@ pub const Clipmap = struct {
     /// the first three.
     const inject_bindings = [_]gpu.Binding{ .uniform, .storage, .storage, .uniform, .texture } ++ @import("sky.zig").own_bindings ++ @import("shadow.zig").bindings;
     /// shaders/gi.slang's, then the sky's own; fs_copy takes the first.
-    const gather_bindings = [_]gpu.Binding{ .texture, .uniform, .uniform, .texture, .texture, .storage, .storage, .storage, .storage } ++ @import("sky.zig").own_bindings;
+    const gather_bindings = [_]gpu.Binding{ .texture, .uniform, .uniform, .texture, .texture, .storage, .storage, .storage, .storage, .texture } ++ @import("sky.zig").own_bindings;
 
     /// Marks every level stale, as the world's instances have changed.
     pub fn invalidate(c: *Clipmap) void {
@@ -193,7 +198,7 @@ pub const Clipmap = struct {
         try c.bind(r);
         const groups = c.groups.?;
         const size = r.targets.?.size;
-        const factor = @max(min_factor, std.math.divCeil(u32, size[0], light_size[0]) catch unreachable, std.math.divCeil(u32, size[1], light_size[1]) catch unreachable);
+        const factor = @max(if (r.gi.screen_bounce) @max(2, r.gi.bounce_stride) else min_factor, std.math.divCeil(u32, size[0], light_size[0]) catch unreachable, std.math.divCeil(u32, size[1], light_size[1]) catch unreachable);
         const texels: [2]u32 = .{ std.math.divCeil(u32, size[0], factor) catch unreachable, std.math.divCeil(u32, size[1], factor) catch unreachable };
         const eye = unjittered.lod.eye;
         // The light injected follows the sun, and the clouds' steps.
@@ -232,6 +237,9 @@ pub const Clipmap = struct {
         g.bounce = 1;
         g.ground = @intFromBool(r.terrain != null);
         g.cones = c.cones;
+        // Timed Metal passes submit immediately. Clear the selected counters
+        // before dispatch so readback retains the actual demand on every backend.
+        if (count == level_count) d.writeBuffer(c.list, 0, &std.mem.zeroes([level_count * 4]u8)) else if (count == 1) d.writeBuffer(c.list, @as(u64, picks[0]) * 4, &std.mem.zeroes([4]u8));
         for (picks[0..count]) |level| {
             for (c.built, &g.origin) |b, *o| o.* = if (b) |x| .{ x[0], x[1], x[2], 1 } else @splat(0);
             const old = c.built[level];
@@ -252,9 +260,6 @@ pub const Clipmap = struct {
             c.resweep = false;
             c.stale = @splat(true);
         }
-        // Keep the previous build count on unchanged levels so the benchmark
-        // can report actual demand, including contributors above the cap.
-        if (count == level_count) d.writeBuffer(c.list, 0, &std.mem.zeroes([level_count * 4]u8)) else if (count == 1) d.writeBuffer(c.list, @as(u64, picks[0]) * 4, &std.mem.zeroes([4]u8));
         c.built_last = @intCast(count);
         c.builds += count;
 
@@ -263,9 +268,12 @@ pub const Clipmap = struct {
         g.size = .{ @floatFromInt(texels[0]), @floatFromInt(texels[1]) };
         g.scene = .{ @floatFromInt(size[0]), @floatFromInt(size[1]) };
         g.factor = factor;
+        g.jitter = r.taa.jitter();
+        g.screen_bounce = @intFromBool(r.gi.screen_bounce);
+        if (r.gi.screen_bounce and r.gi.bounce_stride < 4) g.cones = @max(g.cones, 4);
         g.frame = c.frame;
         g.on = 1;
-        if (c.last) |l| if (r.taa.last != null and std.meta.eql(l.size, size)) {
+        if (c.last) |l| if (r.taa.last != null and l.factor == factor and std.meta.eql(l.size, size)) {
             g.history = 1;
             g.last_view_proj = @bitCast(l.view_proj);
             g.last_eye = .{ l.eye[0], l.eye[1], l.eye[2], 0 };
@@ -283,7 +291,7 @@ pub const Clipmap = struct {
         pass.setBindGroup(groups.copy);
         pass.draw(3, 1);
         pass.end();
-        c.last = .{ .view_proj = unjittered.view_proj, .eye = eye, .size = size };
+        c.last = .{ .view_proj = view.view_proj, .eye = eye, .size = size, .factor = factor };
         c.frame +%= 1;
     }
 
@@ -318,7 +326,7 @@ pub const Clipmap = struct {
         }
         g.gather = try d.createBindGroup(c.gather_pipeline, &([_]gpu.Resource{
             .{ .texture = c.history }, .{ .buffer = r.view_buffer }, .{ .buffer = r.sky.gi.uniform }, .{ .texture = t.depth }, .{ .texture = t.ids },
-            .{ .buffer = st.draws },   .{ .buffer = st.clusters },   .{ .buffer = st.materials },     .{ .buffer = c.grid },
+            .{ .buffer = st.draws },   .{ .buffer = st.clusters },   .{ .buffer = st.materials },     .{ .buffer = c.grid },   .{ .texture = t.scene },
         } ++ sky[0..@import("sky.zig").own_bindings.len].*));
         g.copy = try d.createBindGroup(c.copy_pipeline, &.{.{ .texture = r.sky.gi.texture }});
         c.groups = g;

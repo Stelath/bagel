@@ -225,6 +225,17 @@ pub const Ground = struct {
         return a + (b - a) * c.tz;
     }
 
+    /// Level-zero terrain splits the quad along the NW to SE diagonal.
+    /// Use this for small objects whose height is below the quad's twist.
+    pub fn triangleHeight(g: Ground, x: f32, z: f32) f32 {
+        const c = g.cell(x, z);
+        const a = g.h[c.i];
+        const b = g.h[c.i + 1];
+        const d = g.h[c.i + g.n];
+        const e = g.h[c.i + g.n + 1];
+        return if (c.tz >= c.tx) a + (e - d) * c.tx + (d - a) * c.tz else a + (b - a) * c.tx + (e - b) * c.tz;
+    }
+
     /// Rise per metre east and south of the bilinear surface at a point.
     fn gradient(g: Ground, x: f32, z: f32) [2]f32 {
         const c = g.cell(x, z);
@@ -612,6 +623,15 @@ test "readIndex at compile time, as the browser build's embedding runs it" {
         const x = readIndex(bytes) catch unreachable;
         std.debug.assert(x.region_side == 1 and std.mem.eql(u8, x.kinds.get(0), "k"));
     }
+}
+
+test "small props follow both rendered triangles of a twisted quad" {
+    const g = try Ground.fromSamples(testing.allocator, &.{ 0, 2, 4, 0 }, 2, 1, 0, 1, 0);
+    defer g.deinit(testing.allocator);
+    try testing.expectEqual(0, g.triangleHeight(0.5, 0.5));
+    try testing.expectEqual(1, g.triangleHeight(0.75, 0.25));
+    try testing.expectEqual(2, g.triangleHeight(0.25, 0.75));
+    try testing.expectEqual(4, g.triangleHeight(-1, 2));
 }
 
 test "ground queries against stored values" {

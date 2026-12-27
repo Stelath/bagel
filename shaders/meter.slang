@@ -34,7 +34,9 @@ void cs_meter(uint3 id : SV_GroupThreadID) {
         GroupMemoryBarrierWithGroupSync();
     }
     if (id.x == 0) {
-        float under = clamp(sums[0] / (GRID.x * GRID.y) - OPEN_LOG, -MOST_EV, 0) * tone.follow;
+        // Keep the detail curve's shaded midtones above its steeper toe.
+        float target = tone.curve == 3 ? -3.35 : OPEN_LOG;
+        float under = clamp(sums[0] / (GRID.x * GRID.y) - target, -MOST_EV, 0) * tone.follow;
         adapted[0] = lerp(adapted[0], under, tone.rate);
     }
 }

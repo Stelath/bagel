@@ -6,6 +6,7 @@ const std = @import("std");
 const noise = @import("noise.zig");
 const poisson = @import("poisson.zig");
 const Ground = @import("ground.zig").Ground;
+const site = @import("reserve.zig");
 const density = @import("density.zig");
 
 /// The kinds this generator places. Files name them (the index file's kind list) instead of numbering a shared enum.
@@ -17,8 +18,10 @@ pub const Kind = enum(u8) {
     fern,
     stump,
     beech,
+    birch,
+    pasture_oak,
     pub fn isTree(kind: Kind) bool {
-        return kind == .broadleaf or kind == .conifer or kind == .beech;
+        return kind == .broadleaf or kind == .conifer or kind == .beech or kind == .birch or kind == .pasture_oak;
     }
 };
 pub const kind_count = std.enums.values(Kind).len;
@@ -37,6 +40,8 @@ pub const Rule = struct {
 };
 
 pub const rules = std.enums.EnumArray(Kind, Rule).init(.{
+    .birch = .{ .radius = 3.2, .max_slope = 0.577, .water = 1.5 },
+    .pasture_oak = .{ .radius = 9, .max_slope = 0.577, .water = 1.5 },
     .beech = .{ .radius = 3.2, .max_slope = 0.577, .water = 1.5 },
     .broadleaf = .{ .radius = 3.2, .max_slope = 0.577, .water = 1.5 }, // 30 degrees
     .conifer = .{ .radius = 3.2, .max_slope = 0.700, .water = 1.5 }, // 35 degrees
@@ -91,9 +96,11 @@ pub const World = struct {
     maps: Maps,
     trees: usize,
     mixed: bool = false,
+    reference: bool = false,
 
     fn allowed(w: World, kind: Kind, x: f32, z: f32) bool {
         const r = rules.get(kind);
+        if (w.reference and site.reserved(x, z, kind.isTree())) return false;
         if (density.path(w.size, w.seed, x, z) > 0.2) return false;
         return w.ground.slope(x, z) <= r.max_slope and w.water.edge(x, z) >= r.water;
     }
@@ -133,7 +140,32 @@ pub fn place(gpa: std.mem.Allocator, w: World) !Placed {
         }
     }.f);
     defer trees.deinit(gpa);
-    const stats = try selectTrees(gpa, w, trees, &kinds, &instances);
+    var natural = w;
+    if (w.reference) {
+        if (w.trees <= site.oaks.len) return error.BadTreeCount;
+        natural.trees -= site.oaks.len;
+    }
+    const stats = try selectTrees(gpa, natural, trees, &kinds, &instances);
+    if (w.reference) for (site.oaks, 0..) |oak, j| {
+        // The two-metre terrain grid has occasional steep triangles. Find
+        // the nearest suitable footing inside the tree's reserved clearing.
+        const rule = rules.get(.pasture_oak);
+        var pos = [2]f32{ oak.x, oak.z };
+        var best: f32 = std.math.inf(f32);
+        for (0..9) |a| for (0..9) |b| {
+            const dx = @as(f32, @floatFromInt(a)) - 4;
+            const dz = @as(f32, @floatFromInt(b)) - 4;
+            const d2 = dx * dx + dz * dz;
+            const x = oak.x + dx;
+            const z = oak.z + dz;
+            if (d2 >= best or d2 > 16 or w.ground.slope(x, z) > rule.max_slope or w.water.edge(x, z) < rule.water or density.path(w.size, w.seed, x, z) > 0.2) continue;
+            best = d2;
+            pos = .{ x, z };
+        };
+        if (!std.math.isFinite(best)) return error.NoPastureOakSite;
+        try kinds.append(gpa, .pasture_oak);
+        try instances.append(gpa, instance(w, pos, noise.mix(@intCast(j + 77)), oak.scale, 0.02));
+    };
 
     const shrubs = try poisson.sample(gpa, -w.size / 2, w.size, 4, shrub_candidates, w.seed +% 2, Avoid{ .w = w, .trees = trees }, struct {
         fn f(c: Avoid, h: u32, x: f32, z: f32) f32 {
@@ -172,6 +204,12 @@ fn thin(gpa: std.mem.Allocator, w: World, layer: poisson.Layer, kind: Kind, gain
             const u = noise.unit(noise.mix(h +% 91));
             const forest = w.maps.at(.broadleaf, p[0], p[1]) + w.maps.at(.conifer, p[0], p[1]);
             const bank = w.water.edge(p[0], p[1]) < 12;
+            if (w.reference and site.weight(p[0], p[1]) > 0.5 and !bank and forest > 0.2 and u > 0.34) {
+                const size = if (u < 0.77) 0.24 + 0.44 * noise.unit(h) else shrubScale(h);
+                try kinds.append(gpa, .shrub);
+                try list.append(gpa, instance(w, p.*, h, size, 0.06));
+                continue;
+            }
             const detail: Kind = if (u < 0.07 and forest > 0.2) .stump else if (u < @as(f32, if (bank) 0.65 else 0.28)) .fern else .shrub;
             if (detail != .shrub) {
                 try kinds.append(gpa, detail);
@@ -249,6 +287,11 @@ fn selectTrees(gpa: std.mem.Allocator, w: World, trees: poisson.Layer, kinds: *s
         var kind: Kind = if (noise.unit(noise.mix(h +% 78)) * (b + c) < c) .conifer else .broadleaf;
         // Broadleaf trees give way to conifers on ground too steep for them.
         if (kind == .broadleaf and w.ground.slope(p[0], p[1]) > rules.get(.broadleaf).max_slope) kind = .conifer;
+        if (kind == .broadleaf and w.reference) {
+            const weight = site.weight(p[0], p[1]);
+            const grove = if (weight == 0) 0 else noise.smoothstep(-0.3, 0.36, noise.fbm(p[0] / 40, p[1] / 37, 318, 3, 0.5));
+            if (noise.unit(noise.mix(h +% 27)) < (0.06 + 0.29 * grove) * weight) kind = .birch;
+        }
         if (kind == .broadleaf and w.mixed and isBeech(p, h, w.seed)) kind = .beech;
         try kinds.append(gpa, kind);
         // Conifers grow straighter.

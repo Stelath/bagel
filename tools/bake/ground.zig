@@ -1,10 +1,10 @@
-//! `bake-ground [--max-texture-size N] [--mean R,G,B] <metres> <base colour> <normal> <roughness> <height> <output> [depfile]`:
+//! `bake-ground [--normal gl|dx] [--max-texture-size N] [--mean R,G,B] <metres> <base colour> <normal> <roughness> <height> <output> [depfile]`:
 //! bakes one ground set, the textures of one layer of a world's terrain, into the baked mesh format
 //! (src/render/baked.zig) through the mesh bake, so it shares its encoders, mip chains and limits. The set is a mesh
 //! of one tile: a square `metres` a side on y = 0 with texture coordinates 0 to 1, whose one material is the set:
 //! base colour (sRGB BC7) with the height in its alpha, normal map (BC5), and roughness in the green of its
 //! metallic-roughness texture (linear BC7), metallic 0. The four images are PNG or JPEG, square and the same
-//! size; the normal map's green points up the image (glTF's convention), the roughness and height are greyscale
+//! size; the normal map's green points up the image (glTF's convention) unless --normal dx, the roughness and height are greyscale
 //! (their red is read), higher height is higher ground. `--mean` scales the base colour, each channel in linear,
 //! so that its mean is that linear colour, the colour the layer's far ground takes.
 
@@ -14,7 +14,7 @@ const bake = @import("bake.zig");
 const png = @import("png.zig");
 const jpeg = @import("jpeg.zig");
 
-const usage = "usage: bake-ground [--max-texture-size N] [--mean R,G,B] <metres> <base colour> <normal> <roughness> <height> <output> [depfile]\n";
+const usage = "usage: bake-ground [--normal gl|dx] [--max-texture-size N] [--mean R,G,B] <metres> <base colour> <normal> <roughness> <height> <output> [depfile]\n";
 
 /// One set as the bake takes it: the tile and its three textures.
 pub const Set = struct {
@@ -93,11 +93,18 @@ pub fn main(init: std.process.Init) !u8 {
     var args = (try init.minimal.args.toSlice(arena))[1..];
     var max_texture_size: u32 = bake.default_max_texture_size;
     var mean: ?[3]f32 = null;
+    var directx = false;
     while (args.len >= 2 and std.mem.startsWith(u8, args[0], "--")) : (args = args[2..]) {
         if (std.mem.eql(u8, args[0], "--max-texture-size")) {
             max_texture_size = std.fmt.parseInt(u32, args[1], 10) catch 0;
             if (max_texture_size == 0) {
                 std.debug.print("bake-ground: --max-texture-size {s}: not a whole number above 0\n", .{args[1]});
+                return 2;
+            }
+        } else if (std.mem.eql(u8, args[0], "--normal")) {
+            directx = std.mem.eql(u8, args[1], "dx");
+            if (!directx and !std.mem.eql(u8, args[1], "gl")) {
+                std.debug.print(usage, .{});
                 return 2;
             }
         } else if (std.mem.eql(u8, args[0], "--mean")) {
@@ -127,6 +134,7 @@ pub fn main(init: std.process.Init) !u8 {
             return 1;
         };
     }
+    if (directx) flipNormalY(images[1].pixels);
     const set = Set.init(images, metres, mean) catch |err| {
         std.debug.print("bake-ground: {s} metres, images {d}x{d}, {d}x{d}, {d}x{d}, {d}x{d}: {t}\n", .{ args[0], images[0].width, images[0].height, images[1].width, images[1].height, images[2].width, images[2].height, images[3].width, images[3].height, err });
         return 1;
@@ -223,4 +231,15 @@ test "--mean scales the base colour to that mean in linear" {
         try testing.expectApproxEqAbs(w, sum / (side * side), 0.003);
     }
     try testing.expectError(error.GroundMeanInvalid, Set.init(images, 1, .{ -1, 0, 0 }));
+}
+
+fn flipNormalY(rgba: []u8) void {
+    var i: usize = 1;
+    while (i < rgba.len) : (i += 4) rgba[i] = 255 - rgba[i];
+}
+
+test "DirectX ground normals invert just green" {
+    var pixels = [_]u8{ 12, 0, 100, 35, 255, 223, 191, 255 };
+    flipNormalY(&pixels);
+    try std.testing.expectEqualSlices(u8, &.{ 12, 255, 100, 35, 255, 32, 191, 255 }, &pixels);
 }

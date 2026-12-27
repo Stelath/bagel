@@ -71,7 +71,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("output", type=Path, help="New directory for this build and asset set")
-    parser.add_argument("--quality", choices=["auto", "balanced", "fast", "native"], default="auto")
+    parser.add_argument("--quality", choices=["auto", "balanced", "fast", "native", "high"], default="auto")
     parser.add_argument("--scale", type=float, help="Override internal render scale for timings and captures")
     parser.add_argument("--runs", type=int, default=3, help="Zero for captures alone")
     parser.add_argument("--sizes", nargs="+", default=["1920x1080", "3024x1964"])

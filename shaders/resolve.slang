@@ -79,7 +79,7 @@ float3 voxel(uint splat) {
     uint record = l.first + local % l.count;
     float3 world = voxelCentre(l, inst, voxels[view.far_positions + record / 4][record % 4]);
     // By instance and record, not by splat: culling renumbers the splats.
-    return shadeVoxel(voxels[FAR_RECORDS + record], record + index * 7919u, inst.rotation, world, view.eye.xyz);
+    return shadeVoxel(voxels[FAR_RECORDS + record], record + index * 7919u, inst.rotation, world, view.eye.xyz, float4(inst.position, inst.scale));
 }
 
 [shader("vertex")]
@@ -122,7 +122,9 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     // Counter-clockwise faces are front faces; seen from behind, the face's normal points away from the eye.
     bool back = dot(cross(w[1] - w[0], w[2] - w[0]), view.eye.xyz - world) < 0;
     Surface s = materialSurface(m, world, normal, back, uv_at, uv_dx, uv_dy, p_dx, p_dy, b0, b1, b2, b3, n0, n1, n2, n3, r0, r1, r2, r3, material_sampler);
+    if (s.foliage) s.base_color *= leafTint(inst.position);
     // Cached shadow maps contain the unbent geometry.
     if (view.wind.field.y > 0) s.position = b.at.x * rest[0] + b.at.y * rest[1] + b.at.z * rest[2];
-    return float4(shade(s, view.eye.xyz), 1);
+    float crown = s.foliage ? crownExposure(s.position, float4(inst.position, inst.scale)) : 1;
+    return float4(shade(s, view.eye.xyz, 1, 1, crown), 1);
 }

@@ -113,6 +113,11 @@ pub const Taa = struct {
         return .{ @max(1, @as(u32, @intFromFloat(@round(@as(f32, @floatFromInt(out[0])) * s)))), @max(1, @as(u32, @intFromFloat(@round(@as(f32, @floatFromInt(out[1])) * s)))) };
     }
 
+    pub fn jitter(self: *const Taa) [2]f32 {
+        if (!self.on) return .{ 0, 0 };
+        return self.fixed orelse offsets[self.index % offsets.len];
+    }
+
     /// What this frame draws with, for `view` of a surface of `out` pixels: its error counted in the scene's pixels,
     /// its projection and rays jittered.
     pub fn frameView(self: *const Taa, view: View, out: [2]u32) View {
@@ -120,7 +125,7 @@ pub const Taa = struct {
         const size = self.sceneSize(out);
         var v = view;
         v.lod.proj_px *= @as(f32, @floatFromInt(size[1])) / @as(f32, @floatFromInt(out[1]));
-        return jittered(v, size, self.fixed orelse offsets[self.index % offsets.len]);
+        return jittered(v, size, self.jitter());
     }
 
     /// The view's dither and hash salt for this frame.
@@ -142,7 +147,7 @@ pub const Taa = struct {
         const near = view.lod.near;
         // (ndc x, ndc y, depth, 1) to the point's position times its depth: eye * depth + near * ray, w the depth.
         const from_screen: math.Mat4 = .{ vec4(r[0] * splat(near), 0), vec4(r[1] * splat(near), 0), vec4(view.lod.eye, 1), vec4(r[2] * splat(near), 0) };
-        const o = self.fixed orelse offsets[self.index % offsets.len];
+        const o = self.jitter();
         d.writeBuffer(self.uniform, 0, std.mem.asBytes(&shared.Taa{
             .reproject = @bitCast(math.mul(self.last orelse view.unjittered, from_screen)),
             .jitter = o,

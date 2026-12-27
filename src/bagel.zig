@@ -118,6 +118,10 @@ pub const GroundLayer = struct {
     blades: ?Blades = null,
     /// Optional density of flowering tips, sampled independently of ground coverage.
     flowers: ?[]const u8 = null,
+    /// Local height range in metres for parallax mapping. Zero uses the unshifted maps.
+    relief: f32 = 0,
+    /// Suppress grass where this material covers the surface.
+    excludes_grass: bool = false,
 };
 
 pub const Blades = @import("render/grass.zig").Blades;
@@ -154,7 +158,7 @@ pub const WorldDrawing = struct {
     water: ?WorldWater = null,
 };
 
-pub const Quality = enum { auto, native, balanced, fast };
+pub const Quality = enum { auto, native, high, balanced, fast };
 
 /// Engine state handed to the game's `init` and `update`. An entry point runs
 /// `App.init`, `game.init` once, then `game.update` and `App.render` each frame.
@@ -165,25 +169,41 @@ pub const App = struct {
         taa.scale = switch (quality) {
             .auto => null,
             .native => 1,
+            .high => 2.0 / 3.0,
             .balanced => 0.85,
             .fast => 2.0 / 3.0,
         };
+        const far = &self.renderer.far;
+        if (far.switch_px > 0) far.switch_px = switch (quality) {
+            .high => 50,
+            else => 32,
+        };
+        far.voxel_limit_px = if (quality == .high) 3 else 2;
+        self.renderer.gi.bounce_stride = switch (quality) {
+            .high, .fast => 4,
+            .balanced => 3,
+            else => 2,
+        };
         self.error_px = switch (quality) {
+            .high => 1.5,
             .fast => 2,
             .balanced => 1.15,
             else => 1,
         };
         if (self.renderer.terrain) |*t| t.selection.range_scale = switch (quality) {
+            .high => 0.82,
             .fast => 0.62,
             .balanced => 0.82,
             else => 1,
         };
         if (self.renderer.canopy != null) self.renderer.far.handover = self.renderer.canopy_start * @as(f32, switch (quality) {
+            .high => 0.5,
             .fast => 0.68,
             .balanced => 0.85,
             else => 1,
         });
         if (self.renderer.grass) |*g| g.range_scale = switch (quality) {
+            .high => 1.15,
             .fast => 0.75,
             .balanced => 0.9,
             else => 1,
@@ -299,7 +319,7 @@ pub const App = struct {
         };
         for (layers, blobs, d.ground) |*l, *blob, g| {
             blob.* = try files.loadGround(self.io, self.allocator, g.set);
-            l.* = .{ .set = baked.read(blob.*) catch unreachable, .blades = g.blades, .weights = w.readMap(self.allocator, g.map) catch |err| {
+            l.* = .{ .set = baked.read(blob.*) catch unreachable, .blades = g.blades, .relief = g.relief, .excludes_grass = g.excludes_grass, .weights = w.readMap(self.allocator, g.map) catch |err| {
                 files.free(self.allocator, blob.*);
                 return err;
             } };

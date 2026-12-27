@@ -25,6 +25,7 @@ struct VsOut {
     float2 uv : TEXCOORD;
     nointerpolation uint material : MATERIAL;
     nointerpolation uint dither : DITHER;
+    nointerpolation float4 origin : ORIGIN;
 };
 
 [shader("vertex")]
@@ -34,6 +35,7 @@ VsOut vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     o.world = 0;
     o.normal = float3(0, 1, 0);
     o.uv = 0;
+    o.origin = 0;
     Pair p = draws[list.index * view.stride + (list.top != 0 ? view.stride - 1 - iid : iid)];
     Cluster cl = clusters[p.cluster & CLUSTER_MASK];
     o.material = materialIndex(cl);
@@ -41,6 +43,7 @@ VsOut vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     if (vid >= triangleCount(cl) * 3) return o;
     Instance inst = instances[p.instance];
     Vertex v = vertices[indices[cl.index_offset + vid]];
+    o.origin = float4(inst.position, inst.scale);
     o.world = inst.position + rotate(inst.rotation, v.position) * inst.scale;
     o.position = mul(view.view_proj, float4(o.world, 1.0));
     o.normal = rotate(inst.rotation, v.normal);
@@ -57,7 +60,9 @@ float4 fs_main(VsOut input, bool front : SV_IsFrontFace) : SV_Target {
     if (materialTexel(m.base_color_texture, 1, b0, b1, b2, b3, material_sampler, input.uv, uv_dx, uv_dy).a * m.base_color_factor.a < m.alpha_cutoff) discard;
     Surface s = materialSurface(m, input.world, input.normal, !front, input.uv, uv_dx, uv_dy, ddx(input.world), ddy(input.world),
                                 b0, b1, b2, b3, n0, n1, n2, n3, r0, r1, r2, r3, material_sampler);
-    return float4(shade(s, view.eye.xyz), 1);
+    if (s.foliage) s.base_color *= leafTint(input.origin.xyz);
+    float crown = s.foliage ? crownExposure(s.position, input.origin) : 1;
+    return float4(shade(s, view.eye.xyz, 1, 1, crown), 1);
 }
 
 [shader("vertex")]

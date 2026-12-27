@@ -70,12 +70,21 @@ void growth(float2 xz, out float q[8]) {
     float2 f = clamp((xz - terrain.origin) / terrain.map_spacing, 0, float(terrain.map_texels - 1));
     int2 i = min(int2(f), int2(int(terrain.map_texels) - 2));
     float2 c = f - float2(i);
+    float excluded = 0;
     for (uint l = 0; l < 8; l++) {
         q[l] = 0;
-        if (l >= grass.layer_count || grass.layers[l].far.a == 0) continue;
+        if (l >= grass.layer_count || (grass.layers[l].far.a == 0 && grass.layers[l].flowers.z == 0)) continue;
         float top = lerp(texelWeight(i, l), texelWeight(i + int2(1, 0), l), c.x);
         float bottom = lerp(texelWeight(i + int2(0, 1), l), texelWeight(i + int2(1, 1), l), c.x);
-        q[l] = saturate((lerp(top, bottom, c.y) - WEIGHT_FROM) / (WEIGHT_TO - WEIGHT_FROM)) * grass.layers[l].far.a;
+        float w = lerp(top, bottom, c.y);
+        excluded += w * grass.layers[l].flowers.z;
+        q[l] = saturate((w - WEIGHT_FROM) / (WEIGHT_TO - WEIGHT_FROM)) * grass.layers[l].far.a;
+    }
+    // Use the same bilinear weight field as the terrain. Keep the irregular
+    // transition within the soil side of the material boundary.
+    if (excluded > 0) {
+        float cover = 1 - smoothstep(0.0, 0.44, bareCover(xz, excluded));
+        for (uint l = 0; l < 8; l++) q[l] *= cover;
     }
 }
 
@@ -168,16 +177,17 @@ void cs_main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
                 if (plane != 0) {
                     // Avoid sparse, tall stalks in the transition to bare stone.
                     grow = smoothstep(0.0, 0.42, total / grass.layers[layer].far.a);
-                    height *= grow;
+                    float patch = valueNoise(xz * float2(0.32,0.21), 1024, 72);
+                    height *= grow * lerp(0.55, 1.0, smoothstep(0.17,0.79,patch));
                     float form = hash01(uint2(i, seed), 81);
                     variant = form < 0.16 ? 1 : 0;
                     if (form < 0.10) {
                         float2 atMap = (xz - terrain.origin) / terrain.map_spacing;
                         int2 texel = int2(clamp(floor(atMap + 0.5), 0, float(terrain.map_texels - 1)));
-                        float field = sqrt(ground_weights.Load(int4(texel, plane, 0)).r);
+                        float field = ground_weights.Load(int4(texel, plane, 0)).r;
                         if (form < field * 0.10 * smoothstep(0.2, 0.65, hash01(uint2(int2(floor(xz / 1.6))), 41))) variant = 2;
                     }
-                    if (variant == 2) height *= 1.35;
+                    if (variant == 2) height *= 1.52;
                     if (variant == 1) height *= 0.7;
                 }
                 float2 away = xz - centre;
@@ -196,7 +206,10 @@ void cs_main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
                     angle = hash01(uint2(i, seed), 32) * (2 * PI);
                     float patch = hash01(key, 33);
                     height *= smoothstep(0.40, 0.78, patch) * (1 - smoothstep(10, 22, d));
-                    if (root.y <= t.bank.x) height = 0;
+                    // Snapping to a clump can move a root across the material edge.
+                    float atStem[8];
+                    growth(stem, atStem);
+                    if (root.y <= t.bank.x || atStem[layer] <= 0) height = 0;
                 }
                 float width = 0.016 * max(d, grass.near) / grass.near / grassKept(grass, d);
                 keep = height > 0.004 && sphereInFrustum(root + float3(0, 0.5 * height, 0), height + width);

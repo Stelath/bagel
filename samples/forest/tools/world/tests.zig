@@ -21,6 +21,7 @@ test {
     _ = regions;
     _ = @import("density.zig");
     _ = @import("cover.zig");
+    _ = @import("reserve.zig");
     _ = @import("canopy.zig");
 }
 
@@ -29,7 +30,7 @@ const size = 1024;
 /// SHA-256 over every output of the 1024 m world for seed 1 (see world.Written). Both Debug and
 /// ReleaseFast run this test, so a match here means every mode and thread count writes the same bytes.
 /// It changes whenever the generator does: print the new one with `zig build world -Dworld-size=1024`.
-const expected = "24591a203ba65eb80ff9174d316df0fb5f47c047b3d5639e4bd5459fca14451d";
+const expected = "d40a3b4f1660a0cda512d9321f6af16bc3dc5e567a883dfb0473df2a38fbcad6";
 
 test "same seed, same bytes, for 1, 3 and 10 threads" {
     const gpa = testing.allocator;

@@ -27,6 +27,7 @@ pub const Targets = struct {
 
 /// What the maps are made from, all on the density grid.
 pub const Inputs = struct {
+    reference: bool = false,
     m: usize,
     spacing: f32,
     seed: u32,
@@ -213,6 +214,31 @@ fn densityAt(in: Inputs, x: usize, z: usize, forest_score: f32, conifer_score: f
     out[@backingInt(Kind.rock)] = rock;
     out[@backingInt(Kind.grass)] = meadow * (0.55 + 0.45 * moist);
     out[@backingInt(Kind.flowers)] = meadow * flowers * (1 - 0.6 * moist) * (1 - noise.smoothstep(0.2, 0.35, s));
+    if (in.reference) {
+        const site = @import("reserve.zig");
+        const half = @as(f32, @floatFromInt(in.m)) * in.spacing / 2;
+        const w = site.weight(wx - half, wz - half);
+        const rim = site.rimWeight(wx - half, wz - half);
+        if (rim > 0 and w < 1) {
+            const clear = noise.smoothstep(0.19, 0.46, noise.fbm(wx / 190, wz / 135, 317, 3, 0.5));
+            const woodland = (1 - clear) * (1 - noise.smoothstep(0.48, 0.71, s));
+            const high = [kinds.len]f32{ woodland, 0, 0.04 * woodland, rock, 1 - woodland, 0.25 * clear };
+            for (&out, high) |*v, value| v.* = std.math.lerp(v.*, value, rim);
+        }
+        if (w > 0) {
+            const c = site.cover(wx - half, wz - half, water);
+            // Occasional small shrubs and stones where the footpath meets the sward.
+            const verge = path(2 * half, in.seed, wx - half, wz - half);
+            const edge = 4 * verge * (1 - verge);
+            const desired = [kinds.len]f32{ c.wood, 0, c.shrub + 0.32 * edge, c.rock + 0.17 * edge, c.grass, c.flowers };
+            for (&out, desired) |*v, value| v.* = std.math.lerp(v.*, value, w);
+        }
+        const pasture = site.pasture(wx - half, wz - half) * noise.smoothstep(2, 9, water);
+        if (pasture > 0) {
+            const field = [kinds.len]f32{ 0, 0, 0.004 + 0.28 * (1 - pasture), 0.0006, 1, 0.18 + 0.48 * drifts };
+            for (&out, field) |*v, value| v.* = std.math.lerp(v.*, value, pasture);
+        }
+    }
     const dry = noise.smoothstep(0, 0.3, water);
     for (&out) |*v| v.* = std.math.clamp(v.*, 0, 1) * dry;
     return out;
