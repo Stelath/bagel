@@ -81,7 +81,8 @@ fn about(spin: V, t: f32) math.Quat {
 pub fn orbit(s: *Stage) !void {
     s.turns = &.{};
     s.keys = &.{.{ .pitch = -24.33, .roll = 156.5 }};
-    s.sun(18, -0.5, .clear);
+    // Behind the hull to the end of the hold.
+    s.sun(19.2, -0.5, .clear);
     s.environment.exposure = 13.61;
     // Sea haze, and the high haze of a quiet year.
     const air = &s.environment.atmosphere;
