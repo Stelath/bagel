@@ -170,6 +170,10 @@ static const float SHARE_STOPS = 0.3;
 /// Pixels about a texel, and places in them, its light is smoothed over.
 static const float SMOOTH_REACH = 120;
 static const uint SMOOTH_TAPS = open_air ? 16 : 32;
+/// Texels across right about one whose light `fs_smooth` believes over that far and wide, where the two differ by this many
+/// times what chance alone would do, squared: texels share rays, so they err together.
+static const int BESIDE = 5;
+static const float DOUBT = 6;
 /// Lines along which `unfolded` looks.
 static const uint FOLD_LINES = 2;
 /// Where a ray that met nothing landed.
@@ -273,12 +277,20 @@ float3 aboutLight(float3 at, float3 n, float2 u) {
 
 /// Set where `history` is the light as laid out for shading (`fs_finish`), not as gathered.
 static bool for_gloss = false;
+/// Light between surfaces that stand close together is dimmer than the cells about rooms or the clipmap can tell, so from
+/// where a ray lands it goes on, this many times at most: indoors until it has come this far, in metres, to where the cells
+/// know the light.
+static const uint GOES_ON = 12;
+static const float HEMMED = 1;
+/// shortcut: what mirrors sharper than this, as `spread`, shows each ray's grain, so there the coarse light has to do; let it
+/// go on too once such mirrors are filtered.
+static const float SMOOTHED = 0.1;
 /// Rays to the sun from where one lands: more for what no history averages.
 static uint sun_rays = 1;
 
 /// The radiance that comes along unit `d` to `from`, and where from. What the last picture showed is as bright as it was
-/// there; elsewhere it answers the sun, if another ray finds that, and the light the cells keep there, which holds every
-/// further bounce. `spread` as for `nearest`.
+/// there; elsewhere it answers the sun, if another ray finds that, and what comes there from other surfaces (`GOES_ON`).
+/// `spread` as for `nearest`.
 float3 lightAlong(float3 from, float past, float3 d, float spread, float3 u, out float3 at, out float3 facing) {
     float3 light = lightMet(from, past, d, spread, u, at, facing);
     Kept kept;
@@ -312,22 +324,58 @@ float3 lightMet(float3 from, float past, float3 d, float spread, float3 u, out f
         }
     }
     float3 sun = sunLight(params);
-    float faces = dot(hit.n, sky.sun_direction.xyz);
-    float3 lit = faces > 0 ? faces : -faces * hit.through;
-    if (any(lit * sun > 0)) {
-        uint seen = 0;
-        for (uint i = 0; i < sun_rays; i++) seen += sunReaches(at, faces > 0 ? hit.n : -hit.n, frac(u.yz + r2(i))) ? 1 : 0;
-        lit *= seen == 0 ? 0 : float(seen) / float(sun_rays) * (open_air ? 1 : paneLight(kept, at, sky.sun_direction.xyz, RAY_FAR));
+    float3 got = 0, keep = 1, on = at;
+    uint seed = asuint(u.x) ^ asuint(u.y) >> 3 ^ asuint(u.z) << 7;
+    chance(seed);
+    uint onward = spread < SMOOTHED ? 0 : GOES_ON;
+    for (uint b = 0;; b++) {
+        float faces = dot(hit.n, sky.sun_direction.xyz);
+        float3 lit = faces > 0 ? faces : -faces * hit.through;
+        if (any(lit * sun > 0)) {
+            uint seen = 0;
+            for (uint i = 0; i < sun_rays; i++) seen += sunReaches(on, faces > 0 ? hit.n : -hit.n, frac(u.yz + r2(i + b))) ? 1 : 0;
+            lit *= seen == 0 ? 0 : float(seen) / float(sun_rays) * (open_air ? 1 : paneLight(kept, on, sky.sun_direction.xyz, RAY_FAR));
+        }
+        got += keep * (hit.sent + hit.albedo * lit * sun / PI);
+        keep *= hit.albedo;
+        if (b == onward) break;
+        if (!open_air && !hit.fine && hit.t > HEMMED) {
+            float3 off = on + 0.002 * hit.n;
+            float4 known = roomSide(rooms, off) == 0 ? float4(openIrradiance(params, hit.n), 1) : roomLightMet(kept, rooms, off, hit.n, float3(chance(seed), chance(seed), chance(seed)));
+            if (known.w > 0) return got + keep * known.rgb / PI;
+        }
+        // The less it still carries, the fewer go on, and those stand for the others.
+        float goes = saturate(max(keep.r, max(keep.g, keep.b)));
+        if (chance(seed) >= goes) return got;
+        keep /= goes;
+        float3 side = hit.n;
+        if (any(hit.through > 0)) {
+            bool other = chance(seed) < 0.5;
+            keep *= 2 * (other ? hit.through : 1);
+            if (other) side = -side;
+        }
+        float3 t, v;
+        basis(side, t, v);
+        float r = chance(seed), s, c;
+        sincos(2 * PI * chance(seed), s, c);
+        d = normalize(sqrt(r) * (t * c + v * s) + sqrt(1 - r) * side);
+        from = on + 0.002 * side;
+        hit = nearest(w, from, d, 0, RAY_FAR, spread);
+        if (hit.within && open_air) hit = nearest(w, from, d, hit.t + 0.001, RAY_FAR, spread);
+        if (!open_air) keep *= paneLight(kept, from, d, hit.t < 0 ? SKY_FAR : hit.t);
+        if (hit.t < 0) return got + keep * (!open_air ? openRadiance(params, d) : farLight(from + RAY_FAR * d, d, 0.1, params.cell.x));
+        if (hit.within) return got;
+        on = from + d * hit.t;
     }
     // The uniform is asked though it is always so in the open build: with what follows left out, NVIDIA's compiler makes these
     // rays a third slower.
     if (hit.fine || (open_air && params.cell.z != 0)) {
         // Too fine for the cells about rooms, or none there. A wide cone to one side of it stands for all that lies about.
         bool other = hit.fine && u.x < 0.5;
-        float3 about = aboutLight(at, other ? -hit.n : hit.n, u.yz);
-        return hit.sent + hit.albedo * (lit * sun / PI + (hit.fine ? 2 * (other ? hit.through : 1) : 1) * about);
+        float3 about = aboutLight(on, other ? -hit.n : hit.n, u.yz);
+        return got + keep * (hit.fine ? 2 * (other ? hit.through : 1) : 1) * about;
     }
-    float3 off = at + 0.002 * hit.n;
+    float3 off = on + 0.002 * hit.n;
     float3 back = normalize(view.eye.xyz - from);
     float3 turned = hit.n;
     // Between a coat and the wall it hangs on there is no room for a cell: one turned that way is the wall's far side.
@@ -341,12 +389,12 @@ float3 lightMet(float3 from, float past, float3 d, float spread, float3 u, out f
     for (uint i = 0; i < 4 && more.w == 0; i++) {
         u = frac(u.yzx * float3(73, 79, 83) + 0.137);
         float far = 2 * ROOM_SIDES[0] * u.x;
-        more = roomLightMet(kept, rooms, far < hit.t ? at - far * d : from + (far - hit.t) * back, i == 0 ? turned : (hit.t < 2 * ROOM_SIDES[0] ? back : -d), frac(u * 41));
+        more = roomLightMet(kept, rooms, far < hit.t ? on - far * d : from + (far - hit.t) * back, i == 0 ? turned : (hit.t < 2 * ROOM_SIDES[0] ? back : -d), frac(u * 41));
     }
     // Past the cells, as open ground has it; what they do not know among them stays dark, or a room would glow.
     float3 e = more.rgb * more.w;
     if (roomSide(rooms, off) == 0) e = openIrradiance(params, hit.n);
-    return hit.sent + hit.albedo * (e + lit * sun) / PI;
+    return got + keep * e / PI;
 }
 
 /// Which way the triangle `id` that shows at `local` from the eye faces: a strip a pixel wide has no neighbours its depth could
@@ -611,7 +659,8 @@ void cs_rays(uint3 group : SV_GroupID, uint of : SV_GroupIndex) {
         float change = handed(o, p, q);
         float w = now * o.weight * change * float(count);
         sum += w;
-        if (change > 0) total += float(count);
+        // One that brought nothing says so as much as one that did: it counts, though it holds no place to see.
+        if (change > 0 || o.weight <= 0) total += float(count);
         if (chance(seed) * sum < w) {
             h.at = o.at;
             h.facing = o.facing;
@@ -1096,7 +1145,13 @@ float4 fs_gather(float4 position : SV_Position) : SV_Target {
                 float4 stat=moments.Load(int3(clamp(base+offset,int2(0),int2(params.size)-1),0));
                 float agreement=dot(n,decodeNormal(stat.zw));
                 if (round(stat.z*0.25) != surfaceClass(id,foliage)) weight *= 0.12;
-                weight *= lerp(0.18,1.0,smoothstep(0.12,0.88,foliage?abs(agreement):agreement));
+#ifdef RAYS
+                // Nothing of a sill in the sun may come to the wall beside it: `fs_smooth` believes what lies right about a texel.
+                const float least = foliage ? 0.18 : 0;
+#else
+                const float least = 0.18;
+#endif
+                weight *= lerp(least,1.0,smoothstep(0.12,0.88,foliage?abs(agreement):agreement));
                 sum += weight * abs(h.rgb);
                 left += weight * shareIn(h.rgb);
                 confidence += weight;
@@ -1221,6 +1276,7 @@ struct Clean {
     float alike; // the light about the texel, which its own is held against too: one ray's find must not stand out as a speck
     float3 sum;
     float3 left; // for `foldShare`
+    float square; // of the light, for `mean`
     float total;
 
     float2 half_step() { return float2(params.at) + 0.5; }
@@ -1240,7 +1296,14 @@ struct Clean {
         light = abs(light);
         sum += w * light;
         left += w * float3(open, open * open, open * luminance(light));
+        square += w * dot(light, light);
         total += w;
+    }
+
+    /// Their mean, and in w how far off it chance may have put it, squared; of one alone nothing is known.
+    float4 mean() {
+        float3 m = sum / total;
+        return float4(m, max(square / total - dot(m, m), 0.0025 * dot(m, m)) / max(total - 1, 1e-3));
     }
 
     [mutating]
@@ -1284,6 +1347,8 @@ float4 fs_smooth(float4 position : SV_Position) : SV_Target {
     if (any(i >= int2(params.size))) discard;
     Clean c = cleaning(i);
     if (c.total == 0) return c.center;
+    Clean beside = c;
+    if (c.center.a > 0) for (int k = 0; k < BESIDE * BESIDE; k++) if (k != BESIDE * BESIDE / 2) beside.take(int2(k % BESIDE, k / BESIDE) - BESIDE / 2, 1);
     // A circle on the surface, not on the screen: a side seen from its edge is a strip, and the rest of it lies along that.
     float dist = abs(c.center.a);
     float4 here = mul(view.view_proj, float4(view.eye.xyz + c.p, 1));
@@ -1302,6 +1367,15 @@ float4 fs_smooth(float4 position : SV_Position) : SV_Target {
     float3 light = c.sum / c.total;
     c.left /= c.total;
     float3 folded = withShare(light, foldShare(c.left, luminance(light)), hash01(uint2(i), 66 + params.frame));
+    float share = shareIn(folded);
+    folded /= 1 - share * (1 - c.left.x);
+    // Far and wide the edge of a shade is lost.
+    if (c.center.a > 0) {
+        float4 own = beside.mean();
+        float clear = 1 / (1 - share * (1 - beside.left.x / beside.total));
+        float3 by = clear * own.rgb - abs(folded);
+        folded *= 1 + by * saturate(1 - DOUBT * clear * clear * own.w / max(dot(by, by), 1e-12)) / max(abs(folded), 1e-6);
+    }
     // A strip too narrow to share with enough others would keep one ray's find as a speck: the light about it, on whatever
     // surface, bounds it.
     float few = 1 - smoothstep(4, 9, c.total);
@@ -1315,7 +1389,7 @@ float4 fs_smooth(float4 position : SV_Position) : SV_Target {
         }
         if (about.y > 0) folded *= lerp(1, min(1, 1.2 * about.x / (about.y * max(luminance(light), 1e-6))), few);
     }
-    return float4(folded / (1 - shareIn(folded) * (1 - c.left.x)), c.center.a);
+    return float4(folded, c.center.a);
 }
 
 /// The share of its sky that what stands within a hand's breadth or two leaves pixel `px`. What that takes of the light
