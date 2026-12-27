@@ -401,10 +401,11 @@ float3 lightMet(float3 from, float past, float3 d, float spread, float3 u, out f
 /// tell by. Where the wind or bones have moved it away from there, `n`, its depth's.
 float3 faceOf(uint id, float3 local, float dist, float3 n) {
     Pair pair = draws[id >> 7];
-    uint first = clusters[pair.cluster & CLUSTER_MASK].index_offset + 3 * (id & 127);
+    Cluster c = clusters[pair.cluster & CLUSTER_MASK];
+    uint first = c.index_offset + 3 * (id & 127);
     Instance i = instances[pair.instance];
-    float3 a = vertices[indices[first]].position;
-    float3 across = cross(vertices[indices[first + 1]].position - a, vertices[indices[first + 2]].position - a);
+    float3 a = standing(c, vertices[indices[first]]).position;
+    float3 across = cross(standing(c, vertices[indices[first + 1]]).position - a, standing(c, vertices[indices[first + 2]]).position - a);
     float square = dot(across, across);
     if (square == 0) return n;
     float3 plane = rotate(i.rotation, across * rsqrt(square));
@@ -696,6 +697,37 @@ StructuredBuffer<uint2> shares;
 RWStructuredBuffer<uint2> sharing; // the same buffer
 StructuredBuffer<Motion> movers; // the instances that have moved since the last frame
 StructuredBuffer<Pane> panes; // of glass (src/render/panes.zig), after all that rays.zig binds
+RWStructuredBuffer<float4> lit_air; // the same buffer as `probes`
+
+/// The volume's light for the fog alone, by rays in place of shaders/irradiance.slang's cones, which let too much of it into a
+/// close wood: what comes to each probe from above and from below, a ray each a frame into what was found before. The first's
+/// fourth number tells how many frames that is, up to 63, and which of the places that share its cell in the buffer it is of.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void cs_air(uint3 id : SV_DispatchThreadID) {
+    int3 world = params.probe_origin.xyz + int3(id.x % PROBE_DIM.x, id.x / PROBE_DIM.x % PROBE_DIM.y, id.x / (PROBE_DIM.x * PROBE_DIM.y));
+    int j = probeIndex(world) + 2;
+    int3 lap = (world - (world & (PROBE_DIM - 1))) / PROBE_DIM & 7;
+    float place = float(64 * (lap.x + 8 * (lap.y + 8 * lap.z)));
+    float age = lit_air[j].w - place;
+    if (params.history == 0 || age < 1 || age > 63) age = 0;
+    uint seed = uint(world.x) * 1973u ^ uint(world.y) * 9277u ^ uint(world.z) * 26699u ^ params.frame * 0x9e3779b9u;
+    chance(seed);
+    float2 turn = float2(hash(uint2(world.xz), uint(world.y) & 255), hash(uint2(world.xz), 256 + (uint(world.y) & 255)));
+    uint many = age < 8 ? 4 : 1;
+    for (uint side = 0; side < 2; side++) {
+        float3 found = 0;
+        for (uint i = 0; i < many; i++) {
+            float2 u = frac(turn + r2(params.frame * many + i));
+            float s, c;
+            sincos(2 * PI * u.y, s, c);
+            float3 d = float3(sqrt(u.x) * c, (side == 0 ? 1 : -1) * sqrt(1 - u.x), sqrt(u.x) * s);
+            float3 at, facing;
+            found += lightAlong((2 * float3(world) + 1) * params.cell.x, 0, d, 0.3, float3(chance(seed), chance(seed), chance(seed)), at, facing);
+        }
+        lit_air[j + side] = float4(lerp(lit_air[j + side].rgb, PI * found / float(many), 1 / (age + 1)), side == 0 ? place + min(age + 1, 63) : 0);
+    }
+}
 
 static const uint PARTNERS = 3;
 
@@ -893,7 +925,7 @@ float3 volumeLight(float3 p, float3 n, bool foliage, float3 fallback) {
         if (!foliage) weight *= smoothstep(-0.34,0.16,dot(n,offset));
         int mid = cellIndex(params,0,sampleAt+offset*params.cell.x);
         if (mid<0 || weight<0.0001) continue;
-        int j = probeIndex(base+o);
+        int j = probeIndex(params.probe_origin.xyz+base+o);
         float4 light = probes[j+face.x]*cosine.x + probes[j+face.y]*cosine.y + probes[j+face.z]*cosine.z;
         weight *= light.a * exp(-grid[mid].a*length(offset)*params.cell.x);
         if (foliage) light.rgb += probes[j+(face.x^1)].rgb*cosine.x + probes[j+(face.y^1)].rgb*cosine.y + probes[j+(face.z^1)].rgb*cosine.z;
@@ -1111,7 +1143,7 @@ float4 fs_gather(float4 position : SV_Position) : SV_Target {
     if (foliage) e += gather(cells, params, p, -n, uint2(px), 13);
     if (params.inverse_world>0 && (id==TERRAIN_ID || isGrass(id)))
         e=lerp(e,groundTransfer(p,n),lerp(0.22,0.56,smoothstep(28,180,length(local))));
-    if (params.probe_origin.w != 0) e=volumeLight(p,n,foliage,e);
+    if (params.probe_origin.w == 1) e=volumeLight(p,n,foliage,e);
 #ifdef ROOMS
     if (fine && !isGrass(id)) {
         float4 about = roomLightAbout(kept, rooms, p);
@@ -1176,7 +1208,7 @@ float4 fs_gather(float4 position : SV_Position) : SV_Target {
                 float3 prev = sum/confidence;
                 float change = abs(log2((1+luminance(e))/(1+luminance(prev))));
                 float keep = (1-blend) * smoothstep(0,0.24,confidence);
-                if (params.probe_origin.w != 0)
+                if (params.probe_origin.w == 1)
                     keep *= 1 - 0.43*smoothstep(0.72,2.4,change);
                 e = lerp(e,prev,keep);
 #ifdef RAYS
@@ -1259,7 +1291,7 @@ float4 fs_filter(float4 position : SV_Position) : SV_Target {
     float3 ray = lastRay(i * int(params.factor) + params.at);
     const int2 taps[4]={int2(1,0),int2(-1,0),int2(0,1),int2(0,-1)};
     // Widen only where the log moments still show noise after reprojection.
-    int rings = params.probe_origin.w!=0 && sigma>0.055 ? 2 : 1;
+    int rings = params.probe_origin.w == 1 && sigma>0.055 ? 2 : 1;
     [loop] for(int k=0;k<4*rings;k++) {
         int2 q=clamp(i+taps[k%4]*(1+k/4),int2(0),int2(params.size)-1);
         float4 light=history.Load(int3(q,0));
@@ -1538,7 +1570,7 @@ bool mirrors(uint id, float3 local, float dist, inout float3 n, out float alpha,
     if (isLeaf(m)) return false;
     Instance i = instances[pair.instance];
     Vertex v[3];
-    for (uint k = 0; k < 3; k++) v[k] = vertices[indices[c.index_offset + 3 * (id & 127) + k]];
+    for (uint k = 0; k < 3; k++) v[k] = standing(c, vertices[indices[c.index_offset + 3 * (id & 127) + k]]);
     float3 across = rotate(i.rotation, v[1].position - v[0].position) * i.scale, up = rotate(i.rotation, v[2].position - v[0].position) * i.scale;
     float3 at = local - (i.position - view.eye.xyz) - rotate(i.rotation, v[0].position) * i.scale;
     float3 plane = cross(across, up);

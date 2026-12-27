@@ -2,9 +2,22 @@
 import shared;
 import sky;
 import shadow;
+import cones;
 
 ConstantBuffer<View> view;
 Texture2D<float> depth;
+ConstantBuffer<Gi> volume;
+StructuredBuffer<float4> probes; // shaders/irradiance.slang, or cs_air in shaders/gi.slang
+
+/// Of the open sky's light, the share that the air at `p` gets between what stands about it: the bounced light's volume
+/// up and down, at one probe near by as `turn` has it. Past the volume's sides as at them; all of it without one.
+float skyIn(float3 p, float turn) {
+    if (volume.probe_origin.w == 0) return 1;
+    float3 at = 0.5 * (p * volume.cell.y - 1) - float3(volume.probe_origin.xyz) + frac(turn * float3(1, 1.61803, 2.61803));
+    int j = probeIndex(volume.probe_origin.xyz + clamp(int3(floor(at)), 0, PROBE_DIM - 1));
+    float3 open = skyIrradiance(float3(0, 1, 0)) + skyIrradiance(float3(0, -1, 0));
+    return min(luminance(probes[j + 2].rgb + probes[j + 3].rgb) / max(luminance(open), 1e-9), 1);
+}
 
 [shader("vertex")]
 float4 vs_main(uint vid : SV_VertexID) : SV_Position {
@@ -26,5 +39,7 @@ float4 fs_main(float4 pos : SV_Position) : SV_Target {
     float obscured = shadowedAir(dir,reach,jitter,shadow.frame==0 ? 12 : 6);
     float cloud = cloudShadow(sky.eye.xyz + dir*(0.5*reach));
     float direct = saturate(cloud/max(0.05,sky.cloud.w));
-    return float4(1-(1-obscured)*direct,reach,0,0);
+    float open = 0;
+    for (int i = 0; i < 6; i++) open += skyIn(sky.eye.xyz + dir * ((i + jitter) * reach / 6), jitter + 0.7549 * i) / 6;
+    return float4(1-(1-obscured)*direct,reach,open,0);
 }

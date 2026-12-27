@@ -171,7 +171,8 @@ pub const Weather = struct {
     cirrus_speed: f32 = 0,
     /// Fog: extinction per metre at `fog_base`, falling by e every `fog_falloff` metres up.
     fog_density: f32 = 0,
-    /// Distance in metres over which sunlight in mist samples the shadow cascades.
+    /// Metres of the fog on the way to the eye whose light is looked up: the sun's in the shadow maps, and the sky's, where there is
+    /// bounced light, by how much of it gets in between what stands there, which goes for the fog behind too. 0 for all of both.
     fog_shadow_range: f32 = 0,
     fog_base: f32 = 0,
     fog_falloff: f32 = 60,
@@ -186,6 +187,11 @@ pub const Weather = struct {
     mist_falloff: f32 = 8,
     /// How wet surfaces are, 0 to 1.
     wetness: f32 = 0,
+    /// The share of open, level ground that grains of fresh snow hide, seen from above, on average: 0.05 is a dusting. They
+    /// lie in patches, the more so the less there is, hide more the flatter one looks, and stay off what is steep. No drifts:
+    /// at most a fifth anywhere.
+    /// shortcut: things drawn as voxels far off stay bare, and so does what rays see; give them its mean for thicker snow.
+    snow: f32 = 0,
     /// Metres a second, and the direction it blows towards in radians from +x towards +z. The clouds drift with it.
     wind_speed: f32 = 0,
     wind_direction: f32 = 0,
@@ -208,9 +214,9 @@ pub const Weather = struct {
         return w;
     }
 
-    /// Whether anything is drawn: clouds, cirrus, fog or wetness.
+    /// Whether anything is drawn: clouds, cirrus, fog, wetness or snow.
     pub fn on(w: Weather) bool {
-        return w.cirrus > 0 or w.cloud_cover > 0 and w.cloud_depth > 0 or w.fog_density > 0 or w.mist_density > 0 or w.wetness > 0;
+        return w.cirrus > 0 or w.cloud_cover > 0 and w.cloud_depth > 0 or w.fog_density > 0 or w.mist_density > 0 or w.wetness > 0 or w.snow > 0;
     }
 
     /// The share of the cloud map's thinnest values over which a cloud's edge fades in: shaders/sky.slang's CLOUD_EDGE.

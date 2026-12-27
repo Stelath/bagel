@@ -67,7 +67,14 @@ pub const Options = struct {
     node: ?[]const u8 = null,
     alpha_masks: []const AlphaMask = &.{},
     made: []const Made = &.{},
+    /// A folder with one of those for every other material, by its name.
+    made_in: ?[]const u8 = null,
+    /// Meshes that several nodes show are baked once and placed (`bake.Input.parts`), where they are worth it.
+    parts: bool = false,
 };
+
+/// A smaller mesh costs less written out at each node than as something to draw by itself.
+const part_triangles = 1024;
 
 /// Textures from code (tools/material) for a material, in place of any it has: color.png, normal.png and roughness.png in
 /// `folder`, and metal.png if there is one. The material keeps its base colour factor and sides, and its alpha test unless
@@ -93,7 +100,7 @@ pub const Model = struct {
 /// in `arena`. On failure `detail` names the extension, file or JSON path at fault, when there is one.
 pub fn load(arena: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, path: []const u8, options: Options, detail: *[]const u8) Error!Model {
     detail.* = path;
-    var r: Reader = .{ .arena = arena, .io = io, .dir = dir, .base = std.fs.path.dirname(path), .made = options.made, .detail = detail, .doc = undefined };
+    var r: Reader = .{ .arena = arena, .io = io, .dir = dir, .base = std.fs.path.dirname(path), .made = options.made, .made_in = options.made_in, .detail = detail, .doc = undefined };
     const bytes = try r.readFile(path);
     var json: []const u8 = bytes;
     var bin: ?[]const u8 = null;
@@ -149,13 +156,14 @@ pub fn load(arena: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, path: []const
         if (world[12] != 0 or world[14] != 0) try r.note("moved: node {s} by ({d:.3}, 0, {d:.3}) to stand at the origin", .{ name, 0 - world[12], 0 - world[14] });
         try r.node(index, mul(trs(.{ -world[12], 0, -world[14] }, .{ 0, 0, 0, 1 }, .{ 1, 1, 1 }), parent));
     } else for (scene.nodes) |n| try r.node(n, identity);
+    try r.build(options.parts);
     if (r.indices.items.len == 0) return error.MalformedGltf;
     for (options.alpha_masks) |mask| try r.alphaMask(mask);
     for (r.materials.items, r.names.items) |m, name| if (m.alpha_cutoff > 0 and m.base_color_factor[3] == 1 and allOpaque(r.textureImage(m.base_color_texture))) {
         try r.note("warning: {s} is alpha-tested, but its base colour is opaque everywhere (give it an alpha mask)", .{name});
     };
     return .{
-        .input = .{ .vertices = r.vertices.items, .indices = r.indices.items, .triangle_materials = r.triangle_materials.items, .materials = r.materials.items, .textures = r.textures.items },
+        .input = .{ .vertices = r.vertices.items, .indices = r.indices.items, .triangle_materials = r.triangle_materials.items, .materials = r.materials.items, .needles = r.needles.items, .textures = r.textures.items, .parts = r.parts.items, .places = r.places.items, .joints = r.joints.items },
         .files = r.files.items,
         .notes = r.notes.keys(),
         .material_names = r.names.items,
@@ -200,6 +208,7 @@ const Reader = struct {
     /// The folder URIs are relative to.
     base: ?[]const u8,
     made: []const Made,
+    made_in: ?[]const u8,
     detail: *[]const u8,
     doc: Document,
     buffers: [][]const u8 = &.{},
@@ -213,6 +222,8 @@ const Reader = struct {
     /// For each of the bake's materials: its name, and the texture coordinates its textures read.
     names: std.ArrayList([]const u8) = .empty,
     uv_maps: std.ArrayList(UvMap) = .empty,
+    /// Those marked `"extras": {"needles": true}`: `bake.Input.needles`.
+    needles: std.ArrayList(bool) = .empty,
     /// The bake's index of each of the file's materials, once read.
     material_of: []?u32 = &.{},
     /// For primitives with no material, glTF's default; added when first needed.
@@ -220,6 +231,11 @@ const Reader = struct {
     files: std.ArrayList([]const u8) = .empty,
     notes: std.StringArrayHashMapUnmanaged(void) = .empty,
     visited: []bool = &.{},
+    /// Every node with a mesh, in the order they were met.
+    shown: std.ArrayList(struct { mesh: u32, world: Mat4 }) = .empty,
+    joints: std.ArrayList(baked.Joints) = .empty,
+    parts: std.ArrayList(bake.Part) = .empty,
+    places: std.ArrayList(baked.Place) = .empty,
     vertices: std.ArrayList(baked.Vertex) = .empty,
     indices: std.ArrayList(u32) = .empty,
     triangle_materials: std.ArrayList(u32) = .empty,
@@ -248,7 +264,7 @@ const Reader = struct {
         const i = index orelse {
             if (r.default_material == null) {
                 r.default_material = @intCast(r.materials.items.len);
-                try r.addMaterial(.{}, "(default)", .{});
+                try r.addMaterial(.{}, "(default)", .{}, false);
             }
             return r.default_material.?;
         };
@@ -263,18 +279,20 @@ const Reader = struct {
         const normal: ?TextureInfo = if (m.normalTexture) |n| .{ .index = n.index, .texCoord = n.texCoord, .extensions = n.extensions } else null;
         // The transform first, so a material it refuses decodes no image.
         const uv = try uvMap(&.{ pbr.baseColorTexture, pbr.metallicRoughnessTexture, normal });
+        const needles = if (m.extras == .object) if (m.extras.object.get("needles")) |x| x == .bool and x.bool else false else false;
         const made = for (r.made) |x| {
-            if (std.mem.eql(u8, x.material, name)) break x;
-        } else null;
-        try r.addMaterial(if (made) |x| try r.madeMaterial(m, name, x.folder) else try r.material(m, name), name, uv);
+            if (std.mem.eql(u8, x.material, name)) break x.folder;
+        } else if (r.made_in) |all| try std.fmt.allocPrint(r.arena, "{s}/{s}", .{ all, name }) else null;
+        try r.addMaterial(if (made) |folder| try r.madeMaterial(m, name, folder) else try r.material(m, name), name, uv, needles);
         r.detail.* = saved;
         return r.material_of[i].?;
     }
 
-    fn addMaterial(r: *Reader, m: baked.Material, name: []const u8, uv: UvMap) Error!void {
+    fn addMaterial(r: *Reader, m: baked.Material, name: []const u8, uv: UvMap, needles: bool) Error!void {
         try r.materials.append(r.arena, m);
         try r.names.append(r.arena, name);
         try r.uv_maps.append(r.arena, uv);
+        try r.needles.append(r.arena, needles);
     }
 
     /// `m` with the textures in `folder`; its own are not read.
@@ -301,6 +319,11 @@ const Reader = struct {
         };
         const made = std.json.parseFromSliceLeaky(baked.Made, r.arena, json, .{}) catch return error.MadeMaterialInvalid;
         out.finish = made.finish;
+        // What is cut out of its texture is lit as a leaf, which has a colour of its own for what it lets through.
+        if (out.alpha_cutoff != 0 and !std.mem.eql(f32, &made.finish.through, &.{ 0, 0, 0 })) {
+            for (&out.through, made.finish.through) |*x, share| x.* = share / baked.Material.usually_through;
+            out.finish.through = @splat(0);
+        }
         return out;
     }
 
@@ -462,12 +485,57 @@ const Reader = struct {
         if (n.mesh) |m| {
             if (m >= r.doc.meshes.len) return error.MalformedGltf;
             if (r.doc.meshes[m].weights != null) return error.MorphTargetsUnsupported;
-            for (r.doc.meshes[m].primitives, 0..) |p, i| {
-                r.detail.* = try std.fmt.allocPrint(r.arena, "meshes[{d}].primitives[{d}]", .{ m, i });
-                try r.primitive(p, world);
-            }
+            try r.shown.append(r.arena, .{ .mesh = m, .world = world });
         }
         for (n.children) |c| try r.node(c, world);
+    }
+
+    /// The geometry of the nodes met: written out where they stand, or with `parts` once for all of a mesh's.
+    fn build(r: *Reader, parts: bool) Error!void {
+        const part_of = try r.arena.alloc(?u32, r.doc.meshes.len);
+        @memset(part_of, null);
+        var once: std.ArrayList(u32) = .empty;
+        if (parts) {
+            const places = try r.arena.alloc(u32, r.doc.meshes.len);
+            @memset(places, 0);
+            for (r.shown.items) |s| if (place(s.world) != null) {
+                places[s.mesh] += 1;
+                if (places[s.mesh] != 2 or r.triangles(s.mesh) < part_triangles) continue;
+                part_of[s.mesh] = @intCast(once.items.len);
+                try once.append(r.arena, s.mesh);
+            };
+        }
+        for (r.shown.items) |s| {
+            if (part_of[s.mesh]) |part| if (place(s.world)) |at| {
+                var p = at;
+                p.part = part;
+                try r.places.append(r.arena, p);
+                continue;
+            };
+            try r.geometry(s.mesh, s.world);
+        }
+        for (once.items) |m| {
+            const first = r.indices.items.len;
+            try r.geometry(m, identity);
+            try r.parts.append(r.arena, .{ .triangles = (r.indices.items.len - first) / 3 });
+        }
+    }
+
+    fn geometry(r: *Reader, mesh: u32, world: Mat4) Error!void {
+        for (r.doc.meshes[mesh].primitives, 0..) |p, i| {
+            r.detail.* = try std.fmt.allocPrint(r.arena, "meshes[{d}].primitives[{d}]", .{ mesh, i });
+            try r.primitive(p, world);
+        }
+    }
+
+    /// As the file says; whether it can be is `primitive`'s to check.
+    fn triangles(r: *Reader, mesh: u32) usize {
+        var n: usize = 0;
+        for (r.doc.meshes[mesh].primitives) |p| {
+            const a = p.indices orelse p.attributes.map.get("POSITION") orelse continue;
+            if (a < r.doc.accessors.len) n += r.doc.accessors[a].count / 3;
+        }
+        return n;
     }
 
     fn primitive(r: *Reader, p: Primitive, world: Mat4) Error!void {
@@ -484,6 +552,8 @@ const Reader = struct {
                 try r.note("ignored: {s} (vertex colours are not drawn)", .{name});
             } else if (std.mem.startsWith(u8, name, "TEXCOORD_")) {
                 try r.note("ignored: {s} (no texture reads it)", .{name});
+            } else if (std.mem.eql(u8, name, "_LEAF") or std.mem.eql(u8, name, "_TWIG") or std.mem.eql(u8, name, "_BOUGH")) {
+                // The feet of what turns in the wind, xyz and then 1 or the limb's length in metres, 0 for none; read below.
             } else if (std.mem.eql(u8, name, "TANGENT")) {
                 try r.note("ignored: TANGENT (normal maps take their frame from screen-space derivatives)", .{});
             } else if (name[0] == '_') {
@@ -501,6 +571,13 @@ const Reader = struct {
         const uvs = if (a.get(texcoord)) |t| try r.accessor(t, 2, &.{ .float, .unsigned_byte, .unsigned_short }) else if (textured) return error.MissingTexCoords else null;
         if (normals.count != positions.count or (uvs != null and uvs.?.count != positions.count)) return error.MalformedGltf;
 
+        var feet: [3]?View = undefined;
+        for (&feet, [_][]const u8{ "_LEAF", "_TWIG", "_BOUGH" }) |*f, name| {
+            f.* = if (a.get(name)) |i| try r.accessor(i, 4, &.{.float}) else null;
+            if (f.* != null and f.*.?.count != positions.count) return error.MalformedGltf;
+        }
+        if (feet[2] != null and r.joints.items.len == 0) try r.joints.appendNTimes(r.arena, .{}, r.vertices.items.len);
+
         const first: u32 = @intCast(r.vertices.items.len);
         const normal_matrix = cofactor(world);
         const mirrored = determinant(world) < 0;
@@ -513,6 +590,17 @@ const Reader = struct {
                 .u = x.map[0] * uv[0] + x.map[2] * uv[1] + x.map[4],
                 .v = x.map[1] * uv[0] + x.map[3] * uv[1] + x.map[5],
             });
+            if (r.joints.items.len == 0 and feet[2] == null) continue;
+            var j: baked.Joints = .{};
+            for (feet, 0..) |given, k| if (given) |f| {
+                const at = f.get(i);
+                const foot = transformPoint(world, at[0..3].*);
+                const long = at[3] * std.math.cbrt(@abs(determinant(world)));
+                if (k == 0) {
+                    if (long > 0) j.leaf = baked.Joints.leafAt(foot);
+                } else (if (k == 1) &j.twig else &j.bough).* = if (long > 0) baked.Joints.limb(foot, long) else baked.Joints.none;
+            };
+            try r.joints.append(r.arena, j);
         }
         const indices = if (p.indices) |i| try r.accessor(i, 1, &.{ .unsigned_byte, .unsigned_short, .unsigned_int }) else null;
         const count = if (indices) |i| i.count else positions.count;
@@ -540,6 +628,7 @@ const Reader = struct {
             1 => "SCALAR",
             2 => "VEC2",
             3 => "VEC3",
+            4 => "VEC4",
             else => unreachable,
         };
         const component = std.enums.fromInt(Component, a.componentType) orelse return error.MalformedGltf;
@@ -681,6 +770,7 @@ const Material = struct {
     alphaMode: enum { OPAQUE, MASK, BLEND } = .OPAQUE,
     alphaCutoff: f32 = 0.5,
     doubleSided: bool = false,
+    extras: std.json.Value = .null,
     extensions: struct { KHR_materials_diffuse_transmission: ?struct { diffuseTransmissionFactor: f32 = 0, diffuseTransmissionColorFactor: [3]f32 = .{ 1, 1, 1 } } = null } = .{},
 };
 
@@ -735,6 +825,28 @@ fn trs(t: [3]f32, q: [4]f32, s: [3]f32) Mat4 {
         2 * (x * z + y * w) * s[2],       2 * (y * z - x * w) * s[2],       (1 - 2 * (x * x + y * y)) * s[2], 0,
         t[0],                             t[1],                             t[2],                             1,
     };
+}
+
+/// `m` as a scale, a turn and a move; null if it mirrors, or stretches one way more than another.
+fn place(m: Mat4) ?baked.Place {
+    const x, const y, const z = .{ column(m, 0), column(m, 1), column(m, 2) };
+    const scale = @sqrt(@reduce(.Add, x * x));
+    const close = 1e-4 * scale * scale;
+    for ([_]V{ y, z }) |c| if (!(@abs(@reduce(.Add, c * c) - scale * scale) < close)) return null;
+    for ([_]V{ x * y, y * z, z * x }) |c| if (!(@abs(@reduce(.Add, c)) < close)) return null;
+    if (!(determinant(m) > 0)) return null;
+    // From the largest of its four parts, which keeps the others exact (Shepperd 1978).
+    const d = [4]f32{ x[0] - y[1] - z[2], y[1] - x[0] - z[2], z[2] - x[0] - y[1], x[0] + y[1] + z[2] };
+    const most = std.mem.findMax(f32, &d);
+    var q: [4]f32 = switch (most) {
+        0 => .{ scale + d[0], x[1] + y[0], z[0] + x[2], y[2] - z[1] },
+        1 => .{ x[1] + y[0], scale + d[1], y[2] + z[1], z[0] - x[2] },
+        2 => .{ z[0] + x[2], y[2] + z[1], scale + d[2], x[1] - y[0] },
+        else => .{ y[2] - z[1], z[0] - x[2], x[1] - y[0], scale + d[3] },
+    };
+    const long = @sqrt(@reduce(.Add, @as(@Vector(4, f32), q) * q));
+    for (&q) |*c| c.* /= long;
+    return .{ .position = m[12..15].*, .scale = scale, .rotation = q, .part = 0 };
 }
 
 fn transformPoint(m: Mat4, p: [3]f32) [3]f32 {
@@ -1060,6 +1172,69 @@ test "one node, in its own frame" {
     try testing.expectError(error.AmbiguousNodeName, load(gpa, io, tmp.dir, "t.gltf", .{ .node = "twin" }, &detail));
 }
 
+test "a mesh that several nodes show is a part, and written out it is what it was" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    // A sheet of 2 x 24 x 24 triangles, waved so that it has a hierarchy; mesh 1 is one triangle of it.
+    const n = 24;
+    var vertices: [(n + 1) * (n + 1)][3]f32 = undefined;
+    for (&vertices, 0..) |*v, i| {
+        const x: f32 = @floatFromInt(i % (n + 1));
+        const z: f32 = @floatFromInt(i / (n + 1));
+        v.* = .{ x / n, 0.1 * @sin(x) * @cos(z), z / n };
+    }
+    const normals: [vertices.len][3]f32 = @splat(.{ 0, 1, 0 });
+    var indices: [n * n][6]u32 = undefined;
+    for (&indices, 0..) |*q, i| {
+        const a: u32 = @intCast(i / n * (n + 1) + i % n);
+        q.* = .{ a, a + n + 1, a + 1, a + 1, a + n + 1, a + n + 2 };
+    }
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "t.bin", .data = try std.mem.concat(gpa, u8, &.{ std.mem.sliceAsBytes(&vertices), std.mem.sliceAsBytes(&normals), std.mem.sliceAsBytes(&indices) }) });
+    // The first node stretches, the last two are too small to be a part.
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "t.gltf", .data = try std.fmt.allocPrint(gpa,
+        \\{{"asset": {{"version": "2.0"}}, "scenes": [{{"nodes": [0, 1, 3, 4]}}], "nodes": [{{"mesh": 0, "scale": [1, 2, 1]}},
+        \\ {{"mesh": 1, "translation": [5, 0, 0]}}, {{"mesh": 0, "rotation": [0, 0.6, 0, 0.8]}},
+        \\ {{"translation": [1, 2, 3], "rotation": [0.6, 0, 0, 0.8], "scale": [2, 2, 2], "children": [2]}}, {{"mesh": 0, "rotation": [0.5, 0.5, 0.5, -0.5], "translation": [-3, 0, 0]}}],
+        \\ "meshes": [{{"primitives": [{{"attributes": {{"POSITION": 0, "NORMAL": 1}}, "indices": 2}}]}}, {{"primitives": [{{"attributes": {{"POSITION": 0, "NORMAL": 1}}, "indices": 3}}]}}],
+        \\ "accessors": [{{"bufferView": 0, "componentType": 5126, "count": {d}, "type": "VEC3"}}, {{"bufferView": 0, "byteOffset": {d}, "componentType": 5126, "count": {d}, "type": "VEC3"}},
+        \\  {{"bufferView": 0, "byteOffset": {d}, "componentType": 5125, "count": {d}, "type": "SCALAR"}}, {{"bufferView": 0, "byteOffset": {d}, "componentType": 5125, "count": 3, "type": "SCALAR"}}],
+        \\ "bufferViews": [{{"buffer": 0, "byteLength": {d}}}], "buffers": [{{"uri": "t.bin", "byteLength": {d}}}]}}
+    , .{ vertices.len, @sizeOf(@TypeOf(vertices)), vertices.len, 2 * @sizeOf(@TypeOf(vertices)), 6 * indices.len, 2 * @sizeOf(@TypeOf(vertices)), 2 * @sizeOf(@TypeOf(vertices)) + @sizeOf(@TypeOf(indices)), 2 * @sizeOf(@TypeOf(vertices)) + @sizeOf(@TypeOf(indices)) }) });
+    var detail: []const u8 = "";
+    const flat = (try load(gpa, testing.io, tmp.dir, "t.gltf", .{}, &detail)).input;
+    const parted = (try load(gpa, testing.io, tmp.dir, "t.gltf", .{ .parts = true }, &detail)).input;
+    try testing.expectEqual(@as(usize, 0), flat.parts.len);
+    try testing.expectEqual(@as(usize, 1), parted.parts.len);
+    try testing.expectEqual(@as(usize, 2 * n * n), parted.parts[0].triangles);
+    try testing.expectEqual(@as(usize, 2), parted.places.len);
+    const whole = try bake.unfolded(gpa, parted);
+    try testing.expectEqual(flat.indices.len, whole.indices.len);
+    for (flat.indices, whole.indices) |i, j| {
+        const v, const w = .{ flat.vertices[i], whole.vertices[j] };
+        for (v.position ++ v.normal, w.position ++ w.normal) |x, y| try testing.expectApproxEqAbs(x, y, 1e-5);
+    }
+    // Baked, the sheet's clusters are there once, and at full detail they are all of its triangles; bounds and voxels are of the whole.
+    const once = try baked.read((try bake.bake(gpa, parted)).blob);
+    const thrice = try baked.read((try bake.bake(gpa, flat)).blob);
+    var finest: [2]usize = .{ 0, 0 };
+    for (once.clusters) |c| if (c.self_error == 0) {
+        finest[0] += c.triangleCount();
+    };
+    for (once.part_clusters) |c| if (c.self_error == 0) {
+        finest[1] += c.triangleCount();
+    };
+    try testing.expectEqual([2]usize{ 2 * n * n + 1, 2 * n * n }, finest);
+    try testing.expectEqual(thrice.voxel_levels.len, once.voxel_levels.len);
+    try testing.expectApproxEqAbs(thrice.voxel_levels[0].voxel_size, once.voxel_levels[0].voxel_size, 1e-5);
+    for (whole.vertices) |v| {
+        const d = @as(V, v.position) - @as(V, once.bounds[0..3].*);
+        try testing.expect(@sqrt(@reduce(.Add, d * d)) <= once.bounds[3]);
+    }
+}
+
 test "an alpha mask becomes the alpha of a material's base colour" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
@@ -1073,8 +1248,8 @@ test "an alpha mask becomes the alpha of a material's base colour" {
     // "leaf" reads the same 5x5 image as base colour and as normals; "plain" has no texture; "spare" is unused.
     try writeTriangle(gpa, tmp.dir, @embedFile("testdata/rgb8.png"), "\"scenes\": [{\"nodes\": [0]}], \"nodes\": [{\"mesh\": 0}], " ++
         "\"meshes\": [{\"primitives\": [" ++ textured_triangle ++ ", \"material\": 0}, " ++ textured_triangle ++ ", \"material\": 1}]}], " ++
-        \\"materials": [{"name": "leaf", "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}, "normalTexture": {"index": 0}},
-        \\              {"name": "plain"}, {"name": "spare"}, {"name": "twin"}, {"name": "twin"}],
+        \\"materials": [{"name": "leaf", "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}, "normalTexture": {"index": 0}, "extras": {"needles": true}},
+        \\              {"name": "plain", "extras": "of any kind"}, {"name": "spare"}, {"name": "twin"}, {"name": "twin"}],
         \\"textures": [{"source": 0}], "images": [{"bufferView": 2}]
     );
     var detail: []const u8 = "";
@@ -1082,6 +1257,7 @@ test "an alpha mask becomes the alpha of a material's base colour" {
     const model = try load(gpa, io, tmp.dir, "t.gltf", .{ .alpha_masks = &.{ mask, .{ .material = "spare", .path = "grey.png" } } }, &detail);
     const leaf = model.input.materials[0];
     try testing.expectEqual(@as(f32, 0.5), leaf.alpha_cutoff);
+    try testing.expectEqualSlices(bool, &.{ true, false }, model.input.needles);
     const grey = try png.decode(gpa, @embedFile("testdata/grey8.png"));
     for (0..25) |p| {
         try testing.expectEqual(grey.pixels[p * 4], model.input.textures[leaf.base_color_texture].image.pixels[p * 4 + 3]);
@@ -1127,15 +1303,21 @@ test "textures from code take the place of a material's own, which are not read"
     try testing.expect(model.input.textures[wood.base_color_texture].srgb);
     try testing.expect(!model.input.textures[wood.normal_texture].srgb);
     try testing.expectEqualStrings("bark/roughness.png", model.files[model.files.len - 1]);
-    // Metal goes in beside the roughness, and holes in the colour are cut out.
+    // Metal goes in beside the roughness, and holes in the colour are cut out, of a leaf then, which lets through what its finish says.
     try tmp.dir.writeFile(io, .{ .sub_path = "bark/metal.png", .data = @embedFile("testdata/grey8.png") });
     try tmp.dir.writeFile(io, .{ .sub_path = "bark/color.png", .data = @embedFile("testdata/rgba8.png") });
+    try tmp.dir.writeFile(io, .{ .sub_path = "bark/material.json", .data = "{\"size\": [1, 1], \"finish\": {\"through\": [0.31, 0.62, 0]}}" });
     const plated = try load(gpa, io, tmp.dir, "t.gltf", .{ .made = &.{.{ .material = "wood", .folder = "bark" }} }, &detail);
     const plate = plated.input.materials[0];
     try testing.expectEqual(@as(f32, 1), plate.metallic_factor);
     try testing.expectEqual(@as(f32, 0.5), plate.alpha_cutoff);
+    try testing.expectEqual([3]f32{ 0.5, 1, 0 }, plate.through);
+    try testing.expectEqual([3]f32{ 0, 0, 0 }, plate.finish.through);
     const grey = try png.decode(gpa, @embedFile("testdata/grey8.png"));
     const both = plated.input.textures[plate.metallic_roughness_texture].image;
     for (0..25) |i| try testing.expectEqual(grey.pixels[i * 4], both.pixels[i * 4 + 2]);
     try testing.expectError(error.MaterialNotFound, load(gpa, io, tmp.dir, "t.gltf", .{ .made = &.{.{ .material = "stone", .folder = "bark" }} }, &detail));
+    // From a folder that has one for each, by name.
+    try testing.expectError(error.FileNotFound, load(gpa, io, tmp.dir, "t.gltf", .{ .made_in = "all" }, &detail));
+    try testing.expectEqualStrings("all/wood/color.png", detail);
 }

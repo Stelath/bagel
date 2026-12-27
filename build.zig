@@ -97,13 +97,16 @@ pub const MeshSource = struct {
     alpha_masks: []const AlphaMask = &.{},
     /// glTF only: textures from code that take the place of the ones a material of the file has (`--material`).
     materials: []const MaterialUse = &.{},
+    /// glTF only: a folder with a folder of such textures for every other material, by its name (`--materials`).
+    materials_in: ?std.Build.LazyPath = null,
     /// Textures larger than this are halved until they fit (`--max-texture-size`, 4096 by default). The browser
     /// build bakes them again at most `web_max_texture_size`.
     max_texture_size: ?u32 = null,
     /// A mesh of more triangles is simplified to about this many before its hierarchy is built (`--triangle-budget`).
     triangle_budget: ?u32 = null,
     /// Foliage (two-sided alpha-tested materials) is drawn at this many times the error of the rest of the mesh, so its
-    /// clusters switch to coarser levels sooner (`--foliage-error`, 1.5 by default; 1 for no difference).
+    /// clusters switch to coarser levels sooner (`--foliage-error`, 1.5 by default; 1 for no difference). Single
+    /// needles keep to half their error, whatever this is.
     foliage_error: ?f32 = null,
     /// The other materials (a plant's bark and twigs) are drawn at this many times their own error (`--wood-error`,
     /// 1 by default).
@@ -186,6 +189,8 @@ pub fn build(b: *std.Build) void {
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "bake-test", .root_module = tool })).step);
     const material = b.createModule(.{ .root_source_file = b.path("tools/material/material.zig"), .target = b.graph.host, .imports = &.{.{ .name = "baked", .module = baked }} });
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "material-test", .root_module = material })).step);
+    const plant = b.createModule(.{ .root_source_file = b.path("tools/plant/plant.zig"), .target = b.graph.host, .imports = &.{.{ .name = "material", .module = material }} });
+    step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "plant-test", .root_module = plant })).step);
     const person = b.createModule(.{ .root_source_file = b.path("tools/person/person.zig"), .target = b.graph.host, .imports = &.{.{ .name = "material", .module = material }} });
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "person-test", .root_module = person })).step);
     // Every pass that calls a part, with a package in place of each: one surface for near and far, two airs at once.
@@ -277,6 +282,10 @@ fn bakeRun(b: *std.Build, tool: *std.Build.Step.Compile, mesh: MeshSource, max_t
         run.addArg("--material");
         run.addPrefixedDirectoryArg(b.fmt("{s}=", .{m.material}), m.textures.folder);
     }
+    if (mesh.materials_in) |folder| {
+        run.addArg("--materials");
+        run.addDirectoryArg(folder);
+    }
     if (max_texture_size) |n| run.addArgs(&.{ "--max-texture-size", b.fmt("{d}", .{n}) });
     if (mesh.triangle_budget) |n| run.addArgs(&.{ "--triangle-budget", b.fmt("{d}", .{n}) });
     if (mesh.foliage_error) |e| run.addArgs(&.{ "--foliage-error", b.fmt("{d}", .{e}) });
@@ -311,6 +320,44 @@ pub fn makeMaterial(b: *std.Build, recipe: std.Build.LazyPath, texels: u32) Mate
     const run = b.addRunArtifact(tool);
     run.addArg(b.fmt("{d}", .{texels}));
     return .{ .folder = run.addOutputDirectoryArg("material") };
+}
+
+/// Which of its kind a plant is and how it does. All of them share their textures.
+pub const Life = struct {
+    /// The same grows the same plant to the bit, another one another.
+    seed: u64 = 1,
+    /// 1 for grown, near 0 for just up, over 1 for old, as its recipe takes it (`Plant.age`).
+    age: f32 = 1,
+    /// From 0, green, through yellow to 1, dead (`Plant.wilt`).
+    wilt: f32 = 0,
+};
+
+/// Runs `recipe`, a Zig file of the project's own that says how a plant grows (tools/plant/plant.zig), on the build
+/// machine, and returns the mesh with its materials, for `Game.meshes`. Another `seed` grows another of its kind, which
+/// shares the first one's textures.
+pub fn makePlant(b: *std.Build, name: []const u8, recipe: std.Build.LazyPath, life: Life) MeshSource {
+    return makePlantWith(b, name, recipe, life, &.{});
+}
+
+/// `makePlant` for a recipe that imports `surfaces`, files as `makeMaterial` takes them, by those names, for its `materials`.
+pub fn makePlantWith(b: *std.Build, name: []const u8, recipe: std.Build.LazyPath, life: Life, surfaces: []const struct { []const u8, std.Build.LazyPath }) MeshSource {
+    const engine = b.dependencyFromBuildZig(@This(), .{}).builder;
+    const kit = materialModuleOf(b, engine);
+    const plant = b.createModule(.{ .root_source_file = engine.path("tools/plant/plant.zig"), .imports = &.{.{ .name = "material", .module = kit }} });
+    const imports = [_]std.Build.Module.Import{ .{ .name = "material", .module = kit }, .{ .name = "plant", .module = plant } };
+    const own = b.createModule(.{ .root_source_file = recipe, .imports = &imports });
+    for (surfaces) |s| own.addImport(s[0], b.createModule(.{ .root_source_file = s[1], .imports = imports[0..1] }));
+    const tool = b.addExecutable(.{ .name = "plant", .root_module = b.createModule(.{
+        .root_source_file = engine.path("tools/plant/main.zig"),
+        .target = b.graph.host,
+        .optimize = .ReleaseSafe,
+        .imports = &(imports ++ .{std.Build.Module.Import{ .name = "recipe", .module = own }}),
+    }) });
+    const paint = b.addRunArtifact(tool);
+    paint.addArg("materials");
+    const grow = b.addRunArtifact(tool);
+    grow.addArgs(&.{ "mesh", b.fmt("{d}", .{life.seed}), b.fmt("{d}", .{life.age}), b.fmt("{d}", .{life.wilt}) });
+    return .{ .name = name, .source = grow.addOutputDirectoryArg("plant").path(b, "plant.gltf"), .materials_in = paint.addOutputDirectoryArg("materials") };
 }
 
 /// Runs tools/person on the build machine for `look`, a Zig file of the project's own that describes somebody invented
@@ -567,7 +614,7 @@ fn addWeb(
 }
 
 /// The engine's shaders, each embedded as "shaders/<name>" in the active backend's format.
-const shaders = [_][]const u8{ "cull", "mesh", "select", "visibility", "resolve", "tone", "eyes", "eyeregions", "reference", "furnace", "sampling", "atmosphere", "skylight", "skyprobe", "terrain", "marks", "heightprobe", "pyramid", "far", "voxel", "depthprobe", "volumeprobe", "grainprobe", "terrainshadow", "shadowlayer", "shadowstill", "nearshadow", "taa", "canopy", "gibuild", "giinject", "gi", "bakedlight", "folds", "giprobe", "irradiance", "roombuild", "roomlight", "roomsmooth", "lookouts", "meter", "water", "sea", "cascadeflow", "cascadeair", "cascadefft", "cascadeflip", "cascademass", "cascadepressure", "cascadevolume", "cascadebounce", "cascadedrops", "cascadegrid", "cascademist", "cascadeview", "cascadespray", "seagrid", "seabands", "livebed", "livestep", "livesides", "livedeep", "livesmooth", "livefoam", "livespray", "spray", "grainborn", "grainempty", "grainfly", "grainclear", "graindraw", "grainlarge", "grainlay", "veilclear", "flowstep", "flowpress", "flowlight", "flowfrost", "packtiles", "packpress", "packflow", "packshape", "packdraw", "packtake", "packlift", "packprobe", "livelay", "liveclear", "liveshape", "livestill", "watercopy", "waterprobe", "falls", "panes", "glass", "grassgen", "grass", "contact", "grasslight", "weatherprobe", "glare", "glaresun", "blur", "blurtiles", "blurgather", "smear", "skin", "exposure", "bent" };
+const shaders = [_][]const u8{ "cull", "mesh", "select", "visibility", "resolve", "tone", "eyes", "eyeregions", "reference", "furnace", "sampling", "atmosphere", "skylight", "skyprobe", "terrain", "marks", "heightprobe", "pyramid", "far", "voxel", "depthprobe", "volumeprobe", "grainprobe", "terrainshadow", "shadowlayer", "shadowstill", "nearshadow", "taa", "canopy", "gibuild", "giinject", "gi", "bakedlight", "folds", "giprobe", "irradiance", "roombuild", "roomlight", "roomsmooth", "lookouts", "meter", "water", "sea", "cascadeflow", "cascadeair", "cascadefft", "cascadeflip", "cascademass", "cascadepressure", "cascadevolume", "cascadebounce", "cascadedrops", "cascadegrid", "cascademist", "cascadeview", "cascadespray", "seagrid", "seabands", "livebed", "livestep", "livesides", "livedeep", "livesmooth", "livefoam", "livespray", "spray", "grainborn", "grainempty", "grainfly", "grainclear", "graindraw", "grainlarge", "grainlay", "veilclear", "flowstep", "flowpress", "flowlight", "flowfrost", "packtiles", "packpress", "packflow", "packshape", "packdraw", "packtake", "packlift", "packprobe", "livelay", "liveclear", "liveshape", "livestill", "watercopy", "waterprobe", "falls", "panes", "glass", "grassgen", "grass", "contact", "grasslight", "weatherprobe", "windprobe", "glare", "glaresun", "blur", "blurtiles", "blurgather", "smear", "skin", "exposure", "bent" };
 
 /// slangc's target name and the output extension for each backend.
 const shader_formats = std.EnumArray(Gpu, [2][]const u8).init(.{

@@ -29,7 +29,8 @@ A field is one number for each texel, so anything that looks at one texel at a t
 | `cells` | Irregular pieces, as plates, stones or cracked mud: `inside`, 0 on the border and about 1 in the middle, and a random number and a slope for each. |
 | `tiles` | Bricks, planks, slabs, with each row shifted or not, in herringbone or as hexagons: metres to the `edge`, and the same random number and slope. |
 | `weave` | Threads over and under each other: linen, denim, baskets. |
-| `scatter` | Strews leaves, pebbles or scratches: calls a `draw` of yours for every texel under each. |
+| `scatter` | Strews leaves, pebbles or scratches, everywhere or where a field lets them: calls a `draw` of yours for every texel under each. |
+| `patches` | Patches of many sizes with gaps between them, or the larger lying on the smaller: stones in a bed, blots, puddles. Metres `inside`, a random number, and where in it a texel lies. |
 | `bend` | Pushes a pattern about, so that straight lines wander. |
 | `blur` | A field less its blur is what stands out or lies deep: where edges wear and dirt gathers. |
 | `openness` | How much sky each texel sees, less in cracks: for dirt, moss and darker depths. |
@@ -38,6 +39,7 @@ A field is one number for each texel, so anything that looks at one texel at a t
 | `drip` | Runs a field down the tile, as rust and water do. |
 | `sample` | A field between its texels, for a mesh shaped by a material's height. |
 | `layer` | One material over another by a mask; either can be another file's. |
+| `crust`, `moss` | Grow lichens or cushions of moss on a surface that is there: rock, bark, roofs, soil. |
 
 `smooth`, `mix`, `lerp`, `ramp` and `shade` are the usual helpers for one texel. A surface can also have `metal` (1 where it is bare metal) and `opacity` (cut out below a half, for leaves and wire).
 

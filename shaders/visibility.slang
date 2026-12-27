@@ -42,12 +42,12 @@ VsOutOpaque vs_opaque(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     // Every pair draws the most indices a cluster can have; the unused tail clip-rejects before setup.
     if (vid >= triangleCount(cl) * 3) return o;
     Instance inst = instances[p.instance];
-    Vertex v = vertices[indices[cl.index_offset + vid]];
+    Vertex v = standing(cl, vertices[indices[cl.index_offset + vid]]);
     float3 world = (inst.position - view.eye.xyz) + rotate(inst.rotation, v.position) * inst.scale;
 #ifdef WIND
     if (windStrength(view.wind, inst.position) > 0) {
         float4 r = materials[materialIndex(cl)].wind;
-        if (any(r > 0)) world += windOffset(view.wind, windAt(view.wind, inst.position), r, inst.rotation, inst.scale, v.position, v.pivot);
+        if (any(r > 0)) world += windOffset(view.wind, windAt(view.wind, inst.position), r, inst.rotation, inst.scale, v.position, feetOf(cl, v.joints));
     }
 #endif
     o.position = projectRelative(view, world);
@@ -67,12 +67,12 @@ VsOutAlpha vs_alpha(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     o.mat_dither = mat | ((p.cluster >> 28) << 24);
     if (vid >= triangleCount(cl) * 3) return o;
     Instance inst = instances[p.instance];
-    Vertex v = vertices[indices[cl.index_offset + vid]];
+    Vertex v = standing(cl, vertices[indices[cl.index_offset + vid]]);
     float3 world = (inst.position - view.eye.xyz) + rotate(inst.rotation, v.position) * inst.scale;
 #ifdef WIND
     if (windStrength(view.wind, inst.position) > 0) {
         float4 r = materials[mat].wind;
-        if (any(r > 0)) world += windOffset(view.wind, windAt(view.wind, inst.position), r, inst.rotation, inst.scale, v.position, v.pivot);
+        if (any(r > 0)) world += windOffset(view.wind, windAt(view.wind, inst.position), r, inst.rotation, inst.scale, v.position, feetOf(cl, v.joints));
     }
 #endif
     o.position = projectRelative(view, world);
@@ -93,7 +93,7 @@ VsOutShadow vs_shadow(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     Cluster cl = clusters[p.cluster & CLUSTER_MASK];
     if (vid >= triangleCount(cl) * 3) return o;
     Instance inst = instances[p.instance];
-    Vertex v = vertices[indices[cl.index_offset + vid]];
+    Vertex v = standing(cl, vertices[indices[cl.index_offset + vid]]);
     o.position = mul(view.view_proj, float4(inst.position + rotate(inst.rotation, v.position) * inst.scale, 1.0));
     o.gives = any(materials[materialIndex(cl)].wind.xyz > 0) ? 1 : 0;
     return o;

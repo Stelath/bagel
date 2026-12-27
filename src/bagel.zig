@@ -14,6 +14,10 @@ const bakedlight = @import("render/bakedlight.zig");
 const scatter = @import("world/scatter.zig");
 pub const Scatter = struct { mesh: MeshId, rule: scatter.Rule };
 pub const placeOnGround = scatter.placed;
+/// Fills a piece of ground with kinds of things, each where it finds what it wants.
+pub const settle = scatter.settle;
+pub const Settler = scatter.Settler;
+pub const Site = scatter.Site;
 const world_files = @import("world/files.zig");
 const environment = @import("render/environment.zig");
 
@@ -371,6 +375,17 @@ pub const App = struct {
         self.renderer.history = null;
     }
 
+    /// `cameraCut` for a camera on the move: `was` is it a frame before the next, whose motion then blurs as that of those
+    /// after it does.
+    pub fn cameraCutFrom(self: *App, was: Camera) void {
+        self.cameraCut();
+        const now = self.camera;
+        self.camera = was;
+        const v = self.view();
+        self.camera = now;
+        self.renderer.taa.came = .{ v.unjittered, v.lod.eye };
+    }
+
     /// Forgets all that earlier frames left behind, the world's loaded regions too, so the frames after it are those of a
     /// game just started: for still images of several places from one run.
     pub fn restart(self: *App) !void {
@@ -625,15 +640,20 @@ pub const App = struct {
         const blob = try files.load(self.io, a, mesh_name);
         defer files.free(a, blob);
         const from = baked.read(blob) catch unreachable;
-        const vertices = try a.alloc(Vertex, from.vertices.len);
-        defer a.free(vertices);
-        for (vertices, from.vertices) |*to, v| to.* = .{ .position = v.position, .normal = v.normal };
+        var vertices: std.ArrayList(Vertex) = .empty;
+        defer vertices.deinit(a);
         var indices: std.ArrayList(u32) = .empty;
         defer indices.deinit(a);
-        for (from.clusters) |c| if (c.self_error == 0) {
-            for (from.indices[c.index_offset..][0 .. c.triangleCount() * 3]) |i| try indices.append(a, i);
-        };
-        return self.addGlass(.{ .vertices = vertices, .indices = indices.items }, glass, instances);
+        for (0..from.places.len + 1) |n| {
+            const place: ?baked.Place = if (n == 0) null else from.places[n - 1];
+            const shape = if (place) |p| from.part(p.part) else from;
+            const first: u32 = @intCast(vertices.items.len);
+            for (shape.vertices) |v| try vertices.append(a, if (place) |p| .{ .position = p.point(v.position), .normal = p.way(v.normal) } else .{ .position = v.position, .normal = v.normal });
+            for (shape.clusters) |c| if (c.self_error == 0) {
+                for (shape.indices[c.index_offset..][0 .. c.triangleCount() * 3]) |i| try indices.append(a, first + i);
+            };
+        }
+        return self.addGlass(.{ .vertices = vertices.items, .indices = indices.items }, glass, instances);
     }
 
     /// Changes the finish of a baked mesh's material from the next frame on, every frame if need be: a lamp lit, a street

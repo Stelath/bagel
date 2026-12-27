@@ -42,10 +42,18 @@ pub fn init(app: *bagel.App) !void {
         .{ .kind = "layered_tree", .mesh = "layered_tree", .wind = .{ .wood = .wood, .foliage = .foliage } },
         .{ .kind = "airy_tree", .mesh = "airy_tree", .wind = .{ .wood = .wood, .foliage = .foliage } },
         .{ .kind = "bush_tree", .mesh = "bush_tree", .wind = .{ .wood = .wood, .foliage = .foliage } },
+        .{ .kind = "tall_tree", .mesh = "tall_tree", .wind = .{ .wood = .wood, .foliage = .foliage } },
+        .{ .kind = "tall_tree_light", .mesh = "tall_tree_light", .wind = .{ .wood = .wood, .foliage = .foliage } },
+        .{ .kind = "tall_tree_dark", .mesh = "tall_tree_dark", .wind = .{ .wood = .wood, .foliage = .foliage } },
     };
-    const used: usize = if (reference) kinds.len else if (world.populated("beech")) kinds.len - 8 else kinds.len - 9;
+    var used: [kinds.len]bagel.WorldKind = undefined;
+    var count: usize = 0;
+    for (kinds) |k| if (world.populated(k.kind)) {
+        used[count] = k;
+        count += 1;
+    };
     try app.drawWorld(.{
-        .kinds = kinds[0..used],
+        .kinds = used[0..count],
         // The ground sets build.zig bakes, each over the weight map the world tool writes for it (tools/world/cover.zig).
         .ground = &.{
             .{ .set = "litter", .map = "ground_litter", .relief = if (reference) 0.026 else 0, .blades = if (reference) .{ .rosettes = true, .density = 14, .height = 0.185, .colour = .{ 0.056, 0.138, 0.026 } } else .{ .rosettes = true, .density = 32, .height = 0.32, .colour = .{ 0.074, 0.148, 0.033 } } },
@@ -71,13 +79,13 @@ pub fn init(app: *bagel.App) !void {
         sky.cloud_depth *= 0.55;
     }
     app.environment.weather.mist_base += world.index.low;
+    app.environment.foliage_variation = 0.80;
     if (reference) {
         try reserve.dress(app, world);
         app.setQuality(.native);
         app.environment.tone_curve = .agx_detail;
         app.error_px = 0.74;
         app.setEffects(.{ .screen_bounce = true, .irradiance_volume = true, .fine_casters = true, .voxel_switch_px = 28, .grass_range = 2.4 });
-        app.environment.foliage_variation = 0.80;
         app.environment.tree_height = 15;
         app.environment.far_ridges = 1050;
         // A clearer noon blue than the standard air's, which AgX turns towards violet.

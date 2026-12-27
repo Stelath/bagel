@@ -30,5 +30,5 @@ void cs_main(uint3 tid : SV_DispatchThreadID) {
     float3 light = gather(cells,settings,point,n,asuint(world.xz),asuint(world.y)*7u+face);
     int i = cellIndex(params,0,point);
     float visibility = i < 0 ? 0 : exp(-grid[max(i,0)].a * params.cell.x);
-    probes[tid.x] = float4(light,visibility);
+    probes[probeIndex(world) + face] = float4(light,visibility);
 }

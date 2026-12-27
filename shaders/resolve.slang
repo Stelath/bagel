@@ -77,11 +77,11 @@ Shaded fs_main(float4 position : SV_Position) : SV_Target {
     if (moves) {
         a = windAt(view.wind, inst.position);
         // Its first corner's leaf for all three: only a reduced triangle joins two, and those are drawn far off.
-        joint = windJoint(view.wind, a, m.wind, inst.rotation, inst.scale, vertices[indices[first]].pivot);
+        joint = windJoint(view.wind, a, m.wind, inst.rotation, inst.scale, feetOf(cl, vertices[indices[first]].joints));
     }
 #endif
     for (int k = 0; k < 3; k++) {
-        v[k] = vertices[indices[first + k]];
+        v[k] = standing(cl, vertices[indices[first + k]]);
         w[k] = (inst.position - view.eye.xyz) + rotate(inst.rotation, v[k].position) * inst.scale;
 #ifdef WIND
         rest[k] = w[k];
@@ -128,7 +128,8 @@ Shaded fs_main(float4 position : SV_Position) : SV_Target {
         if (m.wind.z == 0 && sky.ground_albedo.w > 0) s.base_color *= float3(0.50, 0.66, 0.34);
         // Retain close leaf normals, then share a broad lobe within each spray.
         if (m.wind.z > 0 && sky.sun_direction.w > 0) {
-            float3 joint = rotate(inst.rotation,branchRoot(v[0].pivot.w)) * inst.scale;
+            Feet feet = feetOf(cl, v[0].joints);
+            float3 joint = rotate(inst.rotation, feet.twig.w > 0 ? feet.twig.xyz : feet.bough.w > 0 ? feet.bough.xyz : feet.leaf) * inst.scale;
             float3 outward = local - (inst.position - view.eye.xyz) - joint;
             outward *= rsqrt(max(dot(outward,outward),0.04));
             if (dot(s.normal,outward)<0) outward = -outward;

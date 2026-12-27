@@ -9,10 +9,13 @@
 //! them from downloaded ones. Nothing here is in the game that ships.
 
 const std = @import("std");
+const baked = @import("baked");
 const fields = @import("field.zig");
 const noises = @import("noise.zig");
 const patterns = @import("pattern.zig");
 const surfaces = @import("surface.zig");
+const meshes = @import("mesh.zig");
+const growths = @import("growth.zig");
 
 pub const Maker = @import("maker.zig").Maker;
 pub const Field = @import("maker.zig").Field;
@@ -26,6 +29,10 @@ pub const Cloth = patterns.Cloth;
 pub const Weave = patterns.Weave;
 pub const Scatter = patterns.Scatter;
 pub const Spot = patterns.Spot;
+pub const PatchShape = patterns.PatchShape;
+pub const Patches = patterns.Patches;
+pub const Crust = growths.Crust;
+pub const Moss = growths.Moss;
 pub const Color = surfaces.Color;
 pub const Surface = surfaces.Surface;
 pub const Images = surfaces.Images;
@@ -34,9 +41,23 @@ pub const png = surfaces.png;
 /// Vectors, and noise in space for a mesh whose images are its own and do not tile.
 pub const space = @import("space.zig");
 /// A mesh from code to wear materials.
-pub const Mesh = @import("mesh.zig").Mesh;
+pub const Mesh = meshes.Mesh;
+pub const Boulder = meshes.Boulder;
 /// A clear coat, fuzz, light under the surface or of its own: what lies on a material besides its textures.
-pub const Finish = @import("baked").Finish;
+pub const Finish = baked.Finish;
+
+/// Makes the material of `recipe`, `texels` a side, and writes it into `dir`: color.png, normal.png, roughness.png and
+/// height.png, metal.png and finish.png where it has some, and material.json, a `baked.Made`.
+pub fn write(arena: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, comptime recipe: type, texels: usize) !void {
+    const about: baked.Made = .{ .size = recipe.size, .finish = if (@hasDecl(recipe, "finish")) recipe.finish else .{} };
+    if (!about.finish.valid()) return error.InvalidFinish;
+    const m: Maker = .{ .gpa = arena, .side = texels, .size = recipe.size };
+    const made = try images(m, try recipe.make(m));
+    inline for (.{ "color", "normal", "roughness", "height", "metal", "finish" }) |name| {
+        if (@as(?[]u8, @field(made, name))) |image| try dir.writeFile(io, .{ .sub_path = name ++ ".png", .data = try png(arena, image) });
+    }
+    try dir.writeFile(io, .{ .sub_path = "material.json", .data = try std.json.Stringify.valueAlloc(arena, about, .{}) });
+}
 
 pub const smooth = space.smooth;
 pub const lerp = std.math.lerp;
@@ -98,6 +119,9 @@ test "every pattern repeats with the tile, whatever its shape and theirs" {
         for ([_]f32{ 0.5, 0.4, -0.3 }) |shift| try expectTiles((try m.tiles(.{ .size = size, .shift = shift, .seed = 4, .bend = by })).edge, 128);
         try expectTiles((try m.tiles(.{ .size = size, .lay = .herringbone, .seed = 4, .bend = by })).edge, 128);
         try expectTiles((try m.tiles(.{ .size = size, .lay = .hexagons, .seed = 4 })).edge, 128);
+        const spread = try m.patches(.{ .density = 40, .size = size, .corners = 0.5, .seed = 4, .bend = by });
+        for (spread.inside) |*v| v.* = @max(v.*, 0);
+        try expectTiles(spread.inside, 128);
         try expectTiles((try m.weave(.{ .size = .{ 0.5 * size[0], 0.5 * size[1] }, .over = 3, .under = 2, .seed = 4 })).crest, 128);
     }
 }
@@ -178,6 +202,37 @@ test "a tube closes on itself to the bit" {
     var mesh: Mesh = .{ .gpa = t.arena.allocator() };
     try mesh.tube("bark", &.{ .{ 0.3, 0, 0.1 }, .{ 0.4, 1, 0 }, .{ 0.2, 2, 0.3 } }, &.{ 0.3, 0.2, 0.1 }, 7, 1);
     for (0..3) |row| try std.testing.expectEqual(mesh.positions.items[row * 8], mesh.positions.items[row * 8 + 7]);
+}
+
+test "a boulder is closed, faces outwards and shows no seam" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var random: std.Random.DefaultPrng = .init(1);
+    var m: Mesh = .{ .gpa = arena.allocator() };
+    try m.boulder("rock", .init(random.random(), .{ 1.2, 0.85, 1 }), 12, .{ 1, 1 });
+    // An edge between two triangles is walked once each way, the seams between its six sides too.
+    var edges: std.AutoHashMapUnmanaged([2][3]i32, i32) = .empty;
+    for (m.parts.items[0].triangles.items) |t| {
+        const a: space.V = m.positions.items[t[0]];
+        const b: space.V = m.positions.items[t[1]];
+        const c: space.V = m.positions.items[t[2]];
+        try std.testing.expect(space.dot(space.cross(b - a, c - a), a + b + c) > 0);
+        for (0..3) |k| {
+            var e: [2][3]i32 = undefined;
+            for ([_]u32{ t[k], t[(k + 1) % 3] }, &e) |i, *q| for (q, m.positions.items[i]) |*x, y| {
+                x.* = @intFromFloat(@round(y * 1e4));
+            };
+            const ahead = std.mem.lessThan(i32, &e[0], &e[1]);
+            if (!ahead) std.mem.swap([3]i32, &e[0], &e[1]);
+            const entry = try edges.getOrPutValue(arena.allocator(), e, 0);
+            entry.value_ptr.* += if (ahead) 1 else -1;
+        }
+    }
+    var it = edges.valueIterator();
+    while (it.next()) |n| try std.testing.expectEqual(0, n.*);
+    for (m.positions.items, m.uvs.items, 0..) |a, u, i| for (m.positions.items[0..i], m.uvs.items[0..i]) |b, v| {
+        if (space.length(@as(space.V, a) - b) < 1e-5) for (u, v) |x, y| try std.testing.expectApproxEqAbs(x, y, 1e-3);
+    };
 }
 
 test "a brick is one brick all over, across the tile's edge too" {
@@ -277,6 +332,28 @@ test "strewn pieces cover their share, those across the edge whole" {
     m.scatter(.{ .density = 50, .size = .{ 0.2, 0.1 }, .seed = 5 }, &count);
     // 200 pieces of 0.02 square metres, on texels of 1/128 metre.
     try std.testing.expectApproxEqRel(@as(f32, 200 * 0.02 * 128 * 128), @as(f32, @floatFromInt(count.texels)), 0.02);
+}
+
+test "a patch covers its ellipse, a larger lies whole on a smaller, and none settles where it has no chance" {
+    var t: Try = .{ .arena = .init(std.testing.allocator) };
+    defer t.arena.deinit();
+    const m = t.maker(256, .{ 1, 1 });
+    // Two, of 0.75 and 0.25 of that size.
+    const two = try m.patches(.{ .density = 2, .size = .{ 0.8, 0.6 }, .smallest = 0, .over = 1, .seed = 3 });
+    const large = std.mem.max(f32, two.half);
+    try std.testing.expectApproxEqAbs(0.225, large, 1e-5);
+    var texels: f32 = 0;
+    for (two.half) |v| texels += @floatFromInt(@intFromBool(v == large));
+    try std.testing.expectApproxEqRel(std.math.pi * 0.3 * 0.225, texels / 65536, 0.01);
+    const never = try m.field();
+    @memset(never, 0);
+    var fell: struct {
+        pub fn draw(_: *@This(), _: Spot) void {
+            unreachable;
+        }
+    } = .{};
+    m.scatter(.{ .density = 50, .size = .{ 0.2, 0.2 }, .where = never, .seed = 3 }, &fell);
+    try std.testing.expect(std.mem.max(f32, (try m.patches(.{ .density = 50, .size = .{ 0.2, 0.2 }, .where = never, .seed = 3 })).inside) < 0);
 }
 
 test "a slope's normal leans down it by its true angle, on a tile of any shape" {

@@ -89,9 +89,9 @@ pub fn update(app: *bagel.App, _: f32) !void {
 
 Keep the returned `InstanceId` to call `app.updateInstance(id, transform)` or `app.removeInstance(id)`. Removal invalidates that handle. The next spawn of the same mesh can reuse the slot. Load baked meshes and large batches at initialization, since growing the baked stream rebuilds its GPU buffers.
 
-After `drawWorld`, call `app.setQuality` and then `app.setEffects` to override specific settings. Effects include shadows, fine casters, indirect light, screen bounce, metering, temporal AA, grass, water, ripples and live water ([docs/water.md](docs/water.md)), and `world_scale` for a player much smaller or larger than a person: at a quarter, shadows and bounced light are four times finer and reach a quarter as far, and `near_shadows` makes those next to the eye finer still. Each call resets history, so change settings on transitions. Use `app.cameraCut()` after teleporting.
+After `drawWorld`, call `app.setQuality` and then `app.setEffects` to override specific settings. Effects include shadows, fine casters, indirect light, screen bounce, metering, temporal AA, grass, water, ripples and live water ([docs/water.md](docs/water.md)), and `world_scale` for a player much smaller or larger than a person: at a quarter, shadows and bounced light are four times finer and reach a quarter as far, and `near_shadows` makes those next to the eye finer still. Each call resets history, so change settings on transitions. Use `app.cameraCut()` after teleporting, or `app.cameraCutFrom(camera)` for a cut to a camera on the move, with where it was a frame before, for its motion blur.
 
-Three more are off unless a game asks, and take no time until then: `.rooms` for games that go indoors (bounced light that walls stop and that turns corners), `.soft_shadows` (edges that blur with the way to what casts them, as leaf shadows do) and `.contact_shadows` (those too fine for the shadow maps, near the eye; where a card traces rays, all shadows there but those of what the wind moves are traced, as sharp and as soft as real ones). `examples/backyard` and `examples/classroom` use them, the classroom with `.fine_casters` too, or the sun would show through the joints of its ceiling as a line of dashes. Indoors, `.folds` darkens gaps, folds and where things touch; it is on with `.rooms` and can be switched off for a flatter look.
+Three more are off unless a game asks, and take no time until then: `.rooms` for games that go indoors (bounced light that walls stop and that turns corners), `.soft_shadows` (edges that blur with the way to what casts them, as leaf shadows do) and `.contact_shadows` (those too fine for the shadow maps, near the eye; where a card traces rays, all shadows there but those of what the wind moves are traced, as sharp and as soft as real ones). `examples/backyard` and `examples/classroom` use them, the classroom with `.fine_casters` too, or the sun would show through the joints of its ceiling as a line of dashes. Indoors, `.folds` darkens gaps, folds and where things touch; it is on with `.rooms` and can be switched off for a flatter look. `.leaf_folds` does the same for leaves, where a card traces rays: a carpet of herbs or a heap of litter gets its depth from it. `examples/trailer` uses it.
 
 One call to `app.setQuality` sizes everything that has a grain: how closely meshes follow their shape, the sea's own mesh, the live water's cells, foam and drops, and the cells and grains of snow and other loose ground. The meshes and the sea also follow the picture's pixels, so a larger picture gets finer ones without any setting.
 
@@ -203,7 +203,7 @@ Far away, a baked mesh is drawn from a voxel form baked beside its clusters, whi
 
 A game picks packages for the parts of the renderer, or writes its own: `.use = &.{bagel.cel}` in `build.zig` shades everything as a cartoon and keeps the engine's shadows, bounced light and fog. Two packages for one part stop the build unless the game says what to make of them. See [docs/packages.md](docs/packages.md).
 
-Textures can be made from code instead of downloaded: a short Zig file says how a surface is built up, and `bagel.makeMaterial` runs it when the game is built. See [docs/materials.md](docs/materials.md).
+Textures can be made from code instead of downloaded: a short Zig file says how a surface is built up, and `bagel.makeMaterial` runs it when the game is built. See [docs/materials.md](docs/materials.md). Plants can be too, with their leaves and bark: `bagel.makePlant`, see [docs/plants.md](docs/plants.md).
 
 So can people: `bagel.makePerson` makes a head and shoulders with skin, eyes and hair from a seed and a few numbers. See [docs/people.md](docs/people.md).
 
@@ -219,14 +219,17 @@ So can people: `bagel.makePerson` makes a head and shoulders with skin, eyes and
 | `shaders` | Slang shaders for every backend, and Metal's mesh shaders |
 | `tools/bake` | The mesh, texture and ground baker, run at build time |
 | `tools/material` | Textures from code: what a material file imports, run at build time |
+| `tools/plant` | Trees, bushes and flowers from code: what a plant file imports, run at build time |
 | `tools/person` | People from a few numbers, run at build time |
+| `licenses` | The licences of others' work that parts of this repo are rewritten from |
 | `web` | The browser page and its host functions |
-| `examples` | [forest](examples/forest/README.md), [places](examples/places/README.md), [backyard](examples/backyard/README.md), [classroom](examples/classroom/README.md), [materials](examples/materials/README.md), [people](examples/people/README.md), [squirrel](examples/squirrel/README.md), [trailer](examples/trailer/README.md), and [snow](examples/snow/game.zig) and [minimal](examples/minimal/game.zig) with no assets |
+| `examples` | [forest](examples/forest/README.md), [places](examples/places/README.md), [backyard](examples/backyard/README.md), [classroom](examples/classroom/README.md), [materials](examples/materials/README.md), [people](examples/people/README.md), [plants](examples/plants/README.md), [squirrel](examples/squirrel/README.md), [trailer](examples/trailer/README.md), and [snow](examples/snow/game.zig) and [minimal](examples/minimal/game.zig) with no assets |
 
 ## Docs
 
 - [Build plan](docs/plan.md): decisions, layout and milestones.
 - [Materials](docs/materials.md): textures from code.
+- [Plants](docs/plants.md): trees, bushes and flowers from code.
 - [People](docs/people.md): faces from a seed and a few numbers.
 - [Packages](docs/packages.md): changing how surfaces and the air look, with yours or the engine's; lamps and dust.
 - [Forest rendering](docs/forest-rendering.md): how the image is made, measurements and limits.

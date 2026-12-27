@@ -30,7 +30,7 @@ const size = 1024;
 /// SHA-256 over every output of the 1024 m world for seed 1 (see world.Written). Both Debug and
 /// ReleaseFast run this test, so a match here means every mode and thread count writes the same bytes.
 /// It changes whenever the generator does: print the new one with `zig build world -Dworld-size=1024`.
-const expected = "abb9f0e4e58db8da4772ef55140672e1b9f8771c1672d23d0d775cab06ba51b1";
+const expected = "8ab30e3933dfe0ca13619c528e248c0ba45a03966ad539f072bd9534e93ae01c";
 
 test "same seed, same bytes, for 1, 3 and 10 threads" {
     const gpa = testing.allocator;
@@ -243,19 +243,23 @@ test "a four-region world carves a stream and respects a custom tree count" {
     try testing.expectEqual(5800, w.requested_trees);
 }
 
-test "mixing broadleaf species only changes the tree kind" {
+test "mixing broadleaf species and forms only changes the tree kind" {
     const a = testing.allocator;
     const w = try world.generate(a, testing.io, .{ .size = 512 });
     defer w.deinit(a);
-    const mixed = try placement.place(a, .{ .size = w.size, .seed = w.seed, .ground = w.ground, .water = w.water, .maps = w.densityMaps(), .trees = w.requested_trees, .mixed = true });
+    const mixed = try placement.place(a, .{ .size = w.size, .seed = w.seed, .ground = w.ground, .water = w.water, .maps = w.densityMaps(), .trees = w.requested_trees, .mixed = true, .tall = true });
     defer mixed.deinit(a);
     try testing.expectEqualSlices(u8, std.mem.sliceAsBytes(w.placed.instances), std.mem.sliceAsBytes(mixed.instances));
     var beeches: usize = 0;
+    var tall: usize = 0;
     for (w.placed.kinds, mixed.kinds) |before, after| {
         if (after == .beech) {
             try testing.expectEqual(placement.Kind.broadleaf, before);
             beeches += 1;
+        } else if (after == .tall_tree or after == .tall_tree_light or after == .tall_tree_dark) {
+            try testing.expectEqual(placement.Kind.broadleaf, before);
+            tall += 1;
         } else try testing.expectEqual(before, after);
     }
-    try testing.expect(beeches > 0 and beeches < w.requested_trees);
+    try testing.expect(beeches > 0 and tall > 0 and beeches + tall < w.requested_trees);
 }
