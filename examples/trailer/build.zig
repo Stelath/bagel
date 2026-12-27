@@ -28,6 +28,8 @@ pub fn build(b: *std.Build) void {
             .{ "spruce_bark", b.path("../materials/materials/spruce_bark.zig") },
             .{ "rotten_wood", b.path("../materials/materials/rotten_wood.zig") },
         })) catch @panic("OOM");
+        // assets/laden.py lays the snow on this one.
+        if (std.mem.eql(u8, w[0], "spruce_laden")) b.step("laden", "Write the bent spruces' glTF into PREFIX/laden").dependOn(&b.addInstallDirectory(.{ .source_dir = meshes.items[meshes.items.len - 1].source.dirname(), .install_dir = .prefix, .install_subdir = "laden" }).step);
     }
 
     // Every model the scripts in assets/ have made, by its file's name.
@@ -40,6 +42,7 @@ pub fn build(b: *std.Build) void {
             while (files.next(io) catch null) |file| if (std.mem.endsWith(u8, file.name, ".glb")) {
                 var mesh: bagel.MeshSource = .{ .name = b.dupe(file.name[0 .. file.name.len - 4]), .source = .{ .cwd_relative = b.pathJoin(&.{ folder, file.name }) } };
                 if (std.mem.eql(u8, mesh.name, "crack")) mesh.materials = ours(b, &.{ "lichen_rock", "lichen_rock_dark", "packed_snow", "settled_snow" });
+                if (std.mem.eql(u8, mesh.name, "spruce_snow")) mesh.materials = ours(b, &.{"settled_snow"});
                 meshes.append(b.allocator, mesh) catch @panic("OOM");
             };
         } else |_| std.debug.print("-Dassets: no {s}, so every shot is plain shapes\n", .{folder});
@@ -91,13 +94,14 @@ fn ours(b: *std.Build, names: []const []const u8) []const bagel.MeshSource.Mater
     return all;
 }
 
-/// What grows in the wood: its name, its recipe and how it does.
+/// What grows in the wood, and beside the rock gully: its name, its recipe and how it does.
 const wood = [_]struct { []const u8, []const u8, bagel.Life }{
     .{ "pole_old", "pole", .{ .age = 1.5 } },
     .{ "pole", "pole", .{} },
     .{ "pole_other", "pole", .{ .seed = 2, .age = 1.15 } },
     .{ "pole_thin", "pole", .{ .seed = 3, .age = 0.5 } },
     .{ "spruce", "spruce", .{} },
+    .{ "spruce_laden", "spruce_laden", .{} },
     .{ "snag", "snag", .{ .age = 0.6 } },
     .{ "stump", "snag", .{ .seed = 2, .age = 2, .wilt = 0.6 } },
     .{ "log", "log", .{ .wilt = 0.7 } },

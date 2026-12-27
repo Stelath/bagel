@@ -683,6 +683,8 @@ pub fn rockGully(s: *Stage) !void {
     const above: Spot = .{ .at = .{ basin[0] + 200, (surveyed(basin[0] + 200, -4400) orelse 0) + 4, -4400 }, .turn = turned(-285, 0, 0) };
     const outside = try stands(s, above, basin, &.{ "basin", "basin_far" });
     const spot: ?Spot = if (outside) above else try alps(s, 1204 + 39.4, -1196 + 12.2, 25);
+    // Its own colours show its woods; the snow drawn on what is `snowy` would cover them.
+    if (outside) for ([_][]const u8{ "basin", "basin_far" }) |name| try s.app.setFinish((try s.model(name)).?, 0, .{ .specular = 0.6 });
     if (outside) try forest(s, above, bagel.math.rotate(turned(-32, 0, 0), .{ 0, 0, -1750 }), 1450, 110_000, .{ "far_fir_a", "far_fir_b", "far_fir_c" }, 15, 0.35);
     if (try s.use("crack", .ground, .{ .position = .{ 0.2, 1.9, 0 }, .scale = 1, .rotation = turned(64.3, -25.5, -8.6) })) {
         // Where the reel's own stood and how it turned, found from what moves how far from one picture to the next, and level by the far skyline.
@@ -724,35 +726,35 @@ pub fn rockGully(s: *Stage) !void {
         };
         s.bounce = true;
         s.app.renderer.gi.ray_detail = 0.003; // it is one mesh with the hill behind it, and rays must not meet the rock and snow before one's eyes as coarse as that
-        s.environment.atmosphere.mie_scattering = 5e-6;
-        s.environment.ground_albedo = @splat(0.05); // the snow that sends light up here is there for the rays to meet, and more would fill the hollows
-        // The reel's camera takes snow in the shade for white, and the sky for a deep blue.
-        s.environment.atmosphere.rayleigh_scattering = .{ 0.5e-6, 4.2e-6, 19e-6 };
-        s.environment.grade = .{ .white = .{ 1.46, 1.20, 0.58 }, .power = @splat(1.6), .saturation = 0.75 };
-        s.environment.exposure = 8.4; // most of it lies in the shade, and the camera opens as the bright slope leaves its picture
+        s.environment.ground_albedo = @splat(0.4); // the basin, half of it woods
+        // Bright cloud stands over the gully, out of the picture: its shade is whiter than the sky one sees.
+        s.environment.sky_light = 4;
+        s.environment.sky_tint = .{ 2.2, 1, 0.45 };
+        // The reel's camera takes snow in the shade for white.
+        s.environment.grade = .{ .white = .{ 1.2, 1.15, 0.98 }, .power = @splat(1.6), .saturation = 1.2 };
+        s.environment.exposure = 10.1; // most of it lies in the shade, and the camera opens as the bright slope leaves its picture
         s.move = struct {
-            /// The reel's camera sets itself anew all the while: frames, and stops darker than 72 frames in.
-            const stops = [_][2]f32{ .{ 0, 2.4 }, .{ 8, 1.7 }, .{ 16, 1.2 }, .{ 28, 1.0 }, .{ 32, 0.8 }, .{ 40, 0.3 }, .{ 48, 0.07 }, .{ 60, -0.07 }, .{ 72, 0 }, .{ 80, 0.05 }, .{ 88, 0.15 }, .{ 104, 0.3 }, .{ 142, 0.4 } };
+            /// The reel's camera sets itself anew all the while: frames, stops darker than 72 frames in, and how much of the snow's blue it takes out.
+            const settings = [_][3]f32{ .{ 0, 2.25, 1 }, .{ 8, 1.55, 1 }, .{ 16, 1.1, 1 }, .{ 28, 0.85, 0.7 }, .{ 32, 0.75, 0.6 }, .{ 40, 0.4, 0.4 }, .{ 48, 0.2, 0.3 }, .{ 60, 0, 0.1 }, .{ 72, 0, 0 }, .{ 80, 0.05, 0 }, .{ 88, 0.3, 0 }, .{ 104, 0.85, 0 }, .{ 142, 1.57, 0 } };
+            const neutral: V = .{ 1, 1.15, 1.15 };
             fn move(st: *Stage, t: f32) !void {
                 var i: usize = 0;
-                while (i + 2 < stops.len and t > stops[i + 1][0]) i += 1;
-                const a, const b = .{ stops[i], stops[i + 1] };
-                st.app.environment.exposure = st.environment.exposure + std.math.lerp(a[1], b[1], std.math.clamp((t - a[0]) / (b[0] - a[0]), 0, 1));
+                while (i + 2 < settings.len and t > settings[i + 1][0]) i += 1;
+                const a, const b = .{ settings[i], settings[i + 1] };
+                const along = std.math.clamp((t - a[0]) / (b[0] - a[0]), 0, 1);
+                st.app.environment.exposure = st.environment.exposure + std.math.lerp(a[1], b[1], along);
+                st.app.environment.grade.white = std.math.lerp(@as(V, st.environment.grade.white), neutral, @as(V, @splat(std.math.lerp(a[2], b[2], along))));
             }
         }.move;
-        // The fir whose lower boughs `crack` has under snow, and two by themselves on the slope below, whose needles are near black against the bright valley.
-        const Tree = struct { []const u8, f32, f32 };
-        const near = [_]Tree{.{ "sapling_a", 1, 20 }};
-        const lone = [_]Tree{ .{ "far_fir_a", 7.8, 20 }, .{ "far_fir_b", 7.4, 77 }, .{ "far_fir_c", 7.0, 140 } };
-        for ([_]struct { V, f32, []const Tree }{ .{ .{ -0.93, 0.3, -5.06 }, 0.56, &near }, .{ .{ -13.3, -7.0, -17.38 }, 1, &lone }, .{ .{ -18.86, -8.5, -35.41 }, 0.55, &lone } }) |fir| for (fir[2]) |tree| {
-            const mesh = try s.model(tree[0]) orelse continue;
-            if (tree[0][0] == 's') for (0..3) |m| try s.app.setFinish(mesh, @intCast(m), settled(0.25));
-            _ = try s.use(tree[0], .ground, .{ .position = fir[0], .scale = fir[1] * tree[1], .rotation = turned(tree[2], 0, 0) });
+        // The bent spruce beside the way, and two by themselves on the slope below.
+        const white: bagel.Finish = .{ .specular = 0.3, .skin = .{ 0.05, 0.08, 0.13 }, .skin_depth = 0.03 };
+        if (try s.model("spruce_snow")) |snow| try s.app.setFinish(snow, 0, white);
+        for ([_]struct { V, f32, f32 }{ .{ .{ -0.93, 0.3, -5.06 }, 1.35, 20 }, .{ .{ -13.3, -7.0, -17.38 }, 2.15, 77 }, .{ .{ -18.86, -8.5, -35.41 }, 1.2, 140 } }) |tree| for ([_][]const u8{ "spruce_laden", "spruce_snow" }) |part| {
+            _ = try s.use(part, .ground, .{ .position = tree[0], .scale = tree[1], .rotation = turned(tree[2], 0, 0) });
         };
         // Its shape has its materials' own relief: nothing may shift them on it, as their recipes ask for elsewhere, nor roughen the snow once more as snow.slang does.
         const rock = (try s.model("crack")).?;
-        const white: bagel.Finish = .{ .specular = 0.3, .skin = .{ 0.05, 0.08, 0.13 }, .skin_depth = 0.03 };
-        for ([_]bagel.Finish{ .{ .specular = 0.15 }, .{ .specular = 0.15 }, white, white }, 0..) |f, i| try s.app.setFinish(rock, @intCast(i), f);
+        for ([_]bagel.Finish{ .{ .specular = 0.15 }, .{ .specular = 0.15 }, white, white, .{ .specular = 0.15 } }, 0..) |f, i| try s.app.setFinish(rock, @intCast(i), f);
         return;
     }
     if (spot) |there| {
