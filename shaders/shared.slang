@@ -932,7 +932,7 @@ struct Lens {
     float4 slope;
     float4 offset;
     float4 power;
-    float4 white; // rgb: the white balance
+    float4 white; // rgb: the white balance; w: how much the camera sharpens
     float sun_rate; // of the sun's visibility, the share taken this frame
     float glare;
     // The radius of a point's disc is blur * (reversed depth - sharp) pixels of half the scene's size, positive nearer

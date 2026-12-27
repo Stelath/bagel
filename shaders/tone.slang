@@ -52,6 +52,16 @@ float3 between(float2 uv, float2 size) {
     return max(sum.rgb / max(sum.w, 1e-4), 0);
 }
 
+/// How much brighter or darker `c` is to be drawn, in stops, as a camera sharpens its own picture: what stands out from the
+/// four pixels around it by brightness stands out more. Within a stop, so that no edge gets a wide halo.
+float sharpened(float3 c, float2 uv, float2 size, float exposure) {
+    const float3 luma = float3(0.2126, 0.7152, 0.0722);
+    const int2 offsets[4] = { int2(-1,0), int2(1,0), int2(0,-1), int2(0,1) };
+    float around = 0;
+    [unroll] for (uint i = 0; i < 4; i++) around += 0.25 * log2(0.004 + exposure * dot(scene.SampleLevel(lens_sampler, uv + offsets[i] / size, 0).rgb, luma));
+    return clamp(lens.white.w * (log2(0.004 + dot(c, luma)) - around), -1, 1);
+}
+
 /// A drop stuck to the glass bends the scene behind it and throws it out of focus.
 float3 bead(float2 p, float seconds, float wet) {
     int2 cell = int2(floor(p));
@@ -174,6 +184,7 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     }
     if ((lens.bend.x != 0 || lens.ray_x.w > 0) && radius < 0.7) c = between(uv, lens_size) * (tone.exposure * exp2(-adapted[0]));
     if (radius > 0) c = lerp(c, softened(uv, lens_size, float2(ndc.x, -ndc.y), radius) * (tone.exposure * exp2(-adapted[0])), saturate(radius / 0.7));
+    if (lens.white.w > 0) c *= exp2(sharpened(c, uv, lens_size, tone.exposure * exp2(-adapted[0])));
     // What reaches the film: the share not scattered, and what is scattered here from elsewhere.
     float3 direct = lens.white.rgb * ((1 - lens.glare) * exp2(-lens.vignette * out2));
     float3 to_sun = normalize(lens.ray_z.xyz + ndc.x * lens.ray_x.xyz + ndc.y * lens.ray_y.xyz) - lens.sun.xyz;
