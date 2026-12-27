@@ -403,6 +403,14 @@ def grow(head, style, pictures=None):
     steps, went = round(0.52 / step), step * np.arange(round(0.52 / step) + 1)
     front = (root[:, 1] > 0.03) & (head.bald.query(root)[0] < o["curtain"])
     path = march(on_shell(root), steps, np.where(front, o["swing"], 0.0))
+    # Combed side by side only the first centimetre's hairs would reach the edge of the curtain, too few to hide a forehead: some locks
+    # from further back fall forward and go on along with one from nearer to the hairline.
+    far, i = head.bald.query(root)
+    some, many = gather(root, 0.008, random)
+    ahead = root + (head.bald.data[i] - root) * (random.random(many)[some] * np.clip(1 - 0.002 / np.maximum(far, 1e-6), 0, 1))[:, None]
+    beside = lambda q: np.c_[q, 0.1 * np.sign(root[:, 0] - o["parting"])]
+    _, i = cKDTree(beside(root)).query(beside(ahead), workers=-1)
+    path = np.where(front[:, None, None], on_shell(path + (path[i] - path) * soft(went / 0.07)[:, None]), path)
     if pictures:
         # What the pictures show lies on top: from places all over what they show back along the lines to the scalp, where one root takes that way.
         t, v = random.uniform(-np.pi, np.pi, 8 * count), random.uniform(floor + 0.02, round_top * np.pi / 2, 8 * count)
