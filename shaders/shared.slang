@@ -560,20 +560,25 @@ static const uint GUST_PERIOD = 64;
 static const float BEND = 0.4;
 static const float GUST_HEIGHT = 10;
 /// Metres branch tips bob and leaves flutter at strength 1; branches reach full bob BRANCH_REACH from the axis. A twig
-/// swings by TWIG of what its bough does.
+/// swings by no more than TWIG of what a bough does.
 static const float BRANCH = 0.3;
 static const float BRANCH_REACH = 4;
 static const float FLUTTER = 0.03;
-static const float TWIG = 0.12;
+static const float TWIG = 0.3;
 /// How far a beat wanders at the most (`wander`), and how rough it is: the share of its quick second part, 0 for a soft sway.
 static const float WANDERS = 1.3;
 static const float UNREST = 0.3;
+/// The same of a bough. What is quick is its twigs' own: a quick beat that a whole bough keeps shows it as one stiff piece, and
+/// in films of trees in a gale places a metre apart have next to nothing in common past two beats a second.
+static const float BOUGH_UNREST = 0.1;
 /// A bend past which a thing is grass or a herb and no tree: it lies over and rises with the gusts as they come.
 static const float LIMP = 30;
 /// By the class of a limb's length: its longest in metres, the share of BRANCH its tip bobs by, for long ones are slender, and
 /// how often a second it swings: two thirds of 2.55 L^-0.59 for the L metres most of them have (Habel et al. 2009), and less for
 /// twigs, whose own four a second would only flicker.
 static const float4 LIMB_LONG = float4(0.6, 1.5, 3, 6);
+/// The share of that which most of them have, by which they bend.
+static const float LIMB_USUAL = 0.667;
 static const float4 LIMB_GIVES = float4(0.07, 0.3, 0.8, 1);
 static const float4 LIMB_BEAT = float4(2, 1.7, 1.15, 0.75);
 /// Bounds on what `windOffset` adds, at strength 1 and a response of 1: `WindAt.lean`'s length (a push of 1.41, a sway of
@@ -591,7 +596,7 @@ struct WindAt {
     float shows; // pixels that what moves by a metre at strength 1 goes on the screen
     float2 lean; // xz, the bend's direction and size over `bendAt`: gusting along the wind, swaying across it
     float bob; // the branches' and leaves' gust
-    float detail; // `windDetail`: how much twigs and leaves move by themselves
+    float detail; // `windDetail`: how much leaves move by themselves
     uint seed;
 };
 
@@ -608,8 +613,8 @@ float share(uint x, uint at) {
     return float((x >> at) & 4095u) / 4096.0;
 }
 
-/// How much of a plant `away` metres off is large enough on the screen to sway by itself: 1 near by, 0 where a leaf's or a
-/// twig's sway comes to about a pixel, which would only flicker. From there on boughs and crowns alone move. Mirrored by
+/// How much of a plant `away` metres off is large enough on the screen for its leaves to shiver by themselves: 1 near by, 0 where
+/// that comes to about a pixel, which would only flicker. From there on boughs and twigs alone move. Mirrored by
 /// shaders/wind.metal.
 float windDetail(Wind w, float away) {
     return 1 - smoothstep(0.00257, 0.01026, away / max(w.eye.w, 1.0));
@@ -641,8 +646,8 @@ float3 wandering(Wind w, float cycles, uint seed) {
 }
 
 /// The same with a quicker, smaller one on top.
-float3 roughly(Wind w, float cycles, uint seed) {
-    return wandering(w, cycles, seed) + UNREST * wandering(w, floor(2.6 * cycles), windHash(seed + 1));
+float3 roughly(Wind w, float cycles, uint seed, float unrest = UNREST) {
+    return wandering(w, cycles, seed) + unrest * wandering(w, floor(2.6 * cycles), windHash(seed + 1));
 }
 
 /// Of any size, no further than WANDERS, about; 0.64 on the average of the squares.
@@ -650,8 +655,8 @@ float3 tamed(float3 x) {
     return x / sqrt(1 + x * x / (1.4 * 1.4));
 }
 
-float3 wander(Wind w, float cycles, uint seed) {
-    return tamed(roughly(w, cycles, seed));
+float3 wander(Wind w, float cycles, uint seed, float unrest = UNREST) {
+    return tamed(roughly(w, cycles, seed, unrest));
 }
 
 /// Cycles in the clock's round of a beat `often` a second, more or less by `seed`.
@@ -715,11 +720,12 @@ float shadowDepth(float z, bool gives) {
     return asfloat(gives ? asuint(z) | 1u : asuint(z) & ~1u);
 }
 
-// Rotate two linked levers, first a leaf about its petiole and then
-// the branch about the trunk. Limit arc lengths to the culling envelope.
-float3 hinge(float3 v, float3 axis, float angle) {
-    float3 tangent = cross(axis, v);
-    return tangent * angle + cross(axis, tangent) * (0.5 * angle * angle); // never past 0.3 radians
+/// How far `arm` goes as it turns about its foot by `spin`, an axis as long as the angle: never further than the arc, by which
+/// the culling's bounds go.
+float3 hinge(float3 arm, float3 spin) {
+    float angle = max(length(spin), 1e-4);
+    float3 moved = cross(spin, arm);
+    return moved * (sin(angle) / angle) + cross(spin, moved) * ((1 - cos(angle)) / (angle * angle));
 }
 
 /// `v` of `cl` in its mesh's space, where a part's own is scaled, turned and moved to its place. Its `joints` stay the part's.
@@ -786,22 +792,24 @@ WindJoint windJoint(Wind w, WindAt a, float4 r, float4 rotation, float scale, Fe
     float3 across = float3(w.field.z, 0, -w.field.x);
     if (f.bough.w > 0) {
         uint seed = windHash(f.seeds.z ^ a.seed);
-        float long = f.bough.w * scale;
+        float long = LIMB_USUAL * f.bough.w * scale;
         j.bough = float4(rotate(rotation, f.bough.xyz) * scale, 1 / (long * long));
-        j.waves = wander(w, cyclesOf(LIMB_BEAT[f.classes.y], seed), seed);
+        j.waves = wander(w, cyclesOf(LIMB_BEAT[f.classes.y], seed), seed, BOUGH_UNREST);
         j.heave = r.y * BRANCH * LIMB_GIVES[f.classes.y];
         j.heave *= shown(a, j.heave);
     }
-    if (a.detail <= 0) return j;
-    uint twig = windHash(f.seeds.y ^ a.seed);
-    if (f.twig.w > 0) {
-        // A twig swings about its joint, each at a beat of its own.
-        float long = f.twig.w * scale;
+    // A twig swings about its joint, each at a beat of its own. One that is only guessed may be all the wood of a bush: it swings
+    // less, and near by alone.
+    float gives = r.y * BRANCH * min(f.guessed ? 0.4 * TWIG : TWIG, 1.5 * LIMB_GIVES[f.classes.x]);
+    gives *= f.guessed ? a.detail : shown(a, gives);
+    if (f.twig.w > 0 && gives > 0) {
+        uint twig = windHash(f.seeds.y ^ a.seed);
+        float long = (f.guessed ? 1 : LIMB_USUAL) * f.twig.w * scale;
         j.twig = float4(rotate(rotation, f.twig.xyz) * scale, 1 / (long * long));
         j.twig_axis = normalize(across + float3(share(twig, 12), share(twig, 16), share(twig, 20)) - 0.5);
-        j.swing = a.detail * r.y * BRANCH * min(TWIG, 1.5 * LIMB_GIVES[f.classes.x]) * wander(w, cyclesOf(LIMB_BEAT[f.classes.x], twig), twig).x;
+        j.swing = gives * wander(w, cyclesOf(LIMB_BEAT[f.classes.x], twig), twig).x;
     }
-    if (r.z > 0 && f.seeds.x != 0) {
+    if (r.z > 0 && f.seeds.x != 0 && a.detail > 0) {
         // The leaves of a twig wake together, only now and then, and shiver one a little after the other, as a puff passes along
         // it: each at a beat of its own, they would glitter.
         uint leaf = windHash(f.seeds.x ^ a.seed);
@@ -834,21 +842,19 @@ float3 windOffsetAt(Wind w, WindAt a, float4 r, WindJoint j, float3 m) {
     float3 tip = m;
     if (j.shiver != 0) {
         float3 arm = m - j.leaf;
-        tip += hinge(arm, j.leaf_axis, j.shiver * strength * min(a.bob, 0.8) / max(length(arm), 0.13));
+        tip += hinge(arm, j.leaf_axis * (j.shiver * strength * min(a.bob, 0.8) / max(length(arm), 0.13)));
     }
     // Limbs bend, the more the further out: by the square of the distance from their foot, up to their length.
     if (j.swing != 0) {
         float3 arm = tip - j.twig.xyz;
         float far = length(arm);
-        tip += hinge(arm, j.twig_axis, j.swing * strength * min(far * j.twig.w, 1 / max(far, 1e-3)));
+        tip += hinge(arm, j.twig_axis * (j.swing * strength * min(far * j.twig.w, 1 / max(far, 1e-3))));
     }
     if (j.heave != 0) {
         float3 arm = tip - j.bough.xyz;
         float far = length(arm);
         float3 spin = across * (0.30 + 0.50 * j.waves.x) + float3(w.field.x, 0, w.field.z) * (0.50 * j.waves.y) + float3(0, 0.45 * j.waves.z, 0);
-        spin *= j.heave * strength * min(far * j.bough.w, 1 / max(far, 1e-3));
-        float3 moved = cross(spin, arm);
-        tip += moved + 0.5 * cross(spin, moved);
+        tip += hinge(arm, spin * (j.heave * strength * min(far * j.bough.w, 1 / max(far, 1e-3))));
     }
     if (!j.crown) return o + (tip - m);
     // Where nobody says which bough it is on, by the crown's own shapes: along the wind, up and down, and about the trunk. Each is
