@@ -181,6 +181,6 @@ fn build(app: *bagel.App, i: usize) !*Stage {
         const is = std.mem.indexOfScalar(u8, one, '=') orelse return error.NoSuchValue;
         try set(&s.environment, one[0..is], try std.fmt.parseFloat(f32, one[is + 1 ..]));
     }
-    s.environment.lens.shutter = camera.shutter(s.environment.exposure);
+    if (s.environment.lens.shutter == 0) s.environment.lens.shutter = camera.shutter(s.environment.exposure);
     return s;
 }

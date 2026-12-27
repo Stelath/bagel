@@ -9,7 +9,7 @@ const smooth = material.smooth;
 pub const size = .{ 1.2868, 1.2 };
 
 pub fn make(m: material.Maker) !material.Surface {
-    const out = try white.painted(m, .{ 0.85, 0.82, 0.835 });
+    const out = try white.painted(m, .{ 0.74, 0.67, 0.709 });
     for (out.height, out.color, out.roughness, 0..) |*h, *c, *r, i| {
         const at = m.place(i);
         const round = at[0] * size[0];

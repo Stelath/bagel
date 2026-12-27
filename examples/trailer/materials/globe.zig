@@ -16,7 +16,7 @@ pub fn make(m: material.Maker) !material.Surface {
     const wisps = try m.bend(try m.noise(.{ .size = .{ 5, 2 }, .seed = 4, .octaves = 7, .gain = 0.68 }), bend);
     const out = try m.surface();
     for (out.height, out.color, out.roughness, fronts, wisps) |*h, *c, *r, f, w| {
-        const cloud = smooth(-0.1, 1.7, 0.75 * f + 0.6 * w);
+        const cloud = smooth(-0.9, 1.1, 0.75 * f + 0.6 * w);
         h.* = 0.02 * cloud;
         c.* = material.mix(.{ 0.0093, 0.0285, 0.085 }, .{ 0.236, 0.242, 0.254 }, cloud);
         r.* = 0.9;
