@@ -68,11 +68,11 @@ fn barrel(s: *Stage, bright: bool, wave: bagel.WorldSea.Plunge) void {
     }
     s.sea = .{
         .level = -1.2,
-        .wind_speed = if (bright) 6 else 5.5,
+        .wind_speed = if (bright) 4 else 5.5,
         .fetch = if (bright) 3000 else 600,
         .swell = 0,
         .plunge = wave,
-        .medium = if (bright) .{ .absorption = .{ 1.7, 0.3, 0.38 }, .scattering = .{ 0.2, 0.9, 0.86 } } else .{ .absorption = .{ 1.6, 0.54, 0.32 }, .scattering = .{ 0.02, 0.09, 0.14 } },
+        .medium = if (bright) .{ .absorption = .{ 1.7, 0.3, 0.25 }, .scattering = .{ 0.2, 0.9, 0.37 } } else .{ .absorption = .{ 1.6, 0.54, 0.32 }, .scattering = .{ 0.02, 0.09, 0.14 } },
     };
     held = &.{};
     arm = null;
@@ -97,7 +97,7 @@ fn barrel(s: *Stage, bright: bool, wave: bagel.WorldSea.Plunge) void {
 /// What he sees of himself and his board: where each part is under the lens, frame by frame, x right, y up and -z ahead of it.
 const Held = struct { part: usize, keys: []const stage.Key, on: bagel.Instance = stage.place.still };
 /// As much smaller as nearer they look the same, and so lie on the water, which is but 0.7 metres under the lens.
-const small = 0.8;
+const small = 0.72;
 /// The shot's own.
 var held: []const Held = &.{};
 
@@ -115,7 +115,7 @@ fn rises(t: f32) f32 {
 fn decked(x: f32, t: f32, waxed: bool) f32 {
     const half = halfWide(t);
     const out = std.math.clamp(@abs(x) / @max(half, 1e-4), 0, 1);
-    const wax = if (waxed) smooth(0.42, 0.5, t) * (1 - smooth(0.8, 0.95, out)) * (0.0011 * smooth(-0.1, 0.35, stage.noise(x / 0.009, t / 0.009)) + 0.0005 * smooth(0, 0.4, stage.noise(x / 0.0035 + 9, t / 0.0035))) else 0;
+    const wax = if (waxed) smooth(0.42, 0.5, t) * (1 - smooth(0.8, 0.95, out)) * (0.0005 * smooth(-0.1, 0.35, stage.noise(x / 0.009, t / 0.009)) + 0.0003 * smooth(0, 0.4, stage.noise(x / 0.0035 + 9, t / 0.0035))) else 0;
     return rises(t) + 0.03 * @min(1, half / 0.14) * @sqrt(1 - out * out) + wax;
 }
 
@@ -137,7 +137,7 @@ fn board(s: *Stage, keys: []const stage.Key) !void {
     }.at);
     // shortcut: matt, as shapes made here have no finish; bake it for the shine of its varnish and wax. White, but in the green light of the
     // tube: the wave does not light or shade what is in it yet.
-    const white = try s.add(.{ 0.27, 0.42, 0.4 }, body);
+    const white = try s.add(.{ 0.2, 0.38, 0.35 }, body);
     var middle = s.shape();
     try middle.sheet(1, 200, {}, struct {
         fn at(_: void, u: f32, v: f32) V {
@@ -242,8 +242,8 @@ pub fn duskBarrel(s: *Stage) !void {
 }
 
 pub fn brightBarrel(s: *Stage) !void {
-    s.sun(-80, 30, .{ .cloud_cover = 0.5, .cloud_depth = 2.5, .cloud_height = 1800, .cloud_size = 0.4, .cirrus = 0.55 });
-    const wave: bagel.WorldSea.Plunge = .{ .height = 3.4, .peel = 9.2, .roll = 3.5, .at = .{ 0, -27.3 }, .foam = 0.1 };
+    s.sun(-80, 24, .{ .cloud_cover = 0.5, .cloud_depth = 2.5, .cloud_height = 1800, .cloud_size = 0.22, .cirrus = 0.55 });
+    const wave: bagel.WorldSea.Plunge = .{ .height = 3.4, .peel = 9.2, .roll = 3.5, .at = .{ 0, -27.3 }, .foam = -0.7 };
     // From the film: the turns by the horizon in the mouth, the places by the mouth's outline and by the room his board needs under him, and
     // both speeds and how the tube lies by the way the ripples on its floor go through the picture.
     try ride(s, wave, -1.2, &.{
@@ -256,7 +256,7 @@ pub fn brightBarrel(s: *Stage) !void {
         .{ .frame = 63, .at = .{ -2.08, 1.38, 2.61 }, .yaw = 3, .pitch = -24.7, .roll = -5 },
     });
     barrel(s, true, wave);
-    s.environment.grade = .{ .white = .{ 0.98, 0.97, 1.2 }, .slope = @splat(1.2), .power = @splat(1.8) };
+    s.environment.grade = .{ .white = .{ 0.85, 0.97, 1.24 }, .slope = @splat(1.2), .power = @splat(1.8) };
     try board(s, &bright_board);
     try stands(s, &bright_board);
     try reaches(s);

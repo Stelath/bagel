@@ -9,7 +9,7 @@ pub const look: person.Look = .{
     .age = 31,
     .tall = 1.80,
     .heavy = -0.4,
-    .skin = .{ .melanin = 1.2, .blush = 0.2, .uneven = 0.6, .wet = 0.6 },
+    .skin = .{ .melanin = 1.35, .blush = 0.05, .uneven = 0.6, .wet = 0.6 },
     .hair = .{ .melanin = 1.9 },
     .shows = .body,
     .pose = .{

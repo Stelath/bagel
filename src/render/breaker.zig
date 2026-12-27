@@ -345,7 +345,7 @@ pub const Table = extern struct {
         for (&out.points, 0..) |*r, n| {
             var foot: f32 = std.math.inf(f32);
             for (r) |p| foot = @min(foot, p[1]);
-            const grown = ease(@as(f32, @floatFromInt(n)) / (0.7 * out.landed));
+            const grown = ease(@as(f32, @floatFromInt(n)) / (0.85 * out.landed));
             for (r) |*p| p[1] = (p[1] - foot) * grown * ease((p[0] - 0.1) / 0.7) * ease((std.math.tau - 0.1 - p[0]) / 0.7);
         }
         out.high = 0;
