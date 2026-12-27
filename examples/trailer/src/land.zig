@@ -235,9 +235,9 @@ pub fn dogTrail(s: *Stage) !void {
         .{ .by_hand = &.{ on(-1.35, -21.5, 25, 0.35), on(-1.7, -23.6, 70, 0.3) }, .tries = 0.03, .grows = Wood.fell, .apart = 3, .foot = 0.2, .lies = true, .sink = 0.03, .scale = .{ 0.3, 0.6 } },
         .{ .by_hand = &.{ on(-2.75, -12.7, 24, 0.8), leant(-3.25, -12.2, 70, 14, 0.7), on(-3.2, -10.9, 10, 0.6) }, .tries = 0, .foot = 0.3, .lies = true },
         .{ .by_hand = &.{ leant(-2.5, -12.2, 38, 6, 1), leant(-2.85, -12.35, 52, -20, 0.9), leant(-2.6, -12.65, 12, 24, 0.8), leant(-3.0, -11.95, 95, -12, 0.75), leant(-2.2, -12.9, 120, 9, 0.6), leant(-3.05, -11.1, 150, 18, 0.7), leant(-1.2, -16.6, 100, 10, 0.6) }, .tries = 0, .foot = 0.3, .lies = true },
-        .{ .tries = 0.7, .grows = Wood.brush, .apart = 0.7, .foot = 0.1, .crown = 1.4, .shade = 0.15, .clump = 6, .scale = .{ 0.9, 1.4 } },
-        .{ .tries = 0.7, .grows = Wood.brush, .apart = 0.5, .foot = 0.1, .crown = 1, .shade = 0.1, .clump = 6, .scale = .{ 1, 1.7 } },
-        .{ .tries = 1.4, .grows = Wood.scrub, .apart = 0.45, .foot = 0.1, .crown = 0.5, .shade = 0.1, .clump = 5, .scale = .{ 0.7, 1.3 } },
+        .{ .tries = 0.5, .grows = Wood.brush, .apart = 0.7, .foot = 0.1, .crown = 1.4, .shade = 0.15, .clump = 6, .scale = .{ 0.9, 1.4 } },
+        .{ .tries = 0.5, .grows = Wood.brush, .apart = 0.5, .foot = 0.1, .crown = 1, .shade = 0.1, .clump = 6, .scale = .{ 1, 1.7 } },
+        .{ .tries = 0.9, .grows = Wood.scrub, .apart = 0.45, .foot = 0.1, .crown = 0.5, .shade = 0.1, .clump = 5, .scale = .{ 0.7, 1.3 } },
         .{ .tries = 0.5, .grows = Wood.fallen, .apart = 0.8, .foot = 0.1, .crown = 1, .shade = 0.1, .lies = true, .scale = .{ 0.8, 1.3 } },
         .{ .tries = 0.5, .grows = Wood.fallen, .apart = 0.9, .foot = 0.1, .crown = 1, .shade = 0.1, .lies = true, .scale = .{ 0.8, 1.3 } },
     };

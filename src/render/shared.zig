@@ -483,6 +483,8 @@ pub const Tone = extern struct {
     curve: u32,
     follow: f32,
     rate: f32,
+    most: f32,
+    _pad: [3]u32 = @splat(0),
 };
 
 /// What the lens's passes get, as shaders/shared.slang documents it.

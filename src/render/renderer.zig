@@ -1252,6 +1252,7 @@ pub const Renderer = struct {
             .follow = if (self.meter.on) environment.follow_scene else 0,
             // A new history, as after a cut, takes the scene's reading whole, so a still frame needs no settling.
             .rate = if (self.taa.on and self.taa.last != null) Meter.rate(self.frame_seconds) else 1,
+            .most = environment.follow_most,
         }));
         if (self.terrain) |*t| {
             t.prepare(d, view.view_proj, v, view.ray, size);

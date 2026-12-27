@@ -485,8 +485,10 @@ pub const Environment = struct {
     /// Stops added after metering. Positive values brighten the scene.
     exposure_compensation: f32 = 0,
     /// The share the exposure follows of how far the frame's light sits below open ground's at `exposure` (up to
-    /// 3 EV), over about a second (`meterRate`): 0 keeps `exposure` as it is.
+    /// `follow_most`), over about a second (`meterRate`): 0 keeps `exposure` as it is.
     follow_scene: f32 = 0,
+    /// In EV. Under closed crowns the ground lies further down than this.
+    follow_most: f32 = 3,
     /// The curve from exposed scene values to the display.
     tone_curve: ToneCurve = .agx,
     lens: Lens = .{},
