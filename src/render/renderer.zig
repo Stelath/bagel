@@ -182,6 +182,9 @@ pub const View = struct {
         }
         for (w.ray[0..2]) |*r| r.* *= splat(wider);
         w.lod.proj_px /= wider;
+        // Towards the picture's edge a lens under 1 draws things larger than in its middle, so they may be less coarse.
+        const edge = @cos(@max(1 - by, 0) * angle);
+        w.lod.threshold_px *= edge * edge;
         w.lod.planes = everywhere;
         return w;
     }
@@ -213,6 +216,8 @@ test "a wide lens" {
         const p = math.mulVec(v.view_proj, math.Vec4{ 3 + 5 * up[0], 2 + 5 * up[1], 1 + 5 * up[2], 1 });
         try std.testing.expectApproxEqAbs(@as(f32, 1), p[1] / (5 * bent(by, 0.95, up[2] * -1)), 1e-4);
         try std.testing.expectEqual(by, v.wide());
+        // Only the one that draws things larger towards the edge asks for finer ones.
+        try std.testing.expectEqual(by < 1, v.lod.threshold_px < flat.lod.threshold_px);
         // Near the middle it is an ordinary picture.
         try std.testing.expectApproxEqAbs(@as(f32, 1), bent(by, 0.01, @cos(0.01)), 2e-4);
     }
