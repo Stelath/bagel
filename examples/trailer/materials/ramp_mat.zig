@@ -40,9 +40,12 @@ pub fn lay(m: material.Maker, strands: bool) !material.Surface {
         // Where in its hole a texel lies, 0 at the foot and 1 at the head along either way of the strands.
         const p = up * holes[1] + right * holes[0];
         const q = up * holes[1] - right * holes[0];
-        const rise = @max(p - @floor(p), q - @floor(q));
-        const crest = smooth(0.76, 0.90, rise);
-        const pit = smooth(0.81, 0.63, rise);
+        const along = p - @floor(p);
+        const across = q - @floor(q);
+        // Widest where two strands meet and thin between, as sheet is when it is drawn out: rows of scales over black slits.
+        const rise = @max(along, across) + 0.5 * (@min(along, across) - 0.5);
+        const crest = smooth(0.60, 0.90, rise);
+        const pit = smooth(0.62, 0.45, rise);
         var dust = 0.46 + 0.09 * big[i] + 0.05 * ridden[i] + 0.05 * spots[i] + 0.05 * grain[i] + 0.30 * crest + 0.5 * runs[i];
         var bare: material.Color = mix(.{ 0.022, 0.021, 0.021 }, .{ 0.052, 0.054, 0.060 }, crest * smooth(-0.6, 1.2, spots[i]));
         const painted = smooth(line[0] - 0.003, line[0] + 0.003, x) * smooth(line[1] + 0.003, line[1] - 0.003, x) * (1 - 0.35 * smooth(1.7, 2.6, spots[i] + 0.4 * grain[i]));
@@ -51,14 +54,14 @@ pub fn lay(m: material.Maker, strands: bool) !material.Surface {
         const stain = smooth(0.4, 3.2, 0.5 * spots[i] + 0.9 * ridden[i] + 1.2 * middle);
         // Tyres carry dust onto the foot; up the ramp it thins out.
         const foot = smooth(5.2, 2.2, y);
-        const ridden_in: material.Color = if (strands) .{ 1, 1, 1 } else mix(.{ 0.87, 0.80, 1.1 }, .{ 2.15, 1.95, 2.9 }, foot);
+        const ridden_in: material.Color = if (strands) .{ 1, 1, 1 } else mix(.{ 0.82, 0.71, 1.22 }, .{ 1.62, 1.36, 2.05 }, foot);
         bare = mix(bare, .{ 0.46, 0.456, 0.42 }, painted);
         dust = lerp(dust, 0.04 + 0.45 * stain + 0.02 * grain[i], painted);
         c.* = mix(bare, .{ 0.094, 0.076, 0.082 }, smooth(0, 1, dust) * 0.62);
         c.* *= mix(ridden_in, .{ 1, 1, 1 }, painted);
         // Nothing lights the bottom of a hole, which strands in the shape shade in part themselves; the paint has filled those of the line.
-        c.* = shade(c.*, 1 - lerp(@as(f32, if (strands) 0.90 else 0.86) * pit, 0.5 * smooth(0.16, 0.06, rise), painted));
-        h.* = if (strands) deep * lerp(smooth(0.35, 0.80, rise), 0.7 + 0.3 * crest, 0.8 * painted) else 0;
+        c.* = shade(c.*, 1 - lerp(@as(f32, if (strands) 0.90 else 0.92) * pit, 0.5 * smooth(0.16, 0.06, rise), painted));
+        h.* = if (strands) deep * lerp(smooth(0.30, 0.80, rise), 0.7 + 0.3 * crest, 0.8 * painted) else 0;
         h.* += 0.0002 * grain[i];
         r.* = lerp(0.62, 0.92, smooth(0.1, 0.8, dust));
         for (seams) |s| {
@@ -67,7 +70,7 @@ pub fn lay(m: material.Maker, strands: bool) !material.Surface {
             // Earth lies along the upper sheet's edge, most at the foot.
             const wide: f32 = if (s < 1) 0.030 else 0.008;
             const lip = smooth(1.36 * wide, 0.82 * wide, @abs(off - wide) + 0.004 * grain[i]) * smooth(-2.2, -0.4, spots[i] + 0.7 * big[i]);
-            c.* = shade(mix(c.*, .{ 0.40, 0.21, 0.12 }, 0.88 * lip), 1 - 0.93 * gap);
+            c.* = shade(mix(c.*, if (s < 1) .{ 0.40, 0.21, 0.12 } else .{ 0.20, 0.125, 0.09 }, 0.88 * lip), 1 - 0.93 * gap);
             h.* += 0.004 * lip;
         }
         // The two sheets of the line meet in its middle.

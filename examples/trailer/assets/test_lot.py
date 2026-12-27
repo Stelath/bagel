@@ -9,7 +9,7 @@ for fine in (True, False):
     p, n, t, uv = raised((0, 0), 0, 1.0, 0.6, 1.1, fine=fine); q = p[t]; assert (np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0])[:, 1] > 0).all() and (n[:, 1] > 0).all()
     edges = np.sort(np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]), 1); assert np.unique(edges, axis=0, return_counts=True)[1].max() == 2 and 0 <= p[:, 1].min() and p[:, 1].max() <= HIGH + 1e-9
     # In the middle of a hole's foot it is low, at its head high, as the picture has it.
-    u, v = uv[:, 0] * HOLES[0], -uv[:, 1] * HOLES[1]; rise = np.maximum((v + u + 1e-6) % 1, (v - u + 1e-6) % 1); assert p[rise < 0.05, 1].max() < 0.2 * HIGH < 0.8 * HIGH < p[(rise > 0.88) & (rise < 0.97), 1].min()
+    u, v = uv[:, 0] * HOLES[0], -uv[:, 1] * HOLES[1]; a, b = (v + u + 1e-6) % 1, (v - u + 1e-6) % 1; rise = np.maximum(a, b) + 0.5 * (np.minimum(a, b) - 0.5); assert p[rise < 0.3, 1].max() < 0.2 * HIGH < 0.8 * HIGH < p[rise > 0.8, 1].min()
 
 x, z, h, at = ground(); assert np.allclose(at(h, 1)(x[::50, ::50], z[::50, ::50]), h[::50, ::50], atol=1e-6)
 assert np.allclose(inside(np.array([HEAP[0], -15, -15, HEAP[1]]), np.array([0, HEAP[2], HEAP[3], 6])), 0) and inside(np.array([-9.0]), np.array([0.0]))[0] > 1
