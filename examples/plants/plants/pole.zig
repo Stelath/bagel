@@ -11,7 +11,12 @@ pub const materials = .{
     .bark = struct {
         const scales = @import("spruce_bark");
         pub const size = scales.size;
-        pub const finish = scales.finish;
+        /// Not varied in patches: the picture must lie on the mesh's own scales.
+        pub const finish = blk: {
+            var f = scales.finish;
+            f.vary = 0;
+            break :blk f;
+        };
         /// Wet, and green with algae in blotches, as in a close wood.
         pub fn make(m: material.Maker) !material.Surface {
             const out = try scales.make(m);

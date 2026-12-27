@@ -207,12 +207,12 @@ pub fn flowerTrail(s: *Stage) !void {
 }
 
 pub fn dogTrail(s: *Stage) !void {
-    s.sun(40, 35, .{ .cloud_cover = 1, .cloud_depth = 16, .fog_density = 0.0007, .fog_falloff = 80, .fog_tint = .{ 0.93, 1.02, 1.04 }, .wetness = 0.5, .wind_speed = 1 });
+    s.sun(40, 35, .{ .cloud_cover = 1, .cloud_depth = 16, .fog_density = 0.0007, .fog_falloff = 80, .fog_tint = .{ 0.95, 1.04, 0.87 }, .wetness = 0.5, .wind_speed = 1 });
     // The wood's own light, not that over it: the sky between the crowns goes white.
     s.environment.exposure -= 3.55;
     s.environment.grade.saturation = 0.83;
-    s.environment.grade.slope = .{ 1.11, 1.15, 1.23 };
-    s.environment.grade.offset = .{ -0.084, -0.084, -0.082 };
+    s.environment.grade.slope = .{ 1.10, 1.155, 1.19 };
+    s.environment.grade.offset = .{ -0.084, -0.081, -0.083 };
     s.environment.grade.power = @splat(1.12);
     try ride(s, trail.height, trail.aside, 8, 0.21, 1.5, -23);
     inline for (0..trail.stretches + 1) |i| _ = try s.addAt((try s.detail(std.fmt.comptimePrint("trail_floor_{d}", .{i}), 0)).?, stage.place.still);
@@ -240,7 +240,7 @@ pub fn dogTrail(s: *Stage) !void {
         k.by_hand = those;
     }
     const low = [_]bagel.Settler{
-        .{ .tries = 8, .grows = Wood.green, .clump = 1.3, .scale = .{ 0.7, 1.3 } },
+        .{ .tries = 12, .grows = Wood.green, .clump = 1.3, .scale = .{ 0.7, 1.3 } },
         .{ .tries = 2, .grows = Wood.pale, .clump = 1.4, .scale = .{ 0.7, 1.2 } },
         .{ .tries = 4, .grows = Wood.sticks, .lies = true },
         .{ .tries = 18, .grows = Wood.litter, .lies = true, .clump = 1.2 },
@@ -308,8 +308,8 @@ const Wood = struct {
     /// The carpet on either side, thin at the trail, frayed where the brown begins.
     fn green(s: bagel.Site) f32 {
         const d = trail.off(s.x, s.z);
-        const edge: f32 = if (s.x < 0) 1.8 else 2.6;
-        return smooth(0.6, 1.15, d) * smooth(edge + 1.6, edge, d - 0.8 * s.patch) * smooth(-0.45, 0.55, s.patch);
+        const edge: f32 = if (s.x < 0) 2.2 else 3;
+        return smooth(0.6, 1.15, d) * smooth(edge + 1.6, edge, d - 0.8 * s.patch) * smooth(-0.75, 0.25, s.patch);
     }
     fn pale(s: bagel.Site) f32 {
         return green(s) * smooth(0.45, 0.7, s.patch);
@@ -320,7 +320,7 @@ const Wood = struct {
     /// Thinning out where the ground's own picture will do.
     fn litter(s: bagel.Site) f32 {
         const d = trail.off(s.x, s.z);
-        return (0.75 + 0.25 * s.patch - 0.45 * green(s)) * smooth(9, 5, d) * (0.04 + 0.96 * smooth(0.55, 1.2, d));
+        return (0.75 + 0.25 * s.patch - 0.6 * green(s)) * smooth(9, 5, d) * (0.04 + 0.96 * smooth(0.55, 1.2, d));
     }
     /// Where people walk, and down to the left where the wind has it.
     fn crumbs(s: bagel.Site) f32 {
