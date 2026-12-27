@@ -61,7 +61,7 @@ fn barrel(s: *Stage, bright: bool, wave: bagel.WorldSea.Plunge) void {
         .fetch = 600,
         .swell = 0,
         .plunge = wave,
-        .medium = if (bright) .{ .absorption = .{ 1.5, 0.2, 0.28 }, .scattering = .{ 0.08, 0.4, 0.42 } } else .{ .absorption = .{ 1.6, 0.54, 0.32 }, .scattering = .{ 0.02, 0.09, 0.14 } },
+        .medium = if (bright) .{ .absorption = .{ 1.5, 0.2, 0.25 }, .scattering = .{ 0.08, 0.4, 0.42 } } else .{ .absorption = .{ 1.6, 0.54, 0.32 }, .scattering = .{ 0.02, 0.09, 0.14 } },
     };
     s.move = struct {
         fn move(st: *Stage, t: f32) !void {

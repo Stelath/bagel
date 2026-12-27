@@ -53,6 +53,8 @@ pub const Uniform = extern struct {
     at: [4]f32 = @splat(0),
     /// The way it rolls along x and z, the ages a metre along its crest towards where it has broken, and the age at `at`.
     way: [4]f32 = @splat(0),
+    /// How far it has gone since last frame, along x and z.
+    goes: [4]f32 = @splat(0),
 };
 
 pub const Plunge = struct {
@@ -71,6 +73,12 @@ pub const Plunge = struct {
     views: [2]gpu.RenderPipeline,
     /// For the scene it was made with.
     view: ?gpu.BindGroup = null,
+    move: gpu.ComputePipeline,
+    move_group: ?gpu.BindGroup = null,
+    /// How far the water that a pixel shows has come since last frame, as src/render/taa.zig takes it from a great waterfall.
+    moves: ?gpu.Texture = null,
+    /// Where it was last frame.
+    was: ?[2]f64 = null,
 
     pub fn init(d: *gpu.Device) !Plunge {
         const table = std.mem.bytesAsValue(breaker.Table, @embedFile("wave"));
@@ -103,6 +111,7 @@ pub const Plunge = struct {
             .fill = fill,
             .fill_group = try d.createBindGroup(fill, &.{ .{ .buffer = rows }, .{ .texture = gap }, .{ .texture = label }, .{ .texture = hem } }),
             .views = views,
+            .move = try d.createComputePipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/plungemoves")), .entry = "cs_main", .workgroup_size = 256, .bindings = &.{ .uniform, .uniform, .texture, .texture, .texture, .sampler, .texture, .image } }),
         };
     }
 
@@ -111,14 +120,29 @@ pub const Plunge = struct {
         d.destroyTexture(self.gap);
         d.destroyTexture(self.label);
         d.destroyTexture(self.hem);
+        self.forget(d);
+    }
+
+    /// Before the scene is made anew.
+    pub fn forget(self: *Plunge, d: *gpu.Device) void {
+        self.view = null;
+        self.move_group = null;
+        if (self.moves) |t| d.destroyTexture(t);
+        self.moves = null;
     }
 
     /// Where the wave of `s` is after `seconds`, on a sea `level` metres high.
-    pub fn place(self: *const Plunge, s: Settings, level: f32, seconds: f64) Uniform {
+    pub fn place(self: *Plunge, s: Settings, level: f32, seconds: f64) Uniform {
         const metres = s.height / self.high;
         const go = s.velocity();
+        const at = [2]f64{ s.at[0] + go[0] * seconds, s.at[1] + go[1] * seconds };
+        const was = self.was orelse at;
+        self.was = at;
+        // Another wave, or another time, is none that has moved.
+        const goes: [2]f64 = if (std.math.hypot(at[0] - was[0], at[1] - was[1]) < 2) .{ at[0] - was[0], at[1] - was[1] } else .{ 0, 0 };
         return .{
-            .at = .{ @floatCast(s.at[0] + go[0] * seconds), level, @floatCast(s.at[1] + go[1] * seconds), metres },
+            .at = .{ @floatCast(at[0]), level, @floatCast(at[1]), metres },
+            .goes = .{ @floatCast(goes[0]), @floatCast(goes[1]), 0, 0 },
             .way = .{ @cos(s.direction), @sin(s.direction), 1 / (breaker.apart * @sqrt(metres / gravity) * s.peel), self.landed },
         };
     }
@@ -135,6 +159,12 @@ pub const Plunge = struct {
         pass.setBindGroup(self.view.?);
         pass.draw(3, 1);
         pass.end();
+        const size = r.targets.?.size;
+        if (self.move_group == null) {
+            self.moves = try r.device.createTexture(.{ .width = (size[0] + 1) / 2, .height = (size[1] + 1) / 2, .format = .rgba16_float, .usage = .{ .sampled = true, .storage = true } });
+            self.move_group = try r.device.createBindGroup(self.move, &.{ .{ .buffer = r.view_buffer }, .{ .buffer = sea.uniform }, .{ .texture = self.gap }, .{ .texture = self.label }, .{ .texture = self.hem }, .{ .sampler = self.clamp }, .{ .texture = depth }, .{ .texture = self.moves.? } });
+        }
+        flow.run(frame, r, "wave moves", self.move, self.move_group.?, ((size[0] + 1) / 2 * ((size[1] + 1) / 2) + 255) / 256);
     }
 };
 

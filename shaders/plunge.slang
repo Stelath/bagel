@@ -20,6 +20,7 @@ static const float THROWN_MARK = 1.52;
 struct Plunge {
     float4 at; // where the lip comes down now: x, the still level, z; w metres to a unit, 0 for no wave
     float4 way; // xy the way it rolls along x and z, z ages a metre along its crest to where it has broken, w the age at `at`
+    float4 goes; // xy metres it has gone since last frame, along x and z
 };
 
 /// The way along its crest to where it has yet to break, along x and z.
