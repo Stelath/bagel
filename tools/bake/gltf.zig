@@ -630,11 +630,12 @@ const Reader = struct {
     }
 
     /// Primitives that share their vertices have read all of them each: only those that triangles use stay. Then there is one of
-    /// `follows` for each vertex, or none if no primitive had any.
+    /// `follows` and of `joints` for each vertex, or none if no primitive had any.
     fn keepUsed(r: *Reader) !void {
         const vertices = r.vertices.items;
         if (r.follows.items.len > 0) try r.follows.appendNTimes(r.arena, .{}, vertices.len - r.follows.items.len);
         const follows = r.follows.items;
+        const joints = r.joints.items;
         const to = try r.arena.alloc(?u32, vertices.len);
         @memset(to, null);
         for (r.indices.items) |i| to[i] = 0;
@@ -642,12 +643,14 @@ const Reader = struct {
         for (to, 0..) |*t, i| if (t.* != null) {
             vertices[kept] = vertices[i];
             if (follows.len > 0) follows[kept] = follows[i];
+            if (joints.len > 0) joints[kept] = joints[i];
             t.* = kept;
             kept += 1;
         };
         for (r.indices.items) |*i| i.* = to[i.*].?;
         r.vertices.shrinkRetainingCapacity(kept);
         if (follows.len > 0) r.follows.shrinkRetainingCapacity(kept);
+        if (joints.len > 0) r.joints.shrinkRetainingCapacity(kept);
     }
 
     /// A checked view of accessor `index`, which must have `n` components of one of `types`.
@@ -1025,14 +1028,17 @@ test "vertices no triangle uses go, with what they go with" {
     r.arena = arena.allocator();
     r.vertices = .empty;
     r.follows = .empty;
+    r.joints = .empty;
     r.indices = .empty;
     for (0..6) |i| try r.vertices.append(r.arena, .{ .position = .{ @floatFromInt(i), 0, 0 }, .normal = .{ 0, 0, 1 } });
     for (0..4) |i| try r.follows.append(r.arena, followOf(@splat(@intCast(i)), .{ 1, 0, 0, 0 }));
+    for (0..6) |i| try r.joints.append(r.arena, .{ .twig = @intCast(i) });
     try r.indices.appendSlice(r.arena, &.{ 5, 1, 3, 3, 1, 5 });
     try r.keepUsed();
     try testing.expectEqualSlices(u32, &.{ 2, 0, 1, 1, 0, 2 }, r.indices.items);
     try testing.expectEqual(@as(usize, 3), r.follows.items.len);
-    for ([_]f32{ 1, 3, 5 }, [_]u16{ 1, 3, 0 }, r.vertices.items, r.follows.items) |x, at, v, f| {
+    for ([_]f32{ 1, 3, 5 }, [_]u16{ 1, 3, 0 }, r.vertices.items, r.follows.items, r.joints.items) |x, at, v, f, j| {
+        try testing.expectEqual(@as(u32, @intFromFloat(x)), j.twig);
         try testing.expectEqual(x, v.position[0]);
         try testing.expectEqual(at, f.at[0]);
     }
