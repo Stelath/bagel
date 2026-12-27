@@ -34,15 +34,15 @@ float wet(float3 q) {
     uint n=brickOf(q);
     return n==0 ? 0 : pool.SampleLevel(linearClamp,(float3(poolSlot(n-1)*RIMMED)+1+q-floor(q/BRICK)*BRICK)/float3(POOL*RIMMED),0);
 }
-/// What a metre of it dims: drops of one size, 1.5 share / radius. Where there is little it hangs together in threads and
-/// large drops, which cover less.
-float dims(float share) { return 1.5*share/surf.drops.x*share/(share+0.03); }
+/// What a metre of it dims: drops of one size, 1.5 share / radius. Where there is no more than the `lone` parcel leaves it
+/// hangs together in threads and large drops, which cover less.
+float dims(float share,float lone) { return 1.5*share/surf.drops.x*share/(share+lone); }
 /// What lies within `reach` metres along `way`, looked at closer the nearer it is.
-float before(float3 q,float3 way,float reach) {
+float before(float3 q,float3 way,float reach,float lone) {
     float sum=0, from=0;
     [unroll] for(int k=0;k<5;k++) {
         float to=reach*float(1<<k)/16, mid=0.5*(from+to);
-        sum+=(to-from)*dims(wet(q+mid*way/surf.corner.w));
+        sum+=(to-from)*dims(wet(q+mid*way/surf.corner.w),lone);
         from=to;
     }
     return sum;
@@ -76,6 +76,7 @@ float4 fs_main(float4 position:SV_Position):SV_Target {
         }
         float step=max(0.6*cell,0.001*t);
         float3 at=q+jitter*step*ray/cell;
+        float lone=parcelAt(surf,t)/(cell*cell*cell);
         float share=wet(at);
         if(share>1e-4) {
             if(!lit) {
@@ -84,13 +85,13 @@ float4 fs_main(float4 position:SV_Position):SV_Target {
                 sunlight=sky.sun_illuminance.rgb/PI*sunAt(eye,p);
                 open=(gi.on!=0 ? giAt(p) : skyIrradiance(float3(0,1,0)))/PI;
             }
-            float shade=before(at,sun,0.5);
+            float shade=before(at,sun,0.5,lone);
             float sees=0;
-            [unroll] for(int k=0;k<4;k++) sees+=0.25*exp(-0.22*before(at,normalize(float3(k==0 ? 1 : k==1 ? -1 : 0,0.9,k==2 ? 1 : k==3 ? -1 : 0)),0.3));
+            [unroll] for(int k=0;k<4;k++) sees+=0.25*exp(-0.22*before(at,normalize(float3(k==0 ? 1 : k==1 ? -1 : 0,0.9,k==2 ? 1 : k==3 ? -1 : 0)),0.3,lone));
             // The deeper light has been thrown about, the more of the water's colour it has.
             float3 colour=pow(keeps,1+2*(1-sees));
             float3 light=colour*(sunlight*thrownThrough(shade,ahead)+open*(0.25+0.75*sees));
-            float alpha=1-exp(-dims(share)*step);
+            float alpha=1-exp(-dims(share,lone)*step);
             total+=tr*alpha*light;
             tr*=1-alpha;
         }

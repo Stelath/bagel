@@ -36,3 +36,7 @@ uint brickAt(uint3 c,uint side) { return c.x+side*(c.z+side*c.y); }
 /// Which cell of a brick `c` is, counted over all of them.
 uint withinBrick(uint3 c) { c%=BRICK; return c.x+BRICK*(c.y+BRICK*c.z); }
 uint3 poolSlot(uint brick) { return uint3(brick%POOL.x,brick/POOL.x%POOL.y,brick/(POOL.x*POOL.y)); }
+
+/// Cubic metres of water in a parcel born `away` metres from the eye: those far off are larger, so that there are about as many
+/// to a pixel.
+float parcelAt(Surf surf,float away) { return surf.clock.z*clamp(away*away/25,0.2,100); }

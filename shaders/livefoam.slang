@@ -16,8 +16,8 @@ StructuredBuffer<Clump> clumps;
 
 /// Steps of the water a step of the foam. Mirrored in src/render/live.zig.
 static const float STEPS = 2;
-/// Flecks born a second on a texel of the foam's map where a crest breaks with all its might.
-static const float BORN = 2.34375;
+/// How often a second one that lies idle comes up where a crest breaks with all its might: the more there are, the more foam.
+static const float BORN = 37.5;
 /// Sizes in metres of the cells that boil up, and how fast each drives the foam to its edge at first, metres a second.
 static const float3 BOIL = float3(0.95, 0.38, 0.15);
 static const float3 DRIVE = float3(0.24, 0.2, 0.11);
@@ -79,7 +79,7 @@ void cs_flecks(uint3 id : SV_DispatchThreadID) {
         Clump impact = clumps[id.x % live.clumps];
         bool landed = impact.age < 0 && random(seed) < 0.35;
         float air = cells[i].air;
-        if (!landed && (cells[i].h < 0.01 || random(seed) >= BORN * float(live.foam_side * live.foam_side) / float(live.flecks) * dt * air * air)) {
+        if (!landed && (cells[i].h < 0.01 || random(seed) >= BORN * dt * air * air)) {
             if (f.life < 0) return;
             f.life = -1;
             flecks[id.x] = f;

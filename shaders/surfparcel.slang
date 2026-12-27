@@ -144,7 +144,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         // Water under it lifts it, and takes it along at the front's own speed.
         float2 uv=liveUv(live,at.xz);
         float top=shape.SampleLevel(linearClamp,uv,0).r+live.map.z;
-        float age=p.velocity.w+dt;
+        float age=p.velocity.w+dt, goes=0;
         if(at.y<top) {
             float2 flow=speed.SampleLevel(linearClamp,uv,0).rg;
             int2 c=int2((at.xz-live.corner)/live.cell);
@@ -159,11 +159,11 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
             v=lerp(with,v,exp(-14*dt));
             at.y=lerp(top,at.y,exp(-20*dt));
             // Where nothing breaks any more it is foam, which shaders/livefoam.slang carries on.
-            if(hash01(key,14)<dt*surf.drops.y*lerp(6,1,breaks)*smoothstep(0,0.3,age)) age=0;
+            goes=dt*surf.drops.y*lerp(4,1,breaks);
         }
-        if(age>4 || any(uv<=0) || any(uv>=1) || at.y<surf.corner.y) age=0;
+        if(age>4 || p.at.w*exp(-goes)<0.1*parcelAt(surf,length(at-surf.eye.xyz)) || any(uv<=0) || any(uv>=1) || at.y<surf.corner.y) age=0;
         // What flies alone comes apart into drops too fine to see.
-        p.at=float4(at,p.at.w*exp(-3*flies*dt));
+        p.at=float4(at,p.at.w*exp(-3*flies*dt-goes));
         p.velocity=float4(v,age);
         parcels[id.x]=p;
         if(age<=0) tally[IDLE].add(1);
@@ -177,9 +177,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     LiveCell w=cells[crest.x];
     float2 at=live.corner+(float2(c)+float2(hash01(key,2),hash01(key,3)))*live.cell;
     float here=bed[crest.x]+w.h, high=asfloat(crest.z);
-    // Those far off are larger, so that there are about as many to a pixel.
-    float away=length(float3(at.x,here,at.y)-surf.eye.xyz);
-    float much=2*surf.clock.z*clamp(away*away/25,0.2,100);
+    float much=parcelAt(surf,length(float3(at.x,here,at.y)-surf.eye.xyz));
     if(hash01(key,4)*max(idle,1)>=asfloat(crest.y)*dt/much*many) return;
     float2 flow=float2(w.qx,w.qz)/w.h;
     float fast=length(flow), front=frontSpeed(w.h,fast);

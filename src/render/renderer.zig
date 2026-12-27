@@ -1059,9 +1059,14 @@ pub const Renderer = struct {
                 t.select_groups = try self.selectGroups();
             }
         }
-        if (self.water) |*w| if (!std.meta.eql(w.live.detail, self.live_detail)) {
+        // White water leaves more foam.
+        var live_detail = self.live_detail;
+        if (self.water) |w| if (w.sea) |s| if (s.settings.parcels > 0) {
+            live_detail.flecks *= 4;
+        };
+        if (self.water) |*w| if (!std.meta.eql(w.live.detail, live_detail)) {
             const t = &self.terrain.?;
-            var new: live.Live = try .init(d, w.ground, .{ .uniform = t.uniform_buffer, .heights = t.heights }, w.vertices, if (w.sea) |s| s.shore_map else null, self.live_detail);
+            var new: live.Live = try .init(d, w.ground, .{ .uniform = t.uniform_buffer, .heights = t.heights }, w.vertices, if (w.sea) |s| s.shore_map else null, live_detail);
             new.on = w.live.on;
             new.setPosts(w.live.posts[0..w.live.post_count]);
             w.live.deinit(d);
@@ -1175,6 +1180,10 @@ pub const Renderer = struct {
         const throws = wet and cascade == null and self.water.?.live.drawn and self.water.?.live.lively and self.water.?.sea != null and self.water.?.sea.?.settings.parcels > 0;
         if (throws) {
             const w = &self.water.?;
+            if (self.surf) |*s| if (s.count != w.sea.?.settings.parcels) {
+                s.deinit(d);
+                self.surf = null;
+            };
             if (self.surf == null) self.surf = try .init(d, &w.sea.?, &w.live, w.sea.?.settings.parcels);
             self.surf.?.advance(self, frame, &w.sea.?, &w.live, v.eye, environment.seconds);
         }
@@ -1500,7 +1509,9 @@ pub const Renderer = struct {
         self.dropPaneGroup();
         const d = self.device;
         if (self.cascade) |*c| c.forget(d);
-        if (self.surf) |*s| s.view = null;
+        // It reads the live water, which may be another now.
+        if (self.surf) |*s| s.deinit(self.device);
+        self.surf = null;
         if (self.targets) |t| {
             for ([_]gpu.Texture{ t.depth, t.ids, t.scene }) |texture| d.destroyTexture(texture);
             if (t.water) |w| {
