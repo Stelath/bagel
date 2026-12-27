@@ -30,18 +30,27 @@ struct Surface {
 /// Below this, GGX's highlight is narrower than a pixel and flickers.
 static const float MIN_ROUGHNESS = 0.045;
 
-float distributionGGX(float n_dot_h, float alpha) {
-    float a2 = alpha * alpha;
-    float d = n_dot_h * n_dot_h * (a2 - 1) + 1;
-    return a2 / (PI * d * d);
+/// Which way the texture's u grows on the surface at the pixel being shaded, square to its v: set by `materialSurface`, of
+/// any length, none where there is no texture or it has no area.
+static float3 along_u = 0;
+
+/// How wide GGX's lobe is across the lines of a brushed surface and along them (OpenPBR 1.1, after Burley 2012), with
+/// `alpha` the mean of both, squared; both `alpha` where it is not `brushed`.
+float2 brushedAlpha(float alpha, float brushed) {
+    float along = 1 - brushed;
+    return max(alpha * sqrt(2 / (1 + along * along)) * float2(1, along), MIN_ROUGHNESS * MIN_ROUGHNESS);
 }
 
-/// Smith's height-correlated masking and shadowing for GGX, with the BRDF's 1 / (4 n.l n.v) folded in.
-float visibilitySmithGGX(float n_dot_v, float n_dot_l, float alpha) {
-    float a2 = alpha * alpha;
-    float v = n_dot_l * sqrt(n_dot_v * n_dot_v * (1 - a2) + a2);
-    float l = n_dot_v * sqrt(n_dot_l * n_dot_l * (1 - a2) + a2);
-    return 0.5 / (v + l);
+/// `distributionGGX` with a width along x and one along y (Heitz 2014), for unit `h` in the surface's own frame, z up.
+float distributionGGX(float3 h, float2 alpha) {
+    float3 to = float3(h.xy / alpha, h.z);
+    float d = dot(to, to);
+    return 1 / (PI * alpha.x * alpha.y * d * d);
+}
+
+/// `visibilitySmithGGX` with two widths, for unit `v` and `l` in the surface's own frame.
+float visibilitySmithGGX(float3 v, float3 l, float2 alpha) {
+    return 0.5 / (l.z * length(float3(alpha * v.xy, v.z)) + v.z * length(float3(alpha * l.xy, l.z)));
 }
 
 float3 fresnelSchlick(float v_dot_h, float3 f0) {
@@ -122,6 +131,7 @@ Surface materialSurface<T : ITextures>(Material m, float3 place, out float mask,
     mask = mr.r;
     o.position = position;
     o.normal = n;
+    along_u = cross(p_dy, o.round) * uv_dx.x + cross(o.round, p_dx) * uv_dy.x;
     o.base_color = base.rgb;
     o.metallic = saturate(mr.b * m.metallic_factor);
     o.roughness = clamp(mr.g * m.roughness_factor, MIN_ROUGHNESS, 1);

@@ -38,6 +38,7 @@ A mesh whose finish the game has no package for is drawn without, and says so in
 | `through` | light that comes out of the other side of a thin sheet: paper, a leaf, a hair. Not with `skin` | `layered` |
 | `glow` | light of its own. It lights what is around it only where bounced light is gathered from the screen (`screen_bounce`) | `layered` |
 | `specular` | how much it mirrors, 1 for as much as others as rough: less for dry, hairy and porous things, a third for leaves | `layered` |
+| `brushed` | highlights drawn out across fine lines, which run along the texture's v: 0.5 for rolled or taped metal, 0.8 for a brushed sheet; OpenPBR's `specular_roughness_anisotropy`. For lights and the sun; what rays mirror stays round | `layered` |
 | `hair` | hairs, lit along their length; the mesh's normals have to point along them | `people` |
 | `vary` | textures shifted from patch to patch, for bark, soil and rust; bricks would break | `varied` |
 
@@ -63,7 +64,7 @@ app.environment.lamps = &lamps;
 app.environment.dust = &dust;
 ```
 
-Every surface answers a lamp as it does the sun, so finishes and cartoons work under them. The 16 lamps whose light is nearest the camera are lit and the 4 nearest boxes of dust drawn. A lamp casts no shadow: give it no more `reach` than its room, or a way to face. The shaft and the motes follow the sun's own shadows, through whatever window or hole there is.
+Every surface answers a lamp as it does the sun, so finishes and cartoons work under them. The 16 lamps whose light is nearest the camera are lit and the 4 nearest boxes of dust drawn; a box with `puff` thins out from its middle, for breath or gas. A lamp casts no shadow: give it no more `reach` than its room, or a way to face. The shaft and the motes follow the sun's own shadows, through whatever window or hole there is.
 
 Glass is no package but a pass of its own, which a game has once it calls `addGlass` or `addBakedGlass`. Pieces show through each other, bend, tint and blur what is behind them and mirror what is before them. `moveGlass` puts one elsewhere, or away. They cast no shadow, and the lens's blur takes them for as far off as what is behind them. For flat windows, `drawPanes` costs less: a pane mirrors the light about it and carries dirt, but bends nothing. Rooms get the less light through one for its sheets and for an insect screen before it (`Pane.screen`); without ray tracing the sun's own patches on the floor do not, yet.
 

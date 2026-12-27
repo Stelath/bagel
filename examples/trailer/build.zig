@@ -82,6 +82,22 @@ pub fn build(b: *std.Build) void {
         }.less);
     }
 
+    // The spacecraft, from code: tools/craft.zig says what each piece is made of.
+    const craft = b.addRunArtifact(b.addExecutable(.{ .name = "craft", .root_module = b.createModule(.{
+        .root_source_file = b.path("tools/craft.zig"),
+        .target = b.graph.host,
+        .optimize = .ReleaseSafe,
+        .imports = &.{.{ .name = "material", .module = bagel.materialModule(b) }},
+    }) })).addOutputDirectoryArg("craft");
+    // The module wears the first seventeen, the capsule all from the eleventh on.
+    const looks = ours(b, "materials", &.{
+        "grey_panel",   "warm_panel", "tank_skin",  "primer",     "scorched_band", "thermal_cloth", "foil",        "black_foil",  "dull_panel",  "rose_cloth",
+        "white_panel",  "bare_metal", "dark_metal", "old_brass",  "soot",          "yellow_tape",   "satin_metal", "slate_panel", "mirror_tape", "dark_tape",
+        "turned_metal", "dark_tiles", "blue_tiles", "navy_tiles", "grey_tiles",    "murky_tiles",   "teal_tiles",  "black_glass",
+    }, 2048);
+    for ([_][]const u8{ "module", "capsule", "arm", "socket", "globe" }, [_][]const bagel.MeshSource.MaterialUse{ looks[0..17], looks[10..], ours(b, "materials", &.{ "dull_panel", "white_panel", "red_paint", "thermal_cloth", "soot", "bare_metal" }, 2048), ours(b, "materials", &.{ "grey_panel", "bare_metal", "soot", "dark_metal", "dull_panel" }, 2048), ours(b, "materials", &.{"globe"}, 2048) }) |name, worn|
+        meshes.append(b.allocator, .{ .name = name, .source = craft.path(b, b.fmt("{s}.gltf", .{name})), .materials = worn }) catch @panic("OOM");
+
     const world = b.createModule(.{ .root_source_file = b.path("tools/world.zig"), .target = b.graph.host, .imports = &.{.{ .name = "world_format", .module = bagel.worldFormatModule(b) }} });
     const made = b.addRunArtifact(b.addExecutable(.{ .name = "world", .root_module = world })).addOutputDirectoryArg("world");
     const bed = bagel.makeMaterial(b, b.path("../squirrel/materials/humus.zig"), 256);
@@ -107,7 +123,7 @@ pub fn build(b: *std.Build) void {
     b.step("test", "Test the film's camera and sun").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = camera })).step);
 }
 
-/// Materials made from the code in `folder`, by the names the scripts in assets/ give them.
+/// Materials made from the code in `folder`, by the names their meshes give them.
 fn ours(b: *std.Build, folder: []const u8, names: []const []const u8, texels: u32) []const bagel.MeshSource.MaterialUse {
     const all = b.allocator.alloc(bagel.MeshSource.MaterialUse, names.len) catch @panic("OOM");
     for (all, names) |*m, name| m.* = .{ .material = name, .textures = bagel.makeMaterial(b, b.path(b.fmt("{s}/{s}.zig", .{ folder, name })), texels) };

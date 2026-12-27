@@ -35,6 +35,8 @@ pub const Kind = struct {
     /// Seconds it is in the air at most, and lies before it is gone; 0 and it goes as it comes to rest.
     flies: f32 = 6,
     lies: f32 = 10,
+    /// Where there is no air and nothing has weight, as in orbit: it goes straight on.
+    adrift: bool = false,
 };
 
 /// Grains thrown this frame.
@@ -84,7 +86,7 @@ const veil_side = 2048;
 pub const Grain = extern struct { at: [3]f32, form: u32, flight: [2]u32, seed: u32, mass: f32 };
 pub const Landing = extern struct { at: [3]f32, mass: f32, velocity: [3]f32, kind: u32 };
 const LargeGrain = extern struct { lanes: [8][4]f32 };
-const KindRow = extern struct { colour: [4]f32 = @splat(0), look: [4]f32 = @splat(0), touch: [4]f32 = @splat(0), first: u32 = 0, count: u32 = 0, many: f32 = 1, pad: u32 = 0 };
+const KindRow = extern struct { colour: [4]f32 = @splat(0), look: [4]f32 = @splat(0), touch: [4]f32 = @splat(0), first: u32 = 0, count: u32 = 0, many: f32 = 1, adrift: u32 = 0 };
 pub const SourceRow = extern struct { at: [4]f32, along: [4]f32, moved: [4]f32, velocity: [4]f32, size: [2]f32, kind: u32, first: u32, count: u32, seed: u32, pad: [2]u32 = @splat(0) };
 pub const SolidRow = extern struct {
     at: [4]f32,
@@ -202,6 +204,7 @@ pub const Grains = struct {
                 .look = .{ k.forward, k.glint, k.flies, k.lies },
                 .touch = .{ k.bounce, k.friction, k.apart[0], k.apart[1] },
                 .many = k.many,
+                .adrift = @intFromBool(k.adrift),
                 .first = flight.total,
                 .count = k.count,
             };

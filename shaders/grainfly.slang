@@ -62,7 +62,7 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
     if (flow.fresh == 0 && inFlow(uv)) blows = air.SampleLevel(air_sampler, uv, 0).xyz;
     // What the cells are too coarse for: eddies as strong as the air there is torn along.
     blows += (flight.wind.w + 0.16 * length(blows - flight.wind.xyz)) * eddies(g.at, flight.time);
-    float hold = dt * dragOn(radius, k.colour.w, length(blows - v));
+    float hold = k.adrift != 0 ? 0 : dt * dragOn(radius, k.colour.w, length(blows - v));
     uint3 cell = uint3(clamp(flowUv(flow, g.at), 0, 0.999) * float3(FLOW_SIZE));
     if (inFlow(flowUv(flow, g.at))) {
         uint i = flowAt(cell) * FLOW_WORDS;
@@ -86,7 +86,7 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
             }
         }
     }
-    v = (v + hold * blows - float3(0, dt * G, 0)) / (1 + hold);
+    v = (v + hold * blows - float3(0, k.adrift != 0 ? 0 : dt * G, 0)) / (1 + hold);
     float3 at = g.at + v * dt;
     bool still = false;
     float struck = 0;

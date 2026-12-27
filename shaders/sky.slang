@@ -27,7 +27,7 @@ struct Lamp {
 struct DustBox {
     float4 centre; // xyz world space, w what it scatters per metre
     float4 half; // xyz metres either way, w the side of the cell each mote keeps to, 0 for no motes
-    float4 mote; // x the largest mote's radius in metres, y the lens's, z one over the metres it is sharp at
+    float4 mote; // x the largest mote's radius in metres, y the lens's, z one over the metres it is sharp at; w 1 for dust that thins out from the middle
 };
 
 /// Mirrored by `shared.max_lamps` and `shared.max_dust`.

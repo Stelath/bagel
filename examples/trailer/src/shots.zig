@@ -7,6 +7,7 @@ const dirt = @import("dirt.zig");
 const fjord = @import("fjord.zig");
 const land = @import("land.zig");
 const air = @import("air.zig");
+const craft = @import("craft.zig");
 const dark = @import("dark.zig");
 
 pub const rate = 30000.0 / 1001.0;
@@ -88,8 +89,8 @@ pub const all = [_]Shot{
     .{ .name = "bright_barrel", .from = 5003, .fov = 105, .bend = 0.5, .build = sea.brightBarrel },
     .{ .name = "high_cockpit", .from = 5071, .fov = 125, .bend = 0.6, .build = air.highCockpit },
     .{ .name = "over_shoulder", .from = 5130, .fov = 115, .bend = 0.5, .build = air.overShoulder },
-    .{ .name = "capsule_joint", .from = 5191, .fov = 75, .bend = 0.2, .build = air.capsuleJoint },
-    .{ .name = "capsule_parting", .from = 5250, .fov = 85, .bend = 0.3, .build = air.capsuleParting },
+    .{ .name = "capsule_joint", .from = 5191, .fov = 41.75, .bend = 0.084, .build = craft.capsuleJoint },
+    .{ .name = "capsule_parting", .from = 5250, .fov = 41.75, .bend = 0.084, .build = craft.capsuleParting },
     .{ .name = "wide_road", .from = 5311, .fov = 110, .bend = 0.5, .build = land.wideRoad },
     .{ .name = "seabed", .from = 5373, .fov = 95, .bend = 0.4, .build = sea.seabed },
     .{ .name = "sky_disc", .from = 5430, .fov = 145, .bend = 0.77, .build = air.skyDisc },

@@ -366,6 +366,8 @@ pub const Dust = struct {
     half: Vec3,
     /// What it scatters of the light through it, per metre: 0.02 in a dusty hall, 0.3 to show a shaft a hand long.
     density: f32 = 0.05,
+    /// Thinner and thinner from the middle to the sides, as a puff of breath, gas or smoke, instead of filling the box evenly.
+    puff: bool = false,
     /// Motes per cubic metre large enough to see one by one, 0 for none.
     motes: f32 = 0,
     /// Metres from the middle of the largest mote to its edge; most are a third of it. Larger than life, for real ones

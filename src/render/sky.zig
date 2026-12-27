@@ -219,7 +219,7 @@ pub const Sky = struct {
         var dust: [shared.max_dust]environment.Dust = undefined;
         for (environment.nearest(environment.Dust, e.dust, view.lod.eye, &dust)) |x| {
             const side = if (x.motes > 0) std.math.pow(f32, x.motes, -1.0 / 3.0) else 0;
-            values.dust[values.dust_count] = .{ .centre = vec4(x.centre)[0..3].* ++ .{x.density}, .half = vec4(x.half)[0..3].* ++ .{side}, .mote = .{ x.mote_radius, 0.5 * e.lens.aperture, 1 / e.lens.focus, 0 } };
+            values.dust[values.dust_count] = .{ .centre = vec4(x.centre)[0..3].* ++ .{x.density}, .half = vec4(x.half)[0..3].* ++ .{side}, .mote = .{ x.mote_radius, 0.5 * e.lens.aperture, 1 / e.lens.focus, @floatFromInt(@intFromBool(x.puff)) } };
             values.dust_count += 1;
         }
         self.device.writeBuffer(self.uniform, 0, std.mem.asBytes(&values));
