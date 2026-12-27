@@ -418,7 +418,7 @@ pub fn sheet(gpa: std.mem.Allocator, comptime name: []const u8, comptime s: Shap
     }
     const combs = try gpa.alloc(Comb, if (s.needles == 0 or s.round > 0) 0 else grid.across * grid.down);
     for (combs, 0..) |*c, which| c.* = try comb(gpa, s, @intCast(which));
-    return .{ .shape = s, .grid = grid, .near = near, .high = high, .combs = combs, .high_part = name ++ material.Mesh.solid };
+    return .{ .shape = s, .grid = grid, .near = near, .high = high, .combs = combs, .high_part = name ++ if (s.round > 0) material.Mesh.needles else material.Mesh.solid };
 }
 
 /// One of the image's leaves, any of those as far `gone`, 0 for green to 1 for dead.

@@ -20,6 +20,8 @@ pub const Texture = struct {
 pub const default_max_texture_size = 4096;
 /// What `Input.foliage_error` is unless a game sets it.
 pub const default_foliage_error = 1.5;
+/// The most of it for needles: coarser levels have fewer and wider ones, and one three pixels wide is a leaf.
+const needle_error = 0.5;
 
 pub const Input = struct {
     /// Counter-clockwise seen from outside, unit normals.
@@ -29,6 +31,8 @@ pub const Input = struct {
     triangle_materials: []const u32 = &.{},
     /// Texture indices refer to `textures`.
     materials: []const baked.Material = &.{.{}},
+    /// Which of `materials` are single needles, of which `foliage_error` is at most `needle_error`; none if empty.
+    needles: []const bool = &.{},
     textures: []const Texture = &.{},
     /// Textures wider or taller than this are halved with the mip chain's filter until they fit.
     max_texture_size: u32 = default_max_texture_size,
@@ -191,7 +195,8 @@ pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
         const self = if (p.refined >= 0) out.groups.items[@intCast(p.refined)].simplified else p.bounds;
         // A material's clusters are all of its own hierarchy, so scaling every error of one keeps a parent's at
         // least its children's and each group's error the same where it is a parent and where it is replaced.
-        const scale = if (dilates(input.materials[p.material])) input.foliage_error else input.wood_error;
+        const needles = p.material < input.needles.len and input.needles[p.material];
+        const scale = if (!dilates(input.materials[p.material])) input.wood_error else if (needles) @min(input.foliage_error, needle_error) else input.foliage_error;
         c.* = .{
             .self_sphere = sphere(self),
             .parent_sphere = sphere(parent),
@@ -1657,6 +1662,15 @@ test "foliage error scales exactly the foliage clusters' errors, and keeps the h
         foliage += @intFromBool(x.material == 0 and x.errors[0] > 0);
     }
     try testing.expect(foliage > 100);
+}
+
+test "needles keep to their own foliage error" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    var input = try foliageTestInput(gpa, default_foliage_error);
+    input.needles = &.{ true, false };
+    try testing.expectEqualSlices(u8, (try bake(gpa, try foliageTestInput(gpa, needle_error))).blob, (try bake(gpa, input)).blob);
 }
 
 test "wood error scales exactly the other materials' clusters' errors" {

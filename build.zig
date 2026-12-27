@@ -102,7 +102,8 @@ pub const MeshSource = struct {
     /// A mesh of more triangles is simplified to about this many before its hierarchy is built (`--triangle-budget`).
     triangle_budget: ?u32 = null,
     /// Foliage (two-sided alpha-tested materials) is drawn at this many times the error of the rest of the mesh, so its
-    /// clusters switch to coarser levels sooner (`--foliage-error`, 1.5 by default; 1 for no difference).
+    /// clusters switch to coarser levels sooner (`--foliage-error`, 1.5 by default; 1 for no difference). Single
+    /// needles keep to half their error, whatever this is.
     foliage_error: ?f32 = null,
     /// The other materials (a plant's bark and twigs) are drawn at this many times their own error (`--wood-error`,
     /// 1 by default).

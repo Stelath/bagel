@@ -157,7 +157,7 @@ pub fn load(arena: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, path: []const
         try r.note("warning: {s} is alpha-tested, but its base colour is opaque everywhere (give it an alpha mask)", .{name});
     };
     return .{
-        .input = .{ .vertices = r.vertices.items, .indices = r.indices.items, .triangle_materials = r.triangle_materials.items, .materials = r.materials.items, .textures = r.textures.items },
+        .input = .{ .vertices = r.vertices.items, .indices = r.indices.items, .triangle_materials = r.triangle_materials.items, .materials = r.materials.items, .needles = r.needles.items, .textures = r.textures.items },
         .files = r.files.items,
         .notes = r.notes.keys(),
         .material_names = r.names.items,
@@ -216,6 +216,8 @@ const Reader = struct {
     /// For each of the bake's materials: its name, and the texture coordinates its textures read.
     names: std.ArrayList([]const u8) = .empty,
     uv_maps: std.ArrayList(UvMap) = .empty,
+    /// Those marked `"extras": {"needles": true}`: `bake.Input.needles`.
+    needles: std.ArrayList(bool) = .empty,
     /// The bake's index of each of the file's materials, once read.
     material_of: []?u32 = &.{},
     /// For primitives with no material, glTF's default; added when first needed.
@@ -251,7 +253,7 @@ const Reader = struct {
         const i = index orelse {
             if (r.default_material == null) {
                 r.default_material = @intCast(r.materials.items.len);
-                try r.addMaterial(.{}, "(default)", .{});
+                try r.addMaterial(.{}, "(default)", .{}, false);
             }
             return r.default_material.?;
         };
@@ -266,18 +268,20 @@ const Reader = struct {
         const normal: ?TextureInfo = if (m.normalTexture) |n| .{ .index = n.index, .texCoord = n.texCoord, .extensions = n.extensions } else null;
         // The transform first, so a material it refuses decodes no image.
         const uv = try uvMap(&.{ pbr.baseColorTexture, pbr.metallicRoughnessTexture, normal });
+        const needles = if (m.extras == .object) if (m.extras.object.get("needles")) |x| x == .bool and x.bool else false else false;
         const made = for (r.made) |x| {
             if (std.mem.eql(u8, x.material, name)) break x.folder;
         } else if (r.made_in) |all| try std.fmt.allocPrint(r.arena, "{s}/{s}", .{ all, name }) else null;
-        try r.addMaterial(if (made) |folder| try r.madeMaterial(m, name, folder) else try r.material(m, name), name, uv);
+        try r.addMaterial(if (made) |folder| try r.madeMaterial(m, name, folder) else try r.material(m, name), name, uv, needles);
         r.detail.* = saved;
         return r.material_of[i].?;
     }
 
-    fn addMaterial(r: *Reader, m: baked.Material, name: []const u8, uv: UvMap) Error!void {
+    fn addMaterial(r: *Reader, m: baked.Material, name: []const u8, uv: UvMap, needles: bool) Error!void {
         try r.materials.append(r.arena, m);
         try r.names.append(r.arena, name);
         try r.uv_maps.append(r.arena, uv);
+        try r.needles.append(r.arena, needles);
     }
 
     /// `m` with the textures in `folder`; its own are not read.
@@ -689,6 +693,7 @@ const Material = struct {
     alphaMode: enum { OPAQUE, MASK, BLEND } = .OPAQUE,
     alphaCutoff: f32 = 0.5,
     doubleSided: bool = false,
+    extras: std.json.Value = .null,
     extensions: struct { KHR_materials_diffuse_transmission: ?struct { diffuseTransmissionFactor: f32 = 0, diffuseTransmissionColorFactor: [3]f32 = .{ 1, 1, 1 } } = null } = .{},
 };
 
@@ -1081,8 +1086,8 @@ test "an alpha mask becomes the alpha of a material's base colour" {
     // "leaf" reads the same 5x5 image as base colour and as normals; "plain" has no texture; "spare" is unused.
     try writeTriangle(gpa, tmp.dir, @embedFile("testdata/rgb8.png"), "\"scenes\": [{\"nodes\": [0]}], \"nodes\": [{\"mesh\": 0}], " ++
         "\"meshes\": [{\"primitives\": [" ++ textured_triangle ++ ", \"material\": 0}, " ++ textured_triangle ++ ", \"material\": 1}]}], " ++
-        \\"materials": [{"name": "leaf", "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}, "normalTexture": {"index": 0}},
-        \\              {"name": "plain"}, {"name": "spare"}, {"name": "twin"}, {"name": "twin"}],
+        \\"materials": [{"name": "leaf", "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}, "normalTexture": {"index": 0}, "extras": {"needles": true}},
+        \\              {"name": "plain", "extras": "of any kind"}, {"name": "spare"}, {"name": "twin"}, {"name": "twin"}],
         \\"textures": [{"source": 0}], "images": [{"bufferView": 2}]
     );
     var detail: []const u8 = "";
@@ -1090,6 +1095,7 @@ test "an alpha mask becomes the alpha of a material's base colour" {
     const model = try load(gpa, io, tmp.dir, "t.gltf", .{ .alpha_masks = &.{ mask, .{ .material = "spare", .path = "grey.png" } } }, &detail);
     const leaf = model.input.materials[0];
     try testing.expectEqual(@as(f32, 0.5), leaf.alpha_cutoff);
+    try testing.expectEqualSlices(bool, &.{ true, false }, model.input.needles);
     const grey = try png.decode(gpa, @embedFile("testdata/grey8.png"));
     for (0..25) |p| {
         try testing.expectEqual(grey.pixels[p * 4], model.input.textures[leaf.base_color_texture].image.pixels[p * 4 + 3]);

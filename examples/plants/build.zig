@@ -12,13 +12,10 @@ pub fn build(b: *std.Build) void {
     meshes.append(b.allocator, bagel.makePlant(b, "ground", b.path("ground.zig"), .{})) catch @panic("OOM");
     var names = std.mem.splitScalar(u8, shown, ',');
     while (names.next()) |name| {
-        var made = bagel.makePlantWith(b, name, b.path(b.fmt("plants/{s}.zig", .{name})), life, &.{
+        meshes.append(b.allocator, bagel.makePlantWith(b, name, b.path(b.fmt("plants/{s}.zig", .{name})), life, &.{
             .{ "spruce_bark", b.path("../materials/materials/spruce_bark.zig") },
             .{ "rotten_wood", b.path("../materials/materials/rotten_wood.zig") },
-        });
-        // A needle three pixels wide is a leaf.
-        if (std.mem.startsWith(u8, name, "spruce")) made.foliage_error = 0.5;
-        meshes.append(b.allocator, made) catch @panic("OOM");
+        })) catch @panic("OOM");
     }
     bagel.addGame(b, .{ .name = "plants", .root = b.path("game.zig"), .use = &.{bagel.varied}, .meshes = meshes.items });
 }

@@ -55,7 +55,7 @@ Bark runs a whole number of times round a limb and shrinks as the limb thins, so
 
 ## Cost
 
-Leaves are most of a plant: one within reach of an eye that walks by has some ten triangles, one higher up four. See what the bake prints. `triangle_budget` and `max_texture_size` of the `MeshSource` cut a plant down for a crowd or the browser; fewer and larger leaves do it better. A needle is one triangle: 1.4 million of them take some 270 MB, so give a tree that nobody comes near fewer and wider ones, and set `foliage_error` to 0.5, or from a few metres on they turn to leaves.
+Leaves are most of a plant: one within reach of an eye that walks by has some ten triangles, one higher up four. See what the bake prints. `triangle_budget` and `max_texture_size` of the `MeshSource` cut a plant down for a crowd or the browser; fewer and larger leaves do it better. A needle is one triangle: 1.4 million of them take some 270 MB, so give a tree that nobody comes near fewer and wider ones.
 
 How many leaves a wood wants follows from the light under it. A closed beech wood has about 7 m² of leaf over each m² of ground (5.6 to 9.5 in 23 of them, Leuschner and others 2006), and a few per cent of the sky's light on its floor or less. Trees that stand 5 m apart have 25 m² each, so a crown some 6 m wide and 200 m² of leaf; wider or thicker ones make night under them.
 
