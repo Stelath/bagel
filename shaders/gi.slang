@@ -20,7 +20,7 @@ static const bool open_air = false;
 #endif
 
 /// For a package that takes the grain out itself (`Step.raw` in src/steps.zig): what the rays of a frame find goes into the
-/// picture as it is, shared neither with the texels about it nor, but for `HELD_MOST`, with the frames before.
+/// picture with its grain, not filtered and, but for `HELD_MOST`, without the frames before.
 #ifdef RAW
 static const bool raw = true;
 #else
@@ -1381,11 +1381,6 @@ float4 fs_finish(float4 position : SV_Position) : SV_Target {
         all += w;
     }
     float side = leaf ? -1 : 1;
-    if (raw && all > 0) {
-        int best = 0;
-        for (int k = 1; k < 9; k++) if (weights[k] > weights[best]) best = k;
-        return float4(light[best].rgb, side * dist);
-    }
     // How far they face different ways, and what the light is along the way this pixel's differs from their mean.
     round_mean.rgb /= max(round_mean.w, 1e-6);
     mean /= max(round_mean.w, 1e-6);

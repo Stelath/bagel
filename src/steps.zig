@@ -26,7 +26,7 @@ pub const Step = struct {
     /// `Package.name`, for the log and the command line.
     name: []const u8,
     /// For `rebuild`: takes the grain out of light by rays itself, as `Package.raw` says too. While it is the first of the
-    /// game's list, that light comes as the rays find it, hardly shared between frames and not at all between pixels, and
+    /// game's list, that light comes with its grain, not filtered and hardly shared between frames, and
     /// `Picture.guides` with it. Where the engine finds light without rays the grain is out of it already.
     raw: bool = false,
     /// Vulkan: the extensions it cannot do without. Asked before there is an instance, with null for both, and again for the
