@@ -30,17 +30,17 @@ void born(inout Parcel p,uint i,float age,float now) {
     // that come many times a second: drawn out by the fall, they are what is as high as wide further down.
     float4 shelves, steps, rills;
     ledges(noise,wrap,along,shelves,steps,rills);
-    float breaks=rope(shelves,steps), stirred=lerp(1-0.75*calm(shelves,steps,rills),1.1,breaks);
+    float stirred=1-0.75*calm(shelves,steps,rills);
     float4 large=whirl(along,then,5.1,7), small=whirl(along-0.4*deep,then,0.7,31);
     // Aslant, or the table's rows show as level creases.
     float2 at=float2(along/1.7+0.4*deep,then*b.pool.y/0.6), by=float2(along/0.8-0.3*deep,then*b.pool.y/0.3);
     float4 broad=rough(noise,wrap,float2(0.83*at.x+0.56*at.y,0.83*at.y-0.56*at.x+113)), waves=rough(noise,wrap,float2(0.83*by.x-0.56*by.y,0.83*by.y+0.56*by.x+151));
-    float much=max(0.2,1+2*breaks+0.9*shelves.y+2*steps.y+2*rills.y+1.2*large.w+stirred*(broad.w+1.5*waves.w));
+    float much=max(0.2,1+0.9*shelves.y+2*steps.y+2*rills.y+1.2*large.w+stirred*(broad.w+1.5*waves.w));
     // Shares of the river's own speed: a slow river is as rough for its speed as a fast one, and parts into calmer streams.
     float3 v=b.pool.y*float3(0.28*shelves.z+0.38*steps.z+0.33*rills.z+0.19*large.x+stirred*(0.36*broad.x+0.43*waves.x+0.33*small.x),
         // Never gaining on what left before by more than gravity draws them apart, or it would pile up in level lines.
         max(0.024,0.14+0.28*large.y+stirred*(0.1*broad.y+0.036*waves.y+0.048*small.y)),
-        0.86+0.28*deep+0.3*breaks+0.06*shelves.x+0.07*steps.w+0.14*large.z+stirred*(0.33*broad.z+0.5*waves.z+0.33*small.z)
+        0.86+0.28*deep+0.06*shelves.x+0.07*steps.w+0.14*large.z+stirred*(0.33*broad.z+0.5*waves.z+0.33*small.z)
         // And each a little its own way, or they would meet in creases.
         )+0.083*b.pool.y*(float3(hash01(key,4),hash01(key,5),hash01(key,6))-0.5);
     float3 q=float3(along,(0.5-deep)*0.35-0.1,0.3*steps.x);
