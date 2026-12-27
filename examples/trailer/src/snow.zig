@@ -214,7 +214,7 @@ const Loose = struct {
     way: ?*const fn (f32) f32 = null,
     pub fn at(l: Loose, x: f32, z: f32) f32 {
         const off = if (l.way) |way| @abs(x - way(z)) else 100;
-        const pressed = 0.06 * smooth(0.5, 0.15, off) - 0.04 * smooth(0.35, 0.6, off) * smooth(1.1, 0.65, off);
+        const pressed = 0.06 * smooth(0.5, 0.15, off) - 0.02 * smooth(0.35, 0.6, off) * smooth(1.1, 0.65, off);
         return l.spot.height(x, z) - 0.1 + (loose + 0.1) * smooth(30, 22, @abs(x)) * smooth(30, 24, @abs(z + 10)) - pressed;
     }
 };
@@ -527,7 +527,7 @@ const Tow = struct {
         const z = -pace * t;
         const x = side(t);
         const way: V = .{ 30 * (x - side(t - 1)), 0, -30 * pace };
-        s.app.setSolids(&.{.{ .at = on(x, z - 0.5) + V{ 0, 0.1, 0 }, .half = .{ 0.4, 0.09, 0.5 }, .velocity = way }});
+        s.app.setSolids(&.{.{ .at = on(x, z - 0.5) + V{ 0, 0.14, 0 }, .half = .{ 0.4, 0.09, 0.5 }, .velocity = way }});
 
         const sled = on(aside * t, z - rope);
         const heading = turned(slews, 0, 0);
@@ -547,8 +547,8 @@ const Tow = struct {
         // The wall stands as high as it is thrown from the first, for so fine a powder hardly flies; then what falls out of it, and lumps.
         const moved: V = .{ aside * frames, 0, -pace * frames };
         // Highest where he is about to swing into it.
-        const up = 1.2 + 0.9 * smooth(-32, -24, t) * smooth(-10, -18, t);
-        if (s.app.renderer.plume == null) try s.app.drawPlume(.{ .cells = .{ 112, 48, 352 }, .cell = 0.125, .from = .{ -10.5, -0.25, -33 }, .ground = on(0, z)[1], .forward = 0.8, .torn = 0.88, .thins = 0.2, .shades = 0.6 });
+        const up = 1.35 + 0.35 * smooth(-32, -24, t) * smooth(-10, -18, t);
+        if (s.app.renderer.plume == null) try s.app.drawPlume(.{ .cells = .{ 112, 48, 352 }, .cell = 0.125, .from = .{ -10.5, -0.25, -33 }, .ground = on(0, z)[1], .forward = 0.8, .torn = 0.88, .thins = 0.12, .shades = 1 });
         s.app.renderer.plume.?.box.ground = on(0, z)[1];
         if (frames > 0) {
             // Off its track's left side and its left ski, from under it, what stays low there and is the wall's foot, and a low fan past its right ski.
@@ -582,7 +582,7 @@ pub fn snowTow(s: *Stage) !void {
     if (try stands(s, spot, lake, &.{ "lake", "lake_far" })) {
         for (saplings) |name| if (try s.model(name)) |mesh| for (0..3) |m| try s.app.setFinish(mesh, @intCast(m), settled(0.05));
         // Thickest on the ridge at the right, the one that is near.
-        try forest(s, spot, .{ 500, 0, -350 }, 700, 90_000, saplings, 1.5, 0.8, 4);
+        try forest(s, spot, .{ 500, 0, -350 }, 700, 90_000, saplings, 1.5, 0.3, 4);
         try forest(s, spot, @splat(0), 1500, 50_000, saplings, 1.6, 0.8, 4);
     } else {
         var flat = s.shape();
