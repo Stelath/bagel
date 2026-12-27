@@ -222,10 +222,10 @@ struct Face {
     float under; // 0 to 1, where it goes under at the lip's foot
     float film; // and how much of a clear film it is, all in wrinkles
     float old; // how much foam lies there from the wave before, as `Froth.amount`
+    float beaten_air; // how much of the light it throws back is from air that the lip beat into it, 0 to 1
     float lean; // how far its ripples turn it to the light, about 0
     float in_from; // metres from the lip's edge
     float2 mark; // which water it is
-    float2 lain; // and where that foam lies on it
     float2x2 lies; // metres on the face, along it and along the crest, that a metre of still water along x, and along y, has come to
 };
 
@@ -273,7 +273,7 @@ Face faceAt(float3 p, float pixel) {
     // one of neither.
     float out_on = (min(which.y, min(ahead.y, behind.y)) - w.goes.z) * w.at.w;
     // It begins with none at all, however thick it lies further out.
-    o.old = w.goes.z <= 0 ? -5 : -3.4 + (2 + 2 * noises(speckle, repeating, m / float2(2.2, 3)).x) * smoothstep(-0.6, 1.4, out_on) + 0.9 * smoothstep(2.5, 5, out_on);
+    o.old = w.goes.z <= 0 ? -5 : -4.2 + (2 + 2 * noises(speckle, repeating, m / float2(2.2, 3)).x) * smoothstep(-0.6, 1.4, out_on) + 0.9 * smoothstep(2.5, 5, out_on);
     // It stays on the level water.
     o.old -= 4 * smoothstep(0.85, 0.6, smooth_n.y);
     // Once the lip has come down, what the tube still draws in goes under it and comes up clean.
@@ -289,14 +289,11 @@ Face faceAt(float3 p, float pixel) {
     // Where it is pushed together at the lip's foot that foam goes under.
     o.under = smoothstep(2, 4, abs(of_along.x)) * smoothstep(-2, 1, q.z - w.way.w);
     o.old -= 4 * smoothstep(2.5, 5, abs(of_along.x));
-    // What the lip throws forward where it comes down lies there in laces, each where it fell: the marks are pushed together there.
+    // Where the lip comes down it beats air into the water before it. That is in the water, so it has no edge, and it comes up and is gone
+    // in a second or two.
     float to_foot = w.at.w * (TOUCH - q.x);
-    float splashed = lerp(-3.4, -1.8, smoothstep(0.9, 0.5, to_foot + 0.4 * noises(speckle, repeating, float2(m.y, to_foot) / 0.6 + 6.6).z) * smoothstep(-3, 1, q.z - w.way.w)) - 2 * smoothstep(0.85, 0.6, smooth_n.y);
-    o.lain = m;
-    if (splashed > o.old) {
-        o.old = splashed;
-        o.lain = 2.5 * float2(to_foot, m.y);
-    }
+    float gone_by = q.z - w.way.w;
+    o.beaten_air = (1 - exp(-2.5 * smoothstep(1.1, 0, to_foot + 0.7 * (noises(speckle, repeating, float2(m.y, to_foot) / 1.3 + 6.6).y - 0.5)))) * smoothstep(-2, 5, gone_by) * exp(-max(gone_by, 0) / 40) * smoothstep(0.5, 0.85, smooth_n.y);
     // The wind drives long ones along the crest, which the wall draws out into ribs from its foot to its lip; others lie all ways, the
     // steeper the more level the water.
     static const float2 COMB = float2(0.22, 1.1);
@@ -444,7 +441,10 @@ struct Landing : ICrest {
     Plunge wave;
     float4 from(float3 p) {
         float3 q = inWave(wave, p);
-        return float4(fromLanding(wave, q), dot(p.xz, crestWay(wave)), AN_AGE * (q.z - wave.way.w));
+        float2 off = fromLanding(wave, q);
+        // It reaches further into the tube than up the curtain.
+        if (off.x < 0) off.x *= 0.5;
+        return float4(off, dot(p.xz, crestWay(wave)), AN_AGE * (q.z - wave.way.w));
     }
 };
 
@@ -462,7 +462,8 @@ float4 sprayed(float3 eye, float3 ray, float far, float pixel, float chance, out
     float start = max(-b - sqrt(max(in_it, 0)), 0);
     float end = min(-b + sqrt(max(in_it, 0)), far);
     if (in_it <= 0 || end <= start) return float4(0, 0, 0, 1);
-    float3 open = 0.5 / PI * skyIrradiance(float3(0, 1, 0)) + 0.8 * inScattered(water, 100, sky.sun_illuminance.rgb);
+    // It throws back the sky it lies under, and what comes through the curtain.
+    float3 open = 0.9 / PI * skyIrradiance(float3(0, 1, 0)) + 0.4 * inScattered(water, 100, sky.sun_illuminance.rgb);
     float high = STANDS_HIGH * w.at.w;
     // It comes down as nothing holds it up.
     float air = crestAir(sqrt(2 * 9.81 * FALLS_BY * w.at.w), 1, 1, 0);
@@ -566,12 +567,13 @@ Out fs_main(float4 position : SV_Position) {
     colour *= lerp(1, min(1, dot(foam, SEEN) / max(dot(colour, SEEN), 1e-6)), face.under);
     float bubbles = specks(face.mark, face.lies, pixel) * smoothstep(0.5, 0, face.torn) * (1 - face.film) * (1 - f);
     if (bubbles > 0) colour = lerp(colour, 0.5 / PI * skyIrradiance(normalize(face.still + float3(0, 0.7, 0))) + 1.6 * inScattered(water, 100, sky.sun_illuminance.rgb), bubbles);
+    if (face.beaten_air > 0) colour = lerp(colour, (0.5 / PI * skyIrradiance(float3(0, 1, 0)) + 0.8 * inScattered(water, 100, sky.sun_illuminance.rgb)) * exp(-0.6 * water.absorption.rgb), face.beaten_air * (1 - f));
     if (face.old > -3.2) {
         // In the ways of the surface it lies on, up out of the water.
         float3 crest = float3(crestWay(w).x, 0, crestWay(w).y);
         float3x3 own = float3x3(normalize(cross(face.still, cross(crest, face.still))), face.still, normalize(cross(crest, face.still)));
         // It goes with the water it lies on.
-        Froth froth = { { face.lain.yx, float2(0), float2(0) }, float3(1, 0, 0), { float2x2(1, 0, 0, 1), float2x2(1, 0, 0, 1), float2x2(1, 0, 0, 1) }, face.old, 9, float2(0), 0, 0, 0, pixel };
+        Froth froth = { { face.mark.yx, float2(0), float2(0) }, float3(1, 0, 0), { float2x2(1, 0, 0, 1), float2x2(1, 0, 0, 1), float2x2(1, 0, 0, 1) }, face.old, 9, float2(0), 0, 0, 0, pixel };
         // Lit by what is over it: the sky, or the lip.
         float3 around = 0;
         [unroll] for (int k = -1; k <= 1; k++) around += PI / 3 * inTube(p + 0.03 * face.still, normalize(face.still + float3(0, 0.5, 0) + 0.9 * float(k) * own[2]));
