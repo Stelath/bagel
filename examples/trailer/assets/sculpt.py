@@ -215,7 +215,7 @@ def crack_planes():
     # Where the one below ends on the left, as the camera saw it from beside.
     aside = np.cross(seen(BESIDE[1], *LENS, 955, 470, 1.0), seen(BESIDE[1], *LENS, 915, 800, 1.0)); aside = BESIDE[0], aside / np.linalg.norm(aside) * np.sign(aside @ BESIDE[1] @ [-1, 0, 0])
     # Below the ledge a face that leans out, and right of a crack in it another that stands a hand's width before it.
-    foot = [(np.array([-1.137, 0.074, -1.289]), np.array([0.745, -0.582, 0.326])), over((20, 745, 1.43), (300, 765, 1.50), 0.12), aside, (at(610, 800, 1.4), wide((640, 790), (590, 1075))), back(-2.6)]
+    foot = [(np.array([-1.202, 0.158, -1.101]), np.array([0.556, -0.802, 0.218])), over((20, 745, 1.43), (300, 765, 1.50), 0.12), aside, (at(610, 800, 1.4), wide((640, 790), (590, 1075))), back(-2.6)]
     sill = [(np.array([-0.732, 0.253, -1.213]), np.array([0.577, -0.608, 0.545])), over((308, 765, 1.34), (640, 780, 1.44), 0.2), (at(308, 780, 1.35), -wide((308, 780), (533, 983))), (at(610, 800, 1.4), wide((640, 790), (590, 1075))), back(-2.6)]
     strip = [face((1085, 330, 2.80), (1190, 680, 3.38), (1110, 560, 5.2)), face((1090, 350, 2.72), (1190, 675, 3.36), (1250, 360, 2.55)), over((1085, 330, 2.80), (1255, 355, 2.55), 0.5), back(-6.0), (at(1275, 355, 2.55), wide((1275, 355), (1455, 850)))]
     right = [face((1262, 360, 2.48), (1440, 850, 3.49), (1330, 560, 5.2)), face((1330, 300, 2.10), (1700, 970, 2.66), (1905, 240, 1.38)), over((1290, 285, 2.22), (1460, 192, 1.71), 0.95), over((1460, 192, 1.71), (1910, 225, 1.37), 0.95), back(-5.0)]
@@ -237,10 +237,10 @@ def drift():
     from scipy.interpolate import RBFInterpolator
     late = turned(0, 30, 8); at = lambda p: BESIDE[0] + seen(BESIDE[1], *LENS, *p)
     q = np.array([at(p) for p in (
-        # The near bank from its brow down, and the ground before it.
-        (1000, 110, 2.05), (930, 220, 1.80), (780, 330, 2.05), (830, 250, 2.05), (720, 350, 2.40), (860, 150, 2.45), (780, 200, 2.90), (900, 300, 1.42), (900, 380, 1.22), (900, 460, 1.12), (900, 540, 1.13), (900, 620, 1.22), (890, 700, 1.30), (840, 420, 1.38), (840, 540, 1.20), (830, 640, 1.08), (780, 460, 1.72), (780, 560, 1.30), (770, 660, 1.06),
-        (720, 440, 2.05), (720, 540, 1.42), (720, 640, 1.20), (720, 740, 0.92), (660, 460, 2.28), (660, 540, 1.59), (660, 620, 1.50), (660, 740, 1.00), (600, 420, 2.73), (600, 500, 2.17), (600, 580, 1.96), (600, 660, 1.74), (600, 740, 1.27), (640, 345, 2.80),
-        (720, 860, 0.88), (780, 860, 0.92), (840, 900, 0.98), (660, 900, 0.96), (940, 835, 1.56), (1060, 835, 1.75), (940, 880, 1.25), (880, 940, 0.98), (1000, 920, 1.28), (1060, 930, 1.38), (1180, 930, 1.55), (1240, 980, 1.35), (820, 980, 0.88), (1000, 980, 1.08), (900, 1000, 0.92), (1100, 1050, 1.08),
+        # The near bank from its brow away, and the ground before it. The gap between it and the rock is `gap`'s.
+        (1000, 110, 2.55), (930, 220, 2.24), (780, 330, 2.40), (830, 250, 2.45), (720, 350, 2.75), (860, 150, 2.85), (780, 200, 3.20), (900, 300, 1.50), (870, 380, 1.36), (840, 420, 1.40), (840, 540, 1.32), (830, 640, 1.28), (780, 460, 1.62), (780, 560, 1.40), (770, 660, 1.21),
+        (720, 440, 2.25), (720, 540, 1.62), (720, 640, 1.36), (720, 740, 1.12), (660, 460, 2.50), (660, 540, 1.85), (660, 620, 1.65), (660, 740, 1.12), (600, 420, 2.90), (600, 500, 2.35), (600, 580, 2.08), (600, 660, 1.82), (600, 740, 1.45), (640, 345, 3.00),
+        (720, 860, 1.10), (780, 860, 1.15), (840, 900, 1.05), (660, 900, 1.10), (940, 880, 1.28), (880, 940, 1.14), (1000, 920, 1.42), (1060, 930, 1.45), (1180, 930, 1.57), (1240, 980, 1.40), (820, 980, 1.08), (1000, 980, 1.28), (900, 1000, 1.12), (1100, 1050, 1.20),
         # The slope that runs down and away behind it.
         (540, 420, 2.95), (540, 540, 2.63), (540, 620, 2.24), (540, 700, 2.04), (480, 460, 3.10), (480, 580, 2.87), (480, 660, 2.54), (480, 740, 2.34), (420, 540, 3.40), (420, 620, 3.25), (420, 700, 2.82), (420, 770, 2.62), (300, 640, 4.05), (300, 740, 3.92), (180, 660, 5.00), (180, 740, 4.75),
         (540, 900, 1.50), (460, 980, 1.70), (20, 560, 5.80), (60, 620, 5.60), (-150, 620, 5.40), (-300, 680, 5.20),
@@ -257,6 +257,18 @@ def drift():
     # Behind its brow it falls away, before the hillside.
     h -= 0.5 * np.clip(np.exp(l) - 5, 0, 20) * np.exp(-((np.degrees(a) + 45) / 25) ** 4); h -= 0.9 * np.clip((-90 - np.degrees(a)) / 15, 0, 1) * np.clip(np.exp(l) - 2.5, 0, 6)
     h += np.exp(l) * (0.012 * wave(26, 9) + 0.003 * wave(50, 34) + 0.0022 * wave(150, 90)); return a, l, h.astype(np.float32)
+
+
+def gap(b, blown):
+    """What the wind scoured out between the bank and the rock: the bank ends in a wall that hangs over a little, before it a level floor, and one tongue of snow reaches over to the rock."""
+    from scipy.interpolate import RBFInterpolator
+    line = np.interp(-b.z, (0.5, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4, 1.6, 1.8, 2.0, 2.2, 2.4, 2.6, 3.5), (-0.6, -1.42, -1.60, -1.68, -1.73, -1.80, -1.86, -1.91, -1.95, -2.05, -2.18, -2.32, -2.41, -2.55, -3.1)); hang = np.interp(b.y, (-0.4, -0.2, 0.0, 0.3, 0.6, 0.9, 1.3, 2.0), (-0.04, -0.03, 0.0, 0.08, 0.09, 0.0, -0.18, -0.5))
+    wall = (line + hang + 0.022 * b.noise(0.24, 18) + 0.010 * b.noise((0.10, 0.07, 0.10), 19, 2) - b.x) / 1.1
+    q = np.array([(-1.3, -0.24, -0.8), (-1.6, -0.27, -1.0), (-1.3, -0.29, -1.1), (-1.7, -0.29, -1.2), (-1.3, -0.33, -1.35), (-1.8, -0.31, -1.45), (-1.5, -0.38, -1.6), (-1.9, -0.36, -1.75), (-1.4, -0.37, -1.8), (-2.0, -0.42, -2.0), (-1.4, -0.43, -2.0), (-2.2, -0.50, -2.4), (-1.4, -0.52, -2.4), (-2.4, -0.60, -3.0), (-1.4, -0.65, -3.0)])
+    floor = RBFInterpolator(q[:, [0, 2]], q[:, 1], smoothing=0.01)(np.stack([g.ravel() for g in np.broadcast_arrays(b.x[0], b.z[:, 0])], 1)).reshape(b.shape[0], 1, b.shape[2]) + 0.006 * b.noise((0.15, 9, 0.15), 20)
+    a, c = np.array([-1.82, 0.44, -1.24]), np.array([-1.40, 0.27, -1.15]); t = np.clip(((b.x - a[0]) * (c - a)[0] + (b.y - a[1]) * (c - a)[1] + (b.z - a[2]) * (c - a)[2]) / ((c - a) @ (c - a)), 0, 1)
+    tongue = 0.085 * (1 - t) ** 1.3 + 0.012 - np.sqrt(sum((g - (o + t * (e - o))) ** 2 * k for g, o, e, k in zip((b.x, b.y, b.z), a, c, (1, 2.2, 1)))); inside = np.clip((-0.75 - b.x) / 0.2, 0, 1)
+    return smax(smax(smin(blown, wall, 0.10), np.where(inside > 0, (floor - 1.1 * smax(line - 0.02 - b.x, 0, 0.16) - b.y) / 1.25 - 0.5 * (1 - inside), -1), 0.14), tongue, 0.04).astype(np.float32)
 
 
 def crack_shapes():
@@ -277,7 +289,7 @@ def crack_shapes():
     burst = 0.075 * (np.abs(b.noise((0.24, 0.34, 0.24), 21)) - 0.7) + 0.050 * (np.abs(b.noise((0.10, 0.15, 0.10), 22)) - 0.7) + 0.012 * (np.abs(b.noise(0.05, 23)) - 0.7) + 0.004 * grain; snow = smax(snow, dug + still * burst, 0.03) + 0.003 * still * grain
     # Close by the bank is part of the same volume, and runs down into what was trodden: as a heightfield about the eye its steep side is long thin triangles, and the grain of the snow combs them into hair.
     a, l, h = drift(); x, z = b.x[0], b.z[:, 0]; far = np.log(np.clip(np.hypot(x, z), 0.35, 24)); top = map_coordinates(h, [(np.arctan2(x, -z) + np.pi) / (2 * np.pi) * (a.shape[0] - 1), (far - np.log(0.35)) / np.log(24 / 0.35) * (a.shape[1] - 1)], order=1, mode='nearest')[:, None, :]
-    blown = ((top - b.y) / np.sqrt(1 + sum(g ** 2 for g in np.gradient(top, b.d, axis=(0, 2))))).astype(np.float32); trodden = snow; white = smax(snow, blown, 0.2).astype(np.float32)
+    blown = gap(b, ((top - b.y) / np.sqrt(1 + sum(g ** 2 for g in np.gradient(top, b.d, axis=(0, 2))))).astype(np.float32)); trodden = snow; white = smax(snow, blown, 0.2).astype(np.float32)
     # What is near is finer: the heap, and pillows on the ledge of the left one, thick in the middle, thin at the rim and nearly flat below.
     def window(some, d):
         # The room those lumps take up, in finer steps, and the snow that is there.
