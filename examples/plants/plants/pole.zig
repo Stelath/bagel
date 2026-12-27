@@ -33,7 +33,7 @@ pub const materials = .{
     },
     .dead = plant.Bark(.{ .size = .{ 0.1, 0.2 }, .texels = 512, .ridge = .{ 0.006, 0.03 }, .deep = 0.0003, .plate = .{ 0.005, 0.012 }, .lift = 0.0003, .furrow = .{ 0.027, 0.021, 0.015 }, .side = .{ 0.066, 0.053, 0.038 }, .crest = .{ 0.108, 0.096, 0.073 }, .algae = 0.3, .lichen = 0.6 }),
     .heart = broken.Heart,
-    .needles = spruce.materials.shoot,
+    .needles = spruce.Shoot(40),
     .cushion = moss.Cushion,
     .shoot = plant.Leaf(moss.shoot),
 };
@@ -52,6 +52,7 @@ pub fn make(p: *plant.Plant) !void {
         if (p.random.float(f32) < 0.5) {
             var stub = try p.grow(.{ .at = b.at, .way = b.lean(p.between(1.2, 1.6)), .long = b.thick + p.between(0.02, 0.2), .thick = .{ thick, 0.85 * thick }, .steps = 2 });
             stub.open = true;
+            stub.collar = 1.7;
             try p.wood("dead", stub);
             try broken.end(p, stub, 1, 2 * thick);
             continue;

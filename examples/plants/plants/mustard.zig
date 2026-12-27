@@ -6,7 +6,7 @@ const plant = @import("plant");
 pub const materials = .{
     .stem = plant.Bark(.{ .size = .{ 0.1, 0.2 }, .texels = 256, .ridge = .{ 0.004, 0.06 }, .deep = 0.0002, .plate = .{ 0.004, 0.02 }, .lift = 0.0001, .furrow = .{ 0.06, 0.09, 0.025 }, .side = .{ 0.09, 0.14, 0.035 }, .crest = .{ 0.13, 0.18, 0.055 }, .algae = 0, .lichen = 0 }),
     .leaf = plant.Leaf(.{ .long = 0.14, .texels = 1024, .wide = 0.42, .widest = 0.6, .foot = 1.2, .tip = 0.6, .stalk = 0.15, .lobes = 3, .cut = 0.55, .teeth = 11, .bite = 0.12, .slant = 0.95, .wave = 0.05, .tones = &.{ .{ .young = .{ 0.055, 0.105, 0.022 }, .old = .{ 0.085, 0.145, 0.030 } }, .{ .young = .{ 0.07, 0.115, 0.022 }, .old = .{ 0.12, 0.155, 0.032 }, .dry = 0.03, .spots = 0.25 } } }),
-    .petal = plant.Leaf(.{ .long = 0.01, .texels = 256, .wide = 0.75, .widest = 0.72, .foot = 1.4, .tip = 0.45, .stalk = 0.12, .veins = 5, .slant = 0.4, .curl = 0.5, .roll = 0.1, .fold = 0.1, .rows = 2, .tones = &.{.{ .young = .{ 0.78, 0.56, 0.012 }, .old = .{ 0.85, 0.66, 0.02 }, .vein = .{ 0.66, 0.46, 0.01 }, .edge = .{ 0.8, 0.6, 0.02 }, .dry = 0, .spots = 0 }}, .roughness = 0.65 }),
+    .petal = plant.Leaf(.{ .eaten = 0, .long = 0.01, .texels = 256, .wide = 0.75, .widest = 0.72, .foot = 1.4, .tip = 0.45, .stalk = 0.12, .veins = 5, .slant = 0.4, .curl = 0.5, .roll = 0.1, .fold = 0.1, .rows = 2, .tones = &.{.{ .young = .{ 0.78, 0.56, 0.012 }, .old = .{ 0.85, 0.66, 0.02 }, .vein = .{ 0.66, 0.46, 0.01 }, .edge = .{ 0.8, 0.6, 0.02 }, .dry = 0, .spots = 0 }}, .roughness = 0.65 }),
 };
 
 pub fn make(p: *plant.Plant) !void {

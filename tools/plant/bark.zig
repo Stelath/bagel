@@ -27,6 +27,9 @@ pub const Look = struct {
     /// How much of it is green with algae and grey with lichen, 0 to 1.
     algae: f32 = 0.5,
     lichen: f32 = 0.3,
+    /// How many of its cells have a pore, 0 to 1: the short corky dashes across it that a young, smooth bark breathes through,
+    /// as hazel, cherry and birch show them.
+    pores: f32 = 0,
 };
 
 pub fn Bark(comptime b: Look) type {
@@ -97,6 +100,16 @@ fn paint(m: material.Maker, b: Look) !material.Surface {
         bark = mix(bark, shade(.{ 0.25, 0.28, 0.21 }, 1 + 0.2 * g), crust * 0.8);
         c.* = bark;
         r.* = 0.95 - 0.05 * lie + 0.02 * g;
+    }
+    if (b.pores > 0) {
+        const pores = try m.cells(.{ .size = .{ 0.006, 0.003 }, .seed = 12, .bend = by });
+        for (out.color, out.height, out.roughness, pores.id, pores.inside, grain) |*c, *h, *r, id, in, g| {
+            const pore = if (id < b.pores) smooth(0.25, 0.5, in + 0.08 * g) else 0;
+            c.* = mix(c.*, b.crest * Color{ 1.5, 1.3, 1.05 }, 0.7 * pore);
+            h.* += 0.0003 * pore;
+            // The skin between them has a dull shine.
+            r.* = 0.6 + 0.3 * pore;
+        }
     }
     return out;
 }
