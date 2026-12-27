@@ -732,7 +732,7 @@ pub fn rockGully(s: *Stage) !void {
         s.environment.exposure = 8.9; // most of it lies in the shade, and the camera opens as the bright slope leaves its picture
         s.move = struct {
             /// The reel's camera sets itself anew all the while: frames, and stops darker than 72 frames in.
-            const stops = [_][2]f32{ .{ 0, 2.0 }, .{ 8, 1.3 }, .{ 16, 0.9 }, .{ 28, 0.8 }, .{ 32, 0.6 }, .{ 40, 0.25 }, .{ 48, 0.07 }, .{ 60, -0.07 }, .{ 72, 0 }, .{ 80, 0.05 }, .{ 88, 0.15 }, .{ 104, 0.3 }, .{ 142, 0.4 } };
+            const stops = [_][2]f32{ .{ 0, 2.4 }, .{ 8, 1.8 }, .{ 16, 1.4 }, .{ 28, 1.1 }, .{ 32, 0.8 }, .{ 40, 0.3 }, .{ 48, 0.07 }, .{ 60, -0.07 }, .{ 72, 0 }, .{ 80, 0.05 }, .{ 88, 0.15 }, .{ 104, 0.3 }, .{ 142, 0.4 } };
             fn move(st: *Stage, t: f32) !void {
                 var i: usize = 0;
                 while (i + 2 < stops.len and t > stops[i + 1][0]) i += 1;
