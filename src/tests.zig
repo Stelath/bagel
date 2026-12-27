@@ -11,6 +11,7 @@ test {
     _ = @import("platform/input.zig");
     _ = @import("walker.zig");
     _ = @import("render/bakedlight.zig");
+    _ = @import("render/between.zig");
     _ = @import("render/canopy.zig");
     _ = @import("render/clouds.zig");
     _ = @import("render/cull.zig");
@@ -38,6 +39,7 @@ test {
     _ = @import("render/rooms.zig");
     _ = @import("render/shared.zig");
     _ = @import("render/sky.zig");
+    _ = @import("render/taa.zig");
     _ = @import("render/shadow.zig");
     _ = @import("render/terrain.zig");
     _ = @import("render/water.zig");
