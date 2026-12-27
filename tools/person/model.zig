@@ -113,6 +113,42 @@ pub fn sample(z: Npz, luck: [64]f32, blend: Blend) ![head_numbers]f32 {
     return x[0..head_numbers].*;
 }
 
+/// How many of the numbers are the head's own; the rest are the teeth's.
+const head_only = 170;
+
+/// Adds what the network leaves out of how people differ. All people have a spread of 1 in each number; of those by which a face is
+/// told, the first, the network gives little over half, so that all its people look like brothers.
+pub fn vary(numbers: *[head_numbers]f32, luck: std.Random, character: f32) void {
+    for (numbers[0..80], 0..) |*n, k| {
+        const has: f32 = if (k < 30) 0.55 else 0.82;
+        n.* += character * @sqrt(1 - has * has) * std.math.clamp(luck.floatNorm(f32), -2.5, 2.5);
+    }
+}
+
+/// Makes left and right differ `by` times as much, or as much less as keeps them within `most` of even, on average; `mirror` says
+/// which point is each one's other.
+fn uneven(gpa: std.mem.Allocator, points: []V, mirror: []const i32, by: f32, most: f32) !void {
+    const off = try gpa.alloc(V, points.len);
+    defer gpa.free(off);
+    var sum: f32 = 0;
+    for (off, points, mirror) |*o, p, m| {
+        o.* = (p - points[@intCast(m)] * V{ -1, 1, 1 }) * vec.splat(0.5);
+        sum += vec.dot(o.*, o.*);
+    }
+    const now = @sqrt(sum / @as(f32, @floatFromInt(points.len)));
+    const more = @min(by, @max(1, most / @max(now, 1e-9))) - 1;
+    for (points, off) |*p, o| p.* += o * vec.splat(more);
+}
+
+test "an even face stays even, and an uneven one grows more so about the same middle" {
+    var points = [_]V{ .{ 1, 2, 0 }, .{ -1, 2, 0 }, .{ 3, 1, 1 }, .{ -3, 2, 1 } };
+    try uneven(std.testing.allocator, &points, &.{ 1, 0, 3, 2 }, 2, 9);
+    try std.testing.expectEqual([_]V{ .{ 1, 2, 0 }, .{ -1, 2, 0 }, .{ 3, 0.5, 1 }, .{ -3, 2.5, 1 } }, points);
+    // One that is uneven enough stays.
+    try uneven(std.testing.allocator, &points, &.{ 1, 0, 3, 2 }, 2, 0.1);
+    try std.testing.expectEqual(V{ 3, 0.5, 1 }, points[2]);
+}
+
 /// Parts of the face the model names, each with a weight at every vertex.
 pub const regions = [_][]const u8{
     "upper_lip",             "lower_lip",              "nose_region",              "forehead_region",
@@ -258,9 +294,11 @@ pub fn shape(gpa: std.mem.Allocator, body: Npz, head: Npz, numbers: [head_number
         const rest = try head.array(f32, "template_vertex_positions");
         const basis = try head.array(f32, "vertex_identity_basis");
         for (faces, 0..) |*p, i| p.* = rest[i * 3 ..][0..3].*;
-        for (numbers, 0..) |n, k| for (faces, 0..) |*p, i| {
-            p.* += splatted(n, basis[(k * head_vertices + i) * 3 ..][0..3].*);
-        };
+        for (numbers, 0..) |n, k| {
+            // Real faces' sides differ by 0.7 mm, and the model's by 0.3.
+            if (k == head_only) try uneven(gpa, faces, try head.array(i32, "mirror_indices"), 2.2, 0.0011);
+            for (faces, 0..) |*p, i| p.* += splatted(n, basis[(k * head_vertices + i) * 3 ..][0..3].*);
+        }
         // Of the ways the model has a face move, those that open and close each eye.
         const moves = try head.array(f32, "expression_basis");
         for ([_][]const u8{ "left_eye_region_001", "right_eye_region_001" }, &opened) |name, *by| {

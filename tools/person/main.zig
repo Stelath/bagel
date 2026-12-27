@@ -28,7 +28,10 @@ pub fn main(init: std.process.Init) !void {
     var draw: [64]f32 = undefined;
     for (&draw) |*x| x.* = look.character * std.math.clamp(luck.floatNorm(f32), -2.5, 2.5);
     const a = look.ancestry;
-    const numbers = try person.model.sample(try .read(gpa, io, from, "gnm-sampler/identity_decoder_model.npz"), draw, .{ .female = 1 - look.sex, .middle_eastern = a.middle_eastern, .asian = a.asian, .white = a.white, .black = a.black });
+    // Asked for more strongly than it is meant, since what `vary` adds drowns some of how men and women differ.
+    var numbers = try person.model.sample(try .read(gpa, io, from, "gnm-sampler/identity_decoder_model.npz"), draw, .{ .female = 0.5 + 1.35 * (0.5 - look.sex), .middle_eastern = a.middle_eastern, .asian = a.asian, .white = a.white, .black = a.black });
+    var apart: std.Random.DefaultPrng = .init(look.seed +% 0xface);
+    person.model.vary(&numbers, apart.random(), look.character);
     // Luck of its own, so that a face stays when bodies change.
     var bodily: std.Random.DefaultPrng = .init(look.seed +% 0xb0d1);
     const frame: person.model.Frame = .draw(bodily.random(), look.sex, look.age, look.character, look.tall, look.heavy);
@@ -70,7 +73,7 @@ pub fn main(init: std.process.Init) !void {
     face.uvs = larger;
     var rest = try all.only(gpa, limbs, onBody);
     // They share their points with `all`.
-    try person.folds.fold(gpa, face, look.age, look.sex);
+    try person.folds.fold(gpa, face, look.age, look.sex, look.character, look.seed +% 0xf01d);
     // Seen past the shirt's edge skin goes on beneath it, deep enough to stay there.
     if (look.wears.jacket == null) for (all.points, all.normals) |*p, n| {
         if (@abs(p[0]) < 0.2) p.* -= n * vec.splat(0.005 * vec.smooth(0.010, 0.025, person.wear.neckline(eyes, p.*)));
