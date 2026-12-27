@@ -305,7 +305,9 @@ def crack_shapes():
     for k, d in dict(lead=0.010, foot=0.008, sill=0.008, nub=0.03, slab=0.010, strip=0.010, right=0.009, rib_a=0.009, rib_b=0.009, stop=0.014, tower=0.045, spire=0.02).items():
         if k in beyond: blocks[k] = hewn(far_off, beyond[k], layers[k], 73, d, np.full(far_off.shape, -1, np.float32))
         else: blocks[k] = hewn(b, planes[k], layers[k], 40 + 5 * list(planes).index(k), d, np.maximum.reduce([white - 0.05] + [v - 0.04 for j, v in cut.items() if j != k]))
-    snow = [outside(some(whole, (blown - trodden < 0.04) & (b.x > -0.17)), near), *(c.mesh(f, None) for c, f in parts), *lain]; bare = lambda m: (np.float32(m[0]), np.float32(m[1]), np.int32(m[3])); return blocks | {f'snow{i}': bare(m) for i, m in enumerate(snow)} | {f'bank{i}': bare(m) for i, m in enumerate(bank)} | {'shade': bare(shade)}
+    snow = [outside(some(whole, (blown - trodden < 0.04) & (b.x > -0.17)), near), *(c.mesh(f, None) for c, f in parts), *lain]
+    # About the heap's foot nobody dug: that is the bank's snow still, though in the heap's fine steps.
+    v, n, uv, t, _ = snow[1]; x, _, z = v[t].mean(1).T; calm = (x < -0.85) | (z > -1.2) & (x < -0.15); snow[1] = v, n, uv, t[~calm], None; bank.append((v, n, uv, t[calm], None)); bare = lambda m: (np.float32(m[0]), np.float32(m[1]), np.int32(m[3])); return blocks | {f'snow{i}': bare(m) for i, m in enumerate(snow)} | {f'bank{i}': bare(m) for i, m in enumerate(bank)} | {'shade': bare(shade)}
 
 
 def crack_snow(at, planes):
