@@ -154,6 +154,10 @@ pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
         // Negated rather than 0: nothing tests alpha below 0, and `dilates` still knows it for foliage.
         if (area[1] >= opaque_share * area[0]) m.alpha_cutoff = -m.alpha_cutoff;
     }
+    for (materials, 0..) |*m, i| {
+        const needles = i < input.needles.len and input.needles[i];
+        m.error_scale = if (!dilates(m.*)) input.wood_error else if (needles) @min(input.foliage_error, needle_error) else input.foliage_error;
+    }
     input.materials = materials;
 
     // From the triangles the hierarchy starts from, the budget's if there is one: what the clusters show
@@ -195,8 +199,7 @@ pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
         const self = if (p.refined >= 0) out.groups.items[@intCast(p.refined)].simplified else p.bounds;
         // A material's clusters are all of its own hierarchy, so scaling every error of one keeps a parent's at
         // least its children's and each group's error the same where it is a parent and where it is replaced.
-        const needles = p.material < input.needles.len and input.needles[p.material];
-        const scale = if (!dilates(input.materials[p.material])) input.wood_error else if (needles) @min(input.foliage_error, needle_error) else input.foliage_error;
+        const scale = materials[p.material].error_scale;
         c.* = .{
             .self_sphere = sphere(self),
             .parent_sphere = sphere(parent),
@@ -1662,6 +1665,8 @@ test "foliage error scales exactly the foliage clusters' errors, and keeps the h
         foliage += @intFromBool(x.material == 0 and x.errors[0] > 0);
     }
     try testing.expect(foliage > 100);
+    try testing.expectEqual(@as(f32, 1.5), coarser.materials[0].error_scale);
+    try testing.expectEqual(@as(f32, 1), coarser.materials[1].error_scale);
 }
 
 test "needles keep to their own foliage error" {

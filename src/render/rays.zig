@@ -87,7 +87,8 @@ pub const Rays = struct {
             for (start, [2]bool{ false, true }) |*s, holes| {
                 s.* = @intCast(materials.items.len);
                 for (m.clusters) |c| {
-                    if (!drawn(c, most) or (m.materials[c.material()].alpha_cutoff > 0) != holes) continue;
+                    const of = m.materials[c.material()];
+                    if (!drawn(c, most / of.error_scale) or (of.alpha_cutoff > 0) != holes) continue;
                     for (m.indices[c.index_offset..][0 .. 3 * c.triangleCount()]) |i| try indices.append(allocator, i + vertex);
                     try materials.appendNTimes(allocator, c.material() + material, c.triangleCount());
                 }

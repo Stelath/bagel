@@ -20,7 +20,7 @@ comptime {
 }
 
 pub const magic = "BGLM".*;
-pub const version: u32 = 8;
+pub const version: u32 = 9;
 /// Most triangles in one cluster.
 pub const max_triangles = 128;
 /// Largest texture width or height.
@@ -150,7 +150,8 @@ pub const Material = extern struct {
     two_sided: u32 = 0,
     /// Red, green and blue that a leaf lets through, against `usually_through` of what it reflects.
     through: [3]f32 = .{ 1, 1, 1 },
-    _pad: u32 = 0,
+    /// What the errors of its clusters were divided by, for the eye: multiplied by it they are how far the shape is off.
+    error_scale: f32 = 1,
     finish: Finish = .{},
     /// 1 when the red of the metallic-roughness texture says how much of `finish` there is, texel by texel, else 0.
     finish_masked: u32 = 0,
@@ -457,7 +458,7 @@ pub fn readDetailed(blob: []const u8) Error!Mesh {
             if (u[0] >= h.texture_count) return error.InvalidBakedMesh;
             if (std.mem.indexOfScalar(Format, &u[1], textures[u[0]].format) == null) return error.TextureFormatWrongForUse;
         };
-        if (m.two_sided > 2 or m.finish_masked > 1 or !m.finish.valid() or !(m.alpha_cutoff >= -1 and m.alpha_cutoff <= 1)) return error.InvalidBakedMesh;
+        if (m.two_sided > 2 or m.finish_masked > 1 or !m.finish.valid() or !(m.error_scale > 0 and std.math.isFinite(m.error_scale)) or !(m.alpha_cutoff >= -1 and m.alpha_cutoff <= 1)) return error.InvalidBakedMesh;
         for (m.through) |t| if (!(t >= 0 and std.math.isFinite(t))) return error.InvalidBakedMesh;
     }
     for (textures) |t| if (t.format == .bc7_unorm or t.format == .bc7_srgb) {
@@ -684,6 +685,7 @@ test "round trip, and read rejects truncated and corrupt blobs" {
         .{ .offset = materials_start + 156 + 44, .value = 3 }, // two-sided flag past cloth
         .{ .offset = materials_start + 156 + 40, .value = nan }, // alpha cutoff
         .{ .offset = materials_start + 156 + 52, .value = nan }, // green let through
+        .{ .offset = materials_start + 156 + 60, .value = 0 }, // the errors' scale
         .{ .offset = materials_start + 156 + 64, .value = nan }, // coat
         .{ .offset = materials_start + 156 + 152, .value = 2 }, // masked flag not 0 or 1
         .{ .offset = textures_start, .value = 4, .err = error.TextureMipCountWrong }, // width, so the chain is one level short
