@@ -318,19 +318,41 @@ float thrown(float c) {
     return (1 + AHEAD) / (4 * PI) * pow(1 + AHEAD * AHEAD - 2 * AHEAD * c, -1.5);
 }
 
+/// What sand full in the water takes from each colour a metre and what it sends back: a cloud that hides the ground half a
+/// metre down.
+static const float3 SAND_TAKES = float3(0.1, 0.25, 0.65);
+static const float3 SAND_SENDS = float3(2.6, 2.1, 1.4);
+
+/// How full of sand the water at `p` is, 0 to 1, over a ground `ground` metres above the still sea. A wave breaks where the
+/// water is 1.3 times as deep as it is high, about 2.2 times the swell, and beats the ground up from there to the shore; the
+/// sand has not sunk when the next one comes.
+/// shortcut: by the depth and the swell alone, until the live water carries sand itself.
+float stirred(float2 p, float ground) {
+    if (live.lively < 2) return 0;
+    return smoothstep(2.4, 0.7, -ground / max(2.2 * sea.shore.z, 0.1)) * lerp(0.45, 1, noises((p + 0.12 * water.time) / 2.7).x);
+}
+
+/// The sea's water that is `sandy`, 0 to 1.
+Water carrying(float sandy) {
+    Water w = water;
+    w.absorption.rgb += sandy * SAND_TAKES;
+    w.scattering.rgb += sandy * SAND_SENDS;
+    return w;
+}
+
 /// The light in the water that comes up at `p` towards the eye, after `path` metres along `ray` at most. The sun's and the
 /// sky's light fades on its way down as it does on its way back, and through a thin crest it comes from behind. `height` is
-/// the live water's at `p` over the sea, `share` how much of it is drawn, `air` its bubbles.
-float3 lit(float3 p, float3 ray, float path, float3 sun, float3 around, float height, float share, float air) {
+/// the live water's at `p` over the sea, `share` how much of it is drawn, `air` its bubbles, `w` the water.
+float3 lit(Water w, float3 p, float3 ray, float path, float3 sun, float3 around, float height, float share, float air) {
     static const uint STEPS_IN = 4;
     // Bubbles scatter all colours, and absorb none.
     float bubbles = 2 * air;
-    float3 lost = water.absorption.rgb + water.scattering.rgb + bubbles;
+    float3 lost = w.absorption.rgb + w.scattering.rgb + bubbles;
     float mean = max(dot(lost, 1.0 / 3), 1e-6);
     float most = 1 - exp(-mean * path);
     float3 down = refract(-sky.sun_direction.xyz, float3(0, 1, 0), 1 / IOR);
-    float3 from_sun = (water.scattering.rgb * thrown(dot(down, -ray)) + bubbles / (4 * PI)) * (1 - fresnelSchlick(saturate(sky.sun_direction.y), float3(0.02)).x) * sun;
-    float3 from_sky = (water.scattering.rgb + bubbles) * 2 / (4 * PI) * around;
+    float3 from_sun = (w.scattering.rgb * thrown(dot(down, -ray)) + bubbles / (4 * PI)) * (1 - fresnelSchlick(saturate(sky.sun_direction.y), float3(0.02)).x) * sun;
+    float3 from_sky = (w.scattering.rgb + bubbles) * 2 / (4 * PI) * around;
     float3 sum = 0;
     [unroll] for (uint i = 0; i < STEPS_IN; i++) {
         // As many metres apart as the light that comes from there is worth.
@@ -355,7 +377,7 @@ float gathered(float2 q, float deep) {
 
 /// What the lip of a breaking wave sends to the eye along `v`: a sheet of water thinner than a hand at its edge, that
 /// the light behind it comes through. `ripple` is the slope of what stands on it.
-float3 lipLight(Lip lip, float3 p, float3 v, float2 ripple, float3 sun, float3 around) {
+float3 lipLight(Water w, Lip lip, float3 p, float3 v, float2 ripple, float3 sun, float3 around) {
     float3 n = normalize(lip.normal - 0.35 * float3(ripple.x, 0, ripple.y));
     if (dot(n, v) < 0) n = normalize(n - 1.02 * v * dot(n, v));
     float fresnel = fresnelSchlick(saturate(dot(n, v)), float3(0.02)).x;
@@ -372,7 +394,7 @@ float3 lipLight(Lip lip, float3 p, float3 v, float2 ripple, float3 sun, float3 a
     float3 behind = lerp(dark, skyDiffuse(normalize(float3(ray.x, max(ray.y, 0.02), ray.z)), false), smoothstep(-0.2, 0.2, ray.y));
     // The lip hangs before the sky there.
     float seen = 1 - 0.8 * lip.hollow;
-    return seen * fresnel * reflected + glint + (1 - fresnel) * (lerp(1, 0.7, lip.hollow) * lit(p, ray, thick, sun, around, p.y - sea.map.z, 1, 0) + (1 - lip.hollow) * transmittance(water, thick) * behind);
+    return seen * fresnel * reflected + glint + (1 - fresnel) * (lerp(1, 0.7, lip.hollow) * lit(w, p, ray, thick, sun, around, p.y - sea.map.z, 1, 0) + (1 - lip.hollow) * transmittance(w, thick) * behind);
 }
 
 /// The sea's light at pixel `at`, whose surface lies at depth `d` before `behind`, the scene there at depth `behind_d`.
@@ -651,10 +673,11 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
     float3 through = refracted(view, scene, depth, p, n, v, d, under, bed, behind, path);
     float3 ray = refract(-v, n, 1 / IOR);
     float aeration = share * air * min(1, 0.25 / max(path, 1e-4));
-    float3 body = lit(p, ray, path, sun, around, s.height, share, aeration);
+    Water here = carrying(stirred(from, m.g));
+    float3 body = lit(here, p, ray, path, sun, around, s.height, share, aeration);
     // What lies on the bottom is lit through the water, in the net of light that the waves above it make.
     float sunk = path * saturate(-ray.y);
-    through *= transmittance(water, 1.2 * sunk);
+    through *= transmittance(here, 1.2 * sunk);
     float net = (1 - smoothstep(0.01, 0.04, pixel)) * smoothstep(0, 0.06, sunk) * exp(-2 * sunk) * thin;
     if (net > 0.01) {
         float3 low_sun = sun * saturate(l.y);
@@ -675,7 +698,8 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
     float3 white = foamLight(foam, n, l, sun, around);
     Lip lip = { float2(0), 0, float3(0, 1, 0), 0, 0, 0, 0 };
     if (share > 0) {
-        lip = lipAt(live, live_shape, live_way, sky_sampler, from, -m.ba, m.g, spacing);
+        if (live.lively > 1) lip = lipAt<true>(live, live_shape, live_way, sky_sampler, from, -m.ba, m.g, spacing);
+        else lip = lipAt<false>(live, live_shape, live_way, sky_sampler, from, -m.ba, m.g, spacing);
         // The hollow is new water, drawn out from under the foam.
         foam.cover *= 1 - saturate(6 * lip.much) * smoothstep(LIP_EDGE + 0.02, LIP_EDGE + 0.12, lip.along);
         // Its edge comes apart into foam.
@@ -686,10 +710,10 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
     float3 clear = fresnel * reflected + glint + (1 - fresnel) * body;
     // Its back is the sea's until it thins.
     float sheet = lip.much * smoothstep(0.4 * LIP_EDGE, 0.95 * LIP_EDGE, lip.along);
-    if (sheet > 0) clear = lerp(clear, lipLight(lip, p, v, slope - rise, sun, around), sheet);
+    if (sheet > 0) clear = lerp(clear, lipLight(here, lip, p, v, slope - rise, sun, around), sheet);
     float3 surface = lerp(clear, white, foam.cover);
     float bottom = lerp(WET_SAND, SOAKED, smoothstep(0, 0.12, under));
-    float3 colour = seenThrough(before, surface) + (1 - lip.much) * (1 - foam.cover) * (1 - fresnel) * transmittance(water, path) * exp(-2 * aeration * path) * ((through - before.rgb) * bottom);
+    float3 colour = seenThrough(before, surface) + (1 - lip.much) * (1 - foam.cover) * (1 - fresnel) * transmittance(here, path) * exp(-2 * aeration * path) * ((through - before.rgb) * bottom);
     // Ripples run about 8 mm a frame. Where that is under a pixel the last frames still hold, and smooth crests thinner than one.
     return float4(colour, 1 + water.responsive * lerp(0.45, 1, smoothstep(0.4, 1.5, 0.008 / pixel)));
 }
