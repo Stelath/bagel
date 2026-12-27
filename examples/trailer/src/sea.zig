@@ -42,12 +42,14 @@ fn pour(s: *Stage, lip: bagel.falling.Lip, level: f32, drops: u32, mist: f32, se
 
 /// Where the lens is in a wave at a frame of the shot: metres to the right of where its lip comes down, over the still sea and
 /// behind that, and how it is turned, `yaw` from the way the wave breaks.
-const Ride = struct { frame: f32, at: V, yaw: f32, pitch: f32, roll: f32 };
+const Ride = stage.Key;
 fn ride(s: *Stage, wave: bagel.WorldSea.Plunge, level: f32, path: []const Ride) !void {
     const go = wave.velocity();
-    const keys = try s.a.alloc(@typeInfo(@TypeOf(s.keys)).pointer.child, path.len);
-    const runs = try s.a.alloc(stage.Key, path.len);
-    for (keys, runs, path) |*k, *r, p| {
+    // Two more at each end: a curve stands still outside its keys and starts and stops slowly at them, and the wave does not.
+    const keys = try s.a.alloc(@typeInfo(@TypeOf(s.keys)).pointer.child, path.len + 4);
+    const runs = try s.a.alloc(stage.Key, path.len + 4);
+    for (keys, runs, 0..) |*k, *r, i| {
+        const p = camera.onwards(path, @as(isize, @intCast(i)) - 2);
         const seconds = p.frame / film.rate;
         // He goes along at one speed; where he falls back in the tube or comes nearer its wall it is the breaking that runs ahead.
         k.* = .{ .frame = p.frame, .at = V{ path[0].at[0] + wave.at[0] + go[0] * seconds, p.at[1] + level, path[0].at[2] + wave.at[1] + go[1] * seconds }, .yaw = p.yaw, .pitch = p.pitch, .roll = p.roll };
@@ -76,6 +78,7 @@ fn barrel(s: *Stage, bright: bool, wave: bagel.WorldSea.Plunge) void {
     };
     held = &.{};
     arm = null;
+    walled = null;
     s.move = struct {
         fn move(st: *Stage, t: f32) !void {
             // Wave and lens go together, also in the frames that a still settles over, in which only the clock would go on.
@@ -84,6 +87,10 @@ fn barrel(s: *Stage, bright: bool, wave: bagel.WorldSea.Plunge) void {
             const breaking = camera.eye(breaks, &.{}, t).at;
             st.app.setBreak(.{ breaking[0], breaking[2] });
             const e = st.eye(t);
+            if (walled) |first| for (0..WALL.many) |i| {
+                const goes = st.sea.?.plunge.?.velocity()[0] * t / film.rate;
+                try st.put(first + i, .{ .position = .{ breaking[0] + goes - WALL.off, st.sea.?.level + WALL.high, e.at[2] + WALL.side * (@as(f32, @floatFromInt(i)) - 1) }, .scale = WALL.side, .rotation = stage.no_turn });
+            };
             for (held) |h| {
                 const k = camera.eye(h.keys, &.{}, t);
                 const turn = stage.times(e.turn, k.turn);
@@ -93,6 +100,12 @@ fn barrel(s: *Stage, bright: bool, wave: bagel.WorldSea.Plunge) void {
         }
     }.move;
 }
+
+/// Boxes that stand in the water of the wave's wall, where no sight reaches them: they keep the sun from what is in the tube, and light it as
+/// the wall does. Metres to the left of where the lip comes down, over the still sea, and a side, for `brightBarrel`'s wave.
+/// shortcut: right for a sun behind the wall, let the wave itself be met by the rays of the light when a shot has another or shows its shade.
+const WALL = .{ .off = 6.38, .high = 1.41, .side = 3.15, .many = 3, .light = V{ 900, 5500, 4200 } };
+var walled: ?usize = null;
 
 /// What he sees of himself and his board: where each part is under the lens, frame by frame, x right, y up and -z ahead of it.
 const Held = struct { part: usize, keys: []const stage.Key, on: bagel.Instance = stage.place.still };
@@ -136,8 +149,8 @@ fn board(s: *Stage, keys: []const stage.Key) !void {
         }
     }.at);
     // shortcut: matt, as shapes made here have no finish; bake it for the shine of its varnish and wax. White, but in the green light of the
-    // tube: the wave does not light or shade what is in it yet.
-    const white = try s.add(.{ 0.21, 0.38, 0.31 }, body);
+    // tube: the sky's that comes to it through the lip is not dyed by that yet.
+    const white = try s.add(.{ 0.52, 0.95, 0.76 }, body);
     var middle = s.shape();
     try middle.sheet(1, 200, {}, struct {
         fn at(_: void, u: f32, v: f32) V {
@@ -243,11 +256,12 @@ pub fn duskBarrel(s: *Stage) !void {
 
 pub fn brightBarrel(s: *Stage) !void {
     s.sun(-80, 24, .{ .cloud_cover = 0.5, .cloud_depth = 2.5, .cloud_height = 1800, .cloud_size = 0.22, .cirrus = 0.55 });
-    const wave: bagel.WorldSea.Plunge = .{ .height = 3.4, .peel = 9.2, .roll = 3.5, .at = .{ 0, -27.3 }, .foam = -0.7 };
+    const wave: bagel.WorldSea.Plunge = .{ .height = 3.4, .peel = 9.2, .roll = 3.5, .at = .{ 0, -26.9 }, .foam = -0.7 };
     // From the film: the turns by the horizon in the mouth, the places by the mouth's outline and by the room his board needs under him, and
     // both speeds and how the tube lies by the way the ripples on its floor go through the picture.
     try ride(s, wave, -1.2, &.{
-        .{ .frame = 2, .at = .{ -1.49, 1.23, -1.1 }, .yaw = 19, .pitch = -24.1, .roll = -5.4 },
+        .{ .frame = 0, .at = .{ -1.49, 1.23, -1.5 }, .yaw = 19.8, .pitch = -24.4, .roll = -5.3 },
+        .{ .frame = 5, .at = .{ -1.48, 1.24, -1.13 }, .yaw = 17.7, .pitch = -23.6, .roll = -5.5 },
         .{ .frame = 11, .at = .{ -1.47, 1.26, -0.95 }, .yaw = 15.2, .pitch = -22.7, .roll = -5.8 },
         .{ .frame = 21, .at = .{ -1.46, 1.3, -0.65 }, .yaw = 11.7, .pitch = -20.1, .roll = -6.8 },
         .{ .frame = 32, .at = .{ -1.87, 1.44, -0.4 }, .yaw = 5, .pitch = -17.1, .roll = -7.1 },
@@ -257,6 +271,7 @@ pub fn brightBarrel(s: *Stage) !void {
     });
     barrel(s, true, wave);
     s.environment.grade = .{ .white = .{ 0.83, 0.96, 1.36 }, .slope = @splat(1.2), .power = @splat(1.8) };
+    walled = try s.glowing(.box, 0, WALL.light, WALL.many);
     try board(s, &bright_board);
     try stands(s, &bright_board);
     try reaches(s);

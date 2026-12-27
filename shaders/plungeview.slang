@@ -248,11 +248,12 @@ Face faceAt(float3 p, float pixel) {
     // What the wave before it has left lies in laces, and further out in a blanket. A cell of the marks may lie between two waters and have
     // one of neither.
     float out_on = (min(which.y, min(ahead.y, behind.y)) - w.goes.z) * w.at.w;
-    o.old = w.goes.z <= 0 || out_on < -0.6 ? -5 : -3.4 + 3 * smoothstep(-0.6, 1.4, out_on) + 0.9 * smoothstep(2.5, 5, out_on) + 2 * (noises(speckle, repeating, m / float2(2.2, 3)).x - 0.5);
+    // It begins with none at all, however thick it lies further out.
+    o.old = w.goes.z <= 0 ? -5 : -3.4 + (2 + 2 * noises(speckle, repeating, m / float2(2.2, 3)).x) * smoothstep(-0.6, 1.4, out_on) + 0.9 * smoothstep(2.5, 5, out_on);
     // It stays on the level water.
     o.old -= 4 * smoothstep(0.85, 0.6, smooth_n.y);
     // Once the lip has come down, what the tube still draws in goes under it and comes up clean.
-    o.old -= 4 * smoothstep(-6, 0, q.z - w.way.w) * smoothstep(0.3, 0.2, q.x - TOUCH);
+    o.old -= 4 * smoothstep(-18, 2, q.z - w.way.w) * smoothstep(0.3, 0.2, q.x - TOUCH);
     // The marks of the water on both sides: how far it has been drawn out, and with it its ripples.
     float2 of_along = float2((ahead.x - behind.x) / (2 * e), dot(along, crest));
     float2 of_across = float2((marked(p + e * across).x - marked(p - e * across).x) / (2 * e), dot(across, crest));
@@ -393,10 +394,9 @@ float3 inTube(float3 p, float3 ray) {
 
 /// The sun's light at `p` in the air by the wave, as much of it as comes through its water, and through the haze of its spray.
 float3 sunAt(float3 p) {
-    float3 l = sky.sun_direction.xyz;
-    float s = reach(p, l, 0.05, 12, 1, 32);
-    float wet = s < 12 ? reach(p + s * l, l, 0.02, 12, -1, 24) : 0;
-    return sky.sun_illuminance.rgb * exp(-(water.absorption.rgb + 0.35 * water.scattering.rgb) * wet) * (s < 12 ? 0.25 : 0.45);
+    // Not marched: rays that graze the wall take more steps than there are, and what is left over would be lit.
+    float wet = under(p, sky.sun_direction.xyz, 12);
+    return sky.sun_illuminance.rgb * exp(-(water.absorption.rgb + 0.35 * water.scattering.rgb) * wet) * lerp(0.45, 0.25, saturate(wet / 0.1));
 }
 
 /// Metres that spray has come up `since` ages after it was thrown.

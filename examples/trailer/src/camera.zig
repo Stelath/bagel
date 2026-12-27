@@ -55,6 +55,18 @@ pub fn eye(k: []const Key, turns: []const [4]f32, t: f32) Eye {
     return .{ .at = at, .turn = turn };
 }
 
+/// The `i`th of `k`, and before its first and past its last as it goes on there: `eye` slows down at the ends of its keys, so what must not
+/// needs two more at each.
+pub fn onwards(k: []const Key, i: isize) Key {
+    const end = std.math.clamp(i, 0, @as(isize, @intCast(k.len - 1)));
+    var key = k[@intCast(end)];
+    const before = k[@intCast(if (i < 0) 1 else @max(end - 1, 0))];
+    const n: f32 = @floatFromInt(@abs(i - end));
+    key.at += splat(n) * (key.at - before.at);
+    inline for (.{ "frame", "yaw", "pitch", "roll" }) |f| @field(key, f) += n * (@field(key, f) - @field(before, f));
+    return key;
+}
+
 /// Catmull-Rom's curve between `b` and `c`.
 pub fn cubic(a: f32, b: f32, c: f32, d: f32, u: f32) f32 {
     return b + 0.5 * u * (c - a + u * (2 * a - 5 * b + 4 * c - d + u * (3 * (b - c) + d - a)));
@@ -110,6 +122,17 @@ test "the camera passes through its keys and looks where they say" {
     // A quarter turn to the left on top of the right one.
     const left = [_][4]f32{ .{ 0, 0, 0, 1 }, turned(-90, 0, 0) };
     try expectNear(.{ 0, 0, -1 }, math.rotate(eye(keys[0..1], &left, 1).turn, V{ 0, 0, -1 }));
+}
+
+test "a camera with keys past its ends goes at one speed from its first to its last" {
+    const keys = [_]Key{ .{ .frame = 2, .at = .{ 1, 0, 0 }, .yaw = 5 }, .{ .frame = 12, .at = .{ 11, 0, 0 }, .yaw = 25 } };
+    var more: [6]Key = undefined;
+    for (&more, 0..) |*m, i| m.* = onwards(&keys, @as(isize, @intCast(i)) - 2);
+    for ([_]f32{ 0, 2, 4.5, 12, 14 }) |t| {
+        const e = eye(&more, &.{}, t);
+        try expectNear(.{ t - 1, 0, 0 }, e.at);
+        try expectNear(math.rotate(turned(1 + 2 * t, 0, 0), V{ 0, 0, -1 }), math.rotate(e.turn, V{ 0, 0, -1 }));
+    }
 }
 
 test "the picture's middle is straight ahead and its corner where the lens has it" {
