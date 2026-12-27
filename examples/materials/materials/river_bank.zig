@@ -34,7 +34,7 @@ pub fn cell(k: u32) [3]f32 {
 
 pub fn stone(k: u32) struct { material.Body, gravel.Stone } {
     var random: std.Random.DefaultPrng = .init(700 + k);
-    const long: [2]f32 = if (k < large) .{ 0.13, 0.27 } else if (k < large + middling) .{ 0.07, 0.135 } else .{ 0.032, 0.080 };
+    const long: [2]f32 = if (k < large) .{ 0.15, 0.38 } else if (k < large + middling) .{ 0.07, 0.16 } else .{ 0.032, 0.080 };
     const both = gravel.form(random.random(), .{ .count = 1, .long = long, .worn = .{ 0.05, 0.88 } });
     return .{ both[0], both[1] };
 }
@@ -45,18 +45,22 @@ pub fn strew(m: material.Maker, height: material.Field, mesh: *material.Mesh, by
     var pile: material.Pile = try .init(m, try m.gpa.dupe(f32, height));
     var random: std.Random.DefaultPrng = .init(77);
     const r = random.random();
+    // A flood sorts them: here they lie close, there the grit shows.
+    const close = try m.noise(.{ .size = .{ 0.55, 0.40 }, .seed = 78, .octaves = 2 });
     // How many, and which of them: from, and up to.
-    for ([_][3]u32{ .{ 34, 0, large }, .{ 420, large, large + middling }, .{ 2600, large + middling, count }, .{ 240, large, count } }, 0..) |fall, k| for (0..fall[0]) |_| {
+    for ([_][3]u32{ .{ 26, 0, large }, .{ 420, large, large + middling }, .{ 2300, large + middling, count }, .{ 170, large, count } }, 0..) |fall, k| for (0..fall[0]) |_| {
         const which = r.intRangeLessThan(u32, fall[1], fall[2]);
         const body = stone(which)[0];
         const long = 2 * body.half[0];
+        const at: [2]f32 = .{ r.float(f32) * m.size[0], r.float(f32) * m.size[1] };
+        if (k != 0 and r.float(f32) > material.smooth(-1.3, 0.7, m.sample(close, at))) continue;
         // The last lie as they were thrown up, on the others.
         const id = try pile.stone(body, .{
-            .at = .{ r.float(f32) * m.size[0], r.float(f32) * m.size[1] },
+            .at = at,
             .turn = std.math.tau * r.float(f32),
             .roam = 0.8 * long,
             .tries = 8,
-            .sunk = if (k == 3) 0.25 * r.float(f32) else 0.85 + 0.75 * r.float(f32),
+            .sunk = if (k == 3) 0.25 * r.float(f32) else if (k == 0) 0.9 + 0.7 * r.float(f32) else 0.85 + 0.75 * r.float(f32),
             .perch = if (k == 3) 0.5 else 0.06,
         }) orelse continue;
         const lie = pile.lies.items[id];
