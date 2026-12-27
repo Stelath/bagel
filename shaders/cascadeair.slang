@@ -82,10 +82,10 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         target=float3(turn.x,2*exp(-0.012*(d-9)*(d-9))-6*hit,turn.y)+n.xyz;
         source=hit*0.6;
     }
-    // Where the wind does not heap it up, the air is left to itself.
-    float loose=c.y<4 ? 0 : leftAlone(b,offset);
+    // Left to itself, the air starts from that bank and the grid holds all there is of the spray.
+    float loose=c.y<4 ? 0 : b.clear.w;
     bool rock=b.clear.w>0 && c.y>=4 && h<high && radius>lip+1 && along<=b.arc.y;
-    float4 state=lerp(float4(target,source),0,loose);
+    float4 state=float4(target*(1-loose),source);
     float shadow=0;
     if(!start) {
         float3 previous=was(p).xyz;
@@ -114,15 +114,15 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
             float strong=clamp(0.5+1.7*burst.x,0,1.6), out_=(d-max(8*size,1.5*b.grid.z))/max(8*size,cell);
             float foot=loose*wall*(1-exp(-5*dt*exp(-out_*out_)*(1-smoothstep(2,6,h/max(size,b.grid.z/6)))));
             float2 throws=-(3+4*strong)*dir+8*burst.z*float2(-dir.y,dir.x);
-            if(strong>0.2) state.y=lerp(state.y,7*quick*strong,foot);
+            if(strong>0.2) state.y=lerp(state.y,10*quick*strong,foot);
             state.xz=lerp(state.xz,quick*throws,foot);
             state.w=max(lerp(state.w,0.06+3*strong*strong,foot),state.w);
             // Heavy with drops it stays low, until they have fallen out.
             state.y-=loose*dt*clamp(state.w-0.5,0,3);
             // The wind has what stands over the rim. Drops fall out within seconds, and what is fine enough stays for a minute.
             float high_=h/size;
-            float3 blown=1-exp(-dt*(float3(0.1,0.05,0.1)+0.6*smoothstep(45,60,high_)));
-            state.xyz=lerp(state.xyz,float3(b.arc.z,0,b.arc.w)*(0.5+0.5*smoothstep(25,75,high_)),loose*blown);
+            float3 blown=1-exp(-dt*(float3(0.15,0.05,0.15)+0.6*smoothstep(45,60,high_)));
+            state.xyz=lerp(state.xyz,float3(b.arc.z,0,b.arc.w)*(0.6+0.4*smoothstep(25,75,high_)),loose*blown);
             state.w*=lerp(1,exp(-dt/(3*quick)*lerp(0.05,1,smoothstep(0.03,0.3,state.w))),loose);
         }
         uint j=id.x*5;

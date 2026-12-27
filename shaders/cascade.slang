@@ -51,8 +51,6 @@ float3 airUv(Basin b, float3 p) {
 float heaped(Basin b, float2 offset) {
     return clamp(min(dot(offset,b.arc.zw)/max(length(offset),0.01),dot(offset,b.arc.zw)/50+1.5),0,10);
 }
-/// How far the air at `offset` is left to itself, so that the grid holds all there is of the spray: from 0 to 1.
-float leftAlone(Basin b, float2 offset) { return b.clear.w*(1-saturate(heaped(b,offset))); }
 /// What a place in the spray is moved by each second to stay with its billows: they sink, and the wind takes them along.
 float3 drifting(Basin b) { return float3(-0.2*b.arc.z,2.6,-0.2*b.arc.w); }
 float4 rough(Texture2D<float4> noise, SamplerState wrap, float2 q) {

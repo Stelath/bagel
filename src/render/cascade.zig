@@ -30,8 +30,8 @@ pub const Settings = struct {
     /// How many parcels the falling water is made of, each falling by itself: 32 million for a great fall seen close to.
     /// 0 for lumps of noise on a sheet, which cost far less.
     parcels: u32 = 0,
-    /// Whether the air carries the spray by itself where the wind blows away from the lip, so that it stands there in heads. Without
-    /// it the spray hangs before the foot as an even bank.
+    /// Whether the air carries the spray by itself, so that it stands before the foot in heads and drifts off as haze. Without it
+    /// the spray hangs there as an even bank.
     heads: bool = false,
 
     pub fn flight(c: Settings, level: f32) !f32 {
@@ -240,7 +240,7 @@ pub const Cascade = struct {
         const sea = &r.water.?.sea.?;
         const anew = self.fog == null;
         if (anew) {
-            const half: gpu.TextureDesc = .{ .width = (size[0] + 1) / 2, .height = (size[1] + 1) / 2, .format = .rgba16_float, .usage = .{ .sampled = true, .storage = true } };
+            const half: gpu.TextureDesc = .{ .width = (size[0] + 1) / 2, .height = (size[1] + 1) / 2, .format = .rgba16_float, .usage = .{ .sampled = true, .storage = true, .copy_src = true } };
             var fog: [2]gpu.Texture = undefined;
             fog[0] = try d.createTexture(half);
             errdefer d.destroyTexture(fog[0]);

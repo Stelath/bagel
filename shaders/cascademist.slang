@@ -42,7 +42,7 @@ float spray(float3 p,float3 drift) {
     // Fine spray before the falling water, in wisps: the rolls of the bank would cut it off at their edge.
     float wisps=held.y<0.01 ? 0 : 0.45*held.y*saturate(2.8*billow(q*float3(1,0.35,1)/21)-0.75);
     // Where the air is left to itself: what the grid holds.
-    float loose=leftAlone(b,p.xz-b.rim.xy), plain=3.4*held.x;
+    float loose=b.clear.w, plain=3.4*held.x;
     if(loose>0 && plain>0.003) {
         float2 off=p.xz-b.rim.xy;
         float size=(b.rim.w-b.pool.x)/54, n=billows(p,air.SampleLevel(linearClamp,uv,0).xyz,size);
@@ -101,7 +101,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         float behind=spray(p+13*b.sun.xyz,drift);
         float beside=spray(p+4*b.sun.xyz,drift);
         // Where the air is left to itself, the grid holds all of it, its own way to the sun too.
-        float loose=leftAlone(b,p.xz-b.rim.xy);
+        float loose=b.clear.w;
         float shade=THICK*lerp(2*here+6*beside+11*behind+0.9*data.y+12*(1-data.z),1.3*data.y+0.3*(2*here+6*beside+11*behind),loose);
         // The first throws keep to the sun's way. Spray takes next to nothing of the light it throws on, so that much of it
         // comes through a deep bank, from everywhere: that the grid has (shaders/cascadebounce.slang).
