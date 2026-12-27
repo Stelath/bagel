@@ -57,6 +57,7 @@ const skin_layer = @import("skin.zig");
 const pane_layer = @import("panes.zig");
 const marks_layer = @import("marks.zig");
 const grain_layer = @import("grains.zig");
+const plume_layer = @import("plume.zig");
 const pack_layer = @import("pack.zig");
 const live = @import("live.zig");
 const sea_layer = @import("sea.zig");
@@ -363,6 +364,8 @@ pub const Renderer = struct {
     marks: ?marks_layer.Marks = null,
     /// Loose matter in the air and lying about, from `drawGrains` on.
     grains: ?grain_layer.Grains = null,
+    /// A thick cloud of what is thrown up fast, from `drawPlume` on.
+    plume: ?plume_layer.Plume = null,
     loose: pack_layer.Loose = .{},
     /// Loose ground, from `layPack` on.
     pack: ?pack_layer.Pack = null,
@@ -741,6 +744,7 @@ pub const Renderer = struct {
         if (self.panes) |*g| g.deinit(self.device, allocator);
         if (self.marks) |*m| m.deinit(self.device);
         if (self.grains) |*g| g.deinit(self.device);
+        if (self.plume) |*p| p.deinit(self.device);
         if (self.glass) |*g| g.deinit(allocator);
         if (self.falls) |*f| f.deinit(allocator);
         if (self.cascade) |*c| c.deinit(self.device);
@@ -854,11 +858,21 @@ pub const Renderer = struct {
             self.spare_pack = null;
         }
         if (self.grains) |*g| g.sweep();
+        if (self.plume) |*p| p.sweep();
         // What rays meet has changed.
         if (self.clipmap.rooms) |*x| if (x.rays) |*rays| {
             rays.deinit(allocator);
             x.rays = null;
         };
+    }
+
+    /// Makes room for a plume in `box` about the camera, in place of any before; null for none. The game must ask for
+    /// `.extras = .{ .plumes = true }` in its build.
+    pub fn drawPlume(self: *Renderer, box: ?plume_layer.Box) !void {
+        if (comptime !@import("build_options").plumes) return error.PlumesLeftOut;
+        if (self.plume) |*p| p.deinit(self.device);
+        self.plume = null;
+        if (box) |b| self.plume = try .init(self.device, b, &sky_bindings);
     }
 
     /// Makes room for grains of `kinds`, in place of any before.
@@ -1098,6 +1112,7 @@ pub const Renderer = struct {
         const d = self.device;
         if (!self.taa.on) self.taa.cut();
         const size = self.taa.sceneSize(d.size());
+        if (!@import("build_options").wide_lens and wanted.lens.wide != 0) return error.WideLensLeftOut;
         const unjittered = straight.through(wanted.lens.wide);
         const view = self.taa.frameView(unjittered, d.size());
         const dither, const salt = self.taa.noise();
@@ -1213,6 +1228,8 @@ pub const Renderer = struct {
         if (self.grains) |*g| g.detail = self.loose.grains;
         const grainy = if (self.grains) |*g| g.about() else false;
         if (self.grains) |*g| if (!grainy) g.forget();
+        const plumy = if (self.plume) |*p| p.about() else false;
+        if (plumy) try self.plume.?.step(d, frame, self, unjittered.lod.eye, environment);
         if (grainy) try self.grains.?.move(d, frame, self, unjittered, environment, @import("lens.zig").smeared(environment.lens.shutter, self.frame_seconds));
 
         if (self.pack) |*p| try p.move(d, allocator, frame, self, v, self.frame_seconds, grainy);
@@ -1434,11 +1451,13 @@ pub const Renderer = struct {
                 from = try l.smear(d, frame, from, self.taa.motion.?.texture, depth, size);
                 for (0..2) |_| self.label("motion blur");
             }
+            if (plumy) from = try self.plume.?.draw(d, frame, self, unjittered, from, targets.depth, weather);
             if (grainy) from = try self.grains.?.draw(d, frame, self, unjittered, from, targets.depth, size, weather);
             if (environment.lens.glare > 0) for (0..try l.spread(d, frame, scene, depth, from)) |_| self.label("glare");
             tone_group = try l.toneGroup(d, self.tone_buffer, from, self.meter.adapted);
-        } else if (grainy) {
-            from = try self.grains.?.draw(d, frame, self, unjittered, from, targets.depth, size, weather);
+        } else if (grainy or plumy) {
+            if (plumy) from = try self.plume.?.draw(d, frame, self, unjittered, from, targets.depth, weather);
+            if (grainy) from = try self.grains.?.draw(d, frame, self, unjittered, from, targets.depth, size, weather);
             if (self.grain_tone == null or !std.meta.eql(self.grain_tone.?.picture, from)) self.grain_tone = .{ .picture = from, .group = try d.createBindGroup(self.tone_pipeline, &.{ .{ .buffer = self.tone_buffer }, .{ .texture = from }, .{ .buffer = self.meter.adapted } }) };
             tone_group = self.grain_tone.?.group;
         }

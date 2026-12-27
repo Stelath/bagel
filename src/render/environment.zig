@@ -105,6 +105,7 @@ pub const Lens = struct {
     /// equidistant one of most action cameras and fisheyes; 1.5 that of equal areas. The camera's angle from the bottom to
     /// the top stays what it is, the sides take in what the lens gives them, past straight abeam if need be. The scene itself
     /// is drawn that way, as sharp in the middle as at the edges.
+    /// The game must ask for `.extras = .{ .wide_lens = true }` in its build.
     /// shortcut: the angle from bottom to top stays under 180 degrees, nothing is left out for being hidden or out of the
     /// picture, and water, glass and panes still draw flat; give them `projected` when a wide shot needs them.
     wide: f32 = 0,

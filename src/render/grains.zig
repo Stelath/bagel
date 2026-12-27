@@ -459,7 +459,7 @@ fn groups(threads: u32, size: u32) u32 {
 }
 
 /// `view` over the whole surface, without the anti-aliasing's shift.
-fn viewOf(view: render.View, out: [2]u32) shared.View {
+pub fn viewOf(view: render.View, out: [2]u32) shared.View {
     var v = std.mem.zeroes(shared.View);
     v.view_proj = @bitCast(view.unjittered);
     v.eye = vec4(view.lod.eye, 0);

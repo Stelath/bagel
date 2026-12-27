@@ -207,6 +207,10 @@ pub const GrainKind = @import("render/grains.zig").Kind;
 pub const GrainSource = @import("render/grains.zig").Source;
 pub const Solid = @import("render/grains.zig").Solid;
 
+/// A thick cloud of powder snow, dust or ash thrown up fast, for `App.drawPlume` and `App.throwPlume`.
+pub const PlumeBox = @import("render/plume.zig").Box;
+pub const PlumeJet = @import("render/plume.zig").Jet;
+
 /// Loose ground that is ploughed, pressed and piled up, for `App.layPack`.
 pub const Pack = @import("render/pack.zig").Desc;
 
@@ -383,6 +387,7 @@ pub const App = struct {
             w.live.restart();
         }
         if (r.grains) |*g| g.restart();
+        if (r.plume) |*p| p.sweep();
         if (r.pack) |*p| try p.again(r.device, self.allocator, p.desc);
         r.meter.restart(r.device);
         if (self.steady != null) {
@@ -749,6 +754,18 @@ pub const App = struct {
     /// Throws grains in the next frame, from up to 64 sources; a source that keeps throwing is given every frame.
     pub fn throwGrains(self: *App, source: GrainSource) void {
         self.renderer.grains.?.throw(source);
+    }
+
+    /// Makes room for a thick cloud in a box about the camera, in place of any before; null takes it away. It costs nothing
+    /// while there is none of it about. Grains are for what can be told apart, a plume for what cannot.
+    /// The game must ask for `.extras = .{ .plumes = true }` in its build.
+    pub fn drawPlume(self: *App, box: ?PlumeBox) !void {
+        try self.renderer.drawPlume(box);
+    }
+
+    /// Throws up more of it in the next frame, from up to 16 jets; one that keeps on is given every frame.
+    pub fn throwPlume(self: *App, jet: PlumeJet) void {
+        self.renderer.plume.?.throw(jet);
     }
 
     /// Lays loose ground over the scene, in place of any before: snow, sand or mud that `setSolids`' solids plough and

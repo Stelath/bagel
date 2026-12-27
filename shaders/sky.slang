@@ -86,19 +86,15 @@ struct ShadowParams {
     uint contact; // 1 when that layer holds what hides the sun close by, 2 when rays found it, four pixels to a texel
     uint folds; // 1 when it holds what hides the bounced light too (shaders/folds.slang)
     float baked; // how much of the light about is a game's baked one (shaders/bakedlight.slang), 0 to 1
-    uint _pad;
+    uint veiled; // 1 when a thick cloud near by lets through what the sky's texture says
     Wind wind; // this frame's, which moves the shadows: the cascades are drawn still
+    float4 veil[3]; // rows to that cloud's map: across, along, and towards the sun, each 0 to 1
+    float4 glow; // xy the corner of the ground it lights, zw one over its sides
 };
 
 ConstantBuffer<ShadowParams> shadow;
 DepthTexture2DArray shadow_maps; // a layer per cascade, then the terrain's shadow heights, then the near shadows
 SamplerComparisonState shadow_compare; // linear, clamped to the edges, lit where the reference is greater or equal
-
-/// The share of light per steradian that air sends at cosine `c` from the way it went, `g` leaning it forward (Henyey and
-/// Greenstein 1941).
-float hgPhase(float g, float c) {
-    return (1 - g * g) / (4 * PI * pow(1 + g * g - 2 * g * c, 1.5));
-}
 
 /// Irradiance from the sky and the ground, not the sun, on a surface facing `normal` (unit, world space), as the air has it:
 /// what lights the ground and the clouds one sees far off.
@@ -508,9 +504,7 @@ float onPlane(float3 position, float3 geo, float d, int2 texel, float far, uint 
     float3 x = sky.view_proj[0].xyz;
     float3 y = sky.view_proj[1].xyz;
     float3 ray = sky.view_proj[3].xyz + ndc.x * x / dot(x, x) + ndc.y * y / dot(y, y);
-    float wide = wideOf(sky.view_proj);
-    if (wide != 0) ray = lensRay(wide, sky.view_proj[3].xyz, ray - sky.view_proj[3].xyz);
-    ray = normalize(ray);
+    ray = normalize(lensRay(wideOf(sky.view_proj), sky.view_proj[3].xyz, ray));
     // `far` is a half float, out along the ray by up to 0.0005 of itself: that much the more a plane faces the eye.
     float off = dot(sky.eye.xyz - position + ray * abs(far), geo) / (d * (0.0001 + 0.0005 * abs(dot(ray, geo))) + 0.0002);
     off /= 1 + bend * float(factor * factor) * 2 * d / (gi.scene.y * length(y) * (0.0001 * d + 0.0002));

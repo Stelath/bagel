@@ -15,6 +15,21 @@ The parts do not know each other. A cel-shaded game keeps the engine's shadows, 
 bagel.addGame(b, .{ .name = "toon", .root = b.path("game.zig"), .use = &.{bagel.cel} });
 ```
 
+## Extras
+
+Some tools do not take over a part: they add lines to the shaders of many. A game that wants one says so in its build, and all others are built without:
+
+```zig
+bagel.addGame(b, .{ .name = "sled", .root = b.path("game.zig"), .extras = .{ .wide_lens = true, .plumes = true } });
+```
+
+| Extra | What it allows |
+| --- | --- |
+| `wide_lens` | `app.environment.lens.wide`: the true picture of a fisheye or an action camera |
+| `plumes` | `app.drawPlume` and `app.throwPlume`: [thick clouds](loose-ground.md#thick-clouds) of powder, dust or ash |
+
+Asked for in the game and not in its build, they fail with `error.WideLensLeftOut` and `error.PlumesLeftOut`.
+
 ## Finishes
 
 `bagel.layered` and `bagel.varied` do nothing until a material asks for it. A [material from code](materials.md) says so in its own file. For any other, and to change one as the game runs, there is `setFinish`:

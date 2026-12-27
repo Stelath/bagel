@@ -9,6 +9,7 @@
 // Units: radiance in `light_unit`s (src/render/renderer.zig) of lux per steradian, scene-referred; exposure and
 // the tone curve come later, in tone.slang.
 import shared;
+import extras;
 import sky;
 import shadow;
 
@@ -535,6 +536,11 @@ float3 answer<A : ISurface>(Surface s, float2 uv, float3 v, float gloss, float2 
             a.light = lerp(a.light, light * inFold(folded, s.base_color * (1 - s.metallic)), shadow.baked);
             a.open = lerp(a.open, open * folded, shadow.baked);
         }
+    }
+    if (PLUMES) {
+        float4 cloud = fromVeil(at);
+        a.light = a.light * cloud.a + cloud.rgb;
+        a.open = a.open * cloud.a + cloud.rgb;
     }
     if (s.foliage && met < 1) {
         float3 inside = sqrt(crown);
