@@ -70,10 +70,10 @@ float3 pool(float3 p,float3 ray) {
     float4 n=rough(noise,wrap,q*5.3+m.zw);
     float4 fft=waves.SampleLevel(wrap,q/5,0);
     float4 swell=rough(noise,wrap,q*float2(0.11,0.17)+0.3*a.xy);
-    // Long swells run out through the gap in the rim, dark and smooth, with foam drawn out along the current between them.
+    // Long swells lie along the current that leaves through the gap in the rim, dark and smooth, with foam drawn out between them.
     float gap=b.arc.x+0.5*(6.283185-b.arc.y);
     float2 way=float2(cos(gap),sin(gap)), run=float2(dot(p.xz,way)-1.6*b.pool.z,dot(p.xz,float2(way.y,-way.x)));
-    float4 long_=rough(noise,wrap,float2(run.x/5.5,run.y/23)+0.35*a.xy), streaks=rough(noise,wrap,float2(run.x/2.1,run.y/14)+long_.zw+0.2*m.xy);
+    float4 long_=rough(noise,wrap,float2(run.x/23,run.y/5.5)+0.35*a.xy), streaks=rough(noise,wrap,float2(run.x/14,run.y/2.1)+long_.zw+0.2*m.xy);
     // What is narrower than a pixel is not drawn: it would sparkle.
     float covers=length(p-view.eye.xyz)/(view.proj_px*max(0.15,-ray.y));
     a*=saturate(1.5/(3*covers)-0.33);
@@ -82,7 +82,7 @@ float3 pool(float3 p,float3 ray) {
     fft*=saturate(0.4/(3*covers)-0.33);
     streaks*=saturate(2.1/(3*covers)-0.33);
     long_*=saturate(5.5/(3*covers)-0.33);
-    float2 grad=way*0.5*long_.x+float2(way.y,-way.x)*0.1*long_.y+way*0.25*streaks.y+0.09*fft.xy+0.16*swell.xy+0.2*a.xy+0.12*m.zw+0.04*n.yz+radial(b,u)*slope;
+    float2 grad=float2(way.y,-way.x)*(0.5*long_.x+0.25*streaks.y)+way*0.1*long_.y+0.09*fft.xy+0.16*swell.xy+0.2*a.xy+0.12*m.zw+0.04*n.yz+radial(b,u)*slope;
     float3 normal=normalize(float3(grad.x,1,grad.y));
     float2 origin=bentSun(q);
     float2 dx=bentSun(q+float2(0.12,0))-origin;
@@ -97,7 +97,7 @@ float3 pool(float3 p,float3 ray) {
     float foam=1-exp(-max(0,flow.w+flow.z*0.4+gas*0.32-0.09)*(1.3+a.x+m.y+n.z));
     // The strip ends there, and its last row would run on to the middle in streaks.
     foam*=smoothstep(-9,-2,d)*(1-smoothstep(14,34,d));
-    foam=max(foam,0.5*smoothstep(0.02,0.5,streaks.x+0.6*long_.z)*(0.6+m.x));
+    foam=max(foam,0.4*smoothstep(0.02,0.5,streaks.x+0.6*long_.z)*(0.6+m.x));
     float2 crossing=delta+b.sun.xz*(b.rim.w-b.pool.x)/max(0.03,b.sun.y);
     // Behind the crest, and under the bank of spray, which lets through what it only turned a little.
     float visibility=1-smoothstep(-22,1,length(crossing)-lipAt(b,alongRim(b,crossing)));
