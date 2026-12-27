@@ -58,11 +58,11 @@ fn module(m: *Mesh) !void {
     for ([_][3]f32{ .{ -0.23, 0.04, 0.17 }, .{ -0.34, 0.72, 0.2 }, .{ -0.86, 0.3, 0.32 }, .{ 0.7, 1.2, 0.2 }, .{ 0.2, -0.9, 0.16 } }) |t| {
         try turned(m, "foil", .along(.{ -0.55, t[0], t[1] }, .{ 1, 0, 0 }, .{ 0, 1, 0 }), &.{ .{ .x = 0, .r = t[2] }, .{ .x = 0.12 + t[2], .r = t[2], .round = 0.98 * t[2] }, .{ .x = 0.12 + t[2], .r = 0 } }, .{ .sides = 96, .tile = .{ 0.6, 0.6 } });
     }
-    for (0..12) |i| {
-        const a = std.math.tau * scatter(i, 31, 0, 1);
+    for (0..6) |i| {
+        const a = scatter(i, 31, 0.2, 2.9);
         const away = scatter(i, 32, 0.9, 1.7);
         const wide = scatter(i, 33, 0.12, 0.33);
-        try plate(m, if (i % 4 == 0) "grey_panel" else "dark_metal", .{ .flat = .{ .at = .{ -0.6, away * @sin(a), away * @cos(a) }, .x = .{ 0, 0, 1 }, .y = .{ 0, 1, 0 }, .z = .{ 1, 0, 0 } } }, .{ 0, 0 }, .{ .size = .{ 1.4 * wide, wide }, .thick = 0.25, .corner = 0.03, .bevel = 0.01 });
+        try plate(m, "dark_metal", .{ .flat = .{ .at = .{ -0.6, away * @sin(a), away * @cos(a) }, .x = .{ 0, 0, 1 }, .y = .{ 0, 1, 0 }, .z = .{ 1, 0, 0 } } }, .{ 0, 0 }, .{ .size = .{ 1.4 * wide, wide }, .thick = 0.25, .corner = 0.03, .bevel = 0.01 });
     }
 
     // Panels round the ring, each with a double row of bolts at its joint and blocks of six near the rim.
@@ -271,15 +271,16 @@ fn cable(m: *Mesh, beside: f32, points: []const [2]f32) !void {
 
 /// The capsule's outline: a ball's cap for a base, a shoulder, a cone. Found by fitting its silhouette.
 const cap = struct {
-    /// Where the base's middle is, and the ball that goes on from there to the base's edge.
-    const pole = -0.782;
-    const ball = 0.5 * (edge.r * edge.r / (edge.x - pole) + edge.x - pole);
-    const edge = on(0, widest - shoulder, shoulder, seam);
+    /// The base: a ball about a point `middle` along the axis, out to its edge.
+    const ball = 6.04;
+    const middle = ball - 0.782;
+    const hand = std.math.asin(@as(f32, 2.445 / ball));
+    const edge = on(middle, 0, ball, hand);
     const shoulder = 0.357;
     const widest = 2.51;
     const slope = 28.85 * std.math.rad_per_deg;
     /// Radians round the shoulder at which its skin begins.
-    const seam = 55 * std.math.rad_per_deg;
+    const turn = 72 * std.math.rad_per_deg;
     const tip = 2.83;
 
     fn on(centre: f32, out: f32, r: f32, a: f32) Corner {
@@ -294,18 +295,17 @@ const cap = struct {
 };
 
 fn capsule(m: *Mesh) !void {
-    const middle = cap.pole + cap.ball;
     const out = cap.widest - cap.shoulder;
     const lip = cap.edge;
     const top = cap.on(0, out, cap.shoulder, 0.5 * std.math.pi + cap.slope);
     const end: Corner = .{ .x = cap.tip, .r = top.r - (cap.tip - top.x) * @tan(cap.slope) };
     try turned(m, "mirror_tape", .{}, &.{
-        .{ .x = cap.pole, .r = 0 },
-        cap.arc(middle, 0, cap.ball, 0, std.math.asin(@as(f32, cap.edge.r / cap.ball))),
+        .{ .x = cap.middle - cap.ball, .r = 0 },
+        cap.arc(cap.middle, 0, cap.ball, 0, cap.hand),
         lip,
         .{ .x = lip.x + 0.012, .r = lip.r - 0.012 },
     }, .{ .sides = 384, .tile = .{ 2, 2 }, .face = true });
-    try turned(m, "dark_tape", .{}, &.{ .{ .x = lip.x + 0.012, .r = lip.r - 0.012 }, .{ .x = lip.x + 0.0025, .r = lip.r + 0.0045 }, cap.arc(0, out, cap.shoulder, cap.seam + 0.014, 0.5 * std.math.pi + cap.slope), top }, .{ .sides = 384, .tile = .{ 2, 2 } });
+    try turned(m, "dark_tape", .{}, &.{ .{ .x = lip.x + 0.012, .r = lip.r - 0.012 }, .{ .x = lip.x + 0.004, .r = lip.r + 0.0015, .round = 0.004 }, cap.on(0, out, cap.shoulder, cap.turn), cap.arc(0, out, cap.shoulder, cap.turn, 0.5 * std.math.pi + cap.slope), top }, .{ .sides = 384, .tile = .{ 2, 2 } });
     // Thin bright edges where it begins and where the cone takes over.
     try turned(m, "turned_metal", .{}, &.{ .{ .x = lip.x + 0.004, .r = lip.r - 0.014 }, .{ .x = lip.x - 0.0085, .r = lip.r - 0.006, .round = 0.003 }, .{ .x = lip.x - 0.003, .r = lip.r + 0.006, .round = 0.003 }, .{ .x = lip.x + 0.012, .r = lip.r + 0.008 } }, .{ .sides = 384, .tile = .{ 0.7, 0.7 } });
     try turned(m, "bare_metal", .{}, &.{ .{ .x = top.x - 0.004, .r = top.r - 0.002 }, .{ .x = top.x - 0.002, .r = top.r + 0.006, .round = 0.001 }, .{ .x = top.x + 0.012, .r = top.r - 0.0005 } }, .{ .sides = 384, .tile = .{ 0.4, 0.4 } });
@@ -332,9 +332,9 @@ fn capsule(m: *Mesh) !void {
     // The pads through which it was held: very flat cones on the curved base, so that each mirrors in wedges, with a hole and
     // what is left of a bolt.
     for ([_]f32{ -0.01, 0.88, -0.89, -1.78, 1.77 }) |a| {
-        const lean = std.math.asin(@as(f32, 2.16 / cap.ball));
+        const lean = std.math.asin(@as(f32, 2.1 / cap.ball));
         const n = V{ -@cos(lean), @sin(lean) * @sin(a), @sin(lean) * @cos(a) };
-        const place: Place = .along(V{ middle, 0, 0 } + n * space.splat(cap.ball - 0.004), n, .{ 1, 0, 0 });
+        const place: Place = .along(V{ cap.middle, 0, 0 } + n * space.splat(cap.ball - 0.004), n, .{ 1, 0, 0 });
         try turned(m, "turned_metal", place, &.{ .{ .x = -0.02, .r = 0.345 }, .{ .x = -0.003, .r = 0.345, .round = 0.001 }, .{ .x = 0.04, .r = 0.112, .round = 0.002 }, .{ .x = 0.008, .r = 0.107 } }, .{ .sides = 128, .tile = .{ 0.7, 0.7 }, .face = true });
         try turned(m, "soot", place, &.{ .{ .x = 0.03, .r = 0.1085 }, .{ .x = 0.0065, .r = 0.106 }, .{ .x = 0.007, .r = 0.034 }, .{ .x = 0.028, .r = 0.032, .round = 0.004 }, .{ .x = 0.028, .r = 0 } }, .{ .sides = 64 });
     }
@@ -344,7 +344,7 @@ fn capsule(m: *Mesh) !void {
         const a = std.math.tau * @as(f32, @floatFromInt(i)) / 174;
         const p = cap.on(0, out, cap.shoulder, 1.28);
         const facing = Skin{ .round = .{ .from = .{ .x = p.x - @sin(1.28), .r = p.r - @cos(1.28) }, .to = p } };
-        try plate(m, "turned_metal", facing, .{ 1, a }, .{ .size = .{ 0.024, 0.042 }, .thick = 0.004, .corner = 0.003, .bevel = 0.001 });
+        try plate(m, "dark_tape", facing, .{ 1, a }, .{ .size = .{ 0.024, 0.042 }, .thick = 0.004, .corner = 0.003, .bevel = 0.001 });
     }
     // Along its joints small dark plugs on either side, and pairs of screws down the hoops.
     for (0..6) |i| {

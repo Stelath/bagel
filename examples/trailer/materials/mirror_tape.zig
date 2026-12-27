@@ -7,7 +7,7 @@ const smooth = material.smooth;
 pub const size = .{ 2, 2 };
 
 pub fn make(m: material.Maker) !material.Surface {
-    return taped(m, .{ 0.56, 0.565, 0.575 }, 0.15, 0);
+    return taped(m, .{ 0.56, 0.565, 0.575 }, 0.19, 0);
 }
 
 /// `dashed`: how dark the row of dashes is where two strips meet.
