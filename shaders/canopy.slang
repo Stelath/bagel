@@ -143,7 +143,7 @@ uint fs_id(VsOut input) : SV_Target {
 
 /// Drawn over the forward pass's terrain with blending, and over the sky: where the pixel is fs_id's, alpha is 1.
 [shader("fragment")]
-float4 fs_main(VsOut input) : SV_Target {
+Shaded fs_main(VsOut input) : SV_Target {
     Cover c = cover(input.position.xy, input.world, input.lift);
     if (!c.met) discard;
     float alpha = 1;
@@ -185,5 +185,5 @@ float4 fs_main(VsOut input) : SV_Target {
     float stand = smoothstep(0.25, 0.75, 0.5 * valueNoise(c.hit.xz * 0.0062, 2048, 414) + 0.5 * valueNoise(c.hit.xz * 0.0021, 2048, 415));
     float3 tint = lerp(float3(1), CROWN_TINT * lerp(0.32, 1.30, stand), sky.ground_albedo.w);
     Far f = { c.hit, look.rgb * tint * leafTint(c.hit, look.a), leaf.z, float3(0.5 * (leaf.y - leaf.x), leaf.x, 0.5 * (leaf.y - leaf.x)), 0, float4(0, 0, 0, 1), seed, exp(-optical), crown };
-    return float4(shadeFar(f, view.eye.xyz), alpha);
+    return shaded(shadeFar(f, view.eye.xyz), alpha);
 }

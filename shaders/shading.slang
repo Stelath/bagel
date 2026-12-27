@@ -31,6 +31,38 @@ Surface surfaceOf(Material m, float3 place, float3 position, float3 normal, bool
     return s;
 }
 
+#ifdef RAW
+/// What a pass that shades draws in a build for a package that takes the grain out of light by rays itself: beside the light
+/// what `Guides` in src/steps.zig holds.
+struct Shaded {
+    float4 light : SV_Target0;
+    float4 diffuse : SV_Target1;
+    float4 specular : SV_Target2;
+    float4 normal : SV_Target3;
+};
+
+/// Of what was shaded last; until then the sky's.
+static Shaded guides = { 0, 0.5, 0, 0 };
+
+/// What a surface facing unit `n`, seen from along unit `v`, sends back of the light on it.
+void guide(float3 base_color, float metallic, float roughness, float3 n, float3 v) {
+    guides.diffuse = float4(base_color * (1 - metallic), 1);
+    guides.specular = float4(specularAlbedo(lerp(float3(0.04), base_color, metallic), roughness, saturate(dot(n, v))), 1);
+    guides.normal = float4(n, max(roughness, MIN_ROUGHNESS));
+}
+
+Shaded shaded(float3 light, float alpha = 1) {
+    guides.light = float4(light, alpha);
+    return guides;
+}
+#else
+typealias Shaded = float4;
+
+Shaded shaded(float3 light, float alpha = 1) {
+    return float4(light, alpha);
+}
+#endif
+
 /// Radiance leaving `s` towards `eye`, as the camera sees it, with the sun's light times `contact.x`, light
 /// bounced indoors by what `contact.y` leaves of it, and the specular times `specular`.
 float3 shade(Surface s, float3 eye, float2 contact = 1, float specular = 1, float crown = 1, bool groundLight = false) {
@@ -42,6 +74,9 @@ float3 shade(Surface s, float3 eye, float2 contact = 1, float specular = 1, floa
     if (s.foliage && !groundLight) specular *= 0.4;
     float2 uv = screenUv(s.position);
     float3 v = normalize(eye - s.position);
+#ifdef RAW
+    guide(s.base_color, s.metallic, s.roughness, s.normal, v);
+#endif
     float3 sent = answer<SurfacePart>(s, uv, v, specular, contact, crown, groundLight);
     for (uint i = 0; i < LightsPart.count(); i++) {
         Light light = LightsPart.at(i, s.position);
@@ -67,7 +102,11 @@ float3 shadeFar(Far f, float3 eye) {
     wet(f.albedo, f.roughness, 0, true, 1);
 #endif
     shadows_sway = false; // too far off to see its shadows move
-    float3 sent = SurfacePart.respondFar(f, normalize(eye - f.position));
+    float3 v = normalize(eye - f.position);
+#ifdef RAW
+    guide(f.albedo, 0, f.roughness, f.facing(v), v);
+#endif
+    float3 sent = SurfacePart.respondFar(f, v);
     return seenThrough(AirPart.between(f.position, screenUv(f.position)), sent);
 }
 
