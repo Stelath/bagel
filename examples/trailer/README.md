@@ -20,8 +20,9 @@ Space stops and starts the film; the arrows go a shot back or on. `--view N` is 
 | `gear.py`, then `dress.py` | People in winter clothes, what a skier sees of himself, skis and poles, a sledge, a pack; those who ride and their machines |
 | `suit.py`, `rider.py`, then `wear.py` | Those who ride, stand by, fly and hang: a body posed on its machine, hands closed on the grips, cloth thrown into folds; then their helmets, glasses, boots, prints, wings and harness |
 | `decal.py`, then `close.py` and `man.py` | A motorbike, and the man on it, half a metre before the lens, and the front of a mountain bike as its rider sees it: our own prints as pictures, then each part with its bolts, seams and wear, his cloth thrown into folds as he sits down. `baked.py` bakes the wear into their textures |
-| `sculpt.py` | Blocks of rock, snow and dug earth, cut and heaped by hand. The rock and snow of `crack` are drawn by code: give it the folder with `lichen_rock`, `lichen_rock_dark` and `packed_snow` as `examples/materials` makes them, for they raise its faces |
-| `laden.py` | The snow on firs and rocks, and lumps to throw; `test_laden.py` tests it |
+| `sculpt.py` | Blocks of rock, snow and dug earth, cut and heaped by hand. The rock and snow of `crack` are drawn by code: give it the folder with `lichen_rock`, `lichen_rock_dark`, `packed_snow` and `settled_snow` as `examples/materials` makes them, for they raise its faces |
+| `laden.py` | The snow on firs and rocks, and lumps to throw. Its `laid` lays snow on any solid volume, thick on what is flat, over edges and down cracks; `sculpt.py` uses it. `laden.py firs` makes small closed firs under snow for whole valleys (`far_fir_a` to `_c`). `test_laden.py` tests it |
+| `lake.py` | A snowed-in lake among dry hills, or with another name a wooded basin under deep snow (`basin`, 40 km east, below the rock gully), from survey heights |
 | `lot.py` | The ramps, the lot they stand on, its crane, stands, cars and clutter |
 | `earth.py` | Dirt and ochre earth to ride on, the hills about it, weeds in flower, a banner and a tank, and where its plants grow (`earth.bin`), from survey heights |
 | `fjord.py` | A road along the side of a deep valley, a summit, a bay in a wall of rock over a fjord, the land round them, and where the road and its plants are (`fjord.bin`), from survey heights |
@@ -34,7 +35,7 @@ The range's closer pieces are 160 m across. Their middles, in metres east and so
 | `face` | -136 | 1376 | steep face |
 | `crest` | -959 | 2387 | cornice |
 | `ridge` | 470 | -866 | summit ridge |
-| `wood` | 1204 | -1196 | pillow fall, rock gully, powder forest |
+| `wood` | 1204 | -1196 | pillow fall, powder forest, rock gully without `basin` |
 | `field` | -2076 | 3450 | snow vehicle, snow tow |
 
 From [Poly Haven](https://polyhaven.com/license) (CC0): `fir_sapling_medium`, `fir_tree_01`, `namaqualand_boulder_03`; for dirt and ramps also the plants and rocks that `build.zig` lists, and in `textures/` the pictures `red_dirt_mud_01`, `rocky_trail_02`, `sandstone_cracks`, `lichen_rock`, `leafy_grass`, `aerial_grass_rock`, `aerial_rocks_02`, `aerial_rocks_04`, `rock_face_03`, `mossy_rock`, `asphalt_01`, `dirt_floor`, `brown_mud_dry`, `rocks_ground_02` and `walnut_veneer`. From [ambientCG](https://ambientcg.com) (CC0): Snow006, Snow009A, Snow010A. The people are the MakeHuman project's base mesh, and some of its community's skins and brows (CC0), in clothes of our own.

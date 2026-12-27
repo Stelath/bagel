@@ -159,6 +159,23 @@ fn firs(s: *Stage, spot: Spot, size: enum { young, tall }, count: i32, x: f32, z
     }
 }
 
+const saplings = [3][]const u8{ "sapling_a", "sapling_b", "sapling_c" };
+
+/// `count` trees tried within `reach` of `middle`, as thick as assets/lake.py has them stand there and nowhere thinner than `sparse`, each about `tall` times as large as its model.
+fn forest(s: *Stage, spot: Spot, middle: V, reach: f32, count: usize, trees: [3][]const u8, tall: f32, sparse: f32) !void {
+    for (trees) |name| if (try s.model(name) == null) return;
+    const q = spot.turn;
+    // The first piece east of the range is the lake's, and how thick trees stand is written as far south of each as it lies east.
+    const east = 20000 * @round(spot.at[0] / 20000);
+    for (0..count) |n| {
+        const i: i32 = @intCast(n);
+        const p = middle + V{ reach * stage.hash(i, 3), 0, reach * stage.hash(i, 5) };
+        const g = spot.at + bagel.math.rotate(.{ -q[0], -q[1], -q[2], q[3] }, p);
+        if (@max(sparse, surveyed(g[0], g[2] + east) orelse 0) < 0.5 + 0.5 * stage.hash(i, 7)) continue;
+        _ = try s.use(trees[n % 3], .ground, .{ .position = .{ p[0], spot.height(p[0], p[2]) - 0.3, p[2] }, .scale = tall * (1 + 0.56 * stage.hash(i, 9)), .rotation = turned(180 * stage.hash(i, 11), 0, 0) });
+    }
+}
+
 /// Snow thrown up by something at `from` of the way the camera goes: lumps that fly `way` metres a frame, give or take
 /// `wide`, for as long as they fall. It starts before the shot, so that some is in the air.
 /// shortcut: lumps alone, no dust that hangs and fills the picture; when the engine has powder, use that.
@@ -506,18 +523,8 @@ pub fn snowTow(s: *Stage) !void {
     const lake: V = .{ 20000, 0, 0 };
     const spot: Spot = .{ .at = lake, .turn = turned(-300, 0, 0) };
     if (try stands(s, spot, lake, &.{ "lake", "lake_far" })) {
-        const trees = [_][]const u8{ "sapling_a", "sapling_b", "sapling_c" };
-        const grown = for (trees) |name| {
-            const mesh = try s.model(name) orelse break false;
-            for (0..3) |m| try s.app.setFinish(mesh, @intCast(m), settled(0.05));
-        } else true;
-        if (grown) for (0..60_000) |n| {
-            const i: i32 = @intCast(n);
-            const p: V = .{ 1500 * stage.hash(i, 3), 0, 1500 * stage.hash(i, 5) };
-            const g = lake + bagel.math.rotate(turned(300, 0, 0), p);
-            if ((surveyed(g[0], g[2] + lake[0]) orelse 0) < 0.5 + 0.5 * stage.hash(i, 7)) continue;
-            _ = try s.use(trees[n % 3], .ground, .{ .position = .{ p[0], spot.height(p[0], p[2]) - 0.3, p[2] }, .scale = 1.6 + 0.9 * stage.hash(i, 9), .rotation = turned(180 * stage.hash(i, 11), 0, 0) });
-        };
+        for (saplings) |name| if (try s.model(name)) |mesh| for (0..3) |m| try s.app.setFinish(mesh, @intCast(m), settled(0.05));
+        try forest(s, spot, @splat(0), 1500, 60_000, saplings, 1.6, 0);
     } else {
         var flat = s.shape();
         try flat.ground(0, -40, 900, 240, struct {
@@ -670,8 +677,13 @@ pub fn pillowFall(s: *Stage) !void {
 
 // Out of the snow beside a rock with moss on it, and up at the gap he came down.
 pub fn rockGully(s: *Stage) !void {
-    s.sun(-73, 51, .{ .cirrus = 0.3 });
-    const spot = try alps(s, 1204 + 39.4, -1196 + 12.2, 25);
+    s.sun(-136, 17, .{ .cloud_cover = 0.3, .cloud_height = 2600, .cloud_thickness = 250 });
+    // On a hillside over the basin of assets/lake.py that lies this far east of the range.
+    const basin: V = .{ 40000, 0, 0 };
+    const above: Spot = .{ .at = .{ basin[0] + 200, (surveyed(basin[0] + 200, -4400) orelse 0) + 4, -4400 }, .turn = turned(-285, 0, 0) };
+    const outside = try stands(s, above, basin, &.{ "basin", "basin_far" });
+    const spot: ?Spot = if (outside) above else try alps(s, 1204 + 39.4, -1196 + 12.2, 25);
+    if (outside) try forest(s, above, bagel.math.rotate(turned(-32, 0, 0), .{ 0, 0, -1750 }), 1450, 110_000, .{ "far_fir_a", "far_fir_b", "far_fir_c" }, 9, 0.35);
     if (try s.use("crack", .ground, .{ .position = .{ 0.2, 1.9, 0 }, .scale = 1, .rotation = turned(64.3, -25.5, -8.6) })) {
         // Where the reel's own stood and how it turned, found from what moves how far from one picture to the next, and level by the far skyline.
         s.turns = &.{};
@@ -711,15 +723,16 @@ pub fn rockGully(s: *Stage) !void {
             .{ .frame = 142, .at = .{ -0.020, 1.916, 0.229 }, .yaw = 54.4, .pitch = 13.6, .roll = 2.4 },
         };
         s.bounce = true;
-        s.environment.atmosphere.mie_scattering = 30e-6;
-        s.environment.ground_albedo = .{ 0.26, 0.33, 0.46 }; // the snow below lies in the shade too and throws back the sky's light alone
-        // The reel's camera gives blue its full strength and takes the sky for cyan; the snow gets its blue from the sky alone.
-        s.environment.atmosphere.rayleigh_scattering = .{ 5e-6, 20e-6, 48e-6 };
-        s.environment.grade = .{ .power = @splat(1.1), .saturation = 0.95 };
-        s.environment.exposure = 12.35; // most of it lies in the shade, and the camera opens as the bright slope leaves its picture
+        s.app.renderer.gi.ray_detail = 0.003; // it is one mesh with the hill behind it, and rays must not meet the rock and snow before one's eyes as coarse as that
+        s.environment.atmosphere.mie_scattering = 5e-6;
+        s.environment.ground_albedo = @splat(0.1); // what lies past the shapes that rays meet is mostly this hill's own shaded side
+        // The reel's camera takes snow in the shade for white, and the sky for a deep blue.
+        s.environment.atmosphere.rayleigh_scattering = .{ 0.7e-6, 4.5e-6, 18e-6 };
+        s.environment.grade = .{ .white = .{ 1.02, 1.04, 0.83 }, .power = @splat(1.4), .saturation = 1 };
+        s.environment.exposure = 9.3; // most of it lies in the shade, and the camera opens as the bright slope leaves its picture
         s.move = struct {
             /// The reel's camera sets itself anew all the while: frames, and stops darker than 72 frames in.
-            const stops = [_][2]f32{ .{ 0, 2.4 }, .{ 8, 2.2 }, .{ 16, 1.6 }, .{ 28, 1.4 }, .{ 32, 0.9 }, .{ 40, 0.33 }, .{ 48, 0.07 }, .{ 60, -0.07 }, .{ 72, 0 }, .{ 80, 0.1 }, .{ 88, 0.33 }, .{ 104, 0.65 }, .{ 142, 0.8 } };
+            const stops = [_][2]f32{ .{ 0, 2.0 }, .{ 8, 1.3 }, .{ 16, 0.9 }, .{ 28, 0.8 }, .{ 32, 0.6 }, .{ 40, 0.25 }, .{ 48, 0.07 }, .{ 60, -0.07 }, .{ 72, 0 }, .{ 80, 0.05 }, .{ 88, 0.15 }, .{ 104, 0.3 }, .{ 142, 0.4 } };
             fn move(st: *Stage, t: f32) !void {
                 var i: usize = 0;
                 while (i + 2 < stops.len and t > stops[i + 1][0]) i += 1;
@@ -727,15 +740,17 @@ pub fn rockGully(s: *Stage) !void {
                 st.app.environment.exposure = st.environment.exposure + std.math.lerp(a[1], b[1], std.math.clamp((t - a[0]) / (b[0] - a[0]), 0, 1));
             }
         }.move;
-        // A young fir bowed under snow on the bank's edge, one behind it, and two by themselves on the slope below.
-        for ([_][2]V{ .{ .{ -1.6, 0.1, -6.0 }, .{ 0.42, 20, 0 } }, .{ .{ -2.6, 0.5, -6.6 }, .{ 0.22, 130, 0 } }, .{ .{ -15.5, -6.5, -20.8 }, .{ 0.86, 70, 0 } }, .{ .{ -19.5, -8.0, -36.1 }, .{ 0.5, 200, 0 } } }) |fir| for ([_][]const u8{ "sapling_a", "laden_sapling_a" }) |name| {
-            const mesh = try s.model(name) orelse continue;
-            for (0..3) |m| if (name[0] == 's' or m == 0) try s.app.setFinish(mesh, @intCast(m), if (name[0] == 's') settled(0.4) else all_snow);
-            _ = try s.use(name, .ground, .{ .position = fir[0], .scale = fir[1][0], .rotation = turned(fir[1][1], 0, 0) });
+        // The fir whose lower boughs `crack` has under snow, and two by themselves on the slope below: each some trees in one, for as many boughs, and the snow of a smaller one, so that the twigs' ends show.
+        for ([_]struct { V, f32 }{ .{ .{ -0.93, 0.3, -5.06 }, 0.56 }, .{ .{ -13.3, -7.0, -17.38 }, 1 }, .{ .{ -18.86, -8.5, -35.41 }, 0.55 } }) |fir| for ([_]struct { []const u8, f32, f32 }{ .{ "sapling_a", 1, 20 }, .{ "sapling_a", 1.04, 143 }, .{ "sapling_a", 0.97, 262 }, .{ "laden_sapling_a", 0.88, 20 }, .{ "far_fir_a", 7.6, 0 } }) |tree| {
+            if (fir[0][2] > -10 and (tree[0][0] == 'f' or tree[2] > 100)) continue; // seen from afar they need a dark inside
+            const mesh = try s.model(tree[0]) orelse continue;
+            if (tree[0][0] == 'l') try s.app.setFinish(mesh, 0, all_snow) else if (tree[0][0] == 's') for (0..3) |m| try s.app.setFinish(mesh, @intCast(m), settled(0.25));
+            _ = try s.use(tree[0], .ground, .{ .position = fir[0], .scale = fir[1] * tree[1], .rotation = turned(tree[2], 0, 0) });
         };
-        // Its shape has its materials' own relief: nothing may shift them on it, as their recipes ask for elsewhere.
+        // Its shape has its materials' own relief: nothing may shift them on it, as their recipes ask for elsewhere, nor roughen the snow once more as snow.slang does.
         const rock = (try s.model("crack")).?;
-        for ([_]bagel.Finish{ .{ .specular = 0.15 }, .{ .specular = 0.15 }, all_snow }, 0..) |f, i| try s.app.setFinish(rock, @intCast(i), f);
+        const white: bagel.Finish = .{ .specular = 0.3, .skin = .{ 0.05, 0.08, 0.13 }, .skin_depth = 0.03 };
+        for ([_]bagel.Finish{ .{ .specular = 0.15 }, .{ .specular = 0.15 }, white, white }, 0..) |f, i| try s.app.setFinish(rock, @intCast(i), f);
         return;
     }
     if (spot) |there| {
