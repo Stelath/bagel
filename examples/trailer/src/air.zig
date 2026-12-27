@@ -1,7 +1,9 @@
 //! Shots in the air, above it, and in what flies there.
 const std = @import("std");
 const bagel = @import("bagel");
+const math = bagel.math;
 const kit = @import("kit.zig");
+const shots = @import("shots.zig");
 const stage = @import("stage.zig");
 const snow = @import("snow.zig");
 const Stage = stage.Stage;
@@ -70,24 +72,93 @@ fn earth(s: *Stage, limb: [2]f32, over: V) !void {
     _ = try s.add(.{ 0.75, 0.76, 0.78 }, white);
 }
 
+/// The turn that `spin`, in radians a second, has made after `t` frames.
+fn about(spin: V, t: f32) math.Quat {
+    return math.axisAngle(math.normalize(spin), math.length(spin) * t / shots.rate);
+}
+
 /// 165 km up, looking out head down past the hull, the sun low beyond the edge.
 pub fn orbit(s: *Stage) !void {
     s.turns = &.{};
-    s.keys = &.{.{ .pitch = -23.8, .roll = 156.5 }};
-    s.sun(25, -0.5, .clear);
-    s.environment.exposure = 9.5;
-    // A hard, cool print, as cameras give the edge of the world: it burns out to white and falls to black within a few km.
-    s.environment.grade = .{ .white = .{ 0.47, 1, 0.85 }, .slope = splat(1.19), .offset = splat(-0.2), .power = splat(4), .saturation = 0.5 };
-    s.environment.lens.vignette = 1.3;
+    s.keys = &.{.{ .pitch = -24.43, .roll = 156.5 }};
+    s.sun(18, 1, .clear);
+    s.environment.exposure = 13.1;
+    // Sea haze, and the high haze that an eruption leaves for some years.
+    const air = &s.environment.atmosphere;
+    air.* = .measured;
+    air.mie_scattering = 5e-5;
+    air.mie_absorption = 2e-6;
+    air.high_haze = 1e-6;
+    // A print that burns the edge of the world out to white, its shadows teal and its colours half gone.
+    s.environment.tone_curve = .aces;
+    s.environment.grade = .{ .white = .{ 1.32, 1, 1.11 }, .slope = splat(1.05), .offset = .{ -0.097, 0.065, 0.078 }, .power = splat(1.09), .saturation = 0.55 };
+    s.environment.lens.glare = 0;
+    s.environment.lens.vignette = 0.5;
     s.environment.ground_albedo = .{ 0.2, 0.24, 0.3 };
     s.environment.planet = .{
         .altitude = 165_000,
         .turn = .{ -0.2136, 0.5410, -0.0923, -0.8082 },
         .weather = .{ .cloud_cover = 0.72, .cloud_height = 700, .cloud_thickness = 1800, .cloud_depth = 60, .cirrus = 0.08, .cirrus_cover = 0.4, .wind_speed = 9 },
     };
+    // The ship's own slow roll, as measured, and the ground going by at 7.7 km a second.
+    const seen = try s.a.alloc([4]f32, 300);
+    for (seen, 0..) |*turn, i| turn.* = about(.{ 0.000492, 0.002729, 0.000969 }, @floatFromInt(i));
+    s.turns = seen;
+    s.move = struct {
+        var from: math.Quat = undefined;
+        fn move(st: *Stage, t: f32) !void {
+            const turn = &st.environment.planet.?.turn;
+            if (t <= 0) from = turn.* else turn.* = math.product(from, about(math.rotate(st.eye(0).turn, .{ -0.000789, 0.00065, 0.000642 }), t));
+        }
+    }.move;
+    try porthole(s);
+}
+
+/// The ship about the window, on the left of the picture: two flat walls and a round boss between them, with a toothed slit
+/// through it, and dust on the pane. In parts of the picture's height, as measured, y down from its top.
+fn porthole(s: *Stage) !void {
+    const Edge = struct {
+        const far = 2;
+        fn at(st: *const Stage, x: f32, y: f32, deep: f32) V {
+            const t = @tan(st.shot.fov * rad / 2);
+            return V{ (2 * x - 16.0 / 9.0) * t, (1 - 2 * y) * t, -1 } * splat(far + deep);
+        }
+        fn outline(y: f32) f32 {
+            const off = (y - 0.488) / 0.319;
+            return @max(0.195 - 0.103 * off * off, @min(0.0435 + 0.28 * y, 0.0945 - 0.246 * (y - 0.805)));
+        }
+        fn open(y: f32) f32 {
+            const off = (y - 0.505) / 0.077;
+            return @max(0, 1 - off * off);
+        }
+        fn left(y: f32) f32 {
+            return 0.135 + 0.0022 * @min(1, open(y) * 8) * @abs(@sin(y * 480));
+        }
+        // Rounded off over its last 8 mm, so that its edge catches the light of the sea.
+        fn wall(st: *const Stage, u: f32, v: f32) V {
+            const y = 1.1 - 1.2 * v;
+            const round = std.math.clamp((u - 0.9) * 10, 0, 1);
+            return at(st, std.math.lerp(@min(outline(y), @max(left(y), 0.135 + 0.0195 * open(y))), outline(y), 1 - (1 - u) * (1 - u)), y, 0.02 * (1 - @sqrt(1 - round * round)));
+        }
+        fn inner(st: *const Stage, u: f32, v: f32) V {
+            const y = 1.1 - 1.2 * v;
+            return at(st, std.math.lerp(-0.1, @min(outline(y), left(y)), u), y, 0);
+        }
+    };
     var hull = s.shape();
-    try hull.ball(.{ -1.236, 0, -2 }, .{ 0.44, 0.717, 0.3 });
-    try s.hold(.{ 0.01, 0.01, 0.012 }, hull);
+    try hull.sheet(24, 1200, @as(*const Stage, s), Edge.wall);
+    try hull.sheet(1, 1200, @as(*const Stage, s), Edge.inner);
+    try s.hold(.{ 0.01, 0.012, 0.01 }, hull);
+    const specks = 40;
+    const first = try s.glowing(.box, 0, splat(250), specks);
+    for (first..first + specks, 0..) |part, i| {
+        const n: f32 = @floatFromInt(i);
+        const x = 0.06 + 0.95 * @mod(n * 0.618, 1);
+        const edge = 0.63 + 0.44 * @max(0, x - 0.19);
+        const size = @mod(n * 0.317, 1);
+        s.parts.items[part].with = .camera;
+        s.parts.items[part].from = .{ .position = Edge.at(s, x, edge + (1.02 - edge) * @mod(n * 0.7549 + 0.31, 1), -1), .scale = 0.0002 + 0.0006 * size * size, .rotation = turned(n * 40, n * 70, 0) };
+    }
 }
 
 /// A capsule and what it parts from: white ring and tank to the left, dark cone to the right.
