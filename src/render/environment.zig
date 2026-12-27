@@ -172,6 +172,8 @@ pub const Weather = struct {
     cirrus_cover: f32 = 1,
     /// Metres a second the cirrus drifts, in the wind's direction.
     cirrus_speed: f32 = 0,
+    /// How much of the open sky's light the clouds pass on at least, 0 to 1, beside the sun's: broken ones have none otherwise, and look warm.
+    clouds_skylit: f32 = 0,
     /// Fog: extinction per metre at `fog_base`, falling by e every `fog_falloff` metres up.
     fog_density: f32 = 0,
     /// Distance in metres over which sunlight in mist samples the shadow cascades.
@@ -226,7 +228,7 @@ pub const Weather = struct {
     /// shortcut: only as the cover closes, since broken cloud's looks were set without it; make it 1 when they are set anew.
     pub fn skylit(w: Weather) f32 {
         const x = std.math.clamp(2 * w.cloud_cover - 1, 0, 1);
-        return x * x * (3 - 2 * x);
+        return @max(w.clouds_skylit, x * x * (3 - 2 * x));
     }
 
     /// The scale from metres on the layer to the map's along the wind and across it.
