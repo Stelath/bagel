@@ -671,7 +671,7 @@ pub fn pillowFall(s: *Stage) !void {
 // Out of the snow beside a rock with moss on it, and up at the gap he came down.
 pub fn rockGully(s: *Stage) !void {
     s.sun(-73, 51, .{ .cirrus = 0.3 });
-    const spot = try alps(s, 1204 + 39.4, -1196 + 12.2, 220);
+    const spot = try alps(s, 1204 + 39.4, -1196 + 12.2, 25);
     if (try s.use("crack", .ground, .{ .position = .{ 0.2, 1.9, 0 }, .scale = 1, .rotation = turned(64.3, -25.5, -8.6) })) {
         // Where the reel's own stood and how it turned, found from what moves how far from one picture to the next, and level by the far skyline.
         s.turns = &.{};
