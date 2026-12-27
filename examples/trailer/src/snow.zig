@@ -730,19 +730,19 @@ pub fn rockGully(s: *Stage) !void {
         s.environment.atmosphere.mie_absorption *= 0.25;
         s.environment.atmosphere.ozone_absorption *= @splat(1.7);
         // Bright cloud stands overhead, out of the picture: its shade is whiter than the sky one sees.
-        s.environment.sky_light = 0.5;
+        s.environment.sky_light = 1;
         s.environment.sky_tint = .{ 2.2, 1, 0.45 };
         // And white slopes in the sun behind the eye, never in the picture, low: they light a bank and leave the ground at its foot dark, where the sky overhead would light both.
         var slopes: [3]Stage.Glow = undefined;
-        for (&slopes, [_]f32{ 190, 220, 250 }) |*part, round| part.* = .{ .at = bagel.math.rotate(turned(round, 12, 0), .{ 0, 0, -80 }), .size = 45, .turn = turned(round, 12, 0) };
-        try s.glow(.box, 0, .{ 6500, 6500, 6500 }, &slopes);
+        for (&slopes, [_]f32{ 175, 205, 235 }) |*part, round| part.* = .{ .at = bagel.math.rotate(turned(round, 5, 0), .{ 0, 0, -80 }), .size = 45, .turn = turned(round, 5, 0) };
+        try s.glow(.box, 0, .{ 32500, 32500, 32500 }, &slopes);
         // The reel's camera takes snow in the shade for white.
-        s.environment.grade = .{ .white = .{ 0.97, 1.15, 0.95 }, .power = @splat(1.6), .saturation = 1.2 };
+        s.environment.grade = .{ .white = .{ 1.0, 1.15, 1.04 }, .power = @splat(1.6), .saturation = 1.2 };
         s.environment.exposure = 10.1; // most of it lies in the shade, and the camera opens as the bright slope leaves its picture
         s.move = struct {
-            /// The reel's camera sets itself anew all the while: frames, stops darker than 72 frames in, and how much of `start`'s white balance there still is.
-            const settings = [_][3]f32{ .{ 0, 2.16, 1 }, .{ 8, 1.6, 1 }, .{ 16, 1, 0.6 }, .{ 28, 0.6, 0.4 }, .{ 32, 0.5, 0.3 }, .{ 40, 0.2, 0.2 }, .{ 48, 0, 0.1 }, .{ 60, -0.3, 0 }, .{ 72, -0.4, 0 }, .{ 80, -0.38, 0 }, .{ 88, -0.25, 0 }, .{ 104, 0.05, 0 }, .{ 142, 0.42, 0 } };
-            const start: V = .{ 1.10, 1.15, 0.88 };
+            /// The reel's camera sets itself anew all the while: frames, stops darker than `exposure`, and how much of `start`'s white balance there still is.
+            const settings = [_][3]f32{ .{ 0, 3.19, 1 }, .{ 8, 2.63, 1 }, .{ 16, 1.99, 0.6 }, .{ 28, 1.6, 0.4 }, .{ 32, 1.52, 0.3 }, .{ 40, 1.21, 0.2 }, .{ 48, 1, 0.1 }, .{ 60, 0.69, 0 }, .{ 72, 0.54, 0 }, .{ 80, 0.57, 0 }, .{ 88, 0.68, 0 }, .{ 104, 1, 0 }, .{ 142, 1.4, 0 } };
+            const start: V = .{ 1.09, 1.15, 0.97 };
             fn move(st: *Stage, t: f32) !void {
                 var i: usize = 0;
                 while (i + 2 < settings.len and t > settings[i + 1][0]) i += 1;
@@ -758,7 +758,7 @@ pub fn rockGully(s: *Stage) !void {
         for ([_]struct { V, f32, f32 }{ .{ .{ -0.63, 0.3, -4.97 }, 1.2, 20 }, .{ .{ -13.3, -7.0, -17.38 }, 2.15, 77 }, .{ .{ -18.86, -8.5, -35.41 }, 1.2, 140 } }) |tree| for ([_][]const u8{ "spruce_laden", "spruce_snow" }) |part| {
             _ = try s.use(part, .ground, .{ .position = tree[0], .scale = tree[1], .rotation = turned(tree[2], 0, 0) });
         };
-        for ([_][]const u8{ "spruce_laden", "spruce_snow" }) |part| _ = try s.use(part, .ground, .{ .position = .{ -0.99, 4.24, -4.26 }, .scale = 1, .rotation = turned(43.1, 0, 88.2) });
+        for ([_][]const u8{ "spruce_laden", "spruce_snow" }, [_]f32{ 0.72, 1 }) |part, scale| _ = try s.use(part, .ground, .{ .position = .{ -0.99, 4.24, -4.26 }, .scale = scale, .rotation = turned(43.1, 0, 88.2) }); // smaller, so that its load closes over it
         // Its shape has its materials' own relief: nothing may shift them on it, as their recipes ask for elsewhere, nor roughen the snow once more as snow.slang does.
         const rock = (try s.model("crack")).?;
         for ([_]bagel.Finish{ .{ .specular = 0.15 }, .{ .specular = 0.15 }, white, white, .{ .specular = 0.15 } }, 0..) |f, i| try s.app.setFinish(rock, @intCast(i), f);

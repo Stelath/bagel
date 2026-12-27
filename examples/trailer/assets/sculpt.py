@@ -195,6 +195,19 @@ def strewn(mesh, high, tile, scales, much=1.0, turn=np.eye(3), times=1, balls=No
     v = v + n * much * out[:, None]; v, n, uv, t, material = boxed(v, facing(v, t), t, material, tile); return v @ turn.T, n @ turn.T, uv, t, material
 
 
+def crusts(mesh, spots, stuff, seed=1):
+    """Cushions of one lichen, all of the plain material `stuff`, on a block that is clad already: `spots` rows of about where one is, how large, and how far it is drawn out level. Each is grown together from many round ones, as they are."""
+    v, n, _, t, _ = mesh; r = np.random.default_rng(seed); c = v[t].mean(1); parts = []
+    for *at, size, long in spots:
+        at = c[np.argmin(np.linalg.norm(c - at, axis=1))]; near = t[np.linalg.norm(c - at, axis=1) < 1.6 * size * long]; used, q = np.unique(near, return_inverse=True); p, m, q = v[used], n[used], q.reshape(-1, 3)
+        while np.median(np.linalg.norm(p[q[:, 0]] - p[q[:, 1]], axis=1)) > 0.0025: p, m, q = halved(p, m, q)
+        heart = at + r.normal(size=(26, 3)) * (0.40 * size * long, 0.40 * size, 0.40 * size); wide = size * r.uniform(0.12, 0.42, 26)
+        inside = np.max(wide - np.linalg.norm(p[:, None] - heart, axis=2), 1); q = q[(inside[q] > 0).all(1)]
+        parts.append((p + m * (0.0012 + np.minimum(0.25 * np.maximum(inside, 0), 0.003) + 0.0012 * np.sin(p @ (900, 0, 500)) * np.sin(p @ (0, 1100, 0)))[:, None], q))
+    parts = [(p[(k := np.unique(q, return_inverse=True))[0]], k[1].reshape(-1, 3)) for p, q in parts if len(q)]
+    return joined(*((p, facing(p, q), p[:, :2], q, stuff) for p, q in parts))
+
+
 def turned(yaw, pitch, roll):
     """camera.zig's: degrees to the right, up, and clockwise."""
     y, p, r = np.radians((yaw, pitch, roll)); return np.array([[np.cos(y), 0, -np.sin(y)], [0, 1, 0], [np.sin(y), 0, np.cos(y)]]) @ np.array([[1, 0, 0], [0, np.cos(p), -np.sin(p)], [0, np.sin(p), np.cos(p)]]) @ np.array([[np.cos(r), np.sin(r), 0], [-np.sin(r), np.cos(r), 0], [0, 0, 1]])
@@ -297,10 +310,10 @@ def gap(b, blown):
 
 def tongue():
     """The end of the snow that reaches from the bank over to the rock, which is too thin for the bank's own steps."""
-    way = np.array(((-1.74, 0.415, -1.23), (-1.52, 0.335, -1.15), (-1.385, 0.29, -0.985), (-1.23, 0.225, -0.815))); thick = (0.085, 0.060, 0.036, 0.006)
+    way = np.array(((-1.74, 0.415, -1.23), (-1.52, 0.345, -1.15), (-1.385, 0.285, -0.99), (-1.23, 0.225, -0.82))); thick = (0.085, 0.052, 0.024, 0.004)
     c = Block(way.min(0) - 0.12, way.max(0) + 0.12, 0.006); g = [np.broadcast_to(q, c.shape) for q in (c.x, c.y, c.z)]; f = np.full(c.shape, -1, np.float32)
     for a, d, u, v in zip(way, np.diff(way, axis=0), thick, thick[1:]):
-        t = np.clip(sum((q - o) * e for q, o, e in zip(g, a, d)) / (d @ d), 0, 1); f = np.maximum(f, u + t * (v - u) - np.sqrt(sum(k * (q - o - t * e) ** 2 for q, o, e, k in zip(g, a, d, (1, 1.6, 1)))))
+        t = np.clip(sum((q - o) * e for q, o, e in zip(g, a, d)) / (d @ d), 0, 1); f = np.maximum(f, u + t * (v - u) - np.sqrt(sum(k * (q - o - t * e) ** 2 for q, o, e, k in zip(g, a, d, (1, 3, 1)))))
     return c.mesh((gaussian_filter(f, 1.5) + 0.005 * c.noise(0.05, 75, 2)).astype(np.float32), None)
 
 
@@ -410,15 +423,18 @@ def crack(materials):
     sunny, shady, dug, fallen = (made(f'{materials}/{k}') for k in ('lichen_rock', 'lichen_rock_dark', 'packed_snow', 'settled_snow'))
     sunny[0]['factor'] = (1.19, 1.10, 1.29); shady[0]['factor'] = (2.5, 2.45, 2.8)  # this rock is a colder grey, and what lies in the shade not as dark; the ledge is the black one, though the light finds it
     block = lambda k, stuff: clad(shapes.pop(k), stuff, planes[k], np.array(beds[k][0], float) / np.linalg.norm(beds[k][0]))
-    left = joined(*(block(k, sunny) for k in ('lead', 'heel', 'nub', 'slab'))); ledge = joined(*(block(k, ({**shady[0], 'factor': (3.9, 3.85, 4.9)}, *shady[1:])) for k in ('foot', 'sill'))); right = joined(*(block(k, shady) for k in ('strip', 'right', 'rib_a', 'rib_b', 'stop', 'tower', 'spire'))); print('blocks', len(left[3]), len(right[3]), flush=True)
+    left = [block(k, sunny) for k in ('lead', 'heel', 'nub', 'slab')]
+    # The one strong colour of the place: a yellow lichen down the block in the middle.
+    yellow = crusts(left[3], ((-0.20, 1.60, -2.27, 0.055, 1.2), (-0.24, 1.50, -2.21, 0.050, 1.2), (-0.20, 1.38, -2.14, 0.042, 1.5), (-0.20, 1.20, -2.09, 0.050, 1.4), (-0.18, 1.10, -2.08, 0.036, 1.0), (-0.09, 0.86, -2.13, 0.024, 1.3), (-0.23, 0.76, -2.22, 0.030, 1.0)), {'factor': (0.44, 0.37, 0.035), 'roughness': 0.95})
+    left = joined(*left); ledge = joined(*(block(k, ({**shady[0], 'factor': (3.9, 3.85, 4.9)}, *shady[1:])) for k in ('foot', 'sill'))); right = joined(*(block(k, shady) for k in ('strip', 'right', 'rib_a', 'rib_b', 'stop', 'tower', 'spire'))); print('blocks', len(left[3]), len(right[3]), flush=True)
     # The bed and the heap, snow0 and 1, were trodden and dug; all else lies as it fell.
     # The bank and the hillside have their grain laid on square to the way they lean, the hillside a larger one, or it shows how often that is repeated.
     def aslant(n): n = n.mean(0); n /= np.linalg.norm(n); a = np.cross(n, (0, 0, 1)); a /= np.linalg.norm(a); return np.stack([a, n, np.cross(a, n)], 1)
     # The wind left the bank pitted finely; what was dug holds together in lumps.
-    pitted = lambda v: (((0.075, 0.013), (0.032, 0.004)),); balls = {'bank0': pitted, 'snow2': pitted, 'snow3': pitted, 'snow8': pitted, 'snow4': lambda v: (((0.17, 0.020), (0.055, 0.006)),), 'snow1': lambda v: (((0.11, 0.024), (0.045, 0.007)),)}
+    pitted = lambda v: (((0.075, 0.016), (0.032, 0.007)),); balls = {'bank0': pitted, 'snow2': pitted, 'snow3': pitted, 'snow4': lambda v: (((0.17, 0.020), (0.055, 0.006)),), 'snow1': lambda v: (((0.11, 0.024), (0.045, 0.007)),)}
     white = lambda stuff, much, names: joined(*(strewn((*shapes[k][:2], None, shapes[k][2], stuff[0]), stuff[1], stuff[2] * (5 if k == 'snow7' else 1), (1, 4) if k == 'snow0' else (1,), much, aslant(shapes['bank0' if k[:4] == 'bank' else k][1]) if k[:4] == 'bank' or k == 'snow7' else np.eye(3), 2 if k == 'bank0' else 1, balls.get(k)) for k in names)); v, n, t = shapes.pop('shade')
     # What keeps the sun off is as dark as rock: the snow's sides that look back at it are near black in the reel.
-    return [left, joined(right, (v, n, v[:, :2], t, shady[0])), joined(white(dug, 0.35, ['snow0']), white(dug, 0.6, ['snow1'])), white(fallen, 1, sorted(set(shapes) - {'snow0', 'snow1'})), ledge]
+    return [left, joined(right, (v, n, v[:, :2], t, shady[0])), joined(white(dug, 0.35, ['snow0']), white(dug, 0.6, ['snow1'])), white(fallen, 1, sorted(set(shapes) - {'snow0', 'snow1'})), ledge, yellow]
 
 
 def chute(textures):
