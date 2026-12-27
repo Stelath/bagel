@@ -351,6 +351,10 @@ float3 within(float3 p, float3 ray, Face face, float pixel, uint steps, uint loo
     float most = 1 - exp(-mean * path);
     float3 sunward = -refract(-sky.sun_direction.xyz, float3(0, 1, 0), 1 / IOR);
     float3 sun = 0.96 * sky.sun_illuminance.rgb * evened(dot(sunward, ray));
+    // Where it comes in at the face that is seen, it has gone through the air before, lower than in the water, and through the wave.
+    sun *= exp(-dims * under(p + 0.05 * face.still, sky.sun_direction.xyz, 12) * smoothstep(0, 0.3, dot(face.still, sky.sun_direction.xyz)));
+    // What the wall of the tube glows with comes in at that face too: a tenth of what the sun makes in open water, fitted to three frames of a film and tried on three more.
+    float3 glows = 0.1 * inScattered(water, 100, sky.sun_illuminance.rgb);
     // The wave itself hides most of the sky from its water, and little of what falls in from above is thrown back up.
     float3 around = 0.24 * skyIrradiance(float3(0, 1, 0)) * 2 / (4 * PI) * exp(0.8 * ray.y);
     float3 sum = 0;
@@ -358,7 +362,7 @@ float3 within(float3 p, float3 ray, Face face, float pixel, uint steps, uint loo
         // As many metres apart as the light from there is worth.
         float s = -log(1 - (float(i) + 0.5) / float(looks) * most) / mean;
         float3 q = p + s * ray;
-        sum += exp(mean * s - lost * s) * (sun * exp(-dims * under(q, sunward, 6)) + around * exp(-dims * 1.2 * under(q, float3(0, 1, 0), 4)));
+        sum += exp(mean * s - lost * s) * (glows * exp(-dims * 1.2 * s) + sun * exp(-dims * under(q, sunward, 6)) + around * exp(-dims * 1.2 * under(q, float3(0, 1, 0), 4)));
     }
     // The ripples gather the light in the water under them, and spread it.
     float3 light = water.scattering.rgb * sum * most / (mean * float(looks)) * (1 + 0.8 * face.lean);
