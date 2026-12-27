@@ -33,7 +33,7 @@ static const float TORN = 0.28;
 static const float THINS = 0.16;
 
 /// How ragged the sheet's edge is `along` metres of the crest, 0 to 1: it leaves in whole stretches or in shreds.
-float ragged(float along) { return smoothstep(0.32, 0.6, noises(speckle, repeating, float2(along / 0.27, 8.5)).z); }
+float ragged(float along) { return lerp(0.4, 1, smoothstep(0.32, 0.6, noises(speckle, repeating, float2(along / 1.1, 8.5)).z)); }
 
 /// How much of a sheet's edge has gone at `at`, metres along the crest and away from it, 0 to 1: broad bays, and a fine fringe on them.
 float gone(float2 at) {
@@ -315,7 +315,7 @@ Face faceAt(float3 p, float pixel) {
         float crowded = lerp(0.35, 1.3, smoothstep(0.42, 0.68, 0.6 * noises(speckle, repeating, lain / 0.55 + 8.3).y + 0.4 * noises(speckle, repeating, lain / 0.21 + 3.1).z));
         float2 of_fall = (BEATEN * (1.1 * rippled(1.6 * lain, pixel) + crowded * rippled(2 * lain, pixel, 1)) + 11 * film * rippled(3.2 * lain, pixel, 1)) / float2(1, LONG);
         // The air has crinkled that film all ways.
-        of_fall += 6 * film * smoothstep(0.28, 0.1, left) * rippled(9 * float2(in_from, m.y), pixel, 1);
+        of_fall += 11 * film * smoothstep(0.28, 0.1, left) * rippled(9 * float2(in_from, m.y), pixel, 1);
         by_along = lerp(by_along, dot(of_fall, float2((hemAt(p + e * along) - hemAt(p - e * along)) / (2 * e), dot(along, crest))), fresh);
         by_across = lerp(by_across, dot(of_fall, float2((hemAt(p + e * across) - hemAt(p - e * across)) / (2 * e), dot(across, crest))), fresh);
     }
