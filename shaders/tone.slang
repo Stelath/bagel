@@ -93,9 +93,12 @@ float4 discs(float2 p, float2 size, float seconds, float wet, float radius) {
         float2 d = p - (float2(cell) + float2(hashCell(cell, 4096, 37), hashCell(cell, 4096, 39) + 0.12 * life * life * large)) * side;
         float turn = 2 * PI * hashCell(cell, 4096, 41);
         float along = dot(d, float2(cos(turn), sin(turn)));
-        float out = length(d) / (radius * (0.85 + 0.5 * large)) * (1 + 0.25 * large * (along * along / max(dot(d, d), 1e-9) - 0.5));
+        float odd = lens.mix_b.w;
+        float out = length(d) / (radius * lerp(0.85 + 0.5 * large, 0.4 + 1.6 * large, odd)) * (1 + lerp(0.25, 0.4, odd) * large * (along * along / max(dot(d, d), 1e-9) - 0.5));
         if (out >= 1.1) continue;
-        float share = lerp(0.08, 0.45, large) * smoothstep(1.1, 0.55, out) * smoothstep(0, 0.12, min(life, 1 - life));
+        // The film of water about a large one's edge draws more light together than its middle.
+        float rim = odd * large * smoothstep(0.7, 1, out);
+        float share = (lerp(0.08, 0.45, large) + 0.1 * rim) * smoothstep(1.1, lerp(0.55, 0.88, odd * large), out) * smoothstep(0, 0.12, min(life, 1 - life));
         float3 light = 0, weights = 0;
         [unroll] for (uint i = 0; i < 4; i++) {
             float2 from = (p - 1.5 * d + 0.28 * float2(cos(1.57 * i + turn), sin(1.57 * i + turn))) * float2(size.y / size.x, 1);
@@ -105,7 +108,7 @@ float4 discs(float2 p, float2 size, float seconds, float wet, float radius) {
             light += w * c;
             weights += w;
         }
-        sum = sum * (1 - share) + share * float4(light / weights, 1);
+        sum = sum * (1 - share) + share * float4(light / weights * (1 + 0.35 * rim), 1);
     }
     return sum;
 }

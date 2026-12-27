@@ -8,6 +8,6 @@ pub const finish: material.Finish = .{ .specular = 0.5, .cloth = .{ 0.05, 0.05, 
 
 pub fn make(m: material.Maker) !material.Surface {
     const out = try shell.make(m);
-    for (out.color) |*c| c.* = material.shade(.{ 0.36, 0.34, 0.30 }, c.*[1] / 0.085);
+    for (out.color) |*c| c.* = material.shade(.{ 0.33, 0.31, 0.28 }, c.*[1] / 0.108);
     return out;
 }

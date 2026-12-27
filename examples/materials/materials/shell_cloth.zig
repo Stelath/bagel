@@ -22,7 +22,7 @@ pub fn make(m: material.Maker) !material.Surface {
         const off = @min(@abs(@mod(x, between) - between / 2.0), @abs(@mod(y, between) - between / 2.0));
         const rib = 1 - smooth(0.00025, 0.0005, off);
         h.* = 0.00005 * up + 0.00008 * rib + 0.0004 * fold;
-        c.* = material.shade(.{ 0.016, 0.085, 0.022 }, (0.7 + 0.3 * up) * (0.94 + 0.12 * id) * (1 + 0.10 * rib) * (1 + 0.06 * d));
+        c.* = material.shade(.{ 0.047, 0.108, 0.016 }, (0.7 + 0.3 * up) * (0.97 + 0.06 * id) * (1 + 0.10 * rib) * (1 + 0.02 * d));
         r.* = 0.84 - 0.06 * up;
     }
     return out;
