@@ -287,8 +287,9 @@ pub const Sea = struct {
         var pipelines: [2]gpu.RenderPipeline = undefined;
         var spray_pipelines: [2]gpu.RenderPipeline = undefined;
         inline for (.{ "", "_weather" }, 0..) |suffix, i| {
+            const code: []const u8 = if (settings.parcels > 0) @embedFile("shaders/sea" ++ suffix ++ "_throws") else @embedFile("shaders/sea" ++ suffix);
             pipelines[i] = try d.createRenderPipeline(.{
-                .module = try d.createShaderModule(@embedFile("shaders/sea" ++ suffix)),
+                .module = try d.createShaderModule(code),
                 .vertex_entry = "vs_main",
                 .fragment_entry = "fs_main",
                 .color_format = .rgba16_float,

@@ -156,6 +156,13 @@ float foamAmount(float breaker, float ring, float behind) {
     return saturate(max(max(breaker, 0.5 * ring) * sea.grid.w, edge));
 }
 
+/// Whether the sea throws white water. It has a variant of its own, so that without it nothing changes, not by a last bit.
+#ifdef THROWS
+static const bool THROWN = true;
+#else
+static const bool THROWN = false;
+#endif
+
 /// Four channels of smooth noise, 1 a cell, at the price of one look: worked out, foam's took 2 ms at 2560x1440 on an RTX 5060.
 float4 noises(float2 p) {
     float2 i = floor(p);
@@ -254,7 +261,10 @@ Foam foamLaid(float2 p, float deep, float2 to, float pixel, float along) {
         float2 high = 0; // here, and a hand towards the sun
         [loop] for (uint h = 0; h < 3; h++) if (shares[h] > 0.01) high += shares[h] * float2(heaps(rests[h], seen), heaps(rests[h] + sun, seen));
         float heaped = high.x;
-        found = found * lerp(1, lerp(0.05, 1.1, smoothstep(0.36, 0.62, heaped)), bank) + 2.2 * white * smoothstep(0.38, 0.72, heaped + 0.12 * white);
+        float whole = lerp(0.05, 1.1, smoothstep(0.36, 0.62, heaped));
+        // What white water has just laid down is not broken through yet.
+        if (THROWN) whole = max(whole, 0.6);
+        found = found * lerp(1, whole, bank) + 2.2 * white * smoothstep(0.38, 0.72, heaped + 0.12 * white);
         lit = lerp(1, clamp(0.55 + 0.7 * heaped + 1.6 * (heaped - high.y), 0.4, 1.2), max(white, bank));
     }
     // The front of a wash carries it in lobes, with next to none between.
@@ -262,6 +272,8 @@ Foam foamLaid(float2 p, float deep, float2 to, float pixel, float along) {
     found *= lerp(lobes, 1, smoothstep(0.02, 0.08, deep));
     float much = found * smoothstep(0.1, 1, found); // lone flecks are a bubble or two
     float closed = smoothstep(0.3, 2.6, found);
+    // Froth that is deep enough has no holes yet; they come as it thins.
+    if (THROWN) closed += 0.6 * smoothstep(2, 5, found);
     // Towards a patch's edge its holes grow till the walls break; the walls themselves stay white.
     much = lerp(much, lerp(1, 1.7, closed) * smoothstep(0.08, 0.45, found), 0.7);
     // A net wants foam a few of its cells across, and enough of it: a smaller patch, or what is left of a net, is a raft of bubbles.
@@ -300,6 +312,8 @@ Foam foamLaid(float2 p, float deep, float2 to, float pixel, float along) {
     float2 sunward = sky.sun_direction.xz * (0.07 / max(length(sky.sun_direction.xz), 0.2));
     float before_sun = live_foam.SampleLevel(sky_sampler, uv + sunward / side, 0).g - found;
     o.thick = lerp(0.35, 1.15, 1 - exp(-0.5 * much)) * drawn.y * lerp(1, 0.6, saturate(0.45 * before_sun)) * lit;
+    // White water leaves froth many bubbles deep, as white as the roll it came from: it sends back nine tenths, not half.
+    if (THROWN) o.thick *= lerp(1, 1.65, smoothstep(0.5, 2.5, found));
     o.lean = drawn.zw;
     float texel = 1.0 / float(live.foam_side);
     float near = 1 - smoothstep(0.4, 1.2, pixel / (side * texel));
@@ -668,7 +682,8 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
     float3 through = refracted(view, scene, depth, p, n, v, d, under, bed, behind, path);
     float3 ray = refract(-v, n, 1 / IOR);
     float aeration = share * air * min(1, 0.25 / max(path, 1e-4));
-    Water here = carrying(stirred(from, m.g));
+    Water here = water;
+    if (THROWN) here = carrying(stirred(from, m.g));
     float3 body = lit(here, p, ray, path, sun, around, s.height, share, aeration);
     // What lies on the bottom is lit through the water, in the net of light that the waves above it make.
     float sunk = path * saturate(-ray.y);
@@ -693,8 +708,7 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
     float3 white = foamLight(foam, n, l, sun, around);
     Lip lip = { float2(0), 0, float3(0, 1, 0), 0, 0, 0, 0 };
     if (share > 0) {
-        if (live.lively > 1) lip = lipAt<true>(live, live_shape, live_way, sky_sampler, from, -m.ba, m.g, spacing);
-        else lip = lipAt<false>(live, live_shape, live_way, sky_sampler, from, -m.ba, m.g, spacing);
+        lip = lipAt<THROWN>(live, live_shape, live_way, sky_sampler, from, -m.ba, m.g, spacing);
         // The hollow is new water, drawn out from under the foam.
         foam.cover *= 1 - saturate(6 * lip.much) * smoothstep(LIP_EDGE + 0.02, LIP_EDGE + 0.12, lip.along);
         // Its edge comes apart into foam.

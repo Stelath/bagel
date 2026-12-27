@@ -14,6 +14,13 @@ RWStructuredBuffer<Fleck> flecks;
 RWStructuredBuffer<Atomic<uint>> laid; // two counters per texel, 256 per layer
 StructuredBuffer<Clump> clumps;
 
+/// Whether the sea throws white water. It has a variant of its own, so that without it nothing changes, not by a last bit.
+#ifdef THROWS
+static const bool THROWN = true;
+#else
+static const bool THROWN = false;
+#endif
+
 /// Steps of the water a step of the foam. Mirrored in src/render/live.zig.
 static const float STEPS = 2;
 /// How often a second one that lies idle comes up where a crest breaks with all its might: the more there are, the more foam.
@@ -21,6 +28,9 @@ static const float BORN = 37.5;
 /// Sizes in metres of the cells that boil up, and how fast each drives the foam to its edge at first, metres a second.
 static const float3 BOIL = float3(0.95, 0.38, 0.15);
 static const float3 DRIVE = float3(0.24, 0.2, 0.11);
+
+/// How many more bubbles deep than one the froth is that white water leaves.
+static const float DEEP = 4;
 
 float random(inout uint seed) {
     seed = seed * 747796405u + 2891336453u;
@@ -55,6 +65,8 @@ void lay(Fleck f, uint id, bool submerged) {
     if (any(middle < 1) || any(middle > int(live.foam_side) - 2)) return;
     float size = lerp(0.65, 1.1, frac(float(id) * 0.618034));
     float much = 300 * lerp(0.3, 1, frac(float(id) * 0.754878)) * saturate(f.life / 1.2) * (submerged ? 1 : saturate(0.4 + 4 * f.age));
+    // What white water leaves is froth many bubbles deep, which drains within seconds to one.
+    if (THROWN && !submerged) much *= 1 + DEEP * exp(-f.age / 2);
     [unroll] for (int j = 0; j < 9; j++) {
         int2 at = middle + int2(j % 3, j / 3) - 1;
         float2 off = float2(at) - p;
@@ -79,7 +91,10 @@ void cs_flecks(uint3 id : SV_DispatchThreadID) {
         Clump impact = clumps[id.x % live.clumps];
         bool landed = impact.age < 0 && random(seed) < 0.35;
         float air = cells[i].air;
-        if (!landed && (cells[i].h < 0.01 || random(seed) >= BORN * dt * air * air)) {
+        float chance = BORN * dt * air * air;
+        // Where white water rolls there is as much of it as shaders/surfparcel.slang shows.
+        if (THROWN) chance = max(chance, 0.6 * BORN * dt * smoothstep(0.05, 0.35, air));
+        if (!landed && (cells[i].h < 0.01 || random(seed) >= chance)) {
             if (f.life < 0) return;
             f.life = -1;
             flecks[id.x] = f;
@@ -89,6 +104,8 @@ void cs_flecks(uint3 id : SV_DispatchThreadID) {
         if (landed) f.at = impact.at.xz + impact.size * (2 * float2(random(seed), random(seed)) - 1);
         float lasts = random(seed);
         f.life = 1.5 + 9 * lasts * lasts * lasts;
+        // Under white water it lies until the next wave.
+        if (THROWN) f.life *= 1.4;
         // Entrained bubbles follow the bulk flow until they rise to the surface.
         float depth = random(seed) * min(0.12, 0.35 * cells[i].h);
         if (landed) depth = random(seed) * min(0.12, -impact.velocity.y * dt);
@@ -123,9 +140,10 @@ void cs_flecks(uint3 id : SV_DispatchThreadID) {
         return;
     }
     f.age = max(f.age, 0);
-    // In a roller the foam on top runs with the wave, faster than the water under it.
+    // In a roller the foam on top runs with the wave, faster than the water under it. White water that rolls by itself
+    // (shaders/surfparcel.slang) runs over the foam and leaves it behind instead, or each wave would take all of it ashore.
     float fast = length(flow);
-    flow *= lerp(1, (fast + sqrt(9.81 * max(deep, 0))) / max(fast, 0.3), smoothstep(0.35, 0.8, beaten) * smoothstep(0.1, 0.4, fast));
+    if (!THROWN) flow *= lerp(1, (fast + sqrt(9.81 * max(deep, 0))) / max(fast, 0.3), smoothstep(0.35, 0.8, beaten) * smoothstep(0.1, 0.4, fast));
     way /= max(deep, 1e-4);
     float2 rest = f.at - way;
     float stirred = exp(-f.age / 2.2) + 0.12;

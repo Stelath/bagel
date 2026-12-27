@@ -11,6 +11,13 @@ StructuredBuffer<LiveCell> cells; // shaders/livestep.slang's, with its count pa
 StructuredBuffer<float> bed;
 RWStructuredBuffer<Clump> clumps;
 
+/// Whether the sea throws white water. It has a variant of its own, so that without it nothing changes, not by a last bit.
+#ifdef THROWS
+static const bool THROWN = true;
+#else
+static const bool THROWN = false;
+#endif
+
 /// Steps of the water a step of the spray, `foam_steps` in src/render/live.zig.
 static const float STEPS = 2;
 static const float G = 9.81;
@@ -69,8 +76,7 @@ void cs_spray(uint3 id : SV_DispatchThreadID) {
         float chance = 5 * smoothstep(0.05, 0.25, drop) * w.air * smoothstep(0.4, 1.2, fast) * lerp(0.05, 1, lands) * burst;
         // White water has its own drops (shaders/surfparcel.slang): this is the finer spray that the lip knocks out where it lands,
         // while the crest still throws one.
-        bool throws = live.lively > 1;
-        if (throws) chance *= lands * smoothstep(0.3, 0.7, w.air) * (1 - smoothstep(LIP_AGAIN - 1, LIP_AGAIN, w.curl));
+        if (THROWN) chance *= lands * smoothstep(0.3, 0.7, w.air) * (1 - smoothstep(LIP_AGAIN - 1, LIP_AGAIN, w.curl));
         if (random(seed) >= chance) continue;
         float ahead = lands * random(seed);
         // About as fast as the wave, a few much faster, and a third of the way from upright to forward (Erinin et al. 2023,
@@ -78,8 +84,6 @@ void cs_spray(uint3 id : SV_DispatchThreadID) {
         float up = sqrt(2 * G * drop) * lerp(0.35, 1.5, burst * random(seed) * random(seed)) * lerp(0.6, 1, lands);
         float2 aside = float2(-flow.y, flow.x) * (random(seed) - 0.5);
         float2 out_way = flow * up * lerp(0.2, 1.2, random(seed)) + aside * lerp(0.5, 1.4, burst);
-        // Slower than the wave, which runs on under it, so it blows back over the crest.
-        if (throws) out_way = flow * fast * 0.5 * random(seed) + aside;
         c.velocity = float3(out_way.x, up, out_way.y);
         // At any moment since the last step, so they do not leave in sheets.
         c.age = dt * random(seed) + 1e-4;
@@ -87,6 +91,12 @@ void cs_spray(uint3 id : SV_DispatchThreadID) {
         c.at.y = here - ahead * drop + up * c.age;
         // The same water in more of them is in smaller ones.
         c.size = lerp(0.02, 0.07, random(seed)) * lerp(0.7, 1.3, burst) * pow(16384 / float(live.clumps), 1.0 / 3);
+        if (THROWN) {
+            // Slower than the wave, which runs on under it, so it blows back over the crest.
+            float2 back = flow * fast * 0.5 * random(seed) + aside;
+            c.at.xz += (back - c.velocity.xz) * c.age;
+            c.velocity.xz = back;
+        }
         clumps[id.x] = c;
         return;
     }

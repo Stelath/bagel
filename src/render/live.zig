@@ -23,6 +23,8 @@ pub const Detail = struct {
     /// Flecks of foam and clumps of drops in the air at most, multiples of 64.
     flecks: u32 = 1 << 18,
     clumps: u32 = 1 << 14,
+    /// Whether the sea throws white water (`Sea.Settings.parcels`), which leaves froth behind.
+    throws: bool = false,
 
     /// Metres a cell: a breaker a hand high is a few of the coarsest long.
     pub fn cell(self: Detail) f32 {
@@ -232,8 +234,9 @@ pub const Live = struct {
         const foam = try d.createTexture(.{ .width = foam_side, .height = foam_side, .format = .rg16_float, .usage = .{ .render_target = true, .sampled = true } });
         const foam_flecks = try d.createBuffer(.{ .size = detail.flecks * @sizeOf(Fleck), .usage = .{ .storage = true } });
         const laid = try d.createBuffer(.{ .size = foam_side * foam_side * @sizeOf([2]u32), .usage = .{ .storage = true } });
-        const foam_pipeline = try d.createComputePipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/livefoam")), .entry = "cs_flecks", .workgroup_size = 64, .bindings = &.{ .uniform, .storage, .texture, .sampler, .storage, .storage, .storage } });
-        const spray_pipeline = try d.createComputePipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/livespray")), .entry = "cs_spray", .workgroup_size = 64, .bindings = &.{ .uniform, .storage, .storage, .storage } });
+        const foam_code: []const u8, const spray_code: []const u8 = if (detail.throws) .{ @embedFile("shaders/livefoam_throws"), @embedFile("shaders/livespray_throws") } else .{ @embedFile("shaders/livefoam"), @embedFile("shaders/livespray") };
+        const foam_pipeline = try d.createComputePipeline(.{ .module = try d.createShaderModule(foam_code), .entry = "cs_flecks", .workgroup_size = 64, .bindings = &.{ .uniform, .storage, .texture, .sampler, .storage, .storage, .storage } });
+        const spray_pipeline = try d.createComputePipeline(.{ .module = try d.createShaderModule(spray_code), .entry = "cs_spray", .workgroup_size = 64, .bindings = &.{ .uniform, .storage, .storage, .storage } });
         const clear_pipeline = try d.createComputePipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/liveclear")), .entry = "cs_main", .workgroup_size = 256, .bindings = &.{.storage} });
         const lay_pipeline = try d.createRenderPipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/livelay")), .vertex_entry = "vs_main", .fragment_entry = "fs_main", .color_format = .rg16_float, .cull_mode = .none, .bindings = &.{ .uniform, .storage } });
         var self: Live = .{
