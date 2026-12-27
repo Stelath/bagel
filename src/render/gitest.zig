@@ -413,7 +413,7 @@ pub const GiTest = struct {
         const crown = scene.crown();
         const filled = try crownVoxels(self.allocator, mesh);
         defer self.allocator.free(filled);
-        const l = mesh.voxel_levels[0];
+        const l = crownLevel(mesh);
         for (&self.reference, &self.expected, 0..) |*p, *want, k| {
             var at: math.Vec3 = undefined;
             var n: math.Vec3 = .{ 0, 1, 0 };
@@ -452,9 +452,15 @@ fn sphere(random: std.Random) math.Vec3 {
     }
 }
 
-/// The finest voxels of the mesh's crown: those at least `crown_base` of its height up, as voxel coordinates.
+/// The mesh's finest voxels of the usual width: in finer ones a point is always right beside a leaf.
+fn crownLevel(mesh: baked.Mesh) baked.VoxelLevel {
+    for (mesh.voxel_levels) |l| if (@reduce(.Max, @as(@Vector(3, u32), l.dims)) <= 16) return l;
+    unreachable;
+}
+
+/// Of those the crown: at least `crown_base` of its height up, as voxel coordinates.
 fn crownVoxels(allocator: std.mem.Allocator, mesh: baked.Mesh) ![]math.Vec3 {
-    const l = mesh.voxel_levels[0];
+    const l = crownLevel(mesh);
     var out: std.ArrayList(math.Vec3) = .empty;
     errdefer out.deinit(allocator);
     const bd = l.brickDims();
@@ -493,18 +499,8 @@ const Tracer = struct {
     fn init(allocator: std.mem.Allocator, mesh: baked.Mesh) !Tracer {
         var list: std.ArrayList(Triangle) = .empty;
         errdefer list.deinit(allocator);
-        for (mesh.clusters) |c| {
-            if (c.self_error != 0) continue;
-            for (0..c.triangleCount()) |t| {
-                var tri: Triangle = .{ .p = undefined, .uv = undefined, .material = c.material() };
-                for (0..3) |k| {
-                    const v = mesh.vertices[mesh.indices[c.index_offset + t * 3 + k]];
-                    tri.p[k] = v.position;
-                    tri.uv[k] = .{ v.u, v.v };
-                }
-                try list.append(allocator, tri);
-            }
-        }
+        try gather(allocator, &list, mesh, null);
+        for (mesh.places) |place| try gather(allocator, &list, mesh.part(place.part), place);
         var t: Tracer = .{ .triangles = try list.toOwnedSlice(allocator), .textures = try allocator.alloc([]u8, mesh.materials.len), .sizes = try allocator.alloc([2]u32, mesh.materials.len), .materials = mesh.materials };
         for (t.textures, t.sizes, mesh.materials) |*tex, *size, m| {
             tex.* = &.{};
@@ -525,6 +521,22 @@ const Tracer = struct {
         allocator.free(t.triangles);
         t.triangles = sorted;
         return t;
+    }
+
+    /// The finest triangles of `mesh`, of a part of one at `place`.
+    fn gather(allocator: std.mem.Allocator, list: *std.ArrayList(Triangle), mesh: baked.Mesh, place: ?baked.Place) !void {
+        for (mesh.clusters) |c| {
+            if (c.self_error != 0) continue;
+            for (0..c.triangleCount()) |t| {
+                var tri: Triangle = .{ .p = undefined, .uv = undefined, .material = c.material() };
+                for (0..3) |k| {
+                    const v = mesh.vertices[mesh.indices[c.index_offset + t * 3 + k]];
+                    tri.p[k] = if (place) |at| at.point(v.position) else v.position;
+                    tri.uv[k] = .{ v.u, v.v };
+                }
+                try list.append(allocator, tri);
+            }
+        }
     }
 
     fn deinit(t: *Tracer, allocator: std.mem.Allocator) void {

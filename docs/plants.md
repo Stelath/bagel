@@ -64,6 +64,8 @@ There is nothing to write. The tool sees from the limbs and leaves as you draw t
 
 Leaves are most of a plant: one within reach of an eye that walks by has some ten triangles, one higher up four. See what the bake prints. `triangle_budget` and `max_texture_size` of the `MeshSource` cut a plant down for a crowd or the browser: wood first, down to a quarter of the budget, then leaves, and those left grow for the lost ones, so leave room for two triangles a leaf. Far off they grow until they are twice `foliage_error` pixels wide. A needle is one triangle: 1.4 million of them take some 270 MB, so give a tree that nobody comes near fewer and wider ones.
 
+A broad-leaved tree that one can also walk under wants leaves of their true size, some hundred thousand of them. Draw a dozen boughs with `once` and `put` them on all of its branches, as `examples/forest/plants/tree.zig` does. Give the leaf an `outline`, or from near by it is a kite of four triangles. Give the `MeshSource` a `voxel_side` of 128 and a `foliage_error` of 0.5, or the leaves swell in the middle distance. Leave `triangle_budget` out, for it would unfold the boughs.
+
 How many leaves a wood wants follows from the light under it. A closed beech wood has about 7 m² of leaf over each m² of ground (5.6 to 9.5 in 23 of them, Leuschner and others 2006), and a few per cent of the sky's light on its floor or less. Trees that stand 5 m apart have 25 m² each, so a crown some 6 m wide and 200 m² of leaf; wider or thicker ones make night under them.
 
 ## Where they grow

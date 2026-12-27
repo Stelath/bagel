@@ -20,6 +20,8 @@ pub const reach = 160;
 /// A streamed instance counts up to this many times its radius off, and `near` metres more.
 const spans = 60;
 const near = 10;
+/// A plant of many parts is a single piece to rays from so far off, for a wood of them would be more places than the card takes.
+const in_parts = 25;
 /// Metres the eye goes between two gatherings of them.
 const stride = 4;
 /// The most of them.
@@ -106,6 +108,7 @@ pub const Rays = struct {
                     for (m.places) |p| if (p.part == k - 1) {
                         widest = @max(widest, p.scale);
                     };
+                    if (widest == 0) widest = 1;
                 }
                 const id = if (own) n else first_part + k - 1;
                 for (&starts[id], [2]bool{ false, true }) |*s, holes| {
@@ -271,12 +274,19 @@ pub const Rays = struct {
             for (s.kinds, 0..) |kind, k| {
                 const mesh = kind.mesh orelse continue;
                 const radius = r.baked.items[mesh].bounds[3] * kind.scale;
+                const whole = r.baked.items[mesh].standIn();
                 for (s.instances[starts[k]..starts[k + 1]]) |instance| {
                     const away = math.length(@as(math.Vec3, instance.position) - eye);
                     if (instance.scale == 0 or away > @min(reach + 40, near + spans * radius * instance.scale)) continue;
-                    if (self.streamed.items.len + 1 + r.baked.items[mesh].places.len > most_streamed) return true;
                     var i = instance;
                     i.scale *= kind.scale;
+                    if (away > in_parts) if (whole) |part| {
+                        if (self.streamed.items.len == most_streamed) return true;
+                        const id = self.parts[mesh] + part;
+                        try self.streamed.append(allocator, .{ .transform = rows(i), .mesh = id, .id = id, .mask = mask(r, mesh) });
+                        continue;
+                    };
+                    if (self.streamed.items.len + 1 + r.baked.items[mesh].places.len > most_streamed) return true;
                     try self.put(allocator, &self.streamed, r, i, mesh);
                 }
             }

@@ -55,19 +55,18 @@ pub const tile_side = water.level_side;
 pub const max_tiles = 8192;
 /// Candidates a workgroup at most, so the nearest tiles' thousands spread over many and none holds the pass up.
 const chunk = 512;
-/// Most blades each level's list holds, near to far, at 1080 pixels tall; as many more as the surface is taller, as
-/// the levels' distances grow with the projection. 16 bytes a blade, and 16 more of light past the first level:
-/// 16 MB in all at 1080. Room for a dense mixed sward seen lengthways; ids leave 20 bits for a blade.
+/// Most blades each level's list holds, near to far, at 1080 pixels tall; more on a taller surface (`offsets`). 16 bytes a
+/// blade, and 16 more of light past the first level: 16 MB in all at 1080. Room for a dense mixed sward seen lengthways; ids leave 20 bits for a blade.
 pub const capacity = [3]u32{ 33 << 10, 80 << 10, 396 << 10 };
 /// Segments a blade has at each level, shaders/grass.slang's SEGMENTS.
 const segments = [3]u32{ 7, 3, 1 };
 /// Blades a drawn instance.
 const batch = 16;
-/// Metres within which density and width are those of `Blades`; past it density falls as near / d and width grows
-/// as d / near, so a blade keeps its width in pixels.
+/// Metres within which density and width are those of `Blades` at 1080 pixels tall, more in taller pictures; past it
+/// density falls as near / d and width grows as d / near, so a blade keeps its width in pixels.
 const near = 5;
 /// At 1080 pixels tall with a 60 degree field, metres from the eye where grass ends and where blades turn from
-/// 7 segments to 3 and from 3 to 1, each scaled by the projection.
+/// 7 segments to 3 and from 3 to 1, each scaled by the projection, the first no further than here.
 const radius = 60;
 const lod1 = 6;
 const lod2 = 18;
@@ -80,7 +79,9 @@ const tallest = 3.7;
 
 fn offsets(scale: f32) [4]u32 {
     var first: [4]u32 = @splat(0);
-    for (capacity, 0..) |c, l| first[l + 1] = first[l] + @as(u32, @intFromFloat(@ceil(@as(f32, @floatFromInt(c)) * std.math.clamp(scale, 1, 2) / batch))) * batch;
+    const s = std.math.clamp(scale, 1, 2);
+    // Of the two near levels, whose distances and density grow, as many more as there are pixels; the last ends where it did.
+    for (capacity, [3]f32{ s * s, s * s, 0.7 + 0.3 * s }, 0..) |c, more, l| first[l + 1] = first[l] + @as(u32, @intFromFloat(@ceil(@as(f32, @floatFromInt(c)) * more / batch))) * batch;
     return first;
 }
 
@@ -312,7 +313,9 @@ pub const Grass = struct {
         g.picked = 0;
         const scale = @min(2, v.proj_px / reference_px);
         g.params.first = offsets(scale);
-        g.params.radius = radius * scale * std.math.clamp(g.range_scale, 0.5, 2.6);
+        // A taller picture has finer blades, not farther ones: 100 m off they were as wide as a hand, with dark gaps between.
+        g.params.radius = radius * @min(scale, 1) * std.math.clamp(g.range_scale, 0.5, 2.6);
+        g.params.near = near * @max(scale, 1);
         g.params.lod1 = lod1 * scale;
         g.params.lod2 = lod2 * scale;
         g.params.sun = .{ sun[0], sun[1], sun[2], for (g.params.layers) |l| {
@@ -387,7 +390,7 @@ pub const Grass = struct {
                     const box_hi: math.Vec3 = .{ ox + tile_side + lean, hi + lean, oz + tile_side + lean };
                     const dist = math.length(std.math.clamp(e, box_lo, box_hi) - e);
                     if (dist > r or !terrain.boxInFrustum(.{ box_lo, box_hi }, v.planes)) continue;
-                    const candidates: u32 = @intFromFloat(@min(@ceil(most * near / @max(dist, near) * tile_side * tile_side), 65536));
+                    const candidates: u32 = @intFromFloat(@min(@ceil(most * g.params.near / @max(dist, g.params.near) * tile_side * tile_side), 65536));
                     const level = if (levels) |map| map.get(.{ tx, tz }) orelse -std.math.floatMax(f32) else -std.math.floatMax(f32);
                     // A crown or rising ground just upwind shields the blades in this tile.
                     var shelter: f32 = 0;

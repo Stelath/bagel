@@ -109,6 +109,10 @@ const wood = [_]struct { []const u8, []const u8, bagel.Life }{
     .{ "crumbs", "crumbs", .{} },
     .{ "grass", "grass", .{ .age = 2, .wilt = 0.35 } },
     .{ "grass_dead", "grass", .{ .seed = 2, .wilt = 0.95 } },
+    // For afar, on the hill of the ski tow.
+    .{ "dry_pine", "dry_pine", .{} },
+    .{ "dry_pine_small", "dry_pine", .{ .seed = 2, .age = 0.75 } },
+    .{ "dry_pine_large", "dry_pine", .{ .seed = 3, .age = 1.3 } },
 };
 
 /// Models used as they come, where the assets' folder has them.

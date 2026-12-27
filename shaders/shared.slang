@@ -133,7 +133,7 @@ struct BakedMesh {
     uint cluster_count;
     uint far_base; // its voxel levels, finest first, are far levels far_base to far_base + far_levels - 1
     uint far_levels; // 0 without a voxel form, or with the switch off: clusters at every distance
-    float size; // side of its voxel form's cube, mesh units: the size the switch measures
+    float size; // side of its voxel form's cube, or without a switch of its own of 16 of its finest voxels, mesh units: the size the switch measures
     float voxel; // side of its finest voxel, mesh units
     float switch_px; // own switch, 0 inherits, negative keeps landmark clusters
     float minimum_px; // discard details smaller than this projected diameter

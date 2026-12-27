@@ -1,4 +1,5 @@
 //! Forest scene setup. The engine owns rendering, streaming and the frame loop.
+const std = @import("std");
 const bagel = @import("bagel");
 const reserve = @import("reference.zig");
 const camera = @import("camera.zig");
@@ -114,6 +115,15 @@ pub fn init(app: *bagel.App) !void {
         app.environment.exposure_compensation = 1.17;
         app.environment.exposure = app.environment.meteredExposure();
     }
+    // Fallen leaves and sticks on the ground set that shows them, as far off as one leaf can be told from the next.
+    for (bagel.mesh_names) |name| if (std.mem.eql(u8, name, "litter")) {
+        const mask = try world.readMap(app.allocator, "ground_litter");
+        defer app.allocator.free(mask);
+        try app.addGroundCover(mask, &.{
+            .{ .mesh = try app.addDetailMesh(name, .{ .minimum_px = 40 }), .rule = .{ .groups = 90, .scale = 1.1, .align_normal = true, .seed = 21 } },
+            .{ .mesh = try app.addDetailMesh("sticks", .{ .minimum_px = 24 }), .rule = .{ .groups = 26, .align_normal = true, .seed = 22 } },
+        });
+    };
     camera.init(app, world, reference);
     try sound.init(app, world, reference);
 }
