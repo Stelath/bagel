@@ -179,6 +179,7 @@ fn build(app: *bagel.App, i: usize) !*Stage {
     s.environment.grade.saturation = 1.1;
     app.renderer.shadows.reach.near = 12;
     app.renderer.gi.ray_detail = null;
+    app.renderer.shadows.contact = false;
     try shot.build(s);
     var all = std.mem.tokenizeScalar(u8, sets, ',');
     while (all.next()) |one| {

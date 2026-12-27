@@ -37,12 +37,22 @@ pub fn build(b: *std.Build) void {
         const folder = b.pathJoin(&.{ root, "made" });
         b.dependOnDirectoryContents(.{ .cwd_relative = folder });
         const io = b.graph.io;
+        const soil = ours(b, "materials", &.{ "lot_earth", "lot_earth_loose" }, 4096);
         if (std.Io.Dir.cwd().openDir(io, folder, .{ .iterate = true })) |dir| {
             var files = dir.iterate();
             while (files.next(io) catch null) |file| if (std.mem.endsWith(u8, file.name, ".glb")) {
                 var mesh: bagel.MeshSource = .{ .name = b.dupe(file.name[0 .. file.name.len - 4]), .source = .{ .cwd_relative = b.pathJoin(&.{ folder, file.name }) } };
-                if (std.mem.eql(u8, mesh.name, "crack")) mesh.materials = ours(b, &.{ "lichen_rock", "lichen_rock_dark", "packed_snow", "settled_snow" });
-                if (std.mem.eql(u8, mesh.name, "spruce_snow")) mesh.materials = ours(b, &.{"settled_snow"});
+                if (std.mem.eql(u8, mesh.name, "crack")) mesh.materials = ours(b, "../materials/materials", &.{ "lichen_rock", "lichen_rock_dark", "packed_snow", "settled_snow" }, 4096);
+                if (std.mem.eql(u8, mesh.name, "spruce_snow")) mesh.materials = ours(b, "../materials/materials", &.{"settled_snow"}, 4096);
+                if (std.mem.eql(u8, mesh.name, "ramps")) {
+                    mesh.materials = ours(b, "materials", &.{ "ramp_mat", "ramp_mat_raised" }, 4096);
+                    // Strands of the mat that are simplified show as dark specks long before the outline does.
+                    mesh.wood_error = 0.25;
+                }
+                for ([_][]const u8{ "lot", "heap", "horizon" }) |name| if (std.mem.eql(u8, mesh.name, name)) {
+                    mesh.materials = soil;
+                };
+                if (std.mem.eql(u8, mesh.name, "night_moto_steer")) continue; // tools/bike.zig makes it
                 meshes.append(b.allocator, mesh) catch @panic("OOM");
             };
         } else |_| std.debug.print("-Dassets: no {s}, so every shot is plain shapes\n", .{folder});
@@ -55,6 +65,16 @@ pub fn build(b: *std.Build) void {
             mesh.alpha_masks = masks[0 .. @as(usize, @intFromBool(scan.leaves.len > 0)) + @intFromBool(scan.twigs.len > 0)];
             meshes.append(b.allocator, mesh) catch @panic("OOM");
         }
+        // The front of the motocross bike, from code: tools/bike.zig says what each piece is made of. Trees for the lot.
+        const bike = b.addRunArtifact(b.addExecutable(.{ .name = "bike", .root_module = b.createModule(.{
+            .root_source_file = b.path("tools/bike.zig"),
+            .target = b.graph.host,
+            .optimize = .ReleaseSafe,
+            .imports = &.{.{ .name = "material", .module = bagel.materialModule(b) }},
+        }) })).addOutputDirectoryArg("bike");
+        meshes.append(b.allocator, .{ .name = "night_moto_steer", .source = bike.path(b, "bars.gltf"), .materials = ours(b, "materials", &.{ "moto_plastic", "moto_rubber", "moto_lcd", "dark_metal", "bare_metal", "old_brass" }, 1024) }) catch @panic("OOM");
+        meshes.append(b.allocator, bagel.makePlant(b, "lot_tree", b.path("../plants/plants/oak_young.zig"), 3)) catch @panic("OOM");
+        meshes.append(b.allocator, bagel.makePlant(b, "lot_scrub", b.path("../plants/plants/scrub_oak.zig"), 4)) catch @panic("OOM");
         std.mem.sort(bagel.MeshSource, meshes.items, {}, struct {
             fn less(_: void, x: bagel.MeshSource, y: bagel.MeshSource) bool {
                 return std.mem.lessThan(u8, x.name, y.name);
@@ -87,10 +107,10 @@ pub fn build(b: *std.Build) void {
     b.step("test", "Test the film's camera and sun").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = camera })).step);
 }
 
-/// Materials made from code, by the names assets/sculpt.py gives them.
-fn ours(b: *std.Build, names: []const []const u8) []const bagel.MeshSource.MaterialUse {
+/// Materials made from the code in `folder`, by the names the scripts in assets/ give them.
+fn ours(b: *std.Build, folder: []const u8, names: []const []const u8, texels: u32) []const bagel.MeshSource.MaterialUse {
     const all = b.allocator.alloc(bagel.MeshSource.MaterialUse, names.len) catch @panic("OOM");
-    for (all, names) |*m, name| m.* = .{ .material = name, .textures = bagel.makeMaterial(b, b.path(b.fmt("../materials/materials/{s}.zig", .{name})), 4096) };
+    for (all, names) |*m, name| m.* = .{ .material = name, .textures = bagel.makeMaterial(b, b.path(b.fmt("{s}/{s}.zig", .{ folder, name })), texels) };
     return all;
 }
 

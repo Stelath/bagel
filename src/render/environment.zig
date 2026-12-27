@@ -115,11 +115,13 @@ pub const Lens = struct {
     /// Seconds the shutter is open for each picture, and what moves smears over the way it goes meanwhile, at most from one
     /// frame to the next: 1/48 as a film's, 1/200 for a hint of it, 0 for none. Needs the anti-aliasing over time.
     shutter: f32 = 0,
+    /// How much the camera sharpens its own picture: 0.5 for a film camera's hint of it, 1 for an action camera or a telephone.
+    sharpen: f32 = 0,
     /// Film grain, moving each frame: its standard deviation in the mid-tones, as a share of the display's range.
     grain: f32 = 0,
 
     pub fn on(l: Lens) bool {
-        return l.glare > 0 or l.aperture > 0 or l.softness > 0 or l.corner_softness > 0 or l.distortion != 0 or l.droplets > 0 or l.vignette > 0 or l.shutter > 0 or l.grain > 0;
+        return l.glare > 0 or l.aperture > 0 or l.softness > 0 or l.corner_softness > 0 or l.distortion != 0 or l.droplets > 0 or l.vignette > 0 or l.shutter > 0 or l.sharpen > 0 or l.grain > 0;
     }
 };
 
