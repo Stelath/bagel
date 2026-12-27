@@ -123,8 +123,9 @@ struct Matter {
         m.spread = sqrt(dot(lost, lost) + apart * apart + finest * finest + taper * taper);
         float thick = full * (1 - exp(-max(x, 0) / f.first.z));
         m.depth = world.clouds.w / world.clouds.z * thick * min(1, pow(thick / 0.2, 0.67));
-        // Its top heaves by some tens of metres, more in some regions than in others.
-        h -= min(h / 0.15, 1) * (f.second.w * wide.y * seen + f.second.x);
+        // Its top is lumpy by some tens of metres, more in some regions than in others: smooth, it would show a low sun nothing but
+        // its edges.
+        h -= min(h / 0.15, 1) * (f.second.w * dot(float3(0.8, 0.6, 0.35) * shown.xyz, float3(wide.zw, close.z)) + f.second.x);
         // The farther past the cut the ground is, the higher its cloud.
         m.past = x + f.first.z * log(clamp(1 - h / full, 1e-4, 1));
         return m;
@@ -226,8 +227,9 @@ float3 cloudLight(Air a, float3 p, float3 dir, Matter c, float fine, float dithe
         float even = 2 * m * (1 - through) + 3 * m * m * (1 - straight) + 2.29 * m * (straight - through) * -dot(dir, side);
         light *= once + max(even, 0) / (4 * PI) * exp(-0.118 * far);
     }
-    float over = cloudsAlong(p, n, 0, 0.6, 2, dither, max(fine, 0.2));
-    return light + domeAt(a, p) / PI * sentBack(0.67, c.depth) * (0.65 + 0.35 * high) * (0.4 + 0.6 * exp(-0.118 * over));
+    // A side sees half of the sky, and there the bright part of it, low down; a hollow sees less than it is open.
+    float before = cloudsAlong(p, side, 0, 0.6, 2, dither, max(fine, 0.2));
+    return light + domeAt(a, p) / PI * sentBack(0.67, c.depth) * (0.75 + 0.25 * high) * (0.4 + 0.6 * exp(-0.118 * before));
 }
 
 /// How many slopes stand before one seen from cosine `c` with straight up, for each that is seen.

@@ -82,7 +82,7 @@ pub fn orbit(s: *Stage) !void {
     s.turns = &.{};
     s.keys = &.{.{ .pitch = -24.33, .roll = 156.5 }};
     s.sun(18, 0, .clear);
-    s.environment.exposure = 12.66;
+    s.environment.exposure = 12.71;
     // Sea haze, and the high haze of a quiet year.
     const air = &s.environment.atmosphere;
     air.* = .measured;
@@ -93,9 +93,9 @@ pub fn orbit(s: *Stage) !void {
     air.high_haze = 6e-7;
     // A print near neutral, its shadows lifted to teal as through a pane.
     s.environment.tone_curve = .aces;
-    s.environment.grade = .{ .white = .{ 1.11, 1, 0.91 }, .slope = splat(0.923), .offset = .{ 0.035, 0.097, 0.12 }, .power = splat(1.11), .saturation = 0.9 };
+    s.environment.grade = .{ .white = .{ 0.977, 1, 0.921 }, .slope = splat(0.922), .offset = .{ 0.044, 0.093, 0.12 }, .power = splat(1.044), .saturation = 0.86 };
     s.environment.lens.glare = 0;
-    s.environment.lens.vignette = 0.55;
+    s.environment.lens.vignette = 0.31;
     // Soft all over, as through a thick pane.
     s.environment.lens.softness = 3;
     s.environment.lens.corner_softness = 3;

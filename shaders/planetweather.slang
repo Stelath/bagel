@@ -146,16 +146,17 @@ void make(uint3 at) {
     float torn = waves(p, 60, cell, 300);
     // Whole regions of some hundred km are clear, thin or full.
     float damp = 1.9 * (stretch.weather.x - 0.5) + 0.7 * waves(p, 1600, cell, 320) + 0.8 * waves(p, 450, cell, 330);
-    float still = stretch.weather.z + 1.6 * waves(p, 900, cell, 340) + torn;
-    float windy = stretch.weather.y - 8 + 2 * waves(p, 1100, cell, 360) + torn;
-    float calm = 1 - within(-1.5, 1.5, windy);
-    float loose = 1 - within(-1, 1, still);
-    float capped = within(1.5, 3.5, still); // a cold sea's lid, under which cells close
+    // What kind of cloud grows is one thing over hundreds of km, with a torn border some tens wide to the next.
+    float still = stretch.weather.z + 1.6 * waves(p, 900, cell, 340) + 0.25 * torn;
+    float windy = stretch.weather.y - 8 + 2 * waves(p, 1100, cell, 360) + 0.25 * torn;
+    float calm = 1 - within(-0.4, 0.4, windy);
+    float loose = 1 - within(-0.3, 0.3, still);
+    float capped = within(2.2, 2.8, still); // a cold sea's lid, under which cells close
     float sugar = calm * (1 - capped);
     float gravel = (1 - calm) * loose * (1 - capped);
     float flowers = (1 - calm) * (1 - loose) * (1 - capped);
-    float open = capped * (1 - within(-0.3, 0.5, damp + 0.3 * torn));
-    float streets = (capped - open) * within(0, 3, windy + torn); // wind under a lid combs them into lanes
+    float open = capped * (1 - within(-0.3, 0.3, damp + 0.2 * torn));
+    float streets = (capped - open) * within(1, 2, windy); // wind under a lid combs them into lanes
     float closed = capped - open - streets;
 
     float middling = waves(p, 30, cell, 400);
@@ -173,11 +174,11 @@ void make(uint3 at) {
 
     float x = closed * x_closed + streets * x_streets + open * x_open + gravel * x_gravel + sugar * x_sugar + flowers * x_flowers;
     float heap = gravel + sugar;
-    float rough = closed * 0.03 + (open + streets) * 0.13 + heap * 0.45 + flowers * 0.11;
-    float full = closed * 0.23 + (open + streets + flowers) * 0.43 + heap * 0.61;
+    float rough = closed * 0.03 + (open + streets) * 0.3 + heap * 0.45 + flowers * 0.2;
+    float full = closed * 0.12 + (open + streets) * 0.15 + flowers * 0.25 + heap * 0.61;
     float grows = closed * 0.9 + streets * 0.8 + (open + flowers) * 1.6 + heap * 0.6;
     // Some regions are smooth and some are rough.
-    float relief = (0.04 - 0.02 * closed) * exp(0.6 * waves(p, 200, cell, 560));
+    float relief = (0.02 - 0.01 * closed) * exp(0.6 * waves(p, 200, cell, 560));
 
     // Waves of the air over the lid, side by side, on some of a sheet.
     float ripples = 0.01 * (closed + 0.5 * streets) * within(-0.5, 1, waves(p, 90, cell, 570)) * drawn(p, 4.5, 5, true, cell, 900);
