@@ -16,10 +16,19 @@ pub const between: []const Step = packages.between;
 /// Every package that does a step.
 pub const all: []const Step = rebuild ++ between;
 
+/// Whether one of them takes raw light. Without, none of what follows from that is in the game.
+pub const raw = for (rebuild) |s| {
+    if (s.raw) break true;
+} else false;
+
 /// What a package exports, under its own name, for the step it does.
 pub const Step = struct {
     /// `Package.name`, for the log and the command line.
     name: []const u8,
+    /// For `rebuild`: takes the grain out of light by rays itself, as `Package.raw` says too. While it is the first of the
+    /// game's list, that light comes as the rays find it, hardly shared between frames and not at all between pixels, and
+    /// `Picture.guides` with it. Where the engine finds light without rays the grain is out of it already.
+    raw: bool = false,
     /// Vulkan: the extensions it cannot do without. Asked before there is an instance, with null for both, and again for the
     /// device's own before there is a device. Null if it cannot run. It is not opened where the driver lacks one.
     extensions: ?*const fn (instance: ?*anyopaque, physical: ?*anyopaque) ?[]const [*:0]const u8 = null,
@@ -45,6 +54,8 @@ pub const Picture = struct {
     bent: ?gpu.Texture = null,
     /// As large as `out`: `rgba16_float` for `rebuild`, `color`'s format for `between`.
     output: gpu.Texture,
+    /// For a step with `raw`, and never null then.
+    guides: ?Guides = null,
     size: [2]u32,
     out: [2]u32,
     /// Where the scene has gone from the pixels' centres this frame, in pixels, y down.
@@ -67,6 +78,23 @@ pub const Picture = struct {
     from_last: [4][4]f32,
 };
 
+/// What the surface at each pixel makes of light, `rgba16_float` and as large as `color`. Water, falls, glass and panes have
+/// none of their own: there it is what lies behind them.
+pub const Guides = struct {
+    /// rgb the share of light it scatters; 0.5 for the sky.
+    diffuse: gpu.Texture,
+    /// rgb the share it mirrors towards the eye, on average over all ways light comes; 0 for the sky.
+    specular: gpu.Texture,
+    /// xyz which way it faces in the world, of length 1 with its bumps, w how rough it is, from 0 to 1, whose square is GGX's
+    /// alpha; 0 for the sky.
+    normal: gpu.Texture,
+
+    /// To draw them beside the scene.
+    pub fn targets(g: Guides) [3]gpu.ColorTarget {
+        return .{ .{ .texture = g.diffuse }, .{ .texture = g.specular }, .{ .texture = g.normal } };
+    }
+};
+
 /// A package at work on pictures of one size.
 pub const Open = struct {
     step: Step,
@@ -80,6 +108,8 @@ pub const Open = struct {
     pub fn first(list: *[]const Step, d: *gpu.Device, frame: *gpu.Frame, picture: *Picture, format: gpu.TextureFormat) !?Open {
         while (list.len > 0) : (list.* = list.*[1..]) {
             const step = list.*[0];
+            // Drawn for another package, which has just turned out not to run: the next picture is for this one.
+            if (step.raw and picture.guides == null) return null;
             if (@hasDecl(gpu.Device, "grants") and !d.grants(step.name)) continue;
             picture.output = try d.createTexture(.{ .width = picture.out[0], .height = picture.out[1], .format = format, .usage = .{ .storage = true, .sampled = true, .render_target = true, .copy_src = true } });
             const self = step.open(d, frame, picture.*) catch |err| {
@@ -95,7 +125,7 @@ pub const Open = struct {
 
     /// Whether it is still the first of `list` and made for pictures like `picture`.
     pub fn suits(o: Open, list: []const Step, picture: Picture) bool {
-        return list.len > 0 and o.step.open == list[0].open and std.meta.eql(o.size, picture.size) and std.meta.eql(o.out, picture.out);
+        return list.len > 0 and o.step.open == list[0].open and (!o.step.raw or picture.guides != null) and std.meta.eql(o.size, picture.size) and std.meta.eql(o.out, picture.out);
     }
 
     pub fn close(o: Open, d: *gpu.Device) void {

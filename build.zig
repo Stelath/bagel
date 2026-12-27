@@ -204,6 +204,11 @@ pub fn build(b: *std.Build) void {
         const slangc, _ = slangCompile(b, b, name, gpu, null, living) orelse return;
         step.dependOn(&slangc.step);
     };
+    for (raws) |full| {
+        const v = rawVariant(b, full);
+        const slangc, _ = slangCompile(b, b, v.name, .vulkan, v, engine_parts) orelse return;
+        step.dependOn(&slangc.step);
+    }
     // Tests in an imported module do not run, so the format's own get a build of their own.
     const format = b.createModule(.{ .root_source_file = b.path("src/render/baked.zig"), .target = b.graph.host });
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "baked-test", .root_module = format })).step);
@@ -647,6 +652,17 @@ const variants = [_]Variant{
     .{ .name = "grasslight", .suffix = "_weather_wind", .defines = &.{ "WEATHER", "WIND" } },
 };
 
+/// Built once more with RAW as "shaders/<name>_raw", for games with a package that takes raw light (`Package.raw`): the passes that
+/// shade, which then draw the guides too, and the rays. Vulkan's alone, as only there the engine traces them.
+const raws = [_][]const u8{ "resolve", "resolve_weather", "resolve_wind", "resolve_weather_wind", "mesh", "mesh_weather", "terrain", "terrain_weather", "canopy", "canopy_weather", "packdraw", "packdraw_weather", "grass", "grass_weather", "grass_wind", "grass_weather_wind", "gi_rays", "gi_open" };
+
+fn rawVariant(b: *std.Build, full: []const u8) Variant {
+    const of = for (variants) |v| {
+        if (std.mem.eql(u8, full, b.fmt("{s}{s}", .{ v.name, v.suffix }))) break v;
+    } else Variant{ .name = full, .suffix = "", .defines = &.{} };
+    return .{ .name = of.name, .suffix = b.fmt("{s}_raw", .{of.suffix}), .defines = std.mem.concat(b.allocator, []const u8, &.{ of.defines, &.{"RAW"} }) catch @panic("OOM") };
+}
+
 /// Gives the engine `file` as "shaders/<name>". With `loose`, an extension, installs it there beside the executable
 /// as <name>.<loose>, so builds for two targets can share the folder, and embeds only that name, which `gpu.shaderCode` reads.
 fn addShader(b: *std.Build, bagel: *std.Build.Module, loose: ?[]const u8, name: []const u8, file: std.Build.LazyPath) void {
@@ -706,7 +722,7 @@ fn stepsModule(b: *std.Build, bagel: *std.Build.Module, game: Game, kit: Kit) *s
     return list;
 }
 
-fn addShaders(b: *std.Build, engine: *std.Build.Dependency, bagel: *std.Build.Module, gpu: Gpu, loose_shaders: bool, chosen: std.Build.LazyPath) void {
+fn addShaders(b: *std.Build, engine: *std.Build.Dependency, bagel: *std.Build.Module, gpu: Gpu, loose_shaders: bool, raw: bool, chosen: std.Build.LazyPath) void {
     const loose: ?[]const u8 = if (loose_shaders) shader_formats.get(gpu)[1] else null;
     for (shaders) |name| {
         _, const out = slangCompile(b, engine.builder, name, gpu, null, chosen) orelse return;
@@ -717,6 +733,11 @@ fn addShaders(b: *std.Build, engine: *std.Build.Dependency, bagel: *std.Build.Mo
         _, const out = slangCompile(b, engine.builder, v.name, gpu, v, chosen) orelse return;
         addShader(b, bagel, loose, b.fmt("{s}{s}", .{ v.name, v.suffix }), out);
     }
+    if (raw and gpu == .vulkan) for (raws) |full| {
+        const v = rawVariant(b, full);
+        _, const out = slangCompile(b, engine.builder, v.name, gpu, v, chosen) orelse return;
+        addShader(b, bagel, loose, b.fmt("{s}_raw", .{full}), out);
+    };
     switch (gpu) {
         .metal => {
             addShader(b, bagel, loose, "visibility_mesh", engine.path("shaders/visibility_mesh.metal"));
@@ -824,7 +845,10 @@ fn entryModule(
     bagel.addImport("baked", bakedModule(b, engine.builder));
     bagel.addImport("light", lightModule(b, engine.builder));
     bagel.addImport("packages", stepsModule(b, bagel, game, .{ .target = target, .optimize = optimize, .gpu = gpu }));
-    addShaders(b, engine, bagel, gpu, loose_shaders, partsModule(b, game.use, game.clashes));
+    const raw = for (game.use) |p| {
+        if (p.raw) break true;
+    } else false;
+    addShaders(b, engine, bagel, gpu, loose_shaders, raw, partsModule(b, game.use, game.clashes));
 
     const embedded = gpu == .webgpu;
     const format = worldFormat(b, engine.builder);

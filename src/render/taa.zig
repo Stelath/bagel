@@ -57,6 +57,9 @@ pub const Taa = struct {
     /// Draws `motion` whatever the method, for the blur of what moves. The renderer sets it each frame.
     wants_motion: bool = false,
     motion: ?Motion = null,
+    /// This frame's, for a package that takes raw light; null while none does. The scene is lit as they say.
+    guides: ?steps.Guides = null,
+    guided_size: [2]u32 = undefined,
     exposure: ?struct { pipeline: gpu.RenderPipeline, texture: gpu.Texture, group: gpu.BindGroup } = null,
     transforms: ?gpu.Buffer = null,
     transform_capacity: usize = 0,
@@ -166,6 +169,22 @@ pub const Taa = struct {
         return steps.rebuild.len > 0 and self.packages.len > 0;
     }
 
+    /// Before anything of the frame is drawn: `guides` for a scene of `size`, if the package that is to make the picture takes
+    /// raw light and the scene is drawn by passes that have them.
+    pub fn guide(self: *Taa, d: *gpu.Device, size: [2]u32, drawn: bool) !void {
+        if (!steps.raw) return;
+        const wanted = drawn and self.on and self.fixed == null and self.packages.len > 0 and self.packages[0].raw;
+        if (self.guides) |g| {
+            if (wanted and std.meta.eql(self.guided_size, size)) return;
+            self.guides = null;
+            for ([_]gpu.Texture{ g.diffuse, g.specular, g.normal }) |t| d.destroyTexture(t);
+        }
+        if (!wanted) return;
+        const desc: gpu.TextureDesc = .{ .width = size[0], .height = size[1], .format = .rgba16_float, .usage = .{ .render_target = true, .sampled = true } };
+        self.guides = .{ .diffuse = try d.createTexture(desc), .specular = try d.createTexture(desc), .normal = try d.createTexture(desc) };
+        self.guided_size = size;
+    }
+
     fn close(self: *Taa, d: *gpu.Device) void {
         if (steps.rebuild.len == 0) return;
         const o = self.open orelse return;
@@ -225,6 +244,7 @@ pub const Taa = struct {
                 .depth = depth,
                 .motion = if (self.packaged() or self.wants_motion) try self.motionTexture(d, size) else undefined,
                 .output = undefined,
+                .guides = self.guides,
                 .size = size,
                 .out = out,
                 .jitter = .{ -self.jitter()[0], -self.jitter()[1] },
@@ -315,7 +335,7 @@ pub const Taa = struct {
         }
         if (self.fixed != null or !self.packaged()) return;
         const package = try steps.Open.first(&self.packages, d, frame, picture, .rgba16_float) orelse
-            return std.log.info("the engine's own anti-aliasing does it", .{});
+            return if (self.packages.len == 0) std.log.info("the engine's own anti-aliasing does it", .{});
         self.open = .{ .package = package, .tone = try d.createBindGroup(tone, &.{ .{ .buffer = tone_uniform }, .{ .texture = package.output }, .{ .buffer = adapted } }) };
     }
 

@@ -493,7 +493,7 @@ pub const Device = struct {
             .pQueueCreateInfos = &.{ .sType = vk.VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueFamilyIndex = family, .queueCount = 1, .pQueuePriorities = &@as(f32, 1) },
             .enabledExtensionCount = dev_ext_count,
             .ppEnabledExtensionNames = &dev_exts,
-            .pEnabledFeatures = &.{ .samplerAnisotropy = features.samplerAnisotropy, .textureCompressionBC = features.textureCompressionBC, .shaderInt16 = features.shaderInt16 },
+            .pEnabledFeatures = &.{ .samplerAnisotropy = features.samplerAnisotropy, .textureCompressionBC = features.textureCompressionBC, .independentBlend = features.independentBlend, .shaderInt16 = features.shaderInt16 },
         }, null, &device));
         var queue: vk.VkQueue = null;
         fns.vkGetDeviceQueue(device, family, 0, &queue);
@@ -930,8 +930,10 @@ pub const Device = struct {
             .depthWriteEnable = @intFromBool(depth.write),
             .depthCompareOp = compareOp(depth.compare),
         };
-        const color_format = if (desc.color_format) |f| vkFormat(f) else vk.VK_FORMAT_UNDEFINED;
-        const color_count: u32 = @intFromBool(desc.color_format != null);
+        var color_formats: [1 + gpu.max_also]vk.VkFormat = undefined;
+        color_formats[0] = if (desc.color_format) |f| vkFormat(f) else vk.VK_FORMAT_UNDEFINED;
+        for (desc.also, color_formats[1..][0..desc.also.len]) |f, *to| to.* = vkFormat(f);
+        const color_count: u32 = @intCast(@intFromBool(desc.color_format != null) + desc.also.len);
         const dynamic = [_]vk.VkDynamicState{ vk.VK_DYNAMIC_STATE_VIEWPORT, vk.VK_DYNAMIC_STATE_SCISSOR };
         var pipeline: vk.VkPipeline = null;
         try check(fns.vkCreateGraphicsPipelines(device, null, 1, &.{
@@ -939,7 +941,7 @@ pub const Device = struct {
             .pNext = &vk.VkPipelineRenderingCreateInfo{
                 .sType = vk.VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
                 .colorAttachmentCount = color_count,
-                .pColorAttachmentFormats = &color_format,
+                .pColorAttachmentFormats = &color_formats,
                 .depthAttachmentFormat = if (desc.depth) |d| vkFormat(d.format) else vk.VK_FORMAT_UNDEFINED,
             },
             .stageCount = stages.len,
@@ -974,7 +976,7 @@ pub const Device = struct {
             .pColorBlendState = &.{
                 .sType = vk.VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
                 .attachmentCount = color_count,
-                .pAttachments = &.{
+                .pAttachments = &([_]vk.VkPipelineColorBlendAttachmentState{.{
                     .colorWriteMask = vk.VK_COLOR_COMPONENT_R_BIT | vk.VK_COLOR_COMPONENT_G_BIT | vk.VK_COLOR_COMPONENT_B_BIT | vk.VK_COLOR_COMPONENT_A_BIT,
                     .blendEnable = @intFromBool(desc.blend != .none),
                     .srcColorBlendFactor = if (desc.blend == .add) vk.VK_BLEND_FACTOR_ONE else vk.VK_BLEND_FACTOR_SRC_ALPHA,
@@ -983,7 +985,7 @@ pub const Device = struct {
                     .srcAlphaBlendFactor = vk.VK_BLEND_FACTOR_ZERO,
                     .dstAlphaBlendFactor = vk.VK_BLEND_FACTOR_ONE,
                     .alphaBlendOp = if (desc.blend == .add) vk.VK_BLEND_OP_MAX else vk.VK_BLEND_OP_ADD, // max reads no factors
-                },
+                }} ++ @as([gpu.max_also]vk.VkPipelineColorBlendAttachmentState, @splat(.{ .colorWriteMask = vk.VK_COLOR_COMPONENT_R_BIT | vk.VK_COLOR_COMPONENT_G_BIT | vk.VK_COLOR_COMPONENT_B_BIT | vk.VK_COLOR_COMPONENT_A_BIT }))),
             },
             .layout = layout,
         }, null, &pipeline));
@@ -1634,22 +1636,23 @@ pub const Frame = struct {
         const cmd = d.slots[self.slot].cmd;
         var extent = d.extent;
         var pass: RenderPass = .{ .cmd = cmd, .targets = undefined, .count = 0 };
-        var color_attachment: vk.VkRenderingAttachmentInfo = undefined;
-        if (desc.color) |target| {
+        var color_attachments: [1 + gpu.max_also]vk.VkRenderingAttachmentInfo = undefined;
+        for (0..if (desc.color == null) 0 else 1 + desc.also.len) |k| {
+            const target = if (k == 0) desc.color.? else desc.also[k - 1];
             const c = target.clear;
             var clear: vk.VkClearColorValue = .{ .float32 = .{ @floatCast(c[0]), @floatCast(c[1]), @floatCast(c[2]), @floatCast(c[3]) } };
             var view = self.view;
             // The surface stays a colour target from `beginFrame` to `present`.
-            pass.targets[0] = .{ .image = self.image, .range = all(vk.VK_IMAGE_ASPECT_COLOR_BIT), .resting = color_target, .use = color_target };
+            pass.targets[k] = .{ .image = self.image, .range = all(vk.VK_IMAGE_ASPECT_COLOR_BIT), .resting = color_target, .use = color_target };
             if (target.texture) |t| {
                 extent = .{ .width = @max(1, t.width >> @intCast(target.level)), .height = @max(1, t.height >> @intCast(target.level)) };
                 view = t.attachments[target.level * t.layers + target.layer];
                 if (t.format == .r32_uint) clear = .{ .uint32 = .{ @intFromFloat(c[0]), @intFromFloat(c[1]), @intFromFloat(c[2]), @intFromFloat(c[3]) } };
                 const range: vk.VkImageSubresourceRange = .{ .aspectMask = vk.VK_IMAGE_ASPECT_COLOR_BIT, .baseMipLevel = target.level, .levelCount = 1, .baseArrayLayer = target.layer, .layerCount = 1 };
-                pass.targets[0] = .{ .image = t.image, .range = range, .resting = resting(t), .use = color_target };
+                pass.targets[k] = .{ .image = t.image, .range = range, .resting = resting(t), .use = color_target };
             }
-            pass.count = 1;
-            color_attachment = .{
+            pass.count = k + 1;
+            color_attachments[k] = .{
                 .sType = vk.VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
                 .imageView = view,
                 .imageLayout = color_target.layout,
@@ -1679,8 +1682,8 @@ pub const Frame = struct {
             .sType = vk.VK_STRUCTURE_TYPE_RENDERING_INFO,
             .renderArea = .{ .offset = .{ .x = 0, .y = 0 }, .extent = extent },
             .layerCount = 1,
-            .colorAttachmentCount = @intFromBool(desc.color != null),
-            .pColorAttachments = &color_attachment,
+            .colorAttachmentCount = @intCast(pass.count - @intFromBool(desc.depth != null)),
+            .pColorAttachments = &color_attachments,
             .pDepthAttachment = if (desc.depth != null) &depth_attachment else null,
         });
         const w: f32 = @floatFromInt(extent.width);
@@ -1895,8 +1898,8 @@ pub const ComputePass = struct {
 
 pub const RenderPass = struct {
     cmd: vk.VkCommandBuffer,
-    /// The colour target if any, then the depth target if any, to return to their resting layouts at `end`.
-    targets: [2]Target,
+    /// The colour targets if any, then the depth target if any, to return to their resting layouts at `end`.
+    targets: [2 + gpu.max_also]Target,
     count: usize,
 
     const Target = struct { image: vk.VkImage, range: vk.VkImageSubresourceRange, resting: Use, use: Use };

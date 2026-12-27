@@ -19,6 +19,14 @@ static const bool open_air = true;
 static const bool open_air = false;
 #endif
 
+/// For a package that takes the grain out itself (`Step.raw` in src/steps.zig): what the rays of a frame find goes into the
+/// picture as it is, shared neither with the texels about it nor, but for `HELD_MOST`, with the frames before.
+#ifdef RAW
+static const bool raw = true;
+#else
+static const bool raw = false;
+#endif
+
 Texture2D<float4> history; // Last filtered light for gather, current gather for moments/filter.
 ConstantBuffer<Gi> params;
 Texture2D<float4> moments; // Log luminance moments and octahedral normal.
@@ -142,8 +150,9 @@ struct Held {
 StructuredBuffer<Held> held; // the last frame's, then this one's, taking turns
 RWStructuredBuffer<Held> holding; // the same buffer
 
-/// Frames' worth of rays a held one may stand for: more is quieter and slower to follow what moves.
-static const uint HELD_MOST = 8;
+/// Frames' worth of rays a held one may stand for: more is quieter and slower to follow what moves. A package takes each
+/// frame's grain for new, and what stays for picture.
+static const uint HELD_MOST = raw ? 2 : 8;
 /// Frames a place's light looks young for, and then sends all the rays asked for; one a frame after that.
 static const float YOUNG = 8;
 /// Pixels a turn may move the picture in a frame, times the frames' worth of rays sent at once for what that brings into view.
@@ -1004,7 +1013,7 @@ float4 fs_gather(float4 position : SV_Position) : SV_Target {
     float age = 0;
 #ifdef RAYS
     // Kept beside the light, in its signs, for `fs_smooth`.
-    float open = foliage || isGrass(id) ? 1 : unfolded(px, local, planeNormal(depth, view, px, local), FOLD_LINES, uint2(gp));
+    float open = raw || foliage || isGrass(id) ? 1 : unfolded(px, local, planeNormal(depth, view, px, local), FOLD_LINES, uint2(gp));
     float4 near = float4(heldLight(gp, p, n, foliage), open_air ? raysFind(params, length(local)) : 1);
     blend = lerp(blend, 1 / float(max(heldAge(held[heldAt(params.frame & 1, gp)]), 1)), near.w);
     const bool fine = false; // rays see a leaf as it is
@@ -1053,7 +1062,7 @@ float4 fs_gather(float4 position : SV_Position) : SV_Target {
     float dist = length(local);
     // Signed depth keeps two-sided irradiance out of one-sided history.
     float side = foliage ? -1.0 : 1.0;
-    if (params.history != 0) {
+    if (!raw && params.history != 0) {
 #ifndef RAYS
         if (params.screen_bounce != 0 && dist < 32 * params.cell.x && !isGrass(id) && id != CANOPY_ID
 #ifdef ROOMS
@@ -1106,7 +1115,7 @@ float4 fs_gather(float4 position : SV_Position) : SV_Target {
         }
     }
 #ifdef RAYS
-    e = withShare(e, open, hash01(uint2(gp), 65 + params.frame));
+    if (!raw) e = withShare(e, open, hash01(uint2(gp), 65 + params.frame));
 #endif
     return float4(e, dist * side);
 }
@@ -1333,7 +1342,7 @@ float4 fs_finish(float4 position : SV_Position) : SV_Target {
     float dist = length(local);
     uint id = ids.Load(int3(px, 0));
     float kind = surfaceClass(id, leaf);
-    float open = leaf || isGrass(id) ? 1 : unfolded(px, local, planeNormal(depth, view, px, local), FOLD_LINES, uint2(position.xy));
+    float open = raw || leaf || isGrass(id) ? 1 : unfolded(px, local, planeNormal(depth, view, px, local), FOLD_LINES, uint2(position.xy));
     float4 light[9];
     float weights[9];
     float4 near = 0;
@@ -1372,6 +1381,11 @@ float4 fs_finish(float4 position : SV_Position) : SV_Target {
         all += w;
     }
     float side = leaf ? -1 : 1;
+    if (raw && all > 0) {
+        int best = 0;
+        for (int k = 1; k < 9; k++) if (weights[k] > weights[best]) best = k;
+        return float4(light[best].rgb, side * dist);
+    }
     // How far they face different ways, and what the light is along the way this pixel's differs from their mean.
     round_mean.rgb /= max(round_mean.w, 1e-6);
     mean /= max(round_mean.w, 1e-6);
@@ -1528,8 +1542,8 @@ float4 fs_gloss(float4 position : SV_Position) : SV_Target {
 #ifdef RAYS
     if (id < VOXEL_BASE && !mirrors(id, local, dist, n, alpha, bend)) return float4(0, 0, 0, -dist);
     // Where it blurs what it shows, every other square of pixels looks, in turns.
-    float4 kept = params.history != 0 && alpha > GLOSS_SPREAD ? pastGloss(local, p, plane) : 0;
-    if (alpha > BLURRY && kept.w > 0.5 && ((gp.x >> 1) + (gp.y >> 1) + int(params.frame)) & 1) return float4(withShare(kept.rgb, past_blur, hash01(uint2(gp), 64 + params.frame)), f16tof32(f32tof16(dist) & ~1u | (past_new ? 1 : 0)));
+    float4 kept = !raw && params.history != 0 && alpha > GLOSS_SPREAD ? pastGloss(local, p, plane) : 0;
+    if (alpha > BLURRY && kept.w > 0.5 && (((gp.x >> 1) + (gp.y >> 1) + int(params.frame)) & 1) != 0) return float4(withShare(kept.rgb, past_blur, hash01(uint2(gp), 64 + params.frame)), f16tof32(f32tof16(dist) & ~1u | (past_new ? 1 : 0)));
 #endif
     float3 t, b;
     basis(n, t, b);
@@ -1543,7 +1557,7 @@ float4 fs_gloss(float4 position : SV_Position) : SV_Target {
     // What has just come into view has no past to steady one ray: more of them, the brightest of which count for less.
     // Out of doors little mirrors the light of a lamp or a window, and one does, as for leaves.
     bool few = open_air || stirs(id);
-    uint many = alpha > GLOSS_SPREAD && kept.w < 0.24 && !few ? 4 : 1;
+    uint many = !raw && alpha > GLOSS_SPREAD && kept.w < 0.24 && !few ? 4 : 1;
     float usual = 0, age;
     if (many > 1) usual = luminance(lookLight(px, p, n, dist, age).rgb) + rooms.shut;
     float3 light = 0;
@@ -1607,6 +1621,7 @@ float4 fs_gloss(float4 position : SV_Position) : SV_Target {
     }
 #endif
 #ifdef RAYS
+    if (raw) return float4(light, dist);
     float blur = glossBlur(alpha * abs(dot(local, n)) / dist, reach, dist, bend, params.gloss_factor / view.proj_px);
     if (params.history == 0) return float4(withShare(light, blur, hash01(uint2(gp), 64 + params.frame)), dist);
 #else
@@ -1672,7 +1687,7 @@ float4 fs_gloss_filter(float4 position : SV_Position) : SV_Target {
     int2 most = int2(glossSize());
     if (any(i < 0) || any(i >= most)) discard;
     float4 center = history.Load(int3(i, 0));
-    if (center.a < 0) return center;
+    if (raw || center.a < 0) return center;
 #ifdef RAYS
     float blur = shareIn(center.rgb), beside = glossBeside(glossShare(blur));
 #else

@@ -30,6 +30,7 @@
 
 const std = @import("std");
 const gpu = @import("../gpu.zig");
+const Shading = @import("shading.zig").Shading;
 const math = @import("../math/math.zig");
 const shared = @import("shared.zig");
 const baked = @import("baked");
@@ -188,9 +189,9 @@ pub fn unsupportedTexture(mesh: baked.Mesh) ?u32 {
 pub const Renderer = struct {
     device: *gpu.Device,
     cull_pipeline: gpu.ComputePipeline,
-    forward_pipeline: gpu.RenderPipeline,
+    forward_pipeline: Shading,
     /// The forward and resolve pipelines under weather (their shaders built with WEATHER), with the same groups.
-    weather_pipelines: struct { forward: gpu.RenderPipeline, resolve: gpu.RenderPipeline },
+    weather_pipelines: struct { forward: Shading, resolve: Shading },
     /// The camera's selection, visibility and resolve under wind (shaders built with WIND), made with the first frame
     /// with wind, so a game without it compiles none; on the same groups but the opaque lists'. The sun's cascades
     /// are drawn still.
@@ -209,7 +210,7 @@ pub const Renderer = struct {
     mesh_visibility: ?[list_count]gpu.RenderPipeline = null,
     mesh_voxel: ?[2]gpu.RenderPipeline = null,
     far_slot_buffers: ?[2 * shared.far_slots]gpu.Buffer = null,
-    resolve_pipeline: gpu.RenderPipeline,
+    resolve_pipeline: Shading,
     tone_pipeline: gpu.RenderPipeline,
     /// The self-test's forward reference for the resolve: back-face culled, then not.
     reference_pipelines: [2]gpu.RenderPipeline,
@@ -403,7 +404,7 @@ pub const Renderer = struct {
     };
 
     /// The resolve's without and with weather.
-    const WindPipelines = struct { select: [3]gpu.ComputePipeline, visibility: [list_count]gpu.RenderPipeline, mesh_visibility: ?[list_count]gpu.RenderPipeline = null, resolve: [2]gpu.RenderPipeline };
+    const WindPipelines = struct { select: [3]gpu.ComputePipeline, visibility: [list_count]gpu.RenderPipeline, mesh_visibility: ?[list_count]gpu.RenderPipeline = null, resolve: [2]Shading };
 
     pub const Targets = struct {
         size: [2]u32,
@@ -442,8 +443,8 @@ pub const Renderer = struct {
         const voxel = try d.createShaderModule(@embedFile("shaders/voxel"));
         // Reversed depth: near is 1, so nearer means greater.
         const depth: gpu.DepthState = .{ .compare = .greater, .write = true };
-        var forward: gpu.RenderPipelineDesc = .{
-            .module = try d.createShaderModule(@embedFile("shaders/mesh")),
+        const forward: gpu.RenderPipelineDesc = .{
+            .module = undefined,
             .vertex_entry = "vs_main",
             .fragment_entry = "fs_main",
             .vertex = .{ .stride = @sizeOf(Vertex), .attributes = &.{
@@ -455,21 +456,6 @@ pub const Renderer = struct {
             .cull_mode = .back,
             .bindings = &([_]gpu.Binding{ .uniform, .storage, .storage } ++ sky_bindings),
         };
-        var resolve: gpu.RenderPipelineDesc = .{
-            .module = try d.createShaderModule(@embedFile("shaders/resolve")),
-            .vertex_entry = "vs_main",
-            .fragment_entry = "fs_main",
-            .color_format = .rgba16_float,
-            // Drawn in the pass that keeps the visibility pass's depth for the forward draws.
-            .depth = .{ .compare = .always, .write = false },
-            .cull_mode = .none,
-            .bindings = &(resolve_bindings ++ sky_bindings),
-        };
-        const forward_pipeline = try d.createRenderPipeline(forward);
-        const resolve_pipeline = try d.createRenderPipeline(resolve);
-        forward.module = try d.createShaderModule(@embedFile("shaders/mesh_weather"));
-        resolve.module = try d.createShaderModule(@embedFile("shaders/resolve_weather"));
-
         var self: Renderer = .{
             .device = d,
             .skin = if (@import("build_options").spreads) try .init(d) else null,
@@ -479,8 +465,8 @@ pub const Renderer = struct {
                 .workgroup_size = workgroup_size,
                 .bindings = &.{ .uniform, .storage, .storage, .storage },
             }),
-            .forward_pipeline = forward_pipeline,
-            .weather_pipelines = .{ .forward = try d.createRenderPipeline(forward), .resolve = try d.createRenderPipeline(resolve) },
+            .forward_pipeline = try .init(d, forward, "mesh"),
+            .weather_pipelines = .{ .forward = try .init(d, forward, "mesh_weather"), .resolve = try .init(d, resolving, "resolve_weather") },
             .select_pipelines = undefined,
             .far_pipeline = try d.createComputePipeline(.{
                 .module = try d.createShaderModule(@embedFile("shaders/far")),
@@ -491,7 +477,7 @@ pub const Renderer = struct {
             .voxel_pipelines = undefined,
             .pyramid_pipelines = undefined,
             .visibility_pipelines = undefined,
-            .resolve_pipeline = resolve_pipeline,
+            .resolve_pipeline = try .init(d, resolving, "resolve"),
             .tone_pipeline = try d.createRenderPipeline(.{
                 .module = try d.createShaderModule(@embedFile("shaders/tone")),
                 .vertex_entry = "vs_main",
@@ -612,6 +598,17 @@ pub const Renderer = struct {
         }
     }
 
+    const resolving: gpu.RenderPipelineDesc = .{
+        .module = undefined,
+        .vertex_entry = "vs_main",
+        .fragment_entry = "fs_main",
+        .color_format = .rgba16_float,
+        // Drawn in the pass that keeps the visibility pass's depth for the forward draws.
+        .depth = .{ .compare = .always, .write = false },
+        .cull_mode = .none,
+        .bindings = &(resolve_bindings ++ sky_bindings),
+    };
+
     /// The wind's pipelines, made with the first frame that has wind, and the stream's groups for them.
     fn windPipelines(self: *Renderer) !*const WindPipelines {
         const d = self.device;
@@ -625,15 +622,7 @@ pub const Renderer = struct {
                 try meshVisibilityPipelines(d, try d.createShaderModule(@embedFile("shaders/visibility_mesh_wind")), mesh_visibility_opaque_bindings + 1, &mv);
                 p.mesh_visibility = mv;
             }
-            for (&p.resolve, [_][]const u8{ @embedFile("shaders/resolve_wind"), @embedFile("shaders/resolve_weather_wind") }) |*r, code| r.* = try d.createRenderPipeline(.{
-                .module = try d.createShaderModule(code),
-                .vertex_entry = "vs_main",
-                .fragment_entry = "fs_main",
-                .color_format = .rgba16_float,
-                .depth = .{ .compare = .always, .write = false },
-                .cull_mode = .none,
-                .bindings = &(resolve_bindings ++ sky_bindings),
-            });
+            p.resolve = .{ try .init(d, resolving, "resolve_wind"), try .init(d, resolving, "resolve_weather_wind") };
             self.wind_pipelines = p;
         }
         const p = &self.wind_pipelines.?;
@@ -1025,7 +1014,7 @@ pub const Renderer = struct {
             .list = list,
             .args = args,
             .cull_group = try d.createBindGroup(self.cull_pipeline, &.{ .{ .buffer = camera }, .{ .buffer = stored }, .{ .buffer = list }, .{ .buffer = args } }),
-            .draw_group = try d.createBindGroup(self.forward_pipeline, &([_]gpu.Resource{ .{ .buffer = camera }, .{ .buffer = stored }, .{ .buffer = list } } ++ self.sky.resources())),
+            .draw_group = try d.createBindGroup(self.forward_pipeline.light, &([_]gpu.Resource{ .{ .buffer = camera }, .{ .buffer = stored }, .{ .buffer = list } } ++ self.sky.resources())),
         });
     }
 
@@ -1075,6 +1064,8 @@ pub const Renderer = struct {
         const stream = self.stream.?;
         const targets = self.targets.?;
         self.pass_count = 0;
+        try self.taa.guide(d, size, !self.reference);
+        const guides = self.taa.guides != null;
 
         const v = view.lod;
         self.wind_now = wind.of(environment, v.eye, v.proj_px, self.wind_fade);
@@ -1213,7 +1204,7 @@ pub const Renderer = struct {
         });
         self.label("visibility 1");
         if (self.terrain) |*t| t.draw(&pass, t.id_pipeline, t.id_group);
-        if (self.pack) |*p| p.draw(&pass, null);
+        if (self.pack) |*p| p.draw(&pass, null, false);
         if (self.canopy) |*c| c.draw(&pass, c.id_pipeline, c.id_group);
         if (grass) |g| g.draw(&pass, g.pipelines().id, g.id_group);
         // Without pass two its lists are empty, or frozen; either way they draw here.
@@ -1270,13 +1261,15 @@ pub const Renderer = struct {
             self.label("panes mirror");
             if (!self.clipmap.mirrorPanes(self, frame, self.pane_group.?.mirrored, self.panes.?.count)) self.panes.?.look(frame, self.pane_group.?);
         }
+        const beside: [3]gpu.ColorTarget = if (self.taa.guides) |g| g.targets() else undefined;
         pass = frame.beginRenderPass(.{
             .color = .{ .texture = targets.scene },
+            .also = if (guides) &beside else &.{},
             .depth = .{ .texture = targets.depth, .load = .load },
         });
         self.label("resolve and forward");
         const weather = self.sky.weather;
-        pass.setPipeline(if (wind_pipelines) |p| p.resolve[@intFromBool(weather)] else if (weather) self.weather_pipelines.resolve else self.resolve_pipeline);
+        pass.setPipeline((if (wind_pipelines) |p| p.resolve[@intFromBool(weather)] else if (weather) self.weather_pipelines.resolve else self.resolve_pipeline).of(guides));
         pass.setBindGroup(targets.resolve_group);
         pass.draw(3, 1);
         if (self.reference and stream.instance_count > 0) {
@@ -1290,16 +1283,16 @@ pub const Renderer = struct {
         for (self.sets.items) |set| {
             const plain = self.meshes.items[set.mesh].plain;
             if (plain.index_count == 0) continue;
-            pass.setPipeline(if (weather) self.weather_pipelines.forward else self.forward_pipeline);
+            pass.setPipeline((if (weather) self.weather_pipelines.forward else self.forward_pipeline).of(guides));
             pass.setBindGroup(set.draw_group);
             pass.setVertexBuffer(plain.vertices);
             pass.setIndexBuffer(plain.indices);
             pass.drawIndexedIndirect(set.args, 0);
         }
-        if (self.terrain) |*t| t.draw(&pass, if (weather) t.weather_pipeline else t.pipeline, t.group);
-        if (self.pack) |*p| p.draw(&pass, weather);
-        if (self.canopy) |*c| c.draw(&pass, if (weather) c.weather_pipeline else c.pipeline, c.group);
-        if (grass) |g| g.draw(&pass, if (weather) g.pipelines().weather_draw else g.pipelines().draw, g.group);
+        if (self.terrain) |*t| t.draw(&pass, (if (weather) t.weather_pipeline else t.pipeline).of(guides), t.group);
+        if (self.pack) |*p| p.draw(&pass, weather, guides);
+        if (self.canopy) |*c| c.draw(&pass, (if (weather) c.weather_pipeline else c.pipeline).of(guides), c.group);
+        if (grass) |g| g.draw(&pass, (if (weather) g.pipelines().weather_draw else g.pipelines().draw).of(guides), g.group);
         pass.end();
 
         if (self.skin) |s| if (self.hasSkin()) {
@@ -1602,7 +1595,7 @@ pub const Renderer = struct {
 
     fn resolveGroup(self: *Renderer, ids: gpu.Texture) !gpu.BindGroup {
         const s = self.stream.?;
-        return self.device.createBindGroup(self.resolve_pipeline, &([_]gpu.Resource{
+        return self.device.createBindGroup(self.resolve_pipeline.light, &([_]gpu.Resource{
             .{ .buffer = self.view_buffer }, .{ .texture = ids },      .{ .buffer = s.instances }, .{ .buffer = s.clusters },
             .{ .buffer = s.draws },          .{ .buffer = s.indices }, .{ .buffer = s.vertices },  .{ .buffer = s.materials },
             .{ .buffer = s.far_list },       .{ .buffer = s.voxels },

@@ -113,6 +113,8 @@ Surfaces and lights take `.last`. To mix two in one game, write one that calls e
 
 The first that runs on the card there is makes the picture. If none does, the engine's own does it and the log says so. `app.setUpscaler("fsr")`, or `--upscaler fsr`, asks for one by name, and `"taa"` for the engine's own. NVIDIA's and AMD's libraries are not in this repository: each folder's README says where to get them, how to build with them and what a game that ships them has to do.
 
+A `rebuild` package that takes the grain out of light by rays itself says so with `.raw = true`, in its `Package` and in its `Step`. While it makes the picture, such light goes into it as the rays find it, hardly shared between frames and not at all between pixels, and `picture.guides` has what each surface scatters and mirrors, which way it faces and how rough it is. A game without one has none of those shaders, textures or passes. Rays are Vulkan's alone; where the engine finds light without them its grain is out of it already.
+
 `between` makes a picture to show between every two drawn ones. The engine has none of its own, so without a package, or where none runs, only drawn pictures are shown. `@import("dlss").frames` is one; `app.setBetween("dlss_frames")` or `--between dlss_frames` asks for one by name, and `"none"` for drawn pictures alone.
 
 - The package gets the finished picture as it is shown, with the frame's depth and motion, the camera, the way between this frame's view and the last one's, and, if the lens bends the picture, a map of how. It writes one more picture of the same size.

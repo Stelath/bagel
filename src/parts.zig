@@ -42,6 +42,8 @@ pub const Package = struct {
     make: ?*const fn (*std.Build, Kit) ?*std.Build.Module = null,
     /// Whether it leaves the light under skin to the renderer (src/render/skin.zig).
     spreads: bool = false,
+    /// As its `Step.raw`: the game then gets the shaders that leave light its grain and draw the guides.
+    raw: bool = false,
 };
 
 /// What becomes of a part when more than one of a game's packages does it. Without a word from the game, the build stops.

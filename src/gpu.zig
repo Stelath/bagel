@@ -369,6 +369,8 @@ pub const RenderPipelineDesc = struct {
     vertex: ?VertexLayout = null,
     /// Null for a depth-only pipeline, drawn in passes with no colour target; its fragment entry returns nothing.
     color_format: ?TextureFormat,
+    /// The formats of `RenderPassDesc.also`.
+    also: []const TextureFormat = &.{},
     /// Null for a pipeline drawn in passes with no depth target.
     depth: ?DepthState = null,
     cull_mode: CullMode,
@@ -403,8 +405,13 @@ pub const LoadOp = enum { clear, load };
 pub const RenderPassDesc = struct {
     /// Null for a depth-only pass, which needs a depth target.
     color: ?ColorTarget = .{},
+    /// What the shader's second colour and those after it go to, at most `max_also` textures as large as `color`'s. Never
+    /// blended. In Vulkan alone, as nothing asks for them elsewhere.
+    also: []const ColorTarget = &.{},
     depth: ?DepthTarget = null,
 };
+
+pub const max_also = 3;
 
 pub const ColorTarget = struct {
     /// Null for the surface image; else a texture made with `render_target`, at one level of one layer.
