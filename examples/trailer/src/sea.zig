@@ -74,7 +74,7 @@ fn barrel(s: *Stage, bright: bool, wave: bagel.WorldSea.Plunge) void {
         .fetch = if (bright) 3000 else 600,
         .swell = 0,
         .plunge = wave,
-        .medium = if (bright) .{ .absorption = .{ 1.7, 0.25, 0.12 }, .scattering = .{ 0.2, 0.9, 0.09 } } else .{ .absorption = .{ 1.6, 0.54, 0.32 }, .scattering = .{ 0.02, 0.09, 0.14 } },
+        .medium = if (bright) .{ .absorption = .{ 1.7, 0.26, 0.12 }, .scattering = .{ 0.2, 0.85, 0.115 } } else .{ .absorption = .{ 1.6, 0.54, 0.32 }, .scattering = .{ 0.02, 0.09, 0.14 } },
     };
     held = &.{};
     arm = null;

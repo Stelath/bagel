@@ -49,15 +49,40 @@ float3 wayInWave(Plunge w, float3 d) {
 /// roll as fast as the one in the table does, this is what goes with the water, and the mark is where in the wave it is.
 float stillAt(Plunge w, float mark, float age) { return w.at.w * (mark - ROLLS * (age - w.way.w)) + dot(w.at.xz, w.way.xy); }
 
+/// Metres that spray has come up `since` ages after it was thrown.
+float risen(float since) {
+    float t = clamp(since, 0, 20);
+    return (0.1 - 0.0043 * t) * t;
+}
+
+/// How far `q` in the wave is, in metres across and up, from where the lip comes down and throws spray up.
+float2 fromLanding(Plunge w, float3 q) { return w.at.w * (q.xy - float2(TOUCH - 0.03, 0.05)); }
+/// Metres round there that hold it.
+static const float SPRAYED = 0.68;
+
 /// Whether the wave stands at `p`, a place on the still sea, in its stead.
 bool takesOver(Plunge w, float3 p) {
     float3 q = inWave(w, p);
     return q.x > 0.3 && q.x < 2 * PI - 0.3 && q.z > 12;
 }
 
+/// Units along the wave between which its lip flies when it is thinner than the cells of the textures are wide: there they lie twice as
+/// close, or its edge would come and go with them, and further apart in the level water past it.
+static const float2 CLOSER = float2(2.85, 4.05);
+static const float2 CLOSER_AT = float2(CLOSER.x / (2 * PI), CLOSER.x / (2 * PI) + (CLOSER.y - CLOSER.x) / PI);
+/// Where along the textures, 0 to 1, `x` units along the wave are, and which are at `u`.
+float cellAcross(float x) {
+    if (x < CLOSER.x) return x / (2 * PI);
+    return x < CLOSER.y ? CLOSER_AT.x + (x - CLOSER.x) / PI : lerp(CLOSER_AT.y, 1, (x - CLOSER.y) / (2 * PI - CLOSER.y));
+}
+float unitsAcross(float u) {
+    if (u < CLOSER_AT.x) return u * 2 * PI;
+    return u < CLOSER_AT.y ? CLOSER.x + (u - CLOSER_AT.x) * PI : lerp(CLOSER.y, 2 * PI, (u - CLOSER_AT.y) / (1 - CLOSER_AT.y));
+}
+
 /// Where `q` is in the texture of the marks, and in that of the shape.
 float3 cellOf(float3 q) {
-    return float3(q.x / (2 * PI), (q.y - LOW) / (TOP - LOW), (q.z + 0.5) / float(CELLS.z));
+    return float3(cellAcross(q.x), (q.y - LOW) / (TOP - LOW), (q.z + 0.5) / float(CELLS.z));
 }
 float3 sliceOf(float3 q) {
     float z = min(q.z, float(FLIES.x)) + float(FINER) * clamp(q.z - float(FLIES.x), 0, float(FLIES.y - FLIES.x)) + max(q.z - float(FLIES.y), 0);

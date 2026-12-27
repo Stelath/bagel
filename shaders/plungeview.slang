@@ -34,9 +34,25 @@ static const float THINS = 0.16;
 float gone(float2 at) {
     float bays = noises(speckle, repeating, float2(at.x / 0.9, 0.5)).x + 0.4 * noises(speckle, repeating, float2(at.x / 0.31, 3.5)).y;
     // Longer away from the edge than along it: fingers, and few islands.
-    at.y *= 0.45;
-    float fringe = 0.6 * noises(speckle, repeating, at / 0.09 + 31.7).y + 0.9 * noises(speckle, repeating, at / 0.032 + 11.3).z + 0.5 * noises(speckle, repeating, at / 0.013 + 73.1).w;
-    return saturate(0.12 + 0.6 * smoothstep(0.35, 1.05, bays) + 0.55 * (fringe - 1));
+    at.y *= 0.6;
+    float fringe = 0.4 * noises(speckle, repeating, at / 0.05 + 31.7).y + 0.9 * noises(speckle, repeating, at / 0.019 + 11.3).z + 0.7 * noises(speckle, repeating, at / 0.008 + 73.1).w;
+    return saturate(0.12 + 0.5 * smoothstep(0.35, 1.05, bays) + 0.7 * (fringe - 1));
+}
+
+/// Metres to the threads and drops that are left where the sheet has gone, at `at` as in `gone` and `off` metres from where its face was.
+float shreds(float2 at, float off) {
+    float to = 1;
+    float many = 0.5 * smoothstep(0.45, 0.7, noises(speckle, repeating, at / 0.16 + 17.9).x);
+    [unroll] for (uint i = 0; i < 2; i++) {
+        float2 size = (i == 0 ? 0.018 : 0.008) * float2(1, 1.8);
+        int2 cell = int2(floor(at / size));
+        float4 luck = speckle.Load(int3((cell + int(i) * int2(59, 83)) & (int(NOISE_SIDE) - 1), 0));
+        if (luck.w > many) continue;
+        float2 by = (frac(at / size) - 0.3 - 0.4 * luck.xy) * size;
+        by.x += 0.8 * (luck.z - 0.5) * by.y;
+        to = min(to, length(float3(by * float2(1, lerp(0.2, 0.9, luck.x)), off)) - size.x * lerp(0.06, 0.24, luck.z * luck.z));
+    }
+    return to;
 }
 
 /// Metres from `p` to the surface of the wave before it tears, less than 0 in the water, and along it from there to the lip's edge.
@@ -60,9 +76,11 @@ float gapAt(float3 p) {
     float d = whole.x;
     float wide = tornBy(w, age);
     if (wide <= 0 || d > 0.1 || whole.y > wide + THINS) return d;
-    float left = whole.y - wide * gone(float2(dot(p.xz, crestWay(w)), whole.y));
+    float2 at = float2(dot(p.xz, crestWay(w)), whole.y);
+    float left = whole.y - wide * gone(at);
     float thin = saturate(1 - left / THINS);
-    return d + smoothstep(57, 70, age) * (0.045 * thin * thin + clamp(-0.35 * left, 0, 0.06));
+    float torn = d + smoothstep(57, 70, age) * (0.045 * thin * thin + clamp(-0.35 * left, 0, 0.06));
+    return left < 0.05 ? min(torn, shreds(at, d)) : torn;
 }
 
 /// Which water is at `p`: x the metres along the still sea to where it once lay, y its mark in the wave.
@@ -168,7 +186,7 @@ float2 freshly(float2 m, float drawn, float pixel) {
 float specks(float2 m, float2x2 lies, float pixel) {
     float sum = 0;
     [unroll] for (uint i = 0; i < 3; i++) {
-        float size = 0.022 * exp2(1.3 * float(i));
+        float size = 0.022 * exp2(0.9 * float(i));
         float2 at = m / size + 37.7 * float(i);
         int2 cell = int2(floor(at));
         float4 chance = speckle.Load(int3((cell + int(i) * int2(71, 29)) & (int(NOISE_SIDE) - 1), 0));
@@ -202,6 +220,7 @@ struct Face {
     float lean; // how far its ripples turn it to the light, about 0
     float in_from; // metres from the lip's edge
     float2 mark; // which water it is
+    float2 lain; // and where that foam lies on it
     float2x2 lies; // metres on the face, along it and along the crest, that a metre of still water along x, and along y, has come to
 };
 
@@ -265,6 +284,14 @@ Face faceAt(float3 p, float pixel) {
     // Where it is pushed together at the lip's foot that foam goes under.
     o.under = smoothstep(2, 4, abs(of_along.x)) * smoothstep(-2, 1, q.z - w.way.w);
     o.old -= 4 * smoothstep(2.5, 5, abs(of_along.x));
+    // What the lip throws forward where it comes down lies there in laces, each where it fell: the marks are pushed together there.
+    float to_foot = w.at.w * (TOUCH - q.x);
+    float splashed = lerp(-3.4, -1.8, smoothstep(0.9, 0.5, to_foot + 0.4 * noises(speckle, repeating, float2(m.y, to_foot) / 0.6 + 6.6).z) * smoothstep(-3, 1, q.z - w.way.w)) - 2 * smoothstep(0.85, 0.6, smooth_n.y);
+    o.lain = m;
+    if (splashed > o.old) {
+        o.old = splashed;
+        o.lain = 2.5 * float2(to_foot, m.y);
+    }
     // The wind drives long ones along the crest, which the wall draws out into ribs from its foot to its lip; others lie all ways, the
     // steeper the more level the water.
     static const float2 COMB = float2(0.22, 1.1);
@@ -282,6 +309,8 @@ Face faceAt(float3 p, float pixel) {
         // A few wide folds, and fine wrinkles that keep to clusters with smooth water between them.
         float crowded = lerp(0.35, 1.3, smoothstep(0.42, 0.68, 0.6 * noises(speckle, repeating, lain / 0.55 + 8.3).y + 0.4 * noises(speckle, repeating, lain / 0.21 + 3.1).z));
         float2 of_fall = (BEATEN * (1.1 * rippled(1.6 * lain, pixel) + crowded * rippled(2 * lain, pixel, 1)) + 11 * film * rippled(3.2 * lain, pixel, 1)) / float2(1, LONG);
+        // The air has crinkled that film all ways.
+        of_fall += 6 * film * smoothstep(0.28, 0.1, left) * rippled(9 * float2(in_from, m.y), pixel, 1);
         by_along = lerp(by_along, dot(of_fall, float2((hemAt(p + e * along) - hemAt(p - e * along)) / (2 * e), dot(along, crest))), fresh);
         by_across = lerp(by_across, dot(of_fall, float2((hemAt(p + e * across) - hemAt(p - e * across)) / (2 * e), dot(across, crest))), fresh);
     }
@@ -338,7 +367,6 @@ float3 within(float3 p, float3 ray, Face face, float pixel, uint steps, uint loo
         float3 on = normalize(IOR * ray + (sqrt(max(k, 0)) - IOR * c) * back.n);
         // What lies behind it below the horizon is more water.
         float kept = lerp(1, lerp(0.6, 0, max(back.torn, back.film)) + 0.4 * fresnelSchlick(saturate(dot(on, back.n)), float3(0.02)).x, smoothstep(-0.6, 0.6, k) * smoothstep(-0.5, 0.3, on.y));
-        float3 more = light / max(1 - exp(-lost * path), 0.1);
         // Bubbles throw light on that comes from anywhere behind, less of it by the lip's edge, and what the wall of the tube
         // glows with. It has gone to and fro in the water between them.
         float3 behind = skyIrradiance(normalize(back.n + float3(0, 0.7, 0))) + (dot(back.n, sky.sun_direction.xyz) > 0 ? 0.5 * dot(back.n, sky.sun_direction.xyz) * sunAt(out_at) : 0);
@@ -347,6 +375,8 @@ float3 within(float3 p, float3 ray, Face face, float pixel, uint steps, uint loo
         float steep = face.lean / max(1 - abs(face.lean), 0.05);
         float wrinkled = 0.3 * steep / sqrt(1 + 0.6 * steep * steep);
         float3 lit = lerp(0.55 * behind + 0.6 * glow, 1.4 * behind + 0.1 * glow, smoothstep(0, 2, face.in_from)) / PI * (1 + wrinkled);
+        // In a sheet that is thinner than its bubbles are apart that way leads along it to them.
+        float3 more = lerp(light / max(1 - exp(-lost * path), 0.1), lerp(lit, behind / PI * (1 + wrinkled), face.film), max(back.torn, back.film) * smoothstep(0.6, 0.2, path));
         light += exp(-lost * path) * lerp(lerp(blurred(on, lerp(0.7, 0.4, face.film)) + 0.1 * face.film * skyIrradiance(float3(0, 1, 0)), more, kept), lit, 1 - exp(-BUBBLES * min(path, DEEP) * back.torn));
         // Wrinkles in a clear film gather what comes through it in lines.
         light *= 1 + 1.6 * face.film * wrinkled;
@@ -399,68 +429,64 @@ float3 sunAt(float3 p) {
     return sky.sun_illuminance.rgb * exp(-(water.absorption.rgb + 0.35 * water.scattering.rgb) * wet) * lerp(0.45, 0.25, saturate(wet / 0.1));
 }
 
-/// Metres that spray has come up `since` ages after it was thrown.
-float risen(float since) {
-    float t = clamp(since, 0, 20);
-    return (0.1 - 0.0043 * t) * t;
+/// Metres into the heap of froth that the lip throws up where it comes down, from `off` metres across and up from there, `since` ages after,
+/// `along` metres of the crest; less than 0 in the air before it. A ridge, higher in some places and steeper towards the tube, of puffs that
+/// have smaller ones on them.
+float heaped(float2 off, float along, float since) {
+    static const float HIGH = 0.62;
+    if (since < -2) return -1;
+    float up = off.y - risen(since);
+    float d = HIGH * (1 - exp(-(since + 2) / 5.5)) * (0.55 + 0.55 * noises(speckle, repeating, float2(along, up) / 0.55).y) - length(off * float2(off.x < 0 ? 1.8 : 0.9, 1));
+    // It begins as single lumps.
+    d -= 0.07 * exp(-(since + 2) / 3);
+    // No puff is as large.
+    if (d < -0.2) return d + 0.15;
+    // Turned, or the noise's tiles would lie in step along the crest.
+    float3 at = float3(0.8 * along + 0.6 * off.x, up + 0.3 * along, 0.8 * off.x - 0.6 * along);
+    d += 0.26 * (billow(at / 0.9) - 0.5) + 0.07 * (billow(at.zxy / 0.17 + 0.37) - 0.5);
+    return abs(d) < 0.03 ? d + 0.03 * (billow(at.yzx / 0.06 + 0.71) - 0.5) : d;
 }
 
-/// How the spray billows at `off`, metres across and up from where the lip came down `since` ages ago, `along` metres of the crest: 0 to 1.
-float billows(float2 off, float along, float since) {
-    float3 at = float3(along, off.x, off.y - risen(since));
-    float n = 0;
-    float share = 0.38;
-    float size = 0.45;
-    [unroll] for (uint i = 0; i < 4; i++) {
-        // As a volume of noise: the mean of what lies in the three planes through it.
-        float3 u = at / size + 5.7 * float(i);
-        n += share / 3 * (noises(speckle, repeating, u.xy).x + noises(speckle, repeating, u.yz + 3.1).y + noises(speckle, repeating, u.zx + 7.9).z);
-        share *= 0.72;
-        size *= 0.42;
-    }
-    return smoothstep(0.25, 0.75, n);
-}
-
-/// How full of it the air is there, 0 to 1. It is thrown up and falls back within a second.
-float spray(float2 off, float since, float billow) {
-    float high = 0.46 * (1 - exp(-(since + 3) / 4));
-    return since < -3 ? 0 : smoothstep(0, 0.26, high * (0.5 + 0.95 * billow) - length(off * float2(0.9, 1)));
-}
-
-/// That spray between the eye and `far` metres along `ray`: rgb its light, a what it leaves of what is behind it.
-float4 sprayed(float3 eye, float3 ray, float far, float pixel, float chance) {
-    static const float WIDE = 0.6; // metres round where the lip comes down that hold it
-    static const float THICK = 13; // of a metre of it, how much light it stops
-    static const uint STEPS = 40;
+/// That heap and the drops about it, between the eye and `far` metres along `ray`: rgb its light, a what it leaves of what is behind it. And
+/// `met`, how far on it hides half of that, or else `far`.
+float4 sprayed(float3 eye, float3 ray, float far, float pixel, float chance, out float met) {
+    // Of a metre of it, how much light it stops: a sixteenth of it is drops of a millimetre (3/2 of that share over their radius).
+    static const float THICK = 90;
+    met = far;
     Plunge w = sea.plunge;
-    float2 middle = float2(TOUCH - 0.03, 0.05);
-    float2 from = w.at.w * (inWave(w, eye).xy - middle);
+    float2 from = fromLanding(w, inWave(w, eye));
     float2 go = w.at.w * wayInWave(w, ray).xy;
     float over = 1 / max(dot(go, go), 1e-6);
     float b = dot(from, go) * over;
-    float in_it = b * b - (dot(from, from) - WIDE * WIDE) * over;
+    float in_it = b * b - (dot(from, from) - SPRAYED * SPRAYED) * over;
     float start = max(-b - sqrt(max(in_it, 0)), 0);
     float end = min(-b + sqrt(max(in_it, 0)), far);
     if (in_it <= 0 || end <= start) return float4(0, 0, 0, 1);
-    float step = min(end - start, 4) / float(STEPS);
-    float3 open = 0.4 / PI * skyIrradiance(float3(0, 1, 0)) + 0.95 * inScattered(water, 100, sky.sun_illuminance.rgb);
+    float3 open = 0.5 / PI * skyIrradiance(float3(0, 1, 0)) + 0.8 * inScattered(water, 100, sky.sun_illuminance.rgb);
     float3 light = 0;
     float left = 1;
-    [loop] for (uint i = 0; i < STEPS && left > 0.02; i++) {
-        float3 p = eye + (start + (float(i) + chance) * step) * ray;
+    float at = start + 0.015 * chance;
+    [loop] for (uint i = 0; i < 56 && left > 0.02 && at < end; i++) {
+        float3 p = eye + at * ray;
         float3 q = inWave(w, p);
-        float2 off = w.at.w * (q.xy - middle);
+        float2 off = fromLanding(w, q);
         float along = dot(p.xz, crestWay(w));
         float since = q.z - w.way.w;
-        if (since < -3) continue;
-        float billow = billows(off, along, since);
-        float full = spray(off, since, billow) * lerp(0.4, 1, billow);
-        if (full <= 0) continue;
-        // Light comes to it from above and through the wall. Much of it has gone to and fro in the cloud, so that no place is dark.
-        float lit = saturate(0.62 + 1.5 * (billow - billows(off + float2(-0.03, 0.045), along, since)) + 0.9 * off.y);
-        float passes = exp(-THICK * full * step);
-        light += left * (1 - passes) * open * lerp(0.4, 1.25, lit);
+        float d = heaped(off, along, since);
+        if (d <= 0) {
+            at += clamp(-0.5 * d, 0.012, 0.08);
+            continue;
+        }
+        static const float STEP = 0.014;
+        // Dense below, with a clear edge against the floor; what is thrown up comes apart, and the curtain shows through.
+        float full = smoothstep(0, lerp(0.02, 0.25, smoothstep(0.04, 0.25, off.y)), d) * exp(-max(off.y - 0.05, 0) / 0.1);
+        // Light comes from above and through the curtain, and is lost on its way through the froth.
+        float before = max(heaped(off + 0.08 * float2(0.33, 0.94), along, since), 0);
+        float passes = exp(-THICK * full * STEP);
+        light += left * (1 - passes) * open * lerp(float3(0.3, 0.5, 0.56), float3(1.05, 1.12, 1.12), exp(-8 * before)) * lerp(0.72, 1.04, billow(float3(along, off.y - risen(since), off.x) / 0.21));
+        if (left > 0.5 && left * passes <= 0.5) met = at;
         left *= passes;
+        at += STEP;
     }
     // Single drops fly further. Each lies in one of the planes across the crest that the sight goes through.
     static const float APART = 0.09;
@@ -479,7 +505,7 @@ float4 sprayed(float3 eye, float3 ray, float far, float pixel, float chance) {
             if (since < -24 || since > 26) continue;
             // Before it comes down they are about the lip's edge and go with it.
             bool falls = since < -2;
-            float2 off = falls ? float2(hemAt(p), gapAt(p)) : w.at.w * (q.xy - middle);
+            float2 off = falls ? float2(hemAt(p), gapAt(p)) : fromLanding(w, q);
             if (falls && (off.x > 0.16 || off.y < 0 || off.y > 0.08)) continue;
             float2 at = (falls ? off : float2(off.x, off.y - risen(since))) / SIDE;
             int2 cell = int2(floor(at));
@@ -540,23 +566,24 @@ Out fs_main(float4 position : SV_Position) {
     float3 foam = 0.36 / PI * skyIrradiance(float3(0, 1, 0)) + 0.85 * inScattered(water, 100, sky.sun_illuminance.rgb);
     static const float3 SEEN = float3(0.2126, 0.7152, 0.0722);
     colour *= lerp(1, min(1, dot(foam, SEEN) / max(dot(colour, SEEN), 1e-6)), face.under);
-    float bubbles = specks(face.mark, face.lies, pixel) * smoothstep(0.5, 0, face.torn) * (1 - f);
+    float bubbles = specks(face.mark, face.lies, pixel) * smoothstep(0.5, 0, face.torn) * (1 - face.film) * (1 - f);
     if (bubbles > 0) colour = lerp(colour, 0.5 / PI * skyIrradiance(normalize(face.still + float3(0, 0.7, 0))) + 1.6 * inScattered(water, 100, sky.sun_illuminance.rgb), bubbles);
     if (face.old > -3.2) {
         // In the ways of the surface it lies on, up out of the water.
         float3 crest = float3(crestWay(w).x, 0, crestWay(w).y);
         float3x3 own = float3x3(normalize(cross(face.still, cross(crest, face.still))), face.still, normalize(cross(crest, face.still)));
         // It goes with the water it lies on.
-        Froth froth = { { face.mark.yx, float2(0), float2(0) }, float3(1, 0, 0), { float2x2(1, 0, 0, 1), float2x2(1, 0, 0, 1), float2x2(1, 0, 0, 1) }, face.old, 9, float2(0), 0, 0, 0, pixel };
+        Froth froth = { { face.lain.yx, float2(0), float2(0) }, float3(1, 0, 0), { float2x2(1, 0, 0, 1), float2x2(1, 0, 0, 1), float2x2(1, 0, 0, 1) }, face.old, 9, float2(0), 0, 0, 0, pixel };
         // The tube is lit by what comes through its water.
-        float3 around = 0.8 * skyIrradiance(normalize(face.still + float3(0, 1, 0))) + 0.5 * PI * inScattered(water, 100, sky.sun_illuminance.rgb);
+        float3 around = 0.6 * skyIrradiance(normalize(face.still + float3(0, 1, 0))) + 0.8 * PI * inScattered(water, 100, sky.sun_illuminance.rgb);
         FrothSeen seen = seeFroth(speckle, repeating, froth, float2(0), float3(0, 1, 0), mul(own, -ray), pixel, mul(own, sky.sun_direction.xyz), sunAt(p + 0.05 * n), around);
         colour = lerp(colour, seen.light, seen.cover);
     }
-    float4 mist = sprayed(eye, ray, s, 1 / view.proj_px, frac(speckle.Load(int3(int2(position.xy) & (int(NOISE_SIDE) - 1), 0)).x + 0.618034 * float(view.frame & 63u)));
+    float met;
+    float4 mist = sprayed(eye, ray, s, 1 / view.proj_px, frac(speckle.Load(int3(int2(position.xy) & (int(NOISE_SIDE) - 1), 0)).x + 0.618034 * float(view.frame & 63u)), met);
     colour = colour * mist.a + mist.rgb;
     Out o;
     o.colour = float4(seenThrough(airTo(p), colour), 1 + 0.5 * water.responsive);
-    o.depth = view.near * length(way) / max(s, 1e-6);
+    o.depth = view.near * length(way) / max(min(s, met), 1e-6);
     return o;
 }

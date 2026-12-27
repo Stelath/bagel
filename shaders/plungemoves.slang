@@ -38,7 +38,14 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
         float3 p = view.eye.xyz + viewWay(view, float2(at.x / view.size.x * 2 - 1, 1 - at.y / view.size.y * 2)) * view.near / d;
         bool by_edge = false;
         float2 here = waterAt(p, 0, true);
-        if (takesOver(w, p) && abs(here.x) < 0.1) {
+        float3 q = inWave(w, p);
+        if (here.x > 0.02 && q.z > w.way.w - 2 && length(fromLanding(w, q)) < SPRAYED) {
+            // Spray in the air: it goes with the wave, rises, and stays where it is along the crest.
+            Plunge before = w;
+            before.at.xz -= w.goes.xy;
+            come.yzw = dot(w.goes.xy, w.way.xy) * float3(w.way.x, 0, w.way.y);
+            come.z += risen(q.z - w.way.w) - risen(inWave(before, p).z - w.way.w);
+        } else if (takesOver(w, p) && abs(here.x) < 0.1) {
             by_edge = here.y < 3.7 && inWave(w, p).z > 58;
             if (!by_edge) here = waterAt(p, 0, false);
             // Back by a quarter of a frame at a time, as a thin sheet falls by more than it is thick from one frame to the next.

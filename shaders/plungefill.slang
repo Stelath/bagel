@@ -25,7 +25,7 @@ float3 between(float3 p[4], float t) {
 [numthreads(256, 1, 1)]
 void cs_main(uint3 id : SV_DispatchThreadID) {
     uint3 c = uint3(id.x % CELLS.x, id.x / CELLS.x % CELLS.y, id.x / (CELLS.x * CELLS.y));
-    float2 q = float2((float(c.x) + 0.5) / float(CELLS.x) * 2 * PI, lerp(LOW, TOP, (float(c.y) + 0.5) / float(CELLS.y)));
+    float2 q = float2(unitsAcross((float(c.x) + 0.5) / float(CELLS.x)), lerp(LOW, TOP, (float(c.y) + 0.5) / float(CELLS.y)));
     float best = 1e9;
     int near = 0;
     float at = 0;
