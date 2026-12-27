@@ -11,6 +11,9 @@ import parcels;
 
 ConstantBuffer<Surf> surf;
 ConstantBuffer<Live> live;
+/// How long a roll takes to grow, in sqrt(height / g): a wave takes most of its air in between a quarter and half a period after it began to
+/// break (Di Giorgio and others 2025, figure 3), which is 1.6 to 3 of them.
+static const float GROWS=2;
 /// Metres of roll that are too thin to fill: light goes through it long before.
 static const float LEAST=0.004;
 #ifdef LIST
@@ -91,14 +94,14 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     LiveCell full=cells[cellAt(crest)], thin=cells[cellAt(foot)];
     float front=clamp(dot(float2(full.qx-thin.qx,full.qz-thin.qz),way)/max(full.h-thin.h,0.03),0,3*sqrt(9.81*max(full.h,0.01)));
     // The water that has gone over lies on the face, from the crest down to a blunt toe. Where a lip was thrown it is there once that has
-    // landed; what spills begins at the crest. It has grown to its full size when it has gone round once.
+    // landed; what spills begins at the crest.
     float2 age=sum.zw;
     Lip lip=lipAt<true>(live,shape,beaten,linearClamp,xz,way,shore.g,0);
     // Its top is level, a little over where it begins, and it goes on over the falling face until its volume is used up: Svendsen's 0.9 H2 for
     // a metre of crest. Spread along the face instead it lay a finger thick on a long low wave, and none was seen.
     float half_=0;
     [unroll] for(int k=-6;k<=6;k++) half_+=stride*saturate(k+from/stride+0.5)*saturate(((k<0 ? behind[-k] : before[k])-0.5*(start+low))/(0.25*max(start-low,0.01))+0.5);
-    float falls=clamp((start-low)/max(2*half_,0.05),0.05,2), holds=ROLLER*saturate(age.y*LIVE_THROW/(4*sqrt(high/9.81)));
+    float falls=clamp((start-low)/max(2*half_,0.05),0.05,2), holds=ROLLER*saturate(age.y*LIVE_THROW/(GROWS*sqrt(high/9.81)));
     float reach=high*(sqrt(OVER*OVER+2*holds*falls)-OVER)/falls, s=from/max(reach,0.02);
     float over=s>=1 ? 0 : age.x*max(start+OVER*high-here,0)*smoothstep(0,0.25,s)*sqrt(1-s*s*s*s)*lerp(1,rolledOver(age.y),lip.much);
     // In lumps, which run with it and come and go. Their size is one for all of the sea, or neighbours would read other noise.
