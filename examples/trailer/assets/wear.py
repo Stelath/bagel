@@ -414,8 +414,10 @@ def race_glove(base, band, third, ink):
 
 
 def arms(name, who, sleeves, back, palm):
-    """The arms alone of `who` (person), as `worn` gives them with `limbs`: that tool sews and settles the cloth and closes the hands, these pictures print it."""
+    """The arms alone of `who` (person), as `worn` gives them with `limbs`: that tool sews and settles the cloth and closes the hands, these pictures print it. NAME_rest is the body between them down to his shoes, for a view that looks down on himself."""
     parts = person(who); bar = np.array([0, 1.035, -0.371]); grip, along = np.array([0.345, -0.312, 1.196]), unit(np.array([0.974, 0.228, 0])); ahead = np.array([0.228, -0.974, 0])
+    trunk_ = parts['jacket']; trunk_ = {**trunk_, 'triangles': trunk_['triangles'][np.abs(trunk_['rest'][trunk_['triangles']].mean(1)[:, 0]) <= 0.17]}; dark = made((0.010, 0.010, 0.011), 'cloth', 0.85)
+    glb.write(f'{OUT}/{name}_rest.glb', [plain(trunk_, dark), plain(parts['trousers'], dark), plain(parts['shoes'], made((0.020, 0.021, 0.024), 'hide', 0.6))])
     for end, s in (('left', 1), ('right', -1)):
         cloth, hand_ = parts['jacket'], parts['gloves']; r = cloth['rest'] * [s, 1, 1]; a, b = around(r, [(0.05, 0.10, 1.43), (0.19, 0.11, 1.37), (0.37, 0.05, 1.21), (0.343, -0.22, 1.206)], (-0.7, 0, 1))
         some = [laid(cloth, sleeves, r[cloth['triangles']].mean(1)[:, 0] > 0.17, np.stack([a if s > 0 else 1 - a, b / SLEEVE[1]], 1))]

@@ -392,7 +392,7 @@ fn evening(s: *Stage) !void {
 fn crowd(s: *Stage) !void {
     for ([_][]const u8{ "stands", "clutter" }) |name| if (!try s.use(name, .ground, place.still)) return;
     // Some of the riders' own vans and trucks near by, and those who watch, by the barriers and in knots about the lot.
-    for ([_]struct { []const u8, f32, f32, f32 }{ .{ "van", 27, -11, 70 }, .{ "car_white", 26, -4, 95 }, .{ "truck_dark", 33, 9, 12 }, .{ "van", 28, 3, 110 }, .{ "car_red", -29, 14, 30 }, .{ "van", -30, 5, 80 }, .{ "car_dark", 31, -17, 60 } }) |v|
+    for ([_]struct { []const u8, f32, f32, f32 }{ .{ "van", 27, -11, 70 }, .{ "car_white", 26, -4, 95 }, .{ "truck_dark", 33, 9, 12 }, .{ "van", 28, 3, 110 }, .{ "car_dark", 31, -17, 60 } }) |v|
         _ = try s.use(v[0], .ground, .{ .position = .{ v[1], 0, v[2] }, .scale = 1, .rotation = turned(v[3], 0, 0) });
     for (0..46) |k| {
         const i: i32 = @intCast(k);
@@ -455,9 +455,9 @@ pub fn rampFoot(s: *Stage) !void {
 }
 
 pub fn rampWide(s: *Stage) !void {
-    try ramps(s, 92, 42);
-    s.environment.exposure += 0.35;
-    s.environment.grade = .{ .white = .{ 0.88, 1, 1.05 }, .saturation = 1.05, .power = @splat(1.12) };
+    try ramps(s, 100, 47);
+    s.environment.exposure -= 0.31;
+    s.environment.grade = .{ .white = .{ 0.88, 1, 1.05 }, .mix = .{ .{ 0.994, 0.120, -0.148 }, .{ -0.077, 1.061, -0.020 }, .{ -0.209, 0.026, 1.124 } }, .saturation = 1.05, .power = @splat(1.12) };
     try crowd(s);
     // Found from the ramps' corners and the horizon in the reel's picture.
     s.keys = &.{ .{ .at = .{ -34, 3.48, 17.1 }, .yaw = 45.6, .pitch = 7.4, .roll = -2.2 }, .{ .frame = 52, .at = .{ -31.45, 3.5, 14.6 }, .yaw = 45.6, .pitch = 7.4, .roll = -2.2 } };
@@ -466,21 +466,22 @@ pub fn rampWide(s: *Stage) !void {
 pub fn rampLeap(s: *Stage) !void {
     try evening(s);
     try crowd(s);
-    // Found from the ramps' corners in the reel's picture, frames 16 to 29 and 48 to 74; its own turn in the air is in the keys.
+    // Found from the ramps' corners in the reel's picture, and in the air from the measure on its crane, the landing and the horizon.
     s.turns = &.{};
-    s.keys = &.{ .{ .at = .{ -0.51, 2.38, 19.7 }, .yaw = -1.2, .pitch = -13, .roll = -4 }, .{ .frame = 4, .at = .{ -0.51, 2.38, 15.4 }, .yaw = -1.2, .pitch = -11, .roll = -5 }, .{ .frame = 9, .at = .{ -0.51, 2.38, 10.0 }, .yaw = -1.2, .pitch = -8, .roll = -8 }, .{ .frame = 16, .at = .{ -0.51, 2.38, 2.47 }, .yaw = -1.2, .pitch = -4.4, .roll = -10.5 }, .{ .frame = 26, .at = .{ -0.92, 5.46, -5.97 }, .yaw = -14, .pitch = 13.1, .roll = -17.4 }, .{ .frame = 29, .at = .{ -0.92, 7.6, -7.3 }, .yaw = -21.5, .pitch = 5.9, .roll = -29.5 }, .{ .frame = 34, .at = .{ -0.95, 11.9, -9.4 }, .yaw = -26, .pitch = -6, .roll = -31 }, .{ .frame = 40, .at = .{ -1.5, 15.9, -11.3 }, .yaw = -32, .pitch = -20, .roll = -31 }, .{ .frame = 48, .at = .{ -2.25, 19.86, -11.55 }, .yaw = -38.8, .pitch = -35.7, .roll = -32 }, .{ .frame = 58, .at = .{ -4.49, 23.69, -11.74 }, .yaw = -51.1, .pitch = -33.7, .roll = -63.8 }, .{ .frame = 74, .at = .{ -7.9, 26.04, -12.07 }, .yaw = -49.1, .pitch = -37, .roll = -100.4 }, .{ .frame = 80, .at = .{ -8.8, 26.6, -12.2 }, .yaw = -49, .pitch = -39, .roll = -112 } };
+    s.keys = &.{ .{ .at = .{ -0.51, 2.38, 19.7 }, .yaw = -1.2, .pitch = -12, .roll = -4 }, .{ .frame = 4, .at = .{ -0.51, 2.38, 15.4 }, .yaw = -1.2, .pitch = -11, .roll = -4 }, .{ .frame = 9, .at = .{ -0.51, 2.38, 10.0 }, .yaw = -1.2, .pitch = -9, .roll = -5 }, .{ .frame = 16, .at = .{ -0.51, 2.38, 2.47 }, .yaw = -1.2, .pitch = -4.4, .roll = -10.5 }, .{ .frame = 26, .at = .{ -0.92, 5.46, -5.97 }, .yaw = -14, .pitch = 13.1, .roll = -17.4 }, .{ .frame = 34, .at = .{ -2.0, 9.8, -8.8 }, .yaw = -31.7, .pitch = 1.1, .roll = -27.9 }, .{ .frame = 40, .at = .{ -2.7, 12.8, -9.7 }, .yaw = -36.7, .pitch = 3.9, .roll = -38.7 }, .{ .frame = 48, .at = .{ -3.4, 15.4, -10.2 }, .yaw = -49.3, .pitch = 1.2, .roll = -60.8 }, .{ .frame = 64, .at = .{ -4.6, 21.2, -11.3 }, .yaw = -60.4, .pitch = -13, .roll = -99.7 }, .{ .frame = 78, .at = .{ -6.2, 25.2, -11 }, .yaw = -68, .pitch = -23.5, .roll = -131.2 } };
     if (!try himself(s)) return;
+    // He looks down on himself in the air.
+    s.movers[7] = try s.addAt(try s.model("night_arms_rest") orelse return, place.still);
     s.move = struct {
         fn move(st: *Stage, t: f32) !void {
-            // Up the ramp a good metre a frame; past its lip the bike turns with him.
-            const lip = 35;
-            const f = @min(t, lip) - 26;
-            const up = 8.6 + if (f < 0) 1.078 * f else f * (1 - 0.012 * f);
-            const bike = climbing(-0.17 - 0.078 * std.math.clamp(t - 16, 0, 10), up, std.math.clamp(3 + 0.8 * f, -5, 3));
+            // Up the ramp a good metre a frame; from its steep part on it turns under him, and its keys are in his own view, from grips, mudguard and gauge.
+            const under_him = [_]camera.Key{ .{ .frame = 26, .at = .{ -0.24, -1.77, -0.92 }, .yaw = 23.1, .pitch = 32.8, .roll = 19.4 }, .{ .frame = 34, .at = .{ 0.95, -1.05, -1.2 }, .yaw = 35, .pitch = 58 }, .{ .frame = 40, .at = .{ 1, -1.1, -1 }, .yaw = 48, .pitch = 53 }, .{ .frame = 48, .at = .{ 1, -1.25, -0.85 }, .yaw = 55, .pitch = 47, .roll = 10 }, .{ .frame = 64, .at = .{ 0.6, -1.33, -0.98 }, .yaw = 54.5, .pitch = 37.5, .roll = 30 }, .{ .frame = 78, .at = .{ 0.54, -1.4, -1.04 }, .yaw = 50, .pitch = 43, .roll = 38 } };
+            const up = 8.6 + 1.078 * (t - 26) - 0.12 * (1 - smooth(9, 16, t));
             const e = st.eye(t);
-            const left = st.eye(@min(t, lip));
-            const since = stage.times(e.turn, math.Quat{ -left.turn[0], -left.turn[1], -left.turn[2], left.turn[3] });
-            try rides(st, .{ .position = e.at + math.rotate(since, @as(V, bike.position) - left.at), .scale = 1, .rotation = stage.times(since, bike.rotation) }, up, 0);
+            const b = camera.eye(&under_him, &.{}, t);
+            const bike: bagel.Instance = if (t < 26) climbing(-0.17 - 0.078 * std.math.clamp(t - 16, 0, 10), up, std.math.clamp(3 + 0.8 * (t - 26), -5, 3)) else .{ .position = e.at + math.rotate(e.turn, b.at), .scale = 1, .rotation = stage.times(e.turn, b.turn) };
+            try rides(st, bike, up, 0);
+            try st.put(st.movers[7], bike);
         }
     }.move;
 }
