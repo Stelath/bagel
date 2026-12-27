@@ -302,13 +302,45 @@ float3 lightMet(float3 from, float past, float3 d, float spread, float3 u, out f
             }
         }
     }
+    float seen;
+    float3 matt = mattLight(hit, from, d, at, u, seen);
+    if (!for_gloss || hit.material == NO_MATERIAL || materials[hit.material].metallic_factor == 0) return matt;
+    Material m = materials[hit.material];
+    float4 mr = texelAt(m.metallic_roughness_texture, 1, roughs0, roughs1, roughs2, roughs3, colour_sampler, hit.uv, hit.wide);
+    float metal = saturate(mr.b * m.metallic_factor), rough = saturate(mr.g * m.roughness_factor);
+    // One surface that mirrors, shown in another: the sun on it, as wide as the first one blurs it and its own bends spread
+    // it, or it would sparkle, and what one ray on meets, which counts as matt.
+    if (metal < 0.05) return matt;
+    float alpha = max(rough * rough, 0.002), broad = min(alpha + spread + 0.5 * hit.bend, 1);
+    float3 l = sky.sun_direction.xyz, middle = normalize(l - d);
+    float n_dot_l = saturate(dot(hit.round, l)), n_dot_v = max(-dot(hit.round, d), 1e-3);
+    float3 mirrored = sunLight(params) * (seen * n_dot_l * distributionGGX(saturate(dot(hit.round, middle)), broad) * visibilitySmithGGX(n_dot_v, n_dot_l, broad));
+    float3 t, b;
+    basis(hit.round, t, b);
+    float2 v = frac(u.zx * float2(61, 67) + 0.371);
+    float s, c;
+    sincos(2 * PI * v.y, s, c);
+    float3 on = reflect(d, normalize(hit.round + broad * sqrt(v.x / (1.1 - v.x)) * (t * c + b * s)));
+    on = normalize(on + max(0.02 - dot(on, hit.n), 0) * hit.n);
+    float3 off = at + 0.002 * hit.n;
+    RayHit next = nearest(w, off, on, 0, RAY_FAR, broad);
+    if (next.t < 0) mirrored += open_air ? farLight(off + RAY_FAR * on, on, 0.1, params.cell.x) : openRadiance(params, on);
+    else if (!next.within) mirrored += mattLight(next, off, on, off + on * next.t, frac(u.yzx * float3(83, 89, 97) + 0.113), seen);
+    return lerp(matt, hit.sent + hit.albedo * mirrored, metal);
+}
+
+/// What the surface a ray along unit `d` from `from` met at `at` sends back as if it were matt; `seen` is the share of the sun it sees.
+float3 mattLight(RayHit hit, float3 from, float3 d, float3 at, float3 u, out float seen) {
+    Kept kept;
     float3 sun = sunLight(params);
     float faces = dot(hit.n, sky.sun_direction.xyz);
     float3 lit = faces > 0 ? faces : -faces * hit.through;
+    seen = 0;
     if (any(lit * sun > 0)) {
-        uint seen = 0;
-        for (uint i = 0; i < sun_rays; i++) seen += sunReaches(at, faces > 0 ? hit.n : -hit.n, frac(u.yz + r2(i))) ? 1 : 0;
-        lit *= seen == 0 ? 0 : float(seen) / float(sun_rays) * (open_air ? 1 : paneLight(kept, at, sky.sun_direction.xyz, RAY_FAR));
+        uint reach = 0;
+        for (uint i = 0; i < sun_rays; i++) reach += sunReaches(at, faces > 0 ? hit.n : -hit.n, frac(u.yz + r2(i))) ? 1 : 0;
+        seen = reach == 0 ? 0 : float(reach) / float(sun_rays) * (open_air ? 1 : paneLight(kept, at, sky.sun_direction.xyz, RAY_FAR));
+        lit *= seen;
     }
     // The uniform is asked though it is always so in the open build: with what follows left out, NVIDIA's compiler makes these
     // rays a third slower.

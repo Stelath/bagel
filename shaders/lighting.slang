@@ -29,20 +29,6 @@ struct Surface {
 /// Below this, GGX's highlight is narrower than a pixel and flickers.
 static const float MIN_ROUGHNESS = 0.045;
 
-float distributionGGX(float n_dot_h, float alpha) {
-    float a2 = alpha * alpha;
-    float d = n_dot_h * n_dot_h * (a2 - 1) + 1;
-    return a2 / (PI * d * d);
-}
-
-/// Smith's height-correlated masking and shadowing for GGX, with the BRDF's 1 / (4 n.l n.v) folded in.
-float visibilitySmithGGX(float n_dot_v, float n_dot_l, float alpha) {
-    float a2 = alpha * alpha;
-    float v = n_dot_l * sqrt(n_dot_v * n_dot_v * (1 - a2) + a2);
-    float l = n_dot_v * sqrt(n_dot_l * n_dot_l * (1 - a2) + a2);
-    return 0.5 / (v + l);
-}
-
 float3 fresnelSchlick(float v_dot_h, float3 f0) {
     float f = pow(1 - v_dot_h, 5);
     return f0 + (1 - f0) * f;

@@ -379,6 +379,21 @@ struct Material {
     float4 vary; // x metres over which the package `varied` moves its textures, 0 for not; y metres of itself the sun shines into where there is `skin`; z 1 for a thin sheet, 2 for hair; w how much less than usual it mirrors
 };
 
+/// GGX's share of facets that face `n_dot_h` off the surface.
+float distributionGGX(float n_dot_h, float alpha) {
+    float a2 = alpha * alpha;
+    float d = n_dot_h * n_dot_h * (a2 - 1) + 1;
+    return a2 / (PI * d * d);
+}
+
+/// Smith's height-correlated masking and shadowing for GGX, with the BRDF's 1 / (4 n.l n.v) folded in.
+float visibilitySmithGGX(float n_dot_v, float n_dot_l, float alpha) {
+    float a2 = alpha * alpha;
+    float v = n_dot_l * sqrt(n_dot_v * n_dot_v * (1 - a2) + a2);
+    float l = n_dot_v * sqrt(n_dot_l * n_dot_l * (1 - a2) + a2);
+    return 0.5 / (v + l);
+}
+
 /// What a leaf lets through for each part it reflects.
 static const float USUALLY_THROUGH = 0.62;
 
