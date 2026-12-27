@@ -41,8 +41,15 @@ pub fn build(b: *std.Build) void {
     }
 
     // Whoever tools/person makes; without its model he is one of `made/`.
-    const model = b.option([]const u8, "model", "The folder with the head model's files, an absolute path (docs/people.md): the rider at the ramp is then one of ours");
-    if (model) |from| meshes.append(b.allocator, rider(b, .{ .cwd_relative = from })) catch @panic("OOM");
+    const model = b.option([]const u8, "model", "The folder with the head model's files, an absolute path (docs/people.md): the rider at the ramp and the surfer are then ours");
+    if (model) |from| {
+        meshes.append(b.allocator, rider(b, .{ .cwd_relative = from })) catch @panic("OOM");
+        for ([_][]const u8{ "surfer", "surfer_arm" }) |name| {
+            var part = bagel.makePerson(b, name, b.path(b.fmt("looks/{s}.zig", .{name})), .{ .cwd_relative = from }, 4096);
+            part.materials = std.mem.concat(b.allocator, bagel.MeshSource.MaterialUse, &.{ part.materials, &.{.{ .material = "trousers", .textures = bagel.makeMaterial(b, b.path("../materials/materials/shell_cloth.zig"), 1024) }} }) catch @panic("OOM");
+            meshes.append(b.allocator, part) catch @panic("OOM");
+        }
+    }
 
     const world = b.createModule(.{ .root_source_file = b.path("tools/world.zig"), .target = b.graph.host, .imports = &.{.{ .name = "world_format", .module = bagel.worldFormatModule(b) }} });
     const made = b.addRunArtifact(b.addExecutable(.{ .name = "world", .root_module = world })).addOutputDirectoryArg("world");

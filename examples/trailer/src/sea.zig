@@ -1,7 +1,9 @@
 //! Shots on the sea, in its waves and under it.
 const std = @import("std");
 const bagel = @import("bagel");
+const math = bagel.math;
 const kit = @import("kit.zig");
+const camera = @import("camera.zig");
 const stage = @import("stage.zig");
 const Stage = stage.Stage;
 const V = stage.V;
@@ -63,26 +65,122 @@ fn barrel(s: *Stage, bright: bool, wave: bagel.WorldSea.Plunge) void {
         .plunge = wave,
         .medium = if (bright) .{ .absorption = .{ 1.5, 0.2, 0.25 }, .scattering = .{ 0.08, 0.4, 0.42 } } else .{ .absorption = .{ 1.6, 0.54, 0.32 }, .scattering = .{ 0.02, 0.09, 0.14 } },
     };
+    held = &.{};
     s.move = struct {
         fn move(st: *Stage, t: f32) !void {
             // Wave and lens go together, also in the frames that a still settles over, in which only the clock would go on.
             st.app.environment.seconds = t / film.rate;
             if (st.app.bench_view != null) st.app.frame_seconds = 0;
+            const e = st.eye(t);
+            for (held) |h| {
+                const k = camera.eye(h.keys, &.{}, t);
+                const turn = stage.times(e.turn, k.turn);
+                try st.put(h.part, .{ .position = e.at + math.rotate(e.turn, k.at) + math.rotate(turn, @as(V, h.on.position)), .scale = 1, .rotation = stage.times(turn, h.on.rotation) });
+            }
         }
     }.move;
 }
 
-/// A surfer's board seen from on it: nose at `nose` in the camera's frame.
-fn board(s: *Stage, nose: V, colour: Colour) !void {
-    var it = s.shape();
-    try it.sheet(24, 48, nose, struct {
-        fn at(n: V, u: f32, v: f32) V {
-            const half = 0.26 * std.math.pow(f32, std.math.clamp(v, 0, 1), 0.62) * (1.2 - 0.3 * v);
-            const a = std.math.tau * u;
-            return n + V{ half * @cos(a), 0.03 * @sin(a) - 0.65 * v, 1.46 * v };
+/// What he sees of himself and his board: where each part is under the lens, frame by frame, x right, y up and -z ahead of it.
+const Held = struct { part: usize, keys: []const stage.Key, on: bagel.Instance = stage.place.still };
+/// The shot's own.
+var held: []const Held = &.{};
+
+/// Metres of a short board's half width, and that its deck rises towards the nose, `t` metres behind that.
+fn halfWide(t: f32) f32 {
+    if (t > 0.95) return 0.235 * (1 - 0.4 * (t - 0.95) * (t - 0.95));
+    const r = 1 - @max(t, 0) / 0.95;
+    return 0.235 * std.math.pow(f32, 1 - r * r, 0.8);
+}
+fn rises(t: f32) f32 {
+    const r = @max(1 - t / 0.8, 0);
+    return 0.1 * (r * r - 1);
+}
+/// Metres that the deck stands over the board's middle, `x` from its middle line. Where he stands wax lies on it in small lumps.
+fn decked(x: f32, t: f32, waxed: bool) f32 {
+    const half = halfWide(t);
+    const out = std.math.clamp(@abs(x) / @max(half, 1e-4), 0, 1);
+    const wax = if (waxed) smooth(0.42, 0.5, t) * (1 - smooth(0.8, 0.95, out)) * (0.0011 * smooth(-0.1, 0.35, stage.noise(x / 0.009, t / 0.009)) + 0.0005 * smooth(0, 0.4, stage.noise(x / 0.0035 + 9, t / 0.0035))) else 0;
+    return rises(t) + 0.03 * @min(1, half / 0.14) * @sqrt(1 - out * out) + wax;
+}
+
+/// A surfer's board, white and without a mark: its nose at the origin, the rest behind that along z.
+fn board(s: *Stage, keys: []const stage.Key) !void {
+    const long = 1.8;
+    var body = s.shape();
+    try body.sheet(220, 700, {}, struct {
+        fn at(_: void, u: f32, v: f32) V {
+            const t = long * std.math.pow(f32, std.math.clamp(v, 0, 1), 1.3);
+            // The upper half of the way round is the deck.
+            const w = std.math.clamp(u, 0, 1);
+            const x = halfWide(t) * @cos(std.math.pi * @min(w / 0.8, 1));
+            if (w <= 0.8) return .{ x, decked(x, t, true), t };
+            const back = (w - 0.8) / 0.2;
+            const under = -halfWide(t) * @cos(std.math.pi * back);
+            return .{ under, rises(t) - 0.03 * @min(1, halfWide(t) / 0.14) * @sin(std.math.pi * back), t };
         }
     }.at);
-    try s.hold(colour, it);
+    const white = try s.solid(.{ 0.62, 0.64, 0.63 }, body);
+    try s.app.setFinish(white, 0, .{ .coat = 0.7, .coat_roughness = 0.12 });
+    var middle = s.shape();
+    try middle.sheet(1, 200, {}, struct {
+        fn at(_: void, u: f32, v: f32) V {
+            const t = 0.02 + (long - 0.04) * v;
+            return .{ 0.0016 * (1 - 2 * u), decked(0, t, false) + 0.0013, t };
+        }
+    }.at);
+    const part = try s.addAt(white, stage.place.still);
+    held = try s.a.dupe(Held, &.{ .{ .part = part, .keys = keys }, .{ .part = try s.add(.{ 0.035, 0.03, 0.025 }, middle), .keys = keys } });
+}
+
+/// The way from the lens to the board's nose and the board's turn, from the film: its nose, and its edges at the picture's foot.
+const bright_board = [_]stage.Key{
+    .{ .frame = 0, .at = .{ 0.0216, -0.176, -1.28 }, .yaw = -3.6, .pitch = 24.0, .roll = -6.0 },
+    .{ .frame = 6, .at = .{ -0.122, -0.228, -1.43 }, .yaw = -5.6, .pitch = 23.2, .roll = -10.5 },
+    .{ .frame = 10, .at = .{ -0.338, -0.219, -1.26 }, .yaw = -2.9, .pitch = 22.8, .roll = -9.2 },
+    .{ .frame = 13, .at = .{ -0.345, -0.26, -0.92 }, .yaw = 5.0, .pitch = 22.2, .roll = 4.7 },
+    .{ .frame = 16, .at = .{ -0.226, -0.299, -0.76 }, .yaw = 13.4, .pitch = 20.9, .roll = 10.2 },
+    .{ .frame = 19, .at = .{ -0.156, -0.359, -0.752 }, .yaw = 19.1, .pitch = 19.7, .roll = 3.5 },
+    .{ .frame = 23, .at = .{ 0.0464, -0.405, -0.792 }, .yaw = 22.0, .pitch = 18.8, .roll = -8.9 },
+    .{ .frame = 27, .at = .{ 0.178, -0.413, -0.797 }, .yaw = 18.9, .pitch = 18.0, .roll = -16.5 },
+    .{ .frame = 31, .at = .{ 0.19, -0.382, -0.754 }, .yaw = 9.9, .pitch = 17.3, .roll = -11.0 },
+    .{ .frame = 35, .at = .{ 0.0681, -0.304, -0.805 }, .yaw = 4.4, .pitch = 15.9, .roll = -5.2 },
+    .{ .frame = 39, .at = .{ -0.247, -0.348, -0.805 }, .yaw = 12.0, .pitch = 13.9, .roll = -1.0 },
+    .{ .frame = 47, .at = .{ -0.086, -0.349, -0.68 }, .yaw = 25.3, .pitch = 14.8, .roll = 6.6 },
+    .{ .frame = 51, .at = .{ 0.0653, -0.334, -0.707 }, .yaw = 27.9, .pitch = 18.3, .roll = 10.3 },
+    .{ .frame = 55, .at = .{ 0.192, -0.278, -0.831 }, .yaw = 22.5, .pitch = 20.9, .roll = 3.9 },
+    .{ .frame = 59, .at = .{ 0.161, -0.272, -0.847 }, .yaw = 15.9, .pitch = 24.6, .roll = -10.1 },
+};
+/// Likewise his left shoulder and the way that arm points.
+const bright_arm = [_]stage.Key{
+    .{ .frame = 5, .at = .{ -0.3, 0.05, 0.35 }, .yaw = -95, .pitch = 5, .roll = 80 },
+    .{ .frame = 10, .at = .{ -0.274, 0.0468, 0.262 }, .yaw = -16.8, .pitch = -5.1, .roll = 80.0 },
+    .{ .frame = 13, .at = .{ -0.366, 0.0325, 0.106 }, .yaw = 11.0, .pitch = -17.9, .roll = 91.4 },
+    .{ .frame = 16, .at = .{ -0.363, 0.0514, 0.0717 }, .yaw = 21.6, .pitch = -26.0, .roll = 103.3 },
+    .{ .frame = 19, .at = .{ -0.357, 0.0652, 0.0664 }, .yaw = 22.3, .pitch = -29.8, .roll = 105.2 },
+    .{ .frame = 23, .at = .{ -0.373, 0.0398, 0.071 }, .yaw = 13.4, .pitch = -27.8, .roll = 91.9 },
+    .{ .frame = 27, .at = .{ -0.358, 0.0308, 0.0848 }, .yaw = -0.8, .pitch = -24.7, .roll = 73.1 },
+    .{ .frame = 31, .at = .{ -0.334, 0.0855, 0.0803 }, .yaw = -15.8, .pitch = -9.4, .roll = 46.5 },
+    .{ .frame = 35, .at = .{ -0.294, 0.133, -0.0396 }, .yaw = -2.3, .pitch = -8.2, .roll = 26.5 },
+    .{ .frame = 39, .at = .{ -0.276, 0.147, -0.138 }, .yaw = 39.7, .pitch = -35.2, .roll = 18.7 },
+    .{ .frame = 43, .at = .{ -0.179, 0.193, -0.189 }, .yaw = 70.4, .pitch = -63.2, .roll = 34.3 },
+    .{ .frame = 47, .at = .{ -0.258, 0.198, -0.0335 }, .yaw = 41.3, .pitch = -60.0, .roll = 72.5 },
+    .{ .frame = 51, .at = .{ -0.35, 0.243, 0.024 }, .yaw = 22.2, .pitch = -46.3, .roll = 102.4 },
+    .{ .frame = 55, .at = .{ -0.356, 0.222, 0.101 }, .yaw = -7.7, .pitch = -22.8, .roll = 100.2 },
+    .{ .frame = 59, .at = .{ -0.32, 0.05, 0.04 }, .yaw = -81.6, .pitch = 15.9, .roll = 70.0 },
+};
+
+/// The surfer whom tools/person makes, where the build has him: his feet on the board and his arm by its shoulder.
+fn wearer(s: *Stage, board_keys: []const stage.Key, arm_keys: []const stage.Key) !void {
+    // He looks along z, with x to his left.
+    const about = turned(180, 0, 0);
+    const ankle = 0.86; // behind the nose
+    const shoulder: V = .{ 0.21, 1.10, -0.02 };
+    var all: std.ArrayList(Held) = .empty;
+    try all.appendSlice(s.a, held);
+    if (try s.model("surfer")) |him| try all.append(s.a, .{ .part = try s.addAt(him, stage.place.still), .keys = board_keys, .on = .{ .position = .{ 0, decked(0, ankle, false), ankle }, .scale = 1, .rotation = about } });
+    if (try s.model("surfer_arm")) |arm| try all.append(s.a, .{ .part = try s.addAt(arm, stage.place.still), .keys = arm_keys, .on = .{ .position = -math.rotate(about, shoulder), .scale = 1, .rotation = about } });
+    held = all.items;
 }
 
 pub fn duskBarrel(s: *Stage) !void {
@@ -115,7 +213,8 @@ pub fn brightBarrel(s: *Stage) !void {
     });
     barrel(s, true, wave);
     s.environment.grade = .{ .white = .{ 1, 0.95, 1.2 }, .slope = @splat(1.2), .power = @splat(1.8) };
-    try board(s, .{ -0.02, -0.28, -1.45 }, .{ 0.2, 0.34, 0.32 });
+    try board(s, &bright_board);
+    try wearer(s, &bright_board, &bright_arm);
 }
 
 const low_sun: bagel.Weather = .{ .cloud_cover = 0.12, .cloud_depth = 6, .cloud_height = 900, .cloud_size = 0.4, .cirrus = 0.3 };
