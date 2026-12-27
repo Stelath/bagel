@@ -241,7 +241,8 @@ pub const Sea = struct {
     pipelines: [2]gpu.RenderPipeline,
     /// The live water's spray, likewise.
     spray_pipelines: [2]gpu.RenderPipeline,
-    grid_pipeline: gpu.RenderPipeline,
+    /// Without white water, and with it, where the lip of a wave is longer.
+    grid_pipelines: [2]gpu.RenderPipeline,
     grid_sampler: gpu.Sampler,
     /// The shorter waves' heights over a tile, drawn every frame.
     bands: gpu.Texture,
@@ -320,6 +321,16 @@ pub const Sea = struct {
             .cull_mode = .none,
             .bindings = &.{.uniform},
         });
+        var grid_pipelines: [2]gpu.RenderPipeline = undefined;
+        inline for (&grid_pipelines, .{ "", "_throws" }) |*p, suffix| p.* = try d.createRenderPipeline(.{
+            .module = try d.createShaderModule(@embedFile("shaders/seagrid" ++ suffix)),
+            .vertex_entry = "vs_main",
+            .fragment_entry = "fs_main",
+            .color_format = .rg16_float,
+            .depth = .{ .compare = .greater, .write = true },
+            .cull_mode = .none,
+            .bindings = &.{ .uniform, .uniform, .texture, .sampler, .uniform, .texture, .texture, .texture },
+        });
         const bands: gpu.TextureDesc = .{ .width = tile_texels, .height = tile_texels, .format = .rgba16_float, .usage = .{ .render_target = true, .sampled = true } };
         return .{
             .bands = try d.createTexture(bands),
@@ -340,15 +351,7 @@ pub const Sea = struct {
             .args = args,
             .pipelines = pipelines,
             .spray_pipelines = spray_pipelines,
-            .grid_pipeline = try d.createRenderPipeline(.{
-                .module = try d.createShaderModule(@embedFile("shaders/seagrid")),
-                .vertex_entry = "vs_main",
-                .fragment_entry = "fs_main",
-                .color_format = .rg16_float,
-                .depth = .{ .compare = .greater, .write = true },
-                .cull_mode = .none,
-                .bindings = &.{ .uniform, .uniform, .texture, .sampler, .uniform, .texture, .texture, .texture },
-            }),
+            .grid_pipelines = grid_pipelines,
             .grid_sampler = try d.createSampler(.{ .mip_filter = .nearest, .address_mode = .clamp_to_edge }),
         };
     }
@@ -377,7 +380,7 @@ pub const Sea = struct {
             .moved = moved,
             .depth = with_sea,
             .spray_group = try d.createBindGroup(self.spray_pipelines[0], &([_]gpu.Resource{ .{ .buffer = view }, .{ .buffer = live.spray }, .{ .texture = with_sea } } ++ sky)),
-            .grid_group = try d.createBindGroup(self.grid_pipeline, &.{ .{ .buffer = view }, .{ .buffer = self.uniform }, .{ .texture = self.shore_map }, .{ .sampler = self.grid_sampler }, .{ .buffer = live.uniform }, .{ .texture = live.shape }, .{ .texture = live.flow }, .{ .texture = live.way } }),
+            .grid_group = try d.createBindGroup(self.grid_pipelines[0], &.{ .{ .buffer = view }, .{ .buffer = self.uniform }, .{ .texture = self.shore_map }, .{ .sampler = self.grid_sampler }, .{ .buffer = live.uniform }, .{ .texture = live.shape }, .{ .texture = live.flow }, .{ .texture = live.way } }),
             .group = try d.createBindGroup(self.pipelines[0], &([_]gpu.Resource{
                 .{ .buffer = view },         .{ .buffer = self.medium },     .{ .buffer = self.uniform }, .{ .texture = scene },           .{ .texture = depth },
                 .{ .texture = grid },        .{ .texture = self.shore_map }, .{ .texture = self.bands },  .{ .texture = self.fine_bands }, .{ .sampler = self.bands_sampler },
@@ -461,7 +464,7 @@ pub const Sea = struct {
         };
         var pass = frame.beginRenderPass(.{ .color = .{ .texture = t.moved, .clear = .{ 0, 0, 0, 0 } }, .depth = .{ .texture = t.grid } });
         if (self.visible) {
-            pass.setPipeline(self.grid_pipeline);
+            pass.setPipeline(self.grid_pipelines[@intFromBool(self.settings.parcels > 0)]);
             pass.setBindGroup(t.grid_group);
             pass.setIndexBuffer(self.indices);
             pass.drawIndexedIndirect(self.args, 0);
