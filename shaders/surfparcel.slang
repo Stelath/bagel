@@ -15,11 +15,13 @@ ConstantBuffer<Live> live;
 StructuredBuffer<LiveCell> cells;
 Texture2D<float4> shape; // shaders/liveshape.slang's
 Texture2D<float4> beaten; // its fs_way's
+Texture2D<float4> speed; // its fs_flow's
 Texture2D<float4> shore_map;
 SamplerState linearClamp;
 RWStructuredBuffer<uint4> crests; // which cell, how much water it throws a second (cubic metres, as a float), how high it stands, how much its roll takes in
 RWStructuredBuffer<Atomic<uint>> tally;
 [format("rgba16f")] WTexture2D<float4> rolls; // r metres the roll stands over the water, g how high the wave is, ba how its front runs along x and z
+[format("rgba16f")] WTexture2D<float4> moves; // rg how what is seen there goes along x and z: the roll, or the water
 
 /// White water that tumbles before a front `high` metres high fills 0.9 high^2 of each metre of crest (Svendsen 1984), most of
 /// it air, and goes round once in about 4 sqrt(high / g): so much a second for each square metre of a front twice as long as high.
@@ -52,7 +54,12 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         if(before<low) { low=before; foot=f; }
     }
     float high=top-low;
-    if(high<0.06) { rolls.Store(c,0); return; }
+    float2 flow=speed.SampleLevel(linearClamp,uvAt(xz),0).rg;
+    if(high<0.06) {
+        rolls.Store(c,0);
+        moves.Store(c,float4(flow,0,0));
+        return;
+    }
     // A front takes in what the water it runs over does not bring.
     LiveCell full=cells[cellAt(crest)], thin=cells[cellAt(foot)];
     float front=clamp(dot(float2(full.qx-thin.qx,full.qz-thin.qz),way)/max(full.h-thin.h,0.03),0,3*sqrt(9.81*max(full.h,0.01)));
@@ -71,6 +78,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     }
     over*=smoothstep(0.06,0.15,high)*lerp(0.6,1.4,lumps);
     rolls.Store(c,float4(over,high,front*way));
+    moves.Store(c,float4(lerp(flow,front*way,smoothstep(0,0.05,over)),0,0));
 
     LiveCell w=cells[id.x];
     // The lip is thrown from the upper half of the face, not from the level behind it, and what splashes up later is less.

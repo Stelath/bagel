@@ -93,9 +93,10 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     // Where there is no more than a lone parcel leaves it hangs together in threads and large drops, which cover less.
     float lone=parcelAt(surf,length(surf.corner.xyz+cell*(float3(c)+0.5)-surf.eye.xyz))/(cell*cell*cell);
     float cover=share*share*share/(share*share+lone*lone+1e-12);
-    // Where parcels lie on all sides they stand for more than there are, and it is closed; thinner where one is wanting.
+    // Where parcels lie on all sides they stand for more than there are, and it is closed froth, a third of it water. Its
+    // surface is as rough as they lie.
     float mean=about(float3(c)+0.5,int(side));
-    cover=max(cover,mean*smoothstep(0.006,0.02,mean)*(0.4+0.6*saturate(share/max(mean,1e-6))));
+    cover=max(cover,0.3*smoothstep(0.004,0.012,mean)*smoothstep(0.012,0.028,0.55*mean+0.45*share));
     pool.Store(poolSlot(brick)*RIMMED+uint3(texel),cover);
 }
 #endif

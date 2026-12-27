@@ -36,12 +36,13 @@ float wet(float3 q) {
 }
 /// What a metre of it dims: drops of one size, 1.5 share / radius; where there is much it is froth, of bubbles a quarter as large.
 float dims(float share) { return 1.5*share/surf.drops.x*lerp(1,4,smoothstep(0.02,0.15,share)); }
-/// What lies within `reach` metres along `way`, looked at closer the nearer it is.
+/// What light goes through within `reach` metres along `way`, looked at closer the nearer it is. In froth it is thrown on
+/// sideways and round, and comes as deep as in water a sixth as full.
 float before(float3 q,float3 way,float reach) {
     float sum=0, from=0;
     [unroll] for(int k=0;k<5;k++) {
         float to=reach*float(1<<k)/16, mid=0.5*(from+to);
-        sum+=(to-from)*dims(wet(q+mid*way/surf.corner.w));
+        sum+=(to-from)*dims(min(wet(q+mid*way/surf.corner.w),0.05));
         from=to;
     }
     return sum;
