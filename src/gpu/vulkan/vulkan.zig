@@ -356,7 +356,8 @@ pub const Device = struct {
             const sdl_exts = sdl.SDL_Vulkan_GetInstanceExtensions(&ext_count) orelse return fail("SDL_Vulkan_GetInstanceExtensions");
             for (sdl_exts[0..ext_count], 0..) |name, i| ext_names[i] = name;
         }
-        var available: [256]vk.VkExtensionProperties = undefined;
+        // NVIDIA's driver lists 291 for one device in 2026; what does not fit would count as missing.
+        var available: [1024]vk.VkExtensionProperties = undefined;
         var available_count: u32 = available.len;
         try check(fns.vkEnumerateInstanceExtensionProperties(null, &available_count, &available));
         // MoltenVK is only listed when the app opts in to portability drivers.
