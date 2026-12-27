@@ -81,8 +81,8 @@ fn about(spin: V, t: f32) math.Quat {
 pub fn orbit(s: *Stage) !void {
     s.turns = &.{};
     s.keys = &.{.{ .pitch = -24.33, .roll = 156.5 }};
-    s.sun(18, 0, .clear);
-    s.environment.exposure = 13.67;
+    s.sun(18, -0.5, .clear);
+    s.environment.exposure = 13.61;
     // Sea haze, and the high haze of a quiet year.
     const air = &s.environment.atmosphere;
     air.* = .measured;
@@ -94,16 +94,16 @@ pub fn orbit(s: *Stage) !void {
     // A print of film: black stays black, what is dark is lifted, and red gives way to green and blue, which turns the air's rim to sky
     // blue and the lit cloud to salmon.
     s.environment.tone_curve = .aces;
-    s.environment.grade = .{ .white = .{ 0.963, 1, 1.154 }, .mix = .{ .{ 1.3, -0.2, -0.1 }, .{ 0, 1, 0 }, .{ 0, 0, 1 } }, .slope = splat(1.09), .offset = .{ 0.004, 0.023, 0.015 }, .power = splat(0.65), .saturation = 0.8 };
+    s.environment.grade = .{ .white = .{ 0.959, 1, 1.166 }, .mix = .{ .{ 1.3, -0.2, -0.1 }, .{ 0, 1, 0 }, .{ 0, 0, 1 } }, .slope = splat(1.084), .offset = .{ 0, 0.012, 0.004 }, .power = splat(0.666), .saturation = 0.8 };
     s.environment.lens.glare = 0;
-    s.environment.lens.vignette = 0.34;
+    s.environment.lens.vignette = 0.35;
     // Soft all over, as through a thick pane.
     s.environment.lens.softness = 3;
     s.environment.lens.corner_softness = 3;
     s.environment.ground_albedo = .{ 0.2, 0.24, 0.3 };
     s.environment.planet = .{
         .altitude = 165_000,
-        .turn = .{ 0.50368, -0.03604, -0.36807, -0.78073 },
+        .turn = .{ 0.51307, -0.03559, -0.37396, -0.77178 },
         .weather = .{ .cloud_cover = 0.72, .cloud_height = 700, .cloud_thickness = 2800, .cloud_depth = 92, .cirrus = 0.02, .cirrus_cover = 0.4, .wind_speed = 5.5 },
         .stillness = 2.6,
     };
@@ -156,8 +156,14 @@ fn porthole(s: *Stage) !void {
     try hull.sheet(24, 1200, @as(*const Stage, s), Edge.wall);
     try hull.sheet(1, 1200, @as(*const Stage, s), Edge.inner);
     try s.hold(.{ 0.01, 0.012, 0.01 }, hull);
+    // What shows through the slit is not the sky but a dim panel behind it.
+    const panel = try s.glowing(.box, 1, .{ 1250, 1050, 1080 }, 2);
+    for ([_]f32{ 0.467, 0.543 }, panel..) |y, part| {
+        s.parts.items[part].with = .camera;
+        s.parts.items[part].from = .{ .position = Edge.at(s, 0.13, y, 0.1), .scale = 0.1, .rotation = turned(0, 0, 0) };
+    }
     const specks = 40;
-    const first = try s.glowing(.box, 0, splat(250), specks);
+    const first = try s.glowing(.box, 0, splat(4000), specks);
     for (first..first + specks, 0..) |part, i| {
         const n: f32 = @floatFromInt(i);
         const x = 0.06 + 0.95 * @mod(n * 0.618, 1);
