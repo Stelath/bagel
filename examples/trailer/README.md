@@ -23,7 +23,7 @@ Space stops and starts the film; the arrows go a shot back or on. `--view N` is 
 | `sculpt.py` | Blocks of rock, snow and dug earth, cut and heaped by hand. The rock and snow of `crack` are drawn by code: give it the folder with `lichen_rock`, `lichen_rock_dark`, `packed_snow` and `settled_snow` as `examples/materials` makes them, for they raise its faces |
 | `laden.py` | The snow on firs and rocks, and lumps to throw. Its `laid` lays snow on any solid volume, thick on what is flat, over edges and down cracks; `sculpt.py` uses it. `laden.py firs` makes small closed firs under snow for whole valleys (`far_fir_a` to `_c`). `test_laden.py` tests it |
 | `lake.py` | A snowed-in lake among dry hills, or with another name a wooded basin under deep snow (`basin`, 40 km east, below the rock gully), from survey heights |
-| `lot.py` | The ramps, the lot they stand on, its crane, stands, cars and clutter |
+| `lot.py` | The ramps, the lot they stand on, the bank of loose earth beside them (`heap`), its crane, stands, cars and clutter. The mat on the ramps is code, `materials/ramp_mat.zig`; near the ground its strands are triangles as well |
 | `earth.py` | Dirt and ochre earth to ride on, the hills about it, weeds in flower, a banner and a tank, and where its plants grow (`earth.bin`), from survey heights |
 | `fjord.py` | A road along the side of a deep valley, a summit, a bay in a wall of rock over a fjord, the land round them, and where the road and its plants are (`fjord.bin`), from survey heights |
 

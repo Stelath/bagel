@@ -64,7 +64,7 @@ pub const all = [_]Shot{
     .{ .name = "pillow_fall", .from = 2990, .fov = 97, .bend = 0.45, .build = snow.pillowFall },
     .{ .name = "rock_gully", .from = 3217, .fov = 74.6, .bend = 0.04, .build = snow.rockGully },
     .{ .name = "ramp_rider", .from = 3361, .fov = 54, .bend = 0.2, .build = dirt.rampRider },
-    .{ .name = "ramp_foot", .from = 3400, .fov = 105, .bend = 0.45, .build = dirt.rampFoot },
+    .{ .name = "ramp_foot", .from = 3400, .fov = 118.9, .bend = 0.494, .build = dirt.rampFoot },
     .{ .name = "ramp_wide", .from = 3434, .fov = 97, .bend = 0.45, .build = dirt.rampWide },
     .{ .name = "road_rider", .from = 3487, .fov = 97, .bend = 0.45, .build = fjord.roadRider },
     .{ .name = "smoke_summit", .from = 3514, .fov = 115, .bend = 0.5, .build = fjord.smokeSummit },

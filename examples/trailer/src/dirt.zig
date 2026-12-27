@@ -316,21 +316,9 @@ fn ramps(s: *Stage, right: f32, up: f32) !void {
     s.environment.grade.white = .{ 1.05, 1, 0.97 };
     s.environment.grade.saturation = 1.5;
     s.environment.grade.power = @splat(1.12);
-    for ([_][]const u8{ "lot", "ramps", "crane", "stands", "clutter" }) |name| if (!try s.use(name, .ground, place.still)) return;
+    for ([_][]const u8{ "lot", "heap", "ramps", "crane" }) |name| if (!try s.use(name, .ground, place.still)) return;
     for (0..2) |m| try s.app.setFinish((try s.model("lot")).?, @intCast(m), .{ .vary = 2.5, .specular = 0.5, .cloth_roughness = 4 });
-    // Rubber takes no shine, and the low sun would lay one on it.
-    for (0..2) |m| try s.app.setFinish((try s.model("ramps")).?, @intCast(m), .{ .specular = 0.35 });
-    // Some of the riders' own vans and trucks near by, and those who watch, by the barriers and in knots about the lot.
-    for ([_]struct { []const u8, f32, f32, f32 }{ .{ "van", 27, -11, 70 }, .{ "car_white", 26, -4, 95 }, .{ "truck_dark", 33, 9, 12 }, .{ "van", 28, 3, 110 }, .{ "car_red", -29, 14, 30 }, .{ "van", -30, 5, 80 }, .{ "car_dark", 31, -17, 60 } }) |v|
-        _ = try s.use(v[0], .ground, .{ .position = .{ v[1], 0, v[2] }, .scale = 1, .rotation = turned(v[3], 0, 0) });
-    for (0..46) |k| {
-        const i: i32 = @intCast(k);
-        const knot: V = ([_]V{ .{ 25.8, 0, -13 }, .{ 25.6, 0, -6 }, .{ -25.6, 0, 6 }, .{ 17, 0, -4.2 }, .{ 25.9, 0, 0 } })[k % 5];
-        const by_wall = k % 5 != 3;
-        const at = knot + V{ (if (by_wall) @as(f32, 0.7) else 1.6) * stage.hash(i, 31), 0, (if (by_wall) @as(f32, 4) else 1.4) * stage.hash(i, 32) };
-        const to: V = V{ 0, 0, 2 } - at;
-        _ = try s.use(([_][]const u8{ "watcher_a", "watcher_b", "watcher_c", "watcher_a", "watcher_b", "watcher_d" })[k % 6], .ground, .{ .position = at, .scale = 1 + 0.06 * stage.hash(i, 33), .rotation = turned(std.math.atan2(to[0], -to[2]) / std.math.rad_per_deg + 28 * stage.hash(i, 34), 0, 0) });
-    }
+    for (0..2) |m| try s.app.setFinish((try s.model("heap")).?, @intCast(m), .{ .vary = 1.5, .specular = 0.4, .cloth_roughness = 4 });
     // Trees and scrub past the cars.
     for (0..150) |k| {
         const i: i32 = @intCast(k);
@@ -338,27 +326,21 @@ fn ramps(s: *Stage, right: f32, up: f32) !void {
         const r = 135 + 28 * stage.hash(i, 2);
         _ = try s.use(if (k % 3 == 0) "tree" else "karoo_l", .ground, .{ .position = .{ r * @cos(a), -0.4, r * @sin(a) }, .scale = if (k % 3 == 0) 0.9 + 0.3 * stage.hash(i, 3) else 1.3 + 0.4 * stage.hash(i, 3), .rotation = turned(180 * stage.hash(i, 4), 0, 0) });
     }
-    // Parked in rows along three sides.
+    // Parked in rows all round.
     const kinds = [_][]const u8{ "car_white", "car_dark", "van", "car_red", "car_white", "truck", "car_dark", "van", "truck_dark" };
-    for (0..390) |k| {
+    for (0..520) |k| {
         const i: i32 = @intCast(k);
         const row: f32 = @floatFromInt(k % 5);
         const along: f32 = @floatFromInt(k / 5);
         const kind = kinds[@intFromFloat(@abs(stage.hash(i, 3)) * 8.99)];
         if (stage.hash(i, 9) > 0.75 or kind[0] == 't' and row < 3) continue;
         const back = k % 2 == 0;
-        const at: V = if (k < 130) .{ -70 + 5.2 * along + stage.hash(i, 5), -0.25, -68 - 7.5 * row } else if (k >= 260) .{ -75 + 5.2 * (along - 52) + stage.hash(i, 5), -0.25, 62 + 7.5 * row } else .{ 64 + 7.5 * row, -0.25, -70 + 5.6 * (along - 26) + stage.hash(i, 5) };
-        _ = try s.use(kind, .ground, .{ .position = at, .scale = 1, .rotation = turned((if (k < 130 or k >= 260) @as(f32, 0) else 90) + (if (back) @as(f32, 180) else 0) + 4 * stage.hash(i, 6), 0, 0) });
+        const at: V = if (k < 130) .{ -70 + 5.2 * along + stage.hash(i, 5), -0.25, -68 - 7.5 * row } else if (k >= 390) .{ -98 - 7.5 * row, -0.25, -100 + 5.6 * (along - 78) + stage.hash(i, 5) } else if (k >= 260) .{ -75 + 5.2 * (along - 52) + stage.hash(i, 5), -0.25, 62 + 7.5 * row } else .{ 64 + 7.5 * row, -0.25, -70 + 5.6 * (along - 26) + stage.hash(i, 5) };
+        _ = try s.use(kind, .ground, .{ .position = at, .scale = 1, .rotation = turned((if (k < 130 or k >= 260 and k < 390) @as(f32, 0) else 90) + (if (back) @as(f32, 180) else 0) + 4 * stage.hash(i, 6), 0, 0) });
     }
 }
 
 /// Along the ramp's curve: `along` metres up it from its foot, `x` from its middle; level before it and straight on after.
-fn onRamp(x: f32, along: f32) bagel.Instance {
-    const a = std.math.clamp(along / 11, 0, 1.2);
-    const past = along - a * 11;
-    return .{ .position = .{ x, 11 * (1 - @cos(a)) + past * @sin(a), -11 * @sin(a) - past * @cos(a) }, .scale = 1, .rotation = turned(0, a / std.math.rad_per_deg, 0) };
-}
-
 /// One who sits on his bike at the foot of the ramp, seen from half a metre before his right hand. All about the bike, which stands at the
 /// origin and faces -z (assets/close.py, man.py and `takeoff` of lot.py).
 pub fn rampRider(s: *Stage) !void {
@@ -392,6 +374,22 @@ pub fn rampRider(s: *Stage) !void {
     }.move;
 }
 
+/// What stands about the lot on its right, and those who watch.
+fn crowd(s: *Stage) !void {
+    for ([_][]const u8{ "stands", "clutter" }) |name| if (!try s.use(name, .ground, place.still)) return;
+    // Some of the riders' own vans and trucks near by, and those who watch, by the barriers and in knots about the lot.
+    for ([_]struct { []const u8, f32, f32, f32 }{ .{ "van", 27, -11, 70 }, .{ "car_white", 26, -4, 95 }, .{ "truck_dark", 33, 9, 12 }, .{ "van", 28, 3, 110 }, .{ "car_red", -29, 14, 30 }, .{ "van", -30, 5, 80 }, .{ "car_dark", 31, -17, 60 } }) |v|
+        _ = try s.use(v[0], .ground, .{ .position = .{ v[1], 0, v[2] }, .scale = 1, .rotation = turned(v[3], 0, 0) });
+    for (0..46) |k| {
+        const i: i32 = @intCast(k);
+        const knot: V = ([_]V{ .{ 25.8, 0, -13 }, .{ 25.6, 0, -6 }, .{ -25.6, 0, 6 }, .{ 17, 0, -4.2 }, .{ 25.9, 0, 0 } })[k % 5];
+        const by_wall = k % 5 != 3;
+        const at = knot + V{ (if (by_wall) @as(f32, 0.7) else 1.6) * stage.hash(i, 31), 0, (if (by_wall) @as(f32, 4) else 1.4) * stage.hash(i, 32) };
+        const to: V = V{ 0, 0, 2 } - at;
+        _ = try s.use(([_][]const u8{ "watcher_a", "watcher_b", "watcher_c", "watcher_a", "watcher_b", "watcher_d" })[k % 6], .ground, .{ .position = at, .scale = 1 + 0.06 * stage.hash(i, 33), .rotation = turned(std.math.atan2(to[0], -to[2]) / std.math.rad_per_deg + 28 * stage.hash(i, 34), 0, 0) });
+    }
+}
+
 /// The head of the one who looks, for his shadow: up the sun's rays from him and out of his sight.
 fn shadowed(s: *Stage, part: usize, bike: bagel.Instance, comptime right: f32, comptime up: f32) !void {
     const r = std.math.rad_per_deg;
@@ -400,26 +398,44 @@ fn shadowed(s: *Stage, part: usize, bike: bagel.Instance, comptime right: f32, c
 }
 
 pub fn rampFoot(s: *Stage) !void {
-    try ramps(s, 165, 24);
-    s.keys = &.{ .{ .at = .{ 0.5, 1.70, 1.0 }, .pitch = -9, .yaw = -4 }, .{ .frame = 33, .at = .{ 0.5, 1.72, 0.8 }, .pitch = -9, .yaw = -4 } };
+    const right = 156;
+    const up = 5.1;
+    try ramps(s, right, up);
+    // The reel's white and its colourist's hand, fitted to sky, paint, earth and mat at once.
+    s.environment.exposure -= 0.66;
+    s.environment.grade = .{ .white = .{ 0.698, 1, 0.874 }, .mix = .{ .{ 0.537, 0.312, 0.151 }, .{ -0.223, 1.046, 0.177 }, .{ -0.244, 0.243, 1.002 } }, .slope = .{ 1.096, 1.15, 1.343 }, .offset = .{ 0.0276, 0.0117, 0 }, .power = @splat(2.087), .saturation = 1.056 };
+    // Such a camera opens the shade and holds the bright part by part.
+    s.environment.eyes = .{ .bright = 0.8, .dark = 0.8, .white = 0 };
+    // As the reel's own camera went, found from its picture.
+    s.turns = &.{};
+    s.keys = &.{ .{ .frame = 0, .at = .{ 1.403, 1.714, 2.420 }, .yaw = -23.29, .pitch = -5.36, .roll = -5.02 }, .{ .frame = 5, .at = .{ 1.212, 1.721, 2.085 }, .yaw = -22.93, .pitch = -3.58, .roll = -4.86 }, .{ .frame = 9, .at = .{ 1.037, 1.720, 1.762 }, .yaw = -22.60, .pitch = -1.82, .roll = -4.68 }, .{ .frame = 13, .at = .{ 0.868, 1.718, 1.467 }, .yaw = -22.17, .pitch = 0.07, .roll = -4.56 }, .{ .frame = 17, .at = .{ 0.712, 1.725, 1.199 }, .yaw = -21.73, .pitch = 2.01, .roll = -4.38 }, .{ .frame = 21, .at = .{ 0.561, 1.722, 0.943 }, .yaw = -21.21, .pitch = 3.99, .roll = -4.23 }, .{ .frame = 25, .at = .{ 0.424, 1.714, 0.702 }, .yaw = -20.81, .pitch = 5.60, .roll = -4.10 }, .{ .frame = 29, .at = .{ 0.297, 1.700, 0.477 }, .yaw = -20.49, .pitch = 6.94, .roll = -4.02 }, .{ .frame = 33, .at = .{ 0.185, 1.686, 0.277 }, .yaw = -20.20, .pitch = 8.20, .roll = -3.91 } };
     if (!try moto.add(s, "night_moto", "night_first", 0)) return;
     s.movers[5] = try s.addAt(try s.model("night_head") orelse return, place.still);
+    // His body only casts its shadow, for the camera is on him: before it are his hands on the bars.
+    for (s.movers[6..8], [_][]const u8{ "night_first_left", "night_first_right" }) |*m, name| m.* = try s.addAt(try worn(s, name) orelse return, place.still);
     s.move = struct {
         fn move(st: *Stage, t: f32) !void {
-            const bike = under(st.eye(t).at, turned(-6, 0, 3));
-            try moto.put(st, 0, bike, 0.2 * t / 33, 0);
-            try shadowed(st, st.movers[5], bike, 165, 24);
+            // He sits well back and looks to his right, up the ramp.
+            const turn = turned(-67, 0, 0);
+            const e = st.eye(t).at;
+            const back = math.rotate(turn, V{ -0.174, 0, 0.239 });
+            const bike: bagel.Instance = .{ .position = .{ e[0] - back[0], 0.01, e[2] - back[2] }, .scale = 1, .rotation = turn };
+            try moto.put(st, 0, bike, 2.4 * t / 33, 0);
+            for (st.movers[4..6]) |m| try shadowed(st, m, bike, right, up);
+            for (st.movers[6..8]) |m| try st.put(m, on(bike, .{ 0, 1.035, -0.371 }, stage.no_turn));
         }
     }.move;
 }
 
 pub fn rampWide(s: *Stage) !void {
     try ramps(s, 70, 46);
+    try crowd(s);
     s.keys = &.{ .{ .at = .{ -23, 2.6, 10 }, .yaw = 34, .pitch = 3 }, .{ .frame = 52, .at = .{ -21.5, 2.6, 9 }, .yaw = 35, .pitch = 3 } };
 }
 
 pub fn rampLeap(s: *Stage) !void {
     try ramps(s, 172, 13);
+    try crowd(s);
     s.keys = &.{ .{ .at = .{ 0.6, 1.6, 13 }, .pitch = 2 }, .{ .frame = 20, .at = .{ 0.6, 1.8, 2 }, .pitch = 8 }, .{ .frame = 30, .at = .{ 0.4, 5.0, -5.6 }, .pitch = 36, .roll = -8 }, .{ .frame = 38, .at = .{ 0.2, 10.5, -10.0 }, .pitch = 22, .yaw = -52, .roll = -52 }, .{ .frame = 48, .at = .{ -0.4, 15, -11.8 }, .pitch = -14, .yaw = -92, .roll = -82 }, .{ .frame = 64, .at = .{ -1.2, 18, -12.2 }, .pitch = -26, .yaw = -102, .roll = -100 }, .{ .frame = 80, .at = .{ -1.8, 19, -12.4 }, .pitch = -34, .yaw = -112, .roll = -122 } };
     // Its own turn in the air is in the keys.
     s.turns = &.{};
@@ -438,6 +454,7 @@ pub fn rampLeap(s: *Stage) !void {
 
 pub fn rampSide(s: *Stage) !void {
     try ramps(s, 150, 16);
+    try crowd(s);
     s.keys = &.{ .{ .at = .{ -5.2, 1.2, 3 }, .yaw = 8, .pitch = 31 }, .{ .frame = 38, .at = .{ -5.3, 1.2, 2.9 }, .yaw = 8, .pitch = 31 } };
     if (!try moto.add(s, "night_moto", "night_leap", 0)) return;
     s.move = struct {
@@ -450,6 +467,7 @@ pub fn rampSide(s: *Stage) !void {
 
 pub fn rampFlip(s: *Stage) !void {
     try ramps(s, 180, 13);
+    try crowd(s);
     // High over the lot, from his bars back at him, the ground he hangs above behind him.
     s.turns = &.{};
     s.keys = &.{ .{ .at = .{ -2, 30, -21 }, .pitch = -66, .yaw = 200, .roll = 14 }, .{ .frame = 57, .at = .{ -3, 28, -23 }, .pitch = -62, .yaw = 204, .roll = 8 } };

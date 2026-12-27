@@ -49,6 +49,7 @@ fn set(target: anytype, path: []const u8, value: f32) !void {
         .@"struct" => |t| inline for (t.field_names) |f| {
             if (std.mem.eql(u8, f, path[0..dot])) return set(&@field(target, f), rest, value);
         } else return error.NoSuchValue,
+        .optional => if (target.*) |*v| try set(v, path, value) else return error.NoSuchValue,
         else => return error.NoSuchValue,
     }
 }

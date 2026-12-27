@@ -22,7 +22,8 @@ pub fn build(b: *std.Build) void {
             var files = dir.iterate();
             while (files.next(io) catch null) |file| if (std.mem.endsWith(u8, file.name, ".glb")) {
                 var mesh: bagel.MeshSource = .{ .name = b.dupe(file.name[0 .. file.name.len - 4]), .source = .{ .cwd_relative = b.pathJoin(&.{ folder, file.name }) } };
-                if (std.mem.eql(u8, mesh.name, "crack")) mesh.materials = ours(b, &.{ "lichen_rock", "lichen_rock_dark", "packed_snow", "settled_snow" });
+                if (std.mem.eql(u8, mesh.name, "crack")) mesh.materials = ours(b, "../materials/materials", &.{ "lichen_rock", "lichen_rock_dark", "packed_snow", "settled_snow" });
+                if (std.mem.eql(u8, mesh.name, "ramps")) mesh.materials = ours(b, "materials", &.{ "ramp_mat", "ramp_mat_raised" });
                 meshes.append(b.allocator, mesh) catch @panic("OOM");
             };
         } else |_| std.debug.print("-Dassets: no {s}, so every shot is plain shapes\n", .{folder});
@@ -67,10 +68,10 @@ pub fn build(b: *std.Build) void {
     b.step("test", "Test the film's camera and sun").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = camera })).step);
 }
 
-/// Materials made from code, by the names assets/sculpt.py gives them.
-fn ours(b: *std.Build, names: []const []const u8) []const bagel.MeshSource.MaterialUse {
+/// Materials made from the code in `folder`, by the names the scripts in assets/ give them.
+fn ours(b: *std.Build, folder: []const u8, names: []const []const u8) []const bagel.MeshSource.MaterialUse {
     const all = b.allocator.alloc(bagel.MeshSource.MaterialUse, names.len) catch @panic("OOM");
-    for (all, names) |*m, name| m.* = .{ .material = name, .textures = bagel.makeMaterial(b, b.path(b.fmt("../materials/materials/{s}.zig", .{name})), 4096) };
+    for (all, names) |*m, name| m.* = .{ .material = name, .textures = bagel.makeMaterial(b, b.path(b.fmt("{s}/{s}.zig", .{ folder, name })), 4096) };
     return all;
 }
 
