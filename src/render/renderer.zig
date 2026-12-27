@@ -1452,12 +1452,12 @@ pub const Renderer = struct {
                 for (0..2) |_| self.label("motion blur");
             }
             if (plumy) from = try self.plume.?.draw(d, frame, self, unjittered, from, targets.depth, weather);
-            if (grainy) from = try self.grains.?.draw(d, frame, self, unjittered, from, targets.depth, size, weather);
+            if (grainy) from = try self.grains.?.draw(d, frame, self, unjittered, from, targets.depth, if (plumy) self.plume.?.seen(size) else null, size, weather);
             if (environment.lens.glare > 0) for (0..try l.spread(d, frame, scene, depth, from)) |_| self.label("glare");
             tone_group = try l.toneGroup(d, self.tone_buffer, from, self.meter.adapted);
         } else if (grainy or plumy) {
             if (plumy) from = try self.plume.?.draw(d, frame, self, unjittered, from, targets.depth, weather);
-            if (grainy) from = try self.grains.?.draw(d, frame, self, unjittered, from, targets.depth, size, weather);
+            if (grainy) from = try self.grains.?.draw(d, frame, self, unjittered, from, targets.depth, if (plumy) self.plume.?.seen(size) else null, size, weather);
             if (self.grain_tone == null or !std.meta.eql(self.grain_tone.?.picture, from)) self.grain_tone = .{ .picture = from, .group = try d.createBindGroup(self.tone_pipeline, &.{ .{ .buffer = self.tone_buffer }, .{ .texture = from }, .{ .buffer = self.meter.adapted } }) };
             tone_group = self.grain_tone.?.group;
         }

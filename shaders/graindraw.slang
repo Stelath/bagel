@@ -10,6 +10,7 @@ import shading;
 import drops;
 import grain;
 import flow;
+import extras;
 
 ConstantBuffer<Flight> flight;
 ConstantBuffer<View> view;
@@ -120,7 +121,7 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
     float3 away = g.at - view.eye.xyz;
     float4 clip = projectRelative(view, away);
     float ahead = clip.w;
-    if (ahead < NEAREST) return;
+    if (ahead < NEAREST || (WIDE_LENS && clip.z < 0)) return; // `throughLens` puts what is straight behind in the middle
     GrainKind k = flight.kinds[kindOf(g)];
     float age = ageOf(g);
     float there = smoothstep(NEAREST, 3 * NEAREST, ahead) * (lies(g) ? saturate(3 * (1 - age / k.look.w)) : saturate(5 * (1 - age / k.look.z)));

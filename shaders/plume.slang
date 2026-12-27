@@ -58,4 +58,4 @@ float plumePhase(Plume p, float c) {
     return lerp(0.08, 0.85 * hgPhase(0.72, c) + 0.15 * hgPhase(-0.2, c), p.colour.w);
 }
 /// How fast what they only bend is lost on its way through, against what goes every way at once.
-float plumeLoses(Plume p) { return 0.8 * (1 - 0.8 * p.colour.w); }
+float plumeLoses(Plume p) { return lerp(0.75, 0.05, p.colour.w); }

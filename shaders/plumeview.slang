@@ -37,13 +37,18 @@ float2 thickAt(float3 p, float pixel) {
     float m = matter.SampleLevel(clamped, plumeUv(plume, p), 0).x;
     float puffed = lerp(torn.x, 0.6 * torn.x + 0.4 * finer.x, fine);
     if (m < 0.01) return float2(0, puffed);
-    // Thin edges are torn into bulges and wisps, a thick core stays whole.
+    // Thin edges are torn into bulges and wisps, a thick core stays whole and has its bulges within.
     float whole = 1 - exp(-m / 4);
-    return float2(m * smoothstep(0, 0.3, whole - plume.clock.z * (1 - puffed)) * 1.3, puffed);
+    return float2(m * smoothstep(0, 0.3, whole - plume.clock.z * (1 - puffed)) * lerp(0.35, 2, smoothstep(0.3, 0.6, puffed)), puffed);
 }
 
+struct Seen {
+    float4 colour : SV_Target; // a: 2 less than the share of the scene that shows through, so under 0 where shaders/grainlay.slang must know of it
+    float depth : SV_Depth; // the scene's, or where half of what is behind is hidden
+};
+
 [shader("fragment")]
-float4 fs_main(float4 position : SV_Position) : SV_Target {
+Seen fs_main(float4 position : SV_Position) {
     float4 c = picture.Load(int3(int2(position.xy), 0));
     View seen = view; // over the depth's pixels
     seen.size = plume.scene.xy;
@@ -57,7 +62,10 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
 
     float2 span = inBox(plume, eye, dir);
     span.y = min(span.y, reach);
-    if (span.y <= span.x) return c;
+    Seen o;
+    o.colour = c;
+    o.depth = d;
+    if (span.y <= span.x) return o;
     float phase = plumePhase(plume, dot(dir, sun));
     float3 up = skyIrradiance(float3(0, 1, 0)), down = max(giAt(eye + dir * min(reach, 4) ), 0) * 0.8;
     float3 light = 0;
@@ -84,15 +92,17 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
                 own += thickAt(there, t * wide).x * (j == 0 ? 0.05 : (j == 1 ? 0.08 : 0.14));
                 coarse += matter.SampleLevel(clamped, plumeUv(plume, there), 0).x * (j == 0 ? 0.05 : (j == 1 ? 0.08 : 0.14));
             }
-            l.deep = max(l.deep + own - coarse, own);
+            l.deep = max(l.deep + 3 * (own - coarse), own);
             float pass = exp(-thick * by);
             float3 around = lerp(down, up, 0.5) / PI * lerp(0.5, 1, l.open);
             // Less gets to the bottom of a crease from all about, which no cell of the light is fine enough to know.
-            float crease = lerp(1 - 0.75 * plume.clock.z, 1, smoothstep(0.25, 0.65, here.y));
-            light += through * (1 - pass) * crease * plume.colour.rgb * (sky.sun_illuminance.rgb * scattered(l, phase, plumeLoses(plume)) + around);
+            float crease = lerp(1 - 0.95 * plume.clock.z, 1.15, smoothstep(0.2, 0.7, here.y));
+            light += through * (1 - pass) * plume.colour.rgb * (crease * sky.sun_illuminance.rgb * scattered(l, phase, plumeLoses(plume)) + sqrt(crease) * around);
+            if (through >= 0.5 && through * pass < 0.5) o.depth = length(way) * view.near / t;
             through *= pass;
         }
         t += by;
     }
-    return float4(c.rgb * through + light, c.a);
+    o.colour = float4(c.rgb * through + light, through - 2);
+    return o;
 }

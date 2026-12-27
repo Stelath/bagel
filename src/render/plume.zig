@@ -115,7 +115,7 @@ pub const Plume = struct {
     light_pipelines: [2]gpu.ComputePipeline,
     light_groups: ?[2][2]gpu.BindGroup = null,
     draw_pipelines: [2]gpu.RenderPipeline,
-    canvas: ?struct { size: [2]u32, picture: gpu.Texture } = null,
+    canvas: ?struct { size: [2]u32, picture: gpu.Texture, depth: gpu.Texture } = null,
     /// Likewise, for one depth.
     draw_groups: [2][2]Groups = @splat(@splat(.{})),
     depth: ?gpu.Texture = null,
@@ -152,7 +152,7 @@ pub const Plume = struct {
         @memcpy(all[own.len..][0..sky_bindings.len], sky_bindings);
         inline for (&light_pipelines, &draw_pipelines, .{ "", "_weather" }) |*l, *v, suffix| {
             l.* = try flow.compute(d, @embedFile("shaders/plumelight" ++ suffix), &.{ .uniform, .texture, .sampler, .image }, sky_bindings);
-            v.* = try d.createRenderPipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/plumeview" ++ suffix)), .vertex_entry = "vs_main", .fragment_entry = "fs_main", .color_format = .rgba16_float, .cull_mode = .none, .bindings = all[0 .. own.len + sky_bindings.len] });
+            v.* = try d.createRenderPipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/plumeview" ++ suffix)), .vertex_entry = "vs_main", .fragment_entry = "fs_main", .color_format = .rgba16_float, .depth = .{ .compare = .always, .write = true }, .cull_mode = .none, .bindings = all[0 .. own.len + sky_bindings.len] });
         }
         var projection: flow.Projection = try .init(d, uniform, next, air, count, "_plume");
         projection.turns = box.turns;
@@ -184,7 +184,7 @@ pub const Plume = struct {
     pub fn deinit(self: *Plume, d: *gpu.Device) void {
         for ([_]gpu.Texture{ self.air, self.next, self.matter[0], self.matter[1], self.lit, self.noise }) |t| d.destroyTexture(t);
         for ([_]gpu.Buffer{ self.uniform, self.view, self.projection.buffer }) |b| d.destroyBuffer(b);
-        if (self.canvas) |c| d.destroyTexture(c.picture);
+        if (self.canvas) |c| for ([_]gpu.Texture{ c.picture, c.depth }) |t| d.destroyTexture(t);
     }
 
     /// Past `max_jets` a frame the rest are left out.
@@ -297,10 +297,10 @@ pub const Plume = struct {
             self.light_groups = groups;
         }
         if (self.canvas) |c| if (!std.meta.eql(c.size, out)) {
-            d.destroyTexture(c.picture);
+            for ([_]gpu.Texture{ c.picture, c.depth }) |t| d.destroyTexture(t);
             self.canvas = null;
         };
-        if (self.canvas == null) self.canvas = .{ .size = out, .picture = try d.createTexture(.{ .width = out[0], .height = out[1], .format = .rgba16_float, .usage = .{ .render_target = true, .sampled = true } }) };
+        if (self.canvas == null) self.canvas = .{ .size = out, .picture = try d.createTexture(.{ .width = out[0], .height = out[1], .format = .rgba16_float, .usage = .{ .render_target = true, .sampled = true } }), .depth = try d.createTexture(.{ .width = out[0], .height = out[1], .format = .depth32_float, .usage = .{ .render_target = true, .sampled = true } }) };
         const w = @intFromBool(weather);
         flow.run(frame, r, "plume light", self.light_pipelines[w], self.light_groups.?[w][self.now], self.box.cells[0] * self.box.cells[1] * self.box.cells[2] / 64);
         if (self.depth == null or !std.meta.eql(self.depth.?, depth)) {
@@ -308,13 +308,19 @@ pub const Plume = struct {
             self.depth = depth;
         }
         const group = try self.draw_groups[w][self.now].get(d, self.draw_pipelines[w], from, &([_]gpu.Resource{ .{ .buffer = self.uniform }, .{ .buffer = self.view }, .{ .texture = depth }, .{ .texture = from }, .{ .texture = self.matter[self.now] }, .{ .texture = self.lit }, .{ .texture = self.noise }, .{ .sampler = self.clamped }, .{ .sampler = self.tiled } } ++ r.sky.resources()));
-        var pass = frame.beginRenderPass(.{ .color = .{ .texture = self.canvas.?.picture } });
+        var pass = frame.beginRenderPass(.{ .color = .{ .texture = self.canvas.?.picture }, .depth = .{ .texture = self.canvas.?.depth } });
         r.label("plume");
         pass.setPipeline(self.draw_pipelines[w]);
         pass.setBindGroup(group);
         pass.draw(3, 1);
         pass.end();
         return self.canvas.?.picture;
+    }
+
+    /// Once drawn, the depth of what shows of the scene, `size` pixels of it, and of the cloud where that hides it.
+    /// shortcut: null at any scale but the picture's own, and grains then show before the cloud; draw it at the scene's size once a game needs both.
+    pub fn seen(self: *const Plume, size: [2]u32) ?gpu.Texture {
+        return if (std.meta.eql(self.canvas.?.size, size)) self.canvas.?.depth else null;
     }
 };
 

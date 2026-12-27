@@ -368,9 +368,10 @@ pub const Grains = struct {
         f.born = 0;
     }
 
-    /// Lays them over `picture`, the frame's at the surface's size, before what `depth` shows of the scene, `size` pixels
-    /// of it. What it returns is good until the next frame.
-    pub fn draw(self: *Grains, d: *gpu.Device, frame: *gpu.Frame, r: *render.Renderer, view: render.View, picture: gpu.Texture, depth: gpu.Texture, size: [2]u32, weather: bool) !gpu.Texture {
+    /// Lays them over `picture`, the frame's at the surface's size, before what `scene` shows, `size` pixels
+    /// of it, or `cloud` where a thick one hides that. What it returns is good until the next frame.
+    pub fn draw(self: *Grains, d: *gpu.Device, frame: *gpu.Frame, r: *render.Renderer, view: render.View, picture: gpu.Texture, scene: gpu.Texture, cloud: ?gpu.Texture, size: [2]u32, weather: bool) !gpu.Texture {
+        const depth = cloud orelse scene;
         const out = d.size();
         const f = &self.flight;
         const now = viewOf(view, out);
@@ -420,7 +421,7 @@ pub const Grains = struct {
         pass.draw(3, 1);
         pass.end();
         for ([_][]const u8{ "grains clear", "grains clear", "grains draw", "grains large", "grains large", "grains lay" }) |name| r.label(name);
-        self.keep(view, out, depth, size);
+        self.keep(view, out, scene, size);
         f.fresh = 0;
         return c.picture;
     }
