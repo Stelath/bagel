@@ -1441,12 +1441,13 @@ static const float GLOSS_BLEND = 1.0 / 10;
 
 #ifdef RAYS
 /// How `alpha` rough the pixel that shows triangle `id` at `local` from the eye is, and which way it faces with its bumps, from
-/// `n`, its depth's; false where it is too rough to mirror (`answer` in shaders/lighting.slang).
-bool mirrors(uint id, float3 local, float dist, inout float3 n, out float alpha) {
+/// `n`, its depth's; false where it is too rough to mirror (`answer` in shaders/lighting.slang). `metal` is how much of it is bare metal,
+/// `curve` one over the radius it bulges towards the eye by.
+bool mirrors(uint id, float3 local, float dist, inout float3 n, out float alpha, out float metal, out float curve) {
     Pair pair = draws[id >> 7];
     Cluster c = clusters[pair.cluster & CLUSTER_MASK];
     Material m = materials[materialIndex(c)];
-    alpha = 0;
+    alpha = metal = curve = 0;
     if (isLeaf(m)) return false;
     Instance i = instances[pair.instance];
     Vertex v[3];
@@ -1462,9 +1463,13 @@ bool mirrors(uint id, float3 local, float dist, inout float3 n, out float alpha)
     float wide = dist / view.proj_px * sqrt(abs(turned) * rsqrt(square));
     float4 mr = texelAt(m.metallic_roughness_texture, 1, roughs0, roughs1, roughs2, roughs3, colour_sampler, uv, wide);
     float rough = saturate(mr.g * m.roughness_factor);
-    if (rough - 0.1 * saturate(mr.b * m.metallic_factor) > 0.45) return false;
+    metal = saturate(mr.b * m.metallic_factor);
+    if (rough - 0.1 * metal > 0.45) return false;
     alpha = max(rough * rough, 0.002);
     float3 smooth = rotate(i.rotation, v[0].normal + x * (v[1].normal - v[0].normal) + y * (v[2].normal - v[0].normal));
+    float3 a_way = v[1].position - v[0].position, b_way = v[2].position - v[0].position;
+    curve = (dot(v[1].normal - v[0].normal, a_way) + dot(v[2].normal - v[0].normal, b_way)) / max((dot(a_way, a_way) + dot(b_way, b_way)) * i.scale, 1e-12);
+    if (dot(smooth, local) > 0) curve = -curve;
     smooth = normalize(dot(smooth, local) > 0 ? -smooth : smooth);
     // Moved by the wind or bent by bones it faces as the picture shows.
     if (dot(smooth, n) > 0.5) n = smooth;
@@ -1509,11 +1514,10 @@ float4 pastGloss(float3 local, float3 p, float3 n) {
 }
 
 #ifdef RAYS
-/// Takes `at` and `image`, from the eye, on the surface of triangle `id` and in the mirror it is, back to where they were in
-/// the last frame if its instance has moved since, and the unit normals `plane` and `n`, by which it mirrors, with them.
-///
-/// shortcut: as in a flat mirror; on a curved one what lies far off trails a little, for which its curvature is wanted.
-void goBack(uint id, inout float3 at, inout float3 image, inout float3 plane, float3 n) {
+/// Takes `at`, from the eye, on the surface of triangle `id` back to where it was in the last frame if its instance has moved
+/// since, and its unit normal `plane` with it. So with `image`, where a flat mirror there of unit normal `n` shows what it
+/// does, which stood still: a mirror that bulges by `curve` shows it that much nearer.
+void goBack(uint id, inout float3 at, inout float3 image, inout float3 plane, float3 n, float curve) {
     uint count = uint(params.last_eye.w);
     if (count == 0 || id >= VOXEL_BASE) return;
     uint k = findMotion(movers, count, draws[id >> 7].instance);
@@ -1524,7 +1528,8 @@ void goBack(uint id, inout float3 at, inout float3 image, inout float3 plane, fl
     at = was.position - view.eye.xyz + rotate(was.rotation, rotate(undo, at - (now.position - view.eye.xyz))) * (was.scale / now.scale);
     plane = rotate(was.rotation, rotate(undo, plane));
     n = rotate(was.rotation, rotate(undo, n));
-    image = shown - 2 * dot(shown - at, n) * n;
+    float high = dot(shown - at, n);
+    image = at + (shown - at - 2 * high * n) / max(1 + 2 * curve * high, 0.25);
 }
 #endif
 
@@ -1555,12 +1560,15 @@ float4 fs_gloss(float4 position : SV_Position) : SV_Target {
     float3 plane = NORMAL(depth, view, px, local);
     float3 n = plane;
 #ifdef RAYS
-    if (id < VOXEL_BASE && !mirrors(id, local, dist, n, alpha)) return float4(0, 0, 0, -dist);
+    float metal = 0, curve = 0;
+    if (id < VOXEL_BASE && !mirrors(id, local, dist, n, alpha, metal, curve)) return float4(0, 0, 0, -dist);
+    // Bare metal shows nothing but what it mirrors, and with it every ray's grain.
+    bool bare = open_air && metal > 0.5 && alpha > GLOSS_SPREAD;
     // Where it blurs what it shows, every other square of pixels looks, in turns.
     float3 stood = local, self = local, faced = plane;
-    if (params.history != 0) goBack(id, stood, self, faced, n);
+    if (params.history != 0) goBack(id, stood, self, faced, n, curve);
     float4 kept = params.history != 0 && alpha > GLOSS_SPREAD ? pastGloss(stood, view.eye.xyz + stood, faced) : 0;
-    if (alpha > BLURRY && kept.w > 0.5 && ((gp.x >> 1) + (gp.y >> 1) + int(params.frame)) & 1) return float4(kept.rgb, f16tof32(f32tof16(dist) & ~1u | (past_new ? 1 : 0)));
+    if (alpha > BLURRY && !bare && kept.w > 0.5 && ((gp.x >> 1) + (gp.y >> 1) + int(params.frame)) & 1) return float4(kept.rgb, f16tof32(f32tof16(dist) & ~1u | (past_new ? 1 : 0)));
 #endif
     float3 t, b;
     basis(n, t, b);
@@ -1574,9 +1582,9 @@ float4 fs_gloss(float4 position : SV_Position) : SV_Target {
     // What has just come into view has no past to steady one ray: more of them, the brightest of which count for less.
     // Out of doors little mirrors the light of a lamp or a window, and one does, as for leaves.
     bool few = open_air || stirs(id);
-    uint many = alpha > GLOSS_SPREAD && kept.w < 0.24 && !few ? 4 : 1;
+    uint many = bare || (alpha > GLOSS_SPREAD && kept.w < 0.24 && !few) ? 4 : 1;
     float usual = 0, age;
-    if (many > 1) usual = luminance(lookLight(px, p, n, dist, age).rgb) + rooms.shut;
+    if (many > 1 && !few) usual = luminance(lookLight(px, p, n, dist, age).rgb) + rooms.shut;
     float3 light = 0;
     float reach = 0, all = 0;
     for_gloss = true;
@@ -1591,7 +1599,7 @@ float4 fs_gloss(float4 position : SV_Position) : SV_Target {
         float own;
         float3 from = rayStart(p, n, dist, r, own);
         float3 one = lightAlong(from, own, r, alpha + params.gloss_factor / view.proj_px, frac(float3(u, u.x + 0.5 + 0.37 * float(i)) * float3(97, 89, 83)), met, facing);
-        float w = many > 1 ? usual / (usual + luminance(one)) : 1;
+        float w = many > 1 && !few ? usual / (usual + luminance(one)) : 1;
         light += w * one;
         reach += w * length(met - p);
         all += w;
@@ -1642,7 +1650,7 @@ float4 fs_gloss(float4 position : SV_Position) : SV_Target {
     // is none kept there; what the place itself showed does then.
     float3 image = local * (1 + reach / dist), at = local;
 #ifdef RAYS
-    goBack(id, at, image, plane, n);
+    goBack(id, at, image, plane, n, curve);
 #endif
     float4 past = pastGloss(image, view.eye.xyz + at, plane);
     if (past.w < 0.24) {
@@ -1656,7 +1664,7 @@ float4 fs_gloss(float4 position : SV_Position) : SV_Target {
     light = lerp(light, past.rgb, (1 - GLOSS_BLEND) * smoothstep(0, 0.24, past.w));
 #ifdef RAYS
     // The last bit of the distance tells `fs_gloss_filter` what has had few rays: it stays set for sixteen frames or so.
-    bool fresh = alpha > GLOSS_SPREAD && !few && (past.w < 0.24 || (past_new && hash01(uint2(gp), 48 + params.frame) > 0.06));
+    bool fresh = bare || alpha > GLOSS_SPREAD && !few && (past.w < 0.24 || (past_new && hash01(uint2(gp), 48 + params.frame) > 0.06));
     return float4(light, f16tof32(f32tof16(dist) & ~1u | (fresh ? 1 : 0)));
 #else
     return float4(light, dist);
@@ -1713,11 +1721,19 @@ float4 fs_gloss_filter(float4 position : SV_Position) : SV_Target {
     float wide = (f32tof16(center.a) & 1) != 0 ? smoothstep(0.05, 0.2, rough) : 0;
     if (wide > 0) {
         float3 about = total * mean;
+        int2 px = min(i * int(params.gloss_factor) + int(params.gloss_factor) / 2, int2(view.size) - 1);
+        float3 at = open_air ? relativeAt(view, px, depth.Load(int3(px, 0))) : 0, n = open_air ? NORMAL(depth, view, px, at) : 0;
         for (int k = 0; k < 24; k++) {
             float r = 9 * sqrt((float(k) + 0.5) / 24), s, c;
             sincos(2.3999632 * float(k) + 6.2831853 * hash01(uint2(i), params.frame), s, c);
-            float4 v = history.Load(int3(clamp(i + int2(round(r * float2(c, s))), int2(0), most - 1), 0));
+            int2 q = clamp(i + int2(round(r * float2(c, s))), int2(0), most - 1);
+            float4 v = history.Load(int3(q, 0));
             float w = 4 * exp(-r * r / 40) * saturate(1 - abs(v.a - center.a) / (0.02 * center.a + 0.01)) * float(f32tof16(v.a) & 1);
+            if (open_air) {
+                // Metal shows another thing round every edge.
+                int2 there = min(q * int(params.gloss_factor) + int(params.gloss_factor) / 2, int2(view.size) - 1);
+                w *= saturate(1.5 - abs(dot(relativeAt(view, there, depth.Load(int3(there, 0))) - at, n)) / (0.0005 * center.a));
+            }
             about += w * v.rgb;
             total += w;
         }
