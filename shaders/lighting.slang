@@ -164,10 +164,10 @@ void wetGround(inout Surface s) {
 #endif
 
 #ifdef WIND
-/// Where the surface shaded stands without wind, which the resolve sets: the sun's cascades and the indirect light are
-/// drawn still, so a swaying leaf looks its light up there and keeps it. What stands still sees them move (shadow.slang).
-/// The grass, which casts into neither, is lit where it is drawn.
+/// Where the surface shaded stands without wind, and where it stood when its shadow map was drawn, which the resolve sets:
+/// what sways looks the sun up there. The grass, which casts no shadow, is lit where it is drawn.
 static float3 wind_rest = 0;
+static float3 wind_stood = 0;
 static bool wind_rested = false;
 #endif
 
@@ -544,12 +544,12 @@ float3 inFold(float open, float3 albedo) {
 /// and within a crown as `crown` says (`crownExposure`). `ground_light` is for grass, which is lit as the ground it stands
 /// on. Past the last shadow cascade, `beyond` is the share of the sun that gets through.
 float3 answer<A : ISurface>(Surface s, float2 uv, float3 v, float gloss, float2 contact, float crown, bool ground_light, float beyond = 1) {
-    // The gather sees the current silhouette. Only the cached shadows use rest positions.
+    // The gather sees the current silhouette. Only the shadow maps are older.
     float3 at = s.position;
     float2 at_uv = uv;
 #ifdef WIND
     if (wind_rested) {
-        at = wind_rest;
+        at = wind_stood;
         at_uv = screenUv(at);
     }
 #endif

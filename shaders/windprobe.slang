@@ -7,9 +7,9 @@ RWStructuredBuffer<float> results; // a whole number of workgroups of them: in t
 static const float STRENGTH = 2; // 20 m/s, as the test's other checks
 static const float STEP = 1.0 / 60;
 
-/// The wind along x, `scroll` metres and `clock` of a round in, as src/render/wind.zig gives it, that fades nowhere.
+/// The wind along x, `scroll` metres and `clock` of a round in, as src/render/wind.zig gives it, with the eye so near that all of it shows.
 Wind windOf(float scroll, float clock) {
-    Wind w = { float4(1, STRENGTH, 0, 1), float4(scroll, 0, frac(clock), 0), float4(0, 0, 0, 1e6) };
+    Wind w = { float4(1, STRENGTH, 0, 0), float4(scroll, 0, frac(clock), 0), float4(0, 0, 0, 1e9) };
     return w;
 }
 

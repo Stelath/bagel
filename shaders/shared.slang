@@ -40,9 +40,9 @@ struct Camera {
 /// The wind as `windAt` and `windOffset` take it, mirrored by `shared.Wind`: all zero for none, as the sun's cascades
 /// and every pass but the wind variants see it. Phases and the gust field's scroll are wrapped on the CPU in 64 bits.
 struct Wind {
-    float4 field; // xz unit direction it blows towards, y strength (1 at 10 m/s), w 1 / the fade's band in metres
+    float4 field; // xz unit direction it blows towards, y strength (1 at 10 m/s)
     float4 drift; // xy the gust field's scroll in metres, wrapped by its tile; z how far into its clock's round, 0 to 1
-    float4 eye; // xyz where the fade is measured from, w the distance past which nothing moves
+    float4 eye; // xyz the eye, w how many pixels a metre spans a metre from it
 };
 
 /// The frame's view, for the baked geometry stream, its passes and the resolve.
@@ -148,6 +148,7 @@ struct FarLevel {
     uint count;
     float size; // the mesh's `BakedMesh.size` and `switch_px`
     float switch_px;
+    float4 wind; // the mesh's `BakedMesh.wind`
 };
 
 /// Voxel draws per pass: two per far level, outside the band and in it, at most this many far levels.
@@ -157,15 +158,15 @@ static const uint FAR_SLOTS = 512;
 static const uint FAR_HEADER = 4 * FAR_SLOTS;
 /// The voxel buffer: a `FarLevel` per far level, then from here the voxel records of every level, then their
 /// positions, four to a word, from `View.far_positions`.
-static const uint FAR_RECORDS = 3 * (FAR_SLOTS / 2);
+static const uint FAR_RECORDS = 4 * (FAR_SLOTS / 2);
 
 FarLevel farLevel(StructuredBuffer<uint4> voxels, uint i) {
-    uint4 c = voxels[3 * i + 2];
-    FarLevel l = { asfloat(voxels[3 * i]), asfloat(voxels[3 * i + 1]), c.x, c.y, asfloat(c.z), asfloat(c.w) };
+    uint4 c = voxels[4 * i + 2];
+    FarLevel l = { asfloat(voxels[4 * i]), asfloat(voxels[4 * i + 1]), c.x, c.y, asfloat(c.z), asfloat(c.w), asfloat(voxels[4 * i + 3]) };
     return l;
 }
 
-/// World space, the centre of the voxel at `position` (x | y << 10 | z << 20) of level `l` of `inst`.
+/// World space, the centre of the voxel at `position` (x | y << 10 | z << 20) of level `l` of `inst`, without wind.
 float3 voxelCentre(FarLevel l, Instance inst, uint position) {
     float3 local = l.origin.xyz + (float3(position & 1023, (position >> 10) & 1023, position >> 20) + 0.5) * l.origin.w;
     return inst.position + rotate(inst.rotation, local) * inst.scale;
@@ -580,7 +581,8 @@ static const float TILT_BRANCH = BRANCH * 1.5 * (2 / BRANCH_REACH + 1.21);
 
 /// The wind at one instance, which every point of it shares.
 struct WindAt {
-    float s; // strength, faded by the instance's distance from `Wind.eye`; 0 moves nothing
+    float s; // strength; 0 moves nothing
+    float shows; // pixels that what moves by a metre at strength 1 goes on the screen
     float2 lean; // xz, the bend's direction and size over `bendAt`: gusting along the wind, swaying across it
     float bob; // the branches' and leaves' gust
     float detail; // `windDetail`: how much twigs and leaves move by themselves
@@ -602,23 +604,25 @@ float share(uint x, uint at) {
     return float((x >> at) & 4095u) / 4096.0;
 }
 
-/// The wind's strength at an instance whose base is at `base`, faded by its distance from `Wind.eye`; 0 moves nothing,
-/// so callers test it before the rest of `windAt`.
-float windStrength(Wind w, float3 base) {
-    return w.field.y * saturate((w.eye.w - length(base - w.eye.xyz)) * w.field.w);
-}
-
 /// How much of a plant `away` metres off is large enough on the screen to sway by itself: 1 near by, 0 where a leaf's or a
 /// twig's sway comes to about a pixel, which would only flicker. From there on boughs and crowns alone move. Mirrored by
 /// shaders/visibility_mesh.metal.
 float windDetail(Wind w, float away) {
-    return 1 - smoothstep(0.02, 0.08, away / max(w.eye.w, 1.0));
+    return 1 - smoothstep(0.00257, 0.01026, away / max(w.eye.w, 1.0));
+}
+
+/// The share of a swing of `metres` at strength 1 that is drawn: all of one that goes three pixels, none of one within a
+/// pixel, which would flicker. The bend of the whole goes on as far as one sees.
+float shown(WindAt a, float metres) {
+    return smoothstep(1, 3, metres * a.shows);
 }
 
 WindAt windAt(Wind w, float3 base) {
     WindAt a;
-    a.s = windStrength(w, base);
-    a.detail = windDetail(w, length(base - w.eye.xyz));
+    float away = length(base - w.eye.xyz);
+    a.s = w.field.y;
+    a.shows = w.field.y * w.eye.w / max(away, 1);
+    a.detail = windDetail(w, away);
     a.base = base.xz;
     a.seed = windHash(asuint(base.x) ^ asuint(base.z) * 0x85ebca6bu);
     float2 at = base.xz - w.drift.xy;
@@ -741,6 +745,7 @@ WindJoint windJoint(Wind w, WindAt a, float4 r, float4 rotation, float scale, Fe
         j.bough = float4(rotate(rotation, f.bough.xyz) * scale, 1 / (long * long));
         j.waves = float3(0.65 * swung(w, beat, seed) + 0.35 * swung(w, 0.41 * beat, more), swung(w, 1.09 * beat, seed ^ more), swung(w, 0.8 * beat, windHash(more)));
         j.heave = r.y * BRANCH * LIMB_GIVES[f.classes.y];
+        j.heave *= shown(a, j.heave);
     }
     if (a.detail <= 0) return j;
     uint twig = windHash(f.seeds.y ^ a.seed);
@@ -769,11 +774,16 @@ float3 windOffset(Wind w, WindAt a, float4 r, float4 rotation, float scale, floa
     return windOffsetAt(w, a, r, windJoint(w, a, r, rotation, scale, f), rotate(rotation, position) * scale);
 }
 
+/// The bend's part of `windOffset`, `h` metres above the base of what answers it by `bends`: all of it for far voxels.
+float3 windBend(WindAt a, float bends, float h) {
+    float bend = given(bends * a.s * bendAt(h), h);
+    return float3(a.lean.x * bend, -dropAt(bend * length(a.lean), h), a.lean.y * bend);
+}
+
 /// `windOffset` at `m`, metres from the instance's base along the world's axes.
 float3 windOffsetAt(Wind w, WindAt a, float4 r, WindJoint j, float3 m) {
     float h = max(m.y, 0.0);
-    float bend = given(r.x * a.s * bendAt(h), h);
-    float3 o = float3(a.lean.x * bend, -dropAt(bend * length(a.lean), h), a.lean.y * bend);
+    float3 o = windBend(a, r.x, h);
     // Puffs a few metres long pass through the crown with the wind: two waves, whole on the gusts' tile as `drift` is.
     float2 puff = (a.base + m.xz - w.drift.xy) / (GUST_CELL * GUST_PERIOD);
     float eddy = 0.5 + 0.25 * (sin(2 * PI * frac(dot(puff, float2(331, 190)))) + sin(2 * PI * frac(dot(puff, float2(-157, 283)))));
@@ -806,9 +816,15 @@ float3 windOffsetAt(Wind w, WindAt a, float4 r, WindJoint j, float3 m) {
     float3 arm = tip - float3(0, max(0.0, m.y - 0.35 * reach), 0);
     float3 wave = sin(a.modes + float3(dot(m, float3(0.55, 0.40, -0.35)), dot(m, float3(-0.50, 0.30, 0.65)), dot(m, float3(0.25, 0.60, 0.30))));
     float3 spin = across * (0.30 + 0.50 * wave.x) + float3(m.z, 0, -m.x) * (0.50 * wave.y / max(reach, 1.0)) + float3(0, 0.45 * wave.z, 0);
-    spin *= r.y * BRANCH * strength * saturate(reach / BRANCH_REACH) / max(length(arm), 3.5);
+    spin *= r.y * BRANCH * shown(a, r.y * BRANCH) * strength * saturate(reach / BRANCH_REACH) / max(length(arm), 3.5);
     float3 moved = cross(spin, arm);
     return o + (tip - m) + moved + 0.5 * cross(spin, moved);
+}
+
+/// `voxelCentre` in the wind `w`.
+float3 voxelIn(Wind w, FarLevel l, Instance inst, uint position) {
+    float3 p = voxelCentre(l, inst, position);
+    return w.field.y > 0 ? p + windBend(windAt(w, inst.position), l.wind.x, max(p.y - inst.position.y, 0)) : p;
 }
 
 /// The most `windOffset` moves any point of an instance at most `top` metres up its mesh's axes, for its sphere, of a
@@ -816,7 +832,9 @@ float3 windOffsetAt(Wind w, WindAt a, float4 r, WindJoint j, float3 m) {
 float windReach(float s, float4 mw, float top) {
     float most = s * (mw.x + mw.y) * LEAN_MOST;
     float peak = clamp(top, 0, 2 * GUST_HEIGHT);
-    return most * bendAt(max(top, 0)) + dropAt(most * bendAt(peak), peak) + s * (mw.z * BRANCH_MOST + mw.w * FLUTTER_MOST);
+    // What is limp goes no further than `given` lets it.
+    float ends = LEAN_MOST * given(s * (mw.x + mw.y) * bendAt(max(top, 0)), max(top, 0));
+    return min(most * bendAt(max(top, 0)), ends) + min(dropAt(most * bendAt(peak), peak), 0.5 * ends * ends) + s * (mw.z * BRANCH_MOST + mw.w * FLUTTER_MOST);
 }
 
 /// How often a second the fastest point goes the way it can be moved, at a response of 1: its bend's `bendAt`, its boughs'
@@ -836,13 +854,14 @@ float windSpeed(float s, float4 r, float h) {
 float4 windSphere(WindAt a, float4 mw, float3 c, float r, float3 world) {
     float l = length(a.lean);
     float h = max(c.y, 0);
-    float bend = given(mw.x * a.s * bendAt(h), h);
-    float3 moved = float3(a.lean.x * bend, -dropAt(bend * l, h), a.lean.y * bend);
+    float3 moved = windBend(a, mw.x, h);
     float b_lo = a.s * bendAt(max(c.y - r, 0)) * l;
     float b_hi = a.s * bendAt(max(c.y + r, 0)) * l;
     float peak = clamp(2 * GUST_HEIGHT, max(c.y - r, 0), max(c.y + r, 0));
     float most = mw.x + mw.y;
-    float spread = most * (b_hi - b_lo) + mw.y * b_hi + most * most * dropAt(a.s * bendAt(peak) * l, peak);
+    // Where the highest point goes, and no other further.
+    float ends = l * given(most * a.s * bendAt(max(c.y + r, 0)), max(c.y + r, 0));
+    float spread = min(most * (b_hi - b_lo) + mw.y * b_hi, ends) + min(most * most * dropAt(a.s * bendAt(peak) * l, peak), 0.5 * ends * ends);
     return float4(world + moved, r + spread + a.s * (mw.z * BRANCH_MOST + mw.w * FLUTTER_MOST));
 }
 
@@ -981,7 +1000,7 @@ float3 bladeTip(float2 rest, float2 push) {
 
 uint grassSway(Wind w, uint4 b) {
     float3 root = asfloat(b.xyz);
-    float strength = windStrength(w, root);
+    float strength = w.field.y;
     if (strength <= 0) return 0;
     float2 q = root.xz - w.drift.xy;
     // The three wavelengths tile at the same wrap distance as tree gusts.

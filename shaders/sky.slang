@@ -88,7 +88,7 @@ struct ShadowParams {
     uint folds; // 1 when it holds what hides the bounced light too (shaders/folds.slang)
     float baked; // how much of the light about is a game's baked one (shaders/bakedlight.slang), 0 to 1
     uint _pad;
-    Wind wind; // this frame's, which moves the shadows: the cascades are drawn still
+    Wind winds[4]; // what cascade k's casters stood in when it was drawn
 };
 
 ConstantBuffer<ShadowParams> shadow;

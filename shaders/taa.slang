@@ -141,7 +141,7 @@ float4 windMotion(int2 p, float2 ndc, float d, out bool is_grass) {
     bool movedInstance = index != taa.motion_count.x;
     Instance previous = inst;
     if (movedInstance) previous = objects[index].previous;
-    if (!movedInstance && windStrength(taa.wind, inst.position) <= 0 && windStrength(taa.last_wind, inst.position) <= 0) return 0;
+    if (!movedInstance && taa.wind.field.y <= 0 && taa.last_wind.field.y <= 0) return 0;
     float4 r = materials[materialIndex(clusters[pair.cluster & CLUSTER_MASK])].wind;
     if (!movedInstance && !any(r > 0)) return 0;
     float3 at = q.xyz / max(d, 1e-12) - (inst.position - eye);

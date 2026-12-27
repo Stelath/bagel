@@ -37,7 +37,7 @@ static float wind_tilt = 0;
 WindAt windOf(Instance inst, BakedMesh mesh) {
     WindAt a;
     a.s = 0;
-    if (any(mesh.wind > 0) && windStrength(view.wind, inst.position) > 0) a = windAt(view.wind, inst.position);
+    if (any(mesh.wind > 0) && view.wind.field.y > 0) a = windAt(view.wind, inst.position);
     return a;
 }
 
@@ -49,7 +49,7 @@ float4 movedSphere(WindAt a, BakedMesh mesh, Instance inst, Selectable cl, float
 
 /// `radius` of `inst`'s sphere grown by the most its top moves under the wind.
 float grownRadius(Instance inst, BakedMesh mesh, float radius) {
-    float s = windStrength(view.wind, inst.position);
+    float s = view.wind.field.y;
     return s > 0 ? radius + windReach(s, mesh.wind, (mesh.bounds.y + mesh.bounds.w) * inst.scale) : radius;
 }
 #endif
@@ -243,7 +243,7 @@ void cs_walk(uint3 id : SV_DispatchThreadID) {
         float3 centre = inst.position + rotate(inst.rotation, mesh.bounds.xyz) * inst.scale;
         float radius = mesh.bounds.w * inst.scale;
         uint part = (entry & CLUSTER_MASK) >> SLOT_BIT;
-        walk(index, part * WALK_LANES + i % WALK_LANES, walkParts(mesh.cluster_count) * WALK_LANES, inst, mesh, centre, radius + view.wind.field.w, entry >> 28, true);
+        walk(index, part * WALK_LANES + i % WALK_LANES, walkParts(mesh.cluster_count) * WALK_LANES, inst, mesh, centre, radius, entry >> 28, true);
     }
 }
 
