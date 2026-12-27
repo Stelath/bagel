@@ -26,7 +26,7 @@ float4 vs_main(uint vid:SV_VertexID):SV_Position { return fullScreen(vid); }
 /// The brick that holds `q`, in cells from the corner, from 1; 0 for none.
 uint brickOf(float3 q) {
     int3 c=int3(floor(q/BRICK));
-    uint side=live.side*FINER;
+    uint side=uint(surf.eye.w);
     return any(c<0) || any(c>=int3(side,TALL,side)) ? 0 : bricks[brickAt(uint3(c),side)];
 }
 /// The share of the place at `q` that is water, as far as it covers.
@@ -52,7 +52,7 @@ float before(float3 q,float3 way,float reach) {
 float4 fs_main(float4 position:SV_Position):SV_Target {
     float3 ray=viewRay(view,position.xy), eye=view.eye.xyz;
     float cell=surf.corner.w;
-    float3 low=surf.corner.xyz-eye, high=low+cell*BRICK*float3(live.side*FINER,TALL,live.side*FINER);
+    float3 low=surf.corner.xyz-eye, high=low+cell*BRICK*float3(surf.eye.w,TALL,surf.eye.w);
     float3 a=low/ray, b=high/ray, near=min(a,b), far=max(a,b);
     float t=max(max(near.x,max(near.y,near.z)),0.3);
     float end=min(min(far.x,min(far.y,far.z)),view.near/max(depth.Load(int3(int2(position.xy),0))*dot(ray,view.ray_z.xyz),1e-6));

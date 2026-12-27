@@ -102,7 +102,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     float3 q=(p.at.xyz-surf.corner.xyz)/surf.corner.w-0.5;
     // A cell more all round, as filtered looks go there.
     int3 low=int3(floor((q-1)/BRICK)), high=int3(floor((q+2)/BRICK));
-    uint side=live.side*FINER;
+    uint side=uint(surf.eye.w);
     if(any(low<0) || any(high>=int3(side,TALL,side))) return;
     [loop] for(int z=low.z;z<=high.z;z++) [loop] for(int y=low.y;y<=high.y;y++) [loop] for(int x=low.x;x<=high.x;x++) bricks[brickAt(uint3(x,y,z),side)].store(1);
 }
@@ -129,7 +129,7 @@ float frontSpeed(float deep,float fast) { return min(sqrt(9.81*deep)+0.5*fast,2.
 /// What the eight cells about `q` hold: how it goes there, and the share of the place that is water.
 float4 thereAt(int3 q) {
     int3 b=q>>3;
-    uint side=live.side*FINER;
+    uint side=uint(surf.eye.w);
     if(any(b<0) || any(b>=int3(side,TALL,side))) return 0;
     uint n=bricks[brickAt(uint3(b),side)].load();
     if(n==0) return 0;
@@ -149,7 +149,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     if(p.velocity.w<=0) return;
     float3 q=(p.at.xyz-surf.corner.xyz)/cell-0.5;
     int3 from=int3(floor(q));
-    uint side=live.side*FINER;
+    uint side=uint(surf.eye.w);
     if(any(from<0) || any(from>=int3(side,TALL,side)*BRICK-1)) return;
     float3 f=q-from;
     float counts=p.at.w*COUNTED;

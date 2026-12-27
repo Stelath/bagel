@@ -1,11 +1,10 @@
 // White water over the live water (src/render/surf.zig): parcels that a breaking crest throws and that tumble before it, each
-// flying by itself, counted into cells that exist only where there are any: bricks of BRICK cells a side, FINER to a cell of the
-// live water. Shared coordinates; no globals.
+// flying by itself, counted into cells that exist only where there are any: bricks of BRICK cells a side, one or
+// two to a cell of the live water. Shared coordinates; no globals.
 import shared;
 
 /// Cells a side of a brick, and with the row of its neighbours' about it that a filtered look needs.
 static const uint BRICK = 8;
-static const uint FINER = 2;
 static const uint HELD=BRICK*BRICK*BRICK;
 static const uint RIMMED=BRICK+2;
 /// What a cubic metre of water counts for.
@@ -24,7 +23,7 @@ static const float FILLED=0.04;
 struct Surf {
     float4 corner; // the bricks' corner in the world, and metres across a cell
     float4 clock; // seconds, seconds since the last frame, cubic metres in a parcel five metres off, how many parcels
-    float4 eye;
+    float4 eye; // and how many bricks a side of the window is
     float4 drops; // x half the width of the drops that white water is torn into, metres; y how fast it dies, 1 / s
 };
 
