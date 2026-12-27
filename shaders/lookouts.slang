@@ -142,7 +142,7 @@ void cs_place(uint3 id : SV_DispatchThreadID) {
             o.facing = packUnit(n);
             o.before = 0;
             o.count = 1;
-            float4 clip = mul(params.last_view_proj, float4(o.at - params.last_eye.xyz, 1));
+            float4 clip = projected(params.last_view_proj, 0, o.at - params.last_eye.xyz);
             if (params.history != 0 && clip.w > 0) {
                 float2 at = (clip.xy / clip.w * float2(0.5, -0.5) + 0.5) * params.scene / side - 0.5;
                 float best = 0;
@@ -243,7 +243,7 @@ void cs_look(uint3 id : SV_DispatchThreadID) {
             ray.light = roomLight(kept, rooms, q, -front, -d).rgb * (0.5 / PI);
             continue;
         }
-        float4 clip = mul(params.last_view_proj, float4(q - params.last_eye.xyz, 1));
+        float4 clip = projected(params.last_view_proj, 0, q - params.last_eye.xyz);
         float2 uv = clip.xy / clip.w * float2(0.5, -0.5) + 0.5;
         if (params.history != 0 && clip.w > 0 && all(uv > 0) && all(uv < 1)) ray.light = last_lit.Load(int3(int2(uv * params.scene), 0)).rgb;
     }

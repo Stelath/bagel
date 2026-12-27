@@ -173,15 +173,16 @@ pub const Lens = struct {
         const disc = light / @as(math.Vec3, @splat(std.math.pi * sun_radius * sun_radius));
         const shown = @min(1, 30000 / @max(@reduce(.Max, disc), 1e-6));
         // The front glass catches less the further the sun is off its axis.
-        const spread_by = l.glare * @max(ahead, 0) * sun_spread;
+        const spread_by = l.glare * (if (view.wide() == 0) @max(ahead, 0) else 0.5 + 0.5 * ahead) * sun_spread;
         const scattered = light * @as(math.Vec3, @splat(spread_by));
-        const x = math.dot(ray[0], sun) / math.dot(ray[0], ray[0]) / @max(ahead, 1e-6);
-        const y = math.dot(ray[1], sun) / math.dot(ray[1], ray[1]) / @max(ahead, 1e-6);
+        const forward = if (view.wide() == 0) @max(ahead, 1e-6) else @max(render.bent(view.wide(), std.math.acos(std.math.clamp(ahead, -1, 1)), ahead), 1e-6);
+        const x = math.dot(ray[0], sun) / math.dot(ray[0], ray[0]) / forward;
+        const y = math.dot(ray[1], sun) / math.dot(ray[1], ray[1]) / forward;
         const half_px = proj_px / 2;
         d.writeBuffer(self.uniform, 0, std.mem.asBytes(&shared.Lens{
             .ray_x = vec4(ray[0], std.math.clamp(l.droplets, 0, 1)),
             .ray_y = vec4(ray[1], @floatCast(@mod(e.seconds, 3600))),
-            .ray_z = vec4(ray[2], 0),
+            .ray_z = vec4(ray[2], view.wide()),
             .sun = vec4(sun, @max(shown * (0.2126 * disc[0] + 0.7152 * disc[1] + 0.0722 * disc[2]), 1e-6)),
             .sun_glare = vec4(scattered, if (l.glare > 0) e.weather.cloudMean(sun[1]).share else 0),
             .sun_at = .{ x * 0.5 + 0.5, 0.5 - y * 0.5, sun_radius / math.length(ray[0]) / 2, sun_radius / math.length(ray[1]) / 2 },

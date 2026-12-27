@@ -209,7 +209,7 @@ float4 hazeUpTo(float3 world_position, float2 uv, float shade = 0) {
 
 /// `colour`, the radiance leaving `world_position` towards the camera, as the camera sees it through the haze.
 float3 applyHaze(float3 colour, float3 world_position) {
-    float4 clip = mul(sky.view_proj, float4(world_position, 1));
+    float4 clip = projected(sky.view_proj, sky.eye.xyz, world_position);
     float4 haze = hazeUpTo(world_position, float2(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5));
     return colour * haze.a + haze.rgb;
 }
@@ -507,7 +507,10 @@ float onPlane(float3 position, float3 geo, float d, int2 texel, float far, uint 
     float2 ndc = (float2(texel) * float(factor) + float2(at) + 0.5 + gi.jitter) / gi.scene * float2(2, -2) + float2(-1, 1);
     float3 x = sky.view_proj[0].xyz;
     float3 y = sky.view_proj[1].xyz;
-    float3 ray = normalize(sky.view_proj[3].xyz + ndc.x * x / dot(x, x) + ndc.y * y / dot(y, y));
+    float3 ray = sky.view_proj[3].xyz + ndc.x * x / dot(x, x) + ndc.y * y / dot(y, y);
+    float wide = wideOf(sky.view_proj);
+    if (wide != 0) ray = lensRay(wide, sky.view_proj[3].xyz, ray - sky.view_proj[3].xyz);
+    ray = normalize(ray);
     // `far` is a half float, out along the ray by up to 0.0005 of itself: that much the more a plane faces the eye.
     float off = dot(sky.eye.xyz - position + ray * abs(far), geo) / (d * (0.0001 + 0.0005 * abs(dot(ray, geo))) + 0.0002);
     off /= 1 + bend * float(factor * factor) * 2 * d / (gi.scene.y * length(y) * (0.0001 * d + 0.0002));
@@ -628,7 +631,7 @@ float4 giGloss(float3 position, float2 uv, float3 geo, float bent) {
 /// screen position and distance to the shaded surface; the open sky's with bounced light off, when there are none.
 float3 giAt(float3 position) {
     if (gi.on == 0) return skyIrradiance(float3(0, 1, 0));
-    float4 clip = mul(sky.view_proj, float4(position, 1));
+    float4 clip = projected(sky.view_proj, sky.eye.xyz, position);
     float2 uv = float2(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5);
     return giAtUv(position, uv);
 }

@@ -358,7 +358,7 @@ float3 visibleNormal(SggxBasis b, float u1, float u2) {
 
 /// Where `world` falls across the view, 0 to 1.
 float2 screenUv(float3 world) {
-    float4 clip = mul(sky.view_proj, float4(world, 1));
+    float4 clip = projected(sky.view_proj, sky.eye.xyz, world);
     return float2(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5);
 }
 

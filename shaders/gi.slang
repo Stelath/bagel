@@ -290,7 +290,7 @@ float3 lightMet(float3 from, float past, float3 d, float spread, float3 u, out f
     // Behind a surface that something all but touches the ray set off within that.
     if (hit.within) return 0;
     if (params.history != 0 && dot(hit.n, params.last_eye.xyz - at) > 0) {
-        float4 clip = mul(params.last_view_proj, float4(at - params.last_eye.xyz, 1));
+        float4 clip = projected(params.last_view_proj, 0, at - params.last_eye.xyz);
         float2 uv = clip.xy / clip.w * float2(0.5, -0.5) + 0.5;
         if (clip.w > 0 && all(uv > 0) && all(uv < 1)) {
             int2 last = int2(uv * params.scene);
@@ -533,7 +533,7 @@ void cs_rays(uint3 group : SV_GroupID, uint of : SV_GroupIndex) {
     Held o = {};
     float3 q = 0;
     float age = 0;
-    float4 was = mul(params.last_view_proj, float4(p - params.last_eye.xyz, 1));
+    float4 was = projected(params.last_view_proj, 0, p - params.last_eye.xyz);
     float2 uv = float2(was.x / was.w * 0.5 + 0.5, 0.5 - was.y / was.w * 0.5);
     if (params.history != 0 && was.w > 0 && all(uv >= 0) && all(uv < 1)) {
         float2 last = (uv * params.scene - 0.5 - float2(params.last_at)) / float(params.factor);
@@ -794,6 +794,8 @@ float3 lastRay(int2 px) {
     float3 x = params.last_view_proj[0].xyz - shift.x * ahead;
     float3 y = params.last_view_proj[1].xyz - shift.y * ahead;
     float2 ndc = (float2(px) + 0.5) / params.scene * float2(2, -2) + float2(-1, 1) - shift;
+    float wide = wideOf(params.last_view_proj);
+    if (wide != 0) return normalize(lensRay(wide, ahead, ndc.x * x / dot(x, x) + ndc.y * y / dot(y, y)));
     return normalize(ahead + ndc.x * x / dot(x, x) + ndc.y * y / dot(y, y));
 }
 
@@ -878,7 +880,7 @@ float3 nearbyLight(int2 px, float3 p, float3 n, bool twoSides, float3 farLight, 
             if (fresh == 0) continue;
             seen |= mask;
             float weight = float(countbits(fresh)) * cosine * (1 - smoothstep(0.28 * reach,reach,len));
-            float4 clip = mul(params.last_view_proj, float4(q-params.last_eye.xyz,1));
+            float4 clip = projected(params.last_view_proj, 0, q - params.last_eye.xyz);
             if (clip.w <= 0) continue;
             float2 uv = (clip.xy / clip.w) * float2(0.5,-0.5) + 0.5;
             if (any(uv < 0) || any(uv >= 1)) continue;
@@ -1062,7 +1064,7 @@ float4 fs_gather(float4 position : SV_Position) : SV_Target {
         )
             e = nearbyLight(px, p, n, foliage, e, 1.15 * params.cell.x);
 #endif
-        float4 c = mul(params.last_view_proj, float4(local + (view.eye.xyz-params.last_eye.xyz), 1));
+        float4 c = projected(params.last_view_proj, 0, local + (view.eye.xyz - params.last_eye.xyz));
         float2 uv = float2(c.x / c.w * 0.5 + 0.5, 0.5 - c.y / c.w * 0.5);
         if (c.w > 0 && all(uv >= 0) && all(uv < 1)) {
             // Reproject onto the sample centres. A nearest lookup jumps by
@@ -1122,7 +1124,7 @@ float4 fs_stats(float4 position : SV_Position) : SV_Target {
     float y=log2(1+max(0,luminance(light.rgb)));
     float2 m=float2(y,y*y);
     if(params.history!=0) {
-        float4 last=mul(params.last_view_proj,float4(at+(view.eye.xyz-params.last_eye.xyz),1));
+        float4 last=projected(params.last_view_proj, 0, at + (view.eye.xyz - params.last_eye.xyz));
         if(last.w>0) {
             float2 uv=(last.xy/last.w)*float2(0.5,-0.5)+0.5;
             if(all(uv>=0) && all(uv<1)){
@@ -1261,8 +1263,8 @@ float4 fs_smooth(float4 position : SV_Position) : SV_Target {
     if (c.total == 0) return c.center;
     // A circle on the surface, not on the screen: a side seen from its edge is a strip, and the rest of it lies along that.
     float dist = abs(c.center.a);
-    float4 here = mul(view.view_proj, float4(view.eye.xyz + c.p, 1));
-    float4 above = mul(view.view_proj, float4(view.eye.xyz + c.p + 0.01 * dist * c.n, 1));
+    float4 here = projected(view.view_proj, view.eye.xyz, view.eye.xyz + c.p);
+    float4 above = projected(view.view_proj, view.eye.xyz, view.eye.xyz + c.p + 0.01 * dist * c.n);
     float2 up = (above.xy / above.w - here.xy / here.w) * float2(view.size.x, -view.size.y);
     float flat = c.center.a < 0 ? 1 : clamp(abs(dot(c.p, c.n)) / dist, 0.02, 1);
     up = dot(up, up) > 1e-6 ? normalize(up) : float2(0, 1);
@@ -1451,7 +1453,7 @@ static bool past_new = false;
 /// What was mirrored where `local`, from the eye, lay in the last frame, by those of its texels on the plane through `p` with
 /// unit normal `n`; w is their share.
 float4 pastGloss(float3 local, float3 p, float3 n) {
-    float4 clip = mul(params.last_view_proj, float4(local + (view.eye.xyz - params.last_eye.xyz), 1));
+    float4 clip = projected(params.last_view_proj, 0, local + (view.eye.xyz - params.last_eye.xyz));
     float2 uv = clip.xy / clip.w * float2(0.5, -0.5) + 0.5;
     if (clip.w <= 0 || any(uv < 0) || any(uv >= 1)) return 0;
     float2 at = (uv * params.scene - 0.5 - float(params.gloss_factor / 2)) / float(params.gloss_factor);
@@ -1570,7 +1572,7 @@ float4 fs_gloss(float4 position : SV_Position) : SV_Target {
     }
     if (params.history != 0 && ray.kept < 0.5) {
         float3 met = from + r * (ray.t + 0.5 * ROOM_SIDES[0]);
-        float4 clip = mul(params.last_view_proj, float4(met - params.last_eye.xyz, 1));
+        float4 clip = projected(params.last_view_proj, 0, met - params.last_eye.xyz);
         float2 uv = clip.xy / clip.w * float2(0.5, -0.5) + 0.5;
         if (clip.w > 0 && all(uv > 0) && all(uv < 1)) {
             int2 last = int2(uv * params.scene);

@@ -24,7 +24,7 @@ VsOut vs_main(VsIn v, uint instance : SV_InstanceID) {
     Instance inst = instances[visible[instance]];
     VsOut o;
     o.world = inst.position + rotate(inst.rotation, v.position) * inst.scale;
-    o.position = mul(camera.view_proj, float4(o.world, 1.0));
+    o.position = projected(camera.view_proj, camera.eye.xyz, o.world);
     o.normal = rotate(inst.rotation, v.normal);
     return o;
 }
