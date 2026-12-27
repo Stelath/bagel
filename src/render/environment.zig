@@ -170,6 +170,8 @@ pub const Weather = struct {
     /// The colour of the light the fog has from the sky and the ground, against grey: blue where shade lies under clear
     /// air. What it has from the sun keeps the sun's.
     fog_tint: Vec3 = @splat(1),
+    /// The share of that light, by colour, which a wood's crowns keep from the fog: 0 under open sky.
+    fog_shade: Vec3 = @splat(0),
     /// How much of the sun's light it scatters: less where a thick wood shades more of it than the shadows show.
     fog_sun: f32 = 1,
     /// Mist: a second, thinner layer near the ground, as the fog.

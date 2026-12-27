@@ -339,7 +339,7 @@ pub const Sky = extern struct {
     /// x the haze's extinction per metre at sea level, y the height in metres over which it falls by e, z
     /// `Weather.cloudScale` across the wind, w the open sky's illuminance on the clouds' tops, of the sun's outside the air.
     haze: [4]f32 = .{ 0, 1, 0, 0 },
-    /// x `Weather.snow`.
+    /// x `Weather.snow`, yzw `Weather.fog_shade`.
     snow: [4]f32 = @splat(0),
     lamp_count: u32 = 0,
     dust_count: u32 = 0,
