@@ -4,13 +4,17 @@ const ground = @import("clearing_ground.zig");
 
 pub fn build(b: *std.Build) void {
     const shown = b.option([]const u8, "plant", "What to grow, one or more files of plants/ without .zig, in a row: oak,fern (default: a clearing with many)");
+    const gale = b.option(bool, "gale", "Two trees in a gale before a house, instead of the clearing") orelse false;
     const life: bagel.Life = .{
         .seed = b.option(u64, "seed", "Which of its kind each is (default: 1)") orelse 1,
         .age = b.option(f32, "age", "How old each is: 1 for grown (default), less for young, more for old") orelse 1,
         .wilt = b.option(f32, "wilt", "How far gone each is, from 0 for green (default) to 1 for dead") orelse 0,
     };
     var meshes: std.ArrayList(bagel.MeshSource) = .empty;
-    if (shown) |list| {
+    if (gale) {
+        for ([_][]const u8{ "lawn", "hill", "house", "walls" }, 1..) |name, i| meshes.append(b.allocator, bagel.makePlant(b, name, b.path("gale_still.zig"), .{ .age = @floatFromInt(i) })) catch @panic("OOM");
+        for ([_]struct { []const u8, []const u8, bagel.Life }{ .{ "broad", "oak_lawn", .{} }, .{ "slim", "oak_lawn", .{ .age = 2 } }, .{ "shrub", "hazel", .{} }, .{ "round", "oak_young", .{} } }) |k| meshes.append(b.allocator, grown(b, k[0], k[1], k[2])) catch @panic("OOM");
+    } else if (shown) |list| {
         meshes.append(b.allocator, bagel.makePlant(b, "ground", b.path("ground.zig"), .{})) catch @panic("OOM");
         var names = std.mem.splitScalar(u8, list, ',');
         while (names.next()) |name| meshes.append(b.allocator, grown(b, name, name, life)) catch @panic("OOM");
@@ -23,7 +27,7 @@ pub fn build(b: *std.Build) void {
         }
         for (clearing) |k| meshes.append(b.allocator, grown(b, k[0], k[1], k[2])) catch @panic("OOM");
     }
-    bagel.addGame(b, .{ .name = "plants", .root = b.path(if (shown == null) "clearing.zig" else "game.zig"), .use = &.{ bagel.layered, bagel.varied }, .meshes = meshes.items });
+    bagel.addGame(b, .{ .name = "plants", .root = b.path(if (gale) "gale.zig" else if (shown == null) "clearing.zig" else "game.zig"), .use = &.{ bagel.layered, bagel.varied }, .meshes = meshes.items });
 }
 
 fn grown(b: *std.Build, name: []const u8, recipe: []const u8, life: bagel.Life) bagel.MeshSource {
