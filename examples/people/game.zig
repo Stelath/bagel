@@ -1,4 +1,4 @@
-//! Somebody made by tools/person, turning slowly: keys 1 to 9, or `--view 0` to `10`, pick from where the camera looks, by
+//! Somebody made by tools/person, turning slowly: keys 1 to 9, or `--view 0` to `17`, pick from where the camera looks, by
 //! day or in a room. The arrows go round and nearer; Q and E move the sun; space stops the turning; L brings him to life, as
 //! views 11 to 13 do. `--view 1LPF` is one of a portrait's set: light L from a high window (0), sun (1) or a soft box before a
 //! grey wall (2); still (0), eyes shut (1), smiling (2), alive (3) or turning, for a film (4); framing F of `portraits`.
@@ -7,8 +7,9 @@ const bagel = @import("bagel");
 const V = bagel.math.Vec3;
 
 const Where = enum { street, room, studio, front };
-/// Metres from the face and radians round it and up; `turn` is how far the head has turned.
-const View = struct { away: f32 = 0.75, round: f32 = 0, up: f32 = 0.02, lower: f32 = 0.05, turn: f32 = 0, hour: f32 = 15.5, where: Where = .street, alive: bool = false, aside: f32 = 0, fov: f32 = 0.5, pose: enum { still, blink, smile, alive, turning } = .still };
+/// Metres from the face and radians round it and up; `turn` is how far the head has turned. With `own` the camera is at his mouth and looks
+/// so far down.
+const View = struct { away: f32 = 0.75, round: f32 = 0, up: f32 = 0.02, lower: f32 = 0.05, turn: f32 = 0, hour: f32 = 15.5, where: Where = .street, alive: bool = false, aside: f32 = 0, fov: f32 = 0.5, own: ?f32 = null, pose: enum { still, blink, smile, alive, turning } = .still };
 const views = [_]View{
     .{ .round = 0.35, .hour = 11.5 },
     .{ .round = 1.0, .away = 0.6 },
@@ -29,6 +30,11 @@ const views = [_]View{
     .{ .round = 0.25, .away = 0.56, .lower = 0.045, .hour = 12.5, .alive = true },
     // One who sits on a motorbike, from beside its bars.
     .{ .round = -0.85, .away = 1.0, .up = -0.124, .lower = 0.41, .hour = 12.5, .fov = 0.9, .alive = true },
+    // Out of his own eyes, ahead and a little down, and down at his feet: for one made without a head.
+    .{ .own = 0.35, .hour = 11.5, .fov = 1.2 },
+    .{ .own = 1.1, .hour = 11.5, .fov = 1.2 },
+    .{ .own = 0.35, .fov = 1.2, .where = .front },
+    .{ .own = 1.5, .fov = 0.5, .where = .front },
 };
 /// A portrait's framings: from before, turned by 40 degrees, from the side, an eye, the ear and hairline, and whole.
 const portraits = [_]View{
@@ -76,6 +82,7 @@ pub fn update(app: *bagel.App, dt: f32) !void {
             life = .init(5);
         } else if (v < views.len) view = views[v] else return error.InvalidView;
         turning = view.pose == .turning;
+        if (view.own != null) view.turn = 0;
     };
     const keys = &app.input;
     for ([_]bagel.Key{ .@"1", .@"2", .@"3", .@"4", .@"5", .@"6", .@"7", .@"8", .@"9" }, views[0..9]) |key, v| if (keys.held(key)) {
@@ -98,6 +105,12 @@ pub fn update(app: *bagel.App, dt: f32) !void {
     const target = at + bagel.math.rotate(bagel.math.axisAngle(.{ 0, 1, 0 }, facing), if (view.fov == 0.5) .{ 0, eyes - view.lower, 0.03 } else .{ view.aside, someone.rig.eyes[0][1] - view.lower, 0.03 });
     app.camera.target = target;
     app.camera.position = target + V{ @sin(view.round + facing) * @cos(view.up), @sin(view.up), @cos(view.round + facing) * @cos(view.up) } * @as(V, @splat(view.away));
+    if (view.own) |down| {
+        const mouth: V = (@as(V, someone.rig.eyes[0][0..3].*) + @as(V, someone.rig.eyes[1][0..3].*)) * @as(V, @splat(0.5)) + V{ 0, -0.07, 0.03 };
+        const faces = bagel.math.axisAngle(.{ 0, 1, 0 }, facing);
+        app.camera.position = at + bagel.math.rotate(faces, mouth);
+        app.camera.target = app.camera.position + bagel.math.rotate(faces, .{ 0, -@sin(down), @cos(down) });
+    }
     app.camera.near = 0.02;
     app.camera.fov_y = view.fov;
     // The mesh's own space: he stands turned.

@@ -2,7 +2,7 @@
 
 A game can make its people instead of buying or scanning them. A person is a short Zig file with a seed and a few numbers; the build makes a mesh and textures of it. Nobody real is behind one: the seed draws a face from what a model learned about how thousands of faces differ. All of them are adults.
 
-They stand, or hold one pose, in a knitted shirt or in a jacket, trousers, gloves, shoes, a cap and a gaiter. The seed draws their bodies too: height, weight and frame, unless `tall` and `heavy` say otherwise. They breathe, blink, look about and smile; nobody walks yet.
+They stand, or hold one pose, in a knitted shirt or in a jacket, trousers or shorts, gloves, shoes, a cap and a gaiter. The seed draws their bodies too: height, weight and frame, unless `tall` and `heavy` say otherwise. They breathe, blink, look about and smile; nobody walks yet.
 
 ## Fetch the model
 
@@ -35,6 +35,10 @@ pub const look: person.Look = .{
 Another seed is another person with the same numbers. [tools/person/person.zig](../tools/person/person.zig) lists every number and its range.
 
 Hair 15 centimetres long or longer is parted and falls: `.hair = .{ .length = 0.42, .parting = 0.006, .wave = 0.6, .roots = 1.4 }` reaches past the shoulders in loose waves and is darker at its roots. `.tucked = 1` lays it behind the ears. Shorter hair stands as it is cut, the sides to `sides` of the top.
+
+`.skin = .{ .wet = 0.85 }` is somebody just out of the water: a film that fills the pores and shines, and drops where it has run off. `.hair = .{ .arms = 1 }` grows hair on the forearms, which lies flat and in points when they are wet. The hair on a wet head stays dry, so far.
+
+The body model's hands and feet are smooth, and its toes run together. The tool adds nails, knuckles, folds, tendons, veins and the palm's lines, and parts the toes; the leaner, the older and the more of a man somebody is, the more the tendons and veins show.
 
 In `build.zig`, with `bagel.people` to draw skin, hair and eyes:
 
@@ -74,9 +78,9 @@ app.stand(someone, life.advance(&someone.rig, .{ .smile = 0.6, .at = eye_in_thei
 
 `.pose = .{ .drop = 34 }` is somebody at ease: the arms let down, the fingers a little bent.
 
-Places are in metres from the ground under them, x to their left, y up, z ahead. A hand closes round a bar of the radius it is given, finger by finger until each touches; the bar itself is the game's. Feet go where their ankles are told. The build says so when an arm or a leg is too short.
+Places are in metres from the ground under them, x to their left, y up, z ahead. A hand closes round a bar of the radius it is given, finger by finger until each touches; the bar itself is the game's. With `.open = .{ .ahead = .{ 0, -0.3, 1 } }` it is an open hand instead: its wrist is at `at`, it points `ahead`, and `along` still runs from the thumb to the little finger; `bend` and `apart` are its fingers'. Feet go where their ankles are told. The build says so when an arm or a leg is too short.
 
-A jacket and trousers are cut from the skin, sewn a little too large and too long, and left to settle on the posed body, so they fold where it bends. Each lies on what is worn beneath it: trousers on the shoes, the jacket on the trousers. `loose` says how much too large. A jacket with `.shirt = true` is a work shirt: a collar, its top snap undone, pockets, and sleeves that end above the elbow. A gaiter is a tube of jersey about the neck, too long for it, so it lies in rings; a shirt lies over it. Gloves are the hands' own skin made thicker, with seams. Shoes are laced over a tongue and stand on a sole two centimetres thick, by which whoever wears them is taller. Each garment is one material of its own name, for the game to give, and the soles are another, `soles`:
+A jacket and trousers are cut from the skin, sewn a little too large and too long, and left to settle on the posed body, so they fold where it bends. Each lies on what is worn beneath it: trousers on the shoes, the jacket on the trousers. `loose` says how much too large. Trousers with `.short = true` end above the knee. With `.shirt = false` and no jacket they wear nothing above the waist. A jacket with `.shirt = true` is a work shirt: a collar, its top snap undone, pockets, and sleeves that end above the elbow. A gaiter is a tube of jersey about the neck, too long for it, so it lies in rings; a shirt lies over it. Gloves are the hands' own skin made thicker, with seams. Shoes are laced over a tongue and stand on a sole two centimetres thick, by which whoever wears them is taller. Each garment is one material of its own name, for the game to give, and the soles are another, `soles`:
 
 ```zig
 var someone = bagel.makePerson(...);
@@ -103,6 +107,8 @@ For somebody seen from their own eyes, make them twice, with `.shows = .body` an
 - Without ray tracing, bounced light indoors is kept in cells about as large as a hand. A face shows their edges as faint patches.
 - Cloth feels the skin it covers and what is worn beneath it, not its own folds or other limbs: a sleeve can pass through a knee it leans on.
 - A shoe does not bend at the toes.
+- A bare chest has neither nipples nor hair, and toes do not move one by one.
+- On skin the edge between sun and shade can be jagged where it curves away from the sun.
 - The shade of the lids is painted into the eye, so an eye that looks far aside takes it along.
 - Hair stays as it is in the wind, and long hair goes with the head and the shoulders it lies on without swinging.
 

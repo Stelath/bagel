@@ -19,6 +19,8 @@ pub const Garment = struct {
     loose: f32 = 1,
     /// For a jacket: it is a shirt with a collar, snaps and pockets, whose sleeves end wide above the elbow.
     shirt: bool = false,
+    /// For trousers: they are shorts.
+    short: bool = false,
 };
 
 /// The quads of `all` where `within`, the metres to the garment's edge, is above 0, and that edge made even. -1 is nowhere near.
@@ -260,17 +262,30 @@ pub fn jacket(gpa: std.mem.Allocator, all: Surface, limbs: Limbs, garment: Garme
 }
 
 pub fn trousers(gpa: std.mem.Allocator, all: Surface, limbs: Limbs, garment: Garment, under: ?Surface) !Surface {
+    return switch (garment.short) {
+        inline else => |short| legs(short, gpa, all, limbs, garment, under),
+    };
+}
+
+fn legs(comptime short: bool, gpa: std.mem.Allocator, all: Surface, limbs: Limbs, garment: Garment, under: ?Surface) !Surface {
     const within = struct {
         fn f(l: Limbs, p: V) f32 {
-            const large = size(l.eyes);
-            return if (@abs(p[0]) > 0.33 * large) -1 else @min(l.eyes[1] - 0.64 * large - p[1], p[1] - 0.095);
+            return if (@abs(p[0]) > 0.33 * size(l.eyes)) -1 else @min(waist(l.eyes) - p[1], p[1] - if (short) thigh(l.eyes) else 0.095);
         }
     }.f;
     var s = try cut(gpa, all, limbs, within);
-    // Close to him as far down as a jacket covers it.
-    _ = try hang(gpa, &s, .{ .off = 0.015, .slack = 0.08, .gap = 0.005, .far = 0.05, .loose = 0.5, .band = 0.20, .flare = 0.024, .within = within }, limbs, garment.loose, under);
+    // Close to him as far down as a jacket covers it; shorts hang free from the waistband.
+    _ = try hang(gpa, &s, .{ .off = 0.015, .slack = 0.08, .gap = 0.005, .far = 0.05, .loose = if (short) 0.8 else 0.5, .band = if (short) 0.04 else 0.20, .flare = 0.024, .within = within }, limbs, garment.loose, under);
     try byTheMetre(gpa, &s, garment.tile);
     return s;
+}
+
+/// Where trousers begin and shorts end, metres up as he stands.
+pub fn waist(eyes: V) f32 {
+    return eyes[1] - 0.64 * size(eyes);
+}
+pub fn thigh(eyes: V) f32 {
+    return 0.55 * size(eyes);
 }
 
 /// A tube of thin jersey about the neck, half as long again as that, so it lies in rings. It ends beneath a shirt's collar.

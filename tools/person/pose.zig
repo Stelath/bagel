@@ -33,16 +33,21 @@ pub const Pose = struct {
     hands: [2]?Hand = @splat(null),
     feet: [2]?Foot = @splat(null),
 
-    /// A fist round a bar.
+    /// A fist round a bar, or an open hand.
     pub const Hand = struct {
-        /// The middle of the bar where it is held, and the way it runs from his thumb to his little finger.
+        /// The middle of the bar where it is held, or an open hand's wrist; and the way from his thumb to his little finger.
         at: [3]f32,
         along: [3]f32,
-        radius: f32,
+        /// Of the bar.
+        radius: f32 = 0,
+        open: ?Open = null,
         /// A place his elbow is towards.
         elbow: [3]f32,
         /// Degrees the back of his hand tips up from the way his forearm comes.
         lift: f32 = 15,
+
+        /// The way it points, how far its fingers bend, 0 straight and 1 as when it hangs, and how far they stand apart, 0 to 1.
+        pub const Open = struct { ahead: [3]f32, bend: f32 = 0.35, apart: f32 = 0.6 };
     };
     pub const Foot = struct {
         /// The ankle; a place his knee is towards; and the way his toes point.
@@ -156,6 +161,11 @@ pub const Skeleton = struct {
         return .{ s.rest[arms[0] + 2], s.rest[arms[1] + 2] };
     }
 
+    /// Each foot's ankle and its ball.
+    pub fn feet(s: Skeleton) [2][2]V {
+        return .{ s.rest[legs[0] + 2 ..][0..2].*, s.rest[legs[1] + 2 ..][0..2].* };
+    }
+
     /// Joint `j` turned by `t` from how it stands.
     fn set(s: *Skeleton, j: usize, t: Turn) void {
         s.turns[j] = t;
@@ -204,19 +214,24 @@ pub const Skeleton = struct {
         s.follow(a + 2);
     }
 
-    /// Has the fingers of the hand at joint `h` hang a little bent, the last most, and its thumb come to them.
-    fn loosen(s: *Skeleton, h: usize, much: f32) void {
-        const j = s.rest[h..][0..21];
+    /// Of a hand as it stands: the way from its first knuckle to its last, and the way it points.
+    fn flat(j: *const [21]V) [2]V {
         const a = unit(j[17] - j[5]);
-        const mid = (j[5] + j[9] + j[13] + j[17]) * splat(0.25);
-        const f = unit(mid - j[0] - a * splat(dot(mid - j[0], a)));
+        const way = (j[5] + j[9] + j[13] + j[17]) * splat(0.25) - j[0];
+        return .{ a, unit(way - a * splat(dot(way, a))) };
+    }
+
+    /// Has the fingers of the hand at joint `h` hang a little bent, the last most and `together` as far as said, and its thumb come to them.
+    fn loosen(s: *Skeleton, h: usize, much: f32, together: f32) void {
+        const j = s.rest[h..][0..21];
+        const a, const f = flat(j);
         const n = palm(j.*, a, f);
         const bend: f32 = if (dot(cross(a, f), n) > 0) 1 else -1;
         for (1..5) |finger| for ([_]f32{ 16, 42, 58, 58 }, 0..) |degrees, bone| {
             const by = degrees + 5 * @as(f32, @floatFromInt(finger - 1));
             // Together, too: they stand spread as the model was made.
             const way = j[2 + finger * 4] - j[1 + finger * 4];
-            const fan = between(way, way - a * splat(0.7 * dot(way, a)));
+            const fan = between(way, way - a * splat(together * dot(way, a)));
             s.set(h + 1 + finger * 4 + bone, after(s.turns[h], after(about(a, much * bend * by), fan)));
         };
         const thumb = j[4] - j[1];
@@ -229,9 +244,8 @@ pub const Skeleton = struct {
         const h = arms[side] + 3;
         const j = s.rest[h..][0..21];
         // Its thumb's four joints come first, then four for each finger.
-        const a = unit(j[17] - j[5]);
+        const a, const f = flat(j);
         const mid = (j[5] + j[9] + j[13] + j[17]) * splat(0.25);
-        const f = unit(mid - j[0] - a * splat(dot(mid - j[0], a)));
         const n = palm(j.*, a, f);
         const at = mid + f * splat(0.004) + n * splat(hand.radius + skin + 0.0135);
         const bend: f32 = if (dot(cross(a, f), n) > 0) 1 else -1;
@@ -333,15 +347,22 @@ pub fn moves(gpa: std.mem.Allocator, body: model.Npz, standing: Skeleton, pose: 
             s.set(a + 1, after(about(in, 18 * side_of * down), after(about(.{ 1, 0, 0 }, -0.5 * pose.drop), s.turns[a])));
             s.set(a + 2, after(about(in, 12 * side_of * down), s.turns[a + 1]));
             for (a + 3..shoulder + 24) |j| s.follow(j);
-            if (pose.drop > 0) s.loosen(h, down);
+            if (pose.drop > 0) s.loosen(h, down, 0.7);
             continue;
         };
-        const fist = s.close(side, hand, glove);
-        const fingers = s.turns[h + 1 ..][0..20].*;
-        const along = unit(hand.along);
         const lower = s.rest[h] - s.rest[a + 1];
         const upper = s.rest[a + 1] - s.rest[a];
         const crook = lower - upper * splat(dot(lower, upper) / dot(upper, upper));
+        if (hand.open) |open| {
+            s.reach(a, hand.at, hand.elbow, crook);
+            const across, const ahead = Skeleton.flat(s.rest[h..][0..21]);
+            s.set(h, carrying(ahead, across, open.ahead, hand.along));
+            s.loosen(h, open.bend, 1 - open.apart);
+            continue;
+        }
+        const fist = s.close(side, hand, glove);
+        const fingers = s.turns[h + 1 ..][0..20].*;
+        const along = unit(hand.along);
         var wrist = @as(V, hand.at);
         var t: Turn = undefined;
         for (0..12) |_| {

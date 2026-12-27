@@ -41,7 +41,8 @@ struct People<Base : ISurface> : ISurface {
             // Skin is no metal: tools/person writes there what its folds shut out.
             kept = 1 - s.metallic;
             s.metallic = 0;
-            unseen = 0.04 * smoothstep(0.0001, 0.0010, pixel);
+            // Under a film of water nothing is left of that.
+            unseen = 0.04 * smoothstep(0.0001, 0.0010, pixel) * smoothstep(0.10, 0.16, s.roughness);
         }
         else if (is_hair) {
             // A hair's normals point along it. It faces whoever looks at it.

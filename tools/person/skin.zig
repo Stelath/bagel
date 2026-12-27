@@ -7,6 +7,8 @@ const model = @import("model.zig");
 const surface = @import("surface.zig");
 const wear = @import("wear.zig");
 const ink = @import("ink.zig");
+const hand = @import("hand.zig");
+const foot = @import("foot.zig");
 const tresses = @import("tresses.zig");
 const Look = @import("person.zig").Look;
 const V = vec.V;
@@ -182,6 +184,8 @@ pub fn mouth(r: model.Region) f32 {
 pub const Painter = struct {
     look: Look,
     limbs: wear.Limbs,
+    hands: ?*const [2]hand.Hand = null,
+    feet: ?*const [2]foot.Foot = null,
     /// Whether the image is the head's; the rest of the body has none of the face's marks.
     head: bool,
 
@@ -318,6 +322,12 @@ pub const Painter = struct {
         blood = std.math.lerp(blood, (if (s.head) std.math.lerp(1.10, 0.98, s.look.sex) * own(seed, 6, 0.2) else 0.92) + 0.45 * pale + 0.15 * fine_pleat, red);
         yellow *= 1 - red;
         melanin = std.math.lerp(melanin, std.math.lerp(0.26, 0.31, s.look.sex) + 0.65 * s.look.skin.melanin, red);
+        // Palms are paler and redder than the rest, and a nail shows the blood beneath it.
+        const left: usize = if (x.p[0] > 0) 0 else 1;
+        const marks: hand.Marks = if (s.head) .{} else if (x.p[1] < 0.2) (if (s.feet) |f| f[left].at(x.p, x.n) else .{}) else if (s.hands) |h| h[left].at(x.p, x.n) else .{};
+        melanin *= (1 - 0.72 * marks.palm) * (1 + 0.35 * @min(marks.knuckle, 1)) * (1 - 0.75 * marks.nail);
+        blood += 0.16 * marks.palm + 0.10 * @min(marks.knuckle, 1) + 0.22 * marks.nail * (1 - marks.white);
+        height = std.math.lerp(height, 0.00012, marks.nail) - marks.crease;
         // Lids' rims are bare, wet and red, and so are the pocket between the eye and its corner, and the nose and mouth inside.
         const pocket = if (s.head) std.math.hypot((face[0] - 0.0505) / 0.0050, (face[1] - 0.3790) / 0.0042) else 9;
         const rim = if (s.head) @max(smooth(0.05, 0.3, of(r, "eye_sockets")), 0.6 * smooth(1.2, 0.85, pocket)) else 0;
@@ -332,6 +342,9 @@ pub const Painter = struct {
             const thin = 0.42 * @exp(-square((face[0] - 0.062) / 0.030) - square((face[1] - 0.398) / 0.014)) + 0.45 * @exp(-square((face[0] - 0.158) / 0.026) - square((face[1] - 0.330) / 0.034)) + 0.3 * orbit;
             color *= vec.mix(splat(1), .{ 0.86, 0.94, 1.0 }, @min(thin, 1));
         }
+        color *= vec.mix(splat(1), .{ 0.80, 0.90, 0.95 }, 0.8 * marks.vein);
+        color = vec.mix(color, .{ 0.62, 0.54, 0.44 }, 0.7 * marks.white);
+        color *= splat((1 - 0.30 * smooth(0, 0.0004, marks.crease)) * (1 - 0.7 * marks.shade));
         // It lies under the skin, whose own colour it keeps a little of.
         if (!s.head and s.look.skin.ink > 0) color = vec.mix(color, color * V{ 0.085, 0.105, 0.125 }, 0.92 * s.look.skin.ink * ink.at(s.limbs, x.p, seed));
         // A shaved beard shows blue-grey through the skin; under hair the scalp lies dark.
@@ -380,6 +393,13 @@ pub const Painter = struct {
         roughness = std.math.lerp(roughness, 0.30 + 0.07 * fine_pleat + 0.14 * crack, lip);
         roughness = std.math.lerp(roughness, 0.25, @max(inner, rim));
         roughness = std.math.lerp(roughness, 0.9, hair.scalp * kept);
+        roughness = std.math.lerp(roughness, 0.27, marks.nail);
+        if (s.look.skin.wet > 0) {
+            const on = water(q, seed, s.look.skin.wet * (1 - @max(rim, inner)));
+            height = height * (1 - 0.75 * on.film) + on.high;
+            color *= splat(1 - 0.12 * s.look.skin.wet) * vec.mix(splat(1), .{ 1, 0.95, 0.92 }, s.look.skin.wet);
+            roughness = std.math.lerp(roughness, on.rough, on.much);
+        }
         // How thin it is, for the sun behind it: ears and the wings of the nose.
         const wings = if (s.head) @exp(-square((face[0] - 0.044) / 0.014) - square((face[1] - 0.462) / 0.018)) else 0;
         // The upper lid's fold is shut only while the eye is open; what is painted there would stay as it closes.
@@ -388,8 +408,44 @@ pub const Painter = struct {
     }
 };
 
+/// Water on skin at `q`: how much of what lies under it a film fills, how `high` drops stand on that, metres, and how `rough` its
+/// top is where there is any, `much`.
+const Water = struct { film: f32, high: f32, rough: f32, much: f32 };
+fn water(q: V, seed: u32, wet: f32) Water {
+    // It runs off in patches, and what is left draws together into drops, small ones between the large.
+    const lies = layers(q * splat(45), seed + 80, 3) + 0.35 * noise(q * splat(420), seed + 81);
+    const film = smooth(0.12, -0.08, lies - 0.5 * wet + 0.4);
+    var high: f32 = 0;
+    for ([_]struct { across: f32, share: f32 }{ .{ .across = 0.0064, .share = 0.10 }, .{ .across = 0.0036, .share = 0.35 }, .{ .across = 0.0020, .share = 0.60 } }, 0..) |size, i| {
+        const n: u32 = @intCast(i);
+        // No drop on skin is round.
+        const bent = q * splat(1 / size.across) + V{ noise(q * splat(0.9 / size.across), seed + 90 + n), noise(q * splat(0.9 / size.across), seed + 93 + n), noise(q * splat(0.9 / size.across), seed + 96 + n) } * splat(0.22);
+        const drop = vec.cells(bent, seed + 82 + n);
+        if (drop.id > size.share * wet) continue;
+        const wide = 0.16 + 0.17 * @mod(drop.id * 97.3, 1);
+        high = @max(high, 0.20 * wide * size.across * @max(1 - square(drop.near / wide), 0));
+    }
+    high *= 1 - 0.8 * film;
+    const drop = smooth(0, 0.00005, high);
+    return .{ .film = @max(film, drop), .high = high, .rough = std.math.lerp(std.math.lerp(0.26, 0.11, film), 0.06, drop), .much = wet * @max(0.55, film, drop) };
+}
+
 fn square(a: f32) f32 {
     return a * a;
+}
+
+test "water stands on wet skin in drops no higher than they are wide, and none on dry" {
+    var high: f32 = 0;
+    var bare: usize = 0;
+    for (0..40000) |i| {
+        const q = V{ 0.0003 * @as(f32, @floatFromInt(i % 200)), 0.0003 * @as(f32, @floatFromInt(i / 200)), 0.01 };
+        const on = water(q, 7, 0.8);
+        high = @max(high, on.high);
+        if (on.high == 0) bare += 1;
+        try std.testing.expect(on.film >= 0 and on.film <= 1 and on.high >= 0 and on.high < 0.001);
+        try std.testing.expectEqual(0, water(q, 7, 0).high);
+    }
+    try std.testing.expect(high > 0.0001 and bare > 20000 and bare < 39000);
 }
 
 test "hair grows on both sides alike, on the crown and not on the face" {

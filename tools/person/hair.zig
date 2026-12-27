@@ -8,6 +8,8 @@ const model = @import("model.zig");
 const surface = @import("surface.zig");
 const skin = @import("skin.zig");
 const cap = @import("cap.zig");
+const pose = @import("pose.zig");
+const wear = @import("wear.zig");
 const tresses = @import("tresses.zig");
 const Look = @import("person.zig").Look;
 const V = vec.V;
@@ -342,6 +344,55 @@ pub const Grower = struct {
         const wide = 0.000085 * (0.75 + 0.5 * g.luck.float(f32));
         g.covers(&points, wide, 0.1);
         try g.ribbon(.face, &points, wide, x.n, 0.1, null);
+    }
+
+    /// On the forearms: from the elbow out and round to the little finger's side, more on the back. Wet, they lie on the skin, drawn
+    /// together. `hands` is as they stand.
+    pub fn arms(g: Grower, limbs: wear.Limbs, hands: [2][21]V) !void {
+        const seed: u32 = @truncate(g.look.seed +% 950);
+        const wet = g.look.skin.wet;
+        for (g.s.quads, 0..) |q, i| {
+            const middle = g.place(i, 0.5, 0.5);
+            const side: usize = if (middle.p[0] > 0) 0 else 1;
+            const j = &hands[side];
+            const far = vec.length(limbs.wrists[side] - limbs.elbows[side]);
+            const along = (limbs.wrists[side] - limbs.elbows[side]) / splat(far);
+            const from = middle.p - limbs.elbows[side];
+            const down = vec.dot(from, along);
+            if (down < -0.05 or down > far or vec.length(from - along * splat(down)) > 0.09) continue;
+            const across = vec.unit(j[17] - j[5]);
+            const back = -pose.palm(j.*, across, vec.unit(j[9] - j[0]));
+            const much = smooth(-0.5, 0.4, vec.dot(middle.n, vec.unit(back + across * splat(0.5)))) * smooth(-0.05, 0.04, down) * smooth(far, far - 0.04, down);
+            const area = 0.5 * vec.length(vec.cross(g.s.points[q[2]] - g.s.points[q[0]], g.s.points[q[3]] - g.s.points[q[1]]));
+            const want = area * 75_000 * g.look.hair.arms * much;
+            var n: usize = @intFromFloat(want);
+            if (g.luck.float(f32) < want - @floor(want)) n += 1;
+            for (0..n) |_| {
+                const x = g.place(i, g.luck.float(f32), g.luck.float(f32));
+                const own = V{ g.luck.floatNorm(f32), g.luck.floatNorm(f32), g.luck.floatNorm(f32) } * splat(0.16);
+                const sway = V{ vec.noise(x.p * splat(45), seed), vec.noise(x.p * splat(45), seed + 1), vec.noise(x.p * splat(45), seed + 2) } * splat(0.45);
+                const way = along + across * splat(0.55) + sway + own;
+                const clump = vec.cells(x.p * splat(1.0 / 0.007), seed + 3).at * splat(0.007) + way * splat(0.012) - x.p;
+                const long = (0.009 + 0.013 * g.luck.float(f32)) * (0.6 + 0.4 * much);
+                const stands = (0.18 + 0.30 * g.luck.float(f32)) * (1 - wet);
+                var points: [8]V = undefined;
+                points[0] = x.p - x.n * splat(0.0002);
+                var up = x.n;
+                for (points[1..], points[0 .. points.len - 1], 1..) |*p, before, k| {
+                    const t = @as(f32, @floatFromInt(k)) / (points.len - 1);
+                    const to = vec.unit(vec.mix(vec.unit(way), vec.unit(clump), 0.75 * wet * t));
+                    const flat = vec.unit(to - up * splat(vec.dot(to, up)));
+                    p.* = g.near.outside(before + (flat + up * splat(stands * (1 - 1.3 * t))) * splat(long / (points.len - 1)), 0.00006);
+                    if (g.near.vertex(p.*)) |v| up = g.s.normals[v];
+                }
+                const first = g.mesh.positions.items.len;
+                try g.ribbon(.edge, &points, 0.00007, x.n, 0.3, null);
+                if (g.s.moves.len > 0) if (g.near.vertex(x.p)) |v| for (g.mesh.positions.items[first..], g.mesh.normals.items[first..]) |*p, *t| {
+                    p.* = pose.moved(g.s.moves[v], p.*);
+                    t.* = pose.turned(g.s.moves[v], t.*);
+                };
+            }
+        }
     }
 
     /// Along the lids' rims, `rim` being one eye's points of the skin in order round it.

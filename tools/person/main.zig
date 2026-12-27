@@ -71,6 +71,13 @@ pub fn main(init: std.process.Init) !void {
     // The head has a quarter of the model's image: here it gets one of its own.
     const hands = skeleton.hands();
     const long: person.wear.Limbs = .{ .wrists = .{ hands[0][0], hands[1][0] }, .elbows = skeleton.elbows(), .eyes = eyes };
+    // How far their build lets it show.
+    const lean = std.math.clamp((0.35 + 0.65 * look.sex) * (0.8 - 0.35 * frame.flesh[0]) + 0.004 * (look.age - 35), 0, 1);
+    const detailed: [2]person.hand.Hand = .{ .init(hands[0], long.elbows[0], lean, @truncate(look.seed +% 0x4a)), .init(hands[1], long.elbows[1], lean, @truncate(look.seed +% 0x4b)) };
+    if (look.wears.gloves == null) person.hand.shape(all, &detailed);
+    var feet: [2]person.foot.Foot = undefined;
+    for (&feet, skeleton.feet(), 0x4c..) |*f, joints, k| f.* = .{ .ankle = joints[0], .ball = joints[1], .lean = lean, .seed = @truncate(look.seed +% k) };
+    if (look.wears.shoes == null) person.foot.shape(all, &feet);
     const limbs = if (look.wears.jacket == null) long.short(skeleton.shoulders(), 0.10) else if (look.wears.jacket.?.shirt) long.short(skeleton.shoulders(), 0.035) else long;
     var face = try all.only(gpa, {}, onHead);
     const larger = try gpa.alloc([4][2]f32, face.uvs.len);
@@ -88,7 +95,7 @@ pub fn main(init: std.process.Init) !void {
         if (@abs(now - before) > 0.0004) std.log.warn("an eye that was {d:.1} mm open is {d:.1} mm after its folds", .{ before * 1000, now * 1000 });
     }
     // Seen past the shirt's edge skin goes on beneath it, deep enough to stay there.
-    if (look.wears.jacket == null) for (all.points, all.normals) |*p, n| {
+    if (shirted) for (all.points, all.normals) |*p, n| {
         if (@abs(p[0]) < 0.2) p.* -= n * vec.splat(0.005 * vec.smooth(0.010, 0.025, person.wear.neckline(eyes, p.*)));
     };
     try all.findNormals(gpa);
@@ -160,6 +167,10 @@ pub fn main(init: std.process.Init) !void {
     }
     if (look.shows != .head) {
         try add(&mesh, "body", rest);
+        if (look.hair.arms > 0) {
+            const grower: person.hair.Grower = try .init(&mesh, look, rest, eyes, luck);
+            try grower.arms(limbs, hands);
+        }
         // From the feet up, each over the one before.
         const shoes: ?person.shoe.Pair = if (look.wears.shoes) |g| try person.shoe.pair(gpa, bare, g) else null;
         if (shoes) |pair| {
@@ -179,7 +190,7 @@ pub fn main(init: std.process.Init) !void {
                 try s.findNormals(gpa);
                 try add(&mesh, "buttons", s.*);
             }
-        } else try add(&mesh, "shirt", try person.wear.shirt(gpa, bare, limbs, trousers));
+        } else if (shirted) try add(&mesh, "shirt", try person.wear.shirt(gpa, bare, limbs, trousers));
         if (look.wears.gloves) |g| try add(&mesh, "gloves", try person.wear.gloves(gpa, coarse, limbs, hands, g));
     }
     const roots = try person.rig.rooted(gpa, mesh, &.{ "hair", "brows" });
@@ -189,7 +200,7 @@ pub fn main(init: std.process.Init) !void {
 
     const Painter = person.skin.Painter;
     try write(gpa, io, to, "face", try person.surface.paint(gpa, face, if (look.shows == .body) 8 else texels, Painter{ .look = look, .limbs = limbs, .head = true }), skin);
-    try write(gpa, io, to, "body", try person.surface.paint(gpa, rest, if (look.shows == .head) 8 else if (limbs.sleeves != null) texels else texels / 2, Painter{ .look = look, .limbs = limbs, .head = false }), skin);
+    try write(gpa, io, to, "body", try person.surface.paint(gpa, rest, if (look.shows == .head) 8 else if (limbs.sleeves != null) texels else texels / 2, Painter{ .look = look, .limbs = limbs, .hands = &detailed, .feet = &feet, .head = false }), skin);
     try write(gpa, io, to, "eyes", try person.eye.paint(gpa, body.eyes[0], rims[0], look, 1024), .{ .coat = 1, .coat_roughness = 0.04 });
     if (look.shows != .body) try write(gpa, io, to, "teeth", try person.surface.paint(gpa, teeth, 1024, person.mouth.Painter.of(teeth, look)), .{ .skin = .{ 0.3, 0.22, 0.15 }, .specular = 1 });
     const hairs = try person.hair.paint(gpa, look, 1024);
@@ -198,6 +209,7 @@ pub fn main(init: std.process.Init) !void {
     try write(gpa, io, to, "brows", hairs, .{ .hair = 0.5, .specular = 0.6 });
 }
 
+const shirted = look.wears.jacket == null and look.wears.shirt;
 const skin: baked.Finish = .{ .skin = .{ 0.5, 0.175, 0.09 }, .skin_depth = 0.05 };
 
 fn onHead(_: void, s: Surface, i: usize) bool {
@@ -212,7 +224,11 @@ fn onBody(limbs: person.wear.Limbs, s: Surface, i: usize) bool {
     const p = s.points[s.quads[i][0]];
     const wrist = 0.5 * person.wear.size(eyes);
     if (look.wears.gloves != null and @abs(p[0]) > wrist) return false;
-    if (look.wears.trousers != null and p[1] < 0.16) return look.wears.shoes == null;
+    if (look.wears.trousers) |g| {
+        if (p[1] < 0.16) return look.wears.shoes == null;
+        if (g.short and p[1] < person.wear.thigh(eyes) + 0.10 and @abs(p[0]) < 0.33 * person.wear.size(eyes)) return true;
+    }
+    if (look.wears.jacket == null and !shirted) return p[1] > person.wear.waist(eyes) - 0.06 or @abs(p[0]) > 0.33 * person.wear.size(eyes);
     // Nor what the shirt hides.
     if (look.wears.jacket == null) return person.wear.neckline(eyes, p) < 0.045 or (@abs(p[0]) > 0.2 and limbs.bare(p) > -0.03);
     return person.wear.neckline(eyes, p) < 0.060 or (@abs(p[0]) > 0.2 and limbs.bare(p) > -0.10);
