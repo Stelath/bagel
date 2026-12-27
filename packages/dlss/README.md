@@ -27,24 +27,25 @@ Give your game an identifier of its own in place of `project` in [dlss.cpp](dlss
 .clashes = .{ .rebuild = .first }, // the second makes the picture where the first does not run
 ```
 
-Beside the engine's own light and anti-aliasing, in a room lit through its windows, on an RTX 5080. Decibels are to 1024 frames of truth, higher is better:
+Beside the engine's own light and anti-aliasing on an RTX 5080. Decibels are to 1024 frames of truth, higher is better:
 
 | 1080p | engine | Ray Reconstruction | engine, from 2/3 | Ray Reconstruction, from 2/3 |
 |---|---|---|---|---|
-| polished floor, still | 37.3 | 41.1 | 35.2 | 40.6 |
-| polished floor, turning | 37.0 | 42.3 | 35.2 | 41.7 |
-| corner of two walls, still | 46.0 | 46.0 | 43.4 | 45.2 |
-| corner of two walls, turning | 44.5 | 44.4 | 42.2 | 43.8 |
-| GPU ms a frame | 3.4 | 5.3 to 5.6 | 2.1 | 3.0 |
-| GPU ms a frame at 1440p | 5.2 | 8.6 | 3.0 | 4.7 |
+| room, polished floor, still | 37.3 | 42.2 | 35.2 | 42.0 |
+| room, polished floor, turning | 37.0 | 42.9 | 35.2 | 41.4 |
+| room, corner of two walls, still | 46.0 | 46.3 | 43.4 | 45.1 |
+| room, corner of two walls, turning | 44.5 | 45.1 | 42.2 | 44.1 |
+| **under trees, still** | **36.4** | 28.8 | **27.7** | 26.8 |
+| GPU ms a frame, room | 3.4 | 5.3 to 5.6 | 2.1 | 3.0 |
+| GPU ms a frame, room at 1440p | 5.2 | 8.6 | 3.0 | 4.7 |
 
-It keeps shade where things meet and what a floor mirrors. Look at these before you choose it:
+Take it for rooms: it keeps shade where things meet and what a floor mirrors, and gains most where the scene is drawn smaller. Look at these before you do:
 
-- **Worse: a still picture flickers about three times as much**, on the floor and in the corner alike.
+- **Worse: leaves in shade.** Under trees it makes blotches out of the grain, like leaves that are not there, and they crawl: ten times the engine's flicker. Given the engine's finished light it was still 5.6 dB behind there. Use `upscaler` for a wood.
+- **Worse: a still picture of a room flickers about two and a half times as much** at full size.
 - **Worse: it costs more.** 5.1 ms of each frame at 1440p, 2.5 ms from two thirds; what the engine then leaves out gives back about 1.7 ms and 0.8 ms. About 770 MB more memory at 1440p, 370 MB from two thirds.
-- **Worse: faint pale smudges** on rough, dark surfaces at full size, where a ray now and then meets something bright.
-- At full size it is no better than the engine in a plain corner. It gains most where the scene is drawn smaller.
-- Water, falls, glass and panes tell it nothing of themselves, only what lies behind them.
+- **Worse: faint pale smudges** now and then on rough, dark surfaces at full size, where a ray meets something bright.
+- Water, falls, glass and panes tell it nothing of themselves, only what lies behind them. Moving water, running animals and a cut were no worse than with the engine's own.
 
 ## If you ship a game with it
 
