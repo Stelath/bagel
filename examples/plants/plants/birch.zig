@@ -32,9 +32,9 @@ pub const materials = .{
         .roughness = 0.5,
         .under = .{ 1.8, 1.55, 1.9, 1.4 },
         .tones = &.{
-            .{ .young = .{ 0.047, 0.084, 0.034 }, .old = .{ 0.054, 0.091, 0.036 }, .vein = .{ 0.075, 0.105, 0.050 } },
-            .{ .young = .{ 0.040, 0.074, 0.033 }, .old = .{ 0.047, 0.081, 0.034 }, .vein = .{ 0.068, 0.095, 0.047 } },
-            .{ .young = .{ 0.058, 0.095, 0.034 }, .old = .{ 0.068, 0.102, 0.036 }, .vein = .{ 0.085, 0.112, 0.050 }, .spots = 0.1 },
+            .{ .young = .{ 0.047, 0.084, 0.040 }, .old = .{ 0.054, 0.091, 0.042 }, .vein = .{ 0.075, 0.105, 0.050 } },
+            .{ .young = .{ 0.040, 0.074, 0.038 }, .old = .{ 0.047, 0.081, 0.040 }, .vein = .{ 0.068, 0.095, 0.047 } },
+            .{ .young = .{ 0.058, 0.095, 0.041 }, .old = .{ 0.068, 0.102, 0.043 }, .vein = .{ 0.085, 0.112, 0.050 }, .spots = 0.1 },
         },
     }),
 };
@@ -42,23 +42,24 @@ pub const materials = .{
 pub fn make(p: *plant.Plant) !void {
     const high = 17 * p.age;
     const r = 0.19 * p.age;
-    const trunk = try p.grow(.{ .at = .{ 0, -0.3, 0 }, .way = plant.up + p.stray(0.02), .long = high, .thick = .{ r, 0.012 }, .wander = 0.12, .steps = 30, .foot = .{ .roots = 5, .reach = 0.6, .high = 0.45 } });
+    const trunk = try p.grow(.{ .at = .{ 0, -0.3, 0 }, .way = plant.up + p.stray(0.02), .long = high, .thick = .{ r, 0.012 }, .wander = 0.12, .steps = 30, .foot = .{ .roots = 5, .reach = 0.45, .high = 0.3 } });
     // Near the ground the white is broken up by black, corky cracks.
     const rough = 5;
     try p.wood("foot", .{ .points = trunk.points[0 .. rough + 1], .radii = trunk.radii[0 .. rough + 1], .foot = trunk.foot, .phase = trunk.phase, .open = true });
     try p.wood("bark", .{ .points = trunk.points[rough..], .radii = trunk.radii[rough..], .phase = trunk.phase });
-    for (try p.along(trunk, .{ .count = 34, .from = 0.24, .to = 0.985, .stray = 0.5 }), 0..) |b, i| {
-        const q = (b.t - 0.24) / 0.745;
-        const heavy = i == 0 or i == 3;
-        const long = std.math.lerp(4.4, 1.1, q) * p.between(0.7, 1.15) * p.age * @as(f32, if (heavy) 1.35 else 1);
-        // Steeply up, and over at the end.
-        const bough = try p.grow(.{ .at = b.at, .way = b.lean(if (heavy) 0.5 else std.math.lerp(0.8, 0.45, q)), .long = long, .thick = .{ @min((if (heavy) @as(f32, 0.017) else 0.0115) * long, 0.62 * b.thick), 0.0035 }, .wander = 0.35, .pull = .{ 0, -0.45, 0 }, .steps = @intFromFloat(@max(5, long / 0.3)), .on = &trunk });
+    for (try p.along(trunk, .{ .count = 32, .from = 0.28, .to = 0.985, .stray = 0.5 }), 0..) |b, i| {
+        const q = (b.t - 0.28) / 0.705;
+        // Two of the lowest are as good as trunks.
+        const heavy = i == 0 or i == 1;
+        const long = std.math.lerp(4.6, 1.2, q) * p.between(0.75, 1.15) * p.age * @as(f32, if (heavy) 1.6 else 1);
+        // Steeply up; it is the thin ends that go over.
+        const bough = try p.grow(.{ .at = b.at, .way = b.lean(if (heavy) 0.7 else std.math.lerp(0.8, 0.45, q)), .long = long, .thick = .{ @min((if (heavy) @as(f32, 0.017) else 0.0135) * long, 0.62 * b.thick), 0.0035 }, .wander = 0.45, .pull = .{ 0, @as(f32, if (heavy) 0.35 else -0.1), 0 }, .steps = @intFromFloat(@max(5, long / 0.3)), .on = &trunk });
         try white(p, bough);
-        for (try p.along(bough, .{ .count = @intFromFloat(@max(6, 7 * long)), .from = 0.2, .stray = 0.4 })) |s| {
+        for (try p.along(bough, .{ .count = @intFromFloat(@max(6, 7 * long)), .from = 0.28, .stray = 0.4 })) |s| {
             const branch = try p.grow(.{ .at = s.at, .way = s.lean(if (s.t > 0.99) 0 else 0.75), .long = p.between(0.5, 1.2) * (1.25 - 0.55 * s.t), .thick = .{ @min(0.0045, 0.8 * s.thick), 0.0016 }, .wander = 0.3, .pull = .{ 0, -1.0, 0 }, .steps = 5 });
             try p.wood("twig", branch);
-            for (try p.along(branch, .{ .count = 9, .from = 0.15 })) |h| {
-                const shoot = try p.grow(.{ .at = h.at, .way = h.lean(0.5) - plant.up * plant.splat(0.6), .long = p.between(0.4, 1.5), .thick = .{ 0.0014, 0.0007 }, .wander = 0.15, .pull = .{ 0, -2.5, 0 }, .steps = 6 });
+            for (try p.along(branch, .{ .count = 10, .from = 0.12 })) |h| {
+                const shoot = try p.grow(.{ .at = h.at, .way = h.lean(0.5) - plant.up * plant.splat(0.4), .long = p.between(0.35, 1.2), .thick = .{ 0.0014, 0.0007 }, .wander = 0.15, .pull = .{ 0, -1.7, 0 }, .steps = 6 });
                 try p.wood("twig", shoot);
                 const many: u32 = @intFromFloat(@max(5, shoot.long() / 0.04));
                 for (try p.along(shoot, .{ .count = many, .from = 0.06, .turn = std.math.pi, .stray = 0.6 })) |l|

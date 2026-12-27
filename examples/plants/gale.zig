@@ -11,7 +11,7 @@ const kinds = [_]Kind{
     .{ "lime", &.{on(-3.95, -29.8, 0, 1)} },
     .{ "birch", &.{on(9.58, -41.8, 60, 1)} },
     .{ "birch_other", &.{on(1.4, -42, 200, 1)} },
-    .{ "shrub", &.{ on(3.5, -37, 0, 1.05), on(6.9, -38.6, 80, 1.1), on(8.2, -39.6, 200, 0.85), on(12.6, -41.5, 130, 0.6), on(-9.6, -28, 40, 0.9) } },
+    .{ "shrub", &.{ on(3.5, -37, 0, 1.25), on(6.6, -38.6, 80, 1.3), on(8.2, -39.6, 200, 1.15), on(12.6, -41.5, 130, 0.9), on(-9.6, -28, 40, 1.1) } },
     .{ "round", &.{on(14.8, -110, 0, 1.6)} },
 };
 
@@ -29,8 +29,8 @@ pub fn init(app: *bagel.App) !void {
         const mesh = try app.addBakedMesh(k[0]);
         app.setWind(mesh, .{ .bend = 1, .branch = 1 }, .{ .bend = 1, .branch = 1, .flutter = 1 });
         try app.addInstances(mesh, k[1]);
-        if (std.mem.eql(u8, k[0], "round")) try wooded(app, mesh);
     }
+    try wooded(app);
     try turf(app);
     app.environment.latitude = 48;
     app.environment.time_of_day = 13;
@@ -45,7 +45,7 @@ pub fn init(app: *bagel.App) !void {
 }
 
 /// Trees side by side up the hill, as far to either side as one sees it.
-fn wooded(app: *bagel.App, mesh: bagel.MeshId) !void {
+fn wooded(app: *bagel.App) !void {
     const gpa = app.allocator;
     var random: std.Random.DefaultPrng = .init(5);
     const r = random.random();
@@ -60,15 +60,15 @@ fn wooded(app: *bagel.App, mesh: bagel.MeshId) !void {
             if (aside > -0.24 and aside < 0.02) continue;
             const z = far + 9 * r.float(f32);
             const x = aside + apart * r.float(f32);
-            var tree = on(x * z, -z, 360 * r.float(f32), 1.5 + 1.2 * r.float(f32));
+            var tree = on(x * z, -z, 360 * r.float(f32), 0.7 + 0.6 * r.float(f32));
             tree.position[1] = hills.hill(x, z) - 0.5;
             try trees.append(gpa, tree);
         }
     }
-    try app.addInstances(mesh, trees.items);
+    try app.addInstances(try app.addBakedMesh("far_tree"), trees.items);
 }
 
-/// Short turf before the path and taller, half dry, behind it.
+/// Short turf before the path, and behind it more that is long and half dry.
 fn turf(app: *bagel.App) !void {
     const gpa = app.allocator;
     var random: std.Random.DefaultPrng = .init(6);
@@ -78,20 +78,19 @@ fn turf(app: *bagel.App) !void {
     var far: f32 = 19;
     while (far < 45) {
         const rough = far > 31;
-        const apart: f32 = if (rough) 0.4 else 0.2;
+        const apart: f32 = if (rough) 0.25 else 0.15;
         defer far += apart;
         var x: f32 = -0.34 * far;
         while (x < 0.34 * far) : (x += apart) {
             const at: [2]f32 = .{ x + apart * r.float(f32), far + apart * r.float(f32) };
             if (at[1] > 30.9 and at[1] < 33.4 and at[0] < 0) continue;
-            // Patches of it are taller than others.
+            // Patches of it nobody has mown.
             const patch = 0.5 + 0.25 * (@sin(1.7 * at[0] + 0.9 * at[1]) + @sin(2.9 * at[1] - 1.1 * at[0] + 1));
-            const dry = r.float(f32) < 0.12 + 0.2 * patch;
-            const tall: f32 = if (rough) 0.6 + 0.5 * patch else 0.3 + 0.25 * patch;
-            try tufts[@intFromBool(dry)].append(gpa, on(at[0], -at[1], 360 * r.float(f32), tall * (0.75 + 0.5 * r.float(f32))));
+            const long = r.float(f32) < if (rough) 0.3 + 0.6 * patch else 0.12 * patch * patch * patch;
+            try tufts[@intFromBool(long)].append(gpa, on(at[0], -at[1], 360 * r.float(f32), 0.7 + 0.6 * r.float(f32)));
         }
     }
-    for (tufts, [_][]const u8{ "grass", "grass_dry" }) |t, name| {
+    for (tufts, [_][]const u8{ "turf", "turf_long" }) |t, name| {
         const mesh = try app.addBakedMesh(name);
         app.setWind(mesh, .{ .limp = 0.8, .branch = 1 }, .{ .limp = 0.8, .branch = 1, .flutter = 1 });
         try app.addInstances(mesh, t.items);

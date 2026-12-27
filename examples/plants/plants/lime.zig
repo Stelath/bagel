@@ -49,17 +49,16 @@ pub fn make(p: *plant.Plant) !void {
         .leafy = 0.5,
         .trunk = 0.29,
         .outline = full,
-        .limbs = 14,
-        .leader = 0.55,
+        .limbs = 28,
+        .leader = 0.75,
         .wander = 0.05,
-        .spread = .{ 1.0, 0.22 },
+        .spread = .{ 0.85, 0.25 },
         .mass = 1.05,
         .flat = 0.62,
         .gap = 1.2,
         .apart = 0.5,
         .branch = 1.05,
-        .foot = .{ .roots = 6, .reach = 0.8, .high = 0.5 },
-        .form = .{ .wide = 0.08, .side = 0.12, .reach = 0.12, .under = 0.05 },
+        .foot = .{ .roots = 6, .reach = 0.65, .high = 0.35 },
     });
     for (tree.wood) |limb| try p.wood("bark", limb);
     for (tree.branches) |given| {
