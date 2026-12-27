@@ -18,7 +18,7 @@ struct Realistic : ISurface {
         float3 l = light.to;
         float n_dot_l = dot(n, l);
         float3 diffuse = s.base_color * (1 - s.metallic);
-        float3 sent = (s.foliage ? leafSun(diffuse, n_dot_l, -dot(v, l), s.through) : diffuse * (s.cloth ? abs(n_dot_l) : max(n_dot_l, 0))) * light.colour / PI;
+        float3 sent = (s.foliage ? leafSun(diffuse, n_dot_l, s.through) : diffuse * (s.cloth ? abs(n_dot_l) : max(n_dot_l, 0))) * light.colour / PI;
         if (n_dot_l > 0) {
             float3 h = normalize(v + l);
             float alpha = s.roughness * s.roughness;
@@ -83,13 +83,12 @@ struct Realistic : ISurface {
         float2 shift = float2(uint2(f.seed * 0xc13fa9a9u, f.seed * 0x91e10da5u) >> 8) / 16777216.0;
         uint samples = shadow.frame == 0 ? VOXEL_SAMPLES : 4;
         if (shadow.frame != 0) shift = frac(shift + float(shadow.frame & 7u) * float2(0.125, 0.375));
-        float view_sun = -dot(v, l);
         SggxBasis basis = sggxBasis(s, v);
         for (uint k = 0; k < samples; k++) {
             float3 m = visibleNormal(basis, frac((k + 0.5) / samples + shift.x), frac(k * 0.618034 + shift.y));
             float nl = dot(m, l);
             float nv = max(dot(m, v), 1e-4);
-            lit += lerp(f.albedo * max(nl, 0), leafSun(f.albedo, nl, view_sun), seen_thin);
+            lit += lerp(f.albedo * max(nl, 0), leafSun(f.albedo, nl, 1), seen_thin);
             if (nl > 0) {
                 float nh = saturate(dot(m, h));
                 float denom = nh * nh * (a2 - 1) + 1;

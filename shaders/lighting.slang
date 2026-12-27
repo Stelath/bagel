@@ -93,6 +93,10 @@ Surface materialSurface<T : ITextures>(Material m, float3 place, out float mask,
     float3 n = normalize(normal) * (back ? -1.0 : 1.0);
     o.round = n;
     o.bend = 0;
+    // A leaf whose red map says how much light gets through where: its veins let less by, and stand out from its lower side.
+    bool veined = isLeaf(m) && m.glow.w > 0;
+    float4 under = veined && back ? underOf(m) : float4(1);
+    float relief = m.normal_scale * under.w;
     float normalSpread = 0;
     if (m.normal_texture != 0) {
         // Normal maps keep x and y (BC5 has no third channel); z is what makes the normal unit length.
@@ -100,9 +104,9 @@ Surface materialSurface<T : ITextures>(Material m, float3 place, out float mask,
         // Probe the same material inside its pixel footprint, avoiding derivatives across visibility IDs.
         float2 stepUV = dot(uv_dx,uv_dx)>dot(uv_dy,uv_dy) ? uv_dx : uv_dy;
         float2 neighbourXY = shiftedTexel(shift, m.normal_texture,0,n0,n1,n2,n3,s,uv+0.5*stepUV,uv_dx,uv_dy).xy*2-1;
-        float2 variation = (neighbourXY - xy)*m.normal_scale;
+        float2 variation = (neighbourXY - xy)*relief;
         normalSpread = min(0.046,0.13*dot(variation,variation));
-        float3 t = float3(xy * m.normal_scale, sqrt(saturate(1 - dot(xy, xy))));
+        float3 t = float3(xy * relief, sqrt(saturate(1 - dot(xy, xy))));
         float3 dp_dy_perp = cross(p_dy, n);
         float3 dp_dx_perp = cross(n, p_dx);
         float3 tangent = dp_dy_perp * uv_dx.x + dp_dx_perp * uv_dy.x;
@@ -123,7 +127,12 @@ Surface materialSurface<T : ITextures>(Material m, float3 place, out float mask,
     o.roughness = min(1,sqrt(sqrt(pow(o.roughness,4) + normalSpread)));
     o.foliage = isLeaf(m);
     o.cloth = m.two_sided == 2;
-    o.through = m.through;
+    // The map holds 0.8 where as much gets through as `Material.through` says.
+    o.through = m.through * (veined ? mask * 1.25 : 1);
+    if (veined) {
+        o.base_color *= 1 + (under.rgb - 1) * (1 + 2 * saturate(1.6 - 2 * mask));
+        o.through /= under.rgb;
+    }
     // The triangle's plane, which the position's derivatives lie in; the normal where they are parallel.
     float3 g = cross(p_dx, p_dy);
     o.geo = dot(g, g) > 1e-30 ? normalize(g) : n;
@@ -310,14 +319,10 @@ float sprayLight(float3 local, float height, uint seed) {
     return lerp(0.17, 1.80, smoothstep(-0.40, 0.52, top)) * lerp(0.62, 1.06, gap);
 }
 
-// A thin sheet passes a broad backlight lobe and a narrow forward peak, in its own colour: `through` as `Material.through`.
-// Use the same response for individual leaves and aggregate normals.
-float3 leafSun(float3 colour, float nl, float viewSun, float3 through = 1) {
-    float forward = pow(saturate(viewSun), 6);
-    float3 transmission = lerp(colour, sqrt(saturate(colour)), 0.22 * forward);
-    float grazing = 1 - abs(nl);
-    return colour * (max(nl, 0) + 0.10 * grazing * grazing)
-        + transmission * through * (max(-nl, 0) * (USUALLY_THROUGH + 0.18 * forward));
+/// What a leaf of `colour` sends on of the sun on its one side or its other, the same every way: `through` as
+/// `Material.through`. Its gloss is not in it.
+float3 leafSun(float3 colour, float nl, float3 through) {
+    return colour * (max(nl, 0) + through * (USUALLY_THROUGH * max(-nl, 0)));
 }
 
 // Estimate how much of the crown above this point catches sun. The

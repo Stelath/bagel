@@ -195,6 +195,9 @@ pub const Finish = extern struct {
     specular: f32 = 1,
     /// 1 for hairs, whose normals point along them, for `bagel.people` to light them by.
     hair: f32 = 0,
+    /// Of leaves cut out of a texture, the lower side beside the upper: how many times as much it sends back, by colour, and how
+    /// many times as deep its relief is, each under 4. 1 where they look alike; a hazel's lower side is paler and has the ribs.
+    under: [4]f32 = .{ 1, 1, 1, 1 },
 
     pub fn glows(f: Finish) bool {
         return @reduce(.Max, @as(@Vector(3, f32), f.glow)) > 0;
@@ -202,7 +205,8 @@ pub const Finish = extern struct {
 
     /// Whether every number is one that can be drawn: nothing below 0, and `skin` or `through`, not both.
     pub fn valid(f: Finish) bool {
-        for (@as(*const [22]f32, @ptrCast(&f))) |v| if (!(v >= 0 and v <= std.math.floatMax(f32))) return false;
+        for (@as(*const [26]f32, @ptrCast(&f))) |v| if (!(v >= 0 and v <= std.math.floatMax(f32))) return false;
+        for (f.under) |v| if (v < 1.0 / 64.0) return false; // it is divided by
         return @reduce(.Max, @as(@Vector(3, f32), f.skin)) == 0 or @reduce(.Max, @as(@Vector(3, f32), f.through)) == 0;
     }
 };
@@ -214,7 +218,7 @@ pub const Made = struct {
     finish: Finish = .{},
 };
 
-/// 156 bytes. Texture indices refer to the blob's textures, or are `no_texture`.
+/// 172 bytes. Texture indices refer to the blob's textures, or are `no_texture`.
 pub const Material = extern struct {
     base_color_factor: [4]f32 = .{ 1, 1, 1, 1 },
     /// sRGB; multiplied by `base_color_factor`.
@@ -813,7 +817,7 @@ test "round trip, and read rejects truncated and corrupt blobs" {
     const vertices_end = 60 + 3 * 32;
     const clusters_start = vertices_end + 6 * 4;
     const materials_start = clusters_start + 2 * 48;
-    const textures_start = materials_start + 2 * 156;
+    const textures_start = materials_start + 2 * 172;
     const data_start = textures_start + 3 * 24;
     const levels_start = data_start + 16 + 3 * 16;
     const bricks_start = levels_start + 2 * 48;
@@ -905,14 +909,15 @@ test "round trip, and read rejects truncated and corrupt blobs" {
         .{ .offset = clusters_start + 44, .value = Cluster.pack(1, 2) }, // material past the table
         .{ .offset = clusters_start + 36, .value = @bitCast(@as(f32, 0.05)) }, // clusters no longer sorted
         .{ .offset = clusters_start + 48 + 36, .value = nan },
-        .{ .offset = materials_start + 156 + 16, .value = 3 }, // base colour texture past the table
-        .{ .offset = materials_start + 156 + 20, .value = 7 }, // normal texture past the table
-        .{ .offset = materials_start + 156 + 44, .value = 3 }, // two-sided flag past cloth
-        .{ .offset = materials_start + 156 + 40, .value = nan }, // alpha cutoff
-        .{ .offset = materials_start + 156 + 52, .value = nan }, // green let through
-        .{ .offset = materials_start + 156 + 60, .value = 0 }, // the errors' scale
-        .{ .offset = materials_start + 156 + 64, .value = nan }, // coat
-        .{ .offset = materials_start + 156 + 152, .value = 2 }, // masked flag not 0 or 1
+        .{ .offset = materials_start + 172 + 16, .value = 3 }, // base colour texture past the table
+        .{ .offset = materials_start + 172 + 20, .value = 7 }, // normal texture past the table
+        .{ .offset = materials_start + 172 + 44, .value = 3 }, // two-sided flag past cloth
+        .{ .offset = materials_start + 172 + 40, .value = nan }, // alpha cutoff
+        .{ .offset = materials_start + 172 + 52, .value = nan }, // green let through
+        .{ .offset = materials_start + 172 + 60, .value = 0 }, // the errors' scale
+        .{ .offset = materials_start + 172 + 64, .value = nan }, // coat
+        .{ .offset = materials_start + 172 + 152, .value = 0 }, // a leaf's lower side
+        .{ .offset = materials_start + 172 + 168, .value = 2 }, // masked flag not 0 or 1
         .{ .offset = textures_start, .value = 4, .err = error.TextureMipCountWrong }, // width, so the chain is one level short
         .{ .offset = textures_start, .value = 0, .err = error.TextureSizeInvalid },
         .{ .offset = textures_start, .value = max_texture_size * 2, .err = error.TextureSizeInvalid },
