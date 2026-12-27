@@ -45,6 +45,8 @@ pub const space = @import("space.zig");
 /// A mesh from code to wear materials.
 pub const Mesh = meshes.Mesh;
 pub const Boulder = meshes.Boulder;
+/// Parts of machines for it: turned bodies, plates, bolts.
+pub const machine = @import("machine.zig");
 pub const Pile = @import("pile.zig").Pile;
 pub const Body = @import("pile.zig").Body;
 pub const Fall = @import("pile.zig").Fall;
@@ -111,6 +113,7 @@ fn expectTiles(f: Field, side: usize) !void {
 test {
     _ = space;
     _ = @import("pile.zig");
+    _ = machine;
 }
 
 test "every pattern repeats with the tile, whatever its shape and theirs" {
