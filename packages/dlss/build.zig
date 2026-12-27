@@ -6,6 +6,9 @@ pub fn build(_: *std.Build) void {}
 /// NVIDIA's DLSS in place of the engine's temporal anti-aliasing, on RTX cards (README.md).
 pub const upscaler: bagel.Package = .{ .part = .rebuild, .name = "dlss", .module = "dlss", .make = make };
 
+/// DLSS Ray Reconstruction, which also takes the grain out of light by rays, where the engine then does not.
+pub const denoiser: bagel.Package = .{ .part = .rebuild, .name = "dlss_rays", .module = "dlss", .make = make, .raw = true };
+
 /// DLSS Frame Generation: a picture between every two drawn ones, on RTX 40 cards and newer.
 pub const frames: bagel.Package = .{ .part = .between, .name = "dlss_frames", .module = "dlss", .make = make };
 

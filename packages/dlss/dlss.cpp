@@ -6,12 +6,17 @@
 #include <cmath>
 #include <nvsdk_ngx_helpers_vk.h>
 #include <nvsdk_ngx_helpers_dlssg_vk.h>
+#include <nvsdk_ngx_helpers_dlssd_vk.h>
 
 // A game that ships gives itself another: any GUID.
 static const char project[] = "9f3df7c0-f2b1-4cd7-8945-faab2fd78f48";
 static const char engine[] = "1";
 
-// Super Resolution or Frame Generation.
+// Which of them, as `Kind` in dlss.zig.
+enum Kind { SUPER_RESOLUTION, RAY_RECONSTRUCTION, FRAME_GENERATION };
+static const NVSDK_NGX_Feature features[] = {NVSDK_NGX_Feature_SuperSampling, NVSDK_NGX_Feature_RayReconstruction, NVSDK_NGX_Feature_FrameGeneration};
+static const char *const available[] = {NVSDK_NGX_Parameter_SuperSampling_Available, NVSDK_NGX_Parameter_SuperSamplingDenoising_Available, NVSDK_NGX_Parameter_FrameGeneration_Available};
+
 struct Dlss {
     VkDevice device;
     NVSDK_NGX_Handle *handle;
@@ -28,11 +33,11 @@ static bool did(const char *what, NVSDK_NGX_Result result) {
     return false;
 }
 
-extern "C" const VkExtensionProperties *dlss_extensions(VkInstance instance, VkPhysicalDevice physical, bool frames, uint32_t *count) {
+extern "C" const VkExtensionProperties *dlss_extensions(VkInstance instance, VkPhysicalDevice physical, Kind kind, uint32_t *count) {
     NVSDK_NGX_FeatureCommonInfo common{};
     NVSDK_NGX_FeatureDiscoveryInfo info{};
     info.SDKVersion = NVSDK_NGX_Version_API;
-    info.FeatureID = frames ? NVSDK_NGX_Feature_FrameGeneration : NVSDK_NGX_Feature_SuperSampling;
+    info.FeatureID = features[kind];
     info.Identifier.IdentifierType = NVSDK_NGX_Application_Identifier_Type_Project_Id;
     info.Identifier.v.ProjectDesc = {project, NVSDK_NGX_ENGINE_TYPE_CUSTOM, engine};
     info.ApplicationDataPath = L".";
@@ -51,8 +56,8 @@ extern "C" void dlss_close(Dlss *s) {
     std::free(s);
 }
 
-// `shown` is the finished picture's format for Frame Generation, and undefined for Super Resolution.
-extern "C" Dlss *dlss_open(VkInstance instance, VkPhysicalDevice physical, VkDevice device, PFN_vkGetInstanceProcAddr get,
+// `shown` is the finished picture's format, for Frame Generation alone.
+extern "C" Dlss *dlss_open(VkInstance instance, VkPhysicalDevice physical, VkDevice device, PFN_vkGetInstanceProcAddr get, Kind kind,
                            VkCommandBuffer commands, const uint32_t size[2], const uint32_t out[2], VkFormat shown) {
     auto s = static_cast<Dlss *>(std::calloc(1, sizeof(Dlss)));
     if (!s) return nullptr;
@@ -64,8 +69,8 @@ extern "C" Dlss *dlss_open(VkInstance instance, VkPhysicalDevice physical, VkDev
         users++;
         int runs = 0;
         if (did("parameters", NVSDK_NGX_VULKAN_GetCapabilityParameters(&s->parameters)) &&
-            did("available", NVSDK_NGX_Parameter_GetI(s->parameters, shown ? NVSDK_NGX_Parameter_FrameGeneration_Available : NVSDK_NGX_Parameter_SuperSampling_Available, &runs)) && runs) {
-            if (shown) {
+            did("available", NVSDK_NGX_Parameter_GetI(s->parameters, available[kind], &runs)) && runs) {
+            if (kind == FRAME_GENERATION) {
                 NVSDK_NGX_DLSSG_Create_Params p{};
                 p.Width = out[0], p.Height = out[1], p.RenderWidth = size[0], p.RenderHeight = size[1];
                 p.NativeBackbufferFormat = shown;
@@ -77,13 +82,25 @@ extern "C" Dlss *dlss_open(VkInstance instance, VkPhysicalDevice physical, VkDev
                 return nullptr;
             }
             float ratio = float(out[1]) / float(size[1]);
+            auto quality = ratio <= 1 ? NVSDK_NGX_PerfQuality_Value_DLAA : ratio < 1.6f ? NVSDK_NGX_PerfQuality_Value_MaxQuality
+                           : ratio < 1.9f ? NVSDK_NGX_PerfQuality_Value_Balanced : ratio < 2.5f ? NVSDK_NGX_PerfQuality_Value_MaxPerf
+                           : NVSDK_NGX_PerfQuality_Value_UltraPerformance;
+            int flags = NVSDK_NGX_DLSS_Feature_Flags_IsHDR | NVSDK_NGX_DLSS_Feature_Flags_MVLowRes | NVSDK_NGX_DLSS_Feature_Flags_DepthInverted;
+            if (kind == RAY_RECONSTRUCTION) {
+                NVSDK_NGX_DLSSD_Create_Params p{};
+                p.InDenoiseMode = NVSDK_NGX_DLSS_Denoise_Mode_DLUnified;
+                p.InRoughnessMode = NVSDK_NGX_DLSS_Roughness_Mode_Packed;
+                p.InUseHWDepth = NVSDK_NGX_DLSS_Depth_Type_HW;
+                p.InWidth = size[0], p.InHeight = size[1], p.InTargetWidth = out[0], p.InTargetHeight = out[1];
+                p.InPerfQualityValue = quality;
+                p.InFeatureCreateFlags = flags;
+                if (did("create", NGX_VULKAN_CREATE_DLSSD_EXT1(device, commands, 1, 1, &s->handle, s->parameters, &p))) return s;
+                dlss_close(s);
+                return nullptr;
+            }
             NVSDK_NGX_DLSS_Create_Params p{};
-            p.Feature = {size[0], size[1], out[0], out[1],
-                         ratio <= 1 ? NVSDK_NGX_PerfQuality_Value_DLAA : ratio < 1.6f ? NVSDK_NGX_PerfQuality_Value_MaxQuality
-                         : ratio < 1.9f ? NVSDK_NGX_PerfQuality_Value_Balanced : ratio < 2.5f ? NVSDK_NGX_PerfQuality_Value_MaxPerf
-                         : NVSDK_NGX_PerfQuality_Value_UltraPerformance};
-            p.InFeatureCreateFlags = NVSDK_NGX_DLSS_Feature_Flags_IsHDR | NVSDK_NGX_DLSS_Feature_Flags_MVLowRes |
-                                     NVSDK_NGX_DLSS_Feature_Flags_DepthInverted;
+            p.Feature = {size[0], size[1], out[0], out[1], quality};
+            p.InFeatureCreateFlags = flags;
             if (did("create", NGX_VULKAN_CREATE_DLSS_EXT1(device, commands, 1, 1, &s->handle, s->parameters, &p))) return s;
         }
     }
@@ -92,9 +109,9 @@ extern "C" Dlss *dlss_open(VkInstance instance, VkPhysicalDevice physical, VkDev
 }
 
 static void images_of(const Dlss *s, int count, const VkImage images[], const VkImageView views[], VkFormat color, VkFormat output, const uint32_t color_size[2], NVSDK_NGX_Resource_VK r[]) {
-    const VkFormat formats[] = {color, VK_FORMAT_D32_SFLOAT, VK_FORMAT_R16G16_SFLOAT, output, VK_FORMAT_R32_SFLOAT};
+    const VkFormat half = VK_FORMAT_R16G16B16A16_SFLOAT, formats[] = {color, VK_FORMAT_D32_SFLOAT, VK_FORMAT_R16G16_SFLOAT, output, VK_FORMAT_R32_SFLOAT, half, half, half};
     const uint32_t one[2] = {1, 1};
-    const uint32_t *sizes[] = {color_size, s->size, s->size, s->out, one};
+    const uint32_t *sizes[] = {color_size, s->size, s->size, s->out, one, s->size, s->size, s->size};
     for (int k = 0; k < count; k++) {
         VkImageSubresourceRange all{VkImageAspectFlags(k == 1 ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT), 0, 1, 0, 1};
         r[k] = NVSDK_NGX_Create_ImageView_Resource_VK(views[k], images[k], all, formats[k], sizes[k][0], sizes[k][1], k == 3);
@@ -119,6 +136,29 @@ extern "C" bool dlss_draw(Dlss *s, VkCommandBuffer commands, const VkImage image
     e.InReset = reset;
     e.InFrameTimeDeltaInMsec = milliseconds;
     return did("evaluate", NGX_VULKAN_EVALUATE_DLSS_EXT(commands, s->handle, s->parameters, &e));
+}
+
+// The same, then what the surfaces scatter, what they mirror, and their normals with the roughness in alpha.
+extern "C" bool dlss_rays_draw(Dlss *s, VkCommandBuffer commands, const VkImage images[8], const VkImageView views[8],
+                               const float jitter[2], bool reset, float milliseconds) {
+    NVSDK_NGX_Resource_VK r[8];
+    images_of(s, 8, images, views, VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R16G16B16A16_SFLOAT, s->size, r);
+    NVSDK_NGX_VK_DLSSD_Eval_Params e{};
+    e.pInColor = &r[0];
+    e.pInDepth = &r[1];
+    e.pInMotionVectors = &r[2];
+    e.pInOutput = &r[3];
+    e.pInExposureTexture = &r[4];
+    e.pInDiffuseAlbedo = &r[5];
+    e.pInSpecularAlbedo = &r[6];
+    e.pInNormals = e.pInRoughness = &r[7];
+    e.InJitterOffsetX = jitter[0];
+    e.InJitterOffsetY = jitter[1];
+    e.InMVScaleX = e.InMVScaleY = 1;
+    e.InRenderSubrectDimensions = {s->size[0], s->size[1]};
+    e.InReset = reset;
+    e.InFrameTimeDeltaInMsec = milliseconds;
+    return did("evaluate", NGX_VULKAN_EVALUATE_DLSSD_EXT(commands, s->handle, s->parameters, &e));
 }
 
 struct Camera {
