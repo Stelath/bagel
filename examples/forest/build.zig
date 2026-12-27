@@ -263,6 +263,9 @@ fn standInGround(b: *std.Build, images: std.Build.LazyPath) []const bagel.Ground
         // Their own mean already; this is what -Dassets scales its surfaces to.
         .mean = l.mean,
     };
+    // The floor under the trees is a material of its own: leaves on leaves, not a pattern of blots.
+    sets[0] = bagel.makeMaterial(b, b.path("../materials/materials/litter_floor.zig"), 2048).ground(b, "litter");
+    sets[0].mean = stand_in_ground.layers[0].mean;
     return sets;
 }
 
