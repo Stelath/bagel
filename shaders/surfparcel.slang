@@ -162,7 +162,8 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
             if(hash01(key,14)<dt*surf.drops.y*lerp(6,1,breaks)*smoothstep(0,0.3,age)) age=0;
         }
         if(age>4 || any(uv<=0) || any(uv>=1) || at.y<surf.corner.y) age=0;
-        p.at.xyz=at;
+        // What flies alone comes apart into drops too fine to see.
+        p.at=float4(at,p.at.w*exp(-3*flies*dt));
         p.velocity=float4(v,age);
         parcels[id.x]=p;
         if(age<=0) tally[IDLE].add(1);

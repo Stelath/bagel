@@ -207,7 +207,8 @@ float raft(float2 rest, float much, float seen) {
     float2 fine = noises(rest / 0.0065).xy;
     float grain = 0.35 * noises(bent / 0.05).z + 0.35 * noises(bent / 0.017).w + 0.3 * fine.x;
     float held = smoothstep(0.58, 0.8, lerp(0.5, grain, seen) + 0.42 * saturate(much / 1.3));
-    return held * lerp(0.35, 1.1, saturate(much / 1.6)) * lerp(1, lerp(0.4, 1.6, fine.y), seen);
+    // Further off they are too far apart to whiten the water, which would only turn brown.
+    return seen * held * lerp(0.35, 1.1, saturate(much / 1.6)) * lerp(0.4, 1.6, fine.y);
 }
 
 /// How high the bubbles stand at `rest`, 0 to 1: from 3 cm down to 5 mm, those as far as `finest` lets them be seen.

@@ -64,8 +64,8 @@ float4 fs_main(float4 position:SV_Position):SV_Target {
     float tr=1;
     float3 sunlight=0, open=0;
     bool lit=false;
-    // White water keeps of each colour what a hand's breadth of the water in it lets through.
-    float3 keeps=exp(-0.12*medium.absorption.rgb);
+    // Light goes some five times the way on which it is turned round, through as much water as follows from the drops' size.
+    float3 keeps=exp(-5*surf.drops.x/(1.5*0.15)*medium.absorption.rgb);
     [loop] for(int i=0;i<400 && t<end && tr>0.02;i++) {
         float3 q=(eye+t*ray-surf.corner.xyz)/cell;
         if(brickOf(q)==0) {
@@ -82,14 +82,14 @@ float4 fs_main(float4 position:SV_Position):SV_Target {
                 lit=true;
                 float3 p=eye+t*ray;
                 sunlight=sky.sun_illuminance.rgb/PI*sunAt(eye,p);
-                open=lerp(giAt(p),skyIrradiance(float3(0,1,0)),0.5)/PI;
+                open=(gi.on!=0 ? giAt(p) : skyIrradiance(float3(0,1,0)))/PI;
             }
             float shade=before(at,sun,0.5);
             float sees=0;
             [unroll] for(int k=0;k<4;k++) sees+=0.25*exp(-0.22*before(at,normalize(float3(k==0 ? 1 : k==1 ? -1 : 0,0.9,k==2 ? 1 : k==3 ? -1 : 0)),0.3));
             // The deeper light has been thrown about, the more of the water's colour it has.
             float3 colour=pow(keeps,1+2*(1-sees));
-            float3 light=colour*(sunlight*thrownOn(shade,ahead)+open*(0.25+0.75*sees));
+            float3 light=colour*(sunlight*thrownThrough(shade,ahead)+open*(0.25+0.75*sees));
             float alpha=1-exp(-dims(share)*step);
             total+=tr*alpha*light;
             tr*=1-alpha;

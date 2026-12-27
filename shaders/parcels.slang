@@ -28,3 +28,6 @@ float3 dragged(float3 past,float alone,float dt) { return past*min(0.5,dt*alone*
 /// Of sunlight, the share that water full of air sends to the eye from a place that `shade` lies before: `first` of what
 /// comes straight, and what is thrown on from drop to drop, which gets deeper than that.
 float thrownOn(float shade,float first) { return first*exp(-shade)+0.12*exp(-0.22*shade)+0.075*exp(-0.04*shade); }
+/// The same by how much a cloud of drops that take nothing of the light lets through (Bohren 1987), for one that is small enough
+/// to shine through: 0.45 of it comes back from where it is thick, and drops throw all but 0.15 of it on forward.
+float thrownThrough(float shade,float first) { return first*exp(-shade)+0.45/(1+0.75*0.15*shade); }
