@@ -32,6 +32,12 @@ pub fn xyz(v: Vec4) Vec3 {
     return .{ v[0], v[1], v[2] };
 }
 
+/// The turn that turns by `b` and then by `a`.
+pub fn product(a: Quat, b: Quat) Quat {
+    const v = xyz(a) * @as(Vec3, @splat(b[3])) + xyz(b) * @as(Vec3, @splat(a[3])) + cross(xyz(a), xyz(b));
+    return .{ v[0], v[1], v[2], a[3] * b[3] - dot(xyz(a), xyz(b)) };
+}
+
 /// Rotates `v` by the unit quaternion `q`; the same formula as `rotate` in shaders/shared.slang.
 pub fn rotate(q: Quat, v: Vec3) Vec3 {
     const u = xyz(q);

@@ -29,6 +29,8 @@ struct Taa {
     Wind last_wind;
     uint4 motion_count;
     float4 water; // the live water's window: xy its corner, z 1 / its side in metres, w seconds since last frame, 0 where there is none
+    float4 ball_turn; // a planet behind the scene: turns this frame's directions from its middle to last frame's
+    float4 ball; // km from its middle: x to the eye, 0 for no planet, y to what is seen of it, z to where its air ends; w how far the eye rose
 };
 
 ConstantBuffer<Taa> taa;
@@ -140,6 +142,25 @@ float4 vs_main(uint vid : SV_VertexID) : SV_Position {
     return fullScreen(vid);
 }
 
+/// Last frame's clip position of what is seen at `ndc` with reversed depth `d`. What nothing stands before is infinitely far
+/// off, but for a planet, which goes by below.
+float4 lastSeen(float2 ndc, float d) {
+    float r = taa.ball.x;
+    if (d > 0 || r == 0) return mul(taa.reproject, float4(ndc, d, 1));
+    float3 dir = normalize(mul(taa.from_screen, float4(ndc, 0, 1)).xyz);
+    float up = r * dir.y;
+    float over = (r - taa.ball.y) * (r + taa.ball.y);
+    float root = up * up - over;
+    // Past its edge, what is nearest the ball; out in space the stars.
+    float t = root > 0 ? (over > 0 ? -up - sqrt(root) : sqrt(root) - up) : -up;
+    if (t > 0 && r * r - up * up < taa.ball.z * taa.ball.z) {
+        float3 p = float3(0, r, 0) + t * dir;
+        float3 q = taa.ball_turn.xyz;
+        dir = t * dir + 2 * cross(q, cross(q, p) + taa.ball_turn.w * p) + float3(0, taa.ball.w, 0);
+    }
+    return mul(taa.last_view_proj, float4(dir, 0));
+}
+
 #ifdef MOTION
 // Current to previous, in render pixels. Remove raster jitter before reprojection.
 [shader("fragment")]
@@ -149,7 +170,7 @@ float2 fs_main(float4 position : SV_Position) : SV_Target {
     float2 uv = (position.xy + taa.jitter) / taa.scene_size;
     float2 ndc = uv * float2(2,-2) + float2(-1,1);
     float d = depth.Load(int3(p,0));
-    float4 last = mul(taa.reproject, float4(ndc, d, 1));
+    float4 last = lastSeen(ndc, d);
     bool grass = false;
     if (d > 0 && (taa.motion_count.x > 0 || taa.wind.field.y > 0 || taa.last_wind.field.y > 0))
         last += windMotion(p,ndc,d,grass);
@@ -303,7 +324,7 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     hfloat3 sigma = sqrt(max(m2 * hfloat(1.0 / 9.0) - mean * mean, hfloat3(0)));
     hfloat3 result = current;
     float age = 1;
-    float4 last = mul(taa.reproject, float4(uv.x * 2 - 1, 1 - uv.y * 2, nearest, 1));
+    float4 last = lastSeen(float2(uv.x * 2 - 1, 1 - uv.y * 2), nearest);
     float leafMotion = 0;
 #ifdef WIND
     bool is_grass = false;
