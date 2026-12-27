@@ -103,12 +103,11 @@ pub fn capsuleJoint(s: *Stage) !void {
             try st.put(st.movers[1], laid(arm(t)));
             // What the bolts burnt off: thick over the joint, where the sun reaches it, and thin all round it, more and more.
             const S = struct {
-                var gas: [4]bagel.Dust = undefined;
+                var gas: [3]bagel.Dust = undefined;
                 var glow: [1]bagel.Lamp = undefined;
             };
             S.gas = .{
-                .{ .centre = over(.{ 0.52 + 0.006 * t, 1.15, -2.45 }), .half = @splat(0.34), .density = 0.2 + 0.3 * stage.smooth(0, 8, t), .puff = true },
-                .{ .centre = over(.{ 0.56 + 0.006 * t, 1.1, -2.5 }), .half = @splat(0.8), .density = 0.01 + 0.03 * stage.smooth(0, 8, t), .puff = true },
+                .{ .centre = over(.{ 0.4 + 0.01 * t, 1.15, -2.45 }), .half = @splat(0.5), .density = 0.05 + 0.09 * stage.smooth(0, 8, t), .puff = true },
                 .{ .centre = over(.{ 0.7 + 0.006 * t, 1.6, -2 }), .half = @splat(1.7), .density = 0.002 + 0.007 * stage.smooth(0, 10, t), .puff = true },
                 .{ .centre = over(.{ 2.3, 1.4, -1.4 }), .half = @splat(2.9), .density = 0.0001 + 0.0011 * stage.smooth(0, 9, t) + 0.0011 * stage.smooth(8, 40, t), .puff = true },
             };
@@ -117,14 +116,13 @@ pub fn capsuleJoint(s: *Stage) !void {
             S.glow = .{.{ .position = over(.{ 0.5, 1.15, -2.75 }), .light = splat(20_000 * stage.smooth(-2, 8, t)), .radius = 0.3, .reach = 4, .highlight = 0 }};
             st.lamps = &S.glow;
             if (t < 3) return;
-            // From the joint's sunlit side, and away with the capsule: the module and the arm stay clean. The most come as it
-            // opens; as they thin out others follow, to the end, most of them too fine to be seen one by one.
-            // The first are thrown the hardest: within a third of a second they are everywhere.
-            const burst: f32 = if (t < 8) 4 else 1;
+            // From beside the cone and every way, slowly, so that they fill all the air there is alike: where they come from and how
+            // fast was reckoned, not tried. The first are thrown harder: within a third of a second they are everywhere.
+            const burst: f32 = if (t < 8) 2.8 else 1;
             for (0..18) |i| {
-                const a = std.math.degreesToRadians(-35 + 175.0 / 17.0 * @as(f32, @floatFromInt(i)));
+                const a = std.math.degreesToRadians(-23 + 163.0 / 17.0 * @as(f32, @floatFromInt(i)));
                 const out = V{ 0, @sin(a), @cos(a) };
-                st.app.throwGrains(.{ .kind = snow.grains.len + sea.spray.len, .count = @intFromFloat(80_000 * (1 - 0.45 * @max(@sin(a), 0)) * @min(st.app.frame_seconds, 0.05)), .at = over(V{ 0.05, 0, 0 } + out * splat(2.5)), .along = over(V{ 0, @cos(a), -@sin(a) } * splat(0.24)), .round = 0.04, .velocity = over((V{ 3.6, 0, 0 } + out * splat(2.6)) * splat(burst)), .scatter = 2.8 * burst, .size = .{ 0.0003, 0.0007 }, .uneven = 0.5 });
+                st.app.throwGrains(.{ .kind = snow.grains.len + sea.spray.len, .count = @intFromFloat(130_000 * (1 - 0.45 * @max(@sin(a), 0)) * @min(st.app.frame_seconds, 0.05)), .at = over(V{ 1.22, 0, 0 } + out * splat(2.57)), .along = over(.{ 0.5, 0.24 * @cos(a), -0.24 * @sin(a) }), .round = 0.04, .velocity = over((V{ 0.12, 0, 0 } - out * splat(0.5)) * splat(burst)), .scatter = 5.2 * burst, .size = .{ 0.0002, 0.0005 }, .uneven = 0.5 });
             }
         }
     };
