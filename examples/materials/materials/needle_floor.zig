@@ -13,6 +13,9 @@ pub const finish: material.Finish = .{ .vary = 1.3, .specular = 0.15 };
 // Rain has taken the red out of them.
 const wet: [4]material.Color = .{ .{ 0.040, 0.029, 0.021 }, .{ 0.092, 0.066, 0.050 }, .{ 0.165, 0.122, 0.092 }, .{ 0.26, 0.21, 0.155 } };
 
+// Rain has taken the red out of them.
+const wet: [4]material.Color = .{ .{ 0.040, 0.029, 0.021 }, .{ 0.092, 0.066, 0.050 }, .{ 0.165, 0.122, 0.092 }, .{ 0.26, 0.21, 0.155 } };
+
 pub fn make(m: material.Maker) !material.Surface {
     const swell = try m.noise(.{ .size = .{ 0.35, 0.35 }, .seed = 1, .octaves = 4 });
     const lumps = try m.noise(.{ .size = .{ 0.03, 0.03 }, .seed = 2, .octaves = 4, .gain = 0.55 });
