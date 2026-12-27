@@ -210,7 +210,7 @@ pub fn main(init: std.process.Init) !void {
     try to.writeFile(io, .{ .sub_path = "person.rig", .data = try rig.write(gpa) });
 
     const Painter = person.skin.Painter;
-    try write(gpa, io, to, "face", try person.surface.paint(gpa, face, if (look.shows == .body) 8 else texels, Painter{ .look = look, .limbs = limbs, .head = true, .brows = try person.skin.brows(gpa, known), .lids = &.{ rims[0], rims[1] } }), skin);
+    try write(gpa, io, to, "face", try person.surface.paint(gpa, face, if (look.shows == .body) 8 else texels, Painter{ .look = look, .limbs = limbs, .head = true, .brows = try person.skin.brows(gpa, known), .lips = try person.folds.lips(face, known), .lids = &.{ rims[0], rims[1] } }), skin);
     try write(gpa, io, to, "body", try person.surface.paint(gpa, rest, if (look.shows == .head) 8 else if (limbs.sleeves != null) texels else texels / 2, Painter{ .look = look, .limbs = limbs, .hands = &detailed, .feet = &feet, .head = false }), skin);
     try write(gpa, io, to, "eyes", try person.eye.paint(gpa, body.eyes[0], rims[0], look, 1024), .{ .coat = 1, .coat_roughness = 0.04 });
     if (look.shows != .body) try write(gpa, io, to, "teeth", try person.surface.paint(gpa, teeth, 1024, person.mouth.Painter.of(teeth, look)), .{ .skin = .{ 0.3, 0.22, 0.15 }, .specular = 1 });

@@ -9,6 +9,7 @@ const wear = @import("wear.zig");
 const ink = @import("ink.zig");
 const hand = @import("hand.zig");
 const known_face = @import("face.zig");
+const folds = @import("folds.zig");
 const foot = @import("foot.zig");
 const tresses = @import("tresses.zig");
 const Look = @import("person.zig").Look;
@@ -254,6 +255,7 @@ pub const Painter = struct {
     brows: Brows = @splat(&usual),
     /// The lids' edges in order round each eye.
     lids: []const []const V = &.{},
+    lips: ?folds.Lips = null,
 
     pub fn at(s: Painter, x: surface.Place) surface.Texel {
         const seed: u32 = @truncate(s.look.seed *% 7919 +% 13);
@@ -262,9 +264,9 @@ pub const Painter = struct {
         // Noise lies in rows along its axes: askew to the face none of them show.
         const q = askew(flat);
         const r = x.region;
-        const ragged_lip = if (s.head) 0.10 * noise(q * splat(900), seed + 19) else 0;
-        const near_lip = lips(r) + ragged_lip;
-        const lip = smooth(0.38, 0.62, near_lip);
+        // By the edge that the folds draw: the net's own lips end a millimetre or two outside of it.
+        const in_lip = if (s.lips) |l| folds.inLips(l, x.uv, x.p) + 0.0003 * noise(q * splat(900), seed + 19) else -1;
+        const lip = smooth(-0.0005, 0.0005, in_lip);
         // From where the lips end, not from halfway to it: the net is a millimetre wide there.
         const inner = smooth(0.15, 0.8, of(r, "mouth_sock"));
         const nose = of(r, "nose_region");
@@ -387,12 +389,13 @@ pub const Painter = struct {
         height += 0.0002 * on_mole + 0.00022 * uneven * sore;
         // Lips.
         const pale = noise(q * splat(300), seed + 55);
-        // Their colour ends less sharply than their shape, and the lower one's over two millimetres, all that the net has for it.
-        const low = of(r, "lower_lip");
-        const red = @max(smooth(0.12, 0.88, of(r, "upper_lip") + ragged_lip), smooth(0, 1, low + 4 * low * (1 - low) * ragged_lip));
-        blood = std.math.lerp(blood, (if (s.head) std.math.lerp(1.10, 0.98, s.look.sex) * own(seed, 6, 0.2) * s.look.skin.lips else 0.92) + 0.45 * pale + 0.15 * fine_pleat, red);
+        // Their colour ends less sharply than their shape: from a tenth to nine tenths of it is two millimetres. The upper one is a little
+        // darker and less red.
+        const red = smooth(-0.0017, 0.0017, in_lip);
+        const upper = of(r, "upper_lip");
+        blood = std.math.lerp(blood, (if (s.head) std.math.lerp(1.10, 0.98, s.look.sex) * own(seed, 6, 0.2) * s.look.skin.lips else 0.92) + 0.45 * pale + 0.15 * fine_pleat - 0.12 * upper, red);
         yellow *= 1 - 0.5 * red;
-        melanin = std.math.lerp(melanin, std.math.lerp(0.26, 0.31, s.look.sex) + 0.65 * s.look.skin.melanin, red);
+        melanin = std.math.lerp(melanin, std.math.lerp(0.26, 0.31, s.look.sex) + 0.65 * s.look.skin.melanin + 0.14 * upper, red);
         // Palms are paler and redder than the rest, and a nail shows the blood beneath it.
         const left: usize = if (x.p[0] > 0) 0 else 1;
         const marks: hand.Marks = if (s.head) .{} else if (x.p[1] < 0.2) (if (s.feet) |f| f[left].at(x.p, x.n) else .{}) else if (s.hands) |h| h[left].at(x.p, x.n) else .{};

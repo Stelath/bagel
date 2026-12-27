@@ -183,7 +183,46 @@ pub fn fold(gpa: std.mem.Allocator, s: surface.Surface, age: f32, sex: f32, char
     }
 }
 
-test "the folds about an eye leave its lids open as they were" {
+/// The edge of an upper or a lower lip on one side of a face, from its middle to the mouth's corner: in the image, as a stroke goes
+/// (`Stroke.path`), and on `s`.
+pub const Edge = [steps + 2]struct { spot: Spot, p: V };
+pub const Lips = [2]struct { up: Edge, low: Edge };
+
+pub fn lips(s: surface.Surface, known: ?known_face.Face) !Lips {
+    var out: Lips = undefined;
+    for (&out, [_]f32{ 1, -1 }, 0..) |*o, side, which| {
+        var paths: [3][]const Spot = undefined;
+        for (strokes) |stroke| for ([_]known_face.Fold{ .lip_up, .lip_low, .corner }, &paths) |name, *path| if (stroke.way == name) {
+            path.* = course(stroke, if (known) |*f| f else null, which) orelse stroke.path;
+        };
+        for ([_]*Edge{ &o.up, &o.low }, paths[0..2]) |edge, path| for (edge, 0..) |*e, k| {
+            e.spot = if (k > steps) along(paths[2], 0.5) else along(path, @as(f32, @floatFromInt(k)) / steps);
+            e.p = (on(s, .{ 0.5 + side * e.spot[0], e.spot[1] }) orelse return error.OffTheFace).p;
+        };
+    }
+    return out;
+}
+
+/// How far `p` of the image, whose point is `q`, lies inside the lips, metres, below 0 outside.
+pub fn inLips(both: Lips, p: [2]f32, q: V) f32 {
+    const l = &both[if (p[0] >= 0.5) 0 else 1];
+    const a = @abs(p[0] - 0.5);
+    if (a > 0.08 or @abs(p[1] - 0.53) > 0.05) return -1;
+    var in: f32 = 9;
+    for ([_]*const Edge{ &l.up, &l.low }, [_]f32{ 1, -1 }) |edge, down| {
+        var near: f32 = 9;
+        var inside = false;
+        for (edge[1..], edge[0 .. edge.len - 1]) |y, x| {
+            const e = y.p - x.p;
+            near = @min(near, vec.length(q - x.p - e * splat(std.math.clamp(vec.dot(q - x.p, e) / @max(vec.dot(e, e), 1e-12), 0, 1))));
+            if (a >= x.spot[0] and a < y.spot[0]) inside = down * (p[1] - std.math.lerp(x.spot[1], y.spot[1], (a - x.spot[0]) / (y.spot[0] - x.spot[0]))) > 0;
+        }
+        in = @min(in, if (inside) near else -near);
+    }
+    return in;
+}
+
+test "the folds about an eye leave its lids open as they were, and lips lie between their edges" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
     const gpa = arena.allocator();
@@ -201,6 +240,9 @@ test "the folds about an eye leave its lids open as they were" {
         for (uv, q) |*t, k| t.* = .{ points[k][0] / 0.6 + 0.5, 0.5 - points[k][1] / 0.6 };
     }
     try fold(gpa, .{ .points = points, .normals = normals, .regions = &.{}, .quads = quads, .uvs = uvs }, 60, 1, 0, 1, null);
+    const mouth = try lips(.{ .points = points, .normals = normals, .regions = &.{}, .quads = quads, .uvs = uvs }, null);
+    for ([_]Spot{ .{ 0.5, 0.505 }, .{ 0.5, 0.520 }, .{ 0.52, 0.540 }, .{ 0.48, 0.550 }, .{ 0.56, 0.530 } }, [_]f32{ -0.0058, 0.0032, 0.0010, -0.0047, -0.0072 }) |at, far|
+        try std.testing.expectApproxEqAbs(far, inLips(mouth, at, .{ 0.6 * (at[0] - 0.5), 0.6 * (0.5 - at[1]), 0 }), 0.0004);
     var deepest: f32 = 0;
     for (points) |p| {
         // The lids' edges, as the model's image has them.
