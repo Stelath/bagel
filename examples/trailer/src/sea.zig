@@ -75,11 +75,11 @@ fn barrel(s: *Stage, bright: bool, wave: bagel.WorldSea.Plunge) void {
 /// A surfer's board seen from on it: nose at `nose` in the camera's frame.
 fn board(s: *Stage, nose: V, colour: Colour) !void {
     var it = s.shape();
-    try it.sheet(10, 24, nose, struct {
+    try it.sheet(24, 48, nose, struct {
         fn at(n: V, u: f32, v: f32) V {
-            const half = 0.25 * @sqrt(std.math.clamp(v, 0, 1)) * (1.1 - 0.25 * v);
+            const half = 0.26 * std.math.pow(f32, std.math.clamp(v, 0, 1), 0.62) * (1.2 - 0.3 * v);
             const a = std.math.tau * u;
-            return n + V{ half * @cos(a), 0.03 * @sin(a) - 0.45 * v, 1.5 * v };
+            return n + V{ half * @cos(a), 0.03 * @sin(a) - 0.65 * v, 1.46 * v };
         }
     }.at);
     try s.hold(colour, it);
@@ -105,17 +105,17 @@ pub fn brightBarrel(s: *Stage) !void {
     const wave: bagel.WorldSea.Plunge = .{ .height = 2.6, .peel = 6.5 };
     // From the film: the turns by the horizon in the mouth, the places by the mouth's outline.
     try ride(s, wave, -1.2, &.{
-        .{ .frame = 2, .at = .{ -1.5, 1.05, -0.5 }, .yaw = 8, .pitch = -17.6, .roll = -4.7 },
-        .{ .frame = 11, .at = .{ -1.42, 1.02, -0.1 }, .yaw = 5.2, .pitch = -16.5, .roll = -5.4 },
-        .{ .frame = 21, .at = .{ -1.35, 1, 0.3 }, .yaw = 2.8, .pitch = -14.6, .roll = -6.75 },
-        .{ .frame = 32, .at = .{ -1.55, 1.15, 0.4 }, .yaw = -2, .pitch = -12.4, .roll = -7.6 },
-        .{ .frame = 42, .at = .{ -1.75, 1.3, 0.5 }, .yaw = -4.5, .pitch = -12.1, .roll = -7.3 },
-        .{ .frame = 52, .at = .{ -1.5, 1.15, 1.7 }, .yaw = -5.2, .pitch = -14.6, .roll = -6.3 },
-        .{ .frame = 63, .at = .{ -1.2, 1, 3.3 }, .yaw = -1.4, .pitch = -18.1, .roll = -5 },
+        .{ .frame = 2, .at = .{ -1.57, 0.8, -0.44 }, .yaw = 20, .pitch = -24.1, .roll = -5.4 },
+        .{ .frame = 11, .at = .{ -1.52, 0.78, -0.1 }, .yaw = 16.2, .pitch = -22.7, .roll = -5.8 },
+        .{ .frame = 21, .at = .{ -1.5, 0.8, 0.25 }, .yaw = 12.7, .pitch = -20.1, .roll = -6.8 },
+        .{ .frame = 32, .at = .{ -1.75, 0.95, 0.25 }, .yaw = 6.1, .pitch = -17.1, .roll = -7.1 },
+        .{ .frame = 42, .at = .{ -2, 1.1, 0.3 }, .yaw = 2.7, .pitch = -16.7, .roll = -6.8 },
+        .{ .frame = 52, .at = .{ -1.95, 1, 1.8 }, .yaw = 1.7, .pitch = -20.5, .roll = -6 },
+        .{ .frame = 63, .at = .{ -1.84, 0.84, 3.6 }, .yaw = 7, .pitch = -24.7, .roll = -5 },
     });
     barrel(s, true, wave);
     s.environment.grade = .{ .white = .{ 1, 0.95, 1.2 }, .slope = @splat(1.2), .power = @splat(1.8) };
-    try board(s, .{ -0.02, -0.17, -1.2 }, .{ 0.2, 0.34, 0.32 });
+    try board(s, .{ -0.02, -0.28, -1.45 }, .{ 0.2, 0.34, 0.32 });
 }
 
 const low_sun: bagel.Weather = .{ .cloud_cover = 0.12, .cloud_depth = 6, .cloud_height = 900, .cloud_size = 0.4, .cirrus = 0.3 };

@@ -288,7 +288,9 @@ struct Out {
 [shader("fragment")]
 Out fs_main(float4 position : SV_Position) {
     Plunge w = sea.plunge;
-    float3 ray = viewRay(view, position.xy);
+    // As long as makes near over depth times it the place seen.
+    float3 way = viewWay(view, float2(position.x / view.size.x * 2 - 1, 1 - position.y / view.size.y * 2));
+    float3 ray = normalize(way);
     float3 eye = view.eye.xyz;
     // Where the sightline is in the wave at all.
     float3 q = inWave(w, eye);
@@ -300,7 +302,7 @@ Out fs_main(float4 position : SV_Position) {
     float3 near = min(a, b);
     float3 far = max(a, b);
     float from = max(max(near.x, max(near.y, near.z)), view.near);
-    float behind = view.near / max(depth.Load(int3(int2(position.xy), 0)) * dot(ray, view.ray_z.xyz), 1e-9);
+    float behind = view.near * length(way) / max(depth.Load(int3(int2(position.xy), 0)), 1e-9);
     float to = min(min(min(far.x, min(far.y, far.z)), behind), 400);
     if (from >= to) discard;
     float s = reach(eye, ray, from, to, 1, 200);
@@ -323,6 +325,6 @@ Out fs_main(float4 position : SV_Position) {
     }
     Out o;
     o.colour = float4(seenThrough(airTo(p), colour), 1 + 0.4 * water.responsive);
-    o.depth = view.near / max(s * dot(ray, view.ray_z.xyz), 1e-6);
+    o.depth = view.near * length(way) / max(s, 1e-6);
     return o;
 }

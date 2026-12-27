@@ -34,8 +34,7 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
     float d = depth.Load(int3(int2(at), 0));
     Plunge w = sea.plunge;
     if (d > 0 && any(w.goes.xy != 0)) {
-        float3 ray = viewRay(view, at);
-        float3 p = view.eye.xyz + ray * view.near / (d * dot(ray, view.ray_z.xyz));
+        float3 p = view.eye.xyz + viewWay(view, float2(at.x / view.size.x * 2 - 1, 1 - at.y / view.size.y * 2)) * view.near / d;
         bool by_edge = false;
         float2 here = waterAt(p, 0, true);
         if (takesOver(w, p) && abs(here.x) < 0.1) {

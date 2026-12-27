@@ -19,6 +19,8 @@ pub const Shot = struct {
     /// 97 and 0.5 come out as an action camera's wide view, 130 and 0.65 as its widest.
     fov: f32 = 97,
     bend: f32 = 0.5,
+    /// Or drawn through a true wide lens (`Lens.wide`), for which `fov` is what the picture shows from bottom to top.
+    wide: f32 = 0,
     build: *const fn (*Stage) anyerror!void,
 };
 
@@ -85,7 +87,7 @@ pub const all = [_]Shot{
     .{ .name = "ramp_leap", .from = 4825, .fov = 115, .bend = 0.5, .build = dirt.rampLeap },
     .{ .name = "ramp_side", .from = 4906, .fov = 75, .bend = 0.25, .build = dirt.rampSide },
     .{ .name = "ramp_flip", .from = 4945, .fov = 145, .bend = 0.77, .build = dirt.rampFlip },
-    .{ .name = "bright_barrel", .from = 5003, .fov = 105, .bend = 0.5, .build = sea.brightBarrel },
+    .{ .name = "bright_barrel", .from = 5003, .fov = 104, .bend = 0, .wide = 1, .build = sea.brightBarrel },
     .{ .name = "high_cockpit", .from = 5071, .fov = 125, .bend = 0.6, .build = air.highCockpit },
     .{ .name = "over_shoulder", .from = 5130, .fov = 115, .bend = 0.5, .build = air.overShoulder },
     .{ .name = "capsule_joint", .from = 5191, .fov = 75, .bend = 0.2, .build = air.capsuleJoint },
