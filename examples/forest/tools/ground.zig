@@ -24,7 +24,7 @@ pub const Layer = struct {
 const Pattern = enum { leaves, blades, moss, slabs, pebbles };
 
 pub const layers = [_]Layer{
-    .{ .name = "litter", .metres = 2.5, .mean = .{ 0.070, 0.055, 0.032 }, .dark = .{ 0.035, 0.028, 0.018 }, .light = .{ 0.13, 0.08, 0.04 }, .roughness = 0.9, .relief = 0.03, .pattern = .leaves },
+    .{ .name = "litter", .metres = 2.5, .mean = .{ 0.075, 0.056, 0.025 }, .dark = .{ 0.035, 0.028, 0.018 }, .light = .{ 0.13, 0.08, 0.04 }, .roughness = 0.9, .relief = 0.03, .pattern = .leaves },
     .{ .name = "meadow", .metres = 2, .mean = .{ 0.105, 0.130, 0.042 }, .dark = .{ 0.05, 0.08, 0.02 }, .light = .{ 0.18, 0.18, 0.07 }, .roughness = 0.85, .relief = 0.02, .pattern = .blades },
     .{ .name = "moss", .metres = 1, .mean = .{ 0.042, 0.080, 0.020 }, .dark = .{ 0.02, 0.045, 0.012 }, .light = .{ 0.08, 0.13, 0.03 }, .roughness = 0.95, .relief = 0.015, .pattern = .moss },
     .{ .name = "rock", .metres = 2, .mean = .{ 0.200, 0.190, 0.170 }, .dark = .{ 0.11, 0.105, 0.095 }, .light = .{ 0.29, 0.28, 0.25 }, .roughness = 0.8, .relief = 0.12, .pattern = .slabs },

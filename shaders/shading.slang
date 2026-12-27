@@ -101,7 +101,6 @@ float3 shadeFar(Far f, float3 eye) {
     // As leaves, which most voxels and the canopy are.
     wet(f.albedo, f.roughness, 0, true, 1);
 #endif
-    shadows_sway = false; // too far off to see its shadows move
     float3 v = normalize(eye - f.position);
 #ifdef RAW
     guide(f.albedo, 0, f.roughness, f.facing(v), v);

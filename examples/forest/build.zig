@@ -33,7 +33,7 @@ pub fn build(b: *std.Build) void {
     const undergrowth = [_][]const u8{ "burdock", "thicket", "strapleaf", "mugwort", "cushion", "elder" };
     // The meadow's flowers and seed heads, modelled by tools/meadow_plants.py.
     const meadow = [_][]const u8{ "meadow_foxtail", "meadow_bloom", "meadow_lily", "meadow_buttercup", "meadow_panicle" };
-    const count = base.len + 2 + @as(usize, if (assets == null) 3 else @intFromBool(mixed)) + @as(usize, if (reference) 24 else 0);
+    const count = base.len + 2 + @as(usize, if (assets == null) 6 else @intFromBool(mixed)) + @as(usize, if (reference) 24 else 0);
     const all = b.allocator.alloc(bagel.MeshSource, count + extra.len + undergrowth.len + 1 + meadow.len) catch @panic("OOM");
     var meshes = all[0..count];
     @memcpy(meshes[0..base.len], base);
@@ -44,6 +44,9 @@ pub fn build(b: *std.Build) void {
     meshes[base.len + 1].name = "stump";
     if (assets == null) for ([_][]const u8{ "tall_tree", "tall_tree_light", "tall_tree_dark" }, base.len + 2.., 1..) |name, i, seed| {
         meshes[i] = standIn(b, name, b.fmt("plants/{s}.zig", .{name}), seed, 100_000);
+    };
+    if (assets == null) for ([_][]const u8{ "tree_2", "tree_3", "tree_4" }, base.len + 5.., 2..) |name, i, seed| {
+        meshes[i] = standIn(b, name, "plants/tree.zig", seed, 100_000);
     };
     if (assets) |root| {
         if (mixed) meshes[base.len + 2] = .{ .name = "beech", .source = need(b, root, beech), .wood_error = 3, .foliage_error = 2, .max_texture_size = 2048 };
@@ -263,6 +266,9 @@ fn standInGround(b: *std.Build, images: std.Build.LazyPath) []const bagel.Ground
         // Their own mean already; this is what -Dassets scales its surfaces to.
         .mean = l.mean,
     };
+    // The floor under the trees is a material of its own: leaves on leaves, not a pattern of blots.
+    sets[0] = bagel.makeMaterial(b, b.path("../materials/materials/litter_floor.zig"), 2048).ground(b, "litter");
+    sets[0].mean = stand_in_ground.layers[0].mean;
     return sets;
 }
 
@@ -430,7 +436,7 @@ const WorldBake = struct {
     /// beyond the hand-over draw at under a pixel, so in the canopy would cover meadows as forest.
     const Canopy = struct { []const u8, usize };
     const canopy_kinds = [_]Canopy{ .{ "broadleaf", 0 }, .{ "conifer", 1 }, .{ "beech", 6 }, .{ "birch", 7 }, .{ "pasture_oak", 8 }, .{ "field_beech", 11 }, .{ "alder", 26 }, .{ "dome_tree", 27 }, .{ "layered_tree", 28 }, .{ "airy_tree", 29 }, .{ "bush_tree", 30 } };
-    const stand_in_canopy_kinds = [_]Canopy{ .{ "broadleaf", 0 }, .{ "conifer", 1 }, .{ "tall_tree", 6 }, .{ "tall_tree_light", 7 }, .{ "tall_tree_dark", 8 } };
+    const stand_in_canopy_kinds = [_]Canopy{ .{ "broadleaf", 0 }, .{ "conifer", 1 }, .{ "tall_tree", 6 }, .{ "tall_tree_light", 7 }, .{ "tall_tree_dark", 8 }, .{ "broadleaf_2", 9 }, .{ "broadleaf_3", 10 }, .{ "broadleaf_4", 11 } };
 
     /// Generates a world `size` metres a side; returns the step and the folder.
     fn generate(w: WorldBake, b: *std.Build, size: u32) struct { *std.Build.Step.Run, std.Build.LazyPath } {

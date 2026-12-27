@@ -32,11 +32,11 @@ pub fn init(app: *bagel.App) !void {
         b.* = .{ .x = x, .middle = .{ s[0], s[1], s[2] }, .radius = s[3] };
         x += s[3] + 1;
         // All of a plant bends together, a small one further for its height, and its leaves flutter as well. A stone has none.
-        const bend = std.math.clamp(8 / (s[1] + s[3]), 1, 6);
+        const bend: bagel.WindResponse = if (s[1] + s[3] < 1.5) .{ .limp = 0.35, .branch = 1 } else .{ .bend = std.math.clamp(8 / (s[1] + s[3]), 1, 6), .branch = 1 };
         const grows = for (baked.materials) |m| {
             if (m.two_sided != 0) break true;
         } else false;
-        if (grows) app.setWind(mesh, .{ .bend = bend, .branch = 1 }, .{ .bend = bend, .branch = 1, .flutter = 1 });
+        if (grows) app.setWind(mesh, bend, .{ .bend = bend.bend, .limp = bend.limp, .branch = 1, .flutter = 1 });
         _ = try app.addInstance(mesh, .{ .position = .{ b.x, 0, 0 }, .scale = 1, .rotation = .{ 0, 0, 0, 1 } });
     }
     app.environment.latitude = 50;

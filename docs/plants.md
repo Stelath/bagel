@@ -39,7 +39,7 @@ Everything long is an `Axis`, from a trunk to the rib of a fern, and there are s
 | `grow` | Makes an axis: how long, how thick at either end, how crooked, and what it turns to as it grows, the light or the ground. |
 | `along` | Gives the places on an axis where the next ones go, or the leaves: singly round it, in pairs, in whorls. `place.lean(1)` is the way that is one radian off the axis. |
 | `over` | Gives the places all over what is drawn already in one material, none nearer the next than you say: moss on a stone, grass on a bank. |
-| `crown` | Makes a whole tree's worth at once: a trunk, limbs that grow to fill the crown, and branches at their ends to put twigs on. |
+| `crown` | Makes a whole tree's worth at once: a trunk, limbs that grow to fill the crown, and branches at their ends to put twigs on. `.form = .open` makes each seed's outline as unlike the next one's as trees that stand alone are. |
 | `wood` | Draws an axis in a bark. |
 | `leaf` | Draws one leaf, petal, blade of grass or shoot of needles. |
 | `once` and `put` | `once` draws a piece, such as a bough, by a function of yours and tells how high it will stand; `put` places it, turned and scaled, as often as you like, and it takes memory once. |
@@ -56,7 +56,7 @@ Bark runs a whole number of times round a limb and shrinks as the limb thins, so
 
 ## In the wind
 
-There is nothing to write. The tool sees from the limbs and leaves as you draw them what hangs on what, and the game's wind turns each leaf about its stalk, each last twig about its foot and each bough, with all that is on it, about its own: long ones wide and slow, short ones little and quicker. A plant on one stem bends as a whole, and one with several sways stem by stem. What you draw into `p.mesh` by hand goes with the limb it is nearest to.
+There is nothing to write. The tool sees from the limbs and leaves as you draw them what hangs on what, and the game's wind turns each leaf about its stalk, each last twig about its foot and each bough, with all that is on it, about its own: long ones wide and slow, short ones little and quicker. A plant on one stem bends as a whole, and one with several sways stem by stem. A limb of more than 5 m that bears others is stem too, and what grows on it are the boughs: else a handful of limbs would carry a crown's leaves and all on one would go together. What you draw into `p.mesh` by hand goes with the limb it is nearest to.
 
 `App.setWind` says how much of all this a mesh does. A glTF from elsewhere can say what hangs on what in three attributes of its vertices, `_LEAF`, `_TWIG` and `_BOUGH`: four floats each, the place that the leaf, twig or bough grows from and then 1 for a leaf, the limb's length in metres for the others, or 0 for none. Without them the engine guesses from what touches what.
 

@@ -14,10 +14,10 @@ pub const materials = .{
 
 // Outline and how much comes through as four scanned leaves have them, and their colour less the gloss in it, which the light adds
 // by itself, and a sixth of its red, by photographs; it holds them 20 degrees off level.
-const blade: plant.Shape = .{ .long = 0.1, .texels = 4096, .wide = 0.8, .widest = 0.62, .foot = 0.42, .tip = 0.5, .drawn = 0.07, .heart = 0.05, .stalk = 0.11, .teeth = 28, .bite = 0.075, .veins = 7, .slant = 0.8, .pleat = 0.0085, .curl = 0.35, .fold = 0.1, .wave = 0.04, .rows = 6, .across = 4, .tilt = .{ 20, 23 }, .roughness = 0.7, .through = .{ 1.4, 1.28, 0.06 }, .tones = &.{
+const blade: plant.Shape = .{ .long = 0.1, .texels = 4096, .wide = 0.76, .widest = 0.55, .foot = 0.42, .tip = 0.72, .drawn = 0.055, .heart = 0.05, .stalk = 0.11, .teeth = 42, .bite = 0.045, .veins = 7, .slant = 0.8, .pleat = 0.0085, .curl = 0.35, .fold = 0.1, .roll = -0.12, .wave = 0.015, .ribbed = 2, .across = 4, .varied = 0.12, .tilt = .{ 20, 23 }, .roughness = 0.7, .through = .{ 1.4, 1.28, 0.06 }, .tones = &.{
     .{ .young = .{ 0.054, 0.106, 0.029 }, .old = .{ 0.056, 0.107, 0.029 }, .vein = .{ 0.056, 0.100, 0.030 }, .dry = 0.002, .spots = -0.1 },
     .{ .young = .{ 0.047, 0.097, 0.029 }, .old = .{ 0.050, 0.099, 0.029 }, .vein = .{ 0.052, 0.092, 0.029 }, .dry = 0.002, .spots = -0.5 },
-    .{ .young = .{ 0.057, 0.109, 0.029 }, .old = .{ 0.063, 0.113, 0.030 }, .vein = .{ 0.062, 0.103, 0.031 }, .dry = 0.008, .spots = 0.15 },
+    .{ .young = .{ 0.057, 0.109, 0.029 }, .old = .{ 0.063, 0.113, 0.030 }, .vein = .{ 0.062, 0.103, 0.031 }, .dry = 0.003, .spots = -0.1 },
 }, .fading = &.{
     .{ .young = .{ 0.19, 0.23, 0.030 }, .old = .{ 0.30, 0.29, 0.035 }, .vein = .{ 0.17, 0.22, 0.05 }, .dry = 0.02, .spots = 0.35 },
     .{ .young = .{ 0.38, 0.28, 0.030 }, .old = .{ 0.44, 0.30, 0.035 }, .vein = .{ 0.33, 0.27, 0.06 }, .edge = .{ 0.16, 0.08, 0.03 }, .dry = 0.05, .spots = 0.6 },
@@ -48,7 +48,7 @@ pub fn make(p: *plant.Plant) !void {
     const high = 3 * p.age;
     // The stool they all come out of, a low knob of old wood.
     const old = @sqrt(@min(p.age, 1));
-    try p.wood("bark", try p.grow(.{ .at = .{ 0, -0.2, 0 }, .long = 0.2 + 0.05 * old, .thick = .{ 0.13 * old, 0.06 * old }, .wander = 0.1, .steps = 4, .gnarl = 0.3, .foot = .{ .roots = 5, .reach = 1, .high = 0.15 } }));
+    try p.wood("bark", try p.grow(.{ .at = .{ 0, -0.2, 0 }, .long = 0.2 + 0.05 * old, .thick = .{ 0.13 * old, 0.06 * old }, .wander = 0.1, .steps = 4, .gnarl = 0.3, .foot = .{ .roots = 5, .reach = 1, .high = 0.55 } }));
     for (0..stems) |i| {
         const outward = @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(stems));
         const turn = plant.golden * @as(f32, @floatFromInt(i));
@@ -56,7 +56,7 @@ pub fn make(p: *plant.Plant) !void {
         const lean = 0.05 + 0.5 * @sqrt(outward) + p.between(-0.05, 0.05);
         // From wands to poles.
         const stout = 0.55 + 1.1 * p.random.float(f32) * p.random.float(f32) + 0.25 * (1 - outward);
-        const stem = try p.grow(.{ .at = out * plant.splat(old * (0.02 + 0.09 * outward)) - plant.V{ 0, 0.08, 0 }, .way = plant.up + out * plant.splat(@tan(lean)), .long = high * (1 - 0.35 * outward) * @min(0.55 + 0.45 * stout, 1.05), .thick = .{ 0.0062 * high * stout, 0.0024 }, .wander = 0.2, .steps = 9, .foot = .{ .roots = 3, .reach = 0.9, .high = 0.12 } });
+        const stem = try p.grow(.{ .at = out * plant.splat(old * (0.02 + 0.09 * outward)) - plant.V{ 0, 0.08, 0 }, .way = plant.up + out * plant.splat(@tan(lean)), .long = high * (1 - 0.35 * outward) * @min(0.55 + 0.45 * stout, 1.05), .thick = .{ 0.0062 * high * stout, 0.0024 }, .wander = 0.2, .steps = 9, .foot = .{ .roots = 3, .high = 3 } });
         try p.wood("bark", stem);
         for (try p.along(stem, .{ .count = 14, .from = 0.24 - 0.16 * outward })) |b| {
             const branch = try p.grow(.{ .at = b.at, .way = b.lean(if (b.t > 0.99) 0 else 0.8), .long = p.between(0.35, 0.8) * (0.75 + 0.35 * b.t) * @sqrt(p.age), .thick = .{ @min(0.004, 0.8 * b.thick), 0.0018 }, .wander = 0.35, .pull = .{ 0, 0.2, 0 }, .steps = 5 });

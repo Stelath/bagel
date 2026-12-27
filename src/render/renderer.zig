@@ -300,8 +300,6 @@ pub const Renderer = struct {
     canopy_start: f32 = 0,
     /// Per mesh in `baked`, per material: how it moves in the wind (`setWind`).
     wind: std.ArrayList([]wind.Response) = .empty,
-    /// Metres from the eye at 1080 pixels tall past which nothing moves in the wind (`wind.of`).
-    wind_fade: f32 = 120,
     /// The wind of the last `render`, all zero for none.
     wind_now: shared.Wind = .{},
     /// What each pass of the last frame did, after the sky's, for `Device.passTimes`.
@@ -1086,7 +1084,13 @@ pub const Renderer = struct {
     /// Moves material `material` of baked mesh `mesh` in the wind as `response`, from when the stream is next built;
     /// `wind.Response.still` for not at all, as every material starts.
     pub fn setWind(self: *Renderer, mesh: MeshId, material: u32, response: wind.Response) void {
-        self.wind.items[self.meshes.items[mesh].baked][material] = response;
+        const at = self.meshes.items[mesh].baked;
+        var tall: f32 = 0;
+        // shortcut: a mesh made of parts keeps its vertices in their own spaces; go by its clusters when one is to be limp.
+        if (response.limp > 0) for (self.baked.items[at].vertices) |v| {
+            tall = @max(tall, v.position[1]);
+        };
+        self.wind.items[at][material] = response.of(tall);
         self.stale = true;
     }
 
@@ -1218,7 +1222,7 @@ pub const Renderer = struct {
         const guides = self.taa.guides != null;
 
         const v = view.lod;
-        self.wind_now = wind.of(environment, v.eye, v.proj_px, self.wind_fade);
+        self.wind_now = wind.of(environment, v.eye, v.proj_px);
         const windy = wind.on(self.wind_now) and stream.instance_count > 0;
         const wind_pipelines = if (windy) try self.windPipelines() else null;
         const select_pipelines = if (wind_pipelines) |p| p.select else self.select_pipelines;
@@ -1909,6 +1913,7 @@ pub const Renderer = struct {
                     .count = count,
                     .size = gpu_mesh.size,
                     .switch_px = px,
+                    .wind = gpu_mesh.wind,
                 });
                 // Records follow their bricks, and each brick's its mask's bits, in order.
                 const b = l.brickDims();

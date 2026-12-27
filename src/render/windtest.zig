@@ -126,7 +126,6 @@ pub const WindTest = struct {
         f.far.switch_px = 0;
         // Frames compared one with another each draw every shadow cascade for their own camera.
         f.shadows.cache = false;
-        f.wind_fade = 1000;
         const tree_id = try f.addBakedMesh(allocator, tree);
         for (tree.materials, 0..) |m, i| f.setWind(tree_id, @intCast(i), if (m.alpha_cutoff > 0 or m.two_sided != 0) .{ .bend = loose, .branch = loose, .flutter = loose } else .{ .bend = loose, .branch = loose });
         var trees: [forest_side * forest_side]render.Instance = undefined;
@@ -151,7 +150,6 @@ pub const WindTest = struct {
         const b = &self.bars;
         b.shadows.enabled = false; // a cascade redrawn mid-sequence would count as a change between frames
         b.gi.enabled = false;
-        b.wind_fade = 1000;
         b.taa.scale = 1; // the history follows the wind, not the upscale, which src/render/taatest.zig checks
         const m = try barMesh(allocator, device.size());
         defer m.deinit(allocator);
@@ -317,7 +315,7 @@ pub const WindTest = struct {
             },
             .rest_wind => {
                 const share = cardLight(bytes, self.device.size()) / self.still_light;
-                self.report(share >= min_rest_light, "wind (n3): a card {d} m tall facing the sun, bent away from it by a {d} m/s wind: its upper half's light {d:.3} of still (at least {d} allowed: lit where it stands still, as the shadow cascades drew it)", .{ card_size, strong, share, min_rest_light });
+                self.report(share >= min_rest_light, "wind (n3): a card {d} m tall facing the sun, bent away from it by a {d} m/s wind: its upper half's light {d:.3} of still (at least {d} allowed: it must not stand in the shadow it cast before)", .{ card_size, strong, share, min_rest_light });
                 self.step = .shade_still;
             },
             .shade_still => {

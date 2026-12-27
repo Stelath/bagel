@@ -88,7 +88,7 @@ struct ShadowParams {
     uint folds; // 1 when it holds what hides the bounced light too (shaders/folds.slang)
     float baked; // how much of the light about is a game's baked one (shaders/bakedlight.slang), 0 to 1
     uint veiled; // 1 when a thick cloud near by lets through what the sky's texture says
-    Wind wind; // this frame's, which moves the shadows: the cascades are drawn still
+    Wind winds[4]; // what cascade k's casters stood in when it was drawn
     float4 veil[3]; // rows to that cloud's map: across, along, and towards the sun, each 0 to 1
     float4 glow; // xy the corner of the ground it lights, zw one over its sides
 };
@@ -585,8 +585,8 @@ float3 giWay(float2 uv) {
 /// With light indoors, what to multiply light `e` (`giOn`) at `position` by for faces turned to unit `ways[1]` (x) and
 /// `ways[2]` (y), from the lookouts about its place on screen (shaders/lookouts.slang), those that face as `ways[0]` does
 /// above all. As much of `e` as was gathered on the surface was for `ways[0]`; of the rest only the colour is any good, as on
-/// a pipe or a strip of trim. 1 where there are no lookouts.
-float2 giTurned(float3 position, float2 uv, float3x3 ways, float4 e) {
+/// a pipe or a strip of trim. 1 where there are no lookouts. A `thin` thing takes light from both its sides.
+float2 giTurned(float3 position, float2 uv, float3x3 ways, float4 e, bool thin = false) {
     int2 size = int2(lookGrid(gi));
     float2 at = (uv * gi.scene - gi.jitter) / float(lookTile(gi)) - 0.5;
     int2 base = int2(floor(at));
@@ -601,13 +601,14 @@ float2 giTurned(float3 position, float2 uv, float3x3 ways, float4 e) {
         if (own.w == 0) continue;
         float3 n = unpackUnit(own.xy);
         float delta = (own.w - d) / (0.08 * d + 0.04);
-        float w = ((o.x != 0 ? f.x : 1 - f.x) * (o.y != 0 ? f.y : 1 - f.y) + 0.02) * (0.05 + smoothstep(0.5, 0.9, dot(n, ways[0]))) / (1 + delta * delta);
+        float w = ((o.x != 0 ? f.x : 1 - f.x) * (o.y != 0 ? f.y : 1 - f.y) + 0.02) * (0.05 + smoothstep(0.5, 0.9, thin ? abs(dot(n, ways[0])) : dot(n, ways[0]))) / (1 + delta * delta);
         float4 about = gi_light.Load(int3(c + int2(1, 0), 0));
         float3 rest = gi_light.Load(int3(c + int2(0, 1), 0)).xyz;
         float3x3 axes = sideAxes(n);
         // Whole vectors: bare numbers would fill them component by component.
         Sides s = { { float3(own.z + 1e-6), float3(rest.x), float3(about.x), float3(about.y), float3(about.z), float3(about.w) }, { float3(rest.y), float3(rest.z) } };
         light += w * float3(sidesOn(s, axes, ways[0]).x, sidesOn(s, axes, ways[1]).x, sidesOn(s, axes, ways[2]).x);
+        if (thin) light += w * float3(sidesOn(s, axes, -ways[0]).x, sidesOn(s, axes, -ways[1]).x, sidesOn(s, axes, -ways[2]).x);
         total += w;
     }
     light /= max(total, 1e-9);

@@ -76,7 +76,7 @@ pub fn make(p: *plant.Plant) !void {
 
 pub fn grown(p: *plant.Plant, shape: Shape) !void {
     const small = shape.high / 15;
-    const trunk = try p.grow(.{ .at = .{ 0, -0.3, 0 }, .long = shape.high, .thick = .{ 0.19 * small, 0.012 * @sqrt(small) }, .wander = 0.05, .pull = .{ 0, 0.5, 0 }, .steps = 24, .gnarl = 0.04, .foot = .{ .reach = 0.8, .high = 0.35 } });
+    const trunk = try p.grow(.{ .at = .{ 0, -0.3, 0 }, .long = shape.high, .thick = .{ 0.19 * small, 0.012 * @sqrt(small) }, .wander = 0.05, .pull = .{ 0, 0.5, 0 }, .steps = 24, .gnarl = 0.04, .foot = .{ .reach = 0.8 } });
     try p.wood("bark", trunk);
     try crown(p, trunk, shape, 0.03);
 }
