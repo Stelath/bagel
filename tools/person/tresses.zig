@@ -69,7 +69,9 @@ const Tresses = struct {
         const ahead = std.math.lerp(-1.1, 0.5, smooth(-0.108, -0.100, from[2] - eyes[2] + 0.012 * (id - 0.5)));
         var out: Led = .{ .points = undefined, .long = long, .tone = undefined, .low = 0 };
         var p = from;
-        var way = vec.unit(comb(from - eyes, side) * splat(0.7) + t.body.s.normals[start] * splat(1 - 0.5 * onTop(from - eyes)));
+        // At the forehead it grows up and back before it falls.
+        const rises = V{ 0, 0.3, -0.9 } * splat(smooth(-0.055, -0.015, from[2] - eyes[2]) * onTop(from - eyes));
+        var way = vec.unit(comb(from - eyes, side) * splat(0.7) + rises + t.body.s.normals[start] * splat(1 - 0.5 * onTop(from - eyes)));
         var went: f32 = 0;
         out.points[0] = p;
         var next: usize = 1;

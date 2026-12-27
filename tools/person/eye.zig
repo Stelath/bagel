@@ -177,6 +177,8 @@ pub fn paint(gpa: std.mem.Allocator, e: model.Eye, rim_of_lids: []const V, look:
         // The white is none: yellow, pink to the corners, its veins from there in.
         const away = smooth(1.0, 2.6, t);
         var white = vec.mix(.{ 0.40, 0.37, 0.345 }, .{ 0.34, 0.25, 0.215 }, smooth(0.55, 1.0, @abs(at[0]) / radius) * 0.75 + 0.12 * away);
+        // What `corner` and `tears` take their colour from: flesh.
+        white = vec.mix(white, .{ 0.42, 0.22, 0.18 }, smooth(0.80, 0.85, @abs(at[0]) / radius));
         white *= splat(1 + 0.05 * vec.layers(at * splat(500), seed + 6, 3));
         const line = V{ at[0] * 260, at[1] * 900, 1 } + splat(1.1) * V{ 0, vec.noise(at * splat(420), seed + 7), 0 };
         const vein = smooth(0.075, 0.0, @abs(vec.noise(line, seed + 8))) * smooth(-0.1, 0.5, vec.noise(at * splat(330), seed + 9));

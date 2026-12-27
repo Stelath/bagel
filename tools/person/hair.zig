@@ -431,7 +431,8 @@ pub fn paint(gpa: std.mem.Allocator, look: Look, side: u32) !surface.Images {
             // A pale blond's brows and lashes are brown.
             h.melanin = if (at < columns.get(.face)[1]) @max(2.4 * h.melanin, 1.1) * @exp(0.4 * luck.floatNorm(f32)) else if (at < columns.get(.down)[0]) @max(3 * h.melanin, 5) else if (at < columns.get(.down)[1]) h.melanin * 0.25 * @exp(0.5 * luck.floatNorm(f32)) else h.melanin * @exp(1.2 * (0.45 - (at - head[0]) / (head[1] - head[0])) + 0.12 * luck.floatNorm(f32));
             shade = h;
-            sleek = 0.24 + 0.14 * luck.float(f32);
+            // Down is too fine to glint.
+            sleek = if (at >= columns.get(.down)[0] and at < columns.get(.down)[1]) 0.8 else 0.24 + 0.14 * luck.float(f32);
             grey = if (luck.float(f32) < h.grey) 0.42 + 0.2 * luck.float(f32) else null;
         }
         for (0..side) |y| {

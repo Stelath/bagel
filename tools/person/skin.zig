@@ -255,8 +255,8 @@ pub const Painter = struct {
         melanin *= 1 + uneven * (0.13 * cloud + 0.10 * blotch + 0.07 * fleck + 0.10 * mottle);
         blood *= 1 + uneven * (0.12 * cloud + 0.15 * blotch + 0.15 * fleck + 0.24 * mottle);
         // What fat and food leave in it takes blue alone: the third of its colours, and the reason why no face is of one tone.
-        // Carotene, which everybody eats: blue comes back three quarters as strong as green.
-        var yellow: f32 = 0.32 + uneven * (0.04 * cloud + 0.04 * noise(q * splat(70), seed + 59));
+        // Carotene, which everybody eats: blue comes back four fifths as strong as green.
+        var yellow: f32 = 0.27 + uneven * (0.04 * cloud + 0.04 * noise(q * splat(70), seed + 59));
         const flush = s.look.skin.blush;
         // It comes and goes in patches of a few centimetres.
         blood += flush * 0.05 * smooth(0.05, 0.8, noise(q * splat(48), seed + 58)) * (1 - orbit);
@@ -339,8 +339,8 @@ pub const Painter = struct {
         // Pores and furrows are deeper than they are wide, and hold some of the light.
         color *= splat(1 - (1 - lip) * (0.34 * hole * open + 0.10 * furrow + 0.10 * fold) * (1 - 0.5 * soft));
         // Moister than skin, so less light comes back, least where they meet and in their lines.
-        color *= splat((1 - 0.24 * red) * (1 - red * (0.45 * smooth(0.95, 0.60, x.open) + 0.14 * crack)));
-        color = vec.mix(color, color * V{ 0.55, 0.64, 0.73 }, 0.75 * hair.shade * (1 - lip) * s.look.hair.beard);
+        color *= splat((1 - 0.34 * red) * (1 - red * (0.45 * smooth(0.95, 0.60, x.open) + 0.14 * crack)));
+        color = vec.mix(color, color * V{ 0.58, 0.64, 0.70 }, 0.45 * hair.shade * (1 - lip) * s.look.hair.beard);
         color = vec.mix(color, of_hair * splat(0.8) + color * splat(0.12), 0.85 * shaved * dots);
         // Between hairs, which are finer than shadows are, little light reaches it.
         const falls = s.look.hair.length >= tresses.least;
