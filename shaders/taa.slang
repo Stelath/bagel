@@ -87,7 +87,7 @@ Texture2D<float4> live_flow; // shaders/liveshape.slang's, or shaders/cascadevol
 
 /// What the falling water of a great waterfall at pixel `p` and depth `d` adds to where the scene there was last frame.
 float4 fellFrom(int2 p, float d) {
-    return mul(taa.last_view_proj, float4(-live_flow.Load(int3(p / 2, 0)).yzw * d, 0));
+    return besides(-live_flow.Load(int3(p / 2, 0)).yzw * d);
 }
 
 uint findMotion(uint key) {
@@ -357,7 +357,7 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
         float2 in_window = (at_water.xz - taa.water.xy) * taa.water.z;
         if (all(in_window > 0.04) && all(in_window < 0.96)) {
             float2 flow = live_flow.SampleLevel(history_sampler, in_window, 0).rg * taa.water.w;
-            swaying = mul(taa.last_view_proj, float4(-flow.x, 0, -flow.y, 0) * own);
+            swaying = besides(float3(-flow.x, 0, -flow.y) * own);
             leafMotion = length(((last.xy + swaying.xy) / (last.w + swaying.w) - last.xy / last.w) * taa.size * 0.5);
         }
     }

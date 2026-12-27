@@ -502,8 +502,8 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
         drift = share * live_flow.SampleLevel(sky_sampler, liveUv(live, from), 0).rg;
     }
     // Near the eye, a triangle's depth derivative would stamp its edges into every reflection.
-    float projected = pixel / max(abs(v.y - dot(rise, v.xz)), 0.05);
-    along = lerp(clamp(projected, pixel, 8 * level_along), along, smoothstep(8, 24, away));
+    float slanted = pixel / max(abs(v.y - dot(rise, v.xz)), 0.05);
+    along = lerp(clamp(slanted, pixel, 8 * level_along), along, smoothstep(8, 24, away));
     // A sheet of water a few millimetres deep lies on the ground as the film past its edge does.
     if (under < 0.04) rise = lerp(groundRise(mapUv(sea, p.xz)), rise, smoothstep(0.005, 0.04, under));
 
@@ -660,7 +660,7 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
     spread.xy = max(spread.xy, lerp(0.0025, 4e-5, smoothstep(0.01, 0.08, under))) + 0.015 * churn;
     spread.z = clamp(spread.z, -0.9 * sqrt(spread.x * spread.y), 0.9 * sqrt(spread.x * spread.y));
 
-    float4 clip = mul(sky.view_proj, float4(p, 1));
+    float4 clip = projected(sky.view_proj, sky.eye.xyz, p);
     float2 uv = clip.xy / clip.w * float2(0.5, -0.5) + 0.5;
     uint cascade;
     float3 sun = sky.sun_illuminance.rgb * sunVisibilityUv(p, float3(0, 1, 0), uv, cascade);
@@ -833,7 +833,7 @@ float4 wetted(float2 at, float4 c, float3 q, float under) {
         [unroll] for (uint i = 0; i < 8; i++) {
             float2 way = float2(cos(0.5 * PI * float(i) + 0.4), sin(0.5 * PI * float(i) + 0.4));
             float reach = i < 4 ? 0.015 : 0.007;
-            float4 c4 = mul(view.view_proj, float4(q + reach * float3(way.x, dot(way, fall), way.y), 1));
+            float4 c4 = projected(view.view_proj, view.eye.xyz, q + reach * float3(way.x, dot(way, fall), way.y));
             int2 px = clamp(int2(toPixel(view, c4)), 0, int2(view.size) - 1);
             float d = depth.Load(int3(px, 0));
             if (d <= 0) continue;
