@@ -31,6 +31,7 @@ pub fn build(b: *std.Build) void {
             .{ .material = "ground", .textures = bagel.makeMaterial(b, b.path("materials/paving.zig"), 1024) },
             .{ .material = "boards", .textures = bagel.makeMaterial(b, b.path("../materials/materials/varnished_wood.zig"), 1024) },
             .{ .material = "backdrop", .textures = bagel.makeMaterial(b, b.path("materials/backdrop.zig"), 1024) },
+            .{ .material = "grey_wall", .textures = bagel.makeMaterial(b, b.path("materials/grey_wall.zig"), 1024) },
             .{ .material = "plaster", .textures = bagel.makeMaterial(b, b.path("materials/plaster.zig"), 1024) },
         }) catch @panic("OOM"),
     };

@@ -1,21 +1,22 @@
 //! Somebody made by tools/person, turning slowly: keys 1 to 9, or `--view 0` to `10`, pick from where the camera looks, by
 //! day or in a room. The arrows go round and nearer; Q and E move the sun; space stops the turning; L brings him to life, as
-//! views 11 to 13 do. `--view 1LPF` is one of a portrait's set: light L soft (0) or sun (1); still (0), eyes shut (1),
+//! views 11 to 13 do. `--view 1LPF` is one of a portrait's set: light L from a high window (0), sun (1) or all from the front (2); still (0), eyes shut (1),
 //! smiling (2) or alive (3); framing F of `portraits`.
 const std = @import("std");
 const bagel = @import("bagel");
 const V = bagel.math.Vec3;
 
+const Where = enum { street, room, studio, front };
 /// Metres from the face and radians round it and up; `turn` is how far the head has turned.
-const View = struct { away: f32 = 0.75, round: f32 = 0, up: f32 = 0.02, lower: f32 = 0.05, turn: f32 = 0, hour: f32 = 15.5, room: bool = false, alive: bool = false, aside: f32 = 0, fov: f32 = 0.5, studio: bool = false, pose: enum { still, blink, smile, alive } = .still };
+const View = struct { away: f32 = 0.75, round: f32 = 0, up: f32 = 0.02, lower: f32 = 0.05, turn: f32 = 0, hour: f32 = 15.5, where: Where = .street, alive: bool = false, aside: f32 = 0, fov: f32 = 0.5, pose: enum { still, blink, smile, alive } = .still };
 const views = [_]View{
     .{ .round = 0.35, .hour = 11.5 },
     .{ .round = 1.0, .away = 0.6 },
     .{ .round = 1.6 },
     .{ .round = -2.3, .hour = 17 },
     .{ .round = 0.3, .away = 0.34, .lower = 0.03, .hour = 11.5 },
-    .{ .round = 0.35, .room = true },
-    .{ .round = 1.15, .away = 0.6, .room = true },
+    .{ .round = 0.35, .where = .room },
+    .{ .round = 1.15, .away = 0.6, .where = .room },
     // The sun comes from behind, through the ear.
     .{ .round = 0.45, .away = 0.62, .turn = -1.05, .hour = 7.7 },
     // All of them.
@@ -39,10 +40,8 @@ const portraits = [_]View{
     .{ .away = 3.2, .lower = 0.72, .fov = 0.62, .turn = -0.35, .up = 0.05 },
 };
 const eyes = 1.63;
-/// Where tools/set.zig has its room, and its studio, a room with one wide window.
-const indoors = V{ 40, 0, 0 };
-const studio = V{ 80, 0, 0 };
-const places = [_]V{ .{ 0, 0, 0 }, indoors, studio };
+/// Where tools/set.zig has each `Where`.
+const places = [_]V{ .{ 0, 0, 0 }, .{ 40, 0, 0 }, .{ 80, 0, 0 }, .{ 120, 0, 0 } };
 
 var view = views[0];
 var shown: ?u32 = null;
@@ -68,9 +67,9 @@ fn standing(at: V, turn: f32) bagel.Instance {
 pub fn update(app: *bagel.App, dt: f32) !void {
     if (app.bench_view) |v| if (shown != v) {
         shown = v;
-        if (v >= 1000 and v < 1200 and v / 10 % 10 < 4 and v % 10 < portraits.len) {
+        if (v >= 1000 and v < 1300 and v / 10 % 10 < 4 and v % 10 < portraits.len) {
             view = portraits[v % 10];
-            view.studio = v < 1100;
+            view.where = ([_]Where{ .studio, .street, .front })[v / 100 - 10];
             view.hour = 15.2;
             view.pose = @fromBackingInt(@intCast(v / 10 % 10));
             view.alive = true;
@@ -91,15 +90,18 @@ pub fn update(app: *bagel.App, dt: f32) !void {
     if (keys.held(.space)) turning = false;
     if (keys.held(.l)) view.alive = true;
     if (turning) view.turn += 0.25 * dt;
-    const at = places[if (view.room) 1 else if (view.studio) 2 else 0];
-    for (people, places) |p, place| try app.updateInstance(p, standing(place, view.turn));
-    const target = if (view.fov == 0.5) at + V{ 0, eyes - view.lower, 0.03 } else at + V{ view.aside, someone.rig.eyes[0][1] - view.lower, 0.03 };
+    const at = places[@backingInt(view.where)];
+    // The window that is all of a wall lies on +x, away from the sun.
+    const facing: f32 = if (view.where == .front) 0.5 * std.math.pi else 0;
+    const turn = view.turn + facing;
+    for (people, places) |p, place| try app.updateInstance(p, standing(place, turn));
+    const target = at + bagel.math.rotate(bagel.math.axisAngle(.{ 0, 1, 0 }, facing), if (view.fov == 0.5) .{ 0, eyes - view.lower, 0.03 } else .{ view.aside, someone.rig.eyes[0][1] - view.lower, 0.03 });
     app.camera.target = target;
-    app.camera.position = target + V{ @sin(view.round) * @cos(view.up), @sin(view.up), @cos(view.round) * @cos(view.up) } * @as(V, @splat(view.away));
+    app.camera.position = target + V{ @sin(view.round + facing) * @cos(view.up), @sin(view.up), @cos(view.round + facing) * @cos(view.up) } * @as(V, @splat(view.away));
     app.camera.near = 0.02;
     app.camera.fov_y = view.fov;
     // The mesh's own space: he stands turned.
-    const back = bagel.math.axisAngle(.{ 0, 1, 0 }, -view.turn);
+    const back = bagel.math.axisAngle(.{ 0, 1, 0 }, -turn);
     switch (view.pose) {
         .blink => life.blink = 0.08 - dt,
         .still, .smile => {
@@ -112,18 +114,25 @@ pub fn update(app: *bagel.App, dt: f32) !void {
     }
     app.stand(someone, if (view.alive) life.advance(&someone.rig, mood(bagel.math.rotate(back, app.camera.position - at)), dt) else .{});
     app.environment.time_of_day = view.hour;
+    app.environment.weather = if (view.where == .front) .overcast else .clear;
     // A portrait's grade: white is the light on the face, and the curve is a little steeper than the engine's own.
     const portrait = view.fov != 0.5;
-    app.environment.grade = if (portrait) .{ .white = if (view.studio) .{ 1.17, 1, 0.74 } else .{ 1.04, 1, 0.92 }, .slope = @splat(1.12), .power = @splat(1.16), .saturation = 1.12 } else .{};
+    app.environment.grade = if (portrait) .{ .white = if (view.where == .studio) .{ 1.17, 1, 0.74 } else .{ 1.04, 1, 0.92 }, .slope = @splat(1.12), .power = @splat(1.16), .saturation = 1.12 } else .{};
     // The meter reads the daylight outside; indoors it is several stops darker.
-    app.environment.exposure = app.environment.meteredExposure() - @as(f32, if (view.room) 4 else if (view.studio) 6.7 else 0);
+    app.environment.exposure = app.environment.meteredExposure() - @as(f32, switch (view.where) {
+        .street => 0,
+        .room => 4,
+        .studio => 6.7,
+        // shortcut: worked out from the window's size and not yet seen; set it by the grey wall, which is to come out at 0.45.
+        .front => 1.9,
+    });
     // As a portrait lens at f/4 has it, sharp from the lashes back.
     app.environment.lens = if (view.fov < 0.5) .{ .aperture = if (view.away < 1) 0.007 else 0.021, .focus = view.away - 0.075, .grain = 0.006 } else .{};
 }
 
 /// He looks at whoever holds the camera and now and then past him, smiles at him, and moves his head as one who stands easy.
 fn mood(eye: V) bagel.Mood {
-    if (view.pose != .alive and view.fov < 0.5 or view.pose == .smile) return .{ .smile = if (view.pose == .smile) 1 else 0, .squint = 0.1, .at = eye };
+    if (view.pose != .alive and view.fov < 0.5 or view.pose == .smile) return .{ .smile = if (view.pose == .smile) 1 else 0, .at = eye };
     const t = life.seconds;
     const past = @mod(t, 7.3) > 5.6;
     const glad = 0.5 - 0.5 * @cos(std.math.tau * @min(1, @mod(t, 6.1) / 5));
