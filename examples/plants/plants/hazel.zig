@@ -8,11 +8,12 @@ const material = @import("material");
 pub const materials = .{
     .bark = plant.Bark(.{ .size = .{ 0.2, 0.4 }, .texels = 1024, .ridge = .{ 0.03, 0.12 }, .deep = 0.0002, .plate = .{ 0.02, 0.05 }, .lift = 0.00005, .furrow = .{ 0.120, 0.095, 0.070 }, .side = .{ 0.135, 0.108, 0.080 }, .crest = .{ 0.150, 0.122, 0.092 }, .algae = 0.25, .lichen = 0.55, .pores = 0.3 }),
     .twig = plant.Bark(.{ .size = .{ 0.05, 0.1 }, .texels = 512, .ridge = .{ 0.008, 0.03 }, .deep = 0.0001, .plate = .{ 0.006, 0.02 }, .lift = 0.00003, .furrow = .{ 0.095, 0.066, 0.038 }, .side = .{ 0.120, 0.086, 0.050 }, .crest = .{ 0.140, 0.104, 0.064 }, .algae = 0.1, .lichen = 0.05, .pores = 0.25 }),
-    // Colour, outline and how much comes through as four scanned leaves have them; it holds them 20 degrees off level.
-    .leaf = plant.Leaf(.{ .long = 0.1, .texels = 2048, .wide = 0.74, .widest = 0.62, .foot = 0.42, .tip = 0.5, .drawn = 0.055, .heart = 0.03, .stalk = 0.11, .teeth = 28, .bite = 0.075, .veins = 7, .slant = 0.95, .pleat = 0.0045, .curl = 0.35, .fold = 0.1, .wave = 0.04, .rows = 6, .across = 4, .tilt = .{ 20, 23 }, .roughness = 0.7, .through = .{ 1.1, 1, 0.03 }, .tones = &.{
-        .{ .young = .{ 0.078, 0.133, 0.030 }, .old = .{ 0.080, 0.133, 0.030 }, .vein = .{ 0.080, 0.125, 0.032 }, .dry = 0.002, .spots = -0.3 },
-        .{ .young = .{ 0.071, 0.125, 0.029 }, .old = .{ 0.074, 0.128, 0.030 }, .vein = .{ 0.074, 0.118, 0.030 }, .dry = 0.002, .spots = -0.3 },
-        .{ .young = .{ 0.083, 0.136, 0.030 }, .old = .{ 0.092, 0.142, 0.032 }, .vein = .{ 0.090, 0.130, 0.034 }, .dry = 0.006, .spots = 0.1 },
+    // Outline and how much comes through as four scanned leaves have them, and their colour less the 0.04 of gloss in it, which
+    // the light adds by itself; it holds them 20 degrees off level.
+    .leaf = plant.Leaf(.{ .long = 0.1, .texels = 2048, .wide = 0.74, .widest = 0.62, .foot = 0.42, .tip = 0.5, .drawn = 0.035, .heart = 0.03, .stalk = 0.11, .teeth = 28, .bite = 0.075, .veins = 7, .slant = 0.95, .pleat = 0.0045, .curl = 0.35, .fold = 0.1, .wave = 0.04, .rows = 6, .across = 4, .tilt = .{ 20, 23 }, .roughness = 0.7, .through = .{ 1.4, 1.28, 0.06 }, .tones = &.{
+        .{ .young = .{ 0.054, 0.101, 0.015 }, .old = .{ 0.056, 0.102, 0.015 }, .vein = .{ 0.058, 0.095, 0.016 }, .dry = 0.002, .spots = 0.2 },
+        .{ .young = .{ 0.047, 0.092, 0.015 }, .old = .{ 0.050, 0.094, 0.015 }, .vein = .{ 0.052, 0.087, 0.015 }, .dry = 0.002, .spots = -0.3 },
+        .{ .young = .{ 0.059, 0.104, 0.015 }, .old = .{ 0.065, 0.108, 0.016 }, .vein = .{ 0.064, 0.098, 0.017 }, .dry = 0.008, .spots = 0.4 },
     }, .fading = &.{
         .{ .young = .{ 0.19, 0.23, 0.030 }, .old = .{ 0.30, 0.29, 0.035 }, .vein = .{ 0.17, 0.22, 0.05 }, .dry = 0.02, .spots = 0.35 },
         .{ .young = .{ 0.38, 0.28, 0.030 }, .old = .{ 0.44, 0.30, 0.035 }, .vein = .{ 0.33, 0.27, 0.06 }, .edge = .{ 0.16, 0.08, 0.03 }, .dry = 0.05, .spots = 0.6 },

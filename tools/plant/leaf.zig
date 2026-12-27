@@ -86,9 +86,9 @@ pub const Shape = struct {
     /// medians are 1.24, 1.14, 0.01 and 0.84, 0.92, 0.04. `dead` for one that is dry from the start. Null for 1, 1, 0.03, and for a
     /// tenth where they are needles, which are thick.
     through: ?Color = null,
-    /// Its lower side beside the upper, `Finish.under`: a broad leaf's of the woods by eye, paler and with the ribs. 1 for a leaf
-    /// that is the same on both.
-    under: [4]f32 = .{ 2, 1.55, 1.5, 1.5 },
+    /// Its lower side beside the upper, `Finish.under`: a broad leaf's of the woods by eye, paler with the grey light of the air
+    /// in it, most in blue, and with the ribs. 1 for a leaf that is the same on both.
+    under: [4]f32 = .{ 2, 1.55, 2.4, 1.5 },
     /// What it goes through as it dies (`Plant.wilt`), from the first yellow to the last brown, in the image beside `tones`.
     fading: []const Tone = &.{},
     /// Its wax's: scans of hazel have 0.7, of green oak and of dry leaves 0.75 to 0.8; ivy is about the smoothest.
@@ -297,7 +297,7 @@ fn paint(m: material.Maker, s: Shape, grid: Cells) !material.Surface {
         const vein = if (in > 0) @max(line(off, lerp(0.005, 0.0015, reach), texel), 0.7 * line(forked, 0.0016, texel)) else 0;
         const main = @max(rib, 0.6 * vein);
         // Rungs from one side vein to the next, and the net between those.
-        const rung = ((x - s.stalk) * @cos(s.slant) + @abs(y) * @sin(s.slant)) / rungs + 7.3 * @floor(k) * side + 0.35 * patchy[i] + 0.6 * slow[i];
+        const rung = ((x - s.stalk) * @cos(s.slant) + @abs(y) * @sin(s.slant)) / rungs + 7.3 * @floor(k) * side + 0.12 * patchy[i] + 0.4 * slow[i];
         const between = @abs(rung - @round(rung));
         const ladder = if (in > 0 and s.lobes == 0) line(between * rungs, 0.002, texel) else 0;
         const fine = @max(0.5 * smooth(0.12, 0.02, net.inside[i]), 0.9 * ladder);
@@ -309,15 +309,15 @@ fn paint(m: material.Maker, s: Shape, grid: Cells) !material.Surface {
         color = mix(color, tone.young, 0.6 * beside);
         // More chlorophyll darkens it and takes the red first: by the pigments of PROSPECT-D (Feret et al. 2017) blue, which it
         // sends back none of either way, stays and red goes 1.65 times as fast as green.
-        const more = any * (0.09 * @sin(4.1 * odd + 1) - 0.06 + 0.035 * slow[i] + 0.025 * patchy[i] - 0.15 * beside) - 0.03 * grain[i] - 0.05 * (mesh.id[i] - 0.5) + 0.06 * thin;
+        const more = any * (0.07 * @sin(4.1 * odd + 1) - 0.03 + 0.035 * slow[i] + 0.025 * patchy[i] - 0.1 * beside - 0.14 * smooth(0.65, 1, reach)) - 0.03 * grain[i] - 0.05 * (mesh.id[i] - 0.5) + 0.06 * thin;
         color *= .{ @exp(-1.65 * more), @exp(-more), 1 };
         const dried = @max(tone.dry * (1 + 0.7 * patchy[i] + 0.5 * slow[i]), 0.002);
         color = mix(color, shade(tone.edge, 1 + 0.16 * grain[i]), 0.9 * pow(f32, std.math.clamp(1 - @abs(from_edge) / dried, 0, 1), 0.8));
         const spot = smooth(0, 0.2, 0.9 * patchy[i] + 0.35 * grain[i] - 2.3 + tone.spots);
         color = mix(color, shade(tone.edge, 0.55), 0.85 * spot);
         // What is sunk between its swells sees less of the sky.
-        const sunk = @max(smooth(0.011, 0.001, @min(forked, @abs(y))), if (s.lobes == 0) 0.7 * smooth(0.0045, 0.0005, between * rungs) else 0);
-        color = shade(color, 1 - any * @min(75 * s.pleat, 0.4) * sunk);
+        const sunk = @max(smooth(0.006, 0.001, @min(forked, @abs(y))), if (s.lobes == 0) 0.45 * smooth(0.0035, 0.0005, between * rungs) else 0);
+        color = shade(color, 1 - any * @min(130 * s.pleat, 0.6) * sunk);
         color = mix(color, tone.vein, @min(0.95 * main + 0.3 * fine, 0.95));
         // The stalk: like the twig at its foot, like the rib where the blade begins.
         const foot = s.stalk - s.heart;
