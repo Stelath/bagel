@@ -108,7 +108,7 @@ pub const Shape = struct {
         const body = 0.5 * s.wide * pow(f32, 1 - pow(f32, 1 - q, 2.0), if (b < s.widest) s.foot else s.tip);
         if (s.drawn == 0 or b < s.widest) return body;
         // The tip grows out of the body with no corner between them.
-        const tip = 0.03 * (1 - t) / s.drawn;
+        const tip = 0.03 * @min((1 - t) / s.drawn, 1);
         const blend = @min(@as(f32, if (s.ribbed > 0) 0.03 else 0.08), 1.5 * (1 - t));
         const near = @max(blend - @abs(body - tip), 0);
         return @max(body, tip) + 0.25 * near * near / blend;
@@ -869,6 +869,16 @@ const Placed = struct {
         }
     }
 };
+
+test "a leaf's outline has no step where its tip is short" {
+    const birch: Shape = .{ .stalk = 0.3, .wide = 0.59, .widest = 0.42, .foot = 0.94, .tip = 0.85, .drawn = 0.04 };
+    var last = birch.half(0.35);
+    for (351..999) |i| {
+        const now = birch.half(@as(f32, @floatFromInt(i)) / 1000);
+        try std.testing.expect(@abs(now - last) < 0.01);
+        last = now;
+    }
+}
 
 test "a leaf sends on no more light than falls on it, the brightest petal too" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
