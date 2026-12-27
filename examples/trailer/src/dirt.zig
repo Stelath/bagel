@@ -423,10 +423,7 @@ pub fn rampFoot(s: *Stage) !void {
             const back = math.rotate(turn, V{ -0.16, 0, 0.13 });
             const bike: bagel.Instance = .{ .position = .{ e[0] - back[0], 0.01, e[2] - back[2] }, .scale = 1, .rotation = turn };
             try moto.put(st, 0, bike, 2.4 * t / 33, -20 * (1 - smooth(2, 24, t)));
-            // He keeps his chest and his look up the ramp while the bike turns under him.
-            const hips: V = .{ 0, 0, 0.30 };
-            const twist = turned(left - 22, 0, 0);
-            try shadowed(st, st.movers[4], on(bike, hips - math.rotate(twist, hips), twist), right, up);
+            try shadowed(st, st.movers[4], bike, right, up);
             // His hands stay on the grips as those turn.
             for (st.movers[5..7]) |m| try st.put(m, on(st.parts.items[st.movers[1]].at, .{ 0, 0.029, -0.018 }, stage.no_turn));
         }

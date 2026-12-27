@@ -373,7 +373,8 @@ def heap():
     """The bank near by: a blade pressed its top flat, and there it is drawn into streaks; along its edge the crust cracks into plates and breaks off in ledges; its side slid as fine
     earth, smooth but for what stuck; and what broke off lies as rubble at the foot and in front."""
     grow = lambda a, b, step, far, n: np.concatenate([a - np.cumsum(step * 1.03 ** np.arange(1, n))[::-1], np.arange(a, b, step)] + ([b + np.cumsum(step * 1.03 ** np.arange(1, n))] if far else [])); x, z = np.meshgrid(grow(-10.6, HEAP[1], 0.0105, False, 118), grow(-6.6, 2.4, 0.0115, True, 97)); F = {}
-    def f(size, k, a, b): F.setdefault(k, field(k)); return F[k](a, b, size)
+    step = np.maximum(np.gradient(x, axis=1), np.gradient(z, axis=0))
+    def f(size, k, a, b): F.setdefault(k, field(k)); return F[k](a, b, size) * np.minimum(size / (2 * step), 1) ** 2  # finer than the sheet can carry, it would only be jags
     unit = lambda v: np.clip(v, 0, 1); front = LOWER['z'] + 0.38; lx, lz, lh, at = ground(); even = at(lh, 3)
     e = x + 8.75 + 0.30 * f(1.5, 21, x, z) + 0.10 * f(0.35, 40, x, z)  # metres down from its top's edge
     wx, wz = x + 0.05 * f(0.13, 33, x, z) + 0.012 * f(0.03, 41, x, z), z + 0.05 * f(0.13, 34, x, z) + 0.012 * f(0.03, 42, x, z)
@@ -383,7 +384,7 @@ def heap():
     def chunks(size, seed, high, lean, deep, wide):
         gap, own, dx, dz = broken_up(wx, wz, size, seed); return high * (own - 0.5) + lean * ((own * 7 % 1 - 0.5) * dx + (own * 13 % 1 - 0.5) * dz) - deep * np.exp(-(gap / wide) ** 2), gap
     plates, gap = chunks(0.24, 35, 0.050, 0.22, 0.050, 0.012); pieces = plates + chunks(0.085, 36, 0.018, 0.10, 0.010, 0.008)[0]; rough = chunks(0.13, 37, 0.034, 0.55, 0.016, 0.010)[0] + chunks(0.055, 38, 0.020, 0.6, 0.010, 0.007)[0]
-    step = 0.30; t = (torn + 0.16 * f(0.55, 26, x, z)) / step; t = t - np.floor(t); ledge = 0.55 * step * (np.clip((1 - t) / 0.28, 0, 1) ** 0.7 - (1 - t)) * unit(1.4 * f(0.95, 28, x * 0.6, z) + 0.15) * unit((e + 0.1) / 0.3) * unit((2.3 - e) / 0.5) * (1 - 0.6 * ahead)
+    tall = 0.30; t = (torn + 0.16 * f(0.55, 26, x, z)) / tall; t = t - np.floor(t); ledge = 0.55 * tall * (np.clip((1 - t) / 0.28, 0, 1) ** 0.7 - (1 - t)) * unit(1.4 * f(0.95, 28, x * 0.6, z) + 0.15) * unit((e + 0.1) / 0.3) * unit((2.3 - e) / 0.5) * (1 - 0.6 * ahead)
     lump = lambda size, k: np.clip(f(size, k, x + 0.3 * f(size * 2, k + 9, x, z) * size, z) + 0.15, 0, 9) ** 0.7
     heaps = (1 - 0.7 * ahead) * (0.085 * lump(0.40, 51) + 0.060 * lump(0.18, 52)) + 0.040 * lump(0.085, 53) + 0.026 * lump(0.045, 54) + 0.007 * f(0.024, 55, x, z) - 0.055; crumbly = unit(0.5 + 1.2 * f(0.55, 45, x, z)); slid = crumbly * (rough + 0.024 * f(0.16, 46, x, z) + 0.010 * f(0.07, 47, x, z) + 0.006 * f(0.032, 48, x, z)) + 0.012 * f(0.42, 29, x * 0.5, z) + 0.005 * f(0.11, 30, x * 0.6, z) + 0.0030 * f(0.035, 31, x, z) + 0.012 * f(0.6, 32, x, z); drawn = 0.018 * f(0.30, 37, x, z * 0.10) + 0.006 * f(0.07, 38, x, z * 0.12) + 0.002 * f(0.03, 39, x, z * 0.3)
     # Where the edge gave way it left a small cliff, and the side has slumped in hollows.
