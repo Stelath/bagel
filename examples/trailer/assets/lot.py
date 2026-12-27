@@ -163,6 +163,13 @@ def raised(bend, left, right, lo, hi, z=0.0, shift=0, fine=True, up=0):
     return g, n / np.linalg.norm(n, axis=1, keepdims=True), t, np.stack([(x + shift * w) / MAT[0], -(s + up * h) / MAT[1]], 1)
 
 
+def trim(parts, left, right, bend, lo, hi, z=0.0, wide=0.035):
+    """The flat strips that hold such a mat down along both its edges, earth on them."""
+    m = plain((0.060, 0.044, 0.038), 0.85, dust=0.12); s = np.linspace(lo, hi, 240); y, d, e = along(bend, s, z); up = np.stack([0 * e, np.cos(e), np.sin(e)], 1); mid = np.stack([0 * y, y, d], 1)
+    for x, k in ((left, 1), (right, -1)):
+        g = np.stack([mid + [x + a, 0, 0] + up * h for a, h in ((-0.004 * k, -0.02), (-0.004 * k, HIGH + 0.003), (wide * k, HIGH + 0.003))], 1); parts.add(m, sheet(g, flip=k < 0), 1.5)
+
+
 def quarter(parts, face, side, metal, left, right, bend, long, z=0.0):
     """A take-off along such a sheet from the ground at `z`, and what holds it up. `face` lays its own skin on it by points and metres across and along."""
     s = np.linspace(0, long, 90); y, d, e = along(bend, s, z); prof = np.stack([y, d], 1); inner = prof + 0.10 * np.stack([-np.cos(e), -np.sin(e)], 1); wide, x = right - left, (left + right) / 2; sweep = lambda u, r: np.stack([np.stack([np.full(len(r), x + q), r[:, 0], r[:, 1]], -1) for q in u], 1)
@@ -197,6 +204,7 @@ def ramps():
     # Level mats before it, as dusty as its foot, then the strands ever plainer the farther up.
     for lo, hi, fine, up in ((-4.5, 0, True, 63), (0, 6.98, True, 0), (6.93, LONG, False, 0)): p.add(mat, raised(BEND, *EDGES, lo, hi, fine=fine, up=up))
     quarter(p, None, side, metal, *EDGES, BEND, LONG)
+    trim(p, *EDGES, BEND, -4.5, LONG); trim(p, LOWER['left'], LOWER['right'], LOWER['bend'], -0.35, LOWER['long'], LOWER['z'])
     L = LOWER; p.add(mat, raised(L['bend'], L['left'], L['right'], -0.35, L['long'], L['z'], 52, False)); quarter(p, None, side, metal, L['left'], L['right'], L['bend'], L['long'], L['z'])
     s = np.array([15.85, 16.75]); y, d, e = along(BEND, s); up = np.array([0, np.cos(e[0]), np.sin(e[0])]); q = quad(*((x, y[k], d[k]) + 0.02 * up for x, k in ((1.75, 0), (4.92, 0), (4.92, 1), (1.75, 1)))); p.add(board(['BAGEL RAMPS'], h=290, w=1024, size=88), q)
     # The landing: a flat deck on legs, down towards +z, its foot in a bank of dirt.
