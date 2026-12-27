@@ -1352,7 +1352,7 @@ pub const Renderer = struct {
         const lens = if (Lens.wanted(environment)) lens: {
             if (self.lens == null) self.lens = try .init(d);
             const l = &self.lens.?;
-            try l.prepare(d, unjittered, view.lod.proj_px, environment, size, self.frame_seconds, !self.taa.on or self.taa.last == null);
+            try l.prepare(d, unjittered, view.lod.proj_px, environment, size, self.frame_seconds, !self.taa.on or (self.taa.last == null and self.taa.came == null));
             if (environment.lens.aperture > 0) {
                 scene = try l.blur(d, frame, scene, depth, size);
                 for (0..4) |_| self.label("depth of field");

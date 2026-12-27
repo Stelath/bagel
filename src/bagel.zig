@@ -359,6 +359,17 @@ pub const App = struct {
         self.renderer.history = null;
     }
 
+    /// `cameraCut` for a camera on the move: `was` is it a frame before the next, whose motion then blurs as that of those
+    /// after it does.
+    pub fn cameraCutFrom(self: *App, was: Camera) void {
+        self.cameraCut();
+        const now = self.camera;
+        self.camera = was;
+        const v = self.view();
+        self.camera = now;
+        self.renderer.taa.came = .{ v.unjittered, v.lod.eye };
+    }
+
     /// Forgets all that earlier frames left behind, the world's loaded regions too, so the frames after it are those of a
     /// game just started: for still images of several places from one run.
     pub fn restart(self: *App) !void {

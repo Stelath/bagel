@@ -27,7 +27,7 @@ struct Taa {
     float4x4 last_view_proj; // last frame's, unjittered
     Wind wind; // this frame's and last frame's
     Wind last_wind;
-    uint4 motion_count;
+    uint4 motion_count; // y 1 where there is motion though no history
     float4 water; // the live water's window: xy its corner, z 1 / its side in metres, w seconds since last frame, 0 where there is none
 };
 
@@ -142,7 +142,7 @@ float4 vs_main(uint vid : SV_VertexID) : SV_Position {
 // Current to previous, in render pixels. Remove raster jitter before reprojection.
 [shader("fragment")]
 float2 fs_main(float4 position : SV_Position) : SV_Target {
-    if (taa.valid == 0) return 0;
+    if (taa.valid == 0 && taa.motion_count.y == 0) return 0;
     int2 p = int2(position.xy);
     float2 uv = (position.xy + taa.jitter) / taa.scene_size;
     float2 ndc = uv * float2(2,-2) + float2(-1,1);
