@@ -505,7 +505,7 @@ pub fn paint(gpa: std.mem.Allocator, look: Look, side: u32) !surface.Images {
             const t = @as(f32, @floatFromInt(y)) / @as(f32, @floatFromInt(side));
             var h = shade;
             // It is the dark pigment that the sun has left there.
-            const more = 1 + look.hair.roots * @exp(-t / 0.10);
+            const more = 1 + look.hair.roots * @exp(-t * look.hair.length / look.hair.regrown);
             h.melanin *= more;
             h.red /= more;
             const color = (if (grey) |pale| splat(pale) else h.tint()) * splat(0.72 + 0.65 * t * t);

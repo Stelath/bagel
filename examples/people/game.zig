@@ -140,7 +140,7 @@ pub fn update(app: *bagel.App, dt: f32) !void {
         .street => 0,
         .room => 4,
         .studio => 6.7,
-        .front => 5.54,
+        .front => 5.66,
     });
     // As a portrait lens at f/16 has it, sharp from the lashes back.
     app.environment.lens = if (view.fov < 0.5) .{ .aperture = if (view.away < 1) 0.002 else 0.006, .focus = view.away - 0.075, .grain = 0.006 } else .{};

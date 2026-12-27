@@ -59,8 +59,9 @@ pub const Look = struct {
     pub const Skin = struct {
         /// 0.1 very pale, 0.35 light, 0.9 olive, 1.5 brown, 2.5 dark.
         melanin: f32 = 0.5,
-        /// 1 is usual, for these four too.
+        /// 1 is usual, for these five too. `lips` is how red those are.
         blush: f32 = 1,
+        lips: f32 = 1,
         uneven: f32 = 1,
         pores: f32 = 1,
         oil: f32 = 0.7,
@@ -96,10 +97,11 @@ pub const Look = struct {
         /// still theirs, and `length` says what falls and what does not.
         groom: ?[]const u8 = null,
         /// Where long hair is parted, metres to their left of the middle; how it waves, 0 for straight; and how much darker it is at the
-        /// root than further out, 0 for as dark.
+        /// root than further out, 0 for as dark, which is a third of that `regrown` metres up.
         parting: f32 = 0.006,
         wave: f32 = 0.4,
         roots: f32 = 0,
+        regrown: f32 = 0.05,
         /// The share of what grows before the ears that is laid behind them.
         tucked: f32 = 0,
         /// How thick the brows are, 1 as usual.
@@ -125,7 +127,7 @@ pub const Look = struct {
 
     pub fn valid(l: Look) bool {
         const a = l.ancestry;
-        return l.age >= 18 and l.age <= 100 and (l.tall orelse 1.7) >= 1.4 and (l.tall orelse 1.7) <= 2.1 and @abs(l.heavy orelse 0) <= 3 and l.sex >= 0 and l.sex <= 1 and a.middle_eastern + a.asian + a.white + a.black > 0 and l.hair.length >= 0 and l.hair.length <= 0.7 and @abs(l.hair.parting) <= 0.04 and l.hair.wave >= 0 and l.hair.tucked >= 0 and l.hair.tucked <= 1 and l.hair.roots >= 0 and l.hair.brows >= 0 and l.hair.down >= 0 and l.hair.arms >= 0 and l.skin.wet >= 0 and l.skin.wet <= 1 and (l.wears.shirt or l.wears.jacket != null or l.wears.trousers != null) and @abs(l.eyes.apart) <= 0.006 and @abs(l.eyes.iris - 1) <= 0.2 and
+        return l.age >= 18 and l.age <= 100 and (l.tall orelse 1.7) >= 1.4 and (l.tall orelse 1.7) <= 2.1 and @abs(l.heavy orelse 0) <= 3 and l.sex >= 0 and l.sex <= 1 and a.middle_eastern + a.asian + a.white + a.black > 0 and l.hair.length >= 0 and l.hair.length <= 0.7 and @abs(l.hair.parting) <= 0.04 and l.hair.wave >= 0 and l.hair.tucked >= 0 and l.hair.tucked <= 1 and l.hair.roots >= 0 and l.hair.regrown > 0 and l.hair.brows >= 0 and l.hair.down >= 0 and l.hair.arms >= 0 and l.skin.wet >= 0 and l.skin.wet <= 1 and (l.wears.shirt or l.wears.jacket != null or l.wears.trousers != null) and @abs(l.eyes.apart) <= 0.006 and @abs(l.eyes.iris - 1) <= 0.2 and
             for ([_]?wear.Garment{ l.wears.jacket, l.wears.trousers, l.wears.gloves, l.wears.shoes, l.wears.cap, l.wears.gaiter }) |g| {
                 if (g != null and !(g.?.tile > 0 and g.?.loose >= 0 and g.?.loose <= 2)) break false;
             } else true;
