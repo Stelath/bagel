@@ -1300,10 +1300,12 @@ struct Clean {
         total += w;
     }
 
-    /// Their mean, and in w how far off it chance may have put it, squared; of one alone nothing is known.
+    /// Their mean, and in w how far off it chance may have put it, squared; of one alone nothing is known. Side by side they
+    /// share rays and may all be off the same way, which their spread does not show but their flicker does.
     float4 mean() {
         float3 m = sum / total;
-        return float4(m, max(square / total - dot(m, m), 0.0025 * dot(m, m)) / max(total - 1, 1e-3));
+        float shared = 0.4 * sigma * (1 + luminance(m));
+        return float4(m, max(square / total - dot(m, m), 0.0025 * dot(m, m)) / max(total - 1, 1e-3) + shared * shared);
     }
 
     [mutating]
