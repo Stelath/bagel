@@ -371,6 +371,7 @@ pub const Sky = extern struct {
 
 /// What the passes building the sky's tables get (shaders/air.slang): the atmosphere in km and per km.
 pub const Air = extern struct {
+    /// a: `Atmosphere.rayleigh_falloff`.
     rayleigh_scattering: [4]f32,
     ozone_absorption: [4]f32,
     ground_albedo: [4]f32,
@@ -389,7 +390,8 @@ pub const Air = extern struct {
     ground_radius: f32,
     top_radius: f32,
     camera_radius: f32,
-    _pad: [2]u32 = @splat(0),
+    high_haze: f32,
+    high_haze_height: f32,
     /// For the sky pass's weather variant: rgb the cloud base's radiance per unit of the sun's illuminance outside the
     /// air, a the share of the map covered.
     cloud_base: [4]f32 = @splat(0),
@@ -645,6 +647,9 @@ test "layouts match slangc's reflection" {
         defer resolve.deinit();
         try expectLayout(Sky, resolve.value, "sky");
         try expectLayout(@import("shadow.zig").Params, resolve.value, "shadow");
+        const planet = try parse("planet", format);
+        defer planet.deinit();
+        try expectLayout(@import("planet.zig").World, planet.value, "world");
         const atmosphere = try parse("atmosphere", format);
         defer atmosphere.deinit();
         try expectLayout(Air, atmosphere.value, "params");

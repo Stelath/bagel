@@ -93,7 +93,7 @@ pub fn build(b: *std.Build) void {
     bagel.addGame(b, .{
         .name = "trailer",
         .root = b.path("src/game.zig"),
-        .use = &.{ snow, bagel.varied, bagel.lamps, bagel.dust, bagel.haze },
+        .use = &.{ snow, bagel.varied, bagel.lamps, bagel.dust, bagel.haze, bagel.planet },
         .clashes = .{ .air = .stack },
         .meshes = meshes.items,
         .ground = &.{bed.ground(b, "bed")},

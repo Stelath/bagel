@@ -10,7 +10,7 @@ import shared;
 
 /// Mirrored by `shared.Air` in src/render/shared.zig: the atmosphere and what the table passes are built for.
 struct Air {
-    float4 rayleigh_scattering; // rgb, per km
+    float4 rayleigh_scattering; // rgb, per km; a: the density falls as exp(-(height / scale height) ^ a)
     float4 ozone_absorption; // rgb, per km
     float4 ground_albedo; // rgb
     float4 sun_direction; // xyz: unit, towards the sun
@@ -28,7 +28,8 @@ struct Air {
     float ground_radius; // km
     float top_radius; // km
     float camera_radius; // km
-    uint _pad0, _pad1;
+    float high_haze; // scattering per km in the middle of the thin layer far over the weather
+    float high_haze_height; // km
     float4 cloud_base; // weather: rgb the cloud base's radiance per unit of the sun's outside, a the share covered
     float4 cloud; // weather: x the covered part's mean optical depth, y the sun's mean share through the clouds
 };
@@ -38,6 +39,7 @@ static const uint2 TRANSMITTANCE_SIZE = uint2(256, 64);
 static const uint MULTISCATTERING_SIZE = 32;
 static const uint2 SKY_VIEW_SIZE = uint2(192, 108);
 static const uint IRRADIANCE_SIZE = 32;
+static const uint DOME_SIZE = 32;
 /// The haze volume: layers of `HAZE_SIZE` texels square across the view, layer k holding the haze over
 /// HAZE_KM ((k + 1) / HAZE_LAYERS)^2 km, side by side `HAZE_ROW` layers across.
 static const uint HAZE_SIZE = 32;
@@ -94,14 +96,20 @@ struct Medium {
     float3 extinction;
 };
 
+/// The high haze's standard deviation in height, km; `Atmosphere.high_haze_depth`.
+static const float HIGH_HAZE_DEPTH = 4;
+
 /// The air `height` km above the ground. Same as `Atmosphere.extinction` in src/render/environment.zig.
 Medium medium(Air a, float height) {
-    float rayleigh = exp(-height / a.rayleigh_scale_height);
+    float fall = height / a.rayleigh_scale_height;
+    if (a.rayleigh_scattering.a != 1) fall = pow(max(fall, 0), a.rayleigh_scattering.a);
+    float rayleigh = exp(-fall);
     float mie = exp(-height / a.mie_scale_height);
     float ozone = max(0, 1 - abs(height - a.ozone_center) / a.ozone_half_width);
     Medium m;
     m.rayleigh = a.rayleigh_scattering.rgb * rayleigh;
-    m.mie = a.mie_scattering * mie;
+    float high = (height - a.high_haze_height) / HIGH_HAZE_DEPTH;
+    m.mie = a.mie_scattering * mie + a.high_haze * exp(-0.5 * high * high);
     m.scattering = m.rayleigh + m.mie;
     m.extinction = m.scattering + a.mie_absorption * mie + a.ozone_absorption.rgb * ozone;
     return m;
@@ -122,6 +130,15 @@ float miePhase(float g, float c) {
 /// for a sphere around the point (the top of the atmosphere seen from inside it).
 float distanceOut(float r, float mu, float radius) {
     return -r * mu + sqrt(max(0, (radius - r) * (radius + r) + r * r * mu * mu));
+}
+
+/// Where a ray from radius `r` along cosine `mu` crosses the sphere of radius `radius` from outside it: how far to where it
+/// goes in and to where it comes out. Both 0 where it misses.
+float2 across(float r, float mu, float radius) {
+    float square = (radius - r) * (radius + r) + r * r * mu * mu;
+    if (mu >= 0 || square <= 0) return 0;
+    float half = sqrt(square);
+    return float2(-r * mu - half, -r * mu + half);
 }
 
 /// The sine of how far the horizon lies below level, seen from radius `r`: rays with a cosine with straight up
@@ -166,6 +183,13 @@ float3 transmittanceToSun(Texture2D<float4> table, SamplerState s, float ground,
 float2 multiscatteringUv(Air a, float r, float mu_sun) {
     float h = saturate((r - a.ground_radius) / (a.top_radius - a.ground_radius));
     return float2(toTexels(saturate(mu_sun * 0.5 + 0.5), MULTISCATTERING_SIZE), toTexels(h, MULTISCATTERING_SIZE));
+}
+
+/// The dome table's coordinates: across, the sun's cosine with straight up, packed about level, where dusk falls within a few
+/// degrees; down, the height, packed towards the ground.
+float2 domeUv(Air a, float r, float mu_sun) {
+    float h = saturate((r - a.ground_radius) / (a.top_radius - a.ground_radius));
+    return float2(toTexels(0.5 + 0.5 * sign(mu_sun) * sqrt(saturate(abs(mu_sun))), DOME_SIZE), toTexels(sqrt(h), DOME_SIZE));
 }
 
 /// The sky-view table's coordinates for a ray from radius `r` of cosine `mu` with straight up, whose azimuth
@@ -220,10 +244,11 @@ struct Scattering {
 /// `origin` along `dir`, in `samples` steps (spread as the square of the distance if `squared`), each integrated
 /// analytically over its step (Hillaire 2015), plus multiple scattering from `multiscattering` if `use_multiple`.
 /// `phases` picks the Rayleigh and Mie phase functions over an isotropic one. If `ground` the ray ends on the
-/// ground, which reflects the sun by its albedo.
+/// ground, which reflects the sun by its albedo. `lit` is the share of the sun that reaches the ray past whatever shades it:
+/// air in shadow keeps what the air around it sends, which is blue.
 /// Deviation from the reference: the steps cover the whole ray; its fixed-count path leaves out the last 0.7 of a step.
 Scattering integrate(Air a, Texture2D<float4> transmittance, Texture2D<float4> multiscattering, SamplerState s, float3 origin, float3 dir,
-                     float t_max, uint samples, bool squared, bool phases, bool use_multiple, bool ground) {
+                     float t_max, uint samples, bool squared, bool phases, bool use_multiple, bool ground, float lit = 1) {
     float3 sun = a.sun_direction.xyz;
     float c = dot(sun, dir);
     float mie_phase = miePhase(a.mie_anisotropy, c);
@@ -248,7 +273,7 @@ Scattering integrate(Air a, Texture2D<float4> transmittance, Texture2D<float4> m
         float3 step = exp(-m.extinction * dt);
         // The step's own transmittance, integrated over it.
         float3 through = (1 - step) / max(m.extinction, 1e-9);
-        o.light += o.transmittance * (sunlight * phase_scattering + multiple * m.scattering) * through;
+        o.light += o.transmittance * (sunlight * lit * phase_scattering + multiple * m.scattering) * through;
         o.multiple += o.transmittance * m.scattering * through;
         o.transmittance *= step;
     }
