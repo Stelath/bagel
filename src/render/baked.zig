@@ -16,6 +16,8 @@
 
 const std = @import("std");
 const builtin = @import("builtin");
+/// What moves a mesh of somebody, in a file of its own; it is here for the build's tools to share.
+pub const rigged = @import("rigged.zig");
 
 comptime {
     std.debug.assert(builtin.cpu.arch.endian() == .little);
@@ -193,7 +195,8 @@ pub const Finish = extern struct {
 
     /// How much it mirrors of what something as rough does: less for what is dry, hairy or porous, a third for leaves.
     specular: f32 = 1,
-    /// 1 for hairs, whose normals point along them, for `bagel.people` to light them by.
+    /// 1 for hairs, whose normals point along them, for `bagel.people` to light them by. From afar fewer are drawn, and wider. 1/2 for
+    /// those that are painted on the skin beneath them too: afar they are left out.
     hair: f32 = 0,
     /// Of leaves cut out of a texture, the lower side beside the upper: how many times as much it sends back, by colour, and how
     /// many times as deep its relief is, each under 4. 1 where they look alike; a hazel's lower side is paler and has the ribs.

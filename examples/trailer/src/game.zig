@@ -181,7 +181,7 @@ fn build(app: *bagel.App, i: usize) !*Stage {
     const shot = shots.all[i];
     const known: []const [4]f32 = std.mem.bytesAsSlice([4]f32, turns[0 .. turns.len / 16 * 16]);
     s.* = .{ .app = app, .a = a, .shot = shot, .number = i, .turns = if (known.len >= shots.frames) known[shot.from..shots.end(i)] else &.{} };
-    s.environment.lens = .{ .distortion = shot.bend, .glare = 0.02, .corner_softness = 0.6 };
+    s.environment.lens = .{ .distortion = shot.bend, .wide = shot.wide, .glare = 0.02, .corner_softness = 0.6 };
     s.environment.tone_curve = .agx_contrast;
     s.environment.grade.saturation = 1.1;
     app.renderer.shadows.reach.near = 12;

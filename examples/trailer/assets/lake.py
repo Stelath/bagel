@@ -14,14 +14,14 @@ def covered(h, d, seed, dry):
     n = len(h); gy, gx = np.gradient(blur(h, max(6 / d, 0.4)), d); fine = noise(n, n * d / 7, seed, 4); wide = noise(n, n * d / 90, seed + 1, 5)
     sunny = np.clip(-gy, 0, 1)  # falls away to the south
     lies = 1.05 - 1.5 * sunny - 0.6 * np.hypot(gx, gy) + 0.35 * wide + 0.35 * fine if dry else 1.6 - 0.8 * np.hypot(gx, gy)
-    shore = smooth(0.4, 1.5, h) * smooth(16, 7, h) * dry; lies -= shore * (0.5 + 0.55 * noise(n, n * d / 40, seed + 2, 4) + 0.5 * fine)
+    shore = smooth(0.4, 1.5, h) * smooth(16, 7, h) * dry; lies -= shore * (0.25 + 0.55 * noise(n, n * d / 40, seed + 2, 4) + 0.5 * fine)
     return h + 0.12 * fine * smooth(0.4, 1.5, h), smooth(-0.15, 0.4, lies), shore
 
 
 def soil(n, d, shore, seed):
-    """Sagebrush and dead grass, reddish by the shore."""
+    """Sagebrush and dead grass, paler and a little reddish by the shore."""
     v = np.exp(0.45 * noise(n, n * d / 5, seed, 4) + 0.3 * noise(n, n * d / 60, seed + 1, 4))[..., None]
-    return v * (np.float32([0.105, 0.085, 0.050]) * (1 - shore[..., None]) + np.float32([0.30, 0.20, 0.14]) * shore[..., None])
+    return v * (np.float32([0.110, 0.099, 0.068]) * (1 - shore[..., None]) + np.float32([0.31, 0.25, 0.20]) * shore[..., None])
 
 
 def main():

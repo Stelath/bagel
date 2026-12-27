@@ -66,6 +66,11 @@ pub const settled_frames = @import("render/rooms.zig").settled + 16;
 pub const Glass = @import("render/glass.zig").Glass;
 /// A piece added with `App.addGlass`, for `App.moveGlass`.
 pub const GlassId = @import("render/glass.zig").GlassId;
+/// Somebody made by the build's `makePerson`: `App.addPerson`. What keeps him alive, and what he does in a frame.
+pub const Person = struct { mesh: MeshId, rig: baked.rigged.Header, bend: usize };
+pub const Life = @import("world/life.zig").Life;
+pub const Mood = @import("world/life.zig").Mood;
+pub const Stance = @import("render/bend.zig").Stance;
 /// What lies on, in and under a material: coat, cloth, skin, glow. A material made from code brings its own; see `App.setFinish`.
 pub const Finish = baked.Finish;
 /// A mesh added with `App.addMesh` or `App.addBakedMesh`.
@@ -213,6 +218,10 @@ pub const GrainKind = @import("render/grains.zig").Kind;
 pub const GrainSource = @import("render/grains.zig").Source;
 pub const Solid = @import("render/grains.zig").Solid;
 
+/// A thick cloud of powder snow, dust or ash thrown up fast, for `App.drawPlume` and `App.throwPlume`.
+pub const PlumeBox = @import("render/plume.zig").Box;
+pub const PlumeJet = @import("render/plume.zig").Jet;
+
 /// Loose ground that is ploughed, pressed and piled up, for `App.layPack`.
 pub const Pack = @import("render/pack.zig").Desc;
 
@@ -333,7 +342,10 @@ pub const App = struct {
         if (options.rooms) |v| r.gi.rooms = v;
         if (options.temporal_aa) |v| r.taa.on = v;
         if (options.metering) |v| r.meter.on = v;
-        if (options.voxel_switch_px) |v| r.far.switch_px = v;
+        if (options.voxel_switch_px) |v| {
+            self.voxel_switch = v;
+            r.far.switch_px = v;
+        }
         if (options.ray_detail) |v| r.gi.ray_detail = v;
         if (options.world_scale) |v| {
             r.shadows.reach = .{ .near = 12 * v, .far = 1000 * v };
@@ -419,6 +431,7 @@ pub const App = struct {
             w.live.restart();
         }
         if (r.grains) |*g| g.restart();
+        if (r.plume) |*p| p.sweep();
         if (r.pack) |*p| try p.again(r.device, self.allocator, p.desc);
         r.meter.restart(r.device);
         if (self.steady != null) {
@@ -448,10 +461,10 @@ pub const App = struct {
             .fast => 2.0 / 3.0,
         };
         const far = &self.renderer.far;
-        if (far.switch_px > 0) far.switch_px = switch (quality) {
-            .high => 50,
-            else => 32,
-        };
+        if (far.switch_px > 0) far.switch_px = self.voxel_switch * @as(f32, switch (quality) {
+            .high => 50.0 / 32.0,
+            else => 1,
+        });
         far.voxel_limit_px = if (quality == .high) 3 else 2;
         self.renderer.gi.bounce_stride = switch (quality) {
             .fast => 4,
@@ -533,6 +546,8 @@ pub const App = struct {
     relax: f32 = 0,
     /// Frames a second that `Quality.auto` holds.
     frame_rate: f32 = 60,
+    /// The switch to voxels that the game asked for (`Effects.voxel_switch_px`), which every quality keeps to.
+    voxel_switch: f32 = 32,
     /// How it does; null for the other qualities.
     steady: ?Steady = .{},
     /// When drawn pictures are shown, if others are made between them.
@@ -599,6 +614,23 @@ pub const App = struct {
             if (std.mem.eql(u8, n, mesh_name)) break n;
         } else "";
         return id;
+    }
+
+    /// The same for somebody `makePerson` made, whom `stand` then moves. `reach` is how far any point of him ever goes from
+    /// where he was made, metres.
+    pub fn addPerson(self: *App, mesh_name: []const u8, reach: f32) !Person {
+        const bytes = try files.loadRig(self.io, self.allocator, mesh_name);
+        defer self.allocator.free(bytes);
+        const rig: baked.rigged.Rig = try .read(bytes);
+        const id = try self.addBakedMesh(mesh_name);
+        return .{ .mesh = id, .rig = rig.header, .bend = try self.renderer.bend(self.allocator, id, .{ .person = rig }, reach) };
+    }
+
+    /// Has every instance of `person` stand so from the next frame on: `Life.advance` gives what one who breathes, blinks and
+    /// looks about does.
+    /// shortcut: all instances of a mesh do the same; a mesh of his own for each who does not, until crowds matter.
+    pub fn stand(self: *App, person: Person, stance: Stance) void {
+        self.renderer.bender.?.stand(self.renderer.device, person.bend, stance);
     }
 
     /// Uses the light the build baked (`.baked_light` in `addGame`) from the next frame on. Called by the entry point.
@@ -797,6 +829,18 @@ pub const App = struct {
         self.renderer.grains.?.throw(source);
     }
 
+    /// Makes room for a thick cloud in a box about the camera, in place of any before; null takes it away. It costs nothing
+    /// while there is none of it about. Grains are for what can be told apart, a plume for what cannot.
+    /// The game must ask for `.extras = .{ .plumes = true }` in its build.
+    pub fn drawPlume(self: *App, box: ?PlumeBox) !void {
+        try self.renderer.drawPlume(box);
+    }
+
+    /// Throws up more of it in the next frame, from up to 16 jets; one that keeps on is given every frame.
+    pub fn throwPlume(self: *App, jet: PlumeJet) void {
+        self.renderer.plume.?.throw(jet);
+    }
+
     /// Lays loose ground over the scene, in place of any before: snow, sand or mud that `setSolids`' solids plough and
     /// press. Laid again with as many heights, it takes no more memory. What flew before is gone.
     /// Null takes it away. Not on the web yet.
@@ -925,6 +969,15 @@ pub const App = struct {
         if (slot.plain) r.device.writeBuffer(r.sets.items[index].instances, 0, std.mem.asBytes(&value)) else r.moveInstance(index, value);
     }
 
+    /// Whether its mesh is bent in the frame to come.
+    fn isBent(self: *const App, slot: Slot) bool {
+        const bender = if (self.renderer.bender) |*b| b else return false;
+        return switch (self.renderer.meshes.items[slot.mesh]) {
+            .plain => false,
+            .baked => |mesh_index| if (bender.of(mesh_index)) |x| x.due > 0 else false,
+        };
+    }
+
     pub fn updateInstance(self: *App, id: InstanceId, value: Instance) !void {
         const slot = try self.instanceSlot(id);
         self.writeInstance(slot, value);
@@ -950,10 +1003,13 @@ pub const App = struct {
         if (r.streamed != null) r.applyWorld(try self.world.?.update(self.camera.position));
         for (self.cover.items) |*layer| layer.update(self.world.?.ground, self.world.?.index.texels, self.camera.position, r);
         self.motion.clearRetainingCapacity();
+        for (self.slots.items) |slot| if (slot.active and slot.current.scale != 0 and self.isBent(slot)) r.stirInstance(slot.index.?);
         if (r.taa.on and r.taa.last != null) for (self.slots.items) |slot| {
-            if (!slot.active or slot.current.scale == 0 or std.meta.eql(slot.current, slot.previous)) continue;
+            if (!slot.active or slot.current.scale == 0) continue;
+            const bent = self.isBent(slot);
+            if (std.meta.eql(slot.current, slot.previous) and !bent) continue;
             const key: u32 = @intCast(slot.index.?);
-            try self.motion.append(self.allocator, .{ .key = if (slot.plain) key | 0x80000000 else key, .current = slot.current, .previous = slot.previous });
+            try self.motion.append(self.allocator, .{ .key = if (slot.plain) key | 0x80000000 else key, .bent = @intFromBool(bent), .current = slot.current, .previous = slot.previous });
         };
         std.mem.sort(shared.Motion, self.motion.items, {}, shared.Motion.lessThan);
         try r.taa.setMotion(device, self.motion.items);

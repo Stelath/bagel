@@ -5,13 +5,21 @@ const vec = @import("material").space;
 const model = @import("model.zig");
 const V = vec.V;
 const Region = model.Region;
+const Move = @import("pose.zig").Move;
+const Follow = @import("material").Follow;
 
 pub const Surface = struct {
     points: []V,
     regions: []Region,
+    /// Where each point goes from standing, if they pose (pose.zig).
+    moves: []Move = &.{},
+    /// The points of the model's own net that each goes with as the game runs (rig.zig).
+    follows: []Follow = &.{},
     normals: []V = &.{},
     /// Of the sky over each point, the share that nothing near it shuts out (folds.zig).
     open: []f32 = &.{},
+    /// The area of hairs over a square metre of it (hair.zig).
+    hairs: []f32 = &.{},
     quads: []const [4]u32,
     /// From the image's top left.
     uvs: []const [4][2]f32,
@@ -31,13 +39,11 @@ pub const Surface = struct {
         };
         const m: u32 = @intCast(edges.count());
         const points = try gpa.alloc(V, n + f + m);
-        const regions = try gpa.alloc(Region, n + f + m);
         // Round each old point: the means of the faces and of the edges' middles about it, and those along an open edge.
         const about = try gpa.alloc(struct { faces: V = @splat(0), edges: V = @splat(0), open: V = @splat(0), n: f32 = 0, ends: f32 = 0 }, n);
         @memset(about, .{});
         for (s.quads, n..) |q, to| {
             points[to] = (s.points[q[0]] + s.points[q[1]] + s.points[q[2]] + s.points[q[3]]) * vec.splat(0.25);
-            for (&regions[to], 0..) |*r, c| r.* = 0.25 * (s.regions[q[0]][c] + s.regions[q[1]][c] + s.regions[q[2]][c] + s.regions[q[3]][c]);
             for (q) |i| {
                 about[i].faces += points[to];
                 about[i].n += 1;
@@ -46,7 +52,6 @@ pub const Surface = struct {
         for (edges.keys(), edges.values(), n + f..) |ends, e, to| {
             const middle = (s.points[ends[0]] + s.points[ends[1]]) * vec.splat(0.5);
             points[to] = if (e.count == 2) (middle + (points[n + e.faces[0]] + points[n + e.faces[1]]) * vec.splat(0.5)) * vec.splat(0.5) else middle;
-            for (&regions[to], 0..) |*r, c| r.* = 0.5 * (s.regions[ends[0]][c] + s.regions[ends[1]][c]);
             for (ends) |i| {
                 about[i].edges += middle;
                 if (e.count != 2) {
@@ -56,7 +61,6 @@ pub const Surface = struct {
             }
         }
         for (s.points, about, 0..) |p, a, i| {
-            regions[i] = s.regions[i];
             points[i] = if (a.n == 0 or a.ends > 2) p else if (a.ends > 0) p * vec.splat(0.5) + a.open / vec.splat(2 * a.ends) else (a.faces / vec.splat(a.n) + a.edges * vec.splat(2 / a.n) + p * vec.splat(a.n - 3)) / vec.splat(a.n);
         }
         const quads = try gpa.alloc([4]u32, s.quads.len * 4);
@@ -70,7 +74,30 @@ pub const Surface = struct {
                 uvs[i * 4 + k] = .{ uv[k], middleOf(uv[k], uv[(k + 1) % 4]), centre, middleOf(uv[k], uv[(k + 3) % 4]) };
             }
         }
-        return .{ .points = points, .regions = regions, .quads = quads, .uvs = uvs };
+        return .{ .points = points, .regions = try between(Region, gpa, s.regions, s.quads, edges.keys()), .moves = try between(Move, gpa, s.moves, s.quads, edges.keys()), .follows = try mean(gpa, s.follows, s.quads, edges.keys()), .quads = quads, .uvs = uvs };
+    }
+
+    fn mean(gpa: std.mem.Allocator, rows: []const Follow, quads: []const [4]u32, edges: []const [2]u32) ![]Follow {
+        if (rows.len == 0) return &.{};
+        const out = try gpa.alloc(Follow, rows.len + quads.len + edges.len);
+        @memcpy(out[0..rows.len], rows);
+        for (quads, out[rows.len..][0..quads.len]) |q, *to| to.* = .mean(&.{ rows[q[0]], rows[q[1]], rows[q[2]], rows[q[3]] });
+        for (edges, out[rows.len + quads.len ..]) |e, *to| to.* = .mean(&.{ rows[e[0]], rows[e[1]] });
+        return out;
+    }
+
+    /// What the points have, with that of the quads' middles and the edges' after it.
+    fn between(comptime Row: type, gpa: std.mem.Allocator, rows: []const Row, quads: []const [4]u32, edges: []const [2]u32) ![]Row {
+        if (rows.len == 0) return &.{};
+        const out = try gpa.alloc(Row, rows.len + quads.len + edges.len);
+        @memcpy(out[0..rows.len], rows);
+        for (quads, out[rows.len..][0..quads.len]) |q, *to| for (to, 0..) |*r, c| {
+            r.* = 0.25 * (rows[q[0]][c] + rows[q[1]][c] + rows[q[2]][c] + rows[q[3]][c]);
+        };
+        for (edges, out[rows.len + quads.len ..]) |e, *to| for (to, 0..) |*r, c| {
+            r.* = 0.5 * (rows[e[0]][c] + rows[e[1]][c]);
+        };
+        return out;
     }
 
     pub fn findNormals(s: *Surface, gpa: std.mem.Allocator) !void {
@@ -81,6 +108,46 @@ pub const Surface = struct {
             for (q) |i| s.normals[i] += n;
         }
         for (s.normals) |*n| n.* = vec.unit(n.*);
+    }
+
+    /// Where the points `which` lie now.
+    pub fn placed(s: Surface, gpa: std.mem.Allocator, which: []const u32) ![]V {
+        const out = try gpa.alloc(V, which.len);
+        for (out, which) |*p, i| p.* = s.points[i];
+        return out;
+    }
+
+    /// Which points lie on an open edge.
+    pub fn rim(s: Surface, gpa: std.mem.Allocator) ![]bool {
+        var ways: std.AutoHashMapUnmanaged([2]u32, void) = .empty;
+        defer ways.deinit(gpa);
+        for (s.quads) |q| for (0..4) |k| try ways.put(gpa, .{ q[k], q[(k + 1) % 4] }, {});
+        const out = try gpa.alloc(bool, s.points.len);
+        @memset(out, false);
+        // The quad across an edge goes along it the other way.
+        for (s.quads) |q| for (0..4) |k| if (!ways.contains(.{ q[(k + 1) % 4], q[k] })) {
+            out[q[k]] = true;
+            out[q[(k + 1) % 4]] = true;
+        };
+        return out;
+    }
+
+    /// Moves each point half the way to the middle of its neighbours, `rounds` times; those of an open edge stay.
+    pub fn smoothed(s: *Surface, gpa: std.mem.Allocator, rounds: usize) !void {
+        const fixed = try s.rim(gpa);
+        const sums = try gpa.alloc(V, s.points.len);
+        const counts = try gpa.alloc(f32, s.points.len);
+        for (0..rounds) |_| {
+            @memset(sums, @splat(0));
+            @memset(counts, 0);
+            for (s.quads) |q| for (0..4) |k| {
+                sums[q[k]] += s.points[q[(k + 1) % 4]];
+                counts[q[k]] += 1;
+            };
+            for (s.points, sums, counts, fixed) |*p, sum, n, stays| {
+                if (n > 0 and !stays) p.* = (p.* + sum / vec.splat(n)) * vec.splat(0.5);
+            }
+        }
     }
 
     /// Lets the regions run into each other over `rounds` of neighbours.
@@ -123,7 +190,7 @@ fn middleOf(a: [2]f32, b: [2]f32) [2]f32 {
 }
 
 /// Where a texel lies.
-pub const Place = struct { p: V, n: V, uv: [2]f32, region: Region, open: f32 = 1 };
+pub const Place = struct { p: V, n: V, uv: [2]f32, region: Region, open: f32 = 1, hairs: f32 = 0 };
 /// What it has there: `height` in metres over the mesh; `mask` is the red of the roughness image, and `shut` its blue.
 pub const Texel = struct { color: V, height: f32, roughness: f32, mask: f32 = 1, shut: f32 = 0 };
 
@@ -185,6 +252,9 @@ pub fn paint(gpa: std.mem.Allocator, s: Surface, side: u32, painter: anytype) !I
                         place.open = 0;
                         for (k, w) |c, by_| place.open += surface.open[q[c]] * by_;
                     }
+                    if (surface.hairs.len > 0) for (k, w) |c, by_| {
+                        place.hairs += surface.hairs[q[c]] * by_;
+                    };
                     place.n = vec.unit(place.n);
                     to[i] = by.at(place);
                 };

@@ -12,6 +12,50 @@ const unit = space.unit;
 /// Metres; y is up.
 pub const V = space.V;
 
+/// What a vertex goes with when the mesh is bent as the game runs (src/render/bend.zig): up to four moves, and their shares of it.
+pub const Follow = struct {
+    at: [4]u16 = @splat(0),
+    share: [4]f32 = .{ 1, 0, 0, 0 },
+
+    pub fn whole(move: usize) Follow {
+        return .{ .at = .{ @intCast(move), 0, 0, 0 } };
+    }
+    /// The middle of `them`; past four moves the least are left out.
+    pub fn mean(them: []const Follow) Follow {
+        var at: [16]u16 = undefined;
+        var share: [16]f32 = undefined;
+        var n: usize = 0;
+        for (them) |f| for (f.at, f.share) |a, s| {
+            if (s == 0) continue;
+            const k = std.mem.indexOfScalar(u16, at[0..n], a) orelse new: {
+                at[n] = a;
+                share[n] = 0;
+                n += 1;
+                break :new n - 1;
+            };
+            share[k] += s;
+        };
+        var out: Follow = .{ .share = @splat(0) };
+        var sum: f32 = 0;
+        for (&out.at, &out.share, 0..) |*a, *s, k| if (k < n) {
+            const most = std.mem.indexOfMax(f32, share[0..n]);
+            a.* = at[most];
+            s.* = share[most];
+            sum += s.*;
+            share[most] = -1;
+        };
+        for (&out.share) |*s| s.* /= sum;
+        return out;
+    }
+};
+
+test "halfway between vertices is halfway between what they go with" {
+    const mid = Follow.mean(&.{ .whole(7), .whole(9) });
+    const quarter = Follow.mean(&.{ mid, .whole(7) });
+    try std.testing.expectEqual([2]u16{ 7, 9 }, quarter.at[0..2].*);
+    try std.testing.expectEqual([4]f32{ 0.75, 0.25, 0, 0 }, quarter.share);
+}
+
 pub const Mesh = struct {
     gpa: std.mem.Allocator,
     positions: std.ArrayList([3]f32) = .empty,
@@ -23,6 +67,9 @@ pub const Mesh = struct {
     parts: std.ArrayList(Part) = .empty,
     /// Shapes drawn once and shown in several places.
     pieces: std.ArrayList(Piece) = .empty,
+    /// What the vertices made next go with: of all of them or of none.
+    follow: ?Follow = null,
+    follows: std.ArrayList(Follow) = .empty,
 
     /// Ends the name of a part whose material is what stands before it, on sheets without holes: its image may be cut out, but
     /// must be left 0.02 opaque there.
@@ -45,6 +92,7 @@ pub const Mesh = struct {
         try m.positions.append(m.gpa, p);
         try m.normals.append(m.gpa, unit(n));
         try m.uvs.append(m.gpa, uv);
+        if (m.follow) |f| try m.follows.append(m.gpa, f);
         return @intCast(m.positions.items.len - 1);
     }
 
@@ -203,13 +251,28 @@ pub const Mesh = struct {
                     next += 1;
                 }
             }
+            if (s.follows.items.len > 0) {
+                std.debug.assert(s.follows.items.len == count);
+                turning = try std.fmt.allocPrint(a, "{s}, \"JOINTS_0\": {d}, \"WEIGHTS_0\": {d}", .{ turning, next, next + 1 });
+                for ([_]u32{ 5123, 5126 }, 0..) |kind, i| {
+                    var data: std.ArrayList(u8) = .empty;
+                    for (s.follows.items) |f| try data.appendSlice(a, if (i == 0) std.mem.asBytes(&f.at) else std.mem.asBytes(&f.share));
+                    try accessors.print(a, ", {{\"bufferView\": {d}, \"componentType\": {d}, \"count\": {d}, \"type\": \"VEC4\"}}", .{ next, kind, count });
+                    try view(a, &views, &bytes, next, data.items);
+                    next += 1;
+                }
+            }
             try meshes.print(a, "{s}{{\"primitives\": [", .{comma(k)});
-            for (s.parts.items, 0..) |p, i| {
+            var drawn: usize = 0;
+            for (s.parts.items) |p| {
                 const material = (try names.getOrPut(a, p.material)).index;
-                try meshes.print(a, "{s}{{\"attributes\": {{\"POSITION\": {d}, \"NORMAL\": {d}, \"TEXCOORD_0\": {d}{s}}}, \"indices\": {d}, \"material\": {d}}}", .{ comma(i), first, first + 1, first + 2, turning, next, material });
+                // One that nothing is made of is only named.
+                if (p.triangles.items.len == 0) continue;
+                try meshes.print(a, "{s}{{\"attributes\": {{\"POSITION\": {d}, \"NORMAL\": {d}, \"TEXCOORD_0\": {d}{s}}}, \"indices\": {d}, \"material\": {d}}}", .{ comma(drawn), first, first + 1, first + 2, turning, next, material });
                 try accessors.print(a, ", {{\"bufferView\": {d}, \"componentType\": 5125, \"count\": {d}, \"type\": \"SCALAR\"}}", .{ next, p.triangles.items.len * 3 });
                 try view(a, &views, &bytes, next, std.mem.sliceAsBytes(p.triangles.items));
                 next += 1;
+                drawn += 1;
             }
             try meshes.appendSlice(a, "]}");
             const once = [_][16]f32{.{ 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 }};

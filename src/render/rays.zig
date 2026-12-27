@@ -129,6 +129,7 @@ pub const Rays = struct {
                     .first_index = 3 * start[0],
                     .opaque_indices = 3 * (start[1] - start[0]),
                     .masked_indices = 3 * (end - start[1]),
+                    .moves = own and r.bends(@intCast(n)),
                 };
                 if (!own) {
                     cluster += m.parts[k - 1].cluster_count;
@@ -227,10 +228,14 @@ pub const Rays = struct {
     /// Places every instance as it stands now.
     pub fn place(self: *Rays, allocator: std.mem.Allocator, r: *const render.Renderer, frame: *gpu.Frame, eye: math.Vec3) !void {
         const fresh = try self.gather(allocator, r, eye);
+        var bent = false;
+        if (r.bender) |*b| for (r.baked_instances.items, r.instance_meshes.items) |i, entry| if (i.scale != 0) {
+            if (b.of(entry & ~shared.moves)) |x| bent = bent or x.stirred;
+        };
         // Built again only when something moved: it takes 1.5 ms of an RTX 5060 for a house and its garden.
         // shortcut: then every part of what stands still is placed anew too, 47,000 of them in 0.13 ms of an RTX 5080 and 0.06 ms of the
         // processor; keep those apart once there are many more.
-        if (self.built and !fresh and std.mem.eql(u8, std.mem.sliceAsBytes(self.stood.items), std.mem.sliceAsBytes(r.baked_instances.items))) return;
+        if (self.built and !fresh and !bent and std.mem.eql(u8, std.mem.sliceAsBytes(self.stood.items), std.mem.sliceAsBytes(r.baked_instances.items))) return;
         self.stood.clearRetainingCapacity();
         try self.stood.appendSlice(allocator, r.baked_instances.items);
         self.placed.clearRetainingCapacity();

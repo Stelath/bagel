@@ -7,6 +7,7 @@
 // Lengths in km. Positions are centred on the planet with +y up, so the camera is at (0, r, 0) and a world
 // direction is used as it is: the scene is small enough for the ground under it to be flat.
 import shared;
+import extras;
 
 /// Mirrored by `shared.Air` in src/render/shared.zig: the atmosphere and what the table passes are built for.
 struct Air {
@@ -51,11 +52,17 @@ static const uint2 HAZE_ATLAS = uint2(HAZE_ROW, HAZE_LAYERS / HAZE_ROW) * HAZE_S
 /// `HAZE_TOP` the haze's layers. One texture, so a shading pass samples one texture for all of the sky.
 static const uint HAZE_TOP = SKY_VIEW_SIZE.y + IRRADIANCE_SIZE;
 /// Below the haze from row CLOUD_ROW, the cloud map (src/render/clouds.zig): CLOUD_TEXELS a side and a texel of the
-/// tile's far side around it. The texture is exactly twice its height without the map, so every other coordinate in
-/// it halves exactly and the tables read as they did.
+/// tile's far side around it. The texture is exactly four times its height without what follows the haze, so every other
+/// coordinate in it goes by a power of two exactly and the tables read as they did; twice where no game wants that.
 static const uint CLOUD_ROW = HAZE_TOP + HAZE_ATLAS.y;
 static const uint CLOUD_TEXELS = 254;
-static const uint2 SKY_SIZE = uint2(max(SKY_VIEW_SIZE.x, HAZE_ATLAS.x), 2 * CLOUD_ROW);
+/// Below that, how much of the sun a thick cloud near by lets through (`throughVeil` in shaders/shadow.slang), and the light it
+/// sends down on the ground about it (`fromVeil`).
+static const uint VEIL_ROW = 2 * CLOUD_ROW;
+static const uint2 VEIL_MAP = uint2(256, 384);
+static const uint GLOW_ROW = VEIL_ROW + VEIL_MAP.y + 8;
+static const uint2 GLOW_MAP = uint2(64, 128);
+static const uint2 SKY_SIZE = uint2(max(SKY_VIEW_SIZE.x, HAZE_ATLAS.x), (PLUMES ? 4 : 2) * CLOUD_ROW);
 
 /// Where `uv` across the view falls in layer `k` of the haze, in the seam's texture, kept to the layer's texel
 /// centres so that filtering never reaches the next.

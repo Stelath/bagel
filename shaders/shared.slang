@@ -1,5 +1,7 @@
 // Mirrored by src/render/shared.zig; `zig build test` checks the layouts against slangc's reflection.
 
+import extras;
+
 #ifdef USE_FP16
 typedef half hfloat;
 typedef half2 hfloat2;
@@ -21,7 +23,7 @@ struct Instance {
 
 /// An instance changed since the last frame, in a list in the order of `key.x`, its slot.
 struct Motion {
-    uint4 key;
+    uint4 key; // y is 1 for a mesh that is bent (bend.slang)
     Instance current;
     Instance previous;
 };
@@ -79,7 +81,7 @@ struct View {
 /// below 0 it is sin(-c t) / -c. A camera's projection carries 1 - c where depth has no use for it, so last frame's matrix
 /// brings last frame's lens with it.
 float wideOf(float4x4 view_proj) {
-    return any(view_proj[3].xyz != 0) ? view_proj[2].x : 0;
+    return WIDE_LENS && any(view_proj[3].xyz != 0) ? view_proj[2].x : 0;
 }
 
 /// `clip`, where the flat picture of `view_proj` has the point `p` from the eye, as its lens draws it. Only w changes, and
@@ -91,8 +93,8 @@ float4 throughLens(float4x4 view_proj, float4 clip, float3 p) {
     float z = dot(ahead, p);
     float across = sqrt(max(dot(p, p) - z * z, 0));
     float angle = atan2(across, z);
-    // Straight behind is on all sides at once: what lies near it is left out.
-    if (angle > 2.7) return float4(0, 0, -1, 1);
+    // Straight behind is on all sides at once: what lies near it is left out, cut off at the triangle's other corners.
+    if (angle > 2.7) return float4(0, 0, -1, 0);
     float c = 1 - wide;
     float r = c > 1e-3 ? tan(min(c * angle, 1.5)) / c : (c < -1e-3 ? sin(min(-c * angle, 0.5 * PI)) / -c : angle);
     float w = angle < 1e-3 ? z : across / r;
@@ -111,7 +113,7 @@ float4 projected(float4x4 view_proj, float3 eye, float3 world) {
 /// What `way`, the flat picture's through a pixel, is through the lens `wide` that looks along `ahead`: as long as makes near
 /// over depth times it the place.
 float3 lensRay(float wide, float3 ahead, float3 way) {
-    if (wide == 0) return way;
+    if (!WIDE_LENS || wide == 0) return way;
     float3 across = way - ahead;
     float c = 1 - wide;
     float r = length(across);
@@ -490,7 +492,29 @@ struct Vertex {
     float u; // texture coordinates, (0, 0) at the top left of the image
     float3 normal;
     float v;
-    uint4 joints; // what it turns about in the wind, as `baked.Joints` has them: see `feetOf`
+    uint4 joints; // what it turns about in the wind, as `baked.Joints` has them: see `feetOf`; of a mesh with hairs `hairsOf`, of a bent one `wayBack`
+};
+
+/// Hairs in the way of light at `v` of a mesh with hairs (src/render/hairs.zig): `ISurface.among`'s.
+float4 hairsOf(Vertex v) {
+    uint2 h = v.joints.xy;
+    return float4(f16tof32(h.x), f16tof32(h.x >> 16), f16tof32(h.y), f16tof32(h.y >> 16));
+}
+
+/// Of a vertex of a bent mesh (bend.slang): by how many powers of two its surface is larger than at rest, below 0 where it is pressed together.
+float drawnOut(Vertex v) { return f16tof32(v.joints.w >> 16); }
+
+/// Of a vertex of a bent mesh (bend.slang): from where it is to where it was a frame before, in the mesh's space.
+float3 wayBack(Vertex v) {
+    uint2 h = v.joints.zw;
+    return float3(f16tof32(h.x), f16tof32(h.x >> 16), f16tof32(h.y));
+}
+
+/// Where a point goes, as rows: a turn and then a shift.
+struct Move {
+    float4 x;
+    float4 y;
+    float4 z;
 };
 
 /// What selection reads of one cluster: the baked cluster's level-of-detail fields, then what the renderer computes
@@ -1139,7 +1163,7 @@ struct Lens {
     float4 sun_glare; // rgb: its light spread by the glare, times the angle's square; w: the share seen through cloud outside the frame
     float4 sun_at; // xy: its centre in the frame, 0 to 1 with y down; zw: its disc's radius there
     float4 mix_r; // the grade's, rgb; w its saturation
-    float4 mix_g;
+    float4 mix_g; // w: the radius of the lens's drops out of focus, of the picture's height
     float4 mix_b;
     float4 slope;
     float4 offset;
@@ -1354,3 +1378,9 @@ struct MirrorOut {
         position = projectRelative(view, world - view.eye.xyz);
     }
 };
+
+/// The share of light per steradian that air sends at cosine `c` from the way it went, `g` leaning it forward (Henyey and
+/// Greenstein 1941).
+float hgPhase(float g, float c) {
+    return (1 - g * g) / (4 * PI * pow(1 + g * g - 2 * g * c, 1.5));
+}

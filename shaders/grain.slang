@@ -61,7 +61,7 @@ struct Flight {
     uint fresh; // bit 0 to begin without grains, bit 1 with a new canvas
     uint stamp; // of this picture, one over the last's
     uint count; // 1 to count those about
-    uint pad;
+    float ground; // how high the loose ground lies under the eye, far up where there is none
 };
 
 /// Words of the tally: births asked for by other shaders, landings, large grains, how to dispatch their tiles (three
@@ -209,7 +209,7 @@ float4 lumpAt(LargeGrain g, float2 q) {
     float3 n;
     float there = 1;
     float hollow = 1;
-    if (g.size.x < 4) {
+    if (g.size.x < 1.8) {
         n = float3(q, sqrt(max(1 - dot(q, q), 0)));
     } else {
         float s, c;

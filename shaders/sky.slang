@@ -87,19 +87,15 @@ struct ShadowParams {
     uint contact; // 1 when that layer holds what hides the sun close by, 2 when rays found it, four pixels to a texel
     uint folds; // 1 when it holds what hides the bounced light too (shaders/folds.slang)
     float baked; // how much of the light about is a game's baked one (shaders/bakedlight.slang), 0 to 1
-    uint _pad;
+    uint veiled; // 1 when a thick cloud near by lets through what the sky's texture says
     Wind wind; // this frame's, which moves the shadows: the cascades are drawn still
+    float4 veil[3]; // rows to that cloud's map: across, along, and towards the sun, each 0 to 1
+    float4 glow; // xy the corner of the ground it lights, zw one over its sides
 };
 
 ConstantBuffer<ShadowParams> shadow;
 DepthTexture2DArray shadow_maps; // a layer per cascade, then the terrain's shadow heights, then the near shadows
 SamplerComparisonState shadow_compare; // linear, clamped to the edges, lit where the reference is greater or equal
-
-/// The share of light per steradian that air sends at cosine `c` from the way it went, `g` leaning it forward (Henyey and
-/// Greenstein 1941).
-float hgPhase(float g, float c) {
-    return (1 - g * g) / (4 * PI * pow(1 + g * g - 2 * g * c, 1.5));
-}
 
 /// Irradiance from the sky and the ground, not the sun, on a surface facing `normal` (unit, world space), as the air has it:
 /// what lights the ground and the clouds one sees far off.

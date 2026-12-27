@@ -61,12 +61,21 @@ fn cubic(a: f32, b: f32, c: f32, d: f32, u: f32) f32 {
 }
 
 /// The way, in the camera's own frame, to what the picture shows `x` of its width from the left and `y` of its height
-/// from the top, through a lens of `fov` degrees that bends by `bend` as shaders/tone.slang does.
-pub fn towards(fov: f32, bend: f32, x: f32, y: f32) V {
+/// from the top, through a lens of `fov` degrees that bends by `bend` as shaders/tone.slang does, or is as `wide` as `Lens.wide` says.
+pub fn towards(fov: f32, bend: f32, wide: f32, x: f32, y: f32) V {
     const aspect = 16.0 / 9.0;
     const nx = 2 * x - 1;
     const ny = 1 - 2 * y;
     const by = 1 + bend * ((nx * nx * aspect * aspect + ny * ny) / (1 + aspect * aspect) - 1);
+    if (wide != 0) {
+        const c = 1 - wide;
+        const half = fov * rad / 2;
+        const top = if (c > 1e-3) @tan(c * half) / c else if (c < -1e-3) @sin(-c * half) / -c else half;
+        const r = top * @sqrt(nx * nx * aspect * aspect + ny * ny);
+        const angle = if (c > 1e-3) std.math.atan(c * r) / c else if (c < -1e-3) std.math.asin(@min(-c * r, 1)) / -c else r;
+        const out = @sin(angle) * top / @max(r, 1e-6);
+        return .{ nx * aspect * out, ny * out, -@cos(angle) };
+    }
     const t = @tan(fov * rad / 2);
     return math.normalize(V{ nx * by * t * aspect, ny * by * t, -1 });
 }
@@ -104,8 +113,8 @@ test "the camera passes through its keys and looks where they say" {
 }
 
 test "the picture's middle is straight ahead and its corner where the lens has it" {
-    try expectNear(.{ 0, 0, -1 }, towards(97, 0.5, 0.5, 0.5));
-    const corner = towards(90, 0.5, 1, 0);
+    try expectNear(.{ 0, 0, -1 }, towards(97, 0.5, 0, 0.5, 0.5));
+    const corner = towards(90, 0.5, 0, 1, 0);
     try expectNear(math.normalize(V{ 16.0 / 9.0, 1, -1 }), corner);
 }
 

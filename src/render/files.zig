@@ -16,9 +16,18 @@ pub var elsewhere: []const [:0]const u8 = &.{};
 
 /// The baked light, `<game>.light` beside the executable. Not in the browser.
 pub fn loadLight(io: std.Io, allocator: std.mem.Allocator) ![]const u8 {
+    return beside(io, allocator, @import("build_options").name, "light");
+}
+
+/// What moves somebody, `<name>.rig` beside the executable. Not in the browser.
+pub fn loadRig(io: std.Io, allocator: std.mem.Allocator, name: []const u8) ![]const u8 {
+    return beside(io, allocator, name, "rig");
+}
+
+fn beside(io: std.Io, allocator: std.mem.Allocator, name: []const u8, extension: []const u8) ![]const u8 {
     var buffer: [std.fs.max_path_bytes]u8 = undefined;
     const dir = try std.process.executableDirPath(io, &buffer);
-    const file = std.fmt.bufPrint(buffer[dir..], "{c}{s}.light", .{ std.fs.path.sep, @import("build_options").name }) catch return error.NameTooLong;
+    const file = std.fmt.bufPrint(buffer[dir..], "{c}{s}.{s}", .{ std.fs.path.sep, name, extension }) catch return error.NameTooLong;
     return std.Io.Dir.cwd().readFileAlloc(io, buffer[0 .. dir + file.len], allocator, .unlimited);
 }
 

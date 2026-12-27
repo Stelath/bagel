@@ -52,13 +52,16 @@ const Taa = @import("taa.zig").Taa;
 const Lens = @import("lens.zig").Lens;
 const Between = @import("between.zig").Between;
 const wind = @import("wind.zig");
+const hairs = @import("hairs.zig");
 const water = @import("water.zig");
 const glass_layer = @import("glass.zig");
 const falls = @import("falls.zig");
 const skin_layer = @import("skin.zig");
+const bend_layer = @import("bend.zig");
 const pane_layer = @import("panes.zig");
 const marks_layer = @import("marks.zig");
 const grain_layer = @import("grains.zig");
+const plume_layer = @import("plume.zig");
 const pack_layer = @import("pack.zig");
 const live = @import("live.zig");
 const sea_layer = @import("sea.zig");
@@ -358,6 +361,8 @@ pub const Renderer = struct {
     water: ?water.Water = null,
     /// Light under skin, in a game with a package that leaves it to this.
     skin: ?skin_layer.Skin = null,
+    /// Meshes that are bent, from the first `bend` on.
+    bender: ?bend_layer.Bender = null,
     /// Glass, from the first `addGlass` on.
     glass: ?glass_layer.Layer = null,
     /// Falling water, from `drawFalls` on.
@@ -368,6 +373,8 @@ pub const Renderer = struct {
     marks: ?marks_layer.Marks = null,
     /// Loose matter in the air and lying about, from `drawGrains` on.
     grains: ?grain_layer.Grains = null,
+    /// A thick cloud of what is thrown up fast, from `drawPlume` on.
+    plume: ?plume_layer.Plume = null,
     loose: pack_layer.Loose = .{},
     /// Loose ground, from `layPack` on.
     pack: ?pack_layer.Pack = null,
@@ -723,6 +730,7 @@ pub const Renderer = struct {
         self.bounds.deinit(allocator);
         for (self.places.items) |p| allocator.free(p);
         self.places.deinit(allocator);
+        if (self.bender) |*b| b.deinit(allocator);
         self.baked_instances.deinit(allocator);
         self.instance_meshes.deinit(allocator);
         self.meshes.deinit(allocator);
@@ -738,6 +746,7 @@ pub const Renderer = struct {
         if (self.panes) |*g| g.deinit(self.device, allocator);
         if (self.marks) |*m| m.deinit(self.device);
         if (self.grains) |*g| g.deinit(self.device);
+        if (self.plume) |*p| p.deinit(self.device);
         if (self.glass) |*g| g.deinit(allocator);
         if (self.falls) |*f| f.deinit(allocator);
         if (self.cascade) |*c| c.deinit(self.device);
@@ -852,11 +861,21 @@ pub const Renderer = struct {
             self.spare_pack = null;
         }
         if (self.grains) |*g| g.sweep();
+        if (self.plume) |*p| p.sweep();
         // What rays meet has changed.
         if (self.clipmap.rooms) |*x| if (x.rays) |*rays| {
             rays.deinit(allocator);
             x.rays = null;
         };
+    }
+
+    /// Makes room for a plume in `box` about the camera, in place of any before; null for none. The game must ask for
+    /// `.extras = .{ .plumes = true }` in its build.
+    pub fn drawPlume(self: *Renderer, box: ?plume_layer.Box) !void {
+        if (comptime !@import("build_options").plumes) return error.PlumesLeftOut;
+        if (self.plume) |*p| p.deinit(self.device);
+        self.plume = null;
+        if (box) |b| self.plume = try .init(self.device, b, &sky_bindings);
     }
 
     /// Makes room for grains of `kinds`, in place of any before.
@@ -933,6 +952,7 @@ pub const Renderer = struct {
         copy.voxel_levels = try dupe(allocator, baked.VoxelLevel, mesh.voxel_levels);
         copy.bricks = try dupe(allocator, baked.Brick, mesh.bricks);
         copy.voxels = try dupe(allocator, baked.Voxel, mesh.voxels);
+        copy.follows = try dupe(allocator, baked.Follow, mesh.follows);
         try self.meshes.ensureUnusedCapacity(allocator, 1);
         try self.detail.ensureUnusedCapacity(allocator, 1);
         try self.wind.ensureUnusedCapacity(allocator, 1);
@@ -974,6 +994,48 @@ pub const Renderer = struct {
                 self.stale = true;
             },
         }
+    }
+
+    /// Has baked mesh `mesh` bent from now on, no point of it by more than `reach` metres: by `count` moves of the game's own, or
+    /// as the person `by`. The number returned is for `bender`.
+    pub fn bend(self: *Renderer, allocator: std.mem.Allocator, mesh: MeshId, by: union(enum) { moves: u32, person: baked.rigged.Rig }, reach: f32) !usize {
+        if (self.meshes.items[mesh] != .baked) return error.MeshNotBendable;
+        const at = self.meshes.items[mesh].baked;
+        if (self.bender == null) self.bender = try .init(self.device);
+        const m = &self.baked.items[at];
+        const index = switch (by) {
+            .moves => |count| try self.bender.?.add(self.device, allocator, at, m.*, count),
+            .person => |rig| try self.bender.?.addPerson(self.device, allocator, at, m.*, rig),
+        };
+        // shortcut: its clusters are culled by where they were baked, that much larger; spheres that go along once a body walks.
+        m.bounds[3] += reach;
+        for (self.bounds.items[at]) |*b| {
+            b.sphere[3] += reach;
+            b.cone[3] = 1;
+        }
+        self.stale = true;
+        return index;
+    }
+
+    /// Whether baked mesh `mesh` is bent.
+    pub fn bends(self: *const Renderer, mesh: u32) bool {
+        return if (self.bender) |*b| b.of(mesh) != null else false;
+    }
+
+    /// Has the shadows and the gathered light of instance `index`, whose mesh was bent, drawn again though it stands where it did.
+    pub fn stirInstance(self: *Renderer, index: usize) void {
+        const at = self.baked_instances.items[index];
+        const entry = &self.instance_meshes.items[index];
+        const mesh = entry.* & ~shared.moves;
+        const apart = entry.* != mesh;
+        if (!apart) {
+            entry.* |= shared.moves;
+            self.moving = true;
+            if (!self.stale) if (self.stream) |s| self.device.writeBuffer(s.instance_meshes, index * 4, std.mem.asBytes(entry));
+        }
+        const sphere = sphereOf(self.baked.items[mesh].bounds, at);
+        // A face goes some millimetres a frame at most.
+        self.cascades.moved(.{ sphere, sphere }, 0.002, apart);
     }
 
     /// Puts instance `index` of the baked ones at `to`; one of scale 0 is not there.
@@ -1113,6 +1175,7 @@ pub const Renderer = struct {
         const d = self.device;
         if (!self.taa.on) self.taa.cut();
         const size = self.taa.sceneSize(d.size());
+        if (!@import("build_options").wide_lens and wanted.lens.wide != 0) return error.WideLensLeftOut;
         const unjittered = straight.through(wanted.lens.wide);
         const view = self.taa.frameView(unjittered, d.size());
         const dither, const salt = self.taa.noise();
@@ -1236,6 +1299,8 @@ pub const Renderer = struct {
         if (self.grains) |*g| g.detail = self.loose.grains;
         const grainy = if (self.grains) |*g| g.about() else false;
         if (self.grains) |*g| if (!grainy) g.forget();
+        const plumy = if (self.plume) |*p| p.about() else false;
+        if (plumy) try self.plume.?.step(d, frame, self, unjittered.lod.eye, environment);
         if (grainy) try self.grains.?.move(d, frame, self, unjittered, environment, @import("lens.zig").smeared(environment.lens.shutter, self.frame_seconds));
 
         if (self.pack) |*p| try p.move(d, allocator, frame, self, v, self.frame_seconds, grainy);
@@ -1259,6 +1324,8 @@ pub const Renderer = struct {
             if (self.surf == null) self.surf = try .init(d, &w.sea.?, &w.live, w.sea.?.settings.parcels);
             self.surf.?.advance(self, frame, &w.sea.?, &w.live, v.eye, environment.seconds);
         }
+
+        if (self.bender) |*b| b.draw(d, frame);
 
         // Unjittered: the haze volume is rebuilt whenever the view changes.
         self.sky.update(frame, environment, unjittered, salt);
@@ -1472,11 +1539,13 @@ pub const Renderer = struct {
                 from = try l.smear(d, frame, from, self.taa.motion.?.texture, depth, size);
                 for (0..2) |_| self.label("motion blur");
             }
-            if (grainy) from = try self.grains.?.draw(d, frame, self, unjittered, from, targets.depth, size, weather);
-            if (environment.lens.glare > 0) for (0..try l.spread(d, frame, scene, depth, from)) |_| self.label("glare");
+            if (plumy) from = try self.plume.?.draw(d, frame, self, unjittered, from, targets.depth, weather);
+            if (grainy) from = try self.grains.?.draw(d, frame, self, unjittered, from, targets.depth, if (plumy) self.plume.?.seen(size) else null, size, weather);
+            if (environment.lens.glare > 0 or environment.lens.droplets > 0 and environment.lens.droplet_blur > 0) for (0..try l.spread(d, frame, scene, depth, from)) |_| self.label("glare");
             tone_group = try l.toneGroup(d, self.tone_buffer, from, self.meter.adapted);
-        } else if (grainy) {
-            from = try self.grains.?.draw(d, frame, self, unjittered, from, targets.depth, size, weather);
+        } else if (grainy or plumy) {
+            if (plumy) from = try self.plume.?.draw(d, frame, self, unjittered, from, targets.depth, weather);
+            if (grainy) from = try self.grains.?.draw(d, frame, self, unjittered, from, targets.depth, if (plumy) self.plume.?.seen(size) else null, size, weather);
             if (self.grain_tone == null or !std.meta.eql(self.grain_tone.?.picture, from)) self.grain_tone = .{ .picture = from, .group = try d.createBindGroup(self.tone_pipeline, &.{ .{ .buffer = self.tone_buffer }, .{ .texture = from }, .{ .buffer = self.meter.adapted } }) };
             tone_group = self.grain_tone.?.group;
         }
@@ -1488,9 +1557,9 @@ pub const Renderer = struct {
         pass.draw(3, 1);
         pass.end();
         if (drawn != null) {
-            const bends = lens != null and environment.lens.distortion != 0;
-            try self.between.draw(d, frame, &self.taa.picture, if (bends) lens.?.uniform else null);
-            if (bends) self.label("bent");
+            const curved = lens != null and environment.lens.distortion != 0;
+            try self.between.draw(d, frame, &self.taa.picture, if (curved) lens.?.uniform else null);
+            if (curved) self.label("bent");
             self.label(self.between.open.?.package.step.name);
             self.label("show");
         }
@@ -1742,11 +1811,13 @@ pub const Renderer = struct {
         meshes[self.baked.items.len] = .{ .bounds = @splat(0), .cluster_base = 0, .cluster_count = 0 };
         // Where each mesh starts in the vertices, indices, clusters and materials.
         var base: @Vector(4, u32) = @splat(0);
-        for (self.baked.items, self.bounds.items, self.places.items, self.wind.items, meshes[0..self.baked.items.len]) |m, bounds, places, responses, *gpu_mesh| {
+        for (self.baked.items, self.bounds.items, self.places.items, self.wind.items, meshes[0..self.baked.items.len], 0..) |m, bounds, places, responses, *gpu_mesh, number| {
             if (m.vertices.len > 0) {
                 const uploaded = try wind.attachments(allocator, m, responses);
                 defer allocator.free(uploaded);
+                try hairs.shade(allocator, m, uploaded);
                 d.writeBuffer(vertices, base[0] * @sizeOf(shared.FoliageVertex), std.mem.sliceAsBytes(uploaded));
+                if (self.bender) |*b| try b.lay(d, number, m, uploaded, vertices, base[0]);
             }
             const moved_indices = try allocator.alloc(u32, m.indices.len);
             defer allocator.free(moved_indices);
@@ -2163,6 +2234,7 @@ pub const Renderer = struct {
         allocator.free(@as([]const baked.Part, @alignCast(m.parts)));
         allocator.free(@as([]const baked.Place, @alignCast(m.places)));
         allocator.free(@as([]const baked.Joints, @alignCast(m.joints)));
+        allocator.free(@as([]const baked.Follow, @alignCast(m.follows)));
     }
 
     fn upload(self: *Renderer, bytes: []const u8, usage: gpu.BufferUsage) !gpu.Buffer {

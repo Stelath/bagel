@@ -42,9 +42,10 @@ const dome_size = 32;
 /// The haze's layers side by side, not a texture array: one pass draws them all, where a pass per layer took
 /// 1.2 ms on Metal in pass overheads alone and ran the layers one after another.
 const haze_atlas = .{ 256, 128 };
-/// air.slang's CLOUD_ROW: the cloud map below the tables. Twice their height, so that their coordinates halve exactly.
+/// air.slang's CLOUD_ROW: the cloud map below the tables, and below that what a thick cloud lets through (plume.zig). Four times
+/// the tables' height, so that their coordinates go by a power of two exactly.
 const cloud_row = sky_view_size[1] + irradiance_size + haze_atlas[1];
-const tables_size = .{ haze_atlas[0], 2 * cloud_row };
+const tables_size = .{ haze_atlas[0], (if (@import("build_options").plumes) 4 else 2) * cloud_row };
 
 /// Seconds the clouds' cover and depth, which the irradiance table depends on, are held between changes.
 pub const cloud_step = 0.5;
