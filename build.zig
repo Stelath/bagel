@@ -169,6 +169,18 @@ pub fn build(b: *std.Build) void {
     tool.linkLibrary(lib);
     tests.addImport("bake", bake);
     const step = b.step("test", "Run the engine's CPU tests");
+    // A shader's own functions, built for the CPU by way of C++.
+    const slang = b.lazyDependency(b.fmt("slang_{t}_{t}", .{ b.graph.host.result.os.tag, b.graph.host.result.cpu.arch }), .{}) orelse return;
+    const to_cpp = std.Build.Step.Run.create(b, "slangc glosstest cpp");
+    to_cpp.addFileArg(slang.path(b.fmt("bin/slangc{s}", .{b.graph.host.result.exeFileExt()})));
+    to_cpp.addFileArg(b.path("shaders/glosstest.slang"));
+    addImports(b, to_cpp, "glosstest");
+    to_cpp.addArgs(&.{ "-target", "cpp", "-o" });
+    const gloss = b.addExecutable(.{ .name = "glosstest", .root_module = b.createModule(.{ .target = b.graph.host, .link_libcpp = true }) });
+    gloss.root_module.addCSourceFile(.{ .file = to_cpp.addOutputFileArg("glosstest.cpp"), .flags = &.{ "-std=c++17", "-Dprintf=__builtin_printf" } });
+    const shares = b.addRunArtifact(gloss);
+    shares.expectStdOutEqual("done\n");
+    step.dependOn(&shares.step);
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = tests })).step);
     // tools/bake/ground.zig's too, which shares bake.zig.
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "bake-test", .root_module = tool })).step);

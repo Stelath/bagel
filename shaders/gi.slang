@@ -1403,17 +1403,17 @@ float4 vs_finish(uint vid : SV_VertexID) : SV_Position {
 #ifdef ROOMS
 /// The spread of the ways one texel looks in turn, as the alpha of a fairly smooth surface, where its own is in a map.
 static const float GLOSS_ALPHA = 0.06;
-/// Of a new frame's reflection, the share blended into the history.
-static const float GLOSS_BLEND = 1.0 / 10;
 
 #ifdef RAYS
 /// How `alpha` rough the pixel that shows triangle `id` at `local` from the eye is, and which way it faces with its bumps, from
-/// `n`, its depth's; false where it is too rough to mirror (`answer` in shaders/lighting.slang).
-bool mirrors(uint id, float3 local, float dist, inout float3 n, out float alpha) {
+/// `n`, its depth's; false where it is too rough to mirror (`answer` in shaders/lighting.slang). `bend` is how much it turns in
+/// a metre, bumps aside.
+bool mirrors(uint id, float3 local, float dist, inout float3 n, out float alpha, out float bend) {
     Pair pair = draws[id >> 7];
     Cluster c = clusters[pair.cluster & CLUSTER_MASK];
     Material m = materials[materialIndex(c)];
     alpha = 0;
+    bend = 0;
     if (isLeaf(m)) return false;
     Instance i = instances[pair.instance];
     Vertex v[3];
@@ -1431,6 +1431,7 @@ bool mirrors(uint id, float3 local, float dist, inout float3 n, out float alpha)
     float rough = saturate(mr.g * m.roughness_factor);
     if (rough - 0.1 * saturate(mr.b * m.metallic_factor) > 0.45) return false;
     alpha = max(rough * rough, 0.002);
+    bend = max(length(v[1].normal - v[0].normal) / max(length(across), 1e-6), length(v[2].normal - v[0].normal) / max(length(up), 1e-6));
     float3 smooth = rotate(i.rotation, v[0].normal + x * (v[1].normal - v[0].normal) + y * (v[2].normal - v[0].normal));
     smooth = normalize(dot(smooth, local) > 0 ? -smooth : smooth);
     // Moved by the wind or bent by bones it faces as the picture shows.
@@ -1447,6 +1448,8 @@ bool mirrors(uint id, float3 local, float dist, inout float3 n, out float alpha)
 
 /// Whether what `pastGloss` found last had only just come into view: the last bit of its distance.
 static bool past_new = false;
+/// How blurred what it found was (`glossBlur`).
+static float past_blur = 1;
 
 /// What was mirrored where `local`, from the eye, lay in the last frame, by those of its texels on the plane through `p` with
 /// unit normal `n`; w is their share.
@@ -1460,7 +1463,7 @@ float4 pastGloss(float3 local, float3 p, float3 n) {
     float3 from = p - params.last_eye.xyz;
     float near = 0.005 * length(from) + 0.005;
     float4 sum = 0;
-    float most = 0;
+    float most = 0, blur = 0;
     for (uint k = 0; k < 4; k++) {
         int2 o = int2(k & 1, k >> 1);
         int2 q = clamp(base + o, int2(0), int2(glossSize()) - 1);
@@ -1468,10 +1471,12 @@ float4 pastGloss(float3 local, float3 p, float3 n) {
         if (old.a <= 0) continue;
         float w = (o.x != 0 ? f.x : 1 - f.x) * (o.y != 0 ? f.y : 1 - f.y);
         w *= saturate(1.5 - abs(dot(lastRay(q * int(params.gloss_factor) + int(params.gloss_factor) / 2) * old.a - from, n)) / near);
-        sum += float4(w * old.rgb, w);
+        sum += float4(w * abs(old.rgb), w);
+        blur += w * shareIn(old.rgb);
         if (w > most) past_new = (f32tof16(old.a) & 1) != 0;
         most = max(most, w);
     }
+    if (sum.w > 0) past_blur = blur / sum.w;
     return float4(sum.rgb / max(sum.w, 1e-6), sum.w);
 }
 
@@ -1493,7 +1498,7 @@ float4 fs_gloss(float4 position : SV_Position) : SV_Target {
     uint id = ids.Load(int3(px, 0));
     if (id >= VOXEL_BASE && (id != TERRAIN_ID || open_air)) return float4(0, 0, 0, -dist);
     if (open_air && (dist > params.cell.z || sunken(local))) return float4(0, 0, 0, -dist);
-    float alpha = GLOSS_ALPHA;
+    float alpha = GLOSS_ALPHA, bend = 0;
     if (id < VOXEL_BASE) {
         Material m = materials[materialIndex(clusters[draws[id >> 7].cluster & CLUSTER_MASK])];
         if (isLeaf(m) || (m.metallic_roughness_texture == 0 && m.roughness_factor > 0.55)) return float4(0, 0, 0, -dist);
@@ -1502,10 +1507,10 @@ float4 fs_gloss(float4 position : SV_Position) : SV_Target {
     float3 plane = NORMAL(depth, view, px, local);
     float3 n = plane;
 #ifdef RAYS
-    if (id < VOXEL_BASE && !mirrors(id, local, dist, n, alpha)) return float4(0, 0, 0, -dist);
+    if (id < VOXEL_BASE && !mirrors(id, local, dist, n, alpha, bend)) return float4(0, 0, 0, -dist);
     // Where it blurs what it shows, every other square of pixels looks, in turns.
     float4 kept = params.history != 0 && alpha > GLOSS_SPREAD ? pastGloss(local, p, plane) : 0;
-    if (alpha > BLURRY && kept.w > 0.5 && ((gp.x >> 1) + (gp.y >> 1) + int(params.frame)) & 1) return float4(kept.rgb, f16tof32(f32tof16(dist) & ~1u | (past_new ? 1 : 0)));
+    if (alpha > BLURRY && kept.w > 0.5 && ((gp.x >> 1) + (gp.y >> 1) + int(params.frame)) & 1) return float4(withShare(kept.rgb, past_blur, hash01(uint2(gp), 64 + params.frame)), f16tof32(f32tof16(dist) & ~1u | (past_new ? 1 : 0)));
 #endif
     float3 t, b;
     basis(n, t, b);
@@ -1582,7 +1587,14 @@ float4 fs_gloss(float4 position : SV_Position) : SV_Target {
         }
     }
 #endif
+#ifdef RAYS
+    float blur = glossBlur(alpha * abs(dot(local, n)) / dist, reach, dist, bend, params.gloss_factor / view.proj_px);
+    if (params.history == 0) return float4(withShare(light, blur, hash01(uint2(gp), 64 + params.frame)), dist);
+#else
+    // The cells it looks through are too coarse for a mirror.
+    const float blur = 1;
     if (params.history == 0) return float4(light, dist);
+#endif
     // A reflection moves with what it shows: it lies as far behind the surface as that lies before it. On a narrow bar there
     // is none kept there; what the place itself showed does then.
     float4 past = pastGloss(local * (1 + reach / dist), p, plane);
@@ -1594,11 +1606,15 @@ float4 fs_gloss(float4 position : SV_Position) : SV_Target {
     // metal goes dull.
     float most = 4 * luminance(past.rgb) + rooms.shut;
     if (past.w > 0 && (few || params.on != 3)) light *= min(1, most / max(luminance(light), 1e-6));
-    light = lerp(light, past.rgb, (1 - GLOSS_BLEND) * smoothstep(0, 0.24, past.w));
+#ifdef RAYS
+    // Rays that meet now a chair's foot and now the wall behind it tell between them.
+    blur = lerp(blur, past_blur, (1 - GLOSS_BLEND) * smoothstep(0, 0.24, past.w));
+#endif
+    light = lerp(light, past.rgb, glossPast(glossShare(blur)) * smoothstep(0, 0.24, past.w));
 #ifdef RAYS
     // The last bit of the distance tells `fs_gloss_filter` what has had few rays: it stays set for sixteen frames or so.
     bool fresh = alpha > GLOSS_SPREAD && !few && (past.w < 0.24 || (past_new && hash01(uint2(gp), 48 + params.frame) > 0.06));
-    return float4(light, f16tof32(f32tof16(dist) & ~1u | (fresh ? 1 : 0)));
+    return float4(withShare(light, blur, hash01(uint2(gp), 64 + params.frame)), f16tof32(f32tof16(dist) & ~1u | (fresh ? 1 : 0)));
 #else
     return float4(light, dist);
 #endif
@@ -1630,7 +1646,7 @@ float4 vs_gloss_filter(uint vid : SV_VertexID) : SV_Position {
     return float4(2 * uv.x / GI_SIZE.x - 1, 1 - uv.y / GI_SIZE.y, 0, 1);
 }
 
-/// The reflections beside the light, each blended with its neighbours on the same surface.
+/// The reflections beside the light, each blended with its neighbours on the same surface as far as it is blurred itself.
 [shader("fragment")]
 float4 fs_gloss_filter(float4 position : SV_Position) : SV_Target {
     int2 i = int2(position.xy) - int2(GI_GLOSS, 0);
@@ -1638,11 +1654,17 @@ float4 fs_gloss_filter(float4 position : SV_Position) : SV_Target {
     if (any(i < 0) || any(i >= most)) discard;
     float4 center = history.Load(int3(i, 0));
     if (center.a < 0) return center;
+#ifdef RAYS
+    float blur = shareIn(center.rgb), beside = glossBeside(glossShare(blur));
+#else
+    const float beside = 0.5;
+#endif
     float3 sum = 0;
     float total = 0, square = 0;
     for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
         float4 v = history.Load(int3(clamp(i + int2(x, y), int2(0), most - 1), 0));
-        float w = (2 - abs(x)) * (2 - abs(y)) * saturate(1 - abs(v.a - center.a) / (0.05 * center.a + 0.02));
+        v.rgb = abs(v.rgb);
+        float w = 4 * (x != 0 ? beside : 1) * (y != 0 ? beside : 1) * saturate(1 - abs(v.a - center.a) / (0.05 * center.a + 0.02));
         sum += w * v.rgb;
         square += w * luminance(v.rgb) * luminance(v.rgb);
         total += w;
@@ -1651,7 +1673,7 @@ float4 fs_gloss_filter(float4 position : SV_Position) : SV_Target {
 #ifdef RAYS
     // A blurred reflection has little detail this fine: in what just came into view it is the few rays that stand out.
     float y = luminance(mean), rough = sqrt(max(square / max(total, 1e-4) - y * y, 0)) / max(y, 1e-6);
-    float wide = (f32tof16(center.a) & 1) != 0 ? smoothstep(0.05, 0.2, rough) : 0;
+    float wide = (f32tof16(center.a) & 1) != 0 ? smoothstep(0.05, 0.2, rough) * blur : 0;
     if (wide > 0) {
         float3 about = total * mean;
         for (int k = 0; k < 24; k++) {
@@ -1659,11 +1681,13 @@ float4 fs_gloss_filter(float4 position : SV_Position) : SV_Target {
             sincos(2.3999632 * float(k) + 6.2831853 * hash01(uint2(i), params.frame), s, c);
             float4 v = history.Load(int3(clamp(i + int2(round(r * float2(c, s))), int2(0), most - 1), 0));
             float w = 4 * exp(-r * r / 40) * saturate(1 - abs(v.a - center.a) / (0.02 * center.a + 0.01)) * float(f32tof16(v.a) & 1);
-            about += w * v.rgb;
+            about += w * abs(v.rgb);
             total += w;
         }
         mean = lerp(mean, about / total, wide);
     }
+    // The next frame's past, which keeps the signs.
+    mean = asfloat(asuint(mean) | asuint(center.rgb) & 0x80000000);
 #endif
     return float4(mean, center.a);
 }
