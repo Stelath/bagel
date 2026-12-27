@@ -4,7 +4,7 @@ const std = @import("std");
 const sdl = @import("sdl");
 const gpu = @import("../../gpu.zig");
 
-const Id = ?*anyopaque;
+pub const Id = ?*anyopaque;
 
 extern fn objc_getClass(name: [*:0]const u8) Id;
 extern fn sel_registerName(name: [*:0]const u8) Id;
@@ -36,7 +36,7 @@ fn Cls(comptime name: [:0]const u8) type {
 }
 
 // shortcut: arm64 only (no objc_msgSend_stret/_fpret variants), add them if Intel Macs matter.
-fn msg(comptime R: type, obj: Id, comptime sel: [:0]const u8, args: anytype) R {
+pub fn msg(comptime R: type, obj: Id, comptime sel: [:0]const u8, args: anytype) R {
     const arg_types = @typeInfo(@TypeOf(args)).@"struct".field_types;
     const params = [_]type{ Id, Id } ++ arg_types[0..arg_types.len].*;
     const attrs: [params.len]std.lang.Type.Fn.ParamAttributes = @splat(.{});
@@ -45,7 +45,7 @@ fn msg(comptime R: type, obj: Id, comptime sel: [:0]const u8, args: anytype) R {
     return @call(.auto, f, .{ obj, Sel(sel).get() } ++ args);
 }
 
-fn class(comptime name: [:0]const u8) Id {
+pub fn class(comptime name: [:0]const u8) Id {
     return Cls(name).get();
 }
 
@@ -125,9 +125,6 @@ const PendingCopy = struct {
 };
 
 pub const Device = struct {
-    fx_library: ?std.DynLib = null,
-    scaler: Id = null,
-
     /// Both null on an offscreen device.
     view: sdl.SDL_MetalView,
     layer: Id,
@@ -202,8 +199,6 @@ pub const Device = struct {
 
     pub fn deinit(self: *Device) void {
         self.waitAll();
-        release(self.scaler);
-        if (self.fx_library) |*lib| lib.close();
         for (&self.slots) |*slot| {
             release(slot.cmd);
             release(slot.staging);
@@ -213,30 +208,14 @@ pub const Device = struct {
         if (self.view != null) sdl.SDL_Metal_DestroyView(self.view);
     }
 
-    pub fn prepareTemporal(self: *Device, method: gpu.Upscaler, input: [2]u32) bool {
-        if (method != .metalfx) return false;
-        if (self.fx_library == null) self.fx_library = std.DynLib.open("/System/Library/Frameworks/MetalFX.framework/MetalFX") catch return false;
-        const kind = class("MTLFXTemporalScalerDescriptor") orelse return false;
-        if (!msg(bool, kind, "supportsDevice:", .{self.device})) return false;
-        const desc = msg(Id, kind, "new", .{}) orelse return false;
-        defer release(desc);
-        msg(void, desc, "setInputWidth:", .{@as(usize, input[0])});
-        msg(void, desc, "setInputHeight:", .{@as(usize, input[1])});
-        msg(void, desc, "setOutputWidth:", .{@as(usize, self.width)});
-        msg(void, desc, "setOutputHeight:", .{@as(usize, self.height)});
-        msg(void, desc, "setColorTextureFormat:", .{pixel_rgba16_float});
-        msg(void, desc, "setOutputTextureFormat:", .{pixel_rgba16_float});
-        msg(void, desc, "setDepthTextureFormat:", .{pixel_depth32_float});
-        msg(void, desc, "setMotionTextureFormat:", .{pixel_rg16_float});
-        msg(void, desc, "setAutoExposureEnabled:", .{true});
-        const scaler = msg(Id, desc, "newTemporalScalerWithDevice:", .{self.device}) orelse return false;
+    pub const Raw = struct { device: Id };
+
+    pub fn raw(self: *const Device) Raw {
+        return .{ .device = self.device };
+    }
+
+    pub fn wait(self: *Device) void {
         self.waitAll();
-        release(self.scaler);
-        self.scaler = scaler;
-        msg(void, scaler, "setDepthReversed:", .{true});
-        msg(void, scaler, "setMotionVectorScaleX:", .{@as(f32, 1)});
-        msg(void, scaler, "setMotionVectorScaleY:", .{@as(f32, 1)});
-        return true;
     }
 
     pub fn size(self: *const Device) [2]u32 {
@@ -762,18 +741,10 @@ pub const Frame = struct {
     /// Whether `cmd` holds a pass yet.
     begun: bool = false,
 
-    pub fn temporal(self: *Frame, input: gpu.TemporalInput) !void {
+    pub fn beginRaw(self: *Frame) RawPass {
         self.device.flushBlit();
         self.split();
-        const fx = self.device.scaler orelse return error.NoTemporalScaler;
-        msg(void, fx, "setColorTexture:", .{input.color});
-        msg(void, fx, "setDepthTexture:", .{input.depth});
-        msg(void, fx, "setMotionTexture:", .{input.motion});
-        msg(void, fx, "setOutputTexture:", .{input.output});
-        msg(void, fx, "setJitterOffsetX:", .{input.jitter[0]});
-        msg(void, fx, "setJitterOffsetY:", .{input.jitter[1]});
-        msg(void, fx, "setReset:", .{input.reset});
-        msg(void, fx, "encodeToCommandBuffer:", .{self.cmd});
+        return .{ .commands = self.cmd };
     }
 
     pub fn buildRayScene(_: *Frame, _: RayScene, _: []const gpu.RayInstance) void {}
@@ -883,6 +854,13 @@ pub const Frame = struct {
         d.active_cmd = null;
         objc_autoreleasePoolPop(self.pool);
     }
+};
+
+/// Metal keeps what passes share in order by itself.
+pub const RawPass = struct {
+    commands: Id,
+
+    pub fn end(_: *RawPass) void {}
 };
 
 pub const ComputePass = struct {

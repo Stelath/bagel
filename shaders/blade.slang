@@ -82,9 +82,8 @@ float3 grassAlong(GrassBlade k, float t, out float3 face) {
     return (1 - t) * (1 - t) * k.root + 2 * t * (1 - t) * p1 + t * t * p2;
 }
 
-/// Radiance towards `eye` from `p`, `t` of the way up blade `k`, whose own normal is `face` turned across it by
-/// `round`; `contact` the share of the sun the contact shadows leave.
-float3 shadeGrass(Grass g, GrassBlade k, float3 p, float3 face, float3 round, float t, float3 eye, float contact) {
+/// The surface at `p`, `t` of the way up blade `k`, whose own normal is `face` turned across it by `round`.
+Surface grassSurface(Grass g, GrassBlade k, float3 p, float3 face, float3 round, float t, float3 eye) {
     float3 up = float3(0, 1, 0);
     // Either side of the blade faces the eye, turned across it and towards up.
     float3 f = dot(face, eye - p) < 0 ? -face : face;
@@ -152,8 +151,13 @@ float3 shadeGrass(Grass g, GrassBlade k, float3 p, float3 face, float3 round, fl
     s.geo = up;
     s.round = s.normal;
     s.bend = 0;
+    return s;
+}
+
+/// Radiance towards `eye` from there; `contact` the share of the sun the contact shadows leave.
+float3 shadeGrass(Grass g, GrassBlade k, float3 p, float3 face, float3 round, float t, float3 eye, float contact) {
     // Grass uses the ground-facing gather, even when direct light passes through it.
-    return shade(s, eye, float2(contact, 1), lerp(SPECULAR, 0, k.fade), 1, true);
+    return shade(grassSurface(g, k, p, face, round, t, eye), eye, float2(contact, 1), lerp(SPECULAR, 0, k.fade), 1, true);
 }
 
 // Half floats by hand: `f32tof16` makes slangc declare 16-bit types, which a Vulkan device need not have.

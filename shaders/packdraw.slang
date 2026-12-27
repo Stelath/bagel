@@ -65,7 +65,7 @@ float topAt(float2 xz) {
 }
 
 [shader("fragment")]
-float4 fs_main(VsOut input) : SV_Target {
+Shaded fs_main(VsOut input) : SV_Target {
     float3 p = input.world;
     float away = length(p - view.eye.xyz);
     float least = away / view.proj_px;
@@ -123,5 +123,5 @@ float4 fs_main(VsOut input) : SV_Target {
     uint cascade;
     float3 thrown = 0;
     if (open < 0.98 && sun.y > 0) thrown = s.base_color * s.base_color / PI * sky.sun_illuminance.rgb * ((1 - open) * 0.45 * about.x * sunVisibility(p, n, cascade));
-    return float4(shade(s, view.eye.xyz, float2(lit, open) * about, 1) + thrown, 1);
+    return shaded(shade(s, view.eye.xyz, float2(lit, open) * about, 1) + thrown);
 }

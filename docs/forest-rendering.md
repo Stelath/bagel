@@ -1,6 +1,6 @@
 # Forest rendering and validation
 
-The desktop reference scene uses the 1 km × 1 km area from (−3450, −3000) to (−2450, −2000) in the surrounding 8192 m world. The sample owns placement, camera settings and environment presets. All effects and upscalers live in the engine. See the [build and launch instructions](../examples/forest/README.md#temporal-rendering).
+The desktop reference scene uses the 1 km × 1 km area from (−3450, −3000) to (−2450, −2000) in the surrounding 8192 m world. The sample owns placement, camera settings and environment presets. All effects live in the engine, and the vendors' upscalers in packages/. See the [build and launch instructions](../examples/forest/README.md#temporal-rendering).
 
 ## How the updated image is made
 
@@ -11,7 +11,7 @@ The desktop reference scene uses the 1 km × 1 km area from (−3450, −3000) t
 - With GI and fog shadows active, a stratified sun march runs at half resolution, capped at 1024 × 640. Depth-aware interpolation weights the result by the length of the scattering path. It shares an atlas with filtered GI to stay within the WebGPU texture limit. The sky's light in the fog comes from the bounced light's volume; on cards with rays, where only the fog reads it, a ray up and one down from each probe and frame find it, so that it is dark between close trunks. GI filters irradiance before material shading, using normal, surface class, depth and log-luminance moments. The classification distinguishes foliage, grass, terrain and other surfaces.
 - Camera-relative projection keeps detail near the eye. TAA stores up to 12 samples of local history age in the half-float exponent and logarithmic depth in the mantissa. Matched taps help with mixed coverage. Stationary edges can accumulate across jitter. Camera cuts clear the history. The subpixel depth test applies to this private history only. Scene depth remains reversed 32-bit float.
 - Visibility, resolve and previous-frame reprojection share the same plant deformation. A sparse list of edited transforms supports rigid movement of clustered meshes and plain draw sets. Ordinary objects use the camera transform. The plain draw marker covers the first 2048 sets. Very distant voxel aggregates and water reflections still lack individual motion. The Metal backend rotates staging pages when small uploads fill the current page. Large uploads still use the synchronous path.
-- MetalFX uses a dedicated temporal scaler, an 18-sample jitter sequence, reversed depth and the same HDR scene as TAA. The projection offset has the opposite sign from the sample location. The optional Vulkan integrations use FidelityFX and NGX. Unsupported device and SDK configurations retain the built-in path.
+- MetalFX uses a dedicated temporal scaler, an 18-sample jitter sequence, reversed depth and the same HDR scene as TAA. The projection offset has the opposite sign from the sample location. FSR and DLSS do the same on Vulkan. Each is a package in packages/; without one, or where it does not run, the built-in path stays.
 
 ## Ground-level lighting and traversal
 

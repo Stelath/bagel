@@ -159,6 +159,8 @@ pub fn build(b: *std.Build) void {
     water_check.addDirectoryArg(desktop_world);
     water_check.addDirectoryArg(web_world);
     tests.dependOn(&water_check.step);
+    const upscalers = b.option(bool, "upscalers", "DLSS, FSR and MetalFX in place of the engine's anti-aliasing, where they run (see README.md)") orelse false;
+    const frames = b.option(bool, "frames", "DLSS Frame Generation: a picture between every two drawn ones, where it runs") orelse false;
     bagel.addGame(b, .{
         .name = "forest",
         .root = b.path("src/game.zig"),
@@ -167,6 +169,11 @@ pub fn build(b: *std.Build) void {
         .ground = if (assets) |root| localGround(b, root, ground_images, reference) else standInGround(b, ground_images),
         .world = desktop_world,
         .web_world = web_world,
+        .use = std.mem.concat(b.allocator, bagel.Package, &.{
+            if (upscalers) &.{ @import("dlss").upscaler, @import("fsr").upscaler, @import("metalfx").upscaler } else &.{},
+            if (frames) &.{@import("dlss").frames} else &.{},
+        }) catch @panic("OOM"),
+        .clashes = .{ .rebuild = .first },
     });
 }
 
