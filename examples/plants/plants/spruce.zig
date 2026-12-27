@@ -44,7 +44,10 @@ pub fn Shoot(comptime needles: u32) type {
 }
 
 /// Metres; `load` is how far snow bends the boughs, 1 to the ground.
-const Shape = struct {
+pub const Shape = struct {
+    /// The materials of its boughs' wood and of its shoots.
+    bark: []const u8 = "bark",
+    shoot: []const u8 = "shoot",
     high: f32 = 15,
     /// The lowest boughs' length.
     wide: f32 = 3.1,
@@ -69,10 +72,15 @@ pub fn make(p: *plant.Plant) !void {
 pub fn grown(p: *plant.Plant, shape: Shape) !void {
     const small = shape.high / 15;
     const trunk = try p.grow(.{ .at = .{ 0, -0.3, 0 }, .long = shape.high, .thick = .{ 0.19 * small, 0.012 * @sqrt(small) }, .wander = 0.05, .pull = .{ 0, 0.5, 0 }, .steps = 24, .gnarl = 0.04, .foot = .{ .reach = 0.8, .high = 0.35 } });
-    try p.wood("bark", trunk);
+    try p.wood(shape.bark, trunk);
+    try crown(p, trunk, shape, 0.03);
+}
+
+/// The boughs of `trunk` from the share `from` of its height up.
+pub fn crown(p: *plant.Plant, trunk: plant.Axis, shape: Shape, from: f32) !void {
     // Over the last whorl stands the year's leader, 0.3 m or more.
     const top = @min(0.95, 1 - 0.3 / shape.high);
-    try needled(p, trunk, top);
+    try needled(p, shape.shoot, trunk, top);
     // Of the larger boughs so many are drawn, by length and none twice in a whorl, and placed again and again.
     const each = 5;
     const lengths = shape.kinds / each;
@@ -81,12 +89,12 @@ pub fn grown(p: *plant.Plant, shape: Shape) !void {
     const shortest = 0.25 * shape.wide;
     const step = std.math.pow(f32, 1.2 * shape.wide / shortest, 1 / @as(f32, @floatFromInt(@max(lengths, 1))));
     const small_too = shape.between > 0;
-    for (try p.along(trunk, .{ .count = if (small_too) 2 * shape.whorls - 1 else shape.whorls, .from = 0.03, .to = top, .each = each, .turn = 0.6 }), 0..) |b, i| {
+    for (try p.along(trunk, .{ .count = if (small_too) 2 * shape.whorls - 1 else shape.whorls, .from = from, .to = top, .each = each, .turn = 0.6 }), 0..) |b, i| {
         const low = 1 - b.t;
         const share = if (small_too and i / each % 2 == 1) shape.between else 1;
         const long = share * (shape.wide * std.math.pow(f32, top - b.t, 0.75) * (1.15 - 0.5 * b.t) * p.between(0.7, 1.1) + 0.06);
         if (p.random.float(f32) < 1.3 * shape.bare * @max(0, low - 0.4)) {
-            try dead(p, "bark", b, 0.7 * long, 0.004 + 0.004 * long);
+            try dead(p, shape.bark, b, 0.7 * long, 0.004 + 0.004 * long);
             continue;
         }
         const nth = @log(@max(long / shortest, 0.5)) / @log(step);
@@ -113,20 +121,20 @@ fn bough(p: *plant.Plant, b: Bough) anyerror!void {
     const lean = 1.05 + 0.75 * low;
     const load = shape.load * p.between(0.55, 1.15);
     const limb = try p.grow(.{ .way = .{ @sin(lean), @cos(lean), 0 }, .long = long, .thick = .{ 0.006 + 0.0075 * long, 0.003 }, .wander = 0.18, .pull = .{ 0, (0.25 + 0.55 * low) * (1 - load) - 1.1 * load, 0 }, .steps = 8 });
-    try p.wood("bark", limb);
+    try p.wood(shape.bark, limb);
     const from = 0.04 + shape.bare * low;
     const pairs: u32 = @intFromFloat(@max(3, long * (1 - from) / shape.twigs));
-    try needled(p, limb, from + 0.1);
+    try needled(p, shape.shoot, limb, from + 0.1);
     for (try p.along(limb, .{ .count = 2 * pairs, .from = from, .turn = std.math.pi, .start = 0 })) |t| {
         // They hang, the more the longer they are.
         const reach = @min(0.16 + 0.25 * shape.full * long * (1 - t.t), 0.75, 0.05 + 0.6 * long) * p.between(0.75, 1.15);
         const twig = try p.grow(.{ .at = t.at, .way = t.lean(0.95), .long = reach, .thick = .{ 0.0032, 0.0014 }, .pull = .{ 0, -0.7 * low, 0 }, .steps = 3 });
-        try p.wood("bark", twig);
-        try needled(p, twig, 0.1);
+        try p.wood(shape.bark, twig);
+        try needled(p, shape.shoot, twig, 0.1);
         const shoots: u32 = @intFromFloat(@max(2, reach / 0.043));
         for (try p.along(twig, .{ .count = shoots, .from = 0.12, .turn = 3.14, .start = 0, .stray = 0.5 })) |s| {
             const way = s.lean(if (s.t == 1) 0 else 0.75);
-            try p.leaf("shoot", s.at, way, plant.up + p.stray(0.3), p.between(0.13, 0.19));
+            try p.leaf(shape.shoot, s.at, way, plant.up + p.stray(0.3), p.between(0.13, 0.19));
         }
     }
 }
@@ -140,10 +148,10 @@ pub fn dead(p: *plant.Plant, bark: []const u8, b: plant.Place, long: f32, thick:
 }
 
 /// Needles on the wood itself, which keeps them for some years: shoots one behind the other from `from` on.
-fn needled(p: *plant.Plant, a: plant.Axis, from: f32) !void {
+fn needled(p: *plant.Plant, shoot: []const u8, a: plant.Axis, from: f32) !void {
     const count: u32 = @intFromFloat(@max(1, a.long() * (1 - from) / 0.14));
     for (0..count) |i| {
         const t = from + (1 - from) * @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(count));
-        try p.leaf("shoot", a.at(t), a.way(t), plant.up + p.stray(0.3), 0.16);
+        try p.leaf(shoot, a.at(t), a.way(t), plant.up + p.stray(0.3), 0.16);
     }
 }
