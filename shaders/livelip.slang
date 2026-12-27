@@ -32,16 +32,14 @@ static const float LIP_AGAIN = 3;
 static const float LIP_APART = 4;
 static const float LIP_ALONG = 26;
 
-/// How far the crest at `at` is in throwing its lip, in throws: it lands at 1.
-float lipPhase(Live live, float2 at) {
-    return fmod(live.shore.x / LIVE_THROW + LIP_APART * valueNoise(at / LIP_ALONG, 4096, 113), LIP_AGAIN);
+/// How far the crest at `at` is in throwing its lip, in throws: it lands at 1. Where the sea throws white water a crest throws once,
+/// by its own age, `curl` throws since it began to break; elsewhere it throws again and again.
+float lipPhase<let LONG : bool>(Live live, float2 at, float curl) {
+    return LONG ? curl : fmod(live.shore.x / LIVE_THROW + LIP_APART * valueNoise(at / LIP_ALONG, 4096, 113), LIP_AGAIN);
 }
 
-/// How far a crest whose throws stand at `phase` has gone over into a roll that tumbles before it, 0 to 1: once its lip has
-/// landed, and for good after its first throws, `curl` of them since it began to break.
-float rolledOver(float phase, float curl) {
-    return max(smoothstep(0.8, 1.3, phase), smoothstep(LIP_AGAIN - 1, LIP_AGAIN, curl));
-}
+/// How far a crest that threw once, `curl` throws ago, has gone over into a roll that tumbles before it, 0 to 1.
+float rolledOver(float curl) { return smoothstep(0.8, 1.3, curl); }
 
 /// The face `t` of the way from the crest, metres ahead of it and up, of a wave `high` that thrown for `phase` of its
 /// throw, with its foot `wide` metres ahead. It begins as the slope it was and only goes forward, or a
@@ -114,13 +112,14 @@ Lip lipAt<let LONG : bool>(Live live, Texture2D<float4> shape, Texture2D<float4>
     float2 at = xz - landward * from;
     curl = way.SampleLevel(linear, liveUv(live, at - landward * 0.12), 0).a;
     float broken = smoothstep(0.02, 0.6, curl);
-    if (LONG) broken *= 1 - smoothstep(LIP_AGAIN - 1, LIP_AGAIN, curl);
     // It falls the way its face looks. Where two crests run together that is along the wave, and nothing is thrown.
     float2 fall = -shape.SampleLevel(linear, liveUv(live, at + landward * (0.5 * wide)), 0).gb;
     broken *= smoothstep(0.7, 0.9, dot(fall, landward) / max(length(fall), 1e-4));
-    curl = lipPhase(live, at);
+    curl = lipPhase<LONG>(live, at, curl);
     // The edge grows ragged as it goes; the throw itself starts evenly.
     float ragged = 0.3 * (valueNoise(at / 0.7, 4096, 111) - 0.5) + 0.12 * (valueNoise(at / 0.25, 4096, 112) - 0.5);
+    // Surface tension keeps a low one whole: torn, its face would stand in ribs.
+    if (LONG) ragged *= smoothstep(0.25, 0.6, high);
     float phase = saturate(curl + ragged * smoothstep(0.3, 0.9, curl));
     float2 p = lipCurve(t, phase, high, wide);
     float2 d = lipCurve(min(t + 0.02, 1), phase, high, wide) - lipCurve(max(t - 0.02, 0), phase, high, wide);

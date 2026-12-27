@@ -70,13 +70,12 @@ void cs_spray(uint3 id : SV_DispatchThreadID) {
         float drop = here - bed[before] - cells[before].h;
         float2 at = live.corner + (float2(cell) + float2(random(seed), random(seed))) * live.cell;
         // Most of it where the lip has just landed. It comes in bursts, each a throw of its own.
-        float phase = lipPhase(live, at);
+        float phase = lipPhase<THROWN>(live, at, w.curl);
         float lands = smoothstep(0.7, 1, phase) * (1 - smoothstep(1.2, 2, phase));
         float burst = smoothstep(0.4, 0.85, valueNoise(at / 0.45 + t * 1.7, 4096, 131));
         float chance = 5 * smoothstep(0.05, 0.25, drop) * w.air * smoothstep(0.4, 1.2, fast) * lerp(0.05, 1, lands) * burst;
-        // White water has its own drops (shaders/surfparcel.slang): this is the finer spray that the lip knocks out where it lands,
-        // while the crest still throws one.
-        if (THROWN) chance *= lands * smoothstep(0.3, 0.7, w.air) * (1 - smoothstep(LIP_AGAIN - 1, LIP_AGAIN, w.curl));
+        // White water has its own drops (shaders/surfparcel.slang): this is the finer spray that the lip knocks out where it lands.
+        if (THROWN) chance *= lands * smoothstep(0.3, 0.7, w.air);
         if (random(seed) >= chance) continue;
         float ahead = lands * random(seed);
         // About as fast as the wave, a few much faster, and a third of the way from upright to forward (Erinin et al. 2023,
