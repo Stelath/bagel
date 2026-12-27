@@ -82,7 +82,7 @@ float4 besides(float3 shift) {
 /// follows it best has a^2 / (1 - a) = 0.05 (Kalman 1960). Plants under `SLOW` are not followed and count as standing. Below
 /// `SWAY_FULL` output pixels a frame the detail changes less too, and the weight falls with it, or crowns in light wind shimmer.
 static const float SWAY_BLEND = 0.2;
-static const float SWAY_FULL = 0.1;
+static const float SWAY_FULL = 0.2;
 /// Output pixels a frame up to which the fastest point of a plant may go without its history following it.
 static const float SLOW = 0.6;
 Texture2D<float4> scene; // this frame, linear scene-referred light
