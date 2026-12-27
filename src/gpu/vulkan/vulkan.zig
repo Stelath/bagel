@@ -257,6 +257,8 @@ const FrameSlot = struct {
     timed: bool = false,
     /// Passes of its frame begun while they were timed.
     timed_passes: u32 = 0,
+    /// Buffers let go of while its frame was recorded, each after its memory: they go once that frame is done.
+    retired: std.ArrayList(Owned) = .empty,
 };
 
 const PendingCopy = struct {
@@ -576,6 +578,8 @@ pub const Device = struct {
         self.owned.deinit(gpa);
         sdl.SDL_DestroySemaphore(self.compiling);
         for (&self.slots) |*slot| {
+            while (slot.retired.pop()) |obj| destroy(dev, obj);
+            slot.retired.deinit(gpa);
             fns.vkDestroyBuffer(dev, slot.staging.buffer, null);
             fns.vkFreeMemory(dev, slot.staging.memory, null);
             fns.vkDestroyFence(dev, slot.frame_done, null);
@@ -833,9 +837,15 @@ pub const Device = struct {
         self.flushPendingSync();
         self.waitAll();
         for (self.owned.items, 0..) |obj, i| if (obj == .buffer and obj.buffer == buffer.handle) {
-            destroy(self.device, self.owned.orderedRemove(i));
             // `createBuffer` put its memory just before it.
-            destroy(self.device, self.owned.orderedRemove(i - 1));
+            const gone = [2]Owned{ self.owned.orderedRemove(i - 1), self.owned.orderedRemove(i - 1) };
+            // The frame being recorded begins with the copies of what was written before it, and this may be where they go.
+            if (self.active_cmd != null) {
+                self.slots[self.slot_index].retired.appendSlice(gpa, &gone) catch std.log.err("vulkan: out of memory, a buffer is never freed", .{});
+                return;
+            }
+            destroy(self.device, gone[1]);
+            destroy(self.device, gone[0]);
             return;
         };
     }
@@ -1236,6 +1246,7 @@ pub const Device = struct {
             }
             slot.timed = false;
         }
+        while (slot.retired.pop()) |obj| destroy(dev, obj);
         slot.staging_head = 0;
         self.slot_ready = true;
     }
