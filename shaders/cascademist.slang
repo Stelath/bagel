@@ -85,9 +85,7 @@ float spray(float3 p,float3 drift,out float3 shot) {
     float wisps=held.y<0.01 ? 0 : 0.45*held.y*saturate(2.8*billow(q*float3(1,0.35,1)/21)-0.75);
     // Where the air is left to itself: what the grid holds.
     float loose=b.clear.w, plain=3.4*held.x, size=(b.rim.w-b.pool.x)/54;
-#ifdef SHOTS
     if(loose>0) shot=shotUp(p,size);
-#endif
     if(loose>0 && (plain>0.003 || shot.x>0)) {
         float2 off=p.xz-b.rim.xy;
         float n=billows(p,air.SampleLevel(linearClamp,uv,0).xyz,size);
@@ -100,15 +98,14 @@ float spray(float3 p,float3 drift,out float3 shot) {
         // Haze hangs low down, close to where the water lands: farther out it would fill the gaps between the bulges, and higher up the
         // falling water draws clear air along with it.
         float haze=min(old,0.3*(1-smoothstep(4,8,foot))*(1-smoothstep(0.25,0.55,(p.y-b.pool.x)/(54*size))));
-#ifdef GOES
         if(fresh>0) n=thrown(p,foot,size);
-#endif
         // What is shot up is one body with the bank, and has one face with it: only its billows are its own.
         float bank=within(plain), share=shot.x/max(shot.x+bank,0.001), body=1-(1-bank)*(1-shot.x);
         n=lerp(n,shot.y,share);
         fresh=max(fresh,share);
         plain=-log(max(1-body,0.01))/1.5;
-        plain=lerp(old,max(haze,smoothstep(0,lerp(0.3,0.1,smoothstep(1,6,plain)),body-(1-n))*6*plain*smoothstep(0.1,0.5,body)),fresh);
+        // Thin spray has no face: cut into billows it would hang there in single puffs.
+        plain=lerp(old,max(haze,smoothstep(0,lerp(0.3,0.1,smoothstep(1,6,plain)),body-(1-n))*6*plain*smoothstep(0.35,0.75,body)),fresh);
     }
     plain+=wisps;
     if(loose==1) return plain;

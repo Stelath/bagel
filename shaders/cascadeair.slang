@@ -118,6 +118,19 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
             if(strong>0.2) state.y=lerp(state.y,14*quick*strong,foot);
             state.xz=lerp(state.xz,quick*throws,foot);
             state.w=max(lerp(state.w,0.06+3*strong*strong,foot),state.w);
+            // What is shot up there takes the air along, out over the pool, and leaves a little of its water in it: the rest falls back.
+            if(h<42*size && d>-6*size && d<42*size && wall>0) {
+                int at=int(alongRim(b,offset)*b.weft_was.z);
+                [loop] for(int i=max(at-2,0)*int(ALIVE);i<(min(at+2,int(b.weft_was.z)-1)+1)*int(ALIVE);i++) {
+                    Shot s=shots[i];
+                    if(s.thick<=0 || s.since>1.2) continue;
+                    float3 x=p-s.head, stem=s.root-s.head;
+                    float low=saturate(dot(x,stem)/max(dot(stem,stem),0.001)), deep=s.wide*lerp(1,0.5,low)-length(x-low*stem);
+                    float has=wall*smoothstep(-0.5*b.grid.z,0.5*b.grid.z,deep), takes=has*(1-exp(-15*dt));
+                    state.xz-=dir*takes*(quick*lerp(12,5,s.young)+dot(state.xz,dir));
+                    state.w=max(state.w,0.12*has*s.thick);
+                }
+            }
             // Heavy with drops it stays low, until they have fallen out.
             state.y-=loose*dt*clamp(state.w-0.5,0,3);
             // The wind has what stands over the rim. Drops fall out within seconds, and what is fine enough stays for a minute, so that the

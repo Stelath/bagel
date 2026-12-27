@@ -62,16 +62,17 @@ pub const Settings = struct {
         const sweep = std.math.degreesToRadians(c.sweep);
         const many: u32 = @intFromFloat(std.math.clamp(@round(sweep * c.radius / (8 * size)), 1, stretches));
         const lands = c.speed * @sqrt(2 * (c.crest - level) / 9.81);
-        const now = seconds / (pause * quick);
         var all: [stretches * alive]Shot = @splat(.{});
         for (0..many) |i| {
             const own = all[i * alive ..][0..alive];
+            // Each keeps its own time, or all of the rim would pause at once.
+            const now = seconds / (pause * quick) + chance(@intCast(i), 0, 9);
             for (0..2) |back| {
                 const turn = @floor(now) - @as(f64, @floatFromInt(back));
                 if (turn < 0) continue;
                 const n: u32 = @intFromFloat(@mod(turn, 1 << 24));
                 const place: u32 = @intCast(i);
-                const begun: f32 = @as(f32, @floatCast(now - turn)) * pause - chance(place, n, 1) * pause;
+                const begun: f32 = @as(f32, @floatCast(now - turn)) * pause - chance(place, n, 1) * (pause - 0.6); // so that its last is gone when two more turns are over
                 // Some places throw once more, a little less hard.
                 for (0..if (chance(place, n, 2) < 0.35) @as(u32, 2) else 1) |more| {
                     const key = 16 * @as(u32, @intCast(more));
@@ -179,6 +180,7 @@ pub const Shot = extern struct {
 const chance = @import("../audio/air.zig").hash;
 
 test "what a fall shoots up begins at its foot, rises without a jump, stays below its lip and keeps no beat" {
+    try @import("shared.zig").expectMirrored("cascade.slang", .{.{ "ALIVE", alive }});
     var c: Settings = .{ .centre = .{ 0, 0 }, .crest = 54, .radius = 130, .speed = 2, .flow = 2.6 };
     var last = c.shots(0, 100)[0];
     var births: [8]u32 = @splat(0);
@@ -198,6 +200,12 @@ test "what a fall shoots up begins at its foot, rises without a jump, stays belo
                 continue;
             };
             try std.testing.expect(@abs(s.head[1] - before.head[1]) < 33.0 / 120.0);
+        };
+        // Nor does one go while it can be seen.
+        for (last) |l| if (l.thick > 0.05) {
+            try std.testing.expect(for (now) |s| {
+                if (l.seed == s.seed and s.thick > 0) break true;
+            } else false);
         };
         last = now;
     }
