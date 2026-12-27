@@ -6,6 +6,7 @@
 import shared;
 import sky;
 import cascade;
+import parcels;
 ConstantBuffer<View> view;
 ConstantBuffer<Basin> b;
 Texture3D<float4> liquid;
@@ -287,7 +288,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
             if(all(dims>0) && all(dims<1)) shade+=0.06*light.SampleLevel(linearClamp,dims,0).y;
             // The more aslant it comes to the whole sheet, the less of it there is for a metre of that.
             float slanting=smoothstep(0.1,0.5,dot(normalize(out_+float3(slant,0,0)),sun));
-            sunny=sunlight*reached*(lerp(0.4,1,slanting)*0.24*facing*exp(-shade)+slanting*(0.12*exp(-0.22*shade)+0.075*exp(-0.04*shade)));
+            sunny=sunlight*reached*(lerp(0.4,1,slanting)*0.24*facing*exp(-shade)+slanting*thrownOn(shade,0));
 #endif
             // The open sky is on its pool's side only.
             float open=exp(-1.1*dense(q+float3(0,-0.5,0.7),other)-1.3*dense(q+float3(0,-1,2),other)-dense(q+float3(0,-1.5,4.5),other));

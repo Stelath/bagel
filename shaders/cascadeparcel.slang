@@ -3,6 +3,7 @@
 // that strands and lumps of all sizes form, merge and part. Alone, the air slows them, and they trail behind as a veil.
 import shared;
 import cascade;
+import parcels;
 ConstantBuffer<Basin> b;
 RWStructuredBuffer<Parcel> parcels; // at: in the jet's metres, and how much water, cubic metres; velocity, and seconds since the lip
 Texture3D<float4> veer; // the last frame's velocity, and how much of a cell is water, in cells twice as large
@@ -79,17 +80,13 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         float meet=-(right.x-left.x)/(2*size.x)-(inner.z-outer.z)/(2*size.z);
         // Not at once, or what left the lip in one frame would part from what left in the next.
         float sets=smoothstep(0.03,0.25,p.velocity.w);
-        if(there.w>1e-5) v=lerp(there.xyz,v,exp(-sets*dt*(60*there.w+4*max(0,meet))));
-        // Draws towards the thicker water, and keeps off where there is no more room.
         // Along the fall it is drawn out faster than it could draw together.
-        float3 pull=float3(1,0,0.6)*slope/(there.w+0.01);
-        v+=sets*dt*(there.w>0.35 ? -8 : 1.2)*pull/(1+0.4*length(pull));
+        v=among(v,there,float3(1,0,0.6)*slope,meet,sets,dt);
         // The air goes along with the sheet at some way of its speed; what is alone in it is held back.
-        float3 past=v-0.5*float3(0,9.81*p.velocity.w,b.pool.y);
-        float alone=sets/(1+there.w/0.025);
-        loose=alone*alone;
-        v-=past*min(0.5,dt*alone*9.81*length(past)/64);
-        v+=dt*5*alone*eddy(noise,wrap,float3(q.x,q.y-5*b.pool.z,q.z)*0.9).xyz;
+        float flies=alone(there,sets);
+        loose=flies*flies;
+        v-=dragged(v-0.5*float3(0,9.81*p.velocity.w,b.pool.y),flies,dt);
+        v+=dt*5*flies*eddy(noise,wrap,float3(q.x,q.y-5*b.pool.z,q.z)*0.9).xyz;
         q+=dt*v;
         q.y+=4.905*dt*dt;
         v.y+=9.81*dt;
