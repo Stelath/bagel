@@ -4,6 +4,10 @@
 const std = @import("std");
 const plant = @import("plant");
 const material = @import("material");
+const hills = @import("gale_hill.zig");
+const hill = hills.hill;
+const wood_from = hills.wood_from;
+const wood_to = hills.wood_to;
 const V = plant.V;
 const smooth = material.smooth;
 const mix = material.mix;
@@ -32,7 +36,7 @@ pub fn make(p: *plant.Plant) !void {
         },
         2 => {
             try slope(p, "meadow", 90, wood_from, 90, 60);
-            try slope(p, "wood", wood_from, 1150, 380, 330);
+            try slope(p, "wood", wood_from, wood_to, 60, 60);
         },
         3 => try house(p),
         else => {
@@ -44,8 +48,6 @@ pub fn make(p: *plant.Plant) !void {
         },
     }
 }
-
-const wood_from = 420;
 
 /// Its long side is square to the view: a white gable to the left of a front under the roof, an annex behind.
 fn house(p: *plant.Plant) !void {
@@ -121,52 +123,19 @@ fn box(p: *plant.Plant, name: []const u8, lo: V, hi: V) !void {
     try flat(p, name, lo + y + z, x, -z);
 }
 
-/// Metres above the lawn, `far` off and to the side by `aside` of that.
-fn hill(aside: f32, far: f32) f32 {
-    const meadow = 41 * std.math.pow(f32, @max(far - 90, 0) / (wood_from - 90), 1.3);
-    if (far <= wood_from) return meadow;
-    // The skyline, by how steeply one looks up to it.
-    const top = 1130 * (0.158 + 0.12 * smooth(-0.32, -0.1, aside) - 0.075 * smooth(0.14, 0.36, aside));
-    const q = @min((far - wood_from) / 710, 1);
-    return 41 + (top - 41) * (1 - std.math.pow(f32, 1 - q, 1.35)) + 14 * @sin(9 * aside + 0.011 * far) * q * (1 - q);
-}
-
-/// Crowns side by side, each a round top.
-fn crowns(x: f32, z: f32) f32 {
-    const wide = 9;
-    var most: f32 = 0;
-    const west = @floor(x / wide);
-    const north = @floor(z / wide);
-    for (0..9) |k| {
-        const i = west + @as(f32, @floatFromInt(k % 3)) - 1;
-        const j = north + @as(f32, @floatFromInt(k / 3)) - 1;
-        const r = [3]f32{ chance(i, j, 1), chance(i, j, 2), chance(i, j, 3) };
-        const d = std.math.hypot(x - wide * (i + r[0]), z - wide * (j + r[1])) / (wide * (0.55 + 0.3 * r[2]));
-        most = @max(most, (5 + 6 * r[2]) * @sqrt(@max(1 - d * d, 0)));
-    }
-    return most;
-}
-
-fn chance(i: f32, j: f32, k: f32) f32 {
-    const s = 43758.547 * @sin(12.9898 * i + 78.233 * j + 37.719 * k);
-    return s - @floor(s);
-}
-
 fn slope(p: *plant.Plant, name: []const u8, near: f32, far: f32, across: u32, deep: u32) !void {
     const Lie = struct {
-        fn at(aside: f32, z: f32, woods: bool) V {
-            const x = aside * z;
-            return .{ x, hill(aside, z) + if (woods) crowns(x, z) * smooth(wood_from, wood_from + 6, z) else 0, -z };
+        fn at(aside: f32, z: f32) V {
+            return .{ aside * z, hill(aside, z), -z };
         }
     };
-    const woods = std.mem.eql(u8, name, "wood");
     const first: u32 = @intCast(p.mesh.positions.items.len);
     for (0..deep + 1) |j| for (0..across + 1) |i| {
         const z = near + (far - near) * @as(f32, @floatFromInt(j)) / @as(f32, @floatFromInt(deep));
         const aside = -0.42 + 0.84 * @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(across));
         const e = 0.8;
-        const n = plant.cross(Lie.at(aside + e / z, z, woods) - Lie.at(aside - e / z, z, woods), Lie.at(aside, z + e, woods) - Lie.at(aside, z - e, woods));
-        const at = Lie.at(aside, z, woods);
+        const n = plant.cross(Lie.at(aside + e / z, z) - Lie.at(aside - e / z, z), Lie.at(aside, z + e) - Lie.at(aside, z - e));
+        const at = Lie.at(aside, z);
         _ = try p.mesh.vertex(at, n, .{ at[0] / 60, at[2] / 60 });
     };
     for (0..deep) |j| for (0..across) |i| try p.mesh.cell(name, first, across, @intCast(i), @intCast(j));
