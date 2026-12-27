@@ -162,6 +162,7 @@ pub fn build(b: *std.Build) void {
     tests.addImport("baked", baked);
     tests.addImport("world_format", worldFormat(b, b));
     tests.addImport("light", lightModule(b, b));
+    tests.addAnonymousImport("wave", .{ .root_source_file = breakingWave(b, b) });
     const meshoptimizer_lib = meshoptimizer(b, b); // before the loop, so both packages are fetched in one pass
     const engine_parts = partsModule(b, &.{}, .{}, .{ .wide_lens = true, .plumes = true });
     // The shared-struct test compares Zig layouts with slangc's reflection for every format.

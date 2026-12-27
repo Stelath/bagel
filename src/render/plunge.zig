@@ -178,8 +178,7 @@ test "shaders repeat these constants" {
 }
 
 test "the wave is as high, and its lip of the water, that is said before it is made" {
-    const table = try breaker.Table.make(std.testing.allocator, shape);
-    defer std.testing.allocator.destroy(table);
+    const table = std.mem.bytesToValue(breaker.Table, @embedFile("wave"));
     try std.testing.expectApproxEqRel(standing, table.high, 0.02);
     try std.testing.expectApproxEqRel(rolls, breaker.apart * @sqrt(std.math.tanh(shape.depth)), 1e-3);
     var tip = table.points[@round(table.landed)][0];
