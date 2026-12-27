@@ -1844,6 +1844,10 @@ pub const Renderer = struct {
             defer mverts_cpu.deinit(allocator);
             var mtris_cpu: std.ArrayList(u32) = .empty;
             defer mtris_cpu.deinit(allocator);
+            // The meshlet each vertex was last put into, and where in it.
+            const found = try allocator.alloc(struct { meshlet: usize, at: u8 }, totals[0]);
+            defer allocator.free(found);
+            @memset(found, .{ .meshlet = std.math.maxInt(usize), .at = 0 });
             var all_fit = true;
             var vbase: u32 = 0;
             // By their first index: a part's are the same at each of its places.
@@ -1865,17 +1869,16 @@ pub const Renderer = struct {
                         var local_tri: [3]u32 = undefined;
                         for (0..3) |k| {
                             const gv = m.indices[cl.index_offset + t * 3 + k] + vbase;
-                            const loc: u32 = find: {
-                                for (local_verts[0..v_count], 0..) |lv, idx| if (lv == gv) break :find @intCast(idx);
+                            if (found[gv].meshlet != meshlets_cpu.items.len) {
                                 if (v_count == 256) {
                                     all_fit = false;
                                     break :outer;
                                 }
+                                found[gv] = .{ .meshlet = meshlets_cpu.items.len, .at = @intCast(v_count) };
                                 local_verts[v_count] = gv;
                                 v_count += 1;
-                                break :find v_count - 1;
-                            };
-                            local_tri[k] = loc;
+                            }
+                            local_tri[k] = found[gv].at;
                         }
                         try mtris_cpu.append(allocator, local_tri[0] | (local_tri[1] << 8) | (local_tri[2] << 16));
                     }
