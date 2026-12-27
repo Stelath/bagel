@@ -217,6 +217,8 @@ const Reader = struct {
     /// Images as the bake's textures, once for each use, which picks how the bake stores them.
     textures: std.ArrayList(bake.Texture) = .empty,
     texture_of: std.AutoHashMapUnmanaged(struct { u32, TextureUse }, u32) = .empty,
+    /// The first of each made folder's three textures.
+    made_of: std.StringHashMapUnmanaged(u32) = .empty,
     /// The bake's materials, read when a primitive first uses them, so unused ones and their textures are left out.
     materials: std.ArrayList(baked.Material) = .empty,
     /// For each of the bake's materials: its name, and the texture coordinates its textures read.
@@ -303,9 +305,12 @@ const Reader = struct {
         bare.pbrMetallicRoughness.metallicRoughnessTexture = null;
         var out = try r.material(bare, name);
         out.roughness_factor = 1;
+        const first = try r.made_of.getOrPut(r.arena, folder);
+        if (!first.found_existing) first.value_ptr.* = @intCast(r.textures.items.len);
         for ([_]*u32{ &out.base_color_texture, &out.normal_texture, &out.metallic_roughness_texture }, [_][]const u8{ "color", "normal", "roughness" }, 0..) |index, file, i| {
+            index.* = first.value_ptr.* + @as(u32, @intCast(i));
+            if (first.found_existing) continue;
             const bytes = try r.readFile(try std.fmt.allocPrint(r.arena, "{s}/{s}.png", .{ folder, file }));
-            index.* = @intCast(r.textures.items.len);
             try r.textures.append(r.arena, .{ .image = try decodeImage(r.arena, bytes), .srgb = i == 0 });
         }
         if (out.alpha_cutoff == 0 and !allOpaque(r.textureImage(out.base_color_texture))) out.alpha_cutoff = 0.5;
@@ -1320,4 +1325,12 @@ test "textures from code take the place of a material's own, which are not read"
     // From a folder that has one for each, by name.
     try testing.expectError(error.FileNotFound, load(gpa, io, tmp.dir, "t.gltf", .{ .made_in = "all" }, &detail));
     try testing.expectEqualStrings("all/wood/color.png", detail);
+    // Two materials of one folder share its textures.
+    try writeTriangle(gpa, tmp.dir, "none", "\"scenes\": [{\"nodes\": [0]}], \"nodes\": [{\"mesh\": 0}], " ++
+        "\"meshes\": [{\"primitives\": [" ++ textured_triangle ++ ", \"material\": 0}, " ++ textured_triangle ++ ", \"material\": 1}]}], " ++
+        \\"materials": [{"name": "near"}, {"name": "far"}]
+    );
+    const shared = try load(gpa, io, tmp.dir, "t.gltf", .{ .made = &.{ .{ .material = "near", .folder = "bark" }, .{ .material = "far", .folder = "bark" } } }, &detail);
+    try testing.expectEqual(@as(usize, 3), shared.input.textures.len);
+    try testing.expectEqual(shared.input.materials[0], shared.input.materials[1]);
 }
