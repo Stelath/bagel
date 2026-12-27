@@ -58,10 +58,15 @@ pub const Axis = struct {
     /// A trunk's foot, spread over the ground on ridges that go down into its roots.
     pub const Foot = struct {
         roots: f32 = 6,
-        /// How much further out than the trunk the ridges reach at the ground, in its radii.
-        reach: f32 = 1.3,
-        /// Metres up by which most of it is gone.
-        high: f32 = 0.45,
+        /// How much further out than the trunk the ridges reach at the ground, in its radii. No two trees have as much of it.
+        reach: f32 = 0.9,
+        /// How far up most of it is gone, in the trunk's widths.
+        high: f32 = 0.7,
+
+        /// `y` metres up `a`, 1 where most of it is gone; it goes no further down than a little under the ground.
+        fn up(f: Foot, a: Axis, y: f32) f32 {
+            return @max(y / (2 * a.radii[0] * f.high), -0.4);
+        }
     };
 
     /// The place `t`, 0 at the foot to 1 at the tip, on a smooth curve through the points.
@@ -108,12 +113,12 @@ pub const Axis = struct {
             r *= 1 + a.gnarl * (0.5 * @sin(1.1 * q[0] + 0.5 * q[1] + 0.8 * @sin(0.9 * q[2])) + 0.5 * @sin(1.3 * q[2] - 0.6 * q[1] + 0.7 * @sin(1.2 * q[0])) + 0.35 * @sin(2.3 * q[0] - 1.9 * q[2] + 0.35 * q[1]));
         }
         if (a.foot) |f| {
-            const y = @max(p[1], -0.4 * f.high);
+            const y = f.up(a, p[1]);
             const round = std.math.atan2(n[2], n[0]);
-            // No two ridges alike: their angles are pulled about, and each has its own reach.
-            const wave = f.roots * (round + 0.35 * @sin(round + a.phase[0]) + 0.16 * @sin(2 * round + a.phase[1])) + 0.5 * p[1] / f.high;
-            const ridge = std.math.pow(f32, 0.5 + 0.5 * @cos(wave), 1.6) * (0.75 + 0.35 * @sin(round * 2 + a.phase[2]));
-            r += a.radii[0] * f.reach * (0.22 * @exp(-1.2 * y / f.high) + 0.78 * ridge * @exp(-2.4 * y / f.high));
+            // No two ridges alike: their angles are pulled about, and one or two on a side lead.
+            const wave = f.roots * (round + 0.35 * @sin(round + a.phase[0]) + 0.16 * @sin(2 * round + a.phase[1])) + 0.5 * y;
+            const ridge = std.math.pow(f32, 0.5 + 0.5 * @cos(wave), 1.6) * @max(0.5 + 0.45 * @sin(round + a.phase[2]) + 0.3 * @sin(2 * round + a.phase[0]), 0);
+            r += a.radii[0] * f.reach * (1 + 0.3 * @sin(2.3 * a.phase[1])) * (0.22 * @exp(-1.2 * y) + 0.78 * ridge * @exp(-2.4 * y));
         }
         return r;
     }
@@ -597,7 +602,7 @@ pub const Plant = struct {
     }
 
     fn sidesFor(a: Axis, t: f32, rough: bool, skin: Skin) u32 {
-        const r = a.thick(t) * if (a.foot) |f| 1 + 0.5 * f.reach * @exp(-1.5 * a.at(t)[1] / f.high) else 1;
+        const r = a.thick(t) * if (a.foot) |f| 1 + 0.5 * f.reach * @exp(-1.5 * f.up(a, a.at(t)[1])) else 1;
         const smoothly = std.math.pi / std.math.acos(1 - @min((0.0007 + 0.02 * r) / r, 0.5));
         const wanted: u32 = @intFromFloat(@ceil(if (rough and r > 2 * skin.cell) @max(std.math.tau * r / cellAt(a, t, skin), smoothly) else smoothly));
         // Even as far as it is likely to be halved.
@@ -873,4 +878,34 @@ test "what grows over a stone stands on it, apart, and where it faces up" {
         try std.testing.expect(a.way[1] >= 0.5 and @abs(dot(a.way, a.out)) < 1e-4);
         for (places[0..i]) |b| try std.testing.expect(length(a.at - b.at) >= 0.05);
     }
+}
+
+test "a trunk's foot is half as wide again as the trunk, thick or thin, and one side of it leads" {
+    var random: std.Random.DefaultPrng = .init(1);
+    var p: Plant = .{ .gpa = std.testing.allocator, .random = random.random(), .mesh = .{ .gpa = std.testing.allocator } };
+    var mean: [2]f32 = @splat(0);
+    var uneven: f32 = 0;
+    for (0..40) |k| {
+        const r: f32 = if (k % 2 == 0) 0.4 else 0.05;
+        var points = [_]V{ @splat(0), .{ 0, 8, 0 } };
+        var radii: [2]f32 = @splat(r);
+        const a: Axis = .{ .points = &points, .radii = &radii, .foot = .{}, .phase = p.stray(3) };
+        for (&mean, [2]f32{ 0, 2 * r }, 0..) |*m, y, high| {
+            // Its two sides as one sees them from somewhere.
+            var side: [2]f32 = @splat(0);
+            for (0..256) |i| {
+                const n = Plant.side(i, 256, .{ 1, 0, 0 }, up);
+                const out = n[0] * a.reach(y / 8, n) / r;
+                side[0] = @max(side[0], out);
+                side[1] = @max(side[1], -out);
+            }
+            const wide = 0.5 * (side[0] + side[1]);
+            try std.testing.expect(wide > 1 and wide < if (high == 0) @as(f32, 2.1) else 1.1);
+            m.* += wide / 40;
+            if (high == 0) uneven += @abs(side[0] - side[1]) / 40;
+        }
+    }
+    // Photographs of eight trunks: 1.2 to 1.7, 1.5 in the middle, and 1.01 to 1.05 one width up.
+    try std.testing.expectApproxEqAbs(1.5, mean[0], 0.1);
+    try std.testing.expect(mean[1] < 1.06 and uneven > 0.15);
 }

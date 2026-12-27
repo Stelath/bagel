@@ -44,7 +44,7 @@ const bare = 0.44;
 pub fn make(p: *plant.Plant) !void {
     const high = 19 * std.math.pow(f32, p.age, 0.6);
     const r = 0.14 * std.math.pow(f32, p.age, 1.5);
-    const trunk = try p.grow(.{ .at = .{ 0, -0.3, 0 }, .way = plant.up + p.stray(0.025), .long = high, .thick = .{ r, 0.01 }, .wander = 0.05, .pull = .{ 0, 0.4, 0 }, .steps = 18, .gnarl = 0.05, .foot = .{ .roots = 5, .reach = 1, .high = 2 * r + 0.08 } });
+    const trunk = try p.grow(.{ .at = .{ 0, -0.3, 0 }, .way = plant.up + p.stray(0.025), .long = high, .thick = .{ r, 0.01 }, .wander = 0.05, .pull = .{ 0, 0.4, 0 }, .steps = 18, .gnarl = 0.05, .foot = .{ .roots = 5 } });
     try p.wood("bark", trunk);
     for (try p.along(trunk, .{ .count = @intFromFloat(bare * high / 0.42), .from = 1 / high, .to = bare, .each = 5, .turn = 0.6 })) |b| {
         if (p.random.float(f32) < 0.35) continue;

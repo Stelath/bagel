@@ -48,7 +48,7 @@ pub fn make(p: *plant.Plant) !void {
     const high = 3 * p.age;
     // The stool they all come out of, a low knob of old wood.
     const old = @sqrt(@min(p.age, 1));
-    try p.wood("bark", try p.grow(.{ .at = .{ 0, -0.2, 0 }, .long = 0.2 + 0.05 * old, .thick = .{ 0.13 * old, 0.06 * old }, .wander = 0.1, .steps = 4, .gnarl = 0.3, .foot = .{ .roots = 5, .reach = 1, .high = 0.15 } }));
+    try p.wood("bark", try p.grow(.{ .at = .{ 0, -0.2, 0 }, .long = 0.2 + 0.05 * old, .thick = .{ 0.13 * old, 0.06 * old }, .wander = 0.1, .steps = 4, .gnarl = 0.3, .foot = .{ .roots = 5, .reach = 1, .high = 0.55 } }));
     for (0..stems) |i| {
         const outward = @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(stems));
         const turn = plant.golden * @as(f32, @floatFromInt(i));
@@ -56,7 +56,7 @@ pub fn make(p: *plant.Plant) !void {
         const lean = 0.05 + 0.5 * @sqrt(outward) + p.between(-0.05, 0.05);
         // From wands to poles.
         const stout = 0.55 + 1.1 * p.random.float(f32) * p.random.float(f32) + 0.25 * (1 - outward);
-        const stem = try p.grow(.{ .at = out * plant.splat(old * (0.02 + 0.09 * outward)) - plant.V{ 0, 0.08, 0 }, .way = plant.up + out * plant.splat(@tan(lean)), .long = high * (1 - 0.35 * outward) * @min(0.55 + 0.45 * stout, 1.05), .thick = .{ 0.0062 * high * stout, 0.0024 }, .wander = 0.2, .steps = 9, .foot = .{ .roots = 3, .reach = 0.9, .high = 0.12 } });
+        const stem = try p.grow(.{ .at = out * plant.splat(old * (0.02 + 0.09 * outward)) - plant.V{ 0, 0.08, 0 }, .way = plant.up + out * plant.splat(@tan(lean)), .long = high * (1 - 0.35 * outward) * @min(0.55 + 0.45 * stout, 1.05), .thick = .{ 0.0062 * high * stout, 0.0024 }, .wander = 0.2, .steps = 9, .foot = .{ .roots = 3, .high = 3 } });
         try p.wood("bark", stem);
         for (try p.along(stem, .{ .count = 14, .from = 0.24 - 0.16 * outward })) |b| {
             const branch = try p.grow(.{ .at = b.at, .way = b.lean(if (b.t > 0.99) 0 else 0.8), .long = p.between(0.35, 0.8) * (0.75 + 0.35 * b.t) * @sqrt(p.age), .thick = .{ @min(0.004, 0.8 * b.thick), 0.0018 }, .wander = 0.35, .pull = .{ 0, 0.2, 0 }, .steps = 5 });
