@@ -20,6 +20,7 @@ constant float FLUTTER = 0.03f;
 constant float TWIG = 0.3f;
 constant float UNREST = 0.3f;
 constant float BOUGH_UNREST = 0.1f;
+constant float LIMB_SWAY = 0.8f;
 constant float BOB_MOST = 1.5f;
 constant float LIMP = 30.0f;
 constant float4 LIMB_LONG = float4(0.6, 1.5, 3, 6);
@@ -93,6 +94,7 @@ static inline float3 wandering(Wind w, float cycles, uint seed) {
         + mix(thrice(windHash(from + 2)), thrice(windHash(to + 2)), q) * sin(turn);
 }
 static inline float3 roughly(Wind w, float cycles, uint seed, float unrest = UNREST) {
+    if (unrest == 0) return wandering(w, cycles, seed);
     return wandering(w, cycles, seed) + unrest * wandering(w, floor(2.6 * cycles), windHash(seed + 1));
 }
 static inline float3 tamed(float3 x) {
@@ -188,21 +190,25 @@ struct WindJoint {
     float3 leaf, leaf_axis;
     float4 twig, bough; // w 1 / the limb's length squared
     float3 twig_axis;
-    float3 waves; // the bough's own three: along the wind, across it and about the upright; the crown's where there is none
-    float3 turned; // the crown's other three
+    float3 waves; // the bough's own three: along the wind, across it and about the upright
+    float3 sway, turned; // the crown's three, and its other three
     float shiver, swing;
     float heave; // metres the bough's tip bobs, 0 for none
-    bool crown; // moved by the crown's shapes in place of a bough's
+    float limb; // metres the crown's shapes move what is far out, 0 for none
 };
 
 static inline WindJoint windJoint(Wind w, WindAt a, float4 r, float4 rotation, float scale, Feet f) {
     WindJoint j = {};
     if (!any(r.yz > 0)) return j;
-    j.crown = f.guessed;
-    if (f.guessed) {
+    // Where nobody says which bough a leaf is on, the crown's shapes are all that moves it. Else they are the thick limbs' sway.
+    j.limb = r.y * BRANCH * (f.guessed ? 1.0f : LIMB_SWAY);
+    j.limb *= shown(a, j.limb);
+    if (j.limb > 0) {
         uint seed = windHash(a.seed + 1);
-        j.waves = roughly(w, cyclesOf(0.75, seed), seed);
-        j.turned = roughly(w, cyclesOf(0.85, seed), windHash(seed));
+        float often = f.guessed ? 0.8f : 0.55f;
+        float unrest = f.guessed ? UNREST : 0;
+        j.sway = roughly(w, cyclesOf(often, seed), seed, unrest);
+        j.turned = roughly(w, cyclesOf(1.1f * often, seed), windHash(seed), unrest);
     }
     float3 across = float3(w.field.z, 0, -w.field.x);
     if (f.bough.w > 0) {
@@ -266,17 +272,18 @@ static inline float3 windOffsetAt(Wind w, WindAt a, float4 r, WindJoint j, float
         float3 spin = across * (0.30 + 0.50 * j.waves.x) + float3(w.field.x, 0, w.field.z) * (0.50 * j.waves.y) + float3(0, 0.45 * j.waves.z, 0);
         tip += hinge(arm, spin * (j.heave * strength * min(far * j.bough.w, 1 / max(far, 1e-3))));
     }
-    if (!j.crown) return o + (tip - m);
-    // Where nobody says which bough it is on, by the crown's own shapes: along the wind, up and down, and about the trunk. Each is
-    // a smooth field over the crown, so whatever hangs from a bough goes with it, and its far sides move apart. They stand, a sine
-    // and a cosine that wander each by itself: a phase that grows over the crown would run through it as a wave.
-    float reach = length(m.xz);
-    float3 arm = tip - float3(0, max(0.0, m.y - 0.35 * reach), 0);
-    float3 at = float3(dot(m, float3(0.55, 0.40, -0.35)), dot(m, float3(-0.50, 0.30, 0.65)), dot(m, float3(0.25, 0.60, 0.30)));
-    float3 wave = tamed(sin(at) * j.waves + cos(at) * j.turned);
-    float3 spin = across * (0.30 + 0.50 * wave.x) + float3(m.z, 0, -m.x) * (0.50 * wave.y / max(reach, 1.0)) + float3(0, 0.45 * wave.z, 0);
+    if (j.limb <= 0) return o + (tip - m);
+    // The crown's own shapes: along the wind, up and down, and about the trunk. Each is a smooth field over the crown, of which a
+    // bough takes what its foot has, so that it stays on its limb, and the crown's far sides move apart. They stand, a sine and a
+    // cosine that wander each by itself: a phase that grows over the crown would run through it as a wave.
+    float3 foot = j.bough.w > 0 ? j.bough.xyz : m;
+    float reach = length(foot.xz);
+    float3 arm = foot - float3(0, max(0.0, foot.y - 0.35 * reach), 0);
+    float3 at = float3(dot(foot, float3(0.55, 0.40, -0.35)), dot(foot, float3(-0.50, 0.30, 0.65)), dot(foot, float3(0.25, 0.60, 0.30)));
+    float3 wave = tamed(sin(at) * j.sway + cos(at) * j.turned);
+    float3 spin = across * (0.30 + 0.50 * wave.x) + float3(foot.z, 0, -foot.x) * (0.50 * wave.y / max(reach, 1.0)) + float3(0, 0.45 * wave.z, 0);
     // Two of the three may add up: 0.73 keeps them within BRANCH_MOST.
-    spin *= 0.73 * r.y * BRANCH * shown(a, r.y * BRANCH) * strength * saturate(reach / BRANCH_REACH) / max(length(arm), 3.5);
+    spin *= 0.73 * j.limb * strength * saturate(reach / BRANCH_REACH) / max(length(arm), 3.5);
     float3 moved = cross(spin, arm);
     return o + (tip - m) + moved + 0.5 * cross(spin, moved);
 }
