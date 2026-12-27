@@ -2,7 +2,7 @@
 
     hair.py PERSON.gltf OUT.hair STYLE.json [VIEWS.json LINES.npz VIEW ...]
 
-PERSON.gltf has long hair of the tool's own: where that grows, how thickly and how wide is kept. STYLE.json holds what differs from
+PERSON.gltf has long hair of the tool's own, not from such a file: where that grows, how thickly and how wide is kept. STYLE.json holds what differs from
 `usual` below. Without pictures the hair falls to both sides of the parting as the style says. With them it lies as deep as its
 outline there and goes the way of the lines traced over it: LINES.npz has for each VIEW of VIEWS.json (as compare.py takes them)
 `VIEW_xy`, the points of all lines one after the other, `VIEW_n`, how many each has, and `VIEW_wall` and `VIEW_face`, where the wall
@@ -121,8 +121,12 @@ def roots(path):
             at, uv = get(p["attributes"]["POSITION"], "<f4", 3)[used].astype(float), get(p["attributes"]["TEXCOORD_0"], "<f4", 2)[used]
             # The brows' hairs are in it too, from the darker end of its image.
             first = np.flatnonzero((uv[:, 1] == 0) & (uv[:, 0] > 0.18))[::2]
+            root = 0.5 * (at[first] + at[first + 1])
+            # A file's hairs begin where others do, in rows with holes between, and what grew from those would keep them.
+            if len(np.unique(root.round(5), axis=0)) < 0.9 * len(root):
+                sys.exit("this head's hair comes from a file: make the look once without .groom")
             # A ribbon comes out of the skin as a point: its next row is as wide as the hair.
-            return 0.5 * (at[first] + at[first + 1]), np.linalg.norm(at[first + 2] - at[first + 3], axis=1)
+            return root, np.linalg.norm(at[first + 2] - at[first + 3], axis=1)
     sys.exit("nothing grows on this head: give the look long hair first")
 
 
