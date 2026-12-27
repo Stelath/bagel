@@ -99,7 +99,7 @@ struct People<Base : ISurface> : ISurface {
         float in_reach = saturate(dot(s.round, light.to) + 2 * kept * kept);
         float3 sent = s.base_color * max(n_dot_l, 0) * in_reach / PI;
         // What comes through is red with the blood it passed.
-        sent += thin * float3(0.17, 0.014, 0.011) * saturate(0.25 - 0.75 * n_dot_l) / PI;
+        sent += thin * float3(0.11, 0.012, 0.010) * saturate(0.25 - 0.75 * n_dot_l) / PI;
         sent *= light.colour;
         if (n_dot_l > 0) {
             float3 h = normalize(v + light.to);

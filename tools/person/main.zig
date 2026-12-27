@@ -36,7 +36,7 @@ pub fn main(init: std.process.Init) !void {
     var body = try person.model.shape(gpa, whole, try .read(gpa, io, from, "gnm-v4/gnm_head.npz"), numbers, frame, look.eyes.open);
 
     person.model.correct(&body, 0.001 + look.eyes.apart);
-    person.model.slender(&body, std.math.lerp(0.20, 0.05, look.sex));
+    person.model.slender(&body, std.math.lerp(0.28, 0.05, look.sex));
 
     // They stand on 0.
     var floor: f32 = 9;
@@ -162,7 +162,7 @@ pub fn main(init: std.process.Init) !void {
         if (look.wears.gloves) |g| try add(&mesh, "gloves", try person.wear.gloves(gpa, coarse, limbs, hands, g));
     }
     const roots = try person.rig.rooted(gpa, mesh, &.{ "hair", "brows" });
-    try mesh.write(io, to, "person", &.{ "hair", "brows", "jacket", "trousers" });
+    try mesh.write(io, to, "person", &.{ "hair", "brows", "shirt", "jacket", "trousers" });
     const rig = try person.rig.make(gpa, whole, try .read(gpa, io, from, "gnm-openxr/gnm_openxr_head.npz"), body, if (posed) |p| p.stands else skeleton.standing(), if (posed) |p| p.points else null, roots);
     try to.writeFile(io, .{ .sub_path = "person.rig", .data = try rig.write(gpa) });
 
@@ -191,7 +191,7 @@ fn onBody(limbs: person.wear.Limbs, s: Surface, i: usize) bool {
     const p = s.points[s.quads[i][0]];
     const wrist = 0.5 * person.wear.size(eyes);
     if (look.wears.gloves != null and @abs(p[0]) > wrist) return false;
-    if (look.wears.trousers != null and look.wears.shoes == null and p[1] < 0.16) return true;
+    if (look.wears.trousers != null and p[1] < 0.16) return look.wears.shoes == null;
     // Nor what the shirt hides.
     if (look.wears.jacket == null) return person.wear.neckline(eyes, p) < 0.045 or (@abs(p[0]) > 0.2 and limbs.bare(p) > -0.03);
     return p[1] > eyes[1] - 0.25 or (@abs(p[0]) > 0.2 and limbs.bare(p) > -0.10);

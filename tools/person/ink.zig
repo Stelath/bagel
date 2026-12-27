@@ -162,7 +162,9 @@ fn waves(q: Q, seed: u32) f32 {
         for ([_]f32{ 0.98, 0.70, 0.42 }) |ring| ink = @max(ink, line(far - 0.5 * wide * ring, 0.0004));
         ink = @max(ink, 0.7 * smooth(0.42, 0, far / (0.5 * wide)));
     }
-    return ink * (0.55 + 0.35 * vec.noise(.{ q[0] * 40, q[1] * 40, 0 }, seed + 9));
+    // Its shade goes round with the arm, so that it meets itself.
+    const turn = q[0] / 0.04;
+    return ink * (0.55 + 0.35 * vec.noise(.{ 1.6 * @cos(turn), q[1] * 40, 1.6 * @sin(turn) }, seed + 9));
 }
 
 /// 0 to 1, the same all over a cell.
