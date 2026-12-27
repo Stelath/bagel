@@ -65,11 +65,12 @@ pub fn towards(fov: f32, bend: f32, x: f32, y: f32) V {
     return math.normalize(V{ nx * by * t * aspect, ny * by * t, -1 });
 }
 
-/// The latitude and hour at which an equinox's sun stands `right` degrees from -z and `up` degrees high.
+/// The latitude and hour at which an equinox's sun stands `right` degrees from -z and `up` degrees high, or below the horizon.
 pub fn sunAt(right: f32, up: f32) struct { latitude: f32, hour: f32 } {
     const turn = -std.math.asin(@cos(up * rad) * @sin(right * rad));
     const north = @cos(up * rad) * @cos(right * rad);
-    return .{ .latitude = -std.math.asin(std.math.clamp(north / @cos(turn), -1, 1)) / rad, .hour = 12 + turn / rad / 15 };
+    const latitude = -std.math.asin(std.math.clamp(north / @cos(turn), -1, 1)) / rad;
+    return if (up < 0) .{ .latitude = -latitude, .hour = 24 - turn / rad / 15 } else .{ .latitude = latitude, .hour = 12 + turn / rad / 15 };
 }
 
 /// Seconds an action camera (f/2.8 at ISO 100) opens for at exposure value `ev`: next to nothing in the sun, and where it is dark
@@ -98,7 +99,7 @@ test "the picture's middle is straight ahead and its corner where the lens has i
 }
 
 test "a sun asked for is where it was asked" {
-    for ([_][2]f32{ .{ 0, 10 }, .{ 35, 40 }, .{ -120, 20 }, .{ 170, 60 } }) |to| {
+    for ([_][2]f32{ .{ 0, 10 }, .{ 35, 40 }, .{ -120, 20 }, .{ 170, 60 }, .{ 28, -2 }, .{ -100, -30 } }) |to| {
         const s = sunAt(to[0], to[1]);
         // As Environment.sunDirection has it at an equinox.
         const turn = (s.hour - 12) * 15 * rad;

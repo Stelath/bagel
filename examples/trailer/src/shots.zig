@@ -26,7 +26,7 @@ pub const all = [_]Shot{
     .{ .name = "title", .from = 0, .fov = 40, .bend = 0, .build = dark.title },
     .{ .name = "dusk_barrel", .from = 75, .fov = 97, .bend = 0.4, .build = sea.duskBarrel },
     .{ .name = "gilded_clouds", .from = 131, .fov = 75, .bend = 0.2, .build = air.gildedClouds },
-    .{ .name = "orbit", .from = 194, .fov = 97, .bend = 0.4, .build = air.orbit },
+    .{ .name = "orbit", .from = 194, .fov = 32, .bend = 0, .build = air.orbit },
     .{ .name = "house_fire", .from = 250, .fov = 110, .bend = 0.55, .build = dark.houseFire },
     .{ .name = "summit_ridge", .from = 317, .fov = 100, .bend = 0.45, .build = snow.summitRidge },
     .{ .name = "start_hut", .from = 440, .fov = 135, .bend = 0.68, .build = dark.startHut },
@@ -97,7 +97,7 @@ pub const all = [_]Shot{
     .{ .name = "biplane", .from = 5489, .fov = 110, .bend = 0.5, .build = air.biplane },
     .{ .name = "neon_alley", .from = 5515, .fov = 115, .bend = 0.5, .build = dark.neonAlley },
     .{ .name = "end_title", .from = 5556, .fov = 40, .bend = 0, .build = dark.title },
-    .{ .name = "orbit_hold", .from = 5679, .fov = 97, .bend = 0.4, .build = air.orbit },
+    .{ .name = "orbit_hold", .from = 5679, .fov = 32, .bend = 0, .build = air.orbit },
 };
 
 /// The shot frame `frame` belongs to.

@@ -36,11 +36,13 @@ fn set(target: anytype, path: []const u8, value: f32) !void {
     const rest = path[@min(dot + 1, path.len)..];
     switch (@typeInfo(T)) {
         .float => target.* = value,
+        .@"enum" => target.* = std.enums.fromInt(T, @as(u32, @intFromFloat(value))) orelse return error.NoSuchValue,
         .array => |a| {
             const i = try std.fmt.parseInt(usize, path[0..dot], 10);
             if (i >= a.len) return error.NoSuchValue;
             try set(&target[i], rest, value);
         },
+        .optional => if (target.*) |*x| try set(x, path, value) else return error.NoSuchValue,
         .vector => |v| {
             var all: [v.len]v.child = target.*;
             try set(&all, path, value);
@@ -62,6 +64,10 @@ test set {
     try std.testing.expectEqual(2, e.atmosphere.rayleigh_scattering[0]);
     try std.testing.expectEqual(9, e.exposure);
     try std.testing.expectError(error.NoSuchValue, set(&e, "grade.none", 1));
+    try std.testing.expectError(error.NoSuchValue, set(&e, "planet.altitude", 1));
+    e.planet = .{};
+    try set(&e, "planet.weather.cirrus", 0.5);
+    try std.testing.expectEqual(0.5, e.planet.?.weather.cirrus);
 }
 
 /// Called by the entry point for an option that is not the engine's own.

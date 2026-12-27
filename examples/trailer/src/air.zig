@@ -70,15 +70,23 @@ fn earth(s: *Stage, limb: [2]f32, over: V) !void {
     _ = try s.add(.{ 0.75, 0.76, 0.78 }, white);
 }
 
+/// 165 km up, looking out head down past the hull, the sun low beyond the edge.
 pub fn orbit(s: *Stage) !void {
-    airless(s);
-    // Head down, so that the Earth is under it and the sun over both.
-    s.keys = &.{.{ .roll = 180 }};
-    s.sun(60, 30, .clear);
-    s.environment.exposure = 14.9;
-    try earth(s, .{ 0.25, 0.84 }, .{ 0.5, 0.87, 0 });
+    s.turns = &.{};
+    s.keys = &.{.{ .pitch = -23.8, .roll = 156.5 }};
+    s.sun(25, -0.5, .clear);
+    s.environment.exposure = 9.5;
+    // A hard, cool print, as cameras give the edge of the world: it burns out to white and falls to black within a few km.
+    s.environment.grade = .{ .white = .{ 0.47, 1, 0.85 }, .slope = splat(1.19), .offset = splat(-0.2), .power = splat(4), .saturation = 0.5 };
+    s.environment.lens.vignette = 1.3;
+    s.environment.ground_albedo = .{ 0.2, 0.24, 0.3 };
+    s.environment.planet = .{
+        .altitude = 165_000,
+        .turn = .{ -0.2136, 0.5410, -0.0923, -0.8082 },
+        .weather = .{ .cloud_cover = 0.72, .cloud_height = 700, .cloud_thickness = 1800, .cloud_depth = 60, .cirrus = 0.08, .cirrus_cover = 0.4, .wind_speed = 9 },
+    };
     var hull = s.shape();
-    try hull.ball(.{ -1.75, 0.05, -0.8 }, .{ 0.42, 0.62, 0.5 });
+    try hull.ball(.{ -1.236, 0, -2 }, .{ 0.44, 0.717, 0.3 });
     try s.hold(.{ 0.01, 0.01, 0.012 }, hull);
 }
 
