@@ -832,18 +832,18 @@ pub fn rockGully(s: *Stage) !void {
             .{ .frame = 16, .at = .{ -0.047, 1.795, -0.769 }, .yaw = 30.0, .pitch = -16.7, .roll = -2.9 },
             .{ .frame = 18, .at = .{ -0.070, 1.839, -0.682 }, .yaw = 34.5, .pitch = -15.3, .roll = -2.4 },
             .{ .frame = 20, .at = .{ -0.018, 1.883, -0.568 }, .yaw = 38.6, .pitch = -14.4, .roll = -1.9 },
-            .{ .frame = 22, .at = .{ 0.139, 1.935, -0.403 }, .yaw = 41.4, .pitch = -14.4, .roll = -1.2 },
-            .{ .frame = 24, .at = .{ 0.415, 1.995, -0.182 }, .yaw = 43.2, .pitch = -15.4, .roll = -0.2 },
-            .{ .frame = 26, .at = .{ 0.621, 2.025, -0.020 }, .yaw = 45.1, .pitch = -15.6, .roll = 0.2 },
-            .{ .frame = 28, .at = .{ 0.641, 2.004, 0.014 }, .yaw = 48.9, .pitch = -13.9, .roll = -0.1 },
-            .{ .frame = 30, .at = .{ 0.609, 1.972, 0.010 }, .yaw = 52.5, .pitch = -11.8, .roll = -0.4 },
-            .{ .frame = 32, .at = .{ 0.583, 1.955, 0.016 }, .yaw = 54.4, .pitch = -10.5, .roll = -0.4 },
-            .{ .frame = 36, .at = .{ 0.531, 1.936, 0.024 }, .yaw = 56.5, .pitch = -8.6, .roll = -0.5 },
-            .{ .frame = 40, .at = .{ 0.496, 1.920, 0.022 }, .yaw = 57.4, .pitch = -7.4, .roll = -0.7 },
-            .{ .frame = 44, .at = .{ 0.480, 1.904, 0.014 }, .yaw = 58.2, .pitch = -6.3, .roll = -0.9 },
-            .{ .frame = 48, .at = .{ 0.471, 1.890, 0.001 }, .yaw = 59.0, .pitch = -5.1, .roll = -1.0 },
-            .{ .frame = 56, .at = .{ 0.404, 1.875, -0.038 }, .yaw = 60.2, .pitch = -2.0, .roll = -1.0 },
-            .{ .frame = 64, .at = .{ 0.313, 1.877, -0.052 }, .yaw = 60.5, .pitch = 1.1, .roll = -0.4 },
+            .{ .frame = 22, .at = .{ 0.155, 1.925, -0.370 }, .yaw = 41.2, .pitch = -13.8, .roll = -1.2 },
+            .{ .frame = 24, .at = .{ 0.310, 1.935, -0.190 }, .yaw = 45.0, .pitch = -12.2, .roll = -0.2 },
+            .{ .frame = 26, .at = .{ 0.406, 1.905, -0.135 }, .yaw = 51.0, .pitch = -10.6, .roll = 0.1 },
+            .{ .frame = 28, .at = .{ 0.450, 1.885, -0.110 }, .yaw = 55.0, .pitch = -8.9, .roll = -0.1 },
+            .{ .frame = 30, .at = .{ 0.500, 1.862, -0.108 }, .yaw = 57.2, .pitch = -7.6, .roll = -0.4 },
+            .{ .frame = 32, .at = .{ 0.512, 1.855, -0.105 }, .yaw = 58.5, .pitch = -6.6, .roll = -0.4 },
+            .{ .frame = 36, .at = .{ 0.495, 1.860, -0.080 }, .yaw = 59.2, .pitch = -5.8, .roll = -0.5 },
+            .{ .frame = 40, .at = .{ 0.465, 1.858, -0.062 }, .yaw = 59.7, .pitch = -5.0, .roll = -0.7 },
+            .{ .frame = 44, .at = .{ 0.457, 1.850, -0.060 }, .yaw = 60.3, .pitch = -4.0, .roll = -0.9 },
+            .{ .frame = 48, .at = .{ 0.445, 1.850, -0.058 }, .yaw = 60.7, .pitch = -3.2, .roll = -1.0 },
+            .{ .frame = 56, .at = .{ 0.403, 1.860, -0.062 }, .yaw = 61.0, .pitch = -1.3, .roll = -1.0 },
+            .{ .frame = 64, .at = .{ 0.308, 1.877, -0.055 }, .yaw = 60.7, .pitch = 1.5, .roll = -0.4 },
             .{ .frame = 72, .at = .{ 0.204, 1.899, -0.004 }, .yaw = 60.0, .pitch = 4.1, .roll = 0.2 },
             .{ .frame = 80, .at = .{ 0.061, 1.920, 0.079 }, .yaw = 59.1, .pitch = 7.4, .roll = 0.9 },
             .{ .frame = 88, .at = .{ -0.006, 1.916, 0.152 }, .yaw = 58.0, .pitch = 10.4, .roll = 1.4 },
@@ -863,19 +863,19 @@ pub fn rockGully(s: *Stage) !void {
         s.environment.atmosphere.mie_absorption *= 0.25;
         s.environment.atmosphere.ozone_absorption *= @splat(1.7);
         // Bright cloud stands overhead, out of the picture: its shade is whiter than the sky one sees.
-        s.environment.sky_light = 0.5;
+        s.environment.sky_light = 1;
         s.environment.sky_tint = .{ 2.2, 1, 0.45 };
         // And white slopes in the sun behind the eye, never in the picture, low: they light a bank and leave the ground at its foot dark, where the sky overhead would light both.
         var slopes: [3]Stage.Glow = undefined;
-        for (&slopes, [_]f32{ 190, 220, 250 }) |*part, round| part.* = .{ .at = bagel.math.rotate(turned(round, 12, 0), .{ 0, 0, -80 }), .size = 45, .turn = turned(round, 12, 0) };
-        try s.glow(.box, 0, .{ 6500, 6500, 6500 }, &slopes);
+        for (&slopes, [_]f32{ 175, 205, 235 }) |*part, round| part.* = .{ .at = bagel.math.rotate(turned(round, 5, 0), .{ 0, 0, -80 }), .size = 45, .turn = turned(round, 5, 0) };
+        try s.glow(.box, 0, .{ 32500, 32500, 32500 }, &slopes);
         // The reel's camera takes snow in the shade for white.
-        s.environment.grade = .{ .white = .{ 0.97, 1.15, 0.95 }, .power = @splat(1.6), .saturation = 1.2 };
+        s.environment.grade = .{ .white = .{ 1.0, 1.15, 1.04 }, .power = @splat(1.6), .saturation = 1.2 };
         s.environment.exposure = 10.1; // most of it lies in the shade, and the camera opens as the bright slope leaves its picture
         s.move = struct {
-            /// The reel's camera sets itself anew all the while: frames, stops darker than 72 frames in, and how much of `start`'s white balance there still is.
-            const settings = [_][3]f32{ .{ 0, 2.16, 1 }, .{ 8, 1.6, 1 }, .{ 16, 1, 0.6 }, .{ 28, 0.6, 0.4 }, .{ 32, 0.5, 0.3 }, .{ 40, 0.2, 0.2 }, .{ 48, 0, 0.1 }, .{ 60, -0.3, 0 }, .{ 72, -0.4, 0 }, .{ 80, -0.38, 0 }, .{ 88, -0.25, 0 }, .{ 104, 0.05, 0 }, .{ 142, 0.42, 0 } };
-            const start: V = .{ 1.10, 1.15, 0.88 };
+            /// The reel's camera sets itself anew all the while: frames, stops darker than `exposure`, and how much of `start`'s white balance there still is.
+            const settings = [_][3]f32{ .{ 0, 3.19, 1 }, .{ 8, 2.63, 1 }, .{ 16, 2.05, 0.6 }, .{ 28, 1.85, 0.4 }, .{ 32, 1.4, 0.3 }, .{ 36, 0.95, 0.25 }, .{ 40, 0.68, 0.2 }, .{ 48, 0.52, 0.1 }, .{ 60, 0.35, 0 }, .{ 72, 0.48, 0 }, .{ 80, 0.62, 0 }, .{ 88, 0.9, 0 }, .{ 104, 1.3, 0 }, .{ 142, 1.42, 0 } };
+            const start: V = .{ 1.09, 1.15, 0.97 };
             fn move(st: *Stage, t: f32) !void {
                 var i: usize = 0;
                 while (i + 2 < settings.len and t > settings[i + 1][0]) i += 1;
@@ -891,7 +891,7 @@ pub fn rockGully(s: *Stage) !void {
         for ([_]struct { V, f32, f32 }{ .{ .{ -0.63, 0.3, -4.97 }, 1.2, 20 }, .{ .{ -13.3, -7.0, -17.38 }, 2.15, 77 }, .{ .{ -18.86, -8.5, -35.41 }, 1.2, 140 } }) |tree| for ([_][]const u8{ "spruce_laden", "spruce_snow" }) |part| {
             _ = try s.use(part, .ground, .{ .position = tree[0], .scale = tree[1], .rotation = turned(tree[2], 0, 0) });
         };
-        for ([_][]const u8{ "spruce_laden", "spruce_snow" }) |part| _ = try s.use(part, .ground, .{ .position = .{ -0.99, 4.24, -4.26 }, .scale = 1, .rotation = turned(43.1, 0, 88.2) });
+        for ([_][]const u8{ "spruce_laden", "spruce_snow" }, [_]f32{ 0.72, 1 }) |part, scale| _ = try s.use(part, .ground, .{ .position = .{ -0.99, 4.24, -4.26 }, .scale = scale, .rotation = turned(43.1, 0, 88.2) }); // smaller, so that its load closes over it
         // Its shape has its materials' own relief: nothing may shift them on it, as their recipes ask for elsewhere, nor roughen the snow once more as snow.slang does.
         const rock = (try s.model("crack")).?;
         for ([_]bagel.Finish{ .{ .specular = 0.15 }, .{ .specular = 0.15 }, white, white, .{ .specular = 0.15 } }, 0..) |f, i| try s.app.setFinish(rock, @intCast(i), f);
