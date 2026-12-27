@@ -45,8 +45,8 @@ fn module(m: *Mesh) !void {
     try turned(m, "white_panel", .{}, &.{ .{ .x = ring_back, .r = 2.4 }, .{ .x = ring_back, .r = ring_r, .round = 0.004 }, .{ .x = -0.083, .r = ring_r } }, round);
     try turned(m, "scorched_band", .{}, &.{ .{ .x = -0.083, .r = ring_r }, .{ .x = -0.083, .r = ring_r + 0.004, .round = 0.001 }, .{ .x = 0, .r = ring_r + 0.004, .round = 0.004 }, .{ .x = 0, .r = ring_r - 0.006 } }, .{ .sides = 256, .tile = .{ 1, 0.25 } });
     try turned(m, "primer", .{}, &.{ .{ .x = 0, .r = ring_r - 0.006 }, .{ .x = 0, .r = 2.45, .round = 0.004 }, .{ .x = -0.1, .r = 2.45 } }, round);
-    try turned(m, "primer", .{}, &.{ .{ .x = -0.1, .r = 2.45 }, .{ .x = -0.3, .r = 2.45, .round = 0.02 }, .{ .x = -0.3, .r = 1.95, .round = 0.01 }, .{ .x = -0.62, .r = 1.85 } }, round);
-    try turned(m, "dark_metal", .{}, &.{ .{ .x = -0.62, .r = 1.85 }, .{ .x = -0.5, .r = 0 } }, .{ .sides = 192, .tile = .{ 0.4, 0.4 }, .face = true });
+    try turned(m, "primer", .{}, &.{ .{ .x = -0.1, .r = 2.45 }, .{ .x = -0.3, .r = 2.45, .round = 0.02 }, .{ .x = -0.3, .r = 1.95, .round = 0.01 } }, round);
+    try turned(m, "satin_metal", .{}, &.{ .{ .x = -0.3, .r = 1.95 }, .{ .x = -0.62, .r = 1.85 }, .{ .x = -0.5, .r = 0 } }, .{ .sides = 192, .tile = .{ 0.4, 0.4 } });
     const front: Skin = .{ .round = .{ .from = .{ .x = -0.3, .r = 2.4 }, .to = .{ .x = -0.3, .r = 2 } } };
     for (0..24) |i| {
         const a = std.math.tau * @as(f32, @floatFromInt(i)) / 24;
@@ -54,7 +54,7 @@ fn module(m: *Mesh) !void {
     }
     // On the bulkhead a pale cover, low and to the right, where the sun gets in; on that smooth tanks, each of which throws it
     // back from one spot. The rest is dark: boxes and pipes.
-    try turned(m, "bare_metal", .along(.{ -0.62, -0.3, 0.15 }, .{ 1, 0, 0 }, .{ 0, 1, 0 }), &.{ .{ .x = 0, .r = 1.35 }, .{ .x = 0.1, .r = 1.3, .round = 0.08 }, .{ .x = 0.2, .r = 0 } }, .{ .sides = 192, .tile = .{ 0.4, 0.4 }, .cell = 0.03, .relief = lining });
+    try turned(m, "satin_metal", .along(.{ -0.62, -0.42, 0.1 }, .{ 1, 0, 0 }, .{ 0, 1, 0 }), &.{ .{ .x = 0, .r = 1.45 }, .{ .x = 0.1, .r = 1.4, .round = 0.08 }, .{ .x = 0.2, .r = 0 } }, .{ .sides = 192, .tile = .{ 0.4, 0.4 }, .cell = 0.03, .relief = lining });
     for ([_][3]f32{ .{ -0.23, 0.04, 0.17 }, .{ -0.34, 0.72, 0.2 }, .{ -0.86, 0.3, 0.32 }, .{ 0.7, 1.2, 0.2 }, .{ 0.2, -0.9, 0.16 } }) |t| {
         try turned(m, "foil", .along(.{ -0.55, t[0], t[1] }, .{ 1, 0, 0 }, .{ 0, 1, 0 }), &.{ .{ .x = 0, .r = t[2] }, .{ .x = 0.12 + t[2], .r = t[2], .round = 0.98 * t[2] }, .{ .x = 0.12 + t[2], .r = 0 } }, .{ .sides = 96, .tile = .{ 0.6, 0.6 } });
     }
@@ -140,13 +140,13 @@ fn module(m: *Mesh) !void {
     for ([_]f32{ 0.03, -0.075, -0.17, -0.31, -0.42 }) |a| try bolts(m, "dark_metal", cone, .{ 0.515, a + 0.02 }, .{ 0.515, a - 0.02 }, 4, .{ .radius = 0.005, .high = 0.005 });
     // A mark for cameras to find: a pale tray with a disc in it.
     const mark = [2]f32{ 0.4, -0.021 };
-    try plate(m, "slate_panel", cone, mark, .{ .size = .{ 0.2, 0.165 }, .thick = 0.045, .corner = 0.008, .bevel = 0.003 });
+    try plate(m, "white_panel", cone, mark, .{ .size = .{ 0.2, 0.165 }, .thick = 0.045, .corner = 0.008, .bevel = 0.003 });
     for ([_]f32{ 1, -1 }) |side| {
-        try plate(m, "slate_panel", cone, .{ mark[0] + side * 0.085, mark[1] }, .{ .size = .{ 0.022, 0.165 }, .thick = 0.078, .corner = 0.004 });
-        try plate(m, "slate_panel", cone, .{ mark[0], mark[1] + side * 0.031 }, .{ .size = .{ 0.2, 0.022 }, .thick = 0.078, .corner = 0.004 });
+        try plate(m, "white_panel", cone, .{ mark[0] + side * 0.085, mark[1] }, .{ .size = .{ 0.022, 0.165 }, .thick = 0.078, .corner = 0.004 });
+        try plate(m, "white_panel", cone, .{ mark[0], mark[1] + side * 0.031 }, .{ .size = .{ 0.2, 0.022 }, .thick = 0.078, .corner = 0.004 });
     }
     try machine.bolt(m, "dark_metal", cone, mark, .{ .radius = 0.034, .high = 0.052 });
-    try machine.bolt(m, "slate_panel", cone, mark, .{ .radius = 0.02, .high = 0.06 });
+    try machine.bolt(m, "white_panel", cone, mark, .{ .radius = 0.02, .high = 0.06 });
     try plate(m, "soot", cone, .{ 0.52, mark[1] }, .{ .size = .{ 0.035, 0.2 }, .thick = 0.06, .corner = 0.006 });
     try plate(m, "dark_metal", cone, .{ 0.08, 0.108 }, .{ .size = .{ 0.17, 0.075 }, .thick = 0.06, .corner = 0.01, .bevel = 0.004 });
     try plate(m, "dark_metal", cone, .{ 0.03, -0.03 }, .{ .size = .{ 0.13, 0.12 }, .thick = 0.05, .corner = 0.01, .bevel = 0.004 });
@@ -165,7 +165,7 @@ fn module(m: *Mesh) !void {
     try turned(m, "thermal_cloth", .{}, &.{ .{ .x = -1.45, .r = 1.9 }, .{ .x = -1.42, .r = 2.03, .round = 0.02 }, .{ .x = -1.32, .r = 2.06, .round = 0.02 }, .{ .x = -1.3, .r = 1.9 } }, .{ .sides = 360, .tile = .{ 0.4, 0.4 }, .cell = 0.012, .relief = folded });
     for (0..4) |i| {
         const a = 0.47 + 0.5 * std.math.pi * @as(f32, @floatFromInt(i));
-        try plate(m, if (i == 3) "primer" else "warm_panel", tank, .{ 3.97, a + 0.01 }, .{ .size = .{ 1.17, 1.8 }, .thick = 0.004, .corner = 0.01, .tile = .{ 2, 2 } });
+        try plate(m, if (i == 3) "satin_metal" else "warm_panel", tank, .{ 3.97, a + 0.01 }, .{ .size = .{ 1.17, 1.8 }, .thick = 0.004, .corner = 0.01, .tile = .{ 2, 2 } });
         for ([_]f32{ -0.443, -0.538 }) |off| try bolts(m, "bare_metal", tank, .{ 3.55, a + off }, .{ 4.42, a + off }, 6, .{ .radius = 0.007, .high = 0.008 });
         for ([_]f32{ 3.45, 4.55 }) |x| try bolts(m, "bare_metal", tank, .{ x, a - 0.35 }, .{ x, a + 0.4 }, 7, .{ .radius = 0.007, .high = 0.008 });
         // Rows of small rivets where something is fastened from within.
@@ -220,7 +220,7 @@ fn fan(m: *Mesh, place: Place, r: f32) !void {
 
 /// A cover let into a skin, with a screw every so often along its edge.
 fn cover(m: *Mesh, on: Skin, centre: [2]f32, size: [2]f32) !void {
-    try plate(m, "grey_panel", on, centre, .{ .size = size, .thick = 0.0025, .corner = 0.03 });
+    try plate(m, "white_panel", on, centre, .{ .size = size, .thick = 0.0025, .corner = 0.03 });
     const x = 0.5 * size[0] - 0.022;
     const a = (0.5 * size[1] - 0.022) / ring_r;
     for ([_]f32{ -1, 1 }) |side| {
@@ -271,12 +271,14 @@ fn cable(m: *Mesh, beside: f32, points: []const [2]f32) !void {
 
 /// The capsule's outline: a ball's cap for a base, a shoulder, a cone. Found by fitting its silhouette.
 const cap = struct {
-    const ball = 6.04;
+    /// Where the base's middle is, and the ball that goes on from there to the base's edge.
+    const pole = -0.782;
+    const ball = 0.5 * (edge.r * edge.r / (edge.x - pole) + edge.x - pole);
+    const edge = on(0, widest - shoulder, shoulder, seam);
     const shoulder = 0.357;
     const widest = 2.51;
     const slope = 28.85 * std.math.rad_per_deg;
-    /// Radians from the axis at which the ball hands over to the shoulder, and at which the base's skin ends there.
-    const hand = std.math.asin(@as(f32, (widest - shoulder) / (ball - shoulder)));
+    /// Radians round the shoulder at which its skin begins.
     const seam = 55 * std.math.rad_per_deg;
     const tip = 2.83;
 
@@ -292,20 +294,20 @@ const cap = struct {
 };
 
 fn capsule(m: *Mesh) !void {
-    const middle = (cap.ball - cap.shoulder) * @cos(cap.hand);
+    const middle = cap.pole + cap.ball;
     const out = cap.widest - cap.shoulder;
-    const lip = cap.on(0, out, cap.shoulder, cap.seam);
+    const lip = cap.edge;
     const top = cap.on(0, out, cap.shoulder, 0.5 * std.math.pi + cap.slope);
     const end: Corner = .{ .x = cap.tip, .r = top.r - (cap.tip - top.x) * @tan(cap.slope) };
     try turned(m, "mirror_tape", .{}, &.{
-        .{ .x = middle - cap.ball, .r = 0 },
-        cap.arc(middle, 0, cap.ball, 0, cap.hand),
-        cap.arc(0, out, cap.shoulder, cap.hand, cap.seam),
+        .{ .x = cap.pole, .r = 0 },
+        cap.arc(middle, 0, cap.ball, 0, std.math.asin(@as(f32, cap.edge.r / cap.ball))),
         lip,
         .{ .x = lip.x + 0.012, .r = lip.r - 0.012 },
     }, .{ .sides = 384, .tile = .{ 2, 2 }, .face = true });
     try turned(m, "dark_tape", .{}, &.{ .{ .x = lip.x + 0.012, .r = lip.r - 0.012 }, .{ .x = lip.x + 0.0025, .r = lip.r + 0.0045 }, cap.arc(0, out, cap.shoulder, cap.seam + 0.014, 0.5 * std.math.pi + cap.slope), top }, .{ .sides = 384, .tile = .{ 2, 2 } });
-    // A thin bright edge where the cone takes over.
+    // Thin bright edges where it begins and where the cone takes over.
+    try turned(m, "turned_metal", .{}, &.{ .{ .x = lip.x + 0.004, .r = lip.r - 0.014 }, .{ .x = lip.x - 0.0085, .r = lip.r - 0.006, .round = 0.003 }, .{ .x = lip.x - 0.003, .r = lip.r + 0.006, .round = 0.003 }, .{ .x = lip.x + 0.012, .r = lip.r + 0.008 } }, .{ .sides = 384, .tile = .{ 0.7, 0.7 } });
     try turned(m, "bare_metal", .{}, &.{ .{ .x = top.x - 0.004, .r = top.r - 0.002 }, .{ .x = top.x - 0.002, .r = top.r + 0.006, .round = 0.001 }, .{ .x = top.x + 0.012, .r = top.r - 0.0005 } }, .{ .sides = 384, .tile = .{ 0.4, 0.4 } });
     const side: Skin = .{ .round = .{ .from = top, .to = end } };
     // Its skin: large panels, each of tiles of one kind, over a dark body that shows in the gaps.
@@ -319,7 +321,7 @@ fn capsule(m: *Mesh) !void {
         const joint = -0.012 + std.math.tau / 6.0 * (@as(f32, @floatFromInt(i)) + 0.5); // its middle
         const kind = switch (i) {
             0 => ([_][]const u8{ "blue_tiles", "navy_tiles", "teal_tiles" })[k],
-            5 => ([_][]const u8{ "grey_tiles", "dark_tiles", "dark_tiles" })[k],
+            5 => ([_][]const u8{ "grey_tiles", "murky_tiles", "murky_tiles" })[k],
             else => ([_][]const u8{ "navy_tiles", "dark_tiles", "blue_tiles" })[(i + k) % 3],
         };
         const half = 0.5 * (from + to);
@@ -333,8 +335,8 @@ fn capsule(m: *Mesh) !void {
         const lean = std.math.asin(@as(f32, 2.16 / cap.ball));
         const n = V{ -@cos(lean), @sin(lean) * @sin(a), @sin(lean) * @cos(a) };
         const place: Place = .along(V{ middle, 0, 0 } + n * space.splat(cap.ball - 0.004), n, .{ 1, 0, 0 });
-        try turned(m, "turned_metal", place, &.{ .{ .x = -0.02, .r = 0.345 }, .{ .x = -0.003, .r = 0.345, .round = 0.001 }, .{ .x = 0.04, .r = 0.108, .round = 0.002 }, .{ .x = 0.02, .r = 0.104 } }, .{ .sides = 128, .tile = .{ 0.7, 0.7 }, .face = true });
-        try turned(m, "soot", place, &.{ .{ .x = 0.002, .r = 0.103 }, .{ .x = 0.0025, .r = 0.034 }, .{ .x = 0.024, .r = 0.032, .round = 0.004 }, .{ .x = 0.024, .r = 0 } }, .{ .sides = 64 });
+        try turned(m, "turned_metal", place, &.{ .{ .x = -0.02, .r = 0.345 }, .{ .x = -0.003, .r = 0.345, .round = 0.001 }, .{ .x = 0.04, .r = 0.112, .round = 0.002 }, .{ .x = 0.008, .r = 0.107 } }, .{ .sides = 128, .tile = .{ 0.7, 0.7 }, .face = true });
+        try turned(m, "soot", place, &.{ .{ .x = 0.03, .r = 0.1085 }, .{ .x = 0.0065, .r = 0.106 }, .{ .x = 0.007, .r = 0.034 }, .{ .x = 0.028, .r = 0.032, .round = 0.004 }, .{ .x = 0.028, .r = 0 } }, .{ .sides = 64 });
     }
 
     // Small squares round the shoulder and a row of studs where the cone begins.
@@ -477,7 +479,7 @@ fn folds(p: [2]f32) f32 {
         high *= 1 - seam[2] * @exp(-@abs(p[0] - seam[0] - wander) / 0.02);
     }
     // Slack cloth buckles across, most where the seam pulls.
-    return 0.024 * high + (0.34 - 0.14 * high) * crumple(.{ p[0] * 9, p[1] * 5, 0 }, 3);
+    return 0.026 * high + (0.22 - 0.1 * high) * crumple(.{ p[0] * 7, p[1] * 3, 0 }, 3);
 }
 
 fn folded(p: V) f32 {
@@ -489,7 +491,7 @@ fn lining(p: V) f32 {
 }
 
 fn sleeve(p: V) f32 {
-    return 0.003 * space.layers(p * space.splat(12), 8, 2);
+    return 0.25 * crumple(p * space.splat(8), 8);
 }
 
 fn lump(p: [2]f32) f32 {

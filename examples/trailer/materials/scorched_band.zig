@@ -15,7 +15,7 @@ pub fn make(m: material.Maker) !material.Surface {
         const base = material.ramp(@max(0, 0.5 + 0.2 * w + 0.07 * f), &.{ .{ 0, .{ 0.05, 0.03, 0.022 } }, .{ 0.35, .{ 0.16, 0.075, 0.035 } }, .{ 0.6, .{ 0.3, 0.13, 0.045 } }, .{ 0.85, .{ 0.42, 0.2, 0.06 } }, .{ 1, .{ 0.4, 0.33, 0.27 } } });
         const slate = smooth(0.4, 1.3, o);
         const flake = smooth(0, 0.002, inside) * smooth(0.45, 0.5, id);
-        c.* = material.mix(material.mix(base, .{ 0.13, 0.12, 0.115 }, 0.75 * slate), .{ 0.34, 0.31, 0.28 }, 0.5 * flake);
+        c.* = material.shade(material.mix(material.mix(base, .{ 0.13, 0.12, 0.115 }, 0.75 * slate), .{ 0.34, 0.31, 0.28 }, 0.4 * flake), 0.5);
         h.* = 0.00025 * w + 0.00007 * f + 0.0004 * flake;
         r.* = 0.68 + 0.06 * f - 0.12 * flake;
     }

@@ -28,7 +28,7 @@ pub fn taped(m: material.Maker, colour: material.Color, rough: f32, dashed: f32)
         const dash = dashed * smooth(0.0034, 0.0022, @abs(across - 0.004)) * smooth(0.011, 0.0095, @abs(@mod(at[1] * size[1], 0.05) - 0.025));
         h.* = 0.00022 * w + 0.000012 * p - 0.00001 * x + 0.00006 * smooth(-0.001, 0.001, across);
         c.* = material.shade(colour, 1 - 0.1 * smooth(-0.6, 2, b) - 0.06 * seam - 0.6 * dash);
-        r.* = std.math.clamp(rough + 0.025 * b + 0.16 * x + 0.1 * seam + 0.3 * dash, 0.08, 0.8);
+        r.* = std.math.clamp(rough + (if (dashed == 0) @as(f32, 0.025) else 0.004) * b + 0.16 * x + 0.1 * seam + 0.3 * dash, 0.08, 0.8);
     }
     return out;
 }
