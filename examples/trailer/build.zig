@@ -30,6 +30,7 @@ pub fn build(b: *std.Build) void {
                     mesh.wood_error = 0.25;
                 }
                 if (std.mem.eql(u8, mesh.name, "lot") or std.mem.eql(u8, mesh.name, "heap")) mesh.materials = soil;
+                if (std.mem.eql(u8, mesh.name, "horizon")) mesh.materials = soil[0..1]; // no wheel goes there, and none has loosened it
                 if (std.mem.eql(u8, mesh.name, "night_moto_steer")) continue; // tools/bike.zig makes it
                 meshes.append(b.allocator, mesh) catch @panic("OOM");
             };

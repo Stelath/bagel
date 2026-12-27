@@ -18,7 +18,7 @@ pub fn make(m: material.Maker) !material.Surface {
     const out = try m.surface();
     for (out.height, out.color, out.roughness, slow, uneven, grain) |*h, *c, *r, s, u, g| {
         h.* = 0.004 * s + 0.0032 * u + 0.0007 * g;
-        c.* = shade(mix(packed_earth.color, packed_earth.dust, smooth(-1.5, 2.5, s + 0.5 * u)), 0.92 + 0.10 * u + 0.10 * g);
+        c.* = shade(mix(packed_earth.color, packed_earth.dust, smooth(-1.5, 2.5, s + 0.5 * u)), 0.78 + 0.09 * u + 0.09 * g);
         r.* = 0.93;
     }
 
@@ -43,7 +43,7 @@ pub fn make(m: material.Maker) !material.Surface {
     };
     for (pile.piece, out.color, grain, uneven) |id, *c, g, u| if (id != material.Pile.none) {
         const tone = tones.items[id];
-        c.* = shade(mix(packed_earth.color, packed_earth.dust, tone[0]), 0.78 + 0.32 * tone[1] + 0.09 * g + 0.04 * u);
+        c.* = shade(mix(packed_earth.color, packed_earth.dust, tone[0]), 0.66 + 0.30 * tone[1] + 0.09 * g + 0.04 * u);
     };
     const open = try m.openness(out.height, 0.022);
     for (out.color, open) |*c, o| c.* = shade(c.*, 0.42 + 0.58 * smooth(0.3, 0.95, o));

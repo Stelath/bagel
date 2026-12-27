@@ -53,7 +53,7 @@ pub fn lay(m: material.Maker, strands: bool) !material.Surface {
         dust = lerp(dust, 0.04 + 0.45 * stain + 0.02 * grain[i], painted);
         c.* = mix(bare, .{ 0.165, 0.108, 0.105 }, smooth(0, 1, dust) * 0.62);
         // Nothing lights the bottom of a hole, which strands in the shape shade in part themselves; the paint has filled those of the line.
-        c.* = shade(c.*, 1 - lerp(@as(f32, if (strands) 0.88 else 0.72) * pit, 0.75 * smooth(0.16, 0.06, rise), painted));
+        c.* = shade(c.*, 1 - lerp(@as(f32, if (strands) 0.88 else 0.72) * pit, 0.5 * smooth(0.16, 0.06, rise), painted));
         h.* = if (strands) deep * lerp(smooth(0.35, 0.80, rise), 0.7 + 0.3 * crest, 0.8 * painted) else 0;
         h.* += 0.0002 * grain[i];
         r.* = lerp(0.62, 0.92, smooth(0.1, 0.8, dust));

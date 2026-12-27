@@ -370,8 +370,11 @@ pub fn rampRider(s: *Stage) !void {
     }.move;
 }
 
-/// The reel's white and its colourist's hand on that evening, fitted to sky, paint, earth and mat at once (ramp_foot).
-const evening: bagel.Grade = .{ .white = .{ 0.617, 1.035, 0.410 }, .mix = .{ .{ 0.915, 0.195, -0.109 }, .{ 0.082, 0.967, -0.05 }, .{ -0.133, 0.304, 0.83 } }, .slope = .{ 1.041, 1.077, 1.252 }, .offset = .{ -0.0263, -0.0042, 0.0974 }, .power = .{ 1.521, 1.87, 1.945 }, .saturation = 1.072 };
+/// The camera's exposure on that evening, the reel's white and its colourist's hand, fitted to sky, paint, earth and mat at once (ramp_foot).
+fn evening(s: *Stage) void {
+    s.environment.exposure -= 0.55;
+    s.environment.grade = .{ .white = .{ 0.617, 1.035, 0.410 }, .mix = .{ .{ 0.915, 0.195, -0.109 }, .{ 0.082, 0.967, -0.05 }, .{ -0.133, 0.304, 0.83 } }, .slope = .{ 1.041, 1.077, 1.252 }, .offset = .{ -0.0263, -0.0042, 0.0974 }, .power = .{ 1.521, 1.87, 1.945 }, .saturation = 1.072 };
+}
 
 /// What stands about the lot on its right, and those who watch.
 fn crowd(s: *Stage) !void {
@@ -400,8 +403,7 @@ pub fn rampFoot(s: *Stage) !void {
     const right = 156;
     const up = 5.1;
     try ramps(s, right, up);
-    s.environment.exposure -= 0.55;
-    s.environment.grade = evening;
+    evening(s);
     // As the reel's own camera went, found from its picture.
     s.turns = &.{};
     s.keys = &.{ .{ .frame = 0, .at = .{ 1.403, 1.714, 2.420 }, .yaw = -23.29, .pitch = -5.36, .roll = -5.02 }, .{ .frame = 4, .at = .{ 1.212, 1.721, 2.085 }, .yaw = -22.93, .pitch = -3.58, .roll = -4.86 }, .{ .frame = 8, .at = .{ 1.037, 1.720, 1.762 }, .yaw = -22.60, .pitch = -1.82, .roll = -4.68 }, .{ .frame = 12, .at = .{ 0.868, 1.718, 1.467 }, .yaw = -22.17, .pitch = 0.07, .roll = -4.56 }, .{ .frame = 16, .at = .{ 0.712, 1.725, 1.199 }, .yaw = -21.73, .pitch = 2.01, .roll = -4.38 }, .{ .frame = 20, .at = .{ 0.561, 1.722, 0.943 }, .yaw = -21.21, .pitch = 3.99, .roll = -4.23 }, .{ .frame = 24, .at = .{ 0.424, 1.714, 0.702 }, .yaw = -20.81, .pitch = 5.60, .roll = -4.10 }, .{ .frame = 28, .at = .{ 0.297, 1.700, 0.477 }, .yaw = -20.49, .pitch = 6.94, .roll = -4.02 }, .{ .frame = 32, .at = .{ 0.185, 1.686, 0.277 }, .yaw = -20.20, .pitch = 8.20, .roll = -3.91 }, .{ .frame = 33, .at = .{ 0.159, 1.684, 0.230 }, .yaw = -20.13, .pitch = 8.51, .roll = -3.88 } };
@@ -433,13 +435,15 @@ pub fn rampFoot(s: *Stage) !void {
 
 pub fn rampWide(s: *Stage) !void {
     try ramps(s, 70, 46);
+    s.environment.exposure += 0.35;
+    s.environment.grade = .{ .white = .{ 0.88, 1, 1.05 }, .saturation = 1.05, .power = @splat(1.12) };
     try crowd(s);
     s.keys = &.{ .{ .at = .{ -23, 2.6, 10 }, .yaw = 34, .pitch = 3 }, .{ .frame = 52, .at = .{ -21.5, 2.6, 9 }, .yaw = 35, .pitch = 3 } };
 }
 
 pub fn rampLeap(s: *Stage) !void {
     try ramps(s, 172, 13);
-    s.environment.grade = evening;
+    evening(s);
     try crowd(s);
     s.keys = &.{ .{ .at = .{ 0.6, 1.6, 13 }, .pitch = 2 }, .{ .frame = 20, .at = .{ 0.6, 1.8, 2 }, .pitch = 8 }, .{ .frame = 30, .at = .{ 0.4, 5.0, -5.6 }, .pitch = 36, .roll = -8 }, .{ .frame = 38, .at = .{ 0.2, 10.5, -10.0 }, .pitch = 22, .yaw = -52, .roll = -52 }, .{ .frame = 48, .at = .{ -0.4, 15, -11.8 }, .pitch = -14, .yaw = -92, .roll = -82 }, .{ .frame = 64, .at = .{ -1.2, 18, -12.2 }, .pitch = -26, .yaw = -102, .roll = -100 }, .{ .frame = 80, .at = .{ -1.8, 19, -12.4 }, .pitch = -34, .yaw = -112, .roll = -122 } };
     // Its own turn in the air is in the keys.
@@ -459,7 +463,7 @@ pub fn rampLeap(s: *Stage) !void {
 
 pub fn rampSide(s: *Stage) !void {
     try ramps(s, 150, 16);
-    s.environment.grade = evening;
+    evening(s);
     try crowd(s);
     s.keys = &.{ .{ .at = .{ -5.2, 1.2, 3 }, .yaw = 8, .pitch = 31 }, .{ .frame = 38, .at = .{ -5.3, 1.2, 2.9 }, .yaw = 8, .pitch = 31 } };
     if (!try moto.add(s, "night_moto", "night_leap", 0)) return;
@@ -473,7 +477,7 @@ pub fn rampSide(s: *Stage) !void {
 
 pub fn rampFlip(s: *Stage) !void {
     try ramps(s, 180, 13);
-    s.environment.grade = evening;
+    evening(s);
     try crowd(s);
     // High over the lot, from his bars back at him, the ground he hangs above behind him.
     s.turns = &.{};

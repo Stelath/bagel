@@ -28,8 +28,8 @@ pub fn make(m: material.Maker) !material.Surface {
     for (out.height, out.color, out.roughness, 0..) |*h, *c, *r, i| {
         const dry = smooth(0.2, 1.4, broad[i] + 0.3 * uneven[i]);
         const crack = smooth(0.06, 0.015, plates.inside[i]) * dry;
-        h.* = 0.0030 * broad[i] + 0.0013 * drawn[i] + 0.0022 * uneven[i] + 0.0005 * grain[i] - 0.004 * crack;
-        c.* = shade(mix(color, dust, smooth(-1.2, 2.2, 0.7 * broad[i] + 0.6 * drawn[i])), (1 + 0.07 * uneven[i] + 0.09 * grain[i] + 0.10 * drawn[i]) * (1 - 0.65 * crack));
+        h.* = 0.0030 * broad[i] + 0.0006 * drawn[i] + 0.0022 * uneven[i] + 0.0005 * grain[i] - 0.004 * crack;
+        c.* = shade(mix(color, dust, smooth(-1.4, 1.8, 0.8 * broad[i] + 0.2 * drawn[i] + 0.3 * uneven[i])), (1 + 0.07 * uneven[i] + 0.09 * grain[i] + 0.03 * drawn[i]) * (1 - 0.65 * crack));
         const on = smooth(0, 0.0012, crumbs.inside[i]);
         if (on > 0) {
             const half = crumbs.half[i];

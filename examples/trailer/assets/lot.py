@@ -409,10 +409,10 @@ BANNER = []
 
 def country():
     """3 km from above: roads in a grid, plots of dry grass, crops and earth, and roofs among trees on some."""
-    n = 4096; r = np.random.default_rng(31); m = n / 3000; tone = lumps(n, 32, (6, 1), (30, 0.7), (200, 0.5)); grain = lumps(n, 33, (700, 1), (1500, 1)); c = np.zeros((n, n, 3), np.float32) + np.float32((0.17, 0.135, 0.085))
+    n = 4096; r = np.random.default_rng(31); m = n / 3000; tone = lumps(n, 32, (6, 1), (30, 0.7), (200, 0.5)); grain = lumps(n, 33, (700, 1), (1500, 1)); c = np.zeros((n, n, 3), np.float32) + np.float32((0.22, 0.155, 0.095))
     for x in range(0, 3000, 125):
         for z in range(0, 3000, 95):
-            a, b = (int(x * m), int(z * m)), (int((x + 125) * m), int((z + 95) * m)); kind = r.uniform(); cv2.rectangle(c, a, b, [float(v) for v in r.uniform(0.8, 1.2) * np.array([(0.18, 0.14, 0.09), (0.10, 0.12, 0.045), (0.24, 0.19, 0.12)][r.integers(3)])], -1)
+            a, b = (int(x * m), int(z * m)), (int((x + 125) * m), int((z + 95) * m)); kind = r.uniform(); cv2.rectangle(c, a, b, [float(v) for v in r.uniform(0.8, 1.2) * np.array([(0.22, 0.155, 0.095), (0.13, 0.125, 0.060), (0.27, 0.195, 0.12)][r.integers(3)])], -1)
             if kind < 0.45: continue
             for _ in range(int(60 * kind)):
                 p = np.array([x + r.uniform(8, 117), z + r.uniform(8, 87)]); q = r.uniform(5, 9, 2) if kind < 0.9 else r.uniform(12, 32, 2); v = r.choice([0.09, 0.2, 0.36, 0.5])
@@ -448,7 +448,7 @@ def tracks(height, tone, half=13.0, step=0.02):
 
 
 def lot():
-    """The ground 130 m about, banked up to the landing and driven over, and what lies past it."""
+    """The ground 110 m about, banked up to the landing and driven over."""
     x, z, h, at = ground(); n, size = len(x), x[0, -1] - x[0, 0]; r = lambda s, *k: lumps(n, s, *k); rng = np.random.default_rng(8); bank = mound(x, z); h = h + bank
     # Nothing of it comes through the mats, the ramps or the finer heap.
     for x0, x1, z0, z1, deep in ((EDGES[0] - 0.1, EDGES[1] + 0.1, -12.0, 4.6, 0.06), (LOWER['left'] - 0.1, LOWER['right'], -10.5, -0.9, 0.06)): h = np.where((x > x0) & (x < x1) & (z > z0) & (z < z1), np.minimum(h, -deep), h)
@@ -464,9 +464,6 @@ def lot():
     for m_, k in ((LOOSE, ~pressed), (TRODDEN, pressed)): used, index = np.unique(t[k], return_inverse=True); q.add(m_, (v[used], nn[used], index.reshape(-1, 3), w[used]))
     v, nn, t, w, kind = fine
     for m_, k in ((LOOSE, kind == 0), (TRODDEN, kind == 1)): used, index = np.unique(t[k], return_inverse=True); q.add(m_, (v[used], nn[used], index.reshape(-1, 3), w[used]))
-    m = 260; c = np.linspace(-1, 1, m); c = np.sign(c) * np.abs(c) ** 2 * 1500; x, z = np.meshgrid(c, c); away = np.hypot(x, z); far = -0.25 + 0.0 * x; hills = lumps(m, 12, (5, 1), (11, 0.5), (24, 0.25)); far += np.clip((away - 700) / 700, 0, 1) ** 1.4 * (16 + 14 * hills)
-    scrub = country(); near = away.reshape(-1); v, nn, t, w = sheet(np.stack([x, far, z], -1), np.stack([x, z], -1) / TILE, flip=True); w = np.where(near[:, None] < 150, w, w * TILE / 3000 + 0.5); k = near[t].mean(1) < 150
-    for m_, ts in ((TRODDEN, t[k]), (scrub, t[~k])): used, index = np.unique(ts, return_inverse=True); q.add(m_, (v[used], nn[used], index.reshape(-1, 3), w[used]))
     q.write('lot')
 
 
@@ -538,16 +535,20 @@ def car(name, colour, kind):
 
 
 def horizon():
-    """What stands far off behind the bank: wires on their poles, a long low building, a mast."""
-    p = Parts(); wood, pale, roof, steel = plain((0.09, 0.065, 0.045), 0.9), plain((0.52, 0.42, 0.30), 0.8, dust=0.1), plain((0.05, 0.05, 0.055), 0.7, dust=0.1), plain((0.30, 0.30, 0.30), 0.5, 0.5, 0.1); a, way = np.array([-85.0, -0.4, -7.0]), np.array([-0.415, 0, -0.910]); out = np.array([-way[2], 0, way[0]])
-    posts = [a + way * 46 * k for k in range(-4, 8)]
+    """What the lot lies in: 1.5 km of country up to low hills, wires on their poles behind the bank, long low buildings, a mast."""
+    p = Parts(); wood, pale, roof, steel = plain((0.09, 0.065, 0.045), 0.9), plain((0.52, 0.42, 0.30), 0.8, dust=0.1), plain((0.05, 0.05, 0.055), 0.7, dust=0.1), plain((0.30, 0.30, 0.30), 0.5, 0.5, 0.1); way = np.array([-0.415, 0, -0.910]); a = np.array([-85.0, -0.4, -7.0]) - 24 * way; out = np.array([-way[2], 0, way[0]])
+    posts = [a + way * 76 * k for k in range(-3, 6)]
     for q in posts: p.add(wood, pipe([q, q + [0, 13.4, 0]], [0.17, 0.11], 10)); p.add(wood, pipe([q + out * -1.1 + [0, 12.6, 0], q + out * 1.1 + [0, 12.6, 0]], 0.06, 6))
     for o, high in ((-1.0, 12.8), (1.0, 12.8), (0.1, 11.2), (0.1, 9.6)):
-        for q, r in zip(posts, posts[1:]): s = np.linspace(0, 1, 13)[:, None]; p.add(steel, pipe(q + out * o + (r - q) * s + [0, 1, 0] * (high - 3.2 * s * (1 - s)), 0.016, 5))
-    for x, z, w, d, high, yaw in ((-128, -62, 64, 12, 4.4, 62), (-140, 6, 40, 14, 5.0, 84), (-150, -14, 14, 10, 7.0, 84)):
+        for q, r in zip(posts, posts[1:]): s = np.linspace(0, 1, 13)[:, None]; p.add(steel, pipe(q + out * o + (r - q) * s + [0, 1, 0] * (high - 5.0 * s * (1 - s)), 0.016, 5))
+    for x, z, w, d, high, yaw in ((-215, -96, 90, 14, 4.2, 66), (-238, 18, 56, 16, 5.0, 84), (165, -118, 70, 18, 7.5, -52), (190, -38, 44, 16, 6.0, -80)):
         k = turn(yaw)
         for m, at, size in ((pale, (0, high / 2 - 0.4, 0), (w, high, d)), (roof, (0, high - 0.2, 0), (w + 1.6, 0.5, d + 1.6))): v, n, t = box(at, size); p.add(m, (v @ k.T + [x, 0, z], n @ k.T, t), 4)
-    p.add(steel, pipe([(-82.0, -0.4, -21.0), (-82.0, 8.6, -21.0)], [0.10, 0.06], 10)); p.write('horizon')
+    p.add(steel, pipe([(-82.0, -0.4, -21.0), (-82.0, 8.6, -21.0)], [0.10, 0.06], 10))
+    m = 260; c = np.linspace(-1, 1, m); c = np.sign(c) * np.abs(c) ** 2 * 1500; x, z = np.meshgrid(c, c); away = np.hypot(x, z); far = -0.25 + 0.0 * x; hills = lumps(m, 12, (5, 1), (11, 0.5), (24, 0.25)); far += np.clip((away - 700) / 700, 0, 1) ** 1.4 * (16 + 14 * hills)
+    scrub = country(); near = away.reshape(-1); v, nn, t, w = sheet(np.stack([x, far, z], -1), np.stack([x, z], -1) / TILE, flip=True); w = np.where(near[:, None] < 150, w, w * TILE / 3000 + 0.5); k = near[t].mean(1) < 150
+    for m_, ts in ((TRODDEN, t[k]), (scrub, t[~k])): used, index = np.unique(ts, return_inverse=True); p.add(m_, (v[used], nn[used], index.reshape(-1, 3), w[used]))
+    p.write('horizon')
 
 
 def stands():
