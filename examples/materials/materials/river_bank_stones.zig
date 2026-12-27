@@ -29,7 +29,7 @@ pub fn make(m: material.Maker) !material.Surface {
             // Silt to where it lay in the ground, thin and in its pits above.
             const up = on[2] / body.half[2] + 0.35 * space.layers(on * space.splat(70), 41, 4);
             const lies = 0.55 * smooth(0.15, -0.35, up) + 0.10 * smooth(-0.2, 0.8, space.layers(on * space.splat(160), 42, 3));
-            out.color[i] = material.mix(look.color, .{ 0.185, 0.148, 0.106 }, lies);
+            out.color[i] = material.mix(look.color, .{ 0.225, 0.186, 0.140 }, lies);
             out.roughness[i] = material.lerp(look.roughness, 0.93, lies);
             out.height[i] = larger * look.height;
         };

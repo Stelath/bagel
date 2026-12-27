@@ -19,23 +19,23 @@ pub fn make(m: material.Maker) !material.Surface {
     return out;
 }
 
-/// The stones with a shape of their own, as many as their image has room for: four large ones in a quarter of it, some in an
-/// eighth of its side each, many in a sixteenth.
-pub const count = large + middling + 128;
-const large = 4;
+/// The stones with a shape of their own, as many as their image has room for: the large ones in half of it, some in a
+/// quarter and many in the last.
+pub const count = large + middling + 64;
+const large = 8;
 const middling = 16;
 
 /// The square of the image that is stone `k`'s: its left, its top and its side.
 pub fn cell(k: u32) [3]f32 {
     // In sixteenths of the image: its left, its top and its side.
-    const at: [3]u32 = if (k < large) .{ 4 * (k % 2), 4 * (k / 2), 4 } else if (k < large + middling) .{ 8 + 2 * ((k - large) % 4), 2 * ((k - large) / 4), 2 } else .{ (k - large - middling) % 16, 8 + (k - large - middling) / 16, 1 };
+    const at: [3]u32 = if (k < large) .{ 4 * (k % 4), 4 * (k / 4), 4 } else if (k < large + middling) .{ 2 * ((k - large) % 8), 8 + 2 * ((k - large) / 8), 2 } else .{ (k - large - middling) % 16, 12 + (k - large - middling) / 16, 1 };
     return .{ @as(f32, @floatFromInt(at[0])) / 16, @as(f32, @floatFromInt(at[1])) / 16, @as(f32, @floatFromInt(at[2])) / 16 };
 }
 
 pub fn stone(k: u32) struct { material.Body, gravel.Stone } {
     var random: std.Random.DefaultPrng = .init(700 + k);
-    const long: [2]f32 = if (k < large) .{ 0.14, 0.24 } else if (k < large + middling) .{ 0.07, 0.135 } else .{ 0.030, 0.070 };
-    const both = gravel.form(random.random(), .{ .count = 1, .long = long, .worn = .{ 0.12, 0.88 } });
+    const long: [2]f32 = if (k < large) .{ 0.13, 0.27 } else if (k < large + middling) .{ 0.07, 0.135 } else .{ 0.032, 0.080 };
+    const both = gravel.form(random.random(), .{ .count = 1, .long = long, .worn = .{ 0.05, 0.88 } });
     return .{ both[0], both[1] };
 }
 
@@ -46,7 +46,7 @@ pub fn strew(m: material.Maker, height: material.Field, mesh: *material.Mesh, by
     var random: std.Random.DefaultPrng = .init(77);
     const r = random.random();
     // How many, and which of them: from, and up to.
-    for ([_][3]u32{ .{ 12, 0, large }, .{ 330, large, large + middling }, .{ 1500, large + middling, count }, .{ 240, large, count } }, 0..) |fall, k| for (0..fall[0]) |_| {
+    for ([_][3]u32{ .{ 34, 0, large }, .{ 420, large, large + middling }, .{ 2600, large + middling, count }, .{ 240, large, count } }, 0..) |fall, k| for (0..fall[0]) |_| {
         const which = r.intRangeLessThan(u32, fall[1], fall[2]);
         const body = stone(which)[0];
         const long = 2 * body.half[0];
@@ -56,7 +56,7 @@ pub fn strew(m: material.Maker, height: material.Field, mesh: *material.Mesh, by
             .turn = std.math.tau * r.float(f32),
             .roam = 0.8 * long,
             .tries = 8,
-            .sunk = if (k == 3) 0.25 * r.float(f32) else 0.55 + 0.8 * r.float(f32),
+            .sunk = if (k == 3) 0.25 * r.float(f32) else 0.85 + 0.75 * r.float(f32),
             .perch = if (k == 3) 0.5 else 0.06,
         }) orelse continue;
         const lie = pile.lies.items[id];
