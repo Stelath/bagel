@@ -83,12 +83,12 @@ pub const Shape = struct {
     across: u32 = 2,
     tones: []const Tone = &.{.{}},
     /// The light it lets through for each part it sends back. By the green leaves measured for ANGERS (2003) and LOPEX93, whose
-    /// medians are 1.24, 1.14, 0.01 and 0.84, 0.92, 0.04. `dead` for one that is dry from the start. Null for 1, 1, 0.03, and for a
-    /// tenth where they are needles, which are thick.
+    /// medians are 1.24, 1.14, 0.01 and 0.84, 0.92, 0.04. `dead` for one that is dry from the start. Null for 1.3, 1.25, 0.04, which is
+    /// their mean beside its colour without its `gloss`, and for a tenth where they are needles, which are thick.
     through: ?Color = null,
-    /// Its lower side beside the upper, `Finish.under`: a broad leaf's of the woods by eye, paler with the grey light of the air
-    /// in it, most in blue, and with the ribs. 1 for a leaf that is the same on both.
-    under: [4]f32 = .{ 2, 1.55, 2.4, 1.5 },
+    /// Its lower side beside the upper, `Finish.under`: a broad leaf's of the woods by eye, paler and with the
+    /// ribs. 1 for a leaf that is the same on both. More blue than this turns a dead leaf's pink.
+    under: [4]f32 = .{ 2, 1.55, 1.5, 1.5 },
     /// What it goes through as it dies (`Plant.wilt`), from the first yellow to the last brown, in the image beside `tones`.
     fading: []const Tone = &.{},
     /// Its wax's: scans of hazel have 0.7, of green oak and of dry leaves 0.75 to 0.8; ivy is about the smoothest.
@@ -119,7 +119,7 @@ pub const Shape = struct {
     /// their way out, steeper on the one leaf and side than on the other.
     fn vein(s: Shape, x: f32, y: f32, odd: f32) f32 {
         const slant = s.slant + 0.1 * @min(s.stray, 1) * @sin(2.3 * odd + @as(f32, if (y < 0) 1.9 else 0));
-        return @min((x - s.stalk - (@abs(y) + 0.6 * y * y / s.wide) / @tan(slant)) / (1 - s.stalk), 1);
+        return @min((x - s.stalk - (@abs(y) + 0.25 * y * y / s.wide) / @tan(slant)) / (1 - s.stalk), 1);
     }
 
     /// How far in from the leaf's edge, across it, less than 0 outside; `odd` for no two alike.
@@ -190,6 +190,8 @@ pub const Shape = struct {
 /// The image holds a few leaves side by side, tips up, each of its own tone and outline.
 const Cells = struct { across: u32, down: u32, wide: f32 };
 const tall = 1.02;
+/// Tones are what an eye sees of a leaf, and this much of each colour in them is its wax's gloss, which the light adds by itself.
+const gloss = 0.024;
 /// From one rung between two side veins to the next, of the leaf's length.
 const rungs = 0.024;
 
@@ -228,7 +230,7 @@ fn through(comptime s: Shape) [3]f32 {
     var most: Color = splat(0);
     for (s.tones ++ s.fading) |t| most = @max(most, t.young, t.old, t.vein, t.edge);
     // A petal that sends back nearly all it gets has little left to let through.
-    return @min(s.through orelse if (s.needles > 0) splat(0.1) else Color{ 1, 1, 0.03 }, splat(0.9) / most - splat(1));
+    return @min(s.through orelse if (s.needles > 0) splat(0.1) else Color{ 1.3, 1.25, 0.04 }, splat(0.9) / most - splat(1));
 }
 
 fn paint(m: material.Maker, s: Shape, grid: Cells) !material.Surface {
@@ -273,7 +275,7 @@ fn paint(m: material.Maker, s: Shape, grid: Cells) !material.Surface {
         const rib = line(@abs(y), lerp(0.010, 0.002, t), texel);
         const w = @max(s.half(x), 0.02);
         const n = if (s.lobes > 0) s.lobes else s.veins;
-        const leaves = s.vein(x + any * (0.010 * slow[i] + 0.0015 * patchy[i]), y, odd);
+        const leaves = s.vein(x + any * (0.005 * slow[i] + 0.001 * patchy[i]), y, odd);
         const f = @max(leaves, 0);
         // Gaps are at whole numbers, lobes half way between.
         const k = s.count(n, f, side, odd) + @as(f32, if (s.lobes > 0) 0.5 else -0.2);
@@ -297,10 +299,10 @@ fn paint(m: material.Maker, s: Shape, grid: Cells) !material.Surface {
         const vein = if (in > 0) @max(line(off, lerp(0.005, 0.0015, reach), texel), 0.7 * line(forked, 0.0016, texel)) else 0;
         const main = @max(rib, 0.6 * vein);
         // Rungs from one side vein to the next, and the net between those.
-        const rung = ((x - s.stalk) * @cos(s.slant) + @abs(y) * @sin(s.slant)) / rungs + 7.3 * @floor(k) * side + 0.12 * patchy[i] + 0.4 * slow[i];
+        const rung = ((x - s.stalk) * @cos(s.slant) + @abs(y) * @sin(s.slant)) / rungs + 7.3 * @floor(k) * side + 0.06 * patchy[i] + 0.25 * slow[i];
         const between = @abs(rung - @round(rung));
         const ladder = if (in > 0 and s.lobes == 0) line(between * rungs, 0.002, texel) else 0;
-        const fine = @max(0.5 * smooth(0.12, 0.02, net.inside[i]), 0.9 * ladder);
+        const fine = @max(0.5 * smooth(0.12, 0.02, net.inside[i]), 0.3 * ladder);
         const beside = @max(smooth(0.035, 0, @abs(y)), 0.7 * smooth(0.03, 0, forked));
         const thin = smooth(0.30, 0.03, mesh.inside[i]);
 
@@ -309,23 +311,23 @@ fn paint(m: material.Maker, s: Shape, grid: Cells) !material.Surface {
         color = mix(color, tone.young, 0.6 * beside);
         // More chlorophyll darkens it and takes the red first: by the pigments of PROSPECT-D (Feret et al. 2017) blue, which it
         // sends back none of either way, stays and red goes 1.65 times as fast as green.
-        const more = any * (0.07 * @sin(4.1 * odd + 1) - 0.03 + 0.035 * slow[i] + 0.025 * patchy[i] - 0.1 * beside - 0.14 * smooth(0.65, 1, reach)) - 0.03 * grain[i] - 0.05 * (mesh.id[i] - 0.5) + 0.06 * thin;
+        const more = any * (0.07 * @sin(4.1 * odd + 1) - 0.03 + 0.035 * slow[i] + 0.025 * patchy[i] - 0.1 * beside - 0.08 * smooth(0.65, 1, reach)) - 0.03 * grain[i] - 0.05 * (mesh.id[i] - 0.5) + 0.06 * thin;
         color *= .{ @exp(-1.65 * more), @exp(-more), 1 };
         const dried = @max(tone.dry * (1 + 0.7 * patchy[i] + 0.5 * slow[i]), 0.002);
         color = mix(color, shade(tone.edge, 1 + 0.16 * grain[i]), 0.9 * pow(f32, std.math.clamp(1 - @abs(from_edge) / dried, 0, 1), 0.8));
         const spot = smooth(0, 0.2, 0.9 * patchy[i] + 0.35 * grain[i] - 2.3 + tone.spots);
         color = mix(color, shade(tone.edge, 0.55), 0.85 * spot);
         // What is sunk between its swells sees less of the sky.
-        const sunk = @max(smooth(0.006, 0.001, @min(forked, @abs(y))), if (s.lobes == 0) 0.45 * smooth(0.0035, 0.0005, between * rungs) else 0);
-        color = shade(color, 1 - any * @min(130 * s.pleat, 0.6) * sunk);
+        const sunk = @max(smooth(0.006, 0.001, @min(forked, @abs(y))), if (s.lobes == 0) 0.3 * smooth(0.0035, 0.0005, between * rungs) else 0);
+        color = shade(color, 1 - any * @min(45 * s.pleat, 0.3) * sunk);
         color = mix(color, tone.vein, @min(0.95 * main + 0.3 * fine, 0.95));
         // The stalk: like the twig at its foot, like the rib where the blade begins.
         const foot = s.stalk - s.heart;
         if (x < foot and @abs(y) < 0.04) color = shade(mix(tone.edge, tone.vein, smooth(0, 0.7, x / @max(foot, 0.01))), 1 + 0.15 * grain[i]);
-        c.* = @max(color, splat(0.002));
+        c.* = @max(color - splat(gloss), shade(color, 0.3), splat(0.002));
         // Up between its veins, one field more than the next, sunk along them, and the whole of it in broad swells.
         const swell = (1 - pow(f32, 1 - @min(2 * forked / apart, 1), 2.0)) * (1 + 0.6 * any * @sin(2.7 * field));
-        h.* = s.long * (s.pleat * (swell * smooth(0, 0.05, @abs(y)) - 0.25 * main + 1.3 * any * slow[i]) + (if (s.lobes == 0) 0.35 * s.pleat * (1 - pow(f32, 1 - 2 * between, 2.0)) else 0) - 0.0009 * fine - 0.0003 * thin + 0.00012 * grain[i]);
+        h.* = s.long * (s.pleat * (swell * smooth(0, 0.05, @abs(y)) - 0.25 * main + 1.3 * any * slow[i]) + (if (s.lobes == 0) 0.065 * s.pleat * (1 - pow(f32, 1 - 2 * between, 2.0)) else 0) - 0.0009 * fine - 0.0003 * thin + 0.00012 * grain[i]);
         r.* = s.roughness + 0.03 * grain[i] + 0.05 * main + 0.2 * spot;
         // What comes through it there, of `finish.through`, over 1.25: less through its veins.
         on.* = 0.8 * (1 - 0.58 * rib) * (1 - 0.4 * vein) * (1 - 0.12 * fine) * (1 + 0.15 * (mesh.id[i] - 0.5)) * (1 - 0.6 * spot);
@@ -736,7 +738,7 @@ test "a leaf sends on no more light than falls on it, the brightest petal too" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
     const green = Leaf(.{});
-    try std.testing.expectEqual([3]f32{ 1, 1, 0.03 }, green.finish.through);
+    try std.testing.expectEqual([3]f32{ 1.3, 1.25, 0.04 }, green.finish.through);
     inline for (.{ green, Leaf(.{ .tones = &.{.{ .young = .{ 0.78, 0.56, 0.012 }, .old = .{ 0.85, 0.66, 0.02 } }} }) }) |leaf| {
         try std.testing.expect(leaf.finish.valid());
         const made = try leaf.make(.{ .gpa = arena.allocator(), .side = 64, .size = leaf.size });
