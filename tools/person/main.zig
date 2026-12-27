@@ -28,21 +28,27 @@ pub fn main(init: std.process.Init) !void {
     var draw: [64]f32 = undefined;
     for (&draw) |*x| x.* = look.character * std.math.clamp(luck.floatNorm(f32), -2.5, 2.5);
     const a = look.ancestry;
-    // Asked for more strongly than it is meant, since what `vary` adds drowns some of how men and women differ.
-    var numbers = look.face orelse try person.model.sample(try .read(gpa, io, from, "gnm-sampler/identity_decoder_model.npz"), draw, .{ .female = 0.5 + 1.35 * (0.5 - look.sex), .middle_eastern = a.middle_eastern, .asian = a.asian, .white = a.white, .black = a.black });
-    var apart: std.Random.DefaultPrng = .init(look.seed +% 0xface);
+    const known = look.face != null;
     // Nothing is added to a face that is known.
-    const character = if (look.face == null) look.character else 0;
-    person.model.vary(&numbers, apart.random(), character);
+    const character = if (known) 0 else look.character;
+    const numbers: []const f32 = if (look.face) |*face| face else drawn: {
+        // Asked for more strongly than it is meant, since what `vary` adds drowns some of how men and women differ.
+        const n = try gpa.create([person.model.head_numbers]f32);
+        n.* = try person.model.sample(try .read(gpa, io, from, "gnm-sampler/identity_decoder_model.npz"), draw, .{ .female = 0.5 + 1.35 * (0.5 - look.sex), .middle_eastern = a.middle_eastern, .asian = a.asian, .white = a.white, .black = a.black });
+        var apart: std.Random.DefaultPrng = .init(look.seed +% 0xface);
+        person.model.vary(n, apart.random(), character);
+        break :drawn n;
+    };
     // Luck of its own, so that a face stays when bodies change.
     var bodily: std.Random.DefaultPrng = .init(look.seed +% 0xb0d1);
     const frame: person.model.Frame = .draw(bodily.random(), look.sex, look.age, look.character, look.tall, look.heavy);
     const whole: person.model.Npz = try .read(gpa, io, from, "gnm-v4/gnm_body.npz");
-    // Real faces' sides differ by 0.7 mm, and the model's by 0.3.
-    var body = try person.model.shape(gpa, whole, try .read(gpa, io, from, "gnm-v4/gnm_head.npz"), numbers, if (look.face == null) 2.2 else 1, frame, look.eyes.open);
+    var body = try person.model.shape(gpa, whole, try .read(gpa, io, from, "gnm-v4/gnm_head.npz"), numbers, frame, look.eyes.open);
 
-    if (look.face == null) person.model.correct(&body, 0.001 + look.eyes.apart, std.math.clamp(0.04 - 0.07 * frame.flesh[0], -0.12, 0.12));
-    person.model.slender(&body, std.math.lerp(0.28, 0.05, look.sex));
+    if (!known) {
+        person.model.correct(&body, 0.001 + look.eyes.apart, std.math.clamp(0.04 - 0.07 * frame.flesh[0], -0.12, 0.12));
+        person.model.slender(&body, std.math.lerp(0.28, 0.05, look.sex));
+    }
 
     // They stand on 0.
     var floor: f32 = 9;
@@ -87,7 +93,7 @@ pub fn main(init: std.process.Init) !void {
     face.uvs = larger;
     var rest = try all.only(gpa, limbs, onBody);
     // They share their points with `all`.
-    try person.folds.fold(gpa, face, look.age, look.sex, character, look.seed +% 0xf01d);
+    try person.folds.fold(gpa, face, look.age, look.sex, character, look.seed +% 0xf01d, known);
     var rims: [2][]V = undefined;
     for (&rims, along_lids, opened, body.eyes) |*r, i, before, e| {
         r.* = try all.placed(gpa, i);

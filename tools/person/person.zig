@@ -36,8 +36,9 @@ pub const Look = struct {
     age: f32 = 35,
     /// 0 for the middle face and body of its kind, 1 for as far from it as people are.
     character: f32 = 1,
-    /// The model's own numbers for a face that is known, in place of one drawn by the seed, `sex`, `ancestry` and `character`.
-    face: ?[model.head_numbers]f32 = null,
+    /// The model's own numbers for a face that is known, in place of one drawn by the seed, `sex`, `ancestry` and `character`: who it
+    /// is and how it holds its face. It stays as these have it, with `eyes.open` 0.
+    face: ?[model.face_numbers]f32 = null,
     /// Metres, and his weight for that: 0 is usual, 2 very heavy, -2 thin. The seed's, unless given.
     tall: ?f32 = null,
     heavy: ?f32 = null,

@@ -15,11 +15,11 @@ const splat = vec.splat;
 /// stroke goes out from the face's middle. All in metres. It is as deep at `age` as it says, and less before.
 /// `image` is how much skin there is to a unit of the image: where skin lies folded on itself, what is within is as far off as
 /// the skin between is long. `man` is the share of it that women do not have, and by a share of `varies` it differs from one to the
-/// next, half as much between their sides.
-const Stroke = struct { path: []const Spot, wide: f32, deep: f32, lip: f32 = 0, age: f32 = 0, man: f32 = 0, ends: f32 = 0.2, image: f32 = 0, varies: f32 = 0.3 };
+/// next, half as much between their sides. One that `stays` is cut into a face that is known as well.
+const Stroke = struct { path: []const Spot, wide: f32, deep: f32, lip: f32 = 0, age: f32 = 0, man: f32 = 0, ends: f32 = 0.2, image: f32 = 0, varies: f32 = 0.3, stays: bool = false };
 const strokes = [_]Stroke{
     // The upper lid folds in under the brow's skin, along the crease the model has there: beside it this would be a second one.
-    .{ .path = &.{ .{ 0.047, 0.3620 }, .{ 0.054, 0.3525 }, .{ 0.067, 0.3478 }, .{ 0.076, 0.3462 }, .{ 0.086, 0.3480 }, .{ 0.096, 0.3551 }, .{ 0.106, 0.3640 } }, .wide = 0.0008, .deep = 0.0013, .lip = 0.0006, .ends = 0.3, .image = 0.45 },
+    .{ .path = &.{ .{ 0.047, 0.3620 }, .{ 0.054, 0.3525 }, .{ 0.067, 0.3478 }, .{ 0.076, 0.3462 }, .{ 0.086, 0.3480 }, .{ 0.096, 0.3551 }, .{ 0.106, 0.3640 } }, .wide = 0.0008, .deep = 0.0013, .lip = 0.0006, .ends = 0.3, .image = 0.45, .stays = true },
     // The lower one's bulge ends in a finer fold, and the socket below in a furrow.
     .{ .path = &.{ .{ 0.050, 0.3910 }, .{ 0.070, 0.3985 }, .{ 0.090, 0.3915 }, .{ 0.102, 0.3800 } }, .wide = 0.0016, .deep = 0.00016, .ends = 0.5 },
     .{ .path = &.{ .{ 0.041, 0.3860 }, .{ 0.052, 0.4020 }, .{ 0.072, 0.4160 }, .{ 0.095, 0.4120 } }, .wide = 0.0032, .deep = 0.0008, .age = 40, .ends = 0.45 },
@@ -53,11 +53,11 @@ const strokes = [_]Stroke{
     .{ .path = &.{ .{ 0, 0.7000 }, .{ 0, 0.7220 }, .{ 0, 0.7450 } }, .wide = 0.0085, .deep = -0.0026, .man = 0.85, .ends = 0.5 },
     // The ear: the ridge inside its rim with its two arms, the groove between ridge and rim, the flap before the canal and the knob
     // across from it.
-    .{ .path = &.{ .{ 0.3067, 0.4214 }, .{ 0.3119, 0.4068 }, .{ 0.3103, 0.3930 }, .{ 0.3040, 0.3797 }, .{ 0.2856, 0.3645 }, .{ 0.2742, 0.3582 } }, .wide = 0.0017, .deep = -0.0017, .ends = 0.3 },
-    .{ .path = &.{ .{ 0.3048, 0.3813 }, .{ 0.3002, 0.3658 }, .{ 0.2917, 0.3491 } }, .wide = 0.0018, .deep = -0.0013, .ends = 0.4 },
-    .{ .path = &.{ .{ 0.3173, 0.4179 }, .{ 0.3212, 0.4008 }, .{ 0.3186, 0.3865 }, .{ 0.3122, 0.3736 }, .{ 0.3043, 0.3596 } }, .wide = 0.0016, .deep = 0.0013, .ends = 0.3 },
-    .{ .path = &.{ .{ 0.2540, 0.3830 }, .{ 0.2555, 0.4053 }, .{ 0.2560, 0.4260 } }, .wide = 0.0028, .deep = -0.0019, .ends = 0.5 },
-    .{ .path = &.{ .{ 0.2895, 0.4344 }, .{ 0.2986, 0.4242 }, .{ 0.3067, 0.4131 } }, .wide = 0.0028, .deep = -0.0010, .ends = 0.5 },
+    .{ .path = &.{ .{ 0.3067, 0.4214 }, .{ 0.3119, 0.4068 }, .{ 0.3103, 0.3930 }, .{ 0.3040, 0.3797 }, .{ 0.2856, 0.3645 }, .{ 0.2742, 0.3582 } }, .wide = 0.0017, .deep = -0.0017, .ends = 0.3, .stays = true },
+    .{ .path = &.{ .{ 0.3048, 0.3813 }, .{ 0.3002, 0.3658 }, .{ 0.2917, 0.3491 } }, .wide = 0.0018, .deep = -0.0013, .ends = 0.4, .stays = true },
+    .{ .path = &.{ .{ 0.3173, 0.4179 }, .{ 0.3212, 0.4008 }, .{ 0.3186, 0.3865 }, .{ 0.3122, 0.3736 }, .{ 0.3043, 0.3596 } }, .wide = 0.0016, .deep = 0.0013, .ends = 0.3, .stays = true },
+    .{ .path = &.{ .{ 0.2540, 0.3830 }, .{ 0.2555, 0.4053 }, .{ 0.2560, 0.4260 } }, .wide = 0.0028, .deep = -0.0019, .ends = 0.5, .stays = true },
+    .{ .path = &.{ .{ 0.2895, 0.4344 }, .{ 0.2986, 0.4242 }, .{ 0.3067, 0.4131 } }, .wide = 0.0028, .deep = -0.0010, .ends = 0.5, .stays = true },
 };
 const steps = 24;
 
@@ -65,8 +65,8 @@ const steps = 24;
 const Laid = struct { at: [steps + 1]V, out: [steps + 1]V, low: V, high: V };
 
 /// Pushes the strokes into the points of `s`; its normals stay as they were. `seed` is whose they are, and `character` how far they
-/// lie from everybody's.
-pub fn fold(gpa: std.mem.Allocator, s: surface.Surface, age: f32, sex: f32, character: f32, seed: u64) !void {
+/// lie from everybody's. A face that is `known` has its shape already, and gets only the strokes that say so.
+pub fn fold(gpa: std.mem.Allocator, s: surface.Surface, age: f32, sex: f32, character: f32, seed: u64, known: bool) !void {
     const laid = try gpa.alloc([2]Laid, strokes.len);
     var random: std.Random.DefaultPrng = .init(seed);
     const luck = random.random();
@@ -102,6 +102,7 @@ pub fn fold(gpa: std.mem.Allocator, s: surface.Surface, age: f32, sex: f32, char
     for (s.points, s.normals, spots) |*p, n, spot| {
         const q = p.*;
         for (laid, strokes, much) |both, stroke, deeper| {
+            if (known and !stroke.stays) continue;
             var sum: f32 = 0;
             for (both, [_]f32{ 1, -1 }, deeper) |l, side, m| {
                 if (@reduce(.Or, q < l.low) or @reduce(.Or, q > l.high)) continue;
@@ -134,7 +135,7 @@ pub fn fold(gpa: std.mem.Allocator, s: surface.Surface, age: f32, sex: f32, char
             p.* += n * splat(sum * (1 - stroke.man * (1 - sex)) * if (stroke.age == 0) 1 else smooth(stroke.age - 35, stroke.age + 10, age));
         }
         // The forehead's two bosses are rounder than a stroke can be. No forehead and no chin is as even as the model's.
-        const boss = @exp(-square((spot[0] - 0.066) / 0.030) - square((spot[1] - 0.253) / 0.026));
+        const boss: f32 = if (known) 0 else @exp(-square((spot[0] - 0.066) / 0.030) - square((spot[1] - 0.253) / 0.026));
         const brow = smooth(0.335, 0.310, spot[1]) * smooth(0.30, 0.22, spot[0]);
         const chin = smooth(0.548, 0.562, spot[1]) * smooth(0.625, 0.605, spot[1]) * smooth(0.075, 0.045, spot[0]);
         p.* += n * splat(0.0013 * boss * bossy + character * (0.00075 * brow * vec.noise(q * splat(38), pattern +% 1) + 0.00020 * (brow + chin) * vec.noise(q * splat(95), pattern +% 2) + 0.00006 * chin * vec.noise(q * splat(210), pattern +% 3)));
@@ -158,7 +159,7 @@ test "the folds about an eye leave its lids open as they were" {
         q.* = .{ a, a + n + 1, a + n + 2, a + 1 };
         for (uv, q) |*t, k| t.* = .{ points[k][0] / 0.6 + 0.5, 0.5 - points[k][1] / 0.6 };
     }
-    try fold(gpa, .{ .points = points, .normals = normals, .regions = &.{}, .quads = quads, .uvs = uvs }, 60, 1, 0, 1);
+    try fold(gpa, .{ .points = points, .normals = normals, .regions = &.{}, .quads = quads, .uvs = uvs }, 60, 1, 0, 1, false);
     var deepest: f32 = 0;
     for (points) |p| {
         // The lids' edges, as the model's image has them.
