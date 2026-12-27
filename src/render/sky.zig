@@ -6,7 +6,7 @@
 //! |---|---|---|---|
 //! | Transmittance | 256 x 64 | Bruneton's distance to the top, height | the air or the ground's albedo changes |
 //! | Multiple scattering | 32 x 32 | sun's cosine, height | as transmittance |
-//! | Sky view | 192 x 108 | azimuth from the sun (square root), angle from the horizon (squared, sky above, ground below) | also the sun moves, or the camera's height by more than 10 m or a tenth |
+//! | Sky view | 192 x 108 | azimuth from the sun (square root), angle from the horizon (squared, sky above, ground below) | also the sun moves, or the camera's height by more than 10 m or a tenth, or a planet below (shaders/planetview.slang) |
 //! | Irradiance | 32 x 32, below the sky view | normal's azimuth from the sun 0 to pi, angle from straight up | with the sky view |
 //! | Haze | 32 layers of 32 x 32, 8 across, below the irradiance | the view's pixels, distance 32 km ((k + 1) / 32)^2 | also the camera moves |
 //!
@@ -73,6 +73,8 @@ pub const Sky = struct {
     /// With `bagel.planet`, and the table of the whole sky's light on level ground, which only it reads.
     planet: ?planets.Planet = null,
     dome: ?struct { texture: gpu.Texture, pipeline: gpu.RenderPipeline, group: gpu.BindGroup } = null,
+    /// The sky view's pass over a planet.
+    planet_view: ?struct { pipeline: gpu.RenderPipeline, group: gpu.BindGroup } = null,
     pipelines: [4]gpu.RenderPipeline,
     /// The sky pass's variant under cloud (shaders/skylight.slang built with WEATHER).
     skylight_weather: gpu.RenderPipeline,
@@ -138,6 +140,8 @@ pub const Sky = struct {
             const pipeline = try d.createRenderPipeline(.{ .module = module, .vertex_entry = "vs_main", .fragment_entry = "fs_dome", .color_format = .rgba16_float, .cull_mode = .none, .bindings = &all });
             self.dome = .{ .texture = try d.createTexture(.{ .width = dome_size, .height = dome_size, .format = .rgba16_float, .usage = target }), .pipeline = pipeline, .group = try d.createBindGroup(pipeline, &tables) };
             self.planet = try .init(d, .{ self.transmittance, self.multiscattering, self.dome.?.texture });
+            const view = try d.createRenderPipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/planetview")), .vertex_entry = "vs_main", .fragment_entry = "fs_main", .color_format = .rgba16_float, .cull_mode = .none, .bindings = &bindings });
+            self.planet_view = .{ .pipeline = view, .group = try d.createBindGroup(view, &self.resources()) };
         }
         // The cloud map below the tables, which the passes then draw over, each keeping what it does not draw.
         // shortcut: the page allocator, since a renderer is made without one; pass the engine's when it is.
@@ -169,7 +173,8 @@ pub const Sky = struct {
         const air_changed = last == null or !std.meta.eql(last.?.atmosphere, a) or !std.meta.eql(last.?.albedo, e.ground_albedo);
         const sun_changed = air_changed or !std.meta.eql(last.?.sun, sun);
         const built_height = if (last) |l| l.camera_radius - a.ground_radius / 1000 else 0;
-        const sky_changed = sun_changed or @abs(height - built_height) > @max(height_step, height_share * built_height);
+        const planet_changed = round and self.planet.?.changed(e, view.lod.eye);
+        const sky_changed = sun_changed or planet_changed or @abs(height - built_height) > @max(height_step, height_share * built_height);
         const wanted: [2]f32 = .{ e.weather.cloud_cover, e.weather.cloud_depth };
         if (!std.meta.eql(wanted, self.clouds) and (self.clouds_at == null or @abs(e.seconds - self.clouds_at.?) >= cloud_step)) {
             self.clouds = wanted;
@@ -257,7 +262,9 @@ pub const Sky = struct {
             draw(frame, self.multiscattering, self.pipelines[1], self.groups[1]);
             if (self.dome) |x| draw(frame, x.texture, x.pipeline, x.group);
         }
-        if (sky_changed) draw(frame, self.sky_view, self.pipelines[2], self.groups[2]);
+        if (sky_changed) {
+            if (round and e.planet != null) draw(frame, self.sky_view, self.planet_view.?.pipeline, self.planet_view.?.group) else draw(frame, self.sky_view, self.pipelines[2], self.groups[2]);
+        }
         if (clouds_changed) draw(frame, self.tables, if (self.weather) self.skylight_weather else self.pipelines[3], self.groups[3]);
         draw(frame, self.tables, self.haze_pipeline, self.groups[4]);
     }

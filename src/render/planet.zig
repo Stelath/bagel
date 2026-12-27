@@ -60,6 +60,8 @@ pub const Planet = struct {
     filled: bool = false,
     /// Last frame's turn and km from the middle to the eye.
     last: ?Place = null,
+    /// What `changed` last said it looks like.
+    seen: ?environment.Planet = null,
     /// How it moved since then, for what is kept from frame to frame: `shared.Taa.ball_turn` and `ball`.
     motion: [2][4]f32 = @splat(@splat(0)),
 
@@ -85,6 +87,21 @@ pub const Planet = struct {
 
     pub fn resources(self: *const Planet) [bindings.len]gpu.Resource {
         return .{ .{ .buffer = self.uniform }, .{ .texture = self.tables[0] }, .{ .texture = self.tables[1] }, .{ .texture = self.tables[2] }, .{ .texture = self.volume }, .{ .sampler = self.sampler }, .{ .texture = self.maps } };
+    }
+
+    /// Whether it looks otherwise from afar than when this last said so: by its weather, or since 5 km of it went by below `eye`.
+    pub fn changed(self: *Planet, e: environment.Environment, eye: math.Vec3) bool {
+        var now = e.planet;
+        if (now) |*p| {
+            p.turn = p.under(eye, e.atmosphere.ground_radius);
+            p.altitude = 0;
+            if (self.seen) |s| {
+                const off = p.turn - s.turn;
+                if (@reduce(.Add, off * off) < 0.0004 * 0.0004) p.turn = s.turn;
+            }
+        }
+        defer self.seen = now;
+        return !std.meta.eql(self.seen, now);
     }
 
     /// For the frame whose eye stands `air.camera_radius` from the planet's middle and has `pixel` radians to a pixel.
