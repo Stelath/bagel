@@ -217,7 +217,7 @@ static const float CLIP_SIGMAS = 1;
 static const float STILL_BLEND = 0.05;
 /// And where the camera moves the picture: each reading of the history between its pixels costs some of its detail, so it is read
 /// fewer times (Yang and others 2009, "Amortized Supersampling"). The tone pass gives back what is lost (shaders/tone.slang).
-static const float MOVING_BLEND = 0.18;
+static const float MOVING_BLEND = 0.12;
 
 float3 compress(float3 c) {
     c = max(c, 0) * taa.exposure;

@@ -193,7 +193,8 @@ float3 srgbEncode(float3 c) {
 }
 
 /// How much brighter `c`, the picture at `at` in pixels, is to be drawn, in stops, for the detail that shaders/taa.slang lost by reading
-/// its history between the pixels. Never past the pixels beside it.
+/// its history between the pixels. Never past the pixels beside it, and half of what would bring all of it back, which would sharpen the
+/// grain with it.
 float regained(float3 c, float2 at, float exposure) {
     float2 size;
     scene.GetDimensions(size.x, size.y);
@@ -211,7 +212,7 @@ float regained(float3 c, float2 at, float exposure) {
         high = max(high, n);
         around += 0.25 * n;
     }
-    return clamp(l + tone.regain * (l - around), low, high) - l;
+    return clamp(l + 0.5 * tone.regain * (l - around), low, high) - l;
 }
 
 [shader("vertex")]
