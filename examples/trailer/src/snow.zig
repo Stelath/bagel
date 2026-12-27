@@ -504,7 +504,7 @@ const Tow = struct {
 
     /// He swings out on his rope into that wall.
     fn side(t: f32) f32 {
-        return aside * t - 2.4 * std.math.pow(f32, std.math.clamp(t / 31, 0, 1), 1.5);
+        return aside * t - 3.9 * std.math.pow(f32, std.math.clamp(t / 31, 0, 1), 1.5);
     }
     fn on(x: f32, z: f32) V {
         return .{ x, spot.height(x, z) + loose, z };
@@ -538,32 +538,33 @@ const Tow = struct {
 
         // The wall stands as high as it is thrown from the first, for so fine a powder hardly flies; then what falls out of it, and lumps.
         const moved: V = .{ aside * frames, 0, -pace * frames };
-        // It throws higher and higher, as he sees it two seconds later.
-        const up = 1.2 + 0.45 * smooth(-30, -5, t);
-        if (s.app.renderer.plume == null) try s.app.drawPlume(.{ .cells = .{ 112, 48, 352 }, .cell = 0.125, .from = .{ -10.5, -0.25, -33 }, .ground = on(0, z)[1], .forward = 0.8, .torn = 0.85 });
+        // Highest where he is about to swing into it.
+        const up = 1.4 + 1.3 * smooth(-42, -26, t) * smooth(-8, -20, t);
+        if (s.app.renderer.plume == null) try s.app.drawPlume(.{ .cells = .{ 112, 48, 352 }, .cell = 0.125, .from = .{ -10.5, -0.25, -33 }, .ground = on(0, z)[1], .forward = 0.8, .torn = 0.85, .shades = 0.6 });
         s.app.renderer.plume.?.box.ground = on(0, z)[1];
         if (frames > 0) {
-            // Off its track's left side and its left ski, a little from under it, and a low fan past its right ski.
-            s.app.throwPlume(.{ .at = sled - ahead * splat(0.5) - right * splat(0.6) + V{ 0, 0.35, 0 }, .along = ahead * splat(0.7) - V{ 0, 0.15, 0 }, .round = 0.4, .moved = moved, .velocity = V{ 0, 6.2 * up, -3 } - right * splat(2.4), .turmoil = 3, .thick = 9, .uneven = 0.8 });
-            s.app.throwPlume(.{ .at = sled - ahead * splat(1.3) - right * splat(0.5) + V{ 0, 0.2, 0 }, .along = right * splat(0.35), .round = 0.35, .moved = moved, .velocity = V{ 0, 3.2 * up, -2 } - right * splat(1.8), .turmoil = 3, .thick = 9, .uneven = 0.5 });
+            // Off its track's left side and its left ski, from under it, what stays low there and is the wall's foot, and a low fan past its right ski.
+            s.app.throwPlume(.{ .at = sled - ahead * splat(0.5) - right * splat(0.6) + V{ 0, 0.35, 0 }, .along = ahead * splat(0.7) - V{ 0, 0.15, 0 }, .round = 0.5, .moved = moved, .velocity = V{ 0, 6.2 * up, -3 } - right * splat(1.4), .turmoil = 4, .thick = 12, .uneven = 0.6 });
+            s.app.throwPlume(.{ .at = sled - ahead * splat(1.3) - right * splat(0.45) + V{ 0, 0.2, 0 }, .along = right * splat(0.3), .round = 0.35, .moved = moved, .velocity = V{ 0, 3.2 * up, -2 } - right * splat(0.5), .turmoil = 3, .thick = 12, .uneven = 0.5 });
+            for ([_][2]f32{ .{ 2, 2.2 }, .{ 3.5, 1.2 }, .{ 5, 0.3 } }) |j| s.app.throwPlume(.{ .at = on(sled[0] - 0.7 - 0.1 * j[0], sled[2] + j[0]) + V{ 0, 0.1, 0 }, .along = .{ 0.5, 0, 0 }, .round = 0.45, .moved = moved, .velocity = .{ -0.4, j[1] * up, 0 }, .turmoil = 2, .thick = 12, .uneven = 0.7 });
             s.app.throwPlume(.{ .at = sled + ahead * splat(0.2) + right * splat(0.6) + V{ 0, 0.12, 0 }, .along = ahead * splat(0.4), .round = 0.25, .moved = moved, .velocity = V{ 0, 1.2, -4 } + right * splat(1), .turmoil = 1.5, .thick = 3, .uneven = 0.5 });
         }
         const from = sled - ahead * splat(0.6) - right * splat(0.4) + V{ 0, 0.4, 0 };
         s.app.throwGrains(.{ .kind = 2, .count = @intFromFloat(16 * frames), .at = from, .along = ahead * splat(0.5), .round = 0.2, .moved = moved, .velocity = V{ 0, 5, -4 } - right * splat(2.5), .scatter = 2.2, .size = sizes[2], .uneven = 0.8 });
-        s.app.throwGrains(.{ .kind = 1, .count = @intFromFloat(1500 * frames), .at = from, .along = ahead * splat(0.5), .round = 0.3, .moved = moved, .velocity = V{ 0, 5.5, -4 } - right * splat(2.5), .scatter = 2.2, .size = sizes[1], .uneven = 0.8 });
+        s.app.throwGrains(.{ .kind = 1, .count = @intFromFloat(5000 * frames), .at = from, .along = ahead * splat(0.5), .round = 0.3, .moved = moved, .velocity = V{ 0, 5.5, -4 } - right * splat(2.5), .scatter = 2.2, .size = sizes[1], .uneven = 0.8 });
     }
 };
 
 // Towed over a snowed-in lake beside the wall of powder the machine throws up, and into it.
 pub fn snowTow(s: *Stage) !void {
-    s.sun(-92, 10, .{ .cirrus = 0.25, .cirrus_cover = 0.2, .wind_speed = 1.5, .wind_direction = std.math.pi });
-    // Two kilometres up and cold: a quarter less air, and hardly any haze.
-    s.environment.atmosphere.rayleigh_scattering *= @splat(0.76);
+    s.sun(-98, 10, .{ .cirrus = 0.25, .cirrus_cover = 0.2, .wind_speed = 1.5, .wind_direction = std.math.pi });
+    // Two kilometres up and cold: a quarter less air, and hardly any haze; and the reel's camera makes its blue deeper.
+    s.environment.atmosphere.rayleigh_scattering = .{ 3e-6, 9e-6, 26e-6 };
     s.environment.atmosphere.mie_scattering = 1e-6;
     s.environment.atmosphere.mie_absorption = 0.4e-6;
     s.environment.grade.white = .{ 0.92, 1, 1.08 };
     s.environment.tone_curve = .aces;
-    s.environment.grade.saturation = 1.1;
+    s.environment.grade.saturation = 1.22;
     s.environment.grade.power = @splat(1.15);
     s.environment.exposure -= 0.9;
     // The lake of assets/lake.py, which lies this far east of the range in the survey; and trees as thick on its hills as the survey has it so far south.
