@@ -10,7 +10,7 @@ pub const size = .{ 2.4, 2.4 };
 const side = 0.2;
 
 pub fn make(m: material.Maker) !material.Surface {
-    return tiled(m, &.{ .{ 0, .{ 0.007, 0.018, 0.024 } }, .{ 0.5, .{ 0.012, 0.04, 0.048 } }, .{ 1, .{ 0.017, 0.062, 0.08 } } }, 0.35);
+    return tiled(m, &.{ .{ 0, .{ 0.007, 0.018, 0.024 } }, .{ 0.5, .{ 0.014, 0.034, 0.05 } }, .{ 1, .{ 0.02, 0.052, 0.082 } } }, 0.35);
 }
 
 /// `film`: its colour from the darkest strip to the brightest; `stitched`: how clear the stitches are.
