@@ -311,7 +311,7 @@ fn capsule(m: *Mesh) !void {
     }, .{ .sides = 384, .tile = .{ 2, 2 }, .face = true });
     try turned(m, "dark_tape", .{}, &.{ .{ .x = lip.x + 0.012, .r = lip.r - 0.012 }, .{ .x = lip.x + 0.004, .r = lip.r + 0.0015, .round = 0.004 }, cap.arc(0, out, cap.shoulder, cap.turn, 0.5 * std.math.pi + cap.slope), top }, .{ .sides = 384, .tile = .{ 2, 2 } });
     // Thin bright edges where it begins and where the cone takes over.
-    try turned(m, "turned_metal", .{}, &.{ .{ .x = lip.x + 0.004, .r = lip.r - 0.014 }, .{ .x = lip.x - 0.0085, .r = lip.r - 0.006, .round = 0.003 }, .{ .x = lip.x - 0.003, .r = lip.r + 0.006, .round = 0.003 }, .{ .x = lip.x + 0.012, .r = lip.r + 0.008 } }, .{ .sides = 384, .tile = .{ 0.7, 0.7 } });
+    try turned(m, "turned_metal", .{}, &.{ .{ .x = lip.x + 0.004, .r = lip.r - 0.005 }, .{ .x = lip.x - 0.004, .r = lip.r - 0.003, .round = 0.0015 }, .{ .x = lip.x - 0.002, .r = lip.r + 0.004, .round = 0.0015 }, .{ .x = lip.x + 0.008, .r = lip.r + 0.005 } }, .{ .sides = 384, .tile = .{ 0.7, 0.7 } });
     try turned(m, "bare_metal", .{}, &.{ .{ .x = top.x - 0.004, .r = top.r - 0.002 }, .{ .x = top.x - 0.002, .r = top.r + 0.006, .round = 0.001 }, .{ .x = top.x + 0.012, .r = top.r - 0.0005 } }, .{ .sides = 384, .tile = .{ 0.4, 0.4 } });
     const side: Skin = .{ .round = .{ .from = top, .to = end } };
     // Its skin: large panels, each of tiles of one kind, over a dark body that shows in the gaps.
@@ -339,8 +339,8 @@ fn capsule(m: *Mesh) !void {
         const n = V{ -@cos(cap.hand), @sin(cap.hand) * @sin(a), @sin(cap.hand) * @cos(a) };
         const p = cap.out(2.12);
         const place: Place = .along(V{ p.x, p.r * @sin(a), p.r * @cos(a) } - n * space.splat(0.004), n, .{ 1, 0, 0 });
-        try turned(m, "turned_metal", place, &.{ .{ .x = -0.02, .r = 0.345 }, .{ .x = -0.003, .r = 0.345, .round = 0.001 }, .{ .x = 0.04, .r = 0.112, .round = 0.002 }, .{ .x = 0.008, .r = 0.107 } }, .{ .sides = 128, .tile = .{ 0.7, 0.7 }, .face = true });
-        try turned(m, "soot", place, &.{ .{ .x = 0.03, .r = 0.1085 }, .{ .x = 0.0065, .r = 0.106 }, .{ .x = 0.007, .r = 0.034 }, .{ .x = 0.028, .r = 0.032, .round = 0.004 }, .{ .x = 0.028, .r = 0 } }, .{ .sides = 64 });
+        try turned(m, "turned_metal", place, &.{ .{ .x = -0.02, .r = 0.345 }, .{ .x = -0.003, .r = 0.345, .round = 0.001 }, .{ .x = 0.055, .r = 0.112, .round = 0.002 }, .{ .x = 0.008, .r = 0.107 } }, .{ .sides = 128, .tile = .{ 0.7, 0.7 }, .face = true });
+        try turned(m, "soot", place, &.{ .{ .x = 0.045, .r = 0.1085 }, .{ .x = 0.0065, .r = 0.106 }, .{ .x = 0.007, .r = 0.034 }, .{ .x = 0.028, .r = 0.032, .round = 0.004 }, .{ .x = 0.028, .r = 0 } }, .{ .sides = 64 });
     }
 
     // Small squares round the shoulder and a row of studs where the cone begins.
@@ -348,7 +348,7 @@ fn capsule(m: *Mesh) !void {
         const a = std.math.tau * @as(f32, @floatFromInt(i)) / 174;
         const p = cap.on(0, out, cap.shoulder, 1.28);
         const facing = Skin{ .round = .{ .from = .{ .x = p.x - @sin(1.28), .r = p.r - @cos(1.28) }, .to = p } };
-        try plate(m, "bare_metal", facing, .{ 1, a }, .{ .size = .{ 0.024, 0.042 }, .thick = 0.004, .corner = 0.003, .bevel = 0.001 });
+        try plate(m, "slate_panel", facing, .{ 1, a }, .{ .size = .{ 0.024, 0.042 }, .thick = 0.004, .corner = 0.003, .bevel = 0.001 });
     }
     // Along its joints small dark plugs on either side, and pairs of screws down the hoops.
     for (0..6) |i| {
@@ -429,7 +429,7 @@ fn capsule(m: *Mesh) !void {
     // The wide one is a long pocket: black above, where it looks away from the sun, its floor lit.
     try plate(m, "dark_tiles", side, .{ 2.45, -0.03 }, .{ .size = .{ 0.68, 0.3 }, .thick = 0.012, .corner = 0.15, .bevel = 0.01, .cell = 0.03, .tile = .{ 2.4, 2.4 } });
     try plate(m, "soot", side, .{ 2.45, -0.03 }, .{ .size = .{ 0.62, 0.245 }, .thick = 0.014, .corner = 0.12, .cell = 0.03 });
-    try plate(m, "satin_metal", side, .{ 2.45, -0.077 }, .{ .size = .{ 0.59, 0.115 }, .thick = 0.034, .corner = 0.057, .bevel = 0.02, .cell = 0.03 });
+    try plate(m, "slate_panel", side, .{ 2.45, -0.077 }, .{ .size = .{ 0.59, 0.115 }, .thick = 0.02, .corner = 0.057, .bevel = 0.012, .cell = 0.03 });
 
     // A field of dark boxes behind a trellis of thin pale rails.
     const field = [4]f32{ 1.51, 2.06, -0.45, -0.03 };
