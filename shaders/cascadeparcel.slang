@@ -14,8 +14,6 @@ RWStructuredBuffer<Atomic<uint>> water;
 RWStructuredBuffer<Atomic<uint>> push;
 RWStructuredBuffer<Atomic<uint>> torn; // of what flies alone, in cells four times as large
 
-/// The water that goes over a metre of the lip each second, in cubic metres.
-static const float FLOW=3;
 /// How often each is sent over the lip anew, in the times that water takes to fall: longer than nearly all of them take, so
 /// that as many leave in one moment as in the next.
 static const float TURN=1.3;
@@ -45,7 +43,7 @@ void born(inout Parcel p,uint i,float age,float now) {
     // And each a little its own way, or they would meet in creases.
     v+=0.35*(float3(hash01(key,4),hash01(key,5),hash01(key,6))-0.5);
     float3 q=float3(along,(0.5-deep)*0.35-0.1,0.3*steps.x);
-    p.at=float4(q+age*v+float3(0,4.905*age*age,0),FLOW*much*FINEST*cosh(cell/WIDENS)*TURN*b.grid.y*WEAVE.x/b.weft.z);
+    p.at=float4(q+age*v+float3(0,4.905*age*age,0),b.foam.w*much*FINEST*cosh(cell/WIDENS)*TURN*b.grid.y*WEAVE.x/b.weft.z);
     p.velocity=float4(v+float3(0,9.81*age,0),age);
 }
 

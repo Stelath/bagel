@@ -5,7 +5,7 @@ struct Basin {
     float4 sun; // direction, reset
     float4 grid; // lots across, time to impact, cell width, liquid domain start angle
     float4 arc; // where the rim starts and how far it goes round from there, clockwise from above, in radians; zw the wind, metres a second
-    float4 foam; // what light keeps of itself each time it is thrown on, in water full of air
+    float4 foam; // what light keeps of itself each time it is thrown on, in water full of air; w cubic metres over a metre of the rim a second
     float4 clear; // and in water that the fall has beaten none into yet
     float4 weft; // the falling water's own cells: x where along the rim they are finest, in the jet's metres, y how many lie before it, z how many parcels there are, w how many pixels wide those are that it is marched through
     float4 weft_was; // xy the last frame's

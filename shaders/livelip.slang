@@ -18,9 +18,10 @@ struct Lip {
 
 /// Where along the face the lip's edge is.
 static const float LIP_EDGE = 0.45;
-/// The face is felt out in this many places, this many metres apart.
+/// The face is felt out in this many places, this many metres apart at least: a higher swell breaks with a longer one.
 static const int LIP_REACH = 8;
 static const float LIP_STRIDE = 0.15;
+static const float LIP_LONG = 0.65;
 /// A dip this many metres deep on the way begins to be another wave's trough.
 static const float LIP_DIP = 0.025;
 /// A crest throws again after this many throws' time; between them it tumbles.
@@ -56,11 +57,12 @@ float2 lipCurve(float t, float phase, float high, float wide) {
 /// The lip over the water of `xz`; `landward` is the way the waves run there, `ground` the bed's
 /// height over the still sea, `spacing` the grid's there: past 0.2 m it is too coarse to bend. `shape` and `way` are shaders/liveshape.slang's.
 Lip lipAt(Live live, Texture2D<float4> shape, Texture2D<float4> way, SamplerState linear, float2 xz, float2 landward, float ground, float spacing) {
+    float stride = max(LIP_STRIDE, LIP_LONG * live.shore.z);
     Lip o = { float2(0), 0, float3(0, 1, 0), 0, 0, 0, 0 };
     if (live.lively == 0 || spacing >= 0.2) return o;
     // The crest is here or behind, as far as is felt out below; look less far, and a lip is cut off where this misses it.
     float curl = 0;
-    [unroll] for (int j = 0; j < 5; j++) curl = max(curl, way.SampleLevel(linear, liveUv(live, xz - landward * (0.33 * float(j))), 0).a);
+    [unroll] for (int j = 0; j < 5; j++) curl = max(curl, way.SampleLevel(linear, liveUv(live, xz - landward * (2.2 * stride * float(j))), 0).a);
     if (curl <= 0.02) return o;
     // The crest of its own face is the first one behind: where one wave runs over another, the higher one beyond is not.
     float height[2 * LIP_REACH + 1];
@@ -68,7 +70,7 @@ Lip lipAt(Live live, Texture2D<float4> shape, Texture2D<float4> way, SamplerStat
     float top = -1e3;
     float same = 1;
     [unroll] for (int i = 2 * LIP_REACH; i >= 0; i--) {
-        height[i] = shape.SampleLevel(linear, liveUv(live, xz + landward * (LIP_STRIDE * float(i - LIP_REACH))), 0).r;
+        height[i] = shape.SampleLevel(linear, liveUv(live, xz + landward * (stride * float(i - LIP_REACH))), 0).r;
         if (i > LIP_REACH) continue;
         same *= 1 - smoothstep(LIP_DIP, 3 * LIP_DIP, top - height[i]);
         own[i] = same;
@@ -91,14 +93,14 @@ Lip lipAt(Live live, Texture2D<float4> shape, Texture2D<float4> way, SamplerStat
         float past = saturate(crest.x + float(i - LIP_REACH) + 0.5);
         float drop = past * max(height[i - 1] - height[i], 0);
         steep = max(steep, drop);
-        same *= 1 - past * smoothstep(0.2, 0.35, steep / LIP_STRIDE) * (1 - smoothstep(0.12, 0.35, drop / max(steep, 1e-4)));
+        same *= 1 - past * smoothstep(0.2, 0.35, steep / stride) * (1 - smoothstep(0.12, 0.35, drop / max(steep, 1e-4)));
         low = min(low, lerp(low, height[i], same * past));
         sum += same * past * float2(height[i], 1);
     }
     float high = top - low;
     if (high < 0.06) return o;
-    float from = crest.x * LIP_STRIDE;
-    float wide = max(2 * LIP_STRIDE * (sum.x - low * sum.y) / high, 0.12);
+    float from = crest.x * stride;
+    float wide = max(2 * stride * (sum.x - low * sum.y) / high, 0.12);
     float t = from / wide;
     if (t <= 0 || t >= 1) return o;
     float2 at = xz - landward * from;

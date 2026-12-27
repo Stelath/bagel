@@ -25,6 +25,8 @@ pub const Settings = struct {
     /// into it.
     foam: [3]f32 = .{ 0.6, 0.74, 0.76 },
     clear: [3]f32 = .{ 0.05, 0.22, 0.24 },
+    /// Cubic metres that go over a metre of the lip each second.
+    flow: f32 = 3,
     /// How many parcels the falling water is made of, each falling by itself: 32 million for a great fall seen close to.
     /// 0 for lumps of noise on a sheet, which cost far less.
     parcels: u32 = 0,
@@ -32,7 +34,7 @@ pub const Settings = struct {
     pub fn flight(c: Settings, level: f32) !f32 {
         for (c.centre ++ [_]f32{ c.radius, c.crest, c.from, c.speed, level }) |x| if (!std.math.isFinite(x)) return error.InvalidCascade;
         for (c.foam ++ c.clear) |x| if (!(x >= 0 and x <= 1)) return error.InvalidCascade;
-        if (c.crest <= level or c.speed <= 0 or !(c.sweep > 0 and c.sweep <= 360)) return error.InvalidCascade;
+        if (c.crest <= level or c.speed <= 0 or !(c.flow > 0) or !(c.sweep > 0 and c.sweep <= 360)) return error.InvalidCascade;
         const seconds = @sqrt(2 * (c.crest - level) / 9.81);
         for (c.bends) |out| if (!(c.radius + out > c.speed * seconds)) return error.InvalidCascade;
         return seconds;
@@ -311,7 +313,7 @@ pub const Cascade = struct {
             .sun = .{ sun[0], sun[1], sun[2], if (reset) 1 else 0 },
             .grid = .{ @floatFromInt(across), flight, @max(1, (c.radius + std.mem.max(f32, &c.bends)) / 58, (c.crest - level + 6) / 36), self.origin },
             .arc = .{ std.math.degreesToRadians(c.from), std.math.degreesToRadians(c.sweep) } ++ wind,
-            .foam = c.foam ++ .{0},
+            .foam = c.foam ++ .{c.flow},
             .clear = c.clear ++ .{0},
             .weft = .{ weft[0], weft[1], @floatFromInt(c.parcels), @floatFromInt(each) },
             .weft_was = self.weft ++ .{ 0, 0 },

@@ -34,9 +34,9 @@ float wet(float3 q) {
     uint n=brickOf(q);
     return n==0 ? 0 : pool.SampleLevel(linearClamp,(float3(poolSlot(n-1)*RIMMED)+1+q-floor(q/BRICK)*BRICK)/float3(POOL*RIMMED),0);
 }
-/// What a metre of it dims: drops of one size, 1.5 share / radius. Where there is no more than the `lone` parcel leaves it
-/// hangs together in threads and large drops, which cover less.
-float dims(float share,float lone) { return 1.5*share/surf.drops.x*share/(share+lone); }
+/// What a metre of it dims: drops of one size, 1.5 share / radius. Where there is no more than a `lone` parcel leaves it hangs
+/// together in threads and large drops, which cover less; where there is much it is froth, of bubbles a quarter as large.
+float dims(float share,float lone) { return 1.5*share/surf.drops.x*share*share/(share*share+lone*lone)*lerp(1,4,smoothstep(0.02,0.15,share)); }
 /// What lies within `reach` metres along `way`, looked at closer the nearer it is.
 float before(float3 q,float3 way,float reach,float lone) {
     float sum=0, from=0;

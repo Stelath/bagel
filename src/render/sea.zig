@@ -30,7 +30,7 @@ pub const Settings = struct {
     /// The waves that run in to the shore: metres high two metres deep, and seconds apart. 0 for none.
     swell: f32 = 0.2,
     period: f32 = 5,
-    /// How many parcels the white water of its breakers is made of, each flying by itself: 4 million for waves seen close to.
+    /// How many parcels the white water of its breakers is made of, each flying by itself: 16 million for waves seen close to.
     /// 0 for foam on their faces and clumps of drops.
     parcels: u32 = 0,
     /// How far the tide has fallen, metres: the ground is damp up to there.

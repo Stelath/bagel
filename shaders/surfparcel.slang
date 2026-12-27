@@ -186,8 +186,9 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     float then=hash01(key,5)*dt;
     // Bursts as large as half the wave is high, and finer ones in them.
     float4 large=eddy(float3(at/(0.6*high+0.1),(now-then)*2.5)), small=eddy(float3(at/(0.18*high+0.03)+31,(now-then)*7));
-    // In strands and lumps with air between them.
-    if(hash01(key,7)>smoothstep(0,0.12,0.6*small.w+0.4*large.w)+0.02) return;
+    // In strands and lumps of all sizes with air between them.
+    float fine=eddy(float3(at/(0.05*high+0.015)+67,(now-then)*13)).w;
+    if(hash01(key,7)>smoothstep(0.02,0.1,0.35*fine+0.4*small.w+0.35*large.w)+0.01) return;
     float2 across=float2(-flow.y,flow.x);
     float up=sqrt(2*9.81*high);
     float2 ahead=flow*(front*(1+0.5*large.x+0.25*small.x)+thrown*1.4*high/LIVE_THROW)+across*up*(0.7*large.y+0.4*small.y);
