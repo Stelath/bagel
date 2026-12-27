@@ -111,7 +111,7 @@ pub fn update(app: *bagel.App, dt: f32) !void {
     app.stand(someone, if (view.alive) life.advance(&someone.rig, mood(bagel.math.rotate(back, app.camera.position - at)), dt) else .{});
     app.environment.time_of_day = view.hour;
     // A portrait's grade: white is the light on the face, and the curve is a little steeper than the engine's own.
-    const portrait = view.studio or view.pose != .still;
+    const portrait = view.fov != 0.5;
     app.environment.grade = if (portrait) .{ .white = if (view.studio) .{ 1.10, 1, 0.80 } else .{ 1.04, 1, 0.92 }, .slope = @splat(1.12), .power = @splat(1.16), .saturation = 1.12 } else .{};
     // The meter reads the daylight outside; indoors it is several stops darker.
     app.environment.exposure = app.environment.meteredExposure() - @as(f32, if (view.room) 4 else if (view.studio) 5 else 0);
