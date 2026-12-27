@@ -3,7 +3,8 @@
 
 const plant = @import("plant");
 
-pub const bark = plant.Bark(.{});
+/// Grey, hardly any red over green: read beside something white in the same light.
+pub const bark = plant.Bark(.{ .furrow = .{ 0.026, 0.020, 0.014 }, .side = .{ 0.088, 0.072, 0.050 }, .crest = .{ 0.142, 0.129, 0.104 } });
 pub const leaf: plant.Shape = .{
     .long = 0.12,
     .roughness = 0.75,

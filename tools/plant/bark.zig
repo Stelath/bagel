@@ -20,7 +20,7 @@ pub const Look = struct {
     /// Metres across and along a plate, and how far they stand off each other.
     plate: [2]f32 = .{ 0.027, 0.052 },
     lift: f32 = 0.0055,
-    /// In the furrows, on the way up and on the crests. Linear.
+    /// In the furrows, on the way up and on the crests: the brown of a maple. An oak is greyer. Linear.
     furrow: Color = .{ 0.030, 0.019, 0.011 },
     side: Color = .{ 0.108, 0.073, 0.036 },
     crest: Color = .{ 0.158, 0.122, 0.078 },
@@ -94,9 +94,9 @@ fn paint(m: material.Maker, b: Look) !material.Surface {
         const lie = smooth(-1.05 * rise, 0.95 * rise, h - w); // 0 deep in a furrow, 1 on a crest
         var bark = mix(b.furrow, b.side, smooth(0, 0.55, lie));
         bark = mix(bark, b.crest, smooth(0.5, 1, lie));
-        // Each plate has weathered in its own way: some red where the outer layer fell, some grey.
-        bark = mix(bark, bark * Color{ 1.35, 0.95, 0.7 }, smooth(0.6, 1, fi) * 0.6 * worn);
-        bark = mix(bark, mix(b.crest, .{ 0.10, 0.12, 0.12 }, 0.5), smooth(0.6, 1, pi) * 0.6 * top * worn);
+        // Each plate has weathered in its own way: some red where the outer layer fell, some grey. A little: twice as much is a mosaic.
+        bark = mix(bark, bark * Color{ 1.35, 0.95, 0.7 }, smooth(0.6, 1, fi) * 0.3 * worn);
+        bark = mix(bark, mix(b.crest, .{ 0.10, 0.12, 0.12 }, 0.5), smooth(0.6, 1, pi) * 0.3 * top * worn);
         bark = shade(bark, 1 + @max(worn, 0.4) * (0.09 * fib + 0.17 * g) + 0.3 * worn * (fi - 0.5) + 110 * @max(@min(h - n, 0.0012), -0.003));
         const green = smooth(1.1 - 2 * b.algae, 2.6 - 2 * b.algae, p + 0.5 * s) * (0.35 + 0.65 * lie);
         bark = mix(bark, bark * Color{ 0.78, 0.95, 0.35 } + Color{ 0.003, 0.008, 0 }, green * 0.85);
