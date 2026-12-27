@@ -193,8 +193,12 @@ float sentBack(float m, float depth) {
     return 1 - (2 + 3 * m + (2 - 3 * m) * exp(-x / m)) / (4 + 3 * x);
 }
 
+/// The drops' own way to scatter, its narrow peak left out (Jendersie and d'Eon 2023, for drops of 20 um), `c` the cosine
+/// between the ways in and out.
+float dropPhase(float c) { return hgPhase(0.594, c) * (1 + 27.1 * c * c) / (1 + 27.1 * (1 + 2 * 0.594 * 0.594) / 3); }
+
 /// What the drops at `p`, where the weather makes `c`, send along `-dir` of the sun and the sky, to the unit of what they
-/// scatter: once, and many times over as from the side of a layer that faces where the cloud thins out.
+/// scatter: once, bent a little on its way, and many times over as from the side of a layer that faces where the cloud thins out.
 float3 cloudLight(Air a, float3 p, float3 dir, Matter c, float fine, float dither) {
     float3 s = a.sun_direction.xyz, n = normalize(p);
     float3 right = normalize(cross(n, abs(n.y) < 0.9 ? float3(0, 1, 0) : float3(1, 0, 0))), ahead = cross(n, right);
@@ -218,13 +222,15 @@ float3 cloudLight(Air a, float3 p, float3 dir, Matter c, float fine, float dithe
             far = cloudsAlong(p, s, from, leaves, steps, dither, max(fine, 0.5 * (leaves - from) / steps));
         }
         float towards = dot(dir, s), all = near + far;
-        // Without the drops' narrow peak (asymmetry 0.86 as 0.46) light dims alike on its way in and out. Dimmed less on the way
-        // in alone, a deck before a low sun came out near four times as bright as photons counted through it say.
-        float once = hgPhase(0.462, towards) * exp(-all);
+        // Dimmed by half the depth on its way in as on its way to the eye: the other half goes on as good as straight.
+        float once = dropPhase(towards) * exp(-0.5 * all);
+        float wide = hgPhase(0.58, towards) * (exp(-0.118 * all) - exp(-0.5 * all));
         float straight = exp(-0.118 * near), x = 0.118 * c.depth;
         float through = (2 + 3 * m + (2 - 3 * m) * exp(-x / m)) / (4 + 3 * x);
         float even = 2 * m * (1 - through) + 3 * m * m * (1 - straight) + 2.29 * m * (straight - through) * -dot(dir, side);
-        light *= once + max(even, 0) / (4 * PI) * exp(-0.118 * far);
+        // Light that grazes a cloud leaves it again before it is scattered wide, and thin cloud has little that is (photons counted
+        // through level layers and real clouds, drops by the Mie series, sun from 2 to 69 degrees up).
+        light *= once + m / (m + 0.1) * (wide + max(even, 0) / (4 * PI) * exp(-0.118 * far) * (1 - exp(-1.5 * c.depth)));
     }
     // A side sees half of the sky, and there the bright part of it, low down; a hollow sees less than it is open.
     float before = cloudsAlong(p, side, 0, 0.6, 2, dither, max(fine, 0.2));
