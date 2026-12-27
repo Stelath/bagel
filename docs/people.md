@@ -108,7 +108,7 @@ For somebody seen from their own eyes, make them twice, with `.shows = .body` an
 - Cloth feels the skin it covers and what is worn beneath it, not its own folds or other limbs: a sleeve can pass through a knee it leans on.
 - A shoe does not bend at the toes.
 - A bare chest has neither nipples nor hair, and toes do not move one by one.
-- On skin the edge between sun and shade can be jagged where it curves away from the sun.
+- Turn on `contact_shadows` for the sun on people: without it a jagged edge between sun and shade shows on skin. On cards without ray tracing it still steps a little on skin, and the outline of a limb close to the eye takes a thin dark edge. In sharp folds of cloth thin slivers of light can be left.
 - The shade of the lids is painted into the eye, so an eye that looks far aside takes it along.
 - Hair stays as it is in the wind, and long hair goes with the head and the shoulders it lies on without swinging.
 

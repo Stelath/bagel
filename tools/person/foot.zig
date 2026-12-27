@@ -72,7 +72,7 @@ pub const Foot = struct {
         out.swell += 0.0014 * joint;
         out.knuckle += joint;
         out.crease += 0.00028 * joint * line(@mod((back - mid + 0.0006 * wave) / 0.0021, 1) - 0.5, 0.17);
-        hand.nail(&out, across / tip.nail[0], (back - 0.0022) / tip.nail[1], tip.nail, smooth(0.05, 0.4, top), if (toe == 0) 1 else 0);
+        hand.nail(&out, across / tip.nail[0], (back - 0.0032) / tip.nail[1], tip.nail, smooth(0.05, 0.4, top), if (toe == 0) 1 else 0);
 
         // Tendons run from the ankle's front to each toe, and veins cross over them.
         const behind = smooth(0.030, 0.005, z) * smooth(0.2, 0.7, top);
@@ -94,7 +94,7 @@ pub fn shape(s: surface.Surface, feet: *const [2]Foot) void {
 test "five toes with a nail each, and gaps between them that go in" {
     const f: Foot = .{ .ankle = .{ 0.172, 0.080, -0.049 }, .ball = .{ 0.189, 0.016, 0.084 }, .lean = 1, .seed = 5 };
     const up: V = .{ 0, 1, 0 };
-    for (tips) |t| try std.testing.expect(f.at(f.ball + V{ t.at[0], 0.01, t.at[1] - 0.006 }, up).nail > 0.9);
+    for (tips) |t| try std.testing.expect(f.at(f.ball + V{ t.at[0], 0.01, t.at[1] - 0.007 }, up).nail > 0.9);
     for (gaps) |g| {
         const x = f.at(f.ball + V{ 0.5 * (g[0][0] + g[1][0]), 0.01, 0.5 * (g[0][1] + g[1][1]) }, up);
         try std.testing.expect(x.swell < -0.004 and x.nail == 0);

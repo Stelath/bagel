@@ -151,8 +151,11 @@ pub fn nail(out: *Marks, u: f32, v: f32, size: [2]f32, top: f32, moon: f32) void
     // Metres inside its outline, which is round where it begins.
     const in = @min((1 - @abs(u)) * size[0], (1 - 0.30 * u * u - v) * size[1], (v - 0.10 * u * u) * size[1]);
     out.nail = smooth(-0.0001, 0.0002, in) * top;
-    out.crease += 0.00035 * line(in + 0.0002, 0.0004) * top * smooth(0.0, 0.12, v);
-    out.crease *= 1 - out.nail;
+    // Skin rolls up against its sides and over where it begins; its free end throws a line of shade. It is bent across.
+    const held = top * smooth(0.0, 0.12, v);
+    out.crease += held * (0.00035 * line(in + 0.0002, 0.0003) - 0.00030 * line(in + 0.0013, 0.0008));
+    out.crease = std.math.lerp(out.crease, -0.00045 * (1 - u * u), out.nail);
+    out.shade = @max(out.shade, 0.8 * top * line(v * size[1] + 0.0004, 0.0003) * smooth(1.0, 0.8, @abs(u)));
     out.white = out.nail * @max(smooth(0.10, 0.07, v - 0.06 * u * u), 0.45 * moon * smooth(0.78, 0.84, v - 0.1 + 0.18 * u * u));
 }
 

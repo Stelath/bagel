@@ -325,7 +325,7 @@ pub const Painter = struct {
         // Palms are paler and redder than the rest, and a nail shows the blood beneath it.
         const left: usize = if (x.p[0] > 0) 0 else 1;
         const marks: hand.Marks = if (s.head) .{} else if (x.p[1] < 0.2) (if (s.feet) |f| f[left].at(x.p, x.n) else .{}) else if (s.hands) |h| h[left].at(x.p, x.n) else .{};
-        melanin *= (1 - 0.72 * marks.palm) * (1 + 0.35 * @min(marks.knuckle, 1)) * (1 - 0.75 * marks.nail);
+        melanin *= (1 - 0.72 * marks.palm) * (1 + 0.35 * @min(marks.knuckle, 1)) * (1 - 0.55 * marks.nail);
         blood += 0.16 * marks.palm + 0.10 * @min(marks.knuckle, 1) + 0.22 * marks.nail * (1 - marks.white);
         height = std.math.lerp(height, 0.00012, marks.nail) - marks.crease;
         // Lids' rims are bare, wet and red, and so are the pocket between the eye and its corner, and the nose and mouth inside.

@@ -60,7 +60,7 @@ pub fn init(app: *bagel.App) !void {
     someone = try app.addPerson("someone", 0.06);
     for (&people, places) |*p, at| p.* = try app.addInstance(someone.mesh, standing(at, 0));
     _ = try app.addInstance(try app.addBakedMesh("set"), standing(.{ 0, 0, 0 }, 0));
-    app.setEffects(.{ .rooms = true, .near_shadows = 1.5 });
+    app.setEffects(.{ .rooms = true, .near_shadows = 1.5, .contact_shadows = true, .soft_shadows = true });
     app.environment.latitude = 45;
     app.environment.tone_curve = .agx_contrast;
     app.environment.exposure_compensation = 1.2;
