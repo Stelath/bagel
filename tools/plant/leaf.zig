@@ -92,7 +92,7 @@ pub const Shape = struct {
     /// What it goes through as it dies (`Plant.wilt`), from the first yellow to the last brown, in the image beside `tones`.
     fading: []const Tone = &.{},
     /// Its wax's: scans of hazel have 0.7, of green oak and of dry leaves 0.75 to 0.8; ivy is about the smoothest.
-    roughness: f32 = 0.5,
+    roughness: f32 = 0.6,
 
     /// Half the blade's width at `x` along the leaf, lobes and teeth left out.
     fn half(s: Shape, x: f32) f32 {

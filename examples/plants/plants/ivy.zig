@@ -20,7 +20,7 @@ pub const materials = .{
         .curl = 0.35,
         .roll = -0.15,
         .fold = 0.1,
-        .roughness = 0.35,
+        .roughness = 0.4,
         // Pale veins on dark green, and a few that yellow.
         .tones = &.{
             .{ .young = .{ 0.016, 0.042, 0.013 }, .old = .{ 0.030, 0.064, 0.018 }, .vein = .{ 0.17, 0.21, 0.12 } },

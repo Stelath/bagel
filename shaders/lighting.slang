@@ -19,6 +19,7 @@ struct Surface {
     float metallic;
     float roughness; // perceptual, 0 to 1
     bool foliage;
+    bool veined; // foliage whose maps hold all of its ribs and its own roughness
     bool cloth;
     float3 through; // of foliage, as `Material.through`
     float3 geo; // unit geometric normal, either way round, for the shadows' offset
@@ -126,6 +127,7 @@ Surface materialSurface<T : ITextures>(Material m, float3 place, out float mask,
     o.roughness = clamp(mr.g * m.roughness_factor, MIN_ROUGHNESS, 1);
     o.roughness = min(1,sqrt(sqrt(pow(o.roughness,4) + normalSpread)));
     o.foliage = isLeaf(m);
+    o.veined = veined;
     o.cloth = m.two_sided == 2;
     // The map holds 0.8 where as much gets through as `Material.through` says.
     o.through = m.through * (veined ? mask * 1.25 : 1);
@@ -503,6 +505,7 @@ interface ISurface {
         s.metallic = 0;
         s.roughness = max(f.roughness, MIN_ROUGHNESS);
         s.foliage = f.md.x + f.md.y + f.md.z > 0.75; // half for solid surfaces, 1 for thin ones
+        s.veined = false;
         s.cloth = false;
         s.through = 1;
         s.geo = sky.sun_direction.xyz;
