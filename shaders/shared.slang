@@ -375,9 +375,9 @@ struct Material {
     float roughness_factor;
     float alpha_cutoff; // below it a pixel is discarded; 0 for opaque
     uint two_sided; // 1 when both faces are drawn, 2 for cloth
-    float3 through; // of each colour a leaf lets through, against USUALLY_THROUGH of what it reflects
-    uint _pad;
     float4 wind; // how much it moves in the wind (src/render/wind.zig): x the bend, y the branches, z the flutter, w negative for stone weathering
+    float3 through; // of each colour a leaf lets through, against USUALLY_THROUGH of what it reflects
+    float brushed; // how much narrower its highlight is along the texture's v than along u; for the package `layered`, as what follows
     // What the package `layered` makes of it (`Finish` in src/render/shared.zig); the other surfaces read none of it.
     float4 coat; // rgb the light its clear coat passes each way, w how much of it there is
     float4 cloth; // rgb the colour of its fuzz, w that fuzz's roughness

@@ -963,7 +963,7 @@ pub const Renderer = struct {
         for (self.baked.items[0..at]) |before| index += before.materials.len;
         var to: shared.Material = undefined;
         shared.writeFinish(m.*, &to, light_unit);
-        const start = @offsetOf(shared.Material, "coat");
+        const start = @offsetOf(shared.Material, "brushed");
         self.device.writeBuffer(stream.materials, index * @sizeOf(shared.Material) + start, std.mem.asBytes(&to)[start..]);
     }
 

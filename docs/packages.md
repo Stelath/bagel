@@ -37,6 +37,7 @@ A mesh whose finish the game has no package for is drawn without, and says so in
 | `through` | light that comes out of the other side of a thin sheet: paper, a leaf, a hair. Not with `skin` | `layered` |
 | `glow` | light of its own. It lights what is around it only where bounced light is gathered from the screen (`screen_bounce`) | `layered` |
 | `specular` | how much it mirrors, 1 for as much as others as rough: less for dry, hairy and porous things, a third for leaves | `layered` |
+| `brushed` | highlights drawn out across fine lines, which run along the texture's v: 0.5 for rolled or taped metal, 0.8 for a brushed sheet; OpenPBR's `specular_roughness_anisotropy`. For lights and the sun; what rays mirror stays round | `layered` |
 | `hair` | hairs, lit along their length; the mesh's normals have to point along them | `people` |
 | `vary` | textures shifted from patch to patch, for bark, soil and rust; bricks would break | `varied` |
 

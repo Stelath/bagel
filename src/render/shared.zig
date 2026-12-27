@@ -153,10 +153,11 @@ pub const Material = extern struct {
     roughness_factor: f32,
     alpha_cutoff: f32,
     two_sided: u32,
-    through: [3]f32,
-    _pad: u32 = 0,
     /// x the bend, y the branches, z the flutter (`wind.Response`), w negative for mineral surfaces.
     wind: [4]f32 = @splat(0),
+    through: [3]f32,
+    /// The first of what `writeFinish` writes; the rest follows it.
+    brushed: f32 = 0,
     coat: [4]f32 = .{ 1, 1, 1, 0 },
     cloth: [4]f32 = .{ 0, 0, 0, 1 },
     skin: [4]f32 = .{ 0, 0, 0, 1 },
@@ -167,6 +168,7 @@ pub const Material = extern struct {
 /// `m`'s finish as `to` holds it. `unit` is the renderer's `light_unit`.
 pub fn writeFinish(m: baked.Material, to: *Material, unit: f32) void {
     const f = m.finish;
+    to.brushed = f.brushed;
     to.coat = f.coat_tint ++ .{f.coat};
     to.cloth = f.cloth ++ .{f.cloth_roughness};
     // A thing is a body or a sheet: one place serves both.

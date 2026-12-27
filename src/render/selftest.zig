@@ -144,6 +144,8 @@ const energy_tolerance = 0.01;
 /// Most a furnace albedo may read: 1, and float rounding, which is about 1e-5 at the smoothest lobe, where each
 /// sample's weight is a ratio of two nearly equal tiny numbers.
 const furnace_limit = 1.001;
+/// 256 albedos of the round lobe, 64 of a brushed surface's, and 2 of how far that is from the round one where it is not brushed.
+const furnace_values = 256 + 64 + 2;
 const output_tolerance = 2;
 /// A thin leaf passes on about as much light as it reflects, so lit from behind it reads at least this share of
 /// itself lit from the front.
@@ -407,7 +409,7 @@ pub const SelfTest = struct {
     volume_test: ?VolumeTest = null,
     /// The checks of depth arrays, after it; null once done.
     depth_test: ?DepthTest,
-    /// Check (4)'s furnace: a compute pipeline writing 256 albedos.
+    /// Check (4)'s furnace: a compute pipeline writing `furnace_values` numbers (shaders/furnace.slang).
     furnace: struct { pipeline: gpu.ComputePipeline, group: gpu.BindGroup, albedo: gpu.Buffer },
     /// The sky's checks: `probe_count` `shared.Probe`s answered into a row of `target`, through `probe_renderer`'s sky.
     probe: struct { pipeline: gpu.RenderPipeline, group: gpu.BindGroup, probes: gpu.Buffer, target: gpu.Texture },
@@ -634,7 +636,7 @@ pub const SelfTest = struct {
                 var pass = f.beginComputePass();
                 pass.setPipeline(self.furnace.pipeline);
                 pass.setBindGroup(self.furnace.group);
-                pass.dispatch(4);
+                pass.dispatch((furnace_values + 63) / 64);
                 pass.end();
             },
             .done => {},
@@ -658,7 +660,7 @@ pub const SelfTest = struct {
                 .buffer => switch (s) {
                     .count => f.readBuffer(self.renderer.sets.items[0].args, @offsetOf(shared.DrawArgs, "instance_count"), 4),
                     .id_pairs => f.readBuffer(r.stream.?.draws, 0, render.list_count * render.pair_capacity * @sizeOf(shared.Pair)),
-                    .furnace => f.readBuffer(self.furnace.albedo, 0, 256 * 4),
+                    .furnace => f.readBuffer(self.furnace.albedo, 0, furnace_values * 4),
                     else => f.readBuffer(r.stream.?.args, 0, @sizeOf(shared.Counts)),
                 },
                 .pixels => f.readPixels(),
@@ -993,7 +995,8 @@ pub const SelfTest = struct {
                 self.step = .furnace;
             },
             .furnace => {
-                const albedo = std.mem.bytesAsSlice(f32, bytes);
+                const values = std.mem.bytesAsSlice(f32, bytes);
+                const albedo = values[0..256];
                 var most: f32 = 0;
                 var least: f32 = 1;
                 var at: usize = 0;
@@ -1004,6 +1007,16 @@ pub const SelfTest = struct {
                 }
                 // Albedo i is roughness (i / 16 + 1) / 16 at n.v (i % 16 + 0.5) / 16.
                 self.report(most <= furnace_limit and least > 0, "white furnace of the specular lobe over 16 roughnesses and 16 view angles: albedo from {d:.3} to {d:.6} (at roughness {d:.3}, n.v {d:.3}), at most {d} allowed", .{ least, most, @as(f32, @floatFromInt(at / 16 + 1)) / 16, (@as(f32, @floatFromInt(at % 16)) + 0.5) / 16, furnace_limit });
+                most = 0;
+                least = 1;
+                // Each by itself: `@max` passes over what is not a number.
+                var sound = values[320] < 0.001 and values[321] < 0.001;
+                for (values[256..320]) |a| {
+                    sound = sound and a > 0 and a <= furnace_limit;
+                    most = @max(most, a);
+                    least = @min(least, a);
+                }
+                self.report(sound, "white furnace of a brushed surface's lobe, 0.8 at roughness 0.2 and 0.6, seen across its lines and along them: albedo from {d:.3} to {d:.6}, at most {d} allowed; not brushed, it is the round lobe within {d:.6} and {d:.6}", .{ least, most, furnace_limit, values[320], values[321] });
                 self.step = .leaf_back;
             },
             .leaf_back, .card_back => {
@@ -1320,7 +1333,7 @@ pub const SelfTest = struct {
             .workgroup_size = 64,
             .bindings = &.{.storage},
         });
-        const albedo = try device.createBuffer(.{ .size = 256 * 4, .usage = .{ .storage = true, .copy_src = true } });
+        const albedo = try device.createBuffer(.{ .size = furnace_values * 4, .usage = .{ .storage = true, .copy_src = true } });
         return .{ .pipeline = pipeline, .group = try device.createBindGroup(pipeline, &.{.{ .buffer = albedo }}), .albedo = albedo };
     }
 
