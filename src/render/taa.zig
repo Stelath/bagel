@@ -79,6 +79,8 @@ pub const Taa = struct {
     fixed: ?[2]f32 = null,
     /// Last frame's view without jitter; null for no history. And its wind, all zero for none.
     last: ?math.Mat4 = null,
+    /// Frames for which the view has been the last one's.
+    still: u32 = 0,
     last_eye: math.Vec3 = @splat(0),
     last_ray: [3]math.Vec3 = undefined,
     last_wind: shared.Wind = .{},
@@ -275,6 +277,8 @@ pub const Taa = struct {
             picture.to_last = across(previous, r, near, view.lod.eye - self.last_eye);
             picture.from_last = if (self.last == null) picture.to_last else across(view.unjittered, self.last_ray, near, self.last_eye - view.lod.eye);
         }
+        const turned = self.ball[1][3] != 0 or @reduce(.Or, @as(@Vector(3, f32), self.ball[0][0..3].*) != @as(@Vector(3, f32), @splat(0)));
+        self.still = if (self.last != null and std.meta.eql(self.last.?, view.unjittered) and !turned) self.still +| 1 else 0;
         const o = self.jitter();
         d.writeBuffer(self.uniform, 0, std.mem.asBytes(&shared.Taa{
             .reproject = @bitCast(math.mul(previous, relative)),
@@ -286,7 +290,7 @@ pub const Taa = struct {
             .blend = blend,
             .accumulate = 1 / @as(f32, @floatFromInt(self.index +| 1)),
             .sharpness = if (std.meta.eql(size, out)) 0 else upsample_sharpness,
-            .valid = if (self.last == null or self.fixed != null) 0 else if (std.meta.eql(self.last.?, view.unjittered) and @reduce(.And, @as(@Vector(3, f32), self.ball[0][0..3].*) == @as(@Vector(3, f32), @splat(0))) and self.ball[1][3] == 0) 2 else 1,
+            .valid = if (self.last == null or self.fixed != null) 0 else self.still +| 1,
             .from_screen = @bitCast(from_screen),
             .last_view_proj = @bitCast(self.last orelse view.unjittered),
             .wind = if (wind) |w| w.wind else .{},

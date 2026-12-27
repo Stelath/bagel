@@ -21,7 +21,7 @@ struct Taa {
     float blend; // the current frame's weight in motion, times exp(-sharpness d^2) for the sample's distance d from the pixel's centre in output pixels
     float accumulate; // but at least this: 1 / (frames since the cut), so a still camera's first frames weigh the same
     float sharpness;
-    uint valid; // 0 for no history, 2 for history from the same view, 1 for another
+    uint valid; // 0 for no history, 1 for history from another view, n + 1 in the nth frame of the same view
     // Read by the variant with WIND:
     float4x4 from_screen; // an output pixel's (ndc x, ndc y, reversed depth, 1) to its world position, times the depth
     float4x4 last_view_proj; // last frame's, unjittered
@@ -196,6 +196,9 @@ static const float CLIP_SIGMAS = 1;
 /// The current frame's weight from the same view where nothing moves: a leaf smaller than a pixel is in some of the
 /// jitter's eight frames and not in others, and at `Taa.blend` it flickers.
 static const float STILL_BLEND = 0.05;
+/// And where the light holds still too. At STILL_BLEND the last of the jitter's eight samples outweighs the first by two fifths,
+/// and leaves against the sky beat with its round; AMD's FSR 2 for the same reason takes nothing off a thin ridge's history for one.
+static const float SETTLED_BLEND = 0.02;
 
 float3 compress(float3 c) {
     c = max(c, 0) * taa.exposure;
@@ -382,6 +385,7 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     hfloat sigmas = hfloat(lerp(lerp(STILL_SIGMAS, CLIP_SIGMAS, speed), 2.5, strands));
     low = max(low, mean - sigmas * sigma);
     high = min(high, mean + sigmas * sigma);
+    const bool still = taa.valid > 1;
     if (taa.valid != 0 && last.w > 0 && all(last_uv >= 0) && all(last_uv <= 1)) {
         float2 last_px = last_uv * taa.size;
         int2 t = int2(floor(last_px - 0.5));
@@ -390,6 +394,7 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
         float3 matched = 0;
         float confidence = 0, samples = 0;
         float farthest = 1;
+        float known = 0;
         hfloat3 least = hfloat3(1000);
         hfloat3 most = hfloat3(-1000);
         [unroll] for (int k = 0; k < 4; ++k) {
@@ -403,23 +408,31 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
             samples += w * meta.y;
             matched += w * tap.rgb;
             hfloat3 c = ycocg(hfloat3(compress(tap.rgb)));
+            known += float(c.x) / 4;
             least = min(least, c);
             most = max(most, c);
         }
         // Mixed coverage at twigs must survive jitter. Trust depth-matched
         // taps gradually and retain the clipped reconstruction at thin edges.
-        if ((taa.valid == 2 && leafMotion < 0.05) || strands > 0.5 || farthest <= expected * (1 + DEPTH_TOLERANCE) + 1e-7) {
+        if ((still && leafMotion < 0.05) || strands > 0.5 || farthest <= expected * (1 + DEPTH_TOLERANCE) + 1e-7) {
             float3 prev = lerp(catmullRom(last_px), matched/max(0.001,confidence),
                                0.22 * speed * smoothstep(0.12,0.6,confidence) * (1-confidence));
             hfloat3 raw = ycocg(hfloat3(compress(prev)));
             // What this frame's samples missed the history may still hold: where it is itself uneven, as leaves against the
             // sky are, it may differ by as much again. On even ground a shadow that moves on leaves nothing behind.
-            hfloat3 uneven = (most - least) * hfloat(taa.valid == 2 ? 1 - 0.75 * speed : 0);
+            hfloat3 uneven = (most - least) * hfloat(still ? 1 - 0.75 * speed : 0);
             hfloat3 h = clipToBox(raw, low - uneven, high + uneven);
             float change = smoothstep(1.1, 3.2, abs(float(raw.x-mean.x))/(0.04+2.5*float(sigma.x)));
             age = min(12, 1 + samples / max(confidence,0.001) * (1 - 0.65*change));
             float local = max(speed,change) * smoothstep(0.55,0.98,confidence) * saturate(1 - 3*float(sigma.x));
-            float weight = taa.valid == 2 ? lerp(STILL_BLEND, taa.blend, smoothstep(0, 0.5, leafMotion)) : taa.blend;
+            float weight = taa.blend;
+            if (still) {
+                // A shadow or a light that comes and goes is told by the neighbourhood's mean, which the jitter hardly moves.
+                float drift = abs(float(mean.x) - known) / (0.01 + 0.5 * float(sigma.x));
+                // After a stop it settles no slower than it did.
+                float settled = max(SETTLED_BLEND, 1.0 / float(taa.valid + 10));
+                weight = lerp(lerp(settled, STILL_BLEND, smoothstep(1, 2, drift)), taa.blend, smoothstep(0, 0.5, leafMotion));
+            }
             responsive = max(responsive, lerp(weight, max(weight, min(0.24, 1 / age)), local));
             // A coherent lighting change can have zero velocity. Give it more weight
             // only when it exceeds variation in the current footprint.
