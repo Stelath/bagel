@@ -451,12 +451,18 @@ float3 rotate(float4 q, float3 v) {
     return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
 }
 
+/// Cell `c` of a tile that repeats every `period` cells, up to 1024 tiles below 0: what the remainder of less than 0 is Vulkan leaves
+/// to the card.
+uint2 cellOf(int2 c, uint period) {
+    return uint2(c + int(1024 * period)) % period;
+}
+
 /// Value noise on a lattice tiling every `period` cells, 0 to 1.
 float valueNoise(float2 p, uint period) {
     float2 i = floor(p);
     float2 f = p - i;
     f = f * f * (3 - 2 * f);
-    uint2 c = uint2(int2(i) % int(period) + int(period)) % period;
+    uint2 c = cellOf(int2(i), period);
     uint2 n = (c + 1) % period;
     float a = hash01(c, 3);
     float b = hash01(uint2(n.x, c.y), 3);
@@ -656,7 +662,7 @@ float windReach(float s, float4 mw, float top) {
 /// How often a second the fastest point goes the way it can be moved, at a response of 1: its bend's `bendAt`, its boughs'
 /// and its leaves' BRANCH. Half of them go a fifth as fast or less. Not worked out from the beats, whose peaks seldom meet,
 /// but measured up to 20 m/s; the wind's self-test fails where a point goes faster (shaders/windprobe.slang).
-static const float3 FASTEST = float3(2.5, 15, 3.5);
+static const float3 FASTEST = float3(2.5, 15, 3);
 
 /// Metres a second that `windOffset` moves nothing faster than at height `h`, at strength `s`.
 float windSpeed(float s, float4 r, float h) {
@@ -1003,7 +1009,7 @@ float3 sidesOn(Sides s, float3x3 axes, float3 n) {
 
 /// value noise on a lattice of `period` cells, 0 to 1, smooth.
 float hashCell(int2 c, uint period, uint salt) {
-    uint2 p = uint2(c % int(period) + int(period)) % period;
+    uint2 p = cellOf(c, period);
     uint h = p.x * 0x8da6b343u ^ p.y * 0xd8163841u ^ salt * 0xcb1ab31fu;
     h ^= h >> 16;
     h *= 0x7feb352du;
