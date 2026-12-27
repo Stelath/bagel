@@ -56,7 +56,7 @@ pub fn strew(m: material.Maker, height: material.Field, mesh: *material.Mesh, by
             .turn = std.math.tau * r.float(f32),
             .roam = 0.8 * long,
             .tries = 8,
-            .sunk = if (k == 3) 0.25 * r.float(f32) else 0.55 + 0.8 * r.float(f32),
+            .sunk = if (k == 3) 0.25 * r.float(f32) else 0.85 + 0.75 * r.float(f32),
             .perch = if (k == 3) 0.5 else 0.06,
         }) orelse continue;
         const lie = pile.lies.items[id];

@@ -107,7 +107,7 @@ pub fn form(r: std.Random, s: Range) struct { material.Body, Stone } {
 
 fn pick(r: std.Random) Rock {
     const x = r.float(f32);
-    for ([_]struct { f32, Rock }{ .{ 0.18, .granite }, .{ 0.42, .sandstone }, .{ 0.59, .limestone }, .{ 0.67, .slate }, .{ 0.75, .greenstone }, .{ 0.91, .quartzite } }) |k| if (x < k[0]) return k[1];
+    for ([_]struct { f32, Rock }{ .{ 0.18, .granite }, .{ 0.42, .sandstone }, .{ 0.59, .limestone }, .{ 0.67, .slate }, .{ 0.75, .greenstone }, .{ 0.86, .quartzite } }) |k| if (x < k[0]) return k[1];
     return .red;
 }
 
@@ -128,7 +128,7 @@ fn describe(r: std.Random, rock: Rock, long: f32) Stone {
         .rock = rock,
         .light = pair[0] * cast,
         .dark = pair[1] * cast,
-        .tone = @exp(0.36 * r.floatNorm(f32) + 0.08),
+        .tone = @exp(0.44 * r.floatNorm(f32) - 0.06),
         .way = space.unit(.{ r.floatNorm(f32), r.floatNorm(f32), 1.5 * r.floatNorm(f32) }),
         .vein = if (r.float(f32) < 0.16) (2 * r.float(f32) - 1) * 0.25 * long else 9,
         .stain = r.float(f32),
@@ -212,8 +212,8 @@ pub fn paint(s: Stone, on: space.V, id: u32) Look {
     const knock = smooth(0.62, 0.95, space.noise(q * space.splat(85), 31)) * smooth(0.0, 0.6, mid);
     c = mix(c, shade(c, 1.45), 0.6 * knock);
     high -= 0.00012 * knock;
-    // Dry, it wears the dust of the last water, blotched where it dried last.
-    c = mix(shade(c, 1 + 0.17 * blot), .{ 0.315, 0.268, 0.215 }, 0.09 + 0.17 * smooth(-0.4, 1.0, blot + 0.4 * fine));
+    // Dry, it wears the dust of the last water, some hardly any, blotched where it dried last.
+    c = mix(shade(c, 1 + 0.17 * blot), .{ 0.315, 0.268, 0.215 }, (0.25 + 1.3 * @mod(s.stain * 53, 1)) * (0.07 + 0.15 * smooth(-0.4, 1.0, blot + 0.4 * fine)));
     return .{ .color = @max(c, @as(Color, @splat(0.004))), .roughness = rough + 0.05 * mid, .height = high };
 }
 

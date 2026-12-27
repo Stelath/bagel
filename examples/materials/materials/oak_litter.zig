@@ -194,12 +194,12 @@ pub fn leaves(m: material.Maker, out: material.Surface, falls: []const Falls, se
         const kind: Kind = if (x < f.kinds[0]) .oak else if (x < f.kinds[0] + f.kinds[1]) .beech else .maple;
         const long = f.long[0] + (f.long[1] - f.long[0]) * r.float(f32);
         const age = std.math.clamp(f.age[0] + (f.age[1] - f.age[0]) * r.float(f32), 0, 1);
-        const warm = 0.06 * r.floatNorm(f32);
+        const warm = 0.065 * r.floatNorm(f32);
         const leaf: Leaf = .{
             .kind = kind,
             .long = long,
             .wide = long * switch (kind) {
-                .oak => 0.26 + 0.10 * r.float(f32),
+                .oak => 0.23 + 0.11 * r.float(f32),
                 .beech => 0.24 + 0.08 * r.float(f32),
                 else => 0.52,
             },
@@ -208,7 +208,7 @@ pub fn leaves(m: material.Maker, out: material.Surface, falls: []const Falls, se
             .torn = if (r.float(f32) < 0.35 + f.torn) f.torn * (0.3 + 0.7 * r.float(f32)) else 0.06,
             .own = at(r),
             .lobes = 2.6 + 1.2 * r.float(f32),
-            .deep = 0.62 + 0.30 * r.float(f32),
+            .deep = 0.78 + 0.32 * r.float(f32),
             .lean = 0.35 + 0.3 * r.float(f32),
         };
         const mesh = try sheet(m.gpa, leaf, f.curl * (0.5 + 0.8 * r.float(f32)), r);
