@@ -725,6 +725,10 @@ pub fn rockGully(s: *Stage) !void {
         s.bounce = true;
         s.app.renderer.gi.ray_detail = 0.003; // it is one mesh with the hill behind it, and rays must not meet the rock and snow before one's eyes as coarse as that
         s.environment.ground_albedo = @splat(0.4); // the basin, half of it woods
+        // Clean winter air: a quarter of the haze; and more ozone than there is, or the camera's white balance leaves the sky green at the horizon.
+        s.environment.atmosphere.mie_scattering *= 0.25;
+        s.environment.atmosphere.mie_absorption *= 0.25;
+        s.environment.atmosphere.ozone_absorption *= @splat(1.7);
         // Bright cloud stands overhead, out of the picture: its shade is whiter than the sky one sees.
         s.environment.sky_light = 1;
         s.environment.sky_tint = .{ 2.2, 1, 0.45 };
