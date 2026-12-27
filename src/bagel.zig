@@ -277,7 +277,7 @@ pub const Effects = struct {
 };
 
 pub const InstanceId = struct { slot: usize, generation: u32 };
-const Slot = struct { mesh: MeshId, index: usize, previous: Instance, current: Instance, generation: u32 = 1, active: bool = true, free: bool = false };
+const Slot = @import("slots.zig").Slot;
 
 pub const Upscaler = gpu.Upscaler;
 
@@ -858,15 +858,20 @@ pub const App = struct {
         for (self.slots.items, 0..) |*slot, i| {
             if (slot.active or slot.mesh != m and !slot.free) continue;
             // A slot whose mesh is gone takes any other of its kind.
-            if (slot.free) switch (r.meshes.items[m]) {
-                .plain => if (r.meshes.items[slot.mesh] == .plain) {
-                    r.sets.items[slot.index].mesh = m;
-                } else continue,
-                .baked => |b| if (r.meshes.items[slot.mesh] == .baked) {
-                    r.instance_meshes.items[slot.index] = b;
-                    r.stale = true;
-                } else continue,
-            };
+            if (slot.plain != (r.meshes.items[m] == .plain)) continue;
+            if (slot.index) |index| {
+                if (slot.free) switch (r.meshes.items[m]) {
+                    .plain => r.sets.items[index].mesh = m,
+                    .baked => |b| {
+                        r.instance_meshes.items[index] = b;
+                        r.stale = true;
+                    },
+                };
+            } else {
+                slot.index = r.baked_instances.items.len;
+                errdefer slot.index = null;
+                try self.addInstances(m, &.{value});
+            }
             slot.free = false;
             slot.mesh = m;
             slot.current = value;
@@ -876,9 +881,10 @@ pub const App = struct {
             return .{ .slot = i, .generation = slot.generation };
         }
         try self.slots.ensureUnusedCapacity(self.allocator, 1);
-        const index = if (r.meshes.items[m] == .plain) r.sets.items.len else r.baked_instances.items.len;
+        const plain = r.meshes.items[m] == .plain;
+        const index = if (plain) r.sets.items.len else r.baked_instances.items.len;
         try self.addInstances(m, &.{value});
-        self.slots.appendAssumeCapacity(.{ .mesh = m, .index = index, .previous = value, .current = value });
+        self.slots.appendAssumeCapacity(.{ .mesh = m, .index = index, .plain = plain, .previous = value, .current = value });
         return .{ .slot = self.slots.items.len - 1, .generation = 1 };
     }
 
@@ -892,10 +898,8 @@ pub const App = struct {
     fn writeInstance(self: *App, slot: *Slot, value: Instance) void {
         slot.current = value;
         const r = &self.renderer;
-        switch (r.meshes.items[slot.mesh]) {
-            .plain => r.device.writeBuffer(r.sets.items[slot.index].instances, 0, std.mem.asBytes(&value)),
-            .baked => r.moveInstance(slot.index, value),
-        }
+        const index = slot.index orelse return;
+        if (slot.plain) r.device.writeBuffer(r.sets.items[index].instances, 0, std.mem.asBytes(&value)) else r.moveInstance(index, value);
     }
 
     pub fn updateInstance(self: *App, id: InstanceId, value: Instance) !void {
@@ -914,14 +918,19 @@ pub const App = struct {
     pub fn render(self: *App) !void {
         const r = &self.renderer;
         const device = r.device;
+        // The instances are all sent anew in this frame, so now fewer of them cost nothing.
+        if (r.stale) {
+            const left = @import("slots.zig").trimmed(self.slots.items, r.baked_instances.items.len);
+            r.baked_instances.shrinkRetainingCapacity(left);
+            r.instance_meshes.shrinkRetainingCapacity(left);
+        }
         if (r.streamed != null) r.applyWorld(try self.world.?.update(self.camera.position));
         for (self.cover.items) |*layer| layer.update(self.world.?.ground, self.world.?.index.texels, self.camera.position, r);
         self.motion.clearRetainingCapacity();
         if (r.taa.on and r.taa.last != null) for (self.slots.items) |slot| {
             if (!slot.active or slot.current.scale == 0 or std.meta.eql(slot.current, slot.previous)) continue;
-            const plain = r.meshes.items[slot.mesh] == .plain;
-            const key: u32 = @intCast(slot.index);
-            try self.motion.append(self.allocator, .{ .key = if (plain) key | 0x80000000 else key, .current = slot.current, .previous = slot.previous });
+            const key: u32 = @intCast(slot.index.?);
+            try self.motion.append(self.allocator, .{ .key = if (slot.plain) key | 0x80000000 else key, .current = slot.current, .previous = slot.previous });
         };
         std.mem.sort(shared.Motion, self.motion.items, {}, shared.Motion.lessThan);
         try r.taa.setMotion(device, self.motion.items);

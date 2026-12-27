@@ -87,7 +87,7 @@ pub fn update(app: *bagel.App, _: f32) !void {
 }
 ```
 
-Keep the returned `InstanceId` to call `app.updateInstance(id, transform)` or `app.removeInstance(id)`. Removal invalidates that handle. The next spawn of the same mesh can reuse the slot. Load baked meshes and large batches at initialization, since growing the baked stream rebuilds its GPU buffers.
+Keep the returned `InstanceId` to call `app.updateInstance(id, transform)` or `app.removeInstance(id)`. Removal invalidates that handle. The next spawn of the same mesh can reuse the slot. What a larger scene leaves behind unused is cut off the next time instances or meshes are added, so it costs the frames after nothing. Load baked meshes and large batches at initialization, since growing the baked stream rebuilds its GPU buffers.
 
 After `drawWorld`, call `app.setQuality` and then `app.setEffects` to override specific settings. Effects include shadows, fine casters, indirect light, screen bounce, metering, temporal AA, grass, water, ripples and live water ([docs/water.md](docs/water.md)), and `world_scale` for a player much smaller or larger than a person: at a quarter, shadows and bounced light are four times finer and reach a quarter as far, and `near_shadows` makes those next to the eye finer still. Each call resets history, so change settings on transitions. Use `app.cameraCut()` after teleporting, or `app.cameraCutFrom(camera)` for a cut to a camera on the move, with where it was a frame before, for its motion blur.
 

@@ -8,6 +8,7 @@ test {
     _ = @import("audio/shore.zig");
     _ = @import("math/math.zig");
     _ = @import("parts.zig");
+    _ = @import("slots.zig");
     _ = @import("platform/input.zig");
     _ = @import("walker.zig");
     _ = @import("render/bakedlight.zig");
