@@ -79,8 +79,10 @@ float4 besides(float3 shift) {
 }
 /// At least this of the current frame where a surface moves by itself: every leaf goes and turns alone, so that a crown's fine
 /// detail is another by a twentieth each frame, and one frame's samples err by twice its variance. The steady gain a that
-/// follows it best has a^2 / (1 - a) = 0.05 (Kalman 1960). Plants under `SLOW` are not followed and count as standing.
+/// follows it best has a^2 / (1 - a) = 0.05 (Kalman 1960). Plants under `SLOW` are not followed and count as standing. Below
+/// `SWAY_FULL` output pixels a frame the detail changes less too, and the weight falls with it, or crowns in light wind shimmer.
 static const float SWAY_BLEND = 0.2;
+static const float SWAY_FULL = 0.1;
 /// Output pixels a frame up to which the fastest point of a plant may go without its history following it.
 static const float SLOW = 0.6;
 Texture2D<float4> scene; // this frame, linear scene-referred light
@@ -397,7 +399,7 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     if (last.w > 0 && last.w + swaying.w > 0 && any(swaying != 0)) {
         float2 shift = (last.xy + swaying.xy) / (last.w + swaying.w) - last.xy / last.w;
         leafMotion = length(shift * taa.size * 0.5);
-        responsive = max(responsive, SWAY_BLEND * smoothstep(0, 0.03, leafMotion));
+        responsive = max(responsive, SWAY_BLEND * saturate(leafMotion / SWAY_FULL));
     }
     if (wet && taa.water.w > 0) {
         // What floats on water goes with it.
