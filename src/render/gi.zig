@@ -99,6 +99,8 @@ pub const Settings = struct {
     irradiance_volume: bool = false,
     /// Light indoors: walls that block it and bounces between them within some metres of the eye (rooms.zig).
     rooms: bool = false,
+    /// `Effects.ray_detail`.
+    ray_detail: ?f32 = null,
     /// Metres a side of the finest level's cells: how small a thing may be and still shade and light what is round it.
     scale: f32 = 1,
     /// Rays each gathered texel sends out in hardware, where the device can trace them, indoors and out; elsewhere, and at 0,

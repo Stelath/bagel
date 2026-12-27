@@ -83,7 +83,7 @@ pub const Rays = struct {
         var vertex: u32 = 0;
         var material: u32 = 0;
         for (r.baked.items, starts[0..r.baked.items.len], meshes[0..r.baked.items.len]) |m, *start, *mesh| {
-            const most = if (r.gi.rooms) detail else @max(detail, detail_share * m.bounds[3]);
+            const most = r.gi.ray_detail orelse if (r.gi.rooms) detail else @max(detail, detail_share * m.bounds[3]);
             for (start, [2]bool{ false, true }) |*s, holes| {
                 s.* = @intCast(materials.items.len);
                 for (m.clusters) |c| {
