@@ -407,7 +407,8 @@ pub const Grower = struct {
             if (p[0] > right[0]) right = p;
         }
         const outer: f32 = if (e.middle[0] > 0) 1 else -1;
-        for ([_]struct { n: usize, long: f32, up: f32, clumps: f32 }{ .{ .n = 1300, .long = std.math.lerp(0.0096, 0.0084, g.look.sex), .up = 1, .clumps = 46 }, .{ .n = 340, .long = std.math.lerp(0.0064, 0.0056, g.look.sex), .up = -1, .clumps = 26 } }) |row| {
+        // An upper lid has 90 to 160 of 8 to 12 mm, a lower one 75 to 80 of 6 to 8, and as many young ones among them.
+        for ([_]struct { n: usize, long: f32, up: f32, groups: f32 }{ .{ .n = 420, .long = 0.0100, .up = 1, .groups = 34 }, .{ .n = 190, .long = 0.0062, .up = -1, .groups = 24 } }) |row| {
             for (0..row.n) |_| {
                 const f = g.luck.float(f32) * @as(f32, @floatFromInt(rim.len));
                 const i: usize = @min(@as(usize, @intFromFloat(f)), rim.len - 1);
@@ -416,26 +417,28 @@ pub const Grower = struct {
                 const middle = std.math.lerp(left[1], right[1], along);
                 const outward = if (outer > 0) along else 1 - along;
                 if ((root[1] - middle) * row.up < 0.0006 or outward < 0.10) continue;
-                // Wet, they stand together in points.
-                const clump = @floor(along * row.clumps);
-                const own = @mod(@sin(clump * 12.99 + row.up * 4.1 + outer) * 437.58, 1);
-                const pulled = ((clump + 0.3 + 0.4 * own) / row.clumps - along) * (right[0] - left[0]);
-                // Most are young or behind the first row, which makes the dark line lids end in: each stands for two.
-                const young: f32 = if (g.luck.float(f32) < 0.68) 0.12 + 0.24 * g.luck.float(f32) else 1;
-                const long = young * row.long * (0.7 + 0.3 * g.luck.float(f32)) * (0.75 + 0.35 * own) * (0.70 + 0.18 * outward) * smooth(1.02, 0.93, outward);
-                // Fanned about the eye; the upper ones bend up, the lower down.
-                // At the outer corner they sweep out and lie lower.
-                const swept = smooth(0.70, 1, outward);
-                const fan = (along - 0.5) * 2.1 + 0.4 * outer * swept + 0.05 * g.luck.floatNorm(f32) + 0.14 * (own - 0.5);
+                // Three to five lean together until their tips meet; a third of the groups stay loose.
+                const spot = along * row.groups;
+                const own = @mod(@sin(@floor(spot) * 12.99 + row.up * 4.1 + outer) * 437.58, 1);
+                const loose = @mod(own * 17.3, 1) < 0.33;
+                const pulled: f32 = if (loose) 0 else (@floor(spot) + 0.3 + 0.4 * own - spot) / row.groups * (right[0] - left[0]);
+                // Longest three quarters of the way out.
+                const young: f32 = if (g.luck.float(f32) < 0.5) 0.35 + 0.4 * g.luck.float(f32) else 1;
+                const long = young * row.long * std.math.lerp(1, 0.87, g.look.sex) * (0.82 + 0.26 * own + 0.08 * g.luck.floatNorm(f32)) * std.math.lerp(0.62, 1.08, smooth(0.05, 0.72, outward)) * smooth(1.12, 0.92, outward);
+                // Fanned about the eye. Each leaves the lid forwards and a little down, and bends up along an arc; the lower ones the other way.
+                const fan = outer * (std.math.lerp(-0.40, 0.75, outward) + 0.05 * g.luck.floatNorm(f32) + 0.16 * (own - 0.5));
+                const back = g.luck.float(f32);
                 var points: [9]V = undefined;
-                const from = root + V{ 0, row.up * 0.0001, 0.0005 + 0.0006 * g.luck.float(f32) };
-                const lift = 0.25 * g.luck.floatNorm(f32) * 0.5;
-                for (&points, 0..) |*p, k| {
-                    const t = @as(f32, @floatFromInt(k)) / (points.len - 1);
-                    p.* = from + V{ 0.8 * pulled * t, 0, 0 } + V{ fan * t * 0.75, row.up * (-0.30 * t + (0.88 + lift) * (1 - 0.55 * swept) * t * t), 1.05 * t - 0.45 * t * t } * splat(long);
+                points[0] = root + V{ 0, row.up * (0.0001 + 0.0005 * back), 0.0004 + 0.0008 * back };
+                const bend: f32 = (if (row.up > 0) @as(f32, 1.35) else 0.75) * (0.9 + 0.2 * own) + 0.10 * g.luck.floatNorm(f32);
+                for (points[1..], points[0 .. points.len - 1], 0..) |*p, before, k| {
+                    const t = (@as(f32, @floatFromInt(k)) + 0.5) / (points.len - 1);
+                    const rise = -0.25 + bend * t;
+                    p.* = before + V{ @sin(fan) * @cos(rise), row.up * @sin(rise), @cos(fan) * @cos(rise) } * splat(long / (points.len - 1)) + V{ 0.9 * pulled / (points.len - 1), 0, 0 };
                 }
                 g.onLid(root, rim);
-                try g.ribbon(.lash, &points, @as(f32, if (young < 1) 0.00028 else 0.00019) * (1 + 0.5 * g.look.eyes.lined), .{ 0, row.up, 0.4 }, 0.25, null);
+                // Made up, they are over half as thick again.
+                try g.ribbon(.lash, &points, 0.00007 * (1 + 0.6 * g.look.eyes.lined) * @as(f32, if (young < 1) 0.8 else 1), .{ 0, row.up, 0.4 }, 0.3, null);
             }
         }
     }

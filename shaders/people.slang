@@ -170,10 +170,11 @@ struct People<Base : ISurface> : ISurface {
                     shine *= 1 - 0.7 * saturate(much);
                 }
             }
-            // Off its outside, and once more through it from its far side, in its own colour.
+            // Off its outside, and once more through it from its far side, in its own colour; lashes and brows, rough as an image has them
+            // since they lie too many ways to glint, would turn grey with it.
             // Of light from all sides a mass of hair sends back as much as its colour says, which is what that means (Chiang et al.
             // 2016), and half of what is in the way of one side is not in the way of another.
-            return glossy + (s.base_color * around.light * getsPast(0.5 * past, s.base_color) + (0.07 + 0.10 * pow(s.base_color, 0.6)) * free * shine * exp(-past)) / PI;
+            return glossy + (s.base_color * around.light * getsPast(0.5 * past, s.base_color) + (0.07 + 0.10 * pow(s.base_color, 0.6)) * free * (1 - smoothstep(0.5, 0.75, s.roughness)) * shine * exp(-past)) / PI;
         }
         if (!is_skin && damp > 0) {
             // The sky out of doors, of which brows leave an eye half, else the room about it: as a coat it would mirror the sky

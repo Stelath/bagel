@@ -455,7 +455,7 @@ pub const Painter = struct {
         for (s.lids) |rim_| if (fromLid(rim_, s.limbs.eyes[0], x.p)) |l| {
             const lined = s.look.eyes.lined;
             const rooted = smooth(-0.02, 0.15, l.outward) * std.math.lerp(std.math.lerp(1, 0.6, s.look.sex), 1, lined);
-            color *= vec.mix(splat(1), .{ 0.50, 0.42, 0.38 }, (0.6 + 0.3 * lined) * rooted * @exp(-square(l.far / 0.0034)));
+            color *= vec.mix(splat(1), .{ 0.36, 0.31, 0.29 }, (0.6 + 0.3 * lined) * rooted * @exp(-square(l.far / 0.0040)));
             color = vec.mix(color, .{ 0.014, 0.009, 0.007 }, @min(1.6 * rooted * @exp(-square(l.far / (0.00045 + 0.0004 * lined * smooth(0.1, 0.8, l.outward)))), 0.95));
         };
         height += 0.00002 * shaved * dots;
