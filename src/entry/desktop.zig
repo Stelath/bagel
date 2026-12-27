@@ -43,6 +43,7 @@ pub fn main(init: std.process.Init) !u8 {
     var relax: ?f32 = null;
     var preset: bagel.Quality = .auto;
     var upscale: ?[]const u8 = null;
+    var between: ?[]const u8 = null;
     var wind: ?f32 = null;
     var handover: ?f32 = null;
     var switch_px: ?f32 = null;
@@ -140,6 +141,10 @@ pub fn main(init: std.process.Init) !u8 {
             if (!(scale.? > 0 and scale.? <= 1)) return usage();
         } else if (std.mem.eql(u8, args[i], "--sequence")) {
             shot.sequence = std.fmt.parseInt(u32, value orelse return usage(), 10) catch return usage();
+        } else if (std.mem.eql(u8, args[i], "--rate")) {
+            const rate = std.fmt.parseFloat(f64, value orelse return usage()) catch return usage();
+            if (!(rate > 0)) return usage();
+            shot.step = 1 / rate;
         } else if (std.mem.eql(u8, args[i], "--hold")) {
             shot.key = std.meta.stringToEnum(bagel.Key, value orelse return usage()) orelse return usage();
         } else if (std.mem.eql(u8, args[i], "--stop")) {
@@ -152,6 +157,8 @@ pub fn main(init: std.process.Init) !u8 {
             if (!(handover.? > 0)) return usage();
         } else if (std.mem.eql(u8, args[i], "--upscaler")) {
             upscale = value orelse return usage();
+        } else if (std.mem.eql(u8, args[i], "--between")) {
+            between = value orelse return usage();
         } else if (std.mem.eql(u8, args[i], "--quality")) {
             preset = std.meta.stringToEnum(bagel.Quality, value orelse return usage()) orelse return usage();
         } else if (std.mem.eql(u8, args[i], "--wind")) {
@@ -261,6 +268,10 @@ pub fn main(init: std.process.Init) !u8 {
     if (preset != .auto) app.setQuality(preset);
     if (upscale) |u| app.setUpscaler(u) catch {
         std.debug.print("this build has no package '{s}' for --upscaler; the engine's own is 'taa'\n", .{u});
+        return 2;
+    };
+    if (between) |p| app.setBetween(p) catch {
+        std.debug.print("this build has no package '{s}' for --between; 'none' is for drawn pictures alone\n", .{p});
         return 2;
     };
     if (handover) |metres| {
@@ -380,14 +391,14 @@ const Breakdown = struct {
 /// What `--frame FILE` draws: the game's first view, or bench view `--view N`, or `--look` from x,y,z towards
 /// x,y,z; several views, as `--view 9,12`, each into FILE with its number before the extension; at the game's time of
 /// day or `--time HOURS` with the exposure metered for it. With `--sequence N`, N frames
-/// one after the other, the camera moving by `--move DX,DY,DZ,TURN` (metres and radians to the right) each frame,
-/// written as FILE with its frame's number before the extension.
+/// one after the other, `--rate` a second (60), the camera moving by `--move DX,DY,DZ,TURN` (metres and radians to the right) each frame,
+/// written as FILE with its frame's number before the extension, and with `--between` as FILE_between_NNN what is shown before it.
 /// `--reference` draws a 4x4 supersampled reference instead: 16 frames, each alone and at one point of a 4x4 grid in
 /// the pixel, averaged as displayed. `--steady` lets `Quality.auto` work in the benchmark and `--times`, as in play.
-const Shot = struct { key: ?bagel.Key = null, path: ?[]const u8 = null, views: []const u32 = &.{}, time: ?f32 = null, wind: ?f32 = null, look: ?[6]f32 = null, sequence: u32 = 0, stop: u32 = std.math.maxInt(u32), move: [4]f32 = @splat(0), reference: bool = false, times: bool = false, steady: bool = false };
+const Shot = struct { key: ?bagel.Key = null, path: ?[]const u8 = null, views: []const u32 = &.{}, time: ?f32 = null, wind: ?f32 = null, look: ?[6]f32 = null, sequence: u32 = 0, stop: u32 = std.math.maxInt(u32), move: [4]f32 = @splat(0), reference: bool = false, times: bool = false, steady: bool = false, step: f64 = 1.0 / 60.0 };
 
 fn usage() u8 {
-    std.debug.print("the options are --smoke, --bench, --window, --size WIDTHxHEIGHT, --scale FRACTION, and --frame FILE.ppm with --view N[,N...], --look X,Y,Z,X,Y,Z, --time HOURS, --sequence N, --hold KEY, --stop FRAME, --move DX,DY,DZ,TURN, --sound, --times and --reference, --quality auto|ultra|native|high|balanced|fast, --upscaler taa|PACKAGE, --wind 0..20, --handover METRES, --weather clear|partly|overcast|foggy_morning|after_rain for the frame and the benchmark; for diagnostics --steady, --passes, --split, --without occlusion|instances|clusters|frustum|cones|shadows|shadow-cache|contact-shadows|folds|soft-shadows|gi|baked-light|screen-bounce|probes|rooms|meter|taa|canopy|water|ripples|live-water|grass|lens|grade, --tint-cascades, --error PIXELS, --relax SHARE, --switch PIXELS and --rays N, 0 for none; --time HOURS and --look also set the benchmark's time of day and camera, and --view N[,N...] the views it measures\n", .{});
+    std.debug.print("the options are --smoke, --bench, --window, --size WIDTHxHEIGHT, --scale FRACTION, and --frame FILE.ppm with --view N[,N...], --look X,Y,Z,X,Y,Z, --time HOURS, --sequence N, --rate FRAMES_A_SECOND, --hold KEY, --stop FRAME, --move DX,DY,DZ,TURN, --sound, --times and --reference, --quality auto|ultra|native|high|balanced|fast, --upscaler taa|PACKAGE, --between none|PACKAGE, --wind 0..20, --handover METRES, --weather clear|partly|overcast|foggy_morning|after_rain for the frame and the benchmark; for diagnostics --steady, --passes, --split, --without occlusion|instances|clusters|frustum|cones|shadows|shadow-cache|contact-shadows|folds|soft-shadows|gi|baked-light|screen-bounce|probes|rooms|meter|taa|canopy|water|ripples|live-water|grass|lens|grade, --tint-cascades, --error PIXELS, --relax SHARE, --switch PIXELS and --rays N, 0 for none; --time HOURS and --look also set the benchmark's time of day and camera, and --view N[,N...] the views it measures\n", .{});
     return 2;
 }
 
@@ -457,15 +468,28 @@ fn writeFrame(app: *bagel.App, device: *bagel.gpu.Device, io: std.Io, path: []co
     const heard = try app.allocator.alloc(f32, if (app.audio != null) shot.sequence * 2 * sound_frames else 0);
     defer app.allocator.free(heard);
     const start = app.camera;
+    const settled = app.frame_seconds;
     for (0..@max(shot.sequence, 1)) |n| {
+        // Frame n is of the same moment at every rate: water moves before it is drawn, the wind after.
+        if (n > 0) app.frame_seconds = shot.step;
+        if (n == 1) app.environment.seconds += shot.step - settled;
         if (shot.key) |key| {
             app.input.nextFrame();
             app.input.setKey(@backingInt(key), n < shot.stop);
-            try game.update(app, if (n == 0) 0 else 1.0 / 60.0);
+            try game.update(app, if (n == 0) 0 else @floatCast(shot.step));
         } else moveCamera(&app.camera, start, shot, n);
         const name = if (shot.sequence == 0) path else try numbered(app.allocator, path, "_{d:0>3}", n);
         defer if (shot.sequence > 0) app.allocator.free(name);
         _ = try writePpm(device, io, name, if (shot.reference) try supersample(app, device, average) else try capture(app, device));
+        if (app.renderer.between.made()) |made| if (shot.sequence > 0) {
+            // What is shown before it, half a frame earlier.
+            const earlier = try numbered(app.allocator, path, "_between_{d:0>3}", n);
+            defer app.allocator.free(earlier);
+            var frame = try device.beginFrame() orelse return error.NoReadback;
+            frame.readTexture(made);
+            frame.present();
+            _ = try writePpm(device, io, earlier, try pixels(device));
+        };
         if (app.audio) |m| {
             listen(app, 1.0 / 60.0);
             m.mix(heard[n * 2 * sound_frames ..][0 .. 2 * sound_frames]);
@@ -573,6 +597,10 @@ fn supersample(app: *bagel.App, device: *bagel.gpu.Device, average: []u8) ![]con
 fn capture(app: *bagel.App, device: *bagel.gpu.Device) ![]const u8 {
     app.capture = true;
     try app.render();
+    return pixels(device);
+}
+
+fn pixels(device: *bagel.gpu.Device) ![]const u8 {
     for (0..10_000) |_| {
         if (device.readback()) |b| return b;
         bagel.platform.sdl.SDL_Delay(1);
@@ -653,6 +681,8 @@ fn printBench(app: *bagel.App, device: *bagel.gpu.Device, offscreen: bool, start
         std.debug.print("GPU time unavailable, ", .{})
     else
         std.debug.print("{d:.2} ms of GPU time per frame on average over {d} timed frames, ", .{ gpu_seconds * std.time.ms_per_s / @as(f64, @floatFromInt(gpu_frames)), gpu_frames });
+    // Two numbers, never one: only the drawn ones answer the player.
+    if (app.renderer.between.made() != null) std.debug.print("{d:.1} frames drawn a second and {d:.1} made to be shown, ", .{ std.time.ms_per_s / ms, 2 * std.time.ms_per_s / ms });
     // Read back over a few more frames from the last camera.
     app.requestDrawStats();
     const stats = for (0..100) |_| {

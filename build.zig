@@ -550,7 +550,7 @@ fn addWeb(
 }
 
 /// The engine's shaders, each embedded as "shaders/<name>" in the active backend's format.
-const shaders = [_][]const u8{ "cull", "mesh", "select", "visibility", "resolve", "tone", "eyes", "eyeregions", "reference", "furnace", "sampling", "atmosphere", "skylight", "skyprobe", "terrain", "marks", "heightprobe", "pyramid", "far", "voxel", "depthprobe", "volumeprobe", "grainprobe", "terrainshadow", "shadowlayer", "shadowstill", "nearshadow", "taa", "canopy", "gibuild", "giinject", "gi", "bakedlight", "folds", "giprobe", "irradiance", "roombuild", "roomlight", "roomsmooth", "lookouts", "meter", "water", "sea", "cascadeflow", "cascadeair", "cascadefft", "cascadeflip", "cascademass", "cascadepressure", "cascadevolume", "cascadebounce", "cascadedrops", "cascadegrid", "cascademist", "cascadeview", "cascadespray", "seagrid", "seabands", "livebed", "livestep", "livesides", "livedeep", "livesmooth", "livefoam", "livespray", "spray", "grainborn", "grainempty", "grainfly", "grainclear", "graindraw", "grainlarge", "grainlay", "veilclear", "flowstep", "flowpress", "flowlight", "flowfrost", "packtiles", "packpress", "packflow", "packshape", "packdraw", "packtake", "packlift", "packprobe", "livelay", "liveclear", "liveshape", "livestill", "watercopy", "waterprobe", "falls", "panes", "glass", "grassgen", "grass", "contact", "grasslight", "weatherprobe", "glare", "glaresun", "blur", "blurtiles", "blurgather", "smear", "skin", "exposure" };
+const shaders = [_][]const u8{ "cull", "mesh", "select", "visibility", "resolve", "tone", "eyes", "eyeregions", "reference", "furnace", "sampling", "atmosphere", "skylight", "skyprobe", "terrain", "marks", "heightprobe", "pyramid", "far", "voxel", "depthprobe", "volumeprobe", "grainprobe", "terrainshadow", "shadowlayer", "shadowstill", "nearshadow", "taa", "canopy", "gibuild", "giinject", "gi", "bakedlight", "folds", "giprobe", "irradiance", "roombuild", "roomlight", "roomsmooth", "lookouts", "meter", "water", "sea", "cascadeflow", "cascadeair", "cascadefft", "cascadeflip", "cascademass", "cascadepressure", "cascadevolume", "cascadebounce", "cascadedrops", "cascadegrid", "cascademist", "cascadeview", "cascadespray", "seagrid", "seabands", "livebed", "livestep", "livesides", "livedeep", "livesmooth", "livefoam", "livespray", "spray", "grainborn", "grainempty", "grainfly", "grainclear", "graindraw", "grainlarge", "grainlay", "veilclear", "flowstep", "flowpress", "flowlight", "flowfrost", "packtiles", "packpress", "packflow", "packshape", "packdraw", "packtake", "packlift", "packprobe", "livelay", "liveclear", "liveshape", "livestill", "watercopy", "waterprobe", "falls", "panes", "glass", "grassgen", "grass", "contact", "grasslight", "weatherprobe", "glare", "glaresun", "blur", "blurtiles", "blurgather", "smear", "skin", "exposure", "bent" };
 
 /// slangc's target name and the output extension for each backend.
 const shader_formats = std.EnumArray(Gpu, [2][]const u8).init(.{
@@ -671,12 +671,17 @@ fn refuseClash(use: []const Package, clashes: Clashes) void {
 fn stepsModule(b: *std.Build, bagel: *std.Build.Module, game: Game, kit: Kit) *std.Build.Module {
     const list = b.createModule(.{ .target = kit.target, .optimize = kit.optimize, .imports = &.{.{ .name = "bagel", .module = bagel }} });
     var here: std.ArrayList(Package) = .empty;
+    var left_out: std.StringHashMapUnmanaged(void) = .empty;
     for (game.use) |p| {
-        if (p.part.shades()) continue;
+        if (p.part.shades() or left_out.contains(p.module)) continue;
         // Two packages may share a module.
         if (list.import_table.get(p.module) == null) {
             const made = if (p.make) |make|
-                (if (kit.gpu == .webgpu) continue else make(b, kit) orelse continue)
+                (if (kit.gpu == .webgpu) null else make(b, kit)) orelse {
+                    // Asked once: it may declare options of the build.
+                    left_out.put(b.allocator, p.module, {}) catch @panic("OOM");
+                    continue;
+                }
             else
                 b.createModule(.{ .root_source_file = p.file.?, .target = kit.target, .optimize = kit.optimize });
             made.addImport("bagel", bagel);

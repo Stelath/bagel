@@ -2,6 +2,7 @@
 //! chosen by the build; these are chosen as the game starts, since one game runs on many graphics cards: the first in the game's
 //! list that runs on the one there is. A game that lists none has none of this in it.
 
+const std = @import("std");
 const gpu = @import("gpu.zig");
 const packages = @import("packages");
 
@@ -9,12 +10,15 @@ const packages = @import("packages");
 /// place of the engine's temporal anti-aliasing (src/render/taa.zig).
 pub const rebuild: []const Step = packages.rebuild;
 
+/// For `between`: a picture to show between the last one drawn and this one (src/render/between.zig).
+pub const between: []const Step = packages.between;
+
 /// Every package that does a step.
-pub const all: []const Step = rebuild;
+pub const all: []const Step = rebuild ++ between;
 
 /// What a package exports, under its own name, for the step it does.
 pub const Step = struct {
-    /// `Package.name`, for the log and `--upscaler`.
+    /// `Package.name`, for the log and the command line.
     name: []const u8,
     /// Vulkan: the extensions it cannot do without. Asked before there is an instance, with null for both, and again for the
     /// device's own before there is a device. Null if it cannot run. It is not opened where the driver lacks one.
@@ -30,13 +34,16 @@ pub const Step = struct {
 
 /// A frame, as a step finds it. What it reads is sampled, what it writes is storage.
 pub const Picture = struct {
-    /// Light, linear and not yet exposed, `rgba16_float`, as large as `size`. Its alpha is the engine's own.
+    /// For `rebuild` light, linear and not yet exposed, `rgba16_float`, as large as `size`; its alpha is the engine's own.
+    /// For `between` the finished picture as it is shown, as large as `out`, before any interface is drawn over it.
     color: gpu.Texture,
     /// 1 at the near plane, 0 at the sky, `depth32_float`.
     depth: gpu.Texture,
     /// From each pixel to where its surface was in the last frame, in pixels, y down, without the jitter, `rg16_float`.
     motion: gpu.Texture,
-    /// `rgba16_float`, as large as `out`.
+    /// For `between`, if the glass bends `color`, which `depth` and `motion` are not: shaders/bent.slang's map, `rgba16_float`.
+    bent: ?gpu.Texture = null,
+    /// As large as `out`: `rgba16_float` for `rebuild`, `color`'s format for `between`.
     output: gpu.Texture,
     size: [2]u32,
     out: [2]u32,
@@ -44,7 +51,7 @@ pub const Picture = struct {
     jitter: [2]f32,
     /// Nothing before this frame counts: the camera has jumped.
     reset: bool,
-    /// What the light is multiplied with before the tone curve: one pixel, `r32_float`.
+    /// What the light is multiplied with before the tone curve: one pixel, `r32_float`. For `rebuild` alone.
     exposure: gpu.Texture,
     /// Metres. There is no far plane.
     near: f32,
@@ -52,4 +59,47 @@ pub const Picture = struct {
     fov_y: f32,
     /// Since the last frame.
     seconds: f32,
+    /// Metres, in the world; then the camera's right, up and forward, each of length 1.
+    eye: [3]f32,
+    axes: [3][3]f32,
+    /// From this frame's clip space to the last one's and back, without the jitter, one column after the other. y is up.
+    to_last: [4][4]f32,
+    from_last: [4][4]f32,
+};
+
+/// A package at work on pictures of one size.
+pub const Open = struct {
+    step: Step,
+    self: *anyopaque,
+    size: [2]u32,
+    out: [2]u32,
+    output: gpu.Texture,
+
+    /// The first of `list` that runs here, ready for pictures like `picture`, whose `output` is made for it. Those that cannot
+    /// run leave the list.
+    pub fn first(list: *[]const Step, d: *gpu.Device, frame: *gpu.Frame, picture: *Picture, format: gpu.TextureFormat) !?Open {
+        while (list.len > 0) : (list.* = list.*[1..]) {
+            const step = list.*[0];
+            if (@hasDecl(gpu.Device, "grants") and !d.grants(step.name)) continue;
+            picture.output = try d.createTexture(.{ .width = picture.out[0], .height = picture.out[1], .format = format, .usage = .{ .storage = true, .sampled = true, .render_target = true, .copy_src = true } });
+            const self = step.open(d, frame, picture.*) catch |err| {
+                std.log.info("{s} does not run here: {t}", .{ step.name, err });
+                d.destroyTexture(picture.output);
+                continue;
+            };
+            std.log.info("{s}: {d}x{d} drawn, {d}x{d} shown", .{ step.name, picture.size[0], picture.size[1], picture.out[0], picture.out[1] });
+            return .{ .step = step, .self = self, .size = picture.size, .out = picture.out, .output = picture.output };
+        }
+        return null;
+    }
+
+    /// Whether it is still the first of `list` and made for pictures like `picture`.
+    pub fn suits(o: Open, list: []const Step, picture: Picture) bool {
+        return list.len > 0 and o.step.open == list[0].open and std.meta.eql(o.size, picture.size) and std.meta.eql(o.out, picture.out);
+    }
+
+    pub fn close(o: Open, d: *gpu.Device) void {
+        o.step.close(o.self, d);
+        d.destroyTexture(o.output);
+    }
 };

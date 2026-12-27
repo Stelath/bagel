@@ -49,6 +49,7 @@ const Meter = @import("meter.zig").Meter;
 const world = @import("../world/world.zig");
 const Taa = @import("taa.zig").Taa;
 const Lens = @import("lens.zig").Lens;
+const Between = @import("between.zig").Between;
 const wind = @import("wind.zig");
 const water = @import("water.zig");
 const glass_layer = @import("glass.zig");
@@ -294,6 +295,7 @@ pub const Renderer = struct {
     taa: Taa,
     /// Made with the first frame that has a lens or a grade, so a game without either compiles none of it.
     lens: ?Lens = null,
+    between: Between = .{},
     /// Off, the environment's lens, or its grade but for the white balance, is left out, for diagnostics.
     lens_on: bool = true,
     grade_on: bool = true,
@@ -669,6 +671,7 @@ pub const Renderer = struct {
     /// GPU objects belong to the device and go with `Device.deinit`.
     pub fn deinit(self: *Renderer, allocator: std.mem.Allocator) void {
         self.taa.deinit(self.device);
+        self.between.deinit(self.device);
         for (self.baked.items) |m| freeMesh(allocator, m);
         self.baked.deinit(allocator);
         self.detail.deinit(allocator);
@@ -1361,8 +1364,9 @@ pub const Renderer = struct {
             if (environment.eyes != null) for (0..try l.eyes.draw(d, frame, self, scene, size)) |_| self.label("eyes");
             break :lens l;
         } else null;
+        const blurs = lens != null and environment.lens.shutter > 0;
         if (self.taa.on) {
-            self.taa.wants_motion = lens != null and environment.lens.shutter > 0;
+            self.taa.wants_motion = blurs or self.between.wanted();
             if (self.taa.wants_motion or self.taa.packaged()) self.label("motion");
             if (self.taa.packaged()) self.label("exposure");
             const lively: ?*const live.Live = if (self.water) |*w| if (w.live.drawn) &w.live else null else null;
@@ -1371,11 +1375,11 @@ pub const Renderer = struct {
                 .{ .buffer = if (grass) |g| g.blades else stream.instances }, .{ .buffer = stream.vertices }, .{ .buffer = stream.indices },  .{ .buffer = self.taa.transforms orelse stream.draws }, .{ .texture = if (lively) |l| l.flow else targets.scene },
             } } else null;
             tone_group = try self.taa.draw(d, frame, unjittered, scene, depth, environment.exposureScale() * light_unit, self.tone_pipeline, self.tone_buffer, self.meter.adapted, moving, self.frame_seconds);
-            self.label(if (self.taa.open) |o| o.step.name else "taa");
+            self.label(if (self.taa.open) |o| o.package.step.name else "taa");
         }
         var from = if (self.taa.on) self.taa.resolved() else scene;
         if (lens) |l| {
-            if (self.taa.on and self.taa.wants_motion) {
+            if (self.taa.on and blurs) {
                 from = try l.smear(d, frame, from, self.taa.motion.?.texture, depth, size);
                 for (0..2) |_| self.label("motion blur");
             }
@@ -1387,12 +1391,20 @@ pub const Renderer = struct {
             if (self.grain_tone == null or !std.meta.eql(self.grain_tone.?.picture, from)) self.grain_tone = .{ .picture = from, .group = try d.createBindGroup(self.tone_pipeline, &.{ .{ .buffer = self.tone_buffer }, .{ .texture = from }, .{ .buffer = self.meter.adapted } }) };
             tone_group = self.grain_tone.?.group;
         }
-        pass = frame.beginRenderPass(.{});
+        const drawn = try self.between.target(d, frame, if (self.taa.on and self.taa.fixed == null) &self.taa.picture else null);
+        pass = frame.beginRenderPass(.{ .color = .{ .texture = drawn } });
         self.label("tone");
         pass.setPipeline(if (lens) |l| l.tone else self.tone_pipeline);
         pass.setBindGroup(tone_group);
         pass.draw(3, 1);
         pass.end();
+        if (drawn != null) {
+            const bends = lens != null and environment.lens.distortion != 0;
+            try self.between.draw(d, frame, &self.taa.picture, if (bends) lens.?.uniform else null);
+            if (bends) self.label("bent");
+            self.label(self.between.open.?.package.step.name);
+            self.label("show");
+        }
     }
 
     /// Pass labels of the last `render`, one per pass it began after the sky's, for `Device.passTimes`.

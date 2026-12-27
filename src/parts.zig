@@ -15,10 +15,12 @@ pub const Part = enum {
     /// What makes the steady picture of the surface's size from the one drawn: a `Step` in Zig, in place of the engine's
     /// temporal anti-aliasing.
     rebuild,
+    /// What makes pictures to show between two drawn ones: a `Step` in Zig. The engine has none of its own.
+    between,
 
     /// Whether a line of the shaders' source chooses it.
     pub fn shades(part: Part) bool {
-        return part != .rebuild;
+        return part != .rebuild and part != .between;
     }
 };
 
@@ -52,6 +54,7 @@ pub const Clashes = struct {
     textures: enum { refuse, last } = .refuse,
     /// `first` takes the first in the game's list that runs on the graphics card there is.
     rebuild: enum { refuse, first } = .refuse,
+    between: enum { refuse, first } = .refuse,
 };
 
 pub const realistic: Package = .{ .part = .surface, .name = "Realistic", .module = "realistic" };
@@ -82,6 +85,7 @@ pub fn clash(use: []const Package, clashes: Clashes) ?[2]Package {
             .lights => clashes.lights == .refuse,
             .textures => clashes.textures == .refuse,
             .rebuild => clashes.rebuild == .refuse,
+            .between => clashes.between == .refuse,
         };
         if (refused) return .{ a, b };
     };
@@ -108,7 +112,7 @@ pub fn source(arena: std.mem.Allocator, use: []const Package, clashes: Clashes) 
             .air => "AirPart",
             .lights => "LightsPart",
             .textures => "TexturesPart",
-            .rebuild => unreachable,
+            .rebuild, .between => unreachable,
         }, does orelse own.name });
     }
     return out.written();
@@ -119,7 +123,7 @@ pub fn steps(arena: std.mem.Allocator, use: []const Package) ![]const u8 {
     var out: std.Io.Writer.Allocating = .init(arena);
     const w = &out.writer;
     try w.writeAll("const Step = @import(\"bagel\").Step;\n");
-    for ([_]Part{.rebuild}) |part| {
+    for ([_]Part{ .rebuild, .between }) |part| {
         try w.print("pub const {t}: []const Step = &.{{", .{part});
         for (use) |p| if (p.part == part) try w.print(" @import(\"{s}\").{f},", .{ p.module, std.zig.fmtId(p.name) });
         try w.writeAll(" };\n");
@@ -134,8 +138,10 @@ test "steps are listed for the engine" {
     const two: Package = .{ .part = .rebuild, .name = "own", .module = "mine" };
     try std.testing.expect(clash(&.{ one, cel, two }, .{}) != null);
     try std.testing.expectEqual(null, clash(&.{ one, cel, two }, .{ .rebuild = .first }));
-    try std.testing.expect(std.mem.endsWith(u8, try steps(arena.allocator(), &.{}), "pub const rebuild: []const Step = &.{ };\n"));
-    try std.testing.expect(std.mem.endsWith(u8, try steps(arena.allocator(), &.{ one, cel, two }), "pub const rebuild: []const Step = &.{ @import(\"vendor\").sharp, @import(\"mine\").own, };\n"));
+    const three: Package = .{ .part = .between, .name = "more", .module = "vendor" };
+    try std.testing.expectEqual(null, clash(&.{ one, three }, .{}));
+    try std.testing.expect(std.mem.endsWith(u8, try steps(arena.allocator(), &.{}), "pub const rebuild: []const Step = &.{ };\npub const between: []const Step = &.{ };\n"));
+    try std.testing.expect(std.mem.endsWith(u8, try steps(arena.allocator(), &.{ one, cel, two, three }), "pub const rebuild: []const Step = &.{ @import(\"vendor\").sharp, @import(\"mine\").own, };\npub const between: []const Step = &.{ @import(\"vendor\").more, };\n"));
 }
 
 test "a game's parts are the engine's until a package does one" {

@@ -899,6 +899,11 @@ struct Lens {
     float4 bend; // x: the share by which the corners are drawn smaller, y: the square of the width over the height; z: the share of a frame's motion the shutter sees, w: half the longest smear, in the scene's pixels
 };
 
+/// Where the glass bends this point's light from (-1 to 1, y up): the corners stay, the middle is drawn larger. `Lens.bend`.
+float2 unbent(float4 bend, float2 ndc) {
+    return ndc * (1 + bend.x * ((ndc.x * ndc.x * bend.y + ndc.y * ndc.y) / (1 + bend.y) - 1));
+}
+
 struct Gi {
     float4x4 last_view_proj; // last jittered projection from eye-relative coordinates
     float4 last_eye; // xyz
