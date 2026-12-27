@@ -284,7 +284,7 @@ def drift():
 
 
 def gap(b, blown):
-    """What the wind scoured out between the bank and the rock: the bank ends in a wall that hangs over a little, before it a level floor, and one tongue of snow reaches over to the rock."""
+    """What the wind scoured out between the bank and the rock: the bank ends in a wall that hangs over a little, before it a level floor, and one tongue of snow reaches over to the rock, whose thin end is `tongue`'s."""
     from scipy.interpolate import RBFInterpolator
     line = np.interp(-b.z, (0.5, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4, 1.6, 1.8, 2.0, 2.2, 2.4, 2.6, 3.5), (-0.6, -1.42, -1.60, -1.68, -1.73, -1.80, -1.86, -1.91, -1.95, -2.05, -2.18, -2.32, -2.41, -2.55, -3.1)); hang = 0.10 + np.interp(b.y, (-0.4, -0.2, 0.0, 0.3, 0.6, 0.9, 1.3, 2.0), (-0.04, -0.03, 0.0, 0.03, 0.03, -0.03, -0.18, -0.5))
     wall = (line + hang + 0.022 * b.noise(0.24, 18) + 0.010 * b.noise((0.10, 0.07, 0.10), 19, 2) - b.x) / 1.1
@@ -293,6 +293,15 @@ def gap(b, blown):
     a, c = np.array([-1.82, 0.44, -1.24]), np.array([-1.40, 0.27, -1.15]); t = np.clip(((b.x - a[0]) * (c - a)[0] + (b.y - a[1]) * (c - a)[1] + (b.z - a[2]) * (c - a)[2]) / ((c - a) @ (c - a)), 0, 1)
     tongue = 0.085 * (1 - t) ** 1.3 + 0.012 - np.sqrt(sum((g - (o + t * (e - o))) ** 2 * k for g, o, e, k in zip((b.x, b.y, b.z), a, c, (1, 2.2, 1)))); inside = np.clip((-0.75 - b.x) / 0.2, 0, 1)
     return smax(smax(smin(blown, wall, 0.20), np.where(inside > 0, (floor - 1.1 * smax(line + 0.08 - b.x, 0, 0.16) - b.y) / 1.25 - 0.5 * (1 - inside), -1), 0.14), tongue, 0.04).astype(np.float32)
+
+
+def tongue():
+    """The end of the snow that reaches from the bank over to the rock, which is too thin for the bank's own steps."""
+    way = np.array(((-1.74, 0.415, -1.23), (-1.52, 0.335, -1.15), (-1.385, 0.29, -0.985), (-1.23, 0.225, -0.815))); thick = (0.085, 0.060, 0.036, 0.006)
+    c = Block(way.min(0) - 0.12, way.max(0) + 0.12, 0.006); g = [np.broadcast_to(q, c.shape) for q in (c.x, c.y, c.z)]; f = np.full(c.shape, -1, np.float32)
+    for a, d, u, v in zip(way, np.diff(way, axis=0), thick, thick[1:]):
+        t = np.clip(sum((q - o) * e for q, o, e in zip(g, a, d)) / (d @ d), 0, 1); f = np.maximum(f, u + t * (v - u) - np.sqrt(sum(k * (q - o - t * e) ** 2 for q, o, e, k in zip(g, a, d, (1, 1.6, 1)))))
+    return c.mesh((gaussian_filter(f, 1.5) + 0.005 * c.noise(0.05, 75, 2)).astype(np.float32), None)
 
 
 def crack_shapes():
@@ -342,7 +351,7 @@ def crack_shapes():
         if k in beyond: blocks[k] = hewn(far_off, beyond[k], layers[k], 73, d, np.full(far_off.shape, -1, np.float32))
         # Each may have broken off as far behind its planes as that.
         else: blocks[k] = hewn(b, planes[k], layers[k], 40 + 5 * list(planes).index(k), d, np.maximum.reduce([white - 0.05] + [v - 0.05 - 3 * layers[j][2] for j, v in cut.items() if j != k]))
-    snow = [sunk(outside(some(whole, (blown - trodden < 0.04) & (b.x > -0.17)), near), lambda p: within(p) / 0.02), *(c.mesh(f, None) for c, f in parts), *lain]; snow[1] = sunk(snow[1], lambda p: -within(p) / 0.03)
+    snow = [sunk(outside(some(whole, (blown - trodden < 0.04) & (b.x > -0.17)), near), lambda p: within(p) / 0.02), *(c.mesh(f, None) for c, f in parts), *lain, tongue()]; snow[1] = sunk(snow[1], lambda p: -within(p) / 0.03)
     # About the heap's foot nobody dug: that is the bank's snow still, though in the heap's fine steps.
     past = lambda p: np.minimum(p[0] + 0.85, np.maximum(-1.2 - p[2], p[0] + 0.15)); v, n, uv, t, _ = snow[1]; far = past(v[t].mean(1).T); snow[1] = sunk((v, n, uv, t[far > 0], None), lambda p: 1 - past(p) / 0.03); bank.append(sunk((v, n, uv, t[far < 0.05], None), lambda p: past(p) / 0.04)); bare = lambda m: (np.float32(m[0]), np.float32(m[1]), np.int32(m[3])); return blocks | {f'snow{i}': bare(m) for i, m in enumerate(snow)} | {f'bank{i}': bare(m) for i, m in enumerate(bank)} | {'shade': bare(crack_shade())}
 
@@ -399,14 +408,14 @@ def crack(materials):
     `materials` holds what examples/materials/materials makes of these four. Its shapes come from the file SHAPES names, if it does: `sculpt.py shapes FILE` makes that, on a machine with 10 GB to spare."""
     shapes = os.environ.get('SHAPES'); file = np.load(shapes) if shapes else None; shapes = {k[:-2]: [file[f'{k[:-1]}{i}'] for i in range(3)] for k in file if k.endswith('/0')} if shapes else crack_shapes(); at, planes = crack_planes(); beds = crack_beds(at, planes)
     sunny, shady, dug, fallen = (made(f'{materials}/{k}') for k in ('lichen_rock', 'lichen_rock_dark', 'packed_snow', 'settled_snow'))
-    sunny[0]['factor'] = (1.35, 1.16, 1.29); shady[0]['factor'] = (2.6, 2.4, 2.7)  # this rock is a colder grey, the ledge's most of all, and what lies in the shade not as dark
+    sunny[0]['factor'] = (1.19, 1.10, 1.29); shady[0]['factor'] = (2.5, 2.45, 2.8)  # this rock is a colder grey, and what lies in the shade not as dark; the ledge is the black one, though the light finds it
     block = lambda k, stuff: clad(shapes.pop(k), stuff, planes[k], np.array(beds[k][0], float) / np.linalg.norm(beds[k][0]))
-    left = joined(*(block(k, sunny) for k in ('lead', 'heel', 'nub', 'slab'))); ledge = joined(*(block(k, ({**sunny[0], 'factor': (1.77, 1.58, 1.98)}, *sunny[1:])) for k in ('foot', 'sill'))); right = joined(*(block(k, shady) for k in ('strip', 'right', 'rib_a', 'rib_b', 'stop', 'tower', 'spire'))); print('blocks', len(left[3]), len(right[3]), flush=True)
+    left = joined(*(block(k, sunny) for k in ('lead', 'heel', 'nub', 'slab'))); ledge = joined(*(block(k, ({**shady[0], 'factor': (3.9, 3.85, 4.9)}, *shady[1:])) for k in ('foot', 'sill'))); right = joined(*(block(k, shady) for k in ('strip', 'right', 'rib_a', 'rib_b', 'stop', 'tower', 'spire'))); print('blocks', len(left[3]), len(right[3]), flush=True)
     # The bed and the heap, snow0 and 1, were trodden and dug; all else lies as it fell.
     # The bank and the hillside have their grain laid on square to the way they lean, the hillside a larger one, or it shows how often that is repeated.
     def aslant(n): n = n.mean(0); n /= np.linalg.norm(n); a = np.cross(n, (0, 0, 1)); a /= np.linalg.norm(a); return np.stack([a, n, np.cross(a, n)], 1)
     # The wind left the bank pitted finely; what was dug holds together in lumps.
-    pitted = lambda v: (((0.075, 0.013), (0.032, 0.004)),); balls = {'bank0': pitted, 'snow2': pitted, 'snow3': pitted, 'snow4': lambda v: (((0.17, 0.020), (0.055, 0.006)),), 'snow1': lambda v: (((0.11, 0.024), (0.045, 0.007)),)}
+    pitted = lambda v: (((0.075, 0.013), (0.032, 0.004)),); balls = {'bank0': pitted, 'snow2': pitted, 'snow3': pitted, 'snow8': pitted, 'snow4': lambda v: (((0.17, 0.020), (0.055, 0.006)),), 'snow1': lambda v: (((0.11, 0.024), (0.045, 0.007)),)}
     white = lambda stuff, much, names: joined(*(strewn((*shapes[k][:2], None, shapes[k][2], stuff[0]), stuff[1], stuff[2] * (5 if k == 'snow7' else 1), (1, 4) if k == 'snow0' else (1,), much, aslant(shapes['bank0' if k[:4] == 'bank' else k][1]) if k[:4] == 'bank' or k == 'snow7' else np.eye(3), 2 if k == 'bank0' else 1, balls.get(k)) for k in names)); v, n, t = shapes.pop('shade')
     # What keeps the sun off is as dark as rock: the snow's sides that look back at it are near black in the reel.
     return [left, joined(right, (v, n, v[:, :2], t, shady[0])), joined(white(dug, 0.35, ['snow0']), white(dug, 0.6, ['snow1'])), white(fallen, 1, sorted(set(shapes) - {'snow0', 'snow1'})), ledge]
