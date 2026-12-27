@@ -82,7 +82,7 @@ struct Live {
     uint pours; // how many of `pour` there are
     float tide; // `Sea.tile.z`
     uint posts; // how many of `post` there are
-    uint lively; // 1 when the sea there may break: `held`, the foam and `live_way` are kept
+    uint lively; // 1 when the sea there may break: `held`, the foam and `live_way` are kept; 2 when it throws white water (`Settings.parcels`)
     uint side; // cells a side
     float2 wind; // metres a second along x and z
     uint foam_side; // texels a side of the foam's map

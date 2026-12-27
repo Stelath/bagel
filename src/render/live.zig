@@ -109,8 +109,9 @@ pub const Uniform = extern struct {
     post: [max_posts][4]f32,
 };
 
-/// The sea as the window meets it: `map`, `shore` and `tile[2]` of its uniform, and the wind over it along x and z.
-pub const SeaState = struct { map: [4]f32, shore: [4]f32, tide: f32, wind: [2]f32 };
+/// The sea as the window meets it: `map`, `shore` and `tile[2]` of its uniform, the wind over it along x and z, and whether its
+/// breakers throw white water.
+pub const SeaState = struct { map: [4]f32, shore: [4]f32, tide: f32, wind: [2]f32, throws: bool };
 
 pub const Live = struct {
     /// Cleared, water is drawn as it is without it.
@@ -421,7 +422,7 @@ pub const Live = struct {
         }
         const was_lively = self.lively;
         self.lively = self.salt and (u.pours > 0 or u.shore[2] >= breaks);
-        u.lively = @intFromBool(self.lively);
+        u.lively = if (!self.lively) 0 else if (sea != null and sea.?.throws) 2 else 1;
         if (self.lively and !was_lively) self.foam_behind = 0;
         for (u.post[0..self.post_count], self.posts[0..self.post_count]) |*p, f| p.* = .{ f.at[0], f.at[1], f.radius, 0 };
         d.writeBuffer(self.uniform, 0, std.mem.asBytes(&u));

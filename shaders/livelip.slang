@@ -18,7 +18,8 @@ struct Lip {
 
 /// Where along the face the lip's edge is.
 static const float LIP_EDGE = 0.45;
-/// The face is felt out in this many places, this many metres apart at least: a higher swell breaks with a longer one.
+/// The face is felt out in this many places, this many metres apart; where the sea throws white water a higher swell, which
+/// breaks with a longer face, is felt out this much of its height apart.
 static const int LIP_REACH = 8;
 static const float LIP_STRIDE = 0.15;
 static const float LIP_LONG = 0.65;
@@ -57,7 +58,13 @@ float2 lipCurve(float t, float phase, float high, float wide) {
 /// The lip over the water of `xz`; `landward` is the way the waves run there, `ground` the bed's
 /// height over the still sea, `spacing` the grid's there: past 0.2 m it is too coarse to bend. `shape` and `way` are shaders/liveshape.slang's.
 Lip lipAt(Live live, Texture2D<float4> shape, Texture2D<float4> way, SamplerState linear, float2 xz, float2 landward, float ground, float spacing) {
-    float stride = max(LIP_STRIDE, LIP_LONG * live.shore.z);
+    if (live.lively > 1) return lipFelt(live, shape, way, linear, xz, landward, ground, spacing, max(LIP_STRIDE, LIP_LONG * live.shore.z));
+    return lipFelt(live, shape, way, linear, xz, landward, ground, spacing, LIP_STRIDE);
+}
+
+/// `lipAt` with the face felt out every `stride` metres.
+[ForceInline]
+Lip lipFelt(Live live, Texture2D<float4> shape, Texture2D<float4> way, SamplerState linear, float2 xz, float2 landward, float ground, float spacing, float stride) {
     Lip o = { float2(0), 0, float3(0, 1, 0), 0, 0, 0, 0 };
     if (live.lively == 0 || spacing >= 0.2) return o;
     // The crest is here or behind, as far as is felt out below; look less far, and a lip is cut off where this misses it.

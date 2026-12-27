@@ -429,6 +429,7 @@ pub const Sea = struct {
             .shore = .{ @floatCast(@mod(time, 4096 * @as(f64, s.period))), s.period, s.swell, 0.6 * s.swell },
             .tide = s.tide,
             .wind = s.wind(),
+            .throws = s.parcels > 0,
         };
     }
 
