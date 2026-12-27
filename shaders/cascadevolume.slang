@@ -57,9 +57,11 @@ float wet(float3 q,out float about) {
 }
 /// Where the water is that small lumps have pushed out to `q`: they ride down with it, finer than its cells are.
 float3 pushedBy(float3 q) {
-    float out_=0.33*shown(0.4)*(lumps(q,1.3,2)-0.5);
-    if(covers<0.1) out_+=0.16*shown(0.15)*(lumps(q,0.5,2.2)-0.5);
-    return q-float3(0,0,smoothstep(0.1,1,fallen(q))*out_);
+    float out_=0.33*shown(0.4)*(lumps(q,1.3,2.6)-0.5);
+    if(covers<0.1) out_+=0.16*shown(0.15)*(lumps(q,0.5,3)-0.5);
+    // Beaten to froth in some places, and smooth in others: no two stretches are alike.
+    float beaten=0.15+1.4*smoothstep(0.35,0.75,lumps(q,17,3));
+    return q-float3(0,0,beaten*smoothstep(0.1,1,fallen(q))*out_);
 }
 float dense(float3 q,out float lump) {
     float about, here=wet(pushedBy(q),about);
@@ -327,14 +329,14 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
             // On the side away from the sun only what stands out of the hollows sees the sky.
             reached*=slanting;
             // Much of its light comes off the bright bank before it.
-            float stands=smoothstep(0.4,0.95,open);
+            float stands=smoothstep(0.45,0.85,open);
             often=lerp(lerp(2.4,0.7,stands)+0.5*(1-white),often,reached);
             open=lerp(lerp(0.45,1,stands),open,reached);
             float3 about_=lerp(0.4*skylight+0.13*b.foam.rgg*sunlight,0.45*skylight+0.09*b.foam.rgg*sunlight,reached);
             // What the open sky does not reach is lit by the white water about it.
             lit=pow(keeps,often)*(sunny+about_*open+lerp(0.012,0.1,reached)*(1-open)*b.foam.rgg*sunlight);
             // Without air in it, it is lit through from the sky behind the crest as well.
-            lit*=lerp(lerp(1.2,1.4,white*stands),1,reached);
+            lit*=lerp(lerp(1.1,2.2,white*stands),1,reached);
 #else
             lit=pow(keeps,often)*(sunny+(skylight+0.09*(1-reached)*b.foam.rgb*sunlight)*(0.3+0.7*open));
 #endif

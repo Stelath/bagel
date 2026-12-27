@@ -497,7 +497,7 @@ pub fn greatFalls(s: *Stage) !void {
     s.sea = .{ .level = -38.4, .swell = 0, .wind_speed = 8, .wind_direction = 195 * std.math.rad_per_deg, .cascade = Rim.falls };
     s.environment.exposure_compensation = 0.45;
     s.environment.lens.glare = 0.02;
-    s.environment.lens.shutter = 1.0 / 60.0; // behind a dark filter
+    s.environment.lens.shutter = 1.0 / 90.0; // behind a dark filter
     var stone = s.shape();
     try stone.sheet(700, 32, {}, Rim.at);
     try stone.sheet(120, 24, {}, Rim.shore);

@@ -295,8 +295,8 @@ pub const Cascade = struct {
         }
         const across = std.math.clamp((size[0] + 31) / 32, 32, 128);
         d.writeBuffer(sea.args, 0, std.mem.asBytes(&[5]u32{ 6 * 16 * 16, across * 10, 0, 0, 0 }));
-        const dt: f32 = @floatCast(std.math.clamp(seconds - self.last, 0, 0.05));
         const reset = self.fresh or seconds < self.last or seconds - self.last > 0.25;
+        const dt: f32 = if (reset) 0.05 else @floatCast(std.math.clamp(seconds - self.last, 0, 0.05));
         const flight = try c.flight(level);
         if (reset) self.origin = c.begins(.{ eye[0], eye[2] }, level, flight);
         // Where the rim is nearest the eye, as the jet's metres have it, and whether it looks along it.
@@ -328,7 +328,7 @@ pub const Cascade = struct {
         const g = self.groups[self.side];
         for (self.transforms, self.fft_groups) |pipeline, group| flow.run(frame, r, "river FFT", pipeline, group, 128);
         self.liquid.?.step(r, frame, self.side, reset);
-        if (self.weave) |*w| w.step(r, frame);
+        if (self.weave) |*w| w.step(r, frame, if (reset) @intFromFloat(@ceil(1.2 * flight / dt)) else null);
         flow.run(frame, r, "falls spray", self.particles_step, g.drops, particles / 64);
         flow.run(frame, r, "falls impact", self.air_step, g.air, cells / 64);
         const times: u32 = if (reset) bounces else 1;

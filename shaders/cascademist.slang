@@ -30,8 +30,8 @@ float spray(float3 p,float3 drift) {
     float lumps=0.56*billow(q/67)+0.29*billow(q.zxy/29)+0.11*billow(q.yzx/11)+0.04*billow(q/4.3);
     // Rolls in a haze that thins out far beyond them.
     // What was thrown up last stands in crisp heads before the rest.
-    float heads=smoothstep(0.62,0.85,billow(q.yzx/37+0.37))*smoothstep(0.25,0.7,body)*saturate(1.6-length(p-view.eye.xyz)/110);
-    return wisps+lerp(body*body,smoothstep(0,lerp(0.85,0.3,heads),body-1.05*(1-lumps))*(1+3*heads),0.95);
+    float heads=smoothstep(0.62,0.85,billow(q.yzx/37+0.37))*smoothstep(0.25,0.7,body)*saturate(1.6-length(p-view.eye.xyz)/60);
+    return wisps+lerp(body*body,smoothstep(0,lerp(0.85,0.18,heads),body-1.05*(1-lumps))*(1+5*heads),0.95);
 }
 
 [shader("compute")]
@@ -78,7 +78,8 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         // However often it was thrown, more light leaves a billow on the sun's side. The nearer the falling water, the more of
         // its light came through that.
         // A hollow gets its light from the few sides that are open, much of it off water, and so does the foot of the bank.
-        float open_=exp(-0.8*beside-0.9*behind-0.9*spray(p+float3(0,8,0),drift));
+        // Far off, where the bank is thickest, light from everywhere fills its hollows.
+        float open_=lerp(exp(-0.8*beside-0.9*behind-0.9*spray(p+float3(0,8,0),drift)),0.85,0.65*saturate(distance/70-0.5));
         // Where it is thin, it is the sky that is seen in it.
         lit*=lerp(float3(0.5,0.9,1),1,smoothstep(0,0.1,here));
         lit*=lerp(0.6,1.2,open_)*lerp(float3(0.8,0.98,1.03),1,saturate(2*open_))*lerp(float3(0.72,0.79,0.8),1.15,smoothstep(0.35,1,data.z))*lerp(1,b.foam.rgg,exp(-0.15*max(0,lipAt(b,alongRim(b,p.xz-b.rim.xy))-b.grid.y*b.pool.y-length(p.xz-b.rim.xy))));

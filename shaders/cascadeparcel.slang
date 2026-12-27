@@ -22,11 +22,11 @@ static const float TURN=1.3;
 /// Turbulence `wide` metres across that comes down the river to the lip at `along` it, `then` seconds.
 float4 whirl(float along,float then,float wide,float row) { return rough(noise,wrap,float2(along/wide,then*b.pool.y/wide+row)); }
 
-void born(inout Parcel p,uint i,float age) {
-    uint2 key=uint2(i,asuint(b.pool.z));
+void born(inout Parcel p,uint i,float age,float now) {
+    uint2 key=uint2(i,asuint(now));
     float cell=hash01(key,2)*WEAVE.x-b.weft.y;
     float along=b.weft.x+FINEST*WIDENS*sinh(cell/WIDENS);
-    float then=b.pool.z-age, deep=hash01(key,3);
+    float then=now-age, deep=hash01(key,3);
     // Shelves of rock stay; what the river brings goes by, the smaller the sooner, and the sheet breaks across into waves
     // that come many times a second: drawn out by the fall, they are what is as high as wide further down.
     float4 shelves, steps, rills;
@@ -38,7 +38,8 @@ void born(inout Parcel p,uint i,float age) {
     float4 broad=rough(noise,wrap,float2(0.83*at.x+0.56*at.y,0.83*at.y-0.56*at.x+113)), waves=rough(noise,wrap,float2(0.83*by.x-0.56*by.y,0.83*by.y+0.56*by.x+151));
     float much=max(0.2,1+0.9*shelves.y+2*steps.y+2*rills.y+1.2*large.w+stirred*(broad.w+1.5*waves.w));
     float3 v=float3(1.2*shelves.z+1.6*steps.z+1.4*rills.z+0.8*large.x+stirred*(1.5*broad.x+1.8*waves.x+1.4*small.x),
-        max(0.1,0.6+1.2*large.y+stirred*(1.2*broad.y+0.6*waves.y+0.4*small.y)),
+        // Never gaining on what left before by more than gravity draws them apart, or it would pile up in level lines.
+        max(0.1,0.6+1.2*large.y+stirred*(0.4*broad.y+0.15*waves.y+0.2*small.y)),
         b.pool.y*(0.86+0.28*deep)+0.25*shelves.x+0.3*steps.w+0.6*large.z+stirred*(1.6*broad.z+2.6*waves.z+1.6*small.z));
     // And each a little its own way, or they would meet in creases.
     v+=0.35*(float3(hash01(key,4),hash01(key,5),hash01(key,6))-0.5);
@@ -50,15 +51,23 @@ void born(inout Parcel p,uint i,float age) {
 [shader("compute")]
 [numthreads(256,1,1)]
 void cs_main(uint3 id:SV_DispatchThreadID) {
-    float dt=b.pool.w;
-    bool fresh=b.sun.w>0;
+    float dt=b.pool.w, turn=TURN*b.grid.y, phase=b.pool.z/turn+hash01(uint2(id.x,0),1);
     Parcel p=parcels[id.x];
     float loose=0;
     float3 q=p.at.xyz, v=p.velocity.xyz;
-    float since=TURN*b.grid.y*frac(b.pool.z/(TURN*b.grid.y)+hash01(uint2(id.x,0),1));
-    if(fresh || since<dt) born(p,id.x,since);
-    else if(q.y>b.rim.w-b.pool.x) return; // waits for its turn
-    else {
+#ifdef START
+    // After a cut: as they would fall without meeting, one fall ago. The steps up to now follow at once (src/render/weave.zig).
+    float before=dt*ceil(1.2*b.grid.y/dt);
+    born(p,id.x,turn*frac(phase-before/turn),b.pool.z-before);
+    bool falls=false;
+#else
+    // Its own age is its clock, so that many steps can be made in one frame.
+    float since=p.velocity.w+dt;
+    bool falls=since<turn;
+    if(!falls) { since-=turn; born(p,id.x,since,b.pool.z-turn*(frac(phase-since/turn+1e-3)-1e-3)); }
+    else if(q.y>b.rim.w-b.pool.x) { parcels[id.x].velocity.w=since; return; } // waits for its turn
+#endif
+    if(falls) {
         float3 uv=weaveAt(b,b.weft_was,q)/WEAVE, e=2.0/WEAVE, size=2*weaveSize(b,b.weft_was,q);
         float4 there=veer.SampleLevel(linearClamp,uv,0);
         float4 right=veer.SampleLevel(linearClamp,uv+float3(e.x,0,0),0), left=veer.SampleLevel(linearClamp,uv-float3(e.x,0,0),0);

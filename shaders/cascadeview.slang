@@ -125,7 +125,7 @@ float3 clouds(float3 ray,float3 skyColour) {
     float cloud=smoothstep(0.10,0.61,body)*smoothstep(0,0.16,ray.y);
     float forward=saturate(dot(ray,b.sun.xyz));
     float3 lit=sky.sun_illuminance.rgb*(0.23+0.09*n.y+0.065*f.z+0.2*pow(forward,5));
-    return lerp(skyColour*lerp(float3(0.36,1.02,1.32),float3(0.75,1.13,1.4),exp(-6*max(ray.y,0))),lit,cloud*0.54)+sky.sun_illuminance.rgb*(0.006*pow(forward,4)+0.02*pow(forward,20)+0.12*pow(forward,85)+3*pow(forward,650));
+    return lerp(skyColour*lerp(float3(0.5,1.14,1.36),float3(0.72,1.2,1.52),exp(-6*max(ray.y,0))),lit,cloud*0.54)+sky.sun_illuminance.rgb*(0.006*pow(forward,4)+0.1*pow(forward,14)+0.3*pow(forward,85)+3*pow(forward,650));
 }
 
 struct Out { float4 colour:SV_Target; float depth:SV_Depth; };
