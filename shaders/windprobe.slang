@@ -33,7 +33,7 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
         Wind last = windOf(scroll, x[9]);
         Wind now = windOf(scroll + 10 * STRENGTH * STEP, x[9] + STEP / 64);
         float4 turn = float4(0, sin(PI * x[10]), 0, cos(PI * x[10]));
-        float3 moved = windOffset(now, windAt(now, base), r, turn, 1, m, feet) - windOffset(last, windAt(last, base), r, turn, 1, m, feet);
+        float3 moved = windOffset(now, windAt(now, base, r.x), r, turn, 1, m, feet) - windOffset(last, windAt(last, base, r.x), r, turn, 1, m, feet);
         most = max(most, length(moved) / STEP / windSpeed(STRENGTH, r, m.y));
     }
     results[id.x] = most;

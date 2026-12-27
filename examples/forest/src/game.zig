@@ -22,8 +22,11 @@ const horizon_radius = 12_000;
 pub fn init(app: *bagel.App) !void {
     const world = try app.openWorld(if (app.canopy) world_radius else horizon_radius);
     const reference = world.populated("pasture_oak");
+    // The boughs of a broad crown leave their place by a hand's breadth in a fresh wind and by two in a gale.
+    const boughs = 4;
+    const broad: @FieldType(bagel.WorldKind, "wind") = .{ .wood = .{ .bend = 1, .branch = boughs }, .foliage = .{ .bend = 1, .branch = boughs, .flutter = 1 } };
     const kinds = [_]bagel.WorldKind{
-        .{ .kind = "broadleaf", .mesh = "tree", .wind = .{ .wood = .wood, .foliage = .foliage } },
+        .{ .kind = "broadleaf", .mesh = "tree", .wind = broad },
         // Needles flutter less than leaves, and the trunk is stiffer.
         .{ .kind = "conifer", .mesh = "conifer", .wind = .{ .wood = .{ .bend = 0.8, .branch = 0.7 }, .foliage = .{ .bend = 0.8, .branch = 0.7, .flutter = 0.5 } } },
         // The bend grows with height squared, so a bush a metre or two tall needs more of it to be seen to move.
@@ -33,18 +36,18 @@ pub fn init(app: *bagel.App) !void {
         // Rocks stay clusters at every distance: as voxels their outline blocks against the sky, and their
         // clusters cover very few pixels out at the horizon.
         .{ .kind = "rock", .mesh = "rock", .switch_px = 1e-6, .minimum_px = 3.5 },
-        .{ .kind = "beech", .mesh = "beech", .wind = .{ .wood = .wood, .foliage = .foliage } },
-        .{ .kind = "birch", .mesh = "birch", .wind = .{ .wood = .wood, .foliage = .foliage } },
-        .{ .kind = "pasture_oak", .mesh = "pasture_oak", .wind = .{ .wood = .wood, .foliage = .foliage } },
-        .{ .kind = "field_beech", .mesh = "field_beech", .wind = .{ .wood = .wood, .foliage = .foliage } },
-        .{ .kind = "alder", .mesh = "alder", .wind = .{ .wood = .wood, .foliage = .foliage } },
-        .{ .kind = "dome_tree", .mesh = "dome_tree", .wind = .{ .wood = .wood, .foliage = .foliage } },
-        .{ .kind = "layered_tree", .mesh = "layered_tree", .wind = .{ .wood = .wood, .foliage = .foliage } },
-        .{ .kind = "airy_tree", .mesh = "airy_tree", .wind = .{ .wood = .wood, .foliage = .foliage } },
-        .{ .kind = "bush_tree", .mesh = "bush_tree", .wind = .{ .wood = .wood, .foliage = .foliage } },
-        .{ .kind = "tall_tree", .mesh = "tall_tree", .wind = .{ .wood = .wood, .foliage = .foliage } },
-        .{ .kind = "tall_tree_light", .mesh = "tall_tree_light", .wind = .{ .wood = .wood, .foliage = .foliage } },
-        .{ .kind = "tall_tree_dark", .mesh = "tall_tree_dark", .wind = .{ .wood = .wood, .foliage = .foliage } },
+        .{ .kind = "beech", .mesh = "beech", .wind = broad },
+        .{ .kind = "birch", .mesh = "birch", .wind = broad },
+        .{ .kind = "pasture_oak", .mesh = "pasture_oak", .wind = broad },
+        .{ .kind = "field_beech", .mesh = "field_beech", .wind = broad },
+        .{ .kind = "alder", .mesh = "alder", .wind = broad },
+        .{ .kind = "dome_tree", .mesh = "dome_tree", .wind = broad },
+        .{ .kind = "layered_tree", .mesh = "layered_tree", .wind = broad },
+        .{ .kind = "airy_tree", .mesh = "airy_tree", .wind = broad },
+        .{ .kind = "bush_tree", .mesh = "bush_tree", .wind = broad },
+        .{ .kind = "tall_tree", .mesh = "tall_tree", .wind = broad },
+        .{ .kind = "tall_tree_light", .mesh = "tall_tree_light", .wind = broad },
+        .{ .kind = "tall_tree_dark", .mesh = "tall_tree_dark", .wind = broad },
     };
     var used: [kinds.len]bagel.WorldKind = undefined;
     var count: usize = 0;

@@ -578,6 +578,11 @@ float3 answer<A : ISurface>(Surface s, float2 uv, float3 v, float gloss, float2 
         // Blades and leaves stand off the plane their light was gathered on.
         float4 found = giOn(s.position, uv, leaf || s.cloth, s.foliage ? 0 : s.geo, gi.on == 3 ? s.bend : 0);
         float3 e = found.rgb;
+        if (leaf && gi.on == 3) {
+            // By the pixels that 2 cm take: the light was gathered for the bare triangle, and up close the folds of its mesh would show.
+            float shows = 0.01 * gi.scene.y * length(sky.view_proj[1].xyz) / max(length(s.position - sky.eye.xyz), 1e-3);
+            if (shows > 2) e *= lerp(1, giTurned(s.position, uv, float3x3(s.geo, n, n), found, true).x, smoothstep(2, 4, shows));
+        }
         float kept = giKept(e, a.light);
         a.light = leaf && met < 1 ? e * lerp(passedOn(s.base_color * (1 - s.metallic), kept), 1, met) : e;
         a.open *= kept;

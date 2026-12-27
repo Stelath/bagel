@@ -18,6 +18,9 @@ constant float BRANCH = 0.3f;
 constant float BRANCH_REACH = 4.0f;
 constant float FLUTTER = 0.03f;
 constant float TWIG = 0.12f;
+constant float UNREST = 0.3f;
+constant float BOB_MOST = 1.5f;
+constant float LIMP = 30.0f;
 constant float4 LIMB_LONG = float4(0.6, 1.5, 3, 6);
 constant float4 LIMB_GIVES = float4(0.07, 0.3, 0.8, 1);
 constant float4 LIMB_BEAT = float4(2, 1.7, 1.15, 0.75);
@@ -55,9 +58,7 @@ struct WindAt {
     float2 lean;
     float bob;
     float detail;
-    float2 base;
     uint seed;
-    float3 modes;
 };
 
 static inline uint windHash(uint x) {
@@ -75,13 +76,39 @@ static inline float shown(WindAt a, float metres) {
     return smoothstep(1.0f, 3.0f, metres * a.shows);
 }
 
-static inline WindAt windAt(Wind w, float3 base) {
+static inline float3 thrice(uint x) {
+    return 2 * float3(share(x, 0), share(x, 10), share(x, 20)) - 1;
+}
+static inline float3 wandering(Wind w, float cycles, uint seed) {
+    float u = cycles * w.drift.z;
+    float beat = min(floor(u), cycles - 1);
+    float f = u - beat;
+    uint from = windHash(seed ^ uint(beat) * 0x85ebca6bu);
+    uint to = windHash(seed ^ (beat + 1 == cycles ? 0 : uint(beat) + 1) * 0x85ebca6bu);
+    float q = f * f * (3 - 2 * f);
+    float turn = 2 * PI * f;
+    return 1.3 * mix(thrice(from), thrice(to), q) + mix(thrice(windHash(from + 1)), thrice(windHash(to + 1)), q) * cos(turn)
+        + mix(thrice(windHash(from + 2)), thrice(windHash(to + 2)), q) * sin(turn);
+}
+static inline float3 roughly(Wind w, float cycles, uint seed) {
+    return wandering(w, cycles, seed) + UNREST * wandering(w, floor(2.6 * cycles), windHash(seed + 1));
+}
+static inline float3 tamed(float3 x) {
+    return x / sqrt(1 + x * x / (1.4 * 1.4));
+}
+
+static inline float3 wander(Wind w, float cycles, uint seed) {
+    return tamed(roughly(w, cycles, seed));
+}
+static inline float cyclesOf(float often, uint seed) {
+    return floor(64 * often * (0.85 + 0.3 * share(seed, 0)));
+}
+static inline WindAt windAt(Wind w, float3 base, float bends) {
     WindAt a;
     float away = length(base - w.eye.xyz);
     a.s = w.field.y;
-    a.shows = w.field.y * w.eye.w / max(away, 1.0f);
+    a.shows = w.field.y * w.eye.w / max(away, 1.0);
     a.detail = 1 - smoothstep(0.00257, 0.01026, away / max(w.eye.w, 1.0));
-    a.base = base.xz;
     a.seed = windHash(as_type<uint>(base.x) ^ as_type<uint>(base.z) * 0x85ebca6bu);
     float2 at = base.xz - w.drift.xy;
     float gust = valueNoise(at / GUST_CELL, GUST_PERIOD);
@@ -93,13 +120,18 @@ static inline WindAt windAt(Wind w, float3 base) {
     float push = 1.1 * blow * blow;
     float turn = share(a.seed, 0) * 2 * PI;
     float cycles = 22 + floor(14 * share(a.seed, 8));
-    float2 sway = float2(sin(2 * PI * fract(cycles * w.drift.z + share(a.seed, 16))),
-        0.7 * sin(2 * PI * fract((cycles + 1 + floor(3 * share(a.seed, 4))) * w.drift.z + share(a.seed, 20))));
-    sway *= 0.08 + 0.24 * push;
+    float2 sway = wander(w, cycles, a.seed).xy * float2(1, 0.7) * (0.08 + 0.24 * push);
     a.lean = w.field.xz * push + float2(cos(turn) * sway.x - sin(turn) * sway.y, sin(turn) * sway.x + cos(turn) * sway.y);
-    a.bob = 0.15 + 1.1 * blow * blow;
-    uint more = windHash(a.seed + 1);
-    a.modes = 2 * PI * fract(float3(40 + floor(16 * share(more, 0)), 58 + floor(22 * share(more, 8)), 30 + floor(12 * share(more, 16))) * w.drift.z + float3(share(more, 4), share(more, 12), share(more, 20)));
+    a.bob = min(0.15 + 1.1 * blow * blow, BOB_MOST);
+    if (bends > LIMP) {
+        // Grass lies down under a gust as it comes over the field. Within it patches a few metres wide swell and die where they
+        // are, each a mix of its own of the same two swings, and every tuft stirs by itself.
+        float2 spot = 2 * float2(valueNoise(base.xz / 5, 512), valueNoise(base.xz / 5 + 77, 512)) - 1;
+        float swell = saturate(0.5 + 0.7 * dot(spot, wander(w, 27, 1).xy));
+        float2 own = wander(w, cyclesOf(1.4, a.seed), a.seed).xy;
+        float press = (0.12 + 0.88 * gust) * (0.15 + 0.65 * swell + 0.15 * own.x);
+        a.lean = 1.5 * press * (w.field.xz + 0.25 * own.y * float2(w.field.z, -w.field.x));
+    }
     return a;
 }
 
@@ -155,30 +187,28 @@ struct WindJoint {
     float3 leaf, leaf_axis;
     float4 twig, bough; // w 1 / the limb's length squared
     float3 twig_axis;
-    float3 waves; // the bough's own three: along the wind, across it and about the upright
+    float3 waves; // the bough's own three: along the wind, across it and about the upright; the crown's where there is none
+    float3 turned; // the crown's other three
     float shiver, swing;
     float heave; // metres the bough's tip bobs, 0 for none
-    bool crown; // moved by the crown's modes in place of a bough's
+    bool crown; // moved by the crown's shapes in place of a bough's
 };
-
-/// A swing `beat` times a second, about, whole in the clock's round, for `seed`.
-static inline float swung(Wind w, float beat, uint seed) {
-    return sin(2 * PI * fract(floor(64 * beat * (0.85 + 0.3 * share(seed, 0))) * w.drift.z + share(seed, 8)));
-}
 
 static inline WindJoint windJoint(Wind w, WindAt a, float4 r, float4 rotation, float scale, Feet f) {
     WindJoint j = {};
     if (!any(r.yz > 0)) return j;
     j.crown = f.guessed;
+    if (f.guessed) {
+        uint seed = windHash(a.seed + 1);
+        j.waves = roughly(w, cyclesOf(0.75, seed), seed);
+        j.turned = roughly(w, cyclesOf(0.85, seed), windHash(seed));
+    }
     float3 across = float3(w.field.z, 0, -w.field.x);
     if (f.bough.w > 0) {
-        // Its own three beats, near each other, so that its tip goes round and its swing swells and dies away.
         uint seed = windHash(f.seeds.z ^ a.seed);
-        uint more = windHash(seed + 1);
-        float beat = LIMB_BEAT[f.classes.y];
         float size = f.bough.w * scale;
         j.bough = float4(rotate_q(rotation, f.bough.xyz) * scale, 1 / (size * size));
-        j.waves = float3(0.65 * swung(w, beat, seed) + 0.35 * swung(w, 0.41 * beat, more), swung(w, 1.09 * beat, seed ^ more), swung(w, 0.8 * beat, windHash(more)));
+        j.waves = wander(w, cyclesOf(LIMB_BEAT[f.classes.y], seed), seed);
         j.heave = r.y * BRANCH * LIMB_GIVES[f.classes.y];
         j.heave *= shown(a, j.heave);
     }
@@ -189,7 +219,7 @@ static inline WindJoint windJoint(Wind w, WindAt a, float4 r, float4 rotation, f
         float size = f.twig.w * scale;
         j.twig = float4(rotate_q(rotation, f.twig.xyz) * scale, 1 / (size * size));
         j.twig_axis = normalize(across + float3(share(twig, 12), share(twig, 16), share(twig, 20)) - 0.5);
-        j.swing = a.detail * r.y * BRANCH * min(TWIG, 1.5 * LIMB_GIVES[f.classes.x]) * swung(w, LIMB_BEAT[f.classes.x], twig);
+        j.swing = a.detail * r.y * BRANCH * min(TWIG, 1.5 * LIMB_GIVES[f.classes.x]) * wander(w, cyclesOf(LIMB_BEAT[f.classes.x], twig), twig).x;
     }
     if (r.z > 0 && f.seeds.x != 0) {
         // The leaves of a twig wake together, only now and then, and shiver one a little after the other, as a puff passes along
@@ -214,16 +244,12 @@ static inline float3 windBend(WindAt a, float bends, float h) {
 static inline float3 windOffsetAt(Wind w, WindAt a, float4 r, WindJoint j, float3 m) {
     float h = max(m.y, 0.0);
     float3 o = windBend(a, r.x, h);
-    // Puffs a few metres long pass through the crown with the wind: two waves, whole on the gusts' tile as `drift` is.
-    float2 puff = (a.base + m.xz - w.drift.xy) / (GUST_CELL * GUST_PERIOD);
-    float eddy = 0.5 + 0.25 * (sin(2 * PI * fract(dot(puff, float2(331, 190)))) + sin(2 * PI * fract(dot(puff, float2(-157, 283)))));
-    float blow = min(a.bob * (0.3 + 1.2 * eddy), 1.5);
-    float strength = a.s * blow * smoothstep(0.0, 0.65, h);
+    float strength = a.s * a.bob * smoothstep(0.0, 0.65, h);
     float3 across = float3(w.field.z, 0, -w.field.x);
     float3 tip = m;
     if (j.shiver != 0) {
         float3 arm = m - j.leaf;
-        tip += hinge(arm, j.leaf_axis, j.shiver * strength * min(blow, 0.8) / max(length(arm), 0.13));
+        tip += hinge(arm, j.leaf_axis, j.shiver * strength * min(a.bob, 0.8) / max(length(arm), 0.13));
     }
     // Limbs bend, the more the further out: by the square of the distance from their foot, up to their length.
     if (j.swing != 0) {
@@ -240,13 +266,16 @@ static inline float3 windOffsetAt(Wind w, WindAt a, float4 r, WindJoint j, float
         tip += moved + 0.5 * cross(spin, moved);
     }
     if (!j.crown) return o + (tip - m);
-    // Where nobody says which bough it is on, by the crown's own modes: along the wind, up and down, and about the trunk. Each is
-    // a smooth field over the crown, so whatever hangs from a bough goes with it, and its far sides move apart.
+    // Where nobody says which bough it is on, by the crown's own shapes: along the wind, up and down, and about the trunk. Each is
+    // a smooth field over the crown, so whatever hangs from a bough goes with it, and its far sides move apart. They stand, a sine
+    // and a cosine that wander each by itself: a phase that grows over the crown would run through it as a wave.
     float reach = length(m.xz);
     float3 arm = tip - float3(0, max(0.0, m.y - 0.35 * reach), 0);
-    float3 wave = sin(a.modes + float3(dot(m, float3(0.55, 0.40, -0.35)), dot(m, float3(-0.50, 0.30, 0.65)), dot(m, float3(0.25, 0.60, 0.30))));
+    float3 at = float3(dot(m, float3(0.55, 0.40, -0.35)), dot(m, float3(-0.50, 0.30, 0.65)), dot(m, float3(0.25, 0.60, 0.30)));
+    float3 wave = tamed(sin(at) * j.waves + cos(at) * j.turned);
     float3 spin = across * (0.30 + 0.50 * wave.x) + float3(m.z, 0, -m.x) * (0.50 * wave.y / max(reach, 1.0)) + float3(0, 0.45 * wave.z, 0);
-    spin *= r.y * BRANCH * shown(a, r.y * BRANCH) * strength * saturate(reach / BRANCH_REACH) / max(length(arm), 3.5);
+    // Two of the three may add up: 0.73 keeps them within BRANCH_MOST.
+    spin *= 0.73 * r.y * BRANCH * shown(a, r.y * BRANCH) * strength * saturate(reach / BRANCH_REACH) / max(length(arm), 3.5);
     float3 moved = cross(spin, arm);
     return o + (tip - m) + moved + 0.5 * cross(spin, moved);
 }

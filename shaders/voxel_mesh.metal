@@ -181,7 +181,7 @@ void ms_voxel(
         uint pos_word = voxels[view.far_positions + record / 4u][record & 3u];
         float3 local_pos = l.origin.xyz + (float3(pos_word & 1023u, (pos_word >> 10) & 1023u, pos_word >> 20) + 0.5f) * l.origin.w;
         float3 world = inst.pos_scale.xyz + rotate_q(inst.rotation, local_pos) * inst.pos_scale.w;
-        if (view.wind.field.y > 0.0f) world += windBend(windAt(view.wind, inst.pos_scale.xyz), l.wind.x, max(world.y - inst.pos_scale.y, 0.0f));
+        if (view.wind.field.y > 0.0f) world += windBend(windAt(view.wind, inst.pos_scale.xyz, l.wind.x), l.wind.x, max(world.y - inst.pos_scale.y, 0.0f));
         float3 to_eye = view.eye.xyz - world;
         float d2 = dot(to_eye, to_eye);
         float inv_dist = rsqrt(max(d2, 1e-12f));

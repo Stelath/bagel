@@ -39,7 +39,7 @@ pub const Input = struct {
     parts: []const Part = &.{},
     places: []const baked.Place = &.{},
     /// What each of `vertices` turns about in the wind; none if empty.
-    /// shortcut: a mesh cut to `triangle_budget` loses them and is guessed at; carry them through `simplify` once one needs both.
+    /// shortcut: a mesh of parts that is cut to `triangle_budget` loses them and is guessed at; move them with their places in `unfolded` once one needs both.
     joints: []const baked.Joints = &.{},
     /// Textures wider or taller than this are halved with the mip chain's filter until they fit.
     max_texture_size: u32 = default_max_texture_size,
@@ -161,7 +161,7 @@ pub fn bake(gpa: std.mem.Allocator, given: Input) !Result {
         input.vertices = budget.?.vertices;
         input.indices = budget.?.indices;
         input.triangle_materials = budget.?.triangle_materials;
-        input.joints = &.{};
+        input.joints = budget.?.joints;
     };
     // As it is seen: what areas, bounds and voxels are measured on.
     var whole = try unfolded(arena.allocator(), input);
@@ -769,12 +769,14 @@ const Simplified = struct {
     vertices: []baked.Vertex,
     indices: []u32,
     triangle_materials: []u32,
+    joints: []baked.Joints,
     budget: Budget,
 
     fn deinit(s: Simplified, gpa: std.mem.Allocator) void {
         gpa.free(s.vertices);
         gpa.free(s.indices);
         gpa.free(s.triangle_materials);
+        gpa.free(s.joints);
     }
 };
 
@@ -821,10 +823,13 @@ fn simplify(gpa: std.mem.Allocator, input: Input, config: meshopt.Config, limit:
     @memset(remap, std.math.maxInt(u32));
     var vertices: std.ArrayList(baked.Vertex) = .empty;
     defer vertices.deinit(gpa);
+    var joints: std.ArrayList(baked.Joints) = .empty;
+    defer joints.deinit(gpa);
     for (indices.items) |*i| {
         if (remap[i.*] == std.math.maxInt(u32)) {
             remap[i.*] = @intCast(vertices.items.len);
             try vertices.append(gpa, work[i.*]);
+            if (input.joints.len > 0) try joints.append(gpa, input.joints[i.*]);
         }
         i.* = remap[i.*];
     }
@@ -832,7 +837,9 @@ fn simplify(gpa: std.mem.Allocator, input: Input, config: meshopt.Config, limit:
     errdefer gpa.free(kept);
     const kept_indices = try indices.toOwnedSlice(gpa);
     errdefer gpa.free(kept_indices);
-    return .{ .vertices = kept, .indices = kept_indices, .triangle_materials = try materials.toOwnedSlice(gpa), .budget = budget };
+    const kept_materials = try materials.toOwnedSlice(gpa);
+    errdefer gpa.free(kept_materials);
+    return .{ .vertices = kept, .indices = kept_indices, .triangle_materials = kept_materials, .joints = try joints.toOwnedSlice(gpa), .budget = budget };
 }
 
 /// The area of `indices`' triangles, and how much of it `m`'s alpha test keeps: all of it without one. Each
@@ -1640,11 +1647,14 @@ test "a triangle budget simplifies each material to its share, and leaves keep t
     const indices = mesh_in.indices;
     const leaf_triangles = mesh_in.leaf_triangles;
     const triangles = indices.len / 3;
+    const joints = try gpa.alloc(baked.Joints, vertices.len);
+    for (joints, 0..) |*j, i| j.* = .{ .twig = @intCast(i) };
     var input: Input = .{
         .vertices = vertices,
         .indices = indices,
         .triangle_materials = mesh_in.materials,
         .materials = &.{ .{ .two_sided = 1, .alpha_cutoff = 0.5 }, .{} },
+        .joints = joints,
         .triangle_budget = triangles / 4,
     };
     const area_before = surfaceArea(vertices, indices[0 .. leaf_triangles * 3]);
@@ -1666,6 +1676,9 @@ test "a triangle budget simplifies each material to its share, and leaves keep t
         try testing.expect(result.triangles <= triangles / 4);
         try testing.expect(finest[0] * 4 > leaf_triangles * 9 / 10 and finest[0] * 4 <= leaf_triangles);
         try testing.expect(finest[1] * 4 > (triangles - leaf_triangles) * 9 / 10);
+        // Each still turns about what it did.
+        try testing.expectEqual(mesh.vertices.len, mesh.joints.len);
+        if (!dilates(leaf)) for (mesh.vertices, mesh.joints) |v, j| try testing.expectEqual(vertices[j.twig].position, v.position);
         k.* = finest_leaf_area / area_before;
         if (dilates(leaf)) try testing.expectApproxEqAbs(result.budget.?.leaf_area.?, @as(f32, @floatCast(k.*)), 1e-4) else try testing.expect(result.budget.?.leaf_area == null);
     }

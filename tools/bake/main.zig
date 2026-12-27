@@ -152,9 +152,9 @@ pub fn main(init: std.process.Init) !u8 {
         if (b.leaf_area) |a| try w.print(", leaf area kept {d:.0}%", .{a * 100});
         try w.writeAll(")");
     }
-    try w.print(", {d} materials, {d} textures up to {d}, {d} clusters, {d} levels, coarsest form {d} clusters with {d} triangles, {d} bytes ({d} geometry, {d} textures, {d} voxels), {d:.2} s\n", .{
-        m.materials.len, m.textures.len,                           largest,  m.clusters.len, result.levels, coarsest_clusters, coarsest_triangles,
-        result.blob.len, result.blob.len - textures - voxel_bytes, textures, voxel_bytes,    seconds,
+    try w.print(", {d} corners with joints, {d} materials, {d} textures up to {d}, {d} clusters, {d} levels, coarsest form {d} clusters with {d} triangles, {d} bytes ({d} geometry, {d} textures, {d} voxels), {d:.2} s\n", .{
+        m.joints.len,    m.materials.len,                          m.textures.len, largest,     m.clusters.len, result.levels, coarsest_clusters, coarsest_triangles,
+        result.blob.len, result.blob.len - textures - voxel_bytes, textures,       voxel_bytes, seconds,
     });
     try w.print("  voxels: {d} levels of", .{m.voxel_levels.len});
     for (m.voxel_levels, 0..) |l, k| {

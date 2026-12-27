@@ -201,7 +201,7 @@ void ms_opaque(
         bool moves = any(r > 0.0f) && view.wind.field.y > 0.0f;
         tg_moves = moves;
         tg_resp = r;
-        if (moves) tg_wind = windAt(view.wind, inst.pos_scale.xyz);
+        if (moves) tg_wind = windAt(view.wind, inst.pos_scale.xyz, r.x);
 #endif
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
@@ -303,7 +303,7 @@ void ms_alpha(
         bool moves = any(r > 0.0f) && view.wind.field.y > 0.0f;
         tg_moves = moves;
         tg_resp = r;
-        if (moves) tg_wind = windAt(view.wind, inst.pos_scale.xyz);
+        if (moves) tg_wind = windAt(view.wind, inst.pos_scale.xyz, r.x);
 #endif
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);

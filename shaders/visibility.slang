@@ -47,7 +47,7 @@ VsOutOpaque vs_opaque(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
 #ifdef WIND
     if (view.wind.field.y > 0) {
         float4 r = materials[materialIndex(cl)].wind;
-        if (any(r > 0)) world += windOffset(view.wind, windAt(view.wind, inst.position), r, inst.rotation, inst.scale, v.position, feetOf(cl, v.joints));
+        if (any(r > 0)) world += windOffset(view.wind, windAt(view.wind, inst.position, r.x), r, inst.rotation, inst.scale, v.position, feetOf(cl, v.joints));
     }
 #endif
     o.position = projectRelative(view, world);
@@ -72,7 +72,7 @@ VsOutAlpha vs_alpha(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
 #ifdef WIND
     if (view.wind.field.y > 0) {
         float4 r = materials[mat].wind;
-        if (any(r > 0)) world += windOffset(view.wind, windAt(view.wind, inst.position), r, inst.rotation, inst.scale, v.position, feetOf(cl, v.joints));
+        if (any(r > 0)) world += windOffset(view.wind, windAt(view.wind, inst.position, r.x), r, inst.rotation, inst.scale, v.position, feetOf(cl, v.joints));
     }
 #endif
     o.position = projectRelative(view, world);
@@ -97,7 +97,7 @@ VsOutShadow vs_shadow(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     float4 r = materials[materialIndex(cl)].wind;
     float3 world = inst.position + rotate(inst.rotation, v.position) * inst.scale;
 #ifdef WIND
-    if (view.wind.field.y > 0 && any(r > 0)) world += windOffset(view.wind, windAt(view.wind, inst.position), r, inst.rotation, inst.scale, v.position, feetOf(cl, v.joints));
+    if (view.wind.field.y > 0 && any(r > 0)) world += windOffset(view.wind, windAt(view.wind, inst.position, r.x), r, inst.rotation, inst.scale, v.position, feetOf(cl, v.joints));
 #endif
     o.position = mul(view.view_proj, float4(world, 1.0));
     o.gives = any(r.xyz > 0) ? 1 : 0;
