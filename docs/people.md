@@ -2,15 +2,16 @@
 
 A game can make its people instead of buying or scanning them. A person is a short Zig file with a seed and a few numbers; the build makes a mesh and textures of it. Nobody real is behind one: the seed draws a face from what a model learned about how thousands of faces differ. All of them are adults.
 
-So far that is a head, a neck and shoulders in a shirt, standing still. There is no skeleton and no expression, and everybody has the same body.
+They stand, or hold one pose, in a knitted shirt or in a jacket, trousers or shorts, gloves, shoes, a cap and a gaiter. The seed draws their bodies too: height, weight and frame, unless `tall` and `heavy` say otherwise. They breathe, blink, look about and smile; nobody walks yet.
 
 ## Fetch the model
 
-The shapes come from Google's GNM v4, under the Apache 2.0 licence. It is not in this repository. Put four files in a folder of your own:
+The shapes come from Google's GNM v4, under the Apache 2.0 licence. It is not in this repository. Put five files in a folder of your own:
 
 | File | From |
 | --- | --- |
 | `gnm-v4/gnm_body.npz`, `gnm-v4/gnm_head.npz` | [huggingface.co/google/gnm-v4](https://huggingface.co/google/gnm-v4) |
+| `gnm-openxr/gnm_openxr_head.npz` | the same, in `v4_0/` |
 | `gnm-sampler/identity_decoder_model.npz` | [github.com/google/GNM](https://github.com/google/GNM), in `gnm/shape/data/semantic_sampler` |
 | `gnm-sampler/LICENSE` | the same repository |
 
@@ -33,6 +34,12 @@ pub const look: person.Look = .{
 
 Another seed is another person with the same numbers. [tools/person/person.zig](../tools/person/person.zig) lists every number and its range.
 
+Hair 15 centimetres long or longer is parted and falls: `.hair = .{ .length = 0.42, .parting = 0.006, .wave = 0.6, .roots = 1.4 }` reaches past the shoulders in loose waves and is darker at its roots. `.tucked = 1` lays it behind the ears. Shorter hair stands as it is cut, the sides to `sides` of the top.
+
+`.skin = .{ .wet = 0.85 }` is somebody just out of the water: a film that fills the pores and shines, and drops where it has run off. `.hair = .{ .arms = 1 }` grows hair on the forearms, which lies flat and in points when they are wet. The hair on a wet head stays dry, so far.
+
+The body model's hands and feet are smooth, and its toes run together. The tool adds nails, knuckles, folds, tendons, veins and the palm's lines, and parts the toes; the leaner, the older and the more of a man somebody is, the more the tendons and veins show.
+
 In `build.zig`, with `bagel.people` to draw skin, hair and eyes:
 
 ```zig
@@ -42,18 +49,67 @@ bagel.addGame(b, .{ .name = "game", .root = b.path("game.zig"), .use = &.{bagel.
 
 In the game it is a mesh like any other: `try app.addBakedMesh("someone")`.
 
+## Bring them to life
+
+```zig
+var life: bagel.Life = .init(3);
+// Once, in place of `addBakedMesh`:
+someone = try app.addPerson("someone", 0.06);
+// Once a frame:
+app.stand(someone, life.advance(&someone.rig, .{ .smile = 0.6, .at = eye_in_their_space }, dt));
+```
+
+[src/world/life.zig](../src/world/life.zig) breathes, blinks, sways and moves the eyes from thing to thing. A `Mood` says how much they smile, squint and pant, how the head is turned, and what they look at. From a third of a smile on the lips part. Skin that a smile presses together reddens and its lines deepen; where it is drawn tight it pales.
+
+## Pose and clothes
+
+```zig
+    .pose = .{
+        .hips = .{ 0, 0.98, 0 },
+        .lean = 22,
+        .bend = 25,
+        .hands = .{ // left, then right; null hangs down
+            .{ .at = .{ 0.27, 1.08, 0.60 }, .along = .{ 1, 0, 0 }, .radius = 0.016, .elbow = .{ 0.6, 1.1, 0.2 } },
+            null,
+        },
+    },
+    .wears = .{ .jacket = .{ .tile = 0.4 }, .trousers = .{ .tile = 0.32, .loose = 0.7 }, .gloves = .{}, .shoes = .{} },
+```
+
+`.pose = .{ .drop = 34 }` is somebody at ease: the arms let down, the fingers a little bent.
+
+Places are in metres from the ground under them, x to their left, y up, z ahead. A hand closes round a bar of the radius it is given, finger by finger until each touches; the bar itself is the game's. With `.open = .{ .ahead = .{ 0, -0.3, 1 } }` it is an open hand instead: its wrist is at `at`, it points `ahead`, and `along` still runs from the thumb to the little finger; `bend` and `apart` are its fingers'. Feet go where their ankles are told. The build says so when an arm or a leg is too short.
+
+A jacket and trousers are cut from the skin, sewn a little too large and too long, and left to settle on the posed body, so they fold where it bends. Each lies on what is worn beneath it: trousers on the shoes, the jacket on the trousers. `loose` says how much too large. Trousers with `.short = true` end above the knee. With `.shirt = false` and no jacket they wear nothing above the waist. A jacket with `.shirt = true` is a work shirt: a collar, its top snap undone, pockets, and sleeves that end above the elbow. A gaiter is a tube of jersey about the neck, too long for it, so it lies in rings; a shirt lies over it. Gloves are the hands' own skin made thicker, with seams. Shoes are laced over a tongue and stand on a sole two centimetres thick, by which whoever wears them is taller. Each garment is one material of its own name, for the game to give, and the soles are another, `soles`:
+
+```zig
+var someone = bagel.makePerson(...);
+someone.materials = std.mem.concat(b.allocator, bagel.MeshSource.MaterialUse, &.{ someone.materials, &.{
+    .{ .material = "jacket", .textures = bagel.makeMaterial(b, b.path("materials/shell.zig"), 1024) },
+} }) catch @panic("OOM");
+```
+
+`tile` is that recipe's `size`. Skin under the clothes is left out; with trousers and no shoes the feet are bare.
+
+For somebody seen from their own eyes, make them twice, with `.shows = .body` and `.shows = .head`: the head then is a mesh of its own, which a game can put where only its shadow is seen.
+
 ## How it is drawn
 
-- **Skin** is coloured by its two pigments, so a darker or a flushed one keeps its unevenness. Its light is gathered from around each pixel as far as skin carries it, red the furthest, by a pass of its own: 1.0 millimetre for red on average, 0.35 for green and 0.18 for blue. It does not cross a fold. It shines in two lobes, as wide close up and from afar as they were measured, so that pores and drops of oil sparkle near and spread to a gloss far off. Ears and the wings of the nose let the sun through.
-- **Folds** the model is too coarse for are cut into the shape after it: lids, lips, nostrils, the corners of the mouth, the jaw. How much of the sky each place sees is traced once and kept in the blue channel of the roughness texture, where other materials keep metal. It darkens creases that shadow maps are too coarse for.
-- **Hair** is thin ribbons lit along their length: mirrored on the outside, through the hair, and back from its far side. Anti-aliasing averages it with its neighbours while it moves, so that strands finer than a pixel do not flicker.
-- **Eyes** have a wet coat over an iris that lies flat behind it. Indoors they mirror one soft light from the side the room is brightest.
+- **Faces** lie as far from the average as real ones do, about 3 millimetres, and are uneven from left to right by up to about 1. The model's own sampler gives just over half of that spread, so the tool adds the rest; `character` says how much, from 0 for the average. A look can also give a face's numbers itself, as `.face`; nothing is then added to them.
+- **Skin** is coloured by its two pigments, so a darker or a flushed one keeps its unevenness. Its light is gathered from around each pixel as far as skin carries it, red the furthest, by a pass of its own: 1.0 millimetre for red on average, 0.35 for green and 0.18 for blue. It does not cross a fold. It shines in two lobes, its own rough surface's and that of the oil on it, which is strongest on the brow, the nose and the lips. They are as wide close up and from afar as they were measured, so that pores and drops of oil sparkle near and spread to a gloss far off. Ears and the wings of the nose let the sun through.
+- **Folds** the model is too coarse for are cut into the shape after it: lids, lips, nostrils, the corners of the mouth, the jaw. How much of the sky each place sees is traced once and kept in the blue channel of the roughness texture, where other materials keep metal. It darkens creases that shadow maps are too coarse for. An upper lid's fold opens as the eye shuts, and its shade goes with it.
+- **Hair** is thin ribbons lit along their length: mirrored on the outside, through the hair, and back from its far side. How many hairs lie about each place, each way, is counted once when the mesh is loaded, so hair is dark at its roots and lets more light through the fairer it is. How a lock's hairs lie in layers, and how much light many pale hairs send back, follow charbaby (MIT, `licenses/charbaby.txt`). Anti-aliasing averages it with its neighbours while it moves, so that strands finer than a pixel do not flicker. From further off fewer are drawn, each as much wider, but no wider than about half a pixel. Brows, lashes, beard, down and the edge of the hairline are left out there: brows and hairline are painted on the skin as well, as thickly as they grow over each place of it, and so is the beard. Skin that looks bare has a down of its own, which shows against the light; `.hair.down` says how much.
+- **Eyes** have a wet coat over an iris that lies flat behind it. On cards with ray tracing they mirror what is there, as does the gloss of the skin. On others they mirror the sky and the sun out of doors, and indoors one soft light from the side the room is brightest. Tears stand along the lower lid.
 
 ## Limits
 
 - Hair is finer than a pixel at a metre. A little shimmer is left at its outline when a head turns, and it is softer moving than still.
 - Without ray tracing, bounced light indoors is kept in cells about as large as a hand. A face shows their edges as faint patches.
-- The shade of the lids is painted into the eye, so an eye cannot look about yet.
-- Hair is short: up to 12 centimetres, all of one cut, clipped to stubble at the ears and the nape. It shades itself too little, so it can look like a cap.
+- Cloth feels the skin it covers and what is worn beneath it, not its own folds or other limbs: a sleeve can pass through a knee it leans on.
+- A shoe does not bend at the toes.
+- A bare chest has neither nipples nor hair, and toes do not move one by one.
+- On skin the edge between sun and shade can be jagged where it curves away from the sun.
+- The shade of the lids is painted into the eye, so an eye that looks far aside takes it along.
+- Hair stays as it is in the wind, and long hair goes with the head and the shoulders it lies on without swinging.
 
 [examples/people](../examples/people/README.md) shows somebody by day and in a room.

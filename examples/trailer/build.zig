@@ -40,6 +40,10 @@ pub fn build(b: *std.Build) void {
         }.less);
     }
 
+    // Whoever tools/person makes; without its model he is one of `made/`.
+    const model = b.option([]const u8, "model", "The folder with the head model's files, an absolute path (docs/people.md): the rider at the ramp is then one of ours");
+    if (model) |from| meshes.append(b.allocator, rider(b, .{ .cwd_relative = from })) catch @panic("OOM");
+
     const world = b.createModule(.{ .root_source_file = b.path("tools/world.zig"), .target = b.graph.host, .imports = &.{.{ .name = "world_format", .module = bagel.worldFormatModule(b) }} });
     const made = b.addRunArtifact(b.addExecutable(.{ .name = "world", .root_module = world })).addOutputDirectoryArg("world");
     const bed = bagel.makeMaterial(b, b.path("../squirrel/materials/humus.zig"), 256);
@@ -48,11 +52,12 @@ pub fn build(b: *std.Build) void {
     const earth: std.Build.LazyPath = if (assets) |root| .{ .cwd_relative = b.pathJoin(&.{ root, "made", "earth.bin" }) } else written.add("level", "");
     const fjord: std.Build.LazyPath = if (assets) |root| .{ .cwd_relative = b.pathJoin(&.{ root, "made", "fjord.bin" }) } else written.add("roadless", "");
     const snow: bagel.Package = .{ .part = .surface, .name = "Snowy", .module = "snow", .file = b.path("snow.slang") };
+    const crew: bagel.Package = .{ .part = .surface, .name = "Crew", .module = "crew", .file = b.path("crew.slang"), .spreads = true };
     bagel.addGame(b, .{
         .name = "trailer",
         .root = b.path("src/game.zig"),
-        .use = &.{ snow, bagel.varied, bagel.lamps, bagel.dust, bagel.haze },
-        .clashes = .{ .air = .stack },
+        .use = if (model != null) &.{ snow, crew, bagel.varied, bagel.lamps, bagel.dust, bagel.haze } else &.{ snow, bagel.varied, bagel.lamps, bagel.dust, bagel.haze },
+        .clashes = .{ .air = .stack, .surface = .last },
         .meshes = meshes.items,
         .ground = &.{bed.ground(b, "bed")},
         .world = made,
@@ -63,6 +68,25 @@ pub fn build(b: *std.Build) void {
     const vectors = b.createModule(.{ .root_source_file = written.add("vectors.zig", "pub const math = @import(\"math\");"), .imports = &.{.{ .name = "math", .module = b.createModule(.{ .root_source_file = b.path("../../src/math/math.zig") }) }} });
     const camera = b.createModule(.{ .root_source_file = b.path("src/camera.zig"), .target = b.graph.host, .imports = &.{.{ .name = "bagel", .module = vectors }} });
     b.step("test", "Test the film's camera and sun").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = camera })).step);
+}
+
+fn rider(b: *std.Build, model: std.Build.LazyPath) bagel.MeshSource {
+    var someone = bagel.makePerson(b, "rider", b.path("../people/looks/rider.zig"), model, 4096);
+    const recipes = "../materials/materials/";
+    var worn: std.ArrayList(bagel.MeshSource.MaterialUse) = .empty;
+    worn.appendSlice(b.allocator, someone.materials) catch @panic("OOM");
+    for ([_]struct { []const u8, []const u8, u32 }{
+        .{ "jacket", recipes ++ "shirt_cotton.zig", 4096 },
+        .{ "trousers", recipes ++ "work_trousers.zig", 2048 },
+        .{ "gaiter", recipes ++ "gaiter_jersey.zig", 1024 },
+        .{ "cap", recipes ++ "cap_twill.zig", 2048 },
+        .{ "badge", "../people/materials/plaster.zig", 256 },
+        .{ "buttons", recipes ++ "sole_rubber.zig", 256 },
+        .{ "shoes", recipes ++ "shoe_leather.zig", 1024 },
+        .{ "soles", recipes ++ "sole_rubber.zig", 1024 },
+    }) |m| worn.append(b.allocator, .{ .material = m[0], .textures = bagel.makeMaterial(b, b.path(m[1]), m[2]) }) catch @panic("OOM");
+    someone.materials = worn.items;
+    return someone;
 }
 
 /// Models used as they come, where the assets' folder has them.

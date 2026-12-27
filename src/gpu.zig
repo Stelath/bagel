@@ -306,6 +306,8 @@ pub const RayMesh = struct {
     first_index: u32,
     opaque_indices: u32,
     masked_indices: u32,
+    /// Its vertices move from frame to frame, their triangles staying near each other: `buildRayScene` follows them each time.
+    moves: bool = false,
 };
 
 /// `mesh` counts from 0 in the scene's; `id`, below 2^24, is what a shader reads as the instance's.

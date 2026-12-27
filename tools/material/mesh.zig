@@ -11,12 +11,59 @@ const unit = space.unit;
 /// Metres; y is up.
 pub const V = space.V;
 
+/// What a vertex goes with when the mesh is bent as the game runs (src/render/bend.zig): up to four moves, and their shares of it.
+pub const Follow = struct {
+    at: [4]u16 = @splat(0),
+    share: [4]f32 = .{ 1, 0, 0, 0 },
+
+    pub fn whole(move: usize) Follow {
+        return .{ .at = .{ @intCast(move), 0, 0, 0 } };
+    }
+    /// The middle of `them`; past four moves the least are left out.
+    pub fn mean(them: []const Follow) Follow {
+        var at: [16]u16 = undefined;
+        var share: [16]f32 = undefined;
+        var n: usize = 0;
+        for (them) |f| for (f.at, f.share) |a, s| {
+            if (s == 0) continue;
+            const k = std.mem.indexOfScalar(u16, at[0..n], a) orelse new: {
+                at[n] = a;
+                share[n] = 0;
+                n += 1;
+                break :new n - 1;
+            };
+            share[k] += s;
+        };
+        var out: Follow = .{ .share = @splat(0) };
+        var sum: f32 = 0;
+        for (&out.at, &out.share, 0..) |*a, *s, k| if (k < n) {
+            const most = std.mem.indexOfMax(f32, share[0..n]);
+            a.* = at[most];
+            s.* = share[most];
+            sum += s.*;
+            share[most] = -1;
+        };
+        for (&out.share) |*s| s.* /= sum;
+        return out;
+    }
+};
+
+test "halfway between vertices is halfway between what they go with" {
+    const mid = Follow.mean(&.{ .whole(7), .whole(9) });
+    const quarter = Follow.mean(&.{ mid, .whole(7) });
+    try std.testing.expectEqual([2]u16{ 7, 9 }, quarter.at[0..2].*);
+    try std.testing.expectEqual([4]f32{ 0.75, 0.25, 0, 0 }, quarter.share);
+}
+
 pub const Mesh = struct {
     gpa: std.mem.Allocator,
     positions: std.ArrayList([3]f32) = .empty,
     normals: std.ArrayList([3]f32) = .empty,
     uvs: std.ArrayList([2]f32) = .empty,
     parts: std.ArrayList(Part) = .empty,
+    /// What the vertices made next go with: of all of them or of none.
+    follow: ?Follow = null,
+    follows: std.ArrayList(Follow) = .empty,
 
     const Part = struct { material: []const u8, triangles: std.ArrayList([3]u32) = .empty };
 
@@ -30,6 +77,7 @@ pub const Mesh = struct {
         try m.positions.append(m.gpa, p);
         try m.normals.append(m.gpa, unit(n));
         try m.uvs.append(m.gpa, uv);
+        if (m.follow) |f| try m.follows.append(m.gpa, f);
         return @intCast(m.positions.items.len - 1);
     }
 
@@ -128,17 +176,32 @@ pub const Mesh = struct {
         var materials: std.ArrayList(u8) = .empty;
         var views: std.ArrayList(u8) = .empty;
         var accessors: std.ArrayList(u8) = .empty;
+        var parts: usize = 0;
+        for (m.parts.items) |p| parts += @intFromBool(p.triangles.items.len > 0);
+        const bent = m.follows.items.len > 0;
+        std.debug.assert(!bent or m.follows.items.len == count);
+        const following = if (bent) try std.fmt.allocPrint(a, ", \"JOINTS_0\": {d}, \"WEIGHTS_0\": {d}", .{ 3 + parts, 4 + parts }) else "";
+        var drawn: usize = 0;
         for (m.parts.items, 0..) |p, i| {
             const comma: []const u8 = if (i == 0) "" else ", ";
             const sheet = for (sheets) |s| {
                 if (std.mem.eql(u8, s, p.material)) break true;
             } else false;
-            try prims.print(a, "{s}{{\"attributes\": {{\"POSITION\": 0, \"NORMAL\": 1, \"TEXCOORD_0\": 2}}, \"indices\": {d}, \"material\": {d}}}", .{ comma, 3 + i, i });
             try materials.print(a, "{s}{{\"name\": \"{s}\", \"doubleSided\": {}}}", .{ comma, p.material, sheet });
+            // One that nothing is made of is only named.
+            if (p.triangles.items.len == 0) continue;
+            defer drawn += 1;
+            try prims.print(a, "{s}{{\"attributes\": {{\"POSITION\": 0, \"NORMAL\": 1, \"TEXCOORD_0\": 2{s}}}, \"indices\": {d}, \"material\": {d}}}", .{ if (drawn == 0) "" else ", ", following, 3 + drawn, i });
             try views.print(a, ", {{\"buffer\": 0, \"byteOffset\": {d}, \"byteLength\": {d}}}", .{ bytes.items.len, p.triangles.items.len * 12 });
-            try accessors.print(a, ", {{\"bufferView\": {d}, \"componentType\": 5125, \"count\": {d}, \"type\": \"SCALAR\"}}", .{ 3 + i, p.triangles.items.len * 3 });
+            try accessors.print(a, ", {{\"bufferView\": {d}, \"componentType\": 5125, \"count\": {d}, \"type\": \"SCALAR\"}}", .{ 3 + drawn, p.triangles.items.len * 3 });
             try bytes.appendSlice(a, std.mem.sliceAsBytes(p.triangles.items));
         }
+        if (bent) for ([_][]const u8{ "\"componentType\": 5123", "\"componentType\": 5126" }, 0..) |kind, k| {
+            const from = bytes.items.len;
+            for (m.follows.items) |f| try bytes.appendSlice(a, if (k == 0) std.mem.asBytes(&f.at) else std.mem.asBytes(&f.share));
+            try views.print(a, ", {{\"buffer\": 0, \"byteOffset\": {d}, \"byteLength\": {d}}}", .{ from, bytes.items.len - from });
+            try accessors.print(a, ", {{\"bufferView\": {d}, {s}, \"count\": {d}, \"type\": \"VEC4\"}}", .{ 3 + parts + k, kind, count });
+        };
         const json = try std.fmt.allocPrint(a,
             \\{{"asset": {{"version": "2.0"}}, "scene": 0, "scenes": [{{"nodes": [0]}}], "nodes": [{{"mesh": 0}}],
             \\ "meshes": [{{"primitives": [{s}]}}], "materials": [{s}],

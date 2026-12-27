@@ -82,7 +82,7 @@ pub const Rays = struct {
         for (r.baked.items) |m| total += @intCast(m.vertices.len);
         var vertex: u32 = 0;
         var material: u32 = 0;
-        for (r.baked.items, starts[0..r.baked.items.len], meshes[0..r.baked.items.len]) |m, *start, *mesh| {
+        for (r.baked.items, starts[0..r.baked.items.len], meshes[0..r.baked.items.len], 0..) |m, *start, *mesh, number| {
             const most = if (r.gi.rooms) detail else @max(detail, detail_share * m.bounds[3]);
             for (start, [2]bool{ false, true }) |*s, holes| {
                 s.* = @intCast(materials.items.len);
@@ -102,6 +102,7 @@ pub const Rays = struct {
                 .first_index = 3 * start[0],
                 .opaque_indices = 3 * (start[1] - start[0]),
                 .masked_indices = 3 * (end - start[1]),
+                .moves = r.bends(@intCast(number)),
             };
             vertex += @intCast(m.vertices.len);
             material += @intCast(m.materials.len);
@@ -185,9 +186,11 @@ pub const Rays = struct {
     pub fn place(self: *Rays, allocator: std.mem.Allocator, r: *const render.Renderer, frame: *gpu.Frame, eye: math.Vec3) !void {
         const fresh = try self.gather(allocator, r, eye);
         self.placing.clearRetainingCapacity();
+        var bent = false;
         for (r.baked_instances.items, r.instance_meshes.items) |i, entry| {
             const mesh = entry & ~shared.moves;
             if (i.scale == 0 or mesh >= r.baked.items.len) continue;
+            bent = bent or if (r.bender) |*b| if (b.of(mesh)) |x| x.stirred else false else false;
             try self.placing.append(allocator, .{ .transform = rows(i), .mesh = mesh, .id = mesh, .mask = mask(r, mesh) });
         }
         for (0..self.lands) |k| {
@@ -196,7 +199,7 @@ pub const Rays = struct {
         }
         // Built again only when something moved: it takes 1.5 ms of an RTX 5060 for a house and its garden.
         const own = self.placing.items.len;
-        const same = !fresh and self.placed.items.len == own + self.streamed.items.len and for (self.placed.items[0..own], self.placing.items) |a, b| {
+        const same = !fresh and !bent and self.placed.items.len == own + self.streamed.items.len and for (self.placed.items[0..own], self.placing.items) |a, b| {
             if (!std.meta.eql(a, b)) break false;
         } else true;
         if (same and self.built) return;

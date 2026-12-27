@@ -78,7 +78,7 @@ StructuredBuffer<uint4> blades;
 StructuredBuffer<Vertex> wind_vertices;
 StructuredBuffer<uint> wind_indices;
 struct Motion {
-    uint4 key;
+    uint4 key; // y is 1 for a mesh that is bent (bend.slang)
     Instance current;
     Instance previous;
 };
@@ -160,6 +160,13 @@ float4 windMotion(int2 p, float2 ndc, float d, out bool is_grass) {
     float3 rest = at - windOffsetAt(taa.wind, now, r, (WindJoint)0, at);
     float3 was = rest;
     if (movedInstance) was = rotate(previous.rotation, rotate(float4(-inst.rotation.xyz, inst.rotation.w), rest)) * (previous.scale / inst.scale);
+    if (movedInstance && objects[index].key.y != 0) {
+        uint first = clusters[pair.cluster & CLUSTER_MASK].index_offset + (id & 127) * 3;
+        float3 back = 0;
+        // Its middle's: a triangle of a bent mesh is a pixel or two.
+        for (int k = 0; k < 3; k++) back += wayBack(wind_vertices[wind_indices[first + k]]) / 3;
+        was += rotate(previous.rotation, back) * previous.scale;
+    }
     float3 moved = (previous.position - inst.position) + (was - rest)
                  + windOffsetAt(taa.last_wind, old, r, windJoint(taa.last_wind, old, r, previous.rotation, previous.scale, pivot), was)
                  - windOffsetAt(taa.wind, now, r, windJoint(taa.wind, now, r, inst.rotation, inst.scale, pivot), rest);
@@ -291,7 +298,7 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
 #endif
     float responsive = 0;
     float blurred = 0;
-    float hairs = 0;
+    float hairs = 0, lost = 0;
     [unroll] for (int y = -1; y <= 1; y++) {
         [unroll] for (int x = -1; x <= 1; x++) {
             int3 p = int3(clamp(i + int2(x, y), int2(0, 0), last_texel), 0);
@@ -305,8 +312,11 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
             m2 += c * c;
             low = min(low, c);
             high = max(high, c);
-            // Between 1/2 and 1: hair (shaders/people.slang).
-            hairs += sc.a > 0.5 && sc.a < 1 ? 1.0 / 9 : 0;
+            // Between 1/2 and 1: hair, the lower the further it is finer than a pixel (shaders/people.slang).
+            if (sc.a > 0.5 && sc.a < 1) {
+                hairs += 1.0 / 9;
+                lost += saturate((0.95 - sc.a) / 0.4) / 9;
+            }
             if (x == 0 && y == 0) {
                 current = c;
                 own = d;
@@ -384,9 +394,9 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     // Motion makes nearest-sample changes visible in fine, high-contrast detail.
     current = lerp(current, filtered, hfloat((taa.sharpness > 0 ? 0.72 : 0.46) * smoothstep(0, 1.2, motion)));
     current = lerp(current, filtered, hfloat(blurred));
-    // A hair is thinner than a pixel, which it is in for some frames and not for others: on the move it is averaged over its
+    // A hair is thinner than a pixel, which it is in for some frames and not for others: on the move, or far off, it is averaged over its
     // neighbours and over more frames, so that it covers its share of the pixel instead of flickering.
-    float strands = smoothstep(0, 0.3, hairs) * smoothstep(0, 0.3, max(motion, leafMotion));
+    float strands = smoothstep(0, 0.3, hairs) * max(lost / max(hairs, 0.1), smoothstep(0, 0.3, max(motion, leafMotion)));
     current = lerp(current, mean, hfloat(0.75 * strands));
     hfloat sigmas = hfloat(lerp(lerp(STILL_SIGMAS, CLIP_SIGMAS, speed), 2.5, strands));
     low = max(low, mean - sigmas * sigma);
