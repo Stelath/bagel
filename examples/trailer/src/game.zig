@@ -31,11 +31,13 @@ const turns align(4) = @embedFile("turns").*;
 /// Called by the entry point for an option that is not the engine's own.
 pub fn option(name: []const u8, value: []const u8) !bool {
     if (std.mem.eql(u8, name, "--run-up")) {
-        early = try std.fmt.parseFloat(f32, value);
+        early += try std.fmt.parseFloat(f32, value);
         return true;
     }
     if (!std.mem.eql(u8, name, "--film")) return false;
     frame = try std.fmt.parseFloat(f32, value);
+    // What is drawn while the scene settles is the frame before, for the first picture to have its motion blur.
+    early += 1;
     stepped = true;
     return true;
 }
@@ -69,7 +71,7 @@ pub fn update(app: *bagel.App, dt: f32) !void {
     if (once(&app.input, .left)) frame = @floatFromInt(shots.all[now -| 1].from);
     if (stepped) {
         app.frame_seconds = 1.0 / shots.rate;
-        if (dt > 0) {
+        if (dt > 0 or app.input.fresh.count() > 0) {
             if (early > 0) early -= 1 else frame += 1;
         }
     } else if (runs) frame += dt * shots.rate;
@@ -111,7 +113,6 @@ fn show(app: *bagel.App) !void {
             try app.layPack(null);
         }
         snowed = s.snows;
-        app.cameraCut();
         showing = i;
     }
     const elapsed = app.environment.seconds;
@@ -119,6 +120,10 @@ fn show(app: *bagel.App) !void {
     app.environment.lamps = stage.lamps;
     const t = frame - @as(f32, @floatFromInt(from)) - early;
     if (stage.sea != null or stage.strands.len + stage.sheets.len > 0) app.environment.seconds = if (cut) @max(0, t) / shots.rate else elapsed;
+    if (cut) {
+        stage.look(stage.eye(t - 1));
+        app.cameraCutFrom(app.camera);
+    }
     try stage.show(t);
 }
 

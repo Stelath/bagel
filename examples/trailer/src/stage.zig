@@ -325,6 +325,10 @@ pub const Stage = struct {
             const by = if (p.with == .camera) e.turn else body;
             try s.put(i, .{ .position = e.at + math.rotate(by, p.from.position), .scale = p.from.scale, .rotation = times(by, p.from.rotation) });
         };
+        s.look(e);
+    }
+
+    pub fn look(s: *Stage, e: camera.Eye) void {
         const c = &s.app.camera;
         c.position = e.at;
         c.target = e.at + math.rotate(e.turn, V{ 0, 0, -1 });
