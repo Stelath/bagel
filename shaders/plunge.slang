@@ -49,16 +49,16 @@ float3 wayInWave(Plunge w, float3 d) {
 /// roll as fast as the one in the table does, this is what goes with the water, and the mark is where in the wave it is.
 float stillAt(Plunge w, float mark, float age) { return w.at.w * (mark - ROLLS * (age - w.way.w)) + dot(w.at.xz, w.way.xy); }
 
-/// Metres that spray has come up `since` ages after it was thrown.
-float risen(float since) {
-    float t = clamp(since, 0, 20);
-    return (0.1 - 0.0043 * t) * t;
-}
+/// How high it stands, in its own units, how far its lip falls, what an age is of the time that a unit gives it, and of its own (`crestAge`).
+static const float STANDS_HIGH = 0.906;
+static const float FALLS_BY = 0.66;
+static const float APART = 0.05;
+static const float AN_AGE = APART / sqrt(STANDS_HIGH);
 
 /// How far `q` in the wave is, in metres across and up, from where the lip comes down and throws spray up.
 float2 fromLanding(Plunge w, float3 q) { return w.at.w * (q.xy - float2(TOUCH - 0.03, 0.05)); }
-/// Metres round there that hold it.
-static const float SPRAYED = 0.68;
+/// Units round there that hold it.
+static const float SPRAYED = 0.185;
 
 /// Whether the wave stands at `p`, a place on the still sea, in its stead.
 bool takesOver(Plunge w, float3 p) {

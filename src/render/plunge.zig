@@ -43,8 +43,9 @@ const edge = 1.52;
 const rolls = 0.04757;
 /// The mark of the water that its lip comes down on.
 const under = 3.15;
-/// How high the wave of that shape stands in the table, for those who ask before it is made.
+/// How high the wave of that shape stands in the table, for those who ask before it is made, and how far its lip falls. Mirrored likewise.
 const standing = 0.906;
+const falls_by = 0.66;
 /// Cells along, up and by age. Mirrored in shaders/plunge.slang, as are how far up they start and end.
 const cells = [3]u32{ 512, 128, breaker.ages };
 /// The ages between which its lip flies, and the slices of the shape for each of those. Mirrored likewise.
@@ -174,7 +175,7 @@ pub const Plunge = struct {
 };
 
 test "shaders repeat these constants" {
-    try @import("shared.zig").expectMirrored("plunge.slang", .{ .{ "CELLS", cells }, .{ "LOW", low }, .{ "TOP", top }, .{ "MARKERS", breaker.count }, .{ "FLIES", flies }, .{ "FINER", finer }, .{ "TOUCH", breaker.Table.touch }, .{ "THROWN_MARK", edge }, .{ "ROLLS", rolls } });
+    try @import("shared.zig").expectMirrored("plunge.slang", .{ .{ "CELLS", cells }, .{ "LOW", low }, .{ "TOP", top }, .{ "MARKERS", breaker.count }, .{ "FLIES", flies }, .{ "FINER", finer }, .{ "TOUCH", breaker.Table.touch }, .{ "THROWN_MARK", edge }, .{ "ROLLS", rolls }, .{ "STANDS_HIGH", standing }, .{ "FALLS_BY", falls_by }, .{ "APART", breaker.apart } });
 }
 
 test "the wave is as high, and its lip of the water, that is said before it is made" {
@@ -186,6 +187,11 @@ test "the wave is as high, and its lip of the water, that is said before it is m
         tip = p;
     };
     try std.testing.expectApproxEqAbs(edge, tip[2], 0.1);
+    var highest: f32 = 0;
+    for (table.points[flies[0]..flies[1]]) |points| for (points[0 .. breaker.count - 1], points[1..]) |a, b| if (a[2] <= edge and b[2] > edge) {
+        highest = @max(highest, a[1]);
+    };
+    try std.testing.expectApproxEqAbs(falls_by, highest, 0.03);
     // The level water nearest to there, clear of the lip.
     var below = table.points[@round(table.landed)][breaker.count - 1];
     for (table.points[@round(table.landed)]) |p| if (p[2] > 2 and @abs(p[0] - breaker.Table.touch) < @abs(below[0] - breaker.Table.touch)) {

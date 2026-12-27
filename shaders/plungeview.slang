@@ -10,6 +10,8 @@ import watermedium;
 import waterlight;
 import seawaves;
 import froth;
+import crest;
+import heap;
 import plunge;
 
 ConstantBuffer<View> view;
@@ -26,9 +28,12 @@ Texture2D<float> depth; // of the scene before any water, reversed
 float4 vs_main(uint vid : SV_VertexID) : SV_Position { return fullScreen(vid); }
 
 /// Metres from the lip's edge that the sheet it has thrown is torn at most.
-static const float TORN = 0.2;
+static const float TORN = 0.28;
 /// And metres before where it is torn over which it thins out to nothing.
 static const float THINS = 0.16;
+
+/// How ragged the sheet's edge is `along` metres of the crest, 0 to 1: it leaves in whole stretches or in shreds.
+float ragged(float along) { return smoothstep(0.32, 0.6, noises(speckle, repeating, float2(along / 0.27, 8.5)).z); }
 
 /// How much of a sheet's edge has gone at `at`, metres along the crest and away from it, 0 to 1: broad bays, and a fine fringe on them.
 float gone(float2 at) {
@@ -36,13 +41,13 @@ float gone(float2 at) {
     // Longer away from the edge than along it: fingers, and few islands.
     at.y *= 0.6;
     float fringe = 0.4 * noises(speckle, repeating, at / 0.05 + 31.7).y + 0.9 * noises(speckle, repeating, at / 0.019 + 11.3).z + 0.7 * noises(speckle, repeating, at / 0.008 + 73.1).w;
-    return saturate(0.12 + 0.5 * smoothstep(0.35, 1.05, bays) + 0.7 * (fringe - 1));
+    return saturate(0.12 + 0.65 * smoothstep(0.35, 1.05, bays) + lerp(0.25, 0.8, ragged(at.x)) * (fringe - 1));
 }
 
 /// Metres to the threads and drops that are left where the sheet has gone, at `at` as in `gone` and `off` metres from where its face was.
 float shreds(float2 at, float off) {
     float to = 1;
-    float many = 0.5 * smoothstep(0.45, 0.7, noises(speckle, repeating, at / 0.16 + 17.9).x);
+    float many = 0.5 * ragged(at.x) * smoothstep(0.45, 0.7, noises(speckle, repeating, at / 0.16 + 17.9).x);
     [unroll] for (uint i = 0; i < 2; i++) {
         float2 size = (i == 0 ? 0.018 : 0.008) * float2(1, 1.8);
         int2 cell = int2(floor(at / size));
@@ -259,10 +264,10 @@ Face faceAt(float3 p, float pixel) {
     float beaten = o.torn;
     // By its edge the sheet is so thin in places that the air has gone out of it: clear film, all in wrinkles.
     float left = in_from - tornBy(w, q.z) * gone(float2(m.y, in_from));
-    float film = beaten * max(smoothstep(0.42, 0.54, noises(speckle, repeating, float2(m.y, in_from) / float2(0.26, 0.24) + 2.2).x) * smoothstep(0.5, 0.15, left), smoothstep(0.16, 0.04, left)) * (1 - smoothstep(-2, 1, q.z - w.way.w));
+    float film = beaten * max(smoothstep(0.42, 0.54, noises(speckle, repeating, float2(m.y, in_from) / float2(0.26, 0.24) + 2.2).x) * smoothstep(0.5, 0.15, left), smoothstep(0.16, 0.04, left)) * lerp(0.2, 1, ragged(m.y)) * (1 - smoothstep(-2, 1, q.z - w.way.w));
     float mottled = 0.3 * streaks.x + 0.7 * noises(speckle, repeating, float2(in_from, m.y) / float2(0.35, 0.55) + 4.4).x;
     o.film = film;
-    o.torn *= lerp(0.85, 1, smoothstep(0.25, 0.75, mottled)) * (1 - 0.93 * film);
+    o.torn *= lerp(0.85, 1, smoothstep(0.25, 0.75, mottled)) * (1 - 0.8 * film);
     float2 ahead = marked(p + e * along), behind = marked(p - e * along);
     // What the wave before it has left lies in laces, and further out in a blanket. A cell of the marks may lie between two waters and have
     // one of neither.
@@ -429,65 +434,38 @@ float3 sunAt(float3 p) {
     return sky.sun_illuminance.rgb * exp(-(water.absorption.rgb + 0.35 * water.scattering.rgb) * wet) * lerp(0.45, 0.25, saturate(wet / 0.1));
 }
 
-/// Metres into the heap of froth that the lip throws up where it comes down, from `off` metres across and up from there, `since` ages after,
-/// `along` metres of the crest; less than 0 in the air before it. A ridge, higher in some places and steeper towards the tube, of puffs that
-/// have smaller ones on them.
-float heaped(float2 off, float along, float since) {
-    static const float HIGH = 0.62;
-    if (since < -2) return -1;
-    float up = off.y - risen(since);
-    float d = HIGH * (1 - exp(-(since + 2) / 5.5)) * (0.55 + 0.55 * noises(speckle, repeating, float2(along, up) / 0.55).y) - length(off * float2(off.x < 0 ? 1.8 : 0.9, 1));
-    // It begins as single lumps.
-    d -= 0.07 * exp(-(since + 2) / 3);
-    // No puff is as large.
-    if (d < -0.2) return d + 0.15;
-    // Turned, or the noise's tiles would lie in step along the crest.
-    float3 at = float3(0.8 * along + 0.6 * off.x, up + 0.3 * along, 0.8 * off.x - 0.6 * along);
-    d += 0.26 * (billow(at / 0.9) - 0.5) + 0.07 * (billow(at.zxy / 0.17 + 0.37) - 0.5);
-    return abs(d) < 0.03 ? d + 0.03 * (billow(at.yzx / 0.06 + 0.71) - 0.5) : d;
-}
+/// Where the lip comes down it throws froth up.
+struct Landing : ICrest {
+    Plunge wave;
+    float4 from(float3 p) {
+        float3 q = inWave(wave, p);
+        return float4(fromLanding(wave, q), dot(p.xz, crestWay(wave)), AN_AGE * (q.z - wave.way.w));
+    }
+};
 
 /// That heap and the drops about it, between the eye and `far` metres along `ray`: rgb its light, a what it leaves of what is behind it. And
 /// `met`, how far on it hides half of that, or else `far`.
 float4 sprayed(float3 eye, float3 ray, float far, float pixel, float chance, out float met) {
-    // Of a metre of it, how much light it stops: a sixteenth of it is drops of a millimetre (3/2 of that share over their radius).
-    static const float THICK = 90;
     met = far;
     Plunge w = sea.plunge;
+    float reach = SPRAYED * w.at.w;
     float2 from = fromLanding(w, inWave(w, eye));
     float2 go = w.at.w * wayInWave(w, ray).xy;
     float over = 1 / max(dot(go, go), 1e-6);
     float b = dot(from, go) * over;
-    float in_it = b * b - (dot(from, from) - SPRAYED * SPRAYED) * over;
+    float in_it = b * b - (dot(from, from) - reach * reach) * over;
     float start = max(-b - sqrt(max(in_it, 0)), 0);
     float end = min(-b + sqrt(max(in_it, 0)), far);
     if (in_it <= 0 || end <= start) return float4(0, 0, 0, 1);
     float3 open = 0.5 / PI * skyIrradiance(float3(0, 1, 0)) + 0.8 * inScattered(water, 100, sky.sun_illuminance.rgb);
-    float3 light = 0;
-    float left = 1;
-    float at = start + 0.015 * chance;
-    [loop] for (uint i = 0; i < 56 && left > 0.02 && at < end; i++) {
-        float3 p = eye + at * ray;
-        float3 q = inWave(w, p);
-        float2 off = fromLanding(w, q);
-        float along = dot(p.xz, crestWay(w));
-        float since = q.z - w.way.w;
-        float d = heaped(off, along, since);
-        if (d <= 0) {
-            at += clamp(-0.5 * d, 0.012, 0.08);
-            continue;
-        }
-        static const float STEP = 0.014;
-        // Dense below, with a clear edge against the floor; what is thrown up comes apart, and the curtain shows through.
-        float full = smoothstep(0, lerp(0.02, 0.25, smoothstep(0.04, 0.25, off.y)), d) * exp(-max(off.y - 0.05, 0) / 0.1);
-        // Light comes from above and through the curtain, and is lost on its way through the froth.
-        float before = max(heaped(off + 0.08 * float2(0.33, 0.94), along, since), 0);
-        float passes = exp(-THICK * full * STEP);
-        light += left * (1 - passes) * open * lerp(float3(0.3, 0.5, 0.56), float3(1.05, 1.12, 1.12), exp(-8 * before)) * lerp(0.72, 1.04, billow(float3(along, off.y - risen(since), off.x) / 0.21));
-        if (left > 0.5 && left * passes <= 0.5) met = at;
-        left *= passes;
-        at += STEP;
-    }
+    float high = STANDS_HIGH * w.at.w;
+    // It comes down as nothing holds it up.
+    float air = crestAir(sqrt(2 * 9.81 * FALLS_BY * w.at.w), 1, 1, 0);
+    Landing landing = { w };
+    // Light comes from above and through the curtain.
+    float4 heap = seeHeap(landing, speckle, repeating, high, air, eye, ray, start, end, float2(0.33, 0.94), open, chance, met);
+    float3 light = heap.rgb;
+    float left = heap.a;
     // Single drops fly further. Each lies in one of the planes across the crest that the sight goes through.
     static const float APART = 0.09;
     static const float SIDE = 0.045;
@@ -507,7 +485,7 @@ float4 sprayed(float3 eye, float3 ray, float far, float pixel, float chance, out
             bool falls = since < -2;
             float2 off = falls ? float2(hemAt(p), gapAt(p)) : fromLanding(w, q);
             if (falls && (off.x > 0.16 || off.y < 0 || off.y > 0.08)) continue;
-            float2 at = (falls ? off : float2(off.x, off.y - risen(since))) / SIDE;
+            float2 at = (falls ? off : float2(off.x, off.y - high * thrownUp(AN_AGE * since))) / SIDE;
             int2 cell = int2(floor(at));
             float4 luck = speckle.Load(int3((cell + int(plane + sign(per) * float(k)) * int2(37, 91)) & (int(NOISE_SIDE) - 1), 0));
             float many = (falls ? 0.5 * smoothstep(-24, -8, since) * exp(-off.y / 0.03) : 0.8 * exp(-dot(off, off) / 0.15)) * smoothstep(0.4, 0.65, noises(speckle, repeating, float2(dot(p.xz, crest), since * 0.03) / 0.5).y);

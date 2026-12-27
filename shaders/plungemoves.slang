@@ -2,6 +2,7 @@
 // anti-aliasing and the motion blur: the same water is as deep in it as it was, and once lay in the same place.
 import shared;
 import seawaves;
+import crest;
 import plunge;
 
 ConstantBuffer<View> view;
@@ -39,12 +40,12 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
         bool by_edge = false;
         float2 here = waterAt(p, 0, true);
         float3 q = inWave(w, p);
-        if (here.x > 0.02 && q.z > w.way.w - 2 && length(fromLanding(w, q)) < SPRAYED) {
+        if (here.x > 0.02 && q.z > w.way.w - 2 && length(fromLanding(w, q)) < SPRAYED * w.at.w) {
             // Spray in the air: it goes with the wave, rises, and stays where it is along the crest.
             Plunge before = w;
             before.at.xz -= w.goes.xy;
             come.yzw = dot(w.goes.xy, w.way.xy) * float3(w.way.x, 0, w.way.y);
-            come.z += risen(q.z - w.way.w) - risen(inWave(before, p).z - w.way.w);
+            come.z += STANDS_HIGH * w.at.w * (thrownUp(AN_AGE * (q.z - w.way.w)) - thrownUp(AN_AGE * (inWave(before, p).z - w.way.w)));
         } else if (takesOver(w, p) && abs(here.x) < 0.1) {
             by_edge = here.y < 3.7 && inWave(w, p).z > 58;
             if (!by_edge) here = waterAt(p, 0, false);
