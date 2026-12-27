@@ -119,11 +119,12 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
             state.w=max(lerp(state.w,0.06+3*strong*strong,foot),state.w);
             // Heavy with drops it stays low, until they have fallen out.
             state.y-=loose*dt*clamp(state.w-0.5,0,3);
-            // The wind has what stands over the rim. Drops fall out within seconds, and what is fine enough stays some seconds more.
+            // The wind has what stands over the rim. Drops fall out within seconds, and what is fine enough stays for a minute, so that the
+            // wind takes it across the pool. What touches the water stays in it: that empties the lowest cells only.
             float high_=h/size;
             float3 blown=1-exp(-dt*(float3(0.15,0.05,0.15)+0.6*smoothstep(45,60,high_)));
             state.xyz=lerp(state.xyz,float3(b.arc.z,0,b.arc.w)*(0.6+0.4*smoothstep(25,75,high_)),loose*blown);
-            state.w*=lerp(1,exp(-dt/(3*quick)*lerp(0.25,1,smoothstep(0.03,0.3,state.w))),loose);
+            state.w*=lerp(1,exp(-dt*(lerp(0.05,1,smoothstep(0.03,0.3,state.w))/(3*quick)+(c.y==4 ? 0.25/b.grid.z : 0))),loose);
         }
         uint j=id.x*5;
         float mass=float(deposit[j])/32;
