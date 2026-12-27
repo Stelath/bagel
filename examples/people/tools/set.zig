@@ -1,12 +1,16 @@
 //! `set <output folder>`: where people stand in the example. set.gltf is a piece of ground, and 40 metres along x a room of 4 by
 //! 5 metres with a window on its +x side, and another 40 metres on a studio 4 metres high with one
 //! window high on its +x side, before whoever stands there: it shows sky alone, as painters have it, and lies small in their eyes.
-//! Another 40 on is a room with a light grey wall behind, all else white, and one window before it, 18 degrees wide from where they stand and
-//! 24 above their eyes to one side of whoever looks at them: a photographer's soft box, whose light walls and floor send back into
-//! the shade.
+//! Another 40 on is a white room with a light grey wall behind and `lamp`, a photographer's soft box: an opening in the wall behind
+//! whoever looks at them.
 const std = @import("std");
 const material = @import("material");
 const V = @Vector(3, f32);
+
+/// Metres before the eyes, 1.6 above the floor, degrees over them and to the side, and degrees wide as they see it. The nearer it
+/// is, the darker the wall behind them beside their faces; the wider, the broader their skin shines and the softer their shade ends.
+/// Its colour and power are the overcast sky's (game.zig).
+const lamp = .{ .far = 1.8, .up = 15, .side = 17, .wide = 25 };
 
 pub fn main(init: std.process.Init) !void {
     const arena = init.arena.allocator();
@@ -30,17 +34,20 @@ pub fn main(init: std.process.Init) !void {
         .{ .{ 2.7, 2, 2.65 }, .{ 0.2, 4.2, 0.7 } }, .{ .{ 0, 2, 3.1 }, .{ 5.4, 4.2, 0.2 } },     .{ .{ 2.7, 4, 1.3 }, .{ 0.2, 0.2, 2 } },
     }, 0..) |piece, i| try box(&m, if (i == 2 or i == 3) "backdrop" else "plaster", d + piece[0], piece[1]);
     const e = V{ 120, 0, 0 };
+    const rad = std.math.rad_per_deg;
+    const level = lamp.far * @cos(lamp.up * rad);
+    const x = 0.1 + level * @cos(lamp.side * rad);
+    const y = 1.6 + lamp.far * @sin(lamp.up * rad);
+    const z = level * @sin(lamp.side * rad);
+    // Seen aslant it looks narrower.
+    const half = lamp.far * @tan(0.5 * lamp.wide * rad) / @sqrt((x - 0.1) / lamp.far);
     for ([_][2]V{
-        .{ .{ -1.3, 2.2, 0 }, .{ 0.2, 4.6, 5.6 } },
-        .{ .{ 1.1, -0.05, 0 }, .{ 5, 0.1, 5.6 } },
-        .{ .{ 1.1, 4.5, 0 }, .{ 5, 0.2, 5.6 } },
-        .{ .{ 1.1, 2.2, -2.7 }, .{ 5, 4.6, 0.2 } },
-        .{ .{ 1.1, 2.2, 2.7 }, .{ 5, 4.6, 0.2 } },
-        .{ .{ 3.5, 2.2, -1.13 }, .{ 0.2, 4.6, 3.34 } },
-        .{ .{ 3.5, 2.2, 2.31 }, .{ 0.2, 4.6, 0.98 } },
-        .{ .{ 3.5, 1.175, 1.18 }, .{ 0.2, 2.55, 1.28 } },
-        .{ .{ 3.5, 4.115, 1.18 }, .{ 0.2, 0.77, 1.28 } },
-    }, 0..) |piece, i| try box(&m, if (i == 0) "grey_wall" else "white_wall", e + piece[0], piece[1]);
+        .{ .{ -1.4, 0, -2.6 }, .{ -1.2, 4.4, 2.6 } },                  .{ .{ -1.4, -0.1, -2.8 }, .{ x, 0, 2.8 } },
+        .{ .{ -1.4, 4.4, -2.8 }, .{ x, 4.6, 2.8 } },                   .{ .{ -1.4, -0.1, -2.8 }, .{ x, 4.6, -2.6 } },
+        .{ .{ -1.4, -0.1, 2.6 }, .{ x, 4.6, 2.8 } },                   .{ .{ x, -0.1, -2.8 }, .{ x + 0.05, 4.6, z - half } },
+        .{ .{ x, -0.1, z + half }, .{ x + 0.05, 4.6, 2.8 } },          .{ .{ x, -0.1, z - half }, .{ x + 0.05, y - half, z + half } },
+        .{ .{ x, y + half, z - half }, .{ x + 0.05, 4.6, z + half } },
+    }, 0..) |ends, i| try box(&m, if (i == 0) "grey_wall" else "white_wall", e + (ends[0] + ends[1]) * @as(V, @splat(0.5)), ends[1] - ends[0]);
     try m.write(init.io, dir, "set", &.{});
 }
 

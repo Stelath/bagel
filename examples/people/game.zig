@@ -128,6 +128,8 @@ pub fn update(app: *bagel.App, dt: f32) !void {
     app.stand(someone, if (view.alive) life.advance(&someone.rig, mood(bagel.math.rotate(back, app.camera.position - at)), dt) else .{});
     app.environment.time_of_day = view.hour;
     app.environment.weather = if (view.where == .front) .overcast else .clear;
+    // Clouds glow a little warm: ground of this colour below them makes up for it, as a photographer's lamp is white.
+    app.environment.ground_albedo = if (view.where == .front) .{ 0.215, 0.3, 0.355 } else @splat(0.3);
     // A portrait's grade: white is the light on the face, and the curve is a little steeper than the engine's own. In the front room
     // colours are left as they are, to be measured.
     const portrait = view.fov != 0.5 and view.where != .front;
@@ -140,7 +142,7 @@ pub fn update(app: *bagel.App, dt: f32) !void {
         .street => 0,
         .room => 4,
         .studio => 6.7,
-        .front => 5.35,
+        .front => 5.25,
     });
     // As a portrait lens at f/16 has it, sharp from the lashes back.
     app.environment.lens = if (view.fov < 0.5) .{ .aperture = if (view.away < 1) 0.002 else 0.006, .focus = view.away - 0.075, .grain = 0.006 } else .{};
