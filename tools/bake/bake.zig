@@ -259,18 +259,33 @@ pub fn bake(gpa: std.mem.Allocator, given: Input) !Result {
         next += n;
     }
     // Only what is drawn: a file's primitives share vertices that each brings along whole, and dilation replaces some by
-    // copies.
+    // copies. Each part's come after the others', and are counted by themselves.
+    const parts = try arena.allocator().alloc(baked.Part, input.parts.len);
     const kept = try gpa.alloc(u32, out.vertices.items.len);
     defer gpa.free(kept);
-    @memset(kept, 0);
-    for (sorted_indices) |i| kept[i] = 1;
     var drawn: std.ArrayList(baked.Vertex) = .empty;
     defer drawn.deinit(gpa);
-    for (out.vertices.items, kept) |v, *k| if (k.* == 1) {
-        k.* = @intCast(drawn.items.len);
-        try drawn.append(gpa, v);
-    };
-    for (sorted_indices) |*i| i.* = kept[i.*];
+    var own: [2]usize = undefined; // vertices and indices
+    next = 0;
+    for (ends, 0..) |end, k| {
+        const its = clusters[if (k == 0) 0 else ends[k - 1]..end];
+        const first_vertex = drawn.items.len;
+        const first_index = next;
+        for (its) |*c| {
+            next += c.triangleCount() * 3;
+            c.index_offset -= first_index;
+        }
+        const corners = sorted_indices[first_index..next];
+        @memset(kept, 0);
+        for (corners) |i| kept[i] = 1;
+        for (out.vertices.items, kept) |v, *to| if (to.* == 1) {
+            to.* = @intCast(drawn.items.len - first_vertex);
+            try drawn.append(gpa, v);
+        };
+        for (corners) |*i| i.* = kept[i.*];
+        const vertices_of = drawn.items[first_vertex..];
+        if (k == 0) own = .{ drawn.items.len, corners.len } else parts[k - 1] = .{ .bounds = bounds(vertices_of, its), .vertex_count = @intCast(vertices_of.len), .index_count = @intCast(corners.len), .cluster_count = @intCast(its.len) };
+    }
 
     var textures: std.ArrayList(baked.Texture) = .empty;
     defer textures.deinit(gpa);
@@ -321,14 +336,7 @@ pub fn bake(gpa: std.mem.Allocator, given: Input) !Result {
     for (materials) |*m| if (m.two_sided == 0) {
         m.alpha_cutoff = @max(m.alpha_cutoff, 0);
     };
-    const own = clusters[0..ends[0]];
-    const parts = try arena.allocator().alloc(baked.Part, input.parts.len);
-    for (parts, ends[0..parts.len], ends[1..]) |*p, start, end| {
-        var corners: std.ArrayList(baked.Vertex) = .empty;
-        for (clusters[start..end]) |c| for (sorted_indices[c.index_offset..][0 .. c.triangleCount() * 3]) |i| try corners.append(arena.allocator(), drawn.items[i]);
-        p.* = .{ .bounds = bounds(corners.items, clusters[start..end]), .first_cluster = @intCast(start - ends[0]), .cluster_count = @intCast(end - start) };
-    }
-    var sphere_of_all = bounds(if (parts.len == 0) drawn.items else whole.vertices, own);
+    var sphere_of_all = bounds(if (parts.len == 0) drawn.items else whole.vertices, clusters[0..ends[0]]);
     for (input.places) |p| {
         const b = parts[p.part].bounds;
         const centre = @as(@Vector(3, f32), placed(p, b[0..3].*));
@@ -336,10 +344,12 @@ pub fn bake(gpa: std.mem.Allocator, given: Input) !Result {
     }
     return .{ .blob = try baked.write(gpa, .{
         .bounds = sphere_of_all,
-        .vertices = drawn.items,
-        .indices = sorted_indices,
-        .clusters = own,
-        .part_clusters = clusters[own.len..],
+        .vertices = drawn.items[0..own[0]],
+        .indices = sorted_indices[0..own[1]],
+        .clusters = clusters[0..ends[0]],
+        .part_vertices = drawn.items[own[0]..],
+        .part_indices = sorted_indices[own[1]..],
+        .part_clusters = clusters[ends[0]..],
         .parts = parts,
         .places = input.places,
         .materials = input.materials,
