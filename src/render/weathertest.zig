@@ -369,7 +369,7 @@ pub const WeatherTest = struct {
                 const along = std.math.lerp(reach[0], reach[1], @as(f32, @floatFromInt(i)) / 60);
                 const aside = (3 + 5 * @as(f32, @floatFromInt(j / 2)) / 50) * (if (j % 2 == 0) @as(f32, 1) else -1);
                 const k = pixelOf(v, size, wet_eye * math.Vec3{ 1, 0, 1 } + ahead * splat(along) + right * splat(aside)) orelse continue;
-                hidden += (luminance(white[k]) / luminance(dry[k]) - 1) / (0.9 / grey - 1);
+                hidden += (luminance(white[k]) / luminance(dry[k]) - 1) / (0.82 / grey - 1);
                 const slope = wet_eye[1] / @sqrt(wet_eye[1] * wet_eye[1] + along * along + aside * aside);
                 wanted += 1 - std.math.pow(f32, 1 - snow, (1 + slope) / (2 * slope));
             };

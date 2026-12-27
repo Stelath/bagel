@@ -173,7 +173,7 @@ void snowOn(inout Surface s, float3 eye) {
     if (wind_rested) p = wind_rest;
 #endif
     float drift = 0.6 * valueNoise(p.xz / 1.7, 4096, 71) + 0.4 * valueNoise(p.xz / 0.35, 4096, 72);
-    float share = min(sky.snow.x * 3.4 * drift * drift * smoothstep(0.35, 0.85, s.normal.y) * (s.foliage ? 0.3 : 1), GRAIN_MOST);
+    float share = min(sky.snow.x * 3.4 * drift * drift * smoothstep(0.35, 0.85, s.normal.y) * (s.foliage ? 0.2 : 1), GRAIN_MOST);
     if (share <= 0) return;
     float3 to = eye - s.position;
     float away = length(to);
