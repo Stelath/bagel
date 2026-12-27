@@ -21,13 +21,16 @@ static const float THICK=0.2;
 /// Seconds that a billow goes with the air before another takes over: longer, and the gusts draw it out.
 static const float LASTS=2.5;
 
+/// How deep in the body that the grid holds a place lies, 0 at its edge, where it is `plain` thick.
+float within(float plain) { return 1-exp(-1.5*plain); }
+
 /// Billows about `p`, 0.5 on the mean, which the air carries along at `speed`; `size` is the fall's height over 54 m.
 float billows(float3 p,float3 speed,float size) {
     float sum=0, all=0;
     [unroll] for(int i=0;i<2;i++) {
         float turn=b.pool.z/LASTS+0.5*i, age=frac(turn), share=1-abs(2*age-1);
-        float3 q=(p-speed*(age-0.5)*LASTS)/size+float3(17.3,41.9,29.1)*(floor(turn)%64)+53.7*i;
-        sum+=share*(0.55*billow(q/30)+0.37*billow(q.zxy/12)+0.08*billow(q.yzx/5)-0.5);
+        float3 q=(p-speed*(age-0.5)*LASTS)/(1.6*size)+float3(17.3,41.9,29.1)*(floor(turn)%64)+53.7*i;
+        sum+=share*(0.68*billow(q/30)+0.28*billow(q.zxy/12)+0.04*billow(q.yzx/5)-0.5);
         all+=share*share;
     }
     return min(0.5+sum*rsqrt(all),0.8); // or a billow would stand where there is no spray
@@ -49,12 +52,13 @@ float spray(float3 p,float3 drift) {
         // Old spray tears where it is thin and keeps its form where it is thick.
         float whole=1-exp(-3*plain), least=0.6*(1-whole);
         float old=plain*lerp(1,saturate((n-least)/(1-least)*1.6),0.7*lerp(0.75,1,whole))*lerp(0.35,2,smoothstep(0.3,0.6,n));
-        // Fresh by the foot it stands in bulges: they move its face, not only its edge, and the face is crisp where it is dense.
+        // Fresh by the foot it stands in bulges: they move the face of the whole body, not only its edge, and the face is crisp where it
+        // is dense. What the body holds is drawn together in them, but for its thin edge, where they would be scraps.
         float foot=(lipAt(b,alongRim(b,off))-b.grid.y*b.pool.y-length(off))/size, fresh=1-smoothstep(12,45,foot);
         // Haze hangs low down, close to where the water lands: farther out it would fill the gaps between the bulges, and higher up the
         // falling water draws clear air along with it.
         float haze=min(old,0.3*(1-smoothstep(4,8,foot))*(1-smoothstep(0.25,0.55,(p.y-b.pool.x)/(54*size))));
-        plain=lerp(old,max(haze,smoothstep(0,lerp(0.3,0.1,smoothstep(1,6,plain)),1-exp(-0.35*plain)-1.1*(1-n))*(0.1*plain+8)),fresh);
+        plain=lerp(old,max(haze,smoothstep(0,lerp(0.3,0.1,smoothstep(1,6,plain)),within(plain)-(1-n))*6*plain*smoothstep(0.1,0.5,within(plain))),fresh);
     }
     plain+=wisps;
     if(loose==1) return plain;
@@ -109,14 +113,18 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         // The first throws keep to the sun's way. Spray takes next to nothing of the light it throws on, so that much of it
         // comes through a deep bank, from everywhere: that the grid has (shaders/cascadebounce.slang).
         float2 many=glow.SampleLevel(linearClamp,airUv(b,p),0).xy;
-        // Where the air is left to itself, one lobe stands for all throws: only the turned share of the way dims it.
-        float sun=lerp(0.25*dot(phase,float3(1,0.7,0.5)*exp(-shade*float3(1,0.35,0.12)))+many.x,1.4*PI*hgPhase(0.7,towards)*exp(-0.15*shade),loose);
+        // Where the air is left to itself, one lobe stands for all throws: only the turned share of the way dims it. What was turned so often
+        // that it comes from all round fades as in diffusion, by one over the way: a deep bank is grey, never black.
+        float sun=lerp(0.25*dot(phase,float3(1,0.7,0.5)*exp(-shade*float3(1,0.35,0.12)))+many.x,1.4*PI*hgPhase(0.7,towards)*exp(-0.15*shade)+0.6*(1/(1+0.11*shade)-exp(-0.15*shade)),loose);
         float3 lit=sunlight*sun+open*many.y;
         // However often it was thrown, more light leaves a billow on the sun's side. The nearer the falling water, the more of
         // its light came through that.
         // A hollow gets its light from the few sides that are open, much of it off water, and so does the foot of the bank.
         // Far off, where the bank is thickest, light from everywhere fills its hollows.
         float open_=lerp(exp(-0.8*beside-0.9*behind-0.9*spray(p+float3(0,8,0),drift)),0.85,0.65*saturate(distance/70-0.5));
+        // The face of a hollow lies deep in the body, that of a bulge at its edge, and light from all round gets less far in (after
+        // Schneider, "Nubis", 2017); what does comes more off water and sky than off the sun. 1.3 keeps the mean.
+        lit*=lerp(1,1.3*pow(max(1-within(3.4*data.x),0.05),float3(0.6,0.5,0.46)),loose);
         // Where it is thin, it is the sky that is seen in it.
         lit*=lerp(float3(0.5,0.9,1),1,smoothstep(0,0.1,here));
         lit*=lerp(0.92,1.12,open_)*lerp(float3(0.8,0.98,1.03),1,saturate(2*open_))*lerp(float3(0.88,0.92,0.92),1.12,smoothstep(0.35,1,data.z))*lerp(1,b.foam.rgg,exp(-0.15*max(0,lipAt(b,alongRim(b,p.xz-b.rim.xy))-b.grid.y*b.pool.y-length(p.xz-b.rim.xy))));

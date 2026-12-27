@@ -114,7 +114,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
             float strong=clamp(0.5+1.7*burst.x,0,1.6), out_=(d-3*size)/max(8*size,cell);
             float foot=loose*wall*(1-exp(-5*dt*exp(-out_*out_)*(1-smoothstep(2,6,h/max(size,b.grid.z/6)))));
             float2 throws=-(0.5+4*strong)*dir+8*burst.z*float2(-dir.y,dir.x);
-            if(strong>0.2) state.y=lerp(state.y,10*quick*strong,foot);
+            if(strong>0.2) state.y=lerp(state.y,14*quick*strong,foot);
             state.xz=lerp(state.xz,quick*throws,foot);
             state.w=max(lerp(state.w,0.06+3*strong*strong,foot),state.w);
             // Heavy with drops it stays low, until they have fallen out.
@@ -124,7 +124,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
             float high_=h/size;
             float3 blown=1-exp(-dt*(float3(0.15,0.05,0.15)+0.6*smoothstep(45,60,high_)));
             state.xyz=lerp(state.xyz,float3(b.arc.z,0,b.arc.w)*(0.6+0.4*smoothstep(25,75,high_)),loose*blown);
-            state.w*=lerp(1,exp(-dt*(lerp(0.05,1,smoothstep(0.03,0.3,state.w))/(3*quick)+(c.y==4 ? 0.25/b.grid.z : 0))),loose);
+            state.w*=lerp(1,exp(-dt*(lerp(0.05,1,smoothstep(0.03,0.3,state.w))/(6*quick)+(c.y==4 ? 0.25/b.grid.z : 0))),loose);
         }
         uint j=id.x*5;
         float mass=float(deposit[j])/32;
