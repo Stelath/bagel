@@ -36,7 +36,7 @@ const shape: breaker.Shape = .{};
 /// The mark of the water at its lip's edge. Mirrored likewise.
 const edge = 1.52;
 /// How high the wave of that shape stands in the table, for those who ask before it is made.
-const standing = 0.93;
+const standing = 0.906;
 /// Cells along, up and by age. Mirrored in shaders/plunge.slang, as are how far up they start and end.
 const cells = [3]u32{ 512, 128, breaker.ages };
 /// The ages between which its lip flies, and the slices of the shape for each of those. Mirrored likewise.
