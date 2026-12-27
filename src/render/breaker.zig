@@ -391,8 +391,8 @@ test "a low wave runs on at the speed of small waves, and a steep one turns over
 }
 
 test "its lip comes down before it, thrown clear of a tube wider than high" {
-    const t = try Table.make(std.testing.allocator, .{});
-    defer std.testing.allocator.destroy(t);
+    // As the build has worked it out: here it would take most of a minute.
+    const t = std.mem.bytesToValue(Table, @embedFile("wave"));
     try std.testing.expect(t.landed > 70 and t.landed < 100);
     const row = &t.points[ages - 1];
     const at = Table.tip(row).?;
