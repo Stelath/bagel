@@ -49,6 +49,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     float here=topAt(xz), top=here, low=here;
     float2 foot=xz;
     float stride=max(0.18,0.5*live.shore.z), behind[7], before[7];
+    float2 beaten_[7];
     behind[0]=before[0]=here;
     [unroll] for(int k=1;k<=6;k++) {
         float2 f=xz+stride*k*way;
@@ -57,10 +58,24 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         top=max(top,behind[k]);
         if(before[k]<low) { low=before[k]; foot=f; }
     }
-    // Weighed, not picked: the crest does not jump from place to place.
-    float2 sum=0;
-    [unroll] for(int k=0;k<=6;k++) sum+=float2(k,1)*exp((behind[k]-top)/0.012);
-    float from=stride*sum.x/sum.y;
+    // The roll begins at the highest place that is full of air. That is the crest where a wave spills or has thrown; one that surges up the
+    // beach against the backwash breaks at its toe first. Weighed, not picked, or it would jump from place to place.
+    float best=-1e3;
+    [unroll] for(int k=0;k<=6;k++) {
+        beaten_[k]=beaten.SampleLevel(linearClamp,uvAt(xz-stride*k*way),0).ba;
+        beaten_[k].x=smoothstep(0.05,0.35,beaten_[k].x);
+        best=max(best,behind[k]+beaten_[k].x);
+    }
+    float4 sum=0;
+    float all=0;
+    [unroll] for(int k=0;k<=6;k++) {
+        float share=exp((behind[k]+beaten_[k].x-best)/0.012);
+        sum+=share*float4(k,behind[k],beaten_[k]);
+        all+=share;
+    }
+    sum/=all;
+    // All of the wave feeds it, however low down it begins.
+    float start=sum.y, from=stride*sum.x;
     float2 crest=xz-from*way;
     float high=top-low;
     float2 flow=speed.SampleLevel(linearClamp,uvAt(xz),0).rg;
@@ -74,15 +89,13 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     float front=clamp(dot(float2(full.qx-thin.qx,full.qz-thin.qz),way)/max(full.h-thin.h,0.03),0,3*sqrt(9.81*max(full.h,0.01)));
     // The water that has gone over lies on the face, from the crest down to a blunt toe. Where a lip was thrown it is there once that has
     // landed; what spills begins at the crest. It has grown to its full size when it has gone round once.
-    // Air gets in on the face, and is left behind by the crest.
-    float2 age=0;
-    [unroll] for(int k=0;k<4;k++) age=max(age,beaten.SampleLevel(linearClamp,uvAt(crest+(0.4*high*k-0.12)*way),0).ba);
+    float2 age=sum.zw;
     Lip lip=lipAt<true>(live,shape,beaten,linearClamp,xz,way,shore.g,0);
     // Low waves have long faces, so the same water lies thinner on them: twice as far as from the crest to where half of the height is left.
     float half_=0;
-    [unroll] for(int k=-6;k<=6;k++) half_+=stride*saturate(k+from/stride+0.5)*saturate(((k<0 ? behind[-k] : before[k])-0.5*(top+low))/(0.25*high)+0.5);
+    [unroll] for(int k=-6;k<=6;k++) half_+=stride*saturate(k+from/stride+0.5)*saturate(((k<0 ? behind[-k] : before[k])-0.5*(start+low))/(0.25*max(start-low,0.01))+0.5);
     float reach=max(AHEAD*high,2*half_), grown=saturate(age.y*LIVE_THROW/(4*sqrt(high/9.81))), s=from/(reach*max(grown,0.05));
-    float over=s>=1 ? 0 : smoothstep(0.05,0.35,age.x)*grown*min(THICKEST*AHEAD*high*high/reach*pow(s,0.6)*sqrt(1-s),top+0.15*high-here)*lerp(1,rolledOver(age.y),lip.much);
+    float over=s>=1 ? 0 : age.x*grown*max(min(THICKEST*AHEAD*high*high/reach*pow(s,0.6)*sqrt(1-s),start+0.15*high-here),0)*lerp(1,rolledOver(age.y),lip.much);
     // In lumps, which run with it and come and go. Their size is one for all of the sea, or neighbours would read other noise.
     float size=0.8*live.shore.z+0.1, lumps=0;
     [unroll] for(int k=0;k<2;k++) {
