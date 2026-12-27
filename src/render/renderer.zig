@@ -1512,7 +1512,7 @@ pub const Renderer = struct {
                 for (0..2) |_| self.label("motion blur");
             }
             if (grainy) from = try self.grains.?.draw(d, frame, self, unjittered, from, targets.depth, size, weather);
-            if (environment.lens.glare > 0) for (0..try l.spread(d, frame, scene, depth, from)) |_| self.label("glare");
+            if (environment.lens.glare > 0 or environment.lens.droplets > 0 and environment.lens.droplet_blur > 0) for (0..try l.spread(d, frame, scene, depth, from)) |_| self.label("glare");
             tone_group = try l.toneGroup(d, self.tone_buffer, from, self.meter.adapted);
         } else if (grainy) {
             from = try self.grains.?.draw(d, frame, self, unjittered, from, targets.depth, size, weather);

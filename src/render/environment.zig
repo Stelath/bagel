@@ -110,6 +110,9 @@ pub const Lens = struct {
     wide: f32 = 0,
     /// How much spray lies on the lens, from 0 (dry) to 1.
     droplets: f32 = 0,
+    /// How large that spray's drops are drawn for being out of focus, as the radius of a point's disc in shares of the picture's height: 0
+    /// for small lenses that bend what is behind them, 0.03 to 0.05 for the soft pale discs of a small camera behind its glass.
+    droplet_blur: f32 = 0,
     /// Stops the corners are darker than the middle.
     vignette: f32 = 0,
     /// Seconds the shutter is open for each picture, and what moves smears over the way it goes meanwhile, at most from one

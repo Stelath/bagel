@@ -56,7 +56,10 @@ fn ride(s: *Stage, wave: bagel.WorldSea.Plunge, level: f32, path: []const Ride) 
 const film = @import("shots.zig");
 fn barrel(s: *Stage, bright: bool, wave: bagel.WorldSea.Plunge) void {
     s.environment.lens.droplets = 0.38;
-    if (bright) s.environment.exposure_compensation = 0.8;
+    if (bright) {
+        s.environment.exposure_compensation = 0.8;
+        s.environment.lens.droplet_blur = 0.036;
+    }
     s.sea = .{
         .level = -1.2,
         .wind_speed = 5.5,
