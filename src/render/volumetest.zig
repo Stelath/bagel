@@ -1,12 +1,15 @@
 //! The self-test's checks of what compute writes besides buffers (shaders/volumeprobe.slang): one frame fills two 3D
 //! textures, adds to one of them in place, and then reads both in as many workgroups as the first pass wrote down. The
-//! `.rgba16_float` one must be filtered between its texels, the `.r32_float` one hold what the second pass left.
+//! `.rgba16_float` one must be filtered between its texels, the `.r32_float` one hold what the second pass left. And that a
+//! write to a buffer destroyed before the write was copied reaches nobody who has the memory next.
 
 const std = @import("std");
 const gpu = @import("../gpu.zig");
 
 const side = 8;
 const texels = side * side * side;
+/// Bytes of a buffer too large to be written along with a frame, so that it is written at once.
+const large = 4 << 20;
 
 pub const VolumeTest = struct {
     device: *gpu.Device,
@@ -19,6 +22,9 @@ pub const VolumeTest = struct {
     groups: gpu.Buffer,
     found: gpu.Buffer,
     run: bool = false,
+    passing: ?gpu.Buffer = null,
+    freed: bool = false,
+    clean: bool = false,
 
     pub fn init(d: *gpu.Device) !VolumeTest {
         const write = try d.createShaderModule(@embedFile("shaders/volumeprobe"));
@@ -49,8 +55,29 @@ pub const VolumeTest = struct {
     /// Renders one frame. Returns null until the readback is checked, then whether the check passed.
     pub fn frame(self: *VolumeTest) !?bool {
         const d = self.device;
+        if (self.passing == null) {
+            self.passing = try d.createBuffer(.{ .size = large, .usage = .{ .storage = true, .copy_dst = true, .copy_src = true } });
+            d.writeBuffer(self.passing.?, 0, &@as([256]u8, @splat(1)));
+        }
         var f = try d.beginFrame() orelse return null;
         defer f.present();
+        if (!self.freed) {
+            self.freed = true;
+            d.destroyBuffer(self.passing.?);
+            const next = try d.createBuffer(.{ .size = large, .usage = .{ .storage = true, .copy_dst = true, .copy_src = true } });
+            const zeros = try std.heap.page_allocator.alloc(u8, large);
+            defer std.heap.page_allocator.free(zeros);
+            @memset(zeros, 0);
+            d.writeBuffer(next, 0, zeros);
+            f.readBuffer(next, 0, 256);
+            return null;
+        }
+        if (!self.clean) {
+            const got = d.readback() orelse return null;
+            self.clean = std.mem.allEqual(u8, got[0..256], 0);
+            std.log.info("self-test buffers: a write to one destroyed in the next frame reaches no other: {s}", .{if (self.clean) "pass" else "FAIL"});
+            if (!self.clean) return false;
+        }
         if (self.run) {
             const got = std.mem.bytesToValue([3]u32, (d.readback() orelse return null)[0..12]);
             const pass = std.mem.eql(u32, &got, &@as([3]u32, @splat(texels)));
