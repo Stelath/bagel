@@ -430,8 +430,9 @@ def grow(head, style, pictures=None):
 
     far = np.c_[np.zeros(count), np.cumsum(np.linalg.norm(np.diff(p, axis=1), axis=2), 1)]
     long = o["length"] * np.clip(1 - o["uneven"] * np.abs(random.normal(0, 1, count)), 0.15, 1)
-    # The hairline begins with single hairs, finer than the rest.
+    # The hairline begins with single hairs, finer than the rest and shorter: from half a centimetre to all of it, by the same share over each part of the way.
     full = np.clip((head.bald.query(root)[0] - 0.004 + random.normal(0, 0.0012, count)) / o["line"], 0, 1)
+    long = 0.005 * (long / 0.005) ** full
     show = np.flatnonzero(random.random(count) < 0.25 + 0.75 * full)
     share = np.linspace(0, 1, 32) ** 1.2
     out = np.stack([[np.interp(share * min(long[i], far[i, -1]), far[i], p[i, :, a]) for a in range(3)] for i in show]).transpose(0, 2, 1)
