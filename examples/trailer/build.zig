@@ -111,7 +111,7 @@ const in_the_tube = [_]Worn{
     .{ "jacket", recipes ++ "shell_cloth.zig", 4096 },
     .{ "trousers", recipes ++ "ski_trousers.zig", 2048 },
     .{ "gloves", recipes ++ "glove_leather.zig", 1024 },
-    .{ "shoes", recipes ++ "shoe_leather.zig", 1024 },
+    .{ "shoes", recipes ++ "glove_leather.zig", 1024 },
     .{ "soles", recipes ++ "sole_rubber.zig", 1024 },
 };
 

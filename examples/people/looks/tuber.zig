@@ -8,17 +8,18 @@ pub const look: person.Look = .{
     .heavy = 0.3,
     .shows = .body,
     .pose = .{
-        .hips = .{ 0, 0.22, 0 },
-        .lean = 2,
-        .bend = 14,
-        // Along the bar as it hangs in the middle of the shot, 12 degrees down to his left.
+        // Under a camera on his helmet, sunk back into the tube with his knees up and apart.
+        .eyes = .{ 0, 0.95, -0.08 },
+        .lean = -36,
+        .bend = 6,
+        // Along the bar as it hangs in the middle of the shot, 12 degrees down to his right.
         .hands = .{
-            .{ .at = .{ 0.195, 0.729, 0.60 }, .along = .{ 0.978, -0.208, 0 }, .radius = 0.016, .elbow = .{ 0.62, 0.30, 0.12 } },
-            .{ .at = .{ -0.099, 0.791, 0.60 }, .along = .{ -0.978, 0.208, 0 }, .radius = 0.016, .elbow = .{ -0.62, 0.36, 0.12 } },
+            .{ .at = .{ 0.1685, 0.826, 0.51 }, .along = .{ 0.978, 0.208, 0 }, .radius = 0.016, .elbow = .{ 0.62, 0.30, 0.12 } },
+            .{ .at = .{ -0.0855, 0.772, 0.51 }, .along = .{ -0.978, -0.208, 0 }, .radius = 0.016, .elbow = .{ -0.62, 0.36, 0.12 } },
         },
         .feet = .{
-            .{ .at = .{ 0.10, 0.24, 0.86 }, .knee = .{ 0.4, 1.0, 0.5 } },
-            .{ .at = .{ -0.10, 0.24, 0.86 }, .knee = .{ -0.4, 1.0, 0.5 } },
+            .{ .at = .{ 0.06, 0.34, 0.80 }, .knee = .{ 0.7, 1.2, 0.45 } },
+            .{ .at = .{ -0.06, 0.34, 0.80 }, .knee = .{ -0.7, 1.2, 0.45 } },
         },
     },
     .wears = .{ .jacket = .{ .tile = 0.24, .loose = 0.9 }, .trousers = .{ .tile = 0.24, .loose = 1.0 }, .gloves = .{ .tile = 0.16 }, .shoes = .{ .tile = 0.16 } },

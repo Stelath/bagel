@@ -50,11 +50,11 @@ try app.drawPlume(.{ .cells = .{ 112, 48, 352 }, .cell = 0.125, .from = .{ -12, 
 app.throwPlume(.{ .at = at, .along = .{ 1, 0, 0 }, .round = 0.5, .moved = moved, .velocity = .{ -1, 4, -3 }, .turmoil = 3, .thick = 6 });
 ```
 
-It rolls up, sinks, stops at the ground and thins out, hides what is behind it, throws a soft shadow and lights the ground about it. `colour`, the share of light its grains send on, makes it snow, dust or smoke; `torn` says how ragged it is. `drawPlume(null)` takes it away.
+It rolls up, sinks, stops at the ground and thins out, hides what is behind it, throws a soft shadow and lights the ground about it. `colour`, the share of light its grains send on, makes it snow, dust or smoke (snow and water keep next to nothing back, 0.9999 and more: with 0.995 a wall of it loses most of what should come through); `torn` says how ragged it is. `drawPlume(null)` takes it away.
 
 - The solve is the grains' own air's, with a longer box. Eddies too small for the cells are carried as so much energy, after Schechter and Bridson (2008), and stir the matter by noise that goes along with it, as in Kim et al., "Wavelet Turbulence" (2008).
 - Its light has three parts (`shaders/volume.slang`): thrown once, bent a little and still on the sun's way, and thrown many times. The first two follow from how much lies between a place and the sun; the third is handed from cell to cell in a coarse grid, in colour, so that the ground's light and the sky's come into it. Half of what a grain takes from a ray it sends on nearly straight, and only the other half is counted: `thick` is the whole. The self-test holds a flat layer against photons followed through one.
-- Another cloud uses the same light by being an `IVolume` (`thick`, `coarse`, `place`), filling `volume.Grid.cells` in a shader of its own and calling `spread`; `shaders/plumecells.slang` and `plumeview.slang` show how.
+- Another cloud uses the same light by being an `IVolume` (`thick`, `coarse`, `place`), filling `volume.Grid.cells` in a shader of its own and calling `spread`; `shaders/plumecells.slang` and `plumeview.slang` show how. What it sends down on the ground is gathered along `volumeWay`, most of them low, for a wall as high as a man is all under 15 degrees from five metres off; grains take that light too.
 - What it lets through is one map seen from the sun, which all that asks for the sun's light reads. What it sends down on level ground is a second.
 - The ground under it is level, at the one height `ground`. The box holds 16 jets. It is drawn at the picture's own size, after the anti-aliasing. Its cost has not been measured yet, and it has not been tried in a browser.
 
