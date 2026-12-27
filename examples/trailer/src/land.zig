@@ -208,7 +208,7 @@ pub fn flowerTrail(s: *Stage) !void {
 }
 
 pub fn dogTrail(s: *Stage) !void {
-    s.sun(40, 35, .{ .cloud_cover = 1, .cloud_depth = 16, .fog_density = 0.0012, .fog_falloff = 80, .fog_tint = .{ 0.95, 1, 1.05 }, .fog_shadow_range = 60, .wetness = 0.5, .snow = 0.008, .wind_speed = 1 });
+    s.sun(40, 35, .{ .cloud_cover = 1, .cloud_depth = 16, .fog_density = 0.004, .fog_falloff = 80, .fog_tint = .{ 0.95, 1, 1.05 }, .fog_shadow_range = 60, .wetness = 0.5, .snow = 0.008, .wind_speed = 1 });
     // The wood's own light, not that over it: the sky between the crowns goes white.
     s.environment.exposure -= 3.0;
     s.environment.lens.shutter = 1.0 / 100.0; // darker under the trees than the exposure says, for the grade lifts it
@@ -363,8 +363,8 @@ const Wood = struct {
     fn green(s: bagel.Site) f32 {
         const d = trail.off(s.x, s.z);
         // Where the ride begins the left is brown yet, and about the marked tree and beyond there is little of it.
-        const from: f32 = (if (s.x < 0) 1.2 * smooth(-4.5, -1.5, s.z) - 1.2 else -0.9) + 0.9 * smooth(-9.5, -12.5, s.z);
-        return smooth(0.95, 1.4, d) * smooth(3.8, 2.4, d - 0.7 * s.patch) * smooth(from, from + 0.8, s.patch);
+        const from: f32 = (if (s.x < 0) 1.2 * smooth(-4.5, -1.5, s.z) - 1.2 else -1.5) + 0.9 * smooth(-9.5, -12.5, s.z);
+        return smooth(0.6, 0.95, d) * smooth(4.2, 2.8, d - 0.7 * s.patch) * smooth(from, from + 0.8, s.patch);
     }
     /// Little of it on the left.
     fn blades(s: bagel.Site) f32 {
@@ -379,12 +379,12 @@ const Wood = struct {
     /// Thinning out where the ground's own picture will do.
     fn litter(s: bagel.Site) f32 {
         const d = trail.off(s.x, s.z);
-        return (0.75 + 0.25 * s.patch - 0.6 * green(s)) * (if (s.x < 0) @as(f32, 1) else 0.65) * smooth(9, 5, d) * (0.04 + 0.96 * smooth(0.8, 1.25, d));
+        return (0.75 + 0.25 * s.patch - 0.65 * green(s)) * (if (s.x < 0) @as(f32, 1) else 0.65) * smooth(9, 5, d) * (0.04 + 0.96 * smooth(0.65, 1.1, d));
     }
     /// Small and torn beside the trodden earth, where feet and the wind sweep it.
     fn edge(s: bagel.Site) f32 {
         const d = trail.off(s.x, s.z);
-        return smooth(0.8, 1.2, d) * smooth(3, 1.8, d) * (0.65 + 0.35 * s.patch) * (1 - 0.8 * green(s));
+        return smooth(0.6, 1, d) * smooth(3, 1.8, d) * (0.65 + 0.35 * s.patch) * (1 - 0.95 * green(s));
     }
     /// Where people walk, and down to the left where the wind has it.
     fn crumbs(s: bagel.Site) f32 {

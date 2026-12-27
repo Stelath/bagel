@@ -28,7 +28,7 @@ pub fn height(x: f32, z: f32) f32 {
 
 /// The trodden earth: a little above the rest in the middle, under it to the sides, with a frayed edge between.
 pub fn trodden(x: f32, z: f32) f32 {
-    return height(x, z) + 0.012 - 0.09 * smooth(0.75, 1.35, off(x, z) + 0.2 * bumps(2.6 * x, 2.6 * z) + 0.12 * bumps(7 * x, 7 * z) + 0.06 * bumps(31 * x, 31 * z));
+    return height(x, z) + 0.012 - 0.09 * smooth(0.55, 1.1, off(x, z) + 0.2 * bumps(2.6 * x, 2.6 * z) + 0.12 * bumps(7 * x, 7 * z) + 0.06 * bumps(31 * x, 31 * z));
 }
 
 /// What lies there lies on this.
