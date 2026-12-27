@@ -99,7 +99,7 @@ pub fn grown(p: *plant.Plant, shape: Shape) !void {
         const kind = &kinds[row * each + (i + 2 * (i / each)) % each];
         if (kind.* == null) kind.* = try p.once(Bough{ .shape = shape, .low = low, .long = drawn }, bough);
         const side = plant.cross(b.out, b.way);
-        try p.put(kind.*.?, b.at, b.out + b.way * plant.splat(p.between(-0.12, 0.12)), b.way + side * plant.splat(p.between(-0.3, 0.3)), long / drawn);
+        try p.put(kind.*.?, b.at, b.out + b.way * plant.splat(p.between(-0.2, 0.25)), b.way + side * plant.splat(p.between(-0.3, 0.3)), long / drawn);
     }
 }
 
@@ -111,12 +111,13 @@ fn bough(p: *plant.Plant, b: Bough) anyerror!void {
     const low = b.low;
     const long = b.long;
     const lean = 1.05 + 0.75 * low;
-    const limb = try p.grow(.{ .way = .{ @sin(lean), @cos(lean), 0 }, .long = long, .thick = .{ 0.006 + 0.0075 * long, 0.003 }, .wander = 0.18, .pull = .{ 0, (0.25 + 0.55 * low) * (1 - shape.load) - 1.1 * shape.load, 0 }, .steps = 8 });
+    const load = shape.load * p.between(0.55, 1.15);
+    const limb = try p.grow(.{ .way = .{ @sin(lean), @cos(lean), 0 }, .long = long, .thick = .{ 0.006 + 0.0075 * long, 0.003 }, .wander = 0.18, .pull = .{ 0, (0.25 + 0.55 * low) * (1 - load) - 1.1 * load, 0 }, .steps = 8 });
     try p.wood("bark", limb);
     const from = 0.04 + shape.bare * low;
     const pairs: u32 = @intFromFloat(@max(3, long * (1 - from) / shape.twigs));
     try needled(p, limb, from + 0.1);
-    for (try p.along(limb, .{ .count = pairs, .from = from, .each = 2, .turn = 0, .start = 0 })) |t| {
+    for (try p.along(limb, .{ .count = 2 * pairs, .from = from, .turn = std.math.pi, .start = 0 })) |t| {
         // They hang, the more the longer they are.
         const reach = @min(0.16 + 0.25 * shape.full * long * (1 - t.t), 0.75, 0.05 + 0.6 * long) * p.between(0.75, 1.15);
         const twig = try p.grow(.{ .at = t.at, .way = t.lean(0.95), .long = reach, .thick = .{ 0.0032, 0.0014 }, .pull = .{ 0, -0.7 * low, 0 }, .steps = 3 });
