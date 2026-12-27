@@ -29,16 +29,7 @@ pub const Where = struct {
 
 /// Makes moss of all that is drawn in `cushion`, whose vertices start at `first`, with its shoots in the material `shoot`.
 pub fn grow(p: *plant.Plant, first: usize, where: Where) !void {
-    const moss: Moss = .{ .phase = p.stray(3), .where = where };
-    for (p.mesh.positions.items[first..], p.mesh.normals.items[first..]) |*at, *n| {
-        const q: V = at.*;
-        const out: V = n.*;
-        const thick = moss.thick(q, out);
-        const h = 0.002;
-        const slope = (V{ moss.thick(q + V{ h, 0, 0 }, out), moss.thick(q + V{ 0, h, 0 }, out), moss.thick(q + V{ 0, 0, h }, out) } - plant.splat(thick)) / plant.splat(h);
-        at.* = q + out * plant.splat(thick);
-        n.* = plant.unit(out - slope + out * plant.splat(plant.dot(slope, out)));
-    }
+    const moss = swell(p, first, where);
     for (try p.over("cushion", .{ .apart = where.apart, .up = -0.5 })) |s| {
         // On the cushion's side `way` leans off its bearer's, but by little.
         const thrives, _ = moss.thrives(s.at, s.way);
@@ -51,6 +42,21 @@ pub fn grow(p: *plant.Plant, first: usize, where: Where) !void {
         try p.leaf("shoot", from, way, s.out, long);
         try p.leaf("shoot", from, way, plant.cross(s.way, s.out), long);
     }
+}
+
+/// Lifts what is drawn from the vertex `first` on where moss thrives, as snow lies too, and sinks the rest of it.
+pub fn swell(p: *plant.Plant, first: usize, where: Where) Moss {
+    const moss: Moss = .{ .phase = p.stray(3), .where = where };
+    for (p.mesh.positions.items[first..], p.mesh.normals.items[first..]) |*at, *n| {
+        const q: V = at.*;
+        const out: V = n.*;
+        const thick = moss.thick(q, out);
+        const h = 0.002;
+        const slope = (V{ moss.thick(q + V{ h, 0, 0 }, out), moss.thick(q + V{ 0, h, 0 }, out), moss.thick(q + V{ 0, 0, h }, out) } - plant.splat(thick)) / plant.splat(h);
+        at.* = q + out * plant.splat(thick);
+        n.* = plant.unit(out - slope + out * plant.splat(plant.dot(slope, out)));
+    }
+    return moss;
 }
 
 /// The lowest `long` metres or more of a trunk, to be drawn again in `cushion`.

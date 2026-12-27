@@ -24,13 +24,10 @@ pub fn build(b: *std.Build) void {
         meshes.append(b.allocator, floor) catch @panic("OOM");
     }
     for (wood) |w| {
-        var plant = bagel.makePlantWith(b, w[0], b.path(b.fmt("../plants/plants/{s}.zig", .{w[1]})), w[2], &.{
+        meshes.append(b.allocator, bagel.makePlantWith(b, w[0], b.path(b.fmt("../plants/plants/{s}.zig", .{w[1]})), w[2], &.{
             .{ "spruce_bark", b.path("../materials/materials/spruce_bark.zig") },
             .{ "rotten_wood", b.path("../materials/materials/rotten_wood.zig") },
-        });
-        // A needle three pixels wide is a leaf.
-        if (std.mem.eql(u8, w[1], "spruce")) plant.foliage_error = 0.5;
-        meshes.append(b.allocator, plant) catch @panic("OOM");
+        })) catch @panic("OOM");
     }
 
     // Every model the scripts in assets/ have made, by its file's name.
@@ -95,8 +92,8 @@ const wood = [_]struct { []const u8, []const u8, bagel.Life }{
     .{ "snag", "snag", .{ .age = 0.6 } },
     .{ "stump", "snag", .{ .seed = 2, .age = 2, .wilt = 0.6 } },
     .{ "log", "log", .{ .wilt = 0.7 } },
-    .{ "cut_log", "cut_log", .{} },
-    .{ "split_log", "split_log", .{ .seed = 2, .age = 1.2 } },
+    .{ "cut_log", "cut_log", .{ .wilt = 0.7 } },
+    .{ "split_log", "split_log", .{ .seed = 2, .age = 1.2, .wilt = 0.7 } },
     .{ "brush", "hazel", .{ .wilt = 1 } },
     .{ "brush_other", "hazel", .{ .seed = 2, .age = 0.7, .wilt = 1 } },
     .{ "brush_low", "hazel", .{ .seed = 3, .age = 0.4, .wilt = 1 } },

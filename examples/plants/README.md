@@ -8,7 +8,7 @@ Shows plants made from code (see [docs/plants.md](../../docs/plants.md)): each i
 | `zig build run -Dplant=NAME,NAME` | Shows those of `plants/`, in a row. |
 | `-Dseed=2` | Another of each kind. |
 | `-Dage=0.5` | Younger ones, or older over 1, of those that go by it: `pole`, `snag`, `log`, `hazel`, `fern`, `archangel`, `grass`. |
-| `-Dwilt=0.4` | Wilting ones, up to 1 for dead: `fern`, `hazel`, `archangel`, `pole`, `grass`. On `log` and `snag` it is how far moss has taken them. |
+| `-Dwilt=0.4` | Wilting ones, up to 1 for dead: `fern`, `hazel`, `archangel`, `pole`, `grass`. On `log` and `snag` it is how far moss has taken them, on `cut_log` and `split_log` how much snow lies on them. |
 
 Keys 1 to 9 pick a plant, the arrows go round it and nearer, W and S look up and down it, Q and E move the sun, Z and X the wind. For pictures without a window: `zig-out/bin/plants --frame oak.ppm --view 0,1,2`, three views of each plant.
 

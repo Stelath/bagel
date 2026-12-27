@@ -208,7 +208,7 @@ pub fn flowerTrail(s: *Stage) !void {
 }
 
 pub fn dogTrail(s: *Stage) !void {
-    s.sun(40, 35, .{ .cloud_cover = 1, .cloud_depth = 16, .fog_density = 0.0008, .fog_falloff = 80, .fog_tint = .{ 1.16, 1.02, 0.99 }, .wetness = 0.5, .snow = 0.018, .wind_speed = 1 });
+    s.sun(40, 35, .{ .cloud_cover = 1, .cloud_depth = 16, .fog_density = 0.0008, .fog_falloff = 80, .fog_shade = .{ 0.25, 0.45, 0.47 }, .wetness = 0.5, .snow = 0.018, .wind_speed = 1 });
     // The wood's own light, not that over it: the sky between the crowns goes white.
     s.environment.exposure -= 3.2;
     s.environment.lens.shutter = 1.0 / 100.0; // darker under the trees than the exposure says, for the grade lifts it
@@ -251,10 +251,10 @@ pub fn dogTrail(s: *Stage) !void {
         .{ .tries = 26, .grows = Wood.green, .clump = 1.3, .scale = .{ 0.35, 0.75 } },
         .{ .tries = 0.35, .grows = Wood.pale, .clump = 1.4, .scale = .{ 0.4, 1.2 } },
         .{ .tries = 1, .grows = Wood.pale, .clump = 1.7, .scale = .{ 0.4, 1 } },
-        .{ .tries = 4, .grows = Wood.sticks, .lies = true },
-        .{ .tries = 9, .grows = Wood.litter, .lies = true, .clump = 1.2 },
+        .{ .tries = 6.5, .grows = Wood.sticks, .lies = true },
+        .{ .tries = 14, .grows = Wood.litter, .lies = true, .clump = 1.2 },
         .{ .tries = 0.9, .grows = Wood.crumbs, .lies = true, .clump = 0.8 },
-        .{ .tries = 10, .grows = Wood.green, .clump = 1.7, .scale = .{ 0.3, 0.7 } },
+        .{ .tries = 10, .grows = Wood.blades, .clump = 1.7, .scale = .{ 0.3, 0.7 } },
         .{ .tries = 1, .grows = Wood.green, .clump = 2.6, .scale = .{ 0.5, 0.9 } },
         .{ .tries = 11, .grows = Wood.straw, .clump = 2, .scale = .{ 0.6, 1.6 } },
     };
@@ -353,18 +353,24 @@ const Wood = struct {
     fn green(s: bagel.Site) f32 {
         const d = trail.off(s.x, s.z);
         const edge: f32 = if (s.x < 0) 2.2 else 3;
-        return smooth(0.6, 1.15, d) * smooth(edge + 1.6, edge, d - 0.8 * s.patch) * smooth(-0.65, 0.35, s.patch);
+        // Where the ride begins the left is brown yet.
+        const from: f32 = if (s.x < 0) 0.6 * smooth(-4.5, -1.5, s.z) - 0.55 else -0.65;
+        return smooth(0.6, 1.15, d) * smooth(edge + 1.6, edge, d - 0.8 * s.patch) * smooth(from, from + 1, s.patch);
+    }
+    /// Little of it on the left.
+    fn blades(s: bagel.Site) f32 {
+        return green(s) * (if (s.x < 0) @as(f32, 0.3) else 1);
     }
     fn pale(s: bagel.Site) f32 {
         return green(s) * smooth(0.45, 0.7, s.patch);
     }
     fn sticks(s: bagel.Site) f32 {
-        return smooth(0.8, 1.6, trail.off(s.x, s.z)) * (0.3 + 0.7 * smooth(1.2, 0.3, s.clear));
+        return smooth(0.8, 1.6, trail.off(s.x, s.z)) * (0.3 + 0.7 * smooth(1.2, 0.3, s.clear)) * (if (s.x < 0) @as(f32, 1) else 0.6);
     }
     /// Thinning out where the ground's own picture will do.
     fn litter(s: bagel.Site) f32 {
         const d = trail.off(s.x, s.z);
-        return (0.75 + 0.25 * s.patch - 0.35 * green(s)) * smooth(9, 5, d) * (0.04 + 0.96 * smooth(0.55, 1.2, d));
+        return (0.75 + 0.25 * s.patch - 0.35 * green(s)) * (if (s.x < 0) @as(f32, 1) else 0.65) * smooth(9, 5, d) * (0.04 + 0.96 * smooth(0.55, 1.2, d));
     }
     /// Where people walk, and down to the left where the wind has it.
     fn crumbs(s: bagel.Site) f32 {
