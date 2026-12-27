@@ -2,9 +2,10 @@
 
     hair.py PERSON.gltf OUT.hair STYLE.json [VIEWS.json LINES.npz VIEW ...]
 
-PERSON.gltf has long hair of the tool's own, not from such a file: where that grows, how thickly and how wide is kept. STYLE.json holds what differs from
-`usual` below. Without pictures the hair falls to both sides of the parting as the style says. With them it lies as deep as its
-outline there and goes the way of the lines traced over it: LINES.npz has for each VIEW of VIEWS.json (as compare.py takes them)
+PERSON.gltf has long hair of the tool's own, not from such a file: where that grows and how its hairs differ in width is kept, and
+there every root grows one hair, as many as a scalp has. STYLE.json holds what differs from `usual` below. Without pictures the
+hair falls to both sides of the parting as the style says. With them it begins where they show it, lies as deep as its outline
+there, and what lies on top goes the way of the lines traced over it: LINES.npz has for each VIEW of VIEWS.json (as compare.py takes them)
 `VIEW_xy`, the points of all lines one after the other, `VIEW_n`, how many each has, and `VIEW_wall` and `VIEW_face`, where the wall
 and where bare skin is seen.
 
@@ -13,6 +14,7 @@ the angle about an upright line in the skull, the way along the skull over or un
 import json
 import os
 import sys
+from types import SimpleNamespace
 
 import numpy as np
 from scipy import ndimage, sparse
@@ -23,16 +25,17 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import compare
 
 usual = dict(
-    seed=4, length=0.40, uneven=0.12,  # how long, and by what share hairs differ in that
-    parting=0.0, volume=0.020,  # how far to their left it is parted; how far off the skin the outermost lies, but at the parting
+    seed=4, dense=170,  # hairs a square centimetre of scalp; 133 to 163 in Thai women, 214 to 230 in Caucasians (Leerunyakul and Suchonwanit 2020)
+    wide=0.00007, length=0.40, uneven=0.12,  # how wide and how long, and by what share hairs differ in length
+    parting=0.0, volume=0.020,  # how far to their left it is parted; how far off the skin the outermost lies where enough grows under it
     back=0.35, inward=0.0,  # how far it is combed back from the face, and how far its ends turn in under the chin
     open=0.80,  # the angle to each side that it leaves of the face at the eyes
     curtain=0.045, swing=0.6,  # how far back from the hairline over the forehead hair lies over all other; how far that swings out by the cheek
-    rise=0.012,  # within what way from its root a hair has come up to its layer; at the parting within a quarter of it
+    rise=0.012,  # behind so wide a strip of roots their hairs have lifted what lies on them most of that way
     lock=0.012, tuft=0.0045, gather=0.40, close=0.65,  # how large locks and tufts are at the root, and how far each draws together
     twist=3.5, over=0.16,  # how far locks turn aside, degrees, and lie over each other
     lift=0.003,  # how far one lock stands up more than another where it rolls over, two centimetres from its root; not at the crown
-    fly=0.035, line=0.007,  # the share that flies, and how wide the hairline's thin edge is
+    fly=0.017, line=0.007,  # the share that flies, and how wide the hairline's thin edge is
     locks=0.30, hairs=0.35,  # how far locks and hairs differ in how dark they are, as a logarithm
     front=0.030,  # how far behind the shoulders' middle hair still falls before them
 )
@@ -81,6 +84,7 @@ class Head:
         parts, eyes = compare.read(path)
         s.eyes = eyes.mean(0)
         s.skin = parts["face"][0][np.unique(parts["face"][1])] - s.eyes
+        s.faces = parts["face"][0][parts["face"][1].reshape(-1, 3)] - s.eyes
         t, v, r = flat(s.skin)
         k = (v > floor) & (np.abs(s.skin[:, 0]) < 0.26)
         s.inner = np.zeros((tall, across))
@@ -98,8 +102,10 @@ class Head:
         # A file's hairs begin where others do, in rows with holes between, and what grew from those would keep them.
         if len(np.unique(s.roots.round(5), axis=0)) < 0.9 * len(s.roots):
             sys.exit("this head's hair comes from a file: make the look once without .groom")
-        s.roots -= s.eyes
-        s.scalp = cKDTree(s.roots)
+        s.grown(s.roots - s.eyes)
+
+    def grown(s, roots):
+        s.roots, s.scalp = roots, cKDTree(roots)
         near = s.skin[(s.skin[:, 1] > -0.02) & (s.skin[:, 2] > -0.10)]
         s.bald = cKDTree(near[s.scalp.query(near)[0] > 0.004])
 
@@ -164,10 +170,9 @@ class Pictures:
             got[i : i + 4000] = np.where(inside.any(1), far[np.argmax(inside, 1)], np.nan)
         return s.views[n].at + got[:, None] * d
 
-    def bare(s, outer, cells):
-        """Where on the hair's outermost layer the first picture that sees the place shows skin instead."""
-        said = np.zeros((tall, across))
-        q = cells.reshape(-1, 3)
+    def bare(s, outer, q):
+        """Which of the places `q` on a layer the first picture that sees them shows as skin."""
+        said = np.zeros(len(q))
         for n in s.names:
             xy = s.views[n].put(q)[:, :2]
             inside = ((xy >= 0) & (xy < np.array(s.size) - 1)).all(1)
@@ -175,7 +180,7 @@ class Pictures:
             seen[inside] = np.linalg.norm(s.hit(n, xy[inside], outer) - q[inside], axis=1) < 0.012
             i = np.round(np.nan_to_num(xy)).astype(int).clip(0, np.array(s.size) - 1)
             face = ndimage.binary_erosion(s.lines[n + "_face"], iterations=5)[i[:, 1], i[:, 0]]
-            said = np.where(said == 0, np.where(seen, np.where(face, -1, 1), 0).reshape(said.shape), said)
+            said = np.where(said == 0, np.where(seen, np.where(face, -1, 1), 0), said)
         return said < 0
 
     def ways(s, outer, fall):
@@ -241,6 +246,45 @@ def gather(x, size, random):
     return own, n
 
 
+def strew(head, dense, random):
+    """Places on the scalp for `dense` hairs a square centimetre, none twice and none much nearer to the next than need be; fewer where
+    the head's own hair is thinner than usual, as at the hairline."""
+    near = lambda p: head.scalp.query_ball_point(p, 0.004, return_length=True, workers=-1)
+    usual = np.median(near(head.roots))
+    a, b, c = head.faces.transpose(1, 0, 2)
+    on = head.scalp.query((a + b + c) / 3)[0] < 0.006
+    a, b, c = a[on], b[on], c[on]
+    area = 0.5 * np.linalg.norm(np.cross(b - a, c - a), axis=1)
+    many = round(8 * dense * 1e4 * area.sum())
+    k, u, v = random.choice(len(area), many, p=area / area.sum()), random.random(many), random.random(many)
+    u, v = np.where(u + v > 1, 1 - u, u)[:, None], np.where(u + v > 1, 1 - v, v)[:, None]
+    p = a[k] + u * (b[k] - a[k]) + v * (c[k] - a[k])
+    p = p[random.random(many) < np.minimum(near(p) / usual, 1)]
+    # Of two that are too near to each other the later one goes, until none are.
+    pairs = cKDTree(p).query_pairs(np.sqrt(0.55 / (dense * 1e4)), output_type="ndarray")
+    first, last = pairs.min(1), pairs.max(1)
+    stays, open_ = np.zeros(len(p), bool), np.ones(len(p), bool)
+    while open_.any():
+        led = np.zeros(len(p), bool)
+        led[last[open_[first] & open_[last]]] = True
+        new = open_ & ~led
+        stays |= new
+        open_ &= led
+        open_[last[new[first]]] = False
+    return p[stays]
+
+
+def pair(at, root, reach):
+    """For each place of `at` a root within `reach` that no other gets, or -1."""
+    _, i = cKDTree(root).query(at, min(48, len(root)), distance_upper_bound=reach, workers=-1)
+    got, free = np.full(len(at), -1), np.r_[np.ones(len(root), bool), False]
+    for near in i.T:
+        ask = np.flatnonzero((got < 0) & free[near])
+        who, first = np.unique(near[ask], return_index=True)
+        got[ask[first]], free[who] = who, False
+    return got
+
+
 def shoulders(p, went, layer, bust, neck, front, lean=0.8):
     """What would fall into the shoulders lies before or behind them, and leans that way from further up; before them it leaves the
     throat bare."""
@@ -279,7 +323,13 @@ def grow(head, style, pictures=None):
     """Points from the root out for each hair, its width, and how dark it is against the others, as a factor of its pigment."""
     o = {**usual, **style}
     random = np.random.default_rng(o["seed"])
-    count = len(head.roots)
+    if pictures:
+        # Hair begins where they show it.
+        kept = ~pictures.bare(head.inner, head.roots)
+        head.wide = head.wide[kept]
+        head.grown(head.roots[kept])
+    root = strew(head, o["dense"], random)
+    count = len(root)
 
     def fall(q, swing=0.0):
         # Away from the parting, then down; in and forward again near the end, if the style has it so.
@@ -288,24 +338,22 @@ def grow(head, style, pictures=None):
         # Behind the ears it hangs.
         side = np.where(off < 0, -1, 1) * (1 - 0.85 * soft((-0.10 - q[..., 2]) / 0.05))
         # A curtain closes in on the eyes, swings out over the cheekbones and hangs from there.
-        near = soft((q[..., 2] + 0.06) / 0.05) * swing
-        aside = near * (1.6 * np.exp(-(((q[..., 1] + 0.030) / 0.022) ** 2)) - 0.9 * np.exp(-(((q[..., 1] - 0.035) / 0.025) ** 2)))
-        return np.stack([side * (np.maximum(np.clip(np.abs(off) / 0.02, 0, 1), top) - 0.6 * low * (1 + o["inward"]) + aside), -1 + 0.7 * top, -o["back"] * (1 - low) + o["inward"] * low], -1)
+        near = soft((q[..., 2] + 0.06) / 0.05)
+        aside = near * swing * (1.6 * np.exp(-(((q[..., 1] + 0.030) / 0.022) ** 2)) - 0.9 * np.exp(-(((q[..., 1] - 0.035) / 0.025) ** 2)))
+        return np.stack([side * (np.maximum(np.clip(np.abs(off) / 0.02, 0.8 * near, 1), top) - 0.6 * low * (1 + o["inward"]) + aside), -1 + 0.7 * top, -o["back"] * (1 - low) + o["inward"] * low], -1)
 
     tt, vv = np.meshgrid(np.arange(across) * 2 * np.pi / across, floor + row * np.arange(tall))
     outer = shell(head, o["volume"], pictures.outline() if pictures else np.zeros((0, 3)))
-    # Flat at the parting, from where both sides rise.
-    flat_top = 1 - 0.7 * soft((vv - 0.05) / 0.02) * (1 - soft(np.abs(solid(tt, vv, head.inner)[..., 0] - o["parting"]) / 0.025))
-    outer = head.inner + (outer - head.inner) * flat_top
     cells = solid(tt, vv, outer)
     if pictures:
-        bare = pictures.bare(outer, cells)
+        bare = pictures.bare(outer, cells.reshape(-1, 3)).reshape(tall, across)
         known, ways = pictures.ways(outer, fall)
         tree = cKDTree(known)
     else:
-        # In front, below where hair begins, there is a face.
-        on = solid(tt, vv, head.inner)
-        bare = (head.scalp.query(on)[0] > 0.012) & (np.abs(tt - np.pi) > np.pi - o["open"] - 0.25 * soft((-0.01 - vv) / 0.05)) & (vv > -0.10)
+        # In front, below where hair begins, there is a face, which opens from the parting down.
+        bald = head.scalp.query(solid(tt, vv, head.inner))[0] > 0.012
+        below = np.clip((vv[:, 0][bald[:, 0] & (vv[:, 0] > 0)].max() - vv) / 0.05, 0, 1)
+        bare = bald & (np.abs(tt - np.pi) > np.pi - o["open"] * np.sqrt(below) - 0.25 * soft((-0.01 - vv) / 0.05)) & (below > 0) & (vv > -0.10)
 
     def way(q, d, swing):
         to = unit(fall(q, swing))
@@ -315,7 +363,7 @@ def grow(head, style, pictures=None):
         close = (q[:, 1] > 0.05) & (np.abs(q[:, 0] - o["parting"]) < 0.012)
         q = np.where(close[:, None], np.c_[o["parting"] + np.where(q[:, 0] < o["parting"], -0.012, 0.012), q[:, 1:]], q)
         far, i = tree.query(q, 32, workers=-1)
-        w = np.exp(-0.5 * (far / np.maximum(0.004, 0.5 * far[:, :1])) ** 2) 
+        w = np.exp(-0.5 * (far / np.maximum(0.004, 0.5 * far[:, :1])) ** 2)
         # Where one layer lies over another both are seen: a hair goes on with the lines that go its way.
         w *= np.maximum((ways[i] * d[:, None]).sum(2), 0.3) ** 6
         w *= np.where((q[:, None, 1] > 0.05) & (np.abs(q[:, None, 0]) < 0.04) & (known[i][..., 0] * q[:, None, 0] < 0), 1e-3, 1)
@@ -328,85 +376,84 @@ def grow(head, style, pictures=None):
         v = np.maximum(v, floor)
         return solid(t, v, grid(outer, t, v))
 
-    def march(q, sign, steps, swing=0.0):
-        d, rows, live = unit(fall(q, swing)), [q], np.ones(len(q), bool)
+    # Hair goes past the face: how far each place is from its edge, below 0 in it, and which way leads out.
+    edge, out = np.zeros(cells.shape[:2]), np.zeros(cells.shape)
+    for here, sign in ((~bare, 1), (bare, -1)):
+        far, i = cKDTree(cells[~here]).query(cells[here])
+        edge[here], out[here] = sign * far, sign * (cells[here] - cells[~here][i])
+    out = np.stack([ndimage.gaussian_filter(k, 1.5, mode=("nearest", "wrap")) for k in out.transpose(2, 0, 1)])
+
+    def march(q, steps, swing=0.0, sign=1):
+        d, rows = unit(fall(q, swing)), [q]
         for k in range(steps):
             g, up = way(q, d, swing), q - middle
             up[:, 1] = np.maximum(up[:, 1], 0)
             up = unit(up)
             d = unit(d + unit(g - up * (g * up).sum(1)[:, None]))
-            to = on_shell(q + sign * step * d)
-            if sign < 0:
-                crossed = ((to[:, 0] - o["parting"]) * (q[:, 0] - o["parting"]) <= 0) & (to[:, 1] > 0.05)
-                live = live & ~crossed & ((head.scalp.query(head.on(to))[0] < 0.012) | ((to[:, 1] < 0.03) & (k < 60)))
-            q = np.where(live[:, None], to, q)
-            rows.append(np.where(live[:, None], q, np.nan) if sign < 0 else q)
+            if sign > 0:
+                t, v, _ = flat(q)
+                aside = unit(np.stack([grid(k, t, v) for k in out], -1))
+                near = np.clip(0.5 - grid(edge, t, v) / 0.006, 0, 1)[:, None]
+                d = unit(d - near * np.minimum((d * aside).sum(1), 0)[:, None] * aside + 0.3 * near * np.where(q[:, :1] < o["parting"], -1, 1) * [1, 0, 0])
+            q = on_shell(q + sign * step * d)
+            rows.append(q)
         return np.stack(rows, 1)
 
-    # Evenly over the shell, back to where each could grow, and from there on again.
-    many = 720_000
-    t, v = random.uniform(-np.pi, np.pi, many), random.uniform(floor + 0.02, round_top * np.pi / 2, many)
-    area = grid(outer, t, v) * np.cos(np.maximum(v, 0) / round_top)
-    q = solid(t, v, grid(outer, t, v))[(random.random(many) < area / area.max()) & (grid(bare.astype(float), t, v) < 0.3) & (v > -0.2)][:90_000]
-    b = march(q, -1, 70)
-    under = head.on(np.nan_to_num(b))
-    can = np.isfinite(b[..., 0]) & (head.scalp.query(under)[0] < 0.004)
-    q, b, under, can = (x[can.any(1)] for x in (q, b, under, can))
-    # Most of what is seen comes from the parting.
-    at = np.argmax(np.where(can, random.random(can.shape) ** (1 / (1 + 0.12 * np.arange(can.shape[1]))), -1), 1)
-    n = np.arange(len(b))
-    steps = round(0.52 / step)
-    # From the root to where it was found, and on from there.
-    on, k = march(q, 1, steps), np.arange(steps + 1) - at[:, None]
-    path, root = np.where((k < 0)[..., None], b[n[:, None], np.clip(-k, 0, b.shape[1] - 1)], on[n[:, None], np.maximum(k, 0)]), under[n, at]
-    t, v, _ = flat(path[:, :90])
-    stay = (grid(bare.astype(float), t, v) > 0.5).mean(1) < 0.05
-    path, root = path[stay], root[stay]
+    # Each root grows one hair, from the root on. What begins at the hairline over the forehead is a curtain, which swings out.
+    steps, went = round(0.52 / step), step * np.arange(round(0.52 / step) + 1)
+    front = (root[:, 1] > 0.03) & (head.bald.query(root)[0] < o["curtain"])
+    path = march(on_shell(root), steps, np.where(front, o["swing"], 0.0))
+    if pictures:
+        # What the pictures show lies on top: from places all over what they show back along the lines to the scalp, where one root takes that way.
+        t, v = random.uniform(-np.pi, np.pi, 8 * count), random.uniform(floor + 0.02, round_top * np.pi / 2, 8 * count)
+        q = solid(t, v, grid(outer, t, v))[(random.random(8 * count) * outer.max() < grid(outer, t, v) * np.cos(np.maximum(v, 0) / round_top)) & (grid(edge, t, v) > 0)]
+        q = q[tree.query(q)[0] < 0.012][: count // 2]
+        on = march(q, steps)
+        over = lambda p: grid(edge, *flat(p)[:2]) < -0.001
+        past = over(on[:, :70]).mean(1) < 0.05
+        q, on = q[past], on[past]
+        back = march(q, 70, sign=-1)
+        # Neither from beyond the parting nor over the face.
+        under, side = head.on(back), lambda p: np.where(p[..., 1] > 0.05, np.sign(p[..., 0] - o["parting"]), 0)
+        crossed = np.abs(np.diff(side(back), axis=1, prepend=side(back)[:, :1])) > 1
+        can = (head.scalp.query(under)[0] < 0.004) & (np.cumsum(crossed | over(back), 1) == 0)
+        own, at, spare, apart = np.full(len(q), -1), np.zeros(len(q), int), np.arange(count), lambda p: np.c_[p, 0.1 * side(p)]
+        for reach in (0.012, 0.012, 0.018, 0.025):
+            go = np.flatnonzero((own < 0) & can.any(1))
+            # Most of what is seen comes from the parting.
+            k = np.argmax(np.where(can[go], random.random(can[go].shape) ** (1 / (1 + 0.12 * np.arange(can.shape[1]))), -1), 1)
+            got = pair(apart(under[go, k]), apart(root[spare]), reach)
+            go, k, got = go[got >= 0], k[got >= 0], got[got >= 0]
+            own[go], at[go], spare = spare[got], k, np.delete(spare, got)
+        n = np.flatnonzero(own >= 0)
+        k, own = np.arange(steps + 1) - at[n, None], own[n]
+        line = np.where((k < 0)[..., None], back[n[:, None], np.maximum(-k, 0)], on[n[:, None], np.maximum(k, 0)])
+        path[own] = on_shell(line + (path[own, :1] - line[:, :1]) * np.exp(-went / 0.03)[:, None])
 
-    def even(path, root, n):
-        """`n` of them, as many over each place as over the next."""
-        t, v, _ = flat(path[:, :75])
-        y, x = cell(t, v)
-        _, i = np.unique(y // 2 * across + x // 2, return_inverse=True)
-        i = i.reshape(t.shape)
-        size = np.bincount(i.ravel(), (grid(outer, t, v) * np.cos(np.maximum(v, 0) / round_top)).ravel()) / np.bincount(i.ravel())
-        w = np.ones(len(path))
-        for _ in range(40):
-            dense = np.bincount(i.ravel(), np.repeat(w, i.shape[1])) / size
-            w *= np.sqrt((1 / np.maximum(dense / np.median(dense), 0.02))[i].mean(1))
-            w = np.minimum(w / w.mean(), 5)
-        pick = random.choice(len(path), n, True, w / w.sum())
-        return path[pick], root[pick]
-
-    # A curtain goes the other way, from its roots down, so that what hangs behind does not lead it.
-    before = head.roots[(head.roots[:, 1] > 0.03) & (head.bald.query(head.roots)[0] < o["curtain"])]
-    hung = march(on_shell(before), 1, steps, o["swing"])
-    t, v, _ = flat(hung[:, :90])
-    stay = (grid(bare.astype(float), t, v) > 0.5).mean(1) < 0.05
-    many = min(stay.sum(), count // 2)
-    (path, root), (hung, before) = even(path, root, count - many), even(hung[stay], before[stay], many)
-    path, root = np.r_[path, hung], np.r_[root, before]
-
-    # What grows furthest from the parting lies deepest.
-    off = np.hypot(root[:, 0] - o["parting"], 0.5 * np.minimum(root[:, 1] - 0.09, 0)) - np.where(np.arange(count) < count - many, 0, 1)
-    rank = 1 - np.argsort(np.argsort(off)) / count
     lock, locks = gather(np.c_[root, 0.5 * path[:, 25], 0.3 * path[:, 50]], o["lock"], random)
     tuft, tufts = gather(np.c_[root, 0.6 * path[:, 25], 0.4 * path[:, 50]], o["tuft"], random)
-    layer = np.clip(rank + random.normal(0, o["over"], locks)[lock], 0.05, 1.05) * random.uniform(0.88, 1, count)
-    went = step * np.arange(steps + 1)
     along, up = unit(np.gradient(path, axis=1)), path - middle
     up[..., 1] = np.maximum(up[..., 1], 0)
     up = unit(up)
     aside = np.radians(random.normal(0, o["twist"], locks))[lock][:, None] * 0.10 * (1 - np.exp(-went / 0.10)) + random.normal(0, 0.0012, count)[:, None]
     t, v, _ = flat(path + np.cross(up, along) * (aside * np.clip(went / 0.02, 0, 1))[..., None])
     v = np.maximum(v, floor)
+    # Hair lies on what grows beneath it: at each place the further it has come the higher, and the more hairs pass there the thicker all of it.
+    block = lambda y, x: (y // 3 * across + x // 3).ravel()
+    here, come = block(*cell(t, v)), (went + np.where(front, o["curtain"], 0)[:, None]).ravel()
+    pass_by = np.bincount(here, minlength=tall * across)
+    height = np.empty(len(here))
+    height[np.lexsort((come, here))] = np.arange(len(here)) - np.repeat(np.cumsum(pass_by) - pass_by, pass_by)
+    height = ndimage.gaussian_filter1d((height / pass_by[here]).reshape(t.shape), 3, axis=1) + random.normal(0, o["over"], locks)[lock][:, None]
+    height = np.clip(height, 0.02, 1.05) * random.uniform(0.88, 1, count)[:, None] * np.clip(went / 0.006, 0, 1)
+    size = np.bincount(block(*np.indices(outer.shape)), (outer * np.cos(np.maximum(vv, 0) / round_top)).ravel(), tall * across) * row * 2 * np.pi / across
+    thick = 1 - np.exp(-pass_by * step / np.maximum(size, 1e-9) / (o["dense"] * 1e4 * o["rise"]))
+    thick = ndimage.gaussian_filter(thick[block(*np.indices(outer.shape))].reshape(outer.shape), 2, mode=("nearest", "wrap"))
     skin, top = grid(head.inner, t, v) + 0.0006, grid(outer, t, v)
     skin += (grid(hang(head.inner), t, v) - grid(head.inner, t, v)) * soft(went / 0.08)
+    top = skin + np.maximum(top - skin, 0) * grid(thick, t, v)
     # It is thin at the edge of the face.
-    edge = cKDTree(cells[bare]).query(cells)[0]
     low = np.maximum(skin, top - grid(0.004 + 0.6 * np.maximum(edge - 0.004, 0), t, v))
-    rise = 1 - np.exp(-went / (o["rise"] * (0.25 + 0.75 * np.clip((np.abs(root[:, 0] - o["parting"]) - 0.004) / 0.026, 0, 1)))[:, None])
-    height = np.repeat(layer[:, None], steps + 1, 1)
     if pictures:
         # What is seen lies on top: a hair that goes another way than the lines there lies under them.
         c = cells.reshape(-1, 3)
@@ -419,7 +466,8 @@ def grow(head, style, pictures=None):
         same = np.abs((g * along).sum(2))
         height *= 1 - 0.9 * ndimage.gaussian_filter1d(grid(sure.reshape(tall, across), t, v) * np.clip((0.97 - same) / 0.12, 0, 1), 4, axis=1)
     stands = (o["lift"] * np.clip(random.normal(0, 1, locks), -2, 2)[lock] + 0.4 * o["lift"] * random.normal(0, 1, tufts)[tuft])[:, None] * soft((root[:, 2:] + 0.10) / 0.05)
-    p = solid(t, v, np.maximum(skin, skin * (1 - rise) + rise * (low + (top - low) * height) + stands * (went / 0.018) * np.exp(1 - went / 0.018)))
+    out = 1 - np.exp(-went / 0.003)
+    p = solid(t, v, np.maximum(skin, skin * (1 - out) + out * (low + (top - low) * height) + stands * (went / 0.018) * np.exp(1 - went / 0.018)))
     for own, k, much, spread in ((tuft, tufts, "close", 0.18), (lock, locks, "gather", 0.12)):
         c = np.bincount(own).astype(float)
         heart = np.stack([np.stack([np.bincount(own, p[:, j, a]) / c for a in range(3)], 1) for j in range(steps + 1)], 1)
@@ -429,18 +477,18 @@ def grow(head, style, pictures=None):
     phase, long = random.uniform(0, 2 * np.pi, (count, 1, 3)), random.uniform(0.05, 0.12, (count, 1, 3))
     sway = np.sin(went[None, :, None] / long * 2 * np.pi + phase) - np.sin(phase)
     p += (sway * (np.where(fly, 0.0022, 0.0005) * random.uniform(0.4, 1.3, count))[:, None, None] + up * np.where(fly, random.exponential(0.004, count), 0)[:, None, None]) * np.clip(went / 0.045, 0, 1)[None, :, None]
-    p = shoulders(p, went, layer, head.bust, head.neck, o["front"] + random.normal(0, 0.02, locks)[lock])
+    p = shoulders(p, went, height.mean(1), head.bust, head.neck, o["front"] + random.normal(0, 0.02, locks)[lock])
 
     far = np.c_[np.zeros(count), np.cumsum(np.linalg.norm(np.diff(p, axis=1), axis=2), 1)]
     long = o["length"] * np.clip(1 - o["uneven"] * np.abs(random.normal(0, 1, count)), 0.15, 1)
     # The hairline begins with single hairs, finer than the rest and shorter: from half a centimetre to all of it, by the same share over each part of the way.
     full = np.clip((head.bald.query(root)[0] - 0.004 + random.normal(0, 0.0012, count)) / o["line"], 0, 1)
     long = 0.005 * (long / 0.005) ** full
-    show = np.flatnonzero(random.random(count) < 0.25 + 0.75 * full)
     share = np.linspace(0, 1, 32) ** 1.2
-    out = np.stack([[np.interp(share * min(long[i], far[i, -1]), far[i], p[i, :, a]) for a in range(3)] for i in show]).transpose(0, 2, 1)
+    out = np.stack([[np.interp(share * min(long[i], far[i, -1]), far[i], p[i, :, a]) for a in range(3)] for i in range(count)]).transpose(0, 2, 1)
     dark = np.exp(random.normal(0, o["locks"], locks)[lock] + random.normal(0, o["hairs"], count))
-    return out, (head.wide[random.permutation(count)] * (0.45 + 0.55 * np.clip(1.6 * full, 0, 1)))[show], dark[show]
+    wide = random.choice(head.wide, count) * (o["wide"] / np.median(head.wide))
+    return out, wide * (0.45 + 0.55 * np.clip(1.6 * full, 0, 1)), dark
 
 
 def write(path, points, wide, dark):
@@ -463,6 +511,15 @@ def check():
     box = np.stack(np.meshgrid(np.linspace(-0.2, 0.2, 90), np.linspace(-0.4, -0.12, 60), [-0.1, 0.0]), -1).reshape(-1, 3)
     out = shoulders(p, step * np.arange(60), np.ones(3), box, np.array([[0, -0.12, -0.02]]), np.zeros(3))
     assert (out[0, 32:, 2] > 0.0).all() and (out[1:, 32:, 2] < -0.1).all() and np.allclose(out[:, 0, 2], [-0.03, -0.07, -0.14])
+    # A square of 4 centimetres gets as many roots as asked for, none beside another, though the head's own stand in heaps.
+    random = np.random.default_rng(1)
+    old = np.round(random.random((1300, 3)) * [0.04, 0.04, 0], 3)
+    a, b, c, d = np.array([[0, 0, 0], [0.04, 0, 0], [0, 0.04, 0], [0.04, 0.04, 0]])
+    new = strew(SimpleNamespace(roots=old, scalp=cKDTree(old), faces=np.array([[a, b, c], [b, d, c]])), 170, random)
+    assert abs(len(new) / (170 * 16) - 1) < 0.1 and cKDTree(new).query(new, 2)[0][:, 1].min() > 0.0005
+    # Of three that ask for two roots two get one each.
+    got = pair(np.zeros((3, 3)), np.array([[0.001, 0, 0], [0.002, 0, 0], [0.5, 0, 0]]), 0.01)
+    assert sorted(got) == [-1, 0, 1]
 
 
 if __name__ == "__main__":
