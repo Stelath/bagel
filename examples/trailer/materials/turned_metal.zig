@@ -16,8 +16,8 @@ pub fn make(m: material.Maker) !material.Surface {
         const x = @min(at[0], 1 - at[0]) * size[0];
         const y = @min(at[1], 1 - at[1]) * size[1];
         const ring: usize = @intFromFloat(std.math.hypot(x, y) / m.texel()[0]);
-        h.* = 0.000012 * groove[ring % m.side];
-        c.* = material.shade(.{ 0.5, 0.5, 0.505 }, 1 - 0.04 * material.smooth(-0.5, 2, s));
+        h.* = 0;
+        c.* = material.shade(.{ 0.5, 0.5, 0.505 }, 1 - 0.04 * material.smooth(-0.5, 2, s) + 0.03 * groove[ring % m.side]);
         r.* = 0.17;
     }
     return out;

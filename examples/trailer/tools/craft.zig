@@ -220,7 +220,7 @@ fn fan(m: *Mesh, place: Place, r: f32) !void {
 
 /// A cover let into a skin, with a screw every so often along its edge.
 fn cover(m: *Mesh, on: Skin, centre: [2]f32, size: [2]f32) !void {
-    try plate(m, "white_panel", on, centre, .{ .size = size, .thick = 0.0025, .corner = 0.03 });
+    try plate(m, "white_panel", on, centre, .{ .size = size, .thick = 0.0045, .corner = 0.03 });
     const x = 0.5 * size[0] - 0.022;
     const a = (0.5 * size[1] - 0.022) / ring_r;
     for ([_]f32{ -1, 1 }) |side| {
@@ -348,7 +348,7 @@ fn capsule(m: *Mesh) !void {
         const a = std.math.tau * @as(f32, @floatFromInt(i)) / 174;
         const p = cap.on(0, out, cap.shoulder, 1.28);
         const facing = Skin{ .round = .{ .from = .{ .x = p.x - @sin(1.28), .r = p.r - @cos(1.28) }, .to = p } };
-        try plate(m, "slate_panel", facing, .{ 1, a }, .{ .size = .{ 0.024, 0.042 }, .thick = 0.004, .corner = 0.003, .bevel = 0.001 });
+        try plate(m, "slate_panel", facing, .{ 1, a }, .{ .size = .{ 0.026, 0.044 }, .thick = 0.007, .corner = 0.003, .bevel = 0.001 });
     }
     // Along its joints small dark plugs on either side, and pairs of screws down the hoops.
     for (0..6) |i| {
