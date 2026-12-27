@@ -33,6 +33,7 @@ pub fn build(b: *std.Build) void {
             .{ .material = "backdrop", .textures = bagel.makeMaterial(b, b.path("materials/backdrop.zig"), 1024) },
             .{ .material = "grey_wall", .textures = bagel.makeMaterial(b, b.path("materials/grey_wall.zig"), 1024) },
             .{ .material = "plaster", .textures = bagel.makeMaterial(b, b.path("materials/plaster.zig"), 1024) },
+            .{ .material = "white_wall", .textures = bagel.makeMaterial(b, b.path("materials/white_wall.zig"), 256) },
         }) catch @panic("OOM"),
     };
     bagel.addGame(b, .{ .name = "people", .root = b.path("game.zig"), .use = &.{ bagel.people, bagel.varied }, .meshes = &.{ someone, set } });

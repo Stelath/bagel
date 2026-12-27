@@ -222,8 +222,10 @@ test "bones grow until he is as tall as wanted" {
 
 /// Sets right what the model has wrong against 2,544 men measured with callipers (Zhuang and Bradtmiller 2005): the noses of all
 /// its people came out two standard deviations flat and nearly as much too broad, and the eyes a little near each other, here moved
-/// `apart` metres further. Points far from both stay.
-pub fn correct(b: *Body, apart: f32) void {
+/// `apart` metres further; the forehead beside the brows three broad, and the mouth one narrow. Ears it lets stand off come nearer.
+/// Below the cheekbones the face narrows by the share `lean`: it is where weight shows, and those measured had more of it than most.
+/// Points far from all of these stay.
+pub fn correct(b: *Body, apart: f32, lean: f32) void {
     const eyes = (b.eyes[0].middle + b.eyes[1].middle) * vec.splat(0.5);
     const out = @abs(b.eyes[0].middle[0] - eyes[0]);
     for (b.points) |*p| {
@@ -232,7 +234,11 @@ pub fn correct(b: *Body, apart: f32) void {
         const by_eye = smooth(0.042, 0.019, vec.length(V{ wide - out, q[1], q[2] })) * smooth(0, 0.014, wide);
         const wing = smooth(0.034, 0.020, wide) * smooth(-0.012, -0.028, q[1]) * smooth(-0.064, -0.052, q[1]) * smooth(0.004, 0.014, q[2]);
         const bridge = @exp(-(wide / 0.011) * (wide / 0.011)) * smooth(0.012, -0.004, q[1]) * smooth(-0.052, -0.042, q[1]) * smooth(0.012, 0.024, q[2]);
-        p.*[0] += std.math.copysign(0.5 * apart * by_eye, q[0]) - 0.10 * q[0] * wing;
+        const temple = smooth(0.004, 0.022, q[1]) * smooth(0.090, 0.060, q[1]) * smooth(-0.085, -0.045, q[2]) * smooth(0.030, 0.050, wide);
+        const mouth = smooth(0.040, 0.027, wide) * smooth(-0.048, -0.058, q[1]) * smooth(-0.090, -0.078, q[1]) * smooth(-0.015, 0, q[2]);
+        const stands_off = @max(wide - 0.074, 0) * smooth(0.012, -0.004, q[1]) * smooth(-0.058, -0.070, q[2]) * smooth(-0.105, -0.080, q[1]);
+        const jaw = smooth(-0.025, -0.065, q[1]) * smooth(-0.185, -0.135, q[1]) * smooth(0.022, 0.045, wide) * smooth(-0.13, -0.10, q[2]);
+        p.*[0] += std.math.sign(q[0]) * (0.5 * apart * by_eye - 0.3 * stands_off) - q[0] * (0.10 * wing + 0.08 * temple - 0.05 * mouth + lean * jaw);
         p.*[2] += 0.003 * bridge;
     }
     for (&b.eyes) |*e| e.middle[0] += std.math.copysign(0.5 * apart, e.middle[0] - eyes[0]);
@@ -263,16 +269,19 @@ test "a slender neck is narrower, and the jaw and the arms stay" {
 }
 
 test "a corrected face stays alike on both sides, its eyes move whole, and what is far off stays" {
-    var points = [_]V{ .{ 0.03, 0.01, 0.01 }, .{ -0.03, 0.01, 0.01 }, .{ 0, -0.03, 0.045 }, .{ 0.018, -0.045, 0.02 }, .{ -0.018, -0.045, 0.02 }, .{ 0.07, -0.02, -0.1 } };
+    var points = [_]V{ .{ 0.03, 0.01, 0.01 }, .{ -0.03, 0.01, 0.01 }, .{ 0, -0.03, 0.045 }, .{ 0.018, -0.045, 0.02 }, .{ -0.018, -0.045, 0.02 }, .{ 0.07, -0.02, -0.1 }, .{ 0.094, -0.02, -0.1 }, .{ 0.05, -0.08, -0.06 } };
     const was = points;
     var b: Body = .{ .points = &points, .quads = &.{}, .uvs = &.{}, .regions = &.{}, .eyes = undefined };
     for (&b.eyes, [_]f32{ 0.03, -0.03 }) |*e, x| e.* = .{ .middle = .{ x, 0, 0 }, .outside = @splat(0.012), .iris = 0.006 };
-    correct(&b, 0.002);
+    correct(&b, 0.002, 0.1);
     try std.testing.expectApproxEqAbs(0.031, points[0][0], 1e-6);
     try std.testing.expectApproxEqAbs(0.031, b.eyes[0].middle[0], 1e-6);
     try std.testing.expect(points[1][0] == -points[0][0] and points[4][0] == -points[3][0]);
     try std.testing.expect(points[2][2] > was[2][2] + 0.0029 and points[2][0] == 0 and points[3][0] < was[3][0]);
     try std.testing.expectEqual(was[5], points[5]);
+    // An ear comes nearer, and keeps where it grows on.
+    try std.testing.expectApproxEqAbs(0.088, points[6][0], 1e-6);
+    try std.testing.expectApproxEqAbs(0.045, points[7][0], 1e-6);
 }
 
 /// About its middle, looking along z: how far its outside is from there at angles of 0 to 90 degrees from that way.

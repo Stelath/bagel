@@ -58,8 +58,9 @@ void cs_shape(uint3 id : SV_DispatchThreadID) {
     far = max(far, min(before, 1.10 * eye.w));
     float slides = 1 - smoothstep(1.15, 1.4, before / eye.w);
     float3 way = at - eye.xyz;
-    // The cornea stands out under a shut one.
-    far += 0.0012 * smoothstep(0.003, 0.008, distance(at, rest)) * exp(-dot(way.xy, way.xy) / 3e-5);
+    // The cornea stands out under a shut one, and looks a little down there. The red lining stays under the skin.
+    float2 off = way.xy + float2(0, 0.0015);
+    far += 0.0015 * smoothstep(1.10, 1.18, before / eye.w) * smoothstep(0.002, 0.006, distance(at, rest)) * exp(-dot(off, off) / 5e-5);
     float now = max(length(way), 1e-4);
     shaped[id.x] = float4(at + way * ((far - now) / now * slides), 0);
 }
@@ -101,9 +102,10 @@ void cs_move(uint3 id : SV_DispatchThreadID) {
     float3 now = shaped[which].xyz;
     float4 eye = nearer(p.rest);
     if (hair && distance(p.rest, eye.xyz) < 1.4 * eye.w) {
-        // Lashes go round the eye with the lid's edge, whose skin folds in under it.
-        a = p.rest - eye.xyz;
-        a_now = now - eye.xyz;
+        // Lashes go round the eye with the lid's edge, whose skin folds in under it, and as it tips over they point down.
+        a = normalize(p.rest - eye.xyz);
+        a_now = normalize(now - eye.xyz);
+        a_now += 0.35 * (a_now - a);
         c = cross(a, float3(1, 0, 0));
         c_now = cross(a_now, float3(1, 0, 0));
     }

@@ -43,9 +43,12 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
     float3 n = v.normal;
     n = float3(dot(cross(y.xyz, z.xyz), n), dot(cross(z.xyz, x.xyz), n), dot(cross(x.xyz, y.xyz), n));
     float area = sqrt(max(dot(n, n), 1e-12));
+    // Skin that lies flatter than at rest is a lid that shuts (rig.slang): its fold is drawn open, wherever it went.
+    float thick = dot(float3(dot(x.xyz, v.normal), dot(y.xyz, v.normal), dot(z.xyz, v.normal)), n) / area;
+    float much = lerp(log2(area), max(log2(area), 0.7), smoothstep(0.6, 0.3, thick));
     v.normal = n / area;
     float3 back = bent.fresh != 0 ? float3(0) : vertices[bent.first + id.x].position - v.position;
     v.pivot.z = asfloat(f32tof16(back.x) | f32tof16(back.y) << 16);
-    v.pivot.w = asfloat(f32tof16(back.z) | f32tof16(log2(area)) << 16);
+    v.pivot.w = asfloat(f32tof16(back.z) | f32tof16(much) << 16);
     vertices[bent.first + id.x] = v;
 }

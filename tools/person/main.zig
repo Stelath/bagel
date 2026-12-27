@@ -41,7 +41,7 @@ pub fn main(init: std.process.Init) !void {
     // Real faces' sides differ by 0.7 mm, and the model's by 0.3.
     var body = try person.model.shape(gpa, whole, try .read(gpa, io, from, "gnm-v4/gnm_head.npz"), numbers, if (look.face == null) 2.2 else 1, frame, look.eyes.open);
 
-    if (look.face == null) person.model.correct(&body, 0.001 + look.eyes.apart);
+    if (look.face == null) person.model.correct(&body, 0.001 + look.eyes.apart, std.math.clamp(0.04 - 0.07 * frame.flesh[0], -0.12, 0.12));
     person.model.slender(&body, std.math.lerp(0.28, 0.05, look.sex));
 
     // They stand on 0.
@@ -122,7 +122,7 @@ pub fn main(init: std.process.Init) !void {
             // Pale, and as wet as the eye.
             try person.eye.corner(&mesh, "eyes", inmost + V{ -0.0010 * side, -0.0006, 0.0002 }, .{ 0.5 - side * 0.42, 0.5 });
             for (mesh.positions.items[from_lids..], mesh.follows.items[from_lids..]) |p, *f| {
-                grower.on(p);
+                grower.onLid(p, along_lids[which]);
                 f.* = mesh.follow.?;
             }
         }
@@ -133,7 +133,7 @@ pub fn main(init: std.process.Init) !void {
             try person.tresses.grow(grower, net);
         }
         face.hairs = try grower.cover();
-        for (rims, body.eyes) |rim, e| try grower.lashes(e, rim);
+        for (along_lids, body.eyes) |rim, e| try grower.lashes(e, rim);
         teeth = try (try teeth.finer(gpa)).finer(gpa);
         try teeth.findNormals(gpa);
         try person.folds.open(gpa, &teeth, body.eyes);
@@ -190,7 +190,7 @@ pub fn main(init: std.process.Init) !void {
     const Painter = person.skin.Painter;
     try write(gpa, io, to, "face", try person.surface.paint(gpa, face, if (look.shows == .body) 8 else texels, Painter{ .look = look, .limbs = limbs, .head = true }), skin);
     try write(gpa, io, to, "body", try person.surface.paint(gpa, rest, if (look.shows == .head) 8 else if (limbs.sleeves != null) texels else texels / 2, Painter{ .look = look, .limbs = limbs, .head = false }), skin);
-    try write(gpa, io, to, "eyes", try person.eye.paint(gpa, body.eyes[0], rims[0], look, 1024), .{ .coat = 0.6, .coat_roughness = 0.04 });
+    try write(gpa, io, to, "eyes", try person.eye.paint(gpa, body.eyes[0], rims[0], look, 1024), .{ .coat = 1, .coat_roughness = 0.04 });
     if (look.shows != .body) try write(gpa, io, to, "teeth", try person.surface.paint(gpa, teeth, 1024, person.mouth.Painter.of(teeth, look)), .{ .skin = .{ 0.3, 0.22, 0.15 }, .specular = 1 });
     const hairs = try person.hair.paint(gpa, look, 1024);
     try write(gpa, io, to, "hair", hairs, .{ .hair = 1, .specular = 0.6 });
@@ -198,7 +198,7 @@ pub fn main(init: std.process.Init) !void {
     try write(gpa, io, to, "brows", hairs, .{ .hair = 0.5, .specular = 0.6 });
 }
 
-const skin: baked.Finish = .{ .skin = .{ 0.5, 0.175, 0.09 }, .skin_depth = 0.05, .specular = 0.8 };
+const skin: baked.Finish = .{ .skin = .{ 0.5, 0.175, 0.09 }, .skin_depth = 0.05 };
 
 fn onHead(_: void, s: Surface, i: usize) bool {
     for (s.uvs[i]) |uv| if (uv[0] > 0.4985 or uv[1] > 0.4985) return false;

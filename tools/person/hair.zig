@@ -93,6 +93,16 @@ pub const Grower = struct {
         };
     }
 
+    /// Has them go with the point of a lid's edge `rim` nearest to `p`: the skin of a low fold may lie nearer still.
+    pub fn onLid(g: Grower, p: V, rim: []const u32) void {
+        if (g.s.follows.len == 0) return;
+        var best = rim[0];
+        for (rim) |i| {
+            if (vec.length(g.s.points[i] - p) < vec.length(g.s.points[best] - p)) best = i;
+        }
+        g.mesh.follow = g.s.follows[best];
+    }
+
     /// What sets a long hair apart: how pale it is among its kind, 0 to 1, and the point of the net that its end goes with.
     pub const Long = struct { tone: f32, low: u16 };
 
@@ -100,11 +110,11 @@ pub const Grower = struct {
     pub fn ribbon(g: Grower, kind: Kind, points: []const V, wide: f32, face: V, tip: f32, long: ?Long) !void {
         const m = g.mesh;
         const first: u32 = @intCast(m.positions.items.len);
-        g.on(points[0]);
+        if (kind != .lash) g.on(points[0]);
         // Whatever grows apart is painted on the skin too, and left out from afar.
         const part = if (kind == .head) "hair" else "brows";
         const from, const to = columns.get(kind);
-        const column = std.math.lerp(from, to - 0.004, if (long) |l| l.tone else g.luck.float(f32));
+        const column = std.math.lerp(from, to - 0.004, if (long) |l| l.tone else 0.2 + 0.6 * g.luck.float(f32));
         const root = m.follow;
         var went: f32 = 0;
         const turn = (g.luck.float(f32) - 0.5) * 1.8;
@@ -334,11 +344,12 @@ pub const Grower = struct {
         try g.ribbon(.face, &points, wide, x.n, 0.1, null);
     }
 
-    /// Along the lids' rims, `rim` being one eye's in order round it.
-    pub fn lashes(g: Grower, e: model.Eye, rim: []const V) !void {
-        var left: V = rim[0];
-        var right: V = rim[0];
-        for (rim) |p| {
+    /// Along the lids' rims, `rim` being one eye's points of the skin in order round it.
+    pub fn lashes(g: Grower, e: model.Eye, rim: []const u32) !void {
+        var left: V = g.s.points[rim[0]];
+        var right: V = left;
+        for (rim) |i| {
+            const p = g.s.points[i];
             if (p[0] < left[0]) left = p;
             if (p[0] > right[0]) right = p;
         }
@@ -347,7 +358,7 @@ pub const Grower = struct {
             for (0..row.n) |_| {
                 const f = g.luck.float(f32) * @as(f32, @floatFromInt(rim.len));
                 const i: usize = @min(@as(usize, @intFromFloat(f)), rim.len - 1);
-                const root = vec.mix(rim[i], rim[(i + 1) % rim.len], f - @floor(f));
+                const root = vec.mix(g.s.points[rim[i]], g.s.points[rim[(i + 1) % rim.len]], f - @floor(f));
                 const along = (root[0] - left[0]) / (right[0] - left[0]);
                 const middle = std.math.lerp(left[1], right[1], along);
                 const outward = if (outer > 0) along else 1 - along;
@@ -368,7 +379,8 @@ pub const Grower = struct {
                     const t = @as(f32, @floatFromInt(k)) / (points.len - 1);
                     p.* = from + V{ 0.8 * pulled * t, 0, 0 } + V{ fan * t * 0.75, row.up * (-0.30 * t + (0.88 + lift) * t * t), 1.05 * t - 0.45 * t * t } * splat(long);
                 }
-                try g.ribbon(.lash, &points, if (young < 1) 0.00034 else 0.00021, .{ 0, row.up, 0.4 }, 0.25, null);
+                g.onLid(root, rim);
+                try g.ribbon(.lash, &points, if (young < 1) 0.00036 else 0.00026, .{ 0, row.up, 0.4 }, 0.25, null);
             }
         }
     }
@@ -429,7 +441,7 @@ pub fn paint(gpa: std.mem.Allocator, look: Look, side: u32) !surface.Images {
             // No two are alike, and the sun has bleached some.
             const head = columns.get(.head);
             // A pale blond's brows and lashes are brown.
-            h.melanin = if (at < columns.get(.face)[1]) @max(2.4 * h.melanin, 1.1) * @exp(0.4 * luck.floatNorm(f32)) else if (at < columns.get(.down)[0]) @max(3 * h.melanin, 5) else if (at < columns.get(.down)[1]) h.melanin * 0.25 * @exp(0.5 * luck.floatNorm(f32)) else h.melanin * @exp(1.2 * (0.45 - (at - head[0]) / (head[1] - head[0])) + 0.12 * luck.floatNorm(f32));
+            h.melanin = if (at < columns.get(.face)[1]) @max(3.2 * h.melanin, 1.6) * @exp(0.4 * luck.floatNorm(f32)) else if (at < columns.get(.down)[0]) @max(3 * h.melanin, 5) else if (at < columns.get(.down)[1]) (h.melanin * 0.25 + 0.2) * @exp(0.5 * luck.floatNorm(f32)) else h.melanin * @exp(2.0 * (0.5 - (at - head[0]) / (head[1] - head[0])) + 0.12 * luck.floatNorm(f32));
             shade = h;
             // Down is too fine to glint.
             sleek = if (at >= columns.get(.down)[0] and at < columns.get(.down)[1]) 0.8 else 0.24 + 0.14 * luck.float(f32);

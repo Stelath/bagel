@@ -88,6 +88,8 @@ pub const Look = struct {
         parting: f32 = 0.006,
         wave: f32 = 0.4,
         roots: f32 = 0,
+        /// The share of what grows before the ears that is laid behind them.
+        tucked: f32 = 0,
         /// How thick the brows are, 1 as usual.
         brows: f32 = 1,
         /// How much of a beard shows on the shaved face, 0 to 1.
@@ -109,7 +111,7 @@ pub const Look = struct {
 
     pub fn valid(l: Look) bool {
         const a = l.ancestry;
-        return l.age >= 18 and l.age <= 100 and (l.tall orelse 1.7) >= 1.4 and (l.tall orelse 1.7) <= 2.1 and @abs(l.heavy orelse 0) <= 3 and l.sex >= 0 and l.sex <= 1 and a.middle_eastern + a.asian + a.white + a.black > 0 and l.hair.length >= 0 and l.hair.length <= 0.7 and @abs(l.hair.parting) <= 0.04 and l.hair.wave >= 0 and l.hair.roots >= 0 and l.hair.brows >= 0 and l.hair.down >= 0 and @abs(l.eyes.apart) <= 0.006 and
+        return l.age >= 18 and l.age <= 100 and (l.tall orelse 1.7) >= 1.4 and (l.tall orelse 1.7) <= 2.1 and @abs(l.heavy orelse 0) <= 3 and l.sex >= 0 and l.sex <= 1 and a.middle_eastern + a.asian + a.white + a.black > 0 and l.hair.length >= 0 and l.hair.length <= 0.7 and @abs(l.hair.parting) <= 0.04 and l.hair.wave >= 0 and l.hair.tucked >= 0 and l.hair.tucked <= 1 and l.hair.roots >= 0 and l.hair.brows >= 0 and l.hair.down >= 0 and @abs(l.eyes.apart) <= 0.006 and
             for ([_]?wear.Garment{ l.wears.jacket, l.wears.trousers, l.wears.gloves, l.wears.shoes, l.wears.cap, l.wears.gaiter }) |g| {
                 if (g != null and !(g.?.tile > 0 and g.?.loose >= 0 and g.?.loose <= 2)) break false;
             } else true;

@@ -98,7 +98,7 @@ pub fn tears(gpa: std.mem.Allocator, m: anytype, material: []const u8, rim_of_li
     }
     const at = try gpa.alloc(V, n);
     for (at, 0..) |*p, i| {
-        p.* = V{ 0, 0, 0.0001 };
+        p.* = V{ 0, 0, 0.0002 };
         for (0..5) |k| p.* += rim_of_lids[(i + n + k - 2) % n] * splat(0.2);
     }
     var before: ?u32 = null;
@@ -113,7 +113,7 @@ pub fn tears(gpa: std.mem.Allocator, m: anytype, material: []const u8, rim_of_li
         const way = vec.unit(at[(i + 1) % n] - at[(i + n - 1) % n]);
         const out = vec.unit(vec.cross(way, V{ 0, 1, 0 }));
         const up = vec.cross(out, way);
-        const thick = 0.00022 * smooth(0.0006, 0.0018, below);
+        const thick = 0.00030 * smooth(0.0006, 0.0018, below);
         const first: u32 = @intCast(m.positions.items.len);
         for (0..sides + 1) |k| {
             const a = @as(f32, @floatFromInt(k % sides)) / sides * std.math.tau;
