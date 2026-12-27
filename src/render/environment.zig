@@ -15,6 +15,9 @@ pub const Atmosphere = struct {
     top_radius: f32 = 6_460_000,
     rayleigh_scattering: Vec3 = .{ 5.802e-6, 13.558e-6, 33.1e-6 },
     rayleigh_scale_height: f32 = 8_000,
+    /// The air thins out as exp(-(height / scale height) ^ this): 1 for air of one temperature. Real air, colder higher up,
+    /// thins faster than that, which narrows the edge seen from space.
+    rayleigh_falloff: f32 = 1,
     mie_scattering: f32 = 3.996e-6,
     mie_absorption: f32 = 4.4e-6,
     mie_scale_height: f32 = 1_200,
@@ -25,29 +28,32 @@ pub const Atmosphere = struct {
     ozone_center: f32 = 25_000,
     ozone_half_width: f32 = 15_000,
     /// The haze of fine drops between the weather and the ozone, thin and as good as clear: what it scatters per metre in its
-    /// middle, 1e-7 in quiet years and 1e-6 after an eruption. From the ground it whitens dusk; from space it is the sharp
-    /// white rim under the blue. A tent as well.
+    /// middle, 4.5e-7 in the quietest years, 1e-6 in most and 1.6e-5 after a great eruption. From the ground it whitens dusk;
+    /// from space it is the sharp white rim under the blue. A bell, `high_haze_depth` its standard deviation.
     high_haze: f32 = 0,
-    high_haze_height: f32 = 19_000,
+    high_haze_height: f32 = 20_000,
 
-    const high_haze_depth = 6_000;
+    const high_haze_depth = 4_000;
 
     /// The air as an eye or a camera sees the whole spectrum through it. The usual numbers above are those of three single
     /// wavelengths: they let through twice the red of a low sun, and from space the air's edge is mauve where it should be blue.
-    /// Fitted to a sum over the spectrum with the measured density: the sun from level to 60 degrees up, the edge up to 60 km.
+    /// Fitted to 38 wavelengths and the mean density measured up to 60 km: low suns, the edge from orbit, the haze looked down
+    /// through and the day's sky from the ground all come within 1% of the spectrum's, in clear and in hazy air.
     pub const measured: Atmosphere = .{
-        .rayleigh_scattering = .{ 8.22e-6, 16.68e-6, 39.81e-6 },
-        .rayleigh_scale_height = 6_950,
-        .ozone_absorption = .{ 2.61e-6, 1.79e-6, 0.09e-6 },
+        .rayleigh_scattering = .{ 5.83e-6, 12.08e-6, 27.82e-6 },
+        .rayleigh_scale_height = 8_983,
+        .rayleigh_falloff = 1.1636,
+        .ozone_absorption = .{ 2.62e-6, 1.63e-6, 0 },
     };
 
     /// What the air removes from a ray per metre at `height` above the ground.
     pub fn extinction(a: Atmosphere, height: f32) Vec3 {
-        const rayleigh = @exp(-height / a.rayleigh_scale_height);
+        const rayleigh = @exp(-std.math.pow(f32, @max(height, 0) / a.rayleigh_scale_height, a.rayleigh_falloff));
         const mie = @exp(-height / a.mie_scale_height);
         const ozone = @max(0, 1 - @abs(height - a.ozone_center) / a.ozone_half_width);
+        const high = (height - a.high_haze_height) / high_haze_depth;
         return a.rayleigh_scattering * splat(rayleigh) +
-            splat((a.mie_scattering + a.mie_absorption) * mie + a.high_haze * @max(0, 1 - @abs(height - a.high_haze_height) / high_haze_depth)) +
+            splat((a.mie_scattering + a.mie_absorption) * mie + a.high_haze * @exp(-0.5 * high * high)) +
             a.ozone_absorption * splat(ozone);
     }
 
@@ -603,12 +609,15 @@ test "the sun at noon, sunrise and midnight" {
 }
 
 test "transmittance straight up matches the closed form" {
-    const a: Atmosphere = .{ .high_haze = 1e-6 };
-    // Each density integrates in closed form over height: scale height, or the tent's area.
-    const depth = a.rayleigh_scattering * splat(a.rayleigh_scale_height) +
-        splat((a.mie_scattering + a.mie_absorption) * a.mie_scale_height + a.high_haze * Atmosphere.high_haze_depth) +
-        a.ozone_absorption * splat(a.ozone_half_width);
-    try expectNear(@exp(-depth), a.transmittance(0, 1), 0.003);
+    for ([_]Atmosphere{ .{}, .measured }) |air| {
+        var a = air;
+        a.high_haze = 1e-6;
+        // Each density integrates in closed form over height: scale height, the tent's or the bell's area.
+        const depth = a.rayleigh_scattering * splat(a.rayleigh_scale_height * std.math.gamma(f32, 1 + 1 / a.rayleigh_falloff)) +
+            splat((a.mie_scattering + a.mie_absorption) * a.mie_scale_height + a.high_haze * Atmosphere.high_haze_depth * @sqrt(2 * std.math.pi)) +
+            a.ozone_absorption * splat(a.ozone_half_width);
+        try expectNear(@exp(-depth), a.transmittance(0, 1), 0.003);
+    }
     // Near white, slightly warm.
     try expectNear(.{ 0.936, 0.863, 0.759 }, (Atmosphere{}).transmittance(0, 1), 0.005);
 }

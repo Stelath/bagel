@@ -38,6 +38,7 @@ const transmittance_size = .{ 256, 64 };
 const multiscattering_size = 32;
 const sky_view_size = .{ 192, 108 };
 const irradiance_size = 32;
+const dome_size = 32;
 /// The haze's layers side by side, not a texture array: one pass draws them all, where a pass per layer took
 /// 1.2 ms on Metal in pass overheads alone and ran the layers one after another.
 const haze_atlas = .{ 256, 128 };
@@ -69,8 +70,9 @@ pub const Sky = struct {
     shadows: shadow.Maps,
     /// Drawn by the renderer's `gi.Clipmap`.
     gi: gi.Light,
-    /// With `bagel.planet`.
+    /// With `bagel.planet`, and the table of the whole sky's light on level ground, which only it reads.
     planet: ?planets.Planet = null,
+    dome: ?struct { texture: gpu.Texture, pipeline: gpu.RenderPipeline, group: gpu.BindGroup } = null,
     pipelines: [4]gpu.RenderPipeline,
     /// The sky pass's variant under cloud (shaders/skylight.slang built with WEATHER).
     skylight_weather: gpu.RenderPipeline,
@@ -132,7 +134,11 @@ pub const Sky = struct {
             g.* = try d.createBindGroup(p, if (i == 3) &.{ .{ .buffer = self.air }, .{ .texture = self.sky_view }, .{ .sampler = self.sampler } } else tables[0..count]);
         }
         self.groups[4] = try d.createBindGroup(self.haze_pipeline, &tables);
-        if (round) self.planet = try .init(d, .{ self.transmittance, self.multiscattering });
+        if (round) {
+            const pipeline = try d.createRenderPipeline(.{ .module = module, .vertex_entry = "vs_main", .fragment_entry = "fs_dome", .color_format = .rgba16_float, .cull_mode = .none, .bindings = &all });
+            self.dome = .{ .texture = try d.createTexture(.{ .width = dome_size, .height = dome_size, .format = .rgba16_float, .usage = target }), .pipeline = pipeline, .group = try d.createBindGroup(pipeline, &tables) };
+            self.planet = try .init(d, .{ self.transmittance, self.multiscattering, self.dome.?.texture });
+        }
         // The cloud map below the tables, which the passes then draw over, each keeping what it does not draw.
         // shortcut: the page allocator, since a renderer is made without one; pass the engine's when it is.
         const allocator = std.heap.page_allocator;
@@ -221,7 +227,7 @@ pub const Sky = struct {
         const km = splat(1000);
         const base = held.cloudBase();
         const air: shared.Air = .{
-            .rayleigh_scattering = vec4(a.rayleigh_scattering * km),
+            .rayleigh_scattering = vec4(a.rayleigh_scattering * km)[0..3].* ++ .{a.rayleigh_falloff},
             .ozone_absorption = vec4(a.ozone_absorption * km),
             .ground_albedo = vec4(e.ground_albedo),
             .sun_direction = vec4(sun),
@@ -249,6 +255,7 @@ pub const Sky = struct {
         if (air_changed) {
             draw(frame, self.transmittance, self.pipelines[0], self.groups[0]);
             draw(frame, self.multiscattering, self.pipelines[1], self.groups[1]);
+            if (self.dome) |x| draw(frame, x.texture, x.pipeline, x.group);
         }
         if (sky_changed) draw(frame, self.sky_view, self.pipelines[2], self.groups[2]);
         if (clouds_changed) draw(frame, self.tables, if (self.weather) self.skylight_weather else self.pipelines[3], self.groups[3]);
@@ -274,6 +281,6 @@ fn vec4(v: math.Vec3) [4]f32 {
 }
 
 test "shaders repeat these constants" {
-    try shared.expectMirrored("air.slang", .{ .{ "TRANSMITTANCE_SIZE", @as([2]u32, transmittance_size) }, .{ "MULTISCATTERING_SIZE", multiscattering_size }, .{ "SKY_VIEW_SIZE", @as([2]u32, sky_view_size) }, .{ "IRRADIANCE_SIZE", irradiance_size }, .{ "CLOUD_TEXELS", clouds.texels } });
+    try shared.expectMirrored("air.slang", .{ .{ "TRANSMITTANCE_SIZE", @as([2]u32, transmittance_size) }, .{ "MULTISCATTERING_SIZE", multiscattering_size }, .{ "SKY_VIEW_SIZE", @as([2]u32, sky_view_size) }, .{ "IRRADIANCE_SIZE", irradiance_size }, .{ "DOME_SIZE", dome_size }, .{ "CLOUD_TEXELS", clouds.texels } });
     try shared.expectMirrored("sky.slang", .{ .{ "CLOUD_TILE", clouds.tile }, .{ "CLOUD_EDGE", environment.Weather.cloud_edge }, .{ "BILLOWS", clouds.billow_side }, .{ "BILLOW_SLICES", clouds.billow_slices } });
 }

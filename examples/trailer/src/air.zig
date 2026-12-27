@@ -80,20 +80,22 @@ fn about(spin: V, t: f32) math.Quat {
 /// 165 km up, looking out head down past the hull, the sun low beyond the edge.
 pub fn orbit(s: *Stage) !void {
     s.turns = &.{};
-    s.keys = &.{.{ .pitch = -24.43, .roll = 156.5 }};
+    s.keys = &.{.{ .pitch = -24.33, .roll = 156.5 }};
     s.sun(18, 1, .clear);
-    s.environment.exposure = 13.1;
-    // Sea haze, and the high haze that an eruption leaves for some years.
+    s.environment.exposure = 13.2;
+    // Sea haze, and the high haze of a quiet year.
     const air = &s.environment.atmosphere;
     air.* = .measured;
-    air.mie_scattering = 5e-5;
-    air.mie_absorption = 2e-6;
-    air.high_haze = 1e-6;
-    // A print that burns the edge of the world out to white, its shadows teal and its colours half gone.
+    air.mie_scattering = 7e-5;
+    air.mie_absorption = 1.4e-6;
+    air.mie_scale_height = 1_000;
+    air.mie_anisotropy = 0.75;
+    air.high_haze = 6e-7;
+    // A print near neutral, its shadows lifted to teal as through a pane.
     s.environment.tone_curve = .aces;
-    s.environment.grade = .{ .white = .{ 1.32, 1, 1.11 }, .slope = splat(1.05), .offset = .{ -0.097, 0.065, 0.078 }, .power = splat(1.09), .saturation = 0.55 };
+    s.environment.grade = .{ .white = .{ 0.97, 1, 1.08 }, .slope = splat(0.98), .offset = .{ 0.069, 0.12, 0.12 }, .power = splat(1.19), .saturation = 0.84 };
     s.environment.lens.glare = 0;
-    s.environment.lens.vignette = 0.5;
+    s.environment.lens.vignette = 0.65;
     s.environment.ground_albedo = .{ 0.2, 0.24, 0.3 };
     s.environment.planet = .{
         .altitude = 165_000,

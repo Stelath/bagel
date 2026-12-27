@@ -23,6 +23,7 @@ struct World {
 ConstantBuffer<World> world;
 Texture2D<float4> air_through; // atmosphere.slang's transmittance
 Texture2D<float4> air_again; // and its multiple scattering
+Texture2D<float4> air_dome; // and the whole sky's light on level ground
 Texture3D<float4> volume; // planetnoise.slang
 SamplerState volume_sampler; // linear, repeating
 
@@ -88,9 +89,9 @@ float cloudsTo(float3 p, float3 sun, uint steps, float first) {
     return depth * world.clouds.w;
 }
 
-/// The air's light along `length` km from `from`, into `seen` behind what it holds already.
-void through(inout Scattering seen, Air a, float3 from, float3 dir, float length, uint steps) {
-    Scattering s = integrate(a, air_through, air_again, sky_sampler, from, dir, length, steps, false, true, true, false);
+/// The air's light along `length` km from `from`, into `seen` behind what it holds already. `lit` as in `integrate`.
+void through(inout Scattering seen, Air a, float3 from, float3 dir, float length, uint steps, float lit = 1) {
+    Scattering s = integrate(a, air_through, air_again, sky_sampler, from, dir, length, steps, false, true, true, false, lit);
     seen.light += seen.transmittance * s.light;
     seen.transmittance *= s.transmittance;
 }
@@ -98,6 +99,12 @@ void through(inout Scattering seen, Air a, float3 from, float3 dir, float length
 float3 sunAt(Air a, float3 p) {
     float r = length(p);
     return transmittanceToSun(air_through, sky_sampler, a.ground_radius, a.top_radius, r, dot(p, a.sun_direction.xyz) / r);
+}
+
+/// The whole sky's light on level ground at `p`.
+float3 domeAt(Air a, float3 p) {
+    float r = length(p);
+    return air_dome.SampleLevel(sky_sampler, domeUv(a, r, dot(p, a.sun_direction.xyz) / r), 0).rgb;
 }
 
 /// The sky's light at `p` from along `dir`, up.
@@ -148,7 +155,7 @@ float3 seaAt(Air a, float3 p, float3 dir, float dither) {
     float3 open = skyFrom(a, p, mirror);
     float glance = 0.02 + 0.98 * pow(1 - max(cos_v, 0.25 * sqrt(world.sea.w) + cos_v), 5);
     light += open * glance;
-    light += world.sea.rgb / PI * (sun * shade * saturate(dot(n, s)) + PI * skyFrom(a, p, n)) * (1 - glance);
+    light += world.sea.rgb / PI * (sun * shade * saturate(dot(n, s)) + domeAt(a, p)) * (1 - glance);
     return light;
 }
 
@@ -200,7 +207,7 @@ void iceAt(inout Scattering seen, Air a, Sightline l, float t) {
     float3 q = drawnOut(p, 0.85);
     float much = 0.5 * billowed(q, 700).a + 0.3 * billowed(q.yzx, 170).b + 0.2 * billowed(q.zxy, 45).a - 0.75 + 0.45 * world.cirrus.y;
     float hides = 1 - exp(-world.cirrus.x * saturate(much * 4) / max(abs(dot(normalize(p), l.dir)), 0.05));
-    seen.light += seen.transmittance * hides * sunAt(a, p) * cloudPhase(dot(l.dir, l.sun), 0.5);
+    seen.light += seen.transmittance * hides * (sunAt(a, p) * cloudPhase(dot(l.dir, l.sun), 0.5) + domeAt(a, p) / (2 * PI));
     seen.transmittance *= 1 - hides;
 }
 
@@ -225,8 +232,6 @@ struct WholePlanet : ISky {
             }
             through(seen, a, l.at(t), l.dir, before - t, 24);
             if (shell.y > shell.x) {
-                float3 overhead = normalize(l.at(shell.x));
-                float3 open = PI * skyFrom(a, l.at(shell.x), overhead) * 0.8;
                 float towards = dot(l.dir, l.sun);
                 uint steps = uint(clamp((shell.y - shell.x) / max(0.12, shell.x * world.cirrus.w * 0.9), 24, 320));
                 float dt = (shell.y - shell.x) / steps;
@@ -243,7 +248,7 @@ struct WholePlanet : ISky {
                             if (extinction <= 0) continue;
                             float tau = cloudsTo(p, l.sun, 11, 0.04);
                             float deep = saturate((height - world.clouds.y) / world.clouds.z);
-                            float3 light = sunAt(a, p) * cloudPhase(towards, tau) + open / (4 * PI) * (0.4 + 1.2 * deep);
+                            float3 light = sunAt(a, p) * cloudPhase(towards, tau) + domeAt(a, p) / PI * 0.85 * (0.45 + 0.55 * deep);
                             float keeps = exp(-extinction * dt / 8);
                             seen.light += seen.transmittance * light * (1 - keeps);
                             seen.transmittance *= keeps;
@@ -253,10 +258,8 @@ struct WholePlanet : ISky {
                     if ((i & 7) == 7 || i + 1 == steps) {
                         uint done = (i & 7) + 1;
                         float3 from = l.at(shell.x + (i + 1 - done) * dt);
-                        float3 light = seen.light;
-                        through(seen, a, from, l.dir, done * dt, 1);
                         // The clouds' shadows hang in the haze as well.
-                        seen.light = lerp(light, seen.light, 0.25 + 0.75 * exp(-cloudsTo(from + 0.5 * done * dt * l.dir, l.sun, 7, 0.7)));
+                        through(seen, a, from, l.dir, done * dt, 1, exp(-cloudsTo(from + 0.5 * done * dt * l.dir, l.sun, 7, 0.7)));
                     }
                 }
                 if (!l.lands) through(seen, a, l.at(shell.y), l.dir, l.air.y - shell.y, 16);

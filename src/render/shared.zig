@@ -354,6 +354,7 @@ pub const Sky = extern struct {
 
 /// What the passes building the sky's tables get (shaders/air.slang): the atmosphere in km and per km.
 pub const Air = extern struct {
+    /// a: `Atmosphere.rayleigh_falloff`.
     rayleigh_scattering: [4]f32,
     ozone_absorption: [4]f32,
     ground_albedo: [4]f32,

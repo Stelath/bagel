@@ -9,7 +9,7 @@ const shared = @import("shared.zig");
 const environment = @import("environment.zig");
 const flow = @import("flow.zig");
 
-pub const bindings = [_]gpu.Binding{ .uniform, .texture, .texture, .texture, .sampler };
+pub const bindings = [_]gpu.Binding{ .uniform, .texture, .texture, .texture, .texture, .sampler };
 
 /// As in shaders/planetnoise.slang.
 const side = 128;
@@ -32,14 +32,14 @@ pub const Planet = struct {
     fill: gpu.ComputePipeline,
     group: gpu.BindGroup,
     /// The tables of the air, which are the sky's.
-    tables: [2]gpu.Texture,
+    tables: [3]gpu.Texture,
     filled: bool = false,
     /// Last frame's turn and km from the middle to the eye.
     last: ?Place = null,
     /// How it moved since then, for what is kept from frame to frame: `shared.Taa.ball_turn` and `ball`.
     motion: [2][4]f32 = @splat(@splat(0)),
 
-    pub fn init(d: *gpu.Device, tables: [2]gpu.Texture) !Planet {
+    pub fn init(d: *gpu.Device, tables: [3]gpu.Texture) !Planet {
         const volume = try d.createTexture(.{ .width = side, .height = side, .layers = side, .dimension = .@"3d", .format = .rgba16_float, .usage = .{ .storage = true, .sampled = true } });
         const fill = try flow.compute(d, @embedFile("shaders/planetnoise"), &.{.image}, &.{});
         return .{
@@ -53,7 +53,7 @@ pub const Planet = struct {
     }
 
     pub fn resources(self: *const Planet) [bindings.len]gpu.Resource {
-        return .{ .{ .buffer = self.uniform }, .{ .texture = self.tables[0] }, .{ .texture = self.tables[1] }, .{ .texture = self.volume }, .{ .sampler = self.sampler } };
+        return .{ .{ .buffer = self.uniform }, .{ .texture = self.tables[0] }, .{ .texture = self.tables[1] }, .{ .texture = self.tables[2] }, .{ .texture = self.volume }, .{ .sampler = self.sampler } };
     }
 
     /// For the frame whose eye stands `air.camera_radius` from the planet's middle and has `pixel` radians to a pixel.
