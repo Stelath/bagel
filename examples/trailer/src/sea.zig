@@ -46,13 +46,19 @@ const Ride = struct { frame: f32, at: V, yaw: f32, pitch: f32, roll: f32 };
 fn ride(s: *Stage, wave: bagel.WorldSea.Plunge, level: f32, path: []const Ride) !void {
     const go = wave.velocity();
     const keys = try s.a.alloc(@typeInfo(@TypeOf(s.keys)).pointer.child, path.len);
-    for (keys, path) |*k, p| {
+    const runs = try s.a.alloc(stage.Key, path.len);
+    for (keys, runs, path) |*k, *r, p| {
         const seconds = p.frame / film.rate;
-        k.* = .{ .frame = p.frame, .at = p.at + V{ wave.at[0] + go[0] * seconds, level, wave.at[1] + go[1] * seconds }, .yaw = p.yaw, .pitch = p.pitch, .roll = p.roll };
+        // He goes along at one speed; where he falls back in the tube or comes nearer its wall it is the breaking that runs ahead.
+        k.* = .{ .frame = p.frame, .at = V{ path[0].at[0] + wave.at[0] + go[0] * seconds, p.at[1] + level, path[0].at[2] + wave.at[1] + go[1] * seconds }, .yaw = p.yaw, .pitch = p.pitch, .roll = p.roll };
+        r.* = .{ .frame = p.frame, .at = .{ wave.at[0] + path[0].at[0] - p.at[0], 0, wave.at[1] + path[0].at[2] - p.at[2] } };
     }
+    breaks = runs;
     s.keys = keys;
     s.turns = &.{};
 }
+/// Where the wave breaks, frame by frame, as `App.setBreak` takes it.
+var breaks: []const stage.Key = &.{};
 const film = @import("shots.zig");
 fn barrel(s: *Stage, bright: bool, wave: bagel.WorldSea.Plunge) void {
     s.environment.lens.droplets = 0.38;
@@ -62,30 +68,36 @@ fn barrel(s: *Stage, bright: bool, wave: bagel.WorldSea.Plunge) void {
     }
     s.sea = .{
         .level = -1.2,
-        .wind_speed = 5.5,
-        .fetch = 600,
+        .wind_speed = if (bright) 6 else 5.5,
+        .fetch = if (bright) 3000 else 600,
         .swell = 0,
         .plunge = wave,
-        .medium = if (bright) .{ .absorption = .{ 1.5, 0.2, 0.25 }, .scattering = .{ 0.08, 0.4, 0.42 } } else .{ .absorption = .{ 1.6, 0.54, 0.32 }, .scattering = .{ 0.02, 0.09, 0.14 } },
+        .medium = if (bright) .{ .absorption = .{ 1.7, 0.3, 0.38 }, .scattering = .{ 0.2, 0.9, 0.86 } } else .{ .absorption = .{ 1.6, 0.54, 0.32 }, .scattering = .{ 0.02, 0.09, 0.14 } },
     };
     held = &.{};
+    arm = null;
     s.move = struct {
         fn move(st: *Stage, t: f32) !void {
             // Wave and lens go together, also in the frames that a still settles over, in which only the clock would go on.
             st.app.environment.seconds = t / film.rate;
             if (st.app.bench_view != null) st.app.frame_seconds = 0;
+            const breaking = camera.eye(breaks, &.{}, t).at;
+            st.app.setBreak(.{ breaking[0], breaking[2] });
             const e = st.eye(t);
             for (held) |h| {
                 const k = camera.eye(h.keys, &.{}, t);
                 const turn = stage.times(e.turn, k.turn);
-                try st.put(h.part, .{ .position = e.at + math.rotate(e.turn, k.at) + math.rotate(turn, @as(V, h.on.position)), .scale = 1, .rotation = stage.times(turn, h.on.rotation) });
+                try st.put(h.part, .{ .position = e.at + @as(V, @splat(small)) * (math.rotate(e.turn, k.at) + math.rotate(turn, @as(V, h.on.position))), .scale = small, .rotation = stage.times(turn, h.on.rotation) });
             }
+            try reach(st, &bright_arm, t);
         }
     }.move;
 }
 
 /// What he sees of himself and his board: where each part is under the lens, frame by frame, x right, y up and -z ahead of it.
 const Held = struct { part: usize, keys: []const stage.Key, on: bagel.Instance = stage.place.still };
+/// As much smaller as nearer they look the same, and so lie on the water, which is but 0.7 metres under the lens.
+const small = 0.8;
 /// The shot's own.
 var held: []const Held = &.{};
 
@@ -111,7 +123,7 @@ fn decked(x: f32, t: f32, waxed: bool) f32 {
 fn board(s: *Stage, keys: []const stage.Key) !void {
     const long = 1.8;
     var body = s.shape();
-    try body.sheet(220, 700, {}, struct {
+    try body.sheet(72, 200, {}, struct {
         fn at(_: void, u: f32, v: f32) V {
             const t = long * std.math.pow(f32, std.math.clamp(v, 0, 1), 1.3);
             // The upper half of the way round is the deck.
@@ -123,8 +135,9 @@ fn board(s: *Stage, keys: []const stage.Key) !void {
             return .{ under, rises(t) - 0.03 * @min(1, halfWide(t) / 0.14) * @sin(std.math.pi * back), t };
         }
     }.at);
-    // shortcut: matt, as shapes made here have no finish; bake it for the shine of its varnish and wax.
-    const white = try s.add(.{ 0.62, 0.64, 0.63 }, body);
+    // shortcut: matt, as shapes made here have no finish; bake it for the shine of its varnish and wax. White, but in the green light of the
+    // tube: the wave does not light or shade what is in it yet.
+    const white = try s.add(.{ 0.27, 0.42, 0.4 }, body);
     var middle = s.shape();
     try middle.sheet(1, 200, {}, struct {
         fn at(_: void, u: f32, v: f32) V {
@@ -153,36 +166,64 @@ const bright_board = [_]stage.Key{
     .{ .frame = 55, .at = .{ 0.192, -0.278, -0.831 }, .yaw = 22.5, .pitch = 20.9, .roll = 3.9 },
     .{ .frame = 59, .at = .{ 0.161, -0.272, -0.847 }, .yaw = 15.9, .pitch = 24.6, .roll = -10.1 },
 };
-/// Likewise his left shoulder and the way that arm points.
-const bright_arm = [_]stage.Key{
-    .{ .frame = 5, .at = .{ -0.3, 0.05, 0.35 }, .yaw = -95, .pitch = 5, .roll = 80 },
-    .{ .frame = 10, .at = .{ -0.274, 0.0468, 0.262 }, .yaw = -16.8, .pitch = -5.1, .roll = 80.0 },
-    .{ .frame = 13, .at = .{ -0.366, 0.0325, 0.106 }, .yaw = 11.0, .pitch = -17.9, .roll = 91.4 },
-    .{ .frame = 16, .at = .{ -0.363, 0.0514, 0.0717 }, .yaw = 21.6, .pitch = -26.0, .roll = 103.3 },
-    .{ .frame = 19, .at = .{ -0.357, 0.0652, 0.0664 }, .yaw = 22.3, .pitch = -29.8, .roll = 105.2 },
-    .{ .frame = 23, .at = .{ -0.373, 0.0398, 0.071 }, .yaw = 13.4, .pitch = -27.8, .roll = 91.9 },
-    .{ .frame = 27, .at = .{ -0.358, 0.0308, 0.0848 }, .yaw = -0.8, .pitch = -24.7, .roll = 73.1 },
-    .{ .frame = 31, .at = .{ -0.334, 0.0855, 0.0803 }, .yaw = -15.8, .pitch = -9.4, .roll = 46.5 },
-    .{ .frame = 35, .at = .{ -0.294, 0.133, -0.0396 }, .yaw = -2.3, .pitch = -8.2, .roll = 26.5 },
-    .{ .frame = 39, .at = .{ -0.276, 0.147, -0.138 }, .yaw = 39.7, .pitch = -35.2, .roll = 18.7 },
-    .{ .frame = 43, .at = .{ -0.179, 0.193, -0.189 }, .yaw = 70.4, .pitch = -63.2, .roll = 34.3 },
-    .{ .frame = 47, .at = .{ -0.258, 0.198, -0.0335 }, .yaw = 41.3, .pitch = -60.0, .roll = 72.5 },
-    .{ .frame = 51, .at = .{ -0.35, 0.243, 0.024 }, .yaw = 22.2, .pitch = -46.3, .roll = 102.4 },
-    .{ .frame = 55, .at = .{ -0.356, 0.222, 0.101 }, .yaw = -7.7, .pitch = -22.8, .roll = 100.2 },
-    .{ .frame = 59, .at = .{ -0.32, 0.05, 0.04 }, .yaw = -81.6, .pitch = 15.9, .roll = 70.0 },
+/// Likewise his left shoulder, elbow, wrist and fingertips.
+const Reach = struct { frame: f32, at: [4]V };
+const bright_arm = [_]Reach{
+    .{ .frame = 2, .at = .{ .{ -0.200, 0.050, 0.100 }, .{ -0.380, 0.000, 0.300 }, .{ -0.550, 0.000, 0.500 }, .{ -0.650, 0.000, 0.620 } } },
+    .{ .frame = 7, .at = .{ .{ -0.196, 0.051, 0.088 }, .{ -0.400, 0.029, 0.267 }, .{ -0.562, 0.032, 0.258 }, .{ -0.635, 0.057, 0.242 } } },
+    .{ .frame = 10, .at = .{ .{ -0.131, 0.066, 0.088 }, .{ -0.405, 0.039, 0.069 }, .{ -0.389, -0.002, -0.195 }, .{ -0.433, -0.015, -0.352 } } },
+    .{ .frame = 13, .at = .{ .{ -0.138, 0.078, 0.111 }, .{ -0.308, -0.009, -0.088 }, .{ -0.255, -0.120, -0.325 }, .{ -0.231, -0.174, -0.479 } } },
+    .{ .frame = 16, .at = .{ .{ -0.174, 0.076, 0.112 }, .{ -0.219, -0.033, -0.138 }, .{ -0.208, -0.197, -0.350 }, .{ -0.132, -0.272, -0.475 } } },
+    .{ .frame = 19, .at = .{ .{ -0.192, 0.071, 0.107 }, .{ -0.201, -0.033, -0.148 }, .{ -0.206, -0.190, -0.365 }, .{ -0.151, -0.296, -0.479 } } },
+    .{ .frame = 22, .at = .{ .{ -0.188, 0.071, 0.097 }, .{ -0.234, -0.031, -0.155 }, .{ -0.252, -0.198, -0.365 }, .{ -0.205, -0.291, -0.492 } } },
+    .{ .frame = 25, .at = .{ .{ -0.178, 0.075, 0.076 }, .{ -0.268, -0.086, -0.128 }, .{ -0.312, -0.232, -0.347 }, .{ -0.253, -0.298, -0.486 } } },
+    .{ .frame = 28, .at = .{ .{ -0.181, 0.094, 0.107 }, .{ -0.265, -0.068, -0.099 }, .{ -0.378, -0.186, -0.310 }, .{ -0.359, -0.229, -0.468 } } },
+    .{ .frame = 31, .at = .{ .{ -0.168, 0.100, 0.171 }, .{ -0.251, 0.014, -0.076 }, .{ -0.402, 0.008, -0.297 }, .{ -0.452, -0.004, -0.454 } } },
+    .{ .frame = 34, .at = .{ .{ -0.191, 0.077, 0.159 }, .{ -0.186, 0.046, -0.115 }, .{ -0.278, 0.083, -0.364 }, .{ -0.326, 0.099, -0.521 } } },
+    .{ .frame = 37, .at = .{ .{ -0.205, 0.059, 0.106 }, .{ -0.100, 0.004, -0.143 }, .{ -0.115, -0.037, -0.406 }, .{ -0.095, -0.076, -0.565 } } },
+    .{ .frame = 40, .at = .{ .{ -0.202, 0.049, 0.073 }, .{ -0.065, -0.048, -0.146 }, .{ 0.052, -0.226, -0.307 }, .{ 0.146, -0.326, -0.399 } } },
+    .{ .frame = 43, .at = .{ .{ -0.193, 0.046, 0.062 }, .{ -0.043, -0.067, -0.141 }, .{ 0.044, -0.319, -0.172 }, .{ 0.140, -0.412, -0.268 } } },
+    .{ .frame = 46, .at = .{ .{ -0.204, 0.061, 0.095 }, .{ -0.118, -0.052, -0.141 }, .{ -0.095, -0.311, -0.205 }, .{ 0.034, -0.411, -0.233 } } },
+    .{ .frame = 49, .at = .{ .{ -0.198, 0.061, 0.118 }, .{ -0.205, 0.006, -0.152 }, .{ -0.214, -0.234, -0.270 }, .{ -0.087, -0.338, -0.294 } } },
+    .{ .frame = 52, .at = .{ .{ -0.177, 0.043, 0.110 }, .{ -0.265, 0.090, -0.147 }, .{ -0.301, -0.087, -0.346 }, .{ -0.224, -0.193, -0.445 } } },
+    .{ .frame = 55, .at = .{ .{ -0.143, 0.022, 0.098 }, .{ -0.302, 0.112, -0.109 }, .{ -0.392, 0.013, -0.340 }, .{ -0.354, -0.037, -0.493 } } },
+    .{ .frame = 58, .at = .{ .{ -0.119, 0.009, 0.087 }, .{ -0.369, 0.123, 0.064 }, .{ -0.567, 0.098, -0.113 }, .{ -0.588, 0.109, -0.275 } } },
+    .{ .frame = 61, .at = .{ .{ -0.197, 0.044, 0.085 }, .{ -0.414, 0.119, 0.238 }, .{ -0.666, 0.156, 0.153 }, .{ -0.759, 0.214, 0.030 } } },
 };
-
-/// The surfer whom tools/person makes, where the build has him: his feet on the board and his arm by its shoulder.
-fn wearer(s: *Stage, board_keys: []const stage.Key, arm_keys: []const stage.Key) !void {
-    // He looks along z, with x to his left.
-    const about = turned(180, 0, 0);
+/// The surfer whom tools/person makes, where the build has him: his feet on the board.
+fn stands(s: *Stage, board_keys: []const stage.Key) !void {
     const ankle = 0.86; // behind the nose
-    const shoulder: V = .{ 0.21, 1.10, -0.02 };
-    var all: std.ArrayList(Held) = .empty;
-    try all.appendSlice(s.a, held);
-    if (try s.model("surfer")) |him| try all.append(s.a, .{ .part = try s.addAt(him, stage.place.still), .keys = board_keys, .on = .{ .position = .{ 0, decked(0, ankle, false), ankle }, .scale = 1, .rotation = about } });
-    if (try s.model("surfer_arm")) |arm| try all.append(s.a, .{ .part = try s.addAt(arm, stage.place.still), .keys = arm_keys, .on = .{ .position = -math.rotate(about, shoulder), .scale = 1, .rotation = about } });
-    held = all.items;
+    // He looks along z, with x to his left.
+    const him = try s.model("surfer") orelse return;
+    held = try std.mem.concat(s.a, Held, &.{ held, &.{.{ .part = try s.addAt(him, stage.place.still), .keys = board_keys, .on = .{ .position = .{ 0, decked(0, ankle, false), ankle }, .scale = 1, .rotation = turned(180, 0, 0) } }} });
+}
+
+/// And the arm he sees before him, which moves by itself. The rest of him lies on the air to the left of its shoulder, where the
+/// lens does not look.
+var arm: ?struct { him: bagel.Person, part: usize } = null;
+fn reaches(s: *Stage) !void {
+    const him = try s.person("surfer_arm", 1) orelse return;
+    arm = .{ .him = him, .part = try s.addAt(him.mesh, stage.place.still) };
+}
+fn reach(s: *Stage, keys: []const Reach, t: f32) !void {
+    const his = arm orelse return;
+    var i: usize = 0;
+    while (i + 2 < keys.len and t >= keys[i + 1].frame) i += 1;
+    const u = std.math.clamp((t - keys[i].frame) / (keys[i + 1].frame - keys[i].frame), 0, 1);
+    var at: [4]V = undefined;
+    for (&at, 0..) |*a, k| inline for (0..3) |c| {
+        a[c] = camera.cubic(keys[i -| 1].at[k][c], keys[i].at[k][c], keys[i + 1].at[k][c], keys[@min(i + 2, keys.len - 1)].at[k][c], u);
+    };
+    // The way he lies there. Turned back, what the lens sees before it is his.
+    const lies = turned(-105, 0, 0);
+    const back = math.Quat{ -lies[0], -lies[1], -lies[2], lies[3] };
+    var stance: bagel.Stance = .{};
+    bagel.pointArm(&his.him.rig, &stance, 0, .{ .upper = math.rotate(back, at[1] - at[0]), .lower = math.rotate(back, at[2] - at[1]), .hand = math.rotate(back, at[3] - at[2]), .bends = math.rotate(back, .{ 0.7, -0.5, 0 }), .thumb = math.rotate(back, .{ 0.35, -0.9, 0.1 }) });
+    s.app.stand(his.him, stance);
+    const e = s.eye(t);
+    const turn = stage.times(e.turn, lies);
+    const shoulder: V = his.him.rig.joint[@backingInt(bagel.Bone.left_arm) + 1].place;
+    try s.put(his.part, .{ .position = e.at + math.rotate(e.turn, at[0]) - math.rotate(turn, shoulder), .scale = 1, .rotation = turn });
 }
 
 pub fn duskBarrel(s: *Stage) !void {
@@ -201,22 +242,24 @@ pub fn duskBarrel(s: *Stage) !void {
 }
 
 pub fn brightBarrel(s: *Stage) !void {
-    s.sun(-80, 40, .{ .cloud_cover = 0.4, .cloud_depth = 6, .cloud_height = 1800, .cloud_size = 0.5 });
-    const wave: bagel.WorldSea.Plunge = .{ .height = 2.6, .peel = 6.5 };
-    // From the film: the turns by the horizon in the mouth, the places by the mouth's outline.
+    s.sun(-80, 30, .{ .cloud_cover = 0.5, .cloud_depth = 2.5, .cloud_height = 1800, .cloud_size = 0.4, .cirrus = 0.55 });
+    const wave: bagel.WorldSea.Plunge = .{ .height = 3.4, .peel = 9.2, .roll = 3.5, .at = .{ 0, -27.3 }, .foam = 0.1 };
+    // From the film: the turns by the horizon in the mouth, the places by the mouth's outline and by the room his board needs under him, and
+    // both speeds and how the tube lies by the way the ripples on its floor go through the picture.
     try ride(s, wave, -1.2, &.{
-        .{ .frame = 2, .at = .{ -1.57, 0.8, -0.44 }, .yaw = 20, .pitch = -24.1, .roll = -5.4 },
-        .{ .frame = 11, .at = .{ -1.52, 0.78, -0.1 }, .yaw = 16.2, .pitch = -22.7, .roll = -5.8 },
-        .{ .frame = 21, .at = .{ -1.5, 0.8, 0.25 }, .yaw = 12.7, .pitch = -20.1, .roll = -6.8 },
-        .{ .frame = 32, .at = .{ -1.75, 0.95, 0.25 }, .yaw = 6.1, .pitch = -17.1, .roll = -7.1 },
-        .{ .frame = 42, .at = .{ -2, 1.1, 0.3 }, .yaw = 2.7, .pitch = -16.7, .roll = -6.8 },
-        .{ .frame = 52, .at = .{ -1.95, 1, 1.8 }, .yaw = 1.7, .pitch = -20.5, .roll = -6 },
-        .{ .frame = 63, .at = .{ -1.84, 0.84, 3.6 }, .yaw = 7, .pitch = -24.7, .roll = -5 },
+        .{ .frame = 2, .at = .{ -1.49, 1.23, -1.44 }, .yaw = 19, .pitch = -24.1, .roll = -5.4 },
+        .{ .frame = 11, .at = .{ -1.47, 1.26, -1.32 }, .yaw = 15.2, .pitch = -22.7, .roll = -5.8 },
+        .{ .frame = 21, .at = .{ -1.46, 1.3, -1.16 }, .yaw = 11.7, .pitch = -20.1, .roll = -6.8 },
+        .{ .frame = 32, .at = .{ -1.87, 1.44, -1 }, .yaw = 5, .pitch = -17.1, .roll = -7.1 },
+        .{ .frame = 42, .at = .{ -2.25, 1.56, -0.77 }, .yaw = 1.7, .pitch = -16.7, .roll = -6.8 },
+        .{ .frame = 52, .at = .{ -2.2, 1.47, 0.8 }, .yaw = 0.7, .pitch = -20.5, .roll = -6 },
+        .{ .frame = 63, .at = .{ -2.08, 1.38, 2.61 }, .yaw = 3, .pitch = -24.7, .roll = -5 },
     });
     barrel(s, true, wave);
-    s.environment.grade = .{ .white = .{ 1, 0.95, 1.2 }, .slope = @splat(1.2), .power = @splat(1.8) };
+    s.environment.grade = .{ .white = .{ 0.98, 0.97, 1.2 }, .slope = @splat(1.2), .power = @splat(1.8) };
     try board(s, &bright_board);
-    try wearer(s, &bright_board, &bright_arm);
+    try stands(s, &bright_board);
+    try reaches(s);
 }
 
 const low_sun: bagel.Weather = .{ .cloud_cover = 0.12, .cloud_depth = 6, .cloud_height = 900, .cloud_size = 0.4, .cirrus = 0.3 };

@@ -9,20 +9,17 @@ pub const look: person.Look = .{
     .age = 31,
     .tall = 1.80,
     .heavy = -0.4,
-    .skin = .{ .melanin = 1.5, .blush = 0.8, .uneven = 0.6, .wet = 0.6 },
+    .skin = .{ .melanin = 1.2, .blush = 0.2, .uneven = 0.6, .wet = 0.6 },
     .hair = .{ .melanin = 1.9 },
     .shows = .body,
     .pose = .{
-        .lean = 62,
-        .bend = 20,
-        .eyes = .{ 0, 0.80, -0.12 },
-        .hands = .{
-            .{ .at = .{ 0.40, 0.45, -0.55 }, .along = .{ 0, -1, 0.2 }, .elbow = .{ 0.7, 0.8, -0.8 }, .open = .{ .ahead = .{ 0.2, -0.3, -1 } } },
-            .{ .at = .{ -0.40, 0.45, -0.55 }, .along = .{ 0, -1, 0.2 }, .elbow = .{ -0.7, 0.8, -0.8 }, .open = .{ .ahead = .{ -0.2, -0.3, -1 } } },
-        },
+        // The lens hangs over his front foot and looks ahead, 90 degrees to each side: he sits far enough back for all but his feet to be behind it.
+        .hips = .{ 0.03, 0.42, -0.86 },
+        .lean = -10,
+        .drop = 75,
         .feet = .{
-            .{ .at = .{ 0.03, 0.09, 0 }, .knee = .{ 0.55, 0.5, 0.35 }, .toes = .{ -0.72, 0, 0.70 } },
-            .{ .at = .{ 0.06, 0.09, -0.72 }, .knee = .{ 0.1, 0.5, 0.4 }, .toes = .{ -0.9, 0, 0.4 } },
+            .{ .at = .{ 0.03, 0.09, 0 }, .knee = .{ 0.4, 0.9, -0.4 }, .toes = .{ -0.72, 0, 0.70 } },
+            .{ .at = .{ -0.17, 0.09, -0.20 }, .knee = .{ -0.3, 0.6, -0.4 }, .toes = .{ 0.75, 0, 0.5 } },
         },
     },
     .wears = .{ .shirt = false, .trousers = .{ .tile = 0.32, .loose = 0.8, .short = true } },

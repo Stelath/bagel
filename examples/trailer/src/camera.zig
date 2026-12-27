@@ -50,7 +50,7 @@ pub fn eye(k: []const Key, turns: []const [4]f32, t: f32) Eye {
 }
 
 /// Catmull-Rom's curve between `b` and `c`.
-fn cubic(a: f32, b: f32, c: f32, d: f32, u: f32) f32 {
+pub fn cubic(a: f32, b: f32, c: f32, d: f32, u: f32) f32 {
     return b + 0.5 * u * (c - a + u * (2 * a - 5 * b + 4 * c - d + u * (3 * (b - c) + d - a)));
 }
 
