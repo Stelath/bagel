@@ -451,7 +451,9 @@ pub const Clipmap = struct {
             const t = r.terrain.?.selection.uniform;
             g.inverse_world = 1.0 / (t.map_spacing * @as(f32, @floatFromInt(t.map_texels)));
         }
-        const volume: i32 = if (r.gi.irradiance_volume and r.gi.bounce_stride < 4) 1 else if (weather and e.weather.fog_shadow_range > 0) 2 else 0;
+        const rays = if ((r.gi.rooms or open) and r.gi.rays > 0) if (c.rooms.?.rays) |*x| x else null else null;
+        // Where rays find the light the shading needs no volume, and by cones it would let too much of the sky into the fog.
+        const volume: i32 = if (rays == null and r.gi.irradiance_volume and r.gi.bounce_stride < 4) 1 else if (weather and e.weather.fog_shadow_range > 0) 2 else 0;
         if (volume != 0) {
             // Never rotate the lattice with the camera. Overlapping probes keep identical world positions.
             inline for (0..3) |axis| g.probe_origin[axis] = @divFloor(g.origin[0][axis], 2);
@@ -461,7 +463,6 @@ pub const Clipmap = struct {
         g.turns = r.gi.indoors.turns;
         g.lines = r.gi.indoors.lines;
         g.leaf_folds = @intFromBool(r.gi.leaf_folds);
-        const rays = if ((r.gi.rooms or open) and r.gi.rays > 0) if (c.rooms.?.rays) |*x| x else null else null;
         g.cell[2] = if (open) @import("rays.zig").reach else 0;
         if (rays != null) g.cones = r.gi.rays;
         g.on = if (rays != null) 3 else if (r.gi.rooms) 2 else 1;
