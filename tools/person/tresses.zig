@@ -89,8 +89,8 @@ const Tresses = struct {
                     p += n * splat(@max((over - high) * 0.4, 0.0012 - high));
                     way = vec.unit(way - n * splat(@min(vec.dot(way, n), 0)));
                 } else {
-                    // Its own weight and what lies over it hold it down.
-                    const held = smooth(-0.06, 0.01, q[1]);
+                    // Its own weight and what lies over it hold it down, as far as the head's widest.
+                    const held = smooth(-0.02, 0.03, q[1]);
                     p -= n * splat(@min(high - over, step) * 0.45 * held);
                     way = vec.unit(way - n * splat(@max(vec.dot(way, n), 0) * 0.5 * held));
                 }

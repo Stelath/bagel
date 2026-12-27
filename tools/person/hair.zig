@@ -341,7 +341,7 @@ pub const Grower = struct {
             if (p[0] > right[0]) right = p;
         }
         const outer: f32 = if (e.middle[0] > 0) 1 else -1;
-        for ([_]struct { n: usize, long: f32, up: f32, clumps: f32 }{ .{ .n = 760, .long = std.math.lerp(0.0104, 0.0086, g.look.sex), .up = 1, .clumps = 38 }, .{ .n = 340, .long = std.math.lerp(0.0064, 0.0056, g.look.sex), .up = -1, .clumps = 26 } }) |row| {
+        for ([_]struct { n: usize, long: f32, up: f32, clumps: f32 }{ .{ .n = 1300, .long = std.math.lerp(0.0104, 0.0086, g.look.sex), .up = 1, .clumps = 38 }, .{ .n = 340, .long = std.math.lerp(0.0064, 0.0056, g.look.sex), .up = -1, .clumps = 26 } }) |row| {
             for (0..row.n) |_| {
                 const f = g.luck.float(f32) * @as(f32, @floatFromInt(rim.len));
                 const i: usize = @min(@as(usize, @intFromFloat(f)), rim.len - 1);
@@ -354,8 +354,8 @@ pub const Grower = struct {
                 const clump = @floor(along * row.clumps);
                 const own = @mod(@sin(clump * 12.99 + row.up * 4.1 + outer) * 437.58, 1);
                 const pulled = ((clump + 0.3 + 0.4 * own) / row.clumps - along) * (right[0] - left[0]);
-                // Half are young or behind the first row, which makes the dark line lids end in: each stands for two.
-                const young: f32 = if (g.luck.float(f32) < 0.5) 0.30 else 1;
+                // Most are young or behind the first row, which makes the dark line lids end in: each stands for two.
+                const young: f32 = if (g.luck.float(f32) < 0.68) 0.12 + 0.24 * g.luck.float(f32) else 1;
                 const long = young * row.long * (0.7 + 0.3 * g.luck.float(f32)) * (0.75 + 0.35 * own) * (0.55 + 0.55 * outward) * smooth(1.02, 0.93, outward);
                 // Fanned about the eye; the upper ones bend up, the lower down.
                 const fan = (along - 0.5) * 2.1 + 0.05 * g.luck.floatNorm(f32) + 0.14 * (own - 0.5);

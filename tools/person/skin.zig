@@ -249,8 +249,8 @@ pub const Painter = struct {
         var melanin = s.look.skin.melanin;
         var blood: f32 = 0.27 * s.look.skin.blush + 0.08;
         const uneven = s.look.skin.uneven;
-        melanin *= 1 + uneven * (0.13 * cloud + 0.10 * blotch + 0.11 * fleck + 0.10 * mottle);
-        blood *= 1 + uneven * (0.12 * cloud + 0.15 * blotch + 0.24 * fleck + 0.24 * mottle);
+        melanin *= 1 + uneven * (0.13 * cloud + 0.10 * blotch + 0.07 * fleck + 0.10 * mottle);
+        blood *= 1 + uneven * (0.12 * cloud + 0.15 * blotch + 0.15 * fleck + 0.24 * mottle);
         // What fat and food leave in it takes blue alone: the third of its colours, and the reason why no face is of one tone.
         var yellow: f32 = 0.10 + uneven * (0.04 * cloud + 0.04 * noise(q * splat(70), seed + 59));
         const flush = s.look.skin.blush;
@@ -326,8 +326,8 @@ pub const Painter = struct {
         // It lies under the skin, whose own colour it keeps a little of.
         if (!s.head and s.look.skin.ink > 0) color = vec.mix(color, color * V{ 0.085, 0.105, 0.125 }, 0.92 * s.look.skin.ink * ink.at(s.limbs, x.p, seed));
         // A shaved beard shows blue-grey through the skin; under hair the scalp lies dark.
-        const root = vec.cells(q * splat(1.0 / 0.00085), seed + 70);
-        const dots = smooth(0.30, 0.12, root.near);
+        const root = vec.cells(q * splat(1.0 / 0.0012), seed + 70);
+        const dots = smooth(0.30, 0.12, root.near) * (0.3 + 0.7 * root.id);
         const shaved = hair.beard * (1 - lip) * s.look.hair.beard;
         const of_hair = s.look.hair.tint();
         // The lips meet in a dark line, and the nostrils are black: light that gets in there does not come back.
@@ -337,7 +337,7 @@ pub const Painter = struct {
         // Moister than skin, so less light comes back, least where they meet and in their lines.
         color *= splat((1 - 0.32 * red) * (1 - red * (0.45 * smooth(0.95, 0.60, x.open) + 0.26 * crack)));
         color = vec.mix(color, color * V{ 0.55, 0.64, 0.73 }, 0.75 * hair.shade * (1 - lip) * s.look.hair.beard);
-        color = vec.mix(color, of_hair * splat(0.8) + color * splat(0.12), 0.55 * shaved * dots);
+        color = vec.mix(color, of_hair * splat(0.8) + color * splat(0.12), 0.85 * shaved * dots);
         // Between hairs, which are finer than shadows are, little light reaches it.
         const falls = s.look.hair.length >= tresses.least;
         const kept = if (falls) 0.55 + 0.45 * smooth(0.0002, 0.0025, @abs(tresses.parted(flat, s.look) + 0.0006 * noise(q * splat(800), seed + 71)) + 0.01 * (1 - tresses.onTop(flat))) else faded(flat, s.look);
@@ -348,7 +348,7 @@ pub const Painter = struct {
         // Brows, and where the head's hair begins: hairs hide it, and keep as much light again from what lies between them.
         var dark = s.look.hair;
         if (hair.brow > 0) dark.melanin = @max(2.4 * dark.melanin, 1.1);
-        color = vec.mix(color, color * splat(0.12) + dark.tint() * splat(0.3), 1 - @exp(-2.6 * x.hairs));
+        color = vec.mix(color, color * splat(0.12) + dark.tint() * splat(0.3), 1 - @exp(-2.1 * x.hairs));
         // Lashes stand close along the upper lid's edge, a dark line from any further off.
         color *= splat(1 - 0.85 * smooth(0, 0.12, of(r, "eye_sockets")) * smooth(0.372, 0.362, face[1]) * @as(f32, if (s.head) 1 else 0));
         height += 0.00002 * shaved * dots;

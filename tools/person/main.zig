@@ -105,7 +105,7 @@ pub fn main(init: std.process.Init) !void {
                 if (@abs(p[0]) < @abs(inmost[0])) inmost = p;
             }
             // The lower lip's red.
-            try person.eye.corner(&mesh, "face", inmost + V{ 0.0022 * side, 0.0001, -0.0008 }, .{ 0.5, 0.534 });
+            try person.eye.corner(&mesh, "face", inmost + V{ 0.0022 * side, 0.0001, -0.0013 }, .{ 0.5, 0.534 });
             for (mesh.positions.items[from_lids..], mesh.follows.items[from_lids..]) |p, *f| {
                 grower.on(p);
                 f.* = mesh.follow.?;
