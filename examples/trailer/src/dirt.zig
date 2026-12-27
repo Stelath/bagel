@@ -403,7 +403,7 @@ fn shadowed(s: *Stage, part: usize, bike: bagel.Instance, comptime right: f32, c
 }
 
 pub fn rampFoot(s: *Stage) !void {
-    const right = 156;
+    const right = 155;
     const up = 5.1;
     try ramps(s, right, up);
     evening(s);

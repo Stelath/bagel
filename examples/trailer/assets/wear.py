@@ -455,7 +455,7 @@ if __name__ == '__main__':
         lid = lambda kind: (kind, shell_paint(coal, (0.055, 0.058, 0.065), teal, 'BAGEL', '61'), hard(coal), hard(ink, 0.4), strap_print(ink, teal), gold)
         worn('night_seat', G('moto_sat'), *looks, lid('open'), apart=True); worn('night_leap', G('moto_up'), *looks, lid('full')); worn('night_first', G('moto_back'), *looks); worn('night_first', G('moto_back'), looks[0], sleeve('plain', ink, ink, white, 'BAGEL 61', True).done(), looks[2], (*glove_sheets(red, (0.05, 0.05, 0.052), white, True), hard(ink, 0.5)), looks[4], limbs=True); worn('night_head', G('moto_back'), *looks, lid('full'), only=True)
         # Him in armour under a loose shirt, for the shadow of one whom the camera sits on.
-        worn('night_shade', G('moto_back'), Look.trim, Look.trim, Look.trim, *looks[3:], lid('full'), size=1.25, far=True, padded=0.055)
+        worn('night_shade', G('moto_back'), Look.trim, Look.trim, Look.trim, *looks[3:], ('round', Look.trim, Look.trim, hard(ink, 0.4), None, gold), size=1.3, far=True, padded=0.075)
     if wants('blue_leap', 'blue_ride'):
         looks = (leg('race', (0.045, 0.05, 0.065), (0.012, 0.055, 0.30), white).done(), sleeve('race', (0.33, 0.34, 0.35), (0.012, 0.055, 0.30), white, 'BAGEL').done(), trunk('race', (0.33, 0.34, 0.35), (0.012, 0.055, 0.30), white, 'BAGEL').done(), gloves((0.45, 0.45, 0.44), coal, (0.012, 0.055, 0.30), ink))
         lid = ('full', shell_paint(white, (0.02, 0.22, 0.10), (0.012, 0.055, 0.30), 'BAGEL', '25'), hard(white), hard(ink, 0.4), strap_print(ink, white), blue); worn('blue_leap', G('moto_up'), *looks, boots((0.42, 0.42, 0.41), (0.50, 0.50, 0.48), (0.012, 0.055, 0.30)), lid); worn('blue_ride', G('cycle_up'), *looks, shoes(coal, Look.pale, white), lid)
