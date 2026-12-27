@@ -70,13 +70,16 @@ const Tracing = struct {
     panes: gpu.RenderPipeline,
     /// The sun close by, into the shadow maps' last layer, which it therefore does not bind.
     sun: gpu.RenderPipeline,
+    /// The light in the fog.
+    air: gpu.ComputePipeline,
 
     fn init(d: *gpu.Device, open: bool) !Tracing {
         const module = try d.createShaderModule(if (open) @embedFile("shaders/gi_open") else @embedFile("shaders/gi_rays"));
-        const all = Clipmap.gather_bindings[0..Clipmap.gather_own].* ++ Rooms.bindings ++ Lookouts.bindings ++ Rays.bindings ++ [_]gpu.Binding{.storage} ++ Clipmap.gather_bindings[Clipmap.gather_own..].* ++ @import("shadow.zig").bindings;
+        const all = Clipmap.gather_bindings[0..Clipmap.gather_own].* ++ Rooms.bindings ++ Lookouts.bindings ++ Rays.bindings ++ [_]gpu.Binding{ .storage, .storage } ++ Clipmap.gather_bindings[Clipmap.gather_own..].* ++ @import("shadow.zig").bindings;
         return .{
             .open = open,
             .rays = try d.createComputePipeline(.{ .module = module, .entry = "cs_rays", .workgroup_size = 64, .bindings = &all }),
+            .air = try d.createComputePipeline(.{ .module = module, .entry = "cs_air", .workgroup_size = 64, .bindings = &all }),
             .share = try d.createComputePipeline(.{ .module = module, .entry = "cs_share", .workgroup_size = 64, .bindings = &all }),
             .gather = try d.createRenderPipeline(.{ .module = module, .vertex_entry = "vs_main", .fragment_entry = "fs_gather", .color_format = .rgba16_float, .cull_mode = .none, .bindings = &all }),
             .gloss = try d.createRenderPipeline(.{ .module = module, .vertex_entry = "vs_gloss", .fragment_entry = "fs_gloss", .color_format = .rgba16_float, .cull_mode = .none, .bindings = &all }),
@@ -474,7 +477,8 @@ pub const Clipmap = struct {
             for (&g.size, size) |*to, n| to.* = @floatFromInt(std.math.divCeil(u32, n, g.factor) catch unreachable);
         }
         d.writeBuffer(r.sky.gi.uniform, 0, std.mem.asBytes(&g));
-        if (g.probe_origin[3] != 0) {
+        const air_by_rays = rays != null and volume == 2;
+        if (volume != 0 and !air_by_rays) {
             if (!c.probes_valid or count > 0) c.dispatch(r, frame, "irradiance volume", c.probe_pipeline, groups.probes, probe_count * 6 / 64);
             c.probes_valid = true;
         } else c.probes_valid = false;
@@ -487,6 +491,7 @@ pub const Clipmap = struct {
         }
         if (rays) |x| {
             try x.place(allocator, r, frame, eye);
+            if (air_by_rays) c.dispatch(r, frame, "air by rays", rooms.?.traced.?.passes.air, groups.rays[slot], probe_count / 64);
             c.dispatch(r, frame, "gi rays", rooms.?.traced.?.passes.rays, groups.rays[slot], (texels[0] + 7) / 8 * ((texels[1] + 7) / 8));
             c.dispatch(r, frame, "gi share", rooms.?.traced.?.passes.share, groups.share[slot], (texels[0] + 7) / 8 * ((texels[1] + 7) / 8));
             if (r.cascades.by_rays) {
@@ -665,7 +670,7 @@ pub const Clipmap = struct {
                 var own = gather;
                 own[0] = .{ .texture = y.light[1 - slot] };
                 own[1] = .{ .buffer = y.uniform };
-                const all = own ++ x.near.resources() ++ x.lookouts.resources() ++ rays.resources(st, r.sampler, y.held, y.given) ++ [_]gpu.Resource{.{ .buffer = panes }} ++ sky[0 .. air.len + @import("shadow.zig").bindings.len].*;
+                const all = own ++ x.near.resources() ++ x.lookouts.resources() ++ rays.resources(st, r.sampler, y.held, y.given) ++ [_]gpu.Resource{ .{ .buffer = panes }, .{ .buffer = c.probes } } ++ sky[0 .. air.len + @import("shadow.zig").bindings.len].*;
                 g.rays[slot] = try d.createBindGroup(y.passes.rays, &all);
                 g.sun[slot] = try d.createBindGroup(y.passes.sun, all[0 .. all.len - @import("shadow.zig").bindings.len]);
                 g.share[slot] = try d.createBindGroup(y.passes.share, &all);

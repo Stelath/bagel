@@ -625,6 +625,37 @@ StructuredBuffer<uint> ray_links;
 StructuredBuffer<uint2> shares;
 RWStructuredBuffer<uint2> sharing; // the same buffer
 StructuredBuffer<Pane> panes; // of glass (src/render/panes.zig), after all that rays.zig binds
+RWStructuredBuffer<float4> lit_air; // the same buffer as `probes`
+
+/// The volume's light for the fog alone, by rays in place of shaders/irradiance.slang's cones, which let too much of it into a
+/// close wood: what comes to each probe from above and from below, a ray each a frame into what was found before. The first's
+/// fourth number tells how many frames that is, up to 63, and which of the places that share its cell in the buffer it is of.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void cs_air(uint3 id : SV_DispatchThreadID) {
+    int3 world = params.probe_origin.xyz + int3(id.x % PROBE_DIM.x, id.x / PROBE_DIM.x % PROBE_DIM.y, id.x / (PROBE_DIM.x * PROBE_DIM.y));
+    int j = probeIndex(world) + 2;
+    int3 lap = (world - (world & (PROBE_DIM - 1))) / PROBE_DIM & 7;
+    float place = float(64 * (lap.x + 8 * (lap.y + 8 * lap.z)));
+    float age = lit_air[j].w - place;
+    if (params.history == 0 || age < 1 || age > 63) age = 0;
+    uint seed = uint(world.x) * 1973u ^ uint(world.y) * 9277u ^ uint(world.z) * 26699u ^ params.frame * 0x9e3779b9u;
+    chance(seed);
+    float2 turn = float2(hash(uint2(world.xz), uint(world.y) & 255), hash(uint2(world.xz), 256 + (uint(world.y) & 255)));
+    uint many = age < 8 ? 4 : 1;
+    for (uint side = 0; side < 2; side++) {
+        float3 found = 0;
+        for (uint i = 0; i < many; i++) {
+            float2 u = frac(turn + r2(params.frame * many + i));
+            float s, c;
+            sincos(2 * PI * u.y, s, c);
+            float3 d = float3(sqrt(u.x) * c, (side == 0 ? 1 : -1) * sqrt(1 - u.x), sqrt(u.x) * s);
+            float3 at, facing;
+            found += lightAlong((2 * float3(world) + 1) * params.cell.x, 0, d, 0.3, float3(chance(seed), chance(seed), chance(seed)), at, facing);
+        }
+        lit_air[j + side] = float4(lerp(lit_air[j + side].rgb, PI * found / float(many), 1 / (age + 1)), side == 0 ? place + min(age + 1, 63) : 0);
+    }
+}
 
 static const uint PARTNERS = 3;
 
@@ -820,7 +851,7 @@ float3 volumeLight(float3 p, float3 n, bool foliage, float3 fallback) {
         if (!foliage) weight *= smoothstep(-0.34,0.16,dot(n,offset));
         int mid = cellIndex(params,0,sampleAt+offset*params.cell.x);
         if (mid<0 || weight<0.0001) continue;
-        int j = probeIndex(base+o);
+        int j = probeIndex(params.probe_origin.xyz+base+o);
         float4 light = probes[j+face.x]*cosine.x + probes[j+face.y]*cosine.y + probes[j+face.z]*cosine.z;
         weight *= light.a * exp(-grid[mid].a*length(offset)*params.cell.x);
         if (foliage) light.rgb += probes[j+(face.x^1)].rgb*cosine.x + probes[j+(face.y^1)].rgb*cosine.y + probes[j+(face.z^1)].rgb*cosine.z;
