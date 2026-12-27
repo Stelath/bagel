@@ -41,7 +41,7 @@ pub fn init(app: *bagel.App) !void {
     _ = try app.addGlass(pane, .{ .colour = .{ 0.55, 0.85, 0.7 } }, &.{ at(.{ 0.25, 0.4, 1.9 }, 1), at(.{ 0.4, 0.4, 2.1 }, 1), at(.{ 0.55, 0.4, 2.3 }, 1) });
     _ = try app.addGlass(pane, .{ .roughness = 0.45 }, &.{at(.{ 1.15, 0.4, 2.3 }, 1)});
     if (beside) try put(app, try app.addBakedMesh("beside"), .{ 1.5, 0, 0 });
-    app.setEffects(.{ .soft_shadows = true, .contact_shadows = true });
+    app.setEffects(.{ .soft_shadows = true, .contact_shadows = true, .ray_detail = 0.0004 });
     app.environment.latitude = 50;
     app.environment.exposure_compensation = 1.5;
     app.camera.fov_y = 0.75;
