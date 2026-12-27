@@ -95,6 +95,9 @@ class Head:
         s.neck = s.skin[(s.skin[:, 1] < -0.115) & (np.abs(s.skin[:, 0]) < 0.02)]
         s.bust = np.concatenate([s.bust, s.skin[s.skin[:, 1] < -0.13]])
         s.roots, s.wide = roots(path)
+        # A file's hairs begin where others do, in rows with holes between, and what grew from those would keep them.
+        if len(np.unique(s.roots.round(5), axis=0)) < 0.9 * len(s.roots):
+            sys.exit("this head's hair comes from a file: make the look once without .groom")
         s.roots -= s.eyes
         s.scalp = cKDTree(s.roots)
         near = s.skin[(s.skin[:, 1] > -0.02) & (s.skin[:, 2] > -0.10)]
@@ -121,12 +124,8 @@ def roots(path):
             at, uv = get(p["attributes"]["POSITION"], "<f4", 3)[used].astype(float), get(p["attributes"]["TEXCOORD_0"], "<f4", 2)[used]
             # The brows' hairs are in it too, from the darker end of its image.
             first = np.flatnonzero((uv[:, 1] == 0) & (uv[:, 0] > 0.18))[::2]
-            root = 0.5 * (at[first] + at[first + 1])
-            # A file's hairs begin where others do, in rows with holes between, and what grew from those would keep them.
-            if len(np.unique(root.round(5), axis=0)) < 0.9 * len(root):
-                sys.exit("this head's hair comes from a file: make the look once without .groom")
             # A ribbon comes out of the skin as a point: its next row is as wide as the hair.
-            return root, np.linalg.norm(at[first + 2] - at[first + 3], axis=1)
+            return 0.5 * (at[first] + at[first + 1]), np.linalg.norm(at[first + 2] - at[first + 3], axis=1)
     sys.exit("nothing grows on this head: give the look long hair first")
 
 
