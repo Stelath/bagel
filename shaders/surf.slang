@@ -4,19 +4,19 @@
 import shared;
 
 /// Cells a side of a brick, and with the row of its neighbours' about it that a filtered look needs.
-static const uint BRICK=8;
-static const uint FINER=2;
+static const uint BRICK = 8;
+static const uint FINER = 2;
 static const uint HELD=BRICK*BRICK*BRICK;
 static const uint RIMMED=BRICK+2;
 /// What a cubic metre of water counts for.
 static const float COUNTED=1e9;
 /// How many bricks there may be, and how they lie in their texture.
-static const uint3 POOL=uint3(128,32,32);
+static const uint3 POOL = uint3(128, 32, 32);
 static const uint BRICKS=POOL.x*POOL.y*POOL.z;
 /// Bricks upwards in the window.
-static const uint TALL=32;
+static const uint TALL = 32;
 /// Slots of `tally`: bricks in use, crests that throw, parcels at rest; then three arguments for each indirect dispatch.
-static const uint USED=0, CRESTS=1, IDLE=2, IDLE_WAS=3, CLEARS=4, PUSHES=7, FILLS=10, SLOTS=13;
+static const uint USED=0, CRESTS=1, IDLE=2, IDLE_WAS=3, CLEARS=4, PUSHES=7, FILLS=10, SLOTS = 13;
 
 /// Mirrored by `Uniform` in src/render/surf.zig.
 struct Surf {
