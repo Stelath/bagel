@@ -8,7 +8,7 @@ struct Basin {
     float4 foam; // what light keeps of itself each time it is thrown on, in water full of air; w cubic metres over a metre of the rim a second
     float4 clear; // and in water that the fall has beaten none into yet; w 1 where the air is left to itself, or 0
     float4 weft; // the falling water's own cells: x where along the rim they are finest, in the jet's metres, y how many lie before it, z how many parcels there are, w how many pixels wide those are that it is marched through
-    float4 weft_was; // xy the last frame's
+    float4 weft_was; // xy the last frame's; z how many stretches of the rim shoot up water, each by itself
     float4 bends[16]; // how far the rim stands out beyond its radius, metres, at 64 even steps along it
     float4 turn; // xy which of every four pixels the falling water is marched through this frame, zw how far the frame is drawn off its pixels
     float4x4 was; // the last frame's view, drawn on its pixels; all 0 for none
@@ -17,6 +17,15 @@ struct Parcel {
     float4 at; // xyz, diameter in mm (negative for entrained air)
     float4 velocity; // xyz, remaining life
 };
+/// Water shot up from the foot (src/render/cascade.zig, `shots`): a head on a stem that stands on the pool.
+struct Shot {
+    float3 head;
+    float wide; // from its middle to its face
+    float3 root;
+    float thick; // 0 for none
+    float young, since, seed, up; // 1 until it comes apart and falling then; seconds since; where in the noise it has its form; metres a second
+};
+static const uint ALIVE = 4; // of those for each stretch at once
 static const uint3 BOX = uint3(128,40,128);
 static const uint GLASS = 128*40*128*5;
 float2 radial(Basin b, float u) {

@@ -9,6 +9,7 @@ SamplerState wrap;
 RWStructuredBuffer<uint> deposit;
 [format("rgba16f")] WTexture3D<float4> next;
 [format("rgba16f")] WTexture3D<float4> light;
+StructuredBuffer<Shot> shots;
 
 float4 was(float3 p) {
     return air.SampleLevel(linearClamp,airUv(b,p),0);
