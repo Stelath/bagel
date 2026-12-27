@@ -96,7 +96,7 @@ float3 pool(float3 p,float3 ray) {
     }
     float foam=1-exp(-max(0,flow.w+flow.z*0.4+gas*0.32-0.09)*(1.3+a.x+m.y+n.z));
     // The strip ends there, and its last row would run on to the middle in streaks.
-    foam*=smoothstep(-9,-2,d)*(1-smoothstep(30,52,d));
+    foam*=smoothstep(-9,-2,d)*(1-smoothstep(14,34,d));
     foam=max(foam,0.5*smoothstep(0.02,0.5,streaks.x+0.6*long_.z)*(0.6+m.x));
     float2 crossing=delta+b.sun.xz*(b.rim.w-b.pool.x)/max(0.03,b.sun.y);
     // Behind the crest, and under the bank of spray, which lets through what it only turned a little.
