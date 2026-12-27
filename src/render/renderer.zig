@@ -308,6 +308,7 @@ pub const Renderer = struct {
     /// Falling water, from `drawFalls` on.
     falls: ?falls.Falls = null,
     cascade: ?@import("cascade.zig").Cascade = null,
+    surf: ?@import("surf.zig").Surf = null,
     /// Marks in the ground, from `drawMarks` on.
     marks: ?marks_layer.Marks = null,
     /// Loose matter in the air and lying about, from `drawGrains` on.
@@ -693,6 +694,7 @@ pub const Renderer = struct {
         if (self.glass) |*g| g.deinit(allocator);
         if (self.falls) |*f| f.deinit(allocator);
         if (self.cascade) |*c| c.deinit(self.device);
+        if (self.surf) |*s| s.deinit(self.device);
         if (self.grass) |*g| g.deinit(allocator);
     }
 
@@ -1170,6 +1172,12 @@ pub const Renderer = struct {
         } else if (self.cascade) |*c| c.fresh = true;
         const wet = if (cascade != null) true else if (self.water) |*w| w.prepare(d, view, environment.seconds) else false;
         if (wet and cascade == null) self.water.?.live.draw(self, frame, self.water.?.indices, self.water.?.args, self.water.?.chunks.len);
+        const throws = wet and cascade == null and self.water.?.live.drawn and self.water.?.live.lively and self.water.?.sea != null and self.water.?.sea.?.settings.parcels > 0;
+        if (throws) {
+            const w = &self.water.?;
+            if (self.surf == null) self.surf = try .init(d, &w.sea.?, &w.live, w.sea.?.settings.parcels);
+            self.surf.?.advance(self, frame, &w.sea.?, &w.live, v.eye, environment.seconds);
+        }
 
         // Unjittered: the haze volume is rebuilt whenever the view changes.
         self.sky.update(frame, environment, unjittered, salt);
@@ -1333,6 +1341,7 @@ pub const Renderer = struct {
                 if (w.sea) |*s| if (s.visible and w.live.drawn and w.live.lively) {
                     self.label("spray");
                     s.drawSpray(frame, t.texture, t.sea.?, weather, w.live.detail.clumps);
+                    if (throws) try self.surf.?.draw(self, frame, t.texture, t.sea.?.depth, weather);
                 };
             }
             scene = t.texture;
@@ -1491,6 +1500,7 @@ pub const Renderer = struct {
         self.dropPaneGroup();
         const d = self.device;
         if (self.cascade) |*c| c.forget(d);
+        if (self.surf) |*s| s.view = null;
         if (self.targets) |t| {
             for ([_]gpu.Texture{ t.depth, t.ids, t.scene }) |texture| d.destroyTexture(texture);
             if (t.water) |w| {
