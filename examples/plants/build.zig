@@ -13,7 +13,7 @@ pub fn build(b: *std.Build) void {
     var meshes: std.ArrayList(bagel.MeshSource) = .empty;
     if (gale) {
         for ([_][]const u8{ "lawn", "hill", "house", "walls" }, 1..) |name, i| meshes.append(b.allocator, bagel.makePlant(b, name, b.path("gale_still.zig"), .{ .age = @floatFromInt(i) })) catch @panic("OOM");
-        for ([_]struct { []const u8, []const u8, bagel.Life }{ .{ "lime", "lime", .{} }, .{ "birch", "birch", .{} }, .{ "birch_other", "birch", .{ .seed = 2 } }, .{ "shrub", "willow", .{} }, .{ "round", "oak_young", .{} }, .{ "turf", "turf", .{} }, .{ "turf_long", "turf", .{ .seed = 2, .age = 2, .wilt = 0.2 } } }) |k| meshes.append(b.allocator, grown(b, k[0], k[1], k[2])) catch @panic("OOM");
+        for ([_]struct { []const u8, []const u8, bagel.Life }{ .{ "lime", "lime", .{} }, .{ "birch", "birch", .{} }, .{ "birch_other", "birch", .{ .seed = 2 } }, .{ "shrub", "willow", .{} }, .{ "turf", "turf", .{} }, .{ "turf_long", "turf", .{ .seed = 2, .age = 2, .wilt = 0.2 } } }) |k| meshes.append(b.allocator, grown(b, k[0], k[1], k[2])) catch @panic("OOM");
         meshes.append(b.allocator, bagel.makePlant(b, "far_tree", b.path("gale_tree.zig"), .{})) catch @panic("OOM");
     } else if (shown) |list| {
         meshes.append(b.allocator, bagel.makePlant(b, "ground", b.path("ground.zig"), .{})) catch @panic("OOM");

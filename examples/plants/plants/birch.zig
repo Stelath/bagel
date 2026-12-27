@@ -10,7 +10,7 @@ const smooth = material.smooth;
 pub const materials = .{
     .bark = White(false),
     .foot = White(true),
-    .twig = plant.Bark(.{ .size = .{ 0.1, 0.2 }, .texels = 256, .ridge = .{ 0.006, 0.05 }, .deep = 0.0001, .plate = .{ 0.005, 0.015 }, .lift = 0.00005, .furrow = .{ 0.040, 0.026, 0.020 }, .side = .{ 0.060, 0.040, 0.030 }, .crest = .{ 0.080, 0.056, 0.042 }, .algae = 0, .lichen = 0, .pores = 0.2 }),
+    .twig = plant.Bark(.{ .size = .{ 0.1, 0.2 }, .texels = 256, .ridge = .{ 0.006, 0.05 }, .deep = 0.0001, .plate = .{ 0.005, 0.015 }, .lift = 0.00005, .furrow = .{ 0.062, 0.050, 0.038 }, .side = .{ 0.082, 0.068, 0.050 }, .crest = .{ 0.105, 0.088, 0.066 }, .algae = 0, .lichen = 0, .pores = 0.2 }),
     .leaf = plant.Leaf(.{
         // Three-cornered blades of 50 to 75 mm by 45 to 60 on stalks of 20 to 30 (Trees and Shrubs Online, Betula pendula).
         .long = 0.085,
@@ -32,9 +32,9 @@ pub const materials = .{
         .roughness = 0.5,
         .under = .{ 1.8, 1.55, 1.9, 1.4 },
         .tones = &.{
-            .{ .young = .{ 0.047, 0.084, 0.040 }, .old = .{ 0.054, 0.091, 0.042 }, .vein = .{ 0.075, 0.105, 0.050 } },
-            .{ .young = .{ 0.040, 0.074, 0.038 }, .old = .{ 0.047, 0.081, 0.040 }, .vein = .{ 0.068, 0.095, 0.047 } },
-            .{ .young = .{ 0.058, 0.095, 0.041 }, .old = .{ 0.068, 0.102, 0.043 }, .vein = .{ 0.085, 0.112, 0.050 }, .spots = 0.1 },
+            .{ .young = .{ 0.036, 0.064, 0.037 }, .old = .{ 0.041, 0.070, 0.039 }, .vein = .{ 0.060, 0.085, 0.048 } },
+            .{ .young = .{ 0.030, 0.056, 0.035 }, .old = .{ 0.035, 0.062, 0.037 }, .vein = .{ 0.054, 0.077, 0.045 } },
+            .{ .young = .{ 0.045, 0.074, 0.039 }, .old = .{ 0.053, 0.080, 0.041 }, .vein = .{ 0.068, 0.090, 0.048 }, .spots = 0.1 },
         },
     }),
 };
@@ -53,7 +53,7 @@ pub fn make(p: *plant.Plant) !void {
         const heavy = i == 0 or i == 1;
         const long = std.math.lerp(4.6, 1.2, q) * p.between(0.75, 1.15) * p.age * @as(f32, if (heavy) 1.6 else 1);
         // Steeply up; it is the thin ends that go over.
-        const bough = try p.grow(.{ .at = b.at, .way = b.lean(if (heavy) 0.7 else std.math.lerp(0.8, 0.45, q)), .long = long, .thick = .{ @min((if (heavy) @as(f32, 0.017) else 0.0135) * long, 0.62 * b.thick), 0.0035 }, .wander = 0.45, .pull = .{ 0, @as(f32, if (heavy) 0.35 else -0.1), 0 }, .steps = @intFromFloat(@max(5, long / 0.3)), .on = &trunk });
+        const bough = try p.grow(.{ .at = b.at, .way = b.lean(if (heavy) 0.6 else std.math.lerp(0.75, 0.45, q)), .long = long, .thick = .{ @min((if (heavy) @as(f32, 0.017) else 0.0135) * long, 0.62 * b.thick), 0.0035 }, .wander = 0.45, .pull = .{ 0, @as(f32, if (heavy) 0.5 else 0.2), 0 }, .steps = @intFromFloat(@max(5, long / 0.3)), .on = &trunk });
         try white(p, bough);
         for (try p.along(bough, .{ .count = @intFromFloat(@max(6, 7 * long)), .from = 0.28, .stray = 0.4 })) |s| {
             const branch = try p.grow(.{ .at = s.at, .way = s.lean(if (s.t > 0.99) 0 else 0.75), .long = p.between(0.5, 1.2) * (1.25 - 0.55 * s.t), .thick = .{ @min(0.0045, 0.8 * s.thick), 0.0016 }, .wander = 0.3, .pull = .{ 0, -1.0, 0 }, .steps = 5 });
@@ -69,11 +69,12 @@ pub fn make(p: *plant.Plant) !void {
     }
 }
 
-/// A bough is white as the trunk is until it is as thin as a finger, and brown from there on.
+/// A bough is white as the trunk is until it is thinner than a finger, and brown from there on.
 fn white(p: *plant.Plant, bough: plant.Axis) !void {
     var to: usize = 0;
-    while (to + 1 < bough.radii.len and bough.radii[to] > 0.009) to += 1;
+    while (to + 1 < bough.radii.len and bough.radii[to] > 0.006) to += 1;
     if (to == 0) return p.wood("twig", bough);
+    if (to + 1 == bough.radii.len) return p.wood("bark", bough);
     try p.wood("bark", .{ .points = bough.points[0 .. to + 1], .radii = bough.radii[0 .. to + 1], .on = bough.on, .phase = bough.phase, .open = true });
     try p.wood("twig", .{ .points = bough.points[to..], .radii = bough.radii[to..], .phase = bough.phase });
 }

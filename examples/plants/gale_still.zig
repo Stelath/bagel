@@ -149,7 +149,7 @@ const Lawn = struct {
         const out = try turf.make(m);
         for (out.color) |*c| {
             const l = 0.3 * c[0] + 0.6 * c[1] + 0.1 * c[2];
-            c.* = shade(mix(shade(.{ 0.62, 1.13, 0.55 }, l), c.*, 0.2), 1.6);
+            c.* = shade(mix(shade(.{ 0.68, 1.13, 0.72 }, l), c.*, 0.2), 1.6);
         }
         return out;
     }
