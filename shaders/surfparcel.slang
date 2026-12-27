@@ -26,9 +26,10 @@ RWStructuredBuffer<Atomic<uint>> tally;
 /// White water that tumbles before a front `high` metres high fills 0.9 high^2 of each metre of crest (Svendsen 1984), most of
 /// it air, and goes round once in about 4 sqrt(high / g): so much a second for each square metre of a front twice as long as high.
 static const float ROLLS=0.03;
-/// How far before the crest the roll reaches on a steep front and how thick it lies on the face, in heights of the wave: together they fill Svendsen's share.
-static const float AHEAD=1.6;
-static const float THICKEST=1.5;
+/// The white water a wave carries for each metre of its crest, in squares of its height (Svendsen 1984), and how far the roll stands over the
+/// place it begins at, in heights.
+static const float ROLLER=0.9;
+static const float OVER=0.15;
 /// Seconds in which an empty roll fills, and in which its lumps go by.
 static const float FILLS=0.25;
 static const float LUMPS=0.8;
@@ -91,11 +92,13 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     // landed; what spills begins at the crest. It has grown to its full size when it has gone round once.
     float2 age=sum.zw;
     Lip lip=lipAt<true>(live,shape,beaten,linearClamp,xz,way,shore.g,0);
-    // Low waves have long faces, so the same water lies thinner on them: twice as far as from the crest to where half of the height is left.
+    // Its top is level, a little over where it begins, and it goes on over the falling face until its volume is used up: Svendsen's 0.9 H2 for
+    // a metre of crest. Spread along the face instead it lay a finger thick on a long low wave, and none was seen.
     float half_=0;
     [unroll] for(int k=-6;k<=6;k++) half_+=stride*saturate(k+from/stride+0.5)*saturate(((k<0 ? behind[-k] : before[k])-0.5*(start+low))/(0.25*max(start-low,0.01))+0.5);
-    float reach=max(AHEAD*high,2*half_), grown=saturate(age.y*LIVE_THROW/(4*sqrt(high/9.81))), s=from/(reach*max(grown,0.05));
-    float over=s>=1 ? 0 : age.x*grown*max(min(THICKEST*AHEAD*high*high/reach*pow(s,0.6)*sqrt(1-s),start+0.15*high-here),0)*lerp(1,rolledOver(age.y),lip.much);
+    float falls=clamp((start-low)/max(2*half_,0.05),0.05,2), holds=ROLLER*saturate(age.y*LIVE_THROW/(4*sqrt(high/9.81)));
+    float reach=high*(sqrt(OVER*OVER+2*holds*falls)-OVER)/falls, s=from/max(reach,0.02);
+    float over=s>=1 ? 0 : age.x*max(start+OVER*high-here,0)*smoothstep(0,0.25,s)*sqrt(1-s*s*s*s)*lerp(1,rolledOver(age.y),lip.much);
     // In lumps, which run with it and come and go. Their size is one for all of the sea, or neighbours would read other noise.
     float size=0.8*live.shore.z+0.1, lumps=0;
     [unroll] for(int k=0;k<2;k++) {
