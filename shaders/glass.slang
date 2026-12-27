@@ -35,7 +35,7 @@ struct VsOut {
 VsOut vs_main(VsIn v) {
     VsOut o;
     o.world = piece.place.xyz + rotate(piece.rotation, v.position) * piece.place.w;
-    o.position = mul(view.view_proj, float4(o.world, 1));
+    o.position = projected(view.view_proj, view.eye.xyz, o.world);
     o.normal = rotate(piece.rotation, v.normal);
     return o;
 }
@@ -78,7 +78,7 @@ float4 fs_main(VsOut input) : SV_Target {
     // The way through a pane and through a ball.
     float through_length = round ? piece.body.x * inside : piece.body.x / inside;
     float3 leaves = p + bent * through_length;
-    float2 at = toPixel(view, mul(view.view_proj, float4(leaves, 1)));
+    float2 at = toPixel(view, projected(view.view_proj, view.eye.xyz, leaves));
     if (any(at < 0) || any(at >= view.size) || depth.Load(int3(int2(at), 0)) > surface) at = pixel;
     // Rough glass spreads light by an angle: the wider the farther behind it things are.
     float far = view.near / max(depth.Load(int3(int2(at), 0)), 1e-6);
