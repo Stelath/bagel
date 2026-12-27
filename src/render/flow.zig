@@ -136,7 +136,7 @@ pub const Flow = struct {
     }
 };
 
-fn volume(d: *gpu.Device, extent: [3]u32) !gpu.Texture {
+pub fn volume(d: *gpu.Device, extent: [3]u32) !gpu.Texture {
     return d.createTexture(.{ .width = extent[0], .height = extent[1], .layers = extent[2], .dimension = .@"3d", .format = .rgba16_float, .usage = .{ .storage = true, .sampled = true } });
 }
 

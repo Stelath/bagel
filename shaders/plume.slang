@@ -22,11 +22,11 @@ struct Plume {
     float4 corner; // world metres of the box's lowest, w metres of an air cell
     float4 was; // likewise the last frame's, w the ground's height
     float4 wind; // metres a second, w the share a second of its matter that thins out
-    float4 colour; // rgb the share of light it sends on, w the share of the sun's it sends forwards
+    float4 colour; // rgb the share of light it sends on
     uint4 size; // air cells, w jets
     uint4 turn; // where the box's lowest cell is kept among the pressures, w 1 to begin with the wind alone
     int4 shift; // cells the box has gone since the last frame
-    float4 clock; // x seconds since the last frame, y metres a second that it sinks through still air, z how much finer its edges are torn, w how deep its shadow is
+    float4 clock; // x seconds since the last frame, y metres a second that it sinks through still air, z how much finer its edges are torn
     float4 scene; // xy pixels of the depth, z seconds it has gone on
     float4 veil[3]; // as the shadows' (shaders/sky.slang)
     float4 glow; // likewise
@@ -53,9 +53,11 @@ float2 inBox(Plume p, float3 from, float3 way) {
     return float2(max(max(lo.x, lo.y), max(lo.z, 0)), min(hi.x, min(hi.y, hi.z)));
 }
 
-/// The share of the sun's light a steradian that its grains send on at cosine `c` from the way it went.
-float plumePhase(Plume p, float c) {
-    return lerp(0.08, 0.85 * hgPhase(0.72, c) + 0.15 * hgPhase(-0.2, c), p.colour.w);
+/// What noise leaves at a place its cells say is `thick`, where it is `puffed`, 0 in a crease and 1 on a bulge. Bulges and wisps are
+/// worn out of it where it is thin, but never all of it: a cloud ends in a long tail that one sees through, where to take the noise
+/// away from it would leave a row of knobs. A thick core stays whole and has its bulges within.
+float plumeWorn(Plume p, float thick, float puffed) {
+    float whole = 1 - exp(-thick / 8), least = 1 - whole;
+    float kept = lerp(1, saturate((puffed - 0.6 * least) / max(1 - 0.6 * least, 1e-3) * 1.6), p.clock.z * lerp(0.75, 1, whole));
+    return thick * kept * lerp(0.35, 2, smoothstep(0.3, 0.6, puffed));
 }
-/// How fast what they only bend is lost on its way through, against what goes every way at once.
-float plumeLoses(Plume p) { return lerp(0.75, 0.05, p.colour.w); }

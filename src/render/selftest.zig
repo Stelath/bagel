@@ -2,7 +2,7 @@
 //! so the browser can drive it from its frame callback. Every line it prints ends in pass or FAIL.
 //!
 //! First, volumetest.zig's checks of 3D textures that compute writes and of indirect dispatch, and depthtest.zig's of depth
-//! arrays, depth bias and compare samplers.
+//! arrays, depth bias and compare samplers; and between them volumelighttest.zig's of the light in a thick cloud.
 //!
 //! Culling, over 1,000,000 boxes and three fixed cameras: (a) the GPU's visible count against the CPU
 //! reference, within 0.1 percent, and (b) a frame with culling on is pixel-identical to one with culling off.
@@ -72,6 +72,7 @@ const GrassTest = @import("grasstest.zig").GrassTest;
 const ShadowTest = @import("shadowtest.zig").ShadowTest;
 const DepthTest = @import("depthtest.zig").DepthTest;
 const VolumeTest = @import("volumetest.zig").VolumeTest;
+const VolumeLightTest = @import("volumelighttest.zig").VolumeLightTest;
 const GrainTest = @import("graintest.zig").GrainTest;
 const PackTest = @import("packtest.zig").PackTest;
 const TaaTest = @import("taatest.zig").TaaTest;
@@ -405,6 +406,8 @@ pub const SelfTest = struct {
     io: std.Io,
     /// The checks of what compute writes, before all others; null once done.
     volume_test: ?VolumeTest = null,
+    /// The check of light in a thick cloud, after it; null once done.
+    volume_light_test: ?VolumeLightTest = null,
     /// The checks of depth arrays, after it; null once done.
     depth_test: ?DepthTest,
     /// Check (4)'s furnace: a compute pipeline writing 256 albedos.
@@ -518,6 +521,7 @@ pub const SelfTest = struct {
         self.quads = try initQuads(device);
         self.furnace = try initFurnace(device);
         self.volume_test = try .init(device);
+        self.volume_light_test = try .init(device);
         self.depth_test = try .init(device);
         self.probe = try initProbe(device, &self.probe_renderer.sky);
 
@@ -596,6 +600,12 @@ pub const SelfTest = struct {
             const passed = try t.frame() orelse return null;
             self.failed = self.failed or !passed;
             self.volume_test = null;
+            return null;
+        }
+        if (self.volume_light_test) |*t| {
+            const passed = try t.frame(self.device, &self.probe_renderer) orelse return null;
+            self.failed = self.failed or !passed;
+            self.volume_light_test = null;
             return null;
         }
         if (self.depth_test) |*t| {

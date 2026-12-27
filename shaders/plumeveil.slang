@@ -6,13 +6,21 @@ import shared;
 import air;
 import flow;
 import plume;
+import volume;
 
 ConstantBuffer<Plume> plume;
 Texture3D<float4> matter;
 Texture3D<float4> lit; // the last frame's
+Texture3D<float4> many; // likewise
 SamplerState clamped;
 
 static const uint STEPS = 96;
+
+struct Cloud : IVolume {
+    static float thick(float3 p, float wide) { return coarse(p); }
+    static float coarse(float3 p) { return matter.SampleLevel(clamped, plumeUv(plume, p), 0).x; }
+    static float3 place(float3 p) { return (p - plume.was.xyz) / plumeSide(plume); }
+};
 
 [shader("vertex")]
 float4 vs_main(uint vid : SV_VertexID) : SV_Position {
@@ -33,7 +41,7 @@ float4 letsThrough(float2 uv) {
     float sum = 0, first = 0, second = 0;
     [loop] for (uint k = 0; k < STEPS; k++) {
         float t = span.x + (float(k) + 0.5) * by;
-        float m = matter.SampleLevel(clamped, plumeUv(plume, p + sun * t), 0).x;
+        float m = Cloud::coarse(p + sun * t);
         t /= whole;
         sum += m;
         first += m * t;
@@ -41,7 +49,7 @@ float4 letsThrough(float2 uv) {
     }
     if (sum <= 0) return 0;
     float middle = first / sum;
-    return float4(1, middle, sqrt(max(second / sum - middle * middle, 0)), 0) * (min(sum * by, 200) * plume.clock.w);
+    return float4(1, middle, sqrt(max(second / sum - middle * middle, 0)), 0) * (min(sum * by, 200) * VOLUME_THROWN);
 }
 
 float4 sendsDown(float2 uv) {
@@ -58,20 +66,20 @@ float4 sendsDown(float2 uv) {
         float3 way = float3(c * flat, rise, s * flat);
         float2 span = inBox(plume, p, way);
         if (span.y <= span.x) continue;
-        float phase = plumePhase(plume, dot(way, sun));
+        float2 lobes = volumeLobes(dot(way, sun));
         float t = span.x, by = 0.12, through = 1;
         [loop] for (uint i = 0; i < 14 && t < span.y; i++) {
             float3 q = p + way * (t + 0.5 * by);
-            float pass = exp(-matter.SampleLevel(clamped, plumeUv(plume, q), 0).x * by);
-            Lit l = litOf(lit.SampleLevel(clamped, (q - plume.was.xyz) / plumeSide(plume), 0));
-            light += through * (1 - pass) * scattered(l, phase, plumeLoses(plume));
+            float pass = exp(-VOLUME_THROWN * Cloud::coarse(q) * by);
+            float2 l = lit.SampleLevel(clamped, Cloud::place(q), 0).xy;
+            light += through * (1 - pass) * (l.y * volumeDirect(lobes, l.x) * plume.sun.rgb + volumeMany<Cloud>(many, clamped, q, way, 2 * plume.corner.w));
             through *= pass;
             t += by;
             by *= 1.3;
         }
         hidden += 1 - through;
     }
-    return float4(light * plume.colour.rgb * plume.sun.rgb * (PI / 40), hidden / 40);
+    return float4(light * plume.colour.rgb * (PI / 40), hidden / 40);
 }
 
 [shader("fragment")]

@@ -2,7 +2,7 @@
 //! with the camera, far longer and finer than the one all grains fly in (flow.zig), and carries its matter in cells half as wide:
 //! jets drive it and fill it, what it holds weighs it down, it rolls up, stops at the ground and thins out
 //! (shaders/plumestep.slang, plumecarry.slang; the pressure is flow.zig's). The sun goes through it to each cell
-//! (plumelight.slang) and the view goes through it at the picture's own size, its edges torn finer than its cells by noise that
+//! (plumelight.slang), is thrown on inside it (volume.zig), and the view goes through it at the picture's own size, its edges torn finer than its cells by noise that
 //! goes with the matter, as film's clouds have it (plumeview.slang). It lies over the finished picture, before the lens and under
 //! the grains. A game that asks for none pays nothing, nor does one while there is none about.
 
@@ -12,6 +12,7 @@ const math = @import("../math/math.zig");
 const shared = @import("shared.zig");
 const render = @import("renderer.zig");
 const flow = @import("flow.zig");
+const volume = @import("volume.zig");
 const viewOf = @import("grains.zig").viewOf;
 const Groups = @import("lens.zig").Lens.Groups;
 const Environment = @import("environment.zig").Environment;
@@ -27,16 +28,13 @@ pub const Box = struct {
     turns: u32 = 24,
     /// How high the ground lies.
     ground: f32 = 0,
-    /// The share of light it sends on, and of the sun's that goes on forwards.
-    colour: [3]f32 = .{ 0.97, 0.975, 0.98 },
-    forward: f32 = 0.6,
+    /// The share of light its grains send on.
+    colour: [3]f32 = .{ 0.995, 0.997, 0.999 },
     /// Metres a second that it sinks through still air, and the share of it that thins out a second.
     sinks: f32 = 0.35,
     thins: f32 = 0.12,
     /// How far noise tears its edges, 0 to 1.
     torn: f32 = 0.7,
-    /// How much of what its depth takes from the sun it takes from what lies behind: most is only bent a little and gets there.
-    shades: f32 = 0.25,
 };
 
 /// Where it is thrown up this frame; a jet that keeps on is given every frame.
@@ -59,6 +57,8 @@ pub const Jet = struct {
 
 pub const max_jets = 16;
 const noise_side = 128;
+/// Pairs of rounds a frame that its light is handed on: a wall two metres thick settles in some ten frames.
+const light_rounds = 3;
 /// Metres past its box that it lights the ground.
 const lights = 8;
 
@@ -98,6 +98,10 @@ pub const Plume = struct {
     matter: [2]gpu.Texture,
     now: u1 = 0,
     lit: gpu.Texture,
+    /// Its light thrown many times, in cells two of its air's wide.
+    light: volume.Grid,
+    cells: gpu.ComputePipeline,
+    cells_groups: ?[2]gpu.BindGroup = null,
     noise: gpu.Texture,
     clamped: gpu.Sampler,
     tiled: gpu.Sampler,
@@ -122,22 +126,23 @@ pub const Plume = struct {
 
     pub fn init(d: *gpu.Device, box: Box, sky_bindings: []const gpu.Binding) !Plume {
         const count = box.cells[0] * box.cells[1] * box.cells[2];
-        if (count == 0 or box.cells[0] % 2 != 0 or box.cells[1] % 2 != 0 or count % 128 != 0) return error.PlumeCells;
+        if (count == 0 or box.cells[0] % 2 != 0 or box.cells[1] % 2 != 0 or box.cells[2] % 2 != 0 or count % 128 != 0) return error.PlumeCells;
         const uniform = try d.createBuffer(.{ .size = @sizeOf(Row), .usage = .{ .uniform = true, .copy_dst = true } });
         const fine: [3]u32 = .{ box.cells[0] * 2, box.cells[1] * 2, box.cells[2] * 2 };
-        const air = try volume(d, box.cells);
-        const next = try volume(d, box.cells);
-        const matter: [2]gpu.Texture = .{ try volume(d, fine), try volume(d, fine) };
-        const noise = try volume(d, @splat(noise_side));
+        const air = try flow.volume(d, box.cells);
+        const next = try flow.volume(d, box.cells);
+        const matter: [2]gpu.Texture = .{ try flow.volume(d, fine), try flow.volume(d, fine) };
+        const noise = try flow.volume(d, @splat(noise_side));
         const clamped = try d.createSampler(.{ .mip_filter = .nearest, .address_mode = .clamp_to_edge });
         const tiled = try d.createSampler(.{ .mip_filter = .nearest, .address_mode = .repeat });
         const step_pipeline = try flow.compute(d, @embedFile("shaders/plumestep"), &.{ .uniform, .texture, .texture, .texture, .sampler, .sampler, .image }, &.{});
         const carry = try d.createComputePipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/plumecarry")), .entry = "cs_main", .workgroup_size = 256, .bindings = &.{ .uniform, .texture, .texture, .texture, .sampler, .sampler, .image } });
         const make_noise = try flow.compute(d, @embedFile("shaders/plumenoise"), &.{.image}, &.{});
-        const veil_pipeline = try d.createRenderPipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/plumeveil")), .vertex_entry = "vs_main", .fragment_entry = "fs_main", .color_format = .rgba16_float, .cull_mode = .none, .bindings = &.{ .uniform, .texture, .texture, .sampler } });
-        const lit = try volume(d, box.cells);
+        const veil_pipeline = try d.createRenderPipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/plumeveil")), .vertex_entry = "vs_main", .fragment_entry = "fs_main", .color_format = .rgba16_float, .cull_mode = .none, .bindings = &.{ .uniform, .texture, .texture, .texture, .sampler } });
+        const lit = try flow.volume(d, box.cells);
+        const light: volume.Grid = try .init(d, .{ box.cells[0] / 2, box.cells[1] / 2, box.cells[2] / 2 }, clamped);
         var veil_groups: [2]gpu.BindGroup = undefined;
-        for (&veil_groups, matter) |*g, m| g.* = try d.createBindGroup(veil_pipeline, &.{ .{ .buffer = uniform }, .{ .texture = m }, .{ .texture = lit }, .{ .sampler = clamped } });
+        for (&veil_groups, matter) |*g, m| g.* = try d.createBindGroup(veil_pipeline, &.{ .{ .buffer = uniform }, .{ .texture = m }, .{ .texture = lit }, .{ .texture = light.many }, .{ .sampler = clamped } });
         var step_groups: [2]gpu.BindGroup = undefined;
         var carry_groups: [2]gpu.BindGroup = undefined;
         for (&step_groups, &carry_groups, 0..) |*s, *c, k| {
@@ -146,12 +151,12 @@ pub const Plume = struct {
         }
         var light_pipelines: [2]gpu.ComputePipeline = undefined;
         var draw_pipelines: [2]gpu.RenderPipeline = undefined;
-        const own = [_]gpu.Binding{ .uniform, .uniform, .texture, .texture, .texture, .texture, .texture, .sampler, .sampler };
+        const own = [_]gpu.Binding{ .uniform, .uniform, .texture, .texture, .texture, .texture, .texture, .texture, .sampler, .sampler };
         var all: [32]gpu.Binding = undefined;
         @memcpy(all[0..own.len], &own);
         @memcpy(all[own.len..][0..sky_bindings.len], sky_bindings);
         inline for (&light_pipelines, &draw_pipelines, .{ "", "_weather" }) |*l, *v, suffix| {
-            l.* = try flow.compute(d, @embedFile("shaders/plumelight" ++ suffix), &.{ .uniform, .texture, .sampler, .image }, sky_bindings);
+            l.* = try flow.compute(d, @embedFile("shaders/plumelight" ++ suffix), &.{ .uniform, .texture, .texture, .sampler, .sampler, .image }, sky_bindings);
             v.* = try d.createRenderPipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/plumeview" ++ suffix)), .vertex_entry = "vs_main", .fragment_entry = "fs_main", .color_format = .rgba16_float, .depth = .{ .compare = .always, .write = true }, .cull_mode = .none, .bindings = all[0 .. own.len + sky_bindings.len] });
         }
         var projection: flow.Projection = try .init(d, uniform, next, air, count, "_plume");
@@ -164,6 +169,8 @@ pub const Plume = struct {
             .next = next,
             .matter = matter,
             .lit = lit,
+            .light = light,
+            .cells = try flow.compute(d, @embedFile("shaders/plumecells"), &.{ .uniform, .texture, .texture, .texture, .sampler, .image }, sky_bindings),
             .noise = noise,
             .clamped = clamped,
             .tiled = tiled,
@@ -184,6 +191,7 @@ pub const Plume = struct {
     pub fn deinit(self: *Plume, d: *gpu.Device) void {
         for ([_]gpu.Texture{ self.air, self.next, self.matter[0], self.matter[1], self.lit, self.noise }) |t| d.destroyTexture(t);
         for ([_]gpu.Buffer{ self.uniform, self.view, self.projection.buffer }) |b| d.destroyBuffer(b);
+        self.light.deinit(d);
         if (self.canvas) |c| for ([_]gpu.Texture{ c.picture, c.depth }) |t| d.destroyTexture(t);
     }
 
@@ -256,13 +264,13 @@ pub const Plume = struct {
         if (self.fresh) row.was = row.corner[0..3].* ++ .{b.ground};
         const speed = e.weather.wind_speed;
         row.wind = .{ speed * @cos(e.weather.wind_direction), 0, speed * @sin(e.weather.wind_direction), b.thins };
-        row.colour = b.colour ++ .{b.forward};
+        row.colour = b.colour ++ .{0};
         row.size = b.cells ++ .{self.jet_count};
         row.turn[3] = @intFromBool(self.fresh);
         const sides: [2]f32 = .{ @as(f32, @floatFromInt(b.cells[0])) * b.cell + 2 * lights, @as(f32, @floatFromInt(b.cells[2])) * b.cell + 2 * lights };
         row.glow = .{ row.corner[0] - lights, row.corner[2] - lights, 1 / sides[0], 1 / sides[1] };
         row.sun = vec4(e.sunLight(@max(eye[1], 0)) / @as(math.Vec3, @splat(render.light_unit)), 0);
-        row.clock = .{ seconds, b.sinks, b.torn, b.shades };
+        row.clock = .{ seconds, b.sinks, b.torn, 0 };
         if (r.targets) |t| row.scene = .{ @floatFromInt(t.size[0]), @floatFromInt(t.size[1]), self.time, 0 };
         d.writeBuffer(self.uniform, 0, std.mem.asBytes(row));
         const count = b.cells[0] * b.cells[1] * b.cells[2];
@@ -292,9 +300,12 @@ pub const Plume = struct {
         if (self.light_groups == null) {
             var groups: [2][2]gpu.BindGroup = undefined;
             for (0..2) |w| for (0..2) |k| {
-                groups[w][k] = try d.createBindGroup(self.light_pipelines[w], &([_]gpu.Resource{ .{ .buffer = self.uniform }, .{ .texture = self.matter[k] }, .{ .sampler = self.clamped }, .{ .texture = self.lit } } ++ r.sky.resources()));
+                groups[w][k] = try d.createBindGroup(self.light_pipelines[w], &([_]gpu.Resource{ .{ .buffer = self.uniform }, .{ .texture = self.matter[k] }, .{ .texture = self.noise }, .{ .sampler = self.clamped }, .{ .sampler = self.tiled }, .{ .texture = self.lit } } ++ r.sky.resources()));
             };
             self.light_groups = groups;
+            var cells: [2]gpu.BindGroup = undefined;
+            for (&cells, self.matter) |*g, m| g.* = try d.createBindGroup(self.cells, &([_]gpu.Resource{ .{ .buffer = self.uniform }, .{ .texture = m }, .{ .texture = self.lit }, .{ .texture = self.light.many }, .{ .sampler = self.clamped }, .{ .texture = self.light.cells } } ++ r.sky.resources()));
+            self.cells_groups = cells;
         }
         if (self.canvas) |c| if (!std.meta.eql(c.size, out)) {
             for ([_]gpu.Texture{ c.picture, c.depth }) |t| d.destroyTexture(t);
@@ -303,11 +314,16 @@ pub const Plume = struct {
         if (self.canvas == null) self.canvas = .{ .size = out, .picture = try d.createTexture(.{ .width = out[0], .height = out[1], .format = .rgba16_float, .usage = .{ .render_target = true, .sampled = true } }), .depth = try d.createTexture(.{ .width = out[0], .height = out[1], .format = .depth32_float, .usage = .{ .render_target = true, .sampled = true } }) };
         const w = @intFromBool(weather);
         flow.run(frame, r, "plume light", self.light_pipelines[w], self.light_groups.?[w][self.now], self.box.cells[0] * self.box.cells[1] * self.box.cells[2] / 64);
+        flow.run(frame, r, "plume cells", self.cells, self.cells_groups.?[self.now], (self.box.cells[0] * self.box.cells[1] * self.box.cells[2] / 8 + 63) / 64);
+        var moved: [3]f32 = undefined;
+        for (&moved, self.row.shift[0..3]) |*m, by| m.* = 0.5 * @as(f32, @floatFromInt(by));
+        const kept: [3]f32 = @as(math.Vec3, @splat(1)) - @as(math.Vec3, self.box.colour);
+        self.light.spread(d, frame, r, 2 * self.box.cell, if (self.row.turn[3] != 0) null else moved, kept, light_rounds);
         if (self.depth == null or !std.meta.eql(self.depth.?, depth)) {
             self.draw_groups = @splat(@splat(.{}));
             self.depth = depth;
         }
-        const group = try self.draw_groups[w][self.now].get(d, self.draw_pipelines[w], from, &([_]gpu.Resource{ .{ .buffer = self.uniform }, .{ .buffer = self.view }, .{ .texture = depth }, .{ .texture = from }, .{ .texture = self.matter[self.now] }, .{ .texture = self.lit }, .{ .texture = self.noise }, .{ .sampler = self.clamped }, .{ .sampler = self.tiled } } ++ r.sky.resources()));
+        const group = try self.draw_groups[w][self.now].get(d, self.draw_pipelines[w], from, &([_]gpu.Resource{ .{ .buffer = self.uniform }, .{ .buffer = self.view }, .{ .texture = depth }, .{ .texture = from }, .{ .texture = self.matter[self.now] }, .{ .texture = self.lit }, .{ .texture = self.light.many }, .{ .texture = self.noise }, .{ .sampler = self.clamped }, .{ .sampler = self.tiled } } ++ r.sky.resources()));
         var pass = frame.beginRenderPass(.{ .color = .{ .texture = self.canvas.?.picture }, .depth = .{ .texture = self.canvas.?.depth } });
         r.label("plume");
         pass.setPipeline(self.draw_pipelines[w]);
@@ -323,10 +339,6 @@ pub const Plume = struct {
         return if (std.meta.eql(self.canvas.?.size, size)) self.canvas.?.depth else null;
     }
 };
-
-fn volume(d: *gpu.Device, extent: [3]u32) !gpu.Texture {
-    return d.createTexture(.{ .width = extent[0], .height = extent[1], .layers = extent[2], .dimension = .@"3d", .format = .rgba16_float, .usage = .{ .storage = true, .sampled = true } });
-}
 
 fn vec4(v: math.Vec3, w: f32) [4]f32 {
     return .{ v[0], v[1], v[2], w };

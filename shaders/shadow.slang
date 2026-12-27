@@ -108,9 +108,7 @@ float throughVeil(float3 p) {
     float4 t = sky_tables.SampleLevel(sky_sampler, (float2(0, VEIL_ROW) + clamp(at.xy * float2(VEIL_MAP), 0.5, float2(VEIL_MAP) - 0.5)) / float2(SKY_SIZE), 0);
     if (t.x < 0.002) return 1;
     // As if it were spread evenly about its middle, as wide as it is.
-    float deep = t.x * saturate(0.5 + (t.y / t.x - at.z) / max(3.46 * t.z / t.x, 0.002));
-    // What it sends every way but takes none of comes out behind it all the same, about as it does under a cloud.
-    return lerp(exp(-deep), 1, 0.25 * deep / (1 + deep * (1 + 0.2 * deep)));
+    return exp(-t.x * saturate(0.5 + (t.y / t.x - at.z) / max(3.46 * t.z / t.x, 0.002)));
 }
 
 /// The light a thick cloud near by sends on level ground at `p`, and in w how much of the sky's it leaves.
