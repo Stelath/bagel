@@ -53,6 +53,12 @@ Several leaves, each of its own outline and tone, share one image, whose alpha c
 
 Bark runs a whole number of times round a limb and shrinks as the limb thins, so that it has no seam and does not stretch. A limb with `.on = &trunk` has its foot fitted to the trunk's side, and where wood is thick its bark is in the mesh as well, with corners every `cell` metres near the ground (a `Look`'s, or a `pub const` of the material file's): a third of a plate shows it. One that is `open` has no tip, for the break or the cut that you draw there: `examples/plants/plants/broken.zig` tears one off.
 
+## In the wind
+
+There is nothing to write. The tool sees from the limbs and leaves as you draw them what hangs on what, and the game's wind turns each leaf about its stalk, each last twig about its foot and each bough, with all that is on it, about its own: long ones wide and slow, short ones little and quicker. A plant on one stem bends as a whole, and one with several sways stem by stem. What you draw into `p.mesh` by hand goes with the limb it is nearest to.
+
+`App.setWind` says how much of all this a mesh does. A glTF from elsewhere can say what hangs on what in three attributes of its vertices, `_LEAF`, `_TWIG` and `_BOUGH`: four floats each, the place that the leaf, twig or bough grows from and then 1 for a leaf, the limb's length in metres for the others, or 0 for none. Without them the engine guesses from what touches what.
+
 ## Cost
 
 Leaves are most of a plant: one within reach of an eye that walks by has some ten triangles, one higher up four. See what the bake prints. `triangle_budget` and `max_texture_size` of the `MeshSource` cut a plant down for a crowd or the browser; fewer and larger leaves do it better. A needle is one triangle: 1.4 million of them take some 270 MB, so give a tree that nobody comes near fewer and wider ones.

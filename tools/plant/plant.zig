@@ -15,6 +15,7 @@ const std = @import("std");
 const material = @import("material");
 const leaves = @import("leaf.zig");
 const crowns = @import("crown.zig");
+const joints = @import("joints.zig");
 const lerp = std.math.lerp;
 const smooth = material.smooth;
 
@@ -193,6 +194,8 @@ pub const Plant = struct {
     random: std.Random,
     mesh: material.Mesh,
     pieces: std.ArrayList(material.Mesh.Piece) = .empty,
+    /// The limbs and leaves drawn in `mesh`, in order.
+    grown: std.ArrayList(joints.Grown) = .empty,
     skins: std.StringArrayHashMapUnmanaged(Skin) = .empty,
     /// 1 for grown, less for young, more for old: the recipe makes of it what it likes.
     age: f32 = 1,
@@ -321,9 +324,15 @@ pub const Plant = struct {
     /// What `draw` draws with `with`, once, for `put` to show in several places: it grows from the origin along x, y is up.
     pub fn once(p: *Plant, with: anytype, draw: fn (*Plant, @TypeOf(with)) anyerror!void) !u32 {
         const rest = p.mesh;
+        const grown = p.grown;
         p.mesh = .{ .gpa = p.gpa };
-        defer p.mesh = rest;
+        p.grown = .empty;
+        defer {
+            p.mesh = rest;
+            p.grown = grown;
+        }
         try draw(p, with);
+        try p.join(true);
         try p.pieces.append(p.gpa, .{ .mesh = p.mesh });
         return @intCast(p.pieces.items.len - 1);
     }
@@ -336,18 +345,31 @@ pub const Plant = struct {
         try p.pieces.items[which].places.append(p.gpa, .{ size * x[0], size * x[1], size * x[2], 0, size * y[0], size * y[1], size * y[2], 0, size * z[0], size * z[1], size * z[2], 0, at[0], at[1], at[2], 1 });
     }
 
+    /// Tells the mesh what turns about what in the wind, once all of it is drawn; `placed` for a piece.
+    pub fn join(p: *Plant, placed: bool) !void {
+        p.mesh.joints = try joints.of(p.gpa, p.mesh, p.grown.items, placed) orelse &.{};
+    }
+
     pub fn crown(p: *Plant, c: Crown) !Tree {
         return crowns.crown(p, c);
     }
 
     /// A leaf of the material `name`, `long` metres, its stalk at `at` and its rib along `way`, facing about `face`.
     pub fn leaf(p: *Plant, name: []const u8, at: V, way: V, face: V, long: f32) !void {
+        const first: u32 = @intCast(p.mesh.positions.items.len);
         try leaves.put(p, name, p.skins.get(name).?.sheet orelse return error.NotALeaf, at, way, face, long);
+        try p.grown.append(p.gpa, .{ .first = first, .end = @intCast(p.mesh.positions.items.len), .foot = at });
     }
 
     /// Draws `a` as a closed limb in the bark `name`. The bark runs a whole number of times round it and shrinks evenly as the
     /// limb thins, so it neither stretches nor has a seam, and where the limb is thick its relief is in the mesh too.
     pub fn wood(p: *Plant, name: []const u8, a: Axis) !void {
+        const first: u32 = @intCast(p.mesh.positions.items.len);
+        try p.bark(name, a);
+        try p.grown.append(p.gpa, .{ .first = first, .end = @intCast(p.mesh.positions.items.len), .foot = a.points[0], .axis = a });
+    }
+
+    fn bark(p: *Plant, name: []const u8, a: Axis) !void {
         const skin = p.skins.get(name).?;
         const n_ends = a.points.len - 1;
         const thick = a.radii[0];
@@ -540,6 +562,7 @@ fn turned(right: V, way: V) V {
 
 test {
     _ = leaves;
+    _ = joints;
 }
 
 const Sapling = struct {
