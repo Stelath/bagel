@@ -488,9 +488,10 @@ static const float BRANCH_REACH = 4;
 static const float FLUTTER = 0.03;
 static const float TWIG = 0.12;
 /// Bounds on what `windOffset` adds, at strength 1 and a response of 1: `WindAt.lean`'s length (a push of 1.41, a sway of
-/// 0.42 by 1.22), the branches' (a gust of 1.5; spins of 0.8, 0.5 and 0.45), the leaves'.
+/// 0.42 by 1.22), the branches' (a gust of 1.5; spins of 0.8 and 0.5, which may be about one axis, and 0.45 across it), the
+/// leaves'.
 static const float LEAN_MOST = 1.93;
-static const float BRANCH_MOST = 1.5 * (1.05 + TWIG) * BRANCH;
+static const float BRANCH_MOST = 1.5 * (1.38 + TWIG) * BRANCH;
 static const float FLUTTER_MOST = 1.5 * FLUTTER;
 /// Radians the wind may turn a surface's normal at strength 1, its bend's and its branches' share: for the cones.
 static const float TILT_BEND = 4 * BEND / GUST_HEIGHT * LEAN_MOST;
@@ -660,12 +661,19 @@ float3 windOffsetAt(Wind w, WindAt a, float4 r, WindJoint j, float3 m) {
     return o + (tip - m) + moved + 0.5 * cross(spin, moved);
 }
 
+/// The most that boughs, twigs and leaves of responses up to `mw.zw` add at strength `s`; the small term is the boughs' turn's
+/// second order.
+float crownReach(float s, float4 mw) {
+    float k = s * mw.z;
+    return k * (1 + 0.004 * k * k) * BRANCH_MOST + s * mw.w * FLUTTER_MOST;
+}
+
 /// The most `windOffset` moves any point of an instance at most `top` metres up its mesh's axes, for its sphere, of a
 /// mesh whose materials' responses `BakedMesh.wind` bounds.
 float windReach(float s, float4 mw, float top) {
     float most = s * (mw.x + mw.y) * LEAN_MOST;
     float peak = clamp(top, 0, 2 * GUST_HEIGHT);
-    return most * bendAt(max(top, 0)) + dropAt(most * bendAt(peak), peak) + s * (mw.z * BRANCH_MOST + mw.w * FLUTTER_MOST);
+    return most * bendAt(max(top, 0)) + dropAt(most * bendAt(peak), peak) + crownReach(s, mw);
 }
 
 /// How often a second the fastest point goes the way it can be moved, at a response of 1: its bend's `bendAt`, its boughs'
@@ -692,7 +700,7 @@ float4 windSphere(WindAt a, float4 mw, float3 c, float r, float3 world) {
     float peak = clamp(2 * GUST_HEIGHT, max(c.y - r, 0), max(c.y + r, 0));
     float most = mw.x + mw.y;
     float spread = most * (b_hi - b_lo) + mw.y * b_hi + most * most * dropAt(a.s * bendAt(peak) * l, peak);
-    return float4(world + moved, r + spread + a.s * (mw.z * BRANCH_MOST + mw.w * FLUTTER_MOST));
+    return float4(world + moved, r + spread + crownReach(a.s, mw));
 }
 
 /// How much more error may show `d` metres away. Same as `lod.relaxed`.

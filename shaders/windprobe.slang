@@ -1,8 +1,8 @@
 // The self-test's probe of the wind (src/render/windtest.zig): the fastest that `windOffset` moves any of many points from
-// one frame to the next, as a share of what `windSpeed` says.
+// one frame to the next, as a share of what `windSpeed` says, and the farthest it moves one, as a share of `windReach`.
 import shared;
 
-RWStructuredBuffer<float> results; // a whole number of workgroups of them: in turn the bend's, the boughs' and the leaves'
+RWStructuredBuffer<float> results; // a whole number of workgroups of pairs, speed and reach: in turn the bend's, the boughs' and the leaves'
 
 static const float STRENGTH = 2; // 20 m/s, as the test's other checks
 static const float STEP = 1.0 / 60;
@@ -18,7 +18,7 @@ Wind windOf(float scroll, float clock) {
 void cs_main(uint3 id : SV_DispatchThreadID) {
     float4 r = 0;
     r[id.x % 3] = 1;
-    float most = 0;
+    float2 most = 0;
     for (uint n = 0; n < 512; n++) {
         float x[11];
         for (uint k = 0; k < 11; k++) x[k] = hash01(uint2(id.x, n), k);
@@ -31,8 +31,10 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
         Wind last = windOf(scroll, x[9]);
         Wind now = windOf(scroll + 10 * STRENGTH * STEP, x[9] + STEP / 64);
         float4 turn = float4(0, sin(PI * x[10]), 0, cos(PI * x[10]));
-        float3 moved = windOffset(now, windAt(now, base), r, turn, 1, m, pivot) - windOffset(last, windAt(last, base), r, turn, 1, m, pivot);
-        most = max(most, length(moved) / STEP / windSpeed(STRENGTH, r, m.y));
+        float3 there = windOffset(now, windAt(now, base), r, turn, 1, m, pivot);
+        float3 moved = there - windOffset(last, windAt(last, base), r, turn, 1, m, pivot);
+        most = max(most, float2(length(moved) / STEP / windSpeed(STRENGTH, r, m.y), length(there) / windReach(STRENGTH, float4(r.x, 0, r.yz), m.y)));
     }
-    results[id.x] = most;
+    results[2 * id.x] = most.x;
+    results[2 * id.x + 1] = most.y;
 }

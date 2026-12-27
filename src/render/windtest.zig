@@ -14,7 +14,8 @@
 //! (n5) Still air: a frame back at no wind after all that is bit for bit the scene's light of the first, drawn with
 //! the variants without wind. (n7) Speed: of `probes` times 512 points in crowns at `strong` m/s none goes faster than
 //! shaders/shared.slang's `windSpeed`, below which the history does not follow a point, and the fastest of the bend, of the
-//! boughs and of the leaves goes at least half that: far too high a speed costs time in every windy frame.
+//! boughs and of the leaves goes at least half that: far too high a speed costs time in every windy frame. (n8) Reach: none
+//! of them is moved farther than `windReach`, by which culling grows what it tests.
 
 const std = @import("std");
 const baked = @import("baked");
@@ -78,7 +79,7 @@ const edge = 2;
 const max_wind_difference = 0.8;
 const quads_per_cluster = 64;
 
-/// (n7): what shaders/windprobe.slang answers, the fastest of 512 points each.
+/// (n7), (n8): what shaders/windprobe.slang answers, the fastest and the farthest moved of 512 points each.
 const probes = 1536;
 
 const Step = enum { first, culled, unculled, rest_still, rest_wind, shade_still, shade_wind, reference, single, windy, again, speed, done };
@@ -110,7 +111,7 @@ pub const WindTest = struct {
     reference: []u8 = &.{},
     edges: []bool = &.{},
     single: f64 = 0,
-    /// (n7)
+    /// (n7), (n8)
     probe: struct { pipeline: gpu.ComputePipeline, group: gpu.BindGroup, results: gpu.Buffer },
 
     /// In place, as the self-test is: the renderers are large.
@@ -160,7 +161,7 @@ pub const WindTest = struct {
         self.checkBindings();
 
         const probe = try device.createComputePipeline(.{ .module = try device.createShaderModule(@embedFile("shaders/windprobe")), .entry = "cs_main", .workgroup_size = 64, .bindings = &.{.storage} });
-        const results = try device.createBuffer(.{ .size = probes * 4, .usage = .{ .storage = true, .copy_src = true } });
+        const results = try device.createBuffer(.{ .size = probes * 8, .usage = .{ .storage = true, .copy_src = true } });
         self.probe = .{ .pipeline = probe, .group = try device.createBindGroup(probe, &.{.{ .buffer = results }}), .results = results };
     }
 
@@ -189,7 +190,7 @@ pub const WindTest = struct {
             pass.setBindGroup(self.probe.group);
             pass.dispatch(probes / 64);
             pass.end();
-            f.readBuffer(self.probe.results, 0, probes * 4);
+            f.readBuffer(self.probe.results, 0, probes * 8);
             self.pending = true;
             return null;
         }
@@ -363,8 +364,13 @@ pub const WindTest = struct {
             },
             .speed => {
                 var most: [3]f32 = @splat(0);
-                for (std.mem.bytesAsSlice(f32, bytes), 0..) |x, i| most[i % 3] = @max(most[i % 3], x);
+                var reach: [3]f32 = @splat(0);
+                for (std.mem.bytesAsSlice([2]f32, bytes), 0..) |x, i| {
+                    most[i % 3] = @max(most[i % 3], x[0]);
+                    reach[i % 3] = @max(reach[i % 3], x[1]);
+                }
                 self.report(std.mem.max(f32, &most) <= 1 and std.mem.min(f32, &most) >= 0.5, "wind (n7): the fastest of {d} points at {d} m/s, as shares of the bound the anti-aliasing takes: {d:.2} by the bend, {d:.2} by the boughs, {d:.2} by the leaves (0.5 to 1 allowed)", .{ probes * 512, strong, most[0], most[1], most[2] });
+                self.report(std.mem.max(f32, &reach) <= 1 and std.mem.min(f32, &reach) > 0, "wind (n8): the farthest any of them is moved, as shares of the bound culling takes: {d:.2} by the bend, {d:.2} by the boughs, {d:.2} by the leaves (at most 1 allowed)", .{ reach[0], reach[1], reach[2] });
                 self.step = .done;
             },
             .done => unreachable,
