@@ -12,7 +12,7 @@ const turned = stage.turned;
 fn craft(s: *Stage, parted: f32) !void {
     air.airless(s);
     s.sun(142.6, 47.7, .clear);
-    s.environment.exposure -= 0.8;
+    s.environment.exposure -= 1.9;
     // No air, so every bolt throws a shadow with a hard edge: by rays, which must know the bolts.
     s.app.renderer.shadows.contact = true;
     s.app.renderer.gi.ray_detail = 0.001;

@@ -18,7 +18,7 @@ pub fn make(m: material.Maker) !material.Surface {
     for (out.height, out.color, out.roughness, fronts, wisps) |*h, *c, *r, f, w| {
         const cloud = smooth(-0.1, 1.7, 0.75 * f + 0.6 * w);
         h.* = 0.02 * cloud;
-        c.* = material.mix(.{ 0.02, 0.06, 0.18 }, .{ 0.5, 0.51, 0.54 }, cloud);
+        c.* = material.mix(.{ 0.0093, 0.0285, 0.085 }, .{ 0.236, 0.242, 0.254 }, cloud);
         r.* = 0.9;
     }
     return out;

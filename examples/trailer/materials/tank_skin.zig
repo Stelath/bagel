@@ -1,39 +1,37 @@
-//! Painted sheets riveted in strips that run along the tank: a seam with a row of small rivets beside it, plain sheet, and again.
+//! Painted sheets riveted in strips that run along the tank: rows of small rivets at uneven distances, hardly a seam between.
 
 const std = @import("std");
 const material = @import("material");
 const white = @import("white_panel.zig");
 const smooth = material.smooth;
 
-/// Round the tank and along it: twenty go round 2.048 m.
-pub const size = .{ 0.6434, 1.2 };
+/// Round the tank and along it: ten go round 2.048 m.
+pub const size = .{ 1.2868, 1.2 };
 
 pub fn make(m: material.Maker) !material.Surface {
-    const out = try white.painted(m, .{ 0.74, 0.745, 0.735 });
-    const tone = try m.noise(.{ .size = .{ 0.11, 1.2 }, .seed = 7 });
-    for (out.height, out.color, out.roughness, tone, 0..) |*h, *c, *r, t, i| {
+    const out = try white.painted(m, .{ 0.85, 0.82, 0.835 });
+    for (out.height, out.color, out.roughness, 0..) |*h, *c, *r, i| {
         const at = m.place(i);
         const round = at[0] * size[0];
         const along = at[1] * size[1];
-        c.* = material.shade(c.*, 1 + 0.015 * t);
-        // Seams as steps between two sheets, the wider ones with rivets.
-        for ([_]f32{ 0.04, 0.2, 0.36, 0.5 }) |seam| {
+        for ([_]f32{ 0.302, 0.625, 0.95, 1.21 }) |seam| {
             const d = round - seam;
-            const gap = smooth(0.0016, 0.0007, @abs(d));
-            h.* += 0.0012 * smooth(-0.001, 0.001, d) * smooth(0.09, 0.03, d) - 0.0008 * gap;
-            c.* = material.shade(c.*, 1 - 0.55 * gap);
+            const gap = smooth(0.0014, 0.0006, @abs(d));
+            h.* += 0.0004 * smooth(-0.001, 0.001, d) * smooth(0.03, 0.005, d) - 0.0004 * gap;
+            c.* = material.shade(c.*, 1 - 0.2 * gap);
         }
-        for ([_]f32{ 0.21, 0.51, 0.575 }) |row| rivet(h, c, r, round - row, along, 0.02);
-        // One hoop across them.
-        rivet(h, c, r, along - 0.3, round, 0.0214467);
+        for ([_]f32{ 0.612, 0.858, 0.939, 1.269 }) |row| rivet(h, c, r, round - row, along, 0.02, 0.7);
+        for ([_]f32{ 1.104, 1.197 }) |row| rivet(h, c, r, round - row, along, 0.024, 1.3);
+        // Two hoops across them.
+        for ([_]f32{ 0.872, 0.467 }) |row| rivet(h, c, r, along - row, round, 0.0214467, 0.7);
     }
     return out;
 }
 
-fn rivet(h: *f32, c: *material.Color, r: *f32, off: f32, along: f32, apart: f32) void {
-    const d = std.math.hypot(off, @mod(along, apart) - 0.5 * apart);
+fn rivet(h: *f32, c: *material.Color, r: *f32, off: f32, along: f32, apart: f32, large: f32) void {
+    const d = std.math.hypot(off, @mod(along, apart) - 0.5 * apart) / large;
     const head = smooth(0.0048, 0.0016, d);
-    h.* += 0.0017 * head;
+    h.* += 0.0017 * large * head;
     c.* = material.shade(c.*, 1 - 0.3 * smooth(0.0068, 0.005, d) * smooth(0.0036, 0.005, d));
     r.* -= 0.06 * head;
 }

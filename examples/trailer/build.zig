@@ -49,12 +49,15 @@ pub fn build(b: *std.Build) void {
         .optimize = .ReleaseSafe,
         .imports = &.{.{ .name = "material", .module = bagel.materialModule(b) }},
     }) })).addOutputDirectoryArg("craft");
-    const looks = ours(b, "materials", &.{ "white_panel", "grey_panel", "tank_skin", "scorched_band", "thermal_cloth", "foil", "bare_metal", "dark_metal", "soot", "yellow_tape", "dark_tiles", "mirror_tape", "dark_tape", "turned_metal", "primer", "globe" }, 2048);
-    for ([_][]const u8{ "module", "capsule", "globe" }, [_][]const usize{ &.{ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 14 }, &.{ 1, 6, 7, 8, 9, 10, 11, 12, 13 }, &.{15} }) |name, on| {
-        const worn = b.allocator.alloc(bagel.MeshSource.MaterialUse, on.len) catch @panic("OOM");
-        for (worn, on) |*w, i| w.* = looks[i];
+    // The module wears the first fourteen, the capsule all from the ninth on.
+    const looks = ours(b, "materials", &.{
+        "grey_panel",  "warm_panel",   "tank_skin",  "primer",     "scorched_band", "thermal_cloth", "foil",        "black_foil",
+        "white_panel", "bare_metal",   "dark_metal", "old_brass",  "soot",          "yellow_tape",   "slate_panel", "mirror_tape",
+        "dark_tape",   "turned_metal", "dark_tiles", "blue_tiles", "navy_tiles",    "grey_tiles",    "teal_tiles",  "satin_metal",
+        "black_glass",
+    }, 2048);
+    for ([_][]const u8{ "module", "capsule", "globe" }, [_][]const bagel.MeshSource.MaterialUse{ looks[0..14], looks[8..], ours(b, "materials", &.{"globe"}, 2048) }) |name, worn|
         meshes.append(b.allocator, .{ .name = name, .source = craft.path(b, b.fmt("{s}.gltf", .{name})), .materials = worn }) catch @panic("OOM");
-    }
 
     const world = b.createModule(.{ .root_source_file = b.path("tools/world.zig"), .target = b.graph.host, .imports = &.{.{ .name = "world_format", .module = bagel.worldFormatModule(b) }} });
     const made = b.addRunArtifact(b.addExecutable(.{ .name = "world", .root_module = world })).addOutputDirectoryArg("world");

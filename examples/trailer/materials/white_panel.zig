@@ -6,7 +6,7 @@ const smooth = material.smooth;
 pub const size = .{ 2, 2 };
 
 pub fn make(m: material.Maker) !material.Surface {
-    return painted(m, .{ 0.76, 0.765, 0.75 });
+    return painted(m, .{ 0.53, 0.555, 0.575 });
 }
 
 pub fn painted(m: material.Maker, colour: material.Color) !material.Surface {

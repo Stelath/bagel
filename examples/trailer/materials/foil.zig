@@ -5,6 +5,10 @@ const material = @import("material");
 pub const size = .{ 0.6, 0.6 };
 
 pub fn make(m: material.Maker) !material.Surface {
+    return crumpled(m, .{ 0.86, 0.865, 0.87 }, 0.17);
+}
+
+pub fn crumpled(m: material.Maker, colour: material.Color, rough: f32) !material.Surface {
     const bend: material.Bend = .{ .x = try m.noise(.{ .size = .{ 0.06, 0.06 }, .seed = 1, .octaves = 3 }), .y = try m.noise(.{ .size = .{ 0.06, 0.06 }, .seed = 2, .octaves = 3 }) };
     for (bend.x, bend.y) |*x, *y| {
         x.* *= 0.004;
@@ -17,8 +21,8 @@ pub fn make(m: material.Maker) !material.Surface {
     out.metal = try m.field();
     for (out.height, out.color, out.roughness, out.metal.?, large.tilt, large.inside, small.tilt, swell) |*h, *c, *r, *metal, a, inside, b, s| {
         h.* = 0.0035 * a + 0.0007 * b + 0.002 * s + 0.0006 * material.smooth(0, 0.2, inside);
-        c.* = .{ 0.86, 0.865, 0.87 };
-        r.* = 0.17;
+        c.* = colour;
+        r.* = rough;
         metal.* = 1;
     }
     return out;

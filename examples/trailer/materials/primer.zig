@@ -6,5 +6,5 @@ const white = @import("white_panel.zig");
 pub const size = white.size;
 
 pub fn make(m: material.Maker) !material.Surface {
-    return white.painted(m, .{ 0.27, 0.215, 0.185 });
+    return white.painted(m, .{ 0.25, 0.212, 0.2 });
 }
