@@ -313,13 +313,16 @@ pub fn dryTrail(s: *Stage) !void {
 fn ramps(s: *Stage, right: f32, up: f32) !void {
     s.sun(right, up, .clear);
     s.environment.exposure -= 0.5;
-    s.app.renderer.gi.ray_detail = 0.0002; // the mat's strands shade each other
+    // The mat's strands shade each other, by rays: finer than a texel of the shadow maps.
+    s.app.renderer.gi.ray_detail = 0.0002;
+    s.app.renderer.shadows.contact = true;
     for ([_][]const u8{ "lot", "heap", "ramps", "crane", "horizon" }) |name| if (!try s.use(name, .ground, place.still)) return;
     // Trees and scrub past the cars.
     for (0..150) |k| {
         const i: i32 = @intCast(k);
         const a = std.math.tau * @as(f32, @floatFromInt(i)) / 150 + 0.04 * stage.hash(i, 1);
         const r = 135 + 28 * stage.hash(i, 2);
+        if (@cos(a) > 0.3 and @sin(a) < -0.3) continue; // there stand a shed and tents
         _ = try s.use(if (k % 3 == 0) "lot_tree" else "lot_scrub", .ground, .{ .position = .{ r * @cos(a), -0.4, r * @sin(a) }, .scale = if (k % 3 == 0) 1.1 + 0.3 * stage.hash(i, 3) else 1.7 + 0.7 * stage.hash(i, 3), .rotation = turned(180 * stage.hash(i, 4), 0, 0) });
     }
     // Parked in rows all round.

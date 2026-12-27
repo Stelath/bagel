@@ -43,15 +43,19 @@ pub fn lay(m: material.Maker, strands: bool) !material.Surface {
         const rise = @max(p - @floor(p), q - @floor(q));
         const crest = smooth(0.76, 0.90, rise);
         const pit = smooth(0.81, 0.63, rise);
-        var dust = 0.46 + 0.04 * big[i] + 0.02 * ridden[i] + 0.035 * spots[i] + 0.05 * grain[i] + 0.30 * crest + 0.5 * runs[i];
+        var dust = 0.46 + 0.09 * big[i] + 0.05 * ridden[i] + 0.05 * spots[i] + 0.05 * grain[i] + 0.30 * crest + 0.5 * runs[i];
         var bare: material.Color = mix(.{ 0.022, 0.021, 0.021 }, .{ 0.052, 0.054, 0.060 }, crest * smooth(-0.6, 1.2, spots[i]));
         const painted = smooth(line[0] - 0.003, line[0] + 0.003, x) * smooth(line[1] + 0.003, line[1] - 0.003, x) * (1 - 0.35 * smooth(1.7, 2.6, spots[i] + 0.4 * grain[i]));
         // Boots and tyres go up the line's middle.
         const middle = smooth(0.34, 0.05, @abs(x - (line[0] + line[1]) / 2));
         const stain = smooth(0.4, 3.2, 0.5 * spots[i] + 0.9 * ridden[i] + 1.2 * middle);
+        // Tyres carry dust onto the foot; up the ramp it thins out.
+        const foot = smooth(5.2, 2.2, y);
+        const ridden_in: material.Color = if (strands) .{ 1, 1, 1 } else mix(.{ 0.87, 0.80, 1.1 }, .{ 2.15, 1.95, 2.9 }, foot);
         bare = mix(bare, .{ 0.46, 0.456, 0.42 }, painted);
         dust = lerp(dust, 0.04 + 0.45 * stain + 0.02 * grain[i], painted);
         c.* = mix(bare, .{ 0.094, 0.076, 0.082 }, smooth(0, 1, dust) * 0.62);
+        c.* *= mix(ridden_in, .{ 1, 1, 1 }, painted);
         // Nothing lights the bottom of a hole, which strands in the shape shade in part themselves; the paint has filled those of the line.
         c.* = shade(c.*, 1 - lerp(@as(f32, if (strands) 0.90 else 0.86) * pit, 0.5 * smooth(0.16, 0.06, rise), painted));
         h.* = if (strands) deep * lerp(smooth(0.35, 0.80, rise), 0.7 + 0.3 * crest, 0.8 * painted) else 0;
@@ -61,7 +65,7 @@ pub fn lay(m: material.Maker, strands: bool) !material.Surface {
             const off = y - s;
             const gap = smooth(0.007, 0.004, @abs(off));
             // Earth lies along the upper sheet's edge, most at the foot.
-            const wide: f32 = if (s < 1) 0.030 else 0.012;
+            const wide: f32 = if (s < 1) 0.030 else 0.008;
             const lip = smooth(1.36 * wide, 0.82 * wide, @abs(off - wide) + 0.004 * grain[i]) * smooth(-2.2, -0.4, spots[i] + 0.7 * big[i]);
             c.* = shade(mix(c.*, .{ 0.40, 0.21, 0.12 }, 0.88 * lip), 1 - 0.93 * gap);
             h.* += 0.004 * lip;
@@ -70,7 +74,7 @@ pub fn lay(m: material.Maker, strands: bool) !material.Surface {
         const joint = smooth(0.005, 0.002, @abs(x - (line[0] + line[1]) / 2 + 0.02));
         c.* = shade(c.*, 1 - 0.35 * joint);
     }
-    m.scatter(.{ .density = 9, .size = .{ 0.030, 0.022 }, .smallest = 0.25, .fine = 2.5, .seed = 9 }, Chip{ .s = out });
+    m.scatter(.{ .density = 6, .size = .{ 0.034, 0.020 }, .smallest = 0.25, .fine = 2.5, .seed = 9 }, Chip{ .s = out });
     return out;
 }
 
