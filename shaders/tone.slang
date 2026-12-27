@@ -159,9 +159,8 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     scene.GetDimensions(lens_size.x, lens_size.y);
     float2 uv = position.xy / lens_size;
     float2 ndc = float2(uv.x * 2 - 1, 1 - uv.y * 2);
-    // Where the glass bends this pixel's light from: the corners stay, the middle is drawn larger.
     if (lens.bend.x != 0) {
-        ndc *= 1 + lens.bend.x * ((ndc.x * ndc.x * lens.bend.y + ndc.y * ndc.y) / (1 + lens.bend.y) - 1);
+        ndc = unbent(lens.bend, ndc);
         uv = float2(ndc.x, -ndc.y) * 0.5 + 0.5;
     }
     // Of the way to the corners, squared.

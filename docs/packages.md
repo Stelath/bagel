@@ -9,6 +9,8 @@ A package takes over one part of the renderer. A game lists the ones it uses in 
 | `air` | What lies between a surface and the camera | `bagel.haze`: haze, the weather's fog and mist, shafts of sun | `bagel.dust`, to stand before the haze: dusty rooms, where the sun shows as a shaft with motes in it |
 | `textures` | Where a material's textures are read | `bagel.plain`: where the mesh says | `bagel.varied`, which hides that they repeat |
 
+| `rebuild` | How the picture drawn becomes a steady one of the window's size | temporal anti-aliasing | in [packages/](../packages), for vendors' libraries: `dlss`, `fsr`, `metalfx` |
+
 The parts do not know each other. A cel-shaded game keeps the engine's shadows, bounced light and fog until it replaces them:
 
 ```zig
@@ -115,9 +117,44 @@ Two packages for the same part stop the build, and the message names them. A gam
 
 Surfaces and lights take `.last`. To mix two in one game, write one that calls either.
 
+## The last steps of the picture
+
+`rebuild` is chosen as the game starts and not as it is built, since one game runs on many graphics cards. Each vendor's library is a package of its own with everything of that vendor in it, so taking its folder away leaves an engine that builds. A game adds the ones it wants beside `bagel` in `build.zig.zon` (`.dlss = .{ .path = "../../packages/dlss" }`) and lists them, the best first:
+
+```zig
+.use = &.{ @import("dlss").upscaler, @import("fsr").upscaler, @import("metalfx").upscaler },
+.clashes = .{ .rebuild = .first }, // several may be built for one system; without this that stops the build
+```
+
+The first that runs on the card there is makes the picture. If none does, the engine's own does it and the log says so. `app.setUpscaler("fsr")`, or `--upscaler fsr`, asks for one by name, and `"taa"` for the engine's own. NVIDIA's and AMD's libraries are not in this repository: each folder's README says where to get them, how to build with them and what a game that ships them has to do.
+
+A `rebuild` package that takes the grain out of light by rays itself says so with `.raw = true`, in its `Package` and in its `Step`. While it makes the picture, such light goes into it with its grain, not filtered and hardly shared between frames, and `picture.guides` has what each surface scatters and mirrors, which way it faces and how rough it is. A game without one has none of those shaders, textures or passes. Rays are Vulkan's alone; where the engine finds light without them its grain is out of it already.
+
+`between` makes a picture to show between every two drawn ones. The engine has none of its own, so without a package, or where none runs, only drawn pictures are shown. `@import("dlss").frames` is one; `app.setBetween("dlss_frames")` or `--between dlss_frames` asks for one by name, and `"none"` for drawn pictures alone.
+
+- The package gets the finished picture as it is shown, with the frame's depth and motion, the camera, the way between this frame's view and the last one's, and, if the lens bends the picture, a map of how. It writes one more picture of the same size.
+- The engine decides the order and the time: the made picture goes to the window as soon as it is done, the drawn one half a frame later. So a drawn picture is always shown late; it looks smoother and answers the hand no sooner. Draw 60 a second or more before you use it.
+- An interface is to be drawn over both pictures, after this step. The engine draws none yet.
+- It needs the engine's anti-aliasing or a `rebuild` package, which find the motion. After `app.cameraCut()` the package is told that the last frame does not count.
+- What moves without saying so, as water does today, is guessed from its look alone.
+
+To write one, give a package a Zig `.file` with a `bagel.Step` in it, under the package's name:
+
+```zig
+const nearest: bagel.Package = .{ .part = .rebuild, .name = "nearest", .module = "nearest", .file = b.path("nearest.zig") };
+```
+
+```zig
+// nearest.zig: large, square pixels
+const bagel = @import("bagel");
+pub const nearest: bagel.Step = .{ .name = "nearest", .open = open, .draw = draw, .close = close };
+```
+
+`open` makes what it needs, `draw` reads the frame's `bagel.Picture` ([src/steps.zig](../src/steps.zig)) and writes `picture.output`, and `close` gives back what `open` made. It uses the engine's own `bagel.gpu`, or the raw handles described at the top of [src/gpu.zig](../src/gpu.zig) for a library that records its own commands. One that has to link such a library gives `.make` instead of `.file`; [packages/dlss](../packages/dlss/build.zig) does.
+
 ## What it costs
 
-The choice is made when the game is built. It becomes a line of the shaders' source, and each pass calls the package directly, so no frame looks it up, no pass is added, and what a game does not use is not in it. The GPU's compiler then folds the calls away: on an M1 Pro the passes that shade are as long as when the lighting was one function, or shorter, but for the far canopy's, 0.4% longer.
+The choice is made when the game is built. It becomes a line of the shaders' source (of `rebuild` and `between`, a list the engine goes through as it starts), and each pass calls the package directly, so no frame looks it up, no pass is added, and what a game does not use is not in it. The GPU's compiler then folds the calls away: on an M1 Pro the passes that shade are as long as when the lighting was one function, or shorter, but for the far canopy's, 0.4% longer.
 
 Lamps and dust cost what they cover. In the hollow of [examples/squirrel](../examples/squirrel/README.md), where one lamp and one box of dust fill the picture, they add about two milliseconds to twelve at 1080 rows on `high` (M1 Pro), most of it the dust's; out in its wood, with both out of reach, about half a millisecond to seventeen.
 
