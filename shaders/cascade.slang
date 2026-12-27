@@ -133,5 +133,8 @@ void ledges(Texture2D<float4> noise,SamplerState wrap,float along,out float4 she
     steps=rough(noise,wrap,float2(along/2.1+shelves.x,83));
     rills=rough(noise,wrap,float2(along/0.7+steps.x,97));
 }
+/// Where a break in the lip beats the water to froth at once and throws it further out, 0 to 1: white ropes a few metres wide
+/// stand out of the whole water there.
+float rope(float4 shelves,float4 steps) { return smoothstep(0.1,0.26,shelves.y+0.35*steps.y); }
 /// How smooth the water leaves them, 0 to 1: so it stays whole and clear for longer, and hangs green between the white strands.
 float calm(float4 shelves,float4 steps,float4 rills) { float a=saturate(0.45+1.8*(0.5*shelves.w+steps.x+0.7*rills.w)); return a*a; }

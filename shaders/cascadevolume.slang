@@ -61,7 +61,8 @@ float3 pushedBy(float3 q) {
     float out_=0.33*shown(0.4)*(lumps(q,1.3,2.6)-0.5);
     if(covers<0.1) out_+=0.16*shown(0.15)*(lumps(q,0.5,3)-0.5);
     // Beaten to froth in some places, and smooth in others: no two stretches are alike.
-    float beaten=0.15+1.4*smoothstep(0.35,0.75,lumps(q,17,3));
+    float4 shelves=rough(noise,wrap,float2(q.x/7.3,61)), steps=rough(noise,wrap,float2(q.x/2.1+shelves.x,83));
+    float beaten=0.15+1.4*smoothstep(0.35,0.75,lumps(q,17,3))+0.6*rope(shelves,steps);
     return q-float3(0,0,beaten*smoothstep(0.1,1,fallen(q))*out_);
 }
 float dense(float3 q,out float lump) {
@@ -308,7 +309,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
             float4 shelves, steps, rills;
             ledges(noise,wrap,q.x,shelves,steps,rills);
             // In the shade little of the foam shows yet, but for the thickest streams, white from the lip on.
-            float whole=calm(shelves,steps,rills)*lerp(0.6,1,reached*slanting)+0.6*(1-reached*slanting);
+            float whole=calm(shelves,steps,rills)*lerp(0.6,1,reached*slanting)+0.6*(1-reached*slanting)-2*rope(shelves,steps);
             float white=smoothstep(whole,whole+lerp(0.4,0.6,reached*slanting),lerp(0.6,1,reached*slanting)*age+1.4*(lump-0.5)+lerp(4,0.5,reached*slanting)*full);
 #else
             float white=smoothstep(0.1,1.1,age+0.8*full)*smoothstep(-0.35,0.35,1.1*full+0.7*(lump-0.5)+0.14*(age-1.2)-0.12*(1-reached));
