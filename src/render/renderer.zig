@@ -1563,6 +1563,8 @@ pub const Renderer = struct {
             if (self.grain_tone == null or !std.meta.eql(self.grain_tone.?.picture, from)) self.grain_tone = .{ .picture = from, .group = try d.createBindGroup(self.tone_pipeline, &.{ .{ .buffer = self.tone_buffer }, .{ .texture = from }, .{ .buffer = self.meter.adapted } }) };
             tone_group = self.grain_tone.?.group;
         }
+        if (self.taa.on and self.taa.open == null and std.meta.eql(from, self.taa.resolved()))
+            d.writeBuffer(self.tone_buffer, @offsetOf(shared.Tone, "regain"), std.mem.asBytes(&self.taa.worn));
         const drawn = try self.between.target(d, frame, if (self.taa.on and self.taa.fixed == null) &self.taa.picture else null);
         pass = frame.beginRenderPass(.{ .color = .{ .texture = drawn } });
         self.label("tone");

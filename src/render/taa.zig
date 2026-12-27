@@ -72,6 +72,9 @@ pub const Taa = struct {
     share: f32 = 1,
     /// Frames since the last cut: this frame's jitter is `offsets[index % 8]`. The self-test sets it after a cut.
     index: u32 = 0,
+    /// How far the moving camera has worn the history, 0 to 1: up and down again within 8 frames, so that what the tone pass gives
+    /// back comes and goes unseen.
+    worn: f32 = 0,
     /// How many jitters a package is given before they come round again.
     phases: u32 = 8,
     /// Draws every frame alone, its projection moved by this many pixels instead of the next offset, for a
@@ -200,6 +203,7 @@ pub const Taa = struct {
     pub fn cut(self: *Taa) void {
         self.last = null;
         self.index = 0;
+        self.worn = 0;
     }
 
     /// The scene's size for a surface of `out` pixels.
@@ -281,6 +285,8 @@ pub const Taa = struct {
             picture.from_last = if (self.last == null) picture.to_last else across(view.unjittered, self.last_ray, near, self.last_eye - view.lod.eye);
         }
         const o = self.jitter();
+        const valid: u32 = if (self.last == null or self.fixed != null) 0 else if (std.meta.eql(self.last.?, view.unjittered) and @reduce(.And, @as(@Vector(3, f32), self.ball[0][0..3].*) == @as(@Vector(3, f32), @splat(0))) and self.ball[1][3] == 0) 2 else 1;
+        self.worn = std.math.clamp(self.worn + @as(f32, if (valid == 1) 0.125 else -0.125), 0, 1);
         d.writeBuffer(self.uniform, 0, std.mem.asBytes(&shared.Taa{
             .reproject = @bitCast(math.mul(previous, relative)),
             .jitter = o,
@@ -291,7 +297,7 @@ pub const Taa = struct {
             .blend = blend,
             .accumulate = 1 / @as(f32, @floatFromInt(self.index +| 1)),
             .sharpness = if (std.meta.eql(size, out)) 0 else upsample_sharpness,
-            .valid = if (self.last == null or self.fixed != null) 0 else if (std.meta.eql(self.last.?, view.unjittered) and @reduce(.And, @as(@Vector(3, f32), self.ball[0][0..3].*) == @as(@Vector(3, f32), @splat(0))) and self.ball[1][3] == 0) 2 else 1,
+            .valid = valid,
             .from_screen = @bitCast(from_screen),
             .last_view_proj = @bitCast(last),
             .wind = if (wind) |w| w.wind else .{},

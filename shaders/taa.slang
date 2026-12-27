@@ -3,11 +3,12 @@
 // Each pixel takes the scene's sample nearest its centre (the scene may be smaller than the surface, and every frame
 // is drawn with its projection moved within a pixel, src/render/taa.zig), finds where its surface was last frame from
 // depth and the two cameras, reads the history there with a five-tap Catmull-Rom filter (Jimenez 2016, "Filmic
-// SMAA"), clips it to the range of the sample's 3x3 neighbourhood in YCoCg, narrowed to its variance while the camera
-// moves (Salvi 2016, "An Excursion in Temporal Supersampling"), and blends. Light is compressed by x / (1 + x) of its
-// exposed luminance throughout, so the blend weights every sample by its inverse luminance (Karis 2014) and a lone
-// glint does not flicker. Built again with WIND, which adds to the motion from depth how the wind moved the nearest
-// surface since last frame, recomputed from its id (`windMotion`).
+// SMAA"), or where it moved with a wider Lanczos one (as AMD's FSR 2), clips it to the range of the sample's 3x3
+// neighbourhood in YCoCg, narrowed to its variance while the camera moves (Salvi 2016, "An Excursion in Temporal
+// Supersampling"), and blends. Light is compressed by x / (1 + x) of its exposed luminance throughout, so the blend
+// weights every sample by its inverse luminance (Karis 2014) and a lone glint does not flicker. Built again with WIND,
+// which adds to the motion from depth how the wind moved the nearest surface since last frame, recomputed from its id
+// (`windMotion`).
 import shared;
 
 /// Mirrored by `shared.Taa` in src/render/shared.zig.
@@ -76,8 +77,10 @@ float4 besides(float3 shift) {
     float3 to = came_from + shift;
     return throughLens(taa.last_view_proj, mul(taa.last_view_proj, float4(to, 0)), to) - throughLens(taa.last_view_proj, mul(taa.last_view_proj, float4(came_from, 0)), came_from);
 }
-/// At least this of the current frame where the wind moves the surface.
-static const float SWAY_BLEND = 0.25;
+/// At least this of the current frame where the wind moves the surface, however little: every leaf goes and turns by itself, so
+/// that a crown's fine detail is another by a twentieth each frame, and one frame's samples err by twice its variance. The
+/// steady gain a that follows it best has a^2 / (1 - a) = 0.05 (Kalman 1960).
+static const float SWAY_BLEND = 0.2;
 /// Output pixels a frame up to which the fastest point of a plant may go without its history following it.
 static const float SLOW = 0.6;
 Texture2D<float4> scene; // this frame, linear scene-referred light
@@ -102,9 +105,6 @@ Texture2D<float4> live_flow; // shaders/liveshape.slang's, or shaders/cascadevol
 float4 fellFrom(int2 p, float d) {
     return besides(-live_flow.Load(int3(p / 2, 0)).yzw * d);
 }
-
-/// Set by `windMotion`: the wind alone moves this.
-static bool sways = false;
 
 // Compare the same point on the winning triangle in both deformed poses.
 float4 windMotion(int2 p, float2 ndc, float d, out bool is_grass) {
@@ -175,7 +175,6 @@ float4 windMotion(int2 p, float2 ndc, float d, out bool is_grass) {
     float3 moved = (previous.position - inst.position) + (was - rest)
                  + windOffsetAt(taa.last_wind, old, r, windJoint(taa.last_wind, old, r, previous.rotation, previous.scale, feet), was)
                  - windOffsetAt(taa.wind, now, r, turns, rest);
-    sways = !movedInstance;
     return besides(moved * d);
 }
 #endif
@@ -214,6 +213,9 @@ static const float CLIP_SIGMAS = 1;
 /// The current frame's weight from the same view where nothing moves: a leaf smaller than a pixel is in some of the
 /// jitter's eight frames and not in others, and at `Taa.blend` it flickers.
 static const float STILL_BLEND = 0.05;
+/// And where the camera moves the picture: each reading of the history between its pixels costs some of its detail, so it is read
+/// fewer times (Yang and others 2009, "Amortized Supersampling"). The tone pass gives back what is lost (shaders/tone.slang).
+static const float MOVING_BLEND = 0.18;
 
 float3 compress(float3 c) {
     c = max(c, 0) * taa.exposure;
@@ -259,6 +261,26 @@ float3 catmullRom(float2 px) {
     return c.rgb / (w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y);
 }
 
+/// The history at `px` by the nine heaviest taps of a Lanczos filter three lobes wide: read between its pixels again every frame, it
+/// keeps the fine detail that Catmull-Rom's four texels lose.
+float3 lanczos(float2 px) {
+    float2 t1 = floor(px - 0.5) + 0.5;
+    float2 f = clamp(px - t1, 0.001, 0.999);
+    // sin(pi d) sin(pi d / 3) / d^2 for the texels d away, without what is common to all six.
+    float2 s = sin(f * (PI / 3)), c = cos(f * (PI / 3));
+    float2 less = 0.8660254 * c - 0.5 * s, more = 0.8660254 * c + 0.5 * s;
+    float2 near0 = s / (f * f), near1 = less / ((1 - f) * (1 - f)), near = near0 + near1;
+    float2 at = t1 + near1 / near, inv_size = 1.0 / taa.size;
+    float2 far[4] = { t1 - 2, t1 - 1, t1 + 2, t1 + 3 };
+    float2 w[4] = { less / ((2 + f) * (2 + f)), -more / ((1 + f) * (1 + f)), -more / ((2 - f) * (2 - f)), s / ((3 - f) * (3 - f)) };
+    float4 sum = float4(history.SampleLevel(history_sampler, at * inv_size, 0).rgb, 1) * (near.x * near.y);
+    [unroll] for (int i = 0; i < 4; i++) {
+        sum += float4(history.SampleLevel(history_sampler, float2(far[i].x, at.y) * inv_size, 0).rgb, 1) * (w[i].x * near.y);
+        sum += float4(history.SampleLevel(history_sampler, float2(at.x, far[i].y) * inv_size, 0).rgb, 1) * (near.x * w[i].y);
+    }
+    return sum.rgb / sum.w;
+}
+
 /// `h` moved towards the box's centre until it is inside it.
 hfloat3 clipToBox(hfloat3 h, hfloat3 low, hfloat3 high) {
     hfloat3 mean = (low + high) * hfloat(0.5);
@@ -298,7 +320,7 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     hfloat3 current = hfloat3(0);
     hfloat3 filtered = hfloat3(0);
     float own = 0;
-    float nearest = 0;
+    float nearest = 0, farthest_around = 1;
 #ifdef WIND
     int2 nearest_at = i;
 #endif
@@ -346,8 +368,11 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
             if (d > nearest) nearest_at = p.xy;
 #endif
             nearest = max(nearest, d);
+            farthest_around = min(farthest_around, d);
         }
     }
+    // Rough ground is nearer in one neighbour or another: only what stands before it takes its edge along.
+    if (nearest < own * 1.05) nearest = own;
     hfloat3 mean = m1 * hfloat(1.0 / 9.0);
     hfloat3 sigma = sqrt(max(m2 * hfloat(1.0 / 9.0) - mean * mean, hfloat3(0)));
     // What something moving off has just uncovered has no history: its neighbours' mean, or one sample that met the sky shines.
@@ -366,7 +391,7 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     if (last.w > 0 && last.w + swaying.w > 0 && any(swaying != 0)) {
         float2 shift = (last.xy + swaying.xy) / (last.w + swaying.w) - last.xy / last.w;
         leafMotion = length(shift * taa.size * 0.5);
-        responsive = max(responsive, SWAY_BLEND * smoothstep(0.08, 0.8, leafMotion));
+        responsive = max(responsive, SWAY_BLEND * smoothstep(0, 0.03, leafMotion));
     }
     if (responsive > 0 && taa.water.w > 0) {
         // What floats on water goes with it.
@@ -385,12 +410,11 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     last += swaying;
 #endif
     float2 last_uv = float2(last.x / last.w * 0.5 + 0.5, 0.5 - last.y / last.w * 0.5);
-    // Reduce repeated resampling blur during a pan. Stay inside the
-    // neighbourhood bounds and preserve still-camera accumulation.
-    float motion = 0;
+    float motion = 0, goes = 0;
     if (taa.valid == 1 && last.w > 0) {
         motion = length((last_uv - uv) * taa.size);
-        responsive = max(responsive, 0.18 * smoothstep(0.5, 3, motion));
+        goes = smoothstep(0, 0.25, motion);
+        responsive = max(responsive, MOVING_BLEND * goes);
     }
     // A stationary camera can still see fast-moving leaves over bright sky.
     float flutter = smoothstep(0.28, 1.8, leafMotion);
@@ -398,20 +422,13 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     // Preserve accumulated light through a slow pan. Tighten the
     // neighbourhood continuously as reprojection moves across pixels.
     float speed = max(flutter, smoothstep(0, 2.5, motion));
-    // Motion makes nearest-sample changes visible in fine, high-contrast detail.
-    current = lerp(current, filtered, hfloat(max((taa.sharpness > 0 ? 0.72 : 0.46) * smoothstep(0, 1.2, motion), 0.72 * smoothstep(0, 0.3, leafMotion))));
+    // Motion makes nearest-sample changes visible where something ends; on one surface they average out.
+    current = lerp(current, filtered, hfloat((taa.sharpness > 0 ? 0.72 : nearest > farthest_around * 1.05 ? 0.46 : 0) * smoothstep(0, 1.2, motion)));
     current = lerp(current, filtered, hfloat(blurred));
     // A hair is thinner than a pixel, which it is in for some frames and not for others: on the move, or far off, it is averaged over its
     // neighbours and over more frames, so that it covers its share of the pixel instead of flickering.
     float strands = smoothstep(0, 0.3, hairs) * max(lost / max(hairs, 0.1), smoothstep(0, 0.3, max(motion, leafMotion)));
     current = lerp(current, mean, hfloat(0.75 * strands));
-    // So are leaves and needles far off, where each frame's samples hit others of them: `fine` where they are too small on the
-    // screen to move one by one.
-    float fine = 0;
-#ifdef WIND
-    if (sways) fine = smoothstep(0, 0.08, leafMotion) * (1 - windDetail(taa.wind, taa.near / max(nearest, 1e-9)));
-#endif
-    current = lerp(current, mean, hfloat(0.7 * fine));
     hfloat sigmas = hfloat(lerp(lerp(STILL_SIGMAS, CLIP_SIGMAS, speed), 2.5, strands));
     low = max(low, mean - sigmas * sigma);
     high = min(high, mean + sigmas * sigma);
@@ -442,7 +459,7 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
         // Mixed coverage at twigs must survive jitter. Trust depth-matched
         // taps gradually and retain the clipped reconstruction at thin edges.
         if ((taa.valid == 2 && leafMotion < 0.05) || strands > 0.5 || farthest <= expected * (1 + DEPTH_TOLERANCE) + 1e-7) {
-            float3 prev = lerp(catmullRom(last_px), matched/max(0.001,confidence),
+            float3 prev = lerp(motion > 0 || leafMotion > 0 ? lanczos(last_px) : catmullRom(last_px), matched/max(0.001,confidence),
                                0.22 * speed * smoothstep(0.12,0.6,confidence) * (1-confidence));
             hfloat3 raw = ycocg(hfloat3(compress(prev)));
             // What this frame's samples missed the history may still hold: where it is itself uneven, as leaves against the
@@ -451,9 +468,9 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
             hfloat3 uneven = (most - least) * hfloat(taa.valid == 2 ? (1 - 0.75 * speed) * smoothstep(1, 5, samples / max(confidence, 0.001)) : 0);
             hfloat3 h = clipToBox(raw, low - uneven, high + uneven);
             float change = smoothstep(1.1, 3.2, abs(float(raw.x-mean.x))/(0.04+2.5*float(sigma.x)));
-            age = min(12, 1 + samples / max(confidence,0.001) * (1 - 0.65*change));
+            age = min(lerp(12, 1 / MOVING_BLEND, goes), 1 + samples / max(confidence,0.001) * (1 - 0.65*change));
             float local = max(speed,change) * smoothstep(0.55,0.98,confidence) * saturate(1 - 3*float(sigma.x));
-            float weight = (taa.valid == 2 ? lerp(STILL_BLEND, taa.blend, smoothstep(0, 0.5, leafMotion)) : taa.blend) * (1 - 0.6 * fine);
+            float weight = taa.valid == 2 ? lerp(STILL_BLEND, taa.blend, smoothstep(0, 0.5, leafMotion)) : taa.blend;
             responsive = max(responsive, lerp(weight, max(weight, min(0.24, 1 / age)), local));
             // A coherent lighting change can have zero velocity. Give it more weight
             // only when it exceeds variation in the current footprint.

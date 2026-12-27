@@ -484,7 +484,9 @@ pub const Tone = extern struct {
     follow: f32,
     rate: f32,
     most: f32,
-    _pad: [3]u32 = @splat(0),
+    /// `Taa.worn` where the pass reads the anti-aliasing's own output, whose alpha holds the age of its history; else 0.
+    regain: f32 = 0,
+    _pad: [2]u32 = @splat(0),
 };
 
 /// What the lens's passes get, as shaders/shared.slang documents it.
