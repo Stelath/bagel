@@ -19,6 +19,13 @@ struct Instance {
     float4 rotation; // unit quaternion, xyz then w
 };
 
+/// An instance changed since the last frame, in a list in the order of `key.x`, its slot.
+struct Motion {
+    uint4 key;
+    Instance current;
+    Instance previous;
+};
+
 /// Per instance set of a plain mesh, rewritten each frame.
 struct Camera {
     float4x4 view_proj;
@@ -67,11 +74,56 @@ struct View {
     Wind wind; // read only by the wind variants (src/render/wind.zig)
 };
 
+/// A wide lens (`Lens.wide` in src/render/environment.zig) draws what lies `t` radians off its axis tan(c t) / c from the
+/// middle of the picture: c is 1 for the ordinary flat picture, 1/2 for the stereographic, 0 for the equidistant one, and
+/// below 0 it is sin(-c t) / -c. A camera's projection carries 1 - c where depth has no use for it, so last frame's matrix
+/// brings last frame's lens with it.
+float wideOf(float4x4 view_proj) {
+    return any(view_proj[3].xyz != 0) ? view_proj[2].x : 0;
+}
+
+/// `clip`, where the flat picture of `view_proj` has the point `p` from the eye, as its lens draws it. Only w changes, and
+/// what is drawn past the middle by the anti-aliasing: x and y over w is the place in the picture, near over w the depth.
+float4 throughLens(float4x4 view_proj, float4 clip, float3 p) {
+    float wide = wideOf(view_proj);
+    if (wide == 0) return clip;
+    float3 ahead = view_proj[3].xyz;
+    float z = dot(ahead, p);
+    float across = sqrt(max(dot(p, p) - z * z, 0));
+    float angle = atan2(across, z);
+    // Straight behind is on all sides at once: what lies near it is left out.
+    if (angle > 2.7) return float4(0, 0, -1, 1);
+    float c = 1 - wide;
+    float r = c > 1e-3 ? tan(min(c * angle, 1.5)) / c : (c < -1e-3 ? sin(min(-c * angle, 0.5 * PI)) / -c : angle);
+    float w = angle < 1e-3 ? z : across / r;
+    return float4(clip.xy + float2(dot(view_proj[0].xyz, ahead), dot(view_proj[1].xyz, ahead)) * (w - z), clip.z - wide * p.x, w);
+}
+
+/// `throughLens` for a point of the world, seen from `eye`.
+float4 projected(float4x4 view_proj, float3 eye, float3 world) {
+    float4 clip = mul(view_proj, float4(world, 1));
+    if (wideOf(view_proj) == 0) return clip;
+    float3 p = world - eye;
+    clip.z += view_proj[2].x * (p.x - world.x);
+    return throughLens(view_proj, clip, p);
+}
+
+/// What `way`, the flat picture's through a pixel, is through the lens `wide` that looks along `ahead`: as long as makes near
+/// over depth times it the place.
+float3 lensRay(float wide, float3 ahead, float3 way) {
+    if (wide == 0) return way;
+    float3 across = way - ahead;
+    float c = 1 - wide;
+    float r = length(across);
+    float angle = c > 1e-3 ? atan(c * r) / c : (c < -1e-3 ? asin(min(-c * r, 1)) / -c : r);
+    return ahead * (r < 1e-3 ? 1 : r / tan(angle)) + across;
+}
+
 // Project eye-relative coordinates directly. Orthographic shadow passes
 // reuse the alpha and terrain vertex stages with a world-space projection.
 float4 projectRelative(View v, float3 p) {
     if (all(v.view_proj[3].xyz == 0)) return mul(v.view_proj, float4(p + v.eye.xyz, 1));
-    return mul(v.view_proj, float4(p, 0)) + float4(0,0,v.near,0);
+    return throughLens(v.view_proj, mul(v.view_proj, float4(p, 0)) + float4(0,0,v.near,0), p);
 }
 
 /// A baked mesh in the geometry stream.
@@ -396,6 +448,12 @@ bool isLeaf(Material m) {
     return m.two_sided == 1 && m.alpha_cutoff != 0;
 }
 
+/// `Finish.hair`. What hair keeps from hair is counted where it is lit (`among`): light and the sun look past this many metres of it.
+bool isHair(Material m) {
+    return m.vary.z == 2;
+}
+static const float HAIR_DEEP = 0.035;
+
 /// The texel of material texture `texture` at `uv`, from its class's array; `none` without a texture. The gradients
 /// are explicit since the class varies from pixel to pixel.
 float4 materialTexel(uint texture, float4 none, Texture2DArray<float4> c0, Texture2DArray<float4> c1, Texture2DArray<float4> c2,
@@ -453,6 +511,19 @@ uint listOf(Material m) {
 
 float3 rotate(float4 q, float3 v) {
     return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
+}
+
+/// Where in the first `count` of `objects` the one of slot `key` is; `count` if it has not moved.
+uint findMotion(StructuredBuffer<Motion> objects, uint count, uint key) {
+    uint lo = 0, hi = count;
+    while (lo < hi) {
+        uint mid = (lo + hi) / 2;
+        uint id = objects[mid].key.x;
+        if (id == key) return mid;
+        if (id < key) lo = mid + 1;
+        else hi = mid;
+    }
+    return count;
 }
 
 /// Cell `c` of a tile that repeats every `period` cells, up to 1024 tiles below 0: what the remainder of less than 0 is Vulkan leaves
@@ -832,10 +903,17 @@ Barycentrics barycentrics(float4 c0, float4 c1, float4 c2, float2 ndc, float2 si
     return o;
 }
 
+/// From the eye through normalised device coordinates `ndc`, as long as makes near over depth times it the place seen there.
+float3 viewWay(View view, float2 ndc) {
+    float wide = wideOf(view.view_proj);
+    float3 way = view.ray_z.xyz + ndc.x * view.ray_x.xyz + ndc.y * view.ray_y.xyz;
+    return lensRay(wide, view.view_proj[3].xyz, way);
+}
+
 /// The unit view ray through the pixel whose centre is at `pixel` (SV_Position.xy).
 float3 viewRay(View view, float2 pixel) {
     float2 ndc = float2(pixel.x / view.size.x * 2 - 1, 1 - pixel.y / view.size.y * 2);
-    return normalize(view.ray_z.xyz + ndc.x * view.ray_x.xyz + ndc.y * view.ray_y.xyz);
+    return normalize(viewWay(view, ndc));
 }
 
 /// What one ground layer grows (src/render/grass.zig), the same index as its ground layer.
@@ -1008,6 +1086,10 @@ float foldShare(float3 left, float y) {
     return slope / max(y + slope * (1 - left.x), 1e-6);
 }
 
+/// Skin shines twice (Graham et al. 2013): its own rough surface, and from this share of it, the more the smoother it is, the
+/// film of oil or water on that, whose shine is 0.3 as wide.
+float filmShare(float roughness) { return clamp(1.15 - 2.1 * roughness, 0.15, 0.6); }
+
 /// Of the light about a crown, what leaves deep in it get.
 static const float DEEP_LEAF = 0.19;
 /// Where below the reflections the lookouts' light lies (shaders/lookouts.slang), 2 by 2 texels each, a tile's second ones below its first.
@@ -1089,6 +1171,8 @@ struct Gi {
     uint gloss_factor; // scene pixels per texel of the reflections along each axis
     int2 at; // the pixel of a gathered texel's square it is gathered for, and the last frame's
     int2 last_at;
+    uint leaf_folds; // 1 where leaves too lose light to what stands close by
+    uint moved; // instances that have moved since the last frame
 };
 
 /// How much of the light `dist` from the eye rays found, where they find any: out of doors none past their reach.

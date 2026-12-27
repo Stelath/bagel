@@ -54,7 +54,7 @@ pub const Rays = struct {
     /// Heights in rows along x.
     const Land = struct { corner: [2]f32, spacing: f32, size: [2]u32, heights: []const f32 };
 
-    pub const bindings = [_]gpu.Binding{ .rays, .storage, .storage, .storage, .storage, .texture, .texture, .texture, .texture, .sampler, .storage, .storage } ++ @as([8]gpu.Binding, @splat(.texture)) ++ [_]gpu.Binding{ .storage, .storage, .storage, .storage, .storage };
+    pub const bindings = [_]gpu.Binding{ .rays, .storage, .storage, .storage, .storage, .texture, .texture, .texture, .texture, .sampler, .storage, .storage } ++ @as([8]gpu.Binding, @splat(.texture)) ++ [_]gpu.Binding{ .storage, .storage, .storage, .storage, .storage, .storage };
     /// Of one gathered texel's `Held` in shaders/gi.slang.
     pub const held_size = 32;
 
@@ -210,7 +210,7 @@ pub const Rays = struct {
     }
 
     /// Of shaders/gi.slang's RAYS, in order.
-    pub fn resources(self: *const Rays, st: *const render.Renderer.Stream, sampler: gpu.Sampler, held: gpu.Buffer, given: gpu.Buffer) [bindings.len]gpu.Resource {
+    pub fn resources(self: *const Rays, st: *const render.Renderer.Stream, sampler: gpu.Sampler, held: gpu.Buffer, given: gpu.Buffer, movers: gpu.Buffer) [bindings.len]gpu.Resource {
         const c = st.arrays[0];
         const b = st.arrays[1];
         const m = st.arrays[2];
@@ -220,6 +220,7 @@ pub const Rays = struct {
             .{ .buffer = st.instances }, .{ .buffer = st.indices },   .{ .texture = b[0] },          .{ .texture = b[1] },       .{ .texture = b[2] },
             .{ .texture = b[3] },        .{ .texture = m[0] },        .{ .texture = m[1] },          .{ .texture = m[2] },       .{ .texture = m[3] },
             .{ .buffer = held },         .{ .buffer = held },         .{ .buffer = self.links },     .{ .buffer = given },       .{ .buffer = given },
+            .{ .buffer = movers },
         };
     }
 
