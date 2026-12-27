@@ -188,6 +188,8 @@ pub fn build(b: *std.Build) void {
     to_cpp.addFileArg(slang.path(b.fmt("bin/slangc{s}", .{b.graph.host.result.exeFileExt()})));
     to_cpp.addFileArg(b.path("shaders/glosstest.slang"));
     addImports(b, to_cpp, "glosstest");
+    to_cpp.addArg("-I");
+    to_cpp.addDirectoryArg(engine_parts);
     to_cpp.addArgs(&.{ "-target", "cpp", "-o" });
     const gloss = b.addExecutable(.{ .name = "glosstest", .root_module = b.createModule(.{ .target = b.graph.host, .link_libcpp = true }) });
     gloss.root_module.addCSourceFile(.{ .file = to_cpp.addOutputFileArg("glosstest.cpp"), .flags = &.{ "-std=c++17", "-Dprintf=__builtin_printf" } });
