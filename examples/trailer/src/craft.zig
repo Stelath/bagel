@@ -13,7 +13,7 @@ const turned = stage.turned;
 
 /// Chips of ice and paint that the bolts throw off as they let go. They hang in the sun, and it shines through them.
 pub const flecks = [_]bagel.GrainKind{
-    .{ .count = 3_000_000, .colour = .{ 0.85, 0.85, 0.82 }, .density = 917, .forward = 0.5, .glint = 1, .flies = 8, .lies = 0, .adrift = true },
+    .{ .count = 3_000_000, .colour = .{ 0.79, 0.84, 0.88 }, .density = 917, .forward = 0.5, .glint = 1, .flies = 8, .lies = 0, .adrift = true },
 };
 
 /// The two where they are given, and what lies below.
@@ -21,8 +21,11 @@ fn craft(s: *Stage, module: bagel.Instance, capsule: bagel.Instance) !void {
     air.airless(s);
     s.sun(142.6, 47.7, .clear);
     s.environment.exposure -= 1.9;
-    // Its whites burn out early.
-    s.environment.grade.slope = @splat(1.07);
+    // The reel's edges take three pixels of 2560, and its whites burn out early.
+    s.environment.lens.softness = 0.45;
+    // Space is not black here but a very dark green, and so is every shade.
+    s.environment.grade.slope = .{ 1.07, 1.016, 1.037 };
+    s.environment.grade.offset = .{ 0, 0.054, 0.033 };
     s.environment.grade.power = @splat(1.15);
     // No air, so every bolt throws a shadow with a hard edge: by rays, which must know the bolts.
     s.app.renderer.shadows.contact = true;
@@ -81,26 +84,42 @@ pub fn capsuleJoint(s: *Stage) !void {
         fn move(st: *Stage, t: f32) !void {
             try st.put(st.movers[0], capsule(t));
             try st.put(st.movers[1], arm(t));
+            // What the bolts burnt off: thick over the joint, where the sun reaches it, and thin all round it, more and more.
+            const S = struct {
+                var gas: [3]bagel.Dust = undefined;
+            };
+            S.gas = .{
+                .{ .centre = .{ 0.58 + 0.006 * t, 1.4, -2.1 }, .half = @splat(0.65), .density = 0.035 + 0.03 * stage.smooth(0, 8, t), .puff = true },
+                .{ .centre = .{ 0.7 + 0.006 * t, 1.6, -2 }, .half = @splat(1.7), .density = 0.002 + 0.007 * stage.smooth(0, 10, t), .puff = true },
+                .{ .centre = .{ 2.3, 1.7, -1.4 }, .half = @splat(2.9), .density = 0.0003 + 0.0021 * stage.smooth(4, 40, t), .puff = true },
+            };
+            st.environment.dust = &S.gas;
+            if (t < 3) return;
             // From the joint's sunlit side, and away with the capsule: the module and the arm stay clean. The most come as it
             // opens; as they thin out others follow, to the end, most of them too fine to be seen one by one.
-            if (t < -1) return;
-            const rate: f32 = if (t < 6) 1_900_000 else 1_300_000;
-            for (0..16) |i| {
-                const a = std.math.degreesToRadians(-50 + 165.0 / 15.0 * @as(f32, @floatFromInt(i)));
+            // The first are thrown the hardest: within a third of a second they are everywhere.
+            const burst: f32 = if (t < 8) 4 else 1;
+            const rate: f32 = if (t < 9) 1_900_000 else 1_300_000;
+            for (0..18) |i| {
+                const a = std.math.degreesToRadians(-25 + 190.0 / 17.0 * @as(f32, @floatFromInt(i)));
                 const out = V{ 0, @sin(a), @cos(a) };
-                st.app.throwGrains(.{ .kind = snow.grains.len + sea.spray.len, .count = @intFromFloat(rate / 16 * @min(st.app.frame_seconds, 0.05)), .at = V{ 0.05, 0, 0 } + out * splat(2.5), .along = V{ 0, @cos(a), -@sin(a) } * splat(0.24), .round = 0.04, .velocity = V{ 3.6, 0, 0 } + out * splat(2.6), .scatter = 2.8, .size = .{ 0.0002, 0.0013 }, .uneven = 0.5 });
+                st.app.throwGrains(.{ .kind = snow.grains.len + sea.spray.len, .count = @intFromFloat(rate / 18 * @min(st.app.frame_seconds, 0.05)), .at = V{ 0.05, 0, 0 } + out * splat(2.5), .along = V{ 0, @cos(a), -@sin(a) } * splat(0.24), .round = 0.04, .velocity = (V{ 3.6, 0, 0 } + out * splat(2.6)) * splat(burst), .scatter = 2.8 * burst, .size = .{ 0.0002, 0.0021 }, .uneven = 0.5 });
             }
         }
     };
     try craft(s, far.side(stage.place.still), far.capsule(0));
     _ = try s.use("socket", .ground, far.side(stage.place.still));
     s.movers[1] = try s.addAt((try s.model("arm")).?, far.arm(0));
-    s.environment.exposure -= 2.6;
+    s.environment.exposure -= 1.9;
+    // Nothing in the reel is black here: gas and glass lift the darkest to a twentieth.
+    s.environment.grade.slope = @splat(1);
+    s.environment.grade.offset = .{ 0.055, 0.07, 0.078 };
     // The camera takes the Earth's light for white here, nearly. The sun stands just past the edge, and its glass is clean.
     s.environment.grade.white = .{ 1.08, 1, 0.92 };
     s.environment.lens.glare = 0.001;
+    s.environment.lens.softness = 0.7;
     // As short as the flecks show: they are dots, not streaks.
-    s.environment.lens.shutter = 1.0 / 500.0;
+    s.environment.lens.shutter = 1.0 / 1500.0;
     s.move = far.move;
 }
 
