@@ -41,7 +41,7 @@ const irradiance_size = 32;
 const haze_atlas = .{ 256, 128 };
 /// air.slang's CLOUD_ROW: the cloud map below the tables. Twice their height, so that their coordinates halve exactly.
 const cloud_row = sky_view_size[1] + irradiance_size + haze_atlas[1];
-const tables_size = .{ haze_atlas[0], 2 * cloud_row };
+const tables_size = .{ haze_atlas[0], 4 * cloud_row };
 
 /// Seconds the clouds' cover and depth, which the irradiance table depends on, are held between changes.
 pub const cloud_step = 0.5;
@@ -221,7 +221,7 @@ pub const Sky = struct {
             .sun_direction = vec4(sun),
             .ray_x = vec4(view.ray[0]),
             .ray_y = vec4(view.ray[1]),
-            .ray_z = vec4(view.ray[2]),
+            .ray_z = vec4(view.ray[2])[0..3].* ++ .{view.wide()},
             .mie_scattering = a.mie_scattering * 1000,
             .mie_absorption = a.mie_absorption * 1000,
             .rayleigh_scale_height = a.rayleigh_scale_height / 1000,

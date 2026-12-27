@@ -67,11 +67,54 @@ struct View {
     Wind wind; // read only by the wind variants (src/render/wind.zig)
 };
 
+/// A wide lens (`Lens.wide` in src/render/environment.zig) draws what lies `t` radians off its axis tan(c t) / c from the
+/// middle of the picture: c is 1 for the ordinary flat picture, 1/2 for the stereographic, 0 for the equidistant one, and
+/// below 0 it is sin(-c t) / -c. A camera's projection carries 1 - c where depth has no use for it, so last frame's matrix
+/// brings last frame's lens with it.
+float wideOf(float4x4 view_proj) {
+    return any(view_proj[3].xyz != 0) ? view_proj[2].x : 0;
+}
+
+/// `clip`, where the flat picture of `view_proj` has the point `p` from the eye, as its lens draws it. Only w changes, and
+/// what is drawn past the middle by the anti-aliasing: x and y over w is the place in the picture, near over w the depth.
+float4 throughLens(float4x4 view_proj, float4 clip, float3 p) {
+    float wide = wideOf(view_proj);
+    if (wide == 0) return clip;
+    float3 ahead = view_proj[3].xyz;
+    float z = dot(ahead, p);
+    float across = sqrt(max(dot(p, p) - z * z, 0));
+    float angle = atan2(across, z);
+    // Straight behind is on all sides at once: what lies near it is left out.
+    if (angle > 2.7) return float4(0, 0, -1, 1);
+    float c = 1 - wide;
+    float r = c > 1e-3 ? tan(min(c * angle, 1.5)) / c : (c < -1e-3 ? sin(min(-c * angle, 0.5 * PI)) / -c : angle);
+    float w = angle < 1e-3 ? z : across / r;
+    return float4(clip.xy + float2(dot(view_proj[0].xyz, ahead), dot(view_proj[1].xyz, ahead)) * (w - z), clip.z - wide * p.x, w);
+}
+
+/// `throughLens` for a point of the world, seen from `eye`.
+float4 projected(float4x4 view_proj, float3 eye, float3 world) {
+    float4 clip = mul(view_proj, float4(world, 1));
+    if (wideOf(view_proj) == 0) return clip;
+    float3 p = world - eye;
+    clip.z += view_proj[2].x * (p.x - world.x);
+    return throughLens(view_proj, clip, p);
+}
+
+/// What `ahead + across` is through the lens `wide`: the way to a pixel, as long as makes near over depth times it the place.
+float3 lensRay(float wide, float3 ahead, float3 across) {
+    if (wide == 0) return ahead + across;
+    float c = 1 - wide;
+    float r = length(across);
+    float angle = c > 1e-3 ? atan(c * r) / c : (c < -1e-3 ? asin(min(-c * r, 1)) / -c : r);
+    return ahead * (r < 1e-3 ? 1 : r / tan(angle)) + across;
+}
+
 // Project eye-relative coordinates directly. Orthographic shadow passes
 // reuse the alpha and terrain vertex stages with a world-space projection.
 float4 projectRelative(View v, float3 p) {
     if (all(v.view_proj[3].xyz == 0)) return mul(v.view_proj, float4(p + v.eye.xyz, 1));
-    return mul(v.view_proj, float4(p, 0)) + float4(0,0,v.near,0);
+    return throughLens(v.view_proj, mul(v.view_proj, float4(p, 0)) + float4(0,0,v.near,0), p);
 }
 
 /// A baked mesh in the geometry stream.
@@ -727,10 +770,17 @@ Barycentrics barycentrics(float4 c0, float4 c1, float4 c2, float2 ndc, float2 si
     return o;
 }
 
+/// From the eye through normalised device coordinates `ndc`, as long as makes near over depth times it the place seen there.
+float3 viewWay(View view, float2 ndc) {
+    float wide = wideOf(view.view_proj);
+    float3 way = view.ray_z.xyz + ndc.x * view.ray_x.xyz + ndc.y * view.ray_y.xyz;
+    return wide == 0 ? way : lensRay(wide, view.view_proj[3].xyz, way - view.view_proj[3].xyz);
+}
+
 /// The unit view ray through the pixel whose centre is at `pixel` (SV_Position.xy).
 float3 viewRay(View view, float2 pixel) {
     float2 ndc = float2(pixel.x / view.size.x * 2 - 1, 1 - pixel.y / view.size.y * 2);
-    return normalize(view.ray_z.xyz + ndc.x * view.ray_x.xyz + ndc.y * view.ray_y.xyz);
+    return normalize(viewWay(view, ndc));
 }
 
 /// What one ground layer grows (src/render/grass.zig), the same index as its ground layer.

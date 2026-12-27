@@ -21,7 +21,7 @@ float4 fs_main(float4 pos : SV_Position) : SV_Target {
     int2 pixel = int2(at * view.size / size);
     float d = depth.Load(int3(pixel,0));
     float3 dir = viewRay(view,float2(pixel)+0.5);
-    float reach = min(sky.fog_shadow_range, view.near/max(1e-8,d*dot(dir,normalize(view.ray_z.xyz))));
+    float reach = min(sky.fog_shadow_range, (wideOf(view.view_proj) != 0 ? length(viewWay(view, (float2(pixel)+0.5) / view.size * float2(2,-2) + float2(-1,1))) * view.near/max(1e-8,d) : view.near/max(1e-8,d*dot(dir,normalize(view.ray_z.xyz)))));
     float jitter = gradientNoise(floor(at) + 5.588238 * float(shadow.frame & 63));
     float obscured = shadowedAir(dir,reach,jitter,shadow.frame==0 ? 12 : 6);
     float cloud = cloudShadow(sky.eye.xyz + dir*(0.5*reach));

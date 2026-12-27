@@ -198,6 +198,8 @@ pub fn square(l: math.Vec3, eye: math.Vec3, k: usize, reach: Reach, low: f32, hi
 /// The planes, as `math.frustumPlanes` gives them, of the region casters are kept for: `view`'s frustum with its
 /// tangents `margin` wider, its apex `back` metres behind the eye.
 fn region(view: render.View, back: f32, margin: f32) [6]math.Vec4 {
+    // No planes bound what a wide lens sees.
+    if (view.wide() != 0) return render.everywhere;
     const f = view.ray[2];
     const apex = view.lod.eye - f * splat(back);
     const c = corners(view, 1 + margin);
@@ -222,6 +224,7 @@ fn corners(view: render.View, widen: f32) [4]math.Vec3 {
 
 /// Whether all `view` sees lies inside `planes`, a `region`.
 fn holds(planes: [6]math.Vec4, view: render.View) bool {
+    if (view.wide() != 0) return std.meta.eql(planes, render.everywhere);
     for (planes[0..5]) |p| if (math.dot(math.xyz(p), view.lod.eye) + p[3] < 0) return false;
     for (planes[0..4]) |p| for (corners(view, 1)) |c| if (math.dot(math.xyz(p), c) < 0) return false;
     return true;

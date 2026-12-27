@@ -237,6 +237,11 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
 
     LargeGrain it;
     float3x3 axes = float3x3(normalize(view.ray_x.xyz), normalize(view.ray_y.xyz), -normalize(view.ray_z.xyz));
+    if (wideOf(view.view_proj) != 0) {
+        // Seen along its own ray, which a wide lens turns far from the axis.
+        float3 d = normalize(away), between = (d - axes[2]) / max(1 - dot(axes[2], d), 1e-3);
+        axes = float3x3(axes[0] - dot(axes[0], d) * between, axes[1] - dot(axes[1], d) * between, -d);
+    }
     it.way = float4(now - swept, now + swept);
     it.size = float4(px, 1 / ahead, radius, there);
     it.sun = float4(pale * sun, lies(g) ? hash01(uint2(g.seed, 0), 6) * 6.28 : age * (2 + 6 * hash01(uint2(g.seed, 0), 6)));
