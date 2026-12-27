@@ -29,16 +29,19 @@ pub fn main(init: std.process.Init) !void {
     for (&draw) |*x| x.* = look.character * std.math.clamp(luck.floatNorm(f32), -2.5, 2.5);
     const a = look.ancestry;
     // Asked for more strongly than it is meant, since what `vary` adds drowns some of how men and women differ.
-    var numbers = try person.model.sample(try .read(gpa, io, from, "gnm-sampler/identity_decoder_model.npz"), draw, .{ .female = 0.5 + 1.35 * (0.5 - look.sex), .middle_eastern = a.middle_eastern, .asian = a.asian, .white = a.white, .black = a.black });
+    var numbers = look.face orelse try person.model.sample(try .read(gpa, io, from, "gnm-sampler/identity_decoder_model.npz"), draw, .{ .female = 0.5 + 1.35 * (0.5 - look.sex), .middle_eastern = a.middle_eastern, .asian = a.asian, .white = a.white, .black = a.black });
     var apart: std.Random.DefaultPrng = .init(look.seed +% 0xface);
-    person.model.vary(&numbers, apart.random(), look.character);
+    // Nothing is added to a face that is known.
+    const character = if (look.face == null) look.character else 0;
+    person.model.vary(&numbers, apart.random(), character);
     // Luck of its own, so that a face stays when bodies change.
     var bodily: std.Random.DefaultPrng = .init(look.seed +% 0xb0d1);
     const frame: person.model.Frame = .draw(bodily.random(), look.sex, look.age, look.character, look.tall, look.heavy);
     const whole: person.model.Npz = try .read(gpa, io, from, "gnm-v4/gnm_body.npz");
-    var body = try person.model.shape(gpa, whole, try .read(gpa, io, from, "gnm-v4/gnm_head.npz"), numbers, frame, look.eyes.open);
+    // Real faces' sides differ by 0.7 mm, and the model's by 0.3.
+    var body = try person.model.shape(gpa, whole, try .read(gpa, io, from, "gnm-v4/gnm_head.npz"), numbers, if (look.face == null) 2.2 else 1, frame, look.eyes.open);
 
-    person.model.correct(&body, 0.001 + look.eyes.apart);
+    if (look.face == null) person.model.correct(&body, 0.001 + look.eyes.apart);
     person.model.slender(&body, std.math.lerp(0.28, 0.05, look.sex));
 
     // They stand on 0.
@@ -73,7 +76,7 @@ pub fn main(init: std.process.Init) !void {
     face.uvs = larger;
     var rest = try all.only(gpa, limbs, onBody);
     // They share their points with `all`.
-    try person.folds.fold(gpa, face, look.age, look.sex, look.character, look.seed +% 0xf01d);
+    try person.folds.fold(gpa, face, look.age, look.sex, character, look.seed +% 0xf01d);
     // Seen past the shirt's edge skin goes on beneath it, deep enough to stay there.
     if (look.wears.jacket == null) for (all.points, all.normals) |*p, n| {
         if (@abs(p[0]) < 0.2) p.* -= n * vec.splat(0.005 * vec.smooth(0.010, 0.025, person.wear.neckline(eyes, p.*)));
@@ -91,6 +94,8 @@ pub fn main(init: std.process.Init) !void {
     var teeth = bare;
     teeth.quads = body.mouth.quads;
     teeth.uvs = body.mouth.uvs;
+    // They go with the skull, as eyes and hair do.
+    teeth.moves = &.{};
     if (look.shows != .body) {
         try add(&mesh, "face", face);
         const from_here = mesh.positions.items.len;

@@ -231,7 +231,9 @@ pub fn jacket(gpa: std.mem.Allocator, all: Surface, limbs: Limbs, garment: Garme
     const within = struct {
         fn f(l: Limbs, p: V) f32 {
             // By half, so that the whole of a collar is a band.
-            const collar = 0.5 * (neckline(l.eyes, p) + 0.05);
+            const q = p - l.eyes;
+            // A long chin reaches as far out as a collar does: in front it ends below that.
+            const collar = @min(0.5 * (neckline(l.eyes, p) + 0.05), @max(-0.150 - q[1], -0.045 - q[2]));
             const large = size(l.eyes);
             if (l.arm(p)) return @min(collar, -l.bare(p));
             return @min(collar, p[1] - (l.eyes[1] - 0.81 * large));

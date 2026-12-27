@@ -83,7 +83,7 @@ pub const Npz = struct {
 
 pub const body_vertices = 37105;
 pub const head_vertices = 17821;
-const head_numbers = 253;
+pub const head_numbers = 253;
 
 /// What a head is drawn from: how much of each sex and of each ancestry the model's sampler knows, and its own luck.
 pub const Blend = struct { female: f32, middle_eastern: f32 = 0, asian: f32 = 0, white: f32 = 0, black: f32 = 0 };
@@ -279,7 +279,7 @@ test "a corrected face stays alike on both sides, its eyes move whole, and what 
 pub const Eye = struct { middle: V, outside: [91]f32, iris: f32 };
 
 /// `open` is how far the lids are, 0 as half asleep and 1 as in surprise.
-pub fn shape(gpa: std.mem.Allocator, body: Npz, head: Npz, numbers: [head_numbers]f32, frame: Frame, open: f32) !Body {
+pub fn shape(gpa: std.mem.Allocator, body: Npz, head: Npz, numbers: [head_numbers]f32, sides: f32, frame: Frame, open: f32) !Body {
     const points = try grown(gpa, body, "template_vertex_positions", "vertex_identity_basis", frame.flesh);
     const joints_of_body = try grown(gpa, body, "template_joint_positions", "joint_identity_basis", frame.flesh);
     {
@@ -295,8 +295,7 @@ pub fn shape(gpa: std.mem.Allocator, body: Npz, head: Npz, numbers: [head_number
         const basis = try head.array(f32, "vertex_identity_basis");
         for (faces, 0..) |*p, i| p.* = rest[i * 3 ..][0..3].*;
         for (numbers, 0..) |n, k| {
-            // Real faces' sides differ by 0.7 mm, and the model's by 0.3.
-            if (k == head_only) try uneven(gpa, faces, try head.array(i32, "mirror_indices"), 2.2, 0.0011);
+            if (k == head_only) try uneven(gpa, faces, try head.array(i32, "mirror_indices"), sides, 0.0011);
             for (faces, 0..) |*p, i| p.* += splatted(n, basis[(k * head_vertices + i) * 3 ..][0..3].*);
         }
         // Of the ways the model has a face move, those that open and close each eye.

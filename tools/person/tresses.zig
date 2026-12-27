@@ -97,15 +97,22 @@ const Tresses = struct {
             }
             while (next < along and went >= long * @as(f32, @floatFromInt(next)) / (along - 1)) : (next += 1) out.points[next] = p;
         }
+        out.low = @intCast(t.nearest(p));
+        return out;
+    }
+
+    /// Of all the body's points, however far.
+    fn nearest(t: *const Tresses, p: V) usize {
         var best: f32 = 9;
+        var at: usize = 0;
         for (t.body.s.quads) |quad| {
             const d = t.body.s.points[quad[0]] - p;
             if (vec.dot(d, d) < best) {
                 best = vec.dot(d, d);
-                out.low = @intCast(quad[0]);
+                at = quad[0];
             }
         }
-        return out;
+        return at;
     }
 
     /// The middle of the cell of `size` metres that `p` is in, on the skin and on that side of the parting.
@@ -113,7 +120,8 @@ const Tresses = struct {
         var p = t.g.eyes + at;
         const off = side * parted(at, t.g.look);
         if (off < 0.001 and onTop(at) > 0) p[0] += side * (0.001 - off);
-        const i = t.g.near.vertex(p) orelse t.body.vertex(p).?;
+        // Some cells only touch the skin with a corner.
+        const i = t.g.near.vertex(p) orelse t.body.vertex(p) orelse t.nearest(p);
         return if (t.g.near.vertex(p) != null) t.g.s.points[i] else t.body.s.points[i];
     }
 
