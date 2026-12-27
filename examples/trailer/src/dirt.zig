@@ -475,7 +475,7 @@ pub fn rampLeap(s: *Stage) !void {
     s.move = struct {
         fn move(st: *Stage, t: f32) !void {
             // Up the ramp a good metre a frame; from its steep part on it turns under him, and its keys are in his own view, from grips, mudguard and gauge.
-            const under_him = [_]camera.Key{ .{ .frame = 26, .at = .{ -0.24, -1.77, -0.92 }, .yaw = 23.1, .pitch = 32.8, .roll = 19.4 }, .{ .frame = 34, .at = .{ 0.95, -1.05, -1.2 }, .yaw = 35, .pitch = 58 }, .{ .frame = 40, .at = .{ 1, -1.1, -1 }, .yaw = 48, .pitch = 53 }, .{ .frame = 48, .at = .{ 1, -1.25, -0.85 }, .yaw = 55, .pitch = 47, .roll = 10 }, .{ .frame = 64, .at = .{ 0.6, -1.33, -0.98 }, .yaw = 54.5, .pitch = 37.5, .roll = 30 }, .{ .frame = 78, .at = .{ 0.54, -1.4, -1.04 }, .yaw = 50, .pitch = 43, .roll = 38 } };
+            const under_him = [_]camera.Key{ .{ .frame = 26, .at = .{ -0.24, -1.77, -0.92 }, .yaw = 23.1, .pitch = 32.8, .roll = 19.4 }, .{ .frame = 34, .at = .{ 0.95, -1.05, -1.2 }, .yaw = 35, .pitch = 58 }, .{ .frame = 40, .at = .{ 1, -1.1, -1 }, .yaw = 48, .pitch = 53 }, .{ .frame = 48, .at = .{ 0.59, -1.36, -0.91 }, .yaw = 62, .pitch = 33.5, .roll = 20.8 }, .{ .frame = 64, .at = .{ 0.4, -1.39, -0.86 }, .yaw = 59.3, .pitch = 25.4, .roll = 39.2 }, .{ .frame = 78, .at = .{ 0.33, -1.52, -0.84 }, .yaw = 59.3, .pitch = 25.4, .roll = 39.2 } };
             const up = 8.6 + 1.078 * (t - 26) - 0.12 * (1 - smooth(9, 16, t));
             const e = st.eye(t);
             const b = camera.eye(&under_him, &.{}, t);
