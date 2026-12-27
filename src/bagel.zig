@@ -270,7 +270,10 @@ pub const Effects = struct {
 pub const InstanceId = struct { slot: usize, generation: u32 };
 const Slot = struct { mesh: MeshId, index: usize, previous: Instance, current: Instance, generation: u32 = 1, active: bool = true, free: bool = false };
 
-pub const Upscaler = gpu.Upscaler;
+const steps = @import("steps.zig");
+/// What a package exports that does one of the picture's last steps (docs/packages.md), and the frame it is given.
+pub const Step = steps.Step;
+pub const Picture = steps.Picture;
 
 /// NAME=PATH of baked meshes that are not beside the executable. For the entry point.
 pub fn findMeshes(elsewhere: []const [:0]const u8) void {
@@ -284,10 +287,12 @@ pub const Quality = enum { auto, ultra, native, high, balanced, fast };
 /// Engine state handed to the game's `init` and `update`. An entry point runs
 /// `App.init`, `game.init` once, then `game.update` and `App.render` each frame.
 pub const App = struct {
-    /// Select the temporal resolve. If unavailable, the renderer reports the fallback to TAA.
-    pub fn setUpscaler(self: *App, method: Upscaler) void {
-        if (self.renderer.taa.method == method) return;
-        self.renderer.taa.method = method;
+    /// Which of the game's packages makes the picture from the one drawn, by its name, or "taa" for the engine's own. Without
+    /// this it is the first that runs. One that does not run leaves it to the engine's own, and the log says so.
+    pub fn setUpscaler(self: *App, name_of: []const u8) error{NoSuchUpscaler}!void {
+        self.renderer.taa.packages = if (std.mem.eql(u8, name_of, "taa")) &.{} else for (steps.rebuild, 0..) |s, i| {
+            if (std.mem.eql(u8, s.name, name_of)) break steps.rebuild[i..][0..1];
+        } else return error.NoSuchUpscaler;
         self.cameraCut();
     }
 
@@ -516,7 +521,9 @@ pub const App = struct {
 
     /// Called by the entry point; `device` must outlive the App.
     pub fn init(allocator: std.mem.Allocator, io: std.Io, device: *gpu.Device) !App {
-        return .{ .allocator = allocator, .io = io, .renderer = try .init(device) };
+        var self: App = .{ .allocator = allocator, .io = io, .renderer = try .init(device) };
+        self.renderer.taa.packages = steps.rebuild;
+        return self;
     }
 
     /// Called by the entry point. GPU memory goes with the device.

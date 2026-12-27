@@ -15,7 +15,9 @@ pub const people = parts.people;
 pub const plain = parts.plain;
 pub const varied = parts.varied;
 
-pub const Gpu = enum { metal, vulkan, webgpu };
+pub const Gpu = parts.Gpu;
+/// What `Package.make` is told.
+pub const Kit = parts.Kit;
 
 pub const Game = struct {
     name: []const u8,
@@ -38,8 +40,9 @@ pub const Game = struct {
     ground: []const GroundSource = &.{},
     /// Files a generator of the project's own writes at build time, which the game reads with `@embedFile(name)`.
     data: []const Data = &.{},
-    /// Packages that take over a part of the renderer: how surfaces answer light, what lamps there are, what the air does.
-    /// The engine's own do what none of these does. Two for one part stop the build unless `clashes` says what to make of them.
+    /// Packages that take over a part of the renderer: how surfaces answer light, what lamps there are, what the air does, what
+    /// makes the steady picture. The engine's own do what none of these does. Two for one part stop the build unless `clashes`
+    /// says what to make of them.
     use: []const Package = &.{},
     clashes: Clashes = .{},
     /// Light baked on the build machine for what stands still, in place of the live indirect light for as long as the sun
@@ -507,38 +510,10 @@ fn addDesktop(
         vk_c.addIncludePath(sdl.path("src/video/khronos"));
         vk_c.defineCMacro("VK_NO_PROTOTYPES", null);
         bagel.addImport("vk", vk_c.createModule());
-        const fsr = b.option([]const u8, "fsr-sdk", "FidelityFX SDK root (Windows Vulkan)");
-        const dlss = b.option([]const u8, "dlss-sdk", "NVIDIA DLSS SDK root (x86_64 Vulkan)");
-        const vendor = b.addOptions();
-        vendor.addOption(bool, "fsr", fsr != null);
-        vendor.addOption(bool, "dlss", dlss != null);
-        bagel.addOptions("vendor", vendor);
-        if (fsr != null or dlss != null) {
-            bagel.addIncludePath(sdl.path("src/video/khronos"));
-            bagel.addCSourceFile(.{ .file = engine.path("src/gpu/vulkan/temporal.cpp"), .flags = &.{ "-std=c++17", "-fno-exceptions", "-fno-rtti" } });
-            bagel.link_libcpp = true;
-        }
-        if (fsr) |root| {
-            if (target.result.os.tag != .windows) @panic("FSR SDK Vulkan requires Windows");
-            bagel.addCMacro("BAGEL_FSR", "1");
-            bagel.addIncludePath(.{ .cwd_relative = b.pathJoin(&.{ root, "Kits/FidelityFX" }) });
-        }
-        if (dlss) |root| {
-            if (target.result.cpu.arch != .x86_64) @panic("DLSS integration targets x86_64");
-            bagel.addCMacro("BAGEL_DLSS", "1");
-            bagel.addIncludePath(.{ .cwd_relative = b.pathJoin(&.{ root, "include" }) });
-            const lib = switch (target.result.os.tag) {
-                .windows => "lib/Windows_x86_64/x64/nvsdk_ngx_s.lib",
-                .linux => "lib/Linux_x86_64/libnvsdk_ngx.a",
-                else => @panic("DLSS Vulkan requires Windows or Linux"),
-            };
-            bagel.addObjectFile(.{ .cwd_relative = b.pathJoin(&.{ root, lib }) });
-            if (target.result.os.tag == .linux) {
-                // NGX uses the GNU string ABI even when the game uses Zig's libc++.
-                const gnu = b.option([]const u8, "dlss-cxx", "Path to the target libstdc++.so.6") orelse "/usr/lib/x86_64-linux-gnu/libstdc++.so.6";
-                bagel.addObjectFile(.{ .cwd_relative = gnu });
-            }
-        }
+        for (bagel.import_table.get("packages").?.import_table.values()) |package| if (package != bagel) {
+            package.addImport("vk", bagel.import_table.get("vk").?);
+            package.addIncludePath(sdl.path("src/video/khronos"));
+        };
     }
 
     // The installed executable, which finds the baked meshes beside it.
@@ -672,17 +647,46 @@ fn addShader(b: *std.Build, bagel: *std.Build.Module, loose: ?[]const u8, name: 
 }
 
 /// The folder with the Slang module `parts` for a game that uses `use` (`parts.source`), beside the game's own packages.
-fn partsModule(b: *std.Build, use: []const Package, clashes: Clashes) std.Build.LazyPath {
-    if (parts.clash(use, clashes)) |two| std.process.fatal(
-        "the packages {s} and {s} both do the part '{t}'. Use one of them, or set '{t}' in the game's `clashes` to say what to make of both.",
-        .{ two[0].name, two[1].name, two[0].part, two[0].part },
-    );
+fn partsModule(b: *std.Build, all: []const Package, clashes: Clashes) std.Build.LazyPath {
+    var shading: std.ArrayList(Package) = .empty;
+    for (all) |p| if (p.part.shades()) shading.append(b.allocator, p) catch @panic("OOM");
+    const use = shading.items;
+    refuseClash(use, clashes);
     const files = b.addWriteFiles();
     for (use) |p| if (p.file) |file| {
         _ = files.addCopyFile(file, b.fmt("{s}.slang", .{p.module}));
     };
     _ = files.add("parts.slang", parts.source(b.allocator, use, clashes) catch @panic("OOM"));
     return files.getDirectory();
+}
+
+fn refuseClash(use: []const Package, clashes: Clashes) void {
+    if (parts.clash(use, clashes)) |two| std.process.fatal(
+        "the packages {s} and {s} both do the part '{t}'. Use one of them, or set '{t}' in the game's `clashes` to say what to make of both.",
+        .{ two[0].name, two[1].name, two[0].part, two[0].part },
+    );
+}
+
+/// The Zig module `packages` (`parts.steps`) with those of the game's steps that can be built for `kit`.
+fn stepsModule(b: *std.Build, bagel: *std.Build.Module, game: Game, kit: Kit) *std.Build.Module {
+    const list = b.createModule(.{ .target = kit.target, .optimize = kit.optimize, .imports = &.{.{ .name = "bagel", .module = bagel }} });
+    var here: std.ArrayList(Package) = .empty;
+    for (game.use) |p| {
+        if (p.part.shades()) continue;
+        // Two packages may share a module.
+        if (list.import_table.get(p.module) == null) {
+            const made = if (p.make) |make|
+                (if (kit.gpu == .webgpu) continue else make(b, kit) orelse continue)
+            else
+                b.createModule(.{ .root_source_file = p.file.?, .target = kit.target, .optimize = kit.optimize });
+            made.addImport("bagel", bagel);
+            list.addImport(p.module, made);
+        }
+        here.append(b.allocator, p) catch @panic("OOM");
+    }
+    refuseClash(here.items, game.clashes);
+    list.root_source_file = b.addWriteFiles().add("packages.zig", parts.steps(b.allocator, here.items) catch @panic("OOM"));
+    return list;
 }
 
 fn addShaders(b: *std.Build, engine: *std.Build.Dependency, bagel: *std.Build.Module, gpu: Gpu, loose_shaders: bool, chosen: std.Build.LazyPath) void {
@@ -802,6 +806,7 @@ fn entryModule(
     bagel.addOptions("build_options", options);
     bagel.addImport("baked", bakedModule(b, engine.builder));
     bagel.addImport("light", lightModule(b, engine.builder));
+    bagel.addImport("packages", stepsModule(b, bagel, game, .{ .target = target, .optimize = optimize, .gpu = gpu }));
     addShaders(b, engine, bagel, gpu, loose_shaders, partsModule(b, game.use, game.clashes));
 
     const embedded = gpu == .webgpu;

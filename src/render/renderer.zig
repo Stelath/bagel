@@ -668,6 +668,7 @@ pub const Renderer = struct {
 
     /// GPU objects belong to the device and go with `Device.deinit`.
     pub fn deinit(self: *Renderer, allocator: std.mem.Allocator) void {
+        self.taa.deinit(self.device);
         for (self.baked.items) |m| freeMesh(allocator, m);
         self.baked.deinit(allocator);
         self.detail.deinit(allocator);
@@ -1362,15 +1363,14 @@ pub const Renderer = struct {
         } else null;
         if (self.taa.on) {
             self.taa.wants_motion = lens != null and environment.lens.shutter > 0;
-            if (self.taa.wants_motion or self.taa.method != .taa) self.label("motion");
-            if (self.taa.method == .taa) self.label("taa");
+            if (self.taa.wants_motion or self.taa.packaged()) self.label("motion");
             const lively: ?*const live.Live = if (self.water) |*w| if (w.live.drawn) &w.live else null else null;
-            const moving: ?Taa.Wind = if (lively != null or self.taa.method != .taa or self.taa.wants_motion or self.taa.transform_count != 0 or wind.on(self.taa.last_wind) or windy or (grass != null and wind.on(self.wind_now))) .{ .wind = self.wind_now, .water = if (lively) |l| l.window(self.frame_seconds) else @splat(0), .opaque_scene = targets.scene, .resources = .{
+            const moving: ?Taa.Wind = if (lively != null or self.taa.packaged() or self.taa.wants_motion or self.taa.transform_count != 0 or wind.on(self.taa.last_wind) or windy or (grass != null and wind.on(self.wind_now))) .{ .wind = self.wind_now, .water = if (lively) |l| l.window(self.frame_seconds) else @splat(0), .opaque_scene = targets.scene, .resources = .{
                 .{ .texture = targets.ids },                                  .{ .buffer = stream.draws },    .{ .buffer = stream.clusters }, .{ .buffer = stream.instances },                        .{ .buffer = stream.materials },
                 .{ .buffer = if (grass) |g| g.blades else stream.instances }, .{ .buffer = stream.vertices }, .{ .buffer = stream.indices },  .{ .buffer = self.taa.transforms orelse stream.draws }, .{ .texture = if (lively) |l| l.flow else targets.scene },
             } } else null;
             tone_group = try self.taa.draw(d, frame, unjittered, scene, depth, environment.exposureScale() * light_unit, self.tone_pipeline, self.tone_buffer, self.meter.adapted, moving, self.frame_seconds);
-            if (self.taa.native != null) self.label(@tagName(self.taa.method));
+            self.label(if (self.taa.open) |o| o.step.name else "taa");
         }
         var from = if (self.taa.on) self.taa.resolved() else scene;
         if (lens) |l| {

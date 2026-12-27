@@ -6,33 +6,24 @@ const sdl = @import("sdl");
 const vk = @import("vk");
 const gpu = @import("../../gpu.zig");
 
-const vendor = @import("vendor");
-const providers = vendor.fsr or vendor.dlss;
-extern fn bagel_ngx_extensions(vk.VkInstance, vk.VkPhysicalDevice, *u32, *[*c]vk.VkExtensionProperties) bool;
-extern fn bagel_create(bool, vk.VkInstance, vk.VkPhysicalDevice, vk.VkDevice, vk.VkCommandBuffer, Pfn("vkGetInstanceProcAddr"), u32, u32, u32, u32) ?*anyopaque;
-extern fn bagel_release(?*anyopaque) void;
-extern fn bagel_temporal(*anyopaque, vk.VkCommandBuffer, *const [4]vk.VkImage, *const [4]vk.VkImageView, f32, f32, bool, f32, f32, f32) bool;
+const steps = @import("../../steps.zig");
 
-// Enable only a complete, supported set. Missing NGX support must leave ordinary Vulkan usable.
-fn ngxExtensions(instance: vk.VkInstance, physical: vk.VkPhysicalDevice, available: []const vk.VkExtensionProperties, names: [][*:0]const u8, count: *u32) bool {
-    if (!vendor.dlss) return false;
-    var list: [*c]vk.VkExtensionProperties = null;
-    var n: u32 = 0;
-    if (!bagel_ngx_extensions(instance, physical, &n, &list) or n > names.len - count.* or (n != 0 and list == null)) return false;
-    var used = count.*;
-    for (0..n) |i| {
-        const ext = std.mem.sliceTo(&list[i].extensionName, 0);
-        if (ext.len == list[i].extensionName.len) return false;
-        const name: [*:0]const u8 = @ptrCast(&list[i].extensionName);
-        if (!has(available, name)) return false;
-        for (names[0..used]) |other| {
-            if (std.mem.eql(u8, std.mem.span(name), std.mem.span(other))) break;
+/// Adds the extensions `s` cannot do without to `names`, as `Step.extensions` has it: all of them or none.
+fn grant(s: steps.Step, instance: vk.VkInstance, physical: vk.VkPhysicalDevice, available: []const vk.VkExtensionProperties, names: [][*:0]const u8, count: *u32) bool {
+    const wanted = (s.extensions orelse return true)(@ptrCast(instance), @ptrCast(physical)) orelse return false;
+    if (wanted.len > names.len - count.*) return false;
+    for (wanted) |name| if (!has(available, name)) {
+        std.log.info("{s}: the driver has no {s}", .{ s.name, name });
+        return false;
+    };
+    for (wanted) |name| {
+        for (names[0..count.*]) |other| {
+            if (std.mem.orderZ(u8, name, other) == .eq) break;
         } else {
-            names[used] = name;
-            used += 1;
+            names[count.*] = name;
+            count.* += 1;
         }
     }
-    count.* = used;
     return true;
 }
 
@@ -274,9 +265,9 @@ const PendingCopy = struct {
 };
 
 pub const Device = struct {
-    scaler: ?*anyopaque = null,
-    ngx: bool = false,
     gipa: Pfn("vkGetInstanceProcAddr"),
+    /// Which of `steps.all` have the extensions they asked for.
+    granted: [steps.all.len]bool,
     instance: vk.VkInstance,
     /// Null on an offscreen device, which draws every frame into `offscreen` and has no swapchain.
     surface: vk.VkSurfaceKHR,
@@ -350,7 +341,7 @@ pub const Device = struct {
         const gipa: Pfn("vkGetInstanceProcAddr") = @ptrCast(sdl.SDL_Vulkan_GetVkGetInstanceProcAddr() orelse return fail("SDL_Vulkan_GetVkGetInstanceProcAddr"));
         load(gipa, null);
 
-        var ext_names: [32][*:0]const u8 = undefined;
+        var ext_names: [48][*:0]const u8 = undefined;
         var ext_count: u32 = 0;
         if (window != null) {
             const sdl_exts = sdl.SDL_Vulkan_GetInstanceExtensions(&ext_count) orelse return fail("SDL_Vulkan_GetInstanceExtensions");
@@ -368,7 +359,8 @@ pub const Device = struct {
             instance_flags |= vk.VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
         }
 
-        const ngx_instance = ngxExtensions(null, null, available[0..available_count], &ext_names, &ext_count);
+        var granted: [steps.all.len]bool = undefined;
+        for (steps.all, &granted) |s, *g| g.* = grant(s, null, null, available[0..available_count], &ext_names, &ext_count);
         var instance: vk.VkInstance = null;
         try check(fns.vkCreateInstance(&.{
             .sType = vk.VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
@@ -413,7 +405,7 @@ pub const Device = struct {
         const picked = best orelse return error.NoVulkanDevice;
         const physical, const family, const timestamp_bits = .{ picked.physical, picked.family, picked.timestamp_bits };
 
-        var dev_exts: [32][*:0]const u8 = undefined;
+        var dev_exts: [64][*:0]const u8 = undefined;
         dev_exts[0] = vk.VK_KHR_SWAPCHAIN_EXTENSION_NAME;
         var dev_ext_count: u32 = @intFromBool(surface != null);
         available_count = available.len;
@@ -454,7 +446,7 @@ pub const Device = struct {
             dev_exts[dev_ext_count] = name;
             dev_ext_count += 1;
         };
-        const ngx = ngx_instance and ngxExtensions(instance, physical, available[0..available_count], &dev_exts, &dev_ext_count);
+        for (steps.all, &granted) |s, *g| g.* = g.* and grant(s, instance, physical, available[0..available_count], &dev_exts, &dev_ext_count);
         var offered12: vk.VkPhysicalDeviceVulkan12Features = .{ .sType = vk.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES };
         var offered: vk.VkPhysicalDeviceFeatures2 = .{ .sType = vk.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &offered12 };
         fns.vkGetPhysicalDeviceFeatures2(physical, &offered);
@@ -517,7 +509,7 @@ pub const Device = struct {
         var self: Device = .{
             .instance = instance,
             .gipa = gipa,
-            .ngx = ngx,
+            .granted = granted,
             .surface = surface,
             .physical = physical,
             .memory = undefined,
@@ -571,7 +563,6 @@ pub const Device = struct {
     pub fn deinit(self: *Device) void {
         const dev = self.device;
         _ = fns.vkDeviceWaitIdle(dev);
-        if (providers) bagel_release(self.scaler);
         while (self.owned.pop()) |obj| destroy(dev, obj);
         self.owned.deinit(gpa);
         sdl.SDL_DestroySemaphore(self.compiling);
@@ -597,21 +588,21 @@ pub const Device = struct {
         if (self.surface == null) sdl.SDL_Vulkan_UnloadLibrary();
     }
 
-    pub fn prepareTemporal(self: *Device, method: gpu.Upscaler, input: [2]u32) bool {
-        if (!providers) return false;
-        if (method != .fsr and method != .dlss) return false;
-        if ((method == .dlss and !self.ngx) or (method == .fsr and !vendor.fsr)) return false;
-        if (fns.vkDeviceWaitIdle(self.device) != vk.VK_SUCCESS) return false;
-        bagel_release(self.scaler);
-        self.scaler = null;
-        const cmd = self.beginUpload() catch return false;
-        const context = bagel_create(method == .dlss, self.instance, self.physical, self.device, cmd, self.gipa, input[0], input[1], self.extent.width, self.extent.height);
-        self.endUpload() catch {
-            bagel_release(context);
-            return false;
-        };
-        self.scaler = context;
-        return context != null;
+    pub const Raw = struct { instance: vk.VkInstance, physical: vk.VkPhysicalDevice, device: vk.VkDevice, queue: vk.VkQueue, vkGetInstanceProcAddr: Pfn("vkGetInstanceProcAddr") };
+
+    pub fn raw(self: *const Device) Raw {
+        return .{ .instance = self.instance, .physical = self.physical, .device = self.device, .queue = self.queue, .vkGetInstanceProcAddr = self.gipa };
+    }
+
+    pub fn wait(self: *Device) void {
+        _ = fns.vkDeviceWaitIdle(self.device);
+    }
+
+    /// Whether the package `name` got the extensions it asked for.
+    pub fn grants(self: *const Device, name: []const u8) bool {
+        return for (steps.all, self.granted) |s, g| {
+            if (std.mem.eql(u8, s.name, name)) break g;
+        } else false;
     }
 
     pub fn size(self: *const Device) [2]u32 {
@@ -1549,18 +1540,13 @@ pub const Frame = struct {
     view: vk.VkImageView,
     read: union(enum) { none, pixels, texture: Texture, buffer: struct { buffer: vk.VkBuffer, offset: u64, size: u64 } } = .none,
 
-    pub fn temporal(self: *Frame, input: gpu.TemporalInput) !void {
-        if (!providers) return error.NoTemporalScaler;
-        const scaler = self.device.scaler orelse return error.NoTemporalScaler;
-        const cmd = self.device.slots[self.slot].cmd;
-        const images = [_]vk.VkImage{ input.color.image, input.depth.image, input.motion.image, input.output.image };
-        const views = [_]vk.VkImageView{ input.color.view, input.depth.view, input.motion.view, input.output.view };
-        const compute: Use = .{ .layout = vk.VK_IMAGE_LAYOUT_GENERAL, .stages = vk.VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, .access = vk.VK_ACCESS_SHADER_WRITE_BIT | vk.VK_ACCESS_SHADER_READ_BIT };
-        const range = all(vk.VK_IMAGE_ASPECT_COLOR_BIT);
-        transition(cmd, input.output.image, range, resting(input.output), compute);
-        defer transition(cmd, input.output.image, range, compute, resting(input.output));
-        if (!bagel_temporal(scaler, cmd, &images, &views, input.jitter[0], input.jitter[1], input.reset, input.near, input.fov_y, input.seconds * 1000))
-            return error.TemporalDispatchFailed;
+    pub fn beginRaw(self: *Frame) RawPass {
+        self.device.flushCopyBarrier();
+        self.device.timePass(self.slot);
+        const commands = self.device.slots[self.slot].cmd;
+        // What was drawn before may still read what the package is to write.
+        memoryBarrier(commands, vk.VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, vk.VK_ACCESS_MEMORY_WRITE_BIT, vk.VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, vk.VK_ACCESS_MEMORY_READ_BIT | vk.VK_ACCESS_MEMORY_WRITE_BIT);
+        return .{ .commands = commands };
     }
 
     pub fn buildRayScene(self: *Frame, scene: RayScene, instances: []const gpu.RayInstance) void {
@@ -1763,6 +1749,14 @@ pub const Frame = struct {
             vk.VK_SUBOPTIMAL_KHR => d.suboptimal(),
             else => check(presented) catch {},
         }
+    }
+};
+
+pub const RawPass = struct {
+    commands: vk.VkCommandBuffer,
+
+    pub fn end(self: *RawPass) void {
+        memoryBarrier(self.commands, vk.VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, vk.VK_ACCESS_MEMORY_WRITE_BIT, vk.VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, vk.VK_ACCESS_MEMORY_READ_BIT | vk.VK_ACCESS_MEMORY_WRITE_BIT);
     }
 };
 

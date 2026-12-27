@@ -9,6 +9,8 @@ A package takes over one part of the renderer. A game lists the ones it uses in 
 | `air` | What lies between a surface and the camera | `bagel.haze`: haze, the weather's fog and mist, shafts of sun | `bagel.dust`, to stand before the haze: dusty rooms, where the sun shows as a shaft with motes in it |
 | `textures` | Where a material's textures are read | `bagel.plain`: where the mesh says | `bagel.varied`, which hides that they repeat |
 
+| `rebuild` | How the picture drawn becomes a steady one of the window's size | temporal anti-aliasing | in [packages/](../packages), for vendors' libraries: `dlss`, `fsr`, `metalfx` |
+
 The parts do not know each other. A cel-shaded game keeps the engine's shadows, bounced light and fog until it replaces them:
 
 ```zig
@@ -100,9 +102,34 @@ Two packages for the same part stop the build, and the message names them. A gam
 
 Surfaces and lights take `.last`. To mix two in one game, write one that calls either.
 
+## The last steps of the picture
+
+`rebuild` is chosen as the game starts and not as it is built, since one game runs on many graphics cards. Each vendor's library is a package of its own with everything of that vendor in it, so taking its folder away leaves an engine that builds. A game adds the ones it wants beside `bagel` in `build.zig.zon` (`.dlss = .{ .path = "../../packages/dlss" }`) and lists them, the best first:
+
+```zig
+.use = &.{ @import("dlss").upscaler, @import("fsr").upscaler, @import("metalfx").upscaler },
+.clashes = .{ .rebuild = .first }, // several may be built for one system; without this that stops the build
+```
+
+The first that runs on the card there is makes the picture. If none does, the engine's own does it and the log says so. `app.setUpscaler("fsr")`, or `--upscaler fsr`, asks for one by name, and `"taa"` for the engine's own. NVIDIA's and AMD's libraries are not in this repository: each folder's README says where to get them, how to build with them and what a game that ships them has to do.
+
+To write one, give a package a Zig `.file` with a `bagel.Step` in it, under the package's name:
+
+```zig
+const nearest: bagel.Package = .{ .part = .rebuild, .name = "nearest", .module = "nearest", .file = b.path("nearest.zig") };
+```
+
+```zig
+// nearest.zig: large, square pixels
+const bagel = @import("bagel");
+pub const nearest: bagel.Step = .{ .name = "nearest", .open = open, .draw = draw, .close = close };
+```
+
+`open` makes what it needs, `draw` reads the frame's `bagel.Picture` (light, depth, motion, jitter) and writes `picture.output`, and `close` gives back what `open` made. It uses the engine's own `bagel.gpu`, or the raw handles described at the top of [src/gpu.zig](../src/gpu.zig) for a library that records its own commands. One that has to link such a library gives `.make` instead of `.file`; [packages/dlss](../packages/dlss/build.zig) does.
+
 ## What it costs
 
-The choice is made when the game is built. It becomes a line of the shaders' source, and each pass calls the package directly, so no frame looks it up, no pass is added, and what a game does not use is not in it. The GPU's compiler then folds the calls away: on an M1 Pro the passes that shade are as long as when the lighting was one function, or shorter, but for the far canopy's, 0.4% longer.
+The choice is made when the game is built. It becomes a line of the shaders' source (of `rebuild`, a list the engine goes through as it starts), and each pass calls the package directly, so no frame looks it up, no pass is added, and what a game does not use is not in it. The GPU's compiler then folds the calls away: on an M1 Pro the passes that shade are as long as when the lighting was one function, or shorter, but for the far canopy's, 0.4% longer.
 
 Lamps and dust cost what they cover. In the hollow of [examples/squirrel](../examples/squirrel/README.md), where one lamp and one box of dust fill the picture, they add about two milliseconds to twelve at 1080 rows on `high` (M1 Pro), most of it the dust's; out in its wood, with both out of reach, about half a millisecond to seventeen.
 

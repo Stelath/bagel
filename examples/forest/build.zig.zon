@@ -4,6 +4,9 @@
     .minimum_zig_version = "0.17.1",
     .dependencies = .{
         .bagel = .{ .path = "../.." },
+        .dlss = .{ .path = "../../packages/dlss" },
+        .fsr = .{ .path = "../../packages/fsr" },
+        .metalfx = .{ .path = "../../packages/metalfx" },
     },
     .paths = .{""},
     .fingerprint = 0xa85d53b47c0a13d8,

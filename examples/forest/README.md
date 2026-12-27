@@ -105,9 +105,9 @@ The desktop sample makes its own sound: wind, leaves, water, footsteps, birds an
 
 ## Temporal rendering
 
-Bagel TAA is the default. Use `app.setUpscaler(.metalfx)` at initialization or pass `--upscaler metalfx` on Metal. The other desktop choices are `taa`, `fsr` and `dlss`. The native methods consume linear HDR color, reversed depth and RG16F motion before display mapping. No frame generation or dedicated ray tracing is required. An unavailable provider falls back to TAA with a warning. The comparison tool rejects fallback runs.
+Bagel TAA is the default. `-Dupscalers=true` builds in the [packages](../../docs/packages.md#the-last-steps-of-the-picture) for DLSS, FSR and MetalFX; DLSS and FSR also need `-Ddlss-sdk` and `-Dfsr-sdk`. The first that runs on the graphics card then makes the picture, and `--upscaler dlss`, `fsr`, `metalfx` or `taa` picks one. If none runs the engine does it and the log says so; the comparison tool rejects such runs.
 
-For matched moving tests in the desktop reference build, from `examples/forest`:
+For matched moving tests in the desktop reference build with `-Dupscalers=true`, from `examples/forest`:
 
 ```sh
 zig-out/bin/forest --upscaler taa --quality high --size 1920x1080 --bench --move 0.014,0,-0.012,0.0012
@@ -124,16 +124,6 @@ zig-out/bin/forest --view 0 --frame walk.ppm --size 2560x1440 --scale 1 --sequen
 The game receives the held key until frame 209, then releases it. Use `--hold` with `--frame` and a positive `--sequence`. It uses the sample camera and cannot be combined with a custom `--look` or nonzero `--move`. The 16 samples of `--reference` share a simulation instant. The output frames run at 60 simulation steps per second regardless of capture speed.
 
 For extra laptop headroom use `--scale 0.60`. Capture streams use uncompressed PPM, about 1.12 GB for 180 frames at 1080p.
-
-### Optional Vulkan SDKs
-
-SDKs stay outside the repository. The default build requires neither vendor SDK. Use absolute paths to the SDK roots.
-
-- On Windows, `-Dgpu=vulkan -Dfsr-sdk=<FidelityFX-SDK>` expects the FSR SDK 2.4 headers under `Kits/FidelityFX`. Put the Vulkan loader `amd_fidelityfx_loader_vk.dll` and the matching upscaler runtime from the SDK next to the executable.
-- On x86-64 Linux, `-Dgpu=vulkan -Ddlss-sdk=<DLSS>` uses NGX and the SDK's `lib/Linux_x86_64/libnvsdk_ngx.a`. Supply `-Ddlss-cxx=<absolute-path-to-libstdc++.so.6>` if the target library is outside the default Debian location. Install the corresponding DLSS runtime beside the executable.
-- On Windows the NVIDIA static library needs an MSVC toolchain and its runtime libraries. Use `-Dtarget=x86_64-windows-msvc` with `-Ddlss-sdk=<DLSS>` and the matching `nvngx_dlss.dll`. The Windows GNU cross-link is unsupported for NGX. The sample's project GUID lives in `src/gpu/vulkan/temporal.cpp`; give a separate game its own identifier.
-
-FSR and DLSS still need vendor-hardware playback and performance validation. See [the rendering notes](../../docs/forest-rendering.md) for measured results and limitations.
 
 ## Reproduce measurements
 

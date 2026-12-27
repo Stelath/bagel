@@ -4,10 +4,12 @@
 //! that depth as it is. shaders/taa.slang then blends the frame into a history of the surface's size, which the tone
 //! pass reads. The scene may be drawn at a fraction of the surface (`scale`); the same pass fills the history at full
 //! size from it. The band's dither, the splats' keep and the alpha test's cutoff change with the frame, so they
-//! resolve to coverage (Wyman and McGuire 2017, "Hashed Alpha Testing").
+//! resolve to coverage (Wyman and McGuire 2017, "Hashed Alpha Testing"). A package may do the blend instead (src/steps.zig):
+//! the jitter, the scene's size and the way each pixel has come are still decided here.
 
 const std = @import("std");
 const gpu = @import("../gpu.zig");
+const steps = @import("../steps.zig");
 const math = @import("../math/math.zig");
 const shared = @import("shared.zig");
 const View = @import("renderer.zig").View;
@@ -46,8 +48,9 @@ const upsample_sharpness = 2.29;
 pub const Taa = struct {
     /// Off, every frame is drawn alone, at pixel centres, at the surface's size and with the dithers fixed.
     on: bool = true,
-    method: gpu.Upscaler = .taa,
-    native: ?Native = null,
+    /// The packages that may make the picture instead, the best first; one that cannot run is dropped. `App` sets it.
+    packages: []const steps.Step = &.{},
+    open: ?Open = null,
     motion_pipeline: ?gpu.RenderPipeline = null,
     /// Draws `motion` whatever the method, for the blur of what moves. The renderer sets it each frame.
     wants_motion: bool = false,
@@ -63,6 +66,8 @@ pub const Taa = struct {
     share: f32 = 1,
     /// Frames since the last cut: this frame's jitter is `offsets[index % 8]`. The self-test sets it after a cut.
     index: u32 = 0,
+    /// How many jitters a package is given before they come round again.
+    phases: u32 = 8,
     /// Draws every frame alone, its projection moved by this many pixels instead of the next offset, for a
     /// supersampled reference.
     fixed: ?[2]f32 = null,
@@ -78,8 +83,10 @@ pub const Taa = struct {
     sampler: gpu.Sampler,
     history: ?History = null,
 
-    const Native = struct {
-        method: gpu.Upscaler,
+    /// The first of `packages`, at work.
+    const Open = struct {
+        step: steps.Step,
+        self: *anyopaque,
         size: [2]u32,
         out: [2]u32,
         output: gpu.Texture,
@@ -153,6 +160,23 @@ pub const Taa = struct {
         };
     }
 
+    pub fn deinit(self: *Taa, d: *gpu.Device) void {
+        self.close(d);
+    }
+
+    /// Whether a package is to make the picture. Known when the game is built if it has none.
+    pub fn packaged(self: *const Taa) bool {
+        return steps.rebuild.len > 0 and self.packages.len > 0;
+    }
+
+    fn close(self: *Taa, d: *gpu.Device) void {
+        if (steps.rebuild.len == 0) return;
+        const o = self.open orelse return;
+        self.open = null;
+        o.step.close(o.self, d);
+        d.destroyTexture(o.output);
+    }
+
     /// Drops the history: the next frame is drawn alone and the jitter starts again. For a camera that jumps.
     pub fn cut(self: *Taa) void {
         self.last = null;
@@ -169,9 +193,8 @@ pub const Taa = struct {
     pub fn jitter(self: *const Taa) [2]f32 {
         if (!self.on) return .{ 0, 0 };
         if (self.fixed) |o| return o;
-        if (self.method != .taa) {
-            // Eighteen input samples at 1.5x give eight samples per output pixel.
-            const i = self.index % 18 + 1;
+        if (self.packaged()) {
+            const i = self.index % self.phases + 1;
             return .{ halton(i, 2) - 0.5, halton(i, 3) - 0.5 };
         }
         return offsets[self.index % offsets.len];
@@ -199,24 +222,25 @@ pub const Taa = struct {
     pub fn draw(self: *Taa, d: *gpu.Device, frame: *gpu.Frame, view: View, scene: gpu.Texture, depth: gpu.Texture, exposure: f32, tone: gpu.RenderPipeline, tone_uniform: gpu.Buffer, adapted: gpu.Buffer, wind: ?Wind, seconds: f32) !gpu.BindGroup {
         const out = d.size();
         const size = self.sceneSize(out);
-        if (self.native) |n| if (n.method != self.method or !std.meta.eql(n.out, out) or !std.meta.eql(n.size, size) or self.fixed != null) {
-            d.destroyTexture(n.output);
-            self.native = null;
-            self.cut();
-        };
-        if (self.method != .taa and self.fixed == null and self.native == null) {
-            if (@hasDecl(gpu.Device, "prepareTemporal") and d.prepareTemporal(self.method, size)) {
-                const output = try d.createTexture(.{ .width = out[0], .height = out[1], .format = .rgba16_float, .usage = .{ .storage = true, .sampled = true, .render_target = true } });
-                errdefer d.destroyTexture(output);
-                const group = try d.createBindGroup(tone, &.{ .{ .buffer = tone_uniform }, .{ .texture = output }, .{ .buffer = adapted } });
-                self.native = .{ .method = self.method, .output = output, .tone = group, .out = out, .size = size };
-                std.log.info("{t}: {d}x{d} -> {d}x{d}", .{ self.method, size[0], size[1], out[0], out[1] });
-            } else {
-                std.log.warn("{t} unavailable on this device or size; using Bagel TAA", .{self.method});
-                self.method = .taa;
-            }
+        var picture: steps.Picture = undefined;
+        if (steps.rebuild.len > 0) {
+            picture = .{
+                .color = scene,
+                .depth = depth,
+                .motion = if (self.packaged()) try self.motionTexture(d, size) else undefined,
+                .output = undefined,
+                .size = size,
+                .out = out,
+                .jitter = .{ -self.jitter()[0], -self.jitter()[1] },
+                .reset = self.last == null,
+                .exposure = exposure,
+                .near = view.lod.near,
+                .fov_y = 2 * std.math.atan(math.length(view.ray[1])),
+                .seconds = seconds,
+            };
+            try self.choose(d, frame, &picture, tone, tone_uniform, adapted);
         }
-        const input = if (self.native == null) try self.prepare(d, out, scene, depth, tone, tone_uniform, adapted) else null;
+        const input = if (self.open == null) try self.prepare(d, out, scene, depth, tone, tone_uniform, adapted) else null;
         const r = view.ray;
         const near = view.lod.near;
         // (ndc x, ndc y, depth, 1) to the point's position times its depth: eye * depth + near * ray, w the depth.
@@ -244,21 +268,12 @@ pub const Taa = struct {
             .motion_count = .{ self.transform_count, 0, 0, 0 },
             .water = if (wind) |w| w.water else @splat(0),
         }));
-        if (self.native != null or self.wants_motion) try self.drawMotion(d, frame, size, depth, wind.?);
-        const tone_group = if (self.native) |*n| native: {
-            if (@hasDecl(gpu.Frame, "temporal")) try frame.temporal(.{
-                .color = scene,
-                .depth = depth,
-                .motion = self.motion.?.texture,
-                .output = n.output,
-                .size = size,
-                .jitter = .{ -o[0], -o[1] },
-                .reset = self.last == null,
-                .near = near,
-                .fov_y = 2 * std.math.atan(math.length(view.ray[1])),
-                .seconds = seconds,
-            }) else unreachable;
-            break :native n.tone;
+        if (self.open != null or self.wants_motion) try self.drawMotion(d, frame, size, depth, wind.?);
+        const tone_group = if (steps.rebuild.len > 0 and self.open != null) packaged: {
+            const p = self.open.?;
+            picture.output = p.output;
+            try p.step.draw(p.self, frame, picture);
+            break :packaged p.tone;
         } else builtin_taa: {
             const groups = if (wind) |w| try self.windGroups(d, input.?, w.resources) else input.?.groups;
             const h = &self.history.?;
@@ -274,8 +289,47 @@ pub const Taa = struct {
         self.last = view.unjittered;
         self.last_eye = view.lod.eye;
         self.last_wind = if (wind) |w| w.wind else .{};
+        // Eight samples for each of the surface's pixels.
+        self.phases = std.math.divCeil(u32, 8 * out[0] * out[1], size[0] * size[1]) catch unreachable;
         self.index +%= 1;
         return tone_group;
+    }
+
+    /// Has the first of `packages` that runs here ready for pictures like `picture`, if any does.
+    fn choose(self: *Taa, d: *gpu.Device, frame: *gpu.Frame, picture: *steps.Picture, tone: gpu.RenderPipeline, tone_uniform: gpu.Buffer, adapted: gpu.Buffer) !void {
+        if (self.open) |o| {
+            if (self.fixed == null and self.packaged() and o.step.open == self.packages[0].open and std.meta.eql(o.size, picture.size) and std.meta.eql(o.out, picture.out)) return;
+            self.close(d);
+            self.last = null;
+            picture.reset = true;
+        }
+        if (self.fixed != null or !self.packaged()) return;
+        while (self.packages.len > 0) : (self.packages = self.packages[1..]) {
+            const step = self.packages[0];
+            if (@hasDecl(gpu.Device, "grants") and !d.grants(step.name)) continue;
+            const output = try d.createTexture(.{ .width = picture.out[0], .height = picture.out[1], .format = .rgba16_float, .usage = .{ .storage = true, .sampled = true, .render_target = true, .copy_src = true } });
+            picture.output = output;
+            const opened = step.open(d, frame, picture.*) catch |err| {
+                std.log.info("{s} does not run here: {t}", .{ step.name, err });
+                d.destroyTexture(output);
+                continue;
+            };
+            const group = try d.createBindGroup(tone, &.{ .{ .buffer = tone_uniform }, .{ .texture = output }, .{ .buffer = adapted } });
+            self.open = .{ .step = step, .self = opened, .size = picture.size, .out = picture.out, .output = output, .tone = group };
+            std.log.info("{s}: {d}x{d} drawn, {d}x{d} shown", .{ step.name, picture.size[0], picture.size[1], picture.out[0], picture.out[1] });
+            return;
+        }
+        std.log.info("the engine's own anti-aliasing does it", .{});
+    }
+
+    /// Where `drawMotion` draws.
+    fn motionTexture(self: *Taa, d: *gpu.Device, size: [2]u32) !gpu.Texture {
+        if (self.motion) |m| if (!std.meta.eql(m.size, size)) {
+            d.destroyTexture(m.texture);
+            self.motion = null;
+        };
+        if (self.motion == null) self.motion = .{ .size = size, .texture = try d.createTexture(.{ .width = size[0], .height = size[1], .format = .rg16_float, .usage = .{ .render_target = true, .sampled = true } }) };
+        return self.motion.?.texture;
     }
 
     fn drawMotion(self: *Taa, d: *gpu.Device, frame: *gpu.Frame, size: [2]u32, depth: gpu.Texture, wind: Wind) !void {
@@ -288,11 +342,7 @@ pub const Taa = struct {
             // All but the live water's flow, which it does not follow.
             .bindings = &([_]gpu.Binding{ .uniform, .texture, .texture } ++ wind_bindings[bindings.len .. wind_bindings.len - 1].*),
         });
-        if (self.motion) |m| if (!std.meta.eql(m.size, size)) {
-            d.destroyTexture(m.texture);
-            self.motion = null;
-        };
-        if (self.motion == null) self.motion = .{ .size = size, .texture = try d.createTexture(.{ .width = size[0], .height = size[1], .format = .rg16_float, .usage = .{ .render_target = true, .sampled = true } }) };
+        _ = try self.motionTexture(d, size);
         const m = &self.motion.?;
         if (m.group == null or !std.meta.eql(depth, m.depth) or !std.meta.eql(wind.resources, m.resources)) {
             m.group = try d.createBindGroup(self.motion_pipeline.?, &([_]gpu.Resource{ .{ .buffer = self.uniform }, .{ .texture = wind.opaque_scene }, .{ .texture = depth } } ++ wind.resources[0 .. wind.resources.len - 1].*));
@@ -308,7 +358,7 @@ pub const Taa = struct {
 
     /// What the last `draw` wrote, which the tone pass reads.
     pub fn resolved(self: *const Taa) gpu.Texture {
-        if (self.native) |n| return n.output;
+        if (self.open) |o| return o.output;
         const h = self.history.?;
         return h.textures[h.current];
     }

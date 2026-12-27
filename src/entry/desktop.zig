@@ -42,7 +42,7 @@ pub fn main(init: std.process.Init) !u8 {
     var error_px: ?f32 = null;
     var relax: ?f32 = null;
     var preset: bagel.Quality = .auto;
-    var upscale: ?bagel.Upscaler = null;
+    var upscale: ?[]const u8 = null;
     var wind: ?f32 = null;
     var handover: ?f32 = null;
     var switch_px: ?f32 = null;
@@ -151,7 +151,7 @@ pub fn main(init: std.process.Init) !u8 {
             handover = std.fmt.parseFloat(f32, value orelse return usage()) catch return usage();
             if (!(handover.? > 0)) return usage();
         } else if (std.mem.eql(u8, args[i], "--upscaler")) {
-            upscale = std.meta.stringToEnum(bagel.Upscaler, value orelse return usage()) orelse return usage();
+            upscale = value orelse return usage();
         } else if (std.mem.eql(u8, args[i], "--quality")) {
             preset = std.meta.stringToEnum(bagel.Quality, value orelse return usage()) orelse return usage();
         } else if (std.mem.eql(u8, args[i], "--wind")) {
@@ -259,7 +259,10 @@ pub fn main(init: std.process.Init) !u8 {
     };
     if (wind) |speed| app.environment.weather.wind_speed = speed;
     if (preset != .auto) app.setQuality(preset);
-    if (upscale) |u| app.setUpscaler(u);
+    if (upscale) |u| app.setUpscaler(u) catch {
+        std.debug.print("this build has no package '{s}' for --upscaler; the engine's own is 'taa'\n", .{u});
+        return 2;
+    };
     if (handover) |metres| {
         if (metres > app.renderer.canopy_start) return usage();
         app.renderer.far.handover = metres;
@@ -384,7 +387,7 @@ const Breakdown = struct {
 const Shot = struct { key: ?bagel.Key = null, path: ?[]const u8 = null, views: []const u32 = &.{}, time: ?f32 = null, wind: ?f32 = null, look: ?[6]f32 = null, sequence: u32 = 0, stop: u32 = std.math.maxInt(u32), move: [4]f32 = @splat(0), reference: bool = false, times: bool = false, steady: bool = false };
 
 fn usage() u8 {
-    std.debug.print("the options are --smoke, --bench, --window, --size WIDTHxHEIGHT, --scale FRACTION, and --frame FILE.ppm with --view N[,N...], --look X,Y,Z,X,Y,Z, --time HOURS, --sequence N, --hold KEY, --stop FRAME, --move DX,DY,DZ,TURN, --sound, --times and --reference, --quality auto|ultra|native|high|balanced|fast, --upscaler taa|metalfx|fsr|dlss, --wind 0..20, --handover METRES, --weather clear|partly|overcast|foggy_morning|after_rain for the frame and the benchmark; for diagnostics --steady, --passes, --split, --without occlusion|instances|clusters|frustum|cones|shadows|shadow-cache|contact-shadows|folds|soft-shadows|gi|baked-light|screen-bounce|probes|rooms|meter|taa|canopy|water|ripples|live-water|grass|lens|grade, --tint-cascades, --error PIXELS, --relax SHARE, --switch PIXELS and --rays N, 0 for none; --time HOURS and --look also set the benchmark's time of day and camera, and --view N[,N...] the views it measures\n", .{});
+    std.debug.print("the options are --smoke, --bench, --window, --size WIDTHxHEIGHT, --scale FRACTION, and --frame FILE.ppm with --view N[,N...], --look X,Y,Z,X,Y,Z, --time HOURS, --sequence N, --hold KEY, --stop FRAME, --move DX,DY,DZ,TURN, --sound, --times and --reference, --quality auto|ultra|native|high|balanced|fast, --upscaler taa|PACKAGE, --wind 0..20, --handover METRES, --weather clear|partly|overcast|foggy_morning|after_rain for the frame and the benchmark; for diagnostics --steady, --passes, --split, --without occlusion|instances|clusters|frustum|cones|shadows|shadow-cache|contact-shadows|folds|soft-shadows|gi|baked-light|screen-bounce|probes|rooms|meter|taa|canopy|water|ripples|live-water|grass|lens|grade, --tint-cascades, --error PIXELS, --relax SHARE, --switch PIXELS and --rays N, 0 for none; --time HOURS and --look also set the benchmark's time of day and camera, and --view N[,N...] the views it measures\n", .{});
     return 2;
 }
 

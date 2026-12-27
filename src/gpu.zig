@@ -111,6 +111,16 @@
 //!       `copy_src` and a colour format other than `r16_uint`.
 //!   present(*Frame) void   submits the frame's commands and shows the image, if windowed. The Frame is unusable afterwards.
 //!
+//! For packages that hand the picture to a vendor's library (src/steps.zig), and nobody else; not in the browser:
+//!   Device.raw(*const Device) Raw   what such a library asks for: in Vulkan the instance, the physical device, the device,
+//!       its queue and `vkGetInstanceProcAddr`; in Metal the MTLDevice.
+//!   Device.wait(*Device) void   until the GPU has finished every frame submitted.
+//!   Frame.beginRaw(*Frame) RawPass   a pass whose commands the package records itself, into `RawPass.commands`, a
+//!       VkCommandBuffer or an MTLCommandBuffer. It sees what earlier passes wrote.
+//!   RawPass.end(*RawPass) void   later passes see what it wrote.
+//!   A Vulkan Texture has an `image` and a `view` of all of it; sampled ones are in SHADER_READ_ONLY_OPTIMAL, storage ones in
+//!   GENERAL, and stay so. A Metal Texture is an MTLTexture, and `backend.msg` and `backend.class` call Objective-C.
+//!
 //! ComputePass:
 //!   setPipeline(*ComputePass, ComputePipeline) void
 //!   setBindGroup(*ComputePass, BindGroup) void
@@ -202,20 +212,6 @@ pub const BufferDesc = struct {
     usage: BufferUsage,
 };
 
-pub const Upscaler = enum { taa, metalfx, fsr, dlss };
-pub const TemporalInput = struct {
-    color: Texture,
-    depth: Texture,
-    motion: Texture,
-    output: Texture,
-    size: [2]u32,
-    /// Projection shift in render pixels, opposite the sampling offset.
-    jitter: [2]f32,
-    reset: bool,
-    near: f32,
-    fov_y: f32,
-    seconds: f32,
-};
 /// `rgba16_float` is sampled with filtering; `r32_uint` only read with `Load`. Both can be render targets.
 /// `r32_float` is sampled with filtering too, but in WebGPU only read with `Load`.
 /// `r16_uint` is only filled by `writeTexture` and read with `Load`: 16-bit data such as a height map, in a

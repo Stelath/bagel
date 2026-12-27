@@ -1,0 +1,8 @@
+.{
+    .name = .metalfx,
+    .version = "0.0.1",
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{ .bagel = .{ .path = "../.." } },
+    .paths = .{""},
+    .fingerprint = 0x8c48bdb077d6bcc5,
+}
