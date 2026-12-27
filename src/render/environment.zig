@@ -24,6 +24,22 @@ pub const Atmosphere = struct {
     /// Ozone density is a tent: 1 at this height, 0 at `ozone_half_width` above and below.
     ozone_center: f32 = 25_000,
     ozone_half_width: f32 = 15_000,
+    /// The haze of fine drops between the weather and the ozone, thin and as good as clear: what it scatters per metre in its
+    /// middle, 1e-7 in quiet years and 1e-6 after an eruption. From the ground it whitens dusk; from space it is the sharp
+    /// white rim under the blue. A tent as well.
+    high_haze: f32 = 0,
+    high_haze_height: f32 = 19_000,
+
+    const high_haze_depth = 6_000;
+
+    /// The air as an eye or a camera sees the whole spectrum through it. The usual numbers above are those of three single
+    /// wavelengths: they let through twice the red of a low sun, and from space the air's edge is mauve where it should be blue.
+    /// Fitted to a sum over the spectrum with the measured density: the sun from level to 60 degrees up, the edge up to 60 km.
+    pub const measured: Atmosphere = .{
+        .rayleigh_scattering = .{ 8.22e-6, 16.68e-6, 39.81e-6 },
+        .rayleigh_scale_height = 6_950,
+        .ozone_absorption = .{ 2.61e-6, 1.79e-6, 0.09e-6 },
+    };
 
     /// What the air removes from a ray per metre at `height` above the ground.
     pub fn extinction(a: Atmosphere, height: f32) Vec3 {
@@ -31,7 +47,7 @@ pub const Atmosphere = struct {
         const mie = @exp(-height / a.mie_scale_height);
         const ozone = @max(0, 1 - @abs(height - a.ozone_center) / a.ozone_half_width);
         return a.rayleigh_scattering * splat(rayleigh) +
-            splat((a.mie_scattering + a.mie_absorption) * mie) +
+            splat((a.mie_scattering + a.mie_absorption) * mie + a.high_haze * @max(0, 1 - @abs(height - a.high_haze_height) / high_haze_depth)) +
             a.ozone_absorption * splat(ozone);
     }
 
@@ -362,10 +378,7 @@ pub const Planet = struct {
         const away = @sqrt(eye[0] * eye[0] + eye[2] * eye[2]);
         if (away == 0) return turn;
         // Up at `eye` leans the way it went.
-        const by = math.axisAngle(.{ eye[2] / away, 0, -eye[0] / away }, away / radius);
-        const a = turn;
-        const v = math.xyz(a) * splat(by[3]) + math.xyz(by) * splat(a[3]) + math.cross(math.xyz(a), math.xyz(by));
-        return .{ v[0], v[1], v[2], a[3] * by[3] - math.dot(math.xyz(a), math.xyz(by)) };
+        return math.product(turn, math.axisAngle(.{ eye[2] / away, 0, -eye[0] / away }, away / radius));
     }
 };
 
@@ -590,14 +603,14 @@ test "the sun at noon, sunrise and midnight" {
 }
 
 test "transmittance straight up matches the closed form" {
-    const a: Atmosphere = .{};
+    const a: Atmosphere = .{ .high_haze = 1e-6 };
     // Each density integrates in closed form over height: scale height, or the tent's area.
     const depth = a.rayleigh_scattering * splat(a.rayleigh_scale_height) +
-        splat((a.mie_scattering + a.mie_absorption) * a.mie_scale_height) +
+        splat((a.mie_scattering + a.mie_absorption) * a.mie_scale_height + a.high_haze * Atmosphere.high_haze_depth) +
         a.ozone_absorption * splat(a.ozone_half_width);
     try expectNear(@exp(-depth), a.transmittance(0, 1), 0.003);
     // Near white, slightly warm.
-    try expectNear(.{ 0.936, 0.863, 0.759 }, a.transmittance(0, 1), 0.005);
+    try expectNear(.{ 0.936, 0.863, 0.759 }, (Atmosphere{}).transmittance(0, 1), 0.005);
 }
 
 test "the sun reddens and dims towards the horizon and is gone below it" {

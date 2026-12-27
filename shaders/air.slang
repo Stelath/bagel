@@ -28,7 +28,8 @@ struct Air {
     float ground_radius; // km
     float top_radius; // km
     float camera_radius; // km
-    uint _pad0, _pad1;
+    float high_haze; // scattering per km in the middle of the thin layer far over the weather
+    float high_haze_height; // km
     float4 cloud_base; // weather: rgb the cloud base's radiance per unit of the sun's outside, a the share covered
     float4 cloud; // weather: x the covered part's mean optical depth, y the sun's mean share through the clouds
 };
@@ -94,6 +95,9 @@ struct Medium {
     float3 extinction;
 };
 
+/// How far the high haze reaches above and below its middle, km; `Atmosphere.high_haze_depth`.
+static const float HIGH_HAZE_DEPTH = 6;
+
 /// The air `height` km above the ground. Same as `Atmosphere.extinction` in src/render/environment.zig.
 Medium medium(Air a, float height) {
     float rayleigh = exp(-height / a.rayleigh_scale_height);
@@ -101,7 +105,7 @@ Medium medium(Air a, float height) {
     float ozone = max(0, 1 - abs(height - a.ozone_center) / a.ozone_half_width);
     Medium m;
     m.rayleigh = a.rayleigh_scattering.rgb * rayleigh;
-    m.mie = a.mie_scattering * mie;
+    m.mie = a.mie_scattering * mie + a.high_haze * max(0, 1 - abs(height - a.high_haze_height) / HIGH_HAZE_DEPTH);
     m.scattering = m.rayleigh + m.mie;
     m.extinction = m.scattering + a.mie_absorption * mie + a.ozone_absorption.rgb * ozone;
     return m;

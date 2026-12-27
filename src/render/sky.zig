@@ -238,6 +238,8 @@ pub const Sky = struct {
             .ground_radius = a.ground_radius / 1000,
             .top_radius = a.top_radius / 1000,
             .camera_radius = radius,
+            .high_haze = a.high_haze * 1000,
+            .high_haze_height = a.high_haze_height / 1000,
             .cloud_base = .{ base[0], base[1], base[2], mean.cover },
             .cloud = .{ mean.depth, mean.share, 0, 0 },
         };
