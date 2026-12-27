@@ -82,7 +82,7 @@ pub fn orbit(s: *Stage) !void {
     s.turns = &.{};
     s.keys = &.{.{ .pitch = -24.33, .roll = 156.5 }};
     s.sun(18, 0, .clear);
-    s.environment.exposure = 12.71;
+    s.environment.exposure = 13.67;
     // Sea haze, and the high haze of a quiet year.
     const air = &s.environment.atmosphere;
     air.* = .measured;
@@ -91,20 +91,21 @@ pub fn orbit(s: *Stage) !void {
     air.mie_scale_height = 1_000;
     air.mie_anisotropy = 0.75;
     air.high_haze = 6e-7;
-    // A print near neutral, its shadows lifted to teal as through a pane.
+    // A print of film: black stays black, what is dark is lifted, and red gives way to green and blue, which turns the air's rim to sky
+    // blue and the lit cloud to salmon.
     s.environment.tone_curve = .aces;
-    s.environment.grade = .{ .white = .{ 0.977, 1, 0.921 }, .slope = splat(0.922), .offset = .{ 0.044, 0.093, 0.12 }, .power = splat(1.044), .saturation = 0.86 };
+    s.environment.grade = .{ .white = .{ 0.963, 1, 1.154 }, .mix = .{ .{ 1.3, -0.2, -0.1 }, .{ 0, 1, 0 }, .{ 0, 0, 1 } }, .slope = splat(1.09), .offset = .{ 0.004, 0.023, 0.015 }, .power = splat(0.65), .saturation = 0.8 };
     s.environment.lens.glare = 0;
-    s.environment.lens.vignette = 0.31;
+    s.environment.lens.vignette = 0.34;
     // Soft all over, as through a thick pane.
     s.environment.lens.softness = 3;
     s.environment.lens.corner_softness = 3;
     s.environment.ground_albedo = .{ 0.2, 0.24, 0.3 };
     s.environment.planet = .{
         .altitude = 165_000,
-        .turn = .{ -0.2136, 0.5410, -0.0923, -0.8082 },
-        .weather = .{ .cloud_cover = 0.72, .cloud_height = 700, .cloud_thickness = 2800, .cloud_depth = 92, .cirrus = 0.02, .cirrus_cover = 0.4, .wind_speed = 9 },
-        .stillness = 1.5,
+        .turn = .{ 0.50368, -0.03604, -0.36807, -0.78073 },
+        .weather = .{ .cloud_cover = 0.72, .cloud_height = 700, .cloud_thickness = 2800, .cloud_depth = 92, .cirrus = 0.02, .cirrus_cover = 0.4, .wind_speed = 5.5 },
+        .stillness = 2.6,
     };
     // The ship's own slow roll, as measured, and the ground going by at 7.7 km a second.
     const seen = try s.a.alloc([4]f32, 300);

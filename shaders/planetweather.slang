@@ -184,7 +184,7 @@ void make(uint3 at) {
     float ripples = 0.01 * (closed + 0.5 * streets) * within(-0.5, 1, waves(p, 90, cell, 570)) * drawn(p, 4.5, 5, true, cell, 900);
 
     // The ice high up trails in fibres down a wind of its own.
-    float ice = drawn(here + 60 * stirs(here, 900, cell, 600), 160, 8, false, cell, 1000) * 0.7 + 0.7 * waves(here, 900, cell, 660);
+    float ice = 0.9 * drawn(here + 60 * stirs(here, 900, cell, 600), 60, 14, false, cell, 1000) + 0.6 * waves(here, 900, cell, 660) - 0.3;
 
     maps.Store(at, float4(x, rough, grows, full));
     maps.Store(at + uint3(0, 0, LEVELS), float4(ripples, heap, ice, relief));
