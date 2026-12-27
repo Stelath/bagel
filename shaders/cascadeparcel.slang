@@ -33,15 +33,16 @@ void born(inout Parcel p,uint i,float age,float now) {
     float stirred=1-0.75*calm(shelves,steps,rills);
     float4 large=whirl(along,then,5.1,7), small=whirl(along-0.4*deep,then,0.7,31);
     // Aslant, or the table's rows show as level creases.
-    float2 at=float2(along/1.7+0.4*deep,then*7), by=float2(along/0.8-0.3*deep,then*14);
+    float2 at=float2(along/1.7+0.4*deep,then*b.pool.y/0.6), by=float2(along/0.8-0.3*deep,then*b.pool.y/0.3);
     float4 broad=rough(noise,wrap,float2(0.83*at.x+0.56*at.y,0.83*at.y-0.56*at.x+113)), waves=rough(noise,wrap,float2(0.83*by.x-0.56*by.y,0.83*by.y+0.56*by.x+151));
     float much=max(0.2,1+0.9*shelves.y+2*steps.y+2*rills.y+1.2*large.w+stirred*(broad.w+1.5*waves.w));
-    float3 v=float3(1.2*shelves.z+1.6*steps.z+1.4*rills.z+0.8*large.x+stirred*(1.5*broad.x+1.8*waves.x+1.4*small.x),
+    // Shares of the river's own speed: a slow river is as rough for its speed as a fast one, and parts into calmer streams.
+    float3 v=b.pool.y*float3(0.28*shelves.z+0.38*steps.z+0.33*rills.z+0.19*large.x+stirred*(0.36*broad.x+0.43*waves.x+0.33*small.x),
         // Never gaining on what left before by more than gravity draws them apart, or it would pile up in level lines.
-        max(0.1,0.6+1.2*large.y+stirred*(0.4*broad.y+0.15*waves.y+0.2*small.y)),
-        b.pool.y*(0.86+0.28*deep)+0.25*shelves.x+0.3*steps.w+0.6*large.z+stirred*(1.4*broad.z+2.1*waves.z+1.4*small.z));
-    // And each a little its own way, or they would meet in creases.
-    v+=0.35*(float3(hash01(key,4),hash01(key,5),hash01(key,6))-0.5);
+        max(0.024,0.14+0.28*large.y+stirred*(0.1*broad.y+0.036*waves.y+0.048*small.y)),
+        0.86+0.28*deep+0.06*shelves.x+0.07*steps.w+0.14*large.z+stirred*(0.33*broad.z+0.5*waves.z+0.33*small.z)
+        // And each a little its own way, or they would meet in creases.
+        )+0.083*b.pool.y*(float3(hash01(key,4),hash01(key,5),hash01(key,6))-0.5);
     float3 q=float3(along,(0.5-deep)*0.35-0.1,0.3*steps.x);
     p.at=float4(q+age*v+float3(0,4.905*age*age,0),b.foam.w*much*FINEST*cosh(cell/WIDENS)*TURN*b.grid.y*WEAVE.x/b.weft.z);
     p.velocity=float4(v+float3(0,9.81*age,0),age);
