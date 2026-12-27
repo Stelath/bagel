@@ -225,6 +225,20 @@ pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
         next += n;
     }
 
+    // Only what is drawn: a file's primitives share vertices that each brings along whole, and dilation replaces some by
+    // copies.
+    const kept = try gpa.alloc(u32, out.vertices.items.len);
+    defer gpa.free(kept);
+    @memset(kept, 0);
+    for (sorted_indices) |i| kept[i] = 1;
+    var drawn: std.ArrayList(baked.Vertex) = .empty;
+    defer drawn.deinit(gpa);
+    for (out.vertices.items, kept) |v, *k| if (k.* == 1) {
+        k.* = @intCast(drawn.items.len);
+        try drawn.append(gpa, v);
+    };
+    for (sorted_indices) |*i| i.* = kept[i.*];
+
     var textures: std.ArrayList(baked.Texture) = .empty;
     defer textures.deinit(gpa);
     var texels: std.ArrayList(u8) = .empty;
@@ -275,8 +289,8 @@ pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
         m.alpha_cutoff = @max(m.alpha_cutoff, 0);
     };
     return .{ .blob = try baked.write(gpa, .{
-        .bounds = bounds(out.vertices.items, clusters),
-        .vertices = out.vertices.items,
+        .bounds = bounds(drawn.items, clusters),
+        .vertices = drawn.items,
         .indices = sorted_indices,
         .clusters = clusters,
         .materials = input.materials,
