@@ -91,7 +91,7 @@ struct People<Base : ISurface> : ISurface {
     static float3 respond(Surface s, Light light, float3 v, float gloss) {
         if (is_hair) {
             float past = max(0, about.w + dot(about.xyz, light.to));
-            return (hairShines(s.base_color, s.roughness, strand, light.to, v) + hairPasses(s.base_color, strand, light.to, v, light.seen * exp(-past))) * light.colour * getsPast(past, s.base_color);
+            return (hairShines(s.base_color, s.roughness, strand, light.to, v) + hairPasses(s.base_color, strand, light.to, v, light.seen * exp(-past), saturate(about.w))) * light.colour * getsPast(past, s.base_color);
         }
         if (!is_skin) return Base.respond(s, light, v, gloss);
         float n_dot_l = dot(s.normal, light.to);
@@ -163,7 +163,7 @@ struct People<Base : ISurface> : ISurface {
                 }
             }
             // Off its outside, and once more through it from its far side, in its own colour.
-            return glossy + (0.7 * sqrt(s.base_color) * around.light * getsPast(past, s.base_color) + (0.07 + 0.10 * pow(s.base_color, 0.6)) * free * shine * exp(-past)) / PI;
+            return glossy + (0.7 * manyTimes(s.base_color, exp(-past) * saturate(about.w)) * around.light * getsPast(past, s.base_color) + (0.07 + 0.10 * pow(s.base_color, 0.6)) * free * shine * exp(-past)) / PI;
         }
         if (!is_skin && damp > 0) {
             // The sky out of doors, of which brows leave an eye half, else the room about it: as a coat it would mirror the sky
@@ -260,12 +260,22 @@ float3 hairShines(float3 c, float roughness, float3 t, float3 l, float3 v) {
     return sent * free;
 }
 
+/// What comes back out of hair of colour `c` after many hairs, `left` being the light left there, none for a hair alone: brighter,
+/// and the paler the more of its hue is kept, since light then passes more of them. The rise is charbaby's (MIT), fitted to paths of
+/// 32 bounces.
+float3 manyTimes(float3 c, float left) {
+    const float3 seen = float3(0.2126, 0.7152, 0.0722);
+    float y = max(dot(c, seen), 1e-4);
+    float3 hue = pow(max(c, 1e-5), 0.5 + 0.25 * saturate(4 * y));
+    return hue * sqrt(y) / dot(hue, seen) / (1 - 0.89 * y * saturate(left));
+}
+
 /// And what the hairs about it pass on, less in the shade as `seen` says.
-float3 hairPasses(float3 c, float3 t, float3 l, float3 v, float seen) {
+float3 hairPasses(float3 c, float3 t, float3 l, float3 v, float seen, float among) {
     c = max(c, 1e-3);
     float3 n = normalize(v - t * dot(t, v) + 1e-4 * v);
     float around = 0.5 * saturate((dot(n, l) + 1) * 0.25) / PI;
-    return sqrt(c) * around * pow(c / dot(c, float3(0.2126, 0.7152, 0.0722)), 0.5 * (1 - seen));
+    return manyTimes(c, seen * among) * around * pow(c / dot(c, float3(0.2126, 0.7152, 0.0722)), 0.5 * (1 - seen));
 }
 
 /// The light left past `hairs` of colour `c`: each passes on ahead what its two surfaces and its pigment leave (Zinke et al.

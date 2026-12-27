@@ -60,9 +60,9 @@ pub const Near = struct {
 };
 
 /// Which part of the hairs' image is for each kind: brows, lashes and beard are darker than what grows on the head, and the down
-/// on the face is nearly clear. `edge` is where the head's hair begins.
+/// on the face is nearly clear, so that a gap keeps it out of the lashes when the image is small. `edge` is where the head's hair begins.
 const Kind = enum { face, lash, down, head, edge };
-const columns = std.enums.EnumArray(Kind, [2]f32).init(.{ .face = .{ 0, 0.09375 }, .lash = .{ 0.09375, 0.125 }, .down = .{ 0.125, 0.1875 }, .head = .{ 0.1875, 1 }, .edge = .{ 0.1875, 1 } });
+const columns = std.enums.EnumArray(Kind, [2]f32).init(.{ .face = .{ 0.0078, 0.09375 }, .lash = .{ 0.09375, 0.125 }, .down = .{ 0.140625, 0.1875 }, .head = .{ 0.1875, 1 }, .edge = .{ 0.1875, 1 } });
 
 pub const Grower = struct {
     mesh: *@import("material").Mesh,
@@ -104,7 +104,7 @@ pub const Grower = struct {
         // Whatever grows apart is painted on the skin too, and left out from afar.
         const part = if (kind == .head) "hair" else "brows";
         const from, const to = columns.get(kind);
-        const column = std.math.lerp(from, to, 0.99 * if (long) |l| l.tone else g.luck.float(f32));
+        const column = std.math.lerp(from, to - 0.004, if (long) |l| l.tone else g.luck.float(f32));
         const root = m.follow;
         var went: f32 = 0;
         const turn = (g.luck.float(f32) - 0.5) * 1.8;
@@ -113,7 +113,8 @@ pub const Grower = struct {
             const across = vec.unit(vec.cross(way, face));
             const side = across * splat(@cos(turn)) + vec.cross(way, across) * splat(@sin(turn));
             const t = @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(points.len - 1));
-            const half = 0.5 * wide * std.math.lerp(1, tip, t * t);
+            // It comes out of the skin as a point too, or it would seem to stand on it.
+            const half = 0.5 * wide * std.math.lerp(1, tip, t * t) * @as(f32, if (i == 0) 0.35 else 1);
             // A head that turns leaves what lies on the shoulders there.
             if (i > 0) went += vec.length(p - points[i - 1]);
             if (long) |l| if (root) |r| {
@@ -209,7 +210,7 @@ pub const Grower = struct {
                 return (1 - x.scalp) * (1 - x.brow);
             }
         }.f, g, onSkin);
-        try g.strew(1_900_000 * g.look.hair.brows, struct {
+        try g.strew(3_000_000 * g.look.hair.brows, struct {
             fn f(x: skin.Growth) f32 {
                 return x.brow;
             }
@@ -328,8 +329,9 @@ pub const Grower = struct {
             const s = @as(f32, @floatFromInt(i)) / 3;
             p.* = g.near.outside(x.p + (way + x.n * splat(0.45 * (1 - 0.75 * s))) * splat(long * s) - V{ 0, 0.0012 * s * s, 0 }, 0.0002);
         }
-        g.covers(&points, 0.00012, 0.3);
-        try g.ribbon(.face, &points, 0.00012, x.n, 0.3, null);
+        const wide = 0.000085 * (0.75 + 0.5 * g.luck.float(f32));
+        g.covers(&points, wide, 0.1);
+        try g.ribbon(.face, &points, wide, x.n, 0.1, null);
     }
 
     /// Along the lids' rims, `rim` being one eye's in order round it.
@@ -426,7 +428,8 @@ pub fn paint(gpa: std.mem.Allocator, look: Look, side: u32) !surface.Images {
             var h = look.hair;
             // No two are alike, and the sun has bleached some.
             const head = columns.get(.head);
-            h.melanin *= if (at < columns.get(.face)[1]) @max(2.4, 1.1 / @max(h.melanin, 0.1)) * @exp(0.4 * luck.floatNorm(f32)) else if (at < columns.get(.lash)[1]) @max(3, 5 / @max(h.melanin, 0.1)) else if (at < columns.get(.down)[1]) 0.25 * @exp(0.5 * luck.floatNorm(f32)) else @exp(1.2 * (0.45 - (at - head[0]) / (head[1] - head[0])) + 0.12 * luck.floatNorm(f32));
+            // A pale blond's brows and lashes are brown.
+            h.melanin = if (at < columns.get(.face)[1]) @max(2.4 * h.melanin, 1.1) * @exp(0.4 * luck.floatNorm(f32)) else if (at < columns.get(.down)[0]) @max(3 * h.melanin, 5) else if (at < columns.get(.down)[1]) h.melanin * 0.25 * @exp(0.5 * luck.floatNorm(f32)) else h.melanin * @exp(1.2 * (0.45 - (at - head[0]) / (head[1] - head[0])) + 0.12 * luck.floatNorm(f32));
             shade = h;
             sleek = 0.24 + 0.14 * luck.float(f32);
             grey = if (luck.float(f32) < h.grey) 0.42 + 0.2 * luck.float(f32) else null;
@@ -434,7 +437,10 @@ pub fn paint(gpa: std.mem.Allocator, look: Look, side: u32) !surface.Images {
         for (0..side) |y| {
             const t = @as(f32, @floatFromInt(y)) / @as(f32, @floatFromInt(side));
             var h = shade;
-            h.melanin *= 1 + look.hair.roots * @exp(-t / 0.10);
+            // It is the dark pigment that the sun has left there.
+            const more = 1 + look.hair.roots * @exp(-t / 0.10);
+            h.melanin *= more;
+            h.red /= more;
             const color = (if (grey) |pale| splat(pale) else h.tint()) * splat(0.72 + 0.65 * t * t);
             inline for (0..3) |c| {
                 out.color[(y * side + x) * 4 + c] = surface.byte(surface.srgb(color[c]));
