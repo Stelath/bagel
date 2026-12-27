@@ -123,6 +123,11 @@ pub const Axis = struct {
         return r;
     }
 
+    /// Where on the tile its bark begins: no two limbs of a plant show the same of it at the foot.
+    fn start(a: Axis) [2]f32 {
+        return .{ a.phase[0] - @floor(a.phase[0]), a.phase[1] - @floor(a.phase[1]) };
+    }
+
     /// Metres from `q` to its side, less than 0 inside, the way out there, and where on it that is.
     fn outside(a: Axis, q: V) struct { f32, V, f32 } {
         var best: f32 = std.math.inf(f32);
@@ -431,7 +436,7 @@ pub const Plant = struct {
 
         var sides = sidesFor(a, 0, rough, skin);
         var t: f32 = 0;
-        var v: f32 = 0;
+        var v = a.start()[1];
         var frame = level(a.way(0));
         var rim: Ring = undefined;
         var rings: std.ArrayList(Clad.Lay) = .empty;
@@ -467,7 +472,7 @@ pub const Plant = struct {
         try p.clad.append(p.gpa, .{ .name = name, .axis = a, .repeats = repeats, .twice = twice, .rough = rough, .rings = rings.items });
         if (a.open) return;
         // Its tip.
-        const tip = try p.mesh.vertex(a.at(1) + a.way(1) * splat(1.5 * a.thick(1)), a.way(1), .{ 0.5 * repeats, v });
+        const tip = try p.mesh.vertex(a.at(1) + a.way(1) * splat(1.5 * a.thick(1)), a.way(1), .{ a.start()[0] + 0.5 * repeats, v });
         for (0..sides) |k| try p.mesh.triangle(name, .{ rim.first + @as(u32, @intCast(k)), rim.first + @as(u32, @intCast(k + 1)), tip });
     }
 
@@ -498,7 +503,7 @@ pub const Plant = struct {
             const turns = std.math.atan2(dot(out, cross(way, right)), dot(out, right)) / std.math.tau;
             const round = turns - @round(turns - beside);
             const x = round - @floor(round);
-            const where = [2]f32{ c.repeats * if (c.twice) 1 - @abs(1 - 2 * x) else round, lerp(lo.v, hi.v, f) };
+            const where = [2]f32{ c.axis.start()[0] + c.repeats * if (c.twice) 1 - @abs(1 - 2 * x) else round, lerp(lo.v, hi.v, f) };
             const r = c.axis.reach(t, out);
             const bump = if (c.rough) relief(skin, where, tileScale(c.axis.thick(t), c.repeats, c.twice, skin)) * smooth(1.1 * skin.cell, 2.8 * skin.cell, r) else 0;
             return .{ .at = q - out * splat(gap - bump), .out = out, .round = round, .uv = where };
@@ -614,9 +619,9 @@ pub const Plant = struct {
         return right * splat(@cos(angle)) + cross(way, right) * splat(@sin(angle));
     }
 
-    fn uv(k: usize, sides: u32, repeats: f32, twice: bool, v: f32) [2]f32 {
+    fn uv(a: Axis, k: usize, sides: u32, repeats: f32, twice: bool, v: f32) [2]f32 {
         const u = @as(f32, @floatFromInt(k)) / @as(f32, @floatFromInt(sides));
-        return .{ repeats * if (twice) 1 - @abs(1 - 2 * u) else u, v };
+        return .{ a.start()[0] + repeats * if (twice) 1 - @abs(1 - 2 * u) else u, v };
     }
 
     fn relief(skin: Skin, at: [2]f32, shrunk: f32) f32 {
@@ -632,7 +637,7 @@ pub const Plant = struct {
         const first: u32 = @intCast(p.mesh.positions.items.len);
         for (0..sides + 1) |k| {
             const n = side(k, sides, right, way);
-            const where = uv(k, sides, repeats, twice, v);
+            const where = uv(a, k, sides, repeats, twice, v);
             const r = a.reach(t, n);
             const e = 0.12;
             const across = cross(way, n);
@@ -710,14 +715,14 @@ pub const Plant = struct {
                 const n_to = side(k, sides, to_right, to_way);
                 const top = to + n_to * splat(a.reach(end, n_to));
                 const at = foot * splat((1 - f) * (1 - f)) + corner * splat(2 * f * (1 - f)) + top * splat(f * f);
-                const where = uv(k, sides, repeats, twice, -(f * end * run) / (shrunk * skin.size[1]));
+                const where = uv(a, k, sides, repeats, twice, a.start()[1] - f * end * run / (shrunk * skin.size[1]));
                 _ = try p.mesh.vertex(at, foot_facing * splat(1 - smooth(0, 1, f)) + n_to * splat(smooth(0, 1, f)), where);
             }
             const new: Ring = .{ .first = first, .sides = sides };
             if (j > 0) try p.stitch(name, rim, new);
             rim = new;
         }
-        return .{ rim, end, -(end * run) / (shrunk * skin.size[1]) };
+        return .{ rim, end, a.start()[1] - end * run / (shrunk * skin.size[1]) };
     }
 };
 

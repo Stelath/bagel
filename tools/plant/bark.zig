@@ -24,6 +24,9 @@ pub const Look = struct {
     furrow: Color = .{ 0.030, 0.019, 0.011 },
     side: Color = .{ 0.108, 0.073, 0.036 },
     crest: Color = .{ 0.158, 0.122, 0.078 },
+    /// How much lighter and darker it is from one part a hand or two wide to the next, in stops: rain, dust and age, no two
+    /// sides of a trunk alike.
+    weather: f32 = 0.2,
     /// How much of it is green with algae and grey with lichen, 0 to 1.
     algae: f32 = 0.5,
     lichen: f32 = 0.3,
@@ -84,9 +87,10 @@ fn paint(m: material.Maker, b: Look) !material.Surface {
     const near = try m.blur(out.height, 0.0025);
     const far = try m.blur(out.height, 0.015);
     const patches = try m.noise(.{ .size = .{ 0.25, 0.4 }, .seed = 9, .octaves = 4 });
+    const weather = try m.noise(.{ .size = .{ 0.3 * b.size[0], 0.25 * b.size[1] }, .seed = 13, .octaves = 3 });
     const spots = try m.noise(.{ .size = .{ 0.03, 0.045 }, .seed = 10, .octaves = 5, .gain = 0.6 });
     const rise = 0.55 * (b.deep + b.lift);
-    for (out.color, out.roughness, out.height, near, far, crest, plates.id, flakes.id, fibres, grain, patches, spots) |*c, *r, h, n, w, top, pi, fi, fib, g, p, s| {
+    for (out.color, out.roughness, out.height, near, far, crest, plates.id, flakes.id, fibres, grain, patches, spots, weather) |*c, *r, h, n, w, top, pi, fi, fib, g, p, s, age| {
         const lie = smooth(-1.05 * rise, 0.95 * rise, h - w); // 0 deep in a furrow, 1 on a crest
         var bark = mix(b.furrow, b.side, smooth(0, 0.55, lie));
         bark = mix(bark, b.crest, smooth(0.5, 1, lie));
@@ -98,7 +102,7 @@ fn paint(m: material.Maker, b: Look) !material.Surface {
         bark = mix(bark, bark * Color{ 0.78, 0.95, 0.35 } + Color{ 0.003, 0.008, 0 }, green * 0.85);
         const crust = smooth(3 - 3 * b.lichen, 3.2 - 3 * b.lichen, s + 0.35 * p + 0.1 * g) * smooth(0.45, 0.75, lie);
         bark = mix(bark, shade(.{ 0.25, 0.28, 0.21 }, 1 + 0.2 * g), crust * 0.8);
-        c.* = bark;
+        c.* = shade(bark, @exp2(b.weather * age));
         r.* = 0.95 - 0.05 * lie + 0.02 * g;
     }
     if (b.pores > 0) {
