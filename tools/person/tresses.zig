@@ -198,7 +198,7 @@ const Tresses = struct {
         points[0] = x.p - x.n * splat(0.0004);
         const wide = 0.000105 * (0.75 + 0.5 * luck.float(f32)) * std.math.lerp(0.6, 1, grown);
         if (much < 0.45) g.covers(points[0..@min(n, 4)], wide, 1);
-        try g.ribbon(.head, points[0..n], wide, x.n, 0.35, .{ .tone = std.math.clamp(0.75 * led.tone + 0.25 * luck.float(f32), 0, 0.999), .low = led.low });
+        try g.ribbon(.head, points[0..n], wide, x.n, 0.35, .{ .tone = std.math.clamp(0.85 * led.tone + 0.15 * luck.float(f32), 0, 0.999), .low = led.low });
     }
 };
 

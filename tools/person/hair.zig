@@ -405,7 +405,7 @@ pub fn paint(gpa: std.mem.Allocator, look: Look, side: u32) !surface.Images {
             var h = look.hair;
             // No two are alike, and the sun has bleached some.
             const head = columns.get(.head);
-            h.melanin *= if (at < columns.get(.face)[1]) @max(2.4, 1.1 / @max(h.melanin, 0.1)) * @exp(0.4 * luck.floatNorm(f32)) else if (at < columns.get(.lash)[1]) @max(3, 5 / @max(h.melanin, 0.1)) else if (at < columns.get(.down)[1]) 0.25 * @exp(0.5 * luck.floatNorm(f32)) else @exp(0.9 * (0.45 - (at - head[0]) / (head[1] - head[0])) + 0.12 * luck.floatNorm(f32));
+            h.melanin *= if (at < columns.get(.face)[1]) @max(2.4, 1.1 / @max(h.melanin, 0.1)) * @exp(0.4 * luck.floatNorm(f32)) else if (at < columns.get(.lash)[1]) @max(3, 5 / @max(h.melanin, 0.1)) else if (at < columns.get(.down)[1]) 0.25 * @exp(0.5 * luck.floatNorm(f32)) else @exp(1.2 * (0.45 - (at - head[0]) / (head[1] - head[0])) + 0.12 * luck.floatNorm(f32));
             shade = h;
             sleek = 0.24 + 0.14 * luck.float(f32);
             grey = if (luck.float(f32) < h.grey) 0.42 + 0.2 * luck.float(f32) else null;
