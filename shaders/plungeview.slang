@@ -105,7 +105,9 @@ float2 rippled(float2 m, float pixel) {
 }
 
 /// What a metre of the lip's water throws out of the way of light, where it is fullest of air.
-static const float BUBBLES = 8;
+static const float BUBBLES = 10;
+/// Metres from its faces that air gets into it.
+static const float DEEP = 0.3;
 /// How many times steeper than the wind's its ripples are.
 static const float BEATEN = 6;
 
@@ -146,7 +148,7 @@ float3 blurred(float3 ray) {
     float3 up = skyIrradiance(float3(0, 1, 0));
     float3 above = 0.5 * (skyClear(normalize(float3(ray.x, max(ray.y, 0.03), ray.z))) + skyIrradiance(normalize(float3(ray.x, max(ray.y, 0) + 0.3, ray.z))) / PI);
     float3 below = inScattered(water, 100, sky.sun_illuminance.rgb * saturate(sky.sun_direction.y) + up);
-    return lerp(below, above, smoothstep(-0.35, 0.1, ray.y));
+    return lerp(below, above, max(smoothstep(-0.2, 0.1, ray.y), fresnelSchlick(saturate(-ray.y), float3(0.02)).x));
 }
 
 /// The light that comes from the water of `face` at `p` along -`ray`, where `ray` has just gone in, and from what is behind it.
@@ -179,23 +181,50 @@ float3 within(float3 p, float3 ray, Face face, float pixel, uint steps, uint loo
         float3 on = normalize(IOR * ray + (sqrt(max(k, 0)) - IOR * c) * back.n);
         float kept = lerp(1, fresnelSchlick(saturate(dot(on, back.n)), float3(0.02)).x, smoothstep(-0.1, 0.35, k));
         float3 more = light / max(1 - exp(-lost * path), 0.1);
-        light += exp(-lost * path) * lerp(blurred(on), more, kept);
         // Bubbles throw light on that comes from anywhere behind, which has gone to and fro in the water between them.
-        float white = 1 - exp(-BUBBLES * max(face.torn, back.torn) * path);
-        float3 lit = (skyIrradiance(back.n) + 0.5 * sky.sun_illuminance.rgb * saturate(dot(back.n, sky.sun_direction.xyz))) / PI;
-        light = lerp(light, lit * exp(-water.absorption.rgb * (path + 0.8)), white);
+        float3 lit = (skyIrradiance(normalize(back.n + float3(0, 0.7, 0))) + 0.5 * sky.sun_illuminance.rgb * saturate(dot(back.n, sky.sun_direction.xyz))) / PI;
+        light += exp(-lost * path) * lerp(lerp(blurred(on), more, kept), lit, 1 - exp(-BUBBLES * DEEP * back.torn));
+        light = lerp(light, lit * exp(-water.absorption.rgb * (path + 0.45)), 1 - exp(-BUBBLES * min(path, DEEP) * face.torn));
     }
     return light;
 }
 
-/// Light that comes along -`ray` to `p` in the air of the tube: off its other side, or in through its mouth.
+/// Light that comes along -`ray` to `p` in the air of the tube: off its other side, or in through its mouth. What passes the lip
+/// closely shows some of it, as the ripples too small to follow would.
 float3 inTube(float3 p, float3 ray) {
-    float s = reach(p, ray, 0.05, 14, 1, 40);
-    if (s >= 14) return blurred(ray);
-    float3 at = p + s * ray;
-    Face face = faceAt(at, max(0.05, 0.05 * s));
+    float s = 0.05;
+    float at = s;
+    float clear = 1;
+    [loop] for (uint i = 0; i < 40 && s < 14; i++) {
+        float d = gapAt(inWave(sea.plunge, p + s * ray));
+        // Its own face it leaves at a slant.
+        float pass = saturate(d / (0.2 * s) + 0.15 / s - 0.15);
+        if (pass < clear) {
+            clear = pass;
+            at = s;
+        }
+        if (d < 0.002) break;
+        s += max(0.65 * d, 0.004 + 0.004 * s);
+    }
+    if (s >= 14 && clear >= 1) return blurred(ray);
+    if (s < 14) {
+        clear = 0;
+        at = s;
+    }
+    float3 on = p + at * ray;
+    Face face = faceAt(on, max(0.05, 0.05 * at));
+    if (dot(face.n, ray) > -0.05) face.n = normalize(face.n - (dot(face.n, ray) + 0.05) * ray);
     float f = fresnelSchlick(saturate(dot(face.n, -ray)), float3(0.02)).x;
-    return (1 - f) * within(at, refract(ray, face.n, 1 / IOR), face, 0.1, 16, 3) + f * blurred(reflect(ray, face.n));
+    float3 there = (1 - f) * within(on, refract(ray, face.n, 1 / IOR), face, 0.1, 16, 3) + f * blurred(reflect(ray, face.n));
+    return lerp(there, blurred(ray), smoothstep(0, 1, clear));
+}
+
+/// The sun's light at `p` in the air by the wave, as much of it as comes through its water.
+float3 sunAt(float3 p) {
+    float3 l = sky.sun_direction.xyz;
+    float s = reach(p, l, 0.05, 12, 1, 32);
+    float wet = s < 12 ? reach(p + s * l, l, 0.02, 12, -1, 24) : 0;
+    return sky.sun_illuminance.rgb * exp(-(water.absorption.rgb + 0.35 * water.scattering.rgb) * wet) * (s < 12 ? 0.6 : 1);
 }
 
 struct Out {
@@ -231,10 +260,10 @@ Out fs_main(float4 position : SV_Position) {
     float f = fresnelSchlick(saturate(-dot(n, ray)), float3(0.02)).x;
     float3 colour = (1 - f) * within(p, refract(ray, n, 1 / IOR), face, pixel, 48, 8) + f * inTube(p, reflect(ray, n));
     if (face.foam > 0.01) {
-        float4 drawn = net(speckle, repeating, p.xz, face.foam, pixel, 0);
-        Foam foam = { drawn.x, drawn.zw, 1.3 * drawn.y };
-        float3 l = sky.sun_direction.xyz;
-        colour = lerp(colour, foamLight(foam, n, l, sky.sun_illuminance.rgb * exp(-water.absorption.rgb * 2 * under(p + 0.05 * n, l, 8)) * (under(p + 0.05 * n, l, 8) > 0.05 ? 0.4 : 1), skyIrradiance(n)), foam.cover);
+        float2 on = float2(face.m.y, dot(p.xz, w.way.xy) + p.y);
+        float4 drawn = net(speckle, repeating, on, 0.98 * smoothstep(0, 0.5, face.foam), pixel, 0);
+        Foam foam = { drawn.x, drawn.zw, (1 + 6 * rippled(on, pixel).x) * drawn.y };
+        colour = lerp(colour, foamLight(foam, normalize(n + float3(0, 1, 0)), sky.sun_direction.xyz, sunAt(p + 0.05 * n), skyIrradiance(n)), foam.cover);
     }
     Out o;
     o.colour = float4(seenThrough(airTo(p), colour), 1 + water.responsive);
