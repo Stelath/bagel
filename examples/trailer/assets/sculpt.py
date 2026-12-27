@@ -262,7 +262,7 @@ def crack_shapes():
     def heap(p, size): return 1 - np.sqrt(((b.x - p[0]) / size[0]) ** 2 + ((b.y - p[1]) / size[1]) ** 2 + ((b.z - p[2]) / size[2]) ** 2)
     dug = np.maximum.reduce([s[1] * heap(at(*p), s) for p, s in (((820, 1010, 1.95), (0.40, 0.52, 0.42)), ((790, 880, 1.82), (0.25, 0.27, 0.27)), ((935, 960, 2.15), (0.34, 0.36, 0.36)), ((700, 1085, 1.62), (0.25, 0.30, 0.28)), ((1010, 1050, 2.24), (0.30, 0.28, 0.38)))])
     # Thrown up in lumps with creases between them, large and small.
-    burst = 0.045 * (0.6 - np.abs(b.noise((0.24, 0.34, 0.24), 21))) + 0.030 * (0.6 - np.abs(b.noise((0.10, 0.15, 0.10), 22))) + 0.016 * (0.6 - np.abs(b.noise(0.05, 23))) + 0.010 * grain; snow = smax(snow, dug + burst, 0.03) + 0.003 * grain
+    burst = 0.075 * (0.6 - np.abs(b.noise((0.24, 0.34, 0.24), 21))) + 0.050 * (0.6 - np.abs(b.noise((0.10, 0.15, 0.10), 22))) + 0.012 * (0.6 - np.abs(b.noise(0.05, 23))) + 0.004 * grain; snow = smax(snow, dug + burst, 0.03) + 0.003 * grain
     # Lumps of it hang over their edges: where in the picture, how far off and how large there.
     over = np.array(((575, 260, 5.00, 22, 13), (620, 238, 4.60, 26, 26), (660, 228, 4.20, 24, 29), (698, 218, 3.90, 24, 35), (728, 215, 3.72, 26, 44), (762, 206, 3.80, 36, 49), (792, 215, 3.85, 36, 58), (812, 246, 3.80, 30, 49), (832, 276, 3.72, 26, 44), (824, 302, 3.52, 16, 26), (850, 322, 3.50, 16, 38), (864, 346, 3.45, 8, 26),
             (848, 206, 4.90, 34, 24), (886, 184, 5.25, 30, 20), (918, 186, 5.30, 26, 20), (936, 214, 5.30, 18, 30), (955, 250, 5.20, 20, 28), (888, 256, 4.75, 34, 32), (902, 298, 4.65, 38, 30), (872, 236, 4.85, 34, 26), (936, 300, 4.55, 16, 28), (946, 346, 4.35, 14, 26), (962, 384, 3.90, 10, 24), (974, 408, 3.65, 6, 14),
@@ -291,13 +291,15 @@ def crack_shapes():
     parts = []
     for some, d in ((over[:24], 0.018), (over[24:41], 0.014), (over[41:], 0.010)): c, f = window(some, d); parts.append((c, hung(c, f, some)))
     # The heap and the way up into the gap, with bits of the wind's slab broken over them.
-    c, f = window(((800, 950, 1.80, 240, 0), (640, 1060, 1.45, 160, 0), (1050, 540, 3.6, 40, 0), (1260, 720, 3.5, 40, 0), (1690, 1060, 2.5, 60, 0), (1900, 1075, 2.45, 40, 0)), 0.011); f += 0.007 * (0.6 - np.abs(c.noise(0.030, 24))) + 0.0025 * c.noise(0.014, 25)
+    c, f = window(((800, 950, 1.80, 240, 0), (640, 1060, 1.45, 160, 0), (1050, 540, 3.6, 40, 0), (1260, 720, 3.5, 40, 0), (1690, 1060, 2.5, 60, 0), (1900, 1075, 2.45, 40, 0)), 0.011); f += 0.004 * (0.6 - np.abs(c.noise(0.030, 24)))
     r = np.random.default_rng(6); lie = np.array([at(*p) for p in zip(np.concatenate([r.uniform(600, 1000, 150), r.uniform(1080, 1600, 14)]), np.concatenate([r.uniform(770, 1080, 150), r.uniform(700, 1080, 14)]), np.full(164, 1.0))]); steps = np.arange(1.0, 3.8, 0.012)[:, None, None] * lie[None]
-    deep = map_coordinates(f, ((steps - c.low) / c.d)[..., ::-1].reshape(-1, 3).T, order=1, cval=-1).reshape(steps.shape[:2]) > 0; hit = deep.any(0); size = np.clip(r.lognormal(np.log(0.020), 0.5, 164), 0.010, 0.060) * np.where(np.arange(164) < 150, 1, 1.6); f = chips(c, f, steps[deep.argmax(0), np.arange(164)][hit], size[hit], 7)
+    deep = map_coordinates(f, ((steps - c.low) / c.d)[..., ::-1].reshape(-1, 3).T, order=1, cval=-1).reshape(steps.shape[:2]) > 0; hit = deep.any(0) & (np.arange(164) % 3 == 0); size = np.clip(r.lognormal(np.log(0.020), 0.5, 164), 0.010, 0.060) * np.where(np.arange(164) < 150, 1, 1.6); f = gaussian_filter(chips(c, f, steps[deep.argmax(0), np.arange(164)][hit], size[hit], 7), 0.9)
     parts.append((c, f)); near = [(c.low + 0.03, c.low + c.d * np.array(c.shape[::-1]) - 0.03) for c, _ in parts]
     def pillow(p, size, torn=9.0):
-        c = Block(p - np.array(size) * 1.15, p + np.array(size) * 1.15, 0.007); bulge = 1 - ((c.x - p[0]) / size[0]) ** 2 - ((c.z - p[2]) / size[2]) ** 2; rough = c.noise(0.05, 72, 3); long = c.noise((0.20, 0.05, 0.05), 73, 2)
-        f = smin(p[1] + size[1] * (bulge + 0.05 * long) - c.y, c.y - p[1] + size[1] * (0.45 * bulge + 0.05 * long), 0.006); return c, smin(f, p[0] + torn * size[0] + 0.022 * rough + 0.10 * (c.y - p[1]) - c.x, 0.008)
+        c = Block(p - np.array(size) * 1.15, p + np.array(size) * 1.15, 0.007); rough = c.noise(0.05, 72, 3); up = c.y - p[1]; tall = np.where(up > 0, size[1], 0.5 * size[1])
+        # Round all over, dented where bits fell on it.
+        f = (1 - np.sqrt(((c.x - p[0]) / size[0]) ** 2 + ((c.z - p[2]) / size[2]) ** 2 + (up / tall) ** 2)) * size[1] + 0.014 * c.noise(0.13, 73, 2) + 0.005 * (0.7 - np.abs(c.noise(0.035, 74)))
+        return c, smin(f, p[0] + torn * size[0] + 0.022 * rough + 0.10 * up - c.x, 0.02)
     parts += [pillow(np.array([-1.154, 0.455, -0.908]), (0.16, 0.17, 0.23)), pillow(np.array([-0.813, 0.390, -1.019]), (0.27, 0.19, 0.19), 0.72)]
     # The crag beyond, larger and farther than it looks.
     far_off = Block((-2.5, 3.6, -16.0), (8.5, 16.0, -4.6), 0.07); parts.append((far_off, hung(far_off, np.full(far_off.shape, -1, np.float32), aloft)))
@@ -309,8 +311,8 @@ def crack_shapes():
     top = map_coordinates(h, [(np.arctan2(x, -z) + np.pi) / (2 * np.pi) * (n - 1), (far - np.log(0.35)) / np.log(24 / 0.35) * (m - 1)], order=1, mode='nearest')[:, None, :]; steep = 1 / np.sqrt(1 + sum(g ** 2 for g in np.gradient(top, c.d, axis=(0, 2))))
     bank = [c.mesh(((top - c.y) * steep).astype(np.float32), None), outside(slope, [(c.low + 0.03, np.array((0.67, 2.57, 0.97)))])]
     # What stands behind the eye, up the sun's way (155 degrees to the left, 34 up), and keeps the sun off all but the bank and the slope.
-    m = turned(-155, 34, 0); w, u = np.linspace(-7, 9, 65)[:, None] * [[1.0]] * np.ones((1, 41)), np.linspace(0, 1, 41)[None]
-    w = np.where(np.abs(w) < 3, w ** 3 / 9, w); u = -7.6 + u * (np.interp(w, (-0.62, -0.45, -0.28, 0, 0.5, 0.8), (0.3, 0.95, 1.40, 1.80, 2.05, 2.40)) + 7.6); p = np.stack([u, w, np.full_like(u, -45.0)], -1).reshape(-1, 3) @ m.T; k = np.arange(65 * 41).reshape(65, 41); t = np.concatenate([np.stack([k[:-1, :-1], k[:-1, 1:], k[1:, 1:]], 2).reshape(-1, 3), np.stack([k[:-1, :-1], k[1:, 1:], k[1:, :-1]], 2).reshape(-1, 3)]); shade = (np.concatenate([p, p + 0.5 * m[:, 2] * -1]), np.concatenate([np.broadcast_to(m[:, 2], p.shape), np.broadcast_to(-m[:, 2], p.shape)]), np.zeros((2 * len(p), 2)), np.concatenate([t, t[:, ::-1] + len(p)]), None)
+    m = turned(-155, 34, 0); w, u = np.linspace(-7, 17, 97)[:, None] * [[1.0]] * np.ones((1, 41)), np.linspace(0, 1, 41)[None]
+    w = np.where(np.abs(w) < 3, w ** 3 / 9, w); u = -7.6 + u * (np.interp(w, (-0.62, -0.45, -0.28, 0, 0.5, 0.8), (0.3, 0.95, 1.40, 1.80, 2.05, 2.40)) + 7.6); p = np.stack([u, w, np.full_like(u, -45.0)], -1).reshape(-1, 3) @ m.T; k = np.arange(97 * 41).reshape(97, 41); t = np.concatenate([np.stack([k[:-1, :-1], k[:-1, 1:], k[1:, 1:]], 2).reshape(-1, 3), np.stack([k[:-1, :-1], k[1:, 1:], k[1:, :-1]], 2).reshape(-1, 3)]); shade = (np.concatenate([p, p + 0.5 * m[:, 2] * -1]), np.concatenate([np.broadcast_to(m[:, 2], p.shape), np.broadcast_to(-m[:, 2], p.shape)]), np.zeros((2 * len(p), 2)), np.concatenate([t, t[:, ::-1] + len(p)]), None)
     layers, blocks = crack_beds(at, planes), {}
     for k, d in dict(lead=0.014, foot=0.009, sill=0.009, nub=0.03, slab=0.012, strip=0.014, right=0.012, rib_a=0.012, rib_b=0.012, stop=0.016, tower=0.045, spire=0.02).items():
         if k in beyond: blocks[k] = hewn(far_off, beyond[k], layers[k], 73, d, np.full(far_off.shape, -1, np.float32))
@@ -321,7 +323,7 @@ def crack_shapes():
 def crack_beds(at, planes):
     """Of each block of `crack`: across what its layers lie, how thick they are and how deep the ledges; the lead one's right face is one of them, the walls to the right are cut across theirs."""
     way = lambda p, q: (at(*q) - at(*p)) / np.linalg.norm(at(*q) - at(*p)); across = lambda k, i, t, tilt: np.cross(t, planes[k][i][1]) + tilt * planes[k][i][1]; down = way((1277, 545, 3.04), (1425, 855, 3.60))
-    return dict(lead=((-0.085, 0.349, 0.933), 0.10, 0.014), foot=((-0.085, 0.349, 0.933), 0.10, 0.014), sill=((-0.085, 0.349, 0.933), 0.10, 0.014), slab=((0.1, 1, 0.2), 0.05, 0.005), strip=(across('strip', 1, down, 0.6), 0.07, 0.022), right=(across('right', 1, down, 0.6), 0.13, 0.030), rib_a=(across('right', 1, down, 0.6), 0.06, 0.014), rib_b=(across('right', 1, down, 0.6), 0.06, 0.014), stop=((0.35, 1, 0.2), 0.07, 0.016), tower=((-0.45, 1, 0.3), 0.16, 0.050), spire=((1, 0.5, 0.2), 0.07, 0.020), nub=((0.3, 1, 0), 0.10, 0.020))
+    return dict(lead=((-0.085, 0.349, 0.933), 0.10, 0.014), foot=((-0.085, 0.349, 0.933), 0.10, 0.014), sill=((-0.085, 0.349, 0.933), 0.10, 0.014), slab=((0.1, 1, 0.2), 0.05, 0.005), strip=(across('strip', 1, down, 0.6), 0.07, 0.022), right=(across('right', 1, down, 0.6), 0.13, 0.030), rib_a=(across('right', 1, down, 0.6), 0.06, 0.014), rib_b=(across('right', 1, down, 0.6), 0.06, 0.014), stop=((0.35, 1, 0.2), 0.07, 0.016), tower=((-0.45, 1, 0.3), 0.42, 0.170), spire=((1, 0.5, 0.2), 0.07, 0.020), nub=((0.3, 1, 0), 0.10, 0.020))
 
 
 def crack(materials):

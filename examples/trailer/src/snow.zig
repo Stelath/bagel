@@ -715,7 +715,7 @@ pub fn rockGully(s: *Stage) !void {
         s.environment.ground_albedo = .{ 0.26, 0.33, 0.46 }; // the snow below lies in the shade too and throws back the sky's light alone
         // The reel's camera gives blue its full strength and takes the sky for cyan; the snow gets its blue from the sky alone.
         s.environment.atmosphere.rayleigh_scattering = .{ 5e-6, 20e-6, 48e-6 };
-        s.environment.grade = .{ .power = @splat(1.1), .saturation = 1.2 };
+        s.environment.grade = .{ .power = @splat(1.1), .saturation = 0.95 };
         s.environment.exposure = 12.35; // most of it lies in the shade, and the camera opens as the bright slope leaves its picture
         s.move = struct {
             /// The reel's camera sets itself anew all the while: frames, and stops darker than 72 frames in.
@@ -735,7 +735,7 @@ pub fn rockGully(s: *Stage) !void {
         };
         // Its shape has its materials' own relief: nothing may shift them on it, as their recipes ask for elsewhere.
         const rock = (try s.model("crack")).?;
-        for ([_]bagel.Finish{ .{ .specular = 0.6 }, .{ .specular = 0.6 }, all_snow }, 0..) |f, i| try s.app.setFinish(rock, @intCast(i), f);
+        for ([_]bagel.Finish{ .{ .specular = 0.15 }, .{ .specular = 0.15 }, all_snow }, 0..) |f, i| try s.app.setFinish(rock, @intCast(i), f);
         return;
     }
     if (spot) |there| {
