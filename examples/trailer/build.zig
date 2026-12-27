@@ -98,11 +98,18 @@ pub fn build(b: *std.Build) void {
     for ([_][]const u8{ "module", "capsule", "arm", "socket", "globe" }, [_][]const bagel.MeshSource.MaterialUse{ looks[0..17], looks[10..], ours(b, "materials", &.{ "dull_panel", "white_panel", "red_paint", "thermal_cloth", "soot", "bare_metal" }, 2048), ours(b, "materials", &.{ "grey_panel", "bare_metal", "soot", "dark_metal", "dull_panel" }, 2048), ours(b, "materials", &.{"globe"}, 2048) }) |name, worn|
         meshes.append(b.allocator, .{ .name = name, .source = craft.path(b, b.fmt("{s}.gltf", .{name})), .materials = worn }) catch @panic("OOM");
     // Whoever tools/person makes; without its model he is one of `made/`.
-    const model = b.option([]const u8, "model", "The folder with the head model's files, an absolute path (docs/people.md): the rider at the ramp and the man in the tube are then ours");
-    if (model) |from| for ([_]bagel.MeshSource{
-        someone(b, "rider", .{ .cwd_relative = from }, &on_the_ramp),
-        someone(b, "tuber", .{ .cwd_relative = from }, &in_the_tube),
-    }) |he| meshes.append(b.allocator, he) catch @panic("OOM");
+    const model = b.option([]const u8, "model", "The folder with the head model's files, an absolute path (docs/people.md): the rider at the ramp, the man in the tube and the surfer are then ours");
+    if (model) |from| {
+        for ([_]bagel.MeshSource{
+            someone(b, "rider", .{ .cwd_relative = from }, &on_the_ramp),
+            someone(b, "tuber", .{ .cwd_relative = from }, &in_the_tube),
+        }) |he| meshes.append(b.allocator, he) catch @panic("OOM");
+        for ([_][]const u8{ "surfer", "surfer_arm" }) |name| {
+            var part = bagel.makePerson(b, name, b.path(b.fmt("looks/{s}.zig", .{name})), .{ .cwd_relative = from }, 4096);
+            part.materials = std.mem.concat(b.allocator, bagel.MeshSource.MaterialUse, &.{ part.materials, &.{.{ .material = "trousers", .textures = bagel.makeMaterial(b, b.path("../materials/materials/shell_cloth.zig"), 1024) }} }) catch @panic("OOM");
+            meshes.append(b.allocator, part) catch @panic("OOM");
+        }
+    }
 
     const world = b.createModule(.{ .root_source_file = b.path("tools/world.zig"), .target = b.graph.host, .imports = &.{.{ .name = "world_format", .module = bagel.worldFormatModule(b) }} });
     const made = b.addRunArtifact(b.addExecutable(.{ .name = "world", .root_module = world })).addOutputDirectoryArg("world");

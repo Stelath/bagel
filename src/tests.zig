@@ -29,11 +29,14 @@ test {
     _ = @import("render/plume.zig");
     _ = @import("render/hairs.zig");
     _ = @import("world/life.zig");
+    _ = @import("world/limb.zig");
     _ = @import("render/pack.zig");
     _ = @import("render/lens.zig");
     _ = @import("render/liquid.zig");
     _ = @import("render/weave.zig");
     _ = @import("render/surf.zig");
+    _ = @import("render/breaker.zig");
+    _ = @import("render/plunge.zig");
     _ = @import("render/lod.zig");
     _ = @import("render/lookouts.zig");
     _ = @import("render/steady.zig");

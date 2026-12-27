@@ -369,6 +369,7 @@ pub const Renderer = struct {
     falls: ?falls.Falls = null,
     cascade: ?@import("cascade.zig").Cascade = null,
     surf: ?@import("surf.zig").Surf = null,
+    plunge: ?@import("plunge.zig").Plunge = null,
     /// Marks in the ground, from `drawMarks` on.
     marks: ?marks_layer.Marks = null,
     /// Loose matter in the air and lying about, from `drawGrains` on.
@@ -751,6 +752,7 @@ pub const Renderer = struct {
         if (self.falls) |*f| f.deinit(allocator);
         if (self.cascade) |*c| c.deinit(self.device);
         if (self.surf) |*s| s.deinit(self.device);
+        if (self.plunge) |*p| p.deinit(self.device);
         if (self.grass) |*g| g.deinit(allocator);
     }
 
@@ -1312,6 +1314,10 @@ pub const Renderer = struct {
             self.water.?.live.drawn = false;
             try self.cascade.?.advance(self, frame, c, v.eye, view.ray[2], self.water.?.sea.?.settings.level, self.water.?.sea.?.settings.wind(), environment.seconds, environment.sunDirection(), targets.size, targets.scene, targets.depth, targets.water.?.sea.?);
         } else if (self.cascade) |*c| c.fresh = true;
+        if (cascade == null) if (self.water) |*w| if (w.sea) |*s| if (s.settings.plunge) |wave| {
+            if (self.plunge == null) self.plunge = try .init(d);
+            s.plunge = self.plunge.?.place(wave, s.settings.level, environment.seconds);
+        };
         const wet = if (cascade != null) true else if (self.water) |*w| w.prepare(d, view, environment.seconds) else false;
         if (wet and cascade == null) self.water.?.live.draw(self, frame, self.water.?.indices, self.water.?.args, self.water.?.chunks.len);
         const throws = wet and cascade == null and self.water.?.live.drawn and self.water.?.live.lively and self.water.?.sea != null and self.water.?.sea.?.settings.parcels > 0;
@@ -1488,6 +1494,7 @@ pub const Renderer = struct {
                 }
                 self.label("water");
                 w.draw(frame, t, weather);
+                if (w.sea) |*s| if (s.on and s.settings.plunge != null) try self.plunge.?.draw(self, frame, t.texture, t.sea.?.depth, targets.depth, weather);
                 if (w.sea) |*s| if (s.visible and w.live.drawn and w.live.lively) {
                     self.label("spray");
                     s.drawSpray(frame, t.texture, t.sea.?, weather, w.live.detail.clumps);
@@ -1524,10 +1531,11 @@ pub const Renderer = struct {
             self.taa.wants_motion = blurs or self.between.wanted();
             if (self.taa.wants_motion or self.taa.packaged()) self.label("motion");
             if (self.taa.packaged()) self.label("exposure");
-            const lively: ?*const live.Live = if (self.water) |*w| if (w.live.drawn) &w.live else null else null;
-            const moving: ?Taa.Wind = if (lively != null or cascade != null or self.taa.packaged() or self.taa.wants_motion or self.taa.transform_count != 0 or wind.on(self.taa.last_wind) or windy or (grass != null and wind.on(self.wind_now))) .{ .wind = self.wind_now, .water = if (lively) |l| l.window(self.frame_seconds) else .{ 0, 0, 0, if (cascade != null) -1 else 0 }, .opaque_scene = targets.scene, .resources = .{
+            const rolling: ?gpu.Texture = if (cascade == null) if (self.water) |*w| if (w.sea) |*s| if (s.on and s.settings.plunge != null) self.plunge.?.moves else null else null else null else null;
+            const lively: ?*const live.Live = if (rolling != null) null else if (self.water) |*w| if (w.live.drawn) &w.live else null else null;
+            const moving: ?Taa.Wind = if (lively != null or cascade != null or rolling != null or self.taa.packaged() or self.taa.wants_motion or self.taa.transform_count != 0 or wind.on(self.taa.last_wind) or windy or (grass != null and wind.on(self.wind_now))) .{ .wind = self.wind_now, .water = if (lively) |l| l.window(self.frame_seconds) else .{ 0, 0, 0, if (cascade != null or rolling != null) -1 else 0 }, .opaque_scene = targets.scene, .resources = .{
                 .{ .texture = targets.ids },                                  .{ .buffer = stream.draws },    .{ .buffer = stream.clusters }, .{ .buffer = stream.instances },                        .{ .buffer = stream.materials },
-                .{ .buffer = if (grass) |g| g.blades else stream.instances }, .{ .buffer = stream.vertices }, .{ .buffer = stream.indices },  .{ .buffer = self.taa.transforms orelse stream.draws }, .{ .texture = if (lively) |l| if (throws) self.surf.?.moves else l.flow else if (cascade != null) self.cascade.?.bodies.?[1] else targets.scene },
+                .{ .buffer = if (grass) |g| g.blades else stream.instances }, .{ .buffer = stream.vertices }, .{ .buffer = stream.indices },  .{ .buffer = self.taa.transforms orelse stream.draws }, .{ .texture = if (lively) |l| if (throws) self.surf.?.moves else l.flow else if (cascade != null) self.cascade.?.bodies.?[1] else rolling orelse targets.scene },
             } } else null;
             if (self.sky.planet) |p| self.taa.ball = p.motion;
             tone_group = try self.taa.draw(d, frame, unjittered, scene, depth, environment.exposureScale() * light_unit, self.tone_pipeline, self.tone_buffer, self.meter.adapted, moving, self.frame_seconds);
@@ -1665,6 +1673,7 @@ pub const Renderer = struct {
         // It reads the live water, which may be another now.
         if (self.surf) |*s| s.deinit(self.device);
         self.surf = null;
+        if (self.plunge) |*p| p.forget(d);
         if (self.targets) |t| {
             for ([_]gpu.Texture{ t.depth, t.ids, t.scene }) |texture| d.destroyTexture(texture);
             if (t.water) |w| {

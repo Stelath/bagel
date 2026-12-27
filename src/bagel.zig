@@ -70,6 +70,11 @@ pub const GlassId = @import("render/glass.zig").GlassId;
 pub const Person = struct { mesh: MeshId, rig: baked.rigged.Header, bend: usize };
 pub const Life = @import("world/life.zig").Life;
 pub const Mood = @import("world/life.zig").Mood;
+/// Has an arm of a `Person` point somewhere, in what `App.stand` takes.
+pub const pointArm = @import("world/limb.zig").pointArm;
+pub const Arm = @import("world/limb.zig").Arm;
+/// What the joints of a `Person`'s rig are.
+pub const Bone = baked.rigged.Bone;
 pub const Stance = @import("render/bend.zig").Stance;
 /// What lies on, in and under a material: coat, cloth, skin, glow. A material made from code brings its own; see `App.setFinish`.
 pub const Finish = baked.Finish;
@@ -371,6 +376,14 @@ pub const App = struct {
     pub fn setSea(self: *App, sea: ?WorldSea) !void {
         if (self.renderer.terrain == null) return error.NoWorldDrawn;
         try self.renderer.setSea(self.allocator, self.world.?.ground, sea);
+    }
+
+    /// Where the lip of the sea's plunging wave comes down when the clock is at 0, from now on: for a wave whose breaking runs on faster or
+    /// slower as it goes.
+    pub fn setBreak(self: *App, at: [2]f32) void {
+        if (self.renderer.water) |*w| if (w.sea) |*s| if (s.settings.plunge) |*wave| {
+            wave.at = at;
+        };
     }
 
     /// What stands in the world's water from now on, in place of any before: waves part, pile up and swirl round it. It is

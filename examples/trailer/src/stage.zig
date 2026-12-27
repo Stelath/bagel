@@ -173,6 +173,7 @@ pub const Key = camera.Key;
 
 /// The models there are, by name, and the number of the last shot that asked for each.
 var models: std.StringHashMapUnmanaged(struct { id: ?bagel.MeshId, user: usize }) = .empty;
+var people: std.StringHashMapUnmanaged(?bagel.Person) = .empty;
 /// The plain shapes of the shot, which go with it.
 var plain: [2]std.ArrayList(bagel.MeshId) = @splat(.empty);
 
@@ -242,6 +243,14 @@ pub const Stage = struct {
         if (!known.found_existing) known.value_ptr.id = (if (minimum_px) |px| s.app.addDetailMesh(name, .{ .minimum_px = px }) else s.app.addBakedMesh(name)) catch |e| if (e == error.FileNotFound) null else return e;
         known.value_ptr.user = s.number;
         return known.value_ptr.id;
+    }
+
+    /// Somebody whom the build's `makePerson` made and `App.stand` moves, by no more than `far` metres. Null without him.
+    /// shortcut: he stays once a shot has asked for him, as nothing yet lets go of what bends a mesh; when more than one shot has such.
+    pub fn person(s: *Stage, name: []const u8, far: f32) !?bagel.Person {
+        const known = try people.getOrPut(std.heap.page_allocator, name);
+        if (!known.found_existing) known.value_ptr.* = s.app.addPerson(name, far) catch |e| if (e == error.FileNotFound) null else return e;
+        return known.value_ptr.*;
     }
 
     /// The same, put at `at` or worn there on the body or held before the camera. False without it.

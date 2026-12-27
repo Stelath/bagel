@@ -88,7 +88,7 @@ pub const all = [_]Shot{
     .{ .name = "ramp_leap", .from = 4825, .fov = 115, .bend = 0.5, .build = dirt.rampLeap },
     .{ .name = "ramp_side", .from = 4906, .fov = 75, .bend = 0.25, .build = dirt.rampSide },
     .{ .name = "ramp_flip", .from = 4945, .fov = 145, .bend = 0.77, .build = dirt.rampFlip },
-    .{ .name = "bright_barrel", .from = 5003, .fov = 105, .bend = 0.5, .build = sea.brightBarrel },
+    .{ .name = "bright_barrel", .from = 5003, .fov = 104, .bend = 0, .wide = 1, .build = sea.brightBarrel },
     .{ .name = "high_cockpit", .from = 5071, .fov = 125, .bend = 0.6, .build = air.highCockpit },
     .{ .name = "over_shoulder", .from = 5130, .fov = 115, .bend = 0.5, .build = air.overShoulder },
     .{ .name = "capsule_joint", .from = 5191, .fov = 41.75, .bend = 0.084, .build = craft.capsuleJoint },

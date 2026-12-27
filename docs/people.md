@@ -61,6 +61,12 @@ app.stand(someone, life.advance(&someone.rig, .{ .smile = 0.6, .at = eye_in_thei
 
 [src/world/life.zig](../src/world/life.zig) breathes, blinks, sways and moves the eyes from thing to thing. A `Mood` says how much they smile, squint and pant, how the head is turned, and what they look at. From a third of a smile on the lips part. Skin that a smile presses together reddens and its lines deepen; where it is drawn tight it pales.
 
+An arm can also go where the game sends it, for a hand that trails in the water or holds on. [src/world/limb.zig](../src/world/limb.zig) turns the shoulder, elbow and wrist of a stance before it is stood:
+
+```zig
+bagel.pointArm(&someone.rig, &stance, 0, .{ .upper = to_elbow, .lower = to_wrist, .hand = to_tips, .bends = down, .thumb = ahead });
+```
+
 ## Pose and clothes
 
 ```zig
