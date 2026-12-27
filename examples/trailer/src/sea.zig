@@ -61,7 +61,7 @@ fn barrel(s: *Stage, bright: bool, wave: bagel.WorldSea.Plunge) void {
         .fetch = 600,
         .swell = 0,
         .plunge = wave,
-        .medium = if (bright) .{ .absorption = .{ 1.5, 0.22, 0.2 }, .scattering = .{ 0.08, 0.38, 0.4 } } else .{ .absorption = .{ 1.6, 0.54, 0.32 }, .scattering = .{ 0.02, 0.09, 0.14 } },
+        .medium = if (bright) .{ .absorption = .{ 1.5, 0.19, 0.25 }, .scattering = .{ 0.08, 0.4, 0.38 } } else .{ .absorption = .{ 1.6, 0.54, 0.32 }, .scattering = .{ 0.02, 0.09, 0.14 } },
     };
     s.move = struct {
         fn move(st: *Stage, t: f32) !void {
@@ -114,8 +114,8 @@ pub fn brightBarrel(s: *Stage) !void {
         .{ .frame = 63, .at = .{ -1.2, 1, 3.3 }, .yaw = -1.4, .pitch = -18.1, .roll = -5 },
     });
     barrel(s, true, wave);
-    s.environment.grade = .{ .white = .{ 0.94, 0.98, 1.1 }, .slope = @splat(1.2), .power = @splat(1.8), .saturation = 1.1 };
-    try board(s, .{ -0.02, -0.17, -1.2 }, .{ 0.75, 0.85, 0.82 });
+    s.environment.grade = .{ .white = .{ 0.95, 1, 1.05 }, .slope = @splat(1.2), .power = @splat(1.8), .saturation = 1.1 };
+    try board(s, .{ -0.02, -0.17, -1.2 }, .{ 0.2, 0.34, 0.32 });
 }
 
 const low_sun: bagel.Weather = .{ .cloud_cover = 0.12, .cloud_depth = 6, .cloud_height = 900, .cloud_size = 0.4, .cirrus = 0.3 };

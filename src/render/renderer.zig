@@ -1354,7 +1354,7 @@ pub const Renderer = struct {
                 }
                 self.label("water");
                 w.draw(frame, t, weather);
-                if (w.sea) |*s| if (s.on and s.settings.plunge != null) try self.plunge.?.draw(self, frame, t.texture, t.sea.?.depth, targets.scene, targets.depth, weather);
+                if (w.sea) |*s| if (s.on and s.settings.plunge != null) try self.plunge.?.draw(self, frame, t.texture, t.sea.?.depth, targets.depth, weather);
                 if (w.sea) |*s| if (s.visible and w.live.drawn and w.live.lively) {
                     self.label("spray");
                     s.drawSpray(frame, t.texture, t.sea.?, weather, w.live.detail.clumps);

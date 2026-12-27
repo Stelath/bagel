@@ -22,10 +22,16 @@ struct Plunge {
 /// The way along its crest to where it has yet to break, along x and z.
 float2 crestWay(Plunge w) { return float2(w.way.y, -w.way.x); }
 
+/// By how many ages the wave is ahead at `y` units along its crest: no crest is as high all along. Its wall hardly changes from
+/// one age to the next, its lip falls, so that hangs uneven.
+float ahead(float y) {
+    return 1.5 * sin(1.9 * y) + 1.1 * sin(4.7 * y + 2 * sin(1.3 * y)) + 0.7 * sin(11.3 * y + 3 * sin(2.9 * y)) + 0.4 * sin(29 * y + 4 * sin(5.1 * y));
+}
+
 /// `p` in the wave: units along and up, and its age there.
 float3 inWave(Plunge w, float3 p) {
     float2 to = p.xz - w.at.xz;
-    return float3(dot(to, w.way.xy) / w.at.w + TOUCH, (p.y - w.at.y) / w.at.w, w.way.w - dot(to, crestWay(w)) * w.way.z);
+    return float3(dot(to, w.way.xy) / w.at.w + TOUCH, (p.y - w.at.y) / w.at.w, w.way.w - dot(to, crestWay(w)) * w.way.z + ahead(dot(p.xz, crestWay(w)) / w.at.w));
 }
 
 /// The same of a way, a metre of it.
