@@ -12,7 +12,7 @@ pub const materials = .{
 };
 
 pub fn make(p: *plant.Plant) !void {
-    const trunk = try p.grow(.{ .at = .{ 0, -0.3, 0 }, .long = 20.5, .thick = .{ 0.25, 0.012 }, .wander = 0.03, .pull = .{ 0, 0.5, 0 }, .steps = 16, .foot = .{ .reach = 0.6, .high = 0.4 } });
+    const trunk = try p.grow(.{ .at = .{ 0, -0.3, 0 }, .long = 20.5, .thick = .{ 0.25, 0.012 }, .wander = 0.03, .pull = .{ 0, 0.5, 0 }, .steps = 16, .foot = .{ .reach = 0.6, .high = 0.8 } });
     try p.wood("bark", trunk);
     for (try p.along(trunk, .{ .count = 32, .from = 0.09, .to = 0.985, .each = 7, .turn = 0.45 })) |b|
         try fan(p, b, 0.3 + 3.9 * (1 - b.t) * p.between(0.88, 1.05));

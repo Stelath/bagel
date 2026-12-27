@@ -97,10 +97,10 @@ void ms_opaque(
         s_prim_count = 0;
 #ifdef WIND
         float4 r = materials[materialIndex(cl)].wind;
-        bool moves = any(r > 0) && windStrength(view.wind, inst.position) > 0;
+        bool moves = any(r > 0) && view.wind.field.y > 0;
         s_moves = moves ? 1 : 0;
         s_resp = r;
-        if (moves) s_wind = windAt(view.wind, inst.position);
+        if (moves) s_wind = windAt(view.wind, inst.position, r.x);
 #endif
     }
     GroupMemoryBarrierWithGroupSync();
@@ -183,10 +183,10 @@ void ms_alpha(
         s_prim_count = 0;
 #ifdef WIND
         float4 r = materials[mat].wind;
-        bool moves = any(r > 0) && windStrength(view.wind, inst.position) > 0;
+        bool moves = any(r > 0) && view.wind.field.y > 0;
         s_moves = moves ? 1 : 0;
         s_resp = r;
-        if (moves) s_wind = windAt(view.wind, inst.position);
+        if (moves) s_wind = windAt(view.wind, inst.position, r.x);
 #endif
     }
     GroupMemoryBarrierWithGroupSync();

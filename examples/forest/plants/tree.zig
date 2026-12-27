@@ -19,7 +19,7 @@ pub fn dressed(comptime of: plant.V) struct { bark: type, leaf: type } {
 }
 
 pub fn make(p: *plant.Plant) !void {
-    _ = try grown(p, .{ .high = 12, .wide = 8.5, .clear = 2.7, .leafy = 2.0, .trunk = 0.24, .leader = 0.4, .limbs = 6, .mass = 1.4, .apart = 0.7, .branch = 0.8 });
+    _ = try grown(p, .{ .high = 12, .wide = 8.5, .clear = 2.7, .leafy = 2.0, .trunk = 0.24, .leader = 0.4, .limbs = 6, .mass = 1.4, .apart = 0.7, .branch = 0.8, .form = .open });
 }
 
 pub fn grown(p: *plant.Plant, crown: plant.Crown) !plant.Tree {

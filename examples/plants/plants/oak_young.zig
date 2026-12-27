@@ -9,5 +9,5 @@ pub const materials = .{
 };
 
 pub fn make(p: *plant.Plant) !void {
-    try oak.grown(p, .{ .high = 5, .wide = 3.2, .clear = 1, .leafy = 0.9, .trunk = 0.065, .leader = 0.55, .limbs = 8, .spread = .{ 0.95, 0.35 }, .mass = 0.6, .gap = 1, .apart = 0.36, .branch = 0.55, .foot = .{ .reach = 0.6, .high = 0.15 } }, 8);
+    try oak.grown(p, .{ .high = 5, .wide = 3.2, .clear = 1, .leafy = 0.9, .trunk = 0.065, .leader = 0.55, .limbs = 8, .spread = .{ 0.95, 0.35 }, .mass = 0.6, .gap = 1, .apart = 0.36, .branch = 0.55, .foot = .{ .reach = 0.6 } }, 8);
 }

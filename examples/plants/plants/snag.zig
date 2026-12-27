@@ -12,7 +12,7 @@ pub fn make(p: *plant.Plant) !void {
     const high = 6.2 * std.math.pow(f32, 0.33, p.age);
     const r = 0.17;
     const tip = r * (1 - 0.055 * high);
-    var trunk = try p.grow(.{ .at = .{ 0, -0.25, 0 }, .way = plant.up + p.stray(0.05), .long = high + 0.25, .thick = .{ r, tip }, .wander = 0.08, .pull = .{ 0, 0, 0 }, .steps = 8, .gnarl = 0.08, .foot = .{ .reach = 1.3, .high = 0.35 } });
+    var trunk = try p.grow(.{ .at = .{ 0, -0.25, 0 }, .way = plant.up + p.stray(0.05), .long = high + 0.25, .thick = .{ r, tip }, .wander = 0.08, .pull = .{ 0, 0, 0 }, .steps = 8, .gnarl = 0.08, .foot = .{} });
     trunk.open = true;
     try p.wood("bark", trunk);
     try broken.end(p, trunk, 1, p.between(3, 6) * r);

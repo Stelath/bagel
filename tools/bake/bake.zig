@@ -41,7 +41,7 @@ pub const Input = struct {
     parts: []const Part = &.{},
     places: []const baked.Place = &.{},
     /// What each of `vertices` turns about in the wind; none if empty.
-    /// shortcut: a mesh cut to `triangle_budget` loses them and is guessed at; carry them through `simplify` once one needs both.
+    /// shortcut: a mesh of parts that is cut to `triangle_budget` loses them and is guessed at; move them with their places in `unfolded` once one needs both.
     joints: []const baked.Joints = &.{},
     /// Textures wider or taller than this are halved with the mip chain's filter until they fit.
     max_texture_size: u32 = default_max_texture_size,
@@ -171,7 +171,7 @@ pub fn bake(gpa: std.mem.Allocator, given: Input) !Result {
         input.vertices = budget.?.vertices;
         input.indices = budget.?.indices;
         input.triangle_materials = budget.?.triangle_materials;
-        input.joints = &.{};
+        input.joints = budget.?.joints;
     };
     // As it is seen: what areas, bounds and voxels are measured on.
     var whole = try unfolded(arena.allocator(), input);
@@ -836,18 +836,20 @@ const Simplified = struct {
     vertices: []baked.Vertex,
     indices: []u32,
     triangle_materials: []u32,
+    joints: []baked.Joints,
     budget: Budget,
 
     fn deinit(s: Simplified, gpa: std.mem.Allocator) void {
         gpa.free(s.vertices);
         gpa.free(s.indices);
         gpa.free(s.triangle_materials);
+        gpa.free(s.joints);
     }
 };
 
-/// `input` simplified to about `limit` triangles, each material to its share by triangle count, as one of the
-/// hierarchy's own steps would: the same settings, attribute weights, seam locks and protection, and border
-/// dilation for the materials that get it. Vertices no triangle uses any more are dropped.
+/// `input` simplified to about `limit` triangles, wood before leaves, as one of the hierarchy's own steps would: the same
+/// settings, attribute weights, seam locks and protection, and border dilation for the materials that get it. Vertices no
+/// triangle uses any more are dropped.
 fn simplify(gpa: std.mem.Allocator, input: Input, config: meshopt.Config, limit: usize) !Simplified {
     const triangles = input.indices.len / 3;
     const work = try gpa.dupe(baked.Vertex, input.vertices);
@@ -862,13 +864,19 @@ fn simplify(gpa: std.mem.Allocator, input: Input, config: meshopt.Config, limit:
     defer subset.deinit(gpa);
     var budget: Budget = .{ .@"error" = 0, .leaf_area = null };
     var leaf_area: [2]f64 = .{ 0, 0 };
+    // Wood loses most of its triangles before it shows, and leaves only grow larger for those they lose: so wood makes
+    // room for them, down to a quarter of the limit.
+    var leaves: usize = 0;
+    for (0..triangles) |t| leaves += @intFromBool(dilates(input.materials[materialOf(input, t)]));
+    const for_leaves = @min(leaves, limit - @min(triangles - leaves, limit / 4));
     for (input.materials, 0..) |material, m| {
         try materialTriangles(gpa, input, m, &subset);
         if (subset.items.len == 0) continue;
         var c = config;
         c.simplify_dilate_borders = dilates(material);
         const weights = attributeWeights(input.vertices, subset.items);
-        const target = @max(1, limit * (subset.items.len / 3) / triangles) * 3;
+        const share = if (dilates(material)) for_leaves * (subset.items.len / 3) / leaves else (limit - for_leaves) * (subset.items.len / 3) / (triangles - leaves);
+        const target = @max(1, share) * 3;
         const start = indices.items.len;
         try indices.resize(gpa, start + subset.items.len);
         var err: f32 = 0;
@@ -888,10 +896,13 @@ fn simplify(gpa: std.mem.Allocator, input: Input, config: meshopt.Config, limit:
     @memset(remap, std.math.maxInt(u32));
     var vertices: std.ArrayList(baked.Vertex) = .empty;
     defer vertices.deinit(gpa);
+    var joints: std.ArrayList(baked.Joints) = .empty;
+    defer joints.deinit(gpa);
     for (indices.items) |*i| {
         if (remap[i.*] == std.math.maxInt(u32)) {
             remap[i.*] = @intCast(vertices.items.len);
             try vertices.append(gpa, work[i.*]);
+            if (input.joints.len > 0) try joints.append(gpa, input.joints[i.*]);
         }
         i.* = remap[i.*];
     }
@@ -899,7 +910,9 @@ fn simplify(gpa: std.mem.Allocator, input: Input, config: meshopt.Config, limit:
     errdefer gpa.free(kept);
     const kept_indices = try indices.toOwnedSlice(gpa);
     errdefer gpa.free(kept_indices);
-    return .{ .vertices = kept, .indices = kept_indices, .triangle_materials = try materials.toOwnedSlice(gpa), .budget = budget };
+    const kept_materials = try materials.toOwnedSlice(gpa);
+    errdefer gpa.free(kept_materials);
+    return .{ .vertices = kept, .indices = kept_indices, .triangle_materials = kept_materials, .joints = try joints.toOwnedSlice(gpa), .budget = budget };
 }
 
 /// The area of `indices`' triangles, and how much of it `m`'s alpha test keeps: all of it without one. Each
@@ -1698,7 +1711,7 @@ fn leavesAndTorus(gpa: std.mem.Allocator, leaves: usize) !LeavesAndTorus {
     return .{ .vertices = vertices.items, .indices = indices.items, .materials = materials.items, .leaf_triangles = leaf_triangles };
 }
 
-test "a triangle budget simplifies each material to its share, and leaves keep their area" {
+test "a triangle budget is taken from wood before leaves, and leaves keep their area" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const gpa = arena.allocator();
@@ -1707,11 +1720,14 @@ test "a triangle budget simplifies each material to its share, and leaves keep t
     const indices = mesh_in.indices;
     const leaf_triangles = mesh_in.leaf_triangles;
     const triangles = indices.len / 3;
+    const joints = try gpa.alloc(baked.Joints, vertices.len);
+    for (joints, 0..) |*j, i| j.* = .{ .twig = @intCast(i) };
     var input: Input = .{
         .vertices = vertices,
         .indices = indices,
         .triangle_materials = mesh_in.materials,
         .materials = &.{ .{ .two_sided = 1, .alpha_cutoff = 0.5 }, .{} },
+        .joints = joints,
         .triangle_budget = triangles / 4,
     };
     const area_before = surfaceArea(vertices, indices[0 .. leaf_triangles * 3]);
@@ -1731,8 +1747,12 @@ test "a triangle budget simplifies each material to its share, and leaves keep t
         };
         try testing.expectEqual(result.triangles, finest[0] + finest[1]);
         try testing.expect(result.triangles <= triangles / 4);
-        try testing.expect(finest[0] * 4 > leaf_triangles * 9 / 10 and finest[0] * 4 <= leaf_triangles);
-        try testing.expect(finest[1] * 4 > (triangles - leaf_triangles) * 9 / 10);
+        const leaves = if (dilates(leaf)) @min(leaf_triangles, triangles / 4 - triangles / 16) else leaf_triangles / 4;
+        try testing.expect(finest[0] > leaves * 9 / 10 and finest[0] <= leaves);
+        try testing.expect(finest[1] > (triangles / 4 - leaves) * 9 / 10);
+        // Each still turns about what it did.
+        try testing.expectEqual(mesh.vertices.len, mesh.joints.len);
+        if (!dilates(leaf)) for (mesh.vertices, mesh.joints) |v, j| try testing.expectEqual(vertices[j.twig].position, v.position);
         k.* = finest_leaf_area / area_before;
         if (dilates(leaf)) try testing.expectApproxEqAbs(result.budget.?.leaf_area.?, @as(f32, @floatCast(k.*)), 1e-4) else try testing.expect(result.budget.?.leaf_area == null);
     }

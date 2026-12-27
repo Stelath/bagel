@@ -58,10 +58,15 @@ pub const Axis = struct {
     /// A trunk's foot, spread over the ground on ridges that go down into its roots.
     pub const Foot = struct {
         roots: f32 = 6,
-        /// How much further out than the trunk the ridges reach at the ground, in its radii.
-        reach: f32 = 1.3,
-        /// Metres up by which most of it is gone.
-        high: f32 = 0.45,
+        /// How much further out than the trunk the ridges reach at the ground, in its radii. No two trees have as much of it.
+        reach: f32 = 0.9,
+        /// How far up most of it is gone, in the trunk's widths.
+        high: f32 = 0.7,
+
+        /// `y` metres up `a`, 1 where most of it is gone; it goes no further down than a little under the ground.
+        fn up(f: Foot, a: Axis, y: f32) f32 {
+            return @max(y / (2 * a.radii[0] * f.high), -0.4);
+        }
     };
 
     /// The place `t`, 0 at the foot to 1 at the tip, on a smooth curve through the points.
@@ -108,14 +113,19 @@ pub const Axis = struct {
             r *= 1 + a.gnarl * (0.5 * @sin(1.1 * q[0] + 0.5 * q[1] + 0.8 * @sin(0.9 * q[2])) + 0.5 * @sin(1.3 * q[2] - 0.6 * q[1] + 0.7 * @sin(1.2 * q[0])) + 0.35 * @sin(2.3 * q[0] - 1.9 * q[2] + 0.35 * q[1]));
         }
         if (a.foot) |f| {
-            const y = @max(p[1], -0.4 * f.high);
+            const y = f.up(a, p[1]);
             const round = std.math.atan2(n[2], n[0]);
-            // No two ridges alike: their angles are pulled about, and each has its own reach.
-            const wave = f.roots * (round + 0.35 * @sin(round + a.phase[0]) + 0.16 * @sin(2 * round + a.phase[1])) + 0.5 * p[1] / f.high;
-            const ridge = std.math.pow(f32, 0.5 + 0.5 * @cos(wave), 1.6) * (0.75 + 0.35 * @sin(round * 2 + a.phase[2]));
-            r += a.radii[0] * f.reach * (0.22 * @exp(-1.2 * y / f.high) + 0.78 * ridge * @exp(-2.4 * y / f.high));
+            // No two ridges alike: their angles are pulled about, and one or two on a side lead.
+            const wave = f.roots * (round + 0.35 * @sin(round + a.phase[0]) + 0.16 * @sin(2 * round + a.phase[1])) + 0.5 * y;
+            const ridge = std.math.pow(f32, 0.5 + 0.5 * @cos(wave), 1.6) * @max(0.5 + 0.45 * @sin(round + a.phase[2]) + 0.3 * @sin(2 * round + a.phase[0]), 0);
+            r += a.radii[0] * f.reach * (1 + 0.3 * @sin(2.3 * a.phase[1])) * (0.22 * @exp(-1.2 * y) + 0.78 * ridge * @exp(-2.4 * y));
         }
         return r;
+    }
+
+    /// Where on the tile its bark begins: no two limbs of a plant show the same of it at the foot.
+    fn start(a: Axis) [2]f32 {
+        return .{ a.phase[0] - @floor(a.phase[0]), a.phase[1] - @floor(a.phase[1]) };
     }
 
     /// Metres from `q` to its side, less than 0 inside, the way out there, and where on it that is.
@@ -426,7 +436,7 @@ pub const Plant = struct {
 
         var sides = sidesFor(a, 0, rough, skin);
         var t: f32 = 0;
-        var v: f32 = 0;
+        var v = a.start()[1];
         var frame = level(a.way(0));
         var rim: Ring = undefined;
         var rings: std.ArrayList(Clad.Lay) = .empty;
@@ -462,7 +472,7 @@ pub const Plant = struct {
         try p.clad.append(p.gpa, .{ .name = name, .axis = a, .repeats = repeats, .twice = twice, .rough = rough, .rings = rings.items });
         if (a.open) return;
         // Its tip.
-        const tip = try p.mesh.vertex(a.at(1) + a.way(1) * splat(1.5 * a.thick(1)), a.way(1), .{ 0.5 * repeats, v });
+        const tip = try p.mesh.vertex(a.at(1) + a.way(1) * splat(1.5 * a.thick(1)), a.way(1), .{ a.start()[0] + 0.5 * repeats, v });
         for (0..sides) |k| try p.mesh.triangle(name, .{ rim.first + @as(u32, @intCast(k)), rim.first + @as(u32, @intCast(k + 1)), tip });
     }
 
@@ -493,7 +503,7 @@ pub const Plant = struct {
             const turns = std.math.atan2(dot(out, cross(way, right)), dot(out, right)) / std.math.tau;
             const round = turns - @round(turns - beside);
             const x = round - @floor(round);
-            const where = [2]f32{ c.repeats * if (c.twice) 1 - @abs(1 - 2 * x) else round, lerp(lo.v, hi.v, f) };
+            const where = [2]f32{ c.axis.start()[0] + c.repeats * if (c.twice) 1 - @abs(1 - 2 * x) else round, lerp(lo.v, hi.v, f) };
             const r = c.axis.reach(t, out);
             const bump = if (c.rough) relief(skin, where, tileScale(c.axis.thick(t), c.repeats, c.twice, skin)) * smooth(1.1 * skin.cell, 2.8 * skin.cell, r) else 0;
             return .{ .at = q - out * splat(gap - bump), .out = out, .round = round, .uv = where };
@@ -597,7 +607,7 @@ pub const Plant = struct {
     }
 
     fn sidesFor(a: Axis, t: f32, rough: bool, skin: Skin) u32 {
-        const r = a.thick(t) * if (a.foot) |f| 1 + 0.5 * f.reach * @exp(-1.5 * a.at(t)[1] / f.high) else 1;
+        const r = a.thick(t) * if (a.foot) |f| 1 + 0.5 * f.reach * @exp(-1.5 * f.up(a, a.at(t)[1])) else 1;
         const smoothly = std.math.pi / std.math.acos(1 - @min((0.0007 + 0.02 * r) / r, 0.5));
         const wanted: u32 = @intFromFloat(@ceil(if (rough and r > 2 * skin.cell) @max(std.math.tau * r / cellAt(a, t, skin), smoothly) else smoothly));
         // Even as far as it is likely to be halved.
@@ -609,9 +619,9 @@ pub const Plant = struct {
         return right * splat(@cos(angle)) + cross(way, right) * splat(@sin(angle));
     }
 
-    fn uv(k: usize, sides: u32, repeats: f32, twice: bool, v: f32) [2]f32 {
+    fn uv(a: Axis, k: usize, sides: u32, repeats: f32, twice: bool, v: f32) [2]f32 {
         const u = @as(f32, @floatFromInt(k)) / @as(f32, @floatFromInt(sides));
-        return .{ repeats * if (twice) 1 - @abs(1 - 2 * u) else u, v };
+        return .{ a.start()[0] + repeats * if (twice) 1 - @abs(1 - 2 * u) else u, v };
     }
 
     fn relief(skin: Skin, at: [2]f32, shrunk: f32) f32 {
@@ -627,7 +637,7 @@ pub const Plant = struct {
         const first: u32 = @intCast(p.mesh.positions.items.len);
         for (0..sides + 1) |k| {
             const n = side(k, sides, right, way);
-            const where = uv(k, sides, repeats, twice, v);
+            const where = uv(a, k, sides, repeats, twice, v);
             const r = a.reach(t, n);
             const e = 0.12;
             const across = cross(way, n);
@@ -705,14 +715,14 @@ pub const Plant = struct {
                 const n_to = side(k, sides, to_right, to_way);
                 const top = to + n_to * splat(a.reach(end, n_to));
                 const at = foot * splat((1 - f) * (1 - f)) + corner * splat(2 * f * (1 - f)) + top * splat(f * f);
-                const where = uv(k, sides, repeats, twice, -(f * end * run) / (shrunk * skin.size[1]));
+                const where = uv(a, k, sides, repeats, twice, a.start()[1] - f * end * run / (shrunk * skin.size[1]));
                 _ = try p.mesh.vertex(at, foot_facing * splat(1 - smooth(0, 1, f)) + n_to * splat(smooth(0, 1, f)), where);
             }
             const new: Ring = .{ .first = first, .sides = sides };
             if (j > 0) try p.stitch(name, rim, new);
             rim = new;
         }
-        return .{ rim, end, -(end * run) / (shrunk * skin.size[1]) };
+        return .{ rim, end, a.start()[1] - end * run / (shrunk * skin.size[1]) };
     }
 };
 
@@ -729,6 +739,7 @@ fn turned(right: V, way: V) V {
 test {
     _ = leaves;
     _ = joints;
+    _ = crowns;
 }
 
 const Sapling = struct {
@@ -872,4 +883,34 @@ test "what grows over a stone stands on it, apart, and where it faces up" {
         try std.testing.expect(a.way[1] >= 0.5 and @abs(dot(a.way, a.out)) < 1e-4);
         for (places[0..i]) |b| try std.testing.expect(length(a.at - b.at) >= 0.05);
     }
+}
+
+test "a trunk's foot is half as wide again as the trunk, thick or thin, and one side of it leads" {
+    var random: std.Random.DefaultPrng = .init(1);
+    var p: Plant = .{ .gpa = std.testing.allocator, .random = random.random(), .mesh = .{ .gpa = std.testing.allocator } };
+    var mean: [2]f32 = @splat(0);
+    var uneven: f32 = 0;
+    for (0..40) |k| {
+        const r: f32 = if (k % 2 == 0) 0.4 else 0.05;
+        var points = [_]V{ @splat(0), .{ 0, 8, 0 } };
+        var radii: [2]f32 = @splat(r);
+        const a: Axis = .{ .points = &points, .radii = &radii, .foot = .{}, .phase = p.stray(3) };
+        for (&mean, [2]f32{ 0, 2 * r }, 0..) |*m, y, high| {
+            // Its two sides as one sees them from somewhere.
+            var side: [2]f32 = @splat(0);
+            for (0..256) |i| {
+                const n = Plant.side(i, 256, .{ 1, 0, 0 }, up);
+                const out = n[0] * a.reach(y / 8, n) / r;
+                side[0] = @max(side[0], out);
+                side[1] = @max(side[1], -out);
+            }
+            const wide = 0.5 * (side[0] + side[1]);
+            try std.testing.expect(wide > 1 and wide < if (high == 0) @as(f32, 2.1) else 1.1);
+            m.* += wide / 40;
+            if (high == 0) uneven += @abs(side[0] - side[1]) / 40;
+        }
+    }
+    // Photographs of eight trunks: 1.2 to 1.7, 1.5 in the middle, and 1.01 to 1.05 one width up.
+    try std.testing.expectApproxEqAbs(1.5, mean[0], 0.1);
+    try std.testing.expect(mean[1] < 1.06 and uneven > 0.15);
 }

@@ -20,5 +20,5 @@ const leaf = turned: {
 pub const materials = .{ .bark = oak.bark, .leaf = plant.Leaf(leaf) };
 
 pub fn make(p: *plant.Plant) !void {
-    try oak.grown(p, .{ .high = 10, .wide = 10, .clear = 2, .leafy = 1.8, .trunk = 0.34, .mass = 1.2, .gap = 1.15, .apart = 0.5 }, 6);
+    try oak.grown(p, .{ .high = 10, .wide = 10, .clear = 2, .leafy = 1.8, .trunk = 0.34, .mass = 1.2, .gap = 1.15, .apart = 0.5, .form = .open }, 6);
 }

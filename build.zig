@@ -173,7 +173,7 @@ pub fn build(b: *std.Build) void {
         tests.addAnonymousImport(b.fmt("reflection/{s}/{s}", .{ name, shader_formats.get(gpu)[0] }), .{ .root_source_file = json });
     };
     // Those whose constants src/ repeats: `shared.expectMirrored`.
-    for ([_][]const u8{ "shared.slang", "gibuild.slang", "cones.slang", "rooms.slang", "lookouts.slang", "panes.slang", "shadow.slang", "regions.slang", "air.slang", "sky.slang", "terrain.slang", "grassgen.slang", "grain.slang", "flow.slang", "plume.slang", "surf.slang", "plunge.slang", "pack.slang", "bakedlight.slang", "cascade.slang", "voxel_mesh.metal", "visibility_mesh.metal" }) |name|
+    for ([_][]const u8{ "shared.slang", "gibuild.slang", "cones.slang", "rooms.slang", "lookouts.slang", "panes.slang", "shadow.slang", "regions.slang", "air.slang", "sky.slang", "terrain.slang", "grassgen.slang", "grain.slang", "flow.slang", "plume.slang", "surf.slang", "plunge.slang", "pack.slang", "bakedlight.slang", "cascade.slang", "voxel_mesh.metal", "visibility_mesh.metal", "wind.metal" }) |name|
         tests.addAnonymousImport(name, .{ .root_source_file = b.path(b.fmt("shaders/{s}", .{name})) });
     // The baked-mesh tests in src/ call the bake library; the bake tool has tests of its own.
     const bake = b.createModule(.{ .root_source_file = b.path("tools/bake/bake.zig"), .target = b.graph.host, .imports = &.{.{ .name = "baked", .module = baked }} });
@@ -852,11 +852,12 @@ fn addShaders(b: *std.Build, engine: *std.Build.Dependency, bagel: *std.Build.Mo
     };
     switch (gpu) {
         .metal => {
-            addShader(b, bagel, loose, "visibility_mesh", engine.path("shaders/visibility_mesh.metal"));
+            // Metal has no include path here: what both know of the wind goes before each.
             const wf = b.addWriteFiles();
-            const vis_wind = wf.add("visibility_mesh_wind.metal", "#define WIND 1\n" ++ @embedFile("shaders/visibility_mesh.metal"));
-            addShader(b, bagel, loose, "visibility_mesh_wind", vis_wind);
-            addShader(b, bagel, loose, "voxel_mesh", engine.path("shaders/voxel_mesh.metal"));
+            const visibility = @embedFile("shaders/wind.metal") ++ @embedFile("shaders/visibility_mesh.metal");
+            addShader(b, bagel, loose, "visibility_mesh", wf.add("visibility_mesh.metal", visibility));
+            addShader(b, bagel, loose, "visibility_mesh_wind", wf.add("visibility_mesh_wind.metal", "#define WIND 1\n" ++ visibility));
+            addShader(b, bagel, loose, "voxel_mesh", wf.add("voxel_mesh.metal", @embedFile("shaders/wind.metal") ++ @embedFile("shaders/voxel_mesh.metal")));
         },
         .vulkan => {
             _, const vm = slangCompile(b, engine.builder, "visibility_mesh", gpu, null, chosen) orelse return;

@@ -90,11 +90,11 @@ pub const View = extern struct {
 
 /// The wind as shaders/shared.slang's `windAt` and `windOffset` take it (src/render/wind.zig): all zero for none.
 pub const Wind = extern struct {
-    /// xz the unit direction it blows towards, y the strength (1 at 10 m/s), w 1 / the fade's band in metres.
+    /// xz the unit direction it blows towards, y the strength (1 at 10 m/s).
     field: [4]f32 = @splat(0),
     /// xy the gust field's scroll in metres, wrapped by its tile; z how far into its clock's round, 0 to 1.
     drift: [4]f32 = @splat(0),
-    /// xyz where the fade is measured from, w the distance past which nothing moves.
+    /// xyz the eye, w how many pixels a metre spans a metre from it.
     eye: [4]f32 = @splat(0),
 };
 
@@ -191,7 +191,7 @@ pub fn writeFinish(m: baked.Material, to: *Material, unit: f32) void {
     to.vary = .{ f.vary, f.skin_depth, if (f.hair > 0) 2 else @floatFromInt(@intFromBool(sheet)), 1 - f.specular };
 }
 
-/// One voxel level of one baked mesh, with what its splats need of the mesh: three words of the voxel buffer.
+/// One voxel level of one baked mesh, with what its splats need of the mesh: four words of the voxel buffer.
 pub const FarLevel = extern struct {
     /// xyz the mesh-space corner of voxel (0, 0, 0), w the voxel's side.
     origin: [4]f32,
@@ -201,13 +201,14 @@ pub const FarLevel = extern struct {
     count: u32,
     size: f32,
     switch_px: f32,
+    wind: [4]f32,
 };
 
 /// shaders/shared.slang's FAR_SLOTS: voxel draws per pass, two per far level.
 pub const far_slots = 512;
 /// shaders/shared.slang's FAR_HEADER and FAR_RECORDS.
 pub const far_header = 4 * far_slots;
-pub const far_records = 3 * (far_slots / 2);
+pub const far_records = 4 * (far_slots / 2);
 /// shaders/shared.slang's CLUSTER_MASK: `Pair.cluster` holds its instance's dither above it.
 pub const cluster_mask = (1 << 28) - 1;
 
@@ -622,7 +623,7 @@ test "shaders repeat these constants" {
     try expectMirrored("sky.slang", .{ .{ "MAX_LAMPS", max_lamps }, .{ "MAX_DUST", max_dust } });
     // The mesh shaders written by hand for Metal.
     try expectMirrored("voxel_mesh.metal", .{.{ "FAR_SLOTS", far_slots }});
-    inline for (.{ .{ "voxel_mesh.metal", &.{"VOXEL_BASE"} }, .{ "visibility_mesh.metal", &.{ "CLUSTER_MASK", "PI", "GUST_CELL", "GUST_PERIOD", "BEND", "GUST_HEIGHT", "BRANCH", "BRANCH_REACH", "FLUTTER", "TWIG" } } }) |mesh| inline for (mesh[1]) |name| {
+    inline for (.{ .{ "voxel_mesh.metal", &.{"VOXEL_BASE"} }, .{ "visibility_mesh.metal", &.{"CLUSTER_MASK"} }, .{ "wind.metal", &.{ "PI", "GUST_CELL", "GUST_PERIOD", "BEND", "GUST_HEIGHT", "BRANCH", "BRANCH_REACH", "FLUTTER", "TWIG", "UNREST", "BOUGH_UNREST", "LIMB_SWAY", "LIMB_USUAL", "BOB_MOST", "LIMP" } } }) |mesh| inline for (mesh[1]) |name| {
         try std.testing.expectEqual(try number(try written(@embedFile("shared.slang"), name)), try number(try written(@embedFile(mesh[0]), name)));
     };
 }
