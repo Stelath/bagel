@@ -1063,6 +1063,7 @@ pub const Renderer = struct {
         var live_detail = self.live_detail;
         if (self.water) |w| if (w.sea) |s| if (s.settings.parcels > 0) {
             live_detail.flecks *= 4;
+            live_detail.throws = true;
         };
         if (self.water) |*w| if (!std.meta.eql(w.live.detail, live_detail)) {
             const t = &self.terrain.?;
