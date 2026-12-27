@@ -193,7 +193,7 @@ float3 ridges(float3 behind, float3 dir) {
 /// The haze and the weather's fog before `world_position`, at `uv` across the view: in rgb the light they add on the way
 /// to the camera, in a the share of what is behind that gets through. The haze volume's layers there are blended by hand
 /// by distance, fading to nothing at the eye. `shade` and `open` are `fogAlong`'s.
-float4 hazeUpTo(float3 world_position, float2 uv, float shade = 0, float open = 1) {
+float4 hazeUpTo(float3 world_position, float2 uv, float shade = 0, float3 open = 1) {
     // Layer k holds the haze over HAZE_KM ((k + 1) / HAZE_LAYERS)^2 km, so s is k + 1 there.
     float3 to = world_position - sky.eye.xyz;
     float d = length(to);
@@ -244,10 +244,24 @@ float3 underCloud(float3 inscattered, float transmittance) {
     return inscattered * sky.cloud.w + (1 - transmittance) * (1 - sky.cloud.w) * sky.even.rgb;
 }
 
+/// A share in each colour as two numbers of half precision, for shaders/mist.slang to hand to shaders/haze.slang: green's, and in one
+/// whole number how many times as much red and blue have, in steps of an eighth and a tenth of a stop that `turn`, 0 to 1, spreads.
+/// shortcut: red within two stops of green, blue from four below it to two above, until the target has a channel for each.
+float2 packShare(float3 share, float turn) {
+    float2 stops = log2(max(share.rb, 1e-6) / max(share.g, 1e-6));
+    float2 step = floor(clamp((stops + float2(2, 4)) * float2(31.0 / 4, 63.0 / 6) + float2(turn, frac(turn + 0.5)), 0, float2(31, 63)));
+    return float2(share.g, 64 * step.x + step.y);
+}
+
+float3 unpackShare(float2 v) {
+    float2 step = float2(floor(v.y / 64), fmod(v.y, 64));
+    return v.x * float3(exp2(step.x * 4 / 31 - 2), 1, exp2(step.y * 6 / 63 - 4));
+}
+
 /// The fog and the mist over `length` metres along unit `dir` from the eye, as `hazeUpTo` gives them: the sun lights them
 /// by its share through the clouds, half evenly and half through a forward lobe, and the even field the rest.
-/// `shade` is the fraction of the scattering path in shadow, `open` how much of the open sky's light reaches it.
-float4 fogAlong(float3 dir, float length, float shade = 0, float open = 1) {
+/// `shade` is the fraction of the scattering path in shadow, `open` how much of the open sky's light reaches it, in each colour.
+float4 fogAlong(float3 dir, float length, float shade = 0, float3 open = 1) {
     if (sky.fog.x <= 0 && sky.mist.x <= 0) return float4(0, 0, 0, 1);
     float mist = fogDepth(sky.mist, sky.eye.xyz, dir, length);
     if (mist > 0 && sky.fog_shadow_range > 0) {
