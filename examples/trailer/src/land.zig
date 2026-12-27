@@ -215,12 +215,12 @@ pub fn dogTrail(s: *Stage) !void {
     s.environment.grade.slope = .{ 1.10, 1.155, 1.19 };
     s.environment.grade.offset = .{ -0.084, -0.081, -0.083 };
     s.environment.grade.power = @splat(1.12);
-    try ride(s, trail.height, trail.aside, 8, 0.21, 1.5, -23);
+    try ride(s, trail.height, trail.aside, 8, 0.146, 1.5, -38.4);
     inline for (0..trail.stretches + 1) |i| _ = try s.addAt((try s.detail(std.fmt.comptimePrint("trail_floor_{d}", .{i}), 0)).?, stage.place.still);
 
     // First what one walks round, over all that is seen of the wood, then what grows about its feet beside the trail.
     var kinds = [_]bagel.Settler{
-        .{ .by_hand = &.{ on(-1.75, -1.5, 40, 1), on(1.0, -21, 200, 0.8) }, .tries = 0.012, .grows = Wood.stands, .apart = 6, .foot = 0.4, .crown = 2, .shade = 0.3 },
+        .{ .by_hand = &.{ on(-1.75, -1.5, 40, 1), on(1.1, -15.5, 200, 0.8) }, .tries = 0.012, .grows = Wood.stands, .apart = 6, .foot = 0.4, .crown = 2, .shade = 0.3 },
         .{ .tries = 0.1, .grows = Wood.stands, .apart = 1.9, .foot = 0.25, .crown = 1.6, .shade = 0.3, .scale = .{ 0.85, 1.1 } },
         .{ .tries = 0.1, .grows = Wood.stands, .apart = 1.9, .foot = 0.25, .crown = 1.6, .shade = 0.3, .scale = .{ 0.85, 1.1 } },
         .{ .tries = 0.12, .grows = Wood.squeezed, .apart = 0.9, .foot = 0.1, .scale = .{ 0.7, 1.2 } },
@@ -252,7 +252,6 @@ pub fn dogTrail(s: *Stage) !void {
     };
     const lowest = try bagel.settle(s.a, .{ -9, trail.end + 2 }, .{ 11, trail.begin - 1 }, {}, Wood.height, &(kinds ++ low), 21);
     try Wood.put(s, &.{ .{ "archangel", 6, 3 }, .{ "archangel_pale", 6, 3 }, .{ "sticks", 6, 0 }, .{ "litter", 8, 0 }, .{ "crumbs", 8, 0 }, .{ "grass", 6, 3 }, .{ "ground_ivy", 6, 1 }, .{ "grass_dead", 6, 2 } }, lowest[kinds.len..]);
-    try kit.bars(s, kit.black, .{ 0.45, 0.24, 0.17 }, kit.black, 0.6, 0.46, 0.4);
 }
 
 /// Something of the trail's wood put there by hand, `turn` degrees round.
