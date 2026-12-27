@@ -1364,6 +1364,7 @@ pub const Renderer = struct {
         if (self.taa.on) {
             self.taa.wants_motion = lens != null and environment.lens.shutter > 0;
             if (self.taa.wants_motion or self.taa.packaged()) self.label("motion");
+            if (self.taa.packaged()) self.label("exposure");
             const lively: ?*const live.Live = if (self.water) |*w| if (w.live.drawn) &w.live else null else null;
             const moving: ?Taa.Wind = if (lively != null or self.taa.packaged() or self.taa.wants_motion or self.taa.transform_count != 0 or wind.on(self.taa.last_wind) or windy or (grass != null and wind.on(self.wind_now))) .{ .wind = self.wind_now, .water = if (lively) |l| l.window(self.frame_seconds) else @splat(0), .opaque_scene = targets.scene, .resources = .{
                 .{ .texture = targets.ids },                                  .{ .buffer = stream.draws },    .{ .buffer = stream.clusters }, .{ .buffer = stream.instances },                        .{ .buffer = stream.materials },

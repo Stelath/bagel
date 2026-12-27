@@ -125,7 +125,7 @@ const bagel = @import("bagel");
 pub const nearest: bagel.Step = .{ .name = "nearest", .open = open, .draw = draw, .close = close };
 ```
 
-`open` makes what it needs, `draw` reads the frame's `bagel.Picture` (light, depth, motion, jitter) and writes `picture.output`, and `close` gives back what `open` made. It uses the engine's own `bagel.gpu`, or the raw handles described at the top of [src/gpu.zig](../src/gpu.zig) for a library that records its own commands. One that has to link such a library gives `.make` instead of `.file`; [packages/dlss](../packages/dlss/build.zig) does.
+`open` makes what it needs, `draw` reads the frame's `bagel.Picture` (light, depth, motion, jitter, exposure) and writes `picture.output`, and `close` gives back what `open` made. It uses the engine's own `bagel.gpu`, or the raw handles described at the top of [src/gpu.zig](../src/gpu.zig) for a library that records its own commands. One that has to link such a library gives `.make` instead of `.file`; [packages/dlss](../packages/dlss/build.zig) does.
 
 ## What it costs
 
