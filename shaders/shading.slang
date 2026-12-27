@@ -36,6 +36,7 @@ Surface surfaceOf(Material m, float3 place, float3 position, float3 normal, bool
 float3 shade(Surface s, float3 eye, float2 contact = 1, float specular = 1, float crown = 1, bool groundLight = false) {
 #ifdef WEATHER
     if (!wetted) wet(s.base_color, s.roughness, s.metallic, s.foliage, s.normal.y);
+    if (sky.snow.x > 0) snowOn(s, eye);
 #endif
     // A leaf's ribs and curl break up its gloss. Grass comes with its own.
     if (s.foliage && !groundLight) specular *= 0.4;

@@ -55,6 +55,7 @@ struct Sky {
     float4 cloud_frame; // rows of the 2x2 that takes metres on the layer to the cloud map's
     float4 cirrus; // x the opacity, y the cover, zw the drift in metres
     float4 haze; // x the haze's extinction per metre at sea level, y the height in metres over which it falls by e, z one over the clouds' size, w the open sky's illuminance on their tops, of the sun's outside
+    float4 snow; // x Weather.snow, the rest unused
     // What stands near the camera, for the packages that draw it.
     uint lamp_count;
     uint dust_count;
