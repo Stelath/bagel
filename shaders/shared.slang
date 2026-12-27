@@ -679,9 +679,12 @@ float grassPress(Wind w, float2 at, float own, float wide = 0) {
     return (0.12 + 0.88 * gust) * (0.15 + 0.65 * swell + 0.15 * own);
 }
 
+/// `grassPress` on the average.
+static const float GRASS_PRESS = 0.27;
+
 /// How much lighter grass is that lies over, its long sides to the sky, than as it usually stands in a wind of strength `s`.
 float grassSheen(float press, float s) {
-    return 1 + 0.8 * min(s, 1) * (press - 0.27);
+    return 1 + 0.8 * min(s, 1) * (press - GRASS_PRESS);
 }
 
 /// The wind at an instance that stands at `base`, for what bends by `bends` (a response's).
@@ -1073,15 +1076,20 @@ float3 bladeTip(float2 rest, float2 push) {
     return float3(tip.x, 1 - 0.5 * bend, tip.y);
 }
 
+/// How far a blade gives way, by its kind, itself and its shelter.
+float grassFlex(uint4 b) {
+    uint kind = bladeVariant(b.w);
+    float flex = kind == BLADE_ROSETTE ? 0.12 : (kind == BLADE_FLOWER || kind == BLADE_STALK ? 0.62 : 1.0);
+    flex *= 0.7 + 0.6 * hash01(b.xz, 37);
+    return flex * (1 - 0.24 * float((b.w >> 16) & 3));
+}
+
 uint grassSway(Wind w, uint4 b) {
     float3 root = asfloat(b.xyz);
     float strength = w.field.y;
     if (strength <= 0) return 0;
     float flutter = valueNoise((root.xz - w.drift.xy * 0.5) / 0.625, 2048);
-    uint kind = bladeVariant(b.w);
-    float flex = kind == BLADE_ROSETTE ? 0.12 : (kind == BLADE_FLOWER || kind == BLADE_STALK ? 0.62 : 1.0);
-    flex *= 0.7 + 0.6 * hash01(b.xz, 37);
-    flex *= 1 - 0.24 * float((b.w >> 16) & 3);
+    float flex = grassFlex(b);
     float pressure = grassPress(w, root.xz, 2 * flutter - 1);
     return uint(saturate(strength * flex * pressure / GRASS_SWAY) * 255 + 0.5);
 }

@@ -81,8 +81,8 @@ pub const View = extern struct {
     /// Past this distance instances give way to the canopy over `handover_band` metres (`lod.Far`); 0 for none.
     handover: f32 = 0,
     handover_band: f32 = 0,
-    /// Read only by the wind variants; none for every other view, the sun's cascades too.
-    wind: Wind = .{},
+    /// Read by the wind variants and the ground. No default: a view that forgets it draws a dead calm.
+    wind: Wind,
 };
 
 /// The wind as shaders/shared.slang's `windAt` and `windOffset` take it (src/render/wind.zig): all zero for none.

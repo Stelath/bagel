@@ -29,7 +29,7 @@ struct GrassBlade {
     float fade; // `grassBlend` at its root
 #ifdef WIND
     float2 wind; // xz: the tip's lean along the wind, over its height
-    float sheen; // `grassSheen`, as the ground has it where blades end
+    float sheen; // `grassSheen`, as the far ground has it
 #endif
 };
 
@@ -62,7 +62,8 @@ GrassBlade grassBlade(Grass g, uint4 b, float3 eye) {
 #ifdef WIND
     float sway = float(b.w >> 24) / 255.0 * GRASS_SWAY;
     k.wind = g.wind.xz * sway;
-    k.sheen = lerp(1, grassSheen(sway / max(g.wind.y, 0.01), g.wind.y), k.fade);
+    // Against its own average, or whatever is stiff or sheltered would darken as the wind gets up.
+    k.sheen = grassSheen(sway / max(g.wind.y, 0.01) + GRASS_PRESS * (1 - grassFlex(b)), g.wind.y);
 #endif
     return k;
 }
