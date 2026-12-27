@@ -345,12 +345,12 @@ def tow():
     def skin(out, u, a, waves):
         inner = np.exp(-((u - np.pi) / 1.0) ** 2); high = 0.115 + out + 0.0016 * waves * (0.15 + 1.6 * inner) - 0.006 * np.exp(-((u - 2.2) / 0.06) ** 2)
         round_ = np.stack([np.cos(a), -np.sin(a)], -1); nose = np.maximum(np.sin(a), 0) ** 3
-        c = round_ * [0.255, 0.50] + [0, -0.68]; d = np.cos(u) * high
+        c = round_ * [0.42, 0.50] + [0, -0.68]; d = np.cos(u) * high
         return np.stack([c[:, 0] + round_[:, 0] * d, c[:, 1] + round_[:, 1] * d, 0.118 + np.sin(u) * high * 0.96 + 0.07 * nose], -1)
     rows = lambda out, us, aa: loft([skin(out, v, aa, np.interp(aa, a, waves[:, 0])) for v in us])
     band = lambda m: rows(0.003, np.linspace(-0.5, 3.0, 40), np.linspace(m - 0.055, m + 0.055, 9))
     parts = dict(cover=solid([rows(0, u[::-1], a)]), trim=solid([band(m) for m in (0.35, 1.05, np.pi / 2 + 0.35, np.pi - 0.35, np.pi + 0.6, -0.6)] + [rows(0.004, np.linspace(-0.75, -0.25, 9), a)]))
-    t = np.linspace(0, 2 * np.pi, 73); parts['floor'] = solid([loft([np.stack([0.25 * q * np.cos(t), -0.68 - 0.50 * q * np.sin(t), np.full(73, 0.085 + 0.05 * q ** 4)], -1) for q in np.linspace(0.02, 1, 12)])])
+    t = np.linspace(0, 2 * np.pi, 73); parts['floor'] = solid([loft([np.stack([0.415 * q * np.cos(t), -0.68 - 0.50 * q * np.sin(t), np.full(73, 0.085 + 0.05 * q ** 4)], -1) for q in np.linspace(0.02, 1, 12)])])
     save('tow_tube', **parts); parts = {}
     left, right = np.array([0.13, -0.015, 0.036]), np.array([-0.13, 0.015, -0.036]); way = (left - right) / np.linalg.norm(left - right); mid = (left + right) / 2; end = lambda x: mid + way * x
     ahead = np.array([0.0, -1.0, -0.06]); ring = mid + 0.16 * ahead + [0.01, 0, 0.0]

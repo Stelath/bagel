@@ -57,7 +57,7 @@ pub const all = [_]Shot{
     .{ .name = "garden_train", .from = 2203, .fov = 85, .bend = 0.3, .build = land.gardenTrain },
     .{ .name = "bike_ridge", .from = 2248, .fov = 115, .bend = 0.5, .build = dirt.bikeRidge },
     .{ .name = "green_slope", .from = 2324, .fov = 140, .bend = 0.72, .build = land.greenSlope },
-    .{ .name = "snow_tow", .from = 2446, .fov = 110.5, .bend = 0, .wide = 1, .build = snow.snowTow },
+    .{ .name = "snow_tow", .from = 2446, .fov = 163, .bend = 0, .wide = 0.35, .build = snow.snowTow },
     .{ .name = "kayak", .from = 2477, .fov = 105, .bend = 0.45, .build = sea.kayak },
     .{ .name = "night_run", .from = 2526, .fov = 115, .bend = 0.5, .build = dark.nightRun },
     .{ .name = "orca", .from = 2569, .fov = 85, .bend = 0.3, .build = sea.orca },

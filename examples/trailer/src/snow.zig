@@ -490,19 +490,20 @@ pub fn couloir(s: *Stage) !void {
 /// him and the sun; and what he sits on.
 const Tow = struct {
     /// Metres a frame, and from the machine's bars to him.
-    const pace = 20.0 / 30.0;
-    const rope = 27.0;
-    /// Metres a frame that the machine goes to the right meanwhile: what it threw up lies so much farther left of him as he comes by.
-    const aside = 0.055;
-    /// How it stands to its way: it slides through its turn.
-    const slews = 20.0;
+    const pace = 0.48;
+    const rope = 10.7;
+    /// Metres a frame that the machine and he go to the right meanwhile: he hangs behind on its left, where what it threw up comes to him.
+    const aside = 0.19;
+    const drifts = 0.12;
+    /// The machine's way, in degrees from the shot's.
+    const slews = 21.6;
     /// Where the camera on his helmet is over the snow, and the bar he holds from there, and its size.
-    const eye = 1.05;
-    const holds: V = .{ -0.0415, -0.251, -0.58 };
-    const wide = 0.6;
+    const eye = 1.2;
+    const holds: V = .{ -0.13, -0.41, -0.47 };
+    const wide = 1.14;
     /// From the bar's middle: the way its cords and the rope go, the rope's two ends that far along.
     const drawn: V = .{ 0.0004, -0.06, -1 };
-    const line = [2]f32{ 0.3, 25.3 };
+    const line = [2]f32{ 0.58, 8.9 };
     var spot: Spot = undefined;
     var puller: ?usize = null;
     var driver: usize = 0;
@@ -511,20 +512,29 @@ const Tow = struct {
     /// Himself, one of ../people/looks/, if the build made him.
     var sitter: ?bagel.Person = null;
     var sits: usize = 0;
-    /// His helmet about the camera, which it does not show, for his shadow.
-    var helmet: usize = 0;
+    /// His helmet and the camera on it, which it does not show, for his shadow: lumps of snow, since only baked models throw one.
+    var helmet: [2]?usize = @splat(null);
     var last: f32 = 0;
 
-    /// He swings out on his rope into that wall.
+    /// Which way his head looks, frame by frame, as the far hills and his own shadow turn in the reel: yaw, pitch, roll.
+    const looks = [_][4]f32{ .{ 0, 1.3, 1.3, 1.9 }, .{ 3, 2.1, 1.4, 2.3 }, .{ 6, 3.1, 1.4, 2.6 }, .{ 14, 5.5, 1.1, 2.2 }, .{ 17, 6.2, 0.8, 1.7 }, .{ 20, 6.9, 0.5, 1.3 }, .{ 23, 7.8, 0, 0.75 }, .{ 26, 8.6, -0.5, 0.2 }, .{ 30, 9.7, -1, -0.4 } };
+
+    fn look(f: f32) [4]f32 {
+        var i: usize = 0;
+        while (i + 2 < looks.len and f > looks[i + 1][0]) i += 1;
+        const a: @Vector(4, f32) = looks[i];
+        const b: @Vector(4, f32) = looks[i + 1];
+        return a + (b - a) * @as(@Vector(4, f32), @splat(std.math.clamp((f - a[0]) / (b[0] - a[0]), 0, 1)));
+    }
     fn side(t: f32) f32 {
-        return aside * t - 3.9 * std.math.pow(f32, std.math.clamp(t / 31, 0, 1), 1.5);
+        return drifts * t;
     }
     fn on(x: f32, z: f32) V {
         return .{ x, spot.height(x, z) + loose, z };
     }
     /// Where the machine went by at `z`.
     fn went(z: f32) f32 {
-        return aside * (-z - rope) / pace;
+        return 0.1 + aside * (-z - rope) / pace;
     }
     /// Degrees to the right and up that `to` lies from the origin.
     fn aims(to: V) @Vector(2, f32) {
@@ -538,7 +548,7 @@ const Tow = struct {
         const way: V = .{ 30 * (x - side(t - 1)), 0, -30 * pace };
         s.app.setSolids(&.{.{ .at = on(x, z - 0.5) + V{ 0, 0.14, 0 }, .half = .{ 0.4, 0.09, 0.5 }, .velocity = way }});
 
-        const sled = on(aside * t, z - rope);
+        const sled = on(0.1 + aside * t, z - rope);
         const heading = turned(slews, 0, 0);
         const ahead = bagel.math.rotate(heading, V{ 0, 0, -1 });
         const right = bagel.math.rotate(heading, V{ 1, 0, 0 });
@@ -547,31 +557,31 @@ const Tow = struct {
         try s.put(driver, .{ .position = rests, .scale = 1, .rotation = heading });
 
         // The tube rides nose up, and its rope turns the bar to the machine as he leans on it.
-        if (tube) |i| try s.put(i, .{ .position = on(x, z), .scale = 1, .rotation = turned(0, 7, 0) });
+        if (tube) |i| try s.put(i, .{ .position = on(x, z) + V{ 0, 0, 0.26 }, .scale = 1.05, .rotation = turned(0, 5, 0) });
         const bar = on(x, z) + V{ 0, eye, 0 } + holds;
-        const lean = -6 - 15 * smooth(5, 25, t);
+        const lean = -6.5 + 13 * smooth(0, 14, t) - 28 * smooth(14, 30, t);
         const aim = aims(rests - ahead * splat(1.25) + V{ 0, 0.5, 0 } - bar) - aims(bagel.math.rotate(turned(0, 0, lean), drawn));
         for (held, [_]f32{ wide, 1 }) |h, scale| if (h) |i| try s.put(i, .{ .position = bar, .scale = scale, .rotation = turned(aim[0], aim[1], lean) });
-        // He was made with the bar 12 degrees over, and leans about it.
+        // He was made with the bar 12 degrees over, of which its model has 15.5, and leans about it.
         if (sitter != null) {
-            const leans = turned(0, 0, 0.6 * (lean + 12));
-            try s.put(helmet, .{ .position = on(x, z) + V{ 0, eye, 0 }, .scale = 1, .rotation = leans });
-            try s.put(sits, .{ .position = bar + bagel.math.rotate(leans, on(x, z) - V{ 0, 0, 0.07 } - bar), .scale = 1, .rotation = stage.times(leans, turned(180, 0, 0)) });
+            const leans = turned(0, 0, 0.6 * (lean + 3.5));
+            for (helmet, [_]V{ .{ 0, -0.2, 0.34 }, .{ 0, -0.02, 0.12 } }, [_]f32{ 0.28, 0.07 }) |h, from, across| if (h) |i| try s.put(i, .{ .position = on(x, z) + V{ 0, eye, 0 } + bagel.math.rotate(leans, from), .scale = across, .rotation = leans });
+            try s.put(sits, .{ .position = bar + bagel.math.rotate(leans, on(x, z) - V{ 0.08, 0, 0.07 } - bar), .scale = 1, .rotation = stage.times(leans, turned(180, 0, 0)) });
         }
 
         // The wall stands as high as it is thrown from the first, for so fine a powder hardly flies; then what falls out of it, and lumps.
         const moved: V = .{ aside * frames, 0, -pace * frames };
-        if (s.app.renderer.plume == null) try s.app.drawPlume(.{ .cells = .{ 112, 48, 352 }, .cell = 0.125, .from = .{ -10.5, -0.25, -33 }, .ground = on(0, z)[1], .torn = 0.88, .thins = 0.12 });
+        if (s.app.renderer.plume == null) try s.app.drawPlume(.{ .cells = .{ 128, 48, 288 }, .cell = 0.08, .from = .{ -7.7, -0.2, -14.5 }, .ground = on(0, z)[1], .torn = 0.88, .thins = 0.12 });
         s.app.renderer.plume.?.box.ground = on(0, z)[1];
+        // It turns harder and throws his way, 22 frames before that comes by him: what stands over him at the end is near, not high.
+        const grows = smooth(-8, 8, t);
         if (frames > 0) {
-            // Off its track's left side and its left ski, from under it, what stays low there and is the wall's foot, and a low fan past its right ski.
-            s.app.throwPlume(.{ .at = sled - ahead * splat(0.5) - right * splat(0.6) + V{ 0, 0.35, 0 }, .along = ahead * splat(0.7) - V{ 0, 0.15, 0 }, .round = 0.5, .moved = moved, .velocity = V{ 0, 2.2, -3 } - right * splat(1.4), .turmoil = 3.8, .thick = 56, .uneven = 0.4 });
-            s.app.throwPlume(.{ .at = sled - ahead * splat(1.3) - right * splat(0.45) + V{ 0, 0.2, 0 }, .along = right * splat(0.3), .round = 0.35, .moved = moved, .velocity = V{ 0, 1.2, -2 } - right * splat(0.5), .turmoil = 2.2, .thick = 64, .uneven = 0.35 });
-            for ([_][2]f32{ .{ 2, 1.3 }, .{ 3.5, 0.7 }, .{ 5, 0.1 } }) |j| s.app.throwPlume(.{ .at = on(sled[0] - 0.7 - 0.1 * j[0], sled[2] + j[0]) + V{ 0, 0.1, 0 }, .along = .{ 0.6, 0, 0 }, .round = 0.5, .moved = moved, .velocity = .{ -0.4, j[1], 0 }, .turmoil = 1.8, .thick = 64, .uneven = 0.35 });
+            // Off its track's left side and its left ski, and a low fan past its right ski.
+            s.app.throwPlume(.{ .at = sled - ahead * splat(0.4) - right * splat(1.05) + V{ 0, 0.35, 0 }, .along = ahead * splat(0.7) - V{ 0, 0.15, 0 }, .round = 0.6 + 0.3 * grows, .moved = moved, .velocity = V{ 0, 8.5 + 5 * grows, -3 } - right * splat(0.6 - 3 * grows), .turmoil = 4.2 + 1.1 * grows, .thick = 10, .uneven = 0.25 });
             s.app.throwPlume(.{ .at = sled + ahead * splat(0.2) + right * splat(0.6) + V{ 0, 0.12, 0 }, .along = ahead * splat(0.4), .round = 0.3, .moved = moved, .velocity = V{ 0, 0.8, -4 } + right * splat(0.8), .turmoil = 2.5, .thick = 3, .uneven = 0.9 });
         }
         // About the dense of it a thin veil that one sees through.
-        if (frames > 0) s.app.throwPlume(.{ .at = sled - ahead * splat(0.9) - right * splat(0.7) + V{ 0, 0.7, 0 }, .along = ahead * splat(0.8), .round = 1, .moved = moved, .velocity = V{ 0, 2.2, -2 } - right * splat(1.2), .turmoil = 4.5, .thick = 5, .uneven = 0.35 });
+        if (frames > 0) s.app.throwPlume(.{ .at = sled - ahead * splat(0.9) - right * splat(1.5) + V{ 0, 0.7, 0 }, .along = ahead * splat(0.8), .round = 0.9, .moved = moved, .velocity = V{ 0, 2.2, -2 } - right * splat(1.2), .turmoil = 4.5, .thick = 18, .uneven = 0.15 });
         const from = sled - ahead * splat(0.6) - right * splat(0.4) + V{ 0, 0.4, 0 };
         s.app.throwGrains(.{ .kind = 2, .count = @intFromFloat(60 * frames), .at = from, .along = ahead * splat(0.5), .round = 0.2, .moved = moved, .velocity = V{ 0, 5, -4 } - right * splat(2.5), .scatter = 2.2, .size = sizes[2], .uneven = 0.8 });
         // Lumps that the wall lets go as he comes by.
@@ -584,8 +594,8 @@ const Tow = struct {
 
 // Towed over a snowed-in lake beside the wall of powder the machine throws up, and into it.
 pub fn snowTow(s: *Stage) !void {
-    // Behind the wall, as far in as leaves his shadow in the picture: the reel's lens sees both farther round than this one does.
-    s.sun(-84, 11, .{ .cirrus = 0.25, .cirrus_cover = 0.2, .wind_speed = 1.5, .wind_direction = std.math.pi });
+    // Behind the wall, right across from the shadow of his camera, which the reel shows as well.
+    s.sun(-79.6, 10.4, .{ .cirrus = 0.15, .cirrus_cover = 0.15, .wind_speed = 1.5, .wind_direction = std.math.pi });
     // Two kilometres up and cold: a quarter less air, and hardly any haze.
     s.environment.atmosphere.rayleigh_scattering = .{ 4.4e-6, 10.3e-6, 25e-6 };
     s.environment.atmosphere.mie_scattering = 1e-6;
@@ -608,16 +618,12 @@ pub fn snowTow(s: *Stage) !void {
     s.environment.lens.glare = 0.05;
     // The lake of assets/lake.py, which lies this far east of the range in the survey; and trees as thick on its hills as the survey has it so far south.
     const lake: V = .{ 20000, 0, 0 };
-    // Where on it, and which way, the hills stand as they do in the reel: within a degree all along.
-    const spot: Spot = .{ .at = lake + V{ -700, 0, -700 }, .turn = turned(-272, 0, 0) };
+    // Where on it, and which way, the hills stand as they do in the reel: within half a degree all round.
+    const spot: Spot = .{ .at = lake + V{ -180, 0, 0 }, .turn = turned(-289, 0, 0) };
     if (try stands(s, spot, lake, &.{ "lake", "lake_far" })) {
-        // Dry brush, olive for its many pale twigs.
-        var brush = settled(0.05);
-        brush.cloth = .{ 0.12, 0.10, 0.035 };
-        for (saplings) |name| if (try s.model(name)) |mesh| for (0..3) |m| try s.app.setFinish(mesh, @intCast(m), brush);
         // Thickest on the ridge at the right, the one that is near.
-        try forest(s, spot, .{ 500, 0, -350 }, 700, 60_000, saplings, 1.4, 0.22, 4);
-        try forest(s, spot, @splat(0), 1500, 50_000, saplings, 1.6, 0.8, 4);
+        try forest(s, spot, .{ 550, 0, -100 }, 700, 45_000, .{ "far_fir_a", "far_fir_b", "far_fir_c" }, 3, 0.12, 4);
+        try forest(s, spot, @splat(0), 1500, 50_000, .{ "far_fir_a", "far_fir_b", "far_fir_c" }, 3.4, 0.8, 4);
     } else {
         var flat = s.shape();
         try flat.ground(0, -40, 900, 240, struct {
@@ -632,7 +638,7 @@ pub fn snowTow(s: *Stage) !void {
         const f = 3 * @as(f32, @floatFromInt(i)) - 105;
         const x = Tow.side(f);
         const z = -Tow.pace * f;
-        k.* = .{ .frame = f, .at = .{ x, spot.height(x, z) + loose + Tow.eye, z }, .pitch = 1.92, .roll = 3.66 };
+        k.* = .{ .frame = f, .at = .{ x, spot.height(x, z) + loose + Tow.eye, z }, .yaw = Tow.look(f)[1], .pitch = Tow.look(f)[2], .roll = Tow.look(f)[3] };
     }
     s.keys = keys;
     // As long as his whole way there, so that he never comes from the lake's own snow onto it in the picture.
@@ -653,17 +659,15 @@ pub fn snowTow(s: *Stage) !void {
     }
     Tow.last = -std.math.inf(f32);
     s.move = Tow.move;
-    s.bounce = true;
+    // Off: it throws the tube's red on the snow beside it.
+    s.bounce = false;
     Tow.tube = if (try s.use("tow_tube", .ground, stage.place.still)) s.parts.items.len - 1 else null;
     Tow.held[0] = if (try s.use("tow_bar", .ground, stage.place.still)) s.parts.items.len - 1 else null;
     if (Tow.sitter == null) Tow.sitter = s.app.addPerson("tuber", 0.06) catch |e| if (e == error.FileNotFound) null else return e;
     if (Tow.sitter) |he| {
         Tow.sits = try s.addAt(he.mesh, stage.place.still);
         s.app.stand(he, .{});
-        var worn = s.shape();
-        try worn.ball(.{ 0, -0.22, 0.2 }, .{ 0.14, 0.17, 0.17 });
-        try worn.ball(.{ 0, 0, 0.16 }, .{ 0.035, 0.04, 0.05 });
-        Tow.helmet = try s.add(kit.black, worn);
+        for (&Tow.helmet) |*h| h.* = if (try s.use("clod_a", .ground, stage.place.still)) s.parts.items.len - 1 else null;
     }
     Tow.puller = if (try s.use("sledge", .ground, stage.place.still)) s.parts.items.len - 1 else null;
     // The machine's driver, seated, all in black, and the track under both.
@@ -678,7 +682,7 @@ pub fn snowTow(s: *Stage) !void {
     Tow.driver = try s.add(.{ 0.004, 0.0045, 0.006 }, driver);
     // Thicker the farther, or it would be lost.
     var rope = s.shape();
-    try rope.tube(&.{ Tow.drawn * splat(Tow.line[0]), Tow.drawn * splat(Tow.line[1]) }, &.{ 0.004, 0.012 });
+    try rope.tube(&.{ Tow.drawn * splat(Tow.line[0]), Tow.drawn * splat(Tow.line[1]) }, &.{ 0.004, 0.006 });
     Tow.held[1] = try s.add(kit.black, rope);
 }
 
