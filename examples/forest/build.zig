@@ -11,10 +11,9 @@ pub fn build(b: *std.Build) void {
         .name = "ground-test",
         .root_module = b.createModule(.{ .root_source_file = b.path("tools/ground.zig"), .target = b.graph.host, .optimize = .ReleaseFast }),
     })).step);
-    // The tree first: the self-test draws the game's first mesh. Foliage at 2 pixels of error: under temporal
-    // anti-aliasing the canopy keeps its brightness and detail and draws a quarter fewer triangles (docs/plan.md).
+    // The tree first: the self-test draws the game's first mesh.
     const stand_in_meshes = [_]bagel.MeshSource{
-        standIn(b, "tree", "plants/tree.zig", 1, 100_000),
+        standIn(b, "tree", "plants/tree.zig", 1, 250_000),
         standIn(b, "conifer", "plants/conifer.zig", 1, 160_000),
         standIn(b, "shrub", "plants/shrub.zig", 1, 25_000),
         standIn(b, "rock", "../plants/plants/boulder.zig", 1, 25_000),
@@ -43,10 +42,10 @@ pub fn build(b: *std.Build) void {
     meshes[base.len + 1] = stand_in_meshes[3];
     meshes[base.len + 1].name = "stump";
     if (assets == null) for ([_][]const u8{ "tall_tree", "tall_tree_light", "tall_tree_dark" }, base.len + 2.., 1..) |name, i, seed| {
-        meshes[i] = standIn(b, name, b.fmt("plants/{s}.zig", .{name}), seed, 100_000);
+        meshes[i] = standIn(b, name, b.fmt("plants/{s}.zig", .{name}), seed, 250_000);
     };
     if (assets == null) for ([_][]const u8{ "tree_2", "tree_3", "tree_4" }, base.len + 5.., 2..) |name, i, seed| {
-        meshes[i] = standIn(b, name, "plants/tree.zig", seed, 100_000);
+        meshes[i] = standIn(b, name, "plants/tree.zig", seed, 250_000);
     };
     if (assets) |root| {
         if (mixed) meshes[base.len + 2] = .{ .name = "beech", .source = need(b, root, beech), .wood_error = 3, .foliage_error = 2, .max_texture_size = 2048 };
@@ -180,10 +179,12 @@ pub fn build(b: *std.Build) void {
     });
 }
 
-/// A plant from code, small enough for the browser.
+/// A plant from code. Far off a leaf stands for others and grows until it is twice `foliage_error` pixels wide: at 2 one could
+/// count the leaves of a crown from any distance.
+/// shortcut: a tree is 45 MB and a view's trees cost 4 ms more than at 2, and the browser gets the same; give it its own numbers once it is measured.
 fn standIn(b: *std.Build, name: []const u8, recipe: []const u8, seed: u64, triangles: u32) bagel.MeshSource {
     var mesh = bagel.makePlant(b, name, b.path(recipe), .{ .seed = seed });
-    mesh.foliage_error = 2;
+    mesh.foliage_error = 0.5;
     mesh.wood_error = 3;
     mesh.max_texture_size = 512;
     mesh.triangle_budget = triangles;
