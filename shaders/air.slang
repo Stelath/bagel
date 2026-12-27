@@ -17,7 +17,7 @@ struct Air {
     // The view rays of `View`, for the haze volume's texels.
     float4 ray_x;
     float4 ray_y;
-    float4 ray_z;
+    float4 ray_z; // w as `wideOf`
     float mie_scattering; // per km
     float mie_absorption; // per km
     float rayleigh_scale_height; // km

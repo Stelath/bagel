@@ -29,9 +29,35 @@ struct Taa {
     Wind last_wind;
     uint4 motion_count;
     float4 water; // the live water's window: xy its corner, z 1 / its side in metres, w seconds since last frame, 0 where there is none
+    float4 went; // xyz the eye's way since last frame
 };
 
 ConstantBuffer<Taa> taa;
+
+/// Where `came` found the surface, from last frame's eye, times the depth.
+static float3 came_from;
+
+/// From the eye through `ndc` to what is seen there, times the depth.
+float3 wayTo(float2 ndc) {
+    float wide = wideOf(taa.last_view_proj);
+    float3 across = mul(taa.from_screen, float4(ndc, 0, 0)).xyz, ahead = mul(taa.from_screen, float4(0, 0, 0, 1)).xyz;
+    return wide == 0 ? ahead + across : lensRay(wide, ahead / taa.near, across / taa.near) * taa.near;
+}
+
+/// Last frame's clip position of what is seen at `ndc` at depth `d`, times the depth.
+float4 came(float2 ndc, float d) {
+    if (wideOf(taa.last_view_proj) == 0) return mul(taa.reproject, float4(ndc, d, 1));
+    came_from = wayTo(ndc) + taa.went.xyz * d;
+    return throughLens(taa.last_view_proj, mul(taa.last_view_proj, float4(came_from, 0)), came_from);
+}
+
+/// What `shift`, times the depth, adds to what `came` gave.
+float4 besides(float3 shift) {
+    float4 clip = mul(taa.last_view_proj, float4(shift, 0));
+    if (wideOf(taa.last_view_proj) == 0) return clip;
+    float3 to = came_from + shift;
+    return throughLens(taa.last_view_proj, mul(taa.last_view_proj, float4(to, 0)), to) - throughLens(taa.last_view_proj, mul(taa.last_view_proj, float4(came_from, 0)), came_from);
+}
 /// At least this of the current frame where the wind moves the surface.
 static const float SWAY_BLEND = 0.25;
 /// Output pixels a frame.
@@ -77,6 +103,7 @@ float4 windMotion(int2 p, float2 ndc, float d, out bool is_grass) {
     is_grass = isGrass(id);
     if (d <= 0) return 0;
     float4 q = mul(taa.from_screen, float4(ndc, 0, 1));
+    if (wideOf(taa.last_view_proj) != 0) q.xyz = wayTo(ndc);
     float3 eye = mul(taa.from_screen,float4(0,0,1,0)).xyz;
     if (taa.motion_count.x > 0) {
         float marker = scene.Load(int3(p,0)).a;
@@ -90,7 +117,7 @@ float4 windMotion(int2 p, float2 ndc, float d, out bool is_grass) {
             float4 rot = obj.current.rotation;
             float3 model = rotate(float4(-rot.xyz,rot.w),rel)/obj.current.scale;
             float3 delta = (obj.previous.position-obj.current.position) + rotate(obj.previous.rotation,model)*obj.previous.scale - rel;
-            return mul(taa.last_view_proj,float4(delta*d,0));
+            return besides(delta*d);
         }
     }
     if (is_grass) {
@@ -101,7 +128,7 @@ float4 windMotion(int2 p, float2 ndc, float d, out bool is_grass) {
         float2 old = taa.last_wind.field.xz * (float(grassSway(taa.last_wind, blade)) / 255 * GRASS_SWAY);
         float weight = float((id >> 20) & 63) / 63 * bladeHeight(blade.w);
         float3 offset = (bladeTip(rest, old) - bladeTip(rest, now)) * weight;
-        return mul(taa.last_view_proj, float4(offset * d, 0));
+        return besides(offset * d);
     }
     if (id >= VOXEL_BASE) return 0;
     Pair pair = draws[id >> 7];
@@ -131,7 +158,7 @@ float4 windMotion(int2 p, float2 ndc, float d, out bool is_grass) {
     float3 moved = (previous.position - inst.position) + (was - rest)
                  + windOffsetAt(taa.last_wind, old, r, windJoint(taa.last_wind, old, r, previous.rotation, previous.scale, pivot), was)
                  - windOffsetAt(taa.wind, now, r, windJoint(taa.wind, now, r, inst.rotation, inst.scale, pivot), rest);
-    return mul(taa.last_view_proj, float4(moved * d, 0));
+    return besides(moved * d);
 }
 #endif
 
@@ -149,7 +176,7 @@ float2 fs_main(float4 position : SV_Position) : SV_Target {
     float2 uv = (position.xy + taa.jitter) / taa.scene_size;
     float2 ndc = uv * float2(2,-2) + float2(-1,1);
     float d = depth.Load(int3(p,0));
-    float4 last = mul(taa.reproject, float4(ndc, d, 1));
+    float4 last = came(ndc, d);
     bool grass = false;
     if (d > 0 && (taa.motion_count.x > 0 || taa.wind.field.y > 0 || taa.last_wind.field.y > 0))
         last += windMotion(p,ndc,d,grass);
@@ -303,7 +330,7 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     hfloat3 sigma = sqrt(max(m2 * hfloat(1.0 / 9.0) - mean * mean, hfloat3(0)));
     hfloat3 result = current;
     float age = 1;
-    float4 last = mul(taa.reproject, float4(uv.x * 2 - 1, 1 - uv.y * 2, nearest, 1));
+    float4 last = came(float2(uv.x * 2 - 1, 1 - uv.y * 2), nearest);
     float leafMotion = 0;
 #ifdef WIND
     bool is_grass = false;

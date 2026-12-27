@@ -157,7 +157,7 @@ float sunVisibilityUv(float3 position, float3 geo, float2 screen_uv, out uint ca
 /// The sun's visibility at `position`, 0 to 1, and the cascade read (CASCADES for none); `geo` is the unit
 /// geometric normal, either way round.
 float sunVisibility(float3 position, float3 geo, out uint cascade) {
-    float4 s = mul(sky.view_proj, float4(position, 1));
+    float4 s = projected(sky.view_proj, sky.eye.xyz, position);
     float2 screen_uv = s.xy / s.w * float2(0.5, -0.5) + 0.5;
     return sunVisibilityUv(position, geo, screen_uv, cascade);
 }

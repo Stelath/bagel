@@ -243,6 +243,7 @@ pub const Taa = struct {
             .last_wind = self.last_wind,
             .motion_count = .{ self.transform_count, 0, 0, 0 },
             .water = if (wind) |w| w.water else @splat(0),
+            .went = vec4(view.lod.eye - self.last_eye, 0),
         }));
         if (self.native != null or self.wants_motion) try self.drawMotion(d, frame, size, depth, wind.?);
         const tone_group = if (self.native) |*n| native: {

@@ -160,7 +160,58 @@ pub const View = struct {
             .ray = .{ right * splat(t * aspect), up * splat(t), forward },
         };
     }
+
+    /// `v` through a lens as `Lens.wide` says, from the bottom of the picture to its top as much as before.
+    pub fn through(v: View, by: f32) View {
+        if (by == 0) return v;
+        const t = math.length(v.ray[1]);
+        const angle = std.math.atan(t);
+        const wider = @sin(angle) / bent(by, angle, @cos(angle)) / t;
+        var w = v;
+        for ([_]*math.Mat4{ &w.view_proj, &w.unjittered }) |m| {
+            for (m) |*column| {
+                column[0] /= wider;
+                column[1] /= wider;
+            }
+            m[0][2] = by;
+        }
+        for (w.ray[0..2]) |*r| r.* *= splat(wider);
+        w.lod.proj_px /= wider;
+        w.lod.planes = everywhere;
+        return w;
+    }
+
+    /// As it was given to `through`: the shaders' `wideOf`.
+    pub fn wide(v: View) f32 {
+        return v.unjittered[0][2];
+    }
 };
+
+/// Planes that everything is inside of.
+pub const everywhere: [6]math.Vec4 = @splat(.{ 0, 0, 0, 1 });
+
+/// What the shaders' `throughLens` divides by for a point a metre off, `angle` off the axis and `ahead` along it.
+pub fn bent(wide: f32, angle: f32, ahead: f32) f32 {
+    if (angle < 1e-3) return ahead;
+    const c = 1 - wide;
+    const r = if (c > 1e-3) @tan(@min(c * angle, 1.5)) / c else if (c < -1e-3) @sin(@min(-c * angle, std.math.pi / 2.0)) / -c else angle;
+    return @sin(angle) / r;
+}
+
+test "a wide lens" {
+    const flat = View.init(.{ 1920, 1080 }, .{ 3, 2, 1 }, .{ 3, 2, 0 }, 1.9, 0.1);
+    try std.testing.expectEqual(flat, flat.through(0));
+    for ([_]f32{ 0.5, 1, 1.5 }) |by| {
+        const v = flat.through(by);
+        // The top of the picture is where it was, 1.9 / 2 radians up.
+        const up: math.Vec3 = .{ 0, @sin(0.95), -@cos(0.95) };
+        const p = math.mulVec(v.view_proj, math.Vec4{ 3 + 5 * up[0], 2 + 5 * up[1], 1 + 5 * up[2], 1 });
+        try std.testing.expectApproxEqAbs(@as(f32, 1), p[1] / (5 * bent(by, 0.95, up[2] * -1)), 1e-4);
+        try std.testing.expectEqual(by, v.wide());
+        // Near the middle it is an ordinary picture.
+        try std.testing.expectApproxEqAbs(@as(f32, 1), bent(by, 0.01, @cos(0.01)), 2e-4);
+    }
+}
 
 /// Shaders take light in units of this many lux (and lux per steradian), so a sunlit white surface reads about
 /// 40 and the scene's 16-bit float target holds highlights a thousand times brighter before it overflows.
@@ -1040,13 +1091,14 @@ pub const Renderer = struct {
     }
 
     /// Culls, selects and draws the scene, building targets and buffers on demand.
-    pub fn render(self: *Renderer, allocator: std.mem.Allocator, frame: *gpu.Frame, unjittered: View, wanted: Environment) !void {
+    pub fn render(self: *Renderer, allocator: std.mem.Allocator, frame: *gpu.Frame, straight: View, wanted: Environment) !void {
         var environment = wanted;
         if (!self.lens_on) environment.lens = .{};
         if (!self.grade_on) environment.grade = .{ .white = environment.grade.white };
         const d = self.device;
         if (!self.taa.on) self.taa.cut();
         const size = self.taa.sceneSize(d.size());
+        const unjittered = straight.through(wanted.lens.wide);
         const view = self.taa.frameView(unjittered, d.size());
         const dither, const salt = self.taa.noise();
         if (self.stale) {
@@ -1137,10 +1189,14 @@ pub const Renderer = struct {
         const select = !self.freeze and stream.instance_count > 0;
         const occluding = select and self.culling.occludes();
         const levels = targets.levels[0..targets.level_count];
-        const current = self.occlusionOf(view, size, levels);
+        var current = self.occlusionOf(view, size, levels);
         var last = self.history orelse current;
         last.valid = @intFromBool(self.history != null);
         last.flags = self.culling;
+        if (view.wide() != 0) for ([_]*shared.Occlusion{ &last, &current }) |o| {
+            o.flags.instances = false;
+            o.flags.clusters = false;
+        };
         d.writeBuffer(self.occlusion_buffers[0], 0, std.mem.asBytes(&last));
         d.writeBuffer(self.occlusion_buffers[1], 0, std.mem.asBytes(&current));
         if (select) {
