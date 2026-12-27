@@ -3,7 +3,7 @@ place of its tree; TWIGS is the material that catches it. laden.py ROCK.gltf bou
 laden.py clods OUT_FOLDER: lumps of snow to throw. laden.py firs OUT_FOLDER: snowed-on firs to stand by the thousand, far off."""
 import json, os, sys
 import numpy as np
-from scipy.ndimage import binary_opening, gaussian_filter, grey_closing, map_coordinates
+from scipy.ndimage import binary_opening, gaussian_filter, grey_closing, label, map_coordinates
 import glb
 
 
@@ -54,7 +54,7 @@ def lying(points, d, seed):
 def laid(solid, d, deep, seed=0, more=None, steep=50):
     """Snow as it lies on whatever fills the volume `solid` (z, y, x; above 0 inside, y up, `d` metres between samples) after a long fall without wind,
     `deep` metres on the level: a volume in metres, above 0 inside. It lies on all that the sky sees and is less than `steep` degrees, deeper in hollows; it bridges narrow
-    cracks, hangs a little over edges, ends round, and runs down corners and cracks in tongues. `more`: snow that is there already, above 0 inside."""
+    cracks, hangs a little over edges, ends round, and runs down corners and cracks in tongues. `more`: snow that is there already, above 0 inside, if it touches the solid."""
     s = solid > 0; y = np.arange(s.shape[1], dtype=np.float32)[:, None] * d; r = np.random.default_rng(seed)
     def lumps(size, shape): a = gaussian_filter(r.normal(size=shape).astype(np.float32), size / d / 2.5, mode='wrap'); return a / a.std()
     k = np.minimum(s.shape[1] - 1 - np.argmax(s[:, ::-1], 1), s.shape[1] - 2)[:, None]; a, b = (np.take_along_axis(solid, q, 1)[:, 0] for q in (k, k + 1)); top = np.where(s.any(1), (k[:, 0] + np.clip(a / np.maximum(a - b, 1e-6), 0, 1)) * d, -99).astype(np.float32); over = grey_closing(top, max(int(0.35 * deep / d), 1))
@@ -64,7 +64,7 @@ def laid(solid, d, deep, seed=0, more=None, steep=50):
     slope = gaussian_filter(np.minimum(np.hypot(*(down(np.roll(wide, h, k), np.roll(wide, -h, k)) for k in (0, 1))), 9), 0.04 / d); hollow = np.clip((gaussian_filter(even, 0.8 * deep / d) - even) / deep, -0.4, 0.8)
     most, full = np.tan(np.radians([steep, steep - 4])); lies = deep * np.clip((most - slope) / (most - full), 0, 1) * (1 + 0.8 * hollow) * np.clip(1 + 0.22 * lumps(1.6 * deep, top.shape) + 0.07 * lumps(0.5 * deep, top.shape), 0.3, 2); lies[over < 0] = 0; lies *= binary_opening(lies > 0.1 * deep, iterations=max(round(0.3 * deep / d), 1))
     snow = np.clip((over + lies)[:, None] / d - y / d + 0.5, 0, 1) * (y > over[:, None] - 3 * d) * (lies[:, None] > 0.1 * deep)
-    if more is not None: snow = np.maximum(snow, more > 0)
+    if more is not None: held, _ = label(s | (more > 0)); snow = np.maximum(snow, (more > 0) & np.isin(held, np.unique(held[s])))  # what touches nothing would hang in the air
     # Tongues: from above down through what is hollow, here far and there not.
     about = gaussian_filter(s.astype(np.float32), 0.25 * deep / d); way = (about > 0.58) & ~s; less = d / (deep * np.clip(0.4 + 0.5 * lumps(1.2 * deep, top.shape), 0.1, 1.6)); t = snow[:, -1].copy()
     for j in range(s.shape[1] - 2, -1, -1): t = np.maximum(snow[:, j], (t - less) * way[:, j]); snow[:, j] = np.maximum(snow[:, j], t > 0)

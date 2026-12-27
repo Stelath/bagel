@@ -15,4 +15,7 @@ snow = laid(rock, d, 0.2) > 0; deep = (snow & (rock <= 0)).sum(1) * d; at = lamb
 assert 0.15 < at(0.6) < 0.35 and 0.1 < at(2.0) < 0.35 and at(3.15) < 0.05 and at(1.25) == 0, [at(a) for a in (0.6, 2.0, 3.15, 1.25)]
 # Nothing hangs in the air: under all snow is rock, but for a little over the edges.
 under = np.maximum.accumulate(rock > 0, 1); assert (snow & ~under).sum() < 0.12 * snow.sum()
+# Of snow that was there before, a heap on the block stays and one in the air goes.
+heap = lambda *c: 0.15 - np.sqrt(sum((a - b) ** 2 for a, b in zip((x, y, z), c))); there = laid(rock, d, 0.2, more=np.maximum(heap(0.6, 0.9, 0.6), heap(1.25, 1.2, 0.6))) > 0
+assert there[30, 48, 30] and not there[:, :, 55:70].any()
 print('ok')

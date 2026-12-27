@@ -3,6 +3,7 @@ nearly touches. TEXTURES holds a folder for each surface with color.jpg, normal.
 import json
 import os
 import sys
+from functools import reduce
 import cv2
 import numpy as np
 from scipy.ndimage import gaussian_filter, map_coordinates, zoom
@@ -204,7 +205,7 @@ def crack_planes():
     back = lambda z: (np.array([0, 0, z]), np.array([0, 0, -1.0])); below = lambda y: (np.array([0, y, 0]), np.array([0, -1.0, 0]))
     # The plane that is an edge on to the eye, facing the picture's right.
     def wide(a, b): n = np.cross(at(*a, 1.0), at(*b, 1.0)); n /= np.linalg.norm(n); return n * np.sign(n[0])
-    lead = [face((650, 440, 1.52), (600, 690, 1.13), (480, 470, 2.10)), (*face((735, 232, 3.60), (560, 268, 4.00), (650, 440, 1.52)), 0.08), (np.array([-1.139, 0.895, -1.203]), np.array([0.722, 0.368, 0.586]), 0.1), face((650, 440, 1.42), (600, 690, 1.13), (885, 770, 2.25)), (*face((735, 232, 3.60), (860, 450, 2.60), (650, 440, 1.46)), 0.1), below(at(600, 770, 1.12)[1] - 0.04),
+    lead = [face((650, 440, 1.52), (600, 690, 1.13), (480, 470, 2.10)), (*face((735, 232, 3.60), (560, 268, 4.00), (650, 440, 1.52)), 0.08), (np.array([-1.139, 0.895, -1.203]), np.array([0.662, 0.170, 0.730]), 0.1), face((650, 440, 1.42), (600, 690, 1.13), (885, 770, 2.25)), (*face((735, 232, 3.60), (860, 450, 2.60), (650, 440, 1.46)), 0.1), below(at(600, 770, 1.12)[1] - 0.04),
         over((560, 255, 4.00), (735, 218, 3.62), 0.05), over((735, 218, 3.62), (870, 312, 3.60), 0.1), (at(874, 325, 3.45), wide((874, 325), (892, 780))), over((100, 565, 1.68), (480, 288, 3.00), 0.35), back(-4.8)]
     slab = [face((884, 345, 4.54), (884, 550, 2.38), (1035, 550, 2.15)), (*face((885, 550, 2.38), (1035, 550, 2.15), (990, 820, 2.42)), 0.15), face((985, 415, 3.10), (1040, 600, 2.05), (1047, 520, 4.6)), face((1040, 600, 2.05), (1063, 840, 2.42), (1075, 700, 4.6)), over((880, 325, 4.70), (985, 415, 3.10), 0.1), back(-5.0), (at(780, 325, 4.6), -wide((780, 325), (820, 780)))]
     # Where the one below ends on the left, as the camera saw it from beside.
@@ -294,7 +295,7 @@ def crack_shapes():
     p = np.stack([np.exp(l) * np.sin(a), h, -np.exp(l) * np.cos(a)], -1); d = np.cross(np.gradient(p, axis=0), np.gradient(p, axis=1)); d *= np.sign(d[..., 1:2]); d /= np.linalg.norm(d, axis=2, keepdims=True)
     n, m = a.shape; k = np.arange(n * m).reshape(n, m); t = np.concatenate([np.stack([k[:-1, :-1], k[1:, 1:], k[1:, :-1]], 2).reshape(-1, 3), np.stack([k[:-1, :-1], k[:-1, 1:], k[1:, 1:]], 2).reshape(-1, 3)]); p, d = p.reshape(-1, 3), d.reshape(-1, 3); q = t[len(t) // 3]
     slope = (p, d, p[:, [0, 2]], t if np.cross(p[q[1]] - p[q[0]], p[q[2]] - p[q[0]]) @ d[q[0]] > 0 else t[:, ::-1], None)
-    bank = [some(whole, (blown - trodden > -0.04) | (b.x < -0.80)), outside(slope, [(b.low + 0.03, b.low + b.d * np.array(b.shape[::-1]) - 0.03)])]
+    bank = [outside(some(whole, (blown - trodden > -0.04) | (b.x < -0.15)), near), outside(slope, [(b.low + 0.12, b.low + b.d * np.array(b.shape[::-1]) - 0.12)])]
     # What stands behind the eye, up the sun's way (164 degrees round and 17 up, up being up): the shoulder of the hill, which keeps the sun off all but the valley and the tops of what stands lower down.
     m = LEVEL.T @ turned(164, 17, 0); u = np.array([-45, 8, 10, 13, 18, 70.0]); top = np.array([34, 34, 13, 2, -3, -8.0]); p = np.concatenate([np.stack([u, h, np.full(6, -45.0)], 1) for h in (top, np.full(6, -45.0))]) @ m.T; t = np.array([q for k in range(5) for q in ((k, k + 6, k + 7), (k, k + 7, k + 1))])
     shade = (np.concatenate([p, p - 0.5 * m[:, 2]]), np.concatenate([np.broadcast_to(m[:, 2], p.shape), np.broadcast_to(-m[:, 2], p.shape)]), np.zeros((24, 2)), np.concatenate([t, t[:, ::-1] + 12]), None)
@@ -304,18 +305,18 @@ def crack_shapes():
     for k, d in dict(lead=0.010, foot=0.008, sill=0.008, nub=0.03, slab=0.010, strip=0.010, right=0.009, rib_a=0.009, rib_b=0.009, stop=0.014, tower=0.045, spire=0.02).items():
         if k in beyond: blocks[k] = hewn(far_off, beyond[k], layers[k], 73, d, np.full(far_off.shape, -1, np.float32))
         else: blocks[k] = hewn(b, planes[k], layers[k], 40 + 5 * list(planes).index(k), d, np.maximum.reduce([white - 0.05] + [v - 0.04 for j, v in cut.items() if j != k]))
-    snow = [outside(some(whole, (blown - trodden < 0.04) & (b.x > -0.86)), near), *(c.mesh(f, None) for c, f in parts), *lain]; bare = lambda m: (np.float32(m[0]), np.float32(m[1]), np.int32(m[3])); return blocks | {f'snow{i}': bare(m) for i, m in enumerate(snow)} | {f'bank{i}': bare(m) for i, m in enumerate(bank)} | {'shade': bare(shade)}
+    snow = [outside(some(whole, (blown - trodden < 0.04) & (b.x > -0.17)), near), *(c.mesh(f, None) for c, f in parts), *lain]; bare = lambda m: (np.float32(m[0]), np.float32(m[1]), np.int32(m[3])); return blocks | {f'snow{i}': bare(m) for i, m in enumerate(snow)} | {f'bank{i}': bare(m) for i, m in enumerate(bank)} | {'shade': bare(shade)}
 
 
 def crack_snow(at, planes):
     """What fell on the rocks of `crack`, on the near ones and on the crag beyond."""
-    def fallen(names, low, high, d, deep, more=lambda c: None):
-        c = Block(low, high, d); rock = np.maximum.reduce([c.cut([(LEVEL @ p, LEVEL @ n, *soft) for p, n, *soft in planes[k]], 0.004) for k in names]); v, n, _, t, _ = c.mesh((laid(rock, d, deep, 7, more(c), 39) + (d < 0.03) * (0.025 * (np.abs(c.noise(0.16, 61)) - 0.7) + 0.009 * (np.abs(c.noise(0.07, 62)) - 0.7))).astype(np.float32), None)
+    def fallen(names, low, high, d, deep, more=lambda c: None, broken=0):
+        c = Block(low, high, d); rock = np.maximum.reduce([c.cut([(LEVEL @ (p - n * broken), LEVEL @ n, *soft) for p, n, *soft in planes[k]], 0.004) for k in names]); v, n, _, t, _ = c.mesh((laid(rock, d, deep, 7, more(c), 39) + (d < 0.03) * (0.025 * (np.abs(c.noise(0.16, 61)) - 0.7) + 0.009 * (np.abs(c.noise(0.07, 62)) - 0.7))).astype(np.float32), None)
         t = t[map_coordinates(rock, ((v[t].mean(1) - c.low) / d)[:, ::-1].T, order=1) < 0.03]; used, t = np.unique(t, return_inverse=True); return v[used] @ LEVEL, n[used] @ LEVEL, None, t.reshape(-1, 3), None
     # What slid down from above lies in heaps along the crest and over the block in the gap, and the great cushion over the right one hangs from what is higher still: where in the picture, how far off, half how wide and how thick.
-    heaps = [(at(x, y, far), (w, tall, w)) for x, y, far, w, tall in ((790, 235, 3.75, 0.24, 0.20), (835, 290, 3.65, 0.17, 0.17), (850, 215, 4.30, 0.26, 0.20), (905, 190, 4.90, 0.30, 0.20), (905, 285, 4.00, 0.20, 0.20), (965, 235, 5.20, 0.18, 0.18), (1012, 325, 4.15, 0.25, 0.26))] + [(at(1800, 75, 2.62), (1.05, 0.62, 0.72))]
-    slid = lambda c: np.maximum.reduce([1 - np.sqrt(sum(((a - o) / w) ** 2 for a, o, w in zip((c.x, c.y, c.z), LEVEL @ p, size))) for p, size in heaps])
-    return [fallen([k for k in planes if k not in ('foot', 'sill', 'tower', 'nub')], (-3.2, 0.0, -6.4), (3.2, 3.6, -0.3), 0.016, 0.30, slid), fallen(['tower', 'nub'], (-2.0, 2.5, -15.0), (8.0, 13.0, -5.0), 0.05, 0.5)]
+    heaps = [(at(x, y, far), (w, tall, w)) for x, y, far, w, tall in ((790, 240, 3.70, 0.30, 0.24), (835, 300, 3.62, 0.24, 0.22), (870, 215, 4.30, 0.34, 0.24), (905, 185, 4.85, 0.34, 0.22), (905, 315, 3.95, 0.24, 0.22), (950, 300, 4.40, 0.28, 0.22), (965, 250, 4.90, 0.26, 0.22), (1012, 330, 4.10, 0.27, 0.25), (1085, 320, 3.50, 0.22, 0.16))] + [(at(1800, 75, 2.62), (1.05, 0.62, 0.72))]
+    slid = lambda c: reduce(lambda a, b: smax(a, b, 0.5), [1 - np.sqrt(sum(((a - o) / w) ** 2 for a, o, w in zip((c.x, c.y, c.z), LEVEL @ p, size))) for p, size in heaps]) + 0.35 * (np.abs(c.noise(0.26, 63)) - 0.55) + 0.12 * (np.abs(c.noise(0.12, 64)) - 0.6)
+    return [fallen([k for k in planes if k not in ('foot', 'sill', 'tower', 'nub')], (-3.2, 0.0, -6.4), (3.2, 3.6, -0.3), 0.016, 0.30, slid), fallen(['tower', 'nub'], (-2.0, 2.5, -15.0), (8.0, 13.0, -5.0), 0.05, 0.5, broken=0.25)]  # so far its ledges broke off
 
 
 def crack_hill():
@@ -374,12 +375,13 @@ def crack(materials):
     `materials` holds what examples/materials/materials makes of these four. Its shapes come from the file SHAPES names, if it does: `sculpt.py shapes FILE` makes that, on a machine with 10 GB to spare."""
     shapes = os.environ.get('SHAPES'); file = np.load(shapes) if shapes else None; shapes = {k[:-2]: [file[f'{k[:-1]}{i}'] for i in range(3)] for k in file if k.endswith('/0')} if shapes else crack_shapes(); at, planes = crack_planes(); beds = crack_beds(at, planes)
     sunny, shady, dug, fallen = (made(f'{materials}/{k}') for k in ('lichen_rock', 'lichen_rock_dark', 'packed_snow', 'settled_snow'))
+    sunny[0]['factor'] = (0.88, 1.0, 1.15); shady[0]['factor'] = (1.4, 1.6, 1.9)  # this rock is a colder grey, and what lies in the shade not as dark
     block = lambda k, stuff: clad(shapes.pop(k), stuff, planes[k], np.array(beds[k][0], float) / np.linalg.norm(beds[k][0]))
     left = joined(*(block(k, sunny) for k in ('lead', 'foot', 'sill', 'nub', 'slab'))); right = joined(*(block(k, shady) for k in ('strip', 'right', 'rib_a', 'rib_b', 'stop', 'tower', 'spire'))); print('blocks', len(left[3]), len(right[3]), flush=True)
     # The bed and the heap, snow0 and 1, were trodden and dug; all else lies as it fell.
-    # The bank has its grain laid on square to the way it leans, and the hillside a larger one, or it shows how often that is repeated.
-    n = shapes['bank0'][1].mean(0); n /= np.linalg.norm(n); a = np.cross(n, (0, 0, 1)); a /= np.linalg.norm(a); aslant = np.stack([a, n, np.cross(a, n)], 1)
-    white = lambda stuff, much, names: joined(*(strewn((*shapes[k][:2], None, shapes[k][2], stuff[0]), stuff[1], stuff[2] * (5 if k == 'snow7' else 1), (1, 4) if k == 'snow0' else (1,), much, aslant if k[:4] == 'bank' else np.eye(3)) for k in names)); v, n, t = shapes.pop('shade')
+    # The bank and the hillside have their grain laid on square to the way they lean, the hillside a larger one, or it shows how often that is repeated.
+    def aslant(n): n = n.mean(0); n /= np.linalg.norm(n); a = np.cross(n, (0, 0, 1)); a /= np.linalg.norm(a); return np.stack([a, n, np.cross(a, n)], 1)
+    white = lambda stuff, much, names: joined(*(strewn((*shapes[k][:2], None, shapes[k][2], stuff[0]), stuff[1], stuff[2] * (5 if k == 'snow7' else 1), (1, 4) if k == 'snow0' else (1,), much, aslant(shapes['bank0' if k[:4] == 'bank' else k][1]) if k[:4] == 'bank' or k == 'snow7' else np.eye(3)) for k in names)); v, n, t = shapes.pop('shade')
     return [left, right, white(dug, 1, ['snow0', 'snow1']), joined(white(fallen, 1, sorted(set(shapes) - {'snow0', 'snow1'})), (v, n, v[:, :2], t, fallen[0]))]
 
 

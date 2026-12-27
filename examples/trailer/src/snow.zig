@@ -683,7 +683,7 @@ pub fn rockGully(s: *Stage) !void {
     const above: Spot = .{ .at = .{ basin[0] + 200, (surveyed(basin[0] + 200, -4400) orelse 0) + 4, -4400 }, .turn = turned(-285, 0, 0) };
     const outside = try stands(s, above, basin, &.{ "basin", "basin_far" });
     const spot: ?Spot = if (outside) above else try alps(s, 1204 + 39.4, -1196 + 12.2, 25);
-    if (outside) try forest(s, above, bagel.math.rotate(turned(-32, 0, 0), .{ 0, 0, -1750 }), 1450, 110_000, .{ "far_fir_a", "far_fir_b", "far_fir_c" }, 9, 0.35);
+    if (outside) try forest(s, above, bagel.math.rotate(turned(-32, 0, 0), .{ 0, 0, -1750 }), 1450, 110_000, .{ "far_fir_a", "far_fir_b", "far_fir_c" }, 15, 0.35);
     if (try s.use("crack", .ground, .{ .position = .{ 0.2, 1.9, 0 }, .scale = 1, .rotation = turned(64.3, -25.5, -8.6) })) {
         // Where the reel's own stood and how it turned, found from what moves how far from one picture to the next, and level by the far skyline.
         s.turns = &.{};
@@ -725,11 +725,11 @@ pub fn rockGully(s: *Stage) !void {
         s.bounce = true;
         s.app.renderer.gi.ray_detail = 0.003; // it is one mesh with the hill behind it, and rays must not meet the rock and snow before one's eyes as coarse as that
         s.environment.atmosphere.mie_scattering = 5e-6;
-        s.environment.ground_albedo = @splat(0.1); // what lies past the shapes that rays meet is mostly this hill's own shaded side
+        s.environment.ground_albedo = @splat(0.05); // the snow that sends light up here is there for the rays to meet, and more would fill the hollows
         // The reel's camera takes snow in the shade for white, and the sky for a deep blue.
-        s.environment.atmosphere.rayleigh_scattering = .{ 0.7e-6, 4.5e-6, 18e-6 };
-        s.environment.grade = .{ .white = .{ 1.02, 1.04, 0.83 }, .power = @splat(1.4), .saturation = 1 };
-        s.environment.exposure = 9.3; // most of it lies in the shade, and the camera opens as the bright slope leaves its picture
+        s.environment.atmosphere.rayleigh_scattering = .{ 0.5e-6, 3.8e-6, 18e-6 };
+        s.environment.grade = .{ .white = .{ 1.23, 1.09, 0.70 }, .power = @splat(1.6), .saturation = 1 };
+        s.environment.exposure = 8.9; // most of it lies in the shade, and the camera opens as the bright slope leaves its picture
         s.move = struct {
             /// The reel's camera sets itself anew all the while: frames, and stops darker than 72 frames in.
             const stops = [_][2]f32{ .{ 0, 2.0 }, .{ 8, 1.3 }, .{ 16, 0.9 }, .{ 28, 0.8 }, .{ 32, 0.6 }, .{ 40, 0.25 }, .{ 48, 0.07 }, .{ 60, -0.07 }, .{ 72, 0 }, .{ 80, 0.05 }, .{ 88, 0.15 }, .{ 104, 0.3 }, .{ 142, 0.4 } };
@@ -740,11 +740,13 @@ pub fn rockGully(s: *Stage) !void {
                 st.app.environment.exposure = st.environment.exposure + std.math.lerp(a[1], b[1], std.math.clamp((t - a[0]) / (b[0] - a[0]), 0, 1));
             }
         }.move;
-        // The fir whose lower boughs `crack` has under snow, and two by themselves on the slope below: each some trees in one, for as many boughs, and the snow of a smaller one, so that the twigs' ends show.
-        for ([_]struct { V, f32 }{ .{ .{ -0.93, 0.3, -5.06 }, 0.56 }, .{ .{ -13.3, -7.0, -17.38 }, 1 }, .{ .{ -18.86, -8.5, -35.41 }, 0.55 } }) |fir| for ([_]struct { []const u8, f32, f32 }{ .{ "sapling_a", 1, 20 }, .{ "sapling_a", 1.04, 143 }, .{ "sapling_a", 0.97, 262 }, .{ "laden_sapling_a", 0.88, 20 }, .{ "far_fir_a", 7.6, 0 } }) |tree| {
-            if (fir[0][2] > -10 and (tree[0][0] == 'f' or tree[2] > 100)) continue; // seen from afar they need a dark inside
+        // The fir whose lower boughs `crack` has under snow, and two by themselves on the slope below, whose needles are near black against the bright valley.
+        const Tree = struct { []const u8, f32, f32 };
+        const near = [_]Tree{.{ "sapling_a", 1, 20 }};
+        const lone = [_]Tree{ .{ "far_fir_a", 7.8, 20 }, .{ "far_fir_b", 7.4, 77 }, .{ "far_fir_c", 7.0, 140 } };
+        for ([_]struct { V, f32, []const Tree }{ .{ .{ -0.93, 0.3, -5.06 }, 0.56, &near }, .{ .{ -13.3, -7.0, -17.38 }, 1, &lone }, .{ .{ -18.86, -8.5, -35.41 }, 0.55, &lone } }) |fir| for (fir[2]) |tree| {
             const mesh = try s.model(tree[0]) orelse continue;
-            if (tree[0][0] == 'l') try s.app.setFinish(mesh, 0, all_snow) else if (tree[0][0] == 's') for (0..3) |m| try s.app.setFinish(mesh, @intCast(m), settled(0.25));
+            if (tree[0][0] == 's') for (0..3) |m| try s.app.setFinish(mesh, @intCast(m), settled(0.25));
             _ = try s.use(tree[0], .ground, .{ .position = fir[0], .scale = fir[1] * tree[1], .rotation = turned(tree[2], 0, 0) });
         };
         // Its shape has its materials' own relief: nothing may shift them on it, as their recipes ask for elsewhere, nor roughen the snow once more as snow.slang does.
