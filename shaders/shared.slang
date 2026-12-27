@@ -935,7 +935,7 @@ struct Gi {
     uint screen_bounce;
     float inverse_world;
     float2 jitter; // current scene sample offset in pixels
-    int4 probe_origin; // xyz first probe in cells two of the finest wide, w enabled
+    int4 probe_origin; // xyz first probe in cells two of the finest wide, w 1 for the shading and the fog, 2 for the fog alone, 0 for none
     float4 cell; // x metres a side of the finest level's cells, y 1 / x, z how far off rays find the light out of doors, 0 indoors
     uint tile; // least pixels along each side of a lookout's tile
     uint turns; // frames in which a lookout looks each of its ways once

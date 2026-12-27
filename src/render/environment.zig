@@ -163,7 +163,8 @@ pub const Weather = struct {
     cirrus_speed: f32 = 0,
     /// Fog: extinction per metre at `fog_base`, falling by e every `fog_falloff` metres up.
     fog_density: f32 = 0,
-    /// Distance in metres over which sunlight in mist samples the shadow cascades.
+    /// Metres of the fog on the way to the eye whose light is looked up: the sun's in the shadow maps, and the sky's, where there is
+    /// bounced light, by how much of it gets in between what stands there, which goes for the fog behind too. 0 for all of both.
     fog_shadow_range: f32 = 0,
     fog_base: f32 = 0,
     fog_falloff: f32 = 60,
