@@ -1003,10 +1003,11 @@ float4 fs_gather(float4 position : SV_Position) : SV_Target {
     Kept kept;
     float age = 0;
 #ifdef RAYS
+    // Kept beside the light, in its signs, for `fs_smooth`.
+    float open = foliage || isGrass(id) ? 1 : unfolded(px, local, planeNormal(depth, view, px, local), FOLD_LINES, uint2(gp));
     float4 near = float4(heldLight(gp, p, n, foliage), open_air ? raysFind(params, length(local)) : 1);
     blend = lerp(blend, 1 / float(max(heldAge(held[heldAt(params.frame & 1, gp)]), 1)), near.w);
     const bool fine = false; // rays see a leaf as it is
-    if (!foliage && !isGrass(id)) near.rgb /= unfolded(px, local, planeNormal(depth, view, px, local), FOLD_LINES, uint2(gp));
 #else
     float4 near = (cloth || !foliage) && !isGrass(id) ? lookLight(px, p, n, length(local), age) : 0;
     // As young as the lookouts' light is this: the first guess must not stay in it for longer than in theirs.
@@ -1073,7 +1074,7 @@ float4 fs_gather(float4 position : SV_Position) : SV_Target {
             float last = length(p - params.last_eye.xyz);
             float tolerance = (foliage ? 0.14 : 0.065) * last + 0.06 * params.cell.x;
             float3 sum = 0;
-            float confidence = 0;
+            float confidence = 0, left = 0;
             [unroll] for (uint i=0; i<4; ++i) {
                 int2 offset = int2(i & 1, i >> 1);
                 float4 h = history.Load(int3(clamp(base + offset, int2(0), int2(params.size) - 1), 0));
@@ -1087,7 +1088,8 @@ float4 fs_gather(float4 position : SV_Position) : SV_Target {
                 float agreement=dot(n,decodeNormal(stat.zw));
                 if (round(stat.z*0.25) != surfaceClass(id,foliage)) weight *= 0.12;
                 weight *= lerp(0.18,1.0,smoothstep(0.12,0.88,foliage?abs(agreement):agreement));
-                sum += weight * h.rgb;
+                sum += weight * abs(h.rgb);
+                left += weight * shareIn(h.rgb);
                 confidence += weight;
             }
             if (confidence > 0.001) {
@@ -1097,9 +1099,15 @@ float4 fs_gather(float4 position : SV_Position) : SV_Target {
                 if (params.probe_origin.w != 0)
                     keep *= 1 - 0.43*smoothstep(0.72,2.4,change);
                 e = lerp(e,prev,keep);
+#ifdef RAYS
+                open = lerp(open, left / confidence, keep);
+#endif
             }
         }
     }
+#ifdef RAYS
+    e = withShare(e, open, hash01(uint2(gp), 65 + params.frame));
+#endif
     return float4(e, dist * side);
 }
 
@@ -1119,7 +1127,7 @@ float4 fs_stats(float4 position : SV_Position) : SV_Target {
 #endif
     float4 light=history.Load(int3(i,0));
     float kind=surfaceClass(id, light.a<0);
-    float y=log2(1+max(0,luminance(light.rgb)));
+    float y=log2(1+max(0,luminance(abs(light.rgb))));
     float2 m=float2(y,y*y);
     if(params.history!=0) {
         float4 last=mul(params.last_view_proj,float4(at+(view.eye.xyz-params.last_eye.xyz),1));
@@ -1144,7 +1152,7 @@ float4 fs_stats(float4 position : SV_Position) : SV_Target {
             if (k == 12 || any(q < 0) || any(q >= int2(params.size))) continue;
             float4 other = history.Load(int3(q, 0));
             if (other.a <= 0 || other.a >= 60000 || abs(dot(viewRay(view, float2(q * int(params.factor) + params.at) + 0.5) * other.a - at, n)) > 0.004 * light.a + 0.003) continue;
-            float x = log2(1 + max(0, luminance(other.rgb)));
+            float x = log2(1 + luminance(abs(other.rgb)));
             about += float3(x, x * x, 1);
         }
         about /= about.z;
@@ -1203,6 +1211,7 @@ struct Clean {
     float sigma;
     float alike; // the light about the texel, which its own is held against too: one ray's find must not stand out as a speck
     float3 sum;
+    float3 left; // for `foldShare`
     float total;
 
     float2 half_step() { return float2(params.at) + 0.5; }
@@ -1217,14 +1226,21 @@ struct Clean {
     }
 
     [mutating]
+    void add(float3 light, float w) {
+        float open = shareIn(light);
+        light = abs(light);
+        sum += w * light;
+        left += w * float3(open, open * open, open * luminance(light));
+        total += w;
+    }
+
+    [mutating]
     void take(int2 o, float w) {
         int2 q = i + o;
         if (any(q < 0) || any(q >= int2(params.size))) return;
         float4 light = history.Load(int3(q, 0));
         float4 other = moments.Load(int3(q, 0));
-        w *= on(q, light.a, other) * exp(-abs(alike - other.x) / (SHARE_FLICKER * sigma + SHARE_STOPS));
-        sum += w * light.rgb;
-        total += w;
+        add(light.rgb, w * on(q, light.a, other) * exp(-abs(alike - other.x) / (SHARE_FLICKER * sigma + SHARE_STOPS)));
     }
 };
 
@@ -1247,12 +1263,12 @@ Clean cleaning(int2 i) {
     }
     c.sigma /= all;
     c.alike /= all;
-    c.total = max(exp(-abs(c.alike - c.stat.x) / (SHARE_FLICKER * c.sigma + SHARE_STOPS)), 1e-3);
-    c.sum = c.total * c.center.rgb;
+    c.add(c.center.rgb, max(exp(-abs(c.alike - c.stat.x) / (SHARE_FLICKER * c.sigma + SHARE_STOPS)), 1e-3));
     return c;
 }
 
-/// Far and wide, at a few places.
+/// Far and wide, at a few places. The light is left as with nothing close by, and in its signs what that takes of it
+/// (`foldShare`), which `fs_finish` takes again pixel by pixel.
 [shader("fragment")]
 float4 fs_smooth(float4 position : SV_Position) : SV_Target {
     int2 i = int2(position.xy);
@@ -1275,6 +1291,8 @@ float4 fs_smooth(float4 position : SV_Position) : SV_Target {
         c.take(int2(round(SMOOTH_REACH / float(params.factor) * r * (a * float2(-up.y, up.x) + s * flat * up))), exp(-2 * r * r));
     }
     float3 light = c.sum / c.total;
+    c.left /= c.total;
+    float3 folded = withShare(light, foldShare(c.left, luminance(light)), hash01(uint2(i), 66 + params.frame));
     // A strip too narrow to share with enough others would keep one ray's find as a speck: the light about it, on whatever
     // surface, bounds it.
     float few = 1 - smoothstep(4, 9, c.total);
@@ -1284,16 +1302,16 @@ float4 fs_smooth(float4 position : SV_Position) : SV_Target {
             int2 q = i + 3 * (int2(k % 3, k / 3) - 1);
             if (k == 4 || any(q < 0) || any(q >= int2(params.size))) continue;
             float4 l = history.Load(int3(q, 0));
-            if (abs(l.a) < 60000) about += float2(luminance(l.rgb), 1);
+            if (abs(l.a) < 60000) about += float2(luminance(abs(l.rgb)), 1);
         }
-        if (about.y > 0) light *= lerp(1, min(1, 1.2 * about.x / (about.y * max(luminance(light), 1e-6))), few);
+        if (about.y > 0) folded *= lerp(1, min(1, 1.2 * about.x / (about.y * max(luminance(light), 1e-6))), few);
     }
-    return float4(light, c.center.a);
+    return float4(folded / (1 - shareIn(folded) * (1 - c.left.x)), c.center.a);
 }
 
-/// The share of its light that what stands within a hand's breadth or two leaves pixel `px`. Smoothing would lose it: the light
-/// is kept without it (`fs_gather`) and gets it back last (`fs_finish`), so that none is lost or counted twice. The lines looked
-/// along start by chance at each `place`: a square's own order would show as a pattern.
+/// The share of its sky that what stands within a hand's breadth or two leaves pixel `px`. What that takes of the light
+/// smoothing would lose: it is found from the places smoothed over and laid on last. The lines looked along start by chance at
+/// each `place`: a square's own order would show as a pattern.
 float unfolded(int2 px, float3 local, float3 n, uint lines, uint2 place) {
     uint2 start = uint2(4 * float2(hash(place, 51), hash(place, 52)));
     return max(openAbout(depth, view, px, local, n, lines, start, params.frame), 0.2);
@@ -1311,7 +1329,7 @@ float4 fs_finish(float4 position : SV_Position) : SV_Target {
     int2 base = int2(round(at));
     float3 local, n;
     bool leaf, cloth;
-    if (!looksFrom(px, local, n, leaf, cloth)) return float4(history.Load(int3(clamp(base, int2(0), int2(params.size) - 1), 0)).rgb, NO_SURFACE);
+    if (!looksFrom(px, local, n, leaf, cloth)) return float4(abs(history.Load(int3(clamp(base, int2(0), int2(params.size) - 1), 0)).rgb), NO_SURFACE);
     float dist = length(local);
     uint id = ids.Load(int3(px, 0));
     float kind = surfaceClass(id, leaf);
@@ -1331,6 +1349,7 @@ float4 fs_finish(float4 position : SV_Position) : SV_Target {
         int2 q = base + int2(k % 3, k / 3) - 1;
         if (any(q < 0) || any(q >= int2(params.size))) continue;
         light[k] = history.Load(int3(q, 0));
+        light[k].rgb = abs(light[k].rgb) * (1 - shareIn(light[k].rgb) * (1 - open));
         float far = abs(light[k].a);
         if (far >= 60000) continue;
         float4 stat = moments.Load(int3(q, 0));
@@ -1377,8 +1396,8 @@ float4 fs_finish(float4 position : SV_Position) : SV_Target {
         near.rgb /= max(near.w, 1e-6);
         float age;
         float4 told = leaf || isGrass(id) ? 0 : lookLight(px, view.eye.xyz + local, n, dist, age);
-        near.rgb = lerp(near.rgb, told.rgb, told.w);
-        if (found == 0) return float4(near.rgb * open, side * dist);
+        near.rgb = lerp(near.rgb, told.rgb * open, told.w);
+        if (found == 0) return float4(near.rgb, side * dist);
     }
     like /= all;
     float3 sum = 0;
@@ -1389,7 +1408,7 @@ float4 fs_finish(float4 position : SV_Position) : SV_Target {
         sum += w * light[k].rgb;
         total += w;
     }
-    return float4(lerp(near.rgb, lerp(sum / total, round_mean.rgb, turns), found) * open, side * dist);
+    return float4(lerp(near.rgb, lerp(sum / total, round_mean.rgb, turns), found), side * dist);
 }
 
 /// Covers the pixels `fs_finish` lays light out for.

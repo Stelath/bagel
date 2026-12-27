@@ -1,5 +1,5 @@
-// The test of how wide reflections are blended (`glossBlur` and what follows it in shaders/shared.slang), which `zig build
-// test` builds for the CPU by way of C++. Prints what is wrong, then "done".
+// The test of how wide reflections are blended (`glossBlur` and what follows it in shaders/shared.slang) and of `foldShare`,
+// which `zig build test` builds for the CPU by way of C++. Prints what is wrong, then "done".
 import shared;
 
 /// What repeated blending adds to the square of a reflection's width along an axis, in texels, once it has settled: the
@@ -37,6 +37,18 @@ export __extern_cpp int main() {
     expect(glossBlur(0.0144, 2, 2.7, 0, texel) == 1, 8, glossBlur(0.0144, 2, 2.7, 0, texel));
     expect(glossPast(glossShare(glossBlur(0.0144, 2, 2.7, 1 / 0.16, texel))) < 0.25, 9, glossBlur(0.0144, 2, 2.7, 1 / 0.16, texel));
     expect(glossBlur(0.0144, 2, 2.7, 1 / 0.01, texel) == 1, 10, glossBlur(0.0144, 2, 2.7, 1 / 0.01, texel));
+    // Light the same all over, light that goes with the share left open, half of each, and places all left the same.
+    for (int i = 0; i < 3; i++) {
+        float3 left = 0;
+        float y = 0;
+        for (int k = 0; k < 8; k++) {
+            float open = 0.5 + 0.5 * k / 7.0, light = 3 * (1 - i / 2.0 * (1 - open));
+            left += float3(open, open * open, open * light) / 8;
+            y += light / 8;
+        }
+        expect(abs(foldShare(left, y) - i / 2.0) < 0.06, 11, foldShare(left, y));
+    }
+    expect(abs(foldShare(float3(0.6, 0.36, 1.2), 2) - 1) < 1e-4, 12, foldShare(float3(0.6, 0.36, 1.2), 2));
     printf("done\n");
     return 0;
 }

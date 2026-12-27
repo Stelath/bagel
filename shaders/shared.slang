@@ -893,6 +893,16 @@ float shareIn(float3 light) {
     return dot(float3(asuint(light) >> 31), float3(1, 2, 4)) / 7;
 }
 
+/// Of what stands close by, how much it darkens the light of a surface, 0 to 1, from the means over places on it: `y` of their
+/// light, `left` of the share they have left open (`unfolded` in shaders/gi.slang), of its square and of its product with the
+/// light. Under a dark thing the light goes with that share; next to a wall as bright as itself it does not change.
+float foldShare(float3 left, float y) {
+    // The line through light over share, and with too little spread to tell, the one on which nothing comes back.
+    float most = y / max(left.x, 0.2);
+    float slope = clamp((left.z - left.x * y + 0.001 * most) / (left.y - left.x * left.x + 0.001), 0, most);
+    return slope / max(y + slope * (1 - left.x), 1e-6);
+}
+
 /// Of the light about a crown, what leaves deep in it get.
 static const float DEEP_LEAF = 0.19;
 /// Where below the reflections the lookouts' light lies (shaders/lookouts.slang), 2 by 2 texels each, a tile's second ones below its first.
