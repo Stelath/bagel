@@ -29,9 +29,53 @@ struct Taa {
     Wind last_wind;
     uint4 motion_count; // y 1 where there is motion though no history
     float4 water; // the live water's window: xy its corner, z 1 / its side in metres, w seconds since last frame, 0 where there is none
+    float4 went; // xyz the eye's way since last frame
+    float4 ball_turn; // a planet behind the scene: turns this frame's directions from its middle to last frame's
+    float4 ball; // km from its middle: x to the eye, 0 for no planet, y to what is seen of it, z to where its air ends; w how far the eye rose
 };
 
 ConstantBuffer<Taa> taa;
+
+/// Where `came` found the surface, from last frame's eye, times the depth.
+static float3 came_from;
+
+/// From the eye through `ndc` to what is seen there, times the depth.
+float3 wayTo(float2 ndc) {
+    float wide = wideOf(taa.last_view_proj);
+    float3 across = mul(taa.from_screen, float4(ndc, 0, 0)).xyz, ahead = mul(taa.from_screen, float4(0, 0, 0, 1)).xyz;
+    return lensRay(wide, ahead / taa.near, (ahead + across) / taa.near) * taa.near;
+}
+
+/// Last frame's clip position of what is seen at `ndc` at depth `d`, times the depth. What nothing stands before is infinitely
+/// far off, but for a planet, which goes by below.
+float4 came(float2 ndc, float d) {
+    float r = taa.ball.x;
+    if (d <= 0 && r != 0) {
+        came_from = normalize(wayTo(ndc));
+        float up = r * came_from.y;
+        float over = (r - taa.ball.y) * (r + taa.ball.y);
+        float root = up * up - over;
+        // Past its edge, what is nearest the ball; out in space the stars.
+        float t = root > 0 ? (over > 0 ? -up - sqrt(root) : sqrt(root) - up) : -up;
+        if (t > 0 && r * r - up * up < taa.ball.z * taa.ball.z) {
+            float3 p = float3(0, r, 0) + t * came_from;
+            float3 q = taa.ball_turn.xyz;
+            came_from = t * came_from + 2 * cross(q, cross(q, p) + taa.ball_turn.w * p) + float3(0, taa.ball.w, 0);
+        }
+    } else {
+        if (wideOf(taa.last_view_proj) == 0) return mul(taa.reproject, float4(ndc, d, 1));
+        came_from = wayTo(ndc) + taa.went.xyz * d;
+    }
+    return throughLens(taa.last_view_proj, mul(taa.last_view_proj, float4(came_from, 0)), came_from);
+}
+
+/// What `shift`, times the depth, adds to what `came` gave.
+float4 besides(float3 shift) {
+    float4 clip = mul(taa.last_view_proj, float4(shift, 0));
+    if (wideOf(taa.last_view_proj) == 0) return clip;
+    float3 to = came_from + shift;
+    return throughLens(taa.last_view_proj, mul(taa.last_view_proj, float4(to, 0)), to) - throughLens(taa.last_view_proj, mul(taa.last_view_proj, float4(came_from, 0)), came_from);
+}
 /// At least this of the current frame where the wind moves the surface.
 static const float SWAY_BLEND = 0.25;
 /// Output pixels a frame up to which the fastest point of a plant may go without its history following it.
@@ -51,25 +95,11 @@ StructuredBuffer<Material> materials;
 StructuredBuffer<uint4> blades;
 StructuredBuffer<Vertex> wind_vertices;
 StructuredBuffer<uint> wind_indices;
-struct Motion {
-    uint4 key;
-    Instance current;
-    Instance previous;
-};
 StructuredBuffer<Motion> objects;
 Texture2D<float4> live_flow; // shaders/liveshape.slang's
 
-uint findMotion(uint key) {
-    uint lo=0, hi=taa.motion_count.x;
-    while (lo<hi) {
-        uint mid=(lo+hi)/2;
-        uint id=objects[mid].key.x;
-        if (id==key) return mid;
-        if (id<key) lo=mid+1;
-        else hi=mid;
-    }
-    return taa.motion_count.x;
-}
+/// Set by `windMotion`: the wind alone moves this.
+static bool sways = false;
 
 // Compare the same point on the winning triangle in both deformed poses.
 float4 windMotion(int2 p, float2 ndc, float d, out bool is_grass) {
@@ -77,20 +107,21 @@ float4 windMotion(int2 p, float2 ndc, float d, out bool is_grass) {
     is_grass = isGrass(id);
     if (d <= 0) return 0;
     float4 q = mul(taa.from_screen, float4(ndc, 0, 1));
+    if (wideOf(taa.last_view_proj) != 0) q.xyz = wayTo(ndc);
     float3 eye = mul(taa.from_screen,float4(0,0,1,0)).xyz;
     if (taa.motion_count.x > 0) {
         float marker = scene.Load(int3(p,0)).a;
         if (marker <= 0) {
             is_grass = false;
             if (marker == 0) return 0;
-            uint index = findMotion(0x80000000u | uint(-marker-1));
+            uint index = findMotion(objects, taa.motion_count.x, 0x80000000u | uint(-marker-1));
             if (index == taa.motion_count.x) return 0;
             Motion obj = objects[index];
             float3 rel = q.xyz/d - (obj.current.position-eye);
             float4 rot = obj.current.rotation;
             float3 model = rotate(float4(-rot.xyz,rot.w),rel)/obj.current.scale;
             float3 delta = (obj.previous.position-obj.current.position) + rotate(obj.previous.rotation,model)*obj.previous.scale - rel;
-            return mul(taa.last_view_proj,float4(delta*d,0));
+            return besides(delta*d);
         }
     }
     if (is_grass) {
@@ -101,12 +132,12 @@ float4 windMotion(int2 p, float2 ndc, float d, out bool is_grass) {
         float2 old = taa.last_wind.field.xz * (float(grassSway(taa.last_wind, blade)) / 255 * GRASS_SWAY);
         float weight = float((id >> 20) & 63) / 63 * bladeHeight(blade.w);
         float3 offset = (bladeTip(rest, old) - bladeTip(rest, now)) * weight;
-        return mul(taa.last_view_proj, float4(offset * d, 0));
+        return besides(offset * d);
     }
     if (id >= VOXEL_BASE) return 0;
     Pair pair = draws[id >> 7];
     Instance inst = instances[pair.instance];
-    uint index = findMotion(pair.instance);
+    uint index = findMotion(objects, taa.motion_count.x, pair.instance);
     bool movedInstance = index != taa.motion_count.x;
     Instance previous = inst;
     if (movedInstance) previous = objects[index].previous;
@@ -120,17 +151,20 @@ float4 windMotion(int2 p, float2 ndc, float d, out bool is_grass) {
     if (!movedInstance && speed * seconds * focal * d < SLOW * taa.near) return 0;
     WindAt now = windAt(taa.wind, inst.position);
     WindAt old = windAt(taa.last_wind, previous.position);
-    // The point itself, not its triangle's three corners: where it stood at rest, by the bend and the boughs, which are
-    // smooth, and then what each wind adds to that. A leaf's corners all hinge at one place.
+    // The point itself, not its triangle's three corners, which all turn about the same: where it stands at rest, found in two
+    // steps, for a bough turns too far for one, and then what each wind adds to that.
     Cluster cl = clusters[pair.cluster & CLUSTER_MASK];
-    float4 pivot = standing(cl, wind_vertices[wind_indices[cl.index_offset + (id & 127) * 3]]).pivot;
-    float3 rest = at - windOffsetAt(taa.wind, now, r, (WindJoint)0, at);
+    Feet feet = feetOf(cl, wind_vertices[wind_indices[cl.index_offset + (id & 127) * 3]].joints);
+    WindJoint turns = windJoint(taa.wind, now, r, inst.rotation, inst.scale, feet);
+    float3 rest = at;
+    for (int k = 0; k < 2; k++) rest = at - windOffsetAt(taa.wind, now, r, turns, rest);
     float3 was = rest;
     if (movedInstance) was = rotate(previous.rotation, rotate(float4(-inst.rotation.xyz, inst.rotation.w), rest)) * (previous.scale / inst.scale);
     float3 moved = (previous.position - inst.position) + (was - rest)
-                 + windOffsetAt(taa.last_wind, old, r, windJoint(taa.last_wind, old, r, previous.rotation, previous.scale, pivot), was)
-                 - windOffsetAt(taa.wind, now, r, windJoint(taa.wind, now, r, inst.rotation, inst.scale, pivot), rest);
-    return mul(taa.last_view_proj, float4(moved * d, 0));
+                 + windOffsetAt(taa.last_wind, old, r, windJoint(taa.last_wind, old, r, previous.rotation, previous.scale, feet), was)
+                 - windOffsetAt(taa.wind, now, r, turns, rest);
+    sways = !movedInstance;
+    return besides(moved * d);
 }
 #endif
 
@@ -148,7 +182,7 @@ float2 fs_main(float4 position : SV_Position) : SV_Target {
     float2 uv = (position.xy + taa.jitter) / taa.scene_size;
     float2 ndc = uv * float2(2,-2) + float2(-1,1);
     float d = depth.Load(int3(p,0));
-    float4 last = mul(taa.reproject, float4(ndc, d, 1));
+    float4 last = came(ndc, d);
     bool grass = false;
     if (d > 0 && (taa.motion_count.x > 0 || taa.wind.field.y > 0 || taa.last_wind.field.y > 0))
         last += windMotion(p,ndc,d,grass);
@@ -303,7 +337,7 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     // What something moving off has just uncovered has no history: its neighbours' mean, or one sample that met the sky shines.
     hfloat3 result = taa.valid == 0 ? current : mean;
     float age = 1;
-    float4 last = mul(taa.reproject, float4(uv.x * 2 - 1, 1 - uv.y * 2, nearest, 1));
+    float4 last = came(float2(uv.x * 2 - 1, 1 - uv.y * 2), nearest);
     float leafMotion = 0;
 #ifdef WIND
     bool is_grass = false;
@@ -345,12 +379,19 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     // neighbourhood continuously as reprojection moves across pixels.
     float speed = max(flutter, smoothstep(0, 2.5, motion));
     // Motion makes nearest-sample changes visible in fine, high-contrast detail.
-    current = lerp(current, filtered, hfloat((taa.sharpness > 0 ? 0.72 : 0.46) * smoothstep(0, 1.2, motion)));
+    current = lerp(current, filtered, hfloat(max((taa.sharpness > 0 ? 0.72 : 0.46) * smoothstep(0, 1.2, motion), 0.72 * smoothstep(0, 0.3, leafMotion))));
     current = lerp(current, filtered, hfloat(blurred));
     // A hair is thinner than a pixel, which it is in for some frames and not for others: on the move it is averaged over its
     // neighbours and over more frames, so that it covers its share of the pixel instead of flickering.
     float strands = smoothstep(0, 0.3, hairs) * smoothstep(0, 0.3, max(motion, leafMotion));
     current = lerp(current, mean, hfloat(0.75 * strands));
+    // So are leaves and needles far off, where each frame's samples hit others of them: `fine` where they are too small on the
+    // screen to move one by one.
+    float fine = 0;
+#ifdef WIND
+    if (sways) fine = smoothstep(0, 0.08, leafMotion) * (1 - windDetail(taa.wind, taa.near / max(nearest, 1e-9)));
+#endif
+    current = lerp(current, mean, hfloat(0.7 * fine));
     hfloat sigmas = hfloat(lerp(lerp(STILL_SIGMAS, CLIP_SIGMAS, speed), 2.5, strands));
     low = max(low, mean - sigmas * sigma);
     high = min(high, mean + sigmas * sigma);
@@ -386,12 +427,13 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
             hfloat3 raw = ycocg(hfloat3(compress(prev)));
             // What this frame's samples missed the history may still hold: where it is itself uneven, as leaves against the
             // sky are, it may differ by as much again. On even ground a shadow that moves on leaves nothing behind.
-            hfloat3 uneven = (most - least) * hfloat(taa.valid == 2 ? 1 - 0.75 * speed : 0);
+            // Nor does it where something swayed past, whose edge lies in it: there it is young (`flutter` below).
+            hfloat3 uneven = (most - least) * hfloat(taa.valid == 2 ? (1 - 0.75 * speed) * smoothstep(1, 5, samples / max(confidence, 0.001)) : 0);
             hfloat3 h = clipToBox(raw, low - uneven, high + uneven);
             float change = smoothstep(1.1, 3.2, abs(float(raw.x-mean.x))/(0.04+2.5*float(sigma.x)));
             age = min(12, 1 + samples / max(confidence,0.001) * (1 - 0.65*change));
             float local = max(speed,change) * smoothstep(0.55,0.98,confidence) * saturate(1 - 3*float(sigma.x));
-            float weight = taa.valid == 2 ? lerp(STILL_BLEND, taa.blend, smoothstep(0, 0.5, leafMotion)) : taa.blend;
+            float weight = (taa.valid == 2 ? lerp(STILL_BLEND, taa.blend, smoothstep(0, 0.5, leafMotion)) : taa.blend) * (1 - 0.6 * fine);
             responsive = max(responsive, lerp(weight, max(weight, min(0.24, 1 / age)), local));
             // A coherent lighting change can have zero velocity. Give it more weight
             // only when it exceeds variation in the current footprint.
@@ -399,6 +441,7 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
             responsive = max(responsive, 0.26*smoothstep(1.0,2.5,lighting));
             responsive = lerp(responsive, min(responsive, 0.09), strands);
             result = lerp(h, current, hfloat(max(responsive * exp(-taa.sharpness * apart), taa.accumulate)));
+            age = lerp(age, 1, flutter);
         }
     }
     return float4(expand(rgb(result)), packHistory(own,age));

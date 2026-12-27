@@ -100,6 +100,14 @@ pub const Lens = struct {
     /// How much smaller things are drawn in the corners than in the middle, as a share: straight lines near the edges bow
     /// out. A good wide lens has 0.01 to 0.03, an action camera 0.2.
     distortion: f32 = 0,
+    /// A true wide lens, which `distortion` only hints at: 0 draws the ordinary flat picture, whose edges stretch until it
+    /// ends at 180 degrees; 0.5 the stereographic one, which keeps every small shape its shape and balls round; 1 the
+    /// equidistant one of most action cameras and fisheyes; 1.5 that of equal areas. The camera's angle from the bottom to
+    /// the top stays what it is, the sides take in what the lens gives them, past straight abeam if need be. The scene itself
+    /// is drawn that way, as sharp in the middle as at the edges.
+    /// shortcut: the angle from bottom to top stays under 180 degrees, nothing is left out for being hidden or out of the
+    /// picture, and water, glass and panes still draw flat; give them `projected` when a wide shot needs them.
+    wide: f32 = 0,
     /// How much spray lies on the lens, from 0 (dry) to 1.
     droplets: f32 = 0,
     /// Stops the corners are darker than the middle.
@@ -180,7 +188,8 @@ pub const Weather = struct {
     /// How wet surfaces are, 0 to 1.
     wetness: f32 = 0,
     /// The share of open, level ground that grains of fresh snow hide, seen from above, on average: 0.05 is a dusting. They
-    /// lie in patches, hide more the flatter one looks, and stay off what is steep. No drifts: at most a fifth anywhere.
+    /// lie in patches, the more so the less there is, hide more the flatter one looks, and stay off what is steep. No drifts:
+    /// at most a fifth anywhere.
     /// shortcut: things drawn as voxels far off stay bare, and so does what rays see; give them its mean for thicker snow.
     snow: f32 = 0,
     /// Metres a second, and the direction it blows towards in radians from +x towards +z. The clouds drift with it.

@@ -23,14 +23,13 @@ pub const Motion = extern struct {
     }
 };
 
-/// Runtime geometry adds a common attachment point to each connected leaf or twig.
-/// The baked file format stays unchanged.
+/// A vertex of the geometry stream: the baked one and what it turns about in the wind.
 pub const FoliageVertex = extern struct {
     position: [3]f32,
     u: f32,
     normal: [3]f32,
     v: f32,
-    pivot: [4]f32,
+    joints: baked.Joints,
 };
 
 /// Per instance set of a plain mesh.
@@ -122,6 +121,11 @@ pub const Taa = extern struct {
     motion_count: [4]u32 = @splat(0),
     /// The live water's window: its corner, 1 / its side in metres, seconds since last frame; all 0 for none.
     water: [4]f32 = @splat(0),
+    /// The eye's way since last frame.
+    went: [4]f32 = @splat(0),
+    /// How a planet behind the scene has turned since last frame, and km from its middle; all 0 for none.
+    ball_turn: [4]f32 = @splat(0),
+    ball: [4]f32 = @splat(0),
 };
 
 /// A baked mesh in the geometry stream.
@@ -154,7 +158,8 @@ pub const Material = extern struct {
     alpha_cutoff: f32,
     two_sided: u32,
     through: [3]f32,
-    _pad: u32 = 0,
+    /// `Finish.under`, a byte each, 64 for 1.
+    under: u32 = 0x40404040,
     /// x the bend, y the branches, z the flutter (`wind.Response`), w negative for mineral surfaces.
     wind: [4]f32 = @splat(0),
     coat: [4]f32 = .{ 1, 1, 1, 0 },
@@ -174,6 +179,8 @@ pub fn writeFinish(m: baked.Material, to: *Material, unit: f32) void {
     to.skin = (if (sheet) f.through else f.skin) ++ .{f.coat_roughness};
     for (to.glow[0..3], f.glow) |*g, v| g.* = v / unit;
     to.glow[3] = @floatFromInt(m.finish_masked);
+    to.under = 0;
+    for (f.under, 0..) |v, i| to.under |= @as(u32, @intFromFloat(@min(@round(64 * v), 255))) << @intCast(8 * i);
     to.vary = .{ f.vary, f.skin_depth, if (f.hair > 0) 2 else @floatFromInt(@intFromBool(sheet)), 1 - f.specular };
 }
 
@@ -436,6 +443,11 @@ pub const Gi = extern struct {
     gloss_factor: u32,
     at: [2]i32,
     last_at: [2]i32 = @splat(0),
+    /// 1 where leaves too lose light to what stands close by.
+    leaf_folds: u32 = 0,
+    /// Instances that have moved since the last frame.
+    moved: u32 = 0,
+    _: [2]u32 = @splat(0),
 };
 
 /// Mirrors `Rooms` in shaders/rooms.slang.

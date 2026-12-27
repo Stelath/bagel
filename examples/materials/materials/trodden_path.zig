@@ -9,7 +9,7 @@ const shade = material.shade;
 const lerp = material.lerp;
 
 pub const size = .{ 2, 2 };
-pub const finish: material.Finish = .{ .vary = 1.3, .specular = 0.6 };
+pub const finish: material.Finish = .{ .vary = 1.3, .specular = 0.25 };
 
 pub fn make(m: material.Maker) !material.Surface {
     const across = try m.noise(.{ .size = .{ 0.08, 0.08 }, .seed = 1, .octaves = 4, .gain = 0.5 });
@@ -26,7 +26,7 @@ pub fn make(m: material.Maker) !material.Surface {
         const loose = 1 - 0.75 * d;
         h.* = -0.010 * d + 0.0020 * a + loose * (0.0012 * k + 0.0003 * g);
         const wet = smooth(-0.4, 1, 1.6 * d - 0.5 * a);
-        c.* = shade(mix(.{ 0.056, 0.032, 0.028 }, .{ 0.028, 0.016, 0.014 }, wet), 1 + 0.18 * k + 0.12 * g);
+        c.* = shade(mix(.{ 0.032, 0.0195, 0.0185 }, .{ 0.016, 0.0098, 0.0092 }, wet), 1 + 0.18 * k + 0.12 * g);
         r.* = lerp(0.75, 0.38, wet);
     }
     m.scatter(.{ .density = 1600, .size = .{ 0.020, 0.0026 }, .smallest = 0.6, .seed = 10 }, litter.Needle{ .s = out, .bed = try m.blur(out.height, 0.004), .bright = 0.45 });

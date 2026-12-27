@@ -29,6 +29,7 @@ pub fn main(init: std.process.Init) !void {
     p.age = try std.fmt.parseFloat(f32, args[3]);
     p.wilt = try std.fmt.parseFloat(f32, args[4]);
     try recipe.make(&p);
+    try p.join(false);
     var sheets: std.ArrayList([]const u8) = .empty;
     inline for (names) |name| if (@hasDecl(@field(recipe.materials, name), "shape")) try sheets.append(arena, name);
     p.mesh.pieces = p.pieces;

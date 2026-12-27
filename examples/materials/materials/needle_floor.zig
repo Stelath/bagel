@@ -8,7 +8,10 @@ const mix = material.mix;
 const shade = material.shade;
 
 pub const size = .{ 2, 2 };
-pub const finish: material.Finish = .{ .vary = 1.3, .specular = 0.35 };
+pub const finish: material.Finish = .{ .vary = 1.3, .specular = 0.15 };
+
+// Rain has taken the red out of them.
+const wet: [4]material.Color = .{ .{ 0.040, 0.029, 0.021 }, .{ 0.092, 0.066, 0.050 }, .{ 0.165, 0.122, 0.092 }, .{ 0.26, 0.21, 0.155 } };
 
 pub fn make(m: material.Maker) !material.Surface {
     const swell = try m.noise(.{ .size = .{ 0.35, 0.35 }, .seed = 1, .octaves = 4 });
@@ -28,7 +31,7 @@ pub fn make(m: material.Maker) !material.Surface {
     for ([_]f32{ 1, 0.8, 0.5 }, [_]f32{ 0.45, 0.6, 0.8 }, 0..) |age, bright, i| {
         const seed: u32 = @intCast(i);
         m.scatter(.{ .density = 420, .size = .{ 0.040, 0.026 }, .smallest = 0.35, .fine = 1.5, .where = mats, .seed = 20 + seed }, litter.Leaf{ .s = out, .bed = try m.blur(out.height, 0.006), .grain = grain, .wear = wear, .age = age });
-        m.scatter(.{ .density = 22000, .size = .{ 0.020, 0.0026 }, .smallest = 0.6, .where = mats, .seed = 30 + seed }, litter.Needle{ .s = out, .bed = try m.blur(out.height, 0.003), .bright = bright });
+        m.scatter(.{ .density = 17000, .size = .{ 0.020, 0.0026 }, .smallest = 0.6, .where = mats, .seed = 30 + seed }, litter.Needle{ .s = out, .bed = try m.blur(out.height, 0.003), .bright = bright, .tones = wet });
         const bark = try m.patches(.{ .density = 40, .size = .{ 0.030, 0.018 }, .smallest = 0.3, .fine = 1.5, .corners = 0.8, .where = mats, .bend = .{ .x = try m.scale(grain, 0.0008), .y = try m.scale(wear, 0.0008) }, .seed = 40 + seed });
         const bed = try m.blur(out.height, 0.008);
         for (bark.inside, bark.id, bark.x, bed, grain, 0..) |in, id, x, under, g, k| {
@@ -42,6 +45,6 @@ pub fn make(m: material.Maker) !material.Surface {
     m.scatter(.{ .density = 90, .size = .{ 0.070, 0.0080 }, .smallest = 0.3, .fine = 1.5, .where = mats, .seed = 50 }, litter.Stick{ .s = out, .bed = try m.blur(out.height, 0.006), .grain = grain });
 
     const open = try m.openness(out.height, 0.010);
-    for (out.color, open) |*c, o| c.* = shade(c.*, 0.35 + 0.65 * smooth(0.35, 0.92, o));
+    for (out.color, open) |*c, o| c.* = shade(c.*, 0.1 + 0.9 * smooth(0.35, 0.92, o));
     return out;
 }

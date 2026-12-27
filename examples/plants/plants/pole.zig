@@ -33,19 +33,13 @@ pub const materials = .{
     },
     .dead = plant.Bark(.{ .size = .{ 0.1, 0.2 }, .texels = 512, .ridge = .{ 0.006, 0.03 }, .deep = 0.0003, .plate = .{ 0.005, 0.012 }, .lift = 0.0003, .furrow = .{ 0.027, 0.021, 0.015 }, .side = .{ 0.066, 0.053, 0.038 }, .crest = .{ 0.108, 0.096, 0.073 }, .algae = 0.3, .lichen = 0.6 }),
     .heart = broken.Heart,
-    .needles = plant.Leaf(.{ .long = 0.45, .texels = 1024, .wide = 0.42, .widest = 0.3, .foot = 0.7, .tip = 0.8, .stalk = 0.06, .needles = 90, .needle = 0.005, .shoots = 8, .slant = 0.85, .curl = 0.45, .roll = 0, .fold = 0, .wave = 0, .rows = 1, .across = 1, .roughness = 0.6, .tones = &.{
-        .{ .young = .{ 0.022, 0.056, 0.020 }, .old = .{ 0.040, 0.088, 0.028 }, .vein = .{ 0.07, 0.055, 0.03 } },
-        .{ .young = .{ 0.028, 0.066, 0.024 }, .old = .{ 0.050, 0.104, 0.034 }, .vein = .{ 0.08, 0.06, 0.03 } },
-    }, .fading = &.{
-        .{ .young = .{ 0.10, 0.085, 0.022 }, .old = .{ 0.15, 0.11, 0.03 }, .vein = .{ 0.08, 0.06, 0.03 } },
-        .{ .young = .{ 0.11, 0.045, 0.018 }, .old = .{ 0.16, 0.07, 0.025 }, .vein = .{ 0.07, 0.05, 0.03 } },
-    } }),
+    .needles = spruce.Shoot(40),
     .cushion = moss.Cushion,
     .shoot = plant.Leaf(moss.shoot),
 };
 
 /// The share of its height that is bare.
-const bare = 0.42;
+const bare = 0.44;
 
 pub fn make(p: *plant.Plant) !void {
     const high = 19 * std.math.pow(f32, p.age, 0.6);
@@ -58,31 +52,15 @@ pub fn make(p: *plant.Plant) !void {
         if (p.random.float(f32) < 0.5) {
             var stub = try p.grow(.{ .at = b.at, .way = b.lean(p.between(1.2, 1.6)), .long = b.thick + p.between(0.02, 0.2), .thick = .{ thick, 0.85 * thick }, .steps = 2 });
             stub.open = true;
+            stub.collar = 1.7;
             try p.wood("dead", stub);
             try broken.end(p, stub, 1, 2 * thick);
             continue;
         }
         try spruce.dead(p, "dead", b, p.between(0.4, 1.3), thick);
     }
-    for (try p.along(trunk, .{ .count = @intFromFloat((1 - bare) * high / 0.44), .from = bare, .to = 0.97, .each = 5, .turn = 0.6 })) |b| {
-        // The neighbours and the boughs above take the light: the lower ones are bare from the trunk outwards, or dead.
-        const low = (1 - b.t) / (1 - bare);
-        const long = 0.12 + 1.9 * std.math.pow(f32, low, 0.7) * @sqrt(p.age) * p.between(0.6, 1.1);
-        const thick = 0.006 + 0.007 * long;
-        if (p.random.float(f32) < 0.6 * low * low * low) {
-            try spruce.dead(p, "dead", b, long, thick);
-            continue;
-        }
-        const bough = try p.grow(.{ .at = b.at, .way = b.lean(1 + 0.6 * low), .long = long, .thick = .{ thick, 0.003 }, .wander = 0.15, .pull = .{ 0, 0.25, 0 }, .steps = 5 });
-        try p.wood("dead", bough);
-        const from = 0.1 + 0.4 * low;
-        for (try p.along(bough, .{ .count = @intFromFloat(@max(2, long * (1 - from) / 0.2)), .from = from, .each = 2, .turn = 0, .start = 0, .stray = 0.12 })) |s| {
-            const size = p.between(0.3, 0.5) * @min(1, 0.4 + 0.6 * long);
-            try p.leaf("needles", s.at, s.lean(if (s.t > 0.99) 0.25 else 0.8), plant.up + p.stray(0.25), size);
-            // What hangs hides the bough from below.
-            if (p.random.float(f32) < 0.35) try p.leaf("needles", s.at, s.way * plant.splat(0.4) - plant.up + p.stray(0.25), b.out + p.stray(0.5), 0.8 * size);
-        }
-    }
+    // The neighbours take the light: only the ends of its boughs are green, and the lower ones hang.
+    try spruce.crown(p, trunk, .{ .bark = "dead", .shoot = "needles", .high = high, .wide = 1.8 * @sqrt(p.age), .whorls = @intFromFloat((1 - bare) * high / 0.5), .bare = 0.6, .twigs = 0.11, .kinds = 10 }, bare);
     if (p.age <= 1.2) return;
     const first = p.mesh.positions.items.len;
     try p.wood("cushion", moss.foot(trunk, 2.6));

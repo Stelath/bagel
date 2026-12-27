@@ -32,7 +32,8 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     float3 q = viewRay(view, pixel);
     // The depth is along the view's axis, the ray's length per unit of it is 1 / dot(ray, forward).
     float3 forward = normalize(view.ray_z.xyz);
-    float dist = view.near / z / dot(q, forward);
+    bool wide = wideOf(view.view_proj) != 0;
+    float dist = wide ? length(viewWay(view, pixel / view.size * float2(2, -2) + float2(-1, 1))) * view.near / z : view.near / z / dot(q, forward);
     if (dist > grass.radius) return 1;
     float3 l = grass.sun.xyz;
     // Still from frame to frame: at half size an offset per frame changed too many pixels of a still view under
@@ -44,6 +45,7 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     float4 c_step = mul(view.view_proj, float4(l * (LENGTH / float(STEPS)), 0));
     float4 c = c_start + c_step * jitter;
     for (uint k = 0; k < STEPS; k++) {
+        if (wide) c = projected(view.view_proj, view.eye.xyz, start + l * (LENGTH / float(STEPS) * (jitter + float(k))));
         if (c.w <= view.near) break;
         float2 uv = c.xy / c.w * float2(0.5, -0.5) + 0.5;
         if (any(uv < 0) || any(uv >= 1)) break;

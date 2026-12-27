@@ -4,13 +4,15 @@ Shows plants made from code (see [docs/plants.md](../../docs/plants.md)): each i
 
 | | |
 | --- | --- |
-| `zig build run` | Shows `plants/oak.zig`. |
+| `zig build run` | Walks round a small clearing in a wood, planted with most of them. |
 | `zig build run -Dplant=NAME,NAME` | Shows those of `plants/`, in a row. |
 | `-Dseed=2` | Another of each kind. |
 | `-Dage=0.5` | Younger ones, or older over 1, of those that go by it: `pole`, `snag`, `log`, `hazel`, `fern`, `archangel`, `grass`. |
 | `-Dwilt=0.4` | Wilting ones, up to 1 for dead: `fern`, `hazel`, `archangel`, `pole`, `grass`. On `log` and `snag` it is how far moss has taken them, on `cut_log` and `split_log` how much snow lies on them. |
 
-Keys 1 to 9 pick a plant, the arrows go round it and nearer, W and S look up and down it, Q and E move the sun, Z and X the wind. For pictures without a window: `zig-out/bin/plants --frame oak.ppm --view 0,1,2`, three views of each plant.
+In a row, keys 1 to 9 pick a plant. In both, the arrows go round and nearer, W and S look up and down, Q and E move the sun, Z and X the wind. For pictures without a window: `zig-out/bin/plants --frame oak.ppm --view 0,1,2`, three views of each plant of a row, or of the clearing eight, `0` to `7`.
+
+To plant a clearing of your own, start from three files: `clearing_ground.zig` says how high the ground is, `clearing_floor.zig` makes that a mesh, in pieces, and `clearing.zig` sets the light and says where each kind stands, by rules that `bagel.settle` strews them by.
 
 | Plant | Shows how to |
 | --- | --- |
@@ -33,5 +35,6 @@ Keys 1 to 9 pick a plant, the arrows go round it and nearer, W and S look up and
 | `ground_ivy` | lay a creeper on the ground, in another file's leaves |
 | `cut_log`, `split_log` | saw a trunk to lengths, and split them |
 | `sticks`, `litter`, `crumbs` | strew what has fallen, and what feet leave of it |
+| `windfall` | throw down dead boughs, twigs and all, that hold each other off the ground |
 
 To write one, copy the file nearest to it, change its numbers and run again.

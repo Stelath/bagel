@@ -163,7 +163,7 @@ pub fn load(arena: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, path: []const
         try r.note("warning: {s} is alpha-tested, but its base colour is opaque everywhere (give it an alpha mask)", .{name});
     };
     return .{
-        .input = .{ .vertices = r.vertices.items, .indices = r.indices.items, .triangle_materials = r.triangle_materials.items, .materials = r.materials.items, .needles = r.needles.items, .textures = r.textures.items, .parts = r.parts.items, .places = r.places.items },
+        .input = .{ .vertices = r.vertices.items, .indices = r.indices.items, .triangle_materials = r.triangle_materials.items, .materials = r.materials.items, .needles = r.needles.items, .textures = r.textures.items, .parts = r.parts.items, .places = r.places.items, .joints = r.joints.items },
         .files = r.files.items,
         .notes = r.notes.keys(),
         .material_names = r.names.items,
@@ -233,6 +233,7 @@ const Reader = struct {
     visited: []bool = &.{},
     /// Every node with a mesh, in the order they were met.
     shown: std.ArrayList(struct { mesh: u32, world: Mat4 }) = .empty,
+    joints: std.ArrayList(baked.Joints) = .empty,
     parts: std.ArrayList(bake.Part) = .empty,
     places: std.ArrayList(baked.Place) = .empty,
     vertices: std.ArrayList(baked.Vertex) = .empty,
@@ -551,6 +552,8 @@ const Reader = struct {
                 try r.note("ignored: {s} (vertex colours are not drawn)", .{name});
             } else if (std.mem.startsWith(u8, name, "TEXCOORD_")) {
                 try r.note("ignored: {s} (no texture reads it)", .{name});
+            } else if (std.mem.eql(u8, name, "_LEAF") or std.mem.eql(u8, name, "_TWIG") or std.mem.eql(u8, name, "_BOUGH")) {
+                // The feet of what turns in the wind, xyz and then 1 or the limb's length in metres, 0 for none; read below.
             } else if (std.mem.eql(u8, name, "TANGENT")) {
                 try r.note("ignored: TANGENT (normal maps take their frame from screen-space derivatives)", .{});
             } else if (name[0] == '_') {
@@ -568,6 +571,13 @@ const Reader = struct {
         const uvs = if (a.get(texcoord)) |t| try r.accessor(t, 2, &.{ .float, .unsigned_byte, .unsigned_short }) else if (textured) return error.MissingTexCoords else null;
         if (normals.count != positions.count or (uvs != null and uvs.?.count != positions.count)) return error.MalformedGltf;
 
+        var feet: [3]?View = undefined;
+        for (&feet, [_][]const u8{ "_LEAF", "_TWIG", "_BOUGH" }) |*f, name| {
+            f.* = if (a.get(name)) |i| try r.accessor(i, 4, &.{.float}) else null;
+            if (f.* != null and f.*.?.count != positions.count) return error.MalformedGltf;
+        }
+        if (feet[2] != null and r.joints.items.len == 0) try r.joints.appendNTimes(r.arena, .{}, r.vertices.items.len);
+
         const first: u32 = @intCast(r.vertices.items.len);
         const normal_matrix = cofactor(world);
         const mirrored = determinant(world) < 0;
@@ -580,6 +590,17 @@ const Reader = struct {
                 .u = x.map[0] * uv[0] + x.map[2] * uv[1] + x.map[4],
                 .v = x.map[1] * uv[0] + x.map[3] * uv[1] + x.map[5],
             });
+            if (r.joints.items.len == 0 and feet[2] == null) continue;
+            var j: baked.Joints = .{};
+            for (feet, 0..) |given, k| if (given) |f| {
+                const at = f.get(i);
+                const foot = transformPoint(world, at[0..3].*);
+                const long = at[3] * std.math.cbrt(@abs(determinant(world)));
+                if (k == 0) {
+                    if (long > 0) j.leaf = baked.Joints.leafAt(foot);
+                } else (if (k == 1) &j.twig else &j.bough).* = if (long > 0) baked.Joints.limb(foot, long) else baked.Joints.none;
+            };
+            try r.joints.append(r.arena, j);
         }
         const indices = if (p.indices) |i| try r.accessor(i, 1, &.{ .unsigned_byte, .unsigned_short, .unsigned_int }) else null;
         const count = if (indices) |i| i.count else positions.count;
@@ -607,6 +628,7 @@ const Reader = struct {
             1 => "SCALAR",
             2 => "VEC2",
             3 => "VEC3",
+            4 => "VEC4",
             else => unreachable,
         };
         const component = std.enums.fromInt(Component, a.componentType) orelse return error.MalformedGltf;

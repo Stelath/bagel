@@ -54,7 +54,7 @@ pub const Rays = struct {
     /// Heights in rows along x.
     const Land = struct { corner: [2]f32, spacing: f32, size: [2]u32, heights: []const f32 };
 
-    pub const bindings = [_]gpu.Binding{ .rays, .storage, .storage, .storage, .storage, .texture, .texture, .texture, .texture, .sampler, .storage, .storage } ++ @as([8]gpu.Binding, @splat(.texture)) ++ [_]gpu.Binding{ .storage, .storage, .storage, .storage, .storage };
+    pub const bindings = [_]gpu.Binding{ .rays, .storage, .storage, .storage, .storage, .texture, .texture, .texture, .texture, .sampler, .storage, .storage } ++ @as([8]gpu.Binding, @splat(.texture)) ++ [_]gpu.Binding{ .storage, .storage, .storage, .storage, .storage, .storage };
     /// Of one gathered texel's `Held` in shaders/gi.slang.
     pub const held_size = 32;
 
@@ -210,7 +210,7 @@ pub const Rays = struct {
     }
 
     /// Of shaders/gi.slang's RAYS, in order.
-    pub fn resources(self: *const Rays, st: *const render.Renderer.Stream, sampler: gpu.Sampler, held: gpu.Buffer, given: gpu.Buffer) [bindings.len]gpu.Resource {
+    pub fn resources(self: *const Rays, st: *const render.Renderer.Stream, sampler: gpu.Sampler, held: gpu.Buffer, given: gpu.Buffer, movers: gpu.Buffer) [bindings.len]gpu.Resource {
         const c = st.arrays[0];
         const b = st.arrays[1];
         const m = st.arrays[2];
@@ -220,6 +220,7 @@ pub const Rays = struct {
             .{ .buffer = st.instances }, .{ .buffer = st.indices },   .{ .texture = b[0] },          .{ .texture = b[1] },       .{ .texture = b[2] },
             .{ .texture = b[3] },        .{ .texture = m[0] },        .{ .texture = m[1] },          .{ .texture = m[2] },       .{ .texture = m[3] },
             .{ .buffer = held },         .{ .buffer = held },         .{ .buffer = self.links },     .{ .buffer = given },       .{ .buffer = given },
+            .{ .buffer = movers },
         };
     }
 
@@ -227,7 +228,8 @@ pub const Rays = struct {
     pub fn place(self: *Rays, allocator: std.mem.Allocator, r: *const render.Renderer, frame: *gpu.Frame, eye: math.Vec3) !void {
         const fresh = try self.gather(allocator, r, eye);
         // Built again only when something moved: it takes 1.5 ms of an RTX 5060 for a house and its garden.
-        // shortcut: then every part of what stands still is placed anew too; keep those apart once things move among many.
+        // shortcut: then every part of what stands still is placed anew too, 47,000 of them in 0.13 ms of an RTX 5080 and 0.06 ms of the
+        // processor; keep those apart once there are many more.
         if (self.built and !fresh and std.mem.eql(u8, std.mem.sliceAsBytes(self.stood.items), std.mem.sliceAsBytes(r.baked_instances.items))) return;
         self.stood.clearRetainingCapacity();
         try self.stood.appendSlice(allocator, r.baked_instances.items);

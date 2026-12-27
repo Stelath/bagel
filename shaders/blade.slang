@@ -144,6 +144,7 @@ Surface grassSurface(Grass g, GrassBlade k, float3 p, float3 face, float3 round,
     // Rougher with the fade, as the ground.
     s.roughness = lerp(0.7, 1, saturate(2 * k.fade));
     s.foliage = k.fade < 0.99;
+    s.veined = false;
     s.cloth = false;
     s.through = 1;
     // The shadows' offset along the ground's up: a blade's own normal would push it out of thin shadows.

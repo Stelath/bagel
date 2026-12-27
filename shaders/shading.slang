@@ -70,8 +70,8 @@ float3 shade(Surface s, float3 eye, float2 contact = 1, float specular = 1, floa
     if (!wetted) wet(s.base_color, s.roughness, s.metallic, s.foliage, s.normal.y);
     if (sky.snow.x > 0) snowOn(s, eye);
 #endif
-    // A leaf's ribs and curl break up its gloss. Grass comes with its own.
-    if (s.foliage && !groundLight) specular *= 0.4;
+    // A leaf's ribs and curl break up its gloss, where its maps do not. Grass comes with its own.
+    if (s.foliage && !s.veined && !groundLight) specular *= 0.4;
     float2 uv = screenUv(s.position);
     float3 v = normalize(eye - s.position);
 #ifdef RAW

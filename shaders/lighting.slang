@@ -19,6 +19,7 @@ struct Surface {
     float metallic;
     float roughness; // perceptual, 0 to 1
     bool foliage;
+    bool veined; // foliage whose maps hold all of its ribs and its own roughness
     bool cloth;
     float3 through; // of foliage, as `Material.through`
     float3 geo; // unit geometric normal, either way round, for the shadows' offset
@@ -93,6 +94,10 @@ Surface materialSurface<T : ITextures>(Material m, float3 place, out float mask,
     float3 n = normalize(normal) * (back ? -1.0 : 1.0);
     o.round = n;
     o.bend = 0;
+    // A leaf whose red map says how much light gets through where: its veins let less by, and stand out from its lower side.
+    bool veined = isLeaf(m) && m.glow.w > 0;
+    float4 under = veined && back ? underOf(m) : float4(1);
+    float relief = m.normal_scale * under.w;
     float normalSpread = 0;
     if (m.normal_texture != 0) {
         // Normal maps keep x and y (BC5 has no third channel); z is what makes the normal unit length.
@@ -100,9 +105,9 @@ Surface materialSurface<T : ITextures>(Material m, float3 place, out float mask,
         // Probe the same material inside its pixel footprint, avoiding derivatives across visibility IDs.
         float2 stepUV = dot(uv_dx,uv_dx)>dot(uv_dy,uv_dy) ? uv_dx : uv_dy;
         float2 neighbourXY = shiftedTexel(shift, m.normal_texture,0,n0,n1,n2,n3,s,uv+0.5*stepUV,uv_dx,uv_dy).xy*2-1;
-        float2 variation = (neighbourXY - xy)*m.normal_scale;
+        float2 variation = (neighbourXY - xy)*relief;
         normalSpread = min(0.046,0.13*dot(variation,variation));
-        float3 t = float3(xy * m.normal_scale, sqrt(saturate(1 - dot(xy, xy))));
+        float3 t = float3(xy * relief, sqrt(saturate(1 - dot(xy, xy))));
         float3 dp_dy_perp = cross(p_dy, n);
         float3 dp_dx_perp = cross(n, p_dx);
         float3 tangent = dp_dy_perp * uv_dx.x + dp_dx_perp * uv_dy.x;
@@ -122,8 +127,14 @@ Surface materialSurface<T : ITextures>(Material m, float3 place, out float mask,
     o.roughness = clamp(mr.g * m.roughness_factor, MIN_ROUGHNESS, 1);
     o.roughness = min(1,sqrt(sqrt(pow(o.roughness,4) + normalSpread)));
     o.foliage = isLeaf(m);
+    o.veined = veined;
     o.cloth = m.two_sided == 2;
-    o.through = m.through;
+    // The map holds 0.8 where as much gets through as `Material.through` says.
+    o.through = m.through * (veined ? mask * 1.25 : 1);
+    if (veined) {
+        o.base_color *= 1 + (under.rgb - 1) * (1 + 2 * saturate(1.6 - 2 * mask));
+        o.through /= under.rgb;
+    }
     // The triangle's plane, which the position's derivatives lie in; the normal where they are parallel.
     float3 g = cross(p_dx, p_dy);
     o.geo = dot(g, g) > 1e-30 ? normalize(g) : n;
@@ -161,8 +172,8 @@ static bool wind_rested = false;
 #endif
 
 #ifdef WEATHER
-static const float GRAIN = 0.005; // radius of the largest, metres
-static const float GRAIN_CELL = 0.012; // each has one at most
+static const float GRAIN = 0.0035; // radius of the largest, metres
+static const float GRAIN_CELL = 0.0084; // each has one at most
 static const float GRAIN_MOST = 0.196; // of level ground that they hide where each has: their mean area over the cell's
 
 /// The weather's fresh snow on what looks up: grains that lie apart, each a ball half sunk, so they hide the more of the
@@ -172,8 +183,10 @@ void snowOn(inout Surface s, float3 eye) {
 #ifdef WIND
     if (wind_rested) p = wind_rest;
 #endif
-    float drift = 0.6 * valueNoise(p.xz / 1.7, 4096, 71) + 0.4 * valueNoise(p.xz / 0.35, 4096, 72);
-    float share = min(sky.snow.x * 3.4 * drift * drift * smoothstep(0.35, 0.85, s.normal.y) * (s.foliage ? 0.2 : 1), GRAIN_MOST);
+    // The less there is of it, the more it lies in patches, with next to none between them; 3.3 is 1 over their mean.
+    float drift = 3.3 * smoothstep(0.4, 0.8, 0.7 * valueNoise(p.xz / 2.4, 4096, 71) + 0.3 * valueNoise(p.xz / 0.4, 4096, 72));
+    drift = lerp(drift, 1, smoothstep(0.02, 0.06, sky.snow.x));
+    float share = min(sky.snow.x * drift * smoothstep(0.35, 0.85, s.normal.y) * (s.foliage ? 0.2 : 1), GRAIN_MOST);
     if (share <= 0) return;
     float3 to = eye - s.position;
     float away = length(to);
@@ -308,14 +321,10 @@ float sprayLight(float3 local, float height, uint seed) {
     return lerp(0.17, 1.80, smoothstep(-0.40, 0.52, top)) * lerp(0.62, 1.06, gap);
 }
 
-// A thin sheet passes a broad backlight lobe and a narrow forward peak, in its own colour: `through` as `Material.through`.
-// Use the same response for individual leaves and aggregate normals.
-float3 leafSun(float3 colour, float nl, float viewSun, float3 through = 1) {
-    float forward = pow(saturate(viewSun), 6);
-    float3 transmission = lerp(colour, sqrt(saturate(colour)), 0.22 * forward);
-    float grazing = 1 - abs(nl);
-    return colour * (max(nl, 0) + 0.10 * grazing * grazing)
-        + transmission * through * (max(-nl, 0) * (USUALLY_THROUGH + 0.18 * forward));
+/// What a leaf of `colour` sends on of the sun on its one side or its other, the same every way: `through` as
+/// `Material.through`. Its gloss is not in it.
+float3 leafSun(float3 colour, float nl, float3 through) {
+    return colour * (max(nl, 0) + through * (USUALLY_THROUGH * max(-nl, 0)));
 }
 
 // Estimate how much of the crown above this point catches sun. The
@@ -423,7 +432,7 @@ float3 visibleNormal(SggxBasis b, float u1, float u2) {
 
 /// Where `world` falls across the view, 0 to 1.
 float2 screenUv(float3 world) {
-    float4 clip = mul(sky.view_proj, float4(world, 1));
+    float4 clip = projected(sky.view_proj, sky.eye.xyz, world);
     return float2(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5);
 }
 
@@ -441,6 +450,7 @@ struct Light {
 struct Around {
     float3 light; // irradiance from the sky and what stands around, for foliage and cloth on both sides together
     float3 open; // the open sky's as far as the surface sees it, for reflections
+    float front; // the share of `light` on foliage that falls on the side seen, bumps and all: half where it is not known
 };
 
 /// Surfaces too small to see apart, in a voxel or a far crown: `albedo` and `roughness` are linear, and the weighted
@@ -500,6 +510,7 @@ interface ISurface {
         s.metallic = 0;
         s.roughness = max(f.roughness, MIN_ROUGHNESS);
         s.foliage = f.md.x + f.md.y + f.md.z > 0.75; // half for solid surfaces, 1 for thin ones
+        s.veined = false;
         s.cloth = false;
         s.through = 1;
         s.geo = sky.sun_direction.xyz;
@@ -556,6 +567,8 @@ float3 answer<A : ISurface>(Surface s, float2 uv, float3 v, float gloss, float2 
     Around a;
     a.open = skyIrradiance(n);
     a.light = s.foliage || s.cloth ? a.open + skyIrradiance(-n) : a.open;
+    // What is gathered below is of both sides together and without the bumps: it falls on them as the open sky's light does.
+    a.front = ground_light ? 0.5 : dot(a.open, 1) / max(dot(a.light, 1), 1e-6);
     // How far it was rays that found the light, now or when it was baked, which meet the leaves about it: else those are
     // guessed at.
     float met = gi.on == 3 ? raysFind(gi, length(s.position - sky.eye.xyz)) : shadow.baked;

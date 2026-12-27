@@ -6,6 +6,7 @@ const plant = @import("plant");
 pub const bark = plant.Bark(.{});
 pub const leaf: plant.Shape = .{
     .long = 0.12,
+    .roughness = 0.75,
     .wide = 0.62,
     .widest = 0.62,
     .foot = 0.95,

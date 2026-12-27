@@ -32,7 +32,7 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
     if (c.y >= FROST_SIZE.y) return;
     float2 uv = (float2(c) + 0.5) / float2(FROST_SIZE.xy);
     float2 ndc = float2(uv.x * 2 - 1, 1 - uv.y * 2);
-    float3 ray = view.ray_z.xyz + ndc.x * view.ray_x.xyz + ndc.y * view.ray_y.xyz;
+    float3 ray = viewWay(view, ndc);
     float3 dir = normalize(ray);
     float d = dot(dir, sky.sun_direction.xyz);
     float phase = lerp(0.08, 0.85 * hgPhase(0.72, d) + 0.15 * hgPhase(-0.2, d), flow.colour.w);
@@ -42,7 +42,7 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
     [unroll] for (uint j = 0; j < 12; j++) {
         float2 o = (float2(j % 4, j / 4) + 0.5) / float2(2, 1.5) - 1;
         float w = exp(-3 * dot(o - ndc, o - ndc));
-        around += w * giAt(view.eye.xyz + 4 * normalize(view.ray_z.xyz + o.x * view.ray_x.xyz - o.y * view.ray_y.xyz));
+        around += w * giAt(view.eye.xyz + 4 * normalize(viewWay(view, float2(o.x, -o.y))));
         weight += w;
     }
     around /= PI * weight;

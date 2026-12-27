@@ -488,6 +488,7 @@ Surface groundSurface(float3 position, float3 normal, float3 p_dx, float3 p_dy, 
     s.metallic = 0;
     s.roughness = clamp(roughness, MIN_ROUGHNESS, 1);
     s.foliage = false;
+    s.veined = false;
     s.cloth = false;
     s.through = 1;
     s.geo = normal;
@@ -516,6 +517,12 @@ Surface groundAt(float2 pixel, float3 world, out float specular, out Pressed pre
     float depth = dot(world - view.eye.xyz, view.ray_z.xyz);
     float3 p_dx = (2 * depth / view.size.x) * (view.ray_x.xyz - q * (dot(n, view.ray_x.xyz) / nq));
     float3 p_dy = (-2 * depth / view.size.y) * (view.ray_y.xyz - q * (dot(n, view.ray_y.xyz) / nq));
+    if (wideOf(view.view_proj) != 0) {
+        float3 here = world - view.eye.xyz;
+        float3 right = viewWay(view, ndc + float2(2 / view.size.x, 0)), below = viewWay(view, ndc - float2(0, 2 / view.size.y));
+        p_dx = right * (dot(n, here) / min(dot(n, right), -1e-4)) - here;
+        p_dy = below * (dot(n, here) / min(dot(n, below), -1e-4)) - here;
+    }
     return groundSurface(world, n, p_dx, p_dy, specular, pressed);
 }
 
