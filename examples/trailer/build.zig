@@ -73,8 +73,8 @@ pub fn build(b: *std.Build) void {
             .imports = &.{.{ .name = "material", .module = bagel.materialModule(b) }},
         }) })).addOutputDirectoryArg("bike");
         meshes.append(b.allocator, .{ .name = "night_moto_steer", .source = bike.path(b, "bars.gltf"), .materials = ours(b, "materials", &.{ "moto_plastic", "moto_rubber", "moto_lcd", "dark_metal", "bare_metal", "old_brass" }, 1024) }) catch @panic("OOM");
-        meshes.append(b.allocator, bagel.makePlant(b, "lot_tree", b.path("../plants/plants/oak_young.zig"), 3)) catch @panic("OOM");
-        meshes.append(b.allocator, bagel.makePlant(b, "lot_scrub", b.path("../plants/plants/scrub_oak.zig"), 4)) catch @panic("OOM");
+        meshes.append(b.allocator, bagel.makePlant(b, "lot_tree", b.path("../plants/plants/oak_young.zig"), .{ .seed = 3 })) catch @panic("OOM");
+        meshes.append(b.allocator, bagel.makePlant(b, "lot_scrub", b.path("../plants/plants/scrub_oak.zig"), .{ .seed = 4 })) catch @panic("OOM");
         std.mem.sort(bagel.MeshSource, meshes.items, {}, struct {
             fn less(_: void, x: bagel.MeshSource, y: bagel.MeshSource) bool {
                 return std.mem.lessThan(u8, x.name, y.name);

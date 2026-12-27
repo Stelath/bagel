@@ -224,7 +224,7 @@ pub fn build(b: *std.Build) void {
     };
     // A planet for a sky: the engine's, and a cartoon's of a few lines on the same ground.
     const toy: Package = .{ .part = .sky, .name = "ToyWorld", .module = "toy_world", .file = b.path("examples/toyworld/toy_world.slang"), .planet = true };
-    for ([_]std.Build.LazyPath{ partsModule(b, &.{planet}, .{}), partsModule(b, &.{ cel, toy }, .{}) }, 0..) |round, i| for (std.enums.values(Gpu)) |gpu| for ([_][]const u8{ "resolve", "glass" }, 0..) |name, j| {
+    for ([_]std.Build.LazyPath{ partsModule(b, &.{planet}, .{}, .{}), partsModule(b, &.{ cel, toy }, .{}, .{}) }, 0..) |round, i| for (std.enums.values(Gpu)) |gpu| for ([_][]const u8{ "resolve", "glass" }, 0..) |name, j| {
         const slangc, _ = slangCompile(b, b, name, gpu, null, round) orelse return;
         step.dependOn(&slangc.step);
         if (i + j > 0) continue;
