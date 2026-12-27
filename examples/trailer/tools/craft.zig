@@ -271,24 +271,28 @@ fn cable(m: *Mesh, beside: f32, points: []const [2]f32) !void {
 
 /// The capsule's outline: a ball's cap for a base, a shoulder, a cone. Found by fitting its silhouette.
 const cap = struct {
-    /// The base: a ball about a point `middle` along the axis, out to its edge.
+    /// The base: a ball about a point `middle` along the axis, from `hand` radians on straight out to its edge.
     const ball = 6.04;
-    const middle = ball - 0.782;
-    const hand = std.math.asin(@as(f32, 2.445 / ball));
-    const edge = on(middle, 0, ball, hand);
+    const middle = ball - 0.722;
+    const hand = std.math.asin(@as(f32, 2.0 / ball));
+    const edge = out(2.445);
     const shoulder = 0.357;
     const widest = 2.51;
     const slope = 28.85 * std.math.rad_per_deg;
     /// Radians round the shoulder at which its skin begins.
-    const turn = 72 * std.math.rad_per_deg;
+    const turn = 57 * std.math.rad_per_deg;
     const tip = 2.83;
 
-    fn on(centre: f32, out: f32, r: f32, a: f32) Corner {
-        return .{ .x = centre - r * @cos(a), .r = out + r * @sin(a) };
+    /// On the straight part of the base, `r` from the axis.
+    fn out(r: f32) Corner {
+        return .{ .x = middle - ball * @cos(hand) + (r - 2) * @tan(hand), .r = r };
+    }
+    fn on(centre: f32, off: f32, r: f32, a: f32) Corner {
+        return .{ .x = centre - r * @cos(a), .r = off + r * @sin(a) };
     }
     /// The corner that `r`'s arc from `a` to `b` rounds off.
-    fn arc(centre: f32, out: f32, r: f32, a: f32, b: f32) Corner {
-        var c = on(centre, out, r / @cos(0.5 * (b - a)), 0.5 * (a + b));
+    fn arc(centre: f32, off: f32, r: f32, a: f32, b: f32) Corner {
+        var c = on(centre, off, r / @cos(0.5 * (b - a)), 0.5 * (a + b));
         c.round = r;
         return c;
     }
@@ -305,7 +309,7 @@ fn capsule(m: *Mesh) !void {
         lip,
         .{ .x = lip.x + 0.012, .r = lip.r - 0.012 },
     }, .{ .sides = 384, .tile = .{ 2, 2 }, .face = true });
-    try turned(m, "dark_tape", .{}, &.{ .{ .x = lip.x + 0.012, .r = lip.r - 0.012 }, .{ .x = lip.x + 0.004, .r = lip.r + 0.0015, .round = 0.004 }, cap.on(0, out, cap.shoulder, cap.turn), cap.arc(0, out, cap.shoulder, cap.turn, 0.5 * std.math.pi + cap.slope), top }, .{ .sides = 384, .tile = .{ 2, 2 } });
+    try turned(m, "dark_tape", .{}, &.{ .{ .x = lip.x + 0.012, .r = lip.r - 0.012 }, .{ .x = lip.x + 0.004, .r = lip.r + 0.0015, .round = 0.004 }, cap.arc(0, out, cap.shoulder, cap.turn, 0.5 * std.math.pi + cap.slope), top }, .{ .sides = 384, .tile = .{ 2, 2 } });
     // Thin bright edges where it begins and where the cone takes over.
     try turned(m, "turned_metal", .{}, &.{ .{ .x = lip.x + 0.004, .r = lip.r - 0.014 }, .{ .x = lip.x - 0.0085, .r = lip.r - 0.006, .round = 0.003 }, .{ .x = lip.x - 0.003, .r = lip.r + 0.006, .round = 0.003 }, .{ .x = lip.x + 0.012, .r = lip.r + 0.008 } }, .{ .sides = 384, .tile = .{ 0.7, 0.7 } });
     try turned(m, "bare_metal", .{}, &.{ .{ .x = top.x - 0.004, .r = top.r - 0.002 }, .{ .x = top.x - 0.002, .r = top.r + 0.006, .round = 0.001 }, .{ .x = top.x + 0.012, .r = top.r - 0.0005 } }, .{ .sides = 384, .tile = .{ 0.4, 0.4 } });
@@ -332,9 +336,9 @@ fn capsule(m: *Mesh) !void {
     // The pads through which it was held: very flat cones on the curved base, so that each mirrors in wedges, with a hole and
     // what is left of a bolt.
     for ([_]f32{ -0.01, 0.88, -0.89, -1.78, 1.77 }) |a| {
-        const lean = std.math.asin(@as(f32, 2.1 / cap.ball));
-        const n = V{ -@cos(lean), @sin(lean) * @sin(a), @sin(lean) * @cos(a) };
-        const place: Place = .along(V{ cap.middle, 0, 0 } + n * space.splat(cap.ball - 0.004), n, .{ 1, 0, 0 });
+        const n = V{ -@cos(cap.hand), @sin(cap.hand) * @sin(a), @sin(cap.hand) * @cos(a) };
+        const p = cap.out(2.12);
+        const place: Place = .along(V{ p.x, p.r * @sin(a), p.r * @cos(a) } - n * space.splat(0.004), n, .{ 1, 0, 0 });
         try turned(m, "turned_metal", place, &.{ .{ .x = -0.02, .r = 0.345 }, .{ .x = -0.003, .r = 0.345, .round = 0.001 }, .{ .x = 0.04, .r = 0.112, .round = 0.002 }, .{ .x = 0.008, .r = 0.107 } }, .{ .sides = 128, .tile = .{ 0.7, 0.7 }, .face = true });
         try turned(m, "soot", place, &.{ .{ .x = 0.03, .r = 0.1085 }, .{ .x = 0.0065, .r = 0.106 }, .{ .x = 0.007, .r = 0.034 }, .{ .x = 0.028, .r = 0.032, .round = 0.004 }, .{ .x = 0.028, .r = 0 } }, .{ .sides = 64 });
     }
@@ -344,7 +348,7 @@ fn capsule(m: *Mesh) !void {
         const a = std.math.tau * @as(f32, @floatFromInt(i)) / 174;
         const p = cap.on(0, out, cap.shoulder, 1.28);
         const facing = Skin{ .round = .{ .from = .{ .x = p.x - @sin(1.28), .r = p.r - @cos(1.28) }, .to = p } };
-        try plate(m, "dark_tape", facing, .{ 1, a }, .{ .size = .{ 0.024, 0.042 }, .thick = 0.004, .corner = 0.003, .bevel = 0.001 });
+        try plate(m, "bare_metal", facing, .{ 1, a }, .{ .size = .{ 0.024, 0.042 }, .thick = 0.004, .corner = 0.003, .bevel = 0.001 });
     }
     // Along its joints small dark plugs on either side, and pairs of screws down the hoops.
     for (0..6) |i| {
@@ -422,7 +426,10 @@ fn capsule(m: *Mesh) !void {
     try machine.bolt(m, "slate_panel", side, .{ 0.538, 0.186 }, .{ .radius = 0.017, .high = 0.014 });
     try machine.bolt(m, "old_brass", side, .{ 0.323, -0.012 }, .{ .radius = 0.034, .high = 0.02 });
     try plate(m, "soot", side, .{ 0.44, -0.05 }, .{ .size = .{ 0.17, 0.07 }, .thick = 0.004, .corner = 0.01, .turn = -0.3 });
-    try dish(m, side.stand(.{ 2.46, -0.028 }, 0), 0.18, 0.075);
+    // The wide one is a long pocket: black above, where it looks away from the sun, its floor lit.
+    try plate(m, "dark_tiles", side, .{ 2.45, -0.03 }, .{ .size = .{ 0.68, 0.3 }, .thick = 0.012, .corner = 0.15, .bevel = 0.01, .cell = 0.03, .tile = .{ 2.4, 2.4 } });
+    try plate(m, "soot", side, .{ 2.45, -0.03 }, .{ .size = .{ 0.62, 0.245 }, .thick = 0.014, .corner = 0.12, .cell = 0.03 });
+    try plate(m, "satin_metal", side, .{ 2.45, -0.077 }, .{ .size = .{ 0.59, 0.115 }, .thick = 0.034, .corner = 0.057, .bevel = 0.02, .cell = 0.03 });
 
     // A field of dark boxes behind a trellis of thin pale rails.
     const field = [4]f32{ 1.51, 2.06, -0.45, -0.03 };
@@ -474,12 +481,12 @@ fn scatter(i: usize, of: u32, lo: f32, hi: f32) f32 {
 fn folds(p: [2]f32) f32 {
     const along = V{ p[1], 0, 0 };
     var high: f32 = 1;
-    for ([_][3]f32{ .{ -0.005, 0.045, 1 }, .{ 0.128, 0.018, 0.5 } }, 0..) |seam, i| {
+    for ([_][3]f32{ .{ -0.005, 0.05, 0.7 }, .{ 0.128, 0.02, 0.35 } }, 0..) |seam, i| {
         const wander = seam[1] * (space.noise(along * space.splat(2.1), @intCast(20 + i)) + 0.3 * space.noise(along * space.splat(7), @intCast(30 + i)));
         high *= 1 - seam[2] * @exp(-@abs(p[0] - seam[0] - wander) / 0.02);
     }
     // Slack cloth buckles across, most where the seam pulls.
-    return 0.026 * high + (0.22 - 0.1 * high) * crumple(.{ p[0] * 7, p[1] * 3, 0 }, 3);
+    return 0.026 * high + (0.3 - 0.12 * high) * crumple(.{ p[0] * 5, p[1] * 2.6, 0 }, 3);
 }
 
 fn folded(p: V) f32 {
