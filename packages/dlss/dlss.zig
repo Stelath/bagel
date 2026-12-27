@@ -9,7 +9,7 @@ pub const dlss: bagel.Step = .{ .name = "dlss", .extensions = extensions, .open 
 
 extern fn dlss_extensions(instance: ?*anyopaque, physical: ?*anyopaque, count: *u32) ?[*]const vk.VkExtensionProperties;
 extern fn dlss_open(instance: vk.VkInstance, physical: vk.VkPhysicalDevice, device: vk.VkDevice, get: *const anyopaque, commands: vk.VkCommandBuffer, size: *const [2]u32, out: *const [2]u32) ?*anyopaque;
-extern fn dlss_draw(self: *anyopaque, commands: vk.VkCommandBuffer, images: *const [4]vk.VkImage, views: *const [4]vk.VkImageView, jitter: *const [2]f32, reset: bool, milliseconds: f32) bool;
+extern fn dlss_draw(self: *anyopaque, commands: vk.VkCommandBuffer, images: *const [5]vk.VkImage, views: *const [5]vk.VkImageView, jitter: *const [2]f32, reset: bool, milliseconds: f32) bool;
 extern fn dlss_close(self: *anyopaque) void;
 
 var names: [32][*:0]const u8 = undefined;
@@ -35,8 +35,8 @@ fn draw(self: *anyopaque, frame: *gpu.Frame, p: bagel.Picture) !void {
     if (!dlss_draw(
         self,
         pass.commands,
-        &.{ p.color.image, p.depth.image, p.motion.image, p.output.image },
-        &.{ p.color.view, p.depth.view, p.motion.view, p.output.view },
+        &.{ p.color.image, p.depth.image, p.motion.image, p.output.image, p.exposure.image },
+        &.{ p.color.view, p.depth.view, p.motion.view, p.output.view, p.exposure.view },
         &p.jitter,
         p.reset,
         p.seconds * std.time.ms_per_s,

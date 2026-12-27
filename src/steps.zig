@@ -44,8 +44,8 @@ pub const Picture = struct {
     jitter: [2]f32,
     /// Nothing before this frame counts: the camera has jumped.
     reset: bool,
-    /// What the light is multiplied with before the tone curve.
-    exposure: f32,
+    /// What the light is multiplied with before the tone curve: one pixel, `r32_float`.
+    exposure: gpu.Texture,
     /// Metres. There is no far plane.
     near: f32,
     /// Radians, from top to bottom.

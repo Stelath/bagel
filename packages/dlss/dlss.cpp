@@ -62,7 +62,7 @@ extern "C" Dlss *dlss_open(VkInstance instance, VkPhysicalDevice physical, VkDev
                          : ratio < 1.9f ? NVSDK_NGX_PerfQuality_Value_Balanced : ratio < 2.5f ? NVSDK_NGX_PerfQuality_Value_MaxPerf
                          : NVSDK_NGX_PerfQuality_Value_UltraPerformance};
             p.InFeatureCreateFlags = NVSDK_NGX_DLSS_Feature_Flags_IsHDR | NVSDK_NGX_DLSS_Feature_Flags_MVLowRes |
-                                     NVSDK_NGX_DLSS_Feature_Flags_DepthInverted | NVSDK_NGX_DLSS_Feature_Flags_AutoExposure;
+                                     NVSDK_NGX_DLSS_Feature_Flags_DepthInverted;
             if (did("create", NGX_VULKAN_CREATE_DLSS_EXT1(device, commands, 1, 1, &s->handle, s->parameters, &p))) return s;
         }
     }
@@ -70,13 +70,14 @@ extern "C" Dlss *dlss_open(VkInstance instance, VkPhysicalDevice physical, VkDev
     return nullptr;
 }
 
-// Colour, depth, motion and what is written, in this order.
-extern "C" bool dlss_draw(Dlss *s, VkCommandBuffer commands, const VkImage images[4], const VkImageView views[4],
+// Colour, depth, motion, what is written and the exposure, in this order.
+extern "C" bool dlss_draw(Dlss *s, VkCommandBuffer commands, const VkImage images[5], const VkImageView views[5],
                           const float jitter[2], bool reset, float milliseconds) {
-    const VkFormat formats[] = {VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_D32_SFLOAT, VK_FORMAT_R16G16_SFLOAT, VK_FORMAT_R16G16B16A16_SFLOAT};
-    NVSDK_NGX_Resource_VK r[4];
-    for (int k = 0; k < 4; k++) {
-        const uint32_t *size = k == 3 ? s->out : s->size;
+    const VkFormat formats[] = {VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_D32_SFLOAT, VK_FORMAT_R16G16_SFLOAT, VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R32_SFLOAT};
+    const uint32_t one[2] = {1, 1};
+    NVSDK_NGX_Resource_VK r[5];
+    for (int k = 0; k < 5; k++) {
+        const uint32_t *size = k == 4 ? one : k == 3 ? s->out : s->size;
         VkImageSubresourceRange all{VkImageAspectFlags(k == 1 ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT), 0, 1, 0, 1};
         r[k] = NVSDK_NGX_Create_ImageView_Resource_VK(views[k], images[k], all, formats[k], size[0], size[1], k == 3);
     }
@@ -85,6 +86,7 @@ extern "C" bool dlss_draw(Dlss *s, VkCommandBuffer commands, const VkImage image
     e.pInDepth = &r[1];
     e.pInMotionVectors = &r[2];
     e.Feature.pInOutput = &r[3];
+    e.pInExposureTexture = &r[4];
     e.InJitterOffsetX = jitter[0];
     e.InJitterOffsetY = jitter[1];
     e.InMVScaleX = e.InMVScaleY = 1;

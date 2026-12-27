@@ -55,6 +55,7 @@ pub const Taa = struct {
     /// Draws `motion` whatever the method, for the blur of what moves. The renderer sets it each frame.
     wants_motion: bool = false,
     motion: ?Motion = null,
+    exposure: ?struct { pipeline: gpu.RenderPipeline, texture: gpu.Texture, group: gpu.BindGroup } = null,
     transforms: ?gpu.Buffer = null,
     transform_capacity: usize = 0,
     transform_count: u32 = 0,
@@ -233,7 +234,7 @@ pub const Taa = struct {
                 .out = out,
                 .jitter = .{ -self.jitter()[0], -self.jitter()[1] },
                 .reset = self.last == null,
-                .exposure = exposure,
+                .exposure = if (self.packaged()) try self.exposureTexture(d, tone_uniform, adapted) else undefined,
                 .near = view.lod.near,
                 .fov_y = 2 * std.math.atan(math.length(view.ray[1])),
                 .seconds = seconds,
@@ -271,6 +272,11 @@ pub const Taa = struct {
         if (self.open != null or self.wants_motion) try self.drawMotion(d, frame, size, depth, wind.?);
         const tone_group = if (steps.rebuild.len > 0 and self.open != null) packaged: {
             const p = self.open.?;
+            var pass = frame.beginRenderPass(.{ .color = .{ .texture = picture.exposure } });
+            pass.setPipeline(self.exposure.?.pipeline);
+            pass.setBindGroup(self.exposure.?.group);
+            pass.draw(3, 1);
+            pass.end();
             picture.output = p.output;
             try p.step.draw(p.self, frame, picture);
             break :packaged p.tone;
@@ -320,6 +326,25 @@ pub const Taa = struct {
             return;
         }
         std.log.info("the engine's own anti-aliasing does it", .{});
+    }
+
+    fn exposureTexture(self: *Taa, d: *gpu.Device, tone_uniform: gpu.Buffer, adapted: gpu.Buffer) !gpu.Texture {
+        if (self.exposure == null) {
+            const pipeline = try d.createRenderPipeline(.{
+                .module = try d.createShaderModule(@embedFile("shaders/exposure")),
+                .vertex_entry = "vs_main",
+                .fragment_entry = "fs_main",
+                .color_format = .r32_float,
+                .cull_mode = .none,
+                .bindings = &.{ .uniform, .storage },
+            });
+            self.exposure = .{
+                .pipeline = pipeline,
+                .texture = try d.createTexture(.{ .width = 1, .height = 1, .format = .r32_float, .usage = .{ .render_target = true, .sampled = true } }),
+                .group = try d.createBindGroup(pipeline, &.{ .{ .buffer = tone_uniform }, .{ .buffer = adapted } }),
+            };
+        }
+        return self.exposure.?.texture;
     }
 
     /// Where `drawMotion` draws.
