@@ -64,8 +64,8 @@ pub const Near = struct {
 
 /// Which part of the hairs' image is for each kind: brows, lashes and beard are darker than what grows on the head, and the down
 /// on the face is nearly clear, so that a gap keeps it out of the lashes when the image is small. `edge` is where the head's hair begins.
-const Kind = enum { face, lash, down, head, edge };
-const columns = std.enums.EnumArray(Kind, [2]f32).init(.{ .face = .{ 0.0078, 0.09375 }, .lash = .{ 0.09375, 0.125 }, .down = .{ 0.140625, 0.1875 }, .head = .{ 0.1875, 1 }, .edge = .{ 0.1875, 1 } });
+const Kind = enum { face, brow, lash, down, head, edge };
+const columns = std.enums.EnumArray(Kind, [2]f32).init(.{ .face = .{ 0.0078, 0.09375 }, .brow = .{ 0.0078, 0.09375 }, .lash = .{ 0.09375, 0.125 }, .down = .{ 0.140625, 0.1875 }, .head = .{ 0.1875, 1 }, .edge = .{ 0.1875, 1 } });
 
 pub const Grower = struct {
     mesh: *@import("material").Mesh,
@@ -115,8 +115,8 @@ pub const Grower = struct {
         const m = g.mesh;
         const first: u32 = @intCast(m.positions.items.len);
         if (kind != .lash) g.on(points[0]);
-        // Whatever grows apart is painted on the skin too, and left out from afar.
-        const part = if (kind == .head) "hair" else "brows";
+        // Stubble and the like are painted on the skin too, and left out from afar. Brows are hairs alone, which paint under them would make one brown patch.
+        const part = if (kind == .head or kind == .brow) "hair" else "brows";
         const from, const to = columns.get(kind);
         const column = std.math.lerp(from, to - 0.004, if (long) |l| l.tone else 0.2 + 0.6 * g.luck.float(f32));
         const root = m.follow;
@@ -345,8 +345,7 @@ pub const Grower = struct {
             p.* = g.near.outside(x.p + (way + x.n * splat(0.45 * (1 - 0.75 * s))) * splat(long * s) - V{ 0, 0.0012 * s * s, 0 }, 0.0002);
         }
         const wide = 0.000085 * (0.75 + 0.5 * g.luck.float(f32));
-        g.covers(&points, wide, 0.1);
-        try g.ribbon(.face, &points, wide, x.n, 0.1, null);
+        try g.ribbon(.brow, &points, wide, x.n, 0.1, null);
     }
 
     /// On the forearms: from the elbow out and round to the little finger's side, more on the back. Wet, they lie on the skin, drawn

@@ -216,7 +216,7 @@ pub fn main(init: std.process.Init) !void {
     if (look.shows != .body) try write(gpa, io, to, "teeth", try person.surface.paint(gpa, teeth, 1024, person.mouth.Painter.of(teeth, look)), .{ .skin = .{ 0.3, 0.22, 0.15 }, .specular = 1 });
     const hairs = try person.hair.paint(gpa, look, 1024);
     try write(gpa, io, to, "hair", hairs, .{ .hair = 1, .specular = 0.6 });
-    // The skin has these painted on it, and the down is not seen from afar.
+    // The skin has these painted on it, and the down is not seen from afar. Brows go with the hair.
     try write(gpa, io, to, "brows", hairs, .{ .hair = 0.5, .specular = 0.6 });
 }
 

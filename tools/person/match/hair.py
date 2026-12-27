@@ -119,7 +119,8 @@ def roots(path):
         if g["materials"][p["material"]]["name"] == "hair":
             used = np.unique(get(p["indices"], "<u4", 1))
             at, uv = get(p["attributes"]["POSITION"], "<f4", 3)[used].astype(float), get(p["attributes"]["TEXCOORD_0"], "<f4", 2)[used]
-            first = np.flatnonzero(uv[:, 1] == 0)[::2]
+            # The brows' hairs are in it too, from the darker end of its image.
+            first = np.flatnonzero((uv[:, 1] == 0) & (uv[:, 0] > 0.18))[::2]
             # A ribbon comes out of the skin as a point: its next row is as wide as the hair.
             return 0.5 * (at[first] + at[first + 1]), np.linalg.norm(at[first + 2] - at[first + 3], axis=1)
     sys.exit("nothing grows on this head: give the look long hair first")

@@ -447,10 +447,8 @@ pub const Painter = struct {
         // A groom has each hair itself: the skin between them keeps its colour but for their shade, and at its edge all of it.
         const under = if (roots.groom != null) 0.35 * smooth(0.60, 1, hair.scalp) else 0.95 * (if (falls) smooth(0.25, 0.70, hair.scalp) else hair.scalp * hair.scalp);
         color = vec.mix(color, roots.tint() * splat(0.7) + color * splat(0.06), under * kept);
-        // Brows, and where the head's hair begins: hairs hide it, and keep as much light again from what lies between them.
-        var dark = s.look.hair;
-        if (hair.brow > 0) dark.melanin = @max(2.4 * dark.melanin, 0.4);
-        color = vec.mix(color, color * splat(0.12) + dark.tint() * splat(0.3), 1 - @exp(-2.1 * x.hairs));
+        // Where the head's hair begins, hairs hide it, and keep as much light again from what lies between them.
+        color = vec.mix(color, color * splat(0.12) + of_hair * splat(0.3), 1 - @exp(-2.1 * x.hairs));
         // The corner's edges lie in each other's shade.
         color *= splat(1 - 0.4 * @exp(-square((by_nose - 1.05) / 0.22)));
         // Lashes stand close along the upper lid's edge, a dark line from any further off, and shade the lid over it.
