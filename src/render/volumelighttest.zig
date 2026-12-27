@@ -39,20 +39,21 @@ pub const VolumeLightTest = struct {
         var f = try d.beginFrame() orelse return null;
         defer f.present();
         if (self.run) {
-            const got = std.mem.bytesToValue([5]f32, (d.readback() orelse return null)[0..20]);
-            // Both lobes over all ways; out of the top and the foot; in the middle, 1.007 of 2.0145 deep.
-            const want = [5]f32{ 1, 1, 0.173, 0.208, 1.47 };
-            const within = [5]f32{ 1e-3, 1e-3, 0.1, 0.3, 0.02 };
+            const got = std.mem.bytesToValue([6]f32, (d.readback() orelse return null)[0..24]);
+            // Both lobes over all ways; out of the top and the foot; in the middle, 1.007 of 2.0145 deep; and what level ground
+            // gathers of a sky as bright as it is high.
+            const want = [6]f32{ 1, 1, 0.173, 0.208, 1.47, 2.0 / 3.0 };
+            const within = [6]f32{ 1e-3, 1e-3, 0.1, 0.3, 0.02, 0.01 };
             var pass = true;
             for (got, want, within) |g, w, by| pass = pass and @abs(g - w) <= by * w;
-            std.log.info("self-test light in a thick cloud: lobes {d:.4} and {d:.4}, a layer sends {d:.3} up (0.173 by photons) and {d:.3} down (0.208), {d:.2} in its middle (1.47): {s}", .{ got[0], got[1], got[2], got[3], got[4], if (pass) "pass" else "FAIL" });
+            std.log.info("self-test light in a thick cloud: lobes {d:.4} and {d:.4}, a layer sends {d:.3} up (0.173 by photons) and {d:.3} down (0.208), {d:.2} in its middle (1.47), level ground gathers {d:.4} (0.6667): {s}", .{ got[0], got[1], got[2], got[3], got[4], got[5], if (pass) "pass" else "FAIL" });
             return pass;
         }
         self.run = true;
         flow.run(&f, r, "volume layer", self.fill, self.fill_group, layer[0] * layer[1] * layer[2] / 64);
         self.grid.spread(d, &f, r, 1.0 / 16.0, null, @splat(0), 100);
         flow.run(&f, r, "volume layer", self.read, self.read_group, 1);
-        f.readBuffer(self.found, 0, 20);
+        f.readBuffer(self.found, 0, 24);
         return null;
     }
 };

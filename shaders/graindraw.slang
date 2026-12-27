@@ -78,6 +78,9 @@ void shade(float3 at, float radius, float many) {
         veil[i + VEIL_SIDE + 1].add(uint(area * f.x * f.y * THICK_UNIT));
         return;
     }
+    // The sun is half a degree wide: what flies high over the ground leaves next to nothing on it.
+    float blurred = 0.00465 / VEIL_TEXEL * max(at.y - flight.ground, 0) / max(sky.sun_direction.y, 0.05);
+    many *= px * px / ((px + blurred) * (px + blurred));
     px = min(px, 12);
     int2 from = int2(p - px);
     int2 to = int2(p + px);
@@ -121,7 +124,7 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
     float3 away = g.at - view.eye.xyz;
     float4 clip = projectRelative(view, away);
     float ahead = clip.w;
-    if (ahead < NEAREST || (WIDE_LENS && clip.z < 0)) return; // `throughLens` puts what is straight behind in the middle
+    if (ahead < NEAREST) return;
     GrainKind k = flight.kinds[kindOf(g)];
     float age = ageOf(g);
     float there = smoothstep(NEAREST, 3 * NEAREST, ahead) * (lies(g) ? saturate(3 * (1 - age / k.look.w)) : saturate(5 * (1 - age / k.look.z)));

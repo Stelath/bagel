@@ -59,6 +59,19 @@ float volumeNear<V : IVolume>(float3 p, float3 sun, float wide, float3 steps, fl
     return max(deep + fine - coarse, fine);
 }
 
+static const uint VOLUME_WAYS = 96;
+
+/// The `k`th way that level ground looks for the light a cloud sends down on it, and the share of all it gathers that comes from
+/// about there. In rings, closest together low down: a wall as high as a man is all below 15 degrees from five metres off.
+float3 volumeWay(uint k, out float share) {
+    float2 ring = sin(0.5 * PI * pow(float2(k / 12, k / 12 + 1) / 8, 1.5));
+    ring *= ring;
+    share = (ring.y - ring.x) / 12;
+    float rise = sqrt(0.5 * (ring.x + ring.y)), s, c;
+    sincos((float(k % 12) + 0.5 * float(k / 12 & 1)) * (PI / 6), s, c);
+    return float3(c * sqrt(1 - rise * rise), rise, s * sqrt(1 - rise * rise));
+}
+
 /// Mirrored by `Round` in src/render/volume.zig.
 struct VolumeRound {
     uint4 size; // cells, w 1 to begin afresh

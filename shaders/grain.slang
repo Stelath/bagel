@@ -61,7 +61,7 @@ struct Flight {
     uint fresh; // bit 0 to begin without grains, bit 1 with a new canvas
     uint stamp; // of this picture, one over the last's
     uint count; // 1 to count those about
-    uint pad;
+    float ground; // how high the loose ground lies under the eye, far up where there is none
 };
 
 /// Words of the tally: births asked for by other shaders, landings, large grains, how to dispatch their tiles (three

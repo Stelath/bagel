@@ -58,12 +58,9 @@ float4 sendsDown(float2 uv) {
     float3 light = 0;
     float hidden = 0;
     if (plume.turn.w != 0) return 0;
-    // Forty ways, each as much of what level ground gathers as the next.
-    [loop] for (uint k = 0; k < 40; k++) {
-        float rise = sqrt((float(k / 8) + 0.5) / 5), s, c;
-        sincos((float(k % 8) + 0.5 * float(k / 8 & 1)) * (PI / 4), s, c);
-        float flat = sqrt(1 - rise * rise);
-        float3 way = float3(c * flat, rise, s * flat);
+    [loop] for (uint k = 0; k < VOLUME_WAYS; k++) {
+        float share;
+        float3 way = volumeWay(k, share);
         float2 span = inBox(plume, p, way);
         if (span.y <= span.x) continue;
         float2 lobes = volumeLobes(dot(way, sun));
@@ -72,14 +69,14 @@ float4 sendsDown(float2 uv) {
             float3 q = p + way * (t + 0.5 * by);
             float pass = exp(-VOLUME_THROWN * Cloud::coarse(q) * by);
             float2 l = lit.SampleLevel(clamped, Cloud::place(q), 0).xy;
-            light += through * (1 - pass) * (l.y * volumeDirect(lobes, l.x) * plume.sun.rgb + volumeMany<Cloud>(many, clamped, q, way, 2 * plume.corner.w));
+            light += share * through * (1 - pass) * (l.y * volumeDirect(lobes, l.x) * plume.sun.rgb + volumeMany<Cloud>(many, clamped, q, way, 2 * plume.corner.w));
             through *= pass;
             t += by;
             by *= 1.3;
         }
-        hidden += 1 - through;
+        hidden += share * (1 - through);
     }
-    return float4(light * plume.colour.rgb * (PI / 40), hidden / 40);
+    return float4(light * plume.colour.rgb * PI, hidden);
 }
 
 [shader("fragment")]

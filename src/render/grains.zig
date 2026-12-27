@@ -114,7 +114,8 @@ pub const Flight = extern struct {
     stamp: u32 = 1,
     /// 1 to count those about into the seventh word of the tally.
     count: u32 = 0,
-    pad: u32 = 0,
+    /// How high the loose ground is under the eye, or as high as can be where none was laid.
+    ground: f32 = std.math.floatMax(f32),
 };
 
 pub const Grains = struct {
@@ -344,6 +345,7 @@ pub const Grains = struct {
         f.sources = self.source_count;
         f.solids = self.solid_count;
         f.stamp +%= 1;
+        f.ground = if (r.pack) |*p| p.height(view.lod.eye[0], view.lod.eye[2]) else std.math.floatMax(f32);
         const seen = self.seen;
         const depth = if (r.targets) |t| t.depth else return;
         f.known = @intFromBool(self.before != null and seen != null and std.meta.eql(seen.?.depth, depth));

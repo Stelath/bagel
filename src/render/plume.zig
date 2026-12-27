@@ -29,7 +29,7 @@ pub const Box = struct {
     /// How high the ground lies.
     ground: f32 = 0,
     /// The share of light its grains send on.
-    colour: [3]f32 = .{ 0.995, 0.997, 0.999 },
+    colour: [3]f32 = .{ 0.9999, 0.99995, 0.99999 },
     /// Metres a second that it sinks through still air, and the share of it that thins out a second.
     sinks: f32 = 0.35,
     thins: f32 = 0.12,

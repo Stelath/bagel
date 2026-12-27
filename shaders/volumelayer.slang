@@ -9,7 +9,8 @@ static const float DEPTH = 17;
 static const float OPEN = 2, FINE = float(LAYER.y) - 2 * OPEN;
 
 #ifdef READ
-RWStructuredBuffer<float> found; // what the lobes add up to over all ways, the light out of its top and its foot, and that in its middle
+RWStructuredBuffer<float> found; // what the lobes add up to over all ways, the light out of its top and its foot, that in its middle,
+// and what the ground's ways gather
 Texture3D<float4> many;
 SamplerState clamped;
 
@@ -41,6 +42,12 @@ void cs_read(uint3 id : SV_DispatchThreadID) {
     found[2] = seen(1, -1);
     found[3] = seen(0, 1);
     found[4] = many.SampleLevel(clamped, Layer::place(float3(0, 0.5, 0)), 0).x;
+    float gathered = 0, share;
+    [loop] for (uint k = 0; k < VOLUME_WAYS; k++) {
+        float high = volumeWay(k, share).y;
+        gathered += share * high;
+    }
+    found[5] = gathered;
 }
 #else
 [format("rgba16f")] WTexture3D<float4> cells;
