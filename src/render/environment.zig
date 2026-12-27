@@ -42,6 +42,12 @@ pub const Atmosphere = struct {
         const r = a.ground_radius + height;
         const side = r * r * (cos_zenith * cos_zenith - 1);
         if (cos_zenith < 0 and side + a.ground_radius * a.ground_radius >= 0) return splat(0);
+        if (r > a.top_radius) {
+            // From above the air a ray has none of it before it, or twice what lies beyond its lowest point.
+            if (cos_zenith >= 0) return splat(1);
+            const half = a.transmittance(r * @sqrt(1 - cos_zenith * cos_zenith) - a.ground_radius, 0);
+            return half * half;
+        }
         const distance = -r * cos_zenith + @sqrt(@max(0, side + a.top_radius * a.top_radius));
 
         // Steps that grow with the square of the way, so that the first are short enough for a thin haze on the ground.
@@ -57,6 +63,28 @@ pub const Atmosphere = struct {
         return @exp(-depth);
     }
 };
+
+test "the air takes as much light from any height up to 400 km as a fine sum of it says" {
+    const a: Atmosphere = .{};
+    // Heights, and how high the ray passes at its lowest; from 99 km up it has nearly all the air's edge before it.
+    for ([_][2]f64{ .{ 0, 0 }, .{ 12_000, 12_000 }, .{ 99_000, 20_000 }, .{ 165_000, 20_000 }, .{ 400_000, 8_000 }, .{ 400_000, 60_000 } }) |h| {
+        const ground: f64 = a.ground_radius;
+        const top: f64 = a.top_radius;
+        const low = ground + h[1];
+        const from = -@sqrt(@max(0, @min(ground + h[0], top) * @min(ground + h[0], top) - low * low));
+        const to = @sqrt(top * top - low * low);
+        const steps = 20_000;
+        var depth = splat(0);
+        for (0..steps) |i| {
+            const t = from + (to - from) * (@as(f64, @floatFromInt(i)) + 0.5) / steps;
+            depth += a.extinction(@floatCast(@sqrt(low * low + t * t) - ground)) * splat(@floatCast((to - from) / steps));
+        }
+        const cos = -@sqrt(@max(0, 1 - low * low / ((ground + h[0]) * (ground + h[0]))));
+        const got = a.transmittance(@floatCast(h[0]), @floatCast(cos));
+        inline for (0..3) |i| try std.testing.expectApproxEqAbs(@exp(-depth[i]), got[i], 0.01);
+    }
+    try std.testing.expectEqual(splat(1), a.transmittance(2_700_000, 0.7));
+}
 
 /// One second adaptation time, independent of the number of rendered frames.
 pub fn meterRate(dt: f32) f32 {
@@ -311,6 +339,43 @@ pub const Dust = struct {
     }
 };
 
+/// The planet the scene stands on or flies over, whole: its curve, its edge against space, the sea and the weather all over it.
+/// Drawn by the package `bagel.planet`. Its air is `Environment.atmosphere`, and its middle lies straight below the camera
+/// however far that goes, so the light on things needs nothing else: a hull is lit from below by what is there.
+/// `Environment.ground_albedo` is what that light takes for the sea and the clouds together.
+pub const Planet = struct {
+    /// Metres from its ground to the world's height 0: 0 for a scene that stands on it, 400,000 for one in orbit.
+    altitude: f64 = 0,
+    /// Turns the world's directions into the planet's own. To fly over it, turn it: by the metres flown over its radius.
+    turn: math.Quat = .{ 0, 0, 0, 1 },
+    /// Its weather: of `Weather`, the clouds' cover, height, thickness and depth, the cirrus and the wind's speed, which
+    /// roughens the sea. `Environment.weather` is the one over a scene on the ground.
+    weather: Weather = .{ .cloud_cover = 0.5, .cloud_height = 700, .cloud_thickness = 2600, .cloud_depth = 60, .cirrus = 0.5, .cirrus_cover = 0.4, .wind_speed = 7 },
+    cirrus_height: f32 = 10_000,
+    /// The share of light that comes back up out of deep water.
+    sea: Vec3 = .{ 0.003, 0.018, 0.05 },
+
+    /// `turn` for a camera at `eye`: the planet's place below it follows as it goes across. Of length 1 whatever `turn` is:
+    /// a ten-thousandth too long would lift the sea over the clouds.
+    pub fn under(p: Planet, eye: Vec3, radius: f32) math.Quat {
+        const turn = p.turn / @as(math.Quat, @splat(@sqrt(@reduce(.Add, p.turn * p.turn))));
+        const away = @sqrt(eye[0] * eye[0] + eye[2] * eye[2]);
+        if (away == 0) return turn;
+        // Up at `eye` leans the way it went.
+        const by = math.axisAngle(.{ eye[2] / away, 0, -eye[0] / away }, away / radius);
+        const a = turn;
+        const v = math.xyz(a) * splat(by[3]) + math.xyz(by) * splat(a[3]) + math.cross(math.xyz(a), math.xyz(by));
+        return .{ v[0], v[1], v[2], a[3] * by[3] - math.dot(math.xyz(a), math.xyz(by)) };
+    }
+};
+
+test "what lies under the camera follows it across the planet" {
+    const p: Planet = .{ .turn = math.axisAngle(math.normalize(.{ 1, 2, 3 }), 0.7) * @as(math.Quat, @splat(1.001)) };
+    const at = math.rotate(p.under(.{ 3000, 0, -4000 }, 1_000_000), .{ 0, 1, 0 });
+    const want = math.rotate(math.axisAngle(math.normalize(.{ 1, 2, 3 }), 0.7), math.normalize(.{ 0.003, 1, -0.004 }));
+    inline for (0..3) |i| try std.testing.expectApproxEqAbs(want[i], at[i], 1e-6);
+}
+
 /// The things of `all` nearest `eye`, as many as `out` holds, nearest first.
 /// shortcut: those behind the camera count too; leave them out when a game has more in sight than fit.
 pub fn nearest(comptime T: type, all: []const T, eye: Vec3, out: []T) []T {
@@ -381,6 +446,8 @@ pub const Environment = struct {
     lamps: []const Lamp = &.{},
     /// Where the air is dusty, likewise; the 4 nearest are drawn.
     dust: []const Dust = &.{},
+    /// Null for a sky over flat land.
+    planet: ?Planet = null,
 
     /// Unit vector from the ground towards the sun.
     pub fn sunDirection(e: Environment) Vec3 {

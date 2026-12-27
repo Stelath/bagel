@@ -139,20 +139,26 @@ float3 skyClear(float3 direction) {
     return t.rgb * sky.top_illuminance + t.a * sky.ground_albedo.rgb / PI * airIrradiance(float3(0, 1, 0));
 }
 
+/// The radiance of the sun's disc, for the `illuminance` that comes from it.
+/// shortcut: flat, without limb darkening, scaled down to fit well inside the 16-bit float target with its colour kept;
+/// darken its limb when the sun is seen through a telescope or bloom spreads it.
+float3 sunDisc(float3 illuminance) {
+    float solid_angle = 4 * PI * sin(SUN_RADIUS / 2) * sin(SUN_RADIUS / 2);
+    float3 disc = illuminance / solid_angle;
+    return disc * min(1, 30000 / max(max(disc.r, disc.g), max(disc.b, 1e-6)));
+}
+
 /// skyDiffuse, and the sun's disc.
 float3 skyRadiance(float3 direction) {
     float dip = horizonDip(sky.ground_radius, sky.camera_radius);
     float3 radiance = skyDiffuse(direction);
     if (direction.y >= -dip && dot(direction, sky.sun_direction.xyz) > cos(SUN_RADIUS)) {
-        // shortcut: a flat disc without limb darkening, scaled down to fit well inside the 16-bit float target
-        // with its colour kept; darken its limb when the sun is seen through a telescope or bloom spreads it.
-        float solid_angle = 4 * PI * sin(SUN_RADIUS / 2) * sin(SUN_RADIUS / 2);
-        float3 disc = sky.sun_illuminance.rgb / solid_angle;
+        float3 light = sky.sun_illuminance.rgb;
 #ifdef WEATHER
         float cover, tau;
-        disc *= cloudSeen(direction, cover, tau) ? 1 - cover * (1 - exp(-tau / direction.y)) : 1;
+        light *= cloudSeen(direction, cover, tau) ? 1 - cover * (1 - exp(-tau / direction.y)) : 1;
 #endif
-        radiance += disc * min(1, 30000 / max(max(disc.r, disc.g), max(disc.b, 1e-6)));
+        radiance += sunDisc(light);
     }
 #ifdef WEATHER
     float4 fog = fogAlong(direction, 1e6);

@@ -88,7 +88,15 @@ float4 fs_sky_view(float4 position : SV_Position) : SV_Target {
     float mu_sun = a.sun_direction.y;
     a.sun_direction = float4(sqrt(saturate(1 - mu_sun * mu_sun)), mu_sun, 0, 0);
     float t_max = ground ? distanceToGround(a.ground_radius, r, mu) : distanceOut(r, mu, a.top_radius);
-    Scattering o = integrate(a, transmittance, multiscattering, table_sampler, float3(0, r, 0), dir, t_max, 32, true, true, true, ground);
+    float3 eye = float3(0, r, 0);
+    if (r > a.top_radius) {
+        // From space, the air alone.
+        float2 air = across(r, mu, a.top_radius);
+        if (air.y <= air.x) return 0;
+        eye += air.x * dir;
+        t_max = (ground ? t_max : air.y) - air.x;
+    }
+    Scattering o = integrate(a, transmittance, multiscattering, table_sampler, eye, dir, t_max, 32, r <= a.top_radius, true, true, ground);
     return float4(o.light, ground ? dot(o.transmittance, 1.0 / 3) : 0);
 }
 

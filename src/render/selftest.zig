@@ -315,8 +315,9 @@ const sky_reference = struct {
 /// Off the horizon; level rays cross 1000 km of air at sunset in the sky view's 32 steps, so they get twice it.
 const sky_tolerance = 0.05;
 const haze_tolerance = 0.1;
-/// Check (3): transmittance from the table at these heights (m) and cosines, against `Atmosphere.transmittance`.
-const transmittance_probes = [_][2]f32{ .{ 0, 1 }, .{ 0, 0.5 }, .{ 0, 0 }, .{ 2000, 1 }, .{ 2000, 0.5 }, .{ 2000, 0 } };
+/// Check (3): transmittance from the table at these heights (m) and cosines, against `Atmosphere.transmittance`. The last
+/// two are what a ray from space meets: through the air's edge, 40 and 16 km up at its lowest.
+const transmittance_probes = [_][2]f32{ .{ 0, 1 }, .{ 0, 0.5 }, .{ 0, 0 }, .{ 2000, 1 }, .{ 2000, 0.5 }, .{ 2000, 0 }, .{ 99_000, -0.135 }, .{ 99_000, -0.16 } };
 /// Check (5): a black object straight ahead at these distances, in m.
 const haze_distances = [_]f32{ 0, 100, 300, 1000, 3000, 10_000, 30_000 };
 /// What shading's haze must leave unchanged at the eye.
@@ -1133,7 +1134,7 @@ pub const SelfTest = struct {
             var worst: f32 = 0;
             for (transmittance_probes, got[Probes.transmittance..][0..transmittance_probes.len]) |p, g|
                 worst = @max(worst, relative(g, e.atmosphere.transmittance(p[0], p[1])));
-            self.report(worst <= 0.01, "atmosphere transmittance table at 0 m and 2 km, up, 60 degrees off and level, against the CPU's: at most {d:.2}% apart, 1% allowed", .{worst * 100});
+            self.report(worst <= 0.01, "atmosphere transmittance table at 0 m and 2 km, up, 60 degrees off and level, and through the air's edge from outside, against the CPU's: at most {d:.2}% apart, 1% allowed", .{worst * 100});
         }
         const sun = got[Probes.sun];
         const sun_cpu = e.sunLight(sky_eye[1]) / top;

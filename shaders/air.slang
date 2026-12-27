@@ -124,6 +124,15 @@ float distanceOut(float r, float mu, float radius) {
     return -r * mu + sqrt(max(0, (radius - r) * (radius + r) + r * r * mu * mu));
 }
 
+/// Where a ray from radius `r` along cosine `mu` crosses the sphere of radius `radius` from outside it: how far to where it
+/// goes in and to where it comes out. Both 0 where it misses.
+float2 across(float r, float mu, float radius) {
+    float square = (radius - r) * (radius + r) + r * r * mu * mu;
+    if (mu >= 0 || square <= 0) return 0;
+    float half = sqrt(square);
+    return float2(-r * mu - half, -r * mu + half);
+}
+
 /// The sine of how far the horizon lies below level, seen from radius `r`: rays with a cosine with straight up
 /// below its negative meet the ground.
 float horizonDip(float ground, float r) {
