@@ -11,6 +11,8 @@ import parcels;
 
 ConstantBuffer<Surf> surf;
 ConstantBuffer<Live> live;
+/// Metres of roll that are too thin to fill: light goes through it long before.
+static const float LEAST=0.004;
 #ifdef LIST
 StructuredBuffer<LiveCell> cells;
 Texture2D<float4> shape; // shaders/liveshape.slang's
@@ -119,10 +121,10 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     float edge=most*lip.much*smoothstep(LIP_EDGE-0.2,LIP_EDGE-0.1,lip.along)*(1-smoothstep(LIP_EDGE,LIP_EDGE+0.1,lip.along));
     float rate=max(splash,edge);
     float3 from_lip=edge>splash ? float3(lip.moved.x,lip.raised,lip.moved.y) : 0;
-    if(over<0.02 && rate<=0) return;
+    if(over<LEAST && rate<=0) return;
     uint n;
     n=tally[CRESTS].add(1);
-    if(n<live.cells/4) crests[n]=uint4(id.x,asuint(rate),f32tof16(over<0.02 ? 0 : over*live.cell*live.cell*FILLED/FILLS)|f32tof16(from_lip.y)<<16,f32tof16(from_lip.x)|f32tof16(from_lip.z)<<16);
+    if(n<live.cells/4) crests[n]=uint4(id.x,asuint(rate),f32tof16(over<LEAST ? 0 : over*live.cell*live.cell*FILLED/FILLS)|f32tof16(from_lip.y)<<16,f32tof16(from_lip.x)|f32tof16(from_lip.z)<<16);
 }
 #else
 RWStructuredBuffer<Flying> parcels;
@@ -236,7 +238,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
             with.xz-=1.2*breaks*rise;
             // In the roll it goes round: on ahead above, back below, up at the crest and down at the toe, as the two surfaces lead
             // it, and none is lost on the way. It is borne up there.
-            float inside=smoothstep(0.01,0.05,roll.r);
+            float inside=smoothstep(0,2*LEAST,roll.r);
             if(inside>0) {
                 float front=length(roll.ba), y=saturate((at.y-top)/roll.r);
                 float2 way=roll.ba/max(front,1e-3), along=way*live.cell/LIVE_WINDOW;
