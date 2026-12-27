@@ -40,6 +40,19 @@ pub fn build(b: *std.Build) void {
         }.less);
     }
 
+    // The surfer's board, from code.
+    const board = b.addRunArtifact(b.addExecutable(.{ .name = "board", .root_module = b.createModule(.{
+        .root_source_file = b.path("tools/board.zig"),
+        .target = b.graph.host,
+        .optimize = .ReleaseSafe,
+        .imports = &.{ .{ .name = "material", .module = bagel.materialModule(b) }, .{ .name = "board", .module = b.createModule(.{ .root_source_file = b.path("src/board.zig") }) } },
+    }) })).addOutputDirectoryArg("board");
+    meshes.append(b.allocator, .{ .name = "board", .source = board.path(b, "board.gltf"), .materials = b.allocator.dupe(bagel.MeshSource.MaterialUse, &.{
+        .{ .material = "varnish", .textures = bagel.makeMaterial(b, b.path("materials/board_varnish.zig"), 2048) },
+        .{ .material = "wax", .textures = bagel.makeMaterial(b, b.path("materials/board_wax.zig"), 2048) },
+        .{ .material = "stringer", .textures = bagel.makeMaterial(b, b.path("../materials/materials/sole_rubber.zig"), 512) },
+    }) catch @panic("OOM") }) catch @panic("OOM");
+
     // Whoever tools/person makes; without its model he is one of `made/`.
     const model = b.option([]const u8, "model", "The folder with the head model's files, an absolute path (docs/people.md): the rider at the ramp and the surfer are then ours");
     if (model) |from| {

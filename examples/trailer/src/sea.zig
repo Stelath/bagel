@@ -114,51 +114,10 @@ const small = 0.72;
 /// The shot's own.
 var held: []const Held = &.{};
 
-/// Metres of a short board's half width, and that its deck rises towards the nose, `t` metres behind that.
-fn halfWide(t: f32) f32 {
-    if (t > 0.95) return 0.235 * (1 - 0.4 * (t - 0.95) * (t - 0.95));
-    const r = 1 - @max(t, 0) / 0.95;
-    return 0.235 * std.math.pow(f32, 1 - r * r, 0.8);
-}
-fn rises(t: f32) f32 {
-    const r = @max(1 - t / 0.8, 0);
-    return 0.1 * (r * r - 1);
-}
-/// Metres that the deck stands over the board's middle, `x` from its middle line. Where he stands wax lies on it in small lumps.
-fn decked(x: f32, t: f32, waxed: bool) f32 {
-    const half = halfWide(t);
-    const out = std.math.clamp(@abs(x) / @max(half, 1e-4), 0, 1);
-    const wax = if (waxed) smooth(0.42, 0.5, t) * (1 - smooth(0.8, 0.95, out)) * (0.0005 * smooth(-0.1, 0.35, stage.noise(x / 0.009, t / 0.009)) + 0.0003 * smooth(0, 0.4, stage.noise(x / 0.0035 + 9, t / 0.0035))) else 0;
-    return rises(t) + 0.03 * @min(1, half / 0.14) * @sqrt(1 - out * out) + wax;
-}
-
-/// A surfer's board, white and without a mark: its nose at the origin, the rest behind that along z.
+const shape = @import("board.zig");
+/// The board of tools/board.zig. White as it is made, it is lit by the sky, by what the wall glows with, and shaded by who stands on it.
 fn board(s: *Stage, keys: []const stage.Key) !void {
-    const long = 1.8;
-    var body = s.shape();
-    try body.sheet(72, 200, {}, struct {
-        fn at(_: void, u: f32, v: f32) V {
-            const t = long * std.math.pow(f32, std.math.clamp(v, 0, 1), 1.3);
-            // The upper half of the way round is the deck.
-            const w = std.math.clamp(u, 0, 1);
-            const x = halfWide(t) * @cos(std.math.pi * @min(w / 0.8, 1));
-            if (w <= 0.8) return .{ x, decked(x, t, true), t };
-            const back = (w - 0.8) / 0.2;
-            const under = -halfWide(t) * @cos(std.math.pi * back);
-            return .{ under, rises(t) - 0.03 * @min(1, halfWide(t) / 0.14) * @sin(std.math.pi * back), t };
-        }
-    }.at);
-    // shortcut: matt, as shapes made here have no finish; bake it for the shine of its varnish and wax. White, but in the green light of the
-    // tube: the sky's that comes to it through the lip is not dyed by that yet.
-    const white = try s.add(.{ 0.52, 0.95, 0.76 }, body);
-    var middle = s.shape();
-    try middle.sheet(1, 200, {}, struct {
-        fn at(_: void, u: f32, v: f32) V {
-            const t = 0.02 + (long - 0.04) * v;
-            return .{ 0.0016 * (1 - 2 * u), decked(0, t, false) + 0.0013, t };
-        }
-    }.at);
-    held = try s.a.dupe(Held, &.{ .{ .part = white, .keys = keys }, .{ .part = try s.add(.{ 0.035, 0.03, 0.025 }, middle), .keys = keys } });
+    held = try s.a.dupe(Held, &.{.{ .part = try s.addAt((try s.model("board")).?, stage.place.still), .keys = keys }});
 }
 
 /// The way from the lens to the board's nose and the board's turn, from the film: its nose, and its edges at the picture's foot.
@@ -208,7 +167,7 @@ fn stands(s: *Stage, board_keys: []const stage.Key) !void {
     const ankle = 0.86; // behind the nose
     // He looks along z, with x to his left.
     const him = try s.model("surfer") orelse return;
-    held = try std.mem.concat(s.a, Held, &.{ held, &.{.{ .part = try s.addAt(him, stage.place.still), .keys = board_keys, .on = .{ .position = .{ 0, decked(0, ankle, false), ankle }, .scale = 1, .rotation = turned(180, 0, 0) } }} });
+    held = try std.mem.concat(s.a, Held, &.{ held, &.{.{ .part = try s.addAt(him, stage.place.still), .keys = board_keys, .on = .{ .position = .{ 0, shape.deck(0, ankle), ankle }, .scale = 1, .rotation = turned(180, 0, 0) } }} });
 }
 
 /// And the arm he sees before him, which moves by itself. The rest of him lies on the air to the left of its shoulder, where the
