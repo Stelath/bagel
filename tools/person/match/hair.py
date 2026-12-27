@@ -467,7 +467,7 @@ def grow(head, style, pictures=None):
         height *= 1 - 0.9 * ndimage.gaussian_filter1d(grid(sure.reshape(tall, across), t, v) * np.clip((0.97 - same) / 0.12, 0, 1), 4, axis=1)
     stands = (o["lift"] * np.clip(random.normal(0, 1, locks), -2, 2)[lock] + 0.4 * o["lift"] * random.normal(0, 1, tufts)[tuft])[:, None] * soft((root[:, 2:] + 0.10) / 0.05)
     out = 1 - np.exp(-went / 0.003)
-    p = solid(t, v, np.maximum(skin, skin * (1 - out) + out * (low + (top - low) * height) + stands * (went / 0.018) * np.exp(1 - went / 0.018)))
+    p = solid(t, v, np.maximum(skin, skin * (1 - out) + out * (low + (top - low) * height) + stands * height * (went / 0.018) * np.exp(1 - went / 0.018)))
     for own, k, much, spread in ((tuft, tufts, "close", 0.18), (lock, locks, "gather", 0.12)):
         c = np.bincount(own).astype(float)
         heart = np.stack([np.stack([np.bincount(own, p[:, j, a]) / c for a in range(3)], 1) for j in range(steps + 1)], 1)
