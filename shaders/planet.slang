@@ -88,6 +88,7 @@ struct Matter {
     float spread; // of what is too small to see, and so how soft the cut is
     float height; // over the foot, km
     float depth; // of the whole cloud straight up and down here, in optical depths
+    float water; // times the usual drops: where a cloud begins it is thin, whatever its shape
 
     static Matter at(float3 p, float fine) {
         float r = length(p);
@@ -95,7 +96,7 @@ struct Matter {
         float rough = f.first.y, heap = f.second.y, full = world.clouds.z * f.first.w;
         // A sheet thins out over some km, however near one looks, and a heap ends in round sides.
         float taper = lerp(0.12, 0.05, heap);
-        Matter m = { f.first.x, taper, r - world.air.ground_radius - world.clouds.y, 0 };
+        Matter m = { f.first.x, taper, r - world.air.ground_radius - world.clouds.y, 0, 0 };
         float h = max(m.height, 0);
         // Waves of 4, 2, 1 and 0.5 km, as strong as the kind of cloud says.
         float4 strength = rough * float4(1, 0.85, 0.45, 0.2);
@@ -122,10 +123,12 @@ struct Matter {
         }
         m.spread = sqrt(dot(lost, lost) + apart * apart + finest * finest + taper * taper);
         float thick = full * (1 - exp(-max(x, 0) / f.first.z));
-        m.depth = world.clouds.w / world.clouds.z * thick * min(1, pow(thick / 0.2, 0.67));
+        // A sheet's middle holds four times what its rim's air does (30 to 60 optical depths a km in a real one), so it runs from grey to white.
+        m.water = lerp(min(0.1 + 1.5 * pow(max(x, 0), 1.5), 4), saturate(x / 1.2 + 0.1), heap);
+        m.depth = world.clouds.w / world.clouds.z * m.water * thick * min(1, pow(thick / 0.2, 0.67));
         // Its top is lumpy by some tens of metres, more in some regions than in others: smooth, it would show a low sun nothing but
         // its edges.
-        h -= min(h / 0.15, 1) * (f.second.w * dot(float3(0.8, 0.6, 0.35) * shown.xyz, float3(wide.zw, close.z)) + f.second.x);
+        h -= min(h / 0.15, 1) * (f.second.w * dot(float3(0.35, 0.8, 0.6) * shown.xyz, float3(wide.zw, close.z)) + f.second.x);
         // The farther past the cut the ground is, the higher its cloud.
         m.past = x + f.first.z * log(clamp(1 - h / full, 1e-4, 1));
         return m;
@@ -136,7 +139,7 @@ struct Matter {
         float u = past / spread;
         if (height <= 0 || height >= world.clouds.z || u < -3) return 0;
         // The normal curve's sum at `u` (Bowling 2009).
-        return world.clouds.w / world.clouds.z * min(1, 1.667 * pow(height / 0.2, 0.667)) / (1 + exp(-u * (1.5976 + 0.07056 * u * u)));
+        return world.clouds.w / world.clouds.z * water * min(1, 1.667 * pow(height / 0.2, 0.667)) / (1 + exp(-u * (1.5976 + 0.07056 * u * u)));
     }
 };
 
@@ -306,13 +309,20 @@ struct Sightline {
     }
 };
 
-/// The thin ice high up where `l` crosses it `t` km along: a sheet without thickness.
+/// The ice high up where `l` crosses it `t` km along: a sheet without thickness, from a breath to what hides the ground, which it
+/// does where the weather is wet.
 void iceAt(inout Scattering seen, Air a, Sightline l, float t) {
     float3 p = l.at(t);
     float3 n = normalize(p);
     float much = max(Forecast.over(n).second.z - lerp(1.8, -0.6, world.cirrus.y), 0);
-    float hides = 1 - exp(-world.cirrus.x * much / max(abs(dot(n, l.dir)), 0.05));
-    seen.light += seen.transmittance * hides * (sunAt(a, p) * lerp(hgPhase(0.75, dot(l.dir, l.sun)), 1 / (4 * PI), 0.35) + domeAt(a, p) / (2 * PI));
+    float depth = world.cirrus.x * much * exp(1.2 * much);
+    // Half of what ice scatters goes on as good as straight.
+    float hides = 1 - exp(-0.5 * depth / max(abs(dot(n, l.dir)), 0.05));
+    float m = max(dot(n, l.sun), 0.02);
+    // What comes back after many times, for a layer seen aslant: ice turns light round more than drops do (asymmetry 0.77).
+    float many = hides / (1 - exp(-0.75 * depth - 1e-5)) / PI;
+    float3 back = sunAt(a, p) * m * sentBack(m, 1.6 * depth) + domeAt(a, p) * sentBack(0.67, 1.6 * depth);
+    seen.light += seen.transmittance * (sunAt(a, p) * 0.65 * hides * hgPhase(0.75, dot(l.dir, l.sun)) + many * back);
     seen.transmittance *= 1 - hides;
 }
 
