@@ -595,6 +595,7 @@ const variants = [_]Variant{
     .{ .name = "cascadeweave", .suffix = "_veer", .defines = &.{"VEER"} },
     .{ .name = "cascadeweave", .suffix = "_veil", .defines = &.{"VEIL"} },
     .{ .name = "cascadevolume", .suffix = "_parcels", .defines = &.{"PARCELS"} },
+    .{ .name = "seagrid", .suffix = "_throws", .defines = &.{"THROWS"} },
     .{ .name = "surfparcel", .suffix = "_crests", .defines = &.{"LIST"} },
     .{ .name = "surfparcel", .suffix = "_mark", .defines = &.{"MARK"} },
     .{ .name = "surfparcel", .suffix = "_count", .defines = &.{"COUNT"} },
