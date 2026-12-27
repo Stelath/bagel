@@ -441,8 +441,8 @@ pub const Grower = struct {
                     p.* = before + V{ @sin(fan) * @cos(rise), row.up * @sin(rise), @cos(fan) * @cos(rise) } * splat(long / (points.len - 1)) + V{ 0.9 * pulled / (points.len - 1), 0, 0 };
                 }
                 g.onLid(root, rim);
-                // Made up, they are over half as thick again.
-                try g.ribbon(.lash, &points, 0.00007 * (1 + 0.6 * g.look.eyes.lined) * @as(f32, if (young < 1) 0.8 else 1), .{ 0, row.up, 0.4 }, 0.3, null);
+                // Each stands for two, as a lone hair far finer than a pixel is lost; made up, they are over half as thick again.
+                try g.ribbon(.lash, &points, 0.00016 * (1 + 0.6 * g.look.eyes.lined) * @as(f32, if (young < 1) 0.7 else 1), .{ 0, row.up, 0.4 }, 0.3, null);
             }
         }
     }
