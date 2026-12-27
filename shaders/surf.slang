@@ -16,7 +16,9 @@ static const uint BRICKS=POOL.x*POOL.y*POOL.z;
 /// Bricks upwards in the window.
 static const uint TALL = 32;
 /// Slots of `tally`: bricks in use, crests that throw, parcels at rest; then three arguments for each indirect dispatch.
-static const uint USED=0, CRESTS=1, IDLE=2, IDLE_WAS=3, CLEARS=4, PUSHES=7, FILLS=10, SLOTS = 13;
+static const uint USED=0, CRESTS=1, IDLE=2, IDLE_WAS=3, CLEARS=4, SLOTS = 16;
+/// The share of the place that is water in the roll before a wave: as much as closes it.
+static const float FILLED=0.04;
 
 /// Mirrored by `Uniform` in src/render/surf.zig.
 struct Surf {

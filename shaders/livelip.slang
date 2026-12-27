@@ -37,6 +37,12 @@ float lipPhase(Live live, float2 at) {
     return fmod(live.shore.x / LIVE_THROW + LIP_APART * valueNoise(at / LIP_ALONG, 4096, 113), LIP_AGAIN);
 }
 
+/// How far a crest whose throws stand at `phase` has gone over into a roll that tumbles before it, 0 to 1: once its lip has
+/// landed, and for good after its first throws, `curl` of them since it began to break.
+float rolledOver(float phase, float curl) {
+    return max(smoothstep(0.8, 1.3, phase), smoothstep(LIP_AGAIN - 1, LIP_AGAIN, curl));
+}
+
 /// The face `t` of the way from the crest, metres ahead of it and up, of a wave `high` that thrown for `phase` of its
 /// throw, with its foot `wide` metres ahead. It begins as the slope it was and only goes forward, or a
 /// stretch that starts to throw would draw back from the one beside it.
@@ -58,13 +64,13 @@ float2 lipCurve(float t, float phase, float high, float wide) {
 /// The lip over the water of `xz`; `landward` is the way the waves run there, `ground` the bed's
 /// height over the still sea, `spacing` the grid's there: past 0.2 m it is too coarse to bend. `shape` and `way` are shaders/liveshape.slang's.
 Lip lipAt(Live live, Texture2D<float4> shape, Texture2D<float4> way, SamplerState linear, float2 xz, float2 landward, float ground, float spacing) {
-    if (live.lively > 1) return lipFelt(live, shape, way, linear, xz, landward, ground, spacing, max(LIP_STRIDE, LIP_LONG * live.shore.z));
-    return lipFelt(live, shape, way, linear, xz, landward, ground, spacing, LIP_STRIDE);
+    if (live.lively > 1) return lipFelt(live, shape, way, linear, xz, landward, ground, spacing, max(LIP_STRIDE, LIP_LONG * live.shore.z), true);
+    return lipFelt(live, shape, way, linear, xz, landward, ground, spacing, LIP_STRIDE, false);
 }
 
-/// `lipAt` with the face felt out every `stride` metres.
+/// `lipAt` with the face felt out every `stride` metres. With `rolls` a crest throws no more once it is a roll.
 [ForceInline]
-Lip lipFelt(Live live, Texture2D<float4> shape, Texture2D<float4> way, SamplerState linear, float2 xz, float2 landward, float ground, float spacing, float stride) {
+Lip lipFelt(Live live, Texture2D<float4> shape, Texture2D<float4> way, SamplerState linear, float2 xz, float2 landward, float ground, float spacing, float stride, bool rolls) {
     Lip o = { float2(0), 0, float3(0, 1, 0), 0, 0, 0, 0 };
     if (live.lively == 0 || spacing >= 0.2) return o;
     // The crest is here or behind, as far as is felt out below; look less far, and a lip is cut off where this misses it.
@@ -113,6 +119,7 @@ Lip lipFelt(Live live, Texture2D<float4> shape, Texture2D<float4> way, SamplerSt
     float2 at = xz - landward * from;
     curl = way.SampleLevel(linear, liveUv(live, at - landward * 0.12), 0).a;
     float broken = smoothstep(0.02, 0.6, curl);
+    if (rolls) broken *= 1 - smoothstep(LIP_AGAIN - 1, LIP_AGAIN, curl);
     // It falls the way its face looks. Where two crests run together that is along the wave, and nothing is thrown.
     float2 fall = -shape.SampleLevel(linear, liveUv(live, at + landward * (0.5 * wide)), 0).gb;
     broken *= smoothstep(0.7, 0.9, dot(fall, landward) / max(length(fall), 1e-4));

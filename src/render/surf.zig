@@ -1,5 +1,5 @@
 //! White water over breaking waves: millions of parcels that the live water's crests throw forward (shaders/surfparcel.slang),
-//! which fly, meet, tumble before the front and come to foam. They are counted into bricks of small cells that exist only
+//! which fly, meet, fill the roll that tumbles before the front and come to foam. They are counted into bricks of small cells that exist only
 //! where there are any (shaders/surfbricks.slang), and marched along each sightline (shaders/surfview.slang).
 //! A sea asks for them with `parcels`; without, nothing here is made or run.
 const std = @import("std");
@@ -19,22 +19,25 @@ const pool = [3]u32{ 128, 32, 32 };
 const tall = 32;
 const held = pool[0] * pool[1] * pool[2] * brick * brick * brick;
 /// Words of its `tally`, and where each indirect dispatch's three are, in bytes.
-const slots = 13;
+const slots = 16;
 const at_clears = 16;
 const parcel_bytes = 32;
 
 /// Mirrors `Surf` in shaders/surf.slang.
 const Uniform = extern struct { corner: [4]f32, clock: [4]f32, eye: [4]f32, drops: [4]f32 };
 
-/// The passes: the tally begun, the crests listed, the parcels' step; the bricks taken away, those wanted marked and numbered,
-/// what there is to clear and fill told; water and push cleared, the parcels counted, the texture filled.
-const passes = 11;
+/// The passes: the tally begun, the roll mapped and the crests listed, the parcels' step; the bricks taken away, those wanted
+/// marked and numbered, what there is to clear and fill told; water and push cleared, the parcels counted, the counts of larger
+/// cells taken together, the texture filled.
+const passes = 12;
 
 pub const Surf = struct {
     count: u32,
     uniform: gpu.Buffer,
-    buffers: [7]gpu.Buffer,
+    buffers: [8]gpu.Buffer,
     texture: gpu.Texture,
+    /// The roll before the waves, for each cell of the live water.
+    rolls: gpu.Texture,
     pipelines: [passes]gpu.ComputePipeline,
     /// Those that read the live water, for each of the buffers it is in by turns.
     groups: [2][passes]gpu.BindGroup,
@@ -47,13 +50,14 @@ pub const Surf = struct {
     pub fn init(d: *gpu.Device, sea: *const Sea, live: *const Live, count: u32) !Surf {
         const places = live.detail.side * live.detail.side * finer * finer * tall;
         const uniform = try d.createBuffer(.{ .size = @sizeOf(Uniform), .usage = .{ .uniform = true, .copy_dst = true } });
-        const sizes = [7]u64{ @as(u64, count) * parcel_bytes, places * 4, held * 4, held / 8 * 16, slots * 4, live.detail.side * live.detail.side / 4 * 16, pool[0] * pool[1] * pool[2] * 4 };
-        var buffers: [7]gpu.Buffer = undefined;
+        const sizes = [8]u64{ @as(u64, count) * parcel_bytes, places * 4, held * 4, held / 8 * 16, slots * 4, live.detail.side * live.detail.side / 4 * 16, pool[0] * pool[1] * pool[2] * 4, pool[0] * pool[1] * pool[2] * 8 * 4 };
+        var buffers: [8]gpu.Buffer = undefined;
         for (&buffers, sizes) |*b, size| b.* = try d.createBuffer(.{ .size = size, .usage = .{ .storage = true, .indirect = size == slots * 4 } });
-        const parcels, const bricks, const water, const push, const tally, const crests, const lie = buffers;
+        const parcels, const bricks, const water, const push, const tally, const crests, const lie, const heaps = buffers;
         const texture = try d.createTexture(.{ .width = pool[0] * (brick + 2), .height = pool[1] * (brick + 2), .layers = pool[2] * (brick + 2), .dimension = .@"3d", .format = .r32_float, .usage = .{ .sampled = true, .storage = true } });
+        const rolls = try d.createTexture(.{ .width = live.detail.side, .height = live.detail.side, .format = .rgba16_float, .usage = .{ .sampled = true, .storage = true } });
         const clamp = try d.createSampler(.{ .address_mode = .clamp_to_edge });
-        const all = [_]gpu.Binding{ .uniform, .uniform, .storage, .storage, .storage, .storage, .storage, .storage, .storage, .storage, .texture, .texture, .sampler, .texture, .sampler };
+        const all = [_]gpu.Binding{ .uniform, .uniform, .storage, .storage, .storage, .storage, .storage, .storage, .storage, .texture, .texture, .texture, .sampler, .texture, .sampler };
         const codes = [passes][]const u8{
             @embedFile("shaders/surfbricks_reset"),
             @embedFile("shaders/surfparcel_crests"),
@@ -65,26 +69,28 @@ pub const Surf = struct {
             @embedFile("shaders/cascadeweave_clear"),
             @embedFile("shaders/cascadeweave_clear"),
             @embedFile("shaders/surfparcel_count"),
+            @embedFile("shaders/surfbricks_heaps"),
             @embedFile("shaders/surfbricks"),
         };
-        const own = [passes][]const gpu.Binding{ &.{.storage}, &.{ .uniform, .uniform, .storage, .storage, .storage, .storage }, &all, &.{.storage}, all[0..4], &.{ .storage, .storage, .storage }, &.{.storage}, &.{.storage}, &.{.storage}, &all, &.{ .uniform, .storage, .storage, .storage, .image } };
-        var self: Surf = .{ .count = count, .uniform = uniform, .buffers = buffers, .texture = texture, .pipelines = undefined, .groups = undefined, .views = undefined, .clamp = clamp };
+        const own = [passes][]const gpu.Binding{ &.{.storage}, &.{ .uniform, .uniform, .storage, .texture, .texture, .texture, .sampler, .storage, .storage, .image }, &all, &.{.storage}, all[0..4], &.{ .storage, .storage, .storage }, &.{.storage}, &.{.storage}, &.{.storage}, &all, &.{ .uniform, .storage, .storage }, &.{ .uniform, .storage, .storage, .storage, .storage, .image } };
+        var self: Surf = .{ .count = count, .uniform = uniform, .buffers = buffers, .texture = texture, .rolls = rolls, .pipelines = undefined, .groups = undefined, .views = undefined, .clamp = clamp };
         const u = R{ .buffer = uniform };
         const l = R{ .buffer = live.uniform };
         for (&self.pipelines, codes, own, 0..) |*p, code, layout, i| {
             p.* = try d.createComputePipeline(.{ .module = try d.createShaderModule(code), .entry = "cs_main", .workgroup_size = if (i == 0 or i == 6) 1 else 256, .bindings = layout });
             for (&self.groups, live.states) |*g, state| {
-                const whole = [_]R{ u, l, .{ .buffer = parcels }, .{ .buffer = bricks }, .{ .buffer = water }, .{ .buffer = push }, .{ .buffer = tally }, .{ .buffer = crests }, .{ .buffer = state }, .{ .buffer = live.bed }, .{ .texture = live.shape }, .{ .texture = live.flow }, .{ .sampler = clamp }, .{ .texture = sea.speckle }, .{ .sampler = sea.bands_sampler } };
+                const whole = [_]R{ u, l, .{ .buffer = parcels }, .{ .buffer = bricks }, .{ .buffer = water }, .{ .buffer = push }, .{ .buffer = tally }, .{ .buffer = crests }, .{ .buffer = state }, .{ .texture = live.shape }, .{ .texture = live.flow }, .{ .texture = rolls }, .{ .sampler = clamp }, .{ .texture = sea.speckle }, .{ .sampler = sea.bands_sampler } };
                 const bound: []const R = switch (i) {
                     0, 6 => &.{.{ .buffer = tally }},
-                    1 => &.{ u, l, .{ .buffer = state }, .{ .buffer = live.bed }, .{ .buffer = crests }, .{ .buffer = tally } },
+                    1 => &.{ u, l, .{ .buffer = state }, .{ .texture = live.shape }, .{ .texture = live.way }, .{ .texture = sea.shore_map }, .{ .sampler = clamp }, .{ .buffer = crests }, .{ .buffer = tally }, .{ .texture = rolls } },
                     2, 9 => &whole,
                     3 => &.{.{ .buffer = bricks }},
                     4 => whole[0..4],
                     5 => &.{ .{ .buffer = bricks }, .{ .buffer = tally }, .{ .buffer = lie } },
                     7 => &.{.{ .buffer = water }},
                     8 => &.{.{ .buffer = push }},
-                    else => &.{ u, .{ .buffer = bricks }, .{ .buffer = lie }, .{ .buffer = water }, .{ .texture = texture } },
+                    10 => &.{ u, .{ .buffer = push }, .{ .buffer = heaps } },
+                    else => &.{ u, .{ .buffer = bricks }, .{ .buffer = lie }, .{ .buffer = water }, .{ .buffer = heaps }, .{ .texture = texture } },
                 };
                 g[i] = try d.createBindGroup(p.*, bound);
             }
@@ -105,6 +111,7 @@ pub const Surf = struct {
         for (self.buffers) |b| d.destroyBuffer(b);
         d.destroyBuffer(self.uniform);
         d.destroyTexture(self.texture);
+        d.destroyTexture(self.rolls);
     }
 
     /// After the live water's own steps.
@@ -112,14 +119,15 @@ pub const Surf = struct {
         const cell = live.detail.cell() / (finer * brick);
         const u: Uniform = .{
             .corner = .{ live.detail.cell() * @as(f32, @floatFromInt(live.corner[0])), sea.settings.level - live.detail.cell() * tall / (4 * finer), live.detail.cell() * @as(f32, @floatFromInt(live.corner[1])), cell },
-            .clock = .{ @floatCast(@mod(seconds, 4096)), @floatCast(std.math.clamp(seconds - self.last, 0, 1.0 / 20.0)), 8e-9, @floatFromInt(self.count) },
+            // A higher sea has more white water to fill, and is seen from farther off.
+            .clock = .{ @floatCast(@mod(seconds, 4096)), @floatCast(std.math.clamp(seconds - self.last, 0, 1.0 / 20.0)), 8e-9 * @max(1, sea.settings.swell / 0.23), @floatFromInt(self.count) },
             .eye = .{ eye[0], eye[1], eye[2], @floatFromInt(live.detail.side * finer) },
             .drops = .{ 0.0015, 1.5, 0, 0 },
         };
         self.last = seconds;
         r.device.writeBuffer(self.uniform, 0, std.mem.asBytes(&u));
         const cells = live.detail.side * live.detail.side;
-        const counts = [passes]?u32{ 1, cells, self.count, cells * finer * finer * tall / 4, self.count, cells * finer * finer * tall, 1, null, null, self.count, null };
+        const counts = [passes]?u32{ 1, cells, self.count, cells * finer * finer * tall / 4, self.count, cells * finer * finer * tall, 1, null, null, self.count, null, null };
         var indirect: u64 = at_clears;
         for (self.pipelines, self.groups[live.current], counts, 0..) |pipeline, group, count, i| {
             if (count) |n| {
