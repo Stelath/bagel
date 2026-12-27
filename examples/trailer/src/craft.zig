@@ -110,11 +110,11 @@ pub fn capsuleJoint(s: *Stage) !void {
                 .{ .centre = over(.{ 0.52 + 0.006 * t, 1.15, -2.45 }), .half = @splat(0.34), .density = 0.2 + 0.3 * stage.smooth(0, 8, t), .puff = true },
                 .{ .centre = over(.{ 0.56 + 0.006 * t, 1.1, -2.5 }), .half = @splat(0.8), .density = 0.01 + 0.03 * stage.smooth(0, 8, t), .puff = true },
                 .{ .centre = over(.{ 0.7 + 0.006 * t, 1.6, -2 }), .half = @splat(1.7), .density = 0.002 + 0.007 * stage.smooth(0, 10, t), .puff = true },
-                .{ .centre = over(.{ 2.3, 1.7, -1.4 }), .half = @splat(2.9), .density = 0.0001 + 0.0011 * stage.smooth(0, 9, t) + 0.0011 * stage.smooth(8, 40, t), .puff = true },
+                .{ .centre = over(.{ 2.3, 1.4, -1.4 }), .half = @splat(2.9), .density = 0.0001 + 0.0011 * stage.smooth(0, 9, t) + 0.0011 * stage.smooth(8, 40, t), .puff = true },
             };
             st.environment.dust = &S.gas;
             // The gas lights what stands beside it.
-            S.glow = .{.{ .position = over(.{ 0.5, 1.15, -2.75 }), .light = splat(20_000 * stage.smooth(-2, 8, t)), .radius = 0.3, .reach = 4, .highlight = 0.3 }};
+            S.glow = .{.{ .position = over(.{ 0.5, 1.15, -2.75 }), .light = splat(20_000 * stage.smooth(-2, 8, t)), .radius = 0.3, .reach = 4, .highlight = 0 }};
             st.lamps = &S.glow;
             if (t < 3) return;
             // From the joint's sunlit side, and away with the capsule: the module and the arm stay clean. The most come as it
@@ -124,7 +124,7 @@ pub fn capsuleJoint(s: *Stage) !void {
             for (0..18) |i| {
                 const a = std.math.degreesToRadians(-35 + 175.0 / 17.0 * @as(f32, @floatFromInt(i)));
                 const out = V{ 0, @sin(a), @cos(a) };
-                st.app.throwGrains(.{ .kind = snow.grains.len + sea.spray.len + 1, .count = @intFromFloat(72_000 * @min(st.app.frame_seconds, 0.05)), .at = over(V{ 0.05, 0, 0 } + out * splat(2.5)), .along = over(V{ 0, @cos(a), -@sin(a) } * splat(0.24)), .round = 0.04, .velocity = over((V{ 3.6, 0, 0 } + out * splat(2.6)) * splat(burst)), .scatter = 2.8 * burst, .size = .{ 0.0003, 0.0007 }, .uneven = 0.5 });
+                st.app.throwGrains(.{ .kind = snow.grains.len + sea.spray.len, .count = @intFromFloat(80_000 * (1 - 0.45 * @max(@sin(a), 0)) * @min(st.app.frame_seconds, 0.05)), .at = over(V{ 0.05, 0, 0 } + out * splat(2.5)), .along = over(V{ 0, @cos(a), -@sin(a) } * splat(0.24)), .round = 0.04, .velocity = over((V{ 3.6, 0, 0 } + out * splat(2.6)) * splat(burst)), .scatter = 2.8 * burst, .size = .{ 0.0003, 0.0007 }, .uneven = 0.5 });
             }
         }
     };

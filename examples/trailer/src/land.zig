@@ -285,7 +285,7 @@ fn snowing(s: *Stage, t: f32) !void {
     State.last = t;
     const share = if (gone < 0 or gone > 3) 1 else @min(s.app.frame_seconds, 0.05) / flakes.flies;
     const e = s.eye(t);
-    for ([_]f32{ -4.5, 4.5 }) |side| s.app.throwGrains(.{ .kind = @import("snow.zig").grains.len + @import("sea.zig").spray.len, .count = @intFromFloat(@round(3500 * share)), .at = e.at + V{ side, 1, -7.5 }, .round = 4.2, .velocity = .{ 0, -1.4, 0 }, .scatter = 0.9, .size = .{ 0.002, 0.0055 }, .uneven = 0 });
+    for ([_]f32{ -4.5, 4.5 }) |side| s.app.throwGrains(.{ .kind = @import("snow.zig").grains.len + @import("sea.zig").spray.len + @import("craft.zig").flecks.len, .count = @intFromFloat(@round(3500 * share)), .at = e.at + V{ side, 1, -7.5 }, .round = 4.2, .velocity = .{ 0, -1.4, 0 }, .scatter = 0.9, .size = .{ 0.002, 0.0055 }, .uneven = 0 });
 }
 
 /// Something of the trail's wood put there by hand, `turn` degrees round.
