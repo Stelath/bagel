@@ -601,6 +601,7 @@ const variants = [_]Variant{
     .{ .name = "surfbricks", .suffix = "_reset", .defines = &.{"RESET"} },
     .{ .name = "surfbricks", .suffix = "_number", .defines = &.{"NUMBER"} },
     .{ .name = "surfbricks", .suffix = "_args", .defines = &.{"ARGS"} },
+    .{ .name = "surfbricks", .suffix = "_heaps", .defines = &.{"HEAPS"} },
     .{ .name = "surfview", .suffix = "_weather", .defines = &.{"WEATHER"} },
     .{ .name = "cascadepressure", .suffix = "_divergence", .defines = &.{"DIVERGENCE"} },
     .{ .name = "cascadepressure", .suffix = "_black", .defines = &.{"BLACK"} },
