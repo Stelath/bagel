@@ -329,6 +329,7 @@ const Reader = struct {
             for (&out.through, made.finish.through) |*x, share| x.* = share / baked.Material.usually_through;
             out.finish.through = @splat(0);
         }
+        if (made.lying) out.two_sided = 2;
         return out;
     }
 
@@ -1318,6 +1319,10 @@ test "textures from code take the place of a material's own, which are not read"
     try testing.expectEqual(@as(f32, 0.5), plate.alpha_cutoff);
     try testing.expectEqual([3]f32{ 0.5, 1, 0 }, plate.through);
     try testing.expectEqual([3]f32{ 0, 0, 0 }, plate.finish.through);
+    // Leaves that lie on the ground are lit as cloth, without a crown about them.
+    try tmp.dir.writeFile(io, .{ .sub_path = "bark/material.json", .data = "{\"size\": [1, 1], \"lying\": true}" });
+    const fallen = try load(gpa, io, tmp.dir, "t.gltf", .{ .made = &.{.{ .material = "wood", .folder = "bark" }} }, &detail);
+    try testing.expectEqual(@as(u32, 2), fallen.input.materials[0].two_sided);
     const grey = try png.decode(gpa, @embedFile("testdata/grey8.png"));
     const both = plated.input.textures[plate.metallic_roughness_texture].image;
     for (0..25) |i| try testing.expectEqual(grey.pixels[i * 4], both.pixels[i * 4 + 2]);

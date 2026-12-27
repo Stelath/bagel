@@ -216,6 +216,8 @@ pub const Made = struct {
     /// Metres one tile covers, across and down.
     size: [2]f32,
     finish: Finish = .{},
+    /// Of leaves cut out of a texture: they lie on the ground, and so are lit as it is and not as if a crown stood about them.
+    lying: bool = false,
 };
 
 /// 172 bytes. Texture indices refer to the blob's textures, or are `no_texture`.

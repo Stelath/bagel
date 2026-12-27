@@ -54,9 +54,12 @@ float grownRadius(Instance inst, BakedMesh mesh, float radius) {
 }
 #endif
 
-/// Whether the sphere (world space) lies wholly behind the depth `occlusion` holds: tested at the pyramid level
-/// where its screen rectangle spans at most two by two texels.
-bool hidden(float3 centre, float radius) {
+/// The levels for a whole instance: few are tested, and one drawn as voxels costs thousands of splats.
+static const uint WHOLE = 3;
+
+/// Whether the sphere (world space) lies wholly behind the depth `occlusion` holds: tested `finer` pyramid levels below
+/// the one where its screen rectangle spans at most two by two texels.
+bool hidden(float3 centre, float radius, uint finer = 1) {
     if (occlusion.valid == 0) return true;
     float4 clip = mul(occlusion.view_proj, float4(centre, 1));
     // Clip w is the distance along the view direction; the sphere spans w - radius to w + radius.
@@ -74,8 +77,8 @@ bool hidden(float3 centre, float radius) {
     uint2 pa = uint2(a);
     uint2 pb = uint2(b);
     uint extent = max(pb.x - pa.x, pb.y - pa.y) + 1;
-    // One level finer than 2x2: the rectangle spans at most 4x4 texels, culling tighter while staying conservative.
-    uint k = min(extent <= 4 ? 0 : firstbithigh(extent - 1) - 1, occlusion.levels - 1);
+    // One level finer than 2x2 the rectangle spans at most 4x4 texels, culling tighter while staying conservative.
+    uint k = min(max(firstbithigh(max(extent, 2) - 1), finer) - finer, occlusion.levels - 1);
     uint4 l = occlusion.level[k];
     uint2 ta = pa >> (k + 1);
     uint2 tb = pb >> (k + 1);
@@ -218,7 +221,7 @@ void cs_first(uint3 id : SV_DispatchThreadID) {
 #endif
     if (!inFrustum(centre, grown) || !casts(centre, grown)) return;
     counts[0].instances.add(1);
-    if ((occlusion.flags & CULL_INSTANCES) != 0 && hidden(centre, grown)) {
+    if ((occlusion.flags & CULL_INSTANCES) != 0 && hidden(centre, grown, WHOLE)) {
         retest[counts[0].retest_instances.add(1)] = index;
         return;
     }
@@ -258,9 +261,9 @@ void cs_second(uint3 id : SV_DispatchThreadID) {
         float3 centre = inst.position + rotate(inst.rotation, mesh.bounds.xyz) * inst.scale;
         float radius = mesh.bounds.w * inst.scale;
 #ifdef WIND
-        if (hidden(centre, grownRadius(inst, mesh, radius))) continue;
+        if (hidden(centre, grownRadius(inst, mesh, radius), WHOLE)) continue;
 #else
-        if (hidden(centre, radius)) continue;
+        if (hidden(centre, radius, WHOLE)) continue;
 #endif
         float d = length(centre - view.eye.xyz);
         FarClass f = farClass(view, mesh, inst.scale, d);

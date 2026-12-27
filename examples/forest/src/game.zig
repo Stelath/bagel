@@ -25,8 +25,10 @@ pub fn init(app: *bagel.App) !void {
     const reference = world.populated("pasture_oak");
     // Set by films of trees in a storm: at 20 m/s a crown goes some 20 cm as a whole and its boughs as far again against it.
     const broad: @FieldType(bagel.WorldKind, "wind") = .{ .wood = .{ .bend = 2, .branch = 4 }, .foliage = .{ .bend = 2, .branch = 4, .flutter = 1 } };
+    // These have 128 voxels along their longest side (build.zig): they turn where one is two and a half pixels, as wide as a leaf.
+    const fine = 320;
     const kinds = [_]bagel.WorldKind{
-        .{ .kind = "broadleaf", .mesh = "tree", .wind = broad },
+        .{ .kind = "broadleaf", .mesh = "tree", .switch_px = fine, .wind = broad },
         // Needles flutter less than leaves, and the trunk is stiffer.
         .{ .kind = "conifer", .mesh = "conifer", .wind = .{ .wood = .{ .bend = 0.8, .branch = 0.7 }, .foliage = .{ .bend = 0.8, .branch = 0.7, .flutter = 0.5 } } },
         // The bend grows with height squared, so a bush a metre or two tall needs more of it to be seen to move.
@@ -45,12 +47,12 @@ pub fn init(app: *bagel.App) !void {
         .{ .kind = "layered_tree", .mesh = "layered_tree", .wind = broad },
         .{ .kind = "airy_tree", .mesh = "airy_tree", .wind = broad },
         .{ .kind = "bush_tree", .mesh = "bush_tree", .wind = broad },
-        .{ .kind = "tall_tree", .mesh = "tall_tree", .wind = broad },
-        .{ .kind = "tall_tree_light", .mesh = "tall_tree_light", .wind = broad },
-        .{ .kind = "tall_tree_dark", .mesh = "tall_tree_dark", .wind = broad },
-        .{ .kind = "broadleaf_2", .mesh = "tree_2", .wind = broad },
-        .{ .kind = "broadleaf_3", .mesh = "tree_3", .wind = broad },
-        .{ .kind = "broadleaf_4", .mesh = "tree_4", .wind = broad },
+        .{ .kind = "tall_tree", .mesh = "tall_tree", .switch_px = fine, .wind = broad },
+        .{ .kind = "tall_tree_light", .mesh = "tall_tree_light", .switch_px = fine, .wind = broad },
+        .{ .kind = "tall_tree_dark", .mesh = "tall_tree_dark", .switch_px = fine, .wind = broad },
+        .{ .kind = "broadleaf_2", .mesh = "tree_2", .switch_px = fine, .wind = broad },
+        .{ .kind = "broadleaf_3", .mesh = "tree_3", .switch_px = fine, .wind = broad },
+        .{ .kind = "broadleaf_4", .mesh = "tree_4", .switch_px = fine, .wind = broad },
     };
     var used: [kinds.len]bagel.WorldKind = undefined;
     var count: usize = 0;
@@ -63,7 +65,7 @@ pub fn init(app: *bagel.App) !void {
         // The ground sets build.zig bakes, each over the weight map the world tool writes for it (tools/world/cover.zig).
         .ground = &.{
             .{ .set = "litter", .map = "ground_litter", .relief = 0.026, .varied = !reference, .blades = if (reference) .{ .rosettes = true, .density = 14, .height = 0.185, .colour = .{ 0.056, 0.138, 0.026 } } else null },
-            .{ .set = "meadow", .map = "ground_meadow", .flowers = "density_flowers", .blades = if (reference) .{ .mixed = true, .density = 640, .height = 0.45, .colour = .{ 0.064, 0.138, 0.0120 } } else .{ .density = 400, .height = 0.35, .colour = .{ 0.085, 0.175, 0.026 } } },
+            .{ .set = "meadow", .map = "ground_meadow", .flowers = "density_flowers", .blades = if (reference) .{ .mixed = true, .density = 640, .height = 0.45, .colour = .{ 0.064, 0.138, 0.0120 } } else .{ .density = 1200, .height = 0.35, .colour = .{ 0.085, 0.175, 0.026 } } },
             .{ .set = "moss", .map = "ground_moss" },
             .{ .set = "rock", .map = "ground_rock", .excludes_grass = true, .relief = 0.036 },
             .{ .set = "pebbles", .map = "ground_pebbles", .excludes_grass = true, .relief = 0.054 },

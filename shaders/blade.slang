@@ -91,7 +91,9 @@ Surface grassSurface(Grass g, GrassBlade k, float3 p, float3 face, float3 round,
     float3 tint = lerp(float3(0.8, 0.95, 0.75), float3(1.15, 1.05, 0.85), k.hue);
     // One that has widened stands for several, lit and shaded, and differs from the next by as much less.
     float d = length(k.root - eye);
-    float apart = sqrt(pow(g.near / max(d, g.near), 0.82) * grassKept(g, d));
+    float alone = pow(g.near / max(d, g.near), 0.82) * grassKept(g, d);
+    // How deep the shade of a sward of such blades is, against that of three square metres of them on each of ground.
+    float apart = sqrt(alone) * saturate(1.29 * (1 - exp(-0.5 * l.far.a * k.height * k.width * alone)));
     // In a deep sward about every third blade stands in the others' shade.
     if (l.flowers.x > 0 && k.variant != BLADE_FLOWER && k.variant != BLADE_ROSETTE && k.variant != BLADE_STALK) tint *= lerp(1, lerp(0.38, 1.28, smoothstep(0.18, 0.62, hash01(asuint(k.root.xz), 16))), apart);
     Surface s;
@@ -105,7 +107,7 @@ Surface grassSurface(Grass g, GrassBlade k, float3 p, float3 face, float3 round,
         float3 variation = lerp(float3(0.60,0.79,0.84), float3(1.24,1.14,0.90), swath);
         variation *= lerp(float3(0.80,0.91,1.05), float3(1.13,1.08,0.90),clump);
         // The sward closes at its mean height, and where it is short at its own: what lies below that is dark. Under three
-        // square metres of blades on each of ground that leaves exp(-3 / 2) of the light.
+        // square metres of blades on each of ground that leaves exp(-3 / 2) of the light, under fewer more (`apart`).
         float closes = lerp(k.height, l.colour.a, smoothstep(0.45, 0.9, k.height / l.colour.a));
         float open = smoothstep(0.22, 1.12, t * k.height / closes);
         s.base_color *= lerp(variation * lerp(1, lerp(0.22, 1.35, open), apart) * lerp(0.62, 1.38, clump), float3(1), k.fade * k.fade) * lerp(1, tussock(k.root.xz), smoothstep(8, 24, d));

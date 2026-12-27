@@ -87,6 +87,8 @@ pub const Shape = struct {
     /// Rows by which one out of reach follows its own outline, two cells across and with its stalk, for a tree that one stands under: from
     /// 4, and two for each lobe. 0 for the four triangles of a kite.
     outline: u32 = 0,
+    /// It has fallen, and is lit as the ground it lies on (`baked.Made`).
+    lying: bool = false,
     /// How much broader one is than the next, a share of its width.
     varied: f32 = 0,
     tones: []const Tone = &.{.{}},
@@ -245,6 +247,7 @@ pub fn Leaf(comptime s: Shape) type {
     return struct {
         pub const shape = s;
         pub const texels = s.texels;
+        pub const lying = s.lying;
         const grid = cells(s);
         pub const size = .{ s.long * grid.wide * grid.across, s.long * tall * grid.down };
         pub const finish: material.Finish = .{ .through = through(s), .under = if (s.needles > 0) .{ 1, 1, 1, 1 } else s.under };
