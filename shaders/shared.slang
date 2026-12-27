@@ -1102,6 +1102,8 @@ struct Tone {
     uint curve; // `ToneCurve` in src/render/environment.zig: 0 AgX, 1 ACES fitted, 2 and 3 AgX with contrast, 4 the eye's cones
     float follow; // `Environment.follow_scene`, or 0 with the renderer's meter off
     float rate; // of the meter's new reading, the share taken this frame
+    float most; // `Environment.follow_most`
+    uint _pad0, _pad1, _pad2;
 };
 
 /// What the lens's passes and the tone pass's variant with LENS get: mirrored by `shared.Lens`.
