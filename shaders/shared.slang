@@ -1013,7 +1013,7 @@ struct Lens {
     float4 sun_at; // xy: its centre in the frame, 0 to 1 with y down; zw: its disc's radius there
     float4 mix_r; // the grade's, rgb; w its saturation
     float4 mix_g; // w: the radius of the lens's drops out of focus, of the picture's height
-    float4 mix_b;
+    float4 mix_b; // w: how unlike those are
     float4 slope;
     float4 offset;
     float4 power;

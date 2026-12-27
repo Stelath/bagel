@@ -1501,7 +1501,7 @@ pub const Renderer = struct {
             }
             if (plumy) from = try self.plume.?.draw(d, frame, self, unjittered, from, targets.depth, weather);
             if (grainy) from = try self.grains.?.draw(d, frame, self, unjittered, from, targets.depth, if (plumy) self.plume.?.seen(size) else null, size, weather);
-            if (environment.lens.glare > 0 or environment.lens.droplets > 0 and environment.lens.droplet_blur > 0) for (0..try l.spread(d, frame, scene, depth, from)) |_| self.label("glare");
+            if (environment.lens.glare > 0 or environment.lens.droplets > 0 and environment.lens.droplet_blur > 0) for (0..try l.spread(d, frame, if (plumy) from else scene, depth, from)) |_| self.label("glare");
             tone_group = try l.toneGroup(d, self.tone_buffer, from, self.meter.adapted);
         } else if (grainy or plumy) {
             if (plumy) from = try self.plume.?.draw(d, frame, self, unjittered, from, targets.depth, weather);
