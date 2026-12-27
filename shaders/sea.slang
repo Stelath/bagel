@@ -258,7 +258,9 @@ Froth frothLaid(float2 p, float2 to, float pixel, float along) {
     float found = 0;
     [unroll] for (int i = 0; i < 4; i++) found += 0.25 * hides(live_foam.SampleLevel(sky_sampler, uv + (to * (along * (float(i) - 1.5) / 4) + drawn_out * (float(i ^ 1) - 1.5) / 4) / LIVE_WINDOW, 0).g);
     float4 flow = live_flow.SampleLevel(sky_sampler, inside, 0);
-    o.left = smoothstep(0.02, 0.3, live_flow.SampleLevel(sky_sampler, uv, 0).b) * saturate(2 * found);
+    float film = live_flow.SampleLevel(sky_sampler, uv, 0).b;
+    o.left = smoothstep(0.02, 0.3, film) * saturate(2 * found);
+    o.sunk = 1 - smoothstep(0.65, 0.92, film);
     found = -log(max(1 - found, 0.002)) / 0.6;
     // It goes by how much lies about it, or every fleck would show by itself. Behind the lip the water itself is white, until its bubbles
     // have come up and the flecks are what is left.
