@@ -23,6 +23,9 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     if(!all(old>=0 && old<4)) old=0; // before the first frame it holds anything
     float sun=exp(-TURNS*here.y);
     float reach=b.grid.z*(b.turn.x+b.turn.y==0 ? 2 : (b.turn.x==b.turn.y ? 11 : 5));
+    // Spray left to itself stands many times denser, and there light gets no further than about a free path between throws.
+    float most=lerp(1,8,b.clear.w);
+    if(b.clear.w>0) reach=min(reach,max(b.grid.z,1.5/(TURNS*max(2.6*here.x,1e-3))));
     float2 sum=0;
     [unroll] for(int k=0;k<6;k++) {
         float3 q=p+reach*WAYS[k];
@@ -36,7 +39,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
                 float4 there=light.SampleLevel(linearClamp,uv,0);
                 float2 held=before.SampleLevel(linearClamp,uv,0).xy;
                 if(!all(held>=0 && held<4)) held=0;
-                float deep=TURNS*(0.5*reach*(saturate(2.6*here.x)+saturate(2.6*there.x))+12*saturate(2.6*there.x));
+                float deep=TURNS*(0.5*reach*(min(2.6*here.x,most)+min(2.6*there.x,most))+12*min(2.6*there.x,most));
                 open=lerp(open,held+float2(0.25*exp(-TURNS*there.y),0),1-exp(-deep));
             }
             sum+=open;
