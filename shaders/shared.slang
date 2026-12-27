@@ -507,7 +507,7 @@ struct WindAt {
     float s; // strength, faded by the instance's distance from `Wind.eye`; 0 moves nothing
     float2 lean; // xz, the bend's direction and size over `bendAt`: gusting along the wind, swaying across it
     float bob; // the branches' and leaves' gust
-    float detail; // how much twigs and leaves move by themselves, none where that is under a pixel
+    float detail; // `windDetail`: how much twigs and leaves move by themselves
     float2 base; // xz
     uint seed;
     float3 modes; // the crown's three, radians
@@ -532,10 +532,17 @@ float windStrength(Wind w, float3 base) {
     return w.field.y * saturate((w.eye.w - length(base - w.eye.xyz)) * w.field.w);
 }
 
+/// How much of a plant `away` metres off is large enough on the screen to sway by itself: 1 near by, 0 where a leaf's or a
+/// twig's sway comes to about a pixel, which would only flicker. From there on boughs and crowns alone move. Mirrored by
+/// shaders/visibility_mesh.metal.
+float windDetail(Wind w, float away) {
+    return 1 - smoothstep(0.02, 0.08, away / max(w.eye.w, 1.0));
+}
+
 WindAt windAt(Wind w, float3 base) {
     WindAt a;
     a.s = windStrength(w, base);
-    a.detail = 1 - smoothstep(0.05, 0.22, length(base - w.eye.xyz) / max(w.eye.w, 1.0));
+    a.detail = windDetail(w, length(base - w.eye.xyz));
     a.base = base.xz;
     a.seed = windHash(asuint(base.x) ^ asuint(base.z) * 0x85ebca6bu);
     float2 at = base.xz - w.drift.xy;

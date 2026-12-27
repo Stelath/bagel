@@ -71,6 +71,9 @@ uint findMotion(uint key) {
     return taa.motion_count.x;
 }
 
+/// Set by `windMotion`: the wind alone moves this.
+static bool sways = false;
+
 // Compare the same point on the winning triangle in both deformed poses.
 float4 windMotion(int2 p, float2 ndc, float d, out bool is_grass) {
     uint id = ids.Load(int3(p, 0));
@@ -132,6 +135,7 @@ float4 windMotion(int2 p, float2 ndc, float d, out bool is_grass) {
     float3 moved = (previous.position - inst.position) + (was - rest)
                  + windOffsetAt(taa.last_wind, old, r, windJoint(taa.last_wind, old, r, previous.rotation, previous.scale, feet), was)
                  - windOffsetAt(taa.wind, now, r, turns, rest);
+    sways = !movedInstance;
     return mul(taa.last_view_proj, float4(moved * d, 0));
 }
 #endif
@@ -353,6 +357,13 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     // neighbours and over more frames, so that it covers its share of the pixel instead of flickering.
     float strands = smoothstep(0, 0.3, hairs) * smoothstep(0, 0.3, max(motion, leafMotion));
     current = lerp(current, mean, hfloat(0.75 * strands));
+    // So are leaves and needles far off, where each frame's samples hit others of them: `fine` where they are too small on the
+    // screen to move one by one.
+    float fine = 0;
+#ifdef WIND
+    if (sways) fine = smoothstep(0, 0.08, leafMotion) * (1 - windDetail(taa.wind, taa.near / max(nearest, 1e-9)));
+#endif
+    current = lerp(current, mean, hfloat(0.7 * fine));
     hfloat sigmas = hfloat(lerp(lerp(STILL_SIGMAS, CLIP_SIGMAS, speed), 2.5, strands));
     low = max(low, mean - sigmas * sigma);
     high = min(high, mean + sigmas * sigma);
@@ -394,7 +405,7 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
             float change = smoothstep(1.1, 3.2, abs(float(raw.x-mean.x))/(0.04+2.5*float(sigma.x)));
             age = min(12, 1 + samples / max(confidence,0.001) * (1 - 0.65*change));
             float local = max(speed,change) * smoothstep(0.55,0.98,confidence) * saturate(1 - 3*float(sigma.x));
-            float weight = taa.valid == 2 ? lerp(STILL_BLEND, taa.blend, smoothstep(0, 0.5, leafMotion)) : taa.blend;
+            float weight = (taa.valid == 2 ? lerp(STILL_BLEND, taa.blend, smoothstep(0, 0.5, leafMotion)) : taa.blend) * (1 - 0.6 * fine);
             responsive = max(responsive, lerp(weight, max(weight, min(0.24, 1 / age)), local));
             // A coherent lighting change can have zero velocity. Give it more weight
             // only when it exceeds variation in the current footprint.

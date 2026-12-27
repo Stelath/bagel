@@ -182,7 +182,7 @@ static inline float windStrength(Wind w, float3 base) {
 static inline WindAt windAt(Wind w, float3 base) {
     WindAt a;
     a.s = windStrength(w, base);
-    a.detail = 1 - smoothstep(0.05, 0.22, length(base - w.eye.xyz) / max(w.eye.w, 1.0));
+    a.detail = 1 - smoothstep(0.02, 0.08, length(base - w.eye.xyz) / max(w.eye.w, 1.0));
     a.base = base.xz;
     a.seed = windHash(as_type<uint>(base.x) ^ as_type<uint>(base.z) * 0x85ebca6bu);
     float2 at = base.xz - w.drift.xy;
