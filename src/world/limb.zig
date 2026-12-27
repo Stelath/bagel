@@ -113,6 +113,9 @@ test "an arm points where it is told, as long as it was and in one piece" {
     try std.testing.expect(math.dot(math.normalize(elbow - places[1]), math.normalize(to.upper)) > 0.9999);
     try std.testing.expect(math.dot(math.normalize(wrist - elbow), math.normalize(to.lower)) > 0.9999);
     try std.testing.expectApproxEqAbs(math.length(places[3] - places[2]), math.length(wrist - elbow), 1e-5);
+    // The hand goes just where it is told, and its thumb as far as fingers that are not square to it allow.
+    const hand = math.normalize(moved(s[3], j[12].place) - wrist);
+    try std.testing.expect(math.dot(hand, to.hand) > 0.9999);
     const thumb = moved(s[3], j[8].place) - moved(s[3], j[20].place);
-    try std.testing.expect(math.dot(math.normalize(thumb), to.thumb) > 0.99);
+    try std.testing.expect(math.dot(level(thumb, hand), to.thumb) > 0.9999);
 }
