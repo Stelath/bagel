@@ -10,8 +10,8 @@ pub const size = .{ 4, 4 };
 pub const finish: material.Finish = .{ .vary = 1.6, .specular = 0.35 };
 
 /// The earth's own colour, and that of its dust.
-pub const color: material.Color = .{ 0.28, 0.104, 0.053 };
-pub const dust: material.Color = .{ 0.38, 0.165, 0.090 };
+pub const color: material.Color = .{ 0.190, 0.086, 0.060 };
+pub const dust: material.Color = .{ 0.258, 0.135, 0.098 };
 
 pub fn make(m: material.Maker) !material.Surface {
     const broad = try m.noise(.{ .size = .{ 0.8, 1.7 }, .seed = 1, .octaves = 4, .gain = 0.6 });

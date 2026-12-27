@@ -163,10 +163,10 @@ def raised(bend, left, right, lo, hi, z=0.0, shift=0, fine=True, up=0):
     return g, n / np.linalg.norm(n, axis=1, keepdims=True), t, np.stack([(x + shift * w) / MAT[0], -(s + up * h) / MAT[1]], 1)
 
 
-def trim(parts, left, right, bend, lo, hi, z=0.0, wide=0.030):
+def trim(parts, left, right, bend, lo, hi, z=0.0, wide=0.018):
     """The flat strips that hold such a mat down along both its edges, earth on them; they cover half a hole that the strands stand out."""
     out = MAT[0] / HOLES[0] / 2 + 0.004
-    m = plain((0.060, 0.044, 0.038), 0.85, dust=0.12); s = np.linspace(lo, hi, 240); y, d, e = along(bend, s, z); up = np.stack([0 * e, np.cos(e), np.sin(e)], 1); mid = np.stack([0 * y, y, d], 1)
+    m = plain((0.060, 0.044, 0.038), 0.85, dust=0.05); s = np.linspace(lo, hi, 240); y, d, e = along(bend, s, z); up = np.stack([0 * e, np.cos(e), np.sin(e)], 1); mid = np.stack([0 * y, y, d], 1)
     for x, k in ((left, 1), (right, -1)):
         g = np.stack([mid + [x + a, 0, 0] + up * h for a, h in ((-out * k, -0.02), (-out * k, HIGH + 0.003), (wide * k, HIGH + 0.003))], 1); parts.add(m, sheet(g, flip=k < 0), 1.5)
 
@@ -395,10 +395,10 @@ def crumbled(p, x, z):
     plates, gap = chunks(0.24, 35, 0.050, 0.22, 0.050, 0.012); pieces = plates + chunks(0.085, 36, 0.018, 0.10, 0.010, 0.008)[0]; rough = chunks(0.13, 37, 0.034, 0.55, 0.016, 0.010)[0] + chunks(0.055, 38, 0.020, 0.6, 0.010, 0.007)[0]
     tall = 0.30; t = (torn + 0.16 * f(0.55, 26, x, z)) / tall; t = t - np.floor(t); ledge = 0.55 * tall * (np.clip((1 - t) / 0.28, 0, 1) ** 0.7 - (1 - t)) * unit(1.4 * f(0.95, 28, x * 0.6, z) + 0.15) * unit((e + 0.1) / 0.3) * unit((2.3 - e) / 0.5) * (1 - 0.6 * ahead)
     lump = lambda size, k: np.clip(f(size, k, x + 0.3 * f(size * 2, k + 9, x, z) * size, z) + 0.15, 0, 9) ** 0.7
-    heaps = (1 - 0.93 * ahead) * (0.085 * lump(0.40, 51) + 0.060 * lump(0.18, 52)) + (1 - 0.86 * ahead) * (0.040 * lump(0.085, 53) + 0.026 * lump(0.045, 54)) + 0.007 * f(0.024, 55, x, z) - 0.055; crumbly = unit(0.5 + 1.2 * f(0.55, 45, x, z)); slid = crumbly * (rough + 0.024 * f(0.16, 46, x, z) + 0.010 * f(0.07, 47, x, z) + 0.006 * f(0.032, 48, x, z)) + 0.012 * f(0.42, 29, x * 0.5, z) + 0.005 * f(0.11, 30, x * 0.6, z) + 0.0030 * f(0.035, 31, x, z) + 0.012 * f(0.6, 32, x, z); drawn = 0.018 * f(0.30, 37, x, z * 0.10) + 0.006 * f(0.07, 38, x, z * 0.12) + 0.002 * f(0.03, 39, x, z * 0.3)
+    heaps = (1 - 0.93 * ahead) * (0.105 * lump(0.40, 51) + 0.080 * lump(0.18, 52)) + (1 - 0.86 * ahead) * (0.040 * lump(0.085, 53) + 0.026 * lump(0.045, 54)) + 0.007 * f(0.024, 55, x, z) - 0.055; crumbly = unit(0.5 + 1.2 * f(0.55, 45, x, z)); slid = crumbly * (rough + 0.024 * f(0.16, 46, x, z) + 0.010 * f(0.07, 47, x, z) + 0.006 * f(0.032, 48, x, z)) + 0.012 * f(0.42, 29, x * 0.5, z) + 0.005 * f(0.11, 30, x * 0.6, z) + 0.0030 * f(0.035, 31, x, z) + 0.012 * f(0.6, 32, x, z); drawn = 0.018 * f(0.30, 37, x, z * 0.10) + 0.006 * f(0.07, 38, x, z * 0.12) + 0.002 * f(0.03, 39, x, z * 0.3)
     # Where the edge gave way it left a small cliff, and the side has slumped in hollows.
-    slump = 0.075 * f(0.85, 58, x, z) + 0.045 * f(0.36, 59, x, z) - 0.17 * unit((torn - 0.12) / 0.10) * np.exp(-np.maximum(torn - 0.2, 0) / 0.45) * unit(1.6 * f(0.75, 60, x * 0.6, z) + 0.1)
-    side = unit((e + 0.05) / 0.25); own_ = side * slump + rubble * heaps + (1 - rubble) * (unit(crust) * pieces + (1 - 0.7 * unit(crust)) * (side * slid + (1 - side) * drawn) + ledge); on = unit(np.maximum(LOWER['left'] - 0.02 - x, z - front) / 0.25); rim = unit(inside(x, z) / 1.8); rim = rim * rim * (3 - 2 * rim)
+    slump = 0.105 * f(0.85, 58, x, z) + 0.060 * f(0.36, 59, x, z) - 0.22 * unit((torn - 0.12) / 0.10) * np.exp(-np.maximum(torn - 0.2, 0) / 0.45) * unit(1.6 * f(0.75, 60, x * 0.6, z) + 0.1)
+    side = unit((e + 0.05) / 0.25); own_ = side * (1 - 0.94 * ahead) * slump + rubble * heaps + (1 - rubble) * (unit(crust) * pieces + (1 - 0.7 * unit(crust)) * (side * slid + (1 - side) * drawn) + ledge); on = unit(np.maximum(LOWER['left'] - 0.02 - x, z - front) / 0.25); rim = unit(inside(x, z) / 1.8); rim = rim * rim * (3 - 2 * rim)
     bare = (x < LOWER['left'] + 0.02) | (z > front); h = mound(x, z) + even(x, z) + np.where(bare, own_ * (0.25 + 0.75 * on) * rim, -0.03); print('heap', x.shape, h.min(), h.max()); keep = (x < LOWER['left'] + 0.10) | (z > front)
     v, n, t, _ = sheet(np.stack([x, h, z], -1), np.stack([x, z], -1) / TILE, flip=True); t = t[(keep.reshape(-1)[t]).all(1)]; of = lambda q: q.reshape(-1)[t].mean(1); dug = rubble * rim + 0.35 * unit(crust) * (gap < 0.03) * rim; dug = of(dug + 0.12 * f(0.12, 43, x, z) * (dug > 0.05)) > 0.42; down = of(e) > 0.12
     # Most of the side has crumbled; where it held together it is as smooth as the top.
@@ -414,9 +414,9 @@ def heap():
     x, z = np.meshgrid(lines(-10.6, HEAP[1], 0.0105), lines(HEAP[2], 2.4, 0.0115)); h, lies = crumbled(p, x, z)
     r = np.random.default_rng(62); squat = lambda q, by: (q[0] * [1, by, 1], unit_rows(q[1] / [1, by, 1]), q[2]); kinds = [squat(pebble(r, 2, 11, (0.45, 0.85)), r.uniform(0.35, 0.8)) for k in range(16)] + [pebble(r, 1, 8, (0.5, 0.85)) for k in range(20)]; many = []
     near_ = lambda a, b: (np.interp(b, z[:, 0], np.arange(len(z))), np.interp(a, x[0], np.arange(x.shape[1]))); look = lambda q, a, b: float(map_coordinates(q, [[k] for k in near_(a, b)], order=1, mode='nearest')[0])
-    while len(many) < 38000:
-        near = r.uniform() < 0.6; a, b = r.uniform(-8.6 if near else -10.5, HEAP[1]), r.uniform(-1.6 if near else -6.4, 2.3); size = min(0.0085 * (1 - r.uniform()) ** -0.36, 0.075 if b < -1.2 else 0.045); q = look(lies, a, b)
-        if r.uniform() > (q ** 1.5 if size > 0.018 else 0.05 + 0.95 * q) or (a > LOWER['left'] - 0.4 * size and b < front + 0.05) or a > EDGES[0] - size: continue
+    while len(many) < 30000:
+        near = r.uniform() < 0.6; a, b = r.uniform(-8.6 if near else -10.5, HEAP[1]), r.uniform(-1.6 if near else -6.4, 2.3); size = min(0.0085 * (1 - r.uniform()) ** -0.46, 0.13 if b < -1.2 else 0.045); q = look(lies, a, b)
+        if r.uniform() > (q ** 1.5 if size > 0.018 else 0.02 + 0.98 * q ** 1.3) or (a > LOWER['left'] - 0.4 * size and b < front + 0.05) or a > EDGES[0] - size: continue
         spot = lambda da, db: np.array([a + da, look(h, a + da, b + db) - 0.2 * size, b + db]); many.append(clod(r, kinds[r.integers(16) if size > 0.028 else 16 + r.integers(20)], spot, size))
     p.add(LOOSE, joined(many)); p.write('heap')
 
@@ -552,10 +552,10 @@ def car(name, colour, kind):
     p.write(name)
 
 
-def spoil(p, material, at, half, high, yaw, rough, seed):
-    """A heap of tipped earth: `half` its length and its width, sides as steep as loose earth lies, uneven by `rough` hands."""
-    u, v = np.meshgrid(np.linspace(-1.15, 1.15, 260), np.linspace(-1.15, 1.15, 200)); f = field(seed); k = turn(yaw); x, z = u * half[0], v * half[1]
-    h = high * np.clip(1.1 - np.sqrt(np.maximum(u * u + v * v + 0.10 * f(x, z, 2.2), 0.01)), -0.3, 1) + rough * (0.06 * f(x, z, 0.5) + 0.03 * f(x + 40, z, 0.17)); g = np.stack([x, h, z], -1) @ k.T + at; p.add(material, sheet(g, g[..., (0, 2)] / TILE, flip=True))
+def spoil(p, material, at, half, high, yaw, rough, seed, ruts=0.0):
+    """A heap of tipped earth: `half` its length and its width, sides as steep as loose earth lies, uneven by `rough` hands, and drawn by a blade and wheels along x into `ruts`, metres deep."""
+    u, v = np.meshgrid(np.linspace(-1.15, 1.15, 260), np.linspace(-1.15, 1.15, 1100 if ruts else 200)); f = field(seed); k = turn(yaw); x, z = u * half[0], v * half[1]
+    h = high * np.clip(1.1 - np.sqrt(np.maximum(u * u + v * v + 0.10 * f(x, z, 2.2), 0.01)), -0.3, 1) + rough * (0.06 * f(x, z, 0.5) + 0.03 * f(x + 40, z, 0.17)) + ruts * (f(x * 0.10 + 0.4 * z, z + 0.15 * f(x, z, 3.0), 0.55) + 0.5 * f(x * 0.12, z + 0.1 * x, 0.19)); g = np.stack([x, h, z], -1) @ k.T + at; p.add(material, sheet(g, g[..., (0, 2)] / TILE, flip=True))
 
 
 def horizon():
@@ -568,8 +568,8 @@ def horizon():
     for x, z, w, d, high, yaw in ((-215, -96, 90, 14, 4.2, 66), (-238, 18, 56, 16, 5.0, 84), (165, -118, 70, 18, 7.5, -52), (190, -38, 44, 16, 6.0, -80)):
         k = turn(yaw)
         for m, at, size in ((pale, (0, high / 2 - 0.4, 0), (w, high, d)), (roof, (0, high - 0.2, 0), (w + 1.6, 0.5, d + 1.6))): v, n, t = box(at, size); p.add(m, (v @ k.T + [x, 0, z], n @ k.T, t), 4)
-    gravel, damp, red, cloth = plain((0.170, 0.115, 0.095), 0.95), plain((0.190, 0.100, 0.085), 0.95, dust=0.15), plain((0.33, 0.014, 0.012), 0.5), plain((0.65, 0.65, 0.62), 0.7, dust=0.08)
-    for m, at, half, high, yaw, rough in ((damp, (12.6, -0.10, -1.0), (6.4, 11.0), 0.32, 0, 0.12), (LOOSE, (12.8, -0.15, -11.0), (4.2, 1.6), 0.8, 35, 1), (gravel, (29.0, -0.2, -20.0), (9.5, 6.0), 3.2, 30, 0.3)): spoil(p, m, at, half, high, yaw, rough, 70 + int(at[0]))
+    gravel, red, cloth = plain((0.190, 0.120, 0.090), 0.95), plain((0.33, 0.014, 0.012), 0.5), plain((0.65, 0.65, 0.62), 0.7, dust=0.08)
+    for m, at, half, high, yaw, rough, ruts in ((LOOSE, (12.6, -0.10, -1.0), (6.4, 11.0), 0.16, 0, 0.12, 0.030), (TRODDEN, (20.0, -0.16, -18.0), (12.0, 7.0), 0.14, 0, 0.12, 0.030), (LOOSE, (12.8, -0.15, -11.0), (4.2, 1.6), 0.8, 35, 1, 0), (gravel, (31.0, -0.2, -23.0), (9.5, 6.0), 1.45, 30, 0.3, 0)): spoil(p, m, at, half, high, yaw, rough, 70 + int(at[0]), ruts)
     for x, z, w, high, m in ((86, -112, 22, 2.7, pale), (101, -104, 3.4, 1.9, red), (104, -101, 2.6, 2.2, red)): v, n, t = box((0, high / 2 - 0.4, 0), (w, high, 4)); k = turn(-40); p.add(m, (v @ k.T + [x, 0, z], n @ k.T, t), 4)
     for x, z in ((97, -100), (92, -90)):
         top, base = np.array([x, 3.1, z]), [np.array([x + a, 1.7, z + b]) for a, b in ((-2.4, -2.4), (2.4, -2.4), (2.4, 2.4), (-2.4, 2.4))]
