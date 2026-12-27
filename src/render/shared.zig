@@ -124,6 +124,9 @@ pub const Taa = extern struct {
     water: [4]f32 = @splat(0),
     /// The eye's way since last frame.
     went: [4]f32 = @splat(0),
+    /// How a planet behind the scene has turned since last frame, and km from its middle; all 0 for none.
+    ball_turn: [4]f32 = @splat(0),
+    ball: [4]f32 = @splat(0),
 };
 
 /// A baked mesh in the geometry stream.

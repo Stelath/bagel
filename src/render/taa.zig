@@ -82,6 +82,8 @@ pub const Taa = struct {
     last_eye: math.Vec3 = @splat(0),
     last_ray: [3]math.Vec3 = undefined,
     last_wind: shared.Wind = .{},
+    /// How the planet moved since last frame, the frame's (src/render/planet.zig); all 0 for none.
+    ball: [2][4]f32 = @splat(@splat(0)),
     pipeline: gpu.RenderPipeline,
     /// shaders/taa.slang built with WIND, for frames with wind, made with the first: it reads the ids and the stream
     /// too, so has its own groups.
@@ -284,7 +286,7 @@ pub const Taa = struct {
             .blend = blend,
             .accumulate = 1 / @as(f32, @floatFromInt(self.index +| 1)),
             .sharpness = if (std.meta.eql(size, out)) 0 else upsample_sharpness,
-            .valid = if (self.last == null or self.fixed != null) 0 else if (std.meta.eql(self.last.?, view.unjittered)) 2 else 1,
+            .valid = if (self.last == null or self.fixed != null) 0 else if (std.meta.eql(self.last.?, view.unjittered) and @reduce(.And, @as(@Vector(3, f32), self.ball[0][0..3].*) == @as(@Vector(3, f32), @splat(0))) and self.ball[1][3] == 0) 2 else 1,
             .from_screen = @bitCast(from_screen),
             .last_view_proj = @bitCast(self.last orelse view.unjittered),
             .wind = if (wind) |w| w.wind else .{},
@@ -292,6 +294,8 @@ pub const Taa = struct {
             .motion_count = .{ self.transform_count, 0, 0, 0 },
             .water = if (wind) |w| w.water else @splat(0),
             .went = vec4(view.lod.eye - self.last_eye, 0),
+            .ball_turn = self.ball[0],
+            .ball = self.ball[1],
         }));
         if (self.open != null or self.wants_motion) try self.drawMotion(d, frame, size, depth, wind.?);
         const tone_group = if (steps.rebuild.len > 0 and self.open != null) packaged: {

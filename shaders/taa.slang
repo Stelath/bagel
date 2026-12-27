@@ -30,6 +30,8 @@ struct Taa {
     uint4 motion_count;
     float4 water; // the live water's window: xy its corner, z 1 / its side in metres, w seconds since last frame, 0 where there is none
     float4 went; // xyz the eye's way since last frame
+    float4 ball_turn; // a planet behind the scene: turns this frame's directions from its middle to last frame's
+    float4 ball; // km from its middle: x to the eye, 0 for no planet, y to what is seen of it, z to where its air ends; w how far the eye rose
 };
 
 ConstantBuffer<Taa> taa;
@@ -44,10 +46,26 @@ float3 wayTo(float2 ndc) {
     return wide == 0 ? ahead + across : lensRay(wide, ahead / taa.near, across / taa.near) * taa.near;
 }
 
-/// Last frame's clip position of what is seen at `ndc` at depth `d`, times the depth.
+/// Last frame's clip position of what is seen at `ndc` at depth `d`, times the depth. What nothing stands before is infinitely
+/// far off, but for a planet, which goes by below.
 float4 came(float2 ndc, float d) {
-    if (wideOf(taa.last_view_proj) == 0) return mul(taa.reproject, float4(ndc, d, 1));
-    came_from = wayTo(ndc) + taa.went.xyz * d;
+    float r = taa.ball.x;
+    if (d <= 0 && r != 0) {
+        came_from = normalize(wayTo(ndc));
+        float up = r * came_from.y;
+        float over = (r - taa.ball.y) * (r + taa.ball.y);
+        float root = up * up - over;
+        // Past its edge, what is nearest the ball; out in space the stars.
+        float t = root > 0 ? (over > 0 ? -up - sqrt(root) : sqrt(root) - up) : -up;
+        if (t > 0 && r * r - up * up < taa.ball.z * taa.ball.z) {
+            float3 p = float3(0, r, 0) + t * came_from;
+            float3 q = taa.ball_turn.xyz;
+            came_from = t * came_from + 2 * cross(q, cross(q, p) + taa.ball_turn.w * p) + float3(0, taa.ball.w, 0);
+        }
+    } else {
+        if (wideOf(taa.last_view_proj) == 0) return mul(taa.reproject, float4(ndc, d, 1));
+        came_from = wayTo(ndc) + taa.went.xyz * d;
+    }
     return throughLens(taa.last_view_proj, mul(taa.last_view_proj, float4(came_from, 0)), came_from);
 }
 
